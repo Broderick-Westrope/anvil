@@ -194,7 +194,7 @@ func TestTheCatalogueResolvesOnlyTheToolsAllowedMCPNames(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			access, err := newToolAccess(config.Agent{ID: "fixer", AllowedMCP: map[string][]string{server: tc.allowed}}, cfg.Config().Options)
 			require.NoError(t, err)
-			mcpTools := c.newAgentMCPTools(access, nil, false)
+			mcpTools := c.newAgentMCPTools(access, nil)
 			require.True(t, mcpTools.routes.isCatalogue(server), "a lazy server goes through the catalogue")
 
 			var names []string

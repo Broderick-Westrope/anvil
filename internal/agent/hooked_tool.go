@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/hooks"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/tidwall/sjson"
@@ -26,12 +28,25 @@ func newHookedTool(inner fantasy.AgentTool, runner *hooks.Runner) *hookedTool {
 	return &hookedTool{inner: inner, runner: runner}
 }
 
+// newPreToolUseRunner builds the PreToolUse runner for an agent. Top-level
+// agents get every hook; sub-agents get only hooks with Subagents set.
+// Returns nil when no hooks apply.
+func newPreToolUseRunner(hookCfgs []config.HookConfig, workingDir string, isSubAgent bool) *hooks.Runner {
+	if isSubAgent {
+		hookCfgs = slices.DeleteFunc(slices.Clone(hookCfgs), func(h config.HookConfig) bool {
+			return !h.Subagents
+		})
+	}
+	if len(hookCfgs) == 0 {
+		return nil
+	}
+	return hooks.NewRunner(hookCfgs, workingDir, workingDir)
+}
+
 // wrapToolsWithHooks returns a tool slice with each entry wrapped in a
-// hookedTool. Returns the original slice unchanged when runner is nil or
-// when isSubAgent is true — sub-agents never fire hooks, the top-level
-// invocation of the sub-agent tool itself is wrapped on the caller's side.
-func wrapToolsWithHooks(tools []fantasy.AgentTool, runner *hooks.Runner, isSubAgent bool) []fantasy.AgentTool {
-	if runner == nil || isSubAgent {
+// hookedTool. Returns the original slice unchanged when runner is nil.
+func wrapToolsWithHooks(tools []fantasy.AgentTool, runner *hooks.Runner) []fantasy.AgentTool {
+	if runner == nil {
 		return tools
 	}
 	out := make([]fantasy.AgentTool, len(tools))
