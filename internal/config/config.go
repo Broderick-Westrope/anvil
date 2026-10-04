@@ -895,6 +895,9 @@ type HookConfig struct {
 	Command string `json:"command" jsonschema:"required,description=Shell command to execute when the hook fires"`
 	// Timeout in seconds. Default 30.
 	Timeout int `json:"timeout,omitempty" jsonschema:"description=Timeout in seconds for the hook command,default=30"`
+	// Subagents opts the hook into sub-agents' tool calls, which skip hooks
+	// by default.
+	Subagents bool `json:"subagents,omitempty" jsonschema:"description=Also run this hook on sub-agents' tool calls. Sub-agent calls skip hooks by default."`
 }
 
 // DisplayName returns the hook name for display purposes. It returns Name
