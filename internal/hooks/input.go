@@ -22,6 +22,7 @@ const SupportedOutputVersion = 1
 // string).
 type Payload struct {
 	Event         string          `json:"event"`
+	HookEventName string          `json:"hook_event_name"`
 	SessionID     string          `json:"session_id"`
 	RootSessionID string          `json:"root_session_id"`
 	CWD           string          `json:"cwd"`
@@ -39,6 +40,7 @@ func BuildPayload(eventName, sessionID, rootSessionID, cwd, toolName, toolInputJ
 	}
 	p := Payload{
 		Event:         eventName,
+		HookEventName: eventName,
 		SessionID:     sessionID,
 		RootSessionID: rootSessionID,
 		CWD:           cwd,

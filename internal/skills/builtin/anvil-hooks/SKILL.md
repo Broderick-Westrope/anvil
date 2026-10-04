@@ -67,6 +67,7 @@ the input/output contract is identical regardless of language.
 ```json
 {
   "event": "PreToolUse",
+  "hook_event_name": "PreToolUse",
   "session_id": "313909e",
   "root_session_id": "313909e",
   "cwd": "/home/user/project",

@@ -287,6 +287,7 @@ Standard input provides the full context as JSON:
 ```jsonc
 {
   "event": "PreToolUse", // Hook event name
+  "hook_event_name": "PreToolUse", // Same as event, under Claude Code's field name
   "session_id": "313909e", // Current session ID
   "root_session_id": "313909e", // Top-level session ID
   "cwd": "/home/user/project", // Working directory
@@ -656,6 +657,9 @@ Present in every hook event:
 {
   // string. Hook event name.
   "event": "PreToolUse",
+
+  // string. Same as event, under Claude Code's field name.
+  "hook_event_name": "PreToolUse",
 
   // string. Current session ID.
   "session_id": "313909e",

@@ -220,6 +220,7 @@ func TestBuildPayload(t *testing.T) {
 	require.Contains(t, s, `"session_id":"sess-1"`)
 	require.Contains(t, s, `"root_session_id":"root-1"`)
 	require.Contains(t, s, `"event":"`+EventPreToolUse+`"`)
+	require.Contains(t, s, `"hook_event_name":"`+EventPreToolUse+`"`)
 	require.Contains(t, s, `"tool_name":"bash"`)
 	// tool_input should be an object, not a string.
 	require.Contains(t, s, `"tool_input":{"command":"ls"}`)
