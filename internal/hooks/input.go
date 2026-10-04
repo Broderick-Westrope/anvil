@@ -21,25 +21,29 @@ const SupportedOutputVersion = 1
 // Claude Code hooks (which expect tool_input to be an object, not a
 // string).
 type Payload struct {
-	Event     string          `json:"event"`
-	SessionID string          `json:"session_id"`
-	CWD       string          `json:"cwd"`
-	ToolName  string          `json:"tool_name"`
-	ToolInput json.RawMessage `json:"tool_input"`
+	Event         string          `json:"event"`
+	SessionID     string          `json:"session_id"`
+	RootSessionID string          `json:"root_session_id"`
+	CWD           string          `json:"cwd"`
+	ToolName      string          `json:"tool_name"`
+	ToolInput     json.RawMessage `json:"tool_input"`
 }
 
 // BuildPayload constructs the JSON stdin payload for a hook command.
-func BuildPayload(eventName, sessionID, cwd, toolName, toolInputJSON string) []byte {
+// rootSessionID is the top-level session the call belongs to; it equals
+// sessionID outside sub-agents.
+func BuildPayload(eventName, sessionID, rootSessionID, cwd, toolName, toolInputJSON string) []byte {
 	toolInput := json.RawMessage(toolInputJSON)
 	if !json.Valid(toolInput) {
 		toolInput = json.RawMessage("{}")
 	}
 	p := Payload{
-		Event:     eventName,
-		SessionID: sessionID,
-		CWD:       cwd,
-		ToolName:  toolName,
-		ToolInput: toolInput,
+		Event:         eventName,
+		SessionID:     sessionID,
+		RootSessionID: rootSessionID,
+		CWD:           cwd,
+		ToolName:      toolName,
+		ToolInput:     toolInput,
 	}
 	data, err := json.Marshal(p)
 	if err != nil {
@@ -50,13 +54,14 @@ func BuildPayload(eventName, sessionID, cwd, toolName, toolInputJSON string) []b
 
 // BuildEnv constructs the environment variable slice for a hook command.
 // It includes all current process env vars plus hook-specific ones.
-func BuildEnv(eventName, toolName, sessionID, cwd, projectDir, toolInputJSON string) []string {
+func BuildEnv(eventName, toolName, sessionID, rootSessionID, cwd, projectDir, toolInputJSON string) []string {
 	env := os.Environ()
 	env = append(env, shell.AnvilEnvMarkers()...)
 	env = append(env,
 		fmt.Sprintf("ANVIL_EVENT=%s", eventName),
 		fmt.Sprintf("ANVIL_TOOL_NAME=%s", toolName),
 		fmt.Sprintf("ANVIL_SESSION_ID=%s", sessionID),
+		fmt.Sprintf("ANVIL_ROOT_SESSION_ID=%s", rootSessionID),
 		fmt.Sprintf("ANVIL_CWD=%s", cwd),
 		fmt.Sprintf("ANVIL_PROJECT_DIR=%s", projectDir),
 	)

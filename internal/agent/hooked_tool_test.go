@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"charm.land/fantasy"
+	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/hooks"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
@@ -144,4 +145,38 @@ func TestWrapToolsWithHooks(t *testing.T) {
 		require.Equal(t, inputs, wrapToolsWithHooks(inputs, nil, false))
 		require.Equal(t, inputs, wrapToolsWithHooks(inputs, nil, true))
 	})
+}
+
+func TestHookedTool_PassesSessionIDsToHook(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		rootSessionID string
+		want          string
+	}{
+		"sub-agent call reports its own session and the root": {
+			rootSessionID: "root",
+			want:          "child root",
+		},
+		"missing root falls back to the session": {
+			want: "child child",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			inner := &fakeTool{name: "view", resp: fantasy.NewTextResponse("ok")}
+			runner := newRunner(t, `printf '{"context":"%s %s"}' "$ANVIL_SESSION_ID" "$ANVIL_ROOT_SESSION_ID"`)
+			tool := newHookedTool(inner, runner)
+
+			ctx := context.WithValue(t.Context(), tools.SessionIDContextKey, "child")
+			if tc.rootSessionID != "" {
+				ctx = context.WithValue(ctx, tools.RootSessionIDContextKey, tc.rootSessionID)
+			}
+			resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "call-1", Name: "view"})
+			require.NoError(t, err)
+			require.Equal(t, "ok\n"+tc.want, resp.Content)
+		})
+	}
 }

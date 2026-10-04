@@ -217,10 +217,10 @@ func TestViewToolPreparedPayloadIsHookVisible(t *testing.T) {
 	prepared, ctx, err := resolver.PrepareHookInput(context.Background(), `{"skill_name":"skill-a"}`)
 	require.NoError(t, err)
 
-	env := hooks.BuildEnv(hooks.EventPreToolUse, ViewToolName, "s1", workingDir, workingDir, prepared)
+	env := hooks.BuildEnv(hooks.EventPreToolUse, ViewToolName, "s1", "s1", workingDir, workingDir, prepared)
 	require.Contains(t, env, "ANVIL_TOOL_INPUT_FILE_PATH="+pathA)
 
-	payload := hooks.BuildPayload(hooks.EventPreToolUse, "s1", workingDir, ViewToolName, prepared)
+	payload := hooks.BuildPayload(hooks.EventPreToolUse, "s1", "s1", workingDir, ViewToolName, prepared)
 	require.Equal(t, pathA, extractToolInputFilePath(t, payload))
 
 	target, err := resolver.CanonicalTarget(ctx, `{"skill_name":"skill-b","file_path":"`+filepath.ToSlash(pathA)+`"}`)
@@ -230,9 +230,9 @@ func TestViewToolPreparedPayloadIsHookVisible(t *testing.T) {
 	finalParams, err := json.Marshal(ViewParams{SkillName: "skill-b", FilePath: target.Location})
 	require.NoError(t, err)
 	finalInput := string(finalParams)
-	payload2 := hooks.BuildPayload(hooks.EventPreToolUse, "s1", workingDir, ViewToolName, finalInput)
+	payload2 := hooks.BuildPayload(hooks.EventPreToolUse, "s1", "s1", workingDir, ViewToolName, finalInput)
 	require.Equal(t, pathB, extractToolInputFilePath(t, payload2))
-	env2 := hooks.BuildEnv(hooks.EventPreToolUse, ViewToolName, "s1", workingDir, workingDir, finalInput)
+	env2 := hooks.BuildEnv(hooks.EventPreToolUse, ViewToolName, "s1", "s1", workingDir, workingDir, finalInput)
 	require.Contains(t, env2, "ANVIL_TOOL_INPUT_FILE_PATH="+pathB)
 }
 

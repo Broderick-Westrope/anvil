@@ -85,8 +85,9 @@ func (r *Runner) Hooks() []config.HookConfig {
 }
 
 // Run executes all matching hooks for the given event and tool, returning
-// an aggregated result.
-func (r *Runner) Run(ctx context.Context, eventName, sessionID, toolName, toolInputJSON string) (AggregateResult, error) {
+// an aggregated result. sessionID is the session making the call and
+// rootSessionID the top-level session it belongs to.
+func (r *Runner) Run(ctx context.Context, eventName, sessionID, rootSessionID, toolName, toolInputJSON string) (AggregateResult, error) {
 	matching := r.matchingHooks(toolName)
 	if len(matching) == 0 {
 		return AggregateResult{Decision: DecisionNone}, nil
@@ -103,8 +104,8 @@ func (r *Runner) Run(ctx context.Context, eventName, sessionID, toolName, toolIn
 		deduped = append(deduped, h)
 	}
 
-	envVars := BuildEnv(eventName, toolName, sessionID, r.cwd, r.projectDir, toolInputJSON)
-	payload := BuildPayload(eventName, sessionID, r.cwd, toolName, toolInputJSON)
+	envVars := BuildEnv(eventName, toolName, sessionID, rootSessionID, r.cwd, r.projectDir, toolInputJSON)
+	payload := BuildPayload(eventName, sessionID, rootSessionID, r.cwd, toolName, toolInputJSON)
 
 	results := make([]HookResult, len(deduped))
 	var wg sync.WaitGroup
