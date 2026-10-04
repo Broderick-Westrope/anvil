@@ -143,6 +143,7 @@ and project-level, with project level hooks taking precedence.
         "matcher": "bash", // regex tested against the tool name
         "command": "./hooks/my-hot-hook.sh", // the path to the hook
         "timeout": 10, // in seconds; default 30
+        "subagents": true, // also run on sub-agents' tool calls; default false
       },
     ],
   },
@@ -191,11 +192,14 @@ stuff, and so on.
 > Event names are case insensitive and snake-caseable, so `PreToolUse`,
 > `pretooluse`, `PRETOOLUSE`, `pre_tool_use`, and `PRE_TOOL_USE` all work.
 
-**Scope**: `PreToolUse` only fires on the **top-level agent's** tool calls.
-Sub-agents (the `agent` task tool, `agentic_fetch`, etc.) run without hook
-interception so a single delegated turn doesn't trigger your hook N times. The
-outer sub-agent tool call itself _is_ hooked, so policy like "never let the
-agent spawn sub-agents" still works.
+**Scope**: by default `PreToolUse` only fires on the **top-level agent's**
+tool calls. Sub-agents (the `agent` task tool, `agentic_fetch`, etc.) run
+without hook interception so a single delegated turn doesn't trigger your hook
+N times. The outer sub-agent tool call itself _is_ hooked, so policy like
+"never let the agent spawn sub-agents" still works. Set `"subagents": true` on
+a hook to also run it on sub-agents' tool calls; only those hooks run there.
+For a sub-agent call, `ANVIL_SESSION_ID` is the sub-agent's own session and
+`ANVIL_ROOT_SESSION_ID` is the top-level session.
 
 **Loading a skill by name**: `view` can be addressed by `skill_name` instead
 of `file_path`. Before hooks run, Anvil resolves the name against the enabled
@@ -264,6 +268,7 @@ The available environment variables are:
 | `ANVIL_EVENT`                | The hook event name (e.g. `PreToolUse`).       |
 | `ANVIL_TOOL_NAME`            | The tool being called (e.g. `bash`).           |
 | `ANVIL_SESSION_ID`           | Current session ID.                            |
+| `ANVIL_ROOT_SESSION_ID`      | Top-level session ID; same outside sub-agents. |
 | `ANVIL_CWD`                  | Working directory.                             |
 | `ANVIL_PROJECT_DIR`          | Project root directory.                        |
 | `ANVIL_TOOL_INPUT_COMMAND`   | For `bash` calls: the shell command being run. |
@@ -283,6 +288,7 @@ Standard input provides the full context as JSON:
 {
   "event": "PreToolUse", // Hook event name
   "session_id": "313909e", // Current session ID
+  "root_session_id": "313909e", // Top-level session ID
   "cwd": "/home/user/project", // Working directory
   "tool_name": "bash", // The tool being called
   "tool_input": { "command": "rm -rf /" }, // The tool's input

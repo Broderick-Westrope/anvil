@@ -7,9 +7,10 @@ description: Use when the user wants to add, write, debug, or configure an Anvil
 
 Hooks are user-defined commands in `anvil.json` that fire at specific points
 during execution, giving deterministic control over tool behavior. They run
-**before** permission checks and **only on the top-level agent's** tool calls —
-sub-agent calls (task tool, agentic_fetch, etc.) are not intercepted, though
-the sub-agent tool call itself is.
+**before** permission checks and, by default, **only on the top-level agent's**
+tool calls — sub-agent calls (task tool, agentic_fetch, etc.) are not
+intercepted, though the sub-agent tool call itself is. Set `"subagents": true`
+on a hook to also run it on sub-agents' tool calls; only those hooks run there.
 
 For the full reference, see `docs/hooks/README.md`. This skill covers what you
 need to author correct hooks.
@@ -28,7 +29,8 @@ accept snake_case (`PreToolUse`, `pretooluse`, `pre_tool_use` all work).
       {
         "matcher": "^bash$",              // regex against tool name (optional; omit to match all)
         "command": "./hooks/my-hook.sh",   // required: shell command to run
-        "timeout": 10                     // optional: seconds, default 30
+        "timeout": 10,                    // optional: seconds, default 30
+        "subagents": true                 // optional: also run on sub-agent calls, default false
       }
     ]
   }
@@ -53,7 +55,8 @@ the input/output contract is identical regardless of language.
 | ---------------------------- | ---------------------------------------- |
 | `ANVIL_EVENT`                | Event name (e.g. `PreToolUse`)           |
 | `ANVIL_TOOL_NAME`            | Tool being called (e.g. `bash`)          |
-| `ANVIL_SESSION_ID`           | Current session ID                       |
+| `ANVIL_SESSION_ID`           | Current session ID (sub-agent's own)     |
+| `ANVIL_ROOT_SESSION_ID`      | Top-level session ID                     |
 | `ANVIL_CWD`                  | Working directory                        |
 | `ANVIL_PROJECT_DIR`          | Project root directory                   |
 | `ANVIL_TOOL_INPUT_COMMAND`   | For `bash` calls: the shell command      |
@@ -65,6 +68,7 @@ the input/output contract is identical regardless of language.
 {
   "event": "PreToolUse",
   "session_id": "313909e",
+  "root_session_id": "313909e",
   "cwd": "/home/user/project",
   "tool_name": "bash",
   "tool_input": {"command": "rm -rf /"}
