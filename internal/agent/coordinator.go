@@ -969,8 +969,9 @@ func (c *coordinator) buildPromptWithState(
 		prompt.WithAvailableSkills(activeSkills),
 	}
 
+	cfg := c.cfg.Config()
 	// buildTools reports an invalid AllowedTools filter.
-	access, _ := newToolAccess(agentCfg, c.cfg.Config().Options)
+	access, _ := newToolAccess(agentCfg, cfg.Options)
 	opts = append(opts,
 		prompt.WithViewToolAvailable(access.allowsTool(tools.ViewToolName)),
 		prompt.WithValidateMermaidAvailable(access.allowsTool(tools.ValidateMermaidToolName)),
@@ -978,7 +979,7 @@ func (c *coordinator) buildPromptWithState(
 
 	if agentName == config.AgentOrchestrator {
 		// Build agents block and delegation workflow from parsed .md files.
-		agentsBlock, delegationWorkflow := buildOrchestratorBlocksFromState(agentMDs, agentConfigs)
+		agentsBlock, delegationWorkflow := buildOrchestratorBlocksFromState(agentMDs, agentConfigs, cfg.MCP, cfg.Options)
 		opts = append(
 			opts,
 			prompt.WithAgentsBlock(agentsBlock),
@@ -1001,24 +1002,30 @@ func (c *coordinator) buildPromptWithState(
 	return specialistPrompt(opts...)
 }
 
-// buildOrchestratorBlocks generates the AgentsBlock and DelegationWorkflow
-// strings for the orchestrator prompt from the parsed agent .md files,
-// excluding agents that are not in the active agentConfigs.
-func (c *coordinator) buildOrchestratorBlocks() (agentsBlock, delegationWorkflow string) {
-	return buildOrchestratorBlocksFromState(c.agentMDs, c.agentConfigs)
-}
-
+// buildOrchestratorBlocksFromState generates the AgentsBlock and
+// DelegationWorkflow strings for the orchestrator prompt from the parsed
+// agent .md files, excluding agents that are not in the active agentConfigs.
+// Each agent's MCP servers follow the same access rules as its tools, so
+// anvil.json overrides apply, limited to the servers configured in mcps.
 func buildOrchestratorBlocksFromState(
 	agentMDs map[string]prompt.AgentMD,
 	agentConfigs map[string]config.Agent,
+	mcps config.MCPs,
+	opts *config.Options,
 ) (agentsBlock, delegationWorkflow string) {
 	activeAgents := make([]prompt.AgentMD, 0, len(agentMDs))
 	for name, md := range agentMDs {
 		// Only include agents that are configured, not the orchestrator
 		// itself, and not branch summarizers, which the user runs.
-		if _, ok := agentConfigs[name]; ok && name != config.AgentOrchestrator && !md.BranchSummarizer {
-			activeAgents = append(activeAgents, md)
+		agentCfg, ok := agentConfigs[name]
+		if !ok || name == config.AgentOrchestrator || md.BranchSummarizer {
+			continue
 		}
+		// An invalid AllowedTools filter allows every built-in tool here too;
+		// buildTools logs it.
+		access, _ := newToolAccess(agentCfg, opts)
+		md.ReachableMCPs = access.reachableMCPs(mcps)
+		activeAgents = append(activeAgents, md)
 	}
 	// Sort for deterministic prompt output.
 	slices.SortFunc(activeAgents, func(a, b prompt.AgentMD) int {

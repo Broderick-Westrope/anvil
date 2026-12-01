@@ -3,6 +3,8 @@ package prompt
 import (
 	"bytes"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -52,6 +54,12 @@ type AgentMD struct {
 	// nil values mean all tools from that server, non-nil values restrict
 	// to specific tools.
 	MCPs map[string][]string
+
+	// ReachableMCPs is what the orchestrator is told about the agent's MCP
+	// access: the configured servers it can use, mapped to its allowed tools
+	// (nil for all). The coordinator resolves it from config; nil means
+	// nothing is said, unlike MCPs, where nil means unrestricted.
+	ReachableMCPs map[string][]string
 
 	// RoutingHint is a short routing rule for the orchestrator's delegation
 	// workflow (e.g. "Route deep reasoning to @oracle."). Empty means no
@@ -174,10 +182,29 @@ func BuildAgentsBlock(agents []AgentMD) string {
 		if a.DontDelegateWhen != "" {
 			sb.WriteString("- Don't delegate when: " + a.DontDelegateWhen + "\n")
 		}
+		if a.ReachableMCPs != nil {
+			sb.WriteString("- MCP servers: " + describeMCPs(a.ReachableMCPs) + "\n")
+		}
 		sb.WriteString("\n")
 	}
 	sb.WriteString("</Agents>")
 	return sb.String()
+}
+
+// describeMCPs lists the servers an agent can reach, naming the tools when
+// it is limited to some of a server's tools, so the orchestrator doesn't
+// delegate work that needs a server the agent can't use.
+func describeMCPs(mcps map[string][]string) string {
+	if len(mcps) == 0 {
+		return "none"
+	}
+	servers := slices.Sorted(maps.Keys(mcps))
+	for i, server := range servers {
+		if serverTools := mcps[server]; len(serverTools) > 0 {
+			servers[i] = server + " (only " + strings.Join(serverTools, ", ") + ")"
+		}
+	}
+	return strings.Join(servers, ", ")
 }
 
 // BuildDelegationWorkflow generates the <Workflow> block for the orchestrator
@@ -217,6 +244,11 @@ func BuildDelegationWorkflow(agents []AgentMD) string {
 	sb.WriteString("     faster search, bounded implementation, adversarial review).\n\n")
 
 	sb.WriteString("3. **Delegation Check** — If delegating, verify the target agent is available.\n")
+	listsMCPs := slices.ContainsFunc(agents, func(a AgentMD) bool { return a.ReachableMCPs != nil })
+	if listsMCPs {
+		sb.WriteString("   Check it can reach every MCP server the task needs (its MCP servers line\n")
+		sb.WriteString("   in <Agents>); if it can't, pick an agent that can, or do that part yourself.\n")
+	}
 	if agentList != "" {
 		sb.WriteString("   Available agents: ")
 		sb.WriteString(agentList)

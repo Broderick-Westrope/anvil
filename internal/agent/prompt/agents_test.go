@@ -215,6 +215,22 @@ func TestBuildDelegationWorkflow(t *testing.T) {
 	})
 }
 
+func TestBuildDelegationWorkflow_MCPCheck(t *testing.T) {
+	t.Parallel()
+
+	t.Run("asks for an MCP check when agents list servers", func(t *testing.T) {
+		t.Parallel()
+		result := BuildDelegationWorkflow([]AgentMD{{Name: "fixer", ReachableMCPs: map[string][]string{"muninn": nil}}})
+		require.Contains(t, result, "if it can't, pick an agent that can, or do that part yourself")
+	})
+
+	t.Run("no MCP check when no agent lists servers", func(t *testing.T) {
+		t.Parallel()
+		result := BuildDelegationWorkflow([]AgentMD{{Name: "fixer"}})
+		require.NotContains(t, result, "MCP server")
+	})
+}
+
 func TestParseAgentMD_FullFrontmatter(t *testing.T) {
 	t.Parallel()
 
@@ -279,6 +295,38 @@ func TestBuildAgentsBlock_UsesRoutingNotBody(t *testing.T) {
 	// Optional fields absent on fixer should not produce empty lines with labels.
 	require.NotContains(t, result, "- Delegate when: \n")
 	require.NotContains(t, result, "- Don't delegate when: \n")
+}
+
+func TestBuildAgentsBlock_MCPServers(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		mcps map[string][]string
+		want string
+		omit bool
+	}{
+		"nil MCPs gets no line": {mcps: nil, omit: true},
+		"no servers says none":  {mcps: map[string][]string{}, want: "- MCP servers: none\n"},
+		"servers sorted by name": {
+			mcps: map[string][]string{"muninn": nil, "datadog": nil},
+			want: "- MCP servers: datadog, muninn\n",
+		},
+		"tool lists named": {
+			mcps: map[string][]string{"muninn": nil, "launchdarkly": {"get-flags", "get-projects"}},
+			want: "- MCP servers: launchdarkly (only get-flags, get-projects), muninn\n",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			result := BuildAgentsBlock([]AgentMD{{Name: "fixer", Role: "Implementer.", ReachableMCPs: tc.mcps}})
+			if tc.omit {
+				require.NotContains(t, result, "MCP servers")
+				return
+			}
+			require.Contains(t, result, tc.want)
+		})
+	}
 }
 
 func TestParseAgentMD_CapabilityFields(t *testing.T) {

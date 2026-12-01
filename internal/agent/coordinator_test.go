@@ -1719,3 +1719,24 @@ func TestBuildAgentChecksDiagramsOnlyForTheOrchestratorWithDiagramFixOn(t *testi
 		})
 	}
 }
+
+func TestOrchestratorPromptListsReachableMCPServers(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	c, _ := newReloadTestCoordinator(t, env)
+	c.cfg.Config().MCP = config.MCPs{
+		"muninn": {Type: config.MCPStdio},
+		"slack":  {Type: config.MCPHttp, Disabled: true},
+	}
+	helper := c.agentConfigs["helper"]
+	helper.AllowedMCP = map[string][]string{"muninn": {"grep"}, "slack": nil}
+	c.agentConfigs["helper"] = helper
+
+	p, err := c.buildPrompt(config.AgentOrchestrator, c.agentConfigs[config.AgentOrchestrator])
+	require.NoError(t, err)
+	built, err := p.Build(t.Context(), reloadTestProvider, reloadTestModel, c.cfg)
+	require.NoError(t, err)
+
+	require.Contains(t, built, "@helper\n- Role: helps\n- MCP servers: muninn (only grep)\n")
+	require.Contains(t, built, "can reach every MCP server the task needs")
+}
