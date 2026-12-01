@@ -149,6 +149,10 @@ type Service interface {
 	Deny(permission PermissionRequest, reason string)
 	Request(ctx context.Context, opts CreatePermissionRequest) (RequestResult, error)
 	AutoApproveSession(sessionID string)
+	// InheritAutoApproveSession auto-approves childID when parentID is
+	// auto-approved, so a subagent of an unattended run never waits on a
+	// prompt nobody can answer.
+	InheritAutoApproveSession(parentID, childID string)
 	RevokeAutoApproveSession(sessionID string)
 	SetYoloLevel(level config.YoloLevel)
 	YoloLevel() config.YoloLevel
@@ -555,6 +559,14 @@ func (s *permissionService) requestDir(path string) string {
 func (s *permissionService) AutoApproveSession(sessionID string) {
 	s.autoApproveSessionsMu.Lock()
 	s.autoApproveSessions[sessionID] = true
+	s.autoApproveSessionsMu.Unlock()
+}
+
+func (s *permissionService) InheritAutoApproveSession(parentID, childID string) {
+	s.autoApproveSessionsMu.Lock()
+	if s.autoApproveSessions[parentID] {
+		s.autoApproveSessions[childID] = true
+	}
 	s.autoApproveSessionsMu.Unlock()
 }
 

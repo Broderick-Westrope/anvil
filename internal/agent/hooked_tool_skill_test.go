@@ -43,6 +43,7 @@ func (f *fakeHookPermissionService) Request(ctx context.Context, req permission.
 func (f *fakeHookPermissionService) Grant(permission.PermissionRequest)        {}
 func (f *fakeHookPermissionService) Deny(permission.PermissionRequest, string) {}
 func (f *fakeHookPermissionService) AutoApproveSession(string)                 {}
+func (f *fakeHookPermissionService) InheritAutoApproveSession(string, string)  {}
 func (f *fakeHookPermissionService) RevokeAutoApproveSession(string)           {}
 func (f *fakeHookPermissionService) SetYoloLevel(config.YoloLevel)             {}
 func (f *fakeHookPermissionService) YoloLevel() config.YoloLevel               { return config.YoloOff }

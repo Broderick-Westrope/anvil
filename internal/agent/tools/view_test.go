@@ -240,6 +240,8 @@ func (m *mockViewPermissionService) Deny(req permission.PermissionRequest, reaso
 
 func (m *mockViewPermissionService) AutoApproveSession(sessionID string) {}
 
+func (m *mockViewPermissionService) InheritAutoApproveSession(string, string) {}
+
 func (m *mockViewPermissionService) RevokeAutoApproveSession(sessionID string) {}
 
 func (m *mockViewPermissionService) SetYoloLevel(level config.YoloLevel) {}
