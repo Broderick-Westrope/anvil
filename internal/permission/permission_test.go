@@ -359,8 +359,8 @@ func TestInheritAutoApproveSession(t *testing.T) {
 		approveParent, approveChild bool
 		want                        bool
 	}{
-		"auto-approved parent":                     {approveParent: true, want: true},
-		"unknown parent":                           {want: false},
+		"auto-approved parent":                       {approveParent: true, want: true},
+		"unknown parent":                             {want: false},
 		"unapproved parent leaves an approved child": {approveChild: true, want: true},
 	}
 	for name, tc := range tests {
