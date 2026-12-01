@@ -86,15 +86,22 @@ func (a toolAccess) allowsMCPServer(server string) bool {
 //   - A server that failed to connect, or was toggled from the MCP palette,
 //     keeps its listing.
 //   - Server-wide enabled_tools and disabled_tools are not applied.
+//   - The orchestrator's own reach isn't shown; the step-3 advice to do the
+//     work itself assumes it is unrestricted, as it is by default.
 func (a toolAccess) reachableMCPs(mcps config.MCPs) map[string][]string {
 	canCallCatalogue := a.allowsCatalogueTool(tools.CallMCPToolToolName)
 	var reachable map[string][]string
 	for server, mcp := range mcps {
-		if !mcp.Disabled && reachable == nil {
+		if mcp.Disabled {
+			continue
+		}
+		// Allocating on the first enabled server keeps the result nil when
+		// none is enabled, so the prompt says nothing rather than "none".
+		if reachable == nil {
 			reachable = map[string][]string{}
 		}
 		reachableRoute := canCallCatalogue || listedDirectByConfig(server, mcp)
-		if !mcp.Disabled && reachableRoute && a.allowsMCPServer(server) {
+		if reachableRoute && a.allowsMCPServer(server) {
 			reachable[server] = a.allowedMCP[server]
 		}
 	}

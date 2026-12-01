@@ -42,7 +42,8 @@ type mcpRoutes map[string]mcpRoute
 
 // deriveMCPRoutes applies the route rule to every enabled server in the
 // snapshot except Docker MCP, which is listed directly however it was
-// enabled.
+// enabled. listedDirectByConfig mirrors the config-only part of this rule
+// for the orchestrator's prompt; change both together.
 func deriveMCPRoutes(snap map[string]toolsmcp.ServerSnapshot) mcpRoutes {
 	routes := mcpRoutes{}
 	for name, server := range snap {

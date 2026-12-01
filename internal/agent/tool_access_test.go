@@ -55,7 +55,7 @@ func TestToolAccessReachableMCPs(t *testing.T) {
 			mcps: configured,
 			want: map[string][]string{"launchdarkly": nil, "muninn": nil},
 		},
-		"without call_mcp_tool only servers routed direct by config are reachable, under-reporting auto": {
+		"without call_mcp_tool only servers routed direct by config are reachable": {
 			agent: config.Agent{AllowedTools: []string{"!call_mcp_tool"}},
 			mcps:  configured,
 			want:  map[string][]string{"muninn": nil},
