@@ -281,6 +281,38 @@ func TestBuildAgentsBlock_UsesRoutingNotBody(t *testing.T) {
 	require.NotContains(t, result, "- Don't delegate when: \n")
 }
 
+func TestBuildAgentsBlock_MCPServers(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		mcps map[string][]string
+		want string
+		omit bool
+	}{
+		"unrestricted agent gets no line": {mcps: nil, omit: true},
+		"no servers says none":            {mcps: map[string][]string{}, want: "- MCP servers: none\n"},
+		"servers sorted by name": {
+			mcps: map[string][]string{"muninn": nil, "datadog": nil},
+			want: "- MCP servers: datadog, muninn\n",
+		},
+		"tool lists named": {
+			mcps: map[string][]string{"muninn": nil, "launchdarkly": {"get-flags", "get-projects"}},
+			want: "- MCP servers: launchdarkly (only get-flags, get-projects), muninn\n",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			result := BuildAgentsBlock([]AgentMD{{Name: "fixer", Role: "Implementer.", MCPs: tc.mcps}})
+			if tc.omit {
+				require.NotContains(t, result, "MCP servers")
+				return
+			}
+			require.Contains(t, result, tc.want)
+		})
+	}
+}
+
 func TestParseAgentMD_CapabilityFields(t *testing.T) {
 	t.Parallel()
 

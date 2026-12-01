@@ -3,6 +3,8 @@ package prompt
 import (
 	"bytes"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -174,10 +176,29 @@ func BuildAgentsBlock(agents []AgentMD) string {
 		if a.DontDelegateWhen != "" {
 			sb.WriteString("- Don't delegate when: " + a.DontDelegateWhen + "\n")
 		}
+		if a.MCPs != nil {
+			sb.WriteString("- MCP servers: " + describeMCPs(a.MCPs) + "\n")
+		}
 		sb.WriteString("\n")
 	}
 	sb.WriteString("</Agents>")
 	return sb.String()
+}
+
+// describeMCPs lists the servers an agent can reach, naming the tools when
+// it is limited to some of a server's tools, so the orchestrator doesn't
+// delegate work that needs a server the agent can't use.
+func describeMCPs(mcps map[string][]string) string {
+	if len(mcps) == 0 {
+		return "none"
+	}
+	servers := slices.Sorted(maps.Keys(mcps))
+	for i, server := range servers {
+		if serverTools := mcps[server]; len(serverTools) > 0 {
+			servers[i] = server + " (only " + strings.Join(serverTools, ", ") + ")"
+		}
+	}
+	return strings.Join(servers, ", ")
 }
 
 // BuildDelegationWorkflow generates the <Workflow> block for the orchestrator
