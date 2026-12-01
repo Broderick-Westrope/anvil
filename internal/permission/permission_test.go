@@ -379,7 +379,12 @@ func TestInheritAutoApproveSession(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 			defer cancel()
 			result, err := service.Request(ctx, CreatePermissionRequest{SessionID: "child", ToolName: "ls", Action: "list", Path: "/elsewhere"})
-			require.Equal(t, tc.want, err == nil && result.Granted)
+			if !tc.want {
+				require.ErrorIs(t, err, context.DeadlineExceeded, "the request waits for a human")
+				return
+			}
+			require.NoError(t, err)
+			require.True(t, result.Granted)
 		})
 	}
 }
