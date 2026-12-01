@@ -52,7 +52,9 @@ type AgentMD struct {
 	// MCPs is the allowed MCP servers and tools. nil means all MCPs
 	// (unrestricted), empty map means no MCPs. Map keys are server names;
 	// nil values mean all tools from that server, non-nil values restrict
-	// to specific tools.
+	// to specific tools. BuildAgentsBlock lists the map as the agent's MCP
+	// servers and says nothing for nil, so callers resolve unrestricted
+	// access to concrete server names first.
 	MCPs map[string][]string
 
 	// RoutingHint is a short routing rule for the orchestrator's delegation

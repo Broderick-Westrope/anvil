@@ -305,8 +305,8 @@ func TestBuildAgentsBlock_MCPServers(t *testing.T) {
 		want string
 		omit bool
 	}{
-		"unrestricted agent gets no line": {mcps: nil, omit: true},
-		"no servers says none":            {mcps: map[string][]string{}, want: "- MCP servers: none\n"},
+		"nil MCPs gets no line": {mcps: nil, omit: true},
+		"no servers says none":  {mcps: map[string][]string{}, want: "- MCP servers: none\n"},
 		"servers sorted by name": {
 			mcps: map[string][]string{"muninn": nil, "datadog": nil},
 			want: "- MCP servers: datadog, muninn\n",
