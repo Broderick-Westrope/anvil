@@ -1032,8 +1032,11 @@ func buildOrchestratorBlocksFromState(
 // reachableMCPs narrows an agent's allowed MCP servers to those configured
 // and enabled; a nil allowed map means every one of them. It returns nil,
 // which the Agents block leaves unsaid, when no server is configured at all.
-// Server-wide enabled_tools and disabled_tools are not applied, so a listed
-// tool may still be filtered out.
+// It reads config, not connection state, so the prompt stays stable: a server
+// that failed to connect is still listed, and one toggled from the MCP palette
+// keeps its listing until the prompt is next built. Server-wide enabled_tools
+// and disabled_tools are not applied, so a listed tool may still be filtered
+// out.
 func reachableMCPs(allowed map[string][]string, mcps config.MCPs) map[string][]string {
 	if len(mcps) == 0 {
 		return nil
