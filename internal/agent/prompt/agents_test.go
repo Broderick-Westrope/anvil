@@ -215,6 +215,22 @@ func TestBuildDelegationWorkflow(t *testing.T) {
 	})
 }
 
+func TestBuildDelegationWorkflow_MCPCheck(t *testing.T) {
+	t.Parallel()
+
+	t.Run("asks for an MCP check when agents list servers", func(t *testing.T) {
+		t.Parallel()
+		result := BuildDelegationWorkflow([]AgentMD{{Name: "fixer", MCPs: map[string][]string{"muninn": nil}}})
+		require.Contains(t, result, "can reach every MCP server the task needs")
+	})
+
+	t.Run("no MCP check when no agent lists servers", func(t *testing.T) {
+		t.Parallel()
+		result := BuildDelegationWorkflow([]AgentMD{{Name: "fixer"}})
+		require.NotContains(t, result, "MCP server")
+	})
+}
+
 func TestParseAgentMD_FullFrontmatter(t *testing.T) {
 	t.Parallel()
 

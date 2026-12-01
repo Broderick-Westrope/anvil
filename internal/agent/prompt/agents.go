@@ -238,6 +238,11 @@ func BuildDelegationWorkflow(agents []AgentMD) string {
 	sb.WriteString("     faster search, bounded implementation, adversarial review).\n\n")
 
 	sb.WriteString("3. **Delegation Check** — If delegating, verify the target agent is available.\n")
+	listsMCPs := slices.ContainsFunc(agents, func(a AgentMD) bool { return a.MCPs != nil })
+	if listsMCPs {
+		sb.WriteString("   Check it can reach every MCP server the task needs (its MCP servers line\n")
+		sb.WriteString("   in <Agents>); if no agent can, do that part yourself.\n")
+	}
 	if agentList != "" {
 		sb.WriteString("   Available agents: ")
 		sb.WriteString(agentList)

@@ -1754,7 +1754,11 @@ func TestOrchestratorBlocksListReachableMCPServers(t *testing.T) {
 			mcps:    configured,
 			want:    "- MCP servers: none\n",
 		},
-		"unrestricted agent gets no line": {allowed: nil, mcps: configured, omit: true},
+		"unrestricted agent lists every enabled server": {
+			allowed: nil,
+			mcps:    configured,
+			want:    "- MCP servers: launchdarkly, muninn\n",
+		},
 		"no configured servers gets no line": {
 			allowed: map[string][]string{"muninn": nil},
 			omit:    true,
