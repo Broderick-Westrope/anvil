@@ -1719,3 +1719,60 @@ func TestBuildAgentChecksDiagramsOnlyForTheOrchestratorWithDiagramFixOn(t *testi
 		})
 	}
 }
+
+func TestOrchestratorBlocksListReachableMCPServers(t *testing.T) {
+	t.Parallel()
+	configured := config.MCPs{
+		"muninn":       {Type: config.MCPStdio},
+		"launchdarkly": {Type: config.MCPHttp},
+		"slack":        {Type: config.MCPHttp, Disabled: true},
+	}
+
+	tests := map[string]struct {
+		allowed map[string][]string
+		mcps    config.MCPs
+		want    string
+		omit    bool
+	}{
+		"servers the agent lists but nobody configured are left out": {
+			allowed: map[string][]string{"muninn": nil, "notion": nil},
+			mcps:    configured,
+			want:    "- MCP servers: muninn\n",
+		},
+		"disabled servers are left out": {
+			allowed: map[string][]string{"muninn": nil, "slack": nil},
+			mcps:    configured,
+			want:    "- MCP servers: muninn\n",
+		},
+		"tool limits are kept": {
+			allowed: map[string][]string{"launchdarkly": {"get-flags"}},
+			mcps:    configured,
+			want:    "- MCP servers: launchdarkly (only get-flags)\n",
+		},
+		"no reachable servers says none": {
+			allowed: map[string][]string{"notion": nil},
+			mcps:    configured,
+			want:    "- MCP servers: none\n",
+		},
+		"unrestricted agent gets no line": {allowed: nil, mcps: configured, omit: true},
+		"no configured servers gets no line": {
+			allowed: map[string][]string{"muninn": nil},
+			omit:    true,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mds := map[string]prompt.AgentMD{"fixer": {Name: "fixer", MCPs: map[string][]string{"launchdarkly": nil}}}
+			cfgs := map[string]config.Agent{"fixer": {AllowedMCP: tc.allowed}}
+
+			block, _ := buildOrchestratorBlocksFromState(mds, cfgs, tc.mcps)
+
+			if tc.omit {
+				require.NotContains(t, block, "MCP servers")
+				return
+			}
+			require.Contains(t, block, tc.want)
+		})
+	}
+}

@@ -978,7 +978,7 @@ func (c *coordinator) buildPromptWithState(
 
 	if agentName == config.AgentOrchestrator {
 		// Build agents block and delegation workflow from parsed .md files.
-		agentsBlock, delegationWorkflow := buildOrchestratorBlocksFromState(agentMDs, agentConfigs)
+		agentsBlock, delegationWorkflow := buildOrchestratorBlocksFromState(agentMDs, agentConfigs, c.cfg.Config().MCP)
 		opts = append(
 			opts,
 			prompt.WithAgentsBlock(agentsBlock),
@@ -1001,30 +1001,48 @@ func (c *coordinator) buildPromptWithState(
 	return specialistPrompt(opts...)
 }
 
-// buildOrchestratorBlocks generates the AgentsBlock and DelegationWorkflow
-// strings for the orchestrator prompt from the parsed agent .md files,
-// excluding agents that are not in the active agentConfigs.
-func (c *coordinator) buildOrchestratorBlocks() (agentsBlock, delegationWorkflow string) {
-	return buildOrchestratorBlocksFromState(c.agentMDs, c.agentConfigs)
-}
-
+// buildOrchestratorBlocksFromState generates the AgentsBlock and
+// DelegationWorkflow strings for the orchestrator prompt from the parsed
+// agent .md files, excluding agents that are not in the active agentConfigs.
+// Each agent's MCP servers come from its config, which anvil.json can
+// override, limited to the servers configured and enabled in mcps.
 func buildOrchestratorBlocksFromState(
 	agentMDs map[string]prompt.AgentMD,
 	agentConfigs map[string]config.Agent,
+	mcps config.MCPs,
 ) (agentsBlock, delegationWorkflow string) {
 	activeAgents := make([]prompt.AgentMD, 0, len(agentMDs))
 	for name, md := range agentMDs {
 		// Only include agents that are configured, not the orchestrator
 		// itself, and not branch summarizers, which the user runs.
-		if _, ok := agentConfigs[name]; ok && name != config.AgentOrchestrator && !md.BranchSummarizer {
-			activeAgents = append(activeAgents, md)
+		agentCfg, ok := agentConfigs[name]
+		if !ok || name == config.AgentOrchestrator || md.BranchSummarizer {
+			continue
 		}
+		md.MCPs = reachableMCPs(agentCfg.AllowedMCP, mcps)
+		activeAgents = append(activeAgents, md)
 	}
 	// Sort for deterministic prompt output.
 	slices.SortFunc(activeAgents, func(a, b prompt.AgentMD) int {
 		return strings.Compare(a.Name, b.Name)
 	})
 	return prompt.BuildAgentsBlock(activeAgents), prompt.BuildDelegationWorkflow(activeAgents)
+}
+
+// reachableMCPs narrows an agent's allowed MCP servers to those configured
+// and enabled. It returns nil, which the Agents block leaves unsaid, when the
+// agent is unrestricted or no server is configured at all.
+func reachableMCPs(allowed map[string][]string, mcps config.MCPs) map[string][]string {
+	if allowed == nil || len(mcps) == 0 {
+		return nil
+	}
+	reachable := make(map[string][]string, len(allowed))
+	for server, serverTools := range allowed {
+		if mcp, ok := mcps[server]; ok && !mcp.Disabled {
+			reachable[server] = serverTools
+		}
+	}
+	return reachable
 }
 
 // getOrBuildAgent returns a cached sub-agent by name or lazily builds one.
