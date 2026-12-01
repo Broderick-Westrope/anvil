@@ -120,7 +120,11 @@ it on.
 
 Values are `off` (the default), `standard` and `full`. `--yolo`,
 `--yolo=full` and `--yolo=false` override it for one run, and `anvil run`
-ignores it.
+ignores it. `anvil run` approves every request in its session instead,
+including the sessions of subagents it starts, since nobody is there to
+answer a prompt. Rules aren't consulted there, `deny` rules included, so
+limit an unattended run with a `PreToolUse` hook; subagents don't run
+hooks, so the hook also has to limit which agents the run may delegate to.
 
 ## Bouncer
 
