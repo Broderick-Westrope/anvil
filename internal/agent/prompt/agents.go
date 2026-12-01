@@ -52,10 +52,14 @@ type AgentMD struct {
 	// MCPs is the allowed MCP servers and tools. nil means all MCPs
 	// (unrestricted), empty map means no MCPs. Map keys are server names;
 	// nil values mean all tools from that server, non-nil values restrict
-	// to specific tools. BuildAgentsBlock lists the map as the agent's MCP
-	// servers and says nothing for nil, so callers resolve unrestricted
-	// access to concrete server names first.
+	// to specific tools.
 	MCPs map[string][]string
+
+	// ReachableMCPs is what the orchestrator is told about the agent's MCP
+	// access: the configured servers it can use, mapped to its allowed tools
+	// (nil for all). The coordinator resolves it from config; nil means
+	// nothing is said, unlike MCPs, where nil means unrestricted.
+	ReachableMCPs map[string][]string
 
 	// RoutingHint is a short routing rule for the orchestrator's delegation
 	// workflow (e.g. "Route deep reasoning to @oracle."). Empty means no
@@ -178,8 +182,8 @@ func BuildAgentsBlock(agents []AgentMD) string {
 		if a.DontDelegateWhen != "" {
 			sb.WriteString("- Don't delegate when: " + a.DontDelegateWhen + "\n")
 		}
-		if a.MCPs != nil {
-			sb.WriteString("- MCP servers: " + describeMCPs(a.MCPs) + "\n")
+		if a.ReachableMCPs != nil {
+			sb.WriteString("- MCP servers: " + describeMCPs(a.ReachableMCPs) + "\n")
 		}
 		sb.WriteString("\n")
 	}
@@ -240,10 +244,10 @@ func BuildDelegationWorkflow(agents []AgentMD) string {
 	sb.WriteString("     faster search, bounded implementation, adversarial review).\n\n")
 
 	sb.WriteString("3. **Delegation Check** — If delegating, verify the target agent is available.\n")
-	listsMCPs := slices.ContainsFunc(agents, func(a AgentMD) bool { return a.MCPs != nil })
+	listsMCPs := slices.ContainsFunc(agents, func(a AgentMD) bool { return a.ReachableMCPs != nil })
 	if listsMCPs {
 		sb.WriteString("   Check it can reach every MCP server the task needs (its MCP servers line\n")
-		sb.WriteString("   in <Agents>); if no agent can, do that part yourself.\n")
+		sb.WriteString("   in <Agents>); if it can't, pick an agent that can, or do that part yourself.\n")
 	}
 	if agentList != "" {
 		sb.WriteString("   Available agents: ")

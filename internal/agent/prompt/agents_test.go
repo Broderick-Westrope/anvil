@@ -220,8 +220,8 @@ func TestBuildDelegationWorkflow_MCPCheck(t *testing.T) {
 
 	t.Run("asks for an MCP check when agents list servers", func(t *testing.T) {
 		t.Parallel()
-		result := BuildDelegationWorkflow([]AgentMD{{Name: "fixer", MCPs: map[string][]string{"muninn": nil}}})
-		require.Contains(t, result, "can reach every MCP server the task needs")
+		result := BuildDelegationWorkflow([]AgentMD{{Name: "fixer", ReachableMCPs: map[string][]string{"muninn": nil}}})
+		require.Contains(t, result, "if it can't, pick an agent that can, or do that part yourself")
 	})
 
 	t.Run("no MCP check when no agent lists servers", func(t *testing.T) {
@@ -319,7 +319,7 @@ func TestBuildAgentsBlock_MCPServers(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			result := BuildAgentsBlock([]AgentMD{{Name: "fixer", Role: "Implementer.", MCPs: tc.mcps}})
+			result := BuildAgentsBlock([]AgentMD{{Name: "fixer", Role: "Implementer.", ReachableMCPs: tc.mcps}})
 			if tc.omit {
 				require.NotContains(t, result, "MCP servers")
 				return

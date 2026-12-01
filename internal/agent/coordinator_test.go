@@ -1720,63 +1720,23 @@ func TestBuildAgentChecksDiagramsOnlyForTheOrchestratorWithDiagramFixOn(t *testi
 	}
 }
 
-func TestOrchestratorBlocksListReachableMCPServers(t *testing.T) {
+func TestOrchestratorPromptListsReachableMCPServers(t *testing.T) {
 	t.Parallel()
-	configured := config.MCPs{
-		"muninn":       {Type: config.MCPStdio},
-		"launchdarkly": {Type: config.MCPHttp},
-		"slack":        {Type: config.MCPHttp, Disabled: true},
+	env := testEnv(t)
+	c, _ := newReloadTestCoordinator(t, env)
+	c.cfg.Config().MCP = config.MCPs{
+		"muninn": {Type: config.MCPStdio},
+		"slack":  {Type: config.MCPHttp, Disabled: true},
 	}
+	helper := c.agentConfigs["helper"]
+	helper.AllowedMCP = map[string][]string{"muninn": {"grep"}, "slack": nil}
+	c.agentConfigs["helper"] = helper
 
-	tests := map[string]struct {
-		allowed map[string][]string
-		mcps    config.MCPs
-		want    string
-		omit    bool
-	}{
-		"servers the agent lists but nobody configured are left out": {
-			allowed: map[string][]string{"muninn": nil, "notion": nil},
-			mcps:    configured,
-			want:    "- MCP servers: muninn\n",
-		},
-		"disabled servers are left out": {
-			allowed: map[string][]string{"muninn": nil, "slack": nil},
-			mcps:    configured,
-			want:    "- MCP servers: muninn\n",
-		},
-		"tool limits are kept": {
-			allowed: map[string][]string{"launchdarkly": {"get-flags"}},
-			mcps:    configured,
-			want:    "- MCP servers: launchdarkly (only get-flags)\n",
-		},
-		"no reachable servers says none": {
-			allowed: map[string][]string{"notion": nil},
-			mcps:    configured,
-			want:    "- MCP servers: none\n",
-		},
-		"unrestricted agent lists every enabled server": {
-			allowed: nil,
-			mcps:    configured,
-			want:    "- MCP servers: launchdarkly, muninn\n",
-		},
-		"no configured servers gets no line": {
-			allowed: map[string][]string{"muninn": nil},
-			omit:    true,
-		},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			mds := map[string]prompt.AgentMD{"fixer": {Name: "fixer", MCPs: map[string][]string{"launchdarkly": nil}}}
-			cfgs := map[string]config.Agent{"fixer": {AllowedMCP: tc.allowed}}
+	p, err := c.buildPrompt(config.AgentOrchestrator, c.agentConfigs[config.AgentOrchestrator])
+	require.NoError(t, err)
+	built, err := p.Build(t.Context(), reloadTestProvider, reloadTestModel, c.cfg)
+	require.NoError(t, err)
 
-			block, _ := buildOrchestratorBlocksFromState(mds, cfgs, tc.mcps)
-
-			if tc.omit {
-				require.NotContains(t, block, "MCP servers")
-				return
-			}
-			require.Contains(t, block, tc.want)
-		})
-	}
+	require.Contains(t, built, "@helper\n- Role: helps\n- MCP servers: muninn (only grep)\n")
+	require.Contains(t, built, "can reach every MCP server the task needs")
 }

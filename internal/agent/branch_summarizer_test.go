@@ -40,7 +40,7 @@ func TestOrchestratorBlocksListOnlyDelegableAgents(t *testing.T) {
 	}
 	cfgs := map[string]config.Agent{"helper": {}, "summarizer": {}, config.AgentOrchestrator: {}}
 
-	block, _ := buildOrchestratorBlocksFromState(mds, cfgs, nil)
+	block, _ := buildOrchestratorBlocksFromState(mds, cfgs, nil, nil)
 
 	require.Equal(t, prompt.BuildAgentsBlock([]prompt.AgentMD{mds["helper"]}), block)
 }

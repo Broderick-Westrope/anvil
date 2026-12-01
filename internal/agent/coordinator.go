@@ -978,7 +978,7 @@ func (c *coordinator) buildPromptWithState(
 
 	if agentName == config.AgentOrchestrator {
 		// Build agents block and delegation workflow from parsed .md files.
-		agentsBlock, delegationWorkflow := buildOrchestratorBlocksFromState(agentMDs, agentConfigs, c.cfg.Config().MCP)
+		agentsBlock, delegationWorkflow := buildOrchestratorBlocksFromState(agentMDs, agentConfigs, c.cfg.Config().MCP, c.cfg.Config().Options)
 		opts = append(
 			opts,
 			prompt.WithAgentsBlock(agentsBlock),
@@ -1004,12 +1004,13 @@ func (c *coordinator) buildPromptWithState(
 // buildOrchestratorBlocksFromState generates the AgentsBlock and
 // DelegationWorkflow strings for the orchestrator prompt from the parsed
 // agent .md files, excluding agents that are not in the active agentConfigs.
-// Each agent's MCP servers come from its config, which anvil.json can
-// override, limited to the servers configured and enabled in mcps.
+// Each agent's MCP servers follow the same access rules as its tools, so
+// anvil.json overrides apply, limited to the servers configured in mcps.
 func buildOrchestratorBlocksFromState(
 	agentMDs map[string]prompt.AgentMD,
 	agentConfigs map[string]config.Agent,
 	mcps config.MCPs,
+	opts *config.Options,
 ) (agentsBlock, delegationWorkflow string) {
 	activeAgents := make([]prompt.AgentMD, 0, len(agentMDs))
 	for name, md := range agentMDs {
@@ -1019,7 +1020,9 @@ func buildOrchestratorBlocksFromState(
 		if !ok || name == config.AgentOrchestrator || md.BranchSummarizer {
 			continue
 		}
-		md.MCPs = reachableMCPs(agentCfg.AllowedMCP, mcps)
+		// buildTools reports an invalid AllowedTools filter.
+		access, _ := newToolAccess(agentCfg, opts)
+		md.ReachableMCPs = access.reachableMCPs(mcps)
 		activeAgents = append(activeAgents, md)
 	}
 	// Sort for deterministic prompt output.
@@ -1027,32 +1030,6 @@ func buildOrchestratorBlocksFromState(
 		return strings.Compare(a.Name, b.Name)
 	})
 	return prompt.BuildAgentsBlock(activeAgents), prompt.BuildDelegationWorkflow(activeAgents)
-}
-
-// reachableMCPs narrows an agent's allowed MCP servers to those configured
-// and enabled; a nil allowed map means every one of them. It returns nil,
-// which the Agents block leaves unsaid, when no server is configured at all.
-// It reads config, not connection state, so the prompt stays stable: a server
-// that failed to connect is still listed, and one toggled from the MCP palette
-// keeps its listing until the prompt is next built. Server-wide enabled_tools
-// and disabled_tools are not applied, so a listed tool may still be filtered
-// out.
-func reachableMCPs(allowed map[string][]string, mcps config.MCPs) map[string][]string {
-	if len(mcps) == 0 {
-		return nil
-	}
-	reachable := make(map[string][]string, len(mcps))
-	for server, mcp := range mcps {
-		if mcp.Disabled {
-			continue
-		}
-		if allowed == nil {
-			reachable[server] = nil
-		} else if serverTools, ok := allowed[server]; ok {
-			reachable[server] = serverTools
-		}
-	}
-	return reachable
 }
 
 // getOrBuildAgent returns a cached sub-agent by name or lazily builds one.
