@@ -75,23 +75,25 @@ func (a toolAccess) allowsMCPServer(server string) bool {
 	return ok
 }
 
-// reachableMCPs returns the servers in mcps the agent can use, each mapped
-// to its allowed tools (nil for all), for the orchestrator to route by. A
-// server is left out when disabled, outside AllowedMCP, or reached only
-// through the catalogue while call_mcp_tool is denied; a server routed direct
-// only by "auto" counts as catalogue here, so that case under-reports. It
-// reads config, not connection state, so the prompt stays stable: a server
-// that failed to connect or was toggled from the MCP palette keeps its
-// listing. Server-wide enabled_tools and disabled_tools are not applied. It
-// returns nil when no server is configured.
+// reachableMCPs returns the enabled servers in mcps the agent can use, each
+// mapped to its allowed tools (nil for all), for the orchestrator to route
+// by, or nil when no server is enabled. A server is left out when it is
+// outside AllowedMCP, or reached only through the catalogue while
+// call_mcp_tool is denied. It reads config, not connection state, so the
+// prompt stays stable. Known gaps:
+//   - A server routed direct only by "auto" counts as catalogue, so an agent
+//     without call_mcp_tool may be under-reported.
+//   - A server that failed to connect, or was toggled from the MCP palette,
+//     keeps its listing.
+//   - Server-wide enabled_tools and disabled_tools are not applied.
 func (a toolAccess) reachableMCPs(mcps config.MCPs) map[string][]string {
-	if len(mcps) == 0 {
-		return nil
-	}
 	canCallCatalogue := a.allowsCatalogueTool(tools.CallMCPToolToolName)
-	reachable := map[string][]string{}
+	var reachable map[string][]string
 	for server, mcp := range mcps {
-		reachableRoute := canCallCatalogue || mcp.Route == config.MCPRouteDirect
+		if !mcp.Disabled && reachable == nil {
+			reachable = map[string][]string{}
+		}
+		reachableRoute := canCallCatalogue || listedDirectByConfig(server, mcp)
 		if !mcp.Disabled && reachableRoute && a.allowsMCPServer(server) {
 			reachable[server] = a.allowedMCP[server]
 		}

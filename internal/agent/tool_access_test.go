@@ -55,7 +55,7 @@ func TestToolAccessReachableMCPs(t *testing.T) {
 			mcps: configured,
 			want: map[string][]string{"launchdarkly": nil, "muninn": nil},
 		},
-		"without call_mcp_tool only servers routed direct are reachable": {
+		"without call_mcp_tool only servers routed direct by config are reachable, under-reporting auto": {
 			agent: config.Agent{AllowedTools: []string{"!call_mcp_tool"}},
 			mcps:  configured,
 			want:  map[string][]string{"muninn": nil},
@@ -68,6 +68,15 @@ func TestToolAccessReachableMCPs(t *testing.T) {
 		"no configured servers is nil": {
 			agent: config.Agent{AllowedMCP: map[string][]string{"muninn": nil}},
 			want:  nil,
+		},
+		"every server disabled is nil": {
+			mcps: config.MCPs{"slack": {Type: config.MCPHttp, Disabled: true}},
+			want: nil,
+		},
+		"docker is listed direct, so it stays reachable without call_mcp_tool": {
+			agent: config.Agent{AllowedTools: []string{"!call_mcp_tool"}},
+			mcps:  config.MCPs{config.DockerMCPName: {Type: config.MCPStdio}},
+			want:  map[string][]string{config.DockerMCPName: nil},
 		},
 	}
 	for name, tc := range tests {

@@ -60,6 +60,14 @@ func deriveMCPRoutes(snap map[string]toolsmcp.ServerSnapshot) mcpRoutes {
 	return routes
 }
 
+// listedDirectByConfig reports whether config alone puts the server's tools
+// in the tool list, whatever its connection state: Docker MCP, which
+// deriveMCPRoutes never routes, or route: direct, which routeFor honours
+// first.
+func listedDirectByConfig(name string, mcp config.MCPConfig) bool {
+	return name == config.DockerMCPName || mcp.Route == config.MCPRouteDirect
+}
+
 // routeFor applies the route rule to one server, leaving its description
 // for the caller.
 func routeFor(server toolsmcp.ServerSnapshot) mcpRoute {
