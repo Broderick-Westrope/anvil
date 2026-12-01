@@ -161,7 +161,11 @@ Terms with a specific meaning in this codebase are defined in
   route map never changes mid-process; never let a connect, renewal or
   reload change it. The registry (`mcp.RegisteredTool`) holds each tool's
   parameters normalised once on a private copy, because fantasy normalises
-  `Info().Parameters` in place. See `docs/adr/0007-mcp-tool-catalogue.md`
+  `Info().Parameters` in place. The orchestrator's `<Agents>` block lists
+  each agent's reachable servers from `toolAccess.reachableMCPs`, which
+  reads config rather than the route map or connection state, so the prompt
+  never changes mid-process; `listedDirectByConfig` mirrors the config-only
+  part of the route rule for it. See `docs/adr/0007-mcp-tool-catalogue.md`
   and `plans/completed/design-2026-10-23-mcp-tool-catalogue.md`.
 - **LSP memory management**: auto-configured gopls runs with `-remote=auto`
   so concurrent Anvil processes share one gopls daemon
