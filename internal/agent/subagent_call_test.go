@@ -636,19 +636,25 @@ func TestSubagentOfAnAutoApprovedSessionIsAutoApproved(t *testing.T) {
 				c.permissions.AutoApproveSession(parent.ID)
 			}
 
-			var granted bool
-			agent := newMockAgent(testProvider, 1000, func(ctx context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+			grantedIn := func(ctx context.Context, sessionID string) bool {
 				ctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 				defer cancel()
 				result, err := c.permissions.Request(ctx, permission.CreatePermissionRequest{
-					SessionID: call.SessionID, ToolName: "ls", Action: "list", Path: "/elsewhere",
+					SessionID: sessionID, ToolName: "ls", Action: "list", Path: "/elsewhere",
 				})
-				granted = err == nil && result.Granted
+				return err == nil && result.Granted
+			}
+			var granted bool
+			var childID string
+			agent := newMockAgent(testProvider, 1000, func(ctx context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+				childID = call.SessionID
+				granted = grantedIn(ctx, call.SessionID)
 				return agentResultWithText("done"), nil
 			})
 			_, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
 			require.NoError(t, err)
 			require.Equal(t, tc.wantGranted, granted)
+			require.False(t, grantedIn(t.Context(), childID), "auto-approve ends with the child's run")
 		})
 	}
 }

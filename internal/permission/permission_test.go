@@ -1,9 +1,11 @@
 package permission
 
 import (
+	"context"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/stretchr/testify/assert"
@@ -348,6 +350,38 @@ func TestRevokeAutoApproveSession(t *testing.T) {
 			service.RevokeAutoApproveSession("nonexistent")
 		})
 	})
+}
+
+func TestInheritAutoApproveSession(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		approveParent, approveChild bool
+		want                        bool
+	}{
+		"auto-approved parent":                     {approveParent: true, want: true},
+		"unknown parent":                           {want: false},
+		"unapproved parent leaves an approved child": {approveChild: true, want: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			service := NewPermissionService("/tmp", config.YoloOff, nil, nil)
+			if tc.approveParent {
+				service.AutoApproveSession("parent")
+			}
+			if tc.approveChild {
+				service.AutoApproveSession("child")
+			}
+
+			service.InheritAutoApproveSession("parent", "child")
+
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel()
+			result, err := service.Request(ctx, CreatePermissionRequest{SessionID: "child", ToolName: "ls", Action: "list", Path: "/elsewhere"})
+			require.Equal(t, tc.want, err == nil && result.Granted)
+		})
+	}
 }
 
 func TestGrantSession_PatternAllowsMatchingRequest(t *testing.T) {
