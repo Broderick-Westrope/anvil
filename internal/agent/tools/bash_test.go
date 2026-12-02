@@ -36,6 +36,8 @@ func (m *mockBashPermissionService) Deny(req permission.PermissionRequest, reaso
 
 func (m *mockBashPermissionService) AutoApproveSession(sessionID string) {}
 
+func (m *mockBashPermissionService) InheritAutoApproveSession(string, string) {}
+
 func (m *mockBashPermissionService) RevokeAutoApproveSession(sessionID string) {}
 
 func (m *mockBashPermissionService) SetYoloLevel(level config.YoloLevel) {}
@@ -159,6 +161,8 @@ func (m *recordingPermissionService) Grant(req permission.PermissionRequest) {}
 func (m *recordingPermissionService) Deny(req permission.PermissionRequest, reason string) {}
 
 func (m *recordingPermissionService) AutoApproveSession(sessionID string) {}
+
+func (m *recordingPermissionService) InheritAutoApproveSession(string, string) {}
 
 func (m *recordingPermissionService) RevokeAutoApproveSession(sessionID string) {}
 

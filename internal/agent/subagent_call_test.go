@@ -16,6 +16,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
 )
@@ -614,4 +615,46 @@ func TestInjectionSummaryLabelsEachKind(t *testing.T) {
 		"- harness: continued after an interrupt\n"+
 		"- harness: c", got)
 	require.Empty(t, injectionSummary(nil))
+}
+
+func TestSubagentOfAnAutoApprovedSessionIsAutoApproved(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		autoApproveParent bool
+		wantGranted       bool
+	}{
+		"auto-approved parent": {autoApproveParent: true, wantGranted: true},
+		"interactive parent":   {autoApproveParent: false, wantGranted: false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, _, parent := newSubagentCallCoordinator(t)
+			c.permissions = permission.NewPermissionService(t.TempDir(), config.YoloOff, nil, nil)
+			if tc.autoApproveParent {
+				c.permissions.AutoApproveSession(parent.ID)
+			}
+
+			grantedIn := func(ctx context.Context, sessionID string) bool {
+				ctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+				defer cancel()
+				result, err := c.permissions.Request(ctx, permission.CreatePermissionRequest{
+					SessionID: sessionID, ToolName: "ls", Action: "list", Path: "/elsewhere",
+				})
+				return err == nil && result.Granted
+			}
+			var granted bool
+			var childID string
+			agent := newMockAgent(testProvider, 1000, func(ctx context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+				childID = call.SessionID
+				granted = grantedIn(ctx, call.SessionID)
+				return agentResultWithText("done"), nil
+			})
+			_, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
+			require.NoError(t, err)
+			require.Equal(t, tc.wantGranted, granted)
+			require.False(t, grantedIn(t.Context(), childID), "auto-approve ends with the child's run")
+		})
+	}
 }

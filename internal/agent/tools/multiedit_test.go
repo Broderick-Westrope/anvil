@@ -29,6 +29,8 @@ func (m *mockPermissionService) Deny(req permission.PermissionRequest, reason st
 
 func (m *mockPermissionService) AutoApproveSession(sessionID string) {}
 
+func (m *mockPermissionService) InheritAutoApproveSession(string, string) {}
+
 func (m *mockPermissionService) RevokeAutoApproveSession(sessionID string) {}
 
 func (m *mockPermissionService) SetYoloLevel(level config.YoloLevel) {}

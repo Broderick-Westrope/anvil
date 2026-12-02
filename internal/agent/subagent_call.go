@@ -117,6 +117,7 @@ func (c *coordinator) inChildSession(ctx context.Context, s childSession, fn fun
 	defer func() {
 		handedOff = handOffSubagentJobs(shell.GetBackgroundShellManager(), c.jobEvents, sessionID, jobOwner)
 	}()
+	c.permissions.InheritAutoApproveSession(s.ParentID, sessionID)
 	defer c.permissions.RevokeAutoApproveSession(sessionID)
 	defer c.rollUpChildCost(ctx, sessionID, s.CallID)
 	if s.OnCreate != nil {
