@@ -193,22 +193,26 @@ stuff, and so on.
 > `pretooluse`, `PRETOOLUSE`, `pre_tool_use`, and `PRE_TOOL_USE` all work.
 
 **Scope**: by default `PreToolUse` only fires on the **top-level agent's**
-tool calls. Sub-agents (the `agent` task tool, `agentic_fetch`, etc.) run
-without hook interception so a single delegated turn doesn't trigger your hook
-N times. The outer sub-agent tool call itself _is_ hooked, so policy like
-"never let the agent spawn sub-agents" still works. Set `"subagents": true` on
-a hook to also run it on sub-agents' tool calls; only those hooks run there,
-nested sub-agents included, so the hook runs once per tool call in every
-delegated turn. For `agentic_fetch`'s inner tools, `cwd` is still the project
-directory, though they work in a temporary directory.
-For a sub-agent call, `ANVIL_SESSION_ID` is the sub-agent's own session and
-`ANVIL_ROOT_SESSION_ID` is the top-level session. On a sub-agent's call, a
-halt ends only the sub-agent's turn and a deny blocks only that call. After
-a halt the parent sees the sub-agent finish with no output, not the hook's
-reason, and carries on. To stop the parent, deny or
+tool calls. Sub-agents (the `task` tool's agents, workflow agents,
+`agentic_fetch`) run without hook interception so a single delegated turn
+doesn't trigger your hook N times. The outer `task` or `agentic_fetch` call
+itself _is_ hooked, so policy like "never let the agent spawn sub-agents"
+still works.
+
+Set `"subagents": true` on a hook to also run it on sub-agents' tool calls.
+Only those hooks run there, nested sub-agents included, so the hook runs once
+per tool call in every delegated turn. For a sub-agent call,
+`ANVIL_SESSION_ID` is the sub-agent's own session and `ANVIL_ROOT_SESSION_ID`
+is the top-level session, so `session_id != root_session_id` tells a hook it
+is running for a sub-agent. For `agentic_fetch`'s inner tools, `cwd` is still
+the project directory, though they work in a temporary directory.
+
+On a sub-agent's call, a halt ends only the sub-agent's turn and a deny
+blocks only that call. After a halt the parent sees the sub-agent finish with
+no output, not the hook's reason, and carries on. To stop the parent, deny or
 halt its own delegation call (match `task` or `agentic_fetch` at the top
-level). An `allow` pre-approves the call and skips permission rules, as it
-does at the top level.
+level); workflow agents have no such call. An `allow` pre-approves the call
+and skips permission rules, as it does at the top level.
 
 **Loading a skill by name**: `view` can be addressed by `skill_name` instead
 of `file_path`. Before hooks run, Anvil resolves the name against the enabled

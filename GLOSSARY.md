@@ -88,7 +88,7 @@ A new session whose history is a copy of another session's branch, made by a wor
 
 ## Hook
 
-A user-defined shell command in `anvil.json` that runs before a tool call and can allow, block or rewrite it. Hooks run before permission checks, and on sub-agents' calls only when they set `subagents: true`.
+A user-defined shell command in `anvil.json` that runs before a tool call and can allow, block or rewrite it. Hooks run before permission checks, and on subagents' calls only when they set `subagents: true`.
 
 - **Code:** `internal/hooks`, applied by `hookedTool` (`internal/agent/hooked_tool.go`)
 - **Not:** callback, middleware.
