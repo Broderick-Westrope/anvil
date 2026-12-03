@@ -340,7 +340,7 @@
         },
         "subagents": {
           "type": "boolean",
-          "description": "Also run this hook on sub-agents' tool calls. Sub-agent calls skip hooks by default."
+          "description": "Also run this hook on sub-agents' tool calls. Sub-agent calls skip hooks by default. An allow from the hook skips permission rules there too."
         }
       },
       "additionalProperties": false,

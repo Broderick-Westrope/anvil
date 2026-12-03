@@ -197,7 +197,10 @@ tool calls. Sub-agents (the `agent` task tool, `agentic_fetch`, etc.) run
 without hook interception so a single delegated turn doesn't trigger your hook
 N times. The outer sub-agent tool call itself _is_ hooked, so policy like
 "never let the agent spawn sub-agents" still works. Set `"subagents": true` on
-a hook to also run it on sub-agents' tool calls; only those hooks run there.
+a hook to also run it on sub-agents' tool calls; only those hooks run there,
+nested sub-agents included, so the hook runs once per tool call in every
+delegated turn. For `agentic_fetch`'s inner tools, `cwd` is still the project
+directory, though they work in a temporary directory.
 For a sub-agent call, `ANVIL_SESSION_ID` is the sub-agent's own session and
 `ANVIL_ROOT_SESSION_ID` is the top-level session. On a sub-agent's call, a
 halt ends only the sub-agent's turn and a deny blocks only that call. After
@@ -282,8 +285,8 @@ The available environment variables are:
 
 The `ANVIL`, `AGENT`, and `AI_AGENT` markers are also set by the `bash`
 tool, so a script can detect "am I running under Anvil?" the same way in
-either context. The `bash` tool also sets `ANVIL_ROOT_SESSION_ID`, the
-top-level session a command runs under. It's the same in subagents, so a
+either context. Hooks and `bash` commands both get `ANVIL_ROOT_SESSION_ID`,
+the top-level session a call runs under. It's the same in subagents, so a
 script can find the user's session without walking `parent_session_id`.
 
 #### JSON
@@ -669,6 +672,9 @@ Present in every hook event:
 
   // string. Current session ID.
   "session_id": "313909e",
+
+  // string. Top-level session ID; same as session_id outside sub-agents.
+  "root_session_id": "313909e",
 
   // string. Working directory when invoked.
   "cwd": "/home/user/project",

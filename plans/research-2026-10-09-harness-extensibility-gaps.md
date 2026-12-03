@@ -159,7 +159,7 @@ system prompt or tool list, so hooks don't break the cache.
 | 2 | `PostToolUse` | Add `context` after a tool ran; optionally mark as error. No output rewriting initially | Format/lint after `edit`/`write` with diagnostics fed straight back; audit logging |
 | 3 | `UserPromptSubmit` | Inject context, rewrite or deny the prompt | Already designed in `docs/hooks/FUTURE.md`. Secret redaction, branch/ticket context, shorthand expansion |
 | 4 | `SessionStart` (new, resume, branch) | One-time `context` as first message | Ticket, PR or CI context without bloating the system prompt or `AGENTS.md` |
-| 5 | Subagent coverage (`include_sub_agents`) | Existing hooks also fire in delegated agents | Already designed in `docs/hooks/FUTURE.md`. Safety policy hooks currently have a hole via specialists |
+| 5 | Subagent coverage (`include_sub_agents`) | Existing hooks also fire in delegated agents | Shipped as the per-hook `subagents` opt-in (see `docs/hooks/README.md`). Safety policy hooks had a hole via specialists |
 | 6 | `PreCompact` | Add `context` the summary must retain | Long sessions lose plan or todo state at compaction |
 
 ### Skip for now

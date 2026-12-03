@@ -125,7 +125,8 @@ Terms with a specific meaning in this codebase are defined in
   tool execution. The engine (`internal/hooks/`) is independent of fantasy
   and agent — it takes inputs, runs commands, returns decisions. The
   `hookedTool` decorator in `internal/agent/hooked_tool.go` wraps tools at
-  the coordinator level. Hooks run before permission checks. See
+  the coordinator level. Sub-agents' tool calls run only hooks that set
+  `subagents: true`. Hooks run before permission checks. See
   `docs/hooks/README.md` for the user-facing protocol.
 - **Lazy MCPs**: MCP servers with `lazy_description` set in `anvil.json`
   don't connect at startup (`mcp.StateDeferred`). They go through the MCP

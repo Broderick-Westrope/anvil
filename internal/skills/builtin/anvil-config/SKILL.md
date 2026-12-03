@@ -319,6 +319,7 @@ A JSON payload is piped to the hook command:
 ```json
 {
   "event": "PreToolUse",
+  "hook_event_name": "PreToolUse",
   "session_id": "abc-123",
   "root_session_id": "abc-123",
   "cwd": "/path/to/project",
