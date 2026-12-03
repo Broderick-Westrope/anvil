@@ -101,3 +101,24 @@ func TestSetConfigField_AutoReload_PreservesHookMatcherFiltering(t *testing.T) {
 
 	assertHookFilters(t, store)
 }
+
+func TestLoad_ParsesHookSubagentsOptIn(t *testing.T) {
+	isolated := t.TempDir()
+	t.Setenv("HOME", isolated)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(isolated, ".config"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(isolated, ".local", "share"))
+
+	workDir := t.TempDir()
+	cfgJSON := `{"hooks": {"PreToolUse": [
+        {"command": "guard.sh", "subagents": true},
+        {"command": "audit.sh"}
+    ]}}`
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "anvil.json"), []byte(cfgJSON), 0o600))
+
+	store, err := config.Load(workDir, t.TempDir(), false)
+	require.NoError(t, err)
+	preHooks := store.Config().Hooks[hooks.EventPreToolUse]
+	require.Len(t, preHooks, 2)
+	require.True(t, preHooks[0].Subagents)
+	require.False(t, preHooks[1].Subagents)
+}
