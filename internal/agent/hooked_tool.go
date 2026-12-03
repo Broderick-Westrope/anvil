@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -84,7 +83,7 @@ func (h *hookedTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.To
 	ctx = preparedCtx
 	baseline, _ := tools.GetSkillLoadBaseline(ctx)
 
-	sessionID, rootSessionID := hookSessionIDs(ctx)
+	sessionID, rootSessionID := tools.GetSessionFromContext(ctx), tools.RootSessionOrCurrent(ctx)
 	result, hookErr := h.runner.Run(ctx, hooks.EventPreToolUse, sessionID, rootSessionID, call.Name, preparedInput)
 	if hookErr != nil {
 		slog.Warn("Hook execution error, proceeding with tool call",
@@ -176,7 +175,7 @@ func (h *hookedTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.To
 }
 
 func (h *hookedTool) runSinglePass(ctx context.Context, call fantasy.ToolCall, input string) (fantasy.ToolResponse, error) {
-	sessionID, rootSessionID := hookSessionIDs(ctx)
+	sessionID, rootSessionID := tools.GetSessionFromContext(ctx), tools.RootSessionOrCurrent(ctx)
 	result, err := h.runner.Run(ctx, hooks.EventPreToolUse, sessionID, rootSessionID, call.Name, input)
 	if err != nil {
 		slog.Warn("Hook execution error, proceeding with tool call",
@@ -229,13 +228,6 @@ func (h *hookedTool) finishResponse(resp fantasy.ToolResponse, result hooks.Aggr
 	}
 	resp.Metadata = mergeHookMetadata(resp.Metadata, result)
 	return resp
-}
-
-// hookSessionIDs returns the calling session and its top-level session.
-// The root falls back to the session when the context carries none.
-func hookSessionIDs(ctx context.Context) (string, string) {
-	sessionID := tools.GetSessionFromContext(ctx)
-	return sessionID, cmp.Or(tools.GetRootSessionFromContext(ctx), sessionID)
 }
 
 func targetsEqual(a, b tools.HookTarget) bool {

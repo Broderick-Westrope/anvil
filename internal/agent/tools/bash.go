@@ -271,7 +271,7 @@ func newBashTool(permissions permission.Service, workingDir, spillDir string) fa
 			if sessionID == "" {
 				return fantasy.ToolResponse{}, fmt.Errorf("session ID is required for executing shell command")
 			}
-			rootSessionEnv := []string{"ANVIL_ROOT_SESSION_ID=" + cmp.Or(GetRootSessionFromContext(ctx), sessionID)}
+			rootSessionEnv := []string{"ANVIL_ROOT_SESSION_ID=" + RootSessionOrCurrent(ctx)}
 			if !isSafeReadOnly(params.Command, runtime.GOOS) {
 				denied, granted, err := requestPermission(ctx, permissions,
 					permission.CreatePermissionRequest{
