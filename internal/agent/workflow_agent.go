@@ -106,11 +106,12 @@ func (c *coordinator) runWorkflowAgent(ctx context.Context, call WorkflowAgentCa
 		sessionID = uuid.NewString()
 	}
 	out := WorkflowAgentOutput{SessionID: sessionID}
-	// Workflows run on the host's context, not a tool call's, so nothing
-	// carries the root session yet; the parent is the user's own session.
-	if tools.GetRootSessionFromContext(ctx) == "" && call.ParentSessionID != "" {
-		ctx = context.WithValue(ctx, tools.RootSessionIDContextKey, call.ParentSessionID)
-	}
+	// Workflows run on the host's context, which carries no root session,
+	// and the parent is the user's own session. Hooks, bash's
+	// ANVIL_ROOT_SESSION_ID and nested subagents' returned steers all key
+	// on the root. An empty parent leaves agent.go's fallback to the
+	// agent's own session.
+	ctx = context.WithValue(ctx, tools.RootSessionIDContextKey, call.ParentSessionID)
 	// The parent is the user's own session, which the run never works in,
 	// so a subagent's surviving jobs stay with the run: in the subagent's
 	// session, where workflow.exclusive finds them.
