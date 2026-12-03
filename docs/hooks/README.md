@@ -280,7 +280,7 @@ The available environment variables are:
 | `AI_AGENT`                   | Always `anvil`.                                |
 | `ANVIL_EVENT`                | The hook event name (e.g. `PreToolUse`).       |
 | `ANVIL_TOOL_NAME`            | The tool being called (e.g. `bash`).           |
-| `ANVIL_SESSION_ID`           | Current session ID.                            |
+| `ANVIL_SESSION_ID`           | Current session ID (a sub-agent's own).        |
 | `ANVIL_ROOT_SESSION_ID`      | Top-level session ID; same outside sub-agents. |
 | `ANVIL_CWD`                  | Working directory.                             |
 | `ANVIL_PROJECT_DIR`          | Project root directory.                        |

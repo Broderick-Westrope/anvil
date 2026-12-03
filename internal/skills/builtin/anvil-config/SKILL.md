@@ -334,7 +334,7 @@ A JSON payload is piped to the hook command:
 |---|---|
 | `ANVIL_EVENT` | Event name (e.g. `PreToolUse`) |
 | `ANVIL_TOOL_NAME` | Name of the tool being called |
-| `ANVIL_SESSION_ID` | Current session ID |
+| `ANVIL_SESSION_ID` | Current session ID (a sub-agent's own) |
 | `ANVIL_ROOT_SESSION_ID` | Top-level session ID (same as `ANVIL_SESSION_ID` outside sub-agents) |
 | `ANVIL_CWD` | Current working directory |
 | `ANVIL_PROJECT_DIR` | Project root directory |
