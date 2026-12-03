@@ -13,6 +13,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/agent/prompt"
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
+	"github.com/Broderick-Westrope/anvil/internal/hooks"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/secrets"
@@ -119,10 +120,11 @@ func (c *coordinator) agenticFetchTool(_ context.Context, client *http.Client) (
 				tools.NewViewTool(c.lspManager, c.permissions, c.filetracker, nil, nil, nil, tmpDir),
 			}
 
-			// Sub-agent tools run without hook interception. The top-level
-			// `agentic_fetch` call itself is already wrapped from the orchestrator's
-			// side; firing hooks again for every inner tool call would run
-			// the user's hooks N times per delegated turn.
+			// Like other sub-agents, only hooks with subagents: true run on
+			// the inner tool calls. The top-level `agentic_fetch` call itself
+			// is already wrapped from the orchestrator's side.
+			subAgentHooks := newPreToolUseRunner(c.cfg.Config().Hooks[hooks.EventPreToolUse], c.cfg.WorkingDir(), true)
+			fetchTools = wrapToolsWithHooks(fetchTools, subAgentHooks)
 
 			agent := NewSessionAgent(SessionAgentOptions{
 				admission:            c.admission,
