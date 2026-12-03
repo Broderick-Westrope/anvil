@@ -25,6 +25,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/csync"
 	"github.com/Broderick-Westrope/anvil/internal/discover"
+	"github.com/Broderick-Westrope/anvil/internal/hooks"
 	"github.com/Broderick-Westrope/anvil/internal/plugin"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
@@ -1739,4 +1740,48 @@ func TestOrchestratorPromptListsReachableMCPServers(t *testing.T) {
 
 	require.Contains(t, built, "@helper\n- Role: helps\n- MCP servers: muninn (only grep)\n")
 	require.Contains(t, built, "can reach every MCP server the task needs")
+}
+
+func TestBuildToolsWrapsSubAgentToolsOnlyForOptedInHooks(t *testing.T) {
+	t.Parallel()
+	topOnly := config.HookConfig{Command: "true"}
+	optedIn := config.HookConfig{Command: "true", Subagents: true}
+	tests := map[string]struct {
+		depth       int
+		hooks       []config.HookConfig
+		wantWrapped bool
+	}{
+		"top-level agent with a top-only hook":   {depth: 3, hooks: []config.HookConfig{topOnly}, wantWrapped: true},
+		"sub-agent with a top-only hook":         {depth: 2, hooks: []config.HookConfig{topOnly}},
+		"sub-agent with an opted-in hook":        {depth: 2, hooks: []config.HookConfig{topOnly, optedIn}, wantWrapped: true},
+		"nested sub-agent with an opted-in hook": {depth: 1, hooks: []config.HookConfig{optedIn}, wantWrapped: true},
+		"top-level agent with no hooks":          {depth: 3},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := config.Init(t.TempDir(), t.TempDir(), false)
+			require.NoError(t, err)
+			cfg.Config().MCP = nil
+			cfg.Config().Hooks = map[string][]config.HookConfig{hooks.EventPreToolUse: tt.hooks}
+			c := &coordinator{cfg: cfg}
+			agentCfg := config.Agent{ID: "explorer", AllowedTools: []string{tools.BashToolName, tools.ViewToolName}}
+			builtTools, _, err := c.buildToolsWithState(t.Context(), agentCfg, tt.depth, nil, nil, nil, nil, nil, nil)
+			require.NoError(t, err)
+			for _, toolName := range []string{tools.BashToolName, tools.ViewToolName} {
+				i := slices.IndexFunc(builtTools, func(tool fantasy.AgentTool) bool { return tool.Info().Name == toolName })
+				require.NotEqual(t, -1, i, toolName)
+				_, wrapped := builtTools[i].(*hookedTool)
+				require.Equal(t, tt.wantWrapped, wrapped, toolName)
+			}
+
+			fetchTools := c.agenticFetchInnerTools(t.TempDir(), nil, tools.WebSearchBackend{})
+			require.NotEmpty(t, fetchTools)
+			wantFetchWrapped := slices.ContainsFunc(tt.hooks, func(h config.HookConfig) bool { return h.Subagents })
+			for _, tool := range fetchTools {
+				_, wrapped := tool.(*hookedTool)
+				require.Equal(t, wantFetchWrapped, wrapped, tool.Info().Name)
+			}
+		})
+	}
 }

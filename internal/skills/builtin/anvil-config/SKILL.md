@@ -300,6 +300,7 @@ This section covers configuring hooks. For writing or debugging a hook script (o
 - `command` (required): Shell command to execute. Runs via `sh -c`.
 - `matcher` (optional): Regex pattern tested against the tool name. Empty or absent means match all tools.
 - `timeout` (optional): Timeout in seconds. Defaults to 30.
+- `subagents` (optional): Also run the hook on sub-agents' tool calls. Defaults to false, so sub-agent calls skip hooks. There a halt ends only the sub-agent's turn (the parent carries on), and an `allow` skips permission rules as it does at the top level.
 
 ### Event Name Normalization
 
@@ -318,7 +319,9 @@ A JSON payload is piped to the hook command:
 ```json
 {
   "event": "PreToolUse",
+  "hook_event_name": "PreToolUse",
   "session_id": "abc-123",
+  "root_session_id": "abc-123",
   "cwd": "/path/to/project",
   "tool_name": "bash",
   "tool_input": {"command": "ls -la"}
@@ -331,7 +334,8 @@ A JSON payload is piped to the hook command:
 |---|---|
 | `ANVIL_EVENT` | Event name (e.g. `PreToolUse`) |
 | `ANVIL_TOOL_NAME` | Name of the tool being called |
-| `ANVIL_SESSION_ID` | Current session ID |
+| `ANVIL_SESSION_ID` | Current session ID (a sub-agent's own) |
+| `ANVIL_ROOT_SESSION_ID` | Top-level session ID (same as `ANVIL_SESSION_ID` outside sub-agents) |
 | `ANVIL_CWD` | Current working directory |
 | `ANVIL_PROJECT_DIR` | Project root directory |
 | `ANVIL_TOOL_INPUT_COMMAND` | Value of `command` from tool input (if present) |

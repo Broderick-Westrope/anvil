@@ -157,9 +157,7 @@ func (c *coordinator) SummarizeBranch(ctx context.Context, req BranchSummaryRequ
 	}
 	call.Prompt = branchsummary.Prompt(rng, ledger, req.Focus, budget)
 
-	// The summarizer acts for the root session, as a task subagent would.
-	runCtx := context.WithValue(ctx, tools.RootSessionIDContextKey, req.SessionID)
-	out, err := c.runWorkflowAgent(runCtx, call, sub, nil)
+	out, err := c.runWorkflowAgent(ctx, call, sub, nil)
 	if err == nil && strings.TrimSpace(out.Text) == "" {
 		err = errors.New("summarizer returned no summary")
 	}

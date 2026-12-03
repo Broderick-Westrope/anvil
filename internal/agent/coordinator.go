@@ -1147,11 +1147,7 @@ func (c *coordinator) buildToolsWithState(
 
 	logFile := filepath.Join(c.cfg.Config().Options.ProjectDirectory, "logs", "anvil.log")
 
-	// Build hook runner if PreToolUse hooks are configured.
-	var hookRunner *hooks.Runner
-	if preToolHooks := c.cfg.Config().Hooks[hooks.EventPreToolUse]; len(preToolHooks) > 0 {
-		hookRunner = hooks.NewRunner(preToolHooks, c.cfg.WorkingDir(), c.cfg.WorkingDir())
-	}
+	hookRunner := newPreToolUseRunner(c.cfg.Config().Hooks[hooks.EventPreToolUse], c.cfg.WorkingDir(), isSubAgent)
 
 	// Assemble the full candidate tool set (before AllowedTools filtering).
 	var candidateTools []fantasy.AgentTool
@@ -1229,14 +1225,10 @@ func (c *coordinator) buildToolsWithState(
 		}
 	}
 
-	mcpTools := c.newAgentMCPTools(access, hookRunner, isSubAgent)
+	mcpTools := c.newAgentMCPTools(access, hookRunner)
 	listed, listing := mcpTools.listed(namedTools)
 	filteredTools = append(filteredTools, listed...)
 
-	// Wrap tools with hook interception for the top-level agent only.
-	// Sub-agents run without hook interception to avoid firing the user's
-	// hooks N times per delegated turn. The top-level invocation of the
-	// sub-agent tool itself is still wrapped from the orchestrator's side.
 	filteredTools = mcpTools.wrap(filteredTools)
 
 	// call_mcp_tool is not hook-wrapped: the inner tool it runs is, so a

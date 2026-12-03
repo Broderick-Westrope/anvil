@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/hooks"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/tidwall/sjson"
@@ -25,12 +27,25 @@ func newHookedTool(inner fantasy.AgentTool, runner *hooks.Runner) *hookedTool {
 	return &hookedTool{inner: inner, runner: runner}
 }
 
+// newPreToolUseRunner builds the PreToolUse runner for an agent. Top-level
+// agents get every hook; sub-agents get only hooks with Subagents set.
+// Returns nil when no hooks apply.
+func newPreToolUseRunner(hookCfgs []config.HookConfig, workingDir string, isSubAgent bool) *hooks.Runner {
+	if isSubAgent {
+		hookCfgs = slices.DeleteFunc(slices.Clone(hookCfgs), func(h config.HookConfig) bool {
+			return !h.Subagents
+		})
+	}
+	if len(hookCfgs) == 0 {
+		return nil
+	}
+	return hooks.NewRunner(hookCfgs, workingDir, workingDir)
+}
+
 // wrapToolsWithHooks returns a tool slice with each entry wrapped in a
-// hookedTool. Returns the original slice unchanged when runner is nil or
-// when isSubAgent is true — sub-agents never fire hooks, the top-level
-// invocation of the sub-agent tool itself is wrapped on the caller's side.
-func wrapToolsWithHooks(tools []fantasy.AgentTool, runner *hooks.Runner, isSubAgent bool) []fantasy.AgentTool {
-	if runner == nil || isSubAgent {
+// hookedTool. Returns the original slice unchanged when runner is nil.
+func wrapToolsWithHooks(tools []fantasy.AgentTool, runner *hooks.Runner) []fantasy.AgentTool {
+	if runner == nil {
 		return tools
 	}
 	out := make([]fantasy.AgentTool, len(tools))
@@ -68,8 +83,8 @@ func (h *hookedTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.To
 	ctx = preparedCtx
 	baseline, _ := tools.GetSkillLoadBaseline(ctx)
 
-	sessionID := tools.GetSessionFromContext(ctx)
-	result, hookErr := h.runner.Run(ctx, hooks.EventPreToolUse, sessionID, call.Name, preparedInput)
+	sessionID, rootSessionID := tools.GetSessionFromContext(ctx), tools.RootSessionOrCurrent(ctx)
+	result, hookErr := h.runner.Run(ctx, hooks.EventPreToolUse, sessionID, rootSessionID, call.Name, preparedInput)
 	if hookErr != nil {
 		slog.Warn("Hook execution error, proceeding with tool call",
 			"tool", call.Name, "error", hookErr)
@@ -126,7 +141,7 @@ func (h *hookedTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.To
 	ctx = tools.WithSkillLoadBaseline(ctx, tools.SkillLoadBaseline{
 		Mode: "name", Name: t1.Name, Location: t1.Location, Resolved: true,
 	})
-	result2, hookErr2 := h.runner.Run(ctx, hooks.EventPreToolUse, sessionID, call.Name, finalInput)
+	result2, hookErr2 := h.runner.Run(ctx, hooks.EventPreToolUse, sessionID, rootSessionID, call.Name, finalInput)
 	if hookErr2 != nil {
 		slog.Warn("Hook execution error on retarget gate, proceeding with tool call",
 			"tool", call.Name, "error", hookErr2)
@@ -160,8 +175,8 @@ func (h *hookedTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.To
 }
 
 func (h *hookedTool) runSinglePass(ctx context.Context, call fantasy.ToolCall, input string) (fantasy.ToolResponse, error) {
-	sessionID := tools.GetSessionFromContext(ctx)
-	result, err := h.runner.Run(ctx, hooks.EventPreToolUse, sessionID, call.Name, input)
+	sessionID, rootSessionID := tools.GetSessionFromContext(ctx), tools.RootSessionOrCurrent(ctx)
+	result, err := h.runner.Run(ctx, hooks.EventPreToolUse, sessionID, rootSessionID, call.Name, input)
 	if err != nil {
 		slog.Warn("Hook execution error, proceeding with tool call",
 			"tool", call.Name, "error", err)

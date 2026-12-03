@@ -88,7 +88,7 @@ A new session whose history is a copy of another session's branch, made by a wor
 
 ## Hook
 
-A user-defined shell command in `anvil.json` that runs before a tool call and can allow, block or rewrite it. Hooks run before permission checks.
+A user-defined shell command in `anvil.json` that runs before a tool call and can allow, block or rewrite it. Hooks run before permission checks, and on subagents' calls only when they set `subagents: true`.
 
 - **Code:** `internal/hooks`, applied by `hookedTool` (`internal/agent/hooked_tool.go`)
 - **Not:** callback, middleware.
@@ -178,6 +178,13 @@ What a model sees in place of a credential: `[SECRET:<kind>:<tag>]`, where the t
 
 - **Code:** `secrets.Detector` (`internal/secrets`), applied by `secretMaskModel` (`internal/agent/secret_mask.go`); the guard is `secretGuardTool` (`internal/agent/secret_guard.go`)
 - **Not:** `[REDACTED]`, which `bouncer.Redact` writes before System One calls and which carries no tag.
+
+## Root Session
+
+The user's top-level session that a subagent's work belongs to; for a session that isn't a subagent's, the session itself. Workflow agents' root is the session that started the workflow. Hooks get it as `root_session_id`, and hooks and `bash` as `ANVIL_ROOT_SESSION_ID`.
+
+- **Code:** `tools.RootSessionIDContextKey`, `tools.RootSessionOrCurrent` (`internal/agent/tools`)
+- **Not:** parent session, which for a nested subagent is the subagent that started it.
 
 ## Session
 

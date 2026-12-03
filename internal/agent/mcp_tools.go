@@ -56,16 +56,15 @@ type agentMCPTools struct {
 	c          *coordinator
 	access     toolAccess
 	hookRunner *hooks.Runner
-	isSubAgent bool
 	// routes is nil until the startup snapshot exists. Until then no MCP
 	// or catalogue tools are built, as no server has connected yet; every
 	// run waits for the snapshot and rebuilds before its first request.
 	routes mcpRoutes
 }
 
-func (c *coordinator) newAgentMCPTools(access toolAccess, hookRunner *hooks.Runner, isSubAgent bool) agentMCPTools {
+func (c *coordinator) newAgentMCPTools(access toolAccess, hookRunner *hooks.Runner) agentMCPTools {
 	routes, _ := c.mcpRoutes()
-	return agentMCPTools{c: c, access: access, hookRunner: hookRunner, isSubAgent: isSubAgent, routes: routes}
+	return agentMCPTools{c: c, access: access, hookRunner: hookRunner, routes: routes}
 }
 
 // allowed returns the agent's unwrapped MCP tools: every registered tool
@@ -81,10 +80,10 @@ func (m agentMCPTools) allowed() []*tools.Tool {
 	return out
 }
 
-// wrap applies the hook wrapper (top-level agents only) every agent tool
-// gets.
+// wrap applies the hook wrapper every agent tool gets. A sub-agent's
+// runner holds only hooks that opted into sub-agents, or is nil.
 func (m agentMCPTools) wrap(agentTools []fantasy.AgentTool) []fantasy.AgentTool {
-	return wrapToolsWithHooks(agentTools, m.hookRunner, m.isSubAgent)
+	return wrapToolsWithHooks(agentTools, m.hookRunner)
 }
 
 // listed returns the MCP tools that go in the agent's tool list, unwrapped:

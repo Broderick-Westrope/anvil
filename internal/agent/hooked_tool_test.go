@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"charm.land/fantasy"
+	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/hooks"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
@@ -119,9 +120,9 @@ func TestWrapToolsWithHooks(t *testing.T) {
 	runner := newRunner(t, `exit 0`)
 	inputs := []fantasy.AgentTool{&fakeTool{name: "a"}, &fakeTool{name: "b"}}
 
-	t.Run("top-level agent wraps every tool", func(t *testing.T) {
+	t.Run("runner wraps every tool", func(t *testing.T) {
 		t.Parallel()
-		out := wrapToolsWithHooks(inputs, runner, false)
+		out := wrapToolsWithHooks(inputs, runner)
 		require.Len(t, out, len(inputs))
 		for i, tool := range out {
 			_, ok := tool.(*hookedTool)
@@ -129,19 +130,92 @@ func TestWrapToolsWithHooks(t *testing.T) {
 		}
 	})
 
-	t.Run("sub-agent skips the wrap", func(t *testing.T) {
+	t.Run("nil runner skips the wrap", func(t *testing.T) {
 		t.Parallel()
-		out := wrapToolsWithHooks(inputs, runner, true)
-		require.Equal(t, inputs, out, "sub-agent tools should be returned unwrapped")
-		for _, tool := range out {
-			_, isHooked := tool.(*hookedTool)
-			require.False(t, isHooked, "sub-agent tool should not be wrapped")
-		}
+		require.Equal(t, inputs, wrapToolsWithHooks(inputs, nil))
 	})
+}
 
-	t.Run("nil runner skips the wrap for both agent kinds", func(t *testing.T) {
-		t.Parallel()
-		require.Equal(t, inputs, wrapToolsWithHooks(inputs, nil, false))
-		require.Equal(t, inputs, wrapToolsWithHooks(inputs, nil, true))
-	})
+func TestNewPreToolUseRunner(t *testing.T) {
+	t.Parallel()
+
+	allHooks := []config.HookConfig{
+		{Command: `echo '{"context":"top-only"}'`},
+		{Command: `echo '{"context":"opted-in"}'`, Subagents: true},
+	}
+	tests := map[string]struct {
+		hooks       []config.HookConfig
+		isSubAgent  bool
+		wantWrapped bool
+		wantContext string
+	}{
+		"top-level agent runs every hook": {
+			hooks:       allHooks,
+			wantWrapped: true,
+			wantContext: "top-only\nopted-in",
+		},
+		"sub-agent runs only opted-in hooks": {
+			hooks:       allHooks,
+			isSubAgent:  true,
+			wantWrapped: true,
+			wantContext: "opted-in",
+		},
+		"sub-agent without opted-in hooks is unwrapped": {
+			hooks:      allHooks[:1],
+			isSubAgent: true,
+		},
+		"no hooks configured is unwrapped": {},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			inner := &fakeTool{name: "view", resp: fantasy.NewTextResponse("ok")}
+			runner := newPreToolUseRunner(tc.hooks, t.TempDir(), tc.isSubAgent)
+			out := wrapToolsWithHooks([]fantasy.AgentTool{inner}, runner)
+			if !tc.wantWrapped {
+				require.Nil(t, runner)
+				require.Same(t, fantasy.AgentTool(inner), out[0])
+				return
+			}
+
+			resp, err := out[0].Run(t.Context(), fantasy.ToolCall{ID: "call-1", Name: "view"})
+			require.NoError(t, err)
+			require.Equal(t, "ok\n"+tc.wantContext, resp.Content)
+		})
+	}
+}
+
+func TestHookedTool_PassesSessionIDsToHook(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		rootSessionID string
+		want          string
+	}{
+		"sub-agent call reports its own session and the root": {
+			rootSessionID: "root",
+			want:          "child root",
+		},
+		"missing root falls back to the session": {
+			want: "child child",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			inner := &fakeTool{name: "view", resp: fantasy.NewTextResponse("ok")}
+			runner := newRunner(t, `printf '{"context":"%s %s"}' "$ANVIL_SESSION_ID" "$ANVIL_ROOT_SESSION_ID"`)
+			tool := newHookedTool(inner, runner)
+
+			ctx := context.WithValue(t.Context(), tools.SessionIDContextKey, "child")
+			if tc.rootSessionID != "" {
+				ctx = context.WithValue(ctx, tools.RootSessionIDContextKey, tc.rootSessionID)
+			}
+			resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "call-1", Name: "view"})
+			require.NoError(t, err)
+			require.Equal(t, "ok\n"+tc.want, resp.Content)
+		})
+	}
 }

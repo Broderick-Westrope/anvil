@@ -13,7 +13,8 @@ Get Anvil's current runtime state: active model, provider, LSP/MCP status, skill
 - Check [providers] to see which providers are enabled and available
 - Check [skills] to see which skills are available and whether they have been
   loaded this session
-- Check [hooks] to see which hook events are configured and whether the
-  hook runner is active
+- Check [hooks] to see which hook events are configured, whether the
+  hook runner is active, and which hooks also run on subagents (marked
+  `(subagents)`)
 - Pair with the anvil-config skill to fix configuration issues
 </tips>

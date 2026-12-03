@@ -337,6 +337,10 @@
           "type": "integer",
           "description": "Timeout in seconds for the hook command",
           "default": 30
+        },
+        "subagents": {
+          "type": "boolean",
+          "description": "Also run this hook on sub-agents' tool calls. Sub-agent calls skip hooks by default. An allow from the hook skips permission rules there too."
         }
       },
       "additionalProperties": false,

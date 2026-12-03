@@ -493,16 +493,6 @@ func TestHookedTool_SkillName_NoHooksConfiguredWorks(t *testing.T) {
 	}
 }
 
-func TestWrapToolsWithHooks_SubAgentNeverWrapped(t *testing.T) {
-	t.Parallel()
-
-	inner := &fakeTool{name: "view", resp: fantasy.NewTextResponse("ok")}
-	runner := newRunner(t, `echo '{"decision":"deny"}'`)
-
-	out := wrapToolsWithHooks([]fantasy.AgentTool{inner}, runner, true)
-	require.Same(t, fantasy.AgentTool(inner), out[0], "sub-agent tools must not be wrapped")
-}
-
 func writeHookedToolSkill(t *testing.T, dir, name, body string) string {
 	t.Helper()
 	skillDir := filepath.Join(dir, name)

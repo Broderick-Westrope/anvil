@@ -62,11 +62,11 @@ func assertHookFilters(t *testing.T, store *config.ConfigStore) {
 
 	runner := hooks.NewRunner(preHooks, t.TempDir(), t.TempDir())
 
-	nonMatch, err := runner.Run(context.Background(), hooks.EventPreToolUse, "sess", "view", `{}`)
+	nonMatch, err := runner.Run(context.Background(), hooks.EventPreToolUse, "sess", "sess", "view", `{}`)
 	require.NoError(t, err)
 	require.Equal(t, 0, nonMatch.HookCount, "view must not match ^bash$ matcher")
 
-	match, err := runner.Run(context.Background(), hooks.EventPreToolUse, "sess", "bash", `{}`)
+	match, err := runner.Run(context.Background(), hooks.EventPreToolUse, "sess", "sess", "bash", `{}`)
 	require.NoError(t, err)
 	require.Equal(t, 1, match.HookCount, "bash must match ^bash$ matcher")
 }
@@ -100,4 +100,25 @@ func TestSetConfigField_AutoReload_PreservesHookMatcherFiltering(t *testing.T) {
 	require.NoError(t, store.SetConfigField(config.ScopeGlobal, "options.debug", true))
 
 	assertHookFilters(t, store)
+}
+
+func TestLoad_ParsesHookSubagentsOptIn(t *testing.T) {
+	isolated := t.TempDir()
+	t.Setenv("HOME", isolated)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(isolated, ".config"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(isolated, ".local", "share"))
+
+	workDir := t.TempDir()
+	cfgJSON := `{"hooks": {"PreToolUse": [
+        {"command": "guard.sh", "subagents": true},
+        {"command": "audit.sh"}
+    ]}}`
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "anvil.json"), []byte(cfgJSON), 0o600))
+
+	store, err := config.Load(workDir, t.TempDir(), false)
+	require.NoError(t, err)
+	preHooks := store.Config().Hooks[hooks.EventPreToolUse]
+	require.Len(t, preHooks, 2)
+	require.True(t, preHooks[0].Subagents)
+	require.False(t, preHooks[1].Subagents)
 }

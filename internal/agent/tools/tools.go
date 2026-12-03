@@ -2,6 +2,7 @@ package tools
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"html/template"
 	"os/exec"
@@ -72,6 +73,12 @@ func GetSessionFromContext(ctx context.Context) string {
 // context.
 func GetRootSessionFromContext(ctx context.Context) string {
 	return getContextValue(ctx, RootSessionIDContextKey, "")
+}
+
+// RootSessionOrCurrent returns the top-level session ID from the context,
+// or the current session's when none is set (outside subagents).
+func RootSessionOrCurrent(ctx context.Context) string {
+	return cmp.Or(GetRootSessionFromContext(ctx), GetSessionFromContext(ctx))
 }
 
 // GetMessageFromContext retrieves the message ID from the context.

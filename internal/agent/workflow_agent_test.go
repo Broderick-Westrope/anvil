@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -232,4 +234,25 @@ func TestWorkflowAgentCancelStopsContinuationAfterCompaction(t *testing.T) {
 		t.Fatal("RunWorkflowAgent kept waiting after cancel")
 	}
 	require.Eventually(t, func() bool { return !f.Coordinator.IsSessionBusy(sessionID) }, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestWorkflowAgentHooksSeeTheParentAsRootSession(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithAgents("reviewer"))
+	parent := newParent(t, f)
+	out := filepath.Join(t.TempDir(), "root")
+	f.Config.Config().Hooks = map[string][]config.HookConfig{
+		"PreToolUse": {{Matcher: "^view$", Command: `printf %s "$ANVIL_ROOT_SESSION_ID" > ` + out, Subagents: true}},
+	}
+	target := filepath.Join(f.Config.WorkingDir(), "anvil.json")
+	f.Provider.Enqueue(
+		branchfixture.Response{ToolName: "view", ToolInput: `{"file_path":"` + target + `"}`},
+		branchfixture.Response{Text: "done"},
+	)
+	_, err := f.Coordinator.RunWorkflowAgent(f.Context, agent.WorkflowAgentCall{
+		ParentSessionID: parent, Agent: "reviewer", Prompt: "look",
+	})
+	require.NoError(t, err)
+	root, err := os.ReadFile(out)
+	require.NoError(t, err)
+	require.Equal(t, parent, string(root))
 }
