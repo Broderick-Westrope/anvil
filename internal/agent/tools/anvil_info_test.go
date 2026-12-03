@@ -556,6 +556,7 @@ func TestAnvilInfo_Hooks(t *testing.T) {
 			"PreToolUse": {
 				{Command: "check-privates.sh", Matcher: "edit|write"},
 				{Command: "audit.sh"},
+				{Command: "guard.sh", Subagents: true},
 			},
 		},
 	})
@@ -563,7 +564,8 @@ func TestAnvilInfo_Hooks(t *testing.T) {
 	output := buildAnvilInfo(cfg, nil, nil, nil, nil, nil)
 	require.Contains(t, output, "[hooks]")
 	require.Contains(t, output, "PreToolUse (matcher: edit|write) = check-privates.sh")
-	require.Contains(t, output, "PreToolUse = audit.sh")
+	require.Contains(t, output, "PreToolUse = audit.sh\n")
+	require.Contains(t, output, "PreToolUse = guard.sh (subagents)")
 }
 
 func TestAnvilInfo_Hooks_NoHooks(t *testing.T) {

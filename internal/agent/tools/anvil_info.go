@@ -431,19 +431,21 @@ func writeHooks(b *strings.Builder, cfg *config.ConfigStore) {
 	}
 
 	type entry struct {
-		event   string
-		matcher string
-		command string
-		timeout int
+		event     string
+		matcher   string
+		command   string
+		timeout   int
+		subagents bool
 	}
 	var entries []entry
 	for event, hookList := range c.Hooks {
 		for _, h := range hookList {
 			entries = append(entries, entry{
-				event:   event,
-				matcher: h.Matcher,
-				command: h.Command,
-				timeout: h.Timeout,
+				event:     event,
+				matcher:   h.Matcher,
+				command:   h.Command,
+				timeout:   h.Timeout,
+				subagents: h.Subagents,
 			})
 		}
 	}
@@ -462,6 +464,9 @@ func writeHooks(b *strings.Builder, cfg *config.ConfigStore) {
 		}
 		if e.timeout > 0 && e.timeout != 30 {
 			line += fmt.Sprintf(" (timeout: %ds)", e.timeout)
+		}
+		if e.subagents {
+			line += " (subagents)"
 		}
 		b.WriteString(line + "\n")
 	}
