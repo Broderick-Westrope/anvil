@@ -13,8 +13,8 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/agent/prompt"
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
-	"github.com/Broderick-Westrope/anvil/internal/hooks"
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/hooks"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/secrets"
 )
@@ -109,22 +109,7 @@ func (c *coordinator) agenticFetchTool(_ context.Context, client *http.Client) (
 				return fantasy.ToolResponse{}, errors.New("agentic_fetch model provider not configured")
 			}
 
-			webFetchTool := tools.NewWebFetchTool(tmpDir, client)
-			webSearchTool := tools.NewWebSearchTool(client, searchBackend)
-			fetchTools := []fantasy.AgentTool{
-				webFetchTool,
-				webSearchTool,
-				tools.NewGlobTool(tmpDir, c.cfg.Config().Tools.Glob),
-				tools.NewGrepTool(tmpDir, c.cfg.Config().Tools.Grep),
-				tools.NewSourcegraphTool(client),
-				tools.NewViewTool(c.lspManager, c.permissions, c.filetracker, nil, nil, nil, tmpDir),
-			}
-
-			// Like other sub-agents, only hooks with subagents: true run on
-			// the inner tool calls. The top-level `agentic_fetch` call itself
-			// is already wrapped from the orchestrator's side.
-			subAgentHooks := newPreToolUseRunner(c.cfg.Config().Hooks[hooks.EventPreToolUse], c.cfg.WorkingDir(), true)
-			fetchTools = wrapToolsWithHooks(fetchTools, subAgentHooks)
+			fetchTools := c.agenticFetchInnerTools(tmpDir, client, searchBackend)
 
 			agent := NewSessionAgent(SessionAgentOptions{
 				admission:            c.admission,
@@ -238,4 +223,21 @@ func (c *coordinator) resolveSecretOnce(kind, value string) func() (string, erro
 		}
 		return v, err
 	}
+}
+
+// agenticFetchInnerTools builds the tools the agentic_fetch sub-agent runs
+// with. Like other sub-agents, only hooks with subagents: true run on its
+// calls; the top-level agentic_fetch call itself is wrapped from the
+// orchestrator's side.
+func (c *coordinator) agenticFetchInnerTools(tmpDir string, client *http.Client, searchBackend tools.WebSearchBackend) []fantasy.AgentTool {
+	fetchTools := []fantasy.AgentTool{
+		tools.NewWebFetchTool(tmpDir, client),
+		tools.NewWebSearchTool(client, searchBackend),
+		tools.NewGlobTool(tmpDir, c.cfg.Config().Tools.Glob),
+		tools.NewGrepTool(tmpDir, c.cfg.Config().Tools.Grep),
+		tools.NewSourcegraphTool(client),
+		tools.NewViewTool(c.lspManager, c.permissions, c.filetracker, nil, nil, nil, tmpDir),
+	}
+	runner := newPreToolUseRunner(c.cfg.Config().Hooks[hooks.EventPreToolUse], c.cfg.WorkingDir(), true)
+	return wrapToolsWithHooks(fetchTools, runner)
 }
