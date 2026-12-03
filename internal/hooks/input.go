@@ -19,7 +19,7 @@ const SupportedOutputVersion = 1
 // Payload is the JSON structure piped to hook commands via stdin.
 // ToolInput is emitted as a parsed JSON object for compatibility with
 // Claude Code hooks (which expect tool_input to be an object, not a
-// string).
+// string). HookEventName repeats Event under Claude Code's field name.
 type Payload struct {
 	Event         string          `json:"event"`
 	HookEventName string          `json:"hook_event_name"`

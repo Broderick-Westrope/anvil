@@ -1229,9 +1229,6 @@ func (c *coordinator) buildToolsWithState(
 	listed, listing := mcpTools.listed(namedTools)
 	filteredTools = append(filteredTools, listed...)
 
-	// The delegation call that started a sub-agent is wrapped on its
-	// parent's side, so a hook that doesn't opt into sub-agents still sees
-	// it.
 	filteredTools = mcpTools.wrap(filteredTools)
 
 	// call_mcp_tool is not hook-wrapped: the inner tool it runs is, so a
