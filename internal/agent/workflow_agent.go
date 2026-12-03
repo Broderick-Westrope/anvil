@@ -12,6 +12,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/google/uuid"
 
+	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	toolsmcp "github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/session"
@@ -105,6 +106,11 @@ func (c *coordinator) runWorkflowAgent(ctx context.Context, call WorkflowAgentCa
 		sessionID = uuid.NewString()
 	}
 	out := WorkflowAgentOutput{SessionID: sessionID}
+	// Workflows run on the host's context, not a tool call's, so nothing
+	// carries the root session yet; the parent is the user's own session.
+	if tools.GetRootSessionFromContext(ctx) == "" && call.ParentSessionID != "" {
+		ctx = context.WithValue(ctx, tools.RootSessionIDContextKey, call.ParentSessionID)
+	}
 	// The parent is the user's own session, which the run never works in,
 	// so a subagent's surviving jobs stay with the run: in the subagent's
 	// session, where workflow.exclusive finds them.
