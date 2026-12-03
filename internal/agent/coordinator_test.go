@@ -1768,11 +1768,11 @@ func TestBuildToolsWrapsSubAgentToolsOnlyForOptedInHooks(t *testing.T) {
 			agentCfg := config.Agent{ID: "explorer", AllowedTools: []string{tools.BashToolName, tools.ViewToolName}}
 			builtTools, _, err := c.buildToolsWithState(t.Context(), agentCfg, tt.depth, nil, nil, nil, nil, nil, nil)
 			require.NoError(t, err)
-			for _, name := range []string{tools.BashToolName, tools.ViewToolName} {
-				i := slices.IndexFunc(builtTools, func(tool fantasy.AgentTool) bool { return tool.Info().Name == name })
-				require.NotEqual(t, -1, i, name)
+			for _, toolName := range []string{tools.BashToolName, tools.ViewToolName} {
+				i := slices.IndexFunc(builtTools, func(tool fantasy.AgentTool) bool { return tool.Info().Name == toolName })
+				require.NotEqual(t, -1, i, toolName)
 				_, wrapped := builtTools[i].(*hookedTool)
-				require.Equal(t, tt.wantWrapped, wrapped, name)
+				require.Equal(t, tt.wantWrapped, wrapped, toolName)
 			}
 
 			fetchTools := c.agenticFetchInnerTools(t.TempDir(), nil, tools.WebSearchBackend{})
