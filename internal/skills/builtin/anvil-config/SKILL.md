@@ -300,7 +300,7 @@ This section covers configuring hooks. For writing or debugging a hook script (o
 - `command` (required): Shell command to execute. Runs via `sh -c`.
 - `matcher` (optional): Regex pattern tested against the tool name. Empty or absent means match all tools.
 - `timeout` (optional): Timeout in seconds. Defaults to 30.
-- `subagents` (optional): Also run the hook on sub-agents' tool calls. Defaults to false, so sub-agent calls skip hooks. There a halt ends only the sub-agent's turn, and an `allow` skips permission rules as it does at the top level.
+- `subagents` (optional): Also run the hook on sub-agents' tool calls. Defaults to false, so sub-agent calls skip hooks. There a halt ends only the sub-agent's turn (the parent carries on), and an `allow` skips permission rules as it does at the top level.
 
 ### Event Name Normalization
 

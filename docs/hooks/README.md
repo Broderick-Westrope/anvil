@@ -200,9 +200,11 @@ N times. The outer sub-agent tool call itself _is_ hooked, so policy like
 a hook to also run it on sub-agents' tool calls; only those hooks run there.
 For a sub-agent call, `ANVIL_SESSION_ID` is the sub-agent's own session and
 `ANVIL_ROOT_SESSION_ID` is the top-level session. On a sub-agent's call, a
-halt ends only the sub-agent's turn: the parent gets its result and carries
-on, so deny the call instead if the parent must stop. An `allow` pre-approves
-the call and skips permission rules, as it does at the top level.
+halt ends only the sub-agent's turn and a deny blocks only that call: the
+parent gets the sub-agent's result and carries on. To stop the parent, deny or
+halt its own delegation call (match `task` or `agentic_fetch` at the top
+level). An `allow` pre-approves the call and skips permission rules, as it
+does at the top level.
 
 **Loading a skill by name**: `view` can be addressed by `skill_name` instead
 of `file_path`. Before hooks run, Anvil resolves the name against the enabled

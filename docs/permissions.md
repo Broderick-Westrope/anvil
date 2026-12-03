@@ -124,7 +124,9 @@ ignores it. `anvil run` approves every request in its session instead,
 including the sessions of subagents it starts, since nobody is there to
 answer a prompt. Rules aren't consulted there, `deny` rules included, so
 limit an unattended run with a `PreToolUse` hook. Subagents skip hooks
-unless the hook sets `"subagents": true`, so set it on that hook.
+unless the hook sets `"subagents": true`, so set it on that hook. Hooks fail
+open on an error or timeout, so still limit which agents the run may
+delegate to.
 
 ## Bouncer
 
