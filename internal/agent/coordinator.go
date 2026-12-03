@@ -1229,11 +1229,9 @@ func (c *coordinator) buildToolsWithState(
 	listed, listing := mcpTools.listed(namedTools)
 	filteredTools = append(filteredTools, listed...)
 
-	// Wrap tools with hook interception. Sub-agents only run hooks that opt
-	// in with subagents: true, so by default the user's hooks don't fire N
-	// times per delegated turn; with none opted in their tools stay
-	// unwrapped. The top-level invocation of the sub-agent tool itself is
-	// always wrapped from the orchestrator's side.
+	// The delegation call that started a sub-agent is wrapped on its
+	// parent's side, so a hook that doesn't opt into sub-agents still sees
+	// it.
 	filteredTools = mcpTools.wrap(filteredTools)
 
 	// call_mcp_tool is not hook-wrapped: the inner tool it runs is, so a
