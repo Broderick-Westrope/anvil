@@ -11,6 +11,8 @@ during execution, giving deterministic control over tool behavior. They run
 tool calls — sub-agent calls (task tool, agentic_fetch, etc.) are not
 intercepted, though the sub-agent tool call itself is. Set `"subagents": true`
 on a hook to also run it on sub-agents' tool calls; only those hooks run there.
+On a sub-agent's call a halt ends only the sub-agent's turn, so deny instead
+when the parent must stop.
 
 For the full reference, see `docs/hooks/README.md`. This skill covers what you
 need to author correct hooks.
