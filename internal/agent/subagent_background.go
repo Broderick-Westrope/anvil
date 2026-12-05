@@ -310,10 +310,10 @@ func stateWakes(state session.SubagentCallState) bool {
 }
 
 // endRowAttempts is how many times a call tries to record its end, and
-// endRowRetryDelay the wait between tries.
+// defaultEndRowDelay the wait between tries.
 const (
-	endRowAttempts   = 3
-	endRowRetryDelay = time.Second
+	endRowAttempts     = 3
+	defaultEndRowDelay = time.Second
 )
 
 // endBackgroundRow records how the call ended, and reports whether this
@@ -325,7 +325,7 @@ func (c *coordinator) endBackgroundRow(ctx context.Context, tc *taskCall, state 
 	for attempt := range endRowAttempts {
 		if attempt > 0 {
 			// Short: the parent's notices are held until this lands.
-			time.Sleep(endRowRetryDelay)
+			time.Sleep(cmp.Or(c.endRowDelay, defaultEndRowDelay))
 		}
 		writeCtx, cancel := context.WithTimeout(ctx, subagentCostTimeout)
 		var won bool

@@ -616,8 +616,10 @@ func (app *App) InitOrchestratorAgent(ctx context.Context) error {
 		return fmt.Errorf("orchestrator agent configuration is missing")
 	}
 	var err error
+	// The app's own context, not the caller's: background task calls run
+	// under the coordinator's and must end when Anvil does.
 	app.AgentCoordinator, err = agent.NewCoordinator(
-		ctx,
+		app.globalCtx,
 		app.config,
 		app.Sessions,
 		app.Messages,

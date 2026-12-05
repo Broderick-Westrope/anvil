@@ -25,6 +25,7 @@ func newBackgroundCoordinator(t *testing.T) (*coordinator, fakeEnv, session.Sess
 	store, _ := newJobEventsStore()
 	c.jobEvents = store
 	c.lifetime = t.Context()
+	c.endRowDelay = time.Millisecond
 	WithBackgroundTasks(testInstanceID, func() bool { return true })(c)
 	return c, env, parent, store
 }

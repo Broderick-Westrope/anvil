@@ -266,6 +266,9 @@ type coordinator struct {
 	// results. Nil interactive means background calls are unavailable.
 	instanceID  string
 	interactive func() bool
+	// endRowDelay is the wait between tries to record a background call's
+	// end; 0 means defaultEndRowDelay.
+	endRowDelay time.Duration
 	// retryDelays are the waits before each automatic resume of a run
 	// that failed transiently; nil means defaultRetryDelays.
 	retryDelays        []time.Duration
