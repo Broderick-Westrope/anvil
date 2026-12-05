@@ -211,3 +211,18 @@ func TestInterruptBackgroundTasksRecordsEachAsInterrupted(t *testing.T) {
 	require.False(t, resp.IsError)
 	c.InterruptBackgroundTasks(t.Context())
 }
+
+func TestAppendBackgroundTasksSection(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	require.Equal(t, "summary", appendBackgroundTasksSection("summary", nil, now))
+
+	got := appendBackgroundTasksSection("summary", []BackgroundTask{
+		{Handle: "fixer-3a2f", Description: "Fix the bug", AgentType: "fixer", StartedAt: now.Add(-4 * time.Minute)},
+		{Handle: "reviewer-91c0", Description: "Review", AgentType: "reviewer", StartedAt: now.Add(-30 * time.Second)},
+	}, now)
+	require.Equal(t, "summary\n\n## Background subagents\n\n"+
+		"These subagents are still running in the background. Their results arrive as notices on their own; send one a follow-up with `task` and `resume`.\n"+
+		"- fixer-3a2f (fixer): Fix the bug (running 4m00s)\n"+
+		"- reviewer-91c0 (reviewer): Review (running 30s)", got)
+}

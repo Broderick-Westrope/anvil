@@ -173,6 +173,9 @@ type sessionAgent struct {
 	// shellWakes reports whether shell job events may wake the session;
 	// nil means they may.
 	shellWakes func() bool
+	// backgroundTasks lists a session's running background task calls;
+	// nil means it has none.
+	backgroundTasks func(sessionID string) []BackgroundTask
 
 	admission *admission
 	onIdle    func(sessionID string)
@@ -248,6 +251,9 @@ type SessionAgentOptions struct {
 	// session; nil means they may. Finished child results wake it either
 	// way.
 	ShellWakes func() bool
+	// BackgroundTasks lists a session's running background task calls,
+	// for its compaction summary; nil means it has none.
+	BackgroundTasks func(sessionID string) []BackgroundTask
 	// UsageRecorder records per-response cache usage; nil disables it.
 	UsageRecorder *cacheusage.Recorder
 	// AgentName and WorkingDir label recorded usage rows.
@@ -291,6 +297,7 @@ func NewSessionAgent(
 		jobEvents:            opts.JobEvents,
 		onIdle:               opts.OnIdle,
 		shellWakes:           opts.ShellWakes,
+		backgroundTasks:      opts.BackgroundTasks,
 		usageRecorder:        opts.UsageRecorder,
 		secrets:              opts.Secrets,
 		agentName:            opts.AgentName,
@@ -731,6 +738,9 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	summaryText := compactionMsg.Content().Text
 	summaryText = appendBackgroundJobsSection(summaryText,
 		shell.GetBackgroundShellManager().ListBySession(sessionID), time.Now())
+	if a.backgroundTasks != nil {
+		summaryText = appendBackgroundTasksSection(summaryText, a.backgroundTasks(sessionID), time.Now())
+	}
 	compactionMsg.Parts = []message.ContentPart{
 		message.CompactionContent{
 			Summary:          summaryText,

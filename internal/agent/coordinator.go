@@ -859,9 +859,11 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 	// idleness.
 	var onIdle func(string)
 	var shellWakes func() bool
+	var backgroundTasks func(string) []BackgroundTask
 	if !isSubAgent {
 		onIdle = c.onIdle
 		shellWakes = c.jobWakeEnabled
+		backgroundTasks = c.RunningBackgroundTasks
 	}
 	result := NewSessionAgent(SessionAgentOptions{
 		admission:            c.admission,
@@ -882,6 +884,7 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 		JobEvents:            c.jobEvents,
 		OnIdle:               onIdle,
 		ShellWakes:           shellWakes,
+		BackgroundTasks:      backgroundTasks,
 		UsageRecorder:        c.usageRecorder,
 		Secrets:              c.secrets,
 		AgentName:            agentName,
