@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Benchmark to measure CPU efficiency
+// Benchmark to measure CPU efficiency.
 func BenchmarkShellQuickCommands(b *testing.B) {
 	shell := NewShell(&Options{WorkingDir: b.TempDir()})
 

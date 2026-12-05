@@ -282,7 +282,7 @@ func (app *App) AgentNotifications() *pubsub.Broker[notify.Notification] {
 // resolveSession resolves which session to use for a non-interactive run
 // If continueSessionID is set, it looks up that session by ID
 // If useLast is set, it returns the most recently updated top-level session
-// Otherwise, it creates a new session
+// Otherwise, it creates a new session.
 func (app *App) resolveSession(ctx context.Context, continueSessionID string, useLast bool) (session.Session, error) {
 	switch {
 	case continueSessionID != "":

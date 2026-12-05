@@ -24,7 +24,7 @@ func TestShellPerformanceComparison(t *testing.T) {
 	t.Logf("Quick command took: %v", duration)
 }
 
-// Benchmark CPU usage during polling
+// Benchmark CPU usage during polling.
 func BenchmarkShellPolling(b *testing.B) {
 	shell := NewShell(&Options{WorkingDir: b.TempDir()})
 

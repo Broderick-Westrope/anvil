@@ -180,7 +180,7 @@ func TestSearchImplementations(t *testing.T) {
 	}
 }
 
-// Benchmark to show performance improvement
+// Benchmark to show performance improvement.
 func BenchmarkRegexCacheVsCompile(b *testing.B) {
 	cache := newRegexCache()
 	pattern := "test.*pattern.*[0-9]+"

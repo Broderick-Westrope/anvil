@@ -7,7 +7,7 @@ linters:
     # - exhaustive
     # - goconst
     - gocognit
-    # - godot
+    - godot
     # - godox
     # - gomoddirectives
     - goprintffuncname

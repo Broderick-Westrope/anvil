@@ -531,8 +531,6 @@ equivalent. The check still runs and reports them, but passes.
 - **Log messages**: Log messages must start with a capital letter (e.g.,
   "Failed to save session" not "failed to save session").
   - This is enforced by `task lint:log` which runs as part of `task lint`.
-- **Comments**: End comments in periods unless comments are at the end of the
-  line.
 
 ## Testing with Provider Configurations
 
@@ -554,8 +552,8 @@ credentials, such as the Claude CLI's.
 
 ## Comments
 
-- Comments that live on their own lines should start with capital letters and
-  end with periods. Wrap comments at 78 columns.
+- Comments that live on their own lines should start with capital letters.
+  Wrap comments at 78 columns.
 
 ## Committing
 

@@ -27,7 +27,7 @@ type Info struct {
 }
 
 // Matches a version string like:
-// v0.0.0-0.20251231235959-06c807842604
+// v0.0.0-0.20251231235959-06c807842604.
 var goInstallRegexp = regexp.MustCompile(`^v?\d+\.\d+\.\d+-\d+\.\d{14}-[0-9a-f]{12}$`)
 
 func (i Info) IsDevelopment() bool {

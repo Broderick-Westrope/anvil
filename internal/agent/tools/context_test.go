@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Test-specific context key types to avoid collisions
+// Test-specific context key types to avoid collisions.
 type (
 	testStringKey string
 	testBoolKey   string

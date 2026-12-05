@@ -1651,7 +1651,7 @@ func (m *UI) expandedToolPatterns() []string {
 	return cfg.Options.ExpandedTools
 }
 
-// setSessionMessages sets the messages for the current session in the chat
+// setSessionMessages sets the messages for the current session in the chat.
 func (m *UI) setSessionMessages(msgs []message.Message) {
 	// Build tool result map to link tool calls with their results
 	msgPtrs := make([]*message.Message, len(msgs))

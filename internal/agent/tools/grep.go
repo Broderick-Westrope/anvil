@@ -27,19 +27,19 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// regexCache provides thread-safe caching of compiled regex patterns
+// regexCache provides thread-safe caching of compiled regex patterns.
 type regexCache struct {
 	*csync.Map[string, *regexp.Regexp]
 }
 
-// newRegexCache creates a new regex cache
+// newRegexCache creates a new regex cache.
 func newRegexCache() *regexCache {
 	return &regexCache{
 		Map: csync.NewMap[string, *regexp.Regexp](),
 	}
 }
 
-// get retrieves a compiled regex from cache or compiles and caches it
+// get retrieves a compiled regex from cache or compiles and caches it.
 func (rc *regexCache) get(pattern string) (*regexp.Regexp, error) {
 	re, ok := rc.Get(pattern)
 	if ok && re != nil {
@@ -59,11 +59,11 @@ func ResetCache() {
 	globRegexCache.Reset(map[string]*regexp.Regexp{})
 }
 
-// Global regex cache instances
+// Global regex cache instances.
 var (
 	searchRegexCache = newRegexCache()
 	globRegexCache   = newRegexCache()
-	// Pre-compiled regex for glob conversion (used frequently)
+	// Pre-compiled regex for glob conversion (used frequently).
 	globBraceRegex = regexp.MustCompile(`\{([^}]+)\}`)
 )
 
@@ -110,7 +110,7 @@ func grepDescription() string {
 	})
 }
 
-// escapeRegexPattern escapes special regex characters so they're treated as literal characters
+// escapeRegexPattern escapes special regex characters so they're treated as literal characters.
 func escapeRegexPattern(pattern string) string {
 	specialChars := []string{"\\", ".", "+", "*", "?", "(", ")", "[", "]", "{", "}", "^", "$", "|"}
 	escaped := pattern
