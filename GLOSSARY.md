@@ -14,7 +14,7 @@ A classifier that judges whether a tool call that would otherwise prompt the use
 One root-to-leaf path through a session's message tree. Sending from an earlier message starts a new branch in the same session; the other branches stay reachable through `/tree`.
 
 - **Code:** `message/tree.go`, `session.Session.LeafMessageID` marks the current branch's tip
-- **Not:** fork, separate session. A branch never creates a new session.
+- **Not:** a separate session. A branch never creates a new session.
 
 ## Branch Ledger
 
@@ -32,14 +32,14 @@ A summary of the branch the user left by rewinding, written by a summarizer agen
 
 ## Child Session
 
-A session linked to the session that started it: the session a subagent runs in (a task session), the one used to generate a title, or a session a workflow run made. Child sessions stay out of the session list. Only a workflow run's orchestrator sessions are **conversational**: the user can talk to them, and what they type there is the intent for them and their subagents.
+A session linked to the session that started it: the session a subagent runs in (a task session), the one used to generate a title, or the one a branch summarizer runs in. Child sessions stay out of the session list. A session is **conversational** when it has no parent: the user talks to it directly, and what they type there is the intent for it and its subagents. Old databases may also hold child sessions made by workflow runs, which nothing in the TUI reaches any more.
 
 - **Code:** `session.Session.ParentSessionID`, `session.Session.Conversational`, `CreateTaskSession`, `CreateTitleSession`
 - **Not:** branch. A child session is a separate session; a branch is a path inside one.
 
 ## Command
 
-A user-started workflow defined in a `COMMAND.md` file and run as `/name args`. It can send skills with it.
+A user-started prompt defined in a `COMMAND.md` file and run as `/name args`. It can send skills with it.
 
 - **Code:** `commands.CustomCommand` (`internal/commands`)
 - **Not:** slash command palette entry for built-in actions, MCP prompt.
@@ -74,17 +74,10 @@ A view that opens on top of the chat to show one item in detail: a subagent's se
 
 ## Feature
 
-In the TUI, a fork feature (one upstream Crush doesn't have) built as a type that owns its state and is routed to from `UI`'s dispatchers through one surface, instead of adding fields to `UI` and cases to its switches. Workflows and graphics (Mermaid diagrams and tool images) are features.
+In the TUI, a fork feature (one upstream Crush doesn't have) built as a type that owns its state and is routed to from `UI`'s dispatchers through one surface, instead of adding fields to `UI` and cases to its switches. Branch summaries and graphics (Mermaid diagrams and tool images) are features.
 
-- **Code:** `feature`, `featureHost` (`internal/ui/model/features.go`, `feature_host.go`); `workflowFeature` (`internal/ui/model/workflow.go`); `graphicsFeature` (`internal/ui/model/graphics.go`)
+- **Code:** `feature`, `featureHost` (`internal/ui/model/features.go`, `feature_host.go`); `branchSummaryFeature` (`internal/ui/model/branch_summary.go`); `graphicsFeature` (`internal/ui/model/graphics.go`)
 - **Not:** sub-component such as `Chat` or `Attachments`, which `UI` calls directly; feature flag.
-
-## Fork
-
-A new session whose history is a copy of another session's branch, made by a workflow with `s.fork()`. Forking the session a run was started from copies its conversation as it was when the run started. The copy gets new message IDs; the original is untouched.
-
-- **Code:** `message.Service.CopyBranch`, `workflowhost.backend.Fork`, the `session.fork` primitive
-- **Not:** branch. A branch is another path inside the same session; a fork is a separate session.
 
 ## Hook
 
@@ -165,13 +158,6 @@ A directory with an `anvil-plugin.json` manifest that supplies skills, commands 
 - **Code:** `plugin.Plugin` (`internal/plugin`)
 - **Not:** MCP server, extension.
 
-## Run View
-
-The drill-in for one workflow run: its phases and, under each, the sessions, subagents and questions to the user, rebuilt from the database. It's how the user reaches every session a run made.
-
-- **Code:** `workflowhost.RunView`, `chat.BuildWorkflowRunItems`, `drillInEntry.runID`
-- **Not:** the run node, which is the run's one-line summary in the transcript and opens the run view.
-
 ## Secret Placeholder
 
 What a model sees in place of a credential: `[SECRET:<kind>:<tag>]`, where the tag is a keyed hash of the value (so one value always gets the same placeholder) followed by a check that only the install's key can produce. Nothing turns a placeholder back into its value; the write guard refuses writes and commands that hold one with a valid check.
@@ -181,7 +167,7 @@ What a model sees in place of a credential: `[SECRET:<kind>:<tag>]`, where the t
 
 ## Root Session
 
-The user's top-level session that a subagent's work belongs to; for a session that isn't a subagent's, the session itself. Workflow agents' root is the session that started the workflow. Hooks get it as `root_session_id`, and hooks and `bash` as `ANVIL_ROOT_SESSION_ID`.
+The user's top-level session that a subagent's work belongs to; for a session that isn't a subagent's, the session itself. Hooks get it as `root_session_id`, and hooks and `bash` as `ANVIL_ROOT_SESSION_ID`.
 
 - **Code:** `tools.RootSessionIDContextKey`, `tools.RootSessionOrCurrent` (`internal/agent/tools`)
 - **Not:** parent session, which for a nested subagent is the subagent that started it.
@@ -239,7 +225,7 @@ One recorded model response with its normalised token counts, price and request 
 One instance of a specialist agent running in a child session for task calls. It keeps its child session, so the orchestrator can resume it with a follow-up. Its handle, the `subagent_id`, names it to the session that spawned it: `<agent type>-<hex suffix>`, unique per parent.
 
 - **Code:** `session.Subagent`, the `subagents` table (`internal/session/subagent.go`)
-- **Not:** specialist agent (the definition), child session (the storage, which title generation and workflows also use).
+- **Not:** specialist agent (the definition), child session (the storage, which title generation and branch summaries also use).
 
 ## Summarizer Agent
 
@@ -282,13 +268,6 @@ One run of the agent loop for a prompt: the steps between the user's message (or
 
 - **Code:** `agent.turn` (`internal/agent/turn.go`), which holds a turn's state and implements the stream callbacks; `usageKindTurn` marks its rows in `step_usage`
 - **Not:** step. A turn has one or more steps.
-
-## Workflow Run
-
-One run of a workflow command. It shows as a node where it was started, and it owns every session it makes: orchestrator sessions such as builders (`session.new`, or `fork()` of a session) and subagent sessions (`agent()`). Each records the run and the event that made it.
-
-- **Code:** `workflowhost.RunRecord`, `session.Session.WorkflowRunID`, `message.MessageTypeWorkflowRun` (the node's marker)
-- **Not:** command (the definition it runs), session (a run spans several).
 
 ## Workspace
 

@@ -65,8 +65,6 @@ out of the context (often 50k+ tokens each) until the agent asks for them.
 
 ### And the rest
 
-- **Workflows:** script multi-step jobs in JavaScript (review, fix, repeat
-  until it passes) and run them as slash commands.
 - **Mermaid diagrams** render as images in terminals with Kitty graphics.
 - **Skills and commands:** bundle them into plugins, or use the
   [Agent Skills](https://agentskills.io) you already have in
@@ -89,7 +87,7 @@ out of the context (often 50k+ tokens each) until the agent asks for them.
 | [Permissions](./docs/permissions.md) | Rules, chained commands, yolo mode, the bouncer |
 | [Sessions](./docs/sessions.md) | Recovery, pinning, titles, [branching](./docs/sessions.md#branching) |
 | [Plugins](./docs/plugins.md) | Installing plugins, writing agents, skills and commands |
-| [Agents, skills and commands](./docs/extending.md) | Per-agent models, skills, custom commands, workflows |
+| [Agents, skills and commands](./docs/extending.md) | Per-agent models, skills, custom commands |
 | [Hooks](./docs/hooks/) | Running your own commands around tool calls |
 | [Troubleshooting](./docs/troubleshooting.md) | Logs, memory diagnostics, clipboard |
 

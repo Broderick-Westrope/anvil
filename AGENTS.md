@@ -17,7 +17,6 @@ The module path is `github.com/Broderick-Westrope/anvil`.
 main.go                            CLI entry point (cobra via internal/cmd)
 internal/
   app/app.go                       Top-level wiring: DB, config, agents, LSP, MCP, events
-  app/workflowhost/                Runs workflows for the app: Service, Backend, Store, approvals
   cmd/                             CLI commands (root, run, login, models, stats, sessions)
   config/
     config.go                      Config struct, context file paths, agent definitions
@@ -53,8 +52,7 @@ internal/
   event/                           Telemetry (PostHog)
   pubsub/                          Internal pub/sub for cross-component messaging
   filetracker/                     Tracks files touched per session
-  commands/                        Custom slash commands (COMMAND.md), incl. workflow: frontmatter
-  workflow/                        Workflow script runtime (goja): parsing, primitives, event log
+  commands/                        Custom slash commands (COMMAND.md)
 ```
 
 ### Package Layers
@@ -211,8 +209,9 @@ Terms with a specific meaning in this codebase are defined in
   abandoned range, the ledger built from tool calls, the serialised
   prompt (redacted, budgeted, with tags content can't forge) and the
   stored text. `coordinator.SummarizeBranch` runs the agent with
-  read-only tools in an agent-tool child session and stores a
-  `branch_summary` message under the rewind target with
+  read-only tools in an agent-tool child session
+  (`coordinator.runChildAgent`, an awaited run outside any task call) and
+  stores a `branch_summary` message under the rewind target with
   `messages.CreateAtLeaf`, which checks the leaf in the same transaction.
   `internal/app/branchsummaries.Service` owns runs (one per root session)
   and reserves the session synchronously when one starts, so a message
@@ -301,45 +300,6 @@ Terms with a specific meaning in this codebase are defined in
   searching, since they share one IP. A time more than a cooldown ahead is
   cut back to one. The search APIs have no shared pause; Brave's searches
   are spaced a second apart within a process for its free plan.
-- **Workflows**: a command whose `COMMAND.md` sets `workflow:` runs a
-  JavaScript script (see `plans/completed/design-2026-10-10-workflows.md`).
-  `internal/workflow` is the engine: it parses `requires()` without running
-  anything (a malformed one is a `Script.Problems` entry, which, like
-  `CustomCommand.Problems`, blocks running and fails `anvil workflow
-  check`), runs `main` in goja, and records every primitive call as
-  started/completed/failed events. It knows nothing about Anvil; every side
-  effect goes through the `workflow.Backend` interface, the seam tests fake.
-  `internal/app/workflowhost` implements that Backend against the coordinator
-  and owns runs: `Service` (start, approval, ask, pause/abort, events for
-  the UI) and `Store` (run rows, event log, approvals). Approval covers a
-  bundle of every file under the script's directory (skipping dot
-  directories and `node_modules`, and symlinks that lead outside it),
-  hashed together, so editing a bundled reference asks again;
-  `--yolo=full` skips it. The bundle is read once per run, before
-  approval: `reference()` serves it, not the disk, and the run row records
-  its `bundle_hash`. Binary files and files over 256 KiB are approved by
-  size and hash only. `workflow.exclusive` holds
-  the run's sessions (`Coordinator.Hold`): no new run starts in them and
-  the hold waits out in-flight ones. Script turns are awaited submissions
-  (`admission.submitAwait`): they queue behind user work and return their
-  own result, including through a compaction continuation. `agent()` runs a
-  workflow subagent (`RunWorkflowAgent`) in a child session, with optional
-  tool restriction, pinned model and a `submit_result` tool for schemas.
-  Startup marks runs of dead instances interrupted and prunes run
-  directories older than 14 days (`Store.PruneRunDirs`).
-  A run shows as a node where it started (see
-  `plans/completed/design-2026-10-14-workflow-run-node.md`): a
-  `workflow_run` marker message, written through the session's queue
-  (`Coordinator.RunInSession`, which also carries metadata entries and
-  forks). Every session a run makes is a child of the invoking session
-  recording its run, creating event and kind (`session.WorkflowOwner`);
-  `Session.Conversational` tells a builder the user talks to from a
-  subagent (ADR 0010). The invoking session stays the user's: scripts can
-  only `fork()` it (`message.Service.CopyBranch`).
-  `workflowhost.RunView` rebuilds what the node and its drill-in show from
-  the database; the UI reloads it on every run event (`EventChanged` is
-  published after each event is recorded) and every few seconds while a
-  running run is on screen, since announcements can be dropped.
 - **Mermaid diagrams**: when an assistant message finishes, each top-level
   ```` ```mermaid ```` fence becomes its own chat node
   (`chat.NewAssistantMessageItems`, spliced in by
@@ -401,7 +361,7 @@ Terms with a specific meaning in this codebase are defined in
   cancels it; its failure is logged and the turn still succeeds, and the
   finished notification fires once, after the fix (even when it was
   cancelled). It's
-  skipped for wakes, awaited runs (a workflow's `Turn` gets its own
+  skipped for wakes, awaited runs (their caller gets the
   reply), diagrams the user's prompt or attachments quote, and when
   anything is queued or holding behind the run
   (`admission.ownsWithNothingWaiting`). A turn that starts from that
