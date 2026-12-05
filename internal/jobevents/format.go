@@ -2,6 +2,7 @@ package jobevents
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -14,6 +15,11 @@ const (
 	noticeTailLines   = 10
 )
 
+// reminderTag matches the start of a system_reminder tag in any case, so
+// a subagent's output can't close the notice's wrapper and pass as harness
+// text.
+var reminderTag = regexp.MustCompile(`(?i)<(\s*/?\s*system_reminder)`)
+
 // FormatNotice renders claimed child results and events as one reminder
 // for the model, results first.
 func FormatNotice(results []ChildResult, events []Event, remaining int, now time.Time) string {
@@ -22,7 +28,7 @@ func FormatNotice(results []ChildResult, events []Event, remaining int, now time
 	if len(results) > 0 {
 		b.WriteString("Background subagent results:\n")
 		for _, r := range results {
-			b.WriteString(strings.TrimRight(r.Text, "\n") + "\n")
+			b.WriteString(reminderTag.ReplaceAllString(strings.TrimRight(r.Text, "\n"), "&lt;$1") + "\n")
 		}
 	}
 	if len(events) > 0 {
@@ -56,7 +62,11 @@ func FormatNotice(results []ChildResult, events []Event, remaining int, now time
 			fmt.Fprintf(&b, "- Job %s printed a line matching your watch (%s): %s\n", e.JobID, runtime, truncate(e.Line, noticeLineLength))
 		}
 	}
-	if remaining > 0 {
+	switch {
+	case remaining > 0 && len(results) > 0:
+		// What's left may be child results, which job_list doesn't show.
+		fmt.Fprintf(&b, "(+%d more pending; they arrive at the next step)\n", remaining)
+	case remaining > 0:
 		fmt.Fprintf(&b, "(+%d more pending; they arrive at the next step, or use job_list)\n", remaining)
 	}
 	b.WriteString("</system_reminder>")
