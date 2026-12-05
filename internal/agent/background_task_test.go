@@ -296,3 +296,34 @@ func TestBackgroundEndWriteThatKeepsFailingIsRetriedByAdoption(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, session.SubagentCallCompleted, call.State)
 }
+
+func TestABackgroundResumeWaitingForTheChildIsNotRegistered(t *testing.T) {
+	t.Parallel()
+	c, env, parent, _ := newBackgroundCoordinator(t)
+	agent := newMockAgent(testProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		return agentResultWithText("done"), nil
+	})
+	_, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
+	require.NoError(t, err)
+	child, err := env.sessions.GetSubagentCall(t.Context(), "msg-1$$call-1")
+	require.NoError(t, err)
+	sub, err := env.sessions.GetSubagentByHandle(t.Context(), parent.ID, "fixer-"+session.HashID(child.SessionID)[:4])
+	require.NoError(t, err)
+
+	// Another call is building its result, so the resume waits for it.
+	lease, err := c.leases.acquire(child.SessionID, "msg-x$$call-x", func(error) {})
+	require.NoError(t, err)
+	lease.finalise()
+	resume := backgroundParams(parent.ID, "call-2", agent)
+	resume.Resume = &sub
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = c.runSubAgent(t.Context(), resume)
+	}()
+
+	require.Never(t, func() bool { return len(c.RunningBackgroundTasks(parent.ID)) > 0 }, 100*time.Millisecond, 5*time.Millisecond,
+		"a resume that hasn't got the child yet isn't a running background task")
+	c.leases.release(lease)
+	<-done
+}

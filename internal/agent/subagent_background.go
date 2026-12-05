@@ -182,28 +182,28 @@ func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAge
 	// values: session, message and permission context.
 	callCtx, cancelCall := context.WithCancelCause(context.WithoutCancel(ctx))
 	entry.cancel = cancelCall
+	lease, refusal := c.acquireOrFollowUp(ctx, tc, child.ID, cancelCall)
+	if lease == nil {
+		cancelCall(nil)
+		return refusal, nil
+	}
+	tc.lease = lease
+	// Registered only once it holds the child, so a resume that became a
+	// follow-up, or waited for another call, never counts as running.
 	if err := c.background.add(entry); err != nil {
+		c.leases.release(lease)
 		cancelCall(nil)
 		return fantasy.NewTextErrorResponse("Anvil is exiting, so no new background task can start."), nil
 	}
 	stopOnExit := context.AfterFunc(c.lifetimeContext(), func() { cancelCall(errAnvilExiting) })
-	abandon := func() {
+	release := func() {
+		c.leases.release(lease)
 		stopOnExit()
 		cancelCall(nil)
 		c.background.remove(tc.id)
 		// Closed here too, so an interrupt that listed a call which then
 		// failed to start doesn't wait for it.
 		entry.closeDone()
-	}
-	lease, refusal := c.acquireOrFollowUp(ctx, tc, child.ID, cancelCall)
-	if lease == nil {
-		abandon()
-		return refusal, nil
-	}
-	tc.lease = lease
-	release := func() {
-		c.leases.release(lease)
-		abandon()
 	}
 
 	if !child.Existing {
