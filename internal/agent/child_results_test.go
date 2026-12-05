@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const childResultMarker = "Background subagent results:"
+const childResultMarker = jobevents.ResultsTitle
 
 // finishedBackgroundCall stores a background call of parentID that ended
 // with result, and returns its ID.

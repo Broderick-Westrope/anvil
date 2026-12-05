@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/list"
@@ -138,7 +139,7 @@ func noticeBody(text string) []string {
 	var lines []string
 	for line := range strings.SplitSeq(strings.TrimSpace(text), "\n") {
 		switch strings.TrimSpace(line) {
-		case "<system_reminder>", "</system_reminder>", "Background job updates:", "Background subagent results:", "":
+		case "<system_reminder>", "</system_reminder>", jobevents.JobsTitle, jobevents.ResultsTitle, "":
 			continue
 		}
 		lines = append(lines, line)

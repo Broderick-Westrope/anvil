@@ -117,7 +117,7 @@ func TestJobEventMessageRendersChildResultsCollapsed(t *testing.T) {
 
 	out := ansi.Strip(item.Render(100))
 	require.Contains(t, out, `Subagent fixer-3a2f (fixer, "Fix it") completed:`)
-	require.NotContains(t, out, "Background subagent results:")
+	require.NotContains(t, out, "Background subagent results")
 	require.NotContains(t, out, "All fixed.", "the result body is hidden when collapsed")
 	require.True(t, item.ToggleExpanded())
 	require.Contains(t, ansi.Strip(item.Render(100)), "All fixed.")
