@@ -16,6 +16,8 @@ func TestStartTicks(t *testing.T) {
 		ok   bool
 	}{
 		"plain name":                       {stat: "123 (anvil)" + rest, want: 424242, ok: true},
+		"name closing at the start":        {stat: ")" + rest, want: 424242, ok: true},
+		"exactly twenty fields":            {stat: "123 (anvil) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 424242", want: 424242, ok: true},
 		"name with spaces and parens":      {stat: "123 (my (odd) proc)" + rest, want: 424242, ok: true},
 		"too few fields":                   {stat: "123 (anvil) S 1 2", ok: false},
 		"no command name":                  {stat: "garbage", ok: false},
@@ -29,4 +31,10 @@ func TestStartTicks(t *testing.T) {
 			require.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestSaltOf(t *testing.T) {
+	t.Parallel()
+	// "ab" hashes to 97*31+98 = 3105, kept in the high 32 bits.
+	require.Equal(t, int64(3105)<<32, saltOf([]byte("ab\n")))
 }

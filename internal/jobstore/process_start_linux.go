@@ -1,7 +1,6 @@
 package jobstore
 
 import (
-	"bytes"
 	"os"
 	"strconv"
 )
@@ -29,10 +28,5 @@ var bootSalt = func() int64 {
 	if err != nil {
 		return 0
 	}
-	var h int64
-	for _, b := range bytes.TrimSpace(id) {
-		h = h*31 + int64(b)
-	}
-	// Keep it positive and clear of the low bits ticks use.
-	return (h & 0x7fffffff) << 32
+	return saltOf(id)
 }()

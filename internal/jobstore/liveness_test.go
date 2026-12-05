@@ -76,7 +76,9 @@ func TestStartTokenIsStable(t *testing.T) {
 
 func TestInstanceRowDeadFallsBackToTheHeartbeatWithoutAToken(t *testing.T) {
 	t.Parallel()
-	now := time.Now()
+	// Whole milliseconds, as rows store them, so the stale case sits
+	// exactly on InstanceLiveWindow.
+	now := time.UnixMilli(time.Now().UnixMilli())
 	live := db.AnvilInstance{ID: "other", Pid: int64(os.Getppid())}
 
 	fresh := live

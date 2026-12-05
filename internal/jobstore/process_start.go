@@ -26,3 +26,13 @@ func startTicks(stat []byte) (int64, bool) {
 	}
 	return ticks, true
 }
+
+// saltOf hashes a boot ID into the high bits of a start token, clear of
+// the low bits start ticks use, and positive.
+func saltOf(bootID []byte) int64 {
+	var h int64
+	for _, b := range bytes.TrimSpace(bootID) {
+		h = h*31 + int64(b)
+	}
+	return (h & 0x7fffffff) << 32
+}

@@ -375,3 +375,32 @@ func TestStore_ClosedRecorderNeverTouchesDB(t *testing.T) {
 		require.ErrorIs(t, s.Transferred(t.Context(), []string{"001"}, "p"), ErrClosed)
 	})
 }
+
+func TestStore_ForeignJobFollowsItsInstance(t *testing.T) {
+	t.Parallel()
+	s, q := newTestStore(t)
+	now := time.Now()
+	foreign := func(instanceID string) string {
+		key, err := q.CreateBackgroundJob(t.Context(), db.CreateBackgroundJobParams{
+			SessionID: "s", Origin: string(shell.OriginExplicit), Command: "sleep", WorkingDir: "/work",
+			StartedAt: now.UnixMilli(), InstanceID: instanceID,
+		})
+		require.NoError(t, err)
+		return FormatID(key)
+	}
+	require.NoError(t, q.UpsertAnvilInstance(t.Context(), db.UpsertAnvilInstanceParams{
+		ID: "live", Pid: int64(os.Getppid()), StartedAt: now.UnixMilli(), HeartbeatAt: now.UnixMilli(),
+	}))
+	live, gone := foreign("live"), foreign("gone")
+
+	rec, ok, err := s.Get(t.Context(), live)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.True(t, rec.Remote, "a live instance still runs its job")
+
+	rec, ok, err = s.Get(t.Context(), gone)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.False(t, rec.Remote)
+	require.True(t, rec.Info.Done, "an instance with no row was interrupted")
+}
