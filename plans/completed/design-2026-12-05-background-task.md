@@ -64,7 +64,7 @@ Background registry. The coordinator keeps a registry of running background call
 |---|---|
 | Model switch, reasoning effort, suspend | Refused, as during a foreground `task` today, since switching models rebuilds the subagents. |
 | `/reload-instance`, quit | Ask first, then interrupt (below). |
-| Deleting the parent session | Refused, naming the running children. |
+| Deleting the parent session | Refused in this process's TUI, naming the running children. `anvil sessions delete` and other processes don't check. |
 | herdr status and the progress bar | Working. They read admission today, which counts a child only while an attempt runs, so they'd flicker during backoff; the registry keeps them steady, and the work isn't done until the children are. |
 
 Result notices. When a background call ends, its result becomes a pending notice for the parent. The notice carries what the foreground tool response carries today, in the same form (output or error, recovered failures, handed-off jobs, injected messages, the `subagent_id` line), plus the child's description and agent type so it reads correctly on whichever branch is current. It joins the same per-session queue as shell job events, so the step hook in `prepareStep`, `turn.start` for a wake, the five-per-notice batching and the waker all apply. `jobevents.Event` is shaped around shell jobs (`Info shell.JobInfo`, `Tail`, watch generations), so child results get their own entry kind and format rather than posing as a job. Two ordering rules: child results are claimed ahead of shell job events, and a child's result is enqueued before its shell jobs are handed to the parent (today the hand-off runs in the `inChildSession` defer), so a handed job's notice never arrives before the result that introduces it.
@@ -75,7 +75,7 @@ Durable state and exactly-once delivery. `subagent_calls` already has `finished_
 |---|---|
 | `background` | The call ran in the background. Foreground rows leave the other new columns empty. |
 | `state` | `running`, `completed`, `failed`, `cancelled` or `interrupted`. |
-| `instance_id`, `pid` | The Anvil process running it, and its pid, so liveness doesn't depend on the instance row surviving. |
+| `instance_id`, `pid`, `instance_start_token` | The Anvil process running it, its pid and start token, so liveness doesn't depend on the instance row surviving and a reused pid doesn't pass for it. |
 | `result` | The rendered notice text, written when the call ends. |
 | `notified_at` | When the notice reached the parent; null until then. |
 
@@ -98,7 +98,7 @@ Wake rules. A wake check asks the store whether a completed or failed child resu
 
 Compaction. Running background children are appended to the parent's compaction summary deterministically, as running shell jobs are (`job_handoff.go`): handle, description and running time, so a compacted parent knows what it launched and expects their notices.
 
-Transcript. The task row of a background call shows the child's real state, not the tool call's: running with live stats and drill-in while `SubagentRunning` is true, otherwise the `state` and `finished_at` from its `subagent_calls` row (loaded by call ID), which also covers a session reopened after a restart. The elapsed timer stops at `finished_at`, not when the tool result arrives. A follow-up call's row shows the message as queued for the child. A permission prompt raised by a background child names the child's handle, since the human may be talking to the parent when it opens.
+Transcript. The task row of a background call shows the child's real state, not the tool call's: running with live stats and drill-in while `SubagentRunning` is true, otherwise the `state` and `finished_at` from its `subagent_calls` row (loaded by call ID), which also covers a session reopened after a restart. The elapsed timer stops at `finished_at`, not when the tool result arrives. A follow-up call has no row of its own; its tool result says the message was queued for the child. A permission prompt raised by a background child names the child's handle, since the human may be talking to the parent when it opens.
 
 Tool instructions. `templates/task_tool.md` explains `run_in_background`: use it when the work is long and there's something else to do meanwhile, including talking to the user; results arrive as notices on their own, so don't poll, sleep or redo the child's work while waiting; send a follow-up to a running child with `resume`. The line "You can't resume a subagent that is still running" goes. OpenCode's subagent tool takes the same line on polling.
 
@@ -125,7 +125,7 @@ Declined:
 
 | Option | Pros | Cons | Verdict |
 |---|---|---|---|
-| State and result on `subagent_calls`, conditional `notified_at` update | One record per call. Exactly-once comes from one statement. | Adds 6 columns. | **Yes** |
+| State and result on `subagent_calls`, conditional `notified_at` update | One record per call. Exactly-once comes from one statement. | Adds 7 columns, plus `anvil_instances.start_token`. | **Yes** |
 | Child results as rows in the job event persistence | Reuses its claim and release logic. | Its rows are deleted once delivered, and its IDs and fields are shell job shaped (`addLocked` only persists IDs `jobstore.ParseID` accepts). | No |
 | Rebuild the result from the child session's messages | No stored text. | Loses recovered failures, handed-off jobs and injected messages, which only exist in the call. | No |
 
@@ -150,26 +150,26 @@ Declined:
 - Wrong call if orchestrators rarely choose `run_in_background`, or choose it and then sit waiting for the notice anyway. Either shows up in sessions within a week of use and argues for changing the instructions before the mechanism.
 
 **Success Criteria:**
-- [ ] `task` with `run_in_background=true` in a top-level session returns the `subagent_id` within a second, while the child keeps running and its task row shows it running.
-- [ ] While a background child runs, a user message to the parent starts a turn straight away and gets an answer.
-- [ ] When a background child finishes while the parent is idle and on screen with an empty composer, the parent wakes and its first message holds the child's result, including the `subagent_id` line.
-- [ ] When a background child finishes during a parent turn, the result is delivered in that turn if another step runs, otherwise by one wake.
-- [ ] Esc on the parent cancels its turn; the background child keeps running, and its result still wakes the parent.
-- [ ] A completed child result wakes the parent after three shell job wakes without user input, and after a cancel. A result of a child the human cancelled does not wake it and arrives with the next user message.
-- [ ] `task` with `resume` on a running child returns at once, the child's transcript shows the message after its next step, and the child's result lists it.
-- [ ] A subagent's `task` tool schema and description have no `run_in_background`.
-- [ ] `run_in_background=true` under `anvil run` runs in the foreground, and the result's first line says so.
-- [ ] Killing Anvil mid-child and restarting leaves exactly one "interrupted, resume with `resume=<id>`" notice in the parent, including when the restart comes straight after the kill, and resuming continues the child with its history.
-- [ ] Killing Anvil after a child finished but before its notice was delivered: the notice is delivered after restart, once.
-- [ ] With process A running a background child on a shared DB, starting process B neither marks it interrupted nor delivers its result; A delivers it once.
-- [ ] With two Anvil processes running and one of them running a background child, sleeping the machine for more than 90 seconds and waking it leaves the child running, and its real result is delivered.
-- [ ] With `wake_on_event` unset, `run_in_background` still runs in the background and a completed result still wakes the parent, while shell job events don't wake.
-- [ ] An interrupt+steer that lands on an attempt carrying a follow-up delivers the follow-up to the child exactly once.
-- [ ] Quit and `/reload-instance` with a background child running, including one in retry backoff, ask first, then leave one interrupted notice per child (not a failure).
-- [ ] Deleting a parent session with a running background child is refused.
-- [ ] After the parent auto-compacts, its summary lists its running background children.
-- [ ] Reopening a session after a restart shows each background task row's final state from `subagent_calls`.
-- [ ] A `task` call without `run_in_background` behaves as today, apart from resuming a running child.
+- [x] `task` with `run_in_background=true` in a top-level session returns the `subagent_id` within a second, while the child keeps running and its task row shows it running.
+- [x] While a background child runs, a user message to the parent starts a turn straight away and gets an answer.
+- [x] When a background child finishes while the parent is idle and on screen with an empty composer, the parent wakes and its first message holds the child's result, including the `subagent_id` line.
+- [x] When a background child finishes during a parent turn, the result is delivered in that turn if another step runs, otherwise by one wake.
+- [x] Esc on the parent cancels its turn; the background child keeps running, and its result still wakes the parent.
+- [x] A completed child result wakes the parent after three shell job wakes without user input, and after a cancel. A result of a child the human cancelled does not wake it and arrives with the next user message.
+- [x] `task` with `resume` on a running child returns at once, the child's transcript shows the message after its next step, and the child's result lists it.
+- [x] A subagent's `task` tool schema and description have no `run_in_background`.
+- [x] `run_in_background=true` under `anvil run` runs in the foreground, and the result's first line says so.
+- [x] Killing Anvil mid-child and restarting leaves exactly one "interrupted, resume with `resume=<id>`" notice in the parent, including when the restart comes straight after the kill, and resuming continues the child with its history. (Checked by hand with `kill -9`; resuming afterwards is covered by the resume tests, not run by hand.)
+- [x] Killing Anvil after a child finished but before its notice was delivered: the notice is delivered after restart, once.
+- [x] With process A running a background child on a shared DB, starting process B neither marks it interrupted nor delivers its result; A delivers it once.
+- [ ] With two Anvil processes running and one of them running a background child, sleeping the machine for more than 90 seconds and waking it leaves the child running, and its real result is delivered. (Not run yet: needs a real sleep.)
+- [x] With `wake_on_event` unset, `run_in_background` still runs in the background and a completed result still wakes the parent, while shell job events don't wake.
+- [x] An interrupt+steer that lands on an attempt carrying a follow-up delivers the follow-up to the child exactly once.
+- [x] Quit and `/reload-instance` with a background child running, including one in retry backoff, ask first, then leave one interrupted notice per child (not a failure).
+- [x] Deleting a parent session with a running background child is refused.
+- [x] After the parent auto-compacts, its summary lists its running background children.
+- [x] Reopening a session after a restart shows each background task row's final state from `subagent_calls`.
+- [x] A `task` call without `run_in_background` behaves as today, apart from resuming a running child.
 
 **Context Files:**
 - `internal/agent/subagent_call.go`: `runSubAgent`, `inChildSession`, `recordTaskCall`, `runTaskAttempts`, `tc.failure`, `injectionSummary`, `handBackSteers`. The split into sync and background halves happens here.
