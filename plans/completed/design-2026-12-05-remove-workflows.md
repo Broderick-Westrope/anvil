@@ -73,15 +73,15 @@ Documentation follows the code: the workflow sections of `README.md`, `docs/exte
 - **Losing enforcement for good.** If a future prose command keeps skipping a step that matters, there's no script runtime to fall back on. The fix then is a sentence in the command, then a hook, then a new design, in that order.
 
 **Success Criteria:**
-- [ ] After `go mod tidy`, `go.mod` no longer lists `github.com/dop251/goja` (pele-go still requires it in its own module, but not in a package Anvil imports), and `rg '"github.com/Broderick-Westrope/anvil/internal/(workflow|app/workflowhost)"|WorkflowKind|WorkflowOwner|IsWorkflow|RunTurn|submit_result' --type go -g '!internal/db/*.sql.go' -g '!internal/db/models.go'` matches nothing.
-- [ ] `task lint` and `task test` pass.
+- [x] After `go mod tidy`, `go.mod` no longer lists `github.com/dop251/goja` (pele-go still requires it in its own module, but not in a package Anvil imports), and `rg '"github.com/Broderick-Westrope/anvil/internal/(workflow|app/workflowhost)"|WorkflowKind|WorkflowOwner|IsWorkflow|RunTurn|submit_result' --type go -g '!internal/db/*.sql.go' -g '!internal/db/models.go'` matches nothing.
+- [x] `task lint` and `task test` pass.
 - [ ] Starting Anvil against a copy of the current global DB opens without errors, and each of the 6 sessions holding `<workflow_turn>` prompts opens in the TUI and shows them as readable messages with no raw XML.
-- [ ] A command with `workflow:` in its frontmatter shows the "workflow commands were removed" problem at load and doesn't run, and a test covers refusing any command with problems.
-- [ ] `TestAwaitQueuedRunsAfterPreviousOwnerFails`, `TestAwaitBehindQueuedUserWorkRunsAfterUserTurnFails` and the test that was `TestClearingAQueueKeepsAScriptsQueuedTurn`, under its new name, still pass.
-- [ ] Up-arrow prompt history in a directory where a workflow ran shows no `<workflow_turn>` XML and no duplicated prompts.
+- [x] A command with `workflow:` in its frontmatter shows the "workflow commands were removed" problem at load and doesn't run, and a test covers refusing any command with problems.
+- [x] `TestAwaitQueuedRunsAfterPreviousOwnerFails`, `TestAwaitBehindQueuedUserWorkRunsAfterUserTurnFails` and the test that was `TestClearingAQueueKeepsAScriptsQueuedTurn`, under its new name, still pass.
+- [x] Up-arrow prompt history in a directory where a workflow ran shows no `<workflow_turn>` XML and no duplicated prompts.
 - [ ] A branch summary on rewind still works, through the renamed child-agent path.
-- [ ] `ctrl+x` and `alt+x` no longer do anything workflow-related, and `docs/keybindings.md` has no Workflows section.
-- [ ] The docs listed under Design no longer describe workflows, a new ADR records the removal, and ADR 0010 is marked superseded.
+- [x] `ctrl+x` and `alt+x` no longer do anything workflow-related, and `docs/keybindings.md` has no Workflows section.
+- [x] The docs listed under Design no longer describe workflows, a new ADR records the removal, and ADR 0010 is marked superseded.
 - [ ] In claude-essentials, `/build` runs the prose build and `anvil/commands/build-prose/` no longer exists.
 
 **Context Files:**
@@ -101,4 +101,6 @@ Documentation follows the code: the workflow sections of `README.md`, `docs/exte
 - More than the table listed was workflow-only: six `featureHost` methods (`EnsureSession`, `Navigate`, `DrillInto`, `Notify`, `ComposerHasContent`, `Reloading`), `Chat.ReplaceMessages` and `Chat.Selected`, the System-role rendering path for run markers, and the `CopyMessage` and `CountRunningBackgroundJobsBySession` queries. They went too.
 - `ActionRunCustomCommand.Command` (the whole command, added so a feature could run palette commands) became `Problems []string`, which is all the general refusal needs.
 - Old `workflow_runs` rows left at `running` are never marked interrupted now that startup no longer sweeps them. Nothing reads them.
+- The root draft stash, kept for subagent drill-ins, shrank to one stashed draft. On the way it stopped losing text put in the hidden editor while drilled in (steers a subagent hands back): that text now follows the draft when the editor returns, where before it was stashed until the next drill-in. It's the one deliberate change for sessions that never used a workflow.
+- A refused slash command now stays in the editor instead of being cleared.
 
