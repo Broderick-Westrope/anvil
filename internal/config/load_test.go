@@ -19,7 +19,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/csync"
 	"github.com/Broderick-Westrope/anvil/internal/env"
 	"github.com/Broderick-Westrope/anvil/internal/oauth"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -752,9 +751,9 @@ func TestConfig_setupDefaultAgentsWithNoDisabledTools(t *testing.T) {
 	// Orchestrator should have nil AllowedTools (unrestricted).
 	orchestrator, ok := cfg.Agents[AgentOrchestrator]
 	require.True(t, ok)
-	assert.Nil(t, orchestrator.AllowedTools, "orchestrator AllowedTools should be nil (unrestricted)")
-	assert.Nil(t, orchestrator.AllowedSkills, "orchestrator AllowedSkills should be nil (unrestricted)")
-	assert.Nil(t, orchestrator.AllowedMCP, "orchestrator AllowedMCP should be nil (unrestricted)")
+	require.Nil(t, orchestrator.AllowedTools, "orchestrator AllowedTools should be nil (unrestricted)")
+	require.Nil(t, orchestrator.AllowedSkills, "orchestrator AllowedSkills should be nil (unrestricted)")
+	require.Nil(t, orchestrator.AllowedMCP, "orchestrator AllowedMCP should be nil (unrestricted)")
 }
 
 func TestConfig_setupDefaultAgentsWithDisabledTools(t *testing.T) {
@@ -792,12 +791,12 @@ func TestConfig_setupDefaultAgentsWithDisabledTools(t *testing.T) {
 	// this layer).
 	explorer, ok := result["explorer"]
 	require.True(t, ok)
-	assert.Equal(t, readOnlyTools(), explorer.AllowedTools)
+	require.Equal(t, readOnlyTools(), explorer.AllowedTools)
 
 	// Reviewer should also have read-only tools.
 	reviewer, ok := result["reviewer"]
 	require.True(t, ok)
-	assert.Equal(t, readOnlyTools(), reviewer.AllowedTools)
+	require.Equal(t, readOnlyTools(), reviewer.AllowedTools)
 }
 
 func TestConfig_setupDefaultAgentsWithEveryReadOnlyToolDisabled(t *testing.T) {
@@ -844,12 +843,12 @@ func TestConfig_setupDefaultAgentsWithEveryReadOnlyToolDisabled(t *testing.T) {
 	// Librarian has read-only tools plus agentic_fetch.
 	librarian, ok := result["librarian"]
 	require.True(t, ok)
-	assert.Equal(t, append(readOnlyTools(), "agentic_fetch"), librarian.AllowedTools)
+	require.Equal(t, append(readOnlyTools(), "agentic_fetch"), librarian.AllowedTools)
 
 	// Tester has read-only tools plus bash.
 	tester, ok := result["tester"]
 	require.True(t, ok)
-	assert.Equal(t, append(readOnlyTools(), "bash"), tester.AllowedTools)
+	require.Equal(t, append(readOnlyTools(), "bash"), tester.AllowedTools)
 }
 
 func TestConfig_SetupAgentsWithDefaults_UserOverridesApplied(t *testing.T) {
@@ -890,16 +889,16 @@ func TestConfig_SetupAgentsWithDefaults_UserOverridesApplied(t *testing.T) {
 	// Explorer should have the .md-derived tools and the user's model override.
 	explorer, ok := result["explorer"]
 	require.True(t, ok)
-	assert.Equal(t, "anthropic/claude-haiku-3-5", explorer.Model,
+	require.Equal(t, "anthropic/claude-haiku-3-5", explorer.Model,
 		"user model override should survive SetupAgentsWithDefaults")
-	assert.Equal(t, readOnlyTools(), explorer.AllowedTools,
+	require.Equal(t, readOnlyTools(), explorer.AllowedTools,
 		"explorer should have .md-derived tools, not hardcoded SetupAgents tools")
 
 	// Oracle should have .md-derived values (no user override).
 	oracle, ok := result["oracle"]
 	require.True(t, ok)
-	assert.Nil(t, oracle.AllowedTools, "oracle AllowedTools should be nil (unrestricted)")
-	assert.Equal(t, []string{}, oracle.AllowedSkills, "oracle should have no skills from .md")
+	require.Nil(t, oracle.AllowedTools, "oracle AllowedTools should be nil (unrestricted)")
+	require.Equal(t, []string{}, oracle.AllowedSkills, "oracle should have no skills from .md")
 
 	// Orchestrator should still be present.
 	_, ok = result[AgentOrchestrator]

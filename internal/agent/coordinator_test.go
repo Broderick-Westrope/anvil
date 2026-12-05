@@ -29,7 +29,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/plugin"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/assert" //nolint:depguard // Reports failures off the test goroutine, where require would stop the wrong goroutine.
 	"github.com/stretchr/testify/require"
 )
 

@@ -90,6 +90,12 @@ linters:
           deny:
             - pkg: github.com/Broderick-Westrope/anvil/internal/cmd
               desc: only main imports cmd
+        tests:
+          files:
+            - $test
+          deny:
+            - pkg: github.com/stretchr/testify/assert
+              desc: use require; assert only where a failure must not stop the goroutine
     gocognit:
       min-complexity: 30
     revive:

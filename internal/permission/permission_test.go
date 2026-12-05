@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -131,7 +130,7 @@ func TestPermissionService_HookApproval(t *testing.T) {
 			Path:        "/tmp",
 		})
 		require.NoError(t, err)
-		assert.True(t, granted.Granted, "hook-approved call should bypass the prompt")
+		require.True(t, granted.Granted, "hook-approved call should bypass the prompt")
 	})
 
 	t.Run("approval is scoped to the stamped tool call ID", func(t *testing.T) {
@@ -164,7 +163,7 @@ func TestPermissionService_HookApproval(t *testing.T) {
 		service.Deny(event.Payload, "")
 		wait(t, &wg)
 		require.NoError(t, err)
-		assert.False(t, granted.Granted, "stamped approval must not apply to a different tool call")
+		require.False(t, granted.Granted, "stamped approval must not apply to a different tool call")
 	})
 
 	t.Run("notifies subscribers that permission was granted", func(t *testing.T) {
@@ -182,11 +181,11 @@ func TestPermissionService_HookApproval(t *testing.T) {
 			Path:       "/tmp",
 		})
 		require.NoError(t, err)
-		assert.True(t, granted.Granted)
+		require.True(t, granted.Granted)
 
 		event := recv(t, notifications)
-		assert.Equal(t, "call-99", event.Payload.ToolCallID)
-		assert.True(t, event.Payload.Granted, "subscribers should see a granted notification")
+		require.Equal(t, "call-99", event.Payload.ToolCallID)
+		require.True(t, event.Payload.Granted, "subscribers should see a granted notification")
 	})
 }
 
@@ -217,7 +216,7 @@ func TestPermissionService_SequentialProperties(t *testing.T) {
 
 		service.Grant(permissionReq)
 		wait(t, &wg)
-		assert.True(t, result1.Granted, "First request should be granted")
+		require.True(t, result1.Granted, "First request should be granted")
 
 		var result2 RequestResult
 
@@ -229,7 +228,7 @@ func TestPermissionService_SequentialProperties(t *testing.T) {
 		permissionReq = event.Payload
 		service.Deny(permissionReq, "")
 		wait(t, &wg)
-		assert.False(t, result2.Granted, "Second request should be denied")
+		require.False(t, result2.Granted, "Second request should be denied")
 	})
 	t.Run("Concurrent requests with different outcomes", func(t *testing.T) {
 		service := NewPermissionService("/tmp", config.YoloOff, nil, nil)
@@ -291,7 +290,7 @@ func TestPermissionService_SequentialProperties(t *testing.T) {
 			}
 		}
 
-		assert.Equal(t, 2, grantedCount, "Should have 2 granted and 1 denied")
+		require.Equal(t, 2, grantedCount, "Should have 2 granted and 1 denied")
 	})
 }
 
