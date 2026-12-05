@@ -6,7 +6,7 @@ Terms used in this codebase. Code, docs and conversations use these words with t
 
 A task call made with `run_in_background`: the tool returns the `subagent_id` at once, the subagent keeps running, and its result reaches the parent later as a **child result**, a notice delivered like job events at the parent's next step or by waking it. Only top-level sessions in the interactive TUI can make one; elsewhere the call runs in the foreground. Its `subagent_calls` row records its state, the process running it and its notice, so a crash or quit ends it with exactly one notice.
 
-- **Code:** `runSubAgentInBackground`, `backgroundCalls` (`internal/agent/subagent_background.go`); results queued as `jobevents.ChildResult`
+- **Code:** `runSubAgentInBackground`, the registry `backgroundCalls` of running ones, each exported as an `agent.BackgroundTask` (`internal/agent/subagent_background.go`); rows listed by `session.ListPendingBackgroundCalls`; results queued as `jobevents.ChildResult`. The TUI calls them background subagents
 - **Not:** job. A job is a shell command; a background task call runs a subagent.
 
 ## Bouncer
