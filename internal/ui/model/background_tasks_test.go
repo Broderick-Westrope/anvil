@@ -276,6 +276,20 @@ func TestBackgroundTaskFollowsItsChildUntilItEnds(t *testing.T) {
 	require.Nil(t, next, "the tick stops once no child runs")
 }
 
+func TestBackgroundTaskResultMarksItsRootItemBeforeItsRowLoads(t *testing.T) {
+	t.Parallel()
+	x := newBackgroundTasksFixture(t)
+	assistant := taskCall(t, "c1", true)
+	require.Nil(t, x.f.Observe(created("root", assistant)))
+	item := x.show(t, assistant, "c1")
+	require.False(t, item.BackgroundRunning())
+
+	require.NotNil(t, x.f.Observe(created("root", taskResult("c1", false))))
+
+	require.True(t, item.BackgroundRunning())
+	require.True(t, item.Spinning())
+}
+
 func TestReloadedBackgroundTaskShowsHowItsChildEnded(t *testing.T) {
 	t.Parallel()
 	x := newBackgroundTasksFixture(t)
@@ -391,6 +405,23 @@ func TestLiveBackgroundTaskRoutesThroughUpdate(t *testing.T) {
 	require.Equal(t, "m1$$c1", item.AgentDrillIn())
 }
 
+func TestBackgroundTaskResultReplayedAfterASessionLoadFollowsItsChild(t *testing.T) {
+	t.Parallel()
+	u, _ := newSubagentUI(t)
+	assistant := taskCall(t, "c1", true)
+	assistant.SessionID = "root"
+	_ = u.loadSession("root")
+	// The result arrives while the snapshot, which has only the call, is
+	// read.
+	u.Update(created("root", taskResult("c1", false)))
+
+	u.Update(loadSessionMsg{session: &session.Session{ID: "root"}, messages: []message.Message{assistant}})
+
+	item, ok := u.chat.MessageItem("c1").(*chat.AgentToolMessageItem)
+	require.True(t, ok)
+	require.True(t, item.BackgroundRunning(), "the feature saw the replayed result and loads the row")
+}
+
 // permissionsUIWorkspace has the TUI options the permissions dialog reads.
 type permissionsUIWorkspace struct{ *subagentUIWorkspace }
 
@@ -435,7 +466,7 @@ func TestBusyWarningNamesTheBackgroundSubagents(t *testing.T) {
 	require.Equal(t, "Agent is busy, please wait...", infoText(t, f.u.agentBusyWarning()))
 
 	f.ws.background = []agent.BackgroundTask{runningFixer("other")}
-	require.Equal(t, "Background subagents are running: fixer-3a2f", infoText(t, f.u.agentBusyWarning()))
+	require.Equal(t, "Can't do that while background subagents run (fixer-3a2f); wait for them or cancel them from their drill-in", infoText(t, f.u.agentBusyWarning()))
 
 	f.ws.sessionBusy = map[string]struct{}{"other": {}}
 	require.Equal(t, "Agent is busy, please wait...", infoText(t, f.u.agentBusyWarning()), "a parent's own turn is the reason")

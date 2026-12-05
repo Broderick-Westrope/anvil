@@ -843,9 +843,12 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		msgs := msg.messages
 		m.setSessionMessages(msgs)
 		// The snapshot was read off the event loop; replay what arrived for
-		// this session since, or it would be lost under the snapshot.
+		// this session since, or it would be lost under the snapshot. The
+		// features saw each event before the snapshot replaced what they
+		// knew, so they see it again.
 		for _, event := range m.takeSessionLoadEvents(m.session.ID) {
 			cmds = append(cmds, m.applySessionMessageEvent(event))
+			cmds = append(cmds, m.features.observe(event))
 		}
 		if hasInProgressTodo(m.session.Todos) {
 			// only start spinner if there is an in-progress todo

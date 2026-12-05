@@ -2,11 +2,14 @@ package chat
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"charm.land/lipgloss/v2"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/list"
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
 	"github.com/charmbracelet/x/ansi"
@@ -107,16 +110,26 @@ func (j *JobEventMessageItem) Render(width int) string {
 var (
 	noticeCompletedRe = regexp.MustCompile(`^- Job (\S+) (?:completed, exit (-?\d+)|ended, ([^()]+?)) \(([^)]*)\): (.*?)(?: Last lines:)?$`)
 	noticeMatchedRe   = regexp.MustCompile(`^- Job (\S+) printed a line matching your watch \(([^)]*)\): (.*)$`)
-	noticeSubagentRe  = regexp.MustCompile(`^- (Subagent .* (completed|failed|cancelled|interrupted):)$`)
+	noticeSubagentRe  = regexp.MustCompile(`^- (Subagent .* (` + subagentEndStates() + `):)$`)
 )
 
 // subagentEndStatus is the header icon status for each way a background
-// subagent's notice says it ended.
-var subagentEndStatus = map[string]ToolStatus{
-	"completed":   ToolStatusSuccess,
-	"failed":      ToolStatusError,
-	"interrupted": ToolStatusError,
-	"cancelled":   ToolStatusCanceled,
+// subagent can end, on its task call's item and in its parent's notice.
+var subagentEndStatus = map[session.SubagentCallState]ToolStatus{
+	session.SubagentCallCompleted:   ToolStatusSuccess,
+	session.SubagentCallFailed:      ToolStatusError,
+	session.SubagentCallInterrupted: ToolStatusError,
+	session.SubagentCallCancelled:   ToolStatusCanceled,
+}
+
+// subagentEndStates is the regexp alternation of subagentEndStatus's
+// states.
+func subagentEndStates() string {
+	var states []string
+	for _, state := range slices.Sorted(maps.Keys(subagentEndStatus)) {
+		states = append(states, regexp.QuoteMeta(string(state)))
+	}
+	return strings.Join(states, "|")
 }
 
 // noticeBody returns the notice's lines without the reminder wrapper and
@@ -182,7 +195,7 @@ func jobNoticeHeader(sty *styles.Styles, line string, width int) string {
 		icon = toolIcon(sty, ToolStatusRunning)
 		action, jobID, detail, description = "Watch", m[1], m[2], m[3]
 	} else if m := noticeSubagentRe.FindStringSubmatch(line); m != nil {
-		icon := toolIcon(sty, subagentEndStatus[m[2]])
+		icon := toolIcon(sty, subagentEndStatus[session.SubagentCallState(m[2])])
 		return icon + " " + sty.Tool.JobDescription.Render(ansi.Truncate(oneLineSpace.Replace(m[1]), width-lipgloss.Width(icon)-1, "…"))
 	} else {
 		return sty.Tool.JobDescription.Render(ansi.Truncate(oneLineSpace.Replace(strings.TrimPrefix(line, "- ")), width, "…"))

@@ -81,15 +81,17 @@ func TestBackgroundTaskItemShowsItsChildsEnd(t *testing.T) {
 	}
 }
 
-func TestBackgroundTaskItemRunsFromItsInput(t *testing.T) {
+func TestTaskItemShowsItsToolResultUntilMarkedBackground(t *testing.T) {
 	t.Parallel()
 	sty := styles.TokyoNight()
 
+	// A subagent's nested task call runs in the foreground whatever its
+	// input says, and nothing loads a row for it.
 	item := newBackgroundTaskItem(t, &sty)
 
-	require.True(t, item.BackgroundRunning(), "run_in_background marks it before its row loads")
-	require.True(t, item.Spinning())
-	require.NotContains(t, ansi.Strip(item.Render(120)), ansi.Strip(sty.Tool.IconSuccess.String()))
+	require.False(t, item.BackgroundRunning())
+	require.False(t, item.Spinning())
+	require.Contains(t, ansi.Strip(item.Render(120)), ansi.Strip(sty.Tool.IconSuccess.String())+" Fixer")
 }
 
 func TestRefusedBackgroundTaskItemShowsItsError(t *testing.T) {

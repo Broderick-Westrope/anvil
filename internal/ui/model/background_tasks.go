@@ -44,8 +44,9 @@ func (m *UI) runningBackgroundTasks() []agent.BackgroundTask {
 	return m.com.Workspace.AgentRunningBackgroundTasks("")
 }
 
-// agentBusyWarning tells the user to wait for the busy agent, naming the
-// background subagents when they alone keep it busy.
+// agentBusyWarning tells the user to wait for the busy agent. When
+// background subagents alone keep it busy, it names them and says how to
+// clear them.
 func (m *UI) agentBusyWarning() tea.Cmd {
 	tasks := m.runningBackgroundTasks()
 	if len(tasks) == 0 || m.foregroundTurnRunning() {
@@ -55,7 +56,7 @@ func (m *UI) agentBusyWarning() tea.Cmd {
 	for i, task := range tasks {
 		handles[i] = task.Handle
 	}
-	return util.ReportWarn("Background subagents are running: " + strings.Join(handles, ", "))
+	return util.ReportWarn("Can't do that while background subagents run (" + strings.Join(handles, ", ") + "); wait for them or cancel them from their drill-in")
 }
 
 // backgroundTasksWorkspace is what the background task feature asks of the
@@ -147,9 +148,15 @@ func (f *backgroundTasksFeature) see(msgs []message.Message) tea.Cmd {
 				continue
 			}
 			delete(f.started, tr.ToolCallID)
-			if !tr.IsError {
-				loads = append(loads, f.load(messageID, tr.ToolCallID))
+			if tr.IsError {
+				continue
 			}
+			// So the item doesn't show its tool result as success before
+			// its row loads.
+			if item, ok := f.host.RootChatItem(tr.ToolCallID).(*chat.AgentToolMessageItem); ok && item.MessageID() == messageID {
+				item.SetBackgroundChild(true, session.SubagentCallRunning, time.Time{})
+			}
+			loads = append(loads, f.load(messageID, tr.ToolCallID))
 		}
 	}
 	return tea.Batch(loads...)

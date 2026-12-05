@@ -235,27 +235,7 @@ func NewAgentToolMessageItem(
 		GradColorB:  sty.WorkingGradToColor,
 		CycleColors: true,
 	})
-	t.markBackground()
 	return t
-}
-
-// SetToolCall implements [ToolMessageItem].
-func (a *AgentToolMessageItem) SetToolCall(tc message.ToolCall) {
-	a.baseToolMessageItem.SetToolCall(tc)
-	a.markBackground()
-}
-
-// markBackground marks a call whose input runs it in the background as
-// running, so it doesn't show its tool result as success before its row
-// loads.
-func (a *AgentToolMessageItem) markBackground() {
-	if a.background != nil {
-		return
-	}
-	var params agent.TaskParams
-	if json.Unmarshal([]byte(a.toolCall.Input), &params) == nil && params.RunInBackground {
-		a.background = &backgroundChild{running: true, state: session.SubagentCallRunning}
-	}
 }
 
 // backgroundCall reports whether the item follows a background child: its
@@ -302,19 +282,16 @@ func (a *AgentToolMessageItem) backgroundEnd() (status ToolStatus, word string, 
 	if !a.backgroundCall() {
 		return 0, "", false
 	}
-	switch state := a.background.state; state {
-	case session.SubagentCallCompleted:
-		return ToolStatusSuccess, "", true
-	case session.SubagentCallFailed, session.SubagentCallInterrupted:
-		return ToolStatusError, string(state), true
-	case session.SubagentCallCancelled:
-		return ToolStatusCanceled, string(state), true
-	case session.SubagentCallRunning:
+	state := a.background.state
+	if state == session.SubagentCallRunning {
 		// Recorded as running by a process that isn't running it here.
 		return ToolStatusRunning, "", true
-	default:
-		return 0, "", false
 	}
+	status, ok = subagentEndStatus[state]
+	if ok && status != ToolStatusSuccess {
+		word = string(state)
+	}
+	return status, word, ok
 }
 
 // Advance implements [Animatable].
