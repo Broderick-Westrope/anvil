@@ -349,11 +349,7 @@ func backgroundState(ctx context.Context, err error, resp fantasy.ToolResponse) 
 // naming the subagent and how it ended, then its result indented under it.
 func childNotice(handle, agentType, description string, state session.SubagentCallState, body string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "- Subagent %s", handle)
-	if agentType != "" {
-		fmt.Fprintf(&b, " (%s, %q)", agentType, description)
-	}
-	fmt.Fprintf(&b, " %s:", state)
+	fmt.Fprintf(&b, "- Subagent %s%s %s:", handle, subagentLabel(agentType, description), state)
 	for line := range strings.SplitSeq(strings.TrimRight(body, "\n"), "\n") {
 		b.WriteString("\n")
 		if line != "" {
@@ -361,6 +357,20 @@ func childNotice(handle, agentType, description string, state session.SubagentCa
 		}
 	}
 	return b.String()
+}
+
+// subagentLabel is " (type, \"description\")" for a subagent, leaving out
+// whichever is unknown, or "" when both are.
+func subagentLabel(agentType, description string) string {
+	switch {
+	case agentType != "" && description != "":
+		return fmt.Sprintf(" (%s, %q)", agentType, description)
+	case agentType != "":
+		return " (" + agentType + ")"
+	case description != "":
+		return fmt.Sprintf(" (%q)", description)
+	}
+	return ""
 }
 
 // interruptedText tells the parent how to resume a background call that

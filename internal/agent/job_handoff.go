@@ -102,7 +102,7 @@ func appendBackgroundTasksSection(summary string, tasks []BackgroundTask, now ti
 	}
 	var b strings.Builder
 	for _, task := range tasks {
-		fmt.Fprintf(&b, "\n- %s (%s): %s (running %s)", task.Handle, task.AgentType, task.Description, shell.FormatRuntime(now.Sub(task.StartedAt)))
+		fmt.Fprintf(&b, "\n- %s%s (running %s)", task.Handle, subagentLabel(task.AgentType, task.Description), shell.FormatRuntime(now.Sub(task.StartedAt)))
 	}
 	return summary + "\n\n## Background subagents\n\nThese subagents are still running in the background. Their results arrive as notices on their own; send one a follow-up with `task` and `resume`." + b.String()
 }

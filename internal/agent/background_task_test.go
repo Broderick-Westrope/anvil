@@ -225,8 +225,8 @@ func TestAppendBackgroundTasksSection(t *testing.T) {
 	}, now)
 	require.Equal(t, "summary\n\n## Background subagents\n\n"+
 		"These subagents are still running in the background. Their results arrive as notices on their own; send one a follow-up with `task` and `resume`.\n"+
-		"- fixer-3a2f (fixer): Fix the bug (running 4m00s)\n"+
-		"- reviewer-91c0 (reviewer): Review (running 30s)", got)
+		"- fixer-3a2f (fixer, \"Fix the bug\") (running 4m00s)\n"+
+		"- reviewer-91c0 (reviewer, \"Review\") (running 30s)", got)
 }
 
 // flakyEnds fails the first n background end writes.
@@ -326,4 +326,29 @@ func TestABackgroundResumeWaitingForTheChildIsNotRegistered(t *testing.T) {
 		"a resume that hasn't got the child yet isn't a running background task")
 	c.leases.release(lease)
 	<-done
+}
+
+func TestChildNoticeHeaders(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		agentType, description, want string
+	}{
+		"type and description": {agentType: "fixer", description: "Fix it", want: `- Subagent fixer-1 (fixer, "Fix it") completed:`},
+		"type only":            {agentType: "fixer", want: "- Subagent fixer-1 (fixer) completed:"},
+		"neither":              {want: "- Subagent fixer-1 completed:"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, _, _ := strings.Cut(childNotice("fixer-1", tt.agentType, tt.description, session.SubagentCallCompleted, "done"), "\n")
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestBackgroundTasksSectionWithoutATypeOrDescription(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	got := appendBackgroundTasksSection("s", []BackgroundTask{{Handle: "fixer-1", StartedAt: now}}, now)
+	require.True(t, strings.HasSuffix(got, "\n- fixer-1 (running 0s)"), got)
 }
