@@ -93,7 +93,8 @@ func (c *coordinator) inChildSession(ctx context.Context, s childSession, fn fun
 	ctx = context.WithValue(ctx, ownerKey{}, struct{}{})
 	sessionID := s.ID
 	if !s.Existing {
-		created, err := c.sessions.CreateTaskSession(ctx, s.ID, s.ParentID, s.Title)
+		var created session.Session
+		created, err = c.sessions.CreateTaskSession(ctx, s.ID, s.ParentID, s.Title)
 		if err != nil {
 			return "", fmt.Errorf("create session: %w", err)
 		}
