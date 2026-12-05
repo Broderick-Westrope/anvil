@@ -249,3 +249,7 @@ Status: **kept** (moved or unchanged, wording may be tightened), **merged** (fol
 ## Result
 
 The golden prompt (`TestOrchestratorPromptGoldenFile.golden`, stub agents and a stub Route line) went from 23,730 to 21,053 bytes. The static part before `<env>` with no agents, as the cassettes render it, went from 18,932 to 16,266 bytes. Every checklist row above was checked against the rendered golden: each kept or merged instruction appears once, and each dropped row names the instruction that already carries it.
+
+## Eval (6 Dec)
+
+A/B against main with `~/dev/topics/tooling/evals/orchestrator-merge` (6 tasks x 4 reps per condition, Opus 5.5 medium, blinded Sonnet judge). Required checks: A 24/24, B 23/24 (one T2 answer at 7 lines against a 6-line cap). Mean judge: A 4.54, B 4.46. The pre-registered rule (B within 2 passes and 0.25 judge points) says adopt B. B answers ran slightly longer on average (7.3 vs 6.4 lines), most on T5 (4.5 vs 2.5); watch for drift.
