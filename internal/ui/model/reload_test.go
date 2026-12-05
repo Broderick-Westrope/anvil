@@ -45,7 +45,7 @@ type reloadWorkspace struct {
 	pinned   bool
 
 	background   []agent.BackgroundTask
-	sessionBusy  map[string]bool
+	sessionBusy  map[string]struct{}
 	events       []string // AgentInterruptBackgroundTasks, AgentPause and reopen calls, in order.
 	interruptCtx context.Context
 
@@ -53,9 +53,12 @@ type reloadWorkspace struct {
 	bouncer permission.BouncerMode
 }
 
-func (w *reloadWorkspace) AgentIsReady() bool                      { return w.ready }
-func (w *reloadWorkspace) AgentIsBusy() bool                       { return w.busy }
-func (w *reloadWorkspace) AgentIsSessionBusy(id string) bool       { return w.sessionBusy[id] }
+func (w *reloadWorkspace) AgentIsReady() bool { return w.ready }
+func (w *reloadWorkspace) AgentIsBusy() bool  { return w.busy }
+func (w *reloadWorkspace) AgentIsSessionBusy(id string) bool {
+	_, busy := w.sessionBusy[id]
+	return busy
+}
 func (*reloadWorkspace) AgentQueuedPrompts(string) int             { return 0 }
 func (*reloadWorkspace) WorkingDir() string                        { return "/work" }
 func (*reloadWorkspace) Config() *config.Config                    { return &config.Config{Options: &config.Options{}} }
@@ -178,6 +181,7 @@ func newReloadFixture(t *testing.T) *reloadFixture {
 		handoffDir: func() string { return f.dir },
 		write:      reload.Write,
 	}
+	u.features.register(newBackgroundTasksFeature(uiHost{u}, f.ws))
 	f.u = u
 	return f
 }

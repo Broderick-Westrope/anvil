@@ -492,6 +492,7 @@ func New(com *common.Common, initialSessionID string, continueLast bool) *UI {
 	ui.features.register(newFileOpenFeature(com.Workspace.WorkingDir))
 	ui.features.register(newSubagentSteer(uiHost{ui}, com, com.Workspace))
 	ui.features.register(newSubagentCalls())
+	ui.features.register(newBackgroundTasksFeature(uiHost{ui}, com.Workspace))
 
 	// Initialize slash-command autocomplete.
 	ui.slashAC = autocomplete.New(nil, 10)
@@ -875,8 +876,6 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, m.handleReloadPaused(msg))
 	case reloadHandoffWrittenMsg:
 		cmds = append(cmds, m.handleReloadHandoffWritten(msg))
-	case backgroundTaskLoadedMsg:
-		cmds = append(cmds, m.handleBackgroundTaskLoaded(msg))
 
 	case triageNudgeMsg:
 		if !m.triageNudgeShown {
@@ -1404,9 +1403,7 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// running — eliminating a separate hasRunningSubagents scan.
 		anyRunning := m.invalidateRunningAgentCaches()
 		anyTimed := m.syncToolTimers()
-		anyBackground, loads := m.syncBackgroundTasks()
-		cmds = append(cmds, loads)
-		shouldContinue := anyRunning || anyTimed || anyBackground || (m.isDrilledIn() && m.isViewedSubagentRunning()) || m.hasRunningJobs()
+		shouldContinue := anyRunning || anyTimed || (m.isDrilledIn() && m.isViewedSubagentRunning()) || m.hasRunningJobs()
 		if shouldContinue {
 			cmds = append(cmds, tickElapsedTime())
 		} else {
@@ -1729,9 +1726,6 @@ func (m *UI) loadNestedToolCalls(items []chat.MessageItem) {
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			slog.Warn("Failed to load task call link", "call", callID, "error", err)
 		}
-		if bg, ok := item.(chat.BackgroundTaskItem); ok && call.Background {
-			applyBackgroundChild(bg, call, m.com.Workspace.AgentSubagentRunning(call.SessionID))
-		}
 
 		// Fetch nested messages, keeping only those this call produced.
 		nestedMsgs, err := m.com.Workspace.ListMessages(context.Background(), agentSessionID)
@@ -1872,11 +1866,6 @@ func (m *UI) appendSessionMessageToChat(c *Chat, msg message.Message) tea.Cmd {
 				if !hadResult {
 					if da, ok := toolItem.(chat.DrillableAgent); ok {
 						da.SetFinishedAt(time.Now())
-					}
-					// A background call's result arrives as its child
-					// starts; its row says whether it's one.
-					if _, ok := toolItem.(chat.BackgroundTaskItem); ok {
-						cmds = append(cmds, m.loadBackgroundTaskCmd(toolMsgItem))
 					}
 				}
 				// Only auto-scroll if this chat is currently visible.
@@ -2554,13 +2543,6 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 			cmds = append(cmds, util.ReportInfo("Saving pin changes…"))
 			break
 		}
-		// A quit from anywhere but the quit dialog (the command palette)
-		// asks first while background task calls would be interrupted.
-		if !m.dialog.ContainsDialog(dialog.QuitID) && len(m.runningBackgroundTasks()) > 0 {
-			m.dialog.CloseDialog(dialog.CommandsID)
-			cmds = append(cmds, m.openQuitDialog())
-			break
-		}
 		// Choke point B: backstop for quit paths that emit tea.QuitMsg
 		// directly (e.g. the command palette quit item). If the active
 		// session is pinned and the settle prompt has not been answered,
@@ -2613,7 +2595,7 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		}
 	case dialog.ActionSelectReasoningEffort:
 		if m.isAgentBusy() {
-			cmds = append(cmds, util.ReportWarn("Agent is busy, please wait..."))
+			cmds = append(cmds, m.agentBusyWarning())
 			break
 		}
 
@@ -2845,7 +2827,7 @@ func (m *UI) handleSelectModel(msg dialog.ActionSelectModel) tea.Cmd {
 
 	// we ignore dialogs with the oauth id as they need to be able to be dismissed
 	if m.isAgentBusy() && !m.dialog.ContainsDialog(dialog.OAuthID) {
-		return util.ReportWarn("Agent is busy, please wait...")
+		return m.agentBusyWarning()
 	}
 
 	oldAgentModel := m.com.Workspace.AgentModel()
@@ -3096,7 +3078,7 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 			}
 		case key.Matches(msg, m.keyMap.Suspend):
 			if m.isAgentBusy() {
-				cmds = append(cmds, util.ReportWarn("Agent is busy, please wait..."))
+				cmds = append(cmds, m.agentBusyWarning())
 				return true
 			}
 			cmds = append(cmds, tea.Suspend)
@@ -5796,10 +5778,8 @@ func (m *UI) openPermissionsDialog(perm permission.PermissionRequest) tea.Cmd {
 		opts = append(opts, dialog.WithDiffMode(diffMode == "split"))
 	}
 
-	for _, task := range m.com.Workspace.AgentRunningBackgroundTasks("") {
-		if task.ChildSessionID == perm.SessionID {
-			opts = append(opts, dialog.WithRequester(task.Handle))
-		}
+	if handle := m.backgroundRequester(perm.SessionID); handle != "" {
+		opts = append(opts, dialog.WithRequester(handle))
 	}
 
 	permDialog := dialog.NewPermissions(m.com, perm, opts...)

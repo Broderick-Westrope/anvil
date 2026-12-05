@@ -1,6 +1,8 @@
 package model
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -13,6 +15,8 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/chat"
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
+	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
+	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 )
@@ -102,7 +106,7 @@ func TestReloadWithBackgroundTasksRefusesWhileAParentTurnRuns(t *testing.T) {
 	f := newReloadFixture(t)
 	f.ws.background = []agent.BackgroundTask{runningFixer("parent")}
 	f.ws.busy = true
-	f.ws.sessionBusy = map[string]bool{"parent": true}
+	f.ws.sessionBusy = map[string]struct{}{"parent": {}}
 
 	msgs := f.pump(f.u.startReloadInstance())
 
@@ -146,105 +150,248 @@ func TestReloadAbandonedAfterInterruptReopens(t *testing.T) {
 	}
 }
 
-// backgroundTaskItem returns the root chat item of a background task call
-// c1 in message m1, whose child is m1$$c1, with its tool result already
-// arrived when result is set.
-func backgroundTaskItem(t *testing.T, u *UI, result bool) chat.ToolMessageItem {
-	t.Helper()
-	input, err := json.Marshal(agent.TaskParams{SubagentType: "fixer", Description: "Fix the bug", Prompt: "go", RunInBackground: true})
-	require.NoError(t, err)
-	assistant := &message.Message{ID: "m1", Role: message.Assistant, Parts: []message.ContentPart{
-		message.ToolCall{ID: "c1", Name: agent.TaskToolName, Input: string(input), Finished: true, StartedAt: time.Now().Add(-time.Minute).UnixMilli()},
-	}}
-	results := map[string]message.ToolResult{}
-	if result {
-		results["c1"] = message.ToolResult{ToolCallID: "c1", Content: "Started subagent fixer-3a2f in the background"}
-	}
-	items := chat.ExtractMessageItems(u.com.Styles, assistant, results, chat.ToolItemOptions{}, nil)
-	item, ok := items[0].(chat.ToolMessageItem)
-	require.True(t, ok)
-	return item
+// backgroundTasksFake is the workspace the background task feature asks.
+type backgroundTasksFake struct {
+	calls   map[string]session.SubagentCall
+	stopped map[string]struct{}
+	tasks   []agent.BackgroundTask
+	parents map[string]string
 }
 
-func backgroundCall(state session.SubagentCallState, finishedAt int64) session.SubagentCall {
+func (*backgroundTasksFake) CreateAgentToolSessionID(messageID, toolCallID string) string {
+	return messageID + "$$" + toolCallID
+}
+
+func (w *backgroundTasksFake) GetSubagentCall(_ context.Context, id string) (session.SubagentCall, error) {
+	c, ok := w.calls[id]
+	if !ok {
+		return session.SubagentCall{}, sql.ErrNoRows
+	}
+	return c, nil
+}
+
+func (w *backgroundTasksFake) AgentSubagentRunning(id string) bool {
+	_, stopped := w.stopped[id]
+	return !stopped
+}
+
+func (*backgroundTasksFake) AgentIsReady() bool { return true }
+
+func (w *backgroundTasksFake) AgentRunningBackgroundTasks(string) []agent.BackgroundTask {
+	return w.tasks
+}
+
+type backgroundTasksFixture struct {
+	f    *backgroundTasksFeature
+	host *fakeHost
+	ws   *backgroundTasksFake
+	sty  *styles.Styles
+}
+
+func newBackgroundTasksFixture(t *testing.T) *backgroundTasksFixture {
+	t.Helper()
+	sty := styles.TokyoNight()
+	ws := &backgroundTasksFake{calls: map[string]session.SubagentCall{}, stopped: map[string]struct{}{}}
+	host := &fakeHost{session: &session.Session{ID: "root"}, overlay: dialog.NewOverlay()}
+	return &backgroundTasksFixture{f: newBackgroundTasksFeature(host, ws), host: host, ws: ws, sty: &sty}
+}
+
+// taskCall returns assistant message m1 making the task call id, in the
+// background when background is set.
+func taskCall(t *testing.T, id string, background bool) message.Message {
+	t.Helper()
+	input, err := json.Marshal(agent.TaskParams{SubagentType: "fixer", Description: "Fix the bug", Prompt: "go", RunInBackground: background})
+	require.NoError(t, err)
+	return message.Message{ID: "m1", Role: message.Assistant, Parts: []message.ContentPart{
+		message.ToolCall{ID: id, Name: agent.TaskToolName, Input: string(input), Finished: true, StartedAt: time.Now().Add(-time.Minute).UnixMilli()},
+	}}
+}
+
+func taskResult(id string, isError bool) message.Message {
+	return message.Message{ID: "t-" + id, Role: message.Tool, Parts: []message.ContentPart{
+		message.ToolResult{ToolCallID: id, Name: agent.TaskToolName, Content: "Started subagent fixer-3a2f in the background", IsError: isError},
+	}}
+}
+
+// show puts the chat item of call id, made by assistant, in the root chat.
+func (x *backgroundTasksFixture) show(t *testing.T, assistant message.Message, id string) *chat.AgentToolMessageItem {
+	t.Helper()
+	for _, item := range chat.ExtractMessageItems(x.sty, &assistant, nil, chat.ToolItemOptions{}, nil) {
+		if item.ID() == id {
+			agentItem, ok := item.(*chat.AgentToolMessageItem)
+			require.True(t, ok)
+			agentItem.SetResult(&message.ToolResult{ToolCallID: id})
+			x.host.chatItems = append(x.host.chatItems, agentItem)
+			return agentItem
+		}
+	}
+	t.Fatalf("no item %s", id)
+	return nil
+}
+
+// handle offers every message cmd produces to the feature, returning the
+// commands it handed back.
+func (x *backgroundTasksFixture) handle(t *testing.T, cmd tea.Cmd) []tea.Cmd {
+	t.Helper()
+	var out []tea.Cmd
+	for _, msg := range cmdMsgs(cmd) {
+		next, ok := x.f.HandleMsg(msg)
+		require.True(t, ok, "the feature claims %T", msg)
+		out = append(out, next)
+	}
+	return out
+}
+
+func backgroundCall(id string, state session.SubagentCallState, finishedAt int64) session.SubagentCall {
 	return session.SubagentCall{
-		ID: "m1$$c1", SessionID: "m1$$c1", Background: true, State: state,
+		ID: id, SessionID: id, Background: true, State: state,
 		CreatedAt: time.Now().Add(-time.Minute).Unix(), FinishedAt: finishedAt,
 	}
 }
 
-func TestReloadedBackgroundTaskRunsWhileItsChildRuns(t *testing.T) {
+func TestBackgroundTaskFollowsItsChildUntilItEnds(t *testing.T) {
 	t.Parallel()
-	u, ws := newSubagentUI(t)
-	ws.calls["m1$$c1"] = backgroundCall(session.SubagentCallRunning, 0)
-	item := backgroundTaskItem(t, u, true)
+	x := newBackgroundTasksFixture(t)
+	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallRunning, 0)
+	assistant := taskCall(t, "c1", true)
+	require.Nil(t, x.f.Observe(created("root", assistant)))
+	item := x.show(t, assistant, "c1")
 
-	u.loadNestedToolCalls([]chat.MessageItem{item})
+	ticks := x.handle(t, x.f.Observe(created("root", taskResult("c1", false))))
+	require.True(t, item.BackgroundRunning())
+	require.Equal(t, "m1$$c1", item.AgentDrillIn())
+	require.Len(t, ticks, 1)
+	require.NotNil(t, ticks[0], "the tick starts while the child runs")
 
-	bg, ok := item.(chat.BackgroundTaskItem)
+	x.ws.stopped["m1$$c1"] = struct{}{}
+	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallFailed, time.Now().Unix())
+	loads, ok := x.f.HandleMsg(backgroundTaskTickMsg{})
 	require.True(t, ok)
-	require.True(t, bg.BackgroundRunning())
-	require.Equal(t, "m1$$c1", bg.AgentDrillIn())
+	x.handle(t, loads)
+
+	require.False(t, item.BackgroundRunning())
+	require.Contains(t, ansi.Strip(item.Render(120)), "failed")
+	next, _ := x.f.HandleMsg(backgroundTaskTickMsg{})
+	require.Nil(t, next, "the tick stops once no child runs")
 }
 
 func TestReloadedBackgroundTaskShowsHowItsChildEnded(t *testing.T) {
 	t.Parallel()
-	u, ws := newSubagentUI(t)
-	ws.stopped["m1$$c1"] = true
-	ws.calls["m1$$c1"] = backgroundCall(session.SubagentCallInterrupted, time.Now().Unix())
-	ws.messages["m1$$c1"] = []message.Message{{ID: "p", SessionID: "m1$$c1", Role: message.User}}
-	ws.sessions["m1$$c1"] = session.Session{ID: "m1$$c1", ParentSessionID: "root", CreatedAt: time.Now().Add(-time.Minute).Unix(), UpdatedAt: time.Now().Add(time.Hour).Unix()}
-	item := backgroundTaskItem(t, u, true)
+	x := newBackgroundTasksFixture(t)
+	x.ws.stopped["m1$$c1"] = struct{}{}
+	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallInterrupted, time.Now().Unix())
+	assistant := taskCall(t, "c1", true)
+	item := x.show(t, assistant, "c1")
+	item.SetStartedAt(time.Now().Add(-time.Minute))
 
-	u.loadNestedToolCalls([]chat.MessageItem{item})
+	x.handle(t, x.f.Observe(loadSessionMsg{messages: []message.Message{assistant, taskResult("c1", false)}}))
 
-	require.False(t, item.(chat.BackgroundTaskItem).BackgroundRunning())
+	require.False(t, item.BackgroundRunning())
 	rendered := ansi.Strip(item.Render(120))
 	require.Contains(t, rendered, "interrupted")
-	require.Contains(t, rendered, "· 1m", "the timer stops at the call's finish, not the session's last update")
+	require.Contains(t, rendered, "· 1m", "the timer stops at the call's finish")
 }
 
-func TestLiveBackgroundTaskFollowsItsChild(t *testing.T) {
+func TestOlderBackgroundTaskOnARunningChildShowsItsOwnEnd(t *testing.T) {
 	t.Parallel()
-	u, ws := newSubagentUI(t)
-	ws.calls["m1$$c1"] = backgroundCall(session.SubagentCallRunning, 0)
-	item := backgroundTaskItem(t, u, false)
-	u.chat.AppendMessages(item)
-	bg := item.(chat.BackgroundTaskItem)
+	x := newBackgroundTasksFixture(t)
+	first := backgroundCall("m1$$c1", session.SubagentCallCompleted, time.Now().Unix())
+	second := backgroundCall("m1$$c2", session.SubagentCallRunning, 0)
+	second.SessionID = first.SessionID
+	x.ws.calls[first.ID], x.ws.calls[second.ID] = first, second
+	assistant := taskCall(t, "c1", true)
+	assistant.Parts = append(assistant.Parts, taskCall(t, "c2", true).Parts...)
+	firstItem := x.show(t, assistant, "c1")
+	secondItem := x.show(t, assistant, "c2")
 
-	cmd := u.appendSessionMessageToChat(u.chat, message.Message{ID: "t1", Role: message.Tool, Parts: []message.ContentPart{
-		message.ToolResult{ToolCallID: "c1", Content: "Started subagent fixer-3a2f in the background"},
-	}})
-	for _, msg := range cmdMsgs(cmd) {
-		u.Update(msg)
-	}
-	require.True(t, bg.BackgroundRunning(), "the row says the child runs in the background")
+	x.handle(t, x.f.Observe(loadSessionMsg{messages: []message.Message{assistant, taskResult("c1", false), taskResult("c2", false)}}))
 
-	ws.stopped["m1$$c1"] = true
-	ws.calls["m1$$c1"] = backgroundCall(session.SubagentCallFailed, time.Now().Unix())
-	running, cmd := u.syncBackgroundTasks()
-	require.False(t, running)
-	for _, msg := range cmdMsgs(cmd) {
-		u.Update(msg)
-	}
-	require.False(t, bg.BackgroundRunning())
-	require.Contains(t, ansi.Strip(item.Render(120)), "failed")
+	require.False(t, firstItem.BackgroundRunning(), "its own row completed, though a later call runs its child")
+	require.True(t, secondItem.BackgroundRunning())
 }
 
-func TestForegroundTaskIgnoresItsRow(t *testing.T) {
+func TestBackgroundTaskWithoutARowStopsRunning(t *testing.T) {
+	t.Parallel()
+	x := newBackgroundTasksFixture(t)
+	assistant := taskCall(t, "c1", true)
+	x.f.Observe(created("root", assistant))
+	item := x.show(t, assistant, "c1")
+
+	x.handle(t, x.f.Observe(created("root", taskResult("c1", false))))
+
+	require.False(t, item.BackgroundRunning())
+	require.False(t, item.Spinning())
+	next, _ := x.f.HandleMsg(backgroundTaskTickMsg{})
+	require.Nil(t, next, "nothing is left to tick for")
+}
+
+func TestForegroundOrRefusedTaskLoadsNoRow(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		background, isError bool
+	}{
+		"foreground": {},
+		"refused":    {background: true, isError: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			x := newBackgroundTasksFixture(t)
+			x.f.Observe(created("root", taskCall(t, "c1", tc.background)))
+
+			require.Nil(t, x.f.Observe(created("root", taskResult("c1", tc.isError))))
+		})
+	}
+}
+
+func TestLiveBackgroundTaskRoutesThroughUpdate(t *testing.T) {
 	t.Parallel()
 	u, ws := newSubagentUI(t)
-	ws.calls["m1$$c1"] = session.SubagentCall{ID: "m1$$c1", SessionID: "m1$$c1"}
-	item := backgroundTaskItem(t, u, false)
-	u.chat.AppendMessages(item)
+	ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallRunning, 0)
+	assistant := taskCall(t, "c1", true)
+	_, cmd := u.Update(created("root", assistant))
+	cmdMsgs(cmd)
+	item, ok := u.chat.MessageItem("c1").(*chat.AgentToolMessageItem)
+	require.True(t, ok)
 
-	cmd := u.appendSessionMessageToChat(u.chat, message.Message{ID: "t1", Role: message.Tool, Parts: []message.ContentPart{
-		message.ToolResult{ToolCallID: "c1", Content: "done"},
-	}})
+	_, cmd = u.Update(created("root", taskResult("c1", false)))
 	for _, msg := range cmdMsgs(cmd) {
-		u.Update(msg)
+		if _, ok := msg.(backgroundTaskLoadedMsg); ok {
+			u.Update(msg)
+		}
 	}
+	require.True(t, item.BackgroundRunning())
+	require.Equal(t, "m1$$c1", item.AgentDrillIn())
+}
 
-	require.False(t, item.(chat.BackgroundTaskItem).BackgroundRunning())
-	require.False(t, item.(chat.Animatable).Spinning())
+func TestPermissionPromptNamesTheBackgroundSubagentAboveIt(t *testing.T) {
+	t.Parallel()
+	u, ws := newSubagentUI(t)
+	ws.background = []agent.BackgroundTask{runningFixer("root")}
+	ws.sessions["child-1"] = session.Session{ID: "child-1", ParentSessionID: "root"}
+	ws.sessions["grandchild"] = session.Session{ID: "grandchild", ParentSessionID: "child-1"}
+
+	require.Equal(t, "fixer-3a2f", u.backgroundRequester("grandchild"))
+	require.Equal(t, "fixer-3a2f", u.backgroundRequester("child-1"))
+	require.Empty(t, u.backgroundRequester("root"))
+}
+
+func TestBusyWarningNamesTheBackgroundSubagents(t *testing.T) {
+	t.Parallel()
+	f := newReloadFixture(t)
+	f.ws.busy = true
+	require.Equal(t, "Agent is busy, please wait...", infoText(t, f.u.agentBusyWarning()))
+
+	f.ws.background = []agent.BackgroundTask{runningFixer("other")}
+	require.Equal(t, "Background subagents are running: fixer-3a2f", infoText(t, f.u.agentBusyWarning()))
+
+	f.ws.sessionBusy = map[string]struct{}{"other": {}}
+	require.Equal(t, "Agent is busy, please wait...", infoText(t, f.u.agentBusyWarning()), "a parent's own turn is the reason")
+}
+
+func infoText(t *testing.T, cmd tea.Cmd) string {
+	t.Helper()
+	info, ok := cmd().(util.InfoMsg)
+	require.True(t, ok)
+	return info.Msg
 }

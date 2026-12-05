@@ -78,3 +78,31 @@ func TestBackgroundTaskItemShowsItsChildsEnd(t *testing.T) {
 		})
 	}
 }
+
+func TestBackgroundTaskItemRunsFromItsInput(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+
+	item := newBackgroundTaskItem(t, &sty)
+
+	require.True(t, item.BackgroundRunning(), "run_in_background marks it before its row loads")
+	require.True(t, item.Spinning())
+	require.NotContains(t, ansi.Strip(item.Render(120)), ansi.Strip(sty.Tool.IconSuccess.String()))
+}
+
+func TestRefusedBackgroundTaskItemShowsItsError(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+	tc := message.ToolCall{
+		ID:       "agent-1",
+		Name:     "task",
+		Input:    `{"subagent_type":"fixer","description":"Fix the bug","run_in_background":true}`,
+		Finished: true,
+	}
+
+	item := NewAgentToolMessageItem(&sty, tc, &message.ToolResult{ToolCallID: "agent-1", Content: "refused", IsError: true}, false)
+
+	require.False(t, item.BackgroundRunning())
+	require.False(t, item.Spinning())
+	require.Contains(t, ansi.Strip(item.Render(120)), ansi.Strip(sty.Tool.IconError.String())+" Fixer")
+}

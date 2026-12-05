@@ -47,16 +47,6 @@ type DrillableAgent interface {
 
 var _ DrillableAgent = (*drillableAgentState)(nil)
 
-// BackgroundTaskItem is a task item that can follow a background child,
-// whose tool result arrives as soon as the child starts.
-type BackgroundTaskItem interface {
-	ToolMessageItem
-	SetChildSessionID(string)
-	AgentDrillIn() string
-	SetBackgroundChild(running bool, state session.SubagentCallState, finishedAt time.Time)
-	BackgroundRunning() bool
-}
-
 // drillableAgentState holds the drill-in navigation fields and live stats
 // shared by agent-like tool items. Methods call clearFunc to invalidate the
 // render cache on state changes; set clearFunc to the owning item's
@@ -216,7 +206,6 @@ var (
 	_ NestedToolContainer = (*AgentToolMessageItem)(nil)
 	_ AgentDrillInHandler = (*AgentToolMessageItem)(nil)
 	_ KeyEventHandler     = (*AgentToolMessageItem)(nil)
-	_ BackgroundTaskItem  = (*AgentToolMessageItem)(nil)
 )
 
 // NewAgentToolMessageItem creates a new [AgentToolMessageItem].
@@ -246,7 +235,33 @@ func NewAgentToolMessageItem(
 		GradColorB:  sty.WorkingGradToColor,
 		CycleColors: true,
 	})
+	t.markBackground()
 	return t
+}
+
+// SetToolCall implements [ToolMessageItem].
+func (a *AgentToolMessageItem) SetToolCall(tc message.ToolCall) {
+	a.baseToolMessageItem.SetToolCall(tc)
+	a.markBackground()
+}
+
+// markBackground marks a call whose input runs it in the background as
+// running, so it doesn't show its tool result as success before its row
+// loads.
+func (a *AgentToolMessageItem) markBackground() {
+	if a.background != nil {
+		return
+	}
+	var params agent.TaskParams
+	if json.Unmarshal([]byte(a.toolCall.Input), &params) == nil && params.RunInBackground {
+		a.background = &backgroundChild{running: true, state: session.SubagentCallRunning}
+	}
+}
+
+// backgroundCall reports whether the item follows a background child: its
+// call ran in the background and wasn't refused.
+func (a *AgentToolMessageItem) backgroundCall() bool {
+	return a.background != nil && (a.result == nil || !a.result.IsError)
 }
 
 // SetBackgroundChild marks the item as a background task call and records
@@ -264,13 +279,13 @@ func (a *AgentToolMessageItem) SetBackgroundChild(running bool, state session.Su
 // BackgroundRunning reports whether the item is a background task call
 // whose child is still running.
 func (a *AgentToolMessageItem) BackgroundRunning() bool {
-	return a.background != nil && a.background.running
+	return a.backgroundCall() && a.background.running
 }
 
 // SetFinishedAt records when the subagent finished. A background call's
 // finish comes from SetBackgroundChild, not from its tool result.
 func (a *AgentToolMessageItem) SetFinishedAt(t time.Time) {
-	if a.background != nil {
+	if a.backgroundCall() {
 		return
 	}
 	a.drillableAgentState.SetFinishedAt(t)
@@ -279,7 +294,7 @@ func (a *AgentToolMessageItem) SetFinishedAt(t time.Time) {
 // backgroundEnd returns the header status and stats-line word for a
 // background call whose child has ended; ok is false for a foreground call.
 func (a *AgentToolMessageItem) backgroundEnd() (status ToolStatus, word string, ok bool) {
-	if a.background == nil {
+	if !a.backgroundCall() {
 		return 0, "", false
 	}
 	switch state := a.background.state; state {

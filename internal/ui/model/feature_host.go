@@ -40,6 +40,12 @@ type featureHost interface {
 	ShowChatItem(item chat.MessageItem) tea.Cmd
 	// RemoveChatItem removes the root chat's item with id, if it has one.
 	RemoveChatItem(id string)
+	// RootChatItem is the root chat's item with id, never a drill-in's, or
+	// nil.
+	RootChatItem(id string) chat.MessageItem
+	// OpenQuitDialog opens the quit confirmation, or the pinned settle
+	// variant, as the quit key does.
+	OpenQuitDialog() tea.Cmd
 	// ViewedChildSessionID is the subagent session being viewed: the topmost
 	// drill-in with a session, which a tool or thinking view on top still
 	// belongs to. It's "" when the root chat is viewed.
@@ -103,6 +109,10 @@ func (h uiHost) ShowChatItem(item chat.MessageItem) tea.Cmd {
 }
 
 func (h uiHost) RemoveChatItem(id string) { h.m.chat.RemoveMessage(id) }
+
+func (h uiHost) RootChatItem(id string) chat.MessageItem { return h.m.chat.MessageItem(id) }
+
+func (h uiHost) OpenQuitDialog() tea.Cmd { return h.m.openQuitDialog() }
 
 func (h uiHost) ViewedChildSessionID() string {
 	entry, _ := h.m.viewedSessionEntry()

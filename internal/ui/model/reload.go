@@ -195,10 +195,10 @@ func (m *UI) refuseReload(cmd tea.Cmd) tea.Cmd {
 	return cmd
 }
 
-// reloadBlockedByTurn reports whether a turn is running. Running
+// foregroundTurnRunning reports whether a turn is running. Running
 // background task calls alone make the agent busy too, but a reload
 // interrupts those instead of waiting for them.
-func (m *UI) reloadBlockedByTurn() bool {
+func (m *UI) foregroundTurnRunning() bool {
 	if !m.isAgentBusy() {
 		return false
 	}
@@ -230,7 +230,7 @@ func (m *UI) startReloadInstance() tea.Cmd {
 		return m.refuseReload(util.ReportWarn("Answer the permission prompt before reloading"))
 	// A tracked send stays pending for its whole turn, so check for a
 	// busy agent first to report the more useful reason.
-	case m.reloadBlockedByTurn():
+	case m.foregroundTurnRunning():
 		return m.refuseReload(util.ReportWarn("Agent is busy; wait for it or cancel it"))
 	case m.pendingSends > 0:
 		return m.refuseReload(util.ReportWarn(reloadPendingMsg))

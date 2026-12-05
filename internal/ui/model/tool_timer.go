@@ -68,19 +68,13 @@ func (p *toolTimerPass) refresh(c *Chat) bool {
 }
 
 // startElapsedTickForTools starts the elapsed-time tick when a tool call
-// in view shows a live duration, or a background task's child runs, and the
-// tick isn't already running.
+// in view shows a live duration and the tick isn't already running.
 func (m *UI) startElapsedTickForTools() tea.Cmd {
-	if m.elapsedTickRunning {
+	if m.elapsedTickRunning || !m.syncToolTimers() {
 		return nil
 	}
-	timed := m.syncToolTimers()
-	background, loads := m.syncBackgroundTasks()
-	if !timed && !background {
-		return loads
-	}
 	m.elapsedTickRunning = true
-	return tea.Batch(loads, tickElapsedTime())
+	return tickElapsedTime()
 }
 
 // startElapsedTickForToolStart starts the elapsed-time tick when msg
