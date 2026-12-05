@@ -178,3 +178,24 @@ func TestSessionsRename_FilteredTargetsHighlightedSession(t *testing.T) {
 	require.Equal(t, sessionsModeUpdating, s.sessionsMode)
 	require.Equal(t, "sess-25", s.selectedSessionItem().ID())
 }
+
+func TestSessionsDelete_ConfirmRefusedWhenABackgroundTaskStartedMeanwhile(t *testing.T) {
+	t.Parallel()
+
+	s, sessions := newSessionsDeleteDialog(t, 5, 2)
+	ws := s.com.Workspace.(*sessionsDeleteWorkspace)
+	ws.ready = true
+	s.HandleMsg(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
+	require.Equal(t, sessionsModeDeleting, s.sessionsMode)
+	ws.background = []agent.BackgroundTask{{ParentSessionID: sessions[2].ID, Handle: "fixer-3a2f"}}
+
+	action := s.HandleMsg(tea.KeyPressMsg{Code: 'y', Text: "y"})
+
+	require.Len(t, s.sessions, 5)
+	require.Equal(t, sessionsModeNormal, s.sessionsMode)
+	cmd, ok := action.(ActionCmd)
+	require.True(t, ok)
+	info, ok := cmd.Cmd().(util.InfoMsg)
+	require.True(t, ok)
+	require.Equal(t, "Subagent fixer-3a2f is still running in this session; wait for it or cancel it", info.Msg)
+}
