@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os/exec"
 	"path/filepath"
@@ -59,4 +60,11 @@ func getRgSearchCmd(ctx context.Context, pattern, path, include string) *exec.Cm
 	args = append(args, path)
 
 	return exec.CommandContext(ctx, name, args...)
+}
+
+// rgFoundNothing reports whether err is ripgrep's exit status 1, which means
+// the search ran and matched nothing rather than failed.
+func rgFoundNothing(err error) bool {
+	exitErr, ok := errors.AsType[*exec.ExitError](err)
+	return ok && exitErr.ExitCode() == 1
 }
