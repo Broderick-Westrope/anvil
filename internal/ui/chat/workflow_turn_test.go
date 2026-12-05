@@ -47,3 +47,17 @@ func TestUserMessageStaysUserMessage(t *testing.T) {
 	_, ok := items[0].(*UserMessageItem)
 	require.True(t, ok)
 }
+
+// Run markers older workflow runs wrote still load, and show nothing.
+func TestAnOldWorkflowRunMarkerShowsNothing(t *testing.T) {
+	t.Parallel()
+
+	sty := styles.TokyoNight()
+	msg := &message.Message{
+		ID:          "marker-1",
+		Role:        message.System,
+		MessageType: message.MessageTypeWorkflowRun,
+		Parts:       []message.ContentPart{message.WorkflowRunContent{RunID: "run-1", Command: "build"}},
+	}
+	require.Empty(t, ExtractMessageItems(&sty, msg, nil, ToolItemOptions{}, nil))
+}
