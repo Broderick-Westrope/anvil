@@ -642,13 +642,7 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	}
 	// Copy mutable fields under lock to avoid races with SetModels.
 	largeModel := a.largeModel.Get()
-	// A builder's summary is a conversation's, like its turns, not a
-	// subagent's.
-	parentID := currentSession.ParentSessionID
-	if currentSession.Conversational() {
-		parentID = ""
-	}
-	call := a.newSideCall(usageKindSummary, sessionID, parentID, largeModel)
+	call := a.newSideCall(usageKindSummary, sessionID, currentSession.ParentSessionID, largeModel)
 	msgs, rawPath, err := a.getSessionMessages(ctx, currentSession)
 	if err != nil {
 		return localPersistence(ctx, err)
