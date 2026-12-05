@@ -83,6 +83,9 @@ them elsewhere with `--cwd`.
 Pinned sessions also sort to the top of the in-TUI session switcher with a
 `●` marker, and deleting one asks for extra confirmation.
 
+The switcher refuses to delete a session while background subagents it
+started are still running; wait for them or cancel them first.
+
 ## Titles
 
 Anvil names a session after its first exchange, not just your opening
