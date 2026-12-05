@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -37,11 +38,19 @@ func newTestJobLifecycle(t *testing.T, q db.Querier) *jobLifecycle {
 	return l
 }
 
-func insertInstance(t *testing.T, q *db.Queries, id string, heartbeat time.Time) {
+// deadPid is the pid of a process that has exited.
+func deadPid(t *testing.T) int64 {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	require.NoError(t, cmd.Run())
+	return int64(cmd.Process.Pid)
+}
+
+func insertInstance(t *testing.T, q *db.Queries, id string, heartbeat time.Time, pid int64) {
 	t.Helper()
 	require.NoError(t, q.UpsertAnvilInstance(t.Context(), db.UpsertAnvilInstanceParams{
 		ID:          id,
-		Pid:         1,
+		Pid:         pid,
 		StartedAt:   heartbeat.UnixMilli(),
 		HeartbeatAt: heartbeat.UnixMilli(),
 	}))
@@ -102,10 +111,14 @@ func TestJobLifecycle_Recovery(t *testing.T) {
 	l := newTestJobLifecycle(t, q)
 	now := time.Now()
 	staleHeartbeat := now.Add(-5 * time.Minute)
-	insertInstance(t, q, "stale", staleHeartbeat)
-	insertInstance(t, q, "fresh", now)
+	insertInstance(t, q, "stale", staleHeartbeat, deadPid(t))
+	insertInstance(t, q, "fresh", now, int64(os.Getppid()))
+	// A live process whose heartbeat went stale, such as during a laptop
+	// sleep, keeps its jobs and its row.
+	insertInstance(t, q, "asleep", staleHeartbeat, int64(os.Getppid()))
 	staleJob := insertRunningJob(t, q, "s", "stale")
 	freshJob := insertRunningJob(t, q, "s", "fresh")
+	asleepJob := insertRunningJob(t, q, "s", "asleep")
 	missingJob := insertRunningJob(t, q, "s", "missing")
 
 	require.NoError(t, l.Start(t.Context()))
@@ -127,6 +140,7 @@ func TestJobLifecycle_Recovery(t *testing.T) {
 	fresh := get(freshJob)
 	require.True(t, fresh.Remote)
 	require.False(t, fresh.Info.Done)
+	require.False(t, get(asleepJob).Info.Done)
 
 	missing := get(missingJob)
 	require.Equal(t, shell.EndInterrupted, missing.EndReason)
@@ -134,8 +148,7 @@ func TestJobLifecycle_Recovery(t *testing.T) {
 
 	running, err := q.ListRunningBackgroundJobs(t.Context())
 	require.NoError(t, err)
-	require.Len(t, running, 1)
-	require.Equal(t, "fresh", running[0].InstanceID)
+	require.Len(t, running, 2)
 
 	instances, err := q.ListAnvilInstances(t.Context())
 	require.NoError(t, err)
@@ -143,7 +156,7 @@ func TestJobLifecycle_Recovery(t *testing.T) {
 	for _, inst := range instances {
 		ids = append(ids, inst.ID)
 	}
-	require.ElementsMatch(t, []string{"fresh", l.store.InstanceID()}, ids)
+	require.ElementsMatch(t, []string{"fresh", "asleep", l.store.InstanceID()}, ids)
 }
 
 func TestJobLifecycle_RetentionByAge(t *testing.T) {
@@ -195,6 +208,7 @@ type blockingJobQuerier struct {
 	sweepIn        chan struct{}
 	heartbeatsDone atomic.Bool
 	sweepsDone     atomic.Bool
+	registered     atomic.Bool // Start's registration has passed through.
 }
 
 func (q *blockingJobQuerier) check() {
@@ -203,7 +217,10 @@ func (q *blockingJobQuerier) check() {
 	}
 }
 
-func (q *blockingJobQuerier) TouchAnvilInstance(ctx context.Context, _ db.TouchAnvilInstanceParams) error {
+func (q *blockingJobQuerier) UpsertAnvilInstance(ctx context.Context, arg db.UpsertAnvilInstanceParams) error {
+	if q.registered.CompareAndSwap(false, true) {
+		return q.Queries.UpsertAnvilInstance(ctx, arg)
+	}
 	q.check()
 	select {
 	case q.heartbeatIn <- struct{}{}:
@@ -352,4 +369,21 @@ func TestShutdownEndReason(t *testing.T) {
 			require.Equal(t, tc.want, shutdownEndReason(tc.job, []string{"001"}, []string{"002"}))
 		})
 	}
+}
+
+func TestJobLifecycle_HeartbeatRestoresADeletedRow(t *testing.T) {
+	t.Parallel()
+
+	q := newTestJobQueries(t)
+	l := newTestJobLifecycle(t, q)
+	l.heartbeatInterval = time.Millisecond
+	require.NoError(t, l.Start(t.Context()))
+	t.Cleanup(func() { l.Close(context.Background()) })
+	require.NoError(t, q.DeleteAnvilInstance(t.Context(), l.store.InstanceID()))
+
+	require.Eventually(t, func() bool {
+		instances, err := q.ListAnvilInstances(t.Context())
+		require.NoError(t, err)
+		return len(instances) == 1 && instances[0].ID == l.store.InstanceID() && instances[0].Pid == int64(os.Getpid())
+	}, 5*time.Second, time.Millisecond)
 }

@@ -161,9 +161,9 @@ func (s *Store) applyLiveness(ctx context.Context, records []Record) error {
 	if err != nil {
 		return fmt.Errorf("listing anvil instances: %w", err)
 	}
-	heartbeats := make(map[string]time.Time, len(instances))
+	byID := make(map[string]db.AnvilInstance, len(instances))
 	for _, inst := range instances {
-		heartbeats[inst.ID] = time.UnixMilli(inst.HeartbeatAt)
+		byID[inst.ID] = inst
 	}
 	now := s.now()
 	for i := range records {
@@ -171,8 +171,9 @@ func (s *Store) applyLiveness(ctx context.Context, records []Record) error {
 		if !s.isForeignRunning(*rec) {
 			continue
 		}
-		hb, ok := heartbeats[rec.InstanceID]
-		if ok && now.Sub(hb) < InstanceLiveWindow {
+		inst, ok := byID[rec.InstanceID]
+		hb := time.UnixMilli(inst.HeartbeatAt)
+		if ok && !InstanceDead(inst.ID, int(inst.Pid), s.instanceID) {
 			rec.Remote = true
 			continue
 		}
