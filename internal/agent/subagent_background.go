@@ -238,7 +238,7 @@ func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, chil
 	c.jobEvents.ReserveChildResult(tc.id, tc.params.SessionID)
 	c.finaliseLease(ctx, tc, err)
 	resp, _ := tc.response(err, handedOff)
-	state := backgroundState(ctx, resp)
+	state := backgroundState(ctx, err, resp)
 	notice := childNotice(tc.handle, entry.AgentType, entry.Description, state, resp.Content)
 	if !c.endBackgroundRow(ctx, tc, state, notice) {
 		c.jobEvents.DropChildResult(tc.id)
@@ -253,8 +253,12 @@ func stateWakes(state session.SubagentCallState) bool {
 	return state == session.SubagentCallCompleted || state == session.SubagentCallFailed
 }
 
-// endRowAttempts is how many times a call tries to record its end.
-const endRowAttempts = 3
+// endRowAttempts is how many times a call tries to record its end, and
+// endRowRetryDelay the wait between tries.
+const (
+	endRowAttempts   = 3
+	endRowRetryDelay = time.Second
+)
 
 // endBackgroundRow records how the call ended, and reports whether this
 // process still owned it. A failed write is retried; one that never lands
@@ -264,7 +268,8 @@ func (c *coordinator) endBackgroundRow(ctx context.Context, tc *taskCall, state 
 	ctx = context.WithoutCancel(ctx)
 	for attempt := range endRowAttempts {
 		if attempt > 0 {
-			time.Sleep(c.backoffFor(attempt - 1))
+			// Short: the parent's notices are held until this lands.
+			time.Sleep(endRowRetryDelay)
 		}
 		writeCtx, cancel := context.WithTimeout(ctx, subagentCostTimeout)
 		won, err := c.sessions.EndBackgroundSubagentCall(writeCtx, tc.id, c.instanceID, state, notice)
@@ -281,14 +286,17 @@ func (c *coordinator) endBackgroundRow(ctx context.Context, tc *taskCall, state 
 	return false
 }
 
-// backgroundState is the state a background call that returned resp is
-// recorded in.
-func backgroundState(ctx context.Context, resp fantasy.ToolResponse) session.SubagentCallState {
-	switch cause := context.Cause(ctx); {
-	case errors.Is(cause, errAnvilExiting):
-		return session.SubagentCallInterrupted
-	case errors.Is(cause, errCancelledByHuman):
-		return session.SubagentCallCancelled
+// backgroundState is the state a background call that ended with err and
+// resp is recorded in. A cancel that landed after the call finished, such
+// as a quit during its wrap-up, doesn't change how it ended.
+func backgroundState(ctx context.Context, err error, resp fantasy.ToolResponse) session.SubagentCallState {
+	if err != nil {
+		switch cause := context.Cause(ctx); {
+		case errors.Is(cause, errAnvilExiting):
+			return session.SubagentCallInterrupted
+		case errors.Is(cause, errCancelledByHuman):
+			return session.SubagentCallCancelled
+		}
 	}
 	if resp.IsError {
 		return session.SubagentCallFailed
@@ -351,7 +359,8 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 		if call.State != session.SubagentCallRunning {
 			c.jobEvents.AddChildResult(jobevents.ChildResult{
 				CallID: call.ID, SessionID: call.ParentSessionID, Text: call.Result,
-				Wakes: stateWakes(call.State),
+				// A recovered result may be old, so it waits for the
+				// user instead of waking the parent.
 			})
 			continue
 		}

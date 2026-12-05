@@ -70,7 +70,7 @@ func TestAdoptQueuesTheStoredNoticeOfAFinishedCall(t *testing.T) {
 
 	results, _, _ := store.ClaimNotices(parent.ID, 5)
 	require.Len(t, results, 1)
-	require.True(t, results[0].Wakes)
+	require.False(t, results[0].Wakes, "a recovered result, however old, waits for the user")
 	require.Equal(t, "- Subagent x completed:\n  done", results[0].Text)
 }
 

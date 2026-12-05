@@ -259,3 +259,15 @@ func TestBackgroundEndWriteIsRetried(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, queuedResult(t, store, parent.ID).Text, "kept")
 }
+
+func TestBackgroundStateFollowsHowTheCallEnded(t *testing.T) {
+	t.Parallel()
+	exiting, cancel := context.WithCancelCause(t.Context())
+	cancel(errAnvilExiting)
+
+	require.Equal(t, session.SubagentCallCompleted, backgroundState(exiting, nil, fantasy.NewTextResponse("done")),
+		"a call that finished before quit landed completed")
+	require.Equal(t, session.SubagentCallInterrupted, backgroundState(exiting, errSubAgentRun{"x"}, fantasy.NewTextErrorResponse("x")))
+	require.Equal(t, session.SubagentCallFailed, backgroundState(t.Context(), errSubAgentRun{"x"}, fantasy.NewTextErrorResponse("x")))
+	require.Equal(t, session.SubagentCallFailed, backgroundState(t.Context(), nil, fantasy.NewTextErrorResponse(noTextOutput)))
+}
