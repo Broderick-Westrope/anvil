@@ -92,6 +92,9 @@ type SessionAgentCall struct {
 	// wake marks a run started by RunWake: it begins with a job notice
 	// instead of a user prompt.
 	wake bool
+	// wakeExempt marks a wake for a finished child result, which neither
+	// counts toward the wake cap nor is refunded.
+	wakeExempt bool
 
 	// Injections, when set, start the run instead of a user prompt: they
 	// are persisted as one subagent_injection message, and Prompt becomes
@@ -167,6 +170,9 @@ type sessionAgent struct {
 	notify               pubsub.Publisher[notify.Notification]
 	providerConfig       *csync.Value[config.ProviderConfig]
 	jobEvents            *jobevents.Store
+	// shellWakes reports whether shell job events may wake the session;
+	// nil means they may.
+	shellWakes func() bool
 
 	admission *admission
 	onIdle    func(sessionID string)
@@ -238,6 +244,10 @@ type SessionAgentOptions struct {
 	// OnIdle, when non-nil, is called after a run or summary finishes
 	// with nothing queued for the session. It must not block.
 	OnIdle func(sessionID string)
+	// ShellWakes reports whether shell job events may wake an idle
+	// session; nil means they may. Finished child results wake it either
+	// way.
+	ShellWakes func() bool
 	// UsageRecorder records per-response cache usage; nil disables it.
 	UsageRecorder *cacheusage.Recorder
 	// AgentName and WorkingDir label recorded usage rows.
@@ -280,6 +290,7 @@ func NewSessionAgent(
 		admission:            opts.admission,
 		jobEvents:            opts.JobEvents,
 		onIdle:               opts.OnIdle,
+		shellWakes:           opts.ShellWakes,
 		usageRecorder:        opts.UsageRecorder,
 		secrets:              opts.Secrets,
 		agentName:            opts.AgentName,
@@ -522,10 +533,19 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 		return nil, ErrSessionMissing
 	}
 	unlock := a.lockDispatch(call.SessionID)
+	// A finished child result the parent asked for is neither chatter
+	// the cap guards against nor work a cancel should stop.
+	exempt := a.jobEvents != nil && a.jobEvents.HasWakingResult(call.SessionID)
 	owner, err := a.admission.claimIdle(ctx, call.SessionID, func() error {
+		if eligible != nil && !eligible() {
+			return ErrWakeNotAllowed
+		}
+		if exempt {
+			return nil
+		}
 		if suppressed, _ := a.wakeSuppressed.Get(call.SessionID); suppressed ||
 			a.wakeCount(call.SessionID) >= maxConsecutiveWakes ||
-			(eligible != nil && !eligible()) {
+			(a.shellWakes != nil && !a.shellWakes()) {
 			return ErrWakeNotAllowed
 		}
 		return nil
@@ -534,10 +554,12 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 		unlock()
 		return nil, err
 	}
-	a.wakeCounts.Set(call.SessionID, a.wakeCount(call.SessionID)+1)
+	if !exempt {
+		a.wakeCounts.Set(call.SessionID, a.wakeCount(call.SessionID)+1)
+	}
 	unlock()
 
-	call.wake = true
+	call.wake, call.wakeExempt = true, exempt
 	call.Prompt = ""
 	call.Attachments = nil
 	call.state = &runState{}

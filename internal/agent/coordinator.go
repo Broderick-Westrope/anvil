@@ -847,8 +847,10 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 	// Only top-level sessions are woken, so only the orchestrator reports
 	// idleness.
 	var onIdle func(string)
+	var shellWakes func() bool
 	if !isSubAgent {
 		onIdle = c.onIdle
+		shellWakes = c.jobWakeEnabled
 	}
 	result := NewSessionAgent(SessionAgentOptions{
 		admission:            c.admission,
@@ -868,6 +870,7 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 		ProviderConfig:       largeProviderCfg,
 		JobEvents:            c.jobEvents,
 		OnIdle:               onIdle,
+		ShellWakes:           shellWakes,
 		UsageRecorder:        c.usageRecorder,
 		Secrets:              c.secrets,
 		AgentName:            agentName,

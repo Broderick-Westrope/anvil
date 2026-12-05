@@ -628,9 +628,9 @@ func (app *App) InitOrchestratorAgent(ctx context.Context) error {
 		app.jobEvents,
 		app.jobArchive(),
 		app.jobWaker.trigger,
-		app.jobWaker.enabled.Load,
+		app.jobWaker.shellWakes.Load,
 		app.cacheUsage,
-		agent.WithSecrets(app.secrets),
+		app.coordinatorOptions()...,
 	)
 	if err != nil {
 		slog.Error("Failed to create orchestrator agent", "err", err)
@@ -640,6 +640,17 @@ func (app *App) InitOrchestratorAgent(ctx context.Context) error {
 	app.reviewCompleter.set(app.AgentCoordinator)
 	setupSubscriber(app.eventsCtx, app.serviceEventsWG, "subagent-steers", app.AgentCoordinator.SubscribeSubagentEvents, app.events)
 	return nil
+}
+
+// coordinatorOptions configures the coordinator beyond its required
+// dependencies. Background task calls need job persistence, whose
+// instance ID lets a restart find the calls this process leaves running.
+func (app *App) coordinatorOptions() []agent.CoordinatorOption {
+	opts := []agent.CoordinatorOption{agent.WithSecrets(app.secrets)}
+	if app.jobs != nil {
+		opts = append(opts, agent.WithBackgroundTasks(app.jobs.store.InstanceID(), app.jobWaker.enabled.Load))
+	}
+	return opts
 }
 
 // branchSummaryCoordinator returns the current coordinator for branch
@@ -695,13 +706,13 @@ func (app *App) jobArchive() tools.JobArchive {
 	return app.jobs.store
 }
 
-// EnableJobWake lets background job events start turns for idle
-// sessions open in the TUI, when options.background_jobs.wake_on_event
-// is set. Only the interactive TUI calls it; `anvil run` never wakes.
+// EnableJobWake lets finished background subagent results start turns
+// for idle sessions open in the TUI, and shell job events too when
+// options.background_jobs.wake_on_event is set. Only the interactive TUI
+// calls it; `anvil run` never wakes, so it never runs task calls in the
+// background.
 func (app *App) EnableJobWake() {
-	if !app.config.Config().Options.WakeOnJobEvent() {
-		return
-	}
+	app.jobWaker.shellWakes.Store(app.config.Config().Options.WakeOnJobEvent())
 	app.jobWaker.enabled.Store(true)
 	app.jobWaker.trigger("")
 }
