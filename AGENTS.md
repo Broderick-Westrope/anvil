@@ -436,11 +436,7 @@ Terms with a specific meaning in this codebase are defined in
   - Update specific package:
     `go test ./internal/tui/components/core -update` (in this case,
     we're updating "core")
-- **Lint**: `task lint` (check) or `task lint:fix`. golangci-lint is pinned
-  as a Go tool in its own modfile, so nothing needs installing; bump it with
-  `go get -tool -modfile=tools/golangci-lint.mod
-  github.com/golangci/golangci-lint/v2/cmd/golangci-lint@<version>`, and
-  update the `version:` in `.github/workflows/_lint.yml` to match.
+- **Lint**: `task lint` (check) or `task lint:fix`.
 - **Format**: `task fmt` (`gofumpt -w .`)
 - **Modernize**: `task modernize` (runs `modernize` which makes code
   simplifications)

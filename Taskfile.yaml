@@ -19,6 +19,7 @@ tasks:
     desc: Run base linters
     cmds:
       - task: lint:log
+      - task: lint:golangci-version
       - '{{.GOLANGCI_LINT}} run --path-mode=abs --config=".golangci.yml" --timeout=5m'
     env:
       GOEXPERIMENT: null
@@ -27,6 +28,11 @@ tasks:
     desc: Check that log messages start with capital letters
     cmds:
       - ./scripts/check_log_capitalization.sh
+
+  lint:golangci-version:
+    desc: Check that CI and local runs pin the same golangci-lint
+    cmds:
+      - ./scripts/check_golangci_version.sh
 
   lint:fix:
     desc: Run base linters and fix issues
