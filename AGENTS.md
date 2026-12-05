@@ -517,8 +517,6 @@ equivalent. The check still runs and reports them, but passes.
   for unexported.
 - **Types**: Prefer explicit types, use type aliases for clarity (e.g.,
   `type AgentName string`).
-- **Error handling**: Return errors explicitly, use `fmt.Errorf` for
-  wrapping.
 - **Context**: Always pass `context.Context` as first parameter for
   operations.
 - **Interfaces**: Define interfaces in consuming packages, keep them small

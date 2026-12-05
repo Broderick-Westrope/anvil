@@ -51,7 +51,7 @@ func (h *StoredTokenHandler) TokenSource(ctx context.Context) (oauth2.TokenSourc
 
 	row, err := h.queries.GetMCPOAuthToken(ctx, h.serverName)
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("loading OAuth token for %q: %w", h.serverName, err)

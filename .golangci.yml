@@ -3,6 +3,7 @@ linters:
   enable:
     - bodyclose
     - depguard
+    - errorlint
     # - exhaustive
     # - goconst
     - gocognit

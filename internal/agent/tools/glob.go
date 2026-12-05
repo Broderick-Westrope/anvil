@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"html/template"
 	"log/slog"
@@ -171,7 +172,7 @@ func runRipgrep(cmd *exec.Cmd, searchRoot string, limit int) ([]string, error) {
 	_ = stdout.Close()
 	waitErr := cmd.Wait()
 	if waitErr != nil && len(matches) == 0 {
-		if ee, ok := waitErr.(*exec.ExitError); ok && ee.ExitCode() == 1 {
+		if ee, ok := errors.AsType[*exec.ExitError](waitErr); ok && ee.ExitCode() == 1 {
 			return nil, nil // No matches.
 		}
 		return nil, fmt.Errorf("ripgrep: %w\n%s", waitErr, stderr.String())

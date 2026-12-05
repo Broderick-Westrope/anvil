@@ -56,7 +56,7 @@ func (m *OAuthGrok) initiateAuth() tea.Msg {
 	// opens the verification page and enters the code themselves.
 	deviceCode, deviceErr := grok.RequestDeviceCode(context.Background())
 	if deviceErr != nil {
-		return ActionOAuthErrored{Error: fmt.Errorf("failed to start browser auth: %w (device auth: %v)", err, deviceErr)}
+		return ActionOAuthErrored{Error: fmt.Errorf("failed to start browser auth: %w (device auth: %w)", err, deviceErr)}
 	}
 	return deviceCodeInitiate(deviceCode)
 }
