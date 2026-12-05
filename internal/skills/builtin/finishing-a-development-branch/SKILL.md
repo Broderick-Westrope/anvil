@@ -70,7 +70,7 @@ The user chose this up front, so a failing check is yours to fix and push again 
 
 1. Push and open the PR as in Option 2, and start a CI watcher as described in `<ci_checks>`.
 2. When a check fails, read only the failing log, fix the cause in `$path`, run the same check locally, commit, push, and watch again. Repeat until every check passes.
-3. Merge with the method the repository allows (`gh repo view --json squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed`), for example `gh pr merge <number> --squash`.
+3. Merge with the method the repository allows (`gh repo view --json squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed`), for example `gh pr merge <number> --squash`. If the merge is blocked only by required reviews (`gh pr view <number> --json reviewDecision,mergeStateStatus` shows `reviewDecision` `REVIEW_REQUIRED` and `mergeStateStatus` `BLOCKED` with every check passing), stop here: report the PR as green and waiting for review, and keep the worktree. Never bypass a required review with `--admin`.
 4. With several branches, land them one at a time. After each merge, rebase the next onto the new base, rerun its tests and linters locally, `git push --force-with-lease`, and watch its CI again, since the base it was checked against has changed.
 5. Fast-forward the root worktree: `git -C "$root" pull --ff-only`.
 6. Install: run the install step the repository's memory file names. If it names none, skip this and say so.
