@@ -2,9 +2,12 @@ package agent
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
@@ -21,34 +24,63 @@ const maxJobEventsPerNotice = 5
 // user input, so a chatty job can't keep an unattended agent busy.
 const maxConsecutiveWakes = 3
 
-// deliverJobEvents claims up to five pending events for the session,
-// persists them as one job_event message after parentID, and marks
-// them delivered. On failure the events are released for a later
-// step. It returns nil when nothing was pending.
+// deliverJobEvents claims up to five pending notices for the session,
+// background subagent results first, persists them as one job_event
+// message after parentID, and marks them delivered. A child result is
+// delivered only if its subagent_calls row wins the claim in the same
+// transaction, so no two processes, and no restart, deliver it twice;
+// one another process delivered is dropped. On failure everything
+// claimed is released for a later step. It returns nil when nothing was
+// delivered.
 func (a *sessionAgent) deliverJobEvents(ctx context.Context, sessionID, parentID string) (*message.Message, error) {
 	if a.jobEvents == nil {
 		return nil, nil
 	}
-	events, remaining := a.jobEvents.Claim(sessionID, maxJobEventsPerNotice)
-	if len(events) == 0 {
+	results, events, remaining := a.jobEvents.ClaimNotices(sessionID, maxJobEventsPerNotice)
+	if len(results) == 0 && len(events) == 0 {
 		return nil, nil
 	}
-	ids := make([]string, 0, len(events))
+	eventIDs := make([]string, 0, len(events))
 	for _, e := range events {
-		ids = append(ids, e.ID)
+		eventIDs = append(eventIDs, e.ID)
+	}
+	callIDs := make([]string, 0, len(results))
+	for _, r := range results {
+		callIDs = append(callIDs, r.CallID)
 	}
 
-	msg, err := a.messages.Create(ctx, sessionID, message.CreateMessageParams{
+	msg, err := a.messages.CreateClaimed(ctx, sessionID, message.CreateMessageParams{
 		Role:            message.User,
 		MessageType:     message.MessageTypeJobEvent,
-		Parts:           []message.ContentPart{message.TextContent{Text: jobevents.FormatNotice(nil, events, remaining, time.Now())}},
 		ParentMessageID: parentID,
+	}, func(ctx context.Context, tx *sql.Tx) ([]message.ContentPart, error) {
+		var won []string
+		if len(callIDs) > 0 {
+			var err error
+			if won, err = a.sessions.ClaimSubagentNotices(ctx, tx, callIDs, time.Now()); err != nil {
+				return nil, err
+			}
+		}
+		delivered := slices.DeleteFunc(slices.Clone(results), func(r jobevents.ChildResult) bool {
+			return !slices.Contains(won, r.CallID)
+		})
+		if len(delivered) == 0 && len(events) == 0 {
+			return nil, nil
+		}
+		return []message.ContentPart{message.TextContent{Text: jobevents.FormatNotice(delivered, events, remaining, time.Now())}}, nil
 	})
+	if errors.Is(err, message.ErrNothingClaimed) {
+		// Another process delivered every result claimed.
+		a.jobEvents.SettleChildResults(callIDs)
+		return nil, nil
+	}
 	if err != nil {
-		a.jobEvents.Release(ids)
+		a.jobEvents.ReleaseChildResults(callIDs)
+		a.jobEvents.Release(eventIDs)
 		return nil, fmt.Errorf("failed to create job event message: %w", err)
 	}
-	a.jobEvents.MarkDelivered(ids)
+	a.jobEvents.SettleChildResults(callIDs)
+	a.jobEvents.MarkDelivered(eventIDs)
 	return &msg, nil
 }
 
