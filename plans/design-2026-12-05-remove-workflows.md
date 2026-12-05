@@ -8,7 +8,7 @@
 
 **Scope:**
 - In:
-  - Remove `internal/workflow`, `internal/app/workflowhost`, the workflow UI (run node, run view, approval and ask dialogs, pause and abort keys), `anvil workflow check`, the `workflow:` frontmatter field, the workflow queries in `internal/db/sql/workflows.sql`, and the `goja` dependency (workflows are its only user).
+  - Remove `internal/workflow`, `internal/app/workflowhost`, the workflow UI (run node, run view, approval and ask dialogs, pause and abort keys), `anvil workflow check`, the `workflow:` command type (the key is only parsed to reject it), the workflow queries in `internal/db/sql/workflows.sql`, and the `goja` dependency (workflows are its only user).
   - Keep and rename the shared pieces (see Design).
   - Update docs and ADRs that describe workflows.
   - In claude-essentials, delete the workflow `build` command and make the prose command the `/build`.
