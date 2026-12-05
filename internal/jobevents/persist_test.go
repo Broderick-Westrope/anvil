@@ -146,8 +146,10 @@ func TestPersist_ClaimsOfDeadInstancesReset(t *testing.T) {
 			CreatedAt: time.Now().UnixMilli(),
 		}))
 	}
-	now := time.Now().UnixMilli()
-	require.NoError(t, q.UpsertAnvilInstance(t.Context(), db.UpsertAnvilInstanceParams{ID: "live", Pid: 1, StartedAt: now, HeartbeatAt: now}))
+	// The live instance's heartbeat is stale, as after a laptop sleep; its
+	// running pid keeps its claims.
+	stale := time.Now().Add(-time.Hour).UnixMilli()
+	require.NoError(t, q.UpsertAnvilInstance(t.Context(), db.UpsertAnvilInstanceParams{ID: "live", Pid: 1, StartedAt: stale, HeartbeatAt: stale}))
 	for id, claimer := range map[string]string{"x-1": "dead", "x-2": "live"} {
 		won, err := q.ClaimBackgroundJobEvents(t.Context(), db.ClaimBackgroundJobEventsParams{ClaimedBy: claimer, Ids: []string{id}})
 		require.NoError(t, err)
