@@ -106,7 +106,7 @@ tasks:
   fmt:html:
     desc: Run prettier on HTML/CSS/JS files
     cmds:
-      - prettier --write internal/cmd/stats/index.html internal/cmd/stats/index.css internal/cmd/stats/index.js
+      - prettier --write internal/oauth/callback/page.html internal/oauth/callback/page.css internal/oauth/callback/page.js
 
   modernize:
     desc: Run modernize
