@@ -122,3 +122,24 @@ func TestJobEventMessageRendersChildResultsCollapsed(t *testing.T) {
 	require.True(t, item.ToggleExpanded())
 	require.Contains(t, ansi.Strip(item.Render(100)), "All fixed.")
 }
+
+func TestExpandedChildResultWrapsLongLines(t *testing.T) {
+	t.Parallel()
+
+	sty := styles.TokyoNight()
+	text := jobevents.FormatNotice([]jobevents.ChildResult{{
+		Text: "- Subagent fixer-3a2f (fixer, \"Fix it\") completed:\n  The first paragraph is far longer than the notice is wide, so it ends with the word omega.",
+	}}, nil, 0, time.Now())
+	msg := &message.Message{
+		ID: "notice-3", Role: message.User, MessageType: message.MessageTypeJobEvent,
+		Parts: []message.ContentPart{message.TextContent{Text: text}},
+	}
+	item := ExtractMessageItems(&sty, msg, nil, ToolItemOptions{}, nil)[0].(*JobEventMessageItem)
+	item.ToggleExpanded()
+
+	out := ansi.Strip(item.Render(50))
+	require.Contains(t, out, "omega.")
+	for line := range strings.SplitSeq(out, "\n") {
+		require.LessOrEqual(t, ansi.StringWidth(line), 50)
+	}
+}

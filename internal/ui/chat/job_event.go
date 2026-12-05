@@ -124,17 +124,28 @@ func noticeBody(text string) []string {
 }
 
 // renderJobNotice renders a job_event notice. Event lines become job
-// headers; indented tail lines are shown only when expanded.
+// headers; indented tail lines are shown only when expanded. A subagent's
+// result is prose, so its lines wrap; a job's tail lines are output, so
+// they're cut at the width.
 func renderJobNotice(sty *styles.Styles, text string, width int, expanded bool) string {
 	var out []string
+	var subagent bool
 	for _, line := range noticeBody(text) {
 		switch {
 		case strings.HasPrefix(line, "- "):
+			subagent = strings.HasPrefix(line, "- Subagent ")
 			out = append(out, jobNoticeHeader(sty, line, width))
 		case strings.HasPrefix(line, "  "):
-			if expanded {
-				out = append(out, sty.Tool.JobID.Render(ansi.Truncate("    "+oneLineSpace.Replace(strings.TrimPrefix(line, "  ")), width, "…")))
+			if !expanded {
+				continue
 			}
+			body := oneLineSpace.Replace(strings.TrimPrefix(line, "  "))
+			if subagent {
+				wrapped := ansi.Wrap(body, max(width-4, 1), "")
+				out = append(out, sty.Tool.JobID.Render(lipgloss.NewStyle().PaddingLeft(4).Render(wrapped)))
+				continue
+			}
+			out = append(out, sty.Tool.JobID.Render(ansi.Truncate("    "+body, width, "…")))
 		default:
 			out = append(out, sty.Tool.JobID.Render(ansi.Truncate(oneLineSpace.Replace(line), width, "…")))
 		}
