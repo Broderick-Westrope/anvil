@@ -141,3 +141,17 @@ func TestAdoptInterruptsACallWhosePidWasReused(t *testing.T) {
 	results, _, _ := store.ClaimNotices(parent.ID, 5)
 	require.Len(t, results, 1)
 }
+
+func TestAdoptQueuesAFinishedResultALiveProcessHolds(t *testing.T) {
+	t.Parallel()
+	c, env, parent, store := newBackgroundCoordinator(t)
+	id, _ := backgroundRow(t, env, parent.ID, "msg-1$$call-1", "other", os.Getppid())
+	_, err := env.sessions.EndBackgroundSubagentCall(t.Context(), id, "other", session.SubagentCallCompleted, "done")
+	require.NoError(t, err)
+
+	c.AdoptBackgroundCalls(t.Context())
+
+	results, _, _ := store.ClaimNotices(parent.ID, 5)
+	require.Len(t, results, 1, "the claim decides who delivers it, so this process may queue it too")
+	require.False(t, results[0].Wakes)
+}

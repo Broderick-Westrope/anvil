@@ -55,8 +55,13 @@ type backgroundCall struct {
 	BackgroundTask
 	cancel context.CancelCauseFunc
 	// done is closed once the call's end is recorded and its lease
-	// released.
-	done chan struct{}
+	// released, or it failed to start.
+	done     chan struct{}
+	doneOnce sync.Once
+}
+
+func (b *backgroundCall) closeDone() {
+	b.doneOnce.Do(func() { close(b.done) })
 }
 
 // backgroundCalls is the registry of running background calls. An entry
@@ -183,6 +188,9 @@ func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAge
 		stopOnExit()
 		cancelCall(nil)
 		c.background.remove(tc.id)
+		// Closed here too, so an interrupt that listed a call which then
+		// failed to start doesn't wait for it.
+		entry.closeDone()
 	}
 	lease, refusal := c.acquireOrFollowUp(ctx, tc, child.ID, cancelCall)
 	if lease == nil {
@@ -212,7 +220,6 @@ func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAge
 	go func() {
 		// Release the lease, then deregister: an empty registry means
 		// every call's end is recorded.
-		defer close(entry.done)
 		defer release()
 		c.finishInBackground(callCtx, tc, child, entry)
 	}()
@@ -357,10 +364,12 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 		return
 	}
 	for _, call := range calls {
-		// A live call owns the row: one in a live process, but in this
-		// process only while registered. An unregistered row of this
+		// A live call owns a running row: one in a live process, but in
+		// this process only while registered. An unregistered row of this
 		// process is an orphan, such as after a failed end-of-call write.
-		owned := !jobstore.InstanceDead(call.InstanceID, call.Pid, call.InstanceStartedAt, c.instanceID) &&
+		// A finished row's notice is queued whoever holds it, since the
+		// delivery claim decides which process sends it.
+		owned := call.State == session.SubagentCallRunning && !jobstore.InstanceDead(call.InstanceID, call.Pid, call.InstanceStartedAt, c.instanceID) &&
 			(call.InstanceID != c.instanceID || c.background.has(call.ID))
 		if owned || c.jobEvents.HasChildResult(call.ID) {
 			continue
