@@ -223,6 +223,13 @@ func TestBuildDelegationWorkflow_MCPCheck(t *testing.T) {
 	})
 }
 
+func TestBuildDelegationWorkflow_AgentList(t *testing.T) {
+	t.Parallel()
+
+	require.Contains(t, BuildDelegationWorkflow([]AgentMD{{Name: "fixer"}}), "Available agents: @fixer.")
+	require.NotContains(t, BuildDelegationWorkflow(nil), "Available agents")
+}
+
 func TestParseAgentMD_FullFrontmatter(t *testing.T) {
 	t.Parallel()
 
