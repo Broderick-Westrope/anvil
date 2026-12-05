@@ -108,6 +108,18 @@ func (l *jobLifecycle) setOnTick(fn func(ctx context.Context)) {
 	l.onTick.Store(&fn)
 }
 
+// tick starts an onTick pass on its own goroutine, unless one is running.
+func (l *jobLifecycle) tick(ctx context.Context) {
+	fn := l.onTick.Load()
+	if fn == nil || !l.ticking.CompareAndSwap(false, true) {
+		return
+	}
+	l.wg.Go(func() {
+		defer l.ticking.Store(false)
+		(*fn)(ctx)
+	})
+}
+
 func (l *jobLifecycle) heartbeat(ctx context.Context) {
 	ticker := time.NewTicker(l.heartbeatInterval)
 	defer ticker.Stop()
@@ -119,12 +131,7 @@ func (l *jobLifecycle) heartbeat(ctx context.Context) {
 			if err := l.register(ctx); err != nil && ctx.Err() == nil {
 				slog.Warn("Failed to record Anvil instance heartbeat", "error", err)
 			}
-			if fn := l.onTick.Load(); fn != nil && l.ticking.CompareAndSwap(false, true) {
-				l.wg.Go(func() {
-					defer l.ticking.Store(false)
-					(*fn)(ctx)
-				})
-			}
+			l.tick(ctx)
 		}
 	}
 }

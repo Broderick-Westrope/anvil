@@ -723,8 +723,8 @@ func (app *App) EnableJobWake() {
 	// Only a process that can wake sessions adopts the background calls
 	// of dead ones, so the first pass waits for this rather than the
 	// next heartbeat.
-	if app.jobs != nil && app.AgentCoordinator != nil {
-		go app.AgentCoordinator.AdoptBackgroundCalls(app.globalCtx)
+	if app.jobs != nil {
+		app.jobs.tick(app.globalCtx)
 	}
 }
 

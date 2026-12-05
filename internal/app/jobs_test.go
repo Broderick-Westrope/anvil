@@ -437,3 +437,22 @@ func TestJobLifecycle_ASlowTickDoesNotHoldUpTheHeartbeat(t *testing.T) {
 		return err == nil && len(now) == 1 && now[0].HeartbeatAt > first[0].HeartbeatAt
 	}, 5*time.Second, time.Millisecond, "the heartbeat keeps beating while adoption is busy")
 }
+
+func TestJobLifecycle_AnExtraTickWaitsForTheOneRunning(t *testing.T) {
+	t.Parallel()
+
+	l := newTestJobLifecycle(t, newTestJobQueries(t))
+	release := make(chan struct{})
+	var passes atomic.Int32
+	l.setOnTick(func(context.Context) {
+		passes.Add(1)
+		<-release
+	})
+
+	l.tick(t.Context())
+	l.tick(t.Context())
+	require.Eventually(t, func() bool { return passes.Load() == 1 }, 5*time.Second, time.Millisecond)
+	close(release)
+	l.Stop()
+	require.EqualValues(t, 1, passes.Load(), "one pass at a time")
+}

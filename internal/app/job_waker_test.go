@@ -409,6 +409,7 @@ func TestEnableJobWake_AdoptsOrphanedBackgroundCallsAtOnce(t *testing.T) {
 		config: store, jobWaker: newJobWaker(jobevents.NewStore(nil), fakeSessions{}),
 		AgentCoordinator: rec, jobs: &jobLifecycle{}, globalCtx: t.Context(),
 	}
+	app.jobs.setOnTick(rec.AdoptBackgroundCalls)
 
 	app.EnableJobWake()
 
