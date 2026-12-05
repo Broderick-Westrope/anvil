@@ -547,7 +547,8 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 	// A finished child result the parent asked for is neither chatter
 	// the cap guards against nor work a cancel should stop.
 	exemptCount, _ := a.exemptWakes.Get(call.SessionID)
-	exempt := a.jobEvents != nil && a.jobEvents.HasWakingResult(call.SessionID) && exemptCount < maxExemptWakes
+	childResult := a.jobEvents != nil && a.jobEvents.HasWakingResult(call.SessionID)
+	exempt := childResult && exemptCount < maxExemptWakes
 	owner, err := a.admission.claimIdle(ctx, call.SessionID, func() error {
 		if eligible != nil && !eligible() {
 			return ErrWakeNotAllowed
@@ -557,7 +558,9 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 		}
 		if suppressed, _ := a.wakeSuppressed.Get(call.SessionID); suppressed ||
 			a.wakeCount(call.SessionID) >= maxConsecutiveWakes ||
-			(a.shellWakes != nil && !a.shellWakes()) {
+			// The shell option is about shell jobs: past the exempt
+			// cap, child results follow the ordinary cap and Esc.
+			(!childResult && a.shellWakes != nil && !a.shellWakes()) {
 			return ErrWakeNotAllowed
 		}
 		return nil

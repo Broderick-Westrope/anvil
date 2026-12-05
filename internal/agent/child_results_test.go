@@ -223,7 +223,8 @@ func TestExemptWakesHaveTheirOwnCap(t *testing.T) {
 	for i := range maxExemptWakes {
 		require.NoError(t, wake(i), "exempt wake %d", i)
 	}
-	require.ErrorIs(t, wake(maxExemptWakes), ErrWakeNotAllowed, "a parent that keeps starting children can't run unattended forever")
+	a.Cancel(sess.ID)
+	require.ErrorIs(t, wake(maxExemptWakes), ErrWakeNotAllowed, "past the cap, Esc stops a parent that keeps starting children")
 
 	_, err = a.Run(ctx, SessionAgentCall{SessionID: sess.ID, Prompt: "hi", NonInteractive: true})
 	require.NoError(t, err)
@@ -233,4 +234,26 @@ func TestExemptWakesHaveTheirOwnCap(t *testing.T) {
 func TestExemptWakeCapMatchesTheShellCap(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, maxConsecutiveWakes, maxExemptWakes, "Esc stops a parent that keeps starting children after this many wakes")
+}
+
+func TestChildResultsPastTheExemptCapFollowTheShellCapNotTheShellOption(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	a := wakeAgentWith(env, &dispatchModel{}, store, false)
+	ctx := dispatchCtx(t)
+
+	wake := func(i int) error {
+		id := fmt.Sprintf("msg-%d$$call-%d", i, i)
+		finishedBackgroundCall(t, env, sess.ID, id, "r")
+		store.AddChildResult(jobevents.ChildResult{CallID: id, SessionID: sess.ID, Text: "- Subagent r completed:\n  r", Wakes: true})
+		_, err := a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
+		return err
+	}
+	for i := range maxExemptWakes + maxConsecutiveWakes {
+		require.NoError(t, wake(i), "wake %d: wake_on_event is about shell jobs", i)
+	}
+	require.ErrorIs(t, wake(99), ErrWakeNotAllowed)
 }
