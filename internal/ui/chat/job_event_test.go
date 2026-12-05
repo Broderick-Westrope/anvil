@@ -143,3 +143,31 @@ func TestExpandedChildResultWrapsLongLines(t *testing.T) {
 		require.LessOrEqual(t, ansi.StringWidth(line), 50)
 	}
 }
+
+func TestJobEventMessageChildResultHeaderShowsItsStateIcon(t *testing.T) {
+	t.Parallel()
+
+	sty := styles.TokyoNight()
+	tests := map[string]string{
+		"completed":   sty.Tool.IconSuccess.String(),
+		"failed":      sty.Tool.IconError.String(),
+		"interrupted": sty.Tool.IconError.String(),
+		"cancelled":   sty.Tool.IconCancelled.String(),
+	}
+	for state, icon := range tests {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			text := jobevents.FormatNotice([]jobevents.ChildResult{{
+				Text: "- Subagent fixer-3a2f (fixer, \"Fix it\") " + state + ":\n  Done.",
+			}}, nil, 0, time.Now())
+			msg := &message.Message{
+				ID: "notice-4", Role: message.User, MessageType: message.MessageTypeJobEvent,
+				Parts: []message.ContentPart{message.TextContent{Text: text}},
+			}
+			item := ExtractMessageItems(&sty, msg, nil, ToolItemOptions{}, nil)[0].(*JobEventMessageItem)
+
+			out := ansi.Strip(item.Render(100))
+			require.Contains(t, out, ansi.Strip(icon)+` Subagent fixer-3a2f (fixer, "Fix it") `+state+":")
+		})
+	}
+}

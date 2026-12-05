@@ -107,7 +107,17 @@ func (j *JobEventMessageItem) Render(width int) string {
 var (
 	noticeCompletedRe = regexp.MustCompile(`^- Job (\S+) (?:completed, exit (-?\d+)|ended, ([^()]+?)) \(([^)]*)\): (.*?)(?: Last lines:)?$`)
 	noticeMatchedRe   = regexp.MustCompile(`^- Job (\S+) printed a line matching your watch \(([^)]*)\): (.*)$`)
+	noticeSubagentRe  = regexp.MustCompile(`^- (Subagent .* (completed|failed|cancelled|interrupted):)$`)
 )
+
+// subagentEndStatus is the header icon status for each way a background
+// subagent's notice says it ended.
+var subagentEndStatus = map[string]ToolStatus{
+	"completed":   ToolStatusSuccess,
+	"failed":      ToolStatusError,
+	"interrupted": ToolStatusError,
+	"cancelled":   ToolStatusCanceled,
+}
 
 // noticeBody returns the notice's lines without the reminder wrapper and
 // the section titles.
@@ -171,6 +181,9 @@ func jobNoticeHeader(sty *styles.Styles, line string, width int) string {
 	} else if m := noticeMatchedRe.FindStringSubmatch(line); m != nil {
 		icon = toolIcon(sty, ToolStatusRunning)
 		action, jobID, detail, description = "Watch", m[1], m[2], m[3]
+	} else if m := noticeSubagentRe.FindStringSubmatch(line); m != nil {
+		icon := toolIcon(sty, subagentEndStatus[m[2]])
+		return icon + " " + sty.Tool.JobDescription.Render(ansi.Truncate(oneLineSpace.Replace(m[1]), width-lipgloss.Width(icon)-1, "…"))
 	} else {
 		return sty.Tool.JobDescription.Render(ansi.Truncate(oneLineSpace.Replace(strings.TrimPrefix(line, "- ")), width, "…"))
 	}
