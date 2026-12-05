@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 )
 
 const addSessionCost = `-- name: AddSessionCost :execrows
@@ -38,6 +39,24 @@ type AddSubagentCallCostParams struct {
 func (q *Queries) AddSubagentCallCost(ctx context.Context, arg AddSubagentCallCostParams) error {
 	_, err := q.exec(ctx, q.addSubagentCallCostStmt, addSubagentCallCost, arg.Delta, arg.ID)
 	return err
+}
+
+const claimSubagentNotice = `-- name: ClaimSubagentNotice :execrows
+UPDATE subagent_calls SET notified_at = ?1
+WHERE id = ?2 AND notified_at IS NULL AND background = 1 AND state NOT IN ('', 'running')
+`
+
+type ClaimSubagentNoticeParams struct {
+	NotifiedAt sql.NullInt64 `json:"notified_at"`
+	ID         string        `json:"id"`
+}
+
+func (q *Queries) ClaimSubagentNotice(ctx context.Context, arg ClaimSubagentNoticeParams) (int64, error) {
+	result, err := q.exec(ctx, q.claimSubagentNoticeStmt, claimSubagentNotice, arg.NotifiedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const createSubagent = `-- name: CreateSubagent :exec
@@ -80,19 +99,57 @@ func (q *Queries) CreateSubagent(ctx context.Context, arg CreateSubagentParams) 
 }
 
 const createSubagentCall = `-- name: CreateSubagentCall :exec
-INSERT INTO subagent_calls (id, session_id, kind, created_at)
-VALUES (?, ?, ?, strftime('%s', 'now'))
+INSERT INTO subagent_calls (id, session_id, kind, background, state, instance_id, pid, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%s', 'now'))
 `
 
 type CreateSubagentCallParams struct {
-	ID        string `json:"id"`
-	SessionID string `json:"session_id"`
-	Kind      string `json:"kind"`
+	ID         string `json:"id"`
+	SessionID  string `json:"session_id"`
+	Kind       string `json:"kind"`
+	Background int64  `json:"background"`
+	State      string `json:"state"`
+	InstanceID string `json:"instance_id"`
+	Pid        int64  `json:"pid"`
 }
 
 func (q *Queries) CreateSubagentCall(ctx context.Context, arg CreateSubagentCallParams) error {
-	_, err := q.exec(ctx, q.createSubagentCallStmt, createSubagentCall, arg.ID, arg.SessionID, arg.Kind)
+	_, err := q.exec(ctx, q.createSubagentCallStmt, createSubagentCall,
+		arg.ID,
+		arg.SessionID,
+		arg.Kind,
+		arg.Background,
+		arg.State,
+		arg.InstanceID,
+		arg.Pid,
+	)
 	return err
+}
+
+const endBackgroundSubagentCall = `-- name: EndBackgroundSubagentCall :execrows
+UPDATE subagent_calls
+SET state = ?1, result = ?2, finished_at = strftime('%s', 'now')
+WHERE id = ?3 AND instance_id = ?4 AND state = 'running'
+`
+
+type EndBackgroundSubagentCallParams struct {
+	State      string `json:"state"`
+	Result     string `json:"result"`
+	ID         string `json:"id"`
+	InstanceID string `json:"instance_id"`
+}
+
+func (q *Queries) EndBackgroundSubagentCall(ctx context.Context, arg EndBackgroundSubagentCallParams) (int64, error) {
+	result, err := q.exec(ctx, q.endBackgroundSubagentCallStmt, endBackgroundSubagentCall,
+		arg.State,
+		arg.Result,
+		arg.ID,
+		arg.InstanceID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const finishSubagentCall = `-- name: FinishSubagentCall :exec
@@ -152,7 +209,7 @@ func (q *Queries) GetSubagentByHandle(ctx context.Context, arg GetSubagentByHand
 }
 
 const getSubagentCall = `-- name: GetSubagentCall :one
-SELECT id, session_id, kind, cost, created_at, finished_at FROM subagent_calls WHERE id = ? LIMIT 1
+SELECT id, session_id, kind, cost, created_at, finished_at, background, state, instance_id, pid, result, notified_at FROM subagent_calls WHERE id = ? LIMIT 1
 `
 
 func (q *Queries) GetSubagentCall(ctx context.Context, id string) (SubagentCall, error) {
@@ -165,8 +222,73 @@ func (q *Queries) GetSubagentCall(ctx context.Context, id string) (SubagentCall,
 		&i.Cost,
 		&i.CreatedAt,
 		&i.FinishedAt,
+		&i.Background,
+		&i.State,
+		&i.InstanceID,
+		&i.Pid,
+		&i.Result,
+		&i.NotifiedAt,
 	)
 	return i, err
+}
+
+const listUndeliveredBackgroundCalls = `-- name: ListUndeliveredBackgroundCalls :many
+SELECT
+    subagent_calls.id,
+    subagent_calls.session_id,
+    subagent_calls.state,
+    subagent_calls.instance_id,
+    subagent_calls.pid,
+    subagent_calls.result,
+    subagents.parent_session_id,
+    subagents.handle
+FROM subagent_calls
+JOIN subagents ON subagents.session_id = subagent_calls.session_id
+WHERE subagent_calls.background = 1 AND subagent_calls.notified_at IS NULL
+ORDER BY subagent_calls.created_at, subagent_calls.id
+`
+
+type ListUndeliveredBackgroundCallsRow struct {
+	ID              string `json:"id"`
+	SessionID       string `json:"session_id"`
+	State           string `json:"state"`
+	InstanceID      string `json:"instance_id"`
+	Pid             int64  `json:"pid"`
+	Result          string `json:"result"`
+	ParentSessionID string `json:"parent_session_id"`
+	Handle          string `json:"handle"`
+}
+
+func (q *Queries) ListUndeliveredBackgroundCalls(ctx context.Context) ([]ListUndeliveredBackgroundCallsRow, error) {
+	rows, err := q.query(ctx, q.listUndeliveredBackgroundCallsStmt, listUndeliveredBackgroundCalls)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUndeliveredBackgroundCallsRow{}
+	for rows.Next() {
+		var i ListUndeliveredBackgroundCallsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.State,
+			&i.InstanceID,
+			&i.Pid,
+			&i.Result,
+			&i.ParentSessionID,
+			&i.Handle,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const markChildCostRolledUp = `-- name: MarkChildCostRolledUp :exec

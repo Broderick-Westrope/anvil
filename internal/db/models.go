@@ -196,6 +196,12 @@ type SubagentCall struct {
 	Cost       float64       `json:"cost"`
 	CreatedAt  int64         `json:"created_at"`
 	FinishedAt sql.NullInt64 `json:"finished_at"`
+	Background int64         `json:"background"`
+	State      string        `json:"state"`
+	InstanceID string        `json:"instance_id"`
+	Pid        int64         `json:"pid"`
+	Result     string        `json:"result"`
+	NotifiedAt sql.NullInt64 `json:"notified_at"`
 }
 
 type WorkflowApproval struct {

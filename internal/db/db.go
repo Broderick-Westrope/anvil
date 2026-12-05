@@ -33,6 +33,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.claimBackgroundJobEventsStmt, err = db.PrepareContext(ctx, claimBackgroundJobEvents); err != nil {
 		return nil, fmt.Errorf("error preparing query ClaimBackgroundJobEvents: %w", err)
 	}
+	if q.claimSubagentNoticeStmt, err = db.PrepareContext(ctx, claimSubagentNotice); err != nil {
+		return nil, fmt.Errorf("error preparing query ClaimSubagentNotice: %w", err)
+	}
 	if q.countUnresolvedPermissionDecisionsSinceStmt, err = db.PrepareContext(ctx, countUnresolvedPermissionDecisionsSince); err != nil {
 		return nil, fmt.Errorf("error preparing query CountUnresolvedPermissionDecisionsSince: %w", err)
 	}
@@ -86,6 +89,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.deleteStepUsageBeforeStmt, err = db.PrepareContext(ctx, deleteStepUsageBefore); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteStepUsageBefore: %w", err)
+	}
+	if q.endBackgroundSubagentCallStmt, err = db.PrepareContext(ctx, endBackgroundSubagentCall); err != nil {
+		return nil, fmt.Errorf("error preparing query EndBackgroundSubagentCall: %w", err)
 	}
 	if q.finalizeBackgroundJobStmt, err = db.PrepareContext(ctx, finalizeBackgroundJob); err != nil {
 		return nil, fmt.Errorf("error preparing query FinalizeBackgroundJob: %w", err)
@@ -180,6 +186,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listSessionsByWorkingDirStmt, err = db.PrepareContext(ctx, listSessionsByWorkingDir); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionsByWorkingDir: %w", err)
 	}
+	if q.listUndeliveredBackgroundCallsStmt, err = db.PrepareContext(ctx, listUndeliveredBackgroundCalls); err != nil {
+		return nil, fmt.Errorf("error preparing query ListUndeliveredBackgroundCalls: %w", err)
+	}
 	if q.listUndeliveredBackgroundJobEventsStmt, err = db.PrepareContext(ctx, listUndeliveredBackgroundJobEvents); err != nil {
 		return nil, fmt.Errorf("error preparing query ListUndeliveredBackgroundJobEvents: %w", err)
 	}
@@ -258,6 +267,11 @@ func (q *Queries) Close() error {
 	if q.claimBackgroundJobEventsStmt != nil {
 		if cerr := q.claimBackgroundJobEventsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing claimBackgroundJobEventsStmt: %w", cerr)
+		}
+	}
+	if q.claimSubagentNoticeStmt != nil {
+		if cerr := q.claimSubagentNoticeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing claimSubagentNoticeStmt: %w", cerr)
 		}
 	}
 	if q.countUnresolvedPermissionDecisionsSinceStmt != nil {
@@ -348,6 +362,11 @@ func (q *Queries) Close() error {
 	if q.deleteStepUsageBeforeStmt != nil {
 		if cerr := q.deleteStepUsageBeforeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteStepUsageBeforeStmt: %w", cerr)
+		}
+	}
+	if q.endBackgroundSubagentCallStmt != nil {
+		if cerr := q.endBackgroundSubagentCallStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing endBackgroundSubagentCallStmt: %w", cerr)
 		}
 	}
 	if q.finalizeBackgroundJobStmt != nil {
@@ -505,6 +524,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listSessionsByWorkingDirStmt: %w", cerr)
 		}
 	}
+	if q.listUndeliveredBackgroundCallsStmt != nil {
+		if cerr := q.listUndeliveredBackgroundCallsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listUndeliveredBackgroundCallsStmt: %w", cerr)
+		}
+	}
 	if q.listUndeliveredBackgroundJobEventsStmt != nil {
 		if cerr := q.listUndeliveredBackgroundJobEventsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listUndeliveredBackgroundJobEventsStmt: %w", cerr)
@@ -647,6 +671,7 @@ type Queries struct {
 	addSessionCostStmt                          *sql.Stmt
 	addSubagentCallCostStmt                     *sql.Stmt
 	claimBackgroundJobEventsStmt                *sql.Stmt
+	claimSubagentNoticeStmt                     *sql.Stmt
 	countUnresolvedPermissionDecisionsSinceStmt *sql.Stmt
 	createBackgroundJobStmt                     *sql.Stmt
 	createBackgroundJobEventStmt                *sql.Stmt
@@ -665,6 +690,7 @@ type Queries struct {
 	deleteSessionStmt                           *sql.Stmt
 	deleteSessionMessagesStmt                   *sql.Stmt
 	deleteStepUsageBeforeStmt                   *sql.Stmt
+	endBackgroundSubagentCallStmt               *sql.Stmt
 	finalizeBackgroundJobStmt                   *sql.Stmt
 	finishSubagentCallStmt                      *sql.Stmt
 	getAllSessionMessagesStmt                   *sql.Stmt
@@ -696,6 +722,7 @@ type Queries struct {
 	listRunningBackgroundJobsStmt               *sql.Stmt
 	listSessionReadFilesStmt                    *sql.Stmt
 	listSessionsByWorkingDirStmt                *sql.Stmt
+	listUndeliveredBackgroundCallsStmt          *sql.Stmt
 	listUndeliveredBackgroundJobEventsStmt      *sql.Stmt
 	listUserMessagesBySessionStmt               *sql.Stmt
 	listUserMessagesByWorkingDirStmt            *sql.Stmt
@@ -725,6 +752,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		addSessionCostStmt:           q.addSessionCostStmt,
 		addSubagentCallCostStmt:      q.addSubagentCallCostStmt,
 		claimBackgroundJobEventsStmt: q.claimBackgroundJobEventsStmt,
+		claimSubagentNoticeStmt:      q.claimSubagentNoticeStmt,
 		countUnresolvedPermissionDecisionsSinceStmt: q.countUnresolvedPermissionDecisionsSinceStmt,
 		createBackgroundJobStmt:                     q.createBackgroundJobStmt,
 		createBackgroundJobEventStmt:                q.createBackgroundJobEventStmt,
@@ -743,6 +771,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteSessionStmt:                           q.deleteSessionStmt,
 		deleteSessionMessagesStmt:                   q.deleteSessionMessagesStmt,
 		deleteStepUsageBeforeStmt:                   q.deleteStepUsageBeforeStmt,
+		endBackgroundSubagentCallStmt:               q.endBackgroundSubagentCallStmt,
 		finalizeBackgroundJobStmt:                   q.finalizeBackgroundJobStmt,
 		finishSubagentCallStmt:                      q.finishSubagentCallStmt,
 		getAllSessionMessagesStmt:                   q.getAllSessionMessagesStmt,
@@ -774,6 +803,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listRunningBackgroundJobsStmt:               q.listRunningBackgroundJobsStmt,
 		listSessionReadFilesStmt:                    q.listSessionReadFilesStmt,
 		listSessionsByWorkingDirStmt:                q.listSessionsByWorkingDirStmt,
+		listUndeliveredBackgroundCallsStmt:          q.listUndeliveredBackgroundCallsStmt,
 		listUndeliveredBackgroundJobEventsStmt:      q.listUndeliveredBackgroundJobEventsStmt,
 		listUserMessagesBySessionStmt:               q.listUserMessagesBySessionStmt,
 		listUserMessagesByWorkingDirStmt:            q.listUserMessagesByWorkingDirStmt,

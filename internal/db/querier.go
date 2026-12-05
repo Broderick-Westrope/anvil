@@ -13,6 +13,7 @@ type Querier interface {
 	AddSessionCost(ctx context.Context, arg AddSessionCostParams) (int64, error)
 	AddSubagentCallCost(ctx context.Context, arg AddSubagentCallCostParams) error
 	ClaimBackgroundJobEvents(ctx context.Context, arg ClaimBackgroundJobEventsParams) ([]string, error)
+	ClaimSubagentNotice(ctx context.Context, arg ClaimSubagentNoticeParams) (int64, error)
 	// Mirrors triage.IsSource: keep the two in sync.
 	CountUnresolvedPermissionDecisionsSince(ctx context.Context, createdAt int64) (int64, error)
 	CreateBackgroundJob(ctx context.Context, arg CreateBackgroundJobParams) (int64, error)
@@ -32,6 +33,7 @@ type Querier interface {
 	DeleteSession(ctx context.Context, id string) error
 	DeleteSessionMessages(ctx context.Context, sessionID string) error
 	DeleteStepUsageBefore(ctx context.Context, responseFinishedAt int64) error
+	EndBackgroundSubagentCall(ctx context.Context, arg EndBackgroundSubagentCallParams) (int64, error)
 	FinalizeBackgroundJob(ctx context.Context, arg FinalizeBackgroundJobParams) (int64, error)
 	FinishSubagentCall(ctx context.Context, id string) error
 	GetAllSessionMessages(ctx context.Context, sessionID string) ([]Message, error)
@@ -63,6 +65,7 @@ type Querier interface {
 	ListRunningBackgroundJobs(ctx context.Context) ([]BackgroundJob, error)
 	ListSessionReadFiles(ctx context.Context, sessionID string) ([]ReadFile, error)
 	ListSessionsByWorkingDir(ctx context.Context, workingDir string) ([]Session, error)
+	ListUndeliveredBackgroundCalls(ctx context.Context) ([]ListUndeliveredBackgroundCallsRow, error)
 	ListUndeliveredBackgroundJobEvents(ctx context.Context) ([]ListUndeliveredBackgroundJobEventsRow, error)
 	// Backs prompt history, which steps back one entry at a time.
 	ListUserMessagesBySession(ctx context.Context, sessionID string) ([]Message, error)

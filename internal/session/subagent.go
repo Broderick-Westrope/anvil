@@ -2,7 +2,9 @@ package session
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
@@ -38,6 +40,18 @@ const (
 	SubagentCallResume SubagentCallKind = "resume"
 )
 
+// SubagentCallState says where a background task call is. Foreground
+// calls have none.
+type SubagentCallState string
+
+const (
+	SubagentCallRunning     SubagentCallState = "running"
+	SubagentCallCompleted   SubagentCallState = "completed"
+	SubagentCallFailed      SubagentCallState = "failed"
+	SubagentCallCancelled   SubagentCallState = "cancelled"
+	SubagentCallInterrupted SubagentCallState = "interrupted"
+)
+
 // SubagentCall links one task call to the child session it ran in.
 type SubagentCall struct {
 	// ID is the call's agent tool session ID (messageID$$toolCallID).
@@ -49,6 +63,29 @@ type SubagentCall struct {
 	Cost       float64
 	CreatedAt  int64
 	FinishedAt int64
+
+	// Background marks a call that ran in the background. The fields
+	// below are empty for foreground calls.
+	Background bool
+	State      SubagentCallState
+	// InstanceID and Pid name the Anvil process running the call.
+	InstanceID string
+	Pid        int
+	// Result is the notice for the parent, set when the call ends.
+	Result string
+	// NotifiedAt is when the notice reached the parent, in Unix ms; 0
+	// until then.
+	NotifiedAt int64
+}
+
+// BackgroundCall is a background task call whose notice hasn't reached
+// its parent yet.
+type BackgroundCall struct {
+	ID, SessionID, ParentSessionID, Handle string
+	State                                  SubagentCallState
+	InstanceID                             string
+	Pid                                    int
+	Result                                 string
 }
 
 // minHandleSuffix is the shortest hex suffix a handle gets; a suffix that
@@ -126,7 +163,14 @@ func subagentFromDB(row db.Subagent) Subagent {
 // CreateSubagentCall stores the link between a task call and its child
 // session.
 func (s *service) CreateSubagentCall(ctx context.Context, call SubagentCall) error {
-	return s.q.CreateSubagentCall(ctx, db.CreateSubagentCallParams{ID: call.ID, SessionID: call.SessionID, Kind: string(call.Kind)})
+	var background int64
+	if call.Background {
+		background = 1
+	}
+	return s.q.CreateSubagentCall(ctx, db.CreateSubagentCallParams{
+		ID: call.ID, SessionID: call.SessionID, Kind: string(call.Kind),
+		Background: background, State: string(call.State), InstanceID: call.InstanceID, Pid: int64(call.Pid),
+	})
 }
 
 // GetSubagentCall returns the link stored for the task call id.
@@ -138,7 +182,54 @@ func (s *service) GetSubagentCall(ctx context.Context, id string) (SubagentCall,
 	return SubagentCall{
 		ID: row.ID, SessionID: row.SessionID, Kind: SubagentCallKind(row.Kind),
 		Cost: row.Cost, CreatedAt: row.CreatedAt, FinishedAt: row.FinishedAt.Int64,
+		Background: row.Background == 1, State: SubagentCallState(row.State),
+		InstanceID: row.InstanceID, Pid: int(row.Pid), Result: row.Result, NotifiedAt: row.NotifiedAt.Int64,
 	}, nil
+}
+
+// EndBackgroundSubagentCall implements Service.
+func (s *service) EndBackgroundSubagentCall(ctx context.Context, id, instanceID string, state SubagentCallState, result string) (bool, error) {
+	n, err := s.q.EndBackgroundSubagentCall(ctx, db.EndBackgroundSubagentCallParams{
+		State: string(state), Result: result, ID: id, InstanceID: instanceID,
+	})
+	if err != nil {
+		return false, fmt.Errorf("end background call %s: %w", id, err)
+	}
+	return n == 1, nil
+}
+
+// ClaimSubagentNotices implements Service.
+func (s *service) ClaimSubagentNotices(ctx context.Context, tx *sql.Tx, ids []string, at time.Time) ([]string, error) {
+	qtx := s.q.WithTx(tx)
+	var won []string
+	for _, id := range ids {
+		n, err := qtx.ClaimSubagentNotice(ctx, db.ClaimSubagentNoticeParams{
+			NotifiedAt: sql.NullInt64{Int64: at.UnixMilli(), Valid: true}, ID: id,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("claim notice of %s: %w", id, err)
+		}
+		if n == 1 {
+			won = append(won, id)
+		}
+	}
+	return won, nil
+}
+
+// ListUndeliveredBackgroundCalls implements Service.
+func (s *service) ListUndeliveredBackgroundCalls(ctx context.Context) ([]BackgroundCall, error) {
+	rows, err := s.q.ListUndeliveredBackgroundCalls(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list undelivered background calls: %w", err)
+	}
+	calls := make([]BackgroundCall, 0, len(rows))
+	for _, row := range rows {
+		calls = append(calls, BackgroundCall{
+			ID: row.ID, SessionID: row.SessionID, ParentSessionID: row.ParentSessionID, Handle: row.Handle,
+			State: SubagentCallState(row.State), InstanceID: row.InstanceID, Pid: int(row.Pid), Result: row.Result,
+		})
+	}
+	return calls, nil
 }
 
 // FinishSubagentCall records that the task call id has returned.

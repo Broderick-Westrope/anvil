@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
@@ -133,6 +134,17 @@ type Service interface {
 	CreateSubagentCall(ctx context.Context, call SubagentCall) error
 	GetSubagentCall(ctx context.Context, id string) (SubagentCall, error)
 	FinishSubagentCall(ctx context.Context, id string) error
+	// EndBackgroundSubagentCall records how the background call id ended
+	// and its notice, only while instanceID is running it. It reports
+	// whether it did.
+	EndBackgroundSubagentCall(ctx context.Context, id, instanceID string, state SubagentCallState, result string) (bool, error)
+	// ClaimSubagentNotices marks, in tx, the notices of the finished
+	// background calls ids as delivered at at, and returns those no one
+	// had delivered.
+	ClaimSubagentNotices(ctx context.Context, tx *sql.Tx, ids []string, at time.Time) ([]string, error)
+	// ListUndeliveredBackgroundCalls returns every background call whose
+	// notice hasn't reached its parent, oldest first.
+	ListUndeliveredBackgroundCalls(ctx context.Context) ([]BackgroundCall, error)
 	RollUpChildCost(ctx context.Context, childID, callID string) error
 }
 
