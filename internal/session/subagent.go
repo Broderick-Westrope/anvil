@@ -76,20 +76,23 @@ type SubagentCall struct {
 	InstanceStartToken int64
 	// Result is the notice for the parent, set when the call ends.
 	Result string
-	// NotifiedAt is when the notice reached the parent, in Unix ms; 0
-	// until then.
+	// NotifiedAt is when the notice reached the parent, in Unix seconds;
+	// 0 until then.
 	NotifiedAt int64
 }
 
 // BackgroundCall is a background task call whose notice hasn't reached
-// its parent yet.
+// its parent yet. It leaves out the notice itself, which can be long and
+// is read only for the calls that need it (GetSubagentCall).
 type BackgroundCall struct {
 	ID, SessionID, ParentSessionID, Handle string
-	State                                  SubagentCallState
-	InstanceID                             string
-	Pid                                    int
-	InstanceStartToken                     int64
-	Result                                 string
+	// AgentType and Description (the child session's title) say what the
+	// subagent was doing.
+	AgentType, Description string
+	State                  SubagentCallState
+	InstanceID             string
+	Pid                    int
+	InstanceStartToken     int64
 }
 
 // minHandleSuffix is the shortest hex suffix a handle gets; a suffix that
@@ -210,7 +213,7 @@ func (s *service) ClaimSubagentNotices(ctx context.Context, tx *sql.Tx, ids []st
 	var won []string
 	for _, id := range ids {
 		n, err := qtx.ClaimSubagentNotice(ctx, db.ClaimSubagentNoticeParams{
-			NotifiedAt: sql.NullInt64{Int64: at.UnixMilli(), Valid: true}, ID: id,
+			NotifiedAt: sql.NullInt64{Int64: at.Unix(), Valid: true}, ID: id,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("claim notice of %s: %w", id, err)
@@ -232,8 +235,9 @@ func (s *service) ListUndeliveredBackgroundCalls(ctx context.Context) ([]Backgro
 	for _, row := range rows {
 		calls = append(calls, BackgroundCall{
 			ID: row.ID, SessionID: row.SessionID, ParentSessionID: row.ParentSessionID, Handle: row.Handle,
+			AgentType: row.AgentType, Description: row.Title,
 			State: SubagentCallState(row.State), InstanceID: row.InstanceID, Pid: int(row.Pid),
-			InstanceStartToken: row.InstanceStartToken, Result: row.Result,
+			InstanceStartToken: row.InstanceStartToken,
 		})
 	}
 	return calls, nil

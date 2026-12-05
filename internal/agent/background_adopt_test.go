@@ -47,7 +47,7 @@ func TestAdoptInterruptsRunningCallsOfDeadInstances(t *testing.T) {
 	results, _, _ := store.ClaimNotices(parent.ID, 5)
 	require.Len(t, results, 1, "one notice, however many times it adopts")
 	require.False(t, results[0].Wakes, "an interrupted child waits for the user")
-	require.Contains(t, results[0].Text, "- Subagent "+handle+" interrupted:")
+	require.Contains(t, results[0].Text, "- Subagent "+handle+` (fixer, "child") interrupted:`, "the notice names what the subagent was doing")
 	require.Contains(t, results[0].Text, "Resume it with `task` and `resume="+handle+"`.")
 
 	call, err := env.sessions.GetSubagentCall(t.Context(), id)

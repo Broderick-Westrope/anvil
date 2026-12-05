@@ -58,10 +58,12 @@ SELECT
     subagent_calls.instance_id,
     subagent_calls.pid,
     subagent_calls.instance_start_token,
-    subagent_calls.result,
     subagents.parent_session_id,
-    subagents.handle
+    subagents.handle,
+    subagents.agent_type,
+    sessions.title
 FROM subagent_calls
 JOIN subagents ON subagents.session_id = subagent_calls.session_id
+JOIN sessions ON sessions.id = subagent_calls.session_id
 WHERE subagent_calls.background = 1 AND subagent_calls.notified_at IS NULL
 ORDER BY subagent_calls.created_at, subagent_calls.id;

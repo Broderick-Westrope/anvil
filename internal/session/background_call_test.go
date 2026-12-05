@@ -115,7 +115,7 @@ func TestClaimSubagentNoticesDeliversOnce(t *testing.T) {
 
 	got, err := f.svc.GetSubagentCall(t.Context(), f.call.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 1000, got.NotifiedAt)
+	require.EqualValues(t, 1, got.NotifiedAt, "Unix seconds, like the table's other times")
 }
 
 func TestClaimSubagentNoticesRolledBackLeavesItUndelivered(t *testing.T) {
@@ -142,7 +142,7 @@ func TestListUndeliveredBackgroundCalls(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []session.BackgroundCall{{
 		ID: f.call.ID, SessionID: f.call.SessionID, ParentSessionID: f.parent.ID, Handle: f.handle,
-		State: session.SubagentCallRunning, InstanceID: "inst-a", Pid: 4242,
+		AgentType: "fixer", Description: "child", State: session.SubagentCallRunning, InstanceID: "inst-a", Pid: 4242,
 	}}, got)
 
 	_, err = f.svc.EndBackgroundSubagentCall(t.Context(), f.call.ID, "inst-a", session.SubagentCallCompleted, "done")

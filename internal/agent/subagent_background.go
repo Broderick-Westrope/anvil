@@ -371,8 +371,8 @@ func interruptedText(handle string) string {
 
 // interruptedNotice is the notice of a background call Anvil interrupted
 // before it could record its end.
-func interruptedNotice(handle string) string {
-	return childNotice(handle, "", "", session.SubagentCallInterrupted, interruptedText(handle))
+func interruptedNotice(handle, agentType, description string) string {
+	return childNotice(handle, agentType, description, session.SubagentCallInterrupted, interruptedText(handle))
 }
 
 // processID is this process's pid, stored on background rows.
@@ -402,8 +402,13 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 			continue
 		}
 		if call.State != session.SubagentCallRunning {
+			stored, err := c.sessions.GetSubagentCall(ctx, call.ID)
+			if err != nil {
+				slog.Warn("Failed to load a background task call's notice", "call", call.ID, "error", err)
+				continue
+			}
 			c.jobEvents.AddChildResult(jobevents.ChildResult{
-				CallID: call.ID, SessionID: call.ParentSessionID, Text: call.Result,
+				CallID: call.ID, SessionID: call.ParentSessionID, Text: stored.Result,
 				// A recovered result may be old, so it waits for the
 				// user instead of waking the parent.
 			})
@@ -413,7 +418,7 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 			c.writeUnwritten(ctx, call.ID, end)
 			continue
 		}
-		notice := interruptedNotice(call.Handle)
+		notice := interruptedNotice(call.Handle, call.AgentType, call.Description)
 		won, err := c.sessions.EndBackgroundSubagentCall(ctx, call.ID, call.InstanceID, session.SubagentCallInterrupted, notice)
 		if err != nil {
 			slog.Warn("Failed to mark an orphaned background task call interrupted", "call", call.ID, "error", err)

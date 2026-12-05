@@ -26,7 +26,7 @@ ALTER TABLE subagent_calls ADD COLUMN instance_start_token INTEGER NOT NULL DEFA
 ALTER TABLE subagent_calls ADD COLUMN result TEXT NOT NULL DEFAULT '';
 -- +goose StatementEnd
 -- +goose StatementBegin
--- Unix ms when the notice reached the parent; null until then.
+-- Unix seconds when the notice reached the parent; null until then.
 ALTER TABLE subagent_calls ADD COLUMN notified_at INTEGER;
 -- +goose StatementEnd
 -- +goose StatementBegin
