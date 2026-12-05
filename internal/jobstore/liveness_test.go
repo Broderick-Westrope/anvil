@@ -16,7 +16,7 @@ func exitedPid(t *testing.T) int {
 	if runtime.GOOS == "windows" {
 		name, args = "cmd", []string{"/c", "exit"}
 	}
-	cmd := exec.Command(name, args...)
+	cmd := exec.CommandContext(t.Context(), name, args...)
 	require.NoError(t, cmd.Run())
 	return cmd.Process.Pid
 }

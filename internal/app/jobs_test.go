@@ -41,7 +41,7 @@ func newTestJobLifecycle(t *testing.T, q db.Querier) *jobLifecycle {
 // deadPid is the pid of a process that has exited.
 func deadPid(t *testing.T) int64 {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
 	require.NoError(t, cmd.Run())
 	return int64(cmd.Process.Pid)
 }
