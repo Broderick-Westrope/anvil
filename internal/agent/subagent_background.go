@@ -228,7 +228,8 @@ func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAge
 	tc.lease = lease
 	// Registered only once it holds the child, so a resume that became a
 	// follow-up, or waited for another call, never counts as running.
-	if err := c.background.add(entry); err != nil {
+	err := c.background.add(entry)
+	if err != nil {
 		c.leases.release(lease)
 		cancelCall(nil)
 		return fantasy.NewTextErrorResponse("Anvil is exiting, so no new background task can start."), nil
@@ -245,14 +246,16 @@ func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAge
 	}
 
 	if !child.Existing {
-		if _, err := c.sessions.CreateTaskSession(callCtx, child.ID, child.ParentID, child.Title); err != nil {
+		_, err = c.sessions.CreateTaskSession(callCtx, child.ID, child.ParentID, child.Title)
+		if err != nil {
 			release()
 			return fantasy.ToolResponse{}, fmt.Errorf("create session: %w", err)
 		}
 		child.Existing = true
 	}
 	tc.background = true
-	if err := c.recordTaskCall(callCtx, tc, child.ID, kind); err != nil {
+	err = c.recordTaskCall(callCtx, tc, child.ID, kind)
+	if err != nil {
 		release()
 		return fantasy.NewTextErrorResponse(fmt.Sprintf("Failed to start subagent: %s", err)), nil
 	}

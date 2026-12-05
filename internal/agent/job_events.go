@@ -63,7 +63,8 @@ func (a *sessionAgent) deliverJobEvents(ctx context.Context, sessionID, parentID
 		var won []string
 		if len(callIDs) > 0 {
 			var err error
-			if won, err = a.sessions.ClaimSubagentNotices(ctx, tx, callIDs, time.Now()); err != nil {
+			won, err = a.sessions.ClaimSubagentNotices(ctx, tx, callIDs, time.Now())
+			if err != nil {
 				return nil, err
 			}
 		}

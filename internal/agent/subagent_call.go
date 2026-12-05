@@ -368,7 +368,8 @@ func (c *coordinator) recordTaskCall(ctx context.Context, tc *taskCall, sessionI
 		link.Background, link.State, link.InstanceID, link.Pid = true, session.SubagentCallRunning, c.instanceID, os.Getpid()
 		link.InstanceStartToken = jobstore.SelfStartToken
 	}
-	if err := c.sessions.CreateSubagentCall(ctx, link); err != nil {
+	err := c.sessions.CreateSubagentCall(ctx, link)
+	if err != nil {
 		return fmt.Errorf("link task call to subagent: %w", err)
 	}
 	return nil

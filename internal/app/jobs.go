@@ -70,7 +70,8 @@ func newJobLifecycle(q db.Querier, logDir string) (*jobLifecycle, error) {
 // instances, and starts the heartbeat and retention sweeper.
 func (l *jobLifecycle) Start(ctx context.Context) error {
 	l.startedAt = l.now().UnixMilli()
-	if err := l.register(ctx); err != nil {
+	err := l.register(ctx)
+	if err != nil {
 		return fmt.Errorf("registering anvil instance: %w", err)
 	}
 	if err := l.recover(ctx); err != nil {
@@ -128,7 +129,8 @@ func (l *jobLifecycle) heartbeat(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := l.register(ctx); err != nil && ctx.Err() == nil {
+			err := l.register(ctx)
+			if err != nil && ctx.Err() == nil {
 				slog.Warn("Failed to record Anvil instance heartbeat", "error", err)
 			}
 			l.tick(ctx)

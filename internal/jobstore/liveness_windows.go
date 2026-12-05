@@ -25,7 +25,8 @@ func processAlive(pid int) bool {
 	}
 	defer windows.CloseHandle(h) //nolint:errcheck
 	var code uint32
-	if err := windows.GetExitCodeProcess(h, &code); err != nil {
+	err = windows.GetExitCodeProcess(h, &code)
+	if err != nil {
 		return true
 	}
 	return code == stillActive
