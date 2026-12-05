@@ -487,118 +487,17 @@ func TestLoadFromSource_FollowsSymlinkedCommandDirectory(t *testing.T) {
 	require.Equal(t, "shared body", cmds[0].Content)
 }
 
-func TestLoadCommand_Workflow(t *testing.T) {
-	t.Parallel()
-
-	const validScript = "function main(input) {}\n"
-	tests := map[string]struct {
-		workflow     string
-		files        map[string]string
-		wantWorkflow string
-		wantProblem  string
-	}{
-		"valid script": {
-			workflow:     "workflow.js",
-			files:        map[string]string{"workflow.js": validScript},
-			wantWorkflow: "workflow.js",
-		},
-		"script in a subdirectory": {
-			workflow:     "lib/flow.js",
-			files:        map[string]string{"lib/flow.js": validScript},
-			wantWorkflow: "lib/flow.js",
-		},
-		"path escapes the command directory": {
-			workflow:    "../workflow.js",
-			files:       map[string]string{"../workflow.js": validScript},
-			wantProblem: "outside the command directory",
-		},
-		"absolute path": {
-			workflow:    "/tmp/workflow.js",
-			wantProblem: "outside the command directory",
-		},
-		"missing file": {
-			workflow:     "workflow.js",
-			wantWorkflow: "workflow.js",
-			wantProblem:  "read workflow",
-		},
-		"parse error": {
-			workflow:     "workflow.js",
-			files:        map[string]string{"workflow.js": "function main( {"},
-			wantWorkflow: "workflow.js",
-			wantProblem:  "parse workflow",
-		},
-		"non-literal requires": {
-			workflow:     "workflow.js",
-			files:        map[string]string{"workflow.js": "requires(deps)\n" + validScript},
-			wantWorkflow: "workflow.js",
-			wantProblem:  "requires() must be a literal",
-		},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			dir := t.TempDir()
-			cmdDir := filepath.Join(dir, "flow")
-			writeCommand(t, dir, "flow", "---\nworkflow: "+tc.workflow+"\n---\n")
-			for rel, content := range tc.files {
-				writeFile(t, filepath.Join(cmdDir, rel), content)
-			}
-
-			cmd, err := loadCommand(filepath.Join(cmdDir, CommandFileName), userCommandPrefix)
-			require.NoError(t, err)
-
-			require.True(t, cmd.IsWorkflow(), "the command declared a workflow, even one that can't load")
-			if tc.wantWorkflow == "" {
-				require.Empty(t, cmd.Workflow)
-			} else {
-				require.Equal(t, filepath.Join(cmdDir, tc.wantWorkflow), cmd.Workflow)
-			}
-			if tc.wantProblem == "" {
-				require.Empty(t, cmd.Problems)
-				return
-			}
-			require.Len(t, cmd.Problems, 1)
-			require.Contains(t, cmd.Problems[0], tc.wantProblem)
-		})
-	}
-}
-
-func TestLoadCommand_WorkflowIgnoresBodyArguments(t *testing.T) {
-	t.Parallel()
-
-	tests := map[string]struct {
-		workflow string
-	}{
-		"valid workflow":  {workflow: "workflow.js"},
-		"broken workflow": {workflow: "../escape.js"},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			dir := t.TempDir()
-			cmdDir := filepath.Join(dir, "flow")
-			writeCommand(t, dir, "flow", "---\nworkflow: "+tc.workflow+"\n---\nUse $NAME here.\n")
-			writeFile(t, filepath.Join(cmdDir, "workflow.js"), "function main(input) {}\n")
-
-			cmd, err := loadCommand(filepath.Join(cmdDir, CommandFileName), userCommandPrefix)
-			require.NoError(t, err)
-			require.Empty(t, cmd.Arguments)
-		})
-	}
-}
-
-func TestLoadCommand_BrokenWorkflowStillLoads(t *testing.T) {
+func TestLoadCommand_WorkflowKeyIsAProblem(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	writeCommand(t, dir, "flow", "---\nworkflow: missing.js\n---\n")
+	writeCommand(t, dir, "flow", "---\ndescription: Flow\nworkflow: workflow.js\n---\nUse $NAME here.\n")
 
 	cmds, err := loadFromSource(commandSource{path: dir, prefix: userCommandPrefix})
 	require.NoError(t, err)
-	require.Len(t, cmds, 1)
-	require.NotEmpty(t, cmds[0].Problems)
+	require.Len(t, cmds, 1, "a command that sets workflow: still loads, so it shows as broken")
+	require.Equal(t, []string{"workflow commands were removed"}, cmds[0].Problems)
+	require.Equal(t, "Flow (broken)", cmds[0].DisplayDescription())
 }
 
 func TestDisplayDescriptionMarksBrokenCommands(t *testing.T) {
@@ -625,7 +524,7 @@ func TestMatchSlashFindsCommandByInvokedName(t *testing.T) {
 	t.Parallel()
 
 	cmds := []CustomCommand{
-		{ID: "project:build", Name: "project:build", Source: "project", Workflow: "/w/build/workflow.js"},
+		{ID: "project:build", Name: "project:build", Source: "project"},
 		{ID: "user:review", Name: "user:review", DisplayName: "review (user)"},
 	}
 	tests := map[string]struct {
@@ -668,15 +567,4 @@ func TestSlashNamePrefersDisplayName(t *testing.T) {
 			require.Equal(t, tc.want, tc.cmd.SlashName())
 		})
 	}
-}
-
-func TestIsWorkflow(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	writeCommand(t, dir, "plain", "Say hi.\n")
-	cmd, err := loadCommand(filepath.Join(dir, "plain", CommandFileName), userCommandPrefix)
-	require.NoError(t, err)
-	require.False(t, cmd.IsWorkflow())
-	require.True(t, (&CustomCommand{Workflow: "/w.js"}).IsWorkflow())
 }

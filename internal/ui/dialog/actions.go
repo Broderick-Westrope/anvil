@@ -18,15 +18,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 )
 
-// WorkflowControl is a control the user applies to a workflow run.
-type WorkflowControl int
-
-const (
-	WorkflowPause WorkflowControl = iota
-	WorkflowResume
-	WorkflowAbort
-)
-
 // ActionClose is a message to close the current dialog.
 type ActionClose struct{}
 
@@ -101,12 +92,8 @@ type (
 		Skills    []string          // Skill names to preload.
 		Location  string            // Path to the command's COMMAND.md.
 		Args      map[string]string // Actual argument values
-		// Command is the whole command when the palette runs it, so a
-		// feature that runs commands sees what the slash path sees. It is
-		// zero for actions built elsewhere, which no feature claims, and
-		// rides along when the arguments dialog sends the palette's action
-		// back. The fields above are what upstream's prompt path reads.
-		Command commands.CustomCommand
+		// Problems are why the command won't run, if it won't.
+		Problems []string
 	}
 	// ActionRunMCPPrompt is a message to run a custom command.
 	ActionRunMCPPrompt struct {
@@ -116,16 +103,6 @@ type (
 		ClientID    string
 		Arguments   []commands.Argument
 		Args        map[string]string // Actual argument values
-	}
-	// ActionWorkflowRespond answers a workflow approval or ask() request.
-	ActionWorkflowRespond struct {
-		RequestID string
-		Answer    string
-	}
-	// ActionWorkflowControl controls a running workflow run.
-	ActionWorkflowControl struct {
-		RunID   string
-		Control WorkflowControl
 	}
 	// ActionEnableDockerMCP is a message to enable Docker MCP.
 	ActionEnableDockerMCP struct{}

@@ -20,13 +20,9 @@ type promptHistoryLoadedMsg struct {
 	sessionID string
 }
 
-// historySessionID is the session prompt history comes from: a drilled-in
-// builder's while the editor sends to it, and the root session's
-// otherwise.
+// historySessionID is the session prompt history comes from: the root
+// session, or "" for the working directory's.
 func (m *UI) historySessionID() string {
-	if target := m.composeTarget(); target.drilled && target.session != nil {
-		return target.session.ID
-	}
 	if m.session != nil {
 		return m.session.ID
 	}
@@ -56,7 +52,7 @@ func (m *UI) loadPromptHistory() tea.Cmd {
 	}
 }
 
-// isWorkflowTurn reports whether msg is a turn a workflow script sent,
+// isWorkflowTurn reports whether msg is a turn an older workflow run sent,
 // which isn't something you typed.
 func isWorkflowTurn(msg message.Message) bool {
 	_, _, ok := commands.ParseWorkflowTurnXML(strings.TrimSpace(msg.Content().Text))

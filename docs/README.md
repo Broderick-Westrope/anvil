@@ -12,7 +12,7 @@ New to Anvil? Start with [Getting started](./getting-started.md).
 | [Permissions](./permissions.md) | Rules, chained commands, yolo mode, the bouncer |
 | [Sessions](./sessions.md) | Recovery, pinning, titles, [branching](./sessions.md#branching) |
 | [Plugins](./plugins.md) | Installing plugins, writing agents, skills and commands |
-| [Agents, skills and commands](./extending.md) | Per-agent models, skills, custom commands, workflows |
+| [Agents, skills and commands](./extending.md) | Per-agent models, skills, custom commands |
 | [Hooks](./hooks/) | Running your own commands around tool calls |
 | [Herdr](./herdr/) | Status reporting inside Herdr |
 | [Troubleshooting](./troubleshooting.md) | Logs, memory diagnostics, clipboard |

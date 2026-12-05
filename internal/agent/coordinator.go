@@ -72,20 +72,11 @@ type Coordinator interface {
 	// INFO: (kujtim) this is not used yet we will use this when we have multiple agents
 	// SetMainAgent(string)
 	Run(ctx context.Context, sessionID, prompt string, attachments ...message.Attachment) (*fantasy.AgentResult, error)
-	// RunTurn runs prompt in sessionID and waits for that turn's own result.
-	// If the session is busy, the turn queues behind the work in progress;
-	// messages queued after it run once it finishes.
-	RunTurn(ctx context.Context, sessionID, prompt string) (*fantasy.AgentResult, error)
 	// RunInSession runs fn in sessionID's queue, in order with its turns:
 	// it waits for work ahead of it and nothing else starts in the session
 	// until it returns. It's for writes that must land on the session's
-	// current branch, such as a marker message.
+	// current branch, such as a metadata entry.
 	RunInSession(ctx context.Context, sessionID string, fn func(ctx context.Context) error) error
-	// RunWorkflowAgent runs a fresh, isolated subagent for a workflow.
-	RunWorkflowAgent(ctx context.Context, call WorkflowAgentCall) (WorkflowAgentOutput, error)
-	// HasAgent reports whether name is a configured agent other than the
-	// orchestrator.
-	HasAgent(name string) bool
 	// Hold stops new runs from starting in sessionIDs and waits for their
 	// in-flight runs to finish. Messages sent meanwhile queue; exclusive
 	// work such as summarizing is refused. Holds nest. The idempotent
@@ -629,30 +620,6 @@ func (c *coordinator) Run(ctx context.Context, sessionID string, prompt string, 
 	}})
 }
 
-// RunTurn implements Coordinator.
-func (c *coordinator) RunTurn(ctx context.Context, sessionID, prompt string) (*fantasy.AgentResult, error) {
-	if sessionID == "" {
-		return nil, ErrSessionMissing
-	}
-	if prompt == "" {
-		return nil, ErrEmptyPrompt
-	}
-	agentCfg, ok := c.orchestratorConfig()
-	if !ok {
-		return nil, errOrchestratorAgentNotConfigured
-	}
-	largeSelection, selectionErr := config.ResolveAgentModel(agentCfg, c.cfg.Config())
-	smallSelection := c.cfg.Config().Models[config.SelectedModelTypeSmall]
-	state := &runState{}
-	return c.admission.submitAwait(ctx, sessionID, submission{prompt: prompt, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
-		if selectionErr != nil {
-			return nil, selectionErr
-		}
-		ctx = context.WithValue(ctx, modelSelectionKey{}, modelSelection{large: largeSelection, small: smallSelection})
-		return c.runOwned(ctx, sessionID, prompt, state, nil)
-	}})
-}
-
 func (c *coordinator) runOwned(ctx context.Context, sessionID, prompt string, state *runState, attachments []message.Attachment) (*fantasy.AgentResult, error) {
 	// Wait for MCP initialization to complete before building the tool list.
 	// Without this, slow-to-start MCP servers (e.g. stdio Python via uv) may
@@ -1119,9 +1086,7 @@ func (c *coordinator) orchestratorConfig() (config.Agent, bool) {
 // At depth ≤ 1 the task delegation tool is excluded.
 // AllowedTools is applied via ParseFilterList; AllowedMCP is applied per server.
 // It snapshots coordinator fields under RLock to avoid races with ReloadPlugins.
-// named lists tools a workflow agent asked for by name; a named MCP tool
-// is listed even when its server is routed through the catalogue.
-func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, depth int, named ...string) ([]fantasy.AgentTool, mcpListing, error) {
+func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, depth int) ([]fantasy.AgentTool, mcpListing, error) {
 	c.orchestratorMu.RLock()
 	allSkills := c.allSkills
 	activeSkills := c.activeSkills
@@ -1129,7 +1094,7 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, depth 
 	agentMDs := c.agentMDs
 	plugins := c.plugins
 	c.orchestratorMu.RUnlock()
-	return c.buildToolsWithState(ctx, agent, depth, allSkills, activeSkills, skillTracker, agentMDs, plugins, named)
+	return c.buildToolsWithState(ctx, agent, depth, allSkills, activeSkills, skillTracker, agentMDs, plugins)
 }
 
 func (c *coordinator) buildToolsWithState(
@@ -1141,7 +1106,6 @@ func (c *coordinator) buildToolsWithState(
 	skillTracker *skills.Tracker,
 	agentMDs map[string]prompt.AgentMD,
 	plugins []*plugin.Plugin,
-	namedTools []string,
 ) ([]fantasy.AgentTool, mcpListing, error) {
 	isSubAgent := depth < 3
 
@@ -1226,7 +1190,7 @@ func (c *coordinator) buildToolsWithState(
 	}
 
 	mcpTools := c.newAgentMCPTools(access, hookRunner)
-	listed, listing := mcpTools.listed(namedTools)
+	listed, listing := mcpTools.listed()
 	filteredTools = append(filteredTools, listed...)
 
 	filteredTools = mcpTools.wrap(filteredTools)
@@ -1403,14 +1367,6 @@ func (c *coordinator) ClearQueue(sessionID string) {
 
 func (c *coordinator) IsBusy() bool {
 	return c.getOrchestrator().IsBusy()
-}
-
-// HasAgent implements Coordinator.
-func (c *coordinator) HasAgent(name string) bool {
-	c.orchestratorMu.RLock()
-	defer c.orchestratorMu.RUnlock()
-	_, ok := c.agentConfigs[name]
-	return ok && name != config.AgentOrchestrator
 }
 
 // RunInSession implements Coordinator.
@@ -1854,7 +1810,7 @@ func (c *coordinator) ReloadPlugins(ctx context.Context) ([]PluginWarning, error
 		return pluginWarnings, fmt.Errorf("building orchestrator system prompt: %w", err)
 	}
 
-	agentTools, listing, err := c.buildToolsWithState(ctx, orchestratorCfg, 3, newAll, newActive, newSkillTracker, newAgentMDs, plugins, nil)
+	agentTools, listing, err := c.buildToolsWithState(ctx, orchestratorCfg, 3, newAll, newActive, newSkillTracker, newAgentMDs, plugins)
 	if err != nil {
 		return pluginWarnings, fmt.Errorf("rebuilding orchestrator tools: %w", err)
 	}

@@ -248,7 +248,7 @@ type Styles struct {
 		ErrorTag         lipgloss.Style
 		ErrorTitle       lipgloss.Style
 		ErrorDetails     lipgloss.Style
-		// Workflow* style turns a workflow script sent to a session.
+		// Workflow* style turns older workflow runs sent to a session.
 		WorkflowBlurred lipgloss.Style
 		WorkflowFocused lipgloss.Style
 		WorkflowTag     lipgloss.Style

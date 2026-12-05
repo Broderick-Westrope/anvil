@@ -3,7 +3,6 @@ package model
 import (
 	"testing"
 
-	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/stretchr/testify/require"
 )
@@ -15,12 +14,12 @@ func TestPromptHistorySkipsWorkflowTurns(t *testing.T) {
 	for name, inSession := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newWorkflowUIFixture(t)
+			f := newUIFixture(t)
 			if !inSession {
 				f.u.session = nil
 			}
 			user := message.Message{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "mine"}}}
-			turn := message.Message{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: commands.FormatWorkflowTurnXML("demo", "engine")}}}
+			turn := message.Message{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "<workflow_turn command=\"/demo\">\nengine\n</workflow_turn>"}}}
 			f.ws.history = []message.Message{turn, user}
 
 			msg := f.u.loadPromptHistory()()

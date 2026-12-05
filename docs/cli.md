@@ -42,8 +42,7 @@ anvil run --continue "Now add tests for it"
 | `-q, --quiet` | Hide the spinner |
 | `-v, --verbose` | Print logs to stderr |
 
-`run` always starts with yolo off, and refuses workflow commands because
-they need the TUI. Set a provider up in the TUI first.
+`run` always starts with yolo off. Set a provider up in the TUI first.
 
 ## `anvil session`
 
@@ -76,5 +75,4 @@ See [Turning approvals into rules](./permissions.md#turning-approvals-into-rules
 | `anvil mcp auth <server>` | Sign in to an OAuth MCP server. `--force` signs in again even with a valid token. See [MCP OAuth](./configuration.md#oauth). |
 | `anvil logs` | Print the last 1000 log lines. `--tail <n>`, `--follow` |
 | `anvil dirs` | Show the config and data directories Anvil is using |
-| `anvil workflow check <path>` | Check a workflow script without running it. `--no-catalog` skips loading your config. |
 | `anvil wtp ...` | Manage git worktrees with the bundled [wtp](https://github.com/Broderick-Westrope/wtp) |

@@ -6,7 +6,6 @@ package workspace
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -14,8 +13,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	agenttools "github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	mcptools "github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
-	"github.com/Broderick-Westrope/anvil/internal/app/workflowhost"
-	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/lsp"
 	"github.com/Broderick-Westrope/anvil/internal/mcpauth"
@@ -25,10 +22,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
 )
-
-// ErrWorkflowsUnavailable is returned by workflow operations when the
-// workspace can't run workflows, such as before the agent is initialized.
-var ErrWorkflowsUnavailable = errors.New("workflows are not available until the agent is initialized")
 
 // ReloadReport is the outcome of [Workspace.ReloadConfigAndPlugins].
 type ReloadReport struct {
@@ -210,34 +203,6 @@ type Workspace interface {
 	ListSessionJobs(sessionID string) []shell.JobInfo
 	// RunningJobs returns the jobs still running, across all sessions.
 	RunningJobs() []shell.JobInfo
-
-	// Workflows
-
-	// WorkflowStart validates a workflow command and runs it in the
-	// background. Later outcomes arrive as host events.
-	WorkflowStart(ctx context.Context, inv workflowhost.Invocation) error
-	// WorkflowRespond answers a workflow approval or ask() request.
-	WorkflowRespond(requestID, answer string) error
-	// WorkflowPause, WorkflowResume and WorkflowAbort control a running
-	// workflow run by its ID.
-	WorkflowPause(runID string) error
-	WorkflowResume(runID string) error
-	WorkflowAbort(runID string) error
-	// WorkflowRunning reports whether a run started from the session, or
-	// one it belongs to, is still going.
-	WorkflowRunning(sessionID string) bool
-	// WorkflowRunView loads what a workflow run looks like to the user,
-	// reporting false when there's no such run.
-	WorkflowRunView(ctx context.Context, runID string) (workflowhost.RunView, bool, error)
-
-	// Commands
-
-	// AnnotateCommands returns cmds with what stops each one running added
-	// to its problems: the requirements a workflow script declares that
-	// don't exist, or why it doesn't load. Commands that already have
-	// problems aren't checked again, and nothing is added while workflows
-	// are unavailable. It loads scripts, so call it from a command.
-	AnnotateCommands(cmds []commands.CustomCommand) []commands.CustomCommand
 
 	// Config (read-only data)
 	Config() *config.Config

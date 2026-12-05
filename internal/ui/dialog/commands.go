@@ -430,7 +430,7 @@ func (c *Commands) setCommandItems(commandType CommandType) {
 				Arguments: cmd.Arguments,
 				Skills:    cmd.Skills,
 				Location:  cmd.Location,
-				Command:   cmd,
+				Problems:  cmd.Problems,
 			}
 			title := name
 			if cmd.ArgumentHint != "" {

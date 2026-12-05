@@ -106,21 +106,21 @@ func TestParseWorkflowTurnXML(t *testing.T) {
 		wantBody    string
 		wantOK      bool
 	}{
-		"round trip": {
-			text:        FormatWorkflowTurnXML("build", "Build it.\nCarefully."),
+		"a whole element": {
+			text:        "<workflow_turn command=\"/build\">\nBuild it.\nCarefully.\n</workflow_turn>",
 			wantCommand: "/build",
 			wantBody:    "Build it.\nCarefully.",
 			wantOK:      true,
 		},
 		"escaped command": {
-			text:        FormatWorkflowTurnXML(`a"b&c`, "x"),
+			text:        "<workflow_turn command=\"/a&quot;b&amp;c\">\nx\n</workflow_turn>",
 			wantCommand: `/a"b&c`,
 			wantBody:    "x",
 			wantOK:      true,
 		},
 		"plain user text": {text: "hello"},
 		"text around the element": {
-			text: "before " + FormatWorkflowTurnXML("build", "x"),
+			text: "before <workflow_turn command=\"/build\">\nx\n</workflow_turn>",
 		},
 	}
 	for name, tc := range tests {

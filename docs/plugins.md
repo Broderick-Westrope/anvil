@@ -206,9 +206,7 @@ dotagents has fuller examples of each:
 [agents](https://github.com/Broderick-Westrope/dotagents/tree/main/anvil/agents),
 [skills](https://github.com/Broderick-Westrope/dotagents/tree/main/skills)
 and
-[commands](https://github.com/Broderick-Westrope/dotagents/tree/main/anvil/commands),
-including [workflow commands](./extending.md#workflow-commands) like
-`/build`.
+[commands](https://github.com/Broderick-Westrope/dotagents/tree/main/anvil/commands).
 
 ## Name clashes
 

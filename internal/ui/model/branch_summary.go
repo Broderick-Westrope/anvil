@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/google/uuid"
@@ -358,7 +359,7 @@ func (b *branchSummaryFeature) event(ev branchsummaries.Event) tea.Cmd {
 		r.state, r.summaryID = ev.State, ev.SummaryID
 	case branchsummaries.StateFailed:
 		r.state = ev.State
-		reason := chat.FirstLine(ev.Err.Error())
+		reason, _, _ := strings.Cut(strings.TrimSpace(ev.Err.Error()), "\n")
 		if item := b.live[r.childID]; item != nil {
 			delete(b.live, r.childID)
 			item.SetFailed(reason)

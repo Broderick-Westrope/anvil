@@ -166,7 +166,7 @@ warning for anything it skips: loose `.md` files in a commands directory
 `COMMAND.md` frontmatter takes a `description`, an `argument_hint` shown in
 autocomplete, and `skills`, a list of skill names whose bodies are sent with
 the command. `$ARGUMENTS` in the body is replaced with whatever follows the
-command name. `workflow` makes the command run a script instead (see below).
+command name.
 
 Any other `$UPPER_CASE` word in the body, such as `$TARGET`, is a named
 argument. Every named argument is required, so running the command opens a
@@ -176,89 +176,13 @@ every such word counts, write an environment variable without the dollar sign
 ("the `WRAP_HUB` environment variable", not `$WRAP_HUB`), or the command will
 ask for it as an argument.
 
-### Workflow commands
+### Broken commands
 
-A command can run a JavaScript workflow instead of sending its body to the
-model. The script owns the control flow (loops, caps, which context each step
-sees) and every side effect goes through a primitive that Anvil shows and
-logs. Point `workflow:` at a script inside the command directory:
-
-```markdown
----
-description: Build, review and fix
-workflow: workflow.js
----
-```
-
-```js
-requires({ skills: ["go-style"], agents: ["reviewer"], references: ["references/rubric.md"] });
-
-function main(input) {
-  status("review", input.raw);
-  const verdict = agent("reviewer", reference("references/rubric.md"), {
-    schema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] },
-  });
-  if (!verdict.ok) session.current().fork({ title: "fixer" }).turn("Fix the review findings.");
-  return verdict;
-}
-```
-
-`requires()` is read without running the script, so it must be a single
-literal call; a script whose requirements are missing or can't be read won't
-run. `main(input)` gets the arguments as `input.raw`, and primitives can only
-be called from inside it. The primitives:
-
-- `bash(cmd, {cwd, check})` runs a command without a permission prompt and
-  throws `BashError` on a non-zero exit unless `check: false`.
-- `session.new({title, seed, skills})` and `s.fork({title, seed, skills})`
-  return sessions the run owns, whose `.turn(prompt, {schema, skills})` runs
-  a visible turn. `session.current()` is the session you started the run
-  from; it stays yours, so a script can only fork it, which copies your
-  conversation as it was when the run started.
-- `agent(name, prompt, {schema, skills, tools, model})` runs a subagent in a
-  fresh child session; `parallel([...])` runs several and settles each.
-- `ask(question, {options})`, `status(step, detail)`, `skill(name)`,
-  `reference(path)`, `readFile(path)`, `now()`, `random()`.
-- `workflow.tmpdir()`, `workflow.dir()` and
-  `workflow.exclusive(fn, {stopJobs})`, which keeps other work out of the
-  sessions the run made while `fn` runs, and waits for (or with
-  `stopJobs`, stops) their background jobs and those its subagents left.
-  It never holds your session: you can keep working, and running jobs,
-  there, so it doesn't stop you changing the workspace meanwhile.
-
-A `schema` makes the result a validated object (`SchemaError` otherwise).
-Cancelling a turn throws `Cancelled`.
-
-Scripts written before run nodes need two changes:
-`session.current().turn(...)` now throws, since your session stays
-yours; fork it and take turns on the fork instead
-(`session.current().fork().turn(...)`). `workflow.focus()` is gone: drill
-into a session from the run's node to watch or talk to it.
-
-A run shows as a node where you started it, saying where it's up to. Drill
-into it (→, `l` or a click) to see its phases, the sessions and subagents in
-each, and your answers to its questions; drill further into any session to
-read it. Sessions the run made with `session.new` or `fork`, such as a
-builder, can be typed into once you've drilled in, so you can keep talking
-to them after the run hands over; while one has the editor, commands and
-palette actions that change your own session (such as summarize or
-rename) are refused until you go back to it. `ctrl+x` pauses or resumes,
-and `alt+x` aborts, the run whose view is open, whose node is selected, or
-the latest one started from the session you're in; the command palette has
-the same controls. A session can't be deleted while a run started from it
-is going, or while a builder made from it is working or has background
-jobs running, since deleting it deletes the sessions its runs made.
-
-The first time a workflow runs, and whenever any file in its command
-directory changes, Anvil shows you every file (as a diff once approved) and
-asks you to approve it. Binary files and files over 256 KiB are shown by
-size and hash only, and `reference()` can't read them. `reference(path)`
-reads the files as they were when the run started, never an edit made during
-it, and can't read through a symlink that leads outside the directory.
-`--yolo=full` skips approval. Workflows need the TUI, so `anvil run` refuses
-them. Check a script without running it with
-`anvil workflow check <path>`, which exits non-zero on a parse error, a
-problem with the script's shape (printed as `error:`) or a missing
-requirement; `--no-catalog` skips loading your config
-and checks only parsing and references.
+A command Anvil loads but can't run is marked "(broken)" in autocomplete and
+the command palette, and when commands load the TUI warns about every one
+("Broken commands: /name: problem"). Running one in the TUI reports why it
+can't run instead of sending anything. Today the only cause is a `COMMAND.md`
+that still sets `workflow:`, which loads with the problem "workflow commands
+were removed" ([ADR 0011](./adr/0011-remove-workflows.md)). Delete the key and
+write the steps into the body as prose, or delete the command.
 

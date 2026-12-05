@@ -193,7 +193,7 @@ stuff, and so on.
 > `pretooluse`, `PRETOOLUSE`, `pre_tool_use`, and `PRE_TOOL_USE` all work.
 
 **Scope**: by default `PreToolUse` only fires on the **top-level agent's**
-tool calls. Sub-agents (the `task` tool's agents, workflow agents,
+tool calls. Sub-agents (the `task` tool's agents, the branch summarizer,
 `agentic_fetch`) run without hook interception so a single delegated turn
 doesn't trigger your hook N times. The outer `task` or `agentic_fetch` call
 itself _is_ hooked, so policy like "never let the agent spawn sub-agents"
@@ -211,7 +211,7 @@ On a sub-agent's call, a halt ends only the sub-agent's turn and a deny
 blocks only that call. After a halt the parent sees the sub-agent finish with
 no output, not the hook's reason, and carries on. To stop the parent, deny or
 halt its own delegation call (match `task` or `agentic_fetch` at the top
-level); workflow agents have no such call. An `allow` pre-approves the call
+level); the branch summarizer has no such call. An `allow` pre-approves the call
 and skips permission rules, as it does at the top level.
 
 **Loading a skill by name**: `view` can be addressed by `skill_name` instead

@@ -6,27 +6,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 )
-
-func TestCoordinatorHasAgent(t *testing.T) {
-	f := branchfixture.New(t, branchfixture.WithAgents("reviewer"))
-
-	tests := map[string]struct {
-		name string
-		want bool
-	}{
-		"configured agent": {name: "reviewer", want: true},
-		"orchestrator":     {name: config.AgentOrchestrator, want: false},
-		"unknown agent":    {name: "nobody", want: false},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			require.Equal(t, tc.want, f.Coordinator.HasAgent(tc.name))
-		})
-	}
-}
 
 func TestCoordinatorHoldQueuesRunUntilRelease(t *testing.T) {
 	f := branchfixture.New(t)

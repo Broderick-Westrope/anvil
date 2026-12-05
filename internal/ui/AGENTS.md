@@ -88,7 +88,10 @@ plugs into `UI` through the `feature` interface in `model/features.go`
 to `UI` and cases to the dispatchers. That keeps upstream's cases in
 `update`, `handleDialogMsg` and `handleKeyPressMsg` in their Crush shape,
 so cherry-picks still apply. See `docs/adr/0003-ui-complexity.md`. The
-workflow feature (`model/workflow.go`) is the worked example. The graphics
+branch summary feature (`branchSummaryFeature` in `model/branch_summary.go`),
+which offers to summarise the branch a rewind left and shows the run, is the
+worked example: besides the `feature` methods it implements the palette,
+cancel and navigation-guard surfaces. The graphics
 feature (`model/graphics.go`), which draws Mermaid diagrams and tool images,
 is another. The smallest is `fileOpenFeature` (`model/file_open.go`), which
 only claims the open, edit and reveal messages a tool drill-in sends.
@@ -127,16 +130,10 @@ what the dispatchers don't own. Each hook is one generic line in `ui.go`:
 | `Observe` | In `Update`, before `update`, for every message except keys, pastes and mouse events. It can't claim a message; its commands are batched with `update`'s. Use it for messages upstream handles too. It sees `UI` as it was before the upstream case ran. |
 | `HandleMsg` | In `update`'s `default:` arm, before the dialog. Claim only your own message types. |
 | `HandleKey` | As the `default:` arm of `handleGlobalKeys`, so only when no global binding matched, from every focus state. A global binding that matches but whose condition fails still blocks it. |
-| `HandleAction` | In `handleDialogMsg`, after the dialog returns an action and before the action switch. The palette's `ActionRunCustomCommand` never reaches it; it goes to `RunCommand`. A feature closes the dialogs its own actions came from. |
+| `HandleAction` | In `handleDialogMsg`, after the dialog returns an action and before the action switch. A feature closes the dialogs its own actions came from. |
 
 Optional surfaces, found by type assertion when the feature registers:
 
-- `commandFeature.RunCommand` runs a custom command the feature owns, from
-  the slash line (with raw arguments) or the palette (with none).
-- `panelFeature.Panel` returns a `panelView` drawn above the pills, or
-  nil. `Lines()` and `Render(width)` come from one view-model, and
-  `Render` returns exactly `Lines()` lines, each one row; cut multi-line
-  text at its first line. A panel with no lines isn't rendered.
 - `paletteFeature.PaletteEntries` adds entries to the command palette.
 - `cancelFeature.Cancel` can claim the cancel keys (Escape, and Ctrl+C on
   an empty composer) before `UI` cancels a busy agent, for work of the
@@ -149,9 +146,11 @@ Optional surfaces, found by type assertion when the feature registers:
   once no dialog is open, before upstream's Esc, focus and paste
   handling. Use it only for an input surface that must own keys the chat
   or editor would take; the subagent steer input is the one user.
-- `drillInFooterFeature.DrillInFooter` returns a `panelView` drawn under a
-  drilled-in chat, or nil. It's called while rendering and laying out, so
-  it must only read state.
+- `drillInFooterFeature.DrillInFooter` returns a `footerView` drawn under a
+  drilled-in chat, or nil. `Lines()` and `Render(width)` come from one
+  view-model, and `Render` returns exactly `Lines()` lines, each one row;
+  cut multi-line text at its first line. It's called while rendering and
+  laying out, so it must only read state.
 
 The subagent steer feature (`model/subagent_steer.go`) adds two host
 methods: `ViewedChildSessionID`, the topmost drilled-in session (read
@@ -251,14 +250,7 @@ four kinds, each opened by its own message:
 
 - **Agent** (`util.AgentDrillInMsg`): a subagent's session. Its entry has
   a `sessionID`, and child-session events update its chat even when another
-  drill-in sits on top. It's read-only unless it's `conversational` (a
-  workflow's builder, opened from a run view): then the editor is shown and
-  sends to it. `composeTarget` (`model/compose_target.go`) is the one place
-  that decides where the editor sends, what Esc cancels, where drafts and
-  prompt history belong, and what's refused while a builder has the editor.
-- **Run** (`util.WorkflowRunDrillInMsg`): a workflow run's view, rows from
-  `chat.BuildWorkflowRunItems`. Its entry has a `runID`; rows with a
-  session drill into it.
+  drill-in sits on top.
 - **Tool** (`util.ToolDrillInMsg`): a tool call's detail view.
 - **Thinking** (`util.ThinkingDrillInMsg`): an assistant message's full
   thinking, rendered by `chat.ThinkingDetailItem` from the live source item.
@@ -267,7 +259,7 @@ four kinds, each opened by its own message:
   through `featureHost.PushDrillIn` and frees its image once the entry
   leaves the stack.
 
-Run, tool, thinking and diagram entries have no `sessionID`, so `viewedSessionEntry`
+Tool, thinking and diagram entries have no `sessionID`, so `viewedSessionEntry`
 skips them when the header and sidebar look for the session being viewed.
 
 ### Styling

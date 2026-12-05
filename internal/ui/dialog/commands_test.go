@@ -205,14 +205,14 @@ func TestDefaultCommandsListFeatureEntriesInOrderBeforeBrowseSkills(t *testing.T
 	require.Equal(t, at("toggle_mouse")+1, at("feature_first"))
 }
 
-func TestUserCommandActionCarriesTheWholeCommand(t *testing.T) {
+func TestUserCommandActionCarriesItsProblems(t *testing.T) {
 	t.Parallel()
 
 	s := styles.TokyoNight()
 	com := &common.Common{Styles: &s, Workspace: &bouncerCommandsWorkspace{cfg: testCommandsConfig()}}
 	cmd := commands.CustomCommand{
 		ID: "project:demo", Name: "demo", DisplayName: "demo-2", Description: "Demo", ArgumentHint: "[x]",
-		Content: "BODY", Source: "project", Location: "/p/COMMAND.md", Workflow: "/p/workflow.js",
+		Content: "BODY", Source: "project", Location: "/p/COMMAND.md",
 		Problems: []string{"broken"}, Skills: []string{"go-style"},
 	}
 	c, err := NewCommands(com, "", false, false, false, false, []commands.CustomCommand{cmd}, nil)
@@ -222,6 +222,7 @@ func TestUserCommandActionCarriesTheWholeCommand(t *testing.T) {
 	require.True(t, ok)
 	action, ok := item.Action().(ActionRunCustomCommand)
 	require.True(t, ok)
-	require.Equal(t, cmd, action.Command)
-	require.Equal(t, "demo-2", action.Name)
+	require.Equal(t, ActionRunCustomCommand{
+		Name: "demo-2", Content: "BODY", Skills: []string{"go-style"}, Location: "/p/COMMAND.md", Problems: []string{"broken"},
+	}, action)
 }

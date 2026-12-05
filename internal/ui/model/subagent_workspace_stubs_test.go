@@ -12,9 +12,9 @@ import (
 // subagent steering calls the drill-in view makes on every render: no
 // task call is ever running in them.
 
-func (w *workflowTestWorkspace) AgentSubagentRunning(string) bool           { return false }
-func (w *workflowTestWorkspace) AgentSubagentPendingSteers(string) []string { return nil }
-func (w *workflowTestWorkspace) GetSubagentCall(context.Context, string) (session.SubagentCall, error) {
+func (w *uiTestWorkspace) AgentSubagentRunning(string) bool           { return false }
+func (w *uiTestWorkspace) AgentSubagentPendingSteers(string) []string { return nil }
+func (w *uiTestWorkspace) GetSubagentCall(context.Context, string) (session.SubagentCall, error) {
 	return session.SubagentCall{}, sql.ErrNoRows
 }
 
@@ -24,7 +24,7 @@ func (w *jobsWorkspace) GetSubagentCall(context.Context, string) (session.Subage
 	return session.SubagentCall{}, sql.ErrNoRows
 }
 
-func (w *workflowTestWorkspace) AgentTakeReturnedSteers(string) []agent.SubagentSteersReturned {
+func (w *uiTestWorkspace) AgentTakeReturnedSteers(string) []agent.SubagentSteersReturned {
 	return nil
 }
 

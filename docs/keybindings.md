@@ -89,18 +89,6 @@ it to the orchestrator instead.
 | `t` | Switch between unified and split diffs |
 | `ctrl+f` | Fullscreen |
 
-## Workflows
-
-These act on a [workflow](./extending.md#workflow-commands) run: the one
-whose view is open, whose node is selected, or the latest one started from
-the session you're in. Drill into a run's node (`→`, `l` or a click) to see
-it.
-
-| Keys | Action |
-| --- | --- |
-| `ctrl+x` | Pause or resume |
-| `alt+x` | Abort |
-
 ## Slash commands
 
 Besides your own commands and skills, these are built in:

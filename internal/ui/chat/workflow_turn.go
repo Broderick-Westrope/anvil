@@ -12,8 +12,8 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
 )
 
-// WorkflowTurnMessageItem renders a prompt a workflow script sent to a
-// session, labelled with its command so it reads as the engine's message
+// WorkflowTurnMessageItem renders a prompt an older workflow run sent to a
+// session, labelled with its command so it reads as the run's message
 // rather than the user's.
 type WorkflowTurnMessageItem struct {
 	*list.Versioned

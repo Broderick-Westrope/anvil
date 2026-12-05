@@ -3,7 +3,6 @@ package chat
 import (
 	"testing"
 
-	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
@@ -19,7 +18,7 @@ func TestWorkflowTurnRendersAsWorkflowMessage(t *testing.T) {
 	msg := &message.Message{
 		ID:    "turn-1",
 		Role:  message.User,
-		Parts: []message.ContentPart{message.TextContent{Text: commands.FormatWorkflowTurnXML("build", prompt)}},
+		Parts: []message.ContentPart{message.TextContent{Text: "<workflow_turn command=\"/build\">\n" + prompt + "\n</workflow_turn>"}},
 	}
 
 	items := ExtractMessageItems(&sty, msg, nil, ToolItemOptions{}, nil)
@@ -47,4 +46,18 @@ func TestUserMessageStaysUserMessage(t *testing.T) {
 	items := ExtractMessageItems(&sty, msg, nil, ToolItemOptions{}, nil)
 	_, ok := items[0].(*UserMessageItem)
 	require.True(t, ok)
+}
+
+// Run markers older workflow runs wrote still load, and show nothing.
+func TestAnOldWorkflowRunMarkerShowsNothing(t *testing.T) {
+	t.Parallel()
+
+	sty := styles.TokyoNight()
+	msg := &message.Message{
+		ID:          "marker-1",
+		Role:        message.System,
+		MessageType: message.MessageTypeWorkflowRun,
+		Parts:       []message.ContentPart{message.WorkflowRunContent{RunID: "run-1", Command: "build"}},
+	}
+	require.Empty(t, ExtractMessageItems(&sty, msg, nil, ToolItemOptions{}, nil))
 }

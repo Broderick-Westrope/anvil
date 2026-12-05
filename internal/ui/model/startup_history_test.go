@@ -10,7 +10,6 @@ import (
 	mcptools "github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
-	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/stretchr/testify/require"
 )
 
@@ -122,10 +121,6 @@ func (*startupHistoryWorkspace) MCPGetStates() map[string]mcptools.ClientInfo { 
 
 func (*startupHistoryWorkspace) PermissionUnresolvedCount(context.Context, time.Time) (int, error) {
 	return 0, errors.New("no permission store")
-}
-
-func (*startupHistoryWorkspace) WorkflowMissing(string) ([]string, error) {
-	return nil, workspace.ErrWorkflowsUnavailable
 }
 
 func TestInitLoadsTheStartupSessionInsteadOfHistory(t *testing.T) {

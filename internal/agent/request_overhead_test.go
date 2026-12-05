@@ -1,7 +1,7 @@
 package agent
 
 import (
-	"encoding/json"
+	"context"
 	"strings"
 	"testing"
 
@@ -9,12 +9,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func overheadTool(t *testing.T, name string) fantasy.AgentTool {
-	t.Helper()
-	tool, err := newSubmitResultTool(json.RawMessage(`{"type":"object","properties":{"summary":{"type":"string","description":"`+strings.Repeat("d", 500)+`"}}}`), nil)
-	require.NoError(t, err)
-	tool.info.Name = name
-	return tool
+// infoTool is a tool that only describes itself.
+type infoTool struct{ info fantasy.ToolInfo }
+
+func (t *infoTool) Info() fantasy.ToolInfo { return t.info }
+func (*infoTool) Run(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+	return fantasy.ToolResponse{}, nil
+}
+func (*infoTool) ProviderOptions() fantasy.ProviderOptions   { return nil }
+func (*infoTool) SetProviderOptions(fantasy.ProviderOptions) {}
+
+func overheadTool(name string) *infoTool {
+	return &infoTool{info: fantasy.ToolInfo{
+		Name:        name,
+		Description: "Submit your result.",
+		Parameters:  map[string]any{"summary": map[string]any{"type": "string", "description": strings.Repeat("d", 500)}},
+	}}
 }
 
 func TestRequestOverhead(t *testing.T) {
@@ -24,7 +34,7 @@ func TestRequestOverhead(t *testing.T) {
 	bare := NewSessionAgent(SessionAgentOptions{SystemPrompt: prompt}).RequestOverhead()
 	require.GreaterOrEqual(t, bare, 1_000, "counts the system prompt")
 
-	withTool := NewSessionAgent(SessionAgentOptions{SystemPrompt: prompt, Tools: []fantasy.AgentTool{overheadTool(t, "view")}}).RequestOverhead()
+	withTool := NewSessionAgent(SessionAgentOptions{SystemPrompt: prompt, Tools: []fantasy.AgentTool{overheadTool("view")}}).RequestOverhead()
 	require.Greater(t, withTool-bare, 500, "counts each visible tool's schema")
 }
 
@@ -32,11 +42,10 @@ func TestRequestOverhead_CountsAnUnencodableToolByNameAndDescription(t *testing.
 	t.Parallel()
 
 	prompt := strings.Repeat("s", 1_000)
-	good := overheadTool(t, "view")
+	good := overheadTool("view")
 	bare := NewSessionAgent(SessionAgentOptions{SystemPrompt: prompt}).RequestOverhead()
 	goodSize := NewSessionAgent(SessionAgentOptions{SystemPrompt: prompt, Tools: []fantasy.AgentTool{good}}).RequestOverhead() - bare
-	bad, err := newSubmitResultTool(json.RawMessage(`{"type":"object"}`), nil)
-	require.NoError(t, err)
+	bad := overheadTool("bad")
 	bad.info.Name = strings.Repeat("n", 10)
 	bad.info.Description = strings.Repeat("d", 100)
 	bad.info.Parameters = map[string]any{"unencodable": make(chan int)}

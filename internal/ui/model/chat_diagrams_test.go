@@ -365,7 +365,7 @@ func TestNewRendersDiagramsOnlyWhenTheyAreOn(t *testing.T) {
 	for name, off := range map[string]bool{"on": false, "off": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			ws := newWorkflowTestWorkspace()
+			ws := newUITestWorkspace()
 			ws.diagramsOff = off
 			u := New(common.DefaultCommon(ws), "", false)
 			require.Equal(t, off, u.diagrams == nil)
@@ -376,7 +376,7 @@ func TestNewRendersDiagramsOnlyWhenTheyAreOn(t *testing.T) {
 func TestUIRoutesADiagramOpenToADrillIn(t *testing.T) {
 	t.Parallel()
 
-	u := New(common.DefaultCommon(newWorkflowTestWorkspace()), "", false)
+	u := New(common.DefaultCommon(newUITestWorkspace()), "", false)
 	u.Update(chat.DiagramOpenMsg{Source: "flowchart LR\n Routed --> DrillIn\n"})
 	require.True(t, u.isDrilledIn())
 	entry := u.drillStack[len(u.drillStack)-1]

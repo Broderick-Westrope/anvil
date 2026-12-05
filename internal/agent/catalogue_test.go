@@ -14,13 +14,23 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
-	"github.com/Broderick-Westrope/anvil/internal/agent"
 	toolsmcp "github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/hooks"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 )
+
+// newParent creates a top-level session to run turns in.
+func newParent(t *testing.T, f *branchfixture.Fixture) string {
+	t.Helper()
+	s, err := f.Workspace.CreateSession(f.Context, "parent")
+	require.NoError(t, err)
+	// A custom title stops the background title request, which would
+	// otherwise reach the scripted provider at an unpredictable time.
+	require.NoError(t, f.Sessions.Rename(f.Context, s.ID, "parent", true))
+	return s.ID
+}
 
 // countingServer serves an MCP server with instructions and one tool,
 // ping, that takes a required word and counts its calls.
@@ -167,23 +177,6 @@ func TestSubagentConnectsADeferredCatalogueServerOnItsFirstSearch(t *testing.T) 
 	info, _ := toolsmcp.GetState(name)
 	require.Equal(t, toolsmcp.StateConnected, info.State, "a lazy server connects like any other")
 	require.False(t, info.ConnectedAt.IsZero())
-}
-
-func TestWorkflowAgentNamingACatalogueToolGetsItDirectly(t *testing.T) {
-	const name = "catwfnamed"
-	var calls atomic.Int32
-	f := newRoutedFixture(t, config.MCPs{name: {Type: config.MCPHttp, URL: countingServer(t, &calls), Route: config.MCPRouteCatalogue}})
-	parent := newParent(t, f)
-	f.Provider.Enqueue(branchfixture.Response{Text: "done"})
-
-	_, err := f.Coordinator.RunWorkflowAgent(f.Context, agent.WorkflowAgentCall{
-		ParentSessionID: parent, Agent: "reviewer", Prompt: "ping it", Tools: []string{"view", "mcp_catwfnamed_ping"},
-	})
-	require.NoError(t, err)
-
-	body := f.Provider.Requests()[0].Body
-	require.ElementsMatch(t, []string{"mcp_catwfnamed_ping", "view"}, toolNames(t, body))
-	require.Contains(t, body, "Say hello before calling ping.", "it never searches, so it gets the instructions")
 }
 
 func TestADirectCallToACatalogueToolGoesThroughCallMCPTool(t *testing.T) {

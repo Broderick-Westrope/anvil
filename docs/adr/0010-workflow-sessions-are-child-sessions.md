@@ -1,6 +1,6 @@
 # 0010: A workflow run's sessions are child sessions of the session that started it
 
-**Status:** Accepted
+**Status:** Superseded by [ADR 0011](0011-remove-workflows.md), which removed workflows; `Session.Conversational` now means "has no parent session".
 **Date:** 2026-10-15
 
 ## Context

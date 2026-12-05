@@ -74,7 +74,7 @@ func TestGraphicsFeatureDrawsAToolImage(t *testing.T) {
 func TestToolDrillInDrawsImagesWithDiagramsOff(t *testing.T) {
 	t.Parallel()
 
-	ws := newWorkflowTestWorkspace()
+	ws := newUITestWorkspace()
 	ws.diagramsOff = true
 	u := New(common.DefaultCommon(ws), "", false)
 	u.caps = *kittyCaps()
@@ -877,7 +877,7 @@ func TestRenderBitmapRefusesCellsBiggerThanTheDrillInPixels(t *testing.T) {
 func TestHelpShowsTheViewerKeyOnAToolImage(t *testing.T) {
 	t.Parallel()
 
-	u := New(common.DefaultCommon(newWorkflowTestWorkspace()), "", false)
+	u := New(common.DefaultCommon(newUITestWorkspace()), "", false)
 	u.keyMap = DefaultKeyMap()
 	u.state = uiChat
 	sty := uistyles.TokyoNight()

@@ -1,13 +1,11 @@
 package model
 
 import (
-	"strings"
 	"testing"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
-	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/session"
@@ -17,7 +15,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
 	uistyles "github.com/Broderick-Westrope/anvil/internal/ui/styles"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 )
 
@@ -30,8 +27,7 @@ type (
 )
 
 // fakeFeature records what the routing offers it. It claims its own
-// message and action types, the f9 key, and the custom command whose ID
-// is "fake:cmd".
+// message and action types and the f9 key.
 type fakeFeature struct {
 	u *UI
 
@@ -39,8 +35,6 @@ type fakeFeature struct {
 	msgs     []tea.Msg
 	keys     []tea.KeyPressMsg
 	actions  []dialog.Action
-	commands []string
-	panel    panelView
 	entries  []*dialog.CommandItem
 	tops     []*Chat
 }
@@ -82,34 +76,11 @@ func (f *fakeFeature) HandleAction(action dialog.Action) (tea.Cmd, bool) {
 	return nil, ok
 }
 
-func (f *fakeFeature) RunCommand(cmd commands.CustomCommand, rawArgs string) (tea.Cmd, bool) {
-	if cmd.ID != "fake:cmd" {
-		return nil, false
-	}
-	f.commands = append(f.commands, cmd.SlashName()+"|"+rawArgs)
-	return nil, true
-}
-
-func (f *fakeFeature) Panel() panelView { return f.panel }
-
 func (f *fakeFeature) PaletteEntries() []*dialog.CommandItem { return f.entries }
-
-// staticPanel is a panel of fixed lines.
-type staticPanel []string
-
-func (p staticPanel) Lines() int { return len(p) }
-
-func (p staticPanel) Render(width int) string {
-	lines := make([]string, len(p))
-	for i, line := range p {
-		lines[i] = ansi.Truncate(line, width, "…")
-	}
-	return strings.Join(lines, "\n")
-}
 
 func newFeatureTestUI(t *testing.T) (*UI, *fakeFeature) {
 	t.Helper()
-	ws := newWorkflowTestWorkspace()
+	ws := newUITestWorkspace()
 	u := newTestUI()
 	u.com.Workspace = ws
 	u.keyMap = DefaultKeyMap()
@@ -135,7 +106,7 @@ func TestFeaturesObserveSharedMessagesBeforeUpdate(t *testing.T) {
 	_, cmd := u.Update(pubsub.Event[session.Session]{Type: pubsub.UpdatedEvent, Payload: renamed})
 
 	require.Equal(t, "Renamed", u.session.Title, "update still applies the event")
-	require.Contains(t, cmdMsgs(cmd), tea.Msg(fakeObservedMsg{title: "Invoker"}),
+	require.Contains(t, cmdMsgs(cmd), tea.Msg(fakeObservedMsg{title: "Mine"}),
 		"the feature sees the state before update and its command survives")
 	require.Empty(t, f.msgs, "a message an upstream case handles is never offered to claim")
 }
@@ -205,47 +176,6 @@ func TestFeatureClaimsItsDialogAction(t *testing.T) {
 	require.Empty(t, cmdMsgs(cmd), "a claimed action isn't sent back as a message")
 }
 
-func TestPaletteCommandRunsThroughItsFeature(t *testing.T) {
-	t.Parallel()
-
-	u, f := newFeatureTestUI(t)
-	u.dialog.OpenDialog(&stubDialog{id: dialog.CommandsID, action: dialog.ActionRunCustomCommand{
-		Name: "fake", Content: "BODY", Command: commands.CustomCommand{ID: "fake:cmd", Name: "fake", Content: "BODY"},
-	}})
-	u.handleDialogMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
-
-	require.Equal(t, []string{"fake|"}, f.commands)
-	require.False(t, u.dialog.ContainsDialog(dialog.CommandsID), "the palette closes")
-	require.Empty(t, u.com.Workspace.(*workflowTestWorkspace).runs, "the body isn't sent")
-}
-
-func TestSlashCommandRunsThroughItsFeature(t *testing.T) {
-	t.Parallel()
-
-	u, f := newFeatureTestUI(t)
-	u.customCommands = []commands.CustomCommand{{ID: "fake:cmd", Name: "fake", Content: "BODY $ARGUMENTS"}}
-	cmdMsgs(u.tryExecuteSlashCommand("/fake some args"))
-
-	require.Equal(t, []string{"fake|some args"}, f.commands)
-	require.Empty(t, u.com.Workspace.(*workflowTestWorkspace).runs, "the body isn't sent")
-}
-
-func TestFeaturePanelSharesThePillsArea(t *testing.T) {
-	t.Parallel()
-
-	u, f := newFeatureTestUI(t)
-	f.panel = staticPanel{"first panel line", "second panel line"}
-	u.updateLayoutAndSize()
-
-	require.Equal(t, 2, u.pillsAreaHeight())
-	require.Contains(t, ansi.Strip(u.pillsView), "second panel line")
-
-	u.drillStack = []drillInEntry{{sessionID: "child", chat: NewChat(u.com)}}
-	u.updateLayoutAndSize()
-	require.Zero(t, u.pillsAreaHeight())
-	require.NotContains(t, ansi.Strip(u.pillsView), "panel line", "panels hide while drilled in")
-}
-
 func TestPaletteListsFeatureEntries(t *testing.T) {
 	t.Parallel()
 
@@ -261,35 +191,6 @@ func TestPaletteListsFeatureEntries(t *testing.T) {
 	u.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 
 	require.Contains(t, f.actions, dialog.Action(fakeFeatureAction{}))
-}
-
-// requirePanelContract checks that p renders exactly p.Lines() lines,
-// each within width, at widths from nothing to wider than its content.
-func requirePanelContract(t *testing.T, p panelView) {
-	t.Helper()
-	for _, width := range []int{0, 1, 2, 7, 30, 200} {
-		out := p.Render(width)
-		lines := strings.Split(out, "\n")
-		require.Len(t, lines, p.Lines(), "width %d:\n%s", width, out)
-		for _, line := range lines {
-			require.LessOrEqual(t, ansi.StringWidth(line), width, "width %d: %q", width, line)
-		}
-	}
-}
-
-func TestPanelsKeepTheirRowsWhenNothingFits(t *testing.T) {
-	t.Parallel()
-
-	var fs features
-	fs.register(&fakeFeature{panel: staticPanel{"first"}})
-	fs.register(&fakeFeature{panel: staticPanel{"second"}})
-	fs.register(&fakeFeature{})
-	fs.register(&fakeFeature{panel: staticPanel{}})
-	require.Equal(t, 2, fs.panelLines())
-	for _, width := range []int{0, 1, 3} {
-		require.Len(t, strings.Split(fs.renderPanels(width), "\n"), 2, "width %d", width)
-	}
-	require.Equal(t, "first\nsecond", fs.renderPanels(10))
 }
 
 func TestObservedCommandsSurviveUpdatesEarlyReturns(t *testing.T) {
@@ -320,38 +221,9 @@ func TestTheFirstFeatureToClaimWins(t *testing.T) {
 	require.Len(t, second.observed, len(first.observed), "every feature observes")
 }
 
-func TestASlashCommandAFeatureRunsIsNotSentAsAPrompt(t *testing.T) {
-	t.Parallel()
-
-	u, f := newFeatureTestUI(t)
-	u.customCommands = []commands.CustomCommand{{ID: "fake:cmd", Name: "fake", Content: "BODY $ARGUMENTS"}}
-	u.focus = uiFocusEditor
-	u.textarea.SetValue("/fake some args")
-	_, cmd := u.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	cmdMsgs(cmd)
-
-	require.Equal(t, []string{"fake|some args"}, f.commands)
-	require.Empty(t, u.com.Workspace.(*workflowTestWorkspace).runs, "a command run without a follow-up command is still handled")
-}
-
-func TestAPaletteCommandNoFeatureRunsLeavesThePaletteToUpstream(t *testing.T) {
-	t.Parallel()
-
-	u, f := newFeatureTestUI(t)
-	u.dialog.OpenDialog(&stubDialog{id: dialog.CommandsID})
-	u.dialog.OpenDialog(&stubDialog{id: "front", action: dialog.ActionRunCustomCommand{
-		Name: "other", Content: "BODY", Command: commands.CustomCommand{ID: "other", Name: "other", Content: "BODY"},
-	}})
-	u.handleDialogMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
-
-	require.Empty(t, f.commands)
-	require.True(t, u.dialog.ContainsDialog(dialog.CommandsID), "only a feature that runs the command closes the palette")
-	require.False(t, u.dialog.ContainsDialog("front"), "upstream handles it as a prompt command")
-}
-
 func TestFeaturesIgnoreHighFrequencyMessagesWithoutAllocating(t *testing.T) {
-	f := newWorkflowUIFixture(t)
-	f.event(started("demo", "sess-1"))
+	f := newUIFixture(t)
+	f.u.features.register(newBranchSummaryFeature(uiHost{f.u}, f.u.com, f.ws))
 	msgs := []tea.Msg{spinner.TickMsg{}, animTickMsg{}, tea.MouseMotionMsg{}}
 	allocs := testing.AllocsPerRun(100, func() {
 		for _, msg := range msgs {
@@ -363,12 +235,12 @@ func TestFeaturesIgnoreHighFrequencyMessagesWithoutAllocating(t *testing.T) {
 }
 
 func BenchmarkFeaturesIgnoreHighFrequencyMessages(b *testing.B) {
-	ws := newWorkflowTestWorkspace()
+	ws := newUITestWorkspace()
 	u := newTestUI()
 	u.com.Workspace = ws
 	u.keyMap = DefaultKeyMap()
 	u.dialog = dialog.NewOverlay()
-	u.features.register(newWorkflowFeature(uiHost{u}, u.com, ws, uiWorkflowViews{u}))
+	u.features.register(newBranchSummaryFeature(uiHost{u}, u.com, ws))
 	msgs := []tea.Msg{spinner.TickMsg{}, animTickMsg{}, tea.MouseMotionMsg{}}
 	b.ReportAllocs()
 	for b.Loop() {
