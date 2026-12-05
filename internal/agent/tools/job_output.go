@@ -25,14 +25,15 @@ const (
 //go:embed job_output.md.tpl
 var jobOutputDescriptionTmpl string
 
-var jobOutputDescription = renderTemplate(
-	template.Must(template.New("jobOutputDescription").Parse(jobOutputDescriptionTmpl)),
-	struct {
+var jobOutputDescriptionTpl = template.Must(template.New("jobOutputDescription").Parse(jobOutputDescriptionTmpl))
+
+func jobOutputDescription() string {
+	return renderTemplate(jobOutputDescriptionTpl, struct {
 		DefaultWaitSeconds int
 		MaxWaitSeconds     int
 		LogRetentionDays   int
-	}{DefaultJobWaitSeconds, MaxJobWaitSeconds, int(jobstore.LogRetention / (24 * time.Hour))},
-)
+	}{DefaultJobWaitSeconds, MaxJobWaitSeconds, int(jobstore.LogRetention / (24 * time.Hour))})
+}
 
 type JobOutputParams struct {
 	ShellID        string `json:"shell_id" description:"The ID of the background job"`
@@ -66,7 +67,7 @@ const (
 func NewJobOutputTool(opts JobToolOptions) fantasy.AgentTool {
 	return fantasy.NewAgentTool(
 		JobOutputToolName,
-		jobOutputDescription,
+		jobOutputDescription(),
 		func(ctx context.Context, params JobOutputParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			if params.ShellID == "" {
 				return fantasy.NewTextErrorResponse("missing shell_id"), nil
