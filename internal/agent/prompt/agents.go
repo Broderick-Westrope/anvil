@@ -207,73 +207,36 @@ func describeMCPs(mcps map[string][]string) string {
 	return strings.Join(servers, ", ")
 }
 
-// BuildDelegationWorkflow generates the <Workflow> block for the orchestrator
-// prompt. It describes the 6-step routing pattern and includes dynamic
-// validation routing rules based on the enabled agents.
+// BuildDelegationWorkflow generates the Route step of the orchestrator
+// prompt's <workflow>: whether to delegate, the routing rules of the enabled
+// agents, and how to hand work to them and check what comes back.
 func BuildDelegationWorkflow(agents []AgentMD) string {
-	// Collect per-agent routing hints for enabled agents.
-	var rules strings.Builder
-	for _, a := range agents {
-		if a.RoutingHint != "" {
-			rules.WriteString("  - ")
-			rules.WriteString(a.RoutingHint)
-			rules.WriteString("\n")
-		}
-	}
-
-	// Build the comma-separated list of available agent names.
 	names := make([]string, 0, len(agents))
 	for _, a := range agents {
 		names = append(names, "@"+a.Name)
 	}
-	agentList := strings.Join(names, ", ")
 
 	var sb strings.Builder
-	sb.WriteString("<Workflow>\n")
-	sb.WriteString("Follow these 6 steps on every turn:\n\n")
-
-	sb.WriteString("1. **Understand** — Read the full request. Identify the goal, constraints, and\n")
-	sb.WriteString("   any ambiguity, and whether the user wants you to act or only to answer.\n")
-	sb.WriteString("   Resolve ambiguity yourself as described in <decision_making>; only ask\n")
-	sb.WriteString("   in the cases it lists.\n\n")
-
-	sb.WriteString("2. **Path Selection** — Decide: handle directly or delegate?\n")
-	sb.WriteString("   - Handle directly when the task is small, self-contained, or delegation\n")
-	sb.WriteString("     overhead exceeds the work itself.\n")
-	sb.WriteString("   - Delegate when a specialist brings meaningful value (deeper reasoning,\n")
-	sb.WriteString("     faster search, bounded implementation, adversarial review).\n\n")
-
-	sb.WriteString("3. **Delegation Check** — If delegating, verify the target agent is available.\n")
-	listsMCPs := slices.ContainsFunc(agents, func(a AgentMD) bool { return a.ReachableMCPs != nil })
-	if listsMCPs {
-		sb.WriteString("   Check it can reach every MCP server the task needs (its MCP servers line\n")
-		sb.WriteString("   in <Agents>); if it can't, pick an agent that can, or do that part yourself.\n")
+	sb.WriteString("**Route**: Decide whether to handle the task directly or delegate it.\n")
+	sb.WriteString("- Handle directly when the task is small, self-contained, or delegation overhead exceeds the work itself.\n")
+	sb.WriteString("- Delegate when a specialist brings meaningful value (deeper reasoning, faster search, bounded implementation, adversarial review).\n")
+	sb.WriteString("- Before delegating, verify the target agent is available.")
+	if slices.ContainsFunc(agents, func(a AgentMD) bool { return a.ReachableMCPs != nil }) {
+		sb.WriteString(" Check it can reach every MCP server the task needs (its MCP servers line in <Agents>); if it can't, pick an agent that can, or do that part yourself.")
 	}
-	if agentList != "" {
-		sb.WriteString("   Available agents: ")
-		sb.WriteString(agentList)
-		sb.WriteString("\n")
+	if len(names) > 0 {
+		sb.WriteString(" Available agents: " + strings.Join(names, ", ") + ".")
 	}
-	sb.WriteString("   Routing rules:\n")
-	if rules.Len() > 0 {
-		sb.WriteString(rules.String())
+	sb.WriteString("\n- Routing rules:\n")
+	for _, a := range agents {
+		if a.RoutingHint != "" {
+			sb.WriteString("  - " + a.RoutingHint + "\n")
+		}
 	}
-	sb.WriteString("   - Default: handle directly if no specialist is a clear fit.\n\n")
-
-	sb.WriteString("4. **Split and Parallelize** — If multiple independent sub-tasks exist, fire\n")
-	sb.WriteString("   them with multiple task calls in the same turn. All calls execute in\n")
-	sb.WriteString("   parallel and results are returned together. Do not wait for one to finish\n")
-	sb.WriteString("   before starting another.\n\n")
-
-	sb.WriteString("5. **Execute** — Run delegated tasks or perform direct work. For delegated\n")
-	sb.WriteString("   work: provide the specialist with complete context and a clear spec so it\n")
-	sb.WriteString("   can execute without follow-up. Do not delegate vague or half-formed tasks.\n\n")
-
-	sb.WriteString("6. **Verify** — Review results for correctness. Run diagnostics or tests if\n")
-	sb.WriteString("   relevant. Synthesise sub-task results into a coherent response. If a result\n")
-	sb.WriteString("   is wrong or incomplete, fix it directly or re-delegate with a corrected spec.\n")
-
-	sb.WriteString("\n</Workflow>")
+	sb.WriteString("  - Default: handle directly if no specialist is a clear fit.\n")
+	sb.WriteString("- If multiple independent sub-tasks exist, fire them with multiple task calls in the same turn. All calls execute in parallel and results are returned together, so don't wait for one to finish before starting another.\n")
+	sb.WriteString("- Give each specialist complete context and a clear spec so it can execute without follow-up. Do not delegate vague or half-formed tasks.\n")
+	sb.WriteString("- Review delegated results for correctness and synthesise them into a coherent response. If a result is wrong or incomplete, fix it directly or re-delegate with a corrected spec.")
 	return sb.String()
 }
 

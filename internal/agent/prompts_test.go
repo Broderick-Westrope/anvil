@@ -36,7 +36,7 @@ func TestOrchestratorPromptGoldenFile(t *testing.T) {
 		"\n" +
 		"</Agents>"
 
-	delegationWorkflow := "<Workflow>\nTest workflow content.\n</Workflow>"
+	delegationWorkflow := "**Route**: Test routing content."
 
 	p, err := orchestratorPrompt(
 		prompt.WithTimeFunc(fixedTime),

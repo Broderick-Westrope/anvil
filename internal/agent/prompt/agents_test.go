@@ -147,22 +147,14 @@ func TestBuildDelegationWorkflow(t *testing.T) {
 		{Name: "devils-advocate", RoutingHint: "Route adversarial review of specs and plans to @devils-advocate."},
 	}
 
-	t.Run("contains all 6 workflow steps", func(t *testing.T) {
+	t.Run("is the Route step without its own tags", func(t *testing.T) {
 		t.Parallel()
 		result := BuildDelegationWorkflow(fullRoster)
-		require.Contains(t, result, "1. **Understand**")
-		require.Contains(t, result, "2. **Path Selection**")
-		require.Contains(t, result, "3. **Delegation Check**")
-		require.Contains(t, result, "4. **Split and Parallelize**")
-		require.Contains(t, result, "5. **Execute**")
-		require.Contains(t, result, "6. **Verify**")
-	})
-
-	t.Run("wrapped in Workflow tags", func(t *testing.T) {
-		t.Parallel()
-		result := BuildDelegationWorkflow(fullRoster)
-		require.True(t, strings.HasPrefix(result, "<Workflow>"), "should start with <Workflow>")
-		require.True(t, strings.HasSuffix(result, "</Workflow>"), "should end with </Workflow>")
+		require.True(t, strings.HasPrefix(result, "**Route**"), "should start with the Route step")
+		require.NotContains(t, result, "<Workflow>")
+		require.Contains(t, result, "- Default: handle directly if no specialist is a clear fit.")
+		require.Contains(t, result, "multiple task calls in the same turn")
+		require.Contains(t, result, "re-delegate with a corrected spec")
 	})
 
 	t.Run("contains all enabled agent names", func(t *testing.T) {
