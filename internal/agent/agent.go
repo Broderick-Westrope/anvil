@@ -92,8 +92,8 @@ type SessionAgentCall struct {
 	// wake marks a run started by RunWake: it begins with a job notice
 	// instead of a user prompt.
 	wake bool
-	// wakeExempt marks a wake for a finished child result, which neither
-	// counts toward the wake cap nor is refunded.
+	// wakeExempt marks a wake for a finished child result, which counts
+	// toward maxExemptWakes instead of the wake cap.
 	wakeExempt bool
 
 	// Injections, when set, start the run instead of a user prompt: they
@@ -590,13 +590,18 @@ func (a *sessionAgent) wakeCount(sessionID string) int {
 	return n
 }
 
-// refundWake returns a wake that delivered nothing to the session's
-// budget.
-func (a *sessionAgent) refundWake(sessionID string) {
+// refundWake returns a wake that delivered nothing to the budget it came
+// from: the exempt one for a child result's wake, else the shell cap.
+func (a *sessionAgent) refundWake(sessionID string, exempt bool) {
 	unlock := a.lockDispatch(sessionID)
 	defer unlock()
-	if n := a.wakeCount(sessionID); n > 0 {
-		a.wakeCounts.Set(sessionID, n-1)
+	counts := a.wakeCounts
+	if exempt {
+		counts = a.exemptWakes
+	}
+	n, _ := counts.Get(sessionID)
+	if n > 0 {
+		counts.Set(sessionID, n-1)
 	}
 }
 

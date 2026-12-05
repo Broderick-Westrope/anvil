@@ -171,7 +171,7 @@ func TestShellEventsDoNotWakeWithShellWakesOff(t *testing.T) {
 	require.ErrorIs(t, err, ErrWakeNotAllowed)
 }
 
-func TestExemptWakeThatDeliversNothingIsNotRefunded(t *testing.T) {
+func TestExemptWakeThatDeliversNothingRefundsOnlyItsOwnBudget(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)
 	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
@@ -198,7 +198,9 @@ func TestExemptWakeThatDeliversNothingIsNotRefunded(t *testing.T) {
 	res, err := a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
 	require.NoError(t, err)
 	require.Nil(t, res)
-	require.Equal(t, 1, a.wakeCount(sess.ID), "an exempt wake neither counts nor refunds")
+	require.Equal(t, 1, a.wakeCount(sess.ID), "an exempt wake neither counts toward nor refunds the shell cap")
+	exempt, _ := a.exemptWakes.Get(sess.ID)
+	require.Zero(t, exempt, "a wake that delivered nothing doesn't use up an exempt wake")
 }
 
 func TestExemptWakesHaveTheirOwnCap(t *testing.T) {

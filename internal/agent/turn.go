@@ -232,8 +232,8 @@ func (t *turn) start(ctx context.Context, msgs []message.Message) ([]message.Mes
 	a, call, state := t.a, t.call, t.call.state
 	if call.wake {
 		noticeMsg, err := a.deliverJobEvents(ctx, call.SessionID, t.leaf)
-		if noticeMsg == nil && !call.wakeExempt {
-			a.refundWake(call.SessionID)
+		if noticeMsg == nil {
+			a.refundWake(call.SessionID, call.wakeExempt)
 		}
 		if err != nil {
 			return nil, false, err
