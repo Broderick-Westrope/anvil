@@ -67,9 +67,8 @@ type CustomCommand struct {
 	// Location is the path to the command's COMMAND.md, so the agent can
 	// resolve the files it bundles.
 	Location string
-	// Problems are faults found while loading, such as frontmatter that
-	// sets the workflow key. A command with problems still
-	// loads so it can be shown as broken, but it won't run.
+	// Problems are faults found while loading. A command with problems
+	// still loads so it can be shown as broken, but it won't run.
 	Problems []string
 }
 
@@ -78,7 +77,8 @@ type commandFrontmatter struct {
 	Description  string   `yaml:"description,omitempty"`
 	ArgumentHint string   `yaml:"argument_hint,omitempty"`
 	Skills       []string `yaml:"skills,omitempty"`
-	// Workflow is only read to refuse commands that set it.
+	// Workflow is only read to refuse commands that set it: the workflow
+	// feature they were written for is gone.
 	Workflow string `yaml:"workflow,omitempty"`
 }
 
