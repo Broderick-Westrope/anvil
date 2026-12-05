@@ -508,12 +508,6 @@ func TestRefresh(t *testing.T) {
 	require.Error(t, sessions.Refresh(t.Context(), "missing"))
 }
 
-func TestConversational(t *testing.T) {
-	t.Parallel()
-	require.True(t, Session{}.Conversational(), "a top-level session")
-	require.False(t, Session{ParentSessionID: "p"}.Conversational(), "a child session")
-}
-
 // Older workflow runs left child sessions with their workflow columns set.
 // They read and delete like any child session, and deleting the session
 // that ran the workflow leaves them be.

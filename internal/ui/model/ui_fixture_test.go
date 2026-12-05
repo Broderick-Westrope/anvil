@@ -69,15 +69,11 @@ type uiTestWorkspace struct {
 	workspace.Workspace
 
 	sessions map[string]session.Session
-	created  []string
 	runs     []string
 
-	// noSessionID makes CreateSession return a session without an ID.
-	noSessionID bool
 	// diagramsOff turns options.tui.diagrams off.
 	diagramsOff bool
 	history     []message.Message
-	notReady    bool
 	// busy marks sessions with a run in flight; cancelled and historyFor
 	// record what was cancelled and whose prompt history was loaded.
 	busy       map[string]bool
@@ -86,7 +82,6 @@ type uiTestWorkspace struct {
 	queuedList map[string][]string
 	cancelled  []string
 	historyFor []string
-	createErr  error
 	// projectDir is the project directory commands load from.
 	projectDir string
 }
@@ -97,7 +92,7 @@ func newUITestWorkspace() *uiTestWorkspace {
 	}}
 }
 
-func (w *uiTestWorkspace) AgentIsReady() bool                { return !w.notReady }
+func (*uiTestWorkspace) AgentIsReady() bool                  { return true }
 func (w *uiTestWorkspace) AgentIsSessionBusy(id string) bool { return w.busy[id] }
 func (w *uiTestWorkspace) AgentIsBusy() bool                 { return w.anyBusy }
 func (w *uiTestWorkspace) AgentQueuedPrompts(id string) int  { return w.queued[id] }
@@ -158,15 +153,8 @@ func (w *uiTestWorkspace) GetSession(_ context.Context, id string) (session.Sess
 }
 
 func (w *uiTestWorkspace) CreateSession(_ context.Context, title string) (session.Session, error) {
-	if w.createErr != nil {
-		return session.Session{}, w.createErr
-	}
 	s := session.Session{ID: "new-session", Title: title}
-	if w.noSessionID {
-		return session.Session{Title: title}, nil
-	}
 	w.sessions[s.ID] = s
-	w.created = append(w.created, s.ID)
 	return s, nil
 }
 

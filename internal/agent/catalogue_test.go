@@ -23,6 +23,16 @@ import (
 
 // countingServer serves an MCP server with instructions and one tool,
 // ping, that takes a required word and counts its calls.
+func newParent(t *testing.T, f *branchfixture.Fixture) string {
+	t.Helper()
+	s, err := f.Workspace.CreateSession(f.Context, "parent")
+	require.NoError(t, err)
+	// A custom title stops the background title request, which would
+	// otherwise reach the scripted provider at an unpredictable time.
+	require.NoError(t, f.Sessions.Rename(f.Context, s.ID, "parent", true))
+	return s.ID
+}
+
 func countingServer(t *testing.T, calls *atomic.Int32) string {
 	t.Helper()
 	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "counting"}, &sdkmcp.ServerOptions{Instructions: "Say hello before calling ping."})
