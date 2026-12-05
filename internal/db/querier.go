@@ -13,8 +13,6 @@ type Querier interface {
 	AddSessionCost(ctx context.Context, arg AddSessionCostParams) (int64, error)
 	AddSubagentCallCost(ctx context.Context, arg AddSubagentCallCostParams) error
 	ClaimBackgroundJobEvents(ctx context.Context, arg ClaimBackgroundJobEventsParams) ([]string, error)
-	CopyMessage(ctx context.Context, arg CopyMessageParams) error
-	CountRunningBackgroundJobsBySession(ctx context.Context, sessionID string) (int64, error)
 	// Mirrors triage.IsSource: keep the two in sync.
 	CountUnresolvedPermissionDecisionsSince(ctx context.Context, createdAt int64) (int64, error)
 	CreateBackgroundJob(ctx context.Context, arg CreateBackgroundJobParams) (int64, error)

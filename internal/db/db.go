@@ -33,12 +33,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.claimBackgroundJobEventsStmt, err = db.PrepareContext(ctx, claimBackgroundJobEvents); err != nil {
 		return nil, fmt.Errorf("error preparing query ClaimBackgroundJobEvents: %w", err)
 	}
-	if q.copyMessageStmt, err = db.PrepareContext(ctx, copyMessage); err != nil {
-		return nil, fmt.Errorf("error preparing query CopyMessage: %w", err)
-	}
-	if q.countRunningBackgroundJobsBySessionStmt, err = db.PrepareContext(ctx, countRunningBackgroundJobsBySession); err != nil {
-		return nil, fmt.Errorf("error preparing query CountRunningBackgroundJobsBySession: %w", err)
-	}
 	if q.countUnresolvedPermissionDecisionsSinceStmt, err = db.PrepareContext(ctx, countUnresolvedPermissionDecisionsSince); err != nil {
 		return nil, fmt.Errorf("error preparing query CountUnresolvedPermissionDecisionsSince: %w", err)
 	}
@@ -264,16 +258,6 @@ func (q *Queries) Close() error {
 	if q.claimBackgroundJobEventsStmt != nil {
 		if cerr := q.claimBackgroundJobEventsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing claimBackgroundJobEventsStmt: %w", cerr)
-		}
-	}
-	if q.copyMessageStmt != nil {
-		if cerr := q.copyMessageStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing copyMessageStmt: %w", cerr)
-		}
-	}
-	if q.countRunningBackgroundJobsBySessionStmt != nil {
-		if cerr := q.countRunningBackgroundJobsBySessionStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing countRunningBackgroundJobsBySessionStmt: %w", cerr)
 		}
 	}
 	if q.countUnresolvedPermissionDecisionsSinceStmt != nil {
@@ -663,8 +647,6 @@ type Queries struct {
 	addSessionCostStmt                          *sql.Stmt
 	addSubagentCallCostStmt                     *sql.Stmt
 	claimBackgroundJobEventsStmt                *sql.Stmt
-	copyMessageStmt                             *sql.Stmt
-	countRunningBackgroundJobsBySessionStmt     *sql.Stmt
 	countUnresolvedPermissionDecisionsSinceStmt *sql.Stmt
 	createBackgroundJobStmt                     *sql.Stmt
 	createBackgroundJobEventStmt                *sql.Stmt
@@ -738,13 +720,11 @@ type Queries struct {
 
 func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 	return &Queries{
-		db:                                      tx,
-		tx:                                      tx,
-		addSessionCostStmt:                      q.addSessionCostStmt,
-		addSubagentCallCostStmt:                 q.addSubagentCallCostStmt,
-		claimBackgroundJobEventsStmt:            q.claimBackgroundJobEventsStmt,
-		copyMessageStmt:                         q.copyMessageStmt,
-		countRunningBackgroundJobsBySessionStmt: q.countRunningBackgroundJobsBySessionStmt,
+		db:                           tx,
+		tx:                           tx,
+		addSessionCostStmt:           q.addSessionCostStmt,
+		addSubagentCallCostStmt:      q.addSubagentCallCostStmt,
+		claimBackgroundJobEventsStmt: q.claimBackgroundJobEventsStmt,
 		countUnresolvedPermissionDecisionsSinceStmt: q.countUnresolvedPermissionDecisionsSinceStmt,
 		createBackgroundJobStmt:                     q.createBackgroundJobStmt,
 		createBackgroundJobEventStmt:                q.createBackgroundJobEventStmt,
