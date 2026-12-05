@@ -122,3 +122,14 @@ func TestCompletingAResultSignalsPending(t *testing.T) {
 		t.Fatal("a completed result signals")
 	}
 }
+
+func TestAReservedSiblingHoldsBackTheWake(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, nil)
+	s.AddChildResult(ChildResult{CallID: "a", SessionID: "parent", Text: "done", Wakes: true})
+	s.ReserveChildResult("b", "parent")
+	require.False(t, s.HasWakingResult("parent"), "a wake now would deliver nothing")
+
+	s.CompleteChildResult("b", "done", false)
+	require.True(t, s.HasWakingResult("parent"))
+}

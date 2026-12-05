@@ -92,16 +92,22 @@ func (s *Store) ReleaseChildResults(callIDs []string) {
 }
 
 // HasWakingResult reports whether the session has a pending result that
-// wakes it.
+// wakes it, and nothing holding its notices back, so a wake would deliver
+// it.
 func (s *Store) HasWakingResult(sessionID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	waking := false
 	for _, r := range s.results {
-		if r.SessionID == sessionID && r.ready && !r.claimed && r.Wakes {
-			return true
+		if r.SessionID != sessionID {
+			continue
 		}
+		if !r.ready {
+			return false
+		}
+		waking = waking || (!r.claimed && r.Wakes)
 	}
-	return false
+	return waking
 }
 
 // ClaimNotices takes up to limit of the session's pending notices for one
