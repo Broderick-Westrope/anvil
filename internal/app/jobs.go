@@ -39,10 +39,11 @@ type jobLifecycle struct {
 
 	// startedAt is when this instance registered, in Unix ms.
 	startedAt int64
-	// onTick, when set, runs at startup recovery's end and on every
-	// heartbeat, such as to adopt background task calls of dead
-	// instances.
-	onTick atomic.Pointer[func(ctx context.Context)]
+	// onTick, when set, runs after every heartbeat, such as to adopt the
+	// background task calls of dead instances. It runs on its own
+	// goroutine, one pass at a time, so a slow pass never delays a beat.
+	onTick  atomic.Pointer[func(ctx context.Context)]
+	ticking atomic.Bool
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -118,8 +119,11 @@ func (l *jobLifecycle) heartbeat(ctx context.Context) {
 			if err := l.register(ctx); err != nil && ctx.Err() == nil {
 				slog.Warn("Failed to record Anvil instance heartbeat", "error", err)
 			}
-			if fn := l.onTick.Load(); fn != nil {
-				(*fn)(ctx)
+			if fn := l.onTick.Load(); fn != nil && l.ticking.CompareAndSwap(false, true) {
+				l.wg.Go(func() {
+					defer l.ticking.Store(false)
+					(*fn)(ctx)
+				})
 			}
 		}
 	}

@@ -404,3 +404,36 @@ func TestJobLifecycle_HeartbeatRestoresADeletedRow(t *testing.T) {
 		return len(instances) == 1 && instances[0].ID == l.store.InstanceID() && instances[0].Pid == int64(os.Getpid())
 	}, 5*time.Second, time.Millisecond)
 }
+
+func TestJobLifecycle_ASlowTickDoesNotHoldUpTheHeartbeat(t *testing.T) {
+	t.Parallel()
+
+	q := newTestJobQueries(t)
+	l := newTestJobLifecycle(t, q)
+	l.heartbeatInterval = time.Millisecond
+	release := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	l.setOnTick(func(ctx context.Context) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	})
+	require.NoError(t, l.Start(t.Context()))
+	t.Cleanup(func() {
+		close(release)
+		l.Close(context.Background())
+	})
+
+	<-entered
+	first, err := q.ListAnvilInstances(t.Context())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		now, err := q.ListAnvilInstances(t.Context())
+		return err == nil && len(now) == 1 && now[0].HeartbeatAt > first[0].HeartbeatAt
+	}, 5*time.Second, time.Millisecond, "the heartbeat keeps beating while adoption is busy")
+}
