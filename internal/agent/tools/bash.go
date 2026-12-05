@@ -462,7 +462,7 @@ func otherRunningJobsNote(bgManager *shell.BackgroundShellManager, sessionID, jo
 	return ""
 }
 
-// formatOutput formats the output of a completed command with error handling
+// formatOutput formats the output of a completed command with error handling.
 func formatOutput(stdout, stderr string, execErr error, spillDir string) string {
 	interrupted := shell.IsInterrupt(execErr)
 	exitCode := shell.ExitCode(execErr)

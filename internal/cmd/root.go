@@ -118,7 +118,7 @@ anvil --continue --there
 				return fmt.Errorf("session's working directory no longer exists: %s\nUse --cwd to specify a different directory, or omit --there to resume in the current directory", sess.WorkingDir)
 			}
 			if err := os.Chdir(sess.WorkingDir); err != nil {
-				return fmt.Errorf("failed to change to session working directory: %v", err)
+				return fmt.Errorf("failed to change to session working directory: %w", err)
 			}
 			sessionID = sess.ID
 			continueLast = false
@@ -474,13 +474,13 @@ func ResolveCwd(cmd *cobra.Command) (string, error) {
 	if cwd != "" {
 		err := os.Chdir(cwd)
 		if err != nil {
-			return "", fmt.Errorf("failed to change directory: %v", err)
+			return "", fmt.Errorf("failed to change directory: %w", err)
 		}
 		return cwd, nil
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		return "", fmt.Errorf("failed to get current working directory: %v", err)
+		return "", fmt.Errorf("failed to get current working directory: %w", err)
 	}
 	return cwd, nil
 }

@@ -14,7 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Spinner wraps the bubbles spinner for non-interactive mode
+// Spinner wraps the bubbles spinner for non-interactive mode.
 type Spinner struct {
 	done chan struct{}
 	prog *tea.Program
@@ -65,7 +65,7 @@ func New(ctx context.Context, cancel context.CancelFunc, animSettings anim.Setti
 	}
 }
 
-// Start begins the spinner animation
+// Start begins the spinner animation.
 func (s *Spinner) Start() {
 	go func() {
 		defer close(s.done)
@@ -78,7 +78,7 @@ func (s *Spinner) Start() {
 	}()
 }
 
-// Stop ends the spinner animation
+// Stop ends the spinner animation.
 func (s *Spinner) Stop() {
 	s.prog.Quit()
 	<-s.done

@@ -7,12 +7,12 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -26,19 +26,19 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// regexCache provides thread-safe caching of compiled regex patterns
+// regexCache provides thread-safe caching of compiled regex patterns.
 type regexCache struct {
 	*csync.Map[string, *regexp.Regexp]
 }
 
-// newRegexCache creates a new regex cache
+// newRegexCache creates a new regex cache.
 func newRegexCache() *regexCache {
 	return &regexCache{
 		Map: csync.NewMap[string, *regexp.Regexp](),
 	}
 }
 
-// get retrieves a compiled regex from cache or compiles and caches it
+// get retrieves a compiled regex from cache or compiles and caches it.
 func (rc *regexCache) get(pattern string) (*regexp.Regexp, error) {
 	re, ok := rc.Get(pattern)
 	if ok && re != nil {
@@ -58,11 +58,11 @@ func ResetCache() {
 	globRegexCache.Reset(map[string]*regexp.Regexp{})
 }
 
-// Global regex cache instances
+// Global regex cache instances.
 var (
 	searchRegexCache = newRegexCache()
 	globRegexCache   = newRegexCache()
-	// Pre-compiled regex for glob conversion (used frequently)
+	// Pre-compiled regex for glob conversion (used frequently).
 	globBraceRegex = regexp.MustCompile(`\{([^}]+)\}`)
 )
 
@@ -109,7 +109,7 @@ func grepDescription() string {
 	})
 }
 
-// escapeRegexPattern escapes special regex characters so they're treated as literal characters
+// escapeRegexPattern escapes special regex characters so they're treated as literal characters.
 func escapeRegexPattern(pattern string) string {
 	specialChars := []string{"\\", ".", "+", "*", "?", "(", ")", "[", "]", "{", "}", "^", "$", "|"}
 	escaped := pattern
@@ -230,7 +230,7 @@ func searchWithRipgrep(ctx context.Context, pattern, path, include string) ([]gr
 
 	output, err := cmd.Output()
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+		if rgFoundNothing(err) {
 			return []grepMatch{}, nil
 		}
 		return nil, err
@@ -424,7 +424,7 @@ func isTextFile(filePath string) bool {
 	// Read first 512 bytes for MIME type detection.
 	buffer := make([]byte, 512)
 	n, err := file.Read(buffer)
-	if err != nil && err != io.EOF {
+	if err != nil && !errors.Is(err, io.EOF) {
 		return false
 	}
 

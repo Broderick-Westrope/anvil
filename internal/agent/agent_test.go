@@ -19,7 +19,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	_ "github.com/joho/godotenv/autoload"
@@ -83,12 +82,12 @@ func TestOrchestratorAgent(t *testing.T) {
 					MaxOutputTokens: 10000,
 				})
 				require.NoError(t, err)
-				assert.NotNil(t, res)
+				require.NotNil(t, res)
 
 				msgs, err := env.messages.List(t.Context(), session.ID)
 				require.NoError(t, err)
 				// Should have the agent and user message
-				assert.Equal(t, len(msgs), 2)
+				require.Equal(t, len(msgs), 2)
 			})
 			t.Run("read a file", func(t *testing.T) {
 				// The usage checks below expect Anthropic cache markers.
@@ -104,7 +103,7 @@ func TestOrchestratorAgent(t *testing.T) {
 				})
 
 				require.NoError(t, err)
-				assert.NotNil(t, res)
+				require.NotNil(t, res)
 
 				msgs, err := env.messages.List(t.Context(), session.ID)
 				require.NoError(t, err)
@@ -175,7 +174,7 @@ func TestOrchestratorAgent(t *testing.T) {
 					MaxOutputTokens: 10000,
 				})
 				require.NoError(t, err)
-				assert.NotNil(t, res)
+				require.NotNil(t, res)
 
 				msgs, err := env.messages.List(t.Context(), session.ID)
 				require.NoError(t, err)
@@ -227,7 +226,7 @@ func TestOrchestratorAgent(t *testing.T) {
 					MaxOutputTokens: 10000,
 				})
 				require.NoError(t, err)
-				assert.NotNil(t, res)
+				require.NotNil(t, res)
 
 				msgs, err := env.messages.List(t.Context(), session.ID)
 				require.NoError(t, err)
@@ -271,7 +270,7 @@ func TestOrchestratorAgent(t *testing.T) {
 					MaxOutputTokens: 10000,
 				})
 				require.NoError(t, err)
-				assert.NotNil(t, res)
+				require.NotNil(t, res)
 
 				msgs, err := env.messages.List(t.Context(), session.ID)
 				require.NoError(t, err)
@@ -314,7 +313,7 @@ func TestOrchestratorAgent(t *testing.T) {
 					MaxOutputTokens: 10000,
 				})
 				require.NoError(t, err)
-				assert.NotNil(t, res)
+				require.NotNil(t, res)
 
 				msgs, err := env.messages.List(t.Context(), session.ID)
 				require.NoError(t, err)
@@ -353,7 +352,7 @@ func TestOrchestratorAgent(t *testing.T) {
 					MaxOutputTokens: 10000,
 				})
 				require.NoError(t, err)
-				assert.NotNil(t, res)
+				require.NotNil(t, res)
 
 				msgs, err := env.messages.List(t.Context(), session.ID)
 				require.NoError(t, err)
@@ -393,7 +392,7 @@ func TestOrchestratorAgent(t *testing.T) {
 					MaxOutputTokens: 10000,
 				})
 				require.NoError(t, err)
-				assert.NotNil(t, res)
+				require.NotNil(t, res)
 
 				msgs, err := env.messages.List(t.Context(), session.ID)
 				require.NoError(t, err)
@@ -433,7 +432,7 @@ func TestOrchestratorAgent(t *testing.T) {
 					MaxOutputTokens: 10000,
 				})
 				require.NoError(t, err)
-				assert.NotNil(t, res)
+				require.NotNil(t, res)
 
 				msgs, err := env.messages.List(t.Context(), session.ID)
 				require.NoError(t, err)
@@ -474,7 +473,7 @@ func TestOrchestratorAgent(t *testing.T) {
 					MaxOutputTokens: 10000,
 				})
 				require.NoError(t, err)
-				assert.NotNil(t, res)
+				require.NotNil(t, res)
 
 				msgs, err := env.messages.List(t.Context(), session.ID)
 				require.NoError(t, err)
@@ -518,7 +517,7 @@ func TestOrchestratorAgent(t *testing.T) {
 					MaxOutputTokens: 10000,
 				})
 				require.NoError(t, err)
-				assert.NotNil(t, res)
+				require.NotNil(t, res)
 
 				msgs, err := env.messages.List(t.Context(), session.ID)
 				require.NoError(t, err)
@@ -557,7 +556,7 @@ func TestOrchestratorAgent(t *testing.T) {
 					MaxOutputTokens: 10000,
 				})
 				require.NoError(t, err)
-				assert.NotNil(t, res)
+				require.NotNil(t, res)
 
 				msgs, err := env.messages.List(t.Context(), session.ID)
 				require.NoError(t, err)
@@ -602,7 +601,7 @@ func TestOrchestratorAgent(t *testing.T) {
 					MaxOutputTokens: 10000,
 				})
 				require.NoError(t, err)
-				assert.NotNil(t, res)
+				require.NotNil(t, res)
 
 				msgs, err := env.messages.List(t.Context(), session.ID)
 				require.NoError(t, err)

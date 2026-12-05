@@ -594,17 +594,17 @@ func ParseAgentToolSessionID(id string) (messageID, toolCallID string, ok bool) 
 	return parts[0], parts[1], true
 }
 
-// CreateAgentToolSessionID creates a session ID for agent tool sessions using the format "messageID$$toolCallID"
+// CreateAgentToolSessionID creates a session ID for agent tool sessions using the format "messageID$$toolCallID".
 func (s *service) CreateAgentToolSessionID(messageID, toolCallID string) string {
 	return AgentToolSessionID(messageID, toolCallID)
 }
 
-// ParseAgentToolSessionID parses an agent tool session ID into its components
+// ParseAgentToolSessionID parses an agent tool session ID into its components.
 func (s *service) ParseAgentToolSessionID(sessionID string) (messageID string, toolCallID string, ok bool) {
 	return ParseAgentToolSessionID(sessionID)
 }
 
-// IsAgentToolSession checks if a session ID follows the agent tool session format
+// IsAgentToolSession checks if a session ID follows the agent tool session format.
 func (s *service) IsAgentToolSession(sessionID string) bool {
 	_, _, ok := s.ParseAgentToolSessionID(sessionID)
 	return ok

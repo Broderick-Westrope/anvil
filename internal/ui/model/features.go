@@ -9,18 +9,22 @@ import (
 // feature is a fork feature that owns its state and plugs into UI's
 // dispatchers through this surface instead of adding cases to them. UI
 // decides when each method is called; features are not tea.Models. See
-// "Feature Routing" in internal/ui/AGENTS.md.
+// "Feature routing" in internal/ui/AGENTS.md and
+// docs/adr/0003-ui-complexity.md.
 type feature interface {
-	// Observe sees every non-input message before update runs, and never
-	// claims one. The commands it returns are batched with update's
+	// Observe sees every message except keys, pastes and mouse events
+	// before update runs, and never claims one. It sees UI as it was
+	// before the upstream case ran, so use it for messages upstream
+	// handles too. The commands it returns are batched with update's
 	// result, so they survive update's early returns.
 	Observe(msg tea.Msg) tea.Cmd
 	// HandleMsg is offered messages no update case handled (update's
 	// default arm), before they go to the dialog. Reporting true claims
-	// the message.
+	// the message; claim only the feature's own message types.
 	HandleMsg(msg tea.Msg) (tea.Cmd, bool)
-	// HandleKey is offered keys no global key binding matched. Reporting
-	// true claims the key.
+	// HandleKey is offered keys no global key binding matched, from every
+	// focus state. A global binding that matches but whose condition
+	// fails still blocks it. Reporting true claims the key.
 	HandleKey(msg tea.KeyPressMsg) (tea.Cmd, bool)
 	// HandleAction is offered each dialog action before the action
 	// switch. Reporting true claims the action. A feature closes the
@@ -33,7 +37,8 @@ type feature interface {
 type footerView interface {
 	// Lines is the number of rows, whatever the width.
 	Lines() int
-	// Render returns exactly Lines() lines, each truncated to width.
+	// Render returns exactly Lines() lines, each truncated to width and
+	// one row tall, so multi-line text is cut at its first line.
 	Render(width int) string
 }
 
@@ -46,7 +51,8 @@ type preemptInputFeature interface {
 
 // drillInFooterFeature draws a footer under a drilled-in chat.
 type drillInFooterFeature interface {
-	// DrillInFooter returns the footer, or nil when it has none.
+	// DrillInFooter returns the footer, or nil when it has none. It's
+	// called while rendering and laying out, so it must only read state.
 	DrillInFooter() footerView
 }
 
@@ -64,10 +70,12 @@ type cancelFeature interface {
 	Cancel() (tea.Cmd, bool)
 }
 
-// navigationGuard can refuse a rewind (a move of the session's leaf).
+// navigationGuard can refuse anything that moves the session's leaf: a
+// rewind, a return to the pre-branch conversation, and the model and
+// reasoning metadata writes.
 type navigationGuard interface {
-	// BlockNavigation returns the command that explains why the rewind
-	// is refused, or nil to allow it.
+	// BlockNavigation returns the command that explains why the move is
+	// refused, or nil to allow it.
 	BlockNavigation() tea.Cmd
 }
 
@@ -79,8 +87,9 @@ type drillInFeature interface {
 	DrillInChanged(top *Chat) tea.Cmd
 }
 
-// features is UI's ordered registry of features. Order is precedence:
-// the first feature to claim a message, key or action wins.
+// features is UI's ordered registry of features, registered in New.
+// Order is precedence: the first feature to claim a message, key or
+// action wins.
 type features struct {
 	all      []feature
 	palettes []paletteFeature

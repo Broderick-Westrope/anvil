@@ -121,7 +121,7 @@ func TestViewToolAllowsSmallSectionsOfLargeFiles(t *testing.T) {
 
 	tool := newViewToolForTest(workingDir)
 	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
-	resp := runViewTool(t, tool, ctx, ViewParams{
+	resp := runViewTool(t, ctx, tool, ViewParams{
 		FilePath: filePath,
 		Offset:   1,
 		Limit:    1,
@@ -149,7 +149,7 @@ func TestViewToolBlocksOversizedReturnedSections(t *testing.T) {
 
 	tool := newViewToolForTest(workingDir)
 	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
-	resp := runViewTool(t, tool, ctx, ViewParams{
+	resp := runViewTool(t, ctx, tool, ViewParams{
 		FilePath: filePath,
 	})
 
@@ -167,7 +167,7 @@ func TestViewToolBlocksOversizedImages(t *testing.T) {
 	tool := newViewToolForTest(workingDir)
 	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
 	ctx = context.WithValue(ctx, SupportsImagesContextKey, true)
-	resp := runViewTool(t, tool, ctx, ViewParams{
+	resp := runViewTool(t, ctx, tool, ViewParams{
 		FilePath: filePath,
 	})
 
@@ -316,7 +316,7 @@ func newViewToolWithPermissionsForTest(
 	return NewViewTool(nil, permissions, mockFileTracker{}, tracker, registry, nil, workingDir, skillsPaths...)
 }
 
-func runViewTool(t *testing.T, tool fantasy.AgentTool, ctx context.Context, params ViewParams) fantasy.ToolResponse {
+func runViewTool(t *testing.T, ctx context.Context, tool fantasy.AgentTool, params ViewParams) fantasy.ToolResponse {
 	t.Helper()
 
 	input, err := json.Marshal(params)
@@ -440,7 +440,7 @@ func TestViewTool_TrustedReadDirSkipsPromptButKeepsLimits(t *testing.T) {
 	tool := NewViewTool(nil, permissions, mockFileTracker{}, nil, nil, []string{trustedDir}, workingDir)
 	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
 
-	resp := runViewTool(t, tool, ctx, ViewParams{FilePath: path})
+	resp := runViewTool(t, ctx, tool, ViewParams{FilePath: path})
 
 	require.False(t, resp.IsError, resp.Content)
 	require.Zero(t, permissions.requestCount(), "trusted dirs must not prompt")
@@ -457,7 +457,7 @@ func TestViewTool_OutsideTrustedReadDirStillPrompts(t *testing.T) {
 	tool := NewViewTool(nil, permissions, mockFileTracker{}, nil, nil, []string{trustedDir}, workingDir)
 	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
 
-	runViewTool(t, tool, ctx, ViewParams{FilePath: path})
+	runViewTool(t, ctx, tool, ViewParams{FilePath: path})
 
 	require.Equal(t, 1, permissions.requestCount())
 }

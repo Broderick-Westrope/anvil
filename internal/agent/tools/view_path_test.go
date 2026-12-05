@@ -80,7 +80,7 @@ func TestViewToolFileNotFound(t *testing.T) {
 			}
 			tool := newViewToolForTest(dir)
 
-			resp := runViewTool(t, tool, sessionCtx(), ViewParams{FilePath: tc.request})
+			resp := runViewTool(t, sessionCtx(), tool, ViewParams{FilePath: tc.request})
 
 			require.True(t, resp.IsError)
 			require.Equal(t, tc.want(dir), resp.Content)
@@ -111,7 +111,7 @@ func TestViewToolDirectory(t *testing.T) {
 	dir := t.TempDir()
 	tool := newViewToolForTest(dir)
 
-	resp := runViewTool(t, tool, sessionCtx(), ViewParams{FilePath: "."})
+	resp := runViewTool(t, sessionCtx(), tool, ViewParams{FilePath: "."})
 
 	require.True(t, resp.IsError)
 	require.Equal(t, "Path is a directory, not a file: "+dir, resp.Content)
@@ -164,7 +164,7 @@ func TestViewToolOutsideWorkingDirPermission(t *testing.T) {
 			tool := newViewToolWithPermissionsForTest(nil, nil, perms, workingDir)
 			params := ViewParams{FilePath: path}
 
-			resp := runViewTool(t, tool, sessionCtx(), params)
+			resp := runViewTool(t, sessionCtx(), tool, params)
 
 			require.False(t, resp.IsError, resp.Content)
 			if !tc.wantRequest {
@@ -197,7 +197,7 @@ func TestViewToolOutsideWorkingDirDenied(t *testing.T) {
 	}
 	tool := newViewToolWithPermissionsForTest(nil, nil, perms, t.TempDir())
 
-	resp := runViewTool(t, tool, sessionCtx(), ViewParams{FilePath: path})
+	resp := runViewTool(t, sessionCtx(), tool, ViewParams{FilePath: path})
 
 	require.True(t, resp.IsError)
 	require.True(t, resp.StopTurn)

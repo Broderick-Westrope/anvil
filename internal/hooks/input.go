@@ -160,7 +160,7 @@ func parseContext(raw json.RawMessage) string {
 }
 
 // parseClaudeCodeOutput handles the Claude Code hook output format:
-// {"hookSpecificOutput": {"permissionDecision": "allow", ...}}
+// {"hookSpecificOutput": {"permissionDecision": "allow", ...}}.
 func parseClaudeCodeOutput(data json.RawMessage) HookResult {
 	var hso struct {
 		PermissionDecision       string          `json:"permissionDecision"`

@@ -347,7 +347,7 @@ func TestBackgroundShell_AutoBackground(t *testing.T) {
 	})
 }
 
-func runJobTool(t *testing.T, tool fantasy.AgentTool, ctx context.Context, params any) fantasy.ToolResponse {
+func runJobTool(t *testing.T, ctx context.Context, tool fantasy.AgentTool, params any) fantasy.ToolResponse {
 	t.Helper()
 
 	input, err := json.Marshal(params)
@@ -387,7 +387,7 @@ func TestBashTool_ForegroundNotPublished(t *testing.T) {
 	ctx, sessionID := sessionContext(t)
 	tool := newBashToolForTest(t.TempDir())
 
-	resp := runBashTool(t, tool, ctx, BashParams{Description: "echo", Command: "echo hi"})
+	resp := runBashTool(t, ctx, tool, BashParams{Description: "echo", Command: "echo hi"})
 	require.False(t, resp.IsError)
 	require.Contains(t, resp.Content, "hi")
 	require.Empty(t, shell.GetBackgroundShellManager().ListBySession(sessionID))
@@ -413,7 +413,7 @@ func TestBashTool_RunInBackgroundPublishes(t *testing.T) {
 		return meta.ShellID
 	}
 
-	first := runBashTool(t, tool, ctx, BashParams{Description: "first", Command: "sleep 30", RunInBackground: true})
+	first := runBashTool(t, ctx, tool, BashParams{Description: "first", Command: "sleep 30", RunInBackground: true})
 	require.False(t, first.IsError)
 	firstID := jobIDFrom(first)
 	require.Contains(t, first.Content, firstID)
@@ -425,7 +425,7 @@ func TestBashTool_RunInBackgroundPublishes(t *testing.T) {
 	require.Equal(t, shell.OriginExplicit, jobs[0].Origin)
 	require.Equal(t, sessionID, jobs[0].SessionID)
 
-	second := runBashTool(t, tool, ctx, BashParams{Description: "second", Command: "sleep 30", RunInBackground: true})
+	second := runBashTool(t, ctx, tool, BashParams{Description: "second", Command: "sleep 30", RunInBackground: true})
 	require.False(t, second.IsError)
 	secondID := jobIDFrom(second)
 	require.NotEqual(t, firstID, secondID)
@@ -437,7 +437,7 @@ func TestJobListTool_Empty(t *testing.T) {
 	t.Parallel()
 
 	ctx, _ := sessionContext(t)
-	resp := runJobTool(t, NewJobListTool(JobToolOptions{}), ctx, JobListParams{})
+	resp := runJobTool(t, ctx, NewJobListTool(JobToolOptions{}), JobListParams{})
 	require.False(t, resp.IsError)
 	require.Equal(t, "No background jobs.", resp.Content)
 }
@@ -452,7 +452,7 @@ func TestJobListTool_RunningFirst(t *testing.T) {
 	running := startPublishedJob(t, sessionID, "sleep 30", shell.OriginExplicit)
 	startPublishedJob(t, sessionID+"-other", "sleep 30", shell.OriginExplicit)
 
-	resp := runJobTool(t, NewJobListTool(JobToolOptions{}), ctx, JobListParams{})
+	resp := runJobTool(t, ctx, NewJobListTool(JobToolOptions{}), JobListParams{})
 	require.False(t, resp.IsError)
 
 	lines := strings.Split(resp.Content, "\n")
@@ -469,7 +469,7 @@ func TestJobListTool_RunningFirst(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(resp.Metadata), &meta))
 	require.Equal(t, JobListResponseMetadata{Running: 1, Finished: 1}, meta)
 
-	all := runJobTool(t, NewJobListTool(JobToolOptions{}), ctx, JobListParams{All: true})
+	all := runJobTool(t, ctx, NewJobListTool(JobToolOptions{}), JobListParams{All: true})
 	require.GreaterOrEqual(t, strings.Count(all.Content, "  running  "), 2)
 }
 
@@ -514,7 +514,7 @@ func TestJobKillTool_AlreadyExited(t *testing.T) {
 	bgShell.Wait()
 	jobID := bgShell.ID()
 
-	resp := runJobTool(t, NewJobKillTool(JobToolOptions{}), ctx, JobKillParams{ShellID: jobID})
+	resp := runJobTool(t, ctx, NewJobKillTool(JobToolOptions{}), JobKillParams{ShellID: jobID})
 	require.False(t, resp.IsError)
 	require.Contains(t, resp.Content, "Job "+jobID+" had already exited (exit 3,")
 	require.Contains(t, resp.Content, "Last output:\nbye")
@@ -533,7 +533,7 @@ func TestJobKillTool_ConfirmedExit(t *testing.T) {
 	ctx, sessionID := sessionContext(t)
 	bgShell := startPublishedJob(t, sessionID, "sleep 30", shell.OriginExplicit)
 
-	resp := runJobTool(t, NewJobKillTool(JobToolOptions{}), ctx, JobKillParams{ShellID: bgShell.ID()})
+	resp := runJobTool(t, ctx, NewJobKillTool(JobToolOptions{}), JobKillParams{ShellID: bgShell.ID()})
 	require.False(t, resp.IsError)
 	require.Contains(t, resp.Content, "terminated successfully")
 
@@ -544,7 +544,7 @@ func TestJobKillTool_ConfirmedExit(t *testing.T) {
 
 func runJobOutput(t *testing.T, ctx context.Context, params JobOutputParams) fantasy.ToolResponse {
 	t.Helper()
-	return runJobTool(t, NewJobOutputTool(JobToolOptions{}), ctx, params)
+	return runJobTool(t, ctx, NewJobOutputTool(JobToolOptions{}), params)
 }
 
 func waitForOutput(t *testing.T, bgShell *shell.BackgroundShell, want string) {
@@ -755,7 +755,7 @@ func TestBashTool_AutoBackgroundShowsOutput(t *testing.T) {
 	ctx, _ := sessionContext(t)
 	tool := newBashToolForTest(t.TempDir())
 
-	resp := runBashTool(t, tool, ctx, BashParams{
+	resp := runBashTool(t, ctx, tool, BashParams{
 		Description:         "prints then sleeps",
 		Command:             "echo first line; sleep 30",
 		AutoBackgroundAfter: 1,
@@ -1003,7 +1003,7 @@ func TestJobTools_EvictedJobFromArchive(t *testing.T) {
 	_, inMemory := shell.GetBackgroundShellManager().Get(id)
 	require.False(t, inMemory)
 
-	out := runJobTool(t, NewJobOutputTool(opts), ctx, JobOutputParams{ShellID: id})
+	out := runJobTool(t, ctx, NewJobOutputTool(opts), JobOutputParams{ShellID: id})
 	require.False(t, out.IsError, out.Content)
 	require.Equal(t, "Status: completed, exit 3 (30s)\n\nline one\nline two\noops", out.Content)
 	var meta JobOutputResponseMetadata
@@ -1011,19 +1011,19 @@ func TestJobTools_EvictedJobFromArchive(t *testing.T) {
 	require.True(t, meta.Done)
 	require.Equal(t, 3, meta.ExitCode)
 
-	list := runJobTool(t, NewJobListTool(opts), ctx, JobListParams{})
+	list := runJobTool(t, ctx, NewJobListTool(opts), JobListParams{})
 	require.False(t, list.IsError)
 	lines := strings.Split(list.Content, "\n")
 	require.Len(t, lines, 2, list.Content)
 	require.Equal(t, "Finished:", lines[0])
 	require.True(t, strings.HasPrefix(lines[1], id+"  exit 3   30s  explicit  make test"), lines[1])
 
-	kill := runJobTool(t, NewJobKillTool(opts), ctx, JobKillParams{ShellID: id})
+	kill := runJobTool(t, ctx, NewJobKillTool(opts), JobKillParams{ShellID: id})
 	require.False(t, kill.IsError, kill.Content)
 	require.Contains(t, kill.Content, "Job "+id+" had already exited (exit 3, 30s) before kill.")
 	require.Contains(t, kill.Content, "Last output:\nline one\nline two\noops")
 
-	without := runJobTool(t, NewJobOutputTool(JobToolOptions{}), ctx, JobOutputParams{ShellID: id})
+	without := runJobTool(t, ctx, NewJobOutputTool(JobToolOptions{}), JobOutputParams{ShellID: id})
 	require.True(t, without.IsError)
 	require.Contains(t, without.Content, "background shell not found")
 }
@@ -1052,7 +1052,7 @@ func TestJobOutputTool_ArchivedIncremental(t *testing.T) {
 	}
 	read := func(params JobOutputParams) string {
 		params.ShellID = id
-		resp := runJobTool(t, NewJobOutputTool(JobToolOptions{Archive: archive}), ctx, params)
+		resp := runJobTool(t, ctx, NewJobOutputTool(JobToolOptions{Archive: archive}), params)
 		require.False(t, resp.IsError, resp.Content)
 		header, body, ok := strings.Cut(resp.Content, "\n\n")
 		require.True(t, ok, resp.Content)
@@ -1082,11 +1082,11 @@ func TestJobOutputTool_ArchivedInterrupted(t *testing.T) {
 		InstanceID:  archive.InstanceID(),
 	}))
 
-	out := runJobTool(t, NewJobOutputTool(JobToolOptions{Archive: archive}), ctx, JobOutputParams{ShellID: id})
+	out := runJobTool(t, ctx, NewJobOutputTool(JobToolOptions{Archive: archive}), JobOutputParams{ShellID: id})
 	require.False(t, out.IsError, out.Content)
 	require.Equal(t, "Status: interrupted (Anvil exited unexpectedly at 2026-10-03 14:05:06; the process may still be running)\n\nstarted", out.Content)
 
-	list := runJobTool(t, NewJobListTool(JobToolOptions{Archive: archive}), ctx, JobListParams{})
+	list := runJobTool(t, ctx, NewJobListTool(JobToolOptions{Archive: archive}), JobListParams{})
 	require.Contains(t, list.Content, id+"  interrupted  ")
 	require.Contains(t, list.Content, "(Anvil exited unexpectedly)")
 }
@@ -1116,20 +1116,20 @@ func TestJobTools_ArchivedKilledJobsShowNoExitCode(t *testing.T) {
 	killed := finalizeAs(shell.EndKilled)
 	anvilExit := finalizeAs(shell.EndAnvilExit)
 
-	list := runJobTool(t, NewJobListTool(opts), ctx, JobListParams{})
+	list := runJobTool(t, ctx, NewJobListTool(opts), JobListParams{})
 	require.Contains(t, list.Content, killed+"  killed   30s")
 	require.Contains(t, list.Content, anvilExit+"  killed   30s")
 	require.Contains(t, list.Content, "(when Anvil exited)")
 	require.NotContains(t, list.Content, "exit 1")
 
-	out := runJobTool(t, NewJobOutputTool(opts), ctx, JobOutputParams{ShellID: killed})
+	out := runJobTool(t, ctx, NewJobOutputTool(opts), JobOutputParams{ShellID: killed})
 	require.True(t, strings.HasPrefix(out.Content, "Status: killed (30s)"), out.Content)
-	out = runJobTool(t, NewJobOutputTool(opts), ctx, JobOutputParams{ShellID: anvilExit})
+	out = runJobTool(t, ctx, NewJobOutputTool(opts), JobOutputParams{ShellID: anvilExit})
 	require.True(t, strings.HasPrefix(out.Content, "Status: killed when Anvil exited (30s)"), out.Content)
 
-	kill := runJobTool(t, NewJobKillTool(opts), ctx, JobKillParams{ShellID: killed})
+	kill := runJobTool(t, ctx, NewJobKillTool(opts), JobKillParams{ShellID: killed})
 	require.Equal(t, "Job "+killed+" was already killed (30s).", kill.Content)
-	kill = runJobTool(t, NewJobKillTool(opts), ctx, JobKillParams{ShellID: anvilExit})
+	kill = runJobTool(t, ctx, NewJobKillTool(opts), JobKillParams{ShellID: anvilExit})
 	require.Equal(t, "Job "+anvilExit+" was already killed when Anvil exited (30s).", kill.Content)
 }
 
@@ -1156,7 +1156,7 @@ func TestJobOutputTool_ArchivedExpired(t *testing.T) {
 		ID:           jobKey(t, id),
 	}))
 
-	out := runJobTool(t, NewJobOutputTool(JobToolOptions{Archive: archive}), ctx, JobOutputParams{ShellID: id})
+	out := runJobTool(t, ctx, NewJobOutputTool(JobToolOptions{Archive: archive}), JobOutputParams{ShellID: id})
 	require.False(t, out.IsError, out.Content)
 	require.Equal(t, "Status: completed, exit 0 (30s)\n\n(output expired on 2026-10-17)", out.Content)
 }
@@ -1176,11 +1176,11 @@ func TestJobKillTool_ArchivedRemoteRefused(t *testing.T) {
 	}))
 	id := archiveJob(t, other, sessionID, "npm run dev", "", "", nil)
 
-	kill := runJobTool(t, NewJobKillTool(JobToolOptions{Archive: archive}), ctx, JobKillParams{ShellID: id})
+	kill := runJobTool(t, ctx, NewJobKillTool(JobToolOptions{Archive: archive}), JobKillParams{ShellID: id})
 	require.True(t, kill.IsError)
 	require.Equal(t, "job "+id+" is running in another Anvil process and can only be killed there", kill.Content)
 
-	list := runJobTool(t, NewJobListTool(JobToolOptions{Archive: archive}), ctx, JobListParams{})
+	list := runJobTool(t, ctx, NewJobListTool(JobToolOptions{Archive: archive}), JobListParams{})
 	lines := strings.Split(list.Content, "\n")
 	require.Len(t, lines, 2, list.Content)
 	require.Equal(t, "Running:", lines[0])
@@ -1227,7 +1227,7 @@ func TestJobOutputTool_RejectsBeforeLookingUpJob(t *testing.T) {
 			t.Parallel()
 			tool := NewJobOutputTool(JobToolOptions{Archive: failingJobArchive{err: errors.New("unreachable")}})
 
-			resp := runJobTool(t, tool, ctx, tc.params)
+			resp := runJobTool(t, ctx, tool, tc.params)
 
 			require.True(t, resp.IsError)
 			require.Equal(t, tc.want, resp.Content)
@@ -1261,7 +1261,7 @@ func TestJobOutputTool_UnknownJob(t *testing.T) {
 			t.Parallel()
 			tool := NewJobOutputTool(JobToolOptions{Archive: tc.archive})
 
-			resp := runJobTool(t, tool, ctx, JobOutputParams{ShellID: "unknown-job", Pattern: "x"})
+			resp := runJobTool(t, ctx, tool, JobOutputParams{ShellID: "unknown-job", Pattern: "x"})
 
 			require.True(t, resp.IsError)
 			require.Equal(t, tc.want, resp.Content)

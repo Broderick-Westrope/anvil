@@ -19,6 +19,8 @@ tasks:
     desc: Run base linters
     cmds:
       - task: lint:log
+      - task: lint:golangci-version
+      - task: lint:gocognit
       - '{{.GOLANGCI_LINT}} run --path-mode=abs --config=".golangci.yml" --timeout=5m'
     env:
       GOEXPERIMENT: null
@@ -27,6 +29,16 @@ tasks:
     desc: Check that log messages start with capital letters
     cmds:
       - ./scripts/check_log_capitalization.sh
+
+  lint:golangci-version:
+    desc: Check that CI and local runs pin the same golangci-lint
+    cmds:
+      - ./scripts/check_golangci_version.sh
+
+  lint:gocognit:
+    desc: Check that the gocognit exclusion list never grows
+    cmds:
+      - ./scripts/check_gocognit_exclusions.sh
 
   lint:fix:
     desc: Run base linters and fix issues
@@ -94,7 +106,7 @@ tasks:
   fmt:html:
     desc: Run prettier on HTML/CSS/JS files
     cmds:
-      - prettier --write internal/cmd/stats/index.html internal/cmd/stats/index.css internal/cmd/stats/index.js
+      - prettier --write internal/oauth/callback/page.html internal/oauth/callback/page.css internal/oauth/callback/page.js
 
   modernize:
     desc: Run modernize

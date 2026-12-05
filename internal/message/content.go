@@ -43,7 +43,7 @@ const (
 	// empty turn.
 	FinishReasonContentFilter FinishReason = "content_filter"
 
-	// Should never happen
+	// Should never happen.
 	FinishReasonUnknown FinishReason = "unknown"
 )
 

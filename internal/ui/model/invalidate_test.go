@@ -36,17 +36,17 @@ func newStubAgent(id string, running bool) *stubAgent {
 	}
 }
 
-// list.Item
+// list.Item.
 func (s *stubAgent) Render(width int) string { return "" }
 func (s *stubAgent) Finished() bool          { return !s.running }
 
-// list.RawRenderable
+// list.RawRenderable.
 func (s *stubAgent) RawRender(width int) string { return "" }
 
-// chat.Identifiable
+// chat.Identifiable.
 func (s *stubAgent) ID() string { return s.id }
 
-// chat.ToolMessageItem
+// chat.ToolMessageItem.
 func (s *stubAgent) ToolCall() message.ToolCall {
 	return message.ToolCall{Finished: !s.running}
 }
@@ -65,7 +65,7 @@ func (s *stubAgent) Status() chat.ToolStatus {
 	return chat.ToolStatusSuccess
 }
 
-// chat.NestedToolContainer
+// chat.NestedToolContainer.
 func (s *stubAgent) NestedTools() []chat.ToolMessageItem     { return nil }
 func (s *stubAgent) SetNestedTools(_ []chat.ToolMessageItem) {}
 func (s *stubAgent) AddNestedTool(_ chat.ToolMessageItem)    {}

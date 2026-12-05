@@ -721,7 +721,7 @@ func lspDefaultsManager() *powernapConfig.Manager {
 	return powernapDefaults
 }
 
-// applyLSPDefaults applies default values from powernap to LSP configurations
+// applyLSPDefaults applies default values from powernap to LSP configurations.
 func (c *Config) applyLSPDefaults() {
 	// Reuse the process-wide default catalog; building it per reload was a
 	// significant chunk of reload latency.

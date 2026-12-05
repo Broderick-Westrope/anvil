@@ -34,7 +34,7 @@ func serveBody(contentType, body string) http.HandlerFunc {
 	}
 }
 
-func runFetchTool(t *testing.T, tool fantasy.AgentTool, ctx context.Context, params FetchParams) (fantasy.ToolResponse, error) {
+func runFetchTool(t *testing.T, ctx context.Context, tool fantasy.AgentTool, params FetchParams) (fantasy.ToolResponse, error) {
 	t.Helper()
 	input, err := json.Marshal(params)
 	require.NoError(t, err)
@@ -63,7 +63,7 @@ func TestFetchTool_RejectsInvalidParams(t *testing.T) {
 			t.Parallel()
 			tool, perms := newFetchToolForTest(t, nil)
 
-			resp, err := runFetchTool(t, tool, sessionCtx(), tc.params)
+			resp, err := runFetchTool(t, sessionCtx(), tool, tc.params)
 
 			require.NoError(t, err)
 			require.True(t, resp.IsError)
@@ -77,7 +77,7 @@ func TestFetchTool_RequiresSession(t *testing.T) {
 	t.Parallel()
 	tool, _ := newFetchToolForTest(t, nil)
 
-	_, err := runFetchTool(t, tool, context.Background(), FetchParams{URL: "https://example.com", Format: "text"})
+	_, err := runFetchTool(t, context.Background(), tool, FetchParams{URL: "https://example.com", Format: "text"})
 
 	require.EqualError(t, err, "session ID is required for creating a new file")
 }
@@ -88,7 +88,7 @@ func TestFetchTool_PermissionRequest(t *testing.T) {
 	tool, perms := newFetchToolForTest(t, server.Client())
 	params := FetchParams{URL: server.URL, Format: "TEXT"}
 
-	resp, err := runFetchTool(t, tool, sessionCtx(), params)
+	resp, err := runFetchTool(t, sessionCtx(), tool, params)
 
 	require.NoError(t, err)
 	require.Equal(t, "ok", resp.Content)
@@ -109,7 +109,7 @@ func TestFetchTool_PermissionDeniedStopsTurn(t *testing.T) {
 	perms := &recordingPermissionService{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
 	tool := NewFetchTool(perms, "/work", nil)
 
-	resp, err := runFetchTool(t, tool, sessionCtx(), FetchParams{URL: "https://example.com", Format: "text"})
+	resp, err := runFetchTool(t, sessionCtx(), tool, FetchParams{URL: "https://example.com", Format: "text"})
 
 	require.NoError(t, err)
 	require.True(t, resp.IsError)
@@ -128,7 +128,7 @@ func TestFetchTool_PermissionRequestErrorIsReturned(t *testing.T) {
 	}
 	tool := NewFetchTool(perms, "/work", nil)
 
-	_, err := runFetchTool(t, tool, sessionCtx(), FetchParams{URL: "https://example.com", Format: "text"})
+	_, err := runFetchTool(t, sessionCtx(), tool, FetchParams{URL: "https://example.com", Format: "text"})
 
 	require.ErrorIs(t, err, requestErr)
 }
@@ -177,7 +177,7 @@ func TestFetchTool_ConvertsBodyToFormat(t *testing.T) {
 			server := newFetchServer(t, serveBody(tc.contentType, tc.body))
 			tool, _ := newFetchToolForTest(t, server.Client())
 
-			resp, err := runFetchTool(t, tool, sessionCtx(), FetchParams{URL: server.URL, Format: tc.format})
+			resp, err := runFetchTool(t, sessionCtx(), tool, FetchParams{URL: server.URL, Format: tc.format})
 
 			require.NoError(t, err)
 			require.Equal(t, tc.wantError, resp.IsError)
@@ -215,7 +215,7 @@ func TestFetchTool_ResponseFailures(t *testing.T) {
 			server := newFetchServer(t, tc.handler)
 			tool, _ := newFetchToolForTest(t, server.Client())
 
-			resp, err := runFetchTool(t, tool, sessionCtx(), FetchParams{URL: server.URL, Format: "text"})
+			resp, err := runFetchTool(t, sessionCtx(), tool, FetchParams{URL: server.URL, Format: "text"})
 
 			require.NoError(t, err)
 			require.True(t, resp.IsError)
@@ -231,7 +231,7 @@ func TestFetchTool_SendsUserAgent(t *testing.T) {
 	})
 	tool, _ := newFetchToolForTest(t, nil)
 
-	resp, err := runFetchTool(t, tool, sessionCtx(), FetchParams{URL: server.URL, Format: "text"})
+	resp, err := runFetchTool(t, sessionCtx(), tool, FetchParams{URL: server.URL, Format: "text"})
 
 	require.NoError(t, err)
 	require.Equal(t, "GET anvil/1.0", resp.Content)
@@ -268,7 +268,7 @@ func TestFetchTool_Truncation(t *testing.T) {
 			server := newFetchServer(t, serveBody("text/plain", tc.body))
 			tool, _ := newFetchToolForTest(t, server.Client())
 
-			resp, err := runFetchTool(t, tool, sessionCtx(), FetchParams{URL: server.URL, Format: tc.format})
+			resp, err := runFetchTool(t, sessionCtx(), tool, FetchParams{URL: server.URL, Format: tc.format})
 
 			require.NoError(t, err)
 			require.False(t, resp.IsError)
@@ -302,7 +302,7 @@ func TestFetchTool_Timeout(t *testing.T) {
 			t.Cleanup(func() { close(release) })
 			tool, _ := newFetchToolForTest(t, server.Client())
 
-			resp, err := runFetchTool(t, tool, sessionCtx(), FetchParams{URL: server.URL, Format: "text", Timeout: tc.timeout})
+			resp, err := runFetchTool(t, sessionCtx(), tool, FetchParams{URL: server.URL, Format: "text", Timeout: tc.timeout})
 
 			if tc.wantErr {
 				require.ErrorIs(t, err, context.DeadlineExceeded)

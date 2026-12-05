@@ -1095,7 +1095,7 @@ func (m *BackgroundShellManager) recordTransfer(jobIDs []string, toSession strin
 	}
 }
 
-// Cleanup removes completed jobs that have been finished for more than the retention period
+// Cleanup removes completed jobs that have been finished for more than the retention period.
 func (m *BackgroundShellManager) Cleanup() int {
 	now := time.Now().UnixNano()
 	retention := int64(CompletedJobRetentionMinutes * time.Minute)

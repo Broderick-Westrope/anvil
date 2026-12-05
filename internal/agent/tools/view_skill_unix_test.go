@@ -55,7 +55,7 @@ func TestViewToolSkillNameFIFOSourceIsPromptlyRejected(t *testing.T) {
 	var respIsError bool
 	var respContent string
 	go func() {
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "fifo-skill"})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "fifo-skill"})
 		respIsError = resp.IsError
 		respContent = resp.Content
 		close(done)

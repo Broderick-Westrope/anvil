@@ -34,7 +34,7 @@ const assistantMessageTruncateFormat = "… (%d lines hidden) [click or space to
 // responseContextHeight limits the number of lines displayed in tool output.
 const responseContextHeight = 10
 
-// toolBodyLeftPaddingTotal represents the padding that should be applied to each tool body
+// toolBodyLeftPaddingTotal represents the padding that should be applied to each tool body.
 const toolBodyLeftPaddingTotal = 2
 
 // collapsedMaxLines returns the number of lines to display when content

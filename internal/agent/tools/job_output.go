@@ -150,7 +150,7 @@ func jobOutputPattern(params JobOutputParams) (*regexp.Regexp, error) {
 	}
 	re, err := regexp.Compile(params.Pattern)
 	if err != nil {
-		return nil, fmt.Errorf("invalid pattern: %v", err)
+		return nil, fmt.Errorf("invalid pattern: %w", err)
 	}
 	return re, nil
 }

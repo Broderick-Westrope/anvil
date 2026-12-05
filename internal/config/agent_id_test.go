@@ -3,7 +3,6 @@ package config
 import (
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,7 +22,7 @@ func TestConfig_AgentIDs(t *testing.T) {
 		require.Len(t, cfg.Agents, 1, "setupDefaultAgents should produce only the orchestrator")
 		agent, ok := cfg.Agents[AgentOrchestrator]
 		require.True(t, ok, "orchestrator should be present")
-		assert.Equal(t, AgentOrchestrator, agent.ID)
+		require.Equal(t, AgentOrchestrator, agent.ID)
 	})
 
 	t.Run("SetupAgentsWithDefaults produces full roster with correct IDs", func(t *testing.T) {
@@ -59,7 +58,7 @@ func TestConfig_AgentIDs(t *testing.T) {
 				t.Parallel()
 				agent, ok := result[name]
 				require.Truef(t, ok, "agent %q should be present", name)
-				assert.Equal(t, name, agent.ID, "agent %q: ID field should match map key", name)
+				require.Equal(t, name, agent.ID, "agent %q: ID field should match map key", name)
 			})
 		}
 	})

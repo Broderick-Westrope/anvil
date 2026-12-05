@@ -3,10 +3,11 @@ linters:
   enable:
     - bodyclose
     - depguard
+    - errorlint
     # - exhaustive
     # - goconst
     - gocognit
-    # - godot
+    - godot
     # - godox
     # - gomoddirectives
     - goprintffuncname
@@ -18,7 +19,7 @@ linters:
     - noctx
     - nolintlint
     # - prealloc
-    # - revive
+    - revive
     - rowserrcheck
     - sqlclosecheck
     - staticcheck
@@ -30,7 +31,7 @@ linters:
   settings:
     # Layers, top to bottom: cmd, ui, workspace, app, agent, then everything
     # else in internal/. A package may import its own layer or any layer
-    # below it. See "Package Layers" in AGENTS.md.
+    # below it; internal/testutil is test-only and may import any layer.
     depguard:
       rules:
         core:
@@ -89,8 +90,19 @@ linters:
           deny:
             - pkg: github.com/Broderick-Westrope/anvil/internal/cmd
               desc: only main imports cmd
+        tests:
+          files:
+            - $test
+          deny:
+            - pkg: github.com/stretchr/testify/assert
+              desc: use require; assert only where a failure must not stop the goroutine
     gocognit:
       min-complexity: 30
+    revive:
+      rules:
+        - name: context-as-argument
+          arguments:
+            - allowTypesBefore: "*testing.T"
   disable:
     - errcheck
     - ineffassign
@@ -106,8 +118,9 @@ linters:
       - path: _test\.go
         linters: [gocognit]
       # Functions over the gocognit limit when it was enabled. Each new
-      # function must stay under it. Delete an entry once its function is
-      # back under the limit.
+      # function must stay under it; scripts/check_gocognit_exclusions.sh
+      # caps the count. Delete an entry once its function is back under the
+      # limit.
       - path: internal/ui/chat/tools\.go
         text: 'func `(\(\*baseToolMessageItem\)\.formatParametersForCopy)`'
         linters: [gocognit]

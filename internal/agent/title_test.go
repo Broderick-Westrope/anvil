@@ -11,7 +11,6 @@ import (
 	"charm.land/fantasy/providers/openrouter"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/message"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -25,7 +24,7 @@ func TestFormatConversationForTitle(t *testing.T) {
 			{Role: message.Assistant, Parts: []message.ContentPart{message.TextContent{Text: "Hi there"}}},
 		}
 		result := formatConversationForTitle(msgs)
-		assert.Equal(t, "user: Hello\nassistant: Hi there\n", result)
+		require.Equal(t, "user: Hello\nassistant: Hi there\n", result)
 	})
 
 	t.Run("all tool messages returns empty", func(t *testing.T) {
@@ -35,7 +34,7 @@ func TestFormatConversationForTitle(t *testing.T) {
 			{Role: message.Tool, Parts: []message.ContentPart{message.TextContent{Text: "more output"}}},
 		}
 		result := formatConversationForTitle(msgs)
-		assert.Empty(t, result)
+		require.Empty(t, result)
 	})
 
 	t.Run("exceeds maxTitleConversationChars", func(t *testing.T) {
@@ -52,7 +51,7 @@ func TestFormatConversationForTitle(t *testing.T) {
 	t.Run("empty input", func(t *testing.T) {
 		t.Parallel()
 		result := formatConversationForTitle(nil)
-		assert.Empty(t, result)
+		require.Empty(t, result)
 	})
 
 	t.Run("multi-byte truncation preserves valid UTF-8", func(t *testing.T) {

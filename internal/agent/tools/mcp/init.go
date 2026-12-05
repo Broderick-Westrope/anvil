@@ -162,7 +162,7 @@ func renewLock(name string) *sync.Mutex {
 	return mu
 }
 
-// State represents the current state of an MCP client
+// State represents the current state of an MCP client.
 type State int
 
 const (
@@ -190,7 +190,7 @@ func (s State) String() string {
 	}
 }
 
-// EventType represents the type of MCP event
+// EventType represents the type of MCP event.
 type EventType uint
 
 const (
@@ -201,7 +201,7 @@ const (
 	EventNeedsAuth
 )
 
-// Event represents an event in the MCP system
+// Event represents an event in the MCP system.
 type Event struct {
 	Type   EventType
 	Name   string
@@ -230,17 +230,17 @@ type ClientInfo struct {
 	NeedsAuth bool `json:"needs_auth"`
 }
 
-// SubscribeEvents returns a channel for MCP events
+// SubscribeEvents returns a channel for MCP events.
 func SubscribeEvents(ctx context.Context) <-chan pubsub.Event[Event] {
 	return broker.Subscribe(ctx)
 }
 
-// GetStates returns the current state of all MCP clients
+// GetStates returns the current state of all MCP clients.
 func GetStates() map[string]ClientInfo {
 	return states.Copy()
 }
 
-// GetState returns the state of a specific MCP client
+// GetState returns the state of a specific MCP client.
 func GetState(name string) (ClientInfo, bool) {
 	return states.Get(name)
 }
@@ -683,7 +683,7 @@ func closeSession(name string, s *ClientSession) {
 	}
 }
 
-// updateState updates the state of an MCP client and publishes an event
+// updateState updates the state of an MCP client and publishes an event.
 func updateState(name string, state State, err error, client *ClientSession, counts Counts) {
 	info := ClientInfo{
 		Name:      name,
