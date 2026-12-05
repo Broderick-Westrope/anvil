@@ -33,6 +33,7 @@ Old data stays readable without a migration:
 - Sessions an old run made (builders, `agent()` subagents) have no task call to drill into, so the TUI can't reach them; they're only readable from the database.
 - Deleting a session that ran a workflow leaves its old builder sessions orphaned, as task children already are.
 - Nothing prunes `~/.local/share/anvil/workflows/` any more.
+- Old `workflow_runs` rows left at `running` stay that way; nothing marks them interrupted or reads them.
 - ADR 0004 and ADR 0006 say goja stays in Anvil for workflows. They stay as written; goja is no longer a dependency.
 
-Design: `plans/design-2026-12-05-remove-workflows.md`.
+Design: `plans/completed/design-2026-12-05-remove-workflows.md`.
