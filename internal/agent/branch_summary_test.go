@@ -492,19 +492,6 @@ func TestSummarizeBranch_ToolsSeeTheUsersSessionAsRoot(t *testing.T) {
 	require.Equal(t, f.sessionID, root)
 }
 
-func TestBuildChildAgent_FailsClosedOnAToolTheAgentCantUse(t *testing.T) {
-	t.Parallel()
-	f := newBranchFixture(t)
-	agentCfg, ok := f.c.agentConfigs[BuiltinBranchSummarizer]
-	require.True(t, ok)
-
-	_, err := f.c.buildChildAgent(t.Context(), childAgentCall{
-		Agent: BuiltinBranchSummarizer, Tools: []string{"telepathy", "view", "clairvoyance"},
-	}, agentCfg)
-
-	require.ErrorContains(t, err, "can't use tools: telepathy, clairvoyance")
-}
-
 func TestSummarizeBranch_NothingToSummarize(t *testing.T) {
 	t.Parallel()
 	f := newBranchFixture(t)

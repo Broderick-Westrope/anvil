@@ -12,7 +12,8 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 )
 
-// childAgentDepth matches a specialist delegated to by the orchestrator.
+// childAgentDepth builds the agent as a subagent the orchestrator delegated
+// to, so it gets subagent hooks and no task tool.
 const childAgentDepth = 2
 
 // childAgentCall runs a one-off agent in a new child session, outside any
@@ -24,8 +25,8 @@ type childAgentCall struct {
 	Title           string
 	// SessionID is the ID of the child session to create.
 	SessionID string
-	// Tools, when non-nil, is the exact tool set. An unknown name or one
-	// the agent can't use is an error, never a fallback to the full set.
+	// Tools is the exact tool set; empty means none. A name the agent
+	// can't use is an error, never a fallback to the full set.
 	Tools []string
 }
 
@@ -53,8 +54,8 @@ func (c *coordinator) runChildAgent(ctx context.Context, call childAgentCall, su
 	return text, err
 }
 
-// buildChildAgent builds an agent whose tools are restricted to call.Tools
-// when set. It doesn't cache it; a caller that does must key the cache on
+// buildChildAgent builds an agent whose tools are restricted to
+// call.Tools. It doesn't cache it; a caller that does must key the cache on
 // the restriction.
 func (c *coordinator) buildChildAgent(ctx context.Context, call childAgentCall, agentCfg config.Agent) (SessionAgent, error) {
 	// MCP servers register their tools during initialisation; listing tools
@@ -66,25 +67,22 @@ func (c *coordinator) buildChildAgent(ctx context.Context, call childAgentCall, 
 	if err != nil {
 		return nil, err
 	}
-	agentTools := available
-	if call.Tools != nil {
-		byName := make(map[string]fantasy.AgentTool, len(available))
-		for _, t := range available {
-			byName[t.Info().Name] = t
+	byName := make(map[string]fantasy.AgentTool, len(available))
+	for _, t := range available {
+		byName[t.Info().Name] = t
+	}
+	agentTools := make([]fantasy.AgentTool, 0, len(call.Tools))
+	var unknown []string
+	for _, name := range call.Tools {
+		t, ok := byName[name]
+		if !ok {
+			unknown = append(unknown, name)
+			continue
 		}
-		agentTools = make([]fantasy.AgentTool, 0, len(call.Tools))
-		var unknown []string
-		for _, name := range call.Tools {
-			t, ok := byName[name]
-			if !ok {
-				unknown = append(unknown, name)
-				continue
-			}
-			agentTools = append(agentTools, t)
-		}
-		if len(unknown) > 0 {
-			return nil, fmt.Errorf("agent %q can't use tools: %s", call.Agent, strings.Join(unknown, ", "))
-		}
+		agentTools = append(agentTools, t)
+	}
+	if len(unknown) > 0 {
+		return nil, fmt.Errorf("agent %q can't use tools: %s", call.Agent, strings.Join(unknown, ", "))
 	}
 
 	sub, err := c.buildAgent(ctx, call.Agent, agentCfg, childAgentDepth, true)
