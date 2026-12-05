@@ -18,7 +18,7 @@
   - The task row in the parent's transcript showing a background child's real state.
   - The task tool's instructions.
 - Out:
-  - Background children in subagents, `anvil run`, or any session that can't be woken (Decisions).
+  - Background children in subagents, which don't see the option, and in `anvil run` or any other session that can't be woken (Decisions).
   - A tool for the parent to cancel or list its background children. The human can cancel one from its drill-in view today; add a tool when a parent is seen needing one.
   - Per-session busy checks. Phase 2 adds them; until then a running background child blocks model switching and suspend for the whole process (Design).
   - A visible notice when a shell job wake is refused. Useful, but not needed for this feature, and today's single refusal error can't tell the reasons apart.
@@ -111,9 +111,12 @@ Declined: always in the background, because of the held-back wakes, and because 
 
 ### Where is background available?
 
-**Only in sessions that can be woken: top-level sessions (`Session.Conversational()`) in the interactive TUI, when job persistence exists.** Without job persistence there's no `instance_id` for recovery. Today the waker has one gate: `EnableJobWake` turns it on only when `options.background_jobs.wake_on_event` is set, which defaults to false. That option is about shell job chatter, so the waker gets two gates instead: "the TUI is interactive", set by `EnableJobWake` regardless of the option, which child results use and which decides availability; and "shell job events wake", which follows the option as today. Otherwise background tasks would be off on a default install. The shell gate belongs in the wake decision, not in the waker's `eligible()`: `HasPending` and the check in `RunWake` count shell events only when it's on, so with the option unset a pending shell event never triggers a wake. Elsewhere, `run_in_background` is ignored and the call runs in the foreground, with the result's first line saying so. A subagent's own turn is awaited by its parent's task call, so background children would outlive the call that should report their work; `anvil run` exits after one turn, so nothing would deliver the notice. Phase 2's hosted sessions become wakeable and gain background through this same rule.
+**Only in sessions that can be woken: top-level sessions (`Session.Conversational()`) in the interactive TUI, when job persistence exists.** Without job persistence there's no `instance_id` for recovery. Today the waker has one gate: `EnableJobWake` turns it on only when `options.background_jobs.wake_on_event` is set, which defaults to false. That option is about shell job chatter, so the waker gets two gates instead: "the TUI is interactive", set by `EnableJobWake` regardless of the option, which child results use and which decides availability; and "shell job events wake", which follows the option as today. Otherwise background tasks would be off on a default install. The shell gate belongs in the wake decision, not in the waker's `eligible()`: `HasPending` and the check in `RunWake` count shell events only when it's on, so with the option unset a pending shell event never triggers a wake. Subagents never see the option. A subagent's turn is awaited by its parent's task call, so its background children would outlive the call that should report their work, and nothing wakes a subagent to deliver their results. The task tool is already built per caller (`taskTool(ctx, callerName, callerDepth)`), so subagents get a schema and description without `run_in_background` and can't ask for something that won't happen. In a top-level session that still can't be woken, such as under `anvil run`, which exits after one turn, the option is ignored and the call runs in the foreground, with the result's first line saying so. Phase 2's hosted sessions become wakeable and gain background through this same rule.
 
-Declined: refusing the call with an error, because it costs the model a step to retry the same call without the flag.
+Declined:
+- Showing subagents the option and ignoring it, because the model would plan around parallelism it doesn't get.
+- Refusing the call with an error in an unwakeable top-level session, because it costs the model a step to retry the same call without the flag.
+- Letting a subagent run background children inside its own turn: the children's results arrive at the subagent's next steps, and its turn can't end until every child has reported. That gives subagents parallelism without orphans, but it needs new code to hold a turn open and to deliver results to a subagent that has stopped calling tools, and no subagent has yet been seen needing it. It's the natural extension if one does.
 
 ### How are notices made durable and delivered once?
 
@@ -149,7 +152,8 @@ Declined: refusing the call with an error, because it costs the model a step to 
 - [ ] Esc on the parent cancels its turn; the background child keeps running, and its result still wakes the parent.
 - [ ] A completed child result wakes the parent after three shell job wakes without user input, and after a cancel. A result of a child the human cancelled does not wake it and arrives with the next user message.
 - [ ] `task` with `resume` on a running child returns at once, the child's transcript shows the message after its next step, and the child's result lists it.
-- [ ] `run_in_background=true` in a subagent or under `anvil run` runs in the foreground, and the result's first line says so.
+- [ ] A subagent's `task` tool schema and description have no `run_in_background`.
+- [ ] `run_in_background=true` under `anvil run` runs in the foreground, and the result's first line says so.
 - [ ] Killing Anvil mid-child and restarting leaves exactly one "interrupted, resume with `resume=<id>`" notice in the parent, including when the restart comes straight after the kill, and resuming continues the child with its history.
 - [ ] Killing Anvil after a child finished but before its notice was delivered: the notice is delivered after restart, once.
 - [ ] With process A running a background child on a shared DB, starting process B neither marks it interrupted nor delivers its result; A delivers it once.
