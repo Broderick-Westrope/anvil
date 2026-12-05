@@ -75,14 +75,14 @@ Documentation follows the code: the workflow sections of `README.md`, `docs/exte
 **Success Criteria:**
 - [x] After `go mod tidy`, `go.mod` no longer lists `github.com/dop251/goja` (pele-go still requires it in its own module, but not in a package Anvil imports), and `rg '"github.com/Broderick-Westrope/anvil/internal/(workflow|app/workflowhost)"|WorkflowKind|WorkflowOwner|IsWorkflow|RunTurn|submit_result' --type go -g '!internal/db/*.sql.go' -g '!internal/db/models.go'` matches nothing.
 - [x] `task lint` and `task test` pass.
-- [ ] Starting Anvil against a copy of the current global DB opens without errors, and each of the 6 sessions holding `<workflow_turn>` prompts opens in the TUI and shows them as readable messages with no raw XML.
+- [x] Starting Anvil against a copy of the current global DB opens without errors, and each of the 6 sessions holding `<workflow_turn>` prompts opens in the TUI and shows them as readable messages with no raw XML.
 - [x] A command with `workflow:` in its frontmatter shows the "workflow commands were removed" problem at load and doesn't run, and a test covers refusing any command with problems.
 - [x] `TestAwaitQueuedRunsAfterPreviousOwnerFails`, `TestAwaitBehindQueuedUserWorkRunsAfterUserTurnFails` and the test that was `TestClearingAQueueKeepsAScriptsQueuedTurn`, under its new name, still pass.
 - [x] Up-arrow prompt history in a directory where a workflow ran shows no `<workflow_turn>` XML and no duplicated prompts.
-- [ ] A branch summary on rewind still works, through the renamed child-agent path.
+- [x] A branch summary on rewind still works, through the renamed child-agent path.
 - [x] `ctrl+x` and `alt+x` no longer do anything workflow-related, and `docs/keybindings.md` has no Workflows section.
 - [x] The docs listed under Design no longer describe workflows, a new ADR records the removal, and ADR 0010 is marked superseded.
-- [ ] In claude-essentials, `/build` runs the prose build and `anvil/commands/build-prose/` no longer exists.
+- [x] In claude-essentials, `/build` runs the prose build and `anvil/commands/build-prose/` no longer exists.
 
 **Context Files:**
 - `plans/completed/design-2026-10-10-workflows.md`, `plans/completed/design-2026-10-14-workflow-run-node.md`: what workflows were for and what the run node added.
@@ -104,3 +104,4 @@ Documentation follows the code: the workflow sections of `README.md`, `docs/exte
 - The root draft stash, kept for subagent drill-ins, shrank to one stashed draft. On the way it stopped losing text put in the hidden editor while drilled in (steers a subagent hands back): that text now follows the draft when the editor returns, where before it was stashed until the next drill-in. It's the one deliberate change for sessions that never used a workflow.
 - A refused slash command now stays in the editor instead of being cleared.
 
+**Checked after merging:** with the installed build against a backup copy of the global DB, all 6 sessions opened and their 20 `<workflow_turn>` prompts rendered as "Workflow /build" turns with no raw XML. A rewind in a fresh session on the same copy offered the summarizer, ran it as a child of the session, and stored the `branch_summary` under the rewind target.
