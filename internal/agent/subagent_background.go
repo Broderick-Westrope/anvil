@@ -71,6 +71,9 @@ type backgroundCalls struct {
 	mu     sync.Mutex
 	closed bool
 	byCall map[string]*backgroundCall
+	// unwritten holds the ends of calls whose rows still say running
+	// because recording the end failed; adoption writes them.
+	unwritten map[string]unwrittenEnd
 }
 
 func (b *backgroundCalls) add(call *backgroundCall) error {
@@ -247,7 +250,13 @@ func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, chil
 	resp, _ := tc.response(err, handedOff)
 	state := backgroundState(ctx, err, resp)
 	notice := childNotice(tc.handle, entry.AgentType, entry.Description, state, resp.Content)
-	if !c.endBackgroundRow(ctx, tc, state, notice) {
+	won, err := c.endBackgroundRow(ctx, tc, state, notice)
+	if err != nil {
+		// Kept for adoption to write later, rather than holding the
+		// parent's notices or losing the result.
+		c.background.keepUnwritten(tc.id, unwrittenEnd{state: state, notice: notice, parentID: tc.params.SessionID})
+	}
+	if !won {
 		c.jobEvents.DropChildResult(tc.id)
 		return
 	}
@@ -268,18 +277,19 @@ const (
 )
 
 // endBackgroundRow records how the call ended, and reports whether this
-// process still owned it. A failed write is retried; one that never lands
-// leaves the row running, which adoption then interrupts, since no call
-// of this process runs it once it deregisters.
-func (c *coordinator) endBackgroundRow(ctx context.Context, tc *taskCall, state session.SubagentCallState, notice string) bool {
+// process still owned it. A failed write is retried a few times; the
+// error it returns when none lands leaves the row running.
+func (c *coordinator) endBackgroundRow(ctx context.Context, tc *taskCall, state session.SubagentCallState, notice string) (bool, error) {
 	ctx = context.WithoutCancel(ctx)
+	var err error
 	for attempt := range endRowAttempts {
 		if attempt > 0 {
 			// Short: the parent's notices are held until this lands.
 			time.Sleep(endRowRetryDelay)
 		}
 		writeCtx, cancel := context.WithTimeout(ctx, subagentCostTimeout)
-		won, err := c.sessions.EndBackgroundSubagentCall(writeCtx, tc.id, c.instanceID, state, notice)
+		var won bool
+		won, err = c.sessions.EndBackgroundSubagentCall(writeCtx, tc.id, c.instanceID, state, notice)
 		cancel()
 		if err != nil {
 			slog.Warn("Failed to record the end of a background task call", "call", tc.id, "attempt", attempt+1, "error", err)
@@ -288,9 +298,33 @@ func (c *coordinator) endBackgroundRow(ctx context.Context, tc *taskCall, state 
 		if !won {
 			slog.Warn("Background task call was adopted by another Anvil process; dropping its notice", "call", tc.id)
 		}
-		return won
+		return won, nil
 	}
-	return false
+	return false, err
+}
+
+// unwrittenEnd is how a call ended when its row couldn't record it.
+type unwrittenEnd struct {
+	state    session.SubagentCallState
+	notice   string
+	parentID string
+}
+
+func (b *backgroundCalls) keepUnwritten(callID string, end unwrittenEnd) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.unwritten == nil {
+		b.unwritten = make(map[string]unwrittenEnd)
+	}
+	b.unwritten[callID] = end
+}
+
+func (b *backgroundCalls) takeUnwritten(callID string) (unwrittenEnd, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	end, ok := b.unwritten[callID]
+	delete(b.unwritten, callID)
+	return end, ok
 }
 
 // backgroundState is the state a background call that ended with err and
@@ -375,6 +409,10 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 			})
 			continue
 		}
+		if end, ok := c.background.takeUnwritten(call.ID); ok {
+			c.writeUnwritten(ctx, call.ID, end)
+			continue
+		}
 		notice := interruptedNotice(call.Handle)
 		won, err := c.sessions.EndBackgroundSubagentCall(ctx, call.ID, call.InstanceID, session.SubagentCallInterrupted, notice)
 		if err != nil {
@@ -388,6 +426,21 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 		}
 		c.rollUpChildCost(ctx, call.SessionID, call.ID)
 		c.jobEvents.AddChildResult(jobevents.ChildResult{CallID: call.ID, SessionID: call.ParentSessionID, Text: notice})
+	}
+}
+
+// writeUnwritten records the end of this process's call that it failed to
+// record when the call ended, and queues its real notice. A failure keeps
+// it for the next pass.
+func (c *coordinator) writeUnwritten(ctx context.Context, callID string, end unwrittenEnd) {
+	won, err := c.sessions.EndBackgroundSubagentCall(ctx, callID, c.instanceID, end.state, end.notice)
+	if err != nil {
+		slog.Warn("Failed again to record the end of a background task call", "call", callID, "error", err)
+		c.background.keepUnwritten(callID, end)
+		return
+	}
+	if won {
+		c.jobEvents.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: end.parentID, Text: end.notice, Wakes: stateWakes(end.state)})
 	}
 }
 

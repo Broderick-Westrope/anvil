@@ -271,3 +271,28 @@ func TestBackgroundStateFollowsHowTheCallEnded(t *testing.T) {
 	require.Equal(t, session.SubagentCallFailed, backgroundState(t.Context(), errSubAgentRun{"x"}, fantasy.NewTextErrorResponse("x")))
 	require.Equal(t, session.SubagentCallFailed, backgroundState(t.Context(), nil, fantasy.NewTextErrorResponse(noTextOutput)))
 }
+
+func TestBackgroundEndWriteThatKeepsFailingIsRetriedByAdoption(t *testing.T) {
+	t.Parallel()
+	c, env, parent, store := newBackgroundCoordinator(t)
+	flaky := &flakyEnds{Service: c.sessions, fails: endRowAttempts}
+	c.sessions = flaky
+	agent := newMockAgent(testProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		return agentResultWithText("kept"), nil
+	})
+
+	_, err := c.runSubAgent(t.Context(), backgroundParams(parent.ID, "call-1", agent))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(c.RunningBackgroundTasks(parent.ID)) == 0 }, 10*time.Second, time.Millisecond)
+	got, _, _ := store.ClaimNotices(parent.ID, 5)
+	require.Empty(t, got, "nothing is delivered while the row says running")
+
+	c.AdoptBackgroundCalls(t.Context())
+
+	result := queuedResult(t, store, parent.ID)
+	require.Contains(t, result.Text, "kept", "the real result, not an interrupted notice")
+	require.True(t, result.Wakes)
+	call, err := env.sessions.GetSubagentCall(t.Context(), "msg-1$$call-1")
+	require.NoError(t, err)
+	require.Equal(t, session.SubagentCallCompleted, call.State)
+}
