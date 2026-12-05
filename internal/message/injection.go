@@ -27,6 +27,10 @@ const (
 	// InjectionKindResume is the orchestrator's prompt when it resumes a
 	// subagent.
 	InjectionKindResume InjectionKind = "resume"
+	// InjectionKindFollowUp is the orchestrator's message to a subagent
+	// that was still running when it resumed it, delivered at a step
+	// boundary.
+	InjectionKindFollowUp InjectionKind = "follow_up"
 	// InjectionKindRetry is the harness's continue message after a
 	// transient failure.
 	InjectionKindRetry InjectionKind = "retry"

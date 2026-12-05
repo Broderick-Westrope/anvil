@@ -1,0 +1,97 @@
+package agent
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"charm.land/fantasy"
+	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/stretchr/testify/require"
+)
+
+func TestFollowUpReachesARunningChildAtItsNextStep(t *testing.T) {
+	t.Parallel()
+	f := newResumeFixture(t)
+	handle := handleOf(t, f.run(t, "call-1", TaskParams{Prompt: "p", SubagentType: "helper"}).Content)
+	<-f.calls
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var attempts []SessionAgentCall
+	f.agent.runFunc = func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		attempts = append(attempts, call)
+		call.state.acceptedUserID = "persisted"
+		if len(attempts) == 1 {
+			close(started)
+			<-release
+		}
+		return agentResultWithText("ok"), nil
+	}
+	done := make(chan fantasy.ToolResponse, 1)
+	go func() { done <- f.run(t, "call-2", TaskParams{Prompt: "start", Resume: handle}) }()
+	<-started
+
+	resp := f.run(t, "call-3", TaskParams{Prompt: "also do X", Resume: handle})
+	require.False(t, resp.IsError, resp.Content)
+	require.Contains(t, resp.Content, "next step")
+	require.Contains(t, resp.Content, "subagent_id: "+handle)
+	require.Empty(t, f.c.SubagentPendingSteers(attempts[0].SessionID), "a follow-up isn't a human steer")
+
+	close(release)
+	result := <-done
+	require.Len(t, attempts, 2)
+	require.Equal(t, []message.InjectionContent{{
+		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, Text: "also do X", CallID: "msg-1$$call-2",
+	}}, attempts[1].Injections)
+	require.Contains(t, result.Content, "Injected during this run:\n- orchestrator (follow-up): also do X")
+}
+
+func TestFollowUpToAFinalisingChildRunsAsAResumeOnceItEnds(t *testing.T) {
+	t.Parallel()
+	f := newResumeFixture(t)
+	handle := handleOf(t, f.run(t, "call-1", TaskParams{Prompt: "p", SubagentType: "helper"}).Content)
+	first := <-f.calls
+
+	lease, err := f.c.leases.acquire(first.SessionID, "msg-x$$call-x", func(error) {})
+	require.NoError(t, err)
+	lease.finalise()
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		f.c.leases.release(lease)
+	}()
+
+	resp := f.run(t, "call-2", TaskParams{Prompt: "again", Resume: handle})
+	require.False(t, resp.IsError, resp.Content)
+	resumed := <-f.calls
+	require.Equal(t, message.InjectionKindResume, resumed.Injections[0].Kind)
+}
+
+func TestFollowUpCarriedByAnInterruptedAttemptIsDeliveredOnce(t *testing.T) {
+	t.Parallel()
+	followUp := message.InjectionContent{Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, Text: "x", CallID: "c"}
+	// The interrupted attempt never saved its message, so its follow-up
+	// went back to the lease.
+	lease := &subagentLease{}
+	lease.restore(returnable([]message.InjectionContent{followUp}))
+	tc := &taskCall{id: "c", lease: lease}
+
+	next := tc.afterInterrupt(SessionAgentCall{Injections: []message.InjectionContent{followUp}}, false)
+	require.Equal(t, []message.InjectionContent{followUp}, next.Injections, "delivered from the lease, not also as the restarted attempt's own")
+	require.Empty(t, lease.takePending(), "nothing is left to deliver it a second time")
+}
+
+func TestUndeliveredFollowUpsAreListedInTheResult(t *testing.T) {
+	t.Parallel()
+	c, _, parent := newSubagentCallCoordinator(t)
+	var childID string
+	agent := newMockAgent(testProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		childID = call.SessionID
+		require.NoError(t, c.leases.get(childID).followUp("too late"))
+		return nil, &fantasy.ProviderError{StatusCode: 400, Title: "bad request"}
+	})
+	resp, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
+	require.NoError(t, err)
+	require.Contains(t, resp.Content, "Follow-ups the subagent never read:\n- too late")
+	require.Empty(t, c.TakeReturnedSteers(parent.ID), "follow-ups don't go to the human's composer")
+}

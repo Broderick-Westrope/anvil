@@ -14,7 +14,6 @@ import (
 
 	"charm.land/fantasy"
 
-	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/session"
@@ -179,10 +178,10 @@ func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAge
 		cancelCall(nil)
 		c.background.remove(tc.id)
 	}
-	lease, err := c.leases.acquire(child.ID, tc.id, cancelCall)
-	if err != nil {
+	lease, refusal := c.acquireOrFollowUp(ctx, tc, child.ID, cancelCall)
+	if lease == nil {
 		abandon()
-		return runningRefusal(tc.handle), nil
+		return refusal, nil
 	}
 	tc.lease = lease
 	release := func() {
@@ -233,10 +232,7 @@ func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, chil
 	if !reserved {
 		c.jobEvents.ReserveChildResult(tc.id, tc.params.SessionID)
 	}
-	if undelivered := tc.lease.finalise(); len(undelivered) > 0 {
-		root := cmp.Or(tools.GetRootSessionFromContext(ctx), tc.params.SessionID)
-		c.handBackSteers(root, child.ID, undelivered, err)
-	}
+	c.finaliseLease(ctx, tc, err)
 	resp, _ := tc.response(err, handedOff)
 	state := backgroundState(ctx, resp)
 	notice := childNotice(tc.handle, entry.AgentType, entry.Description, state, resp.Content)

@@ -148,6 +148,8 @@ type taskCall struct {
 	costCall string
 	// background marks a call that reports through a notice.
 	background bool
+	// unreadFollowUps are follow-ups the call ended without delivering.
+	unreadFollowUps []string
 }
 
 // runSubAgent runs a task call in its child session and returns the
@@ -166,9 +168,9 @@ func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (f
 
 	callCtx, cancelCall := context.WithCancelCause(ctx)
 	defer cancelCall(nil)
-	lease, err := c.leases.acquire(child.ID, tc.id, cancelCall)
-	if err != nil {
-		return runningRefusal(tc.handle), nil
+	lease, refusal := c.acquireOrFollowUp(ctx, tc, child.ID, cancelCall)
+	if lease == nil {
+		return refusal, nil
 	}
 	defer c.leases.release(lease)
 	tc.lease = lease
@@ -179,10 +181,7 @@ func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (f
 		}
 		return c.runTaskAttempts(ctx, tc, sessionID)
 	})
-	if undelivered := lease.finalise(); len(undelivered) > 0 {
-		root := cmp.Or(tools.GetRootSessionFromContext(ctx), params.SessionID)
-		c.handBackSteers(root, child.ID, undelivered, err)
-	}
+	c.finaliseLease(ctx, tc, err)
 	if child.CallID != "" {
 		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subagentCostTimeout)
 		if finishErr := c.sessions.FinishSubagentCall(finishCtx, tc.id); finishErr != nil {
@@ -214,9 +213,58 @@ func (c *coordinator) newTaskCall(params subAgentParams) (*taskCall, childSessio
 	return tc, child, kind
 }
 
-// runningRefusal refuses a resume of a subagent another call is running.
-func runningRefusal(handle string) fantasy.ToolResponse {
-	return fantasy.NewTextErrorResponse(fmt.Sprintf("Subagent %s is running. Resume it after its current task call returns.\n\nsubagent_id: %s", handle, handle))
+// followUpFinalisingWait bounds how long a resume waits for a call that's
+// building its result to release the child.
+const followUpFinalisingWait = 10 * time.Second
+
+// acquireOrFollowUp leases the child to tc. When another call is running
+// there and tc resumes it, tc's prompt goes to that call as a follow-up
+// instead, and it returns no lease and the tool response. A call already
+// building its result is waited for, so the resume runs once it ends.
+func (c *coordinator) acquireOrFollowUp(ctx context.Context, tc *taskCall, childID string, cancelCall context.CancelCauseFunc) (*subagentLease, fantasy.ToolResponse) {
+	for {
+		lease, err := c.leases.acquire(childID, tc.id, cancelCall)
+		if err == nil {
+			return lease, fantasy.ToolResponse{}
+		}
+		if tc.params.Resume == nil {
+			return nil, fantasy.NewTextErrorResponse(fmt.Sprintf("Subagent %s is running.", childID))
+		}
+		running := c.leases.get(childID)
+		if running == nil {
+			continue
+		}
+		if running.followUp(tc.params.Prompt) == nil {
+			return nil, fantasy.NewTextResponse(fmt.Sprintf(
+				"Subagent %s is still running, so your message was queued for it. It reads the message at its next step, and its result will show what it did with it.\n\nsubagent_id: %s",
+				tc.handle, tc.handle))
+		}
+		select {
+		case <-running.done:
+		case <-ctx.Done():
+			return nil, fantasy.NewTextErrorResponse("Cancelled while waiting for subagent " + tc.handle + " to finish.")
+		case <-time.After(followUpFinalisingWait):
+			return nil, fantasy.NewTextErrorResponse(fmt.Sprintf(
+				"Subagent %s is finishing; resume it after its result arrives.\n\nsubagent_id: %s", tc.handle, tc.handle))
+		}
+	}
+}
+
+// finaliseLease stops the call taking messages. Human steers it never
+// delivered go back to the human; follow-ups are listed in its result.
+func (c *coordinator) finaliseLease(ctx context.Context, tc *taskCall, callErr error) {
+	var steers []message.InjectionContent
+	for _, inj := range tc.lease.finalise() {
+		if inj.Kind == message.InjectionKindFollowUp {
+			tc.unreadFollowUps = append(tc.unreadFollowUps, inj.Text)
+		} else {
+			steers = append(steers, inj)
+		}
+	}
+	if len(steers) > 0 {
+		root := cmp.Or(tools.GetRootSessionFromContext(ctx), tc.params.SessionID)
+		c.handBackSteers(root, tc.lease.childID, steers, callErr)
+	}
 }
 
 // response is the tool response of a call that ended with err, having
@@ -250,6 +298,9 @@ func (tc *taskCall) response(err error, handedOff string) (fantasy.ToolResponse,
 	}
 	if summary := injectionSummary(tc.lease.deliveredInjections()); summary != "" {
 		resp.Content += "\n\n" + summary
+	}
+	if len(tc.unreadFollowUps) > 0 {
+		resp.Content += "\n\nFollow-ups the subagent never read:\n- " + strings.Join(tc.unreadFollowUps, "\n- ")
 	}
 	if tc.handle != "" {
 		resp.Content += "\n\nsubagent_id: " + tc.handle
@@ -303,7 +354,7 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 	for {
 		call, err := c.subAgentCall(ctx, tc.params.Agent, sessionID, next.Prompt)
 		if err != nil {
-			tc.lease.restore(humanSteers(next.Injections))
+			tc.lease.restore(returnable(next.Injections))
 		}
 		if errors.Is(err, errRefreshSubAgentModels) {
 			return errSubAgentRun{"Failed to " + err.Error()}
@@ -325,7 +376,7 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 		} else if runErr != nil {
 			// The turn never persisted its message, so steers it carried
 			// weren't delivered.
-			tc.lease.restore(humanSteers(next.Injections))
+			tc.lease.restore(returnable(next.Injections))
 		}
 
 		if runErr == nil {
@@ -379,16 +430,23 @@ func waitBeforeResume(ctx context.Context, lease *subagentLease, delay time.Dura
 	}
 }
 
-// humanSteers returns the steers among injections, which go back to the
-// human when they aren't delivered.
-func humanSteers(injections []message.InjectionContent) []message.InjectionContent {
-	var steers []message.InjectionContent
+// returnedOnFailure reports whether inj goes back to the lease when the
+// attempt carrying it fails to deliver it: a human steer or an
+// orchestrator follow-up. Others are the call's own and are rebuilt.
+func returnedOnFailure(inj message.InjectionContent) bool {
+	return inj.Source == message.InjectionSourceHuman || inj.Kind == message.InjectionKindFollowUp
+}
+
+// returnable returns the injections that go back to the lease when they
+// aren't delivered.
+func returnable(injections []message.InjectionContent) []message.InjectionContent {
+	var back []message.InjectionContent
 	for _, inj := range injections {
-		if inj.Source == message.InjectionSourceHuman {
-			steers = append(steers, inj)
+		if returnedOnFailure(inj) {
+			back = append(back, inj)
 		}
 	}
-	return steers
+	return back
 }
 
 // injection returns a run that starts with inj, recorded against the call.
@@ -405,9 +463,7 @@ func (tc *taskCall) injection(inj message.InjectionContent) SessionAgentCall {
 // attempt had already delivered them.
 func (tc *taskCall) afterInterrupt(interrupted SessionAgentCall, accepted bool) SessionAgentCall {
 	if !accepted {
-		rest := slices.DeleteFunc(slices.Clone(interrupted.Injections), func(inj message.InjectionContent) bool {
-			return inj.Source == message.InjectionSourceHuman
-		})
+		rest := slices.DeleteFunc(slices.Clone(interrupted.Injections), returnedOnFailure)
 		if len(interrupted.Injections) == 0 || len(rest) > 0 {
 			return SessionAgentCall{Prompt: interrupted.Prompt, Injections: rest}
 		}
@@ -453,13 +509,13 @@ func (tc *taskCall) recoveryLine() string {
 }
 
 // injectionSummary lists what was injected into the child during the call.
-// The orchestrator's own resume prompt is left out. The list comes from
+// The orchestrator's own resume prompt is left out; its follow-ups aren't. The list comes from
 // what the call persisted, not from the model's context, so compaction
 // can't drop entries.
 func injectionSummary(delivered []message.InjectionContent) string {
 	var lines []string
 	for _, inj := range delivered {
-		if inj.Source != message.InjectionSourceOrchestrator {
+		if inj.Kind != message.InjectionKindResume {
 			lines = append(lines, "- "+injectionSummaryLine(inj))
 		}
 	}
@@ -481,6 +537,8 @@ func injectionSummaryLine(inj message.InjectionContent) string {
 		return "harness: asked to fix diagrams that don't render"
 	case message.InjectionKindSteer:
 		return "human (steer): " + inj.Text
+	case message.InjectionKindFollowUp:
+		return "orchestrator (follow-up): " + inj.Text
 	default:
 		// An unknown kind is labelled by its source, so nothing passes as
 		// a human message.
