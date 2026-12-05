@@ -80,9 +80,7 @@ down; don't add an exclusion.
 function that reads top to bottom as one concern stays under it; one that
 mixes concerns or grows a branch per feature doesn't. Fix it with a
 different shape (a lookup table, a state machine, a type that owns the
-rules), not by splitting it into single-use helpers. Functions already over
-the limit are listed in `.golangci.yml`; remove an entry when you bring its
-function under the limit, and never add one. A few upstream-shaped TUI
+rules), not by splitting it into single-use helpers. A few upstream-shaped TUI
 functions stay listed on purpose; see
 `docs/adr/0003-ui-complexity.md`.
 

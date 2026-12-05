@@ -49,3 +49,4 @@ jobs:
         run: |
           ./scripts/check_log_capitalization.sh
           ./scripts/check_golangci_version.sh
+          ./scripts/check_gocognit_exclusions.sh

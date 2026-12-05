@@ -118,8 +118,9 @@ linters:
       - path: _test\.go
         linters: [gocognit]
       # Functions over the gocognit limit when it was enabled. Each new
-      # function must stay under it. Delete an entry once its function is
-      # back under the limit.
+      # function must stay under it; scripts/check_gocognit_exclusions.sh
+      # caps the count. Delete an entry once its function is back under the
+      # limit.
       - path: internal/ui/chat/tools\.go
         text: 'func `(\(\*baseToolMessageItem\)\.formatParametersForCopy)`'
         linters: [gocognit]
