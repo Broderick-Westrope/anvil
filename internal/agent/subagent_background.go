@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -114,13 +113,8 @@ func (b *backgroundCalls) count() int {
 	return len(b.byCall)
 }
 
-// list returns the running calls of parentID ("" for all), oldest first.
-func (b *backgroundCalls) list(parentID string) []*backgroundCall {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.listLocked(parentID)
-}
-
+// listLocked returns the running calls of parentID ("" for all), oldest
+// first.
 func (b *backgroundCalls) listLocked(parentID string) []*backgroundCall {
 	var calls []*backgroundCall
 	for _, call := range b.byCall {
@@ -148,11 +142,17 @@ func (c *coordinator) RunningBackgroundTasks(parentSessionID string) []Backgroun
 // backgroundAvailable reports whether sessionID can run a task call in
 // the background: a top-level session in a process that can wake it.
 func (c *coordinator) backgroundAvailable(ctx context.Context, sessionID string) bool {
-	if c.interactive == nil || !c.interactive() || c.jobEvents == nil {
+	if !c.canWake() {
 		return false
 	}
 	sess, err := c.sessions.Get(ctx, sessionID)
 	return err == nil && sess.Conversational()
+}
+
+// canWake reports whether this process can wake sessions to deliver
+// background results: the interactive TUI, with a notice queue.
+func (c *coordinator) canWake() bool {
+	return c.interactive != nil && c.interactive() && c.jobEvents != nil
 }
 
 // lifetimeContext returns the context background calls run under, which
@@ -247,6 +247,8 @@ func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, chil
 	// is a no-op.
 	c.jobEvents.ReserveChildResult(tc.id, tc.params.SessionID)
 	c.finaliseLease(ctx, tc, err)
+	// A background call always has a handle, so response turns every
+	// error into a tool error and never returns one itself.
 	resp, _ := tc.response(err, handedOff)
 	state := backgroundState(ctx, err, resp)
 	notice := childNotice(tc.handle, entry.AgentType, entry.Description, state, resp.Content)
@@ -385,14 +387,11 @@ func interruptedNotice(handle, agentType, description string) string {
 	return childNotice(handle, agentType, description, session.SubagentCallInterrupted, interruptedText(handle))
 }
 
-// processID is this process's pid, stored on background rows.
-var processID = os.Getpid()
-
 // AdoptBackgroundCalls implements Coordinator.
 func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 	// A process that can't wake sessions, such as `anvil run`, leaves
 	// recovery to one that can.
-	if c.interactive == nil || !c.interactive() || c.jobEvents == nil {
+	if !c.canWake() {
 		return
 	}
 	calls, err := c.sessions.ListUndeliveredBackgroundCalls(ctx)

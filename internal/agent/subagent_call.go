@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -235,7 +236,9 @@ func (c *coordinator) acquireOrFollowUp(ctx context.Context, tc *taskCall, child
 			return lease, fantasy.ToolResponse{}
 		}
 		if tc.params.Resume == nil {
-			return nil, fantasy.NewTextErrorResponse(fmt.Sprintf("Subagent %s is running.", childID))
+			// A new call's child session is its own, so only a repeated
+			// tool call ID gets here.
+			return nil, fantasy.NewTextErrorResponse("This task call is already running.")
 		}
 		running := c.leases.get(childID)
 		if running == nil {
@@ -356,7 +359,7 @@ func (c *coordinator) recordTaskCall(ctx context.Context, tc *taskCall, sessionI
 	}
 	link := session.SubagentCall{ID: tc.id, SessionID: sessionID, Kind: kind}
 	if tc.background {
-		link.Background, link.State, link.InstanceID, link.Pid = true, session.SubagentCallRunning, c.instanceID, processID
+		link.Background, link.State, link.InstanceID, link.Pid = true, session.SubagentCallRunning, c.instanceID, os.Getpid()
 		link.InstanceStartToken = jobstore.SelfStartToken
 	}
 	if err := c.sessions.CreateSubagentCall(ctx, link); err != nil {
@@ -534,9 +537,9 @@ func (tc *taskCall) recoveryLine() string {
 }
 
 // injectionSummary lists what was injected into the child during the call.
-// The orchestrator's own resume prompt is left out; its follow-ups aren't. The list comes from
-// what the call persisted, not from the model's context, so compaction
-// can't drop entries.
+// The orchestrator's own resume prompt is left out; its follow-ups aren't.
+// The list comes from what the call persisted, not from the model's
+// context, so compaction can't drop entries.
 func injectionSummary(delivered []message.InjectionContent) string {
 	var lines []string
 	for _, inj := range delivered {
