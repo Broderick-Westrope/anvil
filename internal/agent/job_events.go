@@ -26,8 +26,9 @@ const maxConsecutiveWakes = 3
 
 // maxExemptWakes bounds the wakes for finished background results, which
 // get past maxConsecutiveWakes and a cancel, so a parent that keeps
-// starting children from its wakes can't run unattended forever.
-const maxExemptWakes = 10
+// starting children from its wakes can't run unattended for long, even
+// after Esc.
+const maxExemptWakes = 3
 
 // deliverJobEvents claims up to five pending notices for the session,
 // background subagent results first, persists them as one job_event

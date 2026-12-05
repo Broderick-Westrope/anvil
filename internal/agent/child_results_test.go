@@ -229,3 +229,8 @@ func TestExemptWakesHaveTheirOwnCap(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, wake(maxExemptWakes+1), "user input resets the cap")
 }
+
+func TestExemptWakeCapMatchesTheShellCap(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, maxConsecutiveWakes, maxExemptWakes, "Esc stops a parent that keeps starting children after this many wakes")
+}
