@@ -391,3 +391,30 @@ func TestJobWaker_NonWakingChildResultWaits(t *testing.T) {
 	tries, _ := f.checkNow(t, topSession)
 	require.Zero(t, tries)
 }
+
+// adoptRecorder records adoption passes.
+type adoptRecorder struct {
+	agent.Coordinator
+	adopted chan struct{}
+}
+
+func (a *adoptRecorder) AdoptBackgroundCalls(context.Context) { a.adopted <- struct{}{} }
+
+func TestEnableJobWake_AdoptsOrphanedBackgroundCallsAtOnce(t *testing.T) {
+	t.Parallel()
+	store, err := config.Init(t.TempDir(), "", false)
+	require.NoError(t, err)
+	rec := &adoptRecorder{adopted: make(chan struct{}, 1)}
+	app := &App{
+		config: store, jobWaker: newJobWaker(jobevents.NewStore(nil), fakeSessions{}),
+		AgentCoordinator: rec, jobs: &jobLifecycle{}, globalCtx: t.Context(),
+	}
+
+	app.EnableJobWake()
+
+	select {
+	case <-rec.adopted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a restart straight after a crash waits a heartbeat for its interrupted notices")
+	}
+}

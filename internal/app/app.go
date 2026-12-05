@@ -638,9 +638,7 @@ func (app *App) InitOrchestratorAgent(ctx context.Context) error {
 	}
 	app.jobWaker.setAgent(app.AgentCoordinator)
 	if app.jobs != nil {
-		coord := app.AgentCoordinator
-		coord.AdoptBackgroundCalls(ctx)
-		app.jobs.setOnTick(coord.AdoptBackgroundCalls)
+		app.jobs.setOnTick(app.AgentCoordinator.AdoptBackgroundCalls)
 	}
 	app.reviewCompleter.set(app.AgentCoordinator)
 	setupSubscriber(app.eventsCtx, app.serviceEventsWG, "subagent-steers", app.AgentCoordinator.SubscribeSubagentEvents, app.events)
@@ -720,6 +718,12 @@ func (app *App) EnableJobWake() {
 	app.jobWaker.shellWakes.Store(app.config.Config().Options.WakeOnJobEvent())
 	app.jobWaker.enabled.Store(true)
 	app.jobWaker.trigger("")
+	// Only a process that can wake sessions adopts the background calls
+	// of dead ones, so the first pass waits for this rather than the
+	// next heartbeat.
+	if app.jobs != nil && app.AgentCoordinator != nil {
+		go app.AgentCoordinator.AdoptBackgroundCalls(app.globalCtx)
+	}
 }
 
 // SetComposerState tells the job waker whether a session is open in the
