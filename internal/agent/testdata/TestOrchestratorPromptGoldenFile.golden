@@ -339,7 +339,7 @@ Today's date: 1/1/2025
   </skill>
   <skill>
     <name>finishing-a-development-branch</name>
-    <description>Lands or wraps up work on a feature branch in a linked worktree: verifies tests, then merges locally, opens a PR, keeps the branch, or discards it, and cleans up the worktree with wtp. Use when implementation is done and the user wants to merge, open a PR or a stack of PRs, or clean up a branch or worktree.</description>
+    <description>Lands or wraps up work on a feature branch in a linked worktree: verifies tests, then merges locally, opens a PR, lands a PR (CI green, merge, install, clean up), keeps the branch, or discards it. Use when implementation is done and the user wants to merge, open a PR or a stack of PRs, land work, or clean up a branch or worktree.</description>
     <type>builtin</type>
   </skill>
   <skill>

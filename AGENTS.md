@@ -30,6 +30,7 @@
 ## Build and test
 
 - `task --list` shows the build, test, lint and format tasks. `go test ./<pkg> -update` regenerates golden files.
+- Install: `task install` from the root checkout once the change is on `main`.
 - After a behaviour change passes unit tests, build the binary and drive it through the `terminal` MCP to confirm it works in a real session; load the `tui-manual-testing` skill for how.
 - Don't run mutation testing locally: it takes about ten minutes and saturates the machine. The CI `mutation` check runs [gremlins](https://gremlins.dev) on the Go lines a PR changes; read its output after pushing and add tests for any mutant it lists.
 

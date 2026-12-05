@@ -1,6 +1,6 @@
 ---
 name: finishing-a-development-branch
-description: "Lands or wraps up work on a feature branch in a linked worktree: verifies tests, then merges locally, opens a PR, keeps the branch, or discards it, and cleans up the worktree with wtp. Use when implementation is done and the user wants to merge, open a PR or a stack of PRs, or clean up a branch or worktree."
+description: "Lands or wraps up work on a feature branch in a linked worktree: verifies tests, then merges locally, opens a PR, lands a PR (CI green, merge, install, clean up), keeps the branch, or discards it. Use when implementation is done and the user wants to merge, open a PR or a stack of PRs, land work, or clean up a branch or worktree."
 ---
 
 # Finishing a Development Branch
@@ -30,11 +30,12 @@ Work on <branch> is complete. What would you like to do?
 
 1. Merge into <base> locally
 2. Push and open a pull request
-3. Keep the branch as-is
-4. Discard this work
+3. Land it: open a pull request, get CI green, merge, install and clean up
+4. Keep the branch as-is
+5. Discard this work
 ```
 
-Choosing option 1, 2 or 4 is the user's explicit permission to commit to the base branch, push, or delete work, as that option describes. Nothing else is.
+Choosing option 1, 2, 3 or 5 is the user's explicit permission to commit to the base branch, push, merge, or delete work, as that option describes. Nothing else is. "Make PRs, get green, merge, install, cleanup" and "land it" mean option 3, for every branch the work produced.
 
 ## 4. Do It
 
@@ -63,11 +64,25 @@ cd "$path" && gh pr create --title "<title>" --body "<body>"
 
 Write the title and body as described in `<pull_requests>`, which defers to the repository's PR conventions. Keep the worktree: the PR may need more commits.
 
-### Option 3: Keep As-Is
+### Option 3: Land It
+
+The user chose this up front, so a failing check is yours to fix and push again without asking, unless the fix would change what the PR does or needs a decision from them.
+
+1. Push and open the PR as in Option 2, and start a CI watcher as described in `<ci_checks>`.
+2. When a check fails, read only the failing log, fix the cause in `$path`, run the same check locally, commit, push, and watch again. Repeat until every check passes.
+3. Merge with the method the repository allows (`gh repo view --json squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed`), for example `gh pr merge <number> --squash`. If the merge is blocked only by required reviews (`gh pr view <number> --json reviewDecision,mergeStateStatus` shows `reviewDecision` `REVIEW_REQUIRED` and `mergeStateStatus` `BLOCKED` with every check passing), stop here: report the PR as green and waiting for review, and keep the worktree. Never bypass a required review with `--admin`.
+4. With several branches, land them one at a time. After each merge, rebase the next onto the new base, rerun its tests and linters locally, `git push --force-with-lease`, and watch its CI again, since the base it was checked against has changed.
+5. Fast-forward the root worktree: `git -C "$root" pull --ff-only`.
+6. Install: run the install step the repository's memory file names. If it names none, skip this and say so.
+7. Clean up: `cd "$root" && wtp remove <branch>`, then `git push origin --delete <branch>` unless GitHub already deleted it. If `wtp remove` refuses because a squash-merged branch looks unmerged, check `gh pr view <number> --json state` says `MERGED` before using `--force-branch`.
+
+Report each merged PR's URL, what was installed, and every fix pushed to get CI green.
+
+### Option 4: Keep As-Is
 
 Report the branch name and worktree path. Change nothing.
 
-### Option 4: Discard
+### Option 5: Discard
 
 Confirm first, listing exactly what will be lost:
 
@@ -121,5 +136,6 @@ Report the layers and each layer's worktree path. Change nothing.
 |---|---|---|---|---|
 | 1. Merge locally | Fast-forwarded | No | Removed | Deleted |
 | 2. Open PR | Unchanged | Yes | Kept | Kept |
-| 3. Keep | Unchanged | No | Kept | Kept |
-| 4. Discard | Unchanged | No | Removed | Deleted (forced) |
+| 3. Land | Merged on GitHub, root fast-forwarded | Yes | Removed | Deleted |
+| 4. Keep | Unchanged | No | Kept | Kept |
+| 5. Discard | Unchanged | No | Removed | Deleted (forced) |
