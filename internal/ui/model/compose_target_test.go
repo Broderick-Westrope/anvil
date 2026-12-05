@@ -239,3 +239,20 @@ func TestAStashedDraftDoesntFollowTheUserToAnotherSession(t *testing.T) {
 	f.press(tea.KeyPressMsg{Code: tea.KeyEnd})
 	require.NotContains(t, f.u.textarea.Value(), "for session one")
 }
+
+// Steers a subagent hands back while the user is still in its drill-in go
+// to the hidden editor; they're kept after the user's draft on the way out.
+func TestTextRestoredWhileDrilledInFollowsTheDraft(t *testing.T) {
+	t.Parallel()
+
+	f := newUIFixture(t)
+	f.u.textarea.SetValue("mine")
+	_, cmd := f.u.Update(util.AgentDrillInMsg{SessionID: "msg$$agent1", Label: "explorer"})
+	f.run(cmd)
+	uiHost{f.u}.RestoreToComposer("try the other file")
+
+	f.u.focus = uiFocusMain
+	f.press(tea.KeyPressMsg{Code: tea.KeyLeft})
+	require.Empty(t, f.u.drillStack)
+	require.Equal(t, "mine\n\ntry the other file", f.u.textarea.Value())
+}

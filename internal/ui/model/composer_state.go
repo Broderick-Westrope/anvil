@@ -18,8 +18,8 @@ func (m *UI) currentComposerSignal() composerSignal {
 	if m.isDrilledIn() {
 		// Browsing a drill-in is still using the user's own session, with
 		// the draft kept for it.
-		root := m.drafts["root"]
-		hasDraft = root.text != "" || !root.attachments.IsEmpty()
+		root := m.stashedDraft
+		hasDraft = root != nil && (root.text != "" || !root.attachments.IsEmpty())
 	} else {
 		hasDraft = m.textarea.Value() != "" || (m.attachments != nil && m.attachments.HasContent())
 	}

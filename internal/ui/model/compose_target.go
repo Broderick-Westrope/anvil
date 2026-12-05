@@ -26,49 +26,60 @@ type composerDraft struct {
 	attachments attachments.Draft
 }
 
-// syncDraft stashes the root session's unsent draft, text and attachments,
-// while a drill-in hides the editor, and puts it back once the editor is
-// shown again.
+// syncDraft puts the root session's unsent draft, text and attachments,
+// aside while a drill-in hides the editor, and back once it's shown again,
+// ahead of anything put in the hidden editor meanwhile, such as steers a
+// subagent handed back. A stashed draft belongs to the root session it was
+// written in; once the root is another session, it's dropped rather than
+// turning up there.
 func (m *UI) syncDraft() {
-	// The root draft stashed while drilled in belongs to the root session
-	// it was written in; once the root is another session, it's dropped
-	// rather than turning up there.
 	rootID := ""
 	if m.hasSession() {
 		rootID = m.session.ID
 	}
-	if rootID != m.draftsRoot {
-		delete(m.drafts, "root")
-		m.draftsRoot = rootID
+	if rootID != m.draftRoot {
+		m.stashedDraft = nil
+		m.draftRoot = rootID
 	}
-	from, to := m.composeFor, "root"
-	if m.isDrilledIn() {
-		to = "none"
-	}
-	if from == "" {
-		from = "root"
-	}
-	m.composeFor = to
-	if from == to {
+	drilled := m.isDrilledIn()
+	if drilled == m.draftStashed {
 		return
 	}
-	if m.drafts == nil {
-		m.drafts = map[string]composerDraft{}
+	m.draftStashed = drilled
+	if drilled {
+		draft := composerDraft{text: m.textarea.Value()}
+		if m.attachments != nil {
+			draft.attachments = m.attachments.Take()
+		}
+		m.stashedDraft = &draft
+		m.setEditorText("")
+		return
 	}
-	draft := composerDraft{text: m.textarea.Value()}
+	draft := m.stashedDraft
+	m.stashedDraft = nil
+	if draft == nil {
+		return
+	}
+	text := draft.text
+	if added := m.textarea.Value(); added != "" {
+		if text != "" {
+			text += "\n\n"
+		}
+		text += added
+	}
+	m.setEditorText(text)
 	if m.attachments != nil {
-		draft.attachments = m.attachments.Take()
+		m.attachments.Put(draft.attachments)
 	}
-	m.drafts[from] = draft
-	next := m.drafts[to]
-	delete(m.drafts, to)
+}
+
+// setEditorText replaces the editor's text, relaying out if its height
+// changed.
+func (m *UI) setEditorText(text string) {
 	prevHeight := m.textarea.Height()
-	m.textarea.SetValue(next.text)
+	m.textarea.SetValue(text)
 	if m.textarea.Height() != prevHeight {
 		m.updateLayoutAndSize()
-	}
-	if m.attachments != nil {
-		m.attachments.Put(next.attachments)
 	}
 }
 

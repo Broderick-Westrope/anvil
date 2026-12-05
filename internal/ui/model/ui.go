@@ -341,12 +341,12 @@ type UI struct {
 	customCommands []commands.CustomCommand
 	mcpPrompts     []commands.MCPPrompt
 
-	// drafts keeps the root session's unsent editor text while a drill-in
-	// hides the editor; composeFor is where the editor last sent to.
-	drafts     map[string]composerDraft
-	composeFor string
-	// draftsRoot is the root session the stashed root draft was written in.
-	draftsRoot string
+	// stashedDraft is the root session's unsent draft, put aside while a
+	// drill-in hides the editor (draftStashed); draftRoot is the root
+	// session it was written in.
+	stashedDraft *composerDraft
+	draftStashed bool
+	draftRoot    string
 	// features are the fork features routed to from the dispatchers.
 	features features
 
