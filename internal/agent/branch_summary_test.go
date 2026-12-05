@@ -475,6 +475,36 @@ func TestSummarizeBranch_CancelStoresNothing(t *testing.T) {
 	require.Zero(t, f.c.admission.held[f.sessionID])
 }
 
+// The summarizer runs in a child session, but hooks and bash key on the
+// user's session, so that's the root its tools see.
+func TestSummarizeBranch_ToolsSeeTheUsersSessionAsRoot(t *testing.T) {
+	t.Parallel()
+	f := newBranchFixture(t)
+	var root any
+	f.setSummarizer(func(ctx context.Context, _ SessionAgentCall) (*fantasy.AgentResult, error) {
+		root = ctx.Value(tools.RootSessionIDContextKey)
+		return agentResultWithText("## Outcome\nItem 1 done."), nil
+	})
+
+	_, err := f.c.SummarizeBranch(t.Context(), f.request())
+
+	require.NoError(t, err)
+	require.Equal(t, f.sessionID, root)
+}
+
+func TestBuildChildAgent_FailsClosedOnAToolTheAgentCantUse(t *testing.T) {
+	t.Parallel()
+	f := newBranchFixture(t)
+	agentCfg, ok := f.c.agentConfigs[BuiltinBranchSummarizer]
+	require.True(t, ok)
+
+	_, err := f.c.buildChildAgent(t.Context(), childAgentCall{
+		Agent: BuiltinBranchSummarizer, Tools: []string{"telepathy", "view", "clairvoyance"},
+	}, agentCfg)
+
+	require.ErrorContains(t, err, "can't use tools: telepathy, clairvoyance")
+}
+
 func TestSummarizeBranch_NothingToSummarize(t *testing.T) {
 	t.Parallel()
 	f := newBranchFixture(t)

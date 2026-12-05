@@ -513,3 +513,38 @@ func TestConversational(t *testing.T) {
 	require.True(t, Session{}.Conversational(), "a top-level session")
 	require.False(t, Session{ParentSessionID: "p"}.Conversational(), "a child session")
 }
+
+// Older workflow runs left child sessions with their workflow columns set.
+// They read and delete like any child session, and deleting the session
+// that ran the workflow leaves them be.
+func TestAnOldWorkflowSessionReadsAndDeletesLikeAnyChild(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Cleanup(func() {
+		require.NoError(t, db.Release(dataDir))
+		db.ResetPool()
+	})
+	conn, err := db.Connect(t.Context(), dataDir)
+	require.NoError(t, err)
+	sessions := NewService(db.New(conn), conn)
+
+	invoker, err := sessions.Create(t.Context(), "invoker", "/tmp/project")
+	require.NoError(t, err)
+	builder, err := sessions.CreateTaskSession(t.Context(), "builder", invoker.ID, "/build approach 1")
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(),
+		`UPDATE sessions SET workflow_run_id = 'run-1', workflow_seq = 3, workflow_kind = 'session', forked_from_message_id = 'msg-1' WHERE id = ?`,
+		builder.ID)
+	require.NoError(t, err)
+
+	got, err := sessions.Get(t.Context(), builder.ID)
+	require.NoError(t, err)
+	require.Equal(t, invoker.ID, got.ParentSessionID)
+	require.False(t, got.Conversational())
+
+	require.NoError(t, sessions.Delete(t.Context(), invoker.ID))
+	_, err = sessions.Get(t.Context(), builder.ID)
+	require.NoError(t, err, "the old builder is left orphaned, as task children are")
+	require.NoError(t, sessions.Delete(t.Context(), builder.ID))
+	_, err = sessions.Get(t.Context(), builder.ID)
+	require.Error(t, err)
+}
