@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -225,4 +227,35 @@ func TestAppendBackgroundTasksSection(t *testing.T) {
 		"These subagents are still running in the background. Their results arrive as notices on their own; send one a follow-up with `task` and `resume`.\n"+
 		"- fixer-3a2f (fixer): Fix the bug (running 4m00s)\n"+
 		"- reviewer-91c0 (reviewer): Review (running 30s)", got)
+}
+
+// flakyEnds fails the first n background end writes.
+type flakyEnds struct {
+	session.Service
+	mu    sync.Mutex
+	fails int
+}
+
+func (f *flakyEnds) EndBackgroundSubagentCall(ctx context.Context, id, instanceID string, state session.SubagentCallState, result string) (bool, error) {
+	f.mu.Lock()
+	fail := f.fails > 0
+	f.fails--
+	f.mu.Unlock()
+	if fail {
+		return false, errors.New("database is locked")
+	}
+	return f.Service.EndBackgroundSubagentCall(ctx, id, instanceID, state, result)
+}
+
+func TestBackgroundEndWriteIsRetried(t *testing.T) {
+	t.Parallel()
+	c, _, parent, store := newBackgroundCoordinator(t)
+	c.sessions = &flakyEnds{Service: c.sessions, fails: 2}
+	agent := newMockAgent(testProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		return agentResultWithText("kept"), nil
+	})
+
+	_, err := c.runSubAgent(t.Context(), backgroundParams(parent.ID, "call-1", agent))
+	require.NoError(t, err)
+	require.Contains(t, queuedResult(t, store, parent.ID).Text, "kept")
 }

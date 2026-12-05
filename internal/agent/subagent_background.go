@@ -94,6 +94,12 @@ func (b *backgroundCalls) remove(callID string) {
 	delete(b.byCall, callID)
 }
 
+func (b *backgroundCalls) has(callID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.byCall[callID] != nil
+}
+
 func (b *backgroundCalls) count() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -243,21 +249,32 @@ func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, chil
 	c.jobEvents.CompleteChildResult(tc.id, notice, state == session.SubagentCallCompleted || state == session.SubagentCallFailed)
 }
 
+// endRowAttempts is how many times a call tries to record its end.
+const endRowAttempts = 3
+
 // endBackgroundRow records how the call ended, and reports whether this
-// process still owned it. A call another process adopted, or whose row
-// couldn't be written, leaves its notice to restart recovery.
+// process still owned it. A failed write is retried; one that never lands
+// leaves the row running, which adoption then interrupts, since no call
+// of this process runs it once it deregisters.
 func (c *coordinator) endBackgroundRow(ctx context.Context, tc *taskCall, state session.SubagentCallState, notice string) bool {
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subagentCostTimeout)
-	defer cancel()
-	won, err := c.sessions.EndBackgroundSubagentCall(writeCtx, tc.id, c.instanceID, state, notice)
-	if err != nil {
-		slog.Warn("Failed to record the end of a background task call", "call", tc.id, "error", err)
-		return false
+	ctx = context.WithoutCancel(ctx)
+	for attempt := range endRowAttempts {
+		if attempt > 0 {
+			time.Sleep(c.backoffFor(attempt - 1))
+		}
+		writeCtx, cancel := context.WithTimeout(ctx, subagentCostTimeout)
+		won, err := c.sessions.EndBackgroundSubagentCall(writeCtx, tc.id, c.instanceID, state, notice)
+		cancel()
+		if err != nil {
+			slog.Warn("Failed to record the end of a background task call", "call", tc.id, "attempt", attempt+1, "error", err)
+			continue
+		}
+		if !won {
+			slog.Warn("Background task call was adopted by another Anvil process; dropping its notice", "call", tc.id)
+		}
+		return won
 	}
-	if !won {
-		slog.Warn("Background task call was adopted by another Anvil process; dropping its notice", "call", tc.id)
-	}
-	return won
+	return false
 }
 
 // backgroundState is the state a background call that returned resp is
@@ -319,8 +336,12 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 		return
 	}
 	for _, call := range calls {
-		if call.InstanceID == c.instanceID || !jobstore.InstanceDead(call.InstanceID, call.Pid, c.instanceID) ||
-			c.jobEvents.HasChildResult(call.ID) {
+		// A live call owns the row: one in a live process, but in this
+		// process only while registered. An unregistered row of this
+		// process is an orphan, such as after a failed end-of-call write.
+		owned := !jobstore.InstanceDead(call.InstanceID, call.Pid, c.instanceID) &&
+			(call.InstanceID != c.instanceID || c.background.has(call.ID))
+		if owned || c.jobEvents.HasChildResult(call.ID) {
 			continue
 		}
 		if call.State != session.SubagentCallRunning {

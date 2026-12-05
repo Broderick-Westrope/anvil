@@ -79,6 +79,7 @@ func TestAdoptLeavesLiveInstancesAlone(t *testing.T) {
 	c, env, parent, store := newBackgroundCoordinator(t)
 	live, _ := backgroundRow(t, env, parent.ID, "msg-1$$call-1", "other", os.Getppid())
 	own, _ := backgroundRow(t, env, parent.ID, "msg-2$$call-2", testInstanceID, os.Getpid())
+	require.NoError(t, c.background.add(&backgroundCall{BackgroundTask: BackgroundTask{CallID: own, ParentSessionID: parent.ID}}))
 
 	c.AdoptBackgroundCalls(t.Context())
 
@@ -100,4 +101,18 @@ func TestAdoptTreatsThisPidUnderAnotherInstanceAsDead(t *testing.T) {
 
 	results, _, _ := store.ClaimNotices(parent.ID, 5)
 	require.Len(t, results, 1)
+}
+
+func TestAdoptInterruptsThisInstancesUnregisteredRunningCalls(t *testing.T) {
+	t.Parallel()
+	c, env, parent, store := newBackgroundCoordinator(t)
+	id, _ := backgroundRow(t, env, parent.ID, "msg-1$$call-1", testInstanceID, os.Getpid())
+
+	c.AdoptBackgroundCalls(t.Context())
+
+	results, _, _ := store.ClaimNotices(parent.ID, 5)
+	require.Len(t, results, 1, "a row this process runs no call for is an orphan")
+	call, err := env.sessions.GetSubagentCall(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, session.SubagentCallInterrupted, call.State)
 }
