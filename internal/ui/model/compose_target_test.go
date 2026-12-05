@@ -256,3 +256,23 @@ func TestTextRestoredWhileDrilledInFollowsTheDraft(t *testing.T) {
 	require.Empty(t, f.u.drillStack)
 	require.Equal(t, "mine\n\ntry the other file", f.u.textarea.Value())
 }
+
+func TestTheEditorTakesItsRoomOnlyOutsideADrillIn(t *testing.T) {
+	t.Parallel()
+
+	f := newUIFixture(t)
+	require.Equal(t, f.u.textarea.Height()+editorHeightMargin, f.u.generateLayout(120, 40).editor.Dy())
+
+	f.openSubagent()
+	require.Zero(t, f.u.generateLayout(120, 40).editor.Dy())
+}
+
+func TestThePillsTakeNoRoomWithNothingToShow(t *testing.T) {
+	t.Parallel()
+
+	f := newUIFixture(t)
+	require.Zero(t, f.u.pillsAreaHeight(), "no todos and nothing queued")
+
+	f.u.promptQueue = 1
+	require.Positive(t, f.u.pillsAreaHeight())
+}
