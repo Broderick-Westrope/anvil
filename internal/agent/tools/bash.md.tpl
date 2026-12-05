@@ -10,7 +10,7 @@ Common shell builtins and core utils available on Windows.
 1. Directory Verification: If creating directories/files, use the ls tool to verify parent exists
 2. Security Check: Banned commands ({{ .BannedCommands }}) return error - explain to user. Safe read-only commands execute without prompts
 3. Command Execution: Execute with proper quoting, capture output
-4. Auto-Background: Commands exceeding 1 minute (default) automatically move to background and return shell ID; for commands known to be slow whose result you need before continuing, raise the threshold up to 600 seconds via `auto_background_after`
+4. Auto-Background: Commands exceeding 1 minute (default) automatically move to background and return shell ID; for commands known to be slow whose result you need before continuing, raise the threshold up to {{ .MaxAutoBackgroundAfter }} seconds via `auto_background_after`
 5. Output Processing: Truncate if exceeds {{ .MaxOutputLength }} characters. The truncation marker names a file holding the complete output - read it with the view tool when the omitted middle matters
 6. Return Result: Include errors, metadata with <cwd></cwd> tags
 </execution_steps>
@@ -19,8 +19,7 @@ Common shell builtins and core utils available on Windows.
 - Command required, working_dir optional (defaults to current directory)
 - IMPORTANT: Use the grep and glob tools (or the task tool for broad searches) instead of 'find'/'grep'. Use the view and ls tools instead of 'cat'/'head'/'tail'/'ls'
 - Chain with ';' or '&&', avoid newlines except in quoted strings
-- Each command runs in independent shell (no state persistence between calls)
-- Prefer absolute paths over 'cd' (use 'cd' only if user explicitly requests)
+- Each command runs in independent shell (no state persistence between calls), so a `cd` doesn't carry over; to run in another directory set working_dir (or use `git -C <dir>`) instead of starting the command with `cd`
 {{- if .RgAvailable }}
 - Ripgrep (`rg`) is available; prefer it over `grep` for faster, more intuitive searching
 {{- end }}

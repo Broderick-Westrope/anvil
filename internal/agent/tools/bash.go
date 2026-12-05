@@ -58,6 +58,7 @@ const (
 	BashToolName = "bash"
 
 	DefaultAutoBackgroundAfter = 60 // Commands taking longer automatically become background jobs
+	MaxAutoBackgroundAfter     = 600
 	MaxOutputLength            = 30000
 	BashNoOutput               = "no output"
 )
@@ -71,9 +72,10 @@ var bashDescriptionTpl = template.Must(
 )
 
 type bashDescriptionData struct {
-	BannedCommands  string
-	MaxOutputLength int
-	RgAvailable     bool
+	BannedCommands         string
+	MaxOutputLength        int
+	MaxAutoBackgroundAfter int
+	RgAvailable            bool
 	// WakeOnJobEvents reports whether an idle session is woken when its
 	// background jobs finish, so the agent can end its turn instead of
 	// blocking on a long-running job such as a CI watcher.
@@ -157,10 +159,11 @@ func bashDescription(wakeOnJobEvents bool) string {
 	bannedCommandsStr := strings.Join(bannedCommands, ", ")
 	var out bytes.Buffer
 	if err := bashDescriptionTpl.Execute(&out, bashDescriptionData{
-		BannedCommands:  bannedCommandsStr,
-		MaxOutputLength: MaxOutputLength,
-		RgAvailable:     getRg() != "",
-		WakeOnJobEvents: wakeOnJobEvents,
+		BannedCommands:         bannedCommandsStr,
+		MaxOutputLength:        MaxOutputLength,
+		MaxAutoBackgroundAfter: MaxAutoBackgroundAfter,
+		RgAvailable:            getRg() != "",
+		WakeOnJobEvents:        wakeOnJobEvents,
 	}); err != nil {
 		// this should never happen.
 		panic("failed to execute bash description template: " + err.Error())
@@ -406,7 +409,7 @@ func newBashLaunch(params BashParams, spillDir string) bashLaunch {
 			},
 		}
 	}
-	autoBackgroundAfter := cmp.Or(params.AutoBackgroundAfter, DefaultAutoBackgroundAfter)
+	autoBackgroundAfter := min(cmp.Or(params.AutoBackgroundAfter, DefaultAutoBackgroundAfter), MaxAutoBackgroundAfter)
 	autoBackgroundThreshold := time.Duration(autoBackgroundAfter) * time.Second
 	return bashLaunch{
 		origin:   shell.OriginAuto,

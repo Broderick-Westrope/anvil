@@ -65,16 +65,21 @@ type lsDescriptionData struct {
 	MaxFiles int
 }
 
-func lsDescription() string {
+func lsDescription(lsConfig config.ToolLs) string {
 	return renderTemplate(lsDescriptionTpl, lsDescriptionData{
-		MaxFiles: maxLSFiles,
+		MaxFiles: lsMaxFiles(lsConfig),
 	})
+}
+
+func lsMaxFiles(lsConfig config.ToolLs) int {
+	_, limit := lsConfig.Limits()
+	return cmp.Or(limit, maxLSFiles)
 }
 
 func NewLsTool(permissions permission.Service, workingDir string, lsConfig config.ToolLs) fantasy.AgentTool {
 	return fantasy.NewAgentTool(
 		LSToolName,
-		lsDescription(),
+		lsDescription(lsConfig),
 		func(ctx context.Context, params LSParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			searchPath, err := fsext.Expand(cmp.Or(params.Path, workingDir))
 			if err != nil {
@@ -139,8 +144,8 @@ func ListDirectoryTree(searchPath string, params LSParams, lsConfig config.ToolL
 		return "", LSResponseMetadata{}, fmt.Errorf("path does not exist: %s", searchPath)
 	}
 
-	depth, limit := lsConfig.Limits()
-	maxFiles := cmp.Or(limit, maxLSFiles)
+	depth, _ := lsConfig.Limits()
+	maxFiles := lsMaxFiles(lsConfig)
 	files, truncated, err := fsext.ListDirectory(
 		searchPath,
 		params.Ignore,

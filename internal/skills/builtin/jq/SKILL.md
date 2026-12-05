@@ -90,7 +90,7 @@ jq -n --arg msg hello '{"message": $msg}'
 
 ## Tips
 
-- Pipe jq output to other commands: `jq -r '.url' data.json | xargs curl`
+- Pipe jq output to other commands: `jq -r '.files[]' data.json | xargs wc -l`
 - Chain filters with `|` inside the expression, not shell pipes.
 - Use `try` to suppress errors on missing keys: `jq 'try .foo.bar'`
 - Use `// "default"` for fallback values: `jq '.name // "unknown"'`

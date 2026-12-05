@@ -62,7 +62,7 @@ path="$(wtp cd <branch>)"
 ```
 
 - Pass absolute paths under `$path` to `view`, `edit`, `write` and the other file tools.
-- Start each bash command with `cd "$path" &&`, or use `git -C "$path" ...`, or `wtp exec <branch> -- <command> [args...]`.
+- Set the bash tool's `working_dir` to the worktree path, or use `git -C "$path" ...`, or `wtp exec <branch> -- <command> [args...]`.
 - Worktree paths can contain spaces. Always quote them.
 
 ## Set Up and Check the Baseline

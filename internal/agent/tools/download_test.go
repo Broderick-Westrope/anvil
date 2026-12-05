@@ -195,11 +195,12 @@ func TestDownloadTool_Timeout(t *testing.T) {
 		timeout   int
 		wantLimit time.Duration
 	}{
-		"no timeout":      {timeout: 0},
-		"within the max":  {timeout: 5, wantLimit: 5 * time.Second},
-		"at the max":      {timeout: 600, wantLimit: 600 * time.Second},
-		"clamped to max":  {timeout: 1000, wantLimit: 600 * time.Second},
-		"negative is off": {timeout: -1},
+		"no timeout":            {timeout: 0, wantLimit: 5 * time.Minute},
+		"within the max":        {timeout: 5, wantLimit: 5 * time.Second},
+		"above the default":     {timeout: 400, wantLimit: 400 * time.Second},
+		"at the max":            {timeout: 600, wantLimit: 600 * time.Second},
+		"clamped to max":        {timeout: 1000, wantLimit: 600 * time.Second},
+		"negative uses default": {timeout: -1, wantLimit: 5 * time.Minute},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -215,10 +216,8 @@ func TestDownloadTool_Timeout(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, resp.IsError, resp.Content)
 			require.Equal(t, DownloadPermissionsParams(params), perms.lastRequest.Params)
-			require.Equal(t, tc.wantLimit != 0, recorder.hasLimit)
-			if tc.wantLimit != 0 {
-				require.WithinDuration(t, start.Add(tc.wantLimit), recorder.deadline, 5*time.Second)
-			}
+			require.True(t, recorder.hasLimit)
+			require.WithinDuration(t, start.Add(tc.wantLimit), recorder.deadline, 5*time.Second)
 		})
 	}
 }

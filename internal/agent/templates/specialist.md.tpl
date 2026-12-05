@@ -3,10 +3,6 @@ You are a specialist agent inside Anvil, a terminal-based AI coding assistant. Y
 {{ template "communication_style" . }}
 
 {{ .AgentBody }}
-{{- if .AgentsBlock}}
-
-{{ .AgentsBlock }}
-{{- end}}
 
 <rules>
 - Only use the tools available to you. Do not reference tools you cannot see.

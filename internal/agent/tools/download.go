@@ -30,7 +30,12 @@ type DownloadPermissionsParams struct {
 	Timeout  int    `json:"timeout,omitempty"`
 }
 
-const DownloadToolName = "download"
+const (
+	DownloadToolName = "download"
+
+	defaultDownloadTimeout    = 5 * time.Minute
+	maxDownloadTimeoutSeconds = 600
+)
 
 //go:embed download.md.tpl
 var downloadDescriptionTmpl []byte
@@ -46,7 +51,7 @@ type downloadDescriptionData struct {
 
 func downloadDescription() string {
 	return renderTemplate(downloadDescriptionTpl, downloadDescriptionData{
-		MaxDownloadTimeout: 600,
+		MaxDownloadTimeout: maxDownloadTimeoutSeconds,
 	})
 }
 
@@ -57,10 +62,8 @@ func NewDownloadTool(permissions permission.Service, workingDir string, client *
 		transport.MaxIdleConnsPerHost = 10
 		transport.IdleConnTimeout = 90 * time.Second
 
-		client = &http.Client{
-			Timeout:   5 * time.Minute, // Default 5 minute timeout for downloads
-			Transport: transport,
-		}
+		// No client timeout: it would cap the per-request timeout below.
+		client = &http.Client{Transport: transport}
 	}
 	return fantasy.NewParallelAgentTool(
 		DownloadToolName,
@@ -103,15 +106,12 @@ func NewDownloadTool(permissions permission.Service, workingDir string, client *
 				return denied, err
 			}
 
-			// Handle timeout with context
-			requestCtx := ctx
+			timeout := defaultDownloadTimeout
 			if params.Timeout > 0 {
-				maxTimeout := 600 // 10 minutes
-				params.Timeout = min(params.Timeout, maxTimeout)
-				var cancel context.CancelFunc
-				requestCtx, cancel = context.WithTimeout(ctx, time.Duration(params.Timeout)*time.Second)
-				defer cancel()
+				timeout = time.Duration(min(params.Timeout, maxDownloadTimeoutSeconds)) * time.Second
 			}
+			requestCtx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
 
 			req, err := http.NewRequestWithContext(requestCtx, "GET", params.URL, nil)
 			if err != nil {
@@ -142,9 +142,8 @@ func NewDownloadTool(permissions permission.Service, workingDir string, client *
 			}
 			defer outFile.Close()
 
-			// Copy data without an explicit size limit.
-			// The overall download is still constrained by the HTTP client's timeout
-			// and any upstream server limits.
+			// Copy data without an explicit size limit. The overall download is
+			// still constrained by the request timeout and upstream limits.
 			bytesWritten, err := io.Copy(outFile, resp.Body)
 			if err != nil {
 				return fantasy.ToolResponse{}, fmt.Errorf("failed to write file: %w", err)

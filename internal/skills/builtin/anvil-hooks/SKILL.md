@@ -14,8 +14,7 @@ on a hook to also run it on sub-agents' tool calls; only those hooks run there.
 On a sub-agent's call a halt ends only the sub-agent's turn; to stop the
 parent, deny or halt its `task` or `agentic_fetch` call at the top level.
 
-For the full reference, see `docs/hooks/README.md`. This skill covers what you
-need to author correct hooks.
+For the full reference, see https://github.com/Broderick-Westrope/anvil/blob/main/docs/hooks/README.md. This skill covers what you need to author correct hooks.
 
 ## Supported Events
 
