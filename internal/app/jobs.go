@@ -18,7 +18,6 @@ import (
 const (
 	jobHeartbeatInterval = 30 * time.Second
 	jobSweepInterval     = time.Hour
-	jobLogRetention      = 14 * 24 * time.Hour
 	jobLogMaxTotalBytes  = 500 * 1024 * 1024
 )
 
@@ -53,7 +52,7 @@ func newJobLifecycle(q db.Querier, logDir string) (*jobLifecycle, error) {
 		now:               time.Now,
 		heartbeatInterval: jobHeartbeatInterval,
 		sweepInterval:     jobSweepInterval,
-		retention:         jobLogRetention,
+		retention:         jobstore.LogRetention,
 		maxLogBytes:       jobLogMaxTotalBytes,
 	}, nil
 }

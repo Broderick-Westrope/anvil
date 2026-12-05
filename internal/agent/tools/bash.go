@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,7 +28,7 @@ type BashParams struct {
 	Command             string `json:"command" description:"The command to execute"`
 	WorkingDir          string `json:"working_dir,omitempty" description:"The working directory to execute the command in (defaults to current directory)"`
 	RunInBackground     bool   `json:"run_in_background,omitempty" description:"Set to true (boolean) to run this command in the background. Use job_output to read the output later."`
-	AutoBackgroundAfter int    `json:"auto_background_after,omitempty" description:"Seconds to wait before automatically moving the command to a background job (default: 60)"`
+	AutoBackgroundAfter int    `json:"auto_background_after,omitempty" description:"Seconds to wait before automatically moving the command to a background job"`
 }
 
 type BashPermissionsParams struct {
@@ -58,6 +59,7 @@ const (
 	BashToolName = "bash"
 
 	DefaultAutoBackgroundAfter = 60 // Commands taking longer automatically become background jobs
+	MaxAutoBackgroundAfter     = 600
 	MaxOutputLength            = 30000
 	BashNoOutput               = "no output"
 )
@@ -71,14 +73,19 @@ var bashDescriptionTpl = template.Must(
 )
 
 type bashDescriptionData struct {
-	BannedCommands  string
-	MaxOutputLength int
-	RgAvailable     bool
+	BannedCommands             string
+	DefaultAutoBackgroundAfter int
+	MaxAutoBackgroundAfter     int
+	RgAvailable                bool
 	// WakeOnJobEvents reports whether an idle session is woken when its
 	// background jobs finish, so the agent can end its turn instead of
 	// blocking on a long-running job such as a CI watcher.
 	WakeOnJobEvents bool
 }
+
+// webFetchCommands are banned commands that the fetch and download tools
+// replace, so blocking one names them.
+var webFetchCommands = []string{"aria2c", "axel", "curl", "curlie", "http-prompt", "httpie", "wget", "xh"}
 
 var bannedCommands = []string{
 	// Network/Download tools
@@ -157,10 +164,11 @@ func bashDescription(wakeOnJobEvents bool) string {
 	bannedCommandsStr := strings.Join(bannedCommands, ", ")
 	var out bytes.Buffer
 	if err := bashDescriptionTpl.Execute(&out, bashDescriptionData{
-		BannedCommands:  bannedCommandsStr,
-		MaxOutputLength: MaxOutputLength,
-		RgAvailable:     getRg() != "",
-		WakeOnJobEvents: wakeOnJobEvents,
+		BannedCommands:             bannedCommandsStr,
+		DefaultAutoBackgroundAfter: DefaultAutoBackgroundAfter,
+		MaxAutoBackgroundAfter:     MaxAutoBackgroundAfter,
+		RgAvailable:                getRg() != "",
+		WakeOnJobEvents:            wakeOnJobEvents,
 	}); err != nil {
 		// this should never happen.
 		panic("failed to execute bash description template: " + err.Error())
@@ -261,7 +269,11 @@ func newBashTool(permissions permission.Service, workingDir, spillDir string) fa
 			}
 
 			if seg, blocked := blockedSegment(params.Command); blocked {
-				return fantasy.NewTextErrorResponse("command blocked: " + seg + " is not allowed"), nil
+				msg := "command blocked: " + seg + " is not allowed"
+				if slices.Contains(webFetchCommands, strings.Fields(seg)[0]) {
+					msg += "; use the fetch or download tool instead"
+				}
+				return fantasy.NewTextErrorResponse(msg), nil
 			}
 
 			// Determine working directory
@@ -406,7 +418,7 @@ func newBashLaunch(params BashParams, spillDir string) bashLaunch {
 			},
 		}
 	}
-	autoBackgroundAfter := cmp.Or(params.AutoBackgroundAfter, DefaultAutoBackgroundAfter)
+	autoBackgroundAfter := min(cmp.Or(params.AutoBackgroundAfter, DefaultAutoBackgroundAfter), MaxAutoBackgroundAfter)
 	autoBackgroundThreshold := time.Duration(autoBackgroundAfter) * time.Second
 	return bashLaunch{
 		origin:   shell.OriginAuto,

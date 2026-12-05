@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"html/template"
 	"regexp"
 	"strings"
 	"time"
@@ -21,13 +22,23 @@ const (
 	MaxJobWaitSeconds     = 1800
 )
 
-//go:embed job_output.md
-var jobOutputDescription string
+//go:embed job_output.md.tpl
+var jobOutputDescriptionTmpl string
+
+var jobOutputDescriptionTpl = template.Must(template.New("jobOutputDescription").Parse(jobOutputDescriptionTmpl))
+
+func jobOutputDescription() string {
+	return renderTemplate(jobOutputDescriptionTpl, struct {
+		DefaultWaitSeconds int
+		MaxWaitSeconds     int
+		LogRetentionDays   int
+	}{DefaultJobWaitSeconds, MaxJobWaitSeconds, int(jobstore.LogRetention / (24 * time.Hour))})
+}
 
 type JobOutputParams struct {
 	ShellID        string `json:"shell_id" description:"The ID of the background job"`
 	Wait           bool   `json:"wait,omitempty" description:"Block until the job completes, pattern matches, or timeout_seconds elapses"`
-	TimeoutSeconds int    `json:"timeout_seconds,omitempty" description:"With wait=true, the maximum seconds to wait (default 300, max 1800)"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty" description:"With wait=true, the maximum seconds to wait"`
 	Pattern        string `json:"pattern,omitempty" description:"RE2 regex; with wait=true, return as soon as a new output line matches; with wait=false, set a watch that notifies you when a line matches"`
 	Full           bool   `json:"full,omitempty" description:"Return all output from the start instead of only new output"`
 	TailLines      int    `json:"tail_lines,omitempty" description:"Return only the last N lines of the output this call would return"`
@@ -56,7 +67,7 @@ const (
 func NewJobOutputTool(opts JobToolOptions) fantasy.AgentTool {
 	return fantasy.NewAgentTool(
 		JobOutputToolName,
-		jobOutputDescription,
+		jobOutputDescription(),
 		func(ctx context.Context, params JobOutputParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			if params.ShellID == "" {
 				return fantasy.NewTextErrorResponse("missing shell_id"), nil

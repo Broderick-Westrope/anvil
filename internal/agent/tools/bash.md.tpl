@@ -7,20 +7,16 @@ Common shell builtins and core utils available on Windows.
 </cross_platform>
 
 <execution_steps>
-1. Directory Verification: If creating directories/files, use the ls tool to verify parent exists
-2. Security Check: Banned commands ({{ .BannedCommands }}) return error - explain to user. Safe read-only commands execute without prompts
-3. Command Execution: Execute with proper quoting, capture output
-4. Auto-Background: Commands exceeding 1 minute (default) automatically move to background and return shell ID; for commands known to be slow whose result you need before continuing, raise the threshold up to 600 seconds via `auto_background_after`
-5. Output Processing: Truncate if exceeds {{ .MaxOutputLength }} characters. The truncation marker names a file holding the complete output - read it with the view tool when the omitted middle matters
-6. Return Result: Include errors, metadata with <cwd></cwd> tags
+1. Security Check: Banned commands ({{ .BannedCommands }}) return error - explain to user
+2. Command Execution: Execute with proper quoting, capture output
+3. Auto-Background: Commands exceeding {{ .DefaultAutoBackgroundAfter }} seconds (default) automatically move to background and return shell ID; for commands known to be slow whose result you need before continuing, raise the threshold up to {{ .MaxAutoBackgroundAfter }} seconds via `auto_background_after`
 </execution_steps>
 
 <usage_notes>
 - Command required, working_dir optional (defaults to current directory)
 - IMPORTANT: Use the grep and glob tools (or the task tool for broad searches) instead of 'find'/'grep'. Use the view and ls tools instead of 'cat'/'head'/'tail'/'ls'
 - Chain with ';' or '&&', avoid newlines except in quoted strings
-- Each command runs in independent shell (no state persistence between calls)
-- Prefer absolute paths over 'cd' (use 'cd' only if user explicitly requests)
+- Each command runs in independent shell (no state persistence between calls), so a `cd` doesn't carry over; to run in another directory set working_dir (or use `git -C <dir>`) instead of starting the command with `cd`
 {{- if .RgAvailable }}
 - Ripgrep (`rg`) is available; prefer it over `grep` for faster, more intuitive searching
 {{- end }}
@@ -33,7 +29,6 @@ Common shell builtins and core utils available on Windows.
 - Use job_kill tool to terminate a background shell
 - IMPORTANT: NEVER use `&` at the end of commands to run in background - use run_in_background parameter instead
 - Before starting a long-lived server or tunnel, check job_list for an existing one you can reuse.
-- Every agent with bash has job_output, job_kill, and job_list.
 - For servers, start with run_in_background and use job_output with wait=true and pattern (e.g. "listening on|ready") instead of sleep loops.
 - Commands that should run in background:
   * Long-running servers (e.g., `npm start`, `python -m http.server`, `node server.js`)
@@ -138,8 +133,3 @@ Important:
 - For a stack of dependent PRs (gh stack), open them with `gh stack submit` as the `finishing-a-development-branch` skill describes, not gh pr create
 - Never update git config
 </pull_requests>
-
-<examples>
-Good: pytest /foo/bar/tests
-Bad: cd /foo/bar && pytest tests
-</examples>

@@ -20,7 +20,10 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/fsext"
 )
 
-const GlobToolName = "glob"
+const (
+	GlobToolName   = "glob"
+	maxGlobResults = 100
+)
 
 //go:embed glob.md.tpl
 var globDescriptionTmpl []byte
@@ -36,7 +39,7 @@ type globDescriptionData struct {
 
 func globDescription() string {
 	return renderTemplate(globDescriptionTpl, globDescriptionData{
-		MaxResults: 100,
+		MaxResults: maxGlobResults,
 	})
 }
 
@@ -67,7 +70,7 @@ func NewGlobTool(workingDir string, cfg config.ToolGlob) fantasy.AgentTool {
 			searchCtx, cancel := context.WithTimeout(ctx, cfg.GetTimeout())
 			defer cancel()
 
-			files, truncated, err := globFiles(searchCtx, params.Pattern, searchPath, 100)
+			files, truncated, err := globFiles(searchCtx, params.Pattern, searchPath, maxGlobResults)
 			if err != nil {
 				return fantasy.NewTextErrorResponse(fmt.Sprintf("error finding files: %v", err)), nil
 			}

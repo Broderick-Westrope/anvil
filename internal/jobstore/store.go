@@ -34,6 +34,9 @@ type Store struct {
 	closed     atomic.Bool
 }
 
+// LogRetention is how long a finished job's saved output is kept.
+const LogRetention = 14 * 24 * time.Hour
+
 // InstanceLiveWindow is how recent an instance's heartbeat must be for
 // it to count as a running Anvil process.
 const InstanceLiveWindow = 90 * time.Second

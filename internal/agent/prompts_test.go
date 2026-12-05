@@ -86,17 +86,15 @@ func TestSkillsRenderedPrompts(t *testing.T) {
 				if name == "orchestrator" {
 					rules := strings.Split(strings.Split(built, "<critical_rules>")[1], "</critical_rules>")[0]
 					numbers := regexp.MustCompile(`(?m)^(\d+)\. `).FindAllStringSubmatch(rules, -1)
-					count := 14
+					count := 12
 					if available {
-						count = 15
-						require.Contains(t, rules, "15. **LOAD MATCHING SKILLS**")
-						require.Contains(t, rules, "`skill_name`")
+						count = 13
+						require.Contains(t, rules, "13. **LOAD MATCHING SKILLS**")
 					}
 					require.Len(t, numbers, count)
 					for i, number := range numbers {
 						require.Equal(t, strconv.Itoa(i+1), number[1])
 					}
-					require.Contains(t, rules, "14. **LIMIT FILE READS**")
 				} else {
 					require.NotContains(t, built, "<critical_rules>")
 				}

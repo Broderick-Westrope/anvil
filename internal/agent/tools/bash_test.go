@@ -343,12 +343,12 @@ func TestBashTool_BannedCommandsBlockedBeforePermission(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
 		command string
-		blocked string
+		want    string
 	}{
-		{name: "plain", command: "curl https://example.com", blocked: "curl https://example.com"},
-		{name: "quoted", command: "'curl' https://example.com", blocked: "curl https://example.com"},
-		{name: "chained", command: "ls && sudo rm -rf /", blocked: "sudo rm -rf /"},
-		{name: "arguments", command: "npm install -g left-pad", blocked: "npm install -g left-pad"},
+		{name: "plain", command: "curl https://example.com", want: "command blocked: curl https://example.com is not allowed; use the fetch or download tool instead"},
+		{name: "quoted", command: "'curl' https://example.com", want: "command blocked: curl https://example.com is not allowed; use the fetch or download tool instead"},
+		{name: "chained", command: "ls && sudo rm -rf /", want: "command blocked: sudo rm -rf / is not allowed"},
+		{name: "arguments", command: "npm install -g left-pad", want: "command blocked: npm install -g left-pad is not allowed"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -358,7 +358,7 @@ func TestBashTool_BannedCommandsBlockedBeforePermission(t *testing.T) {
 			resp := runBashTool(t, ctx, tool, BashParams{Description: "banned", Command: tt.command})
 
 			require.True(t, resp.IsError)
-			require.Equal(t, "command blocked: "+tt.blocked+" is not allowed", resp.Content)
+			require.Equal(t, tt.want, resp.Content)
 			require.Zero(t, perms.requestCount, "banned command must not request permission")
 		})
 	}

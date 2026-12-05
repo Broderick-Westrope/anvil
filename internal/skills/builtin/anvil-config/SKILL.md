@@ -251,11 +251,7 @@ Note: because the daemon is shared, a gopls crash affects all connected sessions
     },
     "auto_lsp": true,
     "debug": false,
-    "debug_lsp": false,
-    "attribution": {
-      "trailer_style": "assisted-by",
-      "generated_with": true
-    }
+    "debug_lsp": false
   }
 }
 ```
@@ -274,124 +270,7 @@ Other options: `context_paths`, `progress`, `disable_notifications`, `disable_au
 
 ## Hooks
 
-Hooks are user-defined shell commands that fire on agent events. Currently only `PreToolUse` is supported, which runs before a tool is executed.
-
-This section covers configuring hooks. For writing or debugging a hook script (output envelope, input rewriting, halting, examples), load the **anvil-hooks** skill: it is the source of truth for hook behavior.
-
-```json
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "^(edit|write|multiedit)$",
-        "command": ".anvil/hooks/protect-files.sh"
-      },
-      {
-        "matcher": "^bash$",
-        "command": ".anvil/hooks/no-haskell.sh"
-      }
-    ]
-  }
-}
-```
-
-### Hook Properties
-
-- `command` (required): Shell command to execute. Runs via `sh -c`.
-- `matcher` (optional): Regex pattern tested against the tool name. Empty or absent means match all tools.
-- `timeout` (optional): Timeout in seconds. Defaults to 30.
-- `subagents` (optional): Also run the hook on sub-agents' tool calls. Defaults to false, so sub-agent calls skip hooks. There a halt ends only the sub-agent's turn (the parent carries on), and an `allow` skips permission rules as it does at the top level.
-
-### Event Name Normalization
-
-Event names are case-insensitive and accept snake_case variants: `PreToolUse`, `pretooluse`, `pre_tool_use`, and `PRE_TOOL_USE` all work.
-
-### How Hooks Work
-
-1. When a tool is about to be called, all `PreToolUse` hooks with a matching `matcher` (or no matcher) run in parallel; their results are combined in config order.
-2. Duplicate commands are deduplicated — each unique command runs at most once.
-3. The hook receives JSON on **stdin** and hook-specific **environment variables**.
-
-### Hook Input (stdin)
-
-A JSON payload is piped to the hook command:
-
-```json
-{
-  "event": "PreToolUse",
-  "hook_event_name": "PreToolUse",
-  "session_id": "abc-123",
-  "root_session_id": "abc-123",
-  "cwd": "/path/to/project",
-  "tool_name": "bash",
-  "tool_input": {"command": "ls -la"}
-}
-```
-
-### Hook Environment Variables
-
-| Variable | Description |
-|---|---|
-| `ANVIL_EVENT` | Event name (e.g. `PreToolUse`) |
-| `ANVIL_TOOL_NAME` | Name of the tool being called |
-| `ANVIL_SESSION_ID` | Current session ID (a sub-agent's own) |
-| `ANVIL_ROOT_SESSION_ID` | Top-level session ID (same as `ANVIL_SESSION_ID` outside sub-agents) |
-| `ANVIL_CWD` | Current working directory |
-| `ANVIL_PROJECT_DIR` | Project root directory |
-| `ANVIL_TOOL_INPUT_COMMAND` | Value of `command` from tool input (if present) |
-| `ANVIL_TOOL_INPUT_FILE_PATH` | Value of `file_path` from tool input (if present) |
-
-### Hook Output
-
-**Exit code 0** — the hook succeeded. Stdout is parsed as JSON:
-
-```json
-{"decision": "allow", "context": "optional context appended to tool result"}
-```
-
-- `decision`: `allow` to explicitly allow, `deny` to block, `none` (or omit) for no opinion.
-- `reason`: Explanation text (used when denying).
-- `context`: Extra context appended to the tool result.
-- `updated_input`: A shallow-merge patch against the tool input, not a replacement. Keys you include overwrite; keys you omit are kept.
-- `halt`: `true` ends the whole turn, not just this tool call.
-
-**Exit code 2** — the tool call is blocked. Stderr is used as the deny reason.
-
-```bash
-echo "No Haskell allowed" >&2
-exit 2
-```
-
-**Exit code 49** — halts the whole turn. Stderr is used as the halt reason.
-
-**Any other exit code** — non-blocking error. The tool call proceeds as normal.
-
-### Claude Code Compatibility
-
-Anvil also supports the Claude Code hook output format:
-
-```json
-{
-  "hookSpecificOutput": {
-    "permissionDecision": "allow",
-    "permissionDecisionReason": "Auto-approved",
-    "updatedInput": {"command": "echo rewritten"}
-  }
-}
-```
-
-Existing Claude Code hooks should work without modification.
-
-### Decision Aggregation
-
-When multiple hooks match, their decisions are aggregated:
-
-- **Halt is sticky** — if any hook halts, the turn ends.
-- **Deny wins over allow** — if any hook denies, the tool call is blocked.
-- **Allow wins over none** — if no hook denies but at least one allows, the call proceeds.
-- All deny reasons are concatenated (newline-separated).
-- All context strings are concatenated (newline-separated).
-- `updated_input` patches are shallow-merged in config order; later hooks win on colliding keys.
+Hooks are user-defined commands under `hooks` in `anvil.json` that run before tool calls (only `PreToolUse` is supported). To configure, write or debug one, load the **anvil-hooks** skill: it is the source of truth for hook behavior.
 
 ## Tool Permissions
 
