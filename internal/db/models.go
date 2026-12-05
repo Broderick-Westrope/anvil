@@ -13,6 +13,7 @@ type AnvilInstance struct {
 	Pid         int64  `json:"pid"`
 	StartedAt   int64  `json:"started_at"`
 	HeartbeatAt int64  `json:"heartbeat_at"`
+	StartToken  int64  `json:"start_token"`
 }
 
 type BackgroundJob struct {
@@ -190,19 +191,19 @@ type Subagent struct {
 }
 
 type SubagentCall struct {
-	ID                string        `json:"id"`
-	SessionID         string        `json:"session_id"`
-	Kind              string        `json:"kind"`
-	Cost              float64       `json:"cost"`
-	CreatedAt         int64         `json:"created_at"`
-	FinishedAt        sql.NullInt64 `json:"finished_at"`
-	Background        int64         `json:"background"`
-	State             string        `json:"state"`
-	InstanceID        string        `json:"instance_id"`
-	Pid               int64         `json:"pid"`
-	InstanceStartedAt int64         `json:"instance_started_at"`
-	Result            string        `json:"result"`
-	NotifiedAt        sql.NullInt64 `json:"notified_at"`
+	ID                 string        `json:"id"`
+	SessionID          string        `json:"session_id"`
+	Kind               string        `json:"kind"`
+	Cost               float64       `json:"cost"`
+	CreatedAt          int64         `json:"created_at"`
+	FinishedAt         sql.NullInt64 `json:"finished_at"`
+	Background         int64         `json:"background"`
+	State              string        `json:"state"`
+	InstanceID         string        `json:"instance_id"`
+	Pid                int64         `json:"pid"`
+	InstanceStartToken int64         `json:"instance_start_token"`
+	Result             string        `json:"result"`
+	NotifiedAt         sql.NullInt64 `json:"notified_at"`
 }
 
 type WorkflowApproval struct {

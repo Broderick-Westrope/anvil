@@ -2,10 +2,8 @@
 
 package jobstore
 
-import "time"
-
-// ProcessStart reports false: this platform's process start times aren't
+// StartToken reports false: this platform's process start times aren't
 // read, so pid reuse goes undetected.
-func ProcessStart(int) (time.Time, bool) {
-	return time.Time{}, false
+func StartToken(int) (int64, bool) {
+	return 0, false
 }

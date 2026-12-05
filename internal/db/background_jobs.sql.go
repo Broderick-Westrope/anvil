@@ -152,7 +152,7 @@ func (q *Queries) GetBackgroundJob(ctx context.Context, id int64) (BackgroundJob
 }
 
 const listAnvilInstances = `-- name: ListAnvilInstances :many
-SELECT id, pid, started_at, heartbeat_at
+SELECT id, pid, started_at, heartbeat_at, start_token
 FROM anvil_instances
 ORDER BY id ASC
 `
@@ -171,6 +171,7 @@ func (q *Queries) ListAnvilInstances(ctx context.Context) ([]AnvilInstance, erro
 			&i.Pid,
 			&i.StartedAt,
 			&i.HeartbeatAt,
+			&i.StartToken,
 		); err != nil {
 			return nil, err
 		}
@@ -460,14 +461,16 @@ INSERT INTO anvil_instances (
     id,
     pid,
     started_at,
-    heartbeat_at
+    heartbeat_at,
+    start_token
 ) VALUES (
-    ?, ?, ?, ?
+    ?, ?, ?, ?, ?
 )
 ON CONFLICT (id) DO UPDATE SET
     pid = excluded.pid,
     started_at = excluded.started_at,
-    heartbeat_at = excluded.heartbeat_at
+    heartbeat_at = excluded.heartbeat_at,
+    start_token = excluded.start_token
 `
 
 type UpsertAnvilInstanceParams struct {
@@ -475,6 +478,7 @@ type UpsertAnvilInstanceParams struct {
 	Pid         int64  `json:"pid"`
 	StartedAt   int64  `json:"started_at"`
 	HeartbeatAt int64  `json:"heartbeat_at"`
+	StartToken  int64  `json:"start_token"`
 }
 
 func (q *Queries) UpsertAnvilInstance(ctx context.Context, arg UpsertAnvilInstanceParams) error {
@@ -483,6 +487,7 @@ func (q *Queries) UpsertAnvilInstance(ctx context.Context, arg UpsertAnvilInstan
 		arg.Pid,
 		arg.StartedAt,
 		arg.HeartbeatAt,
+		arg.StartToken,
 	)
 	return err
 }

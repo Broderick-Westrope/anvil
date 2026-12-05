@@ -17,9 +17,9 @@ ALTER TABLE subagent_calls ADD COLUMN instance_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE subagent_calls ADD COLUMN pid INTEGER NOT NULL DEFAULT 0;
 -- +goose StatementEnd
 -- +goose StatementBegin
--- When that process started, in Unix ms, so a pid reused by a later
--- process doesn't pass for it; 0 when unknown.
-ALTER TABLE subagent_calls ADD COLUMN instance_started_at INTEGER NOT NULL DEFAULT 0;
+-- That process's start token (jobstore.StartToken), so a later process
+-- given the same pid doesn't pass for it; 0 when unknown.
+ALTER TABLE subagent_calls ADD COLUMN instance_start_token INTEGER NOT NULL DEFAULT 0;
 -- +goose StatementEnd
 -- +goose StatementBegin
 -- The notice text for the parent, written when the call ends.
@@ -28,6 +28,11 @@ ALTER TABLE subagent_calls ADD COLUMN result TEXT NOT NULL DEFAULT '';
 -- +goose StatementBegin
 -- Unix ms when the notice reached the parent; null until then.
 ALTER TABLE subagent_calls ADD COLUMN notified_at INTEGER;
+-- +goose StatementEnd
+-- +goose StatementBegin
+-- The instance's process start token (jobstore.StartToken), so a later
+-- process given the same pid doesn't pass for it; 0 when unknown.
+ALTER TABLE anvil_instances ADD COLUMN start_token INTEGER NOT NULL DEFAULT 0;
 -- +goose StatementEnd
 -- +goose StatementBegin
 -- Recovery lists undelivered background calls on every heartbeat.
@@ -39,13 +44,16 @@ CREATE INDEX IF NOT EXISTS idx_subagent_calls_undelivered ON subagent_calls (cre
 DROP INDEX IF EXISTS idx_subagent_calls_undelivered;
 -- +goose StatementEnd
 -- +goose StatementBegin
+ALTER TABLE anvil_instances DROP COLUMN start_token;
+-- +goose StatementEnd
+-- +goose StatementBegin
 ALTER TABLE subagent_calls DROP COLUMN notified_at;
 -- +goose StatementEnd
 -- +goose StatementBegin
 ALTER TABLE subagent_calls DROP COLUMN result;
 -- +goose StatementEnd
 -- +goose StatementBegin
-ALTER TABLE subagent_calls DROP COLUMN instance_started_at;
+ALTER TABLE subagent_calls DROP COLUMN instance_start_token;
 -- +goose StatementEnd
 -- +goose StatementBegin
 ALTER TABLE subagent_calls DROP COLUMN pid;

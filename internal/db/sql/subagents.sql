@@ -23,7 +23,7 @@ SELECT * FROM subagents WHERE session_id = ? LIMIT 1;
 SELECT * FROM subagents WHERE parent_session_id = ? AND handle = ? LIMIT 1;
 
 -- name: CreateSubagentCall :exec
-INSERT INTO subagent_calls (id, session_id, kind, background, state, instance_id, pid, instance_started_at, created_at)
+INSERT INTO subagent_calls (id, session_id, kind, background, state, instance_id, pid, instance_start_token, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, strftime('%s', 'now'));
 
 -- name: GetSubagentCall :one
@@ -57,7 +57,7 @@ SELECT
     subagent_calls.state,
     subagent_calls.instance_id,
     subagent_calls.pid,
-    subagent_calls.instance_started_at,
+    subagent_calls.instance_start_token,
     subagent_calls.result,
     subagents.parent_session_id,
     subagents.handle

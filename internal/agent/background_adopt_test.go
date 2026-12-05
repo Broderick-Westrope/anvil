@@ -120,8 +120,9 @@ func TestAdoptInterruptsThisInstancesUnregisteredRunningCalls(t *testing.T) {
 
 func TestAdoptInterruptsACallWhosePidWasReused(t *testing.T) {
 	t.Parallel()
-	if _, ok := jobstore.ProcessStart(os.Getppid()); !ok {
-		t.Skip("process start times aren't known on this platform")
+	token, ok := jobstore.StartToken(os.Getppid())
+	if !ok {
+		t.Skip("start tokens aren't known on this platform")
 	}
 	c, env, parent, store := newBackgroundCoordinator(t)
 	ctx := t.Context()
@@ -129,11 +130,11 @@ func TestAdoptInterruptsACallWhosePidWasReused(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.sessions.CreateSubagent(ctx, session.Subagent{SessionID: child.ID, ParentSessionID: parent.ID, Origin: session.SubagentOriginTask, AgentType: "fixer"})
 	require.NoError(t, err)
-	// The instance started in 1970, so the live process now holding its
-	// pid isn't it.
+	// The live process now holding the instance's pid has another start
+	// token, so it isn't the instance.
 	require.NoError(t, env.sessions.CreateSubagentCall(ctx, session.SubagentCall{
 		ID: child.ID, SessionID: child.ID, Kind: session.SubagentCallNew, Background: true,
-		State: session.SubagentCallRunning, InstanceID: "rebooted", Pid: os.Getppid(), InstanceStartedAt: 1,
+		State: session.SubagentCallRunning, InstanceID: "rebooted", Pid: os.Getppid(), InstanceStartToken: token + 1,
 	}))
 
 	c.AdoptBackgroundCalls(ctx)

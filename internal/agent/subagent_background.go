@@ -341,21 +341,14 @@ func interruptedNotice(handle string) string {
 	return childNotice(handle, "", "", session.SubagentCallInterrupted, interruptedText(handle))
 }
 
-// processID is this process's pid, and processStartedAt when it started
-// in Unix ms (0 when unknown), stored on background rows.
-var (
-	processID        = os.Getpid()
-	processStartedAt = func() int64 {
-		if start, ok := jobstore.ProcessStart(processID); ok {
-			return start.UnixMilli()
-		}
-		return 0
-	}()
-)
+// processID is this process's pid, stored on background rows.
+var processID = os.Getpid()
 
 // AdoptBackgroundCalls implements Coordinator.
 func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
-	if c.interactive == nil || c.jobEvents == nil {
+	// A process that can't wake sessions, such as `anvil run`, leaves
+	// recovery to one that can.
+	if c.interactive == nil || !c.interactive() || c.jobEvents == nil {
 		return
 	}
 	calls, err := c.sessions.ListUndeliveredBackgroundCalls(ctx)
@@ -369,7 +362,7 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 		// process is an orphan, such as after a failed end-of-call write.
 		// A finished row's notice is queued whoever holds it, since the
 		// delivery claim decides which process sends it.
-		owned := call.State == session.SubagentCallRunning && !jobstore.InstanceDead(call.InstanceID, call.Pid, call.InstanceStartedAt, c.instanceID) &&
+		owned := call.State == session.SubagentCallRunning && !jobstore.InstanceDead(call.InstanceID, call.Pid, call.InstanceStartToken, c.instanceID) &&
 			(call.InstanceID != c.instanceID || c.background.has(call.ID))
 		if owned || c.jobEvents.HasChildResult(call.ID) {
 			continue

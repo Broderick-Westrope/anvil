@@ -1,18 +1,15 @@
 package jobstore
 
-import (
-	"time"
+import "golang.org/x/sys/unix"
 
-	"golang.org/x/sys/unix"
-)
-
-// ProcessStart returns when pid's process started, and false when that
-// can't be read.
-func ProcessStart(pid int) (time.Time, bool) {
+// StartToken identifies pid's process among every process that has had
+// its pid, and reports false when it can't be read. It's the kernel's
+// start time in microseconds, which doesn't move when the clock does.
+func StartToken(pid int) (int64, bool) {
 	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil || info.Proc.P_pid != int32(pid) {
-		return time.Time{}, false
+		return 0, false
 	}
 	tv := info.Proc.P_starttime
-	return time.Unix(tv.Sec, int64(tv.Usec)*int64(time.Microsecond)), true
+	return tv.Sec*1_000_000 + int64(tv.Usec), true
 }
