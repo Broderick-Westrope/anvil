@@ -13,6 +13,7 @@ import (
 	"charm.land/fantasy"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/session"
@@ -225,6 +226,12 @@ func (c *coordinator) acquireOrFollowUp(ctx context.Context, tc *taskCall, child
 	for {
 		lease, err := c.leases.acquire(childID, tc.id, cancelCall)
 		if err == nil {
+			if tc.params.Resume != nil && c.runningElsewhere(ctx, childID) {
+				c.leases.release(lease)
+				return nil, fantasy.NewTextErrorResponse(fmt.Sprintf(
+					"Subagent %s is running in the background in another Anvil process; resume it there, or after its result arrives.\n\nsubagent_id: %s",
+					tc.handle, tc.handle))
+			}
 			return lease, fantasy.ToolResponse{}
 		}
 		if tc.params.Resume == nil {
@@ -248,6 +255,24 @@ func (c *coordinator) acquireOrFollowUp(ctx context.Context, tc *taskCall, child
 				"Subagent %s is finishing; resume it after its result arrives.\n\nsubagent_id: %s", tc.handle, tc.handle))
 		}
 	}
+}
+
+// runningElsewhere reports whether a live Anvil process other than this
+// one is running a background call in childID, which this process's
+// leases can't see.
+func (c *coordinator) runningElsewhere(ctx context.Context, childID string) bool {
+	calls, err := c.sessions.ListUndeliveredBackgroundCalls(ctx)
+	if err != nil {
+		slog.Warn("Failed to check for background calls in other Anvil processes", "error", err)
+		return false
+	}
+	for _, call := range calls {
+		if call.SessionID == childID && call.State == session.SubagentCallRunning &&
+			call.InstanceID != c.instanceID && !jobstore.InstanceDead(call.InstanceID, call.Pid, c.instanceID) {
+			return true
+		}
+	}
+	return false
 }
 
 // finaliseLease stops the call taking messages. Human steers it never

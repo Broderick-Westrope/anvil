@@ -2,11 +2,13 @@ package agent
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
 )
 
@@ -94,4 +96,20 @@ func TestUndeliveredFollowUpsAreListedInTheResult(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, resp.Content, "Follow-ups the subagent never read:\n- too late")
 	require.Empty(t, c.TakeReturnedSteers(parent.ID), "follow-ups don't go to the human's composer")
+}
+
+func TestResumeOfAChildAnotherProcessRunsIsRefused(t *testing.T) {
+	t.Parallel()
+	f := newResumeFixture(t)
+	handle := handleOf(t, f.run(t, "call-1", TaskParams{Prompt: "p", SubagentType: "helper"}).Content)
+	first := <-f.calls
+	require.NoError(t, f.env.sessions.CreateSubagentCall(t.Context(), session.SubagentCall{
+		ID: "msg-9$$call-9", SessionID: first.SessionID, Kind: session.SubagentCallResume, Background: true,
+		State: session.SubagentCallRunning, InstanceID: "other", Pid: os.Getppid(),
+	}))
+
+	resp := f.run(t, "call-2", TaskParams{Prompt: "again", Resume: handle})
+	require.True(t, resp.IsError, resp.Content)
+	require.Contains(t, resp.Content, "another Anvil process")
+	require.False(t, f.c.SubagentRunning(first.SessionID), "the refused resume doesn't hold the child")
 }
