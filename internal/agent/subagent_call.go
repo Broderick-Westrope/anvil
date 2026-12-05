@@ -226,11 +226,11 @@ func (c *coordinator) acquireOrFollowUp(ctx context.Context, tc *taskCall, child
 	for {
 		lease, err := c.leases.acquire(childID, tc.id, cancelCall)
 		if err == nil {
-			if tc.params.Resume != nil && c.runningElsewhere(ctx, childID) {
-				c.leases.release(lease)
-				return nil, fantasy.NewTextErrorResponse(fmt.Sprintf(
-					"Subagent %s is running in the background in another Anvil process; resume it there, or after its result arrives.\n\nsubagent_id: %s",
-					tc.handle, tc.handle))
+			if tc.params.Resume != nil {
+				if refusal := c.runningElsewhere(ctx, childID, tc.handle); refusal != "" {
+					c.leases.release(lease)
+					return nil, fantasy.NewTextErrorResponse(refusal + "\n\nsubagent_id: " + tc.handle)
+				}
 			}
 			return lease, fantasy.ToolResponse{}
 		}
@@ -257,22 +257,21 @@ func (c *coordinator) acquireOrFollowUp(ctx context.Context, tc *taskCall, child
 	}
 }
 
-// runningElsewhere reports whether a live Anvil process other than this
-// one is running a background call in childID, which this process's
-// leases can't see.
-func (c *coordinator) runningElsewhere(ctx context.Context, childID string) bool {
+// runningElsewhere says why handle's child can't be resumed when a live
+// Anvil process other than this one may be running a background call in
+// it, which this process's leases can't see; "" when none is.
+func (c *coordinator) runningElsewhere(ctx context.Context, childID, handle string) string {
 	calls, err := c.sessions.ListUndeliveredBackgroundCalls(ctx)
 	if err != nil {
-		slog.Warn("Failed to check for background calls in other Anvil processes", "error", err)
-		return false
+		return fmt.Sprintf("Couldn't check whether another Anvil process is running subagent %s: %s. Try again.", handle, err)
 	}
 	for _, call := range calls {
 		if call.SessionID == childID && call.State == session.SubagentCallRunning &&
 			call.InstanceID != c.instanceID && !jobstore.InstanceDead(call.InstanceID, call.Pid, call.InstanceStartedAt, c.instanceID) {
-			return true
+			return fmt.Sprintf("Subagent %s is running in the background in another Anvil process; resume it there, or after its result arrives.", handle)
 		}
 	}
-	return false
+	return ""
 }
 
 // finaliseLease stops the call taking messages. Human steers it never

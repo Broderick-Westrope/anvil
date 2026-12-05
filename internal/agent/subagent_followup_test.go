@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -112,4 +113,22 @@ func TestResumeOfAChildAnotherProcessRunsIsRefused(t *testing.T) {
 	require.True(t, resp.IsError, resp.Content)
 	require.Contains(t, resp.Content, "another Anvil process")
 	require.False(t, f.c.SubagentRunning(first.SessionID), "the refused resume doesn't hold the child")
+}
+
+// failingListings fails to list background calls.
+type failingListings struct{ session.Service }
+
+func (failingListings) ListUndeliveredBackgroundCalls(context.Context) ([]session.BackgroundCall, error) {
+	return nil, errors.New("database is locked")
+}
+
+func TestResumeIsRefusedWhenOtherProcessesCantBeChecked(t *testing.T) {
+	t.Parallel()
+	f := newResumeFixture(t)
+	handle := handleOf(t, f.run(t, "call-1", TaskParams{Prompt: "p", SubagentType: "helper"}).Content)
+	<-f.calls
+	f.c.sessions = failingListings{f.c.sessions}
+
+	resp := f.run(t, "call-2", TaskParams{Prompt: "again", Resume: handle})
+	require.True(t, resp.IsError, resp.Content)
 }
