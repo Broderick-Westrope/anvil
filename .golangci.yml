@@ -31,7 +31,7 @@ linters:
   settings:
     # Layers, top to bottom: cmd, ui, workspace, app, agent, then everything
     # else in internal/. A package may import its own layer or any layer
-    # below it. See "Package Layers" in AGENTS.md.
+    # below it; internal/testutil is test-only and may import any layer.
     depguard:
       rules:
         core:
