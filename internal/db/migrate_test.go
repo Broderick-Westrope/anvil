@@ -25,6 +25,7 @@ func TestMigrations_RoundTrip(t *testing.T) {
 	// Apply all migrations, roll back every recently added one (newest
 	// first), then re-apply. Extend this list when adding migrations.
 	recent := []int64{
+		20261205000000, // add_background_subagent_calls
 		20261019000000, // add_workflow_run_links
 		20261018000000, // add_subagents
 		20261014000000, // add_messages_session_role_index
@@ -130,7 +131,8 @@ func TestMigrations_SubagentsRoundTripKeepsSessionsAndCost(t *testing.T) {
 	require.NoError(t, q.CreateSubagent(t.Context(), CreateSubagentParams{
 		SessionID: "m$$c", ParentSessionID: "p", Handle: "fixer-abcd", Origin: "task", AgentType: "fixer", Provider: "p", Model: "m",
 	}))
-	require.NoError(t, q.CreateSubagentCall(t.Context(), CreateSubagentCallParams{ID: "m$$c", SessionID: "m$$c", Kind: "new"}))
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO subagent_calls (id, session_id, kind, created_at) VALUES ('m$$c', 'm$$c', 'new', 1)`)
+	require.NoError(t, err)
 	_, err = q.CreateMessage(t.Context(), CreateMessageParams{
 		ID: "steer", SessionID: "m$$c", Role: "user", MessageType: "subagent_injection",
 		Parts: `[{"type":"text","data":{"text":"<injected_message source=\"human\">use v2</injected_message>"}},` +
@@ -224,4 +226,34 @@ func queryLinks(t *testing.T, conn *sql.DB, query string) map[string]*string {
 	}
 	require.NoError(t, rows.Err())
 	return links
+}
+
+func TestMigrations_BackgroundSubagentCallsReadExistingRowsAsForeground(t *testing.T) {
+	t.Parallel()
+
+	require.NoError(t, initGoose())
+
+	conn, err := openDB(filepath.Join(t.TempDir(), "anvil.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { conn.Close() })
+	conn.SetMaxOpenConns(1)
+
+	const before = 20261019000000
+	require.NoError(t, goose.UpTo(conn, "migrations", before))
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO sessions (id, title, updated_at, created_at) VALUES ('c', 'child', 1, 1)`)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO subagent_calls (id, session_id, kind, created_at, finished_at) VALUES ('m$$c', 'c', 'new', 1, 2)`)
+	require.NoError(t, err)
+
+	require.NoError(t, goose.Up(conn, "migrations"))
+	call, err := New(conn).GetSubagentCall(t.Context(), "m$$c")
+	require.NoError(t, err)
+	require.Zero(t, call.Background)
+	require.Empty(t, call.State)
+	require.False(t, call.NotifiedAt.Valid)
+	undelivered, err := New(conn).ListUndeliveredBackgroundCalls(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, undelivered, "foreground rows are never notices")
+
+	require.NoError(t, goose.DownTo(conn, "migrations", before))
 }
