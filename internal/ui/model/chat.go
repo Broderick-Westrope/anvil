@@ -402,11 +402,6 @@ func (m *Chat) MessageItems() []chat.MessageItem {
 
 // SetMessages sets the chat messages to the provided list of message items.
 func (m *Chat) SetMessages(msgs ...chat.MessageItem) {
-	m.setItems(msgs)
-	m.ScrollToBottom()
-}
-
-func (m *Chat) setItems(msgs []chat.MessageItem) {
 	m.idInxMap = make(map[string]int)
 	clear(m.frozenSpinners)
 
@@ -422,6 +417,7 @@ func (m *Chat) setItems(msgs []chat.MessageItem) {
 		items[i] = msg
 	}
 	m.list.SetItems(items...)
+	m.ScrollToBottom()
 }
 
 // AppendMessages appends a new message item to the chat list.
