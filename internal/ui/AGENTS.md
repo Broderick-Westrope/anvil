@@ -146,7 +146,7 @@ Optional surfaces, found by type assertion when the feature registers:
   once no dialog is open, before upstream's Esc, focus and paste
   handling. Use it only for an input surface that must own keys the chat
   or editor would take; the subagent steer input is the one user.
-- `drillInFooterFeature.DrillInFooter` returns a `panelView` drawn under a
+- `drillInFooterFeature.DrillInFooter` returns a `footerView` drawn under a
   drilled-in chat, or nil. `Lines()` and `Render(width)` come from one
   view-model, and `Render` returns exactly `Lines()` lines, each one row;
   cut multi-line text at its first line. It's called while rendering and

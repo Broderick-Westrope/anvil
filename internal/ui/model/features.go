@@ -28,9 +28,9 @@ type feature interface {
 	HandleAction(action dialog.Action) (tea.Cmd, bool)
 }
 
-// panelView is a footer's rendering, built from one view-model so its
+// footerView is a footer's rendering, built from one view-model so its
 // height and its rendering can't disagree.
-type panelView interface {
+type footerView interface {
 	// Lines is the number of rows, whatever the width.
 	Lines() int
 	// Render returns exactly Lines() lines, each truncated to width.
@@ -47,7 +47,7 @@ type preemptInputFeature interface {
 // drillInFooterFeature draws a footer under a drilled-in chat.
 type drillInFooterFeature interface {
 	// DrillInFooter returns the footer, or nil when it has none.
-	DrillInFooter() panelView
+	DrillInFooter() footerView
 }
 
 // paletteFeature contributes entries to the command palette.
@@ -144,7 +144,7 @@ func (fs *features) cancel() (tea.Cmd, bool) {
 
 // drillInFooter returns the first footer a feature has for the drilled-in
 // chat, or nil.
-func (fs *features) drillInFooter() panelView {
+func (fs *features) drillInFooter() footerView {
 	for _, f := range fs.footers {
 		if v := f.DrillInFooter(); v != nil {
 			return v
