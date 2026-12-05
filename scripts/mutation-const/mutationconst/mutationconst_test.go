@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -207,4 +208,27 @@ func TestClassifyCaseConditions(t *testing.T) {
 		labels = append(labels, label)
 	}
 	require.Equal(t, []string{"case", "case", "keep", "keep", "case", "keep", "keep", "case", "case", "keep"}, labels)
+}
+
+func TestRegionsOfFilesThisPlatformDoesNotBuild(t *testing.T) {
+	t.Parallel()
+
+	other := "windows"
+	if runtime.GOOS == other {
+		other = "linux"
+	}
+	dir := t.TempDir()
+	skipped := filepath.Join(dir, "sample_"+other+".go")
+	require.NoError(t, os.WriteFile(skipped, []byte(source), 0o644))
+	tagged := filepath.Join(dir, "tagged.go")
+	require.NoError(t, os.WriteFile(tagged, []byte("//go:build "+other+"\n\n"+source), 0o644))
+
+	for _, path := range []string{skipped, tagged} {
+		rs, err := regionsOf(path)
+		require.NoError(t, err)
+		require.Equal(t, []region{{label: "build", from: pos{1, 0}, to: pos{math.MaxInt, math.MaxInt}}}, rs, path)
+	}
+	rs, err := regionsOf(writeSource(t))
+	require.NoError(t, err)
+	require.NotContains(t, rs, region{label: "build", from: pos{1, 0}, to: pos{math.MaxInt, math.MaxInt}})
 }

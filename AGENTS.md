@@ -41,7 +41,7 @@
 - `main` requires `build` and `lint` on Ubuntu, macOS and Windows, `mutation` and `govulncheck`. Never bypass a failing check, merge with `--admin`, or change the ruleset to get a PR in.
 - `scripts/ci-code-changed.sh` lets Markdown-only PRs skip the checks; if something starts embedding or testing root, `plans/` or `docs/` Markdown, narrow it in the same PR.
 - Fix a failing `mutation` check by adding or tightening tests until each listed mutant makes a test fail, never by weakening the code or config.
-- Mutants on package-level `const` declarations and `switch` case expressions don't fail the check; pin those values with a test anyway.
+- Mutants on package-level `const` declarations, `switch` case expressions and files the Linux runner doesn't build (`_darwin.go`, `_windows.go`) don't fail the check; pin those values with a test anyway, and keep platform files down to the system call.
 - Leave capacity hints out of `make` unless a benchmark shows they matter: their arithmetic mutants can't be killed.
 - Sort map keys before building output from a map: random order makes mutants flaky and breaks prompt caching.
 - When a mutant can't be killed because it doesn't change behaviour, ask the user before adding the `mutation-exempt` label, and explain in the PR description why each remaining mutant is equivalent.
