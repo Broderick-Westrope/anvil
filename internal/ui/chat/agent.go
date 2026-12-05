@@ -265,9 +265,14 @@ func (a *AgentToolMessageItem) backgroundCall() bool {
 }
 
 // SetBackgroundChild marks the item as a background task call and records
-// its child's state: running, or how it ended and when.
+// its child's state: running, or how it ended and when. An empty state
+// says the call has no background child, so the item drops the marker and
+// renders from its tool result.
 func (a *AgentToolMessageItem) SetBackgroundChild(running bool, state session.SubagentCallState, finishedAt time.Time) {
 	a.background = &backgroundChild{running: running, state: state}
+	if state == "" {
+		a.background = nil
+	}
 	a.finishedAt = time.Time{}
 	if !running {
 		a.finishedAt = finishedAt
@@ -304,9 +309,11 @@ func (a *AgentToolMessageItem) backgroundEnd() (status ToolStatus, word string, 
 		return ToolStatusError, string(state), true
 	case session.SubagentCallCancelled:
 		return ToolStatusCanceled, string(state), true
-	default:
+	case session.SubagentCallRunning:
 		// Recorded as running by a process that isn't running it here.
 		return ToolStatusRunning, "", true
+	default:
+		return 0, "", false
 	}
 }
 

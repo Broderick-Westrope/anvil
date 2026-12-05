@@ -41,7 +41,8 @@ type featureHost interface {
 	// RemoveChatItem removes the root chat's item with id, if it has one.
 	RemoveChatItem(id string)
 	// RootChatItem is the root chat's item with id, never a drill-in's, or
-	// nil.
+	// nil. The chat belongs to UI, so a feature that updates a root item in
+	// place reads it here; reading has no side effects.
 	RootChatItem(id string) chat.MessageItem
 	// OpenQuitDialog opens the quit confirmation, or the pinned settle
 	// variant, as the quit key does.

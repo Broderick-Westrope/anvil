@@ -58,32 +58,6 @@ func (m *UI) agentBusyWarning() tea.Cmd {
 	return util.ReportWarn("Background subagents are running: " + strings.Join(handles, ", "))
 }
 
-// backgroundRequester returns the handle of the background subagent whose
-// work raised a prompt in sessionID: the nearest background child among the
-// session and its parents, or "" when there is none.
-func (m *UI) backgroundRequester(sessionID string) string {
-	handles := make(map[string]string)
-	for _, task := range m.com.Workspace.AgentRunningBackgroundTasks("") {
-		handles[task.ChildSessionID] = task.Handle
-	}
-	if len(handles) == 0 {
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	for id := sessionID; id != ""; {
-		if handle, ok := handles[id]; ok {
-			return handle
-		}
-		sess, err := m.com.Workspace.GetSession(ctx, id)
-		if err != nil {
-			return ""
-		}
-		id = sess.ParentSessionID
-	}
-	return ""
-}
-
 // backgroundTasksWorkspace is what the background task feature asks of the
 // workspace.
 type backgroundTasksWorkspace interface {
@@ -146,6 +120,9 @@ func (f *backgroundTasksFeature) Observe(msg tea.Msg) tea.Cmd {
 		}
 		return f.see([]message.Message{msg.Payload})
 	case loadSessionMsg:
+		// Calls seen before, such as on a branch navigated away from, may
+		// never see their result.
+		clear(f.started)
 		return f.see(msg.messages)
 	case navigateTreeDoneMsg:
 		return f.see(msg.messages)
@@ -223,8 +200,8 @@ func (f *backgroundTasksFeature) HandleMsg(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 // loaded shows a loaded row on its item: running, or how the call ended. A
-// row that failed to load ends the item in an unknown state, since nothing
-// could tell when the call stops.
+// call without a background row, such as a resume queued as a follow-up or
+// one that fell back to the foreground, shows its tool result instead.
 func (f *backgroundTasksFeature) loaded(msg backgroundTaskLoadedMsg) tea.Cmd {
 	item, ok := f.host.RootChatItem(msg.toolCallID).(*chat.AgentToolMessageItem)
 	if !ok || item.MessageID() != msg.messageID {
@@ -236,11 +213,15 @@ func (f *backgroundTasksFeature) loaded(msg backgroundTaskLoadedMsg) tea.Cmd {
 		return nil
 	}
 	item.SetChildSessionID(msg.call.SessionID)
-	var finishedAt time.Time
+	finishedAt := time.Now()
 	if msg.call.FinishedAt > 0 {
 		finishedAt = time.Unix(msg.call.FinishedAt, 0)
 	}
-	item.SetBackgroundChild(msg.running, msg.call.State, finishedAt)
+	state := msg.call.State
+	if !msg.call.Background {
+		state = ""
+	}
+	item.SetBackgroundChild(msg.running, state, finishedAt)
 	if !msg.running {
 		delete(f.running, msg.toolCallID)
 		return nil

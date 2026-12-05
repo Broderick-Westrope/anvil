@@ -10,7 +10,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/chat"
@@ -155,7 +157,6 @@ type backgroundTasksFake struct {
 	calls   map[string]session.SubagentCall
 	stopped map[string]struct{}
 	tasks   []agent.BackgroundTask
-	parents map[string]string
 }
 
 func (*backgroundTasksFake) CreateAgentToolSessionID(messageID, toolCallID string) string {
@@ -312,19 +313,33 @@ func TestOlderBackgroundTaskOnARunningChildShowsItsOwnEnd(t *testing.T) {
 	require.True(t, secondItem.BackgroundRunning())
 }
 
-func TestBackgroundTaskWithoutARowStopsRunning(t *testing.T) {
+func TestBackgroundTaskWithoutABackgroundRowShowsItsToolResult(t *testing.T) {
 	t.Parallel()
-	x := newBackgroundTasksFixture(t)
-	assistant := taskCall(t, "c1", true)
-	x.f.Observe(created("root", assistant))
-	item := x.show(t, assistant, "c1")
+	tests := map[string]*session.SubagentCall{
+		"no row":            nil,
+		"foreground row":    {ID: "m1$$c1", SessionID: "m1$$c1"},
+		"row with no state": {ID: "m1$$c1", SessionID: "m1$$c1", Background: true},
+	}
+	for name, call := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			x := newBackgroundTasksFixture(t)
+			if call != nil {
+				x.ws.calls[call.ID] = *call
+			}
+			assistant := taskCall(t, "c1", true)
+			x.f.Observe(created("root", assistant))
+			item := x.show(t, assistant, "c1")
 
-	x.handle(t, x.f.Observe(created("root", taskResult("c1", false))))
+			x.handle(t, x.f.Observe(created("root", taskResult("c1", false))))
 
-	require.False(t, item.BackgroundRunning())
-	require.False(t, item.Spinning())
-	next, _ := x.f.HandleMsg(backgroundTaskTickMsg{})
-	require.Nil(t, next, "nothing is left to tick for")
+			require.False(t, item.BackgroundRunning())
+			require.False(t, item.Spinning())
+			require.Contains(t, ansi.Strip(item.Render(120)), ansi.Strip(x.sty.Tool.IconSuccess.String())+" Fixer")
+			next, _ := x.f.HandleMsg(backgroundTaskTickMsg{})
+			require.Nil(t, next, "nothing is left to tick for")
+		})
+	}
 }
 
 func TestForegroundOrRefusedTaskLoadsNoRow(t *testing.T) {
@@ -344,6 +359,16 @@ func TestForegroundOrRefusedTaskLoadsNoRow(t *testing.T) {
 			require.Nil(t, x.f.Observe(created("root", taskResult("c1", tc.isError))))
 		})
 	}
+}
+
+func TestLoadingASessionForgetsCallsWhoseResultNeverCame(t *testing.T) {
+	t.Parallel()
+	x := newBackgroundTasksFixture(t)
+	x.f.Observe(created("root", taskCall(t, "c1", true)))
+
+	require.Nil(t, x.f.Observe(loadSessionMsg{}))
+
+	require.Nil(t, x.f.Observe(created("root", taskResult("c1", false))))
 }
 
 func TestLiveBackgroundTaskRoutesThroughUpdate(t *testing.T) {
@@ -366,16 +391,41 @@ func TestLiveBackgroundTaskRoutesThroughUpdate(t *testing.T) {
 	require.Equal(t, "m1$$c1", item.AgentDrillIn())
 }
 
+// permissionsUIWorkspace has the TUI options the permissions dialog reads.
+type permissionsUIWorkspace struct{ *subagentUIWorkspace }
+
+func (permissionsUIWorkspace) Config() *config.Config {
+	return &config.Config{Options: &config.Options{TUI: &config.TUIOptions{}}}
+}
+
 func TestPermissionPromptNamesTheBackgroundSubagentAboveIt(t *testing.T) {
 	t.Parallel()
-	u, ws := newSubagentUI(t)
-	ws.background = []agent.BackgroundTask{runningFixer("root")}
-	ws.sessions["child-1"] = session.Session{ID: "child-1", ParentSessionID: "root"}
-	ws.sessions["grandchild"] = session.Session{ID: "grandchild", ParentSessionID: "child-1"}
+	tests := map[string]struct {
+		sessionID string
+		want      bool
+	}{
+		"grandchild": {sessionID: "grandchild", want: true},
+		"root":       {sessionID: "root"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			u, ws := newSubagentUI(t)
+			ws.requesters = map[string]string{"grandchild": "fixer-3a2f"}
+			u.com.Workspace = permissionsUIWorkspace{ws}
+			u.updateLayoutAndSize()
 
-	require.Equal(t, "fixer-3a2f", u.backgroundRequester("grandchild"))
-	require.Equal(t, "fixer-3a2f", u.backgroundRequester("child-1"))
-	require.Empty(t, u.backgroundRequester("root"))
+			u.openPermissionsDialog(permission.PermissionRequest{ID: "p", SessionID: tc.sessionID, ToolName: "bash", Input: "ls"})
+
+			view := ansi.Strip(u.View().Content)
+			require.Contains(t, view, "Permission Required")
+			if tc.want {
+				require.Contains(t, view, "Permission Required · fixer-3a2f")
+			} else {
+				require.NotContains(t, view, "fixer-3a2f")
+			}
+		})
+	}
 }
 
 func TestBusyWarningNamesTheBackgroundSubagents(t *testing.T) {

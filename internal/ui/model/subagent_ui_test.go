@@ -26,6 +26,8 @@ type subagentUIWorkspace struct {
 	calls    map[string]session.SubagentCall
 	// background lists the running background task calls.
 	background []agent.BackgroundTask
+	// requesters maps sessions to the background calls working in them.
+	requesters map[string]string
 }
 
 func (w *subagentUIWorkspace) CreateAgentToolSessionID(messageID, toolCallID string) string {
@@ -61,6 +63,10 @@ func (w *subagentUIWorkspace) AgentSubagentRunning(string) bool { return true }
 
 func (w *subagentUIWorkspace) AgentRunningBackgroundTasks(string) []agent.BackgroundTask {
 	return w.background
+}
+
+func (w *subagentUIWorkspace) AgentBackgroundRequester(sessionID string) string {
+	return w.requesters[sessionID]
 }
 
 func (w *subagentUIWorkspace) AgentSubagentPendingSteers(string) []string { return nil }

@@ -22,6 +22,10 @@ func (c *backgroundCoordinator) RunningBackgroundTasks(parent string) []agent.Ba
 	return []agent.BackgroundTask{{Handle: "fixer-3a2f", ParentSessionID: parent}}
 }
 
+func (*backgroundCoordinator) BackgroundRequester(sessionID string) string {
+	return "fixer-3a2f for " + sessionID
+}
+
 func (c *backgroundCoordinator) InterruptBackgroundTasks(context.Context) func() {
 	c.interrupted++
 	return func() { c.reopened++ }
@@ -36,6 +40,7 @@ func TestBackgroundTasksReachTheCoordinator(t *testing.T) {
 		[]agent.BackgroundTask{{Handle: "fixer-3a2f", ParentSessionID: "parent"}},
 		w.AgentRunningBackgroundTasks("parent"))
 	require.Equal(t, []string{"parent"}, coord.listed)
+	require.Equal(t, "fixer-3a2f for child", w.AgentBackgroundRequester("child"))
 
 	reopen := w.AgentInterruptBackgroundTasks(t.Context())
 	require.Equal(t, 1, coord.interrupted)
@@ -48,6 +53,7 @@ func TestBackgroundTasksWithoutACoordinator(t *testing.T) {
 	w := NewAppWorkspace(&app.App{}, nil)
 
 	require.Nil(t, w.AgentRunningBackgroundTasks(""))
+	require.Empty(t, w.AgentBackgroundRequester("child"))
 	reopen := w.AgentInterruptBackgroundTasks(t.Context())
 	require.NotNil(t, reopen)
 	reopen()

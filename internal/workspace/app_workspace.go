@@ -250,6 +250,13 @@ func (w *AppWorkspace) AgentRunningBackgroundTasks(parentSessionID string) []age
 	return w.app.AgentCoordinator.RunningBackgroundTasks(parentSessionID)
 }
 
+func (w *AppWorkspace) AgentBackgroundRequester(sessionID string) string {
+	if w.app.AgentCoordinator == nil {
+		return ""
+	}
+	return w.app.AgentCoordinator.BackgroundRequester(sessionID)
+}
+
 func (w *AppWorkspace) AgentInterruptBackgroundTasks(ctx context.Context) (reopen func()) {
 	if w.app.AgentCoordinator == nil {
 		return func() {}

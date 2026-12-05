@@ -53,10 +53,12 @@ func TestBackgroundTaskItemShowsItsChildsEnd(t *testing.T) {
 		icon     string
 		wantWord string
 	}{
-		"completed":   {state: session.SubagentCallCompleted, icon: sty.Tool.IconSuccess.String()},
-		"failed":      {state: session.SubagentCallFailed, icon: sty.Tool.IconError.String(), wantWord: "failed"},
-		"interrupted": {state: session.SubagentCallInterrupted, icon: sty.Tool.IconError.String(), wantWord: "interrupted"},
-		"cancelled":   {state: session.SubagentCallCancelled, icon: sty.Tool.IconCancelled.String(), wantWord: "cancelled"},
+		"completed":                  {state: session.SubagentCallCompleted, icon: sty.Tool.IconSuccess.String()},
+		"failed":                     {state: session.SubagentCallFailed, icon: sty.Tool.IconError.String(), wantWord: "failed"},
+		"interrupted":                {state: session.SubagentCallInterrupted, icon: sty.Tool.IconError.String(), wantWord: "interrupted"},
+		"cancelled":                  {state: session.SubagentCallCancelled, icon: sty.Tool.IconCancelled.String(), wantWord: "cancelled"},
+		"running in another process": {state: session.SubagentCallRunning, icon: sty.Tool.IconPending.String()},
+		"unknown state":              {state: "paused", icon: sty.Tool.IconSuccess.String()},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

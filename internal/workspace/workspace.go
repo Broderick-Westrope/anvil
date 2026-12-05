@@ -133,6 +133,10 @@ type Workspace interface {
 	// AgentRunningBackgroundTasks lists the background task calls running
 	// for parentSessionID, or for every session when it's "".
 	AgentRunningBackgroundTasks(parentSessionID string) []agent.BackgroundTask
+	// AgentBackgroundRequester names the running background task call
+	// whose work goes on in sessionID, or "". It reads only memory, so the
+	// TUI may call it from Update.
+	AgentBackgroundRequester(sessionID string) string
 	// AgentInterruptBackgroundTasks refuses new background task calls,
 	// interrupts the running ones and waits until ctx ends for them to
 	// record it. reopen admits background calls again.

@@ -5778,7 +5778,8 @@ func (m *UI) openPermissionsDialog(perm permission.PermissionRequest) tea.Cmd {
 		opts = append(opts, dialog.WithDiffMode(diffMode == "split"))
 	}
 
-	if handle := m.backgroundRequester(perm.SessionID); handle != "" {
+	handle := m.com.Workspace.AgentBackgroundRequester(perm.SessionID)
+	if handle != "" {
 		opts = append(opts, dialog.WithRequester(handle))
 	}
 
