@@ -65,6 +65,9 @@ const (
 
 // Permissions represents a dialog for permission requests.
 type Permissions struct {
+	// requester names the background subagent that asked, or is "".
+	requester string
+
 	com          *common.Common
 	windowWidth  int // Terminal window dimensions.
 	windowHeight int
@@ -233,6 +236,14 @@ type PermissionsOption func(*Permissions)
 func WithDiffMode(split bool) PermissionsOption {
 	return func(p *Permissions) {
 		p.diffSplitMode = &split
+	}
+}
+
+// WithRequester names the background subagent that raised the prompt,
+// since the human may be talking to its parent when it opens.
+func WithRequester(handle string) PermissionsOption {
+	return func(p *Permissions) {
+		p.requester = handle
 	}
 }
 
@@ -728,6 +739,9 @@ func (p *Permissions) renderHeader(contentWidth int) string {
 	t := p.com.Styles
 
 	titleText, gradFrom, gradTo := "Permission Required", t.Dialog.TitleGradFromColor, t.Dialog.TitleGradToColor
+	if p.requester != "" {
+		titleText += " · " + p.requester
+	}
 	titleStyle := t.Dialog.Title
 	if p.bouncerDenied() {
 		red := t.Dialog.Permissions.BouncerDeny.GetForeground()

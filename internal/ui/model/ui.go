@@ -5796,6 +5796,12 @@ func (m *UI) openPermissionsDialog(perm permission.PermissionRequest) tea.Cmd {
 		opts = append(opts, dialog.WithDiffMode(diffMode == "split"))
 	}
 
+	for _, task := range m.com.Workspace.AgentRunningBackgroundTasks("") {
+		if task.ChildSessionID == perm.SessionID {
+			opts = append(opts, dialog.WithRequester(task.Handle))
+		}
+	}
+
 	permDialog := dialog.NewPermissions(m.com, perm, opts...)
 	m.dialog.OpenDialogWithGrace(permDialog)
 	return nil
