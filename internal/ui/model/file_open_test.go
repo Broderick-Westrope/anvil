@@ -392,7 +392,7 @@ func TestFileOpenFeatureLeavesOtherMessages(t *testing.T) {
 func TestToolDrillInRoutesFileKeysAndShowsThemInTheHelp(t *testing.T) {
 	t.Parallel()
 
-	ws := newWorkflowTestWorkspace()
+	ws := newUITestWorkspace()
 	u := New(common.DefaultCommon(ws), "", false)
 	u.keyMap = DefaultKeyMap()
 	ft := newFileOpenTest(t)
@@ -424,7 +424,7 @@ func TestToolDrillInRoutesFileKeysAndShowsThemInTheHelp(t *testing.T) {
 func TestToolImageHelpKeepsOForTheImage(t *testing.T) {
 	t.Parallel()
 
-	ws := newWorkflowTestWorkspace()
+	ws := newUITestWorkspace()
 	u := New(common.DefaultCommon(ws), "", false)
 	u.keyMap = DefaultKeyMap()
 	u.caps = *kittyCaps()

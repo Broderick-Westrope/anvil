@@ -90,10 +90,10 @@ func TestAwaitOnIdleSessionReturnsBeforeLaterQueuedWork(t *testing.T) {
 	<-laterEntered
 }
 
-// Esc clears the user's queued prompts. A workflow script's queued turn,
-// in a builder the user is also typing into, isn't theirs to clear: it
-// stays queued and runs once the session is free.
-func TestClearingAQueueKeepsAScriptsQueuedTurn(t *testing.T) {
+// Esc clears the user's queued prompts. An awaited turn queued in the same
+// session isn't theirs to clear: it stays queued and runs once the session
+// is free.
+func TestClearingAQueueKeepsAnAwaitedTurn(t *testing.T) {
 	t.Parallel()
 
 	for name, clearQueue := range map[string]func(a *admission){
@@ -110,7 +110,7 @@ func TestClearingAQueueKeepsAScriptsQueuedTurn(t *testing.T) {
 			<-entered
 			awaited := make(chan string, 1)
 			go func() {
-				r, err := a.submitAwait(t.Context(), "s", submission{prompt: "<workflow_turn>", run: instantRun("B")})
+				r, err := a.submitAwait(t.Context(), "s", submission{prompt: "awaited", run: instantRun("B")})
 				require.NoError(t, err)
 				awaited <- resultText(r)
 			}()
@@ -120,9 +120,9 @@ func TestClearingAQueueKeepsAScriptsQueuedTurn(t *testing.T) {
 			require.Equal(t, []string{"typed"}, a.queued("s"), "the queue lists what the user can clear")
 			clearQueue(a)
 			require.Empty(t, a.queued("s"))
-			require.Equal(t, 1, queueLen(a, "s"), "the script's turn is still queued")
+			require.Equal(t, 1, queueLen(a, "s"), "the awaited turn is still queued")
 			close(release)
-			require.Equal(t, "B", <-awaited, "the script's turn still runs")
+			require.Equal(t, "B", <-awaited, "the awaited turn still runs")
 		})
 	}
 }
@@ -376,7 +376,7 @@ func TestAwaitWithAFinishedOwnersContextIsRefused(t *testing.T) {
 }
 
 // Esc cancels the turn and the prompts queued behind it. Silent work (a
-// workflow's marker, a metadata entry) isn't a prompt the user can see, so
+// metadata entry, say) isn't a prompt the user can see, so
 // it survives and runs once the session is free.
 func TestCancellingASessionKeepsItsSilentWork(t *testing.T) {
 	t.Parallel()
@@ -542,7 +542,7 @@ func TestAFailedSilentJobDoesntHoldThePromptsBehindIt(t *testing.T) {
 }
 
 // queueLen counts everything queued on a session, including the silent
-// work and script turns queued() leaves out.
+// work and awaited turns queued() leaves out.
 func queueLen(a *admission, id string) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()

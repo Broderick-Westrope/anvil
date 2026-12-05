@@ -12,30 +12,28 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/commands"
+	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/stretchr/testify/require"
 )
 
-func TestCommandsLoadedWarnsAboutBrokenWorkflows(t *testing.T) {
+func TestCommandsLoadedWarnsAboutBrokenCommands(t *testing.T) {
 	t.Parallel()
 
-	f := newWorkflowUIFixture(t)
+	f := newUIFixture(t)
 	loaded := commandsLoaded([]commands.CustomCommand{
-		{ID: "ok", Name: "ok", Workflow: "/ok.js"},
-		{ID: "prompt", Name: "prompt", Problems: []string{"prompt commands aren't workflows"}},
-		{ID: "project:demo", Name: "demo", Description: "Demo", Workflow: "/w.js", Problems: []string{`skill "x" not found`}},
-		{ID: "escape", Name: "escape", DeclaresWorkflow: true, Problems: []string{"outside the command directory"}},
+		{ID: "ok", Name: "ok"},
+		{ID: "project:demo", Name: "demo", Description: "Demo", Problems: []string{"workflow commands were removed"}},
+		{ID: "other", Name: "other", Problems: []string{"something else"}},
 	})
 	infos := f.run(func() tea.Msg { return loaded })
 
 	require.Len(t, infos, 1)
 	require.Equal(t, util.InfoTypeWarn, infos[0].Type)
-	require.Contains(t, infos[0].Msg, "/demo")
-	require.Contains(t, infos[0].Msg, `skill "x" not found`)
-	require.Contains(t, infos[0].Msg, "/escape: outside the command directory", "a workflow whose script can't be used is listed")
+	require.Contains(t, infos[0].Msg, "/demo: workflow commands were removed")
+	require.Contains(t, infos[0].Msg, "/other: something else", "every command with problems is listed")
 	require.NotContains(t, infos[0].Msg, "/ok")
-	require.NotContains(t, infos[0].Msg, "/prompt")
 
 	var desc string
 	for _, item := range f.u.buildSlashACItems() {
@@ -49,15 +47,15 @@ func TestCommandsLoadedWarnsAboutBrokenWorkflows(t *testing.T) {
 func TestCommandsLoadedWithoutProblemsDoNotWarn(t *testing.T) {
 	t.Parallel()
 
-	f := newWorkflowUIFixture(t)
+	f := newUIFixture(t)
 	infos := f.run(func() tea.Msg {
-		return commandsLoaded([]commands.CustomCommand{{ID: "ok", Name: "ok", Workflow: "/ok.js"}})
+		return commandsLoaded([]commands.CustomCommand{{ID: "ok", Name: "ok"}})
 	})
 	require.Empty(t, infos)
 	require.Len(t, f.u.customCommands, 1)
 }
 
-func TestConfigReloadWarnsAboutBrokenWorkflows(t *testing.T) {
+func TestConfigReloadWarnsAboutBrokenCommands(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
@@ -70,62 +68,168 @@ func TestConfigReloadWarnsAboutBrokenWorkflows(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newWorkflowUIFixture(t)
+			f := newUIFixture(t)
 			infos := f.run(f.u.handleConfigReloaded(configReloadedMsg{
 				Report: tc.report,
 				CustomCommands: []commands.CustomCommand{
-					{Name: "demo", Workflow: "/w.js", Problems: []string{`agent "ghost" not found`}},
+					{Name: "demo", Problems: []string{"workflow commands were removed"}},
 				},
 			}))
 			require.Len(t, infos, 1)
 			require.Equal(t, tc.wantType, infos[0].Type)
-			require.Contains(t, infos[0].Msg, `/demo: agent "ghost" not found`)
+			require.Contains(t, infos[0].Msg, "/demo: workflow commands were removed")
 			require.Contains(t, infos[0].Msg, "reload")
 		})
 	}
 }
 
-// writeProjectWorkflow adds a workflow command to a fresh project
-// directory and points the workspace at it. It moves the user config
-// directory somewhere empty, so the caller can't run in parallel; the
-// commands in ~/.anvil still load, because home.Dir is read at startup.
-func (f *workflowUIFixture) writeProjectWorkflow(t *testing.T, name string) {
+// writeProjectWorkflowCommand adds a command that still sets the removed
+// workflow: key to a fresh project directory and points the workspace at
+// it. It moves the user config directory somewhere empty, so the caller
+// can't run in parallel; the commands in ~/.anvil still load, because
+// home.Dir is read at startup.
+func (f *uiFixture) writeProjectWorkflowCommand(t *testing.T, name string) {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	dir := filepath.Join(t.TempDir(), "project")
 	cmdDir := filepath.Join(dir, "commands", name)
 	require.NoError(t, os.MkdirAll(cmdDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(cmdDir, "COMMAND.md"), []byte("---\nworkflow: workflow.js\n---\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(cmdDir, "workflow.js"), []byte("function main() {}\n"), 0o644))
 	f.ws.projectDir = dir
 }
 
-func TestInitialCommandLoadAnnotatesAndWarns(t *testing.T) {
-	f := newWorkflowUIFixture(t)
-	f.writeProjectWorkflow(t, "zz-routing-demo")
+func TestInitialCommandLoadWarnsAboutAWorkflowCommand(t *testing.T) {
+	f := newUIFixture(t)
+	f.writeProjectWorkflowCommand(t, "zz-routing-demo")
 	infos := f.run(f.u.loadCustomCommands())
 
 	idx := slices.IndexFunc(f.u.customCommands, func(c commands.CustomCommand) bool { return strings.HasSuffix(c.ID, "zz-routing-demo") })
 	require.GreaterOrEqual(t, idx, 0)
-	require.Equal(t, []string{`agent "ghost" not found`}, f.u.customCommands[idx].Problems)
+	require.Equal(t, []string{"workflow commands were removed"}, f.u.customCommands[idx].Problems)
 	require.Len(t, infos, 1)
 	require.Equal(t, util.InfoTypeWarn, infos[0].Type)
-	require.Contains(t, infos[0].Msg, `zz-routing-demo: agent "ghost" not found`)
+	require.Contains(t, infos[0].Msg, "zz-routing-demo: workflow commands were removed")
 }
 
-func TestConfigReloadAnnotatesCommandsAndWarns(t *testing.T) {
-	f := newWorkflowUIFixture(t)
-	f.writeProjectWorkflow(t, "zz-routing-demo")
+func TestConfigReloadWarnsAboutAWorkflowCommand(t *testing.T) {
+	f := newUIFixture(t)
+	f.writeProjectWorkflowCommand(t, "zz-routing-demo")
 	msg, ok := f.u.runConfigReload().(configReloadedMsg)
 	require.True(t, ok)
 	infos := f.run(f.u.handleConfigReloaded(msg))
 
 	idx := slices.IndexFunc(f.u.customCommands, func(c commands.CustomCommand) bool { return strings.HasSuffix(c.ID, "zz-routing-demo") })
 	require.GreaterOrEqual(t, idx, 0)
-	require.Equal(t, []string{`agent "ghost" not found`}, f.u.customCommands[idx].Problems)
+	require.Equal(t, []string{"workflow commands were removed"}, f.u.customCommands[idx].Problems)
 	require.Len(t, infos, 1)
 	require.Equal(t, util.InfoTypeWarn, infos[0].Type)
-	require.Contains(t, infos[0].Msg, `zz-routing-demo: agent "ghost" not found`)
+	require.Contains(t, infos[0].Msg, "zz-routing-demo: workflow commands were removed")
+}
+
+// A command with problems is refused from the slash line and the palette,
+// with or without named arguments, and never reaches the model.
+func TestABrokenCommandIsNeverSentAsAPrompt(t *testing.T) {
+	t.Parallel()
+
+	broken := commands.CustomCommand{
+		ID: "project:broken", Name: "broken", Content: "", Problems: []string{"workflow commands were removed"},
+	}
+	withArgs := broken
+	withArgs.Content = "Fix $TARGET."
+	withArgs.Arguments = []commands.Argument{{ID: "TARGET", Title: "TARGET", Required: true}}
+
+	tests := map[string]struct {
+		cmd commands.CustomCommand
+		run func(f *uiFixture) []util.InfoMsg
+	}{
+		"slash":                {cmd: broken, run: func(f *uiFixture) []util.InfoMsg { return f.submit("/broken") }},
+		"slash with arguments": {cmd: withArgs, run: func(f *uiFixture) []util.InfoMsg { return f.submit("/broken the loop") }},
+		"palette": {cmd: broken, run: func(f *uiFixture) []util.InfoMsg {
+			return f.dialogAction(dialog.ActionRunCustomCommand{Name: "broken", Problems: broken.Problems})
+		}},
+		"palette with arguments": {cmd: withArgs, run: func(f *uiFixture) []util.InfoMsg {
+			return f.dialogAction(dialog.ActionRunCustomCommand{
+				Name: "broken", Content: withArgs.Content, Arguments: withArgs.Arguments, Problems: withArgs.Problems,
+			})
+		}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newUIFixture(t)
+			f.u.customCommands = append(f.u.customCommands, tc.cmd)
+			infos := tc.run(f)
+			require.Empty(t, f.ws.runs, "nothing is sent to the model")
+			require.False(t, f.u.dialog.ContainsDialog(dialog.ArgumentsID), "no arguments are asked for")
+			require.Equal(t, []util.InfoMsg{{Type: util.InfoTypeError, Msg: "/broken can't run: workflow commands were removed"}}, infos)
+		})
+	}
+}
+
+func TestTypedPromptCommandAsksForItsNamedArguments(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		line     string
+		wantSent string
+	}{
+		"none given inline": {line: "/fix", wantSent: "Fix  in auth."},
+		"given inline":      {line: "/fix the retry loop", wantSent: "Fix the retry loop in auth."},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newUIFixture(t)
+			f.u.customCommands = append(f.u.customCommands, commands.CustomCommand{
+				ID: "user:fix", Name: "fix", Content: "Fix $ARGUMENTS in $TARGET.", Location: "/cmds/fix/COMMAND.md",
+				Arguments: []commands.Argument{{ID: "TARGET", Title: "TARGET", Required: true}},
+			})
+
+			f.submit(tc.line)
+			require.True(t, f.u.dialog.ContainsDialog(dialog.ArgumentsID), "typing the command opens its arguments dialog")
+			require.Empty(t, f.ws.runs, "nothing is sent before the arguments are filled")
+
+			f.press(tea.KeyPressMsg{Code: tea.KeyEnter})
+			require.Empty(t, f.ws.runs, "enter on the prefilled $ARGUMENTS field moves on to the named one")
+			for _, r := range "auth" {
+				f.press(tea.KeyPressMsg{Code: r, Text: string(r)})
+			}
+			f.press(tea.KeyPressMsg{Code: tea.KeyEnter})
+
+			require.False(t, f.u.dialog.ContainsDialog(dialog.ArgumentsID))
+			require.Len(t, f.ws.runs, 1)
+			require.Contains(t, f.ws.runs[0], tc.wantSent)
+			require.NotContains(t, f.ws.runs[0], "$TARGET")
+			require.NotContains(t, f.ws.runs[0], "$ARGUMENTS")
+		})
+	}
+}
+
+func TestTypedPromptCommandWithoutNamedArgumentsSendsStraightAway(t *testing.T) {
+	t.Parallel()
+
+	f := newUIFixture(t)
+	f.u.customCommands = append(f.u.customCommands, commands.CustomCommand{
+		ID: "user:fix", Name: "fix", Content: "Fix $ARGUMENTS.",
+	})
+	f.submit("/fix")
+	require.False(t, f.u.dialog.HasDialogs())
+	require.Len(t, f.ws.runs, 1)
+	require.Contains(t, f.ws.runs[0], "Fix .")
+}
+
+func TestTypedCommandArgumentsDialogLeavesTheFrontDialogOpen(t *testing.T) {
+	t.Parallel()
+
+	f := newUIFixture(t)
+	f.u.customCommands = append(f.u.customCommands, commands.CustomCommand{
+		ID: "user:fix", Name: "fix", Content: "Fix $TARGET.",
+		Arguments: []commands.Argument{{ID: "TARGET", Title: "TARGET", Required: true}},
+	})
+	f.u.dialog.OpenDialog(&stubDialog{id: "front"})
+	require.NotNil(t, f.u.tryExecuteSlashCommand("/fix"), "a matched command is never sent as a prompt")
+	require.True(t, f.u.dialog.ContainsDialog("front"))
+	require.True(t, f.u.dialog.ContainsDialog(dialog.ArgumentsID))
 }
 
 // errorRecorder is a slog handler that keeps error records.
@@ -150,21 +254,8 @@ func TestLoadingCommandsLogsNoErrorWhenItWorks(t *testing.T) {
 	slog.SetDefault(slog.New(rec))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	f := newWorkflowUIFixture(t)
-	f.writeProjectWorkflow(t, "zz-routing-demo")
+	f := newUIFixture(t)
+	f.writeProjectWorkflowCommand(t, "zz-routing-demo")
 	loadCommands(f.u.com)
 	require.Empty(t, rec.errors)
-}
-
-func TestCommandsLoadedWithHealthyWorkflowsWarnsNothing(t *testing.T) {
-	t.Parallel()
-
-	f := newWorkflowUIFixture(t)
-	infos := f.run(func() tea.Msg {
-		return commandsLoaded([]commands.CustomCommand{
-			{ID: "ok", Name: "ok", Workflow: "/ok.js"},
-			{ID: "prompt", Name: "prompt", Problems: []string{"prompt commands aren't workflows"}},
-		})
-	})
-	require.Empty(t, infos)
 }

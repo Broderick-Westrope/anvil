@@ -15,7 +15,6 @@ type Querier interface {
 	ClaimBackgroundJobEvents(ctx context.Context, arg ClaimBackgroundJobEventsParams) ([]string, error)
 	CopyMessage(ctx context.Context, arg CopyMessageParams) error
 	CountRunningBackgroundJobsBySession(ctx context.Context, sessionID string) (int64, error)
-	CountRunningWorkflowRunsFrom(ctx context.Context, invokingSessionID string) (int64, error)
 	// Mirrors triage.IsSource: keep the two in sync.
 	CountUnresolvedPermissionDecisionsSince(ctx context.Context, createdAt int64) (int64, error)
 	CreateBackgroundJob(ctx context.Context, arg CreateBackgroundJobParams) (int64, error)
@@ -24,7 +23,6 @@ type Querier interface {
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	CreateSubagent(ctx context.Context, arg CreateSubagentParams) error
 	CreateSubagentCall(ctx context.Context, arg CreateSubagentCallParams) error
-	CreateWorkflowRun(ctx context.Context, arg CreateWorkflowRunParams) error
 	DeleteAnvilInstance(ctx context.Context, id string) error
 	DeleteBackgroundJob(ctx context.Context, id int64) error
 	DeleteBackgroundJobEvent(ctx context.Context, id string) error
@@ -38,7 +36,6 @@ type Querier interface {
 	DeleteStepUsageBefore(ctx context.Context, responseFinishedAt int64) error
 	FinalizeBackgroundJob(ctx context.Context, arg FinalizeBackgroundJobParams) (int64, error)
 	FinishSubagentCall(ctx context.Context, id string) error
-	FinishWorkflowRun(ctx context.Context, arg FinishWorkflowRunParams) (int64, error)
 	GetAllSessionMessages(ctx context.Context, sessionID string) ([]Message, error)
 	GetBackgroundJob(ctx context.Context, id int64) (BackgroundJob, error)
 	GetBranchPath(ctx context.Context, leafID string) ([]GetBranchPathRow, error)
@@ -54,11 +51,8 @@ type Querier interface {
 	GetSubagent(ctx context.Context, sessionID string) (Subagent, error)
 	GetSubagentByHandle(ctx context.Context, arg GetSubagentByHandleParams) (Subagent, error)
 	GetSubagentCall(ctx context.Context, id string) (SubagentCall, error)
-	GetWorkflowApproval(ctx context.Context, scriptPath string) (WorkflowApproval, error)
-	GetWorkflowRun(ctx context.Context, id string) (WorkflowRun, error)
 	InsertPermissionDecision(ctx context.Context, arg InsertPermissionDecisionParams) error
 	InsertStepUsage(ctx context.Context, arg InsertStepUsageParams) error
-	InsertWorkflowEvent(ctx context.Context, arg InsertWorkflowEventParams) error
 	ListAllSessions(ctx context.Context) ([]Session, error)
 	ListAnvilInstances(ctx context.Context) ([]AnvilInstance, error)
 	ListBackgroundJobIDsBySession(ctx context.Context, sessionID string) ([]int64, error)
@@ -69,9 +63,7 @@ type Querier interface {
 	ListPermissionDecisionsSince(ctx context.Context, createdAt int64) ([]PermissionDecision, error)
 	ListPinnedSessions(ctx context.Context) ([]Session, error)
 	ListRunningBackgroundJobs(ctx context.Context) ([]BackgroundJob, error)
-	ListRunningWorkflowRuns(ctx context.Context) ([]WorkflowRun, error)
 	ListSessionReadFiles(ctx context.Context, sessionID string) ([]ReadFile, error)
-	ListSessionsByWorkflowRun(ctx context.Context, workflowRunID string) ([]Session, error)
 	ListSessionsByWorkingDir(ctx context.Context, workingDir string) ([]Session, error)
 	ListUndeliveredBackgroundJobEvents(ctx context.Context) ([]ListUndeliveredBackgroundJobEventsRow, error)
 	// Backs prompt history, which steps back one entry at a time.
@@ -83,23 +75,13 @@ type Querier interface {
 	// the fork itself (times are whole seconds, so one can share its second);
 	// they're left out so each prompt is listed once.
 	ListUserMessagesByWorkingDir(ctx context.Context, workingDir string) ([]Message, error)
-	// The sessions workflow runs made from a session.
-	ListWorkflowChildSessionIDs(ctx context.Context, parentSessionID sql.NullString) ([]string, error)
-	ListWorkflowEvents(ctx context.Context, runID string) ([]WorkflowEvent, error)
-	// The events a run's view is built from, without the payloads it doesn't
-	// read (bash output, turn replies, file contents), which can be large.
-	ListWorkflowViewEvents(ctx context.Context, runID string) ([]ListWorkflowViewEventsRow, error)
 	MarkBackgroundJobLogExpired(ctx context.Context, arg MarkBackgroundJobLogExpiredParams) error
 	MarkBackgroundJobsInterrupted(ctx context.Context, arg MarkBackgroundJobsInterruptedParams) error
 	MarkChildCostRolledUp(ctx context.Context, id string) error
-	MarkWorkflowRunInterrupted(ctx context.Context, arg MarkWorkflowRunInterruptedParams) error
 	RecordFileRead(ctx context.Context, arg RecordFileReadParams) error
 	ReleaseBackgroundJobEvent(ctx context.Context, id string) error
 	RenameSession(ctx context.Context, arg RenameSessionParams) error
 	SetSessionPin(ctx context.Context, arg SetSessionPinParams) error
-	SetSessionWorkflowOwner(ctx context.Context, arg SetSessionWorkflowOwnerParams) error
-	SetWorkflowRunMarker(ctx context.Context, arg SetWorkflowRunMarkerParams) error
-	SetWorkflowRunPaused(ctx context.Context, arg SetWorkflowRunPausedParams) error
 	SubagentHandleExists(ctx context.Context, arg SubagentHandleExistsParams) (int64, error)
 	TouchAnvilInstance(ctx context.Context, arg TouchAnvilInstanceParams) error
 	TransferBackgroundJobs(ctx context.Context, arg TransferBackgroundJobsParams) error
@@ -110,7 +92,6 @@ type Querier interface {
 	UpsertAnvilInstance(ctx context.Context, arg UpsertAnvilInstanceParams) error
 	UpsertMCPOAuthClient(ctx context.Context, arg UpsertMCPOAuthClientParams) error
 	UpsertMCPOAuthToken(ctx context.Context, arg UpsertMCPOAuthTokenParams) error
-	UpsertWorkflowApproval(ctx context.Context, arg UpsertWorkflowApprovalParams) error
 }
 
 var _ Querier = (*Queries)(nil)

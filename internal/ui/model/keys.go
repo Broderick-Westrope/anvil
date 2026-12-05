@@ -92,11 +92,6 @@ type KeyMap struct {
 	// CycleBouncer cycles the bouncer mode. Only active when
 	// a bouncer is configured.
 	CycleBouncer key.Binding
-	// WorkflowPause pauses or resumes, and WorkflowAbort aborts, the
-	// running workflow run in view: the one whose run view is open, whose
-	// node is selected, or the latest started from the session on screen.
-	WorkflowPause key.Binding
-	WorkflowAbort key.Binding
 }
 
 func DefaultKeyMap() KeyMap {
@@ -136,14 +131,6 @@ func DefaultKeyMap() KeyMap {
 		CycleBouncer: key.NewBinding(
 			key.WithKeys("ctrl+q"),
 			key.WithHelp("ctrl+q", "cycle bouncer"),
-		),
-		WorkflowPause: key.NewBinding(
-			key.WithKeys("ctrl+x"),
-			key.WithHelp("ctrl+x", "pause workflow"),
-		),
-		WorkflowAbort: key.NewBinding(
-			key.WithKeys("alt+x"),
-			key.WithHelp("alt+x", "abort workflow"),
 		),
 	}
 

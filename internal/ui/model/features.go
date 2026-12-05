@@ -1,10 +1,7 @@
 package model
 
 import (
-	"strings"
-
 	tea "charm.land/bubbletea/v2"
-	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
 )
@@ -26,26 +23,9 @@ type feature interface {
 	// true claims the key.
 	HandleKey(msg tea.KeyPressMsg) (tea.Cmd, bool)
 	// HandleAction is offered each dialog action before the action
-	// switch, except dialog.ActionRunCustomCommand: the palette's run goes
-	// to commandFeature.RunCommand instead. Reporting true claims the
-	// action. A feature closes the dialogs its own actions came from.
+	// switch. Reporting true claims the action. A feature closes the
+	// dialogs its own actions came from.
 	HandleAction(action dialog.Action) (tea.Cmd, bool)
-}
-
-// commandFeature runs some custom commands itself, from the slash
-// command line (with its raw arguments) or the palette (with none). When
-// one runs a command from the palette, the registry closes the palette,
-// as upstream's prompt path does for the commands it runs. A claimed
-// command may return a nil tea.Cmd; the registry swaps in a no-op, since
-// the slash path takes nil to mean "not a command".
-type commandFeature interface {
-	RunCommand(cmd commands.CustomCommand, rawArgs string) (tea.Cmd, bool)
-}
-
-// panelFeature shows a panel above the pills.
-type panelFeature interface {
-	// Panel returns the feature's panel, or nil when it has none.
-	Panel() panelView
 }
 
 // panelView is a panel's rendering, built from one view-model so its
@@ -104,8 +84,6 @@ type drillInFeature interface {
 // the first feature to claim a message, key or action wins.
 type features struct {
 	all      []feature
-	commands []commandFeature
-	panels   []panelFeature
 	palettes []paletteFeature
 	preempts []preemptInputFeature
 	footers  []drillInFooterFeature
@@ -122,12 +100,6 @@ type features struct {
 // features already registered.
 func (fs *features) register(f feature) {
 	fs.all = append(fs.all, f)
-	if c, ok := f.(commandFeature); ok {
-		fs.commands = append(fs.commands, c)
-	}
-	if p, ok := f.(panelFeature); ok {
-		fs.panels = append(fs.panels, p)
-	}
 	if p, ok := f.(paletteFeature); ok {
 		fs.palettes = append(fs.palettes, p)
 	}
@@ -260,61 +232,14 @@ func (fs *features) handleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// handleAction offers action to the features. Running a custom command
-// from the palette goes to the command features, with no arguments, and
-// closes the palette when one runs it.
-func (fs *features) handleAction(overlay *dialog.Overlay, action dialog.Action) (tea.Cmd, bool) {
-	if run, ok := action.(dialog.ActionRunCustomCommand); ok {
-		cmd, handled := fs.runCommand(run.Command, "")
-		if handled {
-			overlay.CloseDialog(dialog.CommandsID)
-		}
-		return cmd, handled
-	}
+// handleAction offers action to the features.
+func (fs *features) handleAction(action dialog.Action) (tea.Cmd, bool) {
 	for _, f := range fs.all {
 		if cmd, ok := f.HandleAction(action); ok {
 			return cmd, true
 		}
 	}
 	return nil, false
-}
-
-// runCommand offers cmd to the command features. A claimed command always
-// comes back with a non-nil tea.Cmd, because the slash path takes nil to
-// mean "not a command" and would send the input as a prompt.
-func (fs *features) runCommand(cmd commands.CustomCommand, rawArgs string) (tea.Cmd, bool) {
-	for _, f := range fs.commands {
-		if c, ok := f.RunCommand(cmd, rawArgs); ok {
-			if c == nil {
-				c = func() tea.Msg { return nil }
-			}
-			return c, true
-		}
-	}
-	return nil, false
-}
-
-// panelLines is the number of rows the panels take.
-func (fs *features) panelLines() int {
-	var n int
-	for _, f := range fs.panels {
-		if p := f.Panel(); p != nil {
-			n += p.Lines()
-		}
-	}
-	return n
-}
-
-// renderPanels renders the panels within width, in registration order,
-// as panelLines() lines.
-func (fs *features) renderPanels(width int) string {
-	var panels []string
-	for _, f := range fs.panels {
-		if p := f.Panel(); p != nil && p.Lines() > 0 {
-			panels = append(panels, p.Render(width))
-		}
-	}
-	return strings.Join(panels, "\n")
 }
 
 func (fs *features) paletteEntries() []*dialog.CommandItem {

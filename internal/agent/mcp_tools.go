@@ -17,10 +17,6 @@ type mcpListing struct {
 	// catalogue holds the catalogue-routed servers. Calls to their tools
 	// by direct name are forwarded to call_mcp_tool.
 	catalogue map[string]bool
-	// named holds the catalogue servers with a tool listed because a
-	// workflow agent named it. That agent never searches, so their
-	// instructions go in its system prompt.
-	named map[string]bool
 	// routed lists every server in the route map, in name order, so a
 	// direct-name call can be matched to its server.
 	routed []string
@@ -38,7 +34,7 @@ func mcpInstructions(listing mcpListing) string {
 		if server.State != toolsmcp.StateConnected {
 			continue
 		}
-		if listing.catalogue[name] && !listing.named[name] {
+		if listing.catalogue[name] {
 			continue
 		}
 		if s := server.Client.InitializeResult().Instructions; s != "" {
@@ -87,10 +83,9 @@ func (m agentMCPTools) wrap(agentTools []fantasy.AgentTool) []fantasy.AgentTool 
 }
 
 // listed returns the MCP tools that go in the agent's tool list, unwrapped:
-// those of servers not routed through the catalogue, plus any tool named
-// in named (a workflow agent's explicit tool list), whatever its route.
-func (m agentMCPTools) listed(named []string) ([]fantasy.AgentTool, mcpListing) {
-	listing := mcpListing{catalogue: map[string]bool{}, named: map[string]bool{}}
+// those of servers not routed through the catalogue.
+func (m agentMCPTools) listed() ([]fantasy.AgentTool, mcpListing) {
+	listing := mcpListing{catalogue: map[string]bool{}}
 	if m.routes == nil {
 		return nil, listing
 	}
@@ -101,10 +96,7 @@ func (m agentMCPTools) listed(named []string) ([]fantasy.AgentTool, mcpListing) 
 	var out []fantasy.AgentTool
 	for _, tool := range m.allowed() {
 		if m.routes.isCatalogue(tool.MCP()) {
-			if !slices.Contains(named, tool.Name()) {
-				continue
-			}
-			listing.named[tool.MCP()] = true
+			continue
 		}
 		out = append(out, tool)
 	}

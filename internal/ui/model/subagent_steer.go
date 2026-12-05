@@ -74,7 +74,7 @@ func newSubagentSteer(host featureHost, com *common.Common, ws subagentSteerWork
 }
 
 // viewedChild returns the subagent on screen when it's one a task call
-// can run in, or "". Workflow children have no task call to steer.
+// can run in, or "".
 func (f *subagentSteer) viewedChild() string {
 	child := f.host.ViewedChildSessionID()
 	if _, _, ok := f.ws.ParseAgentToolSessionID(child); !ok {

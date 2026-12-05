@@ -39,9 +39,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countRunningBackgroundJobsBySessionStmt, err = db.PrepareContext(ctx, countRunningBackgroundJobsBySession); err != nil {
 		return nil, fmt.Errorf("error preparing query CountRunningBackgroundJobsBySession: %w", err)
 	}
-	if q.countRunningWorkflowRunsFromStmt, err = db.PrepareContext(ctx, countRunningWorkflowRunsFrom); err != nil {
-		return nil, fmt.Errorf("error preparing query CountRunningWorkflowRunsFrom: %w", err)
-	}
 	if q.countUnresolvedPermissionDecisionsSinceStmt, err = db.PrepareContext(ctx, countUnresolvedPermissionDecisionsSince); err != nil {
 		return nil, fmt.Errorf("error preparing query CountUnresolvedPermissionDecisionsSince: %w", err)
 	}
@@ -62,9 +59,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.createSubagentCallStmt, err = db.PrepareContext(ctx, createSubagentCall); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateSubagentCall: %w", err)
-	}
-	if q.createWorkflowRunStmt, err = db.PrepareContext(ctx, createWorkflowRun); err != nil {
-		return nil, fmt.Errorf("error preparing query CreateWorkflowRun: %w", err)
 	}
 	if q.deleteAnvilInstanceStmt, err = db.PrepareContext(ctx, deleteAnvilInstance); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteAnvilInstance: %w", err)
@@ -104,9 +98,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.finishSubagentCallStmt, err = db.PrepareContext(ctx, finishSubagentCall); err != nil {
 		return nil, fmt.Errorf("error preparing query FinishSubagentCall: %w", err)
-	}
-	if q.finishWorkflowRunStmt, err = db.PrepareContext(ctx, finishWorkflowRun); err != nil {
-		return nil, fmt.Errorf("error preparing query FinishWorkflowRun: %w", err)
 	}
 	if q.getAllSessionMessagesStmt, err = db.PrepareContext(ctx, getAllSessionMessages); err != nil {
 		return nil, fmt.Errorf("error preparing query GetAllSessionMessages: %w", err)
@@ -153,20 +144,11 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getSubagentCallStmt, err = db.PrepareContext(ctx, getSubagentCall); err != nil {
 		return nil, fmt.Errorf("error preparing query GetSubagentCall: %w", err)
 	}
-	if q.getWorkflowApprovalStmt, err = db.PrepareContext(ctx, getWorkflowApproval); err != nil {
-		return nil, fmt.Errorf("error preparing query GetWorkflowApproval: %w", err)
-	}
-	if q.getWorkflowRunStmt, err = db.PrepareContext(ctx, getWorkflowRun); err != nil {
-		return nil, fmt.Errorf("error preparing query GetWorkflowRun: %w", err)
-	}
 	if q.insertPermissionDecisionStmt, err = db.PrepareContext(ctx, insertPermissionDecision); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertPermissionDecision: %w", err)
 	}
 	if q.insertStepUsageStmt, err = db.PrepareContext(ctx, insertStepUsage); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertStepUsage: %w", err)
-	}
-	if q.insertWorkflowEventStmt, err = db.PrepareContext(ctx, insertWorkflowEvent); err != nil {
-		return nil, fmt.Errorf("error preparing query InsertWorkflowEvent: %w", err)
 	}
 	if q.listAllSessionsStmt, err = db.PrepareContext(ctx, listAllSessions); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAllSessions: %w", err)
@@ -198,14 +180,8 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listRunningBackgroundJobsStmt, err = db.PrepareContext(ctx, listRunningBackgroundJobs); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRunningBackgroundJobs: %w", err)
 	}
-	if q.listRunningWorkflowRunsStmt, err = db.PrepareContext(ctx, listRunningWorkflowRuns); err != nil {
-		return nil, fmt.Errorf("error preparing query ListRunningWorkflowRuns: %w", err)
-	}
 	if q.listSessionReadFilesStmt, err = db.PrepareContext(ctx, listSessionReadFiles); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionReadFiles: %w", err)
-	}
-	if q.listSessionsByWorkflowRunStmt, err = db.PrepareContext(ctx, listSessionsByWorkflowRun); err != nil {
-		return nil, fmt.Errorf("error preparing query ListSessionsByWorkflowRun: %w", err)
 	}
 	if q.listSessionsByWorkingDirStmt, err = db.PrepareContext(ctx, listSessionsByWorkingDir); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionsByWorkingDir: %w", err)
@@ -219,15 +195,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listUserMessagesByWorkingDirStmt, err = db.PrepareContext(ctx, listUserMessagesByWorkingDir); err != nil {
 		return nil, fmt.Errorf("error preparing query ListUserMessagesByWorkingDir: %w", err)
 	}
-	if q.listWorkflowChildSessionIDsStmt, err = db.PrepareContext(ctx, listWorkflowChildSessionIDs); err != nil {
-		return nil, fmt.Errorf("error preparing query ListWorkflowChildSessionIDs: %w", err)
-	}
-	if q.listWorkflowEventsStmt, err = db.PrepareContext(ctx, listWorkflowEvents); err != nil {
-		return nil, fmt.Errorf("error preparing query ListWorkflowEvents: %w", err)
-	}
-	if q.listWorkflowViewEventsStmt, err = db.PrepareContext(ctx, listWorkflowViewEvents); err != nil {
-		return nil, fmt.Errorf("error preparing query ListWorkflowViewEvents: %w", err)
-	}
 	if q.markBackgroundJobLogExpiredStmt, err = db.PrepareContext(ctx, markBackgroundJobLogExpired); err != nil {
 		return nil, fmt.Errorf("error preparing query MarkBackgroundJobLogExpired: %w", err)
 	}
@@ -236,9 +203,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.markChildCostRolledUpStmt, err = db.PrepareContext(ctx, markChildCostRolledUp); err != nil {
 		return nil, fmt.Errorf("error preparing query MarkChildCostRolledUp: %w", err)
-	}
-	if q.markWorkflowRunInterruptedStmt, err = db.PrepareContext(ctx, markWorkflowRunInterrupted); err != nil {
-		return nil, fmt.Errorf("error preparing query MarkWorkflowRunInterrupted: %w", err)
 	}
 	if q.recordFileReadStmt, err = db.PrepareContext(ctx, recordFileRead); err != nil {
 		return nil, fmt.Errorf("error preparing query RecordFileRead: %w", err)
@@ -251,15 +215,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.setSessionPinStmt, err = db.PrepareContext(ctx, setSessionPin); err != nil {
 		return nil, fmt.Errorf("error preparing query SetSessionPin: %w", err)
-	}
-	if q.setSessionWorkflowOwnerStmt, err = db.PrepareContext(ctx, setSessionWorkflowOwner); err != nil {
-		return nil, fmt.Errorf("error preparing query SetSessionWorkflowOwner: %w", err)
-	}
-	if q.setWorkflowRunMarkerStmt, err = db.PrepareContext(ctx, setWorkflowRunMarker); err != nil {
-		return nil, fmt.Errorf("error preparing query SetWorkflowRunMarker: %w", err)
-	}
-	if q.setWorkflowRunPausedStmt, err = db.PrepareContext(ctx, setWorkflowRunPaused); err != nil {
-		return nil, fmt.Errorf("error preparing query SetWorkflowRunPaused: %w", err)
 	}
 	if q.subagentHandleExistsStmt, err = db.PrepareContext(ctx, subagentHandleExists); err != nil {
 		return nil, fmt.Errorf("error preparing query SubagentHandleExists: %w", err)
@@ -291,9 +246,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.upsertMCPOAuthTokenStmt, err = db.PrepareContext(ctx, upsertMCPOAuthToken); err != nil {
 		return nil, fmt.Errorf("error preparing query UpsertMCPOAuthToken: %w", err)
 	}
-	if q.upsertWorkflowApprovalStmt, err = db.PrepareContext(ctx, upsertWorkflowApproval); err != nil {
-		return nil, fmt.Errorf("error preparing query UpsertWorkflowApproval: %w", err)
-	}
 	return &q, nil
 }
 
@@ -322,11 +274,6 @@ func (q *Queries) Close() error {
 	if q.countRunningBackgroundJobsBySessionStmt != nil {
 		if cerr := q.countRunningBackgroundJobsBySessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countRunningBackgroundJobsBySessionStmt: %w", cerr)
-		}
-	}
-	if q.countRunningWorkflowRunsFromStmt != nil {
-		if cerr := q.countRunningWorkflowRunsFromStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing countRunningWorkflowRunsFromStmt: %w", cerr)
 		}
 	}
 	if q.countUnresolvedPermissionDecisionsSinceStmt != nil {
@@ -362,11 +309,6 @@ func (q *Queries) Close() error {
 	if q.createSubagentCallStmt != nil {
 		if cerr := q.createSubagentCallStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing createSubagentCallStmt: %w", cerr)
-		}
-	}
-	if q.createWorkflowRunStmt != nil {
-		if cerr := q.createWorkflowRunStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing createWorkflowRunStmt: %w", cerr)
 		}
 	}
 	if q.deleteAnvilInstanceStmt != nil {
@@ -432,11 +374,6 @@ func (q *Queries) Close() error {
 	if q.finishSubagentCallStmt != nil {
 		if cerr := q.finishSubagentCallStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing finishSubagentCallStmt: %w", cerr)
-		}
-	}
-	if q.finishWorkflowRunStmt != nil {
-		if cerr := q.finishWorkflowRunStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing finishWorkflowRunStmt: %w", cerr)
 		}
 	}
 	if q.getAllSessionMessagesStmt != nil {
@@ -514,16 +451,6 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getSubagentCallStmt: %w", cerr)
 		}
 	}
-	if q.getWorkflowApprovalStmt != nil {
-		if cerr := q.getWorkflowApprovalStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing getWorkflowApprovalStmt: %w", cerr)
-		}
-	}
-	if q.getWorkflowRunStmt != nil {
-		if cerr := q.getWorkflowRunStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing getWorkflowRunStmt: %w", cerr)
-		}
-	}
 	if q.insertPermissionDecisionStmt != nil {
 		if cerr := q.insertPermissionDecisionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing insertPermissionDecisionStmt: %w", cerr)
@@ -532,11 +459,6 @@ func (q *Queries) Close() error {
 	if q.insertStepUsageStmt != nil {
 		if cerr := q.insertStepUsageStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing insertStepUsageStmt: %w", cerr)
-		}
-	}
-	if q.insertWorkflowEventStmt != nil {
-		if cerr := q.insertWorkflowEventStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing insertWorkflowEventStmt: %w", cerr)
 		}
 	}
 	if q.listAllSessionsStmt != nil {
@@ -589,19 +511,9 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listRunningBackgroundJobsStmt: %w", cerr)
 		}
 	}
-	if q.listRunningWorkflowRunsStmt != nil {
-		if cerr := q.listRunningWorkflowRunsStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing listRunningWorkflowRunsStmt: %w", cerr)
-		}
-	}
 	if q.listSessionReadFilesStmt != nil {
 		if cerr := q.listSessionReadFilesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSessionReadFilesStmt: %w", cerr)
-		}
-	}
-	if q.listSessionsByWorkflowRunStmt != nil {
-		if cerr := q.listSessionsByWorkflowRunStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing listSessionsByWorkflowRunStmt: %w", cerr)
 		}
 	}
 	if q.listSessionsByWorkingDirStmt != nil {
@@ -624,21 +536,6 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listUserMessagesByWorkingDirStmt: %w", cerr)
 		}
 	}
-	if q.listWorkflowChildSessionIDsStmt != nil {
-		if cerr := q.listWorkflowChildSessionIDsStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing listWorkflowChildSessionIDsStmt: %w", cerr)
-		}
-	}
-	if q.listWorkflowEventsStmt != nil {
-		if cerr := q.listWorkflowEventsStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing listWorkflowEventsStmt: %w", cerr)
-		}
-	}
-	if q.listWorkflowViewEventsStmt != nil {
-		if cerr := q.listWorkflowViewEventsStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing listWorkflowViewEventsStmt: %w", cerr)
-		}
-	}
 	if q.markBackgroundJobLogExpiredStmt != nil {
 		if cerr := q.markBackgroundJobLogExpiredStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing markBackgroundJobLogExpiredStmt: %w", cerr)
@@ -652,11 +549,6 @@ func (q *Queries) Close() error {
 	if q.markChildCostRolledUpStmt != nil {
 		if cerr := q.markChildCostRolledUpStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing markChildCostRolledUpStmt: %w", cerr)
-		}
-	}
-	if q.markWorkflowRunInterruptedStmt != nil {
-		if cerr := q.markWorkflowRunInterruptedStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing markWorkflowRunInterruptedStmt: %w", cerr)
 		}
 	}
 	if q.recordFileReadStmt != nil {
@@ -677,21 +569,6 @@ func (q *Queries) Close() error {
 	if q.setSessionPinStmt != nil {
 		if cerr := q.setSessionPinStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setSessionPinStmt: %w", cerr)
-		}
-	}
-	if q.setSessionWorkflowOwnerStmt != nil {
-		if cerr := q.setSessionWorkflowOwnerStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing setSessionWorkflowOwnerStmt: %w", cerr)
-		}
-	}
-	if q.setWorkflowRunMarkerStmt != nil {
-		if cerr := q.setWorkflowRunMarkerStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing setWorkflowRunMarkerStmt: %w", cerr)
-		}
-	}
-	if q.setWorkflowRunPausedStmt != nil {
-		if cerr := q.setWorkflowRunPausedStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing setWorkflowRunPausedStmt: %w", cerr)
 		}
 	}
 	if q.subagentHandleExistsStmt != nil {
@@ -744,11 +621,6 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing upsertMCPOAuthTokenStmt: %w", cerr)
 		}
 	}
-	if q.upsertWorkflowApprovalStmt != nil {
-		if cerr := q.upsertWorkflowApprovalStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing upsertWorkflowApprovalStmt: %w", cerr)
-		}
-	}
 	return err
 }
 
@@ -793,7 +665,6 @@ type Queries struct {
 	claimBackgroundJobEventsStmt                *sql.Stmt
 	copyMessageStmt                             *sql.Stmt
 	countRunningBackgroundJobsBySessionStmt     *sql.Stmt
-	countRunningWorkflowRunsFromStmt            *sql.Stmt
 	countUnresolvedPermissionDecisionsSinceStmt *sql.Stmt
 	createBackgroundJobStmt                     *sql.Stmt
 	createBackgroundJobEventStmt                *sql.Stmt
@@ -801,7 +672,6 @@ type Queries struct {
 	createSessionStmt                           *sql.Stmt
 	createSubagentStmt                          *sql.Stmt
 	createSubagentCallStmt                      *sql.Stmt
-	createWorkflowRunStmt                       *sql.Stmt
 	deleteAnvilInstanceStmt                     *sql.Stmt
 	deleteBackgroundJobStmt                     *sql.Stmt
 	deleteBackgroundJobEventStmt                *sql.Stmt
@@ -815,7 +685,6 @@ type Queries struct {
 	deleteStepUsageBeforeStmt                   *sql.Stmt
 	finalizeBackgroundJobStmt                   *sql.Stmt
 	finishSubagentCallStmt                      *sql.Stmt
-	finishWorkflowRunStmt                       *sql.Stmt
 	getAllSessionMessagesStmt                   *sql.Stmt
 	getBackgroundJobStmt                        *sql.Stmt
 	getBranchPathStmt                           *sql.Stmt
@@ -831,11 +700,8 @@ type Queries struct {
 	getSubagentStmt                             *sql.Stmt
 	getSubagentByHandleStmt                     *sql.Stmt
 	getSubagentCallStmt                         *sql.Stmt
-	getWorkflowApprovalStmt                     *sql.Stmt
-	getWorkflowRunStmt                          *sql.Stmt
 	insertPermissionDecisionStmt                *sql.Stmt
 	insertStepUsageStmt                         *sql.Stmt
-	insertWorkflowEventStmt                     *sql.Stmt
 	listAllSessionsStmt                         *sql.Stmt
 	listAnvilInstancesStmt                      *sql.Stmt
 	listBackgroundJobIDsBySessionStmt           *sql.Stmt
@@ -846,27 +712,18 @@ type Queries struct {
 	listPermissionDecisionsSinceStmt            *sql.Stmt
 	listPinnedSessionsStmt                      *sql.Stmt
 	listRunningBackgroundJobsStmt               *sql.Stmt
-	listRunningWorkflowRunsStmt                 *sql.Stmt
 	listSessionReadFilesStmt                    *sql.Stmt
-	listSessionsByWorkflowRunStmt               *sql.Stmt
 	listSessionsByWorkingDirStmt                *sql.Stmt
 	listUndeliveredBackgroundJobEventsStmt      *sql.Stmt
 	listUserMessagesBySessionStmt               *sql.Stmt
 	listUserMessagesByWorkingDirStmt            *sql.Stmt
-	listWorkflowChildSessionIDsStmt             *sql.Stmt
-	listWorkflowEventsStmt                      *sql.Stmt
-	listWorkflowViewEventsStmt                  *sql.Stmt
 	markBackgroundJobLogExpiredStmt             *sql.Stmt
 	markBackgroundJobsInterruptedStmt           *sql.Stmt
 	markChildCostRolledUpStmt                   *sql.Stmt
-	markWorkflowRunInterruptedStmt              *sql.Stmt
 	recordFileReadStmt                          *sql.Stmt
 	releaseBackgroundJobEventStmt               *sql.Stmt
 	renameSessionStmt                           *sql.Stmt
 	setSessionPinStmt                           *sql.Stmt
-	setSessionWorkflowOwnerStmt                 *sql.Stmt
-	setWorkflowRunMarkerStmt                    *sql.Stmt
-	setWorkflowRunPausedStmt                    *sql.Stmt
 	subagentHandleExistsStmt                    *sql.Stmt
 	touchAnvilInstanceStmt                      *sql.Stmt
 	transferBackgroundJobsStmt                  *sql.Stmt
@@ -877,7 +734,6 @@ type Queries struct {
 	upsertAnvilInstanceStmt                     *sql.Stmt
 	upsertMCPOAuthClientStmt                    *sql.Stmt
 	upsertMCPOAuthTokenStmt                     *sql.Stmt
-	upsertWorkflowApprovalStmt                  *sql.Stmt
 }
 
 func (q *Queries) WithTx(tx *sql.Tx) *Queries {
@@ -889,7 +745,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		claimBackgroundJobEventsStmt:            q.claimBackgroundJobEventsStmt,
 		copyMessageStmt:                         q.copyMessageStmt,
 		countRunningBackgroundJobsBySessionStmt: q.countRunningBackgroundJobsBySessionStmt,
-		countRunningWorkflowRunsFromStmt:        q.countRunningWorkflowRunsFromStmt,
 		countUnresolvedPermissionDecisionsSinceStmt: q.countUnresolvedPermissionDecisionsSinceStmt,
 		createBackgroundJobStmt:                     q.createBackgroundJobStmt,
 		createBackgroundJobEventStmt:                q.createBackgroundJobEventStmt,
@@ -897,7 +752,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		createSessionStmt:                           q.createSessionStmt,
 		createSubagentStmt:                          q.createSubagentStmt,
 		createSubagentCallStmt:                      q.createSubagentCallStmt,
-		createWorkflowRunStmt:                       q.createWorkflowRunStmt,
 		deleteAnvilInstanceStmt:                     q.deleteAnvilInstanceStmt,
 		deleteBackgroundJobStmt:                     q.deleteBackgroundJobStmt,
 		deleteBackgroundJobEventStmt:                q.deleteBackgroundJobEventStmt,
@@ -911,7 +765,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteStepUsageBeforeStmt:                   q.deleteStepUsageBeforeStmt,
 		finalizeBackgroundJobStmt:                   q.finalizeBackgroundJobStmt,
 		finishSubagentCallStmt:                      q.finishSubagentCallStmt,
-		finishWorkflowRunStmt:                       q.finishWorkflowRunStmt,
 		getAllSessionMessagesStmt:                   q.getAllSessionMessagesStmt,
 		getBackgroundJobStmt:                        q.getBackgroundJobStmt,
 		getBranchPathStmt:                           q.getBranchPathStmt,
@@ -927,11 +780,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getSubagentStmt:                             q.getSubagentStmt,
 		getSubagentByHandleStmt:                     q.getSubagentByHandleStmt,
 		getSubagentCallStmt:                         q.getSubagentCallStmt,
-		getWorkflowApprovalStmt:                     q.getWorkflowApprovalStmt,
-		getWorkflowRunStmt:                          q.getWorkflowRunStmt,
 		insertPermissionDecisionStmt:                q.insertPermissionDecisionStmt,
 		insertStepUsageStmt:                         q.insertStepUsageStmt,
-		insertWorkflowEventStmt:                     q.insertWorkflowEventStmt,
 		listAllSessionsStmt:                         q.listAllSessionsStmt,
 		listAnvilInstancesStmt:                      q.listAnvilInstancesStmt,
 		listBackgroundJobIDsBySessionStmt:           q.listBackgroundJobIDsBySessionStmt,
@@ -942,27 +792,18 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listPermissionDecisionsSinceStmt:            q.listPermissionDecisionsSinceStmt,
 		listPinnedSessionsStmt:                      q.listPinnedSessionsStmt,
 		listRunningBackgroundJobsStmt:               q.listRunningBackgroundJobsStmt,
-		listRunningWorkflowRunsStmt:                 q.listRunningWorkflowRunsStmt,
 		listSessionReadFilesStmt:                    q.listSessionReadFilesStmt,
-		listSessionsByWorkflowRunStmt:               q.listSessionsByWorkflowRunStmt,
 		listSessionsByWorkingDirStmt:                q.listSessionsByWorkingDirStmt,
 		listUndeliveredBackgroundJobEventsStmt:      q.listUndeliveredBackgroundJobEventsStmt,
 		listUserMessagesBySessionStmt:               q.listUserMessagesBySessionStmt,
 		listUserMessagesByWorkingDirStmt:            q.listUserMessagesByWorkingDirStmt,
-		listWorkflowChildSessionIDsStmt:             q.listWorkflowChildSessionIDsStmt,
-		listWorkflowEventsStmt:                      q.listWorkflowEventsStmt,
-		listWorkflowViewEventsStmt:                  q.listWorkflowViewEventsStmt,
 		markBackgroundJobLogExpiredStmt:             q.markBackgroundJobLogExpiredStmt,
 		markBackgroundJobsInterruptedStmt:           q.markBackgroundJobsInterruptedStmt,
 		markChildCostRolledUpStmt:                   q.markChildCostRolledUpStmt,
-		markWorkflowRunInterruptedStmt:              q.markWorkflowRunInterruptedStmt,
 		recordFileReadStmt:                          q.recordFileReadStmt,
 		releaseBackgroundJobEventStmt:               q.releaseBackgroundJobEventStmt,
 		renameSessionStmt:                           q.renameSessionStmt,
 		setSessionPinStmt:                           q.setSessionPinStmt,
-		setSessionWorkflowOwnerStmt:                 q.setSessionWorkflowOwnerStmt,
-		setWorkflowRunMarkerStmt:                    q.setWorkflowRunMarkerStmt,
-		setWorkflowRunPausedStmt:                    q.setWorkflowRunPausedStmt,
 		subagentHandleExistsStmt:                    q.subagentHandleExistsStmt,
 		touchAnvilInstanceStmt:                      q.touchAnvilInstanceStmt,
 		transferBackgroundJobsStmt:                  q.transferBackgroundJobsStmt,
@@ -973,6 +814,5 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		upsertAnvilInstanceStmt:                     q.upsertAnvilInstanceStmt,
 		upsertMCPOAuthClientStmt:                    q.upsertMCPOAuthClientStmt,
 		upsertMCPOAuthTokenStmt:                     q.upsertMCPOAuthTokenStmt,
-		upsertWorkflowApprovalStmt:                  q.upsertWorkflowApprovalStmt,
 	}
 }

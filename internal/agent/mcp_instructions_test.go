@@ -76,10 +76,6 @@ func TestMCPInstructions(t *testing.T) {
 			listing: mcpListing{catalogue: catalogue},
 			want:    "Use plain.\n\nUse other.\n\n",
 		},
-		"a catalogue server a workflow named": {
-			listing: mcpListing{catalogue: catalogue, named: catalogue},
-			want:    "Use catalogue.\n\nUse plain.\n\nUse other.\n\n",
-		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

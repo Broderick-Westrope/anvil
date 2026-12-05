@@ -35,8 +35,7 @@ type turn struct {
 	mcpListing   mcpListing
 	injected     *injectedMessages
 	runID        string
-	// parentSessionID is set for subagent sessions, not for sessions the
-	// user talks to such as a workflow's builder.
+	// parentSessionID is set for subagent sessions.
 	parentSessionID string
 
 	// genCtx is the request context. persistCtx survives cancellation and
@@ -152,7 +151,7 @@ func (t *turn) stepTools(agentTools []fantasy.AgentTool) []fantasy.AgentTool {
 // withCachedLastTool returns a copy of agentTools whose last tool carries
 // opts, which marks the end of the cached prefix for Anthropic. Tool
 // instances are shared by every session of an agent, including ones that
-// run at once (such as parallel workflow subagents), so the options go on
+// run at once (such as parallel subagents), so the options go on
 // a per-turn wrapper rather than on the shared tool.
 func withCachedLastTool(agentTools []fantasy.AgentTool, opts fantasy.ProviderOptions) []fantasy.AgentTool {
 	if len(agentTools) == 0 {

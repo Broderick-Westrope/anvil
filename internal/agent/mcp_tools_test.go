@@ -48,7 +48,7 @@ func TestCatalogueToolsFollowAllowedMCPNotTheBuiltInFilter(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			cfg.Config().Options.DisabledTools = tc.disabled
-			built, _, err := c.buildToolsWithState(t.Context(), tc.agent, 1, nil, nil, nil, nil, nil, nil)
+			built, _, err := c.buildToolsWithState(t.Context(), tc.agent, 1, nil, nil, nil, nil, nil)
 			require.NoError(t, err)
 			var names []string
 			for _, tool := range built {
@@ -80,7 +80,7 @@ func TestAllDirectRoutesBuildTheSameToolListAsUnroutedServers(t *testing.T) {
 	}
 	agent := config.Agent{ID: "all"}
 	describe := func(c *coordinator) (string, string) {
-		built, listing, err := c.buildToolsWithState(t.Context(), agent, 1, nil, nil, nil, nil, nil, nil)
+		built, listing, err := c.buildToolsWithState(t.Context(), agent, 1, nil, nil, nil, nil, nil)
 		require.NoError(t, err)
 		var out string
 		for _, tool := range built {
@@ -100,24 +100,6 @@ func TestAllDirectRoutesBuildTheSameToolListAsUnroutedServers(t *testing.T) {
 	require.Contains(t, routedPrompt, "First says hi.")
 }
 
-func TestNamingOneCatalogueToolKeepsTheServerRoutedThroughTheCatalogue(t *testing.T) {
-	const server = "test-named-cat"
-	renamed := toolsmcp.OAuthRenameEnabled()
-	toolsmcp.SetOAuthRename(false)
-	t.Cleanup(func() { toolsmcp.SetOAuthRename(renamed) })
-	cfg := connectMCPServers(t, map[string]string{server: "Named says hi."})
-	m := cfg.Config().MCP[server]
-	m.Route = config.MCPRouteCatalogue
-	cfg.Config().MCP[server] = m
-	c := &coordinator{cfg: cfg}
-
-	_, listing, err := c.buildToolsWithState(t.Context(), config.Agent{ID: "wf"}, 1, nil, nil, nil, nil, nil, []string{"mcp_" + server + "_ping"})
-
-	require.NoError(t, err)
-	require.True(t, listing.catalogue[server], "other tools on it still forward through call_mcp_tool")
-	require.Contains(t, mcpInstructions(listing), "Named says hi.", "it never searches, so it gets the instructions")
-}
-
 func TestACatalogueServerDoesNotHideTheDirectServersAfterIt(t *testing.T) {
 	const catalogue, direct = "test-order-a", "test-order-b"
 	renamed := toolsmcp.OAuthRenameEnabled()
@@ -129,7 +111,7 @@ func TestACatalogueServerDoesNotHideTheDirectServersAfterIt(t *testing.T) {
 	cfg.Config().MCP[catalogue] = m
 	c := &coordinator{cfg: cfg}
 
-	built, _, err := c.buildToolsWithState(t.Context(), config.Agent{ID: "all"}, 1, nil, nil, nil, nil, nil, nil)
+	built, _, err := c.buildToolsWithState(t.Context(), config.Agent{ID: "all"}, 1, nil, nil, nil, nil, nil)
 
 	require.NoError(t, err)
 	var names []string
@@ -150,7 +132,7 @@ func TestALazyServerMissingFromTheRouteMapIsListedOnceConnected(t *testing.T) {
 	// An empty route map is how a server missing from the startup
 	// snapshot, such as one disabled in config at startup, is handled.
 	c := &coordinator{cfg: cfg, routes: mcpRoutes{}}
-	built, listing, err := c.buildToolsWithState(t.Context(), config.Agent{ID: "all"}, 1, nil, nil, nil, nil, nil, nil)
+	built, listing, err := c.buildToolsWithState(t.Context(), config.Agent{ID: "all"}, 1, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
 
 	env := testEnv(t)

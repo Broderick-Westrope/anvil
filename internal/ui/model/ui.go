@@ -31,7 +31,6 @@ import (
 	agenttools "github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
 	"github.com/Broderick-Westrope/anvil/internal/app"
-	"github.com/Broderick-Westrope/anvil/internal/app/workflowhost"
 	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/fsext"
@@ -342,10 +341,8 @@ type UI struct {
 	customCommands []commands.CustomCommand
 	mcpPrompts     []commands.MCPPrompt
 
-	// workflowRuns holds the workflow run views loaded and being loaded.
-	workflowRuns workflowRuns
-	// drafts keeps unsent editor text per session while the editor targets
-	// another one; composeFor is the session the editor last targeted.
+	// drafts keeps the root session's unsent editor text while a drill-in
+	// hides the editor; composeFor is where the editor last sent to.
 	drafts     map[string]composerDraft
 	composeFor string
 	// draftsRoot is the root session the stashed root draft was written in.
@@ -420,10 +417,6 @@ type drillInEntry struct {
 	label     string           // breadcrumb label, e.g. "Explorer: Search auth"
 	session   *session.Session // cached session for sidebar stats
 	toolView  *ToolDetailView  // non-nil when this entry is a tool drill-in
-	runID     string           // workflow run shown, when this entry is a run view
-	// conversational marks a session the user can talk to (a workflow
-	// run's builder), so the editor is shown and sends to it.
-	conversational bool
 }
 
 // ToolDetailView tracks the source tool item for a tool drill-in.
@@ -485,7 +478,6 @@ func New(com *common.Common, initialSessionID string, continueLast bool) *UI {
 		continueLastSession: continueLast,
 	}
 
-	ui.features.register(newWorkflowFeature(uiHost{ui}, com, com.Workspace, uiWorkflowViews{ui}))
 	graphics := newGraphicsFeature(uiHost{ui}, &ui.caps, com)
 	ui.features.register(graphics)
 	ui.graphics = graphics
@@ -845,7 +837,7 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sidebarOffset = 0
 		cmds = append(cmds, m.startLSPs(msg.lspFilePaths()))
 		msgs := msg.messages
-		cmds = append(cmds, m.setSessionMessages(msgs))
+		m.setSessionMessages(msgs)
 		// The snapshot was read off the event loop; replay what arrived for
 		// this session since, or it would be lost under the snapshot.
 		for _, event := range m.takeSessionLoadEvents(m.session.ID) {
@@ -871,10 +863,6 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case sendMessageMsg:
-		if cmd := m.refuseInOrchestratorSession(msg); cmd != nil {
-			cmds = append(cmds, cmd)
-			break
-		}
 		cmds = append(cmds, m.sendMessage(msg.Content, msg.Attachments...))
 	case sendDoneMsg:
 		cmds = append(cmds, m.handleSendDone(msg))
@@ -1002,10 +990,6 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.drillStack[i].sessionID == msg.Payload.ID {
 				s := msg.Payload
 				m.drillStack[i].session = &s
-				if m.drillStack[i].conversational {
-					// A builder the editor sends to shows its own todos.
-					m.updateLayoutAndSize()
-				}
 			}
 		}
 
@@ -1415,9 +1399,7 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// running — eliminating a separate hasRunningSubagents scan.
 		anyRunning := m.invalidateRunningAgentCaches()
 		anyTimed := m.syncToolTimers()
-		workflowsRunning, reloads := m.refreshRunningWorkflowRuns()
-		cmds = append(cmds, reloads)
-		shouldContinue := anyRunning || anyTimed || workflowsRunning || (m.isDrilledIn() && m.isViewedSubagentRunning()) || m.hasRunningJobs()
+		shouldContinue := anyRunning || anyTimed || (m.isDrilledIn() && m.isViewedSubagentRunning()) || m.hasRunningJobs()
 		if shouldContinue {
 			cmds = append(cmds, tickElapsedTime())
 		} else {
@@ -1473,10 +1455,9 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		newChat.SetFollow(true)
 		newChat.Focus()
 		m.drillStack = append(m.drillStack, drillInEntry{
-			sessionID:      msg.SessionID,
-			chat:           newChat,
-			label:          msg.Label,
-			conversational: msg.Conversational,
+			sessionID: msg.SessionID,
+			chat:      newChat,
+			label:     msg.Label,
 		})
 		// Disable the editor while viewing a subagent.
 		m.textarea.Blur()
@@ -1487,17 +1468,6 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, m.loadAgentDrillInSession(msg.SessionID))
 		// Start the elapsed tick if the viewed subagent is running.
 		if !m.elapsedTickRunning && m.isViewedSubagentRunning() {
-			m.elapsedTickRunning = true
-			cmds = append(cmds, tickElapsedTime())
-		}
-
-	case util.WorkflowRunDrillInMsg:
-		cmds = append(cmds, m.openWorkflowRun(msg.RunID, msg.Label))
-	case workflowRunViewLoadedMsg:
-		cmds = append(cmds, m.workflowRunViewLoaded(msg))
-		if msg.ok && msg.view.Status == workflowhost.StatusRunning && !m.elapsedTickRunning {
-			// A running run's node counts its time and its view shows which
-			// builders are working, so both refresh every second.
 			m.elapsedTickRunning = true
 			cmds = append(cmds, tickElapsedTime())
 		}
@@ -1567,12 +1537,6 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// drill-in, so they're never older than the snapshot.
 			items := mergeLiveItems(m.messagesToChatItems(msg.messages), m.drillStack[i].chat)
 			m.drillStack[i].chat.SetMessages(items...)
-			cmds = append(cmds, m.loadWorkflowRunNodes(items))
-			if m.drillStack[i].conversational && i == len(m.drillStack)-1 {
-				// The editor now sends to this session, so its history is
-				// this session's.
-				cmds = append(cmds, m.loadPromptHistory())
-			}
 
 			// Map nested tool IDs to their containers.
 			for _, item := range items {
@@ -1688,7 +1652,7 @@ func (m *UI) expandedToolPatterns() []string {
 }
 
 // setSessionMessages sets the messages for the current session in the chat
-func (m *UI) setSessionMessages(msgs []message.Message) tea.Cmd {
+func (m *UI) setSessionMessages(msgs []message.Message) {
 	// Build tool result map to link tool calls with their results
 	msgPtrs := make([]*message.Message, len(msgs))
 	for i := range msgs {
@@ -1730,7 +1694,6 @@ func (m *UI) setSessionMessages(msgs []message.Message) tea.Cmd {
 		m.chat.FreezeSpinners()
 	}
 	m.chat.ScrollToBottomAndSelectLast()
-	return m.loadWorkflowRunNodes(items)
 }
 
 // loadNestedToolCalls recursively loads nested tool calls for agent/agentic_fetch tools.
@@ -1881,13 +1844,6 @@ func (m *UI) appendSessionMessageToChat(c *Chat, msg message.Message) tea.Cmd {
 			if c == m.activeChat() && c.Follow() {
 				c.ScrollToBottom()
 			}
-		}
-	case message.System:
-		items := chat.ExtractMessageItems(m.com.Styles, &msg, nil, m.toolItemOptions(), m.diagrams)
-		c.AppendMessages(items...)
-		cmds = append(cmds, m.loadWorkflowRunNodes(items))
-		if c == m.activeChat() && c.Follow() {
-			c.ScrollToBottom()
 		}
 	case message.Tool:
 		for _, tr := range msg.ToolResults() {
@@ -2093,7 +2049,7 @@ func (m *UI) handleChildSessionMessage(event pubsub.Event[message.Message]) tea.
 	var cmds []tea.Cmd
 
 	// Find the agent tool item that started this child session, in the
-	// root chat or in a drilled-in session such as a workflow's builder.
+	// root chat or in a drilled-in session.
 	childSessionID := event.Payload.SessionID
 	var agentItem chat.NestedToolContainer
 	item, owner := m.findAgentToolItem(childSessionID)
@@ -2363,14 +2319,7 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		return tea.Batch(cmds...)
 	}
 
-	// Refused before features see it: a palette command is run by the
-	// feature that claims it, and would act on the user's own session.
-	if cmd := m.refuseInOrchestratorSession(action); cmd != nil {
-		m.dialog.CloseFrontDialog()
-		return cmd
-	}
-
-	if cmd, ok := m.features.handleAction(m.dialog, action); ok {
+	if cmd, ok := m.features.handleAction(action); ok {
 		return cmd
 	}
 
@@ -2725,6 +2674,11 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		))
 
 	case dialog.ActionRunCustomCommand:
+		if len(msg.Problems) > 0 {
+			m.dialog.CloseFrontDialog()
+			cmds = append(cmds, refuseBrokenCommand(msg.Name, msg.Problems))
+			break
+		}
 		if customCommandNeedsArgumentDialog(msg) {
 			m.dialog.CloseFrontDialog()
 			argsDialog := dialog.NewArguments(
@@ -3217,8 +3171,8 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 		switch m.focus {
 		case uiFocusEditor:
 			// Redirect to main focus when viewing a subagent — the editor is
-			// only shown for sessions the user can talk to.
-			if !m.composeTarget().shown {
+			// disabled while drilled in.
+			if m.isDrilledIn() {
 				m.focus = uiFocusMain
 				break
 			}
@@ -3369,17 +3323,6 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 				// carried over in the draft.
 				if m.reloading {
 					cmds = append(cmds, util.ReportWarn(reloadInProgressMsg))
-					return tea.Batch(cmds...)
-				}
-
-				// A builder still loading can't take a message, and commands
-				// don't run from a builder; either way the draft stays put.
-				if refusal := m.composeTarget().loadingRefusal(); refusal != nil {
-					cmds = append(cmds, refusal)
-					return tea.Batch(cmds...)
-				}
-				if cmd := m.refuseInOrchestratorSession(slashCommand(strings.TrimSpace(value))); cmd != nil {
-					cmds = append(cmds, cmd)
 					return tea.Batch(cmds...)
 				}
 
@@ -3558,9 +3501,8 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 		case uiFocusMain:
 			switch {
 			case key.Matches(msg, m.keyMap.Tab):
-				// Only focus the editor when it's shown: in a drill-in, only a
-				// builder the user talks to shows it.
-				if !m.composeTarget().shown {
+				// Do not focus the editor while drilled into a subagent.
+				if m.isDrilledIn() {
 					break
 				}
 				m.focus = uiFocusEditor
@@ -3569,13 +3511,7 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 				m.activeChat().Blur()
 			case m.isDrilledIn() && key.Matches(msg, m.keyMap.Chat.PillLeft):
 				// Navigate back one drill-in level.
-				left := m.drillStack[len(m.drillStack)-1]
 				m.drillStack = m.drillStack[:len(m.drillStack)-1]
-				if left.conversational {
-					// The editor goes back to the session below, so does
-					// its history.
-					cmds = append(cmds, m.loadPromptHistory())
-				}
 				if m.isDrilledIn() {
 					m.activeChat().Focus()
 				} else {
@@ -3794,9 +3730,9 @@ func (m *UI) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 		// The pills area has no height, and nothing to draw, where the
 		// editor is hidden.
 		uv.NewStyledString(m.pillsView).Draw(scr, layout.pills)
-		// The editor is there for the root session, and for a drilled-in
-		// session the user can talk to, such as a workflow's builder.
-		if m.composeTarget().shown {
+		// The editor is there for the root session, and hidden in a
+		// drill-in.
+		if !m.isDrilledIn() {
 			editorWidth := scr.Bounds().Dx()
 			if !m.isCompact {
 				editorWidth -= layout.sidebar.Dx()
@@ -4463,11 +4399,10 @@ func (m *UI) generateLayout(w, h int) uiLayout {
 	// The help height
 	helpHeight := 1
 	// The editor height: textarea height + margin for attachments and bottom spacing.
-	// In a read-only drill-in (anything but a builder the user talks to),
-	// the editor is hidden (height = 0) so the main area can use all
-	// available vertical space.
+	// When drilled into a subagent, the editor is hidden (height = 0) so the
+	// main area can use all available vertical space.
 	editorHeight := m.textarea.Height() + editorHeightMargin
-	if !m.composeTarget().shown {
+	if m.isDrilledIn() {
 		editorHeight = 0
 	}
 	// The sidebar width
@@ -4777,10 +4712,6 @@ func (m *UI) tryExecuteSlashCommand(value string) tea.Cmd {
 	if !strings.HasPrefix(value, "/") {
 		return nil
 	}
-	if cmd := m.refuseInOrchestratorSession(slashCommand(value)); cmd != nil {
-		return cmd
-	}
-
 	// Builtin slash commands are checked before user-defined commands.
 	// If a user has a custom command with the same name as a builtin,
 	// the builtin wins.
@@ -4796,8 +4727,8 @@ func (m *UI) tryExecuteSlashCommand(value string) tea.Cmd {
 	rawArgs := extractSlashArgs(value, argName)
 	prefix := "/" + argName
 
-	if run, ok := m.features.runCommand(cmd, rawArgs); ok {
-		return run
+	if len(cmd.Problems) > 0 {
+		return refuseBrokenCommand(argName, cmd.Problems)
 	}
 
 	// Named arguments can only be filled in the arguments dialog, so open
@@ -5576,7 +5507,7 @@ func (m *UI) handleNavigateTreeDone(msg navigateTreeDoneMsg) tea.Cmd {
 	m.session = msg.session
 	m.clearDrillStack()
 
-	cmds = append(cmds, m.setSessionMessages(msg.messages))
+	m.setSessionMessages(msg.messages)
 
 	if len(msg.messages) == 0 {
 		m.lastUserMessageTime = 0

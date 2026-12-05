@@ -135,7 +135,7 @@ func (c *coordinator) SummarizeBranch(ctx context.Context, req BranchSummaryRequ
 		return c.delegatedMessages(ctx, messageID, call)
 	})
 
-	call := WorkflowAgentCall{
+	call := childAgentCall{
 		ParentSessionID: req.SessionID,
 		Agent:           req.Agent,
 		Title:           "Branch summary",
@@ -145,8 +145,7 @@ func (c *coordinator) SummarizeBranch(ctx context.Context, req BranchSummaryRequ
 	// The budget is measured on the agent that runs, with its restricted
 	// tools.
 	sub, err := c.getOrBuild(summarizerCacheKey(req.Agent, call.Tools), req.Agent, func(agentCfg config.Agent) (SessionAgent, error) {
-		sub, _, err := c.buildWorkflowAgent(ctx, call, agentCfg)
-		return sub, err
+		return c.buildChildAgent(ctx, call, agentCfg)
 	})
 	if err != nil {
 		return message.Message{}, err
@@ -157,8 +156,8 @@ func (c *coordinator) SummarizeBranch(ctx context.Context, req BranchSummaryRequ
 	}
 	call.Prompt = branchsummary.Prompt(rng, ledger, req.Focus, budget)
 
-	out, err := c.runWorkflowAgent(ctx, call, sub, nil)
-	if err == nil && strings.TrimSpace(out.Text) == "" {
+	text, err := c.runChildAgent(ctx, call, sub)
+	if err == nil && strings.TrimSpace(text) == "" {
 		err = errors.New("summarizer returned no summary")
 	}
 	if err != nil {
@@ -174,7 +173,7 @@ func (c *coordinator) SummarizeBranch(ctx context.Context, req BranchSummaryRequ
 		MessageType:     message.MessageTypeBranchSummary,
 		ParentMessageID: req.TargetID,
 		Parts: []message.ContentPart{message.BranchSummaryContent{
-			Summary:        branchsummary.Finalize(out.Text, ledger),
+			Summary:        branchsummary.Finalize(text, ledger),
 			FromID:         req.FromLeafID,
 			ChildSessionID: call.SessionID,
 			Agent:          req.Agent,
@@ -304,7 +303,7 @@ func summarizerTools(agentCfg config.Agent, opts *config.Options) []string {
 // summarizerCacheKey caches a summarizer per tool set, apart from the
 // agent's unrestricted instance.
 func summarizerCacheKey(agentName string, toolNames []string) string {
-	return fmt.Sprintf("%s|%d|tools=%s", agentName, workflowAgentDepth, strings.Join(toolNames, ","))
+	return fmt.Sprintf("%s|%d|tools=%s", agentName, childAgentDepth, strings.Join(toolNames, ","))
 }
 
 // summarizerBudget is how many tokens of branch the summarizer's model

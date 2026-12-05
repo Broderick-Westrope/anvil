@@ -876,7 +876,7 @@ func TestSkillsUsageParity(t *testing.T) {
 				for _, allowedSkills := range [][]string{nil, {}} {
 					agentCfg := config.Agent{ID: agentName, AllowedTools: tt.allowed, AllowedSkills: allowedSkills}
 					active := []*skills.Skill{{Name: "example", Description: "Example skill", SkillFilePath: "/private/example/SKILL.md"}}
-					builtTools, _, err := c.buildToolsWithState(t.Context(), agentCfg, 1, active, active, nil, nil, nil, nil)
+					builtTools, _, err := c.buildToolsWithState(t.Context(), agentCfg, 1, active, active, nil, nil, nil)
 					require.NoError(t, err)
 					hasView := false
 					for _, tool := range builtTools {
@@ -921,7 +921,7 @@ func TestJobToolNamesCoversRegisteredJobTools(t *testing.T) {
 	require.NoError(t, err)
 	cfg.Config().MCP = nil
 	c := &coordinator{cfg: cfg}
-	builtTools, _, err := c.buildToolsWithState(t.Context(), config.Agent{ID: "all"}, 1, nil, nil, nil, nil, nil, nil)
+	builtTools, _, err := c.buildToolsWithState(t.Context(), config.Agent{ID: "all"}, 1, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
 
 	var registered []string
@@ -972,7 +972,7 @@ func TestBuildToolsAutoGrantsJobTools(t *testing.T) {
 			cfg.Config().MCP = nil
 			c := &coordinator{cfg: cfg}
 			agentCfg := config.Agent{ID: "fixer", AllowedTools: tt.allowed}
-			builtTools, _, err := c.buildToolsWithState(t.Context(), agentCfg, 1, nil, nil, nil, nil, nil, nil)
+			builtTools, _, err := c.buildToolsWithState(t.Context(), agentCfg, 1, nil, nil, nil, nil, nil)
 			require.NoError(t, err)
 			var names []string
 			for _, tool := range builtTools {
@@ -1010,7 +1010,7 @@ func TestBuildToolsWarnsOnInvalidAllowedTools(t *testing.T) {
 			require.NoError(t, err)
 			cfg.Config().MCP = nil
 			c := &coordinator{cfg: cfg}
-			builtTools, _, err := c.buildToolsWithState(t.Context(), config.Agent{ID: "fixer", AllowedTools: tt.allowed}, 1, nil, nil, nil, nil, nil, nil)
+			builtTools, _, err := c.buildToolsWithState(t.Context(), config.Agent{ID: "fixer", AllowedTools: tt.allowed}, 1, nil, nil, nil, nil, nil)
 			require.NoError(t, err)
 			require.Equal(t, tt.wantWarn, strings.Contains(logs.String(), warning), logs.String())
 			hasBash := slices.ContainsFunc(builtTools, func(tool fantasy.AgentTool) bool { return tool.Info().Name == tools.BashToolName })
@@ -1045,7 +1045,7 @@ func TestBuildToolsTaskToolFollowsDelegates(t *testing.T) {
 			cfg.Config().MCP = nil
 			c := &coordinator{cfg: cfg}
 			agentCfg := config.Agent{ID: tt.agentID, AllowedTools: []string{TaskToolName, tools.ViewToolName}}
-			builtTools, _, err := c.buildToolsWithState(t.Context(), agentCfg, tt.depth, nil, nil, nil, tt.agentMDs, nil, nil)
+			builtTools, _, err := c.buildToolsWithState(t.Context(), agentCfg, tt.depth, nil, nil, nil, tt.agentMDs, nil)
 			require.NoError(t, err)
 			var names []string
 			for _, tool := range builtTools {
@@ -1116,7 +1116,7 @@ func TestBuildToolsAppliesAllowedMCP(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			agentCfg := config.Agent{ID: "fixer", AllowedTools: []string{tools.ViewToolName}, AllowedMCP: tt.allowedMCP}
-			builtTools, _, err := c.buildToolsWithState(t.Context(), agentCfg, 1, nil, nil, nil, nil, nil, nil)
+			builtTools, _, err := c.buildToolsWithState(t.Context(), agentCfg, 1, nil, nil, nil, nil, nil)
 			require.NoError(t, err)
 			var names []string
 			for _, tool := range builtTools {
@@ -1766,7 +1766,7 @@ func TestBuildToolsWrapsSubAgentToolsOnlyForOptedInHooks(t *testing.T) {
 			cfg.Config().Hooks = map[string][]config.HookConfig{hooks.EventPreToolUse: tt.hooks}
 			c := &coordinator{cfg: cfg}
 			agentCfg := config.Agent{ID: "explorer", AllowedTools: []string{tools.BashToolName, tools.ViewToolName}}
-			builtTools, _, err := c.buildToolsWithState(t.Context(), agentCfg, tt.depth, nil, nil, nil, nil, nil, nil)
+			builtTools, _, err := c.buildToolsWithState(t.Context(), agentCfg, tt.depth, nil, nil, nil, nil, nil)
 			require.NoError(t, err)
 			for _, toolName := range []string{tools.BashToolName, tools.ViewToolName} {
 				i := slices.IndexFunc(builtTools, func(tool fantasy.AgentTool) bool { return tool.Info().Name == toolName })

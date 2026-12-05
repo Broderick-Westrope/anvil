@@ -11,32 +11,20 @@ type composerSignal struct {
 // currentComposerSignal derives the composer state to report from the
 // UI. The zero value means no session is open.
 func (m *UI) currentComposerSignal() composerSignal {
-	if m.composerClosed {
+	if m.composerClosed || !m.hasSession() {
 		return composerSignal{}
 	}
-	if !m.composeTarget().shown {
-		// Browsing a read-only drill-in (a subagent, a run view) is still
-		// using the user's own session, with the draft kept for it.
-		if !m.hasSession() {
-			return composerSignal{}
-		}
+	var hasDraft bool
+	if m.isDrilledIn() {
+		// Browsing a drill-in is still using the user's own session, with
+		// the draft kept for it.
 		root := m.drafts["root"]
-		return composerSignal{
-			sessionID:  m.session.ID,
-			hasDraft:   root.text != "" || !root.attachments.IsEmpty(),
-			navigating: m.navigating,
-		}
-	}
-	target := m.composeTargetID()
-	if target == "" {
-		return composerSignal{}
-	}
-	hasDraft := m.textarea.Value() != ""
-	if m.attachments != nil && m.attachments.HasContent() {
-		hasDraft = true
+		hasDraft = root.text != "" || !root.attachments.IsEmpty()
+	} else {
+		hasDraft = m.textarea.Value() != "" || (m.attachments != nil && m.attachments.HasContent())
 	}
 	return composerSignal{
-		sessionID:  target,
+		sessionID:  m.session.ID,
 		hasDraft:   hasDraft,
 		navigating: m.navigating,
 	}

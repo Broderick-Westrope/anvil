@@ -285,10 +285,10 @@ func TestFooterRenderingChangesNoState(t *testing.T) {
 	require.True(t, s.f.input.Focused())
 }
 
-func TestWorkflowChildrenGetNoFooterAndKeepEsc(t *testing.T) {
+func TestChildrenWithoutATaskCallGetNoFooterAndKeepEsc(t *testing.T) {
 	t.Parallel()
 	s := newSteerFixture(t)
-	s.host.viewedChild = "3f2a0c1e-workflow-uuid"
+	s.host.viewedChild = "3f2a0c1e-child-uuid"
 
 	require.Nil(t, s.f.DrillInFooter())
 	_, claimed := s.press(escKey)

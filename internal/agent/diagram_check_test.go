@@ -107,7 +107,6 @@ func TestReplyDiagramCheck(t *testing.T) {
 		checkDiagrams  bool
 		nonInteractive bool
 		await          bool
-		submitAwait    bool
 		queuePrompt    bool
 		prompt         string
 		holdDuringTurn bool
@@ -146,12 +145,6 @@ func TestReplyDiagramCheck(t *testing.T) {
 			replies:       []string{brokenDiagramReply},
 			checkDiagrams: true,
 			await:         true,
-			wantSteps:     1,
-		},
-		"off for awaited submissions, as a workflow's RunTurn makes": {
-			replies:       []string{brokenDiagramReply},
-			checkDiagrams: true,
-			submitAwait:   true,
 			wantSteps:     1,
 		},
 		"skipped when a hold waits for the turn": {
@@ -216,18 +209,8 @@ func TestReplyDiagramCheck(t *testing.T) {
 				}
 			}
 			call := SessionAgentCall{SessionID: sess.ID, Prompt: cmp.Or(tc.prompt, "draw it"), NonInteractive: tc.nonInteractive, Await: tc.await}
-			if tc.submitAwait {
-				sa := a.(*sessionAgent)
-				call.state = &runState{}
-				result, err := sa.admission.submitAwait(ctx, sess.ID, submission{prompt: call.Prompt, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
-					return sa.runOwned(ctx, call)
-				}})
-				require.NoError(t, err)
-				require.Contains(t, result.Response.Content.Text(), "participant Off", "the submitter gets its own reply")
-			} else {
-				_, err = a.Run(ctx, call)
-				require.NoError(t, err)
-			}
+			_, err = a.Run(ctx, call)
+			require.NoError(t, err)
 			a.(*sessionAgent).WaitBackgroundJobs()
 
 			require.Equal(t, tc.wantSteps, model.steps())

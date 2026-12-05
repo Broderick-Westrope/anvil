@@ -6,26 +6,17 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 )
 
-func TestCoordinatorHasAgent(t *testing.T) {
-	f := branchfixture.New(t, branchfixture.WithAgents("reviewer"))
-
-	tests := map[string]struct {
-		name string
-		want bool
-	}{
-		"configured agent": {name: "reviewer", want: true},
-		"orchestrator":     {name: config.AgentOrchestrator, want: false},
-		"unknown agent":    {name: "nobody", want: false},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			require.Equal(t, tc.want, f.Coordinator.HasAgent(tc.name))
-		})
-	}
+func newParent(t *testing.T, f *branchfixture.Fixture) string {
+	t.Helper()
+	s, err := f.Workspace.CreateSession(f.Context, "parent")
+	require.NoError(t, err)
+	// A custom title stops the background title request, which would
+	// otherwise reach the scripted provider at an unpredictable time.
+	require.NoError(t, f.Sessions.Rename(f.Context, s.ID, "parent", true))
+	return s.ID
 }
 
 func TestCoordinatorHoldQueuesRunUntilRelease(t *testing.T) {

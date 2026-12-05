@@ -549,17 +549,18 @@ func (*parsingAgentWorkspace) ParseAgentToolSessionID(id string) (string, string
 	return messageID, toolCallID, ok
 }
 
-// A subagent a drilled-in builder starts can be opened while it runs, like
+// A subagent a drilled-in session starts can be opened while it runs, like
 // one started in the root session.
 func TestASubagentStartedInADrilledInSessionCanBeOpenedLive(t *testing.T) {
 	t.Parallel()
 
 	u, jobs := newJobsTestUI(nil)
 	u.com.Workspace = &parsingAgentWorkspace{&nestedAgentWorkspace{jobsWorkspace: jobs}}
-	u.Update(util.AgentDrillInMsg{SessionID: "builder", Label: "builder", Conversational: true})
+	u.Update(util.AgentDrillInMsg{SessionID: "builder", Label: "builder"})
 	call := message.ToolCall{ID: "agent1", Name: agent.TaskToolName, Input: `{"prompt":"look"}`, Finished: true}
 	// The root chat holds a copy of the same tool call from another
-	// message, as a fork would; it must not take the subagent's session.
+	// message, as an old workflow fork does; it must not take the
+	// subagent's session.
 	u.chat.SetMessages(chat.NewToolMessageItem(u.com.Styles, "copied-msg", call, nil, false, chat.ToolItemOptions{}))
 	u.Update(pubsub.Event[message.Message]{Type: pubsub.CreatedEvent, Payload: message.Message{
 		ID: "builder-msg", Role: message.Assistant, SessionID: "builder", Parts: []message.ContentPart{call},
