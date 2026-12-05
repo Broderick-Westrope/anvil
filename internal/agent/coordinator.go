@@ -157,6 +157,12 @@ type Coordinator interface {
 	// parent gets a notice saying how to resume it; a finished call whose
 	// notice never reached its parent has it queued again.
 	AdoptBackgroundCalls(ctx context.Context)
+	// InterruptBackgroundTasks stops new background task calls, cancels
+	// the running ones and waits, until ctx ends, for each to record
+	// itself interrupted and queue its notice. Quit and reload call it;
+	// reopen lets background calls start again when a reload is
+	// abandoned.
+	InterruptBackgroundTasks(ctx context.Context) (reopen func())
 	// RunningBackgroundTasks lists the background task calls running for
 	// parentSessionID ("" for every session), oldest first.
 	RunningBackgroundTasks(parentSessionID string) []BackgroundTask

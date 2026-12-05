@@ -842,6 +842,11 @@ func waitWithTimeout(wait func(), timeout time.Duration) bool {
 	}
 }
 
+// backgroundInterruptWait bounds how long quitting waits for background
+// task calls to record themselves interrupted; any still running after it
+// are left for restart recovery.
+const backgroundInterruptWait = 3 * time.Second
+
 // Shutdown performs a graceful shutdown of the application.
 func (app *App) Shutdown() {
 	start := time.Now()
@@ -864,6 +869,11 @@ func (app *App) Shutdown() {
 	// First, cancel all agents and wait for them to finish. This must complete
 	// before closing the DB so agents can finish writing their state.
 	if app.AgentCoordinator != nil {
+		// Background task calls first: CancelAll reaches only admitted
+		// runs, and a call it cancels reads as failed, not interrupted.
+		interruptCtx, cancelInterrupt := context.WithTimeout(context.Background(), backgroundInterruptWait)
+		app.AgentCoordinator.InterruptBackgroundTasks(interruptCtx)
+		cancelInterrupt()
 		app.AgentCoordinator.CancelAll()
 		// Title generation outlives cancellation. Give it a short window
 		// to land its title and usage rows before the recorder and DB

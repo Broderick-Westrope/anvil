@@ -349,3 +349,27 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 		c.jobEvents.AddChildResult(jobevents.ChildResult{CallID: call.ID, SessionID: call.ParentSessionID, Text: notice})
 	}
 }
+
+// InterruptBackgroundTasks implements Coordinator.
+func (c *coordinator) InterruptBackgroundTasks(ctx context.Context) (reopen func()) {
+	c.background.mu.Lock()
+	c.background.closed = true
+	calls := c.background.listLocked("")
+	c.background.mu.Unlock()
+	for _, call := range calls {
+		call.cancel(errAnvilExiting)
+	}
+	for _, call := range calls {
+		select {
+		case <-call.done:
+		case <-ctx.Done():
+			// Left running for restart recovery.
+			slog.Warn("Background task call didn't record its end before Anvil exited", "call", call.CallID)
+		}
+	}
+	return func() {
+		c.background.mu.Lock()
+		defer c.background.mu.Unlock()
+		c.background.closed = false
+	}
+}

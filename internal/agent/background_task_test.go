@@ -177,3 +177,37 @@ func TestBackgroundTaskOfASubagentSessionRunsInTheForeground(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, resp.Content, "ran in the foreground")
 }
+
+func TestInterruptBackgroundTasksRecordsEachAsInterrupted(t *testing.T) {
+	t.Parallel()
+	c, env, parent, store := newBackgroundCoordinator(t)
+	c.retryDelays = []time.Duration{time.Hour, time.Hour}
+	failed := make(chan struct{}, 1)
+	backingOff := newMockAgent(testProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		failed <- struct{}{}
+		return nil, overloaded()
+	})
+	_, err := c.runSubAgent(t.Context(), backgroundParams(parent.ID, "call-1", backingOff))
+	require.NoError(t, err)
+	<-failed
+
+	reopen := c.InterruptBackgroundTasks(t.Context())
+	require.Empty(t, c.RunningBackgroundTasks(""), "interrupting waits for each call to record its end")
+	call, err := env.sessions.GetSubagentCall(t.Context(), "msg-1$$call-1")
+	require.NoError(t, err)
+	require.Equal(t, session.SubagentCallInterrupted, call.State)
+	result := queuedResult(t, store, parent.ID)
+	require.False(t, result.Wakes)
+	require.Contains(t, result.Text, "interrupted by an Anvil quit, reload or crash")
+
+	resp, err := c.runSubAgent(t.Context(), backgroundParams(parent.ID, "call-2", backingOff))
+	require.NoError(t, err)
+	require.True(t, resp.IsError, "no background call starts once interrupting began")
+	require.Contains(t, resp.Content, "Anvil is exiting")
+
+	reopen()
+	resp, err = c.runSubAgent(t.Context(), backgroundParams(parent.ID, "call-3", backingOff))
+	require.NoError(t, err)
+	require.False(t, resp.IsError)
+	c.InterruptBackgroundTasks(t.Context())
+}
