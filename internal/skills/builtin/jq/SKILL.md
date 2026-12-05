@@ -8,21 +8,7 @@ description: Use when the user needs to query, filter, reshape, extract, create,
 Anvil ships a built-in `jq` command (via `github.com/itchyny/gojq`) available
 in the bash tool. No external binary is required.
 
-## Supported Flags
-
-| Flag | Description |
-|------|-------------|
-| `-r`, `--raw-output` | Output strings without quotes |
-| `-j`, `--join-output` | Like `-r` but no trailing newline |
-| `-c`, `--compact-output` | One-line JSON output |
-| `-s`, `--slurp` | Read all inputs into an array |
-| `-n`, `--null-input` | Use `null` as input (ignore stdin) |
-| `-e`, `--exit-status` | Exit 1 if last output is `false` or `null` |
-| `-R`, `--raw-input` | Read each line as a string, not JSON |
-| `--arg name value` | Bind `$name` to a string value |
-| `--argjson name value` | Bind `$name` to a parsed JSON value |
-
-File arguments after the filter are also supported: `jq '.foo' file.json`.
+Run `jq --help` for the supported flags. File arguments after the filter also work: `jq '.foo' file.json`.
 
 ## Differences from Standard jq
 
@@ -40,53 +26,6 @@ differences:
   features (backreferences, look-around).
 - **YAML** — gojq supports `--yaml-input`/`--yaml-output` but the
   built-in does not currently expose these flags.
-
-## Common Patterns
-
-Extract a field:
-```sh
-echo '{"name":"anvil"}' | jq '.name'
-```
-
-Filter an array:
-```sh
-echo '[1,2,3,4,5]' | jq '[.[] | select(. > 3)]'
-```
-
-Reshape objects:
-```sh
-echo '{"first":"Ada","last":"Lovelace"}' | jq '{full: (.first + " " + .last)}'
-```
-
-Use variables:
-```sh
-echo '{}' | jq --arg host localhost --argjson port 8080 '{host: $host, port: $port}'
-```
-
-Slurp multiple JSON values:
-```sh
-echo '{"a":1}{"b":2}' | jq -s '.'
-```
-
-Compact output for piping:
-```sh
-echo '{"a":1}' | jq -c '.a += 1'
-```
-
-Raw string output:
-```sh
-echo '["one","two","three"]' | jq -r '.[]'
-```
-
-Process a file:
-```sh
-jq '.dependencies | keys' package.json
-```
-
-Null input for constructing JSON:
-```sh
-jq -n --arg msg hello '{"message": $msg}'
-```
 
 ## Tips
 

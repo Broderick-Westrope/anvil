@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,7 +74,6 @@ var bashDescriptionTpl = template.Must(
 
 type bashDescriptionData struct {
 	BannedCommands             string
-	MaxOutputLength            int
 	DefaultAutoBackgroundAfter int
 	MaxAutoBackgroundAfter     int
 	RgAvailable                bool
@@ -82,6 +82,10 @@ type bashDescriptionData struct {
 	// blocking on a long-running job such as a CI watcher.
 	WakeOnJobEvents bool
 }
+
+// webFetchCommands are banned commands that the fetch and download tools
+// replace, so blocking one names them.
+var webFetchCommands = []string{"aria2c", "axel", "curl", "curlie", "http-prompt", "httpie", "wget", "xh"}
 
 var bannedCommands = []string{
 	// Network/Download tools
@@ -161,7 +165,6 @@ func bashDescription(wakeOnJobEvents bool) string {
 	var out bytes.Buffer
 	if err := bashDescriptionTpl.Execute(&out, bashDescriptionData{
 		BannedCommands:             bannedCommandsStr,
-		MaxOutputLength:            MaxOutputLength,
 		DefaultAutoBackgroundAfter: DefaultAutoBackgroundAfter,
 		MaxAutoBackgroundAfter:     MaxAutoBackgroundAfter,
 		RgAvailable:                getRg() != "",
@@ -266,7 +269,11 @@ func newBashTool(permissions permission.Service, workingDir, spillDir string) fa
 			}
 
 			if seg, blocked := blockedSegment(params.Command); blocked {
-				return fantasy.NewTextErrorResponse("command blocked: " + seg + " is not allowed"), nil
+				msg := "command blocked: " + seg + " is not allowed"
+				if slices.Contains(webFetchCommands, strings.Fields(seg)[0]) {
+					msg += "; use the fetch or download tool instead"
+				}
+				return fantasy.NewTextErrorResponse(msg), nil
 			}
 
 			// Determine working directory

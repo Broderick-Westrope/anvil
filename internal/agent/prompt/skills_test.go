@@ -64,8 +64,6 @@ func TestSkillsUsageAvailability(t *testing.T) {
 				if available {
 					require.Contains(t, built, "`skill_name` set to the exact `<name>` (case sensitive)")
 					require.Contains(t, built, "not listed above")
-					require.Contains(t, built, "current registry snapshot")
-					require.Contains(t, built, "do not search the filesystem")
 					require.Contains(t, built, "directory of the returned location")
 					require.Contains(t, built, "do not try to execute their scripts")
 				}
