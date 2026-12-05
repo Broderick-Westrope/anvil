@@ -13,15 +13,15 @@ func TestSubagentLeaseIsExclusivePerChild(t *testing.T) {
 	t.Parallel()
 	var leases subagentLeases
 
-	first, err := leases.acquire("child", "call-1", func(error) {})
+	first, err := leases.acquire("child", "", "call-1", func(error) {})
 	require.NoError(t, err)
-	_, err = leases.acquire("child", "call-2", func(error) {})
+	_, err = leases.acquire("child", "", "call-2", func(error) {})
 	require.ErrorIs(t, err, errSubagentRunning)
-	_, err = leases.acquire("other", "call-3", func(error) {})
+	_, err = leases.acquire("other", "", "call-3", func(error) {})
 	require.NoError(t, err)
 
 	leases.release(first)
-	again, err := leases.acquire("child", "call-4", func(error) {})
+	again, err := leases.acquire("child", "", "call-4", func(error) {})
 	require.NoError(t, err)
 	require.Same(t, again, leases.get("child"))
 }
@@ -34,7 +34,7 @@ func TestSubagentLeaseParallelAcquiresHaveOneWinner(t *testing.T) {
 	wins := 0
 	for range 16 {
 		wg.Go(func() {
-			if _, err := leases.acquire("child", "call", func(error) {}); err == nil {
+			if _, err := leases.acquire("child", "", "call", func(error) {}); err == nil {
 				mu.Lock()
 				wins++
 				mu.Unlock()
@@ -48,7 +48,7 @@ func TestSubagentLeaseParallelAcquiresHaveOneWinner(t *testing.T) {
 func TestSubagentLeaseRejectsSteersOnceFinalising(t *testing.T) {
 	t.Parallel()
 	var leases subagentLeases
-	lease, err := leases.acquire("child", "call", func(error) {})
+	lease, err := leases.acquire("child", "", "call", func(error) {})
 	require.NoError(t, err)
 
 	require.Empty(t, lease.finaliseOrTake())
@@ -58,7 +58,7 @@ func TestSubagentLeaseRejectsSteersOnceFinalising(t *testing.T) {
 func TestSubagentLeaseFinaliseOrTakeHandsBackPendingSteers(t *testing.T) {
 	t.Parallel()
 	var leases subagentLeases
-	lease, err := leases.acquire("child", "call", func(error) {})
+	lease, err := leases.acquire("child", "", "call", func(error) {})
 	require.NoError(t, err)
 
 	require.NoError(t, lease.steer("one more thing", false))
@@ -73,7 +73,7 @@ func TestSubagentLeaseSteerRacingFinaliseIsNeverLost(t *testing.T) {
 	t.Parallel()
 	for range 200 {
 		var leases subagentLeases
-		lease, err := leases.acquire("child", "call", func(error) {})
+		lease, err := leases.acquire("child", "", "call", func(error) {})
 		require.NoError(t, err)
 
 		var steerErr error
@@ -99,7 +99,7 @@ func TestSubagentLeaseInterruptCancelsOnlyTheAttempt(t *testing.T) {
 	var leases subagentLeases
 	callCtx, cancelCall := context.WithCancelCause(t.Context())
 	defer cancelCall(nil)
-	lease, err := leases.acquire("child", "call", cancelCall)
+	lease, err := leases.acquire("child", "", "call", cancelCall)
 	require.NoError(t, err)
 
 	attemptCtx, _ := lease.beginAttempt(callCtx)
@@ -115,7 +115,7 @@ func TestSubagentLeaseCancelEndsTheCallWithItsCause(t *testing.T) {
 	var leases subagentLeases
 	callCtx, cancelCall := context.WithCancelCause(t.Context())
 	defer cancelCall(nil)
-	lease, err := leases.acquire("child", "call", cancelCall)
+	lease, err := leases.acquire("child", "", "call", cancelCall)
 	require.NoError(t, err)
 
 	attemptCtx, _ := lease.beginAttempt(callCtx)
@@ -128,7 +128,7 @@ func TestSubagentLeaseCancelEndsTheCallWithItsCause(t *testing.T) {
 func TestSubagentLeaseRestorePutsUndeliveredSteersFirst(t *testing.T) {
 	t.Parallel()
 	var leases subagentLeases
-	lease, err := leases.acquire("child", "call", func(error) {})
+	lease, err := leases.acquire("child", "", "call", func(error) {})
 	require.NoError(t, err)
 
 	require.NoError(t, lease.steer("a", false))
@@ -146,7 +146,7 @@ func TestSubagentLeaseRestorePutsUndeliveredSteersFirst(t *testing.T) {
 func TestSubagentPendingSteersListsUndeliveredText(t *testing.T) {
 	t.Parallel()
 	c := &coordinator{}
-	lease, err := c.leases.acquire("child", "call", func(error) {})
+	lease, err := c.leases.acquire("child", "", "call", func(error) {})
 	require.NoError(t, err)
 	require.Empty(t, c.SubagentPendingSteers("child"))
 
@@ -163,7 +163,7 @@ func TestSubagentLeaseCancelAfterFinalisingIsRejected(t *testing.T) {
 	t.Parallel()
 	var leases subagentLeases
 	cancelled := false
-	lease, err := leases.acquire("child", "call", func(error) { cancelled = true })
+	lease, err := leases.acquire("child", "", "call", func(error) { cancelled = true })
 	require.NoError(t, err)
 
 	lease.finaliseOrTake()
@@ -174,7 +174,7 @@ func TestSubagentLeaseCancelAfterFinalisingIsRejected(t *testing.T) {
 func TestInterruptBetweenAttemptsLeavesNoStaleWake(t *testing.T) {
 	t.Parallel()
 	var leases subagentLeases
-	lease, err := leases.acquire("child", "call", func(error) {})
+	lease, err := leases.acquire("child", "", "call", func(error) {})
 	require.NoError(t, err)
 
 	_, end := lease.beginAttempt(t.Context())
@@ -196,7 +196,7 @@ func TestInterruptRacingBeginAttemptCancelsTheNewAttemptOrWaits(t *testing.T) {
 	t.Parallel()
 	for range 200 {
 		var leases subagentLeases
-		lease, err := leases.acquire("child", "call", func(error) {})
+		lease, err := leases.acquire("child", "", "call", func(error) {})
 		require.NoError(t, err)
 
 		var attemptCtx context.Context

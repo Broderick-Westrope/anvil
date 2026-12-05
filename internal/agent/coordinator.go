@@ -163,6 +163,11 @@ type Coordinator interface {
 	// reopen lets background calls start again when a reload is
 	// abandoned.
 	InterruptBackgroundTasks(ctx context.Context) (reopen func())
+	// BackgroundRequester names the running background task call whose
+	// work goes on in sessionID: its own child session or one below it.
+	// It reads only memory, so the TUI may call it from Update; "" when
+	// there is none.
+	BackgroundRequester(sessionID string) string
 	// RunningBackgroundTasks lists the background task calls running for
 	// parentSessionID ("" for every session), oldest first.
 	RunningBackgroundTasks(parentSessionID string) []BackgroundTask

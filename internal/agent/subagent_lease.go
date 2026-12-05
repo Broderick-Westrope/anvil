@@ -31,9 +31,10 @@ type subagentLeases struct {
 	byChild map[string]*subagentLease
 }
 
-// acquire leases childID to callID, or fails with errSubagentRunning when
-// another call holds it. cancelCall ends the whole call.
-func (l *subagentLeases) acquire(childID, callID string, cancelCall context.CancelCauseFunc) (*subagentLease, error) {
+// acquire leases childID, a child of parentID, to callID, or fails with
+// errSubagentRunning when another call holds it. cancelCall ends the whole
+// call.
+func (l *subagentLeases) acquire(childID, parentID, callID string, cancelCall context.CancelCauseFunc) (*subagentLease, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.byChild[childID] != nil {
@@ -42,7 +43,7 @@ func (l *subagentLeases) acquire(childID, callID string, cancelCall context.Canc
 	if l.byChild == nil {
 		l.byChild = make(map[string]*subagentLease)
 	}
-	lease := &subagentLease{childID: childID, callID: callID, cancelCall: cancelCall, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	lease := &subagentLease{childID: childID, parentID: parentID, callID: callID, cancelCall: cancelCall, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	l.byChild[childID] = lease
 	return lease, nil
 }
@@ -54,6 +55,17 @@ func (l *subagentLeases) release(lease *subagentLease) {
 		delete(l.byChild, lease.childID)
 		close(lease.done)
 	}
+}
+
+// parentOf returns the session a running child works for, or "" when no
+// call is running in sessionID.
+func (l *subagentLeases) parentOf(sessionID string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if lease := l.byChild[sessionID]; lease != nil {
+		return lease.parentID
+	}
+	return ""
 }
 
 // get returns the lease on childID, or nil when no call is running there.
@@ -68,7 +80,9 @@ func (l *subagentLeases) get(childID string) *subagentLease {
 // the call and of its current attempt.
 type subagentLease struct {
 	childID, callID string
-	cancelCall      context.CancelCauseFunc
+	// parentID is the session the child works for.
+	parentID   string
+	cancelCall context.CancelCauseFunc
 	// wake is signalled by an interrupt, so a call waiting out a retry
 	// backoff continues straight away.
 	wake chan struct{}

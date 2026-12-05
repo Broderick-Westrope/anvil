@@ -225,7 +225,7 @@ const followUpFinalisingWait = 10 * time.Second
 // building its result is waited for, so the resume runs once it ends.
 func (c *coordinator) acquireOrFollowUp(ctx context.Context, tc *taskCall, childID string, cancelCall context.CancelCauseFunc) (*subagentLease, fantasy.ToolResponse) {
 	for {
-		lease, err := c.leases.acquire(childID, tc.id, cancelCall)
+		lease, err := c.leases.acquire(childID, tc.params.SessionID, tc.id, cancelCall)
 		if err == nil {
 			if tc.params.Resume != nil {
 				if refusal := c.runningElsewhere(ctx, childID, tc.handle); refusal != "" {

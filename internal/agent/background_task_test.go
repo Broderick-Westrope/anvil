@@ -311,7 +311,7 @@ func TestABackgroundResumeWaitingForTheChildIsNotRegistered(t *testing.T) {
 	require.NoError(t, err)
 
 	// Another call is building its result, so the resume waits for it.
-	lease, err := c.leases.acquire(child.SessionID, "msg-x$$call-x", func(error) {})
+	lease, err := c.leases.acquire(child.SessionID, "", "msg-x$$call-x", func(error) {})
 	require.NoError(t, err)
 	lease.finalise()
 	resume := backgroundParams(parent.ID, "call-2", agent)
@@ -351,4 +351,33 @@ func TestBackgroundTasksSectionWithoutATypeOrDescription(t *testing.T) {
 	now := time.Now()
 	got := appendBackgroundTasksSection("s", []BackgroundTask{{Handle: "fixer-1", StartedAt: now}}, now)
 	require.True(t, strings.HasSuffix(got, "\n- fixer-1 (running 0s)"), got)
+}
+
+func TestBackgroundRequesterNamesTheNearestBackgroundAncestor(t *testing.T) {
+	t.Parallel()
+	c, env, parent, _ := newBackgroundCoordinator(t)
+	release := make(chan struct{})
+	grandchild := make(chan string, 1)
+	inner := newMockAgent(testProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		grandchild <- call.SessionID
+		<-release
+		return agentResultWithText("inner"), nil
+	})
+	outer := newMockAgent(testProvider, 1000, func(ctx context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		// The background child runs a foreground subagent of its own.
+		_, err := c.runSubAgent(ctx, fixerParams(call.SessionID, "call-inner", inner))
+		require.NoError(t, err)
+		return agentResultWithText("outer"), nil
+	})
+	_, err := c.runSubAgent(t.Context(), backgroundParams(parent.ID, "call-1", outer))
+	require.NoError(t, err)
+	child, err := env.sessions.GetSubagentCall(t.Context(), "msg-1$$call-1")
+	require.NoError(t, err)
+	handle := c.RunningBackgroundTasks(parent.ID)[0].Handle
+
+	nested := <-grandchild
+	require.Equal(t, handle, c.BackgroundRequester(child.SessionID))
+	require.Equal(t, handle, c.BackgroundRequester(nested), "found from memory, without reading sessions")
+	require.Empty(t, c.BackgroundRequester(parent.ID))
+	close(release)
 }

@@ -56,7 +56,7 @@ func TestFollowUpToAFinalisingChildRunsAsAResumeOnceItEnds(t *testing.T) {
 	handle := handleOf(t, f.run(t, "call-1", TaskParams{Prompt: "p", SubagentType: "helper"}).Content)
 	first := <-f.calls
 
-	lease, err := f.c.leases.acquire(first.SessionID, "msg-x$$call-x", func(error) {})
+	lease, err := f.c.leases.acquire(first.SessionID, "", "msg-x$$call-x", func(error) {})
 	require.NoError(t, err)
 	lease.finalise()
 	go func() {

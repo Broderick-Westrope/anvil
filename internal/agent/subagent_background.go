@@ -139,6 +139,24 @@ func (c *coordinator) RunningBackgroundTasks(parentSessionID string) []Backgroun
 	return tasks
 }
 
+// BackgroundRequester implements Coordinator.
+func (c *coordinator) BackgroundRequester(sessionID string) string {
+	c.background.mu.Lock()
+	handles := make(map[string]string, len(c.background.byCall))
+	for _, call := range c.background.byCall {
+		handles[call.ChildSessionID] = call.Handle
+	}
+	c.background.mu.Unlock()
+	// Every session between a running background child and sessionID
+	// runs a task call, so the leases hold the whole chain.
+	for id := sessionID; id != ""; id = c.leases.parentOf(id) {
+		if handle, ok := handles[id]; ok {
+			return handle
+		}
+	}
+	return ""
+}
+
 // backgroundAvailable reports whether sessionID can run a task call in
 // the background: a top-level session in a process that can wake it.
 func (c *coordinator) backgroundAvailable(ctx context.Context, sessionID string) bool {

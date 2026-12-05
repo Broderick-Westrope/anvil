@@ -587,7 +587,7 @@ func TestAfterInterrupt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var leases subagentLeases
-			lease, err := leases.acquire("child", "call", func(error) {})
+			lease, err := leases.acquire("child", "", "call", func(error) {})
 			require.NoError(t, err)
 			if tc.pending {
 				require.NoError(t, lease.steer("stop", true))
