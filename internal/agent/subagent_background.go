@@ -430,7 +430,7 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 	if !c.canWake() {
 		return
 	}
-	calls, err := c.sessions.ListUndeliveredBackgroundCalls(ctx)
+	calls, err := c.sessions.ListPendingBackgroundCalls(ctx)
 	if err != nil {
 		slog.Warn("Failed to list background task calls to adopt", "error", err)
 		return

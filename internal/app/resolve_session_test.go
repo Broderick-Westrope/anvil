@@ -229,7 +229,7 @@ func (m *mockSessionService) ClaimSubagentNotices(context.Context, *sql.Tx, []st
 	return nil, nil
 }
 
-func (m *mockSessionService) ListUndeliveredBackgroundCalls(context.Context) ([]session.BackgroundCall, error) {
+func (m *mockSessionService) ListPendingBackgroundCalls(context.Context) ([]session.BackgroundCall, error) {
 	return nil, nil
 }
 

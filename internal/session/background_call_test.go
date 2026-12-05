@@ -134,11 +134,11 @@ func TestClaimSubagentNoticesRolledBackLeavesItUndelivered(t *testing.T) {
 	require.Equal(t, []string{f.call.ID}, f.claim(t, f.call.ID))
 }
 
-func TestListUndeliveredBackgroundCalls(t *testing.T) {
+func TestListPendingBackgroundCalls(t *testing.T) {
 	t.Parallel()
 	f := newBackgroundFixture(t)
 
-	got, err := f.svc.ListUndeliveredBackgroundCalls(t.Context())
+	got, err := f.svc.ListPendingBackgroundCalls(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, []session.BackgroundCall{{
 		ID: f.call.ID, SessionID: f.call.SessionID, ParentSessionID: f.parent.ID, Handle: f.handle,
@@ -148,7 +148,7 @@ func TestListUndeliveredBackgroundCalls(t *testing.T) {
 	_, err = f.svc.EndBackgroundSubagentCall(t.Context(), f.call.ID, "inst-a", session.SubagentCallCompleted, "done")
 	require.NoError(t, err)
 	f.claim(t, f.call.ID)
-	got, err = f.svc.ListUndeliveredBackgroundCalls(t.Context())
+	got, err = f.svc.ListPendingBackgroundCalls(t.Context())
 	require.NoError(t, err)
 	require.Empty(t, got)
 }

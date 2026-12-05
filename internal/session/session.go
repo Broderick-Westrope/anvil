@@ -142,9 +142,9 @@ type Service interface {
 	// background calls ids as delivered at at, and returns those no one
 	// had delivered.
 	ClaimSubagentNotices(ctx context.Context, tx *sql.Tx, ids []string, at time.Time) ([]string, error)
-	// ListUndeliveredBackgroundCalls returns every background call whose
-	// notice hasn't reached its parent, oldest first.
-	ListUndeliveredBackgroundCalls(ctx context.Context) ([]BackgroundCall, error)
+	// ListPendingBackgroundCalls returns every background call still
+	// running or whose notice hasn't reached its parent, oldest first.
+	ListPendingBackgroundCalls(ctx context.Context) ([]BackgroundCall, error)
 	RollUpChildCost(ctx context.Context, childID, callID string) error
 }
 

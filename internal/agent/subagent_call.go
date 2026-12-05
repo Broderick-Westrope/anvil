@@ -270,7 +270,7 @@ func (c *coordinator) acquireOrFollowUp(ctx context.Context, tc *taskCall, child
 // Anvil process other than this one may be running a background call in
 // it, which this process's leases can't see; "" when none is.
 func (c *coordinator) runningElsewhere(ctx context.Context, childID, handle string) string {
-	calls, err := c.sessions.ListUndeliveredBackgroundCalls(ctx)
+	calls, err := c.sessions.ListPendingBackgroundCalls(ctx)
 	if err != nil {
 		return fmt.Sprintf("Couldn't check whether another Anvil process is running subagent %s: %s. Try again.", handle, err)
 	}

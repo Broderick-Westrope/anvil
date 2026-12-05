@@ -60,12 +60,12 @@ type Querier interface {
 	ListBackgroundJobsBySession(ctx context.Context, sessionID string) ([]BackgroundJob, error)
 	ListBackgroundJobsWithLogsBefore(ctx context.Context, completedAt sql.NullInt64) ([]BackgroundJob, error)
 	ListMessagesBySession(ctx context.Context, sessionID string) ([]Message, error)
+	ListPendingBackgroundCalls(ctx context.Context) ([]ListPendingBackgroundCallsRow, error)
 	ListPermissionDecisionsSince(ctx context.Context, createdAt int64) ([]PermissionDecision, error)
 	ListPinnedSessions(ctx context.Context) ([]Session, error)
 	ListRunningBackgroundJobs(ctx context.Context) ([]BackgroundJob, error)
 	ListSessionReadFiles(ctx context.Context, sessionID string) ([]ReadFile, error)
 	ListSessionsByWorkingDir(ctx context.Context, workingDir string) ([]Session, error)
-	ListUndeliveredBackgroundCalls(ctx context.Context) ([]ListUndeliveredBackgroundCallsRow, error)
 	ListUndeliveredBackgroundJobEvents(ctx context.Context) ([]ListUndeliveredBackgroundJobEventsRow, error)
 	// Backs prompt history, which steps back one entry at a time.
 	ListUserMessagesBySession(ctx context.Context, sessionID string) ([]Message, error)

@@ -235,7 +235,7 @@ func (q *Queries) GetSubagentCall(ctx context.Context, id string) (SubagentCall,
 	return i, err
 }
 
-const listUndeliveredBackgroundCalls = `-- name: ListUndeliveredBackgroundCalls :many
+const listPendingBackgroundCalls = `-- name: ListPendingBackgroundCalls :many
 SELECT
     subagent_calls.id,
     subagent_calls.session_id,
@@ -254,7 +254,7 @@ WHERE subagent_calls.background = 1 AND subagent_calls.notified_at IS NULL
 ORDER BY subagent_calls.created_at, subagent_calls.id
 `
 
-type ListUndeliveredBackgroundCallsRow struct {
+type ListPendingBackgroundCallsRow struct {
 	ID                 string `json:"id"`
 	SessionID          string `json:"session_id"`
 	State              string `json:"state"`
@@ -267,15 +267,15 @@ type ListUndeliveredBackgroundCallsRow struct {
 	Title              string `json:"title"`
 }
 
-func (q *Queries) ListUndeliveredBackgroundCalls(ctx context.Context) ([]ListUndeliveredBackgroundCallsRow, error) {
-	rows, err := q.query(ctx, q.listUndeliveredBackgroundCallsStmt, listUndeliveredBackgroundCalls)
+func (q *Queries) ListPendingBackgroundCalls(ctx context.Context) ([]ListPendingBackgroundCallsRow, error) {
+	rows, err := q.query(ctx, q.listPendingBackgroundCallsStmt, listPendingBackgroundCalls)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListUndeliveredBackgroundCallsRow{}
+	items := []ListPendingBackgroundCallsRow{}
 	for rows.Next() {
-		var i ListUndeliveredBackgroundCallsRow
+		var i ListPendingBackgroundCallsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.SessionID,

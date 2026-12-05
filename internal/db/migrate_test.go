@@ -251,7 +251,7 @@ func TestMigrations_BackgroundSubagentCallsReadExistingRowsAsForeground(t *testi
 	require.Zero(t, call.Background)
 	require.Empty(t, call.State)
 	require.False(t, call.NotifiedAt.Valid)
-	undelivered, err := New(conn).ListUndeliveredBackgroundCalls(t.Context())
+	undelivered, err := New(conn).ListPendingBackgroundCalls(t.Context())
 	require.NoError(t, err)
 	require.Empty(t, undelivered, "foreground rows are never notices")
 

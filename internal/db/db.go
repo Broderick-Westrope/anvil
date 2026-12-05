@@ -171,6 +171,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listMessagesBySessionStmt, err = db.PrepareContext(ctx, listMessagesBySession); err != nil {
 		return nil, fmt.Errorf("error preparing query ListMessagesBySession: %w", err)
 	}
+	if q.listPendingBackgroundCallsStmt, err = db.PrepareContext(ctx, listPendingBackgroundCalls); err != nil {
+		return nil, fmt.Errorf("error preparing query ListPendingBackgroundCalls: %w", err)
+	}
 	if q.listPermissionDecisionsSinceStmt, err = db.PrepareContext(ctx, listPermissionDecisionsSince); err != nil {
 		return nil, fmt.Errorf("error preparing query ListPermissionDecisionsSince: %w", err)
 	}
@@ -185,9 +188,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listSessionsByWorkingDirStmt, err = db.PrepareContext(ctx, listSessionsByWorkingDir); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionsByWorkingDir: %w", err)
-	}
-	if q.listUndeliveredBackgroundCallsStmt, err = db.PrepareContext(ctx, listUndeliveredBackgroundCalls); err != nil {
-		return nil, fmt.Errorf("error preparing query ListUndeliveredBackgroundCalls: %w", err)
 	}
 	if q.listUndeliveredBackgroundJobEventsStmt, err = db.PrepareContext(ctx, listUndeliveredBackgroundJobEvents); err != nil {
 		return nil, fmt.Errorf("error preparing query ListUndeliveredBackgroundJobEvents: %w", err)
@@ -496,6 +496,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listMessagesBySessionStmt: %w", cerr)
 		}
 	}
+	if q.listPendingBackgroundCallsStmt != nil {
+		if cerr := q.listPendingBackgroundCallsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listPendingBackgroundCallsStmt: %w", cerr)
+		}
+	}
 	if q.listPermissionDecisionsSinceStmt != nil {
 		if cerr := q.listPermissionDecisionsSinceStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listPermissionDecisionsSinceStmt: %w", cerr)
@@ -519,11 +524,6 @@ func (q *Queries) Close() error {
 	if q.listSessionsByWorkingDirStmt != nil {
 		if cerr := q.listSessionsByWorkingDirStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSessionsByWorkingDirStmt: %w", cerr)
-		}
-	}
-	if q.listUndeliveredBackgroundCallsStmt != nil {
-		if cerr := q.listUndeliveredBackgroundCallsStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing listUndeliveredBackgroundCallsStmt: %w", cerr)
 		}
 	}
 	if q.listUndeliveredBackgroundJobEventsStmt != nil {
@@ -709,12 +709,12 @@ type Queries struct {
 	listBackgroundJobsBySessionStmt             *sql.Stmt
 	listBackgroundJobsWithLogsBeforeStmt        *sql.Stmt
 	listMessagesBySessionStmt                   *sql.Stmt
+	listPendingBackgroundCallsStmt              *sql.Stmt
 	listPermissionDecisionsSinceStmt            *sql.Stmt
 	listPinnedSessionsStmt                      *sql.Stmt
 	listRunningBackgroundJobsStmt               *sql.Stmt
 	listSessionReadFilesStmt                    *sql.Stmt
 	listSessionsByWorkingDirStmt                *sql.Stmt
-	listUndeliveredBackgroundCallsStmt          *sql.Stmt
 	listUndeliveredBackgroundJobEventsStmt      *sql.Stmt
 	listUserMessagesBySessionStmt               *sql.Stmt
 	listUserMessagesByWorkingDirStmt            *sql.Stmt
@@ -789,12 +789,12 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listBackgroundJobsBySessionStmt:             q.listBackgroundJobsBySessionStmt,
 		listBackgroundJobsWithLogsBeforeStmt:        q.listBackgroundJobsWithLogsBeforeStmt,
 		listMessagesBySessionStmt:                   q.listMessagesBySessionStmt,
+		listPendingBackgroundCallsStmt:              q.listPendingBackgroundCallsStmt,
 		listPermissionDecisionsSinceStmt:            q.listPermissionDecisionsSinceStmt,
 		listPinnedSessionsStmt:                      q.listPinnedSessionsStmt,
 		listRunningBackgroundJobsStmt:               q.listRunningBackgroundJobsStmt,
 		listSessionReadFilesStmt:                    q.listSessionReadFilesStmt,
 		listSessionsByWorkingDirStmt:                q.listSessionsByWorkingDirStmt,
-		listUndeliveredBackgroundCallsStmt:          q.listUndeliveredBackgroundCallsStmt,
 		listUndeliveredBackgroundJobEventsStmt:      q.listUndeliveredBackgroundJobEventsStmt,
 		listUserMessagesBySessionStmt:               q.listUserMessagesBySessionStmt,
 		listUserMessagesByWorkingDirStmt:            q.listUserMessagesByWorkingDirStmt,

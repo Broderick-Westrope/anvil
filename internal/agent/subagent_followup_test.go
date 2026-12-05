@@ -118,7 +118,7 @@ func TestResumeOfAChildAnotherProcessRunsIsRefused(t *testing.T) {
 // failingListings fails to list background calls.
 type failingListings struct{ session.Service }
 
-func (failingListings) ListUndeliveredBackgroundCalls(context.Context) ([]session.BackgroundCall, error) {
+func (failingListings) ListPendingBackgroundCalls(context.Context) ([]session.BackgroundCall, error) {
 	return nil, errors.New("database is locked")
 }
 

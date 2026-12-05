@@ -50,7 +50,7 @@ WHERE id = sqlc.arg(id) AND instance_id = sqlc.arg(instance_id) AND state = 'run
 UPDATE subagent_calls SET notified_at = sqlc.arg(notified_at)
 WHERE id = sqlc.arg(id) AND notified_at IS NULL AND background = 1 AND state NOT IN ('', 'running');
 
--- name: ListUndeliveredBackgroundCalls :many
+-- name: ListPendingBackgroundCalls :many
 SELECT
     subagent_calls.id,
     subagent_calls.session_id,

@@ -225,9 +225,9 @@ func (s *service) ClaimSubagentNotices(ctx context.Context, tx *sql.Tx, ids []st
 	return won, nil
 }
 
-// ListUndeliveredBackgroundCalls implements Service.
-func (s *service) ListUndeliveredBackgroundCalls(ctx context.Context) ([]BackgroundCall, error) {
-	rows, err := s.q.ListUndeliveredBackgroundCalls(ctx)
+// ListPendingBackgroundCalls implements Service.
+func (s *service) ListPendingBackgroundCalls(ctx context.Context) ([]BackgroundCall, error) {
+	rows, err := s.q.ListPendingBackgroundCalls(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list undelivered background calls: %w", err)
 	}
