@@ -5,7 +5,9 @@ import (
 	"os/exec"
 	"runtime"
 	"testing"
+	"time"
 
+	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/stretchr/testify/require"
 )
@@ -70,4 +72,18 @@ func TestStartTokenIsStable(t *testing.T) {
 	require.Equal(t, first, second)
 	require.Equal(t, first, jobstore.SelfStartToken)
 	require.NotZero(t, first)
+}
+
+func TestInstanceRowDeadFallsBackToTheHeartbeatWithoutAToken(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	live := db.AnvilInstance{ID: "other", Pid: int64(os.Getppid())}
+
+	fresh := live
+	fresh.HeartbeatAt = now.UnixMilli()
+	require.False(t, jobstore.InstanceRowDead(fresh, now, "self"))
+
+	stale := live
+	stale.HeartbeatAt = now.Add(-jobstore.InstanceLiveWindow).UnixMilli()
+	require.True(t, jobstore.InstanceRowDead(stale, now, "self"), "a stale heartbeat with nothing else to go on")
 }

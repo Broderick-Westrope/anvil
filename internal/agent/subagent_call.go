@@ -158,9 +158,10 @@ type taskCall struct {
 	background bool
 	// unreadFollowUps are follow-ups the call ended without delivering.
 	unreadFollowUps []string
-	// earlier are the replies of attempts that ended with steers or
-	// follow-ups still to deliver.
-	earlier []string
+	// replies are the attempts' replies, in order. An attempt that ends
+	// with steers or follow-ups still to deliver keeps its reply, so the
+	// next one doesn't replace it in the result.
+	replies []string
 }
 
 // runSubAgent runs a task call in its child session and returns the
@@ -279,7 +280,7 @@ func (c *coordinator) runningElsewhere(ctx context.Context, childID, handle stri
 	}
 	for _, call := range calls {
 		if call.SessionID == childID && call.State == session.SubagentCallRunning &&
-			call.InstanceID != c.instanceID && !jobstore.InstanceDead(call.InstanceID, call.Pid, call.InstanceStartToken, false, c.instanceID) {
+			call.InstanceID != c.instanceID && !jobstore.InstanceDead(call.InstanceID, call.Pid, call.InstanceStartToken, jobstore.HeartbeatUnknown, c.instanceID) {
 			return fmt.Sprintf("Subagent %s is running in the background in another Anvil process; resume it there, or after its result arrives.", handle)
 		}
 	}
@@ -419,11 +420,7 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 
 		if runErr == nil {
 			if steers := tc.lease.finaliseOrTake(); len(steers) > 0 {
-				// The reply the steers arrived after is part of the
-				// result too, not replaced by the next one.
-				if out := subAgentOutput(result); out != "" {
-					tc.earlier = append(tc.earlier, out)
-				}
+				tc.keepReply(result)
 				next = SessionAgentCall{Injections: steers}
 				continue
 			}
@@ -432,7 +429,8 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 			if ctx.Err() != nil {
 				return tc.failure(ctx, ctx.Err())
 			}
-			tc.output = strings.Join(slices.DeleteFunc(append(tc.earlier, subAgentOutput(result)), func(s string) bool { return s == "" }), "\n\n")
+			tc.keepReply(result)
+			tc.output = strings.Join(tc.replies, "\n\n")
 			return nil
 		}
 		if errors.Is(runErr, errLocalPersistence) {
@@ -455,6 +453,13 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 			Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
 			Attempt: resumes + 1, MaxAttempts: maxTransientResumes, Reason: reason,
 		})
+	}
+}
+
+// keepReply adds an attempt's reply to the call's result.
+func (tc *taskCall) keepReply(result *fantasy.AgentResult) {
+	if out := subAgentOutput(result); out != "" {
+		tc.replies = append(tc.replies, out)
 	}
 }
 

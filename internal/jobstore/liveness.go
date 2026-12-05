@@ -1,6 +1,22 @@
 package jobstore
 
-import "os"
+import (
+	"os"
+	"time"
+
+	"github.com/Broderick-Westrope/anvil/internal/db"
+)
+
+// HeartbeatUnknown is InstanceDead's heartbeatStale for callers with no
+// heartbeat to go on, such as a background task call's row.
+const HeartbeatUnknown = false
+
+// InstanceRowDead applies InstanceDead to an anvil_instances row, judging
+// its heartbeat stale at now by InstanceLiveWindow.
+func InstanceRowDead(inst db.AnvilInstance, now time.Time, selfID string) bool {
+	stale := now.Sub(time.UnixMilli(inst.HeartbeatAt)) >= InstanceLiveWindow
+	return InstanceDead(inst.ID, int(inst.Pid), inst.StartToken, stale, selfID)
+}
 
 // InstanceDead reports whether the Anvil instance instanceID, recorded as
 // running in pid with start token token (StartToken; 0 when unknown), has
@@ -10,7 +26,7 @@ import "os"
 // This process's own pid under another instance ID is dead, because
 // /reload-instance replaces the process and keeps its pid. A pid whose
 // process has another start token was reused, such as after a reboot.
-// Without a token to compare (rows from older builds, or platforms
+// Without a token to compare (rows written without one, or platforms
 // without StartToken, such as Windows), a running pid counts as the
 // instance only while heartbeatStale is false, so a reused pid can't keep
 // a dead instance alive for good. Pass false when the heartbeat isn't

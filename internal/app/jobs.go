@@ -170,7 +170,9 @@ func (l *jobLifecycle) recover(ctx context.Context) error {
 			continue
 		}
 		heartbeat := time.UnixMilli(inst.HeartbeatAt)
-		if now.Sub(heartbeat) < jobstore.InstanceLiveWindow || !jobstore.InstanceDead(inst.ID, int(inst.Pid), inst.StartToken, true, l.store.InstanceID()) {
+		// Recovery waits for a stale heartbeat even when the pid already
+		// says dead, as it always has.
+		if now.Sub(heartbeat) < jobstore.InstanceLiveWindow || !jobstore.InstanceRowDead(inst, now, l.store.InstanceID()) {
 			continue
 		}
 		if err := l.markInterrupted(ctx, inst.ID, heartbeat); err != nil {

@@ -444,7 +444,7 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 		// process is an orphan, such as after a failed end-of-call write.
 		// A finished row's notice is queued whoever holds it, since the
 		// delivery claim decides which process sends it.
-		owned := call.State == session.SubagentCallRunning && !jobstore.InstanceDead(call.InstanceID, call.Pid, call.InstanceStartToken, false, c.instanceID) &&
+		owned := call.State == session.SubagentCallRunning && !jobstore.InstanceDead(call.InstanceID, call.Pid, call.InstanceStartToken, jobstore.HeartbeatUnknown, c.instanceID) &&
 			(call.InstanceID != c.instanceID || c.background.has(call.ID))
 		if owned || c.jobEvents.HasChildResult(call.ID) {
 			continue
