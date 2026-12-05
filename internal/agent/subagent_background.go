@@ -15,6 +15,8 @@ import (
 	"charm.land/fantasy"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
+	"github.com/Broderick-Westrope/anvil/internal/jobevents"
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 )
 
@@ -309,3 +311,41 @@ func interruptedNotice(handle string) string {
 
 // processID is this process's pid, stored on background rows.
 var processID = os.Getpid()
+
+// AdoptBackgroundCalls implements Coordinator.
+func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
+	if c.interactive == nil || c.jobEvents == nil {
+		return
+	}
+	calls, err := c.sessions.ListUndeliveredBackgroundCalls(ctx)
+	if err != nil {
+		slog.Warn("Failed to list background task calls to adopt", "error", err)
+		return
+	}
+	for _, call := range calls {
+		if call.InstanceID == c.instanceID || !jobstore.InstanceDead(call.InstanceID, call.Pid, c.instanceID) ||
+			c.jobEvents.HasChildResult(call.ID) {
+			continue
+		}
+		if call.State != session.SubagentCallRunning {
+			c.jobEvents.AddChildResult(jobevents.ChildResult{
+				CallID: call.ID, SessionID: call.ParentSessionID, Text: call.Result,
+				Wakes: call.State == session.SubagentCallCompleted || call.State == session.SubagentCallFailed,
+			})
+			continue
+		}
+		notice := interruptedNotice(call.Handle)
+		won, err := c.sessions.EndBackgroundSubagentCall(ctx, call.ID, call.InstanceID, session.SubagentCallInterrupted, notice)
+		if err != nil {
+			slog.Warn("Failed to mark an orphaned background task call interrupted", "call", call.ID, "error", err)
+			continue
+		}
+		if !won {
+			// Its process ended it after all, or another process adopted
+			// it; the next pass sees how it ended.
+			continue
+		}
+		c.rollUpChildCost(ctx, call.SessionID, call.ID)
+		c.jobEvents.AddChildResult(jobevents.ChildResult{CallID: call.ID, SessionID: call.ParentSessionID, Text: notice})
+	}
+}

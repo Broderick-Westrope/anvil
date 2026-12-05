@@ -152,6 +152,11 @@ type Coordinator interface {
 	// SubagentRunning reports whether a task call is running in
 	// childSessionID.
 	SubagentRunning(childSessionID string) bool
+	// AdoptBackgroundCalls takes over the background task calls of Anvil
+	// processes that died: a running call becomes interrupted and its
+	// parent gets a notice saying how to resume it; a finished call whose
+	// notice never reached its parent has it queued again.
+	AdoptBackgroundCalls(ctx context.Context)
 	// RunningBackgroundTasks lists the background task calls running for
 	// parentSessionID ("" for every session), oldest first.
 	RunningBackgroundTasks(parentSessionID string) []BackgroundTask

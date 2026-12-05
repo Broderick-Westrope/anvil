@@ -637,6 +637,11 @@ func (app *App) InitOrchestratorAgent(ctx context.Context) error {
 		return err
 	}
 	app.jobWaker.setAgent(app.AgentCoordinator)
+	if app.jobs != nil {
+		coord := app.AgentCoordinator
+		coord.AdoptBackgroundCalls(ctx)
+		app.jobs.setOnTick(coord.AdoptBackgroundCalls)
+	}
 	app.reviewCompleter.set(app.AgentCoordinator)
 	setupSubscriber(app.eventsCtx, app.serviceEventsWG, "subagent-steers", app.AgentCoordinator.SubscribeSubagentEvents, app.events)
 	return nil

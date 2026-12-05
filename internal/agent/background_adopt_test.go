@@ -1,0 +1,103 @@
+package agent
+
+import (
+	"os"
+	"os/exec"
+	"testing"
+
+	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/stretchr/testify/require"
+)
+
+func exitedProcessID(t *testing.T) int {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	require.NoError(t, cmd.Run())
+	return cmd.Process.Pid
+}
+
+// backgroundRow stores a background call of parentID run by instanceID in
+// pid, and returns its ID and handle.
+func backgroundRow(t *testing.T, env fakeEnv, parentID, id, instanceID string, pid int) (string, string) {
+	t.Helper()
+	ctx := t.Context()
+	child, err := env.sessions.CreateTaskSession(ctx, id, parentID, "child")
+	require.NoError(t, err)
+	sub, err := env.sessions.CreateSubagent(ctx, session.Subagent{
+		SessionID: child.ID, ParentSessionID: parentID, Origin: session.SubagentOriginTask, AgentType: "fixer", Depth: 2,
+	})
+	require.NoError(t, err)
+	require.NoError(t, env.sessions.CreateSubagentCall(ctx, session.SubagentCall{
+		ID: id, SessionID: child.ID, Kind: session.SubagentCallNew, Background: true,
+		State: session.SubagentCallRunning, InstanceID: instanceID, Pid: pid,
+	}))
+	return id, sub.Handle
+}
+
+func TestAdoptInterruptsRunningCallsOfDeadInstances(t *testing.T) {
+	t.Parallel()
+	c, env, parent, store := newBackgroundCoordinator(t)
+	id, handle := backgroundRow(t, env, parent.ID, "msg-1$$call-1", "crashed", exitedProcessID(t))
+	require.NoError(t, env.sessions.AddCost(t.Context(), id, 0.25))
+
+	c.AdoptBackgroundCalls(t.Context())
+	c.AdoptBackgroundCalls(t.Context())
+
+	results, _, _ := store.ClaimNotices(parent.ID, 5)
+	require.Len(t, results, 1, "one notice, however many times it adopts")
+	require.False(t, results[0].Wakes, "an interrupted child waits for the user")
+	require.Contains(t, results[0].Text, "- Subagent "+handle+" interrupted:")
+	require.Contains(t, results[0].Text, "Resume it with `task` and `resume="+handle+"`.")
+
+	call, err := env.sessions.GetSubagentCall(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, session.SubagentCallInterrupted, call.State)
+	require.Equal(t, results[0].Text, call.Result)
+	require.InDelta(t, 0.25, call.Cost, 1e-9)
+	got, err := env.sessions.Get(t.Context(), parent.ID)
+	require.NoError(t, err)
+	require.InDelta(t, 0.25, got.Cost, 1e-9)
+}
+
+func TestAdoptQueuesTheStoredNoticeOfAFinishedCall(t *testing.T) {
+	t.Parallel()
+	c, env, parent, store := newBackgroundCoordinator(t)
+	id, _ := backgroundRow(t, env, parent.ID, "msg-1$$call-1", "crashed", exitedProcessID(t))
+	_, err := env.sessions.EndBackgroundSubagentCall(t.Context(), id, "crashed", session.SubagentCallCompleted, "- Subagent x completed:\n  done")
+	require.NoError(t, err)
+
+	c.AdoptBackgroundCalls(t.Context())
+
+	results, _, _ := store.ClaimNotices(parent.ID, 5)
+	require.Len(t, results, 1)
+	require.True(t, results[0].Wakes)
+	require.Equal(t, "- Subagent x completed:\n  done", results[0].Text)
+}
+
+func TestAdoptLeavesLiveInstancesAlone(t *testing.T) {
+	t.Parallel()
+	c, env, parent, store := newBackgroundCoordinator(t)
+	live, _ := backgroundRow(t, env, parent.ID, "msg-1$$call-1", "other", os.Getppid())
+	own, _ := backgroundRow(t, env, parent.ID, "msg-2$$call-2", testInstanceID, os.Getpid())
+
+	c.AdoptBackgroundCalls(t.Context())
+
+	results, _, _ := store.ClaimNotices(parent.ID, 5)
+	require.Empty(t, results)
+	for _, id := range []string{live, own} {
+		call, err := env.sessions.GetSubagentCall(t.Context(), id)
+		require.NoError(t, err)
+		require.Equal(t, session.SubagentCallRunning, call.State)
+	}
+}
+
+func TestAdoptTreatsThisPidUnderAnotherInstanceAsDead(t *testing.T) {
+	t.Parallel()
+	c, env, parent, store := newBackgroundCoordinator(t)
+	backgroundRow(t, env, parent.ID, "msg-1$$call-1", "before-reload", os.Getpid())
+
+	c.AdoptBackgroundCalls(t.Context())
+
+	results, _, _ := store.ClaimNotices(parent.ID, 5)
+	require.Len(t, results, 1)
+}
