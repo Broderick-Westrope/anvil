@@ -113,40 +113,60 @@ func (b *backgroundCalls) count() int {
 	return len(b.byCall)
 }
 
-// listLocked returns the running calls of parentID ("" for all), oldest
-// first.
-func (b *backgroundCalls) listLocked(parentID string) []*backgroundCall {
-	var calls []*backgroundCall
+// tasks returns the running calls of parentID ("" for all), oldest first.
+func (b *backgroundCalls) tasks(parentID string) []BackgroundTask {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var tasks []BackgroundTask
 	for _, call := range b.byCall {
 		if parentID == "" || call.ParentSessionID == parentID {
-			calls = append(calls, call)
+			tasks = append(tasks, call.BackgroundTask)
 		}
 	}
-	slices.SortFunc(calls, func(x, y *backgroundCall) int {
+	slices.SortFunc(tasks, func(x, y BackgroundTask) int {
 		return cmp.Or(x.StartedAt.Compare(y.StartedAt), cmp.Compare(x.CallID, y.CallID))
 	})
+	return tasks
+}
+
+// close refuses new calls and returns the running ones.
+func (b *backgroundCalls) close() []*backgroundCall {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.closed = true
+	calls := make([]*backgroundCall, 0, len(b.byCall))
+	for _, call := range b.byCall {
+		calls = append(calls, call)
+	}
 	return calls
+}
+
+// reopen lets new calls start again.
+func (b *backgroundCalls) reopen() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.closed = false
+}
+
+// handlesByChild maps each running call's child session to its handle.
+func (b *backgroundCalls) handlesByChild() map[string]string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	handles := make(map[string]string, len(b.byCall))
+	for _, call := range b.byCall {
+		handles[call.ChildSessionID] = call.Handle
+	}
+	return handles
 }
 
 // RunningBackgroundTasks implements Coordinator.
 func (c *coordinator) RunningBackgroundTasks(parentSessionID string) []BackgroundTask {
-	var tasks []BackgroundTask
-	c.background.mu.Lock()
-	defer c.background.mu.Unlock()
-	for _, call := range c.background.listLocked(parentSessionID) {
-		tasks = append(tasks, call.BackgroundTask)
-	}
-	return tasks
+	return c.background.tasks(parentSessionID)
 }
 
 // BackgroundRequester implements Coordinator.
 func (c *coordinator) BackgroundRequester(sessionID string) string {
-	c.background.mu.Lock()
-	handles := make(map[string]string, len(c.background.byCall))
-	for _, call := range c.background.byCall {
-		handles[call.ChildSessionID] = call.Handle
-	}
-	c.background.mu.Unlock()
+	handles := c.background.handlesByChild()
 	// Every session between a running background child and sessionID
 	// runs a task call, so the leases hold the whole chain.
 	for id := sessionID; id != ""; id = c.leases.parentOf(id) {
@@ -476,10 +496,7 @@ func (c *coordinator) writeUnwritten(ctx context.Context, callID string, end unw
 
 // InterruptBackgroundTasks implements Coordinator.
 func (c *coordinator) InterruptBackgroundTasks(ctx context.Context) (reopen func()) {
-	c.background.mu.Lock()
-	c.background.closed = true
-	calls := c.background.listLocked("")
-	c.background.mu.Unlock()
+	calls := c.background.close()
 	for _, call := range calls {
 		call.cancel(errAnvilExiting)
 	}
@@ -491,9 +508,5 @@ func (c *coordinator) InterruptBackgroundTasks(ctx context.Context) (reopen func
 			slog.Warn("Background task call didn't record its end before Anvil exited", "call", call.CallID)
 		}
 	}
-	return func() {
-		c.background.mu.Lock()
-		defer c.background.mu.Unlock()
-		c.background.closed = false
-	}
+	return c.background.reopen
 }
