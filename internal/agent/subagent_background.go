@@ -334,8 +334,17 @@ func interruptedNotice(handle string) string {
 	return childNotice(handle, "", "", session.SubagentCallInterrupted, interruptedText(handle))
 }
 
-// processID is this process's pid, stored on background rows.
-var processID = os.Getpid()
+// processID is this process's pid, and processStartedAt when it started
+// in Unix ms (0 when unknown), stored on background rows.
+var (
+	processID        = os.Getpid()
+	processStartedAt = func() int64 {
+		if start, ok := jobstore.ProcessStart(processID); ok {
+			return start.UnixMilli()
+		}
+		return 0
+	}()
+)
 
 // AdoptBackgroundCalls implements Coordinator.
 func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
@@ -351,7 +360,7 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 		// A live call owns the row: one in a live process, but in this
 		// process only while registered. An unregistered row of this
 		// process is an orphan, such as after a failed end-of-call write.
-		owned := !jobstore.InstanceDead(call.InstanceID, call.Pid, c.instanceID) &&
+		owned := !jobstore.InstanceDead(call.InstanceID, call.Pid, call.InstanceStartedAt, c.instanceID) &&
 			(call.InstanceID != c.instanceID || c.background.has(call.ID))
 		if owned || c.jobEvents.HasChildResult(call.ID) {
 			continue

@@ -222,9 +222,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.subagentHandleExistsStmt, err = db.PrepareContext(ctx, subagentHandleExists); err != nil {
 		return nil, fmt.Errorf("error preparing query SubagentHandleExists: %w", err)
 	}
-	if q.touchAnvilInstanceStmt, err = db.PrepareContext(ctx, touchAnvilInstance); err != nil {
-		return nil, fmt.Errorf("error preparing query TouchAnvilInstance: %w", err)
-	}
 	if q.transferBackgroundJobsStmt, err = db.PrepareContext(ctx, transferBackgroundJobs); err != nil {
 		return nil, fmt.Errorf("error preparing query TransferBackgroundJobs: %w", err)
 	}
@@ -584,11 +581,6 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing subagentHandleExistsStmt: %w", cerr)
 		}
 	}
-	if q.touchAnvilInstanceStmt != nil {
-		if cerr := q.touchAnvilInstanceStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing touchAnvilInstanceStmt: %w", cerr)
-		}
-	}
 	if q.transferBackgroundJobsStmt != nil {
 		if cerr := q.transferBackgroundJobsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing transferBackgroundJobsStmt: %w", cerr)
@@ -734,7 +726,6 @@ type Queries struct {
 	renameSessionStmt                           *sql.Stmt
 	setSessionPinStmt                           *sql.Stmt
 	subagentHandleExistsStmt                    *sql.Stmt
-	touchAnvilInstanceStmt                      *sql.Stmt
 	transferBackgroundJobsStmt                  *sql.Stmt
 	updateMessageStmt                           *sql.Stmt
 	updateSessionStmt                           *sql.Stmt
@@ -815,7 +806,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		renameSessionStmt:                           q.renameSessionStmt,
 		setSessionPinStmt:                           q.setSessionPinStmt,
 		subagentHandleExistsStmt:                    q.subagentHandleExistsStmt,
-		touchAnvilInstanceStmt:                      q.touchAnvilInstanceStmt,
 		transferBackgroundJobsStmt:                  q.transferBackgroundJobsStmt,
 		updateMessageStmt:                           q.updateMessageStmt,
 		updateSessionStmt:                           q.updateSessionStmt,

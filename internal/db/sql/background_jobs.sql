@@ -100,11 +100,6 @@ ON CONFLICT (id) DO UPDATE SET
     started_at = excluded.started_at,
     heartbeat_at = excluded.heartbeat_at;
 
--- name: TouchAnvilInstance :exec
-UPDATE anvil_instances
-SET heartbeat_at = ?
-WHERE id = ?;
-
 -- name: ListAnvilInstances :many
 SELECT *
 FROM anvil_instances

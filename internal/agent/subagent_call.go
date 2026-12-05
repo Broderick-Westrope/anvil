@@ -268,7 +268,7 @@ func (c *coordinator) runningElsewhere(ctx context.Context, childID string) bool
 	}
 	for _, call := range calls {
 		if call.SessionID == childID && call.State == session.SubagentCallRunning &&
-			call.InstanceID != c.instanceID && !jobstore.InstanceDead(call.InstanceID, call.Pid, c.instanceID) {
+			call.InstanceID != c.instanceID && !jobstore.InstanceDead(call.InstanceID, call.Pid, call.InstanceStartedAt, c.instanceID) {
 			return true
 		}
 	}
@@ -358,6 +358,7 @@ func (c *coordinator) recordTaskCall(ctx context.Context, tc *taskCall, sessionI
 	link := session.SubagentCall{ID: tc.id, SessionID: sessionID, Kind: kind}
 	if tc.background {
 		link.Background, link.State, link.InstanceID, link.Pid = true, session.SubagentCallRunning, c.instanceID, processID
+		link.InstanceStartedAt = processStartedAt
 	}
 	if err := c.sessions.CreateSubagentCall(ctx, link); err != nil {
 		return fmt.Errorf("link task call to subagent: %w", err)

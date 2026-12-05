@@ -156,7 +156,7 @@ func (l *jobLifecycle) recover(ctx context.Context) error {
 			continue
 		}
 		heartbeat := time.UnixMilli(inst.HeartbeatAt)
-		if now.Sub(heartbeat) < jobstore.InstanceLiveWindow || !jobstore.InstanceDead(inst.ID, int(inst.Pid), l.store.InstanceID()) {
+		if now.Sub(heartbeat) < jobstore.InstanceLiveWindow || !jobstore.InstanceDead(inst.ID, int(inst.Pid), inst.StartedAt, l.store.InstanceID()) {
 			continue
 		}
 		if err := l.markInterrupted(ctx, inst.ID, heartbeat); err != nil {

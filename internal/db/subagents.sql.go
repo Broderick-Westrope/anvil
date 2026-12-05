@@ -99,18 +99,19 @@ func (q *Queries) CreateSubagent(ctx context.Context, arg CreateSubagentParams) 
 }
 
 const createSubagentCall = `-- name: CreateSubagentCall :exec
-INSERT INTO subagent_calls (id, session_id, kind, background, state, instance_id, pid, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%s', 'now'))
+INSERT INTO subagent_calls (id, session_id, kind, background, state, instance_id, pid, instance_started_at, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, strftime('%s', 'now'))
 `
 
 type CreateSubagentCallParams struct {
-	ID         string `json:"id"`
-	SessionID  string `json:"session_id"`
-	Kind       string `json:"kind"`
-	Background int64  `json:"background"`
-	State      string `json:"state"`
-	InstanceID string `json:"instance_id"`
-	Pid        int64  `json:"pid"`
+	ID                string `json:"id"`
+	SessionID         string `json:"session_id"`
+	Kind              string `json:"kind"`
+	Background        int64  `json:"background"`
+	State             string `json:"state"`
+	InstanceID        string `json:"instance_id"`
+	Pid               int64  `json:"pid"`
+	InstanceStartedAt int64  `json:"instance_started_at"`
 }
 
 func (q *Queries) CreateSubagentCall(ctx context.Context, arg CreateSubagentCallParams) error {
@@ -122,6 +123,7 @@ func (q *Queries) CreateSubagentCall(ctx context.Context, arg CreateSubagentCall
 		arg.State,
 		arg.InstanceID,
 		arg.Pid,
+		arg.InstanceStartedAt,
 	)
 	return err
 }
@@ -209,7 +211,7 @@ func (q *Queries) GetSubagentByHandle(ctx context.Context, arg GetSubagentByHand
 }
 
 const getSubagentCall = `-- name: GetSubagentCall :one
-SELECT id, session_id, kind, cost, created_at, finished_at, background, state, instance_id, pid, result, notified_at FROM subagent_calls WHERE id = ? LIMIT 1
+SELECT id, session_id, kind, cost, created_at, finished_at, background, state, instance_id, pid, instance_started_at, result, notified_at FROM subagent_calls WHERE id = ? LIMIT 1
 `
 
 func (q *Queries) GetSubagentCall(ctx context.Context, id string) (SubagentCall, error) {
@@ -226,6 +228,7 @@ func (q *Queries) GetSubagentCall(ctx context.Context, id string) (SubagentCall,
 		&i.State,
 		&i.InstanceID,
 		&i.Pid,
+		&i.InstanceStartedAt,
 		&i.Result,
 		&i.NotifiedAt,
 	)
@@ -239,6 +242,7 @@ SELECT
     subagent_calls.state,
     subagent_calls.instance_id,
     subagent_calls.pid,
+    subagent_calls.instance_started_at,
     subagent_calls.result,
     subagents.parent_session_id,
     subagents.handle
@@ -249,14 +253,15 @@ ORDER BY subagent_calls.created_at, subagent_calls.id
 `
 
 type ListUndeliveredBackgroundCallsRow struct {
-	ID              string `json:"id"`
-	SessionID       string `json:"session_id"`
-	State           string `json:"state"`
-	InstanceID      string `json:"instance_id"`
-	Pid             int64  `json:"pid"`
-	Result          string `json:"result"`
-	ParentSessionID string `json:"parent_session_id"`
-	Handle          string `json:"handle"`
+	ID                string `json:"id"`
+	SessionID         string `json:"session_id"`
+	State             string `json:"state"`
+	InstanceID        string `json:"instance_id"`
+	Pid               int64  `json:"pid"`
+	InstanceStartedAt int64  `json:"instance_started_at"`
+	Result            string `json:"result"`
+	ParentSessionID   string `json:"parent_session_id"`
+	Handle            string `json:"handle"`
 }
 
 func (q *Queries) ListUndeliveredBackgroundCalls(ctx context.Context) ([]ListUndeliveredBackgroundCallsRow, error) {
@@ -274,6 +279,7 @@ func (q *Queries) ListUndeliveredBackgroundCalls(ctx context.Context) ([]ListUnd
 			&i.State,
 			&i.InstanceID,
 			&i.Pid,
+			&i.InstanceStartedAt,
 			&i.Result,
 			&i.ParentSessionID,
 			&i.Handle,

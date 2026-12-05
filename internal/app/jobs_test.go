@@ -49,9 +49,10 @@ func deadPid(t *testing.T) int64 {
 func insertInstance(t *testing.T, q *db.Queries, id string, heartbeat time.Time, pid int64) {
 	t.Helper()
 	require.NoError(t, q.UpsertAnvilInstance(t.Context(), db.UpsertAnvilInstanceParams{
-		ID:          id,
-		Pid:         pid,
-		StartedAt:   heartbeat.UnixMilli(),
+		ID:  id,
+		Pid: pid,
+		// Unknown, so the pid's real start time isn't checked against it.
+		StartedAt:   0,
 		HeartbeatAt: heartbeat.UnixMilli(),
 	}))
 }

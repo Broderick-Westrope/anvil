@@ -68,9 +68,11 @@ type SubagentCall struct {
 	// below are empty for foreground calls.
 	Background bool
 	State      SubagentCallState
-	// InstanceID and Pid name the Anvil process running the call.
-	InstanceID string
-	Pid        int
+	// InstanceID and Pid name the Anvil process running the call, and
+	// InstanceStartedAt (Unix ms, 0 when unknown) when it started.
+	InstanceID        string
+	Pid               int
+	InstanceStartedAt int64
 	// Result is the notice for the parent, set when the call ends.
 	Result string
 	// NotifiedAt is when the notice reached the parent, in Unix ms; 0
@@ -85,6 +87,7 @@ type BackgroundCall struct {
 	State                                  SubagentCallState
 	InstanceID                             string
 	Pid                                    int
+	InstanceStartedAt                      int64
 	Result                                 string
 }
 
@@ -170,6 +173,7 @@ func (s *service) CreateSubagentCall(ctx context.Context, call SubagentCall) err
 	return s.q.CreateSubagentCall(ctx, db.CreateSubagentCallParams{
 		ID: call.ID, SessionID: call.SessionID, Kind: string(call.Kind),
 		Background: background, State: string(call.State), InstanceID: call.InstanceID, Pid: int64(call.Pid),
+		InstanceStartedAt: call.InstanceStartedAt,
 	})
 }
 
@@ -183,7 +187,8 @@ func (s *service) GetSubagentCall(ctx context.Context, id string) (SubagentCall,
 		ID: row.ID, SessionID: row.SessionID, Kind: SubagentCallKind(row.Kind),
 		Cost: row.Cost, CreatedAt: row.CreatedAt, FinishedAt: row.FinishedAt.Int64,
 		Background: row.Background == 1, State: SubagentCallState(row.State),
-		InstanceID: row.InstanceID, Pid: int(row.Pid), Result: row.Result, NotifiedAt: row.NotifiedAt.Int64,
+		InstanceID: row.InstanceID, Pid: int(row.Pid), InstanceStartedAt: row.InstanceStartedAt,
+		Result: row.Result, NotifiedAt: row.NotifiedAt.Int64,
 	}, nil
 }
 
@@ -226,7 +231,8 @@ func (s *service) ListUndeliveredBackgroundCalls(ctx context.Context) ([]Backgro
 	for _, row := range rows {
 		calls = append(calls, BackgroundCall{
 			ID: row.ID, SessionID: row.SessionID, ParentSessionID: row.ParentSessionID, Handle: row.Handle,
-			State: SubagentCallState(row.State), InstanceID: row.InstanceID, Pid: int(row.Pid), Result: row.Result,
+			State: SubagentCallState(row.State), InstanceID: row.InstanceID, Pid: int(row.Pid),
+			InstanceStartedAt: row.InstanceStartedAt, Result: row.Result,
 		})
 	}
 	return calls, nil

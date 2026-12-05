@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"testing"
 
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
 )
@@ -115,4 +116,28 @@ func TestAdoptInterruptsThisInstancesUnregisteredRunningCalls(t *testing.T) {
 	call, err := env.sessions.GetSubagentCall(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, session.SubagentCallInterrupted, call.State)
+}
+
+func TestAdoptInterruptsACallWhosePidWasReused(t *testing.T) {
+	t.Parallel()
+	if _, ok := jobstore.ProcessStart(os.Getppid()); !ok {
+		t.Skip("process start times aren't known on this platform")
+	}
+	c, env, parent, store := newBackgroundCoordinator(t)
+	ctx := t.Context()
+	child, err := env.sessions.CreateTaskSession(ctx, "msg-1$$call-1", parent.ID, "child")
+	require.NoError(t, err)
+	_, err = env.sessions.CreateSubagent(ctx, session.Subagent{SessionID: child.ID, ParentSessionID: parent.ID, Origin: session.SubagentOriginTask, AgentType: "fixer"})
+	require.NoError(t, err)
+	// The instance started in 1970, so the live process now holding its
+	// pid isn't it.
+	require.NoError(t, env.sessions.CreateSubagentCall(ctx, session.SubagentCall{
+		ID: child.ID, SessionID: child.ID, Kind: session.SubagentCallNew, Background: true,
+		State: session.SubagentCallRunning, InstanceID: "rebooted", Pid: os.Getppid(), InstanceStartedAt: 1,
+	}))
+
+	c.AdoptBackgroundCalls(ctx)
+
+	results, _, _ := store.ClaimNotices(parent.ID, 5)
+	require.Len(t, results, 1)
 }

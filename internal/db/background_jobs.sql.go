@@ -428,22 +428,6 @@ func (q *Queries) MarkBackgroundJobsInterrupted(ctx context.Context, arg MarkBac
 	return err
 }
 
-const touchAnvilInstance = `-- name: TouchAnvilInstance :exec
-UPDATE anvil_instances
-SET heartbeat_at = ?
-WHERE id = ?
-`
-
-type TouchAnvilInstanceParams struct {
-	HeartbeatAt int64  `json:"heartbeat_at"`
-	ID          string `json:"id"`
-}
-
-func (q *Queries) TouchAnvilInstance(ctx context.Context, arg TouchAnvilInstanceParams) error {
-	_, err := q.exec(ctx, q.touchAnvilInstanceStmt, touchAnvilInstance, arg.HeartbeatAt, arg.ID)
-	return err
-}
-
 const transferBackgroundJobs = `-- name: TransferBackgroundJobs :exec
 UPDATE background_jobs
 SET session_id = ?1
