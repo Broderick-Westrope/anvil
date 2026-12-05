@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"errors"
 	"strings"
 	"sync"
@@ -264,12 +265,15 @@ func TestBackgroundStateFollowsHowTheCallEnded(t *testing.T) {
 	t.Parallel()
 	exiting, cancel := context.WithCancelCause(t.Context())
 	cancel(errAnvilExiting)
+	tc := &taskCall{handle: "fixer-1"}
+	failed := fmt.Errorf("stream: %w", &fantasy.ProviderError{StatusCode: 400})
 
-	require.Equal(t, session.SubagentCallCompleted, backgroundState(exiting, nil, fantasy.NewTextResponse("done")),
+	require.Equal(t, session.SubagentCallCompleted, backgroundState(nil, fantasy.NewTextResponse("done")),
 		"a call that finished before quit landed completed")
-	require.Equal(t, session.SubagentCallInterrupted, backgroundState(exiting, errSubAgentRun{"x"}, fantasy.NewTextErrorResponse("x")))
-	require.Equal(t, session.SubagentCallFailed, backgroundState(t.Context(), errSubAgentRun{"x"}, fantasy.NewTextErrorResponse("x")))
-	require.Equal(t, session.SubagentCallFailed, backgroundState(t.Context(), nil, fantasy.NewTextErrorResponse(noTextOutput)))
+	require.Equal(t, session.SubagentCallInterrupted, backgroundState(tc.failure(exiting, exiting.Err()), fantasy.NewTextErrorResponse("x")))
+	require.Equal(t, session.SubagentCallFailed, backgroundState(tc.failure(t.Context(), failed), fantasy.NewTextErrorResponse("x")),
+		"a real failure stays a failure when quit lands during wrap-up")
+	require.Equal(t, session.SubagentCallFailed, backgroundState(nil, fantasy.NewTextErrorResponse(noTextOutput)))
 }
 
 func TestBackgroundEndWriteThatKeepsFailingIsRetriedByAdoption(t *testing.T) {

@@ -268,7 +268,7 @@ func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, chil
 	// A background call always has a handle, so response turns every
 	// error into a tool error and never returns one itself.
 	resp, _ := tc.response(err, handedOff)
-	state := backgroundState(ctx, err, resp)
+	state := backgroundState(err, resp)
 	notice := childNotice(tc.handle, entry.AgentType, entry.Description, state, resp.Content)
 	won, err := c.endBackgroundRow(ctx, tc, state, notice)
 	if err != nil {
@@ -348,18 +348,16 @@ func (b *backgroundCalls) takeUnwritten(callID string) (unwrittenEnd, bool) {
 }
 
 // backgroundState is the state a background call that ended with err and
-// resp is recorded in. A cancel that landed after the call finished, such
-// as a quit during its wrap-up, doesn't change how it ended.
-func backgroundState(ctx context.Context, err error, resp fantasy.ToolResponse) session.SubagentCallState {
-	if err != nil {
-		switch cause := context.Cause(ctx); {
-		case errors.Is(cause, errAnvilExiting):
-			return session.SubagentCallInterrupted
-		case errors.Is(cause, errCancelledByHuman):
-			return session.SubagentCallCancelled
-		}
-	}
-	if resp.IsError {
+// resp is recorded in. Only the call's own error says it was cancelled, so
+// a quit that lands during the wrap-up of a call that already finished or
+// failed doesn't change how it ended.
+func backgroundState(err error, resp fantasy.ToolResponse) session.SubagentCallState {
+	switch {
+	case errors.Is(err, errAnvilExiting):
+		return session.SubagentCallInterrupted
+	case errors.Is(err, errCancelledByHuman):
+		return session.SubagentCallCancelled
+	case resp.IsError:
 		return session.SubagentCallFailed
 	}
 	return session.SubagentCallCompleted

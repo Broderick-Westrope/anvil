@@ -129,10 +129,16 @@ func (c *coordinator) rollUpChildCost(ctx context.Context, childID, callID strin
 }
 
 // errSubAgentRun marks a failure the task tool reports back to the model
-// as a tool error rather than failing the tool call.
-type errSubAgentRun struct{ msg string }
+// as a tool error rather than failing the tool call. cause, when set, is
+// what cancelled the call.
+type errSubAgentRun struct {
+	msg   string
+	cause error
+}
 
 func (e errSubAgentRun) Error() string { return e.msg }
+
+func (e errSubAgentRun) Unwrap() error { return e.cause }
 
 // taskCall is one task tool call: a new subagent or a resume, holding the
 // lease on its child session from start to final result.
@@ -302,7 +308,7 @@ func (tc *taskCall) response(err error, handedOff string) (fantasy.ToolResponse,
 	if err != nil && !errors.As(err, &runErr) && tc.handle != "" {
 		// The subagent exists, so the orchestrator gets its handle to
 		// resume it, rather than a failed tool call.
-		err = errSubAgentRun{fmt.Sprintf("Failed to run subagent: %s", err)}
+		err = errSubAgentRun{msg: fmt.Sprintf("Failed to run subagent: %s", err)}
 	}
 	var resp fantasy.ToolResponse
 	if errors.As(err, &runErr) {
@@ -385,7 +391,7 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 			tc.lease.restore(returnable(next.Injections))
 		}
 		if errors.Is(err, errRefreshSubAgentModels) {
-			return errSubAgentRun{"Failed to " + err.Error()}
+			return errSubAgentRun{msg: "Failed to " + err.Error()}
 		}
 		if err != nil {
 			return err
@@ -507,19 +513,20 @@ func (tc *taskCall) afterInterrupt(interrupted SessionAgentCall, accepted bool) 
 // failure returns the tool error for a call that ended with err.
 func (tc *taskCall) failure(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
-		switch cause := context.Cause(ctx); {
+		cause := context.Cause(ctx)
+		switch {
 		case errors.Is(cause, errCancelledByHuman):
-			return errSubAgentRun{"Subagent cancelled by human."}
+			return errSubAgentRun{msg: "Subagent cancelled by human.", cause: cause}
 		case errors.Is(cause, errAnvilExiting):
-			return errSubAgentRun{interruptedText(tc.handle)}
+			return errSubAgentRun{msg: interruptedText(tc.handle), cause: cause}
 		}
-		return errSubAgentRun{"Subagent cancelled by parent or run cancel."}
+		return errSubAgentRun{msg: "Subagent cancelled by parent or run cancel.", cause: cause}
 	}
 	msg := fmt.Sprintf("Failed to generate response: %s", err)
 	if attempts := len(tc.recoveries) + 1; attempts > 1 {
 		msg += fmt.Sprintf(" (after %d attempts)", attempts)
 	}
-	return errSubAgentRun{msg}
+	return errSubAgentRun{msg: msg}
 }
 
 // recoveryLine summarises the transient failures a successful call
