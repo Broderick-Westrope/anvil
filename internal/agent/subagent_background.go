@@ -228,16 +228,14 @@ func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAge
 // before the child's jobs are handed to the parent, so a handed job's
 // notice can't arrive ahead of the result that introduces it.
 func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, child childSession, entry *backgroundCall) {
-	reserved := false
 	handedOff, err := c.inChildSession(ctx, child, func(ctx context.Context, sessionID string) error {
 		err := c.runTaskAttempts(ctx, tc, sessionID)
 		c.jobEvents.ReserveChildResult(tc.id, tc.params.SessionID)
-		reserved = true
 		return err
 	})
-	if !reserved {
-		c.jobEvents.ReserveChildResult(tc.id, tc.params.SessionID)
-	}
+	// When the child never ran, nothing was reserved yet; reserving again
+	// is a no-op.
+	c.jobEvents.ReserveChildResult(tc.id, tc.params.SessionID)
 	c.finaliseLease(ctx, tc, err)
 	resp, _ := tc.response(err, handedOff)
 	state := backgroundState(ctx, resp)
@@ -246,7 +244,13 @@ func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, chil
 		c.jobEvents.DropChildResult(tc.id)
 		return
 	}
-	c.jobEvents.CompleteChildResult(tc.id, notice, state == session.SubagentCallCompleted || state == session.SubagentCallFailed)
+	c.jobEvents.CompleteChildResult(tc.id, notice, stateWakes(state))
+}
+
+// stateWakes reports whether a result in state wakes an idle parent: one
+// the parent asked for, not one a human cancelled or Anvil interrupted.
+func stateWakes(state session.SubagentCallState) bool {
+	return state == session.SubagentCallCompleted || state == session.SubagentCallFailed
 }
 
 // endRowAttempts is how many times a call tries to record its end.
@@ -347,7 +351,7 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 		if call.State != session.SubagentCallRunning {
 			c.jobEvents.AddChildResult(jobevents.ChildResult{
 				CallID: call.ID, SessionID: call.ParentSessionID, Text: call.Result,
-				Wakes: call.State == session.SubagentCallCompleted || call.State == session.SubagentCallFailed,
+				Wakes: stateWakes(call.State),
 			})
 			continue
 		}
