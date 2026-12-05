@@ -91,6 +91,19 @@ func (s *Store) ReleaseChildResults(callIDs []string) {
 	}
 }
 
+// Holding reports whether one of the session's results is reserved, which
+// holds back all its notices.
+func (s *Store) Holding(sessionID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.results {
+		if r.SessionID == sessionID && !r.ready {
+			return true
+		}
+	}
+	return false
+}
+
 // HasWakingResult reports whether the session has a pending result that
 // wakes it, and nothing holding its notices back, so a wake would deliver
 // it.

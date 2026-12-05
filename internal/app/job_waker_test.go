@@ -418,3 +418,14 @@ func TestEnableJobWake_AdoptsOrphanedBackgroundCallsAtOnce(t *testing.T) {
 		t.Fatal("a restart straight after a crash waits a heartbeat for its interrupted notices")
 	}
 }
+
+func TestJobWaker_AReservedResultHoldsBackShellWakes(t *testing.T) {
+	t.Parallel()
+	f := newWakerFixture(t)
+	f.waker.SetComposerState(topSession, true, false, false)
+	f.store.ReserveChildResult("c1", topSession)
+	f.complete("J-top", topSession)
+
+	tries, _ := f.checkNow(t, topSession)
+	require.Zero(t, tries, "a wake now would deliver nothing and wake again at once")
+}

@@ -192,6 +192,10 @@ func (w *jobWaker) eligible(sessionID string) bool {
 // hasWakingNotice reports whether the session has a pending notice that
 // may wake it.
 func (w *jobWaker) hasWakingNotice(sessionID string) bool {
+	if w.store.Holding(sessionID) {
+		// Nothing can be delivered yet; completing the result signals.
+		return false
+	}
 	return w.store.HasWakingResult(sessionID) || (w.shellWakes.Load() && w.store.HasPending(sessionID))
 }
 
