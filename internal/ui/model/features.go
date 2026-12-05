@@ -28,13 +28,12 @@ type feature interface {
 	HandleAction(action dialog.Action) (tea.Cmd, bool)
 }
 
-// panelView is a panel's rendering, built from one view-model so its
+// panelView is a footer's rendering, built from one view-model so its
 // height and its rendering can't disagree.
 type panelView interface {
 	// Lines is the number of rows, whatever the width.
 	Lines() int
-	// Render returns exactly Lines() lines, each truncated to width. A
-	// panel with no lines is skipped, so Render isn't called for it.
+	// Render returns exactly Lines() lines, each truncated to width.
 	Render(width int) string
 }
 

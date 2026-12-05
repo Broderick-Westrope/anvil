@@ -16,7 +16,7 @@ The pieces other features use stay under names that don't mention workflows. Bra
 
 Old data stays readable without a migration:
 
-- The `workflow_*` tables and the workflow columns on `sessions` stay as unused schema. Rebuilding `sessions` to drop columns risks the table every feature reads, for nothing a user can see.
+- The `workflow_*` tables and the workflow columns on `sessions` stay as unused schema. Rebuilding `sessions` to drop columns risks the table every feature reads, for nothing a user can see. Code outside Anvil reads them too: claude-essentials' wrap `sweep` script filters on `sessions.workflow_run_id`, so a later drop has to update it first.
 - Old `<workflow_turn>` prompts still render as readable turns and stay out of up-arrow history.
 - `workflow_run` marker messages still decode and stay out of the model's context, as `mcp_toggle` messages do after ADR 0008.
 
