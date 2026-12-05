@@ -52,9 +52,8 @@ func (m *UI) loadPromptHistory() tea.Cmd {
 	}
 }
 
-// isWorkflowTurn reports whether msg is a turn a workflow script sent,
-// which isn't something you typed. Workflows were removed, but sessions
-// from before then still hold these turns.
+// isWorkflowTurn reports whether msg is a turn an older workflow run sent,
+// which isn't something you typed.
 func isWorkflowTurn(msg message.Message) bool {
 	_, _, ok := commands.ParseWorkflowTurnXML(strings.TrimSpace(msg.Content().Text))
 	return ok

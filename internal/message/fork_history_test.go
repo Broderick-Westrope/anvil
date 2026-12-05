@@ -10,9 +10,8 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/message"
 )
 
-// A database from before workflows were removed can hold forks, whose
-// copies of their source's prompts keep the source's times. Prompt history
-// lists each prompt once.
+// Older workflow runs left forks, whose copies of their source's prompts
+// keep the source's times. Prompt history lists each prompt once.
 func TestAnOldForksCopiesArentListedAgainInPromptHistory(t *testing.T) {
 	t.Parallel()
 

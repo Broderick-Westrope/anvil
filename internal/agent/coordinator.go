@@ -75,7 +75,7 @@ type Coordinator interface {
 	// RunInSession runs fn in sessionID's queue, in order with its turns:
 	// it waits for work ahead of it and nothing else starts in the session
 	// until it returns. It's for writes that must land on the session's
-	// current branch, such as a marker message.
+	// current branch, such as a metadata entry.
 	RunInSession(ctx context.Context, sessionID string, fn func(ctx context.Context) error) error
 	// Hold stops new runs from starting in sessionIDs and waits for their
 	// in-flight runs to finish. Messages sent meanwhile queue; exclusive

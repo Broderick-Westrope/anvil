@@ -508,8 +508,6 @@ func TestRefresh(t *testing.T) {
 	require.Error(t, sessions.Refresh(t.Context(), "missing"))
 }
 
-// A workflow's session is never seen, even by the event announcing it,
-// without the run that owns it.
 func TestConversational(t *testing.T) {
 	t.Parallel()
 	require.True(t, Session{}.Conversational(), "a top-level session")

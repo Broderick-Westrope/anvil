@@ -92,8 +92,7 @@ type (
 		Skills    []string          // Skill names to preload.
 		Location  string            // Path to the command's COMMAND.md.
 		Args      map[string]string // Actual argument values
-		// Problems are why the command won't run, if it won't. They ride
-		// along when the arguments dialog sends the action back.
+		// Problems are why the command won't run, if it won't.
 		Problems []string
 	}
 	// ActionRunMCPPrompt is a message to run a custom command.

@@ -28,9 +28,9 @@ const nestedDiagram = `flowchart TB
     subgraph agent [internal/agent]
       coordinator[Coordinator] --> session[SessionAgent]
     end
-    workflowhost --> coordinator
+    branchsummaries --> coordinator
   end
-  ui[internal/ui] --> workflowhost`
+  ui[internal/ui] --> branchsummaries`
 
 // explodingVarsSVG declares a chain of variables that each use the next
 // twice, so substituting them doubles at every link. Twenty links expand

@@ -48,8 +48,7 @@ var workflowTurnRe = regexp.MustCompile(`(?s)\A<workflow_turn command="([^"]*)">
 
 // ParseWorkflowTurnXML reports whether text is a whole <workflow_turn>
 // element and returns its command line (e.g. "/build") and prompt.
-// Workflow scripts sent their prompts wrapped this way; workflows were
-// removed, but sessions from before then still hold them.
+// Sessions made by older workflow runs hold prompts wrapped this way.
 func ParseWorkflowTurnXML(text string) (command, prompt string, ok bool) {
 	m := workflowTurnRe.FindStringSubmatch(text)
 	if m == nil {

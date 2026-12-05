@@ -100,9 +100,9 @@ var samples = map[string]string{
     subgraph agent [internal/agent]
       coordinator[Coordinator] --> session[SessionAgent]
     end
-    workflowhost --> coordinator
+    branchsummaries --> coordinator
   end
-  ui[internal/ui] --> workflowhost`,
+  ui[internal/ui] --> branchsummaries`,
 	"gantt": `gantt
   title Mermaid rendering
   dateFormat YYYY-MM-DD

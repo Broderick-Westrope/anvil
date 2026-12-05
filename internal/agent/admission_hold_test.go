@@ -88,7 +88,7 @@ func TestHoldQueuesAwaitedSubmitUntilRelease(t *testing.T) {
 	require.NoError(t, err)
 	awaited := make(chan string, 1)
 	go func() {
-		r, err := a.submitAwait(t.Context(), "s", submission{prompt: "script", run: instantRun("B")})
+		r, err := a.submitAwait(t.Context(), "s", submission{prompt: "awaited", run: instantRun("B")})
 		require.NoError(t, err)
 		awaited <- resultText(r)
 	}()
@@ -303,7 +303,7 @@ func TestHoldWaitsForAnAwaitedTurnsContinuation(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	awaited := make(chan string, 1)
 	go func() {
-		r, err := a.submitAwait(t.Context(), "s", submission{prompt: "script", run: func(ctx context.Context) (*fantasy.AgentResult, error) {
+		r, err := a.submitAwait(t.Context(), "s", submission{prompt: "awaited", run: func(ctx context.Context) (*fantasy.AgentResult, error) {
 			close(entered)
 			<-release
 			a.continueWith(ctx, "s", submission{prompt: "continue", run: instantRun("finished")})

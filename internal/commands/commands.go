@@ -68,7 +68,7 @@ type CustomCommand struct {
 	// resolve the files it bundles.
 	Location string
 	// Problems are faults found while loading, such as frontmatter that
-	// sets the removed workflow key. A command with problems still
+	// sets the workflow key. A command with problems still
 	// loads so it can be shown as broken, but it won't run.
 	Problems []string
 }
@@ -78,8 +78,7 @@ type commandFrontmatter struct {
 	Description  string   `yaml:"description,omitempty"`
 	ArgumentHint string   `yaml:"argument_hint,omitempty"`
 	Skills       []string `yaml:"skills,omitempty"`
-	// Workflow is only read to reject commands written for the removed
-	// workflow feature.
+	// Workflow is only read to refuse commands that set it.
 	Workflow string `yaml:"workflow,omitempty"`
 }
 
