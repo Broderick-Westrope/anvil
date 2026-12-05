@@ -4728,6 +4728,8 @@ func (m *UI) tryExecuteSlashCommand(value string) tea.Cmd {
 	prefix := "/" + argName
 
 	if len(cmd.Problems) > 0 {
+		// Put the line back, so it can be fixed or cleared.
+		m.setEditorText(value)
 		return refuseBrokenCommand(argName, cmd.Problems)
 	}
 

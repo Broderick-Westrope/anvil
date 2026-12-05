@@ -166,6 +166,18 @@ func TestABrokenCommandIsNeverSentAsAPrompt(t *testing.T) {
 	}
 }
 
+// A refused command stays in the editor, so the user can fix or clear it.
+func TestARefusedSlashCommandStaysInTheEditor(t *testing.T) {
+	t.Parallel()
+
+	f := newUIFixture(t)
+	f.u.customCommands = append(f.u.customCommands, commands.CustomCommand{
+		ID: "project:broken", Name: "broken", Problems: []string{"workflow commands were removed"},
+	})
+	f.submit("/broken plans/x.md")
+	require.Equal(t, "/broken plans/x.md", f.u.textarea.Value())
+}
+
 func TestTypedPromptCommandAsksForItsNamedArguments(t *testing.T) {
 	t.Parallel()
 
