@@ -202,7 +202,10 @@ type sessionAgent struct {
 	summarizing     *csync.Map[string, *submissionOwner]
 	// wakeCounts counts consecutive wake runs since the last user run;
 	// wakeSuppressed marks sessions canceled since the last user run.
-	wakeCounts     *csync.Map[string, int]
+	wakeCounts *csync.Map[string, int]
+	// exemptWakes counts the session's wakes for finished background
+	// results since the last user run.
+	exemptWakes    *csync.Map[string, int]
 	wakeSuppressed *csync.Map[string, bool]
 
 	// backgroundJobs tracks fire-and-forget goroutines spawned by Run
@@ -306,6 +309,7 @@ func NewSessionAgent(
 		dispatchLocks:        make(map[string]*dispatchLock),
 		summarizing:          csync.NewMap[string, *submissionOwner](),
 		wakeCounts:           csync.NewMap[string, int](),
+		exemptWakes:          csync.NewMap[string, int](),
 		wakeSuppressed:       csync.NewMap[string, bool](),
 	}
 }
@@ -542,7 +546,8 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 	unlock := a.lockDispatch(call.SessionID)
 	// A finished child result the parent asked for is neither chatter
 	// the cap guards against nor work a cancel should stop.
-	exempt := a.jobEvents != nil && a.jobEvents.HasWakingResult(call.SessionID)
+	exemptCount, _ := a.exemptWakes.Get(call.SessionID)
+	exempt := a.jobEvents != nil && a.jobEvents.HasWakingResult(call.SessionID) && exemptCount < maxExemptWakes
 	owner, err := a.admission.claimIdle(ctx, call.SessionID, func() error {
 		if eligible != nil && !eligible() {
 			return ErrWakeNotAllowed
@@ -561,7 +566,9 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 		unlock()
 		return nil, err
 	}
-	if !exempt {
+	if exempt {
+		a.exemptWakes.Set(call.SessionID, exemptCount+1)
+	} else {
 		a.wakeCounts.Set(call.SessionID, a.wakeCount(call.SessionID)+1)
 	}
 	unlock()

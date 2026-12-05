@@ -200,3 +200,32 @@ func TestExemptWakeThatDeliversNothingIsNotRefunded(t *testing.T) {
 	require.Nil(t, res)
 	require.Equal(t, 1, a.wakeCount(sess.ID), "an exempt wake neither counts nor refunds")
 }
+
+func TestExemptWakesHaveTheirOwnCap(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	model := &dispatchModel{}
+	// Past the exempt cap, results fall back to the ordinary wake rules,
+	// which with shell wakes off refuse.
+	a := wakeAgentWith(env, model, store, false)
+	ctx := dispatchCtx(t)
+
+	wake := func(i int) error {
+		id := fmt.Sprintf("msg-%d$$call-%d", i, i)
+		finishedBackgroundCall(t, env, sess.ID, id, "r")
+		store.AddChildResult(jobevents.ChildResult{CallID: id, SessionID: sess.ID, Text: "- Subagent r completed:\n  r", Wakes: true})
+		_, err := a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
+		return err
+	}
+	for i := range maxExemptWakes {
+		require.NoError(t, wake(i), "exempt wake %d", i)
+	}
+	require.ErrorIs(t, wake(maxExemptWakes), ErrWakeNotAllowed, "a parent that keeps starting children can't run unattended forever")
+
+	_, err = a.Run(ctx, SessionAgentCall{SessionID: sess.ID, Prompt: "hi", NonInteractive: true})
+	require.NoError(t, err)
+	require.NoError(t, wake(maxExemptWakes+1), "user input resets the cap")
+}

@@ -24,6 +24,11 @@ const maxJobEventsPerNotice = 5
 // user input, so a chatty job can't keep an unattended agent busy.
 const maxConsecutiveWakes = 3
 
+// maxExemptWakes bounds the wakes for finished background results, which
+// get past maxConsecutiveWakes and a cancel, so a parent that keeps
+// starting children from its wakes can't run unattended forever.
+const maxExemptWakes = 10
+
 // deliverJobEvents claims up to five pending notices for the session,
 // background subagent results first, persists them as one job_event
 // message after parentID, and marks them delivered. A child result is

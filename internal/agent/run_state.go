@@ -26,6 +26,7 @@ func (a *sessionAgent) beginAttempt(ctx context.Context, call SessionAgentCall) 
 	if !call.wake && !isDiagramFix(call) {
 		unlock := a.lockDispatch(call.SessionID)
 		a.wakeCounts.Del(call.SessionID)
+		a.exemptWakes.Del(call.SessionID)
 		a.wakeSuppressed.Del(call.SessionID)
 		unlock()
 	}
