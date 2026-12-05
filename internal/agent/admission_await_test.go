@@ -55,7 +55,7 @@ func TestAwaitQueuedBehindBusySessionGetsOwnResult(t *testing.T) {
 
 	awaited := make(chan string, 1)
 	go func() {
-		r, err := a.submitAwait(t.Context(), "s", submission{prompt: "script", run: instantRun("B")})
+		r, err := a.submitAwait(t.Context(), "s", submission{prompt: "awaited", run: instantRun("B")})
 		require.NoError(t, err)
 		awaited <- resultText(r)
 	}()
@@ -75,7 +75,7 @@ func TestAwaitOnIdleSessionReturnsBeforeLaterQueuedWork(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	awaited := make(chan string, 1)
 	go func() {
-		r, err := a.submitAwait(t.Context(), "s", submission{prompt: "script", run: blockingRun("mine", entered, release)})
+		r, err := a.submitAwait(t.Context(), "s", submission{prompt: "awaited", run: blockingRun("mine", entered, release)})
 		require.NoError(t, err)
 		awaited <- resultText(r)
 	}()
@@ -140,7 +140,7 @@ func TestAwaitWithdrawsWhenItsContextEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	awaited := make(chan error, 1)
 	go func() {
-		_, err := a.submitAwait(ctx, "s", submission{prompt: "script", run: instantRun("B")})
+		_, err := a.submitAwait(ctx, "s", submission{prompt: "awaited", run: instantRun("B")})
 		awaited <- err
 	}()
 	require.Eventually(t, func() bool { return queueLen(a, "s") == 1 }, time.Second, time.Millisecond)
@@ -155,7 +155,7 @@ func TestAwaitKeepsOwnershipAcrossContinuation(t *testing.T) {
 	a := newAdmission(t.Context())
 	var order []string
 	userQueued := make(chan struct{})
-	r, err := a.submitAwait(t.Context(), "s", submission{prompt: "script", run: func(ctx context.Context) (*fantasy.AgentResult, error) {
+	r, err := a.submitAwait(t.Context(), "s", submission{prompt: "awaited", run: func(ctx context.Context) (*fantasy.AgentResult, error) {
 		order = append(order, "first")
 		go func() {
 			_, _ = a.submit(t.Context(), "s", submission{prompt: "user", run: func(context.Context) (*fantasy.AgentResult, error) {
@@ -192,7 +192,7 @@ func TestAwaitQueuedRunsAfterPreviousOwnerFails(t *testing.T) {
 	<-entered
 	awaited := make(chan string, 1)
 	go func() {
-		r, err := a.submitAwait(t.Context(), "s", submission{prompt: "script", run: instantRun("B")})
+		r, err := a.submitAwait(t.Context(), "s", submission{prompt: "awaited", run: instantRun("B")})
 		require.NoError(t, err)
 		awaited <- resultText(r)
 	}()
@@ -214,7 +214,7 @@ func TestAwaitedRunUsesItsOwnContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	type key struct{}
-	ctx = context.WithValue(ctx, key{}, "script")
+	ctx = context.WithValue(ctx, key{}, "awaited")
 	got := make(chan any, 1)
 	go func() {
 		_, _ = a.submitAwait(ctx, "s", submission{run: func(ctx context.Context) (*fantasy.AgentResult, error) {
@@ -224,7 +224,7 @@ func TestAwaitedRunUsesItsOwnContext(t *testing.T) {
 	}()
 	require.Eventually(t, func() bool { return queueLen(a, "s") == 1 }, time.Second, time.Millisecond)
 	release <- struct{}{}
-	require.Equal(t, "script", <-got)
+	require.Equal(t, "awaited", <-got)
 }
 
 func TestAwaitFromInsideItsOwnRunExecutesDirectly(t *testing.T) {
@@ -326,13 +326,13 @@ func TestAwaitOnIdleSessionRunsWorkLeftQueuedFirst(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, []string{"pending"}, a.queued("s"))
 
-	r, err := a.submitAwait(t.Context(), "s", submission{prompt: "script", run: func(context.Context) (*fantasy.AgentResult, error) {
-		order = append(order, "script")
+	r, err := a.submitAwait(t.Context(), "s", submission{prompt: "awaited", run: func(context.Context) (*fantasy.AgentResult, error) {
+		order = append(order, "awaited")
 		return textResult("mine"), nil
 	}})
 	require.NoError(t, err)
 	require.Equal(t, "mine", resultText(r))
-	require.Equal(t, []string{"pending", "script"}, order)
+	require.Equal(t, []string{"pending", "awaited"}, order)
 }
 
 func TestUnheldContinuationRunsBehindMessagesQueuedBeforeIt(t *testing.T) {

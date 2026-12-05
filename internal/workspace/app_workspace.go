@@ -134,8 +134,7 @@ func (w *AppWorkspace) MoveLeaf(ctx context.Context, sessionID, leafMessageID st
 // current leaf, read in the same transaction, and advances the leaf to it.
 // It's written through the session's queue, after work in flight, so it
 // can't land beside something written meanwhile (a turn) on a side
-// branch. params' ParentMessageID must be empty; it's
-// decided here.
+// branch. params' ParentMessageID must be empty; it's decided here.
 func (w *AppWorkspace) WriteMetadataEntry(ctx context.Context, sessionID string, params message.CreateMessageParams) error {
 	if params.ParentMessageID != "" {
 		return errors.New("metadata entries go on the session's current leaf; leave ParentMessageID empty")
