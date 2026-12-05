@@ -279,10 +279,12 @@ func TestReloadedBackgroundTaskShowsHowItsChildEnded(t *testing.T) {
 	t.Parallel()
 	x := newBackgroundTasksFixture(t)
 	x.ws.stopped["m1$$c1"] = struct{}{}
-	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallInterrupted, time.Now().Unix())
+	// Whole seconds, as the row stores them, so the duration is exact.
+	started := time.Now().Truncate(time.Second).Add(-time.Minute)
+	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallInterrupted, started.Add(time.Minute).Unix())
 	assistant := taskCall(t, "c1", true)
 	item := x.show(t, assistant, "c1")
-	item.SetStartedAt(time.Now().Add(-time.Minute))
+	item.SetStartedAt(started)
 
 	x.handle(t, x.f.Observe(loadSessionMsg{messages: []message.Message{assistant, taskResult("c1", false)}}))
 
