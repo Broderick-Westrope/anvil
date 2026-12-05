@@ -25,12 +25,13 @@ ALTER TABLE subagent_calls ADD COLUMN result TEXT NOT NULL DEFAULT '';
 ALTER TABLE subagent_calls ADD COLUMN notified_at INTEGER;
 -- +goose StatementEnd
 -- +goose StatementBegin
-CREATE INDEX IF NOT EXISTS idx_subagent_calls_background ON subagent_calls (state) WHERE background = 1;
+-- Recovery lists undelivered background calls on every heartbeat.
+CREATE INDEX IF NOT EXISTS idx_subagent_calls_undelivered ON subagent_calls (created_at) WHERE background = 1 AND notified_at IS NULL;
 -- +goose StatementEnd
 
 -- +goose Down
 -- +goose StatementBegin
-DROP INDEX IF EXISTS idx_subagent_calls_background;
+DROP INDEX IF EXISTS idx_subagent_calls_undelivered;
 -- +goose StatementEnd
 -- +goose StatementBegin
 ALTER TABLE subagent_calls DROP COLUMN notified_at;
