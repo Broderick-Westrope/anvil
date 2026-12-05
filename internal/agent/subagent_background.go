@@ -1,0 +1,311 @@
+package agent
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"charm.land/fantasy"
+
+	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
+	"github.com/Broderick-Westrope/anvil/internal/session"
+)
+
+var (
+	// errAnvilExiting is the cause of a background call cancelled because
+	// Anvil is quitting or reloading.
+	errAnvilExiting = errors.New("anvil is exiting")
+	// errBackgroundClosed refuses a new background call once Anvil has
+	// started interrupting the running ones.
+	errBackgroundClosed = errors.New("background task calls are closed")
+)
+
+// foregroundNote starts the result of a run_in_background call that ran
+// in the foreground.
+const foregroundNote = "run_in_background was ignored: this session can't be woken to receive a background result, so the task ran in the foreground."
+
+// WithBackgroundTasks lets top-level sessions run task calls in the
+// background while interactive reports true. instanceID names this
+// process in each call's row, for restart recovery. Without it, every
+// task call runs in the foreground.
+func WithBackgroundTasks(instanceID string, interactive func() bool) CoordinatorOption {
+	return func(c *coordinator) {
+		c.instanceID = instanceID
+		c.interactive = interactive
+	}
+}
+
+// BackgroundTask is a background task call that is still running.
+type BackgroundTask struct {
+	CallID, ChildSessionID, ParentSessionID string
+	Handle, Description, AgentType          string
+	StartedAt                               time.Time
+}
+
+// backgroundCall is a registered background call and how to stop it.
+type backgroundCall struct {
+	BackgroundTask
+	cancel context.CancelCauseFunc
+	// done is closed once the call's end is recorded and its lease
+	// released.
+	done chan struct{}
+}
+
+// backgroundCalls is the registry of running background calls. An entry
+// is added before the task tool returns and removed by its goroutine
+// last, so an empty registry means every call's row is durable.
+type backgroundCalls struct {
+	mu     sync.Mutex
+	closed bool
+	byCall map[string]*backgroundCall
+}
+
+func (b *backgroundCalls) add(call *backgroundCall) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return errBackgroundClosed
+	}
+	if b.byCall == nil {
+		b.byCall = make(map[string]*backgroundCall)
+	}
+	b.byCall[call.CallID] = call
+	return nil
+}
+
+// setHandle names the call's subagent once its identity is stored.
+func (b *backgroundCalls) setHandle(call *backgroundCall, handle string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	call.Handle = handle
+}
+
+func (b *backgroundCalls) remove(callID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.byCall, callID)
+}
+
+func (b *backgroundCalls) count() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.byCall)
+}
+
+// list returns the running calls of parentID ("" for all), oldest first.
+func (b *backgroundCalls) list(parentID string) []*backgroundCall {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.listLocked(parentID)
+}
+
+func (b *backgroundCalls) listLocked(parentID string) []*backgroundCall {
+	var calls []*backgroundCall
+	for _, call := range b.byCall {
+		if parentID == "" || call.ParentSessionID == parentID {
+			calls = append(calls, call)
+		}
+	}
+	slices.SortFunc(calls, func(x, y *backgroundCall) int {
+		return cmp.Or(x.StartedAt.Compare(y.StartedAt), cmp.Compare(x.CallID, y.CallID))
+	})
+	return calls
+}
+
+// RunningBackgroundTasks implements Coordinator.
+func (c *coordinator) RunningBackgroundTasks(parentSessionID string) []BackgroundTask {
+	var tasks []BackgroundTask
+	c.background.mu.Lock()
+	defer c.background.mu.Unlock()
+	for _, call := range c.background.listLocked(parentSessionID) {
+		tasks = append(tasks, call.BackgroundTask)
+	}
+	return tasks
+}
+
+// backgroundAvailable reports whether sessionID can run a task call in
+// the background: a top-level session in a process that can wake it.
+func (c *coordinator) backgroundAvailable(ctx context.Context, sessionID string) bool {
+	if c.interactive == nil || !c.interactive() || c.jobEvents == nil {
+		return false
+	}
+	sess, err := c.sessions.Get(ctx, sessionID)
+	return err == nil && sess.Conversational()
+}
+
+// lifetimeContext returns the context background calls run under, which
+// ends when Anvil does.
+func (c *coordinator) lifetimeContext() context.Context {
+	if c.lifetime == nil {
+		return context.Background()
+	}
+	return c.lifetime
+}
+
+// runSubAgentInBackground starts a task call that reports through a
+// notice instead of its tool result. Before returning, it does everything
+// that lets the call be found again: the lease, the child session, its
+// identity and the running row, and the registry entry. The rest runs in
+// a goroutine that owns the lease from then on.
+func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAgentParams) (fantasy.ToolResponse, error) {
+	tc, child, kind := c.newTaskCall(params)
+	entry := &backgroundCall{
+		BackgroundTask: BackgroundTask{
+			CallID: tc.id, ChildSessionID: child.ID, ParentSessionID: params.SessionID,
+			Handle: tc.handle, Description: params.SessionTitle, AgentType: params.AgentType, StartedAt: time.Now(),
+		},
+		done: make(chan struct{}),
+	}
+	// The call outlives the tool call that started it, but keeps its
+	// values: session, message and permission context.
+	callCtx, cancelCall := context.WithCancelCause(context.WithoutCancel(ctx))
+	entry.cancel = cancelCall
+	if err := c.background.add(entry); err != nil {
+		cancelCall(nil)
+		return fantasy.NewTextErrorResponse("Anvil is exiting, so no new background task can start."), nil
+	}
+	stopOnExit := context.AfterFunc(c.lifetimeContext(), func() { cancelCall(errAnvilExiting) })
+	abandon := func() {
+		stopOnExit()
+		cancelCall(nil)
+		c.background.remove(tc.id)
+	}
+	lease, err := c.leases.acquire(child.ID, tc.id, cancelCall)
+	if err != nil {
+		abandon()
+		return runningRefusal(tc.handle), nil
+	}
+	tc.lease = lease
+	release := func() {
+		c.leases.release(lease)
+		abandon()
+	}
+
+	if !child.Existing {
+		if _, err := c.sessions.CreateTaskSession(callCtx, child.ID, child.ParentID, child.Title); err != nil {
+			release()
+			return fantasy.ToolResponse{}, fmt.Errorf("create session: %w", err)
+		}
+		child.Existing = true
+	}
+	tc.background = true
+	if err := c.recordTaskCall(callCtx, tc, child.ID, kind); err != nil {
+		release()
+		return fantasy.NewTextErrorResponse(fmt.Sprintf("Failed to start subagent: %s", err)), nil
+	}
+	c.background.setHandle(entry, tc.handle)
+
+	go func() {
+		// Release the lease, then deregister: an empty registry means
+		// every call's end is recorded.
+		defer close(entry.done)
+		defer release()
+		c.finishInBackground(callCtx, tc, child, entry)
+	}()
+
+	return fantasy.NewTextResponse(fmt.Sprintf(
+		"Started subagent %s in the background. Its result will arrive as a notice on its own; don't poll, sleep or redo its work while waiting.\n\nsubagent_id: %s",
+		tc.handle, tc.handle,
+	)), nil
+}
+
+// finishInBackground runs a background call to its end, records its state
+// and notice, and queues the notice for the parent. The notice is reserved
+// before the child's jobs are handed to the parent, so a handed job's
+// notice can't arrive ahead of the result that introduces it.
+func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, child childSession, entry *backgroundCall) {
+	reserved := false
+	handedOff, err := c.inChildSession(ctx, child, func(ctx context.Context, sessionID string) error {
+		err := c.runTaskAttempts(ctx, tc, sessionID)
+		c.jobEvents.ReserveChildResult(tc.id, tc.params.SessionID)
+		reserved = true
+		return err
+	})
+	if !reserved {
+		c.jobEvents.ReserveChildResult(tc.id, tc.params.SessionID)
+	}
+	if undelivered := tc.lease.finalise(); len(undelivered) > 0 {
+		root := cmp.Or(tools.GetRootSessionFromContext(ctx), tc.params.SessionID)
+		c.handBackSteers(root, child.ID, undelivered, err)
+	}
+	resp, _ := tc.response(err, handedOff)
+	state := backgroundState(ctx, resp)
+	notice := childNotice(tc.handle, entry.AgentType, entry.Description, state, resp.Content)
+	if !c.endBackgroundRow(ctx, tc, state, notice) {
+		c.jobEvents.DropChildResult(tc.id)
+		return
+	}
+	c.jobEvents.CompleteChildResult(tc.id, notice, state == session.SubagentCallCompleted || state == session.SubagentCallFailed)
+}
+
+// endBackgroundRow records how the call ended, and reports whether this
+// process still owned it. A call another process adopted, or whose row
+// couldn't be written, leaves its notice to restart recovery.
+func (c *coordinator) endBackgroundRow(ctx context.Context, tc *taskCall, state session.SubagentCallState, notice string) bool {
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subagentCostTimeout)
+	defer cancel()
+	won, err := c.sessions.EndBackgroundSubagentCall(writeCtx, tc.id, c.instanceID, state, notice)
+	if err != nil {
+		slog.Warn("Failed to record the end of a background task call", "call", tc.id, "error", err)
+		return false
+	}
+	if !won {
+		slog.Warn("Background task call was adopted by another Anvil process; dropping its notice", "call", tc.id)
+	}
+	return won
+}
+
+// backgroundState is the state a background call that returned resp is
+// recorded in.
+func backgroundState(ctx context.Context, resp fantasy.ToolResponse) session.SubagentCallState {
+	switch cause := context.Cause(ctx); {
+	case errors.Is(cause, errAnvilExiting):
+		return session.SubagentCallInterrupted
+	case errors.Is(cause, errCancelledByHuman):
+		return session.SubagentCallCancelled
+	}
+	if resp.IsError {
+		return session.SubagentCallFailed
+	}
+	return session.SubagentCallCompleted
+}
+
+// childNotice renders a background call's notice for its parent: a header
+// naming the subagent and how it ended, then its result indented under it.
+func childNotice(handle, agentType, description string, state session.SubagentCallState, body string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "- Subagent %s", handle)
+	if agentType != "" {
+		fmt.Fprintf(&b, " (%s, %q)", agentType, description)
+	}
+	fmt.Fprintf(&b, " %s:", state)
+	for line := range strings.SplitSeq(strings.TrimRight(body, "\n"), "\n") {
+		b.WriteString("\n")
+		if line != "" {
+			b.WriteString("  " + line)
+		}
+	}
+	return b.String()
+}
+
+// interruptedText tells the parent how to resume a background call that
+// Anvil interrupted.
+func interruptedText(handle string) string {
+	return fmt.Sprintf("Subagent `%s` was interrupted by an Anvil quit, reload or crash. Resume it with `task` and `resume=%s`.\n\nsubagent_id: %s", handle, handle, handle)
+}
+
+// interruptedNotice is the notice of a background call Anvil interrupted
+// before it could record its end.
+func interruptedNotice(handle string) string {
+	return childNotice(handle, "", "", session.SubagentCallInterrupted, interruptedText(handle))
+}
+
+// processID is this process's pid, stored on background rows.
+var processID = os.Getpid()

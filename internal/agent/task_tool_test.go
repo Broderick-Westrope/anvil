@@ -167,3 +167,29 @@ var subagentIDFooter = regexp.MustCompile(`\n\nsubagent_id: \S+$`)
 func withoutSubagentID(content string) string {
 	return subagentIDFooter.ReplaceAllString(content, "")
 }
+
+func TestOnlyTheOrchestratorSeesRunInBackground(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	c := newTestCoordinator(t, env, testProvider, config.ProviderConfig{ID: testProvider})
+
+	tests := map[string]struct {
+		caller string
+		depth  int
+		want   bool
+	}{
+		"orchestrator": {caller: config.AgentOrchestrator, depth: 3, want: true},
+		"subagent":     {caller: "fixer", depth: 2, want: false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			task, err := c.taskTool(t.Context(), tt.caller, tt.depth)
+			require.NoError(t, err)
+			info := task.Info()
+			_, hasParam := info.Parameters["run_in_background"]
+			require.Equal(t, tt.want, hasParam)
+			require.Equal(t, tt.want, strings.Contains(info.Description, "run_in_background"))
+		})
+	}
+}

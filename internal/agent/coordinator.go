@@ -152,6 +152,9 @@ type Coordinator interface {
 	// SubagentRunning reports whether a task call is running in
 	// childSessionID.
 	SubagentRunning(childSessionID string) bool
+	// RunningBackgroundTasks lists the background task calls running for
+	// parentSessionID ("" for every session), oldest first.
+	RunningBackgroundTasks(parentSessionID string) []BackgroundTask
 	// SubagentPendingSteers lists the human steers accepted for
 	// childSessionID's running task call but not yet delivered.
 	SubagentPendingSteers(childSessionID string) []string
@@ -238,6 +241,15 @@ type coordinator struct {
 
 	// leases holds the child sessions task calls are running in.
 	leases subagentLeases
+	// background holds the running background task calls.
+	background backgroundCalls
+	// lifetime ends when Anvil does; background calls run under it.
+	lifetime context.Context
+	// instanceID names this process on background rows; interactive
+	// reports whether top-level sessions can be woken to receive their
+	// results. Nil interactive means background calls are unavailable.
+	instanceID  string
+	interactive func() bool
 	// retryDelays are the waits before each automatic resume of a run
 	// that failed transiently; nil means defaultRetryDelays.
 	retryDelays        []time.Duration
@@ -281,6 +293,7 @@ func NewCoordinator(
 	skillTracker := skills.NewTracker(activeSkills)
 
 	c := &coordinator{
+		lifetime:       ctx,
 		admission:      newAdmission(ctx),
 		runningSteps:   csync.NewMap[string, struct{}](),
 		cfg:            cfg,
@@ -1365,8 +1378,10 @@ func (c *coordinator) ClearQueue(sessionID string) {
 	c.getOrchestrator().ClearQueue(sessionID)
 }
 
+// IsBusy reports whether any run is active or any background task call is
+// running, including one between attempts.
 func (c *coordinator) IsBusy() bool {
-	return c.getOrchestrator().IsBusy()
+	return c.background.count() > 0 || c.getOrchestrator().IsBusy()
 }
 
 // RunInSession implements Coordinator.

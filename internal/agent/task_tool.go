@@ -17,11 +17,27 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/session"
 )
 
-//go:embed templates/task_tool.md
-var taskToolDescription string
+var (
+	//go:embed templates/task_tool.md
+	taskToolDescription string
+	//go:embed templates/task_tool_background.md
+	taskToolBackgroundDescription string
+)
 
-// TaskParams holds the parameters for the task tool.
+// TaskParams holds the parameters for the orchestrator's task tool.
 type TaskParams struct {
+	Prompt          string `json:"prompt" jsonschema:"description=The task for the agent to perform. When resuming, the follow-up message for it,required"`
+	SubagentType    string `json:"subagent_type,omitempty" jsonschema:"description=The type of specialized agent to use for this task. Required unless resuming"`
+	Description     string `json:"description" jsonschema:"description=A short (3-5 words) description of the task"`
+	Model           string `json:"model,omitempty" jsonschema:"description=Rarely needed. Overrides the agent's configured model (exact provider/model ID). Omit unless you have a specific reason to deviate from the agent's tuned default."`
+	Resume          string `json:"resume,omitempty" jsonschema:"description=The subagent_id of a subagent you spawned earlier in this session. Continues it with its history instead of starting a new one"`
+	RunInBackground bool   `json:"run_in_background,omitempty" jsonschema:"description=Return the subagent_id at once and deliver the result later as a notice"`
+}
+
+// subagentTaskParams are a subagent's task tool parameters. Subagents
+// can't run task calls in the background: nothing wakes them to receive
+// the result.
+type subagentTaskParams struct {
 	Prompt       string `json:"prompt" jsonschema:"description=The task for the agent to perform. When resuming, the follow-up message for it,required"`
 	SubagentType string `json:"subagent_type,omitempty" jsonschema:"description=The type of specialized agent to use for this task. Required unless resuming"`
 	Description  string `json:"description" jsonschema:"description=A short (3-5 words) description of the task"`
@@ -37,60 +53,73 @@ const (
 // callerName is the agent's own ID (e.g. "orchestrator"); callerDepth is its
 // current delegation depth (3 = top-level orchestrator).
 func (c *coordinator) taskTool(ctx context.Context, callerName string, callerDepth int) (fantasy.AgentTool, error) {
-	return fantasy.NewParallelAgentTool(
-		TaskToolName,
-		taskToolDescription,
-		func(ctx context.Context, params TaskParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
-			if params.Prompt == "" {
-				return fantasy.NewTextErrorResponse("prompt is required"), nil
-			}
-			if params.Resume != "" {
-				return c.resumeSubagent(ctx, callerName, callerDepth, params, call)
-			}
-			if params.SubagentType == "" {
-				return fantasy.NewTextErrorResponse("subagent_type is required"), nil
-			}
+	run := c.runTask(callerName, callerDepth)
+	if callerName != config.AgentOrchestrator {
+		return fantasy.NewParallelAgentTool(TaskToolName, taskToolDescription,
+			func(ctx context.Context, params subagentTaskParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+				return run(ctx, TaskParams{
+					Prompt: params.Prompt, SubagentType: params.SubagentType, Description: params.Description,
+					Model: params.Model, Resume: params.Resume,
+				}, call)
+			}), nil
+	}
+	return fantasy.NewParallelAgentTool(TaskToolName, taskToolDescription+"\n"+taskToolBackgroundDescription, run), nil
+}
 
-			if refusal := c.delegationRefusal(callerName, params.SubagentType); refusal != "" {
-				return fantasy.NewTextErrorResponse(refusal), nil
-			}
-			params.Model = c.usableModelOverride(params.SubagentType, params.Model)
+// runTask runs one task tool call made by callerName at callerDepth.
+func (c *coordinator) runTask(callerName string, callerDepth int) func(context.Context, TaskParams, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+	return func(ctx context.Context, params TaskParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+		if params.Prompt == "" {
+			return fantasy.NewTextErrorResponse("prompt is required"), nil
+		}
+		if params.Resume != "" {
+			return c.resumeSubagent(ctx, callerName, callerDepth, params, call)
+		}
+		if params.SubagentType == "" {
+			return fantasy.NewTextErrorResponse("subagent_type is required"), nil
+		}
 
-			sessionID, agentMessageID, err := subAgentOrigin(ctx)
-			if err != nil {
-				return fantasy.ToolResponse{}, err
-			}
+		if refusal := c.delegationRefusal(callerName, params.SubagentType); refusal != "" {
+			return fantasy.NewTextErrorResponse(refusal), nil
+		}
+		params.Model = c.usableModelOverride(params.SubagentType, params.Model)
 
-			// Lazily build (or reuse) the target agent at depth-1.
-			targetDepth := callerDepth - 1
-			agent, err := c.getOrBuildAgent(ctx, params.SubagentType, targetDepth, params.Model)
-			if err != nil {
-				return fantasy.ToolResponse{}, fmt.Errorf("building agent %q: %w", params.SubagentType, err)
-			}
+		sessionID, agentMessageID, err := subAgentOrigin(ctx)
+		if err != nil {
+			return fantasy.ToolResponse{}, err
+		}
 
-			// Truncate the prompt for logging.
-			promptSummary := params.Prompt
-			if len(promptSummary) > 100 {
-				promptSummary = promptSummary[:100]
-			}
-			slog.Info("Delegating to agent",
-				"agent", params.SubagentType,
-				"depth", targetDepth,
-				"model_override", params.Model,
-				"task_summary", promptSummary,
-			)
+		// Lazily build (or reuse) the target agent at depth-1.
+		targetDepth := callerDepth - 1
+		agent, err := c.getOrBuildAgent(ctx, params.SubagentType, targetDepth, params.Model)
+		if err != nil {
+			return fantasy.ToolResponse{}, fmt.Errorf("building agent %q: %w", params.SubagentType, err)
+		}
 
-			return c.runSubAgent(ctx, subAgentParams{
-				Agent:          agent,
-				AgentType:      params.SubagentType,
-				Depth:          targetDepth,
-				SessionID:      sessionID,
-				AgentMessageID: agentMessageID,
-				ToolCallID:     call.ID,
-				Prompt:         params.Prompt,
-				SessionTitle:   params.Description,
-			})
-		}), nil
+		// Truncate the prompt for logging.
+		promptSummary := params.Prompt
+		if len(promptSummary) > 100 {
+			promptSummary = promptSummary[:100]
+		}
+		slog.Info("Delegating to agent",
+			"agent", params.SubagentType,
+			"depth", targetDepth,
+			"model_override", params.Model,
+			"task_summary", promptSummary,
+		)
+
+		return c.runSubAgent(ctx, subAgentParams{
+			Agent:          agent,
+			AgentType:      params.SubagentType,
+			Depth:          targetDepth,
+			SessionID:      sessionID,
+			AgentMessageID: agentMessageID,
+			ToolCallID:     call.ID,
+			Prompt:         params.Prompt,
+			SessionTitle:   params.Description,
+			Background:     params.RunInBackground,
+		})
+	}
 }
 
 // delegationRefusal returns why callerName may not delegate to target, or
@@ -199,6 +228,7 @@ func (c *coordinator) resumeSubagent(ctx context.Context, callerName string, cal
 		Prompt:         params.Prompt,
 		SessionTitle:   params.Description,
 		Resume:         &sub,
+		Background:     params.RunInBackground,
 	})
 }
 

@@ -67,6 +67,9 @@ type subAgentParams struct {
 	// OnSession, when set, is called with the child session's ID before
 	// the agent runs, for custom session configuration.
 	OnSession func(sessionID string)
+	// Background asks for the call to report through a notice instead of
+	// its tool result, when the session can receive one.
+	Background bool
 }
 
 // childSession describes the session a subagent runs in.
@@ -143,6 +146,8 @@ type taskCall struct {
 	// costCall is the call charged the child's cost: id for task calls,
 	// "" for callers without call links.
 	costCall string
+	// background marks a call that reports through a notice.
+	background bool
 }
 
 // runSubAgent runs a task call in its child session and returns the
@@ -150,23 +155,20 @@ type taskCall struct {
 // same child automatically; every response ends with the subagent's
 // handle so the caller can resume it.
 func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (fantasy.ToolResponse, error) {
-	callID := c.sessions.CreateAgentToolSessionID(params.AgentMessageID, params.ToolCallID)
-	child := childSession{ID: callID, ParentID: params.SessionID, Title: params.SessionTitle, OnCreate: params.OnSession}
-	kind := session.SubagentCallNew
-	tc := &taskCall{id: callID, params: params}
-	if params.Resume != nil {
-		child.ID, child.Existing, kind = params.Resume.SessionID, true, session.SubagentCallResume
-		tc.handle = params.Resume.Handle
+	ignoredBackground := false
+	if params.Background {
+		if c.backgroundAvailable(ctx, params.SessionID) {
+			return c.runSubAgentInBackground(ctx, params)
+		}
+		ignoredBackground = true
 	}
-	if params.AgentType != "" {
-		child.CallID, tc.costCall = callID, callID
-	}
+	tc, child, kind := c.newTaskCall(params)
 
 	callCtx, cancelCall := context.WithCancelCause(ctx)
 	defer cancelCall(nil)
-	lease, err := c.leases.acquire(child.ID, callID, cancelCall)
+	lease, err := c.leases.acquire(child.ID, tc.id, cancelCall)
 	if err != nil {
-		return fantasy.NewTextErrorResponse(fmt.Sprintf("Subagent %s is running. Resume it after its current task call returns.\n\nsubagent_id: %s", tc.handle, tc.handle)), nil
+		return runningRefusal(tc.handle), nil
 	}
 	defer c.leases.release(lease)
 	tc.lease = lease
@@ -183,12 +185,44 @@ func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (f
 	}
 	if child.CallID != "" {
 		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subagentCostTimeout)
-		if finishErr := c.sessions.FinishSubagentCall(finishCtx, callID); finishErr != nil {
-			slog.Warn("Failed to record the end of a task call", "call", callID, "error", finishErr)
+		if finishErr := c.sessions.FinishSubagentCall(finishCtx, tc.id); finishErr != nil {
+			slog.Warn("Failed to record the end of a task call", "call", tc.id, "error", finishErr)
 		}
 		cancel()
 	}
+	resp, err := tc.response(err, handedOff)
+	if err == nil && ignoredBackground {
+		resp.Content = foregroundNote + "\n\n" + resp.Content
+	}
+	return resp, err
+}
 
+// newTaskCall describes the call params asks for and the child session it
+// runs in.
+func (c *coordinator) newTaskCall(params subAgentParams) (*taskCall, childSession, session.SubagentCallKind) {
+	callID := c.sessions.CreateAgentToolSessionID(params.AgentMessageID, params.ToolCallID)
+	child := childSession{ID: callID, ParentID: params.SessionID, Title: params.SessionTitle, OnCreate: params.OnSession}
+	kind := session.SubagentCallNew
+	tc := &taskCall{id: callID, params: params}
+	if params.Resume != nil {
+		child.ID, child.Existing, kind = params.Resume.SessionID, true, session.SubagentCallResume
+		tc.handle = params.Resume.Handle
+	}
+	if params.AgentType != "" {
+		child.CallID, tc.costCall = callID, callID
+	}
+	return tc, child, kind
+}
+
+// runningRefusal refuses a resume of a subagent another call is running.
+func runningRefusal(handle string) fantasy.ToolResponse {
+	return fantasy.NewTextErrorResponse(fmt.Sprintf("Subagent %s is running. Resume it after its current task call returns.\n\nsubagent_id: %s", handle, handle))
+}
+
+// response is the tool response of a call that ended with err, having
+// handed handedOff to its parent. Every response ends with the subagent's
+// handle, when it has one, so the caller can resume it.
+func (tc *taskCall) response(err error, handedOff string) (fantasy.ToolResponse, error) {
 	var runErr errSubAgentRun
 	if err != nil && !errors.As(err, &runErr) && tc.handle != "" {
 		// The subagent exists, so the orchestrator gets its handle to
@@ -200,7 +234,7 @@ func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (f
 		resp = fantasy.NewTextErrorResponse(runErr.msg)
 	} else if err != nil {
 		if handedOff != "" {
-			slog.Warn("Subagent jobs handed off after error", "parent_session", params.SessionID, "inventory", handedOff)
+			slog.Warn("Subagent jobs handed off after error", "parent_session", tc.params.SessionID, "inventory", handedOff)
 		}
 		return fantasy.ToolResponse{}, err
 	} else if tc.output == "" {
@@ -214,7 +248,7 @@ func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (f
 	if handedOff != "" {
 		resp.Content += "\n\n" + handedOff
 	}
-	if summary := injectionSummary(lease.deliveredInjections()); summary != "" {
+	if summary := injectionSummary(tc.lease.deliveredInjections()); summary != "" {
 		resp.Content += "\n\n" + summary
 	}
 	if tc.handle != "" {
@@ -245,7 +279,11 @@ func (c *coordinator) recordTaskCall(ctx context.Context, tc *taskCall, sessionI
 		}
 		tc.handle = sub.Handle
 	}
-	if err := c.sessions.CreateSubagentCall(ctx, session.SubagentCall{ID: tc.id, SessionID: sessionID, Kind: kind}); err != nil {
+	link := session.SubagentCall{ID: tc.id, SessionID: sessionID, Kind: kind}
+	if tc.background {
+		link.Background, link.State, link.InstanceID, link.Pid = true, session.SubagentCallRunning, c.instanceID, processID
+	}
+	if err := c.sessions.CreateSubagentCall(ctx, link); err != nil {
 		return fmt.Errorf("link task call to subagent: %w", err)
 	}
 	return nil
@@ -385,8 +423,11 @@ func (tc *taskCall) afterInterrupt(interrupted SessionAgentCall, accepted bool) 
 // failure returns the tool error for a call that ended with err.
 func (tc *taskCall) failure(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
-		if errors.Is(context.Cause(ctx), errCancelledByHuman) {
+		switch cause := context.Cause(ctx); {
+		case errors.Is(cause, errCancelledByHuman):
 			return errSubAgentRun{"Subagent cancelled by human."}
+		case errors.Is(cause, errAnvilExiting):
+			return errSubAgentRun{interruptedText(tc.handle)}
 		}
 		return errSubAgentRun{"Subagent cancelled by parent or run cancel."}
 	}
