@@ -178,5 +178,11 @@ ask for it as an argument.
 
 ### Broken commands
 
-A command Anvil loads but can't run is marked "(broken)" in autocomplete and the command palette, and when commands load the TUI warns about every one ("Broken commands: /name: problem"). Running one in the TUI reports why it can't run instead of sending anything. Today the only cause is a `COMMAND.md` that still sets `workflow:`, which loads with the problem "workflow commands were removed" ([ADR 0011](./adr/0011-remove-workflows.md)). Delete the key and write the steps into the body as prose, or delete the command.
+A command Anvil loads but can't run is marked "(broken)" in autocomplete and
+the command palette, and when commands load the TUI warns about every one
+("Broken commands: /name: problem"). Running one in the TUI reports why it
+can't run instead of sending anything. Today the only cause is a `COMMAND.md`
+that still sets `workflow:`, which loads with the problem "workflow commands
+were removed" ([ADR 0011](./adr/0011-remove-workflows.md)). Delete the key and
+write the steps into the body as prose, or delete the command.
 
