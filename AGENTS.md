@@ -25,6 +25,8 @@
 - A secrets detector knows real credentials, so tests pass `newSecretsDetector` a fixed environ, isolate `HOME` and config, and never print a detector.
 - Cache usage metrics are observation only: nothing reads `step_usage` at runtime, and cache-miss classification lives in SQL in the `anvil-cache-triage` skill, not in Go.
 - Prompt changes edit the orchestrator cassettes in `internal/agent/testdata` in place (YAML escapes `'` as `''`).
+- A background task call's result reaches its parent only through `deliverJobEvents`, which claims `subagent_calls.notified_at` in the transaction that creates the notice (`messages.CreateClaimed`); deliver it any other way and it can arrive twice across processes.
+- Judge whether another Anvil process is alive with `jobstore.InstanceDead` (pid, start token, and a stale heartbeat only when there's no token), never by heartbeat alone: after a laptop sleep every heartbeat is stale.
 - In a tool drill-in, `o` opens only passive types whose bytes sniff as that type (`openTypes`), because the model chose the path and may have written the file.
 
 ## Build and test

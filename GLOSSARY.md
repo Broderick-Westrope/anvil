@@ -2,6 +2,13 @@
 
 Terms used in this codebase. Code, docs and conversations use these words with these meanings.
 
+## Background Task Call
+
+A task call made with `run_in_background`: the tool returns the `subagent_id` at once, the subagent keeps running, and its result reaches the parent later as a **child result**, a notice delivered like job events at the parent's next step or by waking it. Only top-level sessions in the interactive TUI can make one; elsewhere the call runs in the foreground. Its `subagent_calls` row records its state, the process running it and its notice, so a crash or quit ends it with exactly one notice.
+
+- **Code:** `runSubAgentInBackground`, `backgroundCalls` (`internal/agent/subagent_background.go`); results queued as `jobevents.ChildResult`
+- **Not:** job. A job is a shell command; a background task call runs a subagent.
+
 ## Bouncer
 
 A classifier that judges whether a tool call that would otherwise prompt the user needs a human: allow it, deny it, or escalate to the prompt. It calls a System One model, and any skipped or failed assessment escalates.
@@ -88,7 +95,7 @@ A user-defined shell command in `anvil.json` that runs before a tool call and ca
 
 ## Injection
 
-A message added to a running subagent between its steps instead of as a user prompt. Its source is `human` (a steer), `orchestrator` (a resume prompt) or `harness` (a continue after a transient failure or interrupt). A top-level turn resumed after a transient failure starts with a `harness` injection too. The model sees it wrapped in an `<injected_message source="…">` tag, and the stored message keeps a record of the source that compaction never summarises away.
+A message added to a running subagent between its steps instead of as a user prompt. Its source is `human` (a steer), `orchestrator` (a resume prompt, or a follow-up to a subagent still running) or `harness` (a continue after a transient failure or interrupt). A top-level turn resumed after a transient failure starts with a `harness` injection too. The model sees it wrapped in an `<injected_message source="…">` tag, and the stored message keeps a record of the source that compaction never summarises away.
 
 - **Code:** `message.MessageTypeSubagentInjection`, `message.InjectionContent` (`internal/message/injection.go`)
 - **Not:** queued prompt, which only runs after the current run ends. Job notices are also mid-run messages but have their own type.
@@ -236,14 +243,14 @@ An agent marked `branch_summarizer: true` in its frontmatter, which the user can
 
 ## Task Call
 
-One call of the `task` tool: it either starts a new subagent or resumes one. It holds a lease on the subagent's child session for its whole life, including automatic resumes after transient failures, and its result always ends with the `subagent_id`.
+One call of the `task` tool: it either starts a new subagent or resumes one. It holds a lease on the subagent's child session for its whole life, including automatic resumes after transient failures, and its result always ends with the `subagent_id`. A resume of a subagent another call is running becomes a **follow-up** to that call instead.
 
 - **Code:** `taskCall`, `runSubAgent` (`internal/agent/subagent_call.go`), linked to its child session in the `subagent_calls` table
 - **Not:** turn (one model run inside a task call), attempt (one run within the call, ended by a failure or an interrupt).
 
 ## Task Call Lease
 
-The exclusive hold a task call has on its subagent's child session. A second task call for the same subagent is rejected, never queued. It carries the human's pending steers and the cancels for the call and its current attempt.
+The exclusive hold a task call has on its subagent's child session. A second task call for the same subagent never runs alongside it: a resume queues its prompt on the lease as a follow-up, delivered at the subagent's next step. It carries the human's pending steers, the orchestrator's follow-ups and the cancels for the call and its current attempt.
 
 - **Code:** `subagentLease`, `subagentLeases` (`internal/agent/subagent_lease.go`)
 - **Not:** admission ownership, which covers one run and queues competing submissions.
