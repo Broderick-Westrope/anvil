@@ -647,17 +647,6 @@ func (app *App) InitOrchestratorAgent(ctx context.Context) error {
 	return nil
 }
 
-// coordinatorOptions configures the coordinator beyond its required
-// dependencies. Background task calls need job persistence, whose
-// instance ID lets a restart find the calls this process leaves running.
-func (app *App) coordinatorOptions() []agent.CoordinatorOption {
-	opts := []agent.CoordinatorOption{agent.WithSecrets(app.secrets)}
-	if app.jobs != nil {
-		opts = append(opts, agent.WithBackgroundTasks(app.jobs.store.InstanceID(), app.jobWaker.enabled.Load))
-	}
-	return opts
-}
-
 // branchSummaryCoordinator returns the current coordinator for branch
 // summaries, or nil before it exists.
 func (app *App) branchSummaryCoordinator() branchsummaries.Coordinator {
@@ -847,11 +836,6 @@ func waitWithTimeout(wait func(), timeout time.Duration) bool {
 		return false
 	}
 }
-
-// backgroundInterruptWait bounds how long quitting waits for background
-// task calls to record themselves interrupted; any still running after it
-// are left for restart recovery.
-const backgroundInterruptWait = 3 * time.Second
 
 // Shutdown performs a graceful shutdown of the application.
 func (app *App) Shutdown() {
