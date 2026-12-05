@@ -207,7 +207,11 @@ func (s *Session) HandleMsg(msg tea.Msg) Action {
 				if s.isCurrentSessionBusy() {
 					return ActionCmd{util.ReportWarn("Agent is busy, please wait...")}
 				}
-				if handles := s.selectedSessionBackgroundTasks(); len(handles) > 0 {
+				switch handles := s.selectedSessionBackgroundTasks(); len(handles) {
+				case 0:
+				case 1:
+					return ActionCmd{util.ReportWarn(fmt.Sprintf("Subagent %s is still running in this session; wait for it or cancel it", handles[0]))}
+				default:
 					return ActionCmd{util.ReportWarn(fmt.Sprintf("Subagents %s are still running in this session; wait for them or cancel them", strings.Join(handles, ", ")))}
 				}
 				s.sessionsMode = sessionsModeDeleting

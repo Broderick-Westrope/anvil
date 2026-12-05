@@ -54,7 +54,7 @@ func TestReloadConfirm_LinesWithBackgroundTasks(t *testing.T) {
 		"These background subagents will be interrupted,",
 		"even if the reload fails:",
 		"• fixer-3a2f: fix the bug (running 4m)",
-		"Resume them later with task and resume.",
+		"Each one's parent gets a notice saying how to resume it.",
 	}, r.lines())
 }
 

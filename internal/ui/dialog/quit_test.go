@@ -18,7 +18,7 @@ func TestQuit_LinesListBackgroundTasks(t *testing.T) {
 		"",
 		"These background subagents will be interrupted:",
 		"• fixer-3a2f: fix the bug (running 4m)",
-		"Resume them later with task and resume.",
+		"Each one's parent gets a notice saying how to resume it.",
 	}, q.warningLines())
 
 	q = NewQuit(&common.Common{Styles: &s}, "", nil)

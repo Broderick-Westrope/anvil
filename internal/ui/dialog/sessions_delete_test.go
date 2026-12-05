@@ -113,6 +113,23 @@ func TestSessionsDelete_RefusedWithRunningBackgroundTasks(t *testing.T) {
 	require.Equal(t, "Subagents fixer-3a2f, explore-1b2c are still running in this session; wait for them or cancel them", info.Msg)
 }
 
+func TestSessionsDelete_RefusedWithOneRunningBackgroundTask(t *testing.T) {
+	t.Parallel()
+
+	s, sessions := newSessionsDeleteDialog(t, 5, 2)
+	ws := s.com.Workspace.(*sessionsDeleteWorkspace)
+	ws.ready = true
+	ws.background = []agent.BackgroundTask{{ParentSessionID: sessions[2].ID, Handle: "fixer-3a2f"}}
+
+	action := s.HandleMsg(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
+
+	cmd, ok := action.(ActionCmd)
+	require.True(t, ok)
+	info, ok := cmd.Cmd().(util.InfoMsg)
+	require.True(t, ok)
+	require.Equal(t, "Subagent fixer-3a2f is still running in this session; wait for it or cancel it", info.Msg)
+}
+
 func TestSessionsDelete_EnterDoesNotConfirm(t *testing.T) {
 	t.Parallel()
 

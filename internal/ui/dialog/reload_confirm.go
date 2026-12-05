@@ -21,9 +21,9 @@ const (
 	bulletListWidth = 48
 )
 
-// backgroundTaskResumeHint tells the user how to pick up background task
-// calls that a quit or reload interrupts.
-const backgroundTaskResumeHint = "Resume them later with task and resume."
+// backgroundTaskResumeHint tells the user how background task calls that a
+// quit or reload interrupts get picked up again.
+const backgroundTaskResumeHint = "Each one's parent gets a notice saying how to resume it."
 
 // bulletList lists items for a confirmation, truncating each one and
 // folding those past the first few into a count.
