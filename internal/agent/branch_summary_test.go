@@ -492,6 +492,45 @@ func TestSummarizeBranch_ToolsSeeTheUsersSessionAsRoot(t *testing.T) {
 	require.Equal(t, f.sessionID, root)
 }
 
+// The summarizer reads branch content it didn't write, so it must never
+// get a different tool set from the one asked for: a name the agent can't
+// use is an error, and an empty list is no tools at all. Internal because
+// summarizerTools only ever asks for tools the agent may use.
+func TestBuildChildAgent_GivesExactlyTheToolsAskedFor(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		tools     []string
+		wantErr   string
+		wantTools []string
+	}{
+		"a tool the agent can't use": {tools: []string{"telepathy", "view", "clairvoyance"}, wantErr: "can't use tools: telepathy, clairvoyance"},
+		"none":                       {tools: []string{}, wantTools: []string{}},
+		"some":                       {tools: []string{"view", "grep"}, wantTools: []string{"view", "grep"}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newBranchFixture(t)
+			agentCfg, ok := f.c.agentConfigs[BuiltinBranchSummarizer]
+			require.True(t, ok)
+
+			sub, err := f.c.buildChildAgent(t.Context(), childAgentCall{Agent: BuiltinBranchSummarizer, Tools: tc.tools}, agentCfg)
+
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			got := []string{}
+			for _, tool := range sub.(*sessionAgent).tools.Copy() {
+				got = append(got, tool.Info().Name)
+			}
+			require.Equal(t, tc.wantTools, got)
+		})
+	}
+}
+
 func TestSummarizeBranch_NothingToSummarize(t *testing.T) {
 	t.Parallel()
 	f := newBranchFixture(t)
