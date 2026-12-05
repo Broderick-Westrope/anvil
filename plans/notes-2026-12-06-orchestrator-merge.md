@@ -38,7 +38,7 @@ Status: **kept** (moved or unchanged, wording may be tightened), **merged** (fol
 | CR2a | Decide act vs talk; talk asks listed; research then answer, no edits/commits/pushes/posts until go-ahead | CR2 | kept |
 | CR2b | Question suggesting something wrong: answer and propose the fix | CR2 | kept |
 | CR2c | When acting, don't ask what you can answer; search, read, think, decide, act | CR2 | kept |
-| CR2d | Break complex tasks into steps and complete them all | decision_making "Never stop because" (too large, many steps) | merged |
+| CR2d | Break complex tasks into steps and complete them all | decision_making "Never stop for" (too large, many steps) | merged |
 | CR2e | Systematically try alternative strategies until done or hard external limit | CR2 | kept |
 | CR2f | Only stop for actual blocking errors, not perceived difficulty | CR2, pointing at decision_making's stop cases | resolved |
 | CR3 | Test after each modification | CR3 (pointer to workflow Verify) | kept |
@@ -245,3 +245,7 @@ Status: **kept** (moved or unchanged, wording may be tightened), **merged** (fol
 ## Side effect on specialists
 
 `<communication_style>` is shared, so specialists get the resolved length bullet, the explain bullet and the acknowledgement bullet too. Specialists had the same under-4-lines rule beside agent bodies that ask for multi-line reports (fixer's Output Format), so the resolution removes the same tension for them.
+
+## Result
+
+The golden prompt (`TestOrchestratorPromptGoldenFile.golden`, stub agents and a stub Route line) went from 23,730 to 21,053 bytes. The static part before `<env>` with no agents, as the cassettes render it, went from 18,932 to 16,266 bytes. Every checklist row above was checked against the rendered golden: each kept or merged instruction appears once, and each dropped row names the instruction that already carries it.
