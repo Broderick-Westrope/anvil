@@ -1,0 +1,143 @@
+package jobevents
+
+import "slices"
+
+// ChildResult is the notice of a background subagent call that ended,
+// waiting to reach its parent. The call's subagent_calls row decides
+// which process delivers it; the store only queues it.
+type ChildResult struct {
+	// CallID is the task call's ID, which is also its row's ID.
+	CallID string
+	// SessionID is the parent session the notice is for.
+	SessionID string
+	// Text is the rendered notice.
+	Text string
+	// Wakes marks a result that wakes an idle parent even past the wake
+	// cap and a cancel: a completed or failed call.
+	Wakes bool
+
+	// ready is false while the result is reserved but not yet rendered.
+	ready   bool
+	claimed bool
+}
+
+// ReserveChildResult holds the session's notices until the call's result
+// is completed or dropped, so a job the call hands to the parent can't be
+// announced before the result that introduces it.
+func (s *Store) ReserveChildResult(callID, sessionID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.findResultLocked(callID) != nil {
+		return
+	}
+	s.results = append(s.results, &ChildResult{CallID: callID, SessionID: sessionID})
+}
+
+// CompleteChildResult fills in a reserved result and makes it pending.
+func (s *Store) CompleteChildResult(callID, text string, wakes bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.findResultLocked(callID)
+	if r == nil {
+		return
+	}
+	r.Text, r.Wakes, r.ready = text, wakes, true
+	s.signalLocked()
+}
+
+// AddChildResult queues a ready result. It reports false, adding nothing,
+// when the call already has one queued.
+func (s *Store) AddChildResult(r ChildResult) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.findResultLocked(r.CallID) != nil {
+		return false
+	}
+	r.ready, r.claimed = true, false
+	s.results = append(s.results, &r)
+	s.signalLocked()
+	return true
+}
+
+// HasChildResult reports whether the call has a result queued.
+func (s *Store) HasChildResult(callID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.findResultLocked(callID) != nil
+}
+
+// DropChildResult forgets the call's result, reserved or not.
+func (s *Store) DropChildResult(callID string) {
+	s.SettleChildResults([]string{callID})
+}
+
+// SettleChildResults forgets results that were delivered, or that
+// another process delivered.
+func (s *Store) SettleChildResults(callIDs []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.results = slices.DeleteFunc(s.results, func(r *ChildResult) bool { return slices.Contains(callIDs, r.CallID) })
+}
+
+// ReleaseChildResults returns claimed results to pending after a failed
+// delivery. Like Release, it does not signal.
+func (s *Store) ReleaseChildResults(callIDs []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.results {
+		if slices.Contains(callIDs, r.CallID) {
+			r.claimed = false
+		}
+	}
+}
+
+// HasWakingResult reports whether the session has a pending result that
+// wakes it.
+func (s *Store) HasWakingResult(sessionID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.results {
+		if r.SessionID == sessionID && r.ready && !r.claimed && r.Wakes {
+			return true
+		}
+	}
+	return false
+}
+
+// ClaimNotices takes up to limit of the session's pending notices for one
+// delivery: child results first, oldest first, then job events as Claim
+// takes them. While any of the session's results is reserved, it takes
+// nothing. remaining counts what it left pending.
+func (s *Store) ClaimNotices(sessionID string, limit int) (results []ChildResult, events []Event, remaining int) {
+	s.mu.Lock()
+	for _, r := range s.results {
+		if r.SessionID == sessionID && !r.ready {
+			s.mu.Unlock()
+			return nil, nil, 0
+		}
+	}
+	for _, r := range s.results {
+		if r.SessionID != sessionID || r.claimed {
+			continue
+		}
+		if len(results) >= limit {
+			remaining++
+			continue
+		}
+		r.claimed = true
+		results = append(results, *r)
+	}
+	s.mu.Unlock()
+
+	events, more := s.Claim(sessionID, limit-len(results))
+	return results, events, remaining + more
+}
+
+func (s *Store) findResultLocked(callID string) *ChildResult {
+	for _, r := range s.results {
+		if r.CallID == callID {
+			return r
+		}
+	}
+	return nil
+}

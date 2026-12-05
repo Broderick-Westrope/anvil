@@ -110,12 +110,12 @@ var (
 )
 
 // noticeBody returns the notice's lines without the reminder wrapper and
-// the "Background job updates:" title.
+// the section titles.
 func noticeBody(text string) []string {
 	var lines []string
 	for line := range strings.SplitSeq(strings.TrimSpace(text), "\n") {
 		switch strings.TrimSpace(line) {
-		case "<system_reminder>", "</system_reminder>", "Background job updates:", "":
+		case "<system_reminder>", "</system_reminder>", "Background job updates:", "Background subagent results:", "":
 			continue
 		}
 		lines = append(lines, line)

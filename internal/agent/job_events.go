@@ -41,7 +41,7 @@ func (a *sessionAgent) deliverJobEvents(ctx context.Context, sessionID, parentID
 	msg, err := a.messages.Create(ctx, sessionID, message.CreateMessageParams{
 		Role:            message.User,
 		MessageType:     message.MessageTypeJobEvent,
-		Parts:           []message.ContentPart{message.TextContent{Text: jobevents.FormatNotice(events, remaining, time.Now())}},
+		Parts:           []message.ContentPart{message.TextContent{Text: jobevents.FormatNotice(nil, events, remaining, time.Now())}},
 		ParentMessageID: parentID,
 	})
 	if err != nil {

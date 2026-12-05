@@ -14,10 +14,20 @@ const (
 	noticeTailLines   = 10
 )
 
-// FormatNotice renders claimed events as one reminder for the model.
-func FormatNotice(events []Event, remaining int, now time.Time) string {
+// FormatNotice renders claimed child results and events as one reminder
+// for the model, results first.
+func FormatNotice(results []ChildResult, events []Event, remaining int, now time.Time) string {
 	var b strings.Builder
-	b.WriteString("<system_reminder>\nBackground job updates:\n")
+	b.WriteString("<system_reminder>\n")
+	if len(results) > 0 {
+		b.WriteString("Background subagent results:\n")
+		for _, r := range results {
+			b.WriteString(strings.TrimRight(r.Text, "\n") + "\n")
+		}
+	}
+	if len(events) > 0 {
+		b.WriteString("Background job updates:\n")
+	}
 	for _, e := range events {
 		label := strings.TrimRight(shell.JobLabel(e.Info, noticeLabelLength), ".")
 		switch e.Kind {

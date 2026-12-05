@@ -72,7 +72,7 @@ func TestFormatNotice(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, tt.want, FormatNotice(tt.events, tt.remaining, now))
+			require.Equal(t, tt.want, FormatNotice(nil, tt.events, tt.remaining, now))
 		})
 	}
 }
@@ -89,7 +89,7 @@ func TestFormatNotice_KilledJob(t *testing.T) {
 			CompletedAt: start.Add(15 * time.Second), Done: true, ExitCode: 1, EndReason: shell.EndKilled,
 		},
 	}
-	out := FormatNotice([]Event{killed}, 0, start)
+	out := FormatNotice(nil, []Event{killed}, 0, start)
 	require.Contains(t, out, "- Job 002 ended, killed (15s): idle sleeper.")
 	require.NotContains(t, out, "exit 1")
 }
@@ -98,7 +98,7 @@ func TestFormatNotice_TailLimit(t *testing.T) {
 	t.Parallel()
 
 	tail := "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12"
-	got := FormatNotice([]Event{{
+	got := FormatNotice(nil, []Event{{
 		JobID: "001",
 		Kind:  KindCompleted,
 		Tail:  tail,
@@ -107,4 +107,27 @@ func TestFormatNotice_TailLimit(t *testing.T) {
 	require.NotContains(t, got, "  2\n")
 	require.Contains(t, got, "  3\n")
 	require.Contains(t, got, "  12\n")
+}
+
+func TestFormatNoticeListsChildResultsFirst(t *testing.T) {
+	t.Parallel()
+
+	results := []ChildResult{{CallID: "c1", Text: "- Subagent fixer-3a2f completed:\n  done"}}
+	events := []Event{{JobID: "001", Kind: KindCompleted, Info: shell.JobInfo{ID: "001", Command: "true", Done: true}}}
+	got := FormatNotice(results, events, 0, time.Now())
+	require.Equal(t, "<system_reminder>\nBackground subagent results:\n"+
+		"- Subagent fixer-3a2f completed:\n  done\n"+
+		"Background job updates:\n"+
+		"- Job 001 completed, exit 0 (0s): true.\n"+
+		"</system_reminder>", got)
+}
+
+func TestFormatNoticeWithOnlyChildResults(t *testing.T) {
+	t.Parallel()
+
+	got := FormatNotice([]ChildResult{{Text: "- Subagent fixer-3a2f completed:\n  done"}}, nil, 1, time.Now())
+	require.Equal(t, "<system_reminder>\nBackground subagent results:\n"+
+		"- Subagent fixer-3a2f completed:\n  done\n"+
+		"(+1 more pending; they arrive at the next step, or use job_list)\n"+
+		"</system_reminder>", got)
 }

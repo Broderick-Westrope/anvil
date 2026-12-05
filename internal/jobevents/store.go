@@ -67,6 +67,7 @@ type Store struct {
 	nextID    int64
 	persist   atomic.Pointer[persister] // Nil while memory-only.
 	events    []*Event
+	results   []*ChildResult
 	watchGens map[string]uint64      // Latest watch generation per job.
 	observed  map[string]observation // What the agent has already seen per job.
 	dropped   map[string]time.Time   // Jobs whose events are discarded (killed at handoff).
