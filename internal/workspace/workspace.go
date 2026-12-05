@@ -130,6 +130,13 @@ type Workspace interface {
 	// AgentSubagentRunning reports whether a task call is running in
 	// childSessionID.
 	AgentSubagentRunning(childSessionID string) bool
+	// AgentRunningBackgroundTasks lists the background task calls running
+	// for parentSessionID, or for every session when it's "".
+	AgentRunningBackgroundTasks(parentSessionID string) []agent.BackgroundTask
+	// AgentInterruptBackgroundTasks refuses new background task calls,
+	// interrupts the running ones and waits until ctx ends for them to
+	// record it. reopen admits background calls again.
+	AgentInterruptBackgroundTasks(ctx context.Context) (reopen func())
 	// GetSubagentCall returns the stored link of the task call callID. It
 	// fails with sql.ErrNoRows for calls made before links were stored.
 	GetSubagentCall(ctx context.Context, callID string) (session.SubagentCall, error)

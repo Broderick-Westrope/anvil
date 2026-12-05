@@ -24,6 +24,8 @@ type subagentUIWorkspace struct {
 	messages map[string][]message.Message
 	sessions map[string]session.Session
 	calls    map[string]session.SubagentCall
+	// stopped names the child sessions no task call is running in.
+	stopped map[string]bool
 }
 
 func (w *subagentUIWorkspace) CreateAgentToolSessionID(messageID, toolCallID string) string {
@@ -55,7 +57,7 @@ func (w *subagentUIWorkspace) GetSubagentCall(_ context.Context, id string) (ses
 	return c, nil
 }
 
-func (w *subagentUIWorkspace) AgentSubagentRunning(string) bool { return true }
+func (w *subagentUIWorkspace) AgentSubagentRunning(id string) bool { return !w.stopped[id] }
 
 func (w *subagentUIWorkspace) AgentSubagentPendingSteers(string) []string { return nil }
 
@@ -75,6 +77,7 @@ func newSubagentUI(t *testing.T) (*UI, *subagentUIWorkspace) {
 		messages:          map[string][]message.Message{},
 		sessions:          map[string]session.Session{},
 		calls:             map[string]session.SubagentCall{},
+		stopped:           map[string]bool{},
 	}
 	u.com.Workspace = ws
 	u.session = &session.Session{ID: "root"}

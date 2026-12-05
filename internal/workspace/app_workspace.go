@@ -243,6 +243,20 @@ func (w *AppWorkspace) AgentSubagentRunning(childSessionID string) bool {
 	return w.app.AgentCoordinator.SubagentRunning(childSessionID)
 }
 
+func (w *AppWorkspace) AgentRunningBackgroundTasks(parentSessionID string) []agent.BackgroundTask {
+	if w.app.AgentCoordinator == nil {
+		return nil
+	}
+	return w.app.AgentCoordinator.RunningBackgroundTasks(parentSessionID)
+}
+
+func (w *AppWorkspace) AgentInterruptBackgroundTasks(ctx context.Context) (reopen func()) {
+	if w.app.AgentCoordinator == nil {
+		return func() {}
+	}
+	return w.app.AgentCoordinator.InterruptBackgroundTasks(ctx)
+}
+
 func (w *AppWorkspace) AgentSubagentPendingSteers(childSessionID string) []string {
 	if w.app.AgentCoordinator == nil {
 		return nil

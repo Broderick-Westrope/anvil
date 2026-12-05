@@ -22,6 +22,9 @@ const (
 	reloadInstanceCommand = "reload-instance"
 	// reloadPauseBudget is how long a reload waits for in-flight runs.
 	reloadPauseBudget = 2 * time.Second
+	// reloadInterruptBudget is how long a reload waits for interrupted
+	// background task calls to record their end.
+	reloadInterruptBudget = 3 * time.Second
 
 	reloadInProgressMsg = "Reload in progress"
 	reloadPendingMsg    = "Wait for the message to send"
@@ -75,9 +78,11 @@ type (
 		exeErr  error
 		err     error
 	}
-	// reloadPausedMsg reports the coordinator pause.
+	// reloadPausedMsg reports the coordinator pause, and the reopen of the
+	// background task registry the reload closed before pausing.
 	reloadPausedMsg struct {
 		resume func()
+		reopen func()
 		err    error
 	}
 	// reloadHandoffWrittenMsg reports the handoff write.
@@ -178,11 +183,39 @@ func reportReloadError(prefix string, err error) tea.Cmd {
 	return util.CmdHandler(util.InfoMsg{Type: util.InfoTypeError, Msg: prefix + ": " + err.Error()})
 }
 
-// refuseReload abandons a reload that hasn't paused the agent.
+// refuseReload abandons a reload that hasn't paused the agent, admitting
+// background task calls again if it had stopped them.
 func (m *UI) refuseReload(cmd tea.Cmd) tea.Cmd {
 	m.reloading = false
 	m.reloadExe = ""
+	if m.reloadReopen != nil {
+		m.reloadReopen()
+		m.reloadReopen = nil
+	}
 	return cmd
+}
+
+// reloadBlockedByTurn reports whether a turn is running. Running
+// background task calls alone make the agent busy too, but a reload
+// interrupts those instead of waiting for them.
+func (m *UI) reloadBlockedByTurn() bool {
+	if !m.isAgentBusy() {
+		return false
+	}
+	tasks := m.runningBackgroundTasks()
+	if len(tasks) == 0 {
+		return true
+	}
+	ws := m.com.Workspace
+	if m.hasSession() && ws.AgentIsSessionBusy(m.session.ID) {
+		return true
+	}
+	for _, task := range tasks {
+		if ws.AgentIsSessionBusy(task.ParentSessionID) {
+			return true
+		}
+	}
+	return false
 }
 
 // startReloadInstance begins /reload-instance. It freezes submissions
@@ -197,7 +230,7 @@ func (m *UI) startReloadInstance() tea.Cmd {
 		return m.refuseReload(util.ReportWarn("Answer the permission prompt before reloading"))
 	// A tracked send stays pending for its whole turn, so check for a
 	// busy agent first to report the more useful reason.
-	case m.isAgentBusy():
+	case m.reloadBlockedByTurn():
 		return m.refuseReload(util.ReportWarn("Agent is busy; wait for it or cancel it"))
 	case m.pendingSends > 0:
 		return m.refuseReload(util.ReportWarn(reloadPendingMsg))
@@ -234,9 +267,10 @@ func (m *UI) handleReloadPreflight(msg reloadPreflightMsg) tea.Cmd {
 	}
 	m.reloadExe = msg.exe
 	jobs := m.com.Workspace.RunningJobs()
+	tasks := m.runningBackgroundTasks()
 	hasAttachments := m.attachments.HasContent()
-	if len(jobs) > 0 || hasAttachments {
-		m.dialog.OpenDialog(dialog.NewReloadConfirm(m.com, msg.version, jobLabels(jobs), hasAttachments))
+	if len(jobs) > 0 || len(tasks) > 0 || hasAttachments {
+		m.dialog.OpenDialog(dialog.NewReloadConfirm(m.com, msg.version, jobLabels(jobs), backgroundTaskLabels(tasks, time.Now()), hasAttachments))
 		return nil
 	}
 	return m.confirmReloadInstance()
@@ -263,7 +297,9 @@ func (m *UI) cancelReloadInstance() tea.Cmd {
 	return m.refuseReload(util.ReportInfo("Reload cancelled"))
 }
 
-// confirmReloadInstance pauses the agent once nothing is left to confirm.
+// confirmReloadInstance interrupts background task calls, then pauses the
+// agent, once nothing is left to confirm. The interrupt comes first so the
+// pause isn't waiting on their attempts.
 func (m *UI) confirmReloadInstance() tea.Cmd {
 	m.dialog.CloseDialog(dialog.ReloadConfirmID)
 	if !m.reloading {
@@ -276,13 +312,17 @@ func (m *UI) confirmReloadInstance() tea.Cmd {
 	}
 	ws := m.com.Workspace
 	pause := func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), reloadInterruptBudget)
+		reopen := ws.AgentInterruptBackgroundTasks(ctx)
+		cancel()
 		resume, err := ws.AgentPause(context.Background(), reloadPauseBudget)
-		return reloadPausedMsg{resume: resume, err: err}
+		return reloadPausedMsg{resume: resume, reopen: reopen, err: err}
 	}
 	return tea.Sequence(util.ReportInfo("Waiting for agent to settle…"), pause)
 }
 
 func (m *UI) handleReloadPaused(msg reloadPausedMsg) tea.Cmd {
+	m.reloadReopen = msg.reopen
 	if msg.err != nil {
 		if errors.Is(msg.err, agent.ErrBusy) {
 			return m.refuseReload(util.ReportWarn("Agent started a turn; try again when it's idle"))

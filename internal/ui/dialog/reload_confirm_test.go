@@ -10,8 +10,12 @@ import (
 )
 
 func newTestReloadConfirm(jobs []string, attachments bool) *ReloadConfirm {
+	return newTestReloadConfirmWithTasks(jobs, nil, attachments)
+}
+
+func newTestReloadConfirmWithTasks(jobs, tasks []string, attachments bool) *ReloadConfirm {
 	s := styles.TokyoNight()
-	return NewReloadConfirm(&common.Common{Styles: &s}, "v2.0.0", jobs, attachments)
+	return NewReloadConfirm(&common.Common{Styles: &s}, "v2.0.0", jobs, tasks, attachments)
 }
 
 func TestReloadConfirm_Lines(t *testing.T) {
@@ -35,6 +39,23 @@ func TestReloadConfirm_Lines(t *testing.T) {
 
 	r = newTestReloadConfirm([]string{"one"}, false)
 	require.Equal(t, []string{"Reload onto anvil v2.0.0?", "", "These background jobs will be stopped:", "• one"}, r.lines())
+}
+
+func TestReloadConfirm_LinesWithBackgroundTasks(t *testing.T) {
+	t.Parallel()
+
+	r := newTestReloadConfirmWithTasks([]string{"sleep 300"}, []string{"fixer-3a2f: fix the bug (running 4m)"}, false)
+	require.Equal(t, []string{
+		"Reload onto anvil v2.0.0?",
+		"",
+		"These background jobs will be stopped:",
+		"• sleep 300",
+		"",
+		"These background subagents will be interrupted,",
+		"even if the reload fails:",
+		"• fixer-3a2f: fix the bug (running 4m)",
+		"Resume them later with task and resume.",
+	}, r.lines())
 }
 
 func TestReloadConfirm_Keys(t *testing.T) {

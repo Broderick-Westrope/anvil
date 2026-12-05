@@ -42,6 +42,12 @@ type reloadWorkspace struct {
 	runs     []string
 	runGate  chan struct{} // When set, AgentRun blocks until it's closed.
 	prompt   string
+	pinned   bool
+
+	background   []agent.BackgroundTask
+	sessionBusy  map[string]bool
+	events       []string // AgentInterruptBackgroundTasks, AgentPause and reopen calls, in order.
+	interruptCtx context.Context
 
 	yolo    config.YoloLevel
 	bouncer permission.BouncerMode
@@ -49,7 +55,7 @@ type reloadWorkspace struct {
 
 func (w *reloadWorkspace) AgentIsReady() bool                      { return w.ready }
 func (w *reloadWorkspace) AgentIsBusy() bool                       { return w.busy }
-func (*reloadWorkspace) AgentIsSessionBusy(string) bool            { return false }
+func (w *reloadWorkspace) AgentIsSessionBusy(id string) bool       { return w.sessionBusy[id] }
 func (*reloadWorkspace) AgentQueuedPrompts(string) int             { return 0 }
 func (*reloadWorkspace) WorkingDir() string                        { return "/work" }
 func (*reloadWorkspace) Config() *config.Config                    { return &config.Config{Options: &config.Options{}} }
@@ -78,9 +84,42 @@ func (w *reloadWorkspace) AgentRun(_ context.Context, _ string, prompt string, _
 	return nil
 }
 
+func (w *reloadWorkspace) GetSession(_ context.Context, id string) (session.Session, error) {
+	return session.Session{ID: id, Pinned: w.pinned}, nil
+}
+
+func (w *reloadWorkspace) AgentRunningBackgroundTasks(parent string) []agent.BackgroundTask {
+	var tasks []agent.BackgroundTask
+	for _, task := range w.background {
+		if parent == "" || task.ParentSessionID == parent {
+			tasks = append(tasks, task)
+		}
+	}
+	return tasks
+}
+
+func (w *reloadWorkspace) AgentInterruptBackgroundTasks(ctx context.Context) func() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.events = append(w.events, "interrupt")
+	w.interruptCtx = ctx
+	return func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.events = append(w.events, "reopen")
+	}
+}
+
+func (w *reloadWorkspace) eventLog() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]string(nil), w.events...)
+}
+
 func (w *reloadWorkspace) AgentPause(context.Context, time.Duration) (func(), error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.events = append(w.events, "pause")
 	w.pauses++
 	if w.pauseErr != nil {
 		return nil, w.pauseErr

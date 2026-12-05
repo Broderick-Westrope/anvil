@@ -391,6 +391,9 @@ type UI struct {
 	// is being checked or confirmed; reloadExe is the binary it checked.
 	reloading bool
 	reloadExe string
+	// reloadReopen admits background task calls again once a reload that
+	// interrupted them is abandoned.
+	reloadReopen func()
 	// reloadOps is nil outside tests.
 	reloadOps *reloadOps
 	// pendingSends counts tracked send commands that haven't returned,
@@ -872,6 +875,8 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, m.handleReloadPaused(msg))
 	case reloadHandoffWrittenMsg:
 		cmds = append(cmds, m.handleReloadHandoffWritten(msg))
+	case backgroundTaskLoadedMsg:
+		cmds = append(cmds, m.handleBackgroundTaskLoaded(msg))
 
 	case triageNudgeMsg:
 		if !m.triageNudgeShown {
@@ -1399,7 +1404,9 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// running — eliminating a separate hasRunningSubagents scan.
 		anyRunning := m.invalidateRunningAgentCaches()
 		anyTimed := m.syncToolTimers()
-		shouldContinue := anyRunning || anyTimed || (m.isDrilledIn() && m.isViewedSubagentRunning()) || m.hasRunningJobs()
+		anyBackground, loads := m.syncBackgroundTasks()
+		cmds = append(cmds, loads)
+		shouldContinue := anyRunning || anyTimed || anyBackground || (m.isDrilledIn() && m.isViewedSubagentRunning()) || m.hasRunningJobs()
 		if shouldContinue {
 			cmds = append(cmds, tickElapsedTime())
 		} else {
@@ -1722,6 +1729,9 @@ func (m *UI) loadNestedToolCalls(items []chat.MessageItem) {
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			slog.Warn("Failed to load task call link", "call", callID, "error", err)
 		}
+		if bg, ok := item.(chat.BackgroundTaskItem); ok && call.Background {
+			applyBackgroundChild(bg, call, m.com.Workspace.AgentSubagentRunning(call.SessionID))
+		}
 
 		// Fetch nested messages, keeping only those this call produced.
 		nestedMsgs, err := m.com.Workspace.ListMessages(context.Background(), agentSessionID)
@@ -1862,6 +1872,11 @@ func (m *UI) appendSessionMessageToChat(c *Chat, msg message.Message) tea.Cmd {
 				if !hadResult {
 					if da, ok := toolItem.(chat.DrillableAgent); ok {
 						da.SetFinishedAt(time.Now())
+					}
+					// A background call's result arrives as its child
+					// starts; its row says whether it's one.
+					if _, ok := toolItem.(chat.BackgroundTaskItem); ok {
+						cmds = append(cmds, m.loadBackgroundTaskCmd(toolMsgItem))
 					}
 				}
 				// Only auto-scroll if this chat is currently visible.
@@ -2537,6 +2552,13 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		// plain quit cannot race the write.
 		if m.pinSettling {
 			cmds = append(cmds, util.ReportInfo("Saving pin changes…"))
+			break
+		}
+		// A quit from anywhere but the quit dialog (the command palette)
+		// asks first while background task calls would be interrupted.
+		if !m.dialog.ContainsDialog(dialog.QuitID) && len(m.runningBackgroundTasks()) > 0 {
+			m.dialog.CloseDialog(dialog.CommandsID)
+			cmds = append(cmds, m.openQuitDialog())
 			break
 		}
 		// Choke point B: backstop for quit paths that emit tea.QuitMsg
@@ -5593,7 +5615,9 @@ func (m *UI) setSessionPinCmd(msg dialog.ActionSetSessionPin) tea.Cmd {
 
 // openQuitDialog opens the quit confirmation dialog. When the active
 // session is pinned (choke point A: pin state is re-read from the DB at
-// prompt time), the pinned settle variant opens instead.
+// prompt time), the pinned settle variant opens instead, unless background
+// task calls are running: the plain dialog lists them first, and confirming
+// it reaches the pinned variant through choke point B.
 func (m *UI) openQuitDialog() tea.Cmd {
 	// A settle write is in flight: ignore the quit request so a plain
 	// quit cannot race the write.
@@ -5607,7 +5631,8 @@ func (m *UI) openQuitDialog() tea.Cmd {
 		return nil
 	}
 
-	if !m.pinSettled && m.session != nil {
+	tasks := m.runningBackgroundTasks()
+	if len(tasks) == 0 && !m.pinSettled && m.session != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		sess, err := m.com.Workspace.GetSession(ctx, m.session.ID)
 		cancel()
@@ -5624,7 +5649,7 @@ func (m *UI) openQuitDialog() tea.Cmd {
 	if (m.branchReturn != nil && !m.branchReturn.originalDraft.isEmpty()) || (m.pendingBranch != nil && !m.pendingBranch.originalDraft.isEmpty()) {
 		warning = "A saved pre-branch draft will be lost."
 	}
-	m.dialog.OpenDialog(dialog.NewQuit(m.com, warning))
+	m.dialog.OpenDialog(dialog.NewQuit(m.com, warning, backgroundTaskLabels(tasks, time.Now())))
 	return nil
 }
 

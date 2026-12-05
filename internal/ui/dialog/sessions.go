@@ -2,6 +2,7 @@ package dialog
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -205,6 +206,9 @@ func (s *Session) HandleMsg(msg tea.Msg) Action {
 			case key.Matches(msg, s.keyMap.Delete):
 				if s.isCurrentSessionBusy() {
 					return ActionCmd{util.ReportWarn("Agent is busy, please wait...")}
+				}
+				if handles := s.selectedSessionBackgroundTasks(); len(handles) > 0 {
+					return ActionCmd{util.ReportWarn(fmt.Sprintf("Subagents %s are still running in this session; wait for them or cancel them", strings.Join(handles, ", ")))}
 				}
 				s.sessionsMode = sessionsModeDeleting
 				s.list.SetItems(sessionItems(s.com.Styles, sessionsModeDeleting, s.sessions...)...)
@@ -438,6 +442,20 @@ func (s *Session) isCurrentSessionBusy() bool {
 	}
 
 	return s.com.Workspace.AgentIsSessionBusy(sessionItem.ID())
+}
+
+// selectedSessionBackgroundTasks returns the handles of the background task
+// calls running for the selected session, which deleting it would orphan.
+func (s *Session) selectedSessionBackgroundTasks() []string {
+	sessionItem := s.selectedSessionItem()
+	if sessionItem == nil || !s.com.Workspace.AgentIsReady() {
+		return nil
+	}
+	var handles []string
+	for _, task := range s.com.Workspace.AgentRunningBackgroundTasks(sessionItem.ID()) {
+		handles = append(handles, task.Handle)
+	}
+	return handles
 }
 
 // sortPinnedFirst stable-sorts sessions so pinned ones come first while

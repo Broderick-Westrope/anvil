@@ -15,18 +15,38 @@ import (
 const ReloadConfirmID = "reload_confirm"
 
 const (
-	// reloadConfirmMaxJobs is how many running jobs are listed by name.
-	reloadConfirmMaxJobs = 3
-	// reloadConfirmJobWidth bounds each listed job's label.
-	reloadConfirmJobWidth = 48
+	// bulletListMax is how many items a confirmation lists by name.
+	bulletListMax = 3
+	// bulletListWidth bounds each listed item's label.
+	bulletListWidth = 48
 )
 
+// backgroundTaskResumeHint tells the user how to pick up background task
+// calls that a quit or reload interrupts.
+const backgroundTaskResumeHint = "Resume them later with task and resume."
+
+// bulletList lists items for a confirmation, truncating each one and
+// folding those past the first few into a count.
+func bulletList(items []string) []string {
+	var lines []string
+	for i, item := range items {
+		if i == bulletListMax {
+			lines = append(lines, fmt.Sprintf("+%d more", len(items)-bulletListMax))
+			break
+		}
+		lines = append(lines, "• "+ansi.Truncate(item, bulletListWidth, "…"))
+	}
+	return lines
+}
+
 // ReloadConfirm asks before /reload-instance loses work: running background
-// jobs are stopped and attachments are dropped.
+// jobs are stopped, background subagents are interrupted and attachments
+// are dropped.
 type ReloadConfirm struct {
 	com         *common.Common
 	version     string
 	jobs        []string
+	tasks       []string
 	attachments bool
 	selectedNo  bool
 	keyMap      struct {
@@ -42,13 +62,14 @@ type ReloadConfirm struct {
 var _ Dialog = (*ReloadConfirm)(nil)
 
 // NewReloadConfirm creates the confirmation for reloading onto version.
-// jobs labels the running background jobs; attachments reports whether
-// the editor has any.
-func NewReloadConfirm(com *common.Common, version string, jobs []string, attachments bool) *ReloadConfirm {
+// jobs labels the running background jobs, tasks the running background
+// task calls; attachments reports whether the editor has any.
+func NewReloadConfirm(com *common.Common, version string, jobs, tasks []string, attachments bool) *ReloadConfirm {
 	r := &ReloadConfirm{
 		com:         com,
 		version:     version,
 		jobs:        jobs,
+		tasks:       tasks,
 		attachments: attachments,
 		// Default to Cancel: confirming stops background jobs and drops
 		// attachments, so a stray enter must not do that.
@@ -110,13 +131,12 @@ func (r *ReloadConfirm) lines() []string {
 	lines := []string{fmt.Sprintf("Reload onto anvil %s?", r.version)}
 	if len(r.jobs) > 0 {
 		lines = append(lines, "", "These background jobs will be stopped:")
-		for i, job := range r.jobs {
-			if i == reloadConfirmMaxJobs {
-				lines = append(lines, fmt.Sprintf("+%d more", len(r.jobs)-reloadConfirmMaxJobs))
-				break
-			}
-			lines = append(lines, "• "+ansi.Truncate(job, reloadConfirmJobWidth, "…"))
-		}
+		lines = append(lines, bulletList(r.jobs)...)
+	}
+	if len(r.tasks) > 0 {
+		lines = append(lines, "", "These background subagents will be interrupted,", "even if the reload fails:")
+		lines = append(lines, bulletList(r.tasks)...)
+		lines = append(lines, backgroundTaskResumeHint)
 	}
 	if r.attachments {
 		lines = append(lines, "", "Attachments will be dropped.")

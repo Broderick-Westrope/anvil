@@ -16,6 +16,7 @@ type Quit struct {
 	com        *common.Common
 	selectedNo bool // true if "No" button is selected
 	warning    string
+	tasks      []string
 	keyMap     struct {
 		LeftRight,
 		EnterSpace,
@@ -29,12 +30,14 @@ type Quit struct {
 
 var _ Dialog = (*Quit)(nil)
 
-// NewQuit creates a new quit confirmation dialog.
-func NewQuit(com *common.Common, warning string) *Quit {
+// NewQuit creates a new quit confirmation dialog. tasks labels the
+// background task calls quitting interrupts.
+func NewQuit(com *common.Common, warning string, tasks []string) *Quit {
 	q := &Quit{
 		com:        com,
 		selectedNo: true,
 		warning:    warning,
+		tasks:      tasks,
 	}
 	q.keyMap.LeftRight = key.NewBinding(
 		key.WithKeys("left", "right"),
@@ -112,8 +115,8 @@ func (q *Quit) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	}
 	buttons := common.ButtonGroup(q.com.Styles, buttonOpts, " ")
 	lines := []string{question}
-	if q.warning != "" {
-		lines = append(lines, "", hintStyle.Render(q.warning))
+	if warning := q.warningLines(); len(warning) > 0 {
+		lines = append(lines, "", hintStyle.Render(lipgloss.JoinVertical(lipgloss.Left, warning...)))
 	}
 	lines = append(lines, "", buttons, "", hintStyle.Render(hintLineOne), hintStyle.Render(hintLineTwo))
 	content := baseStyle.Render(
@@ -131,6 +134,23 @@ func (q *Quit) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	view := frameStyle.Render(content)
 	DrawCenter(scr, area, view)
 	return nil
+}
+
+// warningLines returns what quitting would lose, one entry per line.
+func (q *Quit) warningLines() []string {
+	var lines []string
+	if q.warning != "" {
+		lines = append(lines, q.warning)
+	}
+	if len(q.tasks) > 0 {
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, "These background subagents will be interrupted:")
+		lines = append(lines, bulletList(q.tasks)...)
+		lines = append(lines, backgroundTaskResumeHint)
+	}
+	return lines
 }
 
 // ShortHelp implements [help.KeyMap].

@@ -10,6 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/anim"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
@@ -45,6 +46,16 @@ type DrillableAgent interface {
 }
 
 var _ DrillableAgent = (*drillableAgentState)(nil)
+
+// BackgroundTaskItem is a task item that can follow a background child,
+// whose tool result arrives as soon as the child starts.
+type BackgroundTaskItem interface {
+	ToolMessageItem
+	SetChildSessionID(string)
+	AgentDrillIn() string
+	SetBackgroundChild(running bool, state session.SubagentCallState, finishedAt time.Time)
+	BackgroundRunning() bool
+}
 
 // drillableAgentState holds the drill-in navigation fields and live stats
 // shared by agent-like tool items. Methods call clearFunc to invalidate the
@@ -186,6 +197,18 @@ type AgentToolMessageItem struct {
 	drillableAgentState
 
 	nestedTools []ToolMessageItem
+
+	// background is the child's own state when the call ran it in the
+	// background, nil for a foreground call. A background call's tool
+	// result arrives when the child starts, so the item follows the child
+	// instead.
+	background *backgroundChild
+}
+
+// backgroundChild is what a background task call's item knows of its child.
+type backgroundChild struct {
+	running bool
+	state   session.SubagentCallState
 }
 
 var (
@@ -193,6 +216,7 @@ var (
 	_ NestedToolContainer = (*AgentToolMessageItem)(nil)
 	_ AgentDrillInHandler = (*AgentToolMessageItem)(nil)
 	_ KeyEventHandler     = (*AgentToolMessageItem)(nil)
+	_ BackgroundTaskItem  = (*AgentToolMessageItem)(nil)
 )
 
 // NewAgentToolMessageItem creates a new [AgentToolMessageItem].
@@ -208,9 +232,10 @@ func NewAgentToolMessageItem(
 	// Expose the observed child model to the copy path so copied text
 	// matches the rendered header when no explicit override was passed.
 	t.modelFunc = func() string { return t.model }
-	// For the agent tool we keep spinning until the tool call is finished.
+	// For the agent tool we keep spinning until the tool call is finished,
+	// or for a background call until its child is.
 	t.spinningFunc = func(state SpinningState) bool {
-		return !state.HasResult() && !state.IsCanceled()
+		return (!state.HasResult() || t.BackgroundRunning()) && !state.IsCanceled()
 	}
 	// Use a single-char shimmer animation for agent items, matching the
 	// theme gradient used by other tool animations.
@@ -224,6 +249,52 @@ func NewAgentToolMessageItem(
 	return t
 }
 
+// SetBackgroundChild marks the item as a background task call and records
+// its child's state: running, or how it ended and when.
+func (a *AgentToolMessageItem) SetBackgroundChild(running bool, state session.SubagentCallState, finishedAt time.Time) {
+	a.background = &backgroundChild{running: running, state: state}
+	a.finishedAt = time.Time{}
+	if !running {
+		a.finishedAt = finishedAt
+	}
+	a.clearCache()
+	a.Bump()
+}
+
+// BackgroundRunning reports whether the item is a background task call
+// whose child is still running.
+func (a *AgentToolMessageItem) BackgroundRunning() bool {
+	return a.background != nil && a.background.running
+}
+
+// SetFinishedAt records when the subagent finished. A background call's
+// finish comes from SetBackgroundChild, not from its tool result.
+func (a *AgentToolMessageItem) SetFinishedAt(t time.Time) {
+	if a.background != nil {
+		return
+	}
+	a.drillableAgentState.SetFinishedAt(t)
+}
+
+// backgroundEnd returns the header status and stats-line word for a
+// background call whose child has ended; ok is false for a foreground call.
+func (a *AgentToolMessageItem) backgroundEnd() (status ToolStatus, word string, ok bool) {
+	if a.background == nil {
+		return 0, "", false
+	}
+	switch state := a.background.state; state {
+	case session.SubagentCallCompleted:
+		return ToolStatusSuccess, "", true
+	case session.SubagentCallFailed, session.SubagentCallInterrupted:
+		return ToolStatusError, string(state), true
+	case session.SubagentCallCancelled:
+		return ToolStatusCanceled, string(state), true
+	default:
+		// Recorded as running by a process that isn't running it here.
+		return ToolStatusRunning, "", true
+	}
+}
+
 // Advance implements [Animatable].
 //
 // Advances the item's own spinner and every spinning nested tool in one
@@ -233,7 +304,7 @@ func NewAgentToolMessageItem(
 // the bump the list cache would serve the previously rendered frame
 // indefinitely and the spinner would appear frozen.
 func (a *AgentToolMessageItem) Advance() bool {
-	if a.result != nil || a.Status() == ToolStatusCanceled {
+	if !a.Spinning() {
 		return false
 	}
 	a.anim.Advance()
@@ -343,8 +414,10 @@ func (r *AgentToolRenderContext) RenderTool(sty *styles.Styles, width int, opts 
 	//   Spawned  (!hasChildMessages) — static ⋯ icon in the pending colour.
 	//   Working  (hasChildMessages)  — single-char animated shimmer.
 	// Once the tool finishes, fall back to the standard ✓/× icon via toolHeader.
+	// A background call follows its child rather than its tool result.
 	var header string
-	if !opts.HasResult() && !opts.IsCanceled() {
+	endStatus, endWord, background := r.agent.backgroundEnd()
+	if (!opts.HasResult() || r.agent.BackgroundRunning()) && !opts.IsCanceled() {
 		var icon string
 		if r.agent.hasChildMessages {
 			// Working state: single-char animated shimmer.
@@ -355,7 +428,11 @@ func (r *AgentToolRenderContext) RenderTool(sty *styles.Styles, width int, opts 
 		}
 		header = toolHeaderWithIcon(sty, icon, displayName, width, opts)
 	} else {
-		header = toolHeader(sty, opts.Status, displayName, width, opts)
+		status := opts.Status
+		if background && !opts.IsCanceled() {
+			status = endStatus
+		}
+		header = toolHeader(sty, status, displayName, width, opts)
 	}
 
 	if opts.Compact {
@@ -364,6 +441,9 @@ func (r *AgentToolRenderContext) RenderTool(sty *styles.Styles, width int, opts 
 
 	// Line 2: live stats (turns, tools, tokens, cost, elapsed).
 	statsLine := formatStatsLine(sty, r.agent.turns, r.agent.toolCalls, r.agent.tokens, r.agent.cost, r.agent.elapsed(), width)
+	if endWord != "" && !r.agent.BackgroundRunning() {
+		statsLine += sty.Tool.StatsSep.Render(" · ") + sty.Tool.StatsLine.Render(endWord)
+	}
 
 	return lipgloss.JoinVertical(lipgloss.Left, header, statsLine)
 }
