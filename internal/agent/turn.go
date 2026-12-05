@@ -231,7 +231,7 @@ func (t *turn) toolStarted(toolCallID string, at time.Time) {
 func (t *turn) start(ctx context.Context, msgs []message.Message) ([]message.Message, bool, error) {
 	a, call, state := t.a, t.call, t.call.state
 	if call.wake {
-		noticeMsg, err := a.deliverJobEvents(ctx, call.SessionID, t.leaf)
+		noticeMsg, err := a.deliverNotices(ctx, call.SessionID, t.leaf)
 		if noticeMsg == nil {
 			a.refundWake(call.SessionID, call.wakeExempt)
 		}
@@ -324,7 +324,7 @@ func (t *turn) prepareStep(callContext context.Context, options fantasy.PrepareS
 	prepared.Tools = t.stepTools(a.tools.Copy())
 
 	if a.jobEvents != nil {
-		noticeMsg, deliverErr := a.deliverJobEvents(callContext, t.call.SessionID, t.currentLeaf())
+		noticeMsg, deliverErr := a.deliverNotices(callContext, t.call.SessionID, t.currentLeaf())
 		if deliverErr != nil {
 			return callContext, prepared, deliverErr
 		}

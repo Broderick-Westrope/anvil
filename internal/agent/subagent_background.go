@@ -193,15 +193,6 @@ func (c *coordinator) canWake() bool {
 	return c.interactive != nil && c.interactive() && c.jobEvents != nil
 }
 
-// lifetimeContext returns the context background calls run under, which
-// ends when Anvil does.
-func (c *coordinator) lifetimeContext() context.Context {
-	if c.lifetime == nil {
-		return context.Background()
-	}
-	return c.lifetime
-}
-
 // runSubAgentInBackground starts a task call that reports through a
 // notice instead of its tool result. Before returning, it does everything
 // that lets the call be found again: the lease, the child session, its
@@ -234,7 +225,7 @@ func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAge
 		cancelCall(nil)
 		return fantasy.NewTextErrorResponse("Anvil is exiting, so no new background task can start."), nil
 	}
-	stopOnExit := context.AfterFunc(c.lifetimeContext(), func() { cancelCall(errAnvilExiting) })
+	stopOnExit := context.AfterFunc(c.lifetime, func() { cancelCall(errAnvilExiting) })
 	release := func() {
 		c.leases.release(lease)
 		stopOnExit()
@@ -455,11 +446,9 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 				slog.Warn("Failed to load a background task call's notice", "call", call.ID, "error", err)
 				continue
 			}
-			c.jobEvents.AddChildResult(jobevents.ChildResult{
-				CallID: call.ID, SessionID: call.ParentSessionID, Text: stored.Result,
-				// A recovered result may be old, so it waits for the
-				// user instead of waking the parent.
-			})
+			// A recovered result may be old, so it waits for the user
+			// instead of waking the parent.
+			c.jobEvents.AddChildResult(jobevents.ChildResult{CallID: call.ID, SessionID: call.ParentSessionID, Text: stored.Result})
 			continue
 		}
 		if end, ok := c.background.takeUnwritten(call.ID); ok {

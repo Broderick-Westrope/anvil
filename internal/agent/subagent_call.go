@@ -196,7 +196,8 @@ func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (f
 	c.finaliseLease(ctx, tc, err)
 	if child.CallID != "" {
 		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subagentCostTimeout)
-		if finishErr := c.sessions.FinishSubagentCall(finishCtx, tc.id); finishErr != nil {
+		finishErr := c.sessions.FinishSubagentCall(finishCtx, tc.id)
+		if finishErr != nil {
 			slog.Warn("Failed to record the end of a task call", "call", tc.id, "error", finishErr)
 		}
 		cancel()

@@ -16,9 +16,9 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 )
 
-// maxJobEventsPerNotice bounds how many events one notice carries; the
+// maxNoticesPerMessage bounds how many events one notice carries; the
 // rest stay pending for the next step.
-const maxJobEventsPerNotice = 5
+const maxNoticesPerMessage = 5
 
 // maxConsecutiveWakes bounds how many wake runs a session gets without
 // user input, so a chatty job can't keep an unattended agent busy.
@@ -30,7 +30,7 @@ const maxConsecutiveWakes = 3
 // after Esc.
 const maxExemptWakes = 3
 
-// deliverJobEvents claims up to five pending notices for the session,
+// deliverNotices claims up to five pending notices for the session,
 // background subagent results first, persists them as one job_event
 // message after parentID, and marks them delivered. A child result is
 // delivered only if its subagent_calls row wins the claim in the same
@@ -38,11 +38,11 @@ const maxExemptWakes = 3
 // one another process delivered is dropped. On failure everything
 // claimed is released for a later step. It returns nil when nothing was
 // delivered.
-func (a *sessionAgent) deliverJobEvents(ctx context.Context, sessionID, parentID string) (*message.Message, error) {
+func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID string) (*message.Message, error) {
 	if a.jobEvents == nil {
 		return nil, nil
 	}
-	results, events, remaining := a.jobEvents.ClaimNotices(sessionID, maxJobEventsPerNotice)
+	results, events, remaining := a.jobEvents.ClaimNotices(sessionID, maxNoticesPerMessage)
 	if len(results) == 0 && len(events) == 0 {
 		return nil, nil
 	}
