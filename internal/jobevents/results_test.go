@@ -133,3 +133,41 @@ func TestAReservedSiblingHoldsBackTheWake(t *testing.T) {
 	s.CompleteChildResult("b", "done", false)
 	require.True(t, s.HasWakingResult("parent"))
 }
+
+func TestHoldingIsPerSession(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, nil)
+	s.ReserveChildResult("other", "elsewhere")
+	require.False(t, s.Holding("parent"))
+
+	s.AddChildResult(ChildResult{CallID: "ready", SessionID: "parent"})
+	require.False(t, s.Holding("parent"), "a ready result holds nothing back")
+
+	s.ReserveChildResult("held", "parent")
+	require.True(t, s.Holding("parent"))
+}
+
+func TestHasWakingResultIgnoresOtherSessions(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, nil)
+	s.AddChildResult(ChildResult{CallID: "other", SessionID: "elsewhere"})
+	s.AddChildResult(ChildResult{CallID: "mine", SessionID: "parent", Wakes: true})
+	require.True(t, s.HasWakingResult("parent"))
+}
+
+func TestClaimNoticesCountsWhatItLeaves(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, nil)
+	s.AddChildResult(ChildResult{CallID: "elsewhere", SessionID: "other"})
+	for _, id := range []string{"a", "b", "c", "d"} {
+		s.AddChildResult(ChildResult{CallID: id, SessionID: "parent"})
+	}
+
+	results, _, remaining := s.ClaimNotices("parent", 2)
+	require.Equal(t, []string{"a", "b"}, callIDs(results), "another session's result doesn't stop the claim")
+	require.Equal(t, 2, remaining)
+
+	results, _, remaining = s.ClaimNotices("parent", 2)
+	require.Equal(t, []string{"c", "d"}, callIDs(results), "claimed results are skipped")
+	require.Zero(t, remaining)
+}
