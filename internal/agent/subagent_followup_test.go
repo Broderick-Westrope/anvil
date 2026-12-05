@@ -132,3 +132,23 @@ func TestResumeIsRefusedWhenOtherProcessesCantBeChecked(t *testing.T) {
 	resp := f.run(t, "call-2", TaskParams{Prompt: "again", Resume: handle})
 	require.True(t, resp.IsError, resp.Content)
 }
+
+func TestAFollowUpAtTheEndKeepsTheEarlierResult(t *testing.T) {
+	t.Parallel()
+	c, _, parent := newSubagentCallCoordinator(t)
+	attempts := 0
+	agent := newMockAgent(testProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		attempts++
+		call.state.acceptedUserID = "persisted"
+		if attempts == 1 {
+			require.NoError(t, c.leases.get(call.SessionID).followUp("also check the tests"))
+			return agentResultWithText("The full review."), nil
+		}
+		return agentResultWithText("Tests look fine."), nil
+	})
+
+	resp, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
+	require.NoError(t, err)
+	require.Contains(t, resp.Content, "The full review.", "the report the follow-up arrived after isn't lost")
+	require.Contains(t, resp.Content, "Tests look fine.")
+}

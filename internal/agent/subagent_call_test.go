@@ -228,7 +228,7 @@ func TestSteerDuringTheFinalStepForcesAnotherTurn(t *testing.T) {
 	require.Equal(t, []message.InjectionContent{{
 		Source: message.InjectionSourceHuman, Kind: message.InjectionKindSteer, Text: "also update the docs", CallID: "msg-1$$call-1",
 	}}, calls[1].Injections)
-	require.True(t, strings.HasPrefix(resp.Content, "second answer"))
+	require.True(t, strings.HasPrefix(resp.Content, "first answer\n\nsecond answer"), "both replies make the result")
 }
 
 func TestSteerAfterTheCallEndsIsRejected(t *testing.T) {

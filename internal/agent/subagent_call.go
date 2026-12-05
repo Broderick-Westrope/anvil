@@ -158,6 +158,9 @@ type taskCall struct {
 	background bool
 	// unreadFollowUps are follow-ups the call ended without delivering.
 	unreadFollowUps []string
+	// earlier are the replies of attempts that ended with steers or
+	// follow-ups still to deliver.
+	earlier []string
 }
 
 // runSubAgent runs a task call in its child session and returns the
@@ -416,6 +419,11 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 
 		if runErr == nil {
 			if steers := tc.lease.finaliseOrTake(); len(steers) > 0 {
+				// The reply the steers arrived after is part of the
+				// result too, not replaced by the next one.
+				if out := subAgentOutput(result); out != "" {
+					tc.earlier = append(tc.earlier, out)
+				}
 				next = SessionAgentCall{Injections: steers}
 				continue
 			}
@@ -424,7 +432,7 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 			if ctx.Err() != nil {
 				return tc.failure(ctx, ctx.Err())
 			}
-			tc.output = subAgentOutput(result)
+			tc.output = strings.Join(slices.DeleteFunc(append(tc.earlier, subAgentOutput(result)), func(s string) bool { return s == "" }), "\n\n")
 			return nil
 		}
 		if errors.Is(runErr, errLocalPersistence) {
