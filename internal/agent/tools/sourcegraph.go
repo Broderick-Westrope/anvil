@@ -17,7 +17,7 @@ import (
 
 type SourcegraphParams struct {
 	Query         string `json:"query" description:"The Sourcegraph search query"`
-	Count         int    `json:"count,omitempty" description:"Optional number of results to return (default: 10, max: 20)"`
+	Count         int    `json:"count,omitempty" description:"Optional number of results to return (default: 10)"`
 	ContextWindow int    `json:"context_window,omitempty" description:"The context around the match to return (default: 10 lines)"`
 	Timeout       int    `json:"timeout,omitempty" description:"Optional timeout in seconds (max 120)"`
 }
@@ -27,7 +27,10 @@ type SourcegraphResponseMetadata struct {
 	Truncated       bool `json:"truncated"`
 }
 
-const SourcegraphToolName = "sourcegraph"
+const (
+	SourcegraphToolName   = "sourcegraph"
+	maxSourcegraphResults = 20
+)
 
 //go:embed sourcegraph.md.tpl
 var sourcegraphDescriptionTmpl []byte
@@ -43,7 +46,7 @@ type sourcegraphDescriptionData struct {
 
 func sourcegraphDescription() string {
 	return renderTemplate(sourcegraphDescriptionTpl, sourcegraphDescriptionData{
-		MaxResults: 20,
+		MaxResults: maxSourcegraphResults,
 	})
 }
 
@@ -69,8 +72,8 @@ func NewSourcegraphTool(client *http.Client) fantasy.AgentTool {
 
 			if params.Count <= 0 {
 				params.Count = 10
-			} else if params.Count > 20 {
-				params.Count = 20 // Limit to 20 results
+			} else {
+				params.Count = min(params.Count, maxSourcegraphResults)
 			}
 
 			if params.ContextWindow <= 0 {

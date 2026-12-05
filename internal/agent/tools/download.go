@@ -21,7 +21,7 @@ import (
 type DownloadParams struct {
 	URL      string `json:"url" description:"The URL to download from"`
 	FilePath string `json:"file_path" description:"The local file path where the downloaded content should be saved"`
-	Timeout  int    `json:"timeout,omitempty" description:"Optional timeout in seconds (max 600)"`
+	Timeout  int    `json:"timeout,omitempty" description:"Optional timeout in seconds"`
 }
 
 type DownloadPermissionsParams struct {

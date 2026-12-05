@@ -89,6 +89,7 @@ type GrepResponseMetadata struct {
 const (
 	GrepToolName        = "grep"
 	maxGrepContentWidth = 500
+	maxGrepResults      = 100
 )
 
 //go:embed grep.md.tpl
@@ -105,7 +106,7 @@ type grepDescriptionData struct {
 
 func grepDescription() string {
 	return renderTemplate(grepDescriptionTpl, grepDescriptionData{
-		MaxResults: 100,
+		MaxResults: maxGrepResults,
 	})
 }
 
@@ -140,7 +141,7 @@ func NewGrepTool(workingDir string, config config.ToolGrep) fantasy.AgentTool {
 			searchCtx, cancel := context.WithTimeout(ctx, config.GetTimeout())
 			defer cancel()
 
-			matches, truncated, err := searchFiles(searchCtx, searchPattern, searchPath, params.Include, 100)
+			matches, truncated, err := searchFiles(searchCtx, searchPattern, searchPath, params.Include, maxGrepResults)
 			if err != nil {
 				return fantasy.NewTextErrorResponse(fmt.Sprintf("error searching files: %v", err)), nil
 			}

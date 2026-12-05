@@ -77,7 +77,7 @@ var sensitiveKeys = []string{
 }
 
 type AnvilLogsParams struct {
-	Lines int `json:"lines,omitempty" description:"Number of recent log entries to return (default 50, max 100)"`
+	Lines int `json:"lines,omitempty" description:"Number of recent log entries to return"`
 }
 
 func NewAnvilLogsTool(logFile string) fantasy.AgentTool {

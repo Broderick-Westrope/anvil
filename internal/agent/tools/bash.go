@@ -27,7 +27,7 @@ type BashParams struct {
 	Command             string `json:"command" description:"The command to execute"`
 	WorkingDir          string `json:"working_dir,omitempty" description:"The working directory to execute the command in (defaults to current directory)"`
 	RunInBackground     bool   `json:"run_in_background,omitempty" description:"Set to true (boolean) to run this command in the background. Use job_output to read the output later."`
-	AutoBackgroundAfter int    `json:"auto_background_after,omitempty" description:"Seconds to wait before automatically moving the command to a background job (default: 60)"`
+	AutoBackgroundAfter int    `json:"auto_background_after,omitempty" description:"Seconds to wait before automatically moving the command to a background job"`
 }
 
 type BashPermissionsParams struct {
@@ -72,10 +72,11 @@ var bashDescriptionTpl = template.Must(
 )
 
 type bashDescriptionData struct {
-	BannedCommands         string
-	MaxOutputLength        int
-	MaxAutoBackgroundAfter int
-	RgAvailable            bool
+	BannedCommands             string
+	MaxOutputLength            int
+	DefaultAutoBackgroundAfter int
+	MaxAutoBackgroundAfter     int
+	RgAvailable                bool
 	// WakeOnJobEvents reports whether an idle session is woken when its
 	// background jobs finish, so the agent can end its turn instead of
 	// blocking on a long-running job such as a CI watcher.
@@ -159,11 +160,12 @@ func bashDescription(wakeOnJobEvents bool) string {
 	bannedCommandsStr := strings.Join(bannedCommands, ", ")
 	var out bytes.Buffer
 	if err := bashDescriptionTpl.Execute(&out, bashDescriptionData{
-		BannedCommands:         bannedCommandsStr,
-		MaxOutputLength:        MaxOutputLength,
-		MaxAutoBackgroundAfter: MaxAutoBackgroundAfter,
-		RgAvailable:            getRg() != "",
-		WakeOnJobEvents:        wakeOnJobEvents,
+		BannedCommands:             bannedCommandsStr,
+		MaxOutputLength:            MaxOutputLength,
+		DefaultAutoBackgroundAfter: DefaultAutoBackgroundAfter,
+		MaxAutoBackgroundAfter:     MaxAutoBackgroundAfter,
+		RgAvailable:                getRg() != "",
+		WakeOnJobEvents:            wakeOnJobEvents,
 	}); err != nil {
 		// this should never happen.
 		panic("failed to execute bash description template: " + err.Error())

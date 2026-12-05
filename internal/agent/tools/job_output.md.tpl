@@ -21,7 +21,7 @@ Read output from a background job by ID; returns only new output since the previ
 - wait: block until the job completes, pattern matches, or timeout_seconds
   elapses; wait=false (the default) never blocks
 - timeout_seconds: with wait=true, the maximum seconds to wait; defaults to
-  300, values above 1800 are clamped to 1800
+  {{ .DefaultWaitSeconds }}, values above {{ .MaxWaitSeconds }} are clamped to {{ .MaxWaitSeconds }}
 - pattern: RE2 regex matched against stdout and stderr line by line,
   including lines that arrived before this call but were not yet read;
   cannot be combined with full=true
@@ -60,7 +60,7 @@ full re-reads. Jobs that were killed have no exit code.
 <persistence>
 - Job IDs are unique across Anvil restarts and are never reused
 - Output and exit codes are saved, so jobs stay readable after they drop
-  out of memory and after Anvil restarts; saved output is kept for 14
+  out of memory and after Anvil restarts; saved output is kept for {{ .LogRetentionDays }}
   days, after which reads return "(output expired on <date>)"
 - Jobs die when Anvil exits and are then reported as "Status: killed when
   Anvil exited", or as "Status: interrupted" if Anvil exited unexpectedly
