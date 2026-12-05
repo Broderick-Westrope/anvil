@@ -79,7 +79,7 @@ func TestBashTool_DefaultAutoBackgroundThreshold(t *testing.T) {
 	tool := newBashToolForTest(workingDir)
 	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
 
-	resp := runBashTool(t, tool, ctx, BashParams{
+	resp := runBashTool(t, ctx, tool, BashParams{
 		Description: "default threshold",
 		Command:     "echo done",
 	})
@@ -97,7 +97,7 @@ func TestBashTool_CustomAutoBackgroundThreshold(t *testing.T) {
 	tool := newBashToolForTest(workingDir)
 	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
 
-	resp := runBashTool(t, tool, ctx, BashParams{
+	resp := runBashTool(t, ctx, tool, BashParams{
 		Description:         "custom threshold",
 		Command:             "sleep 1.5 && echo done",
 		AutoBackgroundAfter: 1,
@@ -130,7 +130,7 @@ func TestBashTool_RootSessionEnv(t *testing.T) {
 				ctx = context.WithValue(ctx, RootSessionIDContextKey, tc.rootSessionID)
 			}
 
-			resp := runBashTool(t, tool, ctx, BashParams{
+			resp := runBashTool(t, ctx, tool, BashParams{
 				Description: "print root session",
 				Command:     "echo \"$ANVIL_ROOT_SESSION_ID\"",
 			})
@@ -247,7 +247,7 @@ func TestBashTool_ChainedCommandsRequirePermission(t *testing.T) {
 	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
 
 	// ls && echo should trigger permission check.
-	resp := runBashTool(t, tool, ctx, BashParams{
+	resp := runBashTool(t, ctx, tool, BashParams{
 		Description: "chained ls",
 		Command:     "ls && echo done",
 	})
@@ -257,7 +257,7 @@ func TestBashTool_ChainedCommandsRequirePermission(t *testing.T) {
 
 	// Plain ls should NOT trigger permission check.
 	perms.requestCount = 0
-	resp = runBashTool(t, tool, ctx, BashParams{
+	resp = runBashTool(t, ctx, tool, BashParams{
 		Description: "plain ls",
 		Command:     "ls -la",
 	})
@@ -271,7 +271,7 @@ func TestBashTool_PermissionRequestIncludesInputSegments(t *testing.T) {
 	tool, perms := newBashToolWithRecordingPerms(workingDir, true)
 	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
 
-	runBashTool(t, tool, ctx, BashParams{
+	runBashTool(t, ctx, tool, BashParams{
 		Description: "chained git status",
 		Command:     "git status && ls -la",
 	})
@@ -285,7 +285,7 @@ func TestBashTool_ChainedCommandsDenied(t *testing.T) {
 	tool, perms := newBashToolWithRecordingPerms(workingDir, false)
 	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
 
-	resp := runBashTool(t, tool, ctx, BashParams{
+	resp := runBashTool(t, ctx, tool, BashParams{
 		Description: "chained ls denied",
 		Command:     "ls && rm -rf /",
 	})
@@ -294,7 +294,7 @@ func TestBashTool_ChainedCommandsDenied(t *testing.T) {
 	require.Contains(t, resp.Content, "Permission denied")
 }
 
-func runBashTool(t *testing.T, tool fantasy.AgentTool, ctx context.Context, params BashParams) fantasy.ToolResponse {
+func runBashTool(t *testing.T, ctx context.Context, tool fantasy.AgentTool, params BashParams) fantasy.ToolResponse {
 	t.Helper()
 
 	input, err := json.Marshal(params)
@@ -355,7 +355,7 @@ func TestBashTool_BannedCommandsBlockedBeforePermission(t *testing.T) {
 			tool, perms := newBashToolWithRecordingPerms(t.TempDir(), true)
 			ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
 
-			resp := runBashTool(t, tool, ctx, BashParams{Description: "banned", Command: tt.command})
+			resp := runBashTool(t, ctx, tool, BashParams{Description: "banned", Command: tt.command})
 
 			require.True(t, resp.IsError)
 			require.Equal(t, "command blocked: "+tt.blocked+" is not allowed", resp.Content)
@@ -369,7 +369,7 @@ func TestBashTool_AllowedCommandStillRequestsPermission(t *testing.T) {
 	tool, perms := newBashToolWithRecordingPerms(t.TempDir(), false)
 	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
 
-	resp := runBashTool(t, tool, ctx, BashParams{Description: "allowed", Command: "make build > out.txt"})
+	resp := runBashTool(t, ctx, tool, BashParams{Description: "allowed", Command: "make build > out.txt"})
 
 	require.Equal(t, 1, perms.requestCount)
 	require.Contains(t, resp.Content, "Permission denied")
@@ -379,7 +379,7 @@ func TestBashTool_MissingCommand(t *testing.T) {
 	t.Parallel()
 	tool, perms := newBashToolWithRecordingPerms(t.TempDir(), true)
 
-	resp := runBashTool(t, tool, sessionCtx(), BashParams{Description: "empty"})
+	resp := runBashTool(t, sessionCtx(), tool, BashParams{Description: "empty"})
 
 	require.True(t, resp.IsError)
 	require.Equal(t, "missing command", resp.Content)
@@ -715,7 +715,7 @@ func TestBashTool_SafeReadOnlyCommandsSkipPermission(t *testing.T) {
 			}
 			tool, perms := newBashToolWithRecordingPerms(dir, false)
 
-			runBashTool(t, tool, sessionCtx(), BashParams{Description: "safe", Command: tc.command})
+			runBashTool(t, sessionCtx(), tool, BashParams{Description: "safe", Command: tc.command})
 
 			if tc.wantRequest {
 				require.Equal(t, 1, perms.requestCount)
@@ -781,7 +781,7 @@ func TestBashTool_PermissionRequestFields(t *testing.T) {
 			tool, perms := newBashToolWithRecordingPerms(toolDir, false)
 			params := BashParams{Description: "touch", Command: "touch file", WorkingDir: tc.workingDir}
 
-			runBashTool(t, tool, sessionCtx(), params)
+			runBashTool(t, sessionCtx(), tool, params)
 
 			require.Equal(t, permission.CreatePermissionRequest{
 				SessionID:     "test-session",
@@ -802,7 +802,7 @@ func TestBashTool_PermissionDeniedStopsTurn(t *testing.T) {
 	t.Parallel()
 	tool, _ := newBashToolWithRecordingPerms(t.TempDir(), false)
 
-	resp := runBashTool(t, tool, sessionCtx(), BashParams{Description: "touch", Command: "touch file"})
+	resp := runBashTool(t, sessionCtx(), tool, BashParams{Description: "touch", Command: "touch file"})
 
 	require.True(t, resp.IsError)
 	require.True(t, resp.StopTurn)
@@ -889,7 +889,7 @@ func TestBashTool_CompletedCommandOutput(t *testing.T) {
 			workingDir := t.TempDir()
 			tool := newBashToolForTest(workingDir)
 
-			resp := runBashTool(t, tool, sessionCtx(), BashParams{
+			resp := runBashTool(t, sessionCtx(), tool, BashParams{
 				Description:     name,
 				Command:         tc.command,
 				RunInBackground: tc.background,
@@ -938,7 +938,7 @@ func TestBashTool_LongRunningCommandBecomesJob(t *testing.T) {
 			tool := newBashToolForTest(workingDir)
 			tc.params.Description = name
 
-			resp := runBashTool(t, tool, sessionCtx(), tc.params)
+			resp := runBashTool(t, sessionCtx(), tool, tc.params)
 
 			var meta BashResponseMetadata
 			require.NoError(t, json.Unmarshal([]byte(resp.Metadata), &meta))

@@ -19,7 +19,7 @@ linters:
     - noctx
     - nolintlint
     # - prealloc
-    # - revive
+    - revive
     - rowserrcheck
     - sqlclosecheck
     - staticcheck
@@ -92,6 +92,11 @@ linters:
               desc: only main imports cmd
     gocognit:
       min-complexity: 30
+    revive:
+      rules:
+        - name: context-as-argument
+          arguments:
+            - allowTypesBefore: "*testing.T"
   disable:
     - errcheck
     - ineffassign

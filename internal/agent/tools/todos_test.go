@@ -28,7 +28,7 @@ func newTodosToolForTest(t *testing.T, existing []session.Todo) (fantasy.AgentTo
 	return NewTodosTool(sessions), sessions, ctx
 }
 
-func runTodosTool(t *testing.T, tool fantasy.AgentTool, ctx context.Context, todos ...TodoItem) (fantasy.ToolResponse, error) {
+func runTodosTool(t *testing.T, ctx context.Context, tool fantasy.AgentTool, todos ...TodoItem) (fantasy.ToolResponse, error) {
 	t.Helper()
 	input, err := json.Marshal(TodosParams{Todos: todos})
 	require.NoError(t, err)
@@ -46,7 +46,7 @@ func TestTodosTool_RequiresSession(t *testing.T) {
 	t.Parallel()
 	tool, _, _ := newTodosToolForTest(t, nil)
 
-	_, err := runTodosTool(t, tool, t.Context())
+	_, err := runTodosTool(t, t.Context(), tool)
 
 	require.EqualError(t, err, "session ID is required for managing todos")
 }
@@ -56,7 +56,7 @@ func TestTodosTool_UnknownSessionIsAnError(t *testing.T) {
 	tool, _, _ := newTodosToolForTest(t, nil)
 	ctx := context.WithValue(t.Context(), SessionIDContextKey, "missing")
 
-	_, err := runTodosTool(t, tool, ctx)
+	_, err := runTodosTool(t, ctx, tool)
 
 	require.ErrorContains(t, err, "failed to get session: ")
 }
@@ -66,7 +66,7 @@ func TestTodosTool_RejectsInvalidStatusWithoutSaving(t *testing.T) {
 	existing := []session.Todo{{Content: "keep", Status: session.TodoStatusPending}}
 	tool, sessions, ctx := newTodosToolForTest(t, existing)
 
-	_, err := runTodosTool(t, tool, ctx,
+	_, err := runTodosTool(t, ctx, tool,
 		TodoItem{Content: "fine", Status: "pending"},
 		TodoItem{Content: "broken", Status: "done"},
 	)
@@ -81,7 +81,7 @@ func TestTodosTool_SavesTodosAndReportsCounts(t *testing.T) {
 	t.Parallel()
 	tool, sessions, ctx := newTodosToolForTest(t, nil)
 
-	resp, err := runTodosTool(t, tool, ctx,
+	resp, err := runTodosTool(t, ctx, tool,
 		TodoItem{Content: "a", Status: "pending"},
 		TodoItem{Content: "b", Status: "pending", ActiveForm: "Doing b"},
 		TodoItem{Content: "c", Status: "in_progress", ActiveForm: "Doing c"},
@@ -188,7 +188,7 @@ func TestTodosTool_ReportsTransitions(t *testing.T) {
 			t.Parallel()
 			tool, _, ctx := newTodosToolForTest(t, tc.existing)
 
-			resp, err := runTodosTool(t, tool, ctx, tc.update...)
+			resp, err := runTodosTool(t, ctx, tool, tc.update...)
 
 			require.NoError(t, err)
 			meta := todosMetadata(t, resp)

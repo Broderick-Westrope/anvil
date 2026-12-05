@@ -154,7 +154,7 @@ func TestSymbolSelectionStart(t *testing.T) {
 
 const renameTestSource = "func Foo() {}\nFoo()\n"
 
-func runRenameTool(t *testing.T, tool fantasy.AgentTool, ctx context.Context, params RenameParams) (fantasy.ToolResponse, error) {
+func runRenameTool(t *testing.T, ctx context.Context, tool fantasy.AgentTool, params RenameParams) (fantasy.ToolResponse, error) {
 	t.Helper()
 	input, err := json.Marshal(params)
 	require.NoError(t, err)
@@ -200,7 +200,7 @@ func TestRenameTool_RejectsInvalidParams(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			resp, err := runRenameTool(t, NewRenameTool(nil, nil, nil, t.TempDir()), sessionCtx(), tc.params)
+			resp, err := runRenameTool(t, sessionCtx(), NewRenameTool(nil, nil, nil, t.TempDir()), tc.params)
 
 			require.NoError(t, err)
 			require.True(t, resp.IsError)
@@ -217,7 +217,7 @@ func TestRenameTool_RenamesSymbolFoundInWorkspace(t *testing.T) {
 	perms := &recordingPermissionService{Broker: pubsub.NewBroker[permission.PermissionRequest](), allow: true}
 	tracker := newMockFileTracker()
 
-	resp, err := runRenameTool(t, NewRenameTool(manager, perms, tracker, dir), sessionCtx(), RenameParams{Symbol: "Foo", NewName: "Bar"})
+	resp, err := runRenameTool(t, sessionCtx(), NewRenameTool(manager, perms, tracker, dir), RenameParams{Symbol: "Foo", NewName: "Bar"})
 
 	require.NoError(t, err)
 	require.False(t, resp.IsError, resp.Content)
@@ -255,7 +255,7 @@ func TestRenameTool_PermissionRequestIdentifiesCallAndPath(t *testing.T) {
 				workingDir, wantPath = t.TempDir(), path
 			}
 
-			resp, err := runRenameTool(t, NewRenameTool(manager, perms, nil, workingDir), sessionCtx(), RenameParams{Symbol: "Foo", NewName: "Bar", FilePath: path})
+			resp, err := runRenameTool(t, sessionCtx(), NewRenameTool(manager, perms, nil, workingDir), RenameParams{Symbol: "Foo", NewName: "Bar", FilePath: path})
 
 			require.NoError(t, err)
 			require.False(t, resp.IsError, resp.Content)
@@ -275,7 +275,7 @@ func TestRenameTool_WorkspaceResolution(t *testing.T) {
 		writeFakeLangFile(t, dir, "a.fakelang", "func Other() {}\n")
 		manager := newFakeLSP(t, dir, nil)
 
-		resp, err := runRenameTool(t, NewRenameTool(manager, nil, nil, dir), sessionCtx(), RenameParams{Symbol: "Foo", NewName: "Bar"})
+		resp, err := runRenameTool(t, sessionCtx(), NewRenameTool(manager, nil, nil, dir), RenameParams{Symbol: "Foo", NewName: "Bar"})
 
 		require.NoError(t, err)
 		require.False(t, resp.IsError)
@@ -289,7 +289,7 @@ func TestRenameTool_WorkspaceResolution(t *testing.T) {
 		first := writeFakeLangFile(t, dir, "a.fakelang", renameTestSource)
 		manager := newFakeLSP(t, dir, nil)
 
-		resp, err := runRenameTool(t, NewRenameTool(manager, nil, nil, dir), sessionCtx(), RenameParams{Symbol: "Foo", NewName: "Bar"})
+		resp, err := runRenameTool(t, sessionCtx(), NewRenameTool(manager, nil, nil, dir), RenameParams{Symbol: "Foo", NewName: "Bar"})
 
 		require.NoError(t, err)
 		require.True(t, resp.IsError)
@@ -347,7 +347,7 @@ func TestRenameTool_FileResolution(t *testing.T) {
 				"textDocument/rename":         {Result: fooToBarEdit(path)},
 			})
 
-			resp, err := runRenameTool(t, NewRenameTool(manager, nil, nil, dir), sessionCtx(), RenameParams{Symbol: "Foo", NewName: "Bar", FilePath: path})
+			resp, err := runRenameTool(t, sessionCtx(), NewRenameTool(manager, nil, nil, dir), RenameParams{Symbol: "Foo", NewName: "Bar", FilePath: path})
 
 			require.NoError(t, err)
 			require.Equal(t, tc.wantError, resp.IsError)
@@ -385,7 +385,7 @@ func TestRenameTool_RenameFailures(t *testing.T) {
 			manager := newFakeLSP(t, dir, map[string]fakeLSPReply{"textDocument/rename": tc.reply})
 			perms := &recordingPermissionService{Broker: pubsub.NewBroker[permission.PermissionRequest](), allow: true}
 
-			resp, err := runRenameTool(t, NewRenameTool(manager, perms, nil, dir), sessionCtx(), RenameParams{Symbol: "Foo", NewName: "Bar"})
+			resp, err := runRenameTool(t, sessionCtx(), NewRenameTool(manager, perms, nil, dir), RenameParams{Symbol: "Foo", NewName: "Bar"})
 
 			require.NoError(t, err)
 			require.True(t, resp.IsError)
@@ -400,7 +400,7 @@ func TestRenameTool_EmptyEdit(t *testing.T) {
 	writeFakeLangFile(t, dir, "a.fakelang", renameTestSource)
 	manager := newFakeLSP(t, dir, map[string]fakeLSPReply{"textDocument/rename": {Result: protocol.WorkspaceEdit{}}})
 
-	resp, err := runRenameTool(t, NewRenameTool(manager, nil, nil, dir), sessionCtx(), RenameParams{Symbol: "Foo", NewName: "Bar"})
+	resp, err := runRenameTool(t, sessionCtx(), NewRenameTool(manager, nil, nil, dir), RenameParams{Symbol: "Foo", NewName: "Bar"})
 
 	require.NoError(t, err)
 	require.False(t, resp.IsError)
@@ -469,7 +469,7 @@ func TestRenameTool_Permission(t *testing.T) {
 			perms := tc.permissions()
 			tracker := newMockFileTracker()
 
-			resp, err := runRenameTool(t, NewRenameTool(manager, perms, tracker, dir), tc.ctx, RenameParams{Symbol: "Foo", NewName: "Bar"})
+			resp, err := runRenameTool(t, tc.ctx, NewRenameTool(manager, perms, tracker, dir), RenameParams{Symbol: "Foo", NewName: "Bar"})
 
 			asked := 0
 			switch p := perms.(type) {

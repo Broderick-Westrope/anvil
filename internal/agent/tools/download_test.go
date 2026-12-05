@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func runDownloadTool(t *testing.T, tool fantasy.AgentTool, ctx context.Context, params DownloadParams) (fantasy.ToolResponse, error) {
+func runDownloadTool(t *testing.T, ctx context.Context, tool fantasy.AgentTool, params DownloadParams) (fantasy.ToolResponse, error) {
 	t.Helper()
 	input, err := json.Marshal(params)
 	require.NoError(t, err)
@@ -56,7 +56,7 @@ func TestDownloadTool_RejectsInvalidParams(t *testing.T) {
 			t.Parallel()
 			tool, perms := newDownloadToolForTest(t, t.TempDir(), nil)
 
-			resp, err := runDownloadTool(t, tool, sessionCtx(), tc.params)
+			resp, err := runDownloadTool(t, sessionCtx(), tool, tc.params)
 
 			require.NoError(t, err)
 			require.True(t, resp.IsError)
@@ -70,7 +70,7 @@ func TestDownloadTool_RequiresSession(t *testing.T) {
 	t.Parallel()
 	tool, _ := newDownloadToolForTest(t, t.TempDir(), nil)
 
-	_, err := runDownloadTool(t, tool, context.Background(), DownloadParams{URL: "https://example.com", FilePath: "out.txt"})
+	_, err := runDownloadTool(t, context.Background(), tool, DownloadParams{URL: "https://example.com", FilePath: "out.txt"})
 
 	require.EqualError(t, err, "session ID is required for downloading files")
 }
@@ -85,7 +85,7 @@ func TestDownloadTool_DownloadsFile(t *testing.T) {
 	tool, perms := newDownloadToolForTest(t, workingDir, server.Client())
 	params := DownloadParams{URL: server.URL, FilePath: "nested/dir/out.txt", Timeout: 30}
 
-	resp, err := runDownloadTool(t, tool, sessionCtx(), params)
+	resp, err := runDownloadTool(t, sessionCtx(), tool, params)
 
 	require.NoError(t, err)
 	require.False(t, resp.IsError)
@@ -108,7 +108,7 @@ func TestDownloadTool_PermissionRequestCarriesToolCallID(t *testing.T) {
 	server := newFetchServer(t, serveBody("", "abc"))
 	tool, perms := newDownloadToolForTest(t, t.TempDir(), server.Client())
 
-	_, err := runDownloadTool(t, tool, sessionCtx(), DownloadParams{URL: server.URL, FilePath: "out.bin"})
+	_, err := runDownloadTool(t, sessionCtx(), tool, DownloadParams{URL: server.URL, FilePath: "out.bin"})
 
 	require.NoError(t, err)
 	require.Equal(t, "test-call", perms.lastRequest.ToolCallID)
@@ -122,7 +122,7 @@ func TestDownloadTool_OmitsMissingContentType(t *testing.T) {
 	})
 	tool, _ := newDownloadToolForTest(t, t.TempDir(), server.Client())
 
-	resp, err := runDownloadTool(t, tool, sessionCtx(), DownloadParams{URL: server.URL, FilePath: "out.bin"})
+	resp, err := runDownloadTool(t, sessionCtx(), tool, DownloadParams{URL: server.URL, FilePath: "out.bin"})
 
 	require.NoError(t, err)
 	require.Equal(t, "Successfully downloaded 3 bytes to out.bin", resp.Content)
@@ -137,7 +137,7 @@ func TestDownloadTool_ReportsPathRelativeToWorkingDir(t *testing.T) {
 	rel, err := filepath.Rel(workingDir, outside)
 	require.NoError(t, err)
 
-	resp, err := runDownloadTool(t, tool, sessionCtx(), DownloadParams{URL: server.URL, FilePath: outside})
+	resp, err := runDownloadTool(t, sessionCtx(), tool, DownloadParams{URL: server.URL, FilePath: outside})
 
 	require.NoError(t, err)
 	require.Equal(t, "Successfully downloaded 3 bytes to "+filepath.ToSlash(rel), resp.Content)
@@ -150,7 +150,7 @@ func TestDownloadTool_PermissionDeniedStopsTurn(t *testing.T) {
 	workingDir := t.TempDir()
 	tool := NewDownloadTool(perms, workingDir, nil)
 
-	resp, err := runDownloadTool(t, tool, sessionCtx(), DownloadParams{URL: "https://example.com", FilePath: "out.txt"})
+	resp, err := runDownloadTool(t, sessionCtx(), tool, DownloadParams{URL: "https://example.com", FilePath: "out.txt"})
 
 	require.NoError(t, err)
 	require.True(t, resp.IsError)
@@ -170,7 +170,7 @@ func TestDownloadTool_PermissionRequestErrorIsReturned(t *testing.T) {
 	}
 	tool := NewDownloadTool(perms, t.TempDir(), nil)
 
-	_, err := runDownloadTool(t, tool, sessionCtx(), DownloadParams{URL: "https://example.com", FilePath: "out.txt"})
+	_, err := runDownloadTool(t, sessionCtx(), tool, DownloadParams{URL: "https://example.com", FilePath: "out.txt"})
 
 	require.ErrorIs(t, err, requestErr)
 }
@@ -181,7 +181,7 @@ func TestDownloadTool_NonOKStatus(t *testing.T) {
 	workingDir := t.TempDir()
 	tool, _ := newDownloadToolForTest(t, workingDir, server.Client())
 
-	resp, err := runDownloadTool(t, tool, sessionCtx(), DownloadParams{URL: server.URL, FilePath: "out.txt"})
+	resp, err := runDownloadTool(t, sessionCtx(), tool, DownloadParams{URL: server.URL, FilePath: "out.txt"})
 
 	require.NoError(t, err)
 	require.True(t, resp.IsError)
@@ -210,7 +210,7 @@ func TestDownloadTool_Timeout(t *testing.T) {
 			params := DownloadParams{URL: server.URL, FilePath: "out.txt", Timeout: tc.timeout}
 
 			start := time.Now()
-			resp, err := runDownloadTool(t, tool, sessionCtx(), params)
+			resp, err := runDownloadTool(t, sessionCtx(), tool, params)
 
 			require.NoError(t, err)
 			require.False(t, resp.IsError, resp.Content)

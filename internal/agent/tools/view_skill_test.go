@@ -52,7 +52,7 @@ func TestViewToolSkillNameTracksBoundedBytes(t *testing.T) {
 	registry := []*skills.Skill{{Name: "bounded", SkillFilePath: path}}
 	tracker := &boundedSkillTracker{}
 	tool := NewViewTool(nil, nil, tracker, nil, registry, nil, dir)
-	resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "bounded"})
+	resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "bounded"})
 	require.False(t, resp.IsError)
 	require.False(t, tracker.reread, "RecordRead reopens the source with an unbounded os.ReadFile")
 	require.Equal(t, filetracker.HashContent(data), tracker.hash)
@@ -87,7 +87,7 @@ func TestViewToolSelectorValidation(t *testing.T) {
 	t.Run("no selector", func(t *testing.T) {
 		t.Parallel()
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "pass exactly one of file_path or skill_name")
 	})
@@ -105,7 +105,7 @@ func TestViewToolSelectorValidation(t *testing.T) {
 	t.Run("both selectors with no baseline in context", func(t *testing.T) {
 		t.Parallel()
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{FilePath: "x", SkillName: "euc-go"})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{FilePath: "x", SkillName: "euc-go"})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "pass exactly one of file_path or skill_name")
 	})
@@ -130,7 +130,7 @@ func TestViewToolSelectorValidation(t *testing.T) {
 		t.Parallel()
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
 		ctx := WithSkillLoadBaseline(sessionCtx(), SkillLoadBaseline{Mode: skillLoadModePath})
-		resp := runViewTool(t, tool, ctx, ViewParams{SkillName: "euc-go"})
+		resp := runViewTool(t, ctx, tool, ViewParams{SkillName: "euc-go"})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, ErrPathToNameRewrite.Error())
 	})
@@ -139,7 +139,7 @@ func TestViewToolSelectorValidation(t *testing.T) {
 		t.Parallel()
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
 		ctx := WithSkillLoadBaseline(sessionCtx(), SkillLoadBaseline{Mode: skillLoadModeNone})
-		resp := runViewTool(t, tool, ctx, ViewParams{SkillName: "euc-go"})
+		resp := runViewTool(t, ctx, tool, ViewParams{SkillName: "euc-go"})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, ErrPathToNameRewrite.Error())
 	})
@@ -147,7 +147,7 @@ func TestViewToolSelectorValidation(t *testing.T) {
 	t.Run("offset rejected with skill_name", func(t *testing.T) {
 		t.Parallel()
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "euc-go", Offset: 3})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "euc-go", Offset: 3})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "offset and limit are not supported with skill_name")
 	})
@@ -155,7 +155,7 @@ func TestViewToolSelectorValidation(t *testing.T) {
 	t.Run("limit rejected with skill_name", func(t *testing.T) {
 		t.Parallel()
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "euc-go", Limit: 10})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "euc-go", Limit: 10})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "offset and limit are not supported with skill_name")
 	})
@@ -176,7 +176,7 @@ func TestViewToolSkillNameHappyPath(t *testing.T) {
 	registry := []*skills.Skill{{Name: "big-skill", Description: "a big skill", SkillFilePath: skillPath}}
 
 	tool := newViewToolWithRegistryForTest(registry, workingDir)
-	resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "big-skill"})
+	resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "big-skill"})
 
 	require.False(t, resp.IsError)
 	require.Contains(t, resp.Content, longLine)
@@ -201,7 +201,7 @@ func TestViewToolSkillNameBuiltin(t *testing.T) {
 
 	registry := skills.DiscoverBuiltin()
 	tool := newViewToolWithRegistryForTest(registry, t.TempDir())
-	resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "jq"})
+	resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "jq"})
 
 	require.False(t, resp.IsError)
 	require.Contains(t, resp.Content, "anvil://skills/jq/SKILL.md")
@@ -227,7 +227,7 @@ func TestViewToolSkillNameHiddenFromCatalogStillLoads(t *testing.T) {
 	registry := []*skills.Skill{{Name: "hidden-skill", Description: "hidden but enabled", SkillFilePath: skillPath}}
 
 	tool := newViewToolWithRegistryForTest(registry, workingDir)
-	resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "hidden-skill"})
+	resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "hidden-skill"})
 
 	require.False(t, resp.IsError)
 	require.Contains(t, resp.Content, "body")
@@ -241,7 +241,7 @@ func TestViewToolSkillNameMiss(t *testing.T) {
 	registry := []*skills.Skill{}
 
 	tool := newViewToolWithRegistryForTest(registry, workingDir)
-	resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "euc-go"})
+	resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "euc-go"})
 
 	require.True(t, resp.IsError)
 	require.Contains(t, resp.Content, "registry snapshot")
@@ -263,7 +263,7 @@ func TestViewToolSkillNameInvalidSources(t *testing.T) {
 			path := filepath.Join(dir, "SKILL.md")
 			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
 			tool := newViewToolWithRegistryForTest([]*skills.Skill{{Name: "invalid", SkillFilePath: path}}, dir)
-			resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "invalid"})
+			resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "invalid"})
 			require.True(t, resp.IsError)
 			require.Contains(t, resp.Content, tc.want)
 		})
@@ -271,14 +271,14 @@ func TestViewToolSkillNameInvalidSources(t *testing.T) {
 	t.Run("missing location", func(t *testing.T) {
 		t.Parallel()
 		tool := newViewToolWithRegistryForTest([]*skills.Skill{{Name: "missing"}}, t.TempDir())
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "missing"})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "missing"})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "no recorded location")
 	})
 	t.Run("disabled builtin does not fall back", func(t *testing.T) {
 		t.Parallel()
 		tool := newViewToolWithRegistryForTest(nil, t.TempDir())
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "jq"})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "jq"})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "registry snapshot")
 	})
@@ -295,7 +295,7 @@ func TestViewToolSkillNameDistinctErrors(t *testing.T) {
 		require.NoError(t, os.Remove(path))
 		registry := []*skills.Skill{{Name: "deleted-skill", Description: "d", SkillFilePath: path}}
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "deleted-skill"})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "deleted-skill"})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "not found")
 	})
@@ -310,7 +310,7 @@ func TestViewToolSkillNameDistinctErrors(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
 		registry := []*skills.Skill{{Name: "unreadable-skill", Description: "d", SkillFilePath: path}}
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "unreadable-skill"})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "unreadable-skill"})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "not readable")
 	})
@@ -323,7 +323,7 @@ func TestViewToolSkillNameDistinctErrors(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("no frontmatter here"), 0o644))
 		registry := []*skills.Skill{{Name: "malformed-skill", Description: "d", SkillFilePath: path}}
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "malformed-skill"})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "malformed-skill"})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "malformed frontmatter")
 	})
@@ -336,7 +336,7 @@ func TestViewToolSkillNameDistinctErrors(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("---\nname: invalid-skill\ndescription: \"\"\n---\nbody"), 0o644))
 		registry := []*skills.Skill{{Name: "invalid-skill", Description: "d", SkillFilePath: path}}
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "invalid-skill"})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "invalid-skill"})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "failed validation")
 	})
@@ -347,7 +347,7 @@ func TestViewToolSkillNameDistinctErrors(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("---\nname: different-name\ndescription: d\n---\nbody"), 0o644))
 		registry := []*skills.Skill{{Name: "renamed-skill", Description: "d", SkillFilePath: path}}
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "renamed-skill"})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "renamed-skill"})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "declares name")
 	})
@@ -376,7 +376,7 @@ func TestViewToolSkillNameSizeCap(t *testing.T) {
 		path := writeExact(t, "exact-cap", MaxSkillLoadSize)
 		registry := []*skills.Skill{{Name: "exact-cap", Description: "d", SkillFilePath: path}}
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "exact-cap"})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "exact-cap"})
 		require.False(t, resp.IsError)
 	})
 
@@ -385,7 +385,7 @@ func TestViewToolSkillNameSizeCap(t *testing.T) {
 		path := writeExact(t, "over-cap", MaxSkillLoadSize+1)
 		registry := []*skills.Skill{{Name: "over-cap", Description: "d", SkillFilePath: path}}
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "over-cap"})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "over-cap"})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "too large")
 		require.NotContains(t, resp.Content, strings.Repeat("a", 100))
@@ -403,7 +403,7 @@ func TestViewToolSkillNameNonRegularSource(t *testing.T) {
 		require.NoError(t, os.MkdirAll(dirPath, 0o755))
 		registry := []*skills.Skill{{Name: "dir-skill", Description: "d", SkillFilePath: dirPath}}
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "dir-skill"})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "dir-skill"})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "not a regular file")
 	})
@@ -445,24 +445,24 @@ func TestViewToolSkillNameReloadSemantics(t *testing.T) {
 	permissions := &mockViewPermissionService{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
 	tool := newViewToolWithPermissionsForTest(registry, tracker, permissions, workingDir)
 
-	resp1 := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "reload-skill"})
+	resp1 := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "reload-skill"})
 	require.False(t, resp1.IsError)
 	require.Contains(t, resp1.Content, "version 1")
 	require.True(t, tracker.IsLoaded("reload-skill"))
 
-	resp2 := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "reload-skill"})
+	resp2 := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "reload-skill"})
 	require.False(t, resp2.IsError)
 	require.Equal(t, resp1.Content, resp2.Content)
 
 	require.NoError(t, os.WriteFile(path, []byte("---\nname: reload-skill\ndescription: d\n---\n\nversion 2\n"), 0o644))
 
-	resp3 := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "reload-skill"})
+	resp3 := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "reload-skill"})
 	require.False(t, resp3.IsError)
 	require.Contains(t, resp3.Content, "version 2")
 	require.NotContains(t, resp3.Content, "version 1")
 
 	freshTool := newViewToolWithRegistryForTest(registry, workingDir)
-	resp4 := runViewTool(t, freshTool, sessionCtx(), ViewParams{SkillName: "reload-skill"})
+	resp4 := runViewTool(t, sessionCtx(), freshTool, ViewParams{SkillName: "reload-skill"})
 	require.False(t, resp4.IsError)
 	require.Equal(t, resp3.Content, resp4.Content)
 }
@@ -480,17 +480,17 @@ func TestViewToolSkillNameSnapshotIsolation(t *testing.T) {
 	toolA := newViewToolWithRegistryForTest(registryA, workingDir)
 	toolB := newViewToolWithRegistryForTest(registryB, workingDir)
 
-	respA := runViewTool(t, toolA, sessionCtx(), ViewParams{SkillName: "skill-a"})
+	respA := runViewTool(t, sessionCtx(), toolA, ViewParams{SkillName: "skill-a"})
 	require.False(t, respA.IsError)
 
-	respAMiss := runViewTool(t, toolA, sessionCtx(), ViewParams{SkillName: "skill-b"})
+	respAMiss := runViewTool(t, sessionCtx(), toolA, ViewParams{SkillName: "skill-b"})
 	require.True(t, respAMiss.IsError)
 	require.Contains(t, respAMiss.Content, "registry snapshot")
 
-	respB := runViewTool(t, toolB, sessionCtx(), ViewParams{SkillName: "skill-b"})
+	respB := runViewTool(t, sessionCtx(), toolB, ViewParams{SkillName: "skill-b"})
 	require.False(t, respB.IsError)
 
-	respBMiss := runViewTool(t, toolB, sessionCtx(), ViewParams{SkillName: "skill-a"})
+	respBMiss := runViewTool(t, sessionCtx(), toolB, ViewParams{SkillName: "skill-a"})
 	require.True(t, respBMiss.IsError)
 	require.Contains(t, respBMiss.Content, "registry snapshot")
 }
@@ -508,7 +508,7 @@ func TestViewToolSkillNameRelativeLocationIgnoresToolWorkingDir(t *testing.T) {
 	registry := []*skills.Skill{{Name: "rel-skill", Description: "d", SkillFilePath: "rel-skill/SKILL.md"}}
 	tool := newViewToolWithRegistryForTest(registry, toolWorkingDir)
 
-	resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "rel-skill"})
+	resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "rel-skill"})
 	require.False(t, resp.IsError)
 
 	var meta ViewResponseMetadata
@@ -531,7 +531,7 @@ func TestViewToolSkillNameAuthorizationPrecedesOpen(t *testing.T) {
 		},
 	}
 	tool := newViewToolWithPermissionsForTest(registry, nil, permissions, dir)
-	resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "late"})
+	resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "late"})
 	require.False(t, resp.IsError, resp.Content)
 	require.Equal(t, 1, permissions.requestCount())
 }
@@ -555,7 +555,7 @@ func TestViewToolSkillNameSymlinkPermissionParity(t *testing.T) {
 			registry := []*skills.Skill{{Name: "linked", SkillFilePath: filepath.Join(link, "SKILL.md")}}
 			permissions := &mockViewPermissionService{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
 			tool := newViewToolWithPermissionsForTest(registry, nil, permissions, dir, configured)
-			resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "linked"})
+			resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "linked"})
 			require.False(t, resp.IsError)
 			want := 0
 			if escape {
@@ -576,7 +576,7 @@ func TestViewToolSkillNamePermissionBehavior(t *testing.T) {
 		registry := []*skills.Skill{{Name: "inside-skill", Description: "d", SkillFilePath: path}}
 		permissions := &mockViewPermissionService{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
 		tool := newViewToolWithPermissionsForTest(registry, skills.NewTracker(registry), permissions, workingDir)
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "inside-skill"})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "inside-skill"})
 		require.False(t, resp.IsError)
 		require.Equal(t, 0, permissions.requestCount())
 	})
@@ -589,7 +589,7 @@ func TestViewToolSkillNamePermissionBehavior(t *testing.T) {
 		registry := []*skills.Skill{{Name: "skills-path-skill", Description: "d", SkillFilePath: path}}
 		permissions := &mockViewPermissionService{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
 		tool := newViewToolWithPermissionsForTest(registry, skills.NewTracker(registry), permissions, workingDir, skillsPath)
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "skills-path-skill"})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "skills-path-skill"})
 		require.False(t, resp.IsError)
 		require.Equal(t, 0, permissions.requestCount())
 	})
@@ -608,7 +608,7 @@ func TestViewToolSkillNamePermissionBehavior(t *testing.T) {
 			},
 		}
 		tool := newViewToolWithPermissionsForTest(registry, skills.NewTracker(registry), permissions, workingDir)
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "outside-skill"})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "outside-skill"})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "Permission denied")
 		require.Equal(t, 1, permissions.requestCount())
@@ -623,7 +623,7 @@ func TestViewToolSkillNamePermissionBehavior(t *testing.T) {
 
 		permissions := &mockViewPermissionService{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
 		tool := newViewToolWithPermissionsForTest(registry, skills.NewTracker(registry), permissions, workingDir)
-		resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "outside-skill-2"})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "outside-skill-2"})
 		require.False(t, resp.IsError)
 		require.Equal(t, 1, permissions.requestCount())
 	})
@@ -645,7 +645,7 @@ func TestViewToolSkillNameLoadsUnlistedSkill(t *testing.T) {
 	require.Empty(t, skills.ToPromptXML(registry))
 
 	tool := newViewToolWithRegistryForTest(registry, workingDir)
-	resp := runViewTool(t, tool, sessionCtx(), ViewParams{SkillName: "hidden"})
+	resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "hidden"})
 
 	require.False(t, resp.IsError)
 	require.Contains(t, resp.Content, "hidden body")
