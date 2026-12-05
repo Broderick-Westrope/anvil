@@ -173,7 +173,7 @@ func (s *Store) applyLiveness(ctx context.Context, records []Record) error {
 		}
 		inst, ok := byID[rec.InstanceID]
 		hb := time.UnixMilli(inst.HeartbeatAt)
-		if ok && !InstanceDead(inst.ID, int(inst.Pid), inst.StartToken, s.instanceID) {
+		if ok && !InstanceDead(inst.ID, int(inst.Pid), inst.StartToken, now.Sub(hb) >= InstanceLiveWindow, s.instanceID) {
 			rec.Remote = true
 			continue
 		}

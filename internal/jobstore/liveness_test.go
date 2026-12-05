@@ -36,27 +36,31 @@ func TestInstanceDead(t *testing.T) {
 		instanceID string
 		pid        int
 		token      int64
+		stale      bool
 		want       bool
 	}{
-		"this process":                        {instanceID: "self", pid: self, want: false},
-		"this pid under another instance":     {instanceID: "before-reload", pid: self, want: true},
-		"a process that exited":               {instanceID: "other", pid: exitedPid(t), want: true},
-		"another process that is still alive": {instanceID: "other", pid: os.Getppid(), token: parentToken(t), want: false},
-		"no start token recorded":             {instanceID: "other", pid: os.Getppid(), want: false},
-		"no pid recorded":                     {instanceID: "other", pid: 0, want: true},
+		"this process":                         {instanceID: "self", pid: self, want: false},
+		"this pid under another instance":      {instanceID: "before-reload", pid: self, want: true},
+		"a process that exited":                {instanceID: "other", pid: exitedPid(t), want: true},
+		"another process that is still alive":  {instanceID: "other", pid: os.Getppid(), token: parentToken(t), want: false},
+		"no start token and a fresh heartbeat": {instanceID: "other", pid: os.Getppid(), want: false},
+		"no start token and a stale heartbeat": {instanceID: "legacy", pid: os.Getppid(), stale: true, want: true},
+		"a token that matches, asleep":         {instanceID: "other", pid: os.Getppid(), token: parentToken(t), stale: true, want: parentToken(t) == 0},
+		"no pid recorded":                      {instanceID: "other", pid: 0, want: true},
 	}
 	if token := parentToken(t); token != 0 {
 		tests["a pid reused by another process"] = struct {
 			instanceID string
 			pid        int
 			token      int64
+			stale      bool
 			want       bool
 		}{instanceID: "other", pid: os.Getppid(), token: token + 1, want: true}
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, tt.want, jobstore.InstanceDead(tt.instanceID, tt.pid, tt.token, "self"))
+			require.Equal(t, tt.want, jobstore.InstanceDead(tt.instanceID, tt.pid, tt.token, tt.stale, "self"))
 		})
 	}
 }

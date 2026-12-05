@@ -49,12 +49,18 @@ func deadPid(t *testing.T) int64 {
 func insertInstance(t *testing.T, q *db.Queries, id string, heartbeat time.Time, pid int64) {
 	t.Helper()
 	require.NoError(t, q.UpsertAnvilInstance(t.Context(), db.UpsertAnvilInstanceParams{
-		ID:  id,
-		Pid: pid,
-		// Unknown, so the pid's real start time isn't checked against it.
-		StartedAt:   0,
+		ID:          id,
+		Pid:         pid,
+		StartedAt:   heartbeat.UnixMilli(),
 		HeartbeatAt: heartbeat.UnixMilli(),
+		StartToken:  startToken(pid),
 	}))
+}
+
+// startToken is pid's start token, as its instance would have recorded it.
+func startToken(pid int64) int64 {
+	token, _ := jobstore.StartToken(int(pid))
+	return token
 }
 
 func insertRunningJob(t *testing.T, q *db.Queries, sessionID, instanceID string) string {
@@ -141,7 +147,9 @@ func TestJobLifecycle_Recovery(t *testing.T) {
 	fresh := get(freshJob)
 	require.True(t, fresh.Remote)
 	require.False(t, fresh.Info.Done)
-	require.False(t, get(asleepJob).Info.Done)
+	// Without start tokens a stale heartbeat still means dead.
+	asleepAlive := startToken(int64(os.Getppid())) != 0
+	require.Equal(t, !asleepAlive, get(asleepJob).Info.Done)
 
 	missing := get(missingJob)
 	require.Equal(t, shell.EndInterrupted, missing.EndReason)
@@ -149,7 +157,11 @@ func TestJobLifecycle_Recovery(t *testing.T) {
 
 	running, err := q.ListRunningBackgroundJobs(t.Context())
 	require.NoError(t, err)
-	require.Len(t, running, 2)
+	if asleepAlive {
+		require.Len(t, running, 2)
+	} else {
+		require.Len(t, running, 1)
+	}
 
 	instances, err := q.ListAnvilInstances(t.Context())
 	require.NoError(t, err)
@@ -157,7 +169,11 @@ func TestJobLifecycle_Recovery(t *testing.T) {
 	for _, inst := range instances {
 		ids = append(ids, inst.ID)
 	}
-	require.ElementsMatch(t, []string{"fresh", "asleep", l.store.InstanceID()}, ids)
+	want := []string{"fresh", l.store.InstanceID()}
+	if asleepAlive {
+		want = append(want, "asleep")
+	}
+	require.ElementsMatch(t, want, ids)
 }
 
 func TestJobLifecycle_RetentionByAge(t *testing.T) {

@@ -267,7 +267,7 @@ func (c *coordinator) runningElsewhere(ctx context.Context, childID, handle stri
 	}
 	for _, call := range calls {
 		if call.SessionID == childID && call.State == session.SubagentCallRunning &&
-			call.InstanceID != c.instanceID && !jobstore.InstanceDead(call.InstanceID, call.Pid, call.InstanceStartToken, c.instanceID) {
+			call.InstanceID != c.instanceID && !jobstore.InstanceDead(call.InstanceID, call.Pid, call.InstanceStartToken, false, c.instanceID) {
 			return fmt.Sprintf("Subagent %s is running in the background in another Anvil process; resume it there, or after its result arrives.", handle)
 		}
 	}

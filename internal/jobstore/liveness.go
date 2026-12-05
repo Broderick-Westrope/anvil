@@ -5,12 +5,17 @@ import "os"
 // InstanceDead reports whether the Anvil instance instanceID, recorded as
 // running in pid with start token token (StartToken; 0 when unknown), has
 // exited, as seen from the instance selfID. Every process sharing the
-// database runs on this host, so the pid says it. A stale heartbeat
-// doesn't: after a laptop sleep every heartbeat is stale at once. This
-// process's own pid under another instance ID is dead, because
+// database runs on this host, so the pid says it; a stale heartbeat alone
+// doesn't, since after a laptop sleep every heartbeat is stale at once.
+// This process's own pid under another instance ID is dead, because
 // /reload-instance replaces the process and keeps its pid. A pid whose
 // process has another start token was reused, such as after a reboot.
-func InstanceDead(instanceID string, pid int, token int64, selfID string) bool {
+// Without a token to compare (rows from older builds, or platforms
+// without StartToken, such as Windows), a running pid counts as the
+// instance only while heartbeatStale is false, so a reused pid can't keep
+// a dead instance alive for good. Pass false when the heartbeat isn't
+// known.
+func InstanceDead(instanceID string, pid int, token int64, heartbeatStale bool, selfID string) bool {
 	if pid <= 0 {
 		return true
 	}
@@ -21,7 +26,10 @@ func InstanceDead(instanceID string, pid int, token int64, selfID string) bool {
 		return true
 	}
 	current, ok := StartToken(pid)
-	return ok && token != 0 && current != token
+	if !ok || token == 0 {
+		return heartbeatStale
+	}
+	return current != token
 }
 
 // SelfStartToken is this process's start token, or 0 when unknown.
