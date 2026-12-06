@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"charm.land/fantasy"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/session"
@@ -67,6 +69,9 @@ type subAgentParams struct {
 	// OnSession, when set, is called with the child session's ID before
 	// the agent runs, for custom session configuration.
 	OnSession func(sessionID string)
+	// Background asks for the call to report through a notice instead of
+	// its tool result, when the session can receive one.
+	Background bool
 }
 
 // childSession describes the session a subagent runs in.
@@ -124,10 +129,16 @@ func (c *coordinator) rollUpChildCost(ctx context.Context, childID, callID strin
 }
 
 // errSubAgentRun marks a failure the task tool reports back to the model
-// as a tool error rather than failing the tool call.
-type errSubAgentRun struct{ msg string }
+// as a tool error rather than failing the tool call. cause, when set, is
+// what cancelled the call.
+type errSubAgentRun struct {
+	msg   string
+	cause error
+}
 
 func (e errSubAgentRun) Error() string { return e.msg }
+
+func (e errSubAgentRun) Unwrap() error { return e.cause }
 
 // taskCall is one task tool call: a new subagent or a resume, holding the
 // lease on its child session from start to final result.
@@ -143,6 +154,14 @@ type taskCall struct {
 	// costCall is the call charged the child's cost: id for task calls,
 	// "" for callers without call links.
 	costCall string
+	// background marks a call that reports through a notice.
+	background bool
+	// unreadFollowUps are follow-ups the call ended without delivering.
+	unreadFollowUps []string
+	// replies are the attempts' replies, in order. An attempt that ends
+	// with steers or follow-ups still to deliver keeps its reply, so the
+	// next one doesn't replace it in the result.
+	replies []string
 }
 
 // runSubAgent runs a task call in its child session and returns the
@@ -150,6 +169,49 @@ type taskCall struct {
 // same child automatically; every response ends with the subagent's
 // handle so the caller can resume it.
 func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (fantasy.ToolResponse, error) {
+	ignoredBackground := false
+	if params.Background {
+		if c.backgroundAvailable(ctx, params.SessionID) {
+			return c.runSubAgentInBackground(ctx, params)
+		}
+		ignoredBackground = true
+	}
+	tc, child, kind := c.newTaskCall(params)
+
+	callCtx, cancelCall := context.WithCancelCause(ctx)
+	defer cancelCall(nil)
+	lease, refusal := c.acquireOrFollowUp(ctx, tc, child.ID, cancelCall)
+	if lease == nil {
+		return refusal, nil
+	}
+	defer c.leases.release(lease)
+	tc.lease = lease
+
+	handedOff, err := c.inChildSession(callCtx, child, func(ctx context.Context, sessionID string) error {
+		if err := c.recordTaskCall(ctx, tc, sessionID, kind); err != nil {
+			return err
+		}
+		return c.runTaskAttempts(ctx, tc, sessionID)
+	})
+	c.finaliseLease(ctx, tc, err)
+	if child.CallID != "" {
+		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subagentCostTimeout)
+		finishErr := c.sessions.FinishSubagentCall(finishCtx, tc.id)
+		if finishErr != nil {
+			slog.Warn("Failed to record the end of a task call", "call", tc.id, "error", finishErr)
+		}
+		cancel()
+	}
+	resp, err := tc.response(err, handedOff)
+	if err == nil && ignoredBackground {
+		resp.Content = foregroundNote + "\n\n" + resp.Content
+	}
+	return resp, err
+}
+
+// newTaskCall describes the call params asks for and the child session it
+// runs in.
+func (c *coordinator) newTaskCall(params subAgentParams) (*taskCall, childSession, session.SubagentCallKind) {
 	callID := c.sessions.CreateAgentToolSessionID(params.AgentMessageID, params.ToolCallID)
 	child := childSession{ID: callID, ParentID: params.SessionID, Title: params.SessionTitle, OnCreate: params.OnSession}
 	kind := session.SubagentCallNew
@@ -161,46 +223,105 @@ func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (f
 	if params.AgentType != "" {
 		child.CallID, tc.costCall = callID, callID
 	}
+	return tc, child, kind
+}
 
-	callCtx, cancelCall := context.WithCancelCause(ctx)
-	defer cancelCall(nil)
-	lease, err := c.leases.acquire(child.ID, callID, cancelCall)
+// followUpFinalisingWait bounds how long a resume waits for a call that's
+// building its result to release the child.
+const followUpFinalisingWait = 10 * time.Second
+
+// acquireOrFollowUp leases the child to tc. When another call is running
+// there and tc resumes it, tc's prompt goes to that call as a follow-up
+// instead, and it returns no lease and the tool response. A call already
+// building its result is waited for, so the resume runs once it ends.
+func (c *coordinator) acquireOrFollowUp(ctx context.Context, tc *taskCall, childID string, cancelCall context.CancelCauseFunc) (*subagentLease, fantasy.ToolResponse) {
+	for {
+		lease, err := c.leases.acquire(childID, tc.params.SessionID, tc.id, cancelCall)
+		if err == nil {
+			if tc.params.Resume != nil {
+				if refusal := c.runningElsewhere(ctx, childID, tc.handle); refusal != "" {
+					c.leases.release(lease)
+					return nil, fantasy.NewTextErrorResponse(refusal + "\n\nsubagent_id: " + tc.handle)
+				}
+			}
+			return lease, fantasy.ToolResponse{}
+		}
+		if tc.params.Resume == nil {
+			// A new call's child session is its own, so only a repeated
+			// tool call ID gets here.
+			return nil, fantasy.NewTextErrorResponse("This task call is already running.")
+		}
+		// A lease released since the acquire leaves nothing to wait for, so
+		// the next acquire takes the child.
+		running := c.leases.get(childID)
+		if running != nil {
+			if running.followUp(tc.params.Prompt) == nil {
+				return nil, fantasy.NewTextResponse(fmt.Sprintf(
+					"Subagent %s is still running, so your message was queued for it. It reads the message at its next step, and its result will show what it did with it.\n\nsubagent_id: %s",
+					tc.handle, tc.handle))
+			}
+			select {
+			case <-running.done:
+			case <-ctx.Done():
+				return nil, fantasy.NewTextErrorResponse("Cancelled while waiting for subagent " + tc.handle + " to finish.")
+			case <-time.After(followUpFinalisingWait):
+				return nil, fantasy.NewTextErrorResponse(fmt.Sprintf(
+					"Subagent %s is finishing; resume it after its result arrives.\n\nsubagent_id: %s", tc.handle, tc.handle))
+			}
+		}
+	}
+}
+
+// runningElsewhere says why handle's child can't be resumed when a live
+// Anvil process other than this one may be running a background call in
+// it, which this process's leases can't see; "" when none is.
+func (c *coordinator) runningElsewhere(ctx context.Context, childID, handle string) string {
+	calls, err := c.sessions.ListPendingBackgroundCalls(ctx)
 	if err != nil {
-		return fantasy.NewTextErrorResponse(fmt.Sprintf("Subagent %s is running. Resume it after its current task call returns.\n\nsubagent_id: %s", tc.handle, tc.handle)), nil
+		return fmt.Sprintf("Couldn't check whether another Anvil process is running subagent %s: %s. Try again.", handle, err)
 	}
-	defer c.leases.release(lease)
-	tc.lease = lease
-
-	handedOff, err := c.inChildSession(callCtx, child, func(ctx context.Context, sessionID string) error {
-		if err := c.recordTaskCall(ctx, tc, sessionID, kind); err != nil {
-			return err
+	for _, call := range calls {
+		if call.SessionID == childID && call.State == session.SubagentCallRunning &&
+			call.InstanceID != c.instanceID && !jobstore.InstanceDead(call.InstanceID, call.Pid, call.InstanceStartToken, jobstore.HeartbeatUnknown, c.instanceID) {
+			return fmt.Sprintf("Subagent %s is running in the background in another Anvil process; resume it there, or after its result arrives.", handle)
 		}
-		return c.runTaskAttempts(ctx, tc, sessionID)
-	})
-	if undelivered := lease.finalise(); len(undelivered) > 0 {
-		root := cmp.Or(tools.GetRootSessionFromContext(ctx), params.SessionID)
-		c.handBackSteers(root, child.ID, undelivered, err)
 	}
-	if child.CallID != "" {
-		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subagentCostTimeout)
-		if finishErr := c.sessions.FinishSubagentCall(finishCtx, callID); finishErr != nil {
-			slog.Warn("Failed to record the end of a task call", "call", callID, "error", finishErr)
-		}
-		cancel()
-	}
+	return ""
+}
 
+// finaliseLease stops the call taking messages. Human steers it never
+// delivered go back to the human; follow-ups are listed in its result.
+func (c *coordinator) finaliseLease(ctx context.Context, tc *taskCall, callErr error) {
+	var steers []message.InjectionContent
+	for _, inj := range tc.lease.finalise() {
+		if inj.Kind == message.InjectionKindFollowUp {
+			tc.unreadFollowUps = append(tc.unreadFollowUps, inj.Text)
+		} else {
+			steers = append(steers, inj)
+		}
+	}
+	if len(steers) > 0 {
+		root := cmp.Or(tools.GetRootSessionFromContext(ctx), tc.params.SessionID)
+		c.handBackSteers(root, tc.lease.childID, steers, callErr)
+	}
+}
+
+// response is the tool response of a call that ended with err, having
+// handed handedOff to its parent. Every response ends with the subagent's
+// handle, when it has one, so the caller can resume it.
+func (tc *taskCall) response(err error, handedOff string) (fantasy.ToolResponse, error) {
 	var runErr errSubAgentRun
 	if err != nil && !errors.As(err, &runErr) && tc.handle != "" {
 		// The subagent exists, so the orchestrator gets its handle to
 		// resume it, rather than a failed tool call.
-		err = errSubAgentRun{fmt.Sprintf("Failed to run subagent: %s", err)}
+		err = errSubAgentRun{msg: fmt.Sprintf("Failed to run subagent: %s", err)}
 	}
 	var resp fantasy.ToolResponse
 	if errors.As(err, &runErr) {
 		resp = fantasy.NewTextErrorResponse(runErr.msg)
 	} else if err != nil {
 		if handedOff != "" {
-			slog.Warn("Subagent jobs handed off after error", "parent_session", params.SessionID, "inventory", handedOff)
+			slog.Warn("Subagent jobs handed off after error", "parent_session", tc.params.SessionID, "inventory", handedOff)
 		}
 		return fantasy.ToolResponse{}, err
 	} else if tc.output == "" {
@@ -214,8 +335,11 @@ func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (f
 	if handedOff != "" {
 		resp.Content += "\n\n" + handedOff
 	}
-	if summary := injectionSummary(lease.deliveredInjections()); summary != "" {
+	if summary := injectionSummary(tc.lease.deliveredInjections()); summary != "" {
 		resp.Content += "\n\n" + summary
+	}
+	if len(tc.unreadFollowUps) > 0 {
+		resp.Content += "\n\nFollow-ups the subagent never read:\n- " + strings.Join(tc.unreadFollowUps, "\n- ")
 	}
 	if tc.handle != "" {
 		resp.Content += "\n\nsubagent_id: " + tc.handle
@@ -245,7 +369,13 @@ func (c *coordinator) recordTaskCall(ctx context.Context, tc *taskCall, sessionI
 		}
 		tc.handle = sub.Handle
 	}
-	if err := c.sessions.CreateSubagentCall(ctx, session.SubagentCall{ID: tc.id, SessionID: sessionID, Kind: kind}); err != nil {
+	link := session.SubagentCall{ID: tc.id, SessionID: sessionID, Kind: kind}
+	if tc.background {
+		link.Background, link.State, link.InstanceID, link.Pid = true, session.SubagentCallRunning, c.instanceID, os.Getpid()
+		link.InstanceStartToken = jobstore.SelfStartToken
+	}
+	err := c.sessions.CreateSubagentCall(ctx, link)
+	if err != nil {
 		return fmt.Errorf("link task call to subagent: %w", err)
 	}
 	return nil
@@ -265,10 +395,10 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 	for {
 		call, err := c.subAgentCall(ctx, tc.params.Agent, sessionID, next.Prompt)
 		if err != nil {
-			tc.lease.restore(humanSteers(next.Injections))
+			tc.lease.restore(returnable(next.Injections))
 		}
 		if errors.Is(err, errRefreshSubAgentModels) {
-			return errSubAgentRun{"Failed to " + err.Error()}
+			return errSubAgentRun{msg: "Failed to " + err.Error()}
 		}
 		if err != nil {
 			return err
@@ -287,11 +417,12 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 		} else if runErr != nil {
 			// The turn never persisted its message, so steers it carried
 			// weren't delivered.
-			tc.lease.restore(humanSteers(next.Injections))
+			tc.lease.restore(returnable(next.Injections))
 		}
 
 		if runErr == nil {
 			if steers := tc.lease.finaliseOrTake(); len(steers) > 0 {
+				tc.keepReply(result)
 				next = SessionAgentCall{Injections: steers}
 				continue
 			}
@@ -300,7 +431,8 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 			if ctx.Err() != nil {
 				return tc.failure(ctx, ctx.Err())
 			}
-			tc.output = subAgentOutput(result)
+			tc.keepReply(result)
+			tc.output = strings.Join(tc.replies, "\n\n")
 			return nil
 		}
 		if errors.Is(runErr, errLocalPersistence) {
@@ -326,6 +458,13 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 	}
 }
 
+// keepReply adds an attempt's reply to the call's result.
+func (tc *taskCall) keepReply(result *fantasy.AgentResult) {
+	if out := subAgentOutput(result); out != "" {
+		tc.replies = append(tc.replies, out)
+	}
+}
+
 // waitBeforeResume waits out a retry backoff. An interrupt ends the wait
 // early; cancelling the call ends it with the call's error.
 func waitBeforeResume(ctx context.Context, lease *subagentLease, delay time.Duration) error {
@@ -341,16 +480,23 @@ func waitBeforeResume(ctx context.Context, lease *subagentLease, delay time.Dura
 	}
 }
 
-// humanSteers returns the steers among injections, which go back to the
-// human when they aren't delivered.
-func humanSteers(injections []message.InjectionContent) []message.InjectionContent {
-	var steers []message.InjectionContent
+// returnedOnFailure reports whether inj goes back to the lease when the
+// attempt carrying it fails to deliver it: a human steer or an
+// orchestrator follow-up. Others are the call's own and are rebuilt.
+func returnedOnFailure(inj message.InjectionContent) bool {
+	return inj.Source == message.InjectionSourceHuman || inj.Kind == message.InjectionKindFollowUp
+}
+
+// returnable returns the injections that go back to the lease when they
+// aren't delivered.
+func returnable(injections []message.InjectionContent) []message.InjectionContent {
+	var back []message.InjectionContent
 	for _, inj := range injections {
-		if inj.Source == message.InjectionSourceHuman {
-			steers = append(steers, inj)
+		if returnedOnFailure(inj) {
+			back = append(back, inj)
 		}
 	}
-	return steers
+	return back
 }
 
 // injection returns a run that starts with inj, recorded against the call.
@@ -367,9 +513,7 @@ func (tc *taskCall) injection(inj message.InjectionContent) SessionAgentCall {
 // attempt had already delivered them.
 func (tc *taskCall) afterInterrupt(interrupted SessionAgentCall, accepted bool) SessionAgentCall {
 	if !accepted {
-		rest := slices.DeleteFunc(slices.Clone(interrupted.Injections), func(inj message.InjectionContent) bool {
-			return inj.Source == message.InjectionSourceHuman
-		})
+		rest := slices.DeleteFunc(slices.Clone(interrupted.Injections), returnedOnFailure)
 		if len(interrupted.Injections) == 0 || len(rest) > 0 {
 			return SessionAgentCall{Prompt: interrupted.Prompt, Injections: rest}
 		}
@@ -385,16 +529,20 @@ func (tc *taskCall) afterInterrupt(interrupted SessionAgentCall, accepted bool) 
 // failure returns the tool error for a call that ended with err.
 func (tc *taskCall) failure(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
-		if errors.Is(context.Cause(ctx), errCancelledByHuman) {
-			return errSubAgentRun{"Subagent cancelled by human."}
+		cause := context.Cause(ctx)
+		switch {
+		case errors.Is(cause, errCancelledByHuman):
+			return errSubAgentRun{msg: "Subagent cancelled by human.", cause: cause}
+		case errors.Is(cause, errAnvilExiting):
+			return errSubAgentRun{msg: interruptedText(tc.handle), cause: cause}
 		}
-		return errSubAgentRun{"Subagent cancelled by parent or run cancel."}
+		return errSubAgentRun{msg: "Subagent cancelled by parent or run cancel.", cause: cause}
 	}
 	msg := fmt.Sprintf("Failed to generate response: %s", err)
 	if attempts := len(tc.recoveries) + 1; attempts > 1 {
 		msg += fmt.Sprintf(" (after %d attempts)", attempts)
 	}
-	return errSubAgentRun{msg}
+	return errSubAgentRun{msg: msg}
 }
 
 // recoveryLine summarises the transient failures a successful call
@@ -412,13 +560,13 @@ func (tc *taskCall) recoveryLine() string {
 }
 
 // injectionSummary lists what was injected into the child during the call.
-// The orchestrator's own resume prompt is left out. The list comes from
-// what the call persisted, not from the model's context, so compaction
-// can't drop entries.
+// The orchestrator's own resume prompt is left out; its follow-ups aren't.
+// The list comes from what the call persisted, not from the model's
+// context, so compaction can't drop entries.
 func injectionSummary(delivered []message.InjectionContent) string {
 	var lines []string
 	for _, inj := range delivered {
-		if inj.Source != message.InjectionSourceOrchestrator {
+		if inj.Kind != message.InjectionKindResume {
 			lines = append(lines, "- "+injectionSummaryLine(inj))
 		}
 	}
@@ -440,6 +588,8 @@ func injectionSummaryLine(inj message.InjectionContent) string {
 		return "harness: asked to fix diagrams that don't render"
 	case message.InjectionKindSteer:
 		return "human (steer): " + inj.Text
+	case message.InjectionKindFollowUp:
+		return "orchestrator (follow-up): " + inj.Text
 	default:
 		// An unknown kind is labelled by its source, so nothing passes as
 		// a human message.

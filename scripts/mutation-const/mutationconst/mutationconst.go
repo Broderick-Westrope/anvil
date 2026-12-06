@@ -8,9 +8,13 @@
 // however well the code is tested. scripts/mutation-check.sh uses this to
 // set those aside.
 //
+// Files whose build constraints leave them out on the platform the check
+// runs on (an _windows.go file on Linux) are never compiled into the tests
+// there, so every mutant in them is NOT COVERED too.
+//
 // Run reads gremlins survivors as tab-separated lines (file, line, column,
-// status, mutation) and writes each line back prefixed with "const",
-// "case" or "keep" and a tab. Only NOT COVERED mutants can be set aside;
+// status, mutation) and writes each line back prefixed with "build",
+// "const", "case" or "keep" and a tab. Only NOT COVERED mutants can be set aside;
 // anything it cannot parse is kept, so the gate stays strict.
 //
 // The logic lives outside package main because gremlins finds a mutant's
@@ -22,10 +26,12 @@ import (
 	"bufio"
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"io"
 	"math"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -110,10 +116,19 @@ func labelFor(line string, cache map[string][]region, failed map[string]bool, re
 }
 
 // regionsOf finds the regions of path that Go coverage never instruments:
-// package-level const declarations (labelled "const", whole lines), and
+// the whole file when its build constraints leave it out on this platform
+// (labelled "build"), since its tests can't even compile it here;
+// package-level const declarations (labelled "const", whole lines); and
 // the expressions in switch case lists (labelled "case"), which sit
 // between the case keyword and the colon, outside every coverage block.
 func regionsOf(path string) ([]region, error) {
+	matches, err := build.Default.MatchFile(filepath.Dir(path), filepath.Base(path))
+	if err != nil {
+		return nil, err
+	}
+	if !matches {
+		return []region{{label: "build", from: pos{1, 0}, to: pos{math.MaxInt, math.MaxInt}}}, nil
+	}
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
 	if err != nil {

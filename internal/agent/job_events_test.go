@@ -313,18 +313,18 @@ func TestJobEvents_SixEventsSplitAcrossSteps(t *testing.T) {
 	require.NotContains(t, step2[1], "more pending")
 }
 
-// failingJobEventMessages fails Create for job_event messages.
+// failingJobEventMessages fails to create job_event messages.
 type failingJobEventMessages struct {
 	message.Service
 }
 
 var errJobEventCreate = errors.New("job event create failed")
 
-func (f failingJobEventMessages) Create(ctx context.Context, sessionID string, params message.CreateMessageParams) (message.Message, error) {
+func (f failingJobEventMessages) CreateClaimed(ctx context.Context, sessionID string, params message.CreateMessageParams, claim message.ClaimFunc) (message.Message, error) {
 	if params.MessageType == message.MessageTypeJobEvent {
 		return message.Message{}, errJobEventCreate
 	}
-	return f.Service.Create(ctx, sessionID, params)
+	return f.Service.CreateClaimed(ctx, sessionID, params, claim)
 }
 
 func TestJobEvents_CreateFailureLeavesEventsPending(t *testing.T) {

@@ -91,19 +91,16 @@ INSERT INTO anvil_instances (
     id,
     pid,
     started_at,
-    heartbeat_at
+    heartbeat_at,
+    start_token
 ) VALUES (
-    ?, ?, ?, ?
+    ?, ?, ?, ?, ?
 )
 ON CONFLICT (id) DO UPDATE SET
     pid = excluded.pid,
     started_at = excluded.started_at,
-    heartbeat_at = excluded.heartbeat_at;
-
--- name: TouchAnvilInstance :exec
-UPDATE anvil_instances
-SET heartbeat_at = ?
-WHERE id = ?;
+    heartbeat_at = excluded.heartbeat_at,
+    start_token = excluded.start_token;
 
 -- name: ListAnvilInstances :many
 SELECT *

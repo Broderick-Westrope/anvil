@@ -61,6 +61,11 @@ type Service interface {
 	// leaf, read in the same transaction, whatever params.ParentMessageID
 	// says.
 	AppendToLeaf(ctx context.Context, sessionID string, params CreateMessageParams) (Message, error)
+	// CreateClaimed runs claim in the transaction that creates the
+	// message, and stores the parts it returns as the message's. When
+	// claim returns no parts, or fails, the transaction rolls back and
+	// nothing is created; no parts returns ErrNothingClaimed.
+	CreateClaimed(ctx context.Context, sessionID string, params CreateMessageParams, claim ClaimFunc) (Message, error)
 	Update(ctx context.Context, message Message) error
 	Get(ctx context.Context, id string) (Message, error)
 	List(ctx context.Context, sessionID string) ([]Message, error)
@@ -322,6 +327,13 @@ func (s *service) forget(id string) {
 // ErrLeafMoved means CreateAtLeaf found the session's leaf had moved.
 var ErrLeafMoved = errors.New("session leaf moved")
 
+// ErrNothingClaimed means CreateClaimed's claim returned nothing to store.
+var ErrNothingClaimed = errors.New("nothing claimed")
+
+// ClaimFunc claims, in tx, what a message created by CreateClaimed
+// reports, and returns its parts.
+type ClaimFunc func(ctx context.Context, tx *sql.Tx) ([]ContentPart, error)
+
 // leafRule says how create treats the session's leaf before inserting.
 type leafRule int
 
@@ -335,22 +347,48 @@ const (
 )
 
 func (s *service) Create(ctx context.Context, sessionID string, params CreateMessageParams) (Message, error) {
-	return s.create(ctx, sessionID, leafAny, params)
+	return s.create(ctx, sessionID, leafAny, params, nil)
 }
 
 func (s *service) CreateAtLeaf(ctx context.Context, sessionID, leaf string, params CreateMessageParams) (Message, error) {
 	params.ParentMessageID = leaf
-	return s.create(ctx, sessionID, leafMustBeParent, params)
+	return s.create(ctx, sessionID, leafMustBeParent, params, nil)
 }
 
 func (s *service) AppendToLeaf(ctx context.Context, sessionID string, params CreateMessageParams) (Message, error) {
-	return s.create(ctx, sessionID, leafIsParent, params)
+	return s.create(ctx, sessionID, leafIsParent, params, nil)
+}
+
+func (s *service) CreateClaimed(ctx context.Context, sessionID string, params CreateMessageParams, claim ClaimFunc) (Message, error) {
+	return s.create(ctx, sessionID, leafAny, params, claim)
 }
 
 // create inserts the message and advances the session's leaf to it,
 // first checking or reading the leaf in the same transaction as rule
-// says.
-func (s *service) create(ctx context.Context, sessionID string, rule leafRule, params CreateMessageParams) (Message, error) {
+// says. A claim, when set, runs first in that transaction and supplies
+// the parts.
+func (s *service) create(ctx context.Context, sessionID string, rule leafRule, params CreateMessageParams, claim ClaimFunc) (Message, error) {
+	// Atomically create the message and advance the session's leaf
+	// pointer within a transaction. This ensures the leaf always
+	// tracks the latest message, including root messages (the first
+	// message in a session which has no parent).
+	var dbMessage db.Message
+	tx, txErr := s.conn.BeginTx(ctx, nil)
+	if txErr != nil {
+		return Message{}, fmt.Errorf("beginning transaction: %w", txErr)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	if claim != nil {
+		parts, err := claim(ctx, tx)
+		if err != nil {
+			return Message{}, err
+		}
+		if len(parts) == 0 {
+			return Message{}, ErrNothingClaimed
+		}
+		params.Parts = parts
+	}
 	if params.Role != Assistant && (params.MessageType == "" || params.MessageType == MessageTypeMessage) {
 		params.Parts = append(params.Parts, Finish{
 			Reason: "stop",
@@ -376,17 +414,6 @@ func (s *service) create(ctx context.Context, sessionID string, rule leafRule, p
 		ParentMessageID: sql.NullString{String: params.ParentMessageID, Valid: params.ParentMessageID != ""},
 		MessageType:     msgType,
 	}
-
-	// Atomically create the message and advance the session's leaf
-	// pointer within a transaction. This ensures the leaf always
-	// tracks the latest message, including root messages (the first
-	// message in a session which has no parent).
-	var dbMessage db.Message
-	tx, txErr := s.conn.BeginTx(ctx, nil)
-	if txErr != nil {
-		return Message{}, fmt.Errorf("beginning transaction: %w", txErr)
-	}
-	defer tx.Rollback() //nolint:errcheck
 
 	qtx := db.New(tx)
 	if rule != leafAny {

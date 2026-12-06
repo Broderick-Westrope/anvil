@@ -34,6 +34,8 @@ type fakeHost struct {
 	relayouts   int
 	// chatItems are the items shown in the root chat, in order.
 	chatItems []chat.MessageItem
+	// quitOpens counts the quit dialogs a feature asked for.
+	quitOpens int
 }
 
 func (*fakeHost) InvalidateDiagrams()        {}
@@ -57,6 +59,20 @@ func (h *fakeHost) RestoreToComposer(text string) {
 
 func (h *fakeHost) ShowChatItem(item chat.MessageItem) tea.Cmd {
 	h.chatItems = append(h.chatItems, item)
+	return nil
+}
+
+func (h *fakeHost) RootChatItem(id string) chat.MessageItem {
+	for _, item := range h.chatItems {
+		if item.ID() == id {
+			return item
+		}
+	}
+	return nil
+}
+
+func (h *fakeHost) OpenQuitDialog() tea.Cmd {
+	h.quitOpens++
 	return nil
 }
 

@@ -139,7 +139,12 @@ result.
   orchestrator can pass it to `task` as `resume` with a follow-up prompt,
   and the subagent carries on with its whole history, on the same agent
   and model. It can resume a subagent that finished, failed or was
-  cancelled, but not one that's still running.
+  cancelled. Resuming one that's still running queues the prompt as a
+  follow-up it reads at its next step.
+- **The orchestrator can run a subagent in the background** with
+  `run_in_background`. The call returns the `subagent_id` at once and the
+  result arrives later as a notice, so the orchestrator can keep talking
+  to you meanwhile. Subagents can't do this themselves.
 - **Messages can arrive mid-run.** A person steering from the drill-in
   view, the orchestrator resuming, and Anvil continuing after a failure
   all reach the agent as a user turn wrapped in

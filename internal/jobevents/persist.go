@@ -247,7 +247,7 @@ func (s *Store) load(ctx context.Context, q db.Querier, instanceID string) error
 	now := s.now()
 	live := make(map[string]bool, len(instances))
 	for _, inst := range instances {
-		if now.Sub(time.UnixMilli(inst.HeartbeatAt)) < jobstore.InstanceLiveWindow {
+		if !jobstore.InstanceRowDead(inst, now, instanceID) {
 			live[inst.ID] = true
 		}
 	}

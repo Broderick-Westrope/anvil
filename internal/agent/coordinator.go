@@ -152,6 +152,25 @@ type Coordinator interface {
 	// SubagentRunning reports whether a task call is running in
 	// childSessionID.
 	SubagentRunning(childSessionID string) bool
+	// AdoptBackgroundCalls takes over the background task calls of Anvil
+	// processes that died: a running call becomes interrupted and its
+	// parent gets a notice saying how to resume it; a finished call whose
+	// notice never reached its parent has it queued again.
+	AdoptBackgroundCalls(ctx context.Context)
+	// InterruptBackgroundTasks stops new background task calls, cancels
+	// the running ones and waits, until ctx ends, for each to record
+	// itself interrupted and queue its notice. Quit and reload call it;
+	// reopen lets background calls start again when a reload is
+	// abandoned.
+	InterruptBackgroundTasks(ctx context.Context) (reopen func())
+	// BackgroundRequester names the running background task call whose
+	// work goes on in sessionID: its own child session or one below it.
+	// It reads only memory, so the TUI may call it from Update; "" when
+	// there is none.
+	BackgroundRequester(sessionID string) string
+	// RunningBackgroundTasks lists the background task calls running for
+	// parentSessionID ("" for every session), oldest first.
+	RunningBackgroundTasks(parentSessionID string) []BackgroundTask
 	// SubagentPendingSteers lists the human steers accepted for
 	// childSessionID's running task call but not yet delivered.
 	SubagentPendingSteers(childSessionID string) []string
@@ -238,6 +257,18 @@ type coordinator struct {
 
 	// leases holds the child sessions task calls are running in.
 	leases subagentLeases
+	// background holds the running background task calls.
+	background backgroundCalls
+	// lifetime ends when Anvil does; background calls run under it.
+	lifetime context.Context
+	// instanceID names this process on background rows; interactive
+	// reports whether top-level sessions can be woken to receive their
+	// results. Nil interactive means background calls are unavailable.
+	instanceID  string
+	interactive func() bool
+	// endRowDelay is the wait between tries to record a background call's
+	// end; 0 means defaultEndRowDelay.
+	endRowDelay time.Duration
 	// retryDelays are the waits before each automatic resume of a run
 	// that failed transiently; nil means defaultRetryDelays.
 	retryDelays        []time.Duration
@@ -281,6 +312,7 @@ func NewCoordinator(
 	skillTracker := skills.NewTracker(activeSkills)
 
 	c := &coordinator{
+		lifetime:       ctx,
 		admission:      newAdmission(ctx),
 		runningSteps:   csync.NewMap[string, struct{}](),
 		cfg:            cfg,
@@ -834,8 +866,12 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 	// Only top-level sessions are woken, so only the orchestrator reports
 	// idleness.
 	var onIdle func(string)
+	var shellWakes func() bool
+	var backgroundTasks func(string) []BackgroundTask
 	if !isSubAgent {
 		onIdle = c.onIdle
+		shellWakes = c.jobWakeEnabled
+		backgroundTasks = c.RunningBackgroundTasks
 	}
 	result := NewSessionAgent(SessionAgentOptions{
 		admission:            c.admission,
@@ -855,6 +891,8 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 		ProviderConfig:       largeProviderCfg,
 		JobEvents:            c.jobEvents,
 		OnIdle:               onIdle,
+		ShellWakes:           shellWakes,
+		BackgroundTasks:      backgroundTasks,
 		UsageRecorder:        c.usageRecorder,
 		Secrets:              c.secrets,
 		AgentName:            agentName,
@@ -1365,8 +1403,10 @@ func (c *coordinator) ClearQueue(sessionID string) {
 	c.getOrchestrator().ClearQueue(sessionID)
 }
 
+// IsBusy reports whether any run is active or any background task call is
+// running, including one between attempts.
 func (c *coordinator) IsBusy() bool {
-	return c.getOrchestrator().IsBusy()
+	return c.background.count() > 0 || c.getOrchestrator().IsBusy()
 }
 
 // RunInSession implements Coordinator.

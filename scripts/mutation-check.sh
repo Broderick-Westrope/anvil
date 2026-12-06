@@ -118,11 +118,12 @@ survivors=$(jq -r '
 if [ -n "$survivors" ]; then
     classified=$(printf '%s\n' "$survivors" | go run "$(cd "$(dirname "$0")" && pwd)/mutation-const")
     survivors=$(printf '%s\n' "$classified" | grep $'^keep\t' | cut -f2- || true)
-    for kind in const case; do
+    for kind in build const case; do
         aside=$(printf '%s\n' "$classified" | grep "^$kind"$'\t' | cut -f2- || true)
         [ -n "$aside" ] || continue
         echo
         case "$kind" in
+        build) echo "Ignoring mutants in files this platform doesn't build (their tests can't run here):" ;;
         const) echo "Ignoring mutants on package-level constants (Go coverage cannot reach them):" ;;
         case) echo "Ignoring mutants in switch case conditions (Go coverage cannot reach them):" ;;
         esac

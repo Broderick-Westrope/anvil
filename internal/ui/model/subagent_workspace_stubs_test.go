@@ -31,3 +31,7 @@ func (w *uiTestWorkspace) AgentTakeReturnedSteers(string) []agent.SubagentSteers
 func (w *jobsWorkspace) AgentTakeReturnedSteers(string) []agent.SubagentSteersReturned { return nil }
 
 func (w *animWorkspace) AgentSubagentRunning(string) bool { return false }
+
+func (w *animWorkspace) GetSubagentCall(context.Context, string) (session.SubagentCall, error) {
+	return session.SubagentCall{}, sql.ErrNoRows
+}

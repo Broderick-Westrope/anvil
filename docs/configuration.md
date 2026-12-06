@@ -60,8 +60,10 @@ the `anvil` binary currently on disk, resuming the same session in the same
 terminal. Unlike **Reload Config & Plugins**, it applies everything: new code,
 MCP servers, LSPs, and the bouncer connection. It carries over unsent editor
 text, the yolo level, the bouncer mode, `--debug`, and `--data-dir`.
-Background jobs are stopped and attachments are dropped, so Anvil asks first
-when either would be lost, and it refuses while the agent is running. The new
+Background jobs are stopped, background subagents are interrupted (each
+parent gets a notice saying how to resume them, even if the reload then
+fails), and attachments are dropped, so Anvil asks first when any of these
+would be lost, and it refuses while a turn is running. The new
 binary is checked before the old one exits; if it still fails to start, the
 terminal shows a command that resumes where you were. A reload behaves like
 quitting and resuming by hand: the new process starts from the environment
@@ -516,7 +518,7 @@ them in `options.expanded_tools` (globs work, such as `"mcp_*"`).
 | `options.branch_summary.offer` | `"ask"` | When you rewind: `ask` which summarizer to summarize the branch you left with, `always` use the default one without asking, or `never` summarize. See [Summarize the branch you left](./sessions.md#summarize-the-branch-you-left). |
 | `options.auto_lsp` | `true` | Start language servers automatically from project markers like `go.mod` |
 | `options.progress` | `true` | Show the terminal's progress indicator during long operations |
-| `options.background_jobs.wake_on_event` | `false` | Start a turn in an idle session when one of its background jobs finishes |
+| `options.background_jobs.wake_on_event` | `false` | Start a turn in an idle session when one of its background shell jobs finishes. Finished background subagents wake an idle session either way |
 | `options.project_directory` | `.anvil` at the git root | Where project state (logs, workspace config) lives |
 | `options.disable_default_providers` | `false` | Ignore the built-in provider list and use only the providers you configure |
 

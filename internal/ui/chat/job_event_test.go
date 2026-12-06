@@ -38,7 +38,7 @@ func jobEventMessage(t *testing.T) *message.Message {
 		ID:          "notice-1",
 		Role:        message.User,
 		MessageType: message.MessageTypeJobEvent,
-		Parts:       []message.ContentPart{message.TextContent{Text: jobevents.FormatNotice(events, 1, now)}},
+		Parts:       []message.ContentPart{message.TextContent{Text: jobevents.FormatNotice(nil, events, 1, now)}},
 	}
 }
 
@@ -100,4 +100,101 @@ func TestUserMessageStillRendersAsUserItem(t *testing.T) {
 	require.Len(t, items, 1)
 	_, ok := items[0].(*UserMessageItem)
 	require.True(t, ok)
+}
+
+func TestJobEventMessageRendersChildResultsCollapsed(t *testing.T) {
+	t.Parallel()
+
+	sty := styles.TokyoNight()
+	text := jobevents.FormatNotice([]jobevents.ChildResult{{
+		Text: "- Subagent fixer-3a2f (fixer, \"Fix it\") completed:\n  All fixed.\n  subagent_id: fixer-3a2f",
+	}}, nil, 0, time.Now())
+	msg := &message.Message{
+		ID: "notice-2", Role: message.User, MessageType: message.MessageTypeJobEvent,
+		Parts: []message.ContentPart{message.TextContent{Text: text}},
+	}
+	item := ExtractMessageItems(&sty, msg, nil, ToolItemOptions{}, nil)[0].(*JobEventMessageItem)
+
+	out := ansi.Strip(item.Render(100))
+	require.Contains(t, out, `Subagent fixer-3a2f (fixer, "Fix it") completed:`)
+	require.NotContains(t, out, "Background subagent results")
+	require.NotContains(t, out, "All fixed.", "the result body is hidden when collapsed")
+	require.True(t, item.ToggleExpanded())
+	require.Contains(t, ansi.Strip(item.Render(100)), "All fixed.")
+}
+
+func TestChildResultIconShowsHowTheSubagentEnded(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+
+	tests := map[string]string{
+		"completed":   sty.Tool.IconSuccess.String(),
+		"failed":      sty.Tool.IconError.String(),
+		"interrupted": sty.Tool.IconError.String(),
+		"cancelled":   sty.Tool.IconCancelled.String(),
+	}
+	for state, icon := range tests {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			text := jobevents.FormatNotice([]jobevents.ChildResult{{
+				Text: "- Subagent fixer-3a2f (fixer, \"Fix it\") " + state + ":\n  Done.",
+			}}, nil, 0, time.Now())
+			msg := &message.Message{
+				ID: "notice", Role: message.User, MessageType: message.MessageTypeJobEvent,
+				Parts: []message.ContentPart{message.TextContent{Text: text}},
+			}
+			item := ExtractMessageItems(&sty, msg, nil, ToolItemOptions{}, nil)[0].(*JobEventMessageItem)
+
+			require.Contains(t, ansi.Strip(item.Render(100)), ansi.Strip(icon)+" Subagent fixer-3a2f")
+		})
+	}
+}
+
+func TestExpandedChildResultWrapsLongLines(t *testing.T) {
+	t.Parallel()
+
+	sty := styles.TokyoNight()
+	text := jobevents.FormatNotice([]jobevents.ChildResult{{
+		Text: "- Subagent fixer-3a2f (fixer, \"Fix it\") completed:\n  The first paragraph is far longer than the notice is wide, so it ends with the word omega.",
+	}}, nil, 0, time.Now())
+	msg := &message.Message{
+		ID: "notice-3", Role: message.User, MessageType: message.MessageTypeJobEvent,
+		Parts: []message.ContentPart{message.TextContent{Text: text}},
+	}
+	item := ExtractMessageItems(&sty, msg, nil, ToolItemOptions{}, nil)[0].(*JobEventMessageItem)
+	item.ToggleExpanded()
+
+	out := ansi.Strip(item.Render(50))
+	require.Contains(t, out, "omega.")
+	for line := range strings.SplitSeq(out, "\n") {
+		require.LessOrEqual(t, ansi.StringWidth(line), 50)
+	}
+}
+
+func TestJobEventMessageChildResultHeaderShowsItsStateIcon(t *testing.T) {
+	t.Parallel()
+
+	sty := styles.TokyoNight()
+	tests := map[string]string{
+		"completed":   sty.Tool.IconSuccess.String(),
+		"failed":      sty.Tool.IconError.String(),
+		"interrupted": sty.Tool.IconError.String(),
+		"cancelled":   sty.Tool.IconCancelled.String(),
+	}
+	for state, icon := range tests {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			text := jobevents.FormatNotice([]jobevents.ChildResult{{
+				Text: "- Subagent fixer-3a2f (fixer, \"Fix it\") " + state + ":\n  Done.",
+			}}, nil, 0, time.Now())
+			msg := &message.Message{
+				ID: "notice-4", Role: message.User, MessageType: message.MessageTypeJobEvent,
+				Parts: []message.ContentPart{message.TextContent{Text: text}},
+			}
+			item := ExtractMessageItems(&sty, msg, nil, ToolItemOptions{}, nil)[0].(*JobEventMessageItem)
+
+			out := ansi.Strip(item.Render(100))
+			require.Contains(t, out, ansi.Strip(icon)+` Subagent fixer-3a2f (fixer, "Fix it") `+state+":")
+		})
+	}
 }

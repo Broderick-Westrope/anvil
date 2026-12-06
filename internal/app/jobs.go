@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/db"
@@ -36,6 +37,14 @@ type jobLifecycle struct {
 	retention         time.Duration
 	maxLogBytes       int64
 
+	// startedAt is when this instance registered, in Unix ms.
+	startedAt int64
+	// onTick, when set, runs after every heartbeat, such as to adopt the
+	// background task calls of dead instances. It runs on its own
+	// goroutine, one pass at a time, so a slow pass never delays a beat.
+	onTick  atomic.Pointer[func(ctx context.Context)]
+	ticking atomic.Bool
+
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 }
@@ -60,13 +69,9 @@ func newJobLifecycle(q db.Querier, logDir string) (*jobLifecycle, error) {
 // Start registers this instance, recovers jobs left running by dead
 // instances, and starts the heartbeat and retention sweeper.
 func (l *jobLifecycle) Start(ctx context.Context) error {
-	now := l.now().UnixMilli()
-	if err := l.q.UpsertAnvilInstance(ctx, db.UpsertAnvilInstanceParams{
-		ID:          l.store.InstanceID(),
-		Pid:         int64(os.Getpid()),
-		StartedAt:   now,
-		HeartbeatAt: now,
-	}); err != nil {
+	l.startedAt = l.now().UnixMilli()
+	err := l.register(ctx)
+	if err != nil {
 		return fmt.Errorf("registering anvil instance: %w", err)
 	}
 	if err := l.recover(ctx); err != nil {
@@ -87,6 +92,35 @@ func (l *jobLifecycle) Stop() {
 	l.wg.Wait()
 }
 
+// register records this instance and a fresh heartbeat. It upserts, so a
+// row another process deleted while this one was asleep comes back.
+func (l *jobLifecycle) register(ctx context.Context) error {
+	return l.q.UpsertAnvilInstance(ctx, db.UpsertAnvilInstanceParams{
+		ID:          l.store.InstanceID(),
+		Pid:         int64(os.Getpid()),
+		StartedAt:   l.startedAt,
+		StartToken:  jobstore.SelfStartToken,
+		HeartbeatAt: l.now().UnixMilli(),
+	})
+}
+
+// setOnTick sets the function run on every heartbeat.
+func (l *jobLifecycle) setOnTick(fn func(ctx context.Context)) {
+	l.onTick.Store(&fn)
+}
+
+// tick starts an onTick pass on its own goroutine, unless one is running.
+func (l *jobLifecycle) tick(ctx context.Context) {
+	fn := l.onTick.Load()
+	if fn == nil || !l.ticking.CompareAndSwap(false, true) {
+		return
+	}
+	l.wg.Go(func() {
+		defer l.ticking.Store(false)
+		(*fn)(ctx)
+	})
+}
+
 func (l *jobLifecycle) heartbeat(ctx context.Context) {
 	ticker := time.NewTicker(l.heartbeatInterval)
 	defer ticker.Stop()
@@ -95,12 +129,11 @@ func (l *jobLifecycle) heartbeat(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := l.q.TouchAnvilInstance(ctx, db.TouchAnvilInstanceParams{
-				HeartbeatAt: l.now().UnixMilli(),
-				ID:          l.store.InstanceID(),
-			}); err != nil && ctx.Err() == nil {
+			err := l.register(ctx)
+			if err != nil && ctx.Err() == nil {
 				slog.Warn("Failed to record Anvil instance heartbeat", "error", err)
 			}
+			l.tick(ctx)
 		}
 	}
 }
@@ -120,9 +153,10 @@ func (l *jobLifecycle) sweepLoop(ctx context.Context) {
 	}
 }
 
-// recover marks running jobs as interrupted when their instance's
-// heartbeat is stale or the instance row is gone, and removes stale
-// instance rows.
+// recover marks running jobs as interrupted when their instance is dead
+// (jobstore.InstanceDead) after its heartbeat went stale, or its row is
+// gone, and removes dead instances' rows. A stale heartbeat alone isn't
+// enough: after a laptop sleep every live process's heartbeat is stale.
 func (l *jobLifecycle) recover(ctx context.Context) error {
 	now := l.now()
 	instances, err := l.q.ListAnvilInstances(ctx)
@@ -136,7 +170,9 @@ func (l *jobLifecycle) recover(ctx context.Context) error {
 			continue
 		}
 		heartbeat := time.UnixMilli(inst.HeartbeatAt)
-		if now.Sub(heartbeat) < jobstore.InstanceLiveWindow {
+		// Recovery waits for a stale heartbeat even when the pid already
+		// says dead, as it always has.
+		if now.Sub(heartbeat) < jobstore.InstanceLiveWindow || !jobstore.InstanceRowDead(inst, now, l.store.InstanceID()) {
 			continue
 		}
 		if err := l.markInterrupted(ctx, inst.ID, heartbeat); err != nil {

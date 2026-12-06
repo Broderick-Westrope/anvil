@@ -92,6 +92,9 @@ type SessionAgentCall struct {
 	// wake marks a run started by RunWake: it begins with a job notice
 	// instead of a user prompt.
 	wake bool
+	// wakeExempt marks a wake for a finished child result, which counts
+	// toward maxExemptWakes instead of the wake cap.
+	wakeExempt bool
 
 	// Injections, when set, start the run instead of a user prompt: they
 	// are persisted as one subagent_injection message, and Prompt becomes
@@ -167,6 +170,12 @@ type sessionAgent struct {
 	notify               pubsub.Publisher[notify.Notification]
 	providerConfig       *csync.Value[config.ProviderConfig]
 	jobEvents            *jobevents.Store
+	// shellWakes reports whether shell job events may wake the session;
+	// nil means they may.
+	shellWakes func() bool
+	// backgroundTasks lists a session's running background task calls;
+	// nil means it has none.
+	backgroundTasks func(sessionID string) []BackgroundTask
 
 	admission *admission
 	onIdle    func(sessionID string)
@@ -193,7 +202,10 @@ type sessionAgent struct {
 	summarizing     *csync.Map[string, *submissionOwner]
 	// wakeCounts counts consecutive wake runs since the last user run;
 	// wakeSuppressed marks sessions canceled since the last user run.
-	wakeCounts     *csync.Map[string, int]
+	wakeCounts *csync.Map[string, int]
+	// exemptWakes counts the session's wakes for finished background
+	// results since the last user run.
+	exemptWakes    *csync.Map[string, int]
 	wakeSuppressed *csync.Map[string, bool]
 
 	// backgroundJobs tracks fire-and-forget goroutines spawned by Run
@@ -238,6 +250,13 @@ type SessionAgentOptions struct {
 	// OnIdle, when non-nil, is called after a run or summary finishes
 	// with nothing queued for the session. It must not block.
 	OnIdle func(sessionID string)
+	// ShellWakes reports whether shell job events may wake an idle
+	// session; nil means they may. Finished child results wake it either
+	// way.
+	ShellWakes func() bool
+	// BackgroundTasks lists a session's running background task calls,
+	// for its compaction summary; nil means it has none.
+	BackgroundTasks func(sessionID string) []BackgroundTask
 	// UsageRecorder records per-response cache usage; nil disables it.
 	UsageRecorder *cacheusage.Recorder
 	// AgentName and WorkingDir label recorded usage rows.
@@ -280,6 +299,8 @@ func NewSessionAgent(
 		admission:            opts.admission,
 		jobEvents:            opts.JobEvents,
 		onIdle:               opts.OnIdle,
+		shellWakes:           opts.ShellWakes,
+		backgroundTasks:      opts.BackgroundTasks,
 		usageRecorder:        opts.UsageRecorder,
 		secrets:              opts.Secrets,
 		agentName:            opts.AgentName,
@@ -288,6 +309,7 @@ func NewSessionAgent(
 		dispatchLocks:        make(map[string]*dispatchLock),
 		summarizing:          csync.NewMap[string, *submissionOwner](),
 		wakeCounts:           csync.NewMap[string, int](),
+		exemptWakes:          csync.NewMap[string, int](),
 		wakeSuppressed:       csync.NewMap[string, bool](),
 	}
 }
@@ -522,10 +544,23 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 		return nil, ErrSessionMissing
 	}
 	unlock := a.lockDispatch(call.SessionID)
+	// A finished child result the parent asked for is neither chatter
+	// the cap guards against nor work a cancel should stop.
+	exemptCount, _ := a.exemptWakes.Get(call.SessionID)
+	childResult := a.jobEvents != nil && a.jobEvents.HasWakingResult(call.SessionID)
+	exempt := childResult && exemptCount < maxExemptWakes
 	owner, err := a.admission.claimIdle(ctx, call.SessionID, func() error {
+		if eligible != nil && !eligible() {
+			return ErrWakeNotAllowed
+		}
+		if exempt {
+			return nil
+		}
 		if suppressed, _ := a.wakeSuppressed.Get(call.SessionID); suppressed ||
 			a.wakeCount(call.SessionID) >= maxConsecutiveWakes ||
-			(eligible != nil && !eligible()) {
+			// The shell option is about shell jobs: past the exempt
+			// cap, child results follow the ordinary cap and Esc.
+			(!childResult && a.shellWakes != nil && !a.shellWakes()) {
 			return ErrWakeNotAllowed
 		}
 		return nil
@@ -534,10 +569,14 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 		unlock()
 		return nil, err
 	}
-	a.wakeCounts.Set(call.SessionID, a.wakeCount(call.SessionID)+1)
+	if exempt {
+		a.exemptWakes.Set(call.SessionID, exemptCount+1)
+	} else {
+		a.wakeCounts.Set(call.SessionID, a.wakeCount(call.SessionID)+1)
+	}
 	unlock()
 
-	call.wake = true
+	call.wake, call.wakeExempt = true, exempt
 	call.Prompt = ""
 	call.Attachments = nil
 	call.state = &runState{}
@@ -551,13 +590,18 @@ func (a *sessionAgent) wakeCount(sessionID string) int {
 	return n
 }
 
-// refundWake returns a wake that delivered nothing to the session's
-// budget.
-func (a *sessionAgent) refundWake(sessionID string) {
+// refundWake returns a wake that delivered nothing to the budget it came
+// from: the exempt one for a child result's wake, else the shell cap.
+func (a *sessionAgent) refundWake(sessionID string, exempt bool) {
 	unlock := a.lockDispatch(sessionID)
 	defer unlock()
-	if n := a.wakeCount(sessionID); n > 0 {
-		a.wakeCounts.Set(sessionID, n-1)
+	counts := a.wakeCounts
+	if exempt {
+		counts = a.exemptWakes
+	}
+	n, _ := counts.Get(sessionID)
+	if n > 0 {
+		counts.Set(sessionID, n-1)
 	}
 }
 
@@ -709,6 +753,9 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	summaryText := compactionMsg.Content().Text
 	summaryText = appendBackgroundJobsSection(summaryText,
 		shell.GetBackgroundShellManager().ListBySession(sessionID), time.Now())
+	if a.backgroundTasks != nil {
+		summaryText = appendBackgroundTasksSection(summaryText, a.backgroundTasks(sessionID), time.Now())
+	}
 	compactionMsg.Parts = []message.ContentPart{
 		message.CompactionContent{
 			Summary:          summaryText,

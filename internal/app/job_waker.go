@@ -20,8 +20,13 @@ import (
 type jobWaker struct {
 	store    *jobevents.Store
 	sessions sessionGetter
-	enabled  atomic.Bool
-	closed   atomic.Bool
+	// enabled is set when the interactive TUI runs, so sessions can be
+	// woken at all; finished background subagent results wake them.
+	enabled atomic.Bool
+	// shellWakes lets shell job events wake sessions too, as
+	// options.background_jobs.wake_on_event says.
+	shellWakes atomic.Bool
+	closed     atomic.Bool
 	// lifetime bounds every wake run and is canceled by close, so a wake
 	// waiting for run admission (coordinator Pause) returns at shutdown.
 	lifetime context.Context
@@ -184,6 +189,16 @@ func (w *jobWaker) eligible(sessionID string) bool {
 	return open && state.idle()
 }
 
+// hasWakingNotice reports whether the session has a pending notice that
+// may wake it.
+func (w *jobWaker) hasWakingNotice(sessionID string) bool {
+	if w.store.Holding(sessionID) {
+		// Nothing can be delivered yet; completing the result signals.
+		return false
+	}
+	return w.store.HasWakingResult(sessionID) || (w.shellWakes.Load() && w.store.HasPending(sessionID))
+}
+
 func (w *jobWaker) check(ctx context.Context, sessionID string) {
 	if !w.eligible(sessionID) {
 		return
@@ -206,7 +221,7 @@ func (w *jobWaker) check(ctx context.Context, sessionID string) {
 		slog.Debug("Failed to load session for job wake", "session_id", sessionID, "error", err)
 		return
 	}
-	if !sess.Conversational() || !w.store.HasPending(sessionID) {
+	if !sess.Conversational() || !w.hasWakingNotice(sessionID) {
 		return
 	}
 

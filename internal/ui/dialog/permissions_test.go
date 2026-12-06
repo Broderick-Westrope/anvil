@@ -735,3 +735,12 @@ func TestPermissions_ReviewRow(t *testing.T) {
 	require.Contains(t, row, "Unavailable (shadow)")
 	require.Contains(t, row, "agent not ready")
 }
+
+func TestPermissions_HeaderNamesABackgroundRequester(t *testing.T) {
+	t.Parallel()
+	s := styles.TokyoNight()
+	p := NewPermissions(&common.Common{Styles: &s}, permission.PermissionRequest{ID: "p", ToolName: "bash", Input: "ls"}, WithRequester("fixer-3a2f"))
+
+	require.Contains(t, ansi.Strip(p.renderHeader(100)), "Permission Required · fixer-3a2f")
+	require.NotContains(t, ansi.Strip(newTestPermissions(t).renderHeader(100)), "·")
+}

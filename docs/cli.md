@@ -43,6 +43,9 @@ anvil run --continue "Now add tests for it"
 | `-v, --verbose` | Print logs to stderr |
 
 `run` always starts with yolo off. Set a provider up in the TUI first.
+It can't wake a session to deliver a background result, so a subagent the
+orchestrator asks to run in the background runs in the foreground, and its
+result says so.
 
 ## `anvil session`
 
@@ -54,7 +57,7 @@ anvil run --continue "Now add tests for it"
 | `show <id>` | Details of one session |
 | `last` | The most recent session |
 | `rename <id> <title>` | Rename a session; the title stops being regenerated |
-| `delete <id>` | Delete a session |
+| `delete <id>` | Delete a session. Unlike the session picker, it doesn't check for background subagents still running in it |
 
 Most take `--json`.
 

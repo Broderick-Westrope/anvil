@@ -1,0 +1,261 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"charm.land/catwalk/pkg/catwalk"
+	"charm.land/fantasy"
+	"github.com/Broderick-Westrope/anvil/internal/jobevents"
+	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/stretchr/testify/require"
+)
+
+const childResultMarker = jobevents.ResultsTitle
+
+// finishedBackgroundCall stores a background call of parentID that ended
+// with result, and returns its ID.
+func finishedBackgroundCall(t *testing.T, env fakeEnv, parentID, id, result string) string {
+	t.Helper()
+	ctx := t.Context()
+	child, err := env.sessions.CreateTaskSession(ctx, id, parentID, "child")
+	require.NoError(t, err)
+	_, err = env.sessions.CreateSubagent(ctx, session.Subagent{
+		SessionID: child.ID, ParentSessionID: parentID, Origin: session.SubagentOriginTask, AgentType: "fixer", Depth: 2,
+	})
+	require.NoError(t, err)
+	require.NoError(t, env.sessions.CreateSubagentCall(ctx, session.SubagentCall{
+		ID: id, SessionID: child.ID, Kind: session.SubagentCallNew, Background: true,
+		State: session.SubagentCallRunning, InstanceID: "inst", Pid: 1,
+	}))
+	won, err := env.sessions.EndBackgroundSubagentCall(ctx, id, "inst", session.SubagentCallCompleted, result)
+	require.NoError(t, err)
+	require.True(t, won)
+	return id
+}
+
+func childResultNotices(prompt []fantasy.Message) []string {
+	var out []string
+	for _, msg := range prompt {
+		if text := textOf(msg); msg.Role == fantasy.MessageRoleUser && strings.Contains(text, childResultMarker) {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+func TestChildResultIsDeliveredAtTheNextStepOnce(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	callID := finishedBackgroundCall(t, env, sess.ID, "msg-1$$call-1", "- Subagent fixer-1 completed:\n  all done")
+
+	tool := stepTool("work", func(_ context.Context, call int) fantasy.ToolResponse {
+		if call == 0 {
+			store.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: sess.ID, Text: "- Subagent fixer-1 completed:\n  all done", Wakes: true})
+		}
+		return fantasy.NewTextResponse("ok")
+	})
+	model := &scriptedModel{toolName: "work", toolSteps: 2}
+	require.NoError(t, runJobEventsSession(t, jobEventsAgent(env, env.messages, model, store, tool), sess.ID))
+
+	require.Empty(t, childResultNotices(model.prompts[0]))
+	got := childResultNotices(model.prompts[1])
+	require.Len(t, got, 1)
+	require.Contains(t, got[0], "all done")
+	require.Len(t, childResultNotices(model.prompts[2]), 1, "the delivered notice stays in history, not repeated")
+
+	call, err := env.sessions.GetSubagentCall(t.Context(), callID)
+	require.NoError(t, err)
+	require.NotZero(t, call.NotifiedAt)
+	require.False(t, store.HasChildResult(callID))
+}
+
+func TestChildResultAnotherProcessDeliveredIsDropped(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	callID := finishedBackgroundCall(t, env, sess.ID, "msg-1$$call-1", "result")
+	tx, err := env.conn.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	_, err = env.sessions.ClaimSubagentNotices(t.Context(), tx, []string{callID}, time.Now())
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+
+	store.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: sess.ID, Text: "result", Wakes: true})
+	model := &scriptedModel{toolName: "work", toolSteps: 0}
+	require.NoError(t, runJobEventsSession(t, jobEventsAgent(env, env.messages, model, store), sess.ID))
+
+	require.Empty(t, childResultNotices(model.prompts[0]))
+	require.False(t, store.HasChildResult(callID))
+}
+
+func wakeAgentWith(env fakeEnv, model fantasy.LanguageModel, store *jobevents.Store, shellWakes bool) SessionAgent {
+	m := Model{Model: model, CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 10000}}
+	return NewSessionAgent(SessionAgentOptions{
+		LargeModel: m, SmallModel: m, SystemPrompt: "system", IsYolo: true,
+		Sessions: env.sessions, Messages: env.messages, JobEvents: store,
+		ShellWakes: func() bool { return shellWakes },
+	})
+}
+
+func TestCompletedChildResultWakesPastTheCapAndACancel(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, owners := newJobEventsStore()
+	model := &dispatchModel{}
+	a := wakeAgentWith(env, model, store, true)
+	ctx := dispatchCtx(t)
+
+	for i := range maxConsecutiveWakes {
+		id := fmt.Sprintf("J%02d", i)
+		owners.set(id, sess.ID)
+		store.JobCompleted(completedJob(id, sess.ID), "")
+		_, err := a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
+		require.NoError(t, err)
+	}
+	a.Cancel(sess.ID)
+
+	callID := finishedBackgroundCall(t, env, sess.ID, "msg-1$$call-1", "- Subagent fixer-1 completed:\n  done")
+	store.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: sess.ID, Text: "- Subagent fixer-1 completed:\n  done", Wakes: true})
+	res, err := a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	prompts, _ := model.snapshot()
+	require.Contains(t, textOf(prompts[len(prompts)-1][len(prompts[len(prompts)-1])-1]), "fixer-1 completed")
+
+	owners.set("J10", sess.ID)
+	store.JobCompleted(completedJob("J10", sess.ID), "")
+	_, err = a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
+	require.ErrorIs(t, err, ErrWakeNotAllowed, "the exempt wake didn't reset the cap or the cancel")
+}
+
+func TestCancelledChildResultDoesNotWake(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	model := &dispatchModel{}
+	a := wakeAgentWith(env, model, store, false)
+	ctx := dispatchCtx(t)
+
+	a.Cancel(sess.ID)
+	store.AddChildResult(jobevents.ChildResult{CallID: "c1", SessionID: sess.ID, Text: "cancelled", Wakes: false})
+	_, err = a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
+	require.ErrorIs(t, err, ErrWakeNotAllowed)
+	require.Zero(t, model.promptCount())
+}
+
+func TestShellEventsDoNotWakeWithShellWakesOff(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, owners := newJobEventsStore()
+	model := &dispatchModel{}
+	a := wakeAgentWith(env, model, store, false)
+	owners.set("J01", sess.ID)
+	store.JobCompleted(completedJob("J01", sess.ID), "")
+
+	_, err = a.RunWake(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
+	require.ErrorIs(t, err, ErrWakeNotAllowed)
+}
+
+func TestExemptWakeThatDeliversNothingRefundsOnlyItsOwnBudget(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, owners := newJobEventsStore()
+	model := &dispatchModel{}
+	a := wakeAgentWith(env, model, store, true).(*sessionAgent)
+	ctx := dispatchCtx(t)
+	owners.set("J01", sess.ID)
+	store.JobCompleted(completedJob("J01", sess.ID), "")
+	_, err = a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
+	require.NoError(t, err)
+	require.Equal(t, 1, a.wakeCount(sess.ID))
+
+	// Another process already delivered this result, so the wake
+	// delivers nothing.
+	callID := finishedBackgroundCall(t, env, sess.ID, "msg-1$$call-1", "r")
+	tx, err := env.conn.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	_, err = env.sessions.ClaimSubagentNotices(t.Context(), tx, []string{callID}, time.Now())
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+	store.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: sess.ID, Text: "r", Wakes: true})
+	res, err := a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
+	require.NoError(t, err)
+	require.Nil(t, res)
+	require.Equal(t, 1, a.wakeCount(sess.ID), "an exempt wake neither counts toward nor refunds the shell cap")
+	exempt, _ := a.exemptWakes.Get(sess.ID)
+	require.Zero(t, exempt, "a wake that delivered nothing doesn't use up an exempt wake")
+}
+
+func TestExemptWakesHaveTheirOwnCap(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	model := &dispatchModel{}
+	// Past the exempt cap, results fall back to the ordinary wake rules,
+	// which with shell wakes off refuse.
+	a := wakeAgentWith(env, model, store, false)
+	ctx := dispatchCtx(t)
+
+	wake := func(i int) error {
+		id := fmt.Sprintf("msg-%d$$call-%d", i, i)
+		finishedBackgroundCall(t, env, sess.ID, id, "r")
+		store.AddChildResult(jobevents.ChildResult{CallID: id, SessionID: sess.ID, Text: "- Subagent r completed:\n  r", Wakes: true})
+		_, err := a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
+		return err
+	}
+	for i := range maxExemptWakes {
+		require.NoError(t, wake(i), "exempt wake %d", i)
+	}
+	a.Cancel(sess.ID)
+	require.ErrorIs(t, wake(maxExemptWakes), ErrWakeNotAllowed, "past the cap, Esc stops a parent that keeps starting children")
+
+	_, err = a.Run(ctx, SessionAgentCall{SessionID: sess.ID, Prompt: "hi", NonInteractive: true})
+	require.NoError(t, err)
+	require.NoError(t, wake(maxExemptWakes+1), "user input resets the cap")
+}
+
+func TestExemptWakeCapMatchesTheShellCap(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, maxConsecutiveWakes, maxExemptWakes, "Esc stops a parent that keeps starting children after this many wakes")
+}
+
+func TestChildResultsPastTheExemptCapFollowTheShellCapNotTheShellOption(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	a := wakeAgentWith(env, &dispatchModel{}, store, false)
+	ctx := dispatchCtx(t)
+
+	wake := func(i int) error {
+		id := fmt.Sprintf("msg-%d$$call-%d", i, i)
+		finishedBackgroundCall(t, env, sess.ID, id, "r")
+		store.AddChildResult(jobevents.ChildResult{CallID: id, SessionID: sess.ID, Text: "- Subagent r completed:\n  r", Wakes: true})
+		_, err := a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
+		return err
+	}
+	for i := range maxExemptWakes + maxConsecutiveWakes {
+		require.NoError(t, wake(i), "wake %d: wake_on_event is about shell jobs", i)
+	}
+	require.ErrorIs(t, wake(99), ErrWakeNotAllowed)
+}

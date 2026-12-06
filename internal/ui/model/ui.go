@@ -391,6 +391,9 @@ type UI struct {
 	// is being checked or confirmed; reloadExe is the binary it checked.
 	reloading bool
 	reloadExe string
+	// reloadReopen admits background task calls again once a reload that
+	// interrupted them is abandoned.
+	reloadReopen func()
 	// reloadOps is nil outside tests.
 	reloadOps *reloadOps
 	// pendingSends counts tracked send commands that haven't returned,
@@ -489,6 +492,7 @@ func New(com *common.Common, initialSessionID string, continueLast bool) *UI {
 	ui.features.register(newFileOpenFeature(com.Workspace.WorkingDir))
 	ui.features.register(newSubagentSteer(uiHost{ui}, com, com.Workspace))
 	ui.features.register(newSubagentCalls())
+	ui.features.register(newBackgroundTasksFeature(uiHost{ui}, com.Workspace))
 
 	// Initialize slash-command autocomplete.
 	ui.slashAC = autocomplete.New(nil, 10)
@@ -839,9 +843,12 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		msgs := msg.messages
 		m.setSessionMessages(msgs)
 		// The snapshot was read off the event loop; replay what arrived for
-		// this session since, or it would be lost under the snapshot.
+		// this session since, or it would be lost under the snapshot. The
+		// features saw each event before the snapshot replaced what they
+		// knew, so they see it again.
 		for _, event := range m.takeSessionLoadEvents(m.session.ID) {
 			cmds = append(cmds, m.applySessionMessageEvent(event))
+			cmds = append(cmds, m.features.observe(event))
 		}
 		if hasInProgressTodo(m.session.Todos) {
 			// only start spinner if there is an in-progress todo
@@ -2591,7 +2598,7 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		}
 	case dialog.ActionSelectReasoningEffort:
 		if m.isAgentBusy() {
-			cmds = append(cmds, util.ReportWarn("Agent is busy, please wait..."))
+			cmds = append(cmds, m.agentBusyWarning())
 			break
 		}
 
@@ -2823,7 +2830,7 @@ func (m *UI) handleSelectModel(msg dialog.ActionSelectModel) tea.Cmd {
 
 	// we ignore dialogs with the oauth id as they need to be able to be dismissed
 	if m.isAgentBusy() && !m.dialog.ContainsDialog(dialog.OAuthID) {
-		return util.ReportWarn("Agent is busy, please wait...")
+		return m.agentBusyWarning()
 	}
 
 	oldAgentModel := m.com.Workspace.AgentModel()
@@ -3074,7 +3081,7 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 			}
 		case key.Matches(msg, m.keyMap.Suspend):
 			if m.isAgentBusy() {
-				cmds = append(cmds, util.ReportWarn("Agent is busy, please wait..."))
+				cmds = append(cmds, m.agentBusyWarning())
 				return true
 			}
 			cmds = append(cmds, tea.Suspend)
@@ -5593,7 +5600,9 @@ func (m *UI) setSessionPinCmd(msg dialog.ActionSetSessionPin) tea.Cmd {
 
 // openQuitDialog opens the quit confirmation dialog. When the active
 // session is pinned (choke point A: pin state is re-read from the DB at
-// prompt time), the pinned settle variant opens instead.
+// prompt time), the pinned settle variant opens instead, unless background
+// task calls are running: the plain dialog lists them first, and confirming
+// it reaches the pinned variant through choke point B.
 func (m *UI) openQuitDialog() tea.Cmd {
 	// A settle write is in flight: ignore the quit request so a plain
 	// quit cannot race the write.
@@ -5607,7 +5616,8 @@ func (m *UI) openQuitDialog() tea.Cmd {
 		return nil
 	}
 
-	if !m.pinSettled && m.session != nil {
+	tasks := m.runningBackgroundTasks()
+	if len(tasks) == 0 && !m.pinSettled && m.session != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		sess, err := m.com.Workspace.GetSession(ctx, m.session.ID)
 		cancel()
@@ -5624,7 +5634,7 @@ func (m *UI) openQuitDialog() tea.Cmd {
 	if (m.branchReturn != nil && !m.branchReturn.originalDraft.isEmpty()) || (m.pendingBranch != nil && !m.pendingBranch.originalDraft.isEmpty()) {
 		warning = "A saved pre-branch draft will be lost."
 	}
-	m.dialog.OpenDialog(dialog.NewQuit(m.com, warning))
+	m.dialog.OpenDialog(dialog.NewQuit(m.com, warning, backgroundTaskLabels(tasks, time.Now())))
 	return nil
 }
 
@@ -5769,6 +5779,11 @@ func (m *UI) openPermissionsDialog(perm permission.PermissionRequest) tea.Cmd {
 	var opts []dialog.PermissionsOption
 	if diffMode := m.com.Config().Options.TUI.DiffMode; diffMode != "" {
 		opts = append(opts, dialog.WithDiffMode(diffMode == "split"))
+	}
+
+	handle := m.com.Workspace.AgentBackgroundRequester(perm.SessionID)
+	if handle != "" {
+		opts = append(opts, dialog.WithRequester(handle))
 	}
 
 	permDialog := dialog.NewPermissions(m.com, perm, opts...)

@@ -6,9 +6,11 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
+	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +19,9 @@ import (
 // driving the sessions dialog's delete flow.
 type sessionsDeleteWorkspace struct {
 	workspace.Workspace
-	sessions []session.Session
+	sessions   []session.Session
+	ready      bool
+	background []agent.BackgroundTask
 }
 
 func (w *sessionsDeleteWorkspace) ListSessions(context.Context, string) ([]session.Session, error) {
@@ -26,7 +30,19 @@ func (w *sessionsDeleteWorkspace) ListSessions(context.Context, string) ([]sessi
 
 func (w *sessionsDeleteWorkspace) WorkingDir() string { return "/tmp/project" }
 
-func (w *sessionsDeleteWorkspace) AgentIsReady() bool { return false }
+func (w *sessionsDeleteWorkspace) AgentIsReady() bool { return w.ready }
+
+func (w *sessionsDeleteWorkspace) AgentIsSessionBusy(string) bool { return false }
+
+func (w *sessionsDeleteWorkspace) AgentRunningBackgroundTasks(parent string) []agent.BackgroundTask {
+	var tasks []agent.BackgroundTask
+	for _, task := range w.background {
+		if task.ParentSessionID == parent {
+			tasks = append(tasks, task)
+		}
+	}
+	return tasks
+}
 
 func newSessionsDeleteDialog(t *testing.T, count, selected int) (*Session, []session.Session) {
 	t.Helper()
@@ -73,6 +89,56 @@ func TestSessionsDelete_LastSessionSelectsNewLast(t *testing.T) {
 	require.Len(t, s.sessions, 4)
 	require.Equal(t, 3, s.list.Selected())
 	require.Equal(t, sessions[3].ID, s.selectedSessionItem().ID())
+}
+
+func TestSessionsDelete_RefusedWithRunningBackgroundTasks(t *testing.T) {
+	t.Parallel()
+
+	s, sessions := newSessionsDeleteDialog(t, 5, 2)
+	ws := s.com.Workspace.(*sessionsDeleteWorkspace)
+	ws.ready = true
+	ws.background = []agent.BackgroundTask{
+		{ParentSessionID: sessions[2].ID, Handle: "fixer-3a2f"},
+		{ParentSessionID: sessions[2].ID, Handle: "explore-1b2c"},
+		{ParentSessionID: sessions[3].ID, Handle: "other-9f9f"},
+	}
+
+	action := s.HandleMsg(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
+
+	require.Equal(t, sessionsModeNormal, s.sessionsMode)
+	cmd, ok := action.(ActionCmd)
+	require.True(t, ok)
+	info, ok := cmd.Cmd().(util.InfoMsg)
+	require.True(t, ok)
+	require.Equal(t, "Subagents fixer-3a2f, explore-1b2c are still running in this session; wait for them or cancel them", info.Msg)
+}
+
+func TestSessionsDelete_RefusedWithOneRunningBackgroundTask(t *testing.T) {
+	t.Parallel()
+
+	s, sessions := newSessionsDeleteDialog(t, 5, 2)
+	ws := s.com.Workspace.(*sessionsDeleteWorkspace)
+	ws.ready = true
+	ws.background = []agent.BackgroundTask{{ParentSessionID: sessions[2].ID, Handle: "fixer-3a2f"}}
+
+	action := s.HandleMsg(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
+
+	cmd, ok := action.(ActionCmd)
+	require.True(t, ok)
+	info, ok := cmd.Cmd().(util.InfoMsg)
+	require.True(t, ok)
+	require.Equal(t, "Subagent fixer-3a2f is still running in this session; wait for it or cancel it", info.Msg)
+}
+
+func TestSessionsDelete_NotRefusedBeforeTheAgentIsReady(t *testing.T) {
+	t.Parallel()
+
+	s, sessions := newSessionsDeleteDialog(t, 5, 2)
+	ws := s.com.Workspace.(*sessionsDeleteWorkspace)
+	ws.background = []agent.BackgroundTask{{ParentSessionID: sessions[2].ID, Handle: "fixer-3a2f"}}
+
+	require.Nil(t, s.HandleMsg(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl}))
+	require.Equal(t, sessionsModeDeleting, s.sessionsMode)
 }
 
 func TestSessionsDelete_EnterDoesNotConfirm(t *testing.T) {
@@ -122,4 +188,25 @@ func TestSessionsRename_FilteredTargetsHighlightedSession(t *testing.T) {
 	s.HandleMsg(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
 	require.Equal(t, sessionsModeUpdating, s.sessionsMode)
 	require.Equal(t, "sess-25", s.selectedSessionItem().ID())
+}
+
+func TestSessionsDelete_ConfirmRefusedWhenABackgroundTaskStartedMeanwhile(t *testing.T) {
+	t.Parallel()
+
+	s, sessions := newSessionsDeleteDialog(t, 5, 2)
+	ws := s.com.Workspace.(*sessionsDeleteWorkspace)
+	ws.ready = true
+	s.HandleMsg(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
+	require.Equal(t, sessionsModeDeleting, s.sessionsMode)
+	ws.background = []agent.BackgroundTask{{ParentSessionID: sessions[2].ID, Handle: "fixer-3a2f"}}
+
+	action := s.HandleMsg(tea.KeyPressMsg{Code: 'y', Text: "y"})
+
+	require.Len(t, s.sessions, 5)
+	require.Equal(t, sessionsModeNormal, s.sessionsMode)
+	cmd, ok := action.(ActionCmd)
+	require.True(t, ok)
+	info, ok := cmd.Cmd().(util.InfoMsg)
+	require.True(t, ok)
+	require.Equal(t, "Subagent fixer-3a2f is still running in this session; wait for it or cancel it", info.Msg)
 }

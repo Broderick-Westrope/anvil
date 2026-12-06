@@ -153,16 +153,6 @@ func TestTaskResumeRejects(t *testing.T) {
 			},
 			want: "is no longer available",
 		},
-		"running subagent": {
-			params: func(handle string) TaskParams { return TaskParams{Prompt: "p", Resume: handle} },
-			prepare: func(t *testing.T, f *resumeFixture, handle string) {
-				sub, err := f.env.sessions.GetSubagentByHandle(t.Context(), f.parent.ID, handle)
-				require.NoError(t, err)
-				_, err = f.c.leases.acquire(sub.SessionID, "msg-9$$call-9", func(error) {})
-				require.NoError(t, err)
-			},
-			want: "returns.\n\nsubagent_id: helper-",
-		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -180,28 +170,31 @@ func TestTaskResumeRejects(t *testing.T) {
 	}
 }
 
-func TestParallelResumesOfOneHandleHaveOneWinner(t *testing.T) {
+func TestParallelResumesOfOneHandleRunOnceAndQueueTheOther(t *testing.T) {
 	t.Parallel()
 	f := newResumeFixture(t)
 	handle := handleOf(t, f.run(t, "call-1", TaskParams{Prompt: "p", SubagentType: "helper"}).Content)
 	<-f.calls
 
 	release := make(chan struct{})
-	f.agent.runFunc = func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+	f.agent.runFunc = func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
 		<-release
+		call.state.acceptedUserID = "persisted"
 		return agentResultWithText("ok"), nil
 	}
 	results := make(chan fantasy.ToolResponse, 2)
 	for _, id := range []string{"call-ra", "call-rb"} {
 		go func() { results <- f.run(t, id, TaskParams{Prompt: "p", Resume: handle}) }()
 	}
-	// The loser returns at once while the winner waits on release.
-	loser := <-results
+	// The follow-up returns at once while the running call waits on
+	// release, and is delivered to the child before that call ends.
+	queued := <-results
 	close(release)
-	winner := <-results
-	require.True(t, loser.IsError)
-	require.Contains(t, loser.Content, "is running")
-	require.False(t, winner.IsError, winner.Content)
+	ran := <-results
+	require.False(t, queued.IsError, queued.Content)
+	require.Contains(t, queued.Content, "next step")
+	require.False(t, ran.IsError, ran.Content)
+	require.Contains(t, ran.Content, "orchestrator (follow-up): p")
 }
 
 func TestTaskResumeOfAnotherSessionsChildIsUnknown(t *testing.T) {

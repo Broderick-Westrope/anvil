@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
@@ -219,5 +220,17 @@ func (m *mockSessionService) GetSubagentCall(context.Context, string) (session.S
 func (m *mockSessionService) RollUpChildCost(context.Context, string, string) error { return nil }
 
 func (m *mockSessionService) FinishSubagentCall(context.Context, string) error { return nil }
+
+func (m *mockSessionService) EndBackgroundSubagentCall(context.Context, string, string, session.SubagentCallState, string) (bool, error) {
+	return false, nil
+}
+
+func (m *mockSessionService) ClaimSubagentNotices(context.Context, *sql.Tx, []string, time.Time) ([]string, error) {
+	return nil, nil
+}
+
+func (m *mockSessionService) ListPendingBackgroundCalls(context.Context) ([]session.BackgroundCall, error) {
+	return nil, nil
+}
 
 func (m *mockSessionService) AddCost(context.Context, string, float64) error { return nil }

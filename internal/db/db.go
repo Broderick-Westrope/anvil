@@ -33,6 +33,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.claimBackgroundJobEventsStmt, err = db.PrepareContext(ctx, claimBackgroundJobEvents); err != nil {
 		return nil, fmt.Errorf("error preparing query ClaimBackgroundJobEvents: %w", err)
 	}
+	if q.claimSubagentNoticeStmt, err = db.PrepareContext(ctx, claimSubagentNotice); err != nil {
+		return nil, fmt.Errorf("error preparing query ClaimSubagentNotice: %w", err)
+	}
 	if q.countUnresolvedPermissionDecisionsSinceStmt, err = db.PrepareContext(ctx, countUnresolvedPermissionDecisionsSince); err != nil {
 		return nil, fmt.Errorf("error preparing query CountUnresolvedPermissionDecisionsSince: %w", err)
 	}
@@ -86,6 +89,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.deleteStepUsageBeforeStmt, err = db.PrepareContext(ctx, deleteStepUsageBefore); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteStepUsageBefore: %w", err)
+	}
+	if q.endBackgroundSubagentCallStmt, err = db.PrepareContext(ctx, endBackgroundSubagentCall); err != nil {
+		return nil, fmt.Errorf("error preparing query EndBackgroundSubagentCall: %w", err)
 	}
 	if q.finalizeBackgroundJobStmt, err = db.PrepareContext(ctx, finalizeBackgroundJob); err != nil {
 		return nil, fmt.Errorf("error preparing query FinalizeBackgroundJob: %w", err)
@@ -165,6 +171,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listMessagesBySessionStmt, err = db.PrepareContext(ctx, listMessagesBySession); err != nil {
 		return nil, fmt.Errorf("error preparing query ListMessagesBySession: %w", err)
 	}
+	if q.listPendingBackgroundCallsStmt, err = db.PrepareContext(ctx, listPendingBackgroundCalls); err != nil {
+		return nil, fmt.Errorf("error preparing query ListPendingBackgroundCalls: %w", err)
+	}
 	if q.listPermissionDecisionsSinceStmt, err = db.PrepareContext(ctx, listPermissionDecisionsSince); err != nil {
 		return nil, fmt.Errorf("error preparing query ListPermissionDecisionsSince: %w", err)
 	}
@@ -213,9 +222,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.subagentHandleExistsStmt, err = db.PrepareContext(ctx, subagentHandleExists); err != nil {
 		return nil, fmt.Errorf("error preparing query SubagentHandleExists: %w", err)
 	}
-	if q.touchAnvilInstanceStmt, err = db.PrepareContext(ctx, touchAnvilInstance); err != nil {
-		return nil, fmt.Errorf("error preparing query TouchAnvilInstance: %w", err)
-	}
 	if q.transferBackgroundJobsStmt, err = db.PrepareContext(ctx, transferBackgroundJobs); err != nil {
 		return nil, fmt.Errorf("error preparing query TransferBackgroundJobs: %w", err)
 	}
@@ -258,6 +264,11 @@ func (q *Queries) Close() error {
 	if q.claimBackgroundJobEventsStmt != nil {
 		if cerr := q.claimBackgroundJobEventsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing claimBackgroundJobEventsStmt: %w", cerr)
+		}
+	}
+	if q.claimSubagentNoticeStmt != nil {
+		if cerr := q.claimSubagentNoticeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing claimSubagentNoticeStmt: %w", cerr)
 		}
 	}
 	if q.countUnresolvedPermissionDecisionsSinceStmt != nil {
@@ -348,6 +359,11 @@ func (q *Queries) Close() error {
 	if q.deleteStepUsageBeforeStmt != nil {
 		if cerr := q.deleteStepUsageBeforeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteStepUsageBeforeStmt: %w", cerr)
+		}
+	}
+	if q.endBackgroundSubagentCallStmt != nil {
+		if cerr := q.endBackgroundSubagentCallStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing endBackgroundSubagentCallStmt: %w", cerr)
 		}
 	}
 	if q.finalizeBackgroundJobStmt != nil {
@@ -480,6 +496,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listMessagesBySessionStmt: %w", cerr)
 		}
 	}
+	if q.listPendingBackgroundCallsStmt != nil {
+		if cerr := q.listPendingBackgroundCallsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listPendingBackgroundCallsStmt: %w", cerr)
+		}
+	}
 	if q.listPermissionDecisionsSinceStmt != nil {
 		if cerr := q.listPermissionDecisionsSinceStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listPermissionDecisionsSinceStmt: %w", cerr)
@@ -558,11 +579,6 @@ func (q *Queries) Close() error {
 	if q.subagentHandleExistsStmt != nil {
 		if cerr := q.subagentHandleExistsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing subagentHandleExistsStmt: %w", cerr)
-		}
-	}
-	if q.touchAnvilInstanceStmt != nil {
-		if cerr := q.touchAnvilInstanceStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing touchAnvilInstanceStmt: %w", cerr)
 		}
 	}
 	if q.transferBackgroundJobsStmt != nil {
@@ -647,6 +663,7 @@ type Queries struct {
 	addSessionCostStmt                          *sql.Stmt
 	addSubagentCallCostStmt                     *sql.Stmt
 	claimBackgroundJobEventsStmt                *sql.Stmt
+	claimSubagentNoticeStmt                     *sql.Stmt
 	countUnresolvedPermissionDecisionsSinceStmt *sql.Stmt
 	createBackgroundJobStmt                     *sql.Stmt
 	createBackgroundJobEventStmt                *sql.Stmt
@@ -665,6 +682,7 @@ type Queries struct {
 	deleteSessionStmt                           *sql.Stmt
 	deleteSessionMessagesStmt                   *sql.Stmt
 	deleteStepUsageBeforeStmt                   *sql.Stmt
+	endBackgroundSubagentCallStmt               *sql.Stmt
 	finalizeBackgroundJobStmt                   *sql.Stmt
 	finishSubagentCallStmt                      *sql.Stmt
 	getAllSessionMessagesStmt                   *sql.Stmt
@@ -691,6 +709,7 @@ type Queries struct {
 	listBackgroundJobsBySessionStmt             *sql.Stmt
 	listBackgroundJobsWithLogsBeforeStmt        *sql.Stmt
 	listMessagesBySessionStmt                   *sql.Stmt
+	listPendingBackgroundCallsStmt              *sql.Stmt
 	listPermissionDecisionsSinceStmt            *sql.Stmt
 	listPinnedSessionsStmt                      *sql.Stmt
 	listRunningBackgroundJobsStmt               *sql.Stmt
@@ -707,7 +726,6 @@ type Queries struct {
 	renameSessionStmt                           *sql.Stmt
 	setSessionPinStmt                           *sql.Stmt
 	subagentHandleExistsStmt                    *sql.Stmt
-	touchAnvilInstanceStmt                      *sql.Stmt
 	transferBackgroundJobsStmt                  *sql.Stmt
 	updateMessageStmt                           *sql.Stmt
 	updateSessionStmt                           *sql.Stmt
@@ -725,6 +743,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		addSessionCostStmt:           q.addSessionCostStmt,
 		addSubagentCallCostStmt:      q.addSubagentCallCostStmt,
 		claimBackgroundJobEventsStmt: q.claimBackgroundJobEventsStmt,
+		claimSubagentNoticeStmt:      q.claimSubagentNoticeStmt,
 		countUnresolvedPermissionDecisionsSinceStmt: q.countUnresolvedPermissionDecisionsSinceStmt,
 		createBackgroundJobStmt:                     q.createBackgroundJobStmt,
 		createBackgroundJobEventStmt:                q.createBackgroundJobEventStmt,
@@ -743,6 +762,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteSessionStmt:                           q.deleteSessionStmt,
 		deleteSessionMessagesStmt:                   q.deleteSessionMessagesStmt,
 		deleteStepUsageBeforeStmt:                   q.deleteStepUsageBeforeStmt,
+		endBackgroundSubagentCallStmt:               q.endBackgroundSubagentCallStmt,
 		finalizeBackgroundJobStmt:                   q.finalizeBackgroundJobStmt,
 		finishSubagentCallStmt:                      q.finishSubagentCallStmt,
 		getAllSessionMessagesStmt:                   q.getAllSessionMessagesStmt,
@@ -769,6 +789,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listBackgroundJobsBySessionStmt:             q.listBackgroundJobsBySessionStmt,
 		listBackgroundJobsWithLogsBeforeStmt:        q.listBackgroundJobsWithLogsBeforeStmt,
 		listMessagesBySessionStmt:                   q.listMessagesBySessionStmt,
+		listPendingBackgroundCallsStmt:              q.listPendingBackgroundCallsStmt,
 		listPermissionDecisionsSinceStmt:            q.listPermissionDecisionsSinceStmt,
 		listPinnedSessionsStmt:                      q.listPinnedSessionsStmt,
 		listRunningBackgroundJobsStmt:               q.listRunningBackgroundJobsStmt,
@@ -785,7 +806,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		renameSessionStmt:                           q.renameSessionStmt,
 		setSessionPinStmt:                           q.setSessionPinStmt,
 		subagentHandleExistsStmt:                    q.subagentHandleExistsStmt,
-		touchAnvilInstanceStmt:                      q.touchAnvilInstanceStmt,
 		transferBackgroundJobsStmt:                  q.transferBackgroundJobsStmt,
 		updateMessageStmt:                           q.updateMessageStmt,
 		updateSessionStmt:                           q.updateSessionStmt,

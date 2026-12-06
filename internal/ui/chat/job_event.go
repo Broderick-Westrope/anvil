@@ -2,11 +2,16 @@ package chat
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 
 	"charm.land/lipgloss/v2"
+	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/list"
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
 	"github.com/charmbracelet/x/ansi"
@@ -107,15 +112,37 @@ func (j *JobEventMessageItem) Render(width int) string {
 var (
 	noticeCompletedRe = regexp.MustCompile(`^- Job (\S+) (?:completed, exit (-?\d+)|ended, ([^()]+?)) \(([^)]*)\): (.*?)(?: Last lines:)?$`)
 	noticeMatchedRe   = regexp.MustCompile(`^- Job (\S+) printed a line matching your watch \(([^)]*)\): (.*)$`)
+	noticeSubagentRe  = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^- (Subagent .* (` + subagentEndStates() + `):)$`)
+	})
 )
 
+// subagentEndStatus is the header icon status for each way a background
+// subagent can end, on its task call's item and in its parent's notice.
+var subagentEndStatus = map[session.SubagentCallState]ToolStatus{
+	session.SubagentCallCompleted:   ToolStatusSuccess,
+	session.SubagentCallFailed:      ToolStatusError,
+	session.SubagentCallInterrupted: ToolStatusError,
+	session.SubagentCallCancelled:   ToolStatusCanceled,
+}
+
+// subagentEndStates is the regexp alternation of subagentEndStatus's
+// states.
+func subagentEndStates() string {
+	var states []string
+	for _, state := range slices.Sorted(maps.Keys(subagentEndStatus)) {
+		states = append(states, regexp.QuoteMeta(string(state)))
+	}
+	return strings.Join(states, "|")
+}
+
 // noticeBody returns the notice's lines without the reminder wrapper and
-// the "Background job updates:" title.
+// the section titles.
 func noticeBody(text string) []string {
 	var lines []string
 	for line := range strings.SplitSeq(strings.TrimSpace(text), "\n") {
 		switch strings.TrimSpace(line) {
-		case "<system_reminder>", "</system_reminder>", "Background job updates:", "":
+		case "<system_reminder>", "</system_reminder>", jobevents.JobsTitle, jobevents.ResultsTitle, "":
 			continue
 		}
 		lines = append(lines, line)
@@ -124,17 +151,27 @@ func noticeBody(text string) []string {
 }
 
 // renderJobNotice renders a job_event notice. Event lines become job
-// headers; indented tail lines are shown only when expanded.
+// headers; indented tail lines are shown only when expanded. A subagent's
+// result is prose, so its lines wrap; a job's tail lines are output, so
+// they're cut at the width.
 func renderJobNotice(sty *styles.Styles, text string, width int, expanded bool) string {
 	var out []string
+	var subagent bool
 	for _, line := range noticeBody(text) {
 		switch {
 		case strings.HasPrefix(line, "- "):
+			subagent = strings.HasPrefix(line, "- Subagent ")
 			out = append(out, jobNoticeHeader(sty, line, width))
+		case strings.HasPrefix(line, "  ") && !expanded:
+			// Tail lines are hidden while collapsed.
 		case strings.HasPrefix(line, "  "):
-			if expanded {
-				out = append(out, sty.Tool.JobID.Render(ansi.Truncate("    "+oneLineSpace.Replace(strings.TrimPrefix(line, "  ")), width, "…")))
+			body := oneLineSpace.Replace(strings.TrimPrefix(line, "  "))
+			if subagent {
+				wrapped := ansi.Wrap(body, max(width-4, 1), "")
+				out = append(out, sty.Tool.JobID.Render(lipgloss.NewStyle().PaddingLeft(4).Render(wrapped)))
+				continue
 			}
+			out = append(out, sty.Tool.JobID.Render(ansi.Truncate("    "+body, width, "…")))
 		default:
 			out = append(out, sty.Tool.JobID.Render(ansi.Truncate(oneLineSpace.Replace(line), width, "…")))
 		}
@@ -160,6 +197,9 @@ func jobNoticeHeader(sty *styles.Styles, line string, width int) string {
 	} else if m := noticeMatchedRe.FindStringSubmatch(line); m != nil {
 		icon = toolIcon(sty, ToolStatusRunning)
 		action, jobID, detail, description = "Watch", m[1], m[2], m[3]
+	} else if m := noticeSubagentRe().FindStringSubmatch(line); m != nil {
+		icon := toolIcon(sty, subagentEndStatus[session.SubagentCallState(m[2])])
+		return icon + " " + sty.Tool.JobDescription.Render(ansi.Truncate(oneLineSpace.Replace(m[1]), width-lipgloss.Width(icon)-1, "…"))
 	} else {
 		return sty.Tool.JobDescription.Render(ansi.Truncate(oneLineSpace.Replace(strings.TrimPrefix(line, "- ")), width, "…"))
 	}

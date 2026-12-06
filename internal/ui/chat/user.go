@@ -182,6 +182,8 @@ func injectionBlock(inj message.InjectionContent) string {
 		return "**Harness · fix diagrams that don't render**"
 	case message.InjectionKindResume:
 		return "**Orchestrator · resume**\n\n" + inj.Text
+	case message.InjectionKindFollowUp:
+		return "**Orchestrator · follow-up**\n\n" + inj.Text
 	case message.InjectionKindInterruptSteer:
 		return "**You · interrupt**\n\n" + inj.Text
 	case message.InjectionKindSteer:

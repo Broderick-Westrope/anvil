@@ -616,8 +616,10 @@ func (app *App) InitOrchestratorAgent(ctx context.Context) error {
 		return fmt.Errorf("orchestrator agent configuration is missing")
 	}
 	var err error
+	// The app's own context, not the caller's: background task calls run
+	// under the coordinator's and must end when Anvil does.
 	app.AgentCoordinator, err = agent.NewCoordinator(
-		ctx,
+		app.globalCtx,
 		app.config,
 		app.Sessions,
 		app.Messages,
@@ -628,9 +630,9 @@ func (app *App) InitOrchestratorAgent(ctx context.Context) error {
 		app.jobEvents,
 		app.jobArchive(),
 		app.jobWaker.trigger,
-		app.jobWaker.enabled.Load,
+		app.jobWaker.shellWakes.Load,
 		app.cacheUsage,
-		agent.WithSecrets(app.secrets),
+		app.coordinatorOptions()...,
 	)
 	if err != nil {
 		slog.Error("Failed to create orchestrator agent", "err", err)
@@ -695,15 +697,22 @@ func (app *App) jobArchive() tools.JobArchive {
 	return app.jobs.store
 }
 
-// EnableJobWake lets background job events start turns for idle
-// sessions open in the TUI, when options.background_jobs.wake_on_event
-// is set. Only the interactive TUI calls it; `anvil run` never wakes.
+// EnableJobWake lets finished background subagent results start turns
+// for idle sessions open in the TUI, and shell job events too when
+// options.background_jobs.wake_on_event is set. Only the interactive TUI
+// calls it; `anvil run` never wakes, so it never runs task calls in the
+// background.
 func (app *App) EnableJobWake() {
-	if !app.config.Config().Options.WakeOnJobEvent() {
-		return
-	}
+	app.jobWaker.shellWakes.Store(app.config.Config().Options.WakeOnJobEvent())
 	app.jobWaker.enabled.Store(true)
 	app.jobWaker.trigger("")
+	// Only a process that can wake sessions adopts the background calls
+	// of dead ones, so the first pass waits for this rather than the
+	// next heartbeat.
+	if app.jobs != nil {
+		app.jobs.setOnTick(app.adoptBackgroundCalls)
+		app.jobs.tick(app.globalCtx)
+	}
 }
 
 // SetComposerState tells the job waker whether a session is open in the
@@ -848,6 +857,11 @@ func (app *App) Shutdown() {
 	// First, cancel all agents and wait for them to finish. This must complete
 	// before closing the DB so agents can finish writing their state.
 	if app.AgentCoordinator != nil {
+		// Background task calls first: CancelAll reaches only admitted
+		// runs, and a call it cancels reads as failed, not interrupted.
+		interruptCtx, cancelInterrupt := context.WithTimeout(context.Background(), backgroundInterruptWait)
+		app.AgentCoordinator.InterruptBackgroundTasks(interruptCtx)
+		cancelInterrupt()
 		app.AgentCoordinator.CancelAll()
 		// Title generation outlives cancellation. Give it a short window
 		// to land its title and usage rows before the recorder and DB

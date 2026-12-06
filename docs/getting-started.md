@@ -70,6 +70,14 @@ whole turn. Drill into it, press `tab`, and type a message: `enter` sends
 it at the subagent's next step, and `alt+i` interrupts it to start over
 with your message. `esc` stops just that subagent.
 
+The orchestrator can also start subagents in the background and keep
+talking to you while they work. Their rows keep showing them running, and
+each one's result arrives on its own, starting a new turn if the session
+is idle. Cancelling the turn with `esc` leaves background subagents
+running; drill into one and press `esc` to stop it. While any of them
+runs, Anvil counts as busy: switching model or reasoning effort and
+suspending are refused until they finish.
+
 See [Keybindings](./keybindings.md) for the full list.
 
 ## Long sessions

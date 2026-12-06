@@ -2,6 +2,7 @@ package dialog
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -206,6 +207,10 @@ func (s *Session) HandleMsg(msg tea.Msg) Action {
 				if s.isCurrentSessionBusy() {
 					return ActionCmd{util.ReportWarn("Agent is busy, please wait...")}
 				}
+				refusal := s.backgroundTasksRefusal()
+				if refusal != nil {
+					return refusal
+				}
 				s.sessionsMode = sessionsModeDeleting
 				s.list.SetItems(sessionItems(s.com.Styles, sessionsModeDeleting, s.sessions...)...)
 			case key.Matches(msg, s.keyMap.Previous):
@@ -364,6 +369,10 @@ func (s *Session) confirmDeleteSession() Action {
 	if sessionItem == nil {
 		return nil
 	}
+	refusal := s.backgroundTasksRefusal()
+	if refusal != nil {
+		return refusal
+	}
 
 	s.removeSession(sessionItem.ID())
 	return ActionCmd{s.deleteSessionCmd(sessionItem.ID())}
@@ -438,6 +447,29 @@ func (s *Session) isCurrentSessionBusy() bool {
 	}
 
 	return s.com.Workspace.AgentIsSessionBusy(sessionItem.ID())
+}
+
+// backgroundTasksRefusal refuses to delete the selected session while
+// background task calls run for it, which deleting it would orphan, or
+// returns nil. Delete mode and its confirm both check, since a call can
+// start in between.
+func (s *Session) backgroundTasksRefusal() Action {
+	sessionItem := s.selectedSessionItem()
+	if sessionItem == nil || !s.com.Workspace.AgentIsReady() {
+		return nil
+	}
+	var handles []string
+	for _, task := range s.com.Workspace.AgentRunningBackgroundTasks(sessionItem.ID()) {
+		handles = append(handles, task.Handle)
+	}
+	switch len(handles) {
+	case 0:
+		return nil
+	case 1:
+		return ActionCmd{util.ReportWarn(fmt.Sprintf("Subagent %s is still running in this session; wait for it or cancel it", handles[0]))}
+	default:
+		return ActionCmd{util.ReportWarn(fmt.Sprintf("Subagents %s are still running in this session; wait for them or cancel them", strings.Join(handles, ", ")))}
+	}
 }
 
 // sortPinnedFirst stable-sorts sessions so pinned ones come first while

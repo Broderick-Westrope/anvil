@@ -1,10 +1,16 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"errors"
+	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,14 +43,29 @@ func newTestJobLifecycle(t *testing.T, q db.Querier) *jobLifecycle {
 	return l
 }
 
-func insertInstance(t *testing.T, q *db.Queries, id string, heartbeat time.Time) {
+// deadPid is the pid of a process that has exited.
+func deadPid(t *testing.T) int64 {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
+	require.NoError(t, cmd.Run())
+	return int64(cmd.Process.Pid)
+}
+
+func insertInstance(t *testing.T, q *db.Queries, id string, heartbeat time.Time, pid int64) {
 	t.Helper()
 	require.NoError(t, q.UpsertAnvilInstance(t.Context(), db.UpsertAnvilInstanceParams{
 		ID:          id,
-		Pid:         1,
+		Pid:         pid,
 		StartedAt:   heartbeat.UnixMilli(),
 		HeartbeatAt: heartbeat.UnixMilli(),
+		StartToken:  startToken(pid),
 	}))
+}
+
+// startToken is pid's start token, as its instance would have recorded it.
+func startToken(pid int64) int64 {
+	token, _ := jobstore.StartToken(int(pid))
+	return token
 }
 
 func insertRunningJob(t *testing.T, q *db.Queries, sessionID, instanceID string) string {
@@ -102,10 +123,14 @@ func TestJobLifecycle_Recovery(t *testing.T) {
 	l := newTestJobLifecycle(t, q)
 	now := time.Now()
 	staleHeartbeat := now.Add(-5 * time.Minute)
-	insertInstance(t, q, "stale", staleHeartbeat)
-	insertInstance(t, q, "fresh", now)
+	insertInstance(t, q, "stale", staleHeartbeat, deadPid(t))
+	insertInstance(t, q, "fresh", now, int64(os.Getppid()))
+	// A live process whose heartbeat went stale, such as during a laptop
+	// sleep, keeps its jobs and its row.
+	insertInstance(t, q, "asleep", staleHeartbeat, int64(os.Getppid()))
 	staleJob := insertRunningJob(t, q, "s", "stale")
 	freshJob := insertRunningJob(t, q, "s", "fresh")
+	asleepJob := insertRunningJob(t, q, "s", "asleep")
 	missingJob := insertRunningJob(t, q, "s", "missing")
 
 	require.NoError(t, l.Start(t.Context()))
@@ -127,6 +152,9 @@ func TestJobLifecycle_Recovery(t *testing.T) {
 	fresh := get(freshJob)
 	require.True(t, fresh.Remote)
 	require.False(t, fresh.Info.Done)
+	// Without start tokens a stale heartbeat still means dead.
+	asleepAlive := startToken(int64(os.Getppid())) != 0
+	require.Equal(t, !asleepAlive, get(asleepJob).Info.Done)
 
 	missing := get(missingJob)
 	require.Equal(t, shell.EndInterrupted, missing.EndReason)
@@ -134,8 +162,11 @@ func TestJobLifecycle_Recovery(t *testing.T) {
 
 	running, err := q.ListRunningBackgroundJobs(t.Context())
 	require.NoError(t, err)
-	require.Len(t, running, 1)
-	require.Equal(t, "fresh", running[0].InstanceID)
+	if asleepAlive {
+		require.Len(t, running, 2)
+	} else {
+		require.Len(t, running, 1)
+	}
 
 	instances, err := q.ListAnvilInstances(t.Context())
 	require.NoError(t, err)
@@ -143,7 +174,11 @@ func TestJobLifecycle_Recovery(t *testing.T) {
 	for _, inst := range instances {
 		ids = append(ids, inst.ID)
 	}
-	require.ElementsMatch(t, []string{"fresh", l.store.InstanceID()}, ids)
+	want := []string{"fresh", l.store.InstanceID()}
+	if asleepAlive {
+		want = append(want, "asleep")
+	}
+	require.ElementsMatch(t, want, ids)
 }
 
 func TestJobLifecycle_RetentionByAge(t *testing.T) {
@@ -195,6 +230,7 @@ type blockingJobQuerier struct {
 	sweepIn        chan struct{}
 	heartbeatsDone atomic.Bool
 	sweepsDone     atomic.Bool
+	registered     atomic.Bool // Start's registration has passed through.
 }
 
 func (q *blockingJobQuerier) check() {
@@ -203,7 +239,10 @@ func (q *blockingJobQuerier) check() {
 	}
 }
 
-func (q *blockingJobQuerier) TouchAnvilInstance(ctx context.Context, _ db.TouchAnvilInstanceParams) error {
+func (q *blockingJobQuerier) UpsertAnvilInstance(ctx context.Context, arg db.UpsertAnvilInstanceParams) error {
+	if q.registered.CompareAndSwap(false, true) {
+		return q.Queries.UpsertAnvilInstance(ctx, arg)
+	}
 	q.check()
 	select {
 	case q.heartbeatIn <- struct{}{}:
@@ -352,4 +391,152 @@ func TestShutdownEndReason(t *testing.T) {
 			require.Equal(t, tc.want, shutdownEndReason(tc.job, []string{"001"}, []string{"002"}))
 		})
 	}
+}
+
+func TestJobLifecycle_HeartbeatRestoresADeletedRow(t *testing.T) {
+	t.Parallel()
+
+	q := newTestJobQueries(t)
+	l := newTestJobLifecycle(t, q)
+	l.heartbeatInterval = time.Millisecond
+	require.NoError(t, l.Start(t.Context()))
+	t.Cleanup(func() { l.Close(context.Background()) })
+	require.NoError(t, q.DeleteAnvilInstance(t.Context(), l.store.InstanceID()))
+
+	require.Eventually(t, func() bool {
+		instances, err := q.ListAnvilInstances(t.Context())
+		require.NoError(t, err)
+		return len(instances) == 1 && instances[0].ID == l.store.InstanceID() && instances[0].Pid == int64(os.Getpid())
+	}, 5*time.Second, time.Millisecond)
+}
+
+func TestJobLifecycle_ASlowTickDoesNotHoldUpTheHeartbeat(t *testing.T) {
+	t.Parallel()
+
+	q := newTestJobQueries(t)
+	l := newTestJobLifecycle(t, q)
+	l.heartbeatInterval = time.Millisecond
+	release := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	l.setOnTick(func(ctx context.Context) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	})
+	require.NoError(t, l.Start(t.Context()))
+	t.Cleanup(func() {
+		close(release)
+		l.Close(context.Background())
+	})
+
+	<-entered
+	first, err := q.ListAnvilInstances(t.Context())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		now, err := q.ListAnvilInstances(t.Context())
+		return err == nil && len(now) == 1 && now[0].HeartbeatAt > first[0].HeartbeatAt
+	}, 5*time.Second, time.Millisecond, "the heartbeat keeps beating while adoption is busy")
+}
+
+func TestJobLifecycle_AnExtraTickWaitsForTheOneRunning(t *testing.T) {
+	t.Parallel()
+
+	l := newTestJobLifecycle(t, newTestJobQueries(t))
+	release := make(chan struct{})
+	var passes atomic.Int32
+	l.setOnTick(func(context.Context) {
+		passes.Add(1)
+		<-release
+	})
+
+	l.tick(t.Context())
+	l.tick(t.Context())
+	require.Eventually(t, func() bool { return passes.Load() == 1 }, 5*time.Second, time.Millisecond)
+	close(release)
+	l.Stop()
+	require.EqualValues(t, 1, passes.Load(), "one pass at a time")
+}
+
+func TestJobLifecycle_RecoversAnInstanceExactlyAtTheLiveWindow(t *testing.T) {
+	t.Parallel()
+
+	q := newTestJobQueries(t)
+	l := newTestJobLifecycle(t, q)
+	now := time.UnixMilli(time.Now().UnixMilli())
+	l.now = func() time.Time { return now }
+	insertInstance(t, q, "edge", now.Add(-jobstore.InstanceLiveWindow), deadPid(t))
+	job := insertRunningJob(t, q, "s", "edge")
+
+	require.NoError(t, l.Start(t.Context()))
+	t.Cleanup(func() { l.Close(context.Background()) })
+
+	rec, ok, err := l.store.Get(t.Context(), job)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, shell.EndInterrupted, rec.EndReason)
+	instances, err := q.ListAnvilInstances(t.Context())
+	require.NoError(t, err)
+	for _, inst := range instances {
+		require.NotEqual(t, "edge", inst.ID, "recovery removed the dead instance's row")
+	}
+}
+
+// failingHeartbeats lets the instance register, then fails every
+// heartbeat.
+type failingHeartbeats struct {
+	*db.Queries
+	registered atomic.Bool
+}
+
+func (q *failingHeartbeats) UpsertAnvilInstance(ctx context.Context, arg db.UpsertAnvilInstanceParams) error {
+	if q.registered.CompareAndSwap(false, true) {
+		return q.Queries.UpsertAnvilInstance(ctx, arg)
+	}
+	return errors.New("database is locked")
+}
+
+// heartbeatWarnings runs a lifecycle on q for a few beats and returns the
+// heartbeat warnings it logged. It swaps the default logger, so its
+// callers can't run in parallel.
+func heartbeatWarnings(t *testing.T, q db.Querier) string {
+	t.Helper()
+	var buf bytes.Buffer
+	var mu sync.Mutex
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.Write(p)
+	}), nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	l := newTestJobLifecycle(t, q)
+	l.heartbeatInterval = time.Millisecond
+	require.NoError(t, l.Start(t.Context()))
+	time.Sleep(50 * time.Millisecond)
+	l.Close(context.Background())
+	mu.Lock()
+	defer mu.Unlock()
+	var warnings []string
+	for line := range strings.SplitSeq(buf.String(), "\n") {
+		if strings.Contains(line, "Failed to record Anvil instance heartbeat") {
+			warnings = append(warnings, line)
+		}
+	}
+	return strings.Join(warnings, "\n")
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// Swaps the default logger, so not parallel.
+func TestJobLifecycle_WarnsOnlyWhenAHeartbeatFails(t *testing.T) {
+	require.Empty(t, heartbeatWarnings(t, newTestJobQueries(t)), "healthy heartbeats say nothing")
+	require.NotEmpty(t, heartbeatWarnings(t, &failingHeartbeats{Queries: newTestJobQueries(t)}))
 }

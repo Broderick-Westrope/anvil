@@ -105,6 +105,7 @@ func newWakerFixture(t *testing.T) *wakerFixture {
 	}
 	f.waker.setAgent(f.agent)
 	f.waker.enabled.Store(true)
+	f.waker.shellWakes.Store(true)
 	t.Cleanup(func() { f.waker.wait(context.Background()) })
 	return f
 }
@@ -274,20 +275,22 @@ func TestEnableJobWake_FollowsConfig(t *testing.T) {
 		return &App{config: store, jobWaker: newJobWaker(jobevents.NewStore(nil), fakeSessions{})}
 	}
 
-	t.Run("default never wakes", func(t *testing.T) {
+	t.Run("default wakes only for child results", func(t *testing.T) {
 		t.Parallel()
 		app := newApp(t)
 		app.Config().Options.BackgroundJobs = nil
 		app.EnableJobWake()
-		require.False(t, app.jobWaker.enabled.Load())
+		require.True(t, app.jobWaker.enabled.Load())
+		require.False(t, app.jobWaker.shellWakes.Load())
 	})
-	t.Run("wake_on_event enables", func(t *testing.T) {
+	t.Run("wake_on_event enables shell wakes", func(t *testing.T) {
 		t.Parallel()
 		app := newApp(t)
 		enabled := true
 		app.Config().Options.BackgroundJobs = &config.BackgroundJobsOptions{WakeOnEvent: &enabled}
 		app.EnableJobWake()
 		require.True(t, app.jobWaker.enabled.Load())
+		require.True(t, app.jobWaker.shellWakes.Load())
 	})
 }
 
@@ -355,4 +358,88 @@ func TestJobWaker_ShutdownCancelsWakeBlockedBehindPause(t *testing.T) {
 	defer cancel()
 	require.True(t, f.waker.wait(shutdownCtx))
 	require.Less(t, time.Since(start), 500*time.Millisecond)
+}
+
+func TestJobWaker_ShellEventsDoNotWakeWithShellWakesOff(t *testing.T) {
+	t.Parallel()
+	f := newWakerFixture(t)
+	f.waker.shellWakes.Store(false)
+	f.waker.SetComposerState(topSession, true, false, false)
+	f.complete("J-top", topSession)
+
+	tries, _ := f.checkNow(t, topSession)
+	require.Zero(t, tries)
+}
+
+func TestJobWaker_ChildResultWakesWithShellWakesOff(t *testing.T) {
+	t.Parallel()
+	f := newWakerFixture(t)
+	f.waker.shellWakes.Store(false)
+	f.waker.SetComposerState(topSession, true, false, false)
+	f.store.AddChildResult(jobevents.ChildResult{CallID: "c1", SessionID: topSession, Text: "done", Wakes: true})
+
+	tries, _ := f.checkNow(t, topSession)
+	require.Equal(t, 1, tries)
+}
+
+func TestJobWaker_NonWakingChildResultWaits(t *testing.T) {
+	t.Parallel()
+	f := newWakerFixture(t)
+	f.waker.SetComposerState(topSession, true, false, false)
+	f.store.AddChildResult(jobevents.ChildResult{CallID: "c1", SessionID: topSession, Text: "cancelled"})
+
+	tries, _ := f.checkNow(t, topSession)
+	require.Zero(t, tries)
+}
+
+// adoptRecorder records adoption passes.
+type adoptRecorder struct {
+	agent.Coordinator
+	adopted chan struct{}
+}
+
+func (a *adoptRecorder) AdoptBackgroundCalls(context.Context) { a.adopted <- struct{}{} }
+
+func TestEnableJobWake_AdoptsOrphanedBackgroundCallsAtOnce(t *testing.T) {
+	t.Parallel()
+	store, err := config.Init(t.TempDir(), "", false)
+	require.NoError(t, err)
+	rec := &adoptRecorder{adopted: make(chan struct{}, 1)}
+	app := &App{
+		config: store, jobWaker: newJobWaker(jobevents.NewStore(nil), fakeSessions{}),
+		AgentCoordinator: rec, jobs: &jobLifecycle{}, globalCtx: t.Context(),
+	}
+
+	app.EnableJobWake()
+
+	select {
+	case <-rec.adopted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a restart straight after a crash waits a heartbeat for its interrupted notices")
+	}
+}
+
+func TestJobWaker_AReservedResultHoldsBackShellWakes(t *testing.T) {
+	t.Parallel()
+	f := newWakerFixture(t)
+	f.waker.SetComposerState(topSession, true, false, false)
+	f.store.ReserveChildResult("c1", topSession)
+	f.complete("J-top", topSession)
+
+	tries, _ := f.checkNow(t, topSession)
+	require.Zero(t, tries, "a wake now would deliver nothing and wake again at once")
+}
+
+func TestCoordinatorOptionsOfferBackgroundTasksOnlyWithJobPersistence(t *testing.T) {
+	t.Parallel()
+	app := &App{jobWaker: newJobWaker(jobevents.NewStore(nil), fakeSessions{})}
+	require.Len(t, app.coordinatorOptions(), 1)
+
+	app.jobs = newTestJobLifecycle(t, newTestJobQueries(t))
+	require.Len(t, app.coordinatorOptions(), 2)
+}
+
+func TestAdoptingBeforeTheCoordinatorExistsDoesNothing(t *testing.T) {
+	t.Parallel()
+	(&App{}).adoptBackgroundCalls(t.Context())
 }

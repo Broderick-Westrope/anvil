@@ -9,7 +9,7 @@
 | `ctrl+s` | Switch session |
 | `ctrl+n` | New session |
 | `tab` | Move focus between the prompt and the chat |
-| `esc` | Cancel the running turn (press twice). With prompts queued, the first press clears the queue. Drilled into a subagent, it cancels only that subagent (see below). |
+| `esc` | Cancel the running turn (press twice). With prompts queued, the first press clears the queue. Drilled into a subagent, it cancels only that subagent (see below). Background subagents keep running; cancel each from its drill-in. |
 | `ctrl+c` | Close a popup, clear the prompt, cancel the agent, or quit, in that order |
 | `ctrl+y` | Cycle yolo mode: off, standard, full |
 | `ctrl+q` | Cycle the bouncer: off, shadow, enforce |

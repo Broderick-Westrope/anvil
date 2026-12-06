@@ -1,0 +1,173 @@
+package jobevents
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func callIDs(results []ChildResult) []string {
+	ids := make([]string, 0, len(results))
+	for _, r := range results {
+		ids = append(ids, r.CallID)
+	}
+	return ids
+}
+
+func TestChildResultsAreClaimedAheadOfJobEvents(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, map[string]string{"001": "parent"})
+	s.JobCompleted(info("001", "parent"), "")
+	require.True(t, s.AddChildResult(ChildResult{CallID: "call-1", SessionID: "parent", Text: "done", Wakes: true}))
+
+	results, events, remaining := s.ClaimNotices("parent", 1)
+	require.Equal(t, []string{"call-1"}, callIDs(results))
+	require.Empty(t, events)
+	require.Equal(t, 1, remaining)
+}
+
+func TestClaimNoticesFillsTheRestWithJobEvents(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, map[string]string{"001": "parent"})
+	s.JobCompleted(info("001", "parent"), "")
+	s.AddChildResult(ChildResult{CallID: "call-1", SessionID: "parent", Text: "done"})
+	s.AddChildResult(ChildResult{CallID: "call-2", SessionID: "other", Text: "done"})
+
+	results, events, remaining := s.ClaimNotices("parent", 5)
+	require.Equal(t, []string{"call-1"}, callIDs(results))
+	require.Equal(t, []string{"001"}, jobIDsOf(events))
+	require.Zero(t, remaining)
+}
+
+func TestAddChildResultRejectsACallAlreadyQueued(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, nil)
+	require.True(t, s.AddChildResult(ChildResult{CallID: "call-1", SessionID: "parent"}))
+	require.False(t, s.AddChildResult(ChildResult{CallID: "call-1", SessionID: "parent"}))
+	require.True(t, s.HasChildResult("call-1"))
+}
+
+func TestAReservedResultHoldsItsParentsNotices(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, map[string]string{"001": "parent"})
+	s.ReserveChildResult("call-1", "parent")
+	s.JobCompleted(info("001", "parent"), "")
+
+	results, events, _ := s.ClaimNotices("parent", 5)
+	require.Empty(t, results)
+	require.Empty(t, events, "a handed job's notice can't arrive before the result that introduces it")
+
+	s.CompleteChildResult("call-1", "done", true)
+	results, events, _ = s.ClaimNotices("parent", 5)
+	require.Equal(t, []string{"call-1"}, callIDs(results))
+	require.Equal(t, "done", results[0].Text)
+	require.Equal(t, []string{"001"}, jobIDsOf(events))
+}
+
+func TestDroppedReservationReleasesTheHold(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, map[string]string{"001": "parent"})
+	s.ReserveChildResult("call-1", "parent")
+	s.JobCompleted(info("001", "parent"), "")
+	s.DropChildResult("call-1")
+
+	results, events, _ := s.ClaimNotices("parent", 5)
+	require.Empty(t, results)
+	require.Equal(t, []string{"001"}, jobIDsOf(events))
+}
+
+func TestReleasedChildResultsAreClaimableAgain(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, nil)
+	s.AddChildResult(ChildResult{CallID: "call-1", SessionID: "parent"})
+	results, _, _ := s.ClaimNotices("parent", 5)
+	require.Len(t, results, 1)
+	again, _, _ := s.ClaimNotices("parent", 5)
+	require.Empty(t, again, "a claimed result isn't claimed twice")
+
+	s.ReleaseChildResults([]string{"call-1"})
+	again, _, _ = s.ClaimNotices("parent", 5)
+	require.Len(t, again, 1)
+
+	s.SettleChildResults([]string{"call-1"})
+	require.False(t, s.HasChildResult("call-1"))
+}
+
+func TestOnlyWakingResultsCountForAWake(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, nil)
+	s.AddChildResult(ChildResult{CallID: "call-1", SessionID: "parent", Wakes: false})
+	require.False(t, s.HasWakingResult("parent"))
+	require.False(t, s.HasPending("parent"), "child results aren't shell job events")
+
+	s.AddChildResult(ChildResult{CallID: "call-2", SessionID: "parent", Wakes: true})
+	require.True(t, s.HasWakingResult("parent"))
+	s.ClaimNotices("parent", 5)
+	require.False(t, s.HasWakingResult("parent"), "a claimed result is no longer pending")
+}
+
+func TestCompletingAResultSignalsPending(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, nil)
+	s.ReserveChildResult("call-1", "parent")
+	select {
+	case <-s.Pending():
+		t.Fatal("a reservation isn't pending")
+	default:
+	}
+	s.CompleteChildResult("call-1", "done", true)
+	select {
+	case <-s.Pending():
+	default:
+		t.Fatal("a completed result signals")
+	}
+}
+
+func TestAReservedSiblingHoldsBackTheWake(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, nil)
+	s.AddChildResult(ChildResult{CallID: "a", SessionID: "parent", Text: "done", Wakes: true})
+	s.ReserveChildResult("b", "parent")
+	require.False(t, s.HasWakingResult("parent"), "a wake now would deliver nothing")
+
+	s.CompleteChildResult("b", "done", false)
+	require.True(t, s.HasWakingResult("parent"))
+}
+
+func TestHoldingIsPerSession(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, nil)
+	s.ReserveChildResult("other", "elsewhere")
+	require.False(t, s.Holding("parent"))
+
+	s.AddChildResult(ChildResult{CallID: "ready", SessionID: "parent"})
+	require.False(t, s.Holding("parent"), "a ready result holds nothing back")
+
+	s.ReserveChildResult("held", "parent")
+	require.True(t, s.Holding("parent"))
+}
+
+func TestHasWakingResultIgnoresOtherSessions(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, nil)
+	s.AddChildResult(ChildResult{CallID: "other", SessionID: "elsewhere"})
+	s.AddChildResult(ChildResult{CallID: "mine", SessionID: "parent", Wakes: true})
+	require.True(t, s.HasWakingResult("parent"))
+}
+
+func TestClaimNoticesCountsWhatItLeaves(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, nil)
+	s.AddChildResult(ChildResult{CallID: "elsewhere", SessionID: "other"})
+	for _, id := range []string{"a", "b", "c", "d"} {
+		s.AddChildResult(ChildResult{CallID: id, SessionID: "parent"})
+	}
+
+	results, _, remaining := s.ClaimNotices("parent", 2)
+	require.Equal(t, []string{"a", "b"}, callIDs(results), "another session's result doesn't stop the claim")
+	require.Equal(t, 2, remaining)
+
+	results, _, remaining = s.ClaimNotices("parent", 2)
+	require.Equal(t, []string{"c", "d"}, callIDs(results), "claimed results are skipped")
+	require.Zero(t, remaining)
+}

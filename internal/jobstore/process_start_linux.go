@@ -1,0 +1,32 @@
+package jobstore
+
+import (
+	"os"
+	"strconv"
+)
+
+// StartToken identifies pid's process among every process that has had
+// its pid, and reports false when it can't be read. It's the start time
+// in clock ticks since boot from /proc/<pid>/stat, combined with the boot
+// ID, so it neither moves with clock steps nor repeats across reboots.
+func StartToken(pid int) (int64, bool) {
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0, false
+	}
+	ticks, ok := startTicks(stat)
+	if !ok {
+		return 0, false
+	}
+	return ticks ^ bootSalt, true
+}
+
+// bootSalt mixes the boot ID into start tokens, so a tick count from an
+// earlier boot doesn't match.
+var bootSalt = func() int64 {
+	id, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return 0
+	}
+	return saltOf(id)
+}()

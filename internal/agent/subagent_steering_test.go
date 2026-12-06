@@ -19,7 +19,7 @@ func steeredAgentEnv(t *testing.T) (fakeEnv, string, *subagentLease) {
 	sess, err := env.sessions.Create(t.Context(), "Steered", t.TempDir())
 	require.NoError(t, err)
 	var leases subagentLeases
-	lease, err := leases.acquire(sess.ID, "msg$$call", func(error) {})
+	lease, err := leases.acquire(sess.ID, "", "msg$$call", func(error) {})
 	require.NoError(t, err)
 	return env, sess.ID, lease
 }

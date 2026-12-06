@@ -2,6 +2,7 @@ package jobevents
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -146,8 +147,17 @@ func TestPersist_ClaimsOfDeadInstancesReset(t *testing.T) {
 			CreatedAt: time.Now().UnixMilli(),
 		}))
 	}
-	now := time.Now().UnixMilli()
-	require.NoError(t, q.UpsertAnvilInstance(t.Context(), db.UpsertAnvilInstanceParams{ID: "live", Pid: 1, StartedAt: now, HeartbeatAt: now}))
+	// The live instance's heartbeat is stale, as after a laptop sleep; its
+	// running pid, with the start token it recorded, keeps its claims.
+	stale := time.Now().Add(-time.Hour).UnixMilli()
+	livePid := os.Getppid()
+	token, ok := jobstore.StartToken(livePid)
+	if !ok {
+		t.Skip("without start tokens a stale heartbeat means dead")
+	}
+	require.NoError(t, q.UpsertAnvilInstance(t.Context(), db.UpsertAnvilInstanceParams{
+		ID: "live", Pid: int64(livePid), StartedAt: stale, HeartbeatAt: stale, StartToken: token,
+	}))
 	for id, claimer := range map[string]string{"x-1": "dead", "x-2": "live"} {
 		won, err := q.ClaimBackgroundJobEvents(t.Context(), db.ClaimBackgroundJobEventsParams{ClaimedBy: claimer, Ids: []string{id}})
 		require.NoError(t, err)
