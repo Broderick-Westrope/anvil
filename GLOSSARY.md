@@ -93,6 +93,13 @@ A user-defined shell command in `anvil.json` that runs before a tool call and ca
 - **Code:** `internal/hooks`, applied by `hookedTool` (`internal/agent/hooked_tool.go`)
 - **Not:** callback, middleware.
 
+## Image Fit
+
+Downscaling an image to a 2576px long edge where it enters a session: a user's attachment, a tool image, and any unfitted image left in stored history. Past 20 images in a request the API rejects any side over 3000px, and every retry resends the history, so one oversized image would fail every later request. The session stores the fitted image. One that can't be fitted goes out as `[Image omitted: <reason>]` instead.
+
+- **Code:** `imagefit.Fit` (`internal/imagefit`); `fitAttachments`, `imageFitTool`, `fitHistory` (`internal/agent/image_fit.go`)
+- **Not:** the TUI's resizing of an image to fit terminal cells (`internal/ui/image`), which changes only what is drawn.
+
 ## Injection
 
 A message added to a running subagent between its steps instead of as a user prompt. Its source is `human` (a steer), `orchestrator` (a resume prompt, or a follow-up to a subagent still running) or `harness` (a continue after a transient failure or interrupt). A top-level turn resumed after a transient failure starts with a `harness` injection too. The model sees it wrapped in an `<injected_message source="…">` tag, and the stored message keeps a record of the source that compaction never summarises away.
@@ -285,9 +292,9 @@ Which tools an agent may use: built-in tools by its `allowed_tools` filter and t
 
 ## Tool Image
 
-An image a tool result carries as base64 data with an `image/*` type, from `view` or an MCP tool. It is drawn full size as the Output of the tool's drill-in, by the bitmap producer of the graphics cache; the chat shows only its "Loaded Image" line. Like an attachment's image, it is fitted to a 2576px long edge before it is stored or sent, since an oversized image fails every later request once a request holds more than 20 images; one that can't be fitted becomes an `[Image omitted: ...]` placeholder.
+An image a tool result carries as base64 data with an `image/*` type, from `view` or an MCP tool. It is drawn at its stored size, after image fit, as the Output of the tool's drill-in, by the bitmap producer of the graphics cache; the chat shows only its "Loaded Image" line.
 
-- **Code:** `toolDetailOutputItem`, `chat.ImageRenderer`, `chat.ImageOpenMsg`, `chat.ImageCopyMsg` (`internal/ui/chat/tool_image.go`); `producerBitmap`, `renderBitmap`, `copyBitmap` (`internal/ui/model/tool_image.go`); `imagefit.Fit` (`internal/imagefit`), `imageFitTool`, `fitAttachments`, `fitHistory` (`internal/agent/image_fit.go`)
+- **Code:** `toolDetailOutputItem`, `chat.ImageRenderer`, `chat.ImageOpenMsg`, `chat.ImageCopyMsg` (`internal/ui/chat/tool_image.go`); `producerBitmap`, `renderBitmap`, `copyBitmap` (`internal/ui/model/tool_image.go`)
 - **Not:** an attachment, which the user adds to a prompt; a diagram node.
 
 ## Turn
