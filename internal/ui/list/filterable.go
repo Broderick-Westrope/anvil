@@ -56,9 +56,9 @@ func (f *FilterableList) PrependItems(items ...FilterableItem) {
 	f.List.SetItems(f.FilteredItems()...)
 }
 
-// SetLeading lists items ahead of the filtered items, whatever the query,
-// with no match highlighted. A caller that matches items its own way,
-// such as by ID, shows those matches here.
+// SetLeading lists items ahead of the filtered items, whatever the query.
+// A caller that matches items its own way, such as by ID, shows those
+// matches here.
 func (f *FilterableList) SetLeading(items ...FilterableItem) {
 	f.leading = items
 	f.List.SetItems(f.FilteredItems()...)
@@ -95,11 +95,14 @@ func (f FilterableItemsSource) String(i int) string {
 func (f *FilterableList) FilteredItems() []Item {
 	items := []Item{}
 	for _, item := range f.leading {
-		items = append(items, clearMatch(item))
+		items = append(items, item)
 	}
 	if f.query == "" {
 		for _, item := range f.items {
-			items = append(items, clearMatch(item))
+			if ms, ok := item.(MatchSettable); ok {
+				ms.SetMatch(fuzzy.Match{})
+			}
+			items = append(items, item)
 		}
 		return items
 	}
@@ -114,13 +117,6 @@ func (f *FilterableList) FilteredItems() []Item {
 		items = append(items, item)
 	}
 	return items
-}
-
-func clearMatch(item FilterableItem) Item {
-	if ms, ok := item.(MatchSettable); ok {
-		ms.SetMatch(fuzzy.Match{})
-	}
-	return item
 }
 
 // Render renders the filterable list.
