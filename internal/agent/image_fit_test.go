@@ -24,6 +24,19 @@ func oversizedPNG(t *testing.T, width int) []byte {
 	return buf.Bytes()
 }
 
+// pasted is a request holding one oversized image a user pasted.
+func pasted(t *testing.T, width int) []fantasy.Message {
+	t.Helper()
+	return []fantasy.Message{{Role: fantasy.MessageRoleUser, Content: []fantasy.MessagePart{
+		fantasy.FilePart{Data: oversizedPNG(t, width), MediaType: "image/png"},
+	}}}
+}
+
+// pastedData returns the image a pasted request carries.
+func pastedData(msgs []fantasy.Message) []byte {
+	return msgs[0].Content[0].(fantasy.FilePart).Data
+}
+
 // sentImages returns every image in a step's prompt, whether sent as a
 // file part or as media in a tool result.
 func sentImages(t *testing.T, prompt []fantasy.Message) [][]byte {
@@ -160,58 +173,40 @@ func TestImageFitterResizesEachImageOnce(t *testing.T) {
 
 func TestImageFitterKeepsAWorkingSetLargerThanItsBudget(t *testing.T) {
 	t.Parallel()
-	file := func(width int) []fantasy.Message {
-		return []fantasy.Message{{Role: fantasy.MessageRoleUser, Content: []fantasy.MessagePart{
-			fantasy.FilePart{Data: oversizedPNG(t, width), MediaType: "image/png"},
-		}}}
-	}
-	data := func(msgs []fantasy.Message) []byte {
-		return msgs[0].Content[0].(fantasy.FilePart).Data
-	}
-	history := [][]fantasy.Message{file(3000), file(3001), file(3002)}
+	history := [][]fantasy.Message{pasted(t, 3000), pasted(t, 3001), pasted(t, 3002)}
 	probe := newImageFitter(1 << 20)
-	size := len(data(probe.messages(history[0])))
+	size := len(pastedData(probe.messages(history[0])))
 
 	// Every request resends the history in the same order, so a budget
 	// that holds two of three images must not miss on every image.
 	images := newImageFitter(2 * size)
 	var first [][]byte
 	for _, msgs := range history {
-		first = append(first, data(images.messages(msgs)))
+		first = append(first, pastedData(images.messages(msgs)))
 	}
 	for i, msgs := range history {
-		again := data(images.messages(msgs))
+		again := pastedData(images.messages(msgs))
 		require.Same(t, &first[i][0], &again[0], "image %d was fitted again", i)
 	}
 }
 
 func TestImageFitterForgetsImagesUnusedForTwoBudgets(t *testing.T) {
 	t.Parallel()
-	file := func(width int) []fantasy.Message {
-		return []fantasy.Message{{Role: fantasy.MessageRoleUser, Content: []fantasy.MessagePart{
-			fantasy.FilePart{Data: oversizedPNG(t, width), MediaType: "image/png"},
-		}}}
-	}
-	data := func(msgs []fantasy.Message) []byte {
-		return msgs[0].Content[0].(fantasy.FilePart).Data
-	}
-	old := file(3000)
+	old := pasted(t, 3000)
 	probe := newImageFitter(1 << 20)
-	size := len(data(probe.messages(old)))
+	size := len(pastedData(probe.messages(old)))
 
 	images := newImageFitter(size)
-	kept := data(images.messages(old))
+	kept := pastedData(images.messages(old))
 	for width := 3001; width < 3004; width++ {
-		images.messages(file(width))
+		images.messages(pasted(t, width))
 	}
-	require.NotSame(t, &kept[0], &data(images.messages(old))[0])
+	require.NotSame(t, &kept[0], &pastedData(images.messages(old))[0])
 }
 
 func TestImageFitterIsSafeForConcurrentSessions(t *testing.T) {
 	t.Parallel()
-	msgs := []fantasy.Message{{Role: fantasy.MessageRoleUser, Content: []fantasy.MessagePart{
-		fantasy.FilePart{Data: oversizedPNG(t, 3000), MediaType: "image/png"},
-	}}}
+	msgs := pasted(t, 3000)
 	images := newImageFitter(1 << 20)
 	var wg sync.WaitGroup
 	for range 8 {
