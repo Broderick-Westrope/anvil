@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"image/color"
 	_ "image/gif" // Registers the GIF decoder.
 	"image/jpeg"
 	"image/png"
@@ -25,11 +26,17 @@ const MaxSide = 2576
 // API rejects anything over 8000px a side, so these fail there instead.
 const maxPixels = 100_000_000
 
+// maxPNGBytes keeps a fitted PNG under 5MB once base64 encoded, the
+// smallest per-image limit among providers (Bedrock). PNG stores photos
+// poorly, so a photo past it goes out as JPEG instead.
+const maxPNGBytes = 3_700_000
+
 // Fit returns data as it should be sent to a model: unchanged when it is
 // not an image this package can read or already fits within MaxSide, and
 // otherwise downscaled to fit. A downscaled JPEG stays JPEG, turned upright
-// by its EXIF orientation since re-encoding drops the tag; every other
-// format becomes PNG, since Go can't encode GIF frames or WebP.
+// by its EXIF orientation since re-encoding drops the tag. Every other
+// format becomes PNG, since Go can't encode GIF frames or WebP, or JPEG on
+// white when the PNG would be over maxPNGBytes.
 func Fit(data []byte, mediaType string) ([]byte, string, error) {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || max(cfg.Width, cfg.Height) <= MaxSide || cfg.Width*cfg.Height > maxPixels {
@@ -40,18 +47,22 @@ func Fit(data []byte, mediaType string) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("decode %dx%d %s: %w", cfg.Width, cfg.Height, format, err)
 	}
-	scaled := imaging.Fit(img, MaxSide, MaxSide, imaging.Lanczos)
+	var scaled image.Image = imaging.Fit(img, MaxSide, MaxSide, imaging.Lanczos)
 
 	var buf bytes.Buffer
-	if format == "jpeg" {
-		err = jpeg.Encode(&buf, scaled, &jpeg.Options{Quality: 90})
-		mediaType = "image/jpeg"
-	} else {
-		err = png.Encode(&buf, scaled)
-		mediaType = "image/png"
+	if format != "jpeg" {
+		if err := png.Encode(&buf, scaled); err != nil {
+			return nil, "", fmt.Errorf("encode png: %w", err)
+		}
+		if buf.Len() <= maxPNGBytes {
+			return buf.Bytes(), "image/png", nil
+		}
+		buf.Reset()
+		bounds := scaled.Bounds()
+		scaled = imaging.Overlay(imaging.New(bounds.Dx(), bounds.Dy(), color.White), scaled, image.Point{}, 1)
 	}
-	if err != nil {
-		return nil, "", fmt.Errorf("encode %s: %w", mediaType, err)
+	if err := jpeg.Encode(&buf, scaled, &jpeg.Options{Quality: 90}); err != nil {
+		return nil, "", fmt.Errorf("encode jpeg: %w", err)
 	}
-	return buf.Bytes(), mediaType, nil
+	return buf.Bytes(), "image/jpeg", nil
 }

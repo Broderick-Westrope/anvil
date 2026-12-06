@@ -9,6 +9,7 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"math/rand/v2"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/imagefit"
@@ -177,4 +178,44 @@ func TestFitPassesThroughImagesTooLargeToDecodeSafely(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "image/png", mediaType)
 	require.Equal(t, header, out)
+}
+
+func TestFitFallsBackToJPEGWhenPNGIsTooLarge(t *testing.T) {
+	t.Parallel()
+	// A photo-like image, which PNG stores poorly: a 2576px fit is far
+	// over the per-image limit some providers apply. Its top rows are
+	// transparent, which JPEG can't hold.
+	noise := image.NewNRGBA(image.Rect(0, 0, 2600, 2600))
+	rng := rand.New(rand.NewPCG(1, 2))
+	for i := range noise.Pix {
+		noise.Pix[i] = uint8(rng.IntN(256))
+	}
+	for i := range noise.Stride * 100 {
+		noise.Pix[i] = 0
+	}
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, noise))
+
+	out, mediaType, err := imagefit.Fit(buf.Bytes(), "image/png")
+
+	require.NoError(t, err)
+	require.Equal(t, "image/jpeg", mediaType)
+	img, format, err := image.Decode(bytes.NewReader(out))
+	require.NoError(t, err)
+	require.Equal(t, "jpeg", format)
+	require.Equal(t, imagefit.MaxSide, img.Bounds().Dx())
+	r, g, b, _ := img.At(10, 10).RGBA()
+	require.Greater(t, min(r, g, b), uint32(0xF000), "transparency becomes white, not black")
+}
+
+func TestFitDecodesImagesAtThePixelLimit(t *testing.T) {
+	t.Parallel()
+	header := encodePNG(t, 1, 1)[:33]
+	binary.BigEndian.PutUint32(header[16:], 10000)
+	binary.BigEndian.PutUint32(header[20:], 10000)
+	binary.BigEndian.PutUint32(header[29:], crc32.ChecksumIEEE(header[12:29]))
+
+	_, _, err := imagefit.Fit(header, "image/png")
+
+	require.ErrorContains(t, err, "decode 10000x10000 png", "an image of exactly the limit is decoded, and this one has no pixel data")
 }
