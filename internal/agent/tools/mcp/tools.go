@@ -141,11 +141,11 @@ func deepCopy(props map[string]any) map[string]any {
 }
 
 // toolCallTimeout bounds one tool call to a remote (HTTP or SSE) MCP
-// server. A call on a connection that died, such as over a laptop sleep,
-// otherwise never returns and holds the turn until someone cancels it. A
-// local stdio server's calls end when its process does, and its long calls
-// are often real work, so they aren't bounded. It's a variable so tests
-// can shorten it.
+// server unless its tool_timeout says otherwise. A call on a connection
+// that died, such as over a laptop sleep, otherwise never returns and
+// holds the turn until someone cancels it. A local stdio server's calls
+// end when its process does, and its long calls are often real work, so
+// they aren't bounded. It's a variable so tests can shorten it.
 var toolCallTimeout = 10 * time.Minute
 
 // RunTool runs an MCP tool with the given input parameters.
@@ -159,10 +159,13 @@ func RunTool(ctx context.Context, cfg *config.ConfigStore, name, toolName string
 	if err != nil {
 		return ToolResult{}, err
 	}
-	callCtx := ctx
-	if t := cfg.Config().MCP[name].Type; t == config.MCPHttp || t == config.MCPSSE {
+	callCtx, limit := ctx, toolCallTimeout
+	if server := cfg.Config().MCP[name]; server.Type == config.MCPHttp || server.Type == config.MCPSSE {
+		if server.ToolTimeout > 0 {
+			limit = time.Duration(server.ToolTimeout) * time.Second
+		}
 		var cancel context.CancelFunc
-		callCtx, cancel = context.WithTimeout(ctx, toolCallTimeout)
+		callCtx, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
 	}
 	result, err := c.CallTool(callCtx, &mcp.CallToolParams{
@@ -171,7 +174,7 @@ func RunTool(ctx context.Context, cfg *config.ConfigStore, name, toolName string
 	})
 	if err != nil && ctx.Err() == nil && errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 		return ToolResult{}, fmt.Errorf("MCP server %s didn't answer within %s, so its connection may have dropped. The call may have run anyway, so check its effect before calling it again, which reconnects: %w",
-			name, toolCallTimeout, context.DeadlineExceeded)
+			name, limit, context.DeadlineExceeded)
 	}
 	if err != nil {
 		return ToolResult{}, err

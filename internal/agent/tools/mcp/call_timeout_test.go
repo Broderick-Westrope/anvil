@@ -82,3 +82,22 @@ func TestRunToolLetsALocalServerTakeItsTime(t *testing.T) {
 
 	require.NoError(t, err, "a local server's process ends its calls if it dies, and its long calls are often real work")
 }
+
+func TestRunToolHonoursAServersOwnToolTimeout(t *testing.T) {
+	const name = "test-slow-remote"
+	sessions.Set(name, hangingSession(t))
+	t.Cleanup(func() {
+		if s, ok := sessions.Take(name); ok {
+			_ = s.Close()
+		}
+		states.Del(name)
+	})
+	orig := toolCallTimeout
+	toolCallTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { toolCallTimeout = orig })
+	cfg := config.NewTestStore(&config.Config{MCP: config.MCPs{name: {Type: config.MCPHttp, ToolTimeout: 30}}})
+
+	_, err := RunTool(context.Background(), cfg, name, "wait", "{}")
+
+	require.NoError(t, err, "a server set to allow longer calls gets them")
+}

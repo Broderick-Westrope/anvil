@@ -51,6 +51,29 @@ reconstruct windows killed before the feature was installed, and records
 written before grouping existed are grouped by when they last changed. It does
 not restore terminal layouts, in-flight tools, or unsent input.
 
+## When the network or provider fails
+
+A turn keeps going on its own through the failures that clear up by
+themselves, so you can leave it running and come back later:
+
+- **The network drops**, as when the laptop sleeps or the Wi-Fi goes.
+  Anvil checks every minute or so whether the provider can be reached, and
+  resumes the turn once it can, however long that takes. The status bar
+  says it's waiting; esc stops the wait. After 10 minutes a desktop
+  notification says which host doesn't answer, in case the network is fine
+  and the provider or its URL isn't. A refused connection (a stopped local
+  server, a wrong port) isn't treated as an outage.
+- **The provider is overloaded or rate-limited.** Anvil retries up to five
+  times, waiting 5s, 30s, then 2, 5 and 10 minutes, or what the provider
+  asks for when that's longer, about 18 minutes in all. The status bar
+  shows how long until the next try.
+
+If the turn still fails, Anvil stops and says why in the chat, with a
+desktop notification. Wakes that deliver a background result and the turn
+that continues after the conversation is compacted recover the same way.
+`anvil run` doesn't wait for the network, since nobody is watching: it
+retries within the same budget and then exits with the error.
+
 ## Pinned Sessions
 
 Sessions you plan to return to weeks later get lost. Pinning makes quitting

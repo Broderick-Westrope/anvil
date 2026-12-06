@@ -316,6 +316,9 @@ type MCPConfig struct {
 	DisabledTools []string          `json:"disabled_tools,omitempty" jsonschema:"description=List of tools from this MCP server to disable,example=get-library-doc"`
 	EnabledTools  []string          `json:"enabled_tools,omitempty" jsonschema:"description=Allow list of tools from this MCP server,example=get-library-doc"`
 	Timeout       int               `json:"timeout,omitempty" jsonschema:"description=Timeout in seconds for MCP server connections,default=10,example=30,example=60,example=120"`
+	// ToolTimeout bounds one tool call to an HTTP or SSE server, whose
+	// connection can die silently. Stdio servers' calls aren't bounded.
+	ToolTimeout int `json:"tool_timeout,omitempty" jsonschema:"description=Seconds a tool call to an HTTP or SSE MCP server may take before Anvil gives up on it; stdio servers are never cut off,default=600,example=1800"`
 
 	// Headers are HTTP headers for HTTP/SSE MCP servers. Values run
 	// through shell expansion at MCP startup, so $VAR and $(cmd)
