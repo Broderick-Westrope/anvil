@@ -113,7 +113,7 @@ func networkFailure(err error) string {
 		return "unexpected EOF"
 	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE), errors.Is(err, syscall.ECONNABORTED):
 		return "connection reset"
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case connRefused(err):
 		return "connection refused"
 	case errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETDOWN):
 		return "network unreachable"
@@ -136,13 +136,24 @@ const shortResumes = 2
 // network that keeps dropping can't resume it forever.
 const maxFreeResumes = 20
 
+// winsockConnRefused is WSAECONNREFUSED, which Windows reports for a
+// refused connection. There syscall.ECONNREFUSED is an invented value
+// that never matches; elsewhere no error carries this number.
+const winsockConnRefused = syscall.Errno(10061)
+
+// connRefused reports whether err is a refused connection, on any
+// platform.
+func connRefused(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, winsockConnRefused)
+}
+
 // waitsForNetwork reports whether a run that failed with err should wait
 // for the network before resuming: a network failure, except a refused
 // connection. A host that refuses is reachable, and a stopped local server
 // or a wrong port won't come back on its own, so it uses the budget and
 // then says so.
 func waitsForNetwork(err error) bool {
-	return networkFailure(err) != "" && !errors.Is(err, syscall.ECONNREFUSED)
+	return networkFailure(err) != "" && !connRefused(err)
 }
 
 // errNetworkWaitInterrupted ends a wait for the network early, so a steer
@@ -202,7 +213,7 @@ func (c *coordinator) nextResume(
 		}
 	}
 	limit := maxTransientResumes
-	if c.isUnauthorized(err) || errors.Is(err, syscall.ECONNREFUSED) {
+	if c.isUnauthorized(err) || connRefused(err) {
 		limit = shortResumes
 	}
 	if budget.used >= limit {

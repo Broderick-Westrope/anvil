@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"syscall"
 	"time"
 
 	"charm.land/catwalk/pkg/catwalk"
@@ -292,7 +291,7 @@ func dialProbe(ctx context.Context, endpoint string) error {
 	}
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "tcp", hostPort(dialTo))
-	if errors.Is(err, syscall.ECONNREFUSED) {
+	if connRefused(err) {
 		return nil
 	}
 	if err != nil {

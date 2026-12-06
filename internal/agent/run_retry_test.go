@@ -757,3 +757,14 @@ func TestARefusedConnectionDoesntWaitForTheNetwork(t *testing.T) {
 	require.Equal(t, refused, err)
 	require.Equal(t, shortResumes, runs, "a stopped local server surfaces in seconds, not 18 minutes")
 }
+
+func TestARefusedConnectionIsRecognisedOnEveryPlatform(t *testing.T) {
+	t.Parallel()
+	winsock := fmt.Errorf("stream: %w", &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connectex", Err: syscall.Errno(10061)}})
+
+	require.True(t, connRefused(winsock), "Windows reports WSAECONNREFUSED, which syscall.ECONNREFUSED doesn't match there")
+	require.True(t, connRefused(fmt.Errorf("x: %w", syscall.ECONNREFUSED)))
+	require.False(t, connRefused(unreachable()))
+	_, reason := classifyRunFailure(t.Context(), winsock)
+	require.Equal(t, "connection refused", reason)
+}
