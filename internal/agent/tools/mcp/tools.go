@@ -173,7 +173,7 @@ func RunTool(ctx context.Context, cfg *config.ConfigStore, name, toolName string
 		Arguments: args,
 	})
 	if err != nil && ctx.Err() == nil && errors.Is(callCtx.Err(), context.DeadlineExceeded) {
-		return ToolResult{}, fmt.Errorf("MCP server %s didn't answer within %s, so its connection may have dropped. The call may have run anyway, so check its effect before calling it again, which reconnects: %w",
+		return ToolResult{}, fmt.Errorf("MCP server %s didn't answer within %s, so its connection may have dropped. The call may have run anyway, so check its effect before calling it again, which reconnects if the connection is dead: %w",
 			name, limit, context.DeadlineExceeded)
 	}
 	if err != nil {

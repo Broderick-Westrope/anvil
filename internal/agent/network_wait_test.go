@@ -506,3 +506,49 @@ func TestACutShortBackoffSaysSo(t *testing.T) {
 	require.Equal(t, []notify.Type{notify.TypeRetryWait}, pub.lossy)
 	require.Equal(t, []notify.Type{notify.TypeRetryWaitStopped}, pub.sure, "or the retry notice stays up for the whole wait")
 }
+
+func TestHostPortDefaultsThePortByScheme(t *testing.T) {
+	t.Parallel()
+	tests := map[string]string{
+		"https://api.example.com":        "api.example.com:443",
+		"http://gateway.example":         "gateway.example:80",
+		"socks5://proxy.example":         "proxy.example:1080",
+		"socks5h://proxy.example":        "proxy.example:1080",
+		"http://gateway.example:8080/v1": "gateway.example:8080",
+	}
+	for raw, want := range tests {
+		t.Run(raw, func(t *testing.T) {
+			t.Parallel()
+			u, err := url.Parse(raw)
+			require.NoError(t, err)
+			require.Equal(t, want, hostPort(u))
+		})
+	}
+}
+
+func TestDialProbeSendsTheProxysCredentials(t *testing.T) {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	auth := make(chan string, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		req, err := http.ReadRequest(bufio.NewReader(conn))
+		if err != nil {
+			return
+		}
+		auth <- req.Header.Get("Proxy-Authorization")
+		_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\n\r\n"))
+	}()
+	t.Setenv("HTTPS_PROXY", "http://user:secret@"+ln.Addr().String())
+	t.Setenv("NO_PROXY", "")
+
+	require.NoError(t, dialProbe(t.Context(), "https://api.example.com"))
+
+	require.Equal(t, "Basic dXNlcjpzZWNyZXQ=", <-auth)
+}
