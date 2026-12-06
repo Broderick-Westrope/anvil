@@ -1037,7 +1037,7 @@ func TestJobOutputTool_ArchivedIncremental(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, q.UpsertAnvilInstance(t.Context(), db.UpsertAnvilInstanceParams{
 		ID:          other.InstanceID(),
-		Pid:         1,
+		Pid:         int64(os.Getppid()),
 		StartedAt:   time.Now().UnixMilli(),
 		HeartbeatAt: time.Now().UnixMilli(),
 	}))
@@ -1170,7 +1170,7 @@ func TestJobKillTool_ArchivedRemoteRefused(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, q.UpsertAnvilInstance(t.Context(), db.UpsertAnvilInstanceParams{
 		ID:          other.InstanceID(),
-		Pid:         1,
+		Pid:         int64(os.Getppid()),
 		StartedAt:   time.Now().UnixMilli(),
 		HeartbeatAt: time.Now().UnixMilli(),
 	}))
