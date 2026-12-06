@@ -174,6 +174,15 @@ func TestTimelineTrack(t *testing.T) {
 		require.Nil(t, tl.Track(&sty, timelineMsg("u1", message.User, start.Add(49*time.Minute)), now))
 	})
 
+	t.Run("a prompt's update time is ignored", func(t *testing.T) {
+		t.Parallel()
+		var tl Timeline
+		prev := timelineMsg("u1", message.User, start)
+		prev.UpdatedAt = start.Add(20 * time.Minute).Unix()
+		tl.Track(&sty, prev, now)
+		require.NotNil(t, tl.Track(&sty, timelineMsg("u2", message.User, start.Add(30*time.Minute)), now))
+	})
+
 	t.Run("a finish wins over a later update", func(t *testing.T) {
 		t.Parallel()
 		var tl Timeline

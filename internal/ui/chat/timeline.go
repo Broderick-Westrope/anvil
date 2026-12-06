@@ -54,10 +54,12 @@ func (t *Timeline) Merge(o Timeline) {
 }
 
 // messageEnd is when msg finished, else when it was last updated, else when
-// it was created; zero when it carries no time.
+// it was created; zero when it carries no time. A prompt's update time is
+// skipped: the database stamps it on any later write to the row, so it can
+// be long after the prompt was sent.
 func messageEnd(msg *message.Message) time.Time {
 	end := msg.CreatedAt
-	if msg.UpdatedAt > end {
+	if msg.Role != message.User && msg.UpdatedAt > end {
 		end = msg.UpdatedAt
 	}
 	if f := msg.FinishPart(); f != nil && f.Time > 0 {
