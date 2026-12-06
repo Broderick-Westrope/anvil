@@ -142,10 +142,11 @@ func (t *turn) newAgent(agentTools []fantasy.AgentTool, systemPrompt string) fan
 
 // stepTools returns the tools a step of this turn runs. Every tool reports
 // its Go errors to the model here, whoever built it, so no tool error ends
-// the turn.
+// the turn. Each tool also has the images it returns fitted by imagefit.
 func (t *turn) stepTools(agentTools []fantasy.AgentTool) []fantasy.AgentTool {
 	guarded := guardSecretPlaceholders(agentTools, t.a.secrets)
-	return withCachedLastTool(t.timed(wrapToolsWithErrorResults(guarded)), t.a.getCacheControlOptions())
+	fitted := fitToolImages(wrapToolsWithErrorResults(guarded))
+	return withCachedLastTool(t.timed(fitted), t.a.getCacheControlOptions())
 }
 
 // withCachedLastTool returns a copy of agentTools whose last tool carries
