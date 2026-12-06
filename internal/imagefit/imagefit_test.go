@@ -206,11 +206,11 @@ func TestFitFallsBackToJPEGWhenPNGIsTooLarge(t *testing.T) {
 func TestFitDecodesImagesAtThePixelLimit(t *testing.T) {
 	t.Parallel()
 	header := encodePNG(t, 1, 1)[:33]
-	binary.BigEndian.PutUint32(header[16:], 10000)
-	binary.BigEndian.PutUint32(header[20:], 10000)
+	binary.BigEndian.PutUint32(header[16:], 8000)
+	binary.BigEndian.PutUint32(header[20:], 8000)
 	binary.BigEndian.PutUint32(header[29:], crc32.ChecksumIEEE(header[12:29]))
 
 	_, _, err := imagefit.Fit(header, "image/png")
 
-	require.ErrorContains(t, err, "decode 10000x10000 png", "an image of exactly the limit is decoded, and this one has no pixel data")
+	require.ErrorContains(t, err, "decode 8000x8000 png", "an image of exactly the limit is decoded, and this one has no pixel data")
 }

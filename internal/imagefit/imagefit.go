@@ -22,9 +22,9 @@ import (
 const MaxSide = 2576
 
 // maxPixels bounds the images Fit decodes, so a huge image can't exhaust
-// memory. Fit reports an error for one over it rather than decoding it:
-// the Anthropic API rejects anything over 8000px a side anyway.
-const maxPixels = 100_000_000
+// memory: 8000x8000, the largest image the Anthropic API accepts. Fit
+// reports an error for one over it rather than decoding it.
+const maxPixels = 8000 * 8000
 
 // maxPNGBytes keeps a fitted PNG under 5MB once base64 encoded, the
 // smallest per-image limit among providers (Bedrock). PNG stores photos
@@ -33,16 +33,18 @@ const maxPNGBytes = 3_700_000
 
 // Fit returns data as it should be sent to a model: unchanged when it is
 // not an image this package can read or already fits within MaxSide, and
-// otherwise downscaled to fit, or an error when it can't be. A downscaled JPEG stays JPEG, turned upright
-// by its EXIF orientation since re-encoding drops the tag. Every other
-// format becomes PNG, since Go can't encode GIF frames or WebP, or JPEG on
-// white when the PNG would be over maxPNGBytes.
+// otherwise downscaled to fit, or an error when it can't be. A downscaled
+// JPEG stays JPEG, turned upright by its EXIF orientation since
+// re-encoding drops the tag. Every other format becomes PNG, since Go
+// can't encode GIF frames or WebP, or JPEG on white when the PNG would be
+// over maxPNGBytes.
 func Fit(data []byte, mediaType string) ([]byte, string, error) {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || max(cfg.Width, cfg.Height) <= MaxSide {
 		return data, mediaType, nil
 	}
-	if cfg.Width*cfg.Height > maxPixels {
+	// In int64 so the product can't overflow on 32-bit builds.
+	if int64(cfg.Width)*int64(cfg.Height) > maxPixels {
 		return nil, "", fmt.Errorf("%dx%d is too large to send", cfg.Width, cfg.Height)
 	}
 
