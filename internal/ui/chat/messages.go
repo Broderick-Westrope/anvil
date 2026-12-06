@@ -126,7 +126,7 @@ func (h *highlightableMessageItem) isHighlighted() bool {
 
 // renderHighlighted highlights the content if necessary.
 func (h *highlightableMessageItem) renderHighlighted(content string, width, height int) string {
-	if !h.isHighlighted() {
+	if !h.isHighlighted() || content == "" {
 		return content
 	}
 	area := image.Rect(0, 0, width, height)
