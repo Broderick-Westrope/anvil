@@ -49,8 +49,10 @@ func TestUIIdeasSkillQueriesRun(t *testing.T) {
 
 	src, err := os.ReadFile(uiIdeasQueries)
 	require.NoError(t, err)
+	// Windows checkouts may convert queries.sql to CRLF line endings.
+	text := strings.ReplaceAll(string(src), "\r\n", "\n")
 	var lines []string
-	for line := range strings.SplitSeq(string(src), "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if !strings.HasPrefix(line, ".") {
 			lines = append(lines, line)
 		}
