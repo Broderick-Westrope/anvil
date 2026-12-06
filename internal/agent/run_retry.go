@@ -154,7 +154,7 @@ func (c *coordinator) nextResume(
 		}
 		if waited > 0 {
 			slog.Warn("Resuming after the network came back", "reason", reason, "waited", waited, "error", err)
-			inj.Reason = fmt.Sprintf("%s, network back after %s", reason, waited.Round(time.Second))
+			inj.Reason = fmt.Sprintf("%s, after waiting %s for the network", reason, waited.Round(time.Second))
 			return inj, nil
 		}
 	}

@@ -638,7 +638,7 @@ func TestInjectionSummaryLabelsEachKind(t *testing.T) {
 		{Source: message.InjectionSourceHuman, Kind: message.InjectionKindSteer, Text: "a"},
 		{Source: message.InjectionSourceHuman, Kind: message.InjectionKindInterruptSteer, Text: "b"},
 		{Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Reason: "503 overloaded", Attempt: 1, MaxAttempts: 2},
-		{Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Reason: "DNS lookup failed, network back after 5m0s"},
+		{Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Reason: "DNS lookup failed, after waiting 5m0s for the network"},
 		{Source: message.InjectionSourceHarness, Kind: message.InjectionKindContinue},
 		{Source: message.InjectionSourceHarness, Kind: "future", Text: "c"},
 	})
@@ -646,7 +646,7 @@ func TestInjectionSummaryLabelsEachKind(t *testing.T) {
 		"- human (steer): a\n"+
 		"- human (interrupt+steer): b\n"+
 		"- harness: resumed after 503 overloaded (retry 1/2)\n"+
-		"- harness: resumed after DNS lookup failed, network back after 5m0s\n"+
+		"- harness: resumed after DNS lookup failed, after waiting 5m0s for the network\n"+
 		"- harness: continued after an interrupt\n"+
 		"- harness: c", got)
 	require.Empty(t, injectionSummary(nil))

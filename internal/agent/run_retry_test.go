@@ -407,7 +407,7 @@ func TestResumeAfterAWaitForTheNetworkIsFree(t *testing.T) {
 	require.Equal(t, 4, waits)
 	require.Equal(t, []message.InjectionContent{{
 		Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
-		Reason: "connection refused, network back after 1h0m0s",
+		Reason: "connection refused, after waiting 1h0m0s for the network",
 	}}, calls[0].Injections)
 }
 
