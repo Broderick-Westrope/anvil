@@ -130,7 +130,7 @@ func fitHistoryPart(part fantasy.MessagePart) (fantasy.MessagePart, bool) {
 	data, mediaType, err := imagefit.Fit(raw, media.MediaType)
 	switch {
 	case err != nil:
-		result.Output = fantasy.ToolResultOutputContentText{Text: omitImage(media.Text, err)}
+		result.Output = fantasy.ToolResultOutputContentText{Text: omitImage("", err)}
 		return result, true
 	case bytes.Equal(data, raw):
 		return part, false

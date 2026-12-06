@@ -280,7 +280,7 @@ func TestFitHistoryOmitsOversizedImagesItCannotDecode(t *testing.T) {
 		}},
 		{Role: fantasy.MessageRoleTool, Content: []fantasy.MessagePart{
 			fantasy.ToolResultPart{ToolCallID: "call_1", Output: fantasy.ToolResultOutputContentMedia{
-				Data: base64.StdEncoding.EncodeToString(corrupt), MediaType: "image/png", Text: "Screenshot",
+				Data: base64.StdEncoding.EncodeToString(corrupt), MediaType: "image/png",
 			}},
 		}},
 	}
@@ -295,7 +295,7 @@ func TestFitHistoryOmitsOversizedImagesItCannotDecode(t *testing.T) {
 	require.Equal(t, "call_1", result.ToolCallID)
 	output, ok := fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentText](result.Output)
 	require.True(t, ok)
-	require.Equal(t, "Screenshot\n"+text.Text, output.Text, "the tool's text is kept")
+	require.Equal(t, text.Text, output.Text)
 }
 
 func TestImageFitToolKeepsTextAndMetadataWhenItOmitsAnImage(t *testing.T) {
