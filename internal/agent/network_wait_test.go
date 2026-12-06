@@ -9,6 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/fantasy/providers/anthropic"
+	"charm.land/fantasy/providers/google"
+	"charm.land/fantasy/providers/openai"
+	"charm.land/fantasy/providers/openaicompat"
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/stretchr/testify/require"
 )
 
@@ -119,4 +124,28 @@ func TestDialProbeGoesThroughTheProxy(t *testing.T) {
 
 	require.NoError(t, dialProbe(t.Context(), "https://unreachable.invalid"),
 		"behind a proxy only the proxy has to be reachable")
+}
+
+func TestProbeEndpointResolvesTheProvidersURL(t *testing.T) {
+	t.Setenv("ANVIL_TEST_ENDPOINT", "https://gateway.example.com/v1")
+	t.Setenv("ANVIL_TEST_UNSET_ENDPOINT", "")
+	tests := map[string]struct {
+		cfg  config.ProviderConfig
+		want string
+	}{
+		"a plain URL":                    {cfg: config.ProviderConfig{BaseURL: "https://api.example.com/v1"}, want: "https://api.example.com/v1"},
+		"a template that is set":         {cfg: config.ProviderConfig{BaseURL: "$ANVIL_TEST_ENDPOINT"}, want: "https://gateway.example.com/v1"},
+		"anthropic's default when unset": {cfg: config.ProviderConfig{BaseURL: "$ANVIL_TEST_UNSET_ENDPOINT", Type: anthropic.Name}, want: "https://api.anthropic.com"},
+		"openai's default when empty":    {cfg: config.ProviderConfig{Type: openai.Name}, want: "https://api.openai.com"},
+		"gemini's default when empty":    {cfg: config.ProviderConfig{Type: google.Name}, want: "https://generativelanguage.googleapis.com"},
+		"unknown when nothing is set":    {cfg: config.ProviderConfig{BaseURL: "$ANVIL_TEST_UNSET_ENDPOINT", Type: openaicompat.Name}, want: ""},
+		"unknown without a host":         {cfg: config.ProviderConfig{BaseURL: "/v1"}, want: ""},
+	}
+	env := testEnv(t)
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			c := newTestCoordinator(t, env, "p", tc.cfg)
+			require.Equal(t, tc.want, c.probeEndpoint(tc.cfg))
+		})
+	}
 }

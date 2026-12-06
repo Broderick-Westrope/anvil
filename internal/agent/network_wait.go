@@ -8,7 +8,12 @@ import (
 	"net/url"
 	"time"
 
+	"charm.land/catwalk/pkg/catwalk"
+	"charm.land/fantasy/providers/anthropic"
+	"charm.land/fantasy/providers/google"
+	"charm.land/fantasy/providers/openai"
 	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"golang.org/x/net/http/httpproxy"
 )
@@ -88,14 +93,43 @@ func (c *coordinator) networkWaiter(sessionID, endpoint string, interrupt <-chan
 	}
 }
 
-// providerEndpoint returns the base URL of agent's provider, or "" when
-// it isn't known.
-func (c *coordinator) providerEndpoint(agent SessionAgent) string {
+// defaultEndpoints are where a provider type's SDK sends requests when its
+// base URL resolves to nothing.
+var defaultEndpoints = map[catwalk.Type]string{
+	anthropic.Name: "https://api.anthropic.com",
+	openai.Name:    "https://api.openai.com",
+	google.Name:    "https://generativelanguage.googleapis.com",
+}
+
+// probeEndpoint returns the URL to probe for providerCfg: its base URL with
+// variables resolved, else its SDK's default, else "" when it isn't known.
+// A template such as $ANTHROPIC_API_ENDPOINT is never probed as it is, or
+// the probe would fail however healthy the network was.
+func (c *coordinator) probeEndpoint(providerCfg config.ProviderConfig) string {
+	endpoint := providerCfg.BaseURL
+	if c.cfg != nil {
+		resolved, err := c.cfg.Resolve(endpoint)
+		if err != nil {
+			return ""
+		}
+		endpoint = resolved
+	}
+	if endpoint == "" {
+		return defaultEndpoints[providerCfg.Type]
+	}
+	if u, err := url.Parse(endpoint); err != nil || u.Hostname() == "" {
+		return ""
+	}
+	return endpoint
+}
+
+// agentEndpoint returns the URL to probe for agent's provider.
+func (c *coordinator) agentEndpoint(agent SessionAgent) string {
 	if c.cfg == nil {
 		return ""
 	}
 	providerCfg, _ := c.cfg.Config().Providers.Get(agent.Model().ModelCfg.Provider)
-	return providerCfg.BaseURL
+	return c.probeEndpoint(providerCfg)
 }
 
 // dialProbe opens and closes a TCP connection to the host that requests to

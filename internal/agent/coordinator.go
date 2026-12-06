@@ -807,7 +807,7 @@ func (c *coordinator) runOwned(ctx context.Context, sessionID, prompt string, st
 		}
 	}
 
-	return c.resumeAfterTransientFailures(ctx, first, result, originalErr, run, c.networkWaiter(sessionID, providerCfg.BaseURL, nil))
+	return c.resumeAfterTransientFailures(ctx, first, result, originalErr, run, c.networkWaiter(sessionID, c.probeEndpoint(providerCfg), nil))
 }
 
 // resumeAfterTransientFailures resumes a turn that ended with a transient
@@ -915,7 +915,7 @@ func (c *coordinator) RunWake(ctx context.Context, sessionID string, eligible fu
 			return orch.Run(ctx, resumed)
 		}
 		first := SessionAgentCall{wake: true, state: &runState{}}
-		result, err = c.resumeAfterTransientFailures(ctx, first, result, err, run, c.networkWaiter(sessionID, providerCfg.BaseURL, nil))
+		result, err = c.resumeAfterTransientFailures(ctx, first, result, err, run, c.networkWaiter(sessionID, c.probeEndpoint(providerCfg), nil))
 		c.reportFailure(ctx, sessionID, err)
 		return result, err
 	}

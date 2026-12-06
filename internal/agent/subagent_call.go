@@ -449,7 +449,7 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 		if !retry || tc.params.AgentType == "" {
 			return tc.failure(ctx, runErr)
 		}
-		netWait := c.networkWaiter(sessionID, c.providerEndpoint(tc.params.Agent), tc.lease.wake)
+		netWait := c.networkWaiter(sessionID, c.agentEndpoint(tc.params.Agent), tc.lease.wake)
 		inj, err := c.nextResume(ctx, runErr, reason, &tc.resumes, netWait, tc.lease.waitBeforeResume)
 		if err != nil {
 			return tc.failure(ctx, err)
