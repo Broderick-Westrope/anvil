@@ -234,13 +234,23 @@ func (c *coordinator) resumeAfterTransientFailures(
 	var budget resumeBudget
 	backoff := c.announcedBackoff(last.SessionID, sleepCtx)
 	for {
+		if err != nil && ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
+			// Cancelled between attempts, as by Esc: the run ends as
+			// cancelled, so it isn't shown or reported as a failure.
+			return result, errors.Join(ctx.Err(), err)
+		}
 		retry, reason := classifyRunFailure(ctx, err)
 		if !retry || c.isUnauthorized(err) || last.state.summaryFailed {
 			return result, err
 		}
 		inj, resumeErr := c.nextResume(ctx, err, reason, &budget, netWait, backoff)
-		if resumeErr != nil {
+		if resumeErr == err {
 			return result, err
+		}
+		if resumeErr != nil {
+			// A wait cut short, as by Esc, ends the run as cancelled, so
+			// it isn't shown or reported as the run's failure.
+			return result, errors.Join(resumeErr, err)
 		}
 		// A wake has no prompt to send again, so it always continues.
 		if last.wake || last.state.acceptedUserID != "" || len(last.Injections) > 0 {

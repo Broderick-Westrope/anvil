@@ -346,7 +346,8 @@ func TestResumeAfterTransientFailuresStopsWaitingWhenCancelled(t *testing.T) {
 
 	select {
 	case err := <-done:
-		require.Equal(t, overloaded(), err)
+		require.ErrorIs(t, err, context.Canceled, "a cancelled wait isn't the run's failure, so it isn't reported as one")
+		require.ErrorContains(t, err, "overloaded")
 	case <-time.After(10 * time.Second):
 		t.Fatal("the backoff wait didn't end on cancel")
 	}
@@ -444,7 +445,7 @@ func TestCancelWhileWaitingForTheNetworkEndsTheTurn(t *testing.T) {
 
 	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
 
-	require.Equal(t, unreachable(), err)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestProviderFailuresDontWaitForTheNetwork(t *testing.T) {
