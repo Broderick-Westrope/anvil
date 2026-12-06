@@ -131,10 +131,13 @@ result.
 
 - **Transient failures retry on their own.** If a run ends on an
   overloaded provider, a rate limit, a lost connection or an expired
-  login, Anvil waits (5s, then 30s, or longer if the provider asks, up to
-  2 minutes) and continues the same session up to twice. The result says
-  when that happened. Bad requests, tool errors and anything else that
-  would fail the same way again are reported straight away.
+  login, Anvil waits (5s, 30s, 2, 5 and then 10 minutes, or longer if the
+  provider asks, up to 2 minutes) and continues the same session up to
+  five times. When the network itself is down, Anvil waits for it to
+  come back, however long that takes, and that resume doesn't count
+  toward the five. The result says when that happened. Bad requests, tool
+  errors and anything else that would fail the same way again are
+  reported straight away.
 - **Every result ends with a `subagent_id`**, such as `explorer-3f2a`. The
   orchestrator can pass it to `task` as `resume` with a follow-up prompt,
   and the subagent carries on with its whole history, on the same agent

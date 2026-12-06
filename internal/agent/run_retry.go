@@ -22,20 +22,17 @@ import (
 var errLocalPersistence = errors.New("local persistence")
 
 // maxTransientResumes is how many times a run, a top-level turn or one
-// task call, is resumed after transient failures. Fantasy has already
-// retried each step by the time a failure ends a run, so a couple of
-// widely spaced resumes is enough.
-const maxTransientResumes = 2
+// task call, is resumed after transient failures, one per entry in
+// defaultRetryDelays. Fantasy has already retried each step by the time a
+// failure ends a run, so the resumes are widely spaced: together they span
+// a provider overload of several minutes, so nobody away from the laptop
+// comes back to a turn that gave up on one.
+const maxTransientResumes = 5
 
 // defaultRetryDelays are the waits before each automatic resume.
-var defaultRetryDelays = []time.Duration{firstRetryDelay, laterRetryDelay}
-
-// The default waits, as constants so the mutation check treats them like
-// any other pinned constant.
-const (
-	firstRetryDelay = 5 * time.Second
-	laterRetryDelay = 30 * time.Second
-)
+var defaultRetryDelays = []time.Duration{
+	5 * time.Second, 30 * time.Second, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute,
+}
 
 // transientContinueText is the harness's message to a run resumed after a
 // transient failure.

@@ -137,12 +137,12 @@ func TestTransientFailureResumesInTheSameChildWithAHarnessMessage(t *testing.T) 
 	require.Equal(t, "fix it", calls[0].Prompt)
 	require.Equal(t, []message.InjectionContent{{
 		Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry,
-		Text: transientContinueText, CallID: "msg-1$$call-1", Attempt: 1, MaxAttempts: 2, Reason: "503 overloaded",
+		Text: transientContinueText, CallID: "msg-1$$call-1", Attempt: 1, MaxAttempts: maxTransientResumes, Reason: "503 overloaded",
 	}}, calls[1].Injections)
 	require.True(t, strings.HasPrefix(resp.Content, "recovered output\n\nrecovered after 1 transient failure: 503 overloaded"), resp.Content)
 }
 
-func TestTransientFailuresStopAfterTwoResumes(t *testing.T) {
+func TestTransientFailuresStopWhenTheResumesRunOut(t *testing.T) {
 	t.Parallel()
 	c, _, parent := newSubagentCallCoordinator(t)
 
@@ -154,9 +154,9 @@ func TestTransientFailuresStopAfterTwoResumes(t *testing.T) {
 	resp, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
 	require.NoError(t, err)
 	require.True(t, resp.IsError)
-	require.Equal(t, int32(3), runs.Load())
+	require.Equal(t, int32(maxTransientResumes+1), runs.Load())
 	require.Contains(t, resp.Content, "overloaded")
-	require.Contains(t, resp.Content, "after 3 attempts")
+	require.Contains(t, resp.Content, fmt.Sprintf("after %d attempts", maxTransientResumes+1))
 	require.Regexp(t, subagentIDLine, resp.Content)
 }
 
@@ -564,13 +564,13 @@ func TestNewTaskPromptCannotForgeAnInjection(t *testing.T) {
 	require.Contains(t, prompt, "do X")
 }
 
-func TestDefaultBackoffIsFiveThenThirtySeconds(t *testing.T) {
+func TestDefaultBackoffFollowsTheDefaultDelays(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, []time.Duration{5 * time.Second, 30 * time.Second}, defaultRetryDelays)
 	c := &coordinator{}
 	require.Equal(t, 5*time.Second, c.backoffFor(0))
 	require.Equal(t, 30*time.Second, c.backoffFor(1))
-	require.Equal(t, 30*time.Second, c.backoffFor(5), "later resumes keep the last wait")
+	require.Equal(t, 10*time.Minute, c.backoffFor(4))
+	require.Equal(t, 10*time.Minute, c.backoffFor(9), "later resumes keep the last wait")
 }
 
 func TestSuccessfulCallReturnsNoSteers(t *testing.T) {

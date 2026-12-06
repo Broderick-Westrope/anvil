@@ -248,11 +248,23 @@ func TestResumeAfterTransientFailures(t *testing.T) {
 			wantCalls: []SessionAgentCall{{Injections: retryInjection(1)}, {Injections: retryInjection(2)}},
 		},
 		"it gives up after the last resume": {
-			accepted:  true,
-			err:       overloaded(),
-			outcomes:  []outcome{{accept: true, err: overloaded()}, {accept: true, err: overloaded()}},
-			wantCalls: []SessionAgentCall{{Injections: retryInjection(1)}, {Injections: retryInjection(2)}},
-			wantErr:   overloaded(),
+			accepted: true,
+			err:      overloaded(),
+			outcomes: []outcome{
+				{accept: true, err: overloaded()},
+				{accept: true, err: overloaded()},
+				{accept: true, err: overloaded()},
+				{accept: true, err: overloaded()},
+				{accept: true, err: overloaded()},
+			},
+			wantCalls: []SessionAgentCall{
+				{Injections: retryInjection(1)},
+				{Injections: retryInjection(2)},
+				{Injections: retryInjection(3)},
+				{Injections: retryInjection(4)},
+				{Injections: retryInjection(5)},
+			},
+			wantErr: overloaded(),
 		},
 		"a permanent failure isn't resumed": {
 			accepted: true,
@@ -597,4 +609,15 @@ func TestAnOutageAfterTheBudgetIsSpentIsStillWaitedOut(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, maxTransientResumes+1, runs)
+}
+
+func TestTheResumeBudgetOutlastsAProviderOverload(t *testing.T) {
+	t.Parallel()
+	var total time.Duration
+	for _, delay := range defaultRetryDelays {
+		total += delay
+	}
+	require.Equal(t, []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute}, defaultRetryDelays)
+	require.Equal(t, len(defaultRetryDelays), maxTransientResumes, "every resume has its own wait")
+	require.GreaterOrEqual(t, total, 15*time.Minute, "overloads of several minutes are common, so the budget spans them")
 }
