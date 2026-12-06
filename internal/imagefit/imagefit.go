@@ -1,4 +1,5 @@
-// Package imagefit downscales images to a size every model provider accepts.
+// Package imagefit downscales images to dimensions every model provider
+// accepts.
 package imagefit
 
 import (
