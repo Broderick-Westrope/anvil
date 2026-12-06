@@ -155,6 +155,8 @@ type sessionAgent struct {
 	// runningSteps holds the assistant message IDs of steps in flight.
 	// The coordinator shares one set between all its agents.
 	runningSteps *csync.Map[string, struct{}]
+	// images fits the images in every request this agent sends.
+	images *imageFitter
 
 	depth                int
 	isSubAgent           bool
@@ -277,6 +279,7 @@ func NewSessionAgent(
 		opts.runningSteps = csync.NewMap[string, struct{}]()
 	}
 	return &sessionAgent{
+		images:               newImageFitter(imageFitBudget),
 		runningSteps:         opts.runningSteps,
 		largeModel:           csync.NewValue(opts.LargeModel),
 		smallModel:           csync.NewValue(opts.SmallModel),
@@ -693,8 +696,7 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 		return nil
 	}
 
-	var images imageFitter
-	aiMsgs := images.messages(a.preparePrompt(msgs, largeModel.CatwalkCfg.SupportsImages))
+	aiMsgs := a.images.messages(a.preparePrompt(msgs, largeModel.CatwalkCfg.SupportsImages))
 
 	genCtx := ctx
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)

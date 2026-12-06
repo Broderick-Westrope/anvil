@@ -6,16 +6,30 @@ import (
 	"encoding/base64"
 	"log/slog"
 	"strings"
+	"sync"
 
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/imagefit"
 )
 
-// imageFitter downscales every image in a request with imagefit. Fantasy
-// rebuilds each step's request from the run's start, so it remembers each
-// source image's result and a run resizes an image once, not every step.
+// imageFitBudget bounds the bytes of fitted images an agent remembers,
+// enough for a few dozen downscaled Retina screenshots.
+const imageFitBudget = 64 << 20
+
+// imageFitter downscales every image in a request with imagefit. Each
+// request resends the whole history, so it remembers each source image's
+// result and resizes an image once rather than on every step and turn. It
+// forgets everything once the results it holds pass its budget.
 type imageFitter struct {
+	budget int
+
+	mu     sync.Mutex
 	fitted map[[sha256.Size]byte]fittedImage
+	held   int
+}
+
+func newImageFitter(budget int) *imageFitter {
+	return &imageFitter{budget: budget}
 }
 
 // fittedImage is an image's fitted form: data for a file part, or encoded
@@ -79,21 +93,39 @@ func (f *imageFitter) part(part fantasy.MessagePart) (fantasy.MessagePart, bool)
 }
 
 // fit returns the fitted form of data, which is base64 text when encoded
-// is set, remembering it for later steps. Anything that isn't an image, or that fails to fit, comes back
-// unchanged so the request still goes out.
+// is set, remembering it for later requests. Anything that isn't an image,
+// or that fails to fit, comes back unchanged so the request still goes out.
 func (f *imageFitter) fit(data []byte, mediaType string, encoded bool) fittedImage {
 	if len(data) == 0 || !strings.HasPrefix(mediaType, "image/") {
 		return fittedImage{}
 	}
-	key := sha256.Sum256(append([]byte(mediaType+"\x00"), data...))
-	if fitted, ok := f.fitted[key]; ok {
+	hash := sha256.New()
+	hash.Write([]byte(mediaType))
+	hash.Write([]byte{0})
+	hash.Write(data)
+	var key [sha256.Size]byte
+	hash.Sum(key[:0])
+
+	f.mu.Lock()
+	fitted, ok := f.fitted[key]
+	f.mu.Unlock()
+	if ok {
 		return fitted
 	}
-	fitted := fitImage(data, mediaType, encoded)
-	if f.fitted == nil {
+
+	// Fit outside the lock: it can take a tenth of a second, and every
+	// session the agent serves shares the fitter.
+	fitted = fitImage(data, mediaType, encoded)
+	size := len(fitted.data) + len(fitted.encoded)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fitted == nil || f.held+size > f.budget {
 		f.fitted = make(map[[sha256.Size]byte]fittedImage)
+		f.held = 0
 	}
 	f.fitted[key] = fitted
+	f.held += size
 	return fitted
 }
 

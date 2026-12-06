@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"image"
 	"image/png"
+	"sync"
 	"testing"
 	"unsafe"
 
@@ -124,7 +125,7 @@ func TestImageFitterLeavesItsInputAndNonImagesAlone(t *testing.T) {
 	}}
 	original := cloneFantasyMessages(input)
 
-	var images imageFitter
+	images := newImageFitter(1 << 20)
 	out := images.messages(input)
 
 	require.Equal(t, original, input)
@@ -147,7 +148,7 @@ func TestImageFitterResizesEachImageOnce(t *testing.T) {
 	}}
 	step := []fantasy.Message{{Role: fantasy.MessageRoleTool, Content: []fantasy.MessagePart{media}}}
 
-	var images imageFitter
+	images := newImageFitter(1 << 20)
 	first := images.messages(step)
 	second := images.messages(step)
 
@@ -155,4 +156,39 @@ func TestImageFitterResizesEachImageOnce(t *testing.T) {
 	secondMedia := second[0].Content[0].(fantasy.ToolResultPart).Output.(fantasy.ToolResultOutputContentMedia)
 	require.NotEqual(t, media.Output, firstMedia)
 	require.Same(t, unsafe.StringData(firstMedia.Data), unsafe.StringData(secondMedia.Data), "the second step reuses the first step's result")
+}
+
+func TestImageFitterForgetsEverythingPastItsBudget(t *testing.T) {
+	t.Parallel()
+	file := func(width int) []fantasy.Message {
+		return []fantasy.Message{{Role: fantasy.MessageRoleUser, Content: []fantasy.MessagePart{
+			fantasy.FilePart{Data: oversizedPNG(t, width), MediaType: "image/png"},
+		}}}
+	}
+	data := func(msgs []fantasy.Message) []byte {
+		return msgs[0].Content[0].(fantasy.FilePart).Data
+	}
+	first, second := file(3000), file(3001)
+	probe := newImageFitter(1 << 20)
+	budget := len(data(probe.messages(first))) + 1
+
+	images := newImageFitter(budget)
+	kept := data(images.messages(first))
+	require.Same(t, &kept[0], &data(images.messages(first))[0], "within budget the result is reused")
+
+	images.messages(second)
+	require.NotSame(t, &kept[0], &data(images.messages(first))[0], "past budget the first result was forgotten")
+}
+
+func TestImageFitterIsSafeForConcurrentSessions(t *testing.T) {
+	t.Parallel()
+	msgs := []fantasy.Message{{Role: fantasy.MessageRoleUser, Content: []fantasy.MessagePart{
+		fantasy.FilePart{Data: oversizedPNG(t, 3000), MediaType: "image/png"},
+	}}}
+	images := newImageFitter(1 << 20)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() { images.messages(msgs) })
+	}
+	wg.Wait()
 }
