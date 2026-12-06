@@ -140,9 +140,12 @@ func deepCopy(props map[string]any) map[string]any {
 	return out
 }
 
-// toolCallTimeout bounds one MCP tool call. A call on a connection that
-// died, such as over a laptop sleep, otherwise never returns and holds the
-// turn until someone cancels it. It's a variable so tests can shorten it.
+// toolCallTimeout bounds one tool call to a remote (HTTP or SSE) MCP
+// server. A call on a connection that died, such as over a laptop sleep,
+// otherwise never returns and holds the turn until someone cancels it. A
+// local stdio server's calls end when its process does, and its long calls
+// are often real work, so they aren't bounded. It's a variable so tests
+// can shorten it.
 var toolCallTimeout = 10 * time.Minute
 
 // RunTool runs an MCP tool with the given input parameters.
@@ -156,7 +159,10 @@ func RunTool(ctx context.Context, cfg *config.ConfigStore, name, toolName string
 	if err != nil {
 		return ToolResult{}, err
 	}
-	callCtx, cancel := context.WithTimeout(ctx, toolCallTimeout)
+	callCtx, cancel := context.WithCancel(ctx)
+	if t := cfg.Config().MCP[name].Type; t == config.MCPHttp || t == config.MCPSSE {
+		callCtx, cancel = context.WithTimeout(ctx, toolCallTimeout)
+	}
 	defer cancel()
 	result, err := c.CallTool(callCtx, &mcp.CallToolParams{
 		Name:      toolName,

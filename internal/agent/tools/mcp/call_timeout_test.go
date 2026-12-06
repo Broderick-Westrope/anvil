@@ -46,7 +46,7 @@ func TestRunToolGivesUpOnACallThatNeverAnswers(t *testing.T) {
 	orig := toolCallTimeout
 	toolCallTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { toolCallTimeout = orig })
-	cfg := config.NewTestStore(&config.Config{MCP: config.MCPs{name: {Type: config.MCPStdio}}})
+	cfg := config.NewTestStore(&config.Config{MCP: config.MCPs{name: {Type: config.MCPHttp}}})
 
 	done := make(chan error, 1)
 	go func() {
@@ -62,4 +62,23 @@ func TestRunToolGivesUpOnACallThatNeverAnswers(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("a call that never answers must not hang the turn")
 	}
+}
+
+func TestRunToolLetsALocalServerTakeItsTime(t *testing.T) {
+	const name = "test-slow-stdio"
+	sessions.Set(name, hangingSession(t))
+	t.Cleanup(func() {
+		if s, ok := sessions.Take(name); ok {
+			_ = s.Close()
+		}
+		states.Del(name)
+	})
+	orig := toolCallTimeout
+	toolCallTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { toolCallTimeout = orig })
+	cfg := config.NewTestStore(&config.Config{MCP: config.MCPs{name: {Type: config.MCPStdio}}})
+
+	_, err := RunTool(context.Background(), cfg, name, "wait", "{}")
+
+	require.NoError(t, err, "a local server's process ends its calls if it dies, and its long calls are often real work")
 }
