@@ -326,13 +326,9 @@ func (c *diagramCodeBlock) render(sty *styles.Styles, source string, width int, 
 	return c.out + "\n" + sty.Header.KeystrokeTip.Render(note)
 }
 
-// Render implements list.Item, with the same focus prefix as assistant
-// messages.
+// Render implements list.Item, with the same prefix as its message's text.
 func (d *DiagramItem) Render(width int) string {
-	prefix := d.sty.Messages.AssistantBlurred.Render()
-	if d.focused {
-		prefix = d.sty.Messages.AssistantFocused.Render()
-	}
+	prefix := assistantPrefix(d.sty, d.message, d.focused)
 	lines := strings.Split(d.RawRender(width), "\n")
 	for i, line := range lines {
 		lines[i] = prefix + line
