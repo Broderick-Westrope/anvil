@@ -44,6 +44,13 @@ func TestInjectedMessagesRenderWithTheirSource(t *testing.T) {
 			},
 			want: "Harness · retry 1/2 after 503 overloaded",
 		},
+		"harness resume after a network outage": {
+			inj: message.InjectionContent{
+				Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: "Continue.",
+				Reason: "DNS lookup failed, network back after 42m0s",
+			},
+			want: "Harness · resumed after DNS lookup failed, network back after 42m0s",
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

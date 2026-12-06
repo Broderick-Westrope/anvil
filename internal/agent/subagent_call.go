@@ -581,6 +581,9 @@ func injectionSummaryLine(inj message.InjectionContent) string {
 	case message.InjectionKindInterruptSteer:
 		return "human (interrupt+steer): " + inj.Text
 	case message.InjectionKindRetry:
+		if inj.Attempt == 0 {
+			return "harness: resumed after " + inj.Reason
+		}
 		return fmt.Sprintf("harness: resumed after %s (retry %d/%d)", inj.Reason, inj.Attempt, inj.MaxAttempts)
 	case message.InjectionKindContinue:
 		return "harness: continued after an interrupt"

@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"charm.land/fantasy"
+	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/http2"
 )
@@ -298,7 +300,7 @@ func TestResumeAfterTransientFailures(t *testing.T) {
 				return agentResultWithText("done"), nil
 			}
 
-			result, err := c.resumeAfterTransientFailures(t.Context(), first, nil, tc.err, run)
+			result, err := c.resumeAfterTransientFailures(t.Context(), first, nil, tc.err, run, nil)
 
 			require.Equal(t, tc.wantCalls, calls)
 			if tc.wantErr != nil {
@@ -321,7 +323,7 @@ func TestResumeAfterTransientFailuresStopsWaitingWhenCancelled(t *testing.T) {
 		_, err := c.resumeAfterTransientFailures(ctx, first, nil, overloaded(), func(SessionAgentCall) (*fantasy.AgentResult, error) {
 			t.Error("a cancelled turn must not be resumed")
 			return nil, nil
-		})
+		}, nil)
 		done <- err
 	}()
 
@@ -360,4 +362,136 @@ func TestRunResumesTheTurnAfterATransientFailure(t *testing.T) {
 	require.Equal(t, "s", calls[1].SessionID)
 	require.Equal(t, calls[0].MaxOutputTokens, calls[1].MaxOutputTokens)
 	require.Equal(t, message.InjectionKindRetry, calls[1].Injections[0].Kind)
+}
+
+func refused() error {
+	return fmt.Errorf("stream: %w", &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}})
+}
+
+func TestResumeAfterAWaitForTheNetworkIsFree(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	var waits int
+	netWait := func(context.Context) (time.Duration, error) {
+		waits++
+		return time.Hour, nil
+	}
+	var calls []SessionAgentCall
+	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+		calls = append(calls, call)
+		call.state.acceptedUserID = "u2"
+		if len(calls) < 4 {
+			return nil, refused()
+		}
+		return agentResultWithText("done"), nil
+	}
+
+	result, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused(), run, netWait)
+
+	require.NoError(t, err)
+	require.Equal(t, "done", result.Response.Content.Text())
+	require.Len(t, calls, 4, "resumes after waiting for the network don't use up the budget")
+	require.Equal(t, 4, waits)
+	require.Equal(t, []message.InjectionContent{{
+		Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
+		Reason: "connection refused, network back after 1h0m0s",
+	}}, calls[0].Injections)
+}
+
+func TestNetworkFailureWithTheNetworkUpUsesTheBudget(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	netWait := func(context.Context) (time.Duration, error) { return 0, nil }
+	var runs int
+	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+		runs++
+		call.state.acceptedUserID = "u2"
+		return nil, refused()
+	}
+
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused(), run, netWait)
+
+	require.Equal(t, refused(), err)
+	require.Equal(t, maxTransientResumes, runs)
+}
+
+func TestCancelWhileWaitingForTheNetworkEndsTheTurn(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	netWait := func(context.Context) (time.Duration, error) { return time.Minute, context.Canceled }
+	run := func(SessionAgentCall) (*fantasy.AgentResult, error) {
+		t.Error("a turn cancelled while waiting for the network must not resume")
+		return nil, nil
+	}
+
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused(), run, netWait)
+
+	require.Equal(t, refused(), err)
+}
+
+func TestProviderFailuresDontWaitForTheNetwork(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	netWait := func(context.Context) (time.Duration, error) {
+		t.Error("an overloaded provider is reachable; there's no network to wait for")
+		return 0, nil
+	}
+	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+		return agentResultWithText("done"), nil
+	}
+
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, overloaded(), run, netWait)
+
+	require.NoError(t, err)
+}
+
+func TestRunWaitsOutANetworkOutageAndSaysSo(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	c, _ := newReloadTestCoordinator(t, env)
+	providerCfg, ok := c.cfg.Config().Providers.Get(reloadTestProvider)
+	require.True(t, ok)
+	providerCfg.BaseURL = "https://provider.test/v1"
+	c.cfg.Config().Providers.Set(reloadTestProvider, providerCfg)
+	broker := pubsub.NewBroker[notify.Notification]()
+	t.Cleanup(broker.Shutdown)
+	events := broker.Subscribe(t.Context())
+	c.notify = broker
+	c.retryDelays = []time.Duration{time.Millisecond}
+	c.networkWaitDelays = []time.Duration{time.Millisecond}
+	var probes int
+	c.probeNetwork = func(_ context.Context, endpoint string) error {
+		require.Equal(t, "https://provider.test/v1", endpoint)
+		probes++
+		if probes%2 == 1 {
+			return errors.New("no route to host")
+		}
+		return nil
+	}
+	var calls int
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		calls++
+		call.state.acceptedUserID = "u1"
+		if calls <= 3 {
+			return nil, refused()
+		}
+		return agentResultWithText("done"), nil
+	}))
+
+	result, err := c.Run(t.Context(), "s", "hi")
+
+	require.NoError(t, err)
+	require.Equal(t, "done", result.Response.Content.Text())
+	require.Equal(t, 4, calls, "three outages outlast the resume budget but not the turn")
+	select {
+	case ev := <-events:
+		require.Equal(t, notify.TypeNetworkWait, ev.Payload.Type)
+		require.Equal(t, "s", ev.Payload.SessionID)
+	case <-time.After(5 * time.Second):
+		t.Fatal("waiting for the network wasn't reported")
+	}
 }

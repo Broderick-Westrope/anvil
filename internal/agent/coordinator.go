@@ -302,7 +302,13 @@ type coordinator struct {
 	endRowDelay time.Duration
 	// retryDelays are the waits before each automatic resume of a run
 	// that failed transiently; nil means defaultRetryDelays.
-	retryDelays        []time.Duration
+	retryDelays []time.Duration
+	// networkWaitDelays are the waits between probes while a provider is
+	// unreachable; nil means defaultNetworkWaitDelays.
+	networkWaitDelays []time.Duration
+	// probeNetwork checks a provider endpoint is reachable; nil means
+	// dialProbe.
+	probeNetwork       func(ctx context.Context, endpoint string) error
 	subagentEventsOnce sync.Once
 	subagentEvents     *pubsub.Broker[SubagentSteersReturned]
 	// returned holds steers handed back until the UI takes them.
@@ -799,7 +805,7 @@ func (c *coordinator) runOwned(ctx context.Context, sessionID, prompt string, st
 		}
 	}
 
-	return c.resumeAfterTransientFailures(ctx, first, result, originalErr, run)
+	return c.resumeAfterTransientFailures(ctx, first, result, originalErr, run, c.networkWaiter(sessionID, providerCfg.BaseURL, nil))
 }
 
 // resumeAfterTransientFailures resumes a turn that ended with a transient
@@ -809,31 +815,51 @@ func (c *coordinator) runOwned(ctx context.Context, sessionID, prompt string, st
 // with a harness message; a prompt that was never saved is sent again.
 // Unauthorized failures are left to the token refresh above, and a
 // cancelled turn isn't resumed.
+//
+// After a network failure it first calls netWait, when set, which returns
+// once the provider is reachable. A resume that had to wait for the
+// network doesn't count toward the budget: the outage, not the turn, was
+// the problem, however long it lasted.
 func (c *coordinator) resumeAfterTransientFailures(
 	ctx context.Context,
 	last SessionAgentCall,
 	result *fantasy.AgentResult,
 	err error,
 	run func(SessionAgentCall) (*fantasy.AgentResult, error),
+	netWait func(context.Context) (time.Duration, error),
 ) (*fantasy.AgentResult, error) {
-	for resumes := 0; resumes < maxTransientResumes; resumes++ {
+	for resumes := 0; resumes < maxTransientResumes; {
 		retry, reason := classifyRunFailure(ctx, err)
 		if !retry || c.isUnauthorized(err) || last.state.summaryFailed {
 			return result, err
 		}
-		slog.Warn("Resuming turn after a transient failure", "reason", reason, "error", err)
-		timer := time.NewTimer(withProviderHint(err, c.backoffFor(resumes)))
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return result, err
-		case <-timer.C:
+		var waited time.Duration
+		if netWait != nil && networkFailure(err) != "" {
+			var waitErr error
+			if waited, waitErr = netWait(ctx); waitErr != nil {
+				return result, err
+			}
+		}
+		inj := message.InjectionContent{
+			Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
+		}
+		if waited > 0 {
+			slog.Warn("Resuming turn after the network came back", "reason", reason, "waited", waited, "error", err)
+			inj.Reason = fmt.Sprintf("%s, network back after %s", reason, waited.Round(time.Second))
+		} else {
+			slog.Warn("Resuming turn after a transient failure", "reason", reason, "error", err)
+			timer := time.NewTimer(withProviderHint(err, c.backoffFor(resumes)))
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return result, err
+			case <-timer.C:
+			}
+			resumes++
+			inj.Attempt, inj.MaxAttempts, inj.Reason = resumes, maxTransientResumes, reason
 		}
 		if last.state.acceptedUserID != "" || len(last.Injections) > 0 {
-			last = SessionAgentCall{state: &runState{}, Injections: []message.InjectionContent{{
-				Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
-				Attempt: resumes + 1, MaxAttempts: maxTransientResumes, Reason: reason,
-			}}}
+			last = SessionAgentCall{state: &runState{}, Injections: []message.InjectionContent{inj}}
 		}
 		result, err = run(last)
 	}
@@ -1428,16 +1454,16 @@ func (c *coordinator) buildResolvedAgentModels(ctx context.Context, largeModelCf
 	smallModel = newSecretMaskModel(smallModel, c.secrets)
 
 	return Model{
-		Model:      largeModel,
-		CatwalkCfg: *largeCatwalkModel,
-		ModelCfg:   largeModelCfg,
-		FlatRate:   largeProviderCfg.FlatRate,
-	}, Model{
-		Model:      smallModel,
-		CatwalkCfg: *smallCatwalkModel,
-		ModelCfg:   smallModelCfg,
-		FlatRate:   smallProviderCfg.FlatRate,
-	}, nil
+			Model:      largeModel,
+			CatwalkCfg: *largeCatwalkModel,
+			ModelCfg:   largeModelCfg,
+			FlatRate:   largeProviderCfg.FlatRate,
+		}, Model{
+			Model:      smallModel,
+			CatwalkCfg: *smallCatwalkModel,
+			ModelCfg:   smallModelCfg,
+			FlatRate:   smallProviderCfg.FlatRate,
+		}, nil
 }
 
 func isExactoSupported(modelID string) bool {

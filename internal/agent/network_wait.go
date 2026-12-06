@@ -1,0 +1,119 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/url"
+	"time"
+
+	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
+	"golang.org/x/net/http/httpproxy"
+)
+
+// defaultNetworkWaitDelays are the waits between probes while the
+// provider is unreachable. The last one repeats for as long as the
+// outage lasts.
+var defaultNetworkWaitDelays = []time.Duration{
+	5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, networkWaitMaxDelay,
+}
+
+const (
+	// networkWaitMaxDelay is the longest gap between probes, so a run
+	// resumes within a minute of the network coming back.
+	networkWaitMaxDelay = time.Minute
+	// networkProbeTimeout bounds one probe.
+	networkProbeTimeout = 10 * time.Second
+)
+
+// waitForNetwork returns once the provider at endpoint accepts a
+// connection, reporting how long it waited: zero when it was reachable at
+// the first probe. It calls onWait once, when the first probe fails. A
+// signal on interrupt ends the wait early with no error, so a steer can be
+// delivered. An empty endpoint can't be probed and counts as reachable.
+func (c *coordinator) waitForNetwork(ctx context.Context, endpoint string, interrupt <-chan struct{}, onWait func()) (time.Duration, error) {
+	if endpoint == "" {
+		return 0, nil
+	}
+	probe := c.probeNetwork
+	if probe == nil {
+		probe = dialProbe
+	}
+	delays := c.networkWaitDelays
+	if delays == nil {
+		delays = defaultNetworkWaitDelays
+	}
+	// Wall-clock time, so a wait that spans a laptop sleep reports the
+	// sleep too.
+	start := time.Now().Round(0)
+	for attempt := 0; ; attempt++ {
+		probeCtx, cancel := context.WithTimeout(ctx, networkProbeTimeout)
+		err := probe(probeCtx, endpoint)
+		cancel()
+		if err == nil {
+			if attempt == 0 {
+				return 0, nil
+			}
+			return max(time.Now().Round(0).Sub(start), time.Nanosecond), nil
+		}
+		if attempt == 0 && onWait != nil {
+			onWait()
+		}
+		timer := time.NewTimer(delays[min(attempt, len(delays)-1)])
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return time.Now().Round(0).Sub(start), ctx.Err()
+		case <-interrupt:
+			timer.Stop()
+			return max(time.Now().Round(0).Sub(start), time.Nanosecond), nil
+		case <-timer.C:
+		}
+	}
+}
+
+// networkWaiter returns the wait for a run in sessionID whose provider is
+// at endpoint. It reports the wait to the UI when it starts, since the
+// session looks stuck until the network comes back.
+func (c *coordinator) networkWaiter(sessionID, endpoint string, interrupt <-chan struct{}) func(context.Context) (time.Duration, error) {
+	return func(ctx context.Context) (time.Duration, error) {
+		return c.waitForNetwork(ctx, endpoint, interrupt, func() {
+			slog.Warn("Waiting for the network before resuming", "session_id", sessionID, "endpoint", endpoint)
+			if c.notify != nil {
+				c.notify.Publish(pubsub.CreatedEvent, notify.Notification{SessionID: sessionID, Type: notify.TypeNetworkWait})
+			}
+		})
+	}
+}
+
+// dialProbe opens and closes a TCP connection to the host that requests to
+// endpoint go to first: the proxy from the environment when there is one,
+// else the endpoint's own host.
+func dialProbe(ctx context.Context, endpoint string) error {
+	target, err := url.Parse(endpoint)
+	if err != nil {
+		return fmt.Errorf("parse endpoint: %w", err)
+	}
+	proxy, err := httpproxy.FromEnvironment().ProxyFunc()(target)
+	if err != nil {
+		return fmt.Errorf("resolve proxy: %w", err)
+	}
+	if proxy != nil {
+		target = proxy
+	}
+	port := target.Port()
+	if port == "" {
+		port = "443"
+		if target.Scheme == "http" {
+			port = "80"
+		}
+	}
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(target.Hostname(), port))
+	if err != nil {
+		return err
+	}
+	return conn.Close()
+}

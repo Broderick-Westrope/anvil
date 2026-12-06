@@ -12,6 +12,9 @@ const (
 	// TypeRunFailed indicates a run nobody was waiting on failed, such as
 	// a queued prompt started by resuming the queue.
 	TypeRunFailed Type = "run_failed"
+	// TypeNetworkWait indicates a run lost the network and is waiting for
+	// it to come back before resuming on its own.
+	TypeNetworkWait Type = "network_wait"
 )
 
 // Notification represents a domain event published by the agent.
