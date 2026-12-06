@@ -3,7 +3,6 @@ package imagefit
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -23,13 +22,9 @@ import (
 const MaxSide = 2576
 
 // maxPixels bounds the images Fit decodes, so a huge image can't exhaust
-// memory on every request that resends it.
+// memory. Fit reports an error for one over it rather than decoding it:
+// the Anthropic API rejects anything over 8000px a side anyway.
 const maxPixels = 100_000_000
-
-// ErrTooLarge reports an image over maxPixels, which Fit won't decode. The
-// Anthropic API rejects anything over 8000px a side anyway, so such an
-// image can't be sent as it is either.
-var ErrTooLarge = errors.New("too large to send")
 
 // maxPNGBytes keeps a fitted PNG under 5MB once base64 encoded, the
 // smallest per-image limit among providers (Bedrock). PNG stores photos
@@ -38,7 +33,7 @@ const maxPNGBytes = 3_700_000
 
 // Fit returns data as it should be sent to a model: unchanged when it is
 // not an image this package can read or already fits within MaxSide, and
-// otherwise downscaled to fit. A downscaled JPEG stays JPEG, turned upright
+// otherwise downscaled to fit, or an error when it can't be. A downscaled JPEG stays JPEG, turned upright
 // by its EXIF orientation since re-encoding drops the tag. Every other
 // format becomes PNG, since Go can't encode GIF frames or WebP, or JPEG on
 // white when the PNG would be over maxPNGBytes.
@@ -48,7 +43,7 @@ func Fit(data []byte, mediaType string) ([]byte, string, error) {
 		return data, mediaType, nil
 	}
 	if cfg.Width*cfg.Height > maxPixels {
-		return nil, "", fmt.Errorf("%dx%d is %w", cfg.Width, cfg.Height, ErrTooLarge)
+		return nil, "", fmt.Errorf("%dx%d is too large to send", cfg.Width, cfg.Height)
 	}
 
 	img, err := imaging.Decode(bytes.NewReader(data), imaging.AutoOrientation(true))

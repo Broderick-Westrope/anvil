@@ -172,8 +172,7 @@ func TestFitRejectsImagesTooLargeToDecodeSafely(t *testing.T) {
 
 	_, _, err = imagefit.Fit(header, "image/png")
 
-	require.ErrorIs(t, err, imagefit.ErrTooLarge)
-	require.ErrorContains(t, err, "30000x30000")
+	require.EqualError(t, err, "30000x30000 is too large to send")
 }
 
 func TestFitFallsBackToJPEGWhenPNGIsTooLarge(t *testing.T) {

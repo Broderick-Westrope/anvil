@@ -67,9 +67,6 @@ type turn struct {
 
 	shouldSummarize bool
 
-	// images fits the images the turn sends and stores.
-	images *imageFitter
-
 	// uncharged is the usage the provider reported for the current step,
 	// until onStepFinish saves it to the session. A step cut off before
 	// then, such as by an interrupt during its tools, is charged on the
@@ -148,7 +145,7 @@ func (t *turn) newAgent(agentTools []fantasy.AgentTool, systemPrompt string) fan
 // the turn.
 func (t *turn) stepTools(agentTools []fantasy.AgentTool) []fantasy.AgentTool {
 	guarded := guardSecretPlaceholders(agentTools, t.a.secrets)
-	return withCachedLastTool(t.timed(wrapToolsWithErrorResults(guarded)), t.a.getCacheControlOptions())
+	return withCachedLastTool(t.timed(fitToolImages(wrapToolsWithErrorResults(guarded))), t.a.getCacheControlOptions())
 }
 
 // withCachedLastTool returns a copy of agentTools whose last tool carries
@@ -342,7 +339,6 @@ func (t *turn) prepareStep(callContext context.Context, options fantasy.PrepareS
 		return callContext, prepared, err
 	}
 
-	prepared.Messages = t.images.messages(prepared.Messages)
 	prepared.Messages = a.workaroundProviderMediaLimitations(prepared.Messages, t.largeModel)
 	t.addCacheControl(prepared.Messages)
 	prepared.Messages = frameMessages(t.promptPrefix, t.providerCfg, prepared.Messages)
@@ -554,7 +550,7 @@ func cutOffByInterrupt(ctx context.Context, result fantasy.ToolResultContent) bo
 }
 
 func (t *turn) onToolResult(result fantasy.ToolResultContent) error {
-	toolResult := t.images.toolResult(t.a.convertToToolResult(result))
+	toolResult := t.a.convertToToolResult(result)
 	toolResult.FinishedAt = time.Now().UnixMilli()
 	t.sanitizedMu.Lock()
 	wasSanitized := t.sanitized[result.ToolCallID]

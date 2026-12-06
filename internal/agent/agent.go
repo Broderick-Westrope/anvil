@@ -355,7 +355,6 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 		injected:     newInjectedMessages(),
 		runID:        uuid.NewString(),
 		sanitized:    make(map[string]bool),
-		images:       newImageFitter(),
 	}
 
 	currentSession, err := a.sessions.Get(ctx, call.SessionID)
@@ -408,7 +407,7 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 		}
 	}()
 
-	history := a.preparePrompt(msgs, t.largeModel.CatwalkCfg.SupportsImages)
+	history := fitHistory(a.preparePrompt(msgs, t.largeModel.CatwalkCfg.SupportsImages))
 	files := attachmentFiles(call.Attachments)
 
 	// prevTurn is the history of the session's last recorded turn step
@@ -694,7 +693,7 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 		return nil
 	}
 
-	aiMsgs := newImageFitter().messages(a.preparePrompt(msgs, largeModel.CatwalkCfg.SupportsImages))
+	aiMsgs := fitHistory(a.preparePrompt(msgs, largeModel.CatwalkCfg.SupportsImages))
 
 	genCtx := ctx
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
