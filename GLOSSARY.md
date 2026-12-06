@@ -285,9 +285,9 @@ Which tools an agent may use: built-in tools by its `allowed_tools` filter and t
 
 ## Tool Image
 
-An image a tool result carries as base64 data with an `image/*` type, from `view` or an MCP tool. It is drawn full size as the Output of the tool's drill-in, by the bitmap producer of the graphics cache; the chat shows only its "Loaded Image" line.
+An image a tool result carries as base64 data with an `image/*` type, from `view` or an MCP tool. It is drawn full size as the Output of the tool's drill-in, by the bitmap producer of the graphics cache; the chat shows only its "Loaded Image" line. Like an attachment's image, it is fitted to a 2576px long edge before it is stored or sent, since an oversized image fails every later request once a request holds more than 20 images; one that can't be fitted becomes an `[Image omitted: ...]` placeholder.
 
-- **Code:** `toolDetailOutputItem`, `chat.ImageRenderer`, `chat.ImageOpenMsg`, `chat.ImageCopyMsg` (`internal/ui/chat/tool_image.go`); `producerBitmap`, `renderBitmap`, `copyBitmap` (`internal/ui/model/tool_image.go`)
+- **Code:** `toolDetailOutputItem`, `chat.ImageRenderer`, `chat.ImageOpenMsg`, `chat.ImageCopyMsg` (`internal/ui/chat/tool_image.go`); `producerBitmap`, `renderBitmap`, `copyBitmap` (`internal/ui/model/tool_image.go`); `imagefit.Fit` (`internal/imagefit`), `imageFitTool`, `fitAttachments`, `fitHistory` (`internal/agent/image_fit.go`)
 - **Not:** an attachment, which the user adds to a prompt; a diagram node.
 
 ## Turn
