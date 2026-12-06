@@ -526,7 +526,7 @@ func (p *toolDetailParamItem) renderBody(width int) string {
 		valStr = val
 		if p.syntax != "" {
 			if highlighted, err := common.SyntaxHighlight(p.sty, val, p.syntax, nil); err == nil {
-				valStr = strings.TrimRight(highlighted, "\n")
+				valStr = highlighted
 			}
 		}
 	default:

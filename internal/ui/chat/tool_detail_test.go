@@ -390,15 +390,16 @@ func TestToolDetailParamItem_HighlightsBashCommand(t *testing.T) {
 	require.NotEmpty(t, echoColour)
 
 	tests := map[string]struct {
-		toolName string
-		input    string
-		key      string
-		want     bool
+		toolName  string
+		input     string
+		key       string
+		want      bool
+		wantLines int
 	}{
-		"bash command":         {toolName: "bash", input: `{"command":"echo hello","description":"echo hello"}`, key: "command", want: true},
-		"bash multi-line":      {toolName: "bash", input: `{"command":"echo a\necho b"}`, key: "command", want: true},
-		"bash description":     {toolName: "bash", input: `{"command":"ls","description":"echo hello"}`, key: "description", want: false},
-		"other tool's command": {toolName: "job_kill", input: `{"command":"echo hello"}`, key: "command", want: false},
+		"bash command":         {toolName: "bash", input: `{"command":"echo hello","description":"echo hello"}`, key: "command", want: true, wantLines: 1},
+		"bash multi-line":      {toolName: "bash", input: `{"command":"echo a\necho b"}`, key: "command", want: true, wantLines: 3},
+		"bash description":     {toolName: "bash", input: `{"command":"ls","description":"echo hello"}`, key: "description", want: false, wantLines: 1},
+		"other tool's command": {toolName: "job_kill", input: `{"command":"echo hello"}`, key: "command", want: false, wantLines: 1},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -416,6 +417,7 @@ func TestToolDetailParamItem_HighlightsBashCommand(t *testing.T) {
 			rendered := param.Render(80)
 			require.Contains(t, ansi.Strip(rendered), "echo")
 			require.Equal(t, tc.want, strings.Contains(rendered, echoColour))
+			require.Len(t, strings.Split(rendered, "\n"), tc.wantLines)
 		})
 	}
 }
