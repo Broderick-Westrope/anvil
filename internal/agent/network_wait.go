@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -31,8 +32,12 @@ const (
 	// networkWaitMaxDelay is the longest gap between probes, so a run
 	// resumes within a minute of the network coming back.
 	networkWaitMaxDelay = time.Minute
-	// networkProbeTimeout bounds one probe.
+	// networkProbeTimeout bounds one probe of one endpoint.
 	networkProbeTimeout = 10 * time.Second
+	// defaultNetworkStuckAfter is how long a run waits for the network
+	// before the user is told. By then it may not be an outage at all: the
+	// provider may be down, or its URL wrong.
+	defaultNetworkStuckAfter = 10 * time.Minute
 )
 
 // waitForNetwork returns once any of endpoints accepts a connection,
@@ -56,10 +61,13 @@ func (c *coordinator) waitForNetwork(ctx context.Context, endpoints []string, in
 	// Wall-clock time, so a wait that spans a laptop sleep reports the
 	// sleep too.
 	start := time.Now().Round(0)
+	timeout := cmp.Or(c.probeTimeout, networkProbeTimeout)
 	for attempt := 0; ; attempt++ {
-		probeCtx, cancel := context.WithTimeout(ctx, networkProbeTimeout)
-		up := slices.ContainsFunc(endpoints, func(endpoint string) bool { return probe(probeCtx, endpoint) == nil })
-		cancel()
+		up := slices.ContainsFunc(endpoints, func(endpoint string) bool {
+			probeCtx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			return probe(probeCtx, endpoint) == nil
+		})
 		if up {
 			if attempt == 0 {
 				return 0, nil
@@ -103,21 +111,31 @@ func (c *coordinator) networkWaiter(sessionID, endpoint string, interrupt <-chan
 			}
 		}
 		var title string
-		down := false
+		var since time.Time
+		down, stuck := false, false
+		stuckAfter := cmp.Or(c.networkStuckAfter, defaultNetworkStuckAfter)
 		waited, err := c.waitForNetwork(ctx, endpoints, interrupt, func() {
 			if !down {
-				down = true
-				slog.Warn("Waiting for the network before resuming", "session_id", sessionID, "endpoint", endpoint)
+				down, since = true, time.Now().Round(0)
+				slog.Warn("Waiting for the network before resuming", "session_id", sessionID, "endpoints", endpoints)
 				title = c.sessionTitle(ctx, sessionID)
 			}
-			c.publishNetwork(sessionID, title, notify.TypeNetworkWait)
+			n := notify.Notification{SessionID: sessionID, SessionTitle: title, Type: notify.TypeNetworkWait}
+			if c.notify != nil {
+				c.notify.Publish(pubsub.CreatedEvent, n)
+			}
+			if !stuck && time.Now().Round(0).Sub(since) >= stuckAfter {
+				stuck = true
+				n.Type, n.Detail = notify.TypeNetworkStuck, hostOf(endpoints[0])
+				c.publishSure(ctx, n)
+			}
 		})
-		switch {
-		case !down:
-		case err == nil:
-			c.publishNetwork(sessionID, title, notify.TypeNetworkBack)
-		default:
-			c.publishNetwork(sessionID, title, notify.TypeNetworkWaitStopped)
+		end := notify.Notification{SessionID: sessionID, SessionTitle: title, Type: notify.TypeNetworkWaitStopped}
+		if err == nil {
+			end.Type = notify.TypeNetworkBack
+		}
+		if down {
+			c.publishSure(ctx, end)
 		}
 		return waited, err
 	}
@@ -157,10 +175,27 @@ func failedEndpoint(err error) string {
 	return ""
 }
 
-func (c *coordinator) publishNetwork(sessionID, title string, kind notify.Type) {
-	if c.notify != nil {
-		c.notify.Publish(pubsub.CreatedEvent, notify.Notification{SessionID: sessionID, SessionTitle: title, Type: kind})
+// publishSure publishes n so it isn't dropped under load, when the
+// publisher supports that: n ends a state the UI shows, or is the only
+// word the user gets that a run needs them.
+func (c *coordinator) publishSure(ctx context.Context, n notify.Notification) {
+	switch pub := c.notify.(type) {
+	case nil:
+	case interface {
+		PublishMustDeliver(context.Context, pubsub.EventType, notify.Notification)
+	}:
+		pub.PublishMustDeliver(context.WithoutCancel(ctx), pubsub.CreatedEvent, n)
+	default:
+		pub.Publish(pubsub.CreatedEvent, n)
 	}
+}
+
+// hostOf returns endpoint's host, or endpoint itself when it has none.
+func hostOf(endpoint string) string {
+	if u, err := url.Parse(endpoint); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return endpoint
 }
 
 // sessionTitle returns sessionID's title, or "" when it can't be read.

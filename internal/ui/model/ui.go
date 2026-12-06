@@ -5845,9 +5845,13 @@ const networkWaitTTL = 7 * 24 * time.Hour
 // networkWaitMsg is the warning that a session is waiting for the network.
 // It stays up until the wait ends, however long that is.
 func networkWaitMsg(sessionTitle string) util.InfoMsg {
+	where := ""
+	if sessionTitle != "" {
+		where = fmt.Sprintf(" in %q", sessionTitle)
+	}
 	return util.InfoMsg{
 		Type: util.InfoTypeWarn,
-		Msg:  fmt.Sprintf("Lost the network in %q. Anvil resumes on its own once it's back.", sessionTitle),
+		Msg:  "Lost the network" + where + ". Anvil resumes on its own once it's back.",
 		TTL:  networkWaitTTL,
 	}
 }
@@ -5889,6 +5893,11 @@ func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
 			return nil
 		}
 		return util.ReportInfo("The network is back. Resuming.")
+	case notify.TypeNetworkStuck:
+		return m.sendNotification(notification.Notification{
+			Title:   "Anvil can't reach " + n.Detail,
+			Message: fmt.Sprintf("%q is still waiting. Check the network, or the provider's URL if the network is fine.", n.SessionTitle),
+		})
 	case notify.TypeRetryWait:
 		return util.CmdHandler(util.InfoMsg{
 			Type: util.InfoTypeWarn,

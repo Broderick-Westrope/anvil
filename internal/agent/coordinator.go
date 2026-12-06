@@ -306,6 +306,13 @@ type coordinator struct {
 	// networkWaitDelays are the waits between probes while a provider is
 	// unreachable; nil means defaultNetworkWaitDelays.
 	networkWaitDelays []time.Duration
+	// probeTimeout bounds one probe of one endpoint; 0 means
+	// networkProbeTimeout.
+	probeTimeout time.Duration
+	// networkStuckAfter is how long a run waits for the network before the
+	// user is told it may not be an outage; 0 means
+	// defaultNetworkStuckAfter.
+	networkStuckAfter time.Duration
 	// minOutage is how long the network has to be down for a resume after
 	// it to be free; 0 means defaultMinOutage.
 	minOutage time.Duration
@@ -886,7 +893,7 @@ func (c *coordinator) reportFailure(ctx context.Context, sessionID string, err e
 		errors.Is(err, ErrRequestCancelled) || errors.Is(err, ErrSessionBusy) {
 		return
 	}
-	c.notify.Publish(pubsub.CreatedEvent, notify.Notification{
+	c.publishSure(ctx, notify.Notification{
 		SessionID: sessionID, SessionTitle: c.sessionTitle(ctx, sessionID), Type: notify.TypeAgentFailed, Detail: err.Error(),
 	})
 }

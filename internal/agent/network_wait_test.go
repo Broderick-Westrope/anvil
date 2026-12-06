@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -299,4 +300,94 @@ func TestAnnouncedBackoffSaysHowLongBeforeTheRetry(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the wait wasn't announced")
 	}
+}
+
+// recordingPublisher records which path each notification took.
+type recordingPublisher struct {
+	mu          sync.Mutex
+	lossy, sure []notify.Type
+}
+
+func (p *recordingPublisher) Publish(_ pubsub.EventType, n notify.Notification) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.lossy = append(p.lossy, n.Type)
+}
+
+func (p *recordingPublisher) PublishMustDeliver(_ context.Context, _ pubsub.EventType, n notify.Notification) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sure = append(p.sure, n.Type)
+}
+
+func TestTheEndOfAWaitIsNeverDropped(t *testing.T) {
+	t.Parallel()
+	pub := &recordingPublisher{}
+	var probes int
+	c := &coordinator{
+		interactive:       func() bool { return true },
+		notify:            pub,
+		networkWaitDelays: []time.Duration{time.Millisecond},
+		probeNetwork: func(context.Context, string) error {
+			probes++
+			if probes == 1 {
+				return errors.New("down")
+			}
+			return nil
+		},
+	}
+
+	_, err := c.networkWaiter("s", "https://api.example.com", nil)(t.Context(), refused())
+
+	require.NoError(t, err)
+	require.Equal(t, []notify.Type{notify.TypeNetworkWait}, pub.lossy, "repeats can be lossy")
+	require.Equal(t, []notify.Type{notify.TypeNetworkBack}, pub.sure, "a dropped end would leave the warning up")
+}
+
+func TestAWaitThatDragsOnTellsTheUserOnce(t *testing.T) {
+	t.Parallel()
+	pub := &recordingPublisher{}
+	ctx, cancel := context.WithCancel(t.Context())
+	var probes int
+	c := &coordinator{
+		interactive:       func() bool { return true },
+		notify:            pub,
+		networkWaitDelays: []time.Duration{time.Millisecond},
+		networkStuckAfter: 5 * time.Millisecond,
+		probeNetwork: func(context.Context, string) error {
+			probes++
+			if probes == 40 {
+				cancel()
+			}
+			time.Sleep(time.Millisecond)
+			return errors.New("down")
+		},
+	}
+
+	_, _ = c.networkWaiter("s", "https://api.example.com", nil)(ctx, refused())
+
+	require.Equal(t, []notify.Type{notify.TypeNetworkStuck, notify.TypeNetworkWaitStopped}, pub.sure,
+		"a provider that's down while the network is up, or a wrong URL, looks the same as an outage")
+}
+
+func TestEachEndpointGetsItsOwnProbeTimeout(t *testing.T) {
+	t.Parallel()
+	var expired []bool
+	c := &coordinator{
+		probeTimeout: 20 * time.Millisecond,
+		probeNetwork: func(ctx context.Context, endpoint string) error {
+			if endpoint == "https://blackhole.example" {
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			expired = append(expired, ctx.Err() != nil)
+			return nil
+		},
+	}
+
+	waited, err := c.waitForNetwork(t.Context(), []string{"https://blackhole.example", "https://api.example.com"}, nil, nil)
+
+	require.NoError(t, err)
+	require.Zero(t, waited)
+	require.Equal(t, []bool{false}, expired, "a blackholed first host mustn't use up the second's time")
 }

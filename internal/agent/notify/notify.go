@@ -26,6 +26,10 @@ const (
 	// TypeRetryWait indicates a run that failed transiently is waiting
 	// Wait before it's resumed.
 	TypeRetryWait Type = "retry_wait"
+	// TypeNetworkStuck indicates a run has waited a long time for the
+	// provider, Detail, to answer. The network may be fine and the
+	// provider down, or its URL wrong.
+	TypeNetworkStuck Type = "network_stuck"
 	// TypeAgentFailed indicates a turn ended in a failure Anvil couldn't
 	// recover from on its own, so it waits for the user.
 	TypeAgentFailed Type = "agent_failed"
@@ -39,7 +43,8 @@ type Notification struct {
 	ProviderID   string
 	// Error is the failure, for TypeRunFailed.
 	Error string
-	// Detail says what went wrong, for TypeAgentFailed.
+	// Detail says what went wrong, for TypeAgentFailed, or which host
+	// doesn't answer, for TypeNetworkStuck.
 	Detail string
 	// Wait is how long until the retry, for TypeRetryWait.
 	Wait time.Duration

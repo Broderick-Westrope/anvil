@@ -138,3 +138,23 @@ func TestOneSessionsNetworkComingBackLeavesAnothersWarning(t *testing.T) {
 	require.Nil(t, m.handleAgentNotification(notify.Notification{SessionID: "a", SessionTitle: "A", Type: notify.TypeNetworkBack}))
 	require.Contains(t, m.status.msg.Msg, `"B"`)
 }
+
+func TestAWaitThatDragsOnRaisesADesktopNotification(t *testing.T) {
+	t.Parallel()
+	m := newSplitTestUI()
+	backend := &recordingBackend{}
+	m.notifyBackend = backend
+	m.caps.ReportFocusEvents = true
+
+	m.handleAgentNotification(notify.Notification{SessionTitle: "Fix", Type: notify.TypeNetworkStuck, Detail: "api.anthropic.com"})()
+
+	require.Equal(t, []notification.Notification{{
+		Title:   "Anvil can't reach api.anthropic.com",
+		Message: `"Fix" is still waiting. Check the network, or the provider's URL if the network is fine.`,
+	}}, backend.sent)
+}
+
+func TestTheWaitingWarningReadsWellWithoutATitle(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, "Lost the network. Anvil resumes on its own once it's back.", networkWaitMsg("").Msg)
+}
