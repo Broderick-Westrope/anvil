@@ -269,6 +269,12 @@ type Styles struct {
 		AssistantInfoProvider  lipgloss.Style
 		AssistantInfoDuration  lipgloss.Style
 		AssistantCanceled      lipgloss.Style // Italic "Canceled" footer
+
+		// Time styles: the rule before a message sent after a long gap, and
+		// the time on a user prompt.
+		GapRuleLine  lipgloss.Style
+		GapRuleLabel lipgloss.Style
+		PromptTime   lipgloss.Style
 	}
 
 	// Tool - styles for tool call rendering
