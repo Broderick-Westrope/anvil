@@ -813,7 +813,8 @@ func (c *coordinator) runOwned(ctx context.Context, sessionID, prompt string, st
 
 	if c.isUnauthorized(originalErr) && !state.summaryFailed {
 		if err := c.retryAfterUnauthorized(ctx, providerCfg); err == nil {
-			return run(first)
+			// The refreshed run resumes after a transient failure too.
+			result, originalErr = run(first)
 		}
 	}
 

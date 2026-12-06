@@ -676,7 +676,7 @@ func TestTheBudgetForAnUnauthorizedSubagentStaysShort(t *testing.T) {
 
 	require.NoError(t, err)
 	require.True(t, resp.IsError)
-	require.Equal(t, int32(unauthorizedResumes+1), runs.Load(), "a revoked key won't come back in 18 minutes")
+	require.Equal(t, int32(shortResumes+1), runs.Load(), "a revoked key won't come back in 18 minutes")
 }
 
 func TestAShortOutageResumesWithoutBackoff(t *testing.T) {
@@ -747,5 +747,5 @@ func TestARefusedConnectionDoesntWaitForTheNetwork(t *testing.T) {
 	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused, run, netWait)
 
 	require.Equal(t, refused, err)
-	require.Equal(t, maxTransientResumes, runs)
+	require.Equal(t, shortResumes, runs, "a stopped local server surfaces in seconds, not 18 minutes")
 }

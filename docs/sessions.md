@@ -62,7 +62,8 @@ themselves, so you can leave it running and come back later:
   says it's waiting; esc stops the wait. After 10 minutes a desktop
   notification says which host doesn't answer, in case the network is fine
   and the provider or its URL isn't. A refused connection (a stopped local
-  server, a wrong port) isn't treated as an outage.
+  server, a wrong port) isn't treated as an outage: Anvil retries it twice
+  and then says so.
 - **The provider is overloaded or rate-limited.** Anvil retries up to five
   times, waiting 5s, 30s, then 2, 5 and 10 minutes, or what the provider
   asks for when that's longer, about 18 minutes in all. The status bar

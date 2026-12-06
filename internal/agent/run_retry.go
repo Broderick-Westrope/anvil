@@ -127,9 +127,10 @@ func networkFailure(err error) string {
 	return ""
 }
 
-// unauthorizedResumes caps the resumes after a 401, which a refreshed
-// token fixes at once or a revoked key never does.
-const unauthorizedResumes = 2
+// shortResumes caps the resumes after a failure that time rarely fixes: a
+// 401, which a refreshed token fixes at once or a revoked key never does,
+// and a refused connection, from a stopped server or a wrong port.
+const shortResumes = 2
 
 // maxFreeResumes caps the resumes after network outages in one run, so a
 // network that keeps dropping can't resume it forever.
@@ -163,10 +164,13 @@ type resumeBudget struct {
 // free, up to maxFreeResumes: the outage, not the run, was the problem,
 // however long it lasted. So is one that delivers a steer that ended the
 // wait. Past the cap, a resume after an outage uses the budget without
-// backing off, since the network is known to be back. Any other resume waits out backoff and uses one of the run's
-// maxTransientResumes, or unauthorizedResumes after a 401; when none are
-// left it returns err itself, so the run ends with its own failure.
-// Otherwise an error means the wait was cut short, as by a cancel.
+// backing off, since the network is known to be back.
+//
+// Any other resume waits out backoff and uses one of the run's
+// maxTransientResumes, or shortResumes after a 401 or a refused
+// connection. When none are left it returns err itself, so the run ends
+// with its own failure. Any other error means the wait was cut short, as
+// by a cancel.
 func (c *coordinator) nextResume(
 	ctx context.Context,
 	err error,
@@ -198,8 +202,8 @@ func (c *coordinator) nextResume(
 		}
 	}
 	limit := maxTransientResumes
-	if c.isUnauthorized(err) {
-		limit = unauthorizedResumes
+	if c.isUnauthorized(err) || errors.Is(err, syscall.ECONNREFUSED) {
+		limit = shortResumes
 	}
 	if budget.used >= limit {
 		return inj, err
@@ -298,7 +302,7 @@ func (c *coordinator) reportFailure(ctx context.Context, sessionID string, err e
 	}
 	// Admission reports a user turn it started itself once the turn ends
 	// (reportUnwatchedError), so reporting it here too would say it twice.
-	if owner, ok := ctx.Value(ownerKey{}).(*submissionOwner); ok && owner.unwatched && owner.userTurn {
+	if owner, ok := ctx.Value(ownerKey{}).(*submissionOwner); ok && owner.unwatchedUserTurn() {
 		return
 	}
 	slog.Warn("Run failed", "session", sessionID, "error", err)
