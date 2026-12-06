@@ -5,9 +5,8 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"image"
+	"log/slog"
 	"slices"
-	"strings"
 
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/imagefit"
@@ -16,30 +15,30 @@ import (
 
 // Images are fitted with imagefit where they enter a session, so they are
 // stored and sent fitted: attachments in Run, tool responses by
-// imageFitTool, and history stored before fitting by fitHistory. An image
-// that can't be fitted goes out as text saying why, since an oversized
-// image sent as it is fails every later request in the session.
+// imageFitTool, and any unfitted image left in history by fitHistory. An
+// image that can't be fitted goes out as text saying why, since an
+// oversized image sent as it is fails every later request in the session.
 
-// fitImage fits data when it is an image.
-func fitImage(data []byte, mediaType string) ([]byte, string, error) {
-	if len(data) == 0 || !strings.HasPrefix(mediaType, "image/") {
-		return data, mediaType, nil
+// omitImage returns the text sent in place of an image that can't be
+// fitted, after any text that came with it.
+func omitImage(text string, err error) string {
+	slog.Warn("Image omitted from request", "error", err)
+	omitted := fmt.Sprintf("[Image omitted: %v]", err)
+	if text == "" {
+		return omitted
 	}
-	return imagefit.Fit(data, mediaType)
-}
-
-func omittedImage(err error) string {
-	return fmt.Sprintf("[Image omitted: %v]", err)
+	return text + "\n" + omitted
 }
 
 // fitAttachments returns attachments with each image fitted. One that
-// can't be fitted becomes a text attachment saying why.
+// can't be fitted becomes a text attachment saying why; its image is not
+// kept.
 func fitAttachments(attachments []message.Attachment) []message.Attachment {
 	out := slices.Clone(attachments)
 	for i, attachment := range out {
-		data, mediaType, err := fitImage(attachment.Content, attachment.MimeType)
+		data, mediaType, err := imagefit.Fit(attachment.Content, attachment.MimeType)
 		if err != nil {
-			data, mediaType = []byte(omittedImage(err)), "text/plain"
+			data, mediaType = []byte(omitImage("", err)), "text/plain"
 		}
 		out[i].Content, out[i].MimeType = data, mediaType
 	}
@@ -61,26 +60,23 @@ type imageFitTool struct {
 
 func (t imageFitTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 	resp, err := t.AgentTool.Run(ctx, call)
-	if err != nil || len(resp.Data) == 0 {
+	if err != nil {
 		return resp, err
 	}
-	data, mediaType, fitErr := fitImage(resp.Data, resp.MediaType)
-	if fitErr != nil {
-		text := omittedImage(fitErr)
-		if resp.Content != "" {
-			text = resp.Content + "\n" + text
-		}
-		omitted := fantasy.NewTextResponse(text)
-		omitted.Metadata = resp.Metadata
-		return omitted, nil
+	data, mediaType, err := imagefit.Fit(resp.Data, resp.MediaType)
+	if err != nil {
+		resp.Type, resp.Content = "text", omitImage(resp.Content, err)
+		resp.Data, resp.MediaType = nil, ""
+		return resp, nil
 	}
 	resp.Data, resp.MediaType = data, mediaType
 	return resp, nil
 }
 
 // fitHistory returns msgs with every image in a file part or tool result
-// fitted, for sessions stored before images were fitted on the way in.
-// msgs and the messages it holds are never modified.
+// fitted. History can hold unfitted images, such as one stored before
+// images were fitted, which every request would resend. msgs and the
+// messages it holds are never modified.
 func fitHistory(msgs []fantasy.Message) []fantasy.Message {
 	out := make([]fantasy.Message, len(msgs))
 	for i, msg := range msgs {
@@ -105,10 +101,10 @@ func fitHistory(msgs []fantasy.Message) []fantasy.Message {
 
 func fitHistoryPart(part fantasy.MessagePart) (fantasy.MessagePart, bool) {
 	if file, ok := fantasy.AsMessagePart[fantasy.FilePart](part); ok {
-		data, mediaType, err := fitImage(file.Data, file.MediaType)
+		data, mediaType, err := imagefit.Fit(file.Data, file.MediaType)
 		switch {
 		case err != nil:
-			return fantasy.TextPart{Text: omittedImage(err)}, true
+			return fantasy.TextPart{Text: omitImage("", err)}, true
 		case mediaType == file.MediaType && bytes.Equal(data, file.Data):
 			return part, false
 		}
@@ -120,24 +116,19 @@ func fitHistoryPart(part fantasy.MessagePart) (fantasy.MessagePart, bool) {
 		return part, false
 	}
 	media, ok := fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentMedia](result.Output)
-	if !ok || !strings.HasPrefix(media.MediaType, "image/") {
+	if !ok {
 		return part, false
 	}
-	// Read the header first: most stored images already fit, and decoding
-	// every one in full on every run adds up in a long session.
-	cfg, _, err := image.DecodeConfig(base64.NewDecoder(base64.StdEncoding, strings.NewReader(media.Data)))
-	if err == nil && max(cfg.Width, cfg.Height) <= imagefit.MaxSide {
-		return part, false
-	}
+	// Stored tool results with invalid base64 never reach here as media:
+	// message.ToolResult replaces them with text.
 	raw, err := base64.StdEncoding.DecodeString(media.Data)
 	if err != nil {
-		result.Output = fantasy.ToolResultOutputContentText{Text: omittedImage(fmt.Errorf("decode base64: %w", err))}
-		return result, true
+		return part, false
 	}
-	data, mediaType, err := fitImage(raw, media.MediaType)
+	data, mediaType, err := imagefit.Fit(raw, media.MediaType)
 	switch {
 	case err != nil:
-		result.Output = fantasy.ToolResultOutputContentText{Text: omittedImage(err)}
+		result.Output = fantasy.ToolResultOutputContentText{Text: omitImage(media.Text, err)}
 		return result, true
 	case mediaType == media.MediaType && bytes.Equal(data, raw):
 		return part, false

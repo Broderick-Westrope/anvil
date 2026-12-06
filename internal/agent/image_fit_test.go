@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
 	"image"
 	"image/png"
@@ -113,8 +114,8 @@ func TestRunDownscalesOversizedImages(t *testing.T) {
 			require.NoError(t, err)
 			var stored [][]byte
 			for _, msg := range msgs {
-				for _, binary := range msg.BinaryContent() {
-					stored = append(stored, binary.Data)
+				for _, attachment := range msg.BinaryContent() {
+					stored = append(stored, attachment.Data)
 				}
 				for _, result := range msg.ToolResults() {
 					if result.Data != "" {
@@ -187,8 +188,8 @@ func TestRunOmitsImagesTooLargeToSend(t *testing.T) {
 	require.Contains(t, strings.Join(texts, "\n"), "<file path='huge.png'>\n\n"+placeholder)
 }
 
-// TestRunFitsImagesStoredBeforeFitting sends a session whose history was
-// stored before images were fitted, which wedged it.
+// TestRunFitsImagesStoredBeforeFitting sends a session whose history holds
+// an unfitted image, as sessions that hit the bug do.
 func TestRunFitsImagesStoredBeforeFitting(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)
@@ -243,11 +244,16 @@ func TestFitHistoryLeavesItsInputAndNonImagesAlone(t *testing.T) {
 			Data: base64.StdEncoding.EncodeToString(small), MediaType: "image/png",
 		}},
 	}})
+	input = append(input, fantasy.Message{Role: fantasy.MessageRoleUser, Content: []fantasy.MessagePart{
+		fantasy.TextPart{Text: "nothing to fit"},
+		fantasy.FilePart{Filename: "small.png", Data: small, MediaType: "image/png"},
+	}})
 	original := cloneFantasyMessages(input)
 
 	out := fitHistory(input)
 
 	require.Equal(t, original, input)
+	require.Same(t, &input[2].Content[0], &out[2].Content[0], "a message with nothing to fit isn't copied")
 	require.Equal(t, input[1].Content[1], out[1].Content[1])
 	require.Equal(t, sentImages(t, out[:1])[0], sentImages(t, out[1:])[0], "a tool result fits like a file")
 	require.Equal(t, input[0].Content[0], out[0].Content[0])
@@ -274,7 +280,7 @@ func TestFitHistoryOmitsOversizedImagesItCannotDecode(t *testing.T) {
 		}},
 		{Role: fantasy.MessageRoleTool, Content: []fantasy.MessagePart{
 			fantasy.ToolResultPart{ToolCallID: "call_1", Output: fantasy.ToolResultOutputContentMedia{
-				Data: base64.StdEncoding.EncodeToString(corrupt), MediaType: "image/png",
+				Data: base64.StdEncoding.EncodeToString(corrupt), MediaType: "image/png", Text: "Screenshot",
 			}},
 		}},
 	}
@@ -289,7 +295,7 @@ func TestFitHistoryOmitsOversizedImagesItCannotDecode(t *testing.T) {
 	require.Equal(t, "call_1", result.ToolCallID)
 	output, ok := fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentText](result.Output)
 	require.True(t, ok)
-	require.Equal(t, text.Text, output.Text)
+	require.Equal(t, "Screenshot\n"+text.Text, output.Text, "the tool's text is kept")
 }
 
 func TestImageFitToolKeepsTextAndMetadataWhenItOmitsAnImage(t *testing.T) {
@@ -297,6 +303,7 @@ func TestImageFitToolKeepsTextAndMetadataWhenItOmitsAnImage(t *testing.T) {
 	tool := fitToolImages([]fantasy.AgentTool{stepTool("shot", func(context.Context, int) fantasy.ToolResponse {
 		resp := fantasy.NewImageResponse(tooLargePNG(t), "image/png")
 		resp.Content = "Screenshot of the dashboard"
+		resp.StopTurn = true
 		return fantasy.WithResponseMetadata(resp, map[string]string{"path": "huge.png"})
 	})})[0]
 
@@ -306,5 +313,36 @@ func TestImageFitToolKeepsTextAndMetadataWhenItOmitsAnImage(t *testing.T) {
 	require.Equal(t, "text", resp.Type)
 	require.Equal(t, "Screenshot of the dashboard\n[Image omitted: 30000x30000 is too large to send]", resp.Content)
 	require.Empty(t, resp.Data)
+	require.Empty(t, resp.MediaType)
+	require.True(t, resp.StopTurn)
 	require.JSONEq(t, `{"path":"huge.png"}`, resp.Metadata)
+}
+
+func TestImageFitToolPassesOtherResponsesThrough(t *testing.T) {
+	t.Parallel()
+	pdf := fantasy.NewMediaResponse([]byte("%PDF-1.7"), "application/pdf")
+	cancelled := errors.New("context canceled")
+	tests := map[string]struct {
+		resp fantasy.ToolResponse
+		err  error
+	}{
+		"text":      {resp: fantasy.NewTextResponse("ok")},
+		"pdf":       {resp: pdf},
+		"small png": {resp: fantasy.NewImageResponse(oversizedPNG(t, 100), "image/png")},
+		"error":     {resp: fantasy.NewImageResponse(oversizedPNG(t, 3000), "image/png"), err: cancelled},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tool := fitToolImages([]fantasy.AgentTool{fantasy.NewAgentTool("shot", "Test tool.",
+				func(context.Context, struct{}, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+					return tc.resp, tc.err
+				})})[0]
+
+			resp, err := tool.Run(t.Context(), fantasy.ToolCall{ID: "call_1", Name: "shot", Input: "{}"})
+
+			require.ErrorIs(t, err, tc.err)
+			require.Equal(t, tc.resp, resp)
+		})
+	}
 }
