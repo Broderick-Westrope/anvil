@@ -16,7 +16,7 @@ const backgroundInterruptWait = 3 * time.Second
 // dependencies. Background task calls need job persistence, whose
 // instance ID lets a restart find the calls this process leaves running.
 func (app *App) coordinatorOptions() []agent.CoordinatorOption {
-	opts := []agent.CoordinatorOption{agent.WithSecrets(app.secrets)}
+	opts := []agent.CoordinatorOption{agent.WithSecrets(app.secrets), agent.WithNetworkWait(app.jobWaker.enabled.Load)}
 	if app.jobs != nil {
 		opts = append(opts, agent.WithBackgroundTasks(app.jobs.store.InstanceID(), app.jobWaker.enabled.Load))
 	}

@@ -90,6 +90,13 @@ func (c *coordinator) waitForNetwork(ctx context.Context, endpoints []string, in
 	}
 }
 
+// WithNetworkWait lets runs wait out network outages while watched
+// reports true: someone can see the wait and stop it. Without it, as
+// under anvil run, they fail within the resume budget instead.
+func WithNetworkWait(watched func() bool) CoordinatorOption {
+	return func(c *coordinator) { c.watched = watched }
+}
+
 // networkWaiter returns the wait for a run in sessionID whose provider is
 // at endpoint. It tells the UI the session is waiting after every failed
 // probe, so the warning comes back if another message replaced it, and
@@ -98,9 +105,10 @@ func (c *coordinator) waitForNetwork(ctx context.Context, endpoints []string, in
 // The wait probes both the host the failed request went to and the one
 // the config names, so a wrong guess from config can't keep a run waiting
 // while requests would get through. It returns nil when nobody is there to
-// see the wait, as under anvil run, which then fails within its budget.
+// see the wait, as under anvil run (see WithNetworkWait), which then fails
+// within its budget.
 func (c *coordinator) networkWaiter(sessionID, endpoint string, interrupt <-chan struct{}) func(context.Context, error) (time.Duration, error) {
-	if c.interactive == nil || !c.interactive() {
+	if c.watched == nil || !c.watched() {
 		return nil
 	}
 	return func(ctx context.Context, failure error) (time.Duration, error) {

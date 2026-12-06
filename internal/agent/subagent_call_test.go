@@ -166,7 +166,7 @@ func TestNetworkOutagesDontUseUpASubagentsResumes(t *testing.T) {
 	c := newTestCoordinator(t, env, testProvider, config.ProviderConfig{ID: testProvider, BaseURL: "https://provider.test"})
 	c.networkWaitDelays = []time.Duration{time.Millisecond}
 	c.retryDelays = []time.Duration{time.Hour}
-	c.interactive = func() bool { return true }
+	c.watched = func() bool { return true }
 	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
 	require.NoError(t, err)
 	var probes atomic.Int32

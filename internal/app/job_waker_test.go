@@ -433,10 +433,10 @@ func TestJobWaker_AReservedResultHoldsBackShellWakes(t *testing.T) {
 func TestCoordinatorOptionsOfferBackgroundTasksOnlyWithJobPersistence(t *testing.T) {
 	t.Parallel()
 	app := &App{jobWaker: newJobWaker(jobevents.NewStore(nil), fakeSessions{})}
-	require.Len(t, app.coordinatorOptions(), 1)
+	require.Len(t, app.coordinatorOptions(), 2, "secrets and the network wait, which needs no job store")
 
 	app.jobs = newTestJobLifecycle(t, newTestJobQueries(t))
-	require.Len(t, app.coordinatorOptions(), 2)
+	require.Len(t, app.coordinatorOptions(), 3)
 }
 
 func TestAdoptingBeforeTheCoordinatorExistsDoesNothing(t *testing.T) {

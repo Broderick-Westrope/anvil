@@ -306,6 +306,9 @@ type coordinator struct {
 	// networkWaitDelays are the waits between probes while a provider is
 	// unreachable; nil means defaultNetworkWaitDelays.
 	networkWaitDelays []time.Duration
+	// watched reports whether someone can see a network wait and stop
+	// it; nil means nobody can, so runs don't wait (WithNetworkWait).
+	watched func() bool
 	// probeTimeout bounds one probe of one endpoint; 0 means
 	// networkProbeTimeout.
 	probeTimeout time.Duration

@@ -478,7 +478,7 @@ func TestRunWaitsOutANetworkOutageAndSaysSo(t *testing.T) {
 	c.notify = broker
 	c.retryDelays = []time.Duration{time.Hour}
 	c.networkWaitDelays = []time.Duration{time.Millisecond}
-	c.interactive = func() bool { return true }
+	c.watched = func() bool { return true }
 	var probes int
 	c.probeNetwork = func(_ context.Context, endpoint string) error {
 		require.Equal(t, "https://provider.test/v1", endpoint)

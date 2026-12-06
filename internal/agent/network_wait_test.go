@@ -163,7 +163,7 @@ func TestNetworkWaiterReportsTheWaitAndTheReturn(t *testing.T) {
 	events := broker.Subscribe(t.Context())
 	var probes int
 	c := &coordinator{
-		interactive:       func() bool { return true },
+		watched:           func() bool { return true },
 		notify:            broker,
 		networkWaitDelays: []time.Duration{time.Millisecond},
 		probeNetwork: func(context.Context, string) error {
@@ -191,7 +191,7 @@ func TestNetworkWaiterRepeatsTheWaitAndSaysWhenItStops(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	var probes int
 	c := &coordinator{
-		interactive:       func() bool { return true },
+		watched:           func() bool { return true },
 		notify:            broker,
 		networkWaitDelays: []time.Duration{time.Millisecond},
 		probeNetwork: func(context.Context, string) error {
@@ -252,7 +252,7 @@ func TestNetworkWaiterCountsTheNetworkUpWhenEitherHostAnswers(t *testing.T) {
 	t.Parallel()
 	var probed []string
 	c := &coordinator{
-		interactive: func() bool { return true },
+		watched: func() bool { return true },
 		probeNetwork: func(_ context.Context, endpoint string) error {
 			probed = append(probed, endpoint)
 			if endpoint == "https://chatgpt.com" {
@@ -272,7 +272,7 @@ func TestNetworkWaiterCountsTheNetworkUpWhenEitherHostAnswers(t *testing.T) {
 
 func TestAHeadlessRunDoesntWaitForTheNetwork(t *testing.T) {
 	t.Parallel()
-	c := &coordinator{interactive: func() bool { return false }}
+	c := &coordinator{watched: func() bool { return false }}
 	require.Nil(t, c.networkWaiter("s", "https://api.example.com", nil),
 		"anvil run has nobody to tell it's waiting, so it fails within the budget instead")
 }
@@ -325,7 +325,7 @@ func TestTheEndOfAWaitIsNeverDropped(t *testing.T) {
 	pub := &recordingPublisher{}
 	var probes int
 	c := &coordinator{
-		interactive:       func() bool { return true },
+		watched:           func() bool { return true },
 		notify:            pub,
 		networkWaitDelays: []time.Duration{time.Millisecond},
 		probeNetwork: func(context.Context, string) error {
@@ -350,7 +350,7 @@ func TestAWaitThatDragsOnTellsTheUserOnce(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	var probes int
 	c := &coordinator{
-		interactive:       func() bool { return true },
+		watched:           func() bool { return true },
 		notify:            pub,
 		networkWaitDelays: []time.Duration{time.Millisecond},
 		networkStuckAfter: 5 * time.Millisecond,
