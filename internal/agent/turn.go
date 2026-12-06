@@ -67,6 +67,10 @@ type turn struct {
 
 	shouldSummarize bool
 
+	// images fits each step's images; only prepareStep, which fantasy calls
+	// one step at a time, uses it.
+	images imageFitter
+
 	// uncharged is the usage the provider reported for the current step,
 	// until onStepFinish saves it to the session. A step cut off before
 	// then, such as by an interrupt during its tools, is charged on the
@@ -339,6 +343,7 @@ func (t *turn) prepareStep(callContext context.Context, options fantasy.PrepareS
 		return callContext, prepared, err
 	}
 
+	prepared.Messages = t.images.messages(prepared.Messages)
 	prepared.Messages = a.workaroundProviderMediaLimitations(prepared.Messages, t.largeModel)
 	t.addCacheControl(prepared.Messages)
 	prepared.Messages = frameMessages(t.promptPrefix, t.providerCfg, prepared.Messages)

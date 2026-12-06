@@ -693,7 +693,8 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 		return nil
 	}
 
-	aiMsgs := a.preparePrompt(msgs, largeModel.CatwalkCfg.SupportsImages)
+	var images imageFitter
+	aiMsgs := images.messages(a.preparePrompt(msgs, largeModel.CatwalkCfg.SupportsImages))
 
 	genCtx := ctx
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
