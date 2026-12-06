@@ -58,6 +58,9 @@ type imageFitTool struct {
 	fantasy.AgentTool
 }
 
+// Run fits the image the tool returns. One that can't be fitted turns the
+// response into text saying why, keeping its other fields, such as
+// Metadata and StopTurn.
 func (t imageFitTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 	resp, err := t.AgentTool.Run(ctx, call)
 	if err != nil {
@@ -74,9 +77,8 @@ func (t imageFitTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.T
 }
 
 // fitHistory returns msgs with every image in a file part or tool result
-// fitted. History can hold unfitted images, such as one stored before
-// images were fitted, which every request would resend. msgs and the
-// messages it holds are never modified.
+// fitted, since history can hold unfitted images that every request
+// would resend. msgs and the messages it holds are never modified.
 func fitHistory(msgs []fantasy.Message) []fantasy.Message {
 	out := make([]fantasy.Message, len(msgs))
 	for i, msg := range msgs {
@@ -105,7 +107,7 @@ func fitHistoryPart(part fantasy.MessagePart) (fantasy.MessagePart, bool) {
 		switch {
 		case err != nil:
 			return fantasy.TextPart{Text: omitImage("", err)}, true
-		case mediaType == file.MediaType && bytes.Equal(data, file.Data):
+		case bytes.Equal(data, file.Data):
 			return part, false
 		}
 		file.Data, file.MediaType = data, mediaType
@@ -130,7 +132,7 @@ func fitHistoryPart(part fantasy.MessagePart) (fantasy.MessagePart, bool) {
 	case err != nil:
 		result.Output = fantasy.ToolResultOutputContentText{Text: omitImage(media.Text, err)}
 		return result, true
-	case mediaType == media.MediaType && bytes.Equal(data, raw):
+	case bytes.Equal(data, raw):
 		return part, false
 	}
 	media.Data, media.MediaType = base64.StdEncoding.EncodeToString(data), mediaType
