@@ -27,14 +27,6 @@ func oversizedPNG(t *testing.T, width int) []byte {
 	return buf.Bytes()
 }
 
-// pasted is a request holding one oversized image a user pasted.
-func pasted(t *testing.T, width int) []fantasy.Message {
-	t.Helper()
-	return []fantasy.Message{{Role: fantasy.MessageRoleUser, Content: []fantasy.MessagePart{
-		fantasy.FilePart{Data: oversizedPNG(t, width), MediaType: "image/png"},
-	}}}
-}
-
 // sentImages returns every image in a step's prompt, whether sent as a
 // file part or as media in a tool result.
 func sentImages(t *testing.T, prompt []fantasy.Message) [][]byte {
@@ -252,7 +244,9 @@ func TestImageFitterResizesEachImageOnce(t *testing.T) {
 
 func TestImageFitterIsSafeForConcurrentToolResults(t *testing.T) {
 	t.Parallel()
-	msgs := pasted(t, 3000)
+	msgs := []fantasy.Message{{Role: fantasy.MessageRoleUser, Content: []fantasy.MessagePart{
+		fantasy.FilePart{Data: oversizedPNG(t, 3000), MediaType: "image/png"},
+	}}}
 	images := newImageFitter()
 	var wg sync.WaitGroup
 	for range 8 {

@@ -67,6 +67,7 @@ type turn struct {
 
 	shouldSummarize bool
 
+	// images fits the images the turn sends and stores.
 	images *imageFitter
 
 	// uncharged is the usage the provider reported for the current step,
