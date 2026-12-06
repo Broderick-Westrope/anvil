@@ -72,7 +72,9 @@ type Queue struct {
 	selected int
 	// confirm is the action waiting for a y/n answer, or nil.
 	confirm Action
-	keyMap  struct {
+	// confirmText is the parked prompt a pending delete is about.
+	confirmText string
+	keyMap      struct {
 		UpDown, Next, Previous, Edit, Delete, MoveUp, MoveDown, Park, Send, Pause, Clear, Yes, No, Close key.Binding
 	}
 }
@@ -108,7 +110,6 @@ func (*Queue) ID() string { return QueueID }
 // same queued prompt when it's still there, or the same parked row.
 func (q *Queue) SetView(view QueueView) {
 	ref, ok := q.selectedRef()
-	old := q.view
 	q.view = view
 	if _, clearing := q.confirm.(ActionQueueClear); clearing && len(view.Queued) == 0 {
 		q.confirm = nil
@@ -117,7 +118,7 @@ func (q *Queue) SetView(view QueueView) {
 		// Views arrive on every tick; the question stands while its parked
 		// prompt is still the one at that row.
 		i := del.Ref.Index
-		if i >= len(view.Parked) || i >= len(old.Parked) || view.Parked[i].Text != old.Parked[i].Text {
+		if i >= len(view.Parked) || view.Parked[i].Text != q.confirmText {
 			q.confirm = nil
 		}
 	}
@@ -195,6 +196,7 @@ func (q *Queue) HandleMsg(msg tea.Msg) Action {
 		if ref.Parked {
 			// Nothing safer sits below a parked prompt, so ask first.
 			q.confirm = ActionQueueDelete{Ref: ref}
+			q.confirmText = q.view.Parked[ref.Index].Text
 			return nil
 		}
 		return ActionQueueDelete{Ref: ref}

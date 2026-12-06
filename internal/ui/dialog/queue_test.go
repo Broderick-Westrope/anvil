@@ -2,6 +2,7 @@ package dialog
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -9,6 +10,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/stretchr/testify/require"
 )
 
@@ -238,4 +240,191 @@ func TestQueueParkedDeleteQuestionSurvivesARefresh(t *testing.T) {
 	q.HandleMsg(runeKey('d'))
 	q.SetView(testQueueView())
 	require.Equal(t, ActionQueueDelete{Ref: QueueRef{Parked: true}}, q.HandleMsg(runeKey('y')))
+}
+
+func TestQueueDeleteQuestionSurvivesTheQueueEmptying(t *testing.T) {
+	t.Parallel()
+
+	q := newTestQueue(testQueueView())
+	down := tea.KeyPressMsg{Code: tea.KeyDown}
+	q.HandleMsg(down)
+	q.HandleMsg(down)
+	q.HandleMsg(runeKey('d'))
+	q.SetView(QueueView{Parked: testQueueView().Parked})
+	require.Equal(t, ActionQueueDelete{Ref: QueueRef{Parked: true}}, q.HandleMsg(runeKey('y')))
+}
+
+func TestQueueDeleteQuestionEndsWhenItsParkedRowChanges(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]QueueView{
+		"the parked prompt is gone":     {Queued: testQueueView().Queued},
+		"another prompt took its place": {Queued: testQueueView().Queued, Parked: []agent.QueuedInput{{Text: "other"}}},
+	}
+	for name, view := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := newTestQueue(testQueueView())
+			down := tea.KeyPressMsg{Code: tea.KeyDown}
+			q.HandleMsg(down)
+			q.HandleMsg(down)
+			q.HandleMsg(runeKey('d'))
+			q.SetView(view)
+			require.Equal(t, "Queued", rowTexts(q.rows(40))[0])
+			require.Nil(t, q.HandleMsg(runeKey('y')))
+		})
+	}
+}
+
+func TestQueueUpWrapsToTheLastRow(t *testing.T) {
+	t.Parallel()
+
+	q := newTestQueue(testQueueView())
+	require.Nil(t, q.HandleMsg(tea.KeyPressMsg{Code: tea.KeyUp}))
+	require.Equal(t, ActionQueueEdit{Ref: QueueRef{Parked: true, Index: 0}}, q.HandleMsg(enterKey()))
+	q.HandleMsg(tea.KeyPressMsg{Code: tea.KeyUp})
+	require.Equal(t, ActionQueueEdit{Ref: QueueRef{ID: "q2"}}, q.HandleMsg(enterKey()))
+}
+
+func TestQueueArrowsDoNothingWhenEmpty(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]tea.KeyPressMsg{
+		"up":   {Code: tea.KeyUp},
+		"down": {Code: tea.KeyDown},
+	}
+	for name, k := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := newTestQueue(QueueView{})
+			require.Nil(t, q.HandleMsg(k))
+			require.Nil(t, q.HandleMsg(enterKey()))
+		})
+	}
+}
+
+func TestQueueRowSaysWhatAnItemWithoutTextCarries(t *testing.T) {
+	t.Parallel()
+
+	q := newTestQueue(QueueView{Queued: []agent.QueuedItem{{ID: "q1", Input: agent.QueuedInput{
+		Attachments: []message.Attachment{{FileName: "a.png"}},
+	}}}})
+	require.Equal(t, "> (1 file)", rowTexts(q.rows(60))[1])
+}
+
+func TestQueueHighlightsTheSelectedParkedRow(t *testing.T) {
+	t.Parallel()
+
+	view := testQueueView()
+	view.Parked = append(view.Parked, agent.QueuedInput{Text: "later two"})
+	q := newTestQueue(view)
+	for range 3 {
+		q.HandleMsg(tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	require.Equal(t, []string{"  one", "  two", "", "Parked", "  later", "> later two"}, rowTexts(q.rows(40))[1:])
+}
+
+func TestVisibleRowsCutsOnlyWhatDoesNotFit(t *testing.T) {
+	t.Parallel()
+
+	var rows []queueRow
+	for i := range 6 {
+		rows = append(rows, queueRow{text: fmt.Sprint(i)})
+	}
+	want := []string{"0", "1", "2", "3", "4", "5"}
+	require.Equal(t, want, rowTexts(visibleRows(rows, 6)), "rows that exactly fit aren't cut")
+	require.Equal(t, want, rowTexts(visibleRows(rows, 0)), "no height means no limit")
+}
+
+func TestVisibleRowsShowTheLastRowsWhenTheSelectionIsLast(t *testing.T) {
+	t.Parallel()
+
+	var rows []queueRow
+	for i := range 20 {
+		rows = append(rows, queueRow{text: fmt.Sprint(i)})
+	}
+	rows[19].kind = queueRowSelected
+	require.Equal(t, []string{"  ↑ 16 more", "16", "17", "18", "19", "  ↓ 0 more"}, rowTexts(visibleRows(rows, 6)))
+}
+
+func TestQueueHelpFollowsTheSelectionAndState(t *testing.T) {
+	t.Parallel()
+
+	paused := testQueueView()
+	paused.Paused = true
+	tests := map[string]struct {
+		view    QueueView
+		prepare func(q *Queue)
+		want    []string
+	}{
+		"a queued row":            {view: testQueueView(), want: []string{"edit", "del", "move", "park", "pause", "clear"}},
+		"a paused queue":          {view: paused, want: []string{"edit", "del", "move", "park", "resume", "clear"}},
+		"a parked row":            {view: testQueueView(), prepare: func(q *Queue) { q.selected = 2 }, want: []string{"edit", "del", "", "send", "pause", "clear"}},
+		"nothing queued":          {view: QueueView{Parked: testQueueView().Parked}, want: []string{"edit", "del", "", "send", "", "clear"}},
+		"a question waiting on y": {view: testQueueView(), prepare: (*Queue).AskClear, want: []string{"clear", "keep"}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := newTestQueue(tc.view)
+			if tc.prepare != nil {
+				tc.prepare(q)
+			}
+			require.Equal(t, tc.want, helpKeys(q.ShortHelp()))
+		})
+	}
+}
+
+func longQueueView() QueueView {
+	var view QueueView
+	for i := range 20 {
+		view.Queued = append(view.Queued, agent.QueuedItem{
+			ID:    fmt.Sprint(i),
+			Input: agent.QueuedInput{Text: fmt.Sprintf("prompt %d %s", i, strings.Repeat("x", 60))},
+		})
+	}
+	return view
+}
+
+// drawnQueue draws q in a 40x20 area and returns the dialog's rows, borders
+// trimmed.
+func drawnQueue(t *testing.T, q *Queue) []string {
+	t.Helper()
+	scr := uv.NewScreenBuffer(mouseScreenW, mouseScreenH)
+	q.Draw(scr, uv.Rect(10, 5, 40, 20))
+	_, top := findOnScreen(t, scr, "╭")
+	var lines []string
+	for y := top; y < mouseScreenH; y++ {
+		row, _ := screenRow(scr, y)
+		row = strings.TrimSpace(row)
+		lines = append(lines, row)
+		if strings.HasPrefix(row, "╰") {
+			break
+		}
+	}
+	return lines
+}
+
+func TestQueueDrawFitsTheAreaAndScrolls(t *testing.T) {
+	t.Parallel()
+
+	lines := drawnQueue(t, newTestQueue(longQueueView()))
+	require.Len(t, lines, 20, "the dialog fills the area's height")
+	require.Len(t, []rune(lines[0]), 38, "the dialog is the area's width less its border")
+	require.Equal(t, "│   ↑ 0 more                         │", lines[2])
+	require.Equal(t, "│ Queued                             │", lines[3])
+	require.Equal(t, "│ > prompt 0 xxxxxxxxxxxxxxxxxxxxxx… │", lines[4], "a long prompt is cut to the dialog's width")
+	require.Equal(t, "│   prompt 12 xxxxxxxxxxxxxxxxxxxxx… │", lines[16])
+	require.Equal(t, "│   ↓ 7 more                         │", lines[17])
+	require.Equal(t, "│ enter edit • d del • K/J move …    │", lines[18])
+}
+
+func TestQueueDrawLeavesRoomForAPaddedTitle(t *testing.T) {
+	t.Parallel()
+
+	s := styles.TokyoNight()
+	s.Dialog.Title = s.Dialog.Title.PaddingBottom(1)
+	lines := drawnQueue(t, NewQueue(&common.Common{Styles: &s}, longQueueView()))
+	require.Len(t, lines, 20)
+	require.Equal(t, "│   ↓ 8 more                         │", lines[17])
 }
