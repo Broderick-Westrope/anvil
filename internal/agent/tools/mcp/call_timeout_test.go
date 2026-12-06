@@ -57,6 +57,7 @@ func TestRunToolGivesUpOnACallThatNeverAnswers(t *testing.T) {
 	select {
 	case err := <-done:
 		require.ErrorContains(t, err, "didn't answer within 50ms")
+		require.ErrorContains(t, err, "may have run", "a retry could repeat a call that did its work")
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 	case <-time.After(10 * time.Second):
 		t.Fatal("a call that never answers must not hang the turn")
