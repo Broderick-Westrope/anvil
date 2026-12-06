@@ -20,17 +20,23 @@ import (
 // than 20.
 const MaxSide = 2576
 
+// maxPixels bounds the images Fit decodes, at about 400MB of pixels, so a
+// huge image can't exhaust memory on every request that resends it. The
+// API rejects anything over 8000px a side, so these fail there instead.
+const maxPixels = 100_000_000
+
 // Fit returns data as it should be sent to a model: unchanged when it is
 // not an image this package can read or already fits within MaxSide, and
-// otherwise downscaled to fit. A downscaled JPEG stays JPEG; every other
+// otherwise downscaled to fit. A downscaled JPEG stays JPEG, turned upright
+// by its EXIF orientation since re-encoding drops the tag; every other
 // format becomes PNG, since Go can't encode GIF frames or WebP.
 func Fit(data []byte, mediaType string) ([]byte, string, error) {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || max(cfg.Width, cfg.Height) <= MaxSide {
+	if err != nil || max(cfg.Width, cfg.Height) <= MaxSide || cfg.Width*cfg.Height > maxPixels {
 		return data, mediaType, nil
 	}
 
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, err := imaging.Decode(bytes.NewReader(data), imaging.AutoOrientation(true))
 	if err != nil {
 		return nil, "", fmt.Errorf("decode %dx%d %s: %w", cfg.Width, cfg.Height, format, err)
 	}
