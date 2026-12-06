@@ -5849,6 +5849,13 @@ func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
 			return util.ReportError(errors.New(n.Error))
 		}
 		return util.ReportError(fmt.Errorf("%s: %s", n.SessionTitle, n.Error))
+	case notify.TypeAgentFailed:
+		return m.sendNotification(notification.Notification{
+			Title:   "Anvil needs you",
+			Message: fmt.Sprintf("Turn failed in %q: %s", n.SessionTitle, n.Detail),
+		})
+	case notify.TypeNetworkWait:
+		return util.ReportWarn("Lost the network. Anvil resumes on its own once it's back.")
 	default:
 		return nil
 	}

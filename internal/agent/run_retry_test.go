@@ -521,3 +521,51 @@ func TestAWakeThatFailsTransientlyIsResumed(t *testing.T) {
 	require.Empty(t, resumed[0].Prompt, "a wake has no prompt to send again")
 	require.Equal(t, message.InjectionKindRetry, resumed[0].Injections[0].Kind)
 }
+
+func TestRunReportsATurnThatEndedInFailure(t *testing.T) {
+	t.Parallel()
+	badRequest := &fantasy.ProviderError{StatusCode: http.StatusBadRequest, Title: "bad request"}
+	tests := map[string]struct {
+		err        error
+		cancel     bool
+		wantReport bool
+	}{
+		"a failure is reported":           {err: badRequest, wantReport: true},
+		"a cancelled turn isn't reported": {err: context.Canceled, cancel: true},
+		"a turn that finished isn't":      {},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := testEnv(t)
+			c, _ := newReloadTestCoordinator(t, env)
+			broker := pubsub.NewBroker[notify.Notification]()
+			t.Cleanup(broker.Shutdown)
+			events := broker.Subscribe(t.Context())
+			c.notify = broker
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+				if tc.cancel {
+					cancel()
+				}
+				if tc.err != nil {
+					return nil, tc.err
+				}
+				return agentResultWithText("done"), nil
+			}))
+
+			_, _ = c.Run(ctx, "s", "hi")
+
+			select {
+			case ev := <-events:
+				require.True(t, tc.wantReport, "unexpected report %+v", ev.Payload)
+				require.Equal(t, notify.TypeAgentFailed, ev.Payload.Type)
+				require.Equal(t, "s", ev.Payload.SessionID)
+				require.Equal(t, badRequest.Error(), ev.Payload.Detail)
+			case <-time.After(200 * time.Millisecond):
+				require.False(t, tc.wantReport, "the failure wasn't reported")
+			}
+		})
+	}
+}

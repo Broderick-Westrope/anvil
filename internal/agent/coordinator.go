@@ -714,7 +714,9 @@ func (c *coordinator) RunInput(ctx context.Context, sessionID, prompt string, in
 			return nil, selectionErr
 		}
 		ctx = context.WithValue(ctx, modelSelectionKey{}, modelSelection{large: largeSelection, small: smallSelection})
-		return c.runOwned(ctx, sessionID, prompt, state, attachments)
+		result, err := c.runOwned(ctx, sessionID, prompt, state, attachments)
+		c.reportFailure(ctx, sessionID, err)
+		return result, err
 	}})
 }
 
@@ -867,6 +869,23 @@ func (c *coordinator) resumeAfterTransientFailures(
 	return result, err
 }
 
+// reportFailure tells the UI that a turn in sessionID ended with err and
+// is waiting for the user, so someone who was away hears about it. A
+// cancelled turn isn't a failure.
+func (c *coordinator) reportFailure(ctx context.Context, sessionID string, err error) {
+	if err == nil || c.notify == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) ||
+		errors.Is(err, ErrRequestCancelled) || errors.Is(err, ErrSessionBusy) {
+		return
+	}
+	var title string
+	if sess, getErr := c.sessions.Get(context.WithoutCancel(ctx), sessionID); getErr == nil {
+		title = sess.Title
+	}
+	c.notify.Publish(pubsub.CreatedEvent, notify.Notification{
+		SessionID: sessionID, SessionTitle: title, Type: notify.TypeAgentFailed, Detail: err.Error(),
+	})
+}
+
 // RunWake implements Coordinator.
 func (c *coordinator) RunWake(ctx context.Context, sessionID string, eligible func() bool) (*fantasy.AgentResult, error) {
 	release, err := c.admit(ctx)
@@ -921,7 +940,9 @@ func (c *coordinator) RunWake(ctx context.Context, sessionID string, eligible fu
 			return orch.Run(ctx, resumed)
 		}
 		first := SessionAgentCall{wake: true, state: &runState{}}
-		return c.resumeAfterTransientFailures(ctx, first, result, err, run, c.networkWaiter(sessionID, providerCfg.BaseURL, nil))
+		result, err = c.resumeAfterTransientFailures(ctx, first, result, err, run, c.networkWaiter(sessionID, providerCfg.BaseURL, nil))
+		c.reportFailure(ctx, sessionID, err)
+		return result, err
 	}
 	return orch.RunWake(ctx, call, eligible)
 }
