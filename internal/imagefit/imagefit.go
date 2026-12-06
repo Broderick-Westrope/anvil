@@ -29,7 +29,7 @@ const maxPixels = 100_000_000
 // ErrTooLarge reports an image over maxPixels, which Fit won't decode. The
 // Anthropic API rejects anything over 8000px a side anyway, so such an
 // image can't be sent as it is either.
-var ErrTooLarge = errors.New("image too large to fit")
+var ErrTooLarge = errors.New("too large to send")
 
 // maxPNGBytes keeps a fitted PNG under 5MB once base64 encoded, the
 // smallest per-image limit among providers (Bedrock). PNG stores photos
@@ -48,7 +48,7 @@ func Fit(data []byte, mediaType string) ([]byte, string, error) {
 		return data, mediaType, nil
 	}
 	if cfg.Width*cfg.Height > maxPixels {
-		return nil, "", fmt.Errorf("%dx%d %s: %w", cfg.Width, cfg.Height, format, ErrTooLarge)
+		return nil, "", fmt.Errorf("%dx%d is %w", cfg.Width, cfg.Height, ErrTooLarge)
 	}
 
 	img, err := imaging.Decode(bytes.NewReader(data), imaging.AutoOrientation(true))

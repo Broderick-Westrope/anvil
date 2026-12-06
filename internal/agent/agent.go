@@ -155,8 +155,6 @@ type sessionAgent struct {
 	// runningSteps holds the assistant message IDs of steps in flight.
 	// The coordinator shares one set between all its agents.
 	runningSteps *csync.Map[string, struct{}]
-	// images fits the images in every request this agent sends.
-	images *imageFitter
 
 	depth                int
 	isSubAgent           bool
@@ -279,7 +277,6 @@ func NewSessionAgent(
 		opts.runningSteps = csync.NewMap[string, struct{}]()
 	}
 	return &sessionAgent{
-		images:               newImageFitter(imageFitBudget),
 		runningSteps:         opts.runningSteps,
 		largeModel:           csync.NewValue(opts.LargeModel),
 		smallModel:           csync.NewValue(opts.SmallModel),
@@ -325,7 +322,7 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (*fantasy
 		return nil, ErrSessionMissing
 	}
 
-	call.Attachments = slices.Clone(call.Attachments)
+	call.Attachments = fitAttachments(call.Attachments)
 	if call.state == nil {
 		call.state = &runState{}
 	}
@@ -358,6 +355,7 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 		injected:     newInjectedMessages(),
 		runID:        uuid.NewString(),
 		sanitized:    make(map[string]bool),
+		images:       newImageFitter(),
 	}
 
 	currentSession, err := a.sessions.Get(ctx, call.SessionID)
@@ -696,7 +694,7 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 		return nil
 	}
 
-	aiMsgs := a.images.messages(a.preparePrompt(msgs, largeModel.CatwalkCfg.SupportsImages))
+	aiMsgs := newImageFitter().messages(a.preparePrompt(msgs, largeModel.CatwalkCfg.SupportsImages))
 
 	genCtx := ctx
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)

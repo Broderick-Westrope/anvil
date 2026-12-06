@@ -4,48 +4,40 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/imagefit"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 )
 
-// imageFitBudget bounds each generation of fitted images an agent
-// remembers, so it holds at most twice this.
-const imageFitBudget = 32 << 20
-
-// imageFitter downscales every image in a request with imagefit. Each
-// request resends the whole history, so it remembers each source image's
-// result and resizes an image once rather than on every step and turn.
-//
-// It keeps two generations: when the current one passes the budget it
-// becomes the previous one, and an image found there moves back. Images a
-// session still sends survive, while clearing everything at once would
-// miss on every image of a history larger than the budget.
+// imageFitter fits the images a turn sends and stores with imagefit.
+// Fantasy rebuilds each step's request from the run's start, so it
+// remembers each source image's result and resizes an image once per turn
+// rather than on every step. Images are stored fitted, so later turns only
+// read their headers. Parallel tool calls share it.
 type imageFitter struct {
-	budget int
-
-	mu       sync.Mutex
-	current  map[imageKey]fittedImage
-	previous map[imageKey]fittedImage
-	held     int
+	mu     sync.Mutex
+	fitted map[[sha256.Size]byte]fittedImage
 }
 
-type imageKey [sha256.Size]byte
-
-func newImageFitter(budget int) *imageFitter {
-	return &imageFitter{budget: budget}
+func newImageFitter() *imageFitter {
+	return &imageFitter{fitted: make(map[[sha256.Size]byte]fittedImage)}
 }
 
 // fittedImage is an image's fitted form: data for a file part, or encoded
-// as base64 for a tool result. changed is false, and the rest empty, when
-// the image goes out as it came.
+// as base64 for a tool result. omitted is the text sent in place of an
+// image that can't be sent at all. changed is false, and the rest empty,
+// when the image goes out as it came.
 type fittedImage struct {
 	data      []byte
 	encoded   string
 	mediaType string
+	omitted   string
 	changed   bool
 }
 
@@ -76,8 +68,11 @@ func (f *imageFitter) messages(msgs []fantasy.Message) []fantasy.Message {
 func (f *imageFitter) part(part fantasy.MessagePart) (fantasy.MessagePart, bool) {
 	if file, ok := fantasy.AsMessagePart[fantasy.FilePart](part); ok {
 		fitted := f.fit(file.Data, file.MediaType, false)
-		if !fitted.changed {
+		switch {
+		case !fitted.changed:
 			return part, false
+		case fitted.omitted != "":
+			return fantasy.TextPart{Text: fitted.omitted}, true
 		}
 		file.Data, file.MediaType = fitted.data, fitted.mediaType
 		return file, true
@@ -91,16 +86,30 @@ func (f *imageFitter) part(part fantasy.MessagePart) (fantasy.MessagePart, bool)
 		return part, false
 	}
 	fitted := f.fit([]byte(media.Data), media.MediaType, true)
-	if !fitted.changed {
+	switch {
+	case !fitted.changed:
 		return part, false
+	case fitted.omitted != "":
+		result.Output = fantasy.ToolResultOutputContentText{Text: fitted.omitted}
+		return result, true
 	}
 	media.Data, media.MediaType = fitted.encoded, fitted.mediaType
 	result.Output = media
 	return result, true
 }
 
+// toolResult fits the image in a tool result before it's stored. One that
+// can't be sent is stored as it came.
+func (f *imageFitter) toolResult(result message.ToolResult) message.ToolResult {
+	fitted := f.fit([]byte(result.Data), result.MIMEType, true)
+	if fitted.changed && fitted.omitted == "" {
+		result.Data, result.MIMEType = fitted.encoded, fitted.mediaType
+	}
+	return result
+}
+
 // fit returns the fitted form of data, which is base64 text when encoded
-// is set, remembering it for later requests. Anything that isn't an image,
+// is set, remembering it for later steps. Anything that isn't an image,
 // or that fails to fit, comes back unchanged so the request still goes out.
 func (f *imageFitter) fit(data []byte, mediaType string, encoded bool) fittedImage {
 	if len(data) == 0 || !strings.HasPrefix(mediaType, "image/") {
@@ -110,45 +119,22 @@ func (f *imageFitter) fit(data []byte, mediaType string, encoded bool) fittedIma
 	hash.Write([]byte(mediaType))
 	hash.Write([]byte{0})
 	hash.Write(data)
-	var key imageKey
+	var key [sha256.Size]byte
 	hash.Sum(key[:0])
 
-	if fitted, ok := f.lookup(key); ok {
+	f.mu.Lock()
+	fitted, ok := f.fitted[key]
+	f.mu.Unlock()
+	if ok {
 		return fitted
 	}
-	// Fit outside the lock: it can take a tenth of a second, and every
-	// session the agent serves shares the fitter.
-	fitted := fitImage(data, mediaType, encoded)
+	// Fit outside the lock, which parallel tool calls share: it can take a
+	// tenth of a second.
+	fitted = fitImage(data, mediaType, encoded)
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.store(key, fitted)
+	f.fitted[key] = fitted
+	f.mu.Unlock()
 	return fitted
-}
-
-func (f *imageFitter) lookup(key imageKey) (fittedImage, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if fitted, ok := f.current[key]; ok {
-		return fitted, true
-	}
-	fitted, ok := f.previous[key]
-	if ok {
-		delete(f.previous, key)
-		f.store(key, fitted)
-	}
-	return fitted, ok
-}
-
-// store adds an image to the current generation. f.mu must be held.
-func (f *imageFitter) store(key imageKey, fitted fittedImage) {
-	size := len(fitted.data) + len(fitted.encoded)
-	if f.current == nil || f.held+size > f.budget {
-		f.previous = f.current
-		f.current = make(map[imageKey]fittedImage)
-		f.held = 0
-	}
-	f.current[key] = fitted
-	f.held += size
 }
 
 func fitImage(data []byte, mediaType string, encoded bool) fittedImage {
@@ -162,15 +148,34 @@ func fitImage(data []byte, mediaType string, encoded bool) fittedImage {
 		raw = decoded
 	}
 	out, outType, err := imagefit.Fit(raw, mediaType)
-	if err != nil {
+	switch {
+	case errors.Is(err, imagefit.ErrTooLarge):
+		return fittedImage{omitted: "[Image omitted: " + err.Error() + "]", changed: true}
+	case err != nil:
 		slog.Warn("Failed to fit image, sending it as it is", "media_type", mediaType, "error", err)
 		return fittedImage{}
-	}
-	if outType == mediaType && bytes.Equal(out, raw) {
+	case outType == mediaType && bytes.Equal(out, raw):
 		return fittedImage{}
-	}
-	if encoded {
+	case encoded:
 		return fittedImage{encoded: base64.StdEncoding.EncodeToString(out), mediaType: outType, changed: true}
 	}
 	return fittedImage{data: out, mediaType: outType, changed: true}
+}
+
+// fitAttachments returns attachments with each image fitted, so the
+// session stores what the model is sent. An image that can't be fitted is
+// kept as it came; the turn's imageFitter decides what to send for it.
+func fitAttachments(attachments []message.Attachment) []message.Attachment {
+	out := slices.Clone(attachments)
+	for i, attachment := range out {
+		if !attachment.IsImage() {
+			continue
+		}
+		data, mediaType, err := imagefit.Fit(attachment.Content, attachment.MimeType)
+		if err != nil {
+			continue
+		}
+		out[i].Content, out[i].MimeType = data, mediaType
+	}
+	return out
 }

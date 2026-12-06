@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/png"
+	"strings"
 	"sync"
 	"testing"
 	"unsafe"
@@ -30,11 +33,6 @@ func pasted(t *testing.T, width int) []fantasy.Message {
 	return []fantasy.Message{{Role: fantasy.MessageRoleUser, Content: []fantasy.MessagePart{
 		fantasy.FilePart{Data: oversizedPNG(t, width), MediaType: "image/png"},
 	}}}
-}
-
-// pastedData returns the image a pasted request carries.
-func pastedData(msgs []fantasy.Message) []byte {
-	return msgs[0].Content[0].(fantasy.FilePart).Data
 }
 
 // sentImages returns every image in a step's prompt, whether sent as a
@@ -63,9 +61,11 @@ func sentImages(t *testing.T, prompt []fantasy.Message) [][]byte {
 
 // TestRunDownscalesOversizedImages pastes an oversized screenshot, has a
 // tool return another, then runs again so both come back from the stored
-// history, and summarizes the session. Every request must carry them within imagefit.MaxSide, or one
-// oversized image fails every later request in the session, and must send
-// the same bytes each time so the prompt cache still matches.
+// history, and summarizes the session. Every request must carry them
+// within imagefit.MaxSide, or one oversized image fails every later
+// request in the session, and must send the same bytes each time so the
+// prompt cache still matches. The session stores them fitted, so later
+// turns don't fit them again.
 func TestRunDownscalesOversizedImages(t *testing.T) {
 	t.Parallel()
 	for name, provider := range map[string]string{
@@ -118,8 +118,87 @@ func TestRunDownscalesOversizedImages(t *testing.T) {
 				}
 				last = images
 			}
+
+			msgs, err := env.messages.List(t.Context(), sess.ID)
+			require.NoError(t, err)
+			var stored [][]byte
+			for _, msg := range msgs {
+				for _, binary := range msg.BinaryContent() {
+					stored = append(stored, binary.Data)
+				}
+				for _, result := range msg.ToolResults() {
+					if result.Data != "" {
+						data, err := base64.StdEncoding.DecodeString(result.Data)
+						require.NoError(t, err)
+						stored = append(stored, data)
+					}
+				}
+			}
+			require.Equal(t, last, stored, "the session stores what was sent")
 		})
 	}
+}
+
+// tooLargePNG is a valid PNG header claiming 30000x30000 pixels.
+func tooLargePNG(t *testing.T) []byte {
+	t.Helper()
+	header := oversizedPNG(t, 1)[:33]
+	binary.BigEndian.PutUint32(header[16:], 30000)
+	binary.BigEndian.PutUint32(header[20:], 30000)
+	binary.BigEndian.PutUint32(header[29:], crc32.ChecksumIEEE(header[12:29]))
+	return header
+}
+
+// TestRunOmitsImagesTooLargeToSend sends a placeholder in place of an
+// image the API would reject on every request.
+func TestRunOmitsImagesTooLargeToSend(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess := newTestSession(t, env)
+	model := &recordingModel{respond: func(call int) ([]fantasy.StreamPart, error) {
+		if call == 0 {
+			return toolCallReply("call_1", "shot", fantasy.Usage{InputTokens: 1}), nil
+		}
+		return textReply("done", fantasy.FinishReasonStop, fantasy.Usage{InputTokens: 1}), nil
+	}}
+	shot := stepTool("shot", func(context.Context, int) fantasy.ToolResponse {
+		return fantasy.NewImageResponse(tooLargePNG(t), "image/png")
+	})
+	a := turnAgent(env, model, "system", 200_000, shot)
+	m := a.largeModel.Get()
+	m.CatwalkCfg.SupportsImages = true
+	m.ModelCfg.Provider = string(catwalk.InferenceProviderAnthropic)
+	a.largeModel.Set(m)
+
+	_, err := a.Run(t.Context(), SessionAgentCall{
+		SessionID:      sess.ID,
+		Prompt:         "look",
+		Attachments:    []message.Attachment{{FileName: "huge.png", MimeType: "image/png", Content: tooLargePNG(t)}},
+		NonInteractive: true,
+	})
+	require.NoError(t, err)
+
+	calls := model.recorded()
+	require.Len(t, calls, 2)
+	prompt := calls[1].Prompt
+	require.Empty(t, sentImages(t, prompt))
+	var omitted []string
+	for _, msg := range prompt {
+		for _, part := range msg.Content {
+			if text, ok := fantasy.AsMessagePart[fantasy.TextPart](part); ok && strings.Contains(text.Text, "omitted") {
+				omitted = append(omitted, text.Text)
+			}
+			if result, ok := fantasy.AsMessagePart[fantasy.ToolResultPart](part); ok {
+				if text, ok := fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentText](result.Output); ok {
+					omitted = append(omitted, text.Text)
+				}
+			}
+		}
+	}
+	require.Equal(t, []string{
+		"[Image omitted: 30000x30000 is too large to send]",
+		"[Image omitted: 30000x30000 is too large to send]",
+	}, omitted)
 }
 
 func TestImageFitterLeavesItsInputAndNonImagesAlone(t *testing.T) {
@@ -138,7 +217,7 @@ func TestImageFitterLeavesItsInputAndNonImagesAlone(t *testing.T) {
 	}}
 	original := cloneFantasyMessages(input)
 
-	images := newImageFitter(1 << 20)
+	images := newImageFitter()
 	out := images.messages(input)
 
 	require.Equal(t, original, input)
@@ -161,7 +240,7 @@ func TestImageFitterResizesEachImageOnce(t *testing.T) {
 	}}
 	step := []fantasy.Message{{Role: fantasy.MessageRoleTool, Content: []fantasy.MessagePart{media}}}
 
-	images := newImageFitter(1 << 20)
+	images := newImageFitter()
 	first := images.messages(step)
 	second := images.messages(step)
 
@@ -171,43 +250,10 @@ func TestImageFitterResizesEachImageOnce(t *testing.T) {
 	require.Same(t, unsafe.StringData(firstMedia.Data), unsafe.StringData(secondMedia.Data), "the second step reuses the first step's result")
 }
 
-func TestImageFitterKeepsAWorkingSetLargerThanItsBudget(t *testing.T) {
-	t.Parallel()
-	history := [][]fantasy.Message{pasted(t, 3000), pasted(t, 3001), pasted(t, 3002)}
-	probe := newImageFitter(1 << 20)
-	size := len(pastedData(probe.messages(history[0])))
-
-	// Every request resends the history in the same order, so a budget
-	// that holds two of three images must not miss on every image.
-	images := newImageFitter(2 * size)
-	var first [][]byte
-	for _, msgs := range history {
-		first = append(first, pastedData(images.messages(msgs)))
-	}
-	for i, msgs := range history {
-		again := pastedData(images.messages(msgs))
-		require.Same(t, &first[i][0], &again[0], "image %d was fitted again", i)
-	}
-}
-
-func TestImageFitterForgetsImagesUnusedForTwoBudgets(t *testing.T) {
-	t.Parallel()
-	old := pasted(t, 3000)
-	probe := newImageFitter(1 << 20)
-	size := len(pastedData(probe.messages(old)))
-
-	images := newImageFitter(size)
-	kept := pastedData(images.messages(old))
-	for width := 3001; width < 3004; width++ {
-		images.messages(pasted(t, width))
-	}
-	require.NotSame(t, &kept[0], &pastedData(images.messages(old))[0])
-}
-
-func TestImageFitterIsSafeForConcurrentSessions(t *testing.T) {
+func TestImageFitterIsSafeForConcurrentToolResults(t *testing.T) {
 	t.Parallel()
 	msgs := pasted(t, 3000)
-	images := newImageFitter(1 << 20)
+	images := newImageFitter()
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() { images.messages(msgs) })

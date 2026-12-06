@@ -67,6 +67,8 @@ type turn struct {
 
 	shouldSummarize bool
 
+	images *imageFitter
+
 	// uncharged is the usage the provider reported for the current step,
 	// until onStepFinish saves it to the session. A step cut off before
 	// then, such as by an interrupt during its tools, is charged on the
@@ -339,7 +341,7 @@ func (t *turn) prepareStep(callContext context.Context, options fantasy.PrepareS
 		return callContext, prepared, err
 	}
 
-	prepared.Messages = a.images.messages(prepared.Messages)
+	prepared.Messages = t.images.messages(prepared.Messages)
 	prepared.Messages = a.workaroundProviderMediaLimitations(prepared.Messages, t.largeModel)
 	t.addCacheControl(prepared.Messages)
 	prepared.Messages = frameMessages(t.promptPrefix, t.providerCfg, prepared.Messages)
@@ -551,7 +553,7 @@ func cutOffByInterrupt(ctx context.Context, result fantasy.ToolResultContent) bo
 }
 
 func (t *turn) onToolResult(result fantasy.ToolResultContent) error {
-	toolResult := t.a.convertToToolResult(result)
+	toolResult := t.images.toolResult(t.a.convertToToolResult(result))
 	toolResult.FinishedAt = time.Now().UnixMilli()
 	t.sanitizedMu.Lock()
 	wasSanitized := t.sanitized[result.ToolCallID]
