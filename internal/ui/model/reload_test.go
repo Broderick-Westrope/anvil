@@ -721,3 +721,50 @@ func TestReloadCarriesPausedQueuedPromptsAsParked(t *testing.T) {
 		"other":  {{Text: "two"}},
 	}, h.Parked)
 }
+
+func TestAReloadHandoffWithoutParkedItemsKeepsTheParkedItems(t *testing.T) {
+	t.Parallel()
+	u := newTestUI()
+	u.queue.parked["sess-1"] = []agent.QueuedInput{{Text: "later"}}
+	u.SetReloadHandoff("", map[string][]reload.ParkedItem{}, "Reloaded", nil)
+	cmdMsgs(u.applyReloadHandoff())
+	require.Equal(t, []agent.QueuedInput{{Text: "later"}}, u.queue.Parked("sess-1"))
+}
+
+func TestAFailedHandoffWriteBlamesLongParkedItems(t *testing.T) {
+	t.Parallel()
+	f := newReloadFixture(t)
+	f.u.queue.parked["sess-1"] = []agent.QueuedInput{{Text: "later"}}
+	f.u.reloadOps.write = func(string, reload.Handoff) (string, error) {
+		return "", errors.New("disk full")
+	}
+
+	msgs := f.pump(f.u.startReloadInstance())
+	require.True(t, hasInfo(msgs, "Couldn't save state for reload (long parked items count towards its size): disk full"), "messages: %v", msgs)
+}
+
+func TestQuitWarnsOfASavedPreBranchDraftAndTheQueue(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]func(*UI){
+		"returning from a branch": func(u *UI) {
+			u.branchReturn = &branchReturnSnapshot{originalDraft: composerSnapshot{text: "draft"}}
+		},
+		"branch pending": func(u *UI) {
+			u.pendingBranch = &branchReturnSnapshot{originalDraft: composerSnapshot{text: "draft"}}
+		},
+	}
+	for name, setup := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newReloadFixture(t)
+			setup(f.u)
+			f.u.queue.parked["sess-1"] = []agent.QueuedInput{{Text: "later"}}
+
+			f.pump(f.u.openQuitDialog())
+			view := drawDialog(f.u.dialog.Dialog(dialog.QuitID))
+			require.Contains(t, view, "A saved pre-branch draft will be lost.")
+			require.Contains(t, view, "1 parked item will be lost.")
+		})
+	}
+}

@@ -53,9 +53,7 @@ func queuePill(queue int, paused bool, parked int, t *styles.Styles) string {
 		return ""
 	}
 	triangles := styles.ForegroundGrad(t.Pills.QueueIconBase, "▶▶▶▶▶▶▶▶▶", false, t.Pills.QueueGradFromColor, t.Pills.QueueGradToColor)
-	if n := max(queue, 1); n < len(triangles) {
-		triangles = triangles[:n]
-	}
+	triangles = triangles[:min(max(queue, 1), len(triangles))]
 
 	var parts []string
 	if queue > 0 {
