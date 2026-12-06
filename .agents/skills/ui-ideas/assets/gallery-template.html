@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anvil UI: improvement ideas</title>
+<style>
+:root{--bg:#0a0a14;--panel:#12131f;--line:#242638;--fg:#c0caf5;--mut:#7c86b8;--dim:#565f89;--acc:#7aa2f7;--pri:#bb9af7;--grn:#9ece6a;--org:#ff9e64;
+  --mono:"JetBrains Mono","SF Mono",Menlo,Monaco,"DejaVu Sans Mono","Liberation Mono",Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Helvetica,Arial,sans-serif;--lh:1.17}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:76px}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 var(--sans)}
+#bar{position:sticky;top:0;z-index:20;background:rgba(10,10,20,.94);backdrop-filter:blur(6px);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;padding:9px 18px;flex-wrap:wrap}
+#bar h1{font-size:15px;margin:0;font-weight:700;letter-spacing:.2px;white-space:nowrap}
+#bar h1 span{background:linear-gradient(90deg,#73daca,#bb9af7);-webkit-background-clip:text;background-clip:text;color:transparent}
+#picked{font:600 14px var(--mono);color:var(--grn);background:#0f1a14;border:1px solid #1f3a29;border-radius:6px;padding:5px 10px;min-width:150px}
+#picked.empty{color:var(--dim);background:#0f1018;border-color:var(--line);font-weight:400}
+button,.btn{font:600 12px var(--sans);background:#1a1c2e;color:var(--fg);border:1px solid #2d3050;border-radius:6px;padding:5px 10px;cursor:pointer}
+button:hover{background:#23263d}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.ctl{display:flex;align-items:center;gap:8px;margin-left:auto;font-size:12px;color:var(--mut)}
+select{font:12px var(--sans);background:#1a1c2e;color:var(--fg);border:1px solid #2d3050;border-radius:6px;padding:4px 6px}
+#layout{display:flex;align-items:flex-start;gap:0}
+#toc{position:sticky;top:57px;width:250px;flex:none;max-height:calc(100vh - 57px);overflow:auto;padding:14px 10px 40px 16px;border-right:1px solid var(--line);font-size:13px}
+#toc h4{margin:14px 0 6px;font-size:11px;letter-spacing:.9px;text-transform:uppercase;color:var(--dim)}
+#toc a{display:flex;gap:8px;align-items:baseline;color:var(--mut);text-decoration:none;padding:3px 6px;border-radius:5px;line-height:1.3}
+#toc a:hover{background:#171929;color:var(--fg)}
+#toc a.cur{background:#1a1d33;color:var(--fg)}
+#toc a b{font:600 11px var(--mono);color:var(--dim);min-width:22px}
+#toc a.picked b{color:var(--grn)}
+#toc a.picked::after{content:"✓";color:var(--grn);margin-left:auto}
+#main{flex:1;min-width:0;padding:22px 28px 80px}
+.intro{max-width:1100px;margin-bottom:26px}
+.intro h2{font-size:26px;margin:0 0 8px}
+.intro p{color:var(--mut);margin:6px 0}
+.intro code{font:12px var(--mono);background:#161827;padding:1px 5px;border-radius:4px;color:#a9b1d6}
+.legend{margin:14px 0 0}
+h2.sec{font-size:22px;margin:44px 0 6px;padding-top:14px;border-top:1px solid var(--line)}
+p.secsub{color:var(--mut);margin:0 0 20px;max-width:1000px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px 18px;margin:0 0 30px}
+.card.picked{border-color:#2f5a3f;box-shadow:0 0 0 1px #2f5a3f}
+.head{display:flex;align-items:center;gap:12px}
+.num{font:700 15px var(--mono);background:linear-gradient(135deg,#73daca,#bb9af7);color:#1a1b26;border-radius:8px;min-width:34px;height:34px;display:grid;place-items:center;padding:0 6px}
+.head h3{margin:0;font-size:19px;flex:1}
+.pick{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px;cursor:pointer;user-select:none;padding:6px 12px;border:1px solid #2d3050;border-radius:8px;background:#161827}
+.pick:hover{background:#1c1f33}
+.pick input{width:18px;height:18px;accent-color:#9ece6a;cursor:pointer}
+.pitch{margin:10px 0 8px;max-width:1000px;color:#d2d9f7}
+.keys{display:flex;flex-wrap:wrap;gap:6px 18px;margin:8px 0 12px;font-size:13px;color:var(--mut)}
+.keys span{white-space:nowrap}
+kbd{font:600 11.5px var(--mono);background:#1c1f33;border:1px solid #30344f;border-bottom-width:2px;border-radius:5px;padding:1px 6px;color:#c0caf5}
+.frames{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px;align-items:center}
+.frames small{color:var(--dim);margin-right:2px;font-size:12px}
+.frames button.on{background:#2a3b66;border-color:#4a69b5;color:#fff}
+.termwrap{overflow:auto;border-radius:8px;border:1px solid #1d1f33;background:#050014}
+.term{display:block;padding:10px 12px;font-family:var(--mono);font-size:var(--fs,12px);font-weight:400;color:#c0caf5;background:#050014;width:max-content;min-width:100%;font-variant-ligatures:none;font-feature-settings:"liga" 0,"calt" 0}
+.term .r{white-space:pre;height:var(--rh,14px);line-height:var(--rh,14px);overflow:visible}
+.term .b{font-weight:700}.term .i{font-style:italic}.term .u{text-decoration:underline}
+.term .g{display:inline-block;width:1ch;text-align:center;overflow:visible;vertical-align:top;height:var(--rh,14px)}
+.term .k{animation:blink 1.1s steps(1) infinite}
+@keyframes blink{50%{opacity:.25}}
+.meta{display:flex;justify-content:space-between;color:var(--dim);font-size:12px;margin-top:6px}
+.today-flag{font-size:11px;letter-spacing:.8px;text-transform:uppercase;color:#1a1b26;background:var(--org);padding:2px 8px;border-radius:99px;font-weight:700}
+.note{background:#12131f;border:1px solid var(--line);border-left:3px solid var(--acc);padding:10px 14px;border-radius:6px;color:var(--mut);font-size:13px;max-width:1100px}
+.note b{color:var(--fg)}
+footer{color:var(--dim);font-size:12px;padding:20px 28px 60px;border-top:1px solid var(--line)}
+@media (max-width:1100px){#toc{display:none}}
+.why{margin:2px 0 8px;max-width:1000px;color:var(--mut);font-size:13.5px}
+.why b{color:#e0af68;font-weight:600}
+.tags{display:flex;gap:6px;align-items:center;margin-left:4px}
+.tag{font:600 11px var(--mono);padding:2px 8px;border-radius:99px;border:1px solid #2d3050;color:var(--mut);white-space:nowrap}
+.tag.S{color:#9ece6a;border-color:#2f5a3f}.tag.M{color:#e0af68;border-color:#5a4a2f}.tag.L{color:#f7768e;border-color:#5a2f3a}
+.star{font:700 11px var(--sans);letter-spacing:.6px;text-transform:uppercase;color:#1a1b26;background:linear-gradient(90deg,#73daca,#bb9af7);padding:2px 9px;border-radius:99px;white-space:nowrap}
+#toc a i{font-style:normal;color:#73daca;margin-left:auto;font:700 11px var(--mono)}
+table.data{border-collapse:collapse;font-size:13px;margin:10px 0;color:var(--fg)}
+table.data td,table.data th{border-bottom:1px solid var(--line);padding:5px 12px 5px 0;text-align:left;vertical-align:top}
+table.data th{color:var(--dim);font-weight:600;font-size:11px;letter-spacing:.8px;text-transform:uppercase}
+table.data td:first-child{font:600 12px var(--mono);color:#73daca;white-space:nowrap}
+table.data a,.intro a{color:#7aa2f7;text-decoration:none}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;max-width:1150px}
+@media (max-width:1300px){.cols{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div id="bar">
+  <h1><span>ANVIL</span> UI improvement ideas</h1>
+  <div id="picked" class="empty">Picked: none yet</div>
+  <button id="copy">Copy</button><button id="clear">Clear</button>
+  <div class="ctl">
+    <label>Text <select id="fit"><option value="fit">fit width</option><option value="11">11px</option><option value="12">12px</option><option value="13">13px</option><option value="14">14px</option></select></label>
+    <label>Row height <select id="lh"><option value="1.0">tight</option><option value="1.17" selected>natural</option><option value="1.3">airy</option></select></label>
+  </div>
+</div>
+<div id="layout">
+  <nav id="toc" aria-label="Contents"></nav>
+  <main id="main"></main>
+</div>
+<script>
+'use strict';
+/* ===== Anvil TokyoNight palette (internal/ui/styles/themes.go) ===== */
+const P = {
+  bg: '#050014', fg: '#c0caf5', fg2: '#a9b1d6', mut: '#565f89', dim: '#3b4261',
+  pri: '#bb9af7', acc: '#7aa2f7', teal: '#73daca', tl2: '#41a6b5', cyan: '#2ac3de', blu0: '#3d59a1',
+  red: '#f7768e', err: '#db4b4b', yel: '#e0af68', org: '#ff9e64', grn: '#9ece6a',
+  b0: '#0c0e14', b1: '#111219', b2: '#1a1b26', b3: '#292e42', ink: '#1a1b26',
+};
+const FB = 1, FI = 2, FU = 4, FD = 8, FK = 16;
+const FLAGS = { b: FB, i: FI, u: FU, d: FD, k: FK };
+
+function rgb(h) { return [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); }
+function mix(a, b, t) {
+  const A = rgb(a), B = rgb(b);
+  return '#' + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join('');
+}
+function col(t) {
+  if (t[0] === '#') return t;
+  if (P[t]) return P[t];
+  console.warn('bad colour token', t); return '#ff00ff';
+}
+const DEF = { fg: P.fg, bg: null, fl: 0 };
+function sty(spec, def) {
+  const s = { fg: def.fg, bg: def.bg, fl: def.fl };
+  for (const t of spec.split('.')) {
+    if (!t) continue;
+    if (FLAGS[t]) s.fl |= FLAGS[t];
+    else if (t === 'cur') { s.bg = P.teal; s.fg = P.ink; }
+    else if (t[0] === '@') s.bg = col(t.slice(1));
+    else s.fg = col(t);
+  }
+  return s;
+}
+const MK = /\{([^\s{}]+) ([^{}]*)\}/g;
+function parse(mk, def) {
+  def = def || DEF;
+  const out = []; let i = 0, m; MK.lastIndex = 0;
+  const push = (t, s) => { if (t) out.push({ t, fg: s.fg, bg: s.bg, fl: s.fl }); };
+  while ((m = MK.exec(mk))) { push(mk.slice(i, m.index), def); push(m[2], sty(m[1], def)); i = MK.lastIndex; }
+  push(mk.slice(i), def);
+  return out;
+}
+const W = mk => parse(mk).reduce((a, s) => a + s.t.length, 0);
+const m_ = (s, t) => '{' + s + ' ' + t + '}';
+const rep = (ch, n) => n > 0 ? ch.repeat(n) : '';
+const padR = (s, n) => s.length >= n ? s.slice(0, n) : s + ' '.repeat(n - s.length);
+function wrap(s, w) {
+  const out = []; let line = '';
+  for (const word of s.split(' ')) {
+    if (!line) line = word;
+    else if ((line + ' ' + word).length <= w) line += ' ' + word;
+    else { out.push(line); line = word; }
+  }
+  if (line) out.push(line);
+  return out;
+}
+
+function wrapN(s, w, n) {
+  const ls = wrap(s, w);
+  if (ls.length <= n) return ls;
+  const out = ls.slice(0, n); out[n - 1] = out[n - 1].slice(0, Math.max(0, w - 1)).replace(/\s+$/, '') + '…';
+  return out;
+}
+/* ===== canvas ===== */
+class Canvas {
+  text(x, y, mk, maxW, def) {
+    maxW = maxW === undefined ? 1e9 : maxW;
+    let segs = parse(mk, def || DEF);
+    const total = segs.reduce((a, s) => a + s.t.length, 0);
+    if (total > maxW) {
+      let left = Math.max(0, maxW - 1); const cut = [];
+      for (const s of segs) { if (left <= 0) break; cut.push({ ...s, t: s.t.slice(0, left) }); left -= s.t.length; }
+      const last = cut.length ? cut[cut.length - 1] : { fg: P.mut, bg: null, fl: 0 };
+      if (maxW > 0) cut.push({ ...last, t: '…' });
+      segs = cut;
+    }
+    let cx = x;
+    for (const s of segs) for (const ch of s.t) { this.put(cx++, y, ch, s); }
+    return cx;
+  }
+  textR(xe, y, mk, def) { const w = W(mk); this.text(xe - w, y, mk, 1e9, def); }
+  textC(x, w, y, mk, def) { const tw = W(mk); this.text(x + Math.max(0, Math.floor((w - tw) / 2)), y, mk, w, def); }
+  rect(x, y, w, h, bg) {
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) this.put(x + i, y + j, ' ', { fg: P.fg, bg, fl: 0 });
+  }
+  hl(x, y, w, ch, fg, bg) { for (let i = 0; i < w; i++) this.put(x + i, y, ch, { fg, bg: bg || null, fl: 0 }); }
+  vl(x, y, h, ch, fg, bg) { for (let j = 0; j < h; j++) this.put(x, y + j, ch, { fg, bg: bg || null, fl: 0 }); }
+  box(x, y, w, h, o = {}) {
+    const k = { single: '┌┐└┘─│', round: '╭╮╰╯─│', heavy: '┏┓┗┛━┃', double: '╔╗╚╝═║' }[o.k || 'single'];
+    const s = { fg: o.fg || P.dim, bg: o.bg || null, fl: 0 };
+    if (o.bg) this.rect(x, y, w, h, o.bg);
+    this.put(x, y, k[0], s); this.put(x + w - 1, y, k[1], s);
+    this.put(x, y + h - 1, k[2], s); this.put(x + w - 1, y + h - 1, k[3], s);
+    for (let i = 1; i < w - 1; i++) { this.put(x + i, y, k[4], s); this.put(x + i, y + h - 1, k[4], s); }
+    for (let j = 1; j < h - 1; j++) { this.put(x, y + j, k[5], s); this.put(x + w - 1, y + j, k[5], s); }
+    const d = { fg: o.tfg || s.fg, bg: o.bg || null, fl: o.tfl || 0 };
+    if (o.title) this.text(x + 2, y, ' ' + o.title + ' ', w - 4, d);
+    if (o.right) this.textR(x + w - 2, y, ' ' + o.right + ' ', d);
+    if (o.bottom) this.text(x + 2, y + h - 1, ' ' + o.bottom + ' ', w - 4, d);
+  }
+  grad(x, y, txt, c1, c2, fl) {
+    const n = txt.length;
+    for (let i = 0; i < n; i++) this.put(x + i, y, txt[i], { fg: mix(c1, c2, n > 1 ? i / (n - 1) : 0), bg: null, fl: fl || 0 });
+  }
+  dim(t, x0, y0, w, h) {
+    x0 = x0 || 0; y0 = y0 || 0; w = w || this.w; h = h || this.h;
+    for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) this.dimCell(x, y, t);
+  }
+}
+class Grid extends Canvas {
+  constructor(w, h, name) {
+    super(); this.w = w; this.h = h; this.name = name || '';
+    const n = w * h; this.c = Array(n).fill(' '); this.f = Array(n).fill(P.fg);
+    this.b = Array(n).fill(P.bg); this.l = Array(n).fill(0); this.over = 0;
+  }
+  put(x, y, ch, s) {
+    if (x < 0 || y < 0 || x >= this.w || y >= this.h) { if (!this.over++) console.warn('overflow', this.name, x, y, ch); return; }
+    const i = y * this.w + x; this.c[i] = ch;
+    if (s) { if (s.fg) this.f[i] = s.fg; if (s.bg) this.b[i] = s.bg; this.l[i] = s.fl || 0; }
+  }
+  dimCell(x, y, t) { const i = y * this.w + x; this.f[i] = mix(this.f[i], P.bg, t); this.b[i] = mix(this.b[i], P.bg, t); }
+  html() {
+    const esc = c => c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c;
+    const wideRe = /[^\x20-\x7e\u2500-\u259f]/;
+    let out = '';
+    for (let y = 0; y < this.h; y++) {
+      let row = '', run = '', key = null, st = '';
+      const flush = () => { if (run) row += '<span style="' + st + '"' + (key.cls ? ' class="' + key.cls + '"' : '') + '>' + run + '</span>'; run = ''; };
+      for (let x = 0; x < this.w; x++) {
+        const i = y * this.w + x, l = this.l[i], b = this.b[i];
+        const f = (l & FD) ? mix(this.f[i], b, .5) : this.f[i];
+        const cls = ((l & FB) ? 'b ' : '') + ((l & FI) ? 'i ' : '') + ((l & FU) ? 'u ' : '') + ((l & FK) ? 'k' : '');
+        const k = f + b + cls;
+        if (k !== (key && key.k)) {
+          flush(); key = { k, cls: cls.trim() };
+          st = 'color:' + f + (b !== P.bg ? ';background:' + b : '');
+        }
+        const ch = this.c[i];
+        if (wideRe.test(ch)) { flush(); row += '<span class="g' + (cls ? ' ' + cls : '') + '" style="' + st + '">' + ch + '</span>'; key = null; continue; }
+        run += esc(ch);
+      }
+      flush(); out += '<div class="r">' + row + '</div>';
+    }
+    return out;
+  }
+}
+class View extends Canvas {
+  constructor(p, ox, oy, w, h) { super(); this.p = p; this.ox = ox; this.oy = oy; this.w = w; this.h = h; }
+  put(x, y, ch, s) { if (x < 0 || y < 0 || x >= this.w || y >= this.h) return; this.p.put(this.ox + x, this.oy + y, ch, s); }
+  dimCell(x, y, t) { this.p.dimCell(this.ox + x, this.oy + y, t); }
+}
+
+/* ===== shared widgets ===== */
+const ST = {
+  working: { g: '●', c: P.yel, l: 'working' },
+  needs: { g: '?', c: P.org, l: 'needs you' },
+  prop: { g: '◐', c: P.pri, l: 'proposed' },
+  error: { g: '×', c: P.red, l: 'error' },
+  done: { g: '✓', c: P.grn, l: 'done' },
+  idle: { g: '○', c: P.mut, l: 'idle' },
+  int: { g: '!', c: P.fg2, l: 'interrupted' },
+};
+const sg = (s, extra) => m_(ST[s].c + (extra ? '.' + extra : ''), ST[s].g);
+const stc = s => ST[s].c;
+const stl = s => m_(ST[s].c, ST[s].l);
+const CHIEF = m_('pri.b', '◈');
+
+function bar(v, t, w, fg, empty) {
+  const f = t > 0 ? Math.round(v / t * w) : 0;
+  return m_(fg || 'tl2', rep('█', f)) + m_(empty || 'b3', rep('░', w - f));
+}
+function bar2(v, t, w, fg, empty) { // thin bar
+  const f = t > 0 ? Math.round(v / t * w) : 0;
+  return m_(fg || 'tl2', rep('━', f)) + m_(empty || 'dim', rep('━', w - f));
+}
+function spark(vals, fg) {
+  const ch = '▁▂▃▄▅▆▇█';
+  return m_(fg || 'tl2', vals.map(v => ch[Math.max(0, Math.min(7, Math.round(v * 7)))]).join(''));
+}
+function chip(t, bg, fg, flags) { return '{@' + bg + '.' + (fg || 'ink') + (flags ? '.' + flags : '') + ' ' + ' ' + t + ' ' + '}'; }
+
+function hdr(g, title, right, x0, w) {
+  x0 = x0 || 0; w = w || g.w;
+  let x = x0 + 1;
+  g.grad(x, 0, 'ANVIL', P.teal, P.pri, FB); x += 6;
+  g.text(x, 0, m_('dim', '•') + ' '); x += 2;
+  if (title) { x = g.text(x, 0, m_('fg.b', title), w - 30) + 1; }
+  const rw = right ? W(right) + 1 : 0;
+  const n = Math.max(0, x0 + w - 1 - rw - x);
+  const ramp = ['#73daca', '#6bcfd0', '#66bbd8', '#6aa8e6', '#7aa2f7', '#9a9cf7', '#bb9af7'];
+  for (let i = 0; i < n; i++) g.put(x + i, 0, '╱', { fg: mix(ramp[Math.min(6, Math.floor(i / n * 7))], P.bg, .45), bg: null, fl: 0 });
+  if (right) g.textR(x0 + w - 1, 0, right);
+}
+function hint(g, y, items, x0, w, key) {
+  x0 = x0 === undefined ? 1 : x0;
+  const parts = items.map(it => m_(key || 'fg2', it[0]) + ' ' + m_('mut', it[1]));
+  g.text(x0, y, parts.join(m_('dim', ' • ')), w || g.w - x0 - 1);
+}
+const secTitle = (g, x, y, w, title, right) => {
+  g.text(x, y, m_('mut', title) + ' ');
+  const tw = title.length + 1, rw = right ? W(right) + 1 : 0;
+  g.hl(x + tw + 1, y, w - tw - 1 - rw, '─', P.dim);
+  if (right) g.textR(x + w, y, right);
+};
+
+/* chat pieces; each returns the next free y */
+function uMsg(g, x, y, w, txt) {
+  const ls = wrap(txt, w - 3);
+  ls.forEach((l, i) => { g.put(x, y + i, '│', { fg: P.pri }); g.text(x + 2, y + i, l, w - 2, { fg: P.fg, bg: null, fl: 0 }); });
+  return y + ls.length + 1;
+}
+function aMsg(g, x, y, w, txt, fg) {
+  const ls = Array.isArray(txt) ? txt : wrap(txt, w - 2);
+  ls.forEach((l, i) => g.text(x + 2, y + i, l, w - 2, { fg: fg || P.fg2, bg: null, fl: 0 }));
+  return y + ls.length + 1;
+}
+function thought(g, x, y, dur) { g.text(x + 2, y, m_('mut', 'Thought for ' + dur)); return y + 1; }
+function modelLine(g, x, y, dur) { g.text(x + 2, y, m_('dim', '◇') + ' ' + m_('mut', 'Claude Opus 5.5') + ' ' + m_('dim', 'via Anthropic') + (dur ? ' ' + m_('dim', dur) : '')); return y + 1; }
+function tool(g, x, y, w, state, name, arg, extra) {
+  const ic = state === 'ok' ? m_('grn', '✓') : state === 'err' ? m_('err', '×') : m_('tl2', '●');
+  g.text(x + 2, y, ic + ' ' + m_('acc', name) + ' ' + m_('mut', arg) + (extra ? ' ' + extra : ''), w - 2);
+  return y + 1;
+}
+function agentRow(g, x, y, w, tag, prompt, kids, running) {
+  g.text(x + 2, y, (running ? m_('tl2', '●') : m_('grn', '✓')) + ' ' + m_('acc', 'Agent') + ' ' + m_('ink.@cyan.b', ' ' + tag + ' ') + ' ' + m_('fg2', prompt), w - 2);
+  kids.forEach((k, i) => {
+    const last = i === kids.length - 1;
+    const ic = k[0] === 'ok' ? m_('grn', '✓') : k[0] === 'err' ? m_('err', '×') : m_('tl2', '●');
+    g.text(x + 4, y + 1 + i, m_('dim', last ? '└── ' : '├── ') + ic + ' ' + m_('acc', k[1]) + ' ' + m_('mut', k[2]), w - 4);
+  });
+  return y + 1 + kids.length;
+}
+function todoLines(g, x, y, w, todos, max) {
+  let n = 0;
+  for (const t of todos) {
+    if (max && n >= max) { g.text(x, y + n, m_('dim', '  …' + (todos.length - n) + ' more')); n++; break; }
+    const ic = t[1] === 'x' ? m_('grn', '✓') : t[1] === '>' ? m_('tl2', '→') : m_('fg2', '•');
+    const tc = t[1] === 'x' ? 'mut' : t[1] === '>' ? 'fg' : 'fg2';
+    g.text(x, y + n, ic + ' ' + m_(tc, t[0]), w); n++;
+  }
+  return y + n;
+}
+const todoDone = L => L.todo.filter(t => t[1] === 'x').length;
+const todoCur = L => (L.todo.find(t => t[1] === '>') || L.todo.find(t => t[1] === '.') || [''])[0];
+
+/* The main composer, as drawn today (prompt.go: "  > " then "::: " gutter). */
+function composerMain(g, x, y, w, o = {}) {
+  const lines = o.lines || [];
+  let yy = y;
+  if (o.attach) { g.text(x + 1, yy, o.attach); yy++; }
+  const foc = o.focused !== false;
+  if (!lines.length) {
+    g.text(x, yy, m_(foc ? 'acc' : 'fg2', '  > ') + (foc ? m_('cur', ' ') : '') + m_('dim', o.placeholder || 'Ready!'));
+    yy++;
+  } else {
+    lines.forEach((l, i) => {
+      const gut = i === 0 ? m_(foc ? 'acc' : 'fg2', '  > ') : m_(foc ? 'tl2' : 'fg2', '::: ');
+      const cur = (foc && i === lines.length - 1) ? m_('cur', ' ') : '';
+      g.text(x, yy, gut + m_(foc ? 'fg' : 'fg2', l) + cur, w);
+      yy++;
+    });
+  }
+  return yy;
+}
+
+/* ===== helpers for this gallery ===== */
+const IW = 116;
+const helpMain = (g, y, items, x, w) => {
+  const parts = items.map(it => m_('fg2', it[0]) + ' ' + m_('dim', it[1]));
+  g.text(x === undefined ? 1 : x, y, parts.join(m_('dim', ' • ')), w || IW - 2);
+};
+const HELP = [['enter', 'send'], ['tab', 'focus chat'], ['/ or ctrl+p', 'commands'], ['ctrl+s', 'sessions'], ['ctrl+j', 'newline']];
+const CHATHELP = [['j/k', 'items'], ['space', 'expand'], ['l', 'drill in'], ['c', 'copy'], ['tab', 'editor']];
+function frame(g, o = {}) {
+  const right = o.right === undefined ? m_('mut', '38%') + m_('dim', ' • ') + m_('mut', '$4.12') : o.right;
+  hdr(g, o.title || 'Queue controls follow-ups', right, 0, g.w);
+  if (o.composer !== false) composerMain(g, 0, g.h - 3, g.w, o.composer || {});
+  if (o.help !== false) helpMain(g, g.h - 1, o.help || HELP, 1, g.w - 2);
+}
+function uMsgT(g, y, txt, time) {
+  const ny = uMsg(g, 1, y, IW - 24, txt);
+  if (time) g.textR(IW - 2, y, m_('dim', time));
+  return ny;
+}
+function gapRule(g, y, label, c) {
+  g.hl(2, y, IW - 4, '─', mix(P.dim, P.bg, .2));
+  g.textC(2, IW - 4, y, m_(c || 'mut', ' ' + label + ' '));
+  return y + 2;
+}
+const okToast = t => m_('ink.@tl2.b', ' OKAY! ') + m_('ink.@tl2', ' ' + t + ' ');
+function dlg(g, x, y, w, h, title, fg) {
+  g.box(x, y, w, h, { k: 'round', fg: fg || P.acc, bg: P.b1, title: m_((fg ? '' : 'acc') + (fg ? 'fg' : '') + '.b', title) });
+}
+function dimAll(g, t) { g.dim(t === undefined ? .55 : t); }
+function selRow(g, x, y, w) { g.rect(x, y, w, 1, P.b3); }
+
+/* ===== ideas ===== */
+/* IDEAS START: replace this block (ideas, GROUPS, GALLERY) for each run. */
+const I = [];
+
+I.push({
+  id: 'A1', grp: 'example', name: 'Example idea', effort: 'S', rank: 1, w: IW, h: 12,
+  frames: ['Before', 'After'],
+  pitch: 'What it is and how it behaves, in two or three sentences.',
+  why: '<b>N</b> prompts or turns showing the pain, from queries.sql, plus any dated quote.',
+  keys: [['key', 'what it does']],
+  draw(g, f) {
+    frame(g, { title: 'Example session' });
+    let y = 2;
+    y = uMsg(g, 1, y, IW - 4, 'a prompt');
+    y = aMsg(g, 0, y, IW, f === 0 ? 'today' : 'with the idea');
+    tool(g, 0, y, IW, 'ok', 'Edit', 'internal/ui/chat/tools.go', m_('grn', '+3'));
+  },
+});
+
+/* ===== gallery config ===== */
+const GROUPS = [
+  ['example', 'Theme name', 'One line on the pain this group answers.'],
+];
+const GALLERY = {
+  title: 'Anvil UI: improvement ideas',
+  storageKey: 'anvil-ui-picks-YYYY-MM-DD',
+  lede: I.length + ' ideas, each with its evidence, a rough size (<span class="tag S">S</span> days, <span class="tag M">M</span> a week or so, <span class="tag L">L</span> more) and its keys. Tick <b>pick</b> to build a shortlist.',
+  notes: ['<b>What the session data says</b> (window, session count): the headline numbers.', '<b>Already built</b>, so not proposed: ...'],
+  ranked: [[1, ['A1'], 'Why this is first.']],
+  quick: [],
+  footer: 'Mock data only; counts come from the ui-ideas skill\'s queries.sql.',
+};
+/* IDEAS END */
+
+/* ===== page ===== */
+(function () {
+  const $ = (s, el) => (el || document).querySelector(s);
+  const main = $('#main'), toc = $('#toc');
+  document.title = GALLERY.title;
+  $('#bar h1').innerHTML = '<span>ANVIL</span> ' + GALLERY.title.replace(/^Anvil\s*/, '').replace(':', '');
+  const picks = new Set(); try { JSON.parse(localStorage.getItem(GALLERY.storageKey) || '[]').forEach(x => picks.add(x)); } catch (e) {}
+  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const byId = Object.fromEntries(I.map(c => [c.id, c]));
+  const link = id => '<a href="#c-' + id + '">' + id + ' ' + esc(byId[id].name) + '</a>';
+
+  main.innerHTML = '<section class="intro"><h2>' + esc(GALLERY.title) + '</h2><p>' + GALLERY.lede + '</p>' +
+    '<div class="cols">' + GALLERY.notes.map(n => '<div class="note">' + n + '</div>').join('') + '</div>' +
+    (GALLERY.ranked.length ? '<h2 class="sec" style="margin-top:28px">What I like most</h2><table class="data"><tr><th>#</th><th>Ideas</th><th>Why</th></tr>' +
+      GALLERY.ranked.map(r => '<tr><td>' + r[0] + '</td><td style="white-space:nowrap">' + r[1].map(link).join('<br>') + '</td><td>' + esc(r[2]) + '</td></tr>').join('') + '</table>' : '') +
+    (GALLERY.quick.length ? '<p style="color:var(--mut);font-size:13px">Quick wins regardless of ranking: ' + GALLERY.quick.map(link).join(' · ') + '.</p>' : '') + '</section>';
+
+  let th = '';
+  GROUPS.forEach(gp => {
+    th += '<h4>' + esc(gp[1]) + '</h4>';
+    I.filter(c => c.grp === gp[0]).forEach(c => th += '<a href="#c-' + c.id + '" data-id="' + c.id + '"><b>' + c.id + '</b><span>' + esc(c.name) + '</span>' + (c.rank ? '<i>#' + c.rank + '</i>' : '') + '</a>');
+  });
+  toc.innerHTML = th;
+
+  const mkCard = c => {
+    const el = document.createElement('article');
+    el.className = 'card'; el.id = 'c-' + c.id;
+    const keys = c.keys.map(x => '<span><kbd>' + esc(x[0]) + '</kbd> ' + esc(x[1]) + '</span>').join('');
+    el.innerHTML = '<div class="head"><div class="num">' + c.id + '</div><h3>' + esc(c.name) + '</h3><div class="tags">' + (c.rank ? '<span class="star">my pick #' + c.rank + '</span>' : '') + '<span class="tag ' + c.effort + '">' + c.effort + '</span></div>' +
+      '<label class="pick"><input type="checkbox" data-pick="' + c.id + '"> pick</label></div>' +
+      '<p class="pitch">' + esc(c.pitch) + '</p><p class="why"><b>Evidence.</b> ' + c.why + '</p><div class="keys">' + keys + '</div>' +
+      (c.frames.length > 1 ? '<div class="frames"><small>State:</small>' + c.frames.map((f, i) => '<button data-f="' + i + '" class="' + (i ? '' : 'on') + '">' + esc(f) + '</button>').join('') + '</div>' : '') +
+      '<div class="termwrap"><div class="term"></div></div><div class="meta"><span>' + c.w + ' cols × ' + c.h + ' rows</span><span>' + esc(c.frames[0]) + '</span></div>';
+    el._c = c; el._f = 0;
+    return el;
+  };
+  const render = el => {
+    const c = el._c, g = new Grid(c.w, c.h, c.id + ':' + el._f);
+    c.draw(g, el._f);
+    $('.term', el).innerHTML = g.html();
+    $('.meta span:last-child', el).textContent = c.frames[el._f];
+  };
+  const cards = [];
+  GROUPS.forEach(gp => {
+    const h = document.createElement('h2'); h.className = 'sec'; h.textContent = gp[1]; main.appendChild(h);
+    const p = document.createElement('p'); p.className = 'secsub'; p.textContent = gp[2]; main.appendChild(p);
+    I.filter(c => c.grp === gp[0]).forEach(c => { const el = mkCard(c); main.appendChild(el); cards.push(el); render(el); });
+  });
+  const ft = document.createElement('footer'); ft.textContent = GALLERY.footer; main.appendChild(ft);
+
+  const probe = document.createElement('span');
+  probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font-family:var(--mono);font-size:100px;left:-9999px';
+  probe.textContent = 'M'.repeat(50); document.body.appendChild(probe);
+  const fit = () => {
+    const ratio = probe.getBoundingClientRect().width / 50 / 100 || 0.6;
+    const mode = $('#fit').value, lh = $('#lh').value;
+    cards.forEach(el => {
+      const wrapEl = $('.termwrap', el), term = $('.term', el);
+      let fs;
+      if (mode === 'fit') { const avail = wrapEl.clientWidth - 26; fs = Math.max(8, Math.min(15, Math.floor(avail / (el._c.w * ratio) * 4) / 4)); }
+      else fs = +mode;
+      term.style.setProperty('--fs', fs + 'px');
+      term.style.setProperty('--rh', Math.floor(fs * parseFloat(lh)) + 'px');
+    });
+  };
+  $('#fit').addEventListener('change', fit); $('#lh').addEventListener('change', fit);
+  window.addEventListener('resize', fit);
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(main);
+  fit();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+
+  main.addEventListener('click', e => {
+    const b = e.target.closest('button[data-f]'); if (!b) return;
+    const el = b.closest('.card'); el._f = +b.dataset.f;
+    el.querySelectorAll('button[data-f]').forEach(x => x.classList.toggle('on', x === b));
+    render(el);
+  });
+
+  const order = I.map(c => c.id);
+  const sync = () => {
+    const sel = order.filter(id => picks.has(id));
+    const el = $('#picked');
+    el.textContent = sel.length ? 'Picked: ' + sel.join(', ') : 'Picked: none yet';
+    el.classList.toggle('empty', !sel.length);
+    document.querySelectorAll('input[data-pick]').forEach(i => { i.checked = picks.has(i.dataset.pick); i.closest('.card').classList.toggle('picked', i.checked); });
+    toc.querySelectorAll('a').forEach(a => a.classList.toggle('picked', picks.has(a.dataset.id)));
+    try { localStorage.setItem(GALLERY.storageKey, JSON.stringify([...picks])); } catch (e) {}
+  };
+  main.addEventListener('change', e => {
+    const i = e.target.closest('input[data-pick]'); if (!i) return;
+    i.checked ? picks.add(i.dataset.pick) : picks.delete(i.dataset.pick); sync();
+  });
+  $('#clear').addEventListener('click', () => { picks.clear(); sync(); });
+  $('#copy').addEventListener('click', () => {
+    const t = $('#picked').textContent, b = $('#copy');
+    const done = () => { b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy', 1200); };
+    const fallback = () => { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} ta.remove(); done(); };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(t).then(done, fallback); else fallback();
+  });
+  sync();
+
+  const links = new Map([...toc.querySelectorAll('a')].map(a => [a.dataset.id, a]));
+  if (window.IntersectionObserver) {
+    const io = new IntersectionObserver(es => {
+      es.forEach(en => { if (en.isIntersecting) { links.forEach(l => l.classList.remove('cur')); const l = links.get(en.target.id.slice(2)); if (l) l.classList.add('cur'); } });
+    }, { rootMargin: '-20% 0px -70% 0px' });
+    cards.forEach(c => io.observe(c));
+  }
+})();
+</script>
+</body>
+</html>
