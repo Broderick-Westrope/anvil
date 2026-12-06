@@ -218,14 +218,6 @@ func TestACutShortRetryWaitClearsItsNotice(t *testing.T) {
 	require.Equal(t, util.ClearStatusMsg{Of: shown}, got)
 }
 
-func TestAWatchedRunsFailureIsntShownTwiceInTheStatusBar(t *testing.T) {
-	t.Parallel()
-	m := newSplitTestUI()
-
-	require.Nil(t, m.handleAgentNotification(notify.Notification{Type: notify.TypeRunFailed, SessionTitle: "Mine", Error: "boom", Watched: true}),
-		"the run's caller already shows its error")
-}
-
 func TestAnUpdateNoticeGoesThroughTheStatusMessage(t *testing.T) {
 	t.Parallel()
 	m := newSplitTestUI()

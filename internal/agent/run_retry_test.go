@@ -588,7 +588,6 @@ func TestRunReportsATurnThatEndedInFailure(t *testing.T) {
 				require.Equal(t, notify.TypeRunFailed, ev.Payload.Type)
 				require.Equal(t, "s", ev.Payload.SessionID)
 				require.Equal(t, badRequest.Error(), ev.Payload.Error)
-				require.True(t, ev.Payload.Watched, "the caller of Run shows the error itself")
 			case <-time.After(200 * time.Millisecond):
 				require.False(t, tc.wantReport, "the failure wasn't reported")
 			}

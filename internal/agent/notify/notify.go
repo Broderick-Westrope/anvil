@@ -44,9 +44,6 @@ type Notification struct {
 	ProviderID   string
 	// Error is the failure, for TypeRunFailed.
 	Error string
-	// Watched marks a TypeRunFailed whose caller got the error back and
-	// shows it, so only a desktop notification is still owed.
-	Watched bool
 	// Detail is the host that doesn't answer, for TypeNetworkStuck.
 	Detail string
 	// Wait is how long until the retry, for TypeRetryWait.

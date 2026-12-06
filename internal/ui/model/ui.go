@@ -5845,10 +5845,6 @@ func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
 		}))
 		return tea.Batch(cmds...)
 	case notify.TypeRunFailed:
-		if n.Watched {
-			// The run's caller shows the error itself.
-			return nil
-		}
 		if n.SessionTitle == "" {
 			return util.ReportError(errors.New(n.Error))
 		}
