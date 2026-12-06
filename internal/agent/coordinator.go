@@ -858,7 +858,8 @@ func (c *coordinator) resumeAfterTransientFailures(
 			resumes++
 			inj.Attempt, inj.MaxAttempts, inj.Reason = resumes, maxTransientResumes, reason
 		}
-		if last.state.acceptedUserID != "" || len(last.Injections) > 0 {
+		// A wake has no prompt to send again, so it always continues.
+		if last.wake || last.state.acceptedUserID != "" || len(last.Injections) > 0 {
 			last = SessionAgentCall{state: &runState{}, Injections: []message.InjectionContent{inj}}
 		}
 		result, err = run(last)
@@ -901,7 +902,7 @@ func (c *coordinator) RunWake(ctx context.Context, sessionID string, eligible fu
 		slog.Error("Failed to refresh OAuth2 token before wake. Proceeding with existing token.", "error", err)
 	}
 
-	return orch.RunWake(ctx, SessionAgentCall{
+	call := SessionAgentCall{
 		SessionID:        sessionID,
 		MaxOutputTokens:  maxTokens,
 		ProviderOptions:  mergedOptions,
@@ -911,7 +912,18 @@ func (c *coordinator) RunWake(ctx context.Context, sessionID string, eligible fu
 		FrequencyPenalty: freqPenalty,
 		PresencePenalty:  presPenalty,
 		OnAuthRefresh:    c.makeAuthRefreshCallback(providerCfg),
-	}, eligible)
+	}
+	call.resumeWake = func(ctx context.Context, result *fantasy.AgentResult, err error) (*fantasy.AgentResult, error) {
+		run := func(next SessionAgentCall) (*fantasy.AgentResult, error) {
+			resumed := call
+			resumed.resumeWake = nil
+			resumed.Injections, resumed.state = next.Injections, next.state
+			return orch.Run(ctx, resumed)
+		}
+		first := SessionAgentCall{wake: true, state: &runState{}}
+		return c.resumeAfterTransientFailures(ctx, first, result, err, run, c.networkWaiter(sessionID, providerCfg.BaseURL, nil))
+	}
+	return orch.RunWake(ctx, call, eligible)
 }
 
 // IsSummarizing implements Coordinator.

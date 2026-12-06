@@ -95,6 +95,10 @@ type SessionAgentCall struct {
 	// wakeExempt marks a wake for a finished child result, which counts
 	// toward maxExemptWakes instead of the wake cap.
 	wakeExempt bool
+	// resumeWake, when set, gets a wake's outcome while the wake still
+	// owns the session, so it can resume a wake that failed transiently.
+	// The wake has already delivered its notices, so nothing else would.
+	resumeWake func(ctx context.Context, result *fantasy.AgentResult, err error) (*fantasy.AgentResult, error)
 
 	// Injections, when set, start the run instead of a user prompt: they
 	// are persisted as one subagent_injection message, and Prompt becomes
@@ -578,7 +582,11 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 	call.Attachments = nil
 	call.state = &runState{}
 	return a.admission.execute(owner, submission{wake: true, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
-		return a.runOwned(ctx, call)
+		result, err := a.runOwned(ctx, call)
+		if call.resumeWake != nil {
+			return call.resumeWake(ctx, result, err)
+		}
+		return result, err
 	}})
 }
 

@@ -495,3 +495,29 @@ func TestRunWaitsOutANetworkOutageAndSaysSo(t *testing.T) {
 		t.Fatal("waiting for the network wasn't reported")
 	}
 }
+
+func TestAWakeThatFailsTransientlyIsResumed(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	c, _ := newReloadTestCoordinator(t, env)
+	c.retryDelays = []time.Duration{time.Millisecond}
+	var resumed []SessionAgentCall
+	orch := newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		resumed = append(resumed, call)
+		return agentResultWithText("done"), nil
+	})
+	orch.wakeFunc = func(ctx context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		require.NotNil(t, call.resumeWake, "a wake has to be resumable, or a failed one leaves its notices unread")
+		return call.resumeWake(ctx, nil, overloaded())
+	}
+	c.setOrchestratorForTest(orch)
+
+	result, err := c.RunWake(t.Context(), "s", allowWake)
+
+	require.NoError(t, err)
+	require.Equal(t, "done", result.Response.Content.Text())
+	require.Len(t, resumed, 1)
+	require.Equal(t, "s", resumed[0].SessionID)
+	require.Empty(t, resumed[0].Prompt, "a wake has no prompt to send again")
+	require.Equal(t, message.InjectionKindRetry, resumed[0].Injections[0].Kind)
+}

@@ -40,6 +40,8 @@ type mockSessionAgent struct {
 	model     Model
 	runFunc   func(ctx context.Context, call SessionAgentCall) (*fantasy.AgentResult, error)
 	setModels func() // Optional; runs on every SetModels call.
+	// wakeFunc, when set, handles RunWake.
+	wakeFunc  func(ctx context.Context, call SessionAgentCall) (*fantasy.AgentResult, error)
 	overhead  int
 	cancelled []string
 }
@@ -69,7 +71,10 @@ func (m *mockSessionAgent) Summarize(context.Context, string, fantasy.ProviderOp
 	return nil
 }
 
-func (m *mockSessionAgent) RunWake(context.Context, SessionAgentCall, func() bool) (*fantasy.AgentResult, error) {
+func (m *mockSessionAgent) RunWake(ctx context.Context, call SessionAgentCall, _ func() bool) (*fantasy.AgentResult, error) {
+	if m.wakeFunc != nil {
+		return m.wakeFunc(ctx, call)
+	}
 	return nil, nil
 }
 func (m *mockSessionAgent) IsSummarizing(string) bool { return false }
