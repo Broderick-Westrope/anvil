@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -189,7 +191,7 @@ func (f *backgroundTasksFeature) HandleMsg(msg tea.Msg) (tea.Cmd, bool) {
 		return f.loaded(msg), true
 	case backgroundTaskTickMsg:
 		var cmds []tea.Cmd
-		for id := range f.running {
+		for _, id := range slices.Sorted(maps.Keys(f.running)) {
 			item, ok := f.host.RootChatItem(id).(*chat.AgentToolMessageItem)
 			if !ok || !item.BackgroundRunning() {
 				delete(f.running, id)

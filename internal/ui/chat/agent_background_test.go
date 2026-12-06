@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -74,11 +75,30 @@ func TestBackgroundTaskItemShowsItsChildsEnd(t *testing.T) {
 			require.Equal(t, "45s", item.elapsed(), "the timer stops at the child's finish")
 			out := ansi.Strip(item.Render(120))
 			require.Contains(t, out, ansi.Strip(tc.icon)+" Fixer")
+			wantStats := "0 turns · 0 tools · 45s"
 			if tc.wantWord != "" {
-				require.Contains(t, out, tc.wantWord)
+				wantStats += " · " + tc.wantWord
 			}
+			lines := strings.Split(out, "\n")
+			require.Equal(t, wantStats, strings.TrimSpace(lines[len(lines)-1]))
 		})
 	}
+}
+
+func TestBackgroundTaskItemRunsBeforeItsToolResultArrives(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+	tc := message.ToolCall{
+		ID:    "agent-1",
+		Name:  "task",
+		Input: `{"subagent_type":"fixer","description":"Fix the bug","run_in_background":true}`,
+	}
+	item := NewAgentToolMessageItem(&sty, tc, nil, false)
+
+	item.SetBackgroundChild(true, session.SubagentCallRunning, time.Time{})
+
+	require.True(t, item.BackgroundRunning())
+	require.True(t, item.Spinning())
 }
 
 func TestTaskItemShowsItsToolResultUntilMarkedBackground(t *testing.T) {

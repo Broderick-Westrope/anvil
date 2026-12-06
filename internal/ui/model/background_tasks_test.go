@@ -62,6 +62,16 @@ func TestQuitWithBackgroundTasksListsThemBeforeThePinPrompt(t *testing.T) {
 	require.IsType(t, &dialog.QuitPinned{}, f.u.dialog.Dialog(dialog.QuitID))
 }
 
+func TestQuitOnAPinnedSessionOpensThePinPrompt(t *testing.T) {
+	t.Parallel()
+	f := newReloadFixture(t)
+	f.ws.pinned = true
+
+	f.press(ctrlCKey)
+
+	require.IsType(t, &dialog.QuitPinned{}, f.u.dialog.Dialog(dialog.QuitID))
+}
+
 func TestPaletteQuitWithBackgroundTasksAsksFirst(t *testing.T) {
 	t.Parallel()
 	f := newReloadFixture(t)
@@ -295,7 +305,7 @@ func TestReloadedBackgroundTaskShowsHowItsChildEnded(t *testing.T) {
 	x := newBackgroundTasksFixture(t)
 	x.ws.stopped["m1$$c1"] = struct{}{}
 	// Whole seconds, as the row stores them, so the duration is exact.
-	started := time.Now().Truncate(time.Second).Add(-time.Minute)
+	started := time.Now().Truncate(time.Second).Add(-10 * time.Minute)
 	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallInterrupted, started.Add(time.Minute).Unix())
 	assistant := taskCall(t, "c1", true)
 	item := x.show(t, assistant, "c1")
@@ -307,6 +317,80 @@ func TestReloadedBackgroundTaskShowsHowItsChildEnded(t *testing.T) {
 	rendered := ansi.Strip(item.Render(120))
 	require.Contains(t, rendered, "interrupted")
 	require.Contains(t, rendered, "· 1m", "the timer stops at the call's finish")
+}
+
+func TestEndedBackgroundTaskWithoutAFinishTimeStopsItsTimerNow(t *testing.T) {
+	t.Parallel()
+	x := newBackgroundTasksFixture(t)
+	x.ws.stopped["m1$$c1"] = struct{}{}
+	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallFailed, 0)
+	assistant := taskCall(t, "c1", true)
+	item := x.show(t, assistant, "c1")
+	item.SetStartedAt(time.Now().Add(-2 * time.Minute))
+
+	x.handle(t, x.f.Observe(loadSessionMsg{messages: []message.Message{assistant, taskResult("c1", false)}}))
+
+	require.False(t, item.BackgroundRunning())
+	require.Contains(t, ansi.Strip(item.Render(120)), "· 2m · failed")
+}
+
+func TestBackgroundTaskResultAfterASkippedOneStillLoads(t *testing.T) {
+	t.Parallel()
+	x := newBackgroundTasksFixture(t)
+	assistant := taskCall(t, "c1", true)
+	assistant.Parts = append(assistant.Parts, taskCall(t, "c2", true).Parts...)
+	require.Nil(t, x.f.Observe(created("root", assistant)))
+	item := x.show(t, assistant, "c2")
+	results := message.Message{ID: "t", Role: message.Tool, Parts: []message.ContentPart{
+		message.ToolResult{ToolCallID: "unknown", Name: agent.TaskToolName, Content: "done"},
+		message.ToolResult{ToolCallID: "c1", Name: agent.TaskToolName, Content: "refused", IsError: true},
+		message.ToolResult{ToolCallID: "c2", Name: agent.TaskToolName, Content: "Started subagent fixer-3a2f in the background"},
+	}}
+
+	require.NotNil(t, x.f.Observe(created("root", results)))
+
+	require.True(t, item.BackgroundRunning())
+}
+
+func TestBackgroundTaskIgnoresAnItemFromAnotherMessage(t *testing.T) {
+	t.Parallel()
+	x := newBackgroundTasksFixture(t)
+	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallRunning, 0)
+	require.Nil(t, x.f.Observe(created("root", taskCall(t, "c1", true))))
+	other := taskCall(t, "c1", true)
+	other.ID = "m2"
+	item := x.show(t, other, "c1")
+
+	loads := x.f.Observe(created("root", taskResult("c1", false)))
+	require.False(t, item.BackgroundRunning(), "the result belongs to another message's call")
+
+	x.handle(t, loads)
+	require.False(t, item.BackgroundRunning(), "the row belongs to another message's call")
+	require.Empty(t, x.f.running)
+}
+
+func TestBackgroundTaskTickDropsStaleItemsAndReloadsTheRest(t *testing.T) {
+	t.Parallel()
+	x := newBackgroundTasksFixture(t)
+	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallRunning, 0)
+	x.ws.calls["m1$$c2"] = backgroundCall("m1$$c2", session.SubagentCallRunning, 0)
+	assistant := taskCall(t, "c1", true)
+	assistant.Parts = append(assistant.Parts, taskCall(t, "c2", true).Parts...)
+	x.show(t, assistant, "c1")
+	second := x.show(t, assistant, "c2")
+	x.handle(t, x.f.Observe(loadSessionMsg{messages: []message.Message{assistant, taskResult("c1", false), taskResult("c2", false)}}))
+	require.True(t, second.BackgroundRunning())
+
+	// c1's item leaves the root chat, and c2's child ends.
+	x.host.chatItems = x.host.chatItems[1:]
+	x.ws.stopped["m1$$c2"] = struct{}{}
+	x.ws.calls["m1$$c2"] = backgroundCall("m1$$c2", session.SubagentCallFailed, time.Now().Unix())
+	loads, ok := x.f.HandleMsg(backgroundTaskTickMsg{})
+	require.True(t, ok)
+	x.handle(t, loads)
+
+	require.False(t, second.BackgroundRunning(), "the tick reloads c2's row after dropping c1")
+	require.Empty(t, x.f.running)
 }
 
 func TestOlderBackgroundTaskOnARunningChildShowsItsOwnEnd(t *testing.T) {

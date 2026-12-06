@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"charm.land/lipgloss/v2"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
@@ -111,7 +112,9 @@ func (j *JobEventMessageItem) Render(width int) string {
 var (
 	noticeCompletedRe = regexp.MustCompile(`^- Job (\S+) (?:completed, exit (-?\d+)|ended, ([^()]+?)) \(([^)]*)\): (.*?)(?: Last lines:)?$`)
 	noticeMatchedRe   = regexp.MustCompile(`^- Job (\S+) printed a line matching your watch \(([^)]*)\): (.*)$`)
-	noticeSubagentRe  = regexp.MustCompile(`^- (Subagent .* (` + subagentEndStates() + `):)$`)
+	noticeSubagentRe  = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^- (Subagent .* (` + subagentEndStates() + `):)$`)
+	})
 )
 
 // subagentEndStatus is the header icon status for each way a background
@@ -159,10 +162,9 @@ func renderJobNotice(sty *styles.Styles, text string, width int, expanded bool) 
 		case strings.HasPrefix(line, "- "):
 			subagent = strings.HasPrefix(line, "- Subagent ")
 			out = append(out, jobNoticeHeader(sty, line, width))
+		case strings.HasPrefix(line, "  ") && !expanded:
+			// Tail lines are hidden while collapsed.
 		case strings.HasPrefix(line, "  "):
-			if !expanded {
-				continue
-			}
 			body := oneLineSpace.Replace(strings.TrimPrefix(line, "  "))
 			if subagent {
 				wrapped := ansi.Wrap(body, max(width-4, 1), "")
@@ -195,7 +197,7 @@ func jobNoticeHeader(sty *styles.Styles, line string, width int) string {
 	} else if m := noticeMatchedRe.FindStringSubmatch(line); m != nil {
 		icon = toolIcon(sty, ToolStatusRunning)
 		action, jobID, detail, description = "Watch", m[1], m[2], m[3]
-	} else if m := noticeSubagentRe.FindStringSubmatch(line); m != nil {
+	} else if m := noticeSubagentRe().FindStringSubmatch(line); m != nil {
 		icon := toolIcon(sty, subagentEndStatus[session.SubagentCallState(m[2])])
 		return icon + " " + sty.Tool.JobDescription.Render(ansi.Truncate(oneLineSpace.Replace(m[1]), width-lipgloss.Width(icon)-1, "…"))
 	} else {
