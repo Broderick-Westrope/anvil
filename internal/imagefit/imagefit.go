@@ -3,6 +3,7 @@ package imagefit
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -21,10 +22,14 @@ import (
 // than 20.
 const MaxSide = 2576
 
-// maxPixels bounds the images Fit decodes, at about 400MB of pixels, so a
-// huge image can't exhaust memory on every request that resends it. The
-// API rejects anything over 8000px a side, so these fail there instead.
+// maxPixels bounds the images Fit decodes, so a huge image can't exhaust
+// memory on every request that resends it.
 const maxPixels = 100_000_000
+
+// ErrTooLarge reports an image over maxPixels, which Fit won't decode. The
+// Anthropic API rejects anything over 8000px a side anyway, so such an
+// image can't be sent as it is either.
+var ErrTooLarge = errors.New("image too large to fit")
 
 // maxPNGBytes keeps a fitted PNG under 5MB once base64 encoded, the
 // smallest per-image limit among providers (Bedrock). PNG stores photos
@@ -39,8 +44,11 @@ const maxPNGBytes = 3_700_000
 // white when the PNG would be over maxPNGBytes.
 func Fit(data []byte, mediaType string) ([]byte, string, error) {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || max(cfg.Width, cfg.Height) <= MaxSide || cfg.Width*cfg.Height > maxPixels {
+	if err != nil || max(cfg.Width, cfg.Height) <= MaxSide {
 		return data, mediaType, nil
+	}
+	if cfg.Width*cfg.Height > maxPixels {
+		return nil, "", fmt.Errorf("%dx%d %s: %w", cfg.Width, cfg.Height, format, ErrTooLarge)
 	}
 
 	img, err := imaging.Decode(bytes.NewReader(data), imaging.AutoOrientation(true))

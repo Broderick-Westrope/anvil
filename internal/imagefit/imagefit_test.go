@@ -6,6 +6,7 @@ import (
 	"hash/crc32"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/gif"
 	"image/jpeg"
 	"image/png"
@@ -18,11 +19,7 @@ import (
 
 func solid(width, height int) image.Image {
 	img := image.NewRGBA(image.Rect(0, 0, width, height))
-	for y := range height {
-		for x := range width {
-			img.Set(x, y, color.RGBA{R: 200, G: 40, B: 90, A: 255})
-		}
-	}
+	draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{R: 200, G: 40, B: 90, A: 255}), image.Point{}, draw.Src)
 	return img
 }
 
@@ -74,7 +71,7 @@ func TestFitDownscalesToTheLongEdge(t *testing.T) {
 		"wide":       {width: 5152, height: 100, wantWidth: imagefit.MaxSide, wantHeight: 50},
 		"tall":       {width: 100, height: 5152, wantWidth: 50, wantHeight: imagefit.MaxSide},
 		"just over":  {width: imagefit.MaxSide + 1, height: 10, wantWidth: imagefit.MaxSide, wantHeight: 10},
-		"both sides": {width: 6000, height: 3000, wantWidth: imagefit.MaxSide, wantHeight: 1288},
+		"both sides": {width: 3000, height: 2900, wantWidth: imagefit.MaxSide, wantHeight: 2490},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -164,7 +161,7 @@ func TestFitAppliesEXIFOrientation(t *testing.T) {
 	require.Less(t, width, height)
 }
 
-func TestFitPassesThroughImagesTooLargeToDecodeSafely(t *testing.T) {
+func TestFitRejectsImagesTooLargeToDecodeSafely(t *testing.T) {
 	t.Parallel()
 	header := encodePNG(t, 1, 1)[:33]
 	header[16], header[17], header[18], header[19] = 0, 0, 0x75, 0x30 // 30000 wide.
@@ -173,11 +170,10 @@ func TestFitPassesThroughImagesTooLargeToDecodeSafely(t *testing.T) {
 	_, _, err := image.DecodeConfig(bytes.NewReader(header))
 	require.NoError(t, err, "the header must read as a valid PNG")
 
-	out, mediaType, err := imagefit.Fit(header, "image/png")
+	_, _, err = imagefit.Fit(header, "image/png")
 
-	require.NoError(t, err)
-	require.Equal(t, "image/png", mediaType)
-	require.Equal(t, header, out)
+	require.ErrorIs(t, err, imagefit.ErrTooLarge)
+	require.ErrorContains(t, err, "30000x30000")
 }
 
 func TestFitFallsBackToJPEGWhenPNGIsTooLarge(t *testing.T) {
@@ -185,7 +181,7 @@ func TestFitFallsBackToJPEGWhenPNGIsTooLarge(t *testing.T) {
 	// A photo-like image, which PNG stores poorly: a 2576px fit is far
 	// over the per-image limit some providers apply. Its top rows are
 	// transparent, which JPEG can't hold.
-	noise := image.NewNRGBA(image.Rect(0, 0, 2600, 2600))
+	noise := image.NewNRGBA(image.Rect(0, 0, 2600, 600))
 	rng := rand.New(rand.NewPCG(1, 2))
 	for i := range noise.Pix {
 		noise.Pix[i] = uint8(rng.IntN(256))
