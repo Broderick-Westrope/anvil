@@ -59,6 +59,7 @@ tasks:
       - internal/agent/**/*.md
       - internal/agent/**/*.md.tpl
       - internal/agent/hyper/provider.json
+      - internal/skills/**/*.md
     generates:
       - anvil{{exeExt}}
 
@@ -133,6 +134,7 @@ tasks:
       - internal/agent/**/*.md
       - internal/agent/**/*.md.tpl
       - internal/agent/hyper/provider.json
+      - internal/skills/**/*.md
 
   profile:cpu:
     desc: 10s CPU profile
