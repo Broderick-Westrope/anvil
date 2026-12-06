@@ -2,6 +2,7 @@ package model
 
 import (
 	"testing"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
 	"github.com/Broderick-Westrope/anvil/internal/ui/notification"
@@ -46,4 +47,34 @@ func TestWaitingForTheNetworkIsShownInTheStatusBar(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, util.InfoTypeWarn, msg.Type)
 	require.Contains(t, msg.Msg, "resumes on its own")
+	require.GreaterOrEqual(t, msg.TTL, 24*time.Hour, "it stays up until the network is back, however long someone is away")
+}
+
+func TestTheNetworkComingBackReplacesTheWaitingWarning(t *testing.T) {
+	t.Parallel()
+	m := newSplitTestUI()
+
+	cmd := m.handleAgentNotification(notify.Notification{SessionID: "s", Type: notify.TypeNetworkBack})
+	require.NotNil(t, cmd)
+
+	msg, ok := cmd().(util.InfoMsg)
+	require.True(t, ok)
+	require.Equal(t, util.InfoTypeInfo, msg.Type)
+	require.Contains(t, msg.Msg, "back")
+	require.Zero(t, msg.TTL, "the default TTL clears it")
+}
+
+func TestAnOlderMessagesExpiryDoesntClearTheWaitingWarning(t *testing.T) {
+	t.Parallel()
+	m := newSplitTestUI()
+	older := util.NewInfoMsg("Copied")
+	m.Update(older)
+	waiting := m.handleAgentNotification(notify.Notification{SessionID: "s", Type: notify.TypeNetworkWait})()
+	m.Update(waiting)
+
+	m.Update(util.ClearStatusMsg{Of: older})
+
+	require.Equal(t, waiting, m.status.msg, "only the warning's own expiry, or a newer message, replaces it")
+	m.Update(util.ClearStatusMsg{Of: waiting.(util.InfoMsg)})
+	require.True(t, m.status.msg.IsEmpty())
 }

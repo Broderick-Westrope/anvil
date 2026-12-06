@@ -1434,21 +1434,22 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if ttl <= 0 {
 			ttl = DefaultStatusTTL
 		}
-		cmds = append(cmds, clearInfoMsgCmd(ttl))
+		cmds = append(cmds, clearInfoMsgCmd(ttl, msg))
 	case app.UpdateAvailableMsg:
 		text := fmt.Sprintf("Anvil update available: v%s → v%s.", msg.CurrentVersion, msg.LatestVersion)
 		if msg.IsDevelopment {
 			text = fmt.Sprintf("This is a development version of Anvil. The latest version is v%s.", msg.LatestVersion)
 		}
 		ttl := 10 * time.Second
-		m.status.SetInfoMsg(util.InfoMsg{
+		update := util.InfoMsg{
 			Type: util.InfoTypeUpdate,
 			Msg:  text,
 			TTL:  ttl,
-		})
-		cmds = append(cmds, clearInfoMsgCmd(ttl))
+		}
+		m.status.SetInfoMsg(update)
+		cmds = append(cmds, clearInfoMsgCmd(ttl, update))
 	case util.ClearStatusMsg:
-		m.status.ClearInfoMsg()
+		m.status.ClearInfoMsg(msg.Of)
 	case completions.CompletionItemsLoadedMsg:
 		if m.completionsOpen {
 			m.completions.SetItems(msg.Files, msg.Resources)
@@ -5833,6 +5834,10 @@ func (m *UI) handlePermissionNotification(notification permission.PermissionNoti
 	}
 }
 
+// networkWaitTTL keeps the waiting-for-the-network warning up until the
+// network comes back, which replaces it.
+const networkWaitTTL = 7 * 24 * time.Hour
+
 // handleAgentNotification translates domain agent events into desktop
 // notifications using the UI notification backend.
 func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
@@ -5855,7 +5860,12 @@ func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
 			Message: fmt.Sprintf("Turn failed in %q: %s", n.SessionTitle, n.Detail),
 		})
 	case notify.TypeNetworkWait:
-		return util.ReportWarn("Lost the network. Anvil resumes on its own once it's back.")
+		// It stays up until the network is back, however long that is.
+		return util.CmdHandler(util.InfoMsg{
+			Type: util.InfoTypeWarn, Msg: "Lost the network. Anvil resumes on its own once it's back.", TTL: networkWaitTTL,
+		})
+	case notify.TypeNetworkBack:
+		return util.ReportInfo("The network is back. Resuming.")
 	default:
 		return nil
 	}

@@ -70,7 +70,9 @@ type (
 		Msg  string
 		TTL  time.Duration
 	}
-	ClearStatusMsg struct{}
+	// ClearStatusMsg clears the status message Of, when it's still the
+	// one shown, so an older message's expiry can't clear a newer one.
+	ClearStatusMsg struct{ Of InfoMsg }
 
 	// AgentDrillInMsg requests the UI to drill into a subagent session.
 	AgentDrillInMsg struct {

@@ -80,16 +80,23 @@ func (c *coordinator) waitForNetwork(ctx context.Context, endpoint string, inter
 }
 
 // networkWaiter returns the wait for a run in sessionID whose provider is
-// at endpoint. It reports the wait to the UI when it starts, since the
-// session looks stuck until the network comes back.
+// at endpoint. It tells the UI when the wait starts, since the session
+// looks stuck until the network comes back, and when it ends.
 func (c *coordinator) networkWaiter(sessionID, endpoint string, interrupt <-chan struct{}) func(context.Context) (time.Duration, error) {
+	publish := func(kind notify.Type) {
+		if c.notify != nil {
+			c.notify.Publish(pubsub.CreatedEvent, notify.Notification{SessionID: sessionID, Type: kind})
+		}
+	}
 	return func(ctx context.Context) (time.Duration, error) {
-		return c.waitForNetwork(ctx, endpoint, interrupt, func() {
+		waited, err := c.waitForNetwork(ctx, endpoint, interrupt, func() {
 			slog.Warn("Waiting for the network before resuming", "session_id", sessionID, "endpoint", endpoint)
-			if c.notify != nil {
-				c.notify.Publish(pubsub.CreatedEvent, notify.Notification{SessionID: sessionID, Type: notify.TypeNetworkWait})
-			}
+			publish(notify.TypeNetworkWait)
 		})
+		if waited > 0 && err == nil {
+			publish(notify.TypeNetworkBack)
+		}
+		return waited, err
 	}
 }
 

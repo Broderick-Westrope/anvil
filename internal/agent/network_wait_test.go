@@ -13,7 +13,9 @@ import (
 	"charm.land/fantasy/providers/google"
 	"charm.land/fantasy/providers/openai"
 	"charm.land/fantasy/providers/openaicompat"
+	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/stretchr/testify/require"
 )
 
@@ -148,4 +150,39 @@ func TestProbeEndpointResolvesTheProvidersURL(t *testing.T) {
 			require.Equal(t, tc.want, c.probeEndpoint(tc.cfg))
 		})
 	}
+}
+
+func TestNetworkWaiterReportsTheWaitAndTheReturn(t *testing.T) {
+	t.Parallel()
+	broker := pubsub.NewBroker[notify.Notification]()
+	t.Cleanup(broker.Shutdown)
+	events := broker.Subscribe(t.Context())
+	var probes int
+	c := &coordinator{
+		notify:            broker,
+		networkWaitDelays: []time.Duration{time.Millisecond},
+		probeNetwork: func(context.Context, string) error {
+			probes++
+			if probes == 1 {
+				return errors.New("down")
+			}
+			return nil
+		},
+	}
+
+	waited, err := c.networkWaiter("s", "https://api.example.com", nil)(t.Context())
+
+	require.NoError(t, err)
+	require.Positive(t, waited)
+	var got []notify.Type
+	for range 2 {
+		select {
+		case ev := <-events:
+			require.Equal(t, "s", ev.Payload.SessionID)
+			got = append(got, ev.Payload.Type)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("got only %v", got)
+		}
+	}
+	require.Equal(t, []notify.Type{notify.TypeNetworkWait, notify.TypeNetworkBack}, got)
 }
