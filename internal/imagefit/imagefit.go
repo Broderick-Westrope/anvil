@@ -21,9 +21,9 @@ import (
 // than 20.
 const MaxSide = 2576
 
-// maxPixels bounds the images Fit decodes, so a huge image can't exhaust
-// memory: 8000x8000, the largest image the Anthropic API accepts. Fit
-// reports an error for one over it rather than decoding it.
+// maxPixels bounds the pixels Fit decodes, and so its memory, at the area
+// of the largest image the Anthropic API accepts (8000x8000). Fit reports
+// an error for an image over it rather than decoding it.
 const maxPixels = 8000 * 8000
 
 // maxPNGBytes keeps a fitted PNG under 5MB once base64 encoded, the
@@ -52,21 +52,25 @@ func Fit(data []byte, mediaType string) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("decode %dx%d %s: %w", cfg.Width, cfg.Height, format, err)
 	}
-	var scaled image.Image = imaging.Fit(img, MaxSide, MaxSide, imaging.Lanczos)
+	return encode(imaging.Fit(img, MaxSide, MaxSide, imaging.Lanczos), format, maxPNGBytes)
+}
 
+// encode encodes img as a JPEG when format is jpeg, and otherwise as a
+// PNG, or as a JPEG on white when the PNG would be over maxPNG bytes.
+func encode(img image.Image, format string, maxPNG int) ([]byte, string, error) {
 	var buf bytes.Buffer
 	if format != "jpeg" {
-		if err := png.Encode(&buf, scaled); err != nil {
+		if err := png.Encode(&buf, img); err != nil {
 			return nil, "", fmt.Errorf("encode png: %w", err)
 		}
-		if buf.Len() <= maxPNGBytes {
+		if buf.Len() <= maxPNG {
 			return buf.Bytes(), "image/png", nil
 		}
 		buf.Reset()
-		bounds := scaled.Bounds()
-		scaled = imaging.Overlay(imaging.New(bounds.Dx(), bounds.Dy(), color.White), scaled, image.Point{}, 1)
+		bounds := img.Bounds()
+		img = imaging.Overlay(imaging.New(bounds.Dx(), bounds.Dy(), color.White), img, image.Point{}, 1)
 	}
-	if err := jpeg.Encode(&buf, scaled, &jpeg.Options{Quality: 90}); err != nil {
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
 		return nil, "", fmt.Errorf("encode jpeg: %w", err)
 	}
 	return buf.Bytes(), "image/jpeg", nil

@@ -10,7 +10,6 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
-	"math/rand/v2"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/imagefit"
@@ -164,8 +163,8 @@ func TestFitAppliesEXIFOrientation(t *testing.T) {
 func TestFitRejectsImagesTooLargeToDecodeSafely(t *testing.T) {
 	t.Parallel()
 	header := encodePNG(t, 1, 1)[:33]
-	header[16], header[17], header[18], header[19] = 0, 0, 0x75, 0x30 // 30000 wide.
-	header[20], header[21], header[22], header[23] = 0, 0, 0x75, 0x30 // 30000 tall.
+	binary.BigEndian.PutUint32(header[16:], 30000)
+	binary.BigEndian.PutUint32(header[20:], 30000)
 	binary.BigEndian.PutUint32(header[29:], crc32.ChecksumIEEE(header[12:29]))
 	_, _, err := image.DecodeConfig(bytes.NewReader(header))
 	require.NoError(t, err, "the header must read as a valid PNG")
@@ -173,34 +172,6 @@ func TestFitRejectsImagesTooLargeToDecodeSafely(t *testing.T) {
 	_, _, err = imagefit.Fit(header, "image/png")
 
 	require.EqualError(t, err, "30000x30000 is too large to send")
-}
-
-func TestFitFallsBackToJPEGWhenPNGIsTooLarge(t *testing.T) {
-	t.Parallel()
-	// A photo-like image, which PNG stores poorly: a 2576px fit is far
-	// over the per-image limit some providers apply. Its top rows are
-	// transparent, which JPEG can't hold.
-	noise := image.NewNRGBA(image.Rect(0, 0, 2600, 600))
-	rng := rand.New(rand.NewPCG(1, 2))
-	for i := range noise.Pix {
-		noise.Pix[i] = uint8(rng.IntN(256))
-	}
-	for i := range noise.Stride * 100 {
-		noise.Pix[i] = 0
-	}
-	var buf bytes.Buffer
-	require.NoError(t, png.Encode(&buf, noise))
-
-	out, mediaType, err := imagefit.Fit(buf.Bytes(), "image/png")
-
-	require.NoError(t, err)
-	require.Equal(t, "image/jpeg", mediaType)
-	img, format, err := image.Decode(bytes.NewReader(out))
-	require.NoError(t, err)
-	require.Equal(t, "jpeg", format)
-	require.Equal(t, imagefit.MaxSide, img.Bounds().Dx())
-	r, g, b, _ := img.At(10, 10).RGBA()
-	require.Greater(t, min(r, g, b), uint32(0xF000), "transparency becomes white, not black")
 }
 
 func TestFitDecodesImagesAtThePixelLimit(t *testing.T) {
