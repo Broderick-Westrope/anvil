@@ -1,4 +1,6 @@
 List background jobs started by bash (run_in_background or auto-backgrounded).
+Background subagents started with task are not listed; their results arrive
+as notices.
 
 <usage>
 - Call with no parameters to list jobs owned by the current session
