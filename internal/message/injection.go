@@ -51,7 +51,8 @@ type InjectionContent struct {
 	Text   string          `json:"text"`
 	// CallID identifies the task call the message was injected in.
 	CallID string `json:"call_id"`
-	// Attempt numbers harness retries from 1.
+	// Attempt numbers harness retries from 1. It's 0 for a free resume
+	// after a network wait, which counts toward no budget.
 	Attempt int `json:"attempt,omitempty"`
 	// MaxAttempts is the retry budget Attempt counts against.
 	MaxAttempts int `json:"max_attempts,omitempty"`

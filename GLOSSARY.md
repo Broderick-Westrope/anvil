@@ -109,7 +109,7 @@ Downscaling an image to a 2576px long edge where it enters a session: a user's a
 
 ## Injection
 
-A message added to a running subagent between its steps instead of as a user prompt. Its source is `human` (a steer), `orchestrator` (a resume prompt, or a follow-up to a subagent still running) or `harness` (a continue after a transient failure or interrupt). A top-level turn resumed after a transient failure starts with a `harness` injection too. The model sees it wrapped in an `<injected_message source="…">` tag, and the stored message keeps a record of the source that compaction never summarises away.
+A message added to a running subagent between its steps instead of as a user prompt. Its source is `human` (a steer), `orchestrator` (a resume prompt, or a follow-up to a subagent still running) or `harness` (a continue after a transient failure or interrupt). A top-level turn, a wake or a compaction continuation resumed after a transient failure starts with a `harness` injection too. The model sees it wrapped in an `<injected_message source="…">` tag, and the stored message keeps a record of the source that compaction never summarises away.
 
 - **Code:** `message.MessageTypeSubagentInjection`, `message.InjectionContent` (`internal/message/injection.go`)
 - **Not:** queued prompt, which only runs after the current run ends. Job notices are also mid-run messages but have their own type.
@@ -157,6 +157,13 @@ The background loop that samples Anvil's memory every few seconds, persists each
 
 - **Code:** `memoryMonitor` (`internal/app/memlog.go`)
 - **Not:** memory recorder. The recorder only writes samples and profiles to disk; the monitor decides when.
+
+## Network Wait
+
+What a run does after a network failure, before it resumes: it probes the provider every few seconds, then every minute, until a connection gets through, however long that takes. The resume that follows is a **free resume**: it doesn't count toward the run's resume budget (`maxTransientResumes`), up to 20 a run. Only interactive sessions wait; `anvil run` doesn't. A refused connection isn't a network failure here.
+
+- **Code:** `coordinator.waitForNetwork`, `networkWaiter` (`internal/agent/network_wait.go`); the budget is `resumeBudget` and `nextResume` (`internal/agent/run_retry.go`)
+- **Not:** fantasy's step retries, which come first and are always counted; a counted resume, which waits out a fixed backoff instead.
 
 ## Orchestrator
 
