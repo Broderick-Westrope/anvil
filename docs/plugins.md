@@ -134,11 +134,11 @@ result.
   login, Anvil waits (5s, 30s, then 2, 5 and 10 minutes, or what the
   provider asks for when that's longer, up to a 2-minute ask) and
   continues the same session up to five times, twice for an expired
-  login or a refused connection. When the network itself is down, Anvil waits for it to
-  come back, however long that takes, and that resume doesn't count
-  toward the five. The result says when that happened. Bad requests, tool
-  errors and anything else that would fail the same way again are
-  reported straight away.
+  login or a refused connection. When the network itself is down, Anvil
+  waits for it to come back, however long that takes, and that resume
+  doesn't count toward the five. The result says when that happened. Bad
+  requests, tool errors and anything else that would fail the same way
+  again are reported straight away.
 - **Every result ends with a `subagent_id`**, such as `explorer-3f2a`. The
   orchestrator can pass it to `task` as `resume` with a follow-up prompt,
   and the subagent carries on with its whole history, on the same agent

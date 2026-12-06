@@ -545,6 +545,7 @@ func TestAWakeThatFailsTransientlyIsResumed(t *testing.T) {
 	require.Equal(t, "s", resumed[0].SessionID)
 	require.Empty(t, resumed[0].Prompt, "a wake has no prompt to send again")
 	require.Equal(t, message.InjectionKindRetry, resumed[0].Injections[0].Kind)
+	require.NotNil(t, resumed[0].resume, "a resumed run carries the hook, so its own continuation can be resumed")
 }
 
 func TestRunReportsATurnThatEndedInFailure(t *testing.T) {

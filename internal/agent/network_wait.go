@@ -164,8 +164,11 @@ func (c *coordinator) announcedBackoff(sessionID string, backoff func(context.Co
 		if c.notify != nil {
 			c.notify.Publish(pubsub.CreatedEvent, n)
 		}
+		start := time.Now()
 		err := backoff(ctx, delay)
-		if err != nil {
+		// Ended early by a cancel or a steer, so the notice mustn't keep
+		// counting down.
+		if err != nil || time.Since(start) < delay {
 			n.Type = notify.TypeRetryWaitStopped
 			c.publishSure(ctx, n)
 		}
@@ -311,6 +314,9 @@ func proxyConnect(ctx context.Context, conn net.Conn, proxy *url.URL, hostport s
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
+	// A cancel, such as Esc, ends a proxy that never answers at once.
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stop()
 	req := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: hostport}, Host: hostport, Header: http.Header{}}
 	if user := proxy.User; user != nil {
 		password, _ := user.Password()

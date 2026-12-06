@@ -552,3 +552,38 @@ func TestDialProbeSendsTheProxysCredentials(t *testing.T) {
 
 	require.Equal(t, "Basic dXNlcjpzZWNyZXQ=", <-auth)
 }
+
+func TestABackoffASteerEndsEarlySaysSo(t *testing.T) {
+	t.Parallel()
+	pub := &recordingPublisher{}
+	c := &coordinator{notify: pub}
+	backoff := c.announcedBackoff("s", func(context.Context, time.Duration) error { return nil })
+
+	require.NoError(t, backoff(t.Context(), time.Minute))
+
+	require.Equal(t, []notify.Type{notify.TypeRetryWaitStopped}, pub.sure, "the run resumed early, so the notice mustn't count down")
+}
+
+func TestAProbeWaitingOnASilentProxyEndsOnCancel(t *testing.T) {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+		}
+	}()
+	t.Setenv("HTTPS_PROXY", "http://"+ln.Addr().String())
+	t.Setenv("NO_PROXY", "")
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(20*time.Millisecond, cancel)
+
+	start := time.Now()
+	require.Error(t, dialProbe(ctx, "https://api.example.com"))
+	require.Less(t, time.Since(start), 5*time.Second, "esc stops the wait, even mid-probe")
+}

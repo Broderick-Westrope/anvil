@@ -227,3 +227,13 @@ func TestAnUpdateNoticeGoesThroughTheStatusMessage(t *testing.T) {
 	msg := drainInfo(t, cmd)
 	require.Equal(t, util.InfoTypeUpdate, msg.Type, "features see every status change only when each one is a message")
 }
+
+func TestOneSessionsCutShortRetryLeavesAnothersNotice(t *testing.T) {
+	t.Parallel()
+	f := newAwayNotices(&fakeHost{})
+	observe(t, f, event(notify.Notification{SessionID: "a", Type: notify.TypeRetryWait, Wait: time.Minute}))
+	observe(t, f, event(notify.Notification{SessionID: "b", Type: notify.TypeRetryWait, Wait: time.Minute}))
+
+	require.Nil(t, observe(t, f, event(notify.Notification{SessionID: "a", Type: notify.TypeRetryWaitStopped})),
+		"b's notice is the one showing, and b is still waiting")
+}

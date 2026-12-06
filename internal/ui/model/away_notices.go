@@ -37,12 +37,14 @@ type awayNotices struct {
 	// warning is the network warning it last put up, kept until the wait
 	// ends so the end can clear it, whatever came between.
 	warning util.InfoMsg
-	// retry is the retry notice it last put up.
-	retry util.InfoMsg
+	// retries holds the retry notice it put up for each session waiting
+	// to retry, and last is the session whose notice it put up last.
+	retries map[string]util.InfoMsg
+	last    string
 }
 
 func newAwayNotices(host featureHost) *awayNotices {
-	return &awayNotices{host: host, waiting: map[string]string{}}
+	return &awayNotices{host: host, waiting: map[string]string{}, retries: map[string]util.InfoMsg{}}
 }
 
 // Observe implements feature.
@@ -93,16 +95,18 @@ func (f *awayNotices) handle(n notify.Notification) tea.Cmd {
 			Message: subject + " is still waiting. Check the network, or the provider's URL if the network is fine.",
 		})
 	case notify.TypeRetryWait:
-		f.retry = util.InfoMsg{
+		retry := util.InfoMsg{
 			Type: util.InfoTypeWarn,
 			Msg:  fmt.Sprintf("The provider failed%s. Retrying in %s.", inSession(n.SessionTitle), n.Wait.Round(time.Second)),
 			TTL:  n.Wait,
 		}
-		return util.CmdHandler(f.retry)
+		f.retries[n.SessionID], f.last = retry, n.SessionID
+		return util.CmdHandler(retry)
 	case notify.TypeRetryWaitStopped:
-		retry := f.retry
-		f.retry = util.InfoMsg{}
-		if retry.IsEmpty() {
+		retry, ok := f.retries[n.SessionID]
+		delete(f.retries, n.SessionID)
+		// Only the notice put up last can be showing.
+		if !ok || n.SessionID != f.last {
 			return nil
 		}
 		return util.CmdHandler(util.ClearStatusMsg{Of: retry})
