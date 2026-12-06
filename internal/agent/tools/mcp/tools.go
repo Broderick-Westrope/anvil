@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"iter"
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"charm.land/fantasy/schema"
 	"github.com/Broderick-Westrope/anvil/internal/config"
@@ -138,6 +140,11 @@ func deepCopy(props map[string]any) map[string]any {
 	return out
 }
 
+// toolCallTimeout bounds one MCP tool call. A call on a connection that
+// died, such as over a laptop sleep, otherwise never returns and holds the
+// turn until someone cancels it. It's a variable so tests can shorten it.
+var toolCallTimeout = 10 * time.Minute
+
 // RunTool runs an MCP tool with the given input parameters.
 func RunTool(ctx context.Context, cfg *config.ConfigStore, name, toolName string, input string) (ToolResult, error) {
 	var args map[string]any
@@ -149,10 +156,16 @@ func RunTool(ctx context.Context, cfg *config.ConfigStore, name, toolName string
 	if err != nil {
 		return ToolResult{}, err
 	}
-	result, err := c.CallTool(ctx, &mcp.CallToolParams{
+	callCtx, cancel := context.WithTimeout(ctx, toolCallTimeout)
+	defer cancel()
+	result, err := c.CallTool(callCtx, &mcp.CallToolParams{
 		Name:      toolName,
 		Arguments: args,
 	})
+	if err != nil && ctx.Err() == nil && errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+		return ToolResult{}, fmt.Errorf("MCP server %s didn't answer within %s, so its connection may have dropped; call the tool again to reconnect: %w",
+			name, toolCallTimeout, context.DeadlineExceeded)
+	}
 	if err != nil {
 		return ToolResult{}, err
 	}
