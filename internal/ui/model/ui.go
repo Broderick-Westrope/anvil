@@ -5842,6 +5842,16 @@ const failureNotificationWidth = 200
 // network comes back, which replaces it.
 const networkWaitTTL = 7 * 24 * time.Hour
 
+// networkWaitMsg is the warning that a session is waiting for the network.
+// It stays up until the wait ends, however long that is.
+func networkWaitMsg(sessionTitle string) util.InfoMsg {
+	return util.InfoMsg{
+		Type: util.InfoTypeWarn,
+		Msg:  fmt.Sprintf("Lost the network in %q. Anvil resumes on its own once it's back.", sessionTitle),
+		TTL:  networkWaitTTL,
+	}
+}
+
 // handleAgentNotification translates domain agent events into desktop
 // notifications using the UI notification backend.
 func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
@@ -5866,12 +5876,11 @@ func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
 			Message: ansi.Truncate(text, failureNotificationWidth, "…"),
 		})
 	case notify.TypeNetworkWait:
-		// It stays up until the network is back, however long that is.
-		return util.CmdHandler(util.InfoMsg{
-			Type: util.InfoTypeWarn, Msg: "Lost the network. Anvil resumes on its own once it's back.", TTL: networkWaitTTL,
-		})
+		return util.CmdHandler(networkWaitMsg(n.SessionTitle))
 	case notify.TypeNetworkBack:
 		return util.ReportInfo("The network is back. Resuming.")
+	case notify.TypeNetworkWaitStopped:
+		return util.CmdHandler(util.ClearStatusMsg{Of: networkWaitMsg(n.SessionTitle)})
 	default:
 		return nil
 	}

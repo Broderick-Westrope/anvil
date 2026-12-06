@@ -96,3 +96,15 @@ func TestAFailedTurnsNotificationKeepsALongErrorShort(t *testing.T) {
 	require.True(t, strings.HasSuffix(backend.sent[0].Message, "…"))
 	require.NotContains(t, backend.sent[0].Message, "\n")
 }
+
+func TestTheWaitingWarningNamesTheSessionAndGoesWhenTheWaitStops(t *testing.T) {
+	t.Parallel()
+	m := newSplitTestUI()
+	waiting := m.handleAgentNotification(notify.Notification{SessionID: "s", SessionTitle: "Fix login", Type: notify.TypeNetworkWait})()
+	require.Contains(t, waiting.(util.InfoMsg).Msg, `"Fix login"`)
+	m.Update(waiting)
+
+	m.Update(m.handleAgentNotification(notify.Notification{SessionID: "s", SessionTitle: "Fix login", Type: notify.TypeNetworkWaitStopped})())
+
+	require.True(t, m.status.msg.IsEmpty(), "a cancelled wait leaves no warning behind")
+}
