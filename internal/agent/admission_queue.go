@@ -103,14 +103,14 @@ func (a *admission) hasUserPrompts(id string) bool {
 	return slices.ContainsFunc(a.queues[id], submission.isUserPrompt)
 }
 
-// sentPastPause reports whether the user's prompt submitted to id now
-// would have run straight away but for something that isn't their pause:
-// a hold on an idle session, or a run they cancelled that is still
-// unwinding. It then runs past the pause once that clears. The caller
-// holds a.mu.
+// sentPastPause reports whether the user's prompt submitted to id now is
+// a send on an idle session that has to queue anyway (behind a hold, or
+// behind work left queued there), or a send while a run they cancelled
+// is still unwinding. Either way it runs past the pause once it can, as
+// an idle send does. The caller holds a.mu.
 func (a *admission) sentPastPause(id string) bool {
 	owner := a.owners[id]
-	return (owner == nil && a.held[id] > 0) || (owner != nil && owner.cancelled)
+	return owner == nil || owner.cancelled
 }
 
 // queuedItems lists the user's prompts queued on id, in the order they
@@ -189,7 +189,7 @@ func (a *admission) paused(id string) bool {
 func (a *admission) indexOf(id, itemID string) (int, error) {
 	i := slices.IndexFunc(a.queues[id], func(job submission) bool { return job.id == itemID && job.isUserPrompt() })
 	if i < 0 {
-		return -1, fmt.Errorf("queued prompt %s: %w", itemID, ErrNotQueued)
+		return 0, fmt.Errorf("queued prompt %s: %w", itemID, ErrNotQueued)
 	}
 	return i, nil
 }

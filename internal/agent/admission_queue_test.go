@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"charm.land/fantasy"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/stretchr/testify/require"
 )
 
@@ -941,4 +942,154 @@ func TestQueuedItemsBySessionListsEveryUserPrompt(t *testing.T) {
 		"s": {{ID: "q1", Input: QueuedInput{Text: "one"}}},
 		"u": {{ID: "q2", Input: QueuedInput{Text: "two"}}},
 	}, a.queuedItemsBySession())
+}
+
+// A continuation registered from outside the session's run queues without
+// starting, so the next send on the idle session finds it waiting.
+func TestASendOnAnIdleSessionRunsWorkLeftQueuedBeforeIt(t *testing.T) {
+	t.Parallel()
+
+	f := newQueueFixture(t)
+	f.finish(t)
+	f.a.continueWith(t.Context(), "s", submission{prompt: "resume", run: f.record("resume")})
+	require.Equal(t, 1, queueLen(f.a, "s"))
+
+	_, err := f.a.submit(t.Context(), "s", userJob("now", f.record("now")))
+	require.NoError(t, err)
+	require.Equal(t, []string{"resume", "now"}, f.ran())
+	require.Zero(t, queueLen(f.a, "s"))
+}
+
+// An idle send that queues behind work left on the session still runs
+// past the pause, like any idle send.
+func TestASendOnAnIdlePausedSessionWithWorkLeftQueuedRunsAfterIt(t *testing.T) {
+	t.Parallel()
+
+	f := newQueueFixture(t)
+	f.queue(t, "one")
+	f.a.setPaused("s", true)
+	f.finish(t)
+	f.a.continueWith(t.Context(), "s", submission{prompt: "resume", run: f.record("resume")})
+
+	_, err := f.a.submit(t.Context(), "s", userJob("now", f.record("now")))
+	require.NoError(t, err)
+	require.Equal(t, []string{"resume", "now"}, f.ran())
+	require.Equal(t, []string{"one"}, queuedTexts(f.a, "s"))
+	require.True(t, f.a.paused("s"))
+}
+
+func TestQueuedPromptsGetIDsInTheOrderTheyQueue(t *testing.T) {
+	t.Parallel()
+
+	f := newQueueFixture(t)
+	f.queue(t, "one", "two")
+	items := f.a.queuedItems("s")
+	require.Equal(t, []string{"q1", "q2"}, []string{items[0].ID, items[1].ID})
+	f.finish(t)
+}
+
+func TestASendWhileBusyAndHeldWaitsBehindThePause(t *testing.T) {
+	t.Parallel()
+
+	f := newQueueFixture(t)
+	f.queue(t, "one")
+	f.a.setPaused("s", true)
+	release := f.a.reserve([]string{"s"})
+	f.queue(t, "now")
+	release()
+	f.finish(t)
+	require.Empty(t, f.ran())
+	require.Equal(t, []string{"one", "now"}, queuedTexts(f.a, "s"))
+}
+
+func TestReleasingAHoldOnSeveralSessionsStartsWorkOnTheIdleOnes(t *testing.T) {
+	t.Parallel()
+
+	a := newAdmission(t.Context())
+	entered, unblock, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = a.submit(t.Context(), "busy", userJob("running", blockingRun("running", entered, unblock)))
+	}()
+	<-entered
+	release := a.reserve([]string{"busy", "idle"})
+	ran := make(chan struct{})
+	_, err := a.submit(t.Context(), "idle", userJob("one", func(context.Context) (*fantasy.AgentResult, error) {
+		close(ran)
+		return nil, nil
+	}))
+	require.NoError(t, err)
+
+	release()
+	select {
+	case <-ran:
+	case <-time.After(time.Second):
+		t.Fatal("the idle session's prompt never started")
+	}
+	close(unblock)
+	<-done
+}
+
+func TestAQueuedPromptHandsBackWhatTheUserSubmitted(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		input QueuedInput
+		want  QueuedInput
+	}{
+		"typed text":         {input: QueuedInput{Text: "/review"}, want: QueuedInput{Text: "/review"}},
+		"no input":           {want: QueuedInput{Text: "rendered"}},
+		"only an attachment": {input: QueuedInput{Attachments: []message.Attachment{{FileName: "a.txt"}}}, want: QueuedInput{Attachments: []message.Attachment{{FileName: "a.txt"}}}},
+		"only a skill":       {input: QueuedInput{Skills: []string{"go-style"}}, want: QueuedInput{Skills: []string{"go-style"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			a := newAdmission(t.Context())
+			a.mu.Lock()
+			a.enqueue("s", submission{prompt: "rendered", input: tc.input})
+			a.mu.Unlock()
+			items := a.queuedItems("s")
+			require.Len(t, items, 1)
+			require.Equal(t, tc.want, items[0].Input)
+		})
+	}
+}
+
+func TestMovingTheLastItemDownChangesNothing(t *testing.T) {
+	t.Parallel()
+
+	f := newQueueFixture(t)
+	f.queue(t, "one", "two")
+	require.NoError(t, f.a.moveQueued("s", itemID(t, f.a, "two"), 1))
+	require.Equal(t, []string{"one", "two"}, queuedTexts(f.a, "s"))
+	f.finish(t)
+}
+
+func TestEndingAnEditOnASessionWithNoQueueStateKeepsNone(t *testing.T) {
+	t.Parallel()
+
+	a := newAdmission(t.Context())
+	a.endEdit("s")
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	require.Empty(t, a.userQueues)
+}
+
+// An edit's end with no edit open, such as a refused send's, mustn't count
+// against the next edit and lift its pause early.
+func TestAStrayEndEditDoesntLiftTheNextEditsPause(t *testing.T) {
+	t.Parallel()
+
+	f := newQueueFixture(t)
+	f.queue(t, "one")
+	f.a.setDialogOpen("s", true)
+	f.a.endEdit("s")
+	_, err := f.a.editQueued("s", itemID(t, f.a, "one"))
+	require.NoError(t, err)
+	require.True(t, f.a.paused("s"))
+	f.a.endEdit("s")
+	require.False(t, f.a.paused("s"))
+	f.a.setDialogOpen("s", false)
+	f.finish(t)
 }

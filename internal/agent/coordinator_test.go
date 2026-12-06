@@ -19,6 +19,7 @@ import (
 	"charm.land/fantasy/providers/anthropic"
 	"charm.land/fantasy/providers/bedrock"
 	"charm.land/fantasy/providers/openaicompat"
+	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
 	"github.com/Broderick-Westrope/anvil/internal/agent/prompt"
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	toolsmcp "github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
@@ -27,6 +28,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/discover"
 	"github.com/Broderick-Westrope/anvil/internal/hooks"
 	"github.com/Broderick-Westrope/anvil/internal/plugin"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
 	"github.com/stretchr/testify/assert" //nolint:depguard // Reports failures off the test goroutine, where require would stop the wrong goroutine.
@@ -1781,4 +1783,53 @@ func TestBuildToolsWrapsSubAgentToolsOnlyForOptedInHooks(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAnUnwatchedRunFailureNotifiesWithTheSessionTitle(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		known     bool
+		wantTitle string
+	}{
+		"known session":   {known: true, wantTitle: "Turn"},
+		"deleted session": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := testEnv(t)
+			sessionID := "gone"
+			if tc.known {
+				sessionID = newTestSession(t, env).ID
+			}
+			broker := pubsub.NewBroker[notify.Notification]()
+			t.Cleanup(broker.Shutdown)
+			events := broker.Subscribe(t.Context())
+			c := &coordinator{sessions: env.sessions, notify: broker}
+
+			c.reportUnwatchedError(sessionID, errors.New("provider error"))
+			var event pubsub.Event[notify.Notification]
+			select {
+			case event = <-events:
+			case <-time.After(time.Second):
+				t.Fatal("no notification was published")
+			}
+			require.Equal(t, pubsub.CreatedEvent, event.Type)
+			require.Equal(t, notify.Notification{
+				SessionID:    sessionID,
+				SessionTitle: tc.wantTitle,
+				Type:         notify.TypeRunFailed,
+				Error:        "provider error",
+			}, event.Payload)
+		})
+	}
+}
+
+func TestAnUnwatchedRunFailureWithNoPublisherIsOnlyLogged(t *testing.T) {
+	t.Parallel()
+
+	env := testEnv(t)
+	c := &coordinator{sessions: env.sessions}
+	require.NotPanics(t, func() { c.reportUnwatchedError(newTestSession(t, env).ID, errors.New("provider error")) })
 }
