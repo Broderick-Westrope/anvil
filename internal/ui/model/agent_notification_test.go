@@ -54,6 +54,7 @@ func TestWaitingForTheNetworkIsShownInTheStatusBar(t *testing.T) {
 func TestTheNetworkComingBackReplacesTheWaitingWarning(t *testing.T) {
 	t.Parallel()
 	m := newSplitTestUI()
+	m.Update(m.handleAgentNotification(notify.Notification{SessionID: "s", Type: notify.TypeNetworkWait})())
 
 	cmd := m.handleAgentNotification(notify.Notification{SessionID: "s", Type: notify.TypeNetworkBack})
 	require.NotNil(t, cmd)
@@ -118,4 +119,22 @@ func TestARetryWaitShowsForAsLongAsItLasts(t *testing.T) {
 	require.Equal(t, util.InfoTypeWarn, msg.Type)
 	require.Equal(t, `The provider failed in "Fix". Retrying in 2m0s.`, msg.Msg)
 	require.Equal(t, 2*time.Minute, msg.TTL)
+}
+
+func TestARepeatedWaitingWarningIsntShownAgainWhileItsUp(t *testing.T) {
+	t.Parallel()
+	m := newSplitTestUI()
+	wait := notify.Notification{SessionID: "s", SessionTitle: "Fix", Type: notify.TypeNetworkWait}
+	m.Update(m.handleAgentNotification(wait)())
+
+	require.Nil(t, m.handleAgentNotification(wait), "each showing starts a week-long expiry timer")
+}
+
+func TestOneSessionsNetworkComingBackLeavesAnothersWarning(t *testing.T) {
+	t.Parallel()
+	m := newSplitTestUI()
+	m.Update(m.handleAgentNotification(notify.Notification{SessionID: "b", SessionTitle: "B", Type: notify.TypeNetworkWait})())
+
+	require.Nil(t, m.handleAgentNotification(notify.Notification{SessionID: "a", SessionTitle: "A", Type: notify.TypeNetworkBack}))
+	require.Contains(t, m.status.msg.Msg, `"B"`)
 }

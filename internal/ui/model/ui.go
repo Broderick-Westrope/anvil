@@ -5876,8 +5876,18 @@ func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
 			Message: ansi.Truncate(text, failureNotificationWidth, "…"),
 		})
 	case notify.TypeNetworkWait:
+		// Each showing starts an expiry timer, so a repeat only brings
+		// the warning back after something replaced it.
+		if m.status.msg == networkWaitMsg(n.SessionTitle) {
+			return nil
+		}
 		return util.CmdHandler(networkWaitMsg(n.SessionTitle))
 	case notify.TypeNetworkBack:
+		// Only over this session's own warning, not another's still
+		// waiting.
+		if m.status.msg != networkWaitMsg(n.SessionTitle) {
+			return nil
+		}
 		return util.ReportInfo("The network is back. Resuming.")
 	case notify.TypeRetryWait:
 		return util.CmdHandler(util.InfoMsg{
