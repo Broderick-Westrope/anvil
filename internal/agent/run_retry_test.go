@@ -123,12 +123,12 @@ func TestSubagentRetryDelayHonoursALongerProviderHint(t *testing.T) {
 		base time.Duration
 		want time.Duration
 	}{
-		"no hint":          {err: io.ErrUnexpectedEOF, base: 5 * time.Second, want: 5 * time.Second},
-		"shorter hint":     {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after": "2"}}, base: 5 * time.Second, want: 5 * time.Second},
-		"longer hint":      {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after": "12"}}, base: 5 * time.Second, want: 12 * time.Second},
-		"longer ms hint":   {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after-ms": "7500"}}, base: 5 * time.Second, want: 7500 * time.Millisecond},
-		"unparseable hint": {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after": "soon"}}, base: 5 * time.Second, want: 5 * time.Second},
-		"a long base wait": {err: &fantasy.ProviderError{StatusCode: 529}, base: 10 * time.Minute, want: 10 * time.Minute},
+		"no hint":                         {err: io.ErrUnexpectedEOF, base: 5 * time.Second, want: 5 * time.Second},
+		"shorter hint":                    {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after": "2"}}, base: 5 * time.Second, want: 5 * time.Second},
+		"longer hint":                     {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after": "12"}}, base: 5 * time.Second, want: 12 * time.Second},
+		"longer ms hint":                  {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after-ms": "7500"}}, base: 5 * time.Second, want: 7500 * time.Millisecond},
+		"unparseable hint":                {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after": "soon"}}, base: 5 * time.Second, want: 5 * time.Second},
+		"a long base wait":                {err: &fantasy.ProviderError{StatusCode: 529}, base: 10 * time.Minute, want: 10 * time.Minute},
 		"a capped hint under a long base": {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after": "3600"}}, base: 5 * time.Minute, want: 5 * time.Minute},
 	}
 	for name, tc := range tests {
