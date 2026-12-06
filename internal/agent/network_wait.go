@@ -1,12 +1,15 @@
 package agent
 
 import (
+	"bufio"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/url"
 	"slices"
 	"time"
@@ -257,9 +260,12 @@ func (c *coordinator) agentEndpoint(agent SessionAgent) string {
 	return c.probeEndpoint(providerCfg)
 }
 
-// dialProbe opens and closes a TCP connection to the host that requests to
-// endpoint go to first: the proxy from the environment when there is one,
-// else the endpoint's own host.
+// dialProbe checks that requests to endpoint can get through. Without a
+// proxy, that's a TCP connection to the endpoint's host. Behind an HTTP
+// proxy from the environment, the proxy must also agree to CONNECT to the
+// host: a local proxy accepts connections even while the internet behind
+// it is gone. Other proxies (HTTPS, SOCKS) only have to accept a
+// connection.
 func dialProbe(ctx context.Context, endpoint string) error {
 	target, err := url.Parse(endpoint)
 	if err != nil {
@@ -269,20 +275,59 @@ func dialProbe(ctx context.Context, endpoint string) error {
 	if err != nil {
 		return fmt.Errorf("resolve proxy: %w", err)
 	}
+	dialTo := target
 	if proxy != nil {
-		target = proxy
-	}
-	port := target.Port()
-	if port == "" {
-		port = "443"
-		if target.Scheme == "http" {
-			port = "80"
-		}
+		dialTo = proxy
 	}
 	var dialer net.Dialer
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(target.Hostname(), port))
+	conn, err := dialer.DialContext(ctx, "tcp", hostPort(dialTo))
 	if err != nil {
 		return err
 	}
-	return conn.Close()
+	defer conn.Close()
+	if proxy == nil || proxy.Scheme != "http" {
+		return nil
+	}
+	return proxyConnect(ctx, conn, proxy, hostPort(target))
+}
+
+// proxyConnect asks the HTTP proxy on conn to tunnel to hostport and
+// returns an error unless it agrees.
+func proxyConnect(ctx context.Context, conn net.Conn, proxy *url.URL, hostport string) error {
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	req := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: hostport}, Host: hostport, Header: http.Header{}}
+	if user := proxy.User; user != nil {
+		password, _ := user.Password()
+		req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(user.Username()+":"+password)))
+	}
+	if err := req.Write(conn); err != nil {
+		return fmt.Errorf("ask proxy to connect: %w", err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), req)
+	if err != nil {
+		return fmt.Errorf("read proxy answer: %w", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("proxy can't reach %s: %s", hostport, resp.Status)
+	}
+	return nil
+}
+
+// hostPort returns u's host and port, defaulting the port by scheme.
+func hostPort(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		switch u.Scheme {
+		case "http":
+			port = "80"
+		case "socks5", "socks5h":
+			port = "1080"
+		default:
+			port = "443"
+		}
+	}
+	return net.JoinHostPort(u.Hostname(), port)
 }

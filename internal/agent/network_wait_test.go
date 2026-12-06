@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -122,14 +123,55 @@ func TestDialProbeReachesAListeningHost(t *testing.T) {
 	require.Error(t, dialProbe(t.Context(), "http://"+addr))
 }
 
-func TestDialProbeGoesThroughTheProxy(t *testing.T) {
-	proxy := httptest.NewServer(http.NotFoundHandler())
-	t.Cleanup(proxy.Close)
-	t.Setenv("HTTPS_PROXY", proxy.URL)
-	t.Setenv("NO_PROXY", "")
+// connectProxy is a proxy that answers every CONNECT with status, without
+// tunnelling anything, and records the targets it was asked for.
+func connectProxy(t *testing.T, status string) (url string, targets <-chan string) {
+	t.Helper()
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	asked := make(chan string, 8)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				req, err := http.ReadRequest(bufio.NewReader(conn))
+				if err != nil {
+					return
+				}
+				asked <- req.Method + " " + req.Host
+				_, _ = conn.Write([]byte("HTTP/1.1 " + status + "\r\n\r\n"))
+			}()
+		}
+	}()
+	return "http://" + ln.Addr().String(), asked
+}
 
-	require.NoError(t, dialProbe(t.Context(), "https://unreachable.invalid"),
-		"behind a proxy only the proxy has to be reachable")
+func TestDialProbeAsksTheProxyToReachTheProvider(t *testing.T) {
+	tests := map[string]struct {
+		status string
+		up     bool
+	}{
+		"the proxy reaches it":                {status: "200 Connection established", up: true},
+		"the proxy is up but the net is down": {status: "502 Bad Gateway"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			proxy, targets := connectProxy(t, tc.status)
+			t.Setenv("HTTPS_PROXY", proxy)
+			t.Setenv("NO_PROXY", "")
+
+			err := dialProbe(t.Context(), "https://api.example.com/v1")
+
+			require.Equal(t, tc.up, err == nil, "a local proxy answers even while the internet behind it is gone: %v", err)
+			require.Equal(t, "CONNECT api.example.com:443", <-targets)
+		})
+	}
 }
 
 func TestProbeEndpointResolvesTheProvidersURL(t *testing.T) {
