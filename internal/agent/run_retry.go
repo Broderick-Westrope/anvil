@@ -174,8 +174,12 @@ func (c *coordinator) nextResume(
 	inj := message.InjectionContent{
 		Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
 	}
+	backoffFirst := true
 	if netWait != nil && networkFailure(err) != "" {
 		waited, waitErr := netWait(ctx, err)
+		// The probe saw the network go down and come back, so there's
+		// nothing left to back off from.
+		backoffFirst = waited == 0
 		switch {
 		case errors.Is(waitErr, errNetworkWaitInterrupted):
 			inj.Reason = reason + ", resumed to deliver a message while waiting for the network"
@@ -197,8 +201,10 @@ func (c *coordinator) nextResume(
 		return inj, err
 	}
 	slog.Warn("Resuming after a transient failure", "reason", reason, "error", err)
-	if err := backoff(ctx, withProviderHint(err, c.backoffFor(budget.used))); err != nil {
-		return inj, err
+	if backoffFirst {
+		if err := backoff(ctx, withProviderHint(err, c.backoffFor(budget.used))); err != nil {
+			return inj, err
+		}
 	}
 	budget.used++
 	inj.Attempt, inj.MaxAttempts, inj.Reason = budget.used, limit, reason

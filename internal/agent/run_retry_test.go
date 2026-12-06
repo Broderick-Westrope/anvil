@@ -696,3 +696,20 @@ func TestTheBudgetForAnUnauthorizedSubagentStaysShort(t *testing.T) {
 	require.True(t, resp.IsError)
 	require.Equal(t, int32(unauthorizedResumes+1), runs.Load(), "a revoked key won't come back in 18 minutes")
 }
+
+func TestAShortOutageResumesWithoutBackoff(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Hour}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	netWait := func(context.Context, error) (time.Duration, error) { return 10 * time.Second, nil }
+	var calls []SessionAgentCall
+	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+		calls = append(calls, call)
+		return agentResultWithText("done"), nil
+	}
+
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused(), run, netWait)
+
+	require.NoError(t, err, "the probe saw the network go down and come back, so there's nothing to back off from")
+	require.Equal(t, 1, calls[0].Injections[0].Attempt, "a short outage still uses the budget")
+}
