@@ -103,7 +103,8 @@ func TestDialProbeReachesAListeningHost(t *testing.T) {
 
 	require.NoError(t, dialProbe(t.Context(), srv.URL))
 
-	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	var lc net.ListenConfig
+	closed, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	addr := closed.Addr().String()
 	require.NoError(t, closed.Close())
