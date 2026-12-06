@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
@@ -20,4 +21,12 @@ func (app *App) coordinatorOptions() []agent.CoordinatorOption {
 		opts = append(opts, agent.WithBackgroundTasks(app.jobs.store.InstanceID(), app.jobWaker.enabled.Load))
 	}
 	return opts
+}
+
+// adoptBackgroundCalls takes over dead processes' background task calls
+// through the current coordinator, which onboarding can replace.
+func (app *App) adoptBackgroundCalls(ctx context.Context) {
+	if coord := app.AgentCoordinator; coord != nil {
+		coord.AdoptBackgroundCalls(ctx)
+	}
 }

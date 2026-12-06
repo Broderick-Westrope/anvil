@@ -409,7 +409,6 @@ func TestEnableJobWake_AdoptsOrphanedBackgroundCallsAtOnce(t *testing.T) {
 		config: store, jobWaker: newJobWaker(jobevents.NewStore(nil), fakeSessions{}),
 		AgentCoordinator: rec, jobs: &jobLifecycle{}, globalCtx: t.Context(),
 	}
-	app.jobs.setOnTick(rec.AdoptBackgroundCalls)
 
 	app.EnableJobWake()
 
@@ -429,4 +428,18 @@ func TestJobWaker_AReservedResultHoldsBackShellWakes(t *testing.T) {
 
 	tries, _ := f.checkNow(t, topSession)
 	require.Zero(t, tries, "a wake now would deliver nothing and wake again at once")
+}
+
+func TestCoordinatorOptionsOfferBackgroundTasksOnlyWithJobPersistence(t *testing.T) {
+	t.Parallel()
+	app := &App{jobWaker: newJobWaker(jobevents.NewStore(nil), fakeSessions{})}
+	require.Len(t, app.coordinatorOptions(), 1)
+
+	app.jobs = newTestJobLifecycle(t, newTestJobQueries(t))
+	require.Len(t, app.coordinatorOptions(), 2)
+}
+
+func TestAdoptingBeforeTheCoordinatorExistsDoesNothing(t *testing.T) {
+	t.Parallel()
+	(&App{}).adoptBackgroundCalls(t.Context())
 }

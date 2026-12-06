@@ -639,9 +639,6 @@ func (app *App) InitOrchestratorAgent(ctx context.Context) error {
 		return err
 	}
 	app.jobWaker.setAgent(app.AgentCoordinator)
-	if app.jobs != nil {
-		app.jobs.setOnTick(app.AgentCoordinator.AdoptBackgroundCalls)
-	}
 	app.reviewCompleter.set(app.AgentCoordinator)
 	setupSubscriber(app.eventsCtx, app.serviceEventsWG, "subagent-steers", app.AgentCoordinator.SubscribeSubagentEvents, app.events)
 	return nil
@@ -713,6 +710,7 @@ func (app *App) EnableJobWake() {
 	// of dead ones, so the first pass waits for this rather than the
 	// next heartbeat.
 	if app.jobs != nil {
+		app.jobs.setOnTick(app.adoptBackgroundCalls)
 		app.jobs.tick(app.globalCtx)
 	}
 }

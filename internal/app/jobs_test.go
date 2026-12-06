@@ -1,11 +1,16 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -455,4 +460,83 @@ func TestJobLifecycle_AnExtraTickWaitsForTheOneRunning(t *testing.T) {
 	close(release)
 	l.Stop()
 	require.EqualValues(t, 1, passes.Load(), "one pass at a time")
+}
+
+func TestJobLifecycle_RecoversAnInstanceExactlyAtTheLiveWindow(t *testing.T) {
+	t.Parallel()
+
+	q := newTestJobQueries(t)
+	l := newTestJobLifecycle(t, q)
+	now := time.UnixMilli(time.Now().UnixMilli())
+	l.now = func() time.Time { return now }
+	insertInstance(t, q, "edge", now.Add(-jobstore.InstanceLiveWindow), deadPid(t))
+	job := insertRunningJob(t, q, "s", "edge")
+
+	require.NoError(t, l.Start(t.Context()))
+	t.Cleanup(func() { l.Close(context.Background()) })
+
+	rec, ok, err := l.store.Get(t.Context(), job)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, shell.EndInterrupted, rec.EndReason)
+	instances, err := q.ListAnvilInstances(t.Context())
+	require.NoError(t, err)
+	for _, inst := range instances {
+		require.NotEqual(t, "edge", inst.ID, "recovery removed the dead instance's row")
+	}
+}
+
+// failingHeartbeats lets the instance register, then fails every
+// heartbeat.
+type failingHeartbeats struct {
+	*db.Queries
+	registered atomic.Bool
+}
+
+func (q *failingHeartbeats) UpsertAnvilInstance(ctx context.Context, arg db.UpsertAnvilInstanceParams) error {
+	if q.registered.CompareAndSwap(false, true) {
+		return q.Queries.UpsertAnvilInstance(ctx, arg)
+	}
+	return errors.New("database is locked")
+}
+
+// heartbeatWarnings runs a lifecycle on q for a few beats and returns the
+// heartbeat warnings it logged. It swaps the default logger, so its
+// callers can't run in parallel.
+func heartbeatWarnings(t *testing.T, q db.Querier) string {
+	t.Helper()
+	var buf bytes.Buffer
+	var mu sync.Mutex
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.Write(p)
+	}), nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	l := newTestJobLifecycle(t, q)
+	l.heartbeatInterval = time.Millisecond
+	require.NoError(t, l.Start(t.Context()))
+	time.Sleep(50 * time.Millisecond)
+	l.Close(context.Background())
+	mu.Lock()
+	defer mu.Unlock()
+	var warnings []string
+	for line := range strings.SplitSeq(buf.String(), "\n") {
+		if strings.Contains(line, "Failed to record Anvil instance heartbeat") {
+			warnings = append(warnings, line)
+		}
+	}
+	return strings.Join(warnings, "\n")
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// Swaps the default logger, so not parallel.
+func TestJobLifecycle_WarnsOnlyWhenAHeartbeatFails(t *testing.T) {
+	require.Empty(t, heartbeatWarnings(t, newTestJobQueries(t)), "healthy heartbeats say nothing")
+	require.NotEmpty(t, heartbeatWarnings(t, &failingHeartbeats{Queries: newTestJobQueries(t)}))
 }

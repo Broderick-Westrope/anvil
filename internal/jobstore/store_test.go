@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -391,7 +392,12 @@ func TestStore_ForeignJobFollowsItsInstance(t *testing.T) {
 	require.NoError(t, q.UpsertAnvilInstance(t.Context(), db.UpsertAnvilInstanceParams{
 		ID: "live", Pid: int64(os.Getppid()), StartedAt: now.UnixMilli(), HeartbeatAt: now.UnixMilli(),
 	}))
-	live, gone := foreign("live"), foreign("gone")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
+	require.NoError(t, cmd.Run())
+	require.NoError(t, q.UpsertAnvilInstance(t.Context(), db.UpsertAnvilInstanceParams{
+		ID: "crashed", Pid: int64(cmd.Process.Pid), StartedAt: now.UnixMilli(), HeartbeatAt: now.UnixMilli(),
+	}))
+	live, gone, crashed := foreign("live"), foreign("gone"), foreign("crashed")
 
 	rec, ok, err := s.Get(t.Context(), live)
 	require.NoError(t, err)
@@ -403,4 +409,10 @@ func TestStore_ForeignJobFollowsItsInstance(t *testing.T) {
 	require.True(t, ok)
 	require.False(t, rec.Remote)
 	require.True(t, rec.Info.Done, "an instance with no row was interrupted")
+
+	rec, ok, err = s.Get(t.Context(), crashed)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.False(t, rec.Remote, "a row doesn't keep a dead instance alive")
+	require.True(t, rec.Info.Done)
 }
