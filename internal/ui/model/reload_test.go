@@ -176,6 +176,7 @@ func newReloadFixture(t *testing.T) *reloadFixture {
 	f := &reloadFixture{ws: &reloadWorkspace{ready: true}, dir: reload.Dir(t.TempDir())}
 	u := newTestUI()
 	u.com.Workspace = f.ws
+	u.queue = newQueueControls(uiHost{u}, u.com, f.ws)
 	u.keyMap = DefaultKeyMap()
 	u.dialog = dialog.NewOverlay()
 	sty := u.com.Styles.Attachments
@@ -653,7 +654,6 @@ func TestReloadAttachmentSurvivesRefusalAndCancel(t *testing.T) {
 func TestReloadCarriesParkedItemsWithoutTheirAttachments(t *testing.T) {
 	t.Parallel()
 	f := newReloadFixture(t)
-	f.u.queue = newQueueControls(uiHost{f.u}, f.u.com, nil)
 	f.u.queue.parked["sess-1"] = []agent.QueuedInput{{Text: "later", Skills: []string{"go-style"}}}
 	f.u.queue.parked["other"] = []agent.QueuedInput{{
 		Text:        "with a picture",
@@ -703,7 +703,6 @@ func TestHandoffSkipsParkedItemsThatWereOnlyFiles(t *testing.T) {
 func TestReloadCarriesPausedQueuedPromptsAsParked(t *testing.T) {
 	t.Parallel()
 	f := newReloadFixture(t)
-	f.u.queue = newQueueControls(uiHost{f.u}, f.u.com, nil)
 	f.u.queue.parked["sess-1"] = []agent.QueuedInput{{Text: "later"}}
 	f.ws.queuedTotal = 2
 	f.ws.queuedBySession = map[string][]agent.QueuedItem{

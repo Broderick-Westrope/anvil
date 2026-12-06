@@ -229,6 +229,7 @@ func newUIFixture(t *testing.T) *uiFixture {
 	ws := newUITestWorkspace()
 	u := newTestUI()
 	u.com.Workspace = ws
+	u.queue = newQueueControls(uiHost{u}, u.com, ws)
 	u.keyMap = DefaultKeyMap()
 	u.dialog = dialog.NewOverlay()
 	sty := u.com.Styles.Attachments
