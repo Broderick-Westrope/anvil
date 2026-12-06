@@ -281,3 +281,18 @@ func TestFitHistoryOmitsOversizedImagesItCannotDecode(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, text.Text, output.Text)
 }
+
+func TestImageFitToolKeepsMetadataWhenItOmitsAnImage(t *testing.T) {
+	t.Parallel()
+	tool := fitToolImages([]fantasy.AgentTool{stepTool("shot", func(context.Context, int) fantasy.ToolResponse {
+		return fantasy.WithResponseMetadata(fantasy.NewImageResponse(tooLargePNG(t), "image/png"), map[string]string{"path": "huge.png"})
+	})})[0]
+
+	resp, err := tool.Run(t.Context(), fantasy.ToolCall{ID: "call_1", Name: "shot", Input: "{}"})
+
+	require.NoError(t, err)
+	require.Equal(t, "text", resp.Type)
+	require.Equal(t, "[Image omitted: 30000x30000 is too large to send]", resp.Content)
+	require.Empty(t, resp.Data)
+	require.JSONEq(t, `{"path":"huge.png"}`, resp.Metadata)
+}

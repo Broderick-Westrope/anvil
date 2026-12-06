@@ -19,16 +19,12 @@ import (
 // that can't be fitted goes out as text saying why, since an oversized
 // image sent as it is fails every later request in the session.
 
-// fitImage fits data when it is an image, reporting whether it changed.
-func fitImage(data []byte, mediaType string) ([]byte, string, bool, error) {
+// fitImage fits data when it is an image.
+func fitImage(data []byte, mediaType string) ([]byte, string, error) {
 	if len(data) == 0 || !strings.HasPrefix(mediaType, "image/") {
-		return data, mediaType, false, nil
+		return data, mediaType, nil
 	}
-	out, outType, err := imagefit.Fit(data, mediaType)
-	if err != nil {
-		return nil, "", true, err
-	}
-	return out, outType, outType != mediaType || !bytes.Equal(out, data), nil
+	return imagefit.Fit(data, mediaType)
 }
 
 func omittedImage(err error) string {
@@ -40,7 +36,7 @@ func omittedImage(err error) string {
 func fitAttachments(attachments []message.Attachment) []message.Attachment {
 	out := slices.Clone(attachments)
 	for i, attachment := range out {
-		data, mediaType, _, err := fitImage(attachment.Content, attachment.MimeType)
+		data, mediaType, err := fitImage(attachment.Content, attachment.MimeType)
 		if err != nil {
 			data, mediaType = []byte(omittedImage(err)), "text/plain"
 		}
@@ -67,7 +63,7 @@ func (t imageFitTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.T
 	if err != nil || len(resp.Data) == 0 {
 		return resp, err
 	}
-	data, mediaType, _, fitErr := fitImage(resp.Data, resp.MediaType)
+	data, mediaType, fitErr := fitImage(resp.Data, resp.MediaType)
 	if fitErr != nil {
 		omitted := fantasy.NewTextResponse(omittedImage(fitErr))
 		omitted.Metadata = resp.Metadata
@@ -104,11 +100,11 @@ func fitHistory(msgs []fantasy.Message) []fantasy.Message {
 
 func fitHistoryPart(part fantasy.MessagePart) (fantasy.MessagePart, bool) {
 	if file, ok := fantasy.AsMessagePart[fantasy.FilePart](part); ok {
-		data, mediaType, changed, err := fitImage(file.Data, file.MediaType)
+		data, mediaType, err := fitImage(file.Data, file.MediaType)
 		switch {
 		case err != nil:
 			return fantasy.TextPart{Text: omittedImage(err)}, true
-		case !changed:
+		case mediaType == file.MediaType && bytes.Equal(data, file.Data):
 			return part, false
 		}
 		file.Data, file.MediaType = data, mediaType
@@ -127,12 +123,12 @@ func fitHistoryPart(part fantasy.MessagePart) (fantasy.MessagePart, bool) {
 		result.Output = fantasy.ToolResultOutputContentText{Text: omittedImage(fmt.Errorf("decode base64: %w", err))}
 		return result, true
 	}
-	data, mediaType, changed, err := fitImage(raw, media.MediaType)
+	data, mediaType, err := fitImage(raw, media.MediaType)
 	switch {
 	case err != nil:
 		result.Output = fantasy.ToolResultOutputContentText{Text: omittedImage(err)}
 		return result, true
-	case !changed:
+	case mediaType == media.MediaType && bytes.Equal(data, raw):
 		return part, false
 	}
 	media.Data, media.MediaType = base64.StdEncoding.EncodeToString(data), mediaType
