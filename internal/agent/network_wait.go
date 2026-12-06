@@ -88,6 +88,16 @@ func (c *coordinator) networkWaiter(sessionID, endpoint string, interrupt <-chan
 	}
 }
 
+// providerEndpoint returns the base URL of agent's provider, or "" when
+// it isn't known.
+func (c *coordinator) providerEndpoint(agent SessionAgent) string {
+	if c.cfg == nil {
+		return ""
+	}
+	providerCfg, _ := c.cfg.Config().Providers.Get(agent.Model().ModelCfg.Provider)
+	return providerCfg.BaseURL
+}
+
 // dialProbe opens and closes a TCP connection to the host that requests to
 // endpoint go to first: the proxy from the environment when there is one,
 // else the endpoint's own host.

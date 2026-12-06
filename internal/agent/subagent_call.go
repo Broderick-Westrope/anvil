@@ -151,6 +151,9 @@ type taskCall struct {
 	output string
 	// recoveries names each transient failure the call resumed after.
 	recoveries []string
+	// resumes counts the resumes that used the budget: those that didn't
+	// wait for the network.
+	resumes int
 	// costCall is the call charged the child's cost: id for task calls,
 	// "" for callers without call links.
 	costCall string
@@ -443,18 +446,35 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 			continue
 		}
 		retry, reason := classifyRunFailure(ctx, runErr)
-		resumes := len(tc.recoveries)
-		if !retry || resumes >= maxTransientResumes || tc.params.AgentType == "" {
+		if !retry || tc.params.AgentType == "" {
 			return tc.failure(ctx, runErr)
 		}
-		if err := waitBeforeResume(ctx, tc.lease, withProviderHint(runErr, c.backoffFor(resumes))); err != nil {
-			return tc.failure(ctx, err)
+		var waited time.Duration
+		if networkFailure(runErr) != "" {
+			wait := c.networkWaiter(sessionID, c.providerEndpoint(tc.params.Agent), tc.lease.wake)
+			if waited, err = wait(ctx); err != nil {
+				return tc.failure(ctx, err)
+			}
+		}
+		inj := message.InjectionContent{
+			Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
+		}
+		if waited > 0 {
+			// The outage was the problem, not the call, so this resume
+			// is free.
+			inj.Reason = fmt.Sprintf("%s, network back after %s", reason, waited.Round(time.Second))
+		} else {
+			if tc.resumes >= maxTransientResumes {
+				return tc.failure(ctx, runErr)
+			}
+			if err := waitBeforeResume(ctx, tc.lease, withProviderHint(runErr, c.backoffFor(tc.resumes))); err != nil {
+				return tc.failure(ctx, err)
+			}
+			tc.resumes++
+			inj.Attempt, inj.MaxAttempts, inj.Reason = tc.resumes, maxTransientResumes, reason
 		}
 		tc.recoveries = append(tc.recoveries, reason)
-		next = tc.injection(message.InjectionContent{
-			Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
-			Attempt: resumes + 1, MaxAttempts: maxTransientResumes, Reason: reason,
-		})
+		next = tc.injection(inj)
 	}
 }
 

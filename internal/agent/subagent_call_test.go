@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"regexp"
 	"strings"
 	"sync"
@@ -156,6 +158,37 @@ func TestTransientFailuresStopAfterTwoResumes(t *testing.T) {
 	require.Contains(t, resp.Content, "overloaded")
 	require.Contains(t, resp.Content, "after 3 attempts")
 	require.Regexp(t, subagentIDLine, resp.Content)
+}
+
+func TestNetworkOutagesDontUseUpASubagentsResumes(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	c := newTestCoordinator(t, env, testProvider, config.ProviderConfig{ID: testProvider, BaseURL: "https://provider.test"})
+	c.retryDelays = []time.Duration{time.Millisecond}
+	c.networkWaitDelays = []time.Duration{time.Millisecond}
+	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	var probes atomic.Int32
+	c.probeNetwork = func(_ context.Context, endpoint string) error {
+		require.Equal(t, "https://provider.test", endpoint)
+		if probes.Add(1)%2 == 1 {
+			return errors.New("no route to host")
+		}
+		return nil
+	}
+	var runs atomic.Int32
+	agent := newMockAgent(testProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		if runs.Add(1) <= 3 {
+			return nil, fmt.Errorf("stream: %w", &net.DNSError{Err: "no such host", Name: "provider.test", IsNotFound: true})
+		}
+		return agentResultWithText("recovered output"), nil
+	})
+
+	resp, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
+
+	require.NoError(t, err)
+	require.False(t, resp.IsError, resp.Content)
+	require.Equal(t, int32(4), runs.Load())
 }
 
 func TestPermanentFailuresAreNotRetried(t *testing.T) {
