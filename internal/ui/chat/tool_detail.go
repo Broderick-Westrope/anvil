@@ -443,9 +443,10 @@ type toolDetailParamItem struct {
 	key      string
 	value    any
 	filePath string
-	// syntax names the language of the value itself, as a file name the
-	// highlighter matches, so even a one-line value is coloured. Empty
-	// when only a multi-line value is highlighted, by filePath.
+	// syntax is a file name for the value's own language, such as
+	// "command.sh" for a bash command, so even a one-line value is
+	// coloured. When it's empty, only a multi-line value is coloured,
+	// in filePath's language.
 	syntax     string
 	toolCallID string
 	expanded   bool
