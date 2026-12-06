@@ -20,6 +20,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/ui/autocomplete"
 	"github.com/Broderick-Westrope/anvil/internal/ui/chat"
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
+	"github.com/Broderick-Westrope/anvil/internal/ui/notification"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
@@ -37,6 +38,13 @@ type fakeHost struct {
 	chatItems []chat.MessageItem
 	// quitOpens counts the quit dialogs a feature asked for.
 	quitOpens int
+	// notified are the desktop notifications a feature sent.
+	notified []notification.Notification
+}
+
+func (h *fakeHost) Notify(n notification.Notification) tea.Cmd {
+	h.notified = append(h.notified, n)
+	return nil
 }
 
 func (*fakeHost) InvalidateDiagrams()        {}

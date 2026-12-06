@@ -625,14 +625,15 @@ func (c *coordinator) admit(ctx context.Context) (release func(), err error) {
 // with nobody waiting on its result, failed.
 func (c *coordinator) reportUnwatchedError(sessionID string, err error) {
 	slog.Warn("Queued run failed", "session", sessionID, "error", err)
-	if c.notify == nil {
-		return
-	}
-	var title string
-	if sess, getErr := c.sessions.Get(context.Background(), sessionID); getErr == nil {
-		title = sess.Title
-	}
-	c.notify.Publish(pubsub.CreatedEvent, notify.Notification{SessionID: sessionID, SessionTitle: title, Type: notify.TypeRunFailed, Error: err.Error()})
+	c.publishRunFailed(context.Background(), sessionID, err)
+}
+
+// publishRunFailed tells the UI that a run in sessionID failed with err
+// and is waiting for the user.
+func (c *coordinator) publishRunFailed(ctx context.Context, sessionID string, err error) {
+	c.publishSure(ctx, notify.Notification{
+		SessionID: sessionID, SessionTitle: c.sessionTitle(ctx, sessionID), Type: notify.TypeRunFailed, Error: err.Error(),
+	})
 }
 
 // Pause stops new top-level runs from being admitted and waits for active
@@ -893,9 +894,13 @@ func (c *coordinator) reportFailure(ctx context.Context, sessionID string, err e
 		errors.Is(err, ErrRequestCancelled) || errors.Is(err, ErrSessionBusy) {
 		return
 	}
-	c.publishSure(ctx, notify.Notification{
-		SessionID: sessionID, SessionTitle: c.sessionTitle(ctx, sessionID), Type: notify.TypeAgentFailed, Detail: err.Error(),
-	})
+	// Admission reports a user turn it started itself once the turn ends
+	// (reportUnwatchedError), so reporting it here too would say it twice.
+	if owner, ok := ctx.Value(ownerKey{}).(*submissionOwner); ok && owner.unwatched && owner.userTurn {
+		return
+	}
+	slog.Warn("Run failed", "session", sessionID, "error", err)
+	c.publishRunFailed(ctx, sessionID, err)
 }
 
 // RunWake implements Coordinator.

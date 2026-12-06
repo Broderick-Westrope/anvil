@@ -502,6 +502,7 @@ func New(com *common.Common, initialSessionID string, continueLast bool) *UI {
 	ui.features.register(newSubagentCalls())
 	ui.features.register(newBackgroundTasksFeature(uiHost{ui}, com.Workspace))
 	ui.features.register(newSessionIDCopy(uiHost{ui}, com))
+	ui.features.register(newAwayNotices(uiHost{ui}))
 
 	// Initialize slash-command autocomplete.
 	ui.slashAC = autocomplete.New(nil, 10)
@@ -5834,28 +5835,6 @@ func (m *UI) handlePermissionNotification(notification permission.PermissionNoti
 	}
 }
 
-// failureNotificationWidth is the longest a failed turn's desktop
-// notification gets.
-const failureNotificationWidth = 200
-
-// networkWaitTTL keeps the waiting-for-the-network warning up until the
-// network comes back, which replaces it.
-const networkWaitTTL = 7 * 24 * time.Hour
-
-// networkWaitMsg is the warning that a session is waiting for the network.
-// It stays up until the wait ends, however long that is.
-func networkWaitMsg(sessionTitle string) util.InfoMsg {
-	where := ""
-	if sessionTitle != "" {
-		where = fmt.Sprintf(" in %q", sessionTitle)
-	}
-	return util.InfoMsg{
-		Type: util.InfoTypeWarn,
-		Msg:  "Lost the network" + where + ". Anvil resumes on its own once it's back; esc stops it.",
-		TTL:  networkWaitTTL,
-	}
-}
-
 // handleAgentNotification translates domain agent events into desktop
 // notifications using the UI notification backend.
 func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
@@ -5872,40 +5851,6 @@ func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
 			return util.ReportError(errors.New(n.Error))
 		}
 		return util.ReportError(fmt.Errorf("%s: %s", n.SessionTitle, n.Error))
-	case notify.TypeAgentFailed:
-		// Provider errors can carry a whole response body.
-		text := fmt.Sprintf("Turn failed in %q: %s", n.SessionTitle, strings.Join(strings.Fields(n.Detail), " "))
-		return m.sendNotification(notification.Notification{
-			Title:   "Anvil needs you",
-			Message: ansi.Truncate(text, failureNotificationWidth, "…"),
-		})
-	case notify.TypeNetworkWait:
-		// Each showing starts an expiry timer, so a repeat only brings
-		// the warning back after something replaced it.
-		if m.status.msg == networkWaitMsg(n.SessionTitle) {
-			return nil
-		}
-		return util.CmdHandler(networkWaitMsg(n.SessionTitle))
-	case notify.TypeNetworkBack:
-		// Only over this session's own warning, not another's still
-		// waiting.
-		if m.status.msg != networkWaitMsg(n.SessionTitle) {
-			return nil
-		}
-		return util.ReportInfo("The network is back. Resuming.")
-	case notify.TypeNetworkStuck:
-		return m.sendNotification(notification.Notification{
-			Title:   "Anvil can't reach " + n.Detail,
-			Message: fmt.Sprintf("%q is still waiting. Check the network, or the provider's URL if the network is fine.", n.SessionTitle),
-		})
-	case notify.TypeRetryWait:
-		return util.CmdHandler(util.InfoMsg{
-			Type: util.InfoTypeWarn,
-			Msg:  fmt.Sprintf("The provider failed in %q. Retrying in %s.", n.SessionTitle, n.Wait.Round(time.Second)),
-			TTL:  n.Wait,
-		})
-	case notify.TypeNetworkWaitStopped:
-		return util.CmdHandler(util.ClearStatusMsg{Of: networkWaitMsg(n.SessionTitle)})
 	default:
 		return nil
 	}

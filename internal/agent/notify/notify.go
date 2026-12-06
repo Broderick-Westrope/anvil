@@ -11,8 +11,9 @@ type Type string
 const (
 	// TypeAgentFinished indicates the agent has completed its turn.
 	TypeAgentFinished Type = "agent_finished"
-	// TypeRunFailed indicates a run nobody was waiting on failed, such as
-	// a queued prompt started by resuming the queue.
+	// TypeRunFailed indicates a run failed in a way Anvil couldn't recover
+	// from on its own, so it waits for the user: a turn, a queued prompt
+	// started by resuming the queue, a wake or a compaction continuation.
 	TypeRunFailed Type = "run_failed"
 	// TypeNetworkWait indicates a run lost the network and is waiting for
 	// it to come back before resuming on its own.
@@ -30,9 +31,6 @@ const (
 	// provider, Detail, to answer. The network may be fine and the
 	// provider down, or its URL wrong.
 	TypeNetworkStuck Type = "network_stuck"
-	// TypeAgentFailed indicates a turn ended in a failure Anvil couldn't
-	// recover from on its own, so it waits for the user.
-	TypeAgentFailed Type = "agent_failed"
 )
 
 // Notification represents a domain event published by the agent.
@@ -43,8 +41,7 @@ type Notification struct {
 	ProviderID   string
 	// Error is the failure, for TypeRunFailed.
 	Error string
-	// Detail says what went wrong, for TypeAgentFailed, or which host
-	// doesn't answer, for TypeNetworkStuck.
+	// Detail is the host that doesn't answer, for TypeNetworkStuck.
 	Detail string
 	// Wait is how long until the retry, for TypeRetryWait.
 	Wait time.Duration

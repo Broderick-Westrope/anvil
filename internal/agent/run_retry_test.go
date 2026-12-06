@@ -578,9 +578,9 @@ func TestRunReportsATurnThatEndedInFailure(t *testing.T) {
 			select {
 			case ev := <-events:
 				require.True(t, tc.wantReport, "unexpected report %+v", ev.Payload)
-				require.Equal(t, notify.TypeAgentFailed, ev.Payload.Type)
+				require.Equal(t, notify.TypeRunFailed, ev.Payload.Type)
 				require.Equal(t, "s", ev.Payload.SessionID)
-				require.Equal(t, badRequest.Error(), ev.Payload.Detail)
+				require.Equal(t, badRequest.Error(), ev.Payload.Error)
 			case <-time.After(200 * time.Millisecond):
 				require.False(t, tc.wantReport, "the failure wasn't reported")
 			}
@@ -712,4 +712,36 @@ func TestAShortOutageResumesWithoutBackoff(t *testing.T) {
 
 	require.NoError(t, err, "the probe saw the network go down and come back, so there's nothing to back off from")
 	require.Equal(t, 1, calls[0].Injections[0].Attempt, "a short outage still uses the budget")
+}
+
+func TestAQueuedPromptsFailureIsReportedOnce(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	c, _ := newReloadTestCoordinator(t, env)
+	broker := pubsub.NewBroker[notify.Notification]()
+	t.Cleanup(broker.Shutdown)
+	events := broker.Subscribe(t.Context())
+	c.notify = broker
+	badRequest := &fantasy.ProviderError{StatusCode: http.StatusBadRequest, Title: "bad request"}
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		return nil, badRequest
+	}))
+	release, err := c.Hold(t.Context(), []string{"s"})
+	require.NoError(t, err)
+	_, err = c.Run(t.Context(), "s", "hi")
+	require.NoError(t, err, "the prompt queues behind the hold")
+
+	release()
+
+	var got []notify.Type
+	timeout := time.After(500 * time.Millisecond)
+	for done := false; !done; {
+		select {
+		case ev := <-events:
+			got = append(got, ev.Payload.Type)
+		case <-timeout:
+			done = true
+		}
+	}
+	require.Equal(t, []notify.Type{notify.TypeRunFailed}, got)
 }
