@@ -152,3 +152,60 @@ func TestAFollowUpAtTheEndKeepsTheEarlierResult(t *testing.T) {
 	require.Contains(t, resp.Content, "The full review.", "the report the follow-up arrived after isn't lost")
 	require.Contains(t, resp.Content, "Tests look fine.")
 }
+
+func TestRunningElsewhereOnlyCountsThisChildsLiveCallsInOtherProcesses(t *testing.T) {
+	t.Parallel()
+	const childID = "msg-1$$call-1"
+	tests := map[string]struct {
+		rowID, instanceID string
+		pid               int
+		finished          bool
+		refused           bool
+	}{
+		"running in another process": {rowID: childID, instanceID: "other", pid: os.Getppid(), refused: true},
+		"another child's call":       {rowID: "msg-2$$call-2", instanceID: "other", pid: os.Getppid()},
+		"a finished call":            {rowID: childID, instanceID: "other", pid: os.Getppid(), finished: true},
+		"this process's call":        {rowID: childID, instanceID: testInstanceID, pid: os.Getpid()},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, env, parent, _ := newBackgroundCoordinator(t)
+			id, _ := backgroundRow(t, env, parent.ID, tt.rowID, tt.instanceID, tt.pid)
+			if tt.finished {
+				_, err := env.sessions.EndBackgroundSubagentCall(t.Context(), id, tt.instanceID, session.SubagentCallCompleted, "done")
+				require.NoError(t, err)
+			}
+
+			got := c.runningElsewhere(t.Context(), childID, "fixer-1")
+			require.Equal(t, tt.refused, got != "", got)
+		})
+	}
+}
+
+func TestResumeWaitingForAFinalisingChildEndsWithItsContext(t *testing.T) {
+	t.Parallel()
+	c, env, parent := newSubagentCallCoordinator(t)
+	agent := newMockAgent(testProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		return agentResultWithText("done"), nil
+	})
+	_, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
+	require.NoError(t, err)
+	call, err := env.sessions.GetSubagentCall(t.Context(), "msg-1$$call-1")
+	require.NoError(t, err)
+	sub, err := env.sessions.GetSubagentByHandle(t.Context(), parent.ID, "fixer-"+session.HashID(call.SessionID)[:4])
+	require.NoError(t, err)
+	lease, err := c.leases.acquire(call.SessionID, "", "msg-x$$call-x", func(error) {})
+	require.NoError(t, err)
+	lease.finalise()
+	t.Cleanup(func() { c.leases.release(lease) })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	resume := fixerParams(parent.ID, "call-2", agent)
+	resume.Resume = &sub
+	resp, err := c.runSubAgent(ctx, resume)
+	require.NoError(t, err)
+	require.True(t, resp.IsError)
+	require.Equal(t, "Cancelled while waiting for subagent "+sub.Handle+" to finish.", resp.Content)
+}

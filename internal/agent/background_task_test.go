@@ -1,9 +1,12 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -385,4 +388,55 @@ func TestBackgroundRequesterNamesTheNearestBackgroundAncestor(t *testing.T) {
 	require.Equal(t, handle, c.BackgroundRequester(nested), "found from memory, without reading sessions")
 	require.Empty(t, c.BackgroundRequester(parent.ID))
 	close(release)
+}
+
+func TestRunningBackgroundTasksOfOneParent(t *testing.T) {
+	t.Parallel()
+	var calls backgroundCalls
+	now := time.Now()
+	older := BackgroundTask{CallID: "call-1", ParentSessionID: "parent-1", StartedAt: now.Add(-time.Minute)}
+	newer := BackgroundTask{CallID: "call-2", ParentSessionID: "parent-2", StartedAt: now}
+	require.NoError(t, calls.add(&backgroundCall{BackgroundTask: newer}))
+	require.NoError(t, calls.add(&backgroundCall{BackgroundTask: older}))
+
+	require.Equal(t, []BackgroundTask{older, newer}, calls.tasks(""), "every parent's, oldest first")
+	require.Equal(t, []BackgroundTask{newer}, calls.tasks("parent-2"))
+}
+
+func TestBackgroundEndWriteTriesFirstWithoutWaiting(t *testing.T) {
+	t.Parallel()
+	c, env, parent, _ := newBackgroundCoordinator(t)
+	c.endRowDelay = time.Hour
+	id, _ := backgroundRow(t, env, parent.ID, "msg-1$$call-1", testInstanceID, os.Getpid())
+
+	won := make(chan bool, 1)
+	go func() {
+		ok, _ := c.endBackgroundRow(t.Context(), &taskCall{id: id}, session.SubagentCallCompleted, "done")
+		won <- ok
+	}()
+	select {
+	case ok := <-won:
+		require.True(t, ok)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first write waited out the retry delay")
+	}
+}
+
+// TestBackgroundEndWriteLogsEachFailedAttempt captures slog, so it must not
+// run in parallel.
+func TestBackgroundEndWriteLogsEachFailedAttempt(t *testing.T) {
+	c, env, parent, _ := newBackgroundCoordinator(t)
+	c.sessions = &flakyEnds{Service: c.sessions, fails: 2}
+	id, _ := backgroundRow(t, env, parent.ID, "msg-1$$call-1", testInstanceID, os.Getpid())
+	var logs bytes.Buffer
+	logger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(logger) })
+
+	won, err := c.endBackgroundRow(t.Context(), &taskCall{id: id}, session.SubagentCallCompleted, "done")
+	require.NoError(t, err)
+	require.True(t, won)
+	require.Contains(t, logs.String(), "attempt=1 ")
+	require.Contains(t, logs.String(), "attempt=2 ")
+	require.NotContains(t, logs.String(), "attempt=3 ", "the third attempt landed")
 }

@@ -251,22 +251,23 @@ func (c *coordinator) acquireOrFollowUp(ctx context.Context, tc *taskCall, child
 			// tool call ID gets here.
 			return nil, fantasy.NewTextErrorResponse("This task call is already running.")
 		}
+		// A lease released since the acquire leaves nothing to wait for, so
+		// the next acquire takes the child.
 		running := c.leases.get(childID)
-		if running == nil {
-			continue
-		}
-		if running.followUp(tc.params.Prompt) == nil {
-			return nil, fantasy.NewTextResponse(fmt.Sprintf(
-				"Subagent %s is still running, so your message was queued for it. It reads the message at its next step, and its result will show what it did with it.\n\nsubagent_id: %s",
-				tc.handle, tc.handle))
-		}
-		select {
-		case <-running.done:
-		case <-ctx.Done():
-			return nil, fantasy.NewTextErrorResponse("Cancelled while waiting for subagent " + tc.handle + " to finish.")
-		case <-time.After(followUpFinalisingWait):
-			return nil, fantasy.NewTextErrorResponse(fmt.Sprintf(
-				"Subagent %s is finishing; resume it after its result arrives.\n\nsubagent_id: %s", tc.handle, tc.handle))
+		if running != nil {
+			if running.followUp(tc.params.Prompt) == nil {
+				return nil, fantasy.NewTextResponse(fmt.Sprintf(
+					"Subagent %s is still running, so your message was queued for it. It reads the message at its next step, and its result will show what it did with it.\n\nsubagent_id: %s",
+					tc.handle, tc.handle))
+			}
+			select {
+			case <-running.done:
+			case <-ctx.Done():
+				return nil, fantasy.NewTextErrorResponse("Cancelled while waiting for subagent " + tc.handle + " to finish.")
+			case <-time.After(followUpFinalisingWait):
+				return nil, fantasy.NewTextErrorResponse(fmt.Sprintf(
+					"Subagent %s is finishing; resume it after its result arrives.\n\nsubagent_id: %s", tc.handle, tc.handle))
+			}
 		}
 	}
 }

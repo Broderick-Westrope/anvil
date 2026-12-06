@@ -60,13 +60,9 @@ func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID s
 		MessageType:     message.MessageTypeJobEvent,
 		ParentMessageID: parentID,
 	}, func(ctx context.Context, tx *sql.Tx) ([]message.ContentPart, error) {
-		var won []string
-		if len(callIDs) > 0 {
-			var err error
-			won, err = a.sessions.ClaimSubagentNotices(ctx, tx, callIDs, time.Now())
-			if err != nil {
-				return nil, err
-			}
+		won, err := a.sessions.ClaimSubagentNotices(ctx, tx, callIDs, time.Now())
+		if err != nil {
+			return nil, err
 		}
 		delivered := slices.DeleteFunc(slices.Clone(results), func(r jobevents.ChildResult) bool {
 			return !slices.Contains(won, r.CallID)

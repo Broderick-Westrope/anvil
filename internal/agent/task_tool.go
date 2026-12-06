@@ -97,10 +97,7 @@ func (c *coordinator) runTask(callerName string, callerDepth int) func(context.C
 		}
 
 		// Truncate the prompt for logging.
-		promptSummary := params.Prompt
-		if len(promptSummary) > 100 {
-			promptSummary = promptSummary[:100]
-		}
+		promptSummary := params.Prompt[:min(len(params.Prompt), 100)]
 		slog.Info("Delegating to agent",
 			"agent", params.SubagentType,
 			"depth", targetDepth,
