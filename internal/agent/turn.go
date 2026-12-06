@@ -145,7 +145,8 @@ func (t *turn) newAgent(agentTools []fantasy.AgentTool, systemPrompt string) fan
 // the turn, and has the images it returns fitted to imagefit.MaxSide.
 func (t *turn) stepTools(agentTools []fantasy.AgentTool) []fantasy.AgentTool {
 	guarded := guardSecretPlaceholders(agentTools, t.a.secrets)
-	return withCachedLastTool(t.timed(fitToolImages(wrapToolsWithErrorResults(guarded))), t.a.getCacheControlOptions())
+	fitted := fitToolImages(wrapToolsWithErrorResults(guarded))
+	return withCachedLastTool(t.timed(fitted), t.a.getCacheControlOptions())
 }
 
 // withCachedLastTool returns a copy of agentTools whose last tool carries
