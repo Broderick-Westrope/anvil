@@ -131,9 +131,10 @@ result.
 
 - **Transient failures retry on their own.** If a run ends on an
   overloaded provider, a rate limit, a lost connection or an expired
-  login, Anvil waits (5s, 30s, 2, 5 and then 10 minutes, or longer if the
-  provider asks, up to 2 minutes) and continues the same session up to
-  five times. When the network itself is down, Anvil waits for it to
+  login, Anvil waits (5s, 30s, then 2, 5 and 10 minutes, or what the
+  provider asks for when that's longer, up to a 2-minute ask) and
+  continues the same session up to five times, twice for an expired
+  login. When the network itself is down, Anvil waits for it to
   come back, however long that takes, and that resume doesn't count
   toward the five. The result says when that happened. Bad requests, tool
   errors and anything else that would fail the same way again are

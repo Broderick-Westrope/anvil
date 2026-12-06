@@ -222,14 +222,14 @@ func sleepCtx(ctx context.Context, delay time.Duration) error {
 const maxRetryDelay = 2 * time.Minute
 
 // withProviderHint returns how long to wait before resuming after err:
-// base, or the provider's retry hint when it asks for longer, up to
-// maxRetryDelay.
+// base, or the provider's retry hint when it asks for longer. The cap,
+// maxRetryDelay, applies to the hint, never to base.
 func withProviderHint(err error, base time.Duration) time.Duration {
 	var providerErr *fantasy.ProviderError
 	if !errors.As(err, &providerErr) {
 		return base
 	}
-	return min(max(base, retryHint(providerErr.ResponseHeaders)), maxRetryDelay)
+	return max(base, retryHint(providerErr.ResponseHeaders))
 }
 
 // retryHint returns the wait a provider asks for, no longer than
