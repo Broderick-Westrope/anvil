@@ -35,10 +35,11 @@ const (
 
 // waitForNetwork returns once the provider at endpoint accepts a
 // connection, reporting how long it waited: zero when it was reachable at
-// the first probe. It calls onWait once, when the first probe fails. A
-// signal on interrupt ends the wait early with no error, so a steer can be
-// delivered. An empty endpoint can't be probed and counts as reachable.
-func (c *coordinator) waitForNetwork(ctx context.Context, endpoint string, interrupt <-chan struct{}, onWait func()) (time.Duration, error) {
+// the first probe. It calls onDown after each probe that fails. A signal
+// on interrupt ends the wait early with errNetworkWaitInterrupted, so a
+// steer can be delivered. An empty endpoint can't be probed and counts as
+// reachable.
+func (c *coordinator) waitForNetwork(ctx context.Context, endpoint string, interrupt <-chan struct{}, onDown func()) (time.Duration, error) {
 	if endpoint == "" {
 		return 0, nil
 	}
@@ -63,8 +64,8 @@ func (c *coordinator) waitForNetwork(ctx context.Context, endpoint string, inter
 			}
 			return max(time.Now().Round(0).Sub(start), time.Nanosecond), nil
 		}
-		if attempt == 0 && onWait != nil {
-			onWait()
+		if onDown != nil {
+			onDown()
 		}
 		timer := time.NewTimer(delays[min(attempt, len(delays)-1)])
 		select {
@@ -73,31 +74,55 @@ func (c *coordinator) waitForNetwork(ctx context.Context, endpoint string, inter
 			return time.Now().Round(0).Sub(start), ctx.Err()
 		case <-interrupt:
 			timer.Stop()
-			return max(time.Now().Round(0).Sub(start), time.Nanosecond), nil
+			return time.Now().Round(0).Sub(start), errNetworkWaitInterrupted
 		case <-timer.C:
 		}
 	}
 }
 
 // networkWaiter returns the wait for a run in sessionID whose provider is
-// at endpoint. It tells the UI when the wait starts, since the session
-// looks stuck until the network comes back, and when it ends.
+// at endpoint. It tells the UI the session is waiting after every failed
+// probe, so the warning comes back if another message replaced it, and
+// tells it when the wait ends, whether the network came back or not.
 func (c *coordinator) networkWaiter(sessionID, endpoint string, interrupt <-chan struct{}) func(context.Context) (time.Duration, error) {
-	publish := func(kind notify.Type) {
-		if c.notify != nil {
-			c.notify.Publish(pubsub.CreatedEvent, notify.Notification{SessionID: sessionID, Type: kind})
-		}
-	}
 	return func(ctx context.Context) (time.Duration, error) {
+		var title string
+		down := false
 		waited, err := c.waitForNetwork(ctx, endpoint, interrupt, func() {
-			slog.Warn("Waiting for the network before resuming", "session_id", sessionID, "endpoint", endpoint)
-			publish(notify.TypeNetworkWait)
+			if !down {
+				down = true
+				slog.Warn("Waiting for the network before resuming", "session_id", sessionID, "endpoint", endpoint)
+				title = c.sessionTitle(ctx, sessionID)
+			}
+			c.publishNetwork(sessionID, title, notify.TypeNetworkWait)
 		})
-		if waited > 0 && err == nil {
-			publish(notify.TypeNetworkBack)
+		switch {
+		case !down:
+		case err == nil:
+			c.publishNetwork(sessionID, title, notify.TypeNetworkBack)
+		default:
+			c.publishNetwork(sessionID, title, notify.TypeNetworkWaitStopped)
 		}
 		return waited, err
 	}
+}
+
+func (c *coordinator) publishNetwork(sessionID, title string, kind notify.Type) {
+	if c.notify != nil {
+		c.notify.Publish(pubsub.CreatedEvent, notify.Notification{SessionID: sessionID, SessionTitle: title, Type: kind})
+	}
+}
+
+// sessionTitle returns sessionID's title, or "" when it can't be read.
+func (c *coordinator) sessionTitle(ctx context.Context, sessionID string) string {
+	if c.sessions == nil {
+		return ""
+	}
+	sess, err := c.sessions.Get(context.WithoutCancel(ctx), sessionID)
+	if err != nil {
+		return ""
+	}
+	return sess.Title
 }
 
 // defaultEndpoints are where a provider type's SDK sends requests when its

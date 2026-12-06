@@ -48,7 +48,7 @@ func TestWaitForNetworkWaitsUntilTheProviderAnswers(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, waited)
 	require.Equal(t, 4, probes)
-	require.Equal(t, 1, reports, "the wait is reported once, not on every probe")
+	require.Equal(t, 3, reports, "every failed probe is reported")
 }
 
 func TestWaitForNetworkSkipsAnUnknownEndpoint(t *testing.T) {
@@ -96,7 +96,7 @@ func TestWaitForNetworkEndsEarlyOnInterrupt(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		require.NoError(t, err, "a steer ends the wait so it can be delivered")
+		require.ErrorIs(t, err, errNetworkWaitInterrupted, "a steer ends the wait so it can be delivered")
 	case <-time.After(10 * time.Second):
 		t.Fatal("the wait didn't end on interrupt")
 	}
@@ -174,8 +174,41 @@ func TestNetworkWaiterReportsTheWaitAndTheReturn(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Positive(t, waited)
+	got := collectTypes(t, events, 2)
+	require.Equal(t, []notify.Type{notify.TypeNetworkWait, notify.TypeNetworkBack}, got)
+}
+
+func TestNetworkWaiterRepeatsTheWaitAndSaysWhenItStops(t *testing.T) {
+	t.Parallel()
+	broker := pubsub.NewBroker[notify.Notification]()
+	t.Cleanup(broker.Shutdown)
+	events := broker.Subscribe(t.Context())
+	ctx, cancel := context.WithCancel(t.Context())
+	var probes int
+	c := &coordinator{
+		notify:            broker,
+		networkWaitDelays: []time.Duration{time.Millisecond},
+		probeNetwork: func(context.Context, string) error {
+			probes++
+			if probes == 3 {
+				cancel()
+			}
+			return errors.New("down")
+		},
+	}
+
+	_, err := c.networkWaiter("s", "https://api.example.com", nil)(ctx)
+
+	require.ErrorIs(t, err, context.Canceled)
+	got := collectTypes(t, events, 4)
+	require.Equal(t, []notify.Type{notify.TypeNetworkWait, notify.TypeNetworkWait, notify.TypeNetworkWait, notify.TypeNetworkWaitStopped}, got,
+		"repeating the wait keeps it on screen after another message replaces it")
+}
+
+func collectTypes(t *testing.T, events <-chan pubsub.Event[notify.Notification], n int) []notify.Type {
+	t.Helper()
 	var got []notify.Type
-	for range 2 {
+	for range n {
 		select {
 		case ev := <-events:
 			require.Equal(t, "s", ev.Payload.SessionID)
@@ -184,5 +217,5 @@ func TestNetworkWaiterReportsTheWaitAndTheReturn(t *testing.T) {
 			t.Fatalf("got only %v", got)
 		}
 	}
-	require.Equal(t, []notify.Type{notify.TypeNetworkWait, notify.TypeNetworkBack}, got)
+	return got
 }

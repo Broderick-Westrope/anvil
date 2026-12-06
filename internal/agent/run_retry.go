@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -127,20 +128,46 @@ func networkFailure(err error) string {
 	return ""
 }
 
+// unauthorizedResumes caps the resumes after a 401, which a refreshed
+// token fixes at once or a revoked key never does.
+const unauthorizedResumes = 2
+
+// maxFreeResumes caps the resumes after network outages in one run, so a
+// network that keeps dropping can't resume it forever.
+const maxFreeResumes = 20
+
+// defaultMinOutage is how long the network has to be down for a resume
+// after it to be free. A shorter blip, as on a flapping network, uses the
+// budget like any other transient failure.
+const defaultMinOutage = time.Minute
+
+// errNetworkWaitInterrupted ends a wait for the network early, so a steer
+// can be delivered.
+var errNetworkWaitInterrupted = errors.New("network wait interrupted")
+
+// resumeBudget counts one run's resumes.
+type resumeBudget struct {
+	// used counts the resumes that used maxTransientResumes.
+	used int
+	// free counts the resumes after a network outage.
+	free int
+}
+
 // nextResume waits until a run that failed transiently with err may
 // resume, and returns the harness message it resumes with. After a network
 // failure it first calls netWait, when set, which returns once the
-// provider is reachable. A resume that had to wait for the network is
-// free: the outage, not the run, was the problem, however long it lasted.
-// Any other resume waits out backoff and uses one of the run's
-// maxTransientResumes, counted in resumes; when none are left it returns
-// err itself, so the run ends with its own failure. Otherwise an error
-// means the wait was cut short, as by a cancel.
+// provider is reachable. A resume after an outage of at least minOutage is
+// free, up to maxFreeResumes: the outage, not the run, was the problem,
+// however long it lasted. So is one that delivers a steer that ended the
+// wait. Any other resume waits out backoff and uses one of the run's
+// maxTransientResumes, or unauthorizedResumes after a 401; when none are
+// left it returns err itself, so the run ends with its own failure.
+// Otherwise an error means the wait was cut short, as by a cancel.
 func (c *coordinator) nextResume(
 	ctx context.Context,
 	err error,
 	reason string,
-	resumes *int,
+	budget *resumeBudget,
 	netWait func(context.Context) (time.Duration, error),
 	backoff func(context.Context, time.Duration) error,
 ) (message.InjectionContent, error) {
@@ -149,24 +176,32 @@ func (c *coordinator) nextResume(
 	}
 	if netWait != nil && networkFailure(err) != "" {
 		waited, waitErr := netWait(ctx)
-		if waitErr != nil {
+		switch {
+		case errors.Is(waitErr, errNetworkWaitInterrupted):
+			inj.Reason = reason + ", resumed to deliver a message while waiting for the network"
+			return inj, nil
+		case waitErr != nil:
 			return inj, waitErr
-		}
-		if waited > 0 {
+		case waited >= cmp.Or(c.minOutage, defaultMinOutage) && budget.free < maxFreeResumes:
+			budget.free++
 			slog.Warn("Resuming after the network came back", "reason", reason, "waited", waited, "error", err)
 			inj.Reason = fmt.Sprintf("%s, after waiting %s for the network", reason, waited.Round(time.Second))
 			return inj, nil
 		}
 	}
-	if *resumes >= maxTransientResumes {
+	limit := maxTransientResumes
+	if c.isUnauthorized(err) {
+		limit = unauthorizedResumes
+	}
+	if budget.used >= limit {
 		return inj, err
 	}
 	slog.Warn("Resuming after a transient failure", "reason", reason, "error", err)
-	if err := backoff(ctx, withProviderHint(err, c.backoffFor(*resumes))); err != nil {
+	if err := backoff(ctx, withProviderHint(err, c.backoffFor(budget.used))); err != nil {
 		return inj, err
 	}
-	*resumes++
-	inj.Attempt, inj.MaxAttempts, inj.Reason = *resumes, maxTransientResumes, reason
+	budget.used++
+	inj.Attempt, inj.MaxAttempts, inj.Reason = budget.used, limit, reason
 	return inj, nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -473,8 +474,9 @@ func TestRunWaitsOutANetworkOutageAndSaysSo(t *testing.T) {
 	t.Cleanup(broker.Shutdown)
 	events := broker.Subscribe(t.Context())
 	c.notify = broker
-	c.retryDelays = []time.Duration{time.Millisecond}
+	c.retryDelays = []time.Duration{time.Hour}
 	c.networkWaitDelays = []time.Duration{time.Millisecond}
+	c.minOutage = time.Nanosecond
 	var probes int
 	c.probeNetwork = func(_ context.Context, endpoint string) error {
 		require.Equal(t, "https://provider.test/v1", endpoint)
@@ -498,7 +500,7 @@ func TestRunWaitsOutANetworkOutageAndSaysSo(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, "done", result.Response.Content.Text())
-	require.Equal(t, 4, calls, "three outages outlast the resume budget but not the turn")
+	require.Equal(t, 4, calls)
 	select {
 	case ev := <-events:
 		require.Equal(t, notify.TypeNetworkWait, ev.Payload.Type)
@@ -620,4 +622,74 @@ func TestTheResumeBudgetOutlastsAProviderOverload(t *testing.T) {
 	require.Equal(t, []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute}, defaultRetryDelays)
 	require.Equal(t, len(defaultRetryDelays), maxTransientResumes, "every resume has its own wait")
 	require.GreaterOrEqual(t, total, 15*time.Minute, "overloads of several minutes are common, so the budget spans them")
+}
+
+func TestABlipTooShortToBeAnOutageUsesTheBudget(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	netWait := func(context.Context) (time.Duration, error) { return 5 * time.Second, nil }
+	var runs int
+	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+		runs++
+		call.state.acceptedUserID = "u2"
+		return nil, refused()
+	}
+
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused(), run, netWait)
+
+	require.Equal(t, refused(), err)
+	require.Equal(t, maxTransientResumes, runs, "a flapping network mustn't resume a turn forever")
+}
+
+func TestFreeResumesAreCapped(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	netWait := func(context.Context) (time.Duration, error) { return time.Hour, nil }
+	var runs int
+	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+		runs++
+		call.state.acceptedUserID = "u2"
+		return nil, refused()
+	}
+
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused(), run, netWait)
+
+	require.Equal(t, refused(), err)
+	require.Equal(t, maxFreeResumes+maxTransientResumes, runs)
+}
+
+func TestASteerDuringANetworkWaitIsDeliveredWithoutClaimingTheNetworkIsBack(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	netWait := func(context.Context) (time.Duration, error) { return time.Second, errNetworkWaitInterrupted }
+	var calls []SessionAgentCall
+	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+		calls = append(calls, call)
+		return agentResultWithText("done"), nil
+	}
+
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused(), run, netWait)
+
+	require.NoError(t, err)
+	require.Len(t, calls, 1)
+	require.Equal(t, "connection refused, resumed to deliver a message while waiting for the network", calls[0].Injections[0].Reason)
+}
+
+func TestTheBudgetForAnUnauthorizedSubagentStaysShort(t *testing.T) {
+	t.Parallel()
+	c, _, parent := newSubagentCallCoordinator(t)
+	var runs atomic.Int32
+	agent := newMockAgent(testProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		runs.Add(1)
+		return nil, fmt.Errorf("x: %w", &fantasy.ProviderError{StatusCode: http.StatusUnauthorized, Title: "unauthorized"})
+	})
+
+	resp, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
+
+	require.NoError(t, err)
+	require.True(t, resp.IsError)
+	require.Equal(t, int32(unauthorizedResumes+1), runs.Load(), "a revoked key won't come back in 18 minutes")
 }

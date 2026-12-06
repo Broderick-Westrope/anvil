@@ -306,6 +306,9 @@ type coordinator struct {
 	// networkWaitDelays are the waits between probes while a provider is
 	// unreachable; nil means defaultNetworkWaitDelays.
 	networkWaitDelays []time.Duration
+	// minOutage is how long the network has to be down for a resume after
+	// it to be free; 0 means defaultMinOutage.
+	minOutage time.Duration
 	// probeNetwork checks a provider endpoint is reachable; nil means
 	// dialProbe.
 	probeNetwork       func(ctx context.Context, endpoint string) error
@@ -825,13 +828,13 @@ func (c *coordinator) resumeAfterTransientFailures(
 	run func(SessionAgentCall) (*fantasy.AgentResult, error),
 	netWait func(context.Context) (time.Duration, error),
 ) (*fantasy.AgentResult, error) {
-	resumes := 0
+	var budget resumeBudget
 	for {
 		retry, reason := classifyRunFailure(ctx, err)
 		if !retry || c.isUnauthorized(err) || last.state.summaryFailed {
 			return result, err
 		}
-		inj, resumeErr := c.nextResume(ctx, err, reason, &resumes, netWait, sleepCtx)
+		inj, resumeErr := c.nextResume(ctx, err, reason, &budget, netWait, sleepCtx)
 		if resumeErr != nil {
 			return result, err
 		}
@@ -879,12 +882,8 @@ func (c *coordinator) reportFailure(ctx context.Context, sessionID string, err e
 		errors.Is(err, ErrRequestCancelled) || errors.Is(err, ErrSessionBusy) {
 		return
 	}
-	var title string
-	if sess, getErr := c.sessions.Get(context.WithoutCancel(ctx), sessionID); getErr == nil {
-		title = sess.Title
-	}
 	c.notify.Publish(pubsub.CreatedEvent, notify.Notification{
-		SessionID: sessionID, SessionTitle: title, Type: notify.TypeAgentFailed, Detail: err.Error(),
+		SessionID: sessionID, SessionTitle: c.sessionTitle(ctx, sessionID), Type: notify.TypeAgentFailed, Detail: err.Error(),
 	})
 }
 

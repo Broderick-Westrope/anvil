@@ -18,6 +18,9 @@ const (
 	// TypeNetworkBack indicates the network a run waited for is back and
 	// the run is resuming.
 	TypeNetworkBack Type = "network_back"
+	// TypeNetworkWaitStopped indicates a run stopped waiting for the
+	// network before it came back, as when cancelled.
+	TypeNetworkWaitStopped Type = "network_wait_stopped"
 	// TypeAgentFailed indicates a turn ended in a failure Anvil couldn't
 	// recover from on its own, so it waits for the user.
 	TypeAgentFailed Type = "agent_failed"

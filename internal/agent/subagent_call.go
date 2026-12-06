@@ -151,9 +151,8 @@ type taskCall struct {
 	output string
 	// recoveries names each transient failure the call resumed after.
 	recoveries []string
-	// resumes counts the resumes that used the budget: those that didn't
-	// wait for the network.
-	resumes int
+	// budget counts the call's resumes.
+	budget resumeBudget
 	// costCall is the call charged the child's cost: id for task calls,
 	// "" for callers without call links.
 	costCall string
@@ -450,7 +449,7 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 			return tc.failure(ctx, runErr)
 		}
 		netWait := c.networkWaiter(sessionID, c.agentEndpoint(tc.params.Agent), tc.lease.wake)
-		inj, err := c.nextResume(ctx, runErr, reason, &tc.resumes, netWait, tc.lease.waitBeforeResume)
+		inj, err := c.nextResume(ctx, runErr, reason, &tc.budget, netWait, tc.lease.waitBeforeResume)
 		if err != nil {
 			return tc.failure(ctx, err)
 		}
