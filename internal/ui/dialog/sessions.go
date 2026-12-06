@@ -42,6 +42,10 @@ type Session struct {
 	selectedSessionInx int
 	sessions           []session.Session
 	showAll            bool
+	// allSessions are every project's sessions, loaded the first time
+	// the filter looks like a session ID; allLoading is set meanwhile.
+	allSessions []session.Session
+	allLoading  bool
 
 	sessionsMode sessionsMode
 
@@ -162,28 +166,30 @@ func (s *Session) HandleMsg(msg tea.Msg) Action {
 		return action
 	}
 	switch msg := msg.(type) {
+	case allSessionsLoadedMsg:
+		return s.allSessionsLoaded(msg)
 	case tea.KeyPressMsg:
 		switch s.sessionsMode {
 		case sessionsModeDeleting:
 			switch {
 			case key.Matches(msg, s.keyMap.ConfirmDelete):
 				action := s.confirmDeleteSession()
-				s.list.SetItems(sessionItems(s.com.Styles, sessionsModeNormal, s.sessions...)...)
+				s.setItems(sessionsModeNormal)
 				s.list.ScrollToSelectedWithMargin(listScrollMargin)
 				return action
 			case key.Matches(msg, s.keyMap.CancelDelete):
 				s.sessionsMode = sessionsModeNormal
-				s.list.SetItems(sessionItems(s.com.Styles, sessionsModeNormal, s.sessions...)...)
+				s.setItems(sessionsModeNormal)
 			}
 		case sessionsModeUpdating:
 			switch {
 			case key.Matches(msg, s.keyMap.ConfirmRename):
 				action := s.confirmRenameSession()
-				s.list.SetItems(sessionItems(s.com.Styles, sessionsModeNormal, s.sessions...)...)
+				s.setItems(sessionsModeNormal)
 				return action
 			case key.Matches(msg, s.keyMap.CancelRename):
 				s.sessionsMode = sessionsModeNormal
-				s.list.SetItems(sessionItems(s.com.Styles, sessionsModeNormal, s.sessions...)...)
+				s.setItems(sessionsModeNormal)
 			default:
 				item := s.list.SelectedItem()
 				if item == nil {
@@ -202,7 +208,7 @@ func (s *Session) HandleMsg(msg tea.Msg) Action {
 				s.reloadSessions()
 			case key.Matches(msg, s.keyMap.Rename):
 				s.sessionsMode = sessionsModeUpdating
-				s.list.SetItems(sessionItems(s.com.Styles, sessionsModeUpdating, s.sessions...)...)
+				s.setItems(sessionsModeUpdating)
 			case key.Matches(msg, s.keyMap.Delete):
 				if s.isCurrentSessionBusy() {
 					return ActionCmd{util.ReportWarn("Agent is busy, please wait...")}
@@ -212,7 +218,7 @@ func (s *Session) HandleMsg(msg tea.Msg) Action {
 					return refusal
 				}
 				s.sessionsMode = sessionsModeDeleting
-				s.list.SetItems(sessionItems(s.com.Styles, sessionsModeDeleting, s.sessions...)...)
+				s.setItems(sessionsModeDeleting)
 			case key.Matches(msg, s.keyMap.Previous):
 				s.list.Focus()
 				if s.list.IsSelectedFirst() {
@@ -241,10 +247,11 @@ func (s *Session) HandleMsg(msg tea.Msg) Action {
 				value := s.input.Value()
 				if value != prevValue {
 					s.list.SetFilter(value)
+					s.setItems(sessionsModeNormal)
 					s.list.ScrollToTop()
 					s.list.SetSelected(0)
 				}
-				return ActionCmd{cmd}
+				return ActionCmd{tea.Batch(cmd, s.loadAllSessions())}
 			}
 		}
 	}
@@ -379,14 +386,9 @@ func (s *Session) confirmDeleteSession() Action {
 }
 
 func (s *Session) removeSession(id string) {
-	var newSessions []session.Session
-	for _, sess := range s.sessions {
-		if sess.ID == id {
-			continue
-		}
-		newSessions = append(newSessions, sess)
-	}
-	s.sessions = newSessions
+	isRemoved := func(sess session.Session) bool { return sess.ID == id }
+	s.sessions = slices.DeleteFunc(slices.Clone(s.sessions), isRemoved)
+	s.allSessions = slices.DeleteFunc(slices.Clone(s.allSessions), isRemoved)
 }
 
 func (s *Session) deleteSessionCmd(id string) tea.Cmd {
@@ -417,11 +419,13 @@ func (s *Session) confirmRenameSession() Action {
 	return ActionCmd{s.updateSessionCmd(session)}
 }
 
-func (s *Session) updateSession(session session.Session) {
-	for existingID, sess := range s.sessions {
-		if sess.ID == session.ID {
-			s.sessions[existingID] = session
-			break
+func (s *Session) updateSession(updated session.Session) {
+	for _, sessions := range [][]session.Session{s.sessions, s.allSessions} {
+		for i, sess := range sessions {
+			if sess.ID == updated.ID {
+				sessions[i] = updated
+				break
+			}
 		}
 	}
 }
@@ -500,9 +504,98 @@ func (s *Session) reloadSessions() {
 	}
 	s.sessions = sessions
 	sortPinnedFirst(s.sessions)
-	s.list.SetItems(sessionItems(s.com.Styles, sessionsModeNormal, s.sessions...)...)
+	s.setItems(sessionsModeNormal)
 	s.list.SelectFirst()
 	s.list.ScrollToSelectedWithMargin(listScrollMargin)
+}
+
+// minSessionIDPrefix is the shortest filter matched against session IDs,
+// so a short hex-looking word isn't taken for one.
+const minSessionIDPrefix = 8
+
+// looksLikeSessionID reports whether query could be a session ID or a
+// prefix of one: at least minSessionIDPrefix characters of the UUID
+// alphabet, in either case.
+func looksLikeSessionID(query string) bool {
+	if len(query) < minSessionIDPrefix {
+		return false
+	}
+	for _, r := range strings.ToLower(query) {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// idMatches are the sessions whose ID starts with the filter, when it looks
+// like a session ID: from every project once those have loaded, else from
+// the sessions listed.
+func (s *Session) idMatches() []session.Session {
+	query := strings.ToLower(strings.TrimSpace(s.input.Value()))
+	if !looksLikeSessionID(query) {
+		return nil
+	}
+	source := s.sessions
+	if s.allSessions != nil {
+		source = s.allSessions
+	}
+	var matches []session.Session
+	for _, sess := range source {
+		if strings.HasPrefix(strings.ToLower(sess.ID), query) {
+			matches = append(matches, sess)
+		}
+	}
+	return matches
+}
+
+// setItems lists the sessions in mode: those whose ID the filter matches
+// first, then the rest filtered by title.
+func (s *Session) setItems(mode sessionsMode) {
+	matches := s.idMatches()
+	rest := slices.DeleteFunc(slices.Clone(s.sessions), func(sess session.Session) bool {
+		return slices.ContainsFunc(matches, func(m session.Session) bool { return m.ID == sess.ID })
+	})
+	s.list.SetLeading(sessionItems(s.com.Styles, mode, matches...)...)
+	s.list.SetItems(sessionItems(s.com.Styles, mode, rest...)...)
+}
+
+type allSessionsLoadedMsg struct {
+	sessions []session.Session
+	err      error
+}
+
+// loadAllSessions loads every project's sessions the first time the filter
+// looks like a session ID, so an ID from another project still matches.
+func (s *Session) loadAllSessions() tea.Cmd {
+	if s.allSessions != nil || s.allLoading || !looksLikeSessionID(strings.TrimSpace(s.input.Value())) {
+		return nil
+	}
+	s.allLoading = true
+	return func() tea.Msg {
+		sessions, err := s.com.Workspace.ListSessions(context.TODO(), "")
+		return allSessionsLoadedMsg{sessions: sessions, err: err}
+	}
+}
+
+func (s *Session) allSessionsLoaded(msg allSessionsLoadedMsg) Action {
+	s.allLoading = false
+	if msg.err != nil {
+		return ActionCmd{util.ReportError(msg.err)}
+	}
+	s.allSessions = msg.sessions
+	if s.allSessions == nil {
+		s.allSessions = []session.Session{}
+	}
+	// A delete or rename prompt acts on the selected row, so it mustn't
+	// move under it; the next rebuild picks the matches up.
+	if s.sessionsMode != sessionsModeNormal {
+		return nil
+	}
+	s.setItems(sessionsModeNormal)
+	s.list.ScrollToTop()
+	s.list.SetSelected(0)
+	return nil
 }
 
 // ShortHelp implements [help.KeyMap].
