@@ -158,7 +158,7 @@ func TestImageFitterResizesEachImageOnce(t *testing.T) {
 	require.Same(t, unsafe.StringData(firstMedia.Data), unsafe.StringData(secondMedia.Data), "the second step reuses the first step's result")
 }
 
-func TestImageFitterForgetsEverythingPastItsBudget(t *testing.T) {
+func TestImageFitterKeepsAWorkingSetLargerThanItsBudget(t *testing.T) {
 	t.Parallel()
 	file := func(width int) []fantasy.Message {
 		return []fantasy.Message{{Role: fantasy.MessageRoleUser, Content: []fantasy.MessagePart{
@@ -168,16 +168,43 @@ func TestImageFitterForgetsEverythingPastItsBudget(t *testing.T) {
 	data := func(msgs []fantasy.Message) []byte {
 		return msgs[0].Content[0].(fantasy.FilePart).Data
 	}
-	first, second := file(3000), file(3001)
+	history := [][]fantasy.Message{file(3000), file(3001), file(3002)}
 	probe := newImageFitter(1 << 20)
-	budget := len(data(probe.messages(first))) + 1
+	size := len(data(probe.messages(history[0])))
 
-	images := newImageFitter(budget)
-	kept := data(images.messages(first))
-	require.Same(t, &kept[0], &data(images.messages(first))[0], "within budget the result is reused")
+	// Every request resends the history in the same order, so a budget
+	// that holds two of three images must not miss on every image.
+	images := newImageFitter(2 * size)
+	var first [][]byte
+	for _, msgs := range history {
+		first = append(first, data(images.messages(msgs)))
+	}
+	for i, msgs := range history {
+		again := data(images.messages(msgs))
+		require.Same(t, &first[i][0], &again[0], "image %d was fitted again", i)
+	}
+}
 
-	images.messages(second)
-	require.NotSame(t, &kept[0], &data(images.messages(first))[0], "past budget the first result was forgotten")
+func TestImageFitterForgetsImagesUnusedForTwoBudgets(t *testing.T) {
+	t.Parallel()
+	file := func(width int) []fantasy.Message {
+		return []fantasy.Message{{Role: fantasy.MessageRoleUser, Content: []fantasy.MessagePart{
+			fantasy.FilePart{Data: oversizedPNG(t, width), MediaType: "image/png"},
+		}}}
+	}
+	data := func(msgs []fantasy.Message) []byte {
+		return msgs[0].Content[0].(fantasy.FilePart).Data
+	}
+	old := file(3000)
+	probe := newImageFitter(1 << 20)
+	size := len(data(probe.messages(old)))
+
+	images := newImageFitter(size)
+	kept := data(images.messages(old))
+	for width := 3001; width < 3004; width++ {
+		images.messages(file(width))
+	}
+	require.NotSame(t, &kept[0], &data(images.messages(old))[0])
 }
 
 func TestImageFitterIsSafeForConcurrentSessions(t *testing.T) {
