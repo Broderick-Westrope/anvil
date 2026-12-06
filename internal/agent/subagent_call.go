@@ -449,29 +449,10 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 		if !retry || tc.params.AgentType == "" {
 			return tc.failure(ctx, runErr)
 		}
-		var waited time.Duration
-		if networkFailure(runErr) != "" {
-			wait := c.networkWaiter(sessionID, c.providerEndpoint(tc.params.Agent), tc.lease.wake)
-			if waited, err = wait(ctx); err != nil {
-				return tc.failure(ctx, err)
-			}
-		}
-		inj := message.InjectionContent{
-			Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
-		}
-		if waited > 0 {
-			// The outage was the problem, not the call, so this resume
-			// is free.
-			inj.Reason = fmt.Sprintf("%s, network back after %s", reason, waited.Round(time.Second))
-		} else {
-			if tc.resumes >= maxTransientResumes {
-				return tc.failure(ctx, runErr)
-			}
-			if err := waitBeforeResume(ctx, tc.lease, withProviderHint(runErr, c.backoffFor(tc.resumes))); err != nil {
-				return tc.failure(ctx, err)
-			}
-			tc.resumes++
-			inj.Attempt, inj.MaxAttempts, inj.Reason = tc.resumes, maxTransientResumes, reason
+		netWait := c.networkWaiter(sessionID, c.providerEndpoint(tc.params.Agent), tc.lease.wake)
+		inj, err := c.nextResume(ctx, runErr, reason, &tc.resumes, netWait, tc.lease.waitBeforeResume)
+		if err != nil {
+			return tc.failure(ctx, err)
 		}
 		tc.recoveries = append(tc.recoveries, reason)
 		next = tc.injection(inj)
@@ -487,7 +468,7 @@ func (tc *taskCall) keepReply(result *fantasy.AgentResult) {
 
 // waitBeforeResume waits out a retry backoff. An interrupt ends the wait
 // early; cancelling the call ends it with the call's error.
-func waitBeforeResume(ctx context.Context, lease *subagentLease, delay time.Duration) error {
+func (lease *subagentLease) waitBeforeResume(ctx context.Context, delay time.Duration) error {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {

@@ -569,3 +569,31 @@ func TestRunReportsATurnThatEndedInFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestAnOutageAfterTheBudgetIsSpentIsStillWaitedOut(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	var waits int
+	netWait := func(context.Context) (time.Duration, error) {
+		waits++
+		if waits <= maxTransientResumes {
+			return 0, nil
+		}
+		return time.Minute, nil
+	}
+	var runs int
+	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+		runs++
+		call.state.acceptedUserID = "u2"
+		if runs <= maxTransientResumes {
+			return nil, refused()
+		}
+		return agentResultWithText("done"), nil
+	}
+
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused(), run, netWait)
+
+	require.NoError(t, err)
+	require.Equal(t, maxTransientResumes+1, runs)
+}

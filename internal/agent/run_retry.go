@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"charm.land/fantasy"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 )
 
 // errLocalPersistence marks a subagent failure that came from saving to the
@@ -126,6 +128,61 @@ func networkFailure(err error) string {
 		return "request timeout"
 	}
 	return ""
+}
+
+// nextResume waits until a run that failed transiently with err may
+// resume, and returns the harness message it resumes with. After a network
+// failure it first calls netWait, when set, which returns once the
+// provider is reachable. A resume that had to wait for the network is
+// free: the outage, not the run, was the problem, however long it lasted.
+// Any other resume waits out backoff and uses one of the run's
+// maxTransientResumes, counted in resumes; when none are left it returns
+// err itself, so the run ends with its own failure. Otherwise an error
+// means the wait was cut short, as by a cancel.
+func (c *coordinator) nextResume(
+	ctx context.Context,
+	err error,
+	reason string,
+	resumes *int,
+	netWait func(context.Context) (time.Duration, error),
+	backoff func(context.Context, time.Duration) error,
+) (message.InjectionContent, error) {
+	inj := message.InjectionContent{
+		Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
+	}
+	if netWait != nil && networkFailure(err) != "" {
+		waited, waitErr := netWait(ctx)
+		if waitErr != nil {
+			return inj, waitErr
+		}
+		if waited > 0 {
+			slog.Warn("Resuming after the network came back", "reason", reason, "waited", waited, "error", err)
+			inj.Reason = fmt.Sprintf("%s, network back after %s", reason, waited.Round(time.Second))
+			return inj, nil
+		}
+	}
+	if *resumes >= maxTransientResumes {
+		return inj, err
+	}
+	slog.Warn("Resuming after a transient failure", "reason", reason, "error", err)
+	if err := backoff(ctx, withProviderHint(err, c.backoffFor(*resumes))); err != nil {
+		return inj, err
+	}
+	*resumes++
+	inj.Attempt, inj.MaxAttempts, inj.Reason = *resumes, maxTransientResumes, reason
+	return inj, nil
+}
+
+// sleepCtx waits for delay, or returns ctx's error if it ends first.
+func sleepCtx(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // maxRetryDelay caps a provider's retry hint, so a quota reset

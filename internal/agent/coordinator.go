@@ -816,12 +816,8 @@ func (c *coordinator) runOwned(ctx context.Context, sessionID, prompt string, st
 // again". A turn that saved its message continues from where it stopped
 // with a harness message; a prompt that was never saved is sent again.
 // Unauthorized failures are left to the token refresh above, and a
-// cancelled turn isn't resumed.
-//
-// After a network failure it first calls netWait, when set, which returns
-// once the provider is reachable. A resume that had to wait for the
-// network doesn't count toward the budget: the outage, not the turn, was
-// the problem, however long it lasted.
+// cancelled turn isn't resumed. A resume after waiting out a network
+// outage with netWait doesn't count toward the budget (see nextResume).
 func (c *coordinator) resumeAfterTransientFailures(
 	ctx context.Context,
 	last SessionAgentCall,
@@ -830,35 +826,15 @@ func (c *coordinator) resumeAfterTransientFailures(
 	run func(SessionAgentCall) (*fantasy.AgentResult, error),
 	netWait func(context.Context) (time.Duration, error),
 ) (*fantasy.AgentResult, error) {
-	for resumes := 0; resumes < maxTransientResumes; {
+	resumes := 0
+	for {
 		retry, reason := classifyRunFailure(ctx, err)
 		if !retry || c.isUnauthorized(err) || last.state.summaryFailed {
 			return result, err
 		}
-		var waited time.Duration
-		if netWait != nil && networkFailure(err) != "" {
-			var waitErr error
-			if waited, waitErr = netWait(ctx); waitErr != nil {
-				return result, err
-			}
-		}
-		inj := message.InjectionContent{
-			Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
-		}
-		if waited > 0 {
-			slog.Warn("Resuming turn after the network came back", "reason", reason, "waited", waited, "error", err)
-			inj.Reason = fmt.Sprintf("%s, network back after %s", reason, waited.Round(time.Second))
-		} else {
-			slog.Warn("Resuming turn after a transient failure", "reason", reason, "error", err)
-			timer := time.NewTimer(withProviderHint(err, c.backoffFor(resumes)))
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return result, err
-			case <-timer.C:
-			}
-			resumes++
-			inj.Attempt, inj.MaxAttempts, inj.Reason = resumes, maxTransientResumes, reason
+		inj, resumeErr := c.nextResume(ctx, err, reason, &resumes, netWait, sleepCtx)
+		if resumeErr != nil {
+			return result, err
 		}
 		// A wake has no prompt to send again, so it always continues.
 		if last.wake || last.state.acceptedUserID != "" || len(last.Injections) > 0 {
@@ -866,7 +842,6 @@ func (c *coordinator) resumeAfterTransientFailures(
 		}
 		result, err = run(last)
 	}
-	return result, err
 }
 
 // reportFailure tells the UI that a turn in sessionID ended with err and
