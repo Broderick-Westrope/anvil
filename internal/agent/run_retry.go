@@ -141,6 +141,15 @@ const maxFreeResumes = 20
 // budget like any other transient failure.
 const defaultMinOutage = time.Minute
 
+// waitsForNetwork reports whether a run that failed with err should wait
+// for the network before resuming: a network failure, except a refused
+// connection. A host that refuses is reachable, and a stopped local server
+// or a wrong port won't come back on its own, so it uses the budget and
+// then says so.
+func waitsForNetwork(err error) bool {
+	return networkFailure(err) != "" && !errors.Is(err, syscall.ECONNREFUSED)
+}
+
 // errNetworkWaitInterrupted ends a wait for the network early, so a steer
 // can be delivered.
 var errNetworkWaitInterrupted = errors.New("network wait interrupted")
@@ -175,7 +184,7 @@ func (c *coordinator) nextResume(
 		Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
 	}
 	backoffFirst := true
-	if netWait != nil && networkFailure(err) != "" {
+	if netWait != nil && waitsForNetwork(err) {
 		waited, waitErr := netWait(ctx, err)
 		// The probe saw the network go down and come back, so there's
 		// nothing left to back off from.

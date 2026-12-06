@@ -379,8 +379,8 @@ func TestRunResumesTheTurnAfterATransientFailure(t *testing.T) {
 	require.Equal(t, message.InjectionKindRetry, calls[1].Injections[0].Kind)
 }
 
-func refused() error {
-	return fmt.Errorf("stream: %w", &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}})
+func unreachable() error {
+	return fmt.Errorf("stream: %w", &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ENETUNREACH}})
 }
 
 func TestResumeAfterAWaitForTheNetworkIsFree(t *testing.T) {
@@ -397,12 +397,12 @@ func TestResumeAfterAWaitForTheNetworkIsFree(t *testing.T) {
 		calls = append(calls, call)
 		call.state.acceptedUserID = "u2"
 		if len(calls) < 4 {
-			return nil, refused()
+			return nil, unreachable()
 		}
 		return agentResultWithText("done"), nil
 	}
 
-	result, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused(), run, netWait)
+	result, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
 
 	require.NoError(t, err)
 	require.Equal(t, "done", result.Response.Content.Text())
@@ -410,7 +410,7 @@ func TestResumeAfterAWaitForTheNetworkIsFree(t *testing.T) {
 	require.Equal(t, 4, waits)
 	require.Equal(t, []message.InjectionContent{{
 		Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
-		Reason: "connection refused, after waiting 1h0m0s for the network",
+		Reason: "network unreachable, after waiting 1h0m0s for the network",
 	}}, calls[0].Injections)
 }
 
@@ -423,12 +423,12 @@ func TestNetworkFailureWithTheNetworkUpUsesTheBudget(t *testing.T) {
 	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
 		runs++
 		call.state.acceptedUserID = "u2"
-		return nil, refused()
+		return nil, unreachable()
 	}
 
-	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused(), run, netWait)
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
 
-	require.Equal(t, refused(), err)
+	require.Equal(t, unreachable(), err)
 	require.Equal(t, maxTransientResumes, runs)
 }
 
@@ -442,9 +442,9 @@ func TestCancelWhileWaitingForTheNetworkEndsTheTurn(t *testing.T) {
 		return nil, nil
 	}
 
-	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused(), run, netWait)
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
 
-	require.Equal(t, refused(), err)
+	require.Equal(t, unreachable(), err)
 }
 
 func TestProviderFailuresDontWaitForTheNetwork(t *testing.T) {
@@ -494,7 +494,7 @@ func TestRunWaitsOutANetworkOutageAndSaysSo(t *testing.T) {
 		calls++
 		call.state.acceptedUserID = "u1"
 		if calls <= 3 {
-			return nil, refused()
+			return nil, unreachable()
 		}
 		return agentResultWithText("done"), nil
 	}))
@@ -605,12 +605,12 @@ func TestAnOutageAfterTheBudgetIsSpentIsStillWaitedOut(t *testing.T) {
 		runs++
 		call.state.acceptedUserID = "u2"
 		if runs <= maxTransientResumes {
-			return nil, refused()
+			return nil, unreachable()
 		}
 		return agentResultWithText("done"), nil
 	}
 
-	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused(), run, netWait)
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
 
 	require.NoError(t, err)
 	require.Equal(t, maxTransientResumes+1, runs)
@@ -636,12 +636,12 @@ func TestABlipTooShortToBeAnOutageUsesTheBudget(t *testing.T) {
 	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
 		runs++
 		call.state.acceptedUserID = "u2"
-		return nil, refused()
+		return nil, unreachable()
 	}
 
-	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused(), run, netWait)
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
 
-	require.Equal(t, refused(), err)
+	require.Equal(t, unreachable(), err)
 	require.Equal(t, maxTransientResumes, runs, "a flapping network mustn't resume a turn forever")
 }
 
@@ -654,12 +654,12 @@ func TestFreeResumesAreCapped(t *testing.T) {
 	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
 		runs++
 		call.state.acceptedUserID = "u2"
-		return nil, refused()
+		return nil, unreachable()
 	}
 
-	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused(), run, netWait)
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
 
-	require.Equal(t, refused(), err)
+	require.Equal(t, unreachable(), err)
 	require.Equal(t, maxFreeResumes+maxTransientResumes, runs)
 }
 
@@ -674,11 +674,11 @@ func TestASteerDuringANetworkWaitIsDeliveredWithoutClaimingTheNetworkIsBack(t *t
 		return agentResultWithText("done"), nil
 	}
 
-	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused(), run, netWait)
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
 
 	require.NoError(t, err)
 	require.Len(t, calls, 1)
-	require.Equal(t, "connection refused, resumed to deliver a message while waiting for the network", calls[0].Injections[0].Reason)
+	require.Equal(t, "network unreachable, resumed to deliver a message while waiting for the network", calls[0].Injections[0].Reason)
 }
 
 func TestTheBudgetForAnUnauthorizedSubagentStaysShort(t *testing.T) {
@@ -708,7 +708,7 @@ func TestAShortOutageResumesWithoutBackoff(t *testing.T) {
 		return agentResultWithText("done"), nil
 	}
 
-	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused(), run, netWait)
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
 
 	require.NoError(t, err, "the probe saw the network go down and come back, so there's nothing to back off from")
 	require.Equal(t, 1, calls[0].Injections[0].Attempt, "a short outage still uses the budget")
@@ -744,4 +744,26 @@ func TestAQueuedPromptsFailureIsReportedOnce(t *testing.T) {
 		}
 	}
 	require.Equal(t, []notify.Type{notify.TypeRunFailed}, got)
+}
+
+func TestARefusedConnectionDoesntWaitForTheNetwork(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	refused := fmt.Errorf("stream: %w", &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}})
+	netWait := func(context.Context, error) (time.Duration, error) {
+		t.Error("a host that refuses is reachable: a stopped local server or a wrong port won't come back on its own")
+		return 0, nil
+	}
+	var runs int
+	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+		runs++
+		call.state.acceptedUserID = "u2"
+		return nil, refused
+	}
+
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused, run, netWait)
+
+	require.Equal(t, refused, err)
+	require.Equal(t, maxTransientResumes, runs)
 }

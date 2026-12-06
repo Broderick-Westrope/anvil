@@ -175,7 +175,7 @@ func TestNetworkWaiterReportsTheWaitAndTheReturn(t *testing.T) {
 		},
 	}
 
-	waited, err := c.networkWaiter("s", "https://api.example.com", nil)(t.Context(), refused())
+	waited, err := c.networkWaiter("s", "https://api.example.com", nil)(t.Context(), unreachable())
 
 	require.NoError(t, err)
 	require.Positive(t, waited)
@@ -203,7 +203,7 @@ func TestNetworkWaiterRepeatsTheWaitAndSaysWhenItStops(t *testing.T) {
 		},
 	}
 
-	_, err := c.networkWaiter("s", "https://api.example.com", nil)(ctx, refused())
+	_, err := c.networkWaiter("s", "https://api.example.com", nil)(ctx, unreachable())
 
 	require.ErrorIs(t, err, context.Canceled)
 	got := collectTypes(t, events, 4)
@@ -337,7 +337,7 @@ func TestTheEndOfAWaitIsNeverDropped(t *testing.T) {
 		},
 	}
 
-	_, err := c.networkWaiter("s", "https://api.example.com", nil)(t.Context(), refused())
+	_, err := c.networkWaiter("s", "https://api.example.com", nil)(t.Context(), unreachable())
 
 	require.NoError(t, err)
 	require.Equal(t, []notify.Type{notify.TypeNetworkWait}, pub.lossy, "repeats can be lossy")
@@ -364,7 +364,7 @@ func TestAWaitThatDragsOnTellsTheUserOnce(t *testing.T) {
 		},
 	}
 
-	_, _ = c.networkWaiter("s", "https://api.example.com", nil)(ctx, refused())
+	_, _ = c.networkWaiter("s", "https://api.example.com", nil)(ctx, unreachable())
 
 	require.Equal(t, []notify.Type{notify.TypeNetworkStuck, notify.TypeNetworkWaitStopped}, pub.sure,
 		"a provider that's down while the network is up, or a wrong URL, looks the same as an outage")
