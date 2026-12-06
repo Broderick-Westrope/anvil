@@ -1,6 +1,7 @@
 package model
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -77,4 +78,21 @@ func TestAnOlderMessagesExpiryDoesntClearTheWaitingWarning(t *testing.T) {
 	require.Equal(t, waiting, m.status.msg, "only the warning's own expiry, or a newer message, replaces it")
 	m.Update(util.ClearStatusMsg{Of: waiting.(util.InfoMsg)})
 	require.True(t, m.status.msg.IsEmpty())
+}
+
+func TestAFailedTurnsNotificationKeepsALongErrorShort(t *testing.T) {
+	t.Parallel()
+	m := newSplitTestUI()
+	backend := &recordingBackend{}
+	m.notifyBackend = backend
+	m.caps.ReportFocusEvents = true
+
+	m.handleAgentNotification(notify.Notification{
+		SessionTitle: "Fix", Type: notify.TypeAgentFailed, Detail: "Provider Error: " + strings.Repeat("x", 2000) + "\nmore",
+	})()
+
+	require.Len(t, backend.sent, 1)
+	require.LessOrEqual(t, len([]rune(backend.sent[0].Message)), 200)
+	require.True(t, strings.HasSuffix(backend.sent[0].Message, "…"))
+	require.NotContains(t, backend.sent[0].Message, "\n")
 }

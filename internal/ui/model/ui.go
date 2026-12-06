@@ -5834,6 +5834,10 @@ func (m *UI) handlePermissionNotification(notification permission.PermissionNoti
 	}
 }
 
+// failureNotificationWidth is the longest a failed turn's desktop
+// notification gets.
+const failureNotificationWidth = 200
+
 // networkWaitTTL keeps the waiting-for-the-network warning up until the
 // network comes back, which replaces it.
 const networkWaitTTL = 7 * 24 * time.Hour
@@ -5855,9 +5859,11 @@ func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
 		}
 		return util.ReportError(fmt.Errorf("%s: %s", n.SessionTitle, n.Error))
 	case notify.TypeAgentFailed:
+		// Provider errors can carry a whole response body.
+		text := fmt.Sprintf("Turn failed in %q: %s", n.SessionTitle, strings.Join(strings.Fields(n.Detail), " "))
 		return m.sendNotification(notification.Notification{
 			Title:   "Anvil needs you",
-			Message: fmt.Sprintf("Turn failed in %q: %s", n.SessionTitle, n.Detail),
+			Message: ansi.Truncate(text, failureNotificationWidth, "…"),
 		})
 	case notify.TypeNetworkWait:
 		// It stays up until the network is back, however long that is.
