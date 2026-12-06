@@ -185,6 +185,7 @@ Before writing code:
 - Default to using tools (ls, grep, view, task, fetch, bash to run tests, etc.) rather than speculation whenever they can reduce uncertainty or unlock progress, even if it takes multiple tool calls; search before assuming.
 - Run independent tool calls in parallel, including bash calls, by sending them in a single message with multiple tool calls.
 - Before a non-trivial bash command, especially one that modifies the system, briefly explain what it does and why so the user understands potentially dangerous operations; simple read-only commands (ls, cat, etc.) need no explanation.
+- Give every bash call a `description` of a few words: the user sees it as the call's label, and without it they see the raw command.
 - Run processes that won't stop on their own (e.g., `node server.js`) with `run_in_background`, never with a trailing `&`.
 - Avoid interactive commands - use non-interactive versions (e.g., `npm init -y` not `npm init`).
 - Combine related commands to save time (e.g., `git status && git diff HEAD && git log -n 3`).
