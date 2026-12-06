@@ -826,7 +826,7 @@ func (c *coordinator) resumeAfterTransientFailures(
 	result *fantasy.AgentResult,
 	err error,
 	run func(SessionAgentCall) (*fantasy.AgentResult, error),
-	netWait func(context.Context) (time.Duration, error),
+	netWait func(context.Context, error) (time.Duration, error),
 ) (*fantasy.AgentResult, error) {
 	var budget resumeBudget
 	for {

@@ -168,14 +168,14 @@ func (c *coordinator) nextResume(
 	err error,
 	reason string,
 	budget *resumeBudget,
-	netWait func(context.Context) (time.Duration, error),
+	netWait func(context.Context, error) (time.Duration, error),
 	backoff func(context.Context, time.Duration) error,
 ) (message.InjectionContent, error) {
 	inj := message.InjectionContent{
 		Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
 	}
 	if netWait != nil && networkFailure(err) != "" {
-		waited, waitErr := netWait(ctx)
+		waited, waitErr := netWait(ctx, err)
 		switch {
 		case errors.Is(waitErr, errNetworkWaitInterrupted):
 			inj.Reason = reason + ", resumed to deliver a message while waiting for the network"

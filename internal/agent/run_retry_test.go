@@ -388,7 +388,7 @@ func TestResumeAfterAWaitForTheNetworkIsFree(t *testing.T) {
 	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
 	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
 	var waits int
-	netWait := func(context.Context) (time.Duration, error) {
+	netWait := func(context.Context, error) (time.Duration, error) {
 		waits++
 		return time.Hour, nil
 	}
@@ -418,7 +418,7 @@ func TestNetworkFailureWithTheNetworkUpUsesTheBudget(t *testing.T) {
 	t.Parallel()
 	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
 	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
-	netWait := func(context.Context) (time.Duration, error) { return 0, nil }
+	netWait := func(context.Context, error) (time.Duration, error) { return 0, nil }
 	var runs int
 	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
 		runs++
@@ -436,7 +436,7 @@ func TestCancelWhileWaitingForTheNetworkEndsTheTurn(t *testing.T) {
 	t.Parallel()
 	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
 	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
-	netWait := func(context.Context) (time.Duration, error) { return time.Minute, context.Canceled }
+	netWait := func(context.Context, error) (time.Duration, error) { return time.Minute, context.Canceled }
 	run := func(SessionAgentCall) (*fantasy.AgentResult, error) {
 		t.Error("a turn cancelled while waiting for the network must not resume")
 		return nil, nil
@@ -451,7 +451,7 @@ func TestProviderFailuresDontWaitForTheNetwork(t *testing.T) {
 	t.Parallel()
 	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
 	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
-	netWait := func(context.Context) (time.Duration, error) {
+	netWait := func(context.Context, error) (time.Duration, error) {
 		t.Error("an overloaded provider is reachable; there's no network to wait for")
 		return 0, nil
 	}
@@ -479,6 +479,7 @@ func TestRunWaitsOutANetworkOutageAndSaysSo(t *testing.T) {
 	c.retryDelays = []time.Duration{time.Hour}
 	c.networkWaitDelays = []time.Duration{time.Millisecond}
 	c.minOutage = time.Nanosecond
+	c.interactive = func() bool { return true }
 	var probes int
 	c.probeNetwork = func(_ context.Context, endpoint string) error {
 		require.Equal(t, "https://provider.test/v1", endpoint)
@@ -592,7 +593,7 @@ func TestAnOutageAfterTheBudgetIsSpentIsStillWaitedOut(t *testing.T) {
 	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
 	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
 	var waits int
-	netWait := func(context.Context) (time.Duration, error) {
+	netWait := func(context.Context, error) (time.Duration, error) {
 		waits++
 		if waits <= maxTransientResumes {
 			return 0, nil
@@ -630,7 +631,7 @@ func TestABlipTooShortToBeAnOutageUsesTheBudget(t *testing.T) {
 	t.Parallel()
 	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
 	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
-	netWait := func(context.Context) (time.Duration, error) { return 5 * time.Second, nil }
+	netWait := func(context.Context, error) (time.Duration, error) { return 5 * time.Second, nil }
 	var runs int
 	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
 		runs++
@@ -648,7 +649,7 @@ func TestFreeResumesAreCapped(t *testing.T) {
 	t.Parallel()
 	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
 	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
-	netWait := func(context.Context) (time.Duration, error) { return time.Hour, nil }
+	netWait := func(context.Context, error) (time.Duration, error) { return time.Hour, nil }
 	var runs int
 	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
 		runs++
@@ -666,7 +667,7 @@ func TestASteerDuringANetworkWaitIsDeliveredWithoutClaimingTheNetworkIsBack(t *t
 	t.Parallel()
 	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
 	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
-	netWait := func(context.Context) (time.Duration, error) { return time.Second, errNetworkWaitInterrupted }
+	netWait := func(context.Context, error) (time.Duration, error) { return time.Second, errNetworkWaitInterrupted }
 	var calls []SessionAgentCall
 	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
 		calls = append(calls, call)

@@ -2,10 +2,12 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/url"
+	"slices"
 	"time"
 
 	"charm.land/catwalk/pkg/catwalk"
@@ -33,14 +35,14 @@ const (
 	networkProbeTimeout = 10 * time.Second
 )
 
-// waitForNetwork returns once the provider at endpoint accepts a
-// connection, reporting how long it waited: zero when it was reachable at
-// the first probe. It calls onDown after each probe that fails. A signal
-// on interrupt ends the wait early with errNetworkWaitInterrupted, so a
-// steer can be delivered. An empty endpoint can't be probed and counts as
-// reachable.
-func (c *coordinator) waitForNetwork(ctx context.Context, endpoint string, interrupt <-chan struct{}, onDown func()) (time.Duration, error) {
-	if endpoint == "" {
+// waitForNetwork returns once any of endpoints accepts a connection,
+// reporting how long it waited: zero when one was reachable at the first
+// probe. It calls onDown after each round of probes that all fail. A
+// signal on interrupt ends the wait early with errNetworkWaitInterrupted,
+// so a steer can be delivered. With no endpoints there is nothing to probe,
+// and the network counts as reachable.
+func (c *coordinator) waitForNetwork(ctx context.Context, endpoints []string, interrupt <-chan struct{}, onDown func()) (time.Duration, error) {
+	if len(endpoints) == 0 {
 		return 0, nil
 	}
 	probe := c.probeNetwork
@@ -56,9 +58,9 @@ func (c *coordinator) waitForNetwork(ctx context.Context, endpoint string, inter
 	start := time.Now().Round(0)
 	for attempt := 0; ; attempt++ {
 		probeCtx, cancel := context.WithTimeout(ctx, networkProbeTimeout)
-		err := probe(probeCtx, endpoint)
+		up := slices.ContainsFunc(endpoints, func(endpoint string) bool { return probe(probeCtx, endpoint) == nil })
 		cancel()
-		if err == nil {
+		if up {
 			if attempt == 0 {
 				return 0, nil
 			}
@@ -84,11 +86,25 @@ func (c *coordinator) waitForNetwork(ctx context.Context, endpoint string, inter
 // at endpoint. It tells the UI the session is waiting after every failed
 // probe, so the warning comes back if another message replaced it, and
 // tells it when the wait ends, whether the network came back or not.
-func (c *coordinator) networkWaiter(sessionID, endpoint string, interrupt <-chan struct{}) func(context.Context) (time.Duration, error) {
-	return func(ctx context.Context) (time.Duration, error) {
+//
+// The wait probes both the host the failed request went to and the one
+// the config names, so a wrong guess from config can't keep a run waiting
+// while requests would get through. It returns nil when nobody is there to
+// see the wait, as under anvil run, which then fails within its budget.
+func (c *coordinator) networkWaiter(sessionID, endpoint string, interrupt <-chan struct{}) func(context.Context, error) (time.Duration, error) {
+	if c.interactive == nil || !c.interactive() {
+		return nil
+	}
+	return func(ctx context.Context, failure error) (time.Duration, error) {
+		var endpoints []string
+		for _, candidate := range []string{failedEndpoint(failure), endpoint} {
+			if candidate != "" && !slices.Contains(endpoints, candidate) {
+				endpoints = append(endpoints, candidate)
+			}
+		}
 		var title string
 		down := false
-		waited, err := c.waitForNetwork(ctx, endpoint, interrupt, func() {
+		waited, err := c.waitForNetwork(ctx, endpoints, interrupt, func() {
 			if !down {
 				down = true
 				slog.Warn("Waiting for the network before resuming", "session_id", sessionID, "endpoint", endpoint)
@@ -105,6 +121,26 @@ func (c *coordinator) networkWaiter(sessionID, endpoint string, interrupt <-chan
 		}
 		return waited, err
 	}
+}
+
+// failedEndpoint returns the scheme and host the failed request in err was
+// going to, or "" when err doesn't say, as for a request timeout.
+func failedEndpoint(err error) string {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) && dnsErr.Name != "" {
+		return "https://" + dnsErr.Name
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		if u, parseErr := url.Parse(urlErr.URL); parseErr == nil && u.Host != "" {
+			return u.Scheme + "://" + u.Host
+		}
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Addr != nil {
+		return "https://" + opErr.Addr.String()
+	}
+	return ""
 }
 
 func (c *coordinator) publishNetwork(sessionID, title string, kind notify.Type) {

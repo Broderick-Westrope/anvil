@@ -167,6 +167,7 @@ func TestNetworkOutagesDontUseUpASubagentsResumes(t *testing.T) {
 	c.networkWaitDelays = []time.Duration{time.Millisecond}
 	c.minOutage = time.Nanosecond
 	c.retryDelays = []time.Duration{time.Hour}
+	c.interactive = func() bool { return true }
 	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
 	require.NoError(t, err)
 	var probes atomic.Int32

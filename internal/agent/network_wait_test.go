@@ -3,9 +3,12 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"syscall"
 	"testing"
 	"time"
 
@@ -22,7 +25,7 @@ import (
 func TestWaitForNetworkReturnsAtOnceWhenTheProviderIsReachable(t *testing.T) {
 	t.Parallel()
 	c := &coordinator{probeNetwork: func(context.Context, string) error { return nil }}
-	waited, err := c.waitForNetwork(t.Context(), "https://api.example.com", nil, func() {
+	waited, err := c.waitForNetwork(t.Context(), []string{"https://api.example.com"}, nil, func() {
 		t.Error("nothing to report when the network is up")
 	})
 	require.NoError(t, err)
@@ -44,7 +47,7 @@ func TestWaitForNetworkWaitsUntilTheProviderAnswers(t *testing.T) {
 		},
 	}
 	var reports int
-	waited, err := c.waitForNetwork(t.Context(), "https://api.example.com", nil, func() { reports++ })
+	waited, err := c.waitForNetwork(t.Context(), []string{"https://api.example.com"}, nil, func() { reports++ })
 	require.NoError(t, err)
 	require.Positive(t, waited)
 	require.Equal(t, 4, probes)
@@ -57,7 +60,7 @@ func TestWaitForNetworkSkipsAnUnknownEndpoint(t *testing.T) {
 		t.Error("there's nothing to probe without an endpoint")
 		return nil
 	}}
-	waited, err := c.waitForNetwork(t.Context(), "", nil, nil)
+	waited, err := c.waitForNetwork(t.Context(), nil, nil, nil)
 	require.NoError(t, err)
 	require.Zero(t, waited)
 }
@@ -71,7 +74,7 @@ func TestWaitForNetworkEndsWhenCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.waitForNetwork(ctx, "https://api.example.com", nil, cancel)
+		_, err := c.waitForNetwork(ctx, []string{"https://api.example.com"}, nil, cancel)
 		done <- err
 	}()
 	select {
@@ -91,7 +94,7 @@ func TestWaitForNetworkEndsEarlyOnInterrupt(t *testing.T) {
 	interrupt := make(chan struct{}, 1)
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.waitForNetwork(t.Context(), "https://api.example.com", interrupt, func() { interrupt <- struct{}{} })
+		_, err := c.waitForNetwork(t.Context(), []string{"https://api.example.com"}, interrupt, func() { interrupt <- struct{}{} })
 		done <- err
 	}()
 	select {
@@ -159,6 +162,7 @@ func TestNetworkWaiterReportsTheWaitAndTheReturn(t *testing.T) {
 	events := broker.Subscribe(t.Context())
 	var probes int
 	c := &coordinator{
+		interactive:       func() bool { return true },
 		notify:            broker,
 		networkWaitDelays: []time.Duration{time.Millisecond},
 		probeNetwork: func(context.Context, string) error {
@@ -170,7 +174,7 @@ func TestNetworkWaiterReportsTheWaitAndTheReturn(t *testing.T) {
 		},
 	}
 
-	waited, err := c.networkWaiter("s", "https://api.example.com", nil)(t.Context())
+	waited, err := c.networkWaiter("s", "https://api.example.com", nil)(t.Context(), refused())
 
 	require.NoError(t, err)
 	require.Positive(t, waited)
@@ -186,6 +190,7 @@ func TestNetworkWaiterRepeatsTheWaitAndSaysWhenItStops(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	var probes int
 	c := &coordinator{
+		interactive:       func() bool { return true },
 		notify:            broker,
 		networkWaitDelays: []time.Duration{time.Millisecond},
 		probeNetwork: func(context.Context, string) error {
@@ -197,7 +202,7 @@ func TestNetworkWaiterRepeatsTheWaitAndSaysWhenItStops(t *testing.T) {
 		},
 	}
 
-	_, err := c.networkWaiter("s", "https://api.example.com", nil)(ctx)
+	_, err := c.networkWaiter("s", "https://api.example.com", nil)(ctx, refused())
 
 	require.ErrorIs(t, err, context.Canceled)
 	got := collectTypes(t, events, 4)
@@ -218,4 +223,55 @@ func collectTypes(t *testing.T, events <-chan pubsub.Event[notify.Notification],
 		}
 	}
 	return got
+}
+
+func TestFailedEndpointNamesTheHostThatFailed(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		err  error
+		want string
+	}{
+		"a request error": {err: fmt.Errorf("stream: %w", &url.Error{Op: "Post", URL: "https://chatgpt.com/backend-api/codex/responses", Err: syscall.ECONNRESET}), want: "https://chatgpt.com"},
+		"a DNS failure":   {err: fmt.Errorf("stream: %w", &net.DNSError{Err: "no such host", Name: "api.anthropic.com"}), want: "https://api.anthropic.com"},
+		"a dial failure": {
+			err:  &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(10, 0, 0, 1), Port: 8443}, Err: syscall.ECONNREFUSED},
+			want: "https://10.0.0.1:8443",
+		},
+		"a request timeout names nothing": {err: context.DeadlineExceeded, want: ""},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, failedEndpoint(tc.err))
+		})
+	}
+}
+
+func TestNetworkWaiterCountsTheNetworkUpWhenEitherHostAnswers(t *testing.T) {
+	t.Parallel()
+	var probed []string
+	c := &coordinator{
+		interactive: func() bool { return true },
+		probeNetwork: func(_ context.Context, endpoint string) error {
+			probed = append(probed, endpoint)
+			if endpoint == "https://chatgpt.com" {
+				return nil
+			}
+			return errors.New("blocked")
+		},
+	}
+	failure := &url.Error{Op: "Post", URL: "https://chatgpt.com/backend-api", Err: syscall.ECONNRESET}
+
+	waited, err := c.networkWaiter("s", "https://api.openai.com", nil)(t.Context(), failure)
+
+	require.NoError(t, err)
+	require.Zero(t, waited, "the host the request went to answers, whatever the config guesses")
+	require.Contains(t, probed, "https://chatgpt.com")
+}
+
+func TestAHeadlessRunDoesntWaitForTheNetwork(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{interactive: func() bool { return false }}
+	require.Nil(t, c.networkWaiter("s", "https://api.example.com", nil),
+		"anvil run has nobody to tell it's waiting, so it fails within the budget instead")
 }
