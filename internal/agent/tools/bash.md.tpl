@@ -111,6 +111,7 @@ Use gh command for ALL GitHub tasks. When user asks to create PR:
    - List commits since diverging from main, and make sure the description accounts for all of them
    - Work out why the change was made, and which choices a reviewer couldn't understand from the diff alone
    - Check for sensitive information
+   - List the draft's factual claims (how a system or vendor behaves, what code does, numbers, what someone said) and check each against its source; if you can start a subagent, have a fresh one try to disprove each. Link the source of any claim a reviewer might doubt, and cut what doesn't hold
    - Review draft
 
 6. Write the title and body. Follow the repository's PR conventions first: a PR template (e.g. `.github/pull_request_template.md`), a loaded PR skill, or memory file guidance. Otherwise:
@@ -130,6 +131,7 @@ Use gh command for ALL GitHub tasks. When user asks to create PR:
 Important:
 
 - Report the full PR URL that gh pr create prints, not just the PR number
+- Before editing an existing PR's title or body, read the current one, since the user may have edited it, and check any new claims as in step 5
 - For a stack of dependent PRs (gh stack), open them with `gh stack submit` as the `finishing-a-development-branch` skill describes, not gh pr create
 - Never update git config
 </pull_requests>
