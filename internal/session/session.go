@@ -37,6 +37,12 @@ func HashID(id string) string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
+// ResumeCommand is the shell command that reopens session id from any
+// directory: --there switches to the session's own working directory.
+func ResumeCommand(id string) string {
+	return "anvil --session " + id + " --there"
+}
+
 type Todo struct {
 	Content    string     `json:"content"`
 	Status     TodoStatus `json:"status"`

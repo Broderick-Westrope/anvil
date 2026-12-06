@@ -542,3 +542,9 @@ func TestAnOldWorkflowSessionReadsAndDeletesLikeAnyChild(t *testing.T) {
 	_, err = sessions.Get(t.Context(), builder.ID)
 	require.Error(t, err)
 }
+
+func TestResumeCommand(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, "anvil --session 3f2b9c1e-0000-4000-8000-000000000000 --there", ResumeCommand("3f2b9c1e-0000-4000-8000-000000000000"))
+}
