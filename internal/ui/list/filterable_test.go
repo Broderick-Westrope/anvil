@@ -82,3 +82,46 @@ func TestFilterableList_SetItemsWithoutFilterShowsAll(t *testing.T) {
 	require.Equal(t, 2, f.Len())
 	require.Len(t, f.Items(), 2)
 }
+
+func filteredBodies(t *testing.T, f *FilterableList) []string {
+	t.Helper()
+	var got []string
+	for _, item := range f.FilteredItems() {
+		got = append(got, item.(filterItem).body)
+	}
+	return got
+}
+
+func TestFilterableList_LeadingItemsComeFirstWhateverTheQuery(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		query string
+		want  []string
+	}{
+		"no query":       {query: "", want: []string{"zulu", "alpha", "gamma"}},
+		"matching query": {query: "gamma", want: []string{"zulu", "gamma"}},
+		"no match":       {query: "xyz", want: []string{"zulu"}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := NewFilterableList(newFilterItems("alpha", "gamma")...)
+			f.SetFilter(tc.query)
+			f.SetLeading(newFilterItems("zulu")...)
+
+			require.Equal(t, tc.want, filteredBodies(t, f))
+			require.Equal(t, len(tc.want), f.Len(), "setting leading items refreshes the list")
+		})
+	}
+}
+
+func TestFilterableList_ClearingLeadingItems(t *testing.T) {
+	t.Parallel()
+
+	f := NewFilterableList(newFilterItems("alpha")...)
+	f.SetLeading(newFilterItems("zulu")...)
+	f.SetLeading()
+
+	require.Equal(t, []string{"alpha"}, filteredBodies(t, f))
+}
