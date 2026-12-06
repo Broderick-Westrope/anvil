@@ -89,6 +89,8 @@ func TestNetworkFailuresAreResumedWithTheirReason(t *testing.T) {
 		"network down":     {err: dial(syscall.ENETDOWN), reason: "network unreachable"},
 		"net unreachable":  {err: dial(syscall.ENETUNREACH), reason: "network unreachable"},
 		"host unreachable": {err: dial(syscall.EHOSTUNREACH), reason: "network unreachable"},
+		"broken pipe":      {err: dial(syscall.EPIPE), reason: "connection reset"},
+		"aborted":          {err: dial(syscall.ECONNABORTED), reason: "connection reset"},
 		"no such host": {
 			err:    fmt.Errorf("retry error: %w", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "api.anthropic.com", IsNotFound: true}}),
 			reason: "DNS lookup failed",

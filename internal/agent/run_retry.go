@@ -112,7 +112,7 @@ func networkFailure(err error) string {
 	switch {
 	case errors.Is(err, io.ErrUnexpectedEOF):
 		return "unexpected EOF"
-	case errors.Is(err, syscall.ECONNRESET):
+	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE), errors.Is(err, syscall.ECONNABORTED):
 		return "connection reset"
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return "connection refused"
