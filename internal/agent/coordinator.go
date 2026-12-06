@@ -313,9 +313,6 @@ type coordinator struct {
 	// user is told it may not be an outage; 0 means
 	// defaultNetworkStuckAfter.
 	networkStuckAfter time.Duration
-	// minOutage is how long the network has to be down for a resume after
-	// it to be free; 0 means defaultMinOutage.
-	minOutage time.Duration
 	// probeNetwork checks a provider endpoint is reachable; nil means
 	// dialProbe.
 	probeNetwork       func(ctx context.Context, endpoint string) error

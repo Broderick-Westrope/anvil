@@ -478,7 +478,6 @@ func TestRunWaitsOutANetworkOutageAndSaysSo(t *testing.T) {
 	c.notify = broker
 	c.retryDelays = []time.Duration{time.Hour}
 	c.networkWaitDelays = []time.Duration{time.Millisecond}
-	c.minOutage = time.Nanosecond
 	c.interactive = func() bool { return true }
 	var probes int
 	c.probeNetwork = func(_ context.Context, endpoint string) error {
@@ -627,24 +626,6 @@ func TestTheResumeBudgetOutlastsAProviderOverload(t *testing.T) {
 	require.GreaterOrEqual(t, total, 15*time.Minute, "overloads of several minutes are common, so the budget spans them")
 }
 
-func TestABlipTooShortToBeAnOutageUsesTheBudget(t *testing.T) {
-	t.Parallel()
-	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
-	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
-	netWait := func(context.Context, error) (time.Duration, error) { return 5 * time.Second, nil }
-	var runs int
-	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
-		runs++
-		call.state.acceptedUserID = "u2"
-		return nil, unreachable()
-	}
-
-	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
-
-	require.Equal(t, unreachable(), err)
-	require.Equal(t, maxTransientResumes, runs, "a flapping network mustn't resume a turn forever")
-}
-
 func TestFreeResumesAreCapped(t *testing.T) {
 	t.Parallel()
 	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
@@ -711,7 +692,7 @@ func TestAShortOutageResumesWithoutBackoff(t *testing.T) {
 	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
 
 	require.NoError(t, err, "the probe saw the network go down and come back, so there's nothing to back off from")
-	require.Equal(t, 1, calls[0].Injections[0].Attempt, "a short outage still uses the budget")
+	require.Zero(t, calls[0].Injections[0].Attempt, "a short outage is still an outage, so the resume is free")
 }
 
 func TestAQueuedPromptsFailureIsReportedOnce(t *testing.T) {

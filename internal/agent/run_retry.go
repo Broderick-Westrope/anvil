@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -136,11 +135,6 @@ const unauthorizedResumes = 2
 // network that keeps dropping can't resume it forever.
 const maxFreeResumes = 20
 
-// defaultMinOutage is how long the network has to be down for a resume
-// after it to be free. A shorter blip, as on a flapping network, uses the
-// budget like any other transient failure.
-const defaultMinOutage = time.Minute
-
 // waitsForNetwork reports whether a run that failed with err should wait
 // for the network before resuming: a network failure, except a refused
 // connection. A host that refuses is reachable, and a stopped local server
@@ -165,10 +159,11 @@ type resumeBudget struct {
 // nextResume waits until a run that failed transiently with err may
 // resume, and returns the harness message it resumes with. After a network
 // failure it first calls netWait, when set, which returns once the
-// provider is reachable. A resume after an outage of at least minOutage is
+// provider is reachable. A resume after the probe saw the network down is
 // free, up to maxFreeResumes: the outage, not the run, was the problem,
 // however long it lasted. So is one that delivers a steer that ended the
-// wait. Any other resume waits out backoff and uses one of the run's
+// wait. Past the cap, a resume after an outage uses the budget without
+// backing off, since the network is known to be back. Any other resume waits out backoff and uses one of the run's
 // maxTransientResumes, or unauthorizedResumes after a 401; when none are
 // left it returns err itself, so the run ends with its own failure.
 // Otherwise an error means the wait was cut short, as by a cancel.
@@ -195,7 +190,7 @@ func (c *coordinator) nextResume(
 			return inj, nil
 		case waitErr != nil:
 			return inj, waitErr
-		case waited >= cmp.Or(c.minOutage, defaultMinOutage) && budget.free < maxFreeResumes:
+		case waited > 0 && budget.free < maxFreeResumes:
 			budget.free++
 			slog.Warn("Resuming after the network came back", "reason", reason, "waited", waited, "error", err)
 			inj.Reason = fmt.Sprintf("%s, after waiting %s for the network", reason, waited.Round(time.Second))
