@@ -77,6 +77,9 @@ func (c *coordinator) waitForNetwork(ctx context.Context, endpoints []string, in
 			}
 			return max(time.Now().Round(0).Sub(start), time.Nanosecond), nil
 		}
+		if ctx.Err() != nil {
+			return time.Now().Round(0).Sub(start), ctx.Err()
+		}
 		if onDown != nil {
 			onDown()
 		}

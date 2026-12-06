@@ -232,10 +232,7 @@ func (c *coordinator) resumeAfterTransientFailures(
 	netWait func(context.Context, error) (time.Duration, error),
 ) (*fantasy.AgentResult, error) {
 	var budget resumeBudget
-	backoff := sleepCtx
-	if last.SessionID != "" {
-		backoff = c.announcedBackoff(last.SessionID, sleepCtx)
-	}
+	backoff := c.announcedBackoff(last.SessionID, sleepCtx)
 	for {
 		retry, reason := classifyRunFailure(ctx, err)
 		if !retry || c.isUnauthorized(err) || last.state.summaryFailed {

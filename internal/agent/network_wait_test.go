@@ -248,8 +248,8 @@ func TestNetworkWaiterRepeatsTheWaitAndSaysWhenItStops(t *testing.T) {
 	_, err := c.networkWaiter("s", "https://api.example.com", nil)(ctx, unreachable())
 
 	require.ErrorIs(t, err, context.Canceled)
-	got := collectTypes(t, events, 4)
-	require.Equal(t, []notify.Type{notify.TypeNetworkWait, notify.TypeNetworkWait, notify.TypeNetworkWait, notify.TypeNetworkWaitStopped}, got,
+	got := collectTypes(t, events, 3)
+	require.Equal(t, []notify.Type{notify.TypeNetworkWait, notify.TypeNetworkWait, notify.TypeNetworkWaitStopped}, got,
 		"repeating the wait keeps it on screen after another message replaces it")
 }
 
@@ -432,4 +432,19 @@ func TestEachEndpointGetsItsOwnProbeTimeout(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, waited)
 	require.Equal(t, []bool{false}, expired, "a blackholed first host mustn't use up the second's time")
+}
+
+func TestACancelDuringTheFirstProbeIsntReportedAsAnOutage(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	var downs int
+	c := &coordinator{probeNetwork: func(ctx context.Context, _ string) error {
+		cancel()
+		return ctx.Err()
+	}}
+
+	_, err := c.waitForNetwork(ctx, []string{"https://api.example.com"}, nil, func() { downs++ })
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.Zero(t, downs, "esc on a healthy network mustn't flash a network warning")
 }
