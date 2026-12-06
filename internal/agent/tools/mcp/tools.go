@@ -159,11 +159,12 @@ func RunTool(ctx context.Context, cfg *config.ConfigStore, name, toolName string
 	if err != nil {
 		return ToolResult{}, err
 	}
-	callCtx, cancel := context.WithCancel(ctx)
+	callCtx := ctx
 	if t := cfg.Config().MCP[name].Type; t == config.MCPHttp || t == config.MCPSSE {
+		var cancel context.CancelFunc
 		callCtx, cancel = context.WithTimeout(ctx, toolCallTimeout)
+		defer cancel()
 	}
-	defer cancel()
 	result, err := c.CallTool(callCtx, &mcp.CallToolParams{
 		Name:      toolName,
 		Arguments: args,
