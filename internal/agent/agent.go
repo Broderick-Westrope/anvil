@@ -95,10 +95,12 @@ type SessionAgentCall struct {
 	// wakeExempt marks a wake for a finished child result, which counts
 	// toward maxExemptWakes instead of the wake cap.
 	wakeExempt bool
-	// resumeWake, when set, gets a wake's outcome while the wake still
-	// owns the session, so it can resume a wake that failed transiently.
-	// The wake has already delivered its notices, so nothing else would.
-	resumeWake func(ctx context.Context, result *fantasy.AgentResult, err error) (*fantasy.AgentResult, error)
+	// resume, when set, gets the outcome of a run its caller doesn't wait
+	// for, a wake or a compaction continuation, while the run still owns
+	// the session, so it can resume one that failed transiently. Nothing
+	// else would: a wake has already delivered its notices, and a
+	// continuation's caller has returned.
+	resume func(ctx context.Context, call SessionAgentCall, result *fantasy.AgentResult, err error) (*fantasy.AgentResult, error)
 
 	// Injections, when set, start the run instead of a user prompt: they
 	// are persisted as one subagent_injection message, and Prompt becomes
@@ -510,9 +512,20 @@ func (a *sessionAgent) summarizeAndResume(ctx context.Context, call SessionAgent
 	} else {
 		call.Prompt = fmt.Sprintf("The previous session was interrupted because it got too long, the initial user request was: `%s`", call.Prompt)
 	}
-	call.state = nil
-	a.admission.continueWith(ctx, call.SessionID, submission{prompt: call.Prompt, run: func(ctx context.Context) (*fantasy.AgentResult, error) { return a.Run(ctx, call) }})
+	call.state = &runState{}
+	a.admission.continueWith(ctx, call.SessionID, a.continuation(call))
 	return nil
+}
+
+// continuation returns the work that continues a compacted turn with call.
+func (a *sessionAgent) continuation(call SessionAgentCall) submission {
+	return submission{prompt: call.Prompt, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
+		result, err := a.Run(ctx, call)
+		if call.resume != nil {
+			return call.resume(ctx, call, result, err)
+		}
+		return result, err
+	}}
 }
 
 // retitleFromFirstReply regenerates the session title in the background
@@ -583,8 +596,8 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 	call.state = &runState{}
 	return a.admission.execute(owner, submission{wake: true, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
 		result, err := a.runOwned(ctx, call)
-		if call.resumeWake != nil {
-			return call.resumeWake(ctx, result, err)
+		if call.resume != nil {
+			return call.resume(ctx, call, result, err)
 		}
 		return result, err
 	}})

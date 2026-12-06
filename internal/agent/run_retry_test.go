@@ -507,8 +507,9 @@ func TestAWakeThatFailsTransientlyIsResumed(t *testing.T) {
 		return agentResultWithText("done"), nil
 	})
 	orch.wakeFunc = func(ctx context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
-		require.NotNil(t, call.resumeWake, "a wake has to be resumable, or a failed one leaves its notices unread")
-		return call.resumeWake(ctx, nil, overloaded())
+		require.NotNil(t, call.resume, "a wake has to be resumable, or a failed one leaves its notices unread")
+		call.wake, call.state = true, &runState{}
+		return call.resume(ctx, call, nil, overloaded())
 	}
 	c.setOrchestratorForTest(orch)
 

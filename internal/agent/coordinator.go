@@ -766,28 +766,27 @@ func (c *coordinator) runOwned(ctx context.Context, sessionID, prompt string, st
 		slog.Error("Failed to refresh OAuth2 token. Proceeding with existing token.", "error", err)
 	}
 
+	base := SessionAgentCall{
+		retrySummary: func(ctx context.Context, err error) error {
+			if !c.isUnauthorized(err) {
+				return err
+			}
+			return c.retryAfterUnauthorized(ctx, providerCfg)
+		},
+		SessionID:        sessionID,
+		MaxOutputTokens:  maxTokens,
+		ProviderOptions:  mergedOptions,
+		Temperature:      temp,
+		TopP:             topP,
+		TopK:             callTopK(providerCfg, topK),
+		FrequencyPenalty: freqPenalty,
+		PresencePenalty:  presPenalty,
+		OnAuthRefresh:    c.makeAuthRefreshCallback(providerCfg),
+	}
+	endpoint := c.probeEndpoint(providerCfg)
+	base.resume = c.resumer(orch, base, endpoint)
 	run := func(next SessionAgentCall) (*fantasy.AgentResult, error) {
-		return orch.Run(ctx, SessionAgentCall{
-			retrySummary: func(ctx context.Context, err error) error {
-				if !c.isUnauthorized(err) {
-					return err
-				}
-				return c.retryAfterUnauthorized(ctx, providerCfg)
-			},
-			SessionID:        sessionID,
-			Prompt:           next.Prompt,
-			Attachments:      next.Attachments,
-			Injections:       next.Injections,
-			MaxOutputTokens:  maxTokens,
-			ProviderOptions:  mergedOptions,
-			Temperature:      temp,
-			TopP:             topP,
-			TopK:             callTopK(providerCfg, topK),
-			FrequencyPenalty: freqPenalty,
-			PresencePenalty:  presPenalty,
-			state:            next.state,
-			OnAuthRefresh:    c.makeAuthRefreshCallback(providerCfg),
-		})
+		return orch.Run(ctx, withNext(base, next))
 	}
 	// Snapshot skill state under lock to avoid a data race with
 	// ReloadPlugins which writes these fields under orchestratorMu.
@@ -807,7 +806,7 @@ func (c *coordinator) runOwned(ctx context.Context, sessionID, prompt string, st
 		}
 	}
 
-	return c.resumeAfterTransientFailures(ctx, first, result, originalErr, run, c.networkWaiter(sessionID, c.probeEndpoint(providerCfg), nil))
+	return c.resumeAfterTransientFailures(ctx, first, result, originalErr, run, c.networkWaiter(sessionID, endpoint, nil))
 }
 
 // resumeAfterTransientFailures resumes a turn that ended with a transient
@@ -842,6 +841,35 @@ func (c *coordinator) resumeAfterTransientFailures(
 		}
 		result, err = run(last)
 	}
+}
+
+// resumer returns the resume hook for the runs of orch that base
+// describes and that nobody waits on: wakes and compaction continuations.
+// It resumes a run that failed transiently, as Run does a turn, and
+// reports one that still failed. The runs it resumes carry the hook too,
+// so their own continuations can be resumed.
+func (c *coordinator) resumer(orch SessionAgent, base SessionAgentCall, endpoint string) func(context.Context, SessionAgentCall, *fantasy.AgentResult, error) (*fantasy.AgentResult, error) {
+	var hook func(context.Context, SessionAgentCall, *fantasy.AgentResult, error) (*fantasy.AgentResult, error)
+	hook = func(ctx context.Context, call SessionAgentCall, result *fantasy.AgentResult, err error) (*fantasy.AgentResult, error) {
+		run := func(next SessionAgentCall) (*fantasy.AgentResult, error) {
+			return orch.Run(ctx, withNext(base, next))
+		}
+		if call.state == nil {
+			call.state = &runState{}
+		}
+		result, err = c.resumeAfterTransientFailures(ctx, call, result, err, run, c.networkWaiter(base.SessionID, endpoint, nil))
+		c.reportFailure(ctx, base.SessionID, err)
+		return result, err
+	}
+	base.resume = hook
+	return hook
+}
+
+// withNext returns base set up to run next: its prompt, attachments,
+// injections and run state.
+func withNext(base, next SessionAgentCall) SessionAgentCall {
+	base.Prompt, base.Attachments, base.Injections, base.state = next.Prompt, next.Attachments, next.Injections, next.state
+	return base
 }
 
 // reportFailure tells the UI that a turn in sessionID ended with err and
@@ -907,18 +935,7 @@ func (c *coordinator) RunWake(ctx context.Context, sessionID string, eligible fu
 		PresencePenalty:  presPenalty,
 		OnAuthRefresh:    c.makeAuthRefreshCallback(providerCfg),
 	}
-	call.resumeWake = func(ctx context.Context, result *fantasy.AgentResult, err error) (*fantasy.AgentResult, error) {
-		run := func(next SessionAgentCall) (*fantasy.AgentResult, error) {
-			resumed := call
-			resumed.resumeWake = nil
-			resumed.Injections, resumed.state = next.Injections, next.state
-			return orch.Run(ctx, resumed)
-		}
-		first := SessionAgentCall{wake: true, state: &runState{}}
-		result, err = c.resumeAfterTransientFailures(ctx, first, result, err, run, c.networkWaiter(sessionID, c.probeEndpoint(providerCfg), nil))
-		c.reportFailure(ctx, sessionID, err)
-		return result, err
-	}
+	call.resume = c.resumer(orch, call, c.probeEndpoint(providerCfg))
 	return orch.RunWake(ctx, call, eligible)
 }
 

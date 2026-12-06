@@ -373,7 +373,8 @@ func TestDispatch_RunWakeHandsItsOutcomeToResumeWhileItOwnsTheSession(t *testing
 	var busy bool
 	res, err := a.RunWake(dispatchCtx(t), SessionAgentCall{
 		SessionID: sess.ID, NonInteractive: true,
-		resumeWake: func(_ context.Context, result *fantasy.AgentResult, err error) (*fantasy.AgentResult, error) {
+		resume: func(_ context.Context, call SessionAgentCall, _ *fantasy.AgentResult, err error) (*fantasy.AgentResult, error) {
+			require.True(t, call.wake, "the resume gets the wake's own call")
 			busy = a.IsSessionBusy(sess.ID)
 			require.NoError(t, err)
 			return agentResultWithText("resumed"), nil
@@ -383,6 +384,32 @@ func TestDispatch_RunWakeHandsItsOutcomeToResumeWhileItOwnsTheSession(t *testing
 	require.NoError(t, err)
 	require.Equal(t, "resumed", res.Response.Content.Text())
 	require.True(t, busy, "the resume runs inside the wake, so nothing slips in between")
+}
+
+func TestDispatch_ACompactionContinuationHandsItsOutcomeToResume(t *testing.T) {
+	t.Parallel()
+
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Continuation", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	a := jobEventsAgent(env, env.messages, &dispatchModel{}, store)
+
+	var got *runState
+	job := a.(*sessionAgent).continuation(SessionAgentCall{
+		SessionID: sess.ID, NonInteractive: true, Prompt: "continue from the summary", state: &runState{},
+		resume: func(_ context.Context, call SessionAgentCall, _ *fantasy.AgentResult, err error) (*fantasy.AgentResult, error) {
+			got = call.state
+			require.NoError(t, err)
+			return agentResultWithText("resumed"), nil
+		},
+	})
+	res, err := job.run(dispatchCtx(t))
+
+	require.NoError(t, err)
+	require.Equal(t, "resumed", res.Response.Content.Text())
+	require.NotNil(t, got)
+	require.NotEmpty(t, got.acceptedUserID, "the resume sees the continuation's own run state")
 }
 
 func TestDispatch_CancelSuppressesWakesUntilUserRun(t *testing.T) {
