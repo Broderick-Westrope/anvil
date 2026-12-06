@@ -235,11 +235,21 @@ func TestFitHistoryLeavesItsInputAndNonImagesAlone(t *testing.T) {
 			fantasy.FilePart{Filename: "small.png", Data: small, MediaType: "image/png"},
 		},
 	}}
+	input = append(input, fantasy.Message{Role: fantasy.MessageRoleTool, Content: []fantasy.MessagePart{
+		fantasy.ToolResultPart{ToolCallID: "call_1", Output: fantasy.ToolResultOutputContentMedia{
+			Data: base64.StdEncoding.EncodeToString(big), MediaType: "image/png",
+		}},
+		fantasy.ToolResultPart{ToolCallID: "call_2", Output: fantasy.ToolResultOutputContentMedia{
+			Data: base64.StdEncoding.EncodeToString(small), MediaType: "image/png",
+		}},
+	}})
 	original := cloneFantasyMessages(input)
 
 	out := fitHistory(input)
 
 	require.Equal(t, original, input)
+	require.Equal(t, input[1].Content[1], out[1].Content[1])
+	require.Equal(t, sentImages(t, out[:1])[0], sentImages(t, out[1:])[0], "a tool result fits like a file")
 	require.Equal(t, input[0].Content[0], out[0].Content[0])
 	require.Equal(t, input[0].Content[2], out[0].Content[2])
 	require.Equal(t, input[0].Content[3], out[0].Content[3])
@@ -282,17 +292,19 @@ func TestFitHistoryOmitsOversizedImagesItCannotDecode(t *testing.T) {
 	require.Equal(t, text.Text, output.Text)
 }
 
-func TestImageFitToolKeepsMetadataWhenItOmitsAnImage(t *testing.T) {
+func TestImageFitToolKeepsTextAndMetadataWhenItOmitsAnImage(t *testing.T) {
 	t.Parallel()
 	tool := fitToolImages([]fantasy.AgentTool{stepTool("shot", func(context.Context, int) fantasy.ToolResponse {
-		return fantasy.WithResponseMetadata(fantasy.NewImageResponse(tooLargePNG(t), "image/png"), map[string]string{"path": "huge.png"})
+		resp := fantasy.NewImageResponse(tooLargePNG(t), "image/png")
+		resp.Content = "Screenshot of the dashboard"
+		return fantasy.WithResponseMetadata(resp, map[string]string{"path": "huge.png"})
 	})})[0]
 
 	resp, err := tool.Run(t.Context(), fantasy.ToolCall{ID: "call_1", Name: "shot", Input: "{}"})
 
 	require.NoError(t, err)
 	require.Equal(t, "text", resp.Type)
-	require.Equal(t, "[Image omitted: 30000x30000 is too large to send]", resp.Content)
+	require.Equal(t, "Screenshot of the dashboard\n[Image omitted: 30000x30000 is too large to send]", resp.Content)
 	require.Empty(t, resp.Data)
 	require.JSONEq(t, `{"path":"huge.png"}`, resp.Metadata)
 }

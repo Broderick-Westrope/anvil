@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"image"
 	"slices"
 	"strings"
 
@@ -65,7 +66,11 @@ func (t imageFitTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.T
 	}
 	data, mediaType, fitErr := fitImage(resp.Data, resp.MediaType)
 	if fitErr != nil {
-		omitted := fantasy.NewTextResponse(omittedImage(fitErr))
+		text := omittedImage(fitErr)
+		if resp.Content != "" {
+			text = resp.Content + "\n" + text
+		}
+		omitted := fantasy.NewTextResponse(text)
 		omitted.Metadata = resp.Metadata
 		return omitted, nil
 	}
@@ -116,6 +121,12 @@ func fitHistoryPart(part fantasy.MessagePart) (fantasy.MessagePart, bool) {
 	}
 	media, ok := fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentMedia](result.Output)
 	if !ok || !strings.HasPrefix(media.MediaType, "image/") {
+		return part, false
+	}
+	// Read the header first: most stored images already fit, and decoding
+	// every one in full on every run adds up in a long session.
+	cfg, _, err := image.DecodeConfig(base64.NewDecoder(base64.StdEncoding, strings.NewReader(media.Data)))
+	if err == nil && max(cfg.Width, cfg.Height) <= imagefit.MaxSide {
 		return part, false
 	}
 	raw, err := base64.StdEncoding.DecodeString(media.Data)
