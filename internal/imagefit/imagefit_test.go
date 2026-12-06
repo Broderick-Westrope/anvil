@@ -52,13 +52,26 @@ func size(t *testing.T, data []byte) (int, int, string) {
 
 func TestFitLeavesImagesWithinTheLimitUntouched(t *testing.T) {
 	t.Parallel()
-	data := encodePNG(t, imagefit.MaxSide, 40)
+	// A JPEG would come back different if it were decoded and encoded
+	// again, so it shows Fit didn't.
+	tests := map[string]struct {
+		data      []byte
+		mediaType string
+	}{
+		"png at the limit":  {data: encodePNG(t, imagefit.MaxSide, 40), mediaType: "image/png"},
+		"jpeg at the limit": {data: encodeJPEG(t, imagefit.MaxSide, 40), mediaType: "image/jpeg"},
+		"tall jpeg":         {data: encodeJPEG(t, 40, imagefit.MaxSide), mediaType: "image/jpeg"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			out, mediaType, err := imagefit.Fit(tc.data, tc.mediaType)
 
-	out, mediaType, err := imagefit.Fit(data, "image/png")
-
-	require.NoError(t, err)
-	require.Equal(t, "image/png", mediaType)
-	require.Equal(t, data, out)
+			require.NoError(t, err)
+			require.Equal(t, tc.mediaType, mediaType)
+			require.Equal(t, tc.data, out)
+		})
+	}
 }
 
 func TestFitDownscalesToTheLongEdge(t *testing.T) {
