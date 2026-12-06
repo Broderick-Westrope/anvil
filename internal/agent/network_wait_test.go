@@ -120,7 +120,8 @@ func TestDialProbeReachesAListeningHost(t *testing.T) {
 	require.NoError(t, err)
 	addr := closed.Addr().String()
 	require.NoError(t, closed.Close())
-	require.Error(t, dialProbe(t.Context(), "http://"+addr))
+	require.NoError(t, dialProbe(t.Context(), "http://"+addr),
+		"a host that refuses is reachable, so a stopped local server ends the wait and uses the budget")
 }
 
 // connectProxy is a proxy that answers every CONNECT with status, without
@@ -447,4 +448,48 @@ func TestACancelDuringTheFirstProbeIsntReportedAsAnOutage(t *testing.T) {
 
 	require.ErrorIs(t, err, context.Canceled)
 	require.Zero(t, downs, "esc on a healthy network mustn't flash a network warning")
+}
+
+func TestDialProbeDoesntAskForATunnelToAPlainHTTPEndpoint(t *testing.T) {
+	proxy, targets := connectProxy(t, "403 Forbidden")
+	t.Setenv("HTTP_PROXY", proxy)
+	t.Setenv("NO_PROXY", "")
+
+	require.NoError(t, dialProbe(t.Context(), "http://llm-gateway.example:8080/v1"),
+		"plain HTTP goes through a proxy as a request, never a CONNECT, which many proxies refuse")
+	select {
+	case got := <-targets:
+		t.Fatalf("the probe asked the proxy for %q", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestDialProbeCountsAnyProxyAnswerButAGatewayErrorAsUp(t *testing.T) {
+	tests := map[string]struct {
+		status string
+		up     bool
+	}{
+		"needs auth":  {status: "407 Proxy Authentication Required", up: true},
+		"forbidden":   {status: "403 Forbidden", up: true},
+		"gateway":     {status: "502 Bad Gateway"},
+		"unavailable": {status: "503 Service Unavailable"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			proxy, _ := connectProxy(t, tc.status)
+			t.Setenv("HTTPS_PROXY", proxy)
+			t.Setenv("NO_PROXY", "")
+
+			err := dialProbe(t.Context(), "https://api.example.com")
+
+			require.Equal(t, tc.up, err == nil, "only a gateway error says the proxy can't get out: %v", err)
+		})
+	}
+}
+
+func TestFailedEndpointKeepsTheRequestsSchemeAndPort(t *testing.T) {
+	t.Parallel()
+	err := &url.Error{Op: "Post", URL: "http://ollama.lan:11434/v1/chat", Err: &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "ollama.lan"}}}
+
+	require.Equal(t, "http://ollama.lan:11434", failedEndpoint(fmt.Errorf("stream: %w", err)))
 }

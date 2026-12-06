@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"syscall"
 	"time"
 
 	"charm.land/catwalk/pkg/catwalk"
@@ -172,15 +173,16 @@ func (c *coordinator) announcedBackoff(sessionID string, backoff func(context.Co
 // failedEndpoint returns the scheme and host the failed request in err was
 // going to, or "" when err doesn't say, as for a request timeout.
 func failedEndpoint(err error) string {
-	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) && dnsErr.Name != "" {
-		return "https://" + dnsErr.Name
-	}
+	// The request's URL keeps its scheme and port, so it comes first.
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {
 		if u, parseErr := url.Parse(urlErr.URL); parseErr == nil && u.Host != "" {
 			return u.Scheme + "://" + u.Host
 		}
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) && dnsErr.Name != "" {
+		return "https://" + dnsErr.Name
 	}
 	var opErr *net.OpError
 	if errors.As(err, &opErr) && opErr.Addr != nil {
@@ -265,10 +267,12 @@ func (c *coordinator) agentEndpoint(agent SessionAgent) string {
 
 // dialProbe checks that requests to endpoint can get through. Without a
 // proxy, that's a TCP connection to the endpoint's host. Behind an HTTP
-// proxy from the environment, the proxy must also agree to CONNECT to the
-// host: a local proxy accepts connections even while the internet behind
-// it is gone. Other proxies (HTTPS, SOCKS) only have to accept a
-// connection.
+// proxy from the environment, an https endpoint also needs the proxy to
+// CONNECT to its host, since a local proxy accepts connections even while
+// the internet behind it is gone. Plain HTTP goes through a proxy as
+// ordinary requests, and other proxies (HTTPS, SOCKS) only have to accept
+// a connection. A refused connection counts as reachable: something
+// answered, and waiting won't bring back a stopped server.
 func dialProbe(ctx context.Context, endpoint string) error {
 	target, err := url.Parse(endpoint)
 	if err != nil {
@@ -284,18 +288,22 @@ func dialProbe(ctx context.Context, endpoint string) error {
 	}
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "tcp", hostPort(dialTo))
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	if proxy == nil || proxy.Scheme != "http" {
+	if proxy == nil || proxy.Scheme != "http" || target.Scheme != "https" {
 		return nil
 	}
 	return proxyConnect(ctx, conn, proxy, hostPort(target))
 }
 
-// proxyConnect asks the HTTP proxy on conn to tunnel to hostport and
-// returns an error unless it agrees.
+// proxyConnect asks the HTTP proxy on conn to tunnel to hostport. Only a
+// gateway error (5xx) means the proxy can't get out; any other answer,
+// even a refusal, shows the network up to the proxy works.
 func proxyConnect(ctx context.Context, conn net.Conn, proxy *url.URL, hostport string) error {
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
@@ -313,7 +321,7 @@ func proxyConnect(ctx context.Context, conn net.Conn, proxy *url.URL, hostport s
 		return fmt.Errorf("read proxy answer: %w", err)
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
+	if resp.StatusCode >= http.StatusInternalServerError {
 		return fmt.Errorf("proxy can't reach %s: %s", hostport, resp.Status)
 	}
 	return nil
