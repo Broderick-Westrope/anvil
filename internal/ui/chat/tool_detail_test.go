@@ -5,8 +5,10 @@ import (
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	"github.com/Broderick-Westrope/anvil/internal/ui/list"
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 )
 
@@ -368,6 +370,54 @@ func TestToolDetailParamItem_IsMultiLine(t *testing.T) {
 			gotStr, gotOK := p.isMultiLine()
 			require.Equal(t, tt.wantStr, gotStr)
 			require.Equal(t, tt.wantOK, gotOK)
+		})
+	}
+}
+
+// The drill-in colours a bash command the way the chat's summary line
+// does, so the full command is as readable as its one-line summary.
+func TestToolDetailParamItem_HighlightsBashCommand(t *testing.T) {
+	t.Parallel()
+
+	sty := styles.TokyoNight()
+	// The colour chroma gives a shell builtin, read from the summary's
+	// own highlighter so the test follows the theme.
+	summary, err := common.SyntaxHighlight(&sty, "echo hello", "command.sh", nil)
+	require.NoError(t, err)
+	before, _, found := strings.Cut(summary, "echo")
+	require.True(t, found)
+	echoColour := before[strings.LastIndex(before, "\x1b["):]
+	require.NotEmpty(t, echoColour)
+
+	tests := map[string]struct {
+		toolName  string
+		input     string
+		key       string
+		want      bool
+		wantLines int
+	}{
+		"bash command":         {toolName: "bash", input: `{"command":"echo hello","description":"echo hello"}`, key: "command", want: true, wantLines: 1},
+		"bash multi-line":      {toolName: "bash", input: `{"command":"echo a\necho b"}`, key: "command", want: true, wantLines: 3},
+		"bash description":     {toolName: "bash", input: `{"command":"ls","description":"echo hello"}`, key: "description", want: false, wantLines: 1},
+		"other tool's command": {toolName: "job_kill", input: `{"command":"echo hello"}`, key: "command", want: false, wantLines: 1},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			source := helperToolItem(t, tc.toolName, tc.input, &message.ToolResult{Content: "ok"}, ToolStatusSuccess)
+			var param *toolDetailParamItem
+			for _, item := range BuildToolDetailItems(&sty, source, nil) {
+				if p, ok := item.(*toolDetailParamItem); ok && p.key == tc.key {
+					param = p
+				}
+			}
+			require.NotNil(t, param)
+			param.ToggleExpanded()
+
+			rendered := param.Render(80)
+			require.Contains(t, ansi.Strip(rendered), "echo")
+			require.Equal(t, tc.want, strings.Contains(rendered, echoColour))
+			require.Len(t, strings.Split(rendered, "\n"), tc.wantLines)
 		})
 	}
 }
