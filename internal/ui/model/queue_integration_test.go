@@ -11,7 +11,8 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 )
 
-// queueIntegrationUI is a UI over the real coordinator, with its session
+// queueIntegrationUI is a UI over the real coordinator (tests using it
+// aren't parallel: branchfixture sets environment variables), with its session
 // kept busy by silent work until the returned release is called, so
 // prompts sent through the UI queue in admission.
 func queueIntegrationUI(t *testing.T) (*UI, *branchfixture.Fixture, func()) {
