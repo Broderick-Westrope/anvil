@@ -156,5 +156,5 @@ func TestAWaitThatDragsOnRaisesADesktopNotification(t *testing.T) {
 
 func TestTheWaitingWarningReadsWellWithoutATitle(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, "Lost the network. Anvil resumes on its own once it's back.", networkWaitMsg("").Msg)
+	require.Equal(t, "Lost the network. Anvil resumes on its own once it's back; esc stops it.", networkWaitMsg("").Msg)
 }

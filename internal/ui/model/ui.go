@@ -5851,7 +5851,7 @@ func networkWaitMsg(sessionTitle string) util.InfoMsg {
 	}
 	return util.InfoMsg{
 		Type: util.InfoTypeWarn,
-		Msg:  "Lost the network" + where + ". Anvil resumes on its own once it's back.",
+		Msg:  "Lost the network" + where + ". Anvil resumes on its own once it's back; esc stops it.",
 		TTL:  networkWaitTTL,
 	}
 }
