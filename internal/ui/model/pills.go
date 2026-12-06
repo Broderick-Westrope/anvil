@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/chat"
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
@@ -47,16 +48,26 @@ func hasInProgressTodo(todos []session.Todo) bool {
 // queuePill renders the queue count pill with gradient triangles. Pills always
 // render with a border; focus within the expanded panel is conveyed by the list
 // shown below the pills, not by hiding a pill's border.
-func queuePill(queue int, t *styles.Styles) string {
-	if queue <= 0 {
+func queuePill(queue int, paused bool, parked int, t *styles.Styles) string {
+	if queue <= 0 && parked <= 0 {
 		return ""
 	}
 	triangles := styles.ForegroundGrad(t.Pills.QueueIconBase, "▶▶▶▶▶▶▶▶▶", false, t.Pills.QueueGradFromColor, t.Pills.QueueGradToColor)
-	if queue < len(triangles) {
-		triangles = triangles[:queue]
-	}
+	triangles = triangles[:min(max(queue, 1), len(triangles))]
 
-	text := t.Pills.QueueLabel.Render(fmt.Sprintf("%d Queued", queue))
+	var parts []string
+	if queue > 0 {
+		parts = append(parts, fmt.Sprintf("%d Queued", queue))
+		if paused {
+			parts = append(parts, "paused")
+		}
+		if parked > 0 {
+			parts = append(parts, fmt.Sprintf("%d Parked", parked))
+		}
+	} else {
+		parts = append(parts, fmt.Sprintf("%d Parked", parked))
+	}
+	text := t.Pills.QueueLabel.Render(strings.Join(parts, " · "))
 	content := fmt.Sprintf("%s %s", strings.Join(triangles, ""), text)
 	return t.Pills.Focused.Render(content)
 }
@@ -110,15 +121,23 @@ func todoList(sessionTodos []session.Todo, spinnerView string, t *styles.Styles,
 	return chat.FormatTodosList(t, sessionTodos, spinnerView, width)
 }
 
-// queueList renders the expanded queue items list.
-func queueList(queueItems []string, t *styles.Styles) string {
+// queueList renders the expanded queue items list: the queued prompts,
+// then the parked items.
+func queueList(queued []agent.QueuedItem, parked []agent.QueuedInput, t *styles.Styles) string {
+	var queueItems []string
+	for _, item := range queued {
+		queueItems = append(queueItems, item.Input.Text)
+	}
+	for _, input := range parked {
+		queueItems = append(queueItems, "parked: "+input.Text)
+	}
 	if len(queueItems) == 0 {
 		return ""
 	}
 
 	var lines []string
 	for _, item := range queueItems {
-		text := item
+		text := strings.Join(strings.Fields(item), " ")
 		if ansi.StringWidth(text) > maxQueueDisplayLength {
 			text = ansi.Truncate(text, maxQueueDisplayLength-1, "…")
 		}
@@ -129,12 +148,19 @@ func queueList(queueItems []string, t *styles.Styles) string {
 	return strings.Join(lines, "\n")
 }
 
+// hasQueuePill reports whether the pills session has queued prompts or
+// parked items to show.
+func (m *UI) hasQueuePill() bool {
+	ps := m.pillsSession()
+	return ps != nil && (m.promptQueue > 0 || len(m.queue.Parked(ps.ID)) > 0)
+}
+
 // togglePillsExpanded toggles the pills panel expansion state.
 func (m *UI) togglePillsExpanded() tea.Cmd {
 	if m.pillsSession() == nil {
 		return nil
 	}
-	hasPills := hasIncompleteTodos(m.pillsSession().Todos) || m.promptQueue > 0
+	hasPills := hasIncompleteTodos(m.pillsSession().Todos) || m.hasQueuePill()
 	if !hasPills {
 		return nil
 	}
@@ -162,7 +188,7 @@ func (m *UI) switchPillSection(dir int) tea.Cmd {
 		return nil
 	}
 	hasIncompleteTodos := hasIncompleteTodos(m.pillsSession().Todos)
-	hasQueue := m.promptQueue > 0
+	hasQueue := m.hasQueuePill()
 
 	if dir < 0 && m.focusedPillSection == pillSectionQueue && hasIncompleteTodos {
 		m.focusedPillSection = pillSectionTodos
@@ -184,7 +210,7 @@ func (m *UI) switchPillSection(dir int) tea.Cmd {
 // to whichever section still has content so the expanded list stays populated.
 func (m *UI) effectiveFocusedSection() pillSection {
 	hasIncomplete := hasIncompleteTodos(m.pillsSession().Todos)
-	hasQueue := m.promptQueue > 0
+	hasQueue := m.hasQueuePill()
 	switch m.focusedPillSection {
 	case pillSectionQueue:
 		if hasQueue {
@@ -210,7 +236,7 @@ func (m *UI) pillsAreaHeight() int {
 		return 0
 	}
 	hasIncomplete := hasIncompleteTodos(m.pillsSession().Todos)
-	hasQueue := m.promptQueue > 0
+	hasQueue := m.hasQueuePill()
 	hasPills := hasIncomplete || hasQueue
 	if !hasPills {
 		return 0
@@ -225,7 +251,7 @@ func (m *UI) pillsAreaHeight() int {
 			}
 		case pillSectionQueue:
 			if hasQueue {
-				pillsAreaHeight += m.promptQueue
+				pillsAreaHeight += m.promptQueue + len(m.queue.Parked(m.pillsSession().ID))
 			}
 		}
 	}
@@ -250,7 +276,8 @@ func (m *UI) renderPills() {
 	t := m.com.Styles
 
 	hasIncomplete := hasIncompleteTodos(m.pillsSession().Todos)
-	hasQueue := m.promptQueue > 0
+	hasQueue := m.hasQueuePill()
+	parked := m.queue.Parked(m.pillsSession().ID)
 
 	if !hasIncomplete && !hasQueue {
 		return
@@ -269,7 +296,7 @@ func (m *UI) renderPills() {
 		pills = append(pills, todoPill(m.pillsSession().Todos, inProgressIcon, m.pillsExpanded, t))
 	}
 	if hasQueue {
-		pills = append(pills, queuePill(m.promptQueue, t))
+		pills = append(pills, queuePill(m.promptQueue, m.queuePaused, len(parked), t))
 	}
 
 	var expandedList string
@@ -278,10 +305,11 @@ func (m *UI) renderPills() {
 			expandedList = todoList(m.pillsSession().Todos, inProgressIcon, t, contentWidth)
 		} else if hasQueue {
 			// Todos aren't shown, so a queue has the focus.
+			var queued []agent.QueuedItem
 			if m.com != nil && m.com.Workspace != nil && m.com.Workspace.AgentIsReady() {
-				queueItems := m.com.Workspace.AgentQueuedPromptsList(m.pillsSession().ID)
-				expandedList = queueList(queueItems, t)
+				queued = m.com.Workspace.AgentQueuedItems(m.pillsSession().ID)
 			}
+			expandedList = queueList(queued, parked, t)
 		}
 	}
 
@@ -298,6 +326,10 @@ func (m *UI) renderPills() {
 	helpKey := t.Pills.HelpKey.Render("ctrl+t")
 	helpText := t.Pills.HelpText.Render(helpDesc)
 	helpHint := lipgloss.JoinHorizontal(lipgloss.Center, helpKey, " ", helpText)
+	if (m.pillsExpanded || m.queuePaused) && hasQueue {
+		helpHint = lipgloss.JoinHorizontal(lipgloss.Center, helpHint, "  ",
+			t.Pills.HelpKey.Render("alt+q"), " ", t.Pills.HelpText.Render("edit queue"))
+	}
 	pillsRow = lipgloss.JoinHorizontal(lipgloss.Center, pillsRow, " ", helpHint)
 
 	pillsArea := pillsRow
@@ -306,4 +338,25 @@ func (m *UI) renderPills() {
 	}
 
 	m.pillsView = t.Pills.Area.MaxWidth(width).PaddingLeft(paddingLeft).Render(pillsArea)
+}
+
+// syncQueue runs after every update: it ends an edit the composer no
+// longer holds, releases a closed queue dialog's hold, then reads the
+// pills session's queue count and pause from admission. It runs idle or
+// not, since a paused queue waits on an idle session and a queue action
+// may be the last message for a while.
+func (m *UI) syncQueue() {
+	signal := m.currentComposerSignal()
+	m.queue.ComposerChanged(signal.sessionID, signal.hasDraft)
+	m.queue.SyncDialog()
+	ps := m.pillsSession()
+	if ps == nil || !m.com.Workspace.AgentIsReady() {
+		return
+	}
+	queueSize := m.com.Workspace.AgentQueuedPrompts(ps.ID)
+	paused := queueSize > 0 && m.com.Workspace.AgentQueuePaused(ps.ID)
+	if queueSize != m.promptQueue || paused != m.queuePaused {
+		m.promptQueue, m.queuePaused = queueSize, paused
+		m.updateLayoutAndSize()
+	}
 }

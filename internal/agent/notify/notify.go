@@ -9,6 +9,9 @@ type Type string
 const (
 	// TypeAgentFinished indicates the agent has completed its turn.
 	TypeAgentFinished Type = "agent_finished"
+	// TypeRunFailed indicates a run nobody was waiting on failed, such as
+	// a queued prompt started by resuming the queue.
+	TypeRunFailed Type = "run_failed"
 )
 
 // Notification represents a domain event published by the agent.
@@ -17,4 +20,6 @@ type Notification struct {
 	SessionTitle string
 	Type         Type
 	ProviderID   string
+	// Error is the failure, for TypeRunFailed.
+	Error string
 }

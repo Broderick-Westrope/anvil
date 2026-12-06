@@ -167,7 +167,7 @@ func TestDispatch_ConcurrentPromptsAndJobEvents(t *testing.T) {
 		require.NoError(t, runErr)
 	}
 	require.False(t, a.IsSessionBusy(sess.ID))
-	require.Zero(t, a.QueuedPrompts(sess.ID))
+	require.Zero(t, a.(*sessionAgent).admission.queuedCount(sess.ID))
 
 	msgs, err := env.messages.List(t.Context(), sess.ID)
 	require.NoError(t, err)
@@ -449,7 +449,7 @@ func TestDispatch_SetupFailureRunsQueuedPrompt(t *testing.T) {
 	res, err := a.Run(ctx, SessionAgentCall{SessionID: sess.ID, Prompt: "queued", NonInteractive: true})
 	require.NoError(t, err)
 	require.Nil(t, res)
-	require.Equal(t, 1, a.QueuedPrompts(sess.ID))
+	require.Equal(t, 1, a.(*sessionAgent).admission.queuedCount(sess.ID))
 	close(sessions.gate)
 
 	select {
@@ -458,7 +458,7 @@ func TestDispatch_SetupFailureRunsQueuedPrompt(t *testing.T) {
 		t.Fatal("first run did not return")
 	}
 	require.ErrorContains(t, err, "database unavailable")
-	require.Zero(t, a.QueuedPrompts(sess.ID))
+	require.Zero(t, a.(*sessionAgent).admission.queuedCount(sess.ID))
 	require.False(t, a.IsSessionBusy(sess.ID))
 	require.Equal(t, 1, model.promptCount(), "the queued prompt must run")
 

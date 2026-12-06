@@ -27,6 +27,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/catwalk/pkg/catwalk"
 	"charm.land/lipgloss/v2"
+	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
 	agenttools "github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
@@ -349,6 +350,11 @@ type UI struct {
 	draftRoot    string
 	// features are the fork features routed to from the dispatchers.
 	features features
+	// queue is the queue controls feature: the queue dialog and parked
+	// items.
+	queue *queueControls
+	// queuePaused is whether the pills session's queue is paused.
+	queuePaused bool
 
 	// diagrams renders Mermaid diagrams in the chat, or is nil when
 	// options.tui.diagrams is off.
@@ -491,6 +497,8 @@ func New(com *common.Common, initialSessionID string, continueLast bool) *UI {
 	ui.features.register(newBranchSummaryFeature(uiHost{ui}, com, com.Workspace))
 	ui.features.register(newFileOpenFeature(com.Workspace.WorkingDir))
 	ui.features.register(newSubagentSteer(uiHost{ui}, com, com.Workspace))
+	ui.queue = newQueueControls(uiHost{ui}, com, com.Workspace)
+	ui.features.register(ui.queue)
 	ui.features.register(newSubagentCalls())
 	ui.features.register(newBackgroundTasksFeature(uiHost{ui}, com.Workspace))
 
@@ -796,17 +804,13 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	// Registered first so it runs last, once the composer and draft have
+	// settled.
+	defer m.syncQueue()
 	defer m.trackRecoverySession()
 	defer m.syncComposerState()
 	defer m.syncDraft()
 	var cmds []tea.Cmd
-	if ps := m.pillsSession(); ps != nil && m.isAgentBusy() {
-		queueSize := m.com.Workspace.AgentQueuedPrompts(ps.ID)
-		if queueSize != m.promptQueue {
-			m.promptQueue = queueSize
-			m.updateLayoutAndSize()
-		}
-	}
 	// Update terminal capabilities
 	m.caps.Update(msg)
 	switch msg := msg.(type) {
@@ -2562,7 +2566,7 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 			if err == nil && sess.Pinned {
 				m.dialog.CloseDialog(dialog.CommandsID)
 				m.dialog.CloseDialog(dialog.QuitID)
-				m.dialog.OpenDialog(dialog.NewQuitPinned(m.com, sess))
+				m.dialog.OpenDialog(dialog.NewQuitPinned(m.com, sess, m.queue.QueueLossWarning()))
 				break
 			}
 		}
@@ -3135,7 +3139,7 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 			}
 			if id := m.cancelTargetID(); m.isBusy(id) {
 				m.isCanceling = false
-				m.com.Workspace.AgentCancel(id)
+				cmds = append(cmds, m.cancelSession(id))
 				m.todoIsSpinning = false
 				m.renderPills()
 				return tea.Batch(cmds...)
@@ -3340,25 +3344,6 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 				}
 
 				value = strings.TrimSpace(value)
-				if value == "exit" || value == "quit" {
-					return m.openQuitDialog()
-				}
-
-				// Handled before the slash-command path, which drops
-				// attachments, so a refused or cancelled reload keeps them.
-				if value == "/"+reloadInstanceCommand {
-					cmds = append(cmds, m.startReloadInstance())
-					return tea.Batch(cmds...)
-				}
-
-				// Check for /command prefix and execute as a slash
-				// command instead of sending as a plain message.
-				if cmd := m.tryExecuteSlashCommand(value); cmd != nil {
-					m.attachments.Reset()
-					cmds = append(cmds, cmd)
-					return tea.Batch(cmds...)
-				}
-
 				fileAttachments := m.attachments.List()
 				skillAttachments := m.attachments.SkillList()
 
@@ -3372,22 +3357,23 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 					}
 					return tea.Batch(cmds...)
 				}
-				m.attachments.Reset()
 
-				// Prepend skill content to the user message. Uses the
-				// same XML format as the command/slash-AC skill paths.
-				if len(skillAttachments) > 0 {
-					var parts []string
-					for _, skill := range skillAttachments {
-						parts = append(parts, skills.FormatContentXML(skill.Name, skill.Instructions))
-					}
-					value = strings.Join(parts, "\n\n") + "\n\n" + value
+				input := agent.QueuedInput{Text: value, Attachments: fileAttachments, Skills: skillNames(skillAttachments)}
+				// Sending the edited prompt ends the edit as part of the
+				// send (sendInput), so its pause is decided once it has
+				// queued or run. Anything else that empties the composer
+				// ends it in syncQueue.
+				input.EndsEdit = m.hasSession() && m.queue.Editing(m.session.ID)
+				cmd, consumed := m.submitInput(input, skillAttachments)
+				cmds = append(cmds, cmd)
+				if !consumed {
+					return tea.Batch(cmds...)
 				}
-
+				m.attachments.Reset()
 				m.randomizePlaceholders()
 				m.historyReset()
-
-				return tea.Batch(m.sendMessage(value, fileAttachments...), m.loadPromptHistory())
+				cmds = append(cmds, m.loadPromptHistory())
+				return tea.Batch(cmds...)
 			case key.Matches(msg, m.keyMap.Chat.NewSession):
 				if !m.hasSession() {
 					break
@@ -3964,8 +3950,6 @@ func (m *UI) ShortHelp() []key.Binding {
 			cancelBinding := k.Chat.Cancel
 			if m.isCanceling {
 				cancelBinding.SetHelp("esc", "press again to cancel")
-			} else if m.com.Workspace.AgentQueuedPrompts(m.cancelTargetID()) > 0 {
-				cancelBinding.SetHelp("esc", "clear queue")
 			}
 			binds = append(binds, cancelBinding)
 		}
@@ -4014,7 +3998,7 @@ func (m *UI) ShortHelp() []key.Binding {
 				k.Chat.Copy,
 			)
 			binds = append(binds, m.selectedItemBindings()...)
-			if m.pillsExpanded && hasIncompleteTodos(m.session.Todos) && m.promptQueue > 0 {
+			if m.pillsExpanded && hasIncompleteTodos(m.session.Todos) && m.hasQueuePill() {
 				binds = append(binds, k.Chat.PillLeft)
 			}
 		}
@@ -4089,8 +4073,6 @@ func (m *UI) FullHelp() [][]key.Binding {
 			cancelBinding := k.Chat.Cancel
 			if m.isCanceling {
 				cancelBinding.SetHelp("esc", "press again to cancel")
-			} else if m.com.Workspace.AgentQueuedPrompts(m.cancelTargetID()) > 0 {
-				cancelBinding.SetHelp("esc", "clear queue")
 			}
 			binds = append(binds, []key.Binding{cancelBinding})
 		}
@@ -4188,7 +4170,7 @@ func (m *UI) FullHelp() [][]key.Binding {
 					k.Chat.ClearHighlight,
 				}, m.selectedItemBindings()...),
 			)
-			if m.pillsExpanded && hasIncompleteTodos(m.session.Todos) && m.promptQueue > 0 {
+			if m.pillsExpanded && hasIncompleteTodos(m.session.Todos) && m.hasQueuePill() {
 				binds = append(binds, []key.Binding{k.Chat.PillLeft})
 			}
 		}
@@ -4716,6 +4698,13 @@ func (m *UI) buildSlashACItems() []autocomplete.Item {
 // substitution and skill preloading) and returns a tea.Cmd. Returns nil if
 // the value is not a slash command.
 func (m *UI) tryExecuteSlashCommand(value string) tea.Cmd {
+	return m.executeSlashCommand(value, m.attachments.SkillList(), false)
+}
+
+// executeSlashCommand is tryExecuteSlashCommand with the skill chips sent
+// alongside value; endsEdit marks a custom command's prompt as the send
+// of an edited queued prompt.
+func (m *UI) executeSlashCommand(value string, chips []attachments.SkillAttachment, endsEdit bool) tea.Cmd {
 	if !strings.HasPrefix(value, "/") {
 		return nil
 	}
@@ -4768,11 +4757,11 @@ func (m *UI) tryExecuteSlashCommand(value string) tea.Cmd {
 
 	// Include any user-attached skill chips so they are not
 	// silently dropped when submitting via a slash command.
-	for _, sa := range m.attachments.SkillList() {
+	for _, sa := range chips {
 		content = skills.FormatContentXML(sa.Name, sa.Instructions) + "\n\n" + content
 	}
 
-	return m.sendMessage(content)
+	return m.sendInput(content, agent.QueuedInput{Text: value, Skills: skillNames(chips), EndsEdit: endsEdit})
 }
 
 // builtinDef defines a single builtin slash command. This is the single
@@ -5081,9 +5070,16 @@ func (m *UI) initializeProject() tea.Cmd {
 }
 
 // sendMessage sends a message with the given content and attachments.
+// Editing it from the queue hands back content as typed.
 func (m *UI) sendMessage(content string, attachments ...message.Attachment) tea.Cmd {
+	return m.sendInput(content, agent.QueuedInput{Text: content, Attachments: attachments})
+}
+
+// sendInput sends the rendered prompt content with input's attachments,
+// keeping input, what the user submitted, for editing it once queued.
+func (m *UI) sendInput(content string, input agent.QueuedInput) tea.Cmd {
 	if m.reloading {
-		return m.freezeSend(content, attachments)
+		return m.freezeSend(content, input.Attachments)
 	}
 	if !m.com.Workspace.AgentIsReady() {
 		return util.ReportError(fmt.Errorf("orchestrator agent is not initialized"))
@@ -5093,8 +5089,14 @@ func (m *UI) sendMessage(content string, attachments ...message.Attachment) tea.
 	if refusal != nil {
 		return refusal
 	}
+	// The send takes over ending the composer's edit, if it holds one.
+	input.EndsEdit = input.EndsEdit && m.queue.TakeEdit(sessionID)
+	if !input.EndsEdit && m.queuePaused && m.isBusy(sessionID) {
+		cmds = append(cmds, util.ReportInfo("Queued behind the paused queue; resume it with alt+q"))
+	}
+	ws := m.com.Workspace
 	cmds = append(cmds, m.trackSend(func() tea.Msg {
-		err := m.com.Workspace.AgentRun(context.Background(), sessionID, content, attachments...)
+		err := ws.AgentRun(context.Background(), sessionID, content, input)
 		if err != nil {
 			isCancelErr := errors.Is(err, context.Canceled)
 			if isCancelErr {
@@ -5157,22 +5159,27 @@ func (m *UI) cancelAgent() tea.Cmd {
 	if m.isCanceling {
 		// Second escape press - actually cancel the agent.
 		m.isCanceling = false
-		m.com.Workspace.AgentCancel(sessionID)
+		notice := m.cancelSession(sessionID)
 		// Stop the spinning todo indicator.
 		m.todoIsSpinning = false
 		m.renderPills()
-		return nil
-	}
-
-	// Check if there are queued prompts - if so, clear the queue.
-	if m.com.Workspace.AgentQueuedPrompts(sessionID) > 0 {
-		m.com.Workspace.AgentClearQueue(sessionID)
-		return nil
+		return notice
 	}
 
 	// First escape press - set canceling state and start timer.
 	m.isCanceling = true
 	return cancelTimerCmd()
+}
+
+// cancelSession cancels sessionID's run. Cancel keeps the queued prompts
+// and pauses them, so the returned notice says so when there are any.
+func (m *UI) cancelSession(sessionID string) tea.Cmd {
+	queued := m.com.Workspace.AgentQueuedPrompts(sessionID)
+	m.com.Workspace.AgentCancel(sessionID)
+	if queued == 0 {
+		return nil
+	}
+	return util.ReportInfo(common.Count(queued, "queued prompt") + " paused; resume or clear them with alt+q")
 }
 
 // openDialog opens a dialog by its ID.
@@ -5625,16 +5632,19 @@ func (m *UI) openQuitDialog() tea.Cmd {
 			slog.Warn("Failed to read pin state at quit", "error", err)
 		}
 		if err == nil && sess.Pinned {
-			m.dialog.OpenDialog(dialog.NewQuitPinned(m.com, sess))
+			m.dialog.OpenDialog(dialog.NewQuitPinned(m.com, sess, m.queue.QueueLossWarning()))
 			return nil
 		}
 	}
 
-	var warning string
+	var warnings []string
 	if (m.branchReturn != nil && !m.branchReturn.originalDraft.isEmpty()) || (m.pendingBranch != nil && !m.pendingBranch.originalDraft.isEmpty()) {
-		warning = "A saved pre-branch draft will be lost."
+		warnings = append(warnings, "A saved pre-branch draft will be lost.")
 	}
-	m.dialog.OpenDialog(dialog.NewQuit(m.com, warning, backgroundTaskLabels(tasks, time.Now())))
+	if w := m.queue.QueueLossWarning(); w != "" {
+		warnings = append(warnings, w)
+	}
+	m.dialog.OpenDialog(dialog.NewQuit(m.com, strings.Join(warnings, " "), backgroundTaskLabels(tasks, time.Now())))
 	return nil
 }
 
@@ -5699,7 +5709,7 @@ func (m *UI) openCommandsDialog() tea.Cmd {
 		sessionID = m.session.ID
 	}
 	hasTodos := hasSession && hasIncompleteTodos(m.session.Todos)
-	hasQueue := m.promptQueue > 0
+	hasQueue := m.hasQueuePill()
 
 	commands, err := dialog.NewCommands(m.com, sessionID, hasSession, hasTodos, hasQueue, m.branchReturn != nil, m.customCommands, m.mcpPrompts)
 	if err != nil {
@@ -5815,6 +5825,11 @@ func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
 			Message: fmt.Sprintf("Agent's turn completed in \"%s\"", n.SessionTitle),
 		}))
 		return tea.Batch(cmds...)
+	case notify.TypeRunFailed:
+		if n.SessionTitle == "" {
+			return util.ReportError(errors.New(n.Error))
+		}
+		return util.ReportError(fmt.Errorf("%s: %s", n.SessionTitle, n.Error))
 	default:
 		return nil
 	}
@@ -5843,6 +5858,7 @@ func (m *UI) newSession() tea.Cmd {
 	m.attachments.Reset()
 	m.pillsExpanded = false
 	m.promptQueue = 0
+	m.queuePaused = false
 	m.pillsView = ""
 	m.historyReset()
 	agenttools.ResetCache()

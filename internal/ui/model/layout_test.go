@@ -48,6 +48,7 @@ func newTestUI() *UI {
 		height:   45,
 	}
 	u.graphics = newGraphicsFeature(uiHost{u}, &u.caps, com)
+	u.queue = newQueueControls(uiHost{u}, com, nil)
 
 	return u
 }

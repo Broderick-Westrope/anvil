@@ -4,9 +4,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 )
 
 // roundedBorderRunes are chars that only appear when a pill has a visible
@@ -102,6 +105,137 @@ func TestEffectiveFocusedSectionFallsThrough(t *testing.T) {
 			u.promptQueue = tc.queue
 			u.focusedPillSection = tc.stored
 			require.Equal(t, tc.expected, u.effectiveFocusedSection())
+		})
+	}
+}
+
+func TestQueuePillShowsPausedAndParked(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		queue  int
+		paused bool
+		parked int
+		want   string
+		absent string
+	}{
+		"paused queue":      {queue: 2, paused: true, want: "2 Queued · paused"},
+		"parked only":       {parked: 1, want: "1 Parked", absent: "Queued"},
+		"queued and parked": {queue: 1, parked: 2, want: "1 Queued · 2 Parked", absent: "paused"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			u := newTestUI()
+			u.session = &session.Session{ID: "s1"}
+			u.promptQueue = tc.queue
+			u.queuePaused = tc.paused
+			for range tc.parked {
+				u.queue.parked["s1"] = append(u.queue.parked["s1"], agent.QueuedInput{Text: "later"})
+			}
+			u.updateLayoutAndSize()
+			u.renderPills()
+			view := ansi.Strip(u.pillsView)
+			require.Contains(t, view, tc.want)
+			if tc.absent != "" {
+				require.NotContains(t, view, tc.absent)
+			}
+		})
+	}
+}
+
+func TestQueuePillRendersNothingWithNothingQueuedOrParked(t *testing.T) {
+	t.Parallel()
+
+	require.Empty(t, queuePill(0, false, 0, common.DefaultCommon(nil).Styles))
+}
+
+func TestQueuePillShowsATriangleForEachQueuedPrompt(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		queue, parked int
+		want          int
+	}{
+		"parked only":    {parked: 1, want: 1},
+		"two queued":     {queue: 2, want: 2},
+		"more than nine": {queue: 12, want: 9},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			pill := ansi.Strip(queuePill(tc.queue, false, tc.parked, common.DefaultCommon(nil).Styles))
+			require.Equal(t, tc.want, strings.Count(pill, "▶"), pill)
+		})
+	}
+}
+
+func TestQueuePillLeavesOutParkedWhenNoneAre(t *testing.T) {
+	t.Parallel()
+
+	pill := ansi.Strip(queuePill(1, false, 0, common.DefaultCommon(nil).Styles))
+	require.Contains(t, pill, "1 Queued")
+	require.NotContains(t, pill, "Parked")
+}
+
+func TestQueueListMarksParkedItems(t *testing.T) {
+	t.Parallel()
+
+	list := ansi.Strip(queueList(nil, []agent.QueuedInput{{Text: "later"}}, common.DefaultCommon(nil).Styles))
+	require.Contains(t, list, "parked: later")
+}
+
+func TestOpenQueuePillsMakeRoomForQueuedAndParkedItems(t *testing.T) {
+	t.Parallel()
+
+	u := newTestUI()
+	u.session = &session.Session{ID: "s1"}
+	u.promptQueue = 2
+	u.queue.parked["s1"] = []agent.QueuedInput{{Text: "later"}}
+	u.pillsExpanded = true
+	u.focusedPillSection = pillSectionQueue
+	require.Equal(t, pillHeightWithBorder+3, u.pillsAreaHeight())
+}
+
+func TestOpenQueuePillsListTheQueuedPrompts(t *testing.T) {
+	t.Parallel()
+
+	f := newUIFixture(t)
+	f.ws.queuedList = map[string][]agent.QueuedItem{"sess-1": {{ID: "a", Input: agent.QueuedInput{Text: "first prompt"}}}}
+	f.u.promptQueue = 1
+	f.u.pillsExpanded = true
+	f.u.focusedPillSection = pillSectionQueue
+	f.u.updateLayoutAndSize()
+	f.u.renderPills()
+	require.Contains(t, ansi.Strip(f.u.pillsView), "first prompt")
+}
+
+func TestThePillsOfferEditQueueWhenOpenOrPaused(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		expanded, paused bool
+		want             bool
+	}{
+		"closed":        {},
+		"open":          {expanded: true, want: true},
+		"closed paused": {paused: true, want: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			u := newTestUI()
+			u.session = &session.Session{ID: "s1"}
+			u.promptQueue = 2
+			u.pillsExpanded = tc.expanded
+			u.queuePaused = tc.paused
+			u.focusedPillSection = pillSectionQueue
+			u.updateLayoutAndSize()
+			u.renderPills()
+			require.Equal(t, tc.want, strings.Contains(ansi.Strip(u.pillsView), "edit queue"), u.pillsView)
 		})
 	}
 }

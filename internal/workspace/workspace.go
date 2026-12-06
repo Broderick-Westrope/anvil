@@ -109,7 +109,9 @@ type Workspace interface {
 	WriteMetadataEntry(ctx context.Context, sessionID string, params message.CreateMessageParams) error
 
 	// Agent
-	AgentRun(ctx context.Context, sessionID, prompt string, attachments ...message.Attachment) error
+	// AgentRun sends the rendered prompt, with input's attachments, and
+	// keeps input so a queued prompt can be handed back to edit.
+	AgentRun(ctx context.Context, sessionID, prompt string, input agent.QueuedInput) error
 	AgentCancel(sessionID string)
 	AgentIsBusy() bool
 	AgentIsSessionBusy(sessionID string) bool
@@ -120,7 +122,16 @@ type Workspace interface {
 	AgentModel() AgentModel
 	AgentIsReady() bool
 	AgentQueuedPrompts(sessionID string) int
-	AgentQueuedPromptsList(sessionID string) []string
+	AgentQueuedItems(sessionID string) []agent.QueuedItem
+	AgentQueuedPromptsTotal() int
+	AgentQueuedItemsBySession() map[string][]agent.QueuedItem
+	AgentRemoveQueued(sessionID, itemID string) (agent.QueuedInput, error)
+	AgentEditQueued(sessionID, itemID string) (agent.QueuedInput, error)
+	AgentMoveQueued(sessionID, itemID string, delta int) error
+	AgentSetQueuePaused(sessionID string, paused bool)
+	AgentQueuePaused(sessionID string) bool
+	AgentEndQueueEdit(sessionID string)
+	AgentSetQueueDialogOpen(sessionID string, open bool)
 	AgentClearQueue(sessionID string)
 	// AgentSteerSubagent sends a human message to the subagent running in
 	// childSessionID; with interrupt it also cuts off its current attempt.

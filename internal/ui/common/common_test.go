@@ -28,3 +28,11 @@ func TestIsImagePath(t *testing.T) {
 		require.False(t, IsImagePath(path), "expected %q to not be an image path", path)
 	}
 }
+
+func TestCount(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, "1 queued prompt", Count(1, "queued prompt"))
+	require.Equal(t, "0 parked items", Count(0, "parked item"))
+	require.Equal(t, "3 parked items", Count(3, "parked item"))
+}

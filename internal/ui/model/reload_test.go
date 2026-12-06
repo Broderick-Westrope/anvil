@@ -51,7 +51,18 @@ type reloadWorkspace struct {
 
 	yolo    config.YoloLevel
 	bouncer permission.BouncerMode
+	// queuedTotal is the queued prompts across every session.
+	queuedTotal int
+	// queuedBySession is what AgentQueuedItemsBySession returns.
+	queuedBySession map[string][]agent.QueuedItem
 }
+
+func (w *reloadWorkspace) AgentQueuedItemsBySession() map[string][]agent.QueuedItem {
+	return w.queuedBySession
+}
+
+func (w *reloadWorkspace) AgentQueuedPromptsTotal() int { return w.queuedTotal }
+func (*reloadWorkspace) AgentQueuePaused(string) bool   { return false }
 
 func (w *reloadWorkspace) AgentIsReady() bool { return w.ready }
 func (w *reloadWorkspace) AgentIsBusy() bool  { return w.busy }
@@ -76,7 +87,7 @@ func (w *reloadWorkspace) GetMCPPrompt(string, string, map[string]string) (strin
 	return w.prompt, nil
 }
 
-func (w *reloadWorkspace) AgentRun(_ context.Context, _ string, prompt string, _ ...message.Attachment) error {
+func (w *reloadWorkspace) AgentRun(_ context.Context, _ string, prompt string, _ agent.QueuedInput) error {
 	w.mu.Lock()
 	w.runs = append(w.runs, prompt)
 	gate := w.runGate
@@ -165,6 +176,7 @@ func newReloadFixture(t *testing.T) *reloadFixture {
 	f := &reloadFixture{ws: &reloadWorkspace{ready: true}, dir: reload.Dir(t.TempDir())}
 	u := newTestUI()
 	u.com.Workspace = f.ws
+	u.queue = newQueueControls(uiHost{u}, u.com, f.ws)
 	u.keyMap = DefaultKeyMap()
 	u.dialog = dialog.NewOverlay()
 	sty := u.com.Styles.Attachments
@@ -283,7 +295,7 @@ func TestSetReloadHandoffRestoresDraftAndAcksOnce(t *testing.T) {
 	t.Parallel()
 	u := newTestUI()
 	acks := 0
-	u.SetReloadHandoff("unsent draft", "Reloaded v1 → v2", func() {
+	u.SetReloadHandoff("unsent draft", nil, "Reloaded v1 → v2", func() {
 		require.Equal(t, "unsent draft", u.textarea.Value())
 		acks++
 	})
@@ -635,6 +647,124 @@ func TestReloadAttachmentSurvivesRefusalAndCancel(t *testing.T) {
 			pauses, _, _ := f.ws.state()
 			require.Zero(t, pauses)
 			f.requireIdle(t)
+		})
+	}
+}
+
+func TestReloadCarriesParkedItemsWithoutTheirAttachments(t *testing.T) {
+	t.Parallel()
+	f := newReloadFixture(t)
+	f.u.queue.parked["sess-1"] = []agent.QueuedInput{{Text: "later", Skills: []string{"go-style"}}}
+	f.u.queue.parked["other"] = []agent.QueuedInput{{
+		Text:        "with a picture",
+		Attachments: []message.Attachment{{FileName: "shot.png", MimeType: "image/png", Content: []byte("png")}},
+	}}
+
+	f.pump(f.u.startReloadInstance())
+	require.True(t, f.u.dialog.ContainsDialog(dialog.ReloadConfirmID), "a parked attachment will be dropped")
+	require.Equal(t, []string{"shot.png"}, parkedAttachmentNames(f.u.queue.AllParked()))
+
+	msgs := f.press(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	require.True(t, hasQuit(msgs))
+	h, err := reload.Load(f.dir, f.u.ReloadRequest().HandoffPath)
+	require.NoError(t, err)
+	require.Equal(t, map[string][]reload.ParkedItem{
+		"sess-1": {{Text: "later", Skills: []string{"go-style"}}},
+		"other":  {{Text: "with a picture"}},
+	}, h.Parked)
+}
+
+func TestReloadConfirmsQueuedPromptsOnIdleSessions(t *testing.T) {
+	t.Parallel()
+	f := newReloadFixture(t)
+	f.ws.queuedTotal = 2
+
+	f.pump(f.u.startReloadInstance())
+	require.True(t, f.u.dialog.ContainsDialog(dialog.ReloadConfirmID))
+}
+
+func TestSetReloadHandoffRestoresParkedItems(t *testing.T) {
+	t.Parallel()
+	u := newTestUI()
+	u.SetReloadHandoff("", map[string][]reload.ParkedItem{"sess-1": {{Text: "later", Skills: []string{"go-style"}}}}, "Reloaded", nil)
+	cmdMsgs(u.applyReloadHandoff())
+	require.Equal(t, []agent.QueuedInput{{Text: "later", Skills: []string{"go-style"}}}, u.queue.Parked("sess-1"))
+}
+
+func TestHandoffSkipsParkedItemsThatWereOnlyFiles(t *testing.T) {
+	t.Parallel()
+	parked := map[string][]agent.QueuedInput{"s": {
+		{Attachments: []message.Attachment{{FileName: "notes.txt", MimeType: "text/plain"}}},
+		{Text: "kept"},
+	}}
+	require.Equal(t, map[string][]reload.ParkedItem{"s": {{Text: "kept"}}}, handoffParked(parked))
+}
+
+func TestReloadCarriesPausedQueuedPromptsAsParked(t *testing.T) {
+	t.Parallel()
+	f := newReloadFixture(t)
+	f.u.queue.parked["sess-1"] = []agent.QueuedInput{{Text: "later"}}
+	f.ws.queuedTotal = 2
+	f.ws.queuedBySession = map[string][]agent.QueuedItem{
+		"sess-1": {{ID: "q1", Input: agent.QueuedInput{Text: "one", Skills: []string{"go-style"}}}},
+		"other":  {{ID: "q2", Input: agent.QueuedInput{Text: "two"}}},
+	}
+
+	f.pump(f.u.startReloadInstance())
+	require.True(t, f.u.dialog.ContainsDialog(dialog.ReloadConfirmID))
+	msgs := f.press(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	require.True(t, hasQuit(msgs))
+	h, err := reload.Load(f.dir, f.u.ReloadRequest().HandoffPath)
+	require.NoError(t, err)
+	require.Equal(t, map[string][]reload.ParkedItem{
+		"sess-1": {{Text: "later"}, {Text: "one", Skills: []string{"go-style"}}},
+		"other":  {{Text: "two"}},
+	}, h.Parked)
+}
+
+func TestAReloadHandoffWithoutParkedItemsKeepsTheParkedItems(t *testing.T) {
+	t.Parallel()
+	u := newTestUI()
+	u.queue.parked["sess-1"] = []agent.QueuedInput{{Text: "later"}}
+	u.SetReloadHandoff("", map[string][]reload.ParkedItem{}, "Reloaded", nil)
+	cmdMsgs(u.applyReloadHandoff())
+	require.Equal(t, []agent.QueuedInput{{Text: "later"}}, u.queue.Parked("sess-1"))
+}
+
+func TestAFailedHandoffWriteBlamesLongParkedItems(t *testing.T) {
+	t.Parallel()
+	f := newReloadFixture(t)
+	f.u.queue.parked["sess-1"] = []agent.QueuedInput{{Text: "later"}}
+	f.u.reloadOps.write = func(string, reload.Handoff) (string, error) {
+		return "", errors.New("disk full")
+	}
+
+	msgs := f.pump(f.u.startReloadInstance())
+	require.True(t, hasInfo(msgs, "Couldn't save state for reload (long parked items count towards its size): disk full"), "messages: %v", msgs)
+}
+
+func TestQuitWarnsOfASavedPreBranchDraftAndTheQueue(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]func(*UI){
+		"returning from a branch": func(u *UI) {
+			u.branchReturn = &branchReturnSnapshot{originalDraft: composerSnapshot{text: "draft"}}
+		},
+		"branch pending": func(u *UI) {
+			u.pendingBranch = &branchReturnSnapshot{originalDraft: composerSnapshot{text: "draft"}}
+		},
+	}
+	for name, setup := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newReloadFixture(t)
+			setup(f.u)
+			f.u.queue.parked["sess-1"] = []agent.QueuedInput{{Text: "later"}}
+
+			f.pump(f.u.openQuitDialog())
+			view := drawDialog(f.u.dialog.Dialog(dialog.QuitID))
+			require.Contains(t, view, "A saved pre-branch draft will be lost.")
+			require.Contains(t, view, "1 parked item will be lost.")
 		})
 	}
 }

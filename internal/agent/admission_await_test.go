@@ -96,16 +96,23 @@ func TestAwaitOnIdleSessionReturnsBeforeLaterQueuedWork(t *testing.T) {
 func TestClearingAQueueKeepsAnAwaitedTurn(t *testing.T) {
 	t.Parallel()
 
-	for name, clearQueue := range map[string]func(a *admission){
-		"cancel": func(a *admission) { a.cancel("s") },
-		"clear":  func(a *admission) { a.clear("s") },
+	for name, tc := range map[string]struct {
+		stop     func(a *admission)
+		wantKept []string
+	}{
+		"cancel": {stop: func(a *admission) { a.cancel("s") }, wantKept: []string{"typed"}},
+		"clear":  {stop: func(a *admission) { a.clear("s") }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			a := newAdmission(t.Context())
 			entered, release := make(chan struct{}), make(chan struct{})
 			go func() {
-				_, _ = a.submit(t.Context(), "s", submission{prompt: "mine", run: blockingRun("A", entered, release)})
+				_, _ = a.submit(t.Context(), "s", submission{prompt: "mine", run: func(context.Context) (*fantasy.AgentResult, error) {
+					close(entered)
+					<-release // Ignores cancel, so the queue is checked before it moves on.
+					return nil, nil
+				}})
 			}()
 			<-entered
 			awaited := make(chan string, 1)
@@ -117,10 +124,10 @@ func TestClearingAQueueKeepsAnAwaitedTurn(t *testing.T) {
 			require.Eventually(t, func() bool { return queueLen(a, "s") == 1 }, time.Second, time.Millisecond)
 			_, err := a.submit(t.Context(), "s", submission{prompt: "typed", run: instantRun("C")})
 			require.NoError(t, err)
-			require.Equal(t, []string{"typed"}, a.queued("s"), "the queue lists what the user can clear")
-			clearQueue(a)
-			require.Empty(t, a.queued("s"))
-			require.Equal(t, 1, queueLen(a, "s"), "the awaited turn is still queued")
+			require.Equal(t, []string{"typed"}, queuedTexts(a, "s"), "the queue lists what the user can clear")
+			tc.stop(a)
+			require.Equal(t, tc.wantKept, queuedTexts(a, "s"))
+			require.Equal(t, len(tc.wantKept)+1, queueLen(a, "s"), "the awaited turn is still queued")
 			close(release)
 			require.Equal(t, "B", <-awaited, "the awaited turn still runs")
 		})
@@ -146,7 +153,7 @@ func TestAwaitWithdrawsWhenItsContextEnds(t *testing.T) {
 	require.Eventually(t, func() bool { return queueLen(a, "s") == 1 }, time.Second, time.Millisecond)
 	cancel()
 	require.ErrorIs(t, <-awaited, context.Canceled)
-	require.Empty(t, a.queued("s"))
+	require.Empty(t, queuedTexts(a, "s"))
 }
 
 func TestAwaitKeepsOwnershipAcrossContinuation(t *testing.T) {
@@ -305,12 +312,14 @@ func TestContinuationRegisteredAfterCancelNeverRuns(t *testing.T) {
 			// handed off to has finished, so no wait is needed.
 			require.False(t, a.busy("s"))
 			require.False(t, continued.Load())
-			require.Empty(t, a.queued("s"))
+			require.Empty(t, queuedTexts(a, "s"))
 		})
 	}
 }
 
-func TestAwaitOnIdleSessionRunsWorkLeftQueuedFirst(t *testing.T) {
+// A failed turn pauses the prompts behind it; an awaited turn runs past
+// them, since its caller can't resume the queue to unblock itself.
+func TestAwaitOnIdleSessionRunsPastAPausedQueue(t *testing.T) {
 	t.Parallel()
 
 	a := newAdmission(t.Context())
@@ -324,7 +333,7 @@ func TestAwaitOnIdleSessionRunsWorkLeftQueuedFirst(t *testing.T) {
 		return nil, errors.New("user turn failed")
 	}})
 	require.Error(t, err)
-	require.Equal(t, []string{"pending"}, a.queued("s"))
+	require.Equal(t, []string{"pending"}, queuedTexts(a, "s"))
 
 	r, err := a.submitAwait(t.Context(), "s", submission{prompt: "awaited", run: func(context.Context) (*fantasy.AgentResult, error) {
 		order = append(order, "awaited")
@@ -332,7 +341,8 @@ func TestAwaitOnIdleSessionRunsWorkLeftQueuedFirst(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	require.Equal(t, "mine", resultText(r))
-	require.Equal(t, []string{"pending", "awaited"}, order)
+	require.Equal(t, []string{"awaited"}, order)
+	require.Equal(t, []string{"pending"}, queuedTexts(a, "s"))
 }
 
 func TestUnheldContinuationRunsBehindMessagesQueuedBeforeIt(t *testing.T) {
@@ -375,9 +385,9 @@ func TestAwaitWithAFinishedOwnersContextIsRefused(t *testing.T) {
 	require.False(t, ran.Load())
 }
 
-// Esc cancels the turn and the prompts queued behind it. Silent work (a
-// metadata entry, say) isn't a prompt the user can see, so
-// it survives and runs once the session is free.
+// Cancelling pauses the prompts queued behind the turn, and clearing drops
+// them. Silent work (a metadata entry, say) isn't a prompt the user can
+// see, so it survives either and runs once the session is free.
 func TestCancellingASessionKeepsItsSilentWork(t *testing.T) {
 	t.Parallel()
 
@@ -409,11 +419,10 @@ func TestCancellingASessionKeepsItsSilentWork(t *testing.T) {
 			require.NoError(t, err)
 
 			stop(a)
-			require.Empty(t, a.queued("s"), "the user's queued prompt is dropped")
 			close(release)
 			require.NoError(t, <-silent, "the silent work still runs")
 			require.Eventually(t, func() bool { return !a.busy("s") }, time.Second, time.Millisecond)
-			require.Empty(t, ran)
+			require.Empty(t, ran, "the user's queued prompt doesn't run")
 		})
 	}
 }
@@ -459,7 +468,7 @@ func TestSilentWorkAfterAFailedTurnKeepsPromptsHeld(t *testing.T) {
 		t.Fatal("the held prompt ran")
 	default:
 	}
-	require.Equal(t, []string{"B"}, a.queued("s"), "the prompt is still queued")
+	require.Equal(t, []string{"B"}, queuedTexts(a, "s"), "the prompt is still queued")
 }
 
 // The same, when the silent work arrives after the failed turn has ended
@@ -497,7 +506,7 @@ func TestSilentWorkOnAnIdleSessionKeepsHeldPromptsHeld(t *testing.T) {
 		t.Fatal("the held prompt ran")
 	default:
 	}
-	require.Equal(t, []string{"B"}, a.queued("s"))
+	require.Equal(t, []string{"B"}, queuedTexts(a, "s"))
 }
 
 // Silent work that fails, or is cancelled, isn't a failed turn of the

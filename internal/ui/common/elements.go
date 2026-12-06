@@ -263,3 +263,12 @@ func DialogTitle(t *styles.Styles, title string, width int, fromColor, toColor c
 	}
 	return title
 }
+
+// Count renders n with noun, adding an s when n isn't 1: "1 queued
+// prompt", "3 queued prompts".
+func Count(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}

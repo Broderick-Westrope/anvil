@@ -136,7 +136,7 @@ func TestAdmissionQueueHandoffOwnsQueuedRun(t *testing.T) {
 	require.ErrorIs(t, f.Coordinator.Summarize(f.Context, s.ID), agent.ErrSessionBusy)
 	_, err = f.Coordinator.Run(f.Context, s.ID, "queued", message.Attachment{MimeType: "text/plain", Content: []byte("queued bytes")})
 	require.NoError(t, err)
-	require.Equal(t, []string{"queued"}, f.Coordinator.QueuedPromptsList(s.ID))
+	require.Equal(t, []string{"queued"}, promptTexts(f.Coordinator.QueuedItems(s.ID)))
 	close(branchRelease)
 	select {
 	case <-queuedStarted:
@@ -265,7 +265,7 @@ func TestRunPreparationCancellation(t *testing.T) {
 	require.ErrorIs(t, f.Coordinator.Summarize(f.Context, s.ID), agent.ErrSessionBusy)
 	_, err = f.Coordinator.Run(f.Context, s.ID, "queued")
 	require.NoError(t, err)
-	require.Equal(t, []string{"queued"}, f.Coordinator.QueuedPromptsList(s.ID))
+	require.Equal(t, []string{"queued"}, promptTexts(f.Coordinator.QueuedItems(s.ID)))
 	f.Coordinator.Cancel(s.ID)
 	select {
 	case err = <-done:
@@ -273,8 +273,10 @@ func TestRunPreparationCancellation(t *testing.T) {
 	case <-f.Context.Done():
 		t.Fatal(f.Context.Err())
 	}
-	require.Empty(t, f.Coordinator.QueuedPromptsList(s.ID))
+	require.Equal(t, []string{"queued"}, promptTexts(f.Coordinator.QueuedItems(s.ID)), "cancel keeps the queue, paused")
+	require.True(t, f.Coordinator.QueuePaused(s.ID))
 	require.Empty(t, f.Provider.Requests())
+	f.Coordinator.ClearQueue(s.ID)
 	current, err := f.Sessions.Get(f.Context, s.ID)
 	require.NoError(t, err)
 	require.Equal(t, source.ParentMessageID, current.LeafMessageID)

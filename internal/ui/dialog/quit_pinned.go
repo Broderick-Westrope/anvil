@@ -32,6 +32,7 @@ const (
 type QuitPinned struct {
 	com      *common.Common
 	sess     session.Session
+	warning  string
 	selected int
 	editing  bool
 	input    textinput.Model
@@ -50,10 +51,12 @@ var _ Dialog = (*QuitPinned)(nil)
 
 // NewQuitPinned creates the pinned-session quit dialog for the given
 // session. The session should be freshly read from the DB by the caller.
-func NewQuitPinned(com *common.Common, sess session.Session) *QuitPinned {
+// warning, when set, says what else quitting loses.
+func NewQuitPinned(com *common.Common, sess session.Session, warning string) *QuitPinned {
 	q := &QuitPinned{
 		com:      com,
 		sess:     sess,
+		warning:  warning,
 		selected: quitPinnedKeep,
 	}
 
@@ -177,6 +180,9 @@ func (q *QuitPinned) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 		if q.sess.PinNote != "" {
 			rc.AddPart(t.Dialog.Quit.Hint.Render(
 				ansi.Truncate(q.sess.PinNote, innerWidth, "…")))
+		}
+		if q.warning != "" {
+			rc.AddPart(t.Dialog.Quit.Hint.Render(ansi.Truncate(q.warning, innerWidth, "…")))
 		}
 		rc.AddPart(common.ButtonGroup(t, []common.ButtonOpts{
 			{Text: "Keep pin & quit", Selected: q.selected == quitPinnedKeep},

@@ -20,7 +20,7 @@ func newTestQuitPinned(t *testing.T) *QuitPinned {
 		Pinned:  true,
 		PinNote: "waiting on upstream",
 	}
-	return NewQuitPinned(com, sess)
+	return NewQuitPinned(com, sess, "")
 }
 
 func enterKey() tea.KeyPressMsg {
@@ -148,4 +148,14 @@ func TestQuitPinned_CtrlCWhileEditingStillSettles(t *testing.T) {
 	require.True(t, ok)
 	require.False(t, settled.Unpin)
 	require.False(t, settled.NoteChanged)
+}
+
+func TestQuitPinned_ShowsTheWarning(t *testing.T) {
+	t.Parallel()
+
+	s := styles.TokyoNight()
+	q := NewQuitPinned(&common.Common{Styles: &s}, session.Session{ID: "sess-1", Title: "Pinned session", Pinned: true},
+		"2 queued prompts will be lost")
+	text := screenText(drawMouseDialog(q))
+	require.Contains(t, text, "2 queued prompts will be lost")
 }
