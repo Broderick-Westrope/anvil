@@ -849,8 +849,7 @@ func (c *coordinator) resumeAfterTransientFailures(
 // reports one that still failed. The runs it resumes carry the hook too,
 // so their own continuations can be resumed.
 func (c *coordinator) resumer(orch SessionAgent, base SessionAgentCall, endpoint string) func(context.Context, SessionAgentCall, *fantasy.AgentResult, error) (*fantasy.AgentResult, error) {
-	var hook func(context.Context, SessionAgentCall, *fantasy.AgentResult, error) (*fantasy.AgentResult, error)
-	hook = func(ctx context.Context, call SessionAgentCall, result *fantasy.AgentResult, err error) (*fantasy.AgentResult, error) {
+	hook := func(ctx context.Context, call SessionAgentCall, result *fantasy.AgentResult, err error) (*fantasy.AgentResult, error) {
 		run := func(next SessionAgentCall) (*fantasy.AgentResult, error) {
 			return orch.Run(ctx, withNext(base, next))
 		}
