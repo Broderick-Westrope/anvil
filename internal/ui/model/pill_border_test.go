@@ -4,8 +4,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 )
 
@@ -102,6 +104,42 @@ func TestEffectiveFocusedSectionFallsThrough(t *testing.T) {
 			u.promptQueue = tc.queue
 			u.focusedPillSection = tc.stored
 			require.Equal(t, tc.expected, u.effectiveFocusedSection())
+		})
+	}
+}
+
+func TestQueuePillShowsPausedAndParked(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		queue  int
+		paused bool
+		parked int
+		want   string
+		absent string
+	}{
+		"paused queue":      {queue: 2, paused: true, want: "2 Queued · paused"},
+		"parked only":       {parked: 1, want: "1 Parked", absent: "Queued"},
+		"queued and parked": {queue: 1, parked: 2, want: "1 Queued · 2 Parked", absent: "paused"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			u := newTestUI()
+			u.session = &session.Session{ID: "s1"}
+			u.promptQueue = tc.queue
+			u.queuePaused = tc.paused
+			for range tc.parked {
+				u.queue.parked["s1"] = append(u.queue.parked["s1"], agent.QueuedInput{Text: "later"})
+			}
+			u.updateLayoutAndSize()
+			u.renderPills()
+			view := ansi.Strip(u.pillsView)
+			require.Contains(t, view, tc.want)
+			if tc.absent != "" {
+				require.NotContains(t, view, tc.absent)
+			}
 		})
 	}
 }

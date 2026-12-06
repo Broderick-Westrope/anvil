@@ -24,13 +24,13 @@ func TestHoldQueuesSubmitOnIdleSessionUntilRelease(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	require.Nil(t, r)
-	require.Equal(t, []string{"user"}, a.queued("s"))
+	require.Equal(t, []string{"user"}, queuedTexts(a, "s"))
 	require.False(t, a.busy("s"))
 
 	release()
 	<-ran
 	require.Eventually(t, func() bool { return !a.busy("s") }, time.Second, time.Millisecond)
-	require.Empty(t, a.queued("s"))
+	require.Empty(t, queuedTexts(a, "s"))
 	release()
 }
 
@@ -69,7 +69,7 @@ func TestHoldWaitsForInFlightRunAndKeepsQueueBehindIt(t *testing.T) {
 	h := <-held
 	require.NoError(t, h.err)
 	require.False(t, a.busy("s"))
-	require.Equal(t, []string{"next"}, a.queued("s"))
+	require.Equal(t, []string{"next"}, queuedTexts(a, "s"))
 	select {
 	case <-nextRan:
 		t.Fatal("queued run started while held")
@@ -109,7 +109,7 @@ func TestHoldRefusesExclusiveSubmit(t *testing.T) {
 
 	_, err = a.submit(t.Context(), "s", submission{exclusive: true, run: instantRun("summary")})
 	require.ErrorIs(t, err, ErrSessionBusy)
-	require.Empty(t, a.queued("s"))
+	require.Empty(t, queuedTexts(a, "s"))
 }
 
 func TestHoldRefusesIdleClaim(t *testing.T) {
@@ -146,8 +146,8 @@ func TestHoldsNest(t *testing.T) {
 
 	inner()
 	inner()
-	require.Equal(t, []string{"s"}, a.queued("s"))
-	require.Equal(t, []string{"t"}, a.queued("t"))
+	require.Equal(t, []string{"s"}, queuedTexts(a, "s"))
+	require.Equal(t, []string{"t"}, queuedTexts(a, "t"))
 
 	outer()
 	got := []string{<-ran, <-ran}
@@ -290,7 +290,7 @@ func TestReleasingAHoldStartsEverySessionItFrees(t *testing.T) {
 			}
 			require.ElementsMatch(t, tc.wantRun, got)
 			for id, want := range tc.wantQueue {
-				require.Equal(t, want, a.queued(id))
+				require.Equal(t, want, queuedTexts(a, id))
 			}
 		})
 	}
@@ -360,7 +360,8 @@ func TestHoldKeepsAnotherRunsContinuationQueued(t *testing.T) {
 	require.NoError(t, err)
 	rel := <-released
 	require.False(t, continued.Load(), "the first run's continuation started while the session was held")
-	require.Equal(t, []string{"continue"}, a.queued("s"))
+	require.Empty(t, queuedTexts(a, "s"), "a continuation isn't the user's to see")
+	require.Equal(t, 1, queueLen(a, "s"))
 	rel()
 	require.Eventually(t, continued.Load, time.Second, time.Millisecond)
 }

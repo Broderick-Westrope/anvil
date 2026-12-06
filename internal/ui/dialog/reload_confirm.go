@@ -13,17 +13,26 @@ import (
 // ReloadConfirmID is the identifier for the reload confirmation dialog.
 const ReloadConfirmID = "reload_confirm"
 
-// ReloadConfirm asks before /reload-instance loses work: running background
-// jobs are stopped, background subagents are interrupted and attachments
-// are dropped.
+// ReloadLosses is what a reload loses or changes: running background jobs
+// are stopped, background subagents are interrupted, the editor's
+// attachments and parked prompts' files are dropped, and prompts left
+// queued (paused) on idle sessions come back as parked prompts.
+type ReloadLosses struct {
+	Jobs []string
+	// Tasks labels the running background task calls.
+	Tasks             []string
+	Attachments       bool
+	Queued            int
+	ParkedAttachments []string
+}
+
+// ReloadConfirm asks before /reload-instance loses work.
 type ReloadConfirm struct {
-	com         *common.Common
-	version     string
-	jobs        []string
-	tasks       []string
-	attachments bool
-	selectedNo  bool
-	keyMap      struct {
+	com        *common.Common
+	version    string
+	losses     ReloadLosses
+	selectedNo bool
+	keyMap     struct {
 		LeftRight,
 		EnterSpace,
 		Yes,
@@ -35,18 +44,15 @@ type ReloadConfirm struct {
 
 var _ Dialog = (*ReloadConfirm)(nil)
 
-// NewReloadConfirm creates the confirmation for reloading onto version.
-// jobs labels the running background jobs, tasks the running background
-// task calls; attachments reports whether the editor has any.
-func NewReloadConfirm(com *common.Common, version string, jobs, tasks []string, attachments bool) *ReloadConfirm {
+// NewReloadConfirm creates the confirmation for reloading onto version,
+// listing what the reload loses.
+func NewReloadConfirm(com *common.Common, version string, losses ReloadLosses) *ReloadConfirm {
 	r := &ReloadConfirm{
-		com:         com,
-		version:     version,
-		jobs:        jobs,
-		tasks:       tasks,
-		attachments: attachments,
-		// Default to Cancel: confirming stops background jobs and drops
-		// attachments, so a stray enter must not do that.
+		com:     com,
+		version: version,
+		losses:  losses,
+		// Default to Cancel: confirming loses work, so a stray enter must
+		// not do that.
 		selectedNo: true,
 	}
 	r.keyMap.LeftRight = key.NewBinding(
@@ -103,17 +109,24 @@ func (r *ReloadConfirm) HandleMsg(msg tea.Msg) Action {
 // lines returns the dialog's text, one entry per line.
 func (r *ReloadConfirm) lines() []string {
 	lines := []string{fmt.Sprintf("Reload onto anvil %s?", r.version)}
-	if len(r.jobs) > 0 {
+	if len(r.losses.Jobs) > 0 {
 		lines = append(lines, "", "These background jobs will be stopped:")
-		lines = append(lines, bulletList(r.jobs)...)
+		lines = append(lines, bulletList(r.losses.Jobs)...)
 	}
-	if len(r.tasks) > 0 {
+	if len(r.losses.Tasks) > 0 {
 		lines = append(lines, "", "These background subagents will be interrupted,", "even if the reload fails:")
-		lines = append(lines, bulletList(r.tasks)...)
+		lines = append(lines, bulletList(r.losses.Tasks)...)
 		lines = append(lines, backgroundTaskResumeHint)
 	}
-	if r.attachments {
+	if r.losses.Attachments {
 		lines = append(lines, "", "Attachments will be dropped.")
+	}
+	if q := r.losses.Queued; q > 0 {
+		lines = append(lines, "", common.Count(q, "queued prompt")+" will come back parked.")
+	}
+	if files := r.losses.ParkedAttachments; len(files) > 0 {
+		lines = append(lines, "", "Parked prompts keep their text but lose these files (one that was only a file goes):")
+		lines = append(lines, bulletList(files)...)
 	}
 	return lines
 }

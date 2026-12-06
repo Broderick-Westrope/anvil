@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/csync"
@@ -95,7 +96,16 @@ type uiTestWorkspace struct {
 	busy       map[string]bool
 	anyBusy    bool
 	queued     map[string]int
-	queuedList map[string][]string
+	queuedList map[string][]agent.QueuedItem
+	paused     map[string]bool
+	dialogOpen map[string]bool
+	endedEdits []string
+	// onEndEdit runs inside AgentEndQueueEdit.
+	onEndEdit func(id string)
+	// clearedQueues records AgentClearQueue calls.
+	clearedQueues []string
+	// inputs records the raw input of each AgentRun.
+	inputs     []agent.QueuedInput
 	cancelled  []string
 	historyFor []string
 	// projectDir is the project directory commands load from.
@@ -111,10 +121,17 @@ func newUITestWorkspace() *uiTestWorkspace {
 func (*uiTestWorkspace) AgentIsReady() bool                  { return true }
 func (w *uiTestWorkspace) AgentIsSessionBusy(id string) bool { return w.busy[id] }
 func (w *uiTestWorkspace) AgentIsBusy() bool                 { return w.anyBusy }
-func (w *uiTestWorkspace) AgentQueuedPrompts(id string) int  { return w.queued[id] }
-func (w *uiTestWorkspace) AgentQueuedPromptsList(id string) []string {
+func (w *uiTestWorkspace) AgentQueuedPrompts(id string) int {
+	if w.queuedList != nil {
+		return len(w.queuedList[id])
+	}
+	return w.queued[id]
+}
+
+func (w *uiTestWorkspace) AgentQueuedItems(id string) []agent.QueuedItem {
 	return w.queuedList[id]
 }
+func (w *uiTestWorkspace) AgentQueuePaused(id string) bool { return w.paused[id] }
 
 func (w *uiTestWorkspace) AgentCancel(id string)                   { w.cancelled = append(w.cancelled, id) }
 func (*uiTestWorkspace) WorkingDir() string                        { return "/work" }
@@ -174,9 +191,31 @@ func (w *uiTestWorkspace) CreateSession(_ context.Context, title string) (sessio
 	return s, nil
 }
 
-func (w *uiTestWorkspace) AgentRun(_ context.Context, _ string, prompt string, _ ...message.Attachment) error {
+func (w *uiTestWorkspace) AgentRun(_ context.Context, _ string, prompt string, input agent.QueuedInput) error {
 	w.runs = append(w.runs, prompt)
+	w.inputs = append(w.inputs, input)
 	return nil
+}
+
+func (w *uiTestWorkspace) AgentEditQueued(id, itemID string) (agent.QueuedInput, error) {
+	for i, item := range w.queuedList[id] {
+		if item.ID == itemID {
+			w.queuedList[id] = slices.Delete(w.queuedList[id], i, i+1)
+			w.paused[id] = true
+			return item.Input, nil
+		}
+	}
+	return agent.QueuedInput{}, agent.ErrNotQueued
+}
+
+func (w *uiTestWorkspace) AgentSetQueueDialogOpen(id string, open bool) { w.dialogOpen[id] = open }
+func (w *uiTestWorkspace) AgentClearQueue(id string)                    { w.clearedQueues = append(w.clearedQueues, id) }
+
+func (w *uiTestWorkspace) AgentEndQueueEdit(id string) {
+	w.endedEdits = append(w.endedEdits, id)
+	if w.onEndEdit != nil {
+		w.onEndEdit(id)
+	}
 }
 
 // uiFixture drives a UI with a uiTestWorkspace through Update.

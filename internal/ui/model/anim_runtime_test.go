@@ -493,9 +493,9 @@ func drillIn(sessionID string) tea.Msg {
 	return util.AgentDrillInMsg{SessionID: sessionID, Label: "agent"}
 }
 
-func (*animWorkspace) AgentQueuedPrompts(string) int          { return 0 }
-func (*animWorkspace) AgentQueuedPromptsList(string) []string { return nil }
-func (w *animWorkspace) AgentIsSessionBusy(string) bool       { return w.busy.Load() }
+func (*animWorkspace) AgentQueuedPrompts(string) int              { return 0 }
+func (*animWorkspace) AgentQueuedItems(string) []agent.QueuedItem { return nil }
+func (w *animWorkspace) AgentIsSessionBusy(string) bool           { return w.busy.Load() }
 
 func (*animWorkspace) AgentModel() workspace.AgentModel { return workspace.AgentModel{} }
 

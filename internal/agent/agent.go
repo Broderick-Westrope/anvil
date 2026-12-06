@@ -123,9 +123,6 @@ type SessionAgent interface {
 	CancelAll()
 	IsSessionBusy(sessionID string) bool
 	IsBusy() bool
-	QueuedPrompts(sessionID string) int
-	QueuedPromptsList(sessionID string) []string
-	ClearQueue(sessionID string)
 	Summarize(context.Context, string, fantasy.ProviderOptions) error
 	// RunWake starts a run for an idle session to deliver pending job
 	// events, using call's options with no user prompt. eligible is
@@ -580,7 +577,7 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 	call.Prompt = ""
 	call.Attachments = nil
 	call.state = &runState{}
-	return a.admission.execute(owner, submission{run: func(ctx context.Context) (*fantasy.AgentResult, error) {
+	return a.admission.execute(owner, submission{wake: true, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
 		return a.runOwned(ctx, call)
 	}})
 }
@@ -1318,10 +1315,6 @@ func (a *sessionAgent) Cancel(sessionID string) {
 	a.admission.cancel(sessionID)
 }
 
-func (a *sessionAgent) ClearQueue(sessionID string) {
-	a.admission.clear(sessionID)
-}
-
 func (a *sessionAgent) IsSummarizing(sessionID string) bool {
 	_, summarizing := a.summarizing.Get(sessionID)
 	return summarizing
@@ -1337,14 +1330,6 @@ func (a *sessionAgent) IsBusy() bool {
 
 func (a *sessionAgent) IsSessionBusy(sessionID string) bool {
 	return a.admission.busy(sessionID)
-}
-
-func (a *sessionAgent) QueuedPrompts(sessionID string) int {
-	return len(a.admission.queued(sessionID))
-}
-
-func (a *sessionAgent) QueuedPromptsList(sessionID string) []string {
-	return a.admission.queued(sessionID)
 }
 
 func (a *sessionAgent) SetModels(large Model, small Model) {

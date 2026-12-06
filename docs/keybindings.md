@@ -9,8 +9,9 @@
 | `ctrl+s` | Switch session |
 | `ctrl+n` | New session |
 | `tab` | Move focus between the prompt and the chat |
-| `esc` | Cancel the running turn (press twice). With prompts queued, the first press clears the queue. Drilled into a subagent, it cancels only that subagent (see below). Background subagents keep running; cancel each from its drill-in. |
-| `ctrl+c` | Close a popup, clear the prompt, cancel the agent, or quit, in that order |
+| `esc` | Cancel the running turn (press twice). Queued prompts are kept and paused, never cleared; a notice says so, and the queue dialog resumes or clears them. Drilled into a subagent, it cancels only that subagent (see below). Background subagents keep running; cancel each from its drill-in. |
+| `alt+q` | Open the queue dialog (also "Edit Queue" in the palette, next to "Pause Queue" or "Resume Queue" and "Clear Queue") |
+| `ctrl+c` | Close a popup, clear the prompt, cancel the agent (keeping queued prompts, paused), or quit, in that order |
 | `ctrl+y` | Cycle yolo mode: off, standard, full |
 | `ctrl+q` | Cycle the bouncer: off, shadow, enforce |
 | `ctrl+b` | Toggle the sidebar |
@@ -34,6 +35,7 @@
 | `ctrl+shift+v` | Paste text |
 | `ctrl+r` then a number | Remove that attachment (`ctrl+r` then `r` removes all) |
 | `ctrl+o` | Write the prompt in `$EDITOR` |
+| `alt+p` | Park the prompt: keep it to send later from the queue dialog, outside the queue |
 | `ctrl+shift+a`, `ctrl+shift+c`, `ctrl+shift+x` | Select all, copy, cut |
 
 ## Chat
@@ -57,6 +59,31 @@ Press `tab` to focus the chat first.
 | `g` / `G` | Top, bottom |
 | `L` / `H` | Focus the sidebar, back to the chat |
 | `esc` | Clear the selection |
+
+## Queue dialog
+
+Prompts sent while the agent is busy queue and run one turn each. The
+dialog lists them in run order, then the parked prompts. While it's open
+nothing queued starts.
+
+| Keys | Action |
+| --- | --- |
+| `up` / `down` (`k` / `j`) | Choose |
+| `enter` or `e` | Edit: pull the prompt into the composer and pause the queue (needs an empty composer) |
+| `d` (`ctrl+x`, `delete`) | Delete (a parked prompt asks `y`/`n` first) |
+| `K` / `J` (`shift+up` / `shift+down`) | Move a queued prompt up or down |
+| `p` | Park a queued prompt |
+| `s` | Send a parked prompt |
+| `space` | Pause or resume the queue |
+| `C` then `y` | Clear every queued prompt ("Clear Queue" in the palette opens this question) |
+| `esc` | Close |
+
+A paused queue says so in the pill and runs only when you resume it;
+resuming with the dialog open starts it once you close the dialog. A
+failed or cancelled turn pauses the prompts behind it; a prompt you send
+on an idle session still runs straight away. Parked prompts survive
+`/reload-instance` (without their files), and prompts still queued come
+back parked, so they wait until you send them.
 
 ## Drilled into a subagent
 

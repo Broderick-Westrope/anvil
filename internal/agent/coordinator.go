@@ -111,8 +111,39 @@ type Coordinator interface {
 	// running was orphaned, such as by a crash.
 	IsStepRunning(assistantMessageID string) bool
 	QueuedPrompts(sessionID string) int
-	QueuedPromptsList(sessionID string) []string
 	ClearQueue(sessionID string)
+	// RunInput is Run for a prompt the user submitted, carrying the input
+	// it was rendered from so a queued prompt can be handed back to edit.
+	RunInput(ctx context.Context, sessionID, prompt string, input QueuedInput) (*fantasy.AgentResult, error)
+	// QueuedItems lists the user's prompts queued on the session, in run
+	// order.
+	QueuedItems(sessionID string) []QueuedItem
+	// QueuedItemsBySession lists the user's queued prompts of every
+	// session that has any.
+	QueuedItemsBySession() map[string][]QueuedItem
+	// QueuedPromptsTotal counts the user's queued prompts in every session.
+	QueuedPromptsTotal() int
+	// RemoveQueued removes a queued prompt and returns its input; removing
+	// the last one lifts the pause. It fails with ErrNotQueued once the
+	// prompt has started or gone.
+	RemoveQueued(sessionID, itemID string) (QueuedInput, error)
+	// EditQueued is RemoveQueued for editing: it pauses the queue instead.
+	EditQueued(sessionID, itemID string) (QueuedInput, error)
+	// MoveQueued swaps a queued prompt with its neighbour delta (-1 or 1)
+	// user prompts away.
+	MoveQueued(sessionID, itemID string, delta int) error
+	// SetQueuePaused pauses or resumes the session's queued prompts.
+	SetQueuePaused(sessionID string, paused bool)
+	QueuePaused(sessionID string) bool
+	// EndQueueEdit reports that the composer no longer holds an edited
+	// prompt, lifting a pause the edit or a failed turn set if nothing is
+	// queued.
+	EndQueueEdit(sessionID string)
+	// SetQueueDialogOpen holds the session's queued prompts while the
+	// queue dialog is open.
+	SetQueueDialogOpen(sessionID string, open bool)
+	// ForgetSession drops a deleted session's queued prompts and pause.
+	ForgetSession(sessionID string)
 	Summarize(context.Context, string) error
 	RegenerateTitle(ctx context.Context, sessionID string) error
 	// CompleteSmall sends one prompt to the small model, outside any
@@ -340,6 +371,7 @@ func NewCoordinator(
 	// Runs the admission queue starts on their own goroutines count as
 	// active for Pause, but a cancelled submission stops waiting for one.
 	c.admission.gate = c.admit
+	c.admission.onUnwatchedError = c.reportUnwatchedError
 
 	// Enable MCP OAuth tool-name rename when the Anthropic provider uses
 	// OAuth credentials. This must happen once during coordinator
@@ -573,6 +605,20 @@ func (c *coordinator) admit(ctx context.Context) (release func(), err error) {
 	}, nil
 }
 
+// reportUnwatchedError tells the UI that a run admission started itself,
+// with nobody waiting on its result, failed.
+func (c *coordinator) reportUnwatchedError(sessionID string, err error) {
+	slog.Warn("Queued run failed", "session", sessionID, "error", err)
+	if c.notify == nil {
+		return
+	}
+	var title string
+	if sess, getErr := c.sessions.Get(context.Background(), sessionID); getErr == nil {
+		title = sess.Title
+	}
+	c.notify.Publish(pubsub.CreatedEvent, notify.Notification{SessionID: sessionID, SessionTitle: title, Type: notify.TypeRunFailed, Error: err.Error()})
+}
+
 // Pause stops new top-level runs from being admitted and waits for active
 // ones to finish, up to budget. On success the caller must call resume. On
 // timeout it un-pauses and returns ErrBusy. Overlapping pauses nest: runs
@@ -623,27 +669,41 @@ func (c *coordinator) Pause(ctx context.Context, budget time.Duration) (resume f
 
 // Run implements Coordinator.
 func (c *coordinator) Run(ctx context.Context, sessionID string, prompt string, attachments ...message.Attachment) (*fantasy.AgentResult, error) {
+	return c.RunInput(ctx, sessionID, prompt, QueuedInput{Text: prompt, Attachments: attachments})
+}
+
+// RunInput implements Coordinator.
+func (c *coordinator) RunInput(ctx context.Context, sessionID, prompt string, input QueuedInput) (*fantasy.AgentResult, error) {
+	attachments := input.Attachments
+	// A send refused before admission sees it still ends its edit.
+	refuse := func(err error) (*fantasy.AgentResult, error) {
+		if input.EndsEdit && sessionID != "" {
+			c.admission.endEdit(sessionID)
+		}
+		return nil, err
+	}
 	if sessionID == "" {
 		return nil, ErrSessionMissing
 	}
 	if prompt == "" && !message.ContainsTextAttachment(attachments) {
-		return nil, ErrEmptyPrompt
+		return refuse(ErrEmptyPrompt)
 	}
 	release, err := c.admit(ctx)
 	if err != nil {
-		return nil, err
+		return refuse(err)
 	}
 	defer release()
 
 	agentCfg, ok := c.orchestratorConfig()
 	if !ok {
-		return nil, errOrchestratorAgentNotConfigured
+		return refuse(errOrchestratorAgentNotConfigured)
 	}
 	largeSelection, selectionErr := config.ResolveAgentModel(agentCfg, c.cfg.Config())
 	smallSelection := c.cfg.Config().Models[config.SelectedModelTypeSmall]
 	attachments = slices.Clone(attachments)
 	state := &runState{}
-	return c.admission.submit(ctx, sessionID, submission{prompt: prompt, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
+	input.Attachments = attachments
+	return c.admission.submit(ctx, sessionID, submission{prompt: prompt, input: input, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
 		if selectionErr != nil {
 			return nil, selectionErr
 		}
@@ -1400,7 +1460,7 @@ func (c *coordinator) CancelAll() {
 }
 
 func (c *coordinator) ClearQueue(sessionID string) {
-	c.getOrchestrator().ClearQueue(sessionID)
+	c.admission.clear(sessionID)
 }
 
 // IsBusy reports whether any run is active or any background task call is
@@ -1504,11 +1564,43 @@ func (c *coordinator) RefreshMCPTools(ctx context.Context, name string) error {
 }
 
 func (c *coordinator) QueuedPrompts(sessionID string) int {
-	return c.getOrchestrator().QueuedPrompts(sessionID)
+	return c.admission.queuedCount(sessionID)
 }
 
-func (c *coordinator) QueuedPromptsList(sessionID string) []string {
-	return c.getOrchestrator().QueuedPromptsList(sessionID)
+func (c *coordinator) QueuedItems(sessionID string) []QueuedItem {
+	return c.admission.queuedItems(sessionID)
+}
+
+func (c *coordinator) QueuedPromptsTotal() int { return c.admission.queuedTotal() }
+
+func (c *coordinator) QueuedItemsBySession() map[string][]QueuedItem {
+	return c.admission.queuedItemsBySession()
+}
+
+func (c *coordinator) RemoveQueued(sessionID, itemID string) (QueuedInput, error) {
+	return c.admission.removeQueued(sessionID, itemID)
+}
+
+func (c *coordinator) EditQueued(sessionID, itemID string) (QueuedInput, error) {
+	return c.admission.editQueued(sessionID, itemID)
+}
+
+func (c *coordinator) MoveQueued(sessionID, itemID string, delta int) error {
+	return c.admission.moveQueued(sessionID, itemID, delta)
+}
+
+func (c *coordinator) SetQueuePaused(sessionID string, paused bool) {
+	c.admission.setPaused(sessionID, paused)
+}
+
+func (c *coordinator) QueuePaused(sessionID string) bool { return c.admission.paused(sessionID) }
+
+func (c *coordinator) EndQueueEdit(sessionID string) { c.admission.endEdit(sessionID) }
+
+func (c *coordinator) ForgetSession(sessionID string) { c.admission.forget(sessionID) }
+
+func (c *coordinator) SetQueueDialogOpen(sessionID string, open bool) {
+	c.admission.setDialogOpen(sessionID, open)
 }
 
 func (c *coordinator) Summarize(ctx context.Context, sessionID string) error {

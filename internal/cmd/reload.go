@@ -82,7 +82,7 @@ type handoffPermissions interface {
 
 // handoffReceiver is the part of the UI model a handoff restores.
 type handoffReceiver interface {
-	SetReloadHandoff(draft, notice string, ack func())
+	SetReloadHandoff(draft string, parked map[string][]reload.ParkedItem, notice string, ack func())
 }
 
 // applyStartupHandoff restores the state a reloading process left at path,
@@ -104,7 +104,7 @@ func applyStartupHandoff(dir, path, sessionID string, perms handoffPermissions, 
 	if h.BouncerMode != "" && perms.PermissionBouncerConfigured() {
 		perms.PermissionSetBouncerMode(permission.BouncerMode(h.BouncerMode))
 	}
-	model.SetReloadHandoff(h.Draft, reloadNotice(h.FromVersion, version.Version), func() {
+	model.SetReloadHandoff(h.Draft, h.Parked, reloadNotice(h.FromVersion, version.Version), func() {
 		if err := reload.Remove(dir, path); err != nil {
 			slog.Warn("Failed to remove reload handoff", "path", path, "error", err)
 		}

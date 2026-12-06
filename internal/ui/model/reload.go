@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -43,6 +45,7 @@ type ReloadRequest struct {
 // one.
 type reloadHandoff struct {
 	draft  string
+	parked map[string][]reload.ParkedItem
 	notice string
 	ack    func()
 }
@@ -99,10 +102,10 @@ func (m *UI) ReloadRequest() *ReloadRequest {
 	return m.reloadRequest
 }
 
-// SetReloadHandoff restores draft into the editor when the UI starts,
-// reports notice, then calls ack once.
-func (m *UI) SetReloadHandoff(draft, notice string, ack func()) {
-	m.reloadHandoff = &reloadHandoff{draft: draft, notice: notice, ack: ack}
+// SetReloadHandoff restores draft into the editor and the parked items
+// when the UI starts, reports notice, then calls ack once.
+func (m *UI) SetReloadHandoff(draft string, parked map[string][]reload.ParkedItem, notice string, ack func()) {
+	m.reloadHandoff = &reloadHandoff{draft: draft, parked: parked, notice: notice, ack: ack}
 }
 
 // applyReloadHandoff restores a pending handoff. ack runs in a command,
@@ -116,6 +119,15 @@ func (m *UI) applyReloadHandoff() tea.Cmd {
 	if h.draft != "" {
 		m.textarea.SetValue(h.draft)
 		m.textarea.MoveToEnd()
+	}
+	if len(h.parked) > 0 {
+		parked := make(map[string][]agent.QueuedInput, len(h.parked))
+		for id, items := range h.parked {
+			for _, item := range items {
+				parked[id] = append(parked[id], agent.QueuedInput{Text: item.Text, Skills: item.Skills})
+			}
+		}
+		m.queue.RestoreParked(parked)
 	}
 	cmds := []tea.Cmd{util.ReportInfo(h.notice)}
 	if h.ack != nil {
@@ -269,11 +281,67 @@ func (m *UI) handleReloadPreflight(msg reloadPreflightMsg) tea.Cmd {
 	jobs := m.com.Workspace.RunningJobs()
 	tasks := m.runningBackgroundTasks()
 	hasAttachments := m.attachments.HasContent()
-	if len(jobs) > 0 || len(tasks) > 0 || hasAttachments {
-		m.dialog.OpenDialog(dialog.NewReloadConfirm(m.com, msg.version, jobLabels(jobs), backgroundTaskLabels(tasks, time.Now()), hasAttachments))
+	// The agent is idle, so prompts still queued are paused ones; the
+	// reload carries them across as parked, which keep their text but not
+	// their files.
+	queued := m.com.Workspace.AgentQueuedPromptsTotal()
+	parkedFiles := parkedAttachmentNames(m.reloadCarried())
+	if len(jobs) > 0 || len(tasks) > 0 || hasAttachments || queued > 0 || len(parkedFiles) > 0 {
+		m.dialog.OpenDialog(dialog.NewReloadConfirm(m.com, msg.version, dialog.ReloadLosses{
+			Jobs: jobLabels(jobs), Tasks: backgroundTaskLabels(tasks, time.Now()), Attachments: hasAttachments,
+			Queued: queued, ParkedAttachments: parkedFiles,
+		}))
 		return nil
 	}
 	return m.confirmReloadInstance()
+}
+
+// parkedAttachmentNames lists the files attached to parked items, which a
+// reload drops, in session order.
+func parkedAttachmentNames(parked map[string][]agent.QueuedInput) []string {
+	var names []string
+	for _, id := range slices.Sorted(maps.Keys(parked)) {
+		for _, input := range parked[id] {
+			for _, a := range input.Attachments {
+				names = append(names, a.FileName)
+			}
+		}
+	}
+	return names
+}
+
+// reloadCarried is what a reload carries across as parked prompts: each
+// session's parked items, then its paused queued prompts in run order, so
+// a prompt kept by a cancel isn't lost to a reload.
+func (m *UI) reloadCarried() map[string][]agent.QueuedInput {
+	carried := make(map[string][]agent.QueuedInput)
+	for id, items := range m.queue.AllParked() {
+		carried[id] = slices.Clone(items)
+	}
+	for id, items := range m.com.Workspace.AgentQueuedItemsBySession() {
+		for _, item := range items {
+			carried[id] = append(carried[id], item.Input)
+		}
+	}
+	return carried
+}
+
+// handoffParked is the parked items as the reload handoff carries them.
+func handoffParked(parked map[string][]agent.QueuedInput) map[string][]reload.ParkedItem {
+	if len(parked) == 0 {
+		return nil
+	}
+	out := make(map[string][]reload.ParkedItem, len(parked))
+	for id, items := range parked {
+		for _, input := range items {
+			// An item that was only a file has nothing left to carry.
+			if input.Text == "" {
+				continue
+			}
+			out[id] = append(out[id], reload.ParkedItem{Text: input.Text, Skills: input.Skills})
+		}
+	}
+	return out
 }
 
 func jobLabels(jobs []shell.JobInfo) []string {
@@ -339,6 +407,7 @@ func (m *UI) handleReloadPaused(msg reloadPausedMsg) tea.Cmd {
 		Draft:       m.textarea.Value(),
 		YoloLevel:   ws.PermissionYoloLevel().String(),
 		FromVersion: version.Version,
+		Parked:      handoffParked(m.reloadCarried()),
 	}
 	if m.hasSession() {
 		h.SessionID = m.session.ID
@@ -357,7 +426,11 @@ func (m *UI) handleReloadPaused(msg reloadPausedMsg) tea.Cmd {
 func (m *UI) handleReloadHandoffWritten(msg reloadHandoffWrittenMsg) tea.Cmd {
 	if msg.err != nil {
 		msg.resume()
-		return m.refuseReload(reportReloadError("Couldn't save state for reload", msg.err))
+		prefix := "Couldn't save state for reload"
+		if m.queue.ParkedCount() > 0 {
+			prefix += " (long parked items count towards its size)"
+		}
+		return m.refuseReload(reportReloadError(prefix, msg.err))
 	}
 	// A late producer may have put its prompt in the editor while the
 	// handoff was being written.

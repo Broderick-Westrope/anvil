@@ -15,7 +15,7 @@ func newTestReloadConfirm(jobs []string, attachments bool) *ReloadConfirm {
 
 func newTestReloadConfirmWithTasks(jobs, tasks []string, attachments bool) *ReloadConfirm {
 	s := styles.TokyoNight()
-	return NewReloadConfirm(&common.Common{Styles: &s}, "v2.0.0", jobs, tasks, attachments)
+	return NewReloadConfirm(&common.Common{Styles: &s}, "v2.0.0", ReloadLosses{Jobs: jobs, Tasks: tasks, Attachments: attachments})
 }
 
 func TestReloadConfirm_Lines(t *testing.T) {
@@ -83,4 +83,19 @@ func TestReloadConfirm_Keys(t *testing.T) {
 			require.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestReloadConfirm_QueueLosses(t *testing.T) {
+	t.Parallel()
+
+	s := styles.TokyoNight()
+	r := NewReloadConfirm(&common.Common{Styles: &s}, "v2.0.0", ReloadLosses{Queued: 2, ParkedAttachments: []string{"shot.png"}})
+	require.Equal(t, []string{
+		"Reload onto anvil v2.0.0?",
+		"",
+		"2 queued prompts will come back parked.",
+		"",
+		"Parked prompts keep their text but lose these files (one that was only a file goes):",
+		"• shot.png",
+	}, r.lines())
 }

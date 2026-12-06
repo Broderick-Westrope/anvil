@@ -158,12 +158,33 @@ A tool call with no result whose step is no longer running, left behind by a cra
 - **Code:** detected with `Coordinator.IsStepRunning`; recovered for the model by orphan recovery in `internal/agent/agent.go`
 - **Not:** a canceled call, which gets an error result.
 
+## Parked Prompt
+
+A prompt the user keeps to send later in the session, outside the queue: it never runs until they send it from the queue dialog, and it survives `/reload-instance` without its files.
+
+- **Code:** `queueControls.parked` (`internal/ui/model/queue_controls.go`), `reload.ParkedItem`
+- **Not:** queued prompt, which runs on its own once the session is free; draft, which is what's in the composer.
+
 ## Plugin
 
 A directory with an `anvil-plugin.json` manifest that supplies skills, commands and agents.
 
 - **Code:** `plugin.Plugin` (`internal/plugin`)
 - **Not:** MCP server, extension.
+
+## Queue Pause
+
+A hold on a session's queued prompts, set by the user's toggle, by editing a queued prompt, or by a failed turn or a cancel (double Esc, the usual way in), that lasts only while a queued prompt or an open edit is left for it to protect. Wakes, silent work, continuations and the user's own send on an idle session still run.
+
+- **Code:** `userQueue.paused` (`internal/agent/admission_queue.go`), `Coordinator.SetQueuePaused`
+- **Not:** `Coordinator.Pause`, which stops all runs for a reload; an admission hold (`reserve`/`hold`), which stops any run in a session for a branch summary.
+
+## Queued Prompt
+
+A prompt the user sent while their session was busy. It waits in admission and runs as its own turn once the session is free and the queue isn't paused; the user can edit, delete, reorder or park it from the queue dialog.
+
+- **Code:** `submission` with `isUserPrompt`, `QueuedItem` (`internal/agent/admission*.go`)
+- **Not:** injection or steer, which reach a run mid-turn; continuation, silent work and awaited turns, which share the queue but aren't the user's to see or change.
 
 ## Secret Placeholder
 

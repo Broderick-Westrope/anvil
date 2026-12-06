@@ -21,3 +21,4 @@
 - A feature never holds `*UI`: it asks through `featureHost` (`model/feature_host.go`) and declares the narrow workspace interface it needs. Add a host method only when a second feature needs it or it's a `UI`-owned operation the others can't express, and document its side effects.
 - Test a feature through its surface with a fake host, and its routing through `UI.Update`.
 - Diagrams are the one feature wired into upstream-shaped code, because chat items are built in `UI`; route new diagram wiring through the existing `m.graphics`, `m.diagrams` and `Chat` diagram methods rather than adding more.
+- Queue controls (`model/queue_controls.go`) are the second: the queue is upstream's (the pill, `cancelAgent`, the composer's send), so `UI` calls `m.queue` from the send path (`submitInput`, `sendInput`), the quit and reload paths, the pills and `syncQueue`. Add queue behaviour to `queueControls` and keep new touch points in those places.

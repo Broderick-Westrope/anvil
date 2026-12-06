@@ -30,9 +30,16 @@ type submissionOwner struct {
 	// runs next even while the session is held: it's the same logical
 	// work, so a hold waits for it rather than cutting it off.
 	continued bool
-	// holdingPrompts is set on silent work run while the session's queued
-	// prompts are held back after a failed turn; they stay held after it.
-	holdingPrompts bool
+	// userTurn is set while the owner runs the user's own turn: their
+	// prompt, or its continuation (the resume after auto-compaction).
+	userTurn bool
+	// cancelled is set when the user cancelled the owner's run, which
+	// paused the prompts queued behind it; prompts sent while it unwinds
+	// are the user's next request, so they run past that pause.
+	cancelled bool
+	// unwatched is set on runs admission started itself, and the runs
+	// chained after them, whose failures nobody else hears.
+	unwatched bool
 }
 
 type submission struct {
@@ -47,8 +54,28 @@ type submission struct {
 	ctx context.Context
 	// continuation marks work queued by continueWith.
 	continuation bool
-	// silent marks work that isn't a prompt, which queued() leaves out.
+	// continuesUserTurn marks a continuation of the user's own turn,
+	// whose failure pauses the queue as the turn's would.
+	continuesUserTurn bool
+	// pastPause marks the user's send that would have run straight away
+	// but for a hold, the open dialog or a cancelled run still unwinding:
+	// it starts past their pause once that clears (sentPastPause).
+	pastPause bool
+	// silent marks work that isn't a prompt, which the queue doesn't list.
 	silent bool
+	// wake marks a run started for job events rather than a prompt.
+	wake bool
+	// id identifies a queued job for the user's queue operations.
+	id string
+	// input is what the user submitted, handed back when they edit it.
+	input QueuedInput
+}
+
+// isUserPrompt reports whether job is one of the user's own prompts: what
+// the queue lists, the user's pause holds and clearing drops. Exclusive
+// work (compaction) never queues, so it isn't one either.
+func (job submission) isUserPrompt() bool {
+	return !job.silent && !job.continuation && !job.wake && !job.exclusive && !isAwaitedTurn(job)
 }
 
 type submissionResult struct {
@@ -67,6 +94,14 @@ type admission struct {
 	// session, waking holds waiting for in-flight runs to finish.
 	ownerGone chan struct{}
 	lifetime  context.Context
+	// userQueues keeps the state of each session's queued user prompts
+	// besides the jobs themselves (admission_queue.go).
+	userQueues map[string]*userQueue
+	nextID     int
+	// onUnwatchedError hears the failure of work admission started on its
+	// own goroutine with nobody waiting on its result, such as a prompt
+	// started by resuming the queue, so it isn't lost. It may be nil.
+	onUnwatchedError func(sessionID string, err error)
 	// gate admits a run started on its own goroutine (an awaited
 	// submission on an idle session, or queued work after a hold). The
 	// coordinator uses it so those runs count as active for Pause. It
@@ -76,11 +111,12 @@ type admission struct {
 
 func newAdmission(ctx context.Context) *admission {
 	return &admission{
-		owners:   make(map[string]*submissionOwner),
-		queues:   make(map[string][]submission),
-		held:     make(map[string]int),
-		lifetime: ctx,
-		gate:     func(context.Context) (func(), error) { return func() {}, nil },
+		owners:     make(map[string]*submissionOwner),
+		queues:     make(map[string][]submission),
+		held:       make(map[string]int),
+		userQueues: make(map[string]*userQueue),
+		lifetime:   ctx,
+		gate:       func(context.Context) (func(), error) { return func() {}, nil },
 	}
 }
 
@@ -127,28 +163,15 @@ func (a *admission) submitAwait(ctx context.Context, id string, job submission) 
 		a.mu.Unlock()
 		return nil, err
 	}
-	// The job joins the queue and, on an idle session, starts from its head,
-	// which is the job itself unless earlier work is still waiting. Prompts
-	// waiting on an idle session were held back by a failed turn; silent
-	// work runs past them and leaves them held, as it does behind a turn.
-	// (An awaited turn is never left waiting on an idle session: it's
-	// always handed the session.)
-	a.queues[id] = append(a.queues[id], job)
-	if a.owners[id] == nil && a.held[id] == 0 {
-		q := a.queues[id]
-		i, holding := 0, false
-		if job.silent {
-			i = slices.IndexFunc(q, func(j submission) bool { return j.silent })
-			holding = slices.ContainsFunc(q, func(j submission) bool { return !j.silent })
-		}
-		job = q[i]
-		a.queues[id] = append(q[:i:i], q[i+1:]...)
-		owner := a.claimFor(job, id)
-		owner.holdingPrompts = holding
-		a.mu.Unlock()
-		a.start(owner, job)
-	} else {
-		a.mu.Unlock()
+	// The job joins the queue and, on an idle session, the picker starts
+	// the first job not held back: the job itself, unless earlier work is
+	// still waiting. (An awaited turn is never a user prompt, so a paused
+	// queue never strands it.)
+	a.enqueue(id, job)
+	next, owner := a.startable(id)
+	a.mu.Unlock()
+	if owner != nil {
+		a.start(owner, next)
 	}
 	select {
 	case res := <-done:
@@ -168,16 +191,27 @@ func (a *admission) submitAwait(ctx context.Context, id string, job submission) 
 // that error through execute, so its submitter hears back, the session is
 // released and the queue moves on as after any other failed run.
 func (a *admission) start(owner *submissionOwner, job submission) {
+	owner.unwatched = true
 	go func() {
 		release, err := a.gate(owner.ctx)
 		if err != nil {
 			job.run = func(context.Context) (*fantasy.AgentResult, error) { return nil, err }
-			_, _ = a.execute(owner, job)
-			return
+		} else {
+			defer release()
 		}
-		defer release()
 		_, _ = a.execute(owner, job)
 	}()
+}
+
+// reportUnwatched tells onUnwatchedError about a failed user turn that
+// nobody waits on. Silent work and wakes aren't turns the user sees, and
+// an awaited turn's caller hears its own result.
+func (a *admission) reportUnwatched(owner *submissionOwner, job submission, err error) {
+	if err == nil || !owner.unwatched || job.done != nil || !owner.userTurn ||
+		errors.Is(err, context.Canceled) || a.onUnwatchedError == nil {
+		return
+	}
+	a.onUnwatchedError(owner.sessionID, err)
 }
 
 // withdraw removes a still-queued awaited submission.
@@ -209,6 +243,7 @@ func (a *admission) continueWith(ctx context.Context, id string, job submission)
 	owner, ok := ctx.Value(ownerKey{}).(*submissionOwner)
 	if ok && owner != nil && owner.sessionID == id {
 		owner.continued = true
+		job.continuesUserTurn = owner.userTurn
 	}
 	if !ok || owner == nil || owner.sessionID != id || owner.done == nil {
 		a.queues[id] = append(a.queues[id], job)
@@ -220,15 +255,15 @@ func (a *admission) continueWith(ctx context.Context, id string, job submission)
 }
 
 // ownsWithNothingWaiting reports whether ctx's run owns the session, isn't
-// an awaited submission, and has nothing queued or holding behind it. Work
-// it then runs in place under ctx is part of the same run: cancelling it
-// cancels that work too.
+// an awaited submission, and has nothing that could start or hold behind
+// it (paused prompts can't start). Work it then runs in place under ctx
+// is part of the same run: cancelling it cancels that work too.
 func (a *admission) ownsWithNothingWaiting(ctx context.Context, id string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	owner, _ := ctx.Value(ownerKey{}).(*submissionOwner)
 	return owner != nil && a.owners[id] == owner && owner.done == nil &&
-		len(a.queues[id]) == 0 && a.held[id] == 0 && ctx.Err() == nil
+		a.nextIndex(id) < 0 && a.held[id] == 0 && ctx.Err() == nil
 }
 
 func (a *admission) submit(ctx context.Context, id string, job submission) (*fantasy.AgentResult, error) {
@@ -242,25 +277,112 @@ func (a *admission) submit(ctx context.Context, id string, job submission) (*fan
 		return job.run(ctx)
 	}
 	if err := ctx.Err(); err != nil {
+		if job.input.EndsEdit {
+			a.endEditLocked(id)
+		}
 		a.mu.Unlock()
 		return nil, err
 	}
-	if a.owners[id] != nil || len(a.queues[id]) > 0 || a.held[id] > 0 {
+	// Sending an edited prompt ends its edit once the prompt has either
+	// queued, which keeps the pause, or been claimed to run, which lifts
+	// it unless other prompts are queued.
+	endsEdit := job.input.EndsEdit
+	job.input.EndsEdit = false
+	unlock := func() {
+		if endsEdit {
+			a.endEditLocked(id)
+		}
+		a.mu.Unlock()
+	}
+	if a.owners[id] != nil || a.held[id] > 0 || a.nextIndex(id) >= 0 {
 		if job.exclusive {
 			a.mu.Unlock()
 			return nil, fmt.Errorf("admitting submission: %w", ErrSessionBusy)
 		}
-		a.queues[id] = append(a.queues[id], job)
+		if job.isUserPrompt() && a.sentPastPause(id) {
+			job.pastPause = true
+		}
+		a.enqueue(id, job)
 		if a.owners[id] != nil || a.held[id] > 0 {
-			a.mu.Unlock()
+			unlock()
 			return nil, nil
 		}
-		job = a.queues[id][0]
-		a.queues[id] = a.queues[id][1:]
+		i := a.nextIndex(id)
+		if i < 0 {
+			// The lifetime ended in between: nothing starts any more.
+			unlock()
+			return nil, nil
+		}
+		job = a.queues[id][i]
+		a.queues[id] = slices.Delete(a.queues[id], i, i+1)
+		a.tidy(id)
+	} else if job.isUserPrompt() && a.hasUserPrompts(id) && a.userQueues[id] != nil && a.userQueues[id].dialogOpen {
+		// Only paused prompts wait on this idle session, and the dialog
+		// showing them is open: the new prompt joins them until it closes,
+		// then runs past the user's pause like any idle send.
+		job.pastPause = true
+		a.enqueue(id, job)
+		unlock()
+		return nil, nil
 	}
+	// The user's own send on an idle session runs straight away, even past
+	// a paused queue: they pressed enter on a session doing nothing.
 	owner := a.claim(ctx, id)
-	a.mu.Unlock()
+	unlock()
 	return a.execute(owner, job)
+}
+
+// enqueue appends job to id's queue, giving it an ID. A prompt that didn't
+// come from the editor is handed back as its rendered text. The caller
+// holds a.mu.
+func (a *admission) enqueue(id string, job submission) {
+	a.nextID++
+	job.id = fmt.Sprintf("q%d", a.nextID)
+	if job.isUserPrompt() && job.input.Text == "" && len(job.input.Attachments) == 0 && len(job.input.Skills) == 0 {
+		job.input.Text = job.prompt
+	}
+	a.queues[id] = append(a.queues[id], job)
+}
+
+// nextIndex picks the job that starts next in id's queue, or -1: the
+// first one that isn't a held user prompt. Every path that starts queued
+// work picks through it, so the pause can't be missed by one. The caller
+// holds a.mu.
+func (a *admission) nextIndex(id string) int {
+	if a.lifetime.Err() != nil {
+		return -1
+	}
+	uq := a.userQueues[id]
+	paused, dialog := uq != nil && uq.paused, uq != nil && uq.dialogOpen
+	return slices.IndexFunc(a.queues[id], func(job submission) bool {
+		if !job.isUserPrompt() {
+			return true
+		}
+		return !dialog && (!paused || job.pastPause)
+	})
+}
+
+// takeNext removes the job nextIndex picks and claims id for it. It
+// returns a nil owner when nothing can start. The caller holds a.mu.
+func (a *admission) takeNext(id string) (submission, *submissionOwner) {
+	i := a.nextIndex(id)
+	if i < 0 {
+		return submission{}, nil
+	}
+	job := a.queues[id][i]
+	a.queues[id] = slices.Delete(a.queues[id], i, i+1)
+	a.tidy(id)
+	return job, a.claimFor(job, id)
+}
+
+// startable takes the next job to start on id and claims id for it, if
+// the session is idle and unheld; otherwise it returns a nil owner. The
+// caller holds a.mu and starts the job once it has unlocked.
+func (a *admission) startable(id string) (submission, *submissionOwner) {
+	if a.owners[id] != nil || a.held[id] > 0 {
+		return submission{}, nil
+	}
+	return a.takeNext(id)
 }
 
 // reserve stops new runs from starting in each of ids at once, without
@@ -324,12 +446,12 @@ func (a *admission) unhold(ids []string) {
 			continue
 		}
 		delete(a.held, id)
-		if a.owners[id] != nil || len(a.queues[id]) == 0 {
+		if a.owners[id] != nil {
 			continue
 		}
-		job := a.queues[id][0]
-		a.queues[id] = a.queues[id][1:]
-		starts = append(starts, start{owner: a.claimFor(job, id), job: job})
+		if job, owner := a.takeNext(id); owner != nil {
+			starts = append(starts, start{owner: owner, job: job})
+		}
 	}
 	a.mu.Unlock()
 	for _, s := range starts {
@@ -355,7 +477,7 @@ func (a *admission) claimIdle(ctx context.Context, id string, check func() error
 func (a *admission) execute(owner *submissionOwner, job submission) (result *fantasy.AgentResult, err error) {
 	a.mu.Lock()
 	owner.done = job.done
-	awaitedTurn, silent := isAwaitedTurn(job), job.silent
+	owner.userTurn = job.isUserPrompt() || job.continuesUserTurn
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
@@ -366,6 +488,7 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 		owner.cancel()
 	}()
 	result, err = job.run(owner.ctx)
+	a.reportUnwatched(owner, job, err)
 	a.mu.Lock()
 	var next *submissionOwner
 	var queued submission
@@ -379,12 +502,10 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 			queued = q[i]
 			a.queues[owner.sessionID] = append(q[:i:i], q[i+1:]...)
 			next = a.claimFor(queued, owner.sessionID)
-		} else if len(q) > 0 && a.held[owner.sessionID] == 0 {
-			if i, holding := a.nextInQueue(owner, awaitedTurn, silent, err, q); i >= 0 {
-				queued = q[i]
-				a.queues[owner.sessionID] = append(q[:i:i], q[i+1:]...)
-				next = a.claimFor(queued, owner.sessionID)
-				next.holdingPrompts = holding
+		} else {
+			a.holdAfterFailure(owner, err)
+			if a.held[owner.sessionID] == 0 {
+				queued, next = a.takeNext(owner.sessionID)
 			}
 		}
 	}
@@ -404,6 +525,7 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 		}
 		return result, err
 	}
+	next.unwatched = owner.unwatched
 	if err == nil {
 		return a.execute(next, queued)
 	}
@@ -413,31 +535,18 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 	return nil, err
 }
 
-// nextInQueue picks the index of the job that runs after owner's, or -1,
-// and whether the queue's prompts are being held back. A failed or
-// cancelled user turn normally holds back the queue, but never while an
-// awaited turn is queued anywhere in it: its caller (a task subagent's
-// attempt, a branch summary) can't send a follow-up message to unblock
-// itself, so the work queued ahead of its turn runs and then its turn
-// does. While prompts are held, silent work (a metadata entry, say) still
-// runs, and the prompts stay held after it. Silent work's own outcome
-// never holds them: the user can't see it, so its failure says nothing
-// about their prompts.
-func (a *admission) nextInQueue(owner *submissionOwner, awaitedTurn, silent bool, err error, queue []submission) (int, bool) {
-	if a.lifetime.Err() != nil {
-		return -1, false
+// holdAfterFailure pauses the session's queued user prompts when the
+// user's own turn (or its continuation) failed with prompts behind it, so
+// they don't run on after something went wrong. A turn that failed during
+// setup hands the session on, a cancelled one paused them already, and
+// nothing but the user's own turn pauses them: the user can't see silent
+// work or wakes, so their failure says nothing about the prompts. The
+// caller holds a.mu.
+func (a *admission) holdAfterFailure(owner *submissionOwner, err error) {
+	failed := (err != nil && !owner.handoffOnError) || owner.ctx.Err() != nil
+	if failed && !owner.cancelled && owner.userTurn {
+		a.pause(owner.sessionID)
 	}
-	if awaitedTurn || slices.ContainsFunc(queue, isAwaitedTurn) {
-		return 0, false
-	}
-	held := owner.holdingPrompts
-	if !silent {
-		held = held || (err != nil && !owner.handoffOnError) || owner.ctx.Err() != nil
-	}
-	if !held {
-		return 0, false
-	}
-	return slices.IndexFunc(queue, func(job submission) bool { return job.silent }), true
 }
 
 // isAwaitedTurn reports whether a job is a turn its caller waits on, as
@@ -453,61 +562,6 @@ func (a *admission) busy(id string) bool {
 		return len(a.owners) > 0
 	}
 	return a.owners[id] != nil
-}
-
-func (a *admission) queued(id string) []string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	var prompts []string
-	for _, job := range a.queues[id] {
-		// The user's prompts: what the queue pill lists and Esc clears.
-		if !job.silent && !isAwaitedTurn(job) {
-			prompts = append(prompts, job.prompt)
-		}
-	}
-	return prompts
-}
-
-func (a *admission) clear(id string) {
-	a.mu.Lock()
-	dropped := a.dropPrompts(id)
-	a.mu.Unlock()
-	cancelAwaited(dropped)
-}
-
-// dropPrompts removes the queued prompts of a session and returns them:
-// the user's, which Esc clears. Silent work (a metadata entry, say) and
-// awaited turns aren't the user's to clear, so they stay queued and run
-// once the session is free; an awaited turn is stopped by cancelling its
-// caller. Callers hold a.mu.
-func (a *admission) dropPrompts(id string) []submission {
-	var kept, dropped []submission
-	for _, job := range a.queues[id] {
-		if job.silent || isAwaitedTurn(job) {
-			kept = append(kept, job)
-		} else {
-			dropped = append(dropped, job)
-		}
-	}
-	if len(kept) == 0 {
-		delete(a.queues, id)
-	} else {
-		a.queues[id] = kept
-	}
-	return dropped
-}
-
-func (a *admission) cancel(id string) {
-	a.mu.Lock()
-	owner := a.owners[id]
-	dropped := a.dropPrompts(id)
-	// Cancelled under the lock, so continueWith sees either the queue
-	// before it was cleared or the cancelled context, never neither.
-	if owner != nil {
-		owner.cancel()
-	}
-	a.mu.Unlock()
-	cancelAwaited(dropped)
 }
 
 // cancelAwaited tells the submitters of dropped awaited jobs that their
@@ -531,6 +585,7 @@ func (a *admission) cancelAll() {
 		dropped = append(dropped, q...)
 	}
 	clear(a.queues)
+	clear(a.userQueues)
 	for _, owner := range owners {
 		owner.cancel()
 	}

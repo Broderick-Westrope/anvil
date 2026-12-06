@@ -139,7 +139,7 @@ type handoffReceiverStub struct {
 	ack    func()
 }
 
-func (s *handoffReceiverStub) SetReloadHandoff(draft, notice string, ack func()) {
+func (s *handoffReceiverStub) SetReloadHandoff(draft string, _ map[string][]reload.ParkedItem, notice string, ack func()) {
 	s.calls++
 	s.draft, s.notice, s.ack = draft, notice, ack
 }

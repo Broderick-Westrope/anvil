@@ -26,6 +26,15 @@ type Handoff struct {
 	BouncerMode string    `json:"bouncer_mode"`
 	FromVersion string    `json:"from_version"`
 	CreatedAt   time.Time `json:"created_at"`
+	// Parked holds each session's parked items, by session ID.
+	Parked map[string][]ParkedItem `json:"parked,omitempty"`
+}
+
+// ParkedItem is a parked prompt carried across a reload. Its file
+// attachments aren't: one image would exceed the handoff's size limit.
+type ParkedItem struct {
+	Text   string   `json:"text"`
+	Skills []string `json:"skills,omitempty"`
 }
 
 // Dir returns the directory that holds handoff files for dataDir.

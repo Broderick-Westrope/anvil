@@ -87,7 +87,14 @@ func (w *AppWorkspace) SetSessionPin(ctx context.Context, sessionID string, pinn
 // DeleteSession deletes the session with its messages and jobs. Its child
 // sessions are left in place.
 func (w *AppWorkspace) DeleteSession(ctx context.Context, sessionID string) error {
-	return w.app.Sessions.Delete(ctx, sessionID)
+	if err := w.app.Sessions.Delete(ctx, sessionID); err != nil {
+		return err
+	}
+	// Its queued prompts can no longer be reached, run or cleared.
+	if w.app.AgentCoordinator != nil {
+		w.app.AgentCoordinator.ForgetSession(sessionID)
+	}
+	return nil
 }
 
 func (w *AppWorkspace) CreateAgentToolSessionID(messageID, toolCallID string) string {
@@ -151,11 +158,11 @@ func (w *AppWorkspace) WriteMetadataEntry(ctx context.Context, sessionID string,
 
 // -- Agent --
 
-func (w *AppWorkspace) AgentRun(ctx context.Context, sessionID, prompt string, attachments ...message.Attachment) error {
+func (w *AppWorkspace) AgentRun(ctx context.Context, sessionID, prompt string, input agent.QueuedInput) error {
 	if w.app.AgentCoordinator == nil {
 		return errors.New("agent coordinator not initialized")
 	}
-	_, err := w.app.AgentCoordinator.Run(ctx, sessionID, prompt, attachments...)
+	_, err := w.app.AgentCoordinator.RunInput(ctx, sessionID, prompt, input)
 	return err
 }
 
@@ -215,11 +222,68 @@ func (w *AppWorkspace) AgentQueuedPrompts(sessionID string) int {
 	return w.app.AgentCoordinator.QueuedPrompts(sessionID)
 }
 
-func (w *AppWorkspace) AgentQueuedPromptsList(sessionID string) []string {
+func (w *AppWorkspace) AgentQueuedItems(sessionID string) []agent.QueuedItem {
 	if w.app.AgentCoordinator == nil {
 		return nil
 	}
-	return w.app.AgentCoordinator.QueuedPromptsList(sessionID)
+	return w.app.AgentCoordinator.QueuedItems(sessionID)
+}
+
+func (w *AppWorkspace) AgentQueuedItemsBySession() map[string][]agent.QueuedItem {
+	if w.app.AgentCoordinator == nil {
+		return nil
+	}
+	return w.app.AgentCoordinator.QueuedItemsBySession()
+}
+
+func (w *AppWorkspace) AgentQueuedPromptsTotal() int {
+	if w.app.AgentCoordinator == nil {
+		return 0
+	}
+	return w.app.AgentCoordinator.QueuedPromptsTotal()
+}
+
+func (w *AppWorkspace) AgentRemoveQueued(sessionID, itemID string) (agent.QueuedInput, error) {
+	if w.app.AgentCoordinator == nil {
+		return agent.QueuedInput{}, agent.ErrNotQueued
+	}
+	return w.app.AgentCoordinator.RemoveQueued(sessionID, itemID)
+}
+
+func (w *AppWorkspace) AgentEditQueued(sessionID, itemID string) (agent.QueuedInput, error) {
+	if w.app.AgentCoordinator == nil {
+		return agent.QueuedInput{}, agent.ErrNotQueued
+	}
+	return w.app.AgentCoordinator.EditQueued(sessionID, itemID)
+}
+
+func (w *AppWorkspace) AgentMoveQueued(sessionID, itemID string, delta int) error {
+	if w.app.AgentCoordinator == nil {
+		return agent.ErrNotQueued
+	}
+	return w.app.AgentCoordinator.MoveQueued(sessionID, itemID, delta)
+}
+
+func (w *AppWorkspace) AgentSetQueuePaused(sessionID string, paused bool) {
+	if w.app.AgentCoordinator != nil {
+		w.app.AgentCoordinator.SetQueuePaused(sessionID, paused)
+	}
+}
+
+func (w *AppWorkspace) AgentQueuePaused(sessionID string) bool {
+	return w.app.AgentCoordinator != nil && w.app.AgentCoordinator.QueuePaused(sessionID)
+}
+
+func (w *AppWorkspace) AgentEndQueueEdit(sessionID string) {
+	if w.app.AgentCoordinator != nil {
+		w.app.AgentCoordinator.EndQueueEdit(sessionID)
+	}
+}
+
+func (w *AppWorkspace) AgentSetQueueDialogOpen(sessionID string, open bool) {
+	if w.app.AgentCoordinator != nil {
+		w.app.AgentCoordinator.SetQueueDialogOpen(sessionID, open)
+	}
 }
 
 func (w *AppWorkspace) AgentSteerSubagent(childSessionID, text string, interrupt bool) error {

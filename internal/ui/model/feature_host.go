@@ -2,10 +2,14 @@ package model
 
 import (
 	"image/color"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/ui/attachments"
 	"github.com/Broderick-Westrope/anvil/internal/ui/chat"
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
+	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 )
 
 // featureHost is what a feature may ask of UI. A method is added only when
@@ -125,4 +129,68 @@ func (h uiHost) RestoreToComposer(text string) {
 		text = current + "\n\n" + text
 	}
 	h.m.textarea.SetValue(text)
+}
+
+func (h uiHost) Reloading() bool { return h.m.reloading }
+
+func (h uiHost) ComposerHasDraft() bool {
+	return strings.TrimSpace(h.m.textarea.Value()) != "" || h.m.attachments.HasContent()
+}
+
+func (h uiHost) LoadComposer(input agent.QueuedInput) tea.Cmd {
+	m := h.m
+	m.setEditorText(input.Text)
+	m.textarea.MoveToEnd()
+	for _, a := range input.Attachments {
+		m.attachments.Update(a)
+	}
+	chips, dropped := h.skillChips(input.Skills)
+	for _, chip := range chips {
+		m.attachments.Update(chip)
+	}
+	m.textarea.Focus()
+	m.focus = uiFocusEditor
+	return reportDroppedSkills(dropped)
+}
+
+func (h uiHost) TakeComposer() (agent.QueuedInput, bool) {
+	m := h.m
+	if m.focus != uiFocusEditor || m.isDrilledIn() || !h.ComposerHasDraft() {
+		return agent.QueuedInput{}, false
+	}
+	input := agent.QueuedInput{
+		Text:        strings.TrimSpace(m.textarea.Value()),
+		Attachments: m.attachments.List(),
+		Skills:      skillNames(m.attachments.SkillList()),
+	}
+	m.setEditorText("")
+	m.attachments.Reset()
+	return input, true
+}
+
+func (h uiHost) SubmitInput(input agent.QueuedInput) (tea.Cmd, bool) {
+	chips, dropped := h.skillChips(input.Skills)
+	cmd, consumed := h.m.submitInput(input, chips)
+	return tea.Batch(cmd, reportDroppedSkills(dropped)), consumed
+}
+
+// skillChips turns skill names into chips, dropping, and returning the
+// names of, skills that are no longer active.
+func (h uiHost) skillChips(names []string) (chips []attachments.SkillAttachment, dropped []string) {
+	for _, name := range names {
+		skill := h.m.com.Workspace.ActiveSkillByName(name)
+		if skill == nil {
+			dropped = append(dropped, name)
+			continue
+		}
+		chips = append(chips, attachments.SkillAttachment{Name: skill.Name, Instructions: skill.Instructions, Source: skill.Source})
+	}
+	return chips, dropped
+}
+
+func reportDroppedSkills(dropped []string) tea.Cmd {
+	if len(dropped) == 0 {
+		return nil
+	}
+	return util.ReportWarn("Dropped skills that are no longer active: " + strings.Join(dropped, ", "))
 }

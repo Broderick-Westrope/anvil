@@ -20,7 +20,7 @@ func newTestQuitPinned(t *testing.T) *QuitPinned {
 		Pinned:  true,
 		PinNote: "waiting on upstream",
 	}
-	return NewQuitPinned(com, sess)
+	return NewQuitPinned(com, sess, "")
 }
 
 func enterKey() tea.KeyPressMsg {

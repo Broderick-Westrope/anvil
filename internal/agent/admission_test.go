@@ -36,7 +36,7 @@ func TestAdmissionOwnsPreparationAndFIFO(t *testing.T) {
 		}})
 		require.NoError(t, err)
 	}
-	require.Equal(t, []string{"second", "third"}, a.queued("s"))
+	require.Equal(t, []string{"second", "third"}, queuedTexts(a, "s"))
 	close(release)
 	require.NoError(t, <-done)
 	require.Equal(t, []string{"second", "third"}, order)
@@ -59,7 +59,8 @@ func TestAdmissionCancellationAndOwnerIdentity(t *testing.T) {
 		a.cancel("s")
 		require.ErrorIs(t, ctx.Err(), context.Canceled)
 		require.True(t, a.busy("s"))
-		require.Empty(t, a.queued("s"))
+		require.Equal(t, []string{"queued"}, queuedTexts(a, "s"), "cancel keeps the queue")
+		require.True(t, a.paused("s"))
 		return nil, ctx.Err()
 	}})
 	require.ErrorIs(t, err, context.Canceled)
@@ -79,11 +80,14 @@ func TestAdmissionErrorPreservesQueue(t *testing.T) {
 	}})
 	require.ErrorIs(t, err, failure)
 	require.False(t, a.busy("s"))
-	require.Equal(t, []string{"pending"}, a.queued("s"))
-	_, err = a.submit(t.Context(), "s", submission{exclusive: true})
-	require.ErrorIs(t, err, ErrSessionBusy)
+	require.Equal(t, []string{"pending"}, queuedTexts(a, "s"))
+	require.True(t, a.paused("s"))
+	// A paused queue doesn't make the idle session busy: compaction runs.
+	_, err = a.submit(t.Context(), "s", submission{exclusive: true, run: instantRun("compact")})
+	require.NoError(t, err)
+	require.Equal(t, []string{"pending"}, queuedTexts(a, "s"))
 	a.clear("s")
-	require.Empty(t, a.queued("s"))
+	require.Empty(t, queuedTexts(a, "s"))
 }
 
 func TestAdmissionHandoffUsesNewOwner(t *testing.T) {
