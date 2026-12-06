@@ -3,6 +3,8 @@
 // events without importing UI packages.
 package notify
 
+import "time"
+
 // Type identifies the kind of agent notification.
 type Type string
 
@@ -21,6 +23,9 @@ const (
 	// TypeNetworkWaitStopped indicates a run stopped waiting for the
 	// network before it came back, as when cancelled.
 	TypeNetworkWaitStopped Type = "network_wait_stopped"
+	// TypeRetryWait indicates a run that failed transiently is waiting
+	// Wait before it's resumed.
+	TypeRetryWait Type = "retry_wait"
 	// TypeAgentFailed indicates a turn ended in a failure Anvil couldn't
 	// recover from on its own, so it waits for the user.
 	TypeAgentFailed Type = "agent_failed"
@@ -36,4 +41,6 @@ type Notification struct {
 	Error string
 	// Detail says what went wrong, for TypeAgentFailed.
 	Detail string
+	// Wait is how long until the retry, for TypeRetryWait.
+	Wait time.Duration
 }

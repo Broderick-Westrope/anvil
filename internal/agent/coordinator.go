@@ -798,7 +798,7 @@ func (c *coordinator) runOwned(ctx context.Context, sessionID, prompt string, st
 	skillTrackerSnap := c.skillTracker
 	c.orchestratorMu.RUnlock()
 
-	first := SessionAgentCall{Prompt: prompt, Attachments: attachments, state: state}
+	first := SessionAgentCall{SessionID: sessionID, Prompt: prompt, Attachments: attachments, state: state}
 	beforeLoaded := skillTrackerSnap.LoadedNames()
 	result, originalErr := run(first)
 	logTurnSkillUsage(sessionID, prompt, activeSkillsSnap, skillTrackerSnap, beforeLoaded)
@@ -829,12 +829,16 @@ func (c *coordinator) resumeAfterTransientFailures(
 	netWait func(context.Context, error) (time.Duration, error),
 ) (*fantasy.AgentResult, error) {
 	var budget resumeBudget
+	backoff := sleepCtx
+	if last.SessionID != "" {
+		backoff = c.announcedBackoff(last.SessionID, sleepCtx)
+	}
 	for {
 		retry, reason := classifyRunFailure(ctx, err)
 		if !retry || c.isUnauthorized(err) || last.state.summaryFailed {
 			return result, err
 		}
-		inj, resumeErr := c.nextResume(ctx, err, reason, &budget, netWait, sleepCtx)
+		inj, resumeErr := c.nextResume(ctx, err, reason, &budget, netWait, backoff)
 		if resumeErr != nil {
 			return result, err
 		}

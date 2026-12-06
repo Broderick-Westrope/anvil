@@ -275,3 +275,28 @@ func TestAHeadlessRunDoesntWaitForTheNetwork(t *testing.T) {
 	require.Nil(t, c.networkWaiter("s", "https://api.example.com", nil),
 		"anvil run has nobody to tell it's waiting, so it fails within the budget instead")
 }
+
+func TestAnnouncedBackoffSaysHowLongBeforeTheRetry(t *testing.T) {
+	t.Parallel()
+	broker := pubsub.NewBroker[notify.Notification]()
+	t.Cleanup(broker.Shutdown)
+	events := broker.Subscribe(t.Context())
+	c := &coordinator{notify: broker}
+	var slept time.Duration
+	backoff := c.announcedBackoff("s", func(_ context.Context, delay time.Duration) error {
+		slept = delay
+		return nil
+	})
+
+	require.NoError(t, backoff(t.Context(), 2*time.Minute))
+
+	require.Equal(t, 2*time.Minute, slept)
+	select {
+	case ev := <-events:
+		require.Equal(t, notify.TypeRetryWait, ev.Payload.Type)
+		require.Equal(t, "s", ev.Payload.SessionID)
+		require.Equal(t, 2*time.Minute, ev.Payload.Wait)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the wait wasn't announced")
+	}
+}

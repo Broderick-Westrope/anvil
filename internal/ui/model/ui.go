@@ -5879,6 +5879,12 @@ func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
 		return util.CmdHandler(networkWaitMsg(n.SessionTitle))
 	case notify.TypeNetworkBack:
 		return util.ReportInfo("The network is back. Resuming.")
+	case notify.TypeRetryWait:
+		return util.CmdHandler(util.InfoMsg{
+			Type: util.InfoTypeWarn,
+			Msg:  fmt.Sprintf("The provider failed in %q. Retrying in %s.", n.SessionTitle, n.Wait.Round(time.Second)),
+			TTL:  n.Wait,
+		})
 	case notify.TypeNetworkWaitStopped:
 		return util.CmdHandler(util.ClearStatusMsg{Of: networkWaitMsg(n.SessionTitle)})
 	default:

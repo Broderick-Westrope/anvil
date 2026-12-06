@@ -108,3 +108,14 @@ func TestTheWaitingWarningNamesTheSessionAndGoesWhenTheWaitStops(t *testing.T) {
 
 	require.True(t, m.status.msg.IsEmpty(), "a cancelled wait leaves no warning behind")
 }
+
+func TestARetryWaitShowsForAsLongAsItLasts(t *testing.T) {
+	t.Parallel()
+	m := newSplitTestUI()
+
+	msg := m.handleAgentNotification(notify.Notification{SessionID: "s", SessionTitle: "Fix", Type: notify.TypeRetryWait, Wait: 2 * time.Minute})().(util.InfoMsg)
+
+	require.Equal(t, util.InfoTypeWarn, msg.Type)
+	require.Equal(t, `The provider failed in "Fix". Retrying in 2m0s.`, msg.Msg)
+	require.Equal(t, 2*time.Minute, msg.TTL)
+}

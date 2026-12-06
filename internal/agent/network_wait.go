@@ -123,6 +123,20 @@ func (c *coordinator) networkWaiter(sessionID, endpoint string, interrupt <-chan
 	}
 }
 
+// announcedBackoff returns backoff, telling the UI first how long sessionID
+// waits before its run is resumed. The waits run to minutes, and without
+// this the session shows only a spinner.
+func (c *coordinator) announcedBackoff(sessionID string, backoff func(context.Context, time.Duration) error) func(context.Context, time.Duration) error {
+	return func(ctx context.Context, delay time.Duration) error {
+		if c.notify != nil {
+			c.notify.Publish(pubsub.CreatedEvent, notify.Notification{
+				SessionID: sessionID, SessionTitle: c.sessionTitle(ctx, sessionID), Type: notify.TypeRetryWait, Wait: delay,
+			})
+		}
+		return backoff(ctx, delay)
+	}
+}
+
 // failedEndpoint returns the scheme and host the failed request in err was
 // going to, or "" when err doesn't say, as for a request timeout.
 func failedEndpoint(err error) string {
