@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"runtime"
@@ -8,7 +9,9 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	"github.com/Broderick-Westrope/anvil/internal/ui/list"
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
 	"github.com/charmbracelet/x/ansi"
@@ -154,6 +157,10 @@ func buildParamItems(sty *styles.Styles, tc message.ToolCall, file *toolFile) []
 		if s, ok := v.(string); ok {
 			v = lineSpace.Replace(s)
 		}
+		var syntax string
+		if tc.Name == tools.BashToolName && k == "command" {
+			syntax = "command.sh"
+		}
 		items = append(items, &toolDetailParamItem{
 			Versioned:  list.NewVersioned(),
 			toolFile:   file,
@@ -161,6 +168,7 @@ func buildParamItems(sty *styles.Styles, tc message.ToolCall, file *toolFile) []
 			key:        k,
 			value:      v,
 			filePath:   filePath,
+			syntax:     syntax,
 			toolCallID: tc.ID,
 		})
 	}
@@ -431,10 +439,14 @@ func (s *toolDetailStaticItem) SetFocused(v bool) {
 type toolDetailParamItem struct {
 	*list.Versioned
 	*toolFile
-	sty        *styles.Styles
-	key        string
-	value      any
-	filePath   string
+	sty      *styles.Styles
+	key      string
+	value    any
+	filePath string
+	// syntax names the language of the value itself, as a file name the
+	// highlighter matches, so even a one-line value is coloured. Empty
+	// when only a multi-line value is highlighted, by filePath.
+	syntax     string
 	toolCallID string
 	expanded   bool
 	focused    bool
@@ -499,7 +511,7 @@ func (p *toolDetailParamItem) renderBody(width int) string {
 	if val, multi := p.isMultiLine(); multi {
 		if p.expanded {
 			// Show key on its own line, then the full code block.
-			return keyLine + "\n" + toolOutputCodeContent(p.sty, p.filePath, val, 0, width, true, true)
+			return keyLine + "\n" + toolOutputCodeContent(p.sty, cmp.Or(p.syntax, p.filePath), val, 0, width, true, true)
 		}
 		hint := p.sty.Tool.ContentTruncation.Render(
 			fmt.Sprintf(assistantMessageTruncateFormat, strings.Count(val, "\n")+1),
@@ -512,6 +524,11 @@ func (p *toolDetailParamItem) renderBody(width int) string {
 	switch val := p.value.(type) {
 	case string:
 		valStr = val
+		if p.syntax != "" {
+			if highlighted, err := common.SyntaxHighlight(p.sty, val, p.syntax, nil); err == nil {
+				valStr = strings.TrimRight(highlighted, "\n")
+			}
+		}
 	default:
 		b, _ := json.Marshal(val)
 		valStr = string(b)
