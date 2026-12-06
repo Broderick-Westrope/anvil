@@ -161,12 +161,16 @@ func (c *coordinator) networkWaiter(sessionID, endpoint string, interrupt <-chan
 // this the session shows only a spinner.
 func (c *coordinator) announcedBackoff(sessionID string, backoff func(context.Context, time.Duration) error) func(context.Context, time.Duration) error {
 	return func(ctx context.Context, delay time.Duration) error {
+		n := notify.Notification{SessionID: sessionID, SessionTitle: c.sessionTitle(ctx, sessionID), Type: notify.TypeRetryWait, Wait: delay}
 		if c.notify != nil {
-			c.notify.Publish(pubsub.CreatedEvent, notify.Notification{
-				SessionID: sessionID, SessionTitle: c.sessionTitle(ctx, sessionID), Type: notify.TypeRetryWait, Wait: delay,
-			})
+			c.notify.Publish(pubsub.CreatedEvent, n)
 		}
-		return backoff(ctx, delay)
+		err := backoff(ctx, delay)
+		if err != nil {
+			n.Type = notify.TypeRetryWaitStopped
+			c.publishSure(ctx, n)
+		}
+		return err
 	}
 }
 

@@ -1441,14 +1441,12 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.IsDevelopment {
 			text = fmt.Sprintf("This is a development version of Anvil. The latest version is v%s.", msg.LatestVersion)
 		}
-		ttl := 10 * time.Second
-		update := util.InfoMsg{
+		// As a message, so features see it replace what's shown.
+		cmds = append(cmds, util.CmdHandler(util.InfoMsg{
 			Type: util.InfoTypeUpdate,
 			Msg:  text,
-			TTL:  ttl,
-		}
-		m.status.SetInfoMsg(update)
-		cmds = append(cmds, clearInfoMsgCmd(ttl, update))
+			TTL:  10 * time.Second,
+		}))
 	case util.ClearStatusMsg:
 		m.status.ClearInfoMsg(msg.Of)
 	case completions.CompletionItemsLoadedMsg:
@@ -5847,6 +5845,10 @@ func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
 		}))
 		return tea.Batch(cmds...)
 	case notify.TypeRunFailed:
+		if n.Watched {
+			// The run's caller shows the error itself.
+			return nil
+		}
 		if n.SessionTitle == "" {
 			return util.ReportError(errors.New(n.Error))
 		}

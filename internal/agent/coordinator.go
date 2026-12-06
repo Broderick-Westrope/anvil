@@ -625,14 +625,14 @@ func (c *coordinator) admit(ctx context.Context) (release func(), err error) {
 // with nobody waiting on its result, failed.
 func (c *coordinator) reportUnwatchedError(sessionID string, err error) {
 	slog.Warn("Queued run failed", "session", sessionID, "error", err)
-	c.publishRunFailed(context.Background(), sessionID, err)
+	c.publishRunFailed(context.Background(), sessionID, err, false)
 }
 
 // publishRunFailed tells the UI that a run in sessionID failed with err
-// and is waiting for the user.
-func (c *coordinator) publishRunFailed(ctx context.Context, sessionID string, err error) {
+// and is waiting for the user. watched says the run's caller shows err.
+func (c *coordinator) publishRunFailed(ctx context.Context, sessionID string, err error, watched bool) {
 	c.publishSure(ctx, notify.Notification{
-		SessionID: sessionID, SessionTitle: c.sessionTitle(ctx, sessionID), Type: notify.TypeRunFailed, Error: err.Error(),
+		SessionID: sessionID, SessionTitle: c.sessionTitle(ctx, sessionID), Type: notify.TypeRunFailed, Error: err.Error(), Watched: watched,
 	})
 }
 
@@ -726,7 +726,7 @@ func (c *coordinator) RunInput(ctx context.Context, sessionID, prompt string, in
 		}
 		ctx = context.WithValue(ctx, modelSelectionKey{}, modelSelection{large: largeSelection, small: smallSelection})
 		result, err := c.runOwned(ctx, sessionID, prompt, state, attachments)
-		c.reportFailure(ctx, sessionID, err)
+		c.reportFailure(ctx, sessionID, err, true)
 		return result, err
 	}})
 }

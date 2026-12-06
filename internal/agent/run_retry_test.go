@@ -504,13 +504,20 @@ func TestRunWaitsOutANetworkOutageAndSaysSo(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "done", result.Response.Content.Text())
 	require.Equal(t, 4, calls)
-	select {
-	case ev := <-events:
-		require.Equal(t, notify.TypeNetworkWait, ev.Payload.Type)
-		require.Equal(t, "s", ev.Payload.SessionID)
-	case <-time.After(5 * time.Second):
-		t.Fatal("waiting for the network wasn't reported")
+	var got []notify.Type
+	for len(got) < 6 {
+		select {
+		case ev := <-events:
+			require.Equal(t, "s", ev.Payload.SessionID)
+			got = append(got, ev.Payload.Type)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("got only %v", got)
+		}
 	}
+	require.Equal(t, []notify.Type{
+		notify.TypeNetworkWait, notify.TypeNetworkBack, notify.TypeNetworkWait, notify.TypeNetworkBack,
+		notify.TypeNetworkWait, notify.TypeNetworkBack,
+	}, got, "each outage is reported, and so is its end")
 }
 
 func TestAWakeThatFailsTransientlyIsResumed(t *testing.T) {
@@ -581,6 +588,7 @@ func TestRunReportsATurnThatEndedInFailure(t *testing.T) {
 				require.Equal(t, notify.TypeRunFailed, ev.Payload.Type)
 				require.Equal(t, "s", ev.Payload.SessionID)
 				require.Equal(t, badRequest.Error(), ev.Payload.Error)
+				require.True(t, ev.Payload.Watched, "the caller of Run shows the error itself")
 			case <-time.After(200 * time.Millisecond):
 				require.False(t, tc.wantReport, "the failure wasn't reported")
 			}

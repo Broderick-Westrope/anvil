@@ -27,6 +27,9 @@ const (
 	// TypeRetryWait indicates a run that failed transiently is waiting
 	// Wait before it's resumed.
 	TypeRetryWait Type = "retry_wait"
+	// TypeRetryWaitStopped indicates a retry wait ended early, as when
+	// cancelled.
+	TypeRetryWaitStopped Type = "retry_wait_stopped"
 	// TypeNetworkStuck indicates a run has waited a long time for the
 	// provider, Detail, to answer. The network may be fine and the
 	// provider down, or its URL wrong.
@@ -41,6 +44,9 @@ type Notification struct {
 	ProviderID   string
 	// Error is the failure, for TypeRunFailed.
 	Error string
+	// Watched marks a TypeRunFailed whose caller got the error back and
+	// shows it, so only a desktop notification is still owed.
+	Watched bool
 	// Detail is the host that doesn't answer, for TypeNetworkStuck.
 	Detail string
 	// Wait is how long until the retry, for TypeRetryWait.

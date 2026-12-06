@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
+	"github.com/Broderick-Westrope/anvil/internal/app"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/ui/notification"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
@@ -190,4 +191,47 @@ func drainInfo(t *testing.T, cmd tea.Cmd) util.InfoMsg {
 	}
 	t.Fatal("no status message")
 	return util.InfoMsg{}
+}
+
+func TestAWaitsEndClearsItsWarningEvenIfAnotherMessageWasBetween(t *testing.T) {
+	t.Parallel()
+	f := newAwayNotices(&fakeHost{})
+	cmd := f.Observe(event(notify.Notification{SessionID: "s", Type: notify.TypeNetworkWait}))
+	shown := cmd().(util.InfoMsg)
+	f.Observe(util.NewInfoMsg("Copied"))
+	f.Observe(shown)
+
+	got := observe(t, f, event(notify.Notification{SessionID: "s", Type: notify.TypeNetworkWaitStopped}))
+
+	require.Equal(t, util.ClearStatusMsg{Of: shown}, got, "a message between the warning and its delivery mustn't leave it up for a week")
+}
+
+func TestACutShortRetryWaitClearsItsNotice(t *testing.T) {
+	t.Parallel()
+	f := newAwayNotices(&fakeHost{})
+	wait := notify.Notification{SessionID: "s", SessionTitle: "Fix", Type: notify.TypeRetryWait, Wait: 10 * time.Minute}
+	shown := observe(t, f, event(wait)).(util.InfoMsg)
+
+	wait.Type = notify.TypeRetryWaitStopped
+	got := observe(t, f, event(wait))
+
+	require.Equal(t, util.ClearStatusMsg{Of: shown}, got)
+}
+
+func TestAWatchedRunsFailureIsntShownTwiceInTheStatusBar(t *testing.T) {
+	t.Parallel()
+	m := newSplitTestUI()
+
+	require.Nil(t, m.handleAgentNotification(notify.Notification{Type: notify.TypeRunFailed, SessionTitle: "Mine", Error: "boom", Watched: true}),
+		"the run's caller already shows its error")
+}
+
+func TestAnUpdateNoticeGoesThroughTheStatusMessage(t *testing.T) {
+	t.Parallel()
+	m := newSplitTestUI()
+
+	_, cmd := m.Update(app.UpdateAvailableMsg{CurrentVersion: "1.0.0", LatestVersion: "1.1.0"})
+
+	msg := drainInfo(t, cmd)
+	require.Equal(t, util.InfoTypeUpdate, msg.Type, "features see every status change only when each one is a message")
 }

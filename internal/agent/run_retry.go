@@ -248,7 +248,7 @@ func (c *coordinator) resumeAfterTransientFailures(
 			return result, err
 		}
 		inj, resumeErr := c.nextResume(ctx, err, reason, &budget, netWait, backoff)
-		if resumeErr == err {
+		if errors.Is(resumeErr, err) {
 			return result, err
 		}
 		if resumeErr != nil {
@@ -278,7 +278,7 @@ func (c *coordinator) resumer(orch SessionAgent, base SessionAgentCall, endpoint
 			call.state = &runState{}
 		}
 		result, err = c.resumeAfterTransientFailures(ctx, call, result, err, run, c.networkWaiter(base.SessionID, endpoint, nil))
-		c.reportFailure(ctx, base.SessionID, err)
+		c.reportFailure(ctx, base.SessionID, err, false)
 		return result, err
 	}
 	base.resume = hook
@@ -294,8 +294,9 @@ func withNext(base, next SessionAgentCall) SessionAgentCall {
 
 // reportFailure tells the UI that a turn in sessionID ended with err and
 // is waiting for the user, so someone who was away hears about it. A
-// cancelled turn isn't a failure.
-func (c *coordinator) reportFailure(ctx context.Context, sessionID string, err error) {
+// cancelled turn isn't a failure. watched says the run's caller got err
+// back and shows it itself.
+func (c *coordinator) reportFailure(ctx context.Context, sessionID string, err error, watched bool) {
 	if err == nil || c.notify == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) ||
 		errors.Is(err, ErrRequestCancelled) || errors.Is(err, ErrSessionBusy) {
 		return
@@ -306,7 +307,7 @@ func (c *coordinator) reportFailure(ctx context.Context, sessionID string, err e
 		return
 	}
 	slog.Warn("Run failed", "session", sessionID, "error", err)
-	c.publishRunFailed(ctx, sessionID, err)
+	c.publishRunFailed(ctx, sessionID, err, watched)
 }
 
 // sleepCtx waits for delay, or returns ctx's error if it ends first.

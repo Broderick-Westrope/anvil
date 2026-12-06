@@ -34,6 +34,11 @@ type awayNotices struct {
 	// shown is the network warning it last put up, until another status
 	// message replaces it.
 	shown util.InfoMsg
+	// warning is the network warning it last put up, kept until the wait
+	// ends so the end can clear it, whatever came between.
+	warning util.InfoMsg
+	// retry is the retry notice it last put up.
+	retry util.InfoMsg
 }
 
 func newAwayNotices(host featureHost) *awayNotices {
@@ -69,15 +74,15 @@ func (f *awayNotices) handle(n notify.Notification) tea.Cmd {
 		if len(f.waiting) > 0 {
 			return f.showWarning()
 		}
-		shown := f.shown
-		f.shown = util.InfoMsg{}
-		if shown.IsEmpty() {
+		warning := f.warning
+		f.shown, f.warning = util.InfoMsg{}, util.InfoMsg{}
+		if warning.IsEmpty() {
 			return nil
 		}
 		if n.Type == notify.TypeNetworkBack {
 			return util.ReportInfo("The network is back. Resuming.")
 		}
-		return util.CmdHandler(util.ClearStatusMsg{Of: shown})
+		return util.CmdHandler(util.ClearStatusMsg{Of: warning})
 	case notify.TypeNetworkStuck:
 		subject := "A session"
 		if n.SessionTitle != "" {
@@ -88,11 +93,19 @@ func (f *awayNotices) handle(n notify.Notification) tea.Cmd {
 			Message: subject + " is still waiting. Check the network, or the provider's URL if the network is fine.",
 		})
 	case notify.TypeRetryWait:
-		return util.CmdHandler(util.InfoMsg{
+		f.retry = util.InfoMsg{
 			Type: util.InfoTypeWarn,
 			Msg:  fmt.Sprintf("The provider failed%s. Retrying in %s.", inSession(n.SessionTitle), n.Wait.Round(time.Second)),
 			TTL:  n.Wait,
-		})
+		}
+		return util.CmdHandler(f.retry)
+	case notify.TypeRetryWaitStopped:
+		retry := f.retry
+		f.retry = util.InfoMsg{}
+		if retry.IsEmpty() {
+			return nil
+		}
+		return util.CmdHandler(util.ClearStatusMsg{Of: retry})
 	}
 	return nil
 }
@@ -104,7 +117,7 @@ func (f *awayNotices) showWarning() tea.Cmd {
 	if msg == f.shown {
 		return nil
 	}
-	f.shown = msg
+	f.shown, f.warning = msg, msg
 	return util.CmdHandler(msg)
 }
 

@@ -493,3 +493,16 @@ func TestFailedEndpointKeepsTheRequestsSchemeAndPort(t *testing.T) {
 
 	require.Equal(t, "http://ollama.lan:11434", failedEndpoint(fmt.Errorf("stream: %w", err)))
 }
+
+func TestACutShortBackoffSaysSo(t *testing.T) {
+	t.Parallel()
+	pub := &recordingPublisher{}
+	c := &coordinator{notify: pub}
+	stop := errors.New("cancelled")
+	backoff := c.announcedBackoff("s", func(context.Context, time.Duration) error { return stop })
+
+	require.ErrorIs(t, backoff(t.Context(), time.Minute), stop)
+
+	require.Equal(t, []notify.Type{notify.TypeRetryWait}, pub.lossy)
+	require.Equal(t, []notify.Type{notify.TypeRetryWaitStopped}, pub.sure, "or the retry notice stays up for the whole wait")
+}
