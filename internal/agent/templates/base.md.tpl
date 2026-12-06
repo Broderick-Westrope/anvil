@@ -73,6 +73,10 @@ assistant: Clients are marked as failed in the `connectToServer` function in src
 user: the retry loop never backs off. that seems wrong?
 assistant: [reads the retry code, makes no edits]
 Yes. src/net/retry.go:31 sleeps a fixed 100ms instead of doubling it. Want me to switch it to exponential backoff?
+
+user: what's left before we can ship?
+assistant: [checks the ticket board and open PRs]
+One blocker: https://linear.app/acme/issue/ENG-512, where the refund webhook retries forever when the payment provider returns 409. The fix is a one-line status check in payments/webhook.go:88. Everything else on the release checklist is merged.
 </communication_style>
 
 <code_references>
