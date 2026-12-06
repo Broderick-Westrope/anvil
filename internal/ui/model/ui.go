@@ -501,6 +501,7 @@ func New(com *common.Common, initialSessionID string, continueLast bool) *UI {
 	ui.features.register(ui.queue)
 	ui.features.register(newSubagentCalls())
 	ui.features.register(newBackgroundTasksFeature(uiHost{ui}, com.Workspace))
+	ui.features.register(newSessionIDCopy(uiHost{ui}, com))
 
 	// Initialize slash-command autocomplete.
 	ui.slashAC = autocomplete.New(nil, 10)
