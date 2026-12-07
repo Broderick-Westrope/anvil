@@ -10,8 +10,12 @@ const (
 	// or Anvil interrupted.
 	WakeNever Wake = iota
 	// WakeCapped wakes the parent even past the wake cap and a cancel, a
-	// limited number of times: a completed or failed call.
+	// limited number of times: a failed call, which a parent could keep
+	// restarting.
 	WakeCapped
+	// WakeFree wakes the parent without using up a wake until a cancel: a
+	// completed call.
+	WakeFree
 )
 
 // ChildResult is the notice of a background subagent call that ended,
@@ -121,9 +125,21 @@ func (s *Store) Holding(sessionID string) bool {
 // wakes it, and nothing holding its notices back, so a wake would deliver
 // it.
 func (s *Store) HasWakingResult(sessionID string) bool {
+	return s.hasPendingResult(sessionID, WakeCapped)
+}
+
+// HasFreeWakingResult reports whether a wake would deliver a pending
+// result that wakes the session without using up a wake.
+func (s *Store) HasFreeWakingResult(sessionID string) bool {
+	return s.hasPendingResult(sessionID, WakeFree)
+}
+
+// hasPendingResult reports whether the session has a pending result that
+// wakes at least as freely as least, and nothing holding its notices back.
+func (s *Store) hasPendingResult(sessionID string, least Wake) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	waking := false
+	found := false
 	for _, r := range s.results {
 		if r.SessionID != sessionID {
 			continue
@@ -131,9 +147,9 @@ func (s *Store) HasWakingResult(sessionID string) bool {
 		if !r.ready {
 			return false
 		}
-		waking = waking || (!r.claimed && r.Wake != WakeNever)
+		found = found || (!r.claimed && r.Wake >= least)
 	}
-	return waking
+	return found
 }
 
 // ClaimNotices takes up to limit of the session's pending notices for one

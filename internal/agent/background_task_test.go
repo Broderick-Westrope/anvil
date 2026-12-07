@@ -79,7 +79,7 @@ func TestBackgroundTaskReturnsWhileTheChildRuns(t *testing.T) {
 	close(release)
 	result := queuedResult(t, store, parent.ID)
 	require.Equal(t, "msg-1$$call-1", result.CallID)
-	require.Equal(t, jobevents.WakeCapped, result.Wake)
+	require.Equal(t, jobevents.WakeFree, result.Wake)
 	require.True(t, strings.HasPrefix(result.Text, `- Subagent fixer-`), result.Text)
 	require.Contains(t, result.Text, `(fixer, "Fix") completed:`)
 	require.Contains(t, result.Text, "\n  all fixed")
@@ -299,7 +299,7 @@ func TestBackgroundEndWriteThatKeepsFailingIsRetriedByAdoption(t *testing.T) {
 
 	result := queuedResult(t, store, parent.ID)
 	require.Contains(t, result.Text, "kept", "the real result, not an interrupted notice")
-	require.Equal(t, jobevents.WakeCapped, result.Wake)
+	require.Equal(t, jobevents.WakeFree, result.Wake)
 	call, err := env.sessions.GetSubagentCall(t.Context(), "msg-1$$call-1")
 	require.NoError(t, err)
 	require.Equal(t, session.SubagentCallCompleted, call.State)

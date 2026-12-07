@@ -204,20 +204,20 @@ func TestExemptWakeThatDeliversNothingRefundsOnlyItsOwnBudget(t *testing.T) {
 }
 
 // childResultWaker returns a function that queues a finished child
-// result for sess and wakes a, with shell wakes off.
-func childResultWaker(t *testing.T, env fakeEnv, a SessionAgent, store *jobevents.Store, sessID string) func(i int) error {
+// result for sess, waking by rule, and wakes a.
+func childResultWaker(t *testing.T, env fakeEnv, a SessionAgent, store *jobevents.Store, sessID string, rule jobevents.Wake) func(i int) error {
 	t.Helper()
 	ctx := dispatchCtx(t)
 	return func(i int) error {
 		id := fmt.Sprintf("msg-%d$$call-%d", i, i)
 		finishedBackgroundCall(t, env, sessID, id, "r")
-		store.AddChildResult(jobevents.ChildResult{CallID: id, SessionID: sessID, Text: "- Subagent r completed:\n  r", Wake: jobevents.WakeCapped})
+		store.AddChildResult(jobevents.ChildResult{CallID: id, SessionID: sessID, Text: "- Subagent r finished:\n  r", Wake: rule})
 		_, err := a.RunWake(ctx, SessionAgentCall{SessionID: sessID, NonInteractive: true}, allowWake)
 		return err
 	}
 }
 
-func TestChildResultsWakeWithoutLimitUntilACancel(t *testing.T) {
+func TestCompletedChildResultsWakeWithoutLimitUntilACancel(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)
 	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
@@ -225,7 +225,7 @@ func TestChildResultsWakeWithoutLimitUntilACancel(t *testing.T) {
 	store, _ := newJobEventsStore()
 	model := &dispatchModel{}
 	a := wakeAgentWith(env, model, store, false)
-	wake := childResultWaker(t, env, a, store, sess.ID)
+	wake := childResultWaker(t, env, a, store, sess.ID, jobevents.WakeFree)
 
 	// An orchestrator's wakes start the next wave of children, so a chain
 	// of them runs as long as a foreground turn calling task would.
@@ -236,6 +236,26 @@ func TestChildResultsWakeWithoutLimitUntilACancel(t *testing.T) {
 	require.Equal(t, many, model.promptCount(), "every result reached the parent")
 }
 
+func TestFailedChildResultsWakeOnlyAFewTimes(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	a := wakeAgentWith(env, &dispatchModel{}, store, false)
+	failed := childResultWaker(t, env, a, store, sess.ID, jobevents.WakeCapped)
+
+	// Loop detection works within a turn, not across wakes, so a parent
+	// that restarts a child failing the same way would never stop. Past
+	// the exempt cap, failed results follow the ordinary cap, not the shell
+	// option.
+	for i := range maxExemptWakes + maxConsecutiveWakes {
+		require.NoError(t, failed(i), "failed wake %d", i)
+	}
+	require.ErrorIs(t, failed(10), ErrWakeNotAllowed)
+	require.NoError(t, childResultWaker(t, env, a, store, sess.ID, jobevents.WakeFree)(11), "a completed result still gets through")
+}
+
 func TestChildResultsWakeAFewTimesAfterACancel(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)
@@ -243,7 +263,7 @@ func TestChildResultsWakeAFewTimesAfterACancel(t *testing.T) {
 	require.NoError(t, err)
 	store, _ := newJobEventsStore()
 	a := wakeAgentWith(env, &dispatchModel{}, store, false)
-	wake := childResultWaker(t, env, a, store, sess.ID)
+	wake := childResultWaker(t, env, a, store, sess.ID, jobevents.WakeFree)
 
 	for i := range maxExemptWakes + 1 {
 		require.NoError(t, wake(i), "wakes before the cancel don't count")
@@ -266,7 +286,7 @@ func TestAnotherCancelDoesNotRefillTheWakesAfterACancel(t *testing.T) {
 	require.NoError(t, err)
 	store, _ := newJobEventsStore()
 	a := wakeAgentWith(env, &dispatchModel{}, store, false)
-	wake := childResultWaker(t, env, a, store, sess.ID)
+	wake := childResultWaker(t, env, a, store, sess.ID, jobevents.WakeFree)
 
 	for i := range maxExemptWakes {
 		a.Cancel(sess.ID)

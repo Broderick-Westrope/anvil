@@ -106,6 +106,25 @@ func TestOnlyWakingResultsCountForAWake(t *testing.T) {
 	require.False(t, s.HasWakingResult("parent"), "a claimed result is no longer pending")
 }
 
+func TestOnlyFreeResultsCountForAFreeWake(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, nil)
+	s.AddChildResult(ChildResult{CallID: "capped", SessionID: "parent", Wake: WakeCapped})
+	s.AddChildResult(ChildResult{CallID: "other", SessionID: "elsewhere", Wake: WakeFree})
+	require.False(t, s.HasFreeWakingResult("parent"))
+
+	s.AddChildResult(ChildResult{CallID: "free", SessionID: "parent", Wake: WakeFree})
+	require.True(t, s.HasFreeWakingResult("parent"))
+	require.True(t, s.HasWakingResult("parent"), "a free result also wakes")
+
+	s.ReserveChildResult("held", "parent")
+	require.False(t, s.HasFreeWakingResult("parent"), "a wake now would deliver nothing")
+	s.DropChildResult("held")
+
+	s.ClaimNotices("parent", 5)
+	require.False(t, s.HasFreeWakingResult("parent"), "a claimed result is no longer pending")
+}
+
 func TestCompletingAResultSignalsPending(t *testing.T) {
 	t.Parallel()
 	s, _ := newTestStore(t, nil)

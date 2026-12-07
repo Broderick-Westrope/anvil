@@ -300,10 +300,14 @@ func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, chil
 // stateWake says whether a result in state wakes an idle parent: one the
 // parent asked for, not one a human cancelled or Anvil interrupted.
 func stateWake(state session.SubagentCallState) jobevents.Wake {
-	if state == session.SubagentCallCompleted || state == session.SubagentCallFailed {
+	switch state {
+	case session.SubagentCallCompleted:
+		return jobevents.WakeFree
+	case session.SubagentCallFailed:
 		return jobevents.WakeCapped
+	default:
+		return jobevents.WakeNever
 	}
-	return jobevents.WakeNever
 }
 
 // endRowAttempts is how many times a call tries to record its end, and

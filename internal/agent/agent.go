@@ -93,8 +93,8 @@ type SessionAgentCall struct {
 	// instead of a user prompt.
 	wake bool
 	// wakeBudget is the count a wake used up, so one that delivers nothing
-	// can give it back: wakeCounts, exemptWakes for a finished child result
-	// after a cancel, or nil for one before any cancel, which uses none.
+	// can give it back: wakeCounts, exemptWakes for a finished child
+	// result, or nil for a completed one before any cancel, which uses none.
 	wakeBudget *csync.Map[string, int]
 	// resume, when set, gets the outcome of a run its caller doesn't wait
 	// for, a wake or a compaction continuation, while the run still owns
@@ -208,7 +208,7 @@ type sessionAgent struct {
 	// wakeSuppressed marks sessions canceled since the last user run.
 	wakeCounts *csync.Map[string, int]
 	// exemptWakes counts the session's wakes for finished background
-	// results since its first cancel after the last user run.
+	// results that used up a wake since the last user run.
 	exemptWakes    *csync.Map[string, int]
 	wakeSuppressed *csync.Map[string, bool]
 
@@ -560,19 +560,22 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 	}
 	unlock := a.lockDispatch(call.SessionID)
 	// A finished child result the parent asked for is neither chatter
-	// the cap guards against nor work a cancel should stop. It wakes the
-	// parent every time until a cancel, as a foreground turn would keep
-	// calling task, and maxExemptWakes times after one, so Esc stops a
-	// parent that keeps starting children from its wakes.
+	// the cap guards against nor work a cancel should stop. A completed
+	// one wakes the parent every time until a cancel, as a foreground turn
+	// would keep calling task, and brings any shell events along. A failed
+	// one, or any after a cancel, gets maxExemptWakes and then the ordinary
+	// rules: loop detection doesn't span wakes, and Esc must stop a parent
+	// that keeps starting children from its wakes.
 	suppressed, _ := a.wakeSuppressed.Get(call.SessionID)
+	free := !suppressed && a.jobEvents != nil && a.jobEvents.HasFreeWakingResult(call.SessionID)
 	exemptCount, _ := a.exemptWakes.Get(call.SessionID)
 	childResult := a.jobEvents != nil && a.jobEvents.HasWakingResult(call.SessionID)
-	exempt := childResult && (!suppressed || exemptCount < maxExemptWakes)
+	exempt := childResult && exemptCount < maxExemptWakes
 	owner, err := a.admission.claimIdle(ctx, call.SessionID, func() error {
 		if eligible != nil && !eligible() {
 			return ErrWakeNotAllowed
 		}
-		if exempt {
+		if free || exempt {
 			return nil
 		}
 		if suppressed, _ := a.wakeSuppressed.Get(call.SessionID); suppressed ||
@@ -589,7 +592,7 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 		return nil, err
 	}
 	switch {
-	case exempt && !suppressed:
+	case free:
 		call.wakeBudget = nil
 	case exempt:
 		call.wakeBudget = a.exemptWakes
