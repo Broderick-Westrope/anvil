@@ -244,13 +244,13 @@ type Styles struct {
 		UserFocused      lipgloss.Style
 		AssistantBlurred lipgloss.Style
 		AssistantFocused lipgloss.Style
-		// AssistantFinal replaces AssistantBlurred on the message that ends
-		// a turn, so the answer stands out from the narration before it.
-		AssistantFinal lipgloss.Style
-		NoContent      lipgloss.Style
-		ErrorTag       lipgloss.Style
-		ErrorTitle     lipgloss.Style
-		ErrorDetails   lipgloss.Style
+		// AssistantFinalMarker colours the glyph on the first line of the
+		// message that ends a turn, so the answer is easy to find.
+		AssistantFinalMarker lipgloss.Style
+		NoContent            lipgloss.Style
+		ErrorTag             lipgloss.Style
+		ErrorTitle           lipgloss.Style
+		ErrorDetails         lipgloss.Style
 		// Workflow* style turns older workflow runs sent to a session.
 		WorkflowBlurred lipgloss.Style
 		WorkflowFocused lipgloss.Style
@@ -269,12 +269,6 @@ type Styles struct {
 		AssistantInfoProvider  lipgloss.Style
 		AssistantInfoDuration  lipgloss.Style
 		AssistantCanceled      lipgloss.Style // Italic "Canceled" footer
-
-		// Time styles: the rule before a message sent after a long gap, and
-		// the time on a user prompt.
-		GapRuleLine  lipgloss.Style
-		GapRuleLabel lipgloss.Style
-		PromptTime   lipgloss.Style
 	}
 
 	// Tool - styles for tool call rendering

@@ -1547,10 +1547,8 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Convert messages to chat items using the shared helper, then
 			// prefer the live items: they have had every event since the
 			// drill-in, so they're never older than the snapshot.
-			loaded, timeline := m.messagesToChatItems(msg.messages)
-			items := mergeLiveItems(loaded, m.drillStack[i].chat)
+			items := mergeLiveItems(m.messagesToChatItems(msg.messages), m.drillStack[i].chat)
 			m.drillStack[i].chat.SetMessages(items...)
-			m.drillStack[i].chat.timeline.Merge(timeline)
 
 			// Map nested tool IDs to their containers.
 			for _, item := range items {
@@ -1654,7 +1652,6 @@ func (m *UI) toolItemOptions() chat.ToolItemOptions {
 	return chat.ToolItemOptions{
 		ExpandedPatterns: m.expandedToolPatterns(),
 		WorkingDir:       m.com.Workspace.WorkingDir(),
-		Now:              m.clock,
 	}
 }
 
@@ -1680,12 +1677,7 @@ func (m *UI) setSessionMessages(msgs []message.Message) {
 
 	// Add messages to chat with linked tool results
 	items := make([]chat.MessageItem, 0, len(msgs)*2)
-	var timeline chat.Timeline
-	now := m.clock()
 	for _, msg := range msgPtrs {
-		if rule := timeline.Track(m.com.Styles, msg, now); rule != nil {
-			items = append(items, rule)
-		}
 		switch msg.Role {
 		case message.User:
 			m.lastUserMessageTime = msg.CreatedAt
@@ -1705,7 +1697,6 @@ func (m *UI) setSessionMessages(msgs []message.Message) {
 	m.loadNestedToolCalls(items)
 
 	m.chat.SetMessages(items...)
-	m.chat.timeline = timeline
 	// A session killed mid-generation can persist an assistant message with
 	// no Finish part, which still reports spinning even though nothing is
 	// running. Unless the agent is busy, freeze what is spinning now so the
@@ -1841,9 +1832,6 @@ func (m *UI) appendSessionMessageToChat(c *Chat, msg message.Message) tea.Cmd {
 		// Message already exists, skip.
 		return nil
 	}
-	if rule := c.timeline.Track(m.com.Styles, &msg, m.clock()); rule != nil {
-		c.AppendMessages(rule)
-	}
 
 	switch msg.Role {
 	case message.User:
@@ -1953,7 +1941,6 @@ func (m *UI) updateSessionMessage(msg message.Message) tea.Cmd {
 func (m *UI) updateSessionMessageToChat(c *Chat, msg message.Message) tea.Cmd {
 	var cmds []tea.Cmd
 	existingItem := c.MessageItem(msg.ID)
-	c.timeline.Observe(&msg)
 
 	// Activity on a message means it is live again, so a spinner frozen by
 	// a non-busy session reload may move.
@@ -2302,7 +2289,7 @@ func (m *UI) loadAgentDrillInSession(sessionID string) tea.Cmd {
 // messagesToChatItems converts a slice of messages into renderable chat items
 // using the same pipeline as the root session. Nested tool calls are loaded
 // synchronously (matching the existing setSessionMessages behaviour).
-func (m *UI) messagesToChatItems(msgs []message.Message) ([]chat.MessageItem, chat.Timeline) {
+func (m *UI) messagesToChatItems(msgs []message.Message) []chat.MessageItem {
 	msgPtrs := make([]*message.Message, len(msgs))
 	for i := range msgs {
 		msgPtrs[i] = &msgs[i]
@@ -2314,12 +2301,7 @@ func (m *UI) messagesToChatItems(msgs []message.Message) ([]chat.MessageItem, ch
 	}
 
 	items := make([]chat.MessageItem, 0, len(msgs)*2)
-	var timeline chat.Timeline
-	now := m.clock()
 	for _, msg := range msgPtrs {
-		if rule := timeline.Track(m.com.Styles, msg, now); rule != nil {
-			items = append(items, rule)
-		}
 		switch msg.Role {
 		case message.User:
 			lastUserMessageTime = msg.CreatedAt
@@ -2339,7 +2321,7 @@ func (m *UI) messagesToChatItems(msgs []message.Message) ([]chat.MessageItem, ch
 	}
 
 	m.loadNestedToolCalls(items)
-	return items, timeline
+	return items
 }
 
 func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {

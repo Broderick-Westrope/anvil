@@ -328,7 +328,7 @@ func (c *diagramCodeBlock) render(sty *styles.Styles, source string, width int, 
 
 // Render implements list.Item, with the same prefix as its message's text.
 func (d *DiagramItem) Render(width int) string {
-	prefix := assistantPrefix(d.sty, d.message, d.focused)
+	prefix := assistantPrefix(d.sty, d.focused)
 	lines := strings.Split(d.RawRender(width), "\n")
 	for i, line := range lines {
 		lines[i] = prefix + line

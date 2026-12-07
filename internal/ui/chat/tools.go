@@ -274,9 +274,6 @@ type ToolItemOptions struct {
 	// WorkingDir is the project directory. Bash commands that only cd into
 	// it before running have that prefix hidden.
 	WorkingDir string
-	// Now is the clock user prompts' timestamps are relative to; nil hides
-	// them.
-	Now func() time.Time
 }
 
 // NewToolMessageItem creates a new [ToolMessageItem] based on the tool call name.

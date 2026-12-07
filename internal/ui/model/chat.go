@@ -136,10 +136,6 @@ type Chat struct {
 	// resizes; warmNext tracks warming progress through the message list.
 	resizeSettleSeq int
 	warmNext        int
-
-	// timeline places gap rules before user messages appended after a
-	// long silence; whoever sets the messages replaces or merges it.
-	timeline chat.Timeline
 }
 
 // chatDrawCache holds the pre-decoded form of the last list.Render output.
@@ -759,7 +755,6 @@ func (m *Chat) SelectNearestInView(scrolledUp bool) {
 
 // ClearMessages removes all messages from the chat list.
 func (m *Chat) ClearMessages() {
-	m.timeline = chat.Timeline{}
 	m.idInxMap = make(map[string]int)
 	clear(m.frozenSpinners)
 	m.list.SetItems()
@@ -768,12 +763,10 @@ func (m *Chat) ClearMessages() {
 
 // RemoveMessage removes a message from the chat list by its ID.
 func (m *Chat) RemoveMessage(id string) {
-	if _, ok := m.idInxMap[id]; !ok {
+	idx, ok := m.idInxMap[id]
+	if !ok {
 		return
 	}
-	// A gap rule has no rule of its own, so this recurses at most once.
-	m.RemoveMessage(chat.GapRuleID(id))
-	idx := m.idInxMap[id]
 
 	// Remove from list
 	m.list.RemoveItem(idx)

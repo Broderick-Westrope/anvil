@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -9,8 +10,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 )
-
-const finalAnswerRule = "▎"
 
 func assistantMessage(text string, finish *message.Finish, extra ...message.ContentPart) *message.Message {
 	parts := []message.ContentPart{message.TextContent{Text: text}}
@@ -66,7 +65,18 @@ func lineStarts(rendered string) []string {
 	return starts
 }
 
-func TestFinalAnswerRuleOnEveryLine(t *testing.T) {
+// markedLines returns the indexes of lines that start with the marker.
+func markedLines(rendered string) []int {
+	var marked []int
+	for i, start := range lineStarts(rendered) {
+		if start == finalAnswerMarker+" " {
+			marked = append(marked, i)
+		}
+	}
+	return marked
+}
+
+func TestFinalAnswerMarkerOnFirstLineOnly(t *testing.T) {
 	t.Parallel()
 
 	sty := styles.TokyoNight()
@@ -77,17 +87,18 @@ func TestFinalAnswerRuleOnEveryLine(t *testing.T) {
 	finalOut := final.Render(60)
 	interimOut := interim.Render(60)
 
-	starts := lineStarts(finalOut)
-	require.Greater(t, len(starts), 5)
-	for i, start := range starts {
-		require.Equal(t, finalAnswerRule+" ", start, "line %d", i)
-	}
-	for i, start := range lineStarts(interimOut) {
-		require.Equal(t, "  ", start, "line %d", i)
+	finalLines := strings.Split(ansi.Strip(finalOut), "\n")
+	require.Greater(t, len(finalLines), 5)
+	first := slices.IndexFunc(finalLines, func(l string) bool { return strings.TrimSpace(l) != "" })
+	require.Equal(t, []int{first}, markedLines(finalOut))
+	require.Empty(t, markedLines(interimOut))
+	for i, start := range lineStarts(finalOut) {
+		if i != first {
+			require.Equal(t, "  ", start, "line %d", i)
+		}
 	}
 
-	// The rule replaces the padding, so the text doesn't shift.
-	finalLines := strings.Split(ansi.Strip(finalOut), "\n")
+	// The marker sits in the padding, so the text doesn't shift.
 	interimLines := strings.Split(ansi.Strip(interimOut), "\n")
 	require.Len(t, finalLines, len(interimLines))
 	for i := range finalLines {
@@ -95,7 +106,23 @@ func TestFinalAnswerRuleOnEveryLine(t *testing.T) {
 	}
 }
 
-func TestFinalAnswerFocusShowsFocusRule(t *testing.T) {
+func TestFinalAnswerMarkerSkipsThinkingFooter(t *testing.T) {
+	t.Parallel()
+
+	sty := styles.TokyoNight()
+	msg := thinkingMessage("m", "pondering", "The answer.")
+	msg.Parts = append(msg.Parts, *finish(message.FinishReasonEndTurn))
+	item := NewAssistantMessageItem(&sty, msg).(*AssistantMessageItem)
+
+	out := item.Render(60)
+	lines := strings.Split(ansi.Strip(out), "\n")
+	marked := markedLines(out)
+	require.Len(t, marked, 1)
+	require.Contains(t, lines[marked[0]], "The answer.")
+	require.Contains(t, ansi.Strip(out), "Thought for")
+}
+
+func TestFinalAnswerFocusHidesMarker(t *testing.T) {
 	t.Parallel()
 
 	sty := styles.TokyoNight()
@@ -105,55 +132,76 @@ func TestFinalAnswerFocusShowsFocusRule(t *testing.T) {
 		require.Equal(t, "▌ ", start)
 	}
 	item.SetFocused(false)
-	for _, start := range lineStarts(item.Render(60)) {
-		require.Equal(t, finalAnswerRule+" ", start)
-	}
+	require.Len(t, markedLines(item.Render(60)), 1)
 }
 
-// TestFinalAnswerRuleAppearsWhenStreamFinishes pins that the cached render
-// picks up the rule once the finish part arrives, and only then.
-func TestFinalAnswerRuleAppearsWhenStreamFinishes(t *testing.T) {
+// TestFinalAnswerMarkerAppearsWhenStreamFinishes pins that the cached render
+// picks up the marker once the finish part arrives, and only then.
+func TestFinalAnswerMarkerAppearsWhenStreamFinishes(t *testing.T) {
 	t.Parallel()
 
 	sty := styles.TokyoNight()
 	item := NewAssistantMessageItem(&sty, assistantMessage("All done here.", nil)).(*AssistantMessageItem)
 
-	require.NotContains(t, item.Render(60), finalAnswerRule)
-	require.NotContains(t, item.Render(60), finalAnswerRule, "a cached streaming render must not gain the rule")
+	require.NotContains(t, item.Render(60), finalAnswerMarker)
+	require.NotContains(t, item.Render(60), finalAnswerMarker, "a cached streaming render must not gain the marker")
 
 	item.SetMessage(assistantMessage("All done here.", finish(message.FinishReasonEndTurn)))
-	for _, start := range lineStarts(item.Render(60)) {
-		require.Equal(t, finalAnswerRule+" ", start)
-	}
+	require.Len(t, markedLines(item.Render(60)), 1)
 }
 
-func TestFinalAnswerRuleNotCopied(t *testing.T) {
+func TestFinalAnswerMarkerNotCopied(t *testing.T) {
 	t.Parallel()
 
 	sty := styles.TokyoNight()
 	text := "Run `go test` and **check**."
 	item := NewAssistantMessageItem(&sty, assistantMessage(text, finish(message.FinishReasonEndTurn))).(*AssistantMessageItem)
-	require.Contains(t, item.Render(60), finalAnswerRule)
+	require.Contains(t, item.Render(60), finalAnswerMarker)
 
 	require.Equal(t, text, item.SelectionSource())
-	require.NotContains(t, item.RawRender(60), finalAnswerRule, "selection maps against RawRender")
+	require.NotContains(t, item.RawRender(60), finalAnswerMarker, "selection maps against RawRender")
 }
 
-func TestFinalAnswerRuleCoversEveryNodeOfASplitMessage(t *testing.T) {
+func TestFinalAnswerMarkerOnlyInFirstNodeOfASplitMessage(t *testing.T) {
 	t.Parallel()
 
 	sty := styles.TokyoNight()
 	text := "Intro\n\n```mermaid\nA --> B\n```\n\nOutro\n"
-	for reason, want := range map[message.FinishReason]string{
-		message.FinishReasonEndTurn: finalAnswerRule + " ",
-		message.FinishReasonToolUse: "  ",
+	for reason, wantFirst := range map[message.FinishReason]int{
+		message.FinishReasonEndTurn: 1,
+		message.FinishReasonToolUse: 0,
 	} {
 		items := NewAssistantMessageItems(&sty, assistantMessage(text, finish(reason)), fakeDiagrams{})
 		require.Len(t, items, 3)
-		for _, item := range items {
-			for _, start := range lineStarts(item.Render(60)) {
-				require.Equal(t, want, start, "%s node %s", reason, item.ID())
+		for i, item := range items {
+			want := 0
+			if i == 0 {
+				want = wantFirst
+			}
+			out := item.Render(60)
+			require.Len(t, markedLines(out), want, "%s node %s", reason, item.ID())
+			for j, start := range lineStarts(out) {
+				if !slices.Contains(markedLines(out), j) {
+					require.Equal(t, "  ", start, "%s node %s line %d", reason, item.ID(), j)
+				}
 			}
 		}
+	}
+}
+
+// TestFinalAnswerMarkerNeedsTextInTheNode pins that a head node holding only
+// the "Thought for" line, before a leading diagram, gets no marker.
+func TestFinalAnswerMarkerNeedsTextInTheNode(t *testing.T) {
+	t.Parallel()
+
+	sty := styles.TokyoNight()
+	msg := thinkingMessage("m", "pondering", "```mermaid\nA --> B\n```\n")
+	msg.Parts = append(msg.Parts, *finish(message.FinishReasonEndTurn))
+	items := NewAssistantMessageItems(&sty, msg, fakeDiagrams{})
+	require.Len(t, items, 2)
+	head := items[0].Render(60)
+	require.Contains(t, ansi.Strip(head), "Thought for")
+	for _, item := range items {
+		require.Empty(t, markedLines(item.Render(60)), "node %s", item.ID())
 	}
 }

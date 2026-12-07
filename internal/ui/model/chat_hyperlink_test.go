@@ -245,3 +245,45 @@ func TestChatHighlightContent_URLCopiesWithoutEscapes(t *testing.T) {
 		})
 	}
 }
+
+// TestChatDraw_BareURLLeavesTrailingPunctuationOut verifies that the
+// punctuation after a bare URL isn't linked: a closing paren with no
+// opening one in the URL, and a sentence's full stop after it.
+func TestChatDraw_BareURLLeavesTrailingPunctuationOut(t *testing.T) {
+	t.Parallel()
+
+	const pr = "https://github.com/eucalyptusvc/agent.engineer/pull/306"
+	const wiki = "https://en.wikipedia.org/wiki/Go_(language)"
+	tests := map[string]struct {
+		text string
+		want string
+	}{
+		"in parens before a full stop": {text: "See (" + pr + ").", want: pr},
+		"in parens":                    {text: "See (" + pr + ") now.", want: pr},
+		"before a comma":               {text: "See " + pr + ", then merge.", want: pr},
+		"with its own parens":          {text: "See " + wiki + ".", want: wiki},
+		"with its own parens, wrapped": {text: "See (" + wiki + ").", want: wiki},
+	}
+	com := common.DefaultCommon(nil)
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			item := chat.NewAssistantMessageItem(com.Styles, &message.Message{
+				ID:    "a1",
+				Role:  message.Assistant,
+				Parts: []message.ContentPart{message.TextContent{Text: tc.text}, message.Finish{Reason: message.FinishReasonEndTurn}},
+			})
+			_, buf := drawChat(t, item)
+			links := map[string]bool{}
+			for y := range buf.Height() {
+				for x := range buf.Width() {
+					if cell := buf.CellAt(x, y); cell != nil && cell.Link.URL != "" {
+						links[cell.Link.URL] = true
+					}
+				}
+			}
+			require.Equal(t, map[string]bool{tc.want: true}, links)
+		})
+	}
+}
