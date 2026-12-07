@@ -14,10 +14,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A tool's Go error must end the step, not retry it. fantasy below v0.45.1
-// classified any wrapped net.Error as a retryable provider failure, and
-// syscall.Errno satisfies net.Error, so an ordinary *fs.PathError from a tool
-// re-requested the model and re-ran every tool in the step.
+// A tool's Go error must reach the model as an error result, not retry the
+// step. fantasy below v0.45.1 classified any wrapped net.Error as a retryable
+// provider failure, and syscall.Errno satisfies net.Error, so an ordinary
+// *fs.PathError from a tool re-requested the model and re-ran every tool in
+// the step. Since v0.48 fantasy hands the error back to the model instead of
+// ending the run.
 func TestToolGoErrorDoesNotRetryStep(t *testing.T) {
 	t.Parallel()
 
@@ -37,10 +39,14 @@ func TestToolGoErrorDoesNotRetryStep(t *testing.T) {
 
 	_, err := agent.Stream(t.Context(), fantasy.AgentStreamCall{Prompt: "go"})
 
+	require.NoError(t, err)
 	require.Equal(t, int32(1), runs.Load(), "the tool must run once")
-	require.Len(t, model.prompts, 1, "the model must be asked once")
-	require.Error(t, err)
-	var execErr *fantasy.ToolExecutionError
-	require.ErrorAs(t, err, &execErr)
-	require.ErrorIs(t, err, syscall.EACCES)
+	require.Len(t, model.prompts, 2, "the model must see the tool's error once")
+	last := model.prompts[1][len(model.prompts[1])-1]
+	require.Len(t, last.Content, 1)
+	part, ok := fantasy.AsMessagePart[fantasy.ToolResultPart](last.Content[0])
+	require.True(t, ok, "the last message must be the tool result")
+	output, ok := part.Output.(fantasy.ToolResultOutputContentError)
+	require.True(t, ok, "the tool result must be an error")
+	require.ErrorIs(t, output.Error, syscall.EACCES)
 }

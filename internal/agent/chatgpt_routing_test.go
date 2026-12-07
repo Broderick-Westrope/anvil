@@ -48,6 +48,12 @@ func openAIStub(t *testing.T) (*httptest.Server, func() capturedRequest) {
 // streamOnce builds the provider for pc and sends one request through it.
 func streamOnce(t *testing.T, pc config.ProviderConfig, modelID string) {
 	t.Helper()
+	streamOnceWith(t, pc, modelID, nil)
+}
+
+// streamOnceWith is streamOnce with the call's provider options.
+func streamOnceWith(t *testing.T, pc config.ProviderConfig, modelID string, opts fantasy.ProviderOptions) {
+	t.Helper()
 	cfg, err := config.Init(t.TempDir(), t.TempDir(), false)
 	require.NoError(t, err)
 	cfg.Config().Providers.Set(pc.ID, pc)
@@ -61,6 +67,7 @@ func streamOnce(t *testing.T, pc config.ProviderConfig, modelID string) {
 	stream, err := model.Stream(t.Context(), fantasy.Call{
 		Prompt:          fantasy.Prompt{fantasy.NewUserMessage("hi")},
 		MaxOutputTokens: &maxTokens,
+		ProviderOptions: opts,
 	})
 	if err == nil {
 		for range stream {
@@ -145,4 +152,24 @@ func TestFindModelPrefersTheSubscriptionCatalog(t *testing.T) {
 	pc.OAuthToken = nil
 	require.NotNil(t, pc.FindModel("api-only"))
 	require.Nil(t, pc.FindModel("gpt-5.1-codex"))
+}
+
+// A gpt-6 model's reasoning effort must reach the request. fantasy before
+// v0.48 only knew o-series and gpt-5 IDs as reasoning models and silently
+// dropped the effort and summary for every other model.
+func TestGPT6ReasoningEffortReachesTheRequest(t *testing.T) {
+	t.Parallel()
+	srv, got := openAIStub(t)
+	pc := config.ProviderConfig{ID: "openai", Type: catwalk.TypeOpenAI, BaseURL: srv.URL, APIKey: "sk-key"}
+	model := Model{
+		CatwalkCfg: catwalk.Model{ID: "gpt-6.1-terra", CanReason: true, ReasoningLevels: []string{"medium", "xhigh"}},
+		ModelCfg:   config.SelectedModel{Provider: "openai", Model: "gpt-6.1-terra", ReasoningEffort: "xhigh"},
+	}
+
+	streamOnceWith(t, pc, model.CatwalkCfg.ID, getProviderOptions(model, pc))
+
+	reasoning, ok := got().body["reasoning"].(map[string]any)
+	require.True(t, ok, "the request must carry a reasoning block")
+	require.Equal(t, "xhigh", reasoning["effort"])
+	require.Equal(t, "auto", reasoning["summary"])
 }
