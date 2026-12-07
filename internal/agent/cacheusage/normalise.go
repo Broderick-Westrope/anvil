@@ -32,8 +32,9 @@ type rawUsage struct {
 
 // Normalise corrects provider differences. providerType is the fantasy
 // LanguageModel.Provider() value for the model that made the call. raw is
-// JSON {"usage": <reported fantasy.Usage>, "extra": <usage ExtraFields or
-// null>}.
+// JSON {"usage": <reported fantasy.Usage>, "extra": <extraFields or
+// null>}: OpenAI usage ExtraFields, or Anthropic's cache writes split by
+// TTL.
 //
 // Provider() returns the provider's configured name, which defaults to the
 // package Name constant (New in fantasy's anthropic, openai and google

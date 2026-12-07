@@ -50,10 +50,12 @@ cd <anvil repo root> && DB=~/.local/share/anvil/anvil.db && R=.agents/skills/anv
 ```
 
 Replace the trailing `SELECT` with any query from `queries.md` (they all
-start with `SELECT`). Keep the query free of double quotes and backticks;
-a `$` is safe only inside a quoted JSON path such as `'$.extra'`. Use `-line` instead of `-column` for wide `raw_usage` values.
-An empty result means the pattern is absent (for example, no subagents),
-not that the query failed.
+start with `SELECT`). Keep the query free of double quotes and backticks.
+A `$` is safe only when a `.` follows it, as in the JSON path `'$.extra'`;
+the single quotes don't protect it inside the double-quoted argument. Use
+`-line` instead of `-column` for wide `raw_usage` values. An empty result
+means the pattern is absent (for example, no subagents), not that the
+query failed.
 
 ## Coverage limits
 

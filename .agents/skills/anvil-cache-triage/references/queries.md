@@ -8,9 +8,9 @@ cd <anvil repo root> && DB=~/.local/share/anvil/anvil.db && R=.agents/skills/anv
 ```
 
 Paste a query below in place of `<QUERY>`. The queries contain no double
-quotes or backticks, and their only `$` is in JSON paths such as `'$.extra'`,
-which the shell leaves alone, so they are safe inside the double-quoted
-argument. Queries that only read `step_usage_report` work without the
+quotes or backticks, and their only `$` is followed by `.` in JSON paths
+such as `'$.extra'`, which the shell leaves alone, so they are safe inside
+the double-quoted argument. Queries that only read `step_usage_report` work without the
 `classified` CTE too.
 
 Every query filters to the last 7 days with
@@ -304,9 +304,11 @@ on every write). Caveats:
 
 - `extra_cost` assumes the 5-minute write price is 1.25x input, as
   Anthropic's is.
-- `saved` is a floor: the gap counts from the previous response, but the
-  cache entry ages from the previous request, so reads after a long
-  response and a gap just under 5 minutes are missed.
+- `saved` misses reads after a long response and a gap just under 5
+  minutes, since the gap counts from the previous response but the cache
+  entry ages from the previous request. It would overcount if another
+  session refreshed the same prefix during the gap, which is unlikely: the
+  chief's system prompt and tools are its own.
 - `written_1h` well short of `cache_write` means the API didn't apply the
   TTL to some writes. A small shortfall can also come from a streamed
   response reporting the split at its start and the total at its end. A

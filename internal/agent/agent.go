@@ -978,12 +978,12 @@ const longCacheTTL = "1h"
 // cacheTTL returns the TTL a turn on model, in a session with parent
 // parentSessionID, asks its cache markers for: longCacheTTL for a
 // LongCache agent's top-level session on the anthropic provider, else the
-// provider's default. A chief process also
-// runs lead sessions through this agent, and they keep the default. Every
-// other provider does too, including Bedrock, Vercel and other provider
-// IDs on the Anthropic API (MiniMax, custom ones): whether they honour an
-// hour-long TTL is unchecked, and pricing their writes at the hour rate
-// would then be wrong.
+// provider's default. A chief process also runs lead sessions through this
+// agent, and they keep the default. Every other provider does too,
+// including Bedrock, Vercel and other provider IDs on the Anthropic API
+// (MiniMax, custom ones): whether they honour an hour-long TTL is
+// unchecked, and pricing their writes at the hour rate would then be
+// wrong.
 func (a *sessionAgent) cacheTTL(model Model, parentSessionID string) string {
 	if !a.longCache || parentSessionID != "" || model.Model == nil {
 		return ""
