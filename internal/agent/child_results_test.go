@@ -342,3 +342,23 @@ func TestARefusedWakeWithAResultWaitingIsLogged(t *testing.T) {
 	require.Contains(t, logs.String(), "session_id="+sess.ID)
 	require.Contains(t, logs.String(), "background result")
 }
+
+func TestAWakesCompactionContinuationKeepsTheCancel(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	a := wakeAgentWith(env, &dispatchModel{}, store, false).(*sessionAgent)
+	a.Cancel(sess.ID)
+
+	job := a.continuation(SessionAgentCall{
+		SessionID: sess.ID, NonInteractive: true, state: &runState{}, fromWake: true,
+		Prompt: "The previous session was interrupted because it got too long while handling background job updates. Continue from the summary.",
+	})
+	_, err = job.run(dispatchCtx(t))
+	require.NoError(t, err)
+
+	suppressed, _ := a.wakeSuppressed.Get(sess.ID)
+	require.True(t, suppressed, "only the user's input lifts a cancel")
+}

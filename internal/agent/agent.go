@@ -92,6 +92,9 @@ type SessionAgentCall struct {
 	// wake marks a run started by RunWake: it begins with a job notice
 	// instead of a user prompt.
 	wake bool
+	// fromWake marks the compaction continuation of a wake, which starts
+	// from a prompt but isn't the user's input.
+	fromWake bool
 	// wakeBudget is the count a wake used up, so one that delivers nothing
 	// can give it back: wakeCounts, exemptWakes for a finished child
 	// result, or nil for a completed one before any cancel, which uses none.
@@ -511,6 +514,7 @@ func (a *sessionAgent) summarizeAndResume(ctx context.Context, call SessionAgent
 	call.Injections = nil
 	if call.wake {
 		call.wake = false
+		call.fromWake = true
 		call.Prompt = "The previous session was interrupted because it got too long while handling background job updates. Continue from the summary."
 	} else {
 		call.Prompt = fmt.Sprintf("The previous session was interrupted because it got too long, the initial user request was: `%s`", call.Prompt)

@@ -25,7 +25,7 @@ func (a *sessionAgent) beginAttempt(ctx context.Context, call SessionAgentCall) 
 	if call.state.acceptedUserID != "" {
 		return a.restoreAttempt(ctx, call.SessionID, call.state)
 	}
-	if !call.wake && !fromHarness(call) {
+	if !call.wake && !call.fromWake && !fromHarness(call) {
 		unlock := a.lockDispatch(call.SessionID)
 		a.wakeCounts.Del(call.SessionID)
 		a.exemptWakes.Del(call.SessionID)
