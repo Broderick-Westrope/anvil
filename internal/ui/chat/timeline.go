@@ -29,7 +29,7 @@ type Timeline struct {
 // zone.
 func (t *Timeline) Track(sty *styles.Styles, msg *message.Message, now time.Time) MessageItem {
 	var rule MessageItem
-	if msg.Role == message.User && msg.CreatedAt > 0 && !t.last.IsZero() {
+	if msg.Role == message.User && !t.last.IsZero() {
 		if label, ok := gapLabel(t.last, time.Unix(msg.CreatedAt, 0).In(now.Location()), now); ok {
 			rule = newGapRuleItem(sty, msg.ID, label)
 		}
@@ -59,8 +59,8 @@ func (t *Timeline) Merge(o Timeline) {
 // be long after the prompt was sent.
 func messageEnd(msg *message.Message) time.Time {
 	end := msg.CreatedAt
-	if msg.Role != message.User && msg.UpdatedAt > end {
-		end = msg.UpdatedAt
+	if msg.Role != message.User {
+		end = max(end, msg.UpdatedAt)
 	}
 	if f := msg.FinishPart(); f != nil && f.Time > 0 {
 		end = f.Time

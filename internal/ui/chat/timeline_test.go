@@ -193,6 +193,15 @@ func TestTimelineTrack(t *testing.T) {
 		require.NotNil(t, tl.Track(&sty, timelineMsg("u1", message.User, start.Add(40*time.Minute)), now))
 	})
 
+	t.Run("a finish without a time falls back to the creation time", func(t *testing.T) {
+		t.Parallel()
+		var tl Timeline
+		prev := timelineMsg("a1", message.Assistant, start)
+		prev.Parts = []message.ContentPart{message.Finish{Reason: message.FinishReasonEndTurn}}
+		tl.Track(&sty, prev, now)
+		require.NotNil(t, tl.Track(&sty, timelineMsg("u1", message.User, start.Add(40*time.Minute)), now))
+	})
+
 	t.Run("observing an update moves the gap's start", func(t *testing.T) {
 		t.Parallel()
 		var tl Timeline
