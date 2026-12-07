@@ -54,6 +54,8 @@ func TestClassifySubagentFailure(t *testing.T) {
 		"7 unexpected EOF":                    {err: wrap(io.ErrUnexpectedEOF), retry: true},
 		"7 connection reset":                  {err: wrap(syscall.ECONNRESET), retry: true},
 		"7 http2 stream reset":                {err: wrap(http2.StreamError{StreamID: 3, Code: http2.ErrCodeInternal}), retry: true},
+		"7 http2 connection lost":             {err: wrap(errors.New("http2: client connection lost")), retry: true},
+		"7 http2 goaway":                      {err: wrap(errors.New("http2: server sent GOAWAY and closed the connection")), retry: true},
 		"7 request timeout, call still alive": {err: wrap(context.DeadlineExceeded), retry: true},
 		"7 provider error caused by a reset":  {err: wrap(&fantasy.ProviderError{Cause: syscall.ECONNRESET}), retry: true},
 		"8 unknown provider status":           {err: provider(418), retry: false},

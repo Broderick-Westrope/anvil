@@ -497,9 +497,11 @@ func (t *turn) onRetry(err *fantasy.ProviderError, delay time.Duration) {
 // inside the per-step retry closure in its agent Stream. A retried attempt
 // that failed before its finish part never reaches it, so a retried request
 // is recorded once, by the attempt that finished. A tool's Go error becomes
-// an error result for the model (executeSingleTool), not a step error, so a
-// finished step is not retried and is recorded once. The triage skill still
-// checks for duplicates defensively.
+// an error result for the model (errorResultTool, and fantasy's
+// executeSingleTool), not a step error; under a canceled context fantasy
+// returns ctx.Err(), which isn't retried. So a finished step is not retried
+// and is recorded once. The triage skill still checks for duplicates
+// defensively.
 func (t *turn) onStreamFinish(usage fantasy.Usage, reason fantasy.FinishReason, meta fantasy.ProviderMetadata) error {
 	finished := time.Now()
 	t.mu.Lock()
