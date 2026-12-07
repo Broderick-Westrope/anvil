@@ -2,15 +2,17 @@ package jobevents
 
 import "slices"
 
-// Wake says whether a child result wakes its idle parent.
+// Wake says whether a child result wakes its idle parent. The values are
+// ordered from least to most freely waking, which the store's checks rely
+// on.
 type Wake int
 
 const (
 	// WakeNever waits for the parent's next turn: a call a human cancelled
 	// or Anvil interrupted.
 	WakeNever Wake = iota
-	// WakeCapped wakes the parent even past the wake cap and a cancel, a
-	// limited number of times: a failed call, which a parent could keep
+	// WakeCapped wakes the parent a limited number of times, even past the
+	// shell wake cap and a cancel: a failed call, which a parent could keep
 	// restarting.
 	WakeCapped
 	// WakeFree wakes the parent without using up a wake until a cancel: a
