@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"charm.land/fantasy"
+	"charm.land/fantasy/providers/anthropic"
 	"charm.land/fantasy/providers/openai"
 	"charm.land/fantasy/providers/openaicompat"
 	"github.com/stretchr/testify/require"
@@ -285,4 +286,22 @@ func TestDeepSeekCacheHits(t *testing.T) {
 	}
 	_, ok := deepSeekCacheHits(nil)
 	require.False(t, ok)
+}
+
+func TestNormaliseRecordsAnthropicCacheWritesByTTL(t *testing.T) {
+	t.Parallel()
+
+	reported := fantasy.Usage{InputTokens: 10, CacheCreationTokens: 300}
+	meta := fantasy.ProviderMetadata{
+		anthropic.Name: &anthropic.UsageMetadata{CacheWrite5mTokens: 100, CacheWrite1hTokens: 200},
+	}
+
+	tokens, raw := Normalise("anthropic", reported, meta)
+	require.Equal(t, int64(300), tokens.CacheWrite)
+
+	var decoded struct {
+		Extra map[string]int64 `json:"extra"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &decoded))
+	require.Equal(t, map[string]int64{"cache_write_5m_tokens": 100, "cache_write_1h_tokens": 200}, decoded.Extra)
 }

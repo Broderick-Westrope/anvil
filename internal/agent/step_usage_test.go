@@ -190,8 +190,14 @@ func TestCachePolicy(t *testing.T) {
 		require.Equal(t, cachePolicyNone, cachePolicy("kronk", false, ""))
 	})
 
+	t.Run("hour-long ttl", func(t *testing.T) {
+		require.Equal(t, cachePolicyAnthropicEphemeral1h, cachePolicy(anthropic.Name, true, longCacheTTL))
+		require.Equal(t, cachePolicyNone, cachePolicy(anthropic.Name, false, longCacheTTL))
+	})
+
 	t.Run("env override", func(t *testing.T) {
 		t.Setenv("ANVIL_DISABLE_ANTHROPIC_CACHE", "true")
+		require.Equal(t, cachePolicyDisabled, cachePolicy(anthropic.Name, true, longCacheTTL))
 		require.Equal(t, cachePolicyDisabled, cachePolicy(anthropic.Name, true, ""))
 		require.Equal(t, cachePolicyDisabled, cachePolicy(bedrock.Name, true, ""))
 		require.Equal(t, cachePolicyDisabled, cachePolicy(vercel.Name, true, ""))
@@ -223,16 +229,19 @@ func TestNewRowCachePolicyByKind(t *testing.T) {
 func TestGetCacheControlOptions(t *testing.T) {
 	t.Setenv("ANVIL_DISABLE_ANTHROPIC_CACHE", "")
 	a := &sessionAgent{}
-	opts := a.getCacheControlOptions("")
-	require.Len(t, opts, 3)
-	for _, name := range []string{anthropic.Name, bedrock.Name, vercel.Name} {
-		require.Equal(t, &anthropic.ProviderCacheControlOptions{
-			CacheControl: anthropic.CacheControl{Type: "ephemeral"},
-		}, opts[name], name)
+	for _, ttl := range []string{"", longCacheTTL} {
+		opts := a.getCacheControlOptions(ttl)
+		require.Len(t, opts, 3)
+		for _, name := range []string{anthropic.Name, bedrock.Name, vercel.Name} {
+			require.Equal(t, &anthropic.ProviderCacheControlOptions{
+				CacheControl: anthropic.CacheControl{Type: "ephemeral", TTL: ttl},
+			}, opts[name], name)
+		}
 	}
 
 	t.Setenv("ANVIL_DISABLE_ANTHROPIC_CACHE", "1")
 	require.Empty(t, a.getCacheControlOptions(""))
+	require.Empty(t, a.getCacheControlOptions(longCacheTTL))
 }
 
 // usageRow is the subset of a step_usage row the tests check.
