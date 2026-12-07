@@ -57,7 +57,7 @@ func TestChildResultIsDeliveredAtTheNextStepOnce(t *testing.T) {
 
 	tool := stepTool("work", func(_ context.Context, call int) fantasy.ToolResponse {
 		if call == 0 {
-			store.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: sess.ID, Text: "- Subagent fixer-1 completed:\n  all done", Wakes: true})
+			store.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: sess.ID, Text: "- Subagent fixer-1 completed:\n  all done", Wake: jobevents.WakeCapped})
 		}
 		return fantasy.NewTextResponse("ok")
 	})
@@ -89,7 +89,7 @@ func TestChildResultAnotherProcessDeliveredIsDropped(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, tx.Commit())
 
-	store.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: sess.ID, Text: "result", Wakes: true})
+	store.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: sess.ID, Text: "result", Wake: jobevents.WakeCapped})
 	model := &scriptedModel{toolName: "work", toolSteps: 0}
 	require.NoError(t, runJobEventsSession(t, jobEventsAgent(env, env.messages, model, store), sess.ID))
 
@@ -126,7 +126,7 @@ func TestCompletedChildResultWakesPastTheCapAndACancel(t *testing.T) {
 	a.Cancel(sess.ID)
 
 	callID := finishedBackgroundCall(t, env, sess.ID, "msg-1$$call-1", "- Subagent fixer-1 completed:\n  done")
-	store.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: sess.ID, Text: "- Subagent fixer-1 completed:\n  done", Wakes: true})
+	store.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: sess.ID, Text: "- Subagent fixer-1 completed:\n  done", Wake: jobevents.WakeCapped})
 	res, err := a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
 	require.NoError(t, err)
 	require.NotNil(t, res)
@@ -150,7 +150,7 @@ func TestCancelledChildResultDoesNotWake(t *testing.T) {
 	ctx := dispatchCtx(t)
 
 	a.Cancel(sess.ID)
-	store.AddChildResult(jobevents.ChildResult{CallID: "c1", SessionID: sess.ID, Text: "cancelled", Wakes: false})
+	store.AddChildResult(jobevents.ChildResult{CallID: "c1", SessionID: sess.ID, Text: "cancelled", Wake: jobevents.WakeNever})
 	_, err = a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
 	require.ErrorIs(t, err, ErrWakeNotAllowed)
 	require.Zero(t, model.promptCount())
@@ -194,7 +194,7 @@ func TestExemptWakeThatDeliversNothingRefundsOnlyItsOwnBudget(t *testing.T) {
 	_, err = env.sessions.ClaimSubagentNotices(t.Context(), tx, []string{callID}, time.Now())
 	require.NoError(t, err)
 	require.NoError(t, tx.Commit())
-	store.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: sess.ID, Text: "r", Wakes: true})
+	store.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: sess.ID, Text: "r", Wake: jobevents.WakeCapped})
 	res, err := a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
 	require.NoError(t, err)
 	require.Nil(t, res)
@@ -211,7 +211,7 @@ func childResultWaker(t *testing.T, env fakeEnv, a SessionAgent, store *jobevent
 	return func(i int) error {
 		id := fmt.Sprintf("msg-%d$$call-%d", i, i)
 		finishedBackgroundCall(t, env, sessID, id, "r")
-		store.AddChildResult(jobevents.ChildResult{CallID: id, SessionID: sessID, Text: "- Subagent r completed:\n  r", Wakes: true})
+		store.AddChildResult(jobevents.ChildResult{CallID: id, SessionID: sessID, Text: "- Subagent r completed:\n  r", Wake: jobevents.WakeCapped})
 		_, err := a.RunWake(ctx, SessionAgentCall{SessionID: sessID, NonInteractive: true}, allowWake)
 		return err
 	}

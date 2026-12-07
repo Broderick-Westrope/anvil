@@ -376,7 +376,7 @@ func TestJobWaker_ChildResultWakesWithShellWakesOff(t *testing.T) {
 	f := newWakerFixture(t)
 	f.waker.shellWakes.Store(false)
 	f.waker.SetComposerState(topSession, true, false, false)
-	f.store.AddChildResult(jobevents.ChildResult{CallID: "c1", SessionID: topSession, Text: "done", Wakes: true})
+	f.store.AddChildResult(jobevents.ChildResult{CallID: "c1", SessionID: topSession, Text: "done", Wake: jobevents.WakeCapped})
 
 	tries, _ := f.checkNow(t, topSession)
 	require.Equal(t, 1, tries)

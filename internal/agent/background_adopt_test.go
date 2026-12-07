@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"testing"
 
+	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
@@ -48,7 +49,7 @@ func TestAdoptInterruptsRunningCallsOfDeadInstances(t *testing.T) {
 
 	results, _, _ := store.ClaimNotices(parent.ID, 5)
 	require.Len(t, results, 1, "one notice, however many times it adopts")
-	require.False(t, results[0].Wakes, "an interrupted child waits for the user")
+	require.Equal(t, jobevents.WakeNever, results[0].Wake, "an interrupted child waits for the user")
 	require.Contains(t, results[0].Text, "- Subagent "+handle+` (fixer, "child") interrupted:`, "the notice names what the subagent was doing")
 	require.Contains(t, results[0].Text, "Resume it with `task` and `resume="+handle+"`.")
 
@@ -73,7 +74,7 @@ func TestAdoptQueuesTheStoredNoticeOfAFinishedCall(t *testing.T) {
 
 	results, _, _ := store.ClaimNotices(parent.ID, 5)
 	require.Len(t, results, 1)
-	require.False(t, results[0].Wakes, "a recovered result, however old, waits for the user")
+	require.Equal(t, jobevents.WakeNever, results[0].Wake, "a recovered result, however old, waits for the user")
 	require.Equal(t, "- Subagent x completed:\n  done", results[0].Text)
 }
 
@@ -156,7 +157,7 @@ func TestAdoptQueuesAFinishedResultALiveProcessHolds(t *testing.T) {
 
 	results, _, _ := store.ClaimNotices(parent.ID, 5)
 	require.Len(t, results, 1, "the claim decides who delivers it, so this process may queue it too")
-	require.False(t, results[0].Wakes)
+	require.Equal(t, jobevents.WakeNever, results[0].Wake)
 }
 
 // adoptFaults fails to load getFails, fails to end endFails, and reports

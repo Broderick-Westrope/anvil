@@ -2,6 +2,18 @@ package jobevents
 
 import "slices"
 
+// Wake says whether a child result wakes its idle parent.
+type Wake int
+
+const (
+	// WakeNever waits for the parent's next turn: a call a human cancelled
+	// or Anvil interrupted.
+	WakeNever Wake = iota
+	// WakeCapped wakes the parent even past the wake cap and a cancel, a
+	// limited number of times: a completed or failed call.
+	WakeCapped
+)
+
 // ChildResult is the notice of a background subagent call that ended,
 // waiting to reach its parent. The call's subagent_calls row decides
 // which process delivers it; the store only queues it.
@@ -12,9 +24,8 @@ type ChildResult struct {
 	SessionID string
 	// Text is the rendered notice.
 	Text string
-	// Wakes marks a result that wakes an idle parent even past the wake
-	// cap and a cancel: a completed or failed call.
-	Wakes bool
+	// Wake says whether the result wakes an idle parent.
+	Wake Wake
 
 	// ready is false while the result is reserved but not yet rendered.
 	ready   bool
@@ -34,14 +45,16 @@ func (s *Store) ReserveChildResult(callID, sessionID string) {
 }
 
 // CompleteChildResult fills in a reserved result and makes it pending.
-func (s *Store) CompleteChildResult(callID, text string, wakes bool) {
+func (s *Store) CompleteChildResult(callID, text string, wake Wake) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.findResultLocked(callID)
 	if r == nil {
 		return
 	}
-	r.Text, r.Wakes, r.ready = text, wakes, true
+	r.Text = text
+	r.Wake = wake
+	r.ready = true
 	s.signalLocked()
 }
 
@@ -118,7 +131,7 @@ func (s *Store) HasWakingResult(sessionID string) bool {
 		if !r.ready {
 			return false
 		}
-		waking = waking || (!r.claimed && r.Wakes)
+		waking = waking || (!r.claimed && r.Wake != WakeNever)
 	}
 	return waking
 }

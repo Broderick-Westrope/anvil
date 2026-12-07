@@ -18,7 +18,7 @@ func TestChildResultsAreClaimedAheadOfJobEvents(t *testing.T) {
 	t.Parallel()
 	s, _ := newTestStore(t, map[string]string{"001": "parent"})
 	s.JobCompleted(info("001", "parent"), "")
-	require.True(t, s.AddChildResult(ChildResult{CallID: "call-1", SessionID: "parent", Text: "done", Wakes: true}))
+	require.True(t, s.AddChildResult(ChildResult{CallID: "call-1", SessionID: "parent", Text: "done", Wake: WakeCapped}))
 
 	results, events, remaining := s.ClaimNotices("parent", 1)
 	require.Equal(t, []string{"call-1"}, callIDs(results))
@@ -57,7 +57,7 @@ func TestAReservedResultHoldsItsParentsNotices(t *testing.T) {
 	require.Empty(t, results)
 	require.Empty(t, events, "a handed job's notice can't arrive before the result that introduces it")
 
-	s.CompleteChildResult("call-1", "done", true)
+	s.CompleteChildResult("call-1", "done", WakeCapped)
 	results, events, _ = s.ClaimNotices("parent", 5)
 	require.Equal(t, []string{"call-1"}, callIDs(results))
 	require.Equal(t, "done", results[0].Text)
@@ -96,11 +96,11 @@ func TestReleasedChildResultsAreClaimableAgain(t *testing.T) {
 func TestOnlyWakingResultsCountForAWake(t *testing.T) {
 	t.Parallel()
 	s, _ := newTestStore(t, nil)
-	s.AddChildResult(ChildResult{CallID: "call-1", SessionID: "parent", Wakes: false})
+	s.AddChildResult(ChildResult{CallID: "call-1", SessionID: "parent", Wake: WakeNever})
 	require.False(t, s.HasWakingResult("parent"))
 	require.False(t, s.HasPending("parent"), "child results aren't shell job events")
 
-	s.AddChildResult(ChildResult{CallID: "call-2", SessionID: "parent", Wakes: true})
+	s.AddChildResult(ChildResult{CallID: "call-2", SessionID: "parent", Wake: WakeCapped})
 	require.True(t, s.HasWakingResult("parent"))
 	s.ClaimNotices("parent", 5)
 	require.False(t, s.HasWakingResult("parent"), "a claimed result is no longer pending")
@@ -115,7 +115,7 @@ func TestCompletingAResultSignalsPending(t *testing.T) {
 		t.Fatal("a reservation isn't pending")
 	default:
 	}
-	s.CompleteChildResult("call-1", "done", true)
+	s.CompleteChildResult("call-1", "done", WakeCapped)
 	select {
 	case <-s.Pending():
 	default:
@@ -126,11 +126,11 @@ func TestCompletingAResultSignalsPending(t *testing.T) {
 func TestAReservedSiblingHoldsBackTheWake(t *testing.T) {
 	t.Parallel()
 	s, _ := newTestStore(t, nil)
-	s.AddChildResult(ChildResult{CallID: "a", SessionID: "parent", Text: "done", Wakes: true})
+	s.AddChildResult(ChildResult{CallID: "a", SessionID: "parent", Text: "done", Wake: WakeCapped})
 	s.ReserveChildResult("b", "parent")
 	require.False(t, s.HasWakingResult("parent"), "a wake now would deliver nothing")
 
-	s.CompleteChildResult("b", "done", false)
+	s.CompleteChildResult("b", "done", WakeNever)
 	require.True(t, s.HasWakingResult("parent"))
 }
 
@@ -151,7 +151,7 @@ func TestHasWakingResultIgnoresOtherSessions(t *testing.T) {
 	t.Parallel()
 	s, _ := newTestStore(t, nil)
 	s.AddChildResult(ChildResult{CallID: "other", SessionID: "elsewhere"})
-	s.AddChildResult(ChildResult{CallID: "mine", SessionID: "parent", Wakes: true})
+	s.AddChildResult(ChildResult{CallID: "mine", SessionID: "parent", Wake: WakeCapped})
 	require.True(t, s.HasWakingResult("parent"))
 }
 
