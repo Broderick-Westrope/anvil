@@ -12,6 +12,7 @@ import (
 	"charm.land/catwalk/pkg/catwalk"
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
 )
@@ -343,22 +344,35 @@ func TestARefusedWakeWithAResultWaitingIsLogged(t *testing.T) {
 	require.Contains(t, logs.String(), "background result")
 }
 
-func TestAWakesCompactionContinuationKeepsTheCancel(t *testing.T) {
+func TestACompactionContinuationIsUserInputOnlyAfterTheUsersPrompt(t *testing.T) {
 	t.Parallel()
-	env := testEnv(t)
-	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
-	require.NoError(t, err)
-	store, _ := newJobEventsStore()
-	a := wakeAgentWith(env, &dispatchModel{}, store, false).(*sessionAgent)
-	a.Cancel(sess.ID)
+	harness := []message.InjectionContent{{Text: "continue", Source: message.InjectionSourceHarness}}
+	tests := map[string]struct {
+		call     SessionAgentCall
+		userTurn bool
+	}{
+		"the user's prompt": {call: SessionAgentCall{Prompt: "fix it"}, userTurn: true},
+		"a wake":            {call: SessionAgentCall{wake: true}},
+		"a resumed run":     {call: SessionAgentCall{Prompt: "fix it", Injections: harness}},
+		"a continuation's":  {call: SessionAgentCall{harnessPrompt: true, Prompt: "continue"}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := testEnv(t)
+			sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+			require.NoError(t, err)
+			store, _ := newJobEventsStore()
+			a := wakeAgentWith(env, &dispatchModel{}, store, false).(*sessionAgent)
+			a.Cancel(sess.ID)
 
-	job := a.continuation(SessionAgentCall{
-		SessionID: sess.ID, NonInteractive: true, state: &runState{}, fromWake: true,
-		Prompt: "The previous session was interrupted because it got too long while handling background job updates. Continue from the summary.",
-	})
-	_, err = job.run(dispatchCtx(t))
-	require.NoError(t, err)
+			call := tc.call
+			call.SessionID, call.NonInteractive = sess.ID, true
+			_, err = a.continuation(continuationOf(call)).run(dispatchCtx(t))
+			require.NoError(t, err)
 
-	suppressed, _ := a.wakeSuppressed.Get(sess.ID)
-	require.True(t, suppressed, "only the user's input lifts a cancel")
+			suppressed, _ := a.wakeSuppressed.Get(sess.ID)
+			require.Equal(t, !tc.userTurn, suppressed, "only the user's input lifts a cancel")
+		})
+	}
 }

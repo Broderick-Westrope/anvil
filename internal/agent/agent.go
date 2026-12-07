@@ -92,9 +92,9 @@ type SessionAgentCall struct {
 	// wake marks a run started by RunWake: it begins with a job notice
 	// instead of a user prompt.
 	wake bool
-	// fromWake marks the compaction continuation of a wake, which starts
-	// from a prompt but isn't the user's input.
-	fromWake bool
+	// harnessPrompt marks a run whose prompt the harness wrote, such as a
+	// compaction continuation's, so it isn't the user's input.
+	harnessPrompt bool
 	// wakeBudget is the count a wake used up, so one that delivers nothing
 	// can give it back: wakeCounts, exemptWakes for a finished child
 	// result, or nil for a completed one before any cancel, which uses none.
@@ -509,19 +509,25 @@ func (a *sessionAgent) summarizeAndResume(ctx context.Context, call SessionAgent
 	if !interrupted {
 		return nil
 	}
+	a.admission.continueWith(ctx, call.SessionID, a.continuation(continuationOf(call)))
+	return nil
+}
+
+// continuationOf returns the call that continues call's compacted turn
+// from the summary. It is the user's input only if call was.
+func continuationOf(call SessionAgentCall) SessionAgentCall {
+	call.harnessPrompt = !userTurn(call)
 	// The injections were persisted by the interrupted turn; the
 	// continuation starts from its own prompt.
 	call.Injections = nil
 	if call.wake {
 		call.wake = false
-		call.fromWake = true
 		call.Prompt = "The previous session was interrupted because it got too long while handling background job updates. Continue from the summary."
 	} else {
 		call.Prompt = fmt.Sprintf("The previous session was interrupted because it got too long, the initial user request was: `%s`", call.Prompt)
 	}
 	call.state = &runState{}
-	a.admission.continueWith(ctx, call.SessionID, a.continuation(call))
-	return nil
+	return call
 }
 
 // continuation returns the work that continues a compacted turn with call.
