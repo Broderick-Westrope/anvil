@@ -96,6 +96,8 @@ Human steers to a background child are unchanged: one sent after the call ended 
 
 Wake rules. A wake check asks the store whether a completed or failed child result is pending. If so, the wake ignores `maxConsecutiveWakes` (3) and the suppression a cancel sets, and counts against its own cap of 3 (`maxExemptWakes`), reset by user input like the shell cap; past it, child results follow the ordinary rules. Without that cap a parent that starts more children from its wakes could keep going after Esc. Exempt wakes also skip `refundWake` when they deliver nothing, for instance because another process won the row, since they never added to the count. Results of children the human cancelled, and interrupted notices, never trigger a wake; they're delivered at the next step of a turn the user starts. That keeps Esc plus cancelling the children a reliable way to stop a run, and stops a reload from resuming every child at full cost on its own. A draft in the composer, or the session not being on screen, holds every wake back, as for shell jobs.
 
+**Revised 8 Dec** (`fix/wake-cap-own-children`): the cap above stalled a `/build` after 6 wakes, since each wave of children is started from a wake. Now a completed result wakes the parent every time until a cancel, uses up no wake, and refills both budgets. A failed result gets the 3 exempt wakes, then the ordinary 3, per run of failures, because loop detection doesn't span wakes. After the first cancel any result gets 3 exempt wakes, and later cancels don't refill them. A compaction continuation that didn't follow the user's input no longer counts as user input, so it no longer lifts the cancel.
+
 Compaction. Running background children are appended to the parent's compaction summary deterministically, as running shell jobs are (`job_handoff.go`): handle, description and running time, so a compacted parent knows what it launched and expects their notices.
 
 Transcript. The task row of a background call shows the child's real state, not the tool call's: running with live stats and drill-in while `SubagentRunning` is true, otherwise the `state` and `finished_at` from its `subagent_calls` row (loaded by call ID), which also covers a session reopened after a restart. The elapsed timer stops at `finished_at`, not when the tool result arrives. A follow-up call has no row of its own; its tool result says the message was queued for the child. A permission prompt raised by a background child names the child's handle, since the human may be talking to the parent when it opens.
@@ -131,7 +133,7 @@ Declined:
 
 ### Which child results get past the wake cap and a cancel?
 
-**Completed and failed results only.** The cap stops a chatty shell job keeping an unattended agent busy, and the suppression stops background work restarting what the user just cancelled. A finished result the parent asked for is neither: without the exemption, an orchestrator that started two reviewers and then got three shell job wakes would never see their reviews until the user typed. A child the human cancelled, or one interrupted by an exit, is exactly the case the suppression exists for, so those results wait for the user.
+(Revised 8 Dec; see Wake rules.) **Completed and failed results only.** The cap stops a chatty shell job keeping an unattended agent busy, and the suppression stops background work restarting what the user just cancelled. A finished result the parent asked for is neither: without the exemption, an orchestrator that started two reviewers and then got three shell job wakes would never see their reviews until the user typed. A child the human cancelled, or one interrupted by an exit, is exactly the case the suppression exists for, so those results wait for the user.
 
 ### Where does an undelivered message go?
 
@@ -142,7 +144,7 @@ Declined:
 - Stopping a runaway orchestrator takes Esc on the parent plus a cancel per running child. I'd add a "stop everything" action only after one is seen getting away.
 - After a crash, children are resumed by hand from their notices. Children keep their full history, so the loss is the work since their last step.
 - On Windows a reused pid isn't detected for background rows, which have no heartbeat to fall back on, so a crashed instance's children can stay `running` until the process holding the pid exits. Windows is best effort.
-- Esc stops a parent that keeps starting children only after up to three wakes for finished results, unless the human also cancels the children.
+- Esc stops a parent that keeps starting children only after up to three wakes for finished results, unless the human also cancels the children. Since 8 Dec, nothing else stops it: without a cancel, completed results keep waking it.
 - Processes in different pid namespaces sharing the data directory (a devcontainer, say) would see each other as dead.
 - Older builds sharing the database have no guard against resuming a child another process runs in the background, and no delete refusal; reload old windows after upgrading.
 - The guard against resuming a child another process runs is check-then-act, and only background runs leave a row it can see.

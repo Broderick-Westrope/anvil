@@ -208,12 +208,12 @@ type sessionAgent struct {
 	dispatchLocks   map[string]*dispatchLock
 	summarizing     *csync.Map[string, *submissionOwner]
 	// wakeCounts counts consecutive wake runs since the last user run or
-	// completed child result;
-	// wakeSuppressed marks sessions canceled since the last user run.
+	// completed child result, and wakeSuppressed marks sessions canceled
+	// since the last user run.
 	wakeCounts *csync.Map[string, int]
 	// exemptWakes counts the session's wakes for finished background
-	// results that used up a wake since the last user run or completed
-	// result.
+	// results that used up a wake since the last user run, completed
+	// result or first cancel.
 	exemptWakes    *csync.Map[string, int]
 	wakeSuppressed *csync.Map[string, bool]
 
@@ -612,7 +612,6 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 		// Progress: the caps bound runs of wakes without any.
 		a.exemptWakes.Del(call.SessionID)
 		a.wakeCounts.Del(call.SessionID)
-		call.wakeBudget = nil
 	case exempt:
 		call.wakeBudget = a.exemptWakes
 	default:

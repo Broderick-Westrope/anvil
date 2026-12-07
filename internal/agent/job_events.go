@@ -21,7 +21,8 @@ import (
 const maxNoticesPerMessage = 5
 
 // maxConsecutiveWakes bounds how many wake runs a session gets without
-// user input, so a chatty job can't keep an unattended agent busy.
+// user input or a completed child result, so a chatty job can't keep an
+// unattended agent busy.
 const maxConsecutiveWakes = 3
 
 // maxExemptWakes bounds the wakes for failed background results with no
