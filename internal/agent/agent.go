@@ -229,6 +229,8 @@ type sessionAgent struct {
 	// run.
 	leadWakeBudget bool
 	leadWakes      *csync.Map[string, map[string]int]
+	// longCache asks for an hour-long prompt cache (see longCacheTTL).
+	longCache bool
 
 	// backgroundJobs tracks fire-and-forget goroutines spawned by Run
 	// (currently only title generation) so tests — and shutdown paths —
@@ -275,6 +277,10 @@ type SessionAgentOptions struct {
 	// LeadWakeBudget budgets the session's wakes per lead, as the chief's
 	// are, instead of by the job wake caps alone.
 	LeadWakeBudget bool
+	// LongCache keeps the session's prompt cache for an hour instead of
+	// five minutes, for a session that sits idle between bursts for longer
+	// than that, as the chief does between its leads' reports.
+	LongCache bool
 	// ShellWakes reports whether shell job events may wake an idle
 	// session; nil means they may. Finished child results wake it either
 	// way.
@@ -350,6 +356,7 @@ func NewSessionAgent(
 		exemptWakes:          csync.NewMap[string, int](),
 		wakeSuppressed:       csync.NewMap[string, bool](),
 		leadWakeBudget:       opts.LeadWakeBudget,
+		longCache:            opts.LongCache,
 		leadWakes:            csync.NewMap[string, map[string]int](),
 	}
 }
@@ -388,10 +395,13 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 	}
 	// Copy mutable fields under lock to avoid races with SetTools/SetModels.
 	agentTools := a.tools.Copy()
+	large := a.largeModel.Get()
+	cacheTTL := a.cacheTTL(large)
 	t := &turn{
 		a:            a,
 		call:         call,
-		largeModel:   a.largeModel.Get(),
+		largeModel:   pricedForCacheTTL(large, cacheTTL),
+		cacheTTL:     cacheTTL,
 		providerCfg:  a.providerConfig.Get(),
 		promptPrefix: a.systemPromptPrefix.Get(),
 		mcpListing:   a.mcpListing.Get(),
@@ -948,17 +958,44 @@ func anthropicCacheDisabled() bool {
 	return disabled
 }
 
-func (a *sessionAgent) getCacheControlOptions() fantasy.ProviderOptions {
+// getCacheControlOptions returns the cache markers a turn sends, asking for
+// ttl, or the provider's five-minute default when ttl is empty.
+func (a *sessionAgent) getCacheControlOptions(ttl string) fantasy.ProviderOptions {
 	if anthropicCacheDisabled() {
 		return fantasy.ProviderOptions{}
 	}
 	opts := make(fantasy.ProviderOptions, len(anthropicCacheProviders))
 	for _, name := range anthropicCacheProviders {
 		opts[name] = &anthropic.ProviderCacheControlOptions{
-			CacheControl: anthropic.CacheControl{Type: "ephemeral"},
+			CacheControl: anthropic.CacheControl{Type: "ephemeral", TTL: ttl},
 		}
 	}
 	return opts
+}
+
+// longCacheTTL is the cache TTL of a session agent built with LongCache.
+const longCacheTTL = "1h"
+
+// cacheTTL returns the TTL a turn on model asks its cache markers for:
+// longCacheTTL for a LongCache agent on Anthropic's own API, else the
+// provider's default. Bedrock and Vercel keep the default, since whether
+// they honour an hour-long TTL is unchecked, and pricing their writes at
+// the hour rate would then be wrong.
+func (a *sessionAgent) cacheTTL(model Model) string {
+	if !a.longCache || model.Model == nil || model.Model.Provider() != anthropic.Name {
+		return ""
+	}
+	return longCacheTTL
+}
+
+// pricedForCacheTTL returns model with its cache write price set for ttl.
+// catwalk's write price is the five-minute one; Anthropic bills writes to
+// an hour-long cache at twice the input price.
+func pricedForCacheTTL(model Model, ttl string) Model {
+	if ttl == longCacheTTL {
+		model.CatwalkCfg.CostPer1MInCached = 2 * model.CatwalkCfg.CostPer1MIn
+	}
+	return model
 }
 
 // sessionHeaders returns the HTTP headers we use for cache affinity on

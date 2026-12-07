@@ -27,9 +27,12 @@ import (
 // leaf it writes to, the assistant message of the current step, and the
 // usage capture. Its methods are the fantasy stream callbacks.
 type turn struct {
-	a            *sessionAgent
-	call         SessionAgentCall
-	largeModel   Model
+	a          *sessionAgent
+	call       SessionAgentCall
+	largeModel Model
+	// cacheTTL is the TTL the turn's cache markers ask for; empty is the
+	// provider's default. largeModel's cache write price matches it.
+	cacheTTL     string
 	providerCfg  config.ProviderConfig
 	promptPrefix string
 	mcpListing   mcpListing
@@ -150,7 +153,7 @@ func (t *turn) newAgent(agentTools []fantasy.AgentTool, systemPrompt string) fan
 func (t *turn) stepTools(agentTools []fantasy.AgentTool) []fantasy.AgentTool {
 	guarded := guardSecretPlaceholders(agentTools, t.a.secrets)
 	fitted := fitToolImages(wrapToolsWithErrorResults(guarded))
-	return withCachedLastTool(t.timed(fitted), t.a.getCacheControlOptions())
+	return withCachedLastTool(t.timed(fitted), t.a.getCacheControlOptions(t.cacheTTL))
 }
 
 // withCachedLastTool returns a copy of agentTools whose last tool carries
@@ -452,11 +455,11 @@ func (t *turn) addCacheControl(msgs []fantasy.Message) {
 		if msg.Role == fantasy.MessageRoleSystem {
 			lastSystemRoleInx = i
 		} else if !systemMessageUpdated {
-			msgs[lastSystemRoleInx].ProviderOptions = t.a.getCacheControlOptions()
+			msgs[lastSystemRoleInx].ProviderOptions = t.a.getCacheControlOptions(t.cacheTTL)
 			systemMessageUpdated = true
 		}
 		if i > len(msgs)-3 {
-			msgs[i].ProviderOptions = t.a.getCacheControlOptions()
+			msgs[i].ProviderOptions = t.a.getCacheControlOptions(t.cacheTTL)
 		}
 	}
 }
