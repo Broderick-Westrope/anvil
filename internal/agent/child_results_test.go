@@ -422,3 +422,9 @@ func TestACompactionContinuationIsUserInputOnlyAfterTheUsersPrompt(t *testing.T)
 		})
 	}
 }
+
+func TestAResumedContinuationIsStillNotUserInput(t *testing.T) {
+	t.Parallel()
+	resumed := withNext(SessionAgentCall{SessionID: "s"}, SessionAgentCall{harnessPrompt: true, Prompt: "continue"})
+	require.False(t, userTurn(resumed), "a resume would lift the cancel")
+}
