@@ -407,7 +407,7 @@ func ExtractMessageItems(sty *styles.Styles, msg *message.Message, toolResults m
 			return []MessageItem{item}
 		}
 		r := attachments.NewRenderer(sty.Attachments)
-		return []MessageItem{NewUserMessageItem(sty, msg, r)}
+		return []MessageItem{newUserMessageItem(sty, msg, r, opts.Now)}
 	case message.Assistant:
 		var items []MessageItem
 		if ShouldRenderAssistantMessage(msg) {
