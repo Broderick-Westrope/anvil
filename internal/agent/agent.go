@@ -97,7 +97,7 @@ type SessionAgentCall struct {
 	harnessPrompt bool
 	// wakeBudget is the count a wake used up, so one that delivers nothing
 	// can give it back: wakeCounts, exemptWakes for a finished child
-	// result, or nil for a completed one before any cancel, which uses none.
+	// result, or nil for a free wake, which uses none.
 	wakeBudget *csync.Map[string, int]
 	// resume, when set, gets the outcome of a run its caller doesn't wait
 	// for, a wake or a compaction continuation, while the run still owns
@@ -609,9 +609,6 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 	}
 	switch {
 	case free:
-		// Progress: the caps bound runs of wakes without any.
-		a.exemptWakes.Del(call.SessionID)
-		a.wakeCounts.Del(call.SessionID)
 	case exempt:
 		call.wakeBudget = a.exemptWakes
 	default:

@@ -302,6 +302,32 @@ func TestChildResultsWakeAFewTimesAfterACancel(t *testing.T) {
 	require.NoError(t, wake(21), "user input lifts the cancel")
 }
 
+func TestACompletedResultDeliveredMidTurnRefillsTheBudgets(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	// The first wake's turn takes a tool step, during which a sibling
+	// completes, so its result arrives at the next step, not by a wake.
+	completedID := finishedBackgroundCall(t, env, sess.ID, "msg-c$$call-c", "r")
+	tool := stepTool("work", func(_ context.Context, call int) fantasy.ToolResponse {
+		if call == 0 {
+			store.AddChildResult(jobevents.ChildResult{CallID: completedID, SessionID: sess.ID, Text: "- Subagent c completed:\n  r", Wake: jobevents.WakeFree})
+		}
+		return fantasy.NewTextResponse("ok")
+	})
+	a := jobEventsAgent(env, env.messages, &scriptedModel{toolName: "work", toolSteps: 1}, store, tool)
+	failed := childResultWaker(t, env, a, store, sess.ID, jobevents.WakeCapped)
+
+	require.NoError(t, failed(0))
+	require.False(t, store.HasChildResult(completedID), "the completed result was delivered mid-turn")
+	for i := range maxExemptWakes + maxConsecutiveWakes {
+		require.NoError(t, failed(1+i), "failed wake %d after the refill", i)
+	}
+	require.ErrorIs(t, failed(99), ErrWakeNotAllowed)
+}
+
 func TestFailuresBeforeACancelLeaveTheWholeGraceAfterIt(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)
