@@ -6,8 +6,6 @@ charm.land/catwalk v0.52.64 h1:6LHeLrdMSIc63YKNCmMlRgoWlBsqvK5ceAHsutdPv9U=
 charm.land/catwalk v0.52.64/go.mod h1:T0YPUZkPd60T9bvvHwEqALivY+0FoHmMWvaUGTJalHk=
 charm.land/fang/v2 v2.0.1 h1:zQCM8JQJ1JnQX/66B5jlCYBUxL2as5JXQZ2KJ6EL0mY=
 charm.land/fang/v2 v2.0.1/go.mod h1:S1GmkpcvK+OB5w9caywUnJcsMew45Ot8FXqoz8ALrII=
-charm.land/fantasy v0.48.4 h1:JSidHQQLAsBU2kVIM8/Iy9Il1Q+OETAr3c6vAMsZ738=
-charm.land/fantasy v0.48.4/go.mod h1:4obDfhlSAFq7XVZEOttoHBn3ZHEAWYMzpleBy6YrdGo=
 charm.land/glamour/v2 v2.0.1 h1:xl+r00A4aJWU0z8fgwKd9fQQ4rsphqGUzuEiXZP5n+c=
 charm.land/glamour/v2 v2.0.1/go.mod h1:jo9z8XqVKPeEFMVdvCRLGk++RyJ3CdUwgNr7EvXLw3k=
 charm.land/lipgloss/v2 v2.0.6 h1:EaGKeuA8FvF+v2BT5VmZd2LoYLaMZJXA5n34th8nCIQ=
@@ -26,6 +24,8 @@ cloud.google.com/go/compute/metadata v0.10.0 h1:pyKMUQSwchgkIBBJGdILqQbs/BNJXqwS
 cloud.google.com/go/compute/metadata v0.10.0/go.mod h1:rGFHRrIif570kSibjFTMbt6/4/tzgJWFGI/HVol4GIk=
 git.sr.ht/~jackmordaunt/go-toast v1.1.2 h1:/yrfI55LRt1M7H1vkaw+NaH1+L1CDxrqDltwm5euVuE=
 git.sr.ht/~jackmordaunt/go-toast v1.1.2/go.mod h1:jA4OqHKTQ4AFBdwrSnwnskUIIS3HYzlJSgdzCKqfavo=
+github.com/Broderick-Westrope/fantasy v0.48.5-0.20261208030504-7018df5d64f1 h1:2RvkPFnuj5yAR/4+vIp5oKjE0T+hrdeK70VLfgUMq7s=
+github.com/Broderick-Westrope/fantasy v0.48.5-0.20261208030504-7018df5d64f1/go.mod h1:4obDfhlSAFq7XVZEOttoHBn3ZHEAWYMzpleBy6YrdGo=
 github.com/Broderick-Westrope/pele-go v0.2.0 h1:+3jpTS571UJzldewer5Wp5OhOPxLtpfCB97eGj87jd8=
 github.com/Broderick-Westrope/pele-go v0.2.0/go.mod h1:3p965gnQ/FvxoAef4Tmmn18mSFxA3Ui0/Bbo450IEGw=
 github.com/Broderick-Westrope/pele-go/raster v0.3.0 h1:ROaGzpDk1tBYWp/H3MG1d+N8lGpJNRWEdLjlfdNgz34=
