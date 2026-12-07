@@ -106,7 +106,7 @@ func wakeAgentWith(env fakeEnv, model fantasy.LanguageModel, store *jobevents.St
 	})
 }
 
-func TestCompletedChildResultWakesPastTheCapAndACancel(t *testing.T) {
+func TestFailedChildResultWakesPastTheCapAndACancel(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)
 	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
@@ -254,6 +254,26 @@ func TestFailedChildResultsWakeOnlyAFewTimes(t *testing.T) {
 	}
 	require.ErrorIs(t, failed(10), ErrWakeNotAllowed)
 	require.NoError(t, childResultWaker(t, env, a, store, sess.ID, jobevents.WakeFree)(11), "a completed result still gets through")
+}
+
+func TestACompletedResultRefillsTheFailedResultBudget(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	a := wakeAgentWith(env, &dispatchModel{}, store, false)
+	failed := childResultWaker(t, env, a, store, sess.ID, jobevents.WakeCapped)
+	completed := childResultWaker(t, env, a, store, sess.ID, jobevents.WakeFree)
+
+	// A long orchestration sees the odd failure; only a run of them stops
+	// it.
+	for round := range 4 {
+		for i := range maxExemptWakes + maxConsecutiveWakes - 1 {
+			require.NoError(t, failed(round*100+i), "round %d failed wake %d", round, i)
+		}
+		require.NoError(t, completed(round*100+50), "round %d", round)
+	}
 }
 
 func TestChildResultsWakeAFewTimesAfterACancel(t *testing.T) {

@@ -24,10 +24,10 @@ const maxNoticesPerMessage = 5
 // user input, so a chatty job can't keep an unattended agent busy.
 const maxConsecutiveWakes = 3
 
-// maxExemptWakes bounds the wakes for failed background results, and for
-// any after a cancel, which get past maxConsecutiveWakes and the cancel,
-// so a parent restarting a failing child, or that keeps starting children
-// from its wakes after Esc, soon stops.
+// maxExemptWakes bounds a run of wakes for failed background results, and
+// the wakes for any after a cancel, which get past maxConsecutiveWakes and
+// the cancel, so a parent restarting a failing child, or that keeps
+// starting children from its wakes after Esc, soon stops.
 const maxExemptWakes = 3
 
 // deliverNotices claims up to five pending notices for the session,

@@ -204,11 +204,13 @@ type sessionAgent struct {
 	dispatchLocksMu sync.Mutex
 	dispatchLocks   map[string]*dispatchLock
 	summarizing     *csync.Map[string, *submissionOwner]
-	// wakeCounts counts consecutive wake runs since the last user run;
+	// wakeCounts counts consecutive wake runs since the last user run or
+	// completed child result;
 	// wakeSuppressed marks sessions canceled since the last user run.
 	wakeCounts *csync.Map[string, int]
 	// exemptWakes counts the session's wakes for finished background
-	// results that used up a wake since the last user run.
+	// results that used up a wake since the last user run or completed
+	// result.
 	exemptWakes    *csync.Map[string, int]
 	wakeSuppressed *csync.Map[string, bool]
 
@@ -562,10 +564,11 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 	// A finished child result the parent asked for is neither chatter
 	// the cap guards against nor work a cancel should stop. A completed
 	// one wakes the parent every time until a cancel, as a foreground turn
-	// would keep calling task, and brings any shell events along. A failed
-	// one, or any after a cancel, gets maxExemptWakes and then the ordinary
-	// rules: loop detection doesn't span wakes, and Esc must stop a parent
-	// that keeps starting children from its wakes.
+	// would keep calling task, brings any shell events along, and refills
+	// both budgets. A failed one, or any after a cancel, gets
+	// maxExemptWakes and then the ordinary rules: loop detection doesn't
+	// span wakes, so a run of failures must stop, and Esc must stop a
+	// parent that keeps starting children from its wakes.
 	suppressed, _ := a.wakeSuppressed.Get(call.SessionID)
 	free := !suppressed && a.jobEvents != nil && a.jobEvents.HasFreeWakingResult(call.SessionID)
 	exemptCount, _ := a.exemptWakes.Get(call.SessionID)
@@ -593,6 +596,9 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 	}
 	switch {
 	case free:
+		// Progress: the caps bound runs of wakes without any.
+		a.exemptWakes.Del(call.SessionID)
+		a.wakeCounts.Del(call.SessionID)
 		call.wakeBudget = nil
 	case exempt:
 		call.wakeBudget = a.exemptWakes
