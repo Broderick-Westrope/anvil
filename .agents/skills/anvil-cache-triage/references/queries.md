@@ -312,17 +312,21 @@ on every write). Caveats:
   response reporting the split at its start and the total at its end. A
   row with no `extra` key wrote nothing, or its provider reported no
   split.
-- The chief's first wake after the change re-writes its whole context at
-  the 1-hour price. Raise the window's lower bound past that day.
+- `expired_after_an_hour` counts 1-hour turns whose cache expired after
+  an hour idle. A turn after a 5-minute write that expired isn't counted.
+- The chief's first wake after the change re-writes its whole context,
+  which a 5-minute cache would have paid for too; `extra_cost` counts only
+  the difference, so leave that day in.
 
 ```sql
 SELECT COUNT(*) AS turns,
   SUM(cache_write_tokens) AS cache_write,
   SUM(COALESCE(json_extract(raw_usage, '$.extra.cache_write_1h_tokens'), 0)) AS written_1h,
-  ROUND(SUM(cache_write_tokens * (price_cache_write - 1.25 * price_input)) / 1e6, 2) AS extra_cost,
+  ROUND(SUM(CASE WHEN price_cache_write > 0
+    THEN cache_write_tokens * (price_cache_write - 1.25 * price_input) ELSE 0 END) / 1e6, 2) AS extra_cost,
   ROUND(SUM(CASE WHEN reuse_gap_ms BETWEEN 300000 AND 3600000
     THEN cache_read_tokens * (1.25 * price_input - price_cache_read) ELSE 0 END) / 1e6, 2) AS saved,
-  SUM(suspected_cause = 'likely_ttl_expired') AS expired_after_an_hour
+  SUM(suspected_cause = 'likely_ttl_expired' AND prev_cache_policy = 'anthropic_ephemeral_1h') AS expired_after_an_hour
 FROM classified
 WHERE cache_policy = 'anthropic_ephemeral_1h'
   AND request_started_at >= (strftime('%s','now') - 7*86400) * 1000

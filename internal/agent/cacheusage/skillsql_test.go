@@ -86,6 +86,7 @@ func insertSkillRows(t *testing.T, q *db.Queries) {
 	hourInside := turn("hour-inside", 20*60_000, "tools-a", 4, 0, 5000)
 	hourAfter := turn("hour-after", 90*60_000, "tools-a", 6, 0, 5000)
 	hourHit := turn("hour-hit", 100*60_000, "tools-a", 8, 5000, 500)
+	hourHit.RawUsage = `{"usage":{},"extra":{"cache_write_5m_tokens":0,"cache_write_1h_tokens":500}}`
 	for _, r := range []*db.InsertStepUsageParams{&hourFirst, &hourInside, &hourAfter, &hourHit} {
 		r.SessionID = "s4"
 		r.CachePolicy = "anthropic_ephemeral_1h"
@@ -225,9 +226,11 @@ func TestSkillClassifySQL(t *testing.T) {
 }
 
 // TestSkillHourCacheQuery checks queries.md section 13 on session s4 and
-// the 1-hour row of s5: five writes of 5000 and one of 500 at 2.25 over
-// the 5-minute write price, and one 5000-token read after a 10-minute gap
-// saved at the 5-minute write price minus the read price.
+// the 1-hour row of s5: four writes of 5000 and one of 500 at 2.25 over
+// the 5-minute write price, one 5000-token read after a 10-minute gap
+// saved at the 5-minute write price minus the read price, the one row
+// whose usage split says it wrote at 1 hour, and one expiry after an hour
+// (s5's switch expired at 5 minutes).
 func TestSkillHourCacheQuery(t *testing.T) {
 	t.Parallel()
 	q, conn := testDB(t)
@@ -248,10 +251,10 @@ func TestSkillHourCacheQuery(t *testing.T) {
 		Scan(&turns, &cacheWrite, &written1h, &extraCost, &saved, &expired))
 	require.Equal(t, int64(5), turns)
 	require.Equal(t, int64(20500), cacheWrite)
-	require.Equal(t, int64(0), written1h)
+	require.Equal(t, int64(500), written1h)
 	require.InDelta(t, 0.05, extraCost, 1e-9)
 	require.InDelta(t, 0.02, saved, 1e-9)
-	require.Equal(t, int64(2), expired)
+	require.Equal(t, int64(1), expired)
 }
 
 func TestSkillQueriesRun(t *testing.T) {
