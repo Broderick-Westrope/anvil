@@ -406,6 +406,7 @@ func (t *turn) prepareStep(callContext context.Context, options fantasy.PrepareS
 	if a.usageRecorder != nil {
 		stepUsage := a.newCapture(usageKindTurn, t.runID, t.call.SessionID, t.parentSessionID, t.largeModel, prepared.Tools, prepared.Messages)
 		stepUsage.stepIndex = options.StepNumber
+		stepUsage.cacheTTL = t.cacheTTL
 		stepUsage.messageID = assistantMsg.ID
 		t.mu.Lock()
 		if t.havePrevTurn {

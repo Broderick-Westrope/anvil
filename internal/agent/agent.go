@@ -395,14 +395,14 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 	}
 	// Copy mutable fields under lock to avoid races with SetTools/SetModels.
 	agentTools := a.tools.Copy()
-	large := a.largeModel.Get()
-	cacheTTL := a.cacheTTL(large)
+	providerCfg := a.providerConfig.Get()
+	cacheTTL := a.cacheTTL(providerCfg)
 	t := &turn{
 		a:            a,
 		call:         call,
-		largeModel:   pricedForCacheTTL(large, cacheTTL),
+		largeModel:   pricedForCacheTTL(a.largeModel.Get(), cacheTTL),
 		cacheTTL:     cacheTTL,
-		providerCfg:  a.providerConfig.Get(),
+		providerCfg:  providerCfg,
 		promptPrefix: a.systemPromptPrefix.Get(),
 		mcpListing:   a.mcpListing.Get(),
 		injected:     newInjectedMessages(),
@@ -976,13 +976,14 @@ func (a *sessionAgent) getCacheControlOptions(ttl string) fantasy.ProviderOption
 // longCacheTTL is the cache TTL of a session agent built with LongCache.
 const longCacheTTL = "1h"
 
-// cacheTTL returns the TTL a turn on model asks its cache markers for:
-// longCacheTTL for a LongCache agent on Anthropic's own API, else the
-// provider's default. Bedrock and Vercel keep the default, since whether
-// they honour an hour-long TTL is unchecked, and pricing their writes at
-// the hour rate would then be wrong.
-func (a *sessionAgent) cacheTTL(model Model) string {
-	if !a.longCache || model.Model == nil || model.Model.Provider() != anthropic.Name {
+// cacheTTL returns the TTL a turn through provider asks its cache markers
+// for: longCacheTTL for a LongCache agent on Anthropic's own API, else the
+// provider's default. Every other provider keeps the default, including
+// Bedrock, Vercel and others built on the Anthropic API (MiniMax, custom
+// base URLs): whether they honour an hour-long TTL is unchecked, and
+// pricing their writes at the hour rate would then be wrong.
+func (a *sessionAgent) cacheTTL(provider config.ProviderConfig) string {
+	if !a.longCache || provider.ID != string(catwalk.InferenceProviderAnthropic) {
 		return ""
 	}
 	return longCacheTTL

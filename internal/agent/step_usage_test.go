@@ -175,31 +175,31 @@ func TestCachePolicy(t *testing.T) {
 		"":                cachePolicyNone,
 	}
 	for provider, want := range cases {
-		require.Equal(t, want, cachePolicy(provider, true), provider)
+		require.Equal(t, want, cachePolicy(provider, true, ""), provider)
 	}
 
 	t.Run("no markers", func(t *testing.T) {
 		// Summary, title and small requests send no markers, so
 		// Anthropic-style providers do not cache them; automatic caching
 		// needs no markers.
-		require.Equal(t, cachePolicyNone, cachePolicy(anthropic.Name, false))
-		require.Equal(t, cachePolicyNone, cachePolicy(bedrock.Name, false))
-		require.Equal(t, cachePolicyNone, cachePolicy(vercel.Name, false))
-		require.Equal(t, cachePolicyAutomatic, cachePolicy(openai.Name, false))
-		require.Equal(t, cachePolicyAutomatic, cachePolicy(google.Name, false))
-		require.Equal(t, cachePolicyNone, cachePolicy("kronk", false))
+		require.Equal(t, cachePolicyNone, cachePolicy(anthropic.Name, false, ""))
+		require.Equal(t, cachePolicyNone, cachePolicy(bedrock.Name, false, ""))
+		require.Equal(t, cachePolicyNone, cachePolicy(vercel.Name, false, ""))
+		require.Equal(t, cachePolicyAutomatic, cachePolicy(openai.Name, false, ""))
+		require.Equal(t, cachePolicyAutomatic, cachePolicy(google.Name, false, ""))
+		require.Equal(t, cachePolicyNone, cachePolicy("kronk", false, ""))
 	})
 
 	t.Run("env override", func(t *testing.T) {
 		t.Setenv("ANVIL_DISABLE_ANTHROPIC_CACHE", "true")
-		require.Equal(t, cachePolicyDisabled, cachePolicy(anthropic.Name, true))
-		require.Equal(t, cachePolicyDisabled, cachePolicy(bedrock.Name, true))
-		require.Equal(t, cachePolicyDisabled, cachePolicy(vercel.Name, true))
-		require.Equal(t, cachePolicyNone, cachePolicy(anthropic.Name, false))
+		require.Equal(t, cachePolicyDisabled, cachePolicy(anthropic.Name, true, ""))
+		require.Equal(t, cachePolicyDisabled, cachePolicy(bedrock.Name, true, ""))
+		require.Equal(t, cachePolicyDisabled, cachePolicy(vercel.Name, true, ""))
+		require.Equal(t, cachePolicyNone, cachePolicy(anthropic.Name, false, ""))
 		// The override only removes Anthropic-style markers; automatic
 		// caching is unaffected.
-		require.Equal(t, cachePolicyAutomatic, cachePolicy(openai.Name, true))
-		require.Equal(t, cachePolicyNone, cachePolicy("kronk", true))
+		require.Equal(t, cachePolicyAutomatic, cachePolicy(openai.Name, true, ""))
+		require.Equal(t, cachePolicyNone, cachePolicy("kronk", true, ""))
 	})
 }
 

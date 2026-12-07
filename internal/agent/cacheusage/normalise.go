@@ -3,6 +3,7 @@ package cacheusage
 import (
 	"encoding/json"
 	"math"
+	"strconv"
 
 	"charm.land/fantasy"
 	"charm.land/fantasy/providers/anthropic"
@@ -101,10 +102,18 @@ func Normalise(providerType string, reported fantasy.Usage, meta fantasy.Provide
 	return tokens, raw
 }
 
-// extraFields returns the OpenAI usage ExtraFields from meta. fantasy keys
-// the metadata by openai.Name even for openai-compat (openai
-// DefaultStreamUsageFunc); the openai-compat key is checked as a fallback.
+// extraFields returns the usage fields fantasy reports outside Usage:
+// Anthropic's split of cache writes by TTL, or the OpenAI usage
+// ExtraFields. fantasy keys the OpenAI metadata by openai.Name even for
+// openai-compat (openai DefaultStreamUsageFunc); the openai-compat key is
+// checked as a fallback.
 func extraFields(meta fantasy.ProviderMetadata) map[string]json.RawMessage {
+	if m, ok := meta[anthropic.Name].(*anthropic.UsageMetadata); ok && m != nil {
+		return map[string]json.RawMessage{
+			"cache_write_5m_tokens": json.RawMessage(strconv.FormatInt(m.CacheWrite5mTokens, 10)),
+			"cache_write_1h_tokens": json.RawMessage(strconv.FormatInt(m.CacheWrite1hTokens, 10)),
+		}
+	}
 	for _, key := range []string{openai.Name, openaicompat.Name} {
 		data, ok := meta[key]
 		if !ok {
