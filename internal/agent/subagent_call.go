@@ -151,6 +151,8 @@ type taskCall struct {
 	output string
 	// recoveries names each transient failure the call resumed after.
 	recoveries []string
+	// budget counts the call's resumes.
+	budget resumeBudget
 	// costCall is the call charged the child's cost: id for task calls,
 	// "" for callers without call links.
 	costCall string
@@ -443,18 +445,16 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 			continue
 		}
 		retry, reason := classifyRunFailure(ctx, runErr)
-		resumes := len(tc.recoveries)
-		if !retry || resumes >= maxTransientResumes || tc.params.AgentType == "" {
+		if !retry || tc.params.AgentType == "" {
 			return tc.failure(ctx, runErr)
 		}
-		if err := waitBeforeResume(ctx, tc.lease, withProviderHint(runErr, c.backoffFor(resumes))); err != nil {
+		netWait := c.networkWaiter(sessionID, c.agentEndpoint(tc.params.Agent), tc.lease.wake)
+		inj, err := c.nextResume(ctx, runErr, reason, &tc.budget, netWait, c.announcedBackoff(sessionID, tc.lease.waitBeforeResume))
+		if err != nil {
 			return tc.failure(ctx, err)
 		}
 		tc.recoveries = append(tc.recoveries, reason)
-		next = tc.injection(message.InjectionContent{
-			Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
-			Attempt: resumes + 1, MaxAttempts: maxTransientResumes, Reason: reason,
-		})
+		next = tc.injection(inj)
 	}
 }
 
@@ -466,15 +466,16 @@ func (tc *taskCall) keepReply(result *fantasy.AgentResult) {
 }
 
 // waitBeforeResume waits out a retry backoff. An interrupt ends the wait
-// early; cancelling the call ends it with the call's error.
-func waitBeforeResume(ctx context.Context, lease *subagentLease, delay time.Duration) error {
+// early with errWaitInterrupted; cancelling the call ends it with the
+// call's error.
+func (lease *subagentLease) waitBeforeResume(ctx context.Context, delay time.Duration) error {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-lease.wake:
-		return nil
+		return errWaitInterrupted
 	case <-timer.C:
 		return nil
 	}
@@ -581,6 +582,9 @@ func injectionSummaryLine(inj message.InjectionContent) string {
 	case message.InjectionKindInterruptSteer:
 		return "human (interrupt+steer): " + inj.Text
 	case message.InjectionKindRetry:
+		if inj.Attempt == 0 {
+			return "harness: resumed after " + inj.Reason
+		}
 		return fmt.Sprintf("harness: resumed after %s (retry %d/%d)", inj.Reason, inj.Attempt, inj.MaxAttempts)
 	case message.InjectionKindContinue:
 		return "harness: continued after an interrupt"

@@ -328,6 +328,90 @@ func TestDispatch_RunWakeBudget(t *testing.T) {
 	require.False(t, store.HasPending(sess.ID))
 }
 
+func TestDispatch_AHarnessResumeKeepsTheWakeBudget(t *testing.T) {
+	t.Parallel()
+
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Wake resume", t.TempDir())
+	require.NoError(t, err)
+	store, owners := newJobEventsStore()
+	model := &dispatchModel{}
+	a := jobEventsAgent(env, env.messages, model, store)
+	ctx := dispatchCtx(t)
+	complete := func(n int) {
+		id := fmt.Sprintf("J%02d", n)
+		owners.set(id, sess.ID)
+		store.JobCompleted(completedJob(id, sess.ID), "")
+	}
+	for i := range maxConsecutiveWakes {
+		complete(i)
+		_, wakeErr := a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
+		require.NoError(t, wakeErr, "wake %d", i)
+	}
+
+	_, err = a.Run(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true, Injections: []message.InjectionContent{{
+		Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
+	}}})
+	require.NoError(t, err)
+
+	complete(10)
+	_, err = a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
+	require.ErrorIs(t, err, ErrWakeNotAllowed, "only the user's own message resets the wake budget")
+}
+
+func TestDispatch_RunWakeHandsItsOutcomeToResumeWhileItOwnsTheSession(t *testing.T) {
+	t.Parallel()
+
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Wake outcome", t.TempDir())
+	require.NoError(t, err)
+	store, owners := newJobEventsStore()
+	owners.set("J01", sess.ID)
+	store.JobCompleted(completedJob("J01", sess.ID), "")
+	a := jobEventsAgent(env, env.messages, &dispatchModel{}, store)
+
+	var busy bool
+	res, err := a.RunWake(dispatchCtx(t), SessionAgentCall{
+		SessionID: sess.ID, NonInteractive: true,
+		resume: func(_ context.Context, call SessionAgentCall, _ *fantasy.AgentResult, err error) (*fantasy.AgentResult, error) {
+			require.True(t, call.wake, "the resume gets the wake's own call")
+			busy = a.IsSessionBusy(sess.ID)
+			require.NoError(t, err)
+			return agentResultWithText("resumed"), nil
+		},
+	}, allowWake)
+
+	require.NoError(t, err)
+	require.Equal(t, "resumed", res.Response.Content.Text())
+	require.True(t, busy, "the resume runs inside the wake, so nothing slips in between")
+}
+
+func TestDispatch_ACompactionContinuationHandsItsOutcomeToResume(t *testing.T) {
+	t.Parallel()
+
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Continuation", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	a := jobEventsAgent(env, env.messages, &dispatchModel{}, store)
+
+	var got *runState
+	job := a.(*sessionAgent).continuation(SessionAgentCall{
+		SessionID: sess.ID, NonInteractive: true, Prompt: "continue from the summary", state: &runState{},
+		resume: func(_ context.Context, call SessionAgentCall, _ *fantasy.AgentResult, err error) (*fantasy.AgentResult, error) {
+			got = call.state
+			require.NoError(t, err)
+			return agentResultWithText("resumed"), nil
+		},
+	})
+	res, err := job.run(dispatchCtx(t))
+
+	require.NoError(t, err)
+	require.Equal(t, "resumed", res.Response.Content.Text())
+	require.NotNil(t, got)
+	require.NotEmpty(t, got.acceptedUserID, "the resume sees the continuation's own run state")
+}
+
 func TestDispatch_CancelSuppressesWakesUntilUserRun(t *testing.T) {
 	t.Parallel()
 

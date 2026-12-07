@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"charm.land/fantasy"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 )
 
 // errLocalPersistence marks a subagent failure that came from saving to the
@@ -20,20 +22,17 @@ import (
 var errLocalPersistence = errors.New("local persistence")
 
 // maxTransientResumes is how many times a run, a top-level turn or one
-// task call, is resumed after transient failures. Fantasy has already
-// retried each step by the time a failure ends a run, so a couple of
-// widely spaced resumes is enough.
-const maxTransientResumes = 2
+// task call, is resumed after transient failures, one per entry in
+// defaultRetryDelays. Fantasy has already retried each step by the time a
+// failure ends a run, so the resumes are widely spaced: together they span
+// a provider overload of several minutes, so nobody away from the laptop
+// comes back to a turn that gave up on one.
+const maxTransientResumes = 5
 
 // defaultRetryDelays are the waits before each automatic resume.
-var defaultRetryDelays = []time.Duration{firstRetryDelay, laterRetryDelay}
-
-// The default waits, as constants so the mutation check treats them like
-// any other pinned constant.
-const (
-	firstRetryDelay = 5 * time.Second
-	laterRetryDelay = 30 * time.Second
-)
+var defaultRetryDelays = []time.Duration{
+	5 * time.Second, 30 * time.Second, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute,
+}
 
 // transientContinueText is the harness's message to a run resumed after a
 // transient failure.
@@ -112,9 +111,9 @@ func networkFailure(err error) string {
 	switch {
 	case errors.Is(err, io.ErrUnexpectedEOF):
 		return "unexpected EOF"
-	case errors.Is(err, syscall.ECONNRESET):
+	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE), errors.Is(err, syscall.ECONNABORTED):
 		return "connection reset"
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case connRefused(err):
 		return "connection refused"
 	case errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETDOWN):
 		return "network unreachable"
@@ -128,19 +127,224 @@ func networkFailure(err error) string {
 	return ""
 }
 
+// shortResumes caps the resumes after a failure that time rarely fixes: a
+// 401, which a refreshed token fixes at once or a revoked key never does,
+// and a refused connection, from a stopped server or a wrong port.
+const shortResumes = 2
+
+// maxFreeResumes caps the resumes after network outages in one run, so a
+// network that keeps dropping can't resume it forever.
+const maxFreeResumes = 20
+
+// winsockConnRefused is WSAECONNREFUSED, which Windows reports for a
+// refused connection. There syscall.ECONNREFUSED is an invented value
+// that never matches; elsewhere no error carries this number.
+const winsockConnRefused = syscall.Errno(10061)
+
+// connRefused reports whether err is a refused connection, on any
+// platform.
+func connRefused(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, winsockConnRefused)
+}
+
+// waitsForNetwork reports whether a run that failed with err should wait
+// for the network before resuming: a network failure, except a refused
+// connection. A host that refuses is reachable, and a stopped local server
+// or a wrong port won't come back on its own, so it uses the budget and
+// then says so.
+func waitsForNetwork(err error) bool {
+	return networkFailure(err) != "" && !connRefused(err)
+}
+
+// errWaitInterrupted ends a wait for the network or a backoff early, so a
+// steer can be delivered at once.
+var errWaitInterrupted = errors.New("wait interrupted")
+
+// resumeBudget counts one run's resumes.
+type resumeBudget struct {
+	// used counts the resumes that used maxTransientResumes.
+	used int
+	// free counts the resumes after a network outage.
+	free int
+}
+
+// nextResume waits until a run that failed transiently with err may
+// resume, and returns the harness message it resumes with. After a network
+// failure it first calls netWait, when set, which returns once the
+// provider is reachable. A resume after the probe saw the network down is
+// free, up to maxFreeResumes: the outage, not the run, was the problem,
+// however long it lasted. So is one that delivers a steer that ended the
+// wait. Past the cap, a resume after an outage uses the budget without
+// backing off, since the network is known to be back.
+//
+// Any other resume waits out backoff and uses one of the run's
+// maxTransientResumes, or shortResumes after a 401 or a refused
+// connection. When none are left it returns err itself, so the run ends
+// with its own failure. Any other error means the wait was cut short, as
+// by a cancel.
+func (c *coordinator) nextResume(
+	ctx context.Context,
+	err error,
+	reason string,
+	budget *resumeBudget,
+	netWait func(context.Context, error) (time.Duration, error),
+	backoff func(context.Context, time.Duration) error,
+) (message.InjectionContent, error) {
+	inj := message.InjectionContent{
+		Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
+	}
+	backoffFirst := true
+	if netWait != nil && waitsForNetwork(err) {
+		waited, waitErr := netWait(ctx, err)
+		// The probe saw the network go down and come back, so there's
+		// nothing left to back off from.
+		backoffFirst = waited == 0
+		switch {
+		case errors.Is(waitErr, errWaitInterrupted):
+			inj.Reason = reason + ", resumed to deliver a message while waiting for the network"
+			return inj, nil
+		case waitErr != nil:
+			return inj, waitErr
+		case waited > 0 && budget.free < maxFreeResumes:
+			budget.free++
+			slog.Warn("Resuming after the network came back", "reason", reason, "waited", waited, "error", err)
+			inj.Reason = fmt.Sprintf("%s, after waiting %s for the network", reason, waited.Round(time.Second))
+			return inj, nil
+		}
+	}
+	limit := maxTransientResumes
+	if c.isUnauthorized(err) || connRefused(err) {
+		limit = shortResumes
+	}
+	if budget.used >= limit {
+		return inj, err
+	}
+	slog.Warn("Resuming after a transient failure", "reason", reason, "error", err)
+	if backoffFirst {
+		if err := backoff(ctx, withProviderHint(err, c.backoffFor(budget.used))); err != nil && !errors.Is(err, errWaitInterrupted) {
+			return inj, err
+		}
+	}
+	budget.used++
+	inj.Attempt, inj.MaxAttempts, inj.Reason = budget.used, limit, reason
+	return inj, nil
+}
+
+// resumeAfterTransientFailures resumes a turn that ended with a transient
+// failure, such as a dropped connection or an overloaded provider, up to
+// maxTransientResumes times, so nobody has to come back and say "go
+// again". A turn that saved its message continues from where it stopped
+// with a harness message; a prompt that was never saved is sent again.
+// Unauthorized failures are left to the token refresh above, and a
+// cancelled turn isn't resumed. A resume after waiting out a network
+// outage with netWait doesn't count toward the budget (see nextResume).
+func (c *coordinator) resumeAfterTransientFailures(
+	ctx context.Context,
+	last SessionAgentCall,
+	result *fantasy.AgentResult,
+	err error,
+	run func(SessionAgentCall) (*fantasy.AgentResult, error),
+	netWait func(context.Context, error) (time.Duration, error),
+) (*fantasy.AgentResult, error) {
+	var budget resumeBudget
+	backoff := c.announcedBackoff(last.SessionID, sleepCtx)
+	for {
+		if err != nil && ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
+			// Cancelled between attempts, as by Esc: the run ends as
+			// cancelled, so it isn't shown or reported as a failure.
+			return result, errors.Join(ctx.Err(), err)
+		}
+		retry, reason := classifyRunFailure(ctx, err)
+		if !retry || c.isUnauthorized(err) || last.state.summaryFailed {
+			return result, err
+		}
+		inj, resumeErr := c.nextResume(ctx, err, reason, &budget, netWait, backoff)
+		if errors.Is(resumeErr, err) {
+			return result, err
+		}
+		if resumeErr != nil {
+			// A wait cut short, as by Esc, ends the run as cancelled, so
+			// it isn't shown or reported as the run's failure.
+			return result, errors.Join(resumeErr, err)
+		}
+		// A wake has no prompt to send again, so it always continues.
+		if last.wake || last.state.acceptedUserID != "" || len(last.Injections) > 0 {
+			last = SessionAgentCall{state: &runState{}, Injections: []message.InjectionContent{inj}}
+		}
+		result, err = run(last)
+	}
+}
+
+// resumer returns the resume hook for the runs of orch that base
+// describes and that nobody waits on: wakes and compaction continuations.
+// It resumes a run that failed transiently, as Run does a turn, and
+// reports one that still failed. The runs it resumes carry the hook too,
+// so their own continuations can be resumed.
+func (c *coordinator) resumer(orch SessionAgent, base SessionAgentCall, endpoint string) func(context.Context, SessionAgentCall, *fantasy.AgentResult, error) (*fantasy.AgentResult, error) {
+	hook := func(ctx context.Context, call SessionAgentCall, result *fantasy.AgentResult, err error) (*fantasy.AgentResult, error) {
+		run := func(next SessionAgentCall) (*fantasy.AgentResult, error) {
+			return orch.Run(ctx, withNext(base, next))
+		}
+		result, err = c.resumeAfterTransientFailures(ctx, call, result, err, run, c.networkWaiter(base.SessionID, endpoint, nil))
+		c.reportFailure(ctx, base.SessionID, err)
+		return result, err
+	}
+	base.resume = hook
+	return hook
+}
+
+// withNext returns base set up to run next: its prompt, attachments,
+// injections and run state.
+func withNext(base, next SessionAgentCall) SessionAgentCall {
+	base.Prompt, base.Attachments, base.Injections, base.state = next.Prompt, next.Attachments, next.Injections, next.state
+	return base
+}
+
+// reportFailure tells the UI that a turn in sessionID ended with err and
+// is waiting for the user, so someone who was away hears about it. A
+// cancelled turn isn't a failure. Whether anyone shows the error a run's
+// caller gets back depends on how the run started (a queued prompt run
+// after a wake goes back to the waker, which only logs it), so this always
+// reports, and a failure seen twice beats one never shown.
+func (c *coordinator) reportFailure(ctx context.Context, sessionID string, err error) {
+	if err == nil || c.notify == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) ||
+		errors.Is(err, ErrRequestCancelled) || errors.Is(err, ErrSessionBusy) {
+		return
+	}
+	// Admission reports a user turn it started itself once the turn ends
+	// (reportUnwatchedError), so reporting it here too would say it twice.
+	if owner, ok := ctx.Value(ownerKey{}).(*submissionOwner); ok && owner.unwatchedUserTurn() {
+		return
+	}
+	slog.Warn("Run failed", "session", sessionID, "error", err)
+	c.publishRunFailed(ctx, sessionID, err)
+}
+
+// sleepCtx waits for delay, or returns ctx's error if it ends first.
+func sleepCtx(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 // maxRetryDelay caps a provider's retry hint, so a quota reset
 // hours away can't leave a run waiting silently.
 const maxRetryDelay = 2 * time.Minute
 
 // withProviderHint returns how long to wait before resuming after err:
-// base, or the provider's retry hint when it asks for longer, up to
-// maxRetryDelay.
+// base, or the provider's retry hint when it asks for longer. The cap,
+// maxRetryDelay, applies to the hint, never to base.
 func withProviderHint(err error, base time.Duration) time.Duration {
 	var providerErr *fantasy.ProviderError
 	if !errors.As(err, &providerErr) {
 		return base
 	}
-	return min(max(base, retryHint(providerErr.ResponseHeaders)), maxRetryDelay)
+	return max(base, retryHint(providerErr.ResponseHeaders))
 }
 
 // retryHint returns the wait a provider asks for, no longer than

@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"iter"
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"charm.land/fantasy/schema"
 	"github.com/Broderick-Westrope/anvil/internal/config"
@@ -138,6 +140,14 @@ func deepCopy(props map[string]any) map[string]any {
 	return out
 }
 
+// toolCallTimeout bounds one tool call to a remote (HTTP or SSE) MCP
+// server unless its tool_timeout says otherwise. A call on a connection
+// that died, such as over a laptop sleep, otherwise never returns and
+// holds the turn until someone cancels it. A local stdio server's calls
+// end when its process does, and its long calls are often real work, so
+// they aren't bounded.
+const toolCallTimeout = 10 * time.Minute
+
 // RunTool runs an MCP tool with the given input parameters.
 func RunTool(ctx context.Context, cfg *config.ConfigStore, name, toolName string, input string) (ToolResult, error) {
 	var args map[string]any
@@ -149,11 +159,24 @@ func RunTool(ctx context.Context, cfg *config.ConfigStore, name, toolName string
 	if err != nil {
 		return ToolResult{}, err
 	}
-	result, err := c.CallTool(ctx, &mcp.CallToolParams{
+	callCtx, limit := ctx, toolCallTimeout
+	if server := cfg.Config().MCP[name]; server.Type == config.MCPHttp || server.Type == config.MCPSSE {
+		if server.ToolTimeout > 0 {
+			limit = time.Duration(server.ToolTimeout) * time.Second
+		}
+		var cancel context.CancelFunc
+		callCtx, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
+	}
+	result, err := c.CallTool(callCtx, &mcp.CallToolParams{
 		Name:      toolName,
 		Arguments: args,
 	})
 	if err != nil {
+		if ctx.Err() == nil && errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+			return ToolResult{}, fmt.Errorf("MCP server %s didn't answer within %s, so its connection may have dropped. The call may have run anyway, so check its effect before calling it again, which reconnects if the connection is dead: %w",
+				name, limit, context.DeadlineExceeded)
+		}
 		return ToolResult{}, err
 	}
 

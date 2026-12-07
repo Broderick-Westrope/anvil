@@ -203,11 +203,16 @@ func (a *admission) start(owner *submissionOwner, job submission) {
 	}()
 }
 
+// unwatchedUserTurn reports whether the owner runs a user turn admission
+// started itself. Admission reports such a turn's failure, so the
+// coordinator's own report (reportFailure) skips it.
+func (o *submissionOwner) unwatchedUserTurn() bool { return o.unwatched && o.userTurn }
+
 // reportUnwatched tells onUnwatchedError about a failed user turn that
 // nobody waits on. Silent work and wakes aren't turns the user sees, and
 // an awaited turn's caller hears its own result.
 func (a *admission) reportUnwatched(owner *submissionOwner, job submission, err error) {
-	if err == nil || !owner.unwatched || job.done != nil || !owner.userTurn ||
+	if err == nil || !owner.unwatchedUserTurn() || job.done != nil ||
 		errors.Is(err, context.Canceled) || a.onUnwatchedError == nil {
 		return
 	}

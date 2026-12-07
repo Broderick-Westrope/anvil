@@ -9,6 +9,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/ui/attachments"
 	"github.com/Broderick-Westrope/anvil/internal/ui/chat"
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
+	"github.com/Broderick-Westrope/anvil/internal/ui/notification"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 )
 
@@ -58,6 +59,9 @@ type featureHost interface {
 	// RestoreToComposer puts text back in the main editor, after any text
 	// already there, so the human can send or edit it.
 	RestoreToComposer(text string)
+	// Notify returns the command that sends a desktop notification, or nil
+	// when notifications are off or the window has focus.
+	Notify(n notification.Notification) tea.Cmd
 }
 
 // uiHost is UI as a featureHost.
@@ -123,6 +127,8 @@ func (h uiHost) ViewedChildSessionID() string {
 	entry, _ := h.m.viewedSessionEntry()
 	return entry.sessionID
 }
+
+func (h uiHost) Notify(n notification.Notification) tea.Cmd { return h.m.sendNotification(n) }
 
 func (h uiHost) RestoreToComposer(text string) {
 	if current := h.m.textarea.Value(); current != "" {

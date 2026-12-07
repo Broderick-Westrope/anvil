@@ -8,12 +8,15 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"charm.land/fantasy"
+	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/http2"
 )
@@ -89,6 +92,8 @@ func TestNetworkFailuresAreResumedWithTheirReason(t *testing.T) {
 		"network down":     {err: dial(syscall.ENETDOWN), reason: "network unreachable"},
 		"net unreachable":  {err: dial(syscall.ENETUNREACH), reason: "network unreachable"},
 		"host unreachable": {err: dial(syscall.EHOSTUNREACH), reason: "network unreachable"},
+		"broken pipe":      {err: dial(syscall.EPIPE), reason: "connection reset"},
+		"aborted":          {err: dial(syscall.ECONNABORTED), reason: "connection reset"},
 		"no such host": {
 			err:    fmt.Errorf("retry error: %w", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "api.anthropic.com", IsNotFound: true}}),
 			reason: "DNS lookup failed",
@@ -118,11 +123,13 @@ func TestSubagentRetryDelayHonoursALongerProviderHint(t *testing.T) {
 		base time.Duration
 		want time.Duration
 	}{
-		"no hint":          {err: io.ErrUnexpectedEOF, base: 5 * time.Second, want: 5 * time.Second},
-		"shorter hint":     {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after": "2"}}, base: 5 * time.Second, want: 5 * time.Second},
-		"longer hint":      {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after": "12"}}, base: 5 * time.Second, want: 12 * time.Second},
-		"longer ms hint":   {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after-ms": "7500"}}, base: 5 * time.Second, want: 7500 * time.Millisecond},
-		"unparseable hint": {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after": "soon"}}, base: 5 * time.Second, want: 5 * time.Second},
+		"no hint":                         {err: io.ErrUnexpectedEOF, base: 5 * time.Second, want: 5 * time.Second},
+		"shorter hint":                    {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after": "2"}}, base: 5 * time.Second, want: 5 * time.Second},
+		"longer hint":                     {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after": "12"}}, base: 5 * time.Second, want: 12 * time.Second},
+		"longer ms hint":                  {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after-ms": "7500"}}, base: 5 * time.Second, want: 7500 * time.Millisecond},
+		"unparseable hint":                {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after": "soon"}}, base: 5 * time.Second, want: 5 * time.Second},
+		"a long base wait":                {err: &fantasy.ProviderError{StatusCode: 529}, base: 10 * time.Minute, want: 10 * time.Minute},
+		"a capped hint under a long base": {err: &fantasy.ProviderError{StatusCode: 429, ResponseHeaders: map[string]string{"retry-after": "3600"}}, base: 5 * time.Minute, want: 5 * time.Minute},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -244,11 +251,23 @@ func TestResumeAfterTransientFailures(t *testing.T) {
 			wantCalls: []SessionAgentCall{{Injections: retryInjection(1)}, {Injections: retryInjection(2)}},
 		},
 		"it gives up after the last resume": {
-			accepted:  true,
-			err:       overloaded(),
-			outcomes:  []outcome{{accept: true, err: overloaded()}, {accept: true, err: overloaded()}},
-			wantCalls: []SessionAgentCall{{Injections: retryInjection(1)}, {Injections: retryInjection(2)}},
-			wantErr:   overloaded(),
+			accepted: true,
+			err:      overloaded(),
+			outcomes: []outcome{
+				{accept: true, err: overloaded()},
+				{accept: true, err: overloaded()},
+				{accept: true, err: overloaded()},
+				{accept: true, err: overloaded()},
+				{accept: true, err: overloaded()},
+			},
+			wantCalls: []SessionAgentCall{
+				{Injections: retryInjection(1)},
+				{Injections: retryInjection(2)},
+				{Injections: retryInjection(3)},
+				{Injections: retryInjection(4)},
+				{Injections: retryInjection(5)},
+			},
+			wantErr: overloaded(),
 		},
 		"a permanent failure isn't resumed": {
 			accepted: true,
@@ -296,7 +315,7 @@ func TestResumeAfterTransientFailures(t *testing.T) {
 				return agentResultWithText("done"), nil
 			}
 
-			result, err := c.resumeAfterTransientFailures(t.Context(), first, nil, tc.err, run)
+			result, err := c.resumeAfterTransientFailures(t.Context(), first, nil, tc.err, run, nil)
 
 			require.Equal(t, tc.wantCalls, calls)
 			if tc.wantErr != nil {
@@ -319,7 +338,7 @@ func TestResumeAfterTransientFailuresStopsWaitingWhenCancelled(t *testing.T) {
 		_, err := c.resumeAfterTransientFailures(ctx, first, nil, overloaded(), func(SessionAgentCall) (*fantasy.AgentResult, error) {
 			t.Error("a cancelled turn must not be resumed")
 			return nil, nil
-		})
+		}, nil)
 		done <- err
 	}()
 
@@ -327,7 +346,8 @@ func TestResumeAfterTransientFailuresStopsWaitingWhenCancelled(t *testing.T) {
 
 	select {
 	case err := <-done:
-		require.Equal(t, overloaded(), err)
+		require.ErrorIs(t, err, context.Canceled, "a cancelled wait isn't the run's failure, so it isn't reported as one")
+		require.ErrorContains(t, err, "overloaded")
 	case <-time.After(10 * time.Second):
 		t.Fatal("the backoff wait didn't end on cancel")
 	}
@@ -358,4 +378,433 @@ func TestRunResumesTheTurnAfterATransientFailure(t *testing.T) {
 	require.Equal(t, "s", calls[1].SessionID)
 	require.Equal(t, calls[0].MaxOutputTokens, calls[1].MaxOutputTokens)
 	require.Equal(t, message.InjectionKindRetry, calls[1].Injections[0].Kind)
+}
+
+func unreachable() error {
+	return fmt.Errorf("stream: %w", &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ENETUNREACH}})
+}
+
+func TestResumeAfterAWaitForTheNetworkIsFree(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	var waits int
+	netWait := func(context.Context, error) (time.Duration, error) {
+		waits++
+		return time.Hour, nil
+	}
+	var calls []SessionAgentCall
+	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+		calls = append(calls, call)
+		call.state.acceptedUserID = "u2"
+		if len(calls) < 4 {
+			return nil, unreachable()
+		}
+		return agentResultWithText("done"), nil
+	}
+
+	result, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
+
+	require.NoError(t, err)
+	require.Equal(t, "done", result.Response.Content.Text())
+	require.Len(t, calls, 4, "resumes after waiting for the network don't use up the budget")
+	require.Equal(t, 4, waits)
+	require.Equal(t, []message.InjectionContent{{
+		Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Text: transientContinueText,
+		Reason: "network unreachable, after waiting 1h0m0s for the network",
+	}}, calls[0].Injections)
+}
+
+func TestNetworkFailureWithTheNetworkUpUsesTheBudget(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	netWait := func(context.Context, error) (time.Duration, error) { return 0, nil }
+	var runs int
+	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+		runs++
+		call.state.acceptedUserID = "u2"
+		return nil, unreachable()
+	}
+
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
+
+	require.Equal(t, unreachable(), err)
+	require.Equal(t, maxTransientResumes, runs)
+}
+
+func TestCancelWhileWaitingForTheNetworkEndsTheTurn(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	netWait := func(context.Context, error) (time.Duration, error) { return time.Minute, context.Canceled }
+	run := func(SessionAgentCall) (*fantasy.AgentResult, error) {
+		t.Error("a turn cancelled while waiting for the network must not resume")
+		return nil, nil
+	}
+
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
+
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestProviderFailuresDontWaitForTheNetwork(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	netWait := func(context.Context, error) (time.Duration, error) {
+		t.Error("an overloaded provider is reachable; there's no network to wait for")
+		return 0, nil
+	}
+	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+		return agentResultWithText("done"), nil
+	}
+
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, overloaded(), run, netWait)
+
+	require.NoError(t, err)
+}
+
+func TestRunWaitsOutANetworkOutageAndSaysSo(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	c, _ := newReloadTestCoordinator(t, env)
+	providerCfg, ok := c.cfg.Config().Providers.Get(reloadTestProvider)
+	require.True(t, ok)
+	providerCfg.BaseURL = "https://provider.test/v1"
+	c.cfg.Config().Providers.Set(reloadTestProvider, providerCfg)
+	broker := pubsub.NewBroker[notify.Notification]()
+	t.Cleanup(broker.Shutdown)
+	events := broker.Subscribe(t.Context())
+	c.notify = broker
+	c.retryDelays = []time.Duration{time.Hour}
+	c.networkWaitDelays = []time.Duration{time.Millisecond}
+	c.watched = func() bool { return true }
+	var probes int
+	c.probeNetwork = func(_ context.Context, endpoint string) error {
+		require.Equal(t, "https://provider.test/v1", endpoint)
+		probes++
+		if probes%2 == 1 {
+			return errors.New("no route to host")
+		}
+		return nil
+	}
+	var calls int
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		calls++
+		call.state.acceptedUserID = "u1"
+		if calls <= 3 {
+			return nil, unreachable()
+		}
+		return agentResultWithText("done"), nil
+	}))
+
+	result, err := c.Run(t.Context(), "s", "hi")
+
+	require.NoError(t, err)
+	require.Equal(t, "done", result.Response.Content.Text())
+	require.Equal(t, 4, calls)
+	var got []notify.Type
+	for len(got) < 6 {
+		select {
+		case ev := <-events:
+			require.Equal(t, "s", ev.Payload.SessionID)
+			got = append(got, ev.Payload.Type)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("got only %v", got)
+		}
+	}
+	require.Equal(t, []notify.Type{
+		notify.TypeNetworkWait, notify.TypeNetworkBack, notify.TypeNetworkWait, notify.TypeNetworkBack,
+		notify.TypeNetworkWait, notify.TypeNetworkBack,
+	}, got, "each outage is reported, and so is its end")
+}
+
+func TestAWakeThatFailsTransientlyIsResumed(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	c, _ := newReloadTestCoordinator(t, env)
+	c.retryDelays = []time.Duration{time.Millisecond}
+	var resumed []SessionAgentCall
+	orch := newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		resumed = append(resumed, call)
+		return agentResultWithText("done"), nil
+	})
+	orch.wakeFunc = func(ctx context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		require.NotNil(t, call.resume, "a wake has to be resumable, or a failed one leaves its notices unread")
+		call.wake, call.state = true, &runState{}
+		return call.resume(ctx, call, nil, overloaded())
+	}
+	c.setOrchestratorForTest(orch)
+
+	result, err := c.RunWake(t.Context(), "s", allowWake)
+
+	require.NoError(t, err)
+	require.Equal(t, "done", result.Response.Content.Text())
+	require.Len(t, resumed, 1)
+	require.Equal(t, "s", resumed[0].SessionID)
+	require.Empty(t, resumed[0].Prompt, "a wake has no prompt to send again")
+	require.Equal(t, message.InjectionKindRetry, resumed[0].Injections[0].Kind)
+	require.NotNil(t, resumed[0].resume, "a resumed run carries the hook, so its own continuation can be resumed")
+}
+
+func TestRunReportsATurnThatEndedInFailure(t *testing.T) {
+	t.Parallel()
+	badRequest := &fantasy.ProviderError{StatusCode: http.StatusBadRequest, Title: "bad request"}
+	tests := map[string]struct {
+		err        error
+		cancel     bool
+		wantReport bool
+	}{
+		"a failure is reported":           {err: badRequest, wantReport: true},
+		"a cancelled turn isn't reported": {err: context.Canceled, cancel: true},
+		"a turn that finished isn't":      {},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := testEnv(t)
+			c, _ := newReloadTestCoordinator(t, env)
+			broker := pubsub.NewBroker[notify.Notification]()
+			t.Cleanup(broker.Shutdown)
+			events := broker.Subscribe(t.Context())
+			c.notify = broker
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+				if tc.cancel {
+					cancel()
+				}
+				if tc.err != nil {
+					return nil, tc.err
+				}
+				return agentResultWithText("done"), nil
+			}))
+
+			_, _ = c.Run(ctx, "s", "hi")
+
+			select {
+			case ev := <-events:
+				require.True(t, tc.wantReport, "unexpected report %+v", ev.Payload)
+				require.Equal(t, notify.TypeRunFailed, ev.Payload.Type)
+				require.Equal(t, "s", ev.Payload.SessionID)
+				require.Equal(t, badRequest.Error(), ev.Payload.Error)
+			case <-time.After(200 * time.Millisecond):
+				require.False(t, tc.wantReport, "the failure wasn't reported")
+			}
+		})
+	}
+}
+
+func TestAnOutageAfterTheBudgetIsSpentIsStillWaitedOut(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	var waits int
+	netWait := func(context.Context, error) (time.Duration, error) {
+		waits++
+		if waits <= maxTransientResumes {
+			return 0, nil
+		}
+		return time.Minute, nil
+	}
+	var runs int
+	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+		runs++
+		call.state.acceptedUserID = "u2"
+		if runs <= maxTransientResumes {
+			return nil, unreachable()
+		}
+		return agentResultWithText("done"), nil
+	}
+
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
+
+	require.NoError(t, err)
+	require.Equal(t, maxTransientResumes+1, runs)
+}
+
+func TestTheResumeBudgetOutlastsAProviderOverload(t *testing.T) {
+	t.Parallel()
+	var total time.Duration
+	for _, delay := range defaultRetryDelays {
+		total += delay
+	}
+	require.Equal(t, []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute}, defaultRetryDelays)
+	require.Equal(t, len(defaultRetryDelays), maxTransientResumes, "every resume has its own wait")
+	require.GreaterOrEqual(t, total, 15*time.Minute, "overloads of several minutes are common, so the budget spans them")
+}
+
+func TestFreeResumesAreCapped(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	netWait := func(context.Context, error) (time.Duration, error) { return time.Hour, nil }
+	var runs int
+	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+		runs++
+		call.state.acceptedUserID = "u2"
+		return nil, unreachable()
+	}
+
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
+
+	require.Equal(t, unreachable(), err)
+	require.Equal(t, maxFreeResumes+maxTransientResumes, runs)
+}
+
+func TestASteerDuringANetworkWaitIsDeliveredWithoutClaimingTheNetworkIsBack(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	netWait := func(context.Context, error) (time.Duration, error) { return time.Second, errWaitInterrupted }
+	var calls []SessionAgentCall
+	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+		calls = append(calls, call)
+		return agentResultWithText("done"), nil
+	}
+
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
+
+	require.NoError(t, err)
+	require.Len(t, calls, 1)
+	require.Equal(t, "network unreachable, resumed to deliver a message while waiting for the network", calls[0].Injections[0].Reason)
+}
+
+func TestTheBudgetForAnUnauthorizedSubagentStaysShort(t *testing.T) {
+	t.Parallel()
+	c, _, parent := newSubagentCallCoordinator(t)
+	var runs atomic.Int32
+	agent := newMockAgent(testProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		runs.Add(1)
+		return nil, fmt.Errorf("x: %w", &fantasy.ProviderError{StatusCode: http.StatusUnauthorized, Title: "unauthorized"})
+	})
+
+	resp, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
+
+	require.NoError(t, err)
+	require.True(t, resp.IsError)
+	require.Equal(t, int32(shortResumes+1), runs.Load(), "a revoked key won't come back in 18 minutes")
+}
+
+func TestAShortOutageResumesWithoutBackoff(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Hour}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	netWait := func(context.Context, error) (time.Duration, error) { return 10 * time.Second, nil }
+	var calls []SessionAgentCall
+	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+		calls = append(calls, call)
+		return agentResultWithText("done"), nil
+	}
+
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, unreachable(), run, netWait)
+
+	require.NoError(t, err, "the probe saw the network go down and come back, so there's nothing to back off from")
+	require.Zero(t, calls[0].Injections[0].Attempt, "a short outage is still an outage, so the resume is free")
+}
+
+func TestAQueuedPromptsFailureIsReportedOnce(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	c, _ := newReloadTestCoordinator(t, env)
+	broker := pubsub.NewBroker[notify.Notification]()
+	t.Cleanup(broker.Shutdown)
+	events := broker.Subscribe(t.Context())
+	c.notify = broker
+	badRequest := &fantasy.ProviderError{StatusCode: http.StatusBadRequest, Title: "bad request"}
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		return nil, badRequest
+	}))
+	release, err := c.Hold(t.Context(), []string{"s"})
+	require.NoError(t, err)
+	_, err = c.Run(t.Context(), "s", "hi")
+	require.NoError(t, err, "the prompt queues behind the hold")
+
+	release()
+
+	var got []notify.Type
+	timeout := time.After(500 * time.Millisecond)
+	for done := false; !done; {
+		select {
+		case ev := <-events:
+			got = append(got, ev.Payload.Type)
+		case <-timeout:
+			done = true
+		}
+	}
+	require.Equal(t, []notify.Type{notify.TypeRunFailed}, got)
+}
+
+func TestARefusedConnectionDoesntWaitForTheNetwork(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
+	refused := fmt.Errorf("stream: %w", &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}})
+	netWait := func(context.Context, error) (time.Duration, error) {
+		t.Error("a host that refuses is reachable: a stopped local server or a wrong port won't come back on its own")
+		return 0, nil
+	}
+	var runs int
+	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+		runs++
+		call.state.acceptedUserID = "u2"
+		return nil, refused
+	}
+
+	_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, refused, run, netWait)
+
+	require.Equal(t, refused, err)
+	require.Equal(t, shortResumes, runs, "a stopped local server surfaces in seconds, not 18 minutes")
+}
+
+func TestARefusedConnectionIsRecognisedOnEveryPlatform(t *testing.T) {
+	t.Parallel()
+	winsock := fmt.Errorf("stream: %w", &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connectex", Err: syscall.Errno(10061)}})
+
+	require.True(t, connRefused(winsock), "Windows reports WSAECONNREFUSED, which syscall.ECONNREFUSED doesn't match there")
+	require.True(t, connRefused(fmt.Errorf("x: %w", syscall.ECONNREFUSED)))
+	require.False(t, connRefused(unreachable()))
+	_, reason := classifyRunFailure(t.Context(), winsock)
+	require.Equal(t, "connection refused", reason)
+}
+
+func TestNextResumeBacksOffOnlyWhenTheProbeDidntSeeAnOutage(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		waited      time.Duration
+		free        int
+		wantBackoff bool
+	}{
+		"network up at the first probe":      {waited: 0, wantBackoff: true},
+		"an outage past the free-resume cap": {waited: time.Minute, free: maxFreeResumes},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := &coordinator{}
+			budget := resumeBudget{free: tc.free}
+			var backedOff bool
+			backoff := func(context.Context, time.Duration) error { backedOff = true; return nil }
+			netWait := func(context.Context, error) (time.Duration, error) { return tc.waited, nil }
+
+			inj, err := c.nextResume(t.Context(), unreachable(), "network unreachable", &budget, netWait, backoff)
+
+			require.NoError(t, err)
+			require.Equal(t, tc.wantBackoff, backedOff)
+			require.Equal(t, 1, inj.Attempt)
+		})
+	}
+}
+
+func TestASteerDuringABackoffResumesAtOnce(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{}
+	var budget resumeBudget
+	backoff := func(context.Context, time.Duration) error { return errWaitInterrupted }
+
+	inj, err := c.nextResume(t.Context(), overloaded(), "503 overloaded", &budget, nil, backoff)
+
+	require.NoError(t, err, "the steer is delivered by resuming now")
+	require.Equal(t, 1, inj.Attempt)
 }

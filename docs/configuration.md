@@ -196,6 +196,7 @@ which do expand.
       "type": "http",
       "url": "https://api.githubcopilot.com/mcp/",
       "timeout": 120,
+      "tool_timeout": 1800,
       "disabled": false,
       "disabled_tools": ["create_issue", "create_pull_request"],
       "headers": {
@@ -214,6 +215,14 @@ which do expand.
   }
 }
 ```
+
+`timeout` bounds connecting to a server. For `http` and `sse` servers,
+`tool_timeout` bounds each tool call, in seconds (default 600). Their
+connections can die without a word, as over a laptop sleep, and a call on a
+dead one would otherwise wait until you cancel the turn. When the limit
+passes, the agent is told the call may have run anyway, so it checks before
+calling again. `stdio` calls have no limit: they end when the server's
+process does, and long ones are usually real work.
 
 ### Tool Routing
 
@@ -382,9 +391,16 @@ from the agent, including builtin skills and skills discovered from disk.
 
 ## Desktop notifications
 
-Anvil sends desktop notifications when a tool call requires permission and when
-the agent finishes its turn. They're only sent when the terminal window isn't
-focused _and_ your terminal supports reporting the focus state.
+Anvil sends desktop notifications when:
+
+- a tool call requires permission;
+- the agent finishes its turn;
+- a turn fails in a way Anvil can't recover from on its own, after its automatic
+  retries (see [Sessions](sessions.md#when-the-network-or-provider-fails));
+- a session has waited 10 minutes for a provider that doesn't answer.
+
+They're only sent when the terminal window isn't focused _and_ your terminal
+supports reporting the focus state.
 
 ```jsonc
 {

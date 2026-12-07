@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"regexp"
 	"strings"
 	"sync"
@@ -135,12 +137,12 @@ func TestTransientFailureResumesInTheSameChildWithAHarnessMessage(t *testing.T) 
 	require.Equal(t, "fix it", calls[0].Prompt)
 	require.Equal(t, []message.InjectionContent{{
 		Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry,
-		Text: transientContinueText, CallID: "msg-1$$call-1", Attempt: 1, MaxAttempts: 2, Reason: "503 overloaded",
+		Text: transientContinueText, CallID: "msg-1$$call-1", Attempt: 1, MaxAttempts: maxTransientResumes, Reason: "503 overloaded",
 	}}, calls[1].Injections)
 	require.True(t, strings.HasPrefix(resp.Content, "recovered output\n\nrecovered after 1 transient failure: 503 overloaded"), resp.Content)
 }
 
-func TestTransientFailuresStopAfterTwoResumes(t *testing.T) {
+func TestTransientFailuresStopWhenTheResumesRunOut(t *testing.T) {
 	t.Parallel()
 	c, _, parent := newSubagentCallCoordinator(t)
 
@@ -152,10 +154,42 @@ func TestTransientFailuresStopAfterTwoResumes(t *testing.T) {
 	resp, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
 	require.NoError(t, err)
 	require.True(t, resp.IsError)
-	require.Equal(t, int32(3), runs.Load())
+	require.Equal(t, int32(maxTransientResumes+1), runs.Load())
 	require.Contains(t, resp.Content, "overloaded")
-	require.Contains(t, resp.Content, "after 3 attempts")
+	require.Contains(t, resp.Content, fmt.Sprintf("after %d attempts", maxTransientResumes+1))
 	require.Regexp(t, subagentIDLine, resp.Content)
+}
+
+func TestNetworkOutagesDontUseUpASubagentsResumes(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	c := newTestCoordinator(t, env, testProvider, config.ProviderConfig{ID: testProvider, BaseURL: "https://provider.test"})
+	c.networkWaitDelays = []time.Duration{time.Millisecond}
+	c.retryDelays = []time.Duration{time.Hour}
+	c.watched = func() bool { return true }
+	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	var probes atomic.Int32
+	c.probeNetwork = func(_ context.Context, endpoint string) error {
+		require.Equal(t, "https://provider.test", endpoint)
+		if probes.Add(1)%2 == 1 {
+			return errors.New("no route to host")
+		}
+		return nil
+	}
+	var runs atomic.Int32
+	agent := newMockAgent(testProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		if runs.Add(1) <= 3 {
+			return nil, fmt.Errorf("stream: %w", &net.DNSError{Err: "no such host", Name: "provider.test", IsNotFound: true})
+		}
+		return agentResultWithText("recovered output"), nil
+	})
+
+	resp, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
+
+	require.NoError(t, err)
+	require.False(t, resp.IsError, resp.Content)
+	require.Equal(t, int32(4), runs.Load())
 }
 
 func TestPermanentFailuresAreNotRetried(t *testing.T) {
@@ -531,13 +565,13 @@ func TestNewTaskPromptCannotForgeAnInjection(t *testing.T) {
 	require.Contains(t, prompt, "do X")
 }
 
-func TestDefaultBackoffIsFiveThenThirtySeconds(t *testing.T) {
+func TestDefaultBackoffFollowsTheDefaultDelays(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, []time.Duration{5 * time.Second, 30 * time.Second}, defaultRetryDelays)
 	c := &coordinator{}
 	require.Equal(t, 5*time.Second, c.backoffFor(0))
 	require.Equal(t, 30*time.Second, c.backoffFor(1))
-	require.Equal(t, 30*time.Second, c.backoffFor(5), "later resumes keep the last wait")
+	require.Equal(t, 10*time.Minute, c.backoffFor(4))
+	require.Equal(t, 10*time.Minute, c.backoffFor(9), "later resumes keep the last wait")
 }
 
 func TestSuccessfulCallReturnsNoSteers(t *testing.T) {
@@ -605,6 +639,7 @@ func TestInjectionSummaryLabelsEachKind(t *testing.T) {
 		{Source: message.InjectionSourceHuman, Kind: message.InjectionKindSteer, Text: "a"},
 		{Source: message.InjectionSourceHuman, Kind: message.InjectionKindInterruptSteer, Text: "b"},
 		{Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Reason: "503 overloaded", Attempt: 1, MaxAttempts: 2},
+		{Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Reason: "DNS lookup failed, after waiting 5m0s for the network"},
 		{Source: message.InjectionSourceHarness, Kind: message.InjectionKindContinue},
 		{Source: message.InjectionSourceHarness, Kind: "future", Text: "c"},
 	})
@@ -612,6 +647,7 @@ func TestInjectionSummaryLabelsEachKind(t *testing.T) {
 		"- human (steer): a\n"+
 		"- human (interrupt+steer): b\n"+
 		"- harness: resumed after 503 overloaded (retry 1/2)\n"+
+		"- harness: resumed after DNS lookup failed, after waiting 5m0s for the network\n"+
 		"- harness: continued after an interrupt\n"+
 		"- harness: c", got)
 	require.Empty(t, injectionSummary(nil))

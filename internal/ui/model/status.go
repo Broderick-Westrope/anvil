@@ -40,9 +40,11 @@ func (s *Status) SetInfoMsg(msg util.InfoMsg) {
 	s.msg = msg
 }
 
-// ClearInfoMsg clears the status info message.
-func (s *Status) ClearInfoMsg() {
-	s.msg = util.InfoMsg{}
+// ClearInfoMsg clears the status info message if it's still msg.
+func (s *Status) ClearInfoMsg(msg util.InfoMsg) {
+	if s.msg == msg {
+		s.msg = util.InfoMsg{}
+	}
 }
 
 // SetWidth sets the width of the status bar and help view.
@@ -114,10 +116,10 @@ func (s *Status) Draw(scr uv.Screen, area uv.Rectangle) {
 	uv.NewStyledString(ind+info).Draw(scr, area)
 }
 
-// clearInfoMsgCmd returns a command that clears the info message after the
-// given TTL.
-func clearInfoMsgCmd(ttl time.Duration) tea.Cmd {
+// clearInfoMsgCmd returns a command that clears msg after the given TTL,
+// if nothing has replaced it by then.
+func clearInfoMsgCmd(ttl time.Duration, msg util.InfoMsg) tea.Cmd {
 	return tea.Tick(ttl, func(time.Time) tea.Msg {
-		return util.ClearStatusMsg{}
+		return util.ClearStatusMsg{Of: msg}
 	})
 }

@@ -507,6 +507,14 @@
             120
           ]
         },
+        "tool_timeout": {
+          "type": "integer",
+          "description": "Seconds a tool call to an HTTP or SSE MCP server may take before Anvil gives up on it; stdio servers are never cut off",
+          "default": 600,
+          "examples": [
+            1800
+          ]
+        },
         "headers": {
           "additionalProperties": {
             "type": "string"

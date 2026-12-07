@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/message"
@@ -17,13 +18,14 @@ type runState struct {
 }
 
 // beginAttempt prepares the session for a run. A fresh user prompt resets
-// the wake budget; a retry of an accepted prompt first removes what the
+// the wake budget, but the harness's own messages, such as a retry or a
+// diagram fix, don't; a retry of an accepted prompt first removes what the
 // failed attempt wrote.
 func (a *sessionAgent) beginAttempt(ctx context.Context, call SessionAgentCall) error {
 	if call.state.acceptedUserID != "" {
 		return a.restoreAttempt(ctx, call.SessionID, call.state)
 	}
-	if !call.wake && !isDiagramFix(call) {
+	if !call.wake && !fromHarness(call) {
 		unlock := a.lockDispatch(call.SessionID)
 		a.wakeCounts.Del(call.SessionID)
 		a.exemptWakes.Del(call.SessionID)
@@ -31,6 +33,14 @@ func (a *sessionAgent) beginAttempt(ctx context.Context, call SessionAgentCall) 
 		unlock()
 	}
 	return nil
+}
+
+// fromHarness reports whether a run starts only from the harness's own
+// messages.
+func fromHarness(call SessionAgentCall) bool {
+	return len(call.Injections) > 0 && !slices.ContainsFunc(call.Injections, func(inj message.InjectionContent) bool {
+		return inj.Source != message.InjectionSourceHarness
+	})
 }
 
 func (a *sessionAgent) restoreAttempt(ctx context.Context, sessionID string, state *runState) error {

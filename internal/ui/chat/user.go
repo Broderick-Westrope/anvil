@@ -223,6 +223,10 @@ func (m *UserMessageItem) HandleKeyEvent(key tea.KeyMsg) (bool, tea.Cmd) {
 func injectionBlock(inj message.InjectionContent) string {
 	switch inj.Kind {
 	case message.InjectionKindRetry:
+		// A resume after a network outage uses no attempt, so it has none.
+		if inj.Attempt == 0 {
+			return "**Harness · resumed after " + inj.Reason + "**"
+		}
 		return fmt.Sprintf("**Harness · retry %d/%d after %s**", inj.Attempt, inj.MaxAttempts, inj.Reason)
 	case message.InjectionKindContinue:
 		return "**Harness · continue after interrupt**"
