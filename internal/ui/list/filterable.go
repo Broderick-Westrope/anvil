@@ -22,7 +22,9 @@ type MatchSettable interface {
 type FilterableList struct {
 	*List
 	items []FilterableItem
-	query string
+	// leading are listed first, whatever the query.
+	leading []FilterableItem
+	query   string
 }
 
 // NewFilterableList creates a new filterable list.
@@ -54,6 +56,14 @@ func (f *FilterableList) PrependItems(items ...FilterableItem) {
 	f.List.SetItems(f.FilteredItems()...)
 }
 
+// SetLeading lists items ahead of the filtered items, whatever the query.
+// A caller that matches items its own way, such as by ID, shows those
+// matches here.
+func (f *FilterableList) SetLeading(items ...FilterableItem) {
+	f.leading = items
+	f.List.SetItems(f.FilteredItems()...)
+}
+
 // Items returns the unfiltered source items.
 func (f *FilterableList) Items() []FilterableItem {
 	return f.items
@@ -80,35 +90,33 @@ func (f FilterableItemsSource) String(i int) string {
 	return f[i].Filter()
 }
 
-// FilteredItems returns the visible items after filtering.
+// FilteredItems returns the visible items after filtering: the leading
+// items, then the items that match the query.
 func (f *FilterableList) FilteredItems() []Item {
+	items := []Item{}
+	for _, item := range f.leading {
+		items = append(items, item)
+	}
 	if f.query == "" {
-		items := make([]Item, len(f.items))
-		for i, item := range f.items {
+		for _, item := range f.items {
 			if ms, ok := item.(MatchSettable); ok {
 				ms.SetMatch(fuzzy.Match{})
-				item = ms.(FilterableItem)
 			}
-			items[i] = item
+			items = append(items, item)
 		}
 		return items
 	}
 
-	items := FilterableItemsSource(f.items)
-	matches := fuzzy.FindFrom(f.query, items)
-	matchedItems := []Item{}
-	resultSize := len(matches)
-	for i := range resultSize {
-		match := matches[i]
-		item := items[match.Index]
+	source := FilterableItemsSource(f.items)
+	for _, match := range fuzzy.FindFrom(f.query, source) {
+		item := source[match.Index]
 		if ms, ok := item.(MatchSettable); ok {
 			ms.SetMatch(match)
 			item = ms.(FilterableItem)
 		}
-		matchedItems = append(matchedItems, item)
+		items = append(items, item)
 	}
-
-	return matchedItems
+	return items
 }
 
 // Render renders the filterable list.
