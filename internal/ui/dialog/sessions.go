@@ -421,11 +421,9 @@ func (s *Session) confirmRenameSession() Action {
 
 func (s *Session) updateSession(updated session.Session) {
 	for _, sessions := range [][]session.Session{s.sessions, s.allSessions} {
-		for i, sess := range sessions {
-			if sess.ID == updated.ID {
-				sessions[i] = updated
-				break
-			}
+		i := slices.IndexFunc(sessions, func(sess session.Session) bool { return sess.ID == updated.ID })
+		if i >= 0 {
+			sessions[i] = updated
 		}
 	}
 }

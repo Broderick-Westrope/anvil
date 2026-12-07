@@ -220,3 +220,14 @@ func TestSessionsRenamingAnIDMatchKeepsItFirst(t *testing.T) {
 
 	require.Equal(t, "Renamed", s.selectedSessionItem().Title)
 }
+
+func TestSessionsIDFilterLoadsEveryProjectOnlyOnce(t *testing.T) {
+	t.Parallel()
+
+	ws := newSessionsIDWorkspace()
+	s := newSessionsIDDialog(t, ws)
+	typeIDFilter(t, s, "3f2b9c1e-7a4d")
+
+	require.Equal(t, 1, ws.allLists)
+	require.Equal(t, []string{otherProjectID}, listedIDs(s))
+}
