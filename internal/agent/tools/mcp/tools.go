@@ -145,8 +145,8 @@ func deepCopy(props map[string]any) map[string]any {
 // that died, such as over a laptop sleep, otherwise never returns and
 // holds the turn until someone cancels it. A local stdio server's calls
 // end when its process does, and its long calls are often real work, so
-// they aren't bounded. It's a variable so tests can shorten it.
-var toolCallTimeout = 10 * time.Minute
+// they aren't bounded.
+const toolCallTimeout = 10 * time.Minute
 
 // RunTool runs an MCP tool with the given input parameters.
 func RunTool(ctx context.Context, cfg *config.ConfigStore, name, toolName string, input string) (ToolResult, error) {

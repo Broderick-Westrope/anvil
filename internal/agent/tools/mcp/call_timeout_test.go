@@ -10,10 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// hangingSession connects to an in-memory server whose only tool answers
-// after far longer than the test's call timeout, like a server whose
-// connection died while the laptop slept. It does answer eventually, so
-// closing the session in cleanup doesn't wait forever on the handler.
+// hangingSession connects to an in-memory server whose tool "wait"
+// answers after 2 seconds, longer than the tests' 1-second limit, like a
+// server whose connection died while the laptop slept. It does answer
+// eventually, so closing the session in cleanup doesn't wait forever.
 func hangingSession(t *testing.T) *ClientSession {
 	t.Helper()
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
@@ -34,8 +34,10 @@ func hangingSession(t *testing.T) *ClientSession {
 	return &ClientSession{ClientSession: clientSession, cancel: cancel}
 }
 
-func TestRunToolGivesUpOnACallThatNeverAnswers(t *testing.T) {
-	const name = "test-hangs"
+// runAgainst runs tool on a hanging server configured as server, under
+// name, and returns the error.
+func runAgainst(t *testing.T, name, tool string, server config.MCPConfig) error {
+	t.Helper()
 	sessions.Set(name, hangingSession(t))
 	t.Cleanup(func() {
 		if s, ok := sessions.Take(name); ok {
@@ -43,61 +45,39 @@ func TestRunToolGivesUpOnACallThatNeverAnswers(t *testing.T) {
 		}
 		states.Del(name)
 	})
-	orig := toolCallTimeout
-	toolCallTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { toolCallTimeout = orig })
-	cfg := config.NewTestStore(&config.Config{MCP: config.MCPs{name: {Type: config.MCPHttp}}})
+	cfg := config.NewTestStore(&config.Config{MCP: config.MCPs{name: server}})
+	_, err := RunTool(context.Background(), cfg, name, tool, "{}")
+	return err
+}
 
-	done := make(chan error, 1)
-	go func() {
-		_, err := RunTool(context.Background(), cfg, name, "wait", "{}")
-		done <- err
-	}()
+func TestRunToolGivesUpOnACallThatNeverAnswers(t *testing.T) {
+	err := runAgainst(t, "test-hangs", "wait", config.MCPConfig{Type: config.MCPHttp, ToolTimeout: 1})
 
-	select {
-	case err := <-done:
-		require.ErrorContains(t, err, "didn't answer within 50ms")
-		require.ErrorContains(t, err, "may have run", "a retry could repeat a call that did its work")
-		require.ErrorIs(t, err, context.DeadlineExceeded)
-	case <-time.After(10 * time.Second):
-		t.Fatal("a call that never answers must not hang the turn")
-	}
+	require.ErrorContains(t, err, "didn't answer within 1s")
+	require.ErrorContains(t, err, "may have run", "a retry could repeat a call that did its work")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func TestRunToolLetsALocalServerTakeItsTime(t *testing.T) {
-	const name = "test-slow-stdio"
-	sessions.Set(name, hangingSession(t))
-	t.Cleanup(func() {
-		if s, ok := sessions.Take(name); ok {
-			_ = s.Close()
-		}
-		states.Del(name)
-	})
-	orig := toolCallTimeout
-	toolCallTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { toolCallTimeout = orig })
-	cfg := config.NewTestStore(&config.Config{MCP: config.MCPs{name: {Type: config.MCPStdio}}})
-
-	_, err := RunTool(context.Background(), cfg, name, "wait", "{}")
+	err := runAgainst(t, "test-slow-stdio", "wait", config.MCPConfig{Type: config.MCPStdio, ToolTimeout: 1})
 
 	require.NoError(t, err, "a local server's process ends its calls if it dies, and its long calls are often real work")
 }
 
 func TestRunToolHonoursAServersOwnToolTimeout(t *testing.T) {
-	const name = "test-slow-remote"
-	sessions.Set(name, hangingSession(t))
-	t.Cleanup(func() {
-		if s, ok := sessions.Take(name); ok {
-			_ = s.Close()
-		}
-		states.Del(name)
-	})
-	orig := toolCallTimeout
-	toolCallTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { toolCallTimeout = orig })
-	cfg := config.NewTestStore(&config.Config{MCP: config.MCPs{name: {Type: config.MCPHttp, ToolTimeout: 30}}})
-
-	_, err := RunTool(context.Background(), cfg, name, "wait", "{}")
+	err := runAgainst(t, "test-slow-remote", "wait", config.MCPConfig{Type: config.MCPSSE, ToolTimeout: 30})
 
 	require.NoError(t, err, "a server set to allow longer calls gets them")
+}
+
+func TestRunToolPassesAnOrdinaryErrorThrough(t *testing.T) {
+	err := runAgainst(t, "test-unknown-tool", "missing", config.MCPConfig{Type: config.MCPHttp, ToolTimeout: 1})
+
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "didn't answer", "only a call that ran out of time is reported as one")
+}
+
+func TestTheDefaultToolTimeoutIsTenMinutes(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, 10*time.Minute, toolCallTimeout)
 }

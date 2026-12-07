@@ -28,10 +28,13 @@ import (
 // provider is unreachable. The last one repeats for as long as the
 // outage lasts.
 var defaultNetworkWaitDelays = []time.Duration{
-	5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, networkWaitMaxDelay,
+	networkWaitFirstDelay, 2 * networkWaitFirstDelay, 4 * networkWaitFirstDelay, 8 * networkWaitFirstDelay, networkWaitMaxDelay,
 }
 
 const (
+	// networkWaitFirstDelay is the first gap between probes, doubling
+	// up to networkWaitMaxDelay.
+	networkWaitFirstDelay = 5 * time.Second
 	// networkWaitMaxDelay is the longest gap between probes, so a run
 	// resumes within a minute of the network coming back.
 	networkWaitMaxDelay = time.Minute
@@ -46,7 +49,7 @@ const (
 // waitForNetwork returns once any of endpoints accepts a connection,
 // reporting how long it waited: zero when one was reachable at the first
 // probe. It calls onDown after each round of probes that all fail. A
-// signal on interrupt ends the wait early with errNetworkWaitInterrupted,
+// signal on interrupt ends the wait early with errWaitInterrupted,
 // so a steer can be delivered. With no endpoints there is nothing to probe,
 // and the network counts as reachable.
 func (c *coordinator) waitForNetwork(ctx context.Context, endpoints []string, interrupt <-chan struct{}, onDown func()) (time.Duration, error) {
@@ -90,7 +93,7 @@ func (c *coordinator) waitForNetwork(ctx context.Context, endpoints []string, in
 			return time.Now().Round(0).Sub(start), ctx.Err()
 		case <-interrupt:
 			timer.Stop()
-			return time.Now().Round(0).Sub(start), errNetworkWaitInterrupted
+			return time.Now().Round(0).Sub(start), errWaitInterrupted
 		case <-timer.C:
 		}
 	}
@@ -138,7 +141,7 @@ func (c *coordinator) networkWaiter(sessionID, endpoint string, interrupt <-chan
 			if c.notify != nil {
 				c.notify.Publish(pubsub.CreatedEvent, n)
 			}
-			if !stuck && time.Now().Round(0).Sub(since) >= stuckAfter {
+			if !stuck && !time.Now().Round(0).Before(since.Add(stuckAfter)) {
 				stuck = true
 				n.Type, n.Detail = notify.TypeNetworkStuck, hostOf(endpoints[0])
 				c.publishSure(ctx, n)
@@ -164,11 +167,10 @@ func (c *coordinator) announcedBackoff(sessionID string, backoff func(context.Co
 		if c.notify != nil {
 			c.notify.Publish(pubsub.CreatedEvent, n)
 		}
-		start := time.Now()
 		err := backoff(ctx, delay)
 		// Ended early by a cancel or a steer, so the notice mustn't keep
 		// counting down.
-		if err != nil || time.Since(start) < delay {
+		if err != nil {
 			n.Type = notify.TypeRetryWaitStopped
 			c.publishSure(ctx, n)
 		}

@@ -156,9 +156,9 @@ func waitsForNetwork(err error) bool {
 	return networkFailure(err) != "" && !connRefused(err)
 }
 
-// errNetworkWaitInterrupted ends a wait for the network early, so a steer
-// can be delivered.
-var errNetworkWaitInterrupted = errors.New("network wait interrupted")
+// errWaitInterrupted ends a wait for the network or a backoff early, so a
+// steer can be delivered at once.
+var errWaitInterrupted = errors.New("wait interrupted")
 
 // resumeBudget counts one run's resumes.
 type resumeBudget struct {
@@ -200,7 +200,7 @@ func (c *coordinator) nextResume(
 		// nothing left to back off from.
 		backoffFirst = waited == 0
 		switch {
-		case errors.Is(waitErr, errNetworkWaitInterrupted):
+		case errors.Is(waitErr, errWaitInterrupted):
 			inj.Reason = reason + ", resumed to deliver a message while waiting for the network"
 			return inj, nil
 		case waitErr != nil:
@@ -221,7 +221,7 @@ func (c *coordinator) nextResume(
 	}
 	slog.Warn("Resuming after a transient failure", "reason", reason, "error", err)
 	if backoffFirst {
-		if err := backoff(ctx, withProviderHint(err, c.backoffFor(budget.used))); err != nil {
+		if err := backoff(ctx, withProviderHint(err, c.backoffFor(budget.used))); err != nil && !errors.Is(err, errWaitInterrupted) {
 			return inj, err
 		}
 	}
@@ -284,9 +284,6 @@ func (c *coordinator) resumer(orch SessionAgent, base SessionAgentCall, endpoint
 	hook := func(ctx context.Context, call SessionAgentCall, result *fantasy.AgentResult, err error) (*fantasy.AgentResult, error) {
 		run := func(next SessionAgentCall) (*fantasy.AgentResult, error) {
 			return orch.Run(ctx, withNext(base, next))
-		}
-		if call.state == nil {
-			call.state = &runState{}
 		}
 		result, err = c.resumeAfterTransientFailures(ctx, call, result, err, run, c.networkWaiter(base.SessionID, endpoint, nil))
 		c.reportFailure(ctx, base.SessionID, err)

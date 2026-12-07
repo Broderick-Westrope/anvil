@@ -466,7 +466,8 @@ func (tc *taskCall) keepReply(result *fantasy.AgentResult) {
 }
 
 // waitBeforeResume waits out a retry backoff. An interrupt ends the wait
-// early; cancelling the call ends it with the call's error.
+// early with errWaitInterrupted; cancelling the call ends it with the
+// call's error.
 func (lease *subagentLease) waitBeforeResume(ctx context.Context, delay time.Duration) error {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
@@ -474,7 +475,7 @@ func (lease *subagentLease) waitBeforeResume(ctx context.Context, delay time.Dur
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-lease.wake:
-		return nil
+		return errWaitInterrupted
 	case <-timer.C:
 		return nil
 	}

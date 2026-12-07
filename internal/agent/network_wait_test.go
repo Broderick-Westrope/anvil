@@ -101,7 +101,7 @@ func TestWaitForNetworkEndsEarlyOnInterrupt(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		require.ErrorIs(t, err, errNetworkWaitInterrupted, "a steer ends the wait so it can be delivered")
+		require.ErrorIs(t, err, errWaitInterrupted, "a steer ends the wait so it can be delivered")
 	case <-time.After(10 * time.Second):
 		t.Fatal("the wait didn't end on interrupt")
 	}
@@ -472,6 +472,7 @@ func TestDialProbeCountsAnyProxyAnswerButAGatewayErrorAsUp(t *testing.T) {
 		"needs auth":  {status: "407 Proxy Authentication Required", up: true},
 		"forbidden":   {status: "403 Forbidden", up: true},
 		"gateway":     {status: "502 Bad Gateway"},
+		"server":      {status: "500 Internal Server Error"},
 		"unavailable": {status: "503 Service Unavailable"},
 	}
 	for name, tc := range tests {
@@ -553,17 +554,6 @@ func TestDialProbeSendsTheProxysCredentials(t *testing.T) {
 	require.Equal(t, "Basic dXNlcjpzZWNyZXQ=", <-auth)
 }
 
-func TestABackoffASteerEndsEarlySaysSo(t *testing.T) {
-	t.Parallel()
-	pub := &recordingPublisher{}
-	c := &coordinator{notify: pub}
-	backoff := c.announcedBackoff("s", func(context.Context, time.Duration) error { return nil })
-
-	require.NoError(t, backoff(t.Context(), time.Minute))
-
-	require.Equal(t, []notify.Type{notify.TypeRetryWaitStopped}, pub.sure, "the run resumed early, so the notice mustn't count down")
-}
-
 func TestAProbeWaitingOnASilentProxyEndsOnCancel(t *testing.T) {
 	var lc net.ListenConfig
 	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -586,4 +576,48 @@ func TestAProbeWaitingOnASilentProxyEndsOnCancel(t *testing.T) {
 	start := time.Now()
 	require.Error(t, dialProbe(ctx, "https://api.example.com"))
 	require.Less(t, time.Since(start), 5*time.Second, "esc stops the wait, even mid-probe")
+}
+
+func TestHostOfNamesTheHost(t *testing.T) {
+	t.Parallel()
+	tests := map[string]string{
+		"https://api.example.com/v1": "api.example.com",
+		"https://10.0.0.1:8443":      "10.0.0.1:8443",
+		"/v1":                        "/v1",
+		"%zz":                        "%zz",
+	}
+	for endpoint, want := range tests {
+		t.Run(endpoint, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, want, hostOf(endpoint))
+		})
+	}
+}
+
+func TestFailedEndpointSkipsARequestURLWithNoHost(t *testing.T) {
+	t.Parallel()
+	err := &url.Error{Op: "Post", URL: "/v1/messages", Err: &net.DNSError{Err: "no such host", Name: "api.example.com"}}
+
+	require.Equal(t, "https://api.example.com", failedEndpoint(err))
+}
+
+func TestAgentEndpointReadsTheAgentsProvider(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	c := newTestCoordinator(t, env, testProvider, config.ProviderConfig{ID: testProvider, BaseURL: "https://provider.test"})
+	agent := newMockAgent(testProvider, 1000, nil)
+
+	require.Equal(t, "https://provider.test", c.agentEndpoint(agent))
+	require.Empty(t, (&coordinator{}).agentEndpoint(agent), "without config there's nothing to probe")
+}
+
+func TestABackoffThatRanItsCourseSaysNothingMore(t *testing.T) {
+	t.Parallel()
+	pub := &recordingPublisher{}
+	c := &coordinator{notify: pub}
+	backoff := c.announcedBackoff("s", func(context.Context, time.Duration) error { return nil })
+
+	require.NoError(t, backoff(t.Context(), time.Millisecond))
+
+	require.Empty(t, pub.sure, "the notice expires on its own when the wait is over")
 }

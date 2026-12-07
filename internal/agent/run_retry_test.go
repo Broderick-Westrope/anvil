@@ -657,7 +657,7 @@ func TestASteerDuringANetworkWaitIsDeliveredWithoutClaimingTheNetworkIsBack(t *t
 	t.Parallel()
 	c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
 	first := SessionAgentCall{Prompt: "hi", state: &runState{acceptedUserID: "u1"}}
-	netWait := func(context.Context, error) (time.Duration, error) { return time.Second, errNetworkWaitInterrupted }
+	netWait := func(context.Context, error) (time.Duration, error) { return time.Second, errWaitInterrupted }
 	var calls []SessionAgentCall
 	run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
 		calls = append(calls, call)
@@ -767,4 +767,44 @@ func TestARefusedConnectionIsRecognisedOnEveryPlatform(t *testing.T) {
 	require.False(t, connRefused(unreachable()))
 	_, reason := classifyRunFailure(t.Context(), winsock)
 	require.Equal(t, "connection refused", reason)
+}
+
+func TestNextResumeBacksOffOnlyWhenTheProbeDidntSeeAnOutage(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		waited      time.Duration
+		free        int
+		wantBackoff bool
+	}{
+		"network up at the first probe":      {waited: 0, wantBackoff: true},
+		"an outage past the free-resume cap": {waited: time.Minute, free: maxFreeResumes},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := &coordinator{}
+			budget := resumeBudget{free: tc.free}
+			var backedOff bool
+			backoff := func(context.Context, time.Duration) error { backedOff = true; return nil }
+			netWait := func(context.Context, error) (time.Duration, error) { return tc.waited, nil }
+
+			inj, err := c.nextResume(t.Context(), unreachable(), "network unreachable", &budget, netWait, backoff)
+
+			require.NoError(t, err)
+			require.Equal(t, tc.wantBackoff, backedOff)
+			require.Equal(t, 1, inj.Attempt)
+		})
+	}
+}
+
+func TestASteerDuringABackoffResumesAtOnce(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{}
+	var budget resumeBudget
+	backoff := func(context.Context, time.Duration) error { return errWaitInterrupted }
+
+	inj, err := c.nextResume(t.Context(), overloaded(), "503 overloaded", &budget, nil, backoff)
+
+	require.NoError(t, err, "the steer is delivered by resuming now")
+	require.Equal(t, 1, inj.Attempt)
 }
