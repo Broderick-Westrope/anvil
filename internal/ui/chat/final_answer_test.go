@@ -188,3 +188,20 @@ func TestFinalAnswerMarkerOnlyInFirstNodeOfASplitMessage(t *testing.T) {
 		}
 	}
 }
+
+// TestFinalAnswerMarkerNeedsTextInTheNode pins that a head node holding only
+// the "Thought for" line, before a leading diagram, gets no marker.
+func TestFinalAnswerMarkerNeedsTextInTheNode(t *testing.T) {
+	t.Parallel()
+
+	sty := styles.TokyoNight()
+	msg := thinkingMessage("m", "pondering", "```mermaid\nA --> B\n```\n")
+	msg.Parts = append(msg.Parts, *finish(message.FinishReasonEndTurn))
+	items := NewAssistantMessageItems(&sty, msg, fakeDiagrams{})
+	require.Len(t, items, 2)
+	head := items[0].Render(60)
+	require.Contains(t, ansi.Strip(head), "Thought for")
+	for _, item := range items {
+		require.Empty(t, markedLines(item.Render(60)), "node %s", item.ID())
+	}
+}

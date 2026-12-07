@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -302,12 +303,13 @@ func (a *AssistantMessageItem) finalMarkerLine(lines []string) int {
 	if a.focused || !isFinalAnswer(a.message) || (a.segment != nil && a.segment.index > 0) {
 		return -1
 	}
-	for i := a.thinkingFooterHeight; i < len(lines); i++ {
-		if strings.TrimSpace(ansi.Strip(lines[i])) != "" {
-			return i
-		}
+	idx := slices.IndexFunc(lines[a.thinkingFooterHeight:], func(line string) bool {
+		return strings.TrimSpace(ansi.Strip(line)) != ""
+	})
+	if idx < 0 {
+		return -1
 	}
-	return -1
+	return a.thinkingFooterHeight + idx
 }
 
 // assistantPrefix is the left edge of every line of an assistant message's
