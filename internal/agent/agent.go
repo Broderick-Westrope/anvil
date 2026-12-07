@@ -586,6 +586,9 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 			// The shell option is about shell jobs: past the exempt
 			// cap, child results follow the ordinary cap and Esc.
 			(!childResult && a.shellWakes != nil && !a.shellWakes()) {
+			if childResult {
+				slog.Info("Wake refused with a background result waiting", "session_id", call.SessionID, "cancelled", suppressed)
+			}
 			return ErrWakeNotAllowed
 		}
 		return nil

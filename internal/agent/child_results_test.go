@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -319,4 +321,24 @@ func TestAnotherCancelDoesNotRefillTheWakesAfterACancel(t *testing.T) {
 func TestExemptWakeCapMatchesTheShellCap(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, maxConsecutiveWakes, maxExemptWakes, "Esc stops a parent that keeps starting children after this many wakes")
+}
+
+func TestARefusedWakeWithAResultWaitingIsLogged(t *testing.T) {
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	a := wakeAgentWith(env, &dispatchModel{}, store, false)
+	failed := childResultWaker(t, env, a, store, sess.ID, jobevents.WakeCapped)
+	for i := range maxExemptWakes + maxConsecutiveWakes {
+		require.NoError(t, failed(i))
+	}
+	var logs bytes.Buffer
+	logger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(logger) })
+
+	require.ErrorIs(t, failed(99), ErrWakeNotAllowed)
+	require.Contains(t, logs.String(), "session_id="+sess.ID)
+	require.Contains(t, logs.String(), "background result")
 }
