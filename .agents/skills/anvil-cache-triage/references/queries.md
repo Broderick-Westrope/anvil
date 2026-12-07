@@ -8,7 +8,8 @@ cd <anvil repo root> && DB=~/.local/share/anvil/anvil.db && R=.agents/skills/anv
 ```
 
 Paste a query below in place of `<QUERY>`. The queries contain no double
-quotes, `$` or backticks, so they are safe inside the double-quoted
+quotes or backticks, and their only `$` is in JSON paths such as `'$.extra'`,
+which the shell leaves alone, so they are safe inside the double-quoted
 argument. Queries that only read `step_usage_report` work without the
 `classified` CTE too.
 
@@ -300,9 +301,11 @@ The chief's turns ask for a 1-hour cache (`cache_policy =
 5-minute writes. It pays when the reads after 5-60 minute gaps, which a
 5-minute cache would have re-written, save more than the extra on every
 write. `extra_cost` assumes the 5-minute write price is 1.25x input, as
-Anthropic's is. `written_1h` falling short of `cache_write` means the API
-didn't apply the TTL to some writes (a missing `extra` key means the row
-wrote nothing). Leave out the first day after the change: the chief's
+Anthropic's is. `written_1h` well short of `cache_write` means the API
+didn't apply the TTL to some writes. A small shortfall can also come from
+the split being reported only at the start of a streamed response while
+the total can be updated at its end. A missing `extra` key means the row
+wrote nothing, or its provider reported no split. Leave out the first day after the change: the chief's
 first wake re-writes its whole context at the 1-hour price.
 
 ```sql
