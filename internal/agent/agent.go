@@ -417,7 +417,7 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 	t.session = currentSession
 	t.leaf = currentSession.LeafMessageID
 	t.parentSessionID = currentSession.ParentSessionID
-	t.cacheTTL = a.cacheTTL(t.largeModel, currentSession)
+	t.cacheTTL = a.cacheTTL(t.largeModel, t.parentSessionID)
 	t.largeModel = pricedForCacheTTL(t.largeModel, t.cacheTTL)
 
 	msgs, raw, err := a.getSessionMessages(ctx, currentSession)
@@ -975,16 +975,17 @@ func (a *sessionAgent) getCacheControlOptions(ttl string) fantasy.ProviderOption
 // longCacheTTL is the cache TTL of a session agent built with LongCache.
 const longCacheTTL = "1h"
 
-// cacheTTL returns the TTL a turn of sess on model asks its cache markers
-// for: longCacheTTL for a LongCache agent's top-level session on the
-// anthropic provider, else the provider's default. A chief process also
+// cacheTTL returns the TTL a turn on model, in a session with parent
+// parentSessionID, asks its cache markers for: longCacheTTL for a
+// LongCache agent's top-level session on the anthropic provider, else the
+// provider's default. A chief process also
 // runs lead sessions through this agent, and they keep the default. Every
 // other provider does too, including Bedrock, Vercel and other provider
 // IDs on the Anthropic API (MiniMax, custom ones): whether they honour an
 // hour-long TTL is unchecked, and pricing their writes at the hour rate
 // would then be wrong.
-func (a *sessionAgent) cacheTTL(model Model, sess session.Session) string {
-	if !a.longCache || sess.ParentSessionID != "" || model.Model == nil {
+func (a *sessionAgent) cacheTTL(model Model, parentSessionID string) string {
+	if !a.longCache || parentSessionID != "" || model.Model == nil {
 		return ""
 	}
 	if model.ModelCfg.Provider != string(catwalk.InferenceProviderAnthropic) || model.Model.Provider() != anthropic.Name {
