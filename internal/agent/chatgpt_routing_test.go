@@ -48,6 +48,12 @@ func openAIStub(t *testing.T) (*httptest.Server, func() capturedRequest) {
 // streamOnce builds the provider for pc and sends one request through it.
 func streamOnce(t *testing.T, pc config.ProviderConfig, modelID string) {
 	t.Helper()
+	streamOnceWith(t, pc, modelID, nil)
+}
+
+// streamOnceWith is streamOnce with the call's provider options.
+func streamOnceWith(t *testing.T, pc config.ProviderConfig, modelID string, opts fantasy.ProviderOptions) {
+	t.Helper()
 	cfg, err := config.Init(t.TempDir(), t.TempDir(), false)
 	require.NoError(t, err)
 	cfg.Config().Providers.Set(pc.ID, pc)
@@ -61,6 +67,7 @@ func streamOnce(t *testing.T, pc config.ProviderConfig, modelID string) {
 	stream, err := model.Stream(t.Context(), fantasy.Call{
 		Prompt:          fantasy.Prompt{fantasy.NewUserMessage("hi")},
 		MaxOutputTokens: &maxTokens,
+		ProviderOptions: opts,
 	})
 	if err == nil {
 		for range stream {
@@ -145,4 +152,43 @@ func TestFindModelPrefersTheSubscriptionCatalog(t *testing.T) {
 	pc.OAuthToken = nil
 	require.NotNil(t, pc.FindModel("api-only"))
 	require.Nil(t, pc.FindModel("gpt-5.1-codex"))
+}
+
+// A gpt-6 model's reasoning effort must reach the request, and a model that
+// doesn't reason must not get a reasoning block. fantasy v0.45.2 only knew
+// o-series and gpt-5 IDs as reasoning models and silently dropped the effort
+// and summary for every other model.
+func TestReasoningEffortReachesOnlyReasoningModels(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		modelID       string
+		wantReasoning bool
+	}{
+		"gpt-6 reasoning model": {modelID: "gpt-6.1-terra", wantReasoning: true},
+		"gpt-4.1 is not":        {modelID: "gpt-4.1", wantReasoning: false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv, got := openAIStub(t)
+			pc := config.ProviderConfig{ID: "openai", Type: catwalk.TypeOpenAI, BaseURL: srv.URL, APIKey: "sk-key"}
+			model := Model{
+				CatwalkCfg: catwalk.Model{ID: tc.modelID, CanReason: true, ReasoningLevels: []string{"medium", "xhigh"}},
+				ModelCfg:   config.SelectedModel{Provider: "openai", Model: tc.modelID, ReasoningEffort: "xhigh"},
+			}
+
+			streamOnceWith(t, pc, tc.modelID, getProviderOptions(model, pc))
+
+			body := got().body
+			if !tc.wantReasoning {
+				require.NotContains(t, body, "reasoning")
+				return
+			}
+			reasoning, ok := body["reasoning"].(map[string]any)
+			require.True(t, ok, "the request must carry a reasoning block")
+			require.Equal(t, "xhigh", reasoning["effort"])
+			require.Equal(t, "auto", reasoning["summary"])
+			require.Contains(t, body["include"], "reasoning.encrypted_content")
+		})
+	}
 }

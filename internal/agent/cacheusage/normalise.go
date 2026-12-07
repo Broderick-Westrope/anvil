@@ -36,7 +36,7 @@ type rawUsage struct {
 //
 // Provider() returns the provider's configured name, which defaults to the
 // package Name constant (New in fantasy's anthropic, openai and google
-// packages, as of fantasy v0.45.2). The bedrock, azure, openrouter, vercel
+// packages, as of fantasy v0.48.4). The bedrock, azure, openrouter, vercel
 // and openai-compat wrappers override it with their own Name through
 // WithName in their New. Anvil never calls WithName
 // (internal/agent/coordinator_providers.go), so Vertex reports "google"

@@ -82,6 +82,39 @@ func TestCancelledToolStepStillChargesItsReportedUsage(t *testing.T) {
 	require.InDelta(t, 3.0, got.Cost, 1e-9, "the provider already billed the step")
 }
 
+// A run canceled while a tool succeeds ends after that step: fantasy (v0.48)
+// checks the context once tools return instead of asking the model again.
+// The step is still charged once, the tool's result is kept, and the turn
+// ends canceled.
+func TestCancelAfterSuccessfulToolKeepsItsResult(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Priced", t.TempDir())
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	tool := fantasy.NewAgentTool("work", "Test tool.",
+		func(context.Context, struct{}, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			cancel()
+			return fantasy.NewTextResponse("ok"), nil
+		})
+	model := &billedToolModel{}
+	a := pricedAgent(env, env.sessions, model, tool)
+
+	_, err = a.Run(ctx, SessionAgentCall{SessionID: sess.ID, Prompt: "start", NonInteractive: true})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, int32(1), model.steps.Load(), "the model must not be asked again")
+
+	got, err := env.sessions.Get(t.Context(), sess.ID)
+	require.NoError(t, err)
+	require.InDelta(t, 3.0, got.Cost, 1e-9, "the step is charged exactly once")
+	require.Equal(t, map[string][]string{"call_0": {"ok"}}, toolResultContents(t, env, sess.ID))
+	assistants := listMessages(t, env, sess.ID, message.Assistant)
+	require.Len(t, assistants, 1)
+	require.NotNil(t, assistants[0].FinishPart())
+	require.Equal(t, message.FinishReasonCanceled, assistants[0].FinishPart().Reason)
+}
+
 func TestFinishedStepIsChargedOnce(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)

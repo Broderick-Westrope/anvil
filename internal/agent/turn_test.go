@@ -555,7 +555,7 @@ func TestRunFailureAnswersOnlyUnansweredToolCalls(t *testing.T) {
 	}{
 		"error result saved": {
 			rejectWhen:  `NEW.parts LIKE '%BAD_TOOL_OUTPUT%'`,
-			wantErr:     "BAD_TOOL_OUTPUT",
+			wantErr:     context.Canceled.Error(),
 			wantResults: map[string][]string{"call_a": {"fine"}, "call_b": {unanswered}},
 		},
 		"error result rejected": {

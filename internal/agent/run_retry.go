@@ -51,16 +51,17 @@ var permanentProviderStatuses = map[int]bool{
 // classifyRunFailure decides whether a run that ended with err should be
 // resumed automatically, and if so names the failure for the harness
 // message. The rules are checked in order and the first match wins; callCtx
-// is the context of the task call or turn. The order is load-bearing: a tool or
-// a 400 can wrap a network error, and neither is worth retrying. A run that
-// finished without text isn't a failure here at all, so it's never
-// retried either.
+// is the context of the task call or turn. The order is load-bearing: a
+// persistence failure or a 400 can wrap a network error, and neither is worth
+// retrying. A tool's Go error never gets here: errorResultTool turns it into
+// an error result for the model, and under a canceled context fantasy (v0.48)
+// returns ctx.Err() instead. A run that finished without text isn't a
+// failure here at all, so it's never retried either.
 func classifyRunFailure(callCtx context.Context, err error) (retry bool, reason string) {
 	if callCtx.Err() != nil {
 		return false, ""
 	}
-	var toolErr *fantasy.ToolExecutionError
-	if errors.As(err, &toolErr) || errors.Is(err, errLocalPersistence) {
+	if errors.Is(err, errLocalPersistence) {
 		return false, ""
 	}
 	var providerErr *fantasy.ProviderError
