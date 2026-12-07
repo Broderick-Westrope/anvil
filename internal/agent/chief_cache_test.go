@@ -3,10 +3,6 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"net/http/httptest"
-	"sync"
 	"testing"
 
 	"charm.land/catwalk/pkg/catwalk"
@@ -48,63 +44,24 @@ func (r cacheMarkedRequest) markers() []map[string]any {
 	return out
 }
 
-// cacheWritingAnthropicServer answers every Messages API call with a short
-// text reply. For model, it records the request's cache markers and reports
-// cacheWrite tokens written to the cache, all at the TTL the markers asked
-// for, as Anthropic does when every marker in a request has the same TTL.
-type cacheWritingAnthropicServer struct {
-	*httptest.Server
-	mu      sync.Mutex
-	markers []map[string]any
-}
-
-func newCacheWritingAnthropicServer(t *testing.T, model string, cacheWrite int) *cacheWritingAnthropicServer {
+// cacheWritingUsage returns a usage func for newRecordingAnthropicServerFor
+// that reports cacheWrite tokens written to the cache, all at the TTL the
+// request's markers asked for, as Anthropic does when every marker in a
+// request has the same TTL.
+func cacheWritingUsage(t *testing.T, cacheWrite int) func(body []byte) string {
 	t.Helper()
-	s := &cacheWritingAnthropicServer{}
-	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
+	return func(body []byte) string {
 		var req cacheMarkedRequest
 		if err := json.Unmarshal(body, &req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
+			t.Errorf("decode request: %v", err)
 		}
-		usage := `{"input_tokens":10,"output_tokens":0}`
-		if req.Model == model {
-			markers := req.markers()
-			s.mu.Lock()
-			s.markers = append(s.markers, markers...)
-			s.mu.Unlock()
-			written5m, written1h := cacheWrite, 0
-			if len(markers) > 0 && markers[0]["ttl"] == "1h" {
-				written5m, written1h = 0, cacheWrite
-			}
-			usage = fmt.Sprintf(`{"input_tokens":10,"cache_creation_input_tokens":%d,"cache_creation":{"ephemeral_5m_input_tokens":%d,"ephemeral_1h_input_tokens":%d},"output_tokens":0}`,
-				cacheWrite, written5m, written1h)
+		written5m, written1h := cacheWrite, 0
+		if markers := req.markers(); len(markers) > 0 && markers[0]["ttl"] == "1h" {
+			written5m, written1h = 0, cacheWrite
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		for _, ev := range [][2]string{
-			{"message_start", fmt.Sprintf(`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":%q,"content":[],"stop_reason":null,"usage":%s}}`, req.Model, usage)},
-			{"content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`},
-			{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}`},
-			{"content_block_stop", `{"type":"content_block_stop","index":0}`},
-			{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":1}}`},
-			{"message_stop", `{"type":"message_stop"}`},
-		} {
-			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev[0], ev[1])
-		}
-	}))
-	t.Cleanup(s.Close)
-	return s
-}
-
-func (s *cacheWritingAnthropicServer) recordedMarkers() []map[string]any {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]map[string]any(nil), s.markers...)
+		return fmt.Sprintf(`{"input_tokens":10,"cache_creation_input_tokens":%d,"cache_creation":{"ephemeral_5m_input_tokens":%d,"ephemeral_1h_input_tokens":%d},"output_tokens":0}`,
+			cacheWrite, written5m, written1h)
+	}
 }
 
 // TestTheChiefKeepsItsCacheForAnHour runs one turn through a real
@@ -184,7 +141,7 @@ func TestTheChiefKeepsItsCacheForAnHour(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			env := testEnv(t)
-			server := newCacheWritingAnthropicServer(t, largeModel, cacheWrite)
+			server := newRecordingAnthropicServerFor(t, largeModel, cacheWritingUsage(t, cacheWrite))
 
 			cfg, err := config.Init(env.workingDir, "", false)
 			require.NoError(t, err)
@@ -218,7 +175,12 @@ func TestTheChiefKeepsItsCacheForAnHour(t *testing.T) {
 			_, err = coord.Run(t.Context(), target, "hello")
 			require.NoError(t, err)
 
-			markers := server.recordedMarkers()
+			var markers []map[string]any
+			for _, body := range server.recorded() {
+				var req cacheMarkedRequest
+				require.NoError(t, json.Unmarshal(body, &req))
+				markers = append(markers, req.markers()...)
+			}
 			// The system prompt, the last tool and the user message.
 			require.GreaterOrEqual(t, len(markers), 3)
 			for _, marker := range markers {
