@@ -262,10 +262,15 @@ func (a *AssistantMessageItem) Render(width int) string {
 			return cached
 		}
 	}
-	prefix := assistantPrefix(a.sty, a.message, a.focused)
+	prefix := assistantPrefix(a.sty, a.focused)
 	rendered := a.RawRender(width)
 	lines := strings.Split(rendered, "\n")
+	marked := a.finalMarkerLine(lines)
 	for i, line := range lines {
+		if i == marked {
+			lines[i] = a.sty.Messages.AssistantFinalMarker.Render(finalAnswerMarker) + " " + line
+			continue
+		}
 		lines[i] = prefix + line
 	}
 	out := strings.Join(lines, "\n")
@@ -285,15 +290,31 @@ func isFinalAnswer(msg *message.Message) bool {
 		strings.TrimSpace(msg.Content().Text) != ""
 }
 
+// finalAnswerMarker sits in the left padding of a final answer's first line
+// of text. It is one glyph rather than a rule so it can't be mistaken for
+// the full-height bar on the user's messages or the focus border.
+const finalAnswerMarker = "◆"
+
+// finalMarkerLine returns the index of the line that gets the final-answer
+// marker, or -1: the first line of text after the "Thought for" footer, in
+// the message's first node only, and never while the item is focused.
+func (a *AssistantMessageItem) finalMarkerLine(lines []string) int {
+	if a.focused || !isFinalAnswer(a.message) || (a.segment != nil && a.segment.index > 0) {
+		return -1
+	}
+	for i := a.thinkingFooterHeight; i < len(lines); i++ {
+		if strings.TrimSpace(ansi.Strip(lines[i])) != "" {
+			return i
+		}
+	}
+	return -1
+}
+
 // assistantPrefix is the left edge of every line of an assistant message's
-// nodes, so the text and diagram nodes of one message share their rule.
-// Focus wins over the final-answer rule so the selected item stays clear.
-func assistantPrefix(sty *styles.Styles, msg *message.Message, focused bool) string {
-	switch {
-	case focused:
+// nodes, so the text and diagram nodes of one message share their edge.
+func assistantPrefix(sty *styles.Styles, focused bool) string {
+	if focused {
 		return sty.Messages.AssistantFocused.Render()
-	case isFinalAnswer(msg):
-		return sty.Messages.AssistantFinal.Render()
 	}
 	return sty.Messages.AssistantBlurred.Render()
 }
@@ -306,7 +327,7 @@ func assistantPrefix(sty *styles.Styles, msg *message.Message, focused bool) str
 // section-cache miss caused by a width change. The finish reason is
 // folded in too because it controls the composition of
 // renderMessageContent (e.g. appending the constant "Canceled"
-// string) and whether lines get the final-answer rule — those decisions
+// string) and whether a line gets the final-answer marker — those decisions
 // live outside any section's own hash.
 func (a *AssistantMessageItem) prefixCacheKey(cappedWidth int) uint64 {
 	thinkSrc, thinkExtra := a.thinkingKey()

@@ -775,8 +775,7 @@ func quickStyle(o quickStyleOpts) Styles {
 	s.Messages.UserFocused = s.Messages.NoContent.PaddingLeft(1).BorderLeft(true).
 		BorderForeground(o.primary).BorderStyle(messageFocussedBorder)
 	s.Messages.AssistantBlurred = s.Messages.NoContent.PaddingLeft(2)
-	s.Messages.AssistantFinal = s.Messages.NoContent.PaddingLeft(1).BorderLeft(true).
-		BorderForeground(o.accent).BorderStyle(lipgloss.Border{Left: "▎"})
+	s.Messages.AssistantFinalMarker = lipgloss.NewStyle().Foreground(o.infoMostSubtle)
 	s.Messages.AssistantFocused = s.Messages.NoContent.PaddingLeft(1).BorderLeft(true).
 		BorderForeground(o.successMostSubtle).BorderStyle(messageFocussedBorder)
 	s.Messages.ErrorTag = lipgloss.NewStyle().Padding(0, 1).
