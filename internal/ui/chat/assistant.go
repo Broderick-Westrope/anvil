@@ -266,9 +266,9 @@ func (a *AssistantMessageItem) Render(width int) string {
 	prefix := assistantPrefix(a.sty, a.focused)
 	rendered := a.RawRender(width)
 	lines := strings.Split(rendered, "\n")
-	marked := a.finalMarkerLine(lines)
+	marked, hasMarker := a.finalMarkerLine(lines)
 	for i, line := range lines {
-		if i == marked {
+		if hasMarker && i == marked {
 			lines[i] = a.sty.Messages.AssistantFinalMarker.Render(finalAnswerMarker) + " " + line
 			continue
 		}
@@ -297,19 +297,17 @@ func isFinalAnswer(msg *message.Message) bool {
 const finalAnswerMarker = "◆"
 
 // finalMarkerLine returns the index of the line that gets the final-answer
-// marker, or -1: the first line of text after the "Thought for" footer, in
-// the message's first node only, and never while the item is focused.
-func (a *AssistantMessageItem) finalMarkerLine(lines []string) int {
+// marker, and false when no line does: the first line of text after the
+// "Thought for" footer, in the message's first node only, and never while
+// the item is focused.
+func (a *AssistantMessageItem) finalMarkerLine(lines []string) (int, bool) {
 	if a.focused || !isFinalAnswer(a.message) || (a.segment != nil && a.segment.index > 0) {
-		return -1
+		return 0, false
 	}
 	idx := slices.IndexFunc(lines[a.thinkingFooterHeight:], func(line string) bool {
 		return strings.TrimSpace(ansi.Strip(line)) != ""
 	})
-	if idx < 0 {
-		return -1
-	}
-	return a.thinkingFooterHeight + idx
+	return a.thinkingFooterHeight + idx, idx >= 0
 }
 
 // assistantPrefix is the left edge of every line of an assistant message's
