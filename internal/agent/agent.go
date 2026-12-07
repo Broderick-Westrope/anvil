@@ -395,14 +395,11 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 	}
 	// Copy mutable fields under lock to avoid races with SetTools/SetModels.
 	agentTools := a.tools.Copy()
-	providerCfg := a.providerConfig.Get()
-	cacheTTL := a.cacheTTL(providerCfg)
 	t := &turn{
 		a:            a,
 		call:         call,
-		largeModel:   pricedForCacheTTL(a.largeModel.Get(), cacheTTL),
-		cacheTTL:     cacheTTL,
-		providerCfg:  providerCfg,
+		largeModel:   a.largeModel.Get(),
+		providerCfg:  a.providerConfig.Get(),
 		promptPrefix: a.systemPromptPrefix.Get(),
 		mcpListing:   a.mcpListing.Get(),
 		injected:     newInjectedMessages(),
@@ -420,6 +417,8 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 	t.session = currentSession
 	t.leaf = currentSession.LeafMessageID
 	t.parentSessionID = currentSession.ParentSessionID
+	t.cacheTTL = a.cacheTTL(t.largeModel, currentSession)
+	t.largeModel = pricedForCacheTTL(t.largeModel, t.cacheTTL)
 
 	msgs, raw, err := a.getSessionMessages(ctx, currentSession)
 	if err != nil {
@@ -976,25 +975,33 @@ func (a *sessionAgent) getCacheControlOptions(ttl string) fantasy.ProviderOption
 // longCacheTTL is the cache TTL of a session agent built with LongCache.
 const longCacheTTL = "1h"
 
-// cacheTTL returns the TTL a turn through provider asks its cache markers
-// for: longCacheTTL for a LongCache agent on Anthropic's own API, else the
-// provider's default. Every other provider keeps the default, including
-// Bedrock, Vercel and others built on the Anthropic API (MiniMax, custom
-// base URLs): whether they honour an hour-long TTL is unchecked, and
-// pricing their writes at the hour rate would then be wrong.
-func (a *sessionAgent) cacheTTL(provider config.ProviderConfig) string {
-	if !a.longCache || provider.ID != string(catwalk.InferenceProviderAnthropic) {
+// cacheTTL returns the TTL a turn of sess on model asks its cache markers
+// for: longCacheTTL for a LongCache agent's top-level session on the
+// anthropic provider, else the provider's default. A chief process also
+// runs lead sessions through this agent, and they keep the default. Every
+// other provider does too, including Bedrock, Vercel and other provider
+// IDs on the Anthropic API (MiniMax, custom ones): whether they honour an
+// hour-long TTL is unchecked, and pricing their writes at the hour rate
+// would then be wrong.
+func (a *sessionAgent) cacheTTL(model Model, sess session.Session) string {
+	if !a.longCache || sess.ParentSessionID != "" || model.Model == nil {
+		return ""
+	}
+	if model.ModelCfg.Provider != string(catwalk.InferenceProviderAnthropic) || model.Model.Provider() != anthropic.Name {
 		return ""
 	}
 	return longCacheTTL
 }
 
+// cacheWrite1hInputMultiple is what Anthropic bills a write to an
+// hour-long cache at, as a multiple of the input price. catwalk's write
+// price is the five-minute one (1.25x).
+const cacheWrite1hInputMultiple = 2
+
 // pricedForCacheTTL returns model with its cache write price set for ttl.
-// catwalk's write price is the five-minute one; Anthropic bills writes to
-// an hour-long cache at twice the input price.
 func pricedForCacheTTL(model Model, ttl string) Model {
 	if ttl == longCacheTTL {
-		model.CatwalkCfg.CostPer1MInCached = 2 * model.CatwalkCfg.CostPer1MIn
+		model.CatwalkCfg.CostPer1MInCached = cacheWrite1hInputMultiple * model.CatwalkCfg.CostPer1MIn
 	}
 	return model
 }

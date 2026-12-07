@@ -1052,6 +1052,7 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 	if agentName == config.AgentLead {
 		startedOn = c.leadStartedOn
 	}
+	chief := c.isChief(agentName, depth)
 	result := NewSessionAgent(SessionAgentOptions{
 		admission:            c.admission,
 		runningSteps:         c.runningSteps,
@@ -1071,8 +1072,8 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 		JobEvents:            c.jobEvents,
 		OnIdle:               onIdle,
 		ShellWakes:           shellWakes,
-		LeadWakeBudget:       c.isChief(agentName, depth),
-		LongCache:            c.isChief(agentName, depth),
+		LeadWakeBudget:       chief,
+		LongCache:            chief,
 		BackgroundTasks:      backgroundTasks,
 		StartedOn:            startedOn,
 		OnQuestionsChanged:   c.publishQuestions,
