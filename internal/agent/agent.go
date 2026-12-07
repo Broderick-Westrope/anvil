@@ -578,7 +578,7 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 		if free || exempt {
 			return nil
 		}
-		if suppressed, _ := a.wakeSuppressed.Get(call.SessionID); suppressed ||
+		if suppressed ||
 			a.wakeCount(call.SessionID) >= maxConsecutiveWakes ||
 			// The shell option is about shell jobs: past the exempt
 			// cap, child results follow the ordinary cap and Esc.
