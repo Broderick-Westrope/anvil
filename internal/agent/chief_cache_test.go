@@ -55,9 +55,11 @@ func cacheWritingUsage(t *testing.T, cacheWrite int) func(body []byte) string {
 		if err := json.Unmarshal(body, &req); err != nil {
 			t.Errorf("decode request: %v", err)
 		}
-		written5m, written1h := cacheWrite, 0
+		written5m := cacheWrite
+		written1h := 0
 		if markers := req.markers(); len(markers) > 0 && markers[0]["ttl"] == "1h" {
-			written5m, written1h = 0, cacheWrite
+			written5m = 0
+			written1h = cacheWrite
 		}
 		return fmt.Sprintf(`{"input_tokens":10,"cache_creation_input_tokens":%d,"cache_creation":{"ephemeral_5m_input_tokens":%d,"ephemeral_1h_input_tokens":%d},"output_tokens":0}`,
 			cacheWrite, written5m, written1h)
@@ -105,14 +107,15 @@ func TestTheChiefKeepsItsCacheForAnHour(t *testing.T) {
 			wantSessionCost: fiveMinuteCost,
 		},
 		"chief": {
-			providerID:      "anthropic",
-			chiefProcess:    true,
-			target:          "chief",
-			wantMarker:      map[string]any{"type": "ephemeral", "ttl": "1h"},
-			wantPolicy:      cachePolicyAnthropicEphemeral1h,
-			wantSplit:       map[string]int64{"cache_write_5m_tokens": 0, "cache_write_1h_tokens": cacheWrite},
-			wantWritePrice:  cacheWrite1hInputMultiple * priceInput,
-			wantSessionCost: (cacheWrite*cacheWrite1hInputMultiple*priceInput + 10*priceInput) / 1e6,
+			providerID:   "anthropic",
+			chiefProcess: true,
+			target:       "chief",
+			wantMarker:   map[string]any{"type": "ephemeral", "ttl": "1h"},
+			wantPolicy:   cachePolicyAnthropicEphemeral1h,
+			wantSplit:    map[string]int64{"cache_write_5m_tokens": 0, "cache_write_1h_tokens": cacheWrite},
+			// Anthropic bills 1-hour writes at twice the input price.
+			wantWritePrice:  2 * priceInput,
+			wantSessionCost: (cacheWrite*2*priceInput + 10*priceInput) / 1e6,
 		},
 		"a lead run in the chief's process": {
 			providerID:      "anthropic",
@@ -203,6 +206,40 @@ func TestTheChiefKeepsItsCacheForAnHour(t *testing.T) {
 			}
 			require.NoError(t, json.Unmarshal([]byte(raw), &recorded))
 			require.Equal(t, tt.wantSplit, recorded.Extra)
+		})
+	}
+}
+
+// TestCacheTTLNeedsTheAnthropicProviderAndATopLevelSession checks the
+// gate on its own, since the coordinator test can only reach a provider
+// whose ID and type agree.
+func TestCacheTTLNeedsTheAnthropicProviderAndATopLevelSession(t *testing.T) {
+	t.Parallel()
+	anthropicModel := func(id, providerType string) Model {
+		return Model{
+			Model:    providerModel{provider: providerType, model: "claude"},
+			ModelCfg: config.SelectedModel{Provider: id},
+		}
+	}
+	tests := map[string]struct {
+		longCache bool
+		model     Model
+		parent    string
+		want      string
+	}{
+		"top-level session on anthropic":         {longCache: true, model: anthropicModel("anthropic", "anthropic"), want: longCacheTTL},
+		"agent without LongCache":                {model: anthropicModel("anthropic", "anthropic")},
+		"child session":                          {longCache: true, model: anthropicModel("anthropic", "anthropic"), parent: "chief"},
+		"other provider ID on the Anthropic API": {longCache: true, model: anthropicModel("minimax", "anthropic")},
+		"anthropic ID on another provider type":  {longCache: true, model: anthropicModel("anthropic", "openai-compat")},
+		"bedrock":                                {longCache: true, model: anthropicModel("bedrock", "bedrock")},
+		"no model":                               {longCache: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := &sessionAgent{longCache: tc.longCache}
+			require.Equal(t, tc.want, a.cacheTTL(tc.model, tc.parent))
 		})
 	}
 }
