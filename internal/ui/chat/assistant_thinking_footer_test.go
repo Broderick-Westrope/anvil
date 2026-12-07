@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/message"
@@ -191,4 +192,25 @@ func TestAssistantMessageItemClickTargetGoesWithTheFooter(t *testing.T) {
 
 	require.False(t, item.HandleMouseClick(ansi.MouseLeft, 0, 0),
 		"with no footer, a click on the first line must not be swallowed")
+}
+
+// A click starts a zero-width selection, and highlighting a thinking
+// message's empty content used to draw a blank row above the spinner.
+func TestAssistantMessageItemHighlightKeepsSpinnerHeight(t *testing.T) {
+	t.Parallel()
+
+	sty := styles.TokyoNight()
+	msg := &message.Message{
+		ID:   "m1",
+		Role: message.Assistant,
+		Parts: []message.ContentPart{
+			message.ReasoningContent{Thinking: "still reasoning", StartedAt: testStartedAt},
+		},
+	}
+	item := NewAssistantMessageItem(&sty, msg).(*AssistantMessageItem)
+	before := strings.Count(item.Render(80), "\n")
+
+	item.SetHighlight(0, 5, 0, 5)
+
+	require.Equal(t, before, strings.Count(item.Render(80), "\n"))
 }
