@@ -81,3 +81,9 @@ func TestTheDefaultToolTimeoutIsTenMinutes(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, 10*time.Minute, toolCallTimeout)
 }
+
+func TestRunToolUsesTheDefaultWhenAServerSetsNoLimit(t *testing.T) {
+	err := runAgainst(t, "test-default-limit", "wait", config.MCPConfig{Type: config.MCPHttp})
+
+	require.NoError(t, err, "no tool_timeout means the 10-minute default, not none at all")
+}

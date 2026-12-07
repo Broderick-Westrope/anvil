@@ -621,3 +621,8 @@ func TestABackoffThatRanItsCourseSaysNothingMore(t *testing.T) {
 
 	require.Empty(t, pub.sure, "the notice expires on its own when the wait is over")
 }
+
+func TestTheProbeDelaysDoubleUpToAMinute(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, time.Minute}, defaultNetworkWaitDelays)
+}

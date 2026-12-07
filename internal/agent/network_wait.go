@@ -28,13 +28,20 @@ import (
 // provider is unreachable. The last one repeats for as long as the
 // outage lasts.
 var defaultNetworkWaitDelays = []time.Duration{
-	networkWaitFirstDelay, 2 * networkWaitFirstDelay, 4 * networkWaitFirstDelay, 8 * networkWaitFirstDelay, networkWaitMaxDelay,
+	networkWaitFirstDelay, networkWaitSecondDelay, networkWaitThirdDelay, networkWaitFourthDelay, networkWaitMaxDelay,
 }
 
+// The gaps between probes double up to networkWaitMaxDelay. They're
+// constants so the mutation check treats them like any other pinned
+// constant.
 const (
-	// networkWaitFirstDelay is the first gap between probes, doubling
-	// up to networkWaitMaxDelay.
-	networkWaitFirstDelay = 5 * time.Second
+	networkWaitFirstDelay  = 5 * time.Second
+	networkWaitSecondDelay = 10 * time.Second
+	networkWaitThirdDelay  = 20 * time.Second
+	networkWaitFourthDelay = 40 * time.Second
+)
+
+const (
 	// networkWaitMaxDelay is the longest gap between probes, so a run
 	// resumes within a minute of the network coming back.
 	networkWaitMaxDelay = time.Minute
