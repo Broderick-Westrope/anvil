@@ -37,8 +37,8 @@ func skillQuery(t *testing.T, query string) string {
 
 // insertSkillRows inserts session s1, whose turn rows exercise
 // first_call, tools_changed, a hit and history_shortened, plus summary,
-// title and small rows, a child session and session s3, whose miss has no
-// cache read price. Timestamps are recent so the queries' 7-day filter
+// title and small rows, a child session, session s3, whose miss has no
+// cache read price, and session s4, on a 1-hour cache. Timestamps are recent so the queries' 7-day filter
 // keeps them.
 func insertSkillRows(t *testing.T, q *db.Queries) {
 	t.Helper()
@@ -78,9 +78,22 @@ func insertSkillRows(t *testing.T, q *db.Queries) {
 		r.SessionID = "s3"
 		r.PriceCacheRead = 0
 	}
+	// Session s4 is a chief on a 1-hour cache: a 20-minute gap shouldn't
+	// have expired it, a 70-minute one should.
+	hourFirst := turn("hour-first", 0, "tools-a", 2, 0, 5000)
+	hourInside := turn("hour-inside", 20*60_000, "tools-a", 4, 0, 5000)
+	hourAfter := turn("hour-after", 90*60_000, "tools-a", 6, 0, 5000)
+	for _, r := range []*db.InsertStepUsageParams{&hourFirst, &hourInside, &hourAfter} {
+		r.SessionID = "s4"
+		r.CachePolicy = "anthropic_ephemeral_1h"
+		r.PriceCacheWrite = 6
+	}
 	rows := []db.InsertStepUsageParams{
 		unpricedFirst,
 		unpricedMiss,
+		hourFirst,
+		hourInside,
+		hourAfter,
 		turn("first", 0, "tools-a", 2, 0, 5000),
 		turn("tools", 10_000, "tools-b", 4, 0, 5000),
 		turn("hit", 20_000, "tools-b", 6, 5000, 500),
@@ -156,7 +169,7 @@ func TestSkillClassifySQL(t *testing.T) {
 	insertSkillRows(t, q)
 
 	rows, err := conn.QueryContext(t.Context(), skillQuery(t,
-		"SELECT id, suspected_cause, changes, excess_cost FROM classified WHERE session_id IN ('s1', 's3') AND kind = 'turn'"))
+		"SELECT id, suspected_cause, changes, excess_cost FROM classified WHERE session_id IN ('s1', 's3', 's4') AND kind = 'turn'"))
 	require.NoError(t, err)
 	defer rows.Close()
 	// excess is excess_cost in micro-dollars, or "NULL".
@@ -186,6 +199,10 @@ func TestSkillClassifySQL(t *testing.T) {
 		"unpriced-first": {"first_call", "first_call", "0"},
 		// An unknown read price leaves the excess cost unknown.
 		"unpriced-miss": {"tools_changed", "tools", "NULL"},
+		// 1-hour misses cost the 1-hour write price (6) instead of a read.
+		"hour-first":  {"first_call", "first_call", "0"},
+		"hour-inside": {"unknown_after_restart", "", "28500"},
+		"hour-after":  {"likely_ttl_expired", "", "28500"},
 	}, got)
 }
 
