@@ -298,15 +298,22 @@ HAVING COUNT(*) > 1
 
 The chief's turns ask for a 1-hour cache (`cache_policy =
 'anthropic_ephemeral_1h'`), whose writes cost 2x input against 1.25x for
-5-minute writes. It pays when the reads after 5-60 minute gaps, which a
-5-minute cache would have re-written, save more than the extra on every
-write. `extra_cost` assumes the 5-minute write price is 1.25x input, as
-Anthropic's is. `written_1h` well short of `cache_write` means the API
-didn't apply the TTL to some writes. A small shortfall can also come from
-the split being reported only at the start of a streamed response while
-the total can be updated at its end. A missing `extra` key means the row
-wrote nothing, or its provider reported no split. Leave out the first day after the change: the chief's
-first wake re-writes its whole context at the 1-hour price.
+5-minute writes. It pays when `saved` (reads after 5-60 minute gaps, which
+a 5-minute cache would have re-written) is above `extra_cost` (the extra
+on every write). Caveats:
+
+- `extra_cost` assumes the 5-minute write price is 1.25x input, as
+  Anthropic's is.
+- `saved` is a floor: the gap counts from the previous response, but the
+  cache entry ages from the previous request, so reads after a long
+  response and a gap just under 5 minutes are missed.
+- `written_1h` well short of `cache_write` means the API didn't apply the
+  TTL to some writes. A small shortfall can also come from a streamed
+  response reporting the split at its start and the total at its end. A
+  row with no `extra` key wrote nothing, or its provider reported no
+  split.
+- The chief's first wake after the change re-writes its whole context at
+  the 1-hour price. Raise the window's lower bound past that day.
 
 ```sql
 SELECT COUNT(*) AS turns,
