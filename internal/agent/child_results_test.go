@@ -302,6 +302,26 @@ func TestChildResultsWakeAFewTimesAfterACancel(t *testing.T) {
 	require.NoError(t, wake(21), "user input lifts the cancel")
 }
 
+func TestFailuresBeforeACancelLeaveTheWholeGraceAfterIt(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	a := wakeAgentWith(env, &dispatchModel{}, store, false)
+	failed := childResultWaker(t, env, a, store, sess.ID, jobevents.WakeCapped)
+	completed := childResultWaker(t, env, a, store, sess.ID, jobevents.WakeFree)
+
+	for i := range maxExemptWakes {
+		require.NoError(t, failed(i))
+	}
+	a.Cancel(sess.ID)
+	for i := range maxExemptWakes {
+		require.NoError(t, completed(10+i), "grace wake %d after the cancel", i)
+	}
+	require.ErrorIs(t, completed(20), ErrWakeNotAllowed)
+}
+
 func TestAnotherCancelDoesNotRefillTheWakesAfterACancel(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)

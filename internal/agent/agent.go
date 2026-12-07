@@ -1363,6 +1363,9 @@ func summaryCompletionTokens(usage fantasy.Usage, summaryMessage message.Message
 
 func (a *sessionAgent) Cancel(sessionID string) {
 	unlock := a.lockDispatch(sessionID)
+	if suppressed, _ := a.wakeSuppressed.Get(sessionID); !suppressed {
+		a.exemptWakes.Del(sessionID)
+	}
 	a.wakeSuppressed.Set(sessionID, true)
 	unlock()
 
