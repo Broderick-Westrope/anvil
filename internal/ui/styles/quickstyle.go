@@ -805,9 +805,6 @@ func quickStyle(o quickStyleOpts) Styles {
 	s.Messages.AssistantInfoProvider = subtle
 	s.Messages.AssistantInfoDuration = subtle
 	s.Messages.AssistantCanceled = lipgloss.NewStyle().Foreground(o.fgSubtle).Italic(true)
-	s.Messages.GapRuleLine = base.Foreground(o.separator)
-	s.Messages.GapRuleLabel = muted
-	s.Messages.PromptTime = muted
 
 	// Thinking section styles
 	s.Messages.ThinkingFooterTitle = muted

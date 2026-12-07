@@ -86,13 +86,6 @@ In the TUI, a fork feature (one upstream Crush doesn't have) built as a type tha
 - **Code:** `feature`, `featureHost` (`internal/ui/model/features.go`, `feature_host.go`); `branchSummaryFeature` (`internal/ui/model/branch_summary.go`); `graphicsFeature` (`internal/ui/model/graphics.go`)
 - **Not:** sub-component such as `Chat` or `Attachments`, which `UI` calls directly; feature flag.
 
-## Gap Rule
-
-A full-width rule labelled with the elapsed time ("47 min later", "2 days later · Sun 6 Dec") that the chat shows before a user-role message sent 30 minutes or more after the previous message ended. It is a chat item that can't be focused or highlighted, so selection, copy and drill-in pass over it.
-
-- **Code:** `chat.Timeline` and `gapRuleItem` (`internal/ui/chat/timeline.go`), held per chat as `Chat.timeline`
-- **Not:** a message. It has no row in the database and is rebuilt whenever a session loads.
-
 ## Hook
 
 A user-defined shell command in `anvil.json` that runs before a tool call and can allow, block or rewrite it. Hooks run before permission checks, and on subagents' calls only when they set `subagents: true`.

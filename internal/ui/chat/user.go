@@ -3,7 +3,6 @@ package chat
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -14,7 +13,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	"github.com/Broderick-Westrope/anvil/internal/ui/list"
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // UserMessageItem represents a user message in the chat UI.
@@ -27,19 +25,10 @@ type UserMessageItem struct {
 	attachments *attachments.Renderer
 	message     *message.Message
 	sty         *styles.Styles
-
-	// now is the clock the prompt's timestamp is relative to; nil hides
-	// the timestamp. stamp is the timestamp the cached render shows.
-	now   func() time.Time
-	stamp string
 }
 
-// NewUserMessageItem creates a new UserMessageItem with no timestamp.
+// NewUserMessageItem creates a new UserMessageItem.
 func NewUserMessageItem(sty *styles.Styles, message *message.Message, attachments *attachments.Renderer) MessageItem {
-	return newUserMessageItem(sty, message, attachments, nil)
-}
-
-func newUserMessageItem(sty *styles.Styles, message *message.Message, attachments *attachments.Renderer, now func() time.Time) *UserMessageItem {
 	v := list.NewVersioned()
 	return &UserMessageItem{
 		Versioned:                v,
@@ -49,7 +38,6 @@ func newUserMessageItem(sty *styles.Styles, message *message.Message, attachment
 		attachments:              attachments,
 		message:                  message,
 		sty:                      sty,
-		now:                      now,
 	}
 }
 
@@ -61,7 +49,6 @@ func (m *UserMessageItem) Finished() bool {
 
 // RawRender implements [MessageItem].
 func (m *UserMessageItem) RawRender(width int) string {
-	m.refreshStamp()
 	cappedWidth := cappedMessageWidth(width)
 
 	content, height, ok := m.getCachedRender(cappedWidth)
@@ -93,7 +80,6 @@ func (m *UserMessageItem) RawRender(width int) string {
 		}
 	}
 
-	content = placeStamp(content, m.sty.Messages.PromptTime.Render(m.stamp), cappedWidth)
 	height = lipgloss.Height(content)
 	m.setCachedRender(content, cappedWidth, height)
 	return m.renderHighlighted(content, cappedWidth, height)
@@ -125,7 +111,6 @@ func (m *UserMessageItem) Render(width int) string {
 	// selection drags reflect immediately without invalidating the
 	// cache. Highlight changes are intentionally applied "above" the
 	// prefix cache.
-	m.refreshStamp()
 	useCache := !m.isHighlighted()
 	var key uint64
 	if m.focused {
@@ -151,39 +136,6 @@ func (m *UserMessageItem) Render(width int) string {
 		m.setCachedPrefixedRender(out, width, key)
 	}
 	return out
-}
-
-// refreshStamp drops the cached render when the timestamp's wording has
-// changed since it was rendered, such as "14:02" becoming "Thu 14:02".
-func (m *UserMessageItem) refreshStamp() {
-	var stamp string
-	if m.now != nil && m.message.CreatedAt > 0 {
-		stamp = promptStamp(time.Unix(m.message.CreatedAt, 0), m.now())
-	}
-	if stamp != m.stamp {
-		m.stamp = stamp
-		m.clearCache()
-	}
-}
-
-// placeStamp right-aligns stamp on content's first line within width, or
-// leaves content alone when the stamp would crowd the line's text.
-func placeStamp(content, stamp string, width int) string {
-	stampWidth := ansi.StringWidth(stamp)
-	if stampWidth == 0 {
-		return content
-	}
-	first, rest, multiline := strings.Cut(content, "\n")
-	textWidth := ansi.StringWidth(strings.TrimRight(ansi.Strip(first), " "))
-	if textWidth+promptStampGap+stampWidth > width {
-		return content
-	}
-	first = ansi.Truncate(first, width-stampWidth, "")
-	first += strings.Repeat(" ", width-stampWidth-ansi.StringWidth(first)) + stamp
-	if !multiline {
-		return first
-	}
-	return first + "\n" + rest
 }
 
 // ID implements MessageItem.
