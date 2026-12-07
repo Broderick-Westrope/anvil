@@ -205,3 +205,5 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
+
+replace charm.land/fantasy => "/Users/broderick.westrope/Library/Application Support/wtp/worktrees/github.com-personal/charmbracelet/fantasy/feat/anthropic-cache-ttl"
