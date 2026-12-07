@@ -240,3 +240,42 @@ func TestChatHighlightContent_DragAfterDoubleClickKeepsMarkdown(t *testing.T) {
 		})
 	}
 }
+
+// TestChatHighlightContent_SkipsFinalAnswerRule selects a final answer from
+// the chat's left edge, over its rule, and checks only the Markdown is
+// copied.
+func TestChatHighlightContent_SkipsFinalAnswerRule(t *testing.T) {
+	t.Parallel()
+
+	com := common.DefaultCommon(nil)
+	text := "First **line** of the answer.\n\nSecond line."
+	msg := &message.Message{
+		ID:   "a1",
+		Role: message.Assistant,
+		Parts: []message.ContentPart{
+			message.TextContent{Text: text},
+			message.Finish{Reason: message.FinishReasonEndTurn},
+		},
+	}
+	item := chat.NewAssistantMessageItem(com.Styles, msg)
+
+	c := NewChat(com)
+	c.SetSize(80, 20)
+	c.SetMessages(item)
+	require.Contains(t, item.Render(c.list.Width()), "▎")
+
+	lines := strings.Split(ansi.Strip(item.Render(c.list.Width())), "\n")
+	last := len(lines) - 1
+	endCol := ansi.StringWidth(lines[last])
+
+	c.mouseDownItem, c.mouseDragItem = 0, 0
+	c.mouseDownY, c.mouseDownX = 0, 0
+	c.mouseDragY, c.mouseDragX = last, endCol
+	item.(interface {
+		SetHighlight(startLine, startCol, endLine, endCol int)
+	}).SetHighlight(0, 0, last, endCol)
+
+	got := c.HighlightContent()
+	require.NotContains(t, got, "▎")
+	require.Equal(t, text, got)
+}

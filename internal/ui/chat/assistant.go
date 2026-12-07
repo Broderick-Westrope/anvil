@@ -262,22 +262,40 @@ func (a *AssistantMessageItem) Render(width int) string {
 			return cached
 		}
 	}
-	focused := a.sty.Messages.AssistantFocused.Render()
-	blurred := a.sty.Messages.AssistantBlurred.Render()
+	prefix := assistantPrefix(a.sty, a.message, a.focused)
 	rendered := a.RawRender(width)
 	lines := strings.Split(rendered, "\n")
 	for i, line := range lines {
-		if a.focused {
-			lines[i] = focused + line
-		} else {
-			lines[i] = blurred + line
-		}
+		lines[i] = prefix + line
 	}
 	out := strings.Join(lines, "\n")
 	if useCache {
 		a.setCachedPrefixedRender(out, width, key)
 	}
 	return out
+}
+
+// isFinalAnswer reports whether msg is the one written for the user at the
+// end of a turn: it finished as end_turn and has text. Narration before
+// tool calls, a message still streaming, a canceled or failed one and a
+// compaction summary are not.
+func isFinalAnswer(msg *message.Message) bool {
+	return msg.FinishReason() == message.FinishReasonEndTurn &&
+		msg.MessageType != message.MessageTypeCompaction &&
+		strings.TrimSpace(msg.Content().Text) != ""
+}
+
+// assistantPrefix is the left edge of every line of an assistant message's
+// nodes, so the text and diagram nodes of one message share their rule.
+// Focus wins over the final-answer rule so the selected item stays clear.
+func assistantPrefix(sty *styles.Styles, msg *message.Message, focused bool) string {
+	switch {
+	case focused:
+		return sty.Messages.AssistantFocused.Render()
+	case isFinalAnswer(msg):
+		return sty.Messages.AssistantFinal.Render()
+	}
+	return sty.Messages.AssistantBlurred.Render()
 }
 
 // prefixCacheKey builds the F3 prefixed-render cache key. We pack the
@@ -288,7 +306,8 @@ func (a *AssistantMessageItem) Render(width int) string {
 // section-cache miss caused by a width change. The finish reason is
 // folded in too because it controls the composition of
 // renderMessageContent (e.g. appending the constant "Canceled"
-// string) — that decision lives outside any section's own hash.
+// string) and whether lines get the final-answer rule — those decisions
+// live outside any section's own hash.
 func (a *AssistantMessageItem) prefixCacheKey(cappedWidth int) uint64 {
 	thinkSrc, thinkExtra := a.thinkingKey()
 	contentSrc, contentExtra := a.contentKey()
