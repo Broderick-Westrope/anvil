@@ -78,19 +78,11 @@ func (c *coordinator) SubscribeSessionBusy(ctx context.Context) <-chan pubsub.Ev
 }
 
 func (c *coordinator) publishBusy(sessionID string, busy bool) {
-	c.events.init().busy.PublishMustDeliver(c.eventCtx(), pubsub.UpdatedEvent, SessionBusyChanged{SessionID: sessionID, Busy: busy})
-}
-
-// eventCtx bounds a must-deliver publish by Anvil's lifetime.
-func (c *coordinator) eventCtx() context.Context {
-	if c.lifetime == nil {
-		return context.Background()
-	}
-	return c.lifetime
+	c.events.init().busy.PublishMustDeliver(context.Background(), pubsub.UpdatedEvent, SessionBusyChanged{SessionID: sessionID, Busy: busy})
 }
 
 func (c *coordinator) publishCall(callID, sessionID, parentID string, state session.SubagentCallState) {
-	c.events.init().calls.PublishMustDeliver(c.eventCtx(), pubsub.UpdatedEvent, SubagentCallChanged{
+	c.events.init().calls.PublishMustDeliver(context.Background(), pubsub.UpdatedEvent, SubagentCallChanged{
 		CallID: callID, SessionID: sessionID, ParentID: parentID, State: state,
 	})
 }
@@ -104,7 +96,7 @@ func (c *coordinator) callReleased(tc *taskCall) {
 }
 
 func (c *coordinator) publishQuestion(q session.LeadQuestion) {
-	c.events.init().questions.PublishMustDeliver(c.eventCtx(), pubsub.UpdatedEvent, LeadQuestionChanged{
+	c.events.init().questions.PublishMustDeliver(context.Background(), pubsub.UpdatedEvent, LeadQuestionChanged{
 		QuestionID: q.ID, LeadID: q.LeadSessionID, ChiefID: q.ChiefSessionID, State: q.State,
 	})
 }

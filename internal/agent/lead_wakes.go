@@ -86,9 +86,11 @@ func holdQuestionWakes(ctx context.Context, sessions session.Service, events *jo
 	}
 }
 
-// HoldWake implements Coordinator.
+// HoldWake implements Coordinator. Only the chief's process records held
+// wakes; questions belong to the chief session, so other sessions have none
+// to record.
 func (c *coordinator) HoldWake(ctx context.Context, sessionID string) {
-	if c.chiefMode() && sessionID == c.chiefID() {
+	if c.chiefMode() {
 		holdQuestionWakes(ctx, c.sessions, c.jobEvents, sessionID, c.publishQuestions)
 	}
 }

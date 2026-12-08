@@ -240,6 +240,17 @@ func TestAWakeTheWakerHeldRecordsTheChiefsPendingQuestions(t *testing.T) {
 	require.Equal(t, session.QuestionOpen, f.question(t, id).State)
 }
 
+func TestAProcessThatIsntTheChiefRecordsNoHeldWakes(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	id := f.ask(t, "Which branch?")
+	f.c.cfg.Overrides().ChiefSessionID = ""
+
+	f.c.HoldWake(t.Context(), f.chief.ID)
+
+	require.Zero(t, f.question(t, id).WakeHeldAt)
+}
+
 func TestAShellEventWakesTheChiefWithNoLeadNoticeWaiting(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)
