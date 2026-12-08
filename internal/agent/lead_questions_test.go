@@ -20,6 +20,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
 )
@@ -510,6 +511,23 @@ func TestADismissalTheLeadCantReceiveLeavesTheQuestionOpen(t *testing.T) {
 	q := f.question(t, id)
 	require.Equal(t, session.QuestionOpen, q.State)
 	require.Zero(t, q.ResolvedAt)
+	require.Zero(t, q.AnswerSentAt, "the dismissal was taken back")
+	require.False(t, q.Dismissal)
+}
+
+func TestAnAnswerTheLeadCantReceiveLeavesTheQuestionOpen(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	id := f.ask(t, "Which branch?")
+	markLeadClosed(t, f.env, f.leadID, time.Now())
+
+	resp := f.chiefTool(t, QuestionAnswerToolName, map[string]string{"id": fmt.Sprintf("q%d", id), "text": "Use main."})
+
+	require.True(t, resp.IsError)
+	require.Contains(t, resp.Content, "is closed and can't be resumed")
+	q := f.question(t, id)
+	require.Equal(t, session.QuestionOpen, q.State)
+	require.Zero(t, q.AnswerSentAt, "the answer was taken back")
 }
 
 func TestDismissingAQuestionWithAnAnswerInFlightSendsNothing(t *testing.T) {
@@ -536,16 +554,19 @@ func TestQuestionToolsRefuseQuestionsTheyCantFind(t *testing.T) {
 	tests := map[string]struct {
 		session string
 		id      string
+		text    string
 		want    string
 	}{
-		"not a question ID":        {session: f.chief.ID, id: "branch", want: `"branch" is not a question ID such as q3`},
-		"an unknown question":      {session: f.chief.ID, id: "q999", want: "No question q999 was asked of you."},
-		"another chief's question": {session: other.ID, id: fmt.Sprintf("q%d", id), want: fmt.Sprintf("No question q%d was asked of you.", id)},
+		"not a question ID":        {session: f.chief.ID, id: "branch", text: "x", want: `"branch" is not a question ID such as q3`},
+		"question zero":            {session: f.chief.ID, id: "q0", text: "x", want: `"q0" is not a question ID such as q3`},
+		"an unknown question":      {session: f.chief.ID, id: "q999", text: "x", want: "No question q999 was asked of you."},
+		"another chief's question": {session: other.ID, id: fmt.Sprintf("q%d", id), text: "x", want: fmt.Sprintf("No question q%d was asked of you.", id)},
+		"no answer":                {session: f.chief.ID, id: fmt.Sprintf("q%d", id), text: " ", want: "text is required"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			resp := runTool(t, f.roleTool(t, config.AgentOrchestrator, chiefDepth, QuestionAnswerToolName), tt.session, map[string]string{"id": tt.id, "text": "x"})
+			resp := runTool(t, f.roleTool(t, config.AgentOrchestrator, chiefDepth, QuestionAnswerToolName), tt.session, map[string]string{"id": tt.id, "text": tt.text})
 			require.True(t, resp.IsError)
 			require.Equal(t, tt.want, resp.Content)
 		})
@@ -692,6 +713,23 @@ func TestOnlyTheChiefsProcessAnswersForTheUser(t *testing.T) {
 	require.ErrorIs(t, err, session.ErrChiefReadOnly)
 }
 
+func TestAnAgentWithNoReadCallbackStillMarksAnswersRead(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	id := f.ask(t, "Which branch?")
+	delivery, err := f.c.beginAnswer(t.Context(), id, "Use main.", false, nil)
+	require.NoError(t, err)
+	a := testSessionAgent(f.env, &scriptedModel{}, &scriptedModel{}, "lead").(*sessionAgent)
+
+	_, err = a.createInjectionMessage(t.Context(), f.leadID, "", []message.InjectionContent{{
+		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, Text: "Use main.",
+		QuestionID: id, QuestionSentAt: delivery.sentAt,
+	}})
+
+	require.NoError(t, err)
+	require.Equal(t, session.QuestionAnswered, f.question(t, id).State)
+}
+
 func TestADismissalWhoseResumeFailsBeforeSavingLeavesTheQuestionOpen(t *testing.T) {
 	t.Parallel()
 	f := newLeadQuestionFixture(t)
@@ -813,6 +851,50 @@ func TestThisProcessForgetsQuestionsOnceTheyAreSettled(t *testing.T) {
 	defer f.c.own.mu.Unlock()
 	require.Empty(t, f.c.own.asked, "both notices reached the chief")
 	require.Empty(t, f.c.own.sent, "the answer came back")
+}
+
+func TestForgetSettledKeepsWhatsStillUndeliveredOrInFlight(t *testing.T) {
+	t.Parallel()
+	onRead := &jobevents.ChildResult{Text: "- You answered q1"}
+	// Map order is random: repeating puts q1 before the others at least once.
+	for range 20 {
+		o := &ownQuestions{
+			asked: map[int64]struct{}{7: {}, 8: {}},
+			sent: map[int64]sentAnswer{
+				1: {sentAt: 10, onRead: onRead}, 2: {sentAt: 20}, 3: {sentAt: 30}, 4: {sentAt: 40}, 5: {sentAt: 50},
+			},
+		}
+		undelivered := []session.LeadQuestion{{ID: 7}}
+		inFlight := []session.LeadQuestion{{ID: 3, AnswerSentAt: 30}, {ID: 4, AnswerSentAt: 41}, {ID: 6, AnswerSentAt: 50}}
+
+		o.forgetSettled(undelivered, inFlight)
+
+		require.Equal(t, map[int64]struct{}{7: {}}, o.asked)
+		require.Equal(t, map[int64]sentAnswer{1: {sentAt: 10, onRead: onRead}, 3: {sentAt: 30}}, o.sent,
+			"q1 waits for its update, q3 is in flight, q4's later answer isn't this one")
+	}
+}
+
+// unlistableAnswers fails to list the answers in flight.
+type unlistableAnswers struct{ session.Service }
+
+func (unlistableAnswers) ListInFlightAnswers(context.Context, string) ([]session.LeadQuestion, error) {
+	return nil, errors.New("database is locked")
+}
+
+func TestARecoveryThatCantListAnswersForgetsNothing(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	id := f.ask(t, "Which branch?")
+	_, err := f.c.beginAnswer(t.Context(), id, "Use main.", false, nil)
+	require.NoError(t, err)
+	f.c.sessions = unlistableAnswers{f.env.sessions}
+
+	f.c.recoverQuestions(t.Context())
+
+	f.c.own.mu.Lock()
+	defer f.c.own.mu.Unlock()
+	require.Contains(t, f.c.own.sent, id, "the answer may still be in flight")
 }
 
 // updateTexts are the texts of the update notices queued for sessionID,
@@ -1021,6 +1103,19 @@ func TestAResumeIsRefusedWhenTheLeadCantBeLookedUp(t *testing.T) {
 	require.True(t, resp.IsError, resp.Content)
 	require.Contains(t, resp.Content, "database is locked")
 	require.Zero(t, f.c.background.count(), "nothing was resumed")
+}
+
+// Not parallel: it captures the default logger.
+func TestTheChiefsLookupsLogNothingWhenTheySucceed(t *testing.T) {
+	f := newLeadQuestionFixture(t)
+	f.ask(t, "Which branch?")
+	logs := captureLogs(t)
+
+	f.c.loadChiefCommands(nil)
+	f.c.leadStartedOn(t.Context(), f.leadID)
+	f.c.recoverQuestions(t.Context())
+
+	require.NotContains(t, logs.String(), "level=WARN")
 }
 
 func TestRecoveringQuestionsWithoutANoticeQueueDoesNothing(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 
 	"github.com/stretchr/testify/require"
 )
@@ -197,6 +198,26 @@ func TestTheChiefHearsOfAMessageTheUserSentALead(t *testing.T) {
 	require.Equal(t, fmt.Sprintf("- You messaged %s: skip the windows path", f.handle), updates[0].Text)
 	require.Equal(t, jobevents.WakeNever, updates[0].Wake)
 	require.Equal(t, f.leadID, updates[0].Source)
+}
+
+func TestOnlyALeadsCallTellsTheChiefOfMessages(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	tests := map[string]struct {
+		params subAgentParams
+		want   bool
+	}{
+		"a new lead":           {params: subAgentParams{AgentType: config.AgentLead}, want: true},
+		"a resumed lead":       {params: subAgentParams{Resume: &session.Subagent{AgentType: config.AgentLead}}, want: true},
+		"a lead's specialist":  {params: subAgentParams{AgentType: "fixer"}},
+		"a resumed specialist": {params: subAgentParams{AgentType: config.AgentLead, Resume: &session.Subagent{AgentType: "fixer"}}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, f.c.leadSteersNotice(&taskCall{params: tt.params}, f.leadID) != nil)
+		})
+	}
 }
 
 func TestAMessageTakenBackTellsTheChiefNothing(t *testing.T) {
