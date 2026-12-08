@@ -10,6 +10,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 
 	"github.com/stretchr/testify/require"
@@ -256,4 +257,35 @@ func TestOnlyALeadsMessagesAreToldToItsParent(t *testing.T) {
 
 	queuedResult(t, store, parent.ID)
 	require.Empty(t, updatesFor(store, parent.ID))
+}
+
+func TestOnlyTheUsersDeliveredSteersAreHeard(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{}
+	lease := runningChild(t, c, "child")
+	var heard [][]message.InjectionContent
+	lease.onSteersDelivered = func(steers []message.InjectionContent) { heard = append(heard, steers) }
+	followUp := message.InjectionContent{Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, Text: "keep going"}
+	steer := message.InjectionContent{Source: message.InjectionSourceHuman, Kind: message.InjectionKindSteer, Text: "skip windows"}
+
+	lease.recordDelivered(followUp)
+	require.Empty(t, heard, "a delivery with no steer of the user's is not heard")
+	lease.recordDelivered(followUp, steer)
+	require.Equal(t, [][]message.InjectionContent{{steer}}, heard)
+}
+
+func TestARestoredSteerThatWasntClaimedKeepsWhoSentIt(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{}
+	lease := runningChild(t, c, "child")
+
+	lease.restore([]message.InjectionContent{
+		{Source: message.InjectionSourceHuman, Kind: message.InjectionKindSteer, Text: "skip windows"},
+		{Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, Text: "keep going"},
+	})
+
+	queued := c.SubagentQueuedMessages("child")
+	require.Len(t, queued, 2)
+	require.Equal(t, SteerFromUser, queued[0].From)
+	require.Equal(t, SteerFromChief, queued[1].From)
 }
