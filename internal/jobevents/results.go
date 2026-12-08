@@ -2,6 +2,24 @@ package jobevents
 
 import "slices"
 
+// Wake says whether a child result wakes its idle parent. The values are
+// ordered from least to most freely waking, which the store's checks rely
+// on.
+type Wake int
+
+const (
+	// WakeNever waits for the parent's next turn: a call a human cancelled
+	// or Anvil interrupted.
+	WakeNever Wake = iota
+	// WakeCapped wakes the parent a limited number of times, even past the
+	// shell wake cap and a cancel: a failed call, which a parent could keep
+	// restarting.
+	WakeCapped
+	// WakeFree wakes the parent without using up a wake until a cancel: a
+	// completed call.
+	WakeFree
+)
+
 // ChildResult is the notice of a background subagent call that ended,
 // waiting to reach its parent. The call's subagent_calls row decides
 // which process delivers it; the store only queues it.
@@ -12,9 +30,8 @@ type ChildResult struct {
 	SessionID string
 	// Text is the rendered notice.
 	Text string
-	// Wakes marks a result that wakes an idle parent even past the wake
-	// cap and a cancel: a completed or failed call.
-	Wakes bool
+	// Wake says whether the result wakes an idle parent.
+	Wake Wake
 
 	// ready is false while the result is reserved but not yet rendered.
 	ready   bool
@@ -34,14 +51,16 @@ func (s *Store) ReserveChildResult(callID, sessionID string) {
 }
 
 // CompleteChildResult fills in a reserved result and makes it pending.
-func (s *Store) CompleteChildResult(callID, text string, wakes bool) {
+func (s *Store) CompleteChildResult(callID, text string, wake Wake) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.findResultLocked(callID)
 	if r == nil {
 		return
 	}
-	r.Text, r.Wakes, r.ready = text, wakes, true
+	r.Text = text
+	r.Wake = wake
+	r.ready = true
 	s.signalLocked()
 }
 
@@ -108,9 +127,21 @@ func (s *Store) Holding(sessionID string) bool {
 // wakes it, and nothing holding its notices back, so a wake would deliver
 // it.
 func (s *Store) HasWakingResult(sessionID string) bool {
+	return s.hasPendingResult(sessionID, WakeCapped)
+}
+
+// HasFreeWakingResult reports whether a wake would deliver a pending
+// result that wakes the session without using up a wake.
+func (s *Store) HasFreeWakingResult(sessionID string) bool {
+	return s.hasPendingResult(sessionID, WakeFree)
+}
+
+// hasPendingResult reports whether the session has a pending result that
+// wakes at least as freely as least, and nothing holding its notices back.
+func (s *Store) hasPendingResult(sessionID string, least Wake) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	waking := false
+	found := false
 	for _, r := range s.results {
 		if r.SessionID != sessionID {
 			continue
@@ -118,9 +149,9 @@ func (s *Store) HasWakingResult(sessionID string) bool {
 		if !r.ready {
 			return false
 		}
-		waking = waking || (!r.claimed && r.Wakes)
+		found = found || (!r.claimed && r.Wake >= least)
 	}
-	return waking
+	return found
 }
 
 // ClaimNotices takes up to limit of the session's pending notices for one

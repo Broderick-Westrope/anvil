@@ -234,7 +234,7 @@ func (t *turn) start(ctx context.Context, msgs []message.Message) ([]message.Mes
 	if call.wake {
 		noticeMsg, err := a.deliverNotices(ctx, call.SessionID, t.leaf)
 		if noticeMsg == nil {
-			a.refundWake(call.SessionID, call.wakeExempt)
+			a.refundWake(call.SessionID, call.wakeBudget)
 		}
 		if err != nil {
 			return nil, false, err

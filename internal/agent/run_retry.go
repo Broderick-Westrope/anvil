@@ -298,6 +298,7 @@ func (c *coordinator) resumer(orch SessionAgent, base SessionAgentCall, endpoint
 // injections and run state.
 func withNext(base, next SessionAgentCall) SessionAgentCall {
 	base.Prompt, base.Attachments, base.Injections, base.state = next.Prompt, next.Attachments, next.Injections, next.state
+	base.harnessPrompt = next.harnessPrompt
 	return base
 }
 

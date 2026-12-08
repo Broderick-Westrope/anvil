@@ -25,7 +25,7 @@ func (a *sessionAgent) beginAttempt(ctx context.Context, call SessionAgentCall) 
 	if call.state.acceptedUserID != "" {
 		return a.restoreAttempt(ctx, call.SessionID, call.state)
 	}
-	if !call.wake && !fromHarness(call) {
+	if userTurn(call) {
 		unlock := a.lockDispatch(call.SessionID)
 		a.wakeCounts.Del(call.SessionID)
 		a.exemptWakes.Del(call.SessionID)
@@ -33,6 +33,12 @@ func (a *sessionAgent) beginAttempt(ctx context.Context, call SessionAgentCall) 
 		unlock()
 	}
 	return nil
+}
+
+// userTurn reports whether call starts from the user's input: not a wake,
+// a prompt the harness wrote, or only the harness's own messages.
+func userTurn(call SessionAgentCall) bool {
+	return !call.wake && !call.harnessPrompt && !fromHarness(call)
 }
 
 // fromHarness reports whether a run starts only from the harness's own

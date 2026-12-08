@@ -294,13 +294,20 @@ func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, chil
 		c.jobEvents.DropChildResult(tc.id)
 		return
 	}
-	c.jobEvents.CompleteChildResult(tc.id, notice, stateWakes(state))
+	c.jobEvents.CompleteChildResult(tc.id, notice, stateWake(state))
 }
 
-// stateWakes reports whether a result in state wakes an idle parent: one
-// the parent asked for, not one a human cancelled or Anvil interrupted.
-func stateWakes(state session.SubagentCallState) bool {
-	return state == session.SubagentCallCompleted || state == session.SubagentCallFailed
+// stateWake says whether a result in state wakes an idle parent: one the
+// parent asked for, not one a human cancelled or Anvil interrupted.
+func stateWake(state session.SubagentCallState) jobevents.Wake {
+	switch state {
+	case session.SubagentCallCompleted:
+		return jobevents.WakeFree
+	case session.SubagentCallFailed:
+		return jobevents.WakeCapped
+	default:
+		return jobevents.WakeNever
+	}
 }
 
 // endRowAttempts is how many times a call tries to record its end, and
@@ -482,7 +489,7 @@ func (c *coordinator) writeUnwritten(ctx context.Context, callID string, end unw
 		return
 	}
 	if won {
-		c.jobEvents.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: end.parentID, Text: end.notice, Wakes: stateWakes(end.state)})
+		c.jobEvents.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: end.parentID, Text: end.notice, Wake: stateWake(end.state)})
 	}
 }
 

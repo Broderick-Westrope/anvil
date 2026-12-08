@@ -79,7 +79,7 @@ func TestBackgroundTaskReturnsWhileTheChildRuns(t *testing.T) {
 	close(release)
 	result := queuedResult(t, store, parent.ID)
 	require.Equal(t, "msg-1$$call-1", result.CallID)
-	require.True(t, result.Wakes)
+	require.Equal(t, jobevents.WakeFree, result.Wake)
 	require.True(t, strings.HasPrefix(result.Text, `- Subagent fixer-`), result.Text)
 	require.Contains(t, result.Text, `(fixer, "Fix") completed:`)
 	require.Contains(t, result.Text, "\n  all fixed")
@@ -131,7 +131,7 @@ func TestBackgroundTaskCancelledByHumanDoesNotWake(t *testing.T) {
 	require.Eventually(t, func() bool { return c.CancelSubagent(call.SessionID) }, 5*time.Second, time.Millisecond)
 
 	result := queuedResult(t, store, parent.ID)
-	require.False(t, result.Wakes)
+	require.Equal(t, jobevents.WakeNever, result.Wake)
 	require.Contains(t, result.Text, ") cancelled:")
 	require.Contains(t, result.Text, "Subagent cancelled by human.")
 	require.Eventually(t, func() bool {
@@ -150,7 +150,7 @@ func TestBackgroundTaskFailureWakes(t *testing.T) {
 	_, err := c.runSubAgent(t.Context(), backgroundParams(parent.ID, "call-1", agent))
 	require.NoError(t, err)
 	result := queuedResult(t, store, parent.ID)
-	require.True(t, result.Wakes)
+	require.Equal(t, jobevents.WakeCapped, result.Wake)
 	require.Contains(t, result.Text, ") failed:")
 }
 
@@ -204,7 +204,7 @@ func TestInterruptBackgroundTasksRecordsEachAsInterrupted(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, session.SubagentCallInterrupted, call.State)
 	result := queuedResult(t, store, parent.ID)
-	require.False(t, result.Wakes)
+	require.Equal(t, jobevents.WakeNever, result.Wake)
 	require.Contains(t, result.Text, "interrupted by an Anvil quit, reload or crash")
 
 	resp, err := c.runSubAgent(t.Context(), backgroundParams(parent.ID, "call-2", backingOff))
@@ -299,7 +299,7 @@ func TestBackgroundEndWriteThatKeepsFailingIsRetriedByAdoption(t *testing.T) {
 
 	result := queuedResult(t, store, parent.ID)
 	require.Contains(t, result.Text, "kept", "the real result, not an interrupted notice")
-	require.True(t, result.Wakes)
+	require.Equal(t, jobevents.WakeFree, result.Wake)
 	call, err := env.sessions.GetSubagentCall(t.Context(), "msg-1$$call-1")
 	require.NoError(t, err)
 	require.Equal(t, session.SubagentCallCompleted, call.State)
