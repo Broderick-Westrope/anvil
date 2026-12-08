@@ -160,3 +160,45 @@ func TestTheChatShowsACommandRequestAsTyped(t *testing.T) {
 
 	require.Equal(t, "/build plans/x.md", item.(interface{ SelectionSource() string }).SelectionSource())
 }
+
+func TestOnlyTheChiefWindowSendsACommandRequest(t *testing.T) {
+	t.Parallel()
+	request := `<command_request name="build">plans/x.md</command_request>`
+	tests := map[string]struct {
+		chief     string
+		noSession bool
+		want      string
+	}{
+		"an ordinary window":             {want: "Build plans/x.md."},
+		"a new ordinary window":          {noSession: true, want: "Build plans/x.md."},
+		"another session than the chief": {chief: "sess-chief", want: "Build plans/x.md."},
+		"the chief window":               {chief: "sess-1", want: request},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newChiefCommandFixture(t)
+			f.ws.chief = tt.chief
+			if tt.noSession {
+				f.u.session = nil
+			}
+
+			infos := f.submit("/build plans/x.md")
+
+			require.Empty(t, infos)
+			require.Len(t, f.ws.runs, 1)
+			require.Contains(t, f.ws.runs[0], tt.want)
+		})
+	}
+}
+
+func TestThePaletteUsesTheFirstLoadedCommand(t *testing.T) {
+	t.Parallel()
+	f := newChiefCommandFixture(t)
+	f.u.customCommands = []commands.CustomCommand{chiefWindowCommands[1]}
+
+	infos := f.dialogAction(dialog.ActionRunCustomCommand{Name: "today", Content: "Plan the day."})
+
+	require.Equal(t, []util.InfoMsg{{Type: util.InfoTypeInfo, Msg: "This runs in an ordinary Anvil window, not the chief's"}}, infos)
+	require.Empty(t, f.ws.runs)
+}
