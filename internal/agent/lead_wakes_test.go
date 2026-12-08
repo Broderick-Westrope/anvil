@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"sync/atomic"
 	"testing"
@@ -112,6 +113,29 @@ func TestOnlyAWakesFirstDeliveryCharges(t *testing.T) {
 	require.Equal(t, map[string]int{"lead-a": 1, "lead-b": 1}, counts, "one wake for each lead whose notice it claimed")
 }
 
+func TestAWakeChargesEachLeadOnceAndNeverForANoticeThatDoesntWake(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	a := chiefWakeAgent(env, &dispatchModel{}, store)
+	var questionsChanged atomic.Int32
+	a.onQuestionsChanged = func(context.Context, []int64) { questionsChanged.Add(1) }
+
+	leadNotice(store, sess.ID, "lead-a")
+	leadNotice(store, sess.ID, "lead-a")
+	store.AddChildResult(jobevents.ChildResult{
+		CallID: "quiet-" + sess.ID, Kind: jobevents.ResultUpdate, SessionID: sess.ID, Source: "lead-c",
+		Text: "- update from lead-c", Wake: jobevents.WakeNever,
+	})
+	require.NoError(t, wake(t, a, sess.ID))
+
+	counts, _ := a.leadWakes.Get(sess.ID)
+	require.Equal(t, map[string]int{"lead-a": 1}, counts)
+	require.Zero(t, questionsChanged.Load(), "no question was delivered")
+}
+
 func TestAPausedQueueHoldsTheChiefsWakes(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)
@@ -170,6 +194,20 @@ func TestUnpausingTheChiefsQueueTriggersTheWaker(t *testing.T) {
 	require.Equal(t, f.chief.ID, <-triggered)
 }
 
+func TestOnlyUnpausingTheChiefsQueueTriggersTheWaker(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	triggered := make(chan string, 3)
+	f.c.onIdle = func(id string) { triggered <- id }
+	other, err := f.env.sessions.Create(t.Context(), "Other", t.TempDir())
+	require.NoError(t, err)
+
+	f.c.SetQueuePaused(f.chief.ID, true)
+	f.c.SetQueuePaused(other.ID, false)
+
+	require.Empty(t, triggered)
+}
+
 func TestAWakeTheWakerHeldRecordsTheChiefsPendingQuestions(t *testing.T) {
 	t.Parallel()
 	f := newLeadQuestionFixture(t)
@@ -183,4 +221,21 @@ func TestAWakeTheWakerHeldRecordsTheChiefsPendingQuestions(t *testing.T) {
 	f.c.HoldWake(t.Context(), f.chief.ID)
 	require.NotZero(t, f.question(t, id).WakeHeldAt)
 	require.Equal(t, session.QuestionOpen, f.question(t, id).State)
+}
+
+func TestAShellEventWakesTheChiefWithNoLeadNoticeWaiting(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
+	require.NoError(t, err)
+	store, owners := newJobEventsStore()
+	owners.set("J01", sess.ID)
+	model := &dispatchModel{}
+	a := chiefWakeAgent(env, model, store)
+	a.shellWakes = func() bool { return true }
+
+	store.JobCompleted(completedJob("J01", sess.ID), "tail")
+
+	require.NoError(t, wake(t, a, sess.ID), "no lead's budget is spent")
+	require.Equal(t, 1, model.promptCount())
 }
