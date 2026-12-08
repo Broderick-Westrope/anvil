@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -103,6 +104,18 @@ func TestLeadCloseRefuses(t *testing.T) {
 			markLeadClosed(t, f.env, f.leadID, time.Now())
 			return fmt.Sprintf("Lead %s is already closed", f.handle), func() {}
 		}},
+		"a lead another process runs": {setup: func(t *testing.T, f *leadQuestionFixture) (string, func()) {
+			require.NoError(t, f.env.sessions.CreateSubagentCall(t.Context(), session.SubagentCall{
+				ID: "msg-9$$call-9", SessionID: f.leadID, Kind: session.SubagentCallResume, Background: true,
+				State: session.SubagentCallRunning, InstanceID: "other", Pid: os.Getppid(),
+			}))
+			return fmt.Sprintf("Subagent %s is running in the background in another Anvil process", f.handle), func() {}
+		}},
+		"a lead whose model is gone": {setup: func(t *testing.T, f *leadQuestionFixture) (string, func()) {
+			_, err := f.env.conn.ExecContext(t.Context(), `UPDATE subagents SET model = 'gone' WHERE session_id = ?`, f.leadID)
+			require.NoError(t, err)
+			return fmt.Sprintf("subagent_id %q can't be resumed: its model", f.handle), func() {}
+		}},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -117,6 +130,43 @@ func TestLeadCloseRefuses(t *testing.T) {
 			resp := runTool(t, f.chiefLeadTool(t, LeadCloseToolName), f.chief.ID, map[string]string{"handle": handle})
 			require.True(t, resp.IsError, resp.Content)
 			require.Contains(t, resp.Content, want)
+			require.NotContains(t, resp.Content, "Closing lead")
+		})
+	}
+}
+
+func TestLeadCloseFailsWhenTheLeadCantBeLookedUp(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	f.c.sessions = unreadableLeads{f.env.sessions}
+	ctx := context.WithValue(t.Context(), tools.SessionIDContextKey, f.chief.ID)
+	ctx = context.WithValue(ctx, tools.MessageIDContextKey, "msg-close")
+
+	_, err := f.chiefLeadTool(t, LeadCloseToolName).Run(ctx, fantasy.ToolCall{
+		ID: "call-close", Name: LeadCloseToolName, Input: fmt.Sprintf(`{"handle":%q}`, f.handle),
+	})
+
+	require.ErrorContains(t, err, "database is locked")
+	require.Zero(t, f.c.background.count(), "nothing was resumed")
+}
+
+func TestCloseOutcome(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		state    session.SubagentCallState
+		closed   bool
+		blocking []int64
+		want     string
+	}{
+		"closed":      {state: session.SubagentCallCompleted, closed: true, want: "Lead h is closed."},
+		"questions":   {state: session.SubagentCallCompleted, blocking: []int64{3, 4}, want: "Lead h stays open: questions q3, q4 came up during the close or are still open. Close it again once they're settled."},
+		"failed":      {state: session.SubagentCallFailed, want: "Lead h stays open: the close failed."},
+		"interrupted": {state: session.SubagentCallInterrupted, want: "Lead h stays open: the close was interrupted."},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, closeOutcome("h", tt.state, tt.closed, tt.blocking))
 		})
 	}
 }

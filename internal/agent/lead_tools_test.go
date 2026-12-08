@@ -200,6 +200,46 @@ func TestLeadToolsShortenTextWithoutSplittingACharacter(t *testing.T) {
 	require.Contains(t, list, strings.Repeat("y", 199)+"...")
 }
 
+func TestCutBytesKeepsWholeCharacters(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		s    string
+		n    int
+		want string
+	}{
+		"fits exactly":           {s: "abc", n: 3, want: "abc"},
+		"cut inside a character": {s: "aé", n: 2, want: "a"},
+		"no character starts":    {s: "\x80\x80\x80", n: 2, want: ""},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, cutBytes(tt.s, tt.n))
+		})
+	}
+}
+
+func TestSnippetWidensToWholeCharacters(t *testing.T) {
+	t.Parallel()
+	x79 := strings.Repeat("x", 79)
+	tests := map[string]struct {
+		text string
+		loc  []int
+		want string
+	}{
+		// The context starts and ends one byte inside the é.
+		"start inside a character":    {text: "é" + x79 + "hit", loc: []int{81, 84}, want: "é" + x79 + "hit"},
+		"end inside a character":      {text: "hit" + x79 + "é", loc: []int{0, 3}, want: "hit" + x79 + "é"},
+		"text starting mid-character": {text: "\x80hit", loc: []int{1, 4}, want: "\x80hit"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, snippet(tt.text, tt.loc))
+		})
+	}
+}
+
 func TestSessionReadCentresOnAMessage(t *testing.T) {
 	t.Parallel()
 	f := newLeadQuestionFixture(t)
