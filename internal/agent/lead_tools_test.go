@@ -279,6 +279,16 @@ func TestSessionReadCentresOnTheOldestMessage(t *testing.T) {
 	require.Contains(t, got, "--- pos=0 message="+msgs[0].ID)
 }
 
+func TestSessionReadSaysWhenALeadHasNoMessages(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	_, err := f.env.conn.ExecContext(t.Context(), `DELETE FROM messages WHERE session_id = ?`, f.leadID)
+	require.NoError(t, err)
+
+	got := f.leadTool(t, SessionReadToolName, map[string]any{"handle": "@" + f.handle})
+	require.Equal(t, "Lead "+f.handle+" has no messages yet.", got)
+}
+
 func TestSearchResult(t *testing.T) {
 	t.Parallel()
 	hits := func(n int) []string {
@@ -348,6 +358,39 @@ func TestSessionSearchLeavesOutClosedLeadsUnlessAsked(t *testing.T) {
 			require.Regexp(t, tt.want, f.leadTool(t, SessionSearchToolName, tt.input))
 		})
 	}
+}
+
+func TestSessionSearchCarriesOnPastEachLeadItSkips(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	docs, _ := f.startLead(t, "tidy the docs", "Tidy the docs")
+	markLeadClosed(t, f.env, f.leadID, time.Now())
+
+	tests := map[string]map[string]any{
+		"past a closed lead":              {"pattern": "tidy"},
+		"past a lead the glob leaves out": {"pattern": "tidy", "handle": "tidy-*", "include_closed": true},
+	}
+	for name, input := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Regexp(t, `^`+docs+` message=\S+ pos=0 user: tidy the docs\n$`, f.leadTool(t, SessionSearchToolName, input))
+		})
+	}
+}
+
+func TestSessionSearchCarriesOnPastEachPartItSkips(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	_, err := f.env.messages.Create(t.Context(), f.leadID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{
+			message.TextContent{Text: "listing files"},
+			message.ToolCall{ID: "tc-1", Name: "bash", Input: `{"command":"ls files"}`, Finished: true},
+		},
+	})
+	require.NoError(t, err)
+
+	got := f.leadTool(t, SessionSearchToolName, map[string]any{"pattern": "files", "kind": "tool_call"})
+	require.Regexp(t, `^\S+ message=\S+ pos=2 tool_call: bash \{"command":"ls files"\}\n$`, got)
 }
 
 func TestSessionSearchScansOnlyEachLeadsNewestMessages(t *testing.T) {

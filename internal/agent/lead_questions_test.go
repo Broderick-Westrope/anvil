@@ -151,19 +151,28 @@ func newLeadQuestionFixture(t *testing.T) *leadQuestionFixture {
 	require.NoError(t, err)
 	c.cfg.Overrides().ChiefSessionID = chief.ID
 
-	task, err := c.taskTool(t.Context(), config.AgentOrchestrator, chiefDepth)
-	require.NoError(t, err)
-	resp := runTaskTool(t, task, chief.ID, TaskParams{Prompt: "fix it", SubagentType: config.AgentLead, Description: "Fix the leak"})
-	require.False(t, resp.IsError, resp.Content)
-	queuedResult(t, store, chief.ID)
-	require.Eventually(t, func() bool { return c.background.count() == 0 }, 5*time.Second, time.Millisecond)
-	handle := strings.TrimPrefix(subagentIDFooter.FindString(resp.Content), "\n\nsubagent_id: ")
-	sub, err := env.sessions.GetSubagentByHandle(t.Context(), chief.ID, handle)
-	require.NoError(t, err)
-	return &leadQuestionFixture{
+	f := &leadQuestionFixture{
 		c: c, env: env, store: store, chief: chief, leadModel: leadModel,
-		leadID: sub.SessionID, handle: handle, questions: env.sessions,
+		questions: env.sessions,
 	}
+	f.handle, f.leadID = f.startLead(t, "fix it", "Fix the leak")
+	return f
+}
+
+// startLead starts a lead briefed with prompt, waits for its first turn
+// to finish and returns its handle and session ID.
+func (f *leadQuestionFixture) startLead(t *testing.T, prompt, description string) (string, string) {
+	t.Helper()
+	task, err := f.c.taskTool(t.Context(), config.AgentOrchestrator, chiefDepth)
+	require.NoError(t, err)
+	resp := runTaskTool(t, task, f.chief.ID, TaskParams{Prompt: prompt, SubagentType: config.AgentLead, Description: description})
+	require.False(t, resp.IsError, resp.Content)
+	queuedResult(t, f.store, f.chief.ID)
+	require.Eventually(t, func() bool { return f.c.background.count() == 0 }, 5*time.Second, time.Millisecond)
+	handle := strings.TrimPrefix(subagentIDFooter.FindString(resp.Content), "\n\nsubagent_id: ")
+	sub, err := f.env.sessions.GetSubagentByHandle(t.Context(), f.chief.ID, handle)
+	require.NoError(t, err)
+	return handle, sub.SessionID
 }
 
 var toolCallSeq = struct {
