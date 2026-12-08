@@ -1,0 +1,109 @@
+package cmd
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/Broderick-Westrope/anvil/internal/db"
+	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
+)
+
+// runRoot runs the root command's RunE with args on a command of its own,
+// so flag values don't carry over between tests, against a global data
+// directory of its own.
+func runRoot(t *testing.T, globalData string, args ...string) error {
+	t.Helper()
+	t.Setenv("ANVIL_GLOBAL_DATA", globalData)
+	c := &cobra.Command{}
+	c.Flags().String("session", "", "")
+	c.Flags().Bool("continue", false, "")
+	c.Flags().Bool("there", false, "")
+	c.Flags().Bool("chief", false, "")
+	c.Flags().Bool("fresh", false, "")
+	c.Flags().String("cwd", "", "")
+	require.NoError(t, c.ParseFlags(args))
+	c.SetContext(t.Context())
+	return rootCmd.RunE(c, nil)
+}
+
+func TestRootRefusesWhatItCantStart(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	missing := filepath.Join(t.TempDir(), "missing")
+	tests := map[string]struct {
+		args []string
+		want string
+	}{
+		"--there alone":             {args: []string{"--there"}, want: "--there requires --session or --continue"},
+		"--fresh alone":             {args: []string{"--fresh"}, want: "using --fresh requires --chief"},
+		"a missing --cwd":           {args: []string{"--cwd", missing}, want: "failed to change directory: chdir " + missing},
+		"--chief with a file --cwd": {args: []string{"--chief", "--cwd", file}, want: "can't move the chief to " + file + ": not a directory"},
+		"--chief with a missing --cwd": {
+			args: []string{"--chief", "--cwd", missing},
+			want: "can't move the chief to " + missing + ": not a directory",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			err := runRoot(t, t.TempDir(), tc.args...)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+func TestRootChiefRefusesWhileAnotherHoldsTheLease(t *testing.T) {
+	globalData := t.TempDir()
+	lease, err := takeChiefLease(globalData)
+	require.NoError(t, err)
+	t.Cleanup(lease.release)
+
+	err = runRoot(t, globalData, "--chief")
+
+	require.ErrorIs(t, err, errChiefRunning)
+}
+
+func TestRootChiefOpensTheMarkedChiefInItsDirectory(t *testing.T) {
+	globalData := t.TempDir()
+	t.Setenv("ANVIL_GLOBAL_DATA", globalData)
+	gone := filepath.Join(t.TempDir(), "gone")
+	conn, err := db.ConnectGlobal(t.Context())
+	require.NoError(t, err)
+	sessions := session.NewService(db.New(conn), conn)
+	_, err = sessions.CreateChiefSession(t.Context(), chiefTitle, gone)
+	require.NoError(t, err)
+	_, err = sessions.Create(t.Context(), "other", t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, db.ReleaseGlobal())
+
+	err = runRoot(t, globalData, "--chief")
+
+	require.EqualError(t, err, "the chief session's working directory no longer exists: "+gone+
+		"\nUse anvil --chief --cwd <dir> to move the chief session to another directory")
+	data, err := os.ReadFile(filepath.Join(globalData, "chief.json"))
+	require.NoError(t, err)
+	var holder chiefHolder
+	require.NoError(t, json.Unmarshal(data, &holder))
+	require.Equal(t, os.Getpid(), holder.Pid)
+	require.Equal(t, gone, holder.WorkingDir)
+}
+
+func TestResolveChiefSessionMovesTheChiefToCwd(t *testing.T) {
+	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
+	dir := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	want, err := filepath.EvalSymlinks(dir)
+	require.NoError(t, err)
+
+	sess, err := resolveChiefSession(t.Context(), chiefFlags{chief: true, cwd: link})
+
+	require.NoError(t, err)
+	require.Equal(t, want, sess.WorkingDir)
+	require.NotEmpty(t, sess.ID)
+}
