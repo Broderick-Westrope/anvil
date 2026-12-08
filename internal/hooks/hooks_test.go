@@ -788,7 +788,7 @@ func TestParseStdoutClaudeCodeFormat(t *testing.T) {
 func TestRunnerIsolatedEnv(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", "pane-1")
 	hookCfg := config.HookConfig{
-		Command: `root=$(cat | sed 's/.*"root_session_id":"\([^"]*\)".*/\1/'); printf '{"decision":"allow","context":"%s %s %s"}' "$ANVIL_ROOT_SESSION_ID" "$root" "${HERDR_PANE_ID:-none}"`,
+		Command: `root=$(jq -r .root_session_id); printf '{"decision":"allow","context":"%s %s %s"}' "$ANVIL_ROOT_SESSION_ID" "$root" "${HERDR_PANE_ID:-none}"`,
 	}
 	tests := map[string]struct {
 		isolated bool
