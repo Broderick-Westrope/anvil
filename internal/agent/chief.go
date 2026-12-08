@@ -71,10 +71,6 @@ var (
 // errChiefDelegatesToLeads refuses the chief anything but a lead.
 const errChiefDelegatesToLeads = "the chief delegates only to leads; start a lead instead"
 
-// forcedBackgroundNote starts the result of a lead's task call made
-// without run_in_background.
-const forcedBackgroundNote = "Leads always run in the background, so run_in_background was set for this call."
-
 // isChief reports whether agentName at depth is the chief: the top-level
 // orchestrator of a chief process.
 func (c *coordinator) isChief(agentName string, depth int) bool {

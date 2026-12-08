@@ -271,11 +271,7 @@ func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAge
 		c.finishInBackground(callCtx, tc, child, entry)
 	}()
 
-	var note string
-	if params.ForceBackground {
-		note = forcedBackgroundNote + "\n\n"
-	}
-	return fantasy.NewTextResponse(note + fmt.Sprintf(
+	return fantasy.NewTextResponse(fmt.Sprintf(
 		"Started subagent %s in the background. Its result will arrive as a notice on its own; don't poll, sleep or redo its work while waiting.\n\nsubagent_id: %s",
 		tc.handle, tc.handle,
 	)), nil

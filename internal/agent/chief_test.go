@@ -470,7 +470,6 @@ func TestLeadsAlwaysRunInTheBackground(t *testing.T) {
 			started := runTaskTool(t, task, chief.ID, TaskParams{Prompt: "p", SubagentType: config.AgentLead, Description: "Fix the leak", RunInBackground: tt.background})
 			require.False(t, started.IsError, started.Content)
 			require.Contains(t, started.Content, "in the background")
-			require.NotContains(t, started.Content, forcedBackgroundNote, "the chief's task has no run_in_background to override")
 			queuedResult(t, store, chief.ID)
 			require.Eventually(t, func() bool { return c.background.count() == 0 }, 5*time.Second, time.Millisecond)
 
@@ -478,7 +477,6 @@ func TestLeadsAlwaysRunInTheBackground(t *testing.T) {
 			resumed := runTaskTool(t, task, chief.ID, TaskParams{Prompt: "again", Resume: handle, Description: "Fix the leak", RunInBackground: tt.background})
 			require.False(t, resumed.IsError, resumed.Content)
 			require.Contains(t, resumed.Content, "in the background")
-			require.NotContains(t, resumed.Content, forcedBackgroundNote)
 			queuedResult(t, store, chief.ID)
 		})
 	}

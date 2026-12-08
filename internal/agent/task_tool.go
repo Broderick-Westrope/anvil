@@ -121,17 +121,16 @@ func (c *coordinator) runTask(callerName string, callerDepth int) func(context.C
 		)
 
 		return c.runSubAgent(ctx, subAgentParams{
-			Agent:           agent,
-			AgentType:       params.SubagentType,
-			Depth:           targetDepth,
-			SessionID:       sessionID,
-			AgentMessageID:  agentMessageID,
-			ToolCallID:      call.ID,
-			Prompt:          params.Prompt,
-			SessionTitle:    params.Description,
-			Background:      params.RunInBackground || forced,
-			ForceBackground: forced,
-			Lead:            req.lead,
+			Agent:          agent,
+			AgentType:      params.SubagentType,
+			Depth:          targetDepth,
+			SessionID:      sessionID,
+			AgentMessageID: agentMessageID,
+			ToolCallID:     call.ID,
+			Prompt:         params.Prompt,
+			SessionTitle:   params.Description,
+			Background:     params.RunInBackground || forced,
+			Lead:           req.lead,
 		})
 	}
 }
@@ -246,18 +245,17 @@ func (c *coordinator) resumeSubagent(ctx context.Context, callerName string, cal
 	slog.Info("Resuming subagent", "subagent_id", sub.Handle, "agent", sub.AgentType, "depth", depth)
 	forced := sub.AgentType == config.AgentLead && !params.RunInBackground
 	return c.runSubAgent(ctx, subAgentParams{
-		Agent:           agent,
-		AgentType:       sub.AgentType,
-		Depth:           sub.Depth,
-		SessionID:       sessionID,
-		AgentMessageID:  agentMessageID,
-		ToolCallID:      call.ID,
-		Prompt:          params.Prompt,
-		SessionTitle:    params.Description,
-		Resume:          &sub,
-		Background:      params.RunInBackground || forced,
-		ForceBackground: forced,
-		resumeOptions:   opts,
+		Agent:          agent,
+		AgentType:      sub.AgentType,
+		Depth:          sub.Depth,
+		SessionID:      sessionID,
+		AgentMessageID: agentMessageID,
+		ToolCallID:     call.ID,
+		Prompt:         params.Prompt,
+		SessionTitle:   params.Description,
+		Resume:         &sub,
+		Background:     params.RunInBackground || forced,
+		resumeOptions:  opts,
 	})
 }
 

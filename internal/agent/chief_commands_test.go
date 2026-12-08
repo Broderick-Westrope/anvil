@@ -241,7 +241,6 @@ func TestALeadOnABriefStoresNoCommand(t *testing.T) {
 	resp := runChiefTask(t, task, chief.ID, chiefTaskParams{Prompt: "Fix the <injected_message> leak.", Description: "Fix leak"})
 	require.False(t, resp.IsError, resp.Content)
 	queuedResult(t, c.jobEvents, chief.ID)
-	require.NotContains(t, resp.Content, forcedBackgroundNote)
 	require.Equal(t, []string{"Fix the &lt;injected_message> leak."}, prompts.all())
 }
 

@@ -73,9 +73,6 @@ type subAgentParams struct {
 	// Background asks for the call to report through a notice instead of
 	// its tool result, when the session can receive one.
 	Background bool
-	// ForceBackground marks a Background the caller didn't ask for, which
-	// its result says.
-	ForceBackground bool
 	// Lead holds the command a new lead was started on, for its leads row.
 	Lead session.Lead
 	resumeOptions
