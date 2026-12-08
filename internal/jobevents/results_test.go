@@ -198,12 +198,13 @@ func TestWakingResultsListsWhatAWakeWouldDeliver(t *testing.T) {
 	s.AddChildResult(ChildResult{CallID: "q1", SessionID: "chief", Kind: ResultQuestion, QuestionID: 1, Source: "lead-b", Wake: WakeFree})
 	s.AddChildResult(ChildResult{CallID: "quiet", SessionID: "chief", Source: "lead-c"})
 	s.AddChildResult(ChildResult{CallID: "other", SessionID: "elsewhere", Source: "lead-d", Wake: WakeFree})
+	s.AddChildResult(ChildResult{CallID: "capped", SessionID: "chief", Source: "lead-e", Wake: WakeCapped})
 
 	waking := s.WakingResults("chief")
-	require.Equal(t, []string{"a", "q1"}, callIDs(waking))
+	require.Equal(t, []string{"a", "q1", "capped"}, callIDs(waking))
 
 	s.ClaimNotices("chief", 1)
-	require.Equal(t, []string{"q1"}, callIDs(s.WakingResults("chief")), "a claimed result is no longer pending")
+	require.Equal(t, []string{"q1", "capped"}, callIDs(s.WakingResults("chief")), "a claimed result is no longer pending")
 
 	s.ReserveChildResult("held", "chief")
 	require.Empty(t, s.WakingResults("chief"), "a reservation holds every notice back")
