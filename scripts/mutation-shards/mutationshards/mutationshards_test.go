@@ -74,11 +74,15 @@ func TestEachShardExcludesExactlyTheOtherShardsFiles(t *testing.T) {
 
 func TestSplitIsBalancedAndCoversEveryFile(t *testing.T) {
 	t.Parallel()
+	// Unsorted, and named so that name order isn't size order: a split
+	// that didn't sort by size, or didn't add up each shard's lines,
+	// would deal them differently.
 	files := []mutationshards.File{
-		{Path: "x/a.go", Added: 300},
-		{Path: "x/b.go", Added: 200},
-		{Path: "x/c.go", Added: 150},
-		{Path: "x/d.go", Added: 100},
+		{Path: "x/w.go", Added: 100},
+		{Path: "x/z.go", Added: 300},
+		{Path: "x/v.go", Added: 90},
+		{Path: "x/x.go", Added: 150},
+		{Path: "x/y.go", Added: 200},
 	}
 	shards := mutationshards.Split(files, 3)
 	var load []int
@@ -91,8 +95,17 @@ func TestSplitIsBalancedAndCoversEveryFile(t *testing.T) {
 		}
 		load = append(load, total)
 	}
-	require.Equal(t, []int{300, 200, 250}, load)
+	require.Equal(t, []int{300, 290, 250}, load)
 	require.Len(t, seen, len(files))
+}
+
+func TestBlankLinesInTheChangedFilesAreSkipped(t *testing.T) {
+	t.Parallel()
+	var out, errOut bytes.Buffer
+	in := "300\tinternal/agent/a.go\n\n300\tinternal/agent/b.go\n"
+	code := mutationshards.Run([]string{"list", "300", "internal/agent"}, strings.NewReader(in), &out, &errOut)
+	require.Zero(t, code, errOut.String())
+	require.Equal(t, `["internal/agent:1/2","internal/agent:2/2"]`+"\n", out.String())
 }
 
 func TestBadInputFails(t *testing.T) {
