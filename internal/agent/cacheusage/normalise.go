@@ -109,10 +109,10 @@ func Normalise(providerType string, reported fantasy.Usage, meta fantasy.Provide
 // openai-compat (openai DefaultStreamUsageFunc); the openai-compat key is
 // checked as a fallback.
 func extraFields(meta fantasy.ProviderMetadata) map[string]json.RawMessage {
-	if m, ok := meta[anthropic.Name].(*anthropic.UsageMetadata); ok && m != nil {
+	if m, ok := meta[anthropic.Name].(*anthropic.ProviderMetadata); ok && m != nil {
 		return map[string]json.RawMessage{
-			"cache_write_5m_tokens": json.RawMessage(strconv.FormatInt(m.CacheWrite5mTokens, 10)),
-			"cache_write_1h_tokens": json.RawMessage(strconv.FormatInt(m.CacheWrite1hTokens, 10)),
+			"cache_write_5m_tokens": json.RawMessage(strconv.FormatInt(m.CacheCreation5mTokens, 10)),
+			"cache_write_1h_tokens": json.RawMessage(strconv.FormatInt(m.CacheCreation1hTokens, 10)),
 		}
 	}
 	for _, key := range []string{openai.Name, openaicompat.Name} {

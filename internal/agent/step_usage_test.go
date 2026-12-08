@@ -234,7 +234,7 @@ func TestGetCacheControlOptions(t *testing.T) {
 		require.Len(t, opts, 3)
 		for _, name := range []string{anthropic.Name, bedrock.Name, vercel.Name} {
 			require.Equal(t, &anthropic.ProviderCacheControlOptions{
-				CacheControl: anthropic.CacheControl{Type: "ephemeral", TTL: ttl},
+				CacheControl: anthropic.CacheControl{Type: "ephemeral", TTL: anthropic.CacheTTL(ttl)},
 			}, opts[name], name)
 		}
 	}

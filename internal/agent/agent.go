@@ -966,14 +966,14 @@ func (a *sessionAgent) getCacheControlOptions(ttl string) fantasy.ProviderOption
 	opts := make(fantasy.ProviderOptions, len(anthropicCacheProviders))
 	for _, name := range anthropicCacheProviders {
 		opts[name] = &anthropic.ProviderCacheControlOptions{
-			CacheControl: anthropic.CacheControl{Type: "ephemeral", TTL: ttl},
+			CacheControl: anthropic.CacheControl{Type: "ephemeral", TTL: anthropic.CacheTTL(ttl)},
 		}
 	}
 	return opts
 }
 
 // longCacheTTL is the cache TTL of a session agent built with LongCache.
-const longCacheTTL = "1h"
+const longCacheTTL = string(anthropic.CacheTTL1h)
 
 // cacheTTL returns the TTL a turn on model, in a session with parent
 // parentSessionID, asks its cache markers for: longCacheTTL for a

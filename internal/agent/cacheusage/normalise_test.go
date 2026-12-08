@@ -293,7 +293,7 @@ func TestNormaliseRecordsAnthropicCacheWritesByTTL(t *testing.T) {
 
 	reported := fantasy.Usage{InputTokens: 10, CacheCreationTokens: 300}
 	meta := fantasy.ProviderMetadata{
-		anthropic.Name: &anthropic.UsageMetadata{CacheWrite5mTokens: 100, CacheWrite1hTokens: 200},
+		anthropic.Name: &anthropic.ProviderMetadata{CacheCreation5mTokens: 100, CacheCreation1hTokens: 200},
 	}
 
 	tokens, raw := Normalise("anthropic", reported, meta)
