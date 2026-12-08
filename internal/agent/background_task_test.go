@@ -94,6 +94,22 @@ func TestBackgroundTaskReturnsWhileTheChildRuns(t *testing.T) {
 	require.NotZero(t, call.FinishedAt)
 }
 
+func TestAForcedBackgroundCallSaysSo(t *testing.T) {
+	t.Parallel()
+	c, _, parent, store := newBackgroundCoordinator(t)
+	agent := newMockAgent(testProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		return agentResultWithText("done"), nil
+	})
+	params := backgroundParams(parent.ID, "call-1", agent)
+	params.ForceBackground = true
+
+	resp, err := c.runSubAgent(t.Context(), params)
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(resp.Content, forcedBackgroundNote+"\n\nStarted subagent "), resp.Content)
+	queuedResult(t, store, parent.ID)
+	require.Eventually(t, func() bool { return c.background.count() == 0 }, 5*time.Second, time.Millisecond)
+}
+
 func TestBackgroundTaskOutlivesTheToolCall(t *testing.T) {
 	t.Parallel()
 	c, _, parent, store := newBackgroundCoordinator(t)
