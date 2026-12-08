@@ -14,7 +14,7 @@
   - The chief's tools for reading leads without interrupting them.
   - Busy checks, so running leads don't lock the chief's model controls.
   - Starting a lead on a slash command (`task` with `command` and `arguments`), so leads can follow `/build` and the user's other commands. Commands typed in the chief window become leads, except user-only and chief-follow ones.
-  - What the TUI doc (`plans/design-2026-12-07-chief-and-leads-tui.md`) needs from this layer:
+  - What the TUI doc (`plans/completed/design-2026-12-07-chief-and-leads-tui.md`) needs from this layer:
     - `SubagentCallChanged`, `LeadQuestionChanged` and `SessionBusyChanged` events, published with `PublishMustDeliver` (details in the TUI doc);
     - on a question, the answer in flight and its send time, set by `question_answer` and cleared when the follow-up comes back unread;
     - `question_answer` refusing a question that already has an answer in flight;
@@ -32,7 +32,7 @@
     - it checks `sqlite_master` for the new tables first, so a database no chief-aware Anvil has migrated still works;
     - frontmatter keys: `user_only: true` on `wrap`, `today` and `shutdown`; `chief: follow` on `sitrep`; `interactive: true` on `grill`.
 - Out:
-  - The TUI (header chips, pop-out Leads panel, steer composer), which is in `plans/design-2026-12-07-chief-and-leads-tui.md`, stacked on this one.
+  - The TUI (header chips, pop-out Leads panel, steer composer), which is in `plans/completed/design-2026-12-07-chief-and-leads-tui.md`, stacked on this one.
   - A server or client/server mode. Needing the same chief from any window is the trigger to build one (see Risks).
   - A working directory per lead. Leads share the chief's, as the user's sessions do today from `~/dev/topics`. Build it when a lead is seen needing its repo's LSP, memory file or permission scope.
   - Background specialists under a lead. Phase 1 excludes them.

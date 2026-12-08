@@ -5,7 +5,7 @@
 - a pop-out Leads panel on ctrl+x, grouped by urgency;
 - lead questions shown in full in the chief's chat, with a toast only when a question is actually left for him or a lead fails.
 
-Inside a lead, the message composer becomes the main composer: an address line, a next-step/interrupt badge, multi-line input, and queued messages he can take back or delete. This sits on top of `plans/design-2026-12-06-chief-and-leads.md`.
+Inside a lead, the message composer becomes the main composer: an address line, a next-step/interrupt badge, multi-line input, and queued messages he can take back or delete. This sits on top of `plans/completed/design-2026-12-06-chief-and-leads.md`.
 
 **Problem:** In the spike's first version, leads looked like any other subagent. The only overview was a sidebar section the user never opens, and what a lead was doing felt detached from the interface. The message box inside a subagent is a one-line input that looks unlike the main composer: no multi-line input, no visible delivery mode, and queued messages shown only as a count. (Background: topics hub `tooling/notes.md` § T43; mockups `tooling/mockups/orchestrator-ui/index.html`; spike branch `spike/main-session`.)
 
@@ -254,7 +254,7 @@ The UI also refreshes once on session load and whenever the panel opens.
 - [ ] **Background tracking:** a lead started without `run_in_background` in its input shows as a running background call and updates when it ends. With no background calls running, background tracking runs no queries.
 
 **Context Files:**
-- `plans/design-2026-12-06-chief-and-leads.md`: the agent side, its lead and question data, and the events this doc adds to it.
+- `plans/completed/design-2026-12-06-chief-and-leads.md`: the agent side, its lead and question data, and the events this doc adds to it.
 - `internal/ui/AGENTS.md`, `docs/adr/0003-ui-complexity.md`: feature routing.
 - `internal/ui/model/features.go`, `feature_host.go`: feature surfaces and host methods.
 - `internal/ui/model/header.go`, `sidebar.go`, `ui.go`: `drawHeader`, `renderBreadcrumb`, the drill-in handler, `activeChatArea`, key dispatch order and compact layout.
