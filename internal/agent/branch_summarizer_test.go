@@ -20,7 +20,7 @@ func TestOrchestratorPromptOmitsBranchSummarizers(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, c.agentConfigs, "plugsum")
 
-	p, err := c.buildPrompt(config.AgentOrchestrator, c.agentConfigs[config.AgentOrchestrator])
+	p, err := c.buildPrompt(config.AgentOrchestrator, c.agentConfigs[config.AgentOrchestrator], orchestratorDepth)
 	require.NoError(t, err)
 	built, err := p.Build(t.Context(), reloadTestProvider, reloadTestModel, c.cfg)
 	require.NoError(t, err)

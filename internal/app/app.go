@@ -641,6 +641,9 @@ func (app *App) InitOrchestratorAgent(ctx context.Context) error {
 	app.jobWaker.setAgent(app.AgentCoordinator)
 	app.reviewCompleter.set(app.AgentCoordinator)
 	setupSubscriber(app.eventsCtx, app.serviceEventsWG, "subagent-steers", app.AgentCoordinator.SubscribeSubagentEvents, app.events)
+	setupSubscriber(app.eventsCtx, app.serviceEventsWG, "subagent-calls", app.AgentCoordinator.SubscribeSubagentCalls, app.events)
+	setupSubscriber(app.eventsCtx, app.serviceEventsWG, "lead-questions", app.AgentCoordinator.SubscribeLeadQuestions, app.events)
+	setupSubscriber(app.eventsCtx, app.serviceEventsWG, "session-busy", app.AgentCoordinator.SubscribeSessionBusy, app.events)
 	return nil
 }
 

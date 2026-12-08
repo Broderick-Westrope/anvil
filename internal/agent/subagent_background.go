@@ -72,7 +72,7 @@ type backgroundCalls struct {
 	byCall map[string]*backgroundCall
 	// unwritten holds the ends of calls whose rows still say running
 	// because recording the end failed; adoption writes them.
-	unwritten map[string]unwrittenEnd
+	unwritten map[string]callEnd
 }
 
 func (b *backgroundCalls) add(call *backgroundCall) error {
@@ -178,13 +178,17 @@ func (c *coordinator) BackgroundRequester(sessionID string) string {
 }
 
 // backgroundAvailable reports whether sessionID can run a task call in
-// the background: a top-level session in a process that can wake it.
-func (c *coordinator) backgroundAvailable(ctx context.Context, sessionID string) bool {
+// the background: a top-level session in a process that can wake it. It
+// fails when sessionID can't be loaded.
+func (c *coordinator) backgroundAvailable(ctx context.Context, sessionID string) (bool, error) {
 	if !c.canWake() {
-		return false
+		return false, nil
 	}
 	sess, err := c.sessions.Get(ctx, sessionID)
-	return err == nil && sess.Conversational()
+	if err != nil {
+		return false, fmt.Errorf("load session %s: %w", sessionID, err)
+	}
+	return sess.Conversational(), nil
 }
 
 // canWake reports whether this process can wake sessions to deliver
@@ -211,15 +215,15 @@ func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAge
 	// values: session, message and permission context.
 	callCtx, cancelCall := context.WithCancelCause(context.WithoutCancel(ctx))
 	entry.cancel = cancelCall
-	lease, refusal := c.acquireOrFollowUp(ctx, tc, child.ID, cancelCall)
+	lease, refusal, err := c.acquireOrFollowUp(ctx, tc, child.ID, cancelCall)
 	if lease == nil {
 		cancelCall(nil)
-		return refusal, nil
+		return refusal, err
 	}
 	tc.lease = lease
 	// Registered only once it holds the child, so a resume that became a
 	// follow-up, or waited for another call, never counts as running.
-	err := c.background.add(entry)
+	err = c.background.add(entry)
 	if err != nil {
 		c.leases.release(lease)
 		cancelCall(nil)
@@ -228,6 +232,7 @@ func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAge
 	stopOnExit := context.AfterFunc(c.lifetime, func() { cancelCall(errAnvilExiting) })
 	release := func() {
 		c.leases.release(lease)
+		c.callReleased(tc)
 		stopOnExit()
 		cancelCall(nil)
 		c.background.remove(tc.id)
@@ -236,7 +241,8 @@ func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAge
 		entry.closeDone()
 	}
 
-	if !child.Existing {
+	created := !child.Existing
+	if created {
 		_, err = c.sessions.CreateTaskSession(callCtx, child.ID, child.ParentID, child.Title)
 		if err != nil {
 			release()
@@ -247,6 +253,12 @@ func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAge
 	tc.background = true
 	err = c.recordTaskCall(callCtx, tc, child.ID, kind)
 	if err != nil {
+		if created {
+			// Nothing records the session yet, so nothing could resume it.
+			if delErr := c.sessions.Delete(callCtx, child.ID); delErr != nil {
+				slog.Warn("Failed to delete a subagent session that failed to start", "session", child.ID, "error", delErr)
+			}
+		}
 		release()
 		return fantasy.NewTextErrorResponse(fmt.Sprintf("Failed to start subagent: %s", err)), nil
 	}
@@ -259,7 +271,11 @@ func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAge
 		c.finishInBackground(callCtx, tc, child, entry)
 	}()
 
-	return fantasy.NewTextResponse(fmt.Sprintf(
+	var note string
+	if params.ForceBackground {
+		note = forcedBackgroundNote + "\n\n"
+	}
+	return fantasy.NewTextResponse(note + fmt.Sprintf(
 		"Started subagent %s in the background. Its result will arrive as a notice on its own; don't poll, sleep or redo its work while waiting.\n\nsubagent_id: %s",
 		tc.handle, tc.handle,
 	)), nil
@@ -283,18 +299,24 @@ func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, chil
 	// error into a tool error and never returns one itself.
 	resp, _ := tc.response(err, handedOff)
 	state := backgroundState(err, resp)
-	notice := childNotice(tc.handle, entry.AgentType, entry.Description, state, resp.Content)
-	won, err := c.endBackgroundRow(ctx, tc, state, notice)
+	tc.endState = state
+	end := callEnd{
+		state: state, notice: childNotice(tc.handle, entry.AgentType, entry.Description, state, resp.Content),
+		parentID: tc.params.SessionID, childID: child.ID, handle: tc.handle,
+		closeLead: tc.params.closeLead, lastQuestion: tc.params.lastQuestion,
+	}
+	won, notice, err := c.endBackgroundRow(ctx, tc.id, end)
 	if err != nil {
 		// Kept for adoption to write later, rather than holding the
 		// parent's notices or losing the result.
-		c.background.keepUnwritten(tc.id, unwrittenEnd{state: state, notice: notice, parentID: tc.params.SessionID})
+		c.background.keepUnwritten(tc.id, end)
 	}
 	if !won {
 		c.jobEvents.DropChildResult(tc.id)
 		return
 	}
-	c.jobEvents.CompleteChildResult(tc.id, notice, stateWake(state))
+	c.publishCall(tc.id, child.ID, tc.params.SessionID, state)
+	c.jobEvents.CompleteChildResult(tc.id, child.ID, notice, stateWake(state))
 }
 
 // stateWake says whether a result in state wakes an idle parent: one the
@@ -317,10 +339,11 @@ const (
 	defaultEndRowDelay = time.Second
 )
 
-// endBackgroundRow records how the call ended, and reports whether this
-// process still owned it. A failed write is retried a few times; the
-// error it returns when none lands leaves the row running.
-func (c *coordinator) endBackgroundRow(ctx context.Context, tc *taskCall, state session.SubagentCallState, notice string) (bool, error) {
+// endBackgroundRow records how the call callID ended, and reports whether
+// this process still owned it and the notice it stored. A failed write is
+// retried a few times; the error it returns when none lands leaves the row
+// running.
+func (c *coordinator) endBackgroundRow(ctx context.Context, callID string, end callEnd) (bool, string, error) {
 	ctx = context.WithoutCancel(ctx)
 	var err error
 	for attempt := range endRowAttempts {
@@ -330,37 +353,45 @@ func (c *coordinator) endBackgroundRow(ctx context.Context, tc *taskCall, state 
 		}
 		writeCtx, cancel := context.WithTimeout(ctx, subagentCostTimeout)
 		var won bool
-		won, err = c.sessions.EndBackgroundSubagentCall(writeCtx, tc.id, c.instanceID, state, notice)
+		var stored string
+		won, stored, err = c.endCallRow(writeCtx, callID, end)
 		cancel()
 		if err != nil {
-			slog.Warn("Failed to record the end of a background task call", "call", tc.id, "attempt", attempt+1, "error", err)
+			slog.Warn("Failed to record the end of a background task call", "call", callID, "attempt", attempt+1, "error", err)
 			continue
 		}
 		if !won {
-			slog.Warn("Background task call was adopted by another Anvil process; dropping its notice", "call", tc.id)
+			slog.Warn("Background task call was adopted by another Anvil process; dropping its notice", "call", callID)
 		}
-		return won, nil
+		return won, stored, nil
 	}
-	return false, err
+	return false, end.notice, err
 }
 
-// unwrittenEnd is how a call ended when its row couldn't record it.
-type unwrittenEnd struct {
-	state    session.SubagentCallState
-	notice   string
-	parentID string
+// callEnd is how a background call ended, which its row records, kept
+// when the row couldn't record it.
+type callEnd struct {
+	state             session.SubagentCallState
+	notice            string
+	parentID, childID string
+	// handle names the call's subagent; closeLead marks a lead_close
+	// call, whose end also closes the lead, with lastQuestion as in
+	// resumeOptions.
+	handle       string
+	closeLead    bool
+	lastQuestion int64
 }
 
-func (b *backgroundCalls) keepUnwritten(callID string, end unwrittenEnd) {
+func (b *backgroundCalls) keepUnwritten(callID string, end callEnd) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.unwritten == nil {
-		b.unwritten = make(map[string]unwrittenEnd)
+		b.unwritten = make(map[string]callEnd)
 	}
 	b.unwritten[callID] = end
 }
 
-func (b *backgroundCalls) takeUnwritten(callID string) (unwrittenEnd, bool) {
+func (b *backgroundCalls) takeUnwritten(callID string) (callEnd, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	end, ok := b.unwritten[callID]
@@ -431,12 +462,16 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 	if !c.canWake() {
 		return
 	}
+	c.recoverQuestions(ctx)
 	calls, err := c.sessions.ListPendingBackgroundCalls(ctx)
 	if err != nil {
 		slog.Warn("Failed to list background task calls to adopt", "error", err)
 		return
 	}
 	for _, call := range calls {
+		if !c.adopts(ctx, call.ParentSessionID) {
+			continue
+		}
 		// A live call owns a running row: one in a live process, but in
 		// this process only while registered. An unregistered row of this
 		// process is an orphan, such as after a failed end-of-call write.
@@ -473,23 +508,43 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 			// it; the next pass sees how it ended.
 			continue
 		}
+		c.publishCall(call.ID, call.SessionID, call.ParentSessionID, session.SubagentCallInterrupted)
 		c.rollUpChildCost(ctx, call.SessionID, call.ID)
 		c.jobEvents.AddChildResult(jobevents.ChildResult{CallID: call.ID, SessionID: call.ParentSessionID, Text: notice})
 	}
 }
 
+// adopts reports whether this process queues or adopts the calls of
+// parentID. Only the chief's process does for the chief, and the chief's
+// process does for no other top-level session, which it never runs.
+func (c *coordinator) adopts(ctx context.Context, parentID string) bool {
+	if !c.chiefMode() {
+		return session.RefuseChiefWrite(ctx, c.sessions, false, parentID) == nil
+	}
+	if parentID == c.chiefID() {
+		return true
+	}
+	parent, err := c.sessions.Get(ctx, parentID)
+	if err != nil {
+		slog.Warn("Failed to load a background task call's parent", "session", parentID, "error", err)
+		return false
+	}
+	return !parent.Conversational()
+}
+
 // writeUnwritten records the end of this process's call that it failed to
 // record when the call ended, and queues its real notice. A failure keeps
 // it for the next pass.
-func (c *coordinator) writeUnwritten(ctx context.Context, callID string, end unwrittenEnd) {
-	won, err := c.sessions.EndBackgroundSubagentCall(ctx, callID, c.instanceID, end.state, end.notice)
+func (c *coordinator) writeUnwritten(ctx context.Context, callID string, end callEnd) {
+	won, notice, err := c.endCallRow(ctx, callID, end)
 	if err != nil {
 		slog.Warn("Failed again to record the end of a background task call", "call", callID, "error", err)
 		c.background.keepUnwritten(callID, end)
 		return
 	}
 	if won {
-		c.jobEvents.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: end.parentID, Text: end.notice, Wake: stateWake(end.state)})
+		c.publishCall(callID, end.childID, end.parentID, end.state)
+		c.jobEvents.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: end.parentID, Source: end.childID, Text: notice, Wake: stateWake(end.state)})
 	}
 }
 

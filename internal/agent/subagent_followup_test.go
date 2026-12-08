@@ -177,8 +177,12 @@ func TestRunningElsewhereOnlyCountsThisChildsLiveCallsInOtherProcesses(t *testin
 				require.NoError(t, err)
 			}
 
-			got := c.runningElsewhere(t.Context(), childID, "fixer-1")
-			require.Equal(t, tt.refused, got != "", got)
+			err := c.runningElsewhere(t.Context(), childID, "fixer-1")
+			if tt.refused {
+				require.ErrorIs(t, err, ErrRunningElsewhere)
+			} else {
+				require.NoError(t, err)
+			}
 		})
 	}
 }

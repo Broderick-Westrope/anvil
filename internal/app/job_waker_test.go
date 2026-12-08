@@ -26,6 +26,19 @@ type fakeWakeAgent struct {
 	before func(sessionID string) // Runs before eligible is checked.
 	tries  []string
 	wakes  []string
+	holds  []string
+}
+
+func (f *fakeWakeAgent) HoldWake(_ context.Context, sessionID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.holds = append(f.holds, sessionID)
+}
+
+func (f *fakeWakeAgent) held() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.holds
 }
 
 func (f *fakeWakeAgent) RunWake(_ context.Context, sessionID string, eligible func() bool) (*fantasy.AgentResult, error) {
@@ -211,6 +224,31 @@ func TestJobWaker_NavigatingBlocks(t *testing.T) {
 	require.Zero(t, tries)
 }
 
+func TestJobWaker_TellsTheAgentWhenTheComposerHoldsAWake(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		open, hasDraft, navigating bool
+		want                       []string
+	}{
+		"a draft":           {open: true, hasDraft: true, want: []string{topSession}},
+		"branch navigation": {open: true, navigating: true, want: []string{topSession}},
+		"an idle composer":  {open: true},
+		"a closed session":  {},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newWakerFixture(t)
+			f.waker.SetComposerState(topSession, tc.open, tc.hasDraft, tc.navigating)
+			f.complete("J-top", topSession)
+
+			f.checkNow(t, topSession)
+
+			require.Equal(t, tc.want, f.agent.held())
+		})
+	}
+}
+
 func TestJobWaker_EligibilityRecheckedAtWake(t *testing.T) {
 	t.Parallel()
 	f := newWakerFixture(t)
@@ -333,6 +371,8 @@ func (p *pausedWakeAgent) RunWake(ctx context.Context, _ string, _ func() bool) 
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
+
+func (*pausedWakeAgent) HoldWake(context.Context, string) {}
 
 func TestJobWaker_ShutdownCancelsWakeBlockedBehindPause(t *testing.T) {
 	t.Parallel()

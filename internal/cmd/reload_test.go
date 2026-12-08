@@ -83,6 +83,29 @@ func TestFinishReloadOrder(t *testing.T) {
 		r.out.String())
 }
 
+func TestFinishReloadPassesChief(t *testing.T) {
+	t.Parallel()
+	r := &reloadRecorder{}
+	deps := r.deps()
+	deps.chief = true
+	require.NoError(t, finishReload(testReloadRequest(), deps))
+
+	require.Equal(t, []string{"--chief", "--data-dir", "/data dir", "--debug", "--yolo=full"}, r.execed.args)
+}
+
+func TestFinishReloadReleasesTheChiefLeaseBeforeExec(t *testing.T) {
+	t.Parallel()
+	r := &reloadRecorder{}
+	deps := r.deps()
+	deps.chief = true
+	deps.releaseChief = func() { r.steps = append(r.steps, "release chief") }
+
+	require.NoError(t, finishReload(testReloadRequest(), deps))
+
+	require.Equal(t, []string{"close:clean", "cleanup", "release chief", "exec"}, r.steps,
+		"the new process takes the lease before the old one exits on Windows")
+}
+
 func TestFinishReloadEnv(t *testing.T) {
 	t.Parallel()
 	r := &reloadRecorder{}

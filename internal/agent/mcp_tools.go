@@ -20,12 +20,15 @@ type mcpListing struct {
 	// routed lists every server in the route map, in name order, so a
 	// direct-name call can be matched to its server.
 	routed []string
+	// withheld holds the servers the agent's role withholds, whose
+	// instructions would point it at tools it can't reach.
+	withheld []string
 }
 
 // mcpInstructions joins the instructions of connected MCP servers in name
-// order, leaving out catalogue servers (search results carry theirs). The
-// order is fixed so the system prompt is identical across runs and its
-// prompt cache stays valid.
+// order, leaving out catalogue servers (search results carry theirs) and
+// those the agent's role withholds. The order is fixed so the system
+// prompt is identical across runs and its prompt cache stays valid.
 func mcpInstructions(listing mcpListing) string {
 	states := toolsmcp.GetStates()
 	var instructions strings.Builder
@@ -34,7 +37,7 @@ func mcpInstructions(listing mcpListing) string {
 		if server.State != toolsmcp.StateConnected {
 			continue
 		}
-		if listing.catalogue[name] {
+		if listing.catalogue[name] || slices.Contains(listing.withheld, name) {
 			continue
 		}
 		if s := server.Client.InitializeResult().Instructions; s != "" {
@@ -85,7 +88,7 @@ func (m agentMCPTools) wrap(agentTools []fantasy.AgentTool) []fantasy.AgentTool 
 // listed returns the MCP tools that go in the agent's tool list, unwrapped:
 // those of servers not routed through the catalogue.
 func (m agentMCPTools) listed() ([]fantasy.AgentTool, mcpListing) {
-	listing := mcpListing{catalogue: map[string]bool{}}
+	listing := mcpListing{catalogue: map[string]bool{}, withheld: m.access.deniedMCPServers}
 	if m.routes == nil {
 		return nil, listing
 	}

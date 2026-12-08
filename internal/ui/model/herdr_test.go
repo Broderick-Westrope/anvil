@@ -29,6 +29,8 @@ type herdrWorkspace struct {
 	failPending bool
 }
 
+func (herdrWorkspace) ChiefSessionID() string { return "" }
+
 func (w *herdrWorkspace) AgentIsReady() bool { return w.ready }
 func (w *herdrWorkspace) AgentIsBusy() bool  { return w.busy }
 

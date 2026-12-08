@@ -167,6 +167,8 @@ type navigationWorkspace struct {
 	failMove bool
 }
 
+func (navigationWorkspace) ChiefSessionID() string { return "" }
+
 func (w *navigationWorkspace) AgentIsBusy() bool              { return w.busy }
 func (w *navigationWorkspace) AgentIsSessionBusy(string) bool { return w.busy }
 func (w *navigationWorkspace) AgentCancel(string)             { w.cancels++ }

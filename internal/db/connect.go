@@ -138,7 +138,7 @@ func connectToPath(ctx context.Context, dbPath string) (*sql.DB, error) {
 		return nil, fmt.Errorf("failed to initialize goose: %w", err)
 	}
 
-	if err := goose.Up(conn, "migrations"); err != nil {
+	if err := goose.Up(conn, "migrations", goose.WithAllowMissing()); err != nil {
 		conn.Close()
 		slog.Error("Failed to apply migrations", "error", err)
 		return nil, fmt.Errorf("failed to apply migrations: %w", err)
@@ -207,7 +207,7 @@ func OpenAndMigrateSource(ctx context.Context, sourcePath string) (*sql.DB, erro
 		return nil, fmt.Errorf("failed to initialize goose: %w", err)
 	}
 
-	if err := goose.Up(sourceDB, "migrations"); err != nil {
+	if err := goose.Up(sourceDB, "migrations", goose.WithAllowMissing()); err != nil {
 		sourceDB.Close()
 		return nil, fmt.Errorf("failed to apply migrations to source: %w", err)
 	}

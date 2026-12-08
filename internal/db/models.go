@@ -48,6 +48,40 @@ type BackgroundJobEvent struct {
 	CreatedAt int64         `json:"created_at"`
 }
 
+type ChiefSession struct {
+	ID        int64  `json:"id"`
+	SessionID string `json:"session_id"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+type Lead struct {
+	SessionID       string        `json:"session_id"`
+	ChiefSessionID  string        `json:"chief_session_id"`
+	Command         string        `json:"command"`
+	Arguments       string        `json:"arguments"`
+	CommandLocation string        `json:"command_location"`
+	Interactive     int64         `json:"interactive"`
+	CreatedAt       int64         `json:"created_at"`
+	ClosedAt        sql.NullInt64 `json:"closed_at"`
+	ViewedAt        sql.NullInt64 `json:"viewed_at"`
+}
+
+type LeadQuestion struct {
+	ID             int64         `json:"id"`
+	LeadSessionID  string        `json:"lead_session_id"`
+	ChiefSessionID string        `json:"chief_session_id"`
+	Body           string        `json:"body"`
+	State          string        `json:"state"`
+	Proposal       string        `json:"proposal"`
+	Answer         string        `json:"answer"`
+	AnswerSentAt   sql.NullInt64 `json:"answer_sent_at"`
+	Dismissal      int64         `json:"dismissal"`
+	WakeHeldAt     sql.NullInt64 `json:"wake_held_at"`
+	CreatedAt      int64         `json:"created_at"`
+	ResolvedAt     sql.NullInt64 `json:"resolved_at"`
+	NotifiedAt     sql.NullInt64 `json:"notified_at"`
+}
+
 type McpOauthClient struct {
 	ServerName   string         `json:"server_name"`
 	ServerUrl    string         `json:"server_url"`

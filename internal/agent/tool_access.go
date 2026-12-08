@@ -14,6 +14,10 @@ type toolAccess struct {
 	allowedTools  []string
 	disabledTools []string
 	allowedMCP    map[string][]string
+	// deniedTools and deniedMCPServers are withheld from the agent's role
+	// whatever its config says.
+	deniedTools      []string
+	deniedMCPServers []string
 }
 
 // newToolAccess returns the access rules for agent. An invalid
@@ -34,7 +38,7 @@ func newToolAccess(agent config.Agent, opts *config.Options) (toolAccess, error)
 // job tools come with bash, because bash can move any command to the
 // background, unless the filter excludes them by name ("!job_kill").
 func (a toolAccess) allowsTool(name string) bool {
-	if slices.Contains(a.disabledTools, name) {
+	if slices.Contains(a.disabledTools, name) || slices.Contains(a.deniedTools, name) {
 		return false
 	}
 	if config.FilterAllows(a.allowedTools, name) {
@@ -58,6 +62,9 @@ func (a toolAccess) allowsCatalogueTool(name string) bool {
 // the MCP server. A nil AllowedMCP allows everything; otherwise the server
 // must be listed, with either no tools (all of them) or this tool.
 func (a toolAccess) allowsMCPTool(server, tool string) bool {
+	if slices.Contains(a.deniedMCPServers, server) {
+		return false
+	}
 	if a.allowedMCP == nil {
 		return true
 	}
@@ -68,6 +75,9 @@ func (a toolAccess) allowsMCPTool(server, tool string) bool {
 // allowsMCPServer reports whether the agent may use the MCP server at
 // all: AllowedMCP is nil or lists the server.
 func (a toolAccess) allowsMCPServer(server string) bool {
+	if slices.Contains(a.deniedMCPServers, server) {
+		return false
+	}
 	if a.allowedMCP == nil {
 		return true
 	}

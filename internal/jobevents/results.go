@@ -20,12 +20,35 @@ const (
 	WakeFree
 )
 
-// ChildResult is the notice of a background subagent call that ended,
-// waiting to reach its parent. The call's subagent_calls row decides
-// which process delivers it; the store only queues it.
+// ResultKind is what a ChildResult reports, which also decides what
+// claims it for delivery.
+type ResultKind string
+
+const (
+	// ResultChild is a background subagent call that ended, claimed by its
+	// subagent_calls row.
+	ResultChild ResultKind = ""
+	// ResultQuestion is a lead's question to the chief, claimed by its
+	// lead_questions row.
+	ResultQuestion ResultKind = "question"
+	// ResultUpdate is an update for this process's session alone, with no
+	// row to claim.
+	ResultUpdate ResultKind = "update"
+)
+
+// ChildResult is the notice of a background subagent call that ended, or
+// of another kind of child notice, waiting to reach its parent. The row
+// behind it decides which process delivers it; the store only queues it.
 type ChildResult struct {
-	// CallID is the task call's ID, which is also its row's ID.
+	// CallID identifies the notice: for a call, the task call's ID, which
+	// is also its row's ID.
 	CallID string
+	Kind   ResultKind
+	// QuestionID is a ResultQuestion's lead_questions row.
+	QuestionID int64
+	// Source is the child session the notice comes from, which wake
+	// budgets count per.
+	Source string
 	// SessionID is the parent session the notice is for.
 	SessionID string
 	// Text is the rendered notice.
@@ -50,17 +73,16 @@ func (s *Store) ReserveChildResult(callID, sessionID string) {
 	s.results = append(s.results, &ChildResult{CallID: callID, SessionID: sessionID})
 }
 
-// CompleteChildResult fills in a reserved result and makes it pending.
-func (s *Store) CompleteChildResult(callID, text string, wake Wake) {
+// CompleteChildResult fills in a reserved result from the child session
+// source and makes it pending.
+func (s *Store) CompleteChildResult(callID, source, text string, wake Wake) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.findResultLocked(callID)
 	if r == nil {
 		return
 	}
-	r.Text = text
-	r.Wake = wake
-	r.ready = true
+	r.Source, r.Text, r.Wake, r.ready = source, text, wake, true
 	s.signalLocked()
 }
 
@@ -152,6 +174,26 @@ func (s *Store) hasPendingResult(sessionID string, least Wake) bool {
 		found = found || (!r.claimed && r.Wake >= least)
 	}
 	return found
+}
+
+// WakingResults returns the session's pending results that wake it, oldest
+// first, or none while something holds its notices back.
+func (s *Store) WakingResults(sessionID string) []ChildResult {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var waking []ChildResult
+	for _, r := range s.results {
+		if r.SessionID != sessionID {
+			continue
+		}
+		if !r.ready {
+			return nil
+		}
+		if !r.claimed && r.Wake >= WakeCapped {
+			waking = append(waking, *r)
+		}
+	}
+	return waking
 }
 
 // ClaimNotices takes up to limit of the session's pending notices for one

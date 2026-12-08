@@ -8,6 +8,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 )
 
 // loadSessionMsg is a message indicating that a session, its transcript and
@@ -55,12 +56,19 @@ func (msg loadSessionMsg) lspFilePaths() []string {
 	return paths
 }
 
+// chiefWindowOnlyMsg refuses a new or different session in the chief
+// window, whose process-wide orchestrator serves only the chief.
+const chiefWindowOnlyMsg = "This window holds only the chief; open other sessions in another window"
+
 // loadSession loads the session along with its transcript and the files read
 // during the session. The transcript is read in the returned tea.Cmd rather
 // than in Update, because decoding a long session would freeze the event loop.
 // It must be called on the Update goroutine: it arms the event buffer that
 // covers the gap between the read and Update applying it.
 func (m *UI) loadSession(sessionID string) tea.Cmd {
+	if chief := m.com.Workspace.ChiefSessionID(); chief != "" && sessionID != chief {
+		return util.ReportWarn(chiefWindowOnlyMsg)
+	}
 	m.sessionLoad = &pendingSessionLoad{sessionID: sessionID}
 	return func() tea.Msg {
 		ctx := context.Background()

@@ -887,7 +887,7 @@ func TestSkillsUsageParity(t *testing.T) {
 						hasView = hasView || tool.Info().Name == tools.ViewToolName
 					}
 					require.Equal(t, tt.want, hasView)
-					p, err := c.buildPromptWithState(agentName, agentCfg, active, nil, nil)
+					p, err := c.buildPromptWithState(agentName, agentCfg, 1, active, nil, nil, nil)
 					require.NoError(t, err)
 					built, err := p.Build(t.Context(), "test", "test", cfg)
 					require.NoError(t, err)
@@ -1138,8 +1138,16 @@ const (
 
 // newReloadTestCoordinator builds a real coordinator against a provider that
 // needs no network, with one plugin providing the "helper" agent. It
-// returns the coordinator and the plugin directory.
-func newReloadTestCoordinator(t *testing.T, env fakeEnv) (*coordinator, string) {
+// returns the coordinator and the plugin directory. Each setup runs on the
+// config before the coordinator is built.
+func newReloadTestCoordinator(t *testing.T, env fakeEnv, setup ...func(*config.ConfigStore)) (*coordinator, string) {
+	t.Helper()
+	return newReloadTestCoordinatorUntil(t, t.Context(), env, setup...)
+}
+
+// newReloadTestCoordinatorUntil is newReloadTestCoordinator with a
+// lifetime that ends with ctx.
+func newReloadTestCoordinatorUntil(t *testing.T, ctx context.Context, env fakeEnv, setup ...func(*config.ConfigStore)) (*coordinator, string) {
 	t.Helper()
 	cfg, err := config.Init(env.workingDir, "", false)
 	require.NoError(t, err)
@@ -1161,8 +1169,11 @@ func newReloadTestCoordinator(t *testing.T, env fakeEnv) (*coordinator, string) 
 	require.NoError(t, os.MkdirAll(agentsDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(agentsDir, "helper.md"), []byte("---\nrole: helps\n---\nHelp.\n"), 0o644))
 	cfg.Config().Plugins = []config.PluginConfig{{Path: pluginDir}}
+	for _, fn := range setup {
+		fn(cfg)
+	}
 
-	coord, err := NewCoordinator(t.Context(), cfg, env.sessions, env.messages, env.permissions,
+	coord, err := NewCoordinator(ctx, cfg, env.sessions, env.messages, env.permissions,
 		*env.filetracker, nil, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
 	c := coord.(*coordinator)
@@ -1184,7 +1195,7 @@ func (c *coordinator) isPausedForTest() bool {
 
 func TestPauseBlocksNewRunsUntilResume(t *testing.T) {
 	t.Parallel()
-	c := &coordinator{}
+	c := &coordinator{sessions: testEnv(t).sessions}
 
 	resume, err := c.Pause(t.Context(), time.Second)
 	require.NoError(t, err)
@@ -1297,7 +1308,7 @@ func TestPauseNestedPausesResumeTogether(t *testing.T) {
 
 func TestPauseWaitingRunsReturnOnCancel(t *testing.T) {
 	t.Parallel()
-	c := &coordinator{}
+	c := &coordinator{sessions: testEnv(t).sessions}
 	resume, err := c.Pause(t.Context(), time.Second)
 	require.NoError(t, err)
 	defer resume()
@@ -1737,7 +1748,7 @@ func TestOrchestratorPromptListsReachableMCPServers(t *testing.T) {
 	helper.AllowedMCP = map[string][]string{"muninn": {"grep"}, "slack": nil}
 	c.agentConfigs["helper"] = helper
 
-	p, err := c.buildPrompt(config.AgentOrchestrator, c.agentConfigs[config.AgentOrchestrator])
+	p, err := c.buildPrompt(config.AgentOrchestrator, c.agentConfigs[config.AgentOrchestrator], orchestratorDepth)
 	require.NoError(t, err)
 	built, err := p.Build(t.Context(), reloadTestProvider, reloadTestModel, c.cfg)
 	require.NoError(t, err)

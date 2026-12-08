@@ -58,6 +58,13 @@ type InjectionContent struct {
 	MaxAttempts int `json:"max_attempts,omitempty"`
 	// Reason names the failure a harness retry recovers from.
 	Reason string `json:"reason,omitempty"`
+	// QuestionID is the lead question the message answers, which becomes
+	// answered when the message is persisted, or dismisses.
+	QuestionID int64 `json:"question_id,omitempty"`
+	// QuestionSentAt is the answer_sent_at of the answer or dismissal the
+	// message carries, which tells it from a later one to the same
+	// question. It isn't stored.
+	QuestionSentAt int64 `json:"-"`
 }
 
 func (InjectionContent) isPart() {}

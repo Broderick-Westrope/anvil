@@ -2691,6 +2691,15 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 			cmds = append(cmds, refuseBrokenCommand(msg.Name, msg.Problems))
 			break
 		}
+		rawArguments, namedArgs := splitCustomCommandArgs(msg.Args)
+		chiefCmd := m.paletteCommand(msg.Name, customCommandOf(msg))
+		if m.chiefStartsLead(chiefCmd) {
+			if refusal := chiefCommandRefusal(chiefCmd, rawArguments); refusal != "" {
+				m.dialog.CloseFrontDialog()
+				cmds = append(cmds, util.ReportInfo(refusal))
+				break
+			}
+		}
 		if customCommandNeedsArgumentDialog(msg) {
 			m.dialog.CloseFrontDialog()
 			argsDialog := dialog.NewArguments(
@@ -2703,17 +2712,18 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 			m.dialog.OpenDialog(argsDialog)
 			break
 		}
-		content := substituteCustomCommandArgs(msg)
-		content = commands.FormatExpansionXML(customCommandLine(msg), msg.Location, content)
-
-		// Resolve and prepend skill content. This is safe to call in Update
-		// because ActiveSkillByName is an in-memory lookup (no IO). If it
-		// ever becomes an RPC, this must move to a tea.Cmd.
-		if resolved := skills.ResolveContent(msg.Skills, m.com.Workspace.ActiveSkillByName); resolved != "" {
-			content = resolved + "\n\n" + content
+		if m.chiefStartsLead(chiefCmd) {
+			request := commands.FormatCommandRequestXML(chiefCmd.SlashName(), nil, rawArguments)
+			line, _ := commands.CollapseCommandRequestXML(request)
+			cmds = append(cmds, m.sendInput(request, agent.QueuedInput{Text: line}))
+			m.dialog.CloseFrontDialog()
+			break
 		}
-
-		cmds = append(cmds, m.sendMessage(content))
+		// Expand resolves skills through ActiveSkillByName, an in-memory
+		// lookup (no IO), so it is safe in Update. If it ever becomes an
+		// RPC, this must move to a tea.Cmd.
+		expansion := commands.Expand(customCommandOf(msg), rawArguments, namedArgs, m.com.Workspace.ActiveSkillByName)
+		cmds = append(cmds, m.sendMessage(expansion.Message()))
 		m.dialog.CloseFrontDialog()
 	case dialog.ActionRunMCPPrompt:
 		if len(msg.Arguments) > 0 && msg.Args == nil {
@@ -4722,12 +4732,22 @@ func (m *UI) executeSlashCommand(value string, chips []attachments.SkillAttachme
 	}
 	argName := cmd.SlashName()
 	rawArgs := extractSlashArgs(value, argName)
-	prefix := "/" + argName
 
 	if len(cmd.Problems) > 0 {
 		// Put the line back, so it can be fixed or cleared.
 		m.setEditorText(value)
 		return refuseBrokenCommand(argName, cmd.Problems)
+	}
+
+	if m.chiefStartsLead(cmd) {
+		if refusal := chiefCommandRefusal(cmd, rawArgs); refusal != "" {
+			if !cmd.UserOnly {
+				m.setEditorText(value)
+			}
+			return util.ReportInfo(refusal)
+		}
+		names := skillNames(chips)
+		return m.sendInput(commands.FormatCommandRequestXML(argName, names, rawArgs), agent.QueuedInput{Text: value, Skills: names, EndsEdit: endsEdit})
 	}
 
 	// Named arguments can only be filled in the arguments dialog, so open
@@ -4746,15 +4766,7 @@ func (m *UI) executeSlashCommand(value string, chips []attachments.SkillAttachme
 		return func() tea.Msg { return nil }
 	}
 
-	content := commands.SubstituteArgs(cmd.Content, nil, rawArgs)
-	commandLine := prefix
-	if rawArgs != "" {
-		commandLine += " " + rawArgs
-	}
-	content = commands.FormatExpansionXML(commandLine, cmd.Location, content)
-	if resolved := skills.ResolveContent(cmd.Skills, m.com.Workspace.ActiveSkillByName); resolved != "" {
-		content = resolved + "\n\n" + content
-	}
+	content := commands.Expand(cmd, rawArgs, nil, m.com.Workspace.ActiveSkillByName).Message()
 
 	// Include any user-attached skill chips so they are not
 	// silently dropped when submitting via a slash command.
@@ -5842,6 +5854,9 @@ func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
 func (m *UI) newSession() tea.Cmd {
 	if !m.hasSession() {
 		return nil
+	}
+	if m.com.Workspace.ChiefSessionID() != "" {
+		return util.ReportWarn(chiefWindowOnlyMsg)
 	}
 	if m.reloading {
 		return util.ReportWarn(reloadInProgressMsg)

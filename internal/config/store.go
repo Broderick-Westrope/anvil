@@ -58,6 +58,10 @@ type RuntimeOverrides struct {
 	// Headless is set for runs with no chat to draw diagrams in, such as
 	// `anvil run`.
 	Headless bool
+	// ChiefSessionID is set when this process holds the chief lease
+	// (`anvil --chief`): the session marked as the chief of staff. Empty
+	// in every other process.
+	ChiefSessionID string
 	// Models records the model choices made in this instance, whether
 	// persisted or not. They are reapplied after a config reload so that a
 	// selection made here always outranks whatever the shared config file

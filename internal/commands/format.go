@@ -38,9 +38,7 @@ var expansionRe = regexp.MustCompile(`(?s)<command_expansion command="([^"]*)"(?
 // is still sent to the LLM.
 func CollapseExpansionXML(text string) string {
 	return expansionRe.ReplaceAllStringFunc(text, func(match string) string {
-		line := expansionRe.FindStringSubmatch(match)[1]
-		line = strings.ReplaceAll(line, "&quot;", `"`)
-		return strings.ReplaceAll(line, "&amp;", "&")
+		return unescapeAttr(expansionRe.FindStringSubmatch(match)[1])
 	})
 }
 
@@ -54,6 +52,49 @@ func ParseWorkflowTurnXML(text string) (command, prompt string, ok bool) {
 	if m == nil {
 		return "", "", false
 	}
-	command = strings.ReplaceAll(m[1], "&quot;", `"`)
-	return strings.ReplaceAll(command, "&amp;", "&"), m[2], true
+	return unescapeAttr(m[1]), m[2], true
+}
+
+// CommandRequestClose ends a <command_request> element. Arguments holding
+// it can't be sent in one, since its body isn't escaped.
+const CommandRequestClose = "</command_request"
+
+// FormatCommandRequestXML is what the chief window sends for a command it
+// starts a lead on: the command's slash name, the names of the skill chips
+// sent with it, and its raw arguments as the element's body, unescaped so
+// the chief can copy them exactly. Callers refuse arguments holding
+// [CommandRequestClose].
+func FormatCommandRequestXML(name string, skillNames []string, rawArguments string) string {
+	attrs := fmt.Sprintf("name=\"%s\"", escapeAttr(name))
+	if len(skillNames) > 0 {
+		attrs += fmt.Sprintf(" skills=\"%s\"", escapeAttr(strings.Join(skillNames, ",")))
+	}
+	return fmt.Sprintf("<command_request %s>%s</command_request>", attrs, rawArguments)
+}
+
+var commandRequestRe = regexp.MustCompile(`(?s)<command_request name="([^"]*)"(?: skills="([^"]*)")?>(.*?)</command_request>`)
+
+// CollapseCommandRequestXML replaces <command_request> elements with the
+// command line the user typed (e.g. "/build plans/x.md") and returns the
+// skill names they carried, so the chat shows, and the composer restores,
+// what the user typed with its chips.
+func CollapseCommandRequestXML(text string) (string, []string) {
+	var skillNames []string
+	collapsed := commandRequestRe.ReplaceAllStringFunc(text, func(match string) string {
+		m := commandRequestRe.FindStringSubmatch(match)
+		if m[2] != "" {
+			skillNames = append(skillNames, strings.Split(unescapeAttr(m[2]), ",")...)
+		}
+		line := "/" + unescapeAttr(m[1])
+		if m[3] != "" {
+			line += " " + m[3]
+		}
+		return line
+	})
+	return collapsed, skillNames
+}
+
+func unescapeAttr(value string) string {
+	unescaped := strings.ReplaceAll(value, "&quot;", `"`)
+	return strings.ReplaceAll(unescaped, "&amp;", "&")
 }

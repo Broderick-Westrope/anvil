@@ -57,7 +57,7 @@ func TestAReservedResultHoldsItsParentsNotices(t *testing.T) {
 	require.Empty(t, results)
 	require.Empty(t, events, "a handed job's notice can't arrive before the result that introduces it")
 
-	s.CompleteChildResult("call-1", "done", WakeCapped)
+	s.CompleteChildResult("call-1", "", "done", WakeCapped)
 	results, events, _ = s.ClaimNotices("parent", 5)
 	require.Equal(t, []string{"call-1"}, callIDs(results))
 	require.Equal(t, "done", results[0].Text)
@@ -134,7 +134,7 @@ func TestCompletingAResultSignalsPending(t *testing.T) {
 		t.Fatal("a reservation isn't pending")
 	default:
 	}
-	s.CompleteChildResult("call-1", "done", WakeCapped)
+	s.CompleteChildResult("call-1", "", "done", WakeCapped)
 	select {
 	case <-s.Pending():
 	default:
@@ -149,7 +149,7 @@ func TestAReservedSiblingHoldsBackTheWake(t *testing.T) {
 	s.ReserveChildResult("b", "parent")
 	require.False(t, s.HasWakingResult("parent"), "a wake now would deliver nothing")
 
-	s.CompleteChildResult("b", "done", WakeNever)
+	s.CompleteChildResult("b", "", "done", WakeNever)
 	require.True(t, s.HasWakingResult("parent"))
 }
 
@@ -189,4 +189,33 @@ func TestClaimNoticesCountsWhatItLeaves(t *testing.T) {
 	results, _, remaining = s.ClaimNotices("parent", 2)
 	require.Equal(t, []string{"c", "d"}, callIDs(results), "claimed results are skipped")
 	require.Zero(t, remaining)
+}
+
+func TestWakingResultsListsWhatAWakeWouldDeliver(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, nil)
+	s.AddChildResult(ChildResult{CallID: "a", SessionID: "chief", Source: "lead-a", Wake: WakeFree})
+	s.AddChildResult(ChildResult{CallID: "q1", SessionID: "chief", Kind: ResultQuestion, QuestionID: 1, Source: "lead-b", Wake: WakeFree})
+	s.AddChildResult(ChildResult{CallID: "quiet", SessionID: "chief", Source: "lead-c"})
+	s.AddChildResult(ChildResult{CallID: "other", SessionID: "elsewhere", Source: "lead-d", Wake: WakeFree})
+
+	waking := s.WakingResults("chief")
+	require.Equal(t, []string{"a", "q1"}, callIDs(waking))
+
+	s.ClaimNotices("chief", 1)
+	require.Equal(t, []string{"q1"}, callIDs(s.WakingResults("chief")), "a claimed result is no longer pending")
+
+	s.ReserveChildResult("held", "chief")
+	require.Empty(t, s.WakingResults("chief"), "a reservation holds every notice back")
+}
+
+func TestCompleteChildResultRecordsItsSource(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, nil)
+	s.ReserveChildResult("a", "chief")
+	s.CompleteChildResult("a", "lead-a", "done", WakeFree)
+
+	results, _, _ := s.ClaimNotices("chief", 5)
+	require.Len(t, results, 1)
+	require.Equal(t, "lead-a", results[0].Source)
 }

@@ -46,6 +46,7 @@ type jobWaker struct {
 
 type wakeAgent interface {
 	RunWake(ctx context.Context, sessionID string, eligible func() bool) (*fantasy.AgentResult, error)
+	HoldWake(ctx context.Context, sessionID string)
 }
 
 type sessionGetter interface {
@@ -199,8 +200,24 @@ func (w *jobWaker) hasWakingNotice(sessionID string) bool {
 	return w.store.HasWakingResult(sessionID) || (w.shellWakes.Load() && w.store.HasPending(sessionID))
 }
 
+// heldByComposer tells the agent when the composer of open sessionID, by
+// a draft or branch navigation, holds its wake before RunWake can.
+func (w *jobWaker) heldByComposer(ctx context.Context, sessionID string) {
+	if !w.enabled.Load() || w.closed.Load() {
+		return
+	}
+	w.mu.Lock()
+	state, open := w.composer[sessionID]
+	wakeAgent := w.agent
+	w.mu.Unlock()
+	if open && !state.idle() && wakeAgent != nil {
+		wakeAgent.HoldWake(ctx, sessionID)
+	}
+}
+
 func (w *jobWaker) check(ctx context.Context, sessionID string) {
 	if !w.eligible(sessionID) {
+		w.heldByComposer(ctx, sessionID)
 		return
 	}
 	w.mu.Lock()

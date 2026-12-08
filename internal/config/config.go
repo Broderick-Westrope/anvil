@@ -59,6 +59,9 @@ const (
 
 const (
 	AgentOrchestrator string = "orchestrator"
+	// AgentLead is the built-in role of the chief of staff's leads. It
+	// exists only in a chief process.
+	AgentLead string = "lead"
 )
 
 type SelectedModel struct {
@@ -432,6 +435,26 @@ type Options struct {
 	BackgroundJobs *BackgroundJobsOptions `json:"background_jobs,omitempty" jsonschema:"description=Background job behaviour"`
 
 	BranchSummary *BranchSummaryOptions `json:"branch_summary,omitempty" jsonschema:"description=Summaries of the conversation branch left behind when rewinding"`
+
+	Chief *ChiefOptions `json:"chief,omitempty" jsonschema:"description=The chief of staff and its leads"`
+}
+
+// ChiefOptions configures the chief of staff.
+type ChiefOptions struct {
+	ClosePrompt string `json:"close_prompt,omitempty" jsonschema:"description=The message lead_close resumes a lead with before marking it closed,example=Follow the wrap procedure in hub/wrap.md\\, then report what you recorded."`
+}
+
+// DefaultChiefClosePrompt is the close prompt when
+// options.chief.close_prompt is unset.
+const DefaultChiefClosePrompt = "You are being closed. Make sure everything worth keeping from this conversation is recorded in the topic files and committed, then report what you recorded."
+
+// ChiefClosePrompt returns the message lead_close resumes a lead with.
+// Unset and blank values mean DefaultChiefClosePrompt.
+func (o *Options) ChiefClosePrompt() string {
+	if o == nil || o.Chief == nil || strings.TrimSpace(o.Chief.ClosePrompt) == "" {
+		return DefaultChiefClosePrompt
+	}
+	return o.Chief.ClosePrompt
 }
 
 // BranchSummaryOptions configures the summary offered when the user

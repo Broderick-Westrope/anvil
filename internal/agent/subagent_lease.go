@@ -3,8 +3,10 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/Broderick-Westrope/anvil/internal/message"
 )
@@ -22,7 +24,58 @@ var (
 	// errCancelledByHuman is the cause of a call cancelled from the
 	// drilled-in subagent view.
 	errCancelledByHuman = errors.New("cancelled by human")
+	// ErrSteerDelivered refuses removing or taking back a queued message
+	// the subagent has already read, or is reading.
+	ErrSteerDelivered = errors.New("already delivered")
+	// ErrSteerReadOnly refuses removing or taking back a message the user
+	// didn't send as a steer, such as the chief's follow-up.
+	ErrSteerReadOnly = errors.New("only your own messages can be removed")
 )
+
+// SteerSource says who queued a message for a running subagent.
+type SteerSource string
+
+const (
+	SteerFromUser       SteerSource = "user"
+	SteerFromChief      SteerSource = "chief"
+	SteerFromUserAnswer SteerSource = "user answer"
+)
+
+// PendingSteer is a message queued for a running subagent's next step.
+type PendingSteer struct {
+	// ID names the message while it's queued.
+	ID   string
+	Text string
+	From SteerSource
+	// Interrupt marks a user steer that cut off the current attempt.
+	Interrupt bool
+	// QuestionID is the lead question a follow-up answers or dismisses,
+	// or 0.
+	QuestionID int64
+}
+
+// queuedInjection is an injection waiting in a lease, with its ID.
+type queuedInjection struct {
+	id   string
+	from SteerSource
+	inj  message.InjectionContent
+}
+
+// steerSeq numbers queued messages across calls, so an ID never names a
+// later call's message.
+var steerSeq atomic.Int64
+
+func newQueuedInjection(inj message.InjectionContent, from SteerSource) queuedInjection {
+	return queuedInjection{id: fmt.Sprintf("s%d", steerSeq.Add(1)), from: from, inj: inj}
+}
+
+func injectionsOf(queued []queuedInjection) []message.InjectionContent {
+	var injections []message.InjectionContent
+	for _, q := range queued {
+		injections = append(injections, q.inj)
+	}
+	return injections
+}
 
 // subagentLeases holds the lease of every child session a task call is
 // running in, so no two calls ever run in one child at once.
@@ -88,10 +141,16 @@ type subagentLease struct {
 	wake chan struct{}
 	// done is closed when the lease is released.
 	done chan struct{}
+	// onSteersDelivered, when set, hears the user's steers once they're
+	// persisted into the child, never under mu.
+	onSteersDelivered func(steers []message.InjectionContent)
 
 	mu            sync.Mutex
 	cancelAttempt context.CancelCauseFunc
-	pending       []message.InjectionContent
+	pending       []queuedInjection
+	// claimed are the injections taken for delivery and not yet delivered
+	// or restored, so a restored one keeps its ID.
+	claimed []queuedInjection
 	// delivered are the injections persisted into the child during the
 	// call, in order, for the result's summary.
 	delivered  []message.InjectionContent
@@ -101,8 +160,43 @@ type subagentLease struct {
 // recordDelivered notes injections persisted into the child.
 func (l *subagentLease) recordDelivered(injections ...message.InjectionContent) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.delivered = append(l.delivered, injections...)
+	var steers []message.InjectionContent
+	for _, inj := range injections {
+		l.unclaim(inj)
+		if inj.Source == message.InjectionSourceHuman {
+			steers = append(steers, inj)
+		}
+	}
+	l.mu.Unlock()
+	if len(steers) > 0 && l.onSteersDelivered != nil {
+		l.onSteersDelivered(steers)
+	}
+}
+
+// unclaim removes inj from the claimed injections and returns it, or a new
+// entry when it wasn't claimed. The caller holds l.mu.
+func (l *subagentLease) unclaim(inj message.InjectionContent) queuedInjection {
+	i := slices.IndexFunc(l.claimed, func(q queuedInjection) bool { return q.inj == inj })
+	if i < 0 {
+		from := SteerFromChief
+		if inj.Source == message.InjectionSourceHuman {
+			from = SteerFromUser
+		}
+		return newQueuedInjection(inj, from)
+	}
+	q := l.claimed[i]
+	l.claimed = slices.Delete(l.claimed, i, i+1)
+	return q
+}
+
+// take claims every pending injection for delivery. The caller holds
+// l.mu.
+func (l *subagentLease) take() []message.InjectionContent {
+	taken := l.pending
+	l.pending = nil
+	l.claimed = append(l.claimed, taken...)
+	return injectionsOf(taken)
 }
 
 // deliveredInjections returns the injections persisted during the call.
@@ -146,9 +240,9 @@ func (l *subagentLease) steer(text string, interrupt bool) error {
 		l.mu.Unlock()
 		return errSteerRejected
 	}
-	l.pending = append(l.pending, message.InjectionContent{
+	l.pending = append(l.pending, newQueuedInjection(message.InjectionContent{
 		Source: message.InjectionSourceHuman, Kind: kind, Text: text, CallID: l.callID,
-	})
+	}, SteerFromUser))
 	defer l.mu.Unlock()
 	if !interrupt {
 		return nil
@@ -171,14 +265,21 @@ func (l *subagentLease) steer(text string, interrupt bool) error {
 // at its next step like a steer. It fails with errSteerRejected once the
 // call is finalising.
 func (l *subagentLease) followUp(text string) error {
+	return l.followUpAnswer(text, questionDelivery{}, SteerFromChief)
+}
+
+// followUpAnswer is followUp for a message from from that delivers q, an
+// answer to or dismissal of a lead question, or none when q is zero.
+func (l *subagentLease) followUpAnswer(text string, q questionDelivery, from SteerSource) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.finalising {
 		return errSteerRejected
 	}
-	l.pending = append(l.pending, message.InjectionContent{
+	l.pending = append(l.pending, newQueuedInjection(message.InjectionContent{
 		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, Text: text, CallID: l.callID,
-	})
+		QuestionID: q.id, QuestionSentAt: q.sentAt,
+	}, from))
 	return nil
 }
 
@@ -200,9 +301,7 @@ func (l *subagentLease) cancel(cause error) bool {
 func (l *subagentLease) takePending() []message.InjectionContent {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	taken := l.pending
-	l.pending = nil
-	return taken
+	return l.take()
 }
 
 // restore returns claimed steers that couldn't be delivered, ahead of any
@@ -213,7 +312,11 @@ func (l *subagentLease) restore(claimed []message.InjectionContent) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.pending = append(slices.Clone(claimed), l.pending...)
+	restored := make([]queuedInjection, 0, len(claimed))
+	for _, inj := range claimed {
+		restored = append(restored, l.unclaim(inj))
+	}
+	l.pending = append(restored, l.pending...)
 }
 
 // finaliseOrTake is called when an attempt succeeds. It returns the steers
@@ -224,9 +327,7 @@ func (l *subagentLease) finaliseOrTake() []message.InjectionContent {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.pending) > 0 {
-		taken := l.pending
-		l.pending = nil
-		return taken
+		return l.take()
 	}
 	l.finalising = true
 	return nil
@@ -238,7 +339,7 @@ func (l *subagentLease) finalise() []message.InjectionContent {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.finalising = true
-	undelivered := l.pending
+	undelivered := injectionsOf(l.pending)
 	l.pending = nil
 	return undelivered
 }
@@ -248,10 +349,42 @@ func (l *subagentLease) pendingTexts() []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var texts []string
-	for _, inj := range l.pending {
-		if inj.Source == message.InjectionSourceHuman {
-			texts = append(texts, inj.Text)
+	for _, q := range l.pending {
+		if q.inj.Source == message.InjectionSourceHuman {
+			texts = append(texts, q.inj.Text)
 		}
 	}
 	return texts
+}
+
+// queued lists the messages not yet taken for delivery: the user's steers
+// and the follow-ups.
+func (l *subagentLease) queued() []PendingSteer {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var steers []PendingSteer
+	for _, q := range l.pending {
+		steers = append(steers, PendingSteer{
+			ID: q.id, Text: q.inj.Text, From: q.from, QuestionID: q.inj.QuestionID,
+			Interrupt: q.inj.Kind == message.InjectionKindInterruptSteer,
+		})
+	}
+	return steers
+}
+
+// takeBack removes the user's steer id before delivery and returns its
+// text.
+func (l *subagentLease) takeBack(id string) (string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	i := slices.IndexFunc(l.pending, func(q queuedInjection) bool { return q.id == id })
+	switch {
+	case i < 0:
+		return "", ErrSteerDelivered
+	case l.pending[i].from != SteerFromUser:
+		return "", ErrSteerReadOnly
+	}
+	text := l.pending[i].inj.Text
+	l.pending = slices.Delete(l.pending, i, i+1)
+	return text, nil
 }

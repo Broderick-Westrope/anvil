@@ -14,7 +14,9 @@ import (
 	agenttools "github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/app"
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
 )
 
@@ -300,9 +302,19 @@ func (*branchSummaryCoordinator) BranchSummarizers() []string {
 	return []string{"branch-summarizer"}
 }
 
+// testSessions is a session service on a database of its own.
+func testSessions(t *testing.T) session.Service {
+	t.Helper()
+	dir := t.TempDir()
+	conn, err := db.Connect(t.Context(), dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Release(dir)) })
+	return session.NewService(db.New(conn), conn)
+}
+
 func TestAgentBranchSummary_NoCoordinator(t *testing.T) {
 	t.Parallel()
-	ws := NewAppWorkspace(&app.App{}, nil)
+	ws := NewAppWorkspace(&app.App{Sessions: testSessions(t)}, nil)
 
 	worth, err := ws.AgentBranchWorthSummarizing(t.Context(), "from", "target")
 	require.Error(t, err)
@@ -314,7 +326,7 @@ func TestAgentBranchSummary_NoCoordinator(t *testing.T) {
 func TestAgentBranchSummary_PassesThrough(t *testing.T) {
 	t.Parallel()
 	coord := &branchSummaryCoordinator{}
-	ws := NewAppWorkspace(&app.App{AgentCoordinator: coord}, nil)
+	ws := NewAppWorkspace(&app.App{Sessions: testSessions(t), AgentCoordinator: coord}, nil)
 
 	worth, err := ws.AgentBranchWorthSummarizing(t.Context(), "from", "target")
 	require.NoError(t, err)

@@ -48,6 +48,8 @@ type summarizerBusyWorkspace struct {
 	workspace.Workspace
 }
 
+func (summarizerBusyWorkspace) ChiefSessionID() string { return "" }
+
 func (summarizerBusyWorkspace) AgentIsBusy() bool { return true }
 
 // branchSummaryUI is a UI whose selected user message has a reply, so

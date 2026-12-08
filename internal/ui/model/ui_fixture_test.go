@@ -118,7 +118,15 @@ type uiTestWorkspace struct {
 	historyFor []string
 	// projectDir is the project directory commands load from.
 	projectDir string
+	// active are the active skills by name.
+	active map[string]*skills.Skill
+	// chief is the chief session this process holds, or "".
+	chief string
 }
+
+func (w *uiTestWorkspace) ChiefSessionID() string { return w.chief }
+
+func (w *uiTestWorkspace) ActiveSkillByName(name string) *skills.Skill { return w.active[name] }
 
 func newUITestWorkspace() *uiTestWorkspace {
 	return &uiTestWorkspace{sessions: map[string]session.Session{

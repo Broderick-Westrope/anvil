@@ -30,11 +30,23 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.addSubagentCallCostStmt, err = db.PrepareContext(ctx, addSubagentCallCost); err != nil {
 		return nil, fmt.Errorf("error preparing query AddSubagentCallCost: %w", err)
 	}
+	if q.beginAnswerStmt, err = db.PrepareContext(ctx, beginAnswer); err != nil {
+		return nil, fmt.Errorf("error preparing query BeginAnswer: %w", err)
+	}
 	if q.claimBackgroundJobEventsStmt, err = db.PrepareContext(ctx, claimBackgroundJobEvents); err != nil {
 		return nil, fmt.Errorf("error preparing query ClaimBackgroundJobEvents: %w", err)
 	}
+	if q.claimQuestionNoticeStmt, err = db.PrepareContext(ctx, claimQuestionNotice); err != nil {
+		return nil, fmt.Errorf("error preparing query ClaimQuestionNotice: %w", err)
+	}
 	if q.claimSubagentNoticeStmt, err = db.PrepareContext(ctx, claimSubagentNotice); err != nil {
 		return nil, fmt.Errorf("error preparing query ClaimSubagentNotice: %w", err)
+	}
+	if q.closeLeadStmt, err = db.PrepareContext(ctx, closeLead); err != nil {
+		return nil, fmt.Errorf("error preparing query CloseLead: %w", err)
+	}
+	if q.countChiefOpenLeadsStmt, err = db.PrepareContext(ctx, countChiefOpenLeads); err != nil {
+		return nil, fmt.Errorf("error preparing query CountChiefOpenLeads: %w", err)
 	}
 	if q.countUnresolvedPermissionDecisionsSinceStmt, err = db.PrepareContext(ctx, countUnresolvedPermissionDecisionsSince); err != nil {
 		return nil, fmt.Errorf("error preparing query CountUnresolvedPermissionDecisionsSince: %w", err)
@@ -45,8 +57,14 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.createBackgroundJobEventStmt, err = db.PrepareContext(ctx, createBackgroundJobEvent); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateBackgroundJobEvent: %w", err)
 	}
+	if q.createLeadStmt, err = db.PrepareContext(ctx, createLead); err != nil {
+		return nil, fmt.Errorf("error preparing query CreateLead: %w", err)
+	}
 	if q.createMessageStmt, err = db.PrepareContext(ctx, createMessage); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateMessage: %w", err)
+	}
+	if q.createQuestionStmt, err = db.PrepareContext(ctx, createQuestion); err != nil {
+		return nil, fmt.Errorf("error preparing query CreateQuestion: %w", err)
 	}
 	if q.createSessionStmt, err = db.PrepareContext(ctx, createSession); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateSession: %w", err)
@@ -111,6 +129,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getBranchPathTailStmt, err = db.PrepareContext(ctx, getBranchPathTail); err != nil {
 		return nil, fmt.Errorf("error preparing query GetBranchPathTail: %w", err)
 	}
+	if q.getChiefSessionIDStmt, err = db.PrepareContext(ctx, getChiefSessionID); err != nil {
+		return nil, fmt.Errorf("error preparing query GetChiefSessionID: %w", err)
+	}
 	if q.getFileReadStmt, err = db.PrepareContext(ctx, getFileRead); err != nil {
 		return nil, fmt.Errorf("error preparing query GetFileRead: %w", err)
 	}
@@ -119,6 +140,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.getLastSessionByWorkingDirStmt, err = db.PrepareContext(ctx, getLastSessionByWorkingDir); err != nil {
 		return nil, fmt.Errorf("error preparing query GetLastSessionByWorkingDir: %w", err)
+	}
+	if q.getLeadStmt, err = db.PrepareContext(ctx, getLead); err != nil {
+		return nil, fmt.Errorf("error preparing query GetLead: %w", err)
 	}
 	if q.getMCPOAuthClientStmt, err = db.PrepareContext(ctx, getMCPOAuthClient); err != nil {
 		return nil, fmt.Errorf("error preparing query GetMCPOAuthClient: %w", err)
@@ -132,6 +156,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getMessageChildrenStmt, err = db.PrepareContext(ctx, getMessageChildren); err != nil {
 		return nil, fmt.Errorf("error preparing query GetMessageChildren: %w", err)
 	}
+	if q.getQuestionStmt, err = db.PrepareContext(ctx, getQuestion); err != nil {
+		return nil, fmt.Errorf("error preparing query GetQuestion: %w", err)
+	}
 	if q.getSessionByIDStmt, err = db.PrepareContext(ctx, getSessionByID); err != nil {
 		return nil, fmt.Errorf("error preparing query GetSessionByID: %w", err)
 	}
@@ -144,11 +171,17 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getSubagentCallStmt, err = db.PrepareContext(ctx, getSubagentCall); err != nil {
 		return nil, fmt.Errorf("error preparing query GetSubagentCall: %w", err)
 	}
+	if q.holdQuestionWakeStmt, err = db.PrepareContext(ctx, holdQuestionWake); err != nil {
+		return nil, fmt.Errorf("error preparing query HoldQuestionWake: %w", err)
+	}
 	if q.insertPermissionDecisionStmt, err = db.PrepareContext(ctx, insertPermissionDecision); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertPermissionDecision: %w", err)
 	}
 	if q.insertStepUsageStmt, err = db.PrepareContext(ctx, insertStepUsage); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertStepUsage: %w", err)
+	}
+	if q.lastQuestionIDStmt, err = db.PrepareContext(ctx, lastQuestionID); err != nil {
+		return nil, fmt.Errorf("error preparing query LastQuestionID: %w", err)
 	}
 	if q.listAllSessionsStmt, err = db.PrepareContext(ctx, listAllSessions); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAllSessions: %w", err)
@@ -168,8 +201,23 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listBackgroundJobsWithLogsBeforeStmt, err = db.PrepareContext(ctx, listBackgroundJobsWithLogsBefore); err != nil {
 		return nil, fmt.Errorf("error preparing query ListBackgroundJobsWithLogsBefore: %w", err)
 	}
+	if q.listChiefLeadsStmt, err = db.PrepareContext(ctx, listChiefLeads); err != nil {
+		return nil, fmt.Errorf("error preparing query ListChiefLeads: %w", err)
+	}
+	if q.listCloseBlockersStmt, err = db.PrepareContext(ctx, listCloseBlockers); err != nil {
+		return nil, fmt.Errorf("error preparing query ListCloseBlockers: %w", err)
+	}
+	if q.listInFlightAnswersStmt, err = db.PrepareContext(ctx, listInFlightAnswers); err != nil {
+		return nil, fmt.Errorf("error preparing query ListInFlightAnswers: %w", err)
+	}
 	if q.listMessagesBySessionStmt, err = db.PrepareContext(ctx, listMessagesBySession); err != nil {
 		return nil, fmt.Errorf("error preparing query ListMessagesBySession: %w", err)
+	}
+	if q.listNewestMessagesBySessionStmt, err = db.PrepareContext(ctx, listNewestMessagesBySession); err != nil {
+		return nil, fmt.Errorf("error preparing query ListNewestMessagesBySession: %w", err)
+	}
+	if q.listOpenQuestionsStmt, err = db.PrepareContext(ctx, listOpenQuestions); err != nil {
+		return nil, fmt.Errorf("error preparing query ListOpenQuestions: %w", err)
 	}
 	if q.listPendingBackgroundCallsStmt, err = db.PrepareContext(ctx, listPendingBackgroundCalls); err != nil {
 		return nil, fmt.Errorf("error preparing query ListPendingBackgroundCalls: %w", err)
@@ -192,6 +240,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listUndeliveredBackgroundJobEventsStmt, err = db.PrepareContext(ctx, listUndeliveredBackgroundJobEvents); err != nil {
 		return nil, fmt.Errorf("error preparing query ListUndeliveredBackgroundJobEvents: %w", err)
 	}
+	if q.listUndeliveredQuestionsStmt, err = db.PrepareContext(ctx, listUndeliveredQuestions); err != nil {
+		return nil, fmt.Errorf("error preparing query ListUndeliveredQuestions: %w", err)
+	}
 	if q.listUserMessagesBySessionStmt, err = db.PrepareContext(ctx, listUserMessagesBySession); err != nil {
 		return nil, fmt.Errorf("error preparing query ListUserMessagesBySession: %w", err)
 	}
@@ -204,8 +255,20 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.markBackgroundJobsInterruptedStmt, err = db.PrepareContext(ctx, markBackgroundJobsInterrupted); err != nil {
 		return nil, fmt.Errorf("error preparing query MarkBackgroundJobsInterrupted: %w", err)
 	}
+	if q.markChiefSessionStmt, err = db.PrepareContext(ctx, markChiefSession); err != nil {
+		return nil, fmt.Errorf("error preparing query MarkChiefSession: %w", err)
+	}
 	if q.markChildCostRolledUpStmt, err = db.PrepareContext(ctx, markChildCostRolledUp); err != nil {
 		return nil, fmt.Errorf("error preparing query MarkChildCostRolledUp: %w", err)
+	}
+	if q.markLeadViewedStmt, err = db.PrepareContext(ctx, markLeadViewed); err != nil {
+		return nil, fmt.Errorf("error preparing query MarkLeadViewed: %w", err)
+	}
+	if q.markQuestionReadStmt, err = db.PrepareContext(ctx, markQuestionRead); err != nil {
+		return nil, fmt.Errorf("error preparing query MarkQuestionRead: %w", err)
+	}
+	if q.proposeAnswerStmt, err = db.PrepareContext(ctx, proposeAnswer); err != nil {
+		return nil, fmt.Errorf("error preparing query ProposeAnswer: %w", err)
 	}
 	if q.recordFileReadStmt, err = db.PrepareContext(ctx, recordFileRead); err != nil {
 		return nil, fmt.Errorf("error preparing query RecordFileRead: %w", err)
@@ -215,6 +278,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.renameSessionStmt, err = db.PrepareContext(ctx, renameSession); err != nil {
 		return nil, fmt.Errorf("error preparing query RenameSession: %w", err)
+	}
+	if q.returnAnswerStmt, err = db.PrepareContext(ctx, returnAnswer); err != nil {
+		return nil, fmt.Errorf("error preparing query ReturnAnswer: %w", err)
+	}
+	if q.sessionDeletionBlockersStmt, err = db.PrepareContext(ctx, sessionDeletionBlockers); err != nil {
+		return nil, fmt.Errorf("error preparing query SessionDeletionBlockers: %w", err)
 	}
 	if q.setSessionPinStmt, err = db.PrepareContext(ctx, setSessionPin); err != nil {
 		return nil, fmt.Errorf("error preparing query SetSessionPin: %w", err)
@@ -236,6 +305,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.updateSessionTitleAndUsageStmt, err = db.PrepareContext(ctx, updateSessionTitleAndUsage); err != nil {
 		return nil, fmt.Errorf("error preparing query UpdateSessionTitleAndUsage: %w", err)
+	}
+	if q.updateSessionWorkingDirStmt, err = db.PrepareContext(ctx, updateSessionWorkingDir); err != nil {
+		return nil, fmt.Errorf("error preparing query UpdateSessionWorkingDir: %w", err)
 	}
 	if q.upsertAnvilInstanceStmt, err = db.PrepareContext(ctx, upsertAnvilInstance); err != nil {
 		return nil, fmt.Errorf("error preparing query UpsertAnvilInstance: %w", err)
@@ -261,14 +333,34 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing addSubagentCallCostStmt: %w", cerr)
 		}
 	}
+	if q.beginAnswerStmt != nil {
+		if cerr := q.beginAnswerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing beginAnswerStmt: %w", cerr)
+		}
+	}
 	if q.claimBackgroundJobEventsStmt != nil {
 		if cerr := q.claimBackgroundJobEventsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing claimBackgroundJobEventsStmt: %w", cerr)
 		}
 	}
+	if q.claimQuestionNoticeStmt != nil {
+		if cerr := q.claimQuestionNoticeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing claimQuestionNoticeStmt: %w", cerr)
+		}
+	}
 	if q.claimSubagentNoticeStmt != nil {
 		if cerr := q.claimSubagentNoticeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing claimSubagentNoticeStmt: %w", cerr)
+		}
+	}
+	if q.closeLeadStmt != nil {
+		if cerr := q.closeLeadStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing closeLeadStmt: %w", cerr)
+		}
+	}
+	if q.countChiefOpenLeadsStmt != nil {
+		if cerr := q.countChiefOpenLeadsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countChiefOpenLeadsStmt: %w", cerr)
 		}
 	}
 	if q.countUnresolvedPermissionDecisionsSinceStmt != nil {
@@ -286,9 +378,19 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing createBackgroundJobEventStmt: %w", cerr)
 		}
 	}
+	if q.createLeadStmt != nil {
+		if cerr := q.createLeadStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing createLeadStmt: %w", cerr)
+		}
+	}
 	if q.createMessageStmt != nil {
 		if cerr := q.createMessageStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing createMessageStmt: %w", cerr)
+		}
+	}
+	if q.createQuestionStmt != nil {
+		if cerr := q.createQuestionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing createQuestionStmt: %w", cerr)
 		}
 	}
 	if q.createSessionStmt != nil {
@@ -396,6 +498,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getBranchPathTailStmt: %w", cerr)
 		}
 	}
+	if q.getChiefSessionIDStmt != nil {
+		if cerr := q.getChiefSessionIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getChiefSessionIDStmt: %w", cerr)
+		}
+	}
 	if q.getFileReadStmt != nil {
 		if cerr := q.getFileReadStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getFileReadStmt: %w", cerr)
@@ -409,6 +516,11 @@ func (q *Queries) Close() error {
 	if q.getLastSessionByWorkingDirStmt != nil {
 		if cerr := q.getLastSessionByWorkingDirStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getLastSessionByWorkingDirStmt: %w", cerr)
+		}
+	}
+	if q.getLeadStmt != nil {
+		if cerr := q.getLeadStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getLeadStmt: %w", cerr)
 		}
 	}
 	if q.getMCPOAuthClientStmt != nil {
@@ -431,6 +543,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getMessageChildrenStmt: %w", cerr)
 		}
 	}
+	if q.getQuestionStmt != nil {
+		if cerr := q.getQuestionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getQuestionStmt: %w", cerr)
+		}
+	}
 	if q.getSessionByIDStmt != nil {
 		if cerr := q.getSessionByIDStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getSessionByIDStmt: %w", cerr)
@@ -451,6 +568,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getSubagentCallStmt: %w", cerr)
 		}
 	}
+	if q.holdQuestionWakeStmt != nil {
+		if cerr := q.holdQuestionWakeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing holdQuestionWakeStmt: %w", cerr)
+		}
+	}
 	if q.insertPermissionDecisionStmt != nil {
 		if cerr := q.insertPermissionDecisionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing insertPermissionDecisionStmt: %w", cerr)
@@ -459,6 +581,11 @@ func (q *Queries) Close() error {
 	if q.insertStepUsageStmt != nil {
 		if cerr := q.insertStepUsageStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing insertStepUsageStmt: %w", cerr)
+		}
+	}
+	if q.lastQuestionIDStmt != nil {
+		if cerr := q.lastQuestionIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing lastQuestionIDStmt: %w", cerr)
 		}
 	}
 	if q.listAllSessionsStmt != nil {
@@ -491,9 +618,34 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listBackgroundJobsWithLogsBeforeStmt: %w", cerr)
 		}
 	}
+	if q.listChiefLeadsStmt != nil {
+		if cerr := q.listChiefLeadsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listChiefLeadsStmt: %w", cerr)
+		}
+	}
+	if q.listCloseBlockersStmt != nil {
+		if cerr := q.listCloseBlockersStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listCloseBlockersStmt: %w", cerr)
+		}
+	}
+	if q.listInFlightAnswersStmt != nil {
+		if cerr := q.listInFlightAnswersStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listInFlightAnswersStmt: %w", cerr)
+		}
+	}
 	if q.listMessagesBySessionStmt != nil {
 		if cerr := q.listMessagesBySessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listMessagesBySessionStmt: %w", cerr)
+		}
+	}
+	if q.listNewestMessagesBySessionStmt != nil {
+		if cerr := q.listNewestMessagesBySessionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listNewestMessagesBySessionStmt: %w", cerr)
+		}
+	}
+	if q.listOpenQuestionsStmt != nil {
+		if cerr := q.listOpenQuestionsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listOpenQuestionsStmt: %w", cerr)
 		}
 	}
 	if q.listPendingBackgroundCallsStmt != nil {
@@ -531,6 +683,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listUndeliveredBackgroundJobEventsStmt: %w", cerr)
 		}
 	}
+	if q.listUndeliveredQuestionsStmt != nil {
+		if cerr := q.listUndeliveredQuestionsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listUndeliveredQuestionsStmt: %w", cerr)
+		}
+	}
 	if q.listUserMessagesBySessionStmt != nil {
 		if cerr := q.listUserMessagesBySessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listUserMessagesBySessionStmt: %w", cerr)
@@ -551,9 +708,29 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing markBackgroundJobsInterruptedStmt: %w", cerr)
 		}
 	}
+	if q.markChiefSessionStmt != nil {
+		if cerr := q.markChiefSessionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing markChiefSessionStmt: %w", cerr)
+		}
+	}
 	if q.markChildCostRolledUpStmt != nil {
 		if cerr := q.markChildCostRolledUpStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing markChildCostRolledUpStmt: %w", cerr)
+		}
+	}
+	if q.markLeadViewedStmt != nil {
+		if cerr := q.markLeadViewedStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing markLeadViewedStmt: %w", cerr)
+		}
+	}
+	if q.markQuestionReadStmt != nil {
+		if cerr := q.markQuestionReadStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing markQuestionReadStmt: %w", cerr)
+		}
+	}
+	if q.proposeAnswerStmt != nil {
+		if cerr := q.proposeAnswerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing proposeAnswerStmt: %w", cerr)
 		}
 	}
 	if q.recordFileReadStmt != nil {
@@ -569,6 +746,16 @@ func (q *Queries) Close() error {
 	if q.renameSessionStmt != nil {
 		if cerr := q.renameSessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing renameSessionStmt: %w", cerr)
+		}
+	}
+	if q.returnAnswerStmt != nil {
+		if cerr := q.returnAnswerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing returnAnswerStmt: %w", cerr)
+		}
+	}
+	if q.sessionDeletionBlockersStmt != nil {
+		if cerr := q.sessionDeletionBlockersStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing sessionDeletionBlockersStmt: %w", cerr)
 		}
 	}
 	if q.setSessionPinStmt != nil {
@@ -604,6 +791,11 @@ func (q *Queries) Close() error {
 	if q.updateSessionTitleAndUsageStmt != nil {
 		if cerr := q.updateSessionTitleAndUsageStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing updateSessionTitleAndUsageStmt: %w", cerr)
+		}
+	}
+	if q.updateSessionWorkingDirStmt != nil {
+		if cerr := q.updateSessionWorkingDirStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing updateSessionWorkingDirStmt: %w", cerr)
 		}
 	}
 	if q.upsertAnvilInstanceStmt != nil {
@@ -662,12 +854,18 @@ type Queries struct {
 	tx                                          *sql.Tx
 	addSessionCostStmt                          *sql.Stmt
 	addSubagentCallCostStmt                     *sql.Stmt
+	beginAnswerStmt                             *sql.Stmt
 	claimBackgroundJobEventsStmt                *sql.Stmt
+	claimQuestionNoticeStmt                     *sql.Stmt
 	claimSubagentNoticeStmt                     *sql.Stmt
+	closeLeadStmt                               *sql.Stmt
+	countChiefOpenLeadsStmt                     *sql.Stmt
 	countUnresolvedPermissionDecisionsSinceStmt *sql.Stmt
 	createBackgroundJobStmt                     *sql.Stmt
 	createBackgroundJobEventStmt                *sql.Stmt
+	createLeadStmt                              *sql.Stmt
 	createMessageStmt                           *sql.Stmt
+	createQuestionStmt                          *sql.Stmt
 	createSessionStmt                           *sql.Stmt
 	createSubagentStmt                          *sql.Stmt
 	createSubagentCallStmt                      *sql.Stmt
@@ -689,26 +887,36 @@ type Queries struct {
 	getBackgroundJobStmt                        *sql.Stmt
 	getBranchPathStmt                           *sql.Stmt
 	getBranchPathTailStmt                       *sql.Stmt
+	getChiefSessionIDStmt                       *sql.Stmt
 	getFileReadStmt                             *sql.Stmt
 	getLastGlobalSessionStmt                    *sql.Stmt
 	getLastSessionByWorkingDirStmt              *sql.Stmt
+	getLeadStmt                                 *sql.Stmt
 	getMCPOAuthClientStmt                       *sql.Stmt
 	getMCPOAuthTokenStmt                        *sql.Stmt
 	getMessageStmt                              *sql.Stmt
 	getMessageChildrenStmt                      *sql.Stmt
+	getQuestionStmt                             *sql.Stmt
 	getSessionByIDStmt                          *sql.Stmt
 	getSubagentStmt                             *sql.Stmt
 	getSubagentByHandleStmt                     *sql.Stmt
 	getSubagentCallStmt                         *sql.Stmt
+	holdQuestionWakeStmt                        *sql.Stmt
 	insertPermissionDecisionStmt                *sql.Stmt
 	insertStepUsageStmt                         *sql.Stmt
+	lastQuestionIDStmt                          *sql.Stmt
 	listAllSessionsStmt                         *sql.Stmt
 	listAnvilInstancesStmt                      *sql.Stmt
 	listBackgroundJobIDsBySessionStmt           *sql.Stmt
 	listBackgroundJobLogsOldestFirstStmt        *sql.Stmt
 	listBackgroundJobsBySessionStmt             *sql.Stmt
 	listBackgroundJobsWithLogsBeforeStmt        *sql.Stmt
+	listChiefLeadsStmt                          *sql.Stmt
+	listCloseBlockersStmt                       *sql.Stmt
+	listInFlightAnswersStmt                     *sql.Stmt
 	listMessagesBySessionStmt                   *sql.Stmt
+	listNewestMessagesBySessionStmt             *sql.Stmt
+	listOpenQuestionsStmt                       *sql.Stmt
 	listPendingBackgroundCallsStmt              *sql.Stmt
 	listPermissionDecisionsSinceStmt            *sql.Stmt
 	listPinnedSessionsStmt                      *sql.Stmt
@@ -716,14 +924,21 @@ type Queries struct {
 	listSessionReadFilesStmt                    *sql.Stmt
 	listSessionsByWorkingDirStmt                *sql.Stmt
 	listUndeliveredBackgroundJobEventsStmt      *sql.Stmt
+	listUndeliveredQuestionsStmt                *sql.Stmt
 	listUserMessagesBySessionStmt               *sql.Stmt
 	listUserMessagesByWorkingDirStmt            *sql.Stmt
 	markBackgroundJobLogExpiredStmt             *sql.Stmt
 	markBackgroundJobsInterruptedStmt           *sql.Stmt
+	markChiefSessionStmt                        *sql.Stmt
 	markChildCostRolledUpStmt                   *sql.Stmt
+	markLeadViewedStmt                          *sql.Stmt
+	markQuestionReadStmt                        *sql.Stmt
+	proposeAnswerStmt                           *sql.Stmt
 	recordFileReadStmt                          *sql.Stmt
 	releaseBackgroundJobEventStmt               *sql.Stmt
 	renameSessionStmt                           *sql.Stmt
+	returnAnswerStmt                            *sql.Stmt
+	sessionDeletionBlockersStmt                 *sql.Stmt
 	setSessionPinStmt                           *sql.Stmt
 	subagentHandleExistsStmt                    *sql.Stmt
 	transferBackgroundJobsStmt                  *sql.Stmt
@@ -731,6 +946,7 @@ type Queries struct {
 	updateSessionStmt                           *sql.Stmt
 	updateSessionLeafStmt                       *sql.Stmt
 	updateSessionTitleAndUsageStmt              *sql.Stmt
+	updateSessionWorkingDirStmt                 *sql.Stmt
 	upsertAnvilInstanceStmt                     *sql.Stmt
 	upsertMCPOAuthClientStmt                    *sql.Stmt
 	upsertMCPOAuthTokenStmt                     *sql.Stmt
@@ -742,12 +958,18 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		tx:                           tx,
 		addSessionCostStmt:           q.addSessionCostStmt,
 		addSubagentCallCostStmt:      q.addSubagentCallCostStmt,
+		beginAnswerStmt:              q.beginAnswerStmt,
 		claimBackgroundJobEventsStmt: q.claimBackgroundJobEventsStmt,
+		claimQuestionNoticeStmt:      q.claimQuestionNoticeStmt,
 		claimSubagentNoticeStmt:      q.claimSubagentNoticeStmt,
+		closeLeadStmt:                q.closeLeadStmt,
+		countChiefOpenLeadsStmt:      q.countChiefOpenLeadsStmt,
 		countUnresolvedPermissionDecisionsSinceStmt: q.countUnresolvedPermissionDecisionsSinceStmt,
 		createBackgroundJobStmt:                     q.createBackgroundJobStmt,
 		createBackgroundJobEventStmt:                q.createBackgroundJobEventStmt,
+		createLeadStmt:                              q.createLeadStmt,
 		createMessageStmt:                           q.createMessageStmt,
+		createQuestionStmt:                          q.createQuestionStmt,
 		createSessionStmt:                           q.createSessionStmt,
 		createSubagentStmt:                          q.createSubagentStmt,
 		createSubagentCallStmt:                      q.createSubagentCallStmt,
@@ -769,26 +991,36 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getBackgroundJobStmt:                        q.getBackgroundJobStmt,
 		getBranchPathStmt:                           q.getBranchPathStmt,
 		getBranchPathTailStmt:                       q.getBranchPathTailStmt,
+		getChiefSessionIDStmt:                       q.getChiefSessionIDStmt,
 		getFileReadStmt:                             q.getFileReadStmt,
 		getLastGlobalSessionStmt:                    q.getLastGlobalSessionStmt,
 		getLastSessionByWorkingDirStmt:              q.getLastSessionByWorkingDirStmt,
+		getLeadStmt:                                 q.getLeadStmt,
 		getMCPOAuthClientStmt:                       q.getMCPOAuthClientStmt,
 		getMCPOAuthTokenStmt:                        q.getMCPOAuthTokenStmt,
 		getMessageStmt:                              q.getMessageStmt,
 		getMessageChildrenStmt:                      q.getMessageChildrenStmt,
+		getQuestionStmt:                             q.getQuestionStmt,
 		getSessionByIDStmt:                          q.getSessionByIDStmt,
 		getSubagentStmt:                             q.getSubagentStmt,
 		getSubagentByHandleStmt:                     q.getSubagentByHandleStmt,
 		getSubagentCallStmt:                         q.getSubagentCallStmt,
+		holdQuestionWakeStmt:                        q.holdQuestionWakeStmt,
 		insertPermissionDecisionStmt:                q.insertPermissionDecisionStmt,
 		insertStepUsageStmt:                         q.insertStepUsageStmt,
+		lastQuestionIDStmt:                          q.lastQuestionIDStmt,
 		listAllSessionsStmt:                         q.listAllSessionsStmt,
 		listAnvilInstancesStmt:                      q.listAnvilInstancesStmt,
 		listBackgroundJobIDsBySessionStmt:           q.listBackgroundJobIDsBySessionStmt,
 		listBackgroundJobLogsOldestFirstStmt:        q.listBackgroundJobLogsOldestFirstStmt,
 		listBackgroundJobsBySessionStmt:             q.listBackgroundJobsBySessionStmt,
 		listBackgroundJobsWithLogsBeforeStmt:        q.listBackgroundJobsWithLogsBeforeStmt,
+		listChiefLeadsStmt:                          q.listChiefLeadsStmt,
+		listCloseBlockersStmt:                       q.listCloseBlockersStmt,
+		listInFlightAnswersStmt:                     q.listInFlightAnswersStmt,
 		listMessagesBySessionStmt:                   q.listMessagesBySessionStmt,
+		listNewestMessagesBySessionStmt:             q.listNewestMessagesBySessionStmt,
+		listOpenQuestionsStmt:                       q.listOpenQuestionsStmt,
 		listPendingBackgroundCallsStmt:              q.listPendingBackgroundCallsStmt,
 		listPermissionDecisionsSinceStmt:            q.listPermissionDecisionsSinceStmt,
 		listPinnedSessionsStmt:                      q.listPinnedSessionsStmt,
@@ -796,14 +1028,21 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSessionReadFilesStmt:                    q.listSessionReadFilesStmt,
 		listSessionsByWorkingDirStmt:                q.listSessionsByWorkingDirStmt,
 		listUndeliveredBackgroundJobEventsStmt:      q.listUndeliveredBackgroundJobEventsStmt,
+		listUndeliveredQuestionsStmt:                q.listUndeliveredQuestionsStmt,
 		listUserMessagesBySessionStmt:               q.listUserMessagesBySessionStmt,
 		listUserMessagesByWorkingDirStmt:            q.listUserMessagesByWorkingDirStmt,
 		markBackgroundJobLogExpiredStmt:             q.markBackgroundJobLogExpiredStmt,
 		markBackgroundJobsInterruptedStmt:           q.markBackgroundJobsInterruptedStmt,
+		markChiefSessionStmt:                        q.markChiefSessionStmt,
 		markChildCostRolledUpStmt:                   q.markChildCostRolledUpStmt,
+		markLeadViewedStmt:                          q.markLeadViewedStmt,
+		markQuestionReadStmt:                        q.markQuestionReadStmt,
+		proposeAnswerStmt:                           q.proposeAnswerStmt,
 		recordFileReadStmt:                          q.recordFileReadStmt,
 		releaseBackgroundJobEventStmt:               q.releaseBackgroundJobEventStmt,
 		renameSessionStmt:                           q.renameSessionStmt,
+		returnAnswerStmt:                            q.returnAnswerStmt,
+		sessionDeletionBlockersStmt:                 q.sessionDeletionBlockersStmt,
 		setSessionPinStmt:                           q.setSessionPinStmt,
 		subagentHandleExistsStmt:                    q.subagentHandleExistsStmt,
 		transferBackgroundJobsStmt:                  q.transferBackgroundJobsStmt,
@@ -811,6 +1050,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		updateSessionStmt:                           q.updateSessionStmt,
 		updateSessionLeafStmt:                       q.updateSessionLeafStmt,
 		updateSessionTitleAndUsageStmt:              q.updateSessionTitleAndUsageStmt,
+		updateSessionWorkingDirStmt:                 q.updateSessionWorkingDirStmt,
 		upsertAnvilInstanceStmt:                     q.upsertAnvilInstanceStmt,
 		upsertMCPOAuthClientStmt:                    q.upsertMCPOAuthClientStmt,
 		upsertMCPOAuthTokenStmt:                     q.upsertMCPOAuthTokenStmt,

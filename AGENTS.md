@@ -25,8 +25,10 @@
 - A secrets detector knows real credentials, so tests pass `newSecretsDetector` a fixed environ, isolate `HOME` and config, and never print a detector.
 - Cache usage metrics are observation only: nothing reads `step_usage` at runtime, and cache-miss classification lives in SQL in the `anvil-cache-triage` skill, not in Go.
 - Prompt changes edit the orchestrator cassettes in `internal/agent/testdata` in place (YAML escapes `'` as `''`).
-- A background task call's result reaches its parent only through `deliverNotices`, which claims `subagent_calls.notified_at` in the transaction that creates the notice (`message.Service.CreateClaimed`); deliver it any other way and it can arrive twice across processes.
+- A background task call's result and a lead question's notice reach their session only through `deliverNotices`, which claims `subagent_calls.notified_at` or `lead_questions.notified_at` in the transaction that creates the notice (`message.Service.CreateClaimed`); deliver one any other way and it can arrive twice across processes. `ResultUpdate` notices have no row and aren't claimed, so they stay in this process (`docs/adr/0012-chief-lease-and-question-claims.md`).
+- The chief and lead tables (`chief_session`, `leads`, `lead_questions`) store Unix milliseconds, while `subagent_calls` and the older tables store seconds; convert before comparing across them.
 - A failed run is reported once: admission reports the user turns it started itself (`reportUnwatched`), and `coordinator.reportFailure` reports the rest; both decide by `submissionOwner.unwatchedUserTurn`, so change that predicate, not one side.
+- Migrations must stay additive and idempotent (`IF NOT EXISTS`): goose runs with allow-missing, so it applies a migration older than the newest applied one (`docs/adr/0013-apply-missing-migrations.md`).
 - Judge whether another Anvil process is alive with `jobstore.InstanceDead` (pid, start token, and a stale heartbeat only when there's no token), never by heartbeat alone: after a laptop sleep every heartbeat is stale.
 - In a tool drill-in, `o` opens only passive types whose bytes sniff as that type (`openTypes`), because the model chose the path and may have written the file.
 

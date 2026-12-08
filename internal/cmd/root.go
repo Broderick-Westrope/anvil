@@ -45,6 +45,8 @@ func init() {
 	rootCmd.Flags().Bool("there", false, "Resume session in its original working directory")
 	rootCmd.MarkFlagsMutuallyExclusive("session", "continue")
 	rootCmd.MarkFlagsMutuallyExclusive("there", "cwd")
+	rootCmd.Flags().Bool("chief", false, "Run the chief of staff: one window across every instance, always in the chief session and its working directory")
+	rootCmd.Flags().Bool("fresh", false, "With --chief, start a new chief session; refused while the old one has unclosed leads")
 
 	rootCmd.AddCommand(
 		runCmd,
@@ -96,15 +98,60 @@ anvil --continue
 # Resume a session in its original working directory
 anvil --session {session-id} --there
 anvil --continue --there
+
+# Run the chief of staff, start it on a new chief session, or move the
+# chief session to another directory
+anvil --chief
+anvil --chief --fresh
+anvil --chief --cwd /path/to/dir
   `,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		sessionID, _ := cmd.Flags().GetString("session")
 		continueLast, _ := cmd.Flags().GetBool("continue")
 		there, _ := cmd.Flags().GetBool("there")
 
+		chief := chiefFlags{sessionID: sessionID, continueLast: continueLast}
+		chief.chief, _ = cmd.Flags().GetBool("chief")
+		chief.fresh, _ = cmd.Flags().GetBool("fresh")
+		chief.cwd, _ = cmd.Flags().GetString("cwd")
+		if err := chief.validate(); err != nil {
+			return err
+		}
+
 		// Validate --there requires --session or --continue.
-		if there && sessionID == "" && !continueLast {
+		if there && sessionID == "" && !continueLast && !chief.chief {
 			return errors.New("--there requires --session or --continue")
+		}
+
+		// --chief takes the lease before anything else starts, then opens
+		// the chief session in its own working directory, as --there does.
+		var chiefSessionID string
+		var releaseChief func()
+		if chief.chief {
+			lease, err := takeChiefLease(config.GlobalDataDir())
+			if err != nil {
+				return err
+			}
+			releaseChief = sync.OnceFunc(lease.release)
+			defer releaseChief()
+			sess, err := resolveChiefSession(cmd.Context(), chief)
+			if err != nil {
+				return err
+			}
+			if err := lease.record(chiefHolder{
+				Pid: os.Getpid(), StartedAt: time.Now(), WorkingDir: sess.WorkingDir, HerdrPane: os.Getenv("HERDR_PANE_ID"),
+			}); err != nil {
+				return err
+			}
+			chiefSessionID = sess.ID
+			sessionID = sess.ID
+			there = true
+			if chief.cwd != "" {
+				// The workspace changes to --cwd after --there has.
+				if err := cmd.Flags().Set("cwd", sess.WorkingDir); err != nil {
+					return err
+				}
+			}
 		}
 
 		// --there: open global DB early, look up session's working_dir,
@@ -115,6 +162,9 @@ anvil --continue --there
 				return err
 			}
 			if _, statErr := os.Stat(sess.WorkingDir); os.IsNotExist(statErr) {
+				if chief.chief {
+					return fmt.Errorf("the chief session's working directory no longer exists: %s\nUse anvil --chief --cwd <dir> to move the chief session to another directory", sess.WorkingDir)
+				}
 				return fmt.Errorf("session's working directory no longer exists: %s\nUse --cwd to specify a different directory, or omit --there to resume in the current directory", sess.WorkingDir)
 			}
 			if err := os.Chdir(sess.WorkingDir); err != nil {
@@ -124,7 +174,7 @@ anvil --continue --there
 			continueLast = false
 		}
 
-		ws, wsCleanup, err := setupWorkspaceWithProgressBar(cmd)
+		ws, wsCleanup, err := setupWorkspaceWithProgressBar(cmd, chiefSessionID)
 		if err != nil {
 			return err
 		}
@@ -144,7 +194,7 @@ anvil --continue --there
 		com := common.DefaultCommon(ws)
 		model := ui.New(com, sessionID, continueLast)
 
-		herdrReporter := startHerdrReporter()
+		herdrReporter := startHerdrReporter(chief.chief)
 		defer herdrReporter.Close()
 		if herdrReporter != nil {
 			model.SetHerdrHandler(herdrReporter.Update)
@@ -199,17 +249,19 @@ anvil --continue --there
 		if req := finalUI.ReloadRequest(); req != nil && cleanExit {
 			debug, _ := cmd.Flags().GetBool("debug")
 			return finishReload(req, reloadDeps{
-				out:     cmd.OutOrStdout(),
-				tracker: tracker,
-				cleanup: func() { herdrReporter.Close(); cleanup() },
-				exec:    execAnvil,
-				workDir: ws.WorkingDir(),
-				dataDir: absDataDir(cmd),
-				debug:   debug,
-				now:     time.Now,
+				out:          cmd.OutOrStdout(),
+				tracker:      tracker,
+				cleanup:      func() { herdrReporter.Close(); cleanup() },
+				releaseChief: releaseChief,
+				exec:         execAnvil,
+				workDir:      ws.WorkingDir(),
+				dataDir:      absDataDir(cmd),
+				debug:        debug,
+				chief:        chief.chief,
+				now:          time.Now,
 			})
 		}
-		printResumeHint(cmd.OutOrStdout(), finalUI.SessionID(), finalUI.SessionTitle(), time.Now())
+		printResumeHint(cmd.OutOrStdout(), finalUI.SessionID(), finalUI.SessionTitle(), chief.chief, time.Now())
 		return nil
 	},
 }
@@ -228,16 +280,21 @@ func absDataDir(cmd *cobra.Command) string {
 	return dataDir
 }
 
-// printResumeHint writes the command that re-enters the given session.
-func printResumeHint(w io.Writer, sessionID, title string, now time.Time) {
+// printResumeHint writes the command that re-enters the given session,
+// passing --chief when it's the chief.
+func printResumeHint(w io.Writer, sessionID, title string, chief bool, now time.Time) {
 	if sessionID == "" {
 		return
 	}
+	resume := session.ResumeCommand(sessionID)
+	if chief {
+		resume = session.ChiefResumeCommand
+	}
 	if title = strings.Join(strings.Fields(title), " "); title != "" {
-		_, _ = fmt.Fprintf(w, "%sResume %q with:\n  %s\n", hintTimestamp(now), title, session.ResumeCommand(sessionID))
+		_, _ = fmt.Fprintf(w, "%sResume %q with:\n  %s\n", hintTimestamp(now), title, resume)
 		return
 	}
-	_, _ = fmt.Fprintf(w, "%sResume this session with:\n  %s\n", hintTimestamp(now), session.ResumeCommand(sessionID))
+	_, _ = fmt.Fprintf(w, "%sResume this session with:\n  %s\n", hintTimestamp(now), resume)
 }
 
 func Execute() {
@@ -274,25 +331,19 @@ func supportsProgressBar() bool {
 
 // setupWorkspaceWithProgressBar wraps setupWorkspace with an optional
 // terminal progress bar shown during initialization.
-func setupWorkspaceWithProgressBar(cmd *cobra.Command) (workspace.Workspace, func(), error) {
+func setupWorkspaceWithProgressBar(cmd *cobra.Command, chiefSessionID string) (workspace.Workspace, func(), error) {
 	showProgress := supportsProgressBar()
 	if showProgress {
 		_, _ = fmt.Fprintf(os.Stderr, ansi.SetIndeterminateProgressBar)
 	}
 
-	ws, cleanup, err := setupWorkspace(cmd)
+	ws, cleanup, err := setupLocalWorkspace(cmd, false, chiefSessionID)
 
 	if showProgress {
 		_, _ = fmt.Fprintf(os.Stderr, ansi.ResetProgressBar)
 	}
 
 	return ws, cleanup, err
-}
-
-// setupWorkspace creates an in-process app.App and returns an
-// AppWorkspace.
-func setupWorkspace(cmd *cobra.Command) (workspace.Workspace, func(), error) {
-	return setupLocalWorkspace(cmd, false)
 }
 
 // resolveYoloLevel returns the level set by --yolo when it was passed, and
@@ -311,8 +362,9 @@ func resolveYoloLevel(cmd *cobra.Command, cfg *config.Config) (config.YoloLevel,
 }
 
 // setupLocalWorkspace creates an in-process app.App and wraps it in an
-// AppWorkspace.
-func setupLocalWorkspace(cmd *cobra.Command, headless bool) (workspace.Workspace, func(), error) {
+// AppWorkspace. chiefSessionID is set when this process holds the chief
+// lease.
+func setupLocalWorkspace(cmd *cobra.Command, headless bool, chiefSessionID string) (workspace.Workspace, func(), error) {
 	debug, _ := cmd.Flags().GetBool("debug")
 	dataDir, _ := cmd.Flags().GetString("data-dir")
 	ctx := cmd.Context()
@@ -334,6 +386,7 @@ func setupLocalWorkspace(cmd *cobra.Command, headless bool) (workspace.Workspace
 	}
 	store.Overrides().YoloLevel = yoloLevel
 	store.Overrides().Headless = headless
+	store.Overrides().ChiefSessionID = chiefSessionID
 
 	if err := os.MkdirAll(cfg.Options.ProjectDirectory, 0o700); err != nil {
 		return nil, nil, fmt.Errorf("failed to create data directory: %q %w", cfg.Options.ProjectDirectory, err)
@@ -383,6 +436,36 @@ func MaybePrependStdin(prompt string) (string, error) {
 		return prompt, err
 	}
 	return string(bts) + "\n\n" + prompt, nil
+}
+
+// resolveChiefSession opens the global database early and returns the
+// chief session, creating and marking one in the current directory when
+// needed.
+func resolveChiefSession(ctx context.Context, f chiefFlags) (session.Session, error) {
+	conn, err := db.ConnectGlobal(ctx)
+	if err != nil {
+		return session.Session{}, err
+	}
+	defer func() { _ = db.ReleaseGlobal() }()
+
+	sessions := session.NewService(db.New(conn), conn)
+	workingDir, err := os.Getwd()
+	if err != nil {
+		return session.Session{}, fmt.Errorf("get working directory: %w", err)
+	}
+	if f.cwd != "" {
+		workingDir, err = filepath.Abs(f.cwd)
+		if err != nil {
+			return session.Session{}, fmt.Errorf("resolve --cwd %s: %w", f.cwd, err)
+		}
+		if info, err := os.Stat(workingDir); err != nil || !info.IsDir() {
+			return session.Session{}, fmt.Errorf("can't move the chief to %s: not a directory", f.cwd)
+		}
+	}
+	if resolved, err := filepath.EvalSymlinks(workingDir); err == nil {
+		workingDir = resolved
+	}
+	return openChiefSession(ctx, sessions, f, workingDir)
 }
 
 // resolveThereSession opens the global database early and resolves the

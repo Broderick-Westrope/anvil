@@ -107,6 +107,13 @@ type admission struct {
 	// coordinator uses it so those runs count as active for Pause. It
 	// must return once ctx ends.
 	gate func(ctx context.Context) (release func(), err error)
+	// onBusy hears each session's runs start and end, in order, never
+	// under mu. It may be nil.
+	onBusy func(sessionID string, busy bool)
+	// busyChanges are the changes onBusy hasn't heard yet, guarded by mu;
+	// busyMu keeps them in order across flushes.
+	busyChanges []SessionBusyChanged
+	busyMu      sync.Mutex
 }
 
 func newAdmission(ctx context.Context) *admission {
@@ -126,7 +133,32 @@ func (a *admission) claim(ctx context.Context, id string) *submissionOwner {
 	owner := &submissionOwner{sessionID: id, cancel: cancel, parent: parent}
 	owner.ctx = context.WithValue(ctx, ownerKey{}, owner)
 	a.owners[id] = owner
+	a.noteBusy(id, true)
 	return owner
+}
+
+// noteBusy queues a busy change for flushBusy. The caller holds a.mu.
+func (a *admission) noteBusy(id string, busy bool) {
+	if a.onBusy != nil {
+		a.busyChanges = append(a.busyChanges, SessionBusyChanged{SessionID: id, Busy: busy})
+	}
+}
+
+// flushBusy tells onBusy the changes queued so far. The caller must not
+// hold a.mu.
+func (a *admission) flushBusy() {
+	if a.onBusy == nil {
+		return
+	}
+	a.busyMu.Lock()
+	defer a.busyMu.Unlock()
+	a.mu.Lock()
+	changes := a.busyChanges
+	a.busyChanges = nil
+	a.mu.Unlock()
+	for _, change := range changes {
+		a.onBusy(change.SessionID, change.Busy)
+	}
 }
 
 // claimFor claims the session for a queued job, under the job's own
@@ -433,6 +465,7 @@ func (a *admission) hold(ctx context.Context, ids []string) (release func(), err
 // caller must hold a.mu.
 func (a *admission) releaseOwner(id string) {
 	delete(a.owners, id)
+	a.noteBusy(id, false)
 	if a.ownerGone != nil {
 		close(a.ownerGone)
 		a.ownerGone = nil
@@ -484,6 +517,8 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 	owner.done = job.done
 	owner.userTurn = job.isUserPrompt() || job.continuesUserTurn
 	a.mu.Unlock()
+	// Every claim is followed by an execute, so its change is told here.
+	a.flushBusy()
 	defer func() {
 		a.mu.Lock()
 		if a.owners[owner.sessionID] == owner {
@@ -491,6 +526,7 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 		}
 		a.mu.Unlock()
 		owner.cancel()
+		a.flushBusy()
 	}()
 	result, err = job.run(owner.ctx)
 	a.reportUnwatched(owner, job, err)
@@ -518,6 +554,7 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 	owner.done = nil
 	a.mu.Unlock()
 	owner.cancel()
+	a.flushBusy()
 	if done != nil {
 		done <- submissionResult{result: result, err: err}
 	}

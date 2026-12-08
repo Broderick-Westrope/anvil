@@ -537,6 +537,7 @@ them in `options.expanded_tools` (globs work, such as `"mcp_*"`).
 | `options.background_jobs.wake_on_event` | `false` | Start a turn in an idle session when one of its background shell jobs finishes. Finished background subagents wake an idle session either way |
 | `options.project_directory` | `.anvil` at the git root | Where project state (logs, workspace config) lives |
 | `options.disable_default_providers` | `false` | Ignore the built-in provider list and use only the providers you configure |
+| `options.chief.close_prompt` | "You are being closed. Make sure everything worth keeping from this conversation is recorded in the topic files and committed, then report what you recorded." | The message `lead_close` resumes a lead with before marking it closed (`anvil --chief`; see the [CLI reference](./cli.md)). A blank value uses the default |
 
 ## Secret Masking
 

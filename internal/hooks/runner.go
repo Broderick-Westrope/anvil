@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"log/slog"
 	"regexp"
@@ -104,7 +105,8 @@ func (r *Runner) Run(ctx context.Context, eventName, sessionID, rootSessionID, t
 		deduped = append(deduped, h)
 	}
 
-	envVars := BuildEnv(eventName, toolName, sessionID, rootSessionID, r.cwd, r.projectDir, toolInputJSON)
+	rootSessionID = cmp.Or(shell.IsolatedEnvRoot(ctx), rootSessionID)
+	envVars := shell.ScopeEnv(ctx, BuildEnv(eventName, toolName, sessionID, rootSessionID, r.cwd, r.projectDir, toolInputJSON))
 	payload := BuildPayload(eventName, sessionID, rootSessionID, r.cwd, toolName, toolInputJSON)
 
 	results := make([]HookResult, len(deduped))

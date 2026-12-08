@@ -232,7 +232,10 @@ func (t *turn) toolStarted(toolCallID string, at time.Time) {
 func (t *turn) start(ctx context.Context, msgs []message.Message) ([]message.Message, bool, error) {
 	a, call, state := t.a, t.call, t.call.state
 	if call.wake {
-		noticeMsg, err := a.deliverNotices(ctx, call.SessionID, t.leaf)
+		noticeMsg, wokeBy, err := a.deliverNotices(ctx, call.SessionID, t.leaf)
+		if noticeMsg != nil {
+			a.chargeLeadWakes(call.SessionID, wokeBy)
+		}
 		if noticeMsg == nil {
 			a.refundWake(call.SessionID, call.wakeBudget)
 		}
@@ -325,7 +328,7 @@ func (t *turn) prepareStep(callContext context.Context, options fantasy.PrepareS
 	prepared.Tools = t.stepTools(a.tools.Copy())
 
 	if a.jobEvents != nil {
-		noticeMsg, deliverErr := a.deliverNotices(callContext, t.call.SessionID, t.currentLeaf())
+		noticeMsg, _, deliverErr := a.deliverNotices(callContext, t.call.SessionID, t.currentLeaf())
 		if deliverErr != nil {
 			return callContext, prepared, deliverErr
 		}
@@ -395,12 +398,7 @@ func (t *turn) deliverSteers(ctx context.Context, stepMessages []fantasy.Message
 	if len(steers) == 0 {
 		return nil
 	}
-	msg, err := t.a.messages.Create(ctx, t.call.SessionID, message.CreateMessageParams{
-		Role:            message.User,
-		MessageType:     message.MessageTypeSubagentInjection,
-		Parts:           message.InjectionParts(steers),
-		ParentMessageID: t.currentLeaf(),
-	})
+	msg, err := t.a.createInjectionMessage(ctx, t.call.SessionID, t.currentLeaf(), steers)
 	if err != nil {
 		t.call.steering.restore(steers)
 		return localPersistence(ctx, fmt.Errorf("deliver steer: %w", err))

@@ -53,9 +53,31 @@ func NewAppWorkspace(a *app.App, store *config.ConfigStore) *AppWorkspace {
 	return w
 }
 
+// ErrChiefWindowSessions refuses a new session in the chief window, which
+// runs only the chief session.
+var ErrChiefWindowSessions = errors.New("the chief window (anvil --chief) runs only the chief session; start other sessions in another window")
+
+// ChiefSessionID returns the chief session when this process holds the
+// chief lease, or "".
+func (w *AppWorkspace) ChiefSessionID() string {
+	if w.store == nil {
+		return ""
+	}
+	return w.store.Overrides().ChiefSessionID
+}
+
+// refuseChiefWrite keeps every window but the chief's from writing to the
+// chief session, which may be opened anywhere to read.
+func (w *AppWorkspace) refuseChiefWrite(ctx context.Context, sessionID string) error {
+	return session.RefuseChiefWrite(ctx, w.app.Sessions, w.ChiefSessionID() != "", sessionID)
+}
+
 // -- Sessions --
 
 func (w *AppWorkspace) CreateSession(ctx context.Context, title string) (session.Session, error) {
+	if w.ChiefSessionID() != "" {
+		return session.Session{}, ErrChiefWindowSessions
+	}
 	workingDir := w.WorkingDir()
 	resolved, err := filepath.EvalSymlinks(workingDir)
 	if err == nil {
@@ -73,14 +95,23 @@ func (w *AppWorkspace) ListSessions(ctx context.Context, workingDir string) ([]s
 }
 
 func (w *AppWorkspace) SaveSession(ctx context.Context, sess session.Session) (session.Session, error) {
+	if err := w.refuseChiefWrite(ctx, sess.ID); err != nil {
+		return session.Session{}, err
+	}
 	return w.app.Sessions.Save(ctx, sess)
 }
 
 func (w *AppWorkspace) RenameSession(ctx context.Context, sessionID string, title string, titleIsCustom bool) error {
+	if err := w.refuseChiefWrite(ctx, sessionID); err != nil {
+		return err
+	}
 	return w.app.Sessions.Rename(ctx, sessionID, title, titleIsCustom)
 }
 
 func (w *AppWorkspace) SetSessionPin(ctx context.Context, sessionID string, pinned bool, note string) error {
+	if err := w.refuseChiefWrite(ctx, sessionID); err != nil {
+		return err
+	}
 	return w.app.Sessions.SetPin(ctx, sessionID, pinned, note)
 }
 
@@ -134,6 +165,9 @@ func (w *AppWorkspace) GetAllSessionMessages(ctx context.Context, sessionID stri
 }
 
 func (w *AppWorkspace) MoveLeaf(ctx context.Context, sessionID, leafMessageID string) error {
+	if err := w.refuseChiefWrite(ctx, sessionID); err != nil {
+		return err
+	}
 	return w.app.Sessions.MoveLeaf(ctx, sessionID, leafMessageID)
 }
 
@@ -145,6 +179,9 @@ func (w *AppWorkspace) MoveLeaf(ctx context.Context, sessionID, leafMessageID st
 func (w *AppWorkspace) WriteMetadataEntry(ctx context.Context, sessionID string, params message.CreateMessageParams) error {
 	if params.ParentMessageID != "" {
 		return errors.New("metadata entries go on the session's current leaf; leave ParentMessageID empty")
+	}
+	if err := w.refuseChiefWrite(ctx, sessionID); err != nil {
+		return err
 	}
 	write := func(ctx context.Context) error {
 		_, err := w.app.Messages.AppendToLeaf(ctx, sessionID, params)
@@ -367,6 +404,9 @@ func (w *AppWorkspace) AgentBranchWorthSummarizing(ctx context.Context, fromLeaf
 }
 
 func (w *AppWorkspace) AgentStartBranchSummary(req agent.BranchSummaryRequest) (string, error) {
+	if err := w.refuseChiefWrite(context.Background(), req.SessionID); err != nil {
+		return "", err
+	}
 	return w.app.BranchSummaries.Start(req)
 }
 
@@ -379,6 +419,9 @@ func (w *AppWorkspace) AgentBranchSummaryRunning(sessionID string) bool {
 }
 
 func (w *AppWorkspace) AgentDiscardBranchSummary(ctx context.Context, sessionID, summaryID string) error {
+	if err := w.refuseChiefWrite(ctx, sessionID); err != nil {
+		return err
+	}
 	if w.app.AgentCoordinator == nil {
 		return errors.New("agent coordinator not initialized")
 	}
@@ -393,6 +436,9 @@ func (w *AppWorkspace) AgentBranchSummarizers() []string {
 }
 
 func (w *AppWorkspace) AgentRegenerateTitle(ctx context.Context, sessionID string) error {
+	if err := w.refuseChiefWrite(ctx, sessionID); err != nil {
+		return err
+	}
 	if w.app.AgentCoordinator == nil {
 		return errors.New("agent coordinator not initialized")
 	}

@@ -99,26 +99,58 @@ type BackgroundCall struct {
 // collides with a sibling's is lengthened one digit at a time.
 const minHandleSuffix = 4
 
-// CreateSubagent stores s with a handle of the form <type>-<hex suffix>,
-// derived from the child session ID. Any Handle on s is ignored.
+// CreateSubagent stores s with a handle unique among its parent's
+// subagents. A Handle on s is the preferred handle, taken as is when free;
+// otherwise the handle is <Handle or type>-<hex suffix>, derived from the
+// child session ID.
 func (s *service) CreateSubagent(ctx context.Context, sub Subagent) (Subagent, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Subagent{}, fmt.Errorf("begin transaction: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck
+	sub, err = s.createSubagent(ctx, tx, sub)
+	if err != nil {
+		return Subagent{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Subagent{}, fmt.Errorf("commit subagent %s: %w", sub.SessionID, err)
+	}
+	return sub, nil
+}
+
+// createSubagent is CreateSubagent in tx.
+func (s *service) createSubagent(ctx context.Context, tx *sql.Tx, sub Subagent) (Subagent, error) {
 	qtx := s.q.WithTx(tx)
 
+	free := func(candidate string) (bool, error) {
+		taken, err := qtx.SubagentHandleExists(ctx, db.SubagentHandleExistsParams{ParentSessionID: sub.ParentSessionID, Handle: candidate})
+		if err != nil {
+			return false, fmt.Errorf("check subagent handle %s: %w", candidate, err)
+		}
+		return taken == 0, nil
+	}
+	base := sub.AgentType
+	if sub.Handle != "" {
+		base = sub.Handle
+		ok, err := free(sub.Handle)
+		if err != nil {
+			return Subagent{}, err
+		}
+		if !ok {
+			sub.Handle = ""
+		}
+	}
 	// Take the shortest free suffix, adding one hash digit per collision.
 	hash := HashID(sub.SessionID)
 	suffix, rest := hash[:minHandleSuffix], hash[minHandleSuffix:]
-	for {
-		candidate := sub.AgentType + "-" + suffix
-		taken, err := qtx.SubagentHandleExists(ctx, db.SubagentHandleExistsParams{ParentSessionID: sub.ParentSessionID, Handle: candidate})
+	for sub.Handle == "" {
+		candidate := base + "-" + suffix
+		ok, err := free(candidate)
 		if err != nil {
-			return Subagent{}, fmt.Errorf("check subagent handle %s: %w", candidate, err)
+			return Subagent{}, err
 		}
-		if taken == 0 {
+		if ok {
 			sub.Handle = candidate
 			break
 		}
@@ -138,9 +170,6 @@ func (s *service) CreateSubagent(ctx context.Context, sub Subagent) (Subagent, e
 		Model:           sub.Model,
 	}); err != nil {
 		return Subagent{}, fmt.Errorf("create subagent %s: %w", sub.SessionID, err)
-	}
-	if err := tx.Commit(); err != nil {
-		return Subagent{}, fmt.Errorf("commit subagent %s: %w", sub.SessionID, err)
 	}
 	return sub, nil
 }
@@ -170,11 +199,15 @@ func subagentFromDB(row db.Subagent) Subagent {
 // CreateSubagentCall stores the link between a task call and its child
 // session.
 func (s *service) CreateSubagentCall(ctx context.Context, call SubagentCall) error {
+	return createSubagentCall(ctx, s.q, call)
+}
+
+func createSubagentCall(ctx context.Context, q *db.Queries, call SubagentCall) error {
 	var background int64
 	if call.Background {
 		background = 1
 	}
-	return s.q.CreateSubagentCall(ctx, db.CreateSubagentCallParams{
+	return q.CreateSubagentCall(ctx, db.CreateSubagentCallParams{
 		ID: call.ID, SessionID: call.SessionID, Kind: string(call.Kind),
 		Background: background, State: string(call.State), InstanceID: call.InstanceID, Pid: int64(call.Pid),
 		InstanceStartToken: call.InstanceStartToken,

@@ -200,6 +200,19 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "ChiefOptions": {
+      "properties": {
+        "close_prompt": {
+          "type": "string",
+          "description": "The message lead_close resumes a lead with before marking it closed",
+          "examples": [
+            "Follow the wrap procedure in hub/wrap.md, then report what you recorded."
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "Completions": {
       "properties": {
         "max_depth": {
@@ -803,6 +816,10 @@
         "branch_summary": {
           "$ref": "#/$defs/BranchSummaryOptions",
           "description": "Summaries of the conversation branch left behind when rewinding"
+        },
+        "chief": {
+          "$ref": "#/$defs/ChiefOptions",
+          "description": "The chief of staff and its leads"
         }
       },
       "additionalProperties": false,

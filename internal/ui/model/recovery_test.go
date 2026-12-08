@@ -20,6 +20,8 @@ type recoveryWorkspace struct {
 	workspace.Workspace
 }
 
+func (recoveryWorkspace) ChiefSessionID() string { return "" }
+
 func (*recoveryWorkspace) WorkingDir() string { return "/current" }
 
 func (*recoveryWorkspace) SetComposerState(string, bool, bool, bool) {}

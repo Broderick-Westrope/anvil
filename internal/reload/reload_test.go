@@ -26,6 +26,11 @@ func TestArgs(t *testing.T) {
 			want: []string{"--session", "abc", "--there", "--yolo=false"},
 		},
 		{
+			name: "chief",
+			opts: Options{SessionID: "abc", WorkDir: "/w", Chief: true},
+			want: []string{"--chief", "--yolo=false"},
+		},
+		{
 			name: "no session",
 			opts: Options{WorkDir: "/w"},
 			want: []string{"--cwd", "/w", "--yolo=false"},

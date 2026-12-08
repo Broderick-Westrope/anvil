@@ -322,3 +322,29 @@ func TestRollUpPublishesTheParentsNewCost(t *testing.T) {
 	require.NoError(t, svc.RollUpChildCost(t.Context(), child.ID, ""))
 	require.InDelta(t, 0.3, nextUpdate(t, events, parent.ID).Cost, 1e-9)
 }
+
+func TestCreateSubagentTakesAFreePreferredHandle(t *testing.T) {
+	t.Parallel()
+	svc := newSubagentTestService(t)
+	parent, err := svc.Create(t.Context(), "parent", "/tmp")
+	require.NoError(t, err)
+	other, err := svc.Create(t.Context(), "other parent", "/tmp")
+	require.NoError(t, err)
+	create := func(parentID, id string) string {
+		t.Helper()
+		child := newChild(t, svc, parentID, id)
+		created, err := svc.CreateSubagent(t.Context(), session.Subagent{
+			SessionID: child.ID, ParentSessionID: parentID, Origin: session.SubagentOriginTask,
+			AgentType: "lead", Handle: "herdr-env-leak", Provider: "p", Model: "m",
+		})
+		require.NoError(t, err)
+		got, err := svc.GetSubagentByHandle(t.Context(), parentID, created.Handle)
+		require.NoError(t, err)
+		require.Equal(t, child.ID, got.SessionID)
+		return created.Handle
+	}
+
+	require.Equal(t, "herdr-env-leak", create(parent.ID, "msg$$call-1"))
+	require.Regexp(t, `^herdr-env-leak-[0-9a-f]{4}$`, create(parent.ID, "msg$$call-2"))
+	require.Equal(t, "herdr-env-leak", create(other.ID, "msg$$call-3"), "another parent's handles don't collide")
+}

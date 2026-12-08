@@ -30,6 +30,7 @@ func (a *sessionAgent) beginAttempt(ctx context.Context, call SessionAgentCall) 
 		a.wakeCounts.Del(call.SessionID)
 		a.exemptWakes.Del(call.SessionID)
 		a.wakeSuppressed.Del(call.SessionID)
+		a.leadWakes.Del(call.SessionID)
 		unlock()
 	}
 	return nil

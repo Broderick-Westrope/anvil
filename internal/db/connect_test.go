@@ -2,8 +2,10 @@ package db
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
+	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/require"
 )
 
@@ -113,4 +115,27 @@ func TestReleaseGlobal_NoopWhenNotConnected(t *testing.T) {
 	t.Setenv("ANVIL_GLOBAL_DATA", globalDir)
 
 	require.NoError(t, ReleaseGlobal(), "releasing without prior connect should not error")
+}
+
+func TestConnect_AppliesMissingOlderMigration(t *testing.T) {
+	t.Cleanup(ResetPool)
+	require.NoError(t, initGoose())
+
+	// A branch build left a migration newer than the one main is adding,
+	// so main's migration is older than the newest applied version.
+	dataDir := t.TempDir()
+	conn, err := openDB(filepath.Join(dataDir, "anvil.db"))
+	require.NoError(t, err)
+	const chiefAndLeads = 20261207120000
+	require.NoError(t, goose.UpTo(conn, "migrations", chiefAndLeads-1))
+	_, err = conn.ExecContext(t.Context(),
+		`INSERT INTO goose_db_version (version_id, is_applied) VALUES (?, 1)`, chiefAndLeads+1)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+
+	conn, err = Connect(t.Context(), dataDir)
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT count(*) FROM leads`).Scan(&count))
+	require.NoError(t, Release(dataDir))
 }

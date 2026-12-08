@@ -377,6 +377,60 @@ func (q *Queries) ListMessagesBySession(ctx context.Context, sessionID string) (
 	return items, nil
 }
 
+const listNewestMessagesBySession = `-- name: ListNewestMessagesBySession :many
+SELECT messages.id, messages.session_id, messages.role, messages.parts, messages.model, messages.created_at, messages.updated_at, messages.finished_at, messages.provider, messages.parent_message_id, messages.message_type, COUNT(*) OVER () AS total
+FROM messages
+WHERE session_id = ?1
+ORDER BY created_at DESC, rowid DESC
+LIMIT ?2
+`
+
+type ListNewestMessagesBySessionParams struct {
+	SessionID   string `json:"session_id"`
+	MaxMessages int64  `json:"max_messages"`
+}
+
+type ListNewestMessagesBySessionRow struct {
+	Message Message `json:"message"`
+	Total   int64   `json:"total"`
+}
+
+func (q *Queries) ListNewestMessagesBySession(ctx context.Context, arg ListNewestMessagesBySessionParams) ([]ListNewestMessagesBySessionRow, error) {
+	rows, err := q.query(ctx, q.listNewestMessagesBySessionStmt, listNewestMessagesBySession, arg.SessionID, arg.MaxMessages)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListNewestMessagesBySessionRow{}
+	for rows.Next() {
+		var i ListNewestMessagesBySessionRow
+		if err := rows.Scan(
+			&i.Message.ID,
+			&i.Message.SessionID,
+			&i.Message.Role,
+			&i.Message.Parts,
+			&i.Message.Model,
+			&i.Message.CreatedAt,
+			&i.Message.UpdatedAt,
+			&i.Message.FinishedAt,
+			&i.Message.Provider,
+			&i.Message.ParentMessageID,
+			&i.Message.MessageType,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUserMessagesBySession = `-- name: ListUserMessagesBySession :many
 SELECT id, session_id, role, parts, model, created_at, updated_at, finished_at, provider, parent_message_id, message_type
 FROM messages

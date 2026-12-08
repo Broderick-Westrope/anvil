@@ -95,6 +95,10 @@ type Workspace interface {
 	DeleteSession(ctx context.Context, sessionID string) error
 	CreateAgentToolSessionID(messageID, toolCallID string) string
 	ParseAgentToolSessionID(sessionID string) (messageID string, toolCallID string, ok bool)
+	// ChiefSessionID returns the chief session when this process is the
+	// chief window (anvil --chief), or "". A chief window holds only that
+	// session.
+	ChiefSessionID() string
 
 	// Messages
 	ListMessages(ctx context.Context, sessionID string) ([]message.Message, error)
@@ -161,6 +165,25 @@ type Workspace interface {
 	// AgentSubagentPendingSteers lists steers sent to childSessionID's
 	// subagent that it hasn't read yet.
 	AgentSubagentPendingSteers(childSessionID string) []string
+	// AgentSubagentQueuedMessages lists, with their IDs, the messages
+	// queued for childSessionID's subagent: the user's steers and the
+	// chief's read-only follow-ups.
+	AgentSubagentQueuedMessages(childSessionID string) []agent.PendingSteer
+	// AgentRemoveSubagentSteer and AgentTakeBackSubagentSteer drop the
+	// user's queued steer id, the second returning its text. Both fail
+	// with agent.ErrSteerDelivered once the subagent has it.
+	AgentRemoveSubagentSteer(childSessionID, id string) error
+	AgentTakeBackSubagentSteer(childSessionID, id string) (string, error)
+	// AnswerLeadQuestion sends text the user typed in a lead as the answer
+	// to its question id, and returns the answer_sent_at it went with. Only
+	// the chief window can.
+	AnswerLeadQuestion(ctx context.Context, id int64, text string) (int64, error)
+	// AgentIsForegroundBusy reports whether a run the user waits on is
+	// active; in a chief window, running leads don't count.
+	AgentIsForegroundBusy() bool
+	// ChiefLeads returns the chief's unclosed leads with their state and
+	// open and proposed questions.
+	ChiefLeads(ctx context.Context, chiefSessionID string) ([]ChiefLead, error)
 	AgentSummarize(ctx context.Context, sessionID string) error
 	// AgentStartBranchSummary starts summarizing the branch the user
 	// rewound from, in the background, and returns the run's ID. Its

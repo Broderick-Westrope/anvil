@@ -34,7 +34,7 @@ func TestSubstituteCustomCommandArgsUsesRawArgumentsPlaceholder(t *testing.T) {
 		},
 	}
 
-	require.Equal(t, "Review the diff for security", substituteCustomCommandArgs(action))
+	require.Equal(t, "Review the diff for security", paletteExpansion(action).Content)
 }
 
 func TestCustomCommandLine(t *testing.T) {
@@ -89,9 +89,15 @@ func TestCustomCommandLine(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, tt.want, customCommandLine(tt.action))
+			require.Equal(t, tt.want, commands.CollapseExpansionXML(paletteExpansion(tt.action).XML))
 		})
 	}
+}
+
+// paletteExpansion expands action as the palette path does.
+func paletteExpansion(action dialog.ActionRunCustomCommand) commands.Expansion {
+	raw, named := splitCustomCommandArgs(action.Args)
+	return commands.Expand(customCommandOf(action), raw, named, nil)
 }
 
 func TestCustomCommandArgsDescriptionNamesTheCommandFile(t *testing.T) {

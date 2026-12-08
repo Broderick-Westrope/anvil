@@ -1,0 +1,152 @@
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/lock"
+	"github.com/Broderick-Westrope/anvil/internal/session"
+)
+
+// errChiefRunning refuses --chief while another process holds the lease.
+var errChiefRunning = errors.New("chief already running")
+
+// chiefHolder says which process holds the chief lease, so a refused
+// --chief can point the user at it. The chief session lives only in the
+// database.
+type chiefHolder struct {
+	Pid        int       `json:"pid"`
+	StartedAt  time.Time `json:"started_at"`
+	WorkingDir string    `json:"working_dir"`
+	HerdrPane  string    `json:"herdr_pane,omitempty"`
+}
+
+// chiefLease is this process's hold on locks/chief.lock. The kernel drops
+// the lock when the process ends, crash or exec included, since the file is
+// opened close-on-exec.
+type chiefLease struct {
+	release    func()
+	holderPath string
+}
+
+// takeChiefLease takes the chief lease in dataDir, or fails with
+// errChiefRunning naming the holder.
+func takeChiefLease(dataDir string) (*chiefLease, error) {
+	lockPath := filepath.Join(dataDir, "locks", "chief.lock")
+	holderPath := filepath.Join(dataDir, "chief.json")
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
+		return nil, fmt.Errorf("create locks dir: %w", err)
+	}
+	release, err := lock.TryFile(lockPath)
+	if errors.Is(err, lock.ErrContended) {
+		return nil, fmt.Errorf("%w (%s); switch to that window or quit it first", errChiefRunning, describeChiefHolder(holderPath))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("take chief lease: %w", err)
+	}
+	return &chiefLease{release: release, holderPath: holderPath}, nil
+}
+
+// record writes h as the holder, atomically so a refused --chief never
+// reads half a file.
+func (l *chiefLease) record(h chiefHolder) error {
+	data, err := json.MarshalIndent(h, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode chief holder: %w", err)
+	}
+	if err := config.AtomicWriteFile(l.holderPath, data, 0o600); err != nil {
+		return fmt.Errorf("write %s: %w", l.holderPath, err)
+	}
+	return nil
+}
+
+func describeChiefHolder(path string) string {
+	var h chiefHolder
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, &h) != nil || h.Pid == 0 {
+		return "holder unknown"
+	}
+	where := fmt.Sprintf("pid %d, started %s, in %s", h.Pid, h.StartedAt.Format(hintTimeLayout), h.WorkingDir)
+	if h.HerdrPane != "" {
+		where += ", herdr pane " + h.HerdrPane
+	}
+	return where
+}
+
+// chiefTitle names a new chief session until its first exchange titles it.
+const chiefTitle = "Chief of staff"
+
+// chiefFlags are the root flags that decide how a chief window starts.
+type chiefFlags struct {
+	chief, fresh, continueLast bool
+	sessionID                  string
+	// cwd is --cwd, which moves the chief session to that directory.
+	cwd string
+}
+
+// validate refuses the flag combinations a chief can't honour. --session is
+// checked against the chief session later, once the database is open.
+func (f chiefFlags) validate() error {
+	switch {
+	case f.fresh && !f.chief:
+		return errors.New("using --fresh requires --chief")
+	case !f.chief:
+		return nil
+	case f.continueLast:
+		return errors.New("can't use --chief with --continue: the chief always opens its own session")
+	case f.fresh && f.sessionID != "":
+		return errors.New("can't use --fresh with --session")
+	}
+	return nil
+}
+
+// openChiefSession returns the session marked as the chief, creating and
+// marking one in workingDir when none is marked or f.fresh asks for a new
+// one, and moving it to workingDir when f.cwd is set. --session is accepted
+// only when it names the chief, so resume hints from before they dropped it
+// keep working.
+func openChiefSession(ctx context.Context, sessions session.Service, f chiefFlags, workingDir string) (session.Session, error) {
+	sess, err := findChiefSession(ctx, sessions, f, workingDir)
+	if err != nil || f.cwd == "" || sess.WorkingDir == workingDir {
+		return sess, err
+	}
+	return sessions.SetWorkingDir(ctx, sess.ID, workingDir)
+}
+
+func findChiefSession(ctx context.Context, sessions session.Service, f chiefFlags, workingDir string) (session.Session, error) {
+	if f.fresh {
+		sess, err := sessions.CreateChiefSession(ctx, chiefTitle, workingDir)
+		if errors.Is(err, session.ErrChiefHasOpenLeads) {
+			return session.Session{}, fmt.Errorf("can't start a fresh chief: close the old chief's leads first, or they can't be resumed: %w", err)
+		}
+		return sess, err
+	}
+	marked, err := sessions.ChiefSessionID(ctx)
+	if err != nil {
+		return session.Session{}, err
+	}
+	if f.sessionID != "" {
+		sess, err := resolveSessionID(ctx, sessions, f.sessionID)
+		if err != nil {
+			return session.Session{}, err
+		}
+		if sess.ID != marked {
+			return session.Session{}, fmt.Errorf("can't open %s with --chief: it isn't the chief session; run anvil --chief without --session", f.sessionID)
+		}
+		return sess, nil
+	}
+	if marked != "" {
+		sess, err := sessions.Get(ctx, marked)
+		if err != nil {
+			return session.Session{}, fmt.Errorf("open chief session %s: %w", marked, err)
+		}
+		return sess, nil
+	}
+	return sessions.CreateChiefSession(ctx, chiefTitle, workingDir)
+}

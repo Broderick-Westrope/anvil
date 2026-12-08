@@ -51,38 +51,53 @@ const (
 
 // taskTool builds the task delegation tool for the given caller agent.
 // callerName is the agent's own ID (e.g. "orchestrator"); callerDepth is its
-// current delegation depth (3 = top-level orchestrator).
+// current delegation depth (rootDepth for the top-level agent).
 func (c *coordinator) taskTool(ctx context.Context, callerName string, callerDepth int) (fantasy.AgentTool, error) {
 	run := c.runTask(callerName, callerDepth)
+	if c.isChief(callerName, callerDepth) {
+		return fantasy.NewParallelAgentTool(TaskToolName, chiefTaskToolDescription, c.runChiefTask(run)), nil
+	}
 	if callerName != config.AgentOrchestrator {
 		return fantasy.NewParallelAgentTool(TaskToolName, taskToolDescription,
 			func(ctx context.Context, params subagentTaskParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
-				return run(ctx, TaskParams{
+				return run(ctx, taskRequest{TaskParams: TaskParams{
 					Prompt: params.Prompt, SubagentType: params.SubagentType, Description: params.Description,
 					Model: params.Model, Resume: params.Resume,
-				}, call)
+				}}, call)
 			}), nil
 	}
-	return fantasy.NewParallelAgentTool(TaskToolName, taskToolDescription+"\n"+taskToolBackgroundDescription, run), nil
+	return fantasy.NewParallelAgentTool(TaskToolName, taskToolDescription+"\n"+taskToolBackgroundDescription,
+		func(ctx context.Context, params TaskParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			return run(ctx, taskRequest{TaskParams: params}, call)
+		}), nil
+}
+
+// taskRequest is a task call as runTask handles it: the orchestrator's
+// params, and for a lead started on a command, its leads row fields.
+type taskRequest struct {
+	TaskParams
+	lead session.Lead
 }
 
 // runTask runs one task tool call made by callerName at callerDepth.
-func (c *coordinator) runTask(callerName string, callerDepth int) func(context.Context, TaskParams, fantasy.ToolCall) (fantasy.ToolResponse, error) {
-	return func(ctx context.Context, params TaskParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+func (c *coordinator) runTask(callerName string, callerDepth int) func(context.Context, taskRequest, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+	return func(ctx context.Context, req taskRequest, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+		params := req.TaskParams
 		if params.Prompt == "" {
 			return fantasy.NewTextErrorResponse("prompt is required"), nil
 		}
 		if params.Resume != "" {
-			return c.resumeSubagent(ctx, callerName, callerDepth, params, call)
+			return refusedAsText(c.resumeSubagent(ctx, callerName, callerDepth, params, resumeOptions{}, call))
 		}
 		if params.SubagentType == "" {
 			return fantasy.NewTextErrorResponse("subagent_type is required"), nil
 		}
 
-		if refusal := c.delegationRefusal(callerName, params.SubagentType); refusal != "" {
+		if refusal := c.delegationRefusal(callerName, callerDepth, params.SubagentType); refusal != "" {
 			return fantasy.NewTextErrorResponse(refusal), nil
 		}
 		params.Model = c.usableModelOverride(params.SubagentType, params.Model)
+		forced := params.SubagentType == config.AgentLead && !params.RunInBackground
 
 		sessionID, agentMessageID, err := subAgentOrigin(ctx)
 		if err != nil {
@@ -106,24 +121,34 @@ func (c *coordinator) runTask(callerName string, callerDepth int) func(context.C
 		)
 
 		return c.runSubAgent(ctx, subAgentParams{
-			Agent:          agent,
-			AgentType:      params.SubagentType,
-			Depth:          targetDepth,
-			SessionID:      sessionID,
-			AgentMessageID: agentMessageID,
-			ToolCallID:     call.ID,
-			Prompt:         params.Prompt,
-			SessionTitle:   params.Description,
-			Background:     params.RunInBackground,
+			Agent:           agent,
+			AgentType:       params.SubagentType,
+			Depth:           targetDepth,
+			SessionID:       sessionID,
+			AgentMessageID:  agentMessageID,
+			ToolCallID:      call.ID,
+			Prompt:          params.Prompt,
+			SessionTitle:    params.Description,
+			Background:      params.RunInBackground || forced,
+			ForceBackground: forced,
+			Lead:            req.lead,
 		})
 	}
 }
 
-// delegationRefusal returns why callerName may not delegate to target, or
-// "" when it may. The target must be a configured agent, and callers other
-// than the orchestrator may only delegate to the agents listed in their
-// delegates_to frontmatter.
-func (c *coordinator) delegationRefusal(callerName, target string) string {
+// delegationRefusal returns why callerName at callerDepth may not delegate
+// to target, or "" when it may. Only the chief starts leads. The target
+// must be a configured agent, and callers other than the orchestrator and
+// leads may only delegate to the agents listed in their delegates_to
+// frontmatter.
+func (c *coordinator) delegationRefusal(callerName string, callerDepth int, target string) string {
+	chief := c.isChief(callerName, callerDepth)
+	if target == config.AgentLead && !chief {
+		return errOnlyChiefStartsLeads
+	}
+	if chief && target != config.AgentLead {
+		return errChiefDelegatesToLeads
+	}
 	// Snapshot what's needed under orchestratorMu, which ReloadPlugins
 	// holds while swapping these maps.
 	c.orchestratorMu.RLock()
@@ -132,7 +157,7 @@ func (c *coordinator) delegationRefusal(callerName, target string) string {
 	if !configured {
 		validTypes = make([]string, 0, len(c.agentConfigs))
 		for name := range c.agentConfigs {
-			if name != config.AgentOrchestrator && !c.agentMDs[name].BranchSummarizer {
+			if !isOrchestratorRole(name) && !c.agentMDs[name].BranchSummarizer {
 				validTypes = append(validTypes, name)
 			}
 		}
@@ -148,7 +173,7 @@ func (c *coordinator) delegationRefusal(callerName, target string) string {
 		slices.Sort(validTypes)
 		return fmt.Sprintf("unknown subagent_type %q; valid types: %s", target, strings.Join(validTypes, ", "))
 	}
-	if callerName != config.AgentOrchestrator && hasMD && !slices.Contains(callerMD.DelegatesTo, target) {
+	if !isOrchestratorRole(callerName) && hasMD && !slices.Contains(callerMD.DelegatesTo, target) {
 		return fmt.Sprintf("agent %q is not allowed to delegate to %q; allowed: %s",
 			callerName, target, strings.Join(callerMD.DelegatesTo, ", "))
 	}
@@ -192,8 +217,9 @@ func subAgentOrigin(ctx context.Context) (string, string, error) {
 }
 
 // resumeSubagent continues a direct child subagent of the calling session
-// with params.Prompt, on the agent type and model it was stored with.
-func (c *coordinator) resumeSubagent(ctx context.Context, callerName string, callerDepth int, params TaskParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+// with params.Prompt and opts, on the agent type and model it was stored
+// with.
+func (c *coordinator) resumeSubagent(ctx context.Context, callerName string, callerDepth int, params TaskParams, opts resumeOptions, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 	sessionID, agentMessageID, err := subAgentOrigin(ctx)
 	if err != nil {
 		return fantasy.ToolResponse{}, err
@@ -202,11 +228,14 @@ func (c *coordinator) resumeSubagent(ctx context.Context, callerName string, cal
 	if refusal != "" {
 		return fantasy.NewTextErrorResponse(refusal), nil
 	}
+	if !c.chiefMode() && sub.AgentType == config.AgentLead {
+		return fantasy.NewTextErrorResponse(errOnlyChiefStartsLeads), nil
+	}
 	override, refusal := c.storedModelOverride(sub)
 	if refusal != "" {
 		return fantasy.NewTextErrorResponse(refusal), nil
 	}
-	if refusal := c.delegationRefusal(callerName, sub.AgentType); refusal != "" {
+	if refusal := c.delegationRefusal(callerName, callerDepth, sub.AgentType); refusal != "" {
 		return fantasy.NewTextErrorResponse(refusal), nil
 	}
 	depth := callerDepth - 1
@@ -215,17 +244,20 @@ func (c *coordinator) resumeSubagent(ctx context.Context, callerName string, cal
 		return fantasy.ToolResponse{}, fmt.Errorf("building agent %q: %w", sub.AgentType, err)
 	}
 	slog.Info("Resuming subagent", "subagent_id", sub.Handle, "agent", sub.AgentType, "depth", depth)
+	forced := sub.AgentType == config.AgentLead && !params.RunInBackground
 	return c.runSubAgent(ctx, subAgentParams{
-		Agent:          agent,
-		AgentType:      sub.AgentType,
-		Depth:          sub.Depth,
-		SessionID:      sessionID,
-		AgentMessageID: agentMessageID,
-		ToolCallID:     call.ID,
-		Prompt:         params.Prompt,
-		SessionTitle:   params.Description,
-		Resume:         &sub,
-		Background:     params.RunInBackground,
+		Agent:           agent,
+		AgentType:       sub.AgentType,
+		Depth:           sub.Depth,
+		SessionID:       sessionID,
+		AgentMessageID:  agentMessageID,
+		ToolCallID:      call.ID,
+		Prompt:          params.Prompt,
+		SessionTitle:    params.Description,
+		Resume:          &sub,
+		Background:      params.RunInBackground || forced,
+		ForceBackground: forced,
+		resumeOptions:   opts,
 	})
 }
 
