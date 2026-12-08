@@ -254,6 +254,57 @@ func TestSessionReadCentresOnAMessage(t *testing.T) {
 	require.NotContains(t, got, "pos=3 ")
 }
 
+func TestSessionReadShowsTheSixNewestMessagesByDefault(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	for range 3 {
+		f.addToolRound(t, `{"command":"ls"}`, "a.go")
+	}
+
+	got := f.leadTool(t, SessionReadToolName, map[string]any{"handle": f.handle})
+
+	require.NotContains(t, got, "pos=1 ")
+	require.Contains(t, got, "--- pos=2 ")
+	require.Contains(t, got, "--- pos=7 ")
+}
+
+func TestSessionReadCentresOnTheOldestMessage(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	msgs, err := f.env.messages.List(t.Context(), f.leadID)
+	require.NoError(t, err)
+
+	got := f.leadTool(t, SessionReadToolName, map[string]any{"handle": f.handle, "message_id": msgs[0].ID})
+
+	require.Contains(t, got, "--- pos=0 message="+msgs[0].ID)
+}
+
+func TestSearchResult(t *testing.T) {
+	t.Parallel()
+	hits := func(n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = fmt.Sprintf("hit %d\n", i)
+		}
+		return out
+	}
+	tests := map[string]struct {
+		hits, capped []string
+		want         string
+	}{
+		"nothing":        {want: "No matches."},
+		"only capped":    {capped: []string{"a"}, want: "No matches.\nOnly the newest 500 messages of each lead were searched, so older ones in a weren't.\n"},
+		"exactly at cap": {hits: hits(maxSearchHits), want: strings.Join(hits(maxSearchHits), "")},
+		"one past cap":   {hits: hits(maxSearchHits + 1), want: strings.Join(hits(maxSearchHits), "") + "... 1 more hits; narrow the pattern, kind or handle.\n"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, searchResult(tt.hits, tt.capped))
+		})
+	}
+}
+
 func TestSessionReadRefusesWhatIsntOneOfYourLeads(t *testing.T) {
 	t.Parallel()
 	f := newLeadQuestionFixture(t)
