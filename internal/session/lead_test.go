@@ -174,3 +174,49 @@ func TestGetLeadAndMarkViewed(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, ok)
 }
+
+func TestRefuseChiefWriteRefusesOnlyTheChiefWithoutTheLease(t *testing.T) {
+	sessions, _ := newLeadTestService(t)
+	ctx := t.Context()
+	chief, err := sessions.CreateChiefSession(ctx, "Chief of staff", "/work")
+	require.NoError(t, err)
+	other, err := sessions.Create(ctx, "other", "/work")
+	require.NoError(t, err)
+	tests := map[string]struct {
+		holdsLease bool
+		sessionID  string
+		want       error
+	}{
+		"the chief, from the chief window": {holdsLease: true, sessionID: chief.ID},
+		"the chief, from another window":   {sessionID: chief.ID, want: session.ErrChiefReadOnly},
+		"another session":                  {sessionID: other.ID},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			err := session.RefuseChiefWrite(ctx, sessions, tt.holdsLease, tt.sessionID)
+			if tt.want == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, tt.want)
+		})
+	}
+}
+
+func TestSetWorkingDirMovesTheSession(t *testing.T) {
+	sessions, _ := newLeadTestService(t)
+	ctx := t.Context()
+	sess, err := sessions.Create(ctx, "work", "/old")
+	require.NoError(t, err)
+
+	moved, err := sessions.SetWorkingDir(ctx, sess.ID, "/new")
+	require.NoError(t, err)
+	require.Equal(t, "/new", moved.WorkingDir)
+	stored, err := sessions.Get(ctx, sess.ID)
+	require.NoError(t, err)
+	require.Equal(t, "/new", stored.WorkingDir)
+
+	_, err = sessions.SetWorkingDir(ctx, "missing", "/new")
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	require.ErrorContains(t, err, "move session missing to /new")
+}
