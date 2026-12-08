@@ -808,6 +808,24 @@ func TestAStaleReturnLeavesALaterAnswerInFlight(t *testing.T) {
 	q := f.question(t, id)
 	require.Equal(t, "Use dev.", q.Answer)
 	require.Equal(t, second.sentAt, q.AnswerSentAt)
+	f.c.own.mu.Lock()
+	defer f.c.own.mu.Unlock()
+	require.Equal(t, second.sentAt, f.c.own.sent[id].sentAt, "the later answer is still this process's in flight")
+}
+
+func TestADeliverySentBehindTheClockStillComesAfterTheLast(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	id := f.ask(t, "Which branch?")
+	last := time.Now().Add(time.Hour).UnixMilli()
+	f.c.own.mu.Lock()
+	f.c.own.lastSentAt = last
+	f.c.own.mu.Unlock()
+
+	delivery, err := f.c.beginAnswer(t.Context(), id, "Use main.", false, nil)
+	require.NoError(t, err)
+	require.Equal(t, last+1, delivery.sentAt)
+	require.Equal(t, last+1, f.question(t, id).AnswerSentAt)
 }
 
 // failingReturns fails the next return of an answer once armed.
