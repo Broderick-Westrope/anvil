@@ -228,12 +228,15 @@ func TestJobWaker_TellsTheAgentWhenTheComposerHoldsAWake(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
 		open, hasDraft, navigating bool
+		disabled, shutDown         bool
 		want                       []string
 	}{
-		"a draft":           {open: true, hasDraft: true, want: []string{topSession}},
-		"branch navigation": {open: true, navigating: true, want: []string{topSession}},
-		"an idle composer":  {open: true},
-		"a closed session":  {},
+		"a draft":                   {open: true, hasDraft: true, want: []string{topSession}},
+		"branch navigation":         {open: true, navigating: true, want: []string{topSession}},
+		"an idle composer":          {open: true},
+		"a closed session":          {},
+		"a draft with wakes off":    {open: true, hasDraft: true, disabled: true},
+		"a draft after a shut down": {open: true, hasDraft: true, shutDown: true},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -241,6 +244,10 @@ func TestJobWaker_TellsTheAgentWhenTheComposerHoldsAWake(t *testing.T) {
 			f := newWakerFixture(t)
 			f.waker.SetComposerState(topSession, tc.open, tc.hasDraft, tc.navigating)
 			f.complete("J-top", topSession)
+			f.waker.enabled.Store(!tc.disabled)
+			if tc.shutDown {
+				f.waker.close()
+			}
 
 			f.checkNow(t, topSession)
 
