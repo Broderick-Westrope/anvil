@@ -139,3 +139,23 @@ func TestConnect_AppliesMissingOlderMigration(t *testing.T) {
 	require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT count(*) FROM leads`).Scan(&count))
 	require.NoError(t, Release(dataDir))
 }
+
+func TestOpenAndMigrateSource_AppliesMissingOlderMigration(t *testing.T) {
+	require.NoError(t, initGoose())
+
+	path := filepath.Join(t.TempDir(), "anvil.db")
+	conn, err := openDB(path)
+	require.NoError(t, err)
+	const chiefAndLeads = 20261207120000
+	require.NoError(t, goose.UpTo(conn, "migrations", chiefAndLeads-1))
+	_, err = conn.ExecContext(t.Context(),
+		`INSERT INTO goose_db_version (version_id, is_applied) VALUES (?, 1)`, chiefAndLeads+1)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+
+	source, err := OpenAndMigrateSource(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, source.Close()) })
+	var count int
+	require.NoError(t, source.QueryRowContext(t.Context(), `SELECT count(*) FROM leads`).Scan(&count))
+}
