@@ -220,6 +220,17 @@ func TestQuestionChangesArePublished(t *testing.T) {
 	questionEventsUntil(t, events, id, session.QuestionAnswered)
 }
 
+func TestAQuestionThatCantBeLoadedDoesntStopTheOthersPublishing(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	id := f.ask(t, "Which branch?")
+	events := f.c.SubscribeLeadQuestions(t.Context())
+
+	f.c.publishQuestions(t.Context(), []int64{id + 1000, id})
+
+	require.Equal(t, id, nextEvent(t, events).Payload.QuestionID)
+}
+
 func TestAnAnswerHandedBackIsPublished(t *testing.T) {
 	t.Parallel()
 	f := newLeadQuestionFixture(t)

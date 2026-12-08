@@ -207,6 +207,28 @@ func TestTheChiefStartsALeadOnACommand(t *testing.T) {
 	}
 }
 
+func TestFindCommandFindsEveryCommandByName(t *testing.T) {
+	t.Parallel()
+	cmds := []commands.CustomCommand{{DisplayName: "first"}, {DisplayName: "second"}}
+	tests := map[string]struct {
+		name   string
+		want   string
+		wantOK bool
+	}{
+		"the first":  {name: "first", want: "first", wantOK: true},
+		"the second": {name: "second", want: "second", wantOK: true},
+		"neither":    {name: "third"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cmd, ok := findCommand(cmds, tt.name)
+			require.Equal(t, tt.wantOK, ok)
+			require.Equal(t, tt.want, cmd.DisplayName)
+		})
+	}
+}
+
 func TestALeadOnABriefStoresNoCommand(t *testing.T) {
 	t.Parallel()
 	c, chief, prompts := newChiefCommandCoordinator(t)
@@ -302,7 +324,9 @@ func TestALeadsSummaryNamesItsCommand(t *testing.T) {
 			}
 		}
 	}
-	require.True(t, strings.HasSuffix(summary, "\n\nStarted on /build plans/x.md (/cmds/build/COMMAND.md)"), summary)
+	before, found := strings.CutSuffix(summary, "\n\nStarted on /build plans/x.md (/cmds/build/COMMAND.md)")
+	require.True(t, found, summary)
+	require.NotEmpty(t, strings.TrimSpace(before), "the line follows the summary")
 }
 
 func TestLeadAgentsSayWhatCommandTheyStartedOn(t *testing.T) {

@@ -291,6 +291,19 @@ func TestALeadStartsOnTheChiefsModel(t *testing.T) {
 	require.Equal(t, reloadTestModel, helper.Model().ModelCfg.Model)
 }
 
+func TestAResumedLeadRunsOnItsStoredModelNotTheChiefs(t *testing.T) {
+	t.Parallel()
+	c, _ := newReloadTestCoordinator(t, testEnv(t), asChief, withOtherModel)
+	chiefs := config.SelectedModel{Provider: reloadTestProvider, Model: reloadTestModel, ReasoningEffort: "high"}
+	small := c.cfg.Config().Models[config.SelectedModelTypeSmall]
+	ctx := context.WithValue(t.Context(), modelSelectionKey{}, modelSelection{large: chiefs, small: small})
+
+	lead, err := c.getOrBuildAgent(ctx, config.AgentLead, 3, reloadTestProvider+"/other")
+	require.NoError(t, err)
+
+	require.Equal(t, "other", lead.Model().ModelCfg.Model)
+}
+
 func TestALeadResumeKeepsItsStoredModel(t *testing.T) {
 	t.Parallel()
 	c, _ := newReloadTestCoordinator(t, testEnv(t), asChief, withOtherModel)
@@ -477,13 +490,15 @@ func TestLeadHandleIsTheDescriptionsPhrase(t *testing.T) {
 		description string
 		want        string
 	}{
-		"words":                  {description: "HERDR env leak", want: "herdr-env-leak"},
-		"punctuation":            {description: "  Add hello.txt: greeting!", want: "add-hello-txt-greeting"},
-		"more than four words":   {description: "fix the flaky e2e login test", want: "fix-the-flaky-e2e"},
-		"over 40 characters":     {description: "internationalisation localisation configuration", want: "internationalisation-localisation"},
-		"one long word":          {description: strings.Repeat("a", 50), want: strings.Repeat("a", 40)},
-		"nothing usable":         {description: "--- !!", want: ""},
-		"letters outside a to z": {description: "café déjà", want: "caf-d-j"},
+		"words":                   {description: "HERDR env leak", want: "herdr-env-leak"},
+		"punctuation":             {description: "  Add hello.txt: greeting!", want: "add-hello-txt-greeting"},
+		"more than four words":    {description: "fix the flaky e2e login test", want: "fix-the-flaky-e2e"},
+		"over 40 characters":      {description: "internationalisation localisation configuration", want: "internationalisation-localisation"},
+		"a short word past 40":    {description: "internationalisation localisation configuration fix", want: "internationalisation-localisation"},
+		"edge letters and digits": {description: "Fix z90 bug", want: "fix-z90-bug"},
+		"one long word":           {description: strings.Repeat("a", 50), want: strings.Repeat("a", 40)},
+		"nothing usable":          {description: "--- !!", want: ""},
+		"letters outside a to z":  {description: "café déjà", want: "caf-d-j"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
