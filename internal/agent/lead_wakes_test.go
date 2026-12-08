@@ -113,6 +113,23 @@ func TestOnlyAWakesFirstDeliveryCharges(t *testing.T) {
 	require.Equal(t, map[string]int{"lead-a": 1, "lead-b": 1}, counts, "one wake for each lead whose notice it claimed")
 }
 
+func TestOnlyTheChiefChargesLeadWakes(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Session", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	a := chiefWakeAgent(env, &dispatchModel{}, store)
+	a.leadWakeBudget = false
+	a.shellWakes = func() bool { return true }
+
+	leadNotice(store, sess.ID, "lead-a")
+	require.NoError(t, wake(t, a, sess.ID))
+
+	_, charged := a.leadWakes.Get(sess.ID)
+	require.False(t, charged, "a session without the lead budget keeps no counts")
+}
+
 func TestAWakeChargesEachLeadOnceAndNeverForANoticeThatDoesntWake(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)
