@@ -69,16 +69,31 @@ func TestChiefLeaseRecordReplacesTheHolderFile(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestChiefLeaseContentionWithoutAHolderFile(t *testing.T) {
+func TestChiefLeaseContentionWithoutAUsableHolderFile(t *testing.T) {
 	t.Parallel()
-	dataDir := t.TempDir()
-	lease, err := takeChiefLease(dataDir)
-	require.NoError(t, err)
-	t.Cleanup(lease.release)
+	tests := map[string]struct {
+		holder string
+	}{
+		"no holder file":    {},
+		"a corrupt file":    {holder: `{"pid":`},
+		"a holder of pid 0": {holder: `{"pid":0,"working_dir":"/work"}`},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dataDir := t.TempDir()
+			lease, err := takeChiefLease(dataDir)
+			require.NoError(t, err)
+			t.Cleanup(lease.release)
+			if tc.holder != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "chief.json"), []byte(tc.holder), 0o600))
+			}
 
-	_, err = takeChiefLease(dataDir)
-	require.ErrorIs(t, err, errChiefRunning)
-	require.EqualError(t, err, "chief already running (holder unknown); switch to that window or quit it first")
+			_, err = takeChiefLease(dataDir)
+			require.ErrorIs(t, err, errChiefRunning)
+			require.EqualError(t, err, "chief already running (holder unknown); switch to that window or quit it first")
+		})
+	}
 }
 
 func TestChiefFlagCombinations(t *testing.T) {
