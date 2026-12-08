@@ -497,6 +497,7 @@ func TestLeadHandleIsTheDescriptionsPhrase(t *testing.T) {
 		"a short word past 40":    {description: "internationalisation localisation configuration fix", want: "internationalisation-localisation"},
 		"edge letters and digits": {description: "Fix z90 bug", want: "fix-z90-bug"},
 		"one long word":           {description: strings.Repeat("a", 50), want: strings.Repeat("a", 40)},
+		"exactly 40 characters":   {description: strings.Repeat("a", 19) + " " + strings.Repeat("b", 20), want: strings.Repeat("a", 19) + "-" + strings.Repeat("b", 20)},
 		"nothing usable":          {description: "--- !!", want: ""},
 		"letters outside a to z":  {description: "café déjà", want: "caf-d-j"},
 	}
