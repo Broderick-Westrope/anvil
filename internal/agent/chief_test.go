@@ -776,8 +776,8 @@ func newTestChild(t *testing.T, env fakeEnv, parentID string) string {
 }
 
 func TestALeadWhoseCallRowCantBeWrittenLeavesNoLead(t *testing.T) {
-	t.Parallel()
 	c, chief, _ := newChiefBackgroundCoordinator(t)
+	logs := captureLogs(t)
 	ctx := context.WithValue(t.Context(), tools.SessionIDContextKey, chief.ID)
 	ctx = context.WithValue(ctx, tools.MessageIDContextKey, "msg-1")
 	// The call's row can't be written: its ID is taken.
@@ -796,6 +796,7 @@ func TestALeadWhoseCallRowCantBeWrittenLeavesNoLead(t *testing.T) {
 	require.Empty(t, leads, "no lead that never started is left to block --fresh")
 	_, err = c.sessions.GetSubagentByHandle(t.Context(), chief.ID, "fix-the-leak")
 	require.ErrorIs(t, err, sql.ErrNoRows)
+	require.NotContains(t, logs.String(), "Failed to delete", "the session was deleted")
 }
 
 func TestTheChiefsSectionNamesOnlyItsTasksParameters(t *testing.T) {
