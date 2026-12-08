@@ -5,7 +5,7 @@
 
 ## Context
 
-The user runs many Anvil windows against one database, and wants exactly one chief of staff among them (`plans/design-2026-12-06-chief-and-leads.md`). Two windows acting as the chief would each start leads the other can't see, and any window can open any session, including the chief's. Leads ask the chief questions that must reach it exactly once, even when the chief's process crashes or reloads between a question's insert and its notice, and older binaries without the chief guards may still be running against the same database.
+The user runs many Anvil windows against one database, and wants exactly one chief of staff among them (`plans/completed/design-2026-12-06-chief-and-leads.md`). Two windows acting as the chief would each start leads the other can't see, and any window can open any session, including the chief's. Leads ask the chief questions that must reach it exactly once, even when the chief's process crashes or reloads between a question's insert and its notice, and older binaries without the chief guards may still be running against the same database.
 
 ## Decision
 
