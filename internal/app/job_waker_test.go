@@ -256,6 +256,18 @@ func TestJobWaker_TellsTheAgentWhenTheComposerHoldsAWake(t *testing.T) {
 	}
 }
 
+// The composer can clear its draft between check's eligibility test and
+// its hold, which take the lock separately.
+func TestJobWaker_AComposerClearedBeforeTheHoldHoldsNothing(t *testing.T) {
+	t.Parallel()
+	f := newWakerFixture(t)
+	f.waker.SetComposerState(topSession, true, false, false)
+
+	f.waker.heldByComposer(t.Context(), topSession)
+
+	require.Empty(t, f.agent.held())
+}
+
 func TestJobWaker_EligibilityRecheckedAtWake(t *testing.T) {
 	t.Parallel()
 	f := newWakerFixture(t)
