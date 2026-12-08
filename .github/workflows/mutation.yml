@@ -11,8 +11,10 @@ concurrency:
   cancel-in-progress: true
 
 # The changed packages are mutated in parallel, one job each, so a large
-# PR doesn't run into a single job's time limit. The `mutation` job is the
-# required check: it passes only when every package's job passed.
+# PR doesn't run into a single job's time limit; a package with more
+# changed lines than scripts/mutation-check.sh's shard budget is split
+# into several jobs by file. The `mutation` job is the required check: it
+# passes only when every package's job passed.
 jobs:
   plan:
     runs-on: ubuntu-latest

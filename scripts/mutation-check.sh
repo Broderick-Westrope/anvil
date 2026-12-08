@@ -5,7 +5,8 @@ set -euo pipefail
 # Usage: mutation-check.sh <base-ref> [--list-dirs | <dir>]
 #   --list-dirs  print the package directories to mutate, as a JSON array,
 #                and exit (CI uses it to shard the run).
-#   <dir>        mutate only that directory (one CI shard).
+#   <dir>        mutate only that directory (one CI shard), or <dir>:i/n
+#                for the i-th of n shards of a directory split by file.
 # With neither, every changed directory is mutated in turn.
 # Run by the CI mutation workflow; a full run is too slow to run locally.
 base="$1"
@@ -44,16 +45,38 @@ dirs=$(git diff --merge-base "$base" --name-only --diff-filter=d -- '*.go' ':(ex
     xargs -n1 dirname | sort -u |
     awk '{ for (i = 1; i <= n; i++) if (index($0 "/", kept[i] "/") == 1 || kept[i] == ".") next; kept[++n] = $0; print }')
 
+# A directory with more changed lines than this is mutated in shards of
+# whole files, one CI job each, so no job runs into its time limit. A
+# shard's key is the directory, a colon and i/n.
+shard_lines="${MUTATION_SHARD_LINES:-250}"
+shards_cmd=(go run "$(cd "$(dirname "$0")" && pwd)/mutation-shards")
+# Generated files are left out of the line counts, as they are out of the
+# mutation run below.
+changed_files() {
+    git diff --merge-base "$base" --numstat --diff-filter=d -- '*.go' ':(exclude)*_test.go' |
+        awk -F'\t' '$3 !~ /\.sql\.go$|(^|\/)testdata\/|^internal\/db\/(db|models|querier)\.go$/ { print $1 "\t" $3 }'
+}
+
 if [ "$mode" = "--list-dirs" ]; then
-    printf '%s\n' $dirs | jq -R . | jq -sc 'map(select(. != ""))'
+    # shellcheck disable=SC2086
+    changed_files | "${shards_cmd[@]}" list "$shard_lines" $dirs
     exit 0
 fi
+shard_excludes=()
 if [ -n "$mode" ]; then
-    if ! printf '%s\n' $dirs | grep -qxF "$mode"; then
-        echo "$mode is not one of the directories this diff mutates." >&2
+    dir="${mode%%:*}"
+    if ! printf '%s\n' $dirs | grep -qxF "$dir"; then
+        echo "$dir is not one of the directories this diff mutates." >&2
         exit 1
     fi
-    dirs="$mode"
+    dirs="$dir"
+    if [ "$mode" != "$dir" ]; then
+        excludes=$(changed_files | "${shards_cmd[@]}" exclude "$shard_lines" "$mode")
+        while IFS= read -r pattern; do
+            [ -n "$pattern" ] && shard_excludes+=(--exclude-files "$pattern")
+        done <<<"$excludes"
+        echo "Shard $mode leaves out the $(( ${#shard_excludes[@]} / 2 )) files other shards mutate."
+    fi
 fi
 
 GOBIN="$run_dir/bin" go install "github.com/go-gremlins/gremlins/cmd/gremlins@${gremlins_version}"
@@ -88,7 +111,8 @@ for dir in $dirs; do
         GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.relative GIT_CONFIG_VALUE_0=true \
             GOFLAGS=-count=1 \
             "$run_dir/bin/gremlins" unleash --config "$repo_root/$config" --diff "$base" --output "$out" \
-            --exclude-files '\.sql\.go$' --exclude-files '(^|/)testdata/' --exclude-files "$db_pattern") ||
+            --exclude-files '\.sql\.go$' --exclude-files '(^|/)testdata/' --exclude-files "$db_pattern" \
+            ${shard_excludes[@]+"${shard_excludes[@]}"}) ||
         gremlins_status=$?
     if [ "$gremlins_status" -ne 0 ]; then
         echo "gremlins exited with status $gremlins_status in $dir." >&2
