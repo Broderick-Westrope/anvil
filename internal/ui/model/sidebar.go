@@ -16,6 +16,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/ui/logo"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/ultraviolet/layout"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // modelInfo renders the current model information including reasoning
@@ -100,33 +101,15 @@ func (m *UI) modelInfo(width int) string {
 }
 
 // viewedSessionStats returns the turn and tool-call counts for the session
-// currently shown in the chat pane.
-//
-// When drilled in, it looks up the parent agent item (the same way
-// isViewedSubagentRunning does) and delegates to its cached Stats(). This
-// avoids an O(n) scan on every sidebar render.
-//
-// When viewing the root session, the O(n) scan is kept because there is no
-// parent agent item with pre-computed stats. The root session is only shown
-// when NOT drilled in, so tick-driven performance is not a concern there.
+// currently shown in the chat pane, counted from its chat. A drilled-in
+// subagent's chat is its whole session, while its task item counts only
+// the call that owns it: a resume's, which question_answer draws no item
+// for.
 func (m *UI) viewedSessionStats() (turns, toolCalls int) {
-	if entry, ok := m.viewedSessionEntry(); ok {
-		// The item of the call that owns the child's activity, which is
-		// a resume's own item once the child has been resumed.
-		toolCallID, ok := m.agentItemToolCallID(entry.sessionID)
-		if !ok {
-			return 0, 0
-		}
-
-		item := m.findParentMessageItem(toolCallID)
-		if da, ok := item.(chat.DrillableAgent); ok {
-			return da.Stats()
-		}
-		return 0, 0
-	}
-
-	// Root session: derive counts from the chat item list.
 	c := m.chat
+	if entry, ok := m.viewedSessionEntry(); ok {
+		c = entry.chat
+	}
 	for i := range c.Len() {
 		item := c.ItemAt(i)
 		if chat.IsAssistantHead(item) {
@@ -188,6 +171,11 @@ func (m *UI) updateSidebarScrollState() {
 			RandomColor: true,
 		}), "")
 	}
+	// The chips are a fixed row under the logo, outside the scrolling
+	// content, so they're part of what's split off as the logo.
+	if chips := sidebarChipsRow(m.features.headerChips(), contentWidth); chips != "" {
+		sidebarLogo = lipgloss.JoinVertical(lipgloss.Left, sidebarLogo, chips, "")
+	}
 
 	var logoRect, contentRect image.Rectangle
 	layout.Vertical(
@@ -244,6 +232,15 @@ func (m *UI) updateSidebarScrollState() {
 	if m.sidebarOffset > m.sidebarMaxOffsetVal {
 		m.sidebarOffset = m.sidebarMaxOffsetVal
 	}
+}
+
+// sidebarChipsRow is the header chips as one row of width, dropping
+// unpinned chips from the last until they fit, or "" when there are none.
+func sidebarChipsRow(chips []headerChip, width int) string {
+	for len(chips) > 0 && !chips[len(chips)-1].pinned && lipgloss.Width(joinChips(chips)) > width {
+		chips = chips[:len(chips)-1]
+	}
+	return ansi.Truncate(joinChips(chips), width, "…")
 }
 
 // drawSidebar renders the chat sidebar with a fixed logo and a

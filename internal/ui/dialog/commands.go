@@ -2,6 +2,7 @@ package dialog
 
 import (
 	"os"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/help"
@@ -64,6 +65,8 @@ type Commands struct {
 	selected   CommandType
 
 	branchReturnAvailable bool
+	// chiefWindow hides the session commands the chief window refuses.
+	chiefWindow bool
 
 	spinner spinner.Model
 	loading bool
@@ -472,6 +475,12 @@ func (c *Commands) defaultCommands() []*CommandItem {
 		NewCommandItem(c.com.Styles, "branch", "Branch From Message", "", ActionOpenDialog{BranchID}),
 	}
 
+	if c.chiefWindow {
+		commands = slices.DeleteFunc(commands, func(item *CommandItem) bool {
+			return item.ID() == "new_session" || item.ID() == "switch_session"
+		})
+	}
+
 	if c.branchReturnAvailable {
 		commands = append(commands, NewCommandItem(c.com.Styles, "branch_return", "Return to pre-branch conversation", "", ActionReturnToPreBranch{}))
 	}
@@ -644,6 +653,13 @@ func nextBouncerMode(mode permission.BouncerMode) permission.BouncerMode {
 	default:
 		return permission.BouncerShadow
 	}
+}
+
+// SetChiefWindow hides the commands the chief window refuses: a new session
+// and switching sessions.
+func (c *Commands) SetChiefWindow() {
+	c.chiefWindow = true
+	c.setCommandItems(c.selected)
 }
 
 // SetFeatureEntries shows the entries UI's features contribute, in

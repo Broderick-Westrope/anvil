@@ -92,3 +92,21 @@ func TestPaletteHasNoCopyCommandsWithoutASession(t *testing.T) {
 
 	require.Empty(t, f.u.features.paletteEntries())
 }
+
+func TestSessionIDCopyResumesTheChiefWithChief(t *testing.T) {
+	t.Parallel()
+
+	host := &fakeHost{session: &session.Session{ID: copyTestSessionID}, overlay: dialog.NewOverlay()}
+	f := newSessionIDCopy(host, common.DefaultCommon(&uiTestWorkspace{chief: copyTestSessionID}))
+
+	var entry *dialog.CommandItem
+	for _, e := range f.PaletteEntries() {
+		if e.ID() == "copy_resume_command" {
+			entry = e
+		}
+	}
+	require.NotNil(t, entry)
+	cmd, ok := f.HandleAction(entry.Action())
+	require.True(t, ok)
+	requireCopied(t, cmd, "anvil --chief", "Copied resume command")
+}

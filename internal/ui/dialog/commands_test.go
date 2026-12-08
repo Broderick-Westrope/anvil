@@ -226,3 +226,18 @@ func TestUserCommandActionCarriesItsProblems(t *testing.T) {
 		Name: "demo-2", Content: "BODY", Skills: []string{"go-style"}, Location: "/p/COMMAND.md", Problems: []string{"broken"},
 	}, action)
 }
+
+func TestChiefWindowPaletteHidesTheSessionCommands(t *testing.T) {
+	t.Parallel()
+
+	s := styles.TokyoNight()
+	com := &common.Common{Styles: &s, Workspace: &bouncerCommandsWorkspace{cfg: testCommandsConfig()}}
+	c, err := NewCommands(com, "", true, false, false, false, nil, nil)
+	require.NoError(t, err)
+	c.SetChiefWindow()
+
+	items := c.defaultCommands()
+	require.Nil(t, findCommandItem(items, "new_session"))
+	require.Nil(t, findCommandItem(items, "switch_session"))
+	require.NotNil(t, findCommandItem(items, "tree"))
+}

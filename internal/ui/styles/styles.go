@@ -134,6 +134,24 @@ type Styles struct {
 		PromptYoloDotsFocused     lipgloss.Style
 		PromptFullYoloDotsFocused lipgloss.Style
 		PromptModeDotsBlurred     lipgloss.Style
+
+		// The message composer under a drilled-in subagent: delivery-mode
+		// badges sized like the mode badges, the hint saying what sending
+		// will do, the running and stopped marks, and queued rows.
+		SteerNextFocused      lipgloss.Style // At the next step (→)
+		SteerNextBlurred      lipgloss.Style
+		SteerInterruptFocused lipgloss.Style // Interrupt (!)
+		SteerInterruptBlurred lipgloss.Style
+		SteerAnswerFocused    lipgloss.Style // Answer a lead's question (↩)
+		SteerAnswerBlurred    lipgloss.Style
+		SteerStopped          lipgloss.Style // Not running (○)
+		SteerHint             lipgloss.Style
+		SteerHintInterrupt    lipgloss.Style
+		SteerHintAnswer       lipgloss.Style
+		SteerRunningIcon      lipgloss.Style
+		SteerStoppedIcon      lipgloss.Style
+		SteerQueued           lipgloss.Style
+		SteerQueuedSelected   lipgloss.Style
 	}
 
 	// Radio
@@ -206,6 +224,17 @@ type Styles struct {
 		Cost                 lipgloss.Style // "$0.42" cost readout
 		Stats                lipgloss.Style // "3 turns · 12 tools" sidebar stats line
 		Elapsed              lipgloss.Style // Elapsed time display for subagent sessions
+	}
+
+	// Leads colours a chief window's lead states, in the header chips and
+	// the Leads panel: their glyphs and counts.
+	Leads struct {
+		NeedsYou    lipgloss.Style // "?" warning
+		Error       lipgloss.Style // "×" error
+		Done        lipgloss.Style // "✓" success
+		Working     lipgloss.Style // "●" busy
+		Interrupted lipgloss.Style // "!" muted
+		Idle        lipgloss.Style // "○" muted
 	}
 
 	// Resource styles the LSP/MCP/skills sidebar lists: their heading,

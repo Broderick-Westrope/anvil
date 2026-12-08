@@ -1,6 +1,7 @@
 package model
 
 import (
+	"image"
 	"image/color"
 	"strings"
 
@@ -56,12 +57,24 @@ type featureHost interface {
 	// drill-in with a session, which a tool or thinking view on top still
 	// belongs to. It's "" when the root chat is viewed.
 	ViewedChildSessionID() string
+	// DrilledChildSessionID is the root chat's child the drill-ins on
+	// screen belong to: the bottom-most drill-in with a session, which a
+	// subagent of it drilled into on top still belongs to. It's "" when
+	// the root chat is viewed.
+	DrilledChildSessionID() string
 	// RestoreToComposer puts text back in the main editor, after any text
 	// already there, so the human can send or edit it.
 	RestoreToComposer(text string)
 	// Notify returns the command that sends a desktop notification, or nil
 	// when notifications are off or the window has focus.
 	Notify(n notification.Notification) tea.Cmd
+	// MainArea is the main chat area's rectangle as last laid out: left of
+	// any sidebar, between the header (if any) and the editor. Dialogs are
+	// drawn with the whole screen, so one that sits in the chat asks here.
+	MainArea() image.Rectangle
+	// ClearDrillIns closes every drill-in, back to the root chat, and
+	// focuses it.
+	ClearDrillIns()
 }
 
 // uiHost is UI as a featureHost.
@@ -128,7 +141,26 @@ func (h uiHost) ViewedChildSessionID() string {
 	return entry.sessionID
 }
 
+func (h uiHost) DrilledChildSessionID() string {
+	for _, entry := range h.m.drillStack {
+		if entry.sessionID != "" {
+			return entry.sessionID
+		}
+	}
+	return ""
+}
+
 func (h uiHost) Notify(n notification.Notification) tea.Cmd { return h.m.sendNotification(n) }
+func (h uiHost) MainArea() image.Rectangle                  { return h.m.layout.main }
+
+func (h uiHost) ClearDrillIns() {
+	if !h.m.isDrilledIn() {
+		return
+	}
+	h.m.clearDrillStack()
+	h.m.chat.Focus()
+	h.m.updateLayoutAndSize()
+}
 
 func (h uiHost) RestoreToComposer(text string) {
 	if current := h.m.textarea.Value(); current != "" {
@@ -178,6 +210,41 @@ func (h uiHost) SubmitInput(input agent.QueuedInput) (tea.Cmd, bool) {
 	chips, dropped := h.skillChips(input.Skills)
 	cmd, consumed := h.m.submitInput(input, chips)
 	return tea.Batch(cmd, reportDroppedSkills(dropped)), consumed
+}
+
+func (h uiHost) SubmitInputOr(input agent.QueuedInput, failed func(reason string) tea.Msg) (tea.Cmd, bool) {
+	cmd, consumed := h.SubmitInput(input)
+	return sendFailures(cmd, failed), consumed
+}
+
+// sendFailures is cmd with each error toast it delivers, directly, in a
+// batch or as a tracked send's result, turned into failed(reason).
+func sendFailures(cmd tea.Cmd, failed func(reason string) tea.Msg) tea.Cmd {
+	if cmd == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		switch msg := cmd().(type) {
+		case tea.BatchMsg:
+			out := make(tea.BatchMsg, len(msg))
+			for i, c := range msg {
+				out[i] = sendFailures(c, failed)
+			}
+			return out
+		case sendDoneMsg:
+			if info, ok := msg.inner.(util.InfoMsg); ok && info.Type == util.InfoTypeError {
+				msg.inner = failed(info.Msg)
+			}
+			return msg
+		case util.InfoMsg:
+			if msg.Type == util.InfoTypeError {
+				return failed(msg.Msg)
+			}
+			return msg
+		default:
+			return msg
+		}
+	}
 }
 
 // skillChips turns skill names into chips, dropping, and returning the

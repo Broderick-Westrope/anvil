@@ -8,6 +8,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/app"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
@@ -132,6 +133,82 @@ func TestChiefLeadsReadsARunningRowByWhetherItsOwnerLives(t *testing.T) {
 			require.Len(t, got, 1)
 			require.Equal(t, tt.want, got[0].Display)
 			require.True(t, got[0].Running, "the stored row is left as read")
+		})
+	}
+}
+
+func TestChiefLeadsNamesTheToolARunningLeadIsOn(t *testing.T) {
+	f := branchfixture.New(t)
+	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
+	require.NoError(t, err)
+	running, err := f.Sessions.CreateTaskSession(f.Context, "msg-1$$call-1", chief.ID, "Fix the leak")
+	require.NoError(t, err)
+	stopped, err := f.Sessions.CreateTaskSession(f.Context, "msg-2$$call-2", chief.ID, "Tidy the docs")
+	require.NoError(t, err)
+	for _, lead := range []session.Session{running, stopped} {
+		_, err := f.Sessions.CreateLeadSubagent(f.Context, session.Subagent{
+			SessionID: lead.ID, ParentSessionID: chief.ID, Origin: session.SubagentOriginTask, AgentType: "lead", Depth: 3,
+		}, session.Lead{ChiefSessionID: chief.ID}, session.SubagentCall{ID: lead.ID + "-start", SessionID: lead.ID, Kind: session.SubagentCallNew})
+		require.NoError(t, err)
+		_, err = f.Messages.Create(f.Context, lead.ID, message.CreateMessageParams{
+			Role: message.Assistant,
+			Parts: []message.ContentPart{
+				message.ToolCall{ID: "t1", Name: "view", Finished: true},
+				message.ToolCall{ID: "t2", Name: "bash", Finished: true},
+			},
+		})
+		require.NoError(t, err)
+	}
+	coord := &leadsCoordinator{running: map[string]bool{running.ID: true}}
+	w := workspace.NewAppWorkspace(&app.App{Sessions: f.Sessions, Messages: f.Messages, AgentCoordinator: coord}, f.Config)
+
+	got, err := w.ChiefLeads(f.Context, chief.ID)
+
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Equal(t, "bash", got[0].CurrentTool, "its latest message's last tool call")
+	require.Empty(t, got[1].CurrentTool, "a stopped lead is on no tool")
+}
+
+func TestMarkLeadViewedRecordsTheView(t *testing.T) {
+	f := branchfixture.New(t)
+	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
+	require.NoError(t, err)
+	lead, err := f.Sessions.CreateTaskSession(f.Context, "msg-1$$call-1", chief.ID, "Fix the leak")
+	require.NoError(t, err)
+	_, err = f.Sessions.CreateLeadSubagent(f.Context, session.Subagent{
+		SessionID: lead.ID, ParentSessionID: chief.ID, Origin: session.SubagentOriginTask, AgentType: "lead", Depth: 3,
+	}, session.Lead{ChiefSessionID: chief.ID}, session.SubagentCall{ID: lead.ID + "-start", SessionID: lead.ID, Kind: session.SubagentCallNew})
+	require.NoError(t, err)
+	w := workspace.NewAppWorkspace(&app.App{Sessions: f.Sessions, Messages: f.Messages, AgentCoordinator: &leadsCoordinator{}}, f.Config)
+
+	require.NoError(t, w.MarkLeadViewed(f.Context, lead.ID))
+
+	got, err := w.ChiefLeads(f.Context, chief.ID)
+	require.NoError(t, err)
+	require.NotZero(t, got[0].ViewedAt)
+}
+
+func TestAgentCallRunningReadsARowByWhoRunsIt(t *testing.T) {
+	t.Parallel()
+	running := session.SubagentCall{SessionID: "child", State: session.SubagentCallRunning, InstanceID: "other"}
+	ended := running
+	ended.State = session.SubagentCallCompleted
+	tests := map[string]struct {
+		call  session.SubagentCall
+		coord *leadsCoordinator
+		want  bool
+	}{
+		"run here":            {call: running, coord: &leadsCoordinator{running: map[string]bool{"child": true}}, want: true},
+		"owned by a live one": {call: running, coord: &leadsCoordinator{live: map[string]bool{"other": true}}, want: true},
+		"its owner died":      {call: running, coord: &leadsCoordinator{}},
+		"ended":               {call: ended, coord: &leadsCoordinator{running: map[string]bool{"child": true}}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := workspace.NewAppWorkspace(&app.App{AgentCoordinator: tc.coord}, nil)
+			require.Equal(t, tc.want, w.AgentCallRunning(tc.call))
 		})
 	}
 }

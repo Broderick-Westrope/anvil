@@ -29,6 +29,8 @@ type ChiefLead struct {
 	// latest call's end.
 	CreatedAt, LastCallStartedAt, FinishedAt, ViewedAt, ClosedAt int64
 	Cost                                                         float64
+	// LeafMessageID is the lead session's leaf.
+	LeafMessageID string
 	// Questions are the lead's open and proposed questions, oldest first.
 	Questions []LeadQuestion
 }
@@ -95,7 +97,7 @@ func (s *service) ChiefLeads(ctx context.Context, chiefID string, includeClosed 
 			LastCallID: row.LastCallID, LastCallState: SubagentCallState(row.LastCallState),
 			LastCallInstanceID: row.LastCallInstanceID, LastCallPid: int(row.LastCallPid), LastCallStartToken: row.LastCallStartToken,
 			CreatedAt: row.CreatedAt, LastCallStartedAt: row.LastCallStartedAt, FinishedAt: row.FinishedAt,
-			ViewedAt: row.ViewedAt.Int64, ClosedAt: row.ClosedAt.Int64, Cost: row.Cost,
+			ViewedAt: row.ViewedAt.Int64, ClosedAt: row.ClosedAt.Int64, Cost: row.Cost, LeafMessageID: row.LeafMessageID,
 		}
 		lead.Running = lead.LastCallState == SubagentCallRunning
 		byID[lead.SessionID] = len(leads)

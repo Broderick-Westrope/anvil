@@ -1,0 +1,485 @@
+package model
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
+	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
+	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/ui/common"
+	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
+	"github.com/Broderick-Westrope/anvil/internal/ui/util"
+	"github.com/Broderick-Westrope/anvil/internal/workspace"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/stretchr/testify/require"
+)
+
+// leadsFake is a chief window's workspace with fixed leads.
+type leadsFake struct {
+	chief  string
+	leads  []session.ChiefLead
+	busy   bool
+	loads  int
+	viewed []string
+	// errs fail the next loads, one each.
+	errs []error
+}
+
+func (w *leadsFake) ChiefSessionID() string { return w.chief }
+
+func (w *leadsFake) ChiefLeads(context.Context, string) ([]workspace.ChiefLead, error) {
+	w.loads++
+	if len(w.errs) > 0 {
+		err := w.errs[0]
+		w.errs = w.errs[1:]
+		return nil, err
+	}
+	return leadRows(w.leads...), nil
+}
+
+// leadRows are leads as the workspace returns them, working where their
+// row says they run.
+func leadRows(leads ...session.ChiefLead) []workspace.ChiefLead {
+	rows := make([]workspace.ChiefLead, 0, len(leads))
+	for _, l := range leads {
+		state, since := l.State(l.Running, func(string, int, int64) bool { return false })
+		rows = append(rows, workspace.ChiefLead{ChiefLead: l, Display: state, StateSince: since})
+	}
+	return rows
+}
+
+func (w *leadsFake) MarkLeadViewed(_ context.Context, id string) error {
+	w.viewed = append(w.viewed, id)
+	return nil
+}
+
+func (w *leadsFake) AgentIsSessionBusy(string) bool { return w.busy }
+
+// afterMsg is what the fixture's timers deliver at once: the message and
+// its delay.
+type afterMsg struct {
+	d   time.Duration
+	msg tea.Msg
+}
+
+type leadsFixture struct {
+	f    *leadsFeature
+	host *fakeHost
+	ws   *leadsFake
+	now  time.Time
+	// resyncs are the resync timers run left unfired.
+	resyncs []afterMsg
+}
+
+func newLeadsFixture(t *testing.T) *leadsFixture {
+	t.Helper()
+	ws := &leadsFake{chief: "chief"}
+	host := &fakeHost{session: &session.Session{ID: "chief"}, overlay: dialog.NewOverlay()}
+	x := &leadsFixture{host: host, ws: ws, now: time.Unix(1000, 0)}
+	x.f = newLeadsFeature(host, common.DefaultCommon(nil), ws)
+	x.f.now = func() time.Time { return x.now }
+	x.f.after = func(d time.Duration, msg tea.Msg) tea.Cmd {
+		return func() tea.Msg { return afterMsg{d: d, msg: msg} }
+	}
+	return x
+}
+
+// run runs cmd and offers what it produces to the feature, firing
+// timers at once, until nothing is left; tick timers are dropped and resync
+// ones kept in x.resyncs. It returns the messages the feature didn't claim,
+// such as toasts.
+func (x *leadsFixture) run(t *testing.T, cmd tea.Cmd) []tea.Msg {
+	t.Helper()
+	var out []tea.Msg
+	queue := cmdMsgs(cmd)
+	for len(queue) > 0 {
+		msg := queue[0]
+		queue = queue[1:]
+		if a, ok := msg.(afterMsg); ok {
+			if _, tick := a.msg.(leadsTickMsg); tick {
+				continue
+			}
+			if _, resync := a.msg.(leadsResyncMsg); resync {
+				x.resyncs = append(x.resyncs, a)
+				continue
+			}
+			msg = a.msg
+		}
+		next, ok := x.f.HandleMsg(msg)
+		if !ok {
+			out = append(out, msg)
+			continue
+		}
+		queue = append(queue, cmdMsgs(next)...)
+	}
+	return out
+}
+
+func callEvent(child string, state session.SubagentCallState) pubsub.Event[agent.SubagentCallChanged] {
+	return pubsub.Event[agent.SubagentCallChanged]{Payload: agent.SubagentCallChanged{CallID: "c-" + child, SessionID: child, ParentID: "chief", State: state}}
+}
+
+func questionEvent() pubsub.Event[agent.LeadQuestionChanged] {
+	return pubsub.Event[agent.LeadQuestionChanged]{Payload: agent.LeadQuestionChanged{QuestionID: 1, LeadID: "a", ChiefID: "chief"}}
+}
+
+func askingLead(id, title, question string) session.ChiefLead {
+	return session.ChiefLead{
+		SessionID: id, Handle: id, Title: title, Running: true, LastCallState: session.SubagentCallRunning,
+		Questions: []session.LeadQuestion{{ID: 7, Body: question, State: session.QuestionOpen, NotifiedAt: 5}},
+	}
+}
+
+func runningLead(id, title string) session.ChiefLead {
+	return session.ChiefLead{SessionID: id, Handle: id, Title: title, Running: true, LastCallState: session.SubagentCallRunning}
+}
+
+func toasts(msgs []tea.Msg) []string {
+	var out []string
+	for _, m := range msgs {
+		if info, ok := m.(util.InfoMsg); ok {
+			out = append(out, info.Msg)
+		}
+	}
+	return out
+}
+
+func TestLeadsDoNothingOutsideAChiefWindow(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.chief = ""
+
+	require.Nil(t, x.f.Observe(loadSessionMsg{}))
+	require.Nil(t, x.f.Observe(callEvent("a", session.SubagentCallCompleted)))
+	require.Nil(t, x.f.HeaderChips())
+	require.Nil(t, x.f.PaletteEntries())
+	_, ok := x.f.HandleKey(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
+	require.False(t, ok)
+	require.Zero(t, x.ws.loads)
+}
+
+func TestLeadsThrottleLoadsOnEvents(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+
+	first := x.f.Observe(callEvent("a", session.SubagentCallRunning))
+	require.NotNil(t, first, "the first trigger schedules a load")
+	require.Equal(t, afterMsg{d: leadsRefreshInterval, msg: leadsRefreshMsg{}}, first())
+	require.Nil(t, x.f.Observe(questionEvent()), "later triggers only mark it dirty")
+	require.Nil(t, x.f.Observe(pubsub.Event[agent.SessionBusyChanged]{Payload: agent.SessionBusyChanged{SessionID: "chief", Busy: true}}))
+	require.Zero(t, x.ws.loads, "nothing loads before the timer")
+
+	load, _ := x.f.HandleMsg(leadsRefreshMsg{})
+	require.Nil(t, x.f.Observe(questionEvent()), "a trigger while loading marks it dirty")
+	loaded := cmdMsgs(load)
+	require.Equal(t, 1, x.ws.loads)
+
+	x.now = x.now.Add(100 * time.Millisecond)
+	next, _ := x.f.HandleMsg(loaded[0])
+	var again []afterMsg
+	for _, m := range cmdMsgs(next) {
+		if a, ok := m.(afterMsg); ok {
+			if _, refresh := a.msg.(leadsRefreshMsg); refresh {
+				again = append(again, a)
+			}
+		}
+	}
+	require.Equal(t, []afterMsg{{d: 150 * time.Millisecond, msg: leadsRefreshMsg{}}}, again,
+		"a dirty load runs again no sooner than an interval after the last started")
+}
+
+func TestLeadsRunNoQueryWithNothingChanging(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{runningLead("a", "Fix the leak")}
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+	loads := x.ws.loads
+
+	for range 5 {
+		x.run(t, func() tea.Msg { return leadsTickMsg{} })
+	}
+
+	require.Equal(t, loads, x.ws.loads, "the elapsed tick never queries")
+}
+
+func TestLeadsResyncEvery30SecondsWhileALeadWorks(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{runningLead("a", "Fix the leak")}
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+	require.Equal(t, []afterMsg{{d: 30 * time.Second, msg: leadsResyncMsg{}}}, x.resyncs)
+
+	// Another process ends the lead's call, with no event here.
+	x.ws.leads = []session.ChiefLead{{SessionID: "a", Handle: "a", Title: "Fix the leak", LastCallState: session.SubagentCallInterrupted}}
+	x.resyncs = nil
+	x.run(t, func() tea.Msg { return leadsResyncMsg{} })
+
+	require.Equal(t, 2, x.ws.loads)
+	require.Equal(t, leadInterrupted, x.f.views[0].state)
+	require.Empty(t, x.resyncs, "no resync once no lead works")
+	next, ok := x.f.HandleMsg(leadsResyncMsg{})
+	require.True(t, ok)
+	require.Nil(t, next, "a resync with no lead working loads nothing")
+}
+
+func TestLeadsResyncWhileALeadHasAQuestion(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.busy = true
+	asking := askingLead("a", "Fix the leak", "Which branch?")
+	asking.Running, asking.LastCallState = false, session.SubagentCallCompleted
+	x.ws.leads = []session.ChiefLead{asking}
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+	require.Equal(t, []afterMsg{{d: 30 * time.Second, msg: leadsResyncMsg{}}}, x.resyncs, "no lead works, but its question waits on the chief")
+
+	// The chief's turn ends and its SessionBusyChanged event is dropped.
+	x.ws.busy = false
+	x.resyncs = nil
+	x.run(t, func() tea.Msg { return leadsResyncMsg{} })
+
+	require.Equal(t, leadNeedsYou, x.f.views[0].state)
+}
+
+func TestLeadsIgnoreOtherSessionsEvents(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{runningLead("a", "Fix the leak")}
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+
+	other := pubsub.Event[agent.SubagentCallChanged]{Payload: agent.SubagentCallChanged{SessionID: "x", ParentID: "else"}}
+	require.Nil(t, x.f.Observe(other))
+	require.Nil(t, x.f.Observe(pubsub.Event[agent.LeadQuestionChanged]{Payload: agent.LeadQuestionChanged{ChiefID: "else"}}))
+	require.Nil(t, x.f.Observe(pubsub.Event[agent.SessionBusyChanged]{Payload: agent.SessionBusyChanged{SessionID: "a"}}))
+	require.Nil(t, x.f.Observe(updated("a", message.Message{ID: "m", Role: message.Assistant})), "a streaming update")
+	require.Nil(t, x.f.Observe(created("x", message.Message{ID: "m"})), "a message outside the leads")
+	require.NotNil(t, x.f.Observe(created("a", message.Message{ID: "m"})), "a lead's new message")
+}
+
+func TestLeadsToastWhenALeadNewlyNeedsTheUser(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{askingLead("a", "Old question", "Ignore me?"), runningLead("b", "Fix the leak")}
+	require.Empty(t, toasts(x.run(t, x.f.Observe(loadSessionMsg{}))), "the first load never toasts")
+
+	x.ws.leads = []session.ChiefLead{askingLead("a", "Old question", "Ignore me?"), askingLead("b", "Fix the leak", "Which branch?\nmore detail")}
+	got := toasts(x.run(t, x.f.Observe(questionEvent())))
+
+	require.Equal(t, []string{"Needs you: Fix the leak — Which branch?"}, got)
+}
+
+func TestLeadsCoalesceToastsInOneRefresh(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{runningLead("a", "A"), runningLead("b", "B"), runningLead("c", "C")}
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+
+	x.ws.leads = []session.ChiefLead{askingLead("a", "A", "q"), askingLead("b", "B", "q"), askingLead("c", "C", "q")}
+	got := toasts(x.run(t, x.f.Observe(questionEvent())))
+
+	require.Equal(t, []string{"3 leads need you"}, got)
+}
+
+func TestLeadsToastAFailure(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{runningLead("a", "Fix the leak")}
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+
+	x.ws.leads = []session.ChiefLead{{SessionID: "a", Title: "Fix the leak", LastCallState: session.SubagentCallFailed, FinishedAt: 900}}
+	got := toasts(x.run(t, x.f.Observe(callEvent("a", session.SubagentCallFailed))))
+
+	require.Equal(t, []string{"Stopped with an error: Fix the leak"}, got)
+}
+
+func TestLeadsDontToastAQuestionWhileTheChiefWorks(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{runningLead("a", "Fix the leak")}
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+
+	x.ws.busy = true
+	x.ws.leads = []session.ChiefLead{askingLead("a", "Fix the leak", "Which branch?")}
+	require.Empty(t, toasts(x.run(t, x.f.Observe(questionEvent()))))
+	require.Equal(t, []string{"● 1"}, stripAll(x.f.HeaderChips()), "no ? chip while the chief has it")
+}
+
+func TestLeadsDontToastTheLeadOnScreen(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{runningLead("a", "Fix the leak")}
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+	x.host.viewedChild = "a"
+	x.run(t, x.f.DrillInChanged(nil))
+
+	x.ws.leads = []session.ChiefLead{{SessionID: "a", Title: "Fix the leak", LastCallState: session.SubagentCallFailed, FinishedAt: 900}}
+	require.Empty(t, toasts(x.run(t, x.f.Observe(callEvent("a", session.SubagentCallFailed)))))
+}
+
+func stripAll(chips []headerChip) []string {
+	out := make([]string, len(chips))
+	for i, c := range chips {
+		out[i] = ansi.Strip(c.text)
+	}
+	return out
+}
+
+func TestLeadsHeaderChipsFollowTheStateOrder(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{
+		{SessionID: "i", LastCallState: session.SubagentCallInterrupted},
+		runningLead("w", "W"),
+		{SessionID: "d", LastCallState: session.SubagentCallCompleted, FinishedAt: 900},
+		{SessionID: "e", LastCallState: session.SubagentCallFailed, FinishedAt: 900},
+		askingLead("n", "N", "q"),
+		{SessionID: "idle"},
+	}
+
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+
+	require.Equal(t, []string{"? 1", "× 1", "✓ 1", "● 1", "! 1"}, stripAll(x.f.HeaderChips()))
+}
+
+func TestLeadsRecordViewsInTheChiefWindow(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{runningLead("a", "Fix the leak")}
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+
+	x.host.viewedChild = "a"
+	x.run(t, x.f.DrillInChanged(nil))
+	require.Equal(t, []string{"a"}, x.ws.viewed, "opening a lead records it")
+
+	x.run(t, x.f.Observe(callEvent("a", session.SubagentCallCompleted)))
+	require.Equal(t, []string{"a", "a"}, x.ws.viewed, "so does its call ending while it's on screen")
+
+	x.host.viewedChild = ""
+	x.run(t, x.f.DrillInChanged(nil))
+	require.Equal(t, []string{"a", "a", "a"}, x.ws.viewed, "and leaving it")
+
+	x.host.viewedChild = "specialist"
+	x.run(t, x.f.DrillInChanged(nil))
+	require.Len(t, x.ws.viewed, 3, "a session that isn't a lead isn't recorded")
+}
+
+func TestASpecialistUnderALeadKeepsTheLeadViewed(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{runningLead("a", "Fix the leak")}
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+	x.host.viewedChild = "a"
+	x.run(t, x.f.DrillInChanged(nil))
+
+	x.host.drilledChild = "a"
+	x.host.viewedChild = "specialist"
+	x.run(t, x.f.DrillInChanged(nil))
+	x.ws.leads = []session.ChiefLead{{SessionID: "a", Title: "Fix the leak", LastCallState: session.SubagentCallCompleted, FinishedAt: 900}}
+	x.run(t, x.f.Observe(callEvent("a", session.SubagentCallCompleted)))
+
+	require.Equal(t, []string{"a", "a"}, x.ws.viewed, "opened, then its call ended while on screen")
+	require.Equal(t, leadIdle, x.f.views[0].state, "its end was seen from the specialist")
+}
+
+func TestLeadsPanelOpensAndOpensALead(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{askingLead("a", "Fix the leak", "Which branch?"), runningLead("b", "Tidy docs")}
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+
+	cmd, ok := x.f.HandleKey(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
+	require.True(t, ok)
+	x.run(t, cmd)
+	panel, ok := x.host.overlay.Dialog(dialog.LeadsID).(*dialog.Leads)
+	require.True(t, ok, "ctrl+x opens the panel")
+	require.Equal(t, "a", panel.Selected(), "needs you comes first")
+
+	cmd, ok = x.f.HandleAction(dialog.ActionOpenLead{SessionID: "b", Title: "Tidy docs"})
+	require.True(t, ok)
+	require.False(t, x.host.overlay.ContainsDialog(dialog.LeadsID))
+	require.Equal(t, 1, x.host.drillInsCleared, "any open drill-in closes first")
+	require.Equal(t, util.AgentDrillInMsg{SessionID: "b", Label: "Tidy docs"}, cmd())
+}
+
+func TestLeadsPaletteEntryTogglesThePanel(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	entries := x.f.PaletteEntries()
+	require.Len(t, entries, 1)
+	x.host.overlay.OpenDialog(&stubDialog{id: dialog.CommandsID})
+
+	_, ok := x.f.HandleAction(entries[0].Action())
+
+	require.True(t, ok)
+	require.False(t, x.host.overlay.ContainsDialog(dialog.CommandsID))
+	require.True(t, x.host.overlay.ContainsDialog(dialog.LeadsID))
+}
+
+func TestLeadRowsShowHowLongEachLeadHasBeenInItsState(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	asking := askingLead("n", "N", "Which branch?")
+	asking.Questions[0].CreatedAt = x.now.Add(-30 * time.Second).UnixMilli()
+	x.ws.leads = []session.ChiefLead{
+		asking,
+		{SessionID: "e", LastCallState: session.SubagentCallFailed, FinishedAt: x.now.Add(-2 * time.Minute).UnixMilli()},
+	}
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+
+	var status []string
+	for _, row := range x.f.rows() {
+		status = append(status, row.Status)
+	}
+	require.Equal(t, []string{"needs you for 30s", "error for 2m"}, status)
+}
+
+func TestLeadsHelpListsCtrlXOnlyInAChiefWindow(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	require.Equal(t, []string{"ctrl+x"}, helpKeys(x.f.HelpBindings()))
+
+	x.ws.chief = ""
+	require.Empty(t, x.f.HelpBindings())
+}
+
+func helpKeys(binds []key.Binding) []string {
+	keys := make([]string, 0, len(binds))
+	for _, b := range binds {
+		keys = append(keys, b.Help().Key)
+	}
+	return keys
+}
+
+func TestAFailedLoadRetriesOnTheResyncAndWarnsOnce(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{runningLead("a", "Fix the leak")}
+	x.ws.errs = []error{errors.New("database is locked"), errors.New("database is locked")}
+
+	first := x.run(t, x.f.Observe(loadSessionMsg{}))
+	require.Equal(t, []afterMsg{{d: 30 * time.Second, msg: leadsResyncMsg{}}}, x.resyncs, "a failed first load still retries")
+	x.resyncs = nil
+	second := x.run(t, func() tea.Msg { return leadsResyncMsg{} })
+	require.Len(t, x.resyncs, 1, "and keeps retrying")
+	x.resyncs = nil
+	x.run(t, func() tea.Msg { return leadsResyncMsg{} })
+
+	require.Equal(t, []string{"Couldn't load the leads; retrying every 30s"}, warnings(append(first, second...)), "one warning for the outage")
+	require.Equal(t, 3, x.ws.loads)
+	require.Len(t, x.f.views, 1, "the retry loaded them")
+}
+
+func warnings(msgs []tea.Msg) []string {
+	var out []string
+	for _, m := range msgs {
+		if info, ok := m.(util.InfoMsg); ok && info.Type == util.InfoTypeWarn {
+			out = append(out, info.Msg)
+		}
+	}
+	return out
+}

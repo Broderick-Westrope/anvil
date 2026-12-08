@@ -145,6 +145,10 @@ type Workspace interface {
 	// AgentSubagentRunning reports whether a task call is running in
 	// childSessionID.
 	AgentSubagentRunning(childSessionID string) bool
+	// AgentCallRunning reports whether call, as its row was read, still
+	// runs: in this process, which runs its child, or in another live one
+	// that owns the row.
+	AgentCallRunning(call session.SubagentCall) bool
 	// AgentRunningBackgroundTasks lists the background task calls running
 	// for parentSessionID, or for every session when it's "".
 	AgentRunningBackgroundTasks(parentSessionID string) []agent.BackgroundTask
@@ -162,9 +166,6 @@ type Workspace interface {
 	// AgentTakeReturnedSteers returns, and forgets, steers that task calls
 	// working for rootSessionID ended without delivering.
 	AgentTakeReturnedSteers(rootSessionID string) []agent.SubagentSteersReturned
-	// AgentSubagentPendingSteers lists steers sent to childSessionID's
-	// subagent that it hasn't read yet.
-	AgentSubagentPendingSteers(childSessionID string) []string
 	// AgentSubagentQueuedMessages lists, with their IDs, the messages
 	// queued for childSessionID's subagent: the user's steers and the
 	// chief's read-only follow-ups.
@@ -184,6 +185,9 @@ type Workspace interface {
 	// ChiefLeads returns the chief's unclosed leads with their state and
 	// open and proposed questions.
 	ChiefLeads(ctx context.Context, chiefSessionID string) ([]ChiefLead, error)
+	// MarkLeadViewed records that the user viewed the lead in sessionID
+	// now. Only the chief window calls it.
+	MarkLeadViewed(ctx context.Context, sessionID string) error
 	AgentSummarize(ctx context.Context, sessionID string) error
 	// AgentStartBranchSummary starts summarizing the branch the user
 	// rewound from, in the background, and returns the run's ID. Its

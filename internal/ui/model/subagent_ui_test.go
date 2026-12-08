@@ -69,7 +69,7 @@ func (w *subagentUIWorkspace) AgentBackgroundRequester(sessionID string) string 
 	return w.requesters[sessionID]
 }
 
-func (w *subagentUIWorkspace) AgentSubagentPendingSteers(string) []string { return nil }
+func (w *subagentUIWorkspace) AgentSubagentQueuedMessages(string) []agent.PendingSteer { return nil }
 
 func (w *subagentUIWorkspace) AgentSteerSubagent(string, string, bool) error { return nil }
 
@@ -107,9 +107,9 @@ func TestDrilledInSubagentMakesRoomForTheSteerFooter(t *testing.T) {
 	u.updateLayoutAndSize()
 
 	area := u.activeChatArea()
-	require.Equal(t, u.layout.main.Dy()-drillInChatTopMargin-subagentSteerFooterLines, area.Dy())
+	require.Equal(t, u.layout.main.Dy()-drillInChatTopMargin-u.features.drillInFooter().Lines(), area.Dy())
 	require.Equal(t, area.Dy(), u.drillStack[0].chat.Height())
-	require.Contains(t, ansi.Strip(u.View().Content), "message subagent")
+	require.Contains(t, ansi.Strip(u.View().Content), "tab message")
 }
 
 func TestRestoreToComposerAppendsToTheDraft(t *testing.T) {

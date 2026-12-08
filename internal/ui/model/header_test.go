@@ -1,12 +1,14 @@
 package model
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/csync"
+	"github.com/Broderick-Westrope/anvil/internal/home"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
@@ -37,7 +39,7 @@ func renderCompactHeader(t *testing.T, title string, width int) string {
 	h := newHeader(com)
 	sess := &session.Session{ID: "s1", Title: title}
 	scr := uv.NewScreenBuffer(width, 1)
-	h.drawHeader(scr, uv.Rect(0, 0, width, 1), sess, true, false, width)
+	h.drawHeader(scr, uv.Rect(0, 0, width, 1), sess, true, false, width, nil)
 	return strings.TrimRight(ansi.Strip(scr.Render()), " ")
 }
 
@@ -80,5 +82,60 @@ func TestCompactHeader_SessionTitle(t *testing.T) {
 		t.Parallel()
 		got := renderCompactHeader(t, "Fix\nthe   bug", 120)
 		require.Contains(t, got, " ANVIL • Fix the bug ")
+	})
+}
+
+// topicsWorkspace works in ~/dev/topics.
+type topicsWorkspace struct{ *testWorkspace }
+
+func (topicsWorkspace) WorkingDir() string { return filepath.Join(home.Dir(), "dev", "topics") }
+
+func renderChipsHeader(t *testing.T, width int, chips []headerChip) string {
+	t.Helper()
+	cfg := &config.Config{Providers: csync.NewMap[string, config.ProviderConfig]()}
+	com := common.DefaultCommon(topicsWorkspace{&testWorkspace{cfg: cfg}})
+	h := newHeader(com)
+	sess := &session.Session{ID: "s1", Title: "Chief of staff"}
+	scr := uv.NewScreenBuffer(width, 1)
+	h.drawHeader(scr, uv.Rect(0, 0, width, 1), sess, true, false, width, chips)
+	return strings.TrimRight(ansi.Strip(scr.Render()), " ")
+}
+
+func oneOfEachChip() []headerChip {
+	return []headerChip{
+		{text: "? 1", pinned: true},
+		{text: "× 1", pinned: true},
+		{text: "✓ 1"},
+		{text: "● 1"},
+		{text: "! 1"},
+	}
+}
+
+func TestCompactHeaderChips(t *testing.T) {
+	t.Parallel()
+
+	t.Run("all shown left of the details when wide", func(t *testing.T) {
+		t.Parallel()
+		got := renderChipsHeader(t, 160, oneOfEachChip())
+		require.Contains(t, got, "? 1  × 1  ✓ 1  ● 1  ! 1  ~/dev/topics")
+		require.Contains(t, got, " ANVIL • Chief of staff ")
+		require.True(t, strings.HasSuffix(got, "ctrl+d open"), got)
+	})
+
+	t.Run("pinned chips stay at 80 columns", func(t *testing.T) {
+		t.Parallel()
+		got := renderChipsHeader(t, 80, oneOfEachChip())
+		require.Contains(t, got, "? 1  × 1")
+		require.Contains(t, got, "~/dev/topics")
+		require.LessOrEqual(t, ansi.StringWidth(got), 80)
+	})
+
+	t.Run("unpinned chips drop from the last", func(t *testing.T) {
+		t.Parallel()
+		got := renderChipsHeader(t, 40, oneOfEachChip())
+		require.Contains(t, got, "? 1  × 1")
+		require.NotContains(t, got, "! 1")
+		require.NotContains(t, got, "ctrl+d", "the hint goes before chips")
+		require.LessOrEqual(t, ansi.StringWidth(got), 40)
 	})
 }

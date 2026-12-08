@@ -30,6 +30,8 @@ type JobEventMessageItem struct {
 	message  *message.Message
 	sty      *styles.Styles
 	expanded bool
+	// leads is set on the chief's own notices, whose subagents are leads.
+	leads bool
 }
 
 var _ Expandable = (*JobEventMessageItem)(nil)
@@ -75,7 +77,7 @@ func (j *JobEventMessageItem) RawRender(width int) string {
 	itemWidth := width - MessageLeftPaddingTotal
 	content, height, ok := j.getCachedRender(itemWidth)
 	if !ok {
-		content = renderJobNotice(j.sty, j.message.Content().Text, itemWidth, j.expanded)
+		content = renderJobNotice(j.sty, j.message.Content().Text, itemWidth, j.expanded, j.leads)
 		height = lipgloss.Height(content)
 		j.setCachedRender(content, itemWidth, height)
 	}
@@ -113,7 +115,7 @@ var (
 	noticeCompletedRe = regexp.MustCompile(`^- Job (\S+) (?:completed, exit (-?\d+)|ended, ([^()]+?)) \(([^)]*)\): (.*?)(?: Last lines:)?$`)
 	noticeMatchedRe   = regexp.MustCompile(`^- Job (\S+) printed a line matching your watch \(([^)]*)\): (.*)$`)
 	noticeSubagentRe  = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^- (Subagent .* (` + subagentEndStates() + `):)$`)
+		return regexp.MustCompile(`^- ((?:Subagent|Lead) .* (` + subagentEndStates() + `):?)$`)
 	})
 )
 
@@ -142,7 +144,8 @@ func noticeBody(text string) []string {
 	var lines []string
 	for line := range strings.SplitSeq(strings.TrimSpace(text), "\n") {
 		switch strings.TrimSpace(line) {
-		case "<system_reminder>", "</system_reminder>", jobevents.JobsTitle, jobevents.ResultsTitle, "":
+		case "<system_reminder>", "</system_reminder>", jobevents.JobsTitle, jobevents.ResultsTitle,
+			jobevents.QuestionsTitle, jobevents.UpdatesTitle, "":
 			continue
 		}
 		lines = append(lines, line)
@@ -151,22 +154,32 @@ func noticeBody(text string) []string {
 }
 
 // renderJobNotice renders a job_event notice. Event lines become job
-// headers; indented tail lines are shown only when expanded. A subagent's
-// result is prose, so its lines wrap; a job's tail lines are output, so
-// they're cut at the width.
-func renderJobNotice(sty *styles.Styles, text string, width int, expanded bool) string {
+// headers; indented tail lines are shown only when expanded, except under
+// a lead's question, which is always shown in full. A subagent's result and
+// a question are prose, so their lines wrap; a job's tail lines are output,
+// so they're cut at the width. With leads, a lead's result is labelled as
+// the lead's, as the chief window labels its task cards.
+func renderJobNotice(sty *styles.Styles, text string, width int, expanded, leads bool) string {
 	var out []string
-	var subagent bool
+	var prose, question bool
 	for _, line := range noticeBody(text) {
 		switch {
 		case strings.HasPrefix(line, "- "):
-			subagent = strings.HasPrefix(line, "- Subagent ")
+			question = noticeQuestionRe.MatchString(line)
+			prose = question || strings.HasPrefix(line, "- Subagent ")
+			if question {
+				out = append(out, leadQuestionHeader(sty, line, width))
+				continue
+			}
+			if leads {
+				line = leadResultLine(line)
+			}
 			out = append(out, jobNoticeHeader(sty, line, width))
-		case strings.HasPrefix(line, "  ") && !expanded:
+		case strings.HasPrefix(line, "  ") && !expanded && !question:
 			// Tail lines are hidden while collapsed.
 		case strings.HasPrefix(line, "  "):
 			body := oneLineSpace.Replace(strings.TrimPrefix(line, "  "))
-			if subagent {
+			if prose {
 				wrapped := ansi.Wrap(body, max(width-4, 1), "")
 				out = append(out, sty.Tool.JobID.Render(lipgloss.NewStyle().PaddingLeft(4).Render(wrapped)))
 				continue
@@ -177,6 +190,34 @@ func renderJobNotice(sty *styles.Styles, text string, width int, expanded bool) 
 		}
 	}
 	return strings.Join(out, "\n")
+}
+
+// noticeLeadResultRe matches the header of a lead's result, with its
+// handle, description and how it ended.
+var noticeLeadResultRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^- Subagent (\S+) \(lead(?:, (.*))?\) (` + subagentEndStates() + `):$`)
+})
+
+// leadResultLine is line, a notice's header, as the lead's when it's a
+// lead's result: "- Lead <handle> ("<description>") completed".
+func leadResultLine(line string) string {
+	m := noticeLeadResultRe().FindStringSubmatch(line)
+	if m == nil {
+		return line
+	}
+	if m[2] == "" {
+		return fmt.Sprintf("- Lead %s %s", m[1], m[3])
+	}
+	return fmt.Sprintf("- Lead %s (%s) %s", m[1], m[2], m[3])
+}
+
+// noticeQuestionRe matches the header of a lead's question to the chief.
+var noticeQuestionRe = regexp.MustCompile(`^- Lead \S+ \(.*\) asks, question q\d+:$`)
+
+// leadQuestionHeader renders a question's header line behind a "?".
+func leadQuestionHeader(sty *styles.Styles, line string, width int) string {
+	header := oneLineSpace.Replace(strings.TrimPrefix(line, "- "))
+	return sty.Leads.NeedsYou.Render("?") + " " + sty.Tool.JobDescription.Render(ansi.Truncate(header, max(width-2, 1), "…"))
 }
 
 // jobNoticeHeader renders one event line like a compact job tool header:

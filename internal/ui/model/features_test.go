@@ -353,3 +353,33 @@ func TestFeaturesHearOfTheTopDrillInInTheUpdateThatChangesIt(t *testing.T) {
 	require.Len(t, f.tops, 2)
 	require.Nil(t, f.tops[1])
 }
+
+// growingFooter is a drill-in footer whose height a test sets.
+type growingFooter struct{ lines int }
+
+func (g *growingFooter) Observe(tea.Msg) tea.Cmd                    { return nil }
+func (g *growingFooter) HandleMsg(tea.Msg) (tea.Cmd, bool)          { return nil, false }
+func (g *growingFooter) HandleKey(tea.KeyPressMsg) (tea.Cmd, bool)  { return nil, false }
+func (g *growingFooter) HandleAction(dialog.Action) (tea.Cmd, bool) { return nil, false }
+func (g *growingFooter) DrillInFooter() footerView                  { return fixedFooter(g.lines) }
+
+type fixedFooter int
+
+func (f fixedFooter) Lines() int        { return int(f) }
+func (f fixedFooter) Render(int) string { return "" }
+
+func TestFooterHeightIsTheOneLastLaidOut(t *testing.T) {
+	t.Parallel()
+	g := &growingFooter{lines: 4}
+	var fs features
+	fs.register(g)
+
+	require.Zero(t, fs.drillInFooterLines(), "nothing laid out yet")
+	fs.layoutFooter()
+	require.Equal(t, 4, fs.drillInFooterLines())
+
+	g.lines = 7
+	require.Equal(t, 4, fs.drillInFooterLines(), "drawing keeps the laid-out height")
+	fs.layoutFooter()
+	require.Equal(t, 7, fs.drillInFooterLines())
+}

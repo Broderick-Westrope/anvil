@@ -481,7 +481,7 @@ func TestInterruptBeforeTheTurnSavesKeepsThePrompt(t *testing.T) {
 			return nil, ctx.Err()
 		}
 		if len(calls) == 2 {
-			require.Equal(t, []string{"use v2"}, call.steering.pendingTexts(), "the steer waits for the first step boundary")
+			require.Equal(t, []string{"use v2"}, steerTexts(call.steering.queued()), "the steer waits for the first step boundary")
 			call.steering.takePending() // As prepareStep delivers it.
 		}
 		return agentResultWithText("done"), nil

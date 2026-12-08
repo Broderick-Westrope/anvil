@@ -143,20 +143,20 @@ func TestSubagentLeaseRestorePutsUndeliveredSteersFirst(t *testing.T) {
 	require.Equal(t, []string{"a", "b"}, texts)
 }
 
-func TestSubagentPendingSteersListsUndeliveredText(t *testing.T) {
+func TestSubagentQueuedMessagesListUndeliveredText(t *testing.T) {
 	t.Parallel()
 	c := &coordinator{}
 	lease, err := c.leases.acquire("child", "", "call", func(error) {})
 	require.NoError(t, err)
-	require.Empty(t, c.SubagentPendingSteers("child"))
+	require.Empty(t, c.SubagentQueuedMessages("child"))
 
 	require.NoError(t, lease.steer("first", false))
 	require.NoError(t, lease.steer("second", true))
-	require.Equal(t, []string{"first", "second"}, c.SubagentPendingSteers("child"))
+	require.Equal(t, []string{"first", "second"}, steerTexts(c.SubagentQueuedMessages("child")))
 
 	lease.takePending()
-	require.Empty(t, c.SubagentPendingSteers("child"))
-	require.Empty(t, c.SubagentPendingSteers("not-running"))
+	require.Empty(t, c.SubagentQueuedMessages("child"))
+	require.Empty(t, c.SubagentQueuedMessages("not-running"))
 }
 
 func TestSubagentLeaseCancelAfterFinalisingIsRejected(t *testing.T) {
@@ -189,7 +189,7 @@ func TestInterruptBetweenAttemptsLeavesNoStaleWake(t *testing.T) {
 		t.Fatal("a stale wake survived into the new attempt")
 	default:
 	}
-	require.Equal(t, []string{"stop"}, lease.pendingTexts())
+	require.Equal(t, []string{"stop"}, steerTexts(lease.queued()))
 }
 
 func TestInterruptRacingBeginAttemptCancelsTheNewAttemptOrWaits(t *testing.T) {
@@ -212,7 +212,7 @@ func TestInterruptRacingBeginAttemptCancelsTheNewAttemptOrWaits(t *testing.T) {
 			require.False(t, cancelled, "a wake only survives when the attempt wasn't cut off")
 		default:
 		}
-		require.Equal(t, []string{"stop"}, lease.pendingTexts())
+		require.Equal(t, []string{"stop"}, steerTexts(lease.queued()))
 		end()
 	}
 }

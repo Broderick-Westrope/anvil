@@ -274,6 +274,17 @@ type ToolItemOptions struct {
 	// WorkingDir is the project directory. Bash commands that only cd into
 	// it before running have that prefix hidden.
 	WorkingDir string
+	// ChiefSessionID is the chief window's session, or "". Every task call
+	// it makes starts or resumes a lead.
+	ChiefSessionID string
+	// leads is set by ForSession when the items are the chief's own.
+	leads bool
+}
+
+// ForSession is opts for the items of a message in sessionID.
+func (o ToolItemOptions) ForSession(sessionID string) ToolItemOptions {
+	o.leads = o.ChiefSessionID != "" && sessionID == o.ChiefSessionID
+	return o
 }
 
 // NewToolMessageItem creates a new [ToolMessageItem] based on the tool call name.
@@ -320,7 +331,9 @@ func NewToolMessageItem(
 	case tools.DiagnosticsToolName:
 		item = NewDiagnosticsToolMessageItem(sty, toolCall, result, canceled)
 	case agent.TaskToolName:
-		item = NewAgentToolMessageItem(sty, toolCall, result, canceled)
+		agentItem := NewAgentToolMessageItem(sty, toolCall, result, canceled)
+		agentItem.lead = opts.leads
+		item = agentItem
 	case tools.AgenticFetchToolName:
 		item = NewAgenticFetchToolMessageItem(sty, toolCall, result, canceled)
 	case tools.WebFetchToolName:

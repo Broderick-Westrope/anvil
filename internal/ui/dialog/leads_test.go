@@ -1,0 +1,171 @@
+package dialog
+
+import (
+	"image"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Broderick-Westrope/anvil/internal/ui/common"
+	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
+)
+
+func testLeadRows() []LeadRow {
+	return []LeadRow{
+		{SessionID: "a", Group: "needs you", Glyph: "?", Plain: "?", Title: "Fix HERDR env leak", Handle: "fix-herdr-env-leak", Status: "needs you for 2m · $1.20", Question: "Which branch should I push to?", Note: "+1 more"},
+		{SessionID: "b", Group: "working", Glyph: "●", Plain: "●", Title: "Tidy the docs", Handle: "tidy-the-docs", Status: "working for 4m", Tool: "on bash", WithChief: "Rename the file?", Viewed: true},
+		{SessionID: "c", Group: "working", Glyph: "●", Plain: "●", Title: "Bump deps", Handle: "bump-deps", Status: "working for 1m"},
+	}
+}
+
+func newTestLeads(rows []LeadRow, main image.Rectangle) *Leads {
+	s := styles.TokyoNight()
+	return NewLeads(&common.Common{Styles: &s}, rows, func() image.Rectangle { return main })
+}
+
+func drawLeads(t *testing.T, d *Leads, w, h int) []string {
+	t.Helper()
+	scr := uv.NewScreenBuffer(w, h)
+	d.Draw(scr, image.Rect(0, 0, w, h))
+	return strings.Split(ansi.Strip(scr.Render()), "\n")
+}
+
+func TestLeadsPanelSitsAgainstTheMainAreasRightEdge(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		main      image.Rectangle
+		wantWidth int
+	}{
+		"wide main area":   {main: image.Rect(0, 1, 150, 30), wantWidth: 44},
+		"medium main area": {main: image.Rect(0, 1, 100, 30), wantWidth: 33},
+		"narrow main area": {main: image.Rect(0, 1, 80, 30), wantWidth: 80},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := leadsPanelRect(tc.main)
+
+			require.Equal(t, tc.main.Max.X, got.Max.X)
+			require.Equal(t, tc.wantWidth, got.Dx())
+			require.Equal(t, tc.main.Min.Y, got.Min.Y)
+			require.Equal(t, tc.main.Max.Y, got.Max.Y)
+		})
+	}
+}
+
+func TestLeadsPanelDrawsInsideTheMainArea(t *testing.T) {
+	t.Parallel()
+	d := newTestLeads(testLeadRows(), image.Rect(0, 2, 120, 25))
+
+	lines := drawLeads(t, d, 160, 30)
+
+	for i, line := range lines {
+		if i < 2 || i >= 25 {
+			require.Empty(t, strings.TrimSpace(line), "row %d is outside the main area", i)
+			continue
+		}
+		require.Empty(t, strings.TrimSpace(ansi.Cut(line, 0, 120-40)), "row %d left of the panel", i)
+	}
+	view := strings.Join(lines, "\n")
+	require.Contains(t, view, "NEEDS YOU 1")
+	require.Contains(t, view, "WORKING 2")
+	require.Contains(t, view, "Which branch should I")
+	require.Contains(t, view, "+1 more")
+	require.Contains(t, view, "with chief: Rename the")
+	require.Contains(t, view, "on bash")
+	require.Contains(t, view, "› ● Tidy the docs", "the lead on screen is marked")
+	require.Less(t, strings.Index(view, "NEEDS YOU"), strings.Index(view, "WORKING"))
+}
+
+func TestLeadsPanelKeys(t *testing.T) {
+	t.Parallel()
+	key := func(s string) tea.KeyPressMsg {
+		switch s {
+		case "down":
+			return tea.KeyPressMsg{Code: tea.KeyDown}
+		case "up":
+			return tea.KeyPressMsg{Code: tea.KeyUp}
+		case "enter":
+			return tea.KeyPressMsg{Code: tea.KeyEnter}
+		case "esc":
+			return tea.KeyPressMsg{Code: tea.KeyEscape}
+		case "ctrl+x":
+			return tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl}
+		}
+		return tea.KeyPressMsg{Code: rune(s[0]), Text: s}
+	}
+	tests := map[string]struct {
+		keys []string
+		want Action
+	}{
+		"enter opens the first":     {keys: []string{"enter"}, want: ActionOpenLead{SessionID: "a", Title: "Fix HERDR env leak"}},
+		"down then enter":           {keys: []string{"down", "enter"}, want: ActionOpenLead{SessionID: "b", Title: "Tidy the docs"}},
+		"j moves with no filter":    {keys: []string{"j", "j", "enter"}, want: ActionOpenLead{SessionID: "c", Title: "Bump deps"}},
+		"up wraps":                  {keys: []string{"up", "enter"}, want: ActionOpenLead{SessionID: "c", Title: "Bump deps"}},
+		"typing filters":            {keys: []string{"b", "u", "m", "p", "enter"}, want: ActionOpenLead{SessionID: "c", Title: "Bump deps"}},
+		"filter matches a question": {keys: []string{"b", "r", "a", "n", "c", "h", "enter"}, want: ActionOpenLead{SessionID: "a", Title: "Fix HERDR env leak"}},
+		"esc closes":                {keys: []string{"esc"}, want: ActionClose{}},
+		"esc clears a filter first": {keys: []string{"z", "esc"}, want: nil},
+		"esc twice with a filter":   {keys: []string{"z", "esc", "esc"}, want: ActionClose{}},
+		"ctrl+x closes":             {keys: []string{"ctrl+x"}, want: ActionClose{}},
+		"no match opens nothing":    {keys: []string{"z", "enter"}, want: nil},
+		"j types once filtering":    {keys: []string{"b", "j"}, want: nil},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := newTestLeads(testLeadRows(), image.Rect(0, 0, 120, 30))
+			var got Action
+			for _, k := range tc.keys {
+				got = d.HandleMsg(key(k))
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestLeadsPanelKeepsItsSelectionAcrossRefreshes(t *testing.T) {
+	t.Parallel()
+	d := newTestLeads(testLeadRows(), image.Rect(0, 0, 120, 30))
+	d.HandleMsg(tea.KeyPressMsg{Code: tea.KeyDown})
+	require.Equal(t, "b", d.Selected())
+
+	rows := testLeadRows()
+	rows[0], rows[1] = rows[1], rows[0]
+	d.SetRows(rows)
+	require.Equal(t, "b", d.Selected(), "selection follows the session, not the position")
+
+	d.SetRows(rows[2:])
+	require.Equal(t, "c", d.Selected(), "a lead that's gone hands the selection to the first")
+}
+
+func TestLeadsPanelHighlightsTheWholeFocusedRow(t *testing.T) {
+	t.Parallel()
+	d := newTestLeads(testLeadRows(), image.Rect(0, 0, 120, 30))
+	scr := uv.NewScreenBuffer(120, 30)
+	d.Draw(scr, image.Rect(0, 0, 120, 30))
+
+	sel := d.com.Styles.Dialog.SelectedItem.GetBackground()
+	require.NotNil(t, sel)
+	var row int
+	for y := range 30 {
+		line := ansi.Strip(scr.Line(y).Render())
+		if strings.Contains(line, "Fix HERDR env leak") {
+			row = y
+		}
+	}
+	rect := leadsPanelRect(image.Rect(0, 0, 120, 30))
+	frame := d.com.Styles.Dialog.View
+	left := rect.Min.X + frame.GetBorderLeftSize() + frame.GetPaddingLeft()
+	right := rect.Max.X - frame.GetBorderRightSize() - frame.GetPaddingRight() - 1
+	for _, x := range []int{left, right} {
+		cell := scr.CellAt(x, row)
+		require.NotNil(t, cell)
+		require.Equal(t, sel, cell.Style.Bg, "column %d of the focused row is highlighted", x)
+	}
+}

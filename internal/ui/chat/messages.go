@@ -398,7 +398,9 @@ func ExtractMessageItems(sty *styles.Styles, msg *message.Message, toolResults m
 	switch msg.Role {
 	case message.User:
 		if msg.MessageType == message.MessageTypeJobEvent {
-			return []MessageItem{NewJobEventMessageItem(sty, msg)}
+			item := NewJobEventMessageItem(sty, msg).(*JobEventMessageItem)
+			item.leads = opts.ForSession(msg.SessionID).leads
+			return []MessageItem{item}
 		}
 		if msg.MessageType == message.MessageTypeBranchSummary {
 			return []MessageItem{newStoredBranchSummaryItem(sty, msg)}
@@ -424,7 +426,7 @@ func ExtractMessageItems(sty *styles.Styles, msg *message.Message, toolResults m
 				tc,
 				result,
 				msg.FinishReason() == message.FinishReasonCanceled,
-				opts,
+				opts.ForSession(msg.SessionID),
 			)
 			SetToolMessageCreatedAt(item, msg.CreatedAt)
 			items = append(items, item)
