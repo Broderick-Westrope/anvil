@@ -43,6 +43,7 @@
 - `scripts/ci-code-changed.sh` lets Markdown-only PRs skip the checks; if something starts embedding or testing root, `plans/` or `docs/` Markdown, narrow it in the same PR.
 - Fix a failing `mutation` check by adding or tightening tests until each listed mutant makes a test fail, never by weakening the code or config.
 - Mutants on package-level `const` declarations, `switch` case expressions and files the Linux runner doesn't build (`_darwin.go`, `_windows.go`) don't fail the check; pin those values with a test anyway, and keep platform files down to the system call.
+- The `mutation` check splits a package with more than 250 changed lines into one job per shard of whole files (`scripts/mutation-shards`), since one package's mutants can outrun a job's 60-minute limit.
 - Leave capacity hints out of `make` unless a benchmark shows they matter: their arithmetic mutants can't be killed.
 - Sort map keys before building output from a map: random order makes mutants flaky and breaks prompt caching.
 - When a mutant can't be killed because it doesn't change behaviour, ask the user before adding the `mutation-exempt` label, and explain in the PR description why each remaining mutant is equivalent.
