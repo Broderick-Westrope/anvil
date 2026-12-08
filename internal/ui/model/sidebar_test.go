@@ -53,7 +53,7 @@ func TestSidebarCountsAResumedSubagentsWholeSession(t *testing.T) {
 	calls.LoadedResume("msg$$lead", "answer$$q1", time.Now(), 0)
 	drill := NewChat(m.com)
 	m.drillStack = append(m.drillStack, drillInEntry{sessionID: "msg$$lead", chat: drill})
-	items, _ := m.messagesToChatItems([]message.Message{assistantWithTool("done", message.FinishReasonToolUse)})
+	items := m.messagesToChatItems([]message.Message{assistantWithTool("done", message.FinishReasonToolUse)})
 	drill.SetMessages(items...)
 
 	turns, toolCalls := m.viewedSessionStats()
