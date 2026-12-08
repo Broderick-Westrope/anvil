@@ -70,6 +70,7 @@ func TestTaskResumeContinuesTheSameChildAsAnOrchestratorInjection(t *testing.T) 
 
 	second := f.run(t, "call-2", TaskParams{Prompt: "now fix it", Resume: handle, Description: "fix"})
 	require.False(t, second.IsError, second.Content)
+	require.NotContains(t, second.Content, foregroundNote, "a specialist resumes in the foreground it asked for")
 	resumed := <-f.calls
 
 	require.Equal(t, firstCall.SessionID, resumed.SessionID)
