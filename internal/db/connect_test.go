@@ -2,7 +2,10 @@ package db
 
 import (
 	"context"
+	"database/sql"
+	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/pressly/goose/v3"
@@ -47,6 +50,57 @@ func TestConnect_SeparateConnectionsForDifferentDataDirs(t *testing.T) {
 
 	require.NoError(t, Release(dir1))
 	require.NoError(t, Release(dir2))
+}
+
+func TestConnect_ConcurrentCallersShareOneConnection(t *testing.T) {
+	t.Cleanup(ResetPool)
+
+	dataDir := t.TempDir()
+	const callers = 8
+	conns := make([]*sql.DB, callers)
+	errs := make([]error, callers)
+	var wg sync.WaitGroup
+	for i := range callers {
+		wg.Go(func() {
+			conns[i], errs[i] = Connect(t.Context(), dataDir)
+		})
+	}
+	wg.Wait()
+
+	for i := range callers {
+		require.NoError(t, errs[i])
+		require.Same(t, conns[0], conns[i])
+	}
+	for range callers - 1 {
+		require.NoError(t, Release(dataDir))
+	}
+	require.NoError(t, conns[0].PingContext(t.Context()), "one reference is still held")
+	require.NoError(t, Release(dataDir))
+	require.Error(t, conns[0].PingContext(t.Context()), "the last release closes it")
+}
+
+func TestConnect_RetriesAFailedOpen(t *testing.T) {
+	t.Cleanup(ResetPool)
+
+	dataDir := filepath.Join(t.TempDir(), "missing")
+	_, err := Connect(t.Context(), dataDir)
+	require.Error(t, err)
+
+	require.NoError(t, os.Mkdir(dataDir, 0o755))
+	conn, err := Connect(t.Context(), dataDir)
+	require.NoError(t, err)
+	require.NoError(t, conn.PingContext(t.Context()))
+	require.NoError(t, Release(dataDir))
+}
+
+func TestResetPool_ClosesPooledConnections(t *testing.T) {
+	t.Cleanup(ResetPool)
+
+	conn, err := Connect(t.Context(), t.TempDir())
+	require.NoError(t, err)
+
+	ResetPool()
+	require.Error(t, conn.PingContext(t.Context()))
 }
 
 func TestRelease_NoopForUnknownDataDir(t *testing.T) {

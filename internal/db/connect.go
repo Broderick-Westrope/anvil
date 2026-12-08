@@ -42,8 +42,11 @@ func init() {
 }
 
 // connEntry holds a shared database connection and its reference count.
+// Its db and err are set, under poolMu, before ready closes.
 type connEntry struct {
+	ready    chan struct{}
 	db       *sql.DB
+	err      error
 	refCount int
 }
 
@@ -107,14 +110,38 @@ func connectToPath(ctx context.Context, dbPath string) (*sql.DB, error) {
 		absPath = dbPath
 	}
 
+	// Opening and migrating happen outside poolMu, so connections to
+	// different files don't wait on each other; callers asking for a file
+	// that is still opening wait on its entry instead.
 	poolMu.Lock()
-	defer poolMu.Unlock()
+	entry, opening := pool[absPath]
+	if !opening {
+		entry = &connEntry{ready: make(chan struct{})}
+		pool[absPath] = entry
+	}
+	entry.refCount++
+	poolMu.Unlock()
 
-	if entry, ok := pool[absPath]; ok {
-		entry.refCount++
-		return entry.db, nil
+	if opening {
+		<-entry.ready
+		return entry.db, entry.err
 	}
 
+	conn, err := openPooled(ctx, dbPath)
+	poolMu.Lock()
+	if err != nil {
+		delete(pool, absPath)
+	}
+	entry.db = conn
+	entry.err = err
+	poolMu.Unlock()
+	close(entry.ready)
+	return conn, err
+}
+
+// openPooled opens the database file at dbPath and migrates it to the
+// current schema.
+func openPooled(ctx context.Context, dbPath string) (*sql.DB, error) {
 	conn, err := openDB(dbPath)
 	if err != nil {
 		return nil, err
@@ -143,8 +170,6 @@ func connectToPath(ctx context.Context, dbPath string) (*sql.DB, error) {
 		slog.Error("Failed to apply migrations", "error", err)
 		return nil, fmt.Errorf("failed to apply migrations: %w", err)
 	}
-
-	pool[absPath] = &connEntry{db: conn, refCount: 1}
 	return conn, nil
 }
 
@@ -179,7 +204,9 @@ func ResetPool() {
 	poolMu.Lock()
 	defer poolMu.Unlock()
 	for path, entry := range pool {
-		entry.db.Close()
+		if entry.db != nil {
+			entry.db.Close()
+		}
 		delete(pool, path)
 	}
 }
