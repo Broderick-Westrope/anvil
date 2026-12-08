@@ -28,7 +28,7 @@ var leadNoticeSeq atomic.Int64
 func leadNotice(store *jobevents.Store, sessionID, lead string) {
 	store.AddChildResult(jobevents.ChildResult{
 		CallID: fmt.Sprintf("%s-%s-%d", sessionID, lead, leadNoticeSeq.Add(1)), Kind: jobevents.ResultUpdate,
-		SessionID: sessionID, Source: lead, Text: "- update from " + lead, Wakes: true,
+		SessionID: sessionID, Source: lead, Text: "- update from " + lead, Wake: jobevents.WakeFree,
 	})
 }
 

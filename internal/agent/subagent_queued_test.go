@@ -195,7 +195,7 @@ func TestTheChiefHearsOfAMessageTheUserSentALead(t *testing.T) {
 	updates := updatesFor(f.store, f.chief.ID)
 	require.Len(t, updates, 1)
 	require.Equal(t, fmt.Sprintf("- You messaged %s: skip the windows path", f.handle), updates[0].Text)
-	require.False(t, updates[0].Wakes)
+	require.Equal(t, jobevents.WakeNever, updates[0].Wake)
 	require.Equal(t, f.leadID, updates[0].Source)
 }
 

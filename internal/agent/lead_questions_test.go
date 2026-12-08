@@ -565,9 +565,9 @@ func TestTheChiefRecoversUndeliveredQuestionsWithoutWaking(t *testing.T) {
 	results, _, _ := f.store.ClaimNotices(f.chief.ID, 5)
 	require.Len(t, results, 2, "each question once")
 	require.Equal(t, questionNoticeID(queued), results[0].CallID)
-	require.True(t, results[0].Wakes)
+	require.Equal(t, jobevents.WakeFree, results[0].Wake)
 	require.Equal(t, questionNoticeID(q.ID), results[1].CallID)
-	require.False(t, results[1].Wakes, "a recovered question waits for the next turn or wake")
+	require.Equal(t, jobevents.WakeNever, results[1].Wake, "a recovered question waits for the next turn or wake")
 	require.Contains(t, results[1].Text, "Lost in a crash?")
 }
 
@@ -582,7 +582,7 @@ func TestTheChiefRecoversAQuestionAnotherProcessAskedInItsFirstSecond(t *testing
 	results, _, _ := f.store.ClaimNotices(f.chief.ID, 5)
 	require.Len(t, results, 1)
 	require.Equal(t, questionNoticeID(q.ID), results[0].CallID)
-	require.False(t, results[0].Wakes)
+	require.Equal(t, jobevents.WakeNever, results[0].Wake)
 }
 
 func TestAHeartbeatBetweenAskingAndQueueingLeavesTheQuestionWaking(t *testing.T) {
@@ -596,7 +596,7 @@ func TestAHeartbeatBetweenAskingAndQueueingLeavesTheQuestionWaking(t *testing.T)
 
 	results, _, _ := f.store.ClaimNotices(f.chief.ID, 5)
 	require.Len(t, results, 1)
-	require.True(t, results[0].Wakes, "the heartbeat left this process's question to ask_chief")
+	require.Equal(t, jobevents.WakeFree, results[0].Wake, "the heartbeat left this process's question to ask_chief")
 }
 
 func TestTheChiefReturnsOnlyAnswersAnEarlierProcessLeftInFlight(t *testing.T) {
@@ -678,7 +678,7 @@ func TestTheUserAnswersAQuestionFromTheLead(t *testing.T) {
 		}
 	}
 	require.Equal(t, fmt.Sprintf("- You answered q%d (lead %s):\n  Use main.", id, f.handle), update.Text)
-	require.False(t, update.Wakes, "the chief hears of it at its next turn")
+	require.Equal(t, jobevents.WakeNever, update.Wake, "the chief hears of it at its next turn")
 
 	_, err = f.c.AnswerLeadQuestion(t.Context(), id, "Use dev.")
 	require.ErrorContains(t, err, "already resolved")
@@ -821,7 +821,7 @@ func updateTexts(t *testing.T, store *jobevents.Store, sessionID string) []strin
 	t.Helper()
 	var texts []string
 	for _, r := range updatesFor(store, sessionID) {
-		require.False(t, r.Wakes)
+		require.Equal(t, jobevents.WakeNever, r.Wake)
 		texts = append(texts, r.Text)
 	}
 	return texts

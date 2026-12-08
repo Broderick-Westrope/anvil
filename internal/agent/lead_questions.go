@@ -214,9 +214,13 @@ func (c *coordinator) queueQuestion(q session.LeadQuestion, wakes bool) {
 	if c.jobEvents == nil {
 		return
 	}
+	wake := jobevents.WakeNever
+	if wakes {
+		wake = jobevents.WakeFree
+	}
 	c.jobEvents.AddChildResult(jobevents.ChildResult{
 		CallID: questionNoticeID(q.ID), Kind: jobevents.ResultQuestion, QuestionID: q.ID,
-		SessionID: q.ChiefSessionID, Source: q.LeadSessionID, Text: questionNotice(q), Wakes: wakes,
+		SessionID: q.ChiefSessionID, Source: q.LeadSessionID, Text: questionNotice(q), Wake: wake,
 	})
 }
 

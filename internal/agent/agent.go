@@ -602,54 +602,12 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 		return nil, ErrSessionMissing
 	}
 	unlock := a.lockDispatch(call.SessionID)
-	// A finished child result the parent asked for is neither chatter
-	// the cap guards against nor work a cancel should stop. A completed
-	// one wakes the parent every time until a cancel, as a foreground turn
-	// would keep calling task, brings any shell events along, and refills
-	// both budgets. A failed one, or any after a cancel, gets
-	// maxExemptWakes and then the ordinary rules: loop detection doesn't
-	// span wakes, so a run of failures must stop, and Esc must stop a
-	// parent that keeps starting children from its wakes.
-	suppressed, _ := a.wakeSuppressed.Get(call.SessionID)
-	free := !suppressed && a.jobEvents != nil && a.jobEvents.HasFreeWakingResult(call.SessionID)
-	exemptCount, _ := a.exemptWakes.Get(call.SessionID)
-	childResult := a.jobEvents != nil && a.jobEvents.HasWakingResult(call.SessionID)
-	exempt := childResult && exemptCount < maxExemptWakes
-	spent := false
-	if a.leadWakeBudget {
-		// Past their budgets, leads' notices wait for the user: the chief's
-		// per-lead and session budgets replace free wakes, and only user
-		// input refills them.
-		free = false
-		exempt = exemptCount < maxChiefWakes && a.leadWakeLeft(call.SessionID)
-		spent = childResult && !exempt
-		childResult = false
-	}
+	plan := a.planWake(call.SessionID)
 	owner, err := a.admission.claimIdle(ctx, call.SessionID, func() error {
 		if eligible != nil && !eligible() {
 			return ErrWakeNotAllowed
 		}
-		if a.leadWakeBudget && a.admission.pausedLocked(call.SessionID) {
-			return ErrWakeNotAllowed
-		}
-		if free || exempt {
-			return nil
-		}
-		if spent {
-			slog.Info("Wake refused with a lead's notice waiting", "session_id", call.SessionID, "cancelled", suppressed)
-			return ErrWakeNotAllowed
-		}
-		if suppressed ||
-			a.wakeCount(call.SessionID) >= maxConsecutiveWakes ||
-			// The shell option is about shell jobs: past the exempt
-			// cap, child results follow the ordinary cap and Esc.
-			(!childResult && a.shellWakes != nil && !a.shellWakes()) {
-			if childResult {
-				slog.Info("Wake refused with a background result waiting", "session_id", call.SessionID, "cancelled", suppressed)
-			}
-			return ErrWakeNotAllowed
-		}
-		return nil
+		return a.admitWake(call.SessionID, plan)
 	})
 	if err != nil {
 		unlock()
@@ -659,8 +617,8 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 		return nil, err
 	}
 	switch {
-	case free:
-	case exempt:
+	case plan.free:
+	case plan.exempt:
 		call.wakeBudget = a.exemptWakes
 	default:
 		call.wakeBudget = a.wakeCounts
@@ -682,6 +640,68 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 		}
 		return result, err
 	}})
+}
+
+// wakePlan is how a wake of a session gets past its caps, decided under
+// the dispatch lock.
+type wakePlan struct {
+	suppressed, free, exempt, spent, childResult bool
+}
+
+// planWake decides how a wake of sessionID gets past its caps. The caller
+// holds the dispatch lock.
+//
+// A finished child result the parent asked for is neither chatter the cap
+// guards against nor work a cancel should stop. A completed one wakes the
+// parent every time until a cancel, as a foreground turn would keep
+// calling task, brings any shell events along, and refills both budgets.
+// A failed one, or any after a cancel, gets maxExemptWakes and then the
+// ordinary rules: loop detection doesn't span wakes, so a run of failures
+// must stop, and Esc must stop a parent that keeps starting children from
+// its wakes.
+func (a *sessionAgent) planWake(sessionID string) wakePlan {
+	var p wakePlan
+	p.suppressed, _ = a.wakeSuppressed.Get(sessionID)
+	p.free = !p.suppressed && a.jobEvents != nil && a.jobEvents.HasFreeWakingResult(sessionID)
+	exemptCount, _ := a.exemptWakes.Get(sessionID)
+	p.childResult = a.jobEvents != nil && a.jobEvents.HasWakingResult(sessionID)
+	p.exempt = p.childResult && exemptCount < maxExemptWakes
+	if a.leadWakeBudget {
+		// Past their budgets, leads' notices wait for the user: the chief's
+		// per-lead and session budgets replace free wakes, and only user
+		// input refills them.
+		p.free = false
+		p.exempt = exemptCount < maxChiefWakes && a.leadWakeLeft(sessionID)
+		p.spent = p.childResult && !p.exempt
+		p.childResult = false
+	}
+	return p
+}
+
+// admitWake returns ErrWakeNotAllowed when plan's wake of sessionID is
+// past its caps. The caller holds the admission lock.
+func (a *sessionAgent) admitWake(sessionID string, plan wakePlan) error {
+	if a.leadWakeBudget && a.admission.pausedLocked(sessionID) {
+		return ErrWakeNotAllowed
+	}
+	if plan.free || plan.exempt {
+		return nil
+	}
+	if plan.spent {
+		slog.Info("Wake refused with a lead's notice waiting", "session_id", sessionID, "cancelled", plan.suppressed)
+		return ErrWakeNotAllowed
+	}
+	if plan.suppressed ||
+		a.wakeCount(sessionID) >= maxConsecutiveWakes ||
+		// The shell option is about shell jobs: past the exempt
+		// cap, child results follow the ordinary cap and Esc.
+		(!plan.childResult && a.shellWakes != nil && !a.shellWakes()) {
+		if plan.childResult {
+			slog.Info("Wake refused with a background result waiting", "session_id", sessionID, "cancelled", plan.suppressed)
+		}
+		return ErrWakeNotAllowed
+	}
+	return nil
 }
 
 func (a *sessionAgent) wakeCount(sessionID string) int {
