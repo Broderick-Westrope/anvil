@@ -174,3 +174,45 @@ func TestFormatNoticeGroupsResultsByKind(t *testing.T) {
 		"- You answered q2: main\n"+
 		"</system_reminder>", got)
 }
+
+func TestSubagentResultHeader(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		agentType   string
+		description string
+		want        string
+	}{
+		"type and description": {agentType: "fixer", description: "Fix CI", want: `- Subagent fix (fixer, "Fix CI") completed:`},
+		"type only":            {agentType: "fixer", want: "- Subagent fix (fixer) completed:"},
+		"description only":     {description: "Fix CI", want: `- Subagent fix ("Fix CI") completed:`},
+		"neither":              {want: "- Subagent fix completed:"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, SubagentResultHeader("fix", tc.agentType, tc.description, "completed"))
+		})
+	}
+}
+
+func TestQuestionHeader(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		command     string
+		interactive bool
+		want        string
+	}{
+		"no command":                      {want: `- Lead fix ("Fix CI") asks, question q7:`},
+		"no command, interactive ignored": {interactive: true, want: `- Lead fix ("Fix CI") asks, question q7:`},
+		"command":                         {command: "ship", want: `- Lead fix ("Fix CI", /ship) asks, question q7:`},
+		"interactive command":             {command: "ship", interactive: true, want: `- Lead fix ("Fix CI", /ship, interactive) asks, question q7:`},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, QuestionHeader("fix", "Fix CI", tc.command, tc.interactive, 7))
+		})
+	}
+}
