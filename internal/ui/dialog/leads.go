@@ -114,13 +114,11 @@ func (d *Leads) visible() []LeadRow {
 	return out
 }
 
-func (d *Leads) selectedIndex(rows []LeadRow) int {
-	return slices.IndexFunc(rows, func(r LeadRow) bool { return r.SessionID == d.selected })
-}
+func (d *Leads) isSelected(r LeadRow) bool { return r.SessionID == d.selected }
 
 func (d *Leads) ensureSelection() {
 	rows := d.visible()
-	if d.selectedIndex(rows) >= 0 {
+	if slices.ContainsFunc(rows, d.isSelected) {
 		return
 	}
 	d.selected = ""
@@ -134,7 +132,7 @@ func (d *Leads) move(delta int) {
 	if len(rows) == 0 {
 		return
 	}
-	i := (d.selectedIndex(rows) + delta + len(rows)) % len(rows)
+	i := (slices.IndexFunc(rows, d.isSelected) + delta + len(rows)) % len(rows)
 	d.selected = rows[i].SessionID
 }
 
@@ -241,15 +239,11 @@ func (d *Leads) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	head = append(head, d.fit("", lineW, false))
 	foot := []string{d.fit(d.muted().Render("↑↓ move · enter open · esc close"), lineW, false)}
 
-	body, selTop, selBot := d.body(lineW)
+	body, selTop, selBot, found := d.body(lineW)
 	bodyH := max(1, innerH-len(head)-len(foot))
-	if selTop >= 0 {
-		if selBot-d.offset > bodyH {
-			d.offset = selBot - bodyH
-		}
-		if selTop < d.offset {
-			d.offset = selTop
-		}
+	if found {
+		d.offset = max(d.offset, selBot-bodyH)
+		d.offset = min(d.offset, selTop)
 	}
 	d.offset = max(0, min(d.offset, len(body)-bodyH))
 	shown := body[d.offset:min(len(body), d.offset+bodyH)]
@@ -272,8 +266,9 @@ func (d *Leads) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 }
 
 // body renders the grouped rows, returning the lines and the first and
-// past-the-last line of the focused lead, or -1 when none is.
-func (d *Leads) body(lineW int) (body []leadsLine, selTop, selBot int) {
+// past-the-last line of the focused lead, and whether a listed lead is
+// focused.
+func (d *Leads) body(lineW int) (body []leadsLine, selTop, selBot int, found bool) {
 	add := func(text, id string) { body = append(body, leadsLine{text: text, id: id}) }
 	muted := d.muted()
 	rows := d.visible()
@@ -284,20 +279,20 @@ func (d *Leads) body(lineW int) (body []leadsLine, selTop, selBot int) {
 		}
 		add(d.fit(muted.Render(msg), lineW, false), "")
 	}
-	selTop = -1
-	for i := 0; i < len(rows); {
-		group := rows[i].Group
+	for len(rows) > 0 {
+		group := rows[0].Group
 		n := 1
-		for i+n < len(rows) && rows[i+n].Group == group {
+		for n < len(rows) && rows[n].Group == group {
 			n++
 		}
 		if len(body) > 0 {
 			add(d.fit("", lineW, false), "")
 		}
 		add(d.fit(muted.Render(fmt.Sprintf("%s %d", strings.ToUpper(group), n)), lineW, false), "")
-		for j, row := range rows[i : i+n] {
+		for j, row := range rows[:n] {
 			focused := row.SessionID == d.selected
 			if focused {
+				found = true
 				selTop = len(body)
 				if j == 0 {
 					// Keep the group header in view with its first row.
@@ -311,9 +306,9 @@ func (d *Leads) body(lineW int) (body []leadsLine, selTop, selBot int) {
 				selBot = len(body)
 			}
 		}
-		i += n
+		rows = rows[n:]
 	}
-	return body, selTop, selBot
+	return body, selTop, selBot, found
 }
 
 // rowLines renders one lead: its glyph and title, its muted status line,
@@ -380,6 +375,6 @@ func wrapLeadQuestion(q string, width int) []string {
 	}
 	lines = lines[:leadsQuestionLines]
 	last := leadsQuestionLines - 1
-	lines[last] = ansi.Truncate(lines[last], width-1, "") + "…"
+	lines[last] = ansi.Truncate(lines[last]+"…", width, "…")
 	return lines
 }
