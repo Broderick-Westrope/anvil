@@ -158,6 +158,17 @@ type Service interface {
 	// ListPendingBackgroundCalls returns every background call still
 	// running or whose notice hasn't reached its parent, oldest first.
 	ListPendingBackgroundCalls(ctx context.Context) ([]BackgroundCall, error)
+	// SetSubagentCallStart records messageID, the tool message holding the
+	// result of the background call callID, as where the call started.
+	SetSubagentCallStart(ctx context.Context, callID, messageID string) error
+	// SetBackgroundJobStart records messageID as where sessionID's job
+	// jobID started. A job sessionID doesn't own, or that isn't stored,
+	// records nothing.
+	SetBackgroundJobStart(ctx context.Context, sessionID, jobID, messageID string) error
+	// PendingStarts returns the recorded starts of the session's
+	// background calls whose notice hasn't reached it and of the jobs it
+	// owns, keyed by call ID or job ID.
+	PendingStarts(ctx context.Context, sessionID string) (map[string]string, error)
 	RollUpChildCost(ctx context.Context, childID, callID string) error
 }
 

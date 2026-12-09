@@ -67,3 +67,14 @@ JOIN subagents ON subagents.session_id = subagent_calls.session_id
 JOIN sessions ON sessions.id = subagent_calls.session_id
 WHERE subagent_calls.background = 1 AND subagent_calls.notified_at IS NULL
 ORDER BY subagent_calls.created_at, subagent_calls.id;
+
+-- name: SetSubagentCallStart :exec
+UPDATE subagent_calls SET start_message_id = sqlc.arg(start_message_id)
+WHERE id = sqlc.arg(id) AND background = 1;
+
+-- name: ListPendingSubagentCallStarts :many
+SELECT subagent_calls.id, subagent_calls.start_message_id
+FROM subagent_calls
+JOIN subagents ON subagents.session_id = subagent_calls.session_id
+WHERE subagents.parent_session_id = ? AND subagent_calls.background = 1
+  AND subagent_calls.notified_at IS NULL AND subagent_calls.start_message_id != '';

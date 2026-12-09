@@ -211,7 +211,7 @@ func (q *Queries) GetSubagentByHandle(ctx context.Context, arg GetSubagentByHand
 }
 
 const getSubagentCall = `-- name: GetSubagentCall :one
-SELECT id, session_id, kind, cost, created_at, finished_at, background, state, instance_id, pid, instance_start_token, result, notified_at FROM subagent_calls WHERE id = ? LIMIT 1
+SELECT id, session_id, kind, cost, created_at, finished_at, background, state, instance_id, pid, instance_start_token, result, notified_at, start_message_id FROM subagent_calls WHERE id = ? LIMIT 1
 `
 
 func (q *Queries) GetSubagentCall(ctx context.Context, id string) (SubagentCall, error) {
@@ -231,6 +231,7 @@ func (q *Queries) GetSubagentCall(ctx context.Context, id string) (SubagentCall,
 		&i.InstanceStartToken,
 		&i.Result,
 		&i.NotifiedAt,
+		&i.StartMessageID,
 	)
 	return i, err
 }
@@ -301,12 +302,63 @@ func (q *Queries) ListPendingBackgroundCalls(ctx context.Context) ([]ListPending
 	return items, nil
 }
 
+const listPendingSubagentCallStarts = `-- name: ListPendingSubagentCallStarts :many
+SELECT subagent_calls.id, subagent_calls.start_message_id
+FROM subagent_calls
+JOIN subagents ON subagents.session_id = subagent_calls.session_id
+WHERE subagents.parent_session_id = ? AND subagent_calls.background = 1
+  AND subagent_calls.notified_at IS NULL AND subagent_calls.start_message_id != ''
+`
+
+type ListPendingSubagentCallStartsRow struct {
+	ID             string `json:"id"`
+	StartMessageID string `json:"start_message_id"`
+}
+
+func (q *Queries) ListPendingSubagentCallStarts(ctx context.Context, parentSessionID string) ([]ListPendingSubagentCallStartsRow, error) {
+	rows, err := q.query(ctx, q.listPendingSubagentCallStartsStmt, listPendingSubagentCallStarts, parentSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPendingSubagentCallStartsRow{}
+	for rows.Next() {
+		var i ListPendingSubagentCallStartsRow
+		if err := rows.Scan(&i.ID, &i.StartMessageID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markChildCostRolledUp = `-- name: MarkChildCostRolledUp :exec
 UPDATE sessions SET cost_rolled_up = cost WHERE id = ?
 `
 
 func (q *Queries) MarkChildCostRolledUp(ctx context.Context, id string) error {
 	_, err := q.exec(ctx, q.markChildCostRolledUpStmt, markChildCostRolledUp, id)
+	return err
+}
+
+const setSubagentCallStart = `-- name: SetSubagentCallStart :exec
+UPDATE subagent_calls SET start_message_id = ?1
+WHERE id = ?2 AND background = 1
+`
+
+type SetSubagentCallStartParams struct {
+	StartMessageID string `json:"start_message_id"`
+	ID             string `json:"id"`
+}
+
+func (q *Queries) SetSubagentCallStart(ctx context.Context, arg SetSubagentCallStartParams) error {
+	_, err := q.exec(ctx, q.setSubagentCallStartStmt, setSubagentCallStart, arg.StartMessageID, arg.ID)
 	return err
 }
 
