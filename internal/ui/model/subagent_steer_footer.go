@@ -130,11 +130,8 @@ func (v subagentSteerFooter) addressLine(width int) string {
 	room := width - lipgloss.Width(left) - lipgloss.Width(status) - 2
 	title := ansi.Truncate(v.id.title, max(0, room-1), "…")
 	line := left + t.Tool.ResultItemName.Render(title)
-	if rule := room - lipgloss.Width(title); rule > 0 {
-		line += " " + t.Section.Line.Render(strings.Repeat("─", rule)) + " "
-	} else {
-		line += "  "
-	}
+	rule := strings.Repeat("─", max(0, room-lipgloss.Width(title)))
+	line += " " + t.Section.Line.Render(rule) + " "
 	return ansi.Truncate(line+status, width, "…")
 }
 
@@ -144,7 +141,8 @@ func (v subagentSteerFooter) queueLines(width int) []string {
 	t := v.f.com.Styles.Editor
 	// The rows shown start late enough to include the selected one.
 	start := 0
-	if i := slices.IndexFunc(v.queued, func(q agent.PendingSteer) bool { return q.ID == v.selected }); i >= subagentSteerQueueRows {
+	i := slices.IndexFunc(v.queued, func(q agent.PendingSteer) bool { return q.ID == v.selected })
+	if i >= subagentSteerQueueRows {
 		start = i - subagentSteerQueueRows + 1
 	}
 	var lines []string
@@ -233,7 +231,8 @@ func (v subagentSteerFooter) answerHint() string {
 	id := v.modes.mode.question
 	hint := fmt.Sprintf("  ↳ answers q%d", id)
 	if v.lead != nil {
-		if i := slices.IndexFunc(v.lead.Questions, func(q session.LeadQuestion) bool { return q.ID == id }); i >= 0 {
+		i := slices.IndexFunc(v.lead.Questions, func(q session.LeadQuestion) bool { return q.ID == id })
+		if i >= 0 {
 			first, _, _ := strings.Cut(strings.TrimSpace(v.lead.Questions[i].Body), "\n")
 			hint += ": " + first
 		}

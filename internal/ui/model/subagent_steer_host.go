@@ -29,6 +29,10 @@ func (h uiHost) ChiefLead(sessionID string) (workspace.ChiefLead, bool) {
 	return h.m.features.leads.lead(sessionID)
 }
 
+// runningToolWindow is how many of the newest chat items runningTool
+// looks at.
+const runningToolWindow = 30
+
 // runningTool is the name of the newest tool call in c still running, or
 // "".
 func runningTool(c *Chat) string {
@@ -36,8 +40,8 @@ func runningTool(c *Chat) string {
 		return ""
 	}
 	// A step's calls sit near the end; don't walk a long history.
-	for i := c.Len() - 1; i >= max(0, c.Len()-30); i-- {
-		t, ok := c.ItemAt(i).(chat.ToolMessageItem)
+	for back := range min(c.Len(), runningToolWindow) {
+		t, ok := c.ItemAt(c.Len() - 1 - back).(chat.ToolMessageItem)
 		if !ok || t.HasResult() || t.Status() != chat.ToolStatusRunning {
 			continue
 		}
