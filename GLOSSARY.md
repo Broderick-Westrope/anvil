@@ -37,6 +37,13 @@ A summary of the branch the user left by rewinding, written by a summarizer agen
 - **Code:** `message.BranchSummaryContent` and `message.BranchLedger` (`internal/message`), `coordinator.SummarizeBranch` (`internal/agent/branch_summary.go`), range, ledger and prompt in `internal/agent/branchsummary`, runs owned by `branchsummaries.Service` (`internal/app/branchsummaries`)
 - **Not:** compaction (summary), which replaces history on the current branch to save context; a branch summary describes a different branch.
 
+## Carried Notice
+
+A job_event message that gives a branch the background results its path started but doesn't hold: copies of ones delivered on another branch, and ones held for it while the user was elsewhere. A result belongs to the branches whose path holds its **start**, the tool message with the result of the call that started its job; one started only on another branch is **held** there instead of landing on the current one. Anvil writes a carried notice under the leaf when the user moves to a branch, the way a branch summary is stored, and as a backstop at a turn's first step. Moving to a branch never wakes the agent.
+
+- **Code:** `noticeRouter.carry` (`internal/agent/notice_branches.go`), called by `coordinator.CarryResults` and `turn.carryMissedResults`; starts in `subagent_calls.start_message_id` and `background_jobs.start_message_id`; each notice's sources in `message.NoticeSourcesContent`
+- **Not:** branch summary, which a model writes about the branch the user left.
+
 ## Chief Lease
 
 The exclusive lock on `locks/chief.lock` in the global data dir that `anvil --chief` takes before its workspace starts, so at most one process is the chief. `chief.json` names the holder, so a refused start can point at it. The lease says which process is the chief; the chief mark, a `chief_session` row, says which session is, and only the lease holder writes to that session (`docs/adr/0012`).
