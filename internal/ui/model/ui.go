@@ -5498,6 +5498,22 @@ func (m *UI) navigateToTreeNode(msg dialog.ActionNavigateTree) tea.Cmd {
 			return navigateTreeDoneMsg{err: err, snapshot: snapshot}
 		}
 
+		// Bring the branch the background results it started that reached
+		// another branch, or arrived while the user was on one. A failure
+		// leaves them to the next turn.
+		leafID := targetLeafID
+		var carryErr error
+		if targetLeafID != "" {
+			carried, err := ws.AgentCarryResults(ctx, sessionID)
+			if err != nil {
+				slog.Warn("Failed to carry background results to the branch", "session_id", sessionID, "error", err)
+				carryErr = err
+			}
+			if carried != "" {
+				leafID = carried
+			}
+		}
+
 		// Reload the session and branch path in the command (not in
 		// Update) to avoid doing IO in the Bubble Tea update loop.
 		sess, err := ws.GetSession(ctx, sessionID)
@@ -5506,8 +5522,8 @@ func (m *UI) navigateToTreeNode(msg dialog.ActionNavigateTree) tea.Cmd {
 		}
 
 		var msgs []message.Message
-		if targetLeafID != "" {
-			msgs, err = ws.GetBranchPath(ctx, targetLeafID)
+		if leafID != "" {
+			msgs, err = ws.GetBranchPath(ctx, leafID)
 			if err != nil {
 				return navigateTreeDoneMsg{err: err, snapshot: snapshot, movedLeaf: true}
 			}
@@ -5515,12 +5531,13 @@ func (m *UI) navigateToTreeNode(msg dialog.ActionNavigateTree) tea.Cmd {
 
 		return navigateTreeDoneMsg{
 			session:  &sess,
-			leafID:   targetLeafID,
+			leafID:   leafID,
 			messages: msgs,
 			source:   msg.Source,
 			role:     msg.Role,
 			snapshot: snapshot,
 			restore:  restore,
+			carryErr: carryErr,
 		}
 	}
 }
@@ -5531,13 +5548,16 @@ func (m *UI) navigateToTreeNode(msg dialog.ActionNavigateTree) tea.Cmd {
 type navigateTreeDoneMsg struct {
 	err       error // Set when the move or reload failed.
 	movedLeaf bool
-	snapshot  *branchReturnSnapshot
-	restore   *branchReturnSnapshot
-	session   *session.Session
-	leafID    string
-	messages  []message.Message
-	source    message.Message
-	role      message.MessageRole
+	// carryErr is set when the branch's background results couldn't be
+	// carried to it; navigation still completed.
+	carryErr error
+	snapshot *branchReturnSnapshot
+	restore  *branchReturnSnapshot
+	session  *session.Session
+	leafID   string
+	messages []message.Message
+	source   message.Message
+	role     message.MessageRole
 }
 
 // handleNavigateTreeDone rebuilds the chat view after the leaf pointer has
@@ -5591,6 +5611,9 @@ func (m *UI) handleNavigateTreeDone(msg navigateTreeDoneMsg) tea.Cmd {
 	}
 	if cmd := m.handleTextareaHeightChange(prevHeight); cmd != nil {
 		cmds = append(cmds, cmd)
+	}
+	if msg.carryErr != nil {
+		cmds = append(cmds, util.ReportWarn("Couldn't bring this branch its background results; they arrive with your next message."))
 	}
 
 	m.focus = uiFocusEditor
