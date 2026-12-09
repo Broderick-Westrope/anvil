@@ -391,7 +391,8 @@ func (w *AppWorkspace) AgentSummarize(ctx context.Context, sessionID string) err
 
 func (w *AppWorkspace) AgentCarryResults(ctx context.Context, sessionID string) (string, error) {
 	if w.app.AgentCoordinator == nil {
-		return "", errors.New("agent coordinator not initialized")
+		// Without an agent nothing ran in the background to carry.
+		return "", nil
 	}
 	return w.app.AgentCoordinator.CarryResults(ctx, sessionID)
 }
