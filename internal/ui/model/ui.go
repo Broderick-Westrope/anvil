@@ -5504,7 +5504,11 @@ func (m *UI) navigateToTreeNode(msg dialog.ActionNavigateTree) tea.Cmd {
 		leafID := targetLeafID
 		var carryErr error
 		if targetLeafID != "" {
-			carried, err := ws.AgentCarryResults(ctx, sessionID)
+			// Bounded: the carry waits for the session to be idle, and a
+			// stuck run must not leave the navigation unfinished.
+			carryCtx, cancel := context.WithTimeout(ctx, carryTimeout)
+			carried, err := ws.AgentCarryResults(carryCtx, sessionID)
+			cancel()
 			if err != nil {
 				slog.Warn("Failed to carry background results to the branch", "session_id", sessionID, "error", err)
 				carryErr = err
@@ -5541,6 +5545,10 @@ func (m *UI) navigateToTreeNode(msg dialog.ActionNavigateTree) tea.Cmd {
 		}
 	}
 }
+
+// carryTimeout bounds carrying background results to a branch the user
+// moved to; past it, they arrive with the user's next message.
+const carryTimeout = 10 * time.Second
 
 // navigateTreeDoneMsg is sent after the leaf pointer has been moved,
 // the session reloaded, and the branch path fetched. All IO happens
