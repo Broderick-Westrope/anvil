@@ -1,12 +1,15 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"charm.land/catwalk/pkg/catwalk"
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/db"
@@ -697,4 +700,190 @@ func TestATurnWhoseBackstopFailedKeepsAFailedCarry(t *testing.T) {
 		return nil
 	})
 	require.True(t, stillFailed)
+}
+
+func TestNavigatingToABranchThatDidNotStartAResultLeavesItHeld(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	f.moveTo(t, f.beforeA)
+	f.finish()
+	f.run(t, "turn B", &scriptedModel{})
+	afterB := f.leaf(t)
+
+	require.Equal(t, afterB, f.carry(t))
+	require.True(t, f.store.HasChildResult(f.callID), "it waits for turn A's branch")
+}
+
+func TestACarryWithoutAJobEventStoreCarriesNothing(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	c, _ := newReloadTestCoordinator(t, f.env)
+	before := f.messageCount(t)
+
+	leaf, err := c.CarryResults(t.Context(), f.session)
+
+	require.NoError(t, err)
+	require.Equal(t, f.afterA, leaf)
+	require.Equal(t, before, f.messageCount(t))
+}
+
+func TestALeadUpdateAheadOfAChildResultLeavesItsSourceRecorded(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	f.store.AddChildResult(jobevents.ChildResult{CallID: "update-1", Kind: jobevents.ResultUpdate, SessionID: f.session, Text: "- You answered q1: main"})
+	f.finish()
+
+	f.run(t, "carry on", &scriptedModel{})
+
+	msgs, err := f.env.messages.ListByType(t.Context(), f.session, message.MessageTypeJobEvent)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	sources, _ := msgs[0].NoticeSources()
+	require.Len(t, sources.Sources, 1, "an update belongs to no branch")
+	require.Equal(t, f.callID, sources.Sources[0].ID)
+}
+
+// craftedTree is a session whose path runs u, start, a notice on the
+// path listing X, then the leaf; beside the on-path notice sits another
+// branch's notice listing X, Y and W, all started at start.
+type craftedTree struct {
+	f    noticeFixture
+	leaf string
+}
+
+func newCraftedTree(t *testing.T) craftedTree {
+	t.Helper()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Crafted", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	f := noticeFixture{env: env, store: store, session: sess.ID}
+	add := func(parent string, typ message.MessageType, parts ...message.ContentPart) string {
+		m, err := env.messages.Create(t.Context(), sess.ID, message.CreateMessageParams{Role: message.User, MessageType: typ, ParentMessageID: parent, Parts: parts})
+		require.NoError(t, err)
+		return m.ID
+	}
+	source := func(id, start string) message.NoticeSource {
+		return message.NoticeSource{ID: id, Start: start, Kind: message.NoticeSourceResult, Text: "- Subagent " + id + " completed:\n  " + id + "-ENTRY"}
+	}
+	u := add("", message.MessageTypeMessage, message.TextContent{Text: "start them"})
+	start := add(u, message.MessageTypeMessage, message.TextContent{Text: "started"})
+	onPath := add(start, message.MessageTypeJobEvent, message.TextContent{Text: "x"}, message.NoticeSourcesContent{Sources: []message.NoticeSource{source("X", start)}})
+	add(start, message.MessageTypeJobEvent, message.TextContent{Text: "xyw"}, message.NoticeSourcesContent{Sources: []message.NoticeSource{source("X", start), source("Y", start), source("W", start)}})
+	leaf := add(onPath, message.MessageTypeMessage, message.TextContent{Text: "go on"})
+	return craftedTree{f: f, leaf: leaf}
+}
+
+func TestACarryCopiesEverySourceItMissesAcrossNotices(t *testing.T) {
+	t.Parallel()
+	tree := newCraftedTree(t)
+	tree.f.moveTo(t, tree.leaf)
+
+	notice := tree.f.carriedNotice(t, tree.f.carry(t))
+
+	text := notice.Content().Text
+	require.Contains(t, text, "Y-ENTRY")
+	require.Contains(t, text, "W-ENTRY")
+	require.NotContains(t, text, "X-ENTRY", "the path already holds X")
+}
+
+func TestANoticeListingOnlySomeOfWhatsMissingIsNotReused(t *testing.T) {
+	t.Parallel()
+	tree := newCraftedTree(t)
+	partial, err := tree.f.env.messages.Create(t.Context(), tree.f.session, message.CreateMessageParams{
+		Role: message.User, MessageType: message.MessageTypeJobEvent, ParentMessageID: tree.leaf,
+		Parts: []message.ContentPart{message.TextContent{Text: "y"}, message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "Y", Kind: message.NoticeSourceResult, Text: "y"}}}},
+	})
+	require.NoError(t, err)
+	tree.f.moveTo(t, tree.leaf)
+
+	leaf := tree.f.carry(t)
+
+	require.NotEqual(t, partial.ID, leaf)
+	notice := tree.f.carriedNotice(t, leaf)
+	require.Contains(t, notice.Content().Text, "W-ENTRY")
+}
+
+// refreshCountingSessions counts session refreshes.
+type refreshCountingSessions struct {
+	session.Service
+	refreshes atomic.Int64
+}
+
+func (s *refreshCountingSessions) Refresh(ctx context.Context, id string) error {
+	s.refreshes.Add(1)
+	return s.Service.Refresh(ctx, id)
+}
+
+func TestACarryThatMovesTheLeafPublishesTheSession(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	c, _ := newReloadTestCoordinator(t, f.env)
+	c.jobEvents = f.store
+	sessions := &refreshCountingSessions{Service: f.env.sessions}
+	c.sessions = sessions
+	f.moveTo(t, f.beforeA)
+	f.finish()
+	f.moveTo(t, f.afterA)
+
+	_, err := c.CarryResults(t.Context(), f.session)
+
+	require.NoError(t, err)
+	require.Positive(t, sessions.refreshes.Load())
+}
+
+// startCountingSessions counts PendingStarts reads, and fails job starts.
+type startCountingSessions struct {
+	session.Service
+	reads atomic.Int64
+}
+
+func (s *startCountingSessions) PendingStarts(ctx context.Context, sessionID string) (map[string]string, error) {
+	s.reads.Add(1)
+	return s.Service.PendingStarts(ctx, sessionID)
+}
+
+func (*startCountingSessions) SetBackgroundJobStart(context.Context, string, string, string) error {
+	return errors.New("disk full")
+}
+
+func startCountingAgent(env fakeEnv, sessions session.Service, model fantasy.LanguageModel, store *jobevents.Store, agentTools ...fantasy.AgentTool) SessionAgent {
+	m := Model{Model: model, CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 10000}}
+	return NewSessionAgent(SessionAgentOptions{
+		LargeModel: m, SmallModel: m, SystemPrompt: "system", IsYolo: true,
+		Sessions: sessions, Messages: env.messages, Tools: agentTools, JobEvents: store,
+	})
+}
+
+func TestAStepWithNothingWaitingReadsNoStarts(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	sessions := &startCountingSessions{Service: env.sessions}
+
+	require.NoError(t, runJobEventsSession(t, startCountingAgent(env, sessions, &scriptedModel{}, store), sess.ID))
+
+	require.Zero(t, sessions.reads.Load())
+}
+
+func TestAJobStartThatCannotBeRecordedIsLogged(t *testing.T) {
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	bash := fantasy.NewAgentTool(tools.BashToolName, "Test bash tool.",
+		func(context.Context, struct{}, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			return fantasy.WithResponseMetadata(fantasy.NewTextResponse("running"), tools.BashResponseMetadata{Background: true, ShellID: "001"}), nil
+		})
+	var logs bytes.Buffer
+	logger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(logger) })
+
+	a := startCountingAgent(env, &startCountingSessions{Service: env.sessions}, &scriptedModel{toolName: tools.BashToolName, toolSteps: 1}, store, bash)
+	require.NoError(t, runJobEventsSession(t, a, sess.ID))
+
+	require.Contains(t, logs.String(), "Failed to record where a background job started")
 }

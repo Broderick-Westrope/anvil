@@ -153,3 +153,13 @@ func TestClaimCarriedLeavesAWatchMatchOfAJobItCarries(t *testing.T) {
 	require.Len(t, events, 1)
 	require.Equal(t, KindCompleted, events[0].Kind, "a match is live progress, delivered as usual")
 }
+
+func TestAHeldCompletionAheadOfADeliverableOneIsSkippedNotStoppedAt(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, map[string]string{"001": "parent", "002": "parent"})
+	s.JobCompleted(info("001", "parent"), "")
+	s.JobCompleted(info("002", "parent"), "")
+
+	_, events, _ := s.ClaimNotices("parent", 5, only("002"))
+	require.Equal(t, []string{"002"}, jobIDsOf(events))
+}
