@@ -326,7 +326,7 @@ func TestFinishJobs_RecordsAnvilExitAndFencesDB(t *testing.T) {
 	}
 	finished, finishedID := publish("echo done")
 	finished.Wait()
-	require.Eventually(t, func() bool { return events.HasPending("sess") }, slowRunnerTimeout, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return events.HasPending("sess", nil) }, slowRunnerTimeout, 10*time.Millisecond)
 	running, runningID := publish("sleep 30")
 
 	app := &App{jobs: l, jobEvents: events}

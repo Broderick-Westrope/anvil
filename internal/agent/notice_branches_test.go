@@ -1,0 +1,571 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"charm.land/fantasy"
+	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
+	"github.com/Broderick-Westrope/anvil/internal/db"
+	"github.com/Broderick-Westrope/anvil/internal/jobevents"
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
+	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/stretchr/testify/require"
+)
+
+// toolResultMessageID returns the ID of the tool message holding the
+// result of the tool call toolCallID.
+func toolResultMessageID(t *testing.T, env fakeEnv, sessionID, toolCallID string) string {
+	t.Helper()
+	msgs, err := env.messages.List(t.Context(), sessionID)
+	require.NoError(t, err)
+	for _, m := range msgs {
+		for _, r := range m.ToolResults() {
+			if r.ToolCallID == toolCallID {
+				return m.ID
+			}
+		}
+	}
+	t.Fatalf("no tool result for %s", toolCallID)
+	return ""
+}
+
+// backgroundTaskTool is a task tool whose call stores a finished
+// background call row, as a real background task call would, and reports
+// its ID through started.
+func backgroundTaskTool(t *testing.T, env fakeEnv, parentID string, started chan<- string) fantasy.AgentTool {
+	return fantasy.NewAgentTool(TaskToolName, "Test task tool.",
+		func(ctx context.Context, _ struct{}, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			messageID, _ := ctx.Value(tools.MessageIDContextKey).(string)
+			id := finishedBackgroundCall(t, env, parentID, session.AgentToolSessionID(messageID, call.ID), "- Subagent fixer-1 completed:\n  found it")
+			started <- id
+			return fantasy.NewTextResponse("Started subagent fixer-1 in the background."), nil
+		})
+}
+
+func TestABackgroundTaskCallStartsAtItsToolResult(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	started := make(chan string, 1)
+	model := &scriptedModel{toolName: TaskToolName, toolSteps: 1}
+
+	require.NoError(t, runJobEventsSession(t, jobEventsAgent(env, env.messages, model, store, backgroundTaskTool(t, env, sess.ID, started)), sess.ID))
+
+	callID := <-started
+	starts, err := env.sessions.PendingStarts(t.Context(), sess.ID)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{callID: toolResultMessageID(t, env, sess.ID, "call_0")}, starts)
+}
+
+func TestABackgroundBashJobStartsAtItsToolResult(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	key, err := db.New(env.conn).CreateBackgroundJob(t.Context(), db.CreateBackgroundJobParams{
+		SessionID: sess.ID, Origin: "explicit", Command: "sleep 9", WorkingDir: "/tmp", StartedAt: 1, InstanceID: "inst",
+	})
+	require.NoError(t, err)
+	jobID := jobstore.FormatID(key)
+	bash := fantasy.NewAgentTool(tools.BashToolName, "Test bash tool.",
+		func(context.Context, struct{}, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			return fantasy.WithResponseMetadata(fantasy.NewTextResponse("running as "+jobID), tools.BashResponseMetadata{Background: true, ShellID: jobID}), nil
+		})
+	store, _ := newJobEventsStore()
+	model := &scriptedModel{toolName: tools.BashToolName, toolSteps: 1}
+
+	require.NoError(t, runJobEventsSession(t, jobEventsAgent(env, env.messages, model, store, bash), sess.ID))
+
+	starts, err := env.sessions.PendingStarts(t.Context(), sess.ID)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{jobID: toolResultMessageID(t, env, sess.ID, "call_0")}, starts)
+}
+
+// noticeFixture is a parent session with a plain first turn, then turn A,
+// which starts a background task call that has finished but isn't yet
+// queued.
+type noticeFixture struct {
+	env     fakeEnv
+	store   *jobevents.Store
+	session string
+	callID  string
+	// beforeA is the last message of the first turn, and afterA of turn A.
+	beforeA, afterA string
+}
+
+const branchResult = "- Subagent fixer-1 completed:\n  found it"
+
+func newNoticeFixture(t *testing.T) noticeFixture {
+	t.Helper()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	f := noticeFixture{env: env, store: store, session: sess.ID}
+
+	f.run(t, "hello", &scriptedModel{})
+	f.beforeA = f.leaf(t)
+	started := make(chan string, 1)
+	model := &scriptedModel{toolName: TaskToolName, toolSteps: 1}
+	_, err = jobEventsAgent(env, env.messages, model, store, backgroundTaskTool(t, env, sess.ID, started)).Run(t.Context(), SessionAgentCall{SessionID: sess.ID, Prompt: "turn A", NonInteractive: true})
+	require.NoError(t, err)
+	f.callID = <-started
+	f.afterA = f.leaf(t)
+	return f
+}
+
+func (f noticeFixture) leaf(t *testing.T) string {
+	t.Helper()
+	sess, err := f.env.sessions.Get(t.Context(), f.session)
+	require.NoError(t, err)
+	return sess.LeafMessageID
+}
+
+func (f noticeFixture) moveTo(t *testing.T, leaf string) {
+	t.Helper()
+	require.NoError(t, f.env.sessions.MoveLeaf(t.Context(), f.session, leaf))
+}
+
+// finish queues the background call's result, as its end would.
+func (f noticeFixture) finish() {
+	f.store.AddChildResult(jobevents.ChildResult{CallID: f.callID, SessionID: f.session, Text: branchResult, Wake: jobevents.WakeFree})
+}
+
+// run sends prompt on the current branch and returns the model's prompts.
+func (f noticeFixture) run(t *testing.T, prompt string, model *scriptedModel) [][]fantasy.Message {
+	t.Helper()
+	_, err := jobEventsAgent(f.env, f.env.messages, model, f.store).Run(t.Context(), SessionAgentCall{SessionID: f.session, Prompt: prompt, NonInteractive: true})
+	require.NoError(t, err)
+	return model.prompts
+}
+
+func TestAResultIsHeldFromABranchThatDidNotStartIt(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	f.moveTo(t, f.beforeA)
+	f.finish()
+
+	prompts := f.run(t, "something else", &scriptedModel{})
+	require.Empty(t, childResultNotices(prompts[0]))
+	require.True(t, f.store.HasChildResult(f.callID), "it waits for the branch that started it")
+
+	f.moveTo(t, f.afterA)
+	prompts = f.run(t, "carry on", &scriptedModel{})
+	require.Len(t, childResultNotices(prompts[0]), 1)
+}
+
+func TestAHeldResultDoesNotWakeTheSession(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	f.moveTo(t, f.beforeA)
+	f.finish()
+
+	model := &dispatchModel{}
+	_, err := wakeAgentWith(f.env, model, f.store, false).RunWake(dispatchCtx(t), SessionAgentCall{SessionID: f.session, NonInteractive: true}, allowWake)
+	require.ErrorIs(t, err, ErrWakeNotAllowed)
+	require.Zero(t, model.promptCount())
+	require.Equal(t, f.beforeA, f.leaf(t), "nothing is written on the branch")
+}
+
+func TestADeliveredNoticeRecordsItsSources(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	f.finish()
+	f.run(t, "carry on", &scriptedModel{})
+
+	msgs, err := f.env.messages.List(t.Context(), f.session)
+	require.NoError(t, err)
+	var got []message.NoticeSourcesContent
+	for _, m := range msgs {
+		if sources, ok := m.NoticeSources(); ok {
+			got = append(got, sources)
+		}
+	}
+	require.Equal(t, []message.NoticeSourcesContent{{Sources: []message.NoticeSource{{
+		ID: f.callID, Start: toolResultMessageID(t, f.env, f.session, "call_0"), Kind: message.NoticeSourceResult, Text: branchResult,
+	}}}}, got)
+}
+
+// carry runs the coordinator's carry for the session's current leaf.
+func (f noticeFixture) carry(t *testing.T) string {
+	t.Helper()
+	c, _ := newReloadTestCoordinator(t, f.env)
+	c.jobEvents = f.store
+	leaf, err := c.CarryResults(t.Context(), f.session)
+	require.NoError(t, err)
+	require.Equal(t, leaf, f.leaf(t))
+	return leaf
+}
+
+// carriedNotice returns the message, which must be a carried notice.
+func (f noticeFixture) carriedNotice(t *testing.T, id string) message.Message {
+	t.Helper()
+	msg, err := f.env.messages.Get(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, message.MessageTypeJobEvent, msg.MessageType)
+	sources, ok := msg.NoticeSources()
+	require.True(t, ok)
+	require.True(t, sources.Carried)
+	return msg
+}
+
+func (f noticeFixture) messageCount(t *testing.T) int {
+	t.Helper()
+	msgs, err := f.env.messages.List(t.Context(), f.session)
+	require.NoError(t, err)
+	return len(msgs)
+}
+
+// deliveredOnLaterBranch runs turn B after A, then turn C, during which
+// the result arrives, and returns B's and C's last messages.
+func (f noticeFixture) deliveredOnLaterBranch(t *testing.T) (afterB, afterC string) {
+	t.Helper()
+	f.run(t, "turn B", &scriptedModel{})
+	afterB = f.leaf(t)
+	f.finish()
+	prompts := f.run(t, "turn C", &scriptedModel{})
+	require.Len(t, childResultNotices(prompts[0]), 1)
+	return afterB, f.leaf(t)
+}
+
+func TestNavigatingToABranchCarriesAResultDeliveredOnAnother(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	afterB, _ := f.deliveredOnLaterBranch(t)
+	f.moveTo(t, afterB)
+
+	leaf := f.carry(t)
+
+	notice := f.carriedNotice(t, leaf)
+	require.Equal(t, afterB, notice.ParentMessageID)
+	require.Contains(t, notice.Content().Text, "reached another branch")
+	require.Contains(t, notice.Content().Text, "found it")
+	prompts := f.run(t, "next", &scriptedModel{})
+	got := childResultNotices(prompts[0])
+	require.Len(t, got, 1, "the next request holds it once")
+	require.Contains(t, got[0], childResultMarker)
+}
+
+func TestReturningToTheBranchThatHoldsAResultWritesNothing(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	afterB, afterC := f.deliveredOnLaterBranch(t)
+	f.moveTo(t, afterB)
+	f.carry(t)
+	before := f.messageCount(t)
+
+	f.moveTo(t, afterC)
+	require.Equal(t, afterC, f.carry(t))
+	require.Equal(t, before, f.messageCount(t))
+}
+
+func TestNavigatingCarriesAResultHeldForThatBranch(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	f.moveTo(t, f.beforeA)
+	f.finish()
+	f.moveTo(t, f.afterA)
+
+	leaf := f.carry(t)
+
+	notice := f.carriedNotice(t, leaf)
+	require.Contains(t, notice.Content().Text, "found it")
+	require.False(t, f.store.HasChildResult(f.callID))
+	call, err := f.env.sessions.GetSubagentCall(t.Context(), f.callID)
+	require.NoError(t, err)
+	require.NotZero(t, call.NotifiedAt)
+}
+
+func TestRevisitingABranchReusesItsCarriedNotice(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	afterB, afterC := f.deliveredOnLaterBranch(t)
+	f.moveTo(t, afterB)
+	first := f.carry(t)
+	before := f.messageCount(t)
+
+	f.moveTo(t, afterC)
+	f.carry(t)
+	f.moveTo(t, afterB)
+
+	require.Equal(t, first, f.carry(t))
+	require.Equal(t, before, f.messageCount(t))
+}
+
+func TestABranchWithoutTheStartingToolResultIsCarriedNothing(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	f.finish()
+	f.run(t, "carry on", &scriptedModel{})
+	start := toolResultMessageID(t, f.env, f.session, "call_0")
+	msg, err := f.env.messages.Get(t.Context(), start)
+	require.NoError(t, err)
+	f.moveTo(t, msg.ParentMessageID)
+
+	require.Equal(t, msg.ParentMessageID, f.carry(t))
+}
+
+func TestTheFirstStepCarriesAResultTheBranchMissed(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	afterB, _ := f.deliveredOnLaterBranch(t)
+	f.moveTo(t, afterB)
+
+	prompts := f.run(t, "next", &scriptedModel{})
+
+	got := childResultNotices(prompts[0])
+	require.Len(t, got, 1)
+	require.Contains(t, got[0], "reached another branch")
+	last := prompts[0][len(prompts[0])-1]
+	require.Contains(t, textOf(last), "found it", "it follows the user's message")
+}
+
+func TestAFailedCarryStopsWakesUntilTheNextTurn(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	c, _ := newReloadTestCoordinator(t, f.env)
+	c.jobEvents = f.store
+	c.messages = failingCarryMessages{Service: f.env.messages}
+	f.moveTo(t, f.beforeA)
+	f.finish()
+	f.moveTo(t, f.afterA)
+
+	_, err := c.CarryResults(t.Context(), f.session)
+	require.Error(t, err)
+
+	_, err = c.RunWake(t.Context(), f.session, allowWake)
+	require.ErrorIs(t, err, ErrWakeNotAllowed)
+	require.True(t, f.store.HasChildResult(f.callID), "the next turn delivers it")
+}
+
+// failingCarryMessages fails to store a carried notice.
+type failingCarryMessages struct {
+	message.Service
+}
+
+func (failingCarryMessages) CreateClaimedAtLeaf(context.Context, string, string, message.CreateMessageParams, message.ClaimFunc) (message.Message, error) {
+	return message.Message{}, errors.New("disk full")
+}
+
+func TestNavigatingCarriesAHeldShellCompletion(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	store, owners := newJobEventsStore()
+	f := noticeFixture{env: env, store: store, session: sess.ID}
+	f.run(t, "hello", &scriptedModel{})
+	f.beforeA = f.leaf(t)
+	key, err := db.New(env.conn).CreateBackgroundJob(t.Context(), db.CreateBackgroundJobParams{
+		SessionID: sess.ID, Origin: "explicit", Command: "make build", WorkingDir: "/tmp", StartedAt: 1, InstanceID: "inst",
+	})
+	require.NoError(t, err)
+	jobID := jobstore.FormatID(key)
+	owners.set(jobID, sess.ID)
+	bash := fantasy.NewAgentTool(tools.BashToolName, "Test bash tool.",
+		func(context.Context, struct{}, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			return fantasy.WithResponseMetadata(fantasy.NewTextResponse("running as "+jobID), tools.BashResponseMetadata{Background: true, ShellID: jobID}), nil
+		})
+	_, err = jobEventsAgent(env, env.messages, &scriptedModel{toolName: tools.BashToolName, toolSteps: 1}, store, bash).Run(t.Context(), SessionAgentCall{SessionID: sess.ID, Prompt: "turn A", NonInteractive: true})
+	require.NoError(t, err)
+	f.afterA = f.leaf(t)
+
+	f.moveTo(t, f.beforeA)
+	store.JobCompleted(completedJob(jobID, sess.ID), "build ok")
+	prompts := f.run(t, "elsewhere", &scriptedModel{})
+	require.Empty(t, notices(prompts[0]), "the completion is held for turn A's branch")
+
+	f.moveTo(t, f.afterA)
+	leaf := f.carry(t)
+	notice := f.carriedNotice(t, leaf)
+	require.Contains(t, notice.Content().Text, "Job "+jobID)
+	require.False(t, store.HasPending(sess.ID, nil))
+}
+
+// unlistableMessages fails to list a session's messages by type.
+type unlistableMessages struct {
+	message.Service
+}
+
+func (unlistableMessages) ListByType(context.Context, string, message.MessageType) ([]message.Message, error) {
+	return nil, errors.New("disk read failed")
+}
+
+func TestAFailedBackstopDoesNotFailTheTurn(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	f.finish()
+	model := &scriptedModel{}
+
+	_, err := jobEventsAgent(f.env, unlistableMessages{Service: f.env.messages}, model, f.store).Run(t.Context(), SessionAgentCall{SessionID: f.session, Prompt: "carry on", NonInteractive: true})
+
+	require.NoError(t, err)
+	require.Len(t, childResultNotices(model.prompts[0]), 1, "ordinary delivery still runs")
+}
+
+func TestRevisitingReusesACarriedNoticeHoldingOnlyABranchSummary(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	afterB, afterC := f.deliveredOnLaterBranch(t)
+	f.moveTo(t, afterB)
+	first := f.carry(t)
+	_, err := f.env.messages.Create(t.Context(), f.session, message.CreateMessageParams{
+		Role: message.User, MessageType: message.MessageTypeBranchSummary, ParentMessageID: first,
+		Parts: []message.ContentPart{message.BranchSummaryContent{Summary: "left C", FromID: afterC}},
+	})
+	require.NoError(t, err)
+
+	f.moveTo(t, afterC)
+	f.carry(t)
+	f.moveTo(t, afterB)
+
+	require.Equal(t, first, f.carry(t))
+}
+
+func TestAJobWithNoRecordedStartIsDeliveredOnAnyBranch(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	f.moveTo(t, f.beforeA)
+	f.store.JobCompleted(completedJob("0FF", f.session), "handed over")
+
+	prompts := f.run(t, "elsewhere", &scriptedModel{})
+
+	require.Len(t, notices(prompts[0]), 1)
+}
+
+func TestTheTurnAfterAFailedCarryDeliversWhatItFound(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	c, _ := newReloadTestCoordinator(t, f.env)
+	c.jobEvents = f.store
+	c.messages = failingCarryMessages{Service: f.env.messages}
+	f.moveTo(t, f.beforeA)
+	f.finish()
+	f.moveTo(t, f.afterA)
+	_, err := c.CarryResults(t.Context(), f.session)
+	require.Error(t, err)
+
+	prompts := f.run(t, "next", &scriptedModel{})
+
+	require.Len(t, childResultNotices(prompts[0]), 1)
+	require.False(t, f.store.HasChildResult(f.callID))
+}
+
+func TestABackstopCopyAndADeliveryInOneStepStayOnTheStoredPath(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	afterB, _ := f.deliveredOnLaterBranch(t)
+	f.moveTo(t, afterB)
+	f.store.JobCompleted(completedJob("0FF", f.session), "done")
+
+	f.run(t, "next", &scriptedModel{})
+
+	path, err := f.env.messages.GetBranchPath(t.Context(), f.leaf(t))
+	require.NoError(t, err)
+	var carried, delivered int
+	for _, m := range path {
+		sources, ok := m.NoticeSources()
+		switch {
+		case !ok:
+		case sources.Carried:
+			carried++
+		default:
+			delivered++
+		}
+	}
+	require.Equal(t, 1, carried)
+	require.Equal(t, 1, delivered)
+}
+
+func TestANoticeDoesNotRecordAWatchMatchAsASource(t *testing.T) {
+	t.Parallel()
+	info := completedJob("00C", "s")
+	events := []jobevents.Event{
+		{JobID: "00C", Kind: jobevents.KindMatched, Line: "ready", Info: info},
+		{JobID: "00C", Kind: jobevents.KindCompleted, Info: info},
+	}
+
+	parts := noticeParts(jobevents.Notice{}, false, nil, nil, events, func(string) string { return "start" }, time.Now())
+
+	require.Contains(t, parts[0].(message.TextContent).Text, "matching your watch")
+	sources := parts[1].(message.NoticeSourcesContent)
+	require.Len(t, sources.Sources, 1, "a match is live progress, never copied to another branch")
+	require.Contains(t, sources.Sources[0].Text, "completed")
+}
+
+// pathlessMessages fails to read a branch path.
+type pathlessMessages struct {
+	message.Service
+}
+
+func (pathlessMessages) GetBranchPath(context.Context, string) ([]message.Message, error) {
+	return nil, errors.New("disk read failed")
+}
+
+func TestACarryThatCannotReadThePathStopsWakes(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	c, _ := newReloadTestCoordinator(t, f.env)
+	c.jobEvents = f.store
+	c.messages = pathlessMessages{Service: f.env.messages}
+	f.moveTo(t, f.beforeA)
+	f.finish()
+	f.moveTo(t, f.afterA)
+
+	_, err := c.CarryResults(t.Context(), f.session)
+	require.Error(t, err)
+
+	_, err = c.RunWake(t.Context(), f.session, allowWake)
+	require.ErrorIs(t, err, ErrWakeNotAllowed)
+}
+
+func TestACarryRightAfterARestartCarriesAResultNotYetAdopted(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	f.moveTo(t, f.afterA)
+	c, _ := newReloadTestCoordinator(t, f.env)
+	c.jobEvents = f.store
+	WithBackgroundTasks(testInstanceID, func() bool { return true })(c)
+
+	leaf, err := c.CarryResults(t.Context(), f.session)
+
+	require.NoError(t, err)
+	notice := f.carriedNotice(t, leaf)
+	require.Contains(t, notice.Content().Text, "found it")
+}
+
+func TestRevisitingReusesACarriedNoticeTheUserReplied(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	afterB, afterC := f.deliveredOnLaterBranch(t)
+	f.moveTo(t, afterB)
+	first := f.carry(t)
+	f.run(t, "thanks", &scriptedModel{})
+
+	f.moveTo(t, afterC)
+	f.carry(t)
+	f.moveTo(t, afterB)
+
+	require.Equal(t, first, f.carry(t), "moving onto an inner node is ordinary tree navigation")
+}
+
+func TestRewindingToJustBeforeADeliveryMovesOntoIt(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	f.deliveredOnLaterBranch(t)
+	msgs, err := f.env.messages.ListByType(t.Context(), f.session, message.MessageTypeJobEvent)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	delivery := msgs[0]
+	f.moveTo(t, delivery.ParentMessageID)
+	before := f.messageCount(t)
+
+	require.Equal(t, delivery.ID, f.carry(t), "the delivery under the target already lists it")
+	require.Equal(t, before, f.messageCount(t))
+}

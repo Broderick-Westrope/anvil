@@ -160,7 +160,7 @@ func TestAnAnswerQueuedForARunningLeadSaysWhoSentIt(t *testing.T) {
 // updatesFor claims the notices queued for sessionID and returns the
 // update notices among them.
 func updatesFor(store *jobevents.Store, sessionID string) []jobevents.ChildResult {
-	results, _, _ := store.ClaimNotices(sessionID, 5)
+	results, _, _ := store.ClaimNotices(sessionID, 5, nil)
 	var updates []jobevents.ChildResult
 	for _, r := range results {
 		if r.Kind == jobevents.ResultUpdate {

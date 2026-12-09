@@ -47,7 +47,7 @@ func TestAdoptInterruptsRunningCallsOfDeadInstances(t *testing.T) {
 	c.AdoptBackgroundCalls(t.Context())
 	c.AdoptBackgroundCalls(t.Context())
 
-	results, _, _ := store.ClaimNotices(parent.ID, 5)
+	results, _, _ := store.ClaimNotices(parent.ID, 5, nil)
 	require.Len(t, results, 1, "one notice, however many times it adopts")
 	require.Equal(t, jobevents.WakeNever, results[0].Wake, "an interrupted child waits for the user")
 	require.Contains(t, results[0].Text, "- Subagent "+handle+` (fixer, "child") interrupted:`, "the notice names what the subagent was doing")
@@ -72,7 +72,7 @@ func TestAdoptQueuesTheStoredNoticeOfAFinishedCall(t *testing.T) {
 
 	c.AdoptBackgroundCalls(t.Context())
 
-	results, _, _ := store.ClaimNotices(parent.ID, 5)
+	results, _, _ := store.ClaimNotices(parent.ID, 5, nil)
 	require.Len(t, results, 1)
 	require.Equal(t, jobevents.WakeNever, results[0].Wake, "a recovered result, however old, waits for the user")
 	require.Equal(t, "- Subagent x completed:\n  done", results[0].Text)
@@ -87,7 +87,7 @@ func TestAdoptLeavesLiveInstancesAlone(t *testing.T) {
 
 	c.AdoptBackgroundCalls(t.Context())
 
-	results, _, _ := store.ClaimNotices(parent.ID, 5)
+	results, _, _ := store.ClaimNotices(parent.ID, 5, nil)
 	require.Empty(t, results)
 	for _, id := range []string{live, own} {
 		call, err := env.sessions.GetSubagentCall(t.Context(), id)
@@ -103,7 +103,7 @@ func TestAdoptTreatsThisPidUnderAnotherInstanceAsDead(t *testing.T) {
 
 	c.AdoptBackgroundCalls(t.Context())
 
-	results, _, _ := store.ClaimNotices(parent.ID, 5)
+	results, _, _ := store.ClaimNotices(parent.ID, 5, nil)
 	require.Len(t, results, 1)
 }
 
@@ -114,7 +114,7 @@ func TestAdoptInterruptsThisInstancesUnregisteredRunningCalls(t *testing.T) {
 
 	c.AdoptBackgroundCalls(t.Context())
 
-	results, _, _ := store.ClaimNotices(parent.ID, 5)
+	results, _, _ := store.ClaimNotices(parent.ID, 5, nil)
 	require.Len(t, results, 1, "a row this process runs no call for is an orphan")
 	call, err := env.sessions.GetSubagentCall(t.Context(), id)
 	require.NoError(t, err)
@@ -142,7 +142,7 @@ func TestAdoptInterruptsACallWhosePidWasReused(t *testing.T) {
 
 	c.AdoptBackgroundCalls(ctx)
 
-	results, _, _ := store.ClaimNotices(parent.ID, 5)
+	results, _, _ := store.ClaimNotices(parent.ID, 5, nil)
 	require.Len(t, results, 1)
 }
 
@@ -155,7 +155,7 @@ func TestAdoptQueuesAFinishedResultALiveProcessHolds(t *testing.T) {
 
 	c.AdoptBackgroundCalls(t.Context())
 
-	results, _, _ := store.ClaimNotices(parent.ID, 5)
+	results, _, _ := store.ClaimNotices(parent.ID, 5, nil)
 	require.Len(t, results, 1, "the claim decides who delivers it, so this process may queue it too")
 	require.Equal(t, jobevents.WakeNever, results[0].Wake)
 }
@@ -206,7 +206,7 @@ func TestAdoptCarriesOnPastEachCallItSkips(t *testing.T) {
 
 	c.AdoptBackgroundCalls(ctx)
 
-	results, _, _ := store.ClaimNotices(parent.ID, 10)
+	results, _, _ := store.ClaimNotices(parent.ID, 10, nil)
 	var queued []string
 	for _, r := range results {
 		queued = append(queued, r.CallID)

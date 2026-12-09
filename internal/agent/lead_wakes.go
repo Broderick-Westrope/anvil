@@ -20,14 +20,15 @@ const (
 	maxChiefWakes = 12
 )
 
-// leadWakeLeft reports whether a pending waking notice of sessionID comes
-// from a lead with wakes left. The caller holds the dispatch lock.
-func (a *sessionAgent) leadWakeLeft(sessionID string) bool {
+// leadWakeLeft reports whether a pending waking notice of sessionID that
+// deliverable allows comes from a lead with wakes left. The caller holds
+// the dispatch lock.
+func (a *sessionAgent) leadWakeLeft(sessionID string, deliverable jobevents.Deliverable) bool {
 	if a.jobEvents == nil {
 		return false
 	}
 	counts, _ := a.leadWakes.Get(sessionID)
-	for _, r := range a.jobEvents.WakingResults(sessionID) {
+	for _, r := range a.jobEvents.WakingResults(sessionID, deliverable) {
 		if counts[r.Source] < maxLeadWakes {
 			return true
 		}
@@ -69,7 +70,8 @@ func holdQuestionWakes(ctx context.Context, sessions session.Service, events *jo
 		return
 	}
 	var ids []int64
-	for _, r := range events.WakingResults(sessionID) {
+	// Questions have no start, so every branch may receive them.
+	for _, r := range events.WakingResults(sessionID, nil) {
 		if r.Kind == jobevents.ResultQuestion {
 			ids = append(ids, r.QuestionID)
 		}

@@ -220,7 +220,7 @@ func TestAQuestionAskedDuringTheCloseLeavesTheLeadOpen(t *testing.T) {
 
 	var notice string
 	require.Eventually(t, func() bool {
-		results, _, _ := f.store.ClaimNotices(f.chief.ID, 5)
+		results, _, _ := f.store.ClaimNotices(f.chief.ID, 5, nil)
 		for _, r := range results {
 			if r.CallID != questionNoticeID(id) {
 				notice = r.Text

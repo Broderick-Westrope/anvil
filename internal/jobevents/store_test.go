@@ -78,22 +78,22 @@ func TestStore_ClaimMaxAndRemaining(t *testing.T) {
 	s.JobCompleted(info("002", "a"), "")
 	s.JobCompleted(info("003", "a"), "")
 
-	claimed, remaining := s.Claim("a", 2)
+	claimed, remaining := s.Claim("a", 2, nil)
 	require.Equal(t, []string{"001", "002"}, jobIDsOf(claimed))
 	require.Equal(t, 1, remaining)
 	require.Equal(t, StateClaimed, claimed[0].State)
 	require.Equal(t, "one", claimed[0].Tail)
 
 	s.MarkDelivered(eventIDs(claimed))
-	claimed, remaining = s.Claim("a", 2)
+	claimed, remaining = s.Claim("a", 2, nil)
 	require.Equal(t, []string{"003"}, jobIDsOf(claimed))
 	require.Zero(t, remaining)
 	s.MarkDelivered(eventIDs(claimed))
 
-	claimed, _ = s.Claim("a", 2)
+	claimed, _ = s.Claim("a", 2, nil)
 	require.Empty(t, claimed)
-	require.True(t, s.HasPending("b"))
-	require.False(t, s.HasPending("a"))
+	require.True(t, s.HasPending("b", nil))
+	require.False(t, s.HasPending("a", nil))
 }
 
 func TestStore_ReleaseReturnsToPendingWithoutSignal(t *testing.T) {
@@ -103,15 +103,15 @@ func TestStore_ReleaseReturnsToPendingWithoutSignal(t *testing.T) {
 	s.JobCompleted(info("001", "a"), "")
 	require.True(t, drainSignal(s))
 
-	claimed, _ := s.Claim("a", 5)
+	claimed, _ := s.Claim("a", 5, nil)
 	require.Len(t, claimed, 1)
-	require.False(t, s.HasPending("a"))
+	require.False(t, s.HasPending("a", nil))
 
 	s.Release(eventIDs(claimed))
 	require.False(t, drainSignal(s))
-	require.True(t, s.HasPending("a"))
+	require.True(t, s.HasPending("a", nil))
 
-	again, _ := s.Claim("a", 5)
+	again, _ := s.Claim("a", 5, nil)
 	require.Equal(t, eventIDs(claimed), eventIDs(again))
 }
 
@@ -122,7 +122,7 @@ func TestStore_ObserveBeforeCompletion(t *testing.T) {
 	s.Observe("001", KindCompleted, 0)
 	s.JobCompleted(info("001", "a"), "")
 
-	require.False(t, s.HasPending("a"))
+	require.False(t, s.HasPending("a", nil))
 	require.False(t, drainSignal(s))
 	s.mu.Lock()
 	require.Len(t, s.events, 1)
@@ -135,11 +135,11 @@ func TestStore_ObserveAfterCompletion(t *testing.T) {
 
 	s, _ := newTestStore(t, map[string]string{"001": "a"})
 	s.JobCompleted(info("001", "a"), "")
-	require.True(t, s.HasPending("a"))
+	require.True(t, s.HasPending("a", nil))
 
 	s.Observe("001", KindCompleted, 0)
-	require.False(t, s.HasPending("a"))
-	claimed, _ := s.Claim("a", 5)
+	require.False(t, s.HasPending("a", nil))
+	claimed, _ := s.Claim("a", 5, nil)
 	require.Empty(t, claimed)
 }
 
@@ -148,10 +148,10 @@ func TestStore_ObserveWhileClaimedSupersedesOnRelease(t *testing.T) {
 
 	s, _ := newTestStore(t, map[string]string{"001": "a"})
 	s.JobCompleted(info("001", "a"), "")
-	claimed, _ := s.Claim("a", 5)
+	claimed, _ := s.Claim("a", 5, nil)
 	s.Observe("001", KindCompleted, 0)
 	s.Release(eventIDs(claimed))
-	require.False(t, s.HasPending("a"))
+	require.False(t, s.HasPending("a", nil))
 }
 
 func TestStore_StaleWatchGenDropped(t *testing.T) {
@@ -161,10 +161,10 @@ func TestStore_StaleWatchGenDropped(t *testing.T) {
 	s.WatchReplaced("001", 1)
 	s.WatchReplaced("001", 2)
 	s.PatternMatched(info("001", "a"), 1, "old")
-	require.False(t, s.HasPending("a"))
+	require.False(t, s.HasPending("a", nil))
 
 	s.PatternMatched(info("001", "a"), 2, "new")
-	claimed, _ := s.Claim("a", 5)
+	claimed, _ := s.Claim("a", 5, nil)
 	require.Len(t, claimed, 1)
 	require.Equal(t, KindMatched, claimed[0].Kind)
 	require.Equal(t, uint64(2), claimed[0].WatchGen)
@@ -177,10 +177,10 @@ func TestStore_WatchReplacedSupersedesOlderMatches(t *testing.T) {
 	s, _ := newTestStore(t, map[string]string{"001": "a"})
 	s.WatchReplaced("001", 1)
 	s.PatternMatched(info("001", "a"), 1, "old")
-	require.True(t, s.HasPending("a"))
+	require.True(t, s.HasPending("a", nil))
 
 	s.WatchReplaced("001", 2)
-	require.False(t, s.HasPending("a"))
+	require.False(t, s.HasPending("a", nil))
 }
 
 func TestStore_ObserveMatch(t *testing.T) {
@@ -190,7 +190,7 @@ func TestStore_ObserveMatch(t *testing.T) {
 	s.WatchReplaced("001", 3)
 	s.Observe("001", KindMatched, 3)
 	s.PatternMatched(info("001", "a"), 3, "seen")
-	require.False(t, s.HasPending("a"))
+	require.False(t, s.HasPending("a", nil))
 }
 
 func TestStore_OwnerChangeMovesClaims(t *testing.T) {
@@ -198,12 +198,12 @@ func TestStore_OwnerChangeMovesClaims(t *testing.T) {
 
 	s, owners := newTestStore(t, map[string]string{"001": "child"})
 	s.JobCompleted(info("001", "child"), "")
-	require.True(t, s.HasPending("child"))
+	require.True(t, s.HasPending("child", nil))
 
 	owners.set("001", "parent")
-	claimed, _ := s.Claim("child", 5)
+	claimed, _ := s.Claim("child", 5, nil)
 	require.Empty(t, claimed)
-	claimed, _ = s.Claim("parent", 5)
+	claimed, _ = s.Claim("parent", 5, nil)
 	require.Len(t, claimed, 1)
 }
 
@@ -215,9 +215,9 @@ func TestStore_SnapshotFallbackAfterEviction(t *testing.T) {
 	s.Reassign([]string{"001"}, "parent")
 	owners.forget("001")
 
-	claimed, _ := s.Claim("child", 5)
+	claimed, _ := s.Claim("child", 5, nil)
 	require.Empty(t, claimed)
-	claimed, _ = s.Claim("parent", 5)
+	claimed, _ = s.Claim("parent", 5, nil)
 	require.Len(t, claimed, 1)
 	require.Equal(t, "parent", claimed[0].Info.SessionID)
 }
@@ -232,7 +232,7 @@ func TestStore_DropJobs(t *testing.T) {
 	s.JobCompleted(info("001", "a"), "")
 	s.JobCompleted(info("002", "a"), "")
 
-	claimed, remaining := s.Claim("a", 5)
+	claimed, remaining := s.Claim("a", 5, nil)
 	require.Equal(t, []string{"002"}, jobIDsOf(claimed))
 	require.Zero(t, remaining)
 }
@@ -270,7 +270,7 @@ func TestStore_PrunesSettledEventsAndUnknownJobs(t *testing.T) {
 	owners.forget("001")
 
 	now = now.Add(retention + time.Second)
-	s.Claim("a", 5)
+	s.Claim("a", 5, nil)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	require.Empty(t, s.events)

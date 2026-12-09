@@ -1,6 +1,9 @@
 package jobevents
 
-import "slices"
+import (
+	"math"
+	"slices"
+)
 
 // Wake says whether a child result wakes its idle parent. The values are
 // ordered from least to most freely waking, which the store's checks rely
@@ -19,6 +22,16 @@ const (
 	// completed call.
 	WakeFree
 )
+
+// Deliverable reports whether the notice of a source, a child result's
+// call ID or a job ID, may be delivered where it's asked. The store calls
+// it with its lock held, so it must not call back into the store. Nil
+// allows every source.
+type Deliverable func(sourceID string) bool
+
+func (d Deliverable) allows(sourceID string) bool {
+	return d == nil || d(sourceID)
+}
 
 // ResultKind is what a ChildResult reports, which also decides what
 // claims it for delivery.
@@ -145,22 +158,37 @@ func (s *Store) Holding(sessionID string) bool {
 	return false
 }
 
+// HasNotices reports whether the session has a ready result or a pending
+// event, deliverable or not.
+func (s *Store) HasNotices(sessionID string) bool {
+	s.mu.Lock()
+	for _, r := range s.results {
+		if r.SessionID == sessionID && r.ready && !r.claimed {
+			s.mu.Unlock()
+			return true
+		}
+	}
+	s.mu.Unlock()
+	return s.HasPending(sessionID, nil)
+}
+
 // HasWakingResult reports whether the session has a pending result that
-// wakes it, and nothing holding its notices back, so a wake would deliver
-// it.
-func (s *Store) HasWakingResult(sessionID string) bool {
-	return s.hasPendingResult(sessionID, WakeCapped)
+// wakes it and is deliverable, and nothing holding its notices back, so a
+// wake would deliver it.
+func (s *Store) HasWakingResult(sessionID string, deliverable Deliverable) bool {
+	return s.hasPendingResult(sessionID, WakeCapped, deliverable)
 }
 
 // HasFreeWakingResult reports whether a wake would deliver a pending
 // result that wakes the session without using up a wake.
-func (s *Store) HasFreeWakingResult(sessionID string) bool {
-	return s.hasPendingResult(sessionID, WakeFree)
+func (s *Store) HasFreeWakingResult(sessionID string, deliverable Deliverable) bool {
+	return s.hasPendingResult(sessionID, WakeFree, deliverable)
 }
 
-// hasPendingResult reports whether the session has a pending result that
-// wakes at least as freely as least, and nothing holding its notices back.
-func (s *Store) hasPendingResult(sessionID string, least Wake) bool {
+// hasPendingResult reports whether the session has a deliverable pending
+// result that wakes at least as freely as least, and nothing holding its
+// notices back.
+func (s *Store) hasPendingResult(sessionID string, least Wake, deliverable Deliverable) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	found := false
@@ -171,14 +199,14 @@ func (s *Store) hasPendingResult(sessionID string, least Wake) bool {
 		if !r.ready {
 			return false
 		}
-		found = found || (!r.claimed && r.Wake >= least)
+		found = found || (!r.claimed && r.Wake >= least && deliverable.allows(r.CallID))
 	}
 	return found
 }
 
-// WakingResults returns the session's pending results that wake it, oldest
-// first, or none while something holds its notices back.
-func (s *Store) WakingResults(sessionID string) []ChildResult {
+// WakingResults returns the session's deliverable pending results that
+// wake it, oldest first, or none while something holds its notices back.
+func (s *Store) WakingResults(sessionID string, deliverable Deliverable) []ChildResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var waking []ChildResult
@@ -189,18 +217,19 @@ func (s *Store) WakingResults(sessionID string) []ChildResult {
 		if !r.ready {
 			return nil
 		}
-		if !r.claimed && r.Wake >= WakeCapped {
+		if !r.claimed && r.Wake >= WakeCapped && deliverable.allows(r.CallID) {
 			waking = append(waking, *r)
 		}
 	}
 	return waking
 }
 
-// ClaimNotices takes up to limit of the session's pending notices for one
-// delivery: child results first, oldest first, then job events as Claim
-// takes them. While any of the session's results is reserved, it takes
-// nothing. remaining counts what it left pending.
-func (s *Store) ClaimNotices(sessionID string, limit int) (results []ChildResult, events []Event, remaining int) {
+// ClaimNotices takes up to limit of the session's deliverable pending
+// notices for one delivery: child results first, oldest first, then job
+// events as Claim takes them. While any of the session's results is
+// reserved, it takes nothing. remaining counts the deliverable notices it
+// left pending.
+func (s *Store) ClaimNotices(sessionID string, limit int, deliverable Deliverable) (results []ChildResult, events []Event, remaining int) {
 	s.mu.Lock()
 	for _, r := range s.results {
 		if r.SessionID == sessionID && !r.ready {
@@ -208,8 +237,33 @@ func (s *Store) ClaimNotices(sessionID string, limit int) (results []ChildResult
 			return nil, nil, 0
 		}
 	}
+	results, remaining = s.claimResultsLocked(sessionID, limit, deliverable)
+	s.mu.Unlock()
+
+	events, more := s.Claim(sessionID, limit-len(results), deliverable)
+	return results, events, remaining + more
+}
+
+// ClaimCarried takes every ready, pending notice of the session that
+// carried allows, whatever is reserved: a reservation only orders a
+// child's result before the jobs it hands over, and carried never allows
+// those.
+func (s *Store) ClaimCarried(sessionID string, carried Deliverable) (results []ChildResult, events []Event) {
+	s.mu.Lock()
+	results, _ = s.claimResultsLocked(sessionID, math.MaxInt, carried)
+	s.mu.Unlock()
+
+	// What carried leaves isn't held from the current branch, so it isn't
+	// superseded.
+	events, _ = s.claim(sessionID, math.MaxInt, carried, true)
+	return results, events
+}
+
+// claimResultsLocked claims up to limit of the session's ready, pending,
+// deliverable results, and counts the ones past the limit.
+func (s *Store) claimResultsLocked(sessionID string, limit int, deliverable Deliverable) (results []ChildResult, remaining int) {
 	for _, r := range s.results {
-		if r.SessionID != sessionID || r.claimed {
+		if r.SessionID != sessionID || r.claimed || !r.ready || !deliverable.allows(r.CallID) {
 			continue
 		}
 		if len(results) >= limit {
@@ -219,10 +273,7 @@ func (s *Store) ClaimNotices(sessionID string, limit int) (results []ChildResult
 		r.claimed = true
 		results = append(results, *r)
 	}
-	s.mu.Unlock()
-
-	events, more := s.Claim(sessionID, limit-len(results))
-	return results, events, remaining + more
+	return results, remaining
 }
 
 func (s *Store) findResultLocked(callID string) *ChildResult {

@@ -592,7 +592,7 @@ func TestTheChiefRecoversUndeliveredQuestionsWithoutWaking(t *testing.T) {
 	f.c.AdoptBackgroundCalls(t.Context())
 	f.c.AdoptBackgroundCalls(t.Context())
 
-	results, _, _ := f.store.ClaimNotices(f.chief.ID, 5)
+	results, _, _ := f.store.ClaimNotices(f.chief.ID, 5, nil)
 	require.Len(t, results, 2, "each question once")
 	require.Equal(t, questionNoticeID(queued), results[0].CallID)
 	require.Equal(t, jobevents.WakeFree, results[0].Wake)
@@ -609,7 +609,7 @@ func TestTheChiefRecoversAQuestionAnotherProcessAskedInItsFirstSecond(t *testing
 
 	f.c.AdoptBackgroundCalls(t.Context())
 
-	results, _, _ := f.store.ClaimNotices(f.chief.ID, 5)
+	results, _, _ := f.store.ClaimNotices(f.chief.ID, 5, nil)
 	require.Len(t, results, 1)
 	require.Equal(t, questionNoticeID(q.ID), results[0].CallID)
 	require.Equal(t, jobevents.WakeNever, results[0].Wake)
@@ -624,7 +624,7 @@ func TestAHeartbeatBetweenAskingAndQueueingLeavesTheQuestionWaking(t *testing.T)
 	f.c.AdoptBackgroundCalls(t.Context())
 	f.c.queueQuestion(q, true)
 
-	results, _, _ := f.store.ClaimNotices(f.chief.ID, 5)
+	results, _, _ := f.store.ClaimNotices(f.chief.ID, 5, nil)
 	require.Len(t, results, 1)
 	require.Equal(t, jobevents.WakeFree, results[0].Wake, "the heartbeat left this process's question to ask_chief")
 }
@@ -665,7 +665,7 @@ func TestOtherProcessesLeaveTheChiefsNoticesAlone(t *testing.T) {
 
 	c.AdoptBackgroundCalls(t.Context())
 
-	results, _, _ := store.ClaimNotices(chief.ID, 5)
+	results, _, _ := store.ClaimNotices(chief.ID, 5, nil)
 	require.Empty(t, results, "neither the chief's background result nor its question")
 	require.False(t, store.HasChildResult(chiefCall))
 	require.True(t, store.HasChildResult(otherCall), "other sessions' results are adopted as before")
@@ -700,7 +700,7 @@ func TestTheUserAnswersAQuestionFromTheLead(t *testing.T) {
 	f.eventuallyIdle(t)
 	require.Equal(t, sentAt, f.question(t, id).AnswerSentAt, "it returns the send time the lead read")
 	require.Contains(t, f.leadModel.allPrompts(), fmt.Sprintf("The user answered your question q%d:\n\nUse main.", id))
-	results, _, _ := f.store.ClaimNotices(f.chief.ID, 5)
+	results, _, _ := f.store.ClaimNotices(f.chief.ID, 5, nil)
 	var update jobevents.ChildResult
 	for _, r := range results {
 		if r.Kind == jobevents.ResultUpdate {

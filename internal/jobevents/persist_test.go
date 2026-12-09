@@ -90,8 +90,8 @@ func TestPersist_EventsSurviveRestart(t *testing.T) {
 	require.Equal(t, "first-1", rows[0].ID)
 
 	second := persistedStore(t, q, "second")
-	require.True(t, second.HasPending("sess"))
-	claimed, remaining := second.Claim("sess", 10)
+	require.True(t, second.HasPending("sess", nil))
+	claimed, remaining := second.Claim("sess", 10, nil)
 	require.Zero(t, remaining)
 	require.Len(t, claimed, 2)
 	require.Equal(t, KindCompleted, claimed[0].Kind)
@@ -108,7 +108,7 @@ func TestPersist_EventsSurviveRestart(t *testing.T) {
 	require.Empty(t, listEventRows(t, q))
 
 	third := persistedStore(t, q, "third")
-	require.False(t, third.HasPending("sess"))
+	require.False(t, third.HasPending("sess", nil))
 }
 
 func TestPersist_ReleasedEventStaysPendingAcrossRestart(t *testing.T) {
@@ -120,10 +120,10 @@ func TestPersist_ReleasedEventStaysPendingAcrossRestart(t *testing.T) {
 	first.JobCompleted(info, "")
 	require.NoError(t, first.Flush(t.Context()))
 
-	claimed, _ := first.Claim("sess", 10)
+	claimed, _ := first.Claim("sess", 10, nil)
 	require.Len(t, claimed, 1)
 	first.Release([]string{claimed[0].ID})
-	again, _ := first.Claim("sess", 10)
+	again, _ := first.Claim("sess", 10, nil)
 	require.Len(t, again, 1, "a release racing its queued write must not lose the event")
 	first.Release([]string{again[0].ID})
 	require.NoError(t, first.Flush(t.Context()))
@@ -165,7 +165,7 @@ func TestPersist_ClaimsOfDeadInstancesReset(t *testing.T) {
 	}
 
 	s := persistedStore(t, q, "restarted")
-	claimed, remaining := s.Claim("sess", 10)
+	claimed, remaining := s.Claim("sess", 10, nil)
 	require.Zero(t, remaining)
 	require.Len(t, claimed, 1)
 	require.Equal(t, "x-1", claimed[0].ID)
@@ -202,8 +202,8 @@ func TestPersist_ConcurrentClaimsDeliverOnce(t *testing.T) {
 	)
 	for i, s := range stores {
 		wg.Go(func() {
-			for s.HasPending("sess") {
-				claimed, _ := s.Claim("sess", 3)
+			for s.HasPending("sess", nil) {
+				claimed, _ := s.Claim("sess", 3, nil)
 				mu.Lock()
 				for _, e := range claimed {
 					got[e.ID] = append(got[e.ID], []string{"a", "b"}[i])
@@ -224,7 +224,7 @@ func TestPersist_ConcurrentClaimsDeliverOnce(t *testing.T) {
 		require.Len(t, by, 1, "event %s delivered by %v", id, by)
 	}
 	for _, s := range stores {
-		require.False(t, s.HasPending("sess"))
+		require.False(t, s.HasPending("sess", nil))
 	}
 }
 
@@ -274,8 +274,8 @@ func TestPersist_ClaimableOnlyAfterCommit(t *testing.T) {
 		t.Fatal("insert never started")
 	}
 
-	require.False(t, s.HasPending("sess"))
-	claimed, remaining := s.Claim("sess", 10)
+	require.False(t, s.HasPending("sess", nil))
+	claimed, remaining := s.Claim("sess", 10, nil)
 	require.Empty(t, claimed)
 	require.Zero(t, remaining)
 	select {
@@ -290,8 +290,8 @@ func TestPersist_ClaimableOnlyAfterCommit(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("waker not signalled after the row was committed")
 	}
-	require.True(t, s.HasPending("sess"))
-	claimed, _ = s.Claim("sess", 10)
+	require.True(t, s.HasPending("sess", nil))
+	claimed, _ = s.Claim("sess", 10, nil)
 	require.Len(t, claimed, 1)
 }
 
@@ -313,7 +313,7 @@ func TestPersist_CloseDrainsQueue(t *testing.T) {
 	// saved events can no longer be claimed.
 	late := createJobRow(t, q, "sess")
 	s.JobCompleted(late, "")
-	claimed, _ := s.Claim("sess", 100)
+	claimed, _ := s.Claim("sess", 100, nil)
 	require.Len(t, claimed, 1)
 	require.Equal(t, late.ID, claimed[0].JobID)
 	s.MarkDelivered([]string{claimed[0].ID})
