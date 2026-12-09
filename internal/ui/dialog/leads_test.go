@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/exp/golden"
 	"github.com/stretchr/testify/require"
 
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
@@ -322,4 +323,41 @@ func TestLeadsPanelScrollsToAGroupsFirstLeadWithItsHeader(t *testing.T) {
 
 	require.Contains(t, view, "WORKING 2")
 	require.Contains(t, view, "Tidy the docs")
+}
+
+func TestLeadsPanelRendering(t *testing.T) {
+	t.Parallel()
+	rows := append(testLeadRows(),
+		LeadRow{SessionID: "d", Group: "done", Glyph: "✓", Plain: "✓", Title: "Ship the release notes", Handle: "ship-notes", Question: "Should the notes mention the new leads panel too?"},
+		LeadRow{SessionID: "e", Group: "done", Glyph: "✓", Plain: "✓", Title: "Retire the old flag", Handle: "retire-flag", Status: "done 3m ago", Question: "The flag is still read by two services and the nightly job, so removing it now breaks them. Keep it?", Note: "chief proposes: keep it"},
+	)
+	states := map[string]struct {
+		rows []LeadRow
+		keys string
+	}{
+		"leads":    {rows: rows},
+		"filtered": {rows: rows, keys: "flag"},
+		"no match": {rows: rows, keys: "zzz"},
+		"empty":    {},
+	}
+	for name, st := range states {
+		for _, w := range []int{100, 150} {
+			t.Run(fmt.Sprintf("%s/%d", name, w), func(t *testing.T) {
+				t.Parallel()
+				main := image.Rect(0, 0, w, 32)
+				d := newTestLeads(st.rows, main)
+				for _, r := range st.keys {
+					d.HandleMsg(tea.KeyPressMsg{Code: r, Text: string(r)})
+				}
+
+				rect := leadsPanelRect(main)
+				var out strings.Builder
+				for _, line := range drawLeads(t, d, w, main.Dy()) {
+					out.WriteString(ansi.Cut(line, rect.Min.X, rect.Max.X) + "\n")
+				}
+
+				golden.RequireEqual(t, []byte(out.String()))
+			})
+		}
+	}
 }
