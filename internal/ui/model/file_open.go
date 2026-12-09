@@ -22,9 +22,9 @@ import (
 	"github.com/pkg/browser"
 )
 
-// fileOpenFeature opens the file a tool drill-in's call names, in the OS
-// default app (chat.FileOpenMsg), in $EDITOR (chat.FileEditMsg), or in the
-// file manager (chat.FileRevealMsg).
+// fileOpenFeature opens the file a tool call names, in the OS default
+// app (chat.FileOpenMsg), in $EDITOR (chat.FileEditMsg), or in the file
+// manager (chat.FileRevealMsg).
 type fileOpenFeature struct {
 	workingDir func() string
 	openURL    func(string) error

@@ -56,12 +56,12 @@ var fileTools = map[string]bool{
 	tools.ValidateMermaidToolName: true,
 }
 
-// toolFile is the file a tool drill-in's call names in its file_path
-// input. Every item of the drill-in shares one, so o opens the file in the
-// OS default app, e opens it in $EDITOR and r shows it in the file manager
-// whichever item is selected. It reads the call each time it's asked,
-// since the input may still have been streaming when the drill-in opened,
-// but parses an input only once: it's asked on every render, and a write's
+// toolFile is the file a tool call names in its file_path input. The
+// call's chat row has one, and every item of its drill-in shares another,
+// so o opens the file in the OS default app, e opens it in $EDITOR and r
+// shows it in the file manager whichever is selected. It reads the call
+// each time it's asked, since the input may still be streaming, but
+// parses an input only once: it's asked on every render, and a write's
 // input holds the whole file.
 type toolFile struct {
 	source ToolMessageItem
@@ -114,7 +114,7 @@ func parseToolFile(name, input string) (string, int) {
 	return params.FilePath, line
 }
 
-// OpenTarget is what o opens from a tool drill-in item.
+// OpenTarget is what o opens from a tool row or drill-in item.
 type OpenTarget int
 
 const (
@@ -169,8 +169,8 @@ func (f *toolFile) HandleKeyEvent(key tea.KeyMsg) (bool, tea.Cmd) {
 	return true, func() tea.Msg { return msg }
 }
 
-// FileKeys reports what o opens from a tool drill-in item, and whether
-// its call names a local file, which e and r act on.
+// FileKeys reports what o opens from a tool row or drill-in item, and
+// whether its call names a local file, which e and r act on.
 func FileKeys(item list.Item) (open OpenTarget, file bool) {
 	f, ok := item.(interface{ keys() fileKeys })
 	if !ok {
