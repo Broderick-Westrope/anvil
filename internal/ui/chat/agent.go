@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -193,6 +194,9 @@ type AgentToolMessageItem struct {
 	// result arrives when the child starts, so the item follows the child
 	// instead.
 	background *backgroundChild
+	// lead marks a task call the chief made, which starts or resumes a
+	// lead.
+	lead bool
 }
 
 // backgroundChild is what a background task call's item knows of its child.
@@ -361,7 +365,31 @@ func (a *AgentToolMessageItem) AddNestedTool(tool ToolMessageItem) {
 func (a *AgentToolMessageItem) AgentDrillInLabel() string {
 	var params agent.TaskParams
 	_ = json.Unmarshal([]byte(a.toolCall.Input), &params)
+	if a.lead {
+		return leadTitle(params)
+	}
 	return agentBreadcrumbLabel(taskAgentType(params), params.Description)
+}
+
+// leadTitle is a lead's phrase title as its task call names it: the
+// description, or the handle a resume without one names.
+func leadTitle(params agent.TaskParams) string {
+	return cmp.Or(oneLineSpace.Replace(params.Description), params.Resume)
+}
+
+// leadDisplayName is a chief task call's header: "Lead", the model, the
+// title and the /command the lead started on. A resume's handle names no
+// agent type.
+func leadDisplayName(input string, params agent.TaskParams, model string) string {
+	var started struct {
+		Command string `json:"command"`
+	}
+	_ = json.Unmarshal([]byte(input), &started)
+	name := agentDisplayName("lead", leadTitle(params), model)
+	if started.Command != "" {
+		name += " /" + started.Command
+	}
+	return name
 }
 
 // ToolDrillIn shadows baseToolMessageItem — agents use session drill-in, not
@@ -406,6 +434,9 @@ func (r *AgentToolRenderContext) RenderTool(sty *styles.Styles, width int, opts 
 	}
 
 	displayName := agentDisplayName(taskAgentType(params), params.Description, model)
+	if r.agent.lead {
+		displayName = leadDisplayName(opts.ToolCall.Input, params, model)
+	}
 
 	// Line 1: status icon + display name.
 	// While the tool is running, override the icon to reflect the two running

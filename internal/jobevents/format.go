@@ -24,6 +24,41 @@ const (
 	JobsTitle      = "Background job updates:"
 )
 
+// SubagentResultHeader is the first line of a background subagent's
+// result notice: its handle, its label (see SubagentLabel) and how it
+// ended.
+func SubagentResultHeader(handle, agentType, description, state string) string {
+	return fmt.Sprintf("- Subagent %s%s %s:", handle, SubagentLabel(agentType, description), state)
+}
+
+// SubagentLabel is " (type, \"description\")" for a subagent, leaving out
+// whichever is unknown, or "" when both are.
+func SubagentLabel(agentType, description string) string {
+	switch {
+	case agentType != "" && description != "":
+		return fmt.Sprintf(" (%s, %q)", agentType, description)
+	case agentType != "":
+		return " (" + agentType + ")"
+	case description != "":
+		return fmt.Sprintf(" (%q)", description)
+	}
+	return ""
+}
+
+// QuestionHeader is the first line of a lead's question notice: the
+// lead's handle, its title and any command it was started on, and the
+// question's ID.
+func QuestionHeader(handle, title, command string, interactive bool, id int64) string {
+	label := fmt.Sprintf("%q", title)
+	if command != "" {
+		label += ", /" + command
+		if interactive {
+			label += ", interactive"
+		}
+	}
+	return fmt.Sprintf("- Lead %s (%s) asks, question q%d:", handle, label, id)
+}
+
 // reminderTag matches the start of a system_reminder tag in any case, so
 // a subagent's output can't close the notice's wrapper and pass as harness
 // text.

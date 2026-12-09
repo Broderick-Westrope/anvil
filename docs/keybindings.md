@@ -87,17 +87,42 @@ back parked, so they wait until you send them.
 
 ## Drilled into a subagent
 
-While a subagent runs, its drill-in has a message line under the chat. A
-message reaches the subagent at its next step, so it doesn't lose what
-it's in the middle of; interrupting cuts off the current step and starts
-again with your message.
+Under a drilled-in subagent's chat is its message composer: who you're
+messaging and what it's doing, the messages queued for it, and the input.
+A message reaches the subagent at its next step, so it doesn't lose what
+it's in the middle of; interrupting cuts off the running tool and starts
+again with your message. The badge in the input's gutter shows how Enter
+will send, and the line under it says what that does.
 
 | Keys | Action |
 | --- | --- |
-| `tab` | Focus the message line, or go back to the chat |
-| `enter` | Send the message |
-| `alt+i` (`ctrl+enter` where supported) | Interrupt the subagent and send the message |
-| `esc` | Leave the message line, keeping what you typed; pressed again, cancel this subagent |
+| `tab` | Focus the composer, or go back to the chat |
+| `enter` | Send the message in the shown mode |
+| `alt+i` (`ctrl+enter` where supported) | Cycle the mode: answer (`↩`, leads only), next step (`→`), interrupt (`!`) |
+| `ctrl+j` (`shift+enter`, `alt+enter`) | New line |
+| `↑` on an empty input | Select your newest queued message; `↑`/`↓` move, `↓` past the newest returns to the input |
+| `enter` on a selected message | Take it back into the input; re-sent, it goes to the end of the queue |
+| `delete` or `backspace` on a selected message | Remove it before the subagent reads it |
+| `esc` | Leave the composer, keeping what you typed; pressed again, cancel this subagent |
+
+After a send the mode goes back to next step. Messages the chief queued,
+its answers among them, show as "(from chief)" and can't be taken back.
+
+In the chief window (`anvil --chief`) a lead's composer does more:
+
+- When the lead has questions with no answer on its way, the mode starts
+  on answering the newest (`↩ answer q<id>`); `alt+i` goes through each
+  question, newest first, then next step and interrupt. An answer goes to
+  the lead as if the chief had sent it, and the chief hears that you
+  answered. If the chief answers the question while you type, the mode
+  falls back to next step and says so.
+- Once the lead has stopped, `enter` answers its question, or otherwise
+  sends your message to the chief as `About <handle>: <text>`, queued like
+  any prompt. Other stopped subagents take no messages: their parent
+  resumes them.
+- Cancelling takes a second `esc` within two seconds, so the `esc` that
+  closes the Leads panel can't end a lead. `ctrl+x` opens the panel even
+  while the composer has focus.
 
 `esc` here never cancels the main turn. Back out with `h` first for that.
 A subagent always reads your message before it finishes. If it's cancelled

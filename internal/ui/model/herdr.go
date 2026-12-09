@@ -46,7 +46,7 @@ func (m *UI) herdrSnapshot() herdr.State {
 		s.Message = "Permission required: " + req.ToolName
 		return s
 	}
-	if m.isAgentBusy() {
+	if m.isForegroundBusy() {
 		s.Status = herdr.StatusWorking
 	} else {
 		s.Status = herdr.StatusIdle

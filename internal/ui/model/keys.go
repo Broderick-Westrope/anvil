@@ -76,8 +76,8 @@ type KeyMap struct {
 		RevealFile  key.Binding
 	}
 
-	// SubagentInterrupt sends a drilled-in subagent a message and cuts
-	// off its current attempt.
+	// SubagentInterrupt cycles the delivery mode of a drilled-in
+	// subagent's composer: answer, next step, interrupt.
 	SubagentInterrupt key.Binding
 
 	// Global key maps
@@ -92,6 +92,9 @@ type KeyMap struct {
 	// CycleBouncer cycles the bouncer mode. Only active when
 	// a bouncer is configured.
 	CycleBouncer key.Binding
+	// Leads toggles the chief window's Leads panel, from anywhere,
+	// including a drilled-in subagent's focused composer.
+	Leads key.Binding
 }
 
 func DefaultKeyMap() KeyMap {
@@ -132,6 +135,10 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("ctrl+q"),
 			key.WithHelp("ctrl+q", "cycle bouncer"),
 		),
+		Leads: key.NewBinding(
+			key.WithKeys("ctrl+x"),
+			key.WithHelp("ctrl+x", "leads"),
+		),
 	}
 
 	km.Editor.AddFile = key.NewBinding(
@@ -146,7 +153,7 @@ func DefaultKeyMap() KeyMap {
 		// ctrl+enter only reaches terminals that disambiguate it; alt+i
 		// works everywhere.
 		key.WithKeys("ctrl+enter", "alt+i"),
-		key.WithHelp("alt+i", "interrupt and send"),
+		key.WithHelp("alt+i", "interrupt"),
 	)
 	km.Editor.OpenEditor = key.NewBinding(
 		key.WithKeys("ctrl+o"),

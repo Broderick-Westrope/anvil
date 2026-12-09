@@ -1,6 +1,7 @@
 package model
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -201,4 +202,58 @@ func TestThePaletteUsesTheFirstLoadedCommand(t *testing.T) {
 
 	require.Equal(t, []util.InfoMsg{{Type: util.InfoTypeInfo, Msg: "This runs in an ordinary Anvil window, not the chief's"}}, infos)
 	require.Empty(t, f.ws.runs)
+}
+
+func TestTheChiefWindowHidesTheBuiltinsItRefuses(t *testing.T) {
+	t.Parallel()
+	f := newChiefCommandFixture(t)
+
+	var names []string
+	for _, item := range f.u.buildSlashACItems() {
+		names = append(names, item.Name)
+	}
+	require.NotContains(t, names, "new")
+	require.NotContains(t, names, "sessions")
+	require.Contains(t, names, "tree")
+}
+
+func TestTheBuiltinsAreTheOnesTheChiefKnows(t *testing.T) {
+	t.Parallel()
+	f := newUIFixture(t)
+
+	var names []string
+	for _, b := range f.u.builtinCommands() {
+		names = append(names, b.name)
+	}
+	require.ElementsMatch(t, commands.BuiltinNames, names, "the chief refuses a lead on any built-in")
+	require.Subset(t, commands.BuiltinNames, chiefRefusedBuiltins)
+}
+
+func TestTheChiefWindowsHelpLeavesOutTheSessionKeysItRefuses(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		chief string
+		want  bool
+	}{
+		"chief window":    {chief: "sess-1"},
+		"ordinary window": {want: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newUIFixture(t)
+			f.ws.chief = tc.chief
+			f.u.state = uiChat
+
+			var keys []string
+			for _, col := range f.u.FullHelp() {
+				for _, b := range col {
+					keys = append(keys, b.Help().Key)
+				}
+			}
+			require.Equal(t, tc.want, slices.Contains(keys, "ctrl+n"))
+			require.Equal(t, tc.want, slices.Contains(keys, "ctrl+s"))
+			require.Contains(t, keys, "ctrl+l", "the rest stay")
+		})
+	}
 }

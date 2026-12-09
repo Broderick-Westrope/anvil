@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"image"
 	"image/color"
 	"slices"
 	"testing"
@@ -30,22 +31,31 @@ type fakeHost struct {
 	session *session.Session
 	overlay *dialog.Overlay
 	keyMap  KeyMap
-	// viewedChild is the drilled-in subagent session on screen.
-	viewedChild string
-	restored    []string
-	relayouts   int
+	// viewedChild is the drilled-in subagent session on screen, and
+	// drilledChild the root chat's child it belongs to, when another.
+	viewedChild  string
+	drilledChild string
+	restored     []string
+	relayouts    int
 	// chatItems are the items shown in the root chat, in order.
 	chatItems []chat.MessageItem
 	// quitOpens counts the quit dialogs a feature asked for.
 	quitOpens int
 	// notified are the desktop notifications a feature sent.
 	notified []notification.Notification
+	// mainArea is what MainArea reports; drillInsCleared counts
+	// ClearDrillIns calls.
+	mainArea        image.Rectangle
+	drillInsCleared int
 }
 
 func (h *fakeHost) Notify(n notification.Notification) tea.Cmd {
 	h.notified = append(h.notified, n)
 	return nil
 }
+
+func (h *fakeHost) MainArea() image.Rectangle { return h.mainArea }
+func (h *fakeHost) ClearDrillIns()            { h.drillInsCleared++ }
 
 func (*fakeHost) InvalidateDiagrams()        {}
 func (*fakeHost) AppBackground() color.Color { return nil }
@@ -62,6 +72,14 @@ func (h *fakeHost) Dialogs() *dialog.Overlay     { return h.overlay }
 func (h *fakeHost) Relayout()                    { h.relayouts++ }
 func (h *fakeHost) KeyMap() KeyMap               { return h.keyMap }
 func (h *fakeHost) ViewedChildSessionID() string { return h.viewedChild }
+
+func (h *fakeHost) DrilledChildSessionID() string {
+	if h.drilledChild != "" {
+		return h.drilledChild
+	}
+	return h.viewedChild
+}
+
 func (h *fakeHost) RestoreToComposer(text string) {
 	h.restored = append(h.restored, text)
 }
@@ -112,8 +130,10 @@ type uiTestWorkspace struct {
 	onEndEdit func(id string)
 	// clearedQueues records AgentClearQueue calls.
 	clearedQueues []string
-	// inputs records the raw input of each AgentRun.
+	// inputs records the raw input of each AgentRun, and runErr is what
+	// each returns.
 	inputs     []agent.QueuedInput
+	runErr     error
 	cancelled  []string
 	historyFor []string
 	// projectDir is the project directory commands load from.
@@ -210,7 +230,7 @@ func (w *uiTestWorkspace) CreateSession(_ context.Context, title string) (sessio
 func (w *uiTestWorkspace) AgentRun(_ context.Context, _ string, prompt string, input agent.QueuedInput) error {
 	w.runs = append(w.runs, prompt)
 	w.inputs = append(w.inputs, input)
-	return nil
+	return w.runErr
 }
 
 func (w *uiTestWorkspace) AgentEditQueued(id, itemID string) (agent.QueuedInput, error) {

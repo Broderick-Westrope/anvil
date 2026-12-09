@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	"github.com/Broderick-Westrope/anvil/internal/commands"
 )
 
@@ -16,6 +17,22 @@ const (
 	// chiefRequestCloseMsg refuses arguments that would end the request.
 	chiefRequestCloseMsg = "Arguments for the chief can't contain " + commands.CommandRequestClose
 )
+
+// chiefRefusedBuiltins are the built-in commands the chief window refuses,
+// which its slash picker leaves out.
+var chiefRefusedBuiltins = []string{"new", "sessions"}
+
+// withoutChiefRefusedKeys is binds without the keys the chief window
+// refuses: a new session and switching sessions.
+func (m *UI) withoutChiefRefusedKeys(binds [][]key.Binding) [][]key.Binding {
+	refused := [][]string{m.keyMap.Chat.NewSession.Keys(), m.keyMap.Sessions.Keys()}
+	for i, col := range binds {
+		binds[i] = slices.DeleteFunc(col, func(b key.Binding) bool {
+			return slices.ContainsFunc(refused, func(keys []string) bool { return slices.Equal(keys, b.Keys()) })
+		})
+	}
+	return binds
+}
 
 // inChiefWindow reports whether the composer sends to the chief.
 func (m *UI) inChiefWindow() bool {

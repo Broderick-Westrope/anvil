@@ -1,6 +1,7 @@
 package model
 
 import (
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
@@ -56,6 +57,20 @@ type drillInFooterFeature interface {
 	DrillInFooter() footerView
 }
 
+// headerChipsFeature contributes state chips to the header, or to the row
+// under the sidebar's logo when the sidebar replaces the header.
+type headerChipsFeature interface {
+	// HeaderChips returns chips, most important first; the header drops
+	// unpinned ones from the end as it narrows. It's called while rendering
+	// and laying out, so it must only read state.
+	HeaderChips() []headerChip
+}
+
+// helpFeature contributes key bindings to the full help's main column.
+type helpFeature interface {
+	HelpBindings() []key.Binding
+}
+
 // paletteFeature contributes entries to the command palette.
 type paletteFeature interface {
 	PaletteEntries() []*dialog.CommandItem
@@ -93,10 +108,17 @@ type drillInFeature interface {
 type features struct {
 	all      []feature
 	palettes []paletteFeature
+	helps    []helpFeature
 	preempts []preemptInputFeature
 	footers  []drillInFooterFeature
+	chips    []headerChipsFeature
+	// footerLines is the drill-in footer's height as last laid out.
+	footerLines int
 	// calls is the task call tracker, which UI asks directly.
-	calls   *subagentCalls
+	calls *subagentCalls
+	// leads is the chief window's leads, which the host reads for the
+	// composer.
+	leads   *leadsFeature
 	cancels []cancelFeature
 	guards  []navigationGuard
 	drills  []drillInFeature
@@ -110,6 +132,9 @@ func (fs *features) register(f feature) {
 	fs.all = append(fs.all, f)
 	if p, ok := f.(paletteFeature); ok {
 		fs.palettes = append(fs.palettes, p)
+	}
+	if h, ok := f.(helpFeature); ok {
+		fs.helps = append(fs.helps, h)
 	}
 	if c, ok := f.(cancelFeature); ok {
 		fs.cancels = append(fs.cancels, c)
@@ -126,8 +151,14 @@ func (fs *features) register(f feature) {
 	if d, ok := f.(drillInFooterFeature); ok {
 		fs.footers = append(fs.footers, d)
 	}
+	if c, ok := f.(headerChipsFeature); ok {
+		fs.chips = append(fs.chips, c)
+	}
 	if c, ok := f.(*subagentCalls); ok {
 		fs.calls = c
+	}
+	if l, ok := f.(*leadsFeature); ok {
+		fs.leads = l
 	}
 }
 
@@ -138,6 +169,15 @@ func (fs *features) preemptInput(msg tea.Msg) (tea.Cmd, bool) {
 		}
 	}
 	return nil, false
+}
+
+// helpBindings is every feature's help bindings, in registration order.
+func (fs *features) helpBindings() []key.Binding {
+	var binds []key.Binding
+	for _, f := range fs.helps {
+		binds = append(binds, f.HelpBindings()...)
+	}
+	return binds
 }
 
 // cancel offers the cancel keys to the features; the first to claim
@@ -162,6 +202,15 @@ func (fs *features) drillInFooter() footerView {
 	return nil
 }
 
+// headerChips is every feature's header chips, in registration order.
+func (fs *features) headerChips() []headerChip {
+	var chips []headerChip
+	for _, f := range fs.chips {
+		chips = append(chips, f.HeaderChips()...)
+	}
+	return chips
+}
+
 // blockNavigation returns the first feature's refusal of a rewind, or
 // nil.
 func (fs *features) blockNavigation() tea.Cmd {
@@ -173,13 +222,18 @@ func (fs *features) blockNavigation() tea.Cmd {
 	return nil
 }
 
-// drillInFooterLines is the height of drillInFooter.
-func (fs *features) drillInFooterLines() int {
+// layoutFooter records drillInFooter's height for the layout, so drawing
+// uses the height the chat was sized with even if the footer has changed
+// since.
+func (fs *features) layoutFooter() {
+	fs.footerLines = 0
 	if v := fs.drillInFooter(); v != nil {
-		return v.Lines()
+		fs.footerLines = v.Lines()
 	}
-	return 0
 }
+
+// drillInFooterLines is the drill-in footer's height as last laid out.
+func (fs *features) drillInFooterLines() int { return fs.footerLines }
 
 // drillInTop tells the drill features when top is a different drill-in
 // from the last one they heard of.

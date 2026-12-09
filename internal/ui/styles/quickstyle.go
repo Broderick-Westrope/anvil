@@ -691,6 +691,20 @@ func quickStyle(o quickStyleOpts) Styles {
 	s.Editor.PromptYoloDotsFocused = dots.Foreground(o.warningSubtle)
 	s.Editor.PromptFullYoloDotsFocused = dots.Foreground(o.destructive)
 	s.Editor.PromptModeDotsBlurred = dots.Foreground(o.fgMoreSubtle)
+	s.Editor.SteerNextFocused = badge.Foreground(o.fgMostSubtle).Background(o.info).SetString(" → ")
+	s.Editor.SteerNextBlurred = blurredBadge.SetString(" → ")
+	s.Editor.SteerInterruptFocused = badge.Foreground(o.fgMostSubtle).Background(o.warning).SetString(" ! ")
+	s.Editor.SteerInterruptBlurred = blurredBadge.SetString(" ! ")
+	s.Editor.SteerAnswerFocused = badge.Foreground(o.fgMostSubtle).Background(o.success).SetString(" ↩ ")
+	s.Editor.SteerAnswerBlurred = blurredBadge.SetString(" ↩ ")
+	s.Editor.SteerStopped = badge.Foreground(o.fgMoreSubtle).SetString(" ○ ")
+	s.Editor.SteerHint = lipgloss.NewStyle().Foreground(o.fgMoreSubtle)
+	s.Editor.SteerHintInterrupt = lipgloss.NewStyle().Foreground(o.warning)
+	s.Editor.SteerHintAnswer = lipgloss.NewStyle().Foreground(o.success)
+	s.Editor.SteerRunningIcon = lipgloss.NewStyle().Foreground(o.busy).SetString("●")
+	s.Editor.SteerStoppedIcon = lipgloss.NewStyle().Foreground(o.fgMoreSubtle).SetString("○")
+	s.Editor.SteerQueued = lipgloss.NewStyle().Foreground(o.fgMoreSubtle)
+	s.Editor.SteerQueuedSelected = base.Background(o.primary).Foreground(o.onPrimary)
 
 	s.Radio.On = lipgloss.NewStyle().Foreground(o.fgSubtle).SetString(RadioOn)
 	s.Radio.Off = lipgloss.NewStyle().Foreground(o.fgSubtle).SetString(RadioOff)
@@ -723,6 +737,14 @@ func quickStyle(o quickStyleOpts) Styles {
 	s.Resource.RowDescBase = lipgloss.NewStyle().Foreground(o.fgBase)
 	s.Resource.DefaultTitleFg = o.fgMoreSubtle
 	s.Resource.DefaultDescFg = o.fgMostSubtle
+
+	// Leads
+	s.Leads.NeedsYou = lipgloss.NewStyle().Foreground(o.warning)
+	s.Leads.Error = lipgloss.NewStyle().Foreground(o.error)
+	s.Leads.Done = lipgloss.NewStyle().Foreground(o.success)
+	s.Leads.Working = lipgloss.NewStyle().Foreground(o.busy)
+	s.Leads.Interrupted = muted
+	s.Leads.Idle = muted
 
 	// LSP
 	s.LSP.ErrorDiagnostic = base.Foreground(o.error)

@@ -39,7 +39,9 @@ func TestFollowUpReachesARunningChildAtItsNextStep(t *testing.T) {
 	require.False(t, resp.IsError, resp.Content)
 	require.Contains(t, resp.Content, "next step")
 	require.Contains(t, resp.Content, "subagent_id: "+handle)
-	require.Empty(t, f.c.SubagentPendingSteers(attempts[0].SessionID), "a follow-up isn't a human steer")
+	for _, queued := range f.c.SubagentQueuedMessages(attempts[0].SessionID) {
+		require.Equal(t, SteerFromChief, queued.From, "a follow-up isn't the user's steer")
+	}
 
 	close(release)
 	result := <-done

@@ -523,11 +523,11 @@ func TestOtherHeaderTextFlattensWhitespace(t *testing.T) {
 		"pending tool name": pending.Render(120),
 		"image type":        toolOutputImageContent(&sty, "AAAA", text),
 		"skill":             toolOutputSkillContent(&sty, text, text),
-		"job unknown event": renderJobNotice(&sty, "- "+line, 120, false),
-		"job watch":         renderJobNotice(&sty, "- Job 002 printed a line matching your watch ("+line+"): x", 120, false),
-		"job description":   renderJobNotice(&sty, "- Job 002 ended, killed (15s): "+line+".", 120, false),
-		"job tail":          renderJobNotice(&sty, "- Job 002 ended, killed (15s): x.\n  "+line, 120, true),
-		"job other line":    renderJobNotice(&sty, line, 120, false),
+		"job unknown event": renderJobNotice(&sty, "- "+line, 120, false, false),
+		"job watch":         renderJobNotice(&sty, "- Job 002 printed a line matching your watch ("+line+"): x", 120, false, false),
+		"job description":   renderJobNotice(&sty, "- Job 002 ended, killed (15s): "+line+".", 120, false, false),
+		"job tail":          renderJobNotice(&sty, "- Job 002 ended, killed (15s): x.\n  "+line, 120, true, false),
+		"job other line":    renderJobNotice(&sty, line, 120, false, false),
 	} {
 		require.NotContains(t, rendered, "\r", name)
 		require.NotContains(t, rendered, "\t", name)

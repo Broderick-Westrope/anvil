@@ -3,8 +3,10 @@ package workspace
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 )
 
@@ -50,6 +52,8 @@ type ChiefLead struct {
 	Display session.LeadState
 	// StateSince is when the lead entered Display, in Unix milliseconds.
 	StateSince int64
+	// CurrentTool is the tool a working lead is on, read from its leaf.
+	CurrentTool string
 }
 
 // ChiefLeads returns chiefSessionID's unclosed leads with their state: a
@@ -66,7 +70,42 @@ func (w *AppWorkspace) ChiefLeads(ctx context.Context, chiefSessionID string) ([
 	rows := make([]ChiefLead, 0, len(leads))
 	for _, l := range leads {
 		state, since := l.State(w.app.AgentCoordinator.SubagentRunning(l.SessionID), w.app.AgentCoordinator.CallOwnedElsewhere)
-		rows = append(rows, ChiefLead{ChiefLead: l, Display: state, StateSince: since})
+		row := ChiefLead{ChiefLead: l, Display: state, StateSince: since}
+		if state == session.LeadWorking {
+			row.CurrentTool = w.currentTool(ctx, l.LeafMessageID)
+		}
+		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+func (w *AppWorkspace) AgentCallRunning(call session.SubagentCall) bool {
+	if call.State != session.SubagentCallRunning || w.app.AgentCoordinator == nil {
+		return false
+	}
+	c := w.app.AgentCoordinator
+	return c.SubagentRunning(call.SessionID) || c.CallOwnedElsewhere(call.InstanceID, call.Pid, call.InstanceStartToken)
+}
+
+// currentTool is the tool a running session with leaf is on: the last tool
+// call of its leaf, while that's an assistant message, since tool results
+// arrive as the next message. It's "" when none can be read.
+func (w *AppWorkspace) currentTool(ctx context.Context, leaf string) string {
+	if leaf == "" || w.app.Messages == nil {
+		return ""
+	}
+	msg, err := w.app.Messages.Get(ctx, leaf)
+	if err != nil || msg.Role != message.Assistant {
+		return ""
+	}
+	calls := msg.ToolCalls()
+	if len(calls) == 0 {
+		return ""
+	}
+	return calls[len(calls)-1].Name
+}
+
+// MarkLeadViewed records that the user viewed the lead in sessionID now.
+func (w *AppWorkspace) MarkLeadViewed(ctx context.Context, sessionID string) error {
+	return w.app.Sessions.MarkLeadViewed(ctx, sessionID, time.Now())
 }

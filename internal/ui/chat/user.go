@@ -186,8 +186,16 @@ func injectionBlock(inj message.InjectionContent) string {
 	case message.InjectionKindDiagramFix:
 		return "**Harness · fix diagrams that don't render**"
 	case message.InjectionKindResume:
+		// Only leads have questions, and their orchestrator is the chief.
+		if inj.QuestionID != 0 {
+			return fmt.Sprintf("**Chief · answer q%d**\n\n%s", inj.QuestionID, inj.Text)
+		}
 		return "**Orchestrator · resume**\n\n" + inj.Text
 	case message.InjectionKindFollowUp:
+		// A follow-up's question may be answered or dismissed.
+		if inj.QuestionID != 0 {
+			return fmt.Sprintf("**Chief · on q%d**\n\n%s", inj.QuestionID, inj.Text)
+		}
 		return "**Orchestrator · follow-up**\n\n" + inj.Text
 	case message.InjectionKindInterruptSteer:
 		return "**You · interrupt**\n\n" + inj.Text

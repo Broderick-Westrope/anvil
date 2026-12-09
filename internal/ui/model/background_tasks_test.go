@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -13,6 +14,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/chat"
@@ -167,13 +169,32 @@ type backgroundTasksFake struct {
 	calls   map[string]session.SubagentCall
 	stopped map[string]struct{}
 	tasks   []agent.BackgroundTask
+	// gets counts the rows loaded.
+	gets int
+	// chief is the chief session this window holds, or "".
+	chief string
+	// live are the other processes still alive, by instance ID.
+	live map[string]bool
+	// getErr fails the next row load.
+	getErr error
 }
+
+func (w *backgroundTasksFake) AgentCallRunning(call session.SubagentCall) bool {
+	return call.State == session.SubagentCallRunning && (w.AgentSubagentRunning(call.SessionID) || w.live[call.InstanceID])
+}
+
+func (w *backgroundTasksFake) ChiefSessionID() string { return w.chief }
 
 func (*backgroundTasksFake) CreateAgentToolSessionID(messageID, toolCallID string) string {
 	return messageID + "$$" + toolCallID
 }
 
 func (w *backgroundTasksFake) GetSubagentCall(_ context.Context, id string) (session.SubagentCall, error) {
+	w.gets++
+	if err := w.getErr; err != nil {
+		w.getErr = nil
+		return session.SubagentCall{}, err
+	}
 	c, ok := w.calls[id]
 	if !ok {
 		return session.SubagentCall{}, sql.ErrNoRows
@@ -260,7 +281,13 @@ func backgroundCall(id string, state session.SubagentCallState, finishedAt int64
 	}
 }
 
-func TestBackgroundTaskFollowsItsChildUntilItEnds(t *testing.T) {
+func callChanged(callID string, state session.SubagentCallState) pubsub.Event[agent.SubagentCallChanged] {
+	return pubsub.Event[agent.SubagentCallChanged]{Type: pubsub.UpdatedEvent, Payload: agent.SubagentCallChanged{
+		CallID: callID, SessionID: callID, ParentID: "root", State: state,
+	}}
+}
+
+func TestBackgroundTaskFollowsItsChildUntilItsCallEnds(t *testing.T) {
 	t.Parallel()
 	x := newBackgroundTasksFixture(t)
 	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallRunning, 0)
@@ -274,16 +301,68 @@ func TestBackgroundTaskFollowsItsChildUntilItEnds(t *testing.T) {
 	require.Len(t, ticks, 1)
 	require.NotNil(t, ticks[0], "the tick starts while the child runs")
 
+	gets := x.ws.gets
+	next, ok := x.f.HandleMsg(backgroundTaskTickMsg{})
+	require.True(t, ok)
+	require.NotNil(t, next, "the tick keeps going while the child runs")
+	require.Equal(t, gets, x.ws.gets, "the tick re-renders without a query")
+	require.Nil(t, x.f.Observe(callChanged("other", session.SubagentCallCompleted)), "another call's end loads nothing")
+
 	x.ws.stopped["m1$$c1"] = struct{}{}
 	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallFailed, time.Now().Unix())
-	loads, ok := x.f.HandleMsg(backgroundTaskTickMsg{})
-	require.True(t, ok)
-	x.handle(t, loads)
+	x.handle(t, x.f.Observe(callChanged("m1$$c1", session.SubagentCallFailed)))
 
 	require.False(t, item.BackgroundRunning())
 	require.Contains(t, ansi.Strip(item.Render(120)), "failed")
-	next, _ := x.f.HandleMsg(backgroundTaskTickMsg{})
+	next, _ = x.f.HandleMsg(backgroundTaskTickMsg{})
 	require.Nil(t, next, "the tick stops once no child runs")
+}
+
+func TestBackgroundTaskIgnoresItsCallsCreateEvent(t *testing.T) {
+	t.Parallel()
+	x := newBackgroundTasksFixture(t)
+	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallRunning, 0)
+	assistant := taskCall(t, "c1", true)
+	x.f.Observe(created("root", assistant))
+	x.show(t, assistant, "c1")
+	x.handle(t, x.f.Observe(created("root", taskResult("c1", false))))
+
+	require.Nil(t, x.f.Observe(callChanged("m1$$c1", session.SubagentCallRunning)))
+}
+
+func TestBackgroundTaskEndingWhileItsRowLoadsReloads(t *testing.T) {
+	t.Parallel()
+	x := newBackgroundTasksFixture(t)
+	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallRunning, 0)
+	assistant := taskCall(t, "c1", true)
+	x.f.Observe(created("root", assistant))
+	item := x.show(t, assistant, "c1")
+	load := x.f.Observe(created("root", taskResult("c1", false)))
+	loaded := cmdMsgs(load)
+
+	x.ws.stopped["m1$$c1"] = struct{}{}
+	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallCompleted, time.Now().Unix())
+	require.Nil(t, x.f.Observe(callChanged("m1$$c1", session.SubagentCallCompleted)), "the load in flight is marked instead")
+	require.Len(t, loaded, 1)
+	reload, ok := x.f.HandleMsg(loaded[0])
+	require.True(t, ok)
+	x.handle(t, reload)
+
+	require.False(t, item.BackgroundRunning(), "the stale running row was reloaded")
+}
+
+func TestChiefWindowFollowsEveryTaskCallInTheBackground(t *testing.T) {
+	t.Parallel()
+	x := newBackgroundTasksFixture(t)
+	x.ws.chief = "root"
+	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallRunning, 0)
+	assistant := taskCall(t, "c1", false)
+	x.f.Observe(created("root", assistant))
+	item := x.show(t, assistant, "c1")
+
+	x.handle(t, x.f.Observe(created("root", taskResult("c1", false))))
+
+	require.True(t, item.BackgroundRunning(), "a lead runs in the background without run_in_background")
 }
 
 func TestBackgroundTaskResultMarksItsRootItemBeforeItsRowLoads(t *testing.T) {
@@ -369,7 +448,7 @@ func TestBackgroundTaskIgnoresAnItemFromAnotherMessage(t *testing.T) {
 	require.Empty(t, x.f.running)
 }
 
-func TestBackgroundTaskTickDropsStaleItemsAndReloadsTheRest(t *testing.T) {
+func TestBackgroundTaskTickDropsStaleItems(t *testing.T) {
 	t.Parallel()
 	x := newBackgroundTasksFixture(t)
 	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallRunning, 0)
@@ -381,16 +460,148 @@ func TestBackgroundTaskTickDropsStaleItemsAndReloadsTheRest(t *testing.T) {
 	x.handle(t, x.f.Observe(loadSessionMsg{messages: []message.Message{assistant, taskResult("c1", false), taskResult("c2", false)}}))
 	require.True(t, second.BackgroundRunning())
 
-	// c1's item leaves the root chat, and c2's child ends.
+	// c1's item leaves the root chat.
 	x.host.chatItems = x.host.chatItems[1:]
-	x.ws.stopped["m1$$c2"] = struct{}{}
-	x.ws.calls["m1$$c2"] = backgroundCall("m1$$c2", session.SubagentCallFailed, time.Now().Unix())
-	loads, ok := x.f.HandleMsg(backgroundTaskTickMsg{})
+	next, ok := x.f.HandleMsg(backgroundTaskTickMsg{})
 	require.True(t, ok)
-	x.handle(t, loads)
+	require.NotNil(t, next)
+	require.Equal(t, map[string]string{"c2": "m1$$c2"}, x.f.running)
+	require.Nil(t, x.f.Observe(callChanged("m1$$c1", session.SubagentCallCompleted)), "a dropped item loads nothing")
+}
 
-	require.False(t, second.BackgroundRunning(), "the tick reloads c2's row after dropping c1")
+func TestBackgroundTaskTickDropsEveryStaleItem(t *testing.T) {
+	t.Parallel()
+	x := newBackgroundTasksFixture(t)
+	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallRunning, 0)
+	x.ws.calls["m1$$c2"] = backgroundCall("m1$$c2", session.SubagentCallRunning, 0)
+	assistant := taskCall(t, "c1", true)
+	assistant.Parts = append(assistant.Parts, taskCall(t, "c2", true).Parts...)
+	x.show(t, assistant, "c1")
+	x.show(t, assistant, "c2")
+	x.handle(t, x.f.Observe(loadSessionMsg{messages: []message.Message{assistant, taskResult("c1", false), taskResult("c2", false)}}))
+
+	x.host.chatItems = nil
+	next, ok := x.f.HandleMsg(backgroundTaskTickMsg{})
+
+	require.True(t, ok)
+	require.Nil(t, next, "the tick stops")
 	require.Empty(t, x.f.running)
+}
+
+func TestBackgroundTaskEndReloadsItsOwnRowAmongMany(t *testing.T) {
+	t.Parallel()
+	x := newBackgroundTasksFixture(t)
+	assistant := message.Message{ID: "m1", Role: message.Assistant}
+	msgs := []message.Message{assistant}
+	ids := []string{"c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"}
+	for _, id := range ids {
+		x.ws.calls["m1$$"+id] = backgroundCall("m1$$"+id, session.SubagentCallRunning, 0)
+		assistant.Parts = append(assistant.Parts, taskCall(t, id, true).Parts...)
+		msgs = append(msgs, taskResult(id, false))
+	}
+	msgs[0] = assistant
+	items := map[string]*chat.AgentToolMessageItem{}
+	for _, id := range ids {
+		items[id] = x.show(t, assistant, id)
+	}
+	x.handle(t, x.f.Observe(loadSessionMsg{messages: msgs}))
+
+	for _, id := range ids {
+		x.ws.calls["m1$$"+id] = backgroundCall("m1$$"+id, session.SubagentCallCompleted, time.Now().Unix())
+		x.handle(t, x.f.Observe(callChanged("m1$$"+id, session.SubagentCallCompleted)))
+		require.False(t, items[id].BackgroundRunning(), "%s's end reloads its row", id)
+	}
+}
+
+func TestRunningBackgroundTaskResyncsItsRowEvery30Seconds(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		x := newBackgroundTasksFixture(t)
+		x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallRunning, 0)
+		assistant := taskCall(t, "c1", true)
+		x.f.Observe(created("root", assistant))
+		x.show(t, assistant, "c1")
+		started := time.Now()
+
+		timers := cmdMsgs(tea.Batch(x.handle(t, x.f.Observe(created("root", taskResult("c1", false))))...))
+
+		require.Contains(t, timers, tea.Msg(backgroundTaskResyncMsg{}))
+		require.Equal(t, 30*time.Second, time.Since(started))
+	})
+}
+
+func TestBackgroundTaskResyncSeesACallEndedInAnotherProcess(t *testing.T) {
+	t.Parallel()
+	x := newBackgroundTasksFixture(t)
+	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallRunning, 0)
+	assistant := taskCall(t, "c1", true)
+	x.f.Observe(created("root", assistant))
+	item := x.show(t, assistant, "c1")
+	x.handle(t, x.f.Observe(created("root", taskResult("c1", false))))
+	require.True(t, item.BackgroundRunning())
+
+	// Another process adopts the call as interrupted, with no event here.
+	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallInterrupted, time.Now().Unix())
+	resync, ok := x.f.HandleMsg(backgroundTaskResyncMsg{})
+	require.True(t, ok)
+	x.handle(t, resync)
+
+	require.False(t, item.BackgroundRunning())
+	require.Contains(t, ansi.Strip(item.Render(120)), "interrupted")
+	gets := x.ws.gets
+	resync, _ = x.f.HandleMsg(backgroundTaskResyncMsg{})
+	require.Nil(t, resync, "no queries once none runs")
+	require.Equal(t, gets, x.ws.gets)
+}
+
+func TestBackgroundTaskResyncRearmsWhileARowStillLoads(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		x := newBackgroundTasksFixture(t)
+		x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallRunning, 0)
+		assistant := taskCall(t, "c1", true)
+		x.f.Observe(created("root", assistant))
+		x.show(t, assistant, "c1")
+		x.handle(t, x.f.Observe(created("root", taskResult("c1", false))))
+		require.NotNil(t, x.f.Observe(callChanged("m1$$c1", session.SubagentCallCompleted)), "a load left in flight")
+
+		resync, ok := x.f.HandleMsg(backgroundTaskResyncMsg{})
+
+		require.True(t, ok)
+		gets := x.ws.gets
+		require.Equal(t, []tea.Msg{backgroundTaskResyncMsg{}}, cmdMsgs(resync), "the call still runs, so the next resync is armed")
+		require.Equal(t, gets, x.ws.gets, "the load in flight isn't doubled")
+	})
+}
+
+func TestChiefWindowShowsACallAnotherLiveProcessRunsAsRunning(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		live bool
+		want bool
+	}{
+		"its owner lives": {live: true, want: true},
+		"its owner died":  {live: false, want: false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			x := newBackgroundTasksFixture(t)
+			x.ws.chief = "root"
+			x.ws.live = map[string]bool{"other": tc.live}
+			call := backgroundCall("m1$$c1", session.SubagentCallRunning, 0)
+			call.InstanceID = "other"
+			x.ws.calls[call.ID] = call
+			x.ws.stopped[call.SessionID] = struct{}{}
+			assistant := taskCall(t, "c1", false)
+			x.f.Observe(created("root", assistant))
+			item := x.show(t, assistant, "c1")
+
+			x.handle(t, x.f.Observe(created("root", taskResult("c1", false))))
+
+			require.Equal(t, tc.want, item.BackgroundRunning())
+		})
+	}
 }
 
 func TestOlderBackgroundTaskOnARunningChildShowsItsOwnEnd(t *testing.T) {
@@ -561,4 +772,29 @@ func infoText(t *testing.T, cmd tea.Cmd) string {
 	info, ok := cmd().(util.InfoMsg)
 	require.True(t, ok)
 	return info.Msg
+}
+
+func TestBackgroundTaskWhoseRowFailsToLoadStaysRunningAndRetries(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		x := newBackgroundTasksFixture(t)
+		x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallRunning, 0)
+		x.ws.getErr = errors.New("database is locked")
+		assistant := taskCall(t, "c1", true)
+		x.f.Observe(created("root", assistant))
+		item := x.show(t, assistant, "c1")
+
+		timers := cmdMsgs(tea.Batch(x.handle(t, x.f.Observe(created("root", taskResult("c1", false))))...))
+
+		require.True(t, item.BackgroundRunning(), "a failed read isn't an ended call")
+		require.Contains(t, timers, tea.Msg(backgroundTaskResyncMsg{}), "the next resync retries it")
+
+		x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallFailed, time.Now().Unix())
+		resync, ok := x.f.HandleMsg(backgroundTaskResyncMsg{})
+		require.True(t, ok)
+		x.handle(t, resync)
+
+		require.False(t, item.BackgroundRunning())
+		require.Contains(t, ansi.Strip(item.Render(120)), "failed")
+	})
 }

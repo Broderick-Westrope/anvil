@@ -218,9 +218,6 @@ type Coordinator interface {
 	// RunningBackgroundTasks lists the background task calls running for
 	// parentSessionID ("" for every session), oldest first.
 	RunningBackgroundTasks(parentSessionID string) []BackgroundTask
-	// SubagentPendingSteers lists the human steers accepted for
-	// childSessionID's running task call but not yet delivered.
-	SubagentPendingSteers(childSessionID string) []string
 	// SubagentQueuedMessages lists, with their IDs, the messages queued
 	// for childSessionID's running task call and not yet taken for
 	// delivery: the user's steers, and the chief's follow-ups, question

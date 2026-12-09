@@ -44,6 +44,7 @@ SELECT
     l.viewed_at,
     l.closed_at,
     CAST(COALESCE(s.cost, 0) AS REAL) AS cost,
+    CAST(COALESCE(s.leaf_message_id, '') AS TEXT) AS leaf_message_id,
     CAST(COALESCE(c.id, '') AS TEXT) AS last_call_id,
     CAST(COALESCE(c.state, '') AS TEXT) AS last_call_state,
     CAST(COALESCE(c.created_at, 0) * 1000 AS INTEGER) AS last_call_started_at,

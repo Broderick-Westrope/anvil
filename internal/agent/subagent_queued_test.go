@@ -53,7 +53,7 @@ func TestRemovingASteerDropsItBeforeDelivery(t *testing.T) {
 
 	require.NoError(t, c.RemoveSubagentSteer("child", steers[0].ID))
 
-	require.Equal(t, []string{"two"}, lease.pendingTexts())
+	require.Equal(t, []string{"two"}, steerTexts(lease.queued()))
 	require.ErrorIs(t, c.RemoveSubagentSteer("child", steers[0].ID), ErrSteerDelivered)
 }
 
@@ -68,7 +68,7 @@ func TestTakingBackASteerReturnsItsText(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, "one", text)
-	require.Empty(t, lease.pendingTexts())
+	require.Empty(t, steerTexts(lease.queued()))
 	_, err = c.TakeBackSubagentSteer("child", id)
 	require.ErrorIs(t, err, ErrSteerDelivered)
 }
@@ -288,4 +288,13 @@ func TestARestoredSteerThatWasntClaimedKeepsWhoSentIt(t *testing.T) {
 	require.Len(t, queued, 2)
 	require.Equal(t, SteerFromUser, queued[0].From)
 	require.Equal(t, SteerFromChief, queued[1].From)
+}
+
+// steerTexts are the texts of steers, in order.
+func steerTexts(steers []PendingSteer) []string {
+	var texts []string
+	for _, s := range steers {
+		texts = append(texts, s.Text)
+	}
+	return texts
 }

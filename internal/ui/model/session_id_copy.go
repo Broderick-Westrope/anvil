@@ -31,9 +31,13 @@ func (s *sessionIDCopy) PaletteEntries() []*dialog.CommandItem {
 	if id == "" {
 		return nil
 	}
+	resume := session.ResumeCommand(id)
+	if s.com.Workspace != nil && s.com.Workspace.ChiefSessionID() == id {
+		resume = session.ChiefResumeCommand
+	}
 	return []*dialog.CommandItem{
 		dialog.NewCommandItem(s.com.Styles, "copy_session_id", "Copy session ID", "", actionCopySessionText{text: id, notice: "Copied session ID"}),
-		dialog.NewCommandItem(s.com.Styles, "copy_resume_command", "Copy resume command", "", actionCopySessionText{text: session.ResumeCommand(id), notice: "Copied resume command"}),
+		dialog.NewCommandItem(s.com.Styles, "copy_resume_command", "Copy resume command", "", actionCopySessionText{text: resume, notice: "Copied resume command"}),
 	}
 }
 

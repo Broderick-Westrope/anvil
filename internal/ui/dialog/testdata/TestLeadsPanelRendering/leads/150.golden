@@ -1,0 +1,32 @@
+╭──────────────────────────────────────────╮
+│ Leads                                    │
+│                                          │
+│ NEEDS YOU 1                              │
+│   ? Fix HERDR env leak                   │
+│     fix-herdr-env-leak · needs you for … │
+│     Which branch should I push to?       │
+│     +1 more                              │
+│                                          │
+│ WORKING 2                                │
+│ › ● Tidy the docs                        │
+│     tidy-the-docs · working for 4m       │
+│     with chief: Rename the file?         │
+│     on bash                              │
+│   ● Bump deps                            │
+│     bump-deps · working for 1m           │
+│                                          │
+│ DONE 2                                   │
+│   ✓ Ship the release notes               │
+│     ship-notes                           │
+│     Should the notes mention the new     │
+│     leads panel too?                     │
+│   ✓ Retire the old flag                  │
+│     retire-flag · done 3m ago            │
+│     The flag is still read by two        │
+│     services and the nightly job, so…    │
+│     chief proposes: keep it              │
+│                                          │
+│                                          │
+│                                          │
+│ ↑↓ move · enter open · esc close         │
+╰──────────────────────────────────────────╯

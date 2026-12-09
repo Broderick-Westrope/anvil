@@ -48,13 +48,16 @@ func (m *UI) loadPromptHistory() tea.Cmd {
 			return promptHistoryLoadedMsg{sessionID: sessionID}
 		}
 
-		return promptHistoryLoadedMsg{messages: slices.DeleteFunc(messages, isWorkflowTurn), sessionID: sessionID}
+		return promptHistoryLoadedMsg{messages: slices.DeleteFunc(messages, notTyped), sessionID: sessionID}
 	}
 }
 
-// isWorkflowTurn reports whether msg is a turn an older workflow run sent,
-// which isn't something you typed.
-func isWorkflowTurn(msg message.Message) bool {
+// notTyped reports whether msg is a user-role message you didn't type: a
+// background job notice, or a turn an older workflow run sent.
+func notTyped(msg message.Message) bool {
+	if msg.MessageType == message.MessageTypeJobEvent {
+		return true
+	}
 	_, _, ok := commands.ParseWorkflowTurnXML(strings.TrimSpace(msg.Content().Text))
 	return ok
 }

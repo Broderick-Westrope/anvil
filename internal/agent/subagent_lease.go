@@ -344,19 +344,6 @@ func (l *subagentLease) finalise() []message.InjectionContent {
 	return undelivered
 }
 
-// pendingTexts returns the text of each human steer not yet delivered.
-func (l *subagentLease) pendingTexts() []string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	var texts []string
-	for _, q := range l.pending {
-		if q.inj.Source == message.InjectionSourceHuman {
-			texts = append(texts, q.inj.Text)
-		}
-	}
-	return texts
-}
-
 // queued lists the messages not yet taken for delivery: the user's steers
 // and the follow-ups.
 func (l *subagentLease) queued() []PendingSteer {

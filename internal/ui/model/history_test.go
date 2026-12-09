@@ -34,3 +34,15 @@ func TestPromptHistorySkipsWorkflowTurns(t *testing.T) {
 		})
 	}
 }
+
+func TestPromptHistorySkipsJobNotices(t *testing.T) {
+	t.Parallel()
+
+	f := newUIFixture(t)
+	user := message.Message{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "/greet Bob"}}}
+	notice := message.Message{Role: message.User, MessageType: message.MessageTypeJobEvent, Parts: []message.ContentPart{message.TextContent{Text: "<system_reminder>\nBackground subagent results\n</system_reminder>"}}}
+	f.ws.history = []message.Message{notice, user}
+
+	msg := f.u.loadPromptHistory()()
+	require.Equal(t, promptHistoryLoadedMsg{messages: []message.Message{user}, sessionID: "sess-1"}, msg)
+}

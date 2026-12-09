@@ -73,15 +73,8 @@ func parseQuestionID(raw string) (int64, error) {
 // lead, its title and any command it was started on, then the question
 // indented under it.
 func questionNotice(q session.LeadQuestion) string {
-	label := fmt.Sprintf("%q", q.LeadTitle)
-	if q.Command != "" {
-		label += ", /" + q.Command
-		if q.Interactive {
-			label += ", interactive"
-		}
-	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "- Lead %s (%s) asks, question q%d:", q.Handle, label, q.ID)
+	b.WriteString(jobevents.QuestionHeader(q.Handle, q.LeadTitle, q.Command, q.Interactive, q.ID))
 	for line := range strings.SplitSeq(strings.TrimRight(q.Body, "\n"), "\n") {
 		b.WriteString("\n")
 		if line != "" {

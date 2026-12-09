@@ -365,13 +365,6 @@ func (w *AppWorkspace) AgentInterruptBackgroundTasks(ctx context.Context) (reope
 	return w.app.AgentCoordinator.InterruptBackgroundTasks(ctx)
 }
 
-func (w *AppWorkspace) AgentSubagentPendingSteers(childSessionID string) []string {
-	if w.app.AgentCoordinator == nil {
-		return nil
-	}
-	return w.app.AgentCoordinator.SubagentPendingSteers(childSessionID)
-}
-
 func (w *AppWorkspace) GetSubagentCall(ctx context.Context, callID string) (session.SubagentCall, error) {
 	return w.app.Sessions.GetSubagentCall(ctx, callID)
 }

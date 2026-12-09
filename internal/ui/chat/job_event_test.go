@@ -82,7 +82,7 @@ func TestJobNoticeHeader_KilledJob(t *testing.T) {
 	t.Parallel()
 
 	sty := styles.TokyoNight()
-	out := ansi.Strip(renderJobNotice(&sty, "- Job 002 ended, killed when Anvil exited (15s): idle sleeper.", 100, false))
+	out := ansi.Strip(renderJobNotice(&sty, "- Job 002 ended, killed when Anvil exited (15s): idle sleeper.", 100, false, false))
 	require.Contains(t, out, "Job (Ended) ID 002 killed when Anvil exited · 15s idle sleeper")
 	require.NotContains(t, out, "exit 1")
 }
@@ -197,4 +197,82 @@ func TestJobEventMessageChildResultHeaderShowsItsStateIcon(t *testing.T) {
 			require.Contains(t, out, ansi.Strip(icon)+` Subagent fixer-3a2f (fixer, "Fix it") `+state+":")
 		})
 	}
+}
+
+func leadNoticeMessage() *message.Message {
+	text := jobevents.FormatNotice([]jobevents.ChildResult{
+		{Kind: jobevents.ResultChild, Text: "- Subagent fixer-3a2f (\"Fix the bug\") completed:\n  Fixed it.\n  Recorded: nothing new"},
+		{Kind: jobevents.ResultQuestion, Text: "- Lead herdr-env-leak (\"HERDR env leak\", /build) asks, question q7:\n  Which branch should I push to?\n  main or the feature branch?"},
+		{Kind: jobevents.ResultUpdate, Text: "- You messaged tidy-docs: skip the windows path"},
+	}, nil, 0, time.Now())
+	return &message.Message{
+		ID: "notice-2", Role: message.User, MessageType: message.MessageTypeJobEvent,
+		Parts: []message.ContentPart{message.TextContent{Text: text}},
+	}
+}
+
+func TestLeadQuestionNoticesShowInFullWhileResultsCollapse(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+	items := ExtractMessageItems(&sty, leadNoticeMessage(), nil, ToolItemOptions{}, nil)
+	require.Len(t, items, 1)
+	item := items[0].(*JobEventMessageItem)
+
+	collapsed := ansi.Strip(item.Render(100))
+
+	require.Contains(t, collapsed, "? Lead herdr-env-leak (\"HERDR env leak\", /build) asks, question q7:")
+	require.Contains(t, collapsed, "Which branch should I push to?", "a question is shown in full")
+	require.Contains(t, collapsed, "main or the feature branch?")
+	require.Contains(t, collapsed, "Subagent fixer-3a2f")
+	require.NotContains(t, collapsed, "Fixed it.", "a result stays collapsed")
+	require.Contains(t, collapsed, "You messaged tidy-docs: skip the windows path")
+	require.NotContains(t, collapsed, "Questions from leads", "section titles are hidden")
+	require.NotContains(t, collapsed, "Lead updates:")
+
+	item.ToggleExpanded()
+	require.Contains(t, ansi.Strip(item.Render(100)), "Fixed it.")
+}
+
+func TestTheChiefsLeadResultsAreLabelledLead(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+	text := jobevents.FormatNotice([]jobevents.ChildResult{
+		{Text: "- Subagent herdr-env-leak (lead, \"HERDR env leak\") completed:\n  Pushed the fix.\n  subagent_id: herdr-env-leak"},
+		{Text: "- Subagent tidy-docs (lead) failed:\n  No text output.\n  subagent_id: tidy-docs"},
+	}, nil, 0, time.Now())
+	tests := map[string]struct {
+		chief string
+		want  []string
+	}{
+		"chief window": {chief: "chief", want: []string{
+			`Lead herdr-env-leak ("HERDR env leak") completed`, "Lead tidy-docs failed",
+		}},
+		"elsewhere": {want: []string{
+			`Subagent herdr-env-leak (lead, "HERDR env leak") completed:`, "Subagent tidy-docs (lead) failed:",
+		}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			msg := &message.Message{
+				ID: "notice-3", SessionID: "chief", Role: message.User, MessageType: message.MessageTypeJobEvent,
+				Parts: []message.ContentPart{message.TextContent{Text: text}},
+			}
+			item := ExtractMessageItems(&sty, msg, nil, ToolItemOptions{ChiefSessionID: tc.chief}, nil)[0].(*JobEventMessageItem)
+
+			out := ansi.Strip(item.Render(100))
+			for _, want := range tc.want {
+				require.Contains(t, out, want)
+			}
+		})
+	}
+}
+
+func TestLeadQuestionHeaderFitsTheWidth(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+
+	got := ansi.Strip(leadQuestionHeader(&sty, `- Lead fix ("Fix CI") asks, question q7:`, 12))
+
+	require.Equal(t, `? Lead fix …`, got)
 }

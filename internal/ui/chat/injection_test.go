@@ -33,6 +33,14 @@ func TestInjectedMessagesRenderWithTheirSource(t *testing.T) {
 			inj:  message.InjectionContent{Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, Text: "check the logs too"},
 			want: "Orchestrator · follow-up", withText: true,
 		},
+		"chief's answer resumes a lead": {
+			inj:  message.InjectionContent{Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, Text: "skip it", QuestionID: 7},
+			want: "Chief · answer q7", withText: true,
+		},
+		"chief's follow-up on a question": {
+			inj:  message.InjectionContent{Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, Text: "skip it", QuestionID: 7},
+			want: "Chief · on q7", withText: true,
+		},
 		"unknown harness kind is never labelled as you": {
 			inj:  message.InjectionContent{Source: message.InjectionSourceHarness, Kind: "future", Text: "x"},
 			want: "Harness",

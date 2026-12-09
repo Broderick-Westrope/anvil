@@ -503,6 +503,7 @@ func New(com *common.Common, initialSessionID string, continueLast bool) *UI {
 	ui.features.register(newBackgroundTasksFeature(uiHost{ui}, com.Workspace))
 	ui.features.register(newSessionIDCopy(uiHost{ui}, com))
 	ui.features.register(newAwayNotices(uiHost{ui}))
+	ui.features.register(newLeadsFeature(uiHost{ui}, com, com.Workspace))
 
 	// Initialize slash-command autocomplete.
 	ui.slashAC = autocomplete.New(nil, 10)
@@ -1652,6 +1653,7 @@ func (m *UI) toolItemOptions() chat.ToolItemOptions {
 	return chat.ToolItemOptions{
 		ExpandedPatterns: m.expandedToolPatterns(),
 		WorkingDir:       m.com.Workspace.WorkingDir(),
+		ChiefSessionID:   m.com.Workspace.ChiefSessionID(),
 	}
 }
 
@@ -1993,7 +1995,7 @@ func (m *UI) updateSessionMessageToChat(c *Chat, msg message.Message) tea.Cmd {
 			}
 		}
 		if existingToolItem == nil {
-			item := chat.NewToolMessageItem(m.com.Styles, msg.ID, tc, nil, false, m.toolItemOptions())
+			item := chat.NewToolMessageItem(m.com.Styles, msg.ID, tc, nil, false, m.toolItemOptions().ForSession(msg.SessionID))
 			chat.SetToolMessageCreatedAt(item, msg.CreatedAt)
 			items = append(items, item)
 		}
@@ -2602,7 +2604,7 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 			cmds = append(cmds, cmd)
 		}
 	case dialog.ActionSelectReasoningEffort:
-		if m.isAgentBusy() {
+		if m.isForegroundBusy() {
 			cmds = append(cmds, m.agentBusyWarning())
 			break
 		}
@@ -2844,7 +2846,7 @@ func (m *UI) handleSelectModel(msg dialog.ActionSelectModel) tea.Cmd {
 	var cmds []tea.Cmd
 
 	// we ignore dialogs with the oauth id as they need to be able to be dismissed
-	if m.isAgentBusy() && !m.dialog.ContainsDialog(dialog.OAuthID) {
+	if m.isForegroundBusy() && !m.dialog.ContainsDialog(dialog.OAuthID) {
 		return m.agentBusyWarning()
 	}
 
@@ -3516,9 +3518,16 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 			case m.isDrilledIn() && key.Matches(msg, m.keyMap.Chat.PillLeft):
 				// Navigate back one drill-in level.
 				m.drillStack = m.drillStack[:len(m.drillStack)-1]
-				if m.isDrilledIn() {
+				switch {
+				case m.isDrilledIn():
 					m.activeChat().Focus()
-				} else {
+				case m.inChiefWindow():
+					// The chief's editor is home, and typing into its chat
+					// would run chat keys: B branches from a message.
+					m.focus = uiFocusEditor
+					cmds = append(cmds, m.textarea.Focus())
+					m.chat.Blur()
+				default:
 					m.chat.Focus()
 				}
 				m.updateLayoutAndSize()
@@ -3637,8 +3646,9 @@ func (m *UI) renderBreadcrumb(width int) string {
 		return ""
 	}
 	t := m.com.Styles
-	sep := t.Breadcrumb.Sep.Render(" > ")
-	parts := []string{t.Breadcrumb.Root.Render("Main")}
+	root, sep := chiefBreadcrumb(m.inChiefWindow())
+	sep = t.Breadcrumb.Sep.Render(sep)
+	parts := []string{t.Breadcrumb.Root.Render(root)}
 	for _, entry := range m.drillStack {
 		parts = append(parts, t.Breadcrumb.Label.Render(entry.label))
 	}
@@ -3661,6 +3671,7 @@ func (m *UI) drawHeader(scr uv.Screen, area uv.Rectangle) {
 		m.isCompact,
 		m.detailsOpen,
 		area.Dx(),
+		m.features.headerChips(),
 	)
 }
 
@@ -4111,6 +4122,7 @@ func (m *UI) FullHelp() [][]key.Binding {
 		if hasSession {
 			mainBinds = append(mainBinds, k.Chat.NewSession, k.Chat.EndFollow)
 		}
+		mainBinds = append(mainBinds, m.features.helpBindings()...)
 		if m.canToggleSidebar() {
 			mainBinds = append(mainBinds, k.Chat.ToggleSidebar)
 		}
@@ -4240,6 +4252,9 @@ func (m *UI) FullHelp() [][]key.Binding {
 	if m.focus == uiFocusMain && hasSession && m.session.Conversational() && !m.isDrilledIn() {
 		binds = append(binds, []key.Binding{k.Chat.Branch})
 	}
+	if m.inChiefWindow() {
+		binds = m.withoutChiefRefusedKeys(binds)
+	}
 	return binds
 }
 
@@ -4361,6 +4376,7 @@ func (m *UI) updateTextareaWithPrevHeight(msg tea.Msg, prevHeight int) tea.Cmd {
 
 // updateSize updates the sizes of UI components based on the current layout.
 func (m *UI) updateSize() {
+	m.features.layoutFooter()
 	// Set status width
 	m.status.SetWidth(m.layout.status.Dx())
 
@@ -4663,6 +4679,9 @@ func (m *UI) buildSlashACItems() []autocomplete.Item {
 	// Builtin slash commands are added first so they take precedence
 	// over user-defined commands and skills with the same name.
 	for _, b := range m.builtinCommands() {
+		if m.inChiefWindow() && slices.Contains(chiefRefusedBuiltins, b.name) {
+			continue
+		}
 		items = append(items, autocomplete.Item{
 			Name:        b.name,
 			DisplayName: b.name,
@@ -5014,6 +5033,16 @@ func isWhitespace(b byte) bool {
 func (m *UI) isAgentBusy() bool {
 	return m.com.Workspace.AgentIsReady() &&
 		m.com.Workspace.AgentIsBusy()
+}
+
+// isForegroundBusy is isAgentBusy for what only the user's own turn
+// should lock: in a chief window, running leads don't count. Suspend, which
+// stops the whole process, still uses isAgentBusy.
+func (m *UI) isForegroundBusy() bool {
+	if !m.inChiefWindow() {
+		return m.isAgentBusy()
+	}
+	return m.com.Workspace.AgentIsReady() && m.com.Workspace.AgentIsForegroundBusy()
 }
 
 // hasSession returns true if there is an active session with a valid ID.
@@ -5730,6 +5759,9 @@ func (m *UI) openCommandsDialog() tea.Cmd {
 	}
 
 	commands.SetFeatureEntries(m.features.paletteEntries())
+	if m.inChiefWindow() {
+		commands.SetChiefWindow()
+	}
 	m.dialog.OpenDialog(commands)
 
 	return commands.InitialCmd()
@@ -5855,7 +5887,7 @@ func (m *UI) newSession() tea.Cmd {
 	if !m.hasSession() {
 		return nil
 	}
-	if m.com.Workspace.ChiefSessionID() != "" {
+	if m.inChiefWindow() {
 		return util.ReportWarn(chiefWindowOnlyMsg)
 	}
 	if m.reloading {
