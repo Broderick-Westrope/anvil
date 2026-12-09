@@ -35,20 +35,28 @@ func (c *coordinator) noticeRouter() noticeRouter {
 type branchStarts struct {
 	// starts maps each pending source with a recorded start to it.
 	starts map[string]string
-	onPath map[string]bool
+	onPath set
+}
+
+// set is a set of message or source IDs.
+type set map[string]struct{}
+
+func (s set) has(id string) bool {
+	_, ok := s[id]
+	return ok
 }
 
 // deliverable allows a source whose job started on the path, or whose
 // start wasn't recorded.
 func (b branchStarts) deliverable(sourceID string) bool {
 	start, ok := b.starts[sourceID]
-	return !ok || b.onPath[start]
+	return !ok || b.onPath.has(start)
 }
 
 // startedHere allows only a source whose job started on the path.
 func (b branchStarts) startedHere(sourceID string) bool {
 	start, ok := b.starts[sourceID]
-	return ok && b.onPath[start]
+	return ok && b.onPath.has(start)
 }
 
 // start returns the source's recorded start, or "".
@@ -63,8 +71,8 @@ func (n noticeRouter) startsAt(ctx context.Context, sessionID, leaf string) (bra
 	if err != nil {
 		return branchStarts{}, err
 	}
-	b := branchStarts{starts: starts, onPath: make(map[string]bool)}
-	if len(starts) == 0 || leaf == "" {
+	b := branchStarts{starts: starts, onPath: make(set)}
+	if len(starts) == 0 {
 		return b, nil
 	}
 	ids, err := n.messages.GetBranchPathIDs(ctx, leaf)
@@ -72,7 +80,7 @@ func (n noticeRouter) startsAt(ctx context.Context, sessionID, leaf string) (bra
 		return branchStarts{}, err
 	}
 	for _, id := range ids {
-		b.onPath[id] = true
+		b.onPath[id] = struct{}{}
 	}
 	return b, nil
 }
@@ -213,16 +221,16 @@ func noticeParts(n jobevents.Notice, carried bool, copied []message.NoticeSource
 // arrived while the user stayed on the branch wasn't carried from
 // anywhere.
 func (n noticeRouter) carry(ctx context.Context, sessionID, leaf string, path []message.Message, navigation bool) (string, *message.Message, error) {
-	if leaf == "" || n.jobEvents == nil {
+	if n.jobEvents == nil {
 		return leaf, nil, nil
 	}
-	held := branchStarts{onPath: make(map[string]bool, len(path))}
-	listed := make(map[string]bool)
+	held := branchStarts{onPath: make(set, len(path))}
+	listed := make(set)
 	for _, m := range path {
-		held.onPath[m.ID] = true
+		held.onPath[m.ID] = struct{}{}
 		sources, _ := m.NoticeSources()
 		for _, src := range sources.Sources {
-			listed[src.ID] = true
+			listed[src.ID] = struct{}{}
 		}
 	}
 	copies, err := n.deliveredElsewhere(ctx, sessionID, held.onPath, listed)
@@ -248,7 +256,8 @@ func (n noticeRouter) carry(ctx context.Context, sessionID, leaf string, path []
 				return leaf, nil, err
 			}
 			if existing != "" {
-				if err := n.sessions.MoveLeaf(ctx, sessionID, existing); err != nil {
+				err := n.sessions.MoveLeaf(ctx, sessionID, existing)
+				if err != nil {
 					return leaf, nil, err
 				}
 				return existing, nil, nil
@@ -261,8 +270,11 @@ func (n noticeRouter) carry(ctx context.Context, sessionID, leaf string, path []
 		}
 		return noticeParts(jobevents.Notice{Preamble: jobevents.CarriedPreamble}, true, copies, delivered, events, held.start, time.Now())
 	})
-	if err != nil || stored.msg == nil {
+	if err != nil {
 		return leaf, nil, err
+	}
+	if stored.msg == nil {
+		return leaf, nil, nil
 	}
 	return stored.msg.ID, stored.msg, nil
 }
@@ -270,23 +282,23 @@ func (n noticeRouter) carry(ctx context.Context, sessionID, leaf string, path []
 // deliveredElsewhere returns the sources of the session's notices off the
 // path whose start is on it and that the path doesn't list, each once,
 // oldest first.
-func (n noticeRouter) deliveredElsewhere(ctx context.Context, sessionID string, onPath, listed map[string]bool) ([]message.NoticeSource, error) {
+func (n noticeRouter) deliveredElsewhere(ctx context.Context, sessionID string, onPath, listed set) ([]message.NoticeSource, error) {
 	msgs, err := n.messages.ListByType(ctx, sessionID, message.MessageTypeJobEvent)
 	if err != nil {
 		return nil, err
 	}
-	seen := make(map[string]bool)
+	seen := make(set)
 	var copies []message.NoticeSource
 	for _, m := range msgs {
-		if onPath[m.ID] {
+		if onPath.has(m.ID) {
 			continue
 		}
 		sources, _ := m.NoticeSources()
 		for _, src := range sources.Sources {
-			if src.Start == "" || !onPath[src.Start] || listed[src.ID] || seen[src.ID] {
+			if src.Start == "" || !onPath.has(src.Start) || listed.has(src.ID) || seen.has(src.ID) {
 				continue
 			}
-			seen[src.ID] = true
+			seen[src.ID] = struct{}{}
 			copies = append(copies, src)
 		}
 	}

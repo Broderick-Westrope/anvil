@@ -57,8 +57,11 @@ func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID s
 		}
 		return noticeParts(jobevents.Notice{Remaining: remaining}, false, nil, delivered, events, branch.start, time.Now())
 	})
-	if err != nil || stored.msg == nil {
+	if err != nil {
 		return nil, nil, err
+	}
+	if stored.msg == nil {
+		return nil, nil, nil
 	}
 	if slices.ContainsFunc(stored.delivered, func(r jobevents.ChildResult) bool { return r.Wake == jobevents.WakeFree }) {
 		a.refillWakes(sessionID)
@@ -87,8 +90,10 @@ func (a *sessionAgent) recordJobStart(ctx context.Context, sessionID, assistantI
 		// A foreground call has no background row, so this does nothing.
 		err = a.sessions.SetSubagentCallStart(ctx, sessionID, session.AgentToolSessionID(assistantID, result.ToolCallID), toolMsgID)
 	case tools.BashToolName:
+		// A command that finished in the foreground has no ShellID, which
+		// records nothing.
 		var meta tools.BashResponseMetadata
-		if result.Metadata == "" || json.Unmarshal([]byte(result.Metadata), &meta) != nil || meta.ShellID == "" {
+		if json.Unmarshal([]byte(result.Metadata), &meta) != nil {
 			return
 		}
 		err = a.sessions.SetBackgroundJobStart(ctx, sessionID, meta.ShellID, toolMsgID)

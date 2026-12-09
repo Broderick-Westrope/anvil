@@ -28,14 +28,17 @@ type fakeWakeAgent struct {
 	wakes  []string
 	holds  []string
 	// heldFor are sources held for another branch.
-	heldFor map[string]bool
+	heldFor map[string]struct{}
 }
 
 func (f *fakeWakeAgent) DeliverableNotices(context.Context, string) (jobevents.Deliverable, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	heldFor := f.heldFor
-	return func(id string) bool { return !heldFor[id] }, nil
+	return func(id string) bool {
+		_, held := heldFor[id]
+		return !held
+	}, nil
 }
 
 func (f *fakeWakeAgent) HoldWake(_ context.Context, sessionID string) {
@@ -457,7 +460,7 @@ func TestJobWaker_ChildResultWakesWithShellWakesOff(t *testing.T) {
 func TestJobWaker_AHeldResultDoesNotWake(t *testing.T) {
 	t.Parallel()
 	f := newWakerFixture(t)
-	f.agent.heldFor = map[string]bool{"c1": true, "J-top": true}
+	f.agent.heldFor = map[string]struct{}{"c1": {}, "J-top": {}}
 	f.waker.SetComposerState(topSession, true, false, false)
 	f.store.AddChildResult(jobevents.ChildResult{CallID: "c1", SessionID: topSession, Text: "done", Wake: jobevents.WakeFree})
 	f.complete("J-top", topSession)
