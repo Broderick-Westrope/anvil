@@ -458,10 +458,13 @@ func TestToolRowRoutesFileKeysAndShowsThemInTheHelp(t *testing.T) {
 		'r': chat.FileRevealMsg{Path: filepath.ToSlash(path)},
 	} {
 		_, cmd := u.Update(tea.KeyPressMsg{Code: key, Text: string(key)})
-		require.Contains(t, runCmds(cmd), want)
+		msgs := runCmds(cmd)
+		require.Contains(t, msgs, want)
+		if key == 'o' {
+			_, cmd = u.Update(want)
+			runCmds(cmd)
+		}
 	}
-	_, cmd := u.Update(chat.FileOpenMsg{Path: path})
-	runCmds(cmd)
 	require.Equal(t, []string{fileURL(path)}, ft.opened)
 }
 
