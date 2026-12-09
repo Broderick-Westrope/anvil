@@ -96,6 +96,14 @@ func TestLeadsPanelKeys(t *testing.T) {
 			return tea.KeyPressMsg{Code: tea.KeyEscape}
 		case "ctrl+x":
 			return tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl}
+		case "ctrl+u":
+			return tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}
+		case "backspace":
+			return tea.KeyPressMsg{Code: tea.KeyBackspace}
+		case "shift+b":
+			return tea.KeyPressMsg{Code: 'b', ShiftedCode: 'B', Text: "B", Mod: tea.ModShift}
+		case "alt+z":
+			return tea.KeyPressMsg{Code: 'z', Text: "z", Mod: tea.ModAlt}
 		}
 		return tea.KeyPressMsg{Code: rune(s[0]), Text: s}
 	}
@@ -114,7 +122,14 @@ func TestLeadsPanelKeys(t *testing.T) {
 		"esc twice with a filter":   {keys: []string{"z", "esc", "esc"}, want: ActionClose{}},
 		"ctrl+x closes":             {keys: []string{"ctrl+x"}, want: ActionClose{}},
 		"no match opens nothing":    {keys: []string{"z", "enter"}, want: nil},
-		"j types once filtering":    {keys: []string{"b", "j"}, want: nil},
+		"j types once filtering":    {keys: []string{"b", "j", "enter"}, want: nil},
+		"k moves with no filter":    {keys: []string{"k", "enter"}, want: ActionOpenLead{SessionID: "c", Title: "Bump deps"}},
+		"k types once filtering":    {keys: []string{"b", "k", "enter"}, want: nil},
+		"backspace drops a rune":    {keys: []string{"b", "z", "backspace", "down", "enter"}, want: ActionOpenLead{SessionID: "c", Title: "Bump deps"}},
+		"backspace with no filter":  {keys: []string{"backspace", "enter"}, want: ActionOpenLead{SessionID: "a", Title: "Fix HERDR env leak"}},
+		"ctrl+u clears the filter":  {keys: []string{"b", "z", "ctrl+u", "down", "enter"}, want: ActionOpenLead{SessionID: "b", Title: "Tidy the docs"}},
+		"shifted text types":        {keys: []string{"shift+b", "u", "m", "p", "enter"}, want: ActionOpenLead{SessionID: "c", Title: "Bump deps"}},
+		"alt text doesn't type":     {keys: []string{"alt+z", "enter"}, want: ActionOpenLead{SessionID: "a", Title: "Fix HERDR env leak"}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -168,4 +183,69 @@ func TestLeadsPanelHighlightsTheWholeFocusedRow(t *testing.T) {
 		require.NotNil(t, cell)
 		require.Equal(t, sel, cell.Style.Bg, "column %d of the focused row is highlighted", x)
 	}
+}
+
+func TestLeadsPanelClicks(t *testing.T) {
+	t.Parallel()
+	main := image.Rect(10, 3, 110, 33)
+	rect := leadsPanelRect(main)
+	padded := func(s *styles.Styles) { s.Dialog.View = s.Dialog.View.Padding(2, 0, 0, 0) }
+	tests := map[string]struct {
+		frame  func(*styles.Styles)
+		text   string
+		x      func(found int) int
+		button tea.MouseButton
+		want   Action
+	}{
+		"a lead's title opens it":     {text: "Tidy the docs", want: ActionOpenLead{SessionID: "b", Title: "Tidy the docs"}},
+		"a lead's last line opens it": {text: "on bash", want: ActionOpenLead{SessionID: "b", Title: "Tidy the docs"}},
+		"in a padded frame":           {frame: padded, text: "Tidy the docs", want: ActionOpenLead{SessionID: "b", Title: "Tidy the docs"}},
+		"the panel's left edge":       {text: "Bump deps", x: func(int) int { return rect.Min.X }, want: ActionOpenLead{SessionID: "c", Title: "Bump deps"}},
+		"the panel's right edge":      {text: "Bump deps", x: func(int) int { return rect.Max.X - 1 }, want: ActionOpenLead{SessionID: "c", Title: "Bump deps"}},
+		"left of the panel":           {text: "Bump deps", x: func(int) int { return rect.Min.X - 1 }},
+		"right of the panel":          {text: "Bump deps", x: func(int) int { return rect.Max.X }},
+		"a right click":               {text: "Bump deps", button: tea.MouseRight},
+		"a group header":              {text: "WORKING 2"},
+		"the footer":                  {text: "enter open"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := styles.TokyoNight()
+			if tc.frame != nil {
+				tc.frame(&s)
+			}
+			d := NewLeads(&common.Common{Styles: &s}, testLeadRows(), func() image.Rectangle { return main })
+			x, y := findOnScreen(t, drawMouseDialog(d), tc.text)
+			if tc.x != nil {
+				x = tc.x(x)
+			}
+			button := tea.MouseLeft
+			if tc.button != 0 {
+				button = tc.button
+			}
+
+			got := d.HandleMsg(tea.MouseClickMsg{X: x, Y: y, Button: button})
+
+			require.Equal(t, tc.want, got)
+			if tc.want == nil {
+				require.Equal(t, "a", d.Selected(), "a click that opens nothing keeps the selection")
+			}
+		})
+	}
+}
+
+func TestLeadsPanelClickOnTheTopBodyLineOfAScrolledList(t *testing.T) {
+	t.Parallel()
+	d := newTestLeads(testLeadRows(), image.Rect(0, 0, 120, 8))
+	d.HandleMsg(tea.KeyPressMsg{Code: tea.KeyUp})
+	x, y := findOnScreen(t, drawMouseDialog(d), "on bash")
+	_, header := findOnScreen(t, drawMouseDialog(d), "Leads")
+	require.Equal(t, header+2, y, "the scrolled list starts at b's last line")
+
+	got := d.HandleMsg(leftClick(x, y))
+
+	require.Equal(t, ActionOpenLead{SessionID: "b", Title: "Tidy the docs"}, got)
+	x, y = findOnScreen(t, drawMouseDialog(d), "enter open")
+	require.Nil(t, d.HandleMsg(leftClick(x, y)), "the footer under a full list opens nothing")
 }
