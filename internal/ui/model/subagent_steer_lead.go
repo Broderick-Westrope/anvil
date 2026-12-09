@@ -130,6 +130,12 @@ func (f *subagentSteer) answerSent(msg steerAnswerSentMsg) tea.Cmd {
 	f.restoreDraft(msg.child, msg.text)
 	if msg.child == f.child {
 		f.applyLead()
+		// The text is an answer, so Enter should answer it again rather
+		// than send it as a message.
+		answer := steerMode{kind: steerAnswer, question: msg.question}
+		if slices.Contains(f.currentModes(), answer) {
+			f.modes = steerModeState{mode: answer, chosen: true}
+		}
 	}
 	return util.ReportWarn("Answer not sent: " + answerRefusal(msg.err))
 }

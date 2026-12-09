@@ -535,9 +535,8 @@ func TestAFailedAnswerToAStoppedLeadOffersTheQuestionAgain(t *testing.T) {
 	s.pressSettled(steerEnter)
 
 	hint := func() string { lines := s.footerLines(120); return lines[len(lines)-2] }
-	require.Equal(t, `  ↳ Stopped. Enter sends it to the chief as "About fix-env: …"`, hint(), "the lead isn't starting")
-	s.pressSettled(interruptKey)
-	require.Equal(t, "  ↳ answers q7: Which path? (resumes the lead)", hint())
+	require.Equal(t, "  ↳ answers q7: Which path? (resumes the lead)", hint(), "the returned text is still an answer")
+	require.Equal(t, "late", s.f.input.Value())
 }
 
 func TestOnlyThisLeadsSettledAnswersAreForgotten(t *testing.T) {
