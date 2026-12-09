@@ -257,10 +257,11 @@ type Coordinator interface {
 
 type coordinator struct {
 	admission *admission
-	// carryFailed holds the sessions whose last carry at navigation
-	// failed, until their next turn starts: the results it found are
-	// deliverable at the new leaf and would otherwise wake the session
-	// before the user types.
+	// carryFailed holds the sessions whose last carry at navigation, or
+	// the backstop after it, failed, until a turn gets through: the results
+	// it found are deliverable at the new leaf and would otherwise wake the
+	// session before the user types. A sync.Map, unlike the csync maps,
+	// works as a zero value, which the tests' bare coordinators rely on.
 	carryFailed  sync.Map
 	runningSteps *csync.Map[string, struct{}]
 	cfg          *config.ConfigStore
@@ -794,7 +795,12 @@ func (c *coordinator) RunInput(ctx context.Context, sessionID, prompt string, in
 		}
 		ctx = context.WithValue(ctx, modelSelectionKey{}, modelSelection{large: largeSelection, small: smallSelection})
 		result, err := c.runOwned(ctx, sessionID, prompt, state, attachments)
-		if carryFailed && err == nil && !state.backstopFailed {
+		switch {
+		case state.backstopFailed:
+			// A retry's backstop can fail too, losing the notice its first
+			// attempt left; the next turn looks again.
+			c.carryFailed.Store(sessionID, struct{}{})
+		case carryFailed && err == nil:
 			c.carryFailed.Delete(sessionID)
 		}
 		c.reportFailure(ctx, sessionID, err)

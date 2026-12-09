@@ -669,8 +669,17 @@ func (m *listCountingMessages) ListByType(ctx context.Context, sessionID string,
 // recorded and what the turn was told.
 func failedCarryRun(t *testing.T, turn func(call SessionAgentCall) error) (stillFailed, told bool) {
 	t.Helper()
+	return carryRun(t, true, turn)
+}
+
+// carryRun is failedCarryRun, with a failed carry recorded first only
+// when failed.
+func carryRun(t *testing.T, failed bool, turn func(call SessionAgentCall) error) (stillFailed, told bool) {
+	t.Helper()
 	c, _ := newReloadTestCoordinator(t, testEnv(t))
-	c.carryFailed.Store("s", struct{}{})
+	if failed {
+		c.carryFailed.Store("s", struct{}{})
+	}
 	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
 		told = call.state.carryMissed
 		return agentResultWithText("done"), turn(call)
@@ -886,4 +895,13 @@ func TestAJobStartThatCannotBeRecordedIsLogged(t *testing.T) {
 	require.NoError(t, runJobEventsSession(t, a, sess.ID))
 
 	require.Contains(t, logs.String(), "Failed to record where a background job started")
+}
+
+func TestARetryWhoseBackstopFailedRecordsAFailedCarry(t *testing.T) {
+	t.Parallel()
+	stillFailed, _ := carryRun(t, false, func(call SessionAgentCall) error {
+		call.state.backstopFailed = true
+		return nil
+	})
+	require.True(t, stillFailed, "the next turn looks for the notice the retry lost")
 }
