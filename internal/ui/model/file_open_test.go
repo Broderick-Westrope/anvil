@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -449,6 +450,7 @@ func TestToolRowRoutesFileKeysAndShowsThemInTheHelp(t *testing.T) {
 	require.Contains(t, help, "o open file")
 	require.Contains(t, help, "e open in $EDITOR")
 	require.Contains(t, help, "r "+chat.RevealLabel(runtime.GOOS))
+	require.Less(t, slices.Index(help, "o open file"), slices.Index(help, "shift+↑↓ scroll"), "a narrow help bar keeps the row's keys")
 
 	for key, want := range map[rune]tea.Msg{
 		'o': chat.FileOpenMsg{Path: filepath.ToSlash(path)},
