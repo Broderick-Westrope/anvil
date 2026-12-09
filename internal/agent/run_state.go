@@ -11,10 +11,28 @@ import (
 )
 
 type runState struct {
-	summaryFailed  bool
+	summaryFailed bool
+	// carryMissed is set for the turn after a carry at navigation failed,
+	// whose first step then carries what it missed.
+	carryMissed bool
+	// backstopFailed is set when that first step's carry failed, so the
+	// failure stays recorded for the next turn.
+	backstopFailed bool
 	acceptedUserID string
 	assistantIDs   []string
 	firstMessage   bool
+}
+
+// missedResultsPath returns the path a turn's first step scans for
+// background results its branch started but doesn't hold, or nil to skip
+// the scan. Only a retry, whose first attempt's notices fell off the path
+// when the leaf moved back, and the turn after a failed carry can miss
+// any.
+func (s *runState) missedResultsPath(path []message.Message) []message.Message {
+	if s.acceptedUserID == "" && !s.carryMissed {
+		return nil
+	}
+	return slices.Clip(path)
 }
 
 // beginAttempt prepares the session for a run. A fresh user prompt resets

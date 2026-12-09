@@ -126,6 +126,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getBranchPathStmt, err = db.PrepareContext(ctx, getBranchPath); err != nil {
 		return nil, fmt.Errorf("error preparing query GetBranchPath: %w", err)
 	}
+	if q.getBranchPathIDsStmt, err = db.PrepareContext(ctx, getBranchPathIDs); err != nil {
+		return nil, fmt.Errorf("error preparing query GetBranchPathIDs: %w", err)
+	}
 	if q.getBranchPathTailStmt, err = db.PrepareContext(ctx, getBranchPathTail); err != nil {
 		return nil, fmt.Errorf("error preparing query GetBranchPathTail: %w", err)
 	}
@@ -213,6 +216,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listMessagesBySessionStmt, err = db.PrepareContext(ctx, listMessagesBySession); err != nil {
 		return nil, fmt.Errorf("error preparing query ListMessagesBySession: %w", err)
 	}
+	if q.listMessagesBySessionAndTypeStmt, err = db.PrepareContext(ctx, listMessagesBySessionAndType); err != nil {
+		return nil, fmt.Errorf("error preparing query ListMessagesBySessionAndType: %w", err)
+	}
 	if q.listNewestMessagesBySessionStmt, err = db.PrepareContext(ctx, listNewestMessagesBySession); err != nil {
 		return nil, fmt.Errorf("error preparing query ListNewestMessagesBySession: %w", err)
 	}
@@ -221,6 +227,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listPendingBackgroundCallsStmt, err = db.PrepareContext(ctx, listPendingBackgroundCalls); err != nil {
 		return nil, fmt.Errorf("error preparing query ListPendingBackgroundCalls: %w", err)
+	}
+	if q.listPendingStartsStmt, err = db.PrepareContext(ctx, listPendingStarts); err != nil {
+		return nil, fmt.Errorf("error preparing query ListPendingStarts: %w", err)
 	}
 	if q.listPermissionDecisionsSinceStmt, err = db.PrepareContext(ctx, listPermissionDecisionsSince); err != nil {
 		return nil, fmt.Errorf("error preparing query ListPermissionDecisionsSince: %w", err)
@@ -285,8 +294,14 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.sessionDeletionBlockersStmt, err = db.PrepareContext(ctx, sessionDeletionBlockers); err != nil {
 		return nil, fmt.Errorf("error preparing query SessionDeletionBlockers: %w", err)
 	}
+	if q.setBackgroundJobStartStmt, err = db.PrepareContext(ctx, setBackgroundJobStart); err != nil {
+		return nil, fmt.Errorf("error preparing query SetBackgroundJobStart: %w", err)
+	}
 	if q.setSessionPinStmt, err = db.PrepareContext(ctx, setSessionPin); err != nil {
 		return nil, fmt.Errorf("error preparing query SetSessionPin: %w", err)
+	}
+	if q.setSubagentCallStartStmt, err = db.PrepareContext(ctx, setSubagentCallStart); err != nil {
+		return nil, fmt.Errorf("error preparing query SetSubagentCallStart: %w", err)
 	}
 	if q.subagentHandleExistsStmt, err = db.PrepareContext(ctx, subagentHandleExists); err != nil {
 		return nil, fmt.Errorf("error preparing query SubagentHandleExists: %w", err)
@@ -493,6 +508,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getBranchPathStmt: %w", cerr)
 		}
 	}
+	if q.getBranchPathIDsStmt != nil {
+		if cerr := q.getBranchPathIDsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getBranchPathIDsStmt: %w", cerr)
+		}
+	}
 	if q.getBranchPathTailStmt != nil {
 		if cerr := q.getBranchPathTailStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getBranchPathTailStmt: %w", cerr)
@@ -638,6 +658,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listMessagesBySessionStmt: %w", cerr)
 		}
 	}
+	if q.listMessagesBySessionAndTypeStmt != nil {
+		if cerr := q.listMessagesBySessionAndTypeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listMessagesBySessionAndTypeStmt: %w", cerr)
+		}
+	}
 	if q.listNewestMessagesBySessionStmt != nil {
 		if cerr := q.listNewestMessagesBySessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listNewestMessagesBySessionStmt: %w", cerr)
@@ -651,6 +676,11 @@ func (q *Queries) Close() error {
 	if q.listPendingBackgroundCallsStmt != nil {
 		if cerr := q.listPendingBackgroundCallsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listPendingBackgroundCallsStmt: %w", cerr)
+		}
+	}
+	if q.listPendingStartsStmt != nil {
+		if cerr := q.listPendingStartsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listPendingStartsStmt: %w", cerr)
 		}
 	}
 	if q.listPermissionDecisionsSinceStmt != nil {
@@ -758,9 +788,19 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing sessionDeletionBlockersStmt: %w", cerr)
 		}
 	}
+	if q.setBackgroundJobStartStmt != nil {
+		if cerr := q.setBackgroundJobStartStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setBackgroundJobStartStmt: %w", cerr)
+		}
+	}
 	if q.setSessionPinStmt != nil {
 		if cerr := q.setSessionPinStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setSessionPinStmt: %w", cerr)
+		}
+	}
+	if q.setSubagentCallStartStmt != nil {
+		if cerr := q.setSubagentCallStartStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setSubagentCallStartStmt: %w", cerr)
 		}
 	}
 	if q.subagentHandleExistsStmt != nil {
@@ -886,6 +926,7 @@ type Queries struct {
 	getAllSessionMessagesStmt                   *sql.Stmt
 	getBackgroundJobStmt                        *sql.Stmt
 	getBranchPathStmt                           *sql.Stmt
+	getBranchPathIDsStmt                        *sql.Stmt
 	getBranchPathTailStmt                       *sql.Stmt
 	getChiefSessionIDStmt                       *sql.Stmt
 	getFileReadStmt                             *sql.Stmt
@@ -915,9 +956,11 @@ type Queries struct {
 	listCloseBlockersStmt                       *sql.Stmt
 	listInFlightAnswersStmt                     *sql.Stmt
 	listMessagesBySessionStmt                   *sql.Stmt
+	listMessagesBySessionAndTypeStmt            *sql.Stmt
 	listNewestMessagesBySessionStmt             *sql.Stmt
 	listOpenQuestionsStmt                       *sql.Stmt
 	listPendingBackgroundCallsStmt              *sql.Stmt
+	listPendingStartsStmt                       *sql.Stmt
 	listPermissionDecisionsSinceStmt            *sql.Stmt
 	listPinnedSessionsStmt                      *sql.Stmt
 	listRunningBackgroundJobsStmt               *sql.Stmt
@@ -939,7 +982,9 @@ type Queries struct {
 	renameSessionStmt                           *sql.Stmt
 	returnAnswerStmt                            *sql.Stmt
 	sessionDeletionBlockersStmt                 *sql.Stmt
+	setBackgroundJobStartStmt                   *sql.Stmt
 	setSessionPinStmt                           *sql.Stmt
+	setSubagentCallStartStmt                    *sql.Stmt
 	subagentHandleExistsStmt                    *sql.Stmt
 	transferBackgroundJobsStmt                  *sql.Stmt
 	updateMessageStmt                           *sql.Stmt
@@ -990,6 +1035,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getAllSessionMessagesStmt:                   q.getAllSessionMessagesStmt,
 		getBackgroundJobStmt:                        q.getBackgroundJobStmt,
 		getBranchPathStmt:                           q.getBranchPathStmt,
+		getBranchPathIDsStmt:                        q.getBranchPathIDsStmt,
 		getBranchPathTailStmt:                       q.getBranchPathTailStmt,
 		getChiefSessionIDStmt:                       q.getChiefSessionIDStmt,
 		getFileReadStmt:                             q.getFileReadStmt,
@@ -1019,9 +1065,11 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listCloseBlockersStmt:                       q.listCloseBlockersStmt,
 		listInFlightAnswersStmt:                     q.listInFlightAnswersStmt,
 		listMessagesBySessionStmt:                   q.listMessagesBySessionStmt,
+		listMessagesBySessionAndTypeStmt:            q.listMessagesBySessionAndTypeStmt,
 		listNewestMessagesBySessionStmt:             q.listNewestMessagesBySessionStmt,
 		listOpenQuestionsStmt:                       q.listOpenQuestionsStmt,
 		listPendingBackgroundCallsStmt:              q.listPendingBackgroundCallsStmt,
+		listPendingStartsStmt:                       q.listPendingStartsStmt,
 		listPermissionDecisionsSinceStmt:            q.listPermissionDecisionsSinceStmt,
 		listPinnedSessionsStmt:                      q.listPinnedSessionsStmt,
 		listRunningBackgroundJobsStmt:               q.listRunningBackgroundJobsStmt,
@@ -1043,7 +1091,9 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		renameSessionStmt:                           q.renameSessionStmt,
 		returnAnswerStmt:                            q.returnAnswerStmt,
 		sessionDeletionBlockersStmt:                 q.sessionDeletionBlockersStmt,
+		setBackgroundJobStartStmt:                   q.setBackgroundJobStartStmt,
 		setSessionPinStmt:                           q.setSessionPinStmt,
+		setSubagentCallStartStmt:                    q.setSubagentCallStartStmt,
 		subagentHandleExistsStmt:                    q.subagentHandleExistsStmt,
 		transferBackgroundJobsStmt:                  q.transferBackgroundJobsStmt,
 		updateMessageStmt:                           q.updateMessageStmt,

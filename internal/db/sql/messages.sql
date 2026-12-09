@@ -16,6 +16,12 @@ WHERE session_id = sqlc.arg(session_id)
 ORDER BY created_at DESC, rowid DESC
 LIMIT sqlc.arg(max_messages);
 
+-- name: ListMessagesBySessionAndType :many
+SELECT *
+FROM messages
+WHERE session_id = ? AND message_type = ?
+ORDER BY created_at ASC, rowid ASC;
+
 -- name: CreateMessage :one
 INSERT INTO messages (
     id,
@@ -93,6 +99,17 @@ WITH RECURSIVE branch AS (
 SELECT id, session_id, role, parts, model, created_at, updated_at, finished_at,
        provider, parent_message_id, message_type
 FROM branch ORDER BY depth DESC;
+
+-- name: GetBranchPathIDs :many
+WITH RECURSIVE branch AS (
+    SELECT m.id, m.parent_message_id, 0 AS depth
+    FROM messages m WHERE m.id = @leaf_id
+    UNION ALL
+    SELECT p.id, p.parent_message_id, b.depth + 1
+    FROM messages p JOIN branch b ON p.id = b.parent_message_id
+    WHERE b.depth < 10000
+)
+SELECT id FROM branch ORDER BY depth DESC;
 
 -- name: GetMessageChildren :many
 SELECT *

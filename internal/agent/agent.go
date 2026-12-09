@@ -411,10 +411,11 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 	t.leaf = currentSession.LeafMessageID
 	t.parentSessionID = currentSession.ParentSessionID
 
-	msgs, _, err := a.getSessionMessages(ctx, currentSession)
+	msgs, raw, err := a.getSessionMessages(ctx, currentSession)
 	if err != nil {
 		return a.abortSetup(ctx, fmt.Errorf("failed to get session messages: %w", err))
 	}
+	t.path = state.missedResultsPath(raw)
 
 	agent := t.newAgent(agentTools, a.systemPrompt.Get())
 
@@ -602,7 +603,18 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 		return nil, ErrSessionMissing
 	}
 	unlock := a.lockDispatch(call.SessionID)
-	plan := a.planWake(call.SessionID)
+	// Only results the current branch may receive count: a wake for one
+	// held for another branch would deliver nothing.
+	var deliverable jobevents.Deliverable
+	if a.jobEvents != nil {
+		var err error
+		deliverable, err = a.noticeRouter().deliverableAt(ctx, call.SessionID)
+		if err != nil {
+			unlock()
+			return nil, err
+		}
+	}
+	plan := a.planWake(call.SessionID, deliverable)
 	owner, err := a.admission.claimIdle(ctx, call.SessionID, func() error {
 		if eligible != nil && !eligible() {
 			return ErrWakeNotAllowed
@@ -659,19 +671,19 @@ type wakePlan struct {
 // ordinary rules: loop detection doesn't span wakes, so a run of failures
 // must stop, and Esc must stop a parent that keeps starting children from
 // its wakes.
-func (a *sessionAgent) planWake(sessionID string) wakePlan {
+func (a *sessionAgent) planWake(sessionID string, deliverable jobevents.Deliverable) wakePlan {
 	var p wakePlan
 	p.suppressed, _ = a.wakeSuppressed.Get(sessionID)
-	p.free = !p.suppressed && a.jobEvents != nil && a.jobEvents.HasFreeWakingResult(sessionID)
+	p.free = !p.suppressed && a.jobEvents != nil && a.jobEvents.HasFreeWakingResult(sessionID, deliverable)
 	exemptCount, _ := a.exemptWakes.Get(sessionID)
-	p.childResult = a.jobEvents != nil && a.jobEvents.HasWakingResult(sessionID)
+	p.childResult = a.jobEvents != nil && a.jobEvents.HasWakingResult(sessionID, deliverable)
 	p.exempt = p.childResult && exemptCount < maxExemptWakes
 	if a.leadWakeBudget {
 		// Past their budgets, leads' notices wait for the user: the chief's
 		// per-lead and session budgets replace free wakes, and only user
 		// input refills them.
 		p.free = false
-		p.exempt = exemptCount < maxChiefWakes && a.leadWakeLeft(sessionID)
+		p.exempt = exemptCount < maxChiefWakes && a.leadWakeLeft(sessionID, deliverable)
 		p.spent = p.childResult && !p.exempt
 		p.childResult = false
 	}

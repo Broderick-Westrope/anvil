@@ -67,3 +67,24 @@ JOIN subagents ON subagents.session_id = subagent_calls.session_id
 JOIN sessions ON sessions.id = subagent_calls.session_id
 WHERE subagent_calls.background = 1 AND subagent_calls.notified_at IS NULL
 ORDER BY subagent_calls.created_at, subagent_calls.id;
+
+-- name: SetSubagentCallStart :exec
+INSERT INTO background_starts (session_id, source_id, message_id)
+SELECT sqlc.arg(session_id), sqlc.arg(call_id), sqlc.arg(message_id)
+WHERE EXISTS (SELECT 1 FROM subagent_calls WHERE subagent_calls.id = sqlc.arg(call_id) AND subagent_calls.background = 1)
+ON CONFLICT (session_id, source_id) DO UPDATE SET message_id = excluded.message_id;
+
+-- name: SetBackgroundJobStart :exec
+INSERT INTO background_starts (session_id, source_id, message_id)
+SELECT sqlc.arg(session_id), sqlc.arg(job_id), sqlc.arg(message_id)
+WHERE EXISTS (SELECT 1 FROM background_jobs WHERE background_jobs.id = sqlc.arg(job_key) AND background_jobs.session_id = sqlc.arg(session_id))
+ON CONFLICT (session_id, source_id) DO UPDATE SET message_id = excluded.message_id;
+
+-- name: ListPendingStarts :many
+SELECT background_starts.source_id, background_starts.message_id
+FROM background_starts
+WHERE background_starts.session_id = ?
+  AND NOT EXISTS (
+    SELECT 1 FROM subagent_calls
+    WHERE subagent_calls.id = background_starts.source_id AND subagent_calls.notified_at IS NOT NULL
+  );

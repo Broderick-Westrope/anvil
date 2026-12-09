@@ -45,6 +45,7 @@ type Querier interface {
 	GetAllSessionMessages(ctx context.Context, sessionID string) ([]Message, error)
 	GetBackgroundJob(ctx context.Context, id int64) (BackgroundJob, error)
 	GetBranchPath(ctx context.Context, leafID string) ([]GetBranchPathRow, error)
+	GetBranchPathIDs(ctx context.Context, leafID string) ([]string, error)
 	GetBranchPathTail(ctx context.Context, arg GetBranchPathTailParams) ([]GetBranchPathTailRow, error)
 	GetChiefSessionID(ctx context.Context) (string, error)
 	GetFileRead(ctx context.Context, arg GetFileReadParams) (ReadFile, error)
@@ -74,9 +75,11 @@ type Querier interface {
 	ListCloseBlockers(ctx context.Context, arg ListCloseBlockersParams) ([]int64, error)
 	ListInFlightAnswers(ctx context.Context, chiefSessionID string) ([]ListInFlightAnswersRow, error)
 	ListMessagesBySession(ctx context.Context, sessionID string) ([]Message, error)
+	ListMessagesBySessionAndType(ctx context.Context, arg ListMessagesBySessionAndTypeParams) ([]Message, error)
 	ListNewestMessagesBySession(ctx context.Context, arg ListNewestMessagesBySessionParams) ([]ListNewestMessagesBySessionRow, error)
 	ListOpenQuestions(ctx context.Context, chiefSessionID string) ([]ListOpenQuestionsRow, error)
 	ListPendingBackgroundCalls(ctx context.Context) ([]ListPendingBackgroundCallsRow, error)
+	ListPendingStarts(ctx context.Context, sessionID string) ([]ListPendingStartsRow, error)
 	ListPermissionDecisionsSince(ctx context.Context, createdAt int64) ([]PermissionDecision, error)
 	ListPinnedSessions(ctx context.Context) ([]Session, error)
 	ListRunningBackgroundJobs(ctx context.Context) ([]BackgroundJob, error)
@@ -105,7 +108,9 @@ type Querier interface {
 	RenameSession(ctx context.Context, arg RenameSessionParams) error
 	ReturnAnswer(ctx context.Context, arg ReturnAnswerParams) (int64, error)
 	SessionDeletionBlockers(ctx context.Context, sessionID string) (SessionDeletionBlockersRow, error)
+	SetBackgroundJobStart(ctx context.Context, arg SetBackgroundJobStartParams) error
 	SetSessionPin(ctx context.Context, arg SetSessionPinParams) error
+	SetSubagentCallStart(ctx context.Context, arg SetSubagentCallStartParams) error
 	SubagentHandleExists(ctx context.Context, arg SubagentHandleExistsParams) (int64, error)
 	TransferBackgroundJobs(ctx context.Context, arg TransferBackgroundJobsParams) error
 	UpdateMessage(ctx context.Context, arg UpdateMessageParams) error

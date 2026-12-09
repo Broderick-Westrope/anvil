@@ -203,7 +203,7 @@ func TestDispatch_ConcurrentPromptsAndJobEvents(t *testing.T) {
 	}
 	require.Contains(t, inputs.String(), "Job J01 completed")
 	require.Contains(t, inputs.String(), "Job J02 completed")
-	require.False(t, store.HasPending(sess.ID))
+	require.False(t, store.HasPending(sess.ID, nil))
 	requireNoDispatchLocks(t, a)
 }
 
@@ -273,7 +273,7 @@ func TestDispatch_RunWakeDeliversNotice(t *testing.T) {
 	store.JobCompleted(completedJob("J01", sess.ID), "")
 	_, err = a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, func() bool { return false })
 	require.ErrorIs(t, err, ErrWakeNotAllowed)
-	require.True(t, store.HasPending(sess.ID))
+	require.True(t, store.HasPending(sess.ID, nil))
 
 	res, err := a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
 	require.NoError(t, err)
@@ -283,7 +283,7 @@ func TestDispatch_RunWakeDeliversNotice(t *testing.T) {
 	last := prompts[0][len(prompts[0])-1]
 	require.Equal(t, fantasy.MessageRoleUser, last.Role)
 	require.Contains(t, textOf(last), "Job J01 completed")
-	require.False(t, store.HasPending(sess.ID))
+	require.False(t, store.HasPending(sess.ID, nil))
 
 	msgs, err := env.messages.List(t.Context(), sess.ID)
 	require.NoError(t, err)
@@ -316,16 +316,16 @@ func TestDispatch_RunWakeBudget(t *testing.T) {
 	complete(10)
 	_, err = a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
 	require.ErrorIs(t, err, ErrWakeNotAllowed)
-	require.True(t, store.HasPending(sess.ID))
+	require.True(t, store.HasPending(sess.ID, nil))
 
 	// A user run delivers the pending event and resets the budget.
 	_, err = a.Run(ctx, SessionAgentCall{SessionID: sess.ID, Prompt: "hi", NonInteractive: true})
 	require.NoError(t, err)
-	require.False(t, store.HasPending(sess.ID))
+	require.False(t, store.HasPending(sess.ID, nil))
 	complete(11)
 	_, err = a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
 	require.NoError(t, err)
-	require.False(t, store.HasPending(sess.ID))
+	require.False(t, store.HasPending(sess.ID, nil))
 }
 
 func TestDispatch_AHarnessResumeKeepsTheWakeBudget(t *testing.T) {
@@ -437,7 +437,7 @@ func TestDispatch_CancelSuppressesWakesUntilUserRun(t *testing.T) {
 	res, err := a.RunWake(ctx, SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
 	require.NoError(t, err)
 	require.NotNil(t, res)
-	require.False(t, store.HasPending(sess.ID))
+	require.False(t, store.HasPending(sess.ID, nil))
 }
 
 func TestDispatch_RunWakeBusy(t *testing.T) {

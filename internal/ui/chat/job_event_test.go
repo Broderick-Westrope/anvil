@@ -13,6 +13,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// formatNotice renders results and events as one notice, as delivery does.
+func formatNotice(results []jobevents.ChildResult, events []jobevents.Event, remaining int, now time.Time) string {
+	n := jobevents.Notice{Results: results, Remaining: remaining}
+	for _, e := range events {
+		n.AddEvent(e, now)
+	}
+	return n.Format()
+}
+
 func jobEventMessage(t *testing.T) *message.Message {
 	t.Helper()
 	now := time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC)
@@ -38,7 +47,7 @@ func jobEventMessage(t *testing.T) *message.Message {
 		ID:          "notice-1",
 		Role:        message.User,
 		MessageType: message.MessageTypeJobEvent,
-		Parts:       []message.ContentPart{message.TextContent{Text: jobevents.FormatNotice(nil, events, 1, now)}},
+		Parts:       []message.ContentPart{message.TextContent{Text: formatNotice(nil, events, 1, now)}},
 	}
 }
 
@@ -106,7 +115,7 @@ func TestJobEventMessageRendersChildResultsCollapsed(t *testing.T) {
 	t.Parallel()
 
 	sty := styles.TokyoNight()
-	text := jobevents.FormatNotice([]jobevents.ChildResult{{
+	text := formatNotice([]jobevents.ChildResult{{
 		Text: "- Subagent fixer-3a2f (fixer, \"Fix it\") completed:\n  All fixed.\n  subagent_id: fixer-3a2f",
 	}}, nil, 0, time.Now())
 	msg := &message.Message{
@@ -136,7 +145,7 @@ func TestChildResultIconShowsHowTheSubagentEnded(t *testing.T) {
 	for state, icon := range tests {
 		t.Run(state, func(t *testing.T) {
 			t.Parallel()
-			text := jobevents.FormatNotice([]jobevents.ChildResult{{
+			text := formatNotice([]jobevents.ChildResult{{
 				Text: "- Subagent fixer-3a2f (fixer, \"Fix it\") " + state + ":\n  Done.",
 			}}, nil, 0, time.Now())
 			msg := &message.Message{
@@ -154,7 +163,7 @@ func TestExpandedChildResultWrapsLongLines(t *testing.T) {
 	t.Parallel()
 
 	sty := styles.TokyoNight()
-	text := jobevents.FormatNotice([]jobevents.ChildResult{{
+	text := formatNotice([]jobevents.ChildResult{{
 		Text: "- Subagent fixer-3a2f (fixer, \"Fix it\") completed:\n  The first paragraph is far longer than the notice is wide, so it ends with the word omega.",
 	}}, nil, 0, time.Now())
 	msg := &message.Message{
@@ -184,7 +193,7 @@ func TestJobEventMessageChildResultHeaderShowsItsStateIcon(t *testing.T) {
 	for state, icon := range tests {
 		t.Run(state, func(t *testing.T) {
 			t.Parallel()
-			text := jobevents.FormatNotice([]jobevents.ChildResult{{
+			text := formatNotice([]jobevents.ChildResult{{
 				Text: "- Subagent fixer-3a2f (fixer, \"Fix it\") " + state + ":\n  Done.",
 			}}, nil, 0, time.Now())
 			msg := &message.Message{
@@ -200,7 +209,7 @@ func TestJobEventMessageChildResultHeaderShowsItsStateIcon(t *testing.T) {
 }
 
 func leadNoticeMessage() *message.Message {
-	text := jobevents.FormatNotice([]jobevents.ChildResult{
+	text := formatNotice([]jobevents.ChildResult{
 		{Kind: jobevents.ResultChild, Text: "- Subagent fixer-3a2f (\"Fix the bug\") completed:\n  Fixed it.\n  Recorded: nothing new"},
 		{Kind: jobevents.ResultQuestion, Text: "- Lead herdr-env-leak (\"HERDR env leak\", /build) asks, question q7:\n  Which branch should I push to?\n  main or the feature branch?"},
 		{Kind: jobevents.ResultUpdate, Text: "- You messaged tidy-docs: skip the windows path"},
@@ -236,7 +245,7 @@ func TestLeadQuestionNoticesShowInFullWhileResultsCollapse(t *testing.T) {
 func TestTheChiefsLeadResultsAreLabelledLead(t *testing.T) {
 	t.Parallel()
 	sty := styles.TokyoNight()
-	text := jobevents.FormatNotice([]jobevents.ChildResult{
+	text := formatNotice([]jobevents.ChildResult{
 		{Text: "- Subagent herdr-env-leak (lead, \"HERDR env leak\") completed:\n  Pushed the fix.\n  subagent_id: herdr-env-leak"},
 		{Text: "- Subagent tidy-docs (lead) failed:\n  No text output.\n  subagent_id: tidy-docs"},
 	}, nil, 0, time.Now())
@@ -275,4 +284,22 @@ func TestLeadQuestionHeaderFitsTheWidth(t *testing.T) {
 	got := ansi.Strip(leadQuestionHeader(&sty, `- Lead fix ("Fix CI") asks, question q7:`, 12))
 
 	require.Equal(t, `? Lead fix …`, got)
+}
+
+func TestACarriedNoticeShowsItsPreambleInFull(t *testing.T) {
+	t.Parallel()
+
+	sty := styles.TokyoNight()
+	text := jobevents.Notice{
+		Preamble: jobevents.CarriedPreamble,
+		Results:  []jobevents.ChildResult{{Text: "- Subagent fixer-3a2f completed:\n  All fixed."}},
+	}.Format()
+	msg := &message.Message{
+		ID: "notice-3", Role: message.User, MessageType: message.MessageTypeJobEvent,
+		Parts: []message.ContentPart{message.TextContent{Text: text}},
+	}
+	item := ExtractMessageItems(&sty, msg, nil, ToolItemOptions{}, nil)[0].(*JobEventMessageItem)
+
+	out := strings.Join(strings.Fields(ansi.Strip(item.Render(60))), " ")
+	require.Contains(t, out, jobevents.CarriedPreamble)
 }

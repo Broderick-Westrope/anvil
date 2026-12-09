@@ -48,6 +48,12 @@ type BackgroundJobEvent struct {
 	CreatedAt int64         `json:"created_at"`
 }
 
+type BackgroundStart struct {
+	SessionID string `json:"session_id"`
+	SourceID  string `json:"source_id"`
+	MessageID string `json:"message_id"`
+}
+
 type ChiefSession struct {
 	ID        int64  `json:"id"`
 	SessionID string `json:"session_id"`

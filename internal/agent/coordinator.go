@@ -92,6 +92,15 @@ type Coordinator interface {
 	// HoldWake records that a wake of sessionID was held before RunWake,
 	// such as by a draft, so the chief's pending questions show as held.
 	HoldWake(ctx context.Context, sessionID string)
+	// CarryResults gives the session's current branch, after the user
+	// moved to it, each finished background result its path started but
+	// doesn't hold, as one notice under the leaf, and returns the new
+	// leaf. On failure the leaf may still have moved, so it returns the
+	// leaf as it is.
+	CarryResults(ctx context.Context, sessionID string) (string, error)
+	// DeliverableNotices says which of the session's pending background
+	// notices its current branch may receive.
+	DeliverableNotices(ctx context.Context, sessionID string) (jobevents.Deliverable, error)
 	// SummarizeBranch summarizes the branch a user rewound from and stores
 	// the summary under the rewind target. See BranchSummaryRequest.
 	SummarizeBranch(ctx context.Context, req BranchSummaryRequest) (message.Message, error)
@@ -247,7 +256,13 @@ type Coordinator interface {
 }
 
 type coordinator struct {
-	admission    *admission
+	admission *admission
+	// carryFailed holds the sessions whose last carry at navigation, or
+	// the backstop after it, failed, until a turn gets through: the results
+	// it found are deliverable at the new leaf and would otherwise wake the
+	// session before the user types. A sync.Map, unlike the csync maps,
+	// works as a zero value, which the tests' bare coordinators rely on.
+	carryFailed  sync.Map
 	runningSteps *csync.Map[string, struct{}]
 	cfg          *config.ConfigStore
 	sessions     session.Service
@@ -770,11 +785,24 @@ func (c *coordinator) RunInput(ctx context.Context, sessionID, prompt string, in
 	state := &runState{}
 	input.Attachments = attachments
 	return c.admission.submit(ctx, sessionID, submission{prompt: prompt, input: input, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
+		// The turn's first step carries what a failed carry missed. The
+		// failure stays recorded until a turn gets through, so one that fails
+		// before its first step leaves the next to try.
+		_, carryFailed := c.carryFailed.Load(sessionID)
+		state.carryMissed = carryFailed
 		if selectionErr != nil {
 			return nil, selectionErr
 		}
 		ctx = context.WithValue(ctx, modelSelectionKey{}, modelSelection{large: largeSelection, small: smallSelection})
 		result, err := c.runOwned(ctx, sessionID, prompt, state, attachments)
+		switch {
+		case state.backstopFailed:
+			// A retry's backstop can fail too, losing the notice its first
+			// attempt left; the next turn looks again.
+			c.carryFailed.Store(sessionID, struct{}{})
+		case carryFailed && err == nil:
+			c.carryFailed.Delete(sessionID)
+		}
 		c.reportFailure(ctx, sessionID, err)
 		return result, err
 	}})
@@ -870,8 +898,60 @@ func (c *coordinator) runOwned(ctx context.Context, sessionID, prompt string, st
 	return c.resumeAfterTransientFailures(ctx, first, result, originalErr, run, c.networkWaiter(sessionID, endpoint, nil))
 }
 
+// CarryResults implements Coordinator. The leaf has already moved, so
+// after any failure the results the carry would have found are deliverable
+// there; the failure is recorded, while the session is still held, so no
+// wake delivers them before the user types and the next turn carries them.
+func (c *coordinator) CarryResults(ctx context.Context, sessionID string) (string, error) {
+	release, err := c.Hold(ctx, []string{sessionID})
+	if err != nil {
+		c.carryFailed.Store(sessionID, struct{}{})
+		return "", err
+	}
+	defer release()
+	leaf, err := c.carryUnderHold(ctx, sessionID)
+	if err != nil {
+		c.carryFailed.Store(sessionID, struct{}{})
+	} else {
+		c.carryFailed.Delete(sessionID)
+	}
+	return leaf, err
+}
+
+// carryUnderHold runs CarryResults' carry while the session is held.
+func (c *coordinator) carryUnderHold(ctx context.Context, sessionID string) (string, error) {
+	sess, err := c.sessions.Get(ctx, sessionID)
+	if err != nil {
+		return "", fmt.Errorf("get session %s: %w", sessionID, err)
+	}
+	if sess.LeafMessageID == "" {
+		return "", nil
+	}
+	// Queue results held from before a restart now rather than at the
+	// next adoption tick, so they're carried here instead of arriving
+	// after the user's next message.
+	c.AdoptBackgroundCalls(ctx)
+	path, err := c.messages.GetBranchPath(ctx, sess.LeafMessageID)
+	if err != nil {
+		return sess.LeafMessageID, fmt.Errorf("get branch path to %s: %w", sess.LeafMessageID, err)
+	}
+	leaf, _, err := c.noticeRouter().carry(ctx, sessionID, sess.LeafMessageID, path, true)
+	if leaf != sess.LeafMessageID {
+		c.refreshSession(sessionID)
+	}
+	return leaf, err
+}
+
+// DeliverableNotices implements Coordinator.
+func (c *coordinator) DeliverableNotices(ctx context.Context, sessionID string) (jobevents.Deliverable, error) {
+	return c.noticeRouter().deliverableAt(ctx, sessionID)
+}
+
 // RunWake implements Coordinator.
 func (c *coordinator) RunWake(ctx context.Context, sessionID string, eligible func() bool) (*fantasy.AgentResult, error) {
+	if _, failed := c.carryFailed.Load(sessionID); failed {
+		return nil, ErrWakeNotAllowed
+	}
 	if err := c.refuseRun(ctx, sessionID); err != nil {
 		return nil, err
 	}

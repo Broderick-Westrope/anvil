@@ -107,11 +107,11 @@ func TestHandOffSubagentJobs(t *testing.T) {
 		store.JobCompleted(shell.JobInfo{ID: autoID, SessionID: child}, "")
 
 		evicted = true
-		claimed, remaining := store.Claim(parent, 5)
+		claimed, remaining := store.Claim(parent, 5, nil)
 		require.Len(t, claimed, 1)
 		require.Equal(t, runningID, claimed[0].JobID)
 		require.Zero(t, remaining)
-		require.False(t, store.HasPending(child))
+		require.False(t, store.HasPending(child, nil))
 	})
 
 	t.Run("no jobs returns empty inventory", func(t *testing.T) {

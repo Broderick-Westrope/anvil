@@ -2,9 +2,7 @@ package agent
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -13,6 +11,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 )
 
@@ -33,95 +32,76 @@ const maxConsecutiveWakes = 3
 // failing beside ones that complete isn't stopped.
 const maxExemptWakes = 3
 
-// deliverNotices claims up to five pending notices for the session,
-// background subagent results and lead questions first, persists them as
-// one job_event message after parentID, and marks them delivered. A child
-// result or question is delivered only if its row (subagent_calls or
-// lead_questions) wins the claim in the same transaction, so no two
-// processes, and no restart, deliver it twice; one another process
-// delivered is dropped. On failure everything claimed is released for a
-// later step. It returns nil when nothing was delivered, and otherwise the
-// child sessions whose waking notices it delivered.
+// deliverNotices claims up to five pending notices for the session that
+// the branch ending at parentID may receive, background subagent results
+// and lead questions first, persists them as one job_event message after
+// parentID, and marks them delivered, as noticeRouter.store does. It
+// returns nil when nothing was delivered, and otherwise the child sessions
+// whose waking notices it delivered.
 func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID string) (*message.Message, []string, error) {
-	if a.jobEvents == nil {
+	if a.jobEvents == nil || !a.jobEvents.HasNotices(sessionID) {
 		return nil, nil, nil
 	}
-	results, events, remaining := a.jobEvents.ClaimNotices(sessionID, maxNoticesPerMessage)
+	router := a.noticeRouter()
+	branch, err := router.startsAt(ctx, sessionID, parentID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("find where background notices started: %w", err)
+	}
+	results, events, remaining := a.jobEvents.ClaimNotices(sessionID, maxNoticesPerMessage, branch.deliverable)
 	if len(results) == 0 && len(events) == 0 {
 		return nil, nil, nil
 	}
-	eventIDs := make([]string, 0, len(events))
-	for _, e := range events {
-		eventIDs = append(eventIDs, e.ID)
-	}
-	var noticeIDs, callIDs []string
-	var questionIDs []int64
-	for _, r := range results {
-		noticeIDs = append(noticeIDs, r.CallID)
-		switch r.Kind {
-		case jobevents.ResultChild:
-			callIDs = append(callIDs, r.CallID)
-		case jobevents.ResultQuestion:
-			questionIDs = append(questionIDs, r.QuestionID)
-		}
-	}
-	progress := false
-
-	var delivered []jobevents.ChildResult
-	var wonQuestions []int64
-	msg, err := a.messages.CreateClaimed(ctx, sessionID, message.CreateMessageParams{
-		Role:            message.User,
-		MessageType:     message.MessageTypeJobEvent,
-		ParentMessageID: parentID,
-	}, func(ctx context.Context, tx *sql.Tx) ([]message.ContentPart, error) {
-		wonCalls, err := a.sessions.ClaimSubagentNotices(ctx, tx, callIDs, time.Now())
-		if err != nil {
-			return nil, err
-		}
-		wonQuestions, err = a.sessions.ClaimQuestionNotices(ctx, tx, questionIDs, time.Now())
-		if err != nil {
-			return nil, err
-		}
-		delivered = slices.DeleteFunc(slices.Clone(results), func(r jobevents.ChildResult) bool {
-			switch r.Kind {
-			case jobevents.ResultChild:
-				return !slices.Contains(wonCalls, r.CallID)
-			case jobevents.ResultQuestion:
-				return !slices.Contains(wonQuestions, r.QuestionID)
-			}
-			return false
-		})
-		progress = slices.ContainsFunc(delivered, func(r jobevents.ChildResult) bool { return r.Wake == jobevents.WakeFree })
+	stored, err := router.store(ctx, sessionID, parentID, false, results, events, func(delivered []jobevents.ChildResult) []message.ContentPart {
 		if len(delivered) == 0 && len(events) == 0 {
-			return nil, nil
+			return nil
 		}
-		return []message.ContentPart{message.TextContent{Text: jobevents.FormatNotice(delivered, events, remaining, time.Now())}}, nil
+		return noticeParts(jobevents.Notice{Remaining: remaining}, nil, delivered, events, branch.start, time.Now())
 	})
-	if errors.Is(err, message.ErrNothingClaimed) {
-		// Another process delivered everything claimed.
-		a.jobEvents.SettleChildResults(noticeIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	if stored.msg == nil {
 		return nil, nil, nil
 	}
-	if err != nil {
-		a.jobEvents.ReleaseChildResults(noticeIDs)
-		a.jobEvents.Release(eventIDs)
-		return nil, nil, fmt.Errorf("failed to create job event message: %w", err)
-	}
-	a.jobEvents.SettleChildResults(noticeIDs)
-	a.jobEvents.MarkDelivered(eventIDs)
-	if progress {
+	if slices.ContainsFunc(stored.delivered, func(r jobevents.ChildResult) bool { return r.Wake == jobevents.WakeFree }) {
 		a.refillWakes(sessionID)
 	}
-	if len(wonQuestions) > 0 && a.onQuestionsChanged != nil {
-		a.onQuestionsChanged(ctx, wonQuestions)
+	if len(stored.questions) > 0 && a.onQuestionsChanged != nil {
+		a.onQuestionsChanged(ctx, stored.questions)
 	}
 	var wokeBy []string
-	for _, r := range delivered {
+	for _, r := range stored.delivered {
 		if r.Wake != jobevents.WakeNever && !slices.Contains(wokeBy, r.Source) {
 			wokeBy = append(wokeBy, r.Source)
 		}
 	}
-	return &msg, wokeBy, nil
+	return stored.msg, wokeBy, nil
+}
+
+// recordJobStart records toolMsgID, the message holding a successful tool
+// result, as where the job its call started began: a background task call,
+// or a bash command left running as a job. A notice then reaches only the
+// branches whose path holds it. Without a start, the notice goes to
+// whichever branch is current.
+func (a *sessionAgent) recordJobStart(ctx context.Context, sessionID, assistantID string, result message.ToolResult, toolMsgID string) {
+	var err error
+	switch result.Name {
+	case TaskToolName:
+		// A foreground call has no background row, so this does nothing.
+		err = a.sessions.SetSubagentCallStart(ctx, sessionID, session.AgentToolSessionID(assistantID, result.ToolCallID), toolMsgID)
+	case tools.BashToolName:
+		// A command that finished in the foreground has no ShellID, which
+		// records nothing.
+		var meta tools.BashResponseMetadata
+		if err := json.Unmarshal([]byte(result.Metadata), &meta); err != nil {
+			slog.Debug("Failed to decode bash metadata; its job has no start", "error", err)
+			return
+		}
+		err = a.sessions.SetBackgroundJobStart(ctx, sessionID, meta.ShellID, toolMsgID)
+	}
+	if err != nil {
+		slog.Warn("Failed to record where a background job started; its notice goes to the current branch", "error", err)
+	}
 }
 
 // refillWakes resets the session's wake budgets after a completed child

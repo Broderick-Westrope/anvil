@@ -802,8 +802,8 @@ func globalJobEvents() *jobevents.Store {
 // claims everything pending.
 func claimEventually(t *testing.T, store *jobevents.Store, sessionID string) []jobevents.Event {
 	t.Helper()
-	require.Eventually(t, func() bool { return store.HasPending(sessionID) }, slowRunnerTimeout, 10*time.Millisecond)
-	claimed, _ := store.Claim(sessionID, 100)
+	require.Eventually(t, func() bool { return store.HasPending(sessionID, nil) }, slowRunnerTimeout, 10*time.Millisecond)
+	claimed, _ := store.Claim(sessionID, 100, nil)
 	return claimed
 }
 
@@ -862,7 +862,7 @@ func TestJobOutputTool_Watch(t *testing.T) {
 		resp := runJobOutput(t, ctx, JobOutputParams{ShellID: bgShell.ID(), Pattern: `listening on :\d+`})
 		require.False(t, resp.IsError)
 		require.Contains(t, resp.Content, `Watching for "listening on :\d+"`)
-		require.False(t, store.HasPending(sessionID))
+		require.False(t, store.HasPending(sessionID, nil))
 
 		release("go")
 		claimed := claimEventually(t, store, sessionID)
@@ -880,7 +880,7 @@ func TestJobOutputTool_Watch(t *testing.T) {
 
 		require.False(t, runJobOutput(t, ctx, JobOutputParams{ShellID: bgShell.ID(), Pattern: "ready"}).IsError)
 		release("go")
-		require.Eventually(t, func() bool { return store.HasPending(sessionID) }, slowRunnerTimeout, 10*time.Millisecond)
+		require.Eventually(t, func() bool { return store.HasPending(sessionID, nil) }, slowRunnerTimeout, 10*time.Millisecond)
 
 		resp := runJobOutput(t, ctx, JobOutputParams{ShellID: bgShell.ID(), Wait: true, Pattern: "ready", TimeoutSeconds: 60})
 		require.False(t, resp.IsError)
@@ -905,7 +905,7 @@ func TestJobOutputTool_Watch(t *testing.T) {
 		// fires once the job has exited, since the completion covers it.
 		var claimed []jobevents.Event
 		require.Eventually(t, func() bool {
-			got, _ := store.Claim(sessionID, 100)
+			got, _ := store.Claim(sessionID, 100, nil)
 			claimed = append(claimed, got...)
 			return len(claimed) > 0
 		}, 10*time.Second, 10*time.Millisecond)
@@ -914,7 +914,7 @@ func TestJobOutputTool_Watch(t *testing.T) {
 		// The completion event is created after any match emitted while
 		// the job ran, so once it is claimed every match is in.
 		require.Eventually(t, func() bool {
-			got, _ := store.Claim(sessionID, 100)
+			got, _ := store.Claim(sessionID, 100, nil)
 			claimed = append(claimed, got...)
 			return slices.ContainsFunc(claimed, func(e jobevents.Event) bool { return e.Kind == jobevents.KindCompleted })
 		}, 10*time.Second, 10*time.Millisecond)

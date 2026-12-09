@@ -196,6 +196,41 @@ func (q *Queries) GetBranchPath(ctx context.Context, leafID string) ([]GetBranch
 	return items, nil
 }
 
+const getBranchPathIDs = `-- name: GetBranchPathIDs :many
+WITH RECURSIVE branch AS (
+    SELECT m.id, m.parent_message_id, 0 AS depth
+    FROM messages m WHERE m.id = ?1
+    UNION ALL
+    SELECT p.id, p.parent_message_id, b.depth + 1
+    FROM messages p JOIN branch b ON p.id = b.parent_message_id
+    WHERE b.depth < 10000
+)
+SELECT id FROM branch ORDER BY depth DESC
+`
+
+func (q *Queries) GetBranchPathIDs(ctx context.Context, leafID string) ([]string, error) {
+	rows, err := q.query(ctx, q.getBranchPathIDsStmt, getBranchPathIDs, leafID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getBranchPathTail = `-- name: GetBranchPathTail :many
 WITH RECURSIVE branch AS (
     SELECT m.id, m.session_id, m.role, m.parts, m.model, m.created_at, m.updated_at,
@@ -344,6 +379,53 @@ ORDER BY created_at ASC
 
 func (q *Queries) ListMessagesBySession(ctx context.Context, sessionID string) ([]Message, error) {
 	rows, err := q.query(ctx, q.listMessagesBySessionStmt, listMessagesBySession, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Message{}
+	for rows.Next() {
+		var i Message
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.Role,
+			&i.Parts,
+			&i.Model,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FinishedAt,
+			&i.Provider,
+			&i.ParentMessageID,
+			&i.MessageType,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMessagesBySessionAndType = `-- name: ListMessagesBySessionAndType :many
+SELECT id, session_id, role, parts, model, created_at, updated_at, finished_at, provider, parent_message_id, message_type
+FROM messages
+WHERE session_id = ? AND message_type = ?
+ORDER BY created_at ASC, rowid ASC
+`
+
+type ListMessagesBySessionAndTypeParams struct {
+	SessionID   string `json:"session_id"`
+	MessageType string `json:"message_type"`
+}
+
+func (q *Queries) ListMessagesBySessionAndType(ctx context.Context, arg ListMessagesBySessionAndTypeParams) ([]Message, error) {
+	rows, err := q.query(ctx, q.listMessagesBySessionAndTypeStmt, listMessagesBySessionAndType, arg.SessionID, arg.MessageType)
 	if err != nil {
 		return nil, err
 	}

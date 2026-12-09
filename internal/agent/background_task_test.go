@@ -44,7 +44,7 @@ func queuedResult(t *testing.T, store *jobevents.Store, parentID string) jobeven
 	t.Helper()
 	var got []jobevents.ChildResult
 	require.Eventually(t, func() bool {
-		got, _, _ = store.ClaimNotices(parentID, 5)
+		got, _, _ = store.ClaimNotices(parentID, 5, nil)
 		return len(got) > 0
 	}, 5*time.Second, time.Millisecond)
 	require.Len(t, got, 1)
@@ -167,7 +167,7 @@ func TestBackgroundTaskRunsInTheForegroundWhenTheSessionCantBeWoken(t *testing.T
 	first, rest, _ := strings.Cut(resp.Content, "\n")
 	require.Contains(t, first, "ran in the foreground")
 	require.Contains(t, rest, "done")
-	got, _, _ := store.ClaimNotices(parent.ID, 5)
+	got, _, _ := store.ClaimNotices(parent.ID, 5, nil)
 	require.Empty(t, got)
 }
 
@@ -292,7 +292,7 @@ func TestBackgroundEndWriteThatKeepsFailingIsRetriedByAdoption(t *testing.T) {
 	_, err := c.runSubAgent(t.Context(), backgroundParams(parent.ID, "call-1", agent))
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return len(c.RunningBackgroundTasks(parent.ID)) == 0 }, 10*time.Second, time.Millisecond)
-	got, _, _ := store.ClaimNotices(parent.ID, 5)
+	got, _, _ := store.ClaimNotices(parent.ID, 5, nil)
 	require.Empty(t, got, "nothing is delivered while the row says running")
 
 	c.AdoptBackgroundCalls(t.Context())

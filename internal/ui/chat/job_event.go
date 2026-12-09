@@ -164,6 +164,8 @@ func renderJobNotice(sty *styles.Styles, text string, width int, expanded, leads
 	var prose, question bool
 	for _, line := range noticeBody(text) {
 		switch {
+		case line == jobevents.CarriedPreamble:
+			out = append(out, sty.Tool.JobID.Render(ansi.Wrap(line, max(width, 1), "")))
 		case strings.HasPrefix(line, "- "):
 			question = noticeQuestionRe.MatchString(line)
 			prose = question || strings.HasPrefix(line, "- Subagent ")

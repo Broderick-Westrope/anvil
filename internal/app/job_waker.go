@@ -47,6 +47,9 @@ type jobWaker struct {
 type wakeAgent interface {
 	RunWake(ctx context.Context, sessionID string, eligible func() bool) (*fantasy.AgentResult, error)
 	HoldWake(ctx context.Context, sessionID string)
+	// DeliverableNotices says which of the session's notices its current
+	// branch may receive.
+	DeliverableNotices(ctx context.Context, sessionID string) (jobevents.Deliverable, error)
 }
 
 type sessionGetter interface {
@@ -191,13 +194,21 @@ func (w *jobWaker) eligible(sessionID string) bool {
 }
 
 // hasWakingNotice reports whether the session has a pending notice that
-// may wake it.
-func (w *jobWaker) hasWakingNotice(sessionID string) bool {
+// may wake it and that its current branch may receive.
+func (w *jobWaker) hasWakingNotice(ctx context.Context, runner wakeAgent, sessionID string) bool {
 	if w.store.Holding(sessionID) {
 		// Nothing can be delivered yet; completing the result signals.
 		return false
 	}
-	return w.store.HasWakingResult(sessionID) || (w.shellWakes.Load() && w.store.HasPending(sessionID))
+	if !w.store.HasNotices(sessionID) {
+		return false
+	}
+	deliverable, err := runner.DeliverableNotices(ctx, sessionID)
+	if err != nil {
+		slog.Debug("Failed to find which background notices a session's branch may receive", "session_id", sessionID, "error", err)
+		return false
+	}
+	return w.store.HasWakingResult(sessionID, deliverable) || (w.shellWakes.Load() && w.store.HasPending(sessionID, deliverable))
 }
 
 // heldByComposer tells the agent when the composer of open sessionID, by
@@ -238,7 +249,7 @@ func (w *jobWaker) check(ctx context.Context, sessionID string) {
 		slog.Debug("Failed to load session for job wake", "session_id", sessionID, "error", err)
 		return
 	}
-	if !sess.Conversational() || !w.hasWakingNotice(sessionID) {
+	if !sess.Conversational() || !w.hasWakingNotice(ctx, wakeAgent, sessionID) {
 		return
 	}
 

@@ -55,6 +55,8 @@ func (*composerWorkspace) AnnotateCommands(cmds []commands.CustomCommand) []comm
 
 func (*composerWorkspace) MoveLeaf(context.Context, string, string) error { return nil }
 
+func (*composerWorkspace) AgentCarryResults(context.Context, string) (string, error) { return "", nil }
+
 func (*composerWorkspace) GetSession(_ context.Context, id string) (session.Session, error) {
 	return session.Session{ID: id}, nil
 }

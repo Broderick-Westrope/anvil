@@ -37,6 +37,10 @@ type turn struct {
 	runID        string
 	// parentSessionID is set for subagent sessions.
 	parentSessionID string
+	// path, set only for a retry or the turn after a failed carry, is the
+	// full branch path the turn started from. The first step carries the
+	// background results it started but doesn't hold, then clears it.
+	path []message.Message
 
 	// genCtx is the request context. persistCtx survives cancellation and
 	// is used for persistence that must succeed even when the request is
@@ -260,6 +264,26 @@ func (t *turn) start(ctx context.Context, msgs []message.Message) ([]message.Mes
 	return msgs, true, nil
 }
 
+// carryMissedResults, at the turn's first step, writes after the leaf a
+// carried notice of the background results the turn's path started but
+// doesn't hold: ones a carry at navigation missed, or whose notice fell
+// off the path when a retry moved the leaf back. It returns nil when there
+// were none, or on later steps. It's a backstop, so a failure is logged
+// rather than failing the turn.
+func (t *turn) carryMissedResults(ctx context.Context) *message.Message {
+	if t.path == nil {
+		return nil
+	}
+	path := t.path
+	t.path = nil
+	_, carried, err := t.a.noticeRouter().carry(ctx, t.call.SessionID, t.currentLeaf(), path, false)
+	if err != nil {
+		slog.Warn("Failed to carry background results the branch missed", "session_id", t.call.SessionID, "error", err)
+		t.call.state.backstopFailed = true
+	}
+	return carried
+}
+
 func (t *turn) streamCall(history []fantasy.Message, files []fantasy.FilePart) fantasy.AgentStreamCall {
 	call := t.call
 	// Don't send MaxOutputTokens if 0. Some providers (e.g. LM Studio)
@@ -328,15 +352,23 @@ func (t *turn) prepareStep(callContext context.Context, options fantasy.PrepareS
 	prepared.Tools = t.stepTools(a.tools.Copy())
 
 	if a.jobEvents != nil {
+		// Each notice goes under the one before, so what's stored is what's
+		// sent.
+		inject := func(msg *message.Message) {
+			t.setLeaf(msg.ID)
+			aiMessages := msg.ToAIMessage()
+			t.injected.add(options.Messages, aiMessages...)
+			prepared.Messages = append(prepared.Messages, aiMessages...)
+		}
+		if carried := t.carryMissedResults(callContext); carried != nil {
+			inject(carried)
+		}
 		noticeMsg, _, deliverErr := a.deliverNotices(callContext, t.call.SessionID, t.currentLeaf())
 		if deliverErr != nil {
 			return callContext, prepared, deliverErr
 		}
 		if noticeMsg != nil {
-			t.setLeaf(noticeMsg.ID)
-			aiMessages := noticeMsg.ToAIMessage()
-			t.injected.add(options.Messages, aiMessages...)
-			prepared.Messages = append(prepared.Messages, aiMessages...)
+			inject(noticeMsg)
 		}
 	}
 	if err := t.deliverSteers(callContext, options.Messages, &prepared); err != nil {
@@ -583,6 +615,7 @@ func (t *turn) onToolResult(result fantasy.ToolResultContent) error {
 	t.leaf = toolMsg.ID
 	if t.a.jobEvents != nil && !toolResult.IsError {
 		t.a.observeJobResult(result.ToolName, toolResult.Metadata)
+		t.a.recordJobStart(t.persistCtx, t.assistant.SessionID, t.assistant.ID, toolResult, toolMsg.ID)
 	}
 	return nil
 }

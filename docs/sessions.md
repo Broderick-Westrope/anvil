@@ -131,7 +131,7 @@ All three entry points use the same navigation and send flow:
 - **Shift+B:** press **Tab** to focus the root chat, select a user or assistant message with
   **↑/↓** or **j/k**, then press **Shift+B**. Lowercase **b** pages up.
 - **`/branch`:** choose a user message from the current conversation path.
-- **`/tree`:** choose a user or assistant message from the session tree, including other branches.
+- **`/tree`:** choose a message from the session tree, including other branches.
 
 ### Choose a starting point
 
@@ -141,6 +141,7 @@ Anvil stops any running reply before navigating, then focuses the composer.
 | --------------- | --------------------------------------------------------------------------------------- |
 | User message    | Moves to its parent and prefills the prompt for editing.                                 |
 | Assistant reply | Moves to that reply so the next message continues after it. The composer stays unchanged. |
+| Notice or summary | Moves onto it, so the next message follows it. The composer stays unchanged. |
 
 Selecting the first user message starts an empty path in the same session.
 User prefill replaces the composer with the original message: raw Markdown and line breaks are preserved,
@@ -169,6 +170,22 @@ return to it and send or clear it before choosing another branch point.
 > The saved pre-branch draft is in memory only. Recover it before quitting; restarting cannot restore it.
 > The normal quit confirmation warns when a nonempty saved draft would be lost, but the pinned-session
 > quit dialog does not show that warning. Branching and returning never roll back files or undo tool effects.
+
+### Background results on branches
+
+A background subagent's result, or a background command's completion, belongs to the branches that started
+it: the ones whose conversation holds the tool call that launched it.
+
+- A result whose job was started only on another branch waits there. It doesn't land on the branch you're
+  on, and it doesn't wake the agent.
+- When you move to a branch that started a job, Anvil adds the results it's missing as one notice under the
+  point you moved to, before you type: results that reached another branch, and ones that waited for this
+  one. The notice opens with "These results reached another branch of this conversation…". Moving never
+  wakes the agent; it reads them with your next message.
+- Returning to the same point reuses that notice instead of adding another.
+- A command you set a watch on (`job_output` with a pattern) reports to whichever branch you're on, since
+  the watch asked for it there.
+- If Anvil can't add the notice, it says so in the status bar and the results arrive with your next message.
 
 ### Summarize the branch you left
 

@@ -133,7 +133,7 @@ func TestJobEvents_CompletionVisibleInLaterSteps(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, jobEventMsgs)
-	require.False(t, store.HasPending(sess.ID))
+	require.False(t, store.HasPending(sess.ID, nil))
 }
 
 func TestJobEvents_ObservedCompletionNotNotified(t *testing.T) {
@@ -190,7 +190,7 @@ func TestJobEvents_ObservedCompletionNotNotified(t *testing.T) {
 			for step, prompt := range model.prompts {
 				require.Empty(t, notices(prompt), "step %d", step)
 			}
-			require.False(t, store.HasPending(sess.ID))
+			require.False(t, store.HasPending(sess.ID, nil))
 		})
 	}
 }
@@ -242,7 +242,7 @@ func TestJobEvents_ObservedMatchNotNotified(t *testing.T) {
 			} else {
 				require.Empty(t, got)
 			}
-			require.False(t, store.HasPending(sess.ID))
+			require.False(t, store.HasPending(sess.ID, nil))
 		})
 	}
 }
@@ -346,7 +346,7 @@ func TestJobEvents_CreateFailureLeavesEventsPending(t *testing.T) {
 	a := jobEventsAgent(env, failingJobEventMessages{env.messages}, model, store, tool)
 	err = runJobEventsSession(t, a, sess.ID)
 	require.ErrorIs(t, err, errJobEventCreate)
-	require.True(t, store.HasPending(sess.ID))
+	require.True(t, store.HasPending(sess.ID, nil))
 }
 
 func TestJobEvents_HandedOffJobNotifiesNewOwner(t *testing.T) {
@@ -406,7 +406,7 @@ func TestJobEvents_CancelKeepsPendingEvents(t *testing.T) {
 
 	require.Error(t, runJobEventsSession(t, a, sess.ID))
 	require.Len(t, model.prompts, 1)
-	require.True(t, store.HasPending(sess.ID))
+	require.True(t, store.HasPending(sess.ID, nil))
 
 	// The next run delivers the event at its first step.
 	next := &scriptedModel{}
@@ -415,5 +415,5 @@ func TestJobEvents_CancelKeepsPendingEvents(t *testing.T) {
 	got := notices(next.prompts[0])
 	require.Len(t, got, 1)
 	require.Contains(t, got[0], "Job J01 completed")
-	require.False(t, store.HasPending(sess.ID))
+	require.False(t, store.HasPending(sess.ID, nil))
 }

@@ -27,6 +27,18 @@ type fakeWakeAgent struct {
 	tries  []string
 	wakes  []string
 	holds  []string
+	// heldFor are sources held for another branch.
+	heldFor map[string]struct{}
+}
+
+func (f *fakeWakeAgent) DeliverableNotices(context.Context, string) (jobevents.Deliverable, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	heldFor := f.heldFor
+	return func(id string) bool {
+		_, held := heldFor[id]
+		return !held
+	}, nil
 }
 
 func (f *fakeWakeAgent) HoldWake(_ context.Context, sessionID string) {
@@ -58,7 +70,7 @@ func (f *fakeWakeAgent) RunWake(_ context.Context, sessionID string, eligible fu
 		return nil, f.err
 	}
 	f.wakes = append(f.wakes, sessionID)
-	events, _ := f.store.Claim(sessionID, 100)
+	events, _ := f.store.Claim(sessionID, 100, nil)
 	ids := make([]string, 0, len(events))
 	for _, e := range events {
 		ids = append(ids, e.ID)
@@ -393,6 +405,10 @@ func (p *pausedWakeAgent) RunWake(ctx context.Context, _ string, _ func() bool) 
 
 func (*pausedWakeAgent) HoldWake(context.Context, string) {}
 
+func (*pausedWakeAgent) DeliverableNotices(context.Context, string) (jobevents.Deliverable, error) {
+	return nil, nil
+}
+
 func TestJobWaker_ShutdownCancelsWakeBlockedBehindPause(t *testing.T) {
 	t.Parallel()
 	f := newWakerFixture(t)
@@ -439,6 +455,18 @@ func TestJobWaker_ChildResultWakesWithShellWakesOff(t *testing.T) {
 
 	tries, _ := f.checkNow(t, topSession)
 	require.Equal(t, 1, tries)
+}
+
+func TestJobWaker_AHeldResultDoesNotWake(t *testing.T) {
+	t.Parallel()
+	f := newWakerFixture(t)
+	f.agent.heldFor = map[string]struct{}{"c1": {}, "J-top": {}}
+	f.waker.SetComposerState(topSession, true, false, false)
+	f.store.AddChildResult(jobevents.ChildResult{CallID: "c1", SessionID: topSession, Text: "done", Wake: jobevents.WakeFree})
+	f.complete("J-top", topSession)
+
+	tries, _ := f.checkNow(t, topSession)
+	require.Zero(t, tries)
 }
 
 func TestJobWaker_NonWakingChildResultWaits(t *testing.T) {

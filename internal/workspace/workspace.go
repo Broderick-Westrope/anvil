@@ -204,6 +204,11 @@ type Workspace interface {
 	// AgentBranchSummarizers lists the agents that can summarize branches,
 	// the built-in first.
 	AgentBranchSummarizers() []string
+	// AgentCarryResults gives the session's current branch, after the
+	// user moved to it, the background results its path started but
+	// doesn't hold, as one notice under the leaf, and returns the new
+	// leaf. On failure it returns the leaf as it is, if known.
+	AgentCarryResults(ctx context.Context, sessionID string) (string, error)
 	// AgentBranchWorthSummarizing reports whether rewinding from fromLeaf
 	// to target leaves anything a summary could say.
 	AgentBranchWorthSummarizing(ctx context.Context, fromLeaf, target string) (bool, error)

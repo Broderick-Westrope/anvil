@@ -258,13 +258,19 @@ func (o observation) covers(e *Event) bool {
 	return false
 }
 
-// Claim takes up to limit of the session's pending events, oldest first,
-// for delivery. remaining is the number of the session's pending events
-// left behind. With persistence, persisted events are also claimed in
-// the database, and only those this process wins are returned, so two
-// processes never deliver the same event.
-func (s *Store) Claim(sessionID string, limit int) (claimed []Event, remaining int) {
-	claimed, remaining = s.claimLocal(sessionID, limit)
+// Claim takes up to limit of the session's deliverable pending events,
+// oldest first, for delivery. remaining is the number of the session's
+// deliverable pending events left behind. With persistence, persisted
+// events are also claimed in the database, and only those this process
+// wins are returned, so two processes never deliver the same event.
+func (s *Store) Claim(sessionID string, limit int, deliverable Deliverable) (claimed []Event, remaining int) {
+	return s.claim(sessionID, limit, deliverable, false)
+}
+
+// claim is Claim, or with carry, takes only the completions deliverable
+// allows, watched or not, and leaves the rest as it is.
+func (s *Store) claim(sessionID string, limit int, deliverable Deliverable, carry bool) (claimed []Event, remaining int) {
+	claimed, remaining = s.claimLocal(sessionID, limit, deliverable, carry)
 	p := s.persist.Load()
 	if p == nil || len(claimed) == 0 {
 		return claimed, remaining
@@ -315,7 +321,7 @@ func (s *Store) findLocked(id string) *Event {
 	return nil
 }
 
-func (s *Store) claimLocal(sessionID string, limit int) (claimed []Event, remaining int) {
+func (s *Store) claimLocal(sessionID string, limit int, deliverable Deliverable, carry bool) (claimed []Event, remaining int) {
 	s.mu.Lock()
 	now := s.now()
 	s.pruneEventsLocked(now)
@@ -358,6 +364,12 @@ func (s *Store) claimLocal(sessionID string, limit int) (claimed []Event, remain
 			s.settleLocked(e, StateSuperseded, now)
 			continue
 		}
+		if carry && (e.Kind != KindCompleted || !deliverable.allows(e.JobID)) {
+			continue
+		}
+		if !carry && s.heldLocked(e, deliverable) {
+			continue
+		}
 		if len(claimed) >= limit {
 			remaining++
 			continue
@@ -366,6 +378,15 @@ func (s *Store) claimLocal(sessionID string, limit int) (claimed []Event, remain
 		claimed = append(claimed, *e)
 	}
 	return claimed, remaining
+}
+
+// heldLocked reports whether e is held for another branch: a completion
+// deliverable rejects, of a job with no watch. A watch, set from any
+// branch, promised whichever branch set it a notice of matches and of the
+// exit, and job tools see a job from every branch, so a watched job,
+// whose events include every match, reports to the current one.
+func (s *Store) heldLocked(e *Event, deliverable Deliverable) bool {
+	return e.Kind == KindCompleted && !deliverable.allows(e.JobID) && s.watchGens[e.JobID] == 0
 }
 
 // MarkDelivered marks claimed events as delivered.
@@ -403,8 +424,9 @@ func (s *Store) Release(ids []string) {
 	}
 }
 
-// HasPending reports whether the session owns any pending event.
-func (s *Store) HasPending(sessionID string) bool {
+// HasPending reports whether the session owns any deliverable pending
+// event.
+func (s *Store) HasPending(sessionID string, deliverable Deliverable) bool {
 	s.mu.Lock()
 	var pending []*Event
 	var jobIDs []string
@@ -421,7 +443,7 @@ func (s *Store) HasPending(sessionID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, e := range pending {
-		if e.State == StatePending && owners[e.JobID].sessionID(e) == sessionID {
+		if e.State == StatePending && owners[e.JobID].sessionID(e) == sessionID && !s.heldLocked(e, deliverable) {
 			return true
 		}
 	}

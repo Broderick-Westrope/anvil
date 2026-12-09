@@ -301,12 +301,92 @@ func (q *Queries) ListPendingBackgroundCalls(ctx context.Context) ([]ListPending
 	return items, nil
 }
 
+const listPendingStarts = `-- name: ListPendingStarts :many
+SELECT background_starts.source_id, background_starts.message_id
+FROM background_starts
+WHERE background_starts.session_id = ?
+  AND NOT EXISTS (
+    SELECT 1 FROM subagent_calls
+    WHERE subagent_calls.id = background_starts.source_id AND subagent_calls.notified_at IS NOT NULL
+  )
+`
+
+type ListPendingStartsRow struct {
+	SourceID  string `json:"source_id"`
+	MessageID string `json:"message_id"`
+}
+
+func (q *Queries) ListPendingStarts(ctx context.Context, sessionID string) ([]ListPendingStartsRow, error) {
+	rows, err := q.query(ctx, q.listPendingStartsStmt, listPendingStarts, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPendingStartsRow{}
+	for rows.Next() {
+		var i ListPendingStartsRow
+		if err := rows.Scan(&i.SourceID, &i.MessageID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markChildCostRolledUp = `-- name: MarkChildCostRolledUp :exec
 UPDATE sessions SET cost_rolled_up = cost WHERE id = ?
 `
 
 func (q *Queries) MarkChildCostRolledUp(ctx context.Context, id string) error {
 	_, err := q.exec(ctx, q.markChildCostRolledUpStmt, markChildCostRolledUp, id)
+	return err
+}
+
+const setBackgroundJobStart = `-- name: SetBackgroundJobStart :exec
+INSERT INTO background_starts (session_id, source_id, message_id)
+SELECT ?1, ?2, ?3
+WHERE EXISTS (SELECT 1 FROM background_jobs WHERE background_jobs.id = ?4 AND background_jobs.session_id = ?1)
+ON CONFLICT (session_id, source_id) DO UPDATE SET message_id = excluded.message_id
+`
+
+type SetBackgroundJobStartParams struct {
+	SessionID string `json:"session_id"`
+	JobID     string `json:"job_id"`
+	MessageID string `json:"message_id"`
+	JobKey    int64  `json:"job_key"`
+}
+
+func (q *Queries) SetBackgroundJobStart(ctx context.Context, arg SetBackgroundJobStartParams) error {
+	_, err := q.exec(ctx, q.setBackgroundJobStartStmt, setBackgroundJobStart,
+		arg.SessionID,
+		arg.JobID,
+		arg.MessageID,
+		arg.JobKey,
+	)
+	return err
+}
+
+const setSubagentCallStart = `-- name: SetSubagentCallStart :exec
+INSERT INTO background_starts (session_id, source_id, message_id)
+SELECT ?1, ?2, ?3
+WHERE EXISTS (SELECT 1 FROM subagent_calls WHERE subagent_calls.id = ?2 AND subagent_calls.background = 1)
+ON CONFLICT (session_id, source_id) DO UPDATE SET message_id = excluded.message_id
+`
+
+type SetSubagentCallStartParams struct {
+	SessionID string `json:"session_id"`
+	CallID    string `json:"call_id"`
+	MessageID string `json:"message_id"`
+}
+
+func (q *Queries) SetSubagentCallStart(ctx context.Context, arg SetSubagentCallStartParams) error {
+	_, err := q.exec(ctx, q.setSubagentCallStartStmt, setSubagentCallStart, arg.SessionID, arg.CallID, arg.MessageID)
 	return err
 }
 

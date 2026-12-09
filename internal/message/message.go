@@ -66,18 +66,28 @@ type Service interface {
 	// claim returns no parts, or fails, the transaction rolls back and
 	// nothing is created; no parts returns ErrNothingClaimed.
 	CreateClaimed(ctx context.Context, sessionID string, params CreateMessageParams, claim ClaimFunc) (Message, error)
+	// CreateClaimedAtLeaf is CreateClaimed under leaf, only if the
+	// session's leaf is still leaf, checked in the same transaction; it
+	// returns ErrLeafMoved otherwise, and the claim rolls back.
+	CreateClaimedAtLeaf(ctx context.Context, sessionID, leaf string, params CreateMessageParams, claim ClaimFunc) (Message, error)
 	Update(ctx context.Context, message Message) error
 	Get(ctx context.Context, id string) (Message, error)
 	List(ctx context.Context, sessionID string) ([]Message, error)
 	// ListNewest returns the newest limit messages of sessionID, oldest
 	// first, and how many older ones it left out.
 	ListNewest(ctx context.Context, sessionID string, limit int64) (msgs []Message, skipped int, err error)
+	// ListByType returns the session's messages of type typ, oldest
+	// first.
+	ListByType(ctx context.Context, sessionID string, typ MessageType) ([]Message, error)
 	ListUserMessages(ctx context.Context, sessionID string) ([]Message, error)
 	ListUserMessagesByWorkingDir(ctx context.Context, workingDir string) ([]Message, error)
 	Delete(ctx context.Context, id string) error
 	DeleteSessionMessages(ctx context.Context, sessionID string) error
 	GetBranchPath(ctx context.Context, leafMessageID string) ([]Message, error)
 	GetBranchPathTail(ctx context.Context, leafMessageID string, limit int64) ([]Message, error)
+	// GetBranchPathIDs returns the IDs of the branch ending at
+	// leafMessageID, oldest first, without loading the messages.
+	GetBranchPathIDs(ctx context.Context, leafMessageID string) ([]string, error)
 	GetChildren(ctx context.Context, messageID string) ([]Message, error)
 	GetAllSessionMessages(ctx context.Context, sessionID string) ([]Message, error)
 
@@ -364,6 +374,11 @@ func (s *service) AppendToLeaf(ctx context.Context, sessionID string, params Cre
 
 func (s *service) CreateClaimed(ctx context.Context, sessionID string, params CreateMessageParams, claim ClaimFunc) (Message, error) {
 	return s.create(ctx, sessionID, leafAny, params, claim)
+}
+
+func (s *service) CreateClaimedAtLeaf(ctx context.Context, sessionID, leaf string, params CreateMessageParams, claim ClaimFunc) (Message, error) {
+	params.ParentMessageID = leaf
+	return s.create(ctx, sessionID, leafMustBeParent, params, claim)
 }
 
 // create inserts the message and advances the session's leaf to it,
@@ -713,6 +728,21 @@ func (s *service) Get(ctx context.Context, id string) (Message, error) {
 	return s.fromDBItem(dbMessage)
 }
 
+func (s *service) ListByType(ctx context.Context, sessionID string, typ MessageType) ([]Message, error) {
+	dbMessages, err := s.q.ListMessagesBySessionAndType(ctx, db.ListMessagesBySessionAndTypeParams{SessionID: sessionID, MessageType: string(typ)})
+	if err != nil {
+		return nil, fmt.Errorf("list %s messages of %s: %w", typ, sessionID, err)
+	}
+	messages := make([]Message, len(dbMessages))
+	for i, dbMessage := range dbMessages {
+		messages[i], err = s.fromDBItem(dbMessage)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return messages, nil
+}
+
 func (s *service) List(ctx context.Context, sessionID string) ([]Message, error) {
 	dbMessages, err := s.q.ListMessagesBySession(ctx, sessionID)
 	if err != nil {
@@ -789,6 +819,14 @@ func (s *service) GetBranchPath(ctx context.Context, leafMessageID string) ([]Me
 		}
 	}
 	return messages, nil
+}
+
+func (s *service) GetBranchPathIDs(ctx context.Context, leafMessageID string) ([]string, error) {
+	ids, err := s.q.GetBranchPathIDs(ctx, leafMessageID)
+	if err != nil {
+		return nil, fmt.Errorf("get branch path IDs to %s: %w", leafMessageID, err)
+	}
+	return ids, nil
 }
 
 // GetBranchPathTail returns at most limit messages of the branch
@@ -879,6 +917,7 @@ const (
 	mcpToggleType           partType = "mcp_toggle"
 	workflowRunType         partType = "workflow_run"
 	injectionType           partType = "injection"
+	noticeSourcesType       partType = "notice_sources"
 )
 
 type partWrapper struct {
@@ -923,6 +962,8 @@ func marshalParts(parts []ContentPart) ([]byte, error) {
 			typ = workflowRunType
 		case InjectionContent:
 			typ = injectionType
+		case NoticeSourcesContent:
+			typ = noticeSourcesType
 		default:
 			return nil, fmt.Errorf("unknown part type: %T", part)
 		}
@@ -959,6 +1000,7 @@ var partDecoders = map[partType]func(json.RawMessage) (ContentPart, error){
 	mcpToggleType:           decodePart[MCPToggleContent],
 	workflowRunType:         decodePart[WorkflowRunContent],
 	injectionType:           decodePart[InjectionContent],
+	noticeSourcesType:       decodePart[NoticeSourcesContent],
 }
 
 func decodePart[T ContentPart](data json.RawMessage) (ContentPart, error) {
