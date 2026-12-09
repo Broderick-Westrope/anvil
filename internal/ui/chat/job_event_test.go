@@ -267,3 +267,12 @@ func TestTheChiefsLeadResultsAreLabelledLead(t *testing.T) {
 		})
 	}
 }
+
+func TestLeadQuestionHeaderFitsTheWidth(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+
+	got := ansi.Strip(leadQuestionHeader(&sty, `- Lead fix ("Fix CI") asks, question q7:`, 12))
+
+	require.Equal(t, `? Lead fix …`, got)
+}
