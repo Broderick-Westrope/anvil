@@ -496,18 +496,73 @@ func TestABackstopCopyAndADeliveryInOneStepStayOnTheStoredPath(t *testing.T) {
 
 func TestANoticeDoesNotRecordAWatchMatchAsASource(t *testing.T) {
 	t.Parallel()
-	info := completedJob("00C", "s")
-	events := []jobevents.Event{
-		{JobID: "00C", Kind: jobevents.KindMatched, Line: "ready", Info: info},
-		{JobID: "00C", Kind: jobevents.KindCompleted, Info: info},
-	}
+	f := newNoticeFixture(t)
+	job := completedJob("00C", f.session)
+	f.store.WatchReplaced("00C", 1)
+	f.store.PatternMatched(job, 1, "ready")
+	f.store.JobCompleted(job, "")
 
-	parts := noticeParts(jobevents.Notice{}, false, nil, nil, events, func(string) string { return "start" }, time.Now())
+	prompts := f.run(t, "carry on", &scriptedModel{})
 
-	require.Contains(t, parts[0].(message.TextContent).Text, "matching your watch")
-	sources := parts[1].(message.NoticeSourcesContent)
+	require.Contains(t, notices(prompts[0])[0], "matching your watch")
+	msgs, err := f.env.messages.ListByType(t.Context(), f.session, message.MessageTypeJobEvent)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	sources, _ := msgs[0].NoticeSources()
 	require.Len(t, sources.Sources, 1, "a match is live progress, never copied to another branch")
 	require.Contains(t, sources.Sources[0].Text, "completed")
+}
+
+func TestACarryThatLosesTheClaimWritesNothing(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	f.moveTo(t, f.beforeA)
+	f.finish()
+	tx, err := f.env.conn.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	_, err = f.env.sessions.ClaimSubagentNotices(t.Context(), tx, []string{f.callID}, time.Now())
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+	f.moveTo(t, f.afterA)
+	before := f.messageCount(t)
+
+	require.Equal(t, f.afterA, f.carry(t), "another process delivered it")
+	require.Equal(t, before, f.messageCount(t))
+	prompts := f.run(t, "next", &scriptedModel{})
+	require.Empty(t, childResultNotices(prompts[0]), "nor is it delivered twice later")
+}
+
+func TestARetryCarriesTheNoticeItsFirstAttemptLeftBehind(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	f.finish()
+	f.run(t, "turn C", &scriptedModel{})
+	msgs, err := f.env.messages.ListByType(t.Context(), f.session, message.MessageTypeJobEvent)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	accepted := msgs[0].ParentMessageID
+
+	prompts := f.runWith(t, SessionAgentCall{Prompt: "turn C", state: &runState{acceptedUserID: accepted}}, f.env.messages, &scriptedModel{})
+
+	got := childResultNotices(prompts[0])
+	require.Len(t, got, 1, "the retried request holds it once")
+	require.Contains(t, got[0], "found it")
+}
+
+func TestAStartBeforeACompactionIsCarried(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	compaction, err := f.env.messages.Create(t.Context(), f.session, message.CreateMessageParams{
+		Role: message.User, MessageType: message.MessageTypeCompaction, ParentMessageID: f.afterA,
+		Parts: []message.ContentPart{message.CompactionContent{Summary: "earlier work", FirstKeptEntryID: f.afterA}},
+	})
+	require.NoError(t, err)
+	f.moveTo(t, f.beforeA)
+	f.finish()
+	f.moveTo(t, compaction.ID)
+
+	notice := f.carriedNotice(t, f.carry(t))
+	require.Contains(t, notice.Content().Text, "found it")
 }
 
 // pathlessMessages fails to read a branch path.
