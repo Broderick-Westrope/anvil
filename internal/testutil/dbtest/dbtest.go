@@ -4,6 +4,7 @@ package dbtest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -51,10 +52,7 @@ func migratedTemplate() ([]byte, error) {
 	}
 	snapshot := filepath.Join(dir, "template.db")
 	_, err = conn.ExecContext(ctx, "VACUUM INTO ?", snapshot)
-	if releaseErr := db.Release(dir); err == nil {
-		err = releaseErr
-	}
-	if err != nil {
+	if err := errors.Join(err, db.Release(dir)); err != nil {
 		return nil, fmt.Errorf("snapshot migrated database: %w", err)
 	}
 	return os.ReadFile(snapshot)

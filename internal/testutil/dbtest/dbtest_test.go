@@ -1,7 +1,10 @@
 package dbtest_test
 
 import (
+	"bytes"
 	"database/sql"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/db"
@@ -60,4 +63,14 @@ func version(t *testing.T, conn *sql.DB) int64 {
 	var v int64
 	require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT MAX(version_id) FROM goose_db_version WHERE is_applied").Scan(&v))
 	return v
+}
+
+// A template that silently came out empty would still pass the schema test,
+// since db.Connect migrates an empty file, but every test would pay for the
+// migrations again.
+func TestADataDirHoldsADatabaseBeforeItsFirstConnect(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(filepath.Join(dbtest.DataDir(t), "anvil.db"))
+	require.NoError(t, err)
+	require.True(t, bytes.HasPrefix(data, []byte("SQLite format 3\x00")), "the copied file is a SQLite database")
 }
