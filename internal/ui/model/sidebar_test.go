@@ -60,3 +60,26 @@ func TestSidebarCountsAResumedSubagentsWholeSession(t *testing.T) {
 	require.Equal(t, 1, turns)
 	require.Equal(t, 1, toolCalls)
 }
+
+func TestSidebarChipsRow(t *testing.T) {
+	t.Parallel()
+
+	// oneOfEachChip joins to "? 1  × 1  ✓ 1  ● 1  ! 1", 23 columns.
+	tests := map[string]struct {
+		chips []headerChip
+		width int
+		want  string
+	}{
+		"all fit exactly":             {chips: oneOfEachChip(), width: 23, want: "? 1  × 1  ✓ 1  ● 1  ! 1"},
+		"unpinned drop from the last": {chips: oneOfEachChip(), width: 22, want: "? 1  × 1  ✓ 1  ● 1"},
+		"pinned are cut last":         {chips: oneOfEachChip(), width: 6, want: "? 1  …"},
+		"every unpinned chip drops":   {chips: []headerChip{{text: "✓ 1"}, {text: "● 1"}}, width: 2, want: ""},
+		"none":                        {width: 20, want: ""},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, sidebarChipsRow(tc.chips, tc.width))
+		})
+	}
+}
