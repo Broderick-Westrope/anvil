@@ -4011,6 +4011,7 @@ func (m *UI) ShortHelp() []key.Binding {
 				k.Chat.FocusChat,
 			)
 		case uiFocusMain:
+			binds = append(binds, m.selectedItemBindings()...)
 			binds = append(
 				binds,
 				k.Chat.UpDown,
@@ -4019,7 +4020,6 @@ func (m *UI) ShortHelp() []key.Binding {
 				k.Chat.PageDown,
 				k.Chat.Copy,
 			)
-			binds = append(binds, m.selectedItemBindings()...)
 			if m.pillsExpanded && hasIncompleteTodos(m.session.Todos) && m.hasQueuePill() {
 				binds = append(binds, k.Chat.PillLeft)
 			}

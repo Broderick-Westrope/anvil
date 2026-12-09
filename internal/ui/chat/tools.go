@@ -217,6 +217,7 @@ type baseToolMessageItem struct {
 	// stepRunning reports whether the step that made the call is still
 	// in flight.
 	stepRunning bool
+	*toolFile
 }
 
 var _ Expandable = (*baseToolMessageItem)(nil)
@@ -263,6 +264,7 @@ func newBaseToolMessageItem(
 		LabelColor:  sty.WorkingLabelColor,
 		CycleColors: true,
 	})
+	t.toolFile = &toolFile{source: t}
 
 	return t
 }
@@ -745,7 +747,7 @@ func (t *baseToolMessageItem) HandleKeyEvent(key tea.KeyMsg) (bool, tea.Cmd) {
 			}
 		}
 	}
-	return false, nil
+	return t.toolFile.HandleKeyEvent(key)
 }
 
 // pendingTool renders a tool that is still in progress with an animation.

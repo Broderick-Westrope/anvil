@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -419,6 +420,53 @@ func TestToolDrillInRoutesFileKeysAndShowsThemInTheHelp(t *testing.T) {
 	_, cmd = u.Update(chat.FileOpenMsg{Path: path})
 	runCmds(cmd)
 	require.Equal(t, []string{fileURL(path)}, ft.opened)
+}
+
+func TestToolRowRoutesFileKeysAndShowsThemInTheHelp(t *testing.T) {
+	t.Parallel()
+
+	ws := newUITestWorkspace()
+	u := New(common.DefaultCommon(ws), "", false)
+	u.keyMap = DefaultKeyMap()
+	ft := newFileOpenTest(t)
+	for i, f := range u.features.all {
+		switch f := f.(type) {
+		case *fileOpenFeature:
+			u.features.all[i] = ft.fileOpenFeature
+		case *graphicsFeature:
+			f.listening = true
+		}
+	}
+	path := ft.write(t, "notes.md", 0o644)
+	sty := uistyles.TokyoNight()
+	item := chat.NewToolMessageItem(&sty, "msg-1", message.ToolCall{ID: "tc-1", Name: "view", Input: `{"file_path":"` + filepath.ToSlash(path) + `","offset":4}`, Finished: true}, &message.ToolResult{ToolCallID: "tc-1", Content: "x"}, false, chat.ToolItemOptions{})
+	u.chat.SetMessages(item)
+	u.chat.SetSelected(0)
+	u.state = uiChat
+	u.focus = uiFocusMain
+	u.chat.Focus()
+
+	help := helpTexts(u.ShortHelp())
+	require.Contains(t, help, "o open file")
+	require.Contains(t, help, "e open in $EDITOR")
+	require.Contains(t, help, "r "+chat.RevealLabel(runtime.GOOS))
+	require.Less(t, slices.Index(help, "o open file"), slices.Index(help, "shift+↑↓ scroll"), "a narrow help bar keeps the row's keys")
+
+	for key, want := range map[rune]tea.Msg{
+		'o': chat.FileOpenMsg{Path: filepath.ToSlash(path)},
+		'e': chat.FileEditMsg{Path: filepath.ToSlash(path), Line: 5},
+		'r': chat.FileRevealMsg{Path: filepath.ToSlash(path)},
+	} {
+		_, cmd := u.Update(tea.KeyPressMsg{Code: key, Text: string(key)})
+		require.Contains(t, runCmds(cmd), want)
+		_, cmd = u.Update(want)
+		runCmds(cmd)
+	}
+	require.Equal(t, []string{fileURL(path)}, ft.opened)
+	require.Equal(t, []string{path}, ft.edited)
+	require.Equal(t, []int{5}, ft.lines)
+	require.Len(t, ft.ran, 1)
+	require.Equal(t, []string{"open", "-R", path}, ft.ran[0].args)
 }
 
 func TestToolImageHelpKeepsOForTheImage(t *testing.T) {

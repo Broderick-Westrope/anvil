@@ -19,16 +19,13 @@ type ImageRenderer interface {
 	FullImage(data, mimeType string, width int) DiagramView
 }
 
-// sourceImage is the image the output item's source returned, or nil.
-func (o *toolDetailOutputItem) sourceImage() *message.ToolResult { return o.image() }
-
-// image is the image result the drill-in draws, or nil: one rule for what
-// the output item draws and what o opens from every item.
-func (f *toolFile) image() *message.ToolResult {
-	if f.images == nil {
+// sourceImage is the image the output item draws, or nil: drawing needs
+// a renderer, though o opens the image without one.
+func (o *toolDetailOutputItem) sourceImage() *message.ToolResult {
+	if o.images == nil {
 		return nil
 	}
-	return resultImage(f.source)
+	return resultImage(o.source)
 }
 
 // resultImage is source's result when it carries an image, or nil.
