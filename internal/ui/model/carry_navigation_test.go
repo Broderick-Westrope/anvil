@@ -79,3 +79,20 @@ func TestAFailedCarryStillNavigatesAndWarns(t *testing.T) {
 func editSource(m *UI, source message.Message) tea.Cmd {
 	return m.navigateToTreeNode(dialog.ActionNavigateTree{MessageID: source.ID, ParentMessageID: source.ParentMessageID, Role: message.User, Source: source})
 }
+
+func TestNavigatingToANoticeLandsOnItWithoutEditingIt(t *testing.T) {
+	m, f, source := branchUI(t)
+	notice, err := f.Messages.Create(f.Context, m.session.ID, message.CreateMessageParams{
+		ParentMessageID: source.ID, Role: message.User, MessageType: message.MessageTypeJobEvent,
+		Parts: []message.ContentPart{message.TextContent{Text: "<system_reminder>notice</system_reminder>"}},
+	})
+	require.NoError(t, err)
+	m.textarea.SetValue("")
+
+	done := completeNavigation(t, m, m.navigateToTreeNode(dialog.ActionNavigateTree{
+		MessageID: notice.ID, ParentMessageID: notice.ParentMessageID, Role: message.User, Source: notice,
+	}))
+
+	require.Equal(t, notice.ID, done.leafID)
+	require.Empty(t, m.textarea.Value(), "a notice isn't the user's to edit")
+}

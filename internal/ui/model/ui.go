@@ -5472,8 +5472,14 @@ func (m *UI) navigateToTreeNode(msg dialog.ActionNavigateTree) tea.Cmd {
 		return nil
 	}
 	targetLeafID := msg.MessageID
-	if msg.Role == message.User {
+	switch {
+	case msg.Role != message.User:
+	case isSentMessage(msg.Source):
+		// Editing a message the user sent: go to just before it.
 		targetLeafID = msg.ParentMessageID
+	default:
+		// A notice or summary isn't the user's to edit: land on it.
+		msg.Role = ""
 	}
 
 	ws := m.com.Workspace
