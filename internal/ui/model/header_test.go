@@ -161,6 +161,28 @@ func TestCompactHeaderChips(t *testing.T) {
 	}
 }
 
+func TestCompactHeaderCutsTheDetailsToFit(t *testing.T) {
+	t.Parallel()
+
+	dir := topicsDir()
+	tests := map[string]struct {
+		width int
+		want  string
+	}{
+		"the details fit":           {width: 39, want: " ANVIL     " + dir + " • ctrl+d open"},
+		"the hint is cut":           {width: 30, want: " ANVIL     " + dir + " • ct…"},
+		"the directory is cut":      {width: 20, want: " ANVIL     " + ansi.Truncate(dir, 7, "") + "…"},
+		"only the ellipsis is left": {width: 13, want: " ANVIL     …"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := renderTopicsHeader(t, topicsWorkspace{}, &session.Session{ID: "s1"}, false, tc.width, nil)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func TestCompactHeaderDropsEveryUnpinnedChip(t *testing.T) {
 	t.Parallel()
 
