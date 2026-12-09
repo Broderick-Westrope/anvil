@@ -794,7 +794,7 @@ func (c *coordinator) RunInput(ctx context.Context, sessionID, prompt string, in
 		}
 		ctx = context.WithValue(ctx, modelSelectionKey{}, modelSelection{large: largeSelection, small: smallSelection})
 		result, err := c.runOwned(ctx, sessionID, prompt, state, attachments)
-		if carryFailed && err == nil {
+		if carryFailed && err == nil && !state.backstopFailed {
 			c.carryFailed.Delete(sessionID)
 		}
 		c.reportFailure(ctx, sessionID, err)

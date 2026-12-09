@@ -14,7 +14,10 @@ type runState struct {
 	summaryFailed bool
 	// carryMissed is set for the turn after a carry at navigation failed,
 	// whose first step then carries what it missed.
-	carryMissed    bool
+	carryMissed bool
+	// backstopFailed is set when that first step's carry failed, so the
+	// failure stays recorded for the next turn.
+	backstopFailed bool
 	acceptedUserID string
 	assistantIDs   []string
 	firstMessage   bool

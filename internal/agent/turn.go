@@ -279,6 +279,7 @@ func (t *turn) carryMissedResults(ctx context.Context) *message.Message {
 	_, carried, err := t.a.noticeRouter().carry(ctx, t.call.SessionID, t.currentLeaf(), path, false)
 	if err != nil {
 		slog.Warn("Failed to carry background results the branch missed", "session_id", t.call.SessionID, "error", err)
+		t.call.state.backstopFailed = true
 	}
 	return carried
 }

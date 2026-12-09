@@ -415,9 +415,11 @@ func TestAFailedBackstopDoesNotFailTheTurn(t *testing.T) {
 	t.Parallel()
 	f := newNoticeFixture(t)
 	f.finish()
-	prompts := f.runAfterFailedCarry(t, "carry on", unlistableMessages{Service: f.env.messages}, &scriptedModel{})
+	state := &runState{carryMissed: true}
+	prompts := f.runWith(t, SessionAgentCall{Prompt: "carry on", state: state}, unlistableMessages{Service: f.env.messages}, &scriptedModel{})
 
 	require.Len(t, childResultNotices(prompts[0]), 1, "ordinary delivery still runs")
+	require.True(t, state.backstopFailed, "the next turn tries again")
 }
 
 func TestRevisitingReusesACarriedNoticeHoldingOnlyABranchSummary(t *testing.T) {
@@ -657,4 +659,42 @@ type listCountingMessages struct {
 func (m *listCountingMessages) ListByType(ctx context.Context, sessionID string, typ message.MessageType) ([]message.Message, error) {
 	m.lists.Add(1)
 	return m.Service.ListByType(ctx, sessionID, typ)
+}
+
+// failedCarryRun records a failed carry on c, runs one user turn whose
+// orchestrator does turn, and reports whether the failure is still
+// recorded and what the turn was told.
+func failedCarryRun(t *testing.T, turn func(call SessionAgentCall) error) (stillFailed, told bool) {
+	t.Helper()
+	c, _ := newReloadTestCoordinator(t, testEnv(t))
+	c.carryFailed.Store("s", struct{}{})
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		told = call.state.carryMissed
+		return agentResultWithText("done"), turn(call)
+	}))
+	_, _ = c.Run(t.Context(), "s", "hi")
+	_, stillFailed = c.carryFailed.Load("s")
+	return stillFailed, told
+}
+
+func TestATurnThatGetsThroughClearsAFailedCarry(t *testing.T) {
+	t.Parallel()
+	stillFailed, told := failedCarryRun(t, func(SessionAgentCall) error { return nil })
+	require.True(t, told, "the turn's first step carries what the carry missed")
+	require.False(t, stillFailed)
+}
+
+func TestATurnThatFailsKeepsAFailedCarry(t *testing.T) {
+	t.Parallel()
+	stillFailed, _ := failedCarryRun(t, func(SessionAgentCall) error { return errors.New("model down") })
+	require.True(t, stillFailed)
+}
+
+func TestATurnWhoseBackstopFailedKeepsAFailedCarry(t *testing.T) {
+	t.Parallel()
+	stillFailed, _ := failedCarryRun(t, func(call SessionAgentCall) error {
+		call.state.backstopFailed = true
+		return nil
+	})
+	require.True(t, stillFailed)
 }
