@@ -260,15 +260,15 @@ func (o observation) covers(e *Event) bool {
 
 // Claim takes up to limit of the session's deliverable pending events,
 // oldest first, for delivery. remaining is the number of the session's
-// deliverable pending events left behind. With persistence, persisted events are also claimed in
-// the database, and only those this process wins are returned, so two
-// processes never deliver the same event.
+// deliverable pending events left behind. With persistence, persisted
+// events are also claimed in the database, and only those this process
+// wins are returned, so two processes never deliver the same event.
 func (s *Store) Claim(sessionID string, limit int, deliverable Deliverable) (claimed []Event, remaining int) {
 	return s.claim(sessionID, limit, deliverable, false)
 }
 
-// claim is Claim, or with carry, takes only what deliverable allows,
-// watched or not, and leaves the rest as it is.
+// claim is Claim, or with carry, takes only the completions deliverable
+// allows, watched or not, and leaves the rest as it is.
 func (s *Store) claim(sessionID string, limit int, deliverable Deliverable, carry bool) (claimed []Event, remaining int) {
 	claimed, remaining = s.claimLocal(sessionID, limit, deliverable, carry)
 	p := s.persist.Load()
@@ -364,7 +364,7 @@ func (s *Store) claimLocal(sessionID string, limit int, deliverable Deliverable,
 			s.settleLocked(e, StateSuperseded, now)
 			continue
 		}
-		if carry && !deliverable.allows(e.JobID) {
+		if carry && (e.Kind != KindCompleted || !deliverable.allows(e.JobID)) {
 			continue
 		}
 		if !carry && s.heldLocked(e, deliverable) {

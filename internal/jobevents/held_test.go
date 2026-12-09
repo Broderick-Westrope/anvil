@@ -147,3 +147,15 @@ func TestClaimCarriedTakesOnlyWhatItAllowsEvenWhenWatched(t *testing.T) {
 	_, events := s.ClaimCarried("parent", only())
 	require.Empty(t, events, "a carried notice says this branch started the job")
 }
+
+func TestClaimCarriedLeavesAWatchMatchOfAJobItCarries(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, map[string]string{"001": "parent"})
+	s.WatchReplaced("001", 1)
+	s.PatternMatched(info("001", "parent"), 1, "ready")
+	s.JobCompleted(info("001", "parent"), "")
+
+	_, events := s.ClaimCarried("parent", only("001"))
+	require.Len(t, events, 1)
+	require.Equal(t, KindCompleted, events[0].Kind, "a match is live progress, delivered as usual")
+}
