@@ -539,6 +539,23 @@ func TestAFailedAnswerToAStoppedLeadOffersTheQuestionAgain(t *testing.T) {
 	require.Equal(t, "late", s.f.input.Value())
 }
 
+func TestAFailedAnswerNoLongerHoldsTheLeadAsStarting(t *testing.T) {
+	t.Parallel()
+	s := newLeadFixture(t, openQuestion(7, "Which path?"))
+	s.ws.running["msg$$child"] = false
+	s.settle(s.f.Observe(nil))
+	s.f.ws = refusingAnswers{s.ws, errors.New("lead unreachable")}
+	s.pressSettled(tabKey)
+	s.f.PreemptInput(tea.PasteMsg{Content: "go left"})
+	s.pressSettled(steerEnter)
+
+	// Nothing resumed the lead, so a message sent as one reaches the chief.
+	s.pressSettled(interruptKey)
+	s.pressSettled(steerEnter)
+
+	require.Equal(t, []agent.QueuedInput{{Text: "About fix-env: go left"}}, s.host.submitted)
+}
+
 func TestOnlyThisLeadsSettledAnswersAreForgotten(t *testing.T) {
 	t.Parallel()
 	s := newLeadFixture(t)

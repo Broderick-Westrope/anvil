@@ -167,14 +167,14 @@ func renderJobNotice(sty *styles.Styles, text string, width int, expanded, leads
 		case strings.HasPrefix(line, "- "):
 			question = noticeQuestionRe.MatchString(line)
 			prose = question || strings.HasPrefix(line, "- Subagent ")
-			if question {
+			switch {
+			case question:
 				out = append(out, leadQuestionHeader(sty, line, width))
-				continue
+			case leads:
+				out = append(out, jobNoticeHeader(sty, leadResultLine(line), width))
+			default:
+				out = append(out, jobNoticeHeader(sty, line, width))
 			}
-			if leads {
-				line = leadResultLine(line)
-			}
-			out = append(out, jobNoticeHeader(sty, line, width))
 		case strings.HasPrefix(line, "  ") && !expanded && !question:
 			// Tail lines are hidden while collapsed.
 		case strings.HasPrefix(line, "  "):
