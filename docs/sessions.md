@@ -170,6 +170,22 @@ return to it and send or clear it before choosing another branch point.
 > The normal quit confirmation warns when a nonempty saved draft would be lost, but the pinned-session
 > quit dialog does not show that warning. Branching and returning never roll back files or undo tool effects.
 
+### Background results on branches
+
+A background subagent's result, or a background command's completion, belongs to the branches that started
+it: the ones whose conversation holds the tool call that launched it.
+
+- A result whose job was started only on another branch waits there. It doesn't land on the branch you're
+  on, and it doesn't wake the agent.
+- When you move to a branch that started a job, Anvil adds the results it's missing as one notice under the
+  point you moved to, before you type: results that reached another branch, and ones that waited for this
+  one. The notice opens with "These results reached another branch of this conversation…". Moving never
+  wakes the agent; it reads them with your next message.
+- Returning to the same point reuses that notice instead of adding another.
+- A command you set a watch on (`job_output` with a pattern) reports to whichever branch you're on, since
+  the watch asked for it there.
+- If Anvil can't add the notice, it says so in the status bar and the results arrive with your next message.
+
 ### Summarize the branch you left
 
 When you rewind past an assistant reply, Anvil asks whether to summarize the branch you're leaving, so the
