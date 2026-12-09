@@ -198,7 +198,7 @@ func TestAdoptCarriesOnPastEachCallItSkips(t *testing.T) {
 		require.NoError(t, err)
 	}
 	unwritten, _ := backgroundRow(t, env, parent.ID, "msg-1$$call-4", testInstanceID, os.Getpid())
-	c.background.keepUnwritten(unwritten, unwrittenEnd{state: session.SubagentCallCompleted, notice: "kept", parentID: parent.ID})
+	c.background.keepUnwritten(unwritten, callEnd{state: session.SubagentCallCompleted, notice: "kept", parentID: parent.ID})
 	endFails, _ := backgroundRow(t, env, parent.ID, "msg-1$$call-5", "crashed", dead)
 	endLost, _ := backgroundRow(t, env, parent.ID, "msg-1$$call-6", "crashed", dead)
 	last, _ := backgroundRow(t, env, parent.ID, "msg-1$$call-7", "crashed", dead)

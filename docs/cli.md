@@ -9,6 +9,8 @@ Starts the TUI in the current directory.
 | `-s, --session <id>` | Resume a session by ID or ID prefix |
 | `-C, --continue` | Resume the most recent session, from any project |
 | `--there` | With `--session` or `--continue`, change into the session's original directory first |
+| `--chief` | Run the chief of staff, in the chief session and its working directory. Only one window across every Anvil instance may be the chief; a second `--chief` exits naming the first (pid, start time, directory, Herdr pane). With `--cwd`, it moves the chief session to that directory, such as when its own was deleted. It refuses `--continue` and any `--session` but the chief's |
+| `--fresh` | With `--chief`, start a new chief session; refused while the old one has unclosed leads |
 | `-y, --yolo[=level]` | Start in yolo mode: `--yolo` is standard, `--yolo=full` skips every check, `--yolo=false` overrides a config default. See [Yolo mode](./permissions.md#yolo-mode). |
 
 These work on every command:
@@ -20,7 +22,12 @@ These work on every command:
 | `-d, --debug` | Debug logging |
 
 When you quit, Anvil prints the `anvil --session <id> --there` command that
-brings you back.
+brings you back (`anvil --chief` in the chief window).
+
+The chief window holds only the chief session: starting a new session or
+switching to another is refused there. Other windows can open the chief
+session to read it, but can't write to it, and no window can delete the chief
+session or an unclosed lead.
 
 ## `anvil run [prompt]`
 

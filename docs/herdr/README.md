@@ -28,6 +28,8 @@ directory and runs:
 anvil --session <id> --there
 ```
 
+The chief window's pane runs `anvil --chief`.
+
 So Anvil comes back on the session it was displaying, in that session's
 working directory, with the tab name kept. This needs Herdr 0.9.2 or
 later and `[session] resume_agents_on_restore`, which is on by default.

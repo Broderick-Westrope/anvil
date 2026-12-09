@@ -9,6 +9,13 @@ FROM messages
 WHERE session_id = ?
 ORDER BY created_at ASC;
 
+-- name: ListNewestMessagesBySession :many
+SELECT sqlc.embed(messages), COUNT(*) OVER () AS total
+FROM messages
+WHERE session_id = sqlc.arg(session_id)
+ORDER BY created_at DESC, rowid DESC
+LIMIT sqlc.arg(max_messages);
+
 -- name: CreateMessage :one
 INSERT INTO messages (
     id,

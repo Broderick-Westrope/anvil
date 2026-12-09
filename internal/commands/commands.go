@@ -23,6 +23,10 @@ import (
 
 var namedArgPattern = regexp.MustCompile(`\$([A-Z][A-Z0-9_]*)`)
 
+// BuiltinNames are the TUI's own slash commands. Typed, one wins over a
+// command of the same name, so no command can run under these names.
+var BuiltinNames = []string{"new", "sessions", "tree", "branch", "reload-instance"}
+
 const (
 	userCommandPrefix    = "user:"
 	projectCommandPrefix = "project:"
@@ -70,7 +74,19 @@ type CustomCommand struct {
 	// Problems are faults found while loading. A command with problems
 	// still loads so it can be shown as broken, but it won't run.
 	Problems []string
+	// UserOnly marks a command only the user runs: the chief window
+	// refuses it and the chief can't start a lead on it.
+	UserOnly bool
+	// ChiefFollow marks a command about the chief's own conversation,
+	// which the chief follows itself rather than starting a lead on.
+	ChiefFollow bool
+	// Interactive marks a command whose questions a lead takes to the
+	// user unanswered.
+	Interactive bool
 }
+
+// chiefFollow is the one value the chief: key takes.
+const chiefFollow = "follow"
 
 // commandFrontmatter is the YAML structure expected in command .md files.
 type commandFrontmatter struct {
@@ -79,7 +95,10 @@ type commandFrontmatter struct {
 	Skills       []string `yaml:"skills,omitempty"`
 	// Workflow is only read to refuse commands that set it: the workflow
 	// feature they were written for is gone.
-	Workflow string `yaml:"workflow,omitempty"`
+	Workflow    string `yaml:"workflow,omitempty"`
+	UserOnly    bool   `yaml:"user_only,omitempty"`
+	Chief       string `yaml:"chief,omitempty"`
+	Interactive bool   `yaml:"interactive,omitempty"`
 }
 
 // DisplayDescription is the description shown in autocomplete and the
@@ -363,8 +382,14 @@ func loadCommand(path, prefix string) (CustomCommand, error) {
 	cmd.Skills = fm.Skills
 	cmd.Content = body
 	cmd.Arguments = extractArgNames(body)
+	cmd.UserOnly = fm.UserOnly
+	cmd.ChiefFollow = fm.Chief == chiefFollow
+	cmd.Interactive = fm.Interactive
 	if fm.Workflow != "" {
 		cmd.Problems = append(cmd.Problems, "workflow commands were removed")
+	}
+	if fm.Chief != "" && fm.Chief != chiefFollow {
+		cmd.Problems = append(cmd.Problems, fmt.Sprintf("chief: %q isn't a known value; use %q or leave it out", fm.Chief, chiefFollow))
 	}
 	return cmd, nil
 }

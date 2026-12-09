@@ -187,8 +187,10 @@ func TestResumeArgs(t *testing.T) {
 	tests := []struct {
 		name      string
 		sessionID string
+		chief     bool
 		want      []string
 	}{
+		{name: "chief", sessionID: "s1", chief: true, want: []string{"anvil", "--chief"}},
 		{name: "empty", sessionID: "", want: nil},
 		{name: "uuid", sessionID: "8be521bc-b358-42c6-ad60-b85be4e1d890", want: []string{"anvil", "--session", "8be521bc-b358-42c6-ad60-b85be4e1d890", "--there"}},
 		{name: "apostrophe", sessionID: "it's", want: nil},
@@ -199,7 +201,7 @@ func TestResumeArgs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, tt.want, resumeArgs(tt.sessionID))
+			require.Equal(t, tt.want, resumeArgs(tt.sessionID, tt.chief))
 		})
 	}
 }

@@ -37,6 +37,20 @@ A summary of the branch the user left by rewinding, written by a summarizer agen
 - **Code:** `message.BranchSummaryContent` and `message.BranchLedger` (`internal/message`), `coordinator.SummarizeBranch` (`internal/agent/branch_summary.go`), range, ledger and prompt in `internal/agent/branchsummary`, runs owned by `branchsummaries.Service` (`internal/app/branchsummaries`)
 - **Not:** compaction (summary), which replaces history on the current branch to save context; a branch summary describes a different branch.
 
+## Chief Lease
+
+The exclusive lock on `locks/chief.lock` in the global data dir that `anvil --chief` takes before its workspace starts, so at most one process is the chief. `chief.json` names the holder, so a refused start can point at it. The lease says which process is the chief; the chief mark, a `chief_session` row, says which session is, and only the lease holder writes to that session (`docs/adr/0012`).
+
+- **Code:** `takeChiefLease`, `chiefHolder` (`internal/cmd/chief.go`); the holder sets `config.Overrides.ChiefSessionID`; the mark is read by `session.Leads.ChiefSessionID` and guarded by `session.RefuseChiefWrite`
+- **Not:** task call lease, which holds one subagent's child session for one call.
+
+## Chief of Staff
+
+The one session the user talks to across his Anvil windows, run in the window started with `anvil --chief`. It has no shell or edit tools: it hands all real work to leads, answers their questions where a standing rule settles them, and brings the user only what needs him. It runs at depth 4, so its leads keep an orchestrator's delegation depth.
+
+- **Code:** `coordinator.chiefMode`, `isChief`, `chiefDepth` (`internal/agent/chief.go`), `templates/chief.md`; created by `session.Leads.CreateChiefSession`
+- **Not:** orchestrator. The chief is the orchestrator agent in a chief process, with its own prompt section and tools. "The chief" always means this.
+
 ## Child Session
 
 A session linked to the session that started it: the session a subagent runs in (a task session), the one used to generate a title, or the one a branch summarizer runs in. Child sessions stay out of the session list. A session is **conversational** when it has no parent: the user talks to it directly, and what they type there is the intent for it and its subagents. Old databases may also hold child sessions made by workflow runs, which nothing in the TUI reaches any more.
@@ -129,6 +143,27 @@ An MCP server with `lazy_description` set. It doesn't connect at startup, goes t
 
 - **Code:** `MCPConfig.IsLazy` (`internal/config/config.go`), `mcp.StateDeferred`
 - **Not:** disabled MCP. A disabled MCP is off for every session.
+
+## Lead
+
+A background child of the chief that owns one piece of work, from its start until it's closed. It runs the orchestrator's prompt and tools plus a lead section and `ask_chief`, delegates to every specialist, and is named by a handle drawn from its task description (`herdr-env-leak`). The chief starts it on a brief or a command and steers it by resuming it; the user can open it and talk to it directly.
+
+- **Code:** `config.AgentLead`, `session.Lead`, `session.ChiefLead` and its `State` (`internal/session/chief_leads.go`), the `leads` table
+- **Not:** specialist. A lead's specialists work under it; the chief starts only leads.
+
+## Lead Close
+
+The last call of a lead: `lead_close` resumes it in the background with the close prompt to record and commit what's worth keeping. The call's end-of-call write marks the lead closed only when the call completed and no question kept it open: one asked during the close (newer than the lead's newest question when the close started) or one still open or proposed. A closed lead can't be resumed.
+
+- **Code:** `leadCloseTool`, `endCallRow` (`internal/agent/lead_close.go`), `session.Leads.EndLeadCloseCall`
+- **Not:** `/wrap`, which launches its own run for a top-level session; archive, which doesn't exist.
+
+## Lead Question
+
+A question a lead asks the chief with `ask_chief`, stored with its state: open, proposed, answered or dismissed. Its notice reaches the chief exactly once, by claiming `lead_questions.notified_at` in `deliverNotices`' transaction. An answer or dismissal stays in flight (`answer_sent_at`) until the lead's session persists the message carrying it, and goes back to the question when it never does.
+
+- **Code:** `session.LeadQuestion`, `internal/agent/lead_questions.go`, the `lead_questions` table
+- **Not:** follow-up. An answer reaches a running lead as a follow-up, but the question is its own row with its own state.
 
 ## MCP Route
 

@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/interp"
@@ -91,6 +93,9 @@ func Run(ctx context.Context, opts RunOptions) (err error) {
 // stateful [Shell] so the two surfaces cannot drift.
 func newRunner(cwd string, env []string, stdin io.Reader, stdout, stderr io.Writer, blockFuncs []BlockFunc) (*interp.Runner, error) {
 	env = withNonInteractiveEnv(env)
+	var mu sync.Mutex
+	stdout = lockWriter(stdout, &mu)
+	stderr = lockWriter(stderr, &mu)
 	return interp.New(
 		interp.StdIO(stdin, stdout, stderr),
 		interp.Interactive(false),
@@ -98,6 +103,28 @@ func newRunner(cwd string, env []string, stdin io.Reader, stdout, stderr io.Writ
 		interp.Dir(cwd),
 		execHandlerOption(blockFuncs),
 	)
+}
+
+// lockWriter serializes writes to w under mu. A pipeline's stages run at
+// once, and exec gives each child that isn't writing to a file its own copy
+// goroutine, so two stages writing to one buffer would race. Files stay as
+// they are, so children still write to the file itself.
+func lockWriter(w io.Writer, mu *sync.Mutex) io.Writer {
+	if _, ok := w.(*os.File); ok {
+		return w
+	}
+	return &lockedWriter{w: w, mu: mu}
+}
+
+type lockedWriter struct {
+	w  io.Writer
+	mu *sync.Mutex
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // execHandlerOption returns an interp.RunnerOption that installs the

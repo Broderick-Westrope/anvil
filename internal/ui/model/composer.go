@@ -16,11 +16,21 @@ import (
 func composerFromMessage(msg message.Message, lookup func(string) *skills.Skill, customCommands []commands.CustomCommand) composerSnapshot {
 	content, text := skills.ParseContentXML(msg.Content().Text)
 	collapsed := commands.CollapseExpansionXML(text)
-	state := composerSnapshot{text: collapsed}
 	if collapsed != text {
 		content = commandAttachedSkills(content, collapsed, customCommands)
 		slices.Reverse(content)
 	}
+	collapsed, requested := commands.CollapseCommandRequestXML(collapsed)
+	for _, name := range requested {
+		requestedSkill := skills.ContentXML{Name: name}
+		if lookup != nil {
+			if active := lookup(name); active != nil {
+				requestedSkill.Instructions = active.Instructions
+			}
+		}
+		content = append(content, requestedSkill)
+	}
+	state := composerSnapshot{text: collapsed}
 	for _, skill := range content {
 		att := attachments.SkillAttachment{Name: skill.Name, Instructions: skill.Instructions}
 		if lookup != nil {

@@ -16,6 +16,8 @@ import (
 
 // mockSessionService is a minimal mock of session.Service for testing resolveSession.
 type mockSessionService struct {
+	// Leads is never called by resolveSession.
+	session.Leads
 	sessions []session.Session
 	created  []session.Session
 }
@@ -67,6 +69,10 @@ func (m *mockSessionService) List(_ context.Context, _ string) ([]session.Sessio
 
 func (m *mockSessionService) Save(_ context.Context, s session.Session) (session.Session, error) {
 	return s, nil
+}
+
+func (m *mockSessionService) SetWorkingDir(_ context.Context, id, workingDir string) (session.Session, error) {
+	return session.Session{ID: id, WorkingDir: workingDir}, nil
 }
 
 func (m *mockSessionService) UpdateTitleAndUsage(context.Context, string, string, bool, int64, int64, float64) error {

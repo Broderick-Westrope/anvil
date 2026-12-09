@@ -568,3 +568,36 @@ func TestSlashNamePrefersDisplayName(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadCommand_ChiefKeys(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		frontmatter  string
+		want         CustomCommand
+		wantProblems []string
+	}{
+		"none":        {frontmatter: "description: d\n"},
+		"user only":   {frontmatter: "user_only: true\n", want: CustomCommand{UserOnly: true}},
+		"chief":       {frontmatter: "chief: follow\n", want: CustomCommand{ChiefFollow: true}},
+		"interactive": {frontmatter: "interactive: true\n", want: CustomCommand{Interactive: true}},
+		"unknown chief value": {
+			frontmatter:  "chief: lead\n",
+			wantProblems: []string{`chief: "lead" isn't a known value; use "follow" or leave it out`},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeCommand(t, dir, "cmd", "---\n"+tc.frontmatter+"---\nbody\n")
+
+			cmd, err := loadCommand(filepath.Join(dir, "cmd", CommandFileName), userCommandPrefix)
+			require.NoError(t, err)
+			require.Equal(t, tc.want.UserOnly, cmd.UserOnly, "user only")
+			require.Equal(t, tc.want.ChiefFollow, cmd.ChiefFollow, "chief follow")
+			require.Equal(t, tc.want.Interactive, cmd.Interactive, "interactive")
+			require.Equal(t, tc.wantProblems, cmd.Problems)
+		})
+	}
+}

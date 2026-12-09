@@ -411,7 +411,7 @@ func TestBackgroundEndWriteTriesFirstWithoutWaiting(t *testing.T) {
 
 	won := make(chan bool, 1)
 	go func() {
-		ok, _ := c.endBackgroundRow(t.Context(), &taskCall{id: id}, session.SubagentCallCompleted, "done")
+		ok, _, _ := c.endBackgroundRow(t.Context(), id, callEnd{state: session.SubagentCallCompleted, notice: "done"})
 		won <- ok
 	}()
 	select {
@@ -433,7 +433,7 @@ func TestBackgroundEndWriteLogsEachFailedAttempt(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(logger) })
 
-	won, err := c.endBackgroundRow(t.Context(), &taskCall{id: id}, session.SubagentCallCompleted, "done")
+	won, _, err := c.endBackgroundRow(t.Context(), id, callEnd{state: session.SubagentCallCompleted, notice: "done"})
 	require.NoError(t, err)
 	require.True(t, won)
 	require.Contains(t, logs.String(), "attempt=1 ")

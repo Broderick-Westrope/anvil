@@ -107,6 +107,8 @@ type testWorkspace struct {
 	yolo config.YoloLevel
 }
 
+func (testWorkspace) ChiefSessionID() string { return "" }
+
 func (w *testWorkspace) ListSessionJobs(sessionID string) []shell.JobInfo {
 	return w.jobs[sessionID]
 }

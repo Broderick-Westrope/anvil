@@ -2,8 +2,13 @@ package db
 
 import (
 	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"sync"
 	"testing"
 
+	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/require"
 )
 
@@ -45,6 +50,57 @@ func TestConnect_SeparateConnectionsForDifferentDataDirs(t *testing.T) {
 
 	require.NoError(t, Release(dir1))
 	require.NoError(t, Release(dir2))
+}
+
+func TestConnect_ConcurrentCallersShareOneConnection(t *testing.T) {
+	t.Cleanup(ResetPool)
+
+	dataDir := t.TempDir()
+	const callers = 8
+	conns := make([]*sql.DB, callers)
+	errs := make([]error, callers)
+	var wg sync.WaitGroup
+	for i := range callers {
+		wg.Go(func() {
+			conns[i], errs[i] = Connect(t.Context(), dataDir)
+		})
+	}
+	wg.Wait()
+
+	for i := range callers {
+		require.NoError(t, errs[i])
+		require.Same(t, conns[0], conns[i])
+	}
+	for range callers - 1 {
+		require.NoError(t, Release(dataDir))
+	}
+	require.NoError(t, conns[0].PingContext(t.Context()), "one reference is still held")
+	require.NoError(t, Release(dataDir))
+	require.Error(t, conns[0].PingContext(t.Context()), "the last release closes it")
+}
+
+func TestConnect_RetriesAFailedOpen(t *testing.T) {
+	t.Cleanup(ResetPool)
+
+	dataDir := filepath.Join(t.TempDir(), "missing")
+	_, err := Connect(t.Context(), dataDir)
+	require.Error(t, err)
+
+	require.NoError(t, os.Mkdir(dataDir, 0o755))
+	conn, err := Connect(t.Context(), dataDir)
+	require.NoError(t, err)
+	require.NoError(t, conn.PingContext(t.Context()))
+	require.NoError(t, Release(dataDir))
+}
+
+func TestResetPool_ClosesPooledConnections(t *testing.T) {
+	t.Cleanup(ResetPool)
+
+	conn, err := Connect(t.Context(), t.TempDir())
+	require.NoError(t, err)
+
+	ResetPool()
+	require.Error(t, conn.PingContext(t.Context()))
 }
 
 func TestRelease_NoopForUnknownDataDir(t *testing.T) {
@@ -113,4 +169,47 @@ func TestReleaseGlobal_NoopWhenNotConnected(t *testing.T) {
 	t.Setenv("ANVIL_GLOBAL_DATA", globalDir)
 
 	require.NoError(t, ReleaseGlobal(), "releasing without prior connect should not error")
+}
+
+func TestConnect_AppliesMissingOlderMigration(t *testing.T) {
+	t.Cleanup(ResetPool)
+	require.NoError(t, initGoose())
+
+	// A branch build left a migration newer than the one main is adding,
+	// so main's migration is older than the newest applied version.
+	dataDir := t.TempDir()
+	conn, err := openDB(filepath.Join(dataDir, "anvil.db"))
+	require.NoError(t, err)
+	const chiefAndLeads = 20261207120000
+	require.NoError(t, goose.UpTo(conn, "migrations", chiefAndLeads-1))
+	_, err = conn.ExecContext(t.Context(),
+		`INSERT INTO goose_db_version (version_id, is_applied) VALUES (?, 1)`, chiefAndLeads+1)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+
+	conn, err = Connect(t.Context(), dataDir)
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT count(*) FROM leads`).Scan(&count))
+	require.NoError(t, Release(dataDir))
+}
+
+func TestOpenAndMigrateSource_AppliesMissingOlderMigration(t *testing.T) {
+	require.NoError(t, initGoose())
+
+	path := filepath.Join(t.TempDir(), "anvil.db")
+	conn, err := openDB(path)
+	require.NoError(t, err)
+	const chiefAndLeads = 20261207120000
+	require.NoError(t, goose.UpTo(conn, "migrations", chiefAndLeads-1))
+	_, err = conn.ExecContext(t.Context(),
+		`INSERT INTO goose_db_version (version_id, is_applied) VALUES (?, 1)`, chiefAndLeads+1)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+
+	source, err := OpenAndMigrateSource(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, source.Close()) })
+	var count int
+	require.NoError(t, source.QueryRowContext(t.Context(), `SELECT count(*) FROM leads`).Scan(&count))
 }

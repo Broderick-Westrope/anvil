@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -67,7 +68,11 @@ anvil run --reasoning-effort high "Review this design"
 			reasoningEffort, _ = cmd.Flags().GetString("reasoning-effort")
 			sessionID, _       = cmd.Flags().GetString("session")
 			useLast, _         = cmd.Flags().GetBool("continue")
+			chief, _           = cmd.Flags().GetBool("chief")
 		)
+		if chief {
+			return errors.New("anvil run can't be the chief; start it with anvil --chief")
+		}
 
 		// Cancel on SIGINT or SIGTERM.
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, os.Kill)
@@ -85,7 +90,7 @@ anvil run --reasoning-effort high "Review this design"
 			return fmt.Errorf("no prompt provided")
 		}
 
-		ws, cleanup, err := setupLocalWorkspace(cmd, true)
+		ws, cleanup, err := setupLocalWorkspace(cmd, true, "")
 		if err != nil {
 			return err
 		}
@@ -211,4 +216,7 @@ func init() {
 	runCmd.Flags().StringP("session", "s", "", "Continue a previous session by ID")
 	runCmd.Flags().BoolP("continue", "C", false, "Continue the most recent session")
 	runCmd.MarkFlagsMutuallyExclusive("session", "continue")
+	// Accepted only to refuse it with a reason rather than "unknown flag".
+	runCmd.Flags().Bool("chief", false, "")
+	_ = runCmd.Flags().MarkHidden("chief")
 }

@@ -31,15 +31,21 @@ type Options struct {
 	DataDir   string
 	Debug     bool
 	Yolo      config.YoloLevel
+	// Chief restarts the chief window, which re-takes the lease.
+	Chief bool
 }
 
 // Args returns the command-line arguments, excluding the program name, that
 // resume o in a fresh process.
 func Args(o Options) []string {
 	var args []string
-	if o.SessionID != "" {
+	switch {
+	case o.Chief:
+		// --chief opens the marked chief in its own working directory.
+		args = append(args, "--chief")
+	case o.SessionID != "":
 		args = append(args, "--session", o.SessionID, "--there")
-	} else {
+	default:
 		args = append(args, "--cwd", o.WorkDir)
 	}
 	if o.DataDir != "" {

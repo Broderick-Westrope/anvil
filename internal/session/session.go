@@ -43,6 +43,10 @@ func ResumeCommand(id string) string {
 	return "anvil --session " + id + " --there"
 }
 
+// ChiefResumeCommand reopens the chief session, which only a chief window
+// may open: --chief opens the marked chief in its own working directory.
+const ChiefResumeCommand = "anvil --chief"
+
 type Todo struct {
 	Content    string     `json:"content"`
 	Status     TodoStatus `json:"status"`
@@ -105,6 +109,7 @@ func sanitizePinNote(note string) string {
 
 type Service interface {
 	pubsub.Subscriber[Session]
+	Leads
 	Create(ctx context.Context, title, workingDir string) (Session, error)
 	CreateTitleSession(ctx context.Context, parentSessionID string) (Session, error)
 	CreateTaskSession(ctx context.Context, toolCallID, parentSessionID, title string) (Session, error)
@@ -117,6 +122,8 @@ type Service interface {
 	// and RollUpChildCost, so a stale copy can't undo cost another writer
 	// added.
 	Save(ctx context.Context, session Session) (Session, error)
+	// SetWorkingDir moves session id to workingDir.
+	SetWorkingDir(ctx context.Context, id, workingDir string) (Session, error)
 	// AddCost adds delta to the session's cost.
 	AddCost(ctx context.Context, id string, delta float64) error
 	UpdateTitleAndUsage(ctx context.Context, sessionID, title string, titleIsCustom bool, promptTokens, completionTokens int64, cost float64) error
@@ -234,6 +241,9 @@ func (s *service) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if err := deletionRefusal(ctx, qtx, dbSession.ID); err != nil {
+		return err
+	}
 	if err = qtx.DeleteSessionMessages(ctx, dbSession.ID); err != nil {
 		return fmt.Errorf("deleting session messages: %w", err)
 	}
@@ -302,6 +312,17 @@ func (s *service) Save(ctx context.Context, session Session) (Session, error) {
 	session.EstimatedUsage = estimatedUsage
 	s.Publish(pubsub.UpdatedEvent, session)
 	return session, nil
+}
+
+func (s *service) SetWorkingDir(ctx context.Context, id, workingDir string) (Session, error) {
+	dbSession, err := s.q.UpdateSessionWorkingDir(ctx, db.UpdateSessionWorkingDirParams{ID: id, WorkingDir: workingDir})
+	if err != nil {
+		return Session{}, fmt.Errorf("move session %s to %s: %w", id, workingDir, err)
+	}
+	sess := s.fromDBItem(dbSession)
+	s.applyEstimatedUsageState(&sess)
+	s.Publish(pubsub.UpdatedEvent, sess)
+	return sess, nil
 }
 
 // validCostDelta rejects a delta that would shrink cost or leave it

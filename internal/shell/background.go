@@ -632,6 +632,11 @@ func (m *BackgroundShellManager) SetEventSink(sink EventSink) {
 // The shell is keyed by an internal key until it is published. Extra env
 // entries are appended to the process environment.
 func (m *BackgroundShellManager) Start(ctx context.Context, workingDir string, blockFuncs []BlockFunc, command string, description string, env ...string) (*BackgroundShell, error) {
+	return m.StartWithEnv(ctx, workingDir, blockFuncs, command, description, append(os.Environ(), env...))
+}
+
+// StartWithEnv is Start with env as the shell's whole environment.
+func (m *BackgroundShellManager) StartWithEnv(ctx context.Context, workingDir string, blockFuncs []BlockFunc, command string, description string, env []string) (*BackgroundShell, error) {
 	// Check job limit
 	if m.shells.Len() >= MaxBackgroundJobs {
 		return nil, fmt.Errorf("maximum number of background jobs (%d) reached. Please terminate or wait for some jobs to complete", MaxBackgroundJobs)
@@ -641,7 +646,7 @@ func (m *BackgroundShellManager) Start(ctx context.Context, workingDir string, b
 
 	shell := NewShell(&Options{
 		WorkingDir: workingDir,
-		Env:        append(os.Environ(), env...),
+		Env:        env,
 		BlockFuncs: blockFuncs,
 	})
 

@@ -143,6 +143,37 @@ func TestBashTool_RootSessionEnv(t *testing.T) {
 	}
 }
 
+func TestBashTool_IsolatedEnv(t *testing.T) {
+	t.Setenv("HERDR_PANE_ID", "pane-1")
+	tests := map[string]struct {
+		isolated bool
+		want     string
+	}{
+		"an ordinary session": {want: "chief pane-1"},
+		"an isolated session": {isolated: true, want: "lead-1 none"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			tool := newBashToolForTest(t.TempDir())
+			ctx := context.WithValue(context.Background(), SessionIDContextKey, "specialist")
+			ctx = context.WithValue(ctx, RootSessionIDContextKey, "chief")
+			if tc.isolated {
+				ctx = shell.WithIsolatedEnv(ctx, "lead-1")
+			}
+
+			resp := runBashTool(t, ctx, tool, BashParams{
+				Description: "print env",
+				Command:     "echo \"$ANVIL_ROOT_SESSION_ID ${HERDR_PANE_ID:-none}\"",
+			})
+
+			require.False(t, resp.IsError)
+			var meta BashResponseMetadata
+			require.NoError(t, json.Unmarshal([]byte(resp.Metadata), &meta))
+			require.Equal(t, tc.want, strings.TrimSpace(meta.Output))
+		})
+	}
+}
+
 type recordingPermissionService struct {
 	*pubsub.Broker[permission.PermissionRequest]
 	requestCount int

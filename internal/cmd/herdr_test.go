@@ -13,6 +13,6 @@ func TestStartHerdrReporter_OutsideHerdr(t *testing.T) {
 	t.Setenv("HERDR_ENV", "")
 	t.Setenv(herdr.EnvReporting, "")
 
-	require.Nil(t, startHerdrReporter())
+	require.Nil(t, startHerdrReporter(false))
 	require.Empty(t, os.Getenv(herdr.EnvReporting))
 }

@@ -85,6 +85,12 @@ SET
     title_is_custom = ?
 WHERE id = ?;
 
+-- name: UpdateSessionWorkingDir :one
+UPDATE sessions
+SET working_dir = @working_dir
+WHERE id = @id
+RETURNING *;
+
 -- name: DeleteSession :exec
 DELETE FROM sessions
 WHERE id = ?;

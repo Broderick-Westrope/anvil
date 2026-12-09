@@ -260,8 +260,14 @@ func TestTheFirstPromptUsesTheRouteMapNotThePreSnapshotBuild(t *testing.T) {
 	// The coordinator's eager build happened before the snapshot; the run
 	// waits for initialisation and rebuilds from the route map.
 	// Initialize keeps its context as the parent of later deferred
-	// connections, so it must outlive this test.
-	go toolsmcp.Initialize(context.Background(), nil, f.Config, nil)
+	// connections, so it must outlive this test. Cleanup waits for it to
+	// return before ResetInitForTest replaces the once it ran under.
+	initialised := make(chan struct{})
+	t.Cleanup(func() { <-initialised })
+	go func() {
+		defer close(initialised)
+		toolsmcp.Initialize(context.Background(), nil, f.Config, nil)
+	}()
 	_, err := f.Coordinator.Run(f.Context, session, "hi")
 	require.NoError(t, err)
 

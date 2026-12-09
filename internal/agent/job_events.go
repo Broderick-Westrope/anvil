@@ -34,42 +34,64 @@ const maxConsecutiveWakes = 3
 const maxExemptWakes = 3
 
 // deliverNotices claims up to five pending notices for the session,
-// background subagent results first, persists them as one job_event
-// message after parentID, and marks them delivered. A child result is
-// delivered only if its subagent_calls row wins the claim in the same
-// transaction, so no two processes, and no restart, deliver it twice;
-// one another process delivered is dropped. On failure everything
-// claimed is released for a later step. It returns nil when nothing was
-// delivered.
-func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID string) (*message.Message, error) {
+// background subagent results and lead questions first, persists them as
+// one job_event message after parentID, and marks them delivered. A child
+// result or question is delivered only if its row (subagent_calls or
+// lead_questions) wins the claim in the same transaction, so no two
+// processes, and no restart, deliver it twice; one another process
+// delivered is dropped. On failure everything claimed is released for a
+// later step. It returns nil when nothing was delivered, and otherwise the
+// child sessions whose waking notices it delivered.
+func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID string) (*message.Message, []string, error) {
 	if a.jobEvents == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	results, events, remaining := a.jobEvents.ClaimNotices(sessionID, maxNoticesPerMessage)
 	if len(results) == 0 && len(events) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	eventIDs := make([]string, 0, len(events))
 	for _, e := range events {
 		eventIDs = append(eventIDs, e.ID)
 	}
-	callIDs := make([]string, 0, len(results))
+	var noticeIDs, callIDs []string
+	var questionIDs []int64
 	for _, r := range results {
-		callIDs = append(callIDs, r.CallID)
+		noticeIDs = append(noticeIDs, r.CallID)
+		switch r.Kind {
+		case jobevents.ResultChild:
+			callIDs = append(callIDs, r.CallID)
+		case jobevents.ResultQuestion:
+			questionIDs = append(questionIDs, r.QuestionID)
+		}
 	}
 	progress := false
 
+	var delivered []jobevents.ChildResult
+	var wonQuestions []int64
 	msg, err := a.messages.CreateClaimed(ctx, sessionID, message.CreateMessageParams{
 		Role:            message.User,
 		MessageType:     message.MessageTypeJobEvent,
 		ParentMessageID: parentID,
 	}, func(ctx context.Context, tx *sql.Tx) ([]message.ContentPart, error) {
-		won, err := a.sessions.ClaimSubagentNotices(ctx, tx, callIDs, time.Now())
+		wonCalls, err := a.sessions.ClaimSubagentNotices(ctx, tx, callIDs, time.Now())
 		if err != nil {
 			return nil, err
 		}
-		delivered := slices.DeleteFunc(slices.Clone(results), func(r jobevents.ChildResult) bool {
-			return !slices.Contains(won, r.CallID)
+		if len(questionIDs) > 0 {
+			wonQuestions, err = a.sessions.ClaimQuestionNotices(ctx, tx, questionIDs, time.Now())
+			if err != nil {
+				return nil, err
+			}
+		}
+		delivered = slices.DeleteFunc(slices.Clone(results), func(r jobevents.ChildResult) bool {
+			switch r.Kind {
+			case jobevents.ResultChild:
+				return !slices.Contains(wonCalls, r.CallID)
+			case jobevents.ResultQuestion:
+				return !slices.Contains(wonQuestions, r.QuestionID)
+			}
+			return false
 		})
 		progress = slices.ContainsFunc(delivered, func(r jobevents.ChildResult) bool { return r.Wake == jobevents.WakeFree })
 		if len(delivered) == 0 && len(events) == 0 {
@@ -78,27 +100,40 @@ func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID s
 		return []message.ContentPart{message.TextContent{Text: jobevents.FormatNotice(delivered, events, remaining, time.Now())}}, nil
 	})
 	if errors.Is(err, message.ErrNothingClaimed) {
-		// Another process delivered every result claimed.
-		a.jobEvents.SettleChildResults(callIDs)
-		return nil, nil
+		// Another process delivered everything claimed.
+		a.jobEvents.SettleChildResults(noticeIDs)
+		return nil, nil, nil
 	}
 	if err != nil {
-		a.jobEvents.ReleaseChildResults(callIDs)
+		a.jobEvents.ReleaseChildResults(noticeIDs)
 		a.jobEvents.Release(eventIDs)
-		return nil, fmt.Errorf("failed to create job event message: %w", err)
+		return nil, nil, fmt.Errorf("failed to create job event message: %w", err)
 	}
-	a.jobEvents.SettleChildResults(callIDs)
+	a.jobEvents.SettleChildResults(noticeIDs)
 	a.jobEvents.MarkDelivered(eventIDs)
 	if progress {
 		a.refillWakes(sessionID)
 	}
-	return &msg, nil
+	if len(wonQuestions) > 0 && a.onQuestionsChanged != nil {
+		a.onQuestionsChanged(ctx, wonQuestions)
+	}
+	var wokeBy []string
+	for _, r := range delivered {
+		if r.Wake != jobevents.WakeNever && !slices.Contains(wokeBy, r.Source) {
+			wokeBy = append(wokeBy, r.Source)
+		}
+	}
+	return &msg, wokeBy, nil
 }
 
 // refillWakes resets the session's wake budgets after a completed child
 // result reached it, by a wake or at a step: the caps bound runs of wakes
-// without progress. A cancel's budget is left alone.
+// without progress. A cancel's budget is left alone, and so are the
+// chief's, which only user input refills.
 func (a *sessionAgent) refillWakes(sessionID string) {
+	if a.leadWakeBudget {
+		return
+	}
 	unlock := a.lockDispatch(sessionID)
 	defer unlock()
 	if suppressed, _ := a.wakeSuppressed.Get(sessionID); suppressed {

@@ -16,12 +16,16 @@ const (
 // resumeArgs is the command that reopens sessionID after a Herdr restart,
 // matching the hint printed on exit. It is nil when there is no session
 // or when Herdr would reject the command, because a rejected command
-// fails the whole state report.
-func resumeArgs(sessionID string) []string {
+// fails the whole state report. chief adds --chief for the chief window.
+func resumeArgs(sessionID string, chief bool) []string {
 	if sessionID == "" {
 		return nil
 	}
 	args := []string{resumeCommand, "--session", sessionID, "--there"}
+	if chief {
+		// --chief opens the marked chief in its own working directory.
+		args = []string{resumeCommand, "--chief"}
+	}
 	size := 0
 	for _, arg := range args {
 		if strings.ContainsRune(arg, '\'') || strings.ContainsFunc(arg, unicode.IsControl) {

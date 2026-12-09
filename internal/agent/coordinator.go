@@ -89,6 +89,9 @@ type Coordinator interface {
 	// RunWake starts a turn for an idle session to deliver its pending
 	// job events. See SessionAgent.RunWake.
 	RunWake(ctx context.Context, sessionID string, eligible func() bool) (*fantasy.AgentResult, error)
+	// HoldWake records that a wake of sessionID was held before RunWake,
+	// such as by a draft, so the chief's pending questions show as held.
+	HoldWake(ctx context.Context, sessionID string)
 	// SummarizeBranch summarizes the branch a user rewound from and stores
 	// the summary under the rewind target. See BranchSummaryRequest.
 	SummarizeBranch(ctx context.Context, req BranchSummaryRequest) (message.Message, error)
@@ -105,6 +108,11 @@ type Coordinator interface {
 	CancelAll()
 	IsSessionBusy(sessionID string) bool
 	IsBusy() bool
+	// IsForegroundBusy reports whether a run the user waits on is active:
+	// in a chief process, the chief's own turn, so running leads don't
+	// lock its model and effort controls or its herdr state; elsewhere,
+	// IsBusy. Suspend, which stops the whole process, still needs IsBusy.
+	IsForegroundBusy() bool
 	// IsStepRunning reports whether the step that created the assistant
 	// message is still in flight in this process, in any of the
 	// coordinator's agents. A tool call without a result whose step isn't
@@ -183,6 +191,14 @@ type Coordinator interface {
 	// SubagentRunning reports whether a task call is running in
 	// childSessionID.
 	SubagentRunning(childSessionID string) bool
+	// CallOwnedElsewhere reports whether another live process owns a
+	// background call row with this owner: instanceID, pid and start token.
+	CallOwnedElsewhere(instanceID string, pid int, token int64) bool
+	// AnswerLeadQuestion sends text, which the user typed in the lead, as
+	// the answer to lead question id over the same path as the chief's
+	// question_answer, then tells the chief at its next turn, and returns
+	// the answer_sent_at it went with. Only the chief's process can.
+	AnswerLeadQuestion(ctx context.Context, id int64, text string) (int64, error)
 	// AdoptBackgroundCalls takes over the background task calls of Anvil
 	// processes that died: a running call becomes interrupted and its
 	// parent gets a notice saying how to resume it; a finished call whose
@@ -205,6 +221,18 @@ type Coordinator interface {
 	// SubagentPendingSteers lists the human steers accepted for
 	// childSessionID's running task call but not yet delivered.
 	SubagentPendingSteers(childSessionID string) []string
+	// SubagentQueuedMessages lists, with their IDs, the messages queued
+	// for childSessionID's running task call and not yet taken for
+	// delivery: the user's steers, and the chief's follow-ups, question
+	// answers among them, which are read-only.
+	SubagentQueuedMessages(childSessionID string) []PendingSteer
+	// RemoveSubagentSteer drops the user's queued steer id. It fails with
+	// ErrSteerDelivered once the subagent has it, and ErrSteerReadOnly
+	// for a follow-up.
+	RemoveSubagentSteer(childSessionID, id string) error
+	// TakeBackSubagentSteer is RemoveSubagentSteer that returns the
+	// steer's text.
+	TakeBackSubagentSteer(childSessionID, id string) (string, error)
 	// SubscribeSubagentEvents nudges subscribers when a task call ends
 	// with steers it never delivered. The events can be dropped; the
 	// steers wait in TakeReturnedSteers.
@@ -212,6 +240,13 @@ type Coordinator interface {
 	// TakeReturnedSteers returns, and forgets, the steers task calls
 	// working for rootSessionID ended without delivering.
 	TakeReturnedSteers(rootSessionID string) []SubagentSteersReturned
+	// SubscribeSubagentCalls, SubscribeLeadQuestions and
+	// SubscribeSessionBusy report task call, lead question and run
+	// changes. They're published must-deliver, but a subscriber far
+	// behind can still miss one.
+	SubscribeSubagentCalls(ctx context.Context) <-chan pubsub.Event[SubagentCallChanged]
+	SubscribeLeadQuestions(ctx context.Context) <-chan pubsub.Event[LeadQuestionChanged]
+	SubscribeSessionBusy(ctx context.Context) <-chan pubsub.Event[SessionBusyChanged]
 }
 
 type coordinator struct {
@@ -285,6 +320,9 @@ type coordinator struct {
 	// plugins holds the discovered plugins so their skills paths can be
 	// included in the View tool's auto-approval list. Protected by orchestratorMu.
 	plugins []*plugin.Plugin
+	// commands are the commands the chief starts leads on, loaded only in
+	// chief mode. Protected by orchestratorMu.
+	commands []commands.CustomCommand
 
 	// leases holds the child sessions task calls are running in.
 	leases subagentLeases
@@ -292,6 +330,9 @@ type coordinator struct {
 	background backgroundCalls
 	// lifetime ends when Anvil does; background calls run under it.
 	lifetime context.Context
+	// own holds the questions this process asked and answered, which
+	// recovery leaves alone.
+	own ownQuestions
 	// instanceID names this process on background rows; interactive
 	// reports whether top-level sessions can be woken to receive their
 	// results. Nil interactive means background calls are unavailable.
@@ -321,6 +362,8 @@ type coordinator struct {
 	probeNetwork       func(ctx context.Context, endpoint string) error
 	subagentEventsOnce sync.Once
 	subagentEvents     *pubsub.Broker[SubagentSteersReturned]
+	// events publishes call, question and busy changes for the TUI.
+	events agentEvents
 	// returned holds steers handed back until the UI takes them.
 	returnedMu sync.Mutex
 	returned   []SubagentSteersReturned
@@ -388,6 +431,11 @@ func NewCoordinator(
 	// active for Pause, but a cancelled submission stops waiting for one.
 	c.admission.gate = c.admit
 	c.admission.onUnwatchedError = c.reportUnwatchedError
+	if c.chiefMode() {
+		// Only the chief window shows sessions' busy changes.
+		c.admission.onBusy = c.publishBusy
+	}
+	context.AfterFunc(ctx, c.events.shutdown)
 
 	// Enable MCP OAuth tool-name rename when the Anthropic provider uses
 	// OAuth credentials. This must happen once during coordinator
@@ -427,9 +475,10 @@ func NewCoordinator(
 	// during config loading with values sourced from the .md frontmatter.
 	// The store keeps them so later config reloads retain plugin agents.
 	cfg.SetAgentDefaults(agentDefaultsFromMDs(agentMDs))
-	c.agentConfigs = cfg.Config().Agents
+	c.agentConfigs = c.withLeadAgent(cfg.Config().Agents)
+	c.commands = c.loadChiefCommands(plugins)
 
-	// Build the orchestrator eagerly at depth=3.
+	// Build the orchestrator eagerly at the top-level depth.
 	orchestratorCfg, ok := c.agentConfigs[config.AgentOrchestrator]
 	if !ok {
 		return nil, errOrchestratorAgentNotConfigured
@@ -437,7 +486,7 @@ func NewCoordinator(
 	// Pass waitForMCP=false: coordinator.Run already waits for MCP init and
 	// rebuilds the tool list via UpdateModels before the first turn, so
 	// blocking here at startup is redundant and adds significant latency.
-	orchestrator, err := c.buildAgent(ctx, config.AgentOrchestrator, orchestratorCfg, 3, false)
+	orchestrator, err := c.buildAgent(ctx, config.AgentOrchestrator, orchestratorCfg, c.rootDepth(), false)
 	if err != nil {
 		return nil, err
 	}
@@ -702,6 +751,9 @@ func (c *coordinator) RunInput(ctx context.Context, sessionID, prompt string, in
 	if sessionID == "" {
 		return nil, ErrSessionMissing
 	}
+	if err := c.refuseRun(ctx, sessionID); err != nil {
+		return refuse(err)
+	}
 	if prompt == "" && !message.ContainsTextAttachment(attachments) {
 		return refuse(ErrEmptyPrompt)
 	}
@@ -823,6 +875,9 @@ func (c *coordinator) runOwned(ctx context.Context, sessionID, prompt string, st
 
 // RunWake implements Coordinator.
 func (c *coordinator) RunWake(ctx context.Context, sessionID string, eligible func() bool) (*fantasy.AgentResult, error) {
+	if err := c.refuseRun(ctx, sessionID); err != nil {
+		return nil, err
+	}
 	release, err := c.admit(ctx)
 	if err != nil {
 		return nil, err
@@ -884,13 +939,13 @@ func (c *coordinator) getOrchestrator() SessionAgent {
 }
 
 // buildAgent constructs a SessionAgent for the named agent at the given depth.
-// depth=3 is the top-level orchestrator; depth decreases with each delegation
-// level. isSubAgent is derived as depth < 3. waitForMCP controls whether the
-// tool-building goroutine waits for MCP initialisation to complete before
-// building the tool list; pass false for the eager startup build (Run will
-// wait and rebuild) and true for lazily-built specialist agents.
+// rootDepth is the top-level agent; depth decreases with each delegation
+// level. waitForMCP controls whether the tool-building goroutine waits for
+// MCP initialisation to complete before building the tool list; pass false
+// for the eager startup build (Run will wait and rebuild) and true for
+// lazily-built specialist agents.
 func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg config.Agent, depth int, waitForMCP bool) (SessionAgent, error) {
-	isSubAgent := depth < 3
+	isSubAgent := !c.userFacing(agentName, depth)
 
 	large, small, err := c.buildAgentModels(ctx, agentCfg)
 	if err != nil {
@@ -911,10 +966,14 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 	var onIdle func(string)
 	var shellWakes func() bool
 	var backgroundTasks func(string) []BackgroundTask
-	if !isSubAgent {
+	if depth == c.rootDepth() {
 		onIdle = c.onIdle
 		shellWakes = c.jobWakeEnabled
 		backgroundTasks = c.RunningBackgroundTasks
+	}
+	var startedOn func(context.Context, string) string
+	if agentName == config.AgentLead {
+		startedOn = c.leadStartedOn
 	}
 	result := NewSessionAgent(SessionAgentOptions{
 		admission:            c.admission,
@@ -935,7 +994,11 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 		JobEvents:            c.jobEvents,
 		OnIdle:               onIdle,
 		ShellWakes:           shellWakes,
+		LeadWakeBudget:       c.isChief(agentName, depth),
 		BackgroundTasks:      backgroundTasks,
+		StartedOn:            startedOn,
+		OnQuestionsChanged:   c.publishQuestions,
+		OnQuestionsRead:      c.questionsRead,
 		UsageRecorder:        c.usageRecorder,
 		Secrets:              c.secrets,
 		AgentName:            agentName,
@@ -953,7 +1016,7 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 	var wg errgroup.Group
 
 	wg.Go(func() error {
-		p, buildErr := c.buildPrompt(agentName, agentCfg)
+		p, buildErr := c.buildPrompt(agentName, agentCfg, depth)
 		if buildErr != nil {
 			return buildErr
 		}
@@ -992,24 +1055,28 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 	return result, nil
 }
 
-// buildPrompt constructs the system prompt for the given agent name and config.
-// Orchestrator agents use orchestratorPrompt; all others use specialistPrompt.
-// It snapshots coordinator fields under RLock to avoid races with ReloadPlugins.
-func (c *coordinator) buildPrompt(agentName string, agentCfg config.Agent) (*prompt.Prompt, error) {
+// buildPrompt constructs the system prompt for the given agent name and config
+// at depth. Orchestrators and leads use orchestratorPrompt; all others use
+// specialistPrompt. It snapshots coordinator fields under RLock to avoid races
+// with ReloadPlugins.
+func (c *coordinator) buildPrompt(agentName string, agentCfg config.Agent, depth int) (*prompt.Prompt, error) {
 	c.orchestratorMu.RLock()
 	activeSkills := c.activeSkills
 	agentMDs := c.agentMDs
 	agentConfigs := c.agentConfigs
+	cmds := c.commands
 	c.orchestratorMu.RUnlock()
-	return c.buildPromptWithState(agentName, agentCfg, activeSkills, agentMDs, agentConfigs)
+	return c.buildPromptWithState(agentName, agentCfg, depth, activeSkills, agentMDs, agentConfigs, cmds)
 }
 
 func (c *coordinator) buildPromptWithState(
 	agentName string,
 	agentCfg config.Agent,
+	depth int,
 	activeSkills []*skills.Skill,
 	agentMDs map[string]prompt.AgentMD,
 	agentConfigs map[string]config.Agent,
+	cmds []commands.CustomCommand,
 ) (*prompt.Prompt, error) {
 	opts := []prompt.Option{
 		prompt.WithWorkingDir(c.cfg.WorkingDir()),
@@ -1019,20 +1086,20 @@ func (c *coordinator) buildPromptWithState(
 
 	cfg := c.cfg.Config()
 	// buildTools reports an invalid AllowedTools filter.
-	access, _ := newToolAccess(agentCfg, cfg.Options)
+	access, _ := c.toolAccess(agentCfg, depth)
 	opts = append(opts,
 		prompt.WithViewToolAvailable(access.allowsTool(tools.ViewToolName)),
 		prompt.WithValidateMermaidAvailable(access.allowsTool(tools.ValidateMermaidToolName)),
 	)
 
-	if agentName == config.AgentOrchestrator {
+	if isOrchestratorRole(agentName) {
 		// Build agents block and delegation workflow from parsed .md files.
 		agentsBlock, delegationWorkflow := buildOrchestratorBlocksFromState(agentMDs, agentConfigs, cfg.MCP, cfg.Options)
 		opts = append(
 			opts,
 			prompt.WithAgentsBlock(agentsBlock),
 			prompt.WithDelegationWorkflow(delegationWorkflow),
-			prompt.WithAppendPrompt(agentCfg.AppendPrompt),
+			prompt.WithAppendPrompt(joinSections(c.roleSection(agentName, depth, cmds), agentCfg.AppendPrompt)),
 		)
 		return orchestratorPrompt(opts...)
 	}
@@ -1066,7 +1133,7 @@ func buildOrchestratorBlocksFromState(
 		// Only include agents that are configured, not the orchestrator
 		// itself, and not branch summarizers, which the user runs.
 		agentCfg, ok := agentConfigs[name]
-		if !ok || name == config.AgentOrchestrator || md.BranchSummarizer {
+		if !ok || isOrchestratorRole(name) || md.BranchSummarizer {
 			continue
 		}
 		// An invalid AllowedTools filter allows every built-in tool here too;
@@ -1188,7 +1255,7 @@ func (c *coordinator) buildToolsWithState(
 	agentMDs map[string]prompt.AgentMD,
 	plugins []*plugin.Plugin,
 ) ([]fantasy.AgentTool, mcpListing, error) {
-	isSubAgent := depth < 3
+	isSubAgent := !c.userFacing(agent.ID, depth)
 
 	logFile := filepath.Join(c.cfg.Config().Options.ProjectDirectory, "logs", "anvil.log")
 
@@ -1198,7 +1265,7 @@ func (c *coordinator) buildToolsWithState(
 	var candidateTools []fantasy.AgentTool
 
 	// Add the task delegation tool if depth allows and the agent has delegates.
-	if depth > 1 && (agent.ID == config.AgentOrchestrator || len(agentMDs[agent.ID].DelegatesTo) > 0) {
+	if depth > 1 && (isOrchestratorRole(agent.ID) || len(agentMDs[agent.ID].DelegatesTo) > 0) {
 		taskTool, err := c.taskTool(ctx, agent.ID, depth)
 		if err != nil {
 			return nil, mcpListing{}, err
@@ -1259,7 +1326,7 @@ func (c *coordinator) buildToolsWithState(
 		)
 	}
 
-	access, err := newToolAccess(agent, c.cfg.Config().Options)
+	access, err := c.toolAccess(agent, depth)
 	if err != nil {
 		slog.Warn("Invalid AllowedTools filter for agent; falling back to all tools", "agent", agent.Name, "error", err)
 	}
@@ -1269,6 +1336,9 @@ func (c *coordinator) buildToolsWithState(
 			filteredTools = append(filteredTools, t)
 		}
 	}
+
+	filteredTools = append(filteredTools, c.roleTools(agent.ID, depth)...)
+	filteredTools = append(filteredTools, c.leadTools(agent.ID, depth)...)
 
 	mcpTools := c.newAgentMCPTools(access, hookRunner)
 	listed, listing := mcpTools.listed()
@@ -1299,6 +1369,11 @@ func (c *coordinator) buildToolsWithState(
 func (c *coordinator) buildAgentModels(ctx context.Context, agentCfg config.Agent) (Model, Model, error) {
 	if selected, ok := ctx.Value(modelSelectionKey{}).(modelSelection); ok && agentCfg.ID == config.AgentOrchestrator {
 		return c.buildResolvedAgentModels(ctx, selected.large, selected.small, false)
+	}
+	// A new lead starts on the chief's model and effort; a resumed one
+	// keeps its stored model, which arrives as an override.
+	if selected, ok := ctx.Value(modelSelectionKey{}).(modelSelection); ok && agentCfg.ID == config.AgentLead && c.leadOnChiefModel(agentCfg) {
+		return c.buildResolvedAgentModels(ctx, selected.large, selected.small, true)
 	}
 	// Resolve large model — per-agent if configured, else global large.
 	largeModelCfg, err := config.ResolveAgentModel(agentCfg, c.cfg.Config())
@@ -1452,6 +1527,14 @@ func (c *coordinator) IsBusy() bool {
 	return c.background.count() > 0 || c.getOrchestrator().IsBusy()
 }
 
+// IsForegroundBusy implements Coordinator.
+func (c *coordinator) IsForegroundBusy() bool {
+	if chiefID := c.chiefID(); chiefID != "" {
+		return c.IsSessionBusy(chiefID)
+	}
+	return c.IsBusy()
+}
+
 // RunInSession implements Coordinator.
 func (c *coordinator) RunInSession(ctx context.Context, sessionID string, fn func(ctx context.Context) error) error {
 	_, err := c.admission.submitAwait(ctx, sessionID, submission{silent: true, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
@@ -1508,7 +1591,7 @@ func (c *coordinator) UpdateModels(ctx context.Context) error {
 		orch.SetProviderConfig(largeProviderCfg)
 	}
 
-	agentTools, listing, err := c.buildTools(ctx, orchestratorCfg, 3)
+	agentTools, listing, err := c.buildTools(ctx, orchestratorCfg, c.rootDepth())
 	if err != nil {
 		return err
 	}
@@ -1535,7 +1618,7 @@ func (c *coordinator) RefreshMCPTools(ctx context.Context, name string) error {
 		return errOrchestratorAgentNotConfigured
 	}
 
-	agentTools, listing, err := c.buildTools(ctx, orchestratorCfg, 3)
+	agentTools, listing, err := c.buildTools(ctx, orchestratorCfg, c.rootDepth())
 	if err != nil {
 		return fmt.Errorf("rebuild tools after connecting MCP %s: %w", name, err)
 	}
@@ -1574,6 +1657,10 @@ func (c *coordinator) MoveQueued(sessionID, itemID string, delta int) error {
 
 func (c *coordinator) SetQueuePaused(sessionID string, paused bool) {
 	c.admission.setPaused(sessionID, paused)
+	// The chief's wakes are held while its queue is paused.
+	if !paused && c.onIdle != nil && c.chiefMode() && sessionID == c.chiefID() {
+		c.onIdle(sessionID)
+	}
 }
 
 func (c *coordinator) QueuePaused(sessionID string) bool { return c.admission.paused(sessionID) }
@@ -1587,6 +1674,9 @@ func (c *coordinator) SetQueueDialogOpen(sessionID string, open bool) {
 }
 
 func (c *coordinator) Summarize(ctx context.Context, sessionID string) error {
+	if err := c.refuseRun(ctx, sessionID); err != nil {
+		return err
+	}
 	release, err := c.admit(ctx)
 	if err != nil {
 		return err
@@ -1914,7 +2004,9 @@ func (c *coordinator) ReloadPlugins(ctx context.Context) ([]PluginWarning, error
 	}
 
 	newSkillTracker := skills.NewTracker(newActive)
-	p, err := c.buildPromptWithState(config.AgentOrchestrator, orchestratorCfg, newActive, newAgentMDs, newAgentConfigs)
+	newAgentConfigs = c.withLeadAgent(newAgentConfigs)
+	newCommands := c.loadChiefCommands(plugins)
+	p, err := c.buildPromptWithState(config.AgentOrchestrator, orchestratorCfg, c.rootDepth(), newActive, newAgentMDs, newAgentConfigs, newCommands)
 	if err != nil {
 		return pluginWarnings, fmt.Errorf("rebuilding orchestrator prompt: %w", err)
 	}
@@ -1925,7 +2017,7 @@ func (c *coordinator) ReloadPlugins(ctx context.Context) ([]PluginWarning, error
 		return pluginWarnings, fmt.Errorf("building orchestrator system prompt: %w", err)
 	}
 
-	agentTools, listing, err := c.buildToolsWithState(ctx, orchestratorCfg, 3, newAll, newActive, newSkillTracker, newAgentMDs, plugins)
+	agentTools, listing, err := c.buildToolsWithState(ctx, orchestratorCfg, c.rootDepth(), newAll, newActive, newSkillTracker, newAgentMDs, plugins)
 	if err != nil {
 		return pluginWarnings, fmt.Errorf("rebuilding orchestrator tools: %w", err)
 	}
@@ -1934,7 +2026,7 @@ func (c *coordinator) ReloadPlugins(ctx context.Context) ([]PluginWarning, error
 	// a Config whose Agents include them, then atomically swap coordinator
 	// state.
 	c.cfg.SetAgentDefaults(mdDefaults)
-	newAgentConfigs = c.cfg.Config().Agents
+	newAgentConfigs = c.withLeadAgent(c.cfg.Config().Agents)
 	c.orchestratorMu.Lock()
 	c.allSkills = newAll
 	c.activeSkills = newActive
@@ -1943,6 +2035,7 @@ func (c *coordinator) ReloadPlugins(ctx context.Context) ([]PluginWarning, error
 	c.agentConfigs = newAgentConfigs
 	c.agentMDs = newAgentMDs
 	c.plugins = plugins
+	c.commands = newCommands
 	// Clear lazy agent cache so sub-agents rebuild on next use, and bump
 	// the generation so builds already in flight don't repopulate it.
 	c.agentsGen++

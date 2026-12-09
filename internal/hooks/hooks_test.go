@@ -784,3 +784,29 @@ func TestParseStdoutClaudeCodeFormat(t *testing.T) {
 		require.Equal(t, "hello", r.Context)
 	})
 }
+
+func TestRunnerIsolatedEnv(t *testing.T) {
+	t.Setenv("HERDR_PANE_ID", "pane-1")
+	hookCfg := config.HookConfig{
+		Command: `root=$(jq -r .root_session_id); printf '{"decision":"allow","context":"%s %s %s"}' "$ANVIL_ROOT_SESSION_ID" "$root" "${HERDR_PANE_ID:-none}"`,
+	}
+	tests := map[string]struct {
+		isolated bool
+		want     string
+	}{
+		"an ordinary session": {want: "chief chief pane-1"},
+		"an isolated session": {isolated: true, want: "lead-1 lead-1 none"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			if tt.isolated {
+				ctx = shell.WithIsolatedEnv(ctx, "lead-1")
+			}
+			r := NewRunner([]config.HookConfig{hookCfg}, t.TempDir(), t.TempDir())
+			result, err := r.Run(ctx, EventPreToolUse, "sess", "chief", "bash", `{}`)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, result.Context)
+		})
+	}
+}

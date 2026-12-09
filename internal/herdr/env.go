@@ -24,6 +24,8 @@ type Config struct {
 	Bin        string // Absolute path to the herdr binary.
 	PaneID     string
 	SocketPath string
+	// Chief is set in the chief window, whose resume command passes --chief.
+	Chief bool
 }
 
 // Detect decides whether to report, using env (the startup environment,

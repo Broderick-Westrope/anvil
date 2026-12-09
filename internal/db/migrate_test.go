@@ -25,6 +25,7 @@ func TestMigrations_RoundTrip(t *testing.T) {
 	// Apply all migrations, roll back every recently added one (newest
 	// first), then re-apply. Extend this list when adding migrations.
 	recent := []int64{
+		20261207120000, // add_chief_and_leads
 		20261205000000, // add_background_subagent_calls
 		20261019000000, // add_workflow_run_links
 		20261018000000, // add_subagents

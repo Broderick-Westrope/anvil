@@ -8,4 +8,17 @@ var (
 	ErrEmptyPrompt      = errors.New("prompt is empty")
 	ErrSessionMissing   = errors.New("session id is missing")
 	ErrWakeNotAllowed   = errors.New("session may not be woken now")
+	// ErrOnlyChiefSessionRuns refuses a top-level session other than the
+	// chief's in the chief's process.
+	ErrOnlyChiefSessionRuns = errors.New("the anvil --chief window runs only the chief of staff's session; use another window for other sessions")
+	// ErrLeadRunsUnderChief refuses a top-level run of a lead's session,
+	// which only the chief's resume path runs.
+	ErrLeadRunsUnderChief = errors.New("this is a lead's session; only the chief of staff resumes it, so message it from the anvil --chief window")
+	// ErrLeadFinishing and ErrLeadClosed refuse an answer to, or a resume
+	// of, a lead that is building its call's result, or is closed.
+	ErrLeadFinishing = errors.New("the lead is finishing its call; answer again once its result arrives")
+	ErrLeadClosed    = errors.New("the lead is closed, so it can't take an answer")
+	// ErrRunningElsewhere refuses resuming a subagent another live Anvil
+	// process runs in the background.
+	ErrRunningElsewhere = errors.New("another Anvil process is running it in the background; try again once its result arrives")
 )

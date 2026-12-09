@@ -69,6 +69,9 @@ type Service interface {
 	Update(ctx context.Context, message Message) error
 	Get(ctx context.Context, id string) (Message, error)
 	List(ctx context.Context, sessionID string) ([]Message, error)
+	// ListNewest returns the newest limit messages of sessionID, oldest
+	// first, and how many older ones it left out.
+	ListNewest(ctx context.Context, sessionID string, limit int64) (msgs []Message, skipped int, err error)
 	ListUserMessages(ctx context.Context, sessionID string) ([]Message, error)
 	ListUserMessagesByWorkingDir(ctx context.Context, workingDir string) ([]Message, error)
 	Delete(ctx context.Context, id string) error
@@ -723,6 +726,24 @@ func (s *service) List(ctx context.Context, sessionID string) ([]Message, error)
 		}
 	}
 	return messages, nil
+}
+
+func (s *service) ListNewest(ctx context.Context, sessionID string, limit int64) ([]Message, int, error) {
+	rows, err := s.q.ListNewestMessagesBySession(ctx, db.ListNewestMessagesBySessionParams{SessionID: sessionID, MaxMessages: limit})
+	if err != nil {
+		return nil, 0, err
+	}
+	messages := make([]Message, len(rows))
+	for i, row := range rows {
+		messages[len(rows)-1-i], err = s.fromDBItem(row.Message)
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	if len(rows) == 0 {
+		return messages, 0, nil
+	}
+	return messages, int(rows[0].Total) - len(rows), nil
 }
 
 func (s *service) ListUserMessages(ctx context.Context, sessionID string) ([]Message, error) {

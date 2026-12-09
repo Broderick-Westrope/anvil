@@ -55,7 +55,11 @@ type reloadWorkspace struct {
 	queuedTotal int
 	// queuedBySession is what AgentQueuedItemsBySession returns.
 	queuedBySession map[string][]agent.QueuedItem
+	// chief is what ChiefSessionID returns.
+	chief string
 }
+
+func (w *reloadWorkspace) ChiefSessionID() string { return w.chief }
 
 func (w *reloadWorkspace) AgentQueuedItemsBySession() map[string][]agent.QueuedItem {
 	return w.queuedBySession

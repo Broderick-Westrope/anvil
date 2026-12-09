@@ -499,3 +499,43 @@ func (q *Queries) UpdateSessionTitleAndUsage(ctx context.Context, arg UpdateSess
 	)
 	return err
 }
+
+const updateSessionWorkingDir = `-- name: UpdateSessionWorkingDir :one
+UPDATE sessions
+SET working_dir = ?1
+WHERE id = ?2
+RETURNING id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, todos, leaf_message_id, working_dir, title_is_custom, pinned, pin_note, cost_rolled_up, workflow_run_id, workflow_seq, workflow_kind, forked_from_message_id
+`
+
+type UpdateSessionWorkingDirParams struct {
+	WorkingDir string `json:"working_dir"`
+	ID         string `json:"id"`
+}
+
+func (q *Queries) UpdateSessionWorkingDir(ctx context.Context, arg UpdateSessionWorkingDirParams) (Session, error) {
+	row := q.queryRow(ctx, q.updateSessionWorkingDirStmt, updateSessionWorkingDir, arg.WorkingDir, arg.ID)
+	var i Session
+	err := row.Scan(
+		&i.ID,
+		&i.ParentSessionID,
+		&i.Title,
+		&i.MessageCount,
+		&i.PromptTokens,
+		&i.CompletionTokens,
+		&i.Cost,
+		&i.UpdatedAt,
+		&i.CreatedAt,
+		&i.Todos,
+		&i.LeafMessageID,
+		&i.WorkingDir,
+		&i.TitleIsCustom,
+		&i.Pinned,
+		&i.PinNote,
+		&i.CostRolledUp,
+		&i.WorkflowRunID,
+		&i.WorkflowSeq,
+		&i.WorkflowKind,
+		&i.ForkedFromMessageID,
+	)
+	return i, err
+}

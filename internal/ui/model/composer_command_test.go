@@ -21,6 +21,8 @@ type composerSkillWorkspace struct {
 	active map[string]*skills.Skill
 }
 
+func (composerSkillWorkspace) ChiefSessionID() string { return "" }
+
 func (w *composerSkillWorkspace) ActiveSkillByName(name string) *skills.Skill {
 	return w.active[name]
 }

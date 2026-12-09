@@ -1,7 +1,6 @@
 package model
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/Broderick-Westrope/anvil/internal/commands"
@@ -52,20 +51,24 @@ func customCommandDialogArguments(action dialog.ActionRunCustomCommand) []comman
 	return args
 }
 
-func substituteCustomCommandArgs(action dialog.ActionRunCustomCommand) string {
-	if action.Args == nil {
-		return action.Content
-	}
-
-	rawArguments := action.Args[rawArgumentsID]
-	namedArgs := make(map[string]string, len(action.Args))
-	for name, value := range action.Args {
-		if name == rawArgumentsID {
-			continue
+// splitCustomCommandArgs splits the dialog's values into the raw
+// $ARGUMENTS and the named arguments.
+func splitCustomCommandArgs(args map[string]string) (string, map[string]string) {
+	namedArgs := make(map[string]string, len(args))
+	for name, value := range args {
+		if name != rawArgumentsID {
+			namedArgs[name] = value
 		}
-		namedArgs[name] = value
 	}
-	return commands.SubstituteArgs(action.Content, namedArgs, rawArguments)
+	return args[rawArgumentsID], namedArgs
+}
+
+// customCommandOf is the command action runs, named as it was invoked.
+func customCommandOf(action dialog.ActionRunCustomCommand) commands.CustomCommand {
+	return commands.CustomCommand{
+		Name: action.Name, Content: action.Content, Arguments: action.Arguments,
+		Skills: action.Skills, Location: action.Location, Problems: action.Problems,
+	}
 }
 
 func hasArgument(args []commands.Argument, id string) bool {
@@ -75,26 +78,4 @@ func hasArgument(args []commands.Argument, id string) bool {
 		}
 	}
 	return false
-}
-
-// customCommandLine reconstructs the command line the user invoked,
-// e.g. "/review fix typo" or `/review scope="auth"`. Used as the compact
-// display form of an expanded command message.
-func customCommandLine(action dialog.ActionRunCustomCommand) string {
-	line := "/" + action.Name
-	if action.Args == nil {
-		return line
-	}
-	if raw := strings.TrimSpace(action.Args[rawArgumentsID]); raw != "" {
-		line += " " + raw
-	}
-	for _, arg := range action.Arguments {
-		if arg.ID == rawArgumentsID {
-			continue
-		}
-		if v := strings.TrimSpace(action.Args[arg.ID]); v != "" {
-			line += fmt.Sprintf(" %s=%q", arg.ID, v)
-		}
-	}
-	return line
 }

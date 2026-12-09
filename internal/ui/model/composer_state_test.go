@@ -28,6 +28,8 @@ type composerWorkspace struct {
 	calls []composerCall
 }
 
+func (composerWorkspace) ChiefSessionID() string { return "" }
+
 func (w *composerWorkspace) SetComposerState(sessionID string, open, hasDraft, navigating bool) {
 	w.calls = append(w.calls, composerCall{sessionID, open, hasDraft, navigating})
 }

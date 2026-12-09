@@ -12,13 +12,19 @@ import (
 type Querier interface {
 	AddSessionCost(ctx context.Context, arg AddSessionCostParams) (int64, error)
 	AddSubagentCallCost(ctx context.Context, arg AddSubagentCallCostParams) error
+	BeginAnswer(ctx context.Context, arg BeginAnswerParams) (int64, error)
 	ClaimBackgroundJobEvents(ctx context.Context, arg ClaimBackgroundJobEventsParams) ([]string, error)
+	ClaimQuestionNotice(ctx context.Context, arg ClaimQuestionNoticeParams) (int64, error)
 	ClaimSubagentNotice(ctx context.Context, arg ClaimSubagentNoticeParams) (int64, error)
+	CloseLead(ctx context.Context, arg CloseLeadParams) error
+	CountChiefOpenLeads(ctx context.Context) (int64, error)
 	// Mirrors triage.IsSource: keep the two in sync.
 	CountUnresolvedPermissionDecisionsSince(ctx context.Context, createdAt int64) (int64, error)
 	CreateBackgroundJob(ctx context.Context, arg CreateBackgroundJobParams) (int64, error)
 	CreateBackgroundJobEvent(ctx context.Context, arg CreateBackgroundJobEventParams) error
+	CreateLead(ctx context.Context, arg CreateLeadParams) error
 	CreateMessage(ctx context.Context, arg CreateMessageParams) (Message, error)
+	CreateQuestion(ctx context.Context, arg CreateQuestionParams) (sql.Result, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	CreateSubagent(ctx context.Context, arg CreateSubagentParams) error
 	CreateSubagentCall(ctx context.Context, arg CreateSubagentCallParams) error
@@ -40,26 +46,36 @@ type Querier interface {
 	GetBackgroundJob(ctx context.Context, id int64) (BackgroundJob, error)
 	GetBranchPath(ctx context.Context, leafID string) ([]GetBranchPathRow, error)
 	GetBranchPathTail(ctx context.Context, arg GetBranchPathTailParams) ([]GetBranchPathTailRow, error)
+	GetChiefSessionID(ctx context.Context) (string, error)
 	GetFileRead(ctx context.Context, arg GetFileReadParams) (ReadFile, error)
 	GetLastGlobalSession(ctx context.Context) (Session, error)
 	GetLastSessionByWorkingDir(ctx context.Context, workingDir string) (Session, error)
+	GetLead(ctx context.Context, sessionID string) (Lead, error)
 	GetMCPOAuthClient(ctx context.Context, serverName string) (McpOauthClient, error)
 	GetMCPOAuthToken(ctx context.Context, serverName string) (McpOauthToken, error)
 	GetMessage(ctx context.Context, id string) (Message, error)
 	GetMessageChildren(ctx context.Context, parentID sql.NullString) ([]Message, error)
+	GetQuestion(ctx context.Context, id int64) (GetQuestionRow, error)
 	GetSessionByID(ctx context.Context, id string) (Session, error)
 	GetSubagent(ctx context.Context, sessionID string) (Subagent, error)
 	GetSubagentByHandle(ctx context.Context, arg GetSubagentByHandleParams) (Subagent, error)
 	GetSubagentCall(ctx context.Context, id string) (SubagentCall, error)
+	HoldQuestionWake(ctx context.Context, arg HoldQuestionWakeParams) error
 	InsertPermissionDecision(ctx context.Context, arg InsertPermissionDecisionParams) error
 	InsertStepUsage(ctx context.Context, arg InsertStepUsageParams) error
+	LastQuestionID(ctx context.Context, leadSessionID string) (int64, error)
 	ListAllSessions(ctx context.Context) ([]Session, error)
 	ListAnvilInstances(ctx context.Context) ([]AnvilInstance, error)
 	ListBackgroundJobIDsBySession(ctx context.Context, sessionID string) ([]int64, error)
 	ListBackgroundJobLogsOldestFirst(ctx context.Context) ([]ListBackgroundJobLogsOldestFirstRow, error)
 	ListBackgroundJobsBySession(ctx context.Context, sessionID string) ([]BackgroundJob, error)
 	ListBackgroundJobsWithLogsBefore(ctx context.Context, completedAt sql.NullInt64) ([]BackgroundJob, error)
+	ListChiefLeads(ctx context.Context, arg ListChiefLeadsParams) ([]ListChiefLeadsRow, error)
+	ListCloseBlockers(ctx context.Context, arg ListCloseBlockersParams) ([]int64, error)
+	ListInFlightAnswers(ctx context.Context, chiefSessionID string) ([]ListInFlightAnswersRow, error)
 	ListMessagesBySession(ctx context.Context, sessionID string) ([]Message, error)
+	ListNewestMessagesBySession(ctx context.Context, arg ListNewestMessagesBySessionParams) ([]ListNewestMessagesBySessionRow, error)
+	ListOpenQuestions(ctx context.Context, chiefSessionID string) ([]ListOpenQuestionsRow, error)
 	ListPendingBackgroundCalls(ctx context.Context) ([]ListPendingBackgroundCallsRow, error)
 	ListPermissionDecisionsSince(ctx context.Context, createdAt int64) ([]PermissionDecision, error)
 	ListPinnedSessions(ctx context.Context) ([]Session, error)
@@ -67,6 +83,7 @@ type Querier interface {
 	ListSessionReadFiles(ctx context.Context, sessionID string) ([]ReadFile, error)
 	ListSessionsByWorkingDir(ctx context.Context, workingDir string) ([]Session, error)
 	ListUndeliveredBackgroundJobEvents(ctx context.Context) ([]ListUndeliveredBackgroundJobEventsRow, error)
+	ListUndeliveredQuestions(ctx context.Context, chiefSessionID string) ([]ListUndeliveredQuestionsRow, error)
 	// Backs prompt history, which steps back one entry at a time.
 	ListUserMessagesBySession(ctx context.Context, sessionID string) ([]Message, error)
 	// Backs prompt history when no session is open. The subquery picks the 200
@@ -78,10 +95,16 @@ type Querier interface {
 	ListUserMessagesByWorkingDir(ctx context.Context, workingDir string) ([]Message, error)
 	MarkBackgroundJobLogExpired(ctx context.Context, arg MarkBackgroundJobLogExpiredParams) error
 	MarkBackgroundJobsInterrupted(ctx context.Context, arg MarkBackgroundJobsInterruptedParams) error
+	MarkChiefSession(ctx context.Context, arg MarkChiefSessionParams) error
 	MarkChildCostRolledUp(ctx context.Context, id string) error
+	MarkLeadViewed(ctx context.Context, arg MarkLeadViewedParams) error
+	MarkQuestionRead(ctx context.Context, arg MarkQuestionReadParams) error
+	ProposeAnswer(ctx context.Context, arg ProposeAnswerParams) (int64, error)
 	RecordFileRead(ctx context.Context, arg RecordFileReadParams) error
 	ReleaseBackgroundJobEvent(ctx context.Context, id string) error
 	RenameSession(ctx context.Context, arg RenameSessionParams) error
+	ReturnAnswer(ctx context.Context, arg ReturnAnswerParams) (int64, error)
+	SessionDeletionBlockers(ctx context.Context, sessionID string) (SessionDeletionBlockersRow, error)
 	SetSessionPin(ctx context.Context, arg SetSessionPinParams) error
 	SubagentHandleExists(ctx context.Context, arg SubagentHandleExistsParams) (int64, error)
 	TransferBackgroundJobs(ctx context.Context, arg TransferBackgroundJobsParams) error
@@ -89,6 +112,7 @@ type Querier interface {
 	UpdateSession(ctx context.Context, arg UpdateSessionParams) (Session, error)
 	UpdateSessionLeaf(ctx context.Context, arg UpdateSessionLeafParams) error
 	UpdateSessionTitleAndUsage(ctx context.Context, arg UpdateSessionTitleAndUsageParams) error
+	UpdateSessionWorkingDir(ctx context.Context, arg UpdateSessionWorkingDirParams) (Session, error)
 	UpsertAnvilInstance(ctx context.Context, arg UpsertAnvilInstanceParams) error
 	UpsertMCPOAuthClient(ctx context.Context, arg UpsertMCPOAuthClientParams) error
 	UpsertMCPOAuthToken(ctx context.Context, arg UpsertMCPOAuthTokenParams) error

@@ -184,6 +184,11 @@ func (a *admission) paused(id string) bool {
 	return a.userQueues[id] != nil && a.userQueues[id].paused
 }
 
+// pausedLocked is paused for a caller holding a.mu.
+func (a *admission) pausedLocked(id string) bool {
+	return a.userQueues[id] != nil && a.userQueues[id].paused
+}
+
 // indexOf finds the queued user prompt itemID on id. The caller holds
 // a.mu.
 func (a *admission) indexOf(id, itemID string) (int, error) {

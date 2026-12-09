@@ -183,6 +183,14 @@ type sessionAgent struct {
 	// backgroundTasks lists a session's running background task calls;
 	// nil means it has none.
 	backgroundTasks func(sessionID string) []BackgroundTask
+	// startedOn names the command a lead was started on, for its
+	// compaction summary; nil for agents that aren't leads.
+	startedOn func(ctx context.Context, sessionID string) string
+	// onQuestionsChanged hears the lead questions the agent changed, and
+	// onQuestionsRead the answers and dismissals its session read; nil
+	// means nobody listens.
+	onQuestionsChanged func(ctx context.Context, ids []int64)
+	onQuestionsRead    func(ctx context.Context, delivered []questionDelivery)
 
 	admission *admission
 	onIdle    func(sessionID string)
@@ -216,6 +224,11 @@ type sessionAgent struct {
 	// result or first cancel.
 	exemptWakes    *csync.Map[string, int]
 	wakeSuppressed *csync.Map[string, bool]
+	// leadWakeBudget marks the chief, whose wakes are budgeted per lead;
+	// leadWakes counts each lead's wakes of a session since its last user
+	// run.
+	leadWakeBudget bool
+	leadWakes      *csync.Map[string, map[string]int]
 
 	// backgroundJobs tracks fire-and-forget goroutines spawned by Run
 	// (currently only title generation) so tests — and shutdown paths —
@@ -259,6 +272,9 @@ type SessionAgentOptions struct {
 	// OnIdle, when non-nil, is called after a run or summary finishes
 	// with nothing queued for the session. It must not block.
 	OnIdle func(sessionID string)
+	// LeadWakeBudget budgets the session's wakes per lead, as the chief's
+	// are, instead of by the job wake caps alone.
+	LeadWakeBudget bool
 	// ShellWakes reports whether shell job events may wake an idle
 	// session; nil means they may. Finished child results wake it either
 	// way.
@@ -266,6 +282,16 @@ type SessionAgentOptions struct {
 	// BackgroundTasks lists a session's running background task calls,
 	// for its compaction summary; nil means it has none.
 	BackgroundTasks func(sessionID string) []BackgroundTask
+	// StartedOn returns the line naming the command a lead was started
+	// on, or "" when it was started on a brief, for its compaction summary;
+	// nil for agents that aren't leads.
+	StartedOn func(ctx context.Context, sessionID string) string
+	// OnQuestionsChanged hears the lead questions the agent changed: one
+	// delivered or whose wake was held. OnQuestionsRead hears the answers
+	// and dismissals a persisted message delivered. Nil means nobody
+	// listens.
+	OnQuestionsChanged func(ctx context.Context, ids []int64)
+	OnQuestionsRead    func(ctx context.Context, delivered []questionDelivery)
 	// UsageRecorder records per-response cache usage; nil disables it.
 	UsageRecorder *cacheusage.Recorder
 	// AgentName and WorkingDir label recorded usage rows.
@@ -310,6 +336,9 @@ func NewSessionAgent(
 		onIdle:               opts.OnIdle,
 		shellWakes:           opts.ShellWakes,
 		backgroundTasks:      opts.BackgroundTasks,
+		startedOn:            opts.StartedOn,
+		onQuestionsChanged:   opts.OnQuestionsChanged,
+		onQuestionsRead:      opts.OnQuestionsRead,
 		usageRecorder:        opts.UsageRecorder,
 		secrets:              opts.Secrets,
 		agentName:            opts.AgentName,
@@ -320,6 +349,8 @@ func NewSessionAgent(
 		wakeCounts:           csync.NewMap[string, int](),
 		exemptWakes:          csync.NewMap[string, int](),
 		wakeSuppressed:       csync.NewMap[string, bool](),
+		leadWakeBudget:       opts.LeadWakeBudget,
+		leadWakes:            csync.NewMap[string, map[string]int](),
 	}
 }
 
@@ -571,45 +602,23 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 		return nil, ErrSessionMissing
 	}
 	unlock := a.lockDispatch(call.SessionID)
-	// A finished child result the parent asked for is neither chatter
-	// the cap guards against nor work a cancel should stop. A completed
-	// one wakes the parent every time until a cancel, as a foreground turn
-	// would keep calling task, brings any shell events along, and refills
-	// both budgets. A failed one, or any after a cancel, gets
-	// maxExemptWakes and then the ordinary rules: loop detection doesn't
-	// span wakes, so a run of failures must stop, and Esc must stop a
-	// parent that keeps starting children from its wakes.
-	suppressed, _ := a.wakeSuppressed.Get(call.SessionID)
-	free := !suppressed && a.jobEvents != nil && a.jobEvents.HasFreeWakingResult(call.SessionID)
-	exemptCount, _ := a.exemptWakes.Get(call.SessionID)
-	childResult := a.jobEvents != nil && a.jobEvents.HasWakingResult(call.SessionID)
-	exempt := childResult && exemptCount < maxExemptWakes
+	plan := a.planWake(call.SessionID)
 	owner, err := a.admission.claimIdle(ctx, call.SessionID, func() error {
 		if eligible != nil && !eligible() {
 			return ErrWakeNotAllowed
 		}
-		if free || exempt {
-			return nil
-		}
-		if suppressed ||
-			a.wakeCount(call.SessionID) >= maxConsecutiveWakes ||
-			// The shell option is about shell jobs: past the exempt
-			// cap, child results follow the ordinary cap and Esc.
-			(!childResult && a.shellWakes != nil && !a.shellWakes()) {
-			if childResult {
-				slog.Info("Wake refused with a background result waiting", "session_id", call.SessionID, "cancelled", suppressed)
-			}
-			return ErrWakeNotAllowed
-		}
-		return nil
+		return a.admitWake(call.SessionID, plan)
 	})
 	if err != nil {
 		unlock()
+		if errors.Is(err, ErrWakeNotAllowed) {
+			a.holdQuestionWakes(ctx, call.SessionID)
+		}
 		return nil, err
 	}
 	switch {
-	case free:
-	case exempt:
+	case plan.free:
+	case plan.exempt:
 		call.wakeBudget = a.exemptWakes
 	default:
 		call.wakeBudget = a.wakeCounts
@@ -631,6 +640,68 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 		}
 		return result, err
 	}})
+}
+
+// wakePlan is how a wake of a session gets past its caps, decided under
+// the dispatch lock.
+type wakePlan struct {
+	suppressed, free, exempt, spent, childResult bool
+}
+
+// planWake decides how a wake of sessionID gets past its caps. The caller
+// holds the dispatch lock.
+//
+// A finished child result the parent asked for is neither chatter the cap
+// guards against nor work a cancel should stop. A completed one wakes the
+// parent every time until a cancel, as a foreground turn would keep
+// calling task, brings any shell events along, and refills both budgets.
+// A failed one, or any after a cancel, gets maxExemptWakes and then the
+// ordinary rules: loop detection doesn't span wakes, so a run of failures
+// must stop, and Esc must stop a parent that keeps starting children from
+// its wakes.
+func (a *sessionAgent) planWake(sessionID string) wakePlan {
+	var p wakePlan
+	p.suppressed, _ = a.wakeSuppressed.Get(sessionID)
+	p.free = !p.suppressed && a.jobEvents != nil && a.jobEvents.HasFreeWakingResult(sessionID)
+	exemptCount, _ := a.exemptWakes.Get(sessionID)
+	p.childResult = a.jobEvents != nil && a.jobEvents.HasWakingResult(sessionID)
+	p.exempt = p.childResult && exemptCount < maxExemptWakes
+	if a.leadWakeBudget {
+		// Past their budgets, leads' notices wait for the user: the chief's
+		// per-lead and session budgets replace free wakes, and only user
+		// input refills them.
+		p.free = false
+		p.exempt = exemptCount < maxChiefWakes && a.leadWakeLeft(sessionID)
+		p.spent = p.childResult && !p.exempt
+		p.childResult = false
+	}
+	return p
+}
+
+// admitWake returns ErrWakeNotAllowed when plan's wake of sessionID is
+// past its caps. The caller holds the admission lock.
+func (a *sessionAgent) admitWake(sessionID string, plan wakePlan) error {
+	if a.leadWakeBudget && a.admission.pausedLocked(sessionID) {
+		return ErrWakeNotAllowed
+	}
+	if plan.free || plan.exempt {
+		return nil
+	}
+	if plan.spent {
+		slog.Info("Wake refused with a lead's notice waiting", "session_id", sessionID, "cancelled", plan.suppressed)
+		return ErrWakeNotAllowed
+	}
+	if plan.suppressed ||
+		a.wakeCount(sessionID) >= maxConsecutiveWakes ||
+		// The shell option is about shell jobs: past the exempt
+		// cap, child results follow the ordinary cap and Esc.
+		(!plan.childResult && a.shellWakes != nil && !a.shellWakes()) {
+		if plan.childResult {
+			slog.Info("Wake refused with a background result waiting", "session_id", sessionID, "cancelled", plan.suppressed)
+		}
+		return ErrWakeNotAllowed
+	}
+	return nil
 }
 
 func (a *sessionAgent) wakeCount(sessionID string) int {
@@ -803,6 +874,11 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	if a.backgroundTasks != nil {
 		summaryText = appendBackgroundTasksSection(summaryText, a.backgroundTasks(sessionID), time.Now())
 	}
+	if a.startedOn != nil {
+		if line := a.startedOn(ctx, sessionID); line != "" {
+			summaryText += "\n\n" + line
+		}
+	}
 	compactionMsg.Parts = []message.ContentPart{
 		message.CompactionContent{
 			Summary:          summaryText,
@@ -888,12 +964,7 @@ func sessionHeaders(sessionID string) map[string]string {
 
 func (a *sessionAgent) createUserMessage(ctx context.Context, call SessionAgentCall, parentMessageID string) (message.Message, error) {
 	if len(call.Injections) > 0 {
-		msg, err := a.messages.Create(ctx, call.SessionID, message.CreateMessageParams{
-			Role:            message.User,
-			MessageType:     message.MessageTypeSubagentInjection,
-			Parts:           message.InjectionParts(call.Injections),
-			ParentMessageID: parentMessageID,
-		})
+		msg, err := a.createInjectionMessage(ctx, call.SessionID, parentMessageID, call.Injections)
 		if err != nil {
 			return message.Message{}, fmt.Errorf("failed to create injection message: %w", err)
 		}
@@ -1359,7 +1430,8 @@ func summaryCompletionTokens(usage fantasy.Usage, summaryMessage message.Message
 
 func (a *sessionAgent) Cancel(sessionID string) {
 	unlock := a.lockDispatch(sessionID)
-	if suppressed, _ := a.wakeSuppressed.Get(sessionID); !suppressed {
+	// The chief's session cap resets only on user input.
+	if suppressed, _ := a.wakeSuppressed.Get(sessionID); !suppressed && !a.leadWakeBudget {
 		a.exemptWakes.Del(sessionID)
 	}
 	a.wakeSuppressed.Set(sessionID, true)

@@ -97,7 +97,8 @@ func (m *UserMessageItem) displayContent() string {
 		return strings.Join(blocks, "\n\n")
 	}
 	msgContent := skills.CollapseContentXML(strings.TrimSpace(m.message.Content().Text))
-	return commands.CollapseExpansionXML(msgContent)
+	collapsed, _ := commands.CollapseCommandRequestXML(commands.CollapseExpansionXML(msgContent))
+	return collapsed
 }
 
 // SelectionSource implements [list.SourceSelectable].

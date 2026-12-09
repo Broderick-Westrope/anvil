@@ -22,11 +22,15 @@ type reloadDeps struct {
 	out     io.Writer
 	tracker recoveryCloser // Nil when session recovery is disabled.
 	cleanup func()
-	exec    func(exe string, args, env []string) error
-	workDir string
-	dataDir string
-	debug   bool
-	now     func() time.Time
+	// releaseChief, set in a chief window, releases the chief lease, which
+	// the new process takes before this one exits on Windows.
+	releaseChief func()
+	exec         func(exe string, args, env []string) error
+	workDir      string
+	dataDir      string
+	debug        bool
+	chief        bool
+	now          func() time.Time
 }
 
 // hintTimeLayout stamps the resume instructions printed on exit, so a
@@ -47,6 +51,7 @@ func finishReload(req *ui.ReloadRequest, deps reloadDeps) error {
 		DataDir:   deps.dataDir,
 		Debug:     deps.debug,
 		Yolo:      req.Yolo,
+		Chief:     deps.chief,
 	})
 	// The trailing blank line separates this block from whatever the next
 	// process prints when it exits.
@@ -65,6 +70,9 @@ func finishReload(req *ui.ReloadRequest, deps reloadDeps) error {
 		}
 	}
 	deps.cleanup()
+	if deps.releaseChief != nil {
+		deps.releaseChief()
+	}
 
 	env := append(reload.StartupEnv(), reload.EnvHandoff+"="+req.HandoffPath)
 	if err := deps.exec(req.Exe, args, env); err != nil {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -283,7 +284,8 @@ func newBashTool(permissions permission.Service, workingDir, spillDir string) fa
 			if sessionID == "" {
 				return fantasy.ToolResponse{}, fmt.Errorf("session ID is required for executing shell command")
 			}
-			rootSessionEnv := []string{"ANVIL_ROOT_SESSION_ID=" + RootSessionOrCurrent(ctx)}
+			root := cmp.Or(shell.IsolatedEnvRoot(ctx), RootSessionOrCurrent(ctx))
+			env := shell.ScopeEnv(ctx, append(os.Environ(), "ANVIL_ROOT_SESSION_ID="+root))
 			if !isSafeReadOnly(params.Command, runtime.GOOS) {
 				denied, granted, err := requestPermission(ctx, permissions,
 					permission.CreatePermissionRequest{
@@ -309,7 +311,7 @@ func newBashTool(permissions permission.Service, workingDir, spillDir string) fa
 			// Start with detached context so it can survive if moved to background
 			bgManager := shell.GetBackgroundShellManager()
 			bgManager.Cleanup()
-			bgShell, err := bgManager.Start(context.Background(), execWorkingDir, blockFuncs(), params.Command, params.Description, rootSessionEnv...)
+			bgShell, err := bgManager.StartWithEnv(context.Background(), execWorkingDir, blockFuncs(), params.Command, params.Description, env)
 			if err != nil {
 				return fantasy.ToolResponse{}, fmt.Errorf("%s: %w", launch.startErr, err)
 			}
