@@ -784,15 +784,19 @@ func (c *coordinator) RunInput(ctx context.Context, sessionID, prompt string, in
 	state := &runState{}
 	input.Attachments = attachments
 	return c.admission.submit(ctx, sessionID, submission{prompt: prompt, input: input, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
-		// The turn's first step carries what the failed carry missed.
-		if _, failed := c.carryFailed.LoadAndDelete(sessionID); failed {
-			state.carryMissed = true
-		}
+		// The turn's first step carries what a failed carry missed. The
+		// failure stays recorded until a turn gets through, so one that fails
+		// before its first step leaves the next to try.
+		_, carryFailed := c.carryFailed.Load(sessionID)
+		state.carryMissed = carryFailed
 		if selectionErr != nil {
 			return nil, selectionErr
 		}
 		ctx = context.WithValue(ctx, modelSelectionKey{}, modelSelection{large: largeSelection, small: smallSelection})
 		result, err := c.runOwned(ctx, sessionID, prompt, state, attachments)
+		if carryFailed && err == nil {
+			c.carryFailed.Delete(sessionID)
+		}
 		c.reportFailure(ctx, sessionID, err)
 		return result, err
 	}})
@@ -888,23 +892,28 @@ func (c *coordinator) runOwned(ctx context.Context, sessionID, prompt string, st
 	return c.resumeAfterTransientFailures(ctx, first, result, originalErr, run, c.networkWaiter(sessionID, endpoint, nil))
 }
 
-// CarryResults implements Coordinator.
-func (c *coordinator) CarryResults(ctx context.Context, sessionID string) (_ string, err error) {
-	// The leaf has already moved, so after any failure the results the
-	// carry would have found are deliverable there and must not wake the
-	// session before the user types.
-	defer func() {
-		if err != nil {
-			c.carryFailed.Store(sessionID, struct{}{})
-		} else {
-			c.carryFailed.Delete(sessionID)
-		}
-	}()
+// CarryResults implements Coordinator. The leaf has already moved, so
+// after any failure the results the carry would have found are deliverable
+// there; the failure is recorded, while the session is still held, so no
+// wake delivers them before the user types and the next turn carries them.
+func (c *coordinator) CarryResults(ctx context.Context, sessionID string) (string, error) {
 	release, err := c.Hold(ctx, []string{sessionID})
 	if err != nil {
+		c.carryFailed.Store(sessionID, struct{}{})
 		return "", err
 	}
 	defer release()
+	leaf, err := c.carryHeld(ctx, sessionID)
+	if err != nil {
+		c.carryFailed.Store(sessionID, struct{}{})
+	} else {
+		c.carryFailed.Delete(sessionID)
+	}
+	return leaf, err
+}
+
+// carryHeld runs CarryResults' carry while the session is held.
+func (c *coordinator) carryHeld(ctx context.Context, sessionID string) (string, error) {
 	sess, err := c.sessions.Get(ctx, sessionID)
 	if err != nil {
 		return "", fmt.Errorf("get session %s: %w", sessionID, err)
