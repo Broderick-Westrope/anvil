@@ -234,9 +234,6 @@ func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (f
 	c.finaliseLease(ctx, tc, runErr)
 	resp, err := tc.response(runErr, handedOff)
 	tc.endState = backgroundState(runErr, resp)
-	if err != nil && tc.endState == session.SubagentCallCompleted {
-		tc.endState = session.SubagentCallFailed
-	}
 	if tc.childID != "" {
 		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subagentCostTimeout)
 		finishErr := c.sessions.FinishSubagentCall(finishCtx, tc.id)

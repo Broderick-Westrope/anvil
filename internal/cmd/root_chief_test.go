@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/db"
@@ -17,6 +18,13 @@ import (
 // directory of its own.
 func runRoot(t *testing.T, globalData string, args ...string) error {
 	t.Helper()
+	return rootCmd.RunE(newRootTestCommand(t, globalData, args...), nil)
+}
+
+// newRootTestCommand is the command runRoot runs, for a test that reads its
+// flags afterwards.
+func newRootTestCommand(t *testing.T, globalData string, args ...string) *cobra.Command {
+	t.Helper()
 	t.Setenv("ANVIL_GLOBAL_DATA", globalData)
 	c := &cobra.Command{}
 	c.Flags().String("session", "", "")
@@ -27,7 +35,7 @@ func runRoot(t *testing.T, globalData string, args ...string) error {
 	c.Flags().String("cwd", "", "")
 	require.NoError(t, c.ParseFlags(args))
 	c.SetContext(t.Context())
-	return rootCmd.RunE(c, nil)
+	return c
 }
 
 func TestRootRefusesWhatItCantStart(t *testing.T) {
@@ -106,4 +114,31 @@ func TestResolveChiefSessionMovesTheChiefToCwd(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, sess.WorkingDir)
 	require.NotEmpty(t, sess.ID)
+}
+
+// The chief's workspace follows --cwd after --there has moved into the
+// chief session's directory, so a --cwd given as a symlink or relative path
+// must be replaced by the resolved directory the chief moved to.
+func TestRootChiefPointsCwdAtTheDirectoryTheChiefMovedTo(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory the test can't change into")
+	}
+	locked := filepath.Join(t.TempDir(), "locked")
+	require.NoError(t, os.Mkdir(locked, 0o755))
+	want, err := filepath.EvalSymlinks(locked)
+	require.NoError(t, err)
+	link := filepath.Join(t.TempDir(), "link")
+	require.NoError(t, os.Symlink(locked, link))
+	// The chdir into the chief's directory fails, so the run stops right
+	// after the --cwd flag is rewritten instead of opening a workspace.
+	require.NoError(t, os.Chmod(locked, 0))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	c := newRootTestCommand(t, t.TempDir(), "--chief", "--cwd", link)
+	err = rootCmd.RunE(c, nil)
+
+	require.ErrorContains(t, err, "failed to change to session working directory")
+	got, err := c.Flags().GetString("cwd")
+	require.NoError(t, err)
+	require.Equal(t, want, got)
 }
