@@ -122,12 +122,16 @@ func TestToolDrillInWithoutAFileLeavesTheKeys(t *testing.T) {
 	}
 }
 
-func TestFileKeysAreOffOutsideADrillIn(t *testing.T) {
+func TestToolRowOpensTheFileItsCallNames(t *testing.T) {
 	t.Parallel()
 
-	open, edit := FileKeys(helperToolItem(t, "view", `{"file_path":"/a"}`, nil, ToolStatusSuccess))
-	require.Equal(t, OpensNothing, open)
-	require.False(t, edit)
+	item := helperToolItem(t, "view", `{"file_path":"/tmp/a.png"}`, imageResult(), ToolStatusSuccess)
+	open, edit := FileKeys(item)
+	require.Equal(t, OpensFile, open, "the row draws no image, so o opens the file")
+	require.True(t, edit)
+	handled, msg := pressKey(item, "o")
+	require.True(t, handled)
+	require.Equal(t, FileOpenMsg{Path: "/tmp/a.png"}, msg)
 }
 
 func TestToolDetailOutputImageKeepsOForTheImageAndEForTheFile(t *testing.T) {

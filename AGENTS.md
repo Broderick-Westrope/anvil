@@ -30,7 +30,7 @@
 - A failed run is reported once: admission reports the user turns it started itself (`reportUnwatched`), and `coordinator.reportFailure` reports the rest; both decide by `submissionOwner.unwatchedUserTurn`, so change that predicate, not one side.
 - Migrations must stay additive and idempotent (`IF NOT EXISTS`): goose runs with allow-missing, so it applies a migration older than the newest applied one (`docs/adr/0013-apply-missing-migrations.md`).
 - Judge whether another Anvil process is alive with `jobstore.InstanceDead` (pid, start token, and a stale heartbeat only when there's no token), never by heartbeat alone: after a laptop sleep every heartbeat is stale.
-- In a tool drill-in, `o` opens only passive types whose bytes sniff as that type (`openTypes`), because the model chose the path and may have written the file.
+- On a tool row or in its drill-in, `o` opens only passive types whose bytes sniff as that type (`openTypes`), because the model chose the path and may have written the file.
 
 ## Build and test
 

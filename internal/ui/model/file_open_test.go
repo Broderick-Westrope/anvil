@@ -421,6 +421,57 @@ func TestToolDrillInRoutesFileKeysAndShowsThemInTheHelp(t *testing.T) {
 	require.Equal(t, []string{fileURL(path)}, ft.opened)
 }
 
+func TestToolRowRoutesFileKeysAndShowsThemInTheHelp(t *testing.T) {
+	t.Parallel()
+
+	ws := newUITestWorkspace()
+	u := New(common.DefaultCommon(ws), "", false)
+	u.keyMap = DefaultKeyMap()
+	ft := newFileOpenTest(t)
+	for i, f := range u.features.all {
+		if _, ok := f.(*fileOpenFeature); ok {
+			u.features.all[i] = ft.fileOpenFeature
+		}
+	}
+	path := ft.write(t, "notes.md", 0o644)
+	sty := uistyles.TokyoNight()
+	item := chat.NewToolMessageItem(&sty, "msg-1", message.ToolCall{ID: "tc-1", Name: "view", Input: `{"file_path":"` + filepath.ToSlash(path) + `","offset":4}`, Finished: true}, &message.ToolResult{ToolCallID: "tc-1", Content: "x"}, false, chat.ToolItemOptions{})
+	u.chat.SetMessages(item)
+	u.chat.SetSelected(0)
+	u.state = uiChat
+	u.focus = uiFocusMain
+	u.chat.Focus()
+
+	help := helpTexts(u.ShortHelp())
+	require.Contains(t, help, "o open file")
+	require.Contains(t, help, "e open in $EDITOR")
+	require.Contains(t, help, "r "+chat.RevealLabel(runtime.GOOS))
+
+	for key, want := range map[rune]tea.Msg{
+		'o': chat.FileOpenMsg{Path: filepath.ToSlash(path)},
+		'e': chat.FileEditMsg{Path: filepath.ToSlash(path), Line: 5},
+		'r': chat.FileRevealMsg{Path: filepath.ToSlash(path)},
+	} {
+		_, cmd := u.Update(tea.KeyPressMsg{Code: key, Text: string(key)})
+		require.Contains(t, runCmds(cmd), want)
+	}
+}
+
+func TestToolRowWithoutAFileLeavesFileKeysAlone(t *testing.T) {
+	t.Parallel()
+
+	sty := uistyles.TokyoNight()
+	item := chat.NewToolMessageItem(&sty, "msg-1", message.ToolCall{ID: "tc-1", Name: "bash", Input: `{"command":"ls"}`, Finished: true}, &message.ToolResult{ToolCallID: "tc-1", Content: "x"}, false, chat.ToolItemOptions{})
+	for _, key := range []rune{'o', 'e', 'r'} {
+		handled, cmd := item.(chat.KeyEventHandler).HandleKeyEvent(tea.KeyPressMsg{Code: key, Text: string(key)})
+		require.False(t, handled, string(key))
+		require.Nil(t, cmd, string(key))
+	}
+	open, file := chat.FileKeys(item)
+	require.Equal(t, chat.OpensNothing, open)
+	require.False(t, file)
+}
+
 func TestToolImageHelpKeepsOForTheImage(t *testing.T) {
 	t.Parallel()
 
