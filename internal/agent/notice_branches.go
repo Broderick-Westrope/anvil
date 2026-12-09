@@ -181,8 +181,8 @@ func (n noticeRouter) store(ctx context.Context, sessionID, parent string, atLea
 // watch match isn't a source: it's live progress for the branch it reached,
 // never copied to another, and a source is keyed by job, so it would hide
 // the job's completion.
-func noticeParts(n jobevents.Notice, carried bool, copied []message.NoticeSource, results []jobevents.ChildResult, events []jobevents.Event, start func(string) string, now time.Time) []message.ContentPart {
-	sources := message.NoticeSourcesContent{Carried: carried}
+func noticeParts(n jobevents.Notice, copied []message.NoticeSource, results []jobevents.ChildResult, events []jobevents.Event, start func(string) string, now time.Time) []message.ContentPart {
+	var sources message.NoticeSourcesContent
 	for _, src := range copied {
 		if src.Kind == message.NoticeSourceResult {
 			n.Results = append(n.Results, jobevents.ChildResult{CallID: src.ID, Kind: jobevents.ResultChild, Text: src.Text})
@@ -200,8 +200,7 @@ func noticeParts(n jobevents.Notice, carried bool, copied []message.NoticeSource
 		sources.Sources = append(sources.Sources, message.NoticeSource{ID: r.CallID, Start: start(r.CallID), Kind: message.NoticeSourceResult, Text: r.Text})
 	}
 	for _, e := range events {
-		entry := jobevents.EventEntry(e, now)
-		n.Jobs = append(n.Jobs, entry)
+		entry := n.AddEvent(e, now)
 		if e.Kind == jobevents.KindMatched {
 			continue
 		}
@@ -224,27 +223,27 @@ func (n noticeRouter) carry(ctx context.Context, sessionID, leaf string, path []
 	if n.jobEvents == nil {
 		return leaf, nil, nil
 	}
-	held := branchStarts{onPath: make(set, len(path))}
+	here := branchStarts{onPath: make(set)}
 	listed := make(set)
 	for _, m := range path {
-		held.onPath[m.ID] = struct{}{}
+		here.onPath[m.ID] = struct{}{}
 		sources, _ := m.NoticeSources()
 		for _, src := range sources.Sources {
 			listed[src.ID] = struct{}{}
 		}
 	}
-	copies, err := n.deliveredElsewhere(ctx, sessionID, held.onPath, listed)
+	copies, err := n.deliveredElsewhere(ctx, sessionID, here.onPath, listed)
 	if err != nil {
 		return leaf, nil, err
 	}
 	var results []jobevents.ChildResult
 	var events []jobevents.Event
 	if navigation {
-		held.starts, err = n.sessions.PendingStarts(ctx, sessionID)
+		here.starts, err = n.sessions.PendingStarts(ctx, sessionID)
 		if err != nil {
 			return leaf, nil, err
 		}
-		results, events = n.jobEvents.ClaimCarried(sessionID, held.startedHere)
+		results, events = n.jobEvents.ClaimCarried(sessionID, here.startedHere)
 	}
 	if len(results) == 0 && len(events) == 0 {
 		if len(copies) == 0 {
@@ -268,7 +267,7 @@ func (n noticeRouter) carry(ctx context.Context, sessionID, leaf string, path []
 		if len(copies) == 0 && len(delivered) == 0 && len(events) == 0 {
 			return nil
 		}
-		return noticeParts(jobevents.Notice{Preamble: jobevents.CarriedPreamble}, true, copies, delivered, events, held.start, time.Now())
+		return noticeParts(jobevents.Notice{Preamble: jobevents.CarriedPreamble}, copies, delivered, events, here.start, time.Now())
 	})
 	if err != nil {
 		return leaf, nil, err

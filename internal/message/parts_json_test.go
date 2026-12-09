@@ -25,7 +25,7 @@ func TestPartsRoundTrip(t *testing.T) {
 		ModelChangeContent{Provider: "anthropic", ModelID: "claude"},
 		ThinkingLevelChangeContent{ThinkingLevel: "high"},
 		MCPToggleContent{ServerName: "terminal", Enabled: true},
-		NoticeSourcesContent{Sources: []NoticeSource{{ID: "00A", Start: "m4", Kind: NoticeSourceJob, Text: "- Job 00A completed."}}, Carried: true},
+		NoticeSourcesContent{Sources: []NoticeSource{{ID: "00A", Start: "m4", Kind: NoticeSourceJob, Text: "- Job 00A completed."}}},
 	}
 
 	encoded, err := marshalParts(parts)

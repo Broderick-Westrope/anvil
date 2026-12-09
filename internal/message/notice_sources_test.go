@@ -17,7 +17,6 @@ func TestNoticeSourcesRoundTripAndStayOutOfTheModelsContext(t *testing.T) {
 			{ID: "msg$$call-1", Start: "tool-msg", Kind: message.NoticeSourceResult, Text: "- Subagent fixer-1 completed:\n  done"},
 			{ID: "00A", Kind: message.NoticeSourceJob, Text: "- Job 00A completed, exit 0 (1s): make."},
 		},
-		Carried: true,
 	}
 	created, err := svc.Create(t.Context(), sessionID, message.CreateMessageParams{
 		Role:        message.User,

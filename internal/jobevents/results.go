@@ -253,8 +253,8 @@ func (s *Store) ClaimCarried(sessionID string, carried Deliverable) (results []C
 	results, _ = s.claimResultsLocked(sessionID, math.MaxInt, carried)
 	s.mu.Unlock()
 
-	// What carried leaves isn't held from the current branch, so it isn't
-	// superseded.
+	// Only completions carried allows; the rest, matches included, stay
+	// for ordinary delivery.
 	events, _ = s.claim(sessionID, math.MaxInt, carried, true)
 	return results, events
 }

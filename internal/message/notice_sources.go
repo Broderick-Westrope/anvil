@@ -27,9 +27,6 @@ type NoticeSource struct {
 // the text the model sees. It isn't sent to the model.
 type NoticeSourcesContent struct {
 	Sources []NoticeSource `json:"sources"`
-	// Carried marks a notice written when its results reached another
-	// branch, or arrived while the user was on one.
-	Carried bool `json:"carried,omitempty"`
 }
 
 func (NoticeSourcesContent) isPart() {}

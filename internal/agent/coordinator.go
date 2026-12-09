@@ -909,7 +909,7 @@ func (c *coordinator) CarryResults(ctx context.Context, sessionID string) (strin
 		return "", err
 	}
 	defer release()
-	leaf, err := c.carryHeld(ctx, sessionID)
+	leaf, err := c.carryUnderHold(ctx, sessionID)
 	if err != nil {
 		c.carryFailed.Store(sessionID, struct{}{})
 	} else {
@@ -918,8 +918,8 @@ func (c *coordinator) CarryResults(ctx context.Context, sessionID string) (strin
 	return leaf, err
 }
 
-// carryHeld runs CarryResults' carry while the session is held.
-func (c *coordinator) carryHeld(ctx context.Context, sessionID string) (string, error) {
+// carryUnderHold runs CarryResults' carry while the session is held.
+func (c *coordinator) carryUnderHold(ctx context.Context, sessionID string) (string, error) {
 	sess, err := c.sessions.Get(ctx, sessionID)
 	if err != nil {
 		return "", fmt.Errorf("get session %s: %w", sessionID, err)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -226,9 +227,9 @@ func (f noticeFixture) carriedNotice(t *testing.T, id string) message.Message {
 	msg, err := f.env.messages.Get(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, message.MessageTypeJobEvent, msg.MessageType)
-	sources, ok := msg.NoticeSources()
+	_, ok := msg.NoticeSources()
 	require.True(t, ok)
-	require.True(t, sources.Carried)
+	require.Contains(t, msg.Content().Text, jobevents.CarriedPreamble)
 	return msg
 }
 
@@ -354,7 +355,7 @@ func TestAFailedCarryStopsWakesUntilTheNextTurn(t *testing.T) {
 	f.moveTo(t, f.afterA)
 
 	_, err := c.CarryResults(t.Context(), f.session)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "disk full")
 
 	_, err = c.RunWake(t.Context(), f.session, allowWake)
 	require.ErrorIs(t, err, ErrWakeNotAllowed)
@@ -465,7 +466,7 @@ func TestTheTurnAfterAFailedCarryDeliversWhatItFound(t *testing.T) {
 	f.finish()
 	f.moveTo(t, f.afterA)
 	_, err := c.CarryResults(t.Context(), f.session)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "disk full")
 
 	prompts := f.run(t, "next", &scriptedModel{})
 
@@ -486,10 +487,10 @@ func TestABackstopCopyAndADeliveryInOneStepStayOnTheStoredPath(t *testing.T) {
 	require.NoError(t, err)
 	var carried, delivered int
 	for _, m := range path {
-		sources, ok := m.NoticeSources()
+		_, ok := m.NoticeSources()
 		switch {
 		case !ok:
-		case sources.Carried:
+		case strings.Contains(m.Content().Text, jobevents.CarriedPreamble):
 			carried++
 		default:
 			delivered++
@@ -590,7 +591,7 @@ func TestACarryThatCannotReadThePathStopsWakes(t *testing.T) {
 	f.moveTo(t, f.afterA)
 
 	_, err := c.CarryResults(t.Context(), f.session)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "disk read failed")
 
 	_, err = c.RunWake(t.Context(), f.session, allowWake)
 	require.ErrorIs(t, err, ErrWakeNotAllowed)

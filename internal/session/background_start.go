@@ -36,7 +36,7 @@ func (s *service) PendingStarts(ctx context.Context, sessionID string) (map[stri
 	if err != nil {
 		return nil, fmt.Errorf("list background starts of %s: %w", sessionID, err)
 	}
-	starts := make(map[string]string, len(rows))
+	starts := make(map[string]string)
 	for _, row := range rows {
 		starts[row.SourceID] = row.MessageID
 	}

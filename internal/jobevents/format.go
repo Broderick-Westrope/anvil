@@ -129,6 +129,13 @@ func (n Notice) Format() string {
 	return b.String()
 }
 
+// AddEvent adds the event's entry to the notice and returns it.
+func (n *Notice) AddEvent(e Event, now time.Time) string {
+	entry := EventEntry(e, now)
+	n.Jobs = append(n.Jobs, entry)
+	return entry
+}
+
 // EventEntry renders an event's entry in a notice, without a trailing
 // newline.
 func EventEntry(e Event, now time.Time) string {

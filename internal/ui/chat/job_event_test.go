@@ -17,7 +17,7 @@ import (
 func formatNotice(results []jobevents.ChildResult, events []jobevents.Event, remaining int, now time.Time) string {
 	n := jobevents.Notice{Results: results, Remaining: remaining}
 	for _, e := range events {
-		n.Jobs = append(n.Jobs, jobevents.EventEntry(e, now))
+		n.AddEvent(e, now)
 	}
 	return n.Format()
 }

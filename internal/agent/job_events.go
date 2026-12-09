@@ -55,7 +55,7 @@ func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID s
 		if len(delivered) == 0 && len(events) == 0 {
 			return nil
 		}
-		return noticeParts(jobevents.Notice{Remaining: remaining}, false, nil, delivered, events, branch.start, time.Now())
+		return noticeParts(jobevents.Notice{Remaining: remaining}, nil, delivered, events, branch.start, time.Now())
 	})
 	if err != nil {
 		return nil, nil, err
@@ -93,7 +93,8 @@ func (a *sessionAgent) recordJobStart(ctx context.Context, sessionID, assistantI
 		// A command that finished in the foreground has no ShellID, which
 		// records nothing.
 		var meta tools.BashResponseMetadata
-		if json.Unmarshal([]byte(result.Metadata), &meta) != nil {
+		if err := json.Unmarshal([]byte(result.Metadata), &meta); err != nil {
+			slog.Debug("Failed to decode bash metadata; its job has no start", "error", err)
 			return
 		}
 		err = a.sessions.SetBackgroundJobStart(ctx, sessionID, meta.ShellID, toolMsgID)
