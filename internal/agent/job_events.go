@@ -78,11 +78,9 @@ func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID s
 		if err != nil {
 			return nil, err
 		}
-		if len(questionIDs) > 0 {
-			wonQuestions, err = a.sessions.ClaimQuestionNotices(ctx, tx, questionIDs, time.Now())
-			if err != nil {
-				return nil, err
-			}
+		wonQuestions, err = a.sessions.ClaimQuestionNotices(ctx, tx, questionIDs, time.Now())
+		if err != nil {
+			return nil, err
 		}
 		delivered = slices.DeleteFunc(slices.Clone(results), func(r jobevents.ChildResult) bool {
 			switch r.Kind {
