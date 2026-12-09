@@ -1,6 +1,7 @@
 package dialog
 
 import (
+	"fmt"
 	"image"
 	"strings"
 	"testing"
@@ -40,9 +41,10 @@ func TestLeadsPanelSitsAgainstTheMainAreasRightEdge(t *testing.T) {
 		main      image.Rectangle
 		wantWidth int
 	}{
-		"wide main area":   {main: image.Rect(0, 1, 150, 30), wantWidth: 44},
-		"medium main area": {main: image.Rect(0, 1, 100, 30), wantWidth: 33},
-		"narrow main area": {main: image.Rect(0, 1, 80, 30), wantWidth: 80},
+		"wide main area":         {main: image.Rect(0, 1, 150, 30), wantWidth: 44},
+		"medium main area":       {main: image.Rect(0, 1, 100, 30), wantWidth: 33},
+		"a third is the minimum": {main: image.Rect(0, 1, 90, 30), wantWidth: 30},
+		"narrow main area":       {main: image.Rect(0, 1, 80, 30), wantWidth: 80},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -248,4 +250,76 @@ func TestLeadsPanelClickOnTheTopBodyLineOfAScrolledList(t *testing.T) {
 	require.Equal(t, ActionOpenLead{SessionID: "b", Title: "Tidy the docs"}, got)
 	x, y = findOnScreen(t, drawMouseDialog(d), "enter open")
 	require.Nil(t, d.HandleMsg(leftClick(x, y)), "the footer under a full list opens nothing")
+}
+
+func TestLeadsPanelDrawsNothingInATinyArea(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		w, h     int
+		wantDraw bool
+	}{
+		"the smallest it draws in": {w: 6, h: 5, wantDraw: true},
+		"one column too narrow":    {w: 5, h: 30},
+		"one row too short":        {w: 120, h: 4},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := newTestLeads(testLeadRows(), image.Rect(0, 0, tc.w, tc.h))
+
+			view := strings.Join(drawLeads(t, d, 120, 40), "")
+
+			require.Equal(t, tc.wantDraw, strings.TrimSpace(view) != "")
+		})
+	}
+}
+
+func TestLeadsPanelScrollsToKeepTheFocusedLeadInView(t *testing.T) {
+	t.Parallel()
+	var rows []LeadRow
+	for i := range 8 {
+		rows = append(rows, LeadRow{SessionID: fmt.Sprintf("l%d", i), Group: "working", Title: fmt.Sprintf("Lead %d", i), Handle: fmt.Sprintf("lead-%d", i)})
+	}
+	main := image.Rect(0, 0, 120, 11)
+	s := styles.TokyoNight()
+	d := NewLeads(&common.Common{Styles: &s}, rows, func() image.Rectangle { return main })
+	press := func(code rune, times int) string {
+		for range times {
+			d.HandleMsg(tea.KeyPressMsg{Code: code})
+		}
+		return strings.Join(drawLeads(t, d, 120, 40), "\n")
+	}
+
+	view := press(tea.KeyDown, 5)
+	require.Contains(t, view, "Lead 3")
+	require.Contains(t, view, "Lead 5")
+	require.NotContains(t, view, "Lead 2")
+	require.NotContains(t, view, "Lead 6")
+
+	view = press(tea.KeyUp, 1)
+	require.Contains(t, view, "Lead 3")
+	require.Contains(t, view, "Lead 5", "a lead already in view doesn't scroll")
+
+	view = press(tea.KeyUp, 4)
+	require.Contains(t, view, "WORKING 8", "the first lead brings its group header")
+	require.NotContains(t, view, "Lead 3")
+
+	press(tea.KeyUp, 1)
+	main = image.Rect(0, 0, 120, 40)
+	view = press(tea.KeyDown, 0)
+	require.Contains(t, view, "WORKING 8", "a taller panel shows the whole list")
+	require.Contains(t, view, "Lead 7")
+}
+
+func TestLeadsPanelScrollsToAGroupsFirstLeadWithItsHeader(t *testing.T) {
+	t.Parallel()
+	d := newTestLeads(testLeadRows(), image.Rect(0, 0, 120, 8))
+	d.HandleMsg(tea.KeyPressMsg{Code: tea.KeyUp})
+	require.NotContains(t, strings.Join(drawLeads(t, d, 120, 40), "\n"), "WORKING 2")
+
+	d.HandleMsg(tea.KeyPressMsg{Code: tea.KeyUp})
+	view := strings.Join(drawLeads(t, d, 120, 40), "\n")
+
+	require.Contains(t, view, "WORKING 2")
+	require.Contains(t, view, "Tidy the docs")
 }
