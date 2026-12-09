@@ -217,9 +217,7 @@ type baseToolMessageItem struct {
 	// stepRunning reports whether the step that made the call is still
 	// in flight.
 	stepRunning bool
-	// file lets o, e and r act on the call's file from its chat row, as
-	// they do from its drill-in.
-	file *toolFile
+	*toolFile
 }
 
 var _ Expandable = (*baseToolMessageItem)(nil)
@@ -266,13 +264,10 @@ func newBaseToolMessageItem(
 		LabelColor:  sty.WorkingLabelColor,
 		CycleColors: true,
 	})
-	t.file = &toolFile{source: t}
+	t.toolFile = &toolFile{source: t}
 
 	return t
 }
-
-// keys is what o, e and r do on the row, as in its drill-in.
-func (t *baseToolMessageItem) keys() fileKeys { return t.file.keys() }
 
 // ToolItemOptions configures how tool message items render.
 type ToolItemOptions struct {
@@ -752,7 +747,7 @@ func (t *baseToolMessageItem) HandleKeyEvent(key tea.KeyMsg) (bool, tea.Cmd) {
 			}
 		}
 	}
-	return t.file.HandleKeyEvent(key)
+	return t.toolFile.HandleKeyEvent(key)
 }
 
 // pendingTool renders a tool that is still in progress with an animation.
