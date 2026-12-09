@@ -27,6 +27,8 @@ type leadsFake struct {
 	busy   bool
 	loads  int
 	viewed []string
+	// tools are the tools leads are on, by session.
+	tools map[string]string
 	// errs fail the next loads, one each.
 	errs []error
 }
@@ -40,7 +42,11 @@ func (w *leadsFake) ChiefLeads(context.Context, string) ([]workspace.ChiefLead, 
 		w.errs = w.errs[1:]
 		return nil, err
 	}
-	return leadRows(w.leads...), nil
+	rows := leadRows(w.leads...)
+	for i := range rows {
+		rows[i].CurrentTool = w.tools[rows[i].SessionID]
+	}
+	return rows, nil
 }
 
 // leadRows are leads as the workspace returns them, working where their
@@ -343,7 +349,13 @@ func TestLeadsHeaderChipsFollowTheStateOrder(t *testing.T) {
 
 	x.run(t, x.f.Observe(loadSessionMsg{}))
 
-	require.Equal(t, []string{"? 1", "× 1", "✓ 1", "● 1", "! 1"}, stripAll(x.f.HeaderChips()))
+	chips := x.f.HeaderChips()
+	require.Equal(t, []string{"? 1", "× 1", "✓ 1", "● 1", "! 1"}, stripAll(chips))
+	pinned := make([]bool, len(chips))
+	for i, c := range chips {
+		pinned[i] = c.pinned
+	}
+	require.Equal(t, []bool{true, true, false, false, false}, pinned, "only ? and × are pinned")
 }
 
 func TestLeadsRecordViewsInTheChiefWindow(t *testing.T) {
@@ -482,4 +494,154 @@ func warnings(msgs []tea.Msg) []string {
 		}
 	}
 	return out
+}
+
+func TestLeadsLoadOnTheirSessionsChanging(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+
+	require.Nil(t, x.f.Observe(pubsub.Event[session.Session]{Payload: session.Session{ID: "x", ParentSessionID: "else"}}))
+	require.NotNil(t, x.f.Observe(pubsub.Event[session.Session]{Payload: session.Session{ID: "a", ParentSessionID: "chief"}}))
+}
+
+func TestLeadsLoadWhenALeadsMessageFinishes(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{runningLead("a", "Fix the leak")}
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+
+	finished := message.Message{ID: "m", Role: message.Assistant, Parts: []message.ContentPart{message.Finish{Reason: message.FinishReasonEndTurn}}}
+	require.NotNil(t, x.f.Observe(updated("a", finished)))
+}
+
+func TestLeadsRecordAViewOnlyWhenTheLeadOnScreenStops(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{runningLead("a", "Fix the leak"), runningLead("b", "Tidy docs")}
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+	x.host.viewedChild = "a"
+	x.run(t, x.f.DrillInChanged(nil))
+
+	x.run(t, x.f.Observe(callEvent("b", session.SubagentCallCompleted)))
+	x.run(t, x.f.Observe(callEvent("a", session.SubagentCallRunning)))
+
+	require.Equal(t, []string{"a"}, x.ws.viewed, "only opening it")
+}
+
+func TestLeadsLoadAtOnceOnlyWithNoLoadScheduled(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+
+	require.NotNil(t, x.f.Observe(callEvent("a", session.SubagentCallRunning)))
+	require.Nil(t, x.f.Observe(loadSessionMsg{}), "the scheduled load covers it")
+	require.Zero(t, x.ws.loads)
+}
+
+func TestLeadsTickOnceWhileALeadWorks(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{runningLead("a", "Fix the leak")}
+	ticks := func(cmd tea.Cmd) int {
+		n := 0
+		for _, m := range cmdMsgs(cmd) {
+			if a, ok := m.(afterMsg); ok {
+				if _, tick := a.msg.(leadsTickMsg); tick {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	loadAndCountTicks := func() int {
+		load, _ := x.f.HandleMsg(leadsRefreshMsg{})
+		next, _ := x.f.HandleMsg(cmdMsgs(load)[0])
+		return ticks(next)
+	}
+
+	require.Equal(t, 1, loadAndCountTicks(), "the first load starts the tick")
+	require.Zero(t, loadAndCountTicks(), "a later load leaves it running")
+}
+
+func TestLeadsLogOnlyAViewThatFailedToRecord(t *testing.T) {
+	x := newLeadsFixture(t)
+	logs := captureLogs(t)
+
+	x.f.HandleMsg(leadViewedMsg{})
+	require.NotContains(t, logs.String(), "Failed to record a viewed lead")
+
+	x.f.HandleMsg(leadViewedMsg{err: errors.New("database is locked")})
+	require.Contains(t, logs.String(), "Failed to record a viewed lead")
+}
+
+func TestLeadRows(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1000, 0)
+	ago := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
+	asking := func(qs ...session.LeadQuestion) session.ChiefLead {
+		l := runningLead("a", "Fix the leak")
+		l.Questions = qs
+		return l
+	}
+	working := runningLead("a", "Fix the leak")
+	working.LastCallStartedAt = ago(5 * time.Second)
+	costly := working
+	costly.Cost = 1.5
+
+	tests := map[string]struct {
+		lead session.ChiefLead
+		tool string
+		want dialog.LeadRow
+	}{
+		"a working lead on a tool":  {lead: working, tool: "bash", want: dialog.LeadRow{Status: "working for 5s", Tool: "on bash"}},
+		"a working lead on no tool": {lead: working, want: dialog.LeadRow{Status: "working for 5s"}},
+		"a lead's cost":             {lead: costly, want: dialog.LeadRow{Status: "working for 5s · $1.50"}},
+		"a stopped lead's tool is hidden": {
+			lead: session.ChiefLead{SessionID: "a", LastCallState: session.SubagentCallCompleted, FinishedAt: ago(time.Minute)},
+			tool: "bash",
+			want: dialog.LeadRow{Status: "done for 1m"},
+		},
+		"a minute shows in minutes": {
+			lead: session.ChiefLead{SessionID: "a", LastCallState: session.SubagentCallFailed, FinishedAt: ago(time.Minute)},
+			want: dialog.LeadRow{Status: "error for 1m"},
+		},
+		"a cancelled lead": {
+			lead: session.ChiefLead{SessionID: "a", LastCallState: session.SubagentCallCancelled, FinishedAt: ago(time.Minute)},
+			want: dialog.LeadRow{Status: "cancelled for 1m"},
+		},
+		"a lead seen since it ended": {
+			lead: session.ChiefLead{SessionID: "a", LastCallState: session.SubagentCallCompleted, FinishedAt: ago(2 * time.Minute), ViewedAt: ago(time.Minute)},
+			want: dialog.LeadRow{Status: "idle for 2m"},
+		},
+		"a lead that never ran": {lead: session.ChiefLead{SessionID: "a"}, want: dialog.LeadRow{Status: "idle"}},
+		"the chief's proposal": {
+			lead: asking(session.LeadQuestion{ID: 1, Body: "Which branch?", State: session.QuestionProposed, Proposal: "main\nsince it's live", CreatedAt: ago(time.Second)}),
+			want: dialog.LeadRow{Status: "needs you for 1s", Question: "Which branch?", Note: "chief proposes: main"},
+		},
+		"a proposal with no text": {
+			lead: asking(session.LeadQuestion{ID: 1, Body: "Which branch?", State: session.QuestionProposed, CreatedAt: ago(time.Second)}),
+			want: dialog.LeadRow{Status: "needs you for 1s", Question: "Which branch?"},
+		},
+		"more questions": {
+			lead: asking(
+				session.LeadQuestion{ID: 1, Body: "Which branch?", State: session.QuestionOpen, NotifiedAt: 5, CreatedAt: ago(time.Second)},
+				session.LeadQuestion{ID: 2, Body: "Squash?", State: session.QuestionOpen, NotifiedAt: 5, CreatedAt: ago(time.Second)},
+			),
+			want: dialog.LeadRow{Status: "needs you for 1s", Question: "Which branch?", Note: "+1 more"},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			x := newLeadsFixture(t)
+			x.now = now
+			x.ws.leads = []session.ChiefLead{tc.lead}
+			x.ws.tools = map[string]string{"a": tc.tool}
+			x.run(t, x.f.Observe(loadSessionMsg{}))
+
+			rows := x.f.rows()
+			require.Len(t, rows, 1)
+			got := dialog.LeadRow{Status: rows[0].Status, Question: rows[0].Question, Note: rows[0].Note, Tool: rows[0].Tool}
+			require.Equal(t, tc.want, got)
+		})
+	}
 }

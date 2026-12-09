@@ -41,6 +41,7 @@ func TestViewLeadDerivesItsDisplayState(t *testing.T) {
 		"answer in flight":                      {lead: withQuestions(running, inFlight), want: leadWorking, withChief: 1},
 		"proposed, answer in flight":            {lead: withQuestions(running, proposedInFlight), chiefBusy: true, want: leadWorking},
 		"dismissal in flight":                   {lead: withQuestions(running, dismissing), want: leadWorking},
+		"a question after a dismissal":          {lead: withQuestions(running, dismissing, delivered), want: leadNeedsYou, asking: 1},
 		"failed, unseen":                        {lead: ended(session.SubagentCallFailed, 100_000, 50_000), want: leadError},
 		"failed, seen since":                    {lead: ended(session.SubagentCallFailed, 100_000, 101_000), want: leadIdle},
 		"failed, viewed in the second it ended": {lead: ended(session.SubagentCallFailed, 100_000, 100_500), want: leadError},
