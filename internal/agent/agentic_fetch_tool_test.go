@@ -28,6 +28,7 @@ import (
 	anthropicoauth "github.com/Broderick-Westrope/anvil/internal/oauth/anthropic"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/testutil/dbtest"
 	"github.com/stretchr/testify/assert" //nolint:depguard // Reports failures off the test goroutine, where require would stop the wrong goroutine.
 	"github.com/stretchr/testify/require"
 )
@@ -35,7 +36,7 @@ import (
 func newAgenticFetchTestCoordinator(t *testing.T, cfg *config.Config) (*coordinator, context.Context) {
 	t.Helper()
 	workingDir := t.TempDir()
-	conn, err := db.Connect(t.Context(), t.TempDir())
+	conn, err := db.Connect(t.Context(), dbtest.DataDir(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 	q := db.New(conn)
@@ -317,7 +318,7 @@ func TestAgenticFetchAnthropicOAuth(t *testing.T) {
 				t.Cleanup(server.Close)
 
 				workingDir := t.TempDir()
-				conn, err := db.Connect(t.Context(), t.TempDir())
+				conn, err := db.Connect(t.Context(), dbtest.DataDir(t))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, conn.Close()) })
 				q := db.New(conn)

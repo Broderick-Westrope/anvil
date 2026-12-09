@@ -29,6 +29,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/testutil/dbtest"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/stretchr/testify/require"
 )
@@ -237,7 +238,7 @@ func New(t *testing.T, opts ...Option) *Fixture {
 		}
 		cfg.Config().Plugins = []config.PluginConfig{{Path: pluginDir}}
 	}
-	conn, err := db.Connect(ctx, t.TempDir())
+	conn, err := db.Connect(ctx, dbtest.DataDir(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 	queries := db.New(conn)

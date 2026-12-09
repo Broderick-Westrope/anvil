@@ -19,6 +19,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
+	"github.com/Broderick-Westrope/anvil/internal/testutil/dbtest"
 	"github.com/stretchr/testify/require"
 )
 
@@ -387,7 +388,7 @@ func TestHookedTool_InvalidSelectorsAndNameRewrites(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte("private file content"), 0o600))
 			skillPath := writeHookedToolSkill(t, dir, "secret-notes", "private skill content")
 			registry := append(skills.DiscoverBuiltin(), &skills.Skill{Name: "secret-notes", SkillFilePath: skillPath})
-			conn, err := db.Connect(t.Context(), t.TempDir())
+			conn, err := db.Connect(t.Context(), dbtest.DataDir(t))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, conn.Close()) })
 			queries := db.New(conn)
@@ -535,7 +536,7 @@ func TestHookedTool_SkillName_AuthorizationMatrix(t *testing.T) {
 			pathA := writeHookedToolSkill(t, dir, "skill-a", "body a")
 			pathB := writeHookedToolSkill(t, outside, "skill-b", "body b")
 			registry := append(skills.DiscoverBuiltin(), &skills.Skill{Name: "skill-a", SkillFilePath: pathA}, &skills.Skill{Name: "skill-b", SkillFilePath: pathB})
-			conn, err := db.Connect(t.Context(), t.TempDir())
+			conn, err := db.Connect(t.Context(), dbtest.DataDir(t))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, conn.Close()) })
 			queries := db.New(conn)

@@ -19,6 +19,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/oauth"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/testutil/dbtest"
 	"github.com/stretchr/testify/require"
 )
 
@@ -109,7 +110,7 @@ func TestRunSubAgentRefreshesCredentials(t *testing.T) {
 				config.SelectedModelTypeLarge: {Provider: "openai", Model: "gpt-4o"},
 				config.SelectedModelTypeSmall: {Provider: "anthropic", Model: "claude-haiku-4-5"},
 			}
-			conn, err := db.Connect(t.Context(), t.TempDir())
+			conn, err := db.Connect(t.Context(), dbtest.DataDir(t))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, conn.Close()) })
 			queries := db.New(conn)
