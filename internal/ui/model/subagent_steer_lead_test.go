@@ -353,6 +353,7 @@ func TestEnterWhileAnsweredLeadStartsDoesntGoToTheChief(t *testing.T) {
 
 	s.ws.running["msg$$child"] = false
 	s.settle(s.f.Observe(pubsub.Event[agent.SubagentCallChanged]{Payload: agent.SubagentCallChanged{SessionID: "msg$$child", State: session.SubagentCallCompleted}}))
+	require.Contains(t, s.footer(120), "Stopped. Enter sends it to the chief", "the nudge was for the start that's over")
 	s.pressSettled(typeKeys("why stop?")...)
 	s.pressSettled(steerEnter)
 	require.Equal(t, []agent.QueuedInput{{Text: "About fix-env: why stop?"}}, s.host.submitted, "once it has run, a stopped lead forwards again")
@@ -484,4 +485,74 @@ func TestAnAnswerTheLeadReadIsForgotten(t *testing.T) {
 	s.settle(s.f.Observe(leadsChangedMsg{}))
 
 	require.NotContains(t, s.f.answering, int64(7))
+}
+
+func TestASubagentThatIsntALeadIsAnyOtherInTheChiefWindow(t *testing.T) {
+	t.Parallel()
+	s := newLeadFixture(t)
+	s.ws.running["msg$$plain"] = true
+	s.host.viewedChild = "msg$$plain"
+	s.host.viewed.label = "Fixer: Add rollback"
+	s.settle(s.f.Observe(nil))
+
+	require.Contains(t, s.footer(120), "Message this subagent")
+	s.pressSettled(escKey)
+	require.Equal(t, []string{"msg$$plain"}, s.ws.cancels, "one Esc cancels")
+}
+
+func TestLeadComposerAddressesTheLead(t *testing.T) {
+	t.Parallel()
+	s := newLeadFixture(t)
+	require.Equal(t, " →  Message this lead", s.footerLines(120)[1])
+}
+
+func TestAStartingLeadSeenWorkingStopsSayingItsStarting(t *testing.T) {
+	t.Parallel()
+	s := newLeadFixture(t, openQuestion(7, "Which path?"))
+	s.ws.running["msg$$child"] = false
+	s.settle(s.f.Observe(nil))
+	s.pressSettled(tabKey)
+	s.f.PreemptInput(tea.PasteMsg{Content: "skip it"})
+	s.pressSettled(steerEnter)
+	s.host.leads[1].Questions[0].AnswerSentAt = 501
+
+	s.settle(s.f.Observe(leadsChangedMsg{}))
+	require.Contains(t, s.footer(120), "The lead is starting", "a row loaded before it started")
+
+	s.host.leads[1].Running = true
+	s.settle(s.f.Observe(leadsChangedMsg{}))
+	require.NotContains(t, s.footer(120), "The lead is starting")
+}
+
+func TestAFailedAnswerToAStoppedLeadOffersTheQuestionAgain(t *testing.T) {
+	t.Parallel()
+	s := newLeadFixture(t, openQuestion(7, "Which path?"))
+	s.ws.running["msg$$child"] = false
+	s.settle(s.f.Observe(nil))
+	s.f.ws = refusingAnswers{s.ws, errors.New("lead unreachable")}
+	s.pressSettled(tabKey)
+	s.f.PreemptInput(tea.PasteMsg{Content: "late"})
+	s.pressSettled(steerEnter)
+
+	hint := func() string { lines := s.footerLines(120); return lines[len(lines)-2] }
+	require.Equal(t, `  ↳ Stopped. Enter sends it to the chief as "About fix-env: …"`, hint(), "the lead isn't starting")
+	s.pressSettled(interruptKey)
+	require.Equal(t, "  ↳ answers q7: Which path? (resumes the lead)", hint())
+}
+
+func TestOnlyThisLeadsSettledAnswersAreForgotten(t *testing.T) {
+	t.Parallel()
+	s := newLeadFixture(t)
+	other := answerInFlight{child: "msg$$other", sentAt: 9}
+	sending := answerInFlight{child: "msg$$child"}
+	// Map order is random, so repeating the load makes every order likely.
+	for range 20 {
+		s.f.answering = map[int64]answerInFlight{
+			1: other,
+			2: sending,
+			3: {child: "msg$$child", sentAt: 501}, // Read, so no longer listed.
+		}
+		s.settle(s.f.Observe(leadsChangedMsg{}))
+		require.Equal(t, map[int64]answerInFlight{1: other, 2: sending}, s.f.answering)
+	}
 }
