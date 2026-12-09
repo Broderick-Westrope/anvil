@@ -126,7 +126,8 @@ const (
 	OpensImage
 )
 
-// fileKeys is what o, e and r do on every item of a drill-in.
+// fileKeys is what o, e and r do on a tool row and every item of its
+// drill-in.
 type fileKeys struct {
 	open OpenTarget
 	// file is whether the call names a local file, which e opens in
@@ -135,13 +136,14 @@ type fileKeys struct {
 }
 
 // keys is what o, e and r do. When the call returned an image, o opens
-// that image, as on the output item, so o means one thing throughout the
-// drill-in; e and r still act on the file.
+// that image, as on the output item, so o means one thing on the row and
+// throughout the drill-in, whether or not it can be drawn; e and r still
+// act on the file.
 func (f *toolFile) keys() fileKeys {
 	path, _ := f.file()
 	keys := fileKeys{file: path != ""}
 	switch {
-	case f.image() != nil:
+	case resultImage(f.source) != nil:
 		keys.open = OpensImage
 	case keys.file:
 		keys.open = OpensFile
@@ -156,7 +158,7 @@ func (f *toolFile) HandleKeyEvent(key tea.KeyMsg) (bool, tea.Cmd) {
 	var msg tea.Msg
 	switch {
 	case key.String() == "o" && keys.open == OpensImage:
-		msg = ImageOpenMsg{Data: f.image().Data}
+		msg = ImageOpenMsg{Data: resultImage(f.source).Data}
 	case key.String() == "o" && keys.open == OpensFile:
 		msg = FileOpenMsg{Path: path}
 	case key.String() == "e" && keys.file:

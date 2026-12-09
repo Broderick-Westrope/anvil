@@ -463,21 +463,6 @@ func TestToolRowRoutesFileKeysAndShowsThemInTheHelp(t *testing.T) {
 	require.Equal(t, []string{fileURL(path)}, ft.opened)
 }
 
-func TestToolRowWithoutAFileLeavesFileKeysAlone(t *testing.T) {
-	t.Parallel()
-
-	sty := uistyles.TokyoNight()
-	item := chat.NewToolMessageItem(&sty, "msg-1", message.ToolCall{ID: "tc-1", Name: "bash", Input: `{"command":"ls"}`, Finished: true}, &message.ToolResult{ToolCallID: "tc-1", Content: "x"}, false, chat.ToolItemOptions{})
-	for _, key := range []rune{'o', 'e', 'r'} {
-		handled, cmd := item.(chat.KeyEventHandler).HandleKeyEvent(tea.KeyPressMsg{Code: key, Text: string(key)})
-		require.False(t, handled, string(key))
-		require.Nil(t, cmd, string(key))
-	}
-	open, file := chat.FileKeys(item)
-	require.Equal(t, chat.OpensNothing, open)
-	require.False(t, file)
-}
-
 func TestToolImageHelpKeepsOForTheImage(t *testing.T) {
 	t.Parallel()
 

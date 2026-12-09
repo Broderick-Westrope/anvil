@@ -271,9 +271,7 @@ func newBaseToolMessageItem(
 	return t
 }
 
-// keys is what o, e and r do on the row: they act on the file the call
-// names. The row draws no image, so o opens the file even when the call
-// returned one.
+// keys is what o, e and r do on the row, as in its drill-in.
 func (t *baseToolMessageItem) keys() fileKeys { return t.file.keys() }
 
 // ToolItemOptions configures how tool message items render.

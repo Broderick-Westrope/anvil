@@ -87,7 +87,7 @@ func TestToolFileLine(t *testing.T) {
 	}
 }
 
-func TestToolDrillInWithoutAFileLeavesTheKeys(t *testing.T) {
+func TestToolRowAndDrillInWithoutAFileLeaveTheKeys(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
@@ -107,7 +107,8 @@ func TestToolDrillInWithoutAFileLeavesTheKeys(t *testing.T) {
 			t.Parallel()
 			sty := styles.TokyoNight()
 			source := helperToolItem(t, tc.tool, tc.input, &message.ToolResult{Content: "x"}, ToolStatusSuccess)
-			for _, item := range BuildToolDetailItems(&sty, source, &fakeImages{}) {
+			items := append([]MessageItem{source}, BuildToolDetailItems(&sty, source, &fakeImages{})...)
+			for _, item := range items {
 				open, edit := FileKeys(item)
 				require.Equal(t, OpensNothing, open, item.ID())
 				require.False(t, edit, item.ID())
@@ -125,13 +126,33 @@ func TestToolDrillInWithoutAFileLeavesTheKeys(t *testing.T) {
 func TestToolRowOpensTheFileItsCallNames(t *testing.T) {
 	t.Parallel()
 
-	item := helperToolItem(t, "view", `{"file_path":"/tmp/a.png"}`, imageResult(), ToolStatusSuccess)
+	item := helperToolItem(t, "view", `{"file_path":"/tmp/a.md"}`, &message.ToolResult{Content: "x"}, ToolStatusSuccess)
 	open, edit := FileKeys(item)
-	require.Equal(t, OpensFile, open, "the row draws no image, so o opens the file")
+	require.Equal(t, OpensFile, open)
 	require.True(t, edit)
-	handled, msg := pressKey(item, "o")
-	require.True(t, handled)
-	require.Equal(t, FileOpenMsg{Path: "/tmp/a.png"}, msg)
+	for k, want := range map[string]tea.Msg{
+		"o": FileOpenMsg{Path: "/tmp/a.md"},
+		"e": FileEditMsg{Path: "/tmp/a.md"},
+		"r": FileRevealMsg{Path: "/tmp/a.md"},
+	} {
+		handled, msg := pressKey(item, k)
+		require.True(t, handled, k)
+		require.Equal(t, want, msg, k)
+	}
+}
+
+func TestToolRowOpensTheImageItsCallReturned(t *testing.T) {
+	t.Parallel()
+
+	res := imageResult()
+	item := helperToolItem(t, "view", `{"file_path":"/tmp/a.png"}`, res, ToolStatusSuccess)
+	open, edit := FileKeys(item)
+	require.Equal(t, OpensImage, open, "as in the drill-in")
+	require.True(t, edit)
+	_, msg := pressKey(item, "o")
+	require.Equal(t, ImageOpenMsg{Data: res.Data}, msg)
+	_, msg = pressKey(item, "e")
+	require.Equal(t, FileEditMsg{Path: "/tmp/a.png"}, msg)
 }
 
 func TestToolDetailOutputImageKeepsOForTheImageAndEForTheFile(t *testing.T) {
@@ -212,7 +233,7 @@ func TestToolDetailHeaderHintsWhatOOpensOnAnImage(t *testing.T) {
 	require.Contains(t, header, "View  o open in viewer  e open in $EDITOR")
 
 	header = ansi.Strip(BuildToolDetailItems(&sty, source, nil)[0].Render(80))
-	require.Contains(t, header, "o open file", "nothing draws the image, so o opens the file")
+	require.Contains(t, header, "o open in viewer", "o opens the image even when nothing can draw it")
 }
 
 func TestToolDetailHeaderDropsHintsFromTheRightUntilTheRestFit(t *testing.T) {
