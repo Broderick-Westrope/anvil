@@ -577,3 +577,31 @@ func TestLeadsKeyReachesItsFeatureFromADrilledInSubagent(t *testing.T) {
 	u.Update(ctrlXKey)
 	require.Equal(t, 2, leads.got, "composer focused")
 }
+
+// inputWidth is the width of the footer's input line, padding included.
+func (s *steerFixture) inputWidth() int {
+	return ansi.StringWidth(strings.Split(s.footer(300), "\n")[1])
+}
+
+func TestInputFollowsTheMainAreasWidth(t *testing.T) {
+	t.Parallel()
+	s := newSteerFixture(t)
+	s.f.Observe(nil)
+	require.Equal(t, 80, s.inputWidth())
+
+	s.host.viewed.width = 50
+	s.f.Observe(nil)
+	require.Equal(t, 50, s.inputWidth())
+}
+
+func TestBeforeTheFirstLayoutTheInputTakesTheWindowsWidth(t *testing.T) {
+	t.Parallel()
+	s := newSteerFixture(t)
+	s.host.viewed.width = 0
+
+	s.f.Observe(tea.WindowSizeMsg{Width: 100, Height: 40})
+	require.Equal(t, 100, s.inputWidth())
+
+	s.f.Observe(nil)
+	require.Equal(t, 100, s.inputWidth(), "only a resize sets it")
+}

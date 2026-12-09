@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -164,4 +165,21 @@ func TestFocusedHelpOffersTheQueueOnlyWithOwnRows(t *testing.T) {
 
 	s.ws.queued["msg$$child"] = []agent.PendingSteer{userSteer("s1", "first")}
 	require.Contains(t, s.footer(200), "↑ queued")
+}
+
+func TestRemovingARowTheLeaseRefusesSaysWhy(t *testing.T) {
+	t.Parallel()
+	s := newSteerFixture(t)
+	s.ws.queued["msg$$child"] = []agent.PendingSteer{userSteer("s1", "first")}
+	s.f.ws = refusingRemoval{s.ws}
+	s.press(tabKey, upKey)
+
+	infos, _ := s.press(deleteKey)
+	require.Equal(t, []util.InfoMsg{{Type: util.InfoTypeWarn, Msg: "Not removed: the lease is closed"}}, infos)
+}
+
+type refusingRemoval struct{ *steerTestWorkspace }
+
+func (refusingRemoval) AgentRemoveSubagentSteer(string, string) error {
+	return errors.New("the lease is closed")
 }
