@@ -24,7 +24,7 @@ const (
 	JobsTitle      = "Background job updates:"
 	// CarriedPreamble opens a notice that brings a branch results it
 	// started but doesn't hold.
-	CarriedPreamble = "These results reached another branch of this conversation, or arrived while you were on one; this branch started their jobs."
+	CarriedPreamble = "These results reached another branch of this conversation, or arrived while the user was on one; this branch started their jobs."
 )
 
 // SubagentResultHeader is the first line of a background subagent's
