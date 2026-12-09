@@ -433,7 +433,6 @@ func TestToolRowRoutesFileKeysAndShowsThemInTheHelp(t *testing.T) {
 		case *fileOpenFeature:
 			u.features.all[i] = ft.fileOpenFeature
 		case *graphicsFeature:
-			// Running every returned command would block on its listen.
 			f.listening = true
 		}
 	}
