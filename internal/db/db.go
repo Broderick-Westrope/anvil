@@ -198,9 +198,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listBackgroundJobLogsOldestFirstStmt, err = db.PrepareContext(ctx, listBackgroundJobLogsOldestFirst); err != nil {
 		return nil, fmt.Errorf("error preparing query ListBackgroundJobLogsOldestFirst: %w", err)
 	}
-	if q.listBackgroundJobStartsStmt, err = db.PrepareContext(ctx, listBackgroundJobStarts); err != nil {
-		return nil, fmt.Errorf("error preparing query ListBackgroundJobStarts: %w", err)
-	}
 	if q.listBackgroundJobsBySessionStmt, err = db.PrepareContext(ctx, listBackgroundJobsBySession); err != nil {
 		return nil, fmt.Errorf("error preparing query ListBackgroundJobsBySession: %w", err)
 	}
@@ -231,8 +228,8 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listPendingBackgroundCallsStmt, err = db.PrepareContext(ctx, listPendingBackgroundCalls); err != nil {
 		return nil, fmt.Errorf("error preparing query ListPendingBackgroundCalls: %w", err)
 	}
-	if q.listPendingSubagentCallStartsStmt, err = db.PrepareContext(ctx, listPendingSubagentCallStarts); err != nil {
-		return nil, fmt.Errorf("error preparing query ListPendingSubagentCallStarts: %w", err)
+	if q.listPendingStartsStmt, err = db.PrepareContext(ctx, listPendingStarts); err != nil {
+		return nil, fmt.Errorf("error preparing query ListPendingStarts: %w", err)
 	}
 	if q.listPermissionDecisionsSinceStmt, err = db.PrepareContext(ctx, listPermissionDecisionsSince); err != nil {
 		return nil, fmt.Errorf("error preparing query ListPermissionDecisionsSince: %w", err)
@@ -631,11 +628,6 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listBackgroundJobLogsOldestFirstStmt: %w", cerr)
 		}
 	}
-	if q.listBackgroundJobStartsStmt != nil {
-		if cerr := q.listBackgroundJobStartsStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing listBackgroundJobStartsStmt: %w", cerr)
-		}
-	}
 	if q.listBackgroundJobsBySessionStmt != nil {
 		if cerr := q.listBackgroundJobsBySessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listBackgroundJobsBySessionStmt: %w", cerr)
@@ -686,9 +678,9 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listPendingBackgroundCallsStmt: %w", cerr)
 		}
 	}
-	if q.listPendingSubagentCallStartsStmt != nil {
-		if cerr := q.listPendingSubagentCallStartsStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing listPendingSubagentCallStartsStmt: %w", cerr)
+	if q.listPendingStartsStmt != nil {
+		if cerr := q.listPendingStartsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listPendingStartsStmt: %w", cerr)
 		}
 	}
 	if q.listPermissionDecisionsSinceStmt != nil {
@@ -958,7 +950,6 @@ type Queries struct {
 	listAnvilInstancesStmt                      *sql.Stmt
 	listBackgroundJobIDsBySessionStmt           *sql.Stmt
 	listBackgroundJobLogsOldestFirstStmt        *sql.Stmt
-	listBackgroundJobStartsStmt                 *sql.Stmt
 	listBackgroundJobsBySessionStmt             *sql.Stmt
 	listBackgroundJobsWithLogsBeforeStmt        *sql.Stmt
 	listChiefLeadsStmt                          *sql.Stmt
@@ -969,7 +960,7 @@ type Queries struct {
 	listNewestMessagesBySessionStmt             *sql.Stmt
 	listOpenQuestionsStmt                       *sql.Stmt
 	listPendingBackgroundCallsStmt              *sql.Stmt
-	listPendingSubagentCallStartsStmt           *sql.Stmt
+	listPendingStartsStmt                       *sql.Stmt
 	listPermissionDecisionsSinceStmt            *sql.Stmt
 	listPinnedSessionsStmt                      *sql.Stmt
 	listRunningBackgroundJobsStmt               *sql.Stmt
@@ -1068,7 +1059,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listAnvilInstancesStmt:                      q.listAnvilInstancesStmt,
 		listBackgroundJobIDsBySessionStmt:           q.listBackgroundJobIDsBySessionStmt,
 		listBackgroundJobLogsOldestFirstStmt:        q.listBackgroundJobLogsOldestFirstStmt,
-		listBackgroundJobStartsStmt:                 q.listBackgroundJobStartsStmt,
 		listBackgroundJobsBySessionStmt:             q.listBackgroundJobsBySessionStmt,
 		listBackgroundJobsWithLogsBeforeStmt:        q.listBackgroundJobsWithLogsBeforeStmt,
 		listChiefLeadsStmt:                          q.listChiefLeadsStmt,
@@ -1079,7 +1069,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listNewestMessagesBySessionStmt:             q.listNewestMessagesBySessionStmt,
 		listOpenQuestionsStmt:                       q.listOpenQuestionsStmt,
 		listPendingBackgroundCallsStmt:              q.listPendingBackgroundCallsStmt,
-		listPendingSubagentCallStartsStmt:           q.listPendingSubagentCallStartsStmt,
+		listPendingStartsStmt:                       q.listPendingStartsStmt,
 		listPermissionDecisionsSinceStmt:            q.listPermissionDecisionsSinceStmt,
 		listPinnedSessionsStmt:                      q.listPinnedSessionsStmt,
 		listRunningBackgroundJobsStmt:               q.listRunningBackgroundJobsStmt,

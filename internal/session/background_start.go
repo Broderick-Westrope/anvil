@@ -9,8 +9,8 @@ import (
 )
 
 // SetSubagentCallStart implements Service.
-func (s *service) SetSubagentCallStart(ctx context.Context, callID, messageID string) error {
-	err := s.q.SetSubagentCallStart(ctx, db.SetSubagentCallStartParams{StartMessageID: messageID, ID: callID})
+func (s *service) SetSubagentCallStart(ctx context.Context, sessionID, callID, messageID string) error {
+	err := s.q.SetSubagentCallStart(ctx, db.SetSubagentCallStartParams{SessionID: sessionID, CallID: callID, MessageID: messageID})
 	if err != nil {
 		return fmt.Errorf("set start of background call %s: %w", callID, err)
 	}
@@ -23,7 +23,7 @@ func (s *service) SetBackgroundJobStart(ctx context.Context, sessionID, jobID, m
 	if !ok {
 		return nil
 	}
-	err := s.q.SetBackgroundJobStart(ctx, db.SetBackgroundJobStartParams{StartMessageID: messageID, ID: key, SessionID: sessionID})
+	err := s.q.SetBackgroundJobStart(ctx, db.SetBackgroundJobStartParams{SessionID: sessionID, JobID: jobID, MessageID: messageID, JobKey: key})
 	if err != nil {
 		return fmt.Errorf("set start of background job %s: %w", jobID, err)
 	}
@@ -32,20 +32,13 @@ func (s *service) SetBackgroundJobStart(ctx context.Context, sessionID, jobID, m
 
 // PendingStarts implements Service.
 func (s *service) PendingStarts(ctx context.Context, sessionID string) (map[string]string, error) {
-	calls, err := s.q.ListPendingSubagentCallStarts(ctx, sessionID)
+	rows, err := s.q.ListPendingStarts(ctx, sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("list background call starts of %s: %w", sessionID, err)
+		return nil, fmt.Errorf("list background starts of %s: %w", sessionID, err)
 	}
-	jobs, err := s.q.ListBackgroundJobStarts(ctx, sessionID)
-	if err != nil {
-		return nil, fmt.Errorf("list background job starts of %s: %w", sessionID, err)
-	}
-	starts := make(map[string]string, len(calls)+len(jobs))
-	for _, call := range calls {
-		starts[call.ID] = call.StartMessageID
-	}
-	for _, job := range jobs {
-		starts[jobstore.FormatID(job.ID)] = job.StartMessageID
+	starts := make(map[string]string, len(rows))
+	for _, row := range rows {
+		starts[row.SourceID] = row.MessageID
 	}
 	return starts, nil
 }

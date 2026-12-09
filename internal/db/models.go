@@ -33,7 +33,6 @@ type BackgroundJob struct {
 	LogPrePublishLost int64          `json:"log_pre_publish_lost"`
 	LogWriteError     string         `json:"log_write_error"`
 	LogExpiredAt      sql.NullInt64  `json:"log_expired_at"`
-	StartMessageID    string         `json:"start_message_id"`
 }
 
 type BackgroundJobEvent struct {
@@ -47,6 +46,12 @@ type BackgroundJobEvent struct {
 	ClaimedBy string        `json:"claimed_by"`
 	ClaimedAt sql.NullInt64 `json:"claimed_at"`
 	CreatedAt int64         `json:"created_at"`
+}
+
+type BackgroundStart struct {
+	SessionID string `json:"session_id"`
+	SourceID  string `json:"source_id"`
+	MessageID string `json:"message_id"`
 }
 
 type ChiefSession struct {
@@ -239,7 +244,6 @@ type SubagentCall struct {
 	InstanceStartToken int64         `json:"instance_start_token"`
 	Result             string        `json:"result"`
 	NotifiedAt         sql.NullInt64 `json:"notified_at"`
-	StartMessageID     string        `json:"start_message_id"`
 }
 
 type WorkflowApproval struct {

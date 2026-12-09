@@ -85,7 +85,7 @@ func (a *sessionAgent) recordJobStart(ctx context.Context, sessionID, assistantI
 	switch result.Name {
 	case TaskToolName:
 		// A foreground call has no background row, so this does nothing.
-		err = a.sessions.SetSubagentCallStart(ctx, session.AgentToolSessionID(assistantID, result.ToolCallID), toolMsgID)
+		err = a.sessions.SetSubagentCallStart(ctx, sessionID, session.AgentToolSessionID(assistantID, result.ToolCallID), toolMsgID)
 	case tools.BashToolName:
 		var meta tools.BashResponseMetadata
 		if result.Metadata == "" || json.Unmarshal([]byte(result.Metadata), &meta) != nil || meta.ShellID == "" {

@@ -239,7 +239,9 @@ func (m *mockSessionService) ListPendingBackgroundCalls(context.Context) ([]sess
 	return nil, nil
 }
 
-func (m *mockSessionService) SetSubagentCallStart(context.Context, string, string) error { return nil }
+func (m *mockSessionService) SetSubagentCallStart(context.Context, string, string, string) error {
+	return nil
+}
 
 func (m *mockSessionService) SetBackgroundJobStart(context.Context, string, string, string) error {
 	return nil

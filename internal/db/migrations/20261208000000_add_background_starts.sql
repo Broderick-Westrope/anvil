@@ -1,12 +1,16 @@
 -- +goose Up
 -- +goose StatementBegin
--- The tool message holding the result of the call that started the job,
--- so its notice goes only to branches whose path holds it; '' when not
--- recorded.
-ALTER TABLE subagent_calls ADD COLUMN start_message_id TEXT NOT NULL DEFAULT '';
--- +goose StatementEnd
--- +goose StatementBegin
-ALTER TABLE background_jobs ADD COLUMN start_message_id TEXT NOT NULL DEFAULT '';
+-- Where a session's background call or job started: the tool message
+-- holding the result of the call that started it, so its notice goes only
+-- to branches whose path holds it. source_id is the task call's ID or the
+-- shell job's ID. A row belongs to the session that recorded it, so a job
+-- handed to another session has no start there.
+CREATE TABLE IF NOT EXISTS background_starts (
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    PRIMARY KEY (session_id, source_id)
+);
 -- +goose StatementEnd
 -- +goose StatementBegin
 -- Navigation reads every job_event message of a session to find results
@@ -19,8 +23,5 @@ CREATE INDEX IF NOT EXISTS idx_messages_session_type_created_at ON messages (ses
 DROP INDEX IF EXISTS idx_messages_session_type_created_at;
 -- +goose StatementEnd
 -- +goose StatementBegin
-ALTER TABLE background_jobs DROP COLUMN start_message_id;
--- +goose StatementEnd
--- +goose StatementBegin
-ALTER TABLE subagent_calls DROP COLUMN start_message_id;
+DROP TABLE IF EXISTS background_starts;
 -- +goose StatementEnd

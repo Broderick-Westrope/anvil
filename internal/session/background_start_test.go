@@ -22,7 +22,7 @@ func TestPendingStartsListsTheStartsOfAParentsBackgroundCallsAndJobs(t *testing.
 	f := newBackgroundFixture(t)
 	jobID := f.job(t, f.parent.ID)
 
-	require.NoError(t, f.svc.SetSubagentCallStart(t.Context(), f.call.ID, "tool-msg-1"))
+	require.NoError(t, f.svc.SetSubagentCallStart(t.Context(), f.parent.ID, f.call.ID, "tool-msg-1"))
 	require.NoError(t, f.svc.SetBackgroundJobStart(t.Context(), f.parent.ID, jobID, "tool-msg-2"))
 
 	starts, err := f.svc.PendingStarts(t.Context(), f.parent.ID)
@@ -33,7 +33,7 @@ func TestPendingStartsListsTheStartsOfAParentsBackgroundCallsAndJobs(t *testing.
 func TestPendingStartsLeavesOutANotifiedCall(t *testing.T) {
 	t.Parallel()
 	f := newBackgroundFixture(t)
-	require.NoError(t, f.svc.SetSubagentCallStart(t.Context(), f.call.ID, "tool-msg-1"))
+	require.NoError(t, f.svc.SetSubagentCallStart(t.Context(), f.parent.ID, f.call.ID, "tool-msg-1"))
 	_, err := f.svc.EndBackgroundSubagentCall(t.Context(), f.call.ID, "inst-a", "completed", "done")
 	require.NoError(t, err)
 	require.Equal(t, []string{f.call.ID}, f.claim(t, f.call.ID))
@@ -80,4 +80,16 @@ func TestAJobIDThatIsNotStoredRecordsNoStart(t *testing.T) {
 	t.Parallel()
 	f := newBackgroundFixture(t)
 	require.NoError(t, f.svc.SetBackgroundJobStart(t.Context(), f.parent.ID, "fallback-1", "tool-msg-1"))
+	starts, err := f.svc.PendingStarts(t.Context(), f.parent.ID)
+	require.NoError(t, err)
+	require.Empty(t, starts)
+}
+
+func TestAForegroundCallRecordsNoStart(t *testing.T) {
+	t.Parallel()
+	f := newBackgroundFixture(t)
+	require.NoError(t, f.svc.SetSubagentCallStart(t.Context(), f.parent.ID, "msg-9$$call-9", "tool-msg-1"))
+	starts, err := f.svc.PendingStarts(t.Context(), f.parent.ID)
+	require.NoError(t, err)
+	require.Empty(t, starts)
 }

@@ -416,7 +416,7 @@ const listMessagesBySessionAndType = `-- name: ListMessagesBySessionAndType :man
 SELECT id, session_id, role, parts, model, created_at, updated_at, finished_at, provider, parent_message_id, message_type
 FROM messages
 WHERE session_id = ? AND message_type = ?
-ORDER BY created_at ASC
+ORDER BY created_at ASC, rowid ASC
 `
 
 type ListMessagesBySessionAndTypeParams struct {

@@ -211,7 +211,7 @@ func (q *Queries) GetSubagentByHandle(ctx context.Context, arg GetSubagentByHand
 }
 
 const getSubagentCall = `-- name: GetSubagentCall :one
-SELECT id, session_id, kind, cost, created_at, finished_at, background, state, instance_id, pid, instance_start_token, result, notified_at, start_message_id FROM subagent_calls WHERE id = ? LIMIT 1
+SELECT id, session_id, kind, cost, created_at, finished_at, background, state, instance_id, pid, instance_start_token, result, notified_at FROM subagent_calls WHERE id = ? LIMIT 1
 `
 
 func (q *Queries) GetSubagentCall(ctx context.Context, id string) (SubagentCall, error) {
@@ -231,7 +231,6 @@ func (q *Queries) GetSubagentCall(ctx context.Context, id string) (SubagentCall,
 		&i.InstanceStartToken,
 		&i.Result,
 		&i.NotifiedAt,
-		&i.StartMessageID,
 	)
 	return i, err
 }
@@ -302,29 +301,31 @@ func (q *Queries) ListPendingBackgroundCalls(ctx context.Context) ([]ListPending
 	return items, nil
 }
 
-const listPendingSubagentCallStarts = `-- name: ListPendingSubagentCallStarts :many
-SELECT subagent_calls.id, subagent_calls.start_message_id
-FROM subagent_calls
-JOIN subagents ON subagents.session_id = subagent_calls.session_id
-WHERE subagents.parent_session_id = ? AND subagent_calls.background = 1
-  AND subagent_calls.notified_at IS NULL AND subagent_calls.start_message_id != ''
+const listPendingStarts = `-- name: ListPendingStarts :many
+SELECT background_starts.source_id, background_starts.message_id
+FROM background_starts
+WHERE background_starts.session_id = ?
+  AND NOT EXISTS (
+    SELECT 1 FROM subagent_calls
+    WHERE subagent_calls.id = background_starts.source_id AND subagent_calls.notified_at IS NOT NULL
+  )
 `
 
-type ListPendingSubagentCallStartsRow struct {
-	ID             string `json:"id"`
-	StartMessageID string `json:"start_message_id"`
+type ListPendingStartsRow struct {
+	SourceID  string `json:"source_id"`
+	MessageID string `json:"message_id"`
 }
 
-func (q *Queries) ListPendingSubagentCallStarts(ctx context.Context, parentSessionID string) ([]ListPendingSubagentCallStartsRow, error) {
-	rows, err := q.query(ctx, q.listPendingSubagentCallStartsStmt, listPendingSubagentCallStarts, parentSessionID)
+func (q *Queries) ListPendingStarts(ctx context.Context, sessionID string) ([]ListPendingStartsRow, error) {
+	rows, err := q.query(ctx, q.listPendingStartsStmt, listPendingStarts, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListPendingSubagentCallStartsRow{}
+	items := []ListPendingStartsRow{}
 	for rows.Next() {
-		var i ListPendingSubagentCallStartsRow
-		if err := rows.Scan(&i.ID, &i.StartMessageID); err != nil {
+		var i ListPendingStartsRow
+		if err := rows.Scan(&i.SourceID, &i.MessageID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -347,18 +348,45 @@ func (q *Queries) MarkChildCostRolledUp(ctx context.Context, id string) error {
 	return err
 }
 
+const setBackgroundJobStart = `-- name: SetBackgroundJobStart :exec
+INSERT INTO background_starts (session_id, source_id, message_id)
+SELECT ?1, ?2, ?3
+WHERE EXISTS (SELECT 1 FROM background_jobs WHERE background_jobs.id = ?4 AND background_jobs.session_id = ?1)
+ON CONFLICT (session_id, source_id) DO UPDATE SET message_id = excluded.message_id
+`
+
+type SetBackgroundJobStartParams struct {
+	SessionID string `json:"session_id"`
+	JobID     string `json:"job_id"`
+	MessageID string `json:"message_id"`
+	JobKey    int64  `json:"job_key"`
+}
+
+func (q *Queries) SetBackgroundJobStart(ctx context.Context, arg SetBackgroundJobStartParams) error {
+	_, err := q.exec(ctx, q.setBackgroundJobStartStmt, setBackgroundJobStart,
+		arg.SessionID,
+		arg.JobID,
+		arg.MessageID,
+		arg.JobKey,
+	)
+	return err
+}
+
 const setSubagentCallStart = `-- name: SetSubagentCallStart :exec
-UPDATE subagent_calls SET start_message_id = ?1
-WHERE id = ?2 AND background = 1
+INSERT INTO background_starts (session_id, source_id, message_id)
+SELECT ?1, ?2, ?3
+WHERE EXISTS (SELECT 1 FROM subagent_calls WHERE subagent_calls.id = ?2 AND subagent_calls.background = 1)
+ON CONFLICT (session_id, source_id) DO UPDATE SET message_id = excluded.message_id
 `
 
 type SetSubagentCallStartParams struct {
-	StartMessageID string `json:"start_message_id"`
-	ID             string `json:"id"`
+	SessionID string `json:"session_id"`
+	CallID    string `json:"call_id"`
+	MessageID string `json:"message_id"`
 }
 
 func (q *Queries) SetSubagentCallStart(ctx context.Context, arg SetSubagentCallStartParams) error {
-	_, err := q.exec(ctx, q.setSubagentCallStartStmt, setSubagentCallStart, arg.StartMessageID, arg.ID)
+	_, err := q.exec(ctx, q.setSubagentCallStartStmt, setSubagentCallStart, arg.SessionID, arg.CallID, arg.MessageID)
 	return err
 }
 

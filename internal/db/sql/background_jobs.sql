@@ -29,7 +29,7 @@ WHERE id = ? AND completed_at IS NULL;
 
 -- name: TransferBackgroundJobs :exec
 UPDATE background_jobs
-SET session_id = sqlc.arg(session_id), start_message_id = ''
+SET session_id = sqlc.arg(session_id)
 WHERE id IN (sqlc.slice(ids));
 
 -- name: GetBackgroundJob :one
@@ -111,11 +111,3 @@ ORDER BY id ASC;
 DELETE FROM anvil_instances
 WHERE id = ?;
 
--- name: SetBackgroundJobStart :exec
-UPDATE background_jobs SET start_message_id = sqlc.arg(start_message_id)
-WHERE id = sqlc.arg(id) AND session_id = sqlc.arg(session_id);
-
--- name: ListBackgroundJobStarts :many
-SELECT id, start_message_id
-FROM background_jobs
-WHERE session_id = ? AND start_message_id != '';

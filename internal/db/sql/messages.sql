@@ -20,7 +20,7 @@ LIMIT sqlc.arg(max_messages);
 SELECT *
 FROM messages
 WHERE session_id = ? AND message_type = ?
-ORDER BY created_at ASC;
+ORDER BY created_at ASC, rowid ASC;
 
 -- name: CreateMessage :one
 INSERT INTO messages (

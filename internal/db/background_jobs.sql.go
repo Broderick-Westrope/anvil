@@ -122,7 +122,7 @@ func (q *Queries) FinalizeBackgroundJob(ctx context.Context, arg FinalizeBackgro
 }
 
 const getBackgroundJob = `-- name: GetBackgroundJob :one
-SELECT id, session_id, origin, command, description, working_dir, started_at, completed_at, exit_code, end_reason, instance_id, log_bytes, log_truncated, log_pre_publish_lost, log_write_error, log_expired_at, start_message_id
+SELECT id, session_id, origin, command, description, working_dir, started_at, completed_at, exit_code, end_reason, instance_id, log_bytes, log_truncated, log_pre_publish_lost, log_write_error, log_expired_at
 FROM background_jobs
 WHERE id = ? LIMIT 1
 `
@@ -147,7 +147,6 @@ func (q *Queries) GetBackgroundJob(ctx context.Context, id int64) (BackgroundJob
 		&i.LogPrePublishLost,
 		&i.LogWriteError,
 		&i.LogExpiredAt,
-		&i.StartMessageID,
 	)
 	return i, err
 }
@@ -253,42 +252,8 @@ func (q *Queries) ListBackgroundJobLogsOldestFirst(ctx context.Context) ([]ListB
 	return items, nil
 }
 
-const listBackgroundJobStarts = `-- name: ListBackgroundJobStarts :many
-SELECT id, start_message_id
-FROM background_jobs
-WHERE session_id = ? AND start_message_id != ''
-`
-
-type ListBackgroundJobStartsRow struct {
-	ID             int64  `json:"id"`
-	StartMessageID string `json:"start_message_id"`
-}
-
-func (q *Queries) ListBackgroundJobStarts(ctx context.Context, sessionID string) ([]ListBackgroundJobStartsRow, error) {
-	rows, err := q.query(ctx, q.listBackgroundJobStartsStmt, listBackgroundJobStarts, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListBackgroundJobStartsRow{}
-	for rows.Next() {
-		var i ListBackgroundJobStartsRow
-		if err := rows.Scan(&i.ID, &i.StartMessageID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listBackgroundJobsBySession = `-- name: ListBackgroundJobsBySession :many
-SELECT id, session_id, origin, command, description, working_dir, started_at, completed_at, exit_code, end_reason, instance_id, log_bytes, log_truncated, log_pre_publish_lost, log_write_error, log_expired_at, start_message_id
+SELECT id, session_id, origin, command, description, working_dir, started_at, completed_at, exit_code, end_reason, instance_id, log_bytes, log_truncated, log_pre_publish_lost, log_write_error, log_expired_at
 FROM background_jobs
 WHERE session_id = ?
 ORDER BY id ASC
@@ -320,7 +285,6 @@ func (q *Queries) ListBackgroundJobsBySession(ctx context.Context, sessionID str
 			&i.LogPrePublishLost,
 			&i.LogWriteError,
 			&i.LogExpiredAt,
-			&i.StartMessageID,
 		); err != nil {
 			return nil, err
 		}
@@ -336,7 +300,7 @@ func (q *Queries) ListBackgroundJobsBySession(ctx context.Context, sessionID str
 }
 
 const listBackgroundJobsWithLogsBefore = `-- name: ListBackgroundJobsWithLogsBefore :many
-SELECT id, session_id, origin, command, description, working_dir, started_at, completed_at, exit_code, end_reason, instance_id, log_bytes, log_truncated, log_pre_publish_lost, log_write_error, log_expired_at, start_message_id
+SELECT id, session_id, origin, command, description, working_dir, started_at, completed_at, exit_code, end_reason, instance_id, log_bytes, log_truncated, log_pre_publish_lost, log_write_error, log_expired_at
 FROM background_jobs
 WHERE completed_at IS NOT NULL
   AND completed_at < ?
@@ -370,7 +334,6 @@ func (q *Queries) ListBackgroundJobsWithLogsBefore(ctx context.Context, complete
 			&i.LogPrePublishLost,
 			&i.LogWriteError,
 			&i.LogExpiredAt,
-			&i.StartMessageID,
 		); err != nil {
 			return nil, err
 		}
@@ -386,7 +349,7 @@ func (q *Queries) ListBackgroundJobsWithLogsBefore(ctx context.Context, complete
 }
 
 const listRunningBackgroundJobs = `-- name: ListRunningBackgroundJobs :many
-SELECT id, session_id, origin, command, description, working_dir, started_at, completed_at, exit_code, end_reason, instance_id, log_bytes, log_truncated, log_pre_publish_lost, log_write_error, log_expired_at, start_message_id
+SELECT id, session_id, origin, command, description, working_dir, started_at, completed_at, exit_code, end_reason, instance_id, log_bytes, log_truncated, log_pre_publish_lost, log_write_error, log_expired_at
 FROM background_jobs
 WHERE completed_at IS NULL
 ORDER BY id ASC
@@ -418,7 +381,6 @@ func (q *Queries) ListRunningBackgroundJobs(ctx context.Context) ([]BackgroundJo
 			&i.LogPrePublishLost,
 			&i.LogWriteError,
 			&i.LogExpiredAt,
-			&i.StartMessageID,
 		); err != nil {
 			return nil, err
 		}
@@ -467,25 +429,9 @@ func (q *Queries) MarkBackgroundJobsInterrupted(ctx context.Context, arg MarkBac
 	return err
 }
 
-const setBackgroundJobStart = `-- name: SetBackgroundJobStart :exec
-UPDATE background_jobs SET start_message_id = ?1
-WHERE id = ?2 AND session_id = ?3
-`
-
-type SetBackgroundJobStartParams struct {
-	StartMessageID string `json:"start_message_id"`
-	ID             int64  `json:"id"`
-	SessionID      string `json:"session_id"`
-}
-
-func (q *Queries) SetBackgroundJobStart(ctx context.Context, arg SetBackgroundJobStartParams) error {
-	_, err := q.exec(ctx, q.setBackgroundJobStartStmt, setBackgroundJobStart, arg.StartMessageID, arg.ID, arg.SessionID)
-	return err
-}
-
 const transferBackgroundJobs = `-- name: TransferBackgroundJobs :exec
 UPDATE background_jobs
-SET session_id = ?1, start_message_id = ''
+SET session_id = ?1
 WHERE id IN (/*SLICE:ids*/?)
 `
 
