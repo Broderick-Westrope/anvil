@@ -429,8 +429,12 @@ func TestToolRowRoutesFileKeysAndShowsThemInTheHelp(t *testing.T) {
 	u.keyMap = DefaultKeyMap()
 	ft := newFileOpenTest(t)
 	for i, f := range u.features.all {
-		if _, ok := f.(*fileOpenFeature); ok {
+		switch f := f.(type) {
+		case *fileOpenFeature:
 			u.features.all[i] = ft.fileOpenFeature
+		case *graphicsFeature:
+			// Running every returned command would block on its listen.
+			f.listening = true
 		}
 	}
 	path := ft.write(t, "notes.md", 0o644)
@@ -455,6 +459,9 @@ func TestToolRowRoutesFileKeysAndShowsThemInTheHelp(t *testing.T) {
 		_, cmd := u.Update(tea.KeyPressMsg{Code: key, Text: string(key)})
 		require.Contains(t, runCmds(cmd), want)
 	}
+	_, cmd := u.Update(chat.FileOpenMsg{Path: path})
+	runCmds(cmd)
+	require.Equal(t, []string{fileURL(path)}, ft.opened)
 }
 
 func TestToolRowWithoutAFileLeavesFileKeysAlone(t *testing.T) {
