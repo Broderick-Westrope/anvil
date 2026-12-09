@@ -212,3 +212,36 @@ func TestAgentCallRunningReadsARowByWhoRunsIt(t *testing.T) {
 		})
 	}
 }
+
+func TestChiefLeadsReadsAToolOnlyFromAnAssistantLeaf(t *testing.T) {
+	f := branchfixture.New(t)
+	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
+	require.NoError(t, err)
+	lead, err := f.Sessions.CreateTaskSession(f.Context, "msg-1$$call-1", chief.ID, "Fix the leak")
+	require.NoError(t, err)
+	_, err = f.Sessions.CreateLeadSubagent(f.Context, session.Subagent{
+		SessionID: lead.ID, ParentSessionID: chief.ID, Origin: session.SubagentOriginTask, AgentType: "lead", Depth: 3,
+	}, session.Lead{ChiefSessionID: chief.ID}, session.SubagentCall{ID: lead.ID + "-start", SessionID: lead.ID, Kind: session.SubagentCallNew})
+	require.NoError(t, err)
+	_, err = f.Messages.Create(f.Context, lead.ID, message.CreateMessageParams{
+		Role:  message.User,
+		Parts: []message.ContentPart{message.ToolCall{ID: "t1", Name: "bash", Finished: true}},
+	})
+	require.NoError(t, err)
+	coord := &leadsCoordinator{running: map[string]bool{lead.ID: true}}
+
+	tests := map[string]*app.App{
+		"a user leaf":      {Sessions: f.Sessions, Messages: f.Messages, AgentCoordinator: coord},
+		"no message store": {Sessions: f.Sessions, AgentCoordinator: coord},
+	}
+	for name, a := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, err := workspace.NewAppWorkspace(a, f.Config).ChiefLeads(f.Context, chief.ID)
+
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			require.Equal(t, session.LeadWorking, got[0].Display)
+			require.Empty(t, got[0].CurrentTool)
+		})
+	}
+}
