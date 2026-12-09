@@ -785,7 +785,9 @@ func (c *coordinator) RunInput(ctx context.Context, sessionID, prompt string, in
 	input.Attachments = attachments
 	return c.admission.submit(ctx, sessionID, submission{prompt: prompt, input: input, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
 		// The turn's first step carries what the failed carry missed.
-		c.carryFailed.Delete(sessionID)
+		if _, failed := c.carryFailed.LoadAndDelete(sessionID); failed {
+			state.carryMissed = true
+		}
 		if selectionErr != nil {
 			return nil, selectionErr
 		}

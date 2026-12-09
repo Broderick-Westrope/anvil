@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -140,7 +141,20 @@ func (f noticeFixture) finish() {
 // run sends prompt on the current branch and returns the model's prompts.
 func (f noticeFixture) run(t *testing.T, prompt string, model *scriptedModel) [][]fantasy.Message {
 	t.Helper()
-	_, err := jobEventsAgent(f.env, f.env.messages, model, f.store).Run(t.Context(), SessionAgentCall{SessionID: f.session, Prompt: prompt, NonInteractive: true})
+	return f.runWith(t, SessionAgentCall{Prompt: prompt}, f.env.messages, model)
+}
+
+// runAfterFailedCarry sends prompt as the turn after a carry at navigation
+// failed.
+func (f noticeFixture) runAfterFailedCarry(t *testing.T, prompt string, messages message.Service, model *scriptedModel) [][]fantasy.Message {
+	t.Helper()
+	return f.runWith(t, SessionAgentCall{Prompt: prompt, state: &runState{carryMissed: true}}, messages, model)
+}
+
+func (f noticeFixture) runWith(t *testing.T, call SessionAgentCall, messages message.Service, model *scriptedModel) [][]fantasy.Message {
+	t.Helper()
+	call.SessionID, call.NonInteractive = f.session, true
+	_, err := jobEventsAgent(f.env, messages, model, f.store).Run(t.Context(), call)
 	require.NoError(t, err)
 	return model.prompts
 }
@@ -311,13 +325,13 @@ func TestABranchWithoutTheStartingToolResultIsCarriedNothing(t *testing.T) {
 	require.Equal(t, msg.ParentMessageID, f.carry(t))
 }
 
-func TestTheFirstStepCarriesAResultTheBranchMissed(t *testing.T) {
+func TestTheTurnAfterAFailedCarryCarriesAResultTheBranchMissed(t *testing.T) {
 	t.Parallel()
 	f := newNoticeFixture(t)
 	afterB, _ := f.deliveredOnLaterBranch(t)
 	f.moveTo(t, afterB)
 
-	prompts := f.run(t, "next", &scriptedModel{})
+	prompts := f.runAfterFailedCarry(t, "next", f.env.messages, &scriptedModel{})
 
 	got := childResultNotices(prompts[0])
 	require.Len(t, got, 1)
@@ -401,12 +415,9 @@ func TestAFailedBackstopDoesNotFailTheTurn(t *testing.T) {
 	t.Parallel()
 	f := newNoticeFixture(t)
 	f.finish()
-	model := &scriptedModel{}
+	prompts := f.runAfterFailedCarry(t, "carry on", unlistableMessages{Service: f.env.messages}, &scriptedModel{})
 
-	_, err := jobEventsAgent(f.env, unlistableMessages{Service: f.env.messages}, model, f.store).Run(t.Context(), SessionAgentCall{SessionID: f.session, Prompt: "carry on", NonInteractive: true})
-
-	require.NoError(t, err)
-	require.Len(t, childResultNotices(model.prompts[0]), 1, "ordinary delivery still runs")
+	require.Len(t, childResultNotices(prompts[0]), 1, "ordinary delivery still runs")
 }
 
 func TestRevisitingReusesACarriedNoticeHoldingOnlyABranchSummary(t *testing.T) {
@@ -464,7 +475,7 @@ func TestABackstopCopyAndADeliveryInOneStepStayOnTheStoredPath(t *testing.T) {
 	f.moveTo(t, afterB)
 	f.store.JobCompleted(completedJob("0FF", f.session), "done")
 
-	f.run(t, "next", &scriptedModel{})
+	f.runAfterFailedCarry(t, "next", f.env.messages, &scriptedModel{})
 
 	path, err := f.env.messages.GetBranchPath(t.Context(), f.leaf(t))
 	require.NoError(t, err)
@@ -568,4 +579,27 @@ func TestRewindingToJustBeforeADeliveryMovesOntoIt(t *testing.T) {
 
 	require.Equal(t, delivery.ID, f.carry(t), "the delivery under the target already lists it")
 	require.Equal(t, before, f.messageCount(t))
+}
+
+func TestAnOrdinaryTurnDoesNotScanForMissedResults(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	f.finish()
+	messages := &listCountingMessages{Service: f.env.messages}
+
+	prompts := f.runWith(t, SessionAgentCall{Prompt: "carry on"}, messages, &scriptedModel{})
+
+	require.Len(t, childResultNotices(prompts[0]), 1)
+	require.Zero(t, messages.lists.Load(), "only a retry or the turn after a failed carry looks for missed results")
+}
+
+// listCountingMessages counts ListByType calls.
+type listCountingMessages struct {
+	message.Service
+	lists atomic.Int64
+}
+
+func (m *listCountingMessages) ListByType(ctx context.Context, sessionID string, typ message.MessageType) ([]message.Message, error) {
+	m.lists.Add(1)
+	return m.Service.ListByType(ctx, sessionID, typ)
 }

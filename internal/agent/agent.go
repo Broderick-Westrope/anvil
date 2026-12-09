@@ -415,7 +415,7 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 	if err != nil {
 		return a.abortSetup(ctx, fmt.Errorf("failed to get session messages: %w", err))
 	}
-	t.path = slices.Clip(raw)
+	t.path = state.missedResultsPath(raw)
 
 	agent := t.newAgent(agentTools, a.systemPrompt.Get())
 

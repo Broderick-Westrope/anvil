@@ -37,9 +37,9 @@ type turn struct {
 	runID        string
 	// parentSessionID is set for subagent sessions.
 	parentSessionID string
-	// path is the full branch path the turn started from, up to the
-	// message it begins from. The first step carries the background
-	// results it started but doesn't hold, then clears it.
+	// path, set only for a retry or the turn after a failed carry, is the
+	// full branch path the turn started from. The first step carries the
+	// background results it started but doesn't hold, then clears it.
 	path []message.Message
 
 	// genCtx is the request context. persistCtx survives cancellation and
@@ -250,7 +250,6 @@ func (t *turn) start(ctx context.Context, msgs []message.Message) ([]message.Mes
 			return nil, false, nil
 		}
 		t.leaf = noticeMsg.ID
-		t.path = append(t.path, *noticeMsg)
 		return append(msgs, *noticeMsg), true, nil
 	}
 	if state.acceptedUserID != "" {
