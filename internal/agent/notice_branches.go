@@ -56,9 +56,9 @@ func (b branchStarts) start(sourceID string) string {
 	return b.starts[sourceID]
 }
 
-// branchStarts reads where the session's pending notices started and,
+// startsAt reads where the session's pending notices started and,
 // when any start is recorded, the path ending at leaf.
-func (n noticeRouter) branchStarts(ctx context.Context, sessionID, leaf string) (branchStarts, error) {
+func (n noticeRouter) startsAt(ctx context.Context, sessionID, leaf string) (branchStarts, error) {
 	starts, err := n.sessions.PendingStarts(ctx, sessionID)
 	if err != nil {
 		return branchStarts{}, err
@@ -84,7 +84,7 @@ func (n noticeRouter) deliverableAt(ctx context.Context, sessionID string) (jobe
 	if err != nil {
 		return nil, fmt.Errorf("get session %s: %w", sessionID, err)
 	}
-	b, err := n.branchStarts(ctx, sessionID, sess.LeafMessageID)
+	b, err := n.startsAt(ctx, sessionID, sess.LeafMessageID)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +177,7 @@ func noticeParts(n jobevents.Notice, carried bool, copied []message.NoticeSource
 	sources := message.NoticeSourcesContent{Carried: carried}
 	for _, src := range copied {
 		if src.Kind == message.NoticeSourceResult {
-			n.Results = append(n.Results, jobevents.ChildResult{CallID: src.ID, Text: src.Text})
+			n.Results = append(n.Results, jobevents.ChildResult{CallID: src.ID, Kind: jobevents.ResultChild, Text: src.Text})
 		} else {
 			n.Jobs = append(n.Jobs, src.Text)
 		}
@@ -243,9 +243,15 @@ func (n noticeRouter) carry(ctx context.Context, sessionID, leaf string, path []
 			return leaf, nil, nil
 		}
 		if navigation {
-			if existing, err := n.noticeChildListing(ctx, leaf, copies); err != nil || existing != "" {
-				leaf, err := n.moveOnto(ctx, sessionID, leaf, existing, err)
+			existing, err := n.noticeChildListing(ctx, leaf, copies)
+			if err != nil {
 				return leaf, nil, err
+			}
+			if existing != "" {
+				if err := n.sessions.MoveLeaf(ctx, sessionID, existing); err != nil {
+					return leaf, nil, err
+				}
+				return existing, nil, nil
 			}
 		}
 	}
@@ -259,18 +265,6 @@ func (n noticeRouter) carry(ctx context.Context, sessionID, leaf string, path []
 		return leaf, nil, err
 	}
 	return stored.msg.ID, stored.msg, nil
-}
-
-// moveOnto moves the session's leaf from leaf onto existing, unless
-// finding it failed with err.
-func (n noticeRouter) moveOnto(ctx context.Context, sessionID, leaf, existing string, err error) (string, error) {
-	if err == nil {
-		err = n.sessions.MoveLeaf(ctx, sessionID, existing)
-	}
-	if err != nil {
-		return leaf, err
-	}
-	return existing, nil
 }
 
 // deliveredElsewhere returns the sources of the session's notices off the
@@ -309,18 +303,13 @@ func (n noticeRouter) noticeChildListing(ctx context.Context, leaf string, want 
 	}
 	for _, child := range children {
 		sources, ok := child.NoticeSources()
-		if ok && listsAll(sources, want) {
+		listsAll := ok
+		for _, w := range want {
+			listsAll = listsAll && slices.ContainsFunc(sources.Sources, func(src message.NoticeSource) bool { return src.ID == w.ID })
+		}
+		if listsAll {
 			return child.ID, nil
 		}
 	}
 	return "", nil
-}
-
-func listsAll(sources message.NoticeSourcesContent, want []message.NoticeSource) bool {
-	for _, w := range want {
-		if !slices.ContainsFunc(sources.Sources, func(src message.NoticeSource) bool { return src.ID == w.ID }) {
-			return false
-		}
-	}
-	return true
 }

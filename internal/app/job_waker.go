@@ -195,7 +195,7 @@ func (w *jobWaker) eligible(sessionID string) bool {
 
 // hasWakingNotice reports whether the session has a pending notice that
 // may wake it and that its current branch may receive.
-func (w *jobWaker) hasWakingNotice(ctx context.Context, wakeAgent wakeAgent, sessionID string) bool {
+func (w *jobWaker) hasWakingNotice(ctx context.Context, runner wakeAgent, sessionID string) bool {
 	if w.store.Holding(sessionID) {
 		// Nothing can be delivered yet; completing the result signals.
 		return false
@@ -203,7 +203,7 @@ func (w *jobWaker) hasWakingNotice(ctx context.Context, wakeAgent wakeAgent, ses
 	if !w.store.HasNotices(sessionID) {
 		return false
 	}
-	deliverable, err := wakeAgent.DeliverableNotices(ctx, sessionID)
+	deliverable, err := runner.DeliverableNotices(ctx, sessionID)
 	if err != nil {
 		slog.Debug("Failed to find which background notices a session's branch may receive", "session_id", sessionID, "error", err)
 		return false

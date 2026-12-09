@@ -5498,7 +5498,7 @@ func (m *UI) navigateToTreeNode(msg dialog.ActionNavigateTree) tea.Cmd {
 			return navigateTreeDoneMsg{err: err, snapshot: snapshot}
 		}
 
-		// Bring the branch the background results it started that reached
+		// Give the branch the background results it started that reached
 		// another branch, or arrived while the user was on one. A failure
 		// leaves them to the next turn.
 		leafID := targetLeafID

@@ -43,7 +43,7 @@ func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID s
 		return nil, nil, nil
 	}
 	router := a.noticeRouter()
-	branch, err := router.branchStarts(ctx, sessionID, parentID)
+	branch, err := router.startsAt(ctx, sessionID, parentID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("find where background notices started: %w", err)
 	}

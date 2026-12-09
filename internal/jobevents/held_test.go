@@ -1,6 +1,7 @@
 package jobevents
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -8,14 +9,7 @@ import (
 
 // only delivers the sources listed.
 func only(ids ...string) Deliverable {
-	return func(id string) bool {
-		for _, want := range ids {
-			if id == want {
-				return true
-			}
-		}
-		return false
-	}
+	return func(id string) bool { return slices.Contains(ids, id) }
 }
 
 func TestAHeldResultIsNotClaimedOrCounted(t *testing.T) {
