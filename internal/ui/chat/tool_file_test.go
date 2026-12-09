@@ -288,20 +288,26 @@ func TestAnImageResultKeepsOForTheImageThroughoutTheDrillIn(t *testing.T) {
 	}
 }
 
-func TestAnMCPImageOpensFromEveryItem(t *testing.T) {
+func TestAnMCPImageOpensFromItsRowAndEveryItem(t *testing.T) {
 	t.Parallel()
 
 	sty := styles.TokyoNight()
 	source := helperToolItem(t, "mcp_shots_take", `{"url":"x"}`, imageResult(), ToolStatusSuccess)
 	header := BuildToolDetailItems(&sty, source, &fakeImages{})[0]
-
-	open, edit := FileKeys(header)
-	require.Equal(t, OpensImage, open)
-	require.False(t, edit)
 	require.Contains(t, ansi.Strip(header.Render(80)), "o open in viewer")
-	handled, msg := pressKey(header, "e")
-	require.False(t, handled)
-	require.Nil(t, msg)
+
+	for _, item := range []MessageItem{source, header} {
+		open, edit := FileKeys(item)
+		require.Equal(t, OpensImage, open, item.ID())
+		require.False(t, edit, item.ID())
+		_, msg := pressKey(item, "o")
+		require.Equal(t, ImageOpenMsg{Data: imageResult().Data}, msg, item.ID())
+		for _, k := range []string{"e", "r"} {
+			handled, msg := pressKey(item, k)
+			require.False(t, handled, item.ID())
+			require.Nil(t, msg, item.ID())
+		}
+	}
 }
 
 func TestToolDetailHeaderFollowsEachKeyAsItChanges(t *testing.T) {

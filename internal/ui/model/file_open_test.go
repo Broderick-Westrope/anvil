@@ -458,14 +458,15 @@ func TestToolRowRoutesFileKeysAndShowsThemInTheHelp(t *testing.T) {
 		'r': chat.FileRevealMsg{Path: filepath.ToSlash(path)},
 	} {
 		_, cmd := u.Update(tea.KeyPressMsg{Code: key, Text: string(key)})
-		msgs := runCmds(cmd)
-		require.Contains(t, msgs, want)
-		if key == 'o' {
-			_, cmd = u.Update(want)
-			runCmds(cmd)
-		}
+		require.Contains(t, runCmds(cmd), want)
+		_, cmd = u.Update(want)
+		runCmds(cmd)
 	}
 	require.Equal(t, []string{fileURL(path)}, ft.opened)
+	require.Equal(t, []string{path}, ft.edited)
+	require.Equal(t, []int{5}, ft.lines)
+	require.Len(t, ft.ran, 1)
+	require.Equal(t, []string{"open", "-R", path}, ft.ran[0].args)
 }
 
 func TestToolImageHelpKeepsOForTheImage(t *testing.T) {
