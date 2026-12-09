@@ -41,7 +41,7 @@ A summary of the branch the user left by rewinding, written by a summarizer agen
 
 A job_event message that gives a branch the background results its path started but doesn't hold: copies of ones delivered on another branch, and ones held for it while the user was elsewhere. A result belongs to the branches whose path holds its **start**, the tool message with the result of the call that started its job; one started only on another branch is **held** there instead of landing on the current one. Anvil writes a carried notice under the leaf when the user moves to a branch, the way a branch summary is stored, and as a backstop at a turn's first step. Moving to a branch never wakes the agent.
 
-- **Code:** `noticeRouter.carry` (`internal/agent/notice_branches.go`), called by `coordinator.CarryResults` and `turn.carryMissedResults`; starts in `subagent_calls.start_message_id` and `background_jobs.start_message_id`; each notice's sources in `message.NoticeSourcesContent`
+- **Code:** `noticeRouter.carry` (`internal/agent/notice_branches.go`), called by `coordinator.CarryResults` and `turn.carryMissedResults`; starts in the `background_starts` table; each notice's sources in `message.NoticeSourcesContent`
 - **Not:** branch summary, which a model writes about the branch the user left.
 
 ## Chief Lease

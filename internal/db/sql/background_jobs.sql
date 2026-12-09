@@ -110,4 +110,3 @@ ORDER BY id ASC;
 -- name: DeleteAnvilInstance :exec
 DELETE FROM anvil_instances
 WHERE id = ?;
-
