@@ -469,6 +469,50 @@ func TestBackgroundTaskTickDropsStaleItems(t *testing.T) {
 	require.Nil(t, x.f.Observe(callChanged("m1$$c1", session.SubagentCallCompleted)), "a dropped item loads nothing")
 }
 
+func TestBackgroundTaskTickDropsEveryStaleItem(t *testing.T) {
+	t.Parallel()
+	x := newBackgroundTasksFixture(t)
+	x.ws.calls["m1$$c1"] = backgroundCall("m1$$c1", session.SubagentCallRunning, 0)
+	x.ws.calls["m1$$c2"] = backgroundCall("m1$$c2", session.SubagentCallRunning, 0)
+	assistant := taskCall(t, "c1", true)
+	assistant.Parts = append(assistant.Parts, taskCall(t, "c2", true).Parts...)
+	x.show(t, assistant, "c1")
+	x.show(t, assistant, "c2")
+	x.handle(t, x.f.Observe(loadSessionMsg{messages: []message.Message{assistant, taskResult("c1", false), taskResult("c2", false)}}))
+
+	x.host.chatItems = nil
+	next, ok := x.f.HandleMsg(backgroundTaskTickMsg{})
+
+	require.True(t, ok)
+	require.Nil(t, next, "the tick stops")
+	require.Empty(t, x.f.running)
+}
+
+func TestBackgroundTaskEndReloadsItsOwnRowAmongMany(t *testing.T) {
+	t.Parallel()
+	x := newBackgroundTasksFixture(t)
+	assistant := message.Message{ID: "m1", Role: message.Assistant}
+	msgs := []message.Message{assistant}
+	ids := []string{"c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"}
+	for _, id := range ids {
+		x.ws.calls["m1$$"+id] = backgroundCall("m1$$"+id, session.SubagentCallRunning, 0)
+		assistant.Parts = append(assistant.Parts, taskCall(t, id, true).Parts...)
+		msgs = append(msgs, taskResult(id, false))
+	}
+	msgs[0] = assistant
+	items := map[string]*chat.AgentToolMessageItem{}
+	for _, id := range ids {
+		items[id] = x.show(t, assistant, id)
+	}
+	x.handle(t, x.f.Observe(loadSessionMsg{messages: msgs}))
+
+	for _, id := range ids {
+		x.ws.calls["m1$$"+id] = backgroundCall("m1$$"+id, session.SubagentCallCompleted, time.Now().Unix())
+		x.handle(t, x.f.Observe(callChanged("m1$$"+id, session.SubagentCallCompleted)))
+		require.False(t, items[id].BackgroundRunning(), "%s's end reloads its row", id)
+	}
+}
+
 func TestRunningBackgroundTaskResyncsItsRowEvery30Seconds(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -524,7 +568,9 @@ func TestBackgroundTaskResyncRearmsWhileARowStillLoads(t *testing.T) {
 		resync, ok := x.f.HandleMsg(backgroundTaskResyncMsg{})
 
 		require.True(t, ok)
-		require.Contains(t, cmdMsgs(resync), tea.Msg(backgroundTaskResyncMsg{}), "the call still runs, so the next resync is armed")
+		gets := x.ws.gets
+		require.Equal(t, []tea.Msg{backgroundTaskResyncMsg{}}, cmdMsgs(resync), "the call still runs, so the next resync is armed")
+		require.Equal(t, gets, x.ws.gets, "the load in flight isn't doubled")
 	})
 }
 
