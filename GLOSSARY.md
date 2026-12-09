@@ -42,7 +42,7 @@ A summary of the branch the user left by rewinding, written by a summarizer agen
 A job_event message that gives a branch the background results its path started but doesn't hold: copies of ones delivered on another branch, and ones held for it while the user was elsewhere. A result belongs to the branches whose path holds its **start**, the tool message with the result of the call that started its job; one started only on another branch is **held** there instead of landing on the current one. Anvil writes a carried notice under the leaf when the user moves to a branch, the way a branch summary is stored, and as a backstop at a turn's first step. Moving to a branch never wakes the agent.
 
 - **Code:** `noticeRouter.carry` (`internal/agent/notice_branches.go`), called by `coordinator.CarryResults` and `turn.carryMissedResults`; starts in the `background_starts` table; each notice's sources in `message.NoticeSourcesContent`
-- **Not:** branch summary, which a model writes about the branch the user left.
+- **Not:** branch summary, which a model writes about the branch the user left. A result *held* for another branch is not a reservation (`jobevents.Store.Holding`, which holds back a child's notices until its result is ready) or an admission hold (`coordinator.Hold`).
 
 ## Chief Lease
 
@@ -167,7 +167,7 @@ The last call of a lead: `lead_close` resumes it in the background with the clos
 
 ## Lead Question
 
-A question a lead asks the chief with `ask_chief`, stored with its state: open, proposed, answered or dismissed. Its notice reaches the chief exactly once, by claiming `lead_questions.notified_at` in `deliverNotices`' transaction. An answer or dismissal stays in flight (`answer_sent_at`) until the lead's session persists the message carrying it, and goes back to the question when it never does.
+A question a lead asks the chief with `ask_chief`, stored with its state: open, proposed, answered or dismissed. Its notice reaches the chief exactly once, by claiming `lead_questions.notified_at` in the transaction that stores the notice (`noticeRouter.store`). An answer or dismissal stays in flight (`answer_sent_at`) until the lead's session persists the message carrying it, and goes back to the question when it never does.
 
 - **Code:** `session.LeadQuestion`, `internal/agent/lead_questions.go`, the `lead_questions` table
 - **Not:** follow-up. An answer reaches a running lead as a follow-up, but the question is its own row with its own state.

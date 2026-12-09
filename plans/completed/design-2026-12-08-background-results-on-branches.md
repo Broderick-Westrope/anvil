@@ -27,7 +27,7 @@
 
 **Starts.** A job's start is the ID of the tool message holding the result of the call that started it. `onToolResult` (`turn.go:575`) stores it when it persists that result, as a `background_starts` row keyed by the session and the call ID or job ID (bash metadata's `ShellID`, for `run_in_background` and auto-backgrounded commands alike), written only when that call has a background row or that job belongs to the session. The start is **recorded** when the session asking has such a row, so a job handed to another session has none there. Jobs a subagent handed over (`handOffSubagentJobs` moves the owner) and jobs whose result was never stored, because the process died first, have no recorded start. Keying on the tool result rather than the assistant message matters because Shift+B on an assistant message leaves its tool calls without results, which the model sees as interrupted and may retry (`agent/agent.go:1032`). The result is stored before the next step claims anything, so a child that finishes fast is deliverable at once.
 
-**Sources.** Every new `job_event` message records its sources in a structured part, `NoticeSourcesContent`, left out of model context: each source's call or job ID, its start, and its rendered entry text, plus a `Carried` flag on messages the carry writes. A result is **on a path** when a `job_event` message on the path lists it, and the notice holding a source is found by a query over the session's `job_event` messages. Every path check reads the full branch path, never the compaction-trimmed context, so a start or notice before a compaction still counts.
+**Sources.** Every new `job_event` message records its sources in a structured part, `NoticeSourcesContent`, left out of model context: each source's call or job ID, its start, and its rendered entry text. A result is **on a path** when a `job_event` message on the path lists it, and the notice holding a source is found by a query over the session's `job_event` messages. Every path check reads the full branch path, never the compaction-trimmed context, so a start or notice before a compaction still counts.
 
 **Held results.** The current path ends at the leaf `deliverNotices` writes under (`parentID`), which is also the stored leaf, since every insert advances it (`message.go:428`). The store's `ClaimNotices`, `HasWakingResult` and `HasPending` take a predicate saying whether a source is deliverable there, in place of the bare session ID: with a recorded start, only if the start is on the path; without one, always. The waker, `RunWake`'s own `HasWakingResult` check (`agent.go:564`, which decides T68's exemption) and `deliverNotices` all build it from that leaf, so a held result never makes a wake exempt or starts one that delivers nothing. It isn't cached, because one path read per step while something is pending is cheap and a cache would miss a job started earlier in the same turn. The "+N more pending" count includes only deliverable sources. A job with a watch, and so every watch match, is never held: job tools see a job from every branch, so a branch that didn't start it can set the watch, and the watch promised it a notice of matches and of the exit. Such a job reports to whichever branch is current, as today.
 
@@ -87,17 +87,17 @@ sequenceDiagram
 - Childless carried notices accumulate in `/tree`, at most one per set of results under a node.
 
 **Success Criteria:**
-- [ ] Start a background `task` on turn A, ask something on turn B, let the result arrive during turn C, then rewind to after B. A carried notice under B shows the result before the composer, and the next request holds it once, under `ResultsTitle`.
-- [ ] Rewind from there back to turn C's branch: nothing new is written.
-- [ ] Rewind to before A while the child runs. When it finishes, nothing is written on that branch, no wake runs, and the "+N more pending" count excludes it. Navigating to A's branch carries it there, and no wake follows.
-- [ ] Restart Anvil while a subagent result and a shell completion are held, then navigate to A's branch: both are carried.
-- [ ] Shift+B on the assistant message holding the background `task` call carries nothing.
-- [ ] Rewind with a carry, press Esc, rewind to the same point: the leaf moves onto the first carried notice, and Esc from a rewind that started on it returns to it.
-- [ ] With branch summaries on `ask`, a rewind that carries results also stores its summary, under the carried notice.
-- [ ] Force the carry to fail in a test: no wake runs for a subagent result or a shell completion, and the next turn's first step delivers them.
-- [ ] A result whose start sits before a compaction is carried, and one whose notice sits before it isn't copied again.
-- [ ] The rewind checks pass for a backgrounded `bash` completion, and a job handed off by a subagent is still delivered at the leaf.
-- [ ] No request holds `NoticeSourcesContent` data.
+- [x] Start a background `task` on turn A, ask something on turn B, let the result arrive during turn C, then rewind to after B. A carried notice under B shows the result before the composer, and the next request holds it once, under `ResultsTitle`.
+- [x] Rewind from there back to turn C's branch: nothing new is written.
+- [x] Rewind to before A while the child runs. When it finishes, nothing is written on that branch, no wake runs, and the "+N more pending" count excludes it. Navigating to A's branch carries it there, and no wake follows.
+- [ ] Restart Anvil while a subagent result and a shell completion are held, then navigate to A's branch: both are carried. (Subagent half: `TestACarryRightAfterARestartCarriesAResultNotYetAdopted` and a sandboxed TUI run; the shell half across a restart is untested.)
+- [x] Shift+B on the assistant message holding the background `task` call carries nothing.
+- [ ] Rewind with a carry, press Esc, rewind to the same point: the leaf moves onto the first carried notice, and Esc from a rewind that started on it returns to it. (Reuse is tested; the Esc half isn't.)
+- [ ] With branch summaries on `ask`, a rewind that carries results also stores its summary, under the carried notice. (The summary offer targets the carried notice, `TestNavigationLandsOnTheCarriedNotice`; not checked end to end.)
+- [ ] Force the carry to fail in a test: no wake runs for a subagent result or a shell completion, and the next turn's first step delivers them. (Tested for a subagent result; not for a shell completion.)
+- [ ] A result whose start sits before a compaction is carried, and one whose notice sits before it isn't copied again. (The first half is tested, `TestAStartBeforeACompactionIsCarried`.)
+- [x] The rewind checks pass for a backgrounded `bash` completion, and a job handed off by a subagent is still delivered at the leaf.
+- [x] No request holds `NoticeSourcesContent` data.
 
 **Context Files:**
 - `internal/agent/job_events.go`, `internal/jobevents/`: delivery, the claim and wake queries, `Notice.Format` and `EventEntry`.

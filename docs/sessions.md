@@ -131,7 +131,7 @@ All three entry points use the same navigation and send flow:
 - **Shift+B:** press **Tab** to focus the root chat, select a user or assistant message with
   **↑/↓** or **j/k**, then press **Shift+B**. Lowercase **b** pages up.
 - **`/branch`:** choose a user message from the current conversation path.
-- **`/tree`:** choose a user or assistant message from the session tree, including other branches.
+- **`/tree`:** choose a message from the session tree, including other branches.
 
 ### Choose a starting point
 
@@ -141,6 +141,7 @@ Anvil stops any running reply before navigating, then focuses the composer.
 | --------------- | --------------------------------------------------------------------------------------- |
 | User message    | Moves to its parent and prefills the prompt for editing.                                 |
 | Assistant reply | Moves to that reply so the next message continues after it. The composer stays unchanged. |
+| Notice or summary | Moves onto it, so the next message follows it. The composer stays unchanged. |
 
 Selecting the first user message starts an empty path in the same session.
 User prefill replaces the composer with the original message: raw Markdown and line breaks are preserved,
