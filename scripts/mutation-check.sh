@@ -64,7 +64,7 @@ disagreements=$(jq -r '.disagreements[]?' "$report")
 survivors=$(jq -r '
     .mutants[]
     | select(.status == "LIVED" or .status == "NOT COVERED" or .status == "FLAKY")
-    | [.file, .line, .column, .status, .type, .id, (.reason // ""), (.gap // ""), (.hint // "")] | @tsv
+    | [.file, .line, .column, .status, .type, .id, (.reason // ""), (.gap // ""), (.hint // "")] | join("\u001f")
 ' "$report")
 
 if [ -n "$disagreements" ]; then
@@ -91,7 +91,7 @@ if [ -n "$survivors" ]; then
         echo "| Location | Status | Mutation | ID | What's missing |"
         echo "| --- | --- | --- | --- | --- |"
     } >>"$summary"
-    while IFS=$'\t' read -r file line column status mutation id reason gap hint; do
+    while IFS=$'\x1f' read -r file line column status mutation id reason gap hint; do
         case "$status" in
         LIVED) message="A $mutation mutation here survived: no test failed when this line changed." ;;
         "NOT COVERED") message="No test runs this line, so a $mutation mutation here goes unnoticed." ;;
