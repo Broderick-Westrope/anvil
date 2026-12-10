@@ -15,7 +15,7 @@ set -euo pipefail
 # reports survivors without failing.
 base="$1"
 
-chimera_version="v0.1.1"
+chimera_version="v0.2.0"
 run_dir="$(mktemp -d)"
 trap 'rm -rf "$run_dir"' EXIT
 report="$run_dir/report.json"
@@ -64,7 +64,7 @@ disagreements=$(jq -r '.disagreements[]?' "$report")
 survivors=$(jq -r '
     .mutants[]
     | select(.status == "LIVED" or .status == "NOT COVERED" or .status == "FLAKY")
-    | [.file, .line, .column, .status, .type, .id, (.reason // "")] | @tsv
+    | [.file, .line, .column, .status, .type, .id, (.reason // ""), (.gap // ""), (.hint // "")] | join("\u001f")
 ' "$report")
 
 if [ -n "$disagreements" ]; then
@@ -88,17 +88,23 @@ if [ -n "$survivors" ]; then
         echo
         echo "$count mutant(s) on changed lines were not caught by tests."
         echo
-        echo "| Location | Status | Mutation | ID |"
-        echo "| --- | --- | --- | --- |"
+        echo "| Location | Status | Mutation | ID | What's missing |"
+        echo "| --- | --- | --- | --- | --- |"
     } >>"$summary"
-    while IFS=$'\t' read -r file line column status mutation id reason; do
+    while IFS=$'\x1f' read -r file line column status mutation id reason gap hint; do
         case "$status" in
         LIVED) message="A $mutation mutation here survived: no test failed when this line changed." ;;
         "NOT COVERED") message="No test runs this line, so a $mutation mutation here goes unnoticed." ;;
         *) message="The tests couldn't judge a $mutation mutation here: $reason" ;;
         esac
+        if [ -n "$hint" ]; then
+            message="$message ($gap gap) $hint"
+        fi
         echo "  $file:$line:$column  $status  $mutation  $id"
-        echo "| \`$file:$line:$column\` | $status | $mutation | \`$id\` |" >>"$summary"
+        if [ -n "$hint" ]; then
+            echo "      $gap gap: $hint"
+        fi
+        echo "| \`$file:$line:$column\` | $status | $mutation | \`$id\` | ${hint//|/\\|} |" >>"$summary"
         if [ -n "${GITHUB_ACTIONS:-}" ]; then
             echo "::error file=$file,line=$line,col=$column,title=Mutant $status::$message"
         fi
