@@ -239,40 +239,43 @@ type permissionService struct {
 	activeRequestMu sync.Mutex
 }
 
-func (s *permissionService) Grant(permission PermissionRequest) {
-	s.notificationBroker.Publish(pubsub.CreatedEvent, PermissionNotification{
-		ToolCallID: permission.ToolCallID,
-		Granted:    true,
-	})
-	respCh, ok := s.pendingRequests.Get(permission.ID)
-	if ok {
-		respCh <- permissionResponse{Granted: true}
-	}
+// Answerer resolves a pending prompt for whichever client answers first.
+type Answerer interface {
+	Answer(id string, granted bool, reason string) bool
+}
 
+// Answer resolves the pending prompt id, if it is still the pending one,
+// and reports whether this answer won. Several clients may answer the same
+// prompt; only the first takes effect. The prompt stops being pending and
+// its requester gets the answer before the resolution is published.
+func (s *permissionService) Answer(id string, granted bool, reason string) bool {
 	s.activeRequestMu.Lock()
-	if s.activeRequest != nil && s.activeRequest.ID == permission.ID {
-		s.activeRequest = nil
+	if s.activeRequest == nil || s.activeRequest.ID != id {
+		s.activeRequestMu.Unlock()
+		return false
 	}
+	req := *s.activeRequest
+	s.activeRequest = nil
 	s.activeRequestMu.Unlock()
+
+	if respCh, ok := s.pendingRequests.Get(id); ok {
+		respCh <- permissionResponse{Granted: granted, Reason: reason}
+	}
+	s.notificationBroker.Publish(pubsub.CreatedEvent, PermissionNotification{
+		ToolCallID: req.ToolCallID,
+		Granted:    granted,
+		Denied:     !granted,
+		Reason:     reason,
+	})
+	return true
+}
+
+func (s *permissionService) Grant(permission PermissionRequest) {
+	s.Answer(permission.ID, true, "")
 }
 
 func (s *permissionService) Deny(permission PermissionRequest, reason string) {
-	s.notificationBroker.Publish(pubsub.CreatedEvent, PermissionNotification{
-		ToolCallID: permission.ToolCallID,
-		Granted:    false,
-		Denied:     true,
-		Reason:     reason,
-	})
-	respCh, ok := s.pendingRequests.Get(permission.ID)
-	if ok {
-		respCh <- permissionResponse{Granted: false, Reason: reason}
-	}
-
-	s.activeRequestMu.Lock()
-	if s.activeRequest != nil && s.activeRequest.ID == permission.ID {
-		s.activeRequest = nil
-	}
-	s.activeRequestMu.Unlock()
+	s.Answer(permission.ID, false, reason)
 }
 
 func (s *permissionService) Request(ctx context.Context, opts CreatePermissionRequest) (RequestResult, error) {
