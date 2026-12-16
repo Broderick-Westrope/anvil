@@ -427,7 +427,9 @@ system prompt, so instructions written for other tools work as they are:
 - `.github/copilot-instructions.md`, `.cursorrules`, and every file under
   `.cursor/rules/`
 
-Every one that exists is loaded; none takes precedence over another. Anvil
+Every one that exists is loaded; none takes precedence over another. A
+file that two entries reach, by symlink or hard link, is loaded once,
+under the entry that sorts first. Anvil
 doesn't look in parent directories or in a global location, so add
 anything else with `options.context_paths`. Entries add to the defaults
 rather than replacing them, can be relative to the working directory or

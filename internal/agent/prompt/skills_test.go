@@ -106,39 +106,34 @@ func TestPromptBuildKeepsContextPathOrder(t *testing.T) {
 func TestPromptBuildSendsLinkedContextFilesOnce(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name  string
+	tests := map[string]struct {
 		link  func(target, link string) error
 		paths []string
 		want  string
 	}{
-		{
-			name:  "symlink",
+		"link listed first": {
 			link:  os.Symlink,
 			paths: []string{"AGENTS.md", "CLAUDE.md", "other.md"},
 			want:  "AGENTS.md:shared;other.md:other;",
 		},
-		{
-			name:  "hard link",
+		"hard link": {
 			link:  os.Link,
 			paths: []string{"AGENTS.md", "CLAUDE.md", "other.md"},
 			want:  "AGENTS.md:shared;other.md:other;",
 		},
-		{
-			name:  "link listed first",
+		"target listed first": {
 			link:  os.Symlink,
 			paths: []string{"CLAUDE.md", "AGENTS.md", "other.md"},
 			want:  "CLAUDE.md:shared;other.md:other;",
 		},
-		{
-			name:  "directory holding a linked file",
+		"directory holding a linked file": {
 			link:  os.Symlink,
 			paths: []string{"CLAUDE.md", "docs", "other.md"},
 			want:  "CLAUDE.md:shared;other.md:other;",
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			workingDir := t.TempDir()

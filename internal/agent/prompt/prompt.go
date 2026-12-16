@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -180,11 +181,16 @@ func (p *Prompt) Build(ctx context.Context, provider, model string, store *confi
 }
 
 func processFile(filePath string) *ContextFile {
-	info, err := os.Stat(filePath)
+	f, err := os.Open(filePath)
 	if err != nil {
 		return nil
 	}
-	content, err := os.ReadFile(filePath)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil
+	}
+	content, err := io.ReadAll(f)
 	if err != nil {
 		return nil
 	}
@@ -254,17 +260,9 @@ func (p *Prompt) promptData(ctx context.Context, provider, model string, store *
 	// Context files keep the order of context_paths so the system prompt is
 	// identical across runs and its prompt cache stays valid.
 	var contextFiles []ContextFile
-	seenPaths := map[string]bool{}
-
 	cfg := store.Config()
 	for _, pth := range cfg.Options.ContextPaths {
-		expanded := expandPath(pth, store)
-		pathKey := strings.ToLower(expanded)
-		if seenPaths[pathKey] {
-			continue
-		}
-		seenPaths[pathKey] = true
-		contextFiles = append(contextFiles, processContextPath(expanded, store)...)
+		contextFiles = append(contextFiles, processContextPath(expandPath(pth, store), store)...)
 	}
 	contextFiles = dropSameFiles(contextFiles)
 
