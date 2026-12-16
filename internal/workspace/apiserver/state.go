@@ -1,0 +1,85 @@
+package apiserver
+
+import (
+	"context"
+	"strings"
+
+	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/app"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
+)
+
+// observeState records the state that has no events of its own: each
+// session's queue and the permission modes. The observers run after the
+// source has unlocked, so reading the current value here sees the change.
+func (s *Server) observeState() {
+	if m, ok := s.app.Permissions.(permission.ModesObservable); ok {
+		m.SetModesObserver(func() {
+			s.rec.record(api.EventModesChanged, api.ClassState, api.ScopeGlobal, "modes", s.modes())
+		})
+	}
+	s.app.OnCoordinator(func(c agent.Coordinator) {
+		if q, ok := c.(agent.QueueObservable); ok {
+			q.SetQueueObserver(func(sessionID string) {
+				s.rec.record(api.EventQueueChanged, api.ClassState, api.SessionScope(sessionID), "queue:"+sessionID, s.queue(sessionID))
+			})
+		}
+		if t, ok := c.(agent.TurnObservable); ok {
+			t.SetTurnObserver(s.turns.observe)
+		}
+	})
+}
+
+// snapshot returns the current state of each scope.
+func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
+	out := map[string]api.ScopeSnapshot{}
+	for _, scope := range scopes {
+		switch {
+		case scope == api.ScopeGlobal:
+			info := s.info()
+			modes := s.modes()
+			out[scope] = api.ScopeSnapshot{Info: &info, Modes: &modes, PendingPermission: s.pendingPermission()}
+		case scope == api.ScopeProject:
+			out[scope] = api.ScopeSnapshot{}
+		case strings.HasPrefix(scope, api.ScopeSessionPrefix) && scope != api.ScopeSessionPrefix+"*":
+			id := strings.TrimPrefix(scope, api.ScopeSessionPrefix)
+			snap := api.ScopeSnapshot{Busy: s.ws.AgentIsSessionBusy(id)}
+			if sess, err := s.ws.GetSession(s.ctx, id); err == nil {
+				wire := apiconv.Session(sess)
+				snap.Session = &wire
+			}
+			q := s.queue(id)
+			snap.Queue = &q
+			out[scope] = snap
+		}
+	}
+	return out
+}
+
+// forgetClient drops what a quiet client reported about itself.
+func (s *Server) forgetClient(client string) {
+	s.app.ForgetClient(client)
+}
+
+type presenceParams struct {
+	SessionID  string `json:"session_id"`
+	Open       bool   `json:"open"`
+	HasDraft   bool   `json:"has_draft"`
+	Navigating bool   `json:"navigating"`
+	// Focused is null when the client can't tell.
+	Focused *bool `json:"focused"`
+}
+
+// clientPresence records what a client shows of a session, which decides
+// whether background results may wake it.
+func (s *Server) clientPresence(_ context.Context, call *callContext, p presenceParams) (empty, error) {
+	if call.client == "" || call.client == app.LocalClientID {
+		return empty{}, &api.Error{Reason: api.ReasonBadRequest, Message: "presence needs a client ID of its own"}
+	}
+	s.app.SetClientPresence(call.client, p.SessionID, app.Presence{
+		Open: p.Open, HasDraft: p.HasDraft, Navigating: p.Navigating, Focused: p.Focused,
+	})
+	return empty{}, nil
+}

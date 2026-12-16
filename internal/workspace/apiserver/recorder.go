@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 
@@ -22,9 +23,8 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
 
-// maxMessageMemos bounds the per-message state the recorder keeps to turn
-// streaming snapshots into appends; past it the memo starts afresh, which
-// only costs one full update per streaming message.
+// maxMessageMemos bounds the per-message memos; past it the oldest tenth
+// are evicted.
 const maxMessageMemos = 4096
 
 // recorder turns what the app's services publish into journal entries. Its
@@ -44,7 +44,10 @@ type messageMemo struct {
 	lastType string
 	lastText string
 	prefix   []byte
-	deleted  bool
+	// rest is the last part's encoding with its streaming text left out,
+	// so an update that also changed another field of it isn't an append.
+	rest    []byte
+	deleted bool
 }
 
 func newRecorder(j *journal.Journal) *recorder {
@@ -69,7 +72,9 @@ func (r *recorder) attach(a *app.App) {
 	}); ok {
 		t.TapNotifications(r.permissionNotification)
 	}
-	a.AgentNotifications().Tap(r.notification)
+	if b := a.AgentNotifications(); b != nil {
+		b.Tap(r.notification)
+	}
 	mcp.TapEvents(r.mcp)
 	app.TapLSPEvents(r.lsp)
 	skills.TapEvents(r.skills)
@@ -137,10 +142,16 @@ func (r *recorder) message(ev pubsub.Event[message.Message]) {
 		return
 	}
 	next := memoOf(msg)
-	if len(r.messages) >= maxMessageMemos {
-		r.messages = map[string]messageMemo{}
+	if !known && len(r.messages) >= maxMessageMemos {
+		r.evictOldest()
 	}
-	r.messages[msg.ID] = next
+	if ev.MustDeliver {
+		// Terminal: nothing appends to this state, so keep only what
+		// orders later snapshots.
+		r.messages[msg.ID] = messageMemo{revision: next.revision}
+	} else {
+		r.messages[msg.ID] = next
+	}
 
 	switch {
 	case ev.Type == pubsub.CreatedEvent:
@@ -169,12 +180,29 @@ func (r *recorder) recordMessage(typ string, class api.Class, scope, key string,
 	r.record(typ, class, scope, key, wire)
 }
 
+// evictOldest drops the tenth of memos with the lowest revisions. Revisions
+// grow with every snapshot, so these are the messages idle the longest.
+func (r *recorder) evictOldest() {
+	revisions := make([]uint64, 0, len(r.messages))
+	for _, m := range r.messages {
+		revisions = append(revisions, m.revision)
+	}
+	slices.Sort(revisions)
+	cutoff := revisions[len(revisions)/10]
+	for id, m := range r.messages {
+		if m.revision <= cutoff {
+			delete(r.messages, id)
+		}
+	}
+}
+
 func grewLastPart(prev, next messageMemo) bool {
 	return prev.parts == next.parts && prev.parts > 0 &&
 		prev.lastType == next.lastType && next.lastType != "" &&
 		len(next.lastText) > len(prev.lastText) &&
 		strings.HasPrefix(next.lastText, prev.lastText) &&
-		bytes.Equal(prev.prefix, next.prefix)
+		bytes.Equal(prev.prefix, next.prefix) &&
+		bytes.Equal(prev.rest, next.rest)
 }
 
 // memoOf records the message's last part's text, if it is a kind that
@@ -184,22 +212,35 @@ func memoOf(msg message.Message) messageMemo {
 	if memo.parts == 0 {
 		return memo
 	}
+	var rest message.ContentPart
 	switch p := msg.Parts[memo.parts-1].(type) {
 	case message.TextContent:
 		memo.lastType, memo.lastText = "text", p.Text
+		p.Text = ""
+		rest = p
 	case message.ReasoningContent:
 		memo.lastType, memo.lastText = "reasoning", p.Thinking
+		p.Thinking = ""
+		rest = p
 	case message.ToolCall:
 		memo.lastType, memo.lastText = "tool_call:"+p.ID, p.Input
+		p.Input = ""
+		rest = p
+	default:
+		return memo
 	}
-	if memo.lastType != "" {
-		prefix, err := message.EncodeParts(msg.Parts[:memo.parts-1])
-		if err == nil {
-			memo.prefix = prefix
-		} else {
-			memo.lastType = ""
-		}
+	prefix, err := message.EncodeParts(msg.Parts[:memo.parts-1])
+	if err != nil {
+		memo.lastType = ""
+		return memo
 	}
+	restRaw, err := message.EncodeParts([]message.ContentPart{rest})
+	if err != nil {
+		memo.lastType = ""
+		return memo
+	}
+	memo.prefix = prefix
+	memo.rest = restRaw
 	return memo
 }
 
@@ -214,6 +255,11 @@ func (r *recorder) permission(ev pubsub.Event[permission.PermissionRequest]) {
 
 func (r *recorder) permissionNotification(ev pubsub.Event[permission.PermissionNotification]) {
 	n := ev.Payload
+	if !n.Granted && !n.Denied {
+		// Request announces a prompt this way before it opens; the
+		// permission.requested event already carries that.
+		return
+	}
 	r.record(api.EventPermissionResolved, api.ClassOrdered, api.ScopeGlobal, "",
 		api.PermissionResolved{ToolCallID: n.ToolCallID, Granted: n.Granted, Denied: n.Denied, Reason: n.Reason})
 }

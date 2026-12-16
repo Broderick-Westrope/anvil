@@ -73,6 +73,7 @@ const (
 	ReasonAlreadyResolved    = "already_resolved"
 	ReasonSameHostRequired   = "same_host_required"
 	ReasonForbidden          = "forbidden"
+	ReasonCancelled          = "cancelled"
 )
 
 // Info is the body of GET /v1/info.
@@ -128,4 +129,15 @@ type PartAppend struct {
 	Part      int    `json:"part"`
 	Offset    int    `json:"offset"`
 	Text      string `json:"text"`
+}
+
+// Endpoint is the run file a listening instance writes next to its socket,
+// <data dir>/run/<pid>.json, so clients can find it.
+type Endpoint struct {
+	PID            int    `json:"pid"`
+	Socket         string `json:"socket"`
+	WorkingDir     string `json:"working_dir"`
+	ChiefSessionID string `json:"chief_session_id,omitempty"`
+	BuildID        string `json:"build_id"`
+	Protocol       int    `json:"protocol"`
 }

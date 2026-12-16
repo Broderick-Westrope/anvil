@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
@@ -118,4 +119,40 @@ func rawJSON(v any) json.RawMessage {
 		return nil
 	}
 	return raw
+}
+
+// QueuedInput converts a queued prompt to its wire form.
+func QueuedInput(in agent.QueuedInput) api.QueuedInput {
+	atts := make([]api.Attachment, 0, len(in.Attachments))
+	for _, a := range in.Attachments {
+		atts = append(atts, api.Attachment{FilePath: a.FilePath, FileName: a.FileName, MimeType: a.MimeType, Content: a.Content})
+	}
+	return api.QueuedInput{Text: in.Text, Attachments: atts, Skills: in.Skills, EndsEdit: in.EndsEdit}
+}
+
+// FromQueuedInput converts a wire prompt back.
+func FromQueuedInput(in api.QueuedInput) agent.QueuedInput {
+	var atts []message.Attachment
+	for _, a := range in.Attachments {
+		atts = append(atts, message.Attachment{FilePath: a.FilePath, FileName: a.FileName, MimeType: a.MimeType, Content: a.Content})
+	}
+	return agent.QueuedInput{Text: in.Text, Attachments: atts, Skills: in.Skills, EndsEdit: in.EndsEdit}
+}
+
+// QueuedItems converts a session's queue to wire form.
+func QueuedItems(items []agent.QueuedItem) []api.QueuedItem {
+	out := make([]api.QueuedItem, 0, len(items))
+	for _, it := range items {
+		out = append(out, api.QueuedItem{ID: it.ID, Input: QueuedInput(it.Input)})
+	}
+	return out
+}
+
+// FromQueuedItems converts a wire queue back.
+func FromQueuedItems(items []api.QueuedItem) []agent.QueuedItem {
+	var out []agent.QueuedItem
+	for _, it := range items {
+		out = append(out, agent.QueuedItem{ID: it.ID, Input: FromQueuedInput(it.Input)})
+	}
+	return out
 }

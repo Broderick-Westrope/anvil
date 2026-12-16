@@ -134,13 +134,10 @@ type BranchSummaryChanged struct {
 	Error     string `json:"error,omitempty"`
 }
 
-// TurnFinished reports the end of a turn submitted through the contract.
-// Queued is true when the prompt was queued behind a running turn rather
-// than run; its own end then shows as session.busy and notifications.
+// TurnFinished reports the end of a turn, whoever started it.
 type TurnFinished struct {
 	SessionID string `json:"session_id"`
 	TurnID    string `json:"turn_id"`
-	Queued    bool   `json:"queued,omitempty"`
 	Error     string `json:"error,omitempty"`
 	Reason    string `json:"reason,omitempty"`
 }
@@ -200,4 +197,23 @@ type ScopeSnapshot struct {
 	Session           *Session           `json:"session,omitempty"`
 	Busy              bool               `json:"busy,omitempty"`
 	Queue             *Queue             `json:"queue,omitempty"`
+}
+
+// TurnTicket is turn.submit's result.
+type TurnTicket struct {
+	TurnID string `json:"turn_id"`
+	// Disposition is "started" or "queued".
+	Disposition string `json:"disposition"`
+}
+
+// EventQueueItemDropped is the type of a QueueItemDropped event.
+const EventQueueItemDropped = "queue.item_dropped"
+
+// QueueItemDropped reports a queued prompt leaving its queue without
+// running: removed, taken back to edit, delivered as a steer, cleared,
+// cancelled or forgotten.
+type QueueItemDropped struct {
+	SessionID string `json:"session_id"`
+	TurnID    string `json:"turn_id"`
+	Reason    string `json:"reason"`
 }
