@@ -44,3 +44,33 @@ func TestPublishMustDeliver_SetsMustDeliver(t *testing.T) {
 		t.Fatal("timed out waiting for event")
 	}
 }
+
+// TestTap_SeesEveryEventInOrderEvenWhenSubscribersDrop verifies the tap
+// gets every published event, in publish order and with its delivery
+// flag, even when a full subscriber channel makes Publish drop it.
+func TestTap_SeesEveryEventInOrderEvenWhenSubscribersDrop(t *testing.T) {
+	t.Parallel()
+
+	b := NewBrokerWithOptions[int](1)
+	defer b.Shutdown()
+	_ = b.Subscribe(t.Context())
+
+	var got []Event[int]
+	b.Tap(func(ev Event[int]) { got = append(got, ev) })
+	for i := range 5 {
+		b.Publish(UpdatedEvent, i)
+	}
+	b.PublishMustDeliver(t.Context(), UpdatedEvent, 5)
+
+	require.Len(t, got, 6)
+	for i, ev := range got {
+		require.Equal(t, i, ev.Payload)
+	}
+	require.False(t, got[4].MustDeliver)
+	require.True(t, got[5].MustDeliver)
+	require.Positive(t, b.DropCount())
+
+	b.Tap(nil)
+	b.Publish(UpdatedEvent, 6)
+	require.Len(t, got, 6, "a removed tap must not be called")
+}
