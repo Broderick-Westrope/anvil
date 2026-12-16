@@ -1038,3 +1038,20 @@ func unmarshalParts(data []byte) ([]ContentPart, error) {
 
 	return parts, nil
 }
+
+// EncodeParts encodes parts as stored in the database:
+// [{"type": <tag>, "data": <part>}]. The anvil serve contract carries
+// parts in the same encoding, which already has to stay readable by
+// every binary sharing the database.
+func EncodeParts(parts []ContentPart) (json.RawMessage, error) {
+	return marshalParts(parts)
+}
+
+// DecodeParts decodes parts from [EncodeParts], skipping types this
+// binary doesn't know.
+func DecodeParts(data json.RawMessage) ([]ContentPart, error) {
+	if len(data) == 0 {
+		return nil, nil
+	}
+	return unmarshalParts(data)
+}
