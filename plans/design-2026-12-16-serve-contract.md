@@ -92,6 +92,9 @@ flowchart LR
 - Only messages carry revisions. Session rows and LSP status are recorded from their published payloads, so concurrent saves that publish out of order can leave a stale state entry until the next change; the fix (re-read the current value when stamping, as the observers do) is deferred until a stale row is seen.
 - The permission notification carries only a tool-call ID, so `permission.resolved` is matched to its prompt by tool call; adding the request ID is a one-line follow-up.
 
+**Open Questions:**
+- Should agents get any write access beyond their own sessions? Today an agent caller may read, stream events, create sessions, and submit or cancel turns on sessions it created; everything else is `forbidden`. If the chief (or a lead in another window) should configure across windows (modes, config, answering prompts), the proposal is chief tools that go through the normal permission prompt, not wider `anvil api` access, because gating shell calls by command text is easy to slip past. Settle it when comparing with the GUI POC's contract.
+
 **Success Criteria:**
 - [ ] Phase 1: `anvil --listen` serves `/v1/info`, `/v1/call/*` and `/v1/events` on a `0600` socket and writes `run/<pid>.json`; `anvil api info`, `anvil api call session.list '{}'` and `anvil api events` work against it.
 - [ ] Phase 1: a client applying the event stream for a streamed reply reconstructs the final message byte for byte; the spike report gives append bytes against today's whole-message snapshot bytes for the same reply, and the tap's p99 cost in `flushOne`.
