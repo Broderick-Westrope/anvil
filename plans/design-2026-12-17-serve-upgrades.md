@@ -1,89 +1,101 @@
 # Upgrading a Serving Anvil Design Doc
 
-**TL;DR:** Once one process serves every session, installing a new Anvil restarts all of them at once, so a restart has to be cheap and safe rather than rare. The server notices its binary changed, checks the new one, and restarts by checkpointing: it stops admitting work, lets each running turn finish the step it is on, records what to resume, re-execs, and resumes. It does this on its own at the first quiet moment, or after a bounded delay, or when asked. Clients just reconnect.
+**TL;DR:** Once one process serves every session, installing a new Anvil restarts all of them at once, so a restart has to stop work cleanly and pick it back up on its own. The restart is a better `/reload-instance`: stop admitting work, let each running turn end after its current step with a distinct `restarting` outcome, carry the queue and the process's identity across the exec, then resume every stopped turn in the new process. That part is worth building now, because the chief window already holds its leads in one process. Detecting a new binary and choosing when to restart belong to the daemon and wait for its ADR; until then Brodie restarts when he chooses, and clients tell him an update is waiting.
 
-**Problem:** Today each Anvil window is its own process and upgrades on its own: `/reload-instance` re-execs one window when it is idle and refuses otherwise ("Agent started a turn; try again when it's idle", `internal/ui/model/reload.go`). With `anvil serve` (`plans/design-2026-12-16-serve-contract.md`), one process holds the chief, its leads, background task calls, shell jobs and every session's queue. Waiting for all of them to be idle at once may never happen, and an abrupt restart drops in-flight work: background task calls are marked interrupted and the parent has to resume them by hand (`interruptedText`, `internal/agent/subagent_background.go`), queued prompts survive only through the reload handoff file, and shell jobs die.
+**Problem:** Today each Anvil window is its own process and upgrades on its own: `/reload-instance` asks first, refuses unless the window settles within 2 seconds ("Agent started a turn; try again when it's idle", `internal/ui/model/reload.go`), interrupts background task calls, carries the draft and parked prompts in a 64 KB handoff file, and re-execs. A chief window already holds every lead, and `anvil serve` (`plans/design-2026-12-16-serve-contract.md`) will hold every session, so "settled" may never happen and an interrupt costs a lot: each background task call is marked interrupted and the chief must resume it by hand (`interruptedText`, `internal/agent/subagent_background.go`), queued prompts with attachments are dropped by the handoff's size cap, and the chief lease is released for the length of the exec.
 
-**Goal:** Brodie can install a new Anvil at any time. Within a bounded delay every session runs it, with no lost prompts, no turn left half done without being resumed, and no need for him to pick the moment. Client restarts stay free.
+**Goal:** Restarting a busy instance loses no queued prompt, leaves no stopped turn without an automatic resume, and keeps the chief lease. Brodie can restart whenever he chooses without checking what is running first, and the daemon can later restart on its own using the same mechanism.
 
 **Scope:**
-- In: detecting a new binary; checking it before switching; the checkpoint-and-re-exec restart; what is persisted and resumed; when restarts happen; what clients see; version skew between clients and server; dev builds.
+- In (now, as `/reload-instance`): the drain, the `restarting` stop, carrying identity, lease and queue across the exec, resuming, shell jobs at restart, and what clients see.
+- In (daemon, recorded here so the daemon ADR starts from it): detecting a new binary, when to restart, crash loops, and client upgrades.
 - Out:
-  - Several server processes or one worker per session. Kept as the fallback if checkpoint restarts prove disruptive (see Decisions).
-  - Surviving a crash beyond what exists today (`anvil session recover`, background call adoption). This design handles planned restarts.
-  - Windows (the server isn't served there yet).
+  - Surviving a crash. Planned restarts only; crash recovery stays `anvil session recover` and background call adoption.
+  - Shell jobs that survive a restart. A job is an interpreter goroutine inside Anvil (`internal/shell/background.go`), so surviving means moving the interpreter out of process, its own project.
+  - One worker process per session (see Decisions).
 
-**Constraints:** One maintainer; Anvil is developed with Anvil, so it is installed often (`task install` from `main`). Old binaries may still run against the same DB, so DB changes stay additive (ADR 0013). The ADR 0012 chief lease must stay exclusive across the restart.
+**Constraints:** One maintainer; Anvil is installed from `main` several times a day. Old binaries may run against the same DB, so DB changes stay additive (ADR 0013) and task call rows keep their existing states. The chief lease must stay exclusive (ADR 0012).
 
 **Design:**
 
 ```mermaid
-stateDiagram-v2
-    [*] --> Serving
-    Serving --> Pending: binary changed and preflight passes
-    Pending --> Draining: quiet, or max delay reached, or restart asked
-    Pending --> Serving: binary reverted
-    Draining --> Exec: every turn at a step boundary and jobs settled, or drain deadline
-    Exec --> Resuming: new process starts, same pid
-    Resuming --> Serving: queued prompts restored, turns resumed
-    Exec --> Serving: exec failed (old binary keeps serving)
+sequenceDiagram
+    participant B as Brodie or the daemon
+    participant O as Old process
+    participant N as New process (same pid)
+    B->>O: restart
+    O->>O: preflight new binary (refuse if it fails)
+    O->>O: stop admitting, kill shell jobs, ask turns to stop after their step
+    O->>O: turns end as restarting, write markers and carried prompts
+    O->>N: exec, passing instance ID and the lease fd
+    N->>N: take over the old instance's task call rows
+    N->>N: restore carried prompts, resume each marker
+    N-->>B: clients reconnect to a new epoch
 ```
 
-1. **Detect.** The server stats its own executable path every 30 seconds; a changed size, mtime or inode means a new binary. A worktree build is a different path, so it never triggers the installed server's restart.
-2. **Check before switching.** The server runs the new binary's existing preflight (`reload.Preflight`: start it, check it loads config and reports a version). A failing binary is never exec'd: the server stays `Serving`, records the failure, and shows it to clients. It retries when the file changes again.
-3. **Announce.** While `Pending` the server publishes an instance state event (`instance.update {state, from_version, to_version, reason}`), so clients can say "update ready" and show why it is waiting.
-4. **When to restart.**
-   - At once, when the instance is quiet: no turn running, no background task call running, no pending permission prompt, no shell job running. A quiet restart disrupts nothing.
-   - Otherwise at the first quiet moment, or when `options.serve.max_update_delay` (default 2 hours) runs out, whichever is first.
-   - Immediately on `instance.restart` (human-only; a TUI command and an `anvil api` call), and on `instance.restart {defer: true}` to postpone until the next quiet moment without a deadline.
-5. **Drain.** The server stops admitting new top-level runs and wakes. A prompt submitted while draining is queued (and persisted, point 7) and gets `disposition: queued`. Each running turn, top-level or background, is asked to stop at its next step boundary: the turn finishes the model call and tool calls it is in, then ends instead of starting another step. The boundary check goes in the per-step hook the turn already has (`PrepareStep`, where steers are injected between steps). A turn stopped this way records a resume marker (point 7) and ends with a new reason, `restarting`, which is neither an error nor a user cancel.
-   - A pending permission prompt counts as a step boundary: the prompt is withdrawn (the tool call is recorded as not run), and the resumed turn asks again.
-   - The drain has a deadline, `options.serve.drain_timeout` (default 2 minutes). At the deadline, turns still mid-step are cancelled the way `/reload-instance` cancels them today, and their resume marker says the last step didn't finish.
-6. **Shell jobs.** A job's process survives Anvil's exec, but its output pipes don't, so it dies on its next write. While draining, the server waits for running jobs up to the drain deadline; jobs still running then are killed and recorded as ended by restart, and the session's agent gets the usual job-ended notice saying so. Clients see which jobs a pending update will kill, so Brodie can restart when it suits him. Jobs that write to files instead of pipes, so they survive a restart and get re-adopted, are a later improvement.
-7. **What is persisted.** The admission queue moves from memory into the DB (a `queued_prompts` table: session, position, input including attachments, paused flag), written in the same lock as today's in-memory changes. This replaces the reload handoff's `Parked` list and also survives crashes. Resume markers are rows in a `resume_on_start` table: session, kind (top-level turn or task call), call ID, and whether the last step finished. Holds, presence and the event journal are not persisted: clients reconnect, see the new epoch, take a fresh snapshot and report presence again.
-8. **Exec.** After draining, the server flushes messages, stops MCP and LSP servers, closes its listener and run file, releases the chief lease, and re-execs itself (same pid, as `/reload-instance` does). The new process takes the chief lease back before it starts serving, as reload does today; the gap is the same one reload already accepts (ADR 0012: losing the race costs a restart).
-9. **Resume.** On start, the server restores the queues, reconnects MCP and starts LSP lazily as usual, then resumes every marker: a top-level turn continues with a `harness` injection ("Anvil restarted for an update; continue where you left off", the same mechanism that continues a turn after a transient failure), and a task call resumes in its child session the same way, so the chief doesn't have to resume leads by hand. Markers are deleted when their resume is admitted. Queued prompts then run in order.
-10. **Clients.** When the connection drops, a client shows "Anvil is restarting" and reconnects with backoff. On reconnect it sees a new epoch, resyncs from a snapshot and re-sends presence; drafts live in the client, so nothing is lost. An attached client from an older build keeps working while the protocol is compatible; the server serves protocol N and N-1 for one release, and a client too old gets a clear refusal telling it to restart.
-11. **Before the daemon exists.** The listening host is an ordinary window, and `/reload-instance` is its restart. Points 5, 7 and 9 (step-boundary stop, persisted queue, automatic resume) replace reload's "refuse unless idle" and its handoff file, so they pay off before any daemon lands. Points 1 to 4 (automatic detection and timing) come with the daemon.
-12. **Dev builds.** A dev or worktree build runs its own instance with its own `ANVIL_GLOBAL_DATA` (the sandbox the TUI test script already uses), so iterating on Anvil never restarts Brodie's real sessions. Installing to the real path is the only thing that updates them.
+1. **Check first, tear down after.** The restart runs the new binary's preflight (`reload.Preflight`) and hashes it before touching anything. If preflight fails, nothing stops and the failure is shown. The exec uses the binary that was checked: if the file's hash changes during the drain, the restart re-checks it before exec. Every step that can fail happens before teardown, so there is no "exec failed, keep serving" path: a failed exec ends the process, as today.
+2. **Stop admitting.** The coordinator closes admission to new top-level runs and wakes for the length of the drain. A prompt submitted during it queues as usual (it is carried, point 6).
+3. **Stop turns after their current step.** Each running turn, top-level or task call, gets a stop request. It is a `StopWhen` condition (the pattern `persistFailure` and `contextNearlyFull` use in `internal/agent/turn.go`), so the turn finishes the model call and tool calls in flight and then ends instead of starting another step. Not `PrepareStep`, which claims notices, delivers steers and creates the assistant message before a step, and fails the turn if it returns an error.
+   - The turn ends with a distinct outcome, `restarting`, which is neither success nor failure: no "agent finished" notification, no retitle, no auto-summarize follow-on, and the admission queue doesn't pause as it does on failure.
+   - A foreground task call stopped this way doesn't hand its partial text to the parent as a result. The parent's `task` tool returns "paused by an Anvil restart; it resumes on its own and its result arrives as a notice", which turns the call into a background call, so the existing notice delivery brings its result back.
+   - A stopped background call's row stays `running`, so old binaries see no new state and nothing delivers a partial result.
+   - Compaction is one long model call with no step boundary, and its follow-on run would be lost if cancelled, so the drain waits for a running compaction to finish (up to 5 minutes) before stopping its turn.
+   - A pending permission prompt is withdrawn: the tool call gets a stop-turn result worded "not run because Anvil restarted; call it again if it's still needed", the way denials are stored today. PreToolUse hooks already ran for it and will run again if the model calls it again.
+   - The drain deadline is 2 minutes. Turns still mid-step then are cancelled with a restart-specific reason (not "user cancelled", which tells the model the user stopped it), and their marker records that the last step didn't finish.
+4. **Shell jobs are killed at the start of the drain.** Waiting doesn't help: the jobs worth worrying about are dev servers and watchers, which never end on their own. Each job is killed as `/reload-instance` kills them today (SIGINT to its process group, SIGKILL after 2 seconds) and its session's agent gets the job-ended notice with reason `restart`. The restart prompt lists the jobs it will kill before Brodie confirms.
+5. **Resume markers.** Each stopped turn writes a row: the session, the turn ID, the call ID for a task call, whether its last step finished, and the run's settings a resume must rebuild (agent type, model, and the run flags `wake`, `harnessPrompt`, `userTurn`, `unwatched`, `continuesUserTurn`). Each marker also counts resume attempts.
+6. **Carried prompts.** At drain, after admission has stopped, the server writes each session's queued user prompts, with attachments, to a table keyed by the old instance ID, outside admission's lock. This replaces the handoff file's `Parked` list and its size cap. Other queued work (awaited calls, follow-on runs, wakes) is code and channels, not data; it is either re-created by the resumes or recovered the way it is after any restart today.
+7. **Keep identity and the lease across exec.** The old process passes its instance ID and the chief lease's file descriptor (with close-on-exec cleared) to the new process in the environment. An flock belongs to the open file, which survives exec, so the lease never drops. The new process registers under the old instance ID before its first adoption pass, so `AdoptBackgroundCalls` sees the stopped calls' rows as its own and doesn't mark them interrupted (today, after exec, `InstanceDead`'s same-pid branch treats every pre-exec row as dead).
+8. **Resume.** The new process restores the carried prompts, then resumes each marker as a new run from the DB: a top-level turn continues with a `harness` injection ("Anvil restarted for an update; continue where you left off"), and a task call resumes in its child session the same way, as its own background call. A resume is a new turn with a new turn ID, and its `turn.started` names the turn it resumes (`resumes: <turn id>`), so a client waiting on the old ID knows to follow it. The drained turn already emitted `turn.finished {reason: restarting}`. A marker is deleted when its resume is admitted. A marker whose resume has been attempted 3 times is dropped and its session gets a notice, so a crash on resume can't loop.
+9. **Clients.** When the connection drops, a client shows "Anvil is restarting" and reconnects with backoff; on reconnect it sees a new epoch, resyncs from a snapshot and re-sends presence. Drafts live in the client. An attached client that finds a new `build_id` re-execs itself with its draft carried in its own handoff, so clients stay on the server's build; there is no serving of older protocol versions.
+10. **Now versus the daemon.** Points 1 to 9 make `/reload-instance` work in a busy chief window, and they are the daemon's restart. What the daemon adds, for its ADR:
+    - **Detect** a new binary by its `build_id` hash, polled, acting only when two polls agree (an install that copies in place can be read half written). The hash is checked again before exec (point 1).
+    - **When:** at once if the instance is quiet, meaning no running turn and no pending prompt; running shell jobs don't block it, but they are listed. Otherwise clients show "update ready, N jobs will die" and Brodie restarts when it suits him. No automatic deadline until staleness is felt.
+    - **Supervision:** a daemon needs something to restart it if the new binary crashes after exec (launchd or the first client to find no server), which point 8's attempt count makes safe.
+11. **Dev builds** run their own instance with their own `ANVIL_GLOBAL_DATA` (the sandbox `scripts/tui-test.sh` sets up), so iterating on Anvil never restarts Brodie's sessions. Installing to the real path is the only thing that updates them.
 
 **Decisions:**
 
 | Option | For | Against | Verdict |
 |---|---|---|---|
-| Checkpoint at step boundaries, then re-exec | Bounded delay; reuses `PrepareStep`, harness resumes and reload's exec; nothing new to operate | Resumed turns cost an extra model call; long tool calls hold the drain | **Chosen** |
-| Wait until the whole instance is idle | Simplest; no resume logic | With a chief and leads it may never be idle; unbounded staleness | Declined; kept as the first preference ("quiet" restarts) |
-| One worker process per session behind a front process | Each session upgrades on its own, as today | Gives up the memory saving; the front process must own the sequencer and route every call; more processes to supervise | Declined for now; the opaque cursor keeps it possible |
-| Two servers sharing the DB, moving sessions across | No pause at all | Session migration, two journals, two chief leases: the hardest option for the least observed need | Declined |
-| Reload code in place (Go plugins, hot swap) | No restart | Go plugins are fragile and Unix-only; most changes touch core types | Declined |
+| Stop after the current step, carry state across exec, resume | Bounded; reuses `StopWhen`, harness resumes, adoption and reload's exec | Each resume costs a model call; foreground task calls need the switch to background | **Chosen** |
+| Wait until the whole instance is idle | No resume logic | Watchers, dev servers and leads mean it is never idle | Declined; quiet restarts stay first choice for the daemon |
+| One worker process per session behind a front process | Sessions upgrade on their own, as today | Gives up the memory saving; the front process owns the sequencer and routes every call | Declined for now; the opaque cursor keeps it possible |
+| Two servers sharing the DB, moving sessions across | No pause | Session migration, two journals, two leases | Declined |
+| Hot code reload | No restart | Go plugins are fragile and Unix-only | Declined |
 
-- **Restart at a quiet moment first, deadline second:** most installs happen while Brodie is at the keyboard between turns, so most restarts should disrupt nothing; the deadline only bounds how stale a busy instance can get.
-- **Withdraw a pending prompt rather than wait for it:** a prompt can wait for hours; re-asking after the restart costs one more prompt.
-- **Persist the queue rather than extend the handoff file:** the handoff can't carry attachments (its size limit) and doesn't survive a crash; a table does both and gives a GUI the queue for free.
+- **Persist the queue once, at drain, not on every change:** writing under admission's lock on a shared single-connection SQLite with a 30-second busy timeout could stall every session, and continuous persistence only pays for crash survival, which is out of scope.
+- **Keep task call rows `running` across the restart, with takeover by instance ID:** a new row state would be delivered as a finished result by old binaries; keeping the old instance ID needs no schema change.
+- **Pass the lease fd rather than release and re-take it:** with the server holding everything, losing the re-take race stops every session, not one window.
+- **Kill jobs at once rather than wait:** the jobs that matter never finish; waiting only delays the restart.
+- **No automatic deadline for now:** with watchers, dev servers and long-pending prompts, a deadline would turn most installs into forced restarts at times Brodie didn't choose. Add one only when a stale instance is actually felt.
+- **Clients re-exec on a new build rather than the server serving older protocols:** installs come from `main` several times a day, so "one release of compatibility" would mean nothing, while a client restart is free.
 
 **Risks and Tradeoffs:**
-- A resumed turn pays for one extra model call and may redo reasoning; if resumes visibly derail turns, lengthen the drain deadline before reconsidering the design.
-- A tool call that runs longer than the drain deadline (a long `bash`) is cancelled; its turn resumes knowing the last step didn't finish.
-- Killing shell jobs at restart is the most disruptive part. If restarts keep killing dev servers Brodie wanted, build file-backed jobs that survive exec.
-- A bad binary that passes preflight but crashes after exec takes every session down until Brodie restarts it; preflight catches start-up failures only.
-- The default delays (2 hours, 2 minutes) are guesses to tune in use.
+- A resumed turn pays for one extra model call and may redo reasoning. If resumes visibly derail turns, lengthen the drain deadline first.
+- A tool call longer than the drain deadline is cancelled; its turn resumes knowing the last step didn't finish.
+- Killing shell jobs is the most disruptive part, and only an out-of-process interpreter removes it.
+- An unserved window with the same session open keeps its own queue; carried prompts belong to the process that queued them, so the restart only restores its own.
+- Takeover by instance ID means a process from before the restart and its replacement share an identity in `anvil_instances`; anything else that keys on instance ID must treat the exec as continuity.
 
 **Success Criteria:**
-- [ ] Replacing the installed binary while the server is quiet restarts it within a minute; attached clients reconnect and keep their drafts.
-- [ ] Replacing it with a binary that fails preflight leaves the server serving the old version and shows the failure to clients.
-- [ ] Replacing it while a turn streams: the turn finishes its current step, the server restarts, and the turn continues after a `harness` injection, with no duplicated or lost tool calls.
-- [ ] A background task call running at restart resumes on its own after it; its parent gets no "interrupted, resume it" notice.
-- [ ] Prompts queued before and during the drain, including ones with attachments, run in order after the restart.
-- [ ] A pending permission prompt at restart is withdrawn and asked again after it.
-- [ ] A shell job still running at the drain deadline is killed and reported to its session's agent as ended by restart.
-- [ ] `instance.restart` from an agent's shell is refused; from a person's client it drains at once.
-- [ ] A worktree build running against a sandbox data dir never triggers a restart of the installed server.
+- [ ] `/reload-instance` in a window with a streaming turn no longer refuses: the turn stops after its current step, the window restarts, and the turn continues after a `harness` injection with no lost or duplicated tool call.
+- [ ] A background task call running at restart resumes on its own; its parent gets no "interrupted, resume it" notice, and an old binary sharing the DB never sees its row leave `running` early.
+- [ ] A foreground task call running at restart returns "paused by an Anvil restart" to its parent and delivers its result later as a notice.
+- [ ] The chief lease is held without a gap: a second `anvil --chief` started during the restart is refused throughout.
+- [ ] Queued prompts with attachments run in order after the restart.
+- [ ] A pending permission prompt at restart becomes a "not run because Anvil restarted" result.
+- [ ] A running shell job is listed in the restart prompt, killed at drain, and reported to its agent as ended by restart.
+- [ ] A new binary that fails preflight leaves the window running and unchanged.
+- [ ] A resume that crashes the process three times is dropped with a notice, not retried forever.
 
 **Context Files:**
-- `plans/design-2026-12-16-serve-contract.md`: the contract, `stale_binary`, identity and the daemon this applies to.
-- `internal/ui/model/reload.go`, `internal/cmd/reload.go`, `internal/reload/`: today's restart (preflight, pause, interrupt, handoff, exec).
-- `internal/agent/coordinator.go` (`Pause`), `internal/agent/admission*.go`: admission and the queue to persist.
-- `internal/agent/subagent_background.go` (`InterruptBackgroundTasks`, `interruptedText`, `AdoptBackgroundCalls`): how interrupted task calls are handled today.
-- `internal/agent/injected_messages.go`, `internal/agent/run_retry.go`: harness injections and resumes after transient failures.
-- `internal/shell/exec_unix.go`, `internal/app/jobs.go`: job processes and orphan handling.
+- `plans/design-2026-12-16-serve-contract.md`: the contract, `build_id`, the daemon this feeds.
+- `internal/ui/model/reload.go`, `internal/cmd/reload.go`, `internal/reload/`: today's restart.
+- `internal/agent/turn.go` (`StopWhen` conditions, cancellation wording, stop-turn results), `internal/agent/run_retry.go` (resumes), `internal/agent/injected_messages.go` (harness injections).
+- `internal/agent/task_tool.go`, `internal/agent/subagent_background.go` (`InterruptBackgroundTasks`, `AdoptBackgroundCalls`): task calls across a restart.
+- `internal/jobstore/liveness.go` (`InstanceDead`), `internal/app/background_tasks.go`: adoption.
+- `internal/cmd/chief.go`, `internal/lock/`: the chief lease.
+- `internal/agent/admission*.go`: the queue to carry.
+- `internal/shell/background.go`, `internal/shell/exec_unix.go`, `internal/app/app.go` (`KillAll`): jobs.
 - `docs/adr/0012-chief-lease-and-question-claims.md`, `docs/adr/0013-apply-missing-migrations.md`.
