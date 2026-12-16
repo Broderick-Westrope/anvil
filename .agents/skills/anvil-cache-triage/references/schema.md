@@ -92,7 +92,7 @@ Caveats:
 |---|---|
 | `price_input`, `price_output` | Per 1M tokens. |
 | `price_cache_read` | catwalk `CostPer1MOutCached` (read price, despite the name). |
-| `price_cache_write` | catwalk `CostPer1MInCached` (write price). |
+| `price_cache_write` | catwalk `CostPer1MInCached` (write price), except on `anthropic_ephemeral_1h` rows, where it is 2x `price_input`. |
 | `flat_rate` | 1 for subscription/flat-rate models: list cost is notional. |
 
 All prices are 0 when catwalk has none. The `avian` provider's catwalk

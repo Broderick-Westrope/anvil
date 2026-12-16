@@ -978,14 +978,16 @@ const longCacheTTL = string(anthropic.CacheTTL1h)
 // cacheTTL returns the TTL a turn on model, in a session with parent
 // parentSessionID, asks its cache markers for: longCacheTTL for a
 // LongCache agent's top-level session on the anthropic provider, else the
-// provider's default. A chief process also runs lead sessions through this
-// agent, and they keep the default. Every other provider does too,
-// including Bedrock, Vercel and other provider IDs on the Anthropic API
-// (MiniMax, custom ones): whether they honour an hour-long TTL is
-// unchecked, and pricing their writes at the hour rate would then be
-// wrong.
+// provider's default. Only the chief's agent is built with LongCache;
+// leads and specialists get agents of their own, and a child session run
+// through the chief's agent keeps the default too. Every other provider
+// keeps it as well, including Bedrock, Vercel and other provider IDs on
+// the Anthropic API (MiniMax, custom ones): whether they honour an
+// hour-long TTL is unchecked, and pricing their writes at the hour rate
+// would then be wrong. With the Anthropic cache disabled no markers are
+// sent, so there is no TTL to ask for.
 func (a *sessionAgent) cacheTTL(model Model, parentSessionID string) string {
-	if !a.longCache || parentSessionID != "" || model.Model == nil {
+	if !a.longCache || parentSessionID != "" || model.Model == nil || anthropicCacheDisabled() {
 		return ""
 	}
 	if model.ModelCfg.Provider != string(catwalk.InferenceProviderAnthropic) || model.Model.Provider() != anthropic.Name {
@@ -1001,7 +1003,7 @@ const cacheWrite1hInputMultiple = 2
 
 // pricedForCacheTTL returns model with its cache write price set for ttl.
 func pricedForCacheTTL(model Model, ttl string) Model {
-	if ttl == longCacheTTL {
+	if ttl == longCacheTTL && model.CatwalkCfg.CostPer1MIn > 0 {
 		model.CatwalkCfg.CostPer1MInCached = cacheWrite1hInputMultiple * model.CatwalkCfg.CostPer1MIn
 	}
 	return model

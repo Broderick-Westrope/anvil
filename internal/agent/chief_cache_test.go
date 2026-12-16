@@ -116,7 +116,7 @@ func TestTheChiefKeepsItsCacheForAnHour(t *testing.T) {
 			wantWritePrice:  2 * priceInput,
 			wantSessionCost: (cacheWrite*2*priceInput + 10*priceInput) / 1e6,
 		},
-		"a lead run in the chief's process": {
+		"a child session run through the chief's agent": {
 			providerID:      "anthropic",
 			chiefProcess:    true,
 			target:          "lead",
@@ -242,6 +242,53 @@ func TestCacheTTLNeedsTheAnthropicProviderAndATopLevelSession(t *testing.T) {
 			t.Parallel()
 			a := &sessionAgent{longCache: tc.longCache}
 			require.Equal(t, tc.want, a.cacheTTL(tc.model, tc.parent))
+		})
+	}
+}
+
+func TestOnlyTheChiefsAgentKeepsItsCacheForAnHour(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	c, _ := newReloadTestCoordinator(t, env, asChief)
+
+	tests := map[string]struct {
+		agentName string
+		depth     int
+		want      bool
+	}{
+		"the chief":       {agentName: config.AgentOrchestrator, depth: chiefDepth, want: true},
+		"a lead":          {agentName: config.AgentLead, depth: chiefDepth - 1, want: false},
+		"a specialist":    {agentName: "helper", depth: chiefDepth - 2, want: false},
+		"an orchestrator": {agentName: config.AgentOrchestrator, depth: chiefDepth - 1, want: false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			agent, err := c.getOrBuildAgent(t.Context(), tt.agentName, tt.depth, "")
+			require.NoError(t, err)
+			require.Equal(t, tt.want, agent.(*sessionAgent).longCache)
+		})
+	}
+}
+
+func TestPricedForCacheTTL(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		ttl       string
+		input     float64
+		write     float64
+		wantWrite float64
+	}{
+		"an hour doubles the input price":                         {ttl: longCacheTTL, input: 3, write: 3.75, wantWrite: 6},
+		"the default keeps catwalk's write price":                 {ttl: "", input: 3, write: 3.75, wantWrite: 3.75},
+		"an hour with no input price keeps catwalk's write price": {ttl: longCacheTTL, input: 0, write: 3.75, wantWrite: 3.75},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			model := Model{CatwalkCfg: catwalk.Model{CostPer1MIn: tt.input, CostPer1MInCached: tt.write}}
+			require.Equal(t, tt.wantWrite, pricedForCacheTTL(model, tt.ttl).CatwalkCfg.CostPer1MInCached)
 		})
 	}
 }

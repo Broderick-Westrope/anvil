@@ -10,8 +10,8 @@ cd <anvil repo root> && DB=~/.local/share/anvil/anvil.db && R=.agents/skills/anv
 Paste a query below in place of `<QUERY>`. The queries contain no double
 quotes or backticks, and their only `$` is followed by `.` in JSON paths
 such as `'$.extra'`, which the shell leaves alone, so they are safe inside
-the double-quoted argument. Queries that only read `step_usage_report` work without the
-`classified` CTE too.
+the double-quoted argument. Queries that only read `step_usage_report`
+work without the `classified` CTE too.
 
 Every query filters to the last 7 days with
 `request_started_at >= (strftime('%s','now') - 7*86400) * 1000`. Change the
