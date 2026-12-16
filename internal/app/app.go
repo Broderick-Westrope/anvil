@@ -730,6 +730,26 @@ func (app *App) SetComposerState(sessionID string, open, hasDraft, navigating bo
 	app.jobWaker.SetComposerState(sessionID, open, hasDraft, navigating)
 }
 
+// SetClientPresence tells the job waker what clientID reports about
+// sessionID. A session is woken only when some client has it open and no
+// attentive client holds it with a draft or branch navigation. It is a
+// no-op when the app has no waker.
+func (app *App) SetClientPresence(clientID, sessionID string, p Presence) {
+	if app.jobWaker == nil {
+		return
+	}
+	app.jobWaker.SetClientPresence(clientID, sessionID, p)
+}
+
+// ForgetClient drops everything clientID reported to the job waker, as
+// when it disconnects. It is a no-op when the app has no waker.
+func (app *App) ForgetClient(clientID string) {
+	if app.jobWaker == nil {
+		return
+	}
+	app.jobWaker.ForgetClient(clientID)
+}
+
 // Subscribe sends events to the TUI as tea.Msgs.
 func (app *App) Subscribe(program *tea.Program) {
 	defer log.RecoverPanic("app.Subscribe", func() {
