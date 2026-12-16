@@ -245,6 +245,7 @@ func TestExtraFields(t *testing.T) {
 		{name: "openai", meta: openaiMeta(extra), want: extra},
 		{name: "openai-compat", meta: fantasy.ProviderMetadata{openaicompat.Name: &openai.ProviderMetadata{ExtraFields: extra}}, want: extra},
 		{name: "nil metadata pointer", meta: fantasy.ProviderMetadata{openai.Name: (*openai.ProviderMetadata)(nil)}},
+		{name: "nil anthropic metadata pointer", meta: fantasy.ProviderMetadata{anthropic.Name: (*anthropic.ProviderMetadata)(nil)}},
 		{
 			name: "empty openai falls back to openai-compat",
 			meta: fantasy.ProviderMetadata{
