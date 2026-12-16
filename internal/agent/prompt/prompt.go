@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"text/template"
 	"time"
@@ -71,6 +72,7 @@ type PromptDat struct {
 type ContextFile struct {
 	Path    string
 	Content string
+	info    os.FileInfo
 }
 
 type Option func(*Prompt)
@@ -178,6 +180,10 @@ func (p *Prompt) Build(ctx context.Context, provider, model string, store *confi
 }
 
 func processFile(filePath string) *ContextFile {
+	info, err := os.Stat(filePath)
+	if err != nil {
+		return nil
+	}
 	content, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil
@@ -185,6 +191,7 @@ func processFile(filePath string) *ContextFile {
 	return &ContextFile{
 		Path:    filePath,
 		Content: string(content),
+		info:    info,
 	}
 }
 
@@ -214,6 +221,17 @@ func processContextPath(p string, store *config.ConfigStore) []ContextFile {
 		}
 	}
 	return contexts
+}
+
+func dropSameFiles(files []ContextFile) []ContextFile {
+	var kept []ContextFile
+	for _, file := range files {
+		if slices.ContainsFunc(kept, func(other ContextFile) bool { return os.SameFile(file.info, other.info) }) {
+			continue
+		}
+		kept = append(kept, file)
+	}
+	return kept
 }
 
 // expandPath expands ~ and environment variables in file paths.
@@ -248,6 +266,7 @@ func (p *Prompt) promptData(ctx context.Context, provider, model string, store *
 		seenPaths[pathKey] = true
 		contextFiles = append(contextFiles, processContextPath(expanded, store)...)
 	}
+	contextFiles = dropSameFiles(contextFiles)
 
 	// Discover and load skills metadata.
 	var availSkillXML string

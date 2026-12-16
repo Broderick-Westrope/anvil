@@ -102,3 +102,63 @@ func TestPromptBuildKeepsContextPathOrder(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "content of ZETA.md;content of alpha.md;content of Mid.md;content of beta.md;", built)
 }
+
+func TestPromptBuildSendsLinkedContextFilesOnce(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		link  func(target, link string) error
+		paths []string
+		want  string
+	}{
+		{
+			name:  "symlink",
+			link:  os.Symlink,
+			paths: []string{"AGENTS.md", "CLAUDE.md", "other.md"},
+			want:  "AGENTS.md:shared;other.md:other;",
+		},
+		{
+			name:  "hard link",
+			link:  os.Link,
+			paths: []string{"AGENTS.md", "CLAUDE.md", "other.md"},
+			want:  "AGENTS.md:shared;other.md:other;",
+		},
+		{
+			name:  "link listed first",
+			link:  os.Symlink,
+			paths: []string{"CLAUDE.md", "AGENTS.md", "other.md"},
+			want:  "CLAUDE.md:shared;other.md:other;",
+		},
+		{
+			name:  "directory holding a linked file",
+			link:  os.Symlink,
+			paths: []string{"CLAUDE.md", "docs", "other.md"},
+			want:  "CLAUDE.md:shared;other.md:other;",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			workingDir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(workingDir, "CLAUDE.md"), []byte("shared"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(workingDir, "other.md"), []byte("other"), 0o644))
+			if err := tt.link(filepath.Join(workingDir, "CLAUDE.md"), filepath.Join(workingDir, "AGENTS.md")); err != nil {
+				t.Skipf("links unavailable: %v", err)
+			}
+			require.NoError(t, os.Mkdir(filepath.Join(workingDir, "docs"), 0o755))
+			require.NoError(t, tt.link(filepath.Join(workingDir, "CLAUDE.md"), filepath.Join(workingDir, "docs", "AGENTS.md")))
+			store, err := config.Init(workingDir, t.TempDir(), false)
+			require.NoError(t, err)
+			store.Config().Options.ContextPaths = tt.paths
+
+			p, err := NewPrompt("test", `{{range .ContextFiles}}{{.Path}}:{{.Content}};{{end}}`, WithAvailableSkills(nil))
+			require.NoError(t, err)
+
+			built, err := p.Build(t.Context(), "test", "test", store)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, strings.ReplaceAll(built, workingDir+string(filepath.Separator), ""))
+		})
+	}
+}
