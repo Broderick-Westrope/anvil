@@ -7,7 +7,6 @@ import (
 
 	"charm.land/catwalk/pkg/catwalk"
 	"github.com/Broderick-Westrope/anvil/internal/config"
-	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
 )
 
@@ -160,10 +159,13 @@ func TestTheChiefKeepsItsCacheForAnHour(t *testing.T) {
 				config.SelectedModelTypeSmall: {Provider: tt.providerID, Model: smallModel},
 			}
 
-			chief, err := env.sessions.Create(t.Context(), "Chief", env.workingDir)
+			create := env.sessions.Create
+			if tt.chiefProcess {
+				create = env.sessions.CreateChiefSession
+			}
+			chief, err := create(t.Context(), "Chief", env.workingDir)
 			require.NoError(t, err)
 			if tt.chiefProcess {
-				require.NoError(t, env.sessions.(session.LeadStore).MarkChiefSession(t.Context(), chief.ID))
 				cfg.Overrides().ChiefSessionID = chief.ID
 			}
 			target := chief.ID
