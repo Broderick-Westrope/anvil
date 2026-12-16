@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"text/template"
 	"time"
@@ -71,6 +73,7 @@ type PromptDat struct {
 type ContextFile struct {
 	Path    string
 	Content string
+	info    os.FileInfo
 }
 
 type Option func(*Prompt)
@@ -178,13 +181,23 @@ func (p *Prompt) Build(ctx context.Context, provider, model string, store *confi
 }
 
 func processFile(filePath string) *ContextFile {
-	content, err := os.ReadFile(filePath)
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil
+	}
+	content, err := io.ReadAll(f)
 	if err != nil {
 		return nil
 	}
 	return &ContextFile{
 		Path:    filePath,
 		Content: string(content),
+		info:    info,
 	}
 }
 
@@ -216,6 +229,17 @@ func processContextPath(p string, store *config.ConfigStore) []ContextFile {
 	return contexts
 }
 
+func dropSameFiles(files []ContextFile) []ContextFile {
+	var kept []ContextFile
+	for _, file := range files {
+		if slices.ContainsFunc(kept, func(other ContextFile) bool { return os.SameFile(file.info, other.info) }) {
+			continue
+		}
+		kept = append(kept, file)
+	}
+	return kept
+}
+
 // expandPath expands ~ and environment variables in file paths.
 func expandPath(path string, store *config.ConfigStore) string {
 	path = home.Long(path)
@@ -236,18 +260,11 @@ func (p *Prompt) promptData(ctx context.Context, provider, model string, store *
 	// Context files keep the order of context_paths so the system prompt is
 	// identical across runs and its prompt cache stays valid.
 	var contextFiles []ContextFile
-	seenPaths := map[string]bool{}
-
 	cfg := store.Config()
 	for _, pth := range cfg.Options.ContextPaths {
-		expanded := expandPath(pth, store)
-		pathKey := strings.ToLower(expanded)
-		if seenPaths[pathKey] {
-			continue
-		}
-		seenPaths[pathKey] = true
-		contextFiles = append(contextFiles, processContextPath(expanded, store)...)
+		contextFiles = append(contextFiles, processContextPath(expandPath(pth, store), store)...)
 	}
+	contextFiles = dropSameFiles(contextFiles)
 
 	// Discover and load skills metadata.
 	var availSkillXML string

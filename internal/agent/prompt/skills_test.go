@@ -102,3 +102,85 @@ func TestPromptBuildKeepsContextPathOrder(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "content of ZETA.md;content of alpha.md;content of Mid.md;content of beta.md;", built)
 }
+
+func TestPromptBuildSendsLinkedContextFilesOnce(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		link  func(target, link string) error
+		paths []string
+		want  string
+	}{
+		"link listed first": {
+			link:  os.Symlink,
+			paths: []string{"AGENTS.md", "CLAUDE.md", "other.md"},
+			want:  "AGENTS.md:shared;other.md:other;",
+		},
+		"hard link": {
+			link:  os.Link,
+			paths: []string{"AGENTS.md", "CLAUDE.md", "other.md"},
+			want:  "AGENTS.md:shared;other.md:other;",
+		},
+		"target listed first": {
+			link:  os.Symlink,
+			paths: []string{"CLAUDE.md", "AGENTS.md", "other.md"},
+			want:  "CLAUDE.md:shared;other.md:other;",
+		},
+		"directory holding a linked file": {
+			link:  os.Symlink,
+			paths: []string{"CLAUDE.md", "docs", "other.md"},
+			want:  "CLAUDE.md:shared;other.md:other;",
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			workingDir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(workingDir, "CLAUDE.md"), []byte("shared"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(workingDir, "other.md"), []byte("other"), 0o644))
+			if err := tt.link(filepath.Join(workingDir, "CLAUDE.md"), filepath.Join(workingDir, "AGENTS.md")); err != nil {
+				t.Skipf("links unavailable: %v", err)
+			}
+			require.NoError(t, os.Mkdir(filepath.Join(workingDir, "docs"), 0o755))
+			require.NoError(t, tt.link(filepath.Join(workingDir, "CLAUDE.md"), filepath.Join(workingDir, "docs", "AGENTS.md")))
+			store, err := config.Init(workingDir, t.TempDir(), false)
+			require.NoError(t, err)
+			store.Config().Options.ContextPaths = tt.paths
+
+			p, err := NewPrompt("test", `{{range .ContextFiles}}{{.Path}}:{{.Content}};{{end}}`, WithAvailableSkills(nil))
+			require.NoError(t, err)
+
+			built, err := p.Build(t.Context(), "test", "test", store)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, strings.ReplaceAll(built, workingDir+string(filepath.Separator), ""))
+		})
+	}
+}
+
+func TestPromptBuildKeepsContextFilesThatDifferOnlyInCase(t *testing.T) {
+	t.Parallel()
+
+	workingDir := t.TempDir()
+	upper := filepath.Join(workingDir, "AGENTS.md")
+	lower := filepath.Join(workingDir, "agents.md")
+	require.NoError(t, os.WriteFile(upper, []byte("upper"), 0o644))
+	require.NoError(t, os.WriteFile(lower, []byte("lower"), 0o644))
+	upperInfo, err := os.Stat(upper)
+	require.NoError(t, err)
+	lowerInfo, err := os.Stat(lower)
+	require.NoError(t, err)
+	if os.SameFile(upperInfo, lowerInfo) {
+		t.Skip("the filesystem folds case")
+	}
+	store, err := config.Init(workingDir, t.TempDir(), false)
+	require.NoError(t, err)
+	store.Config().Options.ContextPaths = []string{"AGENTS.md", "agents.md"}
+
+	p, err := NewPrompt("test", `{{range .ContextFiles}}{{.Content}};{{end}}`, WithAvailableSkills(nil))
+	require.NoError(t, err)
+
+	built, err := p.Build(t.Context(), "test", "test", store)
+	require.NoError(t, err)
+	require.Equal(t, "upper;lower;", built)
+}
