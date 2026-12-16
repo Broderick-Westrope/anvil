@@ -582,6 +582,10 @@ func (s *permissionService) SubscribeNotifications(ctx context.Context) <-chan p
 	return s.notificationBroker.Subscribe(ctx)
 }
 
+func (s *permissionService) TapNotifications(fn func(pubsub.Event[PermissionNotification])) {
+	s.notificationBroker.Tap(fn)
+}
+
 func (s *permissionService) PendingRequest() (PendingPermission, bool) {
 	s.activeRequestMu.Lock()
 	defer s.activeRequestMu.Unlock()

@@ -31,6 +31,12 @@ type Payload struct {
 	Payload json.RawMessage `json:"payload"`
 }
 
+// Tapper can tap every event of type T as it is published; see
+// [Broker.Tap].
+type Tapper[T any] interface {
+	Tap(fn func(Event[T]))
+}
+
 // Subscriber can subscribe to events of type T.
 type Subscriber[T any] interface {
 	Subscribe(context.Context) <-chan Event[T]

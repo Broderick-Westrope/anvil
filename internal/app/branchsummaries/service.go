@@ -84,6 +84,12 @@ func New(ctx context.Context, coordinator func() Coordinator) *Service {
 }
 
 // Subscribe returns the service's events.
+// Tap taps every branch summary event as it is published; see
+// [pubsub.Broker.Tap].
+func (s *Service) Tap(fn func(pubsub.Event[Event])) {
+	s.events.Tap(fn)
+}
+
 func (s *Service) Subscribe(ctx context.Context) <-chan pubsub.Event[Event] {
 	return s.events.Subscribe(ctx)
 }

@@ -93,6 +93,12 @@ type Event struct {
 var broker = pubsub.NewBroker[Event]()
 
 // SubscribeEvents returns a channel that receives events when skill discovery state changes.
+// TapEvents taps every skills event as it is published; see
+// [pubsub.Broker.Tap].
+func TapEvents(fn func(pubsub.Event[Event])) {
+	broker.Tap(fn)
+}
+
 func SubscribeEvents(ctx context.Context) <-chan pubsub.Event[Event] {
 	return broker.Subscribe(ctx)
 }
