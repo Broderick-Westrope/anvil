@@ -157,3 +157,30 @@ func TestPromptBuildSendsLinkedContextFilesOnce(t *testing.T) {
 		})
 	}
 }
+
+func TestPromptBuildKeepsContextFilesThatDifferOnlyInCase(t *testing.T) {
+	t.Parallel()
+
+	workingDir := t.TempDir()
+	upper := filepath.Join(workingDir, "AGENTS.md")
+	lower := filepath.Join(workingDir, "agents.md")
+	require.NoError(t, os.WriteFile(upper, []byte("upper"), 0o644))
+	require.NoError(t, os.WriteFile(lower, []byte("lower"), 0o644))
+	upperInfo, err := os.Stat(upper)
+	require.NoError(t, err)
+	lowerInfo, err := os.Stat(lower)
+	require.NoError(t, err)
+	if os.SameFile(upperInfo, lowerInfo) {
+		t.Skip("the filesystem folds case")
+	}
+	store, err := config.Init(workingDir, t.TempDir(), false)
+	require.NoError(t, err)
+	store.Config().Options.ContextPaths = []string{"AGENTS.md", "agents.md"}
+
+	p, err := NewPrompt("test", `{{range .ContextFiles}}{{.Content}};{{end}}`, WithAvailableSkills(nil))
+	require.NoError(t, err)
+
+	built, err := p.Build(t.Context(), "test", "test", store)
+	require.NoError(t, err)
+	require.Equal(t, "upper;lower;", built)
+}
