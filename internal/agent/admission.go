@@ -114,6 +114,14 @@ type admission struct {
 	// busyMu keeps them in order across flushes.
 	busyChanges []SessionBusyChanged
 	busyMu      sync.Mutex
+	// onQueue hears that a session's queued prompts, their order, its
+	// pause, its dialog hold or its open edits changed, after the change
+	// and never under mu. It is guarded by mu and may be nil.
+	onQueue func(sessionID string)
+	// queueChanges are the sessions onQueue hasn't heard about yet,
+	// guarded by mu; queueMu keeps them in order across flushes.
+	queueChanges []string
+	queueMu      sync.Mutex
 }
 
 func newAdmission(ctx context.Context) *admission {
@@ -161,6 +169,52 @@ func (a *admission) flushBusy() {
 	}
 }
 
+// setQueueObserver sets onQueue; nil stops it.
+func (a *admission) setQueueObserver(fn func(sessionID string)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.onQueue = fn
+	if fn == nil {
+		a.queueChanges = nil
+	}
+}
+
+// noteQueue queues a change to id's queue for flushQueue. The caller
+// holds a.mu.
+func (a *admission) noteQueue(id string) {
+	if a.onQueue == nil {
+		return
+	}
+	if n := len(a.queueChanges); n > 0 && a.queueChanges[n-1] == id {
+		return
+	}
+	a.queueChanges = append(a.queueChanges, id)
+}
+
+// flushQueue tells onQueue the changes queued so far. The caller must not
+// hold a.mu.
+func (a *admission) flushQueue() {
+	a.queueMu.Lock()
+	defer a.queueMu.Unlock()
+	a.mu.Lock()
+	fn, changes := a.onQueue, a.queueChanges
+	a.queueChanges = nil
+	a.mu.Unlock()
+	if fn == nil {
+		return
+	}
+	for _, id := range changes {
+		fn(id)
+	}
+}
+
+// flush tells onBusy and onQueue the changes queued so far. The caller
+// must not hold a.mu.
+func (a *admission) flush() {
+	a.flushBusy()
+	a.flushQueue()
+}
+
 // claimFor claims the session for a queued job, under the job's own
 // context when it has one.
 func (a *admission) claimFor(job submission, id string) *submissionOwner {
@@ -202,6 +256,7 @@ func (a *admission) submitAwait(ctx context.Context, id string, job submission) 
 	a.enqueue(id, job)
 	next, owner := a.startable(id)
 	a.mu.Unlock()
+	a.flushQueue()
 	if owner != nil {
 		a.start(owner, next)
 	}
@@ -253,11 +308,13 @@ func (a *admission) reportUnwatched(owner *submissionOwner, job submission, err 
 
 // withdraw removes a still-queued awaited submission.
 func (a *admission) withdraw(id string, done chan<- submissionResult) bool {
+	defer a.flushQueue()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for i, job := range a.queues[id] {
 		if job.done == done {
 			a.queues[id] = append(a.queues[id][:i:i], a.queues[id][i+1:]...)
+			a.noteQueue(id)
 			return true
 		}
 	}
@@ -269,6 +326,7 @@ func (a *admission) withdraw(id string, done chan<- submissionResult) bool {
 // awaited, the continuation runs next and its submitter gets the
 // continuation's result instead.
 func (a *admission) continueWith(ctx context.Context, id string, job submission) {
+	defer a.flushQueue()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if ctx.Err() != nil {
@@ -284,11 +342,13 @@ func (a *admission) continueWith(ctx context.Context, id string, job submission)
 	}
 	if !ok || owner == nil || owner.sessionID != id || owner.done == nil {
 		a.queues[id] = append(a.queues[id], job)
+		a.noteQueue(id)
 		return
 	}
 	job.done, job.ctx = owner.done, owner.parent
 	owner.done = nil
 	a.queues[id] = append([]submission{job}, a.queues[id]...)
+	a.noteQueue(id)
 }
 
 // ownsWithNothingWaiting reports whether ctx's run owns the session, isn't
@@ -318,6 +378,7 @@ func (a *admission) submit(ctx context.Context, id string, job submission) (*fan
 			a.endEditLocked(id)
 		}
 		a.mu.Unlock()
+		a.flushQueue()
 		return nil, err
 	}
 	// Sending an edited prompt ends its edit once the prompt has either
@@ -330,6 +391,7 @@ func (a *admission) submit(ctx context.Context, id string, job submission) (*fan
 			a.endEditLocked(id)
 		}
 		a.mu.Unlock()
+		a.flushQueue()
 	}
 	if a.owners[id] != nil || a.held[id] > 0 || a.nextIndex(id) >= 0 {
 		if job.exclusive {
@@ -352,6 +414,7 @@ func (a *admission) submit(ctx context.Context, id string, job submission) (*fan
 		}
 		job = a.queues[id][i]
 		a.queues[id] = slices.Delete(a.queues[id], i, i+1)
+		a.noteQueue(id)
 		a.tidy(id)
 	} else if job.isUserPrompt() && a.hasUserPrompts(id) && a.userQueues[id] != nil && a.userQueues[id].dialogOpen {
 		// Only paused prompts wait on this idle session, and the dialog
@@ -379,6 +442,7 @@ func (a *admission) enqueue(id string, job submission) {
 		job.input.Text = job.prompt
 	}
 	a.queues[id] = append(a.queues[id], job)
+	a.noteQueue(id)
 }
 
 // nextIndex picks the job that starts next in id's queue, or -1: the
@@ -408,6 +472,7 @@ func (a *admission) takeNext(id string) (submission, *submissionOwner) {
 	}
 	job := a.queues[id][i]
 	a.queues[id] = slices.Delete(a.queues[id], i, i+1)
+	a.noteQueue(id)
 	a.tidy(id)
 	return job, a.claimFor(job, id)
 }
@@ -492,6 +557,7 @@ func (a *admission) unhold(ids []string) {
 		}
 	}
 	a.mu.Unlock()
+	a.flushQueue()
 	for _, s := range starts {
 		a.start(s.owner, s.job)
 	}
@@ -517,8 +583,9 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 	owner.done = job.done
 	owner.userTurn = job.isUserPrompt() || job.continuesUserTurn
 	a.mu.Unlock()
-	// Every claim is followed by an execute, so its change is told here.
-	a.flushBusy()
+	// Every claim is followed by an execute, so its change is told here,
+	// with the queue change of a claim that took a queued job.
+	a.flush()
 	defer func() {
 		a.mu.Lock()
 		if a.owners[owner.sessionID] == owner {
@@ -526,7 +593,7 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 		}
 		a.mu.Unlock()
 		owner.cancel()
-		a.flushBusy()
+		a.flush()
 	}()
 	result, err = job.run(owner.ctx)
 	a.reportUnwatched(owner, job, err)
@@ -542,6 +609,7 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 			// its continuation; new submissions stay queued.
 			queued = q[i]
 			a.queues[owner.sessionID] = append(q[:i:i], q[i+1:]...)
+			a.noteQueue(owner.sessionID)
 			next = a.claimFor(queued, owner.sessionID)
 		} else {
 			a.holdAfterFailure(owner, err)
@@ -554,7 +622,7 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 	owner.done = nil
 	a.mu.Unlock()
 	owner.cancel()
-	a.flushBusy()
+	a.flush()
 	if done != nil {
 		done <- submissionResult{result: result, err: err}
 	}
@@ -623,8 +691,19 @@ func (a *admission) cancelAll() {
 		owners = append(owners, owner)
 	}
 	var dropped []submission
-	for _, q := range a.queues {
+	var ids []string
+	for id, q := range a.queues {
 		dropped = append(dropped, q...)
+		ids = append(ids, id)
+	}
+	for id := range a.userQueues {
+		if _, ok := a.queues[id]; !ok {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		a.noteQueue(id)
 	}
 	clear(a.queues)
 	clear(a.userQueues)
@@ -632,6 +711,7 @@ func (a *admission) cancelAll() {
 		owner.cancel()
 	}
 	a.mu.Unlock()
+	a.flushQueue()
 	cancelAwaited(dropped)
 	timeout := time.NewTimer(5 * time.Second)
 	defer timeout.Stop()

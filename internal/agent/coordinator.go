@@ -68,6 +68,13 @@ var ErrBusy = errors.New("agent is busy")
 // could not be parsed. Warnings don't fail the reload.
 type PluginWarning = plugin.Warning
 
+// QueueObservable hears each change to a session's queue (its prompts,
+// their order, its pause and holds), after QueuedItems and QueuePaused
+// show it; a nil fn stops it.
+type QueueObservable interface {
+	SetQueueObserver(fn func(sessionID string))
+}
+
 type Coordinator interface {
 	// INFO: (kujtim) this is not used yet we will use this when we have multiple agents
 	// SetMainAgent(string)
@@ -1748,6 +1755,11 @@ func (c *coordinator) ForgetSession(sessionID string) { c.admission.forget(sessi
 
 func (c *coordinator) SetQueueDialogOpen(sessionID string, open bool) {
 	c.admission.setDialogOpen(sessionID, open)
+}
+
+// SetQueueObserver implements QueueObservable.
+func (c *coordinator) SetQueueObserver(fn func(sessionID string)) {
+	c.admission.setQueueObserver(fn)
 }
 
 func (c *coordinator) Summarize(ctx context.Context, sessionID string) error {

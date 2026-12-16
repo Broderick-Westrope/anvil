@@ -194,6 +194,13 @@ type Service interface {
 // latter three are independent and never nested. A request's
 // pendingReview.mu may be taken while requestMu is held, and nothing is
 // acquired under it.
+// ModesObservable hears each change to the yolo level or bouncer mode,
+// after YoloLevel and BouncerMode return the new value; a nil fn stops
+// it.
+type ModesObservable interface {
+	SetModesObserver(fn func())
+}
+
 type permissionService struct {
 	*pubsub.Broker[PermissionRequest]
 
@@ -215,6 +222,9 @@ type permissionService struct {
 	// allowCache is swapped rather than cleared so an assessment that was
 	// in flight during a reset writes into the orphaned map.
 	allowCache atomic.Pointer[csync.Map[string, struct{}]]
+	// modesObserver hears each change to the yolo level or bouncer mode,
+	// after the new value is readable.
+	modesObserver atomic.Pointer[func()]
 
 	// beforePromptLock, when set, runs just before requestMu is acquired.
 	// Tests use it as a barrier.
@@ -603,7 +613,24 @@ func (s *permissionService) PendingRequest() (PendingPermission, bool) {
 }
 
 func (s *permissionService) SetYoloLevel(level config.YoloLevel) {
-	s.yoloLevel.Store(int32(level))
+	if s.yoloLevel.Swap(int32(level)) != int32(level) {
+		s.modesChanged()
+	}
+}
+
+// SetModesObserver implements ModesObservable.
+func (s *permissionService) SetModesObserver(fn func()) {
+	if fn == nil {
+		s.modesObserver.Store(nil)
+		return
+	}
+	s.modesObserver.Store(&fn)
+}
+
+func (s *permissionService) modesChanged() {
+	if fn := s.modesObserver.Load(); fn != nil {
+		(*fn)()
+	}
 }
 
 func (s *permissionService) YoloLevel() config.YoloLevel {
