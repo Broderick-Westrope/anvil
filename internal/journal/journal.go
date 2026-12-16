@@ -70,12 +70,15 @@ func (j *Journal) Append(e Entry) uint64 {
 	e.Seq = j.head
 	j.ring = append(j.ring, e)
 	j.bytes += e.size()
-	evict := 0
-	for j.bytes > j.maxBytes && evict < len(j.ring)-1 {
-		j.bytes -= j.ring[evict].size()
-		evict++
-	}
-	if evict > 0 {
+	if j.bytes > j.maxBytes {
+		// Evict down to 90% of the budget at once, so a full ring copies
+		// itself once per batch rather than on every append.
+		target := j.maxBytes / 10 * 9
+		evict := 0
+		for j.bytes > target && evict < len(j.ring)-1 {
+			j.bytes -= j.ring[evict].size()
+			evict++
+		}
 		j.ring = append(j.ring[:0:0], j.ring[evict:]...)
 	}
 	close(j.changed)

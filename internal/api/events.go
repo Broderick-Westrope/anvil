@@ -1,0 +1,203 @@
+package api
+
+import "encoding/json"
+
+// Event types recorded from the services.
+const (
+	EventSessionCreated       = "session.created"
+	EventSessionUpdated       = "session.updated"
+	EventSessionDeleted       = "session.deleted"
+	EventMessageCreated       = "message.created"
+	EventMessageUpdated       = "message.updated"
+	EventMessageAppend        = "message.append"
+	EventMessageDeleted       = "message.deleted"
+	EventPermissionRequested  = "permission.requested"
+	EventPermissionReviewed   = "permission.reviewed"
+	EventPermissionResolved   = "permission.resolved"
+	EventSessionBusy          = "session.busy"
+	EventSubagentCallChanged  = "subagent_call.changed"
+	EventLeadQuestionChanged  = "lead_question.changed"
+	EventSteersReturned       = "steers.returned"
+	EventNotification         = "notification"
+	EventMCPChanged           = "mcp.changed"
+	EventLSPChanged           = "lsp.changed"
+	EventSkillsChanged        = "skills.changed"
+	EventBranchSummaryChanged = "branch_summary.changed"
+	EventTurnFinished         = "turn.finished"
+	EventQueueChanged         = "queue.changed"
+	EventModesChanged         = "modes.changed"
+)
+
+// PermissionRequest is a prompt waiting for a human. Params is the tool's
+// own parameters, decoded by ToolName.
+type PermissionRequest struct {
+	ID            string          `json:"id"`
+	SessionID     string          `json:"session_id"`
+	ToolCallID    string          `json:"tool_call_id"`
+	ToolName      string          `json:"tool_name"`
+	Description   string          `json:"description"`
+	Action        string          `json:"action"`
+	Params        json.RawMessage `json:"params,omitempty"`
+	Path          string          `json:"path"`
+	Input         string          `json:"input"`
+	InputSegments []string        `json:"input_segments,omitempty"`
+	BouncerNote   string          `json:"bouncer_note,omitempty"`
+	Bouncer       json.RawMessage `json:"bouncer,omitempty"`
+	Review        json.RawMessage `json:"review,omitempty"`
+}
+
+// PermissionResolved reports how a prompt for a tool call ended.
+type PermissionResolved struct {
+	ToolCallID string `json:"tool_call_id"`
+	Granted    bool   `json:"granted"`
+	Denied     bool   `json:"denied"`
+	Reason     string `json:"reason,omitempty"`
+}
+
+// SessionBusy reports a run starting or ending in a session.
+type SessionBusy struct {
+	SessionID string `json:"session_id"`
+	Busy      bool   `json:"busy"`
+}
+
+// SubagentCallChanged reports a task call's row created or ended, or its
+// lease released.
+type SubagentCallChanged struct {
+	CallID    string `json:"call_id"`
+	SessionID string `json:"session_id"`
+	ParentID  string `json:"parent_id"`
+	State     string `json:"state"`
+}
+
+// LeadQuestionChanged reports a change to a lead's question.
+type LeadQuestionChanged struct {
+	QuestionID int64  `json:"question_id"`
+	LeadID     string `json:"lead_id"`
+	ChiefID    string `json:"chief_id"`
+	State      string `json:"state"`
+}
+
+// SteersReturned reports steers a task call ended without delivering.
+type SteersReturned struct {
+	RootSessionID string   `json:"root_session_id"`
+	SessionID     string   `json:"session_id"`
+	Steers        []string `json:"steers"`
+	Reason        string   `json:"reason"`
+}
+
+// Notification is a domain event worth telling the user about.
+type Notification struct {
+	SessionID    string `json:"session_id"`
+	SessionTitle string `json:"session_title"`
+	Type         string `json:"type"`
+	ProviderID   string `json:"provider_id,omitempty"`
+	Error        string `json:"error,omitempty"`
+	Detail       string `json:"detail,omitempty"`
+	WaitMillis   int64  `json:"wait_ms,omitempty"`
+}
+
+// MCPChanged reports an MCP server's state or lists changing.
+type MCPChanged struct {
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	State     string `json:"state"`
+	Error     string `json:"error,omitempty"`
+	Tools     int    `json:"tools"`
+	Prompts   int    `json:"prompts"`
+	Resources int    `json:"resources"`
+}
+
+// LSPChanged reports a language server's state or diagnostics changing.
+type LSPChanged struct {
+	Kind            string `json:"kind"`
+	Name            string `json:"name"`
+	State           string `json:"state"`
+	Error           string `json:"error,omitempty"`
+	DiagnosticCount int    `json:"diagnostic_count"`
+}
+
+// SkillState is a skill file's latest discovery status.
+type SkillState struct {
+	Name  string `json:"name"`
+	Path  string `json:"path"`
+	State string `json:"state"`
+	Error string `json:"error,omitempty"`
+}
+
+// BranchSummaryChanged reports a branch summary run starting or ending.
+type BranchSummaryChanged struct {
+	SessionID string `json:"session_id"`
+	RunID     string `json:"run_id"`
+	Agent     string `json:"agent"`
+	State     string `json:"state"`
+	SummaryID string `json:"summary_id,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// TurnFinished reports the end of a turn submitted through the contract.
+// Queued is true when the prompt was queued behind a running turn rather
+// than run; its own end then shows as session.busy and notifications.
+type TurnFinished struct {
+	SessionID string `json:"session_id"`
+	TurnID    string `json:"turn_id"`
+	Queued    bool   `json:"queued,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+// QueuedInput is a prompt waiting in a session's queue, or handed back to
+// edit.
+type QueuedInput struct {
+	Text        string       `json:"text"`
+	Attachments []Attachment `json:"attachments,omitempty"`
+	Skills      []string     `json:"skills,omitempty"`
+	EndsEdit    bool         `json:"ends_edit,omitempty"`
+}
+
+// QueuedItem is one entry of a session's queue.
+type QueuedItem struct {
+	ID    string      `json:"id"`
+	Input QueuedInput `json:"input"`
+}
+
+// Attachment is a file sent with a prompt.
+type Attachment struct {
+	FilePath string `json:"file_path"`
+	FileName string `json:"file_name"`
+	MimeType string `json:"mime_type"`
+	Content  []byte `json:"content"`
+}
+
+// Queue is a session's queue as it stands.
+type Queue struct {
+	SessionID string       `json:"session_id"`
+	Paused    bool         `json:"paused"`
+	Items     []QueuedItem `json:"items"`
+}
+
+// Modes are the instance-wide permission modes.
+type Modes struct {
+	Yolo              string `json:"yolo"`
+	YoloLevel         int    `json:"yolo_level"`
+	Bouncer           string `json:"bouncer"`
+	BouncerConfigured bool   `json:"bouncer_configured"`
+}
+
+// Snapshot is the first event of a stream: the current state of each
+// scope it subscribed to, consistent with Seq.
+type Snapshot struct {
+	Seq    string                   `json:"seq"`
+	Scopes map[string]ScopeSnapshot `json:"scopes"`
+}
+
+// ScopeSnapshot holds one scope's state. Fields that don't belong to the
+// scope are empty.
+type ScopeSnapshot struct {
+	Info              *Info              `json:"info,omitempty"`
+	Modes             *Modes             `json:"modes,omitempty"`
+	PendingPermission *PermissionRequest `json:"pending_permission,omitempty"`
+	BusySessions      []string           `json:"busy_sessions,omitempty"`
+	Session           *Session           `json:"session,omitempty"`
+	Busy              bool               `json:"busy,omitempty"`
+	Queue             *Queue             `json:"queue,omitempty"`
+}

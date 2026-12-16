@@ -4,10 +4,13 @@
 package apiconv
 
 import (
+	"encoding/json"
 	"fmt"
+	"reflect"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 )
 
@@ -91,4 +94,28 @@ func FromMessages(msgs []api.Message) ([]message.Message, error) {
 		out = append(out, msg)
 	}
 	return out, nil
+}
+
+// PermissionRequest converts a permission prompt to its wire form. Params
+// is the tool's own parameters struct, encoded as JSON.
+func PermissionRequest(p permission.PermissionRequest) api.PermissionRequest {
+	return api.PermissionRequest{
+		ID: p.ID, SessionID: p.SessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName,
+		Description: p.Description, Action: p.Action, Params: rawJSON(p.Params), Path: p.Path,
+		Input: p.Input, InputSegments: p.InputSegments, BouncerNote: p.BouncerNote,
+		Bouncer: rawJSON(p.Bouncer), Review: rawJSON(p.Review),
+	}
+}
+
+// rawJSON encodes v, or returns nil for a nil value or one that fails to
+// encode; these fields are display-only.
+func rawJSON(v any) json.RawMessage {
+	if v == nil || reflect.ValueOf(v).Kind() == reflect.Pointer && reflect.ValueOf(v).IsNil() {
+		return nil
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	return raw
 }

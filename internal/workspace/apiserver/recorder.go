@@ -1,0 +1,284 @@
+package apiserver
+
+import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
+	"strings"
+	"sync"
+
+	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
+	"github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/app"
+	"github.com/Broderick-Westrope/anvil/internal/app/branchsummaries"
+	"github.com/Broderick-Westrope/anvil/internal/journal"
+	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
+	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/skills"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
+)
+
+// maxMessageMemos bounds the per-message state the recorder keeps to turn
+// streaming snapshots into appends; past it the memo starts afresh, which
+// only costs one full update per streaming message.
+const maxMessageMemos = 4096
+
+// recorder turns what the app's services publish into journal entries. Its
+// taps run on the publisher's goroutine, so entries follow publish order.
+type recorder struct {
+	j *journal.Journal
+
+	mu       sync.Mutex
+	messages map[string]messageMemo
+}
+
+// messageMemo is what the recorder last stamped for a message: enough to
+// drop stale snapshots and to tell when an update only grew the last part.
+type messageMemo struct {
+	revision uint64
+	parts    int
+	lastType string
+	lastText string
+	prefix   []byte
+	deleted  bool
+}
+
+func newRecorder(j *journal.Journal) *recorder {
+	return &recorder{j: j, messages: map[string]messageMemo{}}
+}
+
+// attach taps every event source of a. It replaces any earlier tap, and
+// the package-global sources (MCP, LSP, skills) have one tap slot each, so
+// one recorder per process.
+func (r *recorder) attach(a *app.App) {
+	if t, ok := a.Sessions.(pubsub.Tapper[session.Session]); ok {
+		t.Tap(r.session)
+	}
+	if t, ok := a.Messages.(pubsub.Tapper[message.Message]); ok {
+		t.Tap(r.message)
+	}
+	if t, ok := a.Permissions.(pubsub.Tapper[permission.PermissionRequest]); ok {
+		t.Tap(r.permission)
+	}
+	if t, ok := a.Permissions.(interface {
+		TapNotifications(func(pubsub.Event[permission.PermissionNotification]))
+	}); ok {
+		t.TapNotifications(r.permissionNotification)
+	}
+	a.AgentNotifications().Tap(r.notification)
+	mcp.TapEvents(r.mcp)
+	app.TapLSPEvents(r.lsp)
+	skills.TapEvents(r.skills)
+	if a.BranchSummaries != nil {
+		a.BranchSummaries.Tap(r.branchSummary)
+	}
+	a.OnCoordinator(func(c agent.Coordinator) {
+		t, ok := c.(interface{ TapAgentEvents(agent.AgentEventTaps) })
+		if !ok {
+			return
+		}
+		t.TapAgentEvents(agent.AgentEventTaps{
+			SteersReturned: r.steersReturned,
+			Calls:          r.subagentCall,
+			Questions:      r.leadQuestion,
+			Busy:           r.busy,
+		})
+	})
+}
+
+func (r *recorder) record(typ string, class api.Class, scope, key string, data any) uint64 {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		slog.Error("Failed to encode event for the api journal", "type", typ, "error", err)
+		return 0
+	}
+	return r.j.Append(journal.Entry{Type: typ, Class: class, Scope: scope, Key: key, Data: raw})
+}
+
+func (r *recorder) session(ev pubsub.Event[session.Session]) {
+	data := apiconv.Session(ev.Payload)
+	key := "session:" + ev.Payload.ID
+	switch ev.Type {
+	case pubsub.CreatedEvent:
+		r.record(api.EventSessionCreated, api.ClassOrdered, api.ScopeProject, key, data)
+	case pubsub.DeletedEvent:
+		r.record(api.EventSessionDeleted, api.ClassOrdered, api.ScopeProject, key, data)
+	default:
+		r.record(api.EventSessionUpdated, api.ClassState, api.ScopeProject, key, data)
+	}
+}
+
+func (r *recorder) message(ev pubsub.Event[message.Message]) {
+	msg := ev.Payload
+	scope := api.SessionScope(msg.SessionID)
+	key := "message:" + msg.ID
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	memo, known := r.messages[msg.ID]
+	if known && msg.Revision != 0 && msg.Revision <= memo.revision {
+		// A flush that took its snapshot earlier published later; the
+		// journal already has a newer state of this message, or its
+		// delete.
+		return
+	}
+	if ev.Type == pubsub.DeletedEvent {
+		r.messages[msg.ID] = messageMemo{revision: msg.Revision, deleted: true}
+		r.recordMessage(api.EventMessageDeleted, api.ClassOrdered, scope, key, msg)
+		return
+	}
+	if known && memo.deleted {
+		// Deleted messages don't come back; this is a write that lost
+		// the race with the delete.
+		return
+	}
+	next := memoOf(msg)
+	if len(r.messages) >= maxMessageMemos {
+		r.messages = map[string]messageMemo{}
+	}
+	r.messages[msg.ID] = next
+
+	switch {
+	case ev.Type == pubsub.CreatedEvent:
+		r.recordMessage(api.EventMessageCreated, api.ClassOrdered, scope, key, msg)
+	case !ev.MustDeliver && known && grewLastPart(memo, next):
+		r.j.Append(journal.Entry{
+			Type: api.EventMessageAppend, Class: api.ClassAppend, Scope: scope, Key: key,
+			Append: &api.PartAppend{
+				MessageID: msg.ID, Part: next.parts - 1,
+				Offset: len(memo.lastText), Text: next.lastText[len(memo.lastText):],
+			},
+		})
+	case ev.MustDeliver:
+		r.recordMessage(api.EventMessageUpdated, api.ClassOrdered, scope, key, msg)
+	default:
+		r.recordMessage(api.EventMessageUpdated, api.ClassState, scope, key, msg)
+	}
+}
+
+func (r *recorder) recordMessage(typ string, class api.Class, scope, key string, msg message.Message) {
+	wire, err := apiconv.Message(msg)
+	if err != nil {
+		slog.Error("Failed to convert message for the api journal", "error", err)
+		return
+	}
+	r.record(typ, class, scope, key, wire)
+}
+
+func grewLastPart(prev, next messageMemo) bool {
+	return prev.parts == next.parts && prev.parts > 0 &&
+		prev.lastType == next.lastType && next.lastType != "" &&
+		len(next.lastText) > len(prev.lastText) &&
+		strings.HasPrefix(next.lastText, prev.lastText) &&
+		bytes.Equal(prev.prefix, next.prefix)
+}
+
+// memoOf records the message's last part's text, if it is a kind that
+// streams, and the encoding of every part before it.
+func memoOf(msg message.Message) messageMemo {
+	memo := messageMemo{revision: msg.Revision, parts: len(msg.Parts)}
+	if memo.parts == 0 {
+		return memo
+	}
+	switch p := msg.Parts[memo.parts-1].(type) {
+	case message.TextContent:
+		memo.lastType, memo.lastText = "text", p.Text
+	case message.ReasoningContent:
+		memo.lastType, memo.lastText = "reasoning", p.Thinking
+	case message.ToolCall:
+		memo.lastType, memo.lastText = "tool_call:"+p.ID, p.Input
+	}
+	if memo.lastType != "" {
+		prefix, err := message.EncodeParts(msg.Parts[:memo.parts-1])
+		if err == nil {
+			memo.prefix = prefix
+		} else {
+			memo.lastType = ""
+		}
+	}
+	return memo
+}
+
+func (r *recorder) permission(ev pubsub.Event[permission.PermissionRequest]) {
+	data := apiconv.PermissionRequest(ev.Payload)
+	if ev.Type == pubsub.CreatedEvent {
+		r.record(api.EventPermissionRequested, api.ClassOrdered, api.ScopeGlobal, "permission:"+ev.Payload.ID, data)
+		return
+	}
+	r.record(api.EventPermissionReviewed, api.ClassState, api.ScopeGlobal, "permission:"+ev.Payload.ID, data)
+}
+
+func (r *recorder) permissionNotification(ev pubsub.Event[permission.PermissionNotification]) {
+	n := ev.Payload
+	r.record(api.EventPermissionResolved, api.ClassOrdered, api.ScopeGlobal, "",
+		api.PermissionResolved{ToolCallID: n.ToolCallID, Granted: n.Granted, Denied: n.Denied, Reason: n.Reason})
+}
+
+func (r *recorder) notification(ev pubsub.Event[notify.Notification]) {
+	n := ev.Payload
+	r.record(api.EventNotification, api.ClassOrdered, api.ScopeGlobal, "", api.Notification{
+		SessionID: n.SessionID, SessionTitle: n.SessionTitle, Type: string(n.Type), ProviderID: n.ProviderID,
+		Error: n.Error, Detail: n.Detail, WaitMillis: n.Wait.Milliseconds(),
+	})
+}
+
+func (r *recorder) busy(ev pubsub.Event[agent.SessionBusyChanged]) {
+	b := ev.Payload
+	r.record(api.EventSessionBusy, api.ClassState, api.ScopeProject, "busy:"+b.SessionID,
+		api.SessionBusy{SessionID: b.SessionID, Busy: b.Busy})
+}
+
+func (r *recorder) subagentCall(ev pubsub.Event[agent.SubagentCallChanged]) {
+	c := ev.Payload
+	r.record(api.EventSubagentCallChanged, api.ClassState, api.ScopeProject, "call:"+c.CallID,
+		api.SubagentCallChanged{CallID: c.CallID, SessionID: c.SessionID, ParentID: c.ParentID, State: string(c.State)})
+}
+
+func (r *recorder) leadQuestion(ev pubsub.Event[agent.LeadQuestionChanged]) {
+	q := ev.Payload
+	r.record(api.EventLeadQuestionChanged, api.ClassState, api.ScopeGlobal, "question:"+formatInt(q.QuestionID),
+		api.LeadQuestionChanged{QuestionID: q.QuestionID, LeadID: q.LeadID, ChiefID: q.ChiefID, State: string(q.State)})
+}
+
+func (r *recorder) steersReturned(ev pubsub.Event[agent.SubagentSteersReturned]) {
+	s := ev.Payload
+	r.record(api.EventSteersReturned, api.ClassOrdered, api.SessionScope(s.RootSessionID), "",
+		api.SteersReturned{RootSessionID: s.RootSessionID, SessionID: s.SessionID, Steers: s.Steers, Reason: string(s.Reason)})
+}
+
+func (r *recorder) mcp(ev pubsub.Event[mcp.Event]) {
+	e := ev.Payload
+	r.record(api.EventMCPChanged, api.ClassState, api.ScopeProject, "mcp:"+e.Name, api.MCPChanged{
+		Kind: mcpKind(e.Type), Name: e.Name, State: e.State.String(), Error: errString(e.Error),
+		Tools: e.Counts.Tools, Prompts: e.Counts.Prompts, Resources: e.Counts.Resources,
+	})
+}
+
+func (r *recorder) lsp(ev pubsub.Event[app.LSPEvent]) {
+	e := ev.Payload
+	r.record(api.EventLSPChanged, api.ClassState, api.ScopeProject, "lsp:"+e.Name, api.LSPChanged{
+		Kind: string(e.Type), Name: e.Name, State: lspStateName(e.State), Error: errString(e.Error),
+		DiagnosticCount: e.DiagnosticCount,
+	})
+}
+
+func (r *recorder) skills(ev pubsub.Event[skills.Event]) {
+	states := make([]api.SkillState, 0, len(ev.Payload.States))
+	for _, s := range ev.Payload.States {
+		states = append(states, api.SkillState{Name: s.Name, Path: s.Path, State: skillStateName(s.State), Error: errString(s.Err)})
+	}
+	r.record(api.EventSkillsChanged, api.ClassState, api.ScopeProject, "skills", states)
+}
+
+func (r *recorder) branchSummary(ev pubsub.Event[branchsummaries.Event]) {
+	e := ev.Payload
+	r.record(api.EventBranchSummaryChanged, api.ClassState, api.SessionScope(e.SessionID), "branch_summary:"+e.SessionID,
+		api.BranchSummaryChanged{
+			SessionID: e.SessionID, RunID: e.RunID, Agent: e.Agent, State: string(e.State),
+			SummaryID: e.SummaryID, Error: errString(e.Err),
+		})
+}

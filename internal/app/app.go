@@ -93,6 +93,7 @@ type App struct {
 	jobEvents          *jobevents.Store
 	jobWaker           *jobWaker
 	jobs               *jobLifecycle // Nil when job persistence is unavailable.
+	coordHooks         coordinatorHooks
 }
 
 // New initializes a new application instance.
@@ -644,6 +645,7 @@ func (app *App) InitOrchestratorAgent(ctx context.Context) error {
 	setupSubscriber(app.eventsCtx, app.serviceEventsWG, "subagent-calls", app.AgentCoordinator.SubscribeSubagentCalls, app.events)
 	setupSubscriber(app.eventsCtx, app.serviceEventsWG, "lead-questions", app.AgentCoordinator.SubscribeLeadQuestions, app.events)
 	setupSubscriber(app.eventsCtx, app.serviceEventsWG, "session-busy", app.AgentCoordinator.SubscribeSessionBusy, app.events)
+	app.callCoordinatorHooks(app.AgentCoordinator)
 	return nil
 }
 
