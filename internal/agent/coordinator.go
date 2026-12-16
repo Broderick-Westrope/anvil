@@ -75,6 +75,17 @@ type QueueObservable interface {
 	SetQueueObserver(fn func(sessionID string))
 }
 
+// TurnObservable hears each turn end or its queued item drop, after the
+// session's busy and queue changes for it; a nil fn stops it.
+type TurnObservable interface {
+	SetTurnObserver(fn func(TurnEvent))
+}
+
+// TurnSubmitter admits a user's prompt without waiting for its run.
+type TurnSubmitter interface {
+	SubmitInput(ctx context.Context, sessionID, prompt string, input QueuedInput) (TurnTicket, error)
+}
+
 type Coordinator interface {
 	// INFO: (kujtim) this is not used yet we will use this when we have multiple agents
 	// SetMainAgent(string)
@@ -759,39 +770,78 @@ func (c *coordinator) Run(ctx context.Context, sessionID string, prompt string, 
 
 // RunInput implements Coordinator.
 func (c *coordinator) RunInput(ctx context.Context, sessionID, prompt string, input QueuedInput) (*fantasy.AgentResult, error) {
-	attachments := input.Attachments
-	// A send refused before admission sees it still ends its edit.
-	refuse := func(err error) (*fantasy.AgentResult, error) {
-		if input.EndsEdit && sessionID != "" {
-			c.admission.endEdit(sessionID)
-		}
+	if err := c.checkInput(ctx, sessionID, prompt, input); err != nil {
 		return nil, err
-	}
-	if sessionID == "" {
-		return nil, ErrSessionMissing
-	}
-	if err := c.refuseRun(ctx, sessionID); err != nil {
-		return refuse(err)
-	}
-	if prompt == "" && !message.ContainsTextAttachment(attachments) {
-		return refuse(ErrEmptyPrompt)
 	}
 	release, err := c.admit(ctx)
 	if err != nil {
-		return refuse(err)
+		return nil, c.refuseInput(sessionID, input, err)
 	}
 	defer release()
+	job, err := c.inputSubmission(sessionID, prompt, input)
+	if err != nil {
+		return nil, err
+	}
+	return c.admission.submit(ctx, sessionID, job)
+}
 
+// SubmitInput implements TurnSubmitter: it admits the prompt as RunInput
+// does and returns once it has queued or started. A started run goes on
+// under ctx on its own goroutine, counting as active for Pause once it
+// gets past a pause in progress, and its failure is reported as other
+// unwatched runs' are.
+func (c *coordinator) SubmitInput(ctx context.Context, sessionID, prompt string, input QueuedInput) (TurnTicket, error) {
+	if err := c.checkInput(ctx, sessionID, prompt, input); err != nil {
+		return TurnTicket{}, err
+	}
+	job, err := c.inputSubmission(sessionID, prompt, input)
+	if err != nil {
+		return TurnTicket{}, err
+	}
+	return c.admission.submitDetached(ctx, sessionID, job)
+}
+
+// SetTurnObserver implements TurnObservable.
+func (c *coordinator) SetTurnObserver(fn func(TurnEvent)) {
+	c.admission.setTurnObserver(fn)
+}
+
+// refuseInput ends the edit of a send refused before admission saw it,
+// and returns err.
+func (c *coordinator) refuseInput(sessionID string, input QueuedInput, err error) error {
+	if input.EndsEdit && sessionID != "" {
+		c.admission.endEdit(sessionID)
+	}
+	return err
+}
+
+// checkInput refuses a user's send that can't run in sessionID.
+func (c *coordinator) checkInput(ctx context.Context, sessionID, prompt string, input QueuedInput) error {
+	if sessionID == "" {
+		return ErrSessionMissing
+	}
+	if err := c.refuseRun(ctx, sessionID); err != nil {
+		return c.refuseInput(sessionID, input, err)
+	}
+	if prompt == "" && !message.ContainsTextAttachment(input.Attachments) {
+		return c.refuseInput(sessionID, input, ErrEmptyPrompt)
+	}
+	return nil
+}
+
+// inputSubmission builds the submission that runs the user's prompt in
+// sessionID.
+func (c *coordinator) inputSubmission(sessionID, prompt string, input QueuedInput) (submission, error) {
 	agentCfg, ok := c.orchestratorConfig()
 	if !ok {
-		return refuse(errOrchestratorAgentNotConfigured)
+		return submission{}, c.refuseInput(sessionID, input, errOrchestratorAgentNotConfigured)
 	}
 	largeSelection, selectionErr := config.ResolveAgentModel(agentCfg, c.cfg.Config())
 	smallSelection := c.cfg.Config().Models[config.SelectedModelTypeSmall]
-	attachments = slices.Clone(attachments)
+	attachments := slices.Clone(input.Attachments)
 	state := &runState{}
 	input.Attachments = attachments
-	return c.admission.submit(ctx, sessionID, submission{prompt: prompt, input: input, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
+	return submission{prompt: prompt, input: input, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
 		// The turn's first step carries what a failed carry missed. The
 		// failure stays recorded until a turn gets through, so one that fails
 		// before its first step leaves the next to try.
@@ -812,7 +862,7 @@ func (c *coordinator) RunInput(ctx context.Context, sessionID, prompt string, in
 		}
 		c.reportFailure(ctx, sessionID, err)
 		return result, err
-	}})
+	}}, nil
 }
 
 func (c *coordinator) runOwned(ctx context.Context, sessionID, prompt string, state *runState, attachments []message.Attachment) (*fantasy.AgentResult, error) {
