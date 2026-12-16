@@ -332,7 +332,7 @@ func TestRealPeerThatDescendsFromAnvilIsAnAgent(t *testing.T) {
 	h := start(t, false)
 	apiserver.InspectPeers(h.s)
 
-	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
 	cmd.Env = append(os.Environ(), childSocketEnv+"="+h.socket)
 	out, err := cmd.Output()
 	require.NoError(t, err)
@@ -454,4 +454,41 @@ func TestRandomFlushesConvergeOnTheStoredMessage(t *testing.T) {
 	for _, want := range stored {
 		require.Equal(t, encodedParts(t, want), encodedParts(t, transcript.Messages[want.ID]), "message %s", want.ID)
 	}
+}
+
+func TestProviderErrorReachesTurnFinished(t *testing.T) {
+	h := start(t, false)
+	c := h.client("tui")
+	sess := createSession(t, c)
+	events := stream(t, c, []string{api.SessionScope(sess.ID)}, "")
+	h.f.Provider.Enqueue(branchfixture.Response{Status: http.StatusUnauthorized}, branchfixture.Response{Status: http.StatusUnauthorized})
+
+	var ticket api.TurnTicket
+	_, err := c.Call(t.Context(), "turn.submit", map[string]any{"session_id": sess.ID, "prompt": "fail"}, &ticket)
+	require.NoError(t, err)
+	got := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventTurnFinished })
+	var fin api.TurnFinished
+	require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &fin))
+	require.Equal(t, ticket.TurnID, fin.TurnID)
+	require.NotEmpty(t, fin.Error, "a failed turn must carry its error")
+}
+
+func TestCancelEndsTheTurn(t *testing.T) {
+	h := start(t, false)
+	c := h.client("tui")
+	sess := createSession(t, c)
+	events := stream(t, c, []string{api.SessionScope(sess.ID)}, "")
+	started := make(chan struct{})
+	h.f.Provider.Enqueue(branchfixture.Response{Text: "never", Started: started, Release: make(chan struct{})})
+
+	var ticket api.TurnTicket
+	_, err := c.Call(t.Context(), "turn.submit", map[string]any{"session_id": sess.ID, "prompt": "hang"}, &ticket)
+	require.NoError(t, err)
+	<-started
+	_, err = c.Call(t.Context(), "turn.cancel", map[string]any{"session_id": sess.ID}, nil)
+	require.NoError(t, err)
+	got := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventTurnFinished })
+	var fin api.TurnFinished
+	require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &fin))
+	require.Equal(t, ticket.TurnID, fin.TurnID)
 }

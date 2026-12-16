@@ -133,7 +133,7 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 	if caller.agent && !m.agentAllowed {
 		writeError(w, s.j.Cursor(s.j.Head()), &api.Error{
 			Reason:  api.ReasonForbidden,
-			Message: name + " needs a person; agent processes may only call reads, turn.submit, turn.cancel, events.* and client.*",
+			Message: name + " needs a person; agent processes may only read, stream events, create sessions, and submit or cancel turns on sessions they created",
 		})
 		return
 	}

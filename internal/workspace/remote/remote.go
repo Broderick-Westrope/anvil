@@ -1,0 +1,389 @@
+// Package remote implements workspace.Workspace over the anvil serve
+// contract, so the TUI can run attached to another Anvil process. It
+// rebuilds the event types the TUI already handles from the event stream,
+// keeps the live state the TUI reads while drawing in a local store, and
+// turns commands into calls.
+//
+// It is a spike: methods the contract doesn't carry yet return zero values
+// or ErrNotCarried, and are listed by NotCarried.
+package remote
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
+	"sync"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
+	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
+)
+
+// ErrNotCarried is returned by Workspace methods the contract doesn't
+// carry yet.
+var ErrNotCarried = errors.New("not carried by the anvil serve contract yet")
+
+// readYourWritesTimeout bounds how long a call waits for its own effects
+// to arrive on the stream before returning anyway.
+const readYourWritesTimeout = 2 * time.Second
+
+// Workspace is a workspace.Workspace backed by a listening Anvil process.
+type Workspace struct {
+	c     *apiclient.Client
+	info  api.Info
+	store *config.ConfigStore
+
+	mu         sync.Mutex
+	applied    uint64
+	appliedCh  chan struct{}
+	busy       map[string]bool
+	queues     map[string]api.Queue
+	modes      api.Modes
+	pending    *permission.PermissionRequest
+	transcript *apiclient.Transcript
+	turns      map[string]chan error
+
+	notCarried sync.Map
+}
+
+// Attach connects to the instance described by info through c. store is
+// a config store for the same working directory, read on this host: the
+// contract has no config projection yet, so the attached TUI reads config
+// from disk like the server does.
+func Attach(ctx context.Context, c *apiclient.Client, store *config.ConfigStore) (*Workspace, error) {
+	info, err := c.Info(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("attach: %w", err)
+	}
+	if info.Protocol != api.Protocol {
+		return nil, fmt.Errorf("attach: server speaks protocol %d, this binary %d", info.Protocol, api.Protocol)
+	}
+	w := &Workspace{
+		c:          c,
+		info:       info,
+		store:      store,
+		appliedCh:  make(chan struct{}),
+		busy:       map[string]bool{},
+		queues:     map[string]api.Queue{},
+		transcript: apiclient.NewTranscript(nil),
+		turns:      map[string]chan error{},
+	}
+	var modes api.Modes
+	if _, err := c.Call(ctx, "modes.get", nil, &modes); err == nil {
+		w.modes = modes
+	}
+	return w, nil
+}
+
+// Info returns the attached instance's identity.
+func (w *Workspace) Info() api.Info { return w.info }
+
+// NotCarried lists the Workspace methods called so far that the contract
+// doesn't carry, sorted.
+func (w *Workspace) NotCarried() []string {
+	var out []string
+	w.notCarried.Range(func(k, _ any) bool {
+		out = append(out, k.(string))
+		return true
+	})
+	sort.Strings(out)
+	return out
+}
+
+func (w *Workspace) missing(method string) {
+	if _, loaded := w.notCarried.LoadOrStore(method, true); !loaded {
+		slog.Warn("Attached workspace method not carried by the contract", "method", method)
+	}
+}
+
+// call makes a call and waits until the stream has applied its effects,
+// bounded by readYourWritesTimeout.
+func (w *Workspace) call(ctx context.Context, method string, params, result any) error {
+	seq, err := w.c.Call(ctx, method, params, result)
+	if seq != "" {
+		w.waitApplied(seq)
+	}
+	return err
+}
+
+func (w *Workspace) waitApplied(cursor string) {
+	target := seqOf(cursor)
+	deadline := time.NewTimer(readYourWritesTimeout)
+	defer deadline.Stop()
+	for {
+		w.mu.Lock()
+		done := w.applied >= target
+		ch := w.appliedCh
+		w.mu.Unlock()
+		if done {
+			return
+		}
+		select {
+		case <-ch:
+		case <-deadline.C:
+			return
+		}
+	}
+}
+
+func seqOf(cursor string) uint64 {
+	var n uint64
+	for i := len(cursor) - 1; i >= 0; i-- {
+		if cursor[i] == '.' {
+			for _, r := range cursor[i+1:] {
+				n = n*10 + uint64(r-'0')
+			}
+			return n
+		}
+	}
+	return 0
+}
+
+func (w *Workspace) markApplied(cursor string) {
+	seq := seqOf(cursor)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if seq > w.applied {
+		w.applied = seq
+		close(w.appliedCh)
+		w.appliedCh = make(chan struct{})
+	}
+}
+
+// Subscribe streams events into program until the program ends,
+// reconnecting with the last cursor when the stream drops.
+func (w *Workspace) Subscribe(program *tea.Program) {
+	ctx := context.Background()
+	since := ""
+	for {
+		err := w.c.Events(ctx, []string{api.ScopeGlobal, api.ScopeProject, api.ScopeSessionPrefix + "*"}, since, func(ev api.Event) error {
+			since = ev.Seq
+			for _, msg := range w.apply(ctx, ev) {
+				program.Send(msg)
+			}
+			w.markApplied(ev.Seq)
+			return nil
+		})
+		slog.Warn("Attached event stream ended; reconnecting", "error", err)
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// apply updates the store from one event and returns the TUI messages it
+// becomes: the same pubsub events the in-process workspace sends.
+func (w *Workspace) apply(ctx context.Context, ev api.Event) []tea.Msg {
+	switch ev.Type {
+	case api.EventSnapshot:
+		w.applySnapshot(ev)
+		return nil
+	case api.EventResync:
+		// The snapshot that follows replaces the store's state.
+		return nil
+	case api.EventMessageCreated, api.EventMessageUpdated, api.EventMessageDeleted, api.EventMessageAppend:
+		return w.applyMessage(ctx, ev)
+	case api.EventSessionCreated, api.EventSessionUpdated, api.EventSessionDeleted:
+		var s api.Session
+		if json.Unmarshal(ev.Data, &s) != nil {
+			return nil
+		}
+		return []tea.Msg{pubsub.Event[session.Session]{Type: eventType(ev.Type), Payload: apiconv.FromSession(s)}}
+	case api.EventSessionBusy:
+		var b api.SessionBusy
+		if json.Unmarshal(ev.Data, &b) != nil {
+			return nil
+		}
+		w.mu.Lock()
+		w.busy[b.SessionID] = b.Busy
+		w.mu.Unlock()
+		return []tea.Msg{pubsub.Event[agent.SessionBusyChanged]{Type: pubsub.UpdatedEvent, Payload: agent.SessionBusyChanged{SessionID: b.SessionID, Busy: b.Busy}, MustDeliver: true}}
+	case api.EventQueueChanged:
+		var q api.Queue
+		if json.Unmarshal(ev.Data, &q) != nil {
+			return nil
+		}
+		w.mu.Lock()
+		w.queues[q.SessionID] = q
+		w.mu.Unlock()
+		return nil
+	case api.EventModesChanged:
+		var m api.Modes
+		if json.Unmarshal(ev.Data, &m) != nil {
+			return nil
+		}
+		w.mu.Lock()
+		w.modes = m
+		w.mu.Unlock()
+		return nil
+	case api.EventPermissionRequested, api.EventPermissionReviewed:
+		var p api.PermissionRequest
+		if json.Unmarshal(ev.Data, &p) != nil {
+			return nil
+		}
+		req := fromPermissionRequest(p)
+		w.mu.Lock()
+		w.pending = &req
+		w.mu.Unlock()
+		typ := pubsub.CreatedEvent
+		if ev.Type == api.EventPermissionReviewed {
+			typ = pubsub.UpdatedEvent
+		}
+		return []tea.Msg{pubsub.Event[permission.PermissionRequest]{Type: typ, Payload: req}}
+	case api.EventPermissionResolved:
+		var r api.PermissionResolved
+		if json.Unmarshal(ev.Data, &r) != nil {
+			return nil
+		}
+		w.mu.Lock()
+		if w.pending != nil && w.pending.ToolCallID == r.ToolCallID {
+			w.pending = nil
+		}
+		w.mu.Unlock()
+		return []tea.Msg{pubsub.Event[permission.PermissionNotification]{Type: pubsub.CreatedEvent, Payload: permission.PermissionNotification{
+			ToolCallID: r.ToolCallID, Granted: r.Granted, Denied: r.Denied, Reason: r.Reason,
+		}}}
+	case api.EventTurnFinished:
+		var f api.TurnFinished
+		if json.Unmarshal(ev.Data, &f) != nil {
+			return nil
+		}
+		w.finishTurn(f.TurnID, turnError(f))
+		return nil
+	case api.EventQueueItemDropped:
+		var d api.QueueItemDropped
+		if json.Unmarshal(ev.Data, &d) == nil {
+			w.finishTurn(d.TurnID, nil)
+		}
+		return nil
+	}
+	return w.applyOther(ev)
+}
+
+func turnError(f api.TurnFinished) error {
+	if f.Error == "" {
+		return nil
+	}
+	return apiconv.FromError(&api.Error{Reason: f.Reason, Message: f.Error})
+}
+
+func eventType(t string) pubsub.EventType {
+	switch t {
+	case api.EventSessionCreated, api.EventMessageCreated:
+		return pubsub.CreatedEvent
+	case api.EventSessionDeleted, api.EventMessageDeleted:
+		return pubsub.DeletedEvent
+	}
+	return pubsub.UpdatedEvent
+}
+
+func (w *Workspace) applySnapshot(ev api.Event) {
+	var snap api.Snapshot
+	if json.Unmarshal(ev.Data, &snap) != nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for scope, s := range snap.Scopes {
+		if s.Modes != nil {
+			w.modes = *s.Modes
+		}
+		if scope == api.ScopeGlobal && s.PendingPermission == nil {
+			w.pending = nil
+		}
+		if s.Queue != nil {
+			w.queues[s.Queue.SessionID] = *s.Queue
+		}
+		if s.Session != nil {
+			w.busy[s.Session.ID] = s.Busy
+		}
+	}
+}
+
+// applyMessage turns message events into the full-message updates the TUI
+// expects, rebuilding streamed messages from appends. An append the store
+// can't place refetches the message's session.
+func (w *Workspace) applyMessage(ctx context.Context, ev api.Event) []tea.Msg {
+	w.mu.Lock()
+	refetch, err := w.transcript.Apply(ev)
+	var id string
+	if err == nil && refetch == "" {
+		switch ev.Type {
+		case api.EventMessageAppend:
+			var a api.PartAppend
+			_ = json.Unmarshal(ev.Data, &a)
+			id = a.MessageID
+		default:
+			var m api.Message
+			_ = json.Unmarshal(ev.Data, &m)
+			id = m.ID
+		}
+	}
+	msg, ok := w.transcript.Messages[id]
+	w.mu.Unlock()
+	if err != nil {
+		slog.Warn("Failed to apply a message event", "error", err)
+		return nil
+	}
+	if refetch != "" {
+		return w.refetch(ctx, refetch)
+	}
+	if ev.Type == api.EventMessageDeleted {
+		var m api.Message
+		if json.Unmarshal(ev.Data, &m) != nil {
+			return nil
+		}
+		gone, err := apiconv.FromMessage(m)
+		if err != nil {
+			return nil
+		}
+		return []tea.Msg{pubsub.Event[message.Message]{Type: pubsub.DeletedEvent, Payload: gone, MustDeliver: true}}
+	}
+	if !ok {
+		return nil
+	}
+	return []tea.Msg{pubsub.Event[message.Message]{Type: eventType(ev.Type), Payload: msg.Clone(), MustDeliver: ev.Class == api.ClassOrdered}}
+}
+
+// refetch reloads the session holding message id, which the store missed
+// the start of, and sends its current state.
+func (w *Workspace) refetch(ctx context.Context, messageID string) []tea.Msg {
+	sessionID := ""
+	w.mu.Lock()
+	if m, ok := w.transcript.Messages[messageID]; ok {
+		sessionID = m.SessionID
+	}
+	w.mu.Unlock()
+	if sessionID == "" {
+		return nil
+	}
+	msgs, err := w.listMessages(ctx, sessionID)
+	if err != nil {
+		return nil
+	}
+	for _, m := range msgs {
+		if m.ID == messageID {
+			return []tea.Msg{pubsub.Event[message.Message]{Type: pubsub.UpdatedEvent, Payload: m}}
+		}
+	}
+	return nil
+}
+
+func (w *Workspace) finishTurn(turnID string, err error) {
+	w.mu.Lock()
+	ch, ok := w.turns[turnID]
+	delete(w.turns, turnID)
+	w.mu.Unlock()
+	if ok {
+		ch <- err
+	}
+}

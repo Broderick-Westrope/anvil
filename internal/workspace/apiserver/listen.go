@@ -53,7 +53,7 @@ func (s *Server) Listen(dataDir string) (*Listening, error) {
 		socket = filepath.Join(short, fmt.Sprintf("%d.sock", pid))
 	}
 	_ = os.Remove(socket)
-	ln, err := net.Listen("unix", socket)
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", socket)
 	if err != nil {
 		return nil, fmt.Errorf("listen on %s: %w", socket, err)
 	}

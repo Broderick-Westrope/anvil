@@ -191,6 +191,9 @@ func Discover(dataDir string, pid int, cwd string) (api.Endpoint, error) {
 	if err != nil {
 		return api.Endpoint{}, fmt.Errorf("no listening Anvil instances (%s): %w", dir, err)
 	}
+	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
+		cwd = resolved
+	}
 	var best []api.Endpoint
 	bestDepth := -1
 	for _, e := range entries {
@@ -211,11 +214,15 @@ func Discover(dataDir string, pid int, cwd string) (api.Endpoint, error) {
 			}
 			continue
 		}
-		rel, err := filepath.Rel(ep.WorkingDir, cwd)
+		root := ep.WorkingDir
+		if resolved, err := filepath.EvalSymlinks(root); err == nil {
+			root = resolved
+		}
+		rel, err := filepath.Rel(root, cwd)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			continue
 		}
-		depth := strings.Count(filepath.Clean(ep.WorkingDir), string(filepath.Separator))
+		depth := strings.Count(filepath.Clean(root), string(filepath.Separator))
 		switch {
 		case depth > bestDepth:
 			best, bestDepth = []api.Endpoint{ep}, depth

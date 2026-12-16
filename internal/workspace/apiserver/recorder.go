@@ -293,7 +293,7 @@ func (r *recorder) leadQuestion(ev pubsub.Event[agent.LeadQuestionChanged]) {
 func (r *recorder) steersReturned(ev pubsub.Event[agent.SubagentSteersReturned]) {
 	s := ev.Payload
 	r.record(api.EventSteersReturned, api.ClassOrdered, api.SessionScope(s.RootSessionID), "",
-		api.SteersReturned{RootSessionID: s.RootSessionID, SessionID: s.SessionID, Steers: s.Steers, Reason: string(s.Reason)})
+		api.SteersReturned{RootSessionID: s.RootSessionID, SessionID: s.SessionID, Steers: s.Steers, Reason: s.Reason})
 }
 
 func (r *recorder) mcp(ev pubsub.Event[mcp.Event]) {

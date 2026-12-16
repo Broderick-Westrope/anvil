@@ -1,6 +1,7 @@
 package apiserver
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -55,7 +56,6 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if client == "" {
 		client = r.Header.Get(api.HeaderClient)
 	}
-	scopes := parseScopes(q.Get(api.QueryScopes))
 	nudge, closeStream := s.clients.open(client)
 	defer closeStream()
 
@@ -63,75 +63,119 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 
-	out := &sseWriter{w: w, j: s.j}
-	cursor, resumed := s.j.ParseCursor(q.Get(api.QuerySince))
-	if resumed {
-		if _, ok := s.j.Since(cursor, 0); !ok {
-			resumed = false
-			out.event(api.Event{Seq: s.j.Cursor(s.j.Head()), Type: api.EventResync, Class: api.ClassOrdered})
-		}
-	} else if q.Get(api.QuerySince) != "" {
-		out.event(api.Event{Seq: s.j.Cursor(s.j.Head()), Type: api.EventResync, Class: api.ClassOrdered})
+	es := &eventStream{
+		s: s, out: &sseWriter{w: w, j: s.j}, flush: flusher.Flush,
+		client: client, scopes: parseScopes(q.Get(api.QueryScopes)), nudge: nudge,
 	}
-	if resumed {
-		out.event(api.Event{Seq: s.j.Cursor(cursor), Type: api.EventResumed, Class: api.ClassOrdered})
-	} else {
-		cursor = s.writeSnapshot(out, scopes)
-	}
-	flusher.Flush()
+	es.start(q.Get(api.QuerySince))
+	es.run(r.Context())
+}
 
+// eventStream is one client's open stream: where it is in the journal and
+// what it subscribed to.
+type eventStream struct {
+	s      *Server
+	out    *sseWriter
+	flush  func()
+	client string
+	scopes scopeSet
+	cursor uint64
+	nudge  chan struct{}
+}
+
+// start sends the first event: resumed when since is a cursor the journal
+// still holds, otherwise resync (for a cursor it can't serve) and a
+// snapshot.
+func (es *eventStream) start(since string) {
+	j := es.s.j
+	cursor, ok := j.ParseCursor(since)
+	if ok {
+		_, ok = j.Since(cursor, 0)
+	}
+	switch {
+	case ok:
+		es.cursor = cursor
+		es.out.event(api.Event{Seq: j.Cursor(cursor), Type: api.EventResumed, Class: api.ClassOrdered})
+	case since != "":
+		es.out.event(api.Event{Seq: j.Cursor(j.Head()), Type: api.EventResync, Class: api.ClassOrdered})
+		es.cursor = es.s.writeSnapshot(es.out, es.scopes)
+	default:
+		es.cursor = es.s.writeSnapshot(es.out, es.scopes)
+	}
+	es.flush()
+}
+
+// run sends entries as they arrive until the client or instance goes.
+func (es *eventStream) run(ctx context.Context) {
 	ticker := time.NewTicker(heartbeat)
 	defer ticker.Stop()
-	for out.err == nil {
-		changed := s.j.Changed()
-		entries, ok := s.j.Since(cursor, readBatch)
-		if !ok {
-			out.event(api.Event{Seq: s.j.Cursor(s.j.Head()), Type: api.EventResync, Class: api.ClassOrdered})
-			cursor = s.writeSnapshot(out, scopes)
-			flusher.Flush()
-			continue
-		}
-		if len(entries) > 0 {
-			if len(entries) > coalesceAt {
-				entries = journal.Coalesce(entries)
-			}
-			for _, e := range entries {
-				if scopes.has(e.Scope) {
-					out.entry(e)
-				}
-			}
-			cursor = entries[len(entries)-1].Seq
-			flusher.Flush()
+	for es.out.err == nil {
+		changed := es.s.j.Changed()
+		if es.pass() {
 			continue
 		}
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
-		case <-s.ctx.Done():
+		case <-es.s.ctx.Done():
 			return
 		case <-changed:
 		case <-ticker.C:
-			out.head()
-			flusher.Flush()
-		case <-nudge:
-			if next, ok := s.clients.takeScopes(client, nudge); ok {
-				added := scopeSet{}
-				for _, sc := range next {
-					if !scopes.has(sc) {
-						added = append(added, sc)
-					}
-				}
-				scopes = next
-				if len(added) > 0 {
-					// Events up to the snapshot's cursor that the stream
-					// hasn't sent are in scopes it already had, so it
-					// carries on from the snapshot.
-					s.writeSnapshotFrom(out, added, cursor)
-				}
-			}
-			out.head()
-			flusher.Flush()
+			es.out.head()
+			es.flush()
+		case <-es.nudge:
+			es.rescope()
+			es.out.head()
+			es.flush()
 		}
+	}
+}
+
+// pass sends what the journal holds after the cursor and reports whether
+// it sent anything. A reader that fell off the ring gets resync and a new
+// snapshot; one that is behind gets its batch merged by class.
+func (es *eventStream) pass() bool {
+	j := es.s.j
+	entries, ok := j.Since(es.cursor, readBatch)
+	if !ok {
+		es.out.event(api.Event{Seq: j.Cursor(j.Head()), Type: api.EventResync, Class: api.ClassOrdered})
+		es.cursor = es.s.writeSnapshot(es.out, es.scopes)
+		es.flush()
+		return true
+	}
+	if len(entries) == 0 {
+		return false
+	}
+	if len(entries) > coalesceAt {
+		entries = journal.Coalesce(entries)
+	}
+	for _, e := range entries {
+		if es.scopes.has(e.Scope) {
+			es.out.entry(e)
+		}
+	}
+	es.cursor = entries[len(entries)-1].Seq
+	es.flush()
+	return true
+}
+
+// rescope applies a scope change from events.scope, sending a snapshot of
+// the scopes it gained. Events up to the cursor that the stream didn't
+// send belong to scopes it had, so it carries on from the same cursor.
+func (es *eventStream) rescope() {
+	next, ok := es.s.clients.takeScopes(es.client, es.nudge)
+	if !ok {
+		return
+	}
+	added := scopeSet{}
+	for _, sc := range next {
+		if !es.scopes.has(sc) {
+			added = append(added, sc)
+		}
+	}
+	es.scopes = next
+	if len(added) > 0 {
+		es.s.writeSnapshotFrom(es.out, added, es.cursor)
 	}
 }
 
