@@ -12,6 +12,8 @@ import (
 type Querier interface {
 	AddSessionCost(ctx context.Context, arg AddSessionCostParams) (int64, error)
 	AddSubagentCallCost(ctx context.Context, arg AddSubagentCallCostParams) error
+	// An empty chief_verdict is a person's answer, which leaves the chief's
+	// verdict alone; otherwise only the chief's first action sets it.
 	BeginAnswer(ctx context.Context, arg BeginAnswerParams) (int64, error)
 	ClaimBackgroundJobEvents(ctx context.Context, arg ClaimBackgroundJobEventsParams) ([]string, error)
 	ClaimQuestionNotice(ctx context.Context, arg ClaimQuestionNoticeParams) (int64, error)
@@ -82,6 +84,7 @@ type Querier interface {
 	ListPendingStarts(ctx context.Context, sessionID string) ([]ListPendingStartsRow, error)
 	ListPermissionDecisionsSince(ctx context.Context, createdAt int64) ([]PermissionDecision, error)
 	ListPinnedSessions(ctx context.Context) ([]Session, error)
+	ListQuestions(ctx context.Context, arg ListQuestionsParams) ([]ListQuestionsRow, error)
 	ListRunningBackgroundJobs(ctx context.Context) ([]BackgroundJob, error)
 	ListSessionReadFiles(ctx context.Context, sessionID string) ([]ReadFile, error)
 	ListSessionsByWorkingDir(ctx context.Context, workingDir string) ([]Session, error)
@@ -121,6 +124,12 @@ type Querier interface {
 	UpsertAnvilInstance(ctx context.Context, arg UpsertAnvilInstanceParams) error
 	UpsertMCPOAuthClient(ctx context.Context, arg UpsertMCPOAuthClientParams) error
 	UpsertMCPOAuthToken(ctx context.Context, arg UpsertMCPOAuthTokenParams) error
+	// List cost of the steps that finished in [from_ms, to_ms), attributed to
+	// a chief and, for a lead's session or any session under it, that lead;
+	// lead_session_id is empty for the chief's own session and the non-lead
+	// sessions under it. Old chiefs are found through their leads. Flat-rate
+	// and estimated steps cost nothing, as in agent.usageCost.
+	UsageByChiefAndLead(ctx context.Context, arg UsageByChiefAndLeadParams) ([]UsageByChiefAndLeadRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

@@ -15,8 +15,8 @@ SELECT
     CAST(EXISTS (SELECT 1 FROM leads WHERE leads.session_id = sqlc.arg(session_id) AND leads.closed_at IS NULL) AS INTEGER) AS open_lead;
 
 -- name: CreateLead :exec
-INSERT INTO leads (session_id, chief_session_id, command, arguments, command_location, interactive, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?);
+INSERT INTO leads (session_id, chief_session_id, label, command, arguments, command_location, interactive, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetLead :one
 SELECT * FROM leads WHERE session_id = ?;
@@ -37,6 +37,8 @@ SELECT
     l.session_id,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS title,
+    -- Leads from before the label column show their session's title.
+    CAST(COALESCE(NULLIF(l.label, ''), s.title, '') AS TEXT) AS label,
     l.command,
     l.arguments,
     l.interactive,
@@ -71,6 +73,7 @@ SELECT CAST(COALESCE(MAX(id), 0) AS INTEGER) FROM lead_questions WHERE lead_sess
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
     q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.chief_verdict, q.chief_reason,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
     CAST(COALESCE(l.command, '') AS TEXT) AS command,
@@ -85,6 +88,7 @@ WHERE q.id = ?;
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
     q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.chief_verdict, q.chief_reason,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
     CAST(COALESCE(l.command, '') AS TEXT) AS command,
@@ -100,6 +104,7 @@ ORDER BY q.id;
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
     q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.chief_verdict, q.chief_reason,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
     CAST(COALESCE(l.command, '') AS TEXT) AS command,
@@ -115,6 +120,7 @@ ORDER BY q.id;
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
     q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.chief_verdict, q.chief_reason,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
     CAST(COALESCE(l.command, '') AS TEXT) AS command,
@@ -126,15 +132,41 @@ LEFT JOIN leads l ON l.session_id = q.lead_session_id
 WHERE q.chief_session_id = ? AND q.answer_sent_at IS NOT NULL AND q.state IN ('open', 'proposed')
 ORDER BY q.id;
 
+-- name: ListQuestions :many
+SELECT
+    q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
+    q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.chief_verdict, q.chief_reason,
+    CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
+    CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
+    CAST(COALESCE(l.command, '') AS TEXT) AS command,
+    CAST(COALESCE(l.interactive, 0) AS INTEGER) AS interactive
+FROM lead_questions q
+LEFT JOIN subagents sa ON sa.session_id = q.lead_session_id
+LEFT JOIN sessions s ON s.id = q.lead_session_id
+LEFT JOIN leads l ON l.session_id = q.lead_session_id
+WHERE (CAST(sqlc.arg(chief_session_id) AS TEXT) = '' OR q.chief_session_id = sqlc.arg(chief_session_id))
+    AND (CAST(sqlc.arg(state) AS TEXT) = '' OR q.state = sqlc.arg(state))
+    AND (CAST(sqlc.arg(chief_verdict) AS TEXT) = '' OR q.chief_verdict = sqlc.arg(chief_verdict))
+    AND q.created_at >= sqlc.arg(since)
+ORDER BY q.created_at DESC, q.id DESC
+LIMIT sqlc.arg(max_rows);
+
 -- name: ClaimQuestionNotice :execrows
 UPDATE lead_questions SET notified_at = sqlc.arg(notified_at) WHERE id = sqlc.arg(id) AND notified_at IS NULL;
 
 -- name: ProposeAnswer :execrows
-UPDATE lead_questions SET state = 'proposed', proposal = sqlc.arg(proposal)
+UPDATE lead_questions SET state = 'proposed', proposal = sqlc.arg(proposal),
+    chief_verdict = CASE WHEN chief_verdict = '' THEN 'proposed' ELSE chief_verdict END,
+    chief_reason = CASE WHEN chief_verdict = '' THEN sqlc.arg(chief_reason) ELSE chief_reason END
 WHERE id = sqlc.arg(id) AND state IN ('open', 'proposed') AND answer_sent_at IS NULL;
 
 -- name: BeginAnswer :execrows
-UPDATE lead_questions SET answer = sqlc.arg(answer), dismissal = sqlc.arg(dismissal), answer_sent_at = sqlc.arg(answer_sent_at)
+-- An empty chief_verdict is a person's answer, which leaves the chief's
+-- verdict alone; otherwise only the chief's first action sets it.
+UPDATE lead_questions SET answer = sqlc.arg(answer), dismissal = sqlc.arg(dismissal), answer_sent_at = sqlc.arg(answer_sent_at),
+    chief_verdict = CASE WHEN chief_verdict = '' THEN sqlc.arg(chief_verdict) ELSE chief_verdict END,
+    chief_reason = CASE WHEN chief_verdict = '' AND sqlc.arg(chief_verdict) != '' THEN sqlc.arg(chief_reason) ELSE chief_reason END
 WHERE id = sqlc.arg(id) AND state IN ('open', 'proposed') AND answer_sent_at IS NULL;
 
 -- name: MarkQuestionRead :exec

@@ -213,3 +213,25 @@ func TestOpenAndMigrateSource_AppliesMissingOlderMigration(t *testing.T) {
 	var count int
 	require.NoError(t, source.QueryRowContext(t.Context(), `SELECT count(*) FROM leads`).Scan(&count))
 }
+
+func TestConnect_AppliesTheLeadLabelMigrationOutOfOrder(t *testing.T) {
+	t.Cleanup(ResetPool)
+	require.NoError(t, initGoose())
+
+	dataDir := t.TempDir()
+	conn, err := openDB(filepath.Join(dataDir, "anvil.db"))
+	require.NoError(t, err)
+	const leadLabel = 20261217000000
+	require.NoError(t, goose.UpTo(conn, "migrations", leadLabel-1))
+	_, err = conn.ExecContext(t.Context(),
+		`INSERT INTO goose_db_version (version_id, is_applied) VALUES (?, 1)`, leadLabel+1)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+
+	conn, err = Connect(t.Context(), dataDir)
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, conn.QueryRowContext(t.Context(),
+		`SELECT count(*) FROM leads WHERE label = '' UNION ALL SELECT count(*) FROM lead_questions WHERE chief_verdict = '' AND chief_reason = ''`).Scan(&count))
+	require.NoError(t, Release(dataDir))
+}
