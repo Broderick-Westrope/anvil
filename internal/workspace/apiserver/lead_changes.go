@@ -10,6 +10,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 )
 
 // changesInterval is the least time between two reads of one lead's
@@ -99,52 +100,70 @@ func (c *leadChanges) read(leadID string, finishedAt int64) {
 var fileTools = map[string]bool{tools.EditToolName: true, tools.MultiEditToolName: true, tools.WriteToolName: true}
 
 // writtenFiles returns the absolute paths file tools wrote in sessionID
-// and the subagent sessions below it, which its task calls started.
+// and the subagent sessions below it, which its task calls started, each
+// once.
 func (s *Server) writtenFiles(ctx context.Context, sessionID string) []string {
-	var files []string
-	written := map[string]bool{}
-	seen := map[string]bool{}
-	queue := []string{sessionID}
-	for len(queue) > 0 {
-		id := queue[0]
-		queue = queue[1:]
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		msgs, err := s.app.Messages.List(ctx, id)
-		if err != nil {
-			continue
-		}
-		dir := s.ws.WorkingDir()
-		if sess, err := s.app.Sessions.Get(ctx, id); err == nil && sess.WorkingDir != "" {
-			dir = sess.WorkingDir
-		}
-		for _, msg := range msgs {
-			for _, call := range msg.ToolCalls() {
-				switch {
-				case call.Name == agent.TaskToolName:
-					queue = append(queue, s.ws.CreateAgentToolSessionID(msg.ID, call.ID))
-				case fileTools[call.Name]:
-					var in struct {
-						FilePath string `json:"file_path"`
-					}
-					if json.Unmarshal([]byte(call.Input), &in) != nil || in.FilePath == "" {
-						continue
-					}
-					path := in.FilePath
-					if !filepath.IsAbs(path) {
-						path = filepath.Join(dir, path)
-					}
-					if !written[path] {
-						written[path] = true
-						files = append(files, path)
-					}
-				}
-			}
+	w := writtenWalk{s: s, written: map[string]bool{}, seen: map[string]bool{}, queue: []string{sessionID}}
+	for len(w.queue) > 0 {
+		id := w.queue[0]
+		w.queue = w.queue[1:]
+		if !w.seen[id] {
+			w.seen[id] = true
+			w.session(ctx, id)
 		}
 	}
-	return files
+	return w.files
+}
+
+// writtenWalk walks a session tree for the files its file tools wrote.
+type writtenWalk struct {
+	s       *Server
+	files   []string
+	written map[string]bool
+	seen    map[string]bool
+	queue   []string
+}
+
+func (w *writtenWalk) session(ctx context.Context, id string) {
+	msgs, err := w.s.app.Messages.List(ctx, id)
+	if err != nil {
+		return
+	}
+	dir := w.s.ws.WorkingDir()
+	if sess, err := w.s.app.Sessions.Get(ctx, id); err == nil && sess.WorkingDir != "" {
+		dir = sess.WorkingDir
+	}
+	for _, msg := range msgs {
+		for _, call := range msg.ToolCalls() {
+			w.call(msg.ID, call, dir)
+		}
+	}
+}
+
+// call follows a task call into its child session, and notes the file a
+// file tool wrote, relative paths taken against dir.
+func (w *writtenWalk) call(messageID string, call message.ToolCall, dir string) {
+	if call.Name == agent.TaskToolName {
+		w.queue = append(w.queue, w.s.ws.CreateAgentToolSessionID(messageID, call.ID))
+		return
+	}
+	if !fileTools[call.Name] {
+		return
+	}
+	var in struct {
+		FilePath string `json:"file_path"`
+	}
+	if json.Unmarshal([]byte(call.Input), &in) != nil || in.FilePath == "" {
+		return
+	}
+	path := in.FilePath
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
+	}
+	if !w.written[path] {
+		w.written[path] = true
+		w.files = append(w.files, path)
+	}
 }
 
 // current returns l's changes as of its latest finished call, reading them
