@@ -38,12 +38,15 @@ type derived struct {
 
 	last  map[string][]byte
 	leads map[string]bool
+
+	// readCommands reads the commands a commands publish sends.
+	readCommands func() ([]api.Command, error)
 }
 
 func newDerived(s *Server) *derived {
 	return &derived{
 		s: s, wake: make(chan struct{}, 1), flushes: make(chan chan struct{}), questions: map[int64]struct{}{},
-		last: map[string][]byte{}, leads: map[string]bool{},
+		last: map[string][]byte{}, leads: map[string]bool{}, readCommands: s.commands,
 	}
 }
 
@@ -124,13 +127,17 @@ func (d *derived) publish(ctx context.Context) activity {
 	d.mu.Lock()
 	configDue, commandsDue := d.configDue, d.commandsDue
 	d.configDue, d.commandsDue = false, false
+	readCommands := d.readCommands
 	d.mu.Unlock()
 	if configDue {
 		d.emit(api.EventConfigChanged, api.ScopeProject, "config", d.s.configProjection())
 	}
 	if commandsDue {
-		if cmds, err := d.s.commands(); err != nil {
+		if cmds, err := readCommands(); err != nil {
 			slog.Warn("Failed to read commands for the api journal", "error", err)
+			d.mu.Lock()
+			d.commandsDue = true
+			d.mu.Unlock()
 		} else {
 			d.emit(api.EventCommandsChanged, api.ScopeProject, "commands", cmds)
 		}

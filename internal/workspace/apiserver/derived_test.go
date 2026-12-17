@@ -3,7 +3,9 @@ package apiserver_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -189,4 +191,31 @@ func TestWithoutRunningCallsThePublisherWaitsForAPoke(t *testing.T) {
 	}
 	h.s.Poke()
 	jobPublished(t, events, id)
+}
+
+func TestCommandsThatCantBeReadArePublishedOnceTheyCan(t *testing.T) {
+	h := start(t, false)
+	events := stream(t, h.client("gui"), []string{api.ScopeProject}, "")
+	until(t, events, func(ev api.Event) bool { return ev.Type == api.EventSnapshot })
+	var mu sync.Mutex
+	readErr := errors.New("disk gone")
+	apiserver.ReadCommandsWith(h.s, func() ([]api.Command, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if readErr != nil {
+			return nil, readErr
+		}
+		return []api.Command{{Kind: api.CommandCustom, ID: "ship"}}, nil
+	})
+
+	require.NoError(t, apiserver.PublishCommands(t.Context(), h.s))
+	mu.Lock()
+	readErr = nil
+	mu.Unlock()
+	require.NoError(t, apiserver.Flush(t.Context(), h.s))
+
+	got := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventCommandsChanged })
+	var cmds []api.Command
+	require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &cmds))
+	require.Equal(t, "ship", cmds[0].ID)
 }

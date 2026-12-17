@@ -4,6 +4,8 @@ import (
 	"context"
 	"net"
 	"time"
+
+	"github.com/Broderick-Westrope/anvil/internal/api"
 )
 
 // TreatPeersAs makes the server classify every connection's peer as an
@@ -45,3 +47,21 @@ func (s *Server) Poke() { s.derived.poke(0) }
 
 // PokeQuestion tells the derived publisher that a lead question changed.
 func PokeQuestion(s *Server, id int64) { s.derived.poke(id) }
+
+// ReadCommandsWith makes the derived publisher read commands with read.
+// Call it before the first publish that reads commands.
+func ReadCommandsWith(s *Server, read func() ([]api.Command, error)) {
+	s.derived.mu.Lock()
+	defer s.derived.mu.Unlock()
+	s.derived.readCommands = read
+}
+
+// PublishCommands asks the derived publisher to publish the commands and
+// waits for the publish.
+func PublishCommands(ctx context.Context, s *Server) error {
+	s.derived.pokeCommands()
+	return s.derived.flush(ctx)
+}
+
+// Flush waits for a derived publish.
+func Flush(ctx context.Context, s *Server) error { return s.derived.flush(ctx) }
