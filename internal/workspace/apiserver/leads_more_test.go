@@ -1,11 +1,15 @@
 package apiserver_test
 
 import (
+	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,6 +37,46 @@ func TestQuestionAnswerRefusals(t *testing.T) {
 	requireReason(t, answer(others.ID), api.ReasonWrongEndpoint)
 	err = answer(own.ID)
 	require.ErrorContains(t, err, "can't be resumed", "the fixture's lead can't take an answer, and that failure reaches the caller")
+}
+
+func TestAnAnswerIsPublishedBeforeTheCallReturns(t *testing.T) {
+	// The fixture configures no lead agent, so one named lead stands in.
+	f := branchfixture.New(t, branchfixture.WithAgents("lead"))
+	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
+	require.NoError(t, err)
+	f.Config.Overrides().ChiefSessionID = chief.ID
+	h := serveFixture(t, f, func(s *apiserver.Server) { apiserver.TreatPeersAs(s, false) }, chief.ID)
+	lead, err := f.Sessions.CreateTaskSession(f.Context, "msg-1$$call-1", chief.ID, "Fix the leak")
+	require.NoError(t, err)
+	_, err = f.Sessions.CreateLeadSubagent(f.Context, session.Subagent{
+		SessionID: lead.ID, ParentSessionID: chief.ID, Origin: session.SubagentOriginTask, AgentType: "lead", Depth: 3,
+		Provider: "anthropic", Model: "claude-local",
+	}, session.Lead{ChiefSessionID: chief.ID}, session.SubagentCall{ID: lead.ID + "-start", SessionID: lead.ID, Kind: session.SubagentCallNew})
+	require.NoError(t, err)
+	q, err := f.Sessions.CreateQuestion(f.Context, lead.ID, "Which branch?", time.Now())
+	require.NoError(t, err)
+	f.Provider.Enqueue(branchfixture.Response{Text: "On it."})
+	c := h.client("gui")
+	events := stream(t, c, []string{api.ScopeGlobal}, "")
+
+	var res struct {
+		AnswerSentAt int64 `json:"answer_sent_at"`
+	}
+	cursor, err := c.Call(t.Context(), "question.answer", map[string]any{"id": q.ID, "text": "main"}, &res)
+	require.NoError(t, err)
+
+	require.NotZero(t, res.AnswerSentAt)
+	got := until(t, events, func(ev api.Event) bool { return seqOf(t, ev.Seq) >= seqOf(t, cursor) })
+	var answered *api.Question
+	for _, ev := range got {
+		if ev.Type == api.EventLeadQuestionChanged && ev.Key == fmt.Sprintf("question:%d", q.ID) {
+			answered = &api.Question{}
+			require.NoError(t, json.Unmarshal(ev.Data, answered))
+		}
+	}
+	require.NotNil(t, answered, "the call's cursor covers its answer")
+	require.Equal(t, "main", answered.Answer)
+	require.Equal(t, res.AnswerSentAt, answered.AnswerSentAt)
 }
 
 func TestLeadCloseReportsWhyItCant(t *testing.T) {
