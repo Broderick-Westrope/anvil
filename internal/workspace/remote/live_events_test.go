@@ -145,13 +145,16 @@ func TestTakeReturnedSteersAcksOnlyThisWindowsSteers(t *testing.T) {
 	stream(t, w)
 	f.publish(t, api.SessionScope("root"), api.EventReturnedSteersChanged, api.ReturnedSteers{
 		RootSessionID: "root",
-		Items:         []api.SteersReturned{{ID: "mine", Client: "tui"}, {Client: "tui"}, {ID: "theirs", Client: "other"}},
+		Items: []api.SteersReturned{
+			{ID: "mine", RootSessionID: "root", Steers: []string{"hi"}, Client: "tui"},
+			{Client: "tui"}, {ID: "theirs", Client: "other"},
+		},
 	})
 	settle(t, w)
 
 	taken := w.AgentTakeReturnedSteers("root")
 
-	require.Equal(t, []agent.SubagentSteersReturned{{ID: "mine", RootSessionID: "root", Steers: []string{"hi"}}}, taken)
+	require.Equal(t, []agent.SubagentSteersReturned{{ID: "mine", RootSessionID: "root", Steers: []string{"hi"}, Client: "tui"}}, taken)
 	acks := f.callsTo("steers.ack")
 	require.Len(t, acks, 1)
 	require.Equal(t, []any{"mine"}, acks[0]["ids"])
@@ -166,18 +169,27 @@ func TestTakeReturnedSteersWithNoneOfItsOwnCallsNothing(t *testing.T) {
 	require.Empty(t, f.callsTo("steers.ack"))
 }
 
-func TestTakeReturnedSteersReturnsNothingWhenTheAckFails(t *testing.T) {
+func TestAFailedAckStillHandsTheSteersBackOnce(t *testing.T) {
 	t.Parallel()
 	f := newFakeServer(t)
-	f.fail("steers.ack", "gone")
+	f.fail("steers.ack", "response lost")
 	w := attach(t, f)
 	stream(t, w)
-	f.publish(t, api.SessionScope("root"), api.EventReturnedSteersChanged, api.ReturnedSteers{
-		RootSessionID: "root", Items: []api.SteersReturned{{ID: "mine", Client: "tui"}},
-	})
+	mine := api.SteersReturned{ID: "mine", RootSessionID: "root", Steers: []string{"hi"}, Client: "tui"}
+	f.publish(t, api.SessionScope("root"), api.EventReturnedSteersChanged, api.ReturnedSteers{RootSessionID: "root", Items: []api.SteersReturned{mine}})
 	settle(t, w)
 
-	require.Nil(t, w.AgentTakeReturnedSteers("root"))
+	require.Equal(t, []agent.SubagentSteersReturned{{ID: "mine", RootSessionID: "root", Steers: []string{"hi"}, Client: "tui"}}, w.AgentTakeReturnedSteers("root"),
+		"the text comes from the stream's copy, whatever the ack does")
+	require.Empty(t, w.AgentTakeReturnedSteers("root"), "a second take only acks again")
+	require.Len(t, f.callsTo("steers.ack"), 2)
+
+	f.publish(t, api.SessionScope("root"), api.EventReturnedSteersChanged, api.ReturnedSteers{RootSessionID: "root"})
+	f.publish(t, api.SessionScope("root"), api.EventReturnedSteersChanged, api.ReturnedSteers{RootSessionID: "root", Items: []api.SteersReturned{
+		{ID: "next", RootSessionID: "root", Steers: []string{"again"}, Client: "tui"},
+	}})
+	settle(t, w)
+	require.Equal(t, []agent.SubagentSteersReturned{{ID: "next", RootSessionID: "root", Steers: []string{"again"}, Client: "tui"}}, w.AgentTakeReturnedSteers("root"))
 }
 
 func TestSessionJobsIncludeJobsOfSessionsBelowIt(t *testing.T) {

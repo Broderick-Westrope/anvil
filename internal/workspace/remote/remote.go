@@ -35,17 +35,20 @@ type Workspace struct {
 	info  api.Info
 	store *config.ConfigStore
 
-	mu         sync.Mutex
-	applied    uint64
-	appliedCh  chan struct{}
-	busy       map[string]bool
-	steps      map[string]string
-	live       liveState
-	queues     map[string]api.Queue
-	modes      api.Modes
-	pending    *permission.PermissionRequest
-	transcript *apiclient.Transcript
-	turns      map[string]chan error
+	mu        sync.Mutex
+	applied   uint64
+	appliedCh chan struct{}
+	busy      map[string]bool
+	steps     map[string]string
+	live      liveState
+	// takenSteers are the returned steers handed to the TUI whose ack the
+	// server hasn't yet reflected.
+	takenSteers map[string]struct{}
+	queues      map[string]api.Queue
+	modes       api.Modes
+	pending     *permission.PermissionRequest
+	transcript  *apiclient.Transcript
+	turns       map[string]chan error
 
 	cfg     configState
 	plainSt plainState
@@ -64,17 +67,18 @@ func Attach(ctx context.Context, c *apiclient.Client, store *config.ConfigStore)
 		return nil, fmt.Errorf("attach: server speaks protocol %d, this binary %d", info.Protocol, api.Protocol)
 	}
 	w := &Workspace{
-		c:          c,
-		info:       info,
-		store:      store,
-		appliedCh:  make(chan struct{}),
-		busy:       map[string]bool{},
-		steps:      map[string]string{},
-		queues:     map[string]api.Queue{},
-		transcript: apiclient.NewTranscript(nil),
-		turns:      map[string]chan error{},
-		plainSt:    plainState{editHolds: map[string]string{}, dialogHolds: map[string]string{}},
-		live:       newLiveState(),
+		c:           c,
+		info:        info,
+		store:       store,
+		appliedCh:   make(chan struct{}),
+		busy:        map[string]bool{},
+		steps:       map[string]string{},
+		queues:      map[string]api.Queue{},
+		transcript:  apiclient.NewTranscript(nil),
+		turns:       map[string]chan error{},
+		plainSt:     plainState{editHolds: map[string]string{}, dialogHolds: map[string]string{}},
+		live:        newLiveState(),
+		takenSteers: map[string]struct{}{},
 	}
 	var modes api.Modes
 	if _, err := c.Call(ctx, "modes.get", nil, &modes); err == nil {

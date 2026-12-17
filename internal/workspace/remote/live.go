@@ -116,6 +116,7 @@ func (w *Workspace) applyLive(ev api.Event) ([]tea.Msg, bool) {
 			return nil, true
 		}
 		l.returned[r.RootSessionID] = r
+		w.forgetAckedSteers()
 		// The steers.returned nudge may have come before this state, so the
 		// TUI is nudged again once this client's steers are here to take.
 		for _, item := range r.Items {
@@ -279,13 +280,21 @@ func (w *Workspace) AgentInterruptBackgroundTasks(context.Context) func() { retu
 func (w *Workspace) AgentPause(context.Context, time.Duration) (func(), error) { return func() {}, nil }
 
 // AgentTakeReturnedSteers takes the root's returned steers this client
-// sent, by ID, so it never takes another window's.
+// sent, by ID, so it never takes another window's. It hands back the copies
+// the stream delivered before acking them, so a lost ack response can't
+// lose the text; an ID it already handed back is only acked again.
 func (w *Workspace) AgentTakeReturnedSteers(rootSessionID string) []agent.SubagentSteersReturned {
 	w.mu.Lock()
 	var ids []string
+	var fresh []api.SteersReturned
 	for _, r := range w.live.returned[rootSessionID].Items {
-		if r.ID != "" && r.Client == w.c.ID {
-			ids = append(ids, r.ID)
+		if r.ID == "" || r.Client != w.c.ID {
+			continue
+		}
+		ids = append(ids, r.ID)
+		if _, ok := w.takenSteers[r.ID]; !ok {
+			w.takenSteers[r.ID] = struct{}{}
+			fresh = append(fresh, r)
 		}
 	}
 	w.mu.Unlock()
@@ -294,10 +303,9 @@ func (w *Workspace) AgentTakeReturnedSteers(rootSessionID string) []agent.Subage
 	}
 	var taken []api.SteersReturned
 	if err := w.call(context.Background(), "steers.ack", map[string]any{"root_session_id": rootSessionID, "ids": ids}, &taken); err != nil {
-		slog.Warn("Failed to take back returned steers", "root", rootSessionID, "error", err)
-		return nil
+		slog.Warn("Failed to ack returned steers; acking again on the next take", "root", rootSessionID, "error", err)
 	}
-	return apiconv.FromSteersReturned(taken)
+	return apiconv.FromSteersReturned(fresh)
 }
 
 func (w *Workspace) AgentBranchSummaryRunning(sessionID string) bool {
@@ -365,4 +373,20 @@ func (w *Workspace) MCPGetStates() map[string]mcptools.ClientInfo {
 		}
 	}
 	return out
+}
+
+// forgetAckedSteers drops taken steers the server no longer holds. Called
+// with w.mu held.
+func (w *Workspace) forgetAckedSteers() {
+	held := map[string]struct{}{}
+	for _, r := range w.live.returned {
+		for _, item := range r.Items {
+			held[item.ID] = struct{}{}
+		}
+	}
+	for id := range w.takenSteers {
+		if _, ok := held[id]; !ok {
+			delete(w.takenSteers, id)
+		}
+	}
 }
