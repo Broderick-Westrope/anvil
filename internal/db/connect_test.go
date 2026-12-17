@@ -231,7 +231,7 @@ func TestConnect_AppliesTheLeadLabelMigrationOutOfOrder(t *testing.T) {
 	conn, err = Connect(t.Context(), dataDir)
 	require.NoError(t, err)
 	var count int
-	require.NoError(t, conn.QueryRowContext(t.Context(),
-		`SELECT count(*) FROM leads WHERE label = '' UNION ALL SELECT count(*) FROM lead_questions WHERE chief_verdict = '' AND chief_reason = ''`).Scan(&count))
+	require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT count(*) FROM leads WHERE label = ''`).Scan(&count))
+	require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT count(*) FROM lead_questions WHERE chief_verdict = '' AND chief_reason = ''`).Scan(&count))
 	require.NoError(t, Release(dataDir))
 }

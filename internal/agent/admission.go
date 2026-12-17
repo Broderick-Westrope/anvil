@@ -81,9 +81,10 @@ func (job submission) isUserPrompt() bool {
 	return !job.silent && !job.continuation && !job.wake && !job.exclusive && !isAwaitedTurn(job)
 }
 
-// TurnEvent reports that a turn ended: its run returned, with Err set
-// when it failed or was cancelled, or, with Dropped set, its queued item
-// left the queue without running for Reason. Each turn has exactly one.
+// TurnEvent reports a turn starting to run, with Started set, or ending:
+// its run returned, with Err set when it failed or was cancelled, or, with
+// Dropped set, its queued item left the queue without running for Reason.
+// Each turn has exactly one end, after its start if it ran.
 type TurnEvent struct {
 	SessionID string
 	TurnID    string
