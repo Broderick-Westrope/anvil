@@ -66,8 +66,9 @@ type LeadQuestion struct {
 	// Dismissal marks an Answer that dismisses the question: once the lead
 	// reads it, the question is dismissed rather than answered.
 	Dismissal bool
-	// The times are Unix milliseconds, 0 until set.
-	AnswerSentAt, WakeHeldAt, CreatedAt, ResolvedAt, NotifiedAt int64
+	// The times are Unix milliseconds, 0 until set. UpdatedAt grows with
+	// every change a reader sees, so of two copies the larger is newer.
+	AnswerSentAt, WakeHeldAt, CreatedAt, ResolvedAt, NotifiedAt, UpdatedAt int64
 	// ChiefVerdict is the chief's first action on the question, with the
 	// reason it gave; none while it has taken none.
 	ChiefVerdict ChiefVerdict
@@ -86,7 +87,7 @@ func fromQuestionRow(row db.GetQuestionRow) LeadQuestion {
 		ID: row.ID, LeadSessionID: row.LeadSessionID, ChiefSessionID: row.ChiefSessionID,
 		Body: row.Body, State: QuestionState(row.State), Proposal: row.Proposal, Answer: row.Answer, Dismissal: row.Dismissal == 1,
 		AnswerSentAt: row.AnswerSentAt.Int64, WakeHeldAt: row.WakeHeldAt.Int64, CreatedAt: row.CreatedAt,
-		ResolvedAt: row.ResolvedAt.Int64, NotifiedAt: row.NotifiedAt.Int64,
+		ResolvedAt: row.ResolvedAt.Int64, NotifiedAt: row.NotifiedAt.Int64, UpdatedAt: row.UpdatedAt,
 		ChiefVerdict: ChiefVerdict(row.ChiefVerdict), ChiefReason: row.ChiefReason,
 		Handle: row.Handle, LeadTitle: row.LeadTitle, Command: row.Command, Interactive: row.Interactive == 1,
 	}
@@ -235,7 +236,7 @@ func (s *service) changeUnresolved(ctx context.Context, id int64, update func() 
 
 func (s *service) ProposeAnswer(ctx context.Context, id int64, proposal, reason string) error {
 	return s.changeUnresolved(ctx, id, func() (int64, error) {
-		return s.q.ProposeAnswer(ctx, db.ProposeAnswerParams{Proposal: proposal, ChiefReason: reason, ID: id})
+		return s.q.ProposeAnswer(ctx, db.ProposeAnswerParams{Proposal: proposal, ChiefReason: reason, UpdatedAt: time.Now().UnixMilli(), ID: id})
 	})
 }
 
@@ -282,7 +283,7 @@ func (s *service) MarkQuestionsRead(ctx context.Context, tx *sql.Tx, read []Answ
 }
 
 func (s *service) ReturnAnswer(ctx context.Context, id, sentAt int64) (bool, error) {
-	n, err := s.q.ReturnAnswer(ctx, db.ReturnAnswerParams{ID: id, AnswerSentAt: sql.NullInt64{Int64: sentAt, Valid: true}})
+	n, err := s.q.ReturnAnswer(ctx, db.ReturnAnswerParams{ID: id, UpdatedAt: time.Now().UnixMilli(), AnswerSentAt: sql.NullInt64{Int64: sentAt, Valid: true}})
 	if err != nil {
 		return false, fmt.Errorf("return the answer to q%d: %w", id, err)
 	}

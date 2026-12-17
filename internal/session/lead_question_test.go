@@ -103,7 +103,7 @@ func TestAQuestionIsStoredOpenWithItsLead(t *testing.T) {
 	require.NotZero(t, q.ID)
 	require.Equal(t, session.LeadQuestion{
 		ID: q.ID, LeadSessionID: f.lead.ID, ChiefSessionID: f.chief.ID, Body: "Which branch?",
-		State: session.QuestionOpen, CreatedAt: 100_000,
+		State: session.QuestionOpen, CreatedAt: 100_000, UpdatedAt: 100_000,
 		Handle: "fix-the-leak", LeadTitle: f.lead.Title, Command: "grill", Interactive: true,
 	}, q)
 	got, err := f.store.GetQuestion(t.Context(), q.ID)

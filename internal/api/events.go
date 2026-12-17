@@ -119,9 +119,10 @@ type Question struct {
 	ResolvedAt   int64  `json:"resolved_at,omitempty"`
 	Handle       string `json:"handle,omitempty"`
 	LeadTitle    string `json:"lead_title,omitempty"`
-	// UpdatedAt is when this copy was published, Unix ms: of two copies
-	// from different endpoints, the newer wins.
-	UpdatedAt int64 `json:"updated_at,omitempty"`
+	// UpdatedAt is when the question last changed, Unix ms. It grows with
+	// every change, so of two copies from different endpoints the one with
+	// the larger value is newer.
+	UpdatedAt int64 `json:"updated_at"`
 	// Chief is the chief's first action on the question, absent until it
 	// takes one.
 	Chief *ChiefVerdict `json:"chief,omitempty"`

@@ -89,6 +89,7 @@ type LeadQuestion struct {
 	NotifiedAt     sql.NullInt64 `json:"notified_at"`
 	ChiefVerdict   string        `json:"chief_verdict"`
 	ChiefReason    string        `json:"chief_reason"`
+	UpdatedAt      int64         `json:"updated_at"`
 }
 
 type McpOauthClient struct {
