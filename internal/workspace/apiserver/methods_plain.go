@@ -254,10 +254,24 @@ func (s *Server) messageWriteMetadata(ctx context.Context, _ *callContext, p api
 }
 
 func (s *Server) subagentSteer(_ context.Context, call *callContext, p subagentSteerParams) (empty, error) {
-	if steerer, ok := s.app.AgentCoordinator.(agent.ClientSteerer); ok && call.client != "" {
-		return empty{}, steerer.SteerSubagentFrom(p.ChildSessionID, p.Text, p.Interrupt, call.client)
+	steerer, err := s.steerer(call)
+	if err != nil {
+		return empty{}, err
 	}
-	return empty{}, s.ws.AgentSteerSubagent(p.ChildSessionID, p.Text, p.Interrupt)
+	return empty{}, steerer.SteerSubagentFrom(p.ChildSessionID, p.Text, p.Interrupt, call.client)
+}
+
+// steerer returns the coordinator's steer calls for call's client: a steer
+// belongs to the client that sent it, which alone may take it back.
+func (s *Server) steerer(call *callContext) (agent.ClientSteerer, error) {
+	if call.client == "" {
+		return nil, &api.Error{Reason: api.ReasonBadRequest, Message: "steers need a client ID: a steer belongs to its sender"}
+	}
+	steerer, ok := s.app.AgentCoordinator.(agent.ClientSteerer)
+	if !ok {
+		return nil, &api.Error{Reason: api.ReasonNotImplemented, Message: "this coordinator can't steer for a client"}
+	}
+	return steerer, nil
 }
 
 func (s *Server) subagentCancel(_ context.Context, _ *callContext, p childRef) (cancelledResult, error) {
@@ -272,12 +286,20 @@ func (s *Server) subagentCallGet(ctx context.Context, _ *callContext, p idRef) (
 	return apiconv.StoredSubagentCall(call), nil
 }
 
-func (s *Server) subagentSteerRemove(_ context.Context, _ *callContext, p steerRef) (empty, error) {
-	return empty{}, s.ws.AgentRemoveSubagentSteer(p.ChildSessionID, p.ID)
+func (s *Server) subagentSteerRemove(_ context.Context, call *callContext, p steerRef) (empty, error) {
+	steerer, err := s.steerer(call)
+	if err != nil {
+		return empty{}, err
+	}
+	return empty{}, steerer.RemoveSubagentSteerFrom(p.ChildSessionID, p.ID, call.client)
 }
 
-func (s *Server) subagentSteerTakeBack(_ context.Context, _ *callContext, p steerRef) (textResult, error) {
-	text, err := s.ws.AgentTakeBackSubagentSteer(p.ChildSessionID, p.ID)
+func (s *Server) subagentSteerTakeBack(_ context.Context, call *callContext, p steerRef) (textResult, error) {
+	steerer, err := s.steerer(call)
+	if err != nil {
+		return textResult{}, err
+	}
+	text, err := steerer.TakeBackSubagentSteerFrom(p.ChildSessionID, p.ID, call.client)
 	if err != nil {
 		return textResult{}, err
 	}

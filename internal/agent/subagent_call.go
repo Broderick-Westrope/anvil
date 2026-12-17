@@ -439,7 +439,7 @@ func (c *coordinator) finaliseLease(ctx context.Context, tc *taskCall, callErr e
 		case q.inj.Kind == message.InjectionKindFollowUp:
 			tc.unreadFollowUps = append(tc.unreadFollowUps, q.inj.Text)
 			unread = append(unread, questionDelivery{id: q.inj.QuestionID, sentAt: q.inj.QuestionSentAt})
-		case q.client == leadMessageClient:
+		case q.toChief:
 			toChief = append(toChief, q.inj.Text)
 		default:
 			steers = append(steers, q)
@@ -859,7 +859,7 @@ func (c *coordinator) SteerSubagentFrom(childID, text string, interrupt bool, cl
 	if lease == nil {
 		return errSteerRejected
 	}
-	return lease.steer(text, interrupt, client)
+	return lease.steer(text, interrupt, steerSender{client: client})
 }
 
 // CancelSubagent implements Coordinator.
@@ -887,15 +887,26 @@ func (c *coordinator) SubagentQueuedMessages(childID string) []PendingSteer {
 
 // RemoveSubagentSteer implements Coordinator.
 func (c *coordinator) RemoveSubagentSteer(childID, id string) error {
-	_, err := c.TakeBackSubagentSteer(childID, id)
+	_, err := c.TakeBackSubagentSteerFrom(childID, id, LocalClient)
+	return err
+}
+
+func (c *coordinator) RemoveSubagentSteerFrom(childID, id, client string) error {
+	_, err := c.TakeBackSubagentSteerFrom(childID, id, client)
 	return err
 }
 
 // TakeBackSubagentSteer implements Coordinator.
 func (c *coordinator) TakeBackSubagentSteer(childID, id string) (string, error) {
+	return c.TakeBackSubagentSteerFrom(childID, id, LocalClient)
+}
+
+// TakeBackSubagentSteerFrom takes back a steer only its sender, client,
+// may take.
+func (c *coordinator) TakeBackSubagentSteerFrom(childID, id, client string) (string, error) {
 	lease := c.leases.get(childID)
 	if lease == nil {
 		return "", ErrSteerDelivered
 	}
-	return lease.takeBack(id)
+	return lease.takeBack(id, client)
 }

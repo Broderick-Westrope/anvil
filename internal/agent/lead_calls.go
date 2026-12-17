@@ -23,13 +23,13 @@ type LeadCaller interface {
 // gets the text back if the call never reads it.
 type ClientSteerer interface {
 	SteerSubagentFrom(childSessionID, text string, interrupt bool, client string) error
+	RemoveSubagentSteerFrom(childSessionID, id, client string) error
+	TakeBackSubagentSteerFrom(childSessionID, id, client string) (string, error)
 }
 
 // LocalClient is the sender of a steer this process's own TUI sent, as
 // opposed to an anvil serve client.
 const LocalClient = ""
-
-const leadMessageClient = "\x00lead.message"
 
 type LeadMessageDelivery string
 
@@ -76,7 +76,7 @@ func (c *coordinator) MessageLead(ctx context.Context, leadSessionID, text strin
 	if lead.ClosedAt != 0 {
 		return LeadMessage{}, ErrLeadClosed
 	}
-	switch err := c.SteerSubagentFrom(leadSessionID, text, interrupt, leadMessageClient); {
+	switch err := c.steerLead(leadSessionID, text, interrupt); {
 	case err == nil:
 		return LeadMessage{Delivered: LeadMessageSteer}, nil
 	case !errors.Is(err, errSteerRejected):
@@ -113,4 +113,14 @@ func (c *coordinator) chiefLead(ctx context.Context, leadSessionID string) (sess
 		}
 	}
 	return session.ChiefLead{}, ErrLeadNotFound
+}
+
+// steerLead steers a running lead with a message lead.message sent, which
+// goes to its chief if the lead never reads it.
+func (c *coordinator) steerLead(leadSessionID, text string, interrupt bool) error {
+	lease := c.leases.get(leadSessionID)
+	if lease == nil {
+		return errSteerRejected
+	}
+	return lease.steer(text, interrupt, steerSender{toChief: true})
 }

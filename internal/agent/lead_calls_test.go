@@ -95,8 +95,8 @@ func TestHandedBackSteersGoBackToTheClientThatSentThem(t *testing.T) {
 	c := &coordinator{}
 	lease, err := c.leases.acquire("child", "root", "call", func(error) {})
 	require.NoError(t, err)
-	require.NoError(t, lease.steer("from the window", false, ""))
-	require.NoError(t, lease.steer("from the gui", false, "gui"))
+	require.NoError(t, lease.steer("from the window", false, steerSender{}))
+	require.NoError(t, lease.steer("from the gui", false, steerSender{client: "gui"}))
 
 	c.handBackQueued("root", "child", lease.finalise(), nil)
 
@@ -140,4 +140,33 @@ func newQuestionFixtureWithFinishingLease(t *testing.T) *leadQuestionFixture {
 	t.Cleanup(func() { f.c.leases.release(lease) })
 	lease.finalise()
 	return f
+}
+
+func TestOnlyASteersSenderTakesItBack(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{}
+	lease, err := c.leases.acquire("child", "root", "call", func(error) {})
+	require.NoError(t, err)
+	require.NoError(t, c.SteerSubagentFrom("child", "from the gui", false, "gui"))
+	id := lease.queued()[0].ID
+
+	_, err = c.TakeBackSubagentSteer("child", id)
+	require.ErrorIs(t, err, ErrSteerReadOnly, "the serving window can't take the gui's steer")
+	require.ErrorIs(t, c.RemoveSubagentSteerFrom("child", id, "other"), ErrSteerReadOnly)
+	text, err := c.TakeBackSubagentSteerFrom("child", id, "gui")
+	require.NoError(t, err)
+	require.Equal(t, "from the gui", text)
+}
+
+func TestAnUnreadLeadMessageGoesToTheChief(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{}
+	lease, err := c.leases.acquire("lead", "chief", "call", func(error) {})
+	require.NoError(t, err)
+	require.NoError(t, c.steerLead("lead", "use main", false))
+
+	unread := lease.finalise()
+
+	require.Len(t, unread, 1)
+	require.True(t, unread[0].toChief)
 }

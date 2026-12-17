@@ -57,10 +57,21 @@ type PendingSteer struct {
 
 // queuedInjection is an injection waiting in a lease, with its ID.
 type queuedInjection struct {
-	id     string
-	from   SteerSource
-	inj    message.InjectionContent
+	id   string
+	from SteerSource
+	inj  message.InjectionContent
+	// client is the anvil serve client a steer came from, LocalClient
+	// for this process's own TUI; only it may take the steer back.
 	client string
+	// toChief marks a steer lead.message sent: unread, it goes to the
+	// lead's chief rather than back to a client that may not be watching.
+	toChief bool
+}
+
+// steerSender is who sent a steer, and where it goes if never read.
+type steerSender struct {
+	client  string
+	toChief bool
 }
 
 // steerSeq numbers queued messages across calls, so an ID never names a
@@ -232,7 +243,7 @@ func (l *subagentLease) beginAttempt(callCtx context.Context) (context.Context, 
 // steer queues a human message for the subagent. With interrupt, it also
 // cancels the current attempt so the call continues with the message. It
 // fails with errSteerRejected once the call is finalising.
-func (l *subagentLease) steer(text string, interrupt bool, client string) error {
+func (l *subagentLease) steer(text string, interrupt bool, sender steerSender) error {
 	kind := message.InjectionKindSteer
 	if interrupt {
 		kind = message.InjectionKindInterruptSteer
@@ -245,7 +256,8 @@ func (l *subagentLease) steer(text string, interrupt bool, client string) error 
 	q := newQueuedInjection(message.InjectionContent{
 		Source: message.InjectionSourceHuman, Kind: kind, Text: text, CallID: l.callID,
 	}, SteerFromUser)
-	q.client = client
+	q.client = sender.client
+	q.toChief = sender.toChief
 	l.pending = append(l.pending, q)
 	defer l.mu.Unlock()
 	if !interrupt {
@@ -365,14 +377,14 @@ func (l *subagentLease) queued() []PendingSteer {
 
 // takeBack removes the user's steer id before delivery and returns its
 // text.
-func (l *subagentLease) takeBack(id string) (string, error) {
+func (l *subagentLease) takeBack(id, client string) (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	i := slices.IndexFunc(l.pending, func(q queuedInjection) bool { return q.id == id })
 	switch {
 	case i < 0:
 		return "", ErrSteerDelivered
-	case l.pending[i].from != SteerFromUser:
+	case l.pending[i].from != SteerFromUser, l.pending[i].client != client:
 		return "", ErrSteerReadOnly
 	}
 	text := l.pending[i].inj.Text
