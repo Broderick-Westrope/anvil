@@ -363,7 +363,7 @@ func (w *Workspace) answer(perm permission.PermissionRequest, decision, reason s
 }
 
 func (w *Workspace) PermissionGrant(perm permission.PermissionRequest) {
-	w.answer(perm, "allow_once", "")
+	w.grant(perm)
 }
 
 func (w *Workspace) PermissionDeny(perm permission.PermissionRequest, reason string) {

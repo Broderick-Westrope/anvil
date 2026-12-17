@@ -78,6 +78,8 @@ const (
 	ReasonRunningElsewhere   = "running_elsewhere"
 	ReasonLeadRunning        = "lead_running"
 	ReasonLeadOpenQuestions  = "lead_open_questions"
+	ReasonSteerReadOnly      = "steer_read_only"
+	ReasonNotOwner           = "not_owner"
 )
 
 // Info is the body of GET /v1/info.

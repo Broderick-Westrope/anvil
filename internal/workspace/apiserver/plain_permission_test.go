@@ -81,7 +81,6 @@ func TestARuleThatFailsToSaveStillAllowsOnce(t *testing.T) {
 }
 
 func TestAttachedAllowForSessionSendsTheDialogsPatterns(t *testing.T) {
-	t.Skip("needs remote PermissionGrant to send w.grant(perm); remote/methods.go is outside this change")
 	h := start(t, false)
 	w := attachLive(t, h)
 	events := stream(t, h.client("watch"), []string{api.ScopeGlobal}, "")

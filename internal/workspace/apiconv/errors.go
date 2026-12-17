@@ -34,6 +34,7 @@ var sentinels = []struct {
 	{api.ReasonRunningElsewhere, agent.ErrRunningElsewhere},
 	{api.ReasonLeadRunning, agent.ErrLeadRunning},
 	{api.ReasonLeadOpenQuestions, agent.ErrLeadOpenQuestions},
+	{api.ReasonSteerReadOnly, agent.ErrSteerReadOnly},
 }
 
 // Error converts an error from the workspace into a wire error.
