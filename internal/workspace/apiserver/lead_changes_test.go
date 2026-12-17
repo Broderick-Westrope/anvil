@@ -29,7 +29,11 @@ func TestALeadsChangesComeFromTheFilesItWrote(t *testing.T) {
 		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "w1", Name: tools.WriteToolName, Input: string(input), Finished: true}},
 	})
 	require.NoError(t, err)
-	require.Equal(t, []string{file}, apiserver.WrittenFiles(t.Context(), h.s, leadID))
+	_, err = h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "w2", Name: tools.WriteToolName, Input: string(input), Finished: true}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{file}, apiserver.WrittenFiles(t.Context(), h.s, leadID), "a file written twice is read once")
 	c := h.client("gui")
 	var before []api.Lead
 	_, err = c.Call(t.Context(), "lead.list", nil, &before)

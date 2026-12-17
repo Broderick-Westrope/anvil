@@ -102,6 +102,7 @@ var fileTools = map[string]bool{tools.EditToolName: true, tools.MultiEditToolNam
 // and the subagent sessions below it, which its task calls started.
 func (s *Server) writtenFiles(ctx context.Context, sessionID string) []string {
 	var files []string
+	written := map[string]bool{}
 	seen := map[string]bool{}
 	queue := []string{sessionID}
 	for len(queue) > 0 {
@@ -114,6 +115,10 @@ func (s *Server) writtenFiles(ctx context.Context, sessionID string) []string {
 		msgs, err := s.app.Messages.List(ctx, id)
 		if err != nil {
 			continue
+		}
+		dir := s.ws.WorkingDir()
+		if sess, err := s.app.Sessions.Get(ctx, id); err == nil && sess.WorkingDir != "" {
+			dir = sess.WorkingDir
 		}
 		for _, msg := range msgs {
 			for _, call := range msg.ToolCalls() {
@@ -129,9 +134,12 @@ func (s *Server) writtenFiles(ctx context.Context, sessionID string) []string {
 					}
 					path := in.FilePath
 					if !filepath.IsAbs(path) {
-						path = filepath.Join(s.ws.WorkingDir(), path)
+						path = filepath.Join(dir, path)
 					}
-					files = append(files, path)
+					if !written[path] {
+						written[path] = true
+						files = append(files, path)
+					}
 				}
 			}
 		}

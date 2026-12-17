@@ -56,6 +56,7 @@ func run(ctx context.Context, dir, name string, args ...string) (string, error) 
 // paths a lead wrote. Paths outside any worktree are skipped.
 func (r changeReader) read(ctx context.Context, files []string) []api.LeadChange {
 	byWorktree := map[string][]string{}
+	tops := map[string]string{}
 	for _, f := range files {
 		dir := filepath.Dir(f)
 		for {
@@ -68,12 +69,12 @@ func (r changeReader) read(ctx context.Context, files []string) []api.LeadChange
 			}
 			dir = parent
 		}
-		top, err := r.git(ctx, dir, "rev-parse", "--show-toplevel")
-		if err != nil {
-			continue
+		top, ok := tops[dir]
+		if !ok {
+			top = r.toplevel(ctx, dir)
+			tops[dir] = top
 		}
-		top, err = filepath.EvalSymlinks(top)
-		if err != nil {
+		if top == "" {
 			continue
 		}
 		rel, err := filepath.Rel(top, resolvedPath(f))
@@ -96,6 +97,20 @@ func (r changeReader) read(ctx context.Context, files []string) []api.LeadChange
 		out = append(out, r.change(ctx, top, paths))
 	}
 	return out
+}
+
+// toplevel returns the resolved root of the worktree holding dir, or ""
+// outside one.
+func (r changeReader) toplevel(ctx context.Context, dir string) string {
+	top, err := r.git(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return ""
+	}
+	top, err = filepath.EvalSymlinks(top)
+	if err != nil {
+		return ""
+	}
+	return top
 }
 
 // resolvedPath resolves symlinks in path's deepest existing directory, so
