@@ -209,7 +209,7 @@ func (w *Workspace) AgentQueuedPromptsTotal() int {
 
 func (w *Workspace) AgentQueuedItemsBySession() map[string][]agent.QueuedItem {
 	var preview api.ReloadPreview
-	if _, err := w.c.Call(context.Background(), "instance.reload_preview", nil, &preview); err != nil {
+	if err := w.read("instance.reload_preview", nil, &preview); err != nil {
 		slog.Warn("Failed to read the attached instance's queues", "error", err)
 		return nil
 	}
@@ -239,7 +239,7 @@ func (w *Workspace) AgentSubagentQueuedMessages(childSessionID string) []agent.P
 
 func (w *Workspace) AgentCallRunning(call session.SubagentCall) bool {
 	var running bool
-	_, err := w.c.Call(context.Background(), "subagent_call.running", map[string]any{
+	err := w.read("subagent_call.running", map[string]any{
 		"session_id": call.SessionID, "state": string(call.State), "instance_id": call.InstanceID,
 		"pid": call.Pid, "instance_start_token": call.InstanceStartToken,
 	}, &running)
@@ -265,7 +265,7 @@ func (w *Workspace) AgentRunningBackgroundTasks(parentSessionID string) []agent.
 
 func (w *Workspace) AgentBackgroundRequester(sessionID string) string {
 	var requester string
-	if _, err := w.c.Call(context.Background(), "background.requester", map[string]any{"session_id": sessionID}, &requester); err != nil {
+	if err := w.read("background.requester", map[string]any{"session_id": sessionID}, &requester); err != nil {
 		slog.Warn("Failed to ask which background call a session works for", "session", sessionID, "error", err)
 		return ""
 	}

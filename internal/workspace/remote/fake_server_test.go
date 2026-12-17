@@ -96,6 +96,7 @@ type fakeServer struct {
 	errs    map[string]*api.Error
 	seqs    map[string]string
 	after   map[string]func()
+	stalled map[string]bool
 	calls   []recordedCall
 	events  []api.Event
 	drops   int
@@ -144,6 +145,16 @@ func (f *fakeServer) fail(method, message string) {
 
 // respondAt makes method answer with cursor seq, and run after once it has
 // answered, as a server whose events reach the stream late.
+// stall makes calls to method hang until the caller gives up.
+func (f *fakeServer) stall(method string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stalled == nil {
+		f.stalled = map[string]bool{}
+	}
+	f.stalled[method] = true
+}
+
 func (f *fakeServer) respondAt(method, seq string, after func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -214,7 +225,12 @@ func (f *fakeServer) serveCall(w http.ResponseWriter, r *http.Request) {
 		resp.Result, _ = json.Marshal(v)
 	}
 	after := f.after[method]
+	stalled := f.stalled[method]
 	f.mu.Unlock()
+	if stalled {
+		<-r.Context().Done()
+		return
+	}
 	_ = json.NewEncoder(w).Encode(resp)
 	if after != nil {
 		go after()

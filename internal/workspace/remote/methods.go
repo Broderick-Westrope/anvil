@@ -312,7 +312,7 @@ func (w *Workspace) queue(sessionID string) api.Queue {
 		return q
 	}
 	var fetched api.Queue
-	if _, err := w.c.Call(context.Background(), "queue.get", map[string]any{"session_id": sessionID}, &fetched); err != nil {
+	if err := w.read("queue.get", map[string]any{"session_id": sessionID}, &fetched); err != nil {
 		return api.Queue{SessionID: sessionID}
 	}
 	w.mu.Lock()
@@ -353,7 +353,7 @@ func (w *Workspace) AgentClearQueue(sessionID string) {
 
 // SetComposerState reports this client's presence for a session.
 func (w *Workspace) SetComposerState(sessionID string, open, hasDraft, navigating bool) {
-	_, _ = w.c.Call(context.Background(), "client.presence", map[string]any{
+	_ = w.read("client.presence", map[string]any{
 		"session_id": sessionID, "open": open, "has_draft": hasDraft, "navigating": navigating,
 	}, nil)
 }

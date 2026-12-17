@@ -232,7 +232,7 @@ func (w *Workspace) AgentDiscardBranchSummary(ctx context.Context, sessionID, su
 
 func (w *Workspace) AgentBranchSummarizers() []string {
 	var agents []string
-	if _, err := w.c.Call(context.Background(), "branch_summary.agents", nil, &agents); err != nil {
+	if err := w.read("branch_summary.agents", nil, &agents); err != nil {
 		slog.Warn("Failed to list the attached branch summarizers", "error", err)
 		return nil
 	}
@@ -254,7 +254,7 @@ func (w *Workspace) AgentBranchWorthSummarizing(ctx context.Context, fromLeaf, t
 // signature leaves no room for an error.
 func (w *Workspace) GetDefaultSmallModel(providerID string) config.SelectedModel {
 	var got config.SelectedModel
-	if _, err := w.c.Call(context.Background(), "model.default_small", map[string]any{"provider": providerID}, &got); err != nil {
+	if err := w.read("model.default_small", map[string]any{"provider": providerID}, &got); err != nil {
 		slog.Warn("Failed to read the attached default small model", "provider", providerID, "error", err)
 	}
 	return got
@@ -309,7 +309,7 @@ func (w *Workspace) InitializePrompt() (string, error) {
 	var got struct {
 		Prompt string `json:"prompt"`
 	}
-	if _, err := w.c.Call(context.Background(), "project.init_prompt", nil, &got); err != nil {
+	if err := w.read("project.init_prompt", nil, &got); err != nil {
 		return "", err
 	}
 	return got.Prompt, nil
@@ -335,7 +335,7 @@ func (w *Workspace) RefreshMCPTools(ctx context.Context, name string) {
 
 func (w *Workspace) MCPRoutes() ([]agenttools.MCPRouteInfo, bool) {
 	var got api.MCPRoutes
-	if _, err := w.c.Call(context.Background(), "mcp.routes", nil, &got); err != nil {
+	if err := w.read("mcp.routes", nil, &got); err != nil {
 		slog.Warn("Failed to read the attached MCP routes", "error", err)
 		return nil, false
 	}
@@ -360,7 +360,7 @@ func (w *Workspace) GetMCPPrompt(clientID, promptID string, args map[string]stri
 		Text string `json:"text"`
 	}
 	params := map[string]any{"client_id": clientID, "prompt_id": promptID, "args": args}
-	if _, err := w.c.Call(context.Background(), "mcp.prompt_get", params, &got); err != nil {
+	if err := w.readWithin(writeTimeout, "mcp.prompt_get", params, &got); err != nil {
 		return "", err
 	}
 	return got.Text, nil

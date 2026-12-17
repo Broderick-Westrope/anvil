@@ -43,7 +43,7 @@ func (w *Workspace) Config() *config.Config {
 		return st.cfg
 	}
 	var c api.Config
-	if _, err := w.c.Call(context.Background(), "config.get", nil, &c); err != nil {
+	if err := w.read("config.get", nil, &c); err != nil {
 		slog.Warn("Failed to read the attached instance's config", "error", err)
 		return apiconv.FromConfig(api.Config{})
 	}
@@ -95,7 +95,7 @@ func (r attachedResolver) ResolveValue(value string) (string, error) {
 		return value, nil
 	}
 	var got api.ProviderHasKey
-	if _, err := r.w.c.Call(context.Background(), "provider.has_key", map[string]any{"provider": providerID}, &got); err != nil {
+	if err := r.w.readWithin(writeTimeout, "provider.has_key", map[string]any{"provider": providerID}, &got); err != nil {
 		return "", err
 	}
 	if !got.HasKey {
@@ -108,7 +108,7 @@ var wireScopes = map[config.Scope]string{config.ScopeGlobal: "global", config.Sc
 
 func (w *Workspace) configWrite(method string, params any) error {
 	var res api.ConfigWriteResult
-	if _, err := w.c.Call(context.Background(), method, params, &res); err != nil {
+	if err := w.readWithin(writeTimeout, method, params, &res); err != nil {
 		return err
 	}
 	st := &w.cfg
@@ -209,7 +209,7 @@ func (w *Workspace) RefreshOAuthToken(context.Context, config.Scope, string) err
 
 func (w *Workspace) SkillStates() []*skills.SkillState {
 	var list api.SkillList
-	if _, err := w.c.Call(context.Background(), "skill.list", nil, &list); err != nil {
+	if err := w.read("skill.list", nil, &list); err != nil {
 		slog.Warn("Failed to read the attached instance's skills", "error", err)
 		return nil
 	}
@@ -220,7 +220,7 @@ func (w *Workspace) SkillStates() []*skills.SkillState {
 // nil when the server has no active skill by that name.
 func (w *Workspace) ActiveSkillByName(name string) *skills.Skill {
 	var skill api.Skill
-	if _, err := w.c.Call(context.Background(), "skill.get", map[string]any{"name": name}, &skill); err != nil {
+	if err := w.read("skill.get", map[string]any{"name": name}, &skill); err != nil {
 		return nil
 	}
 	return apiconv.FromSkill(skill)

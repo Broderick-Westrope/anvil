@@ -95,11 +95,39 @@ func (w *Workspace) Info() api.Info { return w.info }
 
 // call makes a call and waits until the stream has applied its effects,
 // bounded by readYourWritesTimeout.
+// Calls the TUI makes from Update get a deadline, so a stuck server can't
+// freeze it: short for reads, longer for writes, which may rebuild an agent.
+const (
+	readTimeout  = 5 * time.Second
+	writeTimeout = 30 * time.Second
+)
+
+// call makes a write and waits until the stream has applied its cursor. A
+// ctx with no deadline gets writeTimeout.
 func (w *Workspace) call(ctx context.Context, method string, params, result any) error {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, writeTimeout)
+		defer cancel()
+	}
 	seq, err := w.c.Call(ctx, method, params, result)
 	if seq != "" {
 		w.waitApplied(seq)
 	}
+	return err
+}
+
+// read makes a read with readTimeout.
+func (w *Workspace) read(method string, params, result any) error {
+	return w.readWithin(readTimeout, method, params, result)
+}
+
+// readWithin makes a read that may take up to timeout: one that resolves a
+// key template or asks an MCP server.
+func (w *Workspace) readWithin(timeout time.Duration, method string, params, result any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	_, err := w.c.Call(ctx, method, params, result)
 	return err
 }
 

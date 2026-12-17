@@ -321,3 +321,20 @@ func TestBackgroundRequesterIsTheServersAnswer(t *testing.T) {
 
 	require.Equal(t, "chief", attach(t, f).AgentBackgroundRequester("s"))
 }
+
+func TestAStalledReadGivesUpInsteadOfFreezingTheTUI(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.stall("background.requester")
+	w := attach(t, f)
+
+	done := make(chan string)
+	go func() { done <- w.AgentBackgroundRequester("s") }()
+
+	select {
+	case got := <-done:
+		require.Empty(t, got)
+	case <-time.After(15 * time.Second):
+		t.Fatal("a read the TUI makes from Update must have a deadline")
+	}
+}
