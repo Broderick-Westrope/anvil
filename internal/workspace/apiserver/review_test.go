@@ -134,9 +134,12 @@ func TestAReviewNeedsAWorktreeABranchAndComments(t *testing.T) {
 	}
 }
 
-func TestReviewOfABranchTwoLeadsChangedGoesToTheLaterListed(t *testing.T) {
-	h := startChief(t)
-	chiefID, first := chiefWithLead(t, h)
+// twoLeadsAndRepo starts two leads of one chief that finished at the same
+// time and a repo on feat/r, returning the leads in list order and a func
+// that records a lead writing a file in the repo.
+func twoLeadsAndRepo(t *testing.T, h *harness) ([]api.Lead, string, func(lead string)) {
+	t.Helper()
+	chiefID, _ := chiefWithLead(t, h)
 	second, err := h.f.Sessions.CreateTaskSession(h.f.Context, "msg-2$$call-2", chiefID, "Fix it again")
 	require.NoError(t, err)
 	_, err = h.f.Sessions.CreateLeadSubagent(h.f.Context, session.Subagent{
@@ -156,24 +159,45 @@ func TestReviewOfABranchTwoLeadsChangedGoesToTheLaterListed(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte("package r\n"), 0o644))
 	input, err := json.Marshal(map[string]string{"file_path": file})
 	require.NoError(t, err)
-	for _, lead := range []string{first, second.ID} {
-		_, err = h.f.Messages.Create(h.f.Context, lead, message.CreateMessageParams{
-			Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "w1", Name: tools.WriteToolName, Input: string(input), Finished: true}},
-		})
-		require.NoError(t, err)
-	}
 	var leads []api.Lead
 	_, err = h.client("gui").Call(t.Context(), "lead.list", nil, &leads)
 	require.NoError(t, err)
 	require.Len(t, leads, 2)
 	require.Equal(t, leads[0].StateSince, leads[1].StateSince)
+	write := func(lead string) {
+		_, err := h.f.Messages.Create(h.f.Context, lead, message.CreateMessageParams{
+			Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "w1", Name: tools.WriteToolName, Input: string(input), Finished: true}},
+		})
+		require.NoError(t, err)
+	}
+	return leads, repo, write
+}
+
+func TestReviewOfABranchTwoLeadsChangedGoesToTheLaterListed(t *testing.T) {
+	h := startChief(t)
+	leads, repo, write := twoLeadsAndRepo(t, h)
+	write(leads[0].SessionID)
+	write(leads[1].SessionID)
 	h.f.Provider.Enqueue(branchfixtureText("noted"))
 
 	var got api.ReviewResult
-	_, err = h.client("revu").Call(t.Context(), "review.submit", review(repo, "feat/r", true), &got)
+	_, err := h.client("revu").Call(t.Context(), "review.submit", review(repo, "feat/r", true), &got)
 	require.NoError(t, err)
 
 	require.Equal(t, leads[1].SessionID, got.SessionID, "of leads that changed the branch equally recently, the later listed owns it")
+}
+
+func TestReviewGoesToTheLeadThatChangedTheBranchNotAnyLaterOne(t *testing.T) {
+	h := startChief(t)
+	leads, repo, write := twoLeadsAndRepo(t, h)
+	write(leads[0].SessionID)
+	h.f.Provider.Enqueue(branchfixtureText("noted"))
+
+	var got api.ReviewResult
+	_, err := h.client("revu").Call(t.Context(), "review.submit", review(repo, "feat/r", true), &got)
+	require.NoError(t, err)
+
+	require.Equal(t, leads[0].SessionID, got.SessionID, "a lead that wrote nothing in the worktree doesn't own it")
 }
 
 func TestAReviewOfAWorktreeGitCantReadIsAnErrorNotNoOwner(t *testing.T) {
