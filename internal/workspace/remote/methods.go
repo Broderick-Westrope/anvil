@@ -291,6 +291,9 @@ func (w *Workspace) AgentIsSessionBusy(sessionID string) bool {
 // AgentIsStepRunning reports whether assistantMessageID is the step in
 // flight of a session, as the stream last said.
 func (w *Workspace) AgentIsStepRunning(assistantMessageID string) bool {
+	if assistantMessageID == "" {
+		return false
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, id := range w.steps {

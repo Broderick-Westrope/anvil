@@ -157,10 +157,14 @@ func (w *Workspace) Stream(ctx context.Context, send func(tea.Msg)) error {
 	for {
 		err := w.c.Events(ctx, []string{api.ScopeGlobal, api.ScopeProject, api.ScopeSessionPrefix + "*"}, since, func(ev api.Event) error {
 			since = ev.Seq
-			for _, msg := range w.apply(ctx, ev) {
+			msgs := w.apply(ctx, ev)
+			// Marked applied before the TUI hears of it: a call the TUI
+			// makes from Update waits for its cursor, and send blocks
+			// until Update is free.
+			w.markApplied(ev.Seq)
+			for _, msg := range msgs {
 				send(msg)
 			}
-			w.markApplied(ev.Seq)
 			return nil
 		})
 		if ctx.Err() != nil {
@@ -295,6 +299,13 @@ func (w *Workspace) applySnapshot(ev api.Event) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if _, ok := snap.Scopes[api.ScopeSessionPrefix+"*"]; ok {
+		// After a resync, sessions that stopped or whose queue changed
+		// while the stream was away aren't in the snapshot to say so.
+		clear(w.busy)
+		clear(w.steps)
+		clear(w.queues)
+	}
 	for scope, s := range snap.Scopes {
 		if s.Modes != nil {
 			w.modes = *s.Modes

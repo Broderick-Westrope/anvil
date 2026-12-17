@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -21,8 +22,10 @@ import (
 )
 
 type liveState struct {
-	instance    api.InstanceState
-	calls       map[string]api.SubagentCallChanged
+	instance api.InstanceState
+	calls    map[string]api.SubagentCallChanged
+	// running indexes the running call by child session.
+	running     map[string]string
 	background  map[string]api.BackgroundTask
 	returned    map[string]api.ReturnedSteers
 	jobs        map[string]api.Job
@@ -33,7 +36,7 @@ type liveState struct {
 
 func newLiveState() liveState {
 	return liveState{
-		calls: map[string]api.SubagentCallChanged{}, background: map[string]api.BackgroundTask{},
+		calls: map[string]api.SubagentCallChanged{}, running: map[string]string{}, background: map[string]api.BackgroundTask{},
 		returned: map[string]api.ReturnedSteers{}, jobs: map[string]api.Job{},
 		lsp: map[string]api.LSPState{}, mcp: map[string]api.MCPChanged{}, summarizing: map[string]bool{},
 	}
@@ -51,6 +54,7 @@ func (l *liveState) applySnapshot(scope string, s api.ScopeSnapshot) {
 		clear(l.mcp)
 	case api.ScopeSessionPrefix + "*":
 		clear(l.calls)
+		clear(l.running)
 		clear(l.returned)
 	}
 	if s.Instance != nil {
@@ -81,6 +85,11 @@ func (l *liveState) setCall(c api.SubagentCallChanged) {
 		return
 	}
 	l.calls[c.CallID] = c
+	if c.State == string(session.SubagentCallRunning) {
+		l.running[c.SessionID] = c.CallID
+	} else if l.running[c.SessionID] == c.CallID {
+		delete(l.running, c.SessionID)
+	}
 }
 
 func (w *Workspace) applyLive(ev api.Event) ([]tea.Msg, bool) {
@@ -153,12 +162,11 @@ func (w *Workspace) applyLive(ev api.Event) ([]tea.Msg, bool) {
 }
 
 func (l *liveState) runningCall(childSessionID string) (api.SubagentCallChanged, bool) {
-	for _, c := range l.calls {
-		if c.SessionID == childSessionID && c.State == string(session.SubagentCallRunning) {
-			return c, true
-		}
+	id, ok := l.running[childSessionID]
+	if !ok {
+		return api.SubagentCallChanged{}, false
 	}
-	return api.SubagentCallChanged{}, false
+	return l.calls[id], true
 }
 
 func (w *Workspace) AgentIsBusy() bool {
@@ -201,6 +209,7 @@ func (w *Workspace) AgentQueuedPromptsTotal() int {
 func (w *Workspace) AgentQueuedItemsBySession() map[string][]agent.QueuedItem {
 	var preview api.ReloadPreview
 	if _, err := w.c.Call(context.Background(), "instance.reload_preview", nil, &preview); err != nil {
+		slog.Warn("Failed to read the attached instance's queues", "error", err)
 		return nil
 	}
 	out := make(map[string][]agent.QueuedItem, len(preview.QueuedBySession))
@@ -233,6 +242,9 @@ func (w *Workspace) AgentCallRunning(call session.SubagentCall) bool {
 		"session_id": call.SessionID, "state": string(call.State), "instance_id": call.InstanceID,
 		"pid": call.Pid, "instance_start_token": call.InstanceStartToken,
 	}, &running)
+	if err != nil {
+		slog.Warn("Failed to ask whether a task call runs", "call", call.ID, "error", err)
+	}
 	return err == nil && running
 }
 
@@ -252,6 +264,7 @@ func (w *Workspace) AgentRunningBackgroundTasks(parentSessionID string) []agent.
 func (w *Workspace) AgentBackgroundRequester(sessionID string) string {
 	var requester string
 	if _, err := w.c.Call(context.Background(), "background.requester", map[string]any{"session_id": sessionID}, &requester); err != nil {
+		slog.Warn("Failed to ask which background call a session works for", "session", sessionID, "error", err)
 		return ""
 	}
 	return requester
@@ -280,6 +293,7 @@ func (w *Workspace) AgentTakeReturnedSteers(rootSessionID string) []agent.Subage
 	}
 	var taken []api.SteersReturned
 	if err := w.call(context.Background(), "steers.ack", map[string]any{"root_session_id": rootSessionID, "ids": ids}, &taken); err != nil {
+		slog.Warn("Failed to take back returned steers", "root", rootSessionID, "error", err)
 		return nil
 	}
 	return apiconv.FromSteersReturned(taken)
