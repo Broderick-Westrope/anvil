@@ -11,10 +11,10 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 )
 
-// loadCommands loads the custom commands. It does IO, so call it from a
-// command.
+// loadCommands loads the custom commands through the workspace. It does IO,
+// so call it from a command.
 func loadCommands(com *common.Common) []commands.CustomCommand {
-	cmds, err := commands.LoadAllCommands(com.Config(), nil)
+	cmds, err := com.Workspace.CustomCommands()
 	if err != nil {
 		slog.Error("Failed to load custom commands", "error", err)
 	}

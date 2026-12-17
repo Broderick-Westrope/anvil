@@ -135,6 +135,12 @@ type (
 	userCommandsLoadedMsg struct {
 		Commands []commands.CustomCommand
 	}
+	// skillsLoadedMsg carries the skill states and builtin skills read at
+	// startup.
+	skillsLoadedMsg struct {
+		states  []*skills.SkillState
+		builtin []*skills.Skill
+	}
 	// mcpPromptsLoadedMsg is sent when mcp prompts are loaded.
 	mcpPromptsLoadedMsg struct {
 		Prompts []commands.MCPPrompt
@@ -310,7 +316,7 @@ type UI struct {
 	now func() time.Time
 
 	// lsp
-	lspStates map[string]app.LSPClientInfo
+	lspStates map[string]workspace.LSPClientInfo
 
 	// mcp
 	mcpStates         map[string]mcp.ClientInfo
@@ -318,7 +324,8 @@ type UI struct {
 	nextMCPAuthFlowID uint64
 
 	// skills
-	skillStates []*skills.SkillState
+	skillStates   []*skills.SkillState
+	builtinSkills []*skills.Skill
 
 	// sidebarLogo keeps a cached version of the sidebar sidebarLogo.
 	sidebarLogo string
@@ -477,10 +484,9 @@ func New(com *common.Common, initialSessionID string, continueLast bool) *UI {
 		completions:         comp,
 		attachments:         attachments,
 		todoSpinner:         todoSpinner,
-		lspStates:           make(map[string]app.LSPClientInfo),
+		lspStates:           make(map[string]workspace.LSPClientInfo),
 		mcpStates:           make(map[string]mcp.ClientInfo),
 		mcpAuthFlows:        make(map[string]*mcpAuthFlow),
-		skillStates:         skills.GetLatestStates(),
 		notifyBackend:       notification.NoopBackend{},
 		notifyWindowFocused: true,
 		initialSessionID:    initialSessionID,
@@ -558,8 +564,9 @@ func (m *UI) Init() tea.Cmd {
 	}
 	// load the user commands async
 	cmds = append(cmds, m.loadCustomCommands())
+	cmds = append(cmds, m.loadSkills)
 	// load initial LSP state
-	m.lspStates = app.GetLSPStates()
+	m.lspStates = m.com.Workspace.LSPGetStates()
 	// Load initial MCP state. Like skills and LSPs, MCP clients that
 	// connect during startup publish their state-changed events before
 	// this model subscribes, so without a seed the sidebar and MCP
@@ -651,7 +658,13 @@ func (m *UI) loadCustomCommands() tea.Cmd {
 
 // loadMCPrompts loads the MCP prompts asynchronously.
 func (m *UI) loadMCPrompts() tea.Msg {
-	return mcpPromptsLoadedMsg{Prompts: mcp.PromptCommands()}
+	return mcpPromptsLoadedMsg{Prompts: m.com.Workspace.MCPPromptCommands()}
+}
+
+// loadSkills reads the skill states and builtin skills, which may take a
+// call to the server.
+func (m *UI) loadSkills() tea.Msg {
+	return skillsLoadedMsg{states: m.com.Workspace.SkillStates(), builtin: m.com.Workspace.BuiltinSkills()}
 }
 
 // activeChat returns the currently visible Chat — the top of the drill stack,
@@ -1105,15 +1118,16 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// there is a number of things that could change the pills here so we want to re-render
 		m.renderPills()
 	case pubsub.Event[app.LSPEvent]:
-		m.lspStates = app.GetLSPStates()
+		m.lspStates = m.com.Workspace.LSPGetStates()
+	case pubsub.Event[workspace.CommandsChanged]:
+		cmds = append(cmds, m.loadCustomCommands(), m.loadMCPrompts)
+	case skillsLoadedMsg:
+		m.skillStates = msg.states
+		m.builtinSkills = msg.builtin
+		m.slashAC.SetItems(m.buildSlashACItems())
 	case pubsub.Event[skills.Event]:
-		// NOTE: msg.Payload.States contains only user-discovered states
-		// (not builtins). The initial seed in New() includes both builtin
-		// and user states via Workspace.SkillStates(). This event
-		// currently fires before the subscription is wired (the original
-		// timing bug this branch fixes), so it is effectively dropped.
-		// If the pubsub timing is ever fixed upstream, this handler
-		// should merge with builtins rather than blindly replacing.
+		// The states are the discovered ones; builtin skills are kept
+		// apart in m.builtinSkills, so replacing them loses nothing.
 		m.skillStates = msg.Payload.States
 		m.slashAC.SetItems(m.buildSlashACItems())
 	case pubsub.Event[mcp.Event]:

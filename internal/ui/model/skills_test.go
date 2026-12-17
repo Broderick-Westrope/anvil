@@ -10,52 +10,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSkillStatusItemsIncludesBuiltinSkills verifies sidebar skills include
-// both runtime-discovered skill states and builtin skills that may not have
-// emitted a SkillState event yet.
-func TestSkillStatusItemsIncludesBuiltinSkills(t *testing.T) {
+// The sidebar lists the workspace's discovered skills and its builtin
+// skills, which may not have a state yet, both read through the workspace.
+func TestSkillStatusItemsListTheWorkspacesSkillsAndBuiltins(t *testing.T) {
 	t.Parallel()
 
-	st := uistyles.TokyoNight()
-	ui := &UI{
-		com: &common.Common{Styles: &st},
-		skillStates: []*skills.SkillState{
-			{Name: "go-doc", Path: "/tmp/go-doc/SKILL.md", State: skills.StateNormal},
-		},
+	f := newUIFixture(t)
+	f.ws.skillStates = []*skills.SkillState{
+		{Name: "go-doc", Path: "/tmp/go-doc/SKILL.md", State: skills.StateNormal},
+		{Name: "broken", Path: "/tmp/broken/SKILL.md", State: skills.StateError},
 	}
+	f.ws.builtin = []*skills.Skill{{Name: "jq"}, {Name: "go-doc"}}
+	f.run(f.u.loadSkills)
 
-	items := ui.skillStatusItems()
-	require.NotEmpty(t, items)
-
-	var hasGoDoc bool
-	for _, item := range items {
-		if item.title == st.Resource.Name.Render("go-doc") {
-			hasGoDoc = true
-			break
-		}
+	st := f.u.com.Styles
+	var got []skillStatusItem
+	for _, item := range f.u.skillStatusItems() {
+		got = append(got, skillStatusItem{icon: item.icon, name: item.name})
 	}
-	require.True(t, hasGoDoc)
-
-	builtinSkills := skills.DiscoverBuiltin()
-	require.NotEmpty(t, builtinSkills)
-
-	var hasBuiltin bool
-	for _, skill := range builtinSkills {
-		if skill.Name == "go-doc" {
-			continue
-		}
-		expected := st.Resource.Name.Render(skill.Name)
-		for _, item := range items {
-			if item.title == expected {
-				hasBuiltin = true
-				break
-			}
-		}
-		if hasBuiltin {
-			break
-		}
-	}
-	require.True(t, hasBuiltin)
+	require.Equal(t, []skillStatusItem{
+		{icon: st.Resource.ErrorIcon.String(), name: "broken"},
+		{icon: st.Resource.OnlineIcon.String(), name: "go-doc"},
+		{icon: st.Resource.OnlineIcon.String(), name: "jq"},
+	}, got)
 }
 
 func TestSkillStatusItemsExcludesDisabledSkills(t *testing.T) {
