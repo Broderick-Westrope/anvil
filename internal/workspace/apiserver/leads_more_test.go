@@ -101,3 +101,13 @@ func TestQuestionListNeedsAPositiveLimit(t *testing.T) {
 	_, err = c.Call(t.Context(), "question.list", map[string]any{"limit": 1}, nil)
 	require.NoError(t, err)
 }
+
+func TestQuestionListRefusesUnknownFilters(t *testing.T) {
+	h := startChief(t)
+	c := h.client("gui")
+
+	_, err := c.Call(t.Context(), "question.list", map[string]any{"limit": 1, "chief_verdict": "answer"}, nil)
+	requireReason(t, err, api.ReasonBadRequest)
+	_, err = c.Call(t.Context(), "question.list", map[string]any{"limit": 1, "state": "closed"}, nil)
+	requireReason(t, err, api.ReasonBadRequest)
+}

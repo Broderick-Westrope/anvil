@@ -275,15 +275,6 @@ type MCPChanged struct {
 	Resources int    `json:"resources"`
 }
 
-// LSPChanged reports a language server's state or diagnostics changing.
-type LSPChanged struct {
-	Kind            string `json:"kind"`
-	Name            string `json:"name"`
-	State           string `json:"state"`
-	Error           string `json:"error,omitempty"`
-	DiagnosticCount int    `json:"diagnostic_count"`
-}
-
 // SkillState is a skill file's latest discovery status.
 type SkillState struct {
 	Name  string `json:"name"`

@@ -38,6 +38,8 @@ var sentinels = []struct {
 	{api.ReasonSteerReadOnly, agent.ErrSteerReadOnly},
 	{api.ReasonChiefWindow, workspace.ErrChiefWindowSessions},
 	{api.ReasonNotFound, session.ErrQuestionNotFound},
+	{api.ReasonBadRequest, session.ErrQuestionListLimit},
+	{api.ReasonBadRequest, session.ErrUsageRange},
 }
 
 // Error converts an error from the workspace into a wire error.

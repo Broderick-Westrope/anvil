@@ -272,6 +272,12 @@ func (s *Server) providerTest(_ context.Context, _ *callContext, p providerTestP
 		pc.APIKey = p.APIKey
 	}
 	resolver := s.ws.Resolver()
+	// Resolved once: a key template may run a command, such as a
+	// password manager's.
+	key, rerr := resolver.ResolveValue(pc.APIKey)
+	if rerr == nil {
+		pc.APIKey = key
+	}
 	err := pc.TestConnection(resolver)
 	if err == nil {
 		return api.ProviderTestResult{OK: true}, nil
@@ -279,7 +285,7 @@ func (s *Server) providerTest(_ context.Context, _ *callContext, p providerTestP
 	msg := err.Error()
 	// Some probes carry the key in their URL, which a failed request
 	// quotes.
-	if key, rerr := resolver.ResolveValue(pc.APIKey); rerr == nil && key != "" {
+	if rerr == nil && key != "" {
 		msg = strings.ReplaceAll(msg, key, "[key]")
 		msg = strings.ReplaceAll(msg, url.QueryEscape(key), "[key]")
 	}

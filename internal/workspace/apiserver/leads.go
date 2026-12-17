@@ -3,6 +3,8 @@ package apiserver
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
@@ -195,11 +197,15 @@ type (
 )
 
 func (s *Server) questionList(ctx context.Context, _ *callContext, p questionListParams) ([]api.Question, error) {
-	if p.Limit <= 0 {
-		return nil, &api.Error{Reason: api.ReasonBadRequest, Message: "limit must be positive"}
+	state, verdict := session.QuestionState(p.State), session.ChiefVerdict(p.ChiefVerdict)
+	if !slices.Contains([]session.QuestionState{"", session.QuestionOpen, session.QuestionProposed, session.QuestionAnswered, session.QuestionDismissed}, state) {
+		return nil, &api.Error{Reason: api.ReasonBadRequest, Message: fmt.Sprintf("no question state %q", p.State)}
+	}
+	if !slices.Contains([]session.ChiefVerdict{session.ChiefVerdictNone, session.ChiefVerdictAnswered, session.ChiefVerdictProposed, session.ChiefVerdictDismissed}, verdict) {
+		return nil, &api.Error{Reason: api.ReasonBadRequest, Message: fmt.Sprintf("no chief verdict %q", p.ChiefVerdict)}
 	}
 	qs, err := s.app.Sessions.ListQuestions(ctx, session.QuestionFilter{
-		ChiefSessionID: p.ChiefSessionID, State: session.QuestionState(p.State), ChiefVerdict: session.ChiefVerdict(p.ChiefVerdict),
+		ChiefSessionID: p.ChiefSessionID, State: state, ChiefVerdict: verdict,
 		Since: p.Since, Limit: p.Limit,
 	})
 	if err != nil {
@@ -214,9 +220,6 @@ func (s *Server) questionList(ctx context.Context, _ *callContext, p questionLis
 
 func (s *Server) usageSummary(ctx context.Context, _ *callContext, p usageParams) (api.UsageSummary, error) {
 	u, err := s.app.Sessions.UsageSummary(ctx, p.From, p.To, p.ChiefSessionID)
-	if errors.Is(err, session.ErrUsageRange) {
-		return api.UsageSummary{}, &api.Error{Reason: api.ReasonBadRequest, Message: err.Error()}
-	}
 	if err != nil {
 		return api.UsageSummary{}, err
 	}
