@@ -16,26 +16,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
 
-func (w *Workspace) SaveSession(_ context.Context, _ session.Session) (session.Session, error) {
-	w.missing("SaveSession")
-	return session.Session{}, errNotCarried("SaveSession")
-}
-
-func (w *Workspace) RenameSession(_ context.Context, _ string, _ string, _ bool) error {
-	w.missing("RenameSession")
-	return errNotCarried("RenameSession")
-}
-
-func (w *Workspace) SetSessionPin(_ context.Context, _ string, _ bool, _ string) error {
-	w.missing("SetSessionPin")
-	return errNotCarried("SetSessionPin")
-}
-
-func (w *Workspace) DeleteSession(_ context.Context, _ string) error {
-	w.missing("DeleteSession")
-	return errNotCarried("DeleteSession")
-}
-
 func (w *Workspace) ListUserMessages(_ context.Context, _ string) ([]message.Message, error) {
 	w.missing("ListUserMessages")
 	return nil, errNotCarried("ListUserMessages")
