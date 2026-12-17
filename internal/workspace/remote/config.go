@@ -97,7 +97,7 @@ func (r attachedResolver) ResolveValue(value string) (string, error) {
 		return value, nil
 	}
 	var got api.ProviderHasKey
-	if err := r.w.readWithin(writeTimeout, "provider.has_key", map[string]any{"provider": providerID}, &got); err != nil {
+	if err := r.w.callWithin(r.w.deadlines.write, "provider.has_key", map[string]any{"provider": providerID}, &got); err != nil {
 		return "", err
 	}
 	if !got.HasKey {
@@ -109,8 +109,12 @@ func (r attachedResolver) ResolveValue(value string) (string, error) {
 var wireScopes = map[config.Scope]string{config.ScopeGlobal: "global", config.ScopeWorkspace: "workspace"}
 
 func (w *Workspace) configWrite(method string, params any) error {
+	return w.configWriteWithin(w.deadlines.write, method, params)
+}
+
+func (w *Workspace) configWriteWithin(timeout time.Duration, method string, params any) error {
 	var res api.ConfigWriteResult
-	if err := w.readWithin(writeTimeout, method, params, &res); err != nil {
+	if err := w.callWithin(timeout, method, params, &res); err != nil {
 		return err
 	}
 	st := &w.cfg
@@ -263,7 +267,7 @@ func (w *Workspace) MCPPromptCommands() []commands.MCPPrompt {
 func (w *Workspace) TestProviderAPIKey(provider catwalk.Provider, apiKey string) error {
 	var res api.ProviderTestResult
 	params := map[string]any{"provider": string(provider.ID), "api_key": apiKey}
-	if err := w.readWithin(writeTimeout, "provider.test", params, &res); err != nil {
+	if err := w.callWithin(w.deadlines.write, "provider.test", params, &res); err != nil {
 		return err
 	}
 	if !res.OK {

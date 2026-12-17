@@ -50,8 +50,9 @@ type Workspace struct {
 	transcript  *apiclient.Transcript
 	turns       map[string]chan error
 
-	cfg  configState
-	held heldState
+	cfg       configState
+	held      heldState
+	deadlines deadlines
 }
 
 // Attach connects to the instance described by info through c. store is
@@ -79,6 +80,7 @@ func Attach(ctx context.Context, c *apiclient.Client, store *config.ConfigStore)
 		held:        heldState{editHolds: map[string]string{}, dialogHolds: map[string]string{}},
 		live:        newLiveState(),
 		takenSteers: map[string]struct{}{},
+		deadlines:   defaultDeadlines,
 	}
 	var modes api.Modes
 	if _, err := c.Call(ctx, "modes.get", nil, &modes); err == nil {
@@ -93,23 +95,47 @@ func Attach(ctx context.Context, c *apiclient.Client, store *config.ConfigStore)
 // Info returns the attached instance's identity.
 func (w *Workspace) Info() api.Info { return w.info }
 
-// call makes a call and waits until the stream has applied its effects,
-// bounded by readYourWritesTimeout.
-// Calls the TUI makes from Update get a deadline, so a stuck server can't
-// freeze it: short for reads, longer for writes, which may rebuild an agent.
-const (
-	readTimeout  = 5 * time.Second
-	writeTimeout = 30 * time.Second
-)
+// deadlines bound the calls the TUI makes, mostly from Update, so a stuck
+// server can't freeze it.
+type deadlines struct {
+	read time.Duration
+	// write allows for a write that rebuilds an agent.
+	write time.Duration
+	// agent allows for a write that waits on an agent's model call, such as
+	// a compaction queued behind a running turn.
+	agent time.Duration
+	// mcpConnect allows for a write that connects an MCP server. The server
+	// gives each attempt the server's connect timeout (10s by default, 30s
+	// for OAuth, or as configured) plus a 5s auth probe, retries a transient
+	// failure once, then lists the server's tools and prompts.
+	mcpConnect time.Duration
+}
 
-// call makes a write and waits until the stream has applied its cursor. A
-// ctx with no deadline gets writeTimeout.
-func (w *Workspace) call(ctx context.Context, method string, params, result any) error {
-	if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, writeTimeout)
-		defer cancel()
+var defaultDeadlines = deadlines{
+	read:       5 * time.Second,
+	write:      30 * time.Second,
+	agent:      10 * time.Minute,
+	mcpConnect: 5 * time.Minute,
+}
+
+// promptMargin is how much longer than the server's own 30s bound an MCP
+// prompt fetch waits, so the server's error is the one the user sees.
+const promptMargin = 5 * time.Second
+
+// withDefaultDeadline gives ctx a deadline d away unless it has one.
+func withDefaultDeadline(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
 	}
+	return context.WithTimeout(ctx, d)
+}
+
+// call makes a write and waits until the stream has applied its cursor,
+// bounded by readYourWritesTimeout. A ctx with no deadline gets the write
+// deadline.
+func (w *Workspace) call(ctx context.Context, method string, params, result any) error {
+	ctx, cancel := withDefaultDeadline(ctx, w.deadlines.write)
+	defer cancel()
 	seq, err := w.c.Call(ctx, method, params, result)
 	if seq != "" {
 		w.waitApplied(seq)
@@ -117,14 +143,14 @@ func (w *Workspace) call(ctx context.Context, method string, params, result any)
 	return err
 }
 
-// read makes a read with readTimeout.
+// read makes a read with the read deadline.
 func (w *Workspace) read(method string, params, result any) error {
-	return w.readWithin(readTimeout, method, params, result)
+	return w.callWithin(w.deadlines.read, method, params, result)
 }
 
-// readWithin makes a read that may take up to timeout: one that resolves a
-// key template or asks an MCP server.
-func (w *Workspace) readWithin(timeout time.Duration, method string, params, result any) error {
+// callWithin makes a call that may take up to timeout without waiting for
+// its effects on the stream.
+func (w *Workspace) callWithin(timeout time.Duration, method string, params, result any) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	_, err := w.c.Call(ctx, method, params, result)

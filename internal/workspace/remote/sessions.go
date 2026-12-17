@@ -94,10 +94,14 @@ func (w *Workspace) WriteMetadataEntry(ctx context.Context, sessionID string, pa
 }
 
 func (w *Workspace) AgentRegenerateTitle(ctx context.Context, sessionID string) error {
+	ctx, cancel := withDefaultDeadline(ctx, w.deadlines.agent)
+	defer cancel()
 	return w.call(ctx, "session.regenerate_title", map[string]any{"id": sessionID}, nil)
 }
 
 func (w *Workspace) AgentSummarize(ctx context.Context, sessionID string) error {
+	ctx, cancel := withDefaultDeadline(ctx, w.deadlines.agent)
+	defer cancel()
 	return w.call(ctx, "session.compact", map[string]any{"id": sessionID}, nil)
 }
 

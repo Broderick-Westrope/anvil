@@ -16,6 +16,8 @@ import (
 )
 
 func (w *Workspace) mcpRefresh(ctx context.Context, name, what string) {
+	ctx, cancel := withDefaultDeadline(ctx, w.deadlines.mcpConnect)
+	defer cancel()
 	if err := w.call(ctx, "mcp.refresh", map[string]any{"name": name, "what": what}, nil); err != nil {
 		slog.Warn("Failed to refresh an attached MCP server", "name", name, "what", what, "error", err)
 	}
@@ -69,20 +71,21 @@ func (w *Workspace) ReadMCPResource(ctx context.Context, name, uri string) ([]wo
 	return out, nil
 }
 
-// GetMCPPrompt leaves the timeout to the server, which allows 30s.
+// GetMCPPrompt waits a little longer than the server's 30s bound on the
+// fetch, so a slow MCP server fails with the server's error.
 func (w *Workspace) GetMCPPrompt(clientID, promptID string, args map[string]string) (string, error) {
 	var got struct {
 		Text string `json:"text"`
 	}
 	params := map[string]any{"client_id": clientID, "prompt_id": promptID, "args": args}
-	if err := w.readWithin(writeTimeout, "mcp.prompt_get", params, &got); err != nil {
+	if err := w.callWithin(w.deadlines.write+promptMargin, "mcp.prompt_get", params, &got); err != nil {
 		return "", err
 	}
 	return got.Text, nil
 }
 
-func (w *Workspace) mcpWrite(method string, params any) error {
-	if err := w.configWrite(method, params); err != nil {
+func (w *Workspace) mcpWrite(timeout time.Duration, method string, params any) error {
+	if err := w.configWriteWithin(timeout, method, params); err != nil {
 		return err
 	}
 	st := &w.cfg
@@ -95,19 +98,19 @@ func (w *Workspace) mcpWrite(method string, params any) error {
 }
 
 func (w *Workspace) EnableDockerMCP(context.Context) error {
-	return w.mcpWrite("mcp.docker_set", map[string]any{"enabled": true})
+	return w.mcpWrite(w.deadlines.mcpConnect, "mcp.docker_set", map[string]any{"enabled": true})
 }
 
 func (w *Workspace) DisableDockerMCP() error {
-	return w.mcpWrite("mcp.docker_set", map[string]any{"enabled": false})
+	return w.mcpWrite(w.deadlines.write, "mcp.docker_set", map[string]any{"enabled": false})
 }
 
 func (w *Workspace) EnableMCP(_ context.Context, name string) error {
-	return w.mcpWrite("mcp.set_enabled", map[string]any{"name": name, "enabled": true})
+	return w.mcpWrite(w.deadlines.mcpConnect, "mcp.set_enabled", map[string]any{"name": name, "enabled": true})
 }
 
 func (w *Workspace) DisableMCP(name string) error {
-	return w.mcpWrite("mcp.set_enabled", map[string]any{"name": name, "enabled": false})
+	return w.mcpWrite(w.deadlines.write, "mcp.set_enabled", map[string]any{"name": name, "enabled": false})
 }
 
 // MCPAuthenticate runs the flow on the server, which opens the browser on

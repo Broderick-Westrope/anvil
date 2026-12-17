@@ -97,6 +97,7 @@ type fakeServer struct {
 	seqs    map[string]string
 	after   map[string]func()
 	stalled map[string]bool
+	delays  map[string]time.Duration
 	calls   []recordedCall
 	events  []api.Event
 	drops   int
@@ -115,6 +116,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 		errs:    map[string]*api.Error{},
 		seqs:    map[string]string{},
 		after:   map[string]func(){},
+		delays:  map[string]time.Duration{},
 		changed: make(chan struct{}),
 	}
 	l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", f.socket)
@@ -150,8 +152,6 @@ func (f *fakeServer) heal(method string) {
 	delete(f.errs, method)
 }
 
-// respondAt makes method answer with cursor seq, and run after once it has
-// answered, as a server whose events reach the stream late.
 // stall makes calls to method hang until the caller gives up.
 func (f *fakeServer) stall(method string) {
 	f.mu.Lock()
@@ -162,6 +162,15 @@ func (f *fakeServer) stall(method string) {
 	f.stalled[method] = true
 }
 
+// delay makes method answer only after d, as a slow server does.
+func (f *fakeServer) delay(method string, d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.delays[method] = d
+}
+
+// respondAt makes method answer with cursor seq, and run after once it has
+// answered, as a server whose events reach the stream late.
 func (f *fakeServer) respondAt(method, seq string, after func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -233,9 +242,15 @@ func (f *fakeServer) serveCall(w http.ResponseWriter, r *http.Request) {
 	}
 	after := f.after[method]
 	stalled := f.stalled[method]
+	delay := f.delays[method]
 	f.mu.Unlock()
 	if stalled {
 		<-r.Context().Done()
+		return
+	}
+	select {
+	case <-time.After(delay):
+	case <-r.Context().Done():
 		return
 	}
 	_ = json.NewEncoder(w).Encode(resp)
