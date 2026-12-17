@@ -50,8 +50,8 @@ type Workspace struct {
 	transcript  *apiclient.Transcript
 	turns       map[string]chan error
 
-	cfg     configState
-	plainSt plainState
+	cfg  configState
+	held heldState
 }
 
 // Attach connects to the instance described by info through c. store is
@@ -76,7 +76,7 @@ func Attach(ctx context.Context, c *apiclient.Client, store *config.ConfigStore)
 		queues:      map[string]api.Queue{},
 		transcript:  apiclient.NewTranscript(nil),
 		turns:       map[string]chan error{},
-		plainSt:     plainState{editHolds: map[string]string{}, dialogHolds: map[string]string{}},
+		held:        heldState{editHolds: map[string]string{}, dialogHolds: map[string]string{}},
 		live:        newLiveState(),
 		takenSteers: map[string]struct{}{},
 	}

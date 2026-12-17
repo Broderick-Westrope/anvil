@@ -226,3 +226,11 @@ func TestAnswerLeadQuestionReportsAFailedCall(t *testing.T) {
 	require.ErrorContains(t, err, "resolved")
 	require.Zero(t, sentAt)
 }
+
+func TestDefaultSmallModelIsTheServersAnswer(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.result("model.default_small", config.SelectedModel{Model: "mini", Provider: "openai"})
+
+	require.Equal(t, config.SelectedModel{Model: "mini", Provider: "openai"}, attach(t, f).GetDefaultSmallModel("openai"))
+}

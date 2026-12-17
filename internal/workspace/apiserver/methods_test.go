@@ -1,12 +1,35 @@
 package apiserver_test
 
 import (
+	"path/filepath"
 	"testing"
+	"time"
 
-	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAttachedHostReads(t *testing.T) {
+	h := start(t, false)
+	w := attachLive(t, h)
+	ctx := t.Context()
+
+	since := time.Now().Add(-time.Hour)
+	count, err := w.PermissionUnresolvedCount(ctx, since)
+	require.NoError(t, err)
+	wantCount, err := h.f.Workspace.PermissionUnresolvedCount(ctx, since)
+	require.NoError(t, err)
+	require.Equal(t, wantCount, count)
+	prompt, err := w.InitializePrompt()
+	require.NoError(t, err)
+	wantPrompt, err := h.f.Workspace.InitializePrompt()
+	require.NoError(t, err)
+	require.Equal(t, wantPrompt, prompt)
+	require.NotEmpty(t, prompt)
+
+	w.LSPStart(ctx, filepath.Join(h.f.Workspace.WorkingDir(), "main.go"))
+	w.LSPStopAll(ctx)
+}
 
 func TestPermissionUnresolvedCountCountsLoggedDecisions(t *testing.T) {
 	h := start(t, false)
@@ -23,14 +46,4 @@ func TestPermissionUnresolvedCountCountsLoggedDecisions(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, 2, got.Count)
-}
-
-func TestDisablingDockerMCPReturnsTheNewConfig(t *testing.T) {
-	h := start(t, false)
-
-	var res api.ConfigWriteResult
-	_, err := h.client("tui").Call(t.Context(), "mcp.docker_set", map[string]any{"enabled": false}, &res)
-	require.NoError(t, err)
-
-	require.NotEmpty(t, res.Config.Models, "the result carries the config after the write")
 }

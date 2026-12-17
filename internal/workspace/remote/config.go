@@ -280,3 +280,23 @@ func (w *Workspace) ActiveSkillByName(name string) *skills.Skill {
 	}
 	return apiconv.FromSkill(skill)
 }
+
+// GetDefaultSmallModel returns the zero model when the call fails, as the
+// signature leaves no room for an error.
+func (w *Workspace) GetDefaultSmallModel(providerID string) config.SelectedModel {
+	var got config.SelectedModel
+	if err := w.read("model.default_small", map[string]any{"provider": providerID}, &got); err != nil {
+		slog.Warn("Failed to read the attached default small model", "provider", providerID, "error", err)
+	}
+	return got
+}
+
+func (w *Workspace) InitializePrompt() (string, error) {
+	var got struct {
+		Prompt string `json:"prompt"`
+	}
+	if err := w.read("project.init_prompt", nil, &got); err != nil {
+		return "", err
+	}
+	return got.Prompt, nil
+}

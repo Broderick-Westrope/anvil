@@ -36,6 +36,9 @@ func (s *Server) configMethods() map[string]method {
 		"provider.test":           {fn: handle(s.providerTest)},
 		"config.reload":           {fn: handle(s.configReload), mutates: true},
 		"agent.init":              {fn: handle(s.agentInit), mutates: true},
+
+		"model.default_small": read(handle(s.modelDefaultSmall)),
+		"project.init_prompt": read(handle(s.projectInitPrompt)),
 	}
 }
 
@@ -346,4 +349,27 @@ func (s *Server) configProjection() api.Config {
 		docker = &available
 	}
 	return apiconv.Config(s.ws.Config(), triage, docker)
+}
+
+type (
+	defaultSmallParams struct {
+		Provider string `json:"provider"`
+	}
+	promptResult struct {
+		Prompt string `json:"prompt"`
+	}
+)
+
+func (s *Server) modelDefaultSmall(_ context.Context, _ *callContext, p defaultSmallParams) (config.SelectedModel, error) {
+	m := s.ws.GetDefaultSmallModel(p.Provider)
+	m.ProviderOptions = nil
+	return m, nil
+}
+
+func (s *Server) projectInitPrompt(context.Context, *callContext, empty) (promptResult, error) {
+	prompt, err := s.ws.InitializePrompt()
+	if err != nil {
+		return promptResult{}, err
+	}
+	return promptResult{Prompt: prompt}, nil
 }

@@ -77,6 +77,10 @@ type (
 		Scopes []string `json:"scopes"`
 	}
 	empty struct{}
+
+	textResult struct {
+		Text string `json:"text"`
+	}
 )
 
 func (s *Server) registerMethods() map[string]method {
@@ -100,6 +104,8 @@ func (s *Server) registerMethods() map[string]method {
 		"permission.answer": {fn: handle(s.permissionAnswer), mutates: true},
 		"modes.set":         {fn: handle(s.modesSet), mutates: true},
 		"client.presence":   {fn: handle(s.clientPresence)},
+
+		"permission.unresolved_count": read(handle(s.permissionUnresolvedCount)),
 	}
 }
 
@@ -317,4 +323,22 @@ func (c *creators) get(sessionID string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.by[sessionID]
+}
+
+type (
+	sinceParams struct {
+		// Since is Unix ms; 0 counts from the start.
+		Since int64 `json:"since"`
+	}
+	countResult struct {
+		Count int `json:"count"`
+	}
+)
+
+func (s *Server) permissionUnresolvedCount(ctx context.Context, _ *callContext, p sinceParams) (countResult, error) {
+	n, err := s.ws.PermissionUnresolvedCount(ctx, apiconv.FromUnixMillis(p.Since))
+	if err != nil {
+		return countResult{}, err
+	}
+	return countResult{Count: n}, nil
 }

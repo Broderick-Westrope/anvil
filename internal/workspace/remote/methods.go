@@ -413,3 +413,13 @@ func (w *Workspace) PermissionSetBouncerMode(mode permission.BouncerMode) {
 func (w *Workspace) WorkingDir() string { return w.info.Instance.WorkingDir }
 
 func (w *Workspace) Shutdown() {}
+
+func (w *Workspace) PermissionUnresolvedCount(ctx context.Context, since time.Time) (int, error) {
+	var got struct {
+		Count int `json:"count"`
+	}
+	if _, err := w.c.Call(ctx, "permission.unresolved_count", map[string]any{"since": apiconv.UnixMillis(since)}, &got); err != nil {
+		return 0, err
+	}
+	return got.Count, nil
+}

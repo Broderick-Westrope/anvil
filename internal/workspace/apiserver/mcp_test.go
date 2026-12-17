@@ -140,3 +140,13 @@ func TestMCPToggleRebuildsAndPublishesTheConfig(t *testing.T) {
 	require.Empty(t, res.RebuildError)
 	until(t, events, func(ev api.Event) bool { return ev.Type == api.EventMCPChanged })
 }
+
+func TestDisablingDockerMCPReturnsTheNewConfig(t *testing.T) {
+	h := start(t, false)
+
+	var res api.ConfigWriteResult
+	_, err := h.client("tui").Call(t.Context(), "mcp.docker_set", map[string]any{"enabled": false}, &res)
+	require.NoError(t, err)
+
+	require.NotEmpty(t, res.Config.Models, "the result carries the config after the write")
+}
