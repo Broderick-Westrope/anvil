@@ -45,9 +45,7 @@ func (s *Server) readRunningCalls() ([]api.SubagentCallChanged, map[string]bool)
 		call := api.SubagentCallChanged{
 			CallID: c.CallID, SessionID: c.ChildSessionID, ParentID: c.ParentSessionID,
 			State: string(session.SubagentCallRunning), Background: background[c.CallID],
-		}
-		if steers := s.ws.AgentSubagentQueuedMessages(c.ChildSessionID); len(steers) > 0 {
-			call.PendingSteers = apiconv.PendingSteers(steers)
+			PendingSteers: apiconv.PendingSteers(s.ws.AgentSubagentQueuedMessages(c.ChildSessionID)),
 		}
 		out = append(out, call)
 	}
@@ -83,10 +81,8 @@ func (s *Server) releaseOrphanedSteers() {
 		return
 	}
 	now := time.Now()
-	released := map[string]bool{}
 	for _, r := range ls.PendingReturnedSteers() {
-		if r.Client != "" && !released[r.Client] && !s.clients.connected(r.Client, s.quiet, now) {
-			released[r.Client] = true
+		if r.Client != agent.LocalClient && !s.clients.connected(r.Client, s.quiet, now) {
 			ls.ReleaseReturnedSteers(r.Client)
 		}
 	}
@@ -174,7 +170,7 @@ func (s *Server) steersAck(_ context.Context, call *callContext, p steersAckPara
 		return nil, &api.Error{Reason: api.ReasonBadRequest, Message: "acking returned steers needs a client ID: only their sender takes them"}
 	}
 	ls := s.liveState()
-	if ls == nil || len(p.IDs) == 0 {
+	if ls == nil {
 		return []api.SteersReturned{}, nil
 	}
 	taken := apiconv.SteersReturned(ls.AckReturnedSteers(p.RootSessionID, call.client, p.IDs))

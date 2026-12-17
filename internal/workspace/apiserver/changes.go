@@ -174,7 +174,7 @@ func (r changeReader) defaultBranch(ctx context.Context, top string) (remote, lo
 		return remote, remote
 	}
 	candidates := []string{"main", "master"}
-	if configured, err := r.git(ctx, top, "config", "init.defaultBranch"); err == nil && configured != "" {
+	if configured, err := r.git(ctx, top, "config", "init.defaultBranch"); err == nil {
 		candidates = append([]string{configured}, candidates...)
 	}
 	for _, b := range candidates {
@@ -229,7 +229,7 @@ func (r changeReader) files(ctx context.Context, top, compare string, paths []st
 		}
 	}
 	untrackedArgs := append([]string{"ls-files", "-z", "--others", "--exclude-standard", "--"}, paths...)
-	if out, err := r.git(ctx, top, untrackedArgs...); err == nil && out != "" {
+	if out, err := r.git(ctx, top, untrackedArgs...); err == nil {
 		for path := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
 			raw, err := os.ReadFile(filepath.Join(top, path))
 			if err != nil {
