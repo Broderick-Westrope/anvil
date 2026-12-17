@@ -221,7 +221,7 @@ func TestConnect_AppliesTheLeadLabelMigrationOutOfOrder(t *testing.T) {
 	dataDir := t.TempDir()
 	conn, err := openDB(filepath.Join(dataDir, "anvil.db"))
 	require.NoError(t, err)
-	const leadLabel = 20261217000000
+	const leadLabel = 20261217184500
 	require.NoError(t, goose.UpTo(conn, "migrations", leadLabel-1))
 	_, err = conn.ExecContext(t.Context(),
 		`INSERT INTO goose_db_version (version_id, is_applied) VALUES (?, 1)`, leadLabel+1)
