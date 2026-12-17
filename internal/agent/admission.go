@@ -153,9 +153,9 @@ type admission struct {
 	// pause, its dialog hold or its open edits changed, after the change
 	// and never under mu. It is guarded by mu and may be nil.
 	onQueue func(sessionID string)
-	// onTurn hears each turn end, or its queued item leave without
-	// running, after the change and never under mu. It is guarded by mu
-	// and may be nil.
+	// onTurn hears each turn start and end, or its queued item leave
+	// without running, after the change and never under mu. It is
+	// guarded by mu and may be nil.
 	onTurn   func(TurnEvent)
 	nextTurn int
 	// notes are the changes onQueue and onTurn haven't heard yet, in the

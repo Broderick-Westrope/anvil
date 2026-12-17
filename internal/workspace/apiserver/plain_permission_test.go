@@ -1,6 +1,7 @@
 package apiserver_test
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -16,7 +17,7 @@ func pendingPrompt(t *testing.T, h *harness, events <-chan api.Event) (api.Permi
 	result := prompt(t, h)
 	got := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventPermissionRequested })
 	var pending api.PermissionRequest
-	require.NoError(t, jsonUnmarshal(got[len(got)-1].Data, &pending))
+	require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &pending))
 	return pending, result
 }
 

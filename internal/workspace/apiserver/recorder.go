@@ -32,9 +32,9 @@ const maxMessageMemos = 4096
 // recorder turns what the app's services publish into journal entries. Its
 // taps run on the publisher's goroutine, so entries follow publish order.
 type recorder struct {
-	j       *journal.Journal
-	onLeads func(questionID int64)
-	onBusy  func(sessionID string, busy bool)
+	j         *journal.Journal
+	onDerived func(questionID int64)
+	onBusy    func(sessionID string, busy bool)
 
 	mu       sync.Mutex
 	messages map[string]messageMemo
@@ -109,14 +109,14 @@ func (r *recorder) record(typ string, class api.Class, scope, key string, data a
 	return r.j.Append(journal.Entry{Type: typ, Class: class, Scope: scope, Key: key, Data: raw})
 }
 
-func (r *recorder) leadsChanged(questionID int64) {
-	if r.onLeads != nil {
-		r.onLeads(questionID)
+func (r *recorder) derivedChanged(questionID int64) {
+	if r.onDerived != nil {
+		r.onDerived(questionID)
 	}
 }
 
 func (r *recorder) session(ev pubsub.Event[session.Session]) {
-	r.leadsChanged(0)
+	r.derivedChanged(0)
 	data := apiconv.Session(ev.Payload)
 	key := "session:" + ev.Payload.ID
 	switch ev.Type {
@@ -294,7 +294,7 @@ func (r *recorder) notification(ev pubsub.Event[notify.Notification]) {
 }
 
 func (r *recorder) busy(ev pubsub.Event[agent.SessionBusyChanged]) {
-	r.leadsChanged(0)
+	r.derivedChanged(0)
 	if r.onBusy != nil {
 		r.onBusy(ev.Payload.SessionID, ev.Payload.Busy)
 	}
@@ -302,7 +302,7 @@ func (r *recorder) busy(ev pubsub.Event[agent.SessionBusyChanged]) {
 
 func (r *recorder) subagentCall(ev pubsub.Event[agent.SubagentCallChanged]) {
 	c := ev.Payload
-	r.leadsChanged(0)
+	r.derivedChanged(0)
 	r.recordCall(api.SubagentCallChanged{CallID: c.CallID, SessionID: c.SessionID, ParentID: c.ParentID, State: string(c.State)})
 }
 
@@ -341,12 +341,12 @@ func (r *recorder) forgetEndedCalls(leases map[string]bool) {
 }
 
 func (r *recorder) leadQuestion(ev pubsub.Event[agent.LeadQuestionChanged]) {
-	r.leadsChanged(ev.Payload.QuestionID)
+	r.derivedChanged(ev.Payload.QuestionID)
 }
 
 func (r *recorder) steersReturned(ev pubsub.Event[agent.SubagentSteersReturned]) {
 	s := ev.Payload
-	r.leadsChanged(0)
+	r.derivedChanged(0)
 	if ev.Type != pubsub.CreatedEvent {
 		return
 	}
@@ -360,7 +360,7 @@ func (r *recorder) mcp(ev pubsub.Event[mcp.Event]) {
 }
 
 func (r *recorder) lsp(pubsub.Event[app.LSPEvent]) {
-	r.leadsChanged(0)
+	r.derivedChanged(0)
 }
 
 func (r *recorder) skills(ev pubsub.Event[skills.Event]) {

@@ -1,6 +1,7 @@
 package apiserver_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -92,7 +93,7 @@ func TestConfigReloadPublishesCommands(t *testing.T) {
 	ev := got[len(got)-1]
 	require.Equal(t, "commands", ev.Key)
 	var cmds []api.Command
-	require.NoError(t, jsonUnmarshal(ev.Data, &cmds))
+	require.NoError(t, json.Unmarshal(ev.Data, &cmds))
 	require.Len(t, cmds, 1)
 	require.Equal(t, "Ship it", cmds[0].Description)
 }

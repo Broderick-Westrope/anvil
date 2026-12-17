@@ -32,13 +32,11 @@ type configState struct {
 	rebuildErr error
 }
 
-func (w *Workspace) configState() *configState { return &w.cfg }
-
 // Config returns the server's config projection, fetched on first use and
 // replaced by each write's result and each config.changed event. Fields
 // off the projection are empty, credentials included.
 func (w *Workspace) Config() *config.Config {
-	st := w.configState()
+	st := &w.cfg
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.cfg != nil {
@@ -54,7 +52,7 @@ func (w *Workspace) Config() *config.Config {
 }
 
 func (w *Workspace) setConfig(c api.Config) {
-	st := w.configState()
+	st := &w.cfg
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.cfg = attachedConfig(c)
@@ -113,7 +111,7 @@ func (w *Workspace) configWrite(method string, params any) error {
 	if _, err := w.c.Call(context.Background(), method, params, &res); err != nil {
 		return err
 	}
-	st := w.configState()
+	st := &w.cfg
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.cfg = attachedConfig(res.Config)
@@ -143,7 +141,7 @@ func (w *Workspace) UpdatePreferredModel(scope config.Scope, modelType config.Se
 // that needs it. It reports the last write's rebuild error, which is where
 // the UI looks for one.
 func (w *Workspace) UpdateAgentModel(context.Context) error {
-	st := w.configState()
+	st := &w.cfg
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return st.rebuildErr

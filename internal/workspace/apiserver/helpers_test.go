@@ -9,8 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func jsonUnmarshal(raw []byte, v any) error { return json.Unmarshal(raw, v) }
-
 func requireReason(t *testing.T, err error, reason string) {
 	t.Helper()
 	var wire *api.Error

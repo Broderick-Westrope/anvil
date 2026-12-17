@@ -1,6 +1,7 @@
 package apiserver_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -26,14 +27,14 @@ func TestTurnsStartAndFinishWithAnOutcome(t *testing.T) {
 	for _, ev := range got {
 		if ev.Type == api.EventTurnStarted {
 			var s api.TurnStarted
-			require.NoError(t, jsonUnmarshal(ev.Data, &s))
+			require.NoError(t, json.Unmarshal(ev.Data, &s))
 			started = &s
 		}
 	}
 	require.NotNil(t, started, "turn.started precedes turn.finished")
 	require.Equal(t, ticket.TurnID, started.TurnID)
 	var fin api.TurnFinished
-	require.NoError(t, jsonUnmarshal(got[len(got)-1].Data, &fin))
+	require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &fin))
 	require.Equal(t, api.OutcomeDone, fin.Outcome)
 }
 
@@ -53,7 +54,7 @@ func TestACancelledTurnFinishesCancelled(t *testing.T) {
 
 	got := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventTurnFinished })
 	var fin api.TurnFinished
-	require.NoError(t, jsonUnmarshal(got[len(got)-1].Data, &fin))
+	require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &fin))
 	require.Equal(t, api.OutcomeCancelled, fin.Outcome)
 }
 
@@ -77,7 +78,7 @@ func TestBusyStateCarriesTheTurnAndItsRunningStep(t *testing.T) {
 		if ev.Type != api.EventSessionBusy {
 			return false
 		}
-		require.NoError(t, jsonUnmarshal(ev.Data, &busy))
+		require.NoError(t, json.Unmarshal(ev.Data, &busy))
 		return busy.Busy && busy.RunningStepMessageID != ""
 	})
 	require.Equal(t, ticket.TurnID, busy.TurnID)
@@ -88,6 +89,6 @@ func TestBusyStateCarriesTheTurnAndItsRunningStep(t *testing.T) {
 	close(release)
 	until(t, events, func(ev api.Event) bool {
 		var b api.SessionBusy
-		return ev.Type == api.EventSessionBusy && jsonUnmarshal(ev.Data, &b) == nil && !b.Busy && b.RunningStepMessageID == ""
+		return ev.Type == api.EventSessionBusy && json.Unmarshal(ev.Data, &b) == nil && !b.Busy && b.RunningStepMessageID == ""
 	})
 }

@@ -17,8 +17,6 @@ type pendingRule struct {
 	patterns    []string
 }
 
-func (w *Workspace) plain() *plainState { return &w.plainSt }
-
 func (p *plainState) takeHold(holds map[string]string, sessionID string) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()

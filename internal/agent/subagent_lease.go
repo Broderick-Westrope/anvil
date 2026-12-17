@@ -337,6 +337,8 @@ func (l *subagentLease) finaliseOrTake() []message.InjectionContent {
 	return nil
 }
 
+// finalise marks the call finalising and returns the messages it never
+// delivered: steers go back to whoever sent them.
 func (l *subagentLease) finalise() []queuedInjection {
 	l.mu.Lock()
 	defer l.mu.Unlock()

@@ -114,18 +114,18 @@ func (w *Workspace) AgentEditQueued(sessionID, itemID string) (agent.QueuedInput
 	if err := w.call(context.Background(), "queue.edit", map[string]any{"session_id": sessionID, "item_id": itemID}, &got); err != nil {
 		return agent.QueuedInput{}, err
 	}
-	st := w.plain()
+	st := &w.plainSt
 	w.release(st.putHold(st.editHolds, sessionID, got.HoldID))
 	return apiconv.FromQueuedInput(got.Input), nil
 }
 
 func (w *Workspace) AgentEndQueueEdit(sessionID string) {
-	st := w.plain()
+	st := &w.plainSt
 	w.release(st.takeHold(st.editHolds, sessionID))
 }
 
 func (w *Workspace) AgentSetQueueDialogOpen(sessionID string, open bool) {
-	st := w.plain()
+	st := &w.plainSt
 	if !open {
 		w.release(st.takeHold(st.dialogHolds, sessionID))
 		return
@@ -370,7 +370,7 @@ func (w *Workspace) mcpWrite(method string, params any) error {
 	if err := w.configWrite(method, params); err != nil {
 		return err
 	}
-	st := w.configState()
+	st := &w.cfg
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.rebuildErr != nil {
@@ -462,7 +462,7 @@ func (w *Workspace) recordRule(rule pendingRule, inputPattern string, action con
 	if action != config.PermissionAllow {
 		return fmt.Errorf("only allow rules cross the anvil serve contract, not %q", action)
 	}
-	st := w.plain()
+	st := &w.plainSt
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if prev := st.rule; prev != nil && prev.decision == rule.decision && prev.sessionID == rule.sessionID &&
@@ -475,7 +475,7 @@ func (w *Workspace) recordRule(rule pendingRule, inputPattern string, action con
 }
 
 func (w *Workspace) grantAnswer(perm permission.PermissionRequest) map[string]any {
-	st := w.plain()
+	st := &w.plainSt
 	st.mu.Lock()
 	rule := st.rule
 	st.rule = nil

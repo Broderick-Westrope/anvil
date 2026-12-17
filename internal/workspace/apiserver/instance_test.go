@@ -27,7 +27,7 @@ func TestInstanceEntityFollowsBusy(t *testing.T) {
 	events := stream(t, c, []string{api.ScopeGlobal}, "")
 	got := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventSnapshot })
 	var snap api.Snapshot
-	require.NoError(t, jsonUnmarshal(got[len(got)-1].Data, &snap))
+	require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &snap))
 	inst := snap.Scopes[api.ScopeGlobal].Instance
 	require.NotNil(t, inst)
 	require.True(t, inst.Ready)
@@ -47,7 +47,7 @@ func TestInstanceEntityFollowsBusy(t *testing.T) {
 func instanceOf(t *testing.T, ev api.Event) api.InstanceState {
 	t.Helper()
 	var inst api.InstanceState
-	require.NoError(t, jsonUnmarshal(ev.Data, &inst))
+	require.NoError(t, json.Unmarshal(ev.Data, &inst))
 	return inst
 }
 

@@ -3,6 +3,7 @@ package apiserver_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -303,7 +304,7 @@ func TestAttachedBranchSummaries(t *testing.T) {
 			return false
 		}
 		var b api.BranchSummaryChanged
-		require.NoError(t, jsonUnmarshal(ev.Data, &b))
+		require.NoError(t, json.Unmarshal(ev.Data, &b))
 		return b.RunID == runID && b.State == "cancelled"
 	})
 

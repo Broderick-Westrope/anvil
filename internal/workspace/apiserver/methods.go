@@ -256,6 +256,10 @@ func (s *Server) permissionAnswer(_ context.Context, call *callContext, p permis
 	return res, nil
 }
 
+// ruleGrant returns what writes the answer's rule. Rules are written
+// before answering, as the TUI does, so the requester's retry sees them;
+// a losing answer may still have added one, the same outcome as the TUI's
+// grant racing a cancel.
 func (s *Server) ruleGrant(sessionID string, p permissionAnswerParams) func(string) error {
 	switch p.Decision {
 	case "allow_session":

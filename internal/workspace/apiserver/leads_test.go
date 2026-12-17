@@ -1,6 +1,7 @@
 package apiserver_test
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -53,7 +54,7 @@ func TestTheGlobalSnapshotCarriesLeads(t *testing.T) {
 	got := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventSnapshot })
 
 	var snap api.Snapshot
-	require.NoError(t, jsonUnmarshal(got[len(got)-1].Data, &snap))
+	require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &snap))
 	leads := snap.Scopes[api.ScopeGlobal].Leads
 	require.Len(t, leads, 1)
 	require.Equal(t, leadID, leads[0].SessionID)
@@ -73,7 +74,7 @@ func TestMarkingALeadViewedPublishesItSeen(t *testing.T) {
 			return false
 		}
 		var l api.Lead
-		require.NoError(t, jsonUnmarshal(ev.Data, &l))
+		require.NoError(t, json.Unmarshal(ev.Data, &l))
 		return l.SessionID == leadID && !l.Unseen && l.ViewedAt != 0
 	})
 }
@@ -139,6 +140,6 @@ func TestAClosingLeadIsPublishedClosed(t *testing.T) {
 
 	until(t, events, func(ev api.Event) bool {
 		var l api.Lead
-		return ev.Type == api.EventLeadChanged && jsonUnmarshal(ev.Data, &l) == nil && l.ClosedAt != 0
+		return ev.Type == api.EventLeadChanged && json.Unmarshal(ev.Data, &l) == nil && l.ClosedAt != 0
 	})
 }
