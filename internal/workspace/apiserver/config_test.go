@@ -122,6 +122,7 @@ func TestConfigSetRefusesKeysOffTheAllowList(t *testing.T) {
 		"other option":          "options.debug",
 		"dotted provider ID":    "providers.a.b.auth_mode",
 		"wildcard provider ID":  "providers.*.auth_mode",
+		"past auth mode":        "providers.anthropic.auth_mode.extra",
 		"unknown model type":    "recent_models.huge",
 		"mcp headers":           "mcp.svc.headers",
 		"selected model":        "models.large",
@@ -427,4 +428,66 @@ func TestAttachedDroppedConfigWritersFail(t *testing.T) {
 
 	require.ErrorIs(t, w.RemoveConfigField(config.ScopeGlobal, "options.debug"), remote.ErrDropped)
 	require.ErrorIs(t, w.RefreshOAuthToken(t.Context(), config.ScopeGlobal, "anthropic"), remote.ErrDropped)
+}
+
+func TestConfigSetRecentModelsKeepsTheFirstMatchingModelsOptions(t *testing.T) {
+	h := start(t, false)
+	h.f.Config.Config().RecentModels = map[config.SelectedModelType][]config.SelectedModel{
+		config.SelectedModelTypeLarge: {
+			{Provider: "anthropic", Model: "other", ProviderOptions: map[string]any{"budget": "other"}},
+			{Provider: "anthropic", Model: "claude-local", ProviderOptions: map[string]any{"budget": "first"}},
+			{Provider: "anthropic", Model: "claude-local", ProviderOptions: map[string]any{"budget": "second"}},
+		},
+	}
+
+	_, err := h.client("tui").Call(t.Context(), "config.set", map[string]any{
+		"scope": "global", "key": "recent_models.large", "value": []api.SelectedModel{{Provider: "anthropic", Model: "claude-local"}},
+	}, nil)
+	require.NoError(t, err)
+
+	got := h.f.Config.Config().RecentModels[config.SelectedModelTypeLarge]
+	require.Equal(t, []config.SelectedModel{{Provider: "anthropic", Model: "claude-local", ProviderOptions: map[string]any{"budget": "first"}}}, got)
+}
+
+func TestOnlyAWriteThatChangesTheModelRebuildsTheAgent(t *testing.T) {
+	h := start(t, false)
+	cfg := h.f.Config.Config()
+	large := cfg.Models[config.SelectedModelTypeLarge]
+	large.Model = "missing"
+	cfg.Models[config.SelectedModelTypeLarge] = large
+	require.Error(t, h.f.Workspace.UpdateAgentModel(t.Context()), "a rebuild now fails")
+
+	var res api.ConfigWriteResult
+	_, err := h.client("tui").Call(t.Context(), "config.set", map[string]any{"scope": "global", "key": "options.disable_notifications", "value": true}, &res)
+	require.NoError(t, err)
+	require.Empty(t, res.RebuildError, "a setting that doesn't touch the model doesn't rebuild")
+
+	_, err = h.client("tui").Call(t.Context(), "config.set", map[string]any{"scope": "global", "key": "providers.anthropic.auth_mode", "value": "api-key"}, &res)
+	require.NoError(t, err)
+	require.NotEmpty(t, res.RebuildError)
+}
+
+func TestProviderTestWithoutAKeyQuotesItsErrorAsIs(t *testing.T) {
+	h := start(t, false)
+	h.f.Config.Config().Providers.Set("gtest", config.ProviderConfig{ID: "gtest", Type: catwalk.TypeGoogle, BaseURL: "http://127.0.0.1:1"})
+
+	var res api.ProviderTestResult
+	_, err := h.client("tui").Call(t.Context(), "provider.test", map[string]any{"provider": "gtest"}, &res)
+	require.NoError(t, err)
+
+	require.False(t, res.OK)
+	require.NotEmpty(t, res.Error)
+	require.NotContains(t, res.Error, "[key]")
+}
+
+func TestProviderTestTriesTheFirstKnownProvider(t *testing.T) {
+	h := start(t, false)
+	known := h.f.Config.KnownProviders()
+	require.NotEmpty(t, known)
+	h.f.Config.Config().Providers.Del(string(known[0].ID))
+
+	var res api.ProviderTestResult
+	_, err := h.client("tui").Call(t.Context(), "provider.test", map[string]any{"provider": string(known[0].ID), "api_key": "k"}, &res)
+
+	require.NoError(t, err)
 }

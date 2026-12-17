@@ -109,3 +109,26 @@ func TestReviewRightAfterAStartFindsTheOwner(t *testing.T) {
 	require.NoError(t, err, "the owner is found without waiting for a background read")
 	require.Equal(t, leadID, got.SessionID)
 }
+
+func TestAReviewNeedsAWorktreeABranchAndComments(t *testing.T) {
+	h := startChief(t)
+	full := review(t.TempDir(), "feat/r", false)
+	tests := map[string]func(map[string]any){
+		"no worktree": func(p map[string]any) { p["worktree"] = "" },
+		"no branch":   func(p map[string]any) { p["branch"] = "" },
+		"no comments": func(p map[string]any) { p["comments"] = []map[string]any{} },
+	}
+	for name, without := range tests {
+		t.Run(name, func(t *testing.T) {
+			p := map[string]any{}
+			for k, v := range full {
+				p[k] = v
+			}
+			without(p)
+
+			_, err := h.client("revu").Call(t.Context(), "review.submit", p, nil)
+
+			requireReason(t, err, api.ReasonBadRequest)
+		})
+	}
+}
