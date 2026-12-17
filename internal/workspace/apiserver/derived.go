@@ -78,8 +78,15 @@ func (d *derived) publish(ctx context.Context) activity {
 	d.emit(api.EventInstanceChanged, api.ScopeGlobal, "instance", d.s.instance())
 	d.publishLeads(ctx)
 	calls := d.s.runningCalls()
+	running := map[string]struct{}{}
 	for _, c := range calls {
+		running["call:"+c.CallID] = struct{}{}
 		d.publishCall(c)
+	}
+	for key := range d.last {
+		if _, ok := running[key]; strings.HasPrefix(key, "call:") && !ok {
+			delete(d.last, key)
+		}
 	}
 	d.s.releaseOrphanedSteers()
 	d.publishKeyed("bg:", api.EventBackgroundTaskChanged, publishedSet(d.s.backgroundTasks(), func(t api.BackgroundTask) (string, string, any) {

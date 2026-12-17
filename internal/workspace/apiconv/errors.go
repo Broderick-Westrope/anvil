@@ -37,6 +37,7 @@ var sentinels = []struct {
 	{api.ReasonLeadOpenQuestions, agent.ErrLeadOpenQuestions},
 	{api.ReasonSteerReadOnly, agent.ErrSteerReadOnly},
 	{api.ReasonChiefWindow, workspace.ErrChiefWindowSessions},
+	{api.ReasonNotFound, session.ErrQuestionNotFound},
 }
 
 // Error converts an error from the workspace into a wire error.

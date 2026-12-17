@@ -1,8 +1,7 @@
 package apiconv
 
 import (
-	"encoding/json"
-
+	"charm.land/catwalk/pkg/catwalk"
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/lsp"
@@ -105,27 +104,15 @@ func FromLSPStateName(name string) lsp.ServerState {
 	return lsp.StateUnstarted
 }
 
-// AgentModel converts the large model, or nil when it can't be encoded.
+// AgentModel converts the large model through the same allow-listed
+// shapes the config projection uses.
 func AgentModel(m workspace.AgentModel) *api.AgentModel {
-	m.ModelCfg.ProviderOptions = nil
-	m.CatwalkCfg.Options.ProviderOptions = nil
-	selected, err := json.Marshal(m.ModelCfg)
-	if err != nil {
-		return nil
-	}
-	catwalk, err := json.Marshal(m.CatwalkCfg)
-	if err != nil {
-		return nil
-	}
-	return &api.AgentModel{Selected: selected, Catwalk: catwalk}
+	return &api.AgentModel{Selected: SelectedModel(m.ModelCfg), Catwalk: models([]catwalk.Model{m.CatwalkCfg})[0]}
 }
 
 func FromAgentModel(m *api.AgentModel) workspace.AgentModel {
-	var out workspace.AgentModel
 	if m == nil {
-		return out
+		return workspace.AgentModel{}
 	}
-	_ = json.Unmarshal(m.Selected, &out.ModelCfg)
-	_ = json.Unmarshal(m.Catwalk, &out.CatwalkCfg)
-	return out
+	return workspace.AgentModel{ModelCfg: FromSelectedModel(m.Selected), CatwalkCfg: fromModels([]api.Model{m.Catwalk})[0]}
 }

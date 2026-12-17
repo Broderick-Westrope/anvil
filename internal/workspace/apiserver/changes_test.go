@@ -360,3 +360,17 @@ func TestARepoWithoutARemoteHasNoPRAndNoPRError(t *testing.T) {
 	require.Empty(t, got[0].PRError)
 	require.Nil(t, got[0].PR)
 }
+
+func TestUntrackedFilesThatArentRegularAreNotRead(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	link := filepath.Join(clone, "zero.txt")
+	require.NoError(t, os.Symlink("/dev/zero", link))
+	kept := filepath.Join(clone, "kept.txt")
+	require.NoError(t, os.WriteFile(kept, []byte("a\n"), 0o644))
+	r := changeReader{git: runGit, gh: func(context.Context, string, ...string) (string, error) { return "", errNoPR }}
+
+	got := r.read(t.Context(), []string{link, kept})
+
+	require.Equal(t, []api.ChangedFile{{Path: "kept.txt", Added: 1}}, got[0].Files)
+}

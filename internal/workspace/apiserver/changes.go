@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -231,11 +232,11 @@ func (r changeReader) files(ctx context.Context, top, compare string, paths []st
 	untrackedArgs := append([]string{"ls-files", "-z", "--others", "--exclude-standard", "--"}, paths...)
 	if out, err := r.git(ctx, top, untrackedArgs...); err == nil {
 		for path := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
-			raw, err := os.ReadFile(filepath.Join(top, path))
+			lines, err := countLines(filepath.Join(top, path))
 			if err != nil {
 				continue
 			}
-			counted[path] = api.ChangedFile{Path: path, Added: bytes.Count(raw, []byte("\n"))}
+			counted[path] = api.ChangedFile{Path: path, Added: lines}
 		}
 	}
 	out := make([]api.ChangedFile, 0, len(counted))
@@ -310,4 +311,31 @@ func (r changeReader) pullRequest(ctx context.Context, top, branch string) (*api
 	return &api.PullRequest{
 		Number: pr.Number, URL: pr.URL, State: strings.ToLower(pr.State), Draft: pr.IsDraft, Base: pr.BaseRefName, Checks: checks,
 	}, nil
+}
+
+// untrackedReadLimit caps how much of one untracked file is read to count
+// its lines; a lead may have written anything there.
+const untrackedReadLimit = 8 << 20
+
+// countLines counts the newlines in a regular file's first
+// untrackedReadLimit bytes. Anything else (a symlink to /dev/zero, a
+// FIFO) is an error, so the chief never reads it.
+func countLines(path string) (int, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, fmt.Errorf("%s is not a regular file", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, untrackedReadLimit))
+	if err != nil {
+		return 0, err
+	}
+	return bytes.Count(raw, []byte("\n")), nil
 }

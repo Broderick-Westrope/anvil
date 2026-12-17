@@ -449,6 +449,6 @@ type ReviewResult struct {
 // AgentModel is the large model: the selection in config and the model's
 // catalogue entry, each as its own package encodes it.
 type AgentModel struct {
-	Selected json.RawMessage `json:"selected"`
-	Catwalk  json.RawMessage `json:"catwalk"`
+	Selected SelectedModel `json:"selected"`
+	Catwalk  Model         `json:"catwalk"`
 }

@@ -176,3 +176,11 @@ func TestTheChiefWindowRefusesNewSessionsWithItsOwnReason(t *testing.T) {
 
 	requireReason(t, err, api.ReasonChiefWindow)
 }
+
+func TestAnsweringAnUnknownQuestionIsNotFound(t *testing.T) {
+	h := startChief(t)
+
+	_, err := h.client("gui").Call(t.Context(), "question.answer", map[string]any{"id": 999, "text": "x"}, nil)
+
+	requireReason(t, err, api.ReasonNotFound)
+}
