@@ -802,7 +802,9 @@ func (q *Queries) ProposeAnswer(ctx context.Context, arg ProposeAnswerParams) (i
 }
 
 const returnAnswer = `-- name: ReturnAnswer :execrows
-UPDATE lead_questions SET answer = '', dismissal = 0, answer_sent_at = NULL
+UPDATE lead_questions SET answer = '', dismissal = 0, answer_sent_at = NULL,
+    chief_reason = CASE WHEN chief_verdict IN ('answered', 'dismissed') THEN '' ELSE chief_reason END,
+    chief_verdict = CASE WHEN chief_verdict IN ('answered', 'dismissed') THEN '' ELSE chief_verdict END
 WHERE id = ?1 AND state IN ('open', 'proposed') AND answer_sent_at = ?2
 `
 
@@ -811,6 +813,8 @@ type ReturnAnswerParams struct {
 	AnswerSentAt sql.NullInt64 `json:"answer_sent_at"`
 }
 
+// A returned answer or dismissal didn't settle the question, so its
+// verdict goes with it; a proposal stays the chief's first action.
 func (q *Queries) ReturnAnswer(ctx context.Context, arg ReturnAnswerParams) (int64, error) {
 	result, err := q.exec(ctx, q.returnAnswerStmt, returnAnswer, arg.ID, arg.AnswerSentAt)
 	if err != nil {

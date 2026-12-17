@@ -109,6 +109,8 @@ type Querier interface {
 	RecordFileRead(ctx context.Context, arg RecordFileReadParams) error
 	ReleaseBackgroundJobEvent(ctx context.Context, id string) error
 	RenameSession(ctx context.Context, arg RenameSessionParams) error
+	// A returned answer or dismissal didn't settle the question, so its
+	// verdict goes with it; a proposal stays the chief's first action.
 	ReturnAnswer(ctx context.Context, arg ReturnAnswerParams) (int64, error)
 	SessionDeletionBlockers(ctx context.Context, sessionID string) (SessionDeletionBlockersRow, error)
 	SetBackgroundJobStart(ctx context.Context, arg SetBackgroundJobStartParams) error

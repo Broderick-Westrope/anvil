@@ -75,7 +75,19 @@ func TestTheChiefsFirstActionIsItsVerdict(t *testing.T) {
 				}
 				return f.store.BeginDismissal(ctx, id, "moot", time.Unix(310, 0))
 			},
-			wantVerdict: session.ChiefVerdictAnswered, wantReason: "obvious",
+			wantVerdict: session.ChiefVerdictDismissed, wantReason: "moot",
+		},
+		"the chief's answer comes back and it proposes": {
+			act: func(ctx context.Context, f questionFixture, id int64) error {
+				if err := f.store.BeginChiefAnswer(ctx, id, "main", "obvious", time.Unix(300, 0)); err != nil {
+					return err
+				}
+				if _, err := f.store.ReturnAnswer(ctx, id, 300_000); err != nil {
+					return err
+				}
+				return f.store.ProposeAnswer(ctx, id, "dev", "ask Brodie")
+			},
+			wantVerdict: session.ChiefVerdictProposed, wantReason: "ask Brodie",
 		},
 		"a refused answer sets nothing": {
 			act: func(ctx context.Context, f questionFixture, id int64) error {

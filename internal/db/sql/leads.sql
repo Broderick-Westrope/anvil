@@ -174,7 +174,11 @@ UPDATE lead_questions SET state = CASE WHEN dismissal = 1 THEN 'dismissed' ELSE 
 WHERE id = sqlc.arg(id) AND state IN ('open', 'proposed') AND answer_sent_at = sqlc.arg(answer_sent_at);
 
 -- name: ReturnAnswer :execrows
-UPDATE lead_questions SET answer = '', dismissal = 0, answer_sent_at = NULL
+-- A returned answer or dismissal didn't settle the question, so its
+-- verdict goes with it; a proposal stays the chief's first action.
+UPDATE lead_questions SET answer = '', dismissal = 0, answer_sent_at = NULL,
+    chief_reason = CASE WHEN chief_verdict IN ('answered', 'dismissed') THEN '' ELSE chief_reason END,
+    chief_verdict = CASE WHEN chief_verdict IN ('answered', 'dismissed') THEN '' ELSE chief_verdict END
 WHERE id = sqlc.arg(id) AND state IN ('open', 'proposed') AND answer_sent_at = sqlc.arg(answer_sent_at);
 
 -- name: HoldQuestionWake :exec
