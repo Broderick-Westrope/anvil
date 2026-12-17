@@ -55,20 +55,28 @@ func run(ctx context.Context, dir, name string, args ...string) (string, error) 
 // read returns the changes in the worktrees holding files, the absolute
 // paths a lead wrote. Paths outside any worktree are skipped.
 func (r changeReader) read(ctx context.Context, files []string) []api.LeadChange {
+	byWorktree := r.worktrees(ctx, files)
+	worktrees := make([]string, 0, len(byWorktree))
+	for top := range byWorktree {
+		worktrees = append(worktrees, top)
+	}
+	slices.Sort(worktrees)
+	out := make([]api.LeadChange, 0, len(worktrees))
+	for _, top := range worktrees {
+		paths := byWorktree[top]
+		slices.Sort(paths)
+		out = append(out, r.change(ctx, top, paths))
+	}
+	return out
+}
+
+// worktrees groups files by the worktree holding them, as paths relative
+// to it. Files outside any worktree are left out.
+func (r changeReader) worktrees(ctx context.Context, files []string) map[string][]string {
 	byWorktree := map[string][]string{}
 	tops := map[string]string{}
 	for _, f := range files {
-		dir := filepath.Dir(f)
-		for {
-			if _, err := os.Stat(dir); err == nil {
-				break
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				break
-			}
-			dir = parent
-		}
+		dir := existingDir(f)
 		top, ok := tops[dir]
 		if !ok {
 			top = r.toplevel(ctx, dir)
@@ -85,18 +93,22 @@ func (r changeReader) read(ctx context.Context, files []string) []api.LeadChange
 			byWorktree[top] = append(byWorktree[top], rel)
 		}
 	}
-	worktrees := make([]string, 0, len(byWorktree))
-	for top := range byWorktree {
-		worktrees = append(worktrees, top)
+	return byWorktree
+}
+
+// existingDir is the deepest existing directory above path.
+func existingDir(path string) string {
+	dir := filepath.Dir(path)
+	for {
+		if _, err := os.Stat(dir); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return dir
+		}
+		dir = parent
 	}
-	slices.Sort(worktrees)
-	out := make([]api.LeadChange, 0, len(worktrees))
-	for _, top := range worktrees {
-		paths := byWorktree[top]
-		slices.Sort(paths)
-		out = append(out, r.change(ctx, top, paths))
-	}
-	return out
 }
 
 // toplevel returns the resolved root of the worktree holding dir, or ""
@@ -138,13 +150,10 @@ func (r changeReader) change(ctx context.Context, top string, paths []string) ap
 		}
 	}
 	c.Branch, _ = r.git(ctx, top, "symbolic-ref", "--short", "HEAD")
-	defaultBranch := ""
-	if head, err := r.git(ctx, top, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
-		defaultBranch = strings.TrimPrefix(head, "origin/")
-	}
-	c.OnDefaultBranch = defaultBranch != "" && c.Branch == defaultBranch
+	remoteDefault, localDefault := r.defaultBranch(ctx, top)
+	c.OnDefaultBranch = localDefault != "" && c.Branch == localDefault
 	c.PR = r.pullRequest(ctx, top, c.Branch)
-	c.Base = defaultBranch
+	c.Base = remoteDefault
 	if c.PR != nil && c.PR.Base != "" {
 		c.Base = c.PR.Base
 	}
@@ -161,6 +170,41 @@ func (r changeReader) change(ctx context.Context, top string, paths []string) ap
 	}
 	c.Files = r.files(ctx, top, compare, paths)
 	return c
+}
+
+// defaultBranch returns the remote's default branch, "" with no remote
+// default, and the branch that counts as default here: the remote's, else
+// init.defaultBranch, else main or master, whichever exists.
+func (r changeReader) defaultBranch(ctx context.Context, top string) (remote, local string) {
+	if head, err := r.git(ctx, top, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		remote = strings.TrimPrefix(head, "origin/")
+		return remote, remote
+	}
+	candidates := []string{"main", "master"}
+	if configured, err := r.git(ctx, top, "config", "init.defaultBranch"); err == nil && configured != "" {
+		candidates = append([]string{configured}, candidates...)
+	}
+	for _, b := range candidates {
+		if _, err := r.git(ctx, top, "rev-parse", "--verify", "--quiet", "refs/heads/"+b); err == nil {
+			return "", b
+		}
+	}
+	return "", ""
+}
+
+// routeKeys returns, per worktree holding files, only what review routing
+// matches on: worktree, branch and whether it's the default branch. It
+// runs no gh and counts no lines, so routing stays quick.
+func (r changeReader) routeKeys(ctx context.Context, files []string) []api.LeadChange {
+	var out []api.LeadChange
+	for top := range r.worktrees(ctx, files) {
+		c := api.LeadChange{Worktree: top}
+		c.Branch, _ = r.git(ctx, top, "symbolic-ref", "--short", "HEAD")
+		_, localDefault := r.defaultBranch(ctx, top)
+		c.OnDefaultBranch = localDefault != "" && c.Branch == localDefault
+		out = append(out, c)
+	}
+	return out
 }
 
 func countOf(out string, err error) *int {

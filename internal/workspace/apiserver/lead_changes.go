@@ -166,10 +166,10 @@ func (w *writtenWalk) call(messageID string, call message.ToolCall, dir string) 
 	}
 }
 
-// current returns l's changes as of its latest finished call, reading them
-// now when the last read is older, so a caller that routes by them never
-// acts on a read still under way.
-func (c *leadChanges) current(ctx context.Context, l api.Lead) []api.LeadChange {
+// routeKeys returns what review routing matches l on, from its cached
+// changes when they're up to date with its last finished call, else read
+// now without gh, so routing never waits on GitHub or a read under way.
+func (c *leadChanges) routeKeys(ctx context.Context, l api.Lead) []api.LeadChange {
 	c.mu.Lock()
 	e := c.entries[l.SessionID]
 	if e != nil && !e.readAt.IsZero() && e.finishedAt == l.FinishedAt {
@@ -178,13 +178,5 @@ func (c *leadChanges) current(ctx context.Context, l api.Lead) []api.LeadChange 
 		return changes
 	}
 	c.mu.Unlock()
-	changes := c.reader.read(ctx, c.s.writtenFiles(ctx, l.SessionID))
-	c.mu.Lock()
-	if e := c.entries[l.SessionID]; e != nil && !e.reading {
-		e.changes = changes
-		e.finishedAt = l.FinishedAt
-		e.readAt = time.Now()
-	}
-	c.mu.Unlock()
-	return changes
+	return c.reader.routeKeys(ctx, c.s.writtenFiles(ctx, l.SessionID))
 }

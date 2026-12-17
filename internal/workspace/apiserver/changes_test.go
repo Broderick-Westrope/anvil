@@ -103,3 +103,36 @@ func TestChangesSkipPathsOutsideARepo(t *testing.T) {
 
 	require.Empty(t, r.read(t.Context(), []string{filepath.Join(t.TempDir(), "x.go")}))
 }
+
+func TestChangesOnAnUnpushedRepoDefaultBranchAreFlagged(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "master")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "notes.md"), []byte("x\n"), 0o644))
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-q", "-m", "seed")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "notes.md"), []byte("y\n"), 0o644))
+	r := changeReader{git: runGit, gh: func(context.Context, string, ...string) (string, error) { return "", errNoPR }}
+
+	got := r.read(t.Context(), []string{filepath.Join(repo, "notes.md")})
+
+	require.Len(t, got, 1)
+	require.True(t, got[0].OnDefaultBranch, "a hub topic repo on master is never a review owner")
+	require.Empty(t, got[0].Base)
+}
+
+func TestRouteKeysSkipGitHub(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package d\n"), 0o644))
+	r := changeReader{git: runGit, gh: func(context.Context, string, ...string) (string, error) {
+		t.Error("routing must not ask gh")
+		return "", errNoPR
+	}}
+
+	got := r.routeKeys(t.Context(), []string{filepath.Join(clone, "a.go")})
+
+	require.Len(t, got, 1)
+	require.Equal(t, "feat/x", got[0].Branch)
+	require.False(t, got[0].OnDefaultBranch)
+}

@@ -77,7 +77,7 @@ func (s *Server) reviewOwner(ctx context.Context, chief, worktree, branch string
 	}
 	var owner api.Lead
 	for _, l := range leads {
-		for _, c := range s.changes.current(ctx, l) {
+		for _, c := range s.changes.routeKeys(ctx, l) {
 			if c.Worktree == worktree && c.Branch == branch && !c.OnDefaultBranch && l.StateSince >= owner.StateSince {
 				owner = l
 			}
