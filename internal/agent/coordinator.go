@@ -75,8 +75,9 @@ type QueueObservable interface {
 	SetQueueObserver(fn func(sessionID string))
 }
 
-// TurnObservable hears each turn end or its queued item drop, after the
-// session's busy and queue changes for it; a nil fn stops it.
+// TurnObservable hears each turn start, and each turn end or its queued
+// item drop after the session's busy and queue changes for it; a nil fn
+// stops it.
 type TurnObservable interface {
 	SetTurnObserver(fn func(TurnEvent))
 }

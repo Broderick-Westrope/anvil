@@ -238,7 +238,7 @@ All are `state` class: a later value replaces an earlier one per key. Fields are
 | `subagent_call` (`call:<id>`) | session (parent) | `state`, `background`, `pending_steers[]` while running, `updated_at`. Running calls are re-read every second, since queued steers have no event; an ended call is never republished running | coordinator |
 | `background_task` (`bg:<call_id>`) | global | as `agent.BackgroundTask`; `removed: true` once it stops | coordinator |
 | `lead` (`lead:<session_id>`) | global (unclosed only) | `chief_session_id`, `handle`, `title`, `label`, `display_state` (working, error, done, interrupted, idle, closed), `state_since`, `unseen`, `runs_elsewhere`, `current_activity {tool}?`, `cost`, `created_at`, `finished_at`, `viewed_at`, `closed_at`, `changes[]` (each with `pr_error?` when gh couldn't tell) | coordinator, session, changes refresher, 30s liveness sweep |
-| `question` (`question:<id>`) | global and lead's session | today's `LeadQuestion` plus `chief {verdict, reason}?` (verdict = the chief's first action) and `updated_at` | session (DB claim) |
+| `question` (`question:<id>`) | global | today's `LeadQuestion` plus `chief {verdict, reason}?` (verdict = the chief's first action) and `updated_at` | session (DB claim) |
 | `returned_steers` (`returned:<root_session_id>`) | session (root) | `root_session_id`, `items[{id, session_id, steers[], reason, client}]`; empty once taken | coordinator |
 | `branch_summary` (`branch_summary:<session_id>`) | session | `run_id`, `agent`, `state`, `summary_id`, `error?` | branch summaries |
 | `job` (`job:<id>`) | project | as `shell.JobInfo`, snake_case, plus `ancestor_session_ids`; `last_output_at` to 10s; `removed: true` once the manager drops it | shell manager |
@@ -281,7 +281,7 @@ Each type is listed once, with its class. Unknown types are skipped by clients.
 | `message.updated` | ordered if terminal, else state | session | spike |
 | `message.append` | append | session | spike |
 | `turn.started {session_id, turn_id, resumes?}` | ordered | session | new; `resumes` after a restart |
-| `turn.finished {session_id, turn_id, outcome, reason?, error?}` | ordered | session | `outcome` added: done, failed, cancelled, restarting. The spike's `reason` and `error` carry a failure. `restarting`, like `permission.resolved`'s `deferred`, is only sent once the upgrade design's drain is built; clients handle it from v1 |
+| `turn.finished {session_id, turn_id, outcome, reason?, error?}` | ordered | session | `outcome` added: done, failed, cancelled, restarting. The spike's `reason` and `error` carry a failure. `restarting`, like `permission.resolved`'s `deferred`, is only sent once the upgrade design's drain is built; clients handle it from v1. Until then `busy.resumes`, `busy.deferred_tool_call_ids` and `instance.draining` are reserved and always empty |
 | `queue.changed` | state | session | spike |
 | `queue.item_dropped {turn_id, reason}` | ordered | session | spike; `reason` adds `shutdown`, never for carried queues |
 | `permission.requested`, `permission.resolved` | ordered | global, session | spike; `resolved` gains the request ID, the winning client and `outcome` (`granted`, `denied`, `deferred` when a restart withdraws the prompt) |
@@ -290,7 +290,7 @@ Each type is listed once, with its class. Unknown types are skipped by clients.
 | `subagent_call.changed` | state | session (parent) | spike, now the full `subagent_call` entity |
 | `background_task.changed` | state | global | new, one entity per key |
 | `lead.changed` | state | global | new |
-| `lead_question.changed` | state | global, session | spike; carries the full `question` entity |
+| `lead_question.changed` | state | global | spike; carries the full `question` entity |
 | `returned_steers.changed` | state | session (root) | new, one entity per root; the `steers.returned` nudge stays for the TUI |
 | `branch_summary.changed` | state | session | spike |
 | `job.changed` | state | project | new, one entity per key |
