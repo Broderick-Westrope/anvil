@@ -236,6 +236,8 @@ func TestConnect_AppliesTheLeadLabelMigrationOutOfOrder(t *testing.T) {
 	require.NoError(t, Release(dataDir))
 }
 
+// Not parallel: openPooled adds each database to the package's pool, which
+// other tests reset.
 func TestConcurrentOpensMigrateOnce(t *testing.T) {
 	for range 5 {
 		dbPath := filepath.Join(t.TempDir(), "anvil.db")

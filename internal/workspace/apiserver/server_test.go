@@ -46,6 +46,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// A harness serves a branchfixture, which sets the environment with
+// t.Setenv and swaps http.DefaultTransport, so a test that builds one can't
+// call t.Parallel.
 type harness struct {
 	f       *branchfixture.Fixture
 	s       *apiserver.Server

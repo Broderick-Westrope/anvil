@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// newTestLeadChanges builds on a branchfixture, which sets the environment
+// with t.Setenv, so its tests can't call t.Parallel.
 func newTestLeadChanges(t *testing.T) *leadChanges {
 	t.Helper()
 	f := branchfixture.New(t)
