@@ -86,7 +86,8 @@ flowchart LR
 
 6. **Review from Revu.** `review.submit {worktree, branch, comments[{path, line, end_line?, body}], owner_only}` sends review comments to whoever owns that worktree and branch:
    - `path` is relative to the worktree root, and `line` and `end_line` are lines in the working-tree file.
-   - **The owner:** the lead with a change matching the worktree and branch. When several match, it's the one with the latest `state_since`.
+   - **The owner:** only while the worktree is on `branch` and that isn't the default branch, the lead whose session tree wrote a file in that exact worktree, matched by git toplevel, so a file in a linked worktree or submodule nested inside it doesn't count. When several did, it's the one with the greatest `state_since`, ties going to the later-listed.
+   - A worktree git can't read, or a transcript that can't be read, is an error, never `not_owner`, so `anvil review submit` never moves on to another chief.
    - **Delivery:** the comments are formatted as one message and delivered as `lead.message` would: a steer if the lead runs, else queued to its chief as "About @handle".
    - With no owning lead and `owner_only: false`, the comments go to this endpoint's chief session as a queued prompt.
    - Otherwise the call fails with `not_owner`.
