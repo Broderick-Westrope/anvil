@@ -183,7 +183,7 @@ Each method has one fate:
 | `DisableDockerMCP` | call | `mcp.docker_set {enabled: false}` | human |
 | `EnableMCP` | call | `mcp.set_enabled {name, enabled: true}` | human |
 | `DisableMCP` | call | `mcp.set_enabled {name, enabled: false}` | human |
-| `MCPAuthenticate` | call | `mcp.authenticate {name}`. The server opens the browser on its own host, and progress arrives as `mcp_auth.progress` events. A caller that isn't on the same host gets `same_host_required` | human |
+| `MCPAuthenticate` | call | `mcp.authenticate {name}`. The server opens the browser on its own host, and progress arrives as `mcp_auth.progress` events. v1 is same-host only (a Unix socket), so `same_host_required` waits for TCP | human |
 
 That makes 10 + 7 + 21 + 18 + 6 + 4 + 12 + 9 + 17 + 12 = 116.
 
@@ -288,15 +288,15 @@ Each type is listed once, with its class. Unknown types are skipped by clients.
 | `permission.reviewed` | state | global, session | spike |
 | `modes.changed`, `instance.changed` | state | global | `instance.changed` is new |
 | `subagent_call.changed` | state | session (parent) | spike, now the full `subagent_call` entity |
-| `background_task.changed`, `job.changed` | state | global (job: project) | new, one entity per key |
+| `background_task.changed` | state | global | new, one entity per key |
 | `lead.changed` | state | global | new |
 | `lead_question.changed` | state | global, session | spike; carries the full `question` entity |
 | `returned_steers.changed` | state | session (root) | new, one entity per root; the `steers.returned` nudge stays for the TUI |
 | `branch_summary.changed` | state | session | spike |
-| `job.changed` | state | project | new |
+| `job.changed` | state | project | new, one entity per key |
 | `mcp.changed`, `lsp.changed`, `skills.changed` | state | project | spike |
 | `commands.changed`, `config.changed` | state | project | new |
-| `mcp_auth.progress {name, stage, detail}` | state | project | new |
+| `mcp_auth.progress {name, stage}` (key `mcp_auth:<name>`) | state | project | new; no URL, since agents may read the stream |
 | `notification` | ordered | global | spike; clients of the contract ignore `run_failed` for a turn they saw finish |
 
 ## 5. Error reasons
@@ -309,6 +309,7 @@ New:
 |---|---|---|
 | `chief_window` | `session.create` in a chief window | `ErrChiefWindowSessions` |
 | `running_elsewhere` | `lead.close` when another live process runs the lead | `ErrRunningElsewhere` |
+| `steer_read_only` | Taking back or removing a steer someone else sent, or a chief follow-up | `ErrSteerReadOnly` |
 | `wrong_endpoint` | A lead or question call at an endpoint that doesn't hold the lead's chief | Replaces `ErrChiefReadOnly` and the wrapped not-found that `AnswerLeadQuestion` returns there today |
 | `restarting` | `turn.finished` outcome; `AgentRun` in the Go client | `ErrRestarting` |
 | `lead_running` | `lead.close` while the lead runs | the `lead_close` refusal |

@@ -2,11 +2,8 @@ package apiclient
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -15,25 +12,15 @@ import (
 
 // ChiefEndpoints lists the live listening instances that hold a chief.
 func ChiefEndpoints(dataDir string) ([]api.Endpoint, error) {
-	dir := filepath.Join(dataDir, "run")
-	entries, err := os.ReadDir(dir)
+	endpoints, err := liveEndpoints(dataDir)
 	if err != nil {
-		return nil, fmt.Errorf("no listening Anvil instances (%s): %w", dir, err)
+		return nil, err
 	}
 	var out []api.Endpoint
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".json") {
-			continue
+	for _, ep := range endpoints {
+		if len(ep.ChiefSessionIDs) > 0 {
+			out = append(out, ep)
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			continue
-		}
-		var ep api.Endpoint
-		if json.Unmarshal(raw, &ep) != nil || !alive(ep.PID) || len(ep.ChiefSessionIDs) == 0 {
-			continue
-		}
-		out = append(out, ep)
 	}
 	return out, nil
 }

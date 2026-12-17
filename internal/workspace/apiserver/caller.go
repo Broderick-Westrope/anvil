@@ -81,7 +81,9 @@ func callerOf(r *http.Request) caller {
 // one, which also covers orphans reparented to launchd or init). Anything
 // it can't determine counts as an agent, so the check fails closed. It
 // stops an agent accidentally or naively approving itself, not a
-// determined one running as the same user.
+// determined one running as the same user. An agent-looking peer with an
+// editor ancestor and no Anvil one is also marked editor, for the calls an
+// editor extension may make (review.submit).
 func (s *Server) classifyConn(c net.Conn) caller {
 	uc, ok := c.(*net.UnixConn)
 	if !ok {

@@ -186,28 +186,16 @@ func (c *Client) Events(ctx context.Context, scopes []string, since string, fn f
 // deepest that contains cwd. It fails when no instance or more than one
 // equally deep instance matches, rather than guess.
 func Discover(dataDir string, pid int, cwd string) (api.Endpoint, error) {
-	dir := filepath.Join(dataDir, "run")
-	entries, err := os.ReadDir(dir)
+	endpoints, err := liveEndpoints(dataDir)
 	if err != nil {
-		return api.Endpoint{}, fmt.Errorf("no listening Anvil instances (%s): %w", dir, err)
+		return api.Endpoint{}, err
 	}
 	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
 		cwd = resolved
 	}
 	var best []api.Endpoint
 	bestDepth := -1
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			continue
-		}
-		var ep api.Endpoint
-		if json.Unmarshal(raw, &ep) != nil || !alive(ep.PID) {
-			continue
-		}
+	for _, ep := range endpoints {
 		if pid != 0 {
 			if ep.PID == pid {
 				return ep, nil
@@ -243,4 +231,29 @@ func Discover(dataDir string, pid int, cwd string) (api.Endpoint, error) {
 		return api.Endpoint{}, fmt.Errorf("several listening instances contain %s (pids %s); pass --pid", cwd, strings.Join(pids, ", "))
 	}
 	return best[0], nil
+}
+
+// liveEndpoints reads the run files of the listening instances still alive.
+func liveEndpoints(dataDir string) ([]api.Endpoint, error) {
+	dir := filepath.Join(dataDir, "run")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("no listening Anvil instances (%s): %w", dir, err)
+	}
+	var out []api.Endpoint
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		var ep api.Endpoint
+		if json.Unmarshal(raw, &ep) != nil || !alive(ep.PID) {
+			continue
+		}
+		out = append(out, ep)
+	}
+	return out, nil
 }
