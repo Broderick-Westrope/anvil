@@ -176,8 +176,8 @@ func (s *Server) plainMethods() map[string]method {
 		"lsp.start":                   human(handle(s.lspStart)),
 		"project.init_prompt":         read(handle(s.projectInitPrompt)),
 
-		"mcp.refresh":       human(handle(s.mcpRefresh)),
-		"mcp.routes":        read(handle(s.mcpRoutes)),
+		"mcp.refresh": human(handle(s.mcpRefresh)),
+		"mcp.routes":  read(handle(s.mcpRoutes)),
 		// Reading resources and prompts calls MCP servers with the user's
 		// credentials, which an agent's own tool asks permission for.
 		"mcp.resource_read": human(handle(s.mcpResourceRead)),
