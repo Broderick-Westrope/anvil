@@ -167,21 +167,14 @@ type (
 	}
 )
 
-// questionList reads a chief's questions, newest first, from the shared
-// database; with no chief named, this process's.
+// questionList reads questions, newest first, from the shared database,
+// so every endpoint answers alike; with no chief named, every chief's.
 func (s *Server) questionList(ctx context.Context, _ *callContext, p questionListParams) ([]api.Question, error) {
-	chief := p.ChiefSessionID
-	if chief == "" {
-		chief = s.ws.ChiefSessionID()
-	}
-	if chief == "" {
-		return nil, &api.Error{Reason: api.ReasonBadRequest, Message: "name a chief_session_id; this process holds no chief"}
-	}
 	if p.Limit <= 0 {
 		return nil, &api.Error{Reason: api.ReasonBadRequest, Message: "limit must be positive"}
 	}
 	qs, err := s.app.Sessions.ListQuestions(ctx, session.QuestionFilter{
-		ChiefSessionID: chief, State: session.QuestionState(p.State), ChiefVerdict: session.ChiefVerdict(p.ChiefVerdict),
+		ChiefSessionID: p.ChiefSessionID, State: session.QuestionState(p.State), ChiefVerdict: session.ChiefVerdict(p.ChiefVerdict),
 		Since: p.Since, Limit: p.Limit,
 	})
 	if err != nil {

@@ -36,6 +36,9 @@ func TestQuestionListIsTheChiefsLedger(t *testing.T) {
 	require.NotNil(t, got[0].Chief)
 	require.Equal(t, "answered", got[0].Chief.Verdict)
 	require.Equal(t, "the repo uses main", got[0].Chief.Reason)
+
+	_, err = start(t, false).client("gui").Call(t.Context(), "question.list", map[string]any{"limit": 10}, &got)
+	require.NoError(t, err, "an endpoint without a chief reads the shared ledger too")
 }
 
 func TestUsageSummary(t *testing.T) {
