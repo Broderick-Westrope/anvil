@@ -94,7 +94,6 @@ func TestAttachedConfigIsTheServersProjection(t *testing.T) {
 	require.Empty(t, cfg.MCP["svc"].Headers)
 	require.NotNil(t, cfg.Options.TUI)
 	require.Equal(t, config.BranchSummaryAsk, cfg.Options.BranchSummaryOffer())
-	require.Empty(t, w.NotCarried())
 }
 
 func TestAttachedResolverAsksTheServerWhetherAKeyResolves(t *testing.T) {
@@ -218,7 +217,6 @@ func TestAttachedConfigWritesReachTheServer(t *testing.T) {
 		require.Equal(t, recent, cfg.RecentModels[config.SelectedModelTypeLarge])
 	}
 	requireReason(t, w.SetConfigField(config.ScopeGlobal, "options.debug", true), api.ReasonForbidden)
-	require.Empty(t, w.NotCarried())
 }
 
 func TestModelSetPreferredKeepsTheModelsProviderOptions(t *testing.T) {
@@ -276,7 +274,6 @@ func TestAttachedModelChangeReportsTheServersRebuildError(t *testing.T) {
 	require.Error(t, w.UpdateAgentModel(t.Context()))
 	require.NoError(t, w.UpdatePreferredModel(config.ScopeGlobal, config.SelectedModelTypeLarge, config.SelectedModel{Provider: "anthropic", Model: "claude-local"}))
 	require.NoError(t, w.UpdateAgentModel(t.Context()))
-	require.Empty(t, w.NotCarried())
 }
 
 func TestProviderSetCredentialStoresWithoutEchoing(t *testing.T) {
@@ -388,7 +385,6 @@ func TestAttachedSetProviderAPIKey(t *testing.T) {
 	require.NotNil(t, got.OAuthToken)
 
 	require.Error(t, w.SetProviderAPIKey(config.ScopeGlobal, "anthropic", 42))
-	require.Empty(t, w.NotCarried())
 }
 
 func TestConfigReloadReportsErrorsAsStrings(t *testing.T) {
@@ -416,7 +412,6 @@ func TestAttachedReloadConfigAndPlugins(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(filepath.Join(h.f.Config.WorkingDir(), "anvil.json"), []byte("{"), 0o600))
 	require.Error(t, w.ReloadConfigAndPlugins(t.Context()).ConfigErr)
-	require.Empty(t, w.NotCarried())
 }
 
 func TestAttachedPermissionLastTriage(t *testing.T) {
@@ -426,7 +421,6 @@ func TestAttachedPermissionLastTriage(t *testing.T) {
 	w := attach(t, h)
 
 	require.Equal(t, at, w.PermissionLastTriage())
-	require.Empty(t, w.NotCarried())
 }
 
 func TestAttachedDroppedConfigWritersFail(t *testing.T) {
@@ -435,5 +429,4 @@ func TestAttachedDroppedConfigWritersFail(t *testing.T) {
 
 	require.ErrorIs(t, w.RemoveConfigField(config.ScopeGlobal, "options.debug"), remote.ErrDropped)
 	require.ErrorIs(t, w.RefreshOAuthToken(t.Context(), config.ScopeGlobal, "anthropic"), remote.ErrDropped)
-	require.Empty(t, w.NotCarried())
 }

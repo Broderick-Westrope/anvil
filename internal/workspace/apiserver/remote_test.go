@@ -32,7 +32,6 @@ func TestAttachedChiefWindowReadsAndMarksLeads(t *testing.T) {
 	leads, err = w.ChiefLeads(t.Context(), chiefID)
 	require.NoError(t, err)
 	require.True(t, leads[0].EndSeen())
-	require.Empty(t, w.NotCarried())
 }
 
 func TestAttachedAnswerAtAnEndpointWithoutTheChief(t *testing.T) {

@@ -38,7 +38,6 @@ func TestReturnedSteersAckIsEmptyWithNothingReturned(t *testing.T) {
 	w := attach(t, h)
 
 	require.Empty(t, w.AgentTakeReturnedSteers("root"))
-	require.Empty(t, w.NotCarried())
 }
 
 func TestReloadPreviewListsQueuesAndJobs(t *testing.T) {

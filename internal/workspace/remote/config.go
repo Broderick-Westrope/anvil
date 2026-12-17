@@ -29,10 +29,6 @@ var ErrDropped = errors.New("dropped from the anvil serve contract")
 // server whether it resolves.
 const attachedKeyPrefix = "anvil-attached-key:"
 
-// configStates holds each attached workspace's copy of the server's
-// config, keyed by *Workspace.
-var configStates sync.Map
-
 // configState is an attached workspace's copy of the server's config.
 type configState struct {
 	mu  sync.Mutex
@@ -42,10 +38,7 @@ type configState struct {
 	rebuildErr error
 }
 
-func (w *Workspace) configState() *configState {
-	v, _ := configStates.LoadOrStore(w, &configState{})
-	return v.(*configState)
-}
+func (w *Workspace) configState() *configState { return &w.cfg }
 
 // Config returns the server's config projection, fetched on first use and
 // replaced by each write's result and each config.changed event. Fields

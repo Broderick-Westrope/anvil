@@ -69,7 +69,6 @@ func TestAttachedMCPCalls(t *testing.T) {
 	require.NoError(t, w.EnableMCP(ctx, "notes"))
 	state, _ = toolsmcp.GetState("notes")
 	require.Equal(t, toolsmcp.StateConnected, state.State)
-	require.Empty(t, w.NotCarried())
 }
 
 func TestMCPRefreshRefusesAnUnknownKind(t *testing.T) {
@@ -126,7 +125,6 @@ func TestAttachedMCPAuthenticateReportsServerProgress(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	require.Equal(t, []mcpauth.Stage{mcpauth.StageRegistering}, stages)
-	require.Empty(t, w.NotCarried())
 }
 
 func TestMCPToggleRebuildsAndPublishesTheConfig(t *testing.T) {

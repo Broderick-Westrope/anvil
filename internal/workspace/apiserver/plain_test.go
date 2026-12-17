@@ -59,7 +59,6 @@ func TestAttachedSessionWrites(t *testing.T) {
 	require.NoError(t, w.DeleteSession(ctx, sess.ID))
 	_, err = w.GetSession(ctx, sess.ID)
 	require.ErrorIs(t, err, sql.ErrNoRows)
-	require.Empty(t, w.NotCarried())
 }
 
 func TestAttachedMessageReadsAndWrites(t *testing.T) {
@@ -105,7 +104,6 @@ func TestAttachedMessageReadsAndWrites(t *testing.T) {
 	require.Len(t, path, 2)
 	require.Equal(t, message.MessageTypeThinkingLevelChange, path[1].MessageType)
 	require.Equal(t, message.ThinkingLevelChangeContent{ThinkingLevel: "high"}, path[1].Parts[0])
-	require.Empty(t, w.NotCarried())
 }
 
 func TestBranchPathCarriesACursor(t *testing.T) {
@@ -161,7 +159,6 @@ func TestAttachedQueueEditAndDialogHolds(t *testing.T) {
 	w.AgentEndQueueEdit(sess.ID)
 	require.Equal(t, 0, apiserver.HoldCount(h.s))
 	close(release)
-	require.Empty(t, w.NotCarried())
 }
 
 // runningChild starts a task call in a new session whose child blocks
@@ -219,7 +216,6 @@ func TestAttachedSubagentSteersAndCancel(t *testing.T) {
 
 	require.True(t, w.AgentCancelSubagent(child))
 	require.False(t, w.AgentCancelSubagent("no-such-child"))
-	require.Empty(t, w.NotCarried())
 }
 
 // chatted returns a session with one finished, titled turn.
@@ -275,7 +271,6 @@ func TestAttachedSessionAgentCalls(t *testing.T) {
 		}
 	}
 	require.True(t, compacted, "compacting stores the summary")
-	require.Empty(t, w.NotCarried())
 }
 
 func TestAttachedBranchSummaries(t *testing.T) {
@@ -338,7 +333,6 @@ func TestAttachedBranchSummaries(t *testing.T) {
 	require.NoError(t, w.AgentDiscardBranchSummary(ctx, sess.ID, unused.ID))
 	_, err = h.f.Messages.Get(h.f.Context, unused.ID)
 	require.ErrorIs(t, err, sql.ErrNoRows)
-	require.Empty(t, w.NotCarried())
 }
 
 func TestAttachedFileTracker(t *testing.T) {
@@ -359,7 +353,6 @@ func TestAttachedFileTracker(t *testing.T) {
 	files, err := w.FileTrackerListReadFiles(ctx, sess.ID)
 	require.NoError(t, err)
 	require.Equal(t, []string{path}, files)
-	require.Empty(t, w.NotCarried())
 }
 
 func TestAttachedHostReads(t *testing.T) {
@@ -382,7 +375,6 @@ func TestAttachedHostReads(t *testing.T) {
 
 	w.LSPStart(ctx, filepath.Join(h.f.Workspace.WorkingDir(), "main.go"))
 	w.LSPStopAll(ctx)
-	require.Empty(t, w.NotCarried())
 }
 
 func TestPlainWritesAreRefusedToAgents(t *testing.T) {

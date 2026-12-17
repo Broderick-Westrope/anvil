@@ -104,5 +104,4 @@ func TestAttachedAllowForSessionSendsTheDialogsPatterns(t *testing.T) {
 	require.True(t, res.Granted)
 	_, ok = requestNow(t, h, "cat secrets")
 	require.False(t, ok)
-	require.Empty(t, w.NotCarried())
 }

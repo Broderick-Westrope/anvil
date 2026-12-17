@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -411,8 +410,3 @@ func (w *Workspace) PermissionSetBouncerMode(mode permission.BouncerMode) {
 func (w *Workspace) WorkingDir() string { return w.info.Instance.WorkingDir }
 
 func (w *Workspace) Shutdown() {}
-
-// errNotCarried names the method in the error the TUI shows.
-func errNotCarried(method string) error {
-	return fmt.Errorf("%s: %w", method, ErrNotCarried)
-}

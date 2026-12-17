@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 
 	tea "charm.land/bubbletea/v2"
@@ -55,14 +54,8 @@ do nothing, and are listed when the TUI exits.`,
 		model := ui.New(common.DefaultCommon(ws), sessionID, false)
 		program := tea.NewProgram(model, tea.WithContext(cmd.Context()))
 		go ws.Subscribe(program)
-		_, runErr := program.Run()
-		if missing := ws.NotCarried(); len(missing) > 0 {
-			_, _ = fmt.Fprintf(os.Stderr, "Methods the TUI called that the contract doesn't carry yet (%d):\n", len(missing))
-			for _, m := range missing {
-				_, _ = fmt.Fprintf(os.Stderr, "  %s\n", m)
-			}
-		}
-		return runErr
+		_, err = program.Run()
+		return err
 	},
 }
 

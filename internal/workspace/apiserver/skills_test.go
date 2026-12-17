@@ -75,7 +75,6 @@ func TestAttachedSkills(t *testing.T) {
 	require.NotNil(t, jq)
 	require.Equal(t, h.f.Workspace.ActiveSkillByName("jq").Instructions, jq.Instructions)
 	require.Nil(t, w.ActiveSkillByName("nope"))
-	require.Empty(t, w.NotCarried())
 }
 
 func TestConfigReloadPublishesCommands(t *testing.T) {

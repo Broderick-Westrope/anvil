@@ -4,8 +4,7 @@ import "sync"
 
 // plainState is what the attached workspace remembers between calls for
 // the methods in plain.go: the holds it took and the rule a grant waits to
-// send. It lives beside Workspace, keyed by it, rather than in it, while
-// the struct is being changed by other work.
+// send.
 type plainState struct {
 	mu sync.Mutex
 	// editHolds and dialogHolds are the hold IDs this client took per
@@ -26,12 +25,7 @@ type pendingRule struct {
 	patterns    []string
 }
 
-var plainStates sync.Map
-
-func (w *Workspace) plain() *plainState {
-	st, _ := plainStates.LoadOrStore(w, &plainState{editHolds: map[string]string{}, dialogHolds: map[string]string{}})
-	return st.(*plainState)
-}
+func (w *Workspace) plain() *plainState { return &w.plainSt }
 
 // takeHold removes and returns the hold holds keeps for sessionID.
 func (p *plainState) takeHold(holds map[string]string, sessionID string) string {

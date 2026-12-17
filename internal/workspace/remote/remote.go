@@ -3,18 +3,13 @@
 // rebuilds the event types the TUI already handles from the event stream,
 // keeps the live state the TUI reads while drawing in a local store, and
 // turns commands into calls.
-//
-// It is a spike: methods the contract doesn't carry yet return zero values
-// or ErrNotCarried, and are listed by NotCarried.
 package remote
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
-	"sort"
 	"sync"
 	"time"
 
@@ -29,10 +24,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
-
-// ErrNotCarried is returned by Workspace methods the contract doesn't
-// carry yet.
-var ErrNotCarried = errors.New("not carried by the anvil serve contract yet")
 
 // readYourWritesTimeout bounds how long a call waits for its own effects
 // to arrive on the stream before returning anyway.
@@ -56,7 +47,8 @@ type Workspace struct {
 	transcript *apiclient.Transcript
 	turns      map[string]chan error
 
-	notCarried sync.Map
+	cfg     configState
+	plainSt plainState
 }
 
 // Attach connects to the instance described by info through c. store is
@@ -81,6 +73,7 @@ func Attach(ctx context.Context, c *apiclient.Client, store *config.ConfigStore)
 		queues:     map[string]api.Queue{},
 		transcript: apiclient.NewTranscript(nil),
 		turns:      map[string]chan error{},
+		plainSt:    plainState{editHolds: map[string]string{}, dialogHolds: map[string]string{}},
 	}
 	var modes api.Modes
 	if _, err := c.Call(ctx, "modes.get", nil, &modes); err == nil {
@@ -94,24 +87,6 @@ func Attach(ctx context.Context, c *apiclient.Client, store *config.ConfigStore)
 
 // Info returns the attached instance's identity.
 func (w *Workspace) Info() api.Info { return w.info }
-
-// NotCarried lists the Workspace methods called so far that the contract
-// doesn't carry, sorted.
-func (w *Workspace) NotCarried() []string {
-	var out []string
-	w.notCarried.Range(func(k, _ any) bool {
-		out = append(out, k.(string))
-		return true
-	})
-	sort.Strings(out)
-	return out
-}
-
-func (w *Workspace) missing(method string) {
-	if _, loaded := w.notCarried.LoadOrStore(method, true); !loaded {
-		slog.Warn("Attached workspace method not carried by the contract", "method", method)
-	}
-}
 
 // call makes a call and waits until the stream has applied its effects,
 // bounded by readYourWritesTimeout.
