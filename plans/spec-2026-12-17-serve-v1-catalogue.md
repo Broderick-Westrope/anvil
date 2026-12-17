@@ -329,10 +329,10 @@ New:
 | Report, roadblock 6 | `SubmitInput` during a drain | Upgrade design point 2: the drain queues admissions, and the queue is carried |
 | Report, roadblock 7 | Queues at shutdown get no `queue.item_dropped` | `reason: shutdown` for discarded work |
 | Inventory §5 | `app.GetLSPStates`, `app.LSPEvent`/`LSPClientInfo` types | `lsp` entity |
-| Inventory §5 | `mcp.PromptCommands`, `mcp.Resources`, MCP types | `commands` entity, `mcp.resource_read`, `mcp` entity |
+| Inventory §5 | `mcp.PromptCommands`, `mcp.Resources`, MCP types | `commands` entity (`Workspace.MCPPromptCommands`), `mcp.resource_read`, `mcp` entity. Still open: `@` completions list resources from `mcp.Resources`, and no call lists them |
 | Inventory §5 | `skills.GetLatestStates` | `skills` entity in the snapshot |
 | Inventory §5 | `commands.LoadAllCommands` (project and plugin dirs) | `commands` entity |
-| Inventory §5 | `config.Providers`, `HasSubscriptionLogin`, `GlobalConfigData` | fields in the config projection |
+| Inventory §5 | `config.Providers`, `HasSubscriptionLogin`, `GlobalConfigData` | `config.Providers`: fields in the config projection. `HasSubscriptionLogin` checks the provider ID only, so needs nothing. Still open: the API key dialog shows this host's `GlobalConfigData` path, which isn't in the projection |
 | Inventory §5 | `DockerMCPAvailabilityCached/Refresh` | `config.docker_mcp_available` in the projection; refreshed by `mcp.docker_set` |
 | Inventory §5 | `Config().SetupAgents()` | `agent.init` |
 | Inventory §5 | OAuth device and browser flows | Client runs the flow, then `provider.set_credential` |
