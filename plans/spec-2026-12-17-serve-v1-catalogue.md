@@ -104,7 +104,7 @@ Each method has one fate:
 | `AgentBranchSummaryRunning` | entity | `branch_summary` entity, `session` scope | read |
 | `AgentDiscardBranchSummary` | call | `branch_summary.discard {session_id, summary_id}` | human |
 | `AgentBranchSummarizers` | call | `branch_summary.agents` | read |
-| `AgentBranchWorthSummarizing` | call | `branch_summary.worth {session_id, from_leaf_id, target_id}` | read |
+| `AgentBranchWorthSummarizing` | call | `branch_summary.worth {from_leaf_id, target_id}` | read |
 
 ### Model and agent lifecycle (4)
 

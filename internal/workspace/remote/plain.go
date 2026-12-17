@@ -240,13 +240,10 @@ func (w *Workspace) AgentBranchSummarizers() []string {
 }
 
 func (w *Workspace) AgentBranchWorthSummarizing(ctx context.Context, fromLeaf, target string) (bool, error) {
-	w.mu.Lock()
-	sessionID := w.transcript.Messages[fromLeaf].SessionID
-	w.mu.Unlock()
 	var got struct {
 		Worth bool `json:"worth"`
 	}
-	params := map[string]any{"session_id": sessionID, "from_leaf_id": fromLeaf, "target_id": target}
+	params := map[string]any{"from_leaf_id": fromLeaf, "target_id": target}
 	if _, err := w.c.Call(ctx, "branch_summary.worth", params, &got); err != nil {
 		return false, err
 	}

@@ -77,7 +77,6 @@ type (
 		SummaryID string `json:"summary_id"`
 	}
 	branchWorthParams struct {
-		SessionID  string `json:"session_id"`
 		FromLeafID string `json:"from_leaf_id"`
 		TargetID   string `json:"target_id"`
 	}
