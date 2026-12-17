@@ -12,11 +12,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
 
-func (w *Workspace) UpdateAgentModel(_ context.Context) error {
-	w.missing("UpdateAgentModel")
-	return errNotCarried("UpdateAgentModel")
-}
-
 func (w *Workspace) InitOrchestratorAgent(_ context.Context) error {
 	w.missing("InitOrchestratorAgent")
 	return errNotCarried("InitOrchestratorAgent")
@@ -25,11 +20,6 @@ func (w *Workspace) InitOrchestratorAgent(_ context.Context) error {
 func (w *Workspace) PermissionLastTriage() time.Time {
 	w.missing("PermissionLastTriage")
 	return time.Time{}
-}
-
-func (w *Workspace) UpdatePreferredModel(_ config.Scope, _ config.SelectedModelType, _ config.SelectedModel) error {
-	w.missing("UpdatePreferredModel")
-	return errNotCarried("UpdatePreferredModel")
 }
 
 func (w *Workspace) SetProviderAPIKey(_ config.Scope, _ string, _ any) error {

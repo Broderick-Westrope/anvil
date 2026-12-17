@@ -144,3 +144,19 @@ func (w *Workspace) SetCompactMode(scope config.Scope, enabled bool) error {
 func (w *Workspace) SetTransparentBackground(scope config.Scope, enabled bool) error {
 	return w.SetConfigField(scope, "options.tui.transparent", enabled)
 }
+
+func (w *Workspace) UpdatePreferredModel(scope config.Scope, modelType config.SelectedModelType, model config.SelectedModel) error {
+	return w.configWrite("model.set_preferred", map[string]any{
+		"scope": wireScopes[scope], "type": string(modelType), "model": apiconv.SelectedModel(model),
+	})
+}
+
+// UpdateAgentModel rebuilds nothing: the server rebuilds after each write
+// that needs it. It reports the last write's rebuild error, which is where
+// the UI looks for one.
+func (w *Workspace) UpdateAgentModel(context.Context) error {
+	st := w.configState()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.rebuildErr
+}

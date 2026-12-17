@@ -187,7 +187,7 @@ func TestConfigSetWritesAndPublishesConfigChanged(t *testing.T) {
 
 func TestConfigWritesNeedAPerson(t *testing.T) {
 	h := start(t, true)
-	methods := []string{"config.set", "provider.has_key"}
+	methods := []string{"config.set", "model.set_preferred", "provider.has_key"}
 	for _, m := range methods {
 		t.Run(m, func(t *testing.T) {
 			_, err := h.client("agent").Call(t.Context(), m, map[string]any{}, nil)
@@ -213,5 +213,63 @@ func TestAttachedConfigWritesReachTheServer(t *testing.T) {
 		require.Equal(t, recent, cfg.RecentModels[config.SelectedModelTypeLarge])
 	}
 	requireReason(t, w.SetConfigField(config.ScopeGlobal, "options.debug", true), api.ReasonForbidden)
+	require.Empty(t, w.NotCarried())
+}
+
+func TestModelSetPreferredKeepsTheModelsProviderOptions(t *testing.T) {
+	h := start(t, false)
+	cfg := h.f.Config.Config()
+	large := cfg.Models[config.SelectedModelTypeLarge]
+	large.ProviderOptions = map[string]any{"budget": "high"}
+	cfg.Models[config.SelectedModelTypeLarge] = large
+
+	var res api.ConfigWriteResult
+	_, err := h.client("tui").Call(t.Context(), "model.set_preferred", map[string]any{
+		"scope": "global", "type": "large", "model": api.SelectedModel{Provider: "anthropic", Model: "claude-local", Think: true},
+	}, &res)
+	require.NoError(t, err)
+
+	got := h.f.Config.Config().Models[config.SelectedModelTypeLarge]
+	require.True(t, got.Think)
+	require.Equal(t, map[string]any{"budget": "high"}, got.ProviderOptions)
+	require.True(t, res.Config.Models["large"].Think)
+	require.Empty(t, res.RebuildError)
+}
+
+func TestModelSetPreferredRefusesAnUnknownType(t *testing.T) {
+	h := start(t, false)
+
+	_, err := h.client("tui").Call(t.Context(), "model.set_preferred", map[string]any{
+		"scope": "global", "type": "huge", "model": api.SelectedModel{Provider: "anthropic", Model: "claude-local"},
+	}, nil)
+
+	requireReason(t, err, api.ReasonBadRequest)
+}
+
+func TestConfigSetRecentModelsKeepsProviderOptions(t *testing.T) {
+	h := start(t, false)
+	h.f.Config.Config().RecentModels = map[config.SelectedModelType][]config.SelectedModel{
+		config.SelectedModelTypeLarge: {{Provider: "anthropic", Model: "claude-local", ProviderOptions: map[string]any{"budget": "high"}}},
+	}
+
+	_, err := h.client("tui").Call(t.Context(), "config.set", map[string]any{
+		"scope": "global", "key": "recent_models.large", "value": []api.SelectedModel{{Provider: "anthropic", Model: "claude-local", Think: true}},
+	}, nil)
+	require.NoError(t, err)
+
+	got := h.f.Config.Config().RecentModels[config.SelectedModelTypeLarge]
+	require.Equal(t, []config.SelectedModel{{Provider: "anthropic", Model: "claude-local", Think: true, ProviderOptions: map[string]any{"budget": "high"}}}, got)
+}
+
+func TestAttachedModelChangeReportsTheServersRebuildError(t *testing.T) {
+	h := start(t, false)
+	w := attach(t, h)
+
+	require.NoError(t, w.UpdatePreferredModel(config.ScopeGlobal, config.SelectedModelTypeLarge, config.SelectedModel{Provider: "anthropic", Model: "missing"}))
+
+	require.Equal(t, "missing", w.Config().Models[config.SelectedModelTypeLarge].Model)
+	require.Error(t, w.UpdateAgentModel(t.Context()))
+	require.NoError(t, w.UpdatePreferredModel(config.ScopeGlobal, config.SelectedModelTypeLarge, config.SelectedModel{Provider: "anthropic", Model: "claude-local"}))
+	require.NoError(t, w.UpdateAgentModel(t.Context()))
 	require.Empty(t, w.NotCarried())
 }

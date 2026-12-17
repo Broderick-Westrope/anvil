@@ -22,8 +22,9 @@ func (s *Server) configMethods() map[string]method {
 	return map[string]method{
 		"config.get": read(handle(s.configGet)),
 
-		"config.set":       {fn: handle(s.configSet), mutates: true},
-		"provider.has_key": {fn: handle(s.providerHasKey)},
+		"config.set":          {fn: handle(s.configSet), mutates: true},
+		"model.set_preferred": {fn: handle(s.modelSetPreferred), mutates: true},
+		"provider.has_key":    {fn: handle(s.providerHasKey)},
 	}
 }
 
@@ -35,6 +36,11 @@ type (
 		Scope string          `json:"scope"`
 		Key   string          `json:"key"`
 		Value json.RawMessage `json:"value"`
+	}
+	modelSetParams struct {
+		Scope string            `json:"scope"`
+		Type  string            `json:"type"`
+		Model api.SelectedModel `json:"model"`
 	}
 )
 
@@ -157,6 +163,23 @@ func (s *Server) configSet(ctx context.Context, _ *callContext, p configSetParam
 		return api.ConfigWriteResult{}, err
 	}
 	return s.configWritten(ctx, setting.rebuild), nil
+}
+
+func (s *Server) modelSetPreferred(ctx context.Context, _ *callContext, p modelSetParams) (api.ConfigWriteResult, error) {
+	if !modelTypes[p.Type] {
+		return api.ConfigWriteResult{}, &api.Error{Reason: api.ReasonBadRequest, Message: fmt.Sprintf("model type %q is neither large nor small", p.Type)}
+	}
+	scope, err := parseScope(p.Scope)
+	if err != nil {
+		return api.ConfigWriteResult{}, err
+	}
+	typ := config.SelectedModelType(p.Type)
+	current := s.ws.Config().Models[typ]
+	model := keepProviderOptions([]config.SelectedModel{current}, apiconv.FromSelectedModel(p.Model))
+	if err := s.ws.UpdatePreferredModel(scope, typ, model); err != nil {
+		return api.ConfigWriteResult{}, err
+	}
+	return s.configWritten(ctx, true), nil
 }
 
 // configWritten follows a config write: it rebuilds the agent's models
