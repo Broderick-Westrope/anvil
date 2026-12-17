@@ -3,7 +3,6 @@ package apiserver
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -72,9 +71,6 @@ func (s *Server) reviewSubmit(ctx context.Context, _ *callContext, p reviewParam
 }
 
 func (s *Server) reviewOwner(ctx context.Context, chief, worktree, branch string) (string, bool, error) {
-	if resolved, err := filepath.EvalSymlinks(worktree); err == nil {
-		worktree = resolved
-	}
 	ctx, cancel := context.WithTimeout(ctx, reviewRouteBudget)
 	defer cancel()
 	current, onDefault, err := s.changes.reader.routeKey(ctx, worktree)
