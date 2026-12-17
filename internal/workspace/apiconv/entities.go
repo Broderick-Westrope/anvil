@@ -108,6 +108,7 @@ func FromLSPStateName(name string) lsp.ServerState {
 // AgentModel converts the large model, or nil when it can't be encoded.
 func AgentModel(m workspace.AgentModel) *api.AgentModel {
 	m.ModelCfg.ProviderOptions = nil
+	m.CatwalkCfg.Options.ProviderOptions = nil
 	selected, err := json.Marshal(m.ModelCfg)
 	if err != nil {
 		return nil

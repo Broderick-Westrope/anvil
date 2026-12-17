@@ -56,6 +56,9 @@ func TestTheInstanceModelCarriesNoProviderOptions(t *testing.T) {
 	large := h.f.Config.Config().Models[config.SelectedModelTypeLarge]
 	large.ProviderOptions = map[string]any{"api_token": "secret-option"}
 	h.f.Config.Config().Models[config.SelectedModelTypeLarge] = large
+	provider, _ := h.f.Config.Config().Providers.Get("anthropic")
+	provider.Models[0].Options.ProviderOptions = map[string]any{"token": "secret-option"}
+	h.f.Config.Config().Providers.Set("anthropic", provider)
 	require.NoError(t, h.f.Workspace.UpdateAgentModel(t.Context()))
 
 	var raw json.RawMessage
