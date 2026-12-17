@@ -19,9 +19,14 @@ func TestCoordinatorSubmitInputStartsOrQueuesAndReportsEachTurn(t *testing.T) {
 
 	var mu sync.Mutex
 	var events []agent.TurnEvent
+	var starts []string
 	f.Coordinator.(agent.TurnObservable).SetTurnObserver(func(event agent.TurnEvent) {
 		mu.Lock()
 		defer mu.Unlock()
+		if event.Started {
+			starts = append(starts, event.TurnID)
+			return
+		}
 		events = append(events, event)
 	})
 	submitter := f.Coordinator.(agent.TurnSubmitter)
@@ -50,6 +55,7 @@ func TestCoordinatorSubmitInputStartsOrQueuesAndReportsEachTurn(t *testing.T) {
 		{SessionID: sessionID, TurnID: first.TurnID},
 		{SessionID: sessionID, TurnID: second.TurnID},
 	}, events)
+	require.Equal(t, []string{first.TurnID, second.TurnID}, starts, "each turn reports its start")
 }
 
 func TestCoordinatorSubmitInputRefusesAnEmptyPrompt(t *testing.T) {

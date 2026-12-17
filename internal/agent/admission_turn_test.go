@@ -25,10 +25,15 @@ type turnRecorder struct {
 	seq    []string
 }
 
+// observe records turn ends and drops, and starts in the sequence only.
 func (r *turnRecorder) observe(a *admission) {
 	a.setTurnObserver(func(event TurnEvent) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
+		if event.Started {
+			r.seq = append(r.seq, "start "+event.TurnID)
+			return
+		}
 		r.events = append(r.events, event)
 		r.seq = append(r.seq, "turn "+event.TurnID)
 	})
@@ -99,7 +104,7 @@ func TestTurnFinishedFollowsTheRunsBusyChange(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	require.True(t, returned)
-	require.Equal(t, []string{"busy s true", "busy s false", "turn t1"}, r.sequence())
+	require.Equal(t, []string{"busy s true", "start t1", "busy s false", "turn t1"}, r.sequence())
 }
 
 func TestTurnObserverIgnoresRunsInPlaceUnderTheOwner(t *testing.T) {
@@ -182,7 +187,7 @@ func TestSubmitDetachedReportsItsDisposition(t *testing.T) {
 	require.Equal(t, []string{"second"}, itemTexts(a.queuedItems("s")))
 
 	close(release)
-	require.Eventually(t, func() bool { return len(r.sequence()) == 2 }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return len(r.sequence()) == 4 }, time.Second, time.Millisecond)
 	require.Equal(t, []TurnEvent{{SessionID: "s", TurnID: "t1"}, {SessionID: "s", TurnID: "t2"}}, r.take())
 }
 

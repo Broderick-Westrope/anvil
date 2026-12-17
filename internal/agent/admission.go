@@ -87,9 +87,12 @@ func (job submission) isUserPrompt() bool {
 type TurnEvent struct {
 	SessionID string
 	TurnID    string
-	Err       error
-	Dropped   bool
-	Reason    string
+	// Started marks a turn starting to run; otherwise the event is its
+	// end, or with Dropped its leaving the queue without running.
+	Started bool
+	Err     error
+	Dropped bool
+	Reason  string
 }
 
 // Reasons a queued turn left the queue without running.
@@ -199,9 +202,6 @@ func (a *admission) noteBusy(id string, busy bool) {
 // flushBusy tells onBusy the changes queued so far. The caller must not
 // hold a.mu.
 func (a *admission) flushBusy() {
-	if a.onBusy == nil {
-		return
-	}
 	a.busyMu.Lock()
 	defer a.busyMu.Unlock()
 	a.mu.Lock()
@@ -218,6 +218,15 @@ func (a *admission) setQueueObserver(fn func(sessionID string)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.onQueue = fn
+}
+
+// setBusyObserver sets onBusy, which hears sessions start and stop work.
+func (a *admission) setBusyObserver(fn func(id string, busy bool)) {
+	a.busyMu.Lock()
+	defer a.busyMu.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.onBusy = fn
 }
 
 // setTurnObserver sets onTurn; nil stops it.
@@ -702,6 +711,7 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 		// A wake is claimed without a submission (claimIdle).
 		job.turnID = a.newTurnID()
 	}
+	a.noteTurn(TurnEvent{SessionID: owner.sessionID, TurnID: job.turnID, Started: true})
 	a.mu.Unlock()
 	// Every claim is followed by an execute, so its change is told here,
 	// with the queue change of a claim that took a queued job.

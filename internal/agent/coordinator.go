@@ -281,7 +281,7 @@ type coordinator struct {
 	// session before the user types. A sync.Map, unlike the csync maps,
 	// works as a zero value, which the tests' bare coordinators rely on.
 	carryFailed  sync.Map
-	runningSteps *csync.Map[string, struct{}]
+	runningSteps *stepSet
 	cfg          *config.ConfigStore
 	sessions     session.Service
 	messages     message.Service
@@ -434,7 +434,7 @@ func NewCoordinator(
 	c := &coordinator{
 		lifetime:       ctx,
 		admission:      newAdmission(ctx),
-		runningSteps:   csync.NewMap[string, struct{}](),
+		runningSteps:   newStepSet(),
 		cfg:            cfg,
 		sessions:       sessions,
 		messages:       messages,
@@ -462,7 +462,8 @@ func NewCoordinator(
 	c.admission.gate = c.admit
 	c.admission.onUnwatchedError = c.reportUnwatchedError
 	if c.chiefMode() {
-		// Only the chief window shows sessions' busy changes.
+		// Only the chief window shows sessions' busy changes, and anvil
+		// serve's clients, which turn it on when they tap busy events.
 		c.admission.onBusy = c.publishBusy
 	}
 	context.AfterFunc(ctx, c.events.shutdown)

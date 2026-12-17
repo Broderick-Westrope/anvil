@@ -78,6 +78,9 @@ func (c *coordinator) TapAgentEvents(taps AgentEventTaps) {
 	e.calls.Tap(taps.Calls)
 	e.questions.Tap(taps.Questions)
 	e.busy.Tap(taps.Busy)
+	if taps.Busy != nil {
+		c.admission.setBusyObserver(c.publishBusy)
+	}
 	c.subagentBroker().Tap(taps.SteersReturned)
 }
 
