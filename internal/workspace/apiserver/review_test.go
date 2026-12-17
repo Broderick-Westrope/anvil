@@ -88,3 +88,27 @@ func TestAnEditorMaySubmitReviewsButNothingElse(t *testing.T) {
 	_, err = c.Call(t.Context(), "permission.answer", map[string]any{"id": "x", "decision": "deny"}, nil)
 	requireReason(t, err, api.ReasonForbidden)
 }
+
+func TestReviewRightAfterAStartFindsTheOwner(t *testing.T) {
+	h := start(t, false)
+	_, leadID := chiefWithLead(t, h)
+	repo := t.TempDir()
+	out, err := exec.CommandContext(t.Context(), "git", "-C", repo, "init", "-q", "-b", "feat/r").CombinedOutput()
+	require.NoError(t, err, string(out))
+	file := filepath.Join(repo, "r.go")
+	require.NoError(t, os.WriteFile(file, []byte("package r\n"), 0o644))
+	input, err := json.Marshal(map[string]string{"file_path": file})
+	require.NoError(t, err)
+	_, err = h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "w1", Name: tools.WriteToolName, Input: string(input), Finished: true}},
+	})
+	require.NoError(t, err)
+	_, err = h.f.Conn.ExecContext(h.f.Context, "UPDATE subagent_calls SET finished_at = ? WHERE id = ?", time.Now().Unix(), "msg-1$$call-1")
+	require.NoError(t, err)
+	h.f.Provider.Enqueue(branchfixtureText("noted"))
+
+	var got api.ReviewResult
+	_, err = h.client("revu").Call(t.Context(), "review.submit", review(repo, "feat/r", true), &got)
+	require.NoError(t, err, "the owner is found without waiting for a background read")
+	require.Equal(t, leadID, got.SessionID)
+}

@@ -44,6 +44,9 @@ func newLeadChanges(s *Server) *leadChanges {
 // lead is new, finished a call since, or a client asked for one.
 func (c *leadChanges) attach(l *api.Lead) {
 	if l.ClosedAt != 0 {
+		c.mu.Lock()
+		delete(c.entries, l.SessionID)
+		c.mu.Unlock()
 		return
 	}
 	c.mu.Lock()
@@ -134,4 +137,27 @@ func (s *Server) writtenFiles(ctx context.Context, sessionID string) []string {
 		}
 	}
 	return files
+}
+
+// current returns l's changes as of its latest finished call, reading them
+// now when the last read is older, so a caller that routes by them never
+// acts on a read still under way.
+func (c *leadChanges) current(ctx context.Context, l api.Lead) []api.LeadChange {
+	c.mu.Lock()
+	e := c.entries[l.SessionID]
+	if e != nil && !e.readAt.IsZero() && e.finishedAt == l.FinishedAt {
+		changes := e.changes
+		c.mu.Unlock()
+		return changes
+	}
+	c.mu.Unlock()
+	changes := c.reader.read(ctx, c.s.writtenFiles(ctx, l.SessionID))
+	c.mu.Lock()
+	if e := c.entries[l.SessionID]; e != nil && !e.reading {
+		e.changes = changes
+		e.finishedAt = l.FinishedAt
+		e.readAt = time.Now()
+	}
+	c.mu.Unlock()
+	return changes
 }
