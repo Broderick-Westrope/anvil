@@ -3,11 +3,14 @@ package apiserver_test
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/app/branchsummaries"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
@@ -119,10 +122,9 @@ func TestBranchPathCarriesACursor(t *testing.T) {
 	require.NotEmpty(t, got.Seq)
 }
 
-// startWith is start with fixture options.
-func startWith(t *testing.T, opts ...branchfixture.Option) *harness {
+// serve is start for a fixture the test set up itself.
+func serve(t *testing.T, f *branchfixture.Fixture) *harness {
 	t.Helper()
-	f := branchfixture.New(t, opts...)
 	s := apiserver.New(f.Context, f.Workspace, "test-build")
 	apiserver.TreatPeersAs(s, false)
 	l, err := s.Listen(t.TempDir())
@@ -175,7 +177,9 @@ func runningChild(t *testing.T, h *harness, w *remote.Workspace) string {
 		branchfixture.Response{Text: "child", Started: started, Release: release},
 		branchfixtureText("parent done"),
 	)
-	go func() { _ = w.AgentRun(context.Background(), parent.ID, "delegate", agent.QueuedInput{Text: "delegate"}) }()
+	go func() {
+		_ = w.AgentRun(context.Background(), parent.ID, "delegate", agent.QueuedInput{Text: "delegate"})
+	}()
 	<-started
 	var child string
 	require.NoError(t, h.f.Conn.QueryRowContext(t.Context(), "SELECT id FROM sessions WHERE parent_session_id = ?", parent.ID).Scan(&child))
@@ -183,7 +187,7 @@ func runningChild(t *testing.T, h *harness, w *remote.Workspace) string {
 }
 
 func TestAttachedSubagentSteersAndCancel(t *testing.T) {
-	h := startWith(t, branchfixture.WithAgents("reviewer"))
+	h := serve(t, branchfixture.New(t, branchfixture.WithAgents("reviewer")))
 	w := attachLive(t, h)
 	child := runningChild(t, h, w)
 
@@ -214,5 +218,124 @@ func TestAttachedSubagentSteersAndCancel(t *testing.T) {
 
 	require.True(t, w.AgentCancelSubagent(child))
 	require.False(t, w.AgentCancelSubagent("no-such-child"))
+	require.Empty(t, w.NotCarried())
+}
+
+// chatted returns a session with one finished, titled turn.
+func chatted(t *testing.T, h *harness, w *remote.Workspace) session.Session {
+	t.Helper()
+	sess, err := w.CreateSession(t.Context(), "chat")
+	require.NoError(t, err)
+	h.f.Provider.Enqueue(branchfixtureText("hi there"))
+	require.NoError(t, w.AgentRun(t.Context(), sess.ID, "hello", agent.QueuedInput{Text: "hello"}))
+	// Wait out the first turn's title, so it takes no later response.
+	require.Eventually(t, func() bool {
+		sess, err = w.GetSession(t.Context(), sess.ID)
+		return err == nil && sess.Title != "chat"
+	}, 5*time.Second, 20*time.Millisecond)
+	return sess
+}
+
+func TestAttachedSessionAgentCalls(t *testing.T) {
+	h := start(t, false)
+	w := attachLive(t, h)
+	ctx := t.Context()
+	sess := chatted(t, h, w)
+
+	// The first turn labels the session too, so regenerating makes two.
+	labels := func() int {
+		n := 0
+		for _, r := range h.f.Provider.Requests() {
+			if strings.Contains(r.Body, "Label this conversation") {
+				n++
+			}
+		}
+		return n
+	}
+	require.NoError(t, w.AgentRegenerateTitle(ctx, sess.ID))
+	require.Eventually(t, func() bool { return labels() == 2 }, 5*time.Second, 20*time.Millisecond)
+
+	leaf, err := w.AgentCarryResults(ctx, sess.ID)
+	require.NoError(t, err)
+	want, err := h.f.Workspace.AgentCarryResults(ctx, sess.ID)
+	require.NoError(t, err)
+	require.Equal(t, want, leaf)
+
+	h.f.Provider.Enqueue(branchfixtureText("the summary"))
+	require.NoError(t, w.AgentSummarize(ctx, sess.ID))
+	msgs, err := w.GetAllSessionMessages(ctx, sess.ID)
+	require.NoError(t, err)
+	compacted := false
+	for _, m := range msgs {
+		for _, part := range m.Parts {
+			if c, ok := part.(message.CompactionContent); ok {
+				compacted = strings.HasPrefix(c.Summary, "the summary")
+			}
+		}
+	}
+	require.True(t, compacted, "compacting stores the summary")
+	require.Empty(t, w.NotCarried())
+}
+
+func TestAttachedBranchSummaries(t *testing.T) {
+	f := branchfixture.New(t)
+	f.Workspace.App().BranchSummaries = branchsummaries.New(f.Context, func() branchsummaries.Coordinator { return f.Coordinator })
+	h := serve(t, f)
+	w := attachLive(t, h)
+	ctx := t.Context()
+	sess := chatted(t, h, w)
+	path, err := w.GetBranchPath(ctx, sess.LeafMessageID)
+	require.NoError(t, err)
+	user := path[0]
+
+	require.Equal(t, h.f.Workspace.AgentBranchSummarizers(), w.AgentBranchSummarizers())
+	require.NotEmpty(t, w.AgentBranchSummarizers())
+	worth, err := w.AgentBranchWorthSummarizing(ctx, sess.LeafMessageID, user.ID)
+	require.NoError(t, err)
+	wantWorth, err := h.f.Workspace.AgentBranchWorthSummarizing(ctx, sess.LeafMessageID, user.ID)
+	require.NoError(t, err)
+	require.Equal(t, wantWorth, worth)
+
+	events := stream(t, h.client("watch"), []string{api.SessionScope(sess.ID)}, "")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	h.f.Provider.Enqueue(branchfixture.Response{Text: "never", Started: started, Release: release})
+	require.NoError(t, w.MoveLeaf(ctx, sess.ID, user.ID))
+	runID, err := w.AgentStartBranchSummary(agent.BranchSummaryRequest{
+		SessionID: sess.ID, FromLeafID: sess.LeafMessageID, TargetID: user.ID,
+		Agent: w.AgentBranchSummarizers()[0], ChildSessionID: "summary-child",
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, runID)
+	<-started
+	w.AgentCancelBranchSummary(sess.ID)
+	until(t, events, func(ev api.Event) bool {
+		if ev.Type != api.EventBranchSummaryChanged {
+			return false
+		}
+		var b api.BranchSummaryChanged
+		require.NoError(t, jsonUnmarshal(ev.Data, &b))
+		return b.RunID == runID && b.State == "cancelled"
+	})
+
+	summary, err := h.f.Messages.Create(h.f.Context, sess.ID, message.CreateMessageParams{
+		ParentMessageID: user.ID, Role: message.User, MessageType: message.MessageTypeBranchSummary,
+		Parts: []message.ContentPart{message.BranchSummaryContent{Summary: "s"}},
+	})
+	require.NoError(t, err)
+	_, err = h.f.Messages.Create(h.f.Context, sess.ID, message.CreateMessageParams{
+		ParentMessageID: summary.ID, Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "after"}},
+	})
+	require.NoError(t, err)
+	require.ErrorIs(t, w.AgentDiscardBranchSummary(ctx, sess.ID, summary.ID), agent.ErrBranchSummaryInUse)
+	unused, err := h.f.Messages.Create(h.f.Context, sess.ID, message.CreateMessageParams{
+		ParentMessageID: user.ID, Role: message.User, MessageType: message.MessageTypeBranchSummary,
+		Parts: []message.ContentPart{message.BranchSummaryContent{Summary: "unused"}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, w.AgentDiscardBranchSummary(ctx, sess.ID, unused.ID))
+	_, err = h.f.Messages.Get(h.f.Context, unused.ID)
+	require.ErrorIs(t, err, sql.ErrNoRows)
 	require.Empty(t, w.NotCarried())
 }

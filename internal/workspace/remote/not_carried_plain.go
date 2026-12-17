@@ -7,51 +7,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/Broderick-Westrope/anvil/internal/agent"
 	agenttools "github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/mcpauth"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
-
-func (w *Workspace) AgentSummarize(_ context.Context, _ string) error {
-	w.missing("AgentSummarize")
-	return errNotCarried("AgentSummarize")
-}
-
-func (w *Workspace) AgentStartBranchSummary(_ agent.BranchSummaryRequest) (string, error) {
-	w.missing("AgentStartBranchSummary")
-	return "", errNotCarried("AgentStartBranchSummary")
-}
-
-func (w *Workspace) AgentCancelBranchSummary(_ string) {
-	w.missing("AgentCancelBranchSummary")
-}
-
-func (w *Workspace) AgentDiscardBranchSummary(_ context.Context, _ string, _ string) error {
-	w.missing("AgentDiscardBranchSummary")
-	return errNotCarried("AgentDiscardBranchSummary")
-}
-
-func (w *Workspace) AgentBranchSummarizers() []string {
-	w.missing("AgentBranchSummarizers")
-	return nil
-}
-
-func (w *Workspace) AgentCarryResults(_ context.Context, _ string) (string, error) {
-	w.missing("AgentCarryResults")
-	return "", errNotCarried("AgentCarryResults")
-}
-
-func (w *Workspace) AgentBranchWorthSummarizing(_ context.Context, _ string, _ string) (bool, error) {
-	w.missing("AgentBranchWorthSummarizing")
-	return false, errNotCarried("AgentBranchWorthSummarizing")
-}
-
-func (w *Workspace) AgentRegenerateTitle(_ context.Context, _ string) error {
-	w.missing("AgentRegenerateTitle")
-	return errNotCarried("AgentRegenerateTitle")
-}
 
 func (w *Workspace) GetDefaultSmallModel(_ string) config.SelectedModel {
 	w.missing("GetDefaultSmallModel")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
@@ -49,6 +50,34 @@ type (
 	textResult struct {
 		Text string `json:"text"`
 	}
+	leafResult struct {
+		LeafID string `json:"leaf_id"`
+	}
+	branchSummaryStartParams struct {
+		SessionID  string `json:"session_id"`
+		FromLeafID string `json:"from_leaf_id"`
+		TargetID   string `json:"target_id"`
+		Agent      string `json:"agent"`
+		Focus      string `json:"focus"`
+		// ChildSessionID is the session the summarizer runs in, which the
+		// client picks so it can show the run; generated when empty.
+		ChildSessionID string `json:"child_session_id"`
+	}
+	runResult struct {
+		RunID string `json:"run_id"`
+	}
+	summaryRef struct {
+		SessionID string `json:"session_id"`
+		SummaryID string `json:"summary_id"`
+	}
+	branchWorthParams struct {
+		SessionID  string `json:"session_id"`
+		FromLeafID string `json:"from_leaf_id"`
+		TargetID   string `json:"target_id"`
+	}
+	worthResult struct {
+		Worth bool `json:"worth"`
+	}
 )
 
 // plainMethods carries Workspace methods that map one to one onto a call.
@@ -75,6 +104,15 @@ func (s *Server) plainMethods() map[string]method {
 		"subagent_call.get":        read(handle(s.subagentCallGet)),
 		"subagent.steer_remove":    human(handle(s.subagentSteerRemove)),
 		"subagent.steer_take_back": human(handle(s.subagentSteerTakeBack)),
+		"session.regenerate_title": human(handle(s.sessionRegenerateTitle)),
+		"session.compact":          human(handle(s.sessionCompact)),
+		"session.carry_results":    human(handle(s.sessionCarryResults)),
+
+		"branch_summary.start":   human(handle(s.branchSummaryStart)),
+		"branch_summary.cancel":  human(handle(s.branchSummaryCancel)),
+		"branch_summary.discard": human(handle(s.branchSummaryDiscard)),
+		"branch_summary.agents":  read(handle(s.branchSummaryAgents)),
+		"branch_summary.worth":   read(handle(s.branchSummaryWorth)),
 	}
 }
 
@@ -177,4 +215,58 @@ func (s *Server) subagentSteerTakeBack(_ context.Context, _ *callContext, p stee
 		return textResult{}, err
 	}
 	return textResult{Text: text}, nil
+}
+
+func (s *Server) sessionRegenerateTitle(ctx context.Context, _ *callContext, p idRef) (empty, error) {
+	return empty{}, s.ws.AgentRegenerateTitle(ctx, p.ID)
+}
+
+func (s *Server) sessionCompact(ctx context.Context, _ *callContext, p idRef) (empty, error) {
+	return empty{}, s.ws.AgentSummarize(ctx, p.ID)
+}
+
+func (s *Server) sessionCarryResults(ctx context.Context, _ *callContext, p idRef) (leafResult, error) {
+	leaf, err := s.ws.AgentCarryResults(ctx, p.ID)
+	if err != nil {
+		return leafResult{}, err
+	}
+	return leafResult{LeafID: leaf}, nil
+}
+
+func (s *Server) branchSummaryStart(_ context.Context, _ *callContext, p branchSummaryStartParams) (runResult, error) {
+	id, err := s.ws.AgentStartBranchSummary(agent.BranchSummaryRequest{
+		SessionID: p.SessionID, FromLeafID: p.FromLeafID, TargetID: p.TargetID,
+		Agent: p.Agent, Focus: p.Focus, ChildSessionID: p.ChildSessionID,
+	})
+	if err != nil {
+		return runResult{}, err
+	}
+	return runResult{RunID: id}, nil
+}
+
+func (s *Server) branchSummaryCancel(_ context.Context, _ *callContext, p sessionRef) (empty, error) {
+	s.ws.AgentCancelBranchSummary(p.SessionID)
+	return empty{}, nil
+}
+
+func (s *Server) branchSummaryDiscard(ctx context.Context, _ *callContext, p summaryRef) (empty, error) {
+	return empty{}, s.ws.AgentDiscardBranchSummary(ctx, p.SessionID, p.SummaryID)
+}
+
+func (s *Server) branchSummaryAgents(context.Context, *callContext, empty) ([]string, error) {
+	agents := s.ws.AgentBranchSummarizers()
+	if agents == nil {
+		agents = []string{}
+	}
+	return agents, nil
+}
+
+// branchSummaryWorth takes session_id for symmetry with the other calls;
+// the leaves alone decide.
+func (s *Server) branchSummaryWorth(ctx context.Context, _ *callContext, p branchWorthParams) (worthResult, error) {
+	worth, err := s.ws.AgentBranchWorthSummarizing(ctx, p.FromLeafID, p.TargetID)
+	if err != nil {
+		return worthResult{}, err
+	}
+	return worthResult{Worth: worth}, nil
 }
