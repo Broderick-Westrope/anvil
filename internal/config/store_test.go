@@ -1137,3 +1137,16 @@ func TestReloadFromDisk_AppliesLoadAdjustments(t *testing.T) {
 	require.Equal(t, 100, *cfg.Options.TUI.Completions.MaxItems)
 	require.Empty(t, restartRequiredNow(store))
 }
+
+func TestOnChangeNilStopsTheListener(t *testing.T) {
+	t.Parallel()
+	store := NewTestStore(&Config{})
+	calls := 0
+	store.OnChange(func() { calls++ })
+	store.SetAgentDefaults(nil)
+	require.Equal(t, 1, calls)
+
+	store.OnChange(nil)
+	store.SetAgentDefaults(nil)
+	require.Equal(t, 1, calls, "a config change after OnChange(nil) must not call the old listener")
+}
