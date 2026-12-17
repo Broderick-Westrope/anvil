@@ -2,6 +2,7 @@ package apiserver_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -503,4 +504,20 @@ func TestAModelChosenInTheServingWindowReachesClients(t *testing.T) {
 		require.NoError(t, json.Unmarshal(ev.Data, &c))
 		return c.Models[string(config.SelectedModelTypeLarge)].ReasoningEffort == "high"
 	})
+}
+
+func TestProviderTestRunsTheKeyCommandOnce(t *testing.T) {
+	h := start(t, false)
+	runs := filepath.ToSlash(filepath.Join(t.TempDir(), "runs"))
+	key := fmt.Sprintf("$(echo x >> %q; echo k)", runs)
+	h.f.Config.Config().Providers.Set("gtest", config.ProviderConfig{ID: "gtest", Type: catwalk.TypeGoogle, BaseURL: "http://127.0.0.1:1", APIKey: key})
+
+	var res api.ProviderTestResult
+	_, err := h.client("tui").Call(t.Context(), "provider.test", map[string]any{"provider": "gtest"}, &res)
+	require.NoError(t, err)
+
+	require.False(t, res.OK)
+	got, err := os.ReadFile(runs)
+	require.NoError(t, err)
+	require.Equal(t, "x\n", string(got), "a key command such as a password manager's runs once per test")
 }
