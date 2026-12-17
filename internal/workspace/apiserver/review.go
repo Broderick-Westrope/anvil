@@ -44,7 +44,13 @@ func (s *Server) reviewSubmit(ctx context.Context, _ *callContext, p reviewParam
 		return api.ReviewResult{}, notOwner
 	}
 	text := formatReview(p)
-	if owner, ok := s.reviewOwner(ctx, chief, p.Worktree, p.Branch); ok {
+	owner, ok, err := s.reviewOwner(ctx, chief, p.Worktree, p.Branch)
+	if err != nil {
+		// Ownership unknown isn't "no owner": falling back could hand
+		// the review to the wrong chief.
+		return api.ReviewResult{}, err
+	}
+	if ok {
 		c, err := s.leadCaller()
 		if err != nil {
 			return api.ReviewResult{}, err
@@ -65,7 +71,7 @@ func (s *Server) reviewSubmit(ctx context.Context, _ *callContext, p reviewParam
 	return api.ReviewResult{Delivered: string(agent.LeadMessageToChief), SessionID: chief, TurnID: ticket.TurnID}, nil
 }
 
-func (s *Server) reviewOwner(ctx context.Context, chief, worktree, branch string) (string, bool) {
+func (s *Server) reviewOwner(ctx context.Context, chief, worktree, branch string) (string, bool, error) {
 	if resolved, err := filepath.EvalSymlinks(worktree); err == nil {
 		worktree = resolved
 	}
@@ -73,17 +79,20 @@ func (s *Server) reviewOwner(ctx context.Context, chief, worktree, branch string
 	defer cancel()
 	leads, err := s.listLeads(ctx, chief, false)
 	if err != nil {
-		return "", false
+		return "", false, err
 	}
 	var owner api.Lead
 	for _, l := range leads {
-		for _, c := range s.changes.routeKeys(ctx, l) {
+		for _, c := range s.changes.reader.routeKeys(ctx, s.writtenFiles(ctx, l.SessionID)) {
 			if c.Worktree == worktree && c.Branch == branch && !c.OnDefaultBranch && l.StateSince >= owner.StateSince {
 				owner = l
 			}
 		}
 	}
-	return owner.SessionID, owner.SessionID != ""
+	if err := ctx.Err(); err != nil {
+		return "", false, fmt.Errorf("find the review's owner: %w", err)
+	}
+	return owner.SessionID, owner.SessionID != "", nil
 }
 
 func formatReview(p reviewParams) string {

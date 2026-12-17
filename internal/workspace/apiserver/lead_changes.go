@@ -133,9 +133,19 @@ func (w *writtenWalk) session(ctx context.Context, id string) {
 	if sess, err := w.s.app.Sessions.Get(ctx, id); err == nil && sess.WorkingDir != "" {
 		dir = sess.WorkingDir
 	}
+	failed := map[string]bool{}
+	for _, msg := range msgs {
+		for _, result := range msg.ToolResults() {
+			if result.IsError {
+				failed[result.ToolCallID] = true
+			}
+		}
+	}
 	for _, msg := range msgs {
 		for _, call := range msg.ToolCalls() {
-			w.call(msg.ID, call, dir)
+			if !failed[call.ID] {
+				w.call(msg.ID, call, dir)
+			}
 		}
 	}
 }
@@ -164,15 +174,3 @@ func (w *writtenWalk) call(messageID string, call message.ToolCall, dir string) 
 	}
 }
 
-func (c *leadChanges) routeKeys(ctx context.Context, l api.Lead) []api.LeadChange {
-	c.mu.Lock()
-	e := c.entries[l.SessionID]
-	working := l.DisplayState == "working"
-	if e != nil && !e.readAt.IsZero() && e.finishedAt == l.FinishedAt && !working {
-		changes := e.changes
-		c.mu.Unlock()
-		return changes
-	}
-	c.mu.Unlock()
-	return c.reader.routeKeys(ctx, c.s.writtenFiles(ctx, l.SessionID))
-}

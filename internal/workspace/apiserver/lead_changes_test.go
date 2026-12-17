@@ -52,3 +52,20 @@ func TestALeadsChangesComeFromTheFilesItWrote(t *testing.T) {
 	require.Equal(t, "feat/y", change.Branch)
 	require.Equal(t, []api.ChangedFile{{Path: "new.go", Added: 1}}, change.Files)
 }
+
+func TestAFailedWriteIsNotALeadsChange(t *testing.T) {
+	h := startChief(t)
+	_, leadID := chiefWithLead(t, h)
+	input, err := json.Marshal(map[string]string{"file_path": filepath.Join(t.TempDir(), "denied.go")})
+	require.NoError(t, err)
+	call, err := h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "w9", Name: tools.WriteToolName, Input: string(input), Finished: true}},
+	})
+	require.NoError(t, err)
+	_, err = h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+		Role: message.Tool, ParentMessageID: call.ID, Parts: []message.ContentPart{message.ToolResult{ToolCallID: "w9", Name: tools.WriteToolName, Content: "permission denied", IsError: true}},
+	})
+	require.NoError(t, err)
+
+	require.Empty(t, apiserver.WrittenFiles(t.Context(), h.s, leadID))
+}
