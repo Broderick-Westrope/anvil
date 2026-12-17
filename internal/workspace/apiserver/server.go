@@ -37,20 +37,21 @@ const (
 // Server serves one workspace. Create it with New before the workspace's
 // services publish anything worth recording.
 type Server struct {
-	ws       *workspace.AppWorkspace
-	app      *app.App
-	j        *journal.Journal
-	rec      *recorder
-	ctx      context.Context
-	buildID  string
-	methods  map[string]method
-	clients  *clients
-	idem     *idempotency
-	turns    *turns
-	derived  *derived
-	changes  *leadChanges
-	creators creators
-	holds    holds
+	noLiveState sync.Once
+	ws          *workspace.AppWorkspace
+	app         *app.App
+	j           *journal.Journal
+	rec         *recorder
+	ctx         context.Context
+	buildID     string
+	methods     map[string]method
+	clients     *clients
+	idem        *idempotency
+	turns       *turns
+	derived     *derived
+	changes     *leadChanges
+	creators    creators
+	holds       holds
 	// quiet is how long a client may go without a stream, call or ping
 	// before its holds are released.
 	quiet time.Duration

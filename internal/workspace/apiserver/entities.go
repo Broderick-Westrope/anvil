@@ -2,6 +2,8 @@ package apiserver
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -15,8 +17,20 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
 
+// liveState returns the coordinator's live state, or nil without a
+// coordinator. A coordinator that can't report it is logged once, since
+// running calls and steers then go unpublished.
 func (s *Server) liveState() agent.LiveState {
-	ls, _ := s.app.AgentCoordinator.(agent.LiveState)
+	c := s.app.AgentCoordinator
+	if c == nil {
+		return nil
+	}
+	ls, ok := c.(agent.LiveState)
+	if !ok {
+		s.noLiveState.Do(func() {
+			slog.Error("The coordinator can't report live state; running calls and steers won't be published", "coordinator", fmt.Sprintf("%T", c))
+		})
+	}
 	return ls
 }
 
