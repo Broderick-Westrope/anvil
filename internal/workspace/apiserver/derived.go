@@ -180,10 +180,17 @@ func (d *derived) publishLeads(ctx context.Context) {
 	}
 	for _, l := range all {
 		if slices.Contains(gone, l.SessionID) {
-			delete(d.leads, l.SessionID)
 			d.emit(api.EventLeadChanged, api.ScopeGlobal, "lead:"+l.SessionID, l)
-			delete(d.last, "lead:"+l.SessionID)
 		}
+	}
+	// A lead missing even from the closed ones was deleted with its
+	// session; it was published, so it's published closed.
+	for _, id := range gone {
+		if !slices.ContainsFunc(all, func(l api.Lead) bool { return l.SessionID == id }) {
+			d.emit(api.EventLeadChanged, api.ScopeGlobal, "lead:"+id, api.Lead{SessionID: id, ChiefSessionID: chief, DisplayState: "closed", ClosedAt: time.Now().UnixMilli()})
+		}
+		delete(d.leads, id)
+		delete(d.last, "lead:"+id)
 	}
 }
 

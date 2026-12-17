@@ -190,11 +190,13 @@ func (w *writtenWalk) call(messageID string, call message.ToolCall, dir string) 
 func (c *leadChanges) routeKeys(ctx context.Context, l api.Lead) []api.LeadChange {
 	c.mu.Lock()
 	e := c.entries[l.SessionID]
-	if e != nil && !e.readAt.IsZero() && e.finishedAt == l.FinishedAt {
+	working := l.DisplayState == "working"
+	if e != nil && !e.readAt.IsZero() && e.finishedAt == l.FinishedAt && !working {
 		changes := e.changes
 		c.mu.Unlock()
 		return changes
 	}
 	c.mu.Unlock()
+	// A working lead may have written since its last read.
 	return c.reader.routeKeys(ctx, c.s.writtenFiles(ctx, l.SessionID))
 }

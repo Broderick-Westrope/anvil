@@ -148,7 +148,7 @@ func TestPullRequestChecksReadStatusContexts(t *testing.T) {
 		"an erroring status":    {rollup: `[{"state":"ERROR"}]`, want: "failure"},
 		"a startup failure":     {rollup: `[{"status":"COMPLETED","conclusion":"STARTUP_FAILURE"}]`, want: "failure"},
 		"all passed":            {rollup: `[{"state":"SUCCESS"},{"status":"COMPLETED","conclusion":"SUCCESS"}]`, want: "success"},
-		"pending beats failure": {rollup: `[{"state":"FAILURE"},{"status":"IN_PROGRESS"}]`, want: "pending"},
+		"failure beats pending": {rollup: `[{"status":"IN_PROGRESS"},{"state":"FAILURE"}]`, want: "failure"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

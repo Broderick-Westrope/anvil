@@ -285,14 +285,16 @@ func (r changeReader) pullRequest(ctx context.Context, top, branch string) *api.
 	if json.Unmarshal([]byte(out), &pr) != nil || pr.Number == 0 {
 		return nil
 	}
+	// A failure wins over pending, which wins over success: a failed
+	// check needs attention however many still run.
 	checks := ""
 	for _, c := range pr.Checks {
 		switch {
-		case c.Status != "" && c.Status != "COMPLETED", c.State == "PENDING" || c.State == "EXPECTED":
-			checks = "pending"
-		case checks == "pending":
 		case failedChecks[c.Conclusion], c.State == "FAILURE" || c.State == "ERROR":
 			checks = "failure"
+		case checks == "failure":
+		case c.Status != "" && c.Status != "COMPLETED", c.State == "PENDING" || c.State == "EXPECTED":
+			checks = "pending"
 		case checks == "":
 			checks = "success"
 		}
