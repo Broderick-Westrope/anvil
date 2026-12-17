@@ -10,7 +10,7 @@ The contract the client/server build implements. Reasoning is in `plans/design-2
 
 All calls are `POST /v1/call/{method}`. `GET /v1/info` and `GET /v1/events` are as in the spike design.
 
-## 1. Workspace methods (116)
+## 1. Workspace methods (121)
 
 Each method has one fate:
 - **call**: a method on the wire.
@@ -146,14 +146,15 @@ Each method has one fate:
 | `ListSessionJobs` | entity | `job` entities whose `session_id` or `ancestor_session_ids` holds the session, `project` scope | read |
 | `RunningJobs` | entity | same, `done == false` | read |
 
-### Config (17)
+### Config (20)
 
 | Workspace method | Fate | Wire | Access |
 |---|---|---|---|
 | `Config` | call + entity | `config.get`; `config.changed` (v1 design §7) | read |
 | `DiagramsEnabled` | entity | `instance.diagrams_enabled` | read |
 | `WorkingDir` | entity | `info.instance.working_dir` **spike** | read |
-| `Resolver` | call | `provider.has_key {provider}`, `provider.test {provider}`; the resolver never leaves the host | human |
+| `Resolver` | call | `provider.has_key {provider}`; the resolver never leaves the host | human |
+| `TestProviderAPIKey` | call | `provider.test {provider, api_key}` → `{ok, error?}`; the server tries the key, since it will use it | human |
 | `UpdatePreferredModel` | call | `model.set_preferred {scope, type, model}` | human |
 | `SetCompactMode` | call | `config.set {scope, key: "options.tui.compact_mode", value}` | human |
 | `SetTransparentBackground` | call | `config.set {scope, key: "options.tui.transparent", value}` | human |
@@ -164,11 +165,13 @@ Each method has one fate:
 | `InitializePrompt` | call | `project.init_prompt` → `{prompt}` | read |
 | `ReloadConfigAndPlugins` | call | `config.reload` → `{config_error?, apply_error?, plugins_error?, warnings[]}`, errors as strings | human |
 | `SkillStates` | call + entity | `skill.list`, builtin skills included, so the client stops calling `skills.DiscoverBuiltin`; `skills.changed` **spike**, replayed in snapshots | read |
+| `BuiltinSkills` | call | `skill.list`'s `builtin` (name, description) | read |
+| `CustomCommands` | call + entity | `command.list`, custom and plugin commands; `commands.changed`, replayed in snapshots | read |
 | `ActiveSkillByName` | call | `skill.get {name}` → skill with instructions | read |
 | `Subscribe` | call | `GET /v1/events` **spike** | read |
 | `Shutdown` | host | - | - |
 
-### MCP (12)
+### MCP (14)
 
 | Workspace method | Fate | Wire | Access |
 |---|---|---|---|
@@ -177,6 +180,8 @@ Each method has one fate:
 | `MCPRefreshResources` | call | `mcp.refresh {name, what: resources}` | human |
 | `RefreshMCPTools` | call | `mcp.refresh {name, what: tools}` | human |
 | `MCPRoutes` | call | `mcp.routes` → `{routes[], enabled}` | read |
+| `MCPPromptCommands` | call + entity | `command.list`, kind `mcp_prompt`; `commands.changed` | read |
+| `MCPResources` | call | `mcp.resource_list` → `[{server, uri, name, mime_type?}]` in server order, for `@` completions | read |
 | `ReadMCPResource` | call | `mcp.resource_read {name, uri}`; human-only, since the agent's own tool asks permission | human |
 | `GetMCPPrompt` | call | `mcp.prompt_get {client_id, prompt_id, args}`; the 30s timeout becomes the server's | human |
 | `EnableDockerMCP` | call | `mcp.docker_set {enabled: true}` | human |
@@ -185,7 +190,7 @@ Each method has one fate:
 | `DisableMCP` | call | `mcp.set_enabled {name, enabled: false}` | human |
 | `MCPAuthenticate` | call | `mcp.authenticate {name}`. The server opens the browser on its own host, and progress arrives as `mcp_auth.progress` events. v1 is same-host only (a Unix socket), so `same_host_required` waits for TCP | human |
 
-That makes 10 + 7 + 21 + 18 + 6 + 4 + 12 + 9 + 17 + 12 = 116.
+That makes 10 + 7 + 21 + 18 + 6 + 4 + 12 + 9 + 20 + 14 = 121.
 
 ### `config.set` allow-list
 
@@ -329,7 +334,7 @@ New:
 | Report, roadblock 6 | `SubmitInput` during a drain | Upgrade design point 2: the drain queues admissions, and the queue is carried |
 | Report, roadblock 7 | Queues at shutdown get no `queue.item_dropped` | `reason: shutdown` for discarded work |
 | Inventory §5 | `app.GetLSPStates`, `app.LSPEvent`/`LSPClientInfo` types | `lsp` entity |
-| Inventory §5 | `mcp.PromptCommands`, `mcp.Resources`, MCP types | `commands` entity (`Workspace.MCPPromptCommands`), `mcp.resource_read`, `mcp` entity. Still open: `@` completions list resources from `mcp.Resources`, and no call lists them |
+| Inventory §5 | `mcp.PromptCommands`, `mcp.Resources`, MCP types | `commands` entity (`Workspace.MCPPromptCommands`), `mcp.resource_list` (`Workspace.MCPResources`), `mcp.resource_read`, `mcp` entity |
 | Inventory §5 | `skills.GetLatestStates` | `skills` entity in the snapshot |
 | Inventory §5 | `commands.LoadAllCommands` (project and plugin dirs) | `commands` entity |
 | Inventory §5 | `config.Providers`, `HasSubscriptionLogin`, `GlobalConfigData` | `config.Providers`: fields in the config projection. `HasSubscriptionLogin` checks the provider ID only, so needs nothing. Still open: the API key dialog shows this host's `GlobalConfigData` path, which isn't in the projection |
