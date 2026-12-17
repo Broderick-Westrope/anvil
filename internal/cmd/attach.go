@@ -17,10 +17,10 @@ import (
 
 var attachCmd = &cobra.Command{
 	Use:   "attach",
-	Short: "Run the TUI attached to a window started with --listen (spike)",
+	Short: "Run the TUI attached to a window started with --listen",
 	Long: `Run the TUI against another Anvil window over the anvil serve contract
-instead of in this process. A spike: methods the contract doesn't carry yet
-do nothing, and are listed when the TUI exits.`,
+instead of in this process. The window does the work; this TUI shows it and
+sends what you type, and several attached TUIs can share one window.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		pid, _ := cmd.Flags().GetInt("pid")
