@@ -59,10 +59,14 @@ type (
 	permissionAnswerParams struct {
 		ID string `json:"id"`
 		// Decision is allow_once, allow_session, allow_forever or deny.
-		Decision     string `json:"decision"`
-		Reason       string `json:"reason"`
-		ToolPattern  string `json:"tool_pattern"`
-		InputPattern string `json:"input_pattern"`
+		Decision    string `json:"decision"`
+		Reason      string `json:"reason"`
+		ToolPattern string `json:"tool_pattern"`
+		// InputPatterns are the rule's patterns, one rule each, as the
+		// permission dialog splits them. InputPattern is the spike's single
+		// pattern, still taken.
+		InputPatterns []string `json:"input_patterns"`
+		InputPattern  string   `json:"input_pattern"`
 		// Scope is global or workspace, for allow_forever.
 		Scope string `json:"scope"`
 	}
@@ -223,39 +227,71 @@ func (s *Server) turnCancel(_ context.Context, call *callContext, p sessionRef) 
 
 var decisions = map[string]bool{"allow_once": true, "allow_session": true, "allow_forever": true, "deny": true}
 
-func (s *Server) permissionAnswer(_ context.Context, _ *callContext, p permissionAnswerParams) (empty, error) {
+func (s *Server) permissionAnswer(_ context.Context, _ *callContext, p permissionAnswerParams) (api.PermissionAnswerResult, error) {
 	if !decisions[p.Decision] {
-		return empty{}, &api.Error{Reason: api.ReasonBadRequest, Message: fmt.Sprintf("unknown decision %q", p.Decision)}
+		return api.PermissionAnswerResult{}, &api.Error{Reason: api.ReasonBadRequest, Message: fmt.Sprintf("unknown decision %q", p.Decision)}
 	}
 	answerer, ok := s.app.Permissions.(permission.Answerer)
 	if !ok {
-		return empty{}, &api.Error{Reason: api.ReasonNotImplemented, Message: "permission service can't take answers"}
+		return api.PermissionAnswerResult{}, &api.Error{Reason: api.ReasonNotImplemented, Message: "permission service can't take answers"}
 	}
 	pending, ok := s.ws.PermissionPending()
 	if !ok || pending.ID != p.ID {
-		return empty{}, &api.Error{Reason: api.ReasonAlreadyResolved, Message: "the prompt is no longer pending"}
+		return api.PermissionAnswerResult{}, &api.Error{Reason: api.ReasonAlreadyResolved, Message: "the prompt is no longer pending"}
 	}
 	// Rules are written before answering, as the TUI does, so the
 	// requester's retry sees them. A losing answer may still have added a
-	// rule; that is the same outcome as the TUI's grant racing a cancel.
+	// rule; that is the same outcome as the TUI's grant racing a cancel. A
+	// rule that fails to save still allows once, as in the TUI.
+	var res api.PermissionAnswerResult
+	if grant := s.ruleGrant(pending.SessionID, p); grant != nil {
+		var ruleErr error
+		for _, pattern := range inputPatterns(p) {
+			if err := grant(pattern); err != nil && ruleErr == nil {
+				ruleErr = err
+			}
+		}
+		if ruleErr != nil {
+			res.RuleError = ruleErr.Error()
+		}
+	}
+	if !answerer.Answer(p.ID, p.Decision != "deny", p.Reason) {
+		return api.PermissionAnswerResult{}, &api.Error{Reason: api.ReasonAlreadyResolved, Message: "another client answered first"}
+	}
+	return res, nil
+}
+
+// ruleGrant returns how the decision saves a rule for one input pattern,
+// or nil when it saves none.
+func (s *Server) ruleGrant(sessionID string, p permissionAnswerParams) func(string) error {
 	switch p.Decision {
 	case "allow_session":
-		if err := s.ws.PermissionGrantSession(pending.SessionID, p.ToolPattern, p.InputPattern, config.PermissionAllow); err != nil {
-			return empty{}, err
+		return func(pattern string) error {
+			return s.ws.PermissionGrantSession(sessionID, p.ToolPattern, pattern, config.PermissionAllow)
 		}
 	case "allow_forever":
 		scope := config.ScopeGlobal
 		if p.Scope == "workspace" {
 			scope = config.ScopeWorkspace
 		}
-		if err := s.ws.PermissionGrantForever(p.ToolPattern, p.InputPattern, config.PermissionAllow, scope); err != nil {
-			return empty{}, err
+		return func(pattern string) error {
+			return s.ws.PermissionGrantForever(p.ToolPattern, pattern, config.PermissionAllow, scope)
 		}
 	}
-	if !answerer.Answer(p.ID, p.Decision != "deny", p.Reason) {
-		return empty{}, &api.Error{Reason: api.ReasonAlreadyResolved, Message: "another client answered first"}
+	return nil
+}
+
+// inputPatterns lists the answer's patterns; with none, one empty pattern
+// allows every input of the tool.
+func inputPatterns(p permissionAnswerParams) []string {
+	patterns := p.InputPatterns
+	if p.InputPattern != "" {
+		patterns = append(patterns, p.InputPattern)
 	}
-	return empty{}, nil
+	if len(patterns) == 0 {
+		return []string{""}
+	}
+	return patterns
 }
 
 func (s *Server) modesSet(_ context.Context, _ *callContext, p modesSetParams) (api.Modes, error) {
