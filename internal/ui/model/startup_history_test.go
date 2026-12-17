@@ -122,7 +122,8 @@ func TestStartupPromptHistory(t *testing.T) {
 func (*startupHistoryWorkspace) MCPGetStates() map[string]mcptools.ClientInfo { return nil }
 
 func (*startupHistoryWorkspace) CustomCommands() ([]commands.CustomCommand, error) { return nil, nil }
-func (*startupHistoryWorkspace) Skills() workspace.SkillCatalog                    { return workspace.SkillCatalog{} }
+
+func (*startupHistoryWorkspace) Skills() workspace.SkillCatalog { return workspace.SkillCatalog{} }
 
 func (*startupHistoryWorkspace) PermissionUnresolvedCount(context.Context, time.Time) (int, error) {
 	return 0, errors.New("no permission store")
