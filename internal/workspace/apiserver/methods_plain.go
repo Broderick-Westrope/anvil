@@ -6,6 +6,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
@@ -78,6 +79,30 @@ type (
 	worthResult struct {
 		Worth bool `json:"worth"`
 	}
+	defaultSmallParams struct {
+		Provider string `json:"provider"`
+	}
+	sinceParams struct {
+		// Since is Unix ms; 0 counts from the start.
+		Since int64 `json:"since"`
+	}
+	countResult struct {
+		Count int `json:"count"`
+	}
+	fileParams struct {
+		SessionID string `json:"session_id"`
+		Path      string `json:"path"`
+	}
+	readAtResult struct {
+		// ReadAt is Unix ms, or 0 when the session never read the file.
+		ReadAt int64 `json:"read_at"`
+	}
+	pathParams struct {
+		Path string `json:"path"`
+	}
+	promptResult struct {
+		Prompt string `json:"prompt"`
+	}
 )
 
 // plainMethods carries Workspace methods that map one to one onto a call.
@@ -113,6 +138,14 @@ func (s *Server) plainMethods() map[string]method {
 		"branch_summary.discard": human(handle(s.branchSummaryDiscard)),
 		"branch_summary.agents":  read(handle(s.branchSummaryAgents)),
 		"branch_summary.worth":   read(handle(s.branchSummaryWorth)),
+
+		"model.default_small":         read(handle(s.modelDefaultSmall)),
+		"permission.unresolved_count": read(handle(s.permissionUnresolvedCount)),
+		"filetracker.record_read":     human(handle(s.filetrackerRecordRead)),
+		"filetracker.last_read":       read(handle(s.filetrackerLastRead)),
+		"filetracker.list":            read(handle(s.filetrackerList)),
+		"lsp.start":                   human(handle(s.lspStart)),
+		"project.init_prompt":         read(handle(s.projectInitPrompt)),
 	}
 }
 
@@ -269,4 +302,50 @@ func (s *Server) branchSummaryWorth(ctx context.Context, _ *callContext, p branc
 		return worthResult{}, err
 	}
 	return worthResult{Worth: worth}, nil
+}
+
+// modelDefaultSmall sends the selected model as the config stores it.
+func (s *Server) modelDefaultSmall(_ context.Context, _ *callContext, p defaultSmallParams) (config.SelectedModel, error) {
+	return s.ws.GetDefaultSmallModel(p.Provider), nil
+}
+
+func (s *Server) permissionUnresolvedCount(ctx context.Context, _ *callContext, p sinceParams) (countResult, error) {
+	n, err := s.ws.PermissionUnresolvedCount(ctx, apiconv.FromUnixMillis(p.Since))
+	if err != nil {
+		return countResult{}, err
+	}
+	return countResult{Count: n}, nil
+}
+
+func (s *Server) filetrackerRecordRead(ctx context.Context, _ *callContext, p fileParams) (empty, error) {
+	s.ws.FileTrackerRecordRead(ctx, p.SessionID, p.Path)
+	return empty{}, nil
+}
+
+func (s *Server) filetrackerLastRead(ctx context.Context, _ *callContext, p fileParams) (readAtResult, error) {
+	return readAtResult{ReadAt: apiconv.UnixMillis(s.ws.FileTrackerLastReadTime(ctx, p.SessionID, p.Path))}, nil
+}
+
+func (s *Server) filetrackerList(ctx context.Context, _ *callContext, p sessionRef) ([]string, error) {
+	paths, err := s.ws.FileTrackerListReadFiles(ctx, p.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	if paths == nil {
+		paths = []string{}
+	}
+	return paths, nil
+}
+
+func (s *Server) lspStart(ctx context.Context, _ *callContext, p pathParams) (empty, error) {
+	s.ws.LSPStart(ctx, p.Path)
+	return empty{}, nil
+}
+
+func (s *Server) projectInitPrompt(context.Context, *callContext, empty) (promptResult, error) {
+	prompt, err := s.ws.InitializePrompt()
+	if err != nil {
+		return promptResult{}, err
+	}
+	return promptResult{Prompt: prompt}, nil
 }

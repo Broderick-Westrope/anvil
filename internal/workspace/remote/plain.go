@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
@@ -252,4 +254,71 @@ func (w *Workspace) AgentBranchWorthSummarizing(ctx context.Context, fromLeaf, t
 		return false, err
 	}
 	return got.Worth, nil
+}
+
+// -- Model, permissions, file tracker, LSP, project --
+
+// GetDefaultSmallModel returns the zero model when the call fails, as the
+// signature leaves no room for an error.
+func (w *Workspace) GetDefaultSmallModel(providerID string) config.SelectedModel {
+	var got config.SelectedModel
+	if _, err := w.c.Call(context.Background(), "model.default_small", map[string]any{"provider": providerID}, &got); err != nil {
+		slog.Warn("Failed to read the attached default small model", "provider", providerID, "error", err)
+	}
+	return got
+}
+
+func (w *Workspace) PermissionUnresolvedCount(ctx context.Context, since time.Time) (int, error) {
+	var got struct {
+		Count int `json:"count"`
+	}
+	if _, err := w.c.Call(ctx, "permission.unresolved_count", map[string]any{"since": apiconv.UnixMillis(since)}, &got); err != nil {
+		return 0, err
+	}
+	return got.Count, nil
+}
+
+func (w *Workspace) FileTrackerRecordRead(ctx context.Context, sessionID, path string) {
+	if err := w.call(ctx, "filetracker.record_read", map[string]any{"session_id": sessionID, "path": path}, nil); err != nil {
+		slog.Warn("Failed to record an attached file read", "path", path, "error", err)
+	}
+}
+
+func (w *Workspace) FileTrackerLastReadTime(ctx context.Context, sessionID, path string) time.Time {
+	var got struct {
+		ReadAt int64 `json:"read_at"`
+	}
+	if _, err := w.c.Call(ctx, "filetracker.last_read", map[string]any{"session_id": sessionID, "path": path}, &got); err != nil {
+		slog.Warn("Failed to read an attached file read time", "path", path, "error", err)
+		return time.Time{}
+	}
+	return apiconv.FromUnixMillis(got.ReadAt)
+}
+
+func (w *Workspace) FileTrackerListReadFiles(ctx context.Context, sessionID string) ([]string, error) {
+	var paths []string
+	if _, err := w.c.Call(ctx, "filetracker.list", map[string]any{"session_id": sessionID}, &paths); err != nil {
+		return nil, err
+	}
+	return paths, nil
+}
+
+func (w *Workspace) LSPStart(ctx context.Context, path string) {
+	if err := w.call(ctx, "lsp.start", map[string]any{"path": path}, nil); err != nil {
+		slog.Warn("Failed to start the attached LSP", "path", path, "error", err)
+	}
+}
+
+// LSPStopAll does nothing: stopping the server's LSP clients would disturb
+// its other clients, and idle reaping stops them anyway.
+func (w *Workspace) LSPStopAll(context.Context) {}
+
+func (w *Workspace) InitializePrompt() (string, error) {
+	var got struct {
+		Prompt string `json:"prompt"`
+	}
+	if _, err := w.c.Call(context.Background(), "project.init_prompt", nil, &got); err != nil {
+		return "", err
+	}
+	return got.Prompt, nil
 }

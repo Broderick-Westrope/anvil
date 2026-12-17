@@ -5,18 +5,12 @@ package remote
 
 import (
 	"context"
-	"time"
 
 	agenttools "github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/mcpauth"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
-
-func (w *Workspace) GetDefaultSmallModel(_ string) config.SelectedModel {
-	w.missing("GetDefaultSmallModel")
-	return config.SelectedModel{}
-}
 
 func (w *Workspace) PermissionGrantSession(_ string, _ string, _ string, _ config.PermissionAction) error {
 	w.missing("PermissionGrantSession")
@@ -26,38 +20,6 @@ func (w *Workspace) PermissionGrantSession(_ string, _ string, _ string, _ confi
 func (w *Workspace) PermissionGrantForever(_ string, _ string, _ config.PermissionAction, _ config.Scope) error {
 	w.missing("PermissionGrantForever")
 	return errNotCarried("PermissionGrantForever")
-}
-
-func (w *Workspace) PermissionUnresolvedCount(_ context.Context, _ time.Time) (int, error) {
-	w.missing("PermissionUnresolvedCount")
-	return 0, errNotCarried("PermissionUnresolvedCount")
-}
-
-func (w *Workspace) FileTrackerRecordRead(_ context.Context, _ string, _ string) {
-	w.missing("FileTrackerRecordRead")
-}
-
-func (w *Workspace) FileTrackerLastReadTime(_ context.Context, _ string, _ string) time.Time {
-	w.missing("FileTrackerLastReadTime")
-	return time.Time{}
-}
-
-func (w *Workspace) FileTrackerListReadFiles(_ context.Context, _ string) ([]string, error) {
-	w.missing("FileTrackerListReadFiles")
-	return nil, errNotCarried("FileTrackerListReadFiles")
-}
-
-func (w *Workspace) LSPStart(_ context.Context, _ string) {
-	w.missing("LSPStart")
-}
-
-func (w *Workspace) LSPStopAll(_ context.Context) {
-	w.missing("LSPStopAll")
-}
-
-func (w *Workspace) InitializePrompt() (string, error) {
-	w.missing("InitializePrompt")
-	return "", errNotCarried("InitializePrompt")
 }
 
 func (w *Workspace) MCPRefreshPrompts(_ context.Context, _ string) {
