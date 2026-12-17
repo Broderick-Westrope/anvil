@@ -63,9 +63,18 @@ func TestRouteReviewSkipsUnreachableEndpoints(t *testing.T) {
 		return api.ReviewResult{SessionID: "chief"}, nil
 	}
 
-	_, ep, err := apiclient.RouteReview(t.Context(), []api.Endpoint{{PID: 1}, {PID: 2}, {PID: 3}}, submit)
+	_, _, err := apiclient.RouteReview(t.Context(), []api.Endpoint{{PID: 1}, {PID: 2}, {PID: 3}}, submit)
+	require.ErrorContains(t, err, "an instance didn't answer", "a chief that didn't answer may own the branch, so it doesn't fall back")
+
+	ownedBy3 := func(ctx context.Context, ep api.Endpoint, ownerOnly bool) (api.ReviewResult, error) {
+		if ep.PID == 3 {
+			return api.ReviewResult{SessionID: "lead"}, nil
+		}
+		return submit(ctx, ep, ownerOnly)
+	}
+	_, ep, err := apiclient.RouteReview(t.Context(), []api.Endpoint{{PID: 1}, {PID: 2}, {PID: 3}}, ownedBy3)
 	require.NoError(t, err)
-	require.Equal(t, 3, ep.PID, "the only chief that answered gets it")
+	require.Equal(t, 3, ep.PID, "an owner past an unreachable instance still gets it")
 
 	_, _, err = apiclient.RouteReview(t.Context(), []api.Endpoint{{PID: 1}}, submit)
 	require.ErrorIs(t, err, refused)

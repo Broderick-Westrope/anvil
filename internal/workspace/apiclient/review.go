@@ -45,10 +45,10 @@ type ReviewSubmitter func(ctx context.Context, ep api.Endpoint, ownerOnly bool) 
 // RouteReview sends a review to whoever owns its branch among endpoints,
 // without knowing which chief that is: first to each endpoint asking only
 // for the owning lead, then, when no endpoint owns it and exactly one
-// answered, to that endpoint's chief. An endpoint that can't be reached or
-// doesn't know review.submit (a stale socket, an older build) is skipped.
-// With several chiefs and no owner it fails, naming them, rather than
-// guess.
+// chief listens, to that chief. An endpoint that can't be
+// reached or doesn't know review.submit (a stale socket, an older build) is
+// skipped in the first pass; with several chiefs and no owner it fails,
+// naming them, rather than guess.
 func RouteReview(ctx context.Context, endpoints []api.Endpoint, submit ReviewSubmitter) (api.ReviewResult, api.Endpoint, error) {
 	if len(endpoints) == 0 {
 		return api.ReviewResult{}, api.Endpoint{}, errors.New("no listening Anvil instance holds a chief")
@@ -70,12 +70,15 @@ func RouteReview(ctx context.Context, endpoints []api.Endpoint, submit ReviewSub
 			return api.ReviewResult{}, ep, err
 		}
 	}
-	switch len(answered) {
-	case 0:
+	switch {
+	case len(answered) == 0:
 		return api.ReviewResult{}, api.Endpoint{}, skipped
-	case 1:
+	case len(endpoints) == 1:
 		got, err := submit(ctx, answered[0], false)
 		return got, answered[0], err
+	case skipped != nil:
+		// The skipped instance may hold the owning lead.
+		return api.ReviewResult{}, api.Endpoint{}, fmt.Errorf("no answering lead owns this branch, and an instance didn't answer, so it can't tell whose it is: %w", skipped)
 	}
 	pids := make([]string, 0, len(answered))
 	for _, ep := range answered {
