@@ -8,6 +8,9 @@ type LiveState interface {
 	// PendingReturnedSteers returns the steers TakeReturnedSteers would
 	// hand back, for every root session, without taking them.
 	PendingReturnedSteers() []SubagentSteersReturned
+	// AckReturnedSteers takes rootSessionID's returned steers named by
+	// ids, for the client that showed them, leaving the rest.
+	AckReturnedSteers(rootSessionID string, ids []string) []SubagentSteersReturned
 }
 
 // RunningSubagents implements LiveState.

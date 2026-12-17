@@ -108,7 +108,8 @@ type (
 		InstanceStartToken int64  `json:"instance_start_token"`
 	}
 	steersAckParams struct {
-		RootSessionID string `json:"root_session_id"`
+		RootSessionID string   `json:"root_session_id"`
+		IDs           []string `json:"ids"`
 	}
 	reloadParams struct {
 		Confirmed bool `json:"confirmed"`
@@ -141,10 +142,14 @@ func (s *Server) callRunning(_ context.Context, _ *callContext, p callRunningPar
 	}), nil
 }
 
-// steersAck takes the steers returned for a root session, for the client
-// that puts them back in front of a person; other clients see them go.
+// steersAck takes the returned steers a client showed a person, by ID,
+// leaving any it didn't see; other clients see them go.
 func (s *Server) steersAck(_ context.Context, _ *callContext, p steersAckParams) ([]api.SteersReturned, error) {
-	taken := apiconv.SteersReturned(s.ws.AgentTakeReturnedSteers(p.RootSessionID))
+	ls := s.liveState()
+	if ls == nil || len(p.IDs) == 0 {
+		return []api.SteersReturned{}, nil
+	}
+	taken := apiconv.SteersReturned(ls.AckReturnedSteers(p.RootSessionID, p.IDs))
 	s.derived.poke(0)
 	return taken, nil
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
+	"github.com/google/uuid"
 )
 
 // maxReturnedSteers bounds the returned steers waiting for their session
@@ -40,6 +41,8 @@ const (
 // SubagentSteersReturned reports human steers that a task call ended
 // without delivering, so the UI can give the text back.
 type SubagentSteersReturned struct {
+	// ID names this hand-back while it waits to be taken.
+	ID string
 	// RootSessionID is the top-level session the subagent works for,
 	// whose editor gets the steers back.
 	RootSessionID string
@@ -771,7 +774,7 @@ func (c *coordinator) handBackSteers(rootID, childID string, undelivered []messa
 	if callErr != nil {
 		reason = "The subagent's task call ended before it could read your message: " + callErr.Error()
 	}
-	returned := SubagentSteersReturned{RootSessionID: rootID, SessionID: childID, Steers: texts, Reason: reason}
+	returned := SubagentSteersReturned{ID: uuid.NewString(), RootSessionID: rootID, SessionID: childID, Steers: texts, Reason: reason}
 	c.returnedMu.Lock()
 	c.returned = append(c.returned, returned)
 	if over := len(c.returned) - maxReturnedSteers; over > 0 {
@@ -787,17 +790,28 @@ func (c *coordinator) handBackSteers(rootID, childID string, undelivered []messa
 
 // TakeReturnedSteers implements Coordinator.
 func (c *coordinator) TakeReturnedSteers(rootSessionID string) []SubagentSteersReturned {
+	return c.takeReturned(rootSessionID, func(SubagentSteersReturned) bool { return true })
+}
+
+// AckReturnedSteers implements LiveState.
+func (c *coordinator) AckReturnedSteers(rootSessionID string, ids []string) []SubagentSteersReturned {
+	return c.takeReturned(rootSessionID, func(r SubagentSteersReturned) bool { return slices.Contains(ids, r.ID) })
+}
+
+// takeReturned removes and returns rootSessionID's returned steers that
+// pick keeps, nudging subscribers when it took any.
+func (c *coordinator) takeReturned(rootSessionID string, pick func(SubagentSteersReturned) bool) []SubagentSteersReturned {
 	c.returnedMu.Lock()
-	defer c.returnedMu.Unlock()
 	var taken, kept []SubagentSteersReturned
 	for _, r := range c.returned {
-		if r.RootSessionID == rootSessionID {
+		if r.RootSessionID == rootSessionID && pick(r) {
 			taken = append(taken, r)
 		} else {
 			kept = append(kept, r)
 		}
 	}
 	c.returned = kept
+	c.returnedMu.Unlock()
 	if len(taken) > 0 {
 		// Only a nudge, so readers of PendingReturnedSteers see the take.
 		c.subagentBroker().Publish(pubsub.UpdatedEvent, SubagentSteersReturned{RootSessionID: rootSessionID})

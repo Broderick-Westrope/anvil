@@ -84,7 +84,7 @@ Each method has one fate:
 | `AgentBackgroundRequester` | entity | `permission.requester_session_id` | read |
 | `AgentInterruptBackgroundTasks` | host | part of the restart drain (upgrade design) | - |
 | `GetSubagentCall` | call | `subagent_call.get {id}`. `not_found` maps to `sql.ErrNoRows` | read |
-| `AgentTakeReturnedSteers` | entity + call | `returned_steers` entity; `steers.ack {root_session_id}` takes and returns that root's steers | human |
+| `AgentTakeReturnedSteers` | entity + call | `returned_steers` entity; `steers.ack {root_session_id, ids[]}` takes the steers the client showed | human |
 | `AgentSubagentQueuedMessages` | entity | `subagent_call.pending_steers` | read |
 | `AgentRemoveSubagentSteer` | call | `subagent.steer_remove {child_session_id, id}` | human |
 | `AgentTakeBackSubagentSteer` | call | `subagent.steer_take_back {child_session_id, id}` → `{text}` | human |
@@ -214,7 +214,7 @@ Model selection goes through `model.set_preferred`, and MCP enable flags through
 | `question.list {chief_session_id?, state?, chief_verdict?, since?, limit}` | The GUI's ledger of what the chief settled alone (`chief_verdict: answered \| dismissed`). Reads the shared DB | read |
 | `usage.summary {from, to, chief_session_id?}` | Cost from `step_usage` grouped by chief session and by lead, for the GUI's cost breakdown. Times are Unix ms; the client picks its local day. Reads the shared DB, so call one endpoint | read |
 | `review.submit {worktree, branch, comments[{path, line, end_line?, body}], owner_only}` | Revu's send-back. `path` is relative to the worktree root; lines are in the working-tree file. Routing is in v1 design §6. → `{delivered: steer \| chief, session_id}` or `not_owner` | revu |
-| `steers.ack {root_session_id}` | Take a root's returned steers, for the client putting them back in front of a person; others see them go | human |
+| `steers.ack {root_session_id, ids[]}` | Take the returned steers a client showed a person, by ID; others see them go | human |
 | `instance.get` | The `instance` entity, for a client before its stream opens | read |
 | `background.requester {session_id}` | `AgentBackgroundRequester`: needs the session tree, so a call | read |
 | `subagent_call.running {session_id, state, instance_id, pid, instance_start_token}` | `AgentCallRunning`: liveness of another process's call is the server's to judge | read |
@@ -240,7 +240,7 @@ All are `state` class: a later value replaces an earlier one per key. Fields are
 | `background_tasks` (`background_tasks`) | global | `tasks[]` as `agent.BackgroundTask` | coordinator |
 | `lead` (`lead:<session_id>`) | global (unclosed only) | `chief_session_id`, `handle`, `title`, `label`, `display_state` (working, error, done, interrupted, idle, closed), `state_since`, `unseen`, `runs_elsewhere`, `current_activity {tool, summary, since}?`, `cost`, `created_at`, `finished_at`, `viewed_at`, `closed_at`, `last_error?`, `changes[]`, `pr_error?` | coordinator, session, changes refresher, 30s liveness sweep |
 | `question` (`question:<id>`) | global and lead's session | today's `LeadQuestion` plus `chief {verdict, reason}?` (verdict = the chief's first action) | session (DB claim) |
-| `returned_steers` (`returned_steers`) | global | `items[{root_session_id, session_id, steers[], reason}]` | coordinator |
+| `returned_steers` (`returned_steers`) | global | `items[{id, root_session_id, session_id, steers[], reason}]` | coordinator |
 | `branch_summary` (`branch_summary:<session_id>`) | session | `run_id`, `agent`, `state`, `summary_id`, `error?` | branch summaries |
 | `jobs` (`jobs`) | project | `jobs[]` as `shell.JobInfo`, snake_case; re-read every second while any runs | shell manager |
 | `mcp` (`mcp:<name>`) | project | `state`, `error`, `counts` | MCP |

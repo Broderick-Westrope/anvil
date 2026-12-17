@@ -219,9 +219,22 @@ func (w *Workspace) AgentInterruptBackgroundTasks(context.Context) func() { retu
 
 func (w *Workspace) AgentPause(context.Context, time.Duration) (func(), error) { return func() {}, nil }
 
+// AgentTakeReturnedSteers takes the root's returned steers this client
+// knows of, by ID, so it never takes ones it hasn't seen.
 func (w *Workspace) AgentTakeReturnedSteers(rootSessionID string) []agent.SubagentSteersReturned {
+	w.mu.Lock()
+	var ids []string
+	for _, r := range w.live.returnedSteers.Items {
+		if r.RootSessionID == rootSessionID && r.ID != "" {
+			ids = append(ids, r.ID)
+		}
+	}
+	w.mu.Unlock()
+	if len(ids) == 0 {
+		return nil
+	}
 	var taken []api.SteersReturned
-	if err := w.call(context.Background(), "steers.ack", map[string]any{"root_session_id": rootSessionID}, &taken); err != nil {
+	if err := w.call(context.Background(), "steers.ack", map[string]any{"root_session_id": rootSessionID, "ids": ids}, &taken); err != nil {
 		return nil
 	}
 	return apiconv.FromSteersReturned(taken)

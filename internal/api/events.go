@@ -231,6 +231,7 @@ type LeadMessageResult struct {
 
 // SteersReturned reports steers a task call ended without delivering.
 type SteersReturned struct {
+	ID            string   `json:"id,omitempty"`
 	RootSessionID string   `json:"root_session_id"`
 	SessionID     string   `json:"session_id"`
 	Steers        []string `json:"steers"`

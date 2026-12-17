@@ -35,3 +35,19 @@ func TestRunningSubagentsListsLeasedChildren(t *testing.T) {
 
 	require.Equal(t, []string{"a", "b"}, c.RunningSubagents())
 }
+
+func TestAckReturnedSteersTakesOnlyTheNamedOnes(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{}
+	c.handBackSteers("root", "a", nil, nil)
+	c.handBackSteers("root", "b", nil, nil)
+	pending := c.PendingReturnedSteers()
+	require.Len(t, pending, 2)
+	require.NotEqual(t, pending[0].ID, pending[1].ID)
+
+	taken := c.AckReturnedSteers("root", []string{pending[0].ID, "unknown"})
+
+	require.Len(t, taken, 1)
+	require.Equal(t, "a", taken[0].SessionID)
+	require.Equal(t, []SubagentSteersReturned{pending[1]}, c.PendingReturnedSteers())
+}
