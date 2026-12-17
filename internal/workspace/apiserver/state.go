@@ -66,7 +66,7 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 				slog.Warn("Failed to list commands for a snapshot", "error", err)
 			}
 			out[scope] = api.ScopeSnapshot{
-				Jobs: s.jobs(), LSP: lspStates(), MCP: mcpStates(), Skills: skillStates(s.ws.SkillStates()),
+				Jobs: s.jobs(), LSP: lspStates(), MCP: mcpStates(), Skills: apiconv.SkillStates(s.ws.SkillStates()),
 				Config: &cfg, Commands: commands,
 			}
 		case scope == api.ScopeSessionPrefix+"*":

@@ -356,10 +356,7 @@ func (r *recorder) steersReturned(ev pubsub.Event[agent.SubagentSteersReturned])
 
 func (r *recorder) mcp(ev pubsub.Event[mcp.Event]) {
 	e := ev.Payload
-	r.record(api.EventMCPChanged, api.ClassState, api.ScopeProject, "mcp:"+e.Name, api.MCPChanged{
-		Kind: mcpKind(e.Type), Name: e.Name, State: e.State.String(), Error: errString(e.Error),
-		Tools: e.Counts.Tools, Prompts: e.Counts.Prompts, Resources: e.Counts.Resources,
-	})
+	r.record(api.EventMCPChanged, api.ClassState, api.ScopeProject, "mcp:"+e.Name, mcpChanged(e.Type, e.Name, e.State, e.Error, e.Counts))
 }
 
 func (r *recorder) lsp(pubsub.Event[app.LSPEvent]) {
@@ -367,15 +364,7 @@ func (r *recorder) lsp(pubsub.Event[app.LSPEvent]) {
 }
 
 func (r *recorder) skills(ev pubsub.Event[skills.Event]) {
-	r.record(api.EventSkillsChanged, api.ClassState, api.ScopeProject, "skills", skillStates(ev.Payload.States))
-}
-
-func skillStates(in []*skills.SkillState) []api.SkillState {
-	states := make([]api.SkillState, 0, len(in))
-	for _, s := range in {
-		states = append(states, api.SkillState{Name: s.Name, Path: s.Path, State: skillStateName(s.State), Error: errString(s.Err)})
-	}
-	return states
+	r.record(api.EventSkillsChanged, api.ClassState, api.ScopeProject, "skills", apiconv.SkillStates(ev.Payload.States))
 }
 
 func (r *recorder) branchSummary(ev pubsub.Event[branchsummaries.Event]) {

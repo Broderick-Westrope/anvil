@@ -77,10 +77,9 @@ type LSPDiagnostics struct {
 	Hints    int `json:"hints"`
 }
 
-// ReloadPreview is what a restart would do, for its confirmation.
+// ReloadPreview is what a restart would cost, for its confirmation: the
+// queued prompts it carries and the jobs it would kill.
 type ReloadPreview struct {
-	PreflightOK     bool                    `json:"preflight_ok"`
-	PreflightError  string                  `json:"preflight_error,omitempty"`
 	QueuedBySession map[string][]QueuedItem `json:"queued_by_session,omitempty"`
 	JobsToKill      []Job                   `json:"jobs_to_kill,omitempty"`
 }

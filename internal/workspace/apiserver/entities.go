@@ -109,7 +109,7 @@ func lspStates() []api.LSPState {
 	for _, st := range states {
 		counts := st.Client.GetDiagnosticCounts()
 		out = append(out, api.LSPState{
-			Name: st.Name, State: lspStateName(st.State), Error: errString(st.Error), ConnectedAt: st.ConnectedAt,
+			Name: st.Name, State: apiconv.LSPStateName(st.State), Error: errString(st.Error), ConnectedAt: st.ConnectedAt,
 			Diagnostics: api.LSPDiagnostics{Errors: counts.Error, Warnings: counts.Warning, Info: counts.Information, Hints: counts.Hint},
 		})
 	}
@@ -121,10 +121,7 @@ func mcpStates() []api.MCPChanged {
 	states := mcp.GetStates()
 	out := make([]api.MCPChanged, 0, len(states))
 	for _, st := range states {
-		out = append(out, api.MCPChanged{
-			Kind: mcpKind(mcp.EventStateChanged), Name: st.Name, State: st.State.String(), Error: errString(st.Error),
-			Tools: st.Counts.Tools, Prompts: st.Counts.Prompts, Resources: st.Counts.Resources,
-		})
+		out = append(out, mcpChanged(mcp.EventStateChanged, st.Name, st.State, st.Error, st.Counts))
 	}
 	slices.SortFunc(out, func(a, b api.MCPChanged) int { return strings.Compare(a.Name, b.Name) })
 	return out
@@ -145,9 +142,6 @@ type (
 		RootSessionID string   `json:"root_session_id"`
 		IDs           []string `json:"ids"`
 	}
-	reloadParams struct {
-		Confirmed bool `json:"confirmed"`
-	}
 )
 
 func (s *Server) entityMethods() map[string]method {
@@ -157,7 +151,6 @@ func (s *Server) entityMethods() map[string]method {
 		"subagent_call.running":   {fn: handle(s.callRunning), agentAllowed: true},
 		"steers.ack":              {fn: handle(s.steersAck), mutates: true},
 		"instance.reload_preview": {fn: handle(s.reloadPreview)},
-		"instance.reload":         {fn: handle(s.reload), mutates: true},
 	}
 }
 
@@ -187,14 +180,10 @@ func (s *Server) steersAck(_ context.Context, call *callContext, p steersAckPara
 }
 
 func (s *Server) reloadPreview(context.Context, *callContext, empty) (api.ReloadPreview, error) {
-	preview := api.ReloadPreview{PreflightOK: true, QueuedBySession: map[string][]api.QueuedItem{}}
+	preview := api.ReloadPreview{QueuedBySession: map[string][]api.QueuedItem{}}
 	for id, items := range s.ws.AgentQueuedItemsBySession() {
 		preview.QueuedBySession[id] = apiconv.QueuedItems(items)
 	}
 	preview.JobsToKill = apiconv.Jobs(s.ws.RunningJobs())
 	return preview, nil
-}
-
-func (s *Server) reload(context.Context, *callContext, reloadParams) (empty, error) {
-	return empty{}, &api.Error{Reason: api.ReasonNotImplemented, Message: "restarting a serving instance from a client waits for the drain in plans/design-2026-12-17-serve-upgrades.md"}
 }

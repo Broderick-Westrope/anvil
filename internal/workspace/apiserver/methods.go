@@ -64,10 +64,8 @@ type (
 		Reason      string `json:"reason"`
 		ToolPattern string `json:"tool_pattern"`
 		// InputPatterns are the rule's patterns, one rule each, as the
-		// permission dialog splits them. InputPattern is the spike's single
-		// pattern, still taken.
+		// permission dialog splits them; none is one rule for any input.
 		InputPatterns []string `json:"input_patterns"`
-		InputPattern  string   `json:"input_pattern"`
 		// Scope is global or workspace, for allow_forever.
 		Scope string `json:"scope"`
 	}
@@ -276,15 +274,13 @@ func (s *Server) ruleGrant(sessionID string, p permissionAnswerParams) func(stri
 	return nil
 }
 
+// inputPatterns returns the rule's patterns; with none, one empty pattern,
+// which the permission service reads as any input.
 func inputPatterns(p permissionAnswerParams) []string {
-	patterns := p.InputPatterns
-	if p.InputPattern != "" {
-		patterns = append(patterns, p.InputPattern)
-	}
-	if len(patterns) == 0 {
+	if len(p.InputPatterns) == 0 {
 		return []string{""}
 	}
-	return patterns
+	return p.InputPatterns
 }
 
 func (s *Server) modesSet(_ context.Context, _ *callContext, p modesSetParams) (api.Modes, error) {

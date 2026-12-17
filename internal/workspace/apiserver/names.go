@@ -4,9 +4,7 @@ import (
 	"strconv"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
-	"github.com/Broderick-Westrope/anvil/internal/lsp"
-	"github.com/Broderick-Westrope/anvil/internal/skills"
-	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
+	"github.com/Broderick-Westrope/anvil/internal/api"
 )
 
 func formatInt(n int64) string { return strconv.FormatInt(n, 10) }
@@ -33,11 +31,10 @@ func mcpKind(t mcp.EventType) string {
 	return "unknown"
 }
 
-func lspStateName(s lsp.ServerState) string { return apiconv.LSPStateName(s) }
-
-func skillStateName(s skills.DiscoveryState) string {
-	if s == skills.StateError {
-		return "error"
+// mcpChanged is an MCP server's state as mcp.changed carries it.
+func mcpChanged(kind mcp.EventType, name string, state mcp.State, err error, counts mcp.Counts) api.MCPChanged {
+	return api.MCPChanged{
+		Kind: mcpKind(kind), Name: name, State: state.String(), Error: errString(err),
+		Tools: counts.Tools, Prompts: counts.Prompts, Resources: counts.Resources,
 	}
-	return "normal"
 }

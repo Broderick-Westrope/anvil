@@ -220,8 +220,8 @@ Model selection goes through `model.set_preferred`, and MCP enable flags through
 | `subagent_call.running {session_id, state, instance_id, pid, instance_start_token}` | `AgentCallRunning`: liveness of another process's call is the server's to judge | read |
 | `config.get` | The config projection | read |
 | `provider.has_key`, `provider.test`, `provider.set_credential` | See Config | human |
-| `instance.reload_preview` | Before `/reload-instance`: `{preflight_ok, preflight_error?, queued_by_session, jobs_to_kill[]}` | human |
-| `instance.reload {confirmed}` | Start the restart drain in the upgrade design. `preflight_failed` if the new binary fails its check | human |
+| `instance.reload_preview` | Before `/reload-instance`: `{queued_by_session, jobs_to_kill[]}` | human |
+| `instance.reload {confirmed}` | Start the restart drain in the upgrade design; added with that build, not in v1 | human |
 
 ## 3. Entities
 

@@ -173,4 +173,3 @@ func (w *writtenWalk) call(messageID string, call message.ToolCall, dir string) 
 		w.files = append(w.files, path)
 	}
 }
-
