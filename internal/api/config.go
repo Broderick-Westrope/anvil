@@ -165,6 +165,8 @@ type PluginWarning struct {
 type SkillList struct {
 	States  []SkillState   `json:"states"`
 	Builtin []SkillSummary `json:"builtin"`
+	// Active are the active skills among States, with their instructions.
+	Active []Skill `json:"active"`
 }
 
 // SkillSummary names a skill.

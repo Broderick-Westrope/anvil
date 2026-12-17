@@ -213,28 +213,22 @@ func (w *Workspace) RefreshOAuthToken(context.Context, config.Scope, string) err
 	return fmt.Errorf("RefreshOAuthToken: %w", ErrDropped)
 }
 
-func (w *Workspace) SkillStates() []*skills.SkillState {
+// Skills reads the server's skill list in one call, or none when it can't
+// be read.
+func (w *Workspace) Skills() workspace.SkillCatalog {
 	var list api.SkillList
 	if err := w.read("skill.list", nil, &list); err != nil {
 		slog.Warn("Failed to read the attached instance's skills", "error", err)
-		return nil
+		return workspace.SkillCatalog{}
 	}
-	return apiconv.FromSkillStates(list.States)
-}
-
-// BuiltinSkills lists the skills built into the server's binary, by name
-// and description.
-func (w *Workspace) BuiltinSkills() []*skills.Skill {
-	var list api.SkillList
-	if err := w.read("skill.list", nil, &list); err != nil {
-		slog.Warn("Failed to read the attached instance's builtin skills", "error", err)
-		return nil
-	}
-	var out []*skills.Skill
+	c := workspace.SkillCatalog{States: apiconv.FromSkillStates(list.States)}
 	for _, b := range list.Builtin {
-		out = append(out, &skills.Skill{Name: b.Name, Description: b.Description})
+		c.Builtin = append(c.Builtin, &skills.Skill{Name: b.Name, Description: b.Description})
 	}
-	return out
+	for _, a := range list.Active {
+		c.Active = append(c.Active, apiconv.FromSkill(a))
+	}
+	return c
 }
 
 func (w *Workspace) commands() ([]commands.CustomCommand, []commands.MCPPrompt, error) {

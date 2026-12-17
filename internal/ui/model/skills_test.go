@@ -4,8 +4,11 @@ import (
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
+	"github.com/Broderick-Westrope/anvil/internal/ui/autocomplete"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
+	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
 	uistyles "github.com/Broderick-Westrope/anvil/internal/ui/styles"
 	"github.com/stretchr/testify/require"
 )
@@ -55,4 +58,53 @@ func TestSkillStatusItemsExcludesDisabledSkills(t *testing.T) {
 		require.NotEqual(t, "go-doc", item.name)
 		require.NotEqual(t, "anvil-config", item.name)
 	}
+}
+
+// skillLookupCounter counts ActiveSkillByName calls, each a call to the
+// server in attach mode.
+type skillLookupCounter struct {
+	*uiTestWorkspace
+	lookups int
+}
+
+func (w *skillLookupCounter) ActiveSkillByName(name string) *skills.Skill {
+	w.lookups++
+	return w.uiTestWorkspace.ActiveSkillByName(name)
+}
+
+// Update builds the slash menu and skill picker from the skills it loaded,
+// never by asking the workspace for one skill at a time.
+func TestSkillItemsComeFromTheLoadedSkillsWithoutPerSkillLookups(t *testing.T) {
+	t.Parallel()
+	f := newUIFixture(t)
+	f.ws.skillStates = []*skills.SkillState{
+		{Name: "listed", State: skills.StateNormal},
+		{Name: "broken", State: skills.StateError},
+	}
+	f.ws.active = map[string]*skills.Skill{"listed": {Name: "listed", Description: "listed desc"}}
+	counter := &skillLookupCounter{uiTestWorkspace: f.ws}
+	f.u.com.Workspace = counter
+
+	f.run(f.u.loadSkills)
+	f.u.openSkillPickerDialog()
+	f.ws.active["fresh"] = &skills.Skill{Name: "fresh", Description: "fresh desc", Unlisted: true}
+	f.ws.skillStates = []*skills.SkillState{
+		{Name: "listed", State: skills.StateNormal},
+		{Name: "fresh", State: skills.StateNormal},
+	}
+	_, cmd := f.u.Update(pubsub.Event[skills.Event]{Payload: skills.Event{States: f.ws.skillStates}})
+	f.run(cmd)
+
+	got := map[string]autocomplete.Item{}
+	for _, item := range f.u.buildSlashACItems() {
+		if item.Type == autocomplete.SkillItem {
+			got[item.Name] = item
+		}
+	}
+	require.Equal(t, map[string]autocomplete.Item{
+		"listed": {Name: "listed", Description: "listed desc", Type: autocomplete.SkillItem, ID: "skill:listed"},
+		"fresh":  {Name: "fresh", Description: "fresh desc", Type: autocomplete.SkillItem, Unlisted: true, ID: "skill:fresh"},
+	}, got, "a skills event's new skill gets its description once the active skills are read again")
+	require.True(t, f.u.dialog.ContainsDialog(dialog.SkillPickerID))
+	require.Zero(t, counter.lookups)
 }

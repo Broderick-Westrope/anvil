@@ -17,7 +17,7 @@ func TestSkillListIncludesBuiltinSkills(t *testing.T) {
 	_, err := h.client("agent").Call(t.Context(), "skill.list", nil, &list)
 	require.NoError(t, err)
 
-	require.Len(t, list.States, len(h.f.Workspace.SkillStates()))
+	require.Len(t, list.States, len(h.f.Workspace.Skills().States))
 	var jq *api.SkillSummary
 	for i := range list.Builtin {
 		if list.Builtin[i].Name == "jq" {
@@ -26,6 +26,23 @@ func TestSkillListIncludesBuiltinSkills(t *testing.T) {
 	}
 	require.NotNil(t, jq)
 	require.NotEmpty(t, jq.Description)
+}
+
+func TestSkillListCarriesTheActiveSkillsWithTheirInstructions(t *testing.T) {
+	h := start(t, true)
+
+	var list api.SkillList
+	_, err := h.client("agent").Call(t.Context(), "skill.list", nil, &list)
+	require.NoError(t, err)
+
+	want := h.f.Workspace.Skills().Active
+	require.Contains(t, want, h.f.Workspace.ActiveSkillByName("jq"))
+	require.Len(t, list.Active, len(want))
+	for i, a := range want {
+		require.Equal(t, a.Name, list.Active[i].Name)
+		require.Equal(t, a.Description, list.Active[i].Description)
+		require.Equal(t, a.Instructions, list.Active[i].Instructions)
+	}
 }
 
 func TestSkillGetReturnsInstructions(t *testing.T) {
@@ -64,10 +81,10 @@ func TestAttachedSkills(t *testing.T) {
 	h := start(t, false)
 	w := attach(t, h)
 
-	states := w.SkillStates()
+	states := w.Skills().States
 	jq := w.ActiveSkillByName("jq")
 
-	want := h.f.Workspace.SkillStates()
+	want := h.f.Workspace.Skills().States
 	require.Len(t, states, len(want))
 	for i := range want {
 		require.Equal(t, want[i].Name, states[i].Name)

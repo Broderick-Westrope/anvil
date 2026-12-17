@@ -11,7 +11,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
-	"github.com/Broderick-Westrope/anvil/internal/skills"
+	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/stretchr/testify/require"
 )
 
@@ -122,8 +122,7 @@ func TestStartupPromptHistory(t *testing.T) {
 func (*startupHistoryWorkspace) MCPGetStates() map[string]mcptools.ClientInfo { return nil }
 
 func (*startupHistoryWorkspace) CustomCommands() ([]commands.CustomCommand, error) { return nil, nil }
-func (*startupHistoryWorkspace) SkillStates() []*skills.SkillState                 { return nil }
-func (*startupHistoryWorkspace) BuiltinSkills() []*skills.Skill                    { return nil }
+func (*startupHistoryWorkspace) Skills() workspace.SkillCatalog                    { return workspace.SkillCatalog{} }
 
 func (*startupHistoryWorkspace) PermissionUnresolvedCount(context.Context, time.Time) (int, error) {
 	return 0, errors.New("no permission store")

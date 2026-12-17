@@ -11,7 +11,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/lsp"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
-	"github.com/Broderick-Westrope/anvil/internal/skills"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
 
@@ -89,25 +88,6 @@ func TestCommandsChangedNudgesTheTUI(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, nudged)
-}
-
-func TestBuiltinSkillsComeFromTheServersSkillList(t *testing.T) {
-	t.Parallel()
-	f := newFakeServer(t)
-	f.result("skill.list", api.SkillList{Builtin: []api.SkillSummary{{Name: "jq", Description: "Query JSON"}}})
-
-	got := attach(t, f).BuiltinSkills()
-
-	require.Equal(t, []*skills.Skill{{Name: "jq", Description: "Query JSON"}}, got)
-}
-
-func TestBuiltinSkillsAreEmptyWhenTheServerFails(t *testing.T) {
-	t.Parallel()
-	f := newFakeServer(t)
-	f.result("skill.list", api.SkillList{Builtin: []api.SkillSummary{{Name: "jq"}}})
-	f.fail("skill.list", "down")
-
-	require.Empty(t, attach(t, f).BuiltinSkills())
 }
 
 func TestProviderAPIKeyIsTestedByTheServer(t *testing.T) {

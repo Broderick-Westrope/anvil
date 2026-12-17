@@ -164,8 +164,7 @@ Each method has one fate:
 | `RefreshOAuthToken` | dropped | No UI callers; the host refreshes tokens itself | - |
 | `InitializePrompt` | call | `project.init_prompt` → `{prompt}` | read |
 | `ReloadConfigAndPlugins` | call | `config.reload` → `{config_error?, apply_error?, plugins_error?, warnings[]}`, errors as strings | human |
-| `SkillStates` | call + entity | `skill.list`, builtin skills included, so the client stops calling `skills.DiscoverBuiltin`; `skills.changed` **spike**, replayed in snapshots | read |
-| `BuiltinSkills` | call | `skill.list`'s `builtin` (name, description) | read |
+| `Skills` | call + entity | `skill.list` → `{states, builtin, active}` in one call: discovery states; builtin skills (name, description), so the client stops calling `skills.DiscoverBuiltin`; and the active skills with their instructions, so the slash menu and skill picker never ask for one skill at a time. `skills.changed` **spike** carries the states, replayed in snapshots; the client reads `skill.list` again for the active skills | read |
 | `CustomCommands` | call + entity | `command.list`, custom and plugin commands; `commands.changed`, replayed in snapshots | read |
 | `ActiveSkillByName` | call | `skill.get {name}` → skill with instructions | read |
 | `Subscribe` | call | `GET /v1/events` **spike** | read |

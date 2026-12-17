@@ -312,9 +312,13 @@ func (s *Server) agentInit(ctx context.Context, _ *callContext, _ empty) (empty,
 }
 
 func (s *Server) skillList(context.Context, *callContext, empty) (api.SkillList, error) {
-	list := api.SkillList{States: apiconv.SkillStates(s.ws.SkillStates()), Builtin: []api.SkillSummary{}}
-	for _, b := range s.ws.BuiltinSkills() {
+	c := s.ws.Skills()
+	list := api.SkillList{States: apiconv.SkillStates(c.States), Builtin: []api.SkillSummary{}, Active: []api.Skill{}}
+	for _, b := range c.Builtin {
 		list.Builtin = append(list.Builtin, api.SkillSummary{Name: b.Name, Description: b.Description})
+	}
+	for _, a := range c.Active {
+		list.Active = append(list.Active, apiconv.Skill(a))
 	}
 	return list, nil
 }

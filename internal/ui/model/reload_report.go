@@ -9,7 +9,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/commands"
-	"github.com/Broderick-Westrope/anvil/internal/skills"
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
@@ -20,10 +19,10 @@ import (
 const reloadErrMaxRunes = 120
 
 // configReloadedMsg is sent when "Reload Config & Plugins" finishes.
-// SkillStates and CustomCommands are set only when plugins reloaded.
+// Skills and CustomCommands are set only when plugins reloaded.
 type configReloadedMsg struct {
 	Report         workspace.ReloadReport
-	SkillStates    []*skills.SkillState
+	Skills         workspace.SkillCatalog
 	CustomCommands []commands.CustomCommand
 }
 
@@ -39,7 +38,7 @@ func (m *UI) runConfigReload() tea.Msg {
 	if !pluginsReloaded(r) {
 		return msg
 	}
-	msg.SkillStates = m.com.Workspace.SkillStates()
+	msg.Skills = m.com.Workspace.Skills()
 	// Custom commands include plugin commands.
 	msg.CustomCommands = loadCommands(m.com)
 	return msg
@@ -49,7 +48,8 @@ func (m *UI) handleConfigReloaded(msg configReloadedMsg) tea.Cmd {
 	r := msg.Report
 	logReloadReport(r)
 	if pluginsReloaded(r) {
-		m.skillStates = msg.SkillStates
+		m.skillStates = msg.Skills.States
+		m.activeSkills = skillsByName(msg.Skills.Active)
 		m.customCommands = msg.CustomCommands
 		m.slashAC.SetItems(m.buildSlashACItems())
 		if dia := m.dialog.Dialog(dialog.CommandsID); dia != nil {

@@ -708,17 +708,24 @@ func (w *AppWorkspace) MCPPromptCommands() []commands.MCPPrompt {
 
 // -- Skills --
 
-// SkillStates returns the coordinator's skill states, or the last
-// discovery's before the coordinator exists.
-func (w *AppWorkspace) SkillStates() []*skills.SkillState {
+// Skills returns the coordinator's skill states, or the last discovery's
+// before the coordinator exists, with the active skills among them.
+func (w *AppWorkspace) Skills() SkillCatalog {
+	c := SkillCatalog{Builtin: skills.DiscoverBuiltin()}
 	if w.app.AgentCoordinator == nil {
-		return skills.GetLatestStates()
+		c.States = skills.GetLatestStates()
+		return c
 	}
-	return w.app.AgentCoordinator.SkillStates()
-}
-
-func (w *AppWorkspace) BuiltinSkills() []*skills.Skill {
-	return skills.DiscoverBuiltin()
+	c.States = w.app.AgentCoordinator.SkillStates()
+	for _, ss := range c.States {
+		if ss.State != skills.StateNormal {
+			continue
+		}
+		if skill := w.app.AgentCoordinator.ActiveSkillByName(ss.Name); skill != nil {
+			c.Active = append(c.Active, skill)
+		}
+	}
+	return c
 }
 
 // ActiveSkillByName returns the active skill with the given name, or nil if

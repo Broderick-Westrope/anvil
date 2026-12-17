@@ -63,7 +63,7 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 		case scope == api.ScopeProject:
 			cfg := s.configProjection()
 			snap := api.ScopeSnapshot{
-				Jobs: s.jobs(), LSP: lspStates(), MCP: mcpStates(), Skills: apiconv.SkillStates(s.ws.SkillStates()),
+				Jobs: s.jobs(), LSP: lspStates(), MCP: mcpStates(), Skills: apiconv.SkillStates(s.ws.Skills().States),
 				Config: &cfg,
 			}
 			commands, err := s.commands()

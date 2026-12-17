@@ -301,10 +301,9 @@ type Workspace interface {
 	// commands.
 	MCPPromptCommands() []commands.MCPPrompt
 
-	// Skills.
-	SkillStates() []*skills.SkillState
-	// BuiltinSkills lists the skills built into the workspace's binary.
-	BuiltinSkills() []*skills.Skill
+	// Skills lists the skills in one read, which may be a call to the
+	// server, so call it from a tea.Cmd.
+	Skills() SkillCatalog
 	// ActiveSkillByName returns the active skill with the given name, or nil
 	// if not found.
 	ActiveSkillByName(name string) *skills.Skill
@@ -341,6 +340,17 @@ type Workspace interface {
 	// Events
 	Subscribe(program *tea.Program)
 	Shutdown()
+}
+
+// SkillCatalog is what the UI shows of the skills.
+type SkillCatalog struct {
+	// States are the discovered skills' states.
+	States []*skills.SkillState
+	// Builtin are the skills built into the workspace's binary, by name
+	// and description.
+	Builtin []*skills.Skill
+	// Active are the active skills among States, with their instructions.
+	Active []*skills.Skill
 }
 
 // MCPResource is a resource an MCP server offers.

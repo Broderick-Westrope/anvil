@@ -9,6 +9,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
+	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
 
 func TestConfigIsFetchedOnceAndThenFollowsTheStream(t *testing.T) {
@@ -143,23 +144,32 @@ func TestReloadReportsAFailedReloadAsAConfigError(t *testing.T) {
 	require.Empty(t, f.callsTo("config.get"))
 }
 
-func TestSkillStatesComeFromTheServer(t *testing.T) {
+func TestSkillsComeFromTheServerInOneCall(t *testing.T) {
 	t.Parallel()
 	f := newFakeServer(t)
-	f.result("skill.list", api.SkillList{States: []api.SkillState{{Name: "go", Path: "/go", State: "normal"}}})
+	f.result("skill.list", api.SkillList{
+		States:  []api.SkillState{{Name: "go", Path: "/go", State: "normal"}},
+		Builtin: []api.SkillSummary{{Name: "jq", Description: "Query JSON"}},
+		Active:  []api.Skill{{Name: "go", Description: "Write Go", Unlisted: true, Instructions: "write go"}},
+	})
 
-	got := attach(t, f).SkillStates()
+	got := attach(t, f).Skills()
 
-	require.Equal(t, []*skills.SkillState{{Name: "go", Path: "/go", State: skills.StateNormal}}, got)
+	require.Equal(t, workspace.SkillCatalog{
+		States:  []*skills.SkillState{{Name: "go", Path: "/go", State: skills.StateNormal}},
+		Builtin: []*skills.Skill{{Name: "jq", Description: "Query JSON"}},
+		Active:  []*skills.Skill{{Name: "go", Description: "Write Go", Unlisted: true, Instructions: "write go"}},
+	}, got)
+	require.Len(t, f.callsTo("skill.list"), 1)
 }
 
-func TestSkillStatesAreEmptyWhenTheServerFails(t *testing.T) {
+func TestSkillsAreEmptyWhenTheServerFails(t *testing.T) {
 	t.Parallel()
 	f := newFakeServer(t)
-	f.result("skill.list", api.SkillList{States: []api.SkillState{{Name: "go", State: "normal"}}})
+	f.result("skill.list", api.SkillList{States: []api.SkillState{{Name: "go", State: "normal"}}, Builtin: []api.SkillSummary{{Name: "jq"}}})
 	f.fail("skill.list", "down")
 
-	require.Nil(t, attach(t, f).SkillStates())
+	require.Equal(t, workspace.SkillCatalog{}, attach(t, f).Skills())
 }
 
 func TestActiveSkillByNameFetchesTheSkill(t *testing.T) {

@@ -135,11 +135,14 @@ type (
 	userCommandsLoadedMsg struct {
 		Commands []commands.CustomCommand
 	}
-	// skillsLoadedMsg carries the skill states and builtin skills read at
-	// startup.
+	// skillsLoadedMsg carries the skills read at startup.
 	skillsLoadedMsg struct {
-		states  []*skills.SkillState
-		builtin []*skills.Skill
+		catalog workspace.SkillCatalog
+	}
+	// activeSkillsLoadedMsg carries the active skills read after a skills
+	// event, which carries only the states.
+	activeSkillsLoadedMsg struct {
+		active []*skills.Skill
 	}
 	// mcpPromptsLoadedMsg is sent when mcp prompts are loaded.
 	mcpPromptsLoadedMsg struct {
@@ -326,6 +329,9 @@ type UI struct {
 	// skills
 	skillStates   []*skills.SkillState
 	builtinSkills []*skills.Skill
+	// activeSkills are the active skills by name, read with the states so
+	// Update never asks the workspace for one skill at a time.
+	activeSkills map[string]*skills.Skill
 
 	// sidebarLogo keeps a cached version of the sidebar sidebarLogo.
 	sidebarLogo string
@@ -661,10 +667,23 @@ func (m *UI) loadMCPrompts() tea.Msg {
 	return mcpPromptsLoadedMsg{Prompts: m.com.Workspace.MCPPromptCommands()}
 }
 
-// loadSkills reads the skill states and builtin skills, which may take a
-// call to the server.
+// loadSkills reads the skills, which may take a call to the server.
 func (m *UI) loadSkills() tea.Msg {
-	return skillsLoadedMsg{states: m.com.Workspace.SkillStates(), builtin: m.com.Workspace.BuiltinSkills()}
+	return skillsLoadedMsg{catalog: m.com.Workspace.Skills()}
+}
+
+// loadActiveSkills reads the active skills, which may take a call to the
+// server.
+func (m *UI) loadActiveSkills() tea.Msg {
+	return activeSkillsLoadedMsg{active: m.com.Workspace.Skills().Active}
+}
+
+func skillsByName(list []*skills.Skill) map[string]*skills.Skill {
+	out := map[string]*skills.Skill{}
+	for _, s := range list {
+		out[s.Name] = s
+	}
+	return out
 }
 
 // activeChat returns the currently visible Chat — the top of the drill stack,
@@ -1122,14 +1141,19 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case pubsub.Event[workspace.CommandsChanged]:
 		cmds = append(cmds, m.loadCustomCommands(), m.loadMCPrompts)
 	case skillsLoadedMsg:
-		m.skillStates = msg.states
-		m.builtinSkills = msg.builtin
+		m.skillStates = msg.catalog.States
+		m.builtinSkills = msg.catalog.Builtin
+		m.activeSkills = skillsByName(msg.catalog.Active)
+		m.slashAC.SetItems(m.buildSlashACItems())
+	case activeSkillsLoadedMsg:
+		m.activeSkills = skillsByName(msg.active)
 		m.slashAC.SetItems(m.buildSlashACItems())
 	case pubsub.Event[skills.Event]:
 		// The states are the discovered ones; builtin skills are kept
 		// apart in m.builtinSkills, so replacing them loses nothing.
 		m.skillStates = msg.Payload.States
 		m.slashAC.SetItems(m.buildSlashACItems())
+		cmds = append(cmds, m.loadActiveSkills)
 	case pubsub.Event[mcp.Event]:
 		switch msg.Payload.Type {
 		case mcp.EventStateChanged:
@@ -3236,7 +3260,7 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 						// needed since ActionAttachSkill is only handled
 						// by handleDialogMsg which requires an open dialog.
 						skillName := strings.TrimPrefix(selected.ID, "skill:")
-						skill := m.com.Workspace.ActiveSkillByName(skillName)
+						skill := m.activeSkills[skillName]
 						m.closeSlashAC(true)
 						if skill != nil {
 							m.attachments.Update(attachments.SkillAttachment{
@@ -4722,7 +4746,7 @@ func (m *UI) buildSlashACItems() []autocomplete.Item {
 		}
 		desc := ""
 		unlisted := false
-		if skill := m.com.Workspace.ActiveSkillByName(ss.Name); skill != nil {
+		if skill := m.activeSkills[ss.Name]; skill != nil {
 			desc = skill.Description
 			unlisted = skill.Unlisted
 		}
@@ -5302,16 +5326,12 @@ func (m *UI) openSkillPickerDialog() tea.Cmd {
 		return nil
 	}
 
-	// Collect active skills from skill states. This is safe to call
-	// in Update because ActiveSkillByName is an in-memory lookup
-	// (no IO). If it ever becomes an RPC, this must move to a
-	// tea.Cmd.
 	var activeSkills []*skills.Skill
 	for _, ss := range m.skillStates {
 		if ss.State != skills.StateNormal {
 			continue
 		}
-		if skill := m.com.Workspace.ActiveSkillByName(ss.Name); skill != nil {
+		if skill := m.activeSkills[ss.Name]; skill != nil {
 			activeSkills = append(activeSkills, skill)
 		}
 	}

@@ -196,7 +196,6 @@ func (w *uiTestWorkspace) CustomCommands() ([]commands.CustomCommand, error) {
 
 func (w *uiTestWorkspace) MCPPromptCommands() []commands.MCPPrompt { return w.prompts }
 func (w *uiTestWorkspace) MCPResources() []workspace.MCPResource   { return w.resources }
-func (w *uiTestWorkspace) BuiltinSkills() []*skills.Skill          { return w.builtin }
 
 func (*uiTestWorkspace) ParseAgentToolSessionID(string) (string, string, bool) {
 	return "", "", false
@@ -232,7 +231,17 @@ func (*uiTestWorkspace) ReloadConfigAndPlugins(context.Context) workspace.Reload
 	return workspace.ReloadReport{}
 }
 
-func (w *uiTestWorkspace) SkillStates() []*skills.SkillState { return w.skillStates }
+// Skills returns the active skills among the states, as the workspace
+// does.
+func (w *uiTestWorkspace) Skills() workspace.SkillCatalog {
+	c := workspace.SkillCatalog{States: w.skillStates, Builtin: w.builtin}
+	for _, ss := range w.skillStates {
+		if skill := w.active[ss.Name]; skill != nil && ss.State == skills.StateNormal {
+			c.Active = append(c.Active, skill)
+		}
+	}
+	return c
+}
 
 func (w *uiTestWorkspace) GetSession(_ context.Context, id string) (session.Session, error) {
 	s, ok := w.sessions[id]
@@ -313,7 +322,7 @@ func (f *uiFixture) run(cmd tea.Cmd) []util.InfoMsg {
 		switch msg := msg.(type) {
 		case util.InfoMsg:
 			infos = append(infos, msg)
-		case loadSessionMsg, util.AgentDrillInMsg, userCommandsLoadedMsg, agentDrillInSessionLoadedMsg, mcpPromptsLoadedMsg, skillsLoadedMsg:
+		case loadSessionMsg, util.AgentDrillInMsg, userCommandsLoadedMsg, agentDrillInSessionLoadedMsg, mcpPromptsLoadedMsg, skillsLoadedMsg, activeSkillsLoadedMsg:
 			_, next := f.u.Update(msg)
 			queue = append(queue, cmdMsgs(next)...)
 		}
