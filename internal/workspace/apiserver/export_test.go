@@ -34,3 +34,9 @@ func HoldCount(s *Server) int {
 func WrittenFiles(s *Server, ctx context.Context, sessionID string) []string {
 	return s.writtenFiles(ctx, sessionID)
 }
+
+// TreatPeersAsEditor makes the server classify every peer as an editor
+// extension: an agent-looking process under VS Code or Cursor.
+func TreatPeersAsEditor(s *Server) {
+	s.classifyOverride = func(net.Conn) caller { return caller{agent: true, editor: true} }
+}

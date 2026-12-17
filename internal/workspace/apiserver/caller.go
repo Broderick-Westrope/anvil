@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 )
 
@@ -13,7 +14,31 @@ type caller struct {
 	// agent is true when the peer process looks like something an agent
 	// started rather than a person's client; see classifyPeer.
 	agent bool
-	pid   int
+	// editor is true for an agent-looking peer that descends from VS Code
+	// or Cursor and no Anvil: an extension such as Revu, allowed only the
+	// calls marked editorAllowed.
+	editor bool
+	pid    int
+}
+
+// process is one ancestor of a peer.
+type process struct {
+	pid  int
+	name string
+}
+
+// editorProcesses are the process name prefixes of the editors whose
+// extensions may submit reviews. Names are cut to 15 or 16 bytes by the
+// kernel, so these are prefixes.
+var editorProcesses = []string{"Code", "code", "Cursor", "cursor"}
+
+func isEditor(name string) bool {
+	for _, prefix := range editorProcesses {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 type connKey struct{}
@@ -69,13 +94,18 @@ func (s *Server) classifyConn(c net.Conn) caller {
 		return caller{agent: true, pid: pid}
 	}
 	hasTTY, ancestors, err := processLineage(pid)
-	if err != nil || !hasTTY {
+	if err != nil {
 		return caller{agent: true, pid: pid}
 	}
+	editor := false
 	for _, a := range ancestors {
-		if anvils[a] {
+		if anvils[a.pid] {
 			return caller{agent: true, pid: pid}
 		}
+		editor = editor || isEditor(a.name)
+	}
+	if !hasTTY {
+		return caller{agent: true, editor: editor, pid: pid}
 	}
 	return caller{pid: pid}
 }

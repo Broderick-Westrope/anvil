@@ -29,7 +29,7 @@ func peerCredentials(c *net.UnixConn) (pid, uid int, err error) {
 
 // processLineage reports whether pid has a controlling terminal, and its
 // ancestors from its parent up to launchd.
-func processLineage(pid int) (hasTTY bool, ancestors []int, err error) {
+func processLineage(pid int) (hasTTY bool, ancestors []process, err error) {
 	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil {
 		return false, nil, err
@@ -40,11 +40,11 @@ func processLineage(pid int) (hasTTY bool, ancestors []int, err error) {
 		if ppid <= 1 {
 			return hasTTY, ancestors, nil
 		}
-		ancestors = append(ancestors, ppid)
 		parent, err := unix.SysctlKinfoProc("kern.proc.pid", ppid)
 		if err != nil {
 			return false, nil, err
 		}
+		ancestors = append(ancestors, process{pid: ppid, name: unix.ByteSliceToString(parent.Proc.P_comm[:])})
 		ppid = int(parent.Eproc.Ppid)
 	}
 	return false, nil, errors.New("process ancestry too deep")

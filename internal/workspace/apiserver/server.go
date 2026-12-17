@@ -87,6 +87,7 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 	maps.Copy(s.methods, s.plainMethods())
 	maps.Copy(s.methods, s.configMethods())
 	maps.Copy(s.methods, s.entityMethods())
+	maps.Copy(s.methods, s.reviewMethods())
 	s.methods["permission.answer"] = s.namingAnswerer(s.methods["permission.answer"])
 	go s.janitor(5 * time.Second)
 	go s.derived.run(derivedSweep)
@@ -142,7 +143,7 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	caller := callerOf(r)
-	if caller.agent && !m.agentAllowed {
+	if caller.agent && !m.agentAllowed && !(caller.editor && m.editorAllowed) {
 		writeError(w, s.j.Cursor(s.j.Head()), &api.Error{
 			Reason:  api.ReasonForbidden,
 			Message: name + " needs a person; agent processes may only read, stream events, create sessions, and submit or cancel turns on sessions they created",

@@ -13,6 +13,6 @@ func peerCredentials(*net.UnixConn) (pid, uid int, err error) {
 	return 0, 0, errNoPeerCredentials
 }
 
-func processLineage(int) (bool, []int, error) {
+func processLineage(int) (bool, []process, error) {
 	return false, nil, errNoPeerCredentials
 }

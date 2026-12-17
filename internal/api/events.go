@@ -387,3 +387,12 @@ const (
 	OutcomeCancelled  = "cancelled"
 	OutcomeRestarting = "restarting"
 )
+
+// ReviewResult is review.submit's result: where the review went.
+type ReviewResult struct {
+	// Delivered is steer (the running lead got it) or chief.
+	Delivered string `json:"delivered"`
+	// SessionID is the owning lead, or the chief with no owner.
+	SessionID string `json:"session_id"`
+	TurnID    string `json:"turn_id,omitempty"`
+}

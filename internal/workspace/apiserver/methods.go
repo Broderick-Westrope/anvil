@@ -19,6 +19,9 @@ type method struct {
 	agentAllowed bool
 	// mutates marks calls whose results are kept by idempotency key.
 	mutates bool
+	// editorAllowed lets an editor extension call it although it looks
+	// like an agent (see caller.editor).
+	editorAllowed bool
 }
 
 // callContext is what a method knows about its call.
