@@ -163,11 +163,9 @@ func (w *Workspace) DiagramsEnabled() bool {
 
 func (w *Workspace) AgentModel() workspace.AgentModel {
 	w.mu.Lock()
-	raw := w.live.instance.Model
+	m := w.live.instance.Model
 	w.mu.Unlock()
-	var m workspace.AgentModel
-	_ = json.Unmarshal(raw, &m)
-	return m
+	return apiconv.FromAgentModel(m)
 }
 
 func (w *Workspace) AgentQueuedPromptsTotal() int {

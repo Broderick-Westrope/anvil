@@ -1,10 +1,13 @@
 package apiconv
 
 import (
+	"encoding/json"
+
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/lsp"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
+	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
 
 func PendingSteers(steers []agent.PendingSteer) []api.PendingSteer {
@@ -100,4 +103,27 @@ func FromLSPStateName(name string) lsp.ServerState {
 		}
 	}
 	return lsp.StateUnstarted
+}
+
+// AgentModel converts the large model, or nil when it can't be encoded.
+func AgentModel(m workspace.AgentModel) *api.AgentModel {
+	selected, err := json.Marshal(m.ModelCfg)
+	if err != nil {
+		return nil
+	}
+	catwalk, err := json.Marshal(m.CatwalkCfg)
+	if err != nil {
+		return nil
+	}
+	return &api.AgentModel{Selected: selected, Catwalk: catwalk}
+}
+
+func FromAgentModel(m *api.AgentModel) workspace.AgentModel {
+	var out workspace.AgentModel
+	if m == nil {
+		return out
+	}
+	_ = json.Unmarshal(m.Selected, &out.ModelCfg)
+	_ = json.Unmarshal(m.Catwalk, &out.CatwalkCfg)
+	return out
 }

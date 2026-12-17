@@ -238,9 +238,7 @@ func (s *Server) instance() api.InstanceState {
 		BuildID:         s.buildID,
 	}
 	if inst.Ready {
-		if raw, err := json.Marshal(s.ws.AgentModel()); err == nil {
-			inst.Model = raw
-		}
+		inst.Model = apiconv.AgentModel(s.ws.AgentModel())
 	}
 	return inst
 }
