@@ -3,17 +3,25 @@ package remote
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/oauth"
+	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
+
+// ErrDropped is returned by Workspace methods the contract leaves out on
+// purpose, because nothing in the UI calls them.
+var ErrDropped = errors.New("dropped from the anvil serve contract")
 
 // attachedKeyPrefix stands in for a provider's api_key in the attached
 // config. The key stays on the server; the attached resolver asks the
@@ -178,4 +186,47 @@ func (w *Workspace) SetProviderAPIKey(scope config.Scope, providerID string, cre
 		return fmt.Errorf("unsupported credential type %T for provider %s", credential, providerID)
 	}
 	return w.configWrite("provider.set_credential", params)
+}
+
+// ReloadConfigAndPlugins reloads the server's config and plugins, then
+// reads the config again.
+func (w *Workspace) ReloadConfigAndPlugins(ctx context.Context) workspace.ReloadReport {
+	var r api.ReloadReport
+	if _, err := w.c.Call(ctx, "config.reload", nil, &r); err != nil {
+		return workspace.ReloadReport{ConfigErr: err}
+	}
+	report := workspace.ReloadReport{
+		ConfigErr: errorOf(r.ConfigError), ApplyErr: errorOf(r.ApplyError), PluginsErr: errorOf(r.PluginsError),
+		PluginsSkipped: r.PluginsSkipped, PluginsBusy: r.PluginsBusy, RestartRequired: r.RestartRequired,
+	}
+	for _, pw := range r.Warnings {
+		report.PluginWarnings = append(report.PluginWarnings, agent.PluginWarning{Path: pw.Path, Err: errorOf(pw.Error)})
+	}
+	var c api.Config
+	if _, err := w.c.Call(ctx, "config.get", nil, &c); err == nil {
+		w.setConfig(c)
+	}
+	return report
+}
+
+func (w *Workspace) InitOrchestratorAgent(ctx context.Context) error {
+	_, err := w.c.Call(ctx, "agent.init", nil, nil)
+	return err
+}
+
+// PermissionLastTriage reads the projection's last_permission_triage.
+func (w *Workspace) PermissionLastTriage() time.Time {
+	sec := w.Config().LastPermissionTriage
+	if sec <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(sec, 0)
+}
+
+func (w *Workspace) RemoveConfigField(config.Scope, string) error {
+	return fmt.Errorf("RemoveConfigField: %w", ErrDropped)
+}
+
+func (w *Workspace) RefreshOAuthToken(context.Context, config.Scope, string) error {
+	return fmt.Errorf("RefreshOAuthToken: %w", ErrDropped)
 }

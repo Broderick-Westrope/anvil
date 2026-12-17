@@ -2,12 +2,16 @@ package apiserver_test
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"charm.land/catwalk/pkg/catwalk"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/oauth"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/remote"
 	"github.com/stretchr/testify/require"
 )
 
@@ -188,7 +192,7 @@ func TestConfigSetWritesAndPublishesConfigChanged(t *testing.T) {
 
 func TestConfigWritesNeedAPerson(t *testing.T) {
 	h := start(t, true)
-	methods := []string{"config.set", "model.set_preferred", "provider.set_credential", "provider.has_key", "provider.test"}
+	methods := []string{"config.set", "model.set_preferred", "provider.set_credential", "provider.has_key", "provider.test", "config.reload", "agent.init"}
 	for _, m := range methods {
 		t.Run(m, func(t *testing.T) {
 			_, err := h.client("agent").Call(t.Context(), m, map[string]any{}, nil)
@@ -384,5 +388,52 @@ func TestAttachedSetProviderAPIKey(t *testing.T) {
 	require.NotNil(t, got.OAuthToken)
 
 	require.Error(t, w.SetProviderAPIKey(config.ScopeGlobal, "anthropic", 42))
+	require.Empty(t, w.NotCarried())
+}
+
+func TestConfigReloadReportsErrorsAsStrings(t *testing.T) {
+	h := start(t, false)
+	require.NoError(t, os.WriteFile(filepath.Join(h.f.Config.WorkingDir(), "anvil.json"), []byte("{"), 0o600))
+
+	var report api.ReloadReport
+	_, err := h.client("tui").Call(t.Context(), "config.reload", nil, &report)
+	require.NoError(t, err)
+
+	require.NotEmpty(t, report.ConfigError)
+}
+
+func TestAttachedReloadConfigAndPlugins(t *testing.T) {
+	h := start(t, false)
+	w := attach(t, h)
+	require.False(t, w.Config().Options.TUI.CompactMode)
+	require.NoError(t, os.WriteFile(config.GlobalConfigData(), []byte(`{"options":{"tui":{"compact_mode":true}}}`), 0o600))
+
+	report := w.ReloadConfigAndPlugins(t.Context())
+
+	require.NoError(t, report.ConfigErr)
+	require.NoError(t, report.PluginsErr)
+	require.True(t, w.Config().Options.TUI.CompactMode)
+
+	require.NoError(t, os.WriteFile(filepath.Join(h.f.Config.WorkingDir(), "anvil.json"), []byte("{"), 0o600))
+	require.Error(t, w.ReloadConfigAndPlugins(t.Context()).ConfigErr)
+	require.Empty(t, w.NotCarried())
+}
+
+func TestAttachedPermissionLastTriage(t *testing.T) {
+	h := start(t, false)
+	at := time.Unix(1_800_000_000, 0)
+	require.NoError(t, h.f.Config.SetLastPermissionTriage(at))
+	w := attach(t, h)
+
+	require.Equal(t, at, w.PermissionLastTriage())
+	require.Empty(t, w.NotCarried())
+}
+
+func TestAttachedDroppedConfigWritersFail(t *testing.T) {
+	h := start(t, false)
+	w := attach(t, h)
+
+	require.ErrorIs(t, w.RemoveConfigField(config.ScopeGlobal, "options.debug"), remote.ErrDropped)
+	require.ErrorIs(t, w.RefreshOAuthToken(t.Context(), config.ScopeGlobal, "anthropic"), remote.ErrDropped)
 	require.Empty(t, w.NotCarried())
 }

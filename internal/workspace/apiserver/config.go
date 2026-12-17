@@ -32,6 +32,8 @@ func (s *Server) configMethods() map[string]method {
 		"provider.set_credential": {fn: handle(s.providerSetCredential), mutates: true},
 		"provider.has_key":        {fn: handle(s.providerHasKey)},
 		"provider.test":           {fn: handle(s.providerTest)},
+		"config.reload":           {fn: handle(s.configReload), mutates: true},
+		"agent.init":              {fn: handle(s.agentInit), mutates: true},
 	}
 }
 
@@ -291,6 +293,26 @@ func (s *Server) providerTest(_ context.Context, _ *callContext, p providerTestP
 		msg = strings.ReplaceAll(msg, url.QueryEscape(key), "[key]")
 	}
 	return api.ProviderTestResult{Error: msg}, nil
+}
+
+func (s *Server) configReload(ctx context.Context, _ *callContext, _ empty) (api.ReloadReport, error) {
+	r := s.ws.ReloadConfigAndPlugins(ctx)
+	report := api.ReloadReport{
+		ConfigError: errString(r.ConfigErr), ApplyError: errString(r.ApplyErr), PluginsError: errString(r.PluginsErr),
+		Warnings: make([]api.PluginWarning, 0, len(r.PluginWarnings)), PluginsSkipped: r.PluginsSkipped,
+		PluginsBusy: r.PluginsBusy, RestartRequired: r.RestartRequired,
+	}
+	for _, w := range r.PluginWarnings {
+		report.Warnings = append(report.Warnings, api.PluginWarning{Path: w.Path, Error: errString(w.Err)})
+	}
+	s.publishConfig()
+	return report, nil
+}
+
+// agentInit starts the agent once onboarding has chosen a model.
+func (s *Server) agentInit(ctx context.Context, _ *callContext, _ empty) (empty, error) {
+	s.ws.Store().SetupAgents()
+	return empty{}, s.ws.InitOrchestratorAgent(ctx)
 }
 
 // configProjection is the config as clients see it, for config.get, the
