@@ -7,6 +7,7 @@ import (
 	"charm.land/catwalk/pkg/catwalk"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/csync"
 )
 
 // Config projects cfg onto the wire. It copies only the allow-listed
@@ -108,5 +109,74 @@ func FromSelectedModel(m api.SelectedModel) config.SelectedModel {
 		Model: m.Model, Provider: m.Provider, Variant: m.Variant, ReasoningEffort: m.ReasoningEffort, Think: m.Think,
 		MaxTokens: m.MaxTokens, Temperature: m.Temperature, TopP: m.TopP, TopK: m.TopK,
 		FrequencyPenalty: m.FrequencyPenalty, PresencePenalty: m.PresencePenalty,
+	}
+}
+
+// FromConfig rebuilds a config from its projection, for a client that
+// reads it through config.Config's methods. Credentials are absent: the
+// caller marks the providers that hold them.
+func FromConfig(c api.Config) *config.Config {
+	cfg := &config.Config{
+		Models:               map[config.SelectedModelType]config.SelectedModel{},
+		RecentModels:         map[config.SelectedModelType][]config.SelectedModel{},
+		LastPermissionTriage: c.LastPermissionTriage / 1000,
+		Providers:            csync.NewMap[string, config.ProviderConfig](),
+		MCP:                  config.MCPs{},
+		Options:              fromOptions(c.Options),
+	}
+	for typ, m := range c.Models {
+		cfg.Models[config.SelectedModelType(typ)] = FromSelectedModel(m)
+	}
+	for typ, list := range c.RecentModels {
+		models := make([]config.SelectedModel, 0, len(list))
+		for _, m := range list {
+			models = append(models, FromSelectedModel(m))
+		}
+		cfg.RecentModels[config.SelectedModelType(typ)] = models
+	}
+	for _, p := range c.Providers {
+		cfg.Providers.Set(p.ID, config.ProviderConfig{
+			ID: p.ID, Name: p.Name, Type: catwalk.Type(p.Type), AuthMode: config.AuthMode(p.AuthMode), Disable: p.Disable,
+			Models: fromModels(p.Models), ChatGPTModels: fromModels(p.ChatGPTModels), GrokModels: fromModels(p.GrokModels),
+		})
+	}
+	for _, m := range c.MCP {
+		cfg.MCP[m.Name] = config.MCPConfig{
+			Type: config.MCPType(m.Type), Disabled: m.Disabled, LazyDescription: m.LazyDescription,
+			Route: config.MCPRoute(m.Route), Auth: config.MCPAuthType(m.Auth),
+		}
+	}
+	return cfg
+}
+
+func fromModels(in []api.Model) []catwalk.Model {
+	if in == nil {
+		return nil
+	}
+	out := make([]catwalk.Model, 0, len(in))
+	for _, m := range in {
+		out = append(out, catwalk.Model{
+			ID: m.ID, Name: m.Name, CostPer1MIn: m.CostPer1MIn, CostPer1MOut: m.CostPer1MOut,
+			CostPer1MInCached: m.CostPer1MInCached, CostPer1MOutCached: m.CostPer1MOutCached,
+			ContextWindow: m.ContextWindow, DefaultMaxTokens: m.DefaultMaxTokens, CanReason: m.CanReason,
+			ReasoningLevels: m.ReasoningLevels, DefaultReasoningEffort: m.DefaultReasoningEffort,
+			SupportsImages: m.SupportsImages,
+		})
+	}
+	return out
+}
+
+func fromOptions(o api.ConfigOptions) *config.Options {
+	return &config.Options{
+		TUI: &config.TUIOptions{
+			CompactMode: o.TUI.CompactMode, DiffMode: o.TUI.DiffMode, Transparent: o.TUI.Transparent,
+			Mouse: o.TUI.Mouse, Diagrams: o.TUI.Diagrams,
+			Completions: config.Completions{MaxDepth: o.TUI.CompletionsMaxDepth, MaxItems: o.TUI.CompletionsMaxItems},
+		},
+		Progress: o.Progress, DisableNotifications: o.DisableNotifications,
+		DisabledSkills: o.DisabledSkills, ExpandedTools: o.ExpandedTools,
+		BranchSummary:    &config.BranchSummaryOptions{Offer: config.BranchSummaryOffer(o.BranchSummaryOffer)},
+		ProjectDirectory: o.ProjectDirectory, InitializeAs: o.InitializeAs,
+		DisableProviderAutoUpdate: o.DisableProviderAutoUpdate, DisableDefaultProviders: o.DisableDefaultProviders,
 	}
 }

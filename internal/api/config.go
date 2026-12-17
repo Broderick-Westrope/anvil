@@ -226,3 +226,8 @@ type CommandArgument struct {
 	DefaultValue string `json:"default_value,omitempty"`
 	Required     bool   `json:"required,omitempty"`
 }
+
+// ProviderHasKey is provider.has_key's result.
+type ProviderHasKey struct {
+	HasKey bool `json:"has_key"`
+}

@@ -1,8 +1,115 @@
 package remote
 
-import "github.com/Broderick-Westrope/anvil/internal/config"
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"strings"
+	"sync"
 
-// Config and Resolver read this host's config store; the contract's config
-// projection replaces them.
-func (w *Workspace) Config() *config.Config            { return w.store.Config() }
-func (w *Workspace) Resolver() config.VariableResolver { return w.store.Resolver() }
+	tea "charm.land/bubbletea/v2"
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/oauth"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
+)
+
+// attachedKeyPrefix stands in for a provider's api_key in the attached
+// config. The key stays on the server; the attached resolver asks the
+// server whether it resolves.
+const attachedKeyPrefix = "anvil-attached-key:"
+
+// configStates holds each attached workspace's copy of the server's
+// config, keyed by *Workspace.
+var configStates sync.Map
+
+// configState is an attached workspace's copy of the server's config.
+type configState struct {
+	mu  sync.Mutex
+	cfg *config.Config
+	// rebuildErr is the last write's model rebuild error, which
+	// UpdateAgentModel reports.
+	rebuildErr error
+}
+
+func (w *Workspace) configState() *configState {
+	v, _ := configStates.LoadOrStore(w, &configState{})
+	return v.(*configState)
+}
+
+// Config returns the server's config projection, fetched on first use and
+// replaced by each write's result and each config.changed event. Fields
+// off the projection are empty, credentials included.
+func (w *Workspace) Config() *config.Config {
+	st := w.configState()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.cfg != nil {
+		return st.cfg
+	}
+	var c api.Config
+	if _, err := w.c.Call(context.Background(), "config.get", nil, &c); err != nil {
+		slog.Warn("Failed to read the attached instance's config", "error", err)
+		return apiconv.FromConfig(api.Config{})
+	}
+	st.cfg = attachedConfig(c)
+	return st.cfg
+}
+
+// setConfig replaces the attached copy of the server's config.
+func (w *Workspace) setConfig(c api.Config) {
+	st := w.configState()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.cfg = attachedConfig(c)
+}
+
+// applyConfig takes a config.changed event into the attached copy.
+func (w *Workspace) applyConfig(ev api.Event) []tea.Msg {
+	var c api.Config
+	if json.Unmarshal(ev.Data, &c) == nil {
+		w.setConfig(c)
+	}
+	return nil
+}
+
+// attachedConfig rebuilds the config from c, marking the providers that
+// hold credentials the way the UI checks for them: a non-nil OAuth token,
+// and an api_key the attached resolver recognises.
+func attachedConfig(c api.Config) *config.Config {
+	cfg := apiconv.FromConfig(c)
+	for _, p := range c.Providers {
+		pc, _ := cfg.Providers.Get(p.ID)
+		if p.APIKeySet {
+			pc.APIKey = attachedKeyPrefix + p.ID
+		}
+		if p.SignedIn {
+			pc.OAuthToken = &oauth.Token{}
+		}
+		cfg.Providers.Set(p.ID, pc)
+	}
+	return cfg
+}
+
+// Resolver returns a resolver that never sees the server's secrets: it
+// answers for an attached config's api_key from provider.has_key, and
+// returns anything else unchanged. The API key dialog tests a typed key
+// with it on this host, so a typed $VAR is not expanded.
+func (w *Workspace) Resolver() config.VariableResolver { return attachedResolver{w: w} }
+
+type attachedResolver struct{ w *Workspace }
+
+func (r attachedResolver) ResolveValue(value string) (string, error) {
+	providerID, ok := strings.CutPrefix(value, attachedKeyPrefix)
+	if !ok {
+		return value, nil
+	}
+	var got api.ProviderHasKey
+	if _, err := r.w.c.Call(context.Background(), "provider.has_key", map[string]any{"provider": providerID}, &got); err != nil {
+		return "", err
+	}
+	if !got.HasKey {
+		return "", nil
+	}
+	return value, nil
+}

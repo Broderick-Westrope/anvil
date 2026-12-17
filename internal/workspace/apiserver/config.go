@@ -17,11 +17,24 @@ func (s *Server) configMethods() map[string]method {
 	}
 	return map[string]method{
 		"config.get": read(handle(s.configGet)),
+
+		"provider.has_key": {fn: handle(s.providerHasKey)},
 	}
+}
+
+type providerRef struct {
+	Provider string `json:"provider"`
 }
 
 func (s *Server) configGet(context.Context, *callContext, empty) (api.Config, error) {
 	return s.configProjection(), nil
+}
+
+// providerHasKey resolves the provider's api_key on the server, which may
+// expand a template such as $OPENAI_API_KEY. The key itself never leaves.
+func (s *Server) providerHasKey(_ context.Context, _ *callContext, p providerRef) (api.ProviderHasKey, error) {
+	pc, ok := s.ws.Config().Providers.Get(p.Provider)
+	return api.ProviderHasKey{HasKey: ok && pc.HasAPIKey(s.ws.Resolver())}, nil
 }
 
 // configProjection is the config as clients see it, for config.get, the
