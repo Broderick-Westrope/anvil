@@ -28,7 +28,7 @@ func TestChiefLeadsListsEachOpenLeadWithItsStateAndQuestions(t *testing.T) {
 	require.NoError(t, svc.MarkLeadViewed(ctx, f.lead.ID, time.Unix(300, 0)))
 	open := f.ask(t, "Which branch?")
 	proposed := f.ask(t, "Push?")
-	require.NoError(t, f.store.ProposeAnswer(ctx, proposed.ID, "no"))
+	require.NoError(t, f.store.ProposeAnswer(ctx, proposed.ID, "no", ""))
 	answered := f.ask(t, "Name?")
 	require.NoError(t, f.store.BeginAnswer(ctx, answered.ID, "x", time.Unix(350, 0)))
 	f.markAnswered(t, answered.ID)
@@ -63,6 +63,25 @@ func TestChiefLeadsListsEachOpenLeadWithItsStateAndQuestions(t *testing.T) {
 	require.Equal(t, open.ID, lead.Questions[0].ID)
 	require.Equal(t, int64(360_000), lead.Questions[0].WakeHeldAt)
 	require.Equal(t, session.QuestionProposed, lead.Questions[1].State)
+}
+
+func TestChiefLeadsLabelsALeadWithItsTitleWhenItHasNoLabel(t *testing.T) {
+	t.Parallel()
+	f := newQuestionFixture(t)
+	ctx := t.Context()
+	labelled := newChild(t, f.store, f.chief.ID, "msg-2$$call-2")
+	_, err := f.store.CreateLeadSubagent(ctx, session.Subagent{
+		SessionID: labelled.ID, ParentSessionID: f.chief.ID, Origin: session.SubagentOriginTask, AgentType: "lead", Depth: 3,
+	}, session.Lead{ChiefSessionID: f.chief.ID, Label: "Fix the parser leak"}, session.SubagentCall{ID: labelled.ID + "-start", SessionID: labelled.ID, Kind: session.SubagentCallNew})
+	require.NoError(t, err)
+
+	got, err := f.store.ChiefLeads(ctx, f.chief.ID, false)
+
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Equal(t, f.lead.Title, got[0].Label, "a lead from before labels")
+	require.Equal(t, "Fix the parser leak", got[1].Label)
+	require.Equal(t, labelled.Title, got[1].Title)
 }
 
 func TestChiefLeadsShowsAFinishedLeadSinceItsEnd(t *testing.T) {

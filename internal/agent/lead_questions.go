@@ -41,13 +41,15 @@ type askChiefParams struct {
 }
 
 type questionAnswerParams struct {
-	ID   string `json:"id" description:"The question's ID such as q3"`
-	Text string `json:"text" description:"The answer to send to the lead"`
+	ID     string `json:"id" description:"The question's ID such as q3"`
+	Text   string `json:"text" description:"The answer to send to the lead"`
+	Reason string `json:"reason,omitempty" description:"Why you could answer without the user, for his record of what you settled; the lead isn't told"`
 }
 
 type questionProposeParams struct {
-	ID   string `json:"id" description:"The question's ID such as q3"`
-	Text string `json:"text" description:"The answer you propose: it's stored for the user to approve or correct and isn't sent to the lead"`
+	ID     string `json:"id" description:"The question's ID such as q3"`
+	Text   string `json:"text" description:"The answer you propose: it's stored for the user to approve or correct and isn't sent to the lead"`
+	Reason string `json:"reason,omitempty" description:"Why the user should decide rather than you, for his record; the lead isn't told"`
 }
 
 type questionDismissParams struct {
@@ -144,18 +146,14 @@ func (c *coordinator) createQuestion(ctx context.Context, leadID, body string) (
 	return q, nil
 }
 
-// beginAnswer puts text in flight as id's answer, or its dismissal's
-// reason when dismiss, as this process's own, with onRead, if set, to
-// queue once the lead reads it.
-func (c *coordinator) beginAnswer(ctx context.Context, id int64, text string, dismiss bool, onRead *jobevents.ChildResult) (questionDelivery, error) {
-	begin := c.sessions.BeginAnswer
-	if dismiss {
-		begin = c.sessions.BeginDismissal
-	}
+// beginAnswer puts an answer or dismissal of question id in flight with
+// begin, which stores it as sent at its argument, as this process's own,
+// with onRead, if set, to queue once the lead reads it.
+func (c *coordinator) beginAnswer(id int64, begin func(sentAt time.Time) error, onRead *jobevents.ChildResult) (questionDelivery, error) {
 	c.own.mu.Lock()
 	defer c.own.mu.Unlock()
 	sentAt := max(time.Now().UnixMilli(), c.own.lastSentAt+1)
-	if err := begin(ctx, id, text, time.UnixMilli(sentAt)); err != nil {
+	if err := begin(time.UnixMilli(sentAt)); err != nil {
 		return questionDelivery{}, err
 	}
 	c.own.lastSentAt = sentAt
@@ -257,7 +255,7 @@ func (c *coordinator) questionAnswerTool() fantasy.AgentTool {
 			if err != nil {
 				return questionRefusal(q, err)
 			}
-			resp, _, err := c.answerQuestion(ctx, q, false, params.Text, call.ID)
+			resp, _, err := c.answerQuestion(ctx, q, false, params.Text, params.Reason, call.ID)
 			if err != nil {
 				return questionRefusal(q, err)
 			}
@@ -265,19 +263,23 @@ func (c *coordinator) questionAnswerTool() fantasy.AgentTool {
 		})
 }
 
-// answerQuestion sends text to q's lead as its answer from the chief, or
-// the user when byUser, over the task tool's resume path, from the chief
-// session and message in ctx, with the delivery it sent. The question
+// answerQuestion sends text to q's lead as its answer from the chief, with
+// reason as its verdict's, or the user when byUser, over the task tool's
+// resume path, from the chief session and message in ctx, with the
+// delivery it sent. Only the chief's answer can set the chief's verdict.
+// The question
 // stays open, with the answer in flight, until the lead's session
 // persists the message; a send that's refused or fails returns the
 // answer. A question that can't take an answer fails with
 // session.ErrAnswerInFlight or ErrQuestionResolved.
-func (c *coordinator) answerQuestion(ctx context.Context, q session.LeadQuestion, byUser bool, text, toolCallID string) (fantasy.ToolResponse, questionDelivery, error) {
+func (c *coordinator) answerQuestion(ctx context.Context, q session.LeadQuestion, byUser bool, text, reason, toolCallID string) (fantasy.ToolResponse, questionDelivery, error) {
 	var onRead *jobevents.ChildResult
+	begin := func(sentAt time.Time) error { return c.sessions.BeginChiefAnswer(ctx, q.ID, text, reason, sentAt) }
 	if byUser {
 		onRead = userAnswerNotice(q, text)
+		begin = func(sentAt time.Time) error { return c.sessions.BeginAnswer(ctx, q.ID, text, sentAt) }
 	}
-	delivery, err := c.beginAnswer(ctx, q.ID, text, false, onRead)
+	delivery, err := c.beginAnswer(q.ID, begin, onRead)
 	if err != nil {
 		return fantasy.ToolResponse{}, delivery, err
 	}
@@ -314,7 +316,7 @@ func (c *coordinator) AnswerLeadQuestion(ctx context.Context, id int64, text str
 	messageID := "user-answer-" + uuid.NewString()
 	ctx = context.WithValue(ctx, tools.SessionIDContextKey, q.ChiefSessionID)
 	ctx = context.WithValue(ctx, tools.MessageIDContextKey, messageID)
-	resp, delivery, err := c.answerQuestion(ctx, q, true, text, questionNoticeID(id))
+	resp, delivery, err := c.answerQuestion(ctx, q, true, text, "", questionNoticeID(id))
 	if err != nil {
 		// A refused resume is typed, such as ErrLeadClosed.
 		return 0, err
@@ -458,7 +460,7 @@ func (c *coordinator) questionProposeTool() fantasy.AgentTool {
 			if err != nil {
 				return questionRefusal(q, err)
 			}
-			if err := c.sessions.ProposeAnswer(ctx, q.ID, params.Text); err != nil {
+			if err := c.sessions.ProposeAnswer(ctx, q.ID, params.Text, params.Reason); err != nil {
 				return questionRefusal(q, err)
 			}
 			c.publishQuestions(ctx, []int64{q.ID})
@@ -476,7 +478,9 @@ func (c *coordinator) questionDismissTool() fantasy.AgentTool {
 			}
 			// In flight as answers are: dismissed once the lead reads it,
 			// and returned when it never does.
-			delivery, err := c.beginAnswer(ctx, q.ID, params.Reason, true, nil)
+			delivery, err := c.beginAnswer(q.ID, func(sentAt time.Time) error {
+				return c.sessions.BeginDismissal(ctx, q.ID, params.Reason, sentAt)
+			}, nil)
 			if err != nil {
 				return questionRefusal(q, err)
 			}

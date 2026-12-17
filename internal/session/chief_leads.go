@@ -11,6 +11,9 @@ import (
 // ChiefLead is a lead with what the chief window and lead_list show of it.
 type ChiefLead struct {
 	SessionID, Handle, Title string
+	// Label is the text the chief gave the lead, or its Title for a lead
+	// from before labels.
+	Label string
 	// Command is the slash command the lead was started on, or "", with
 	// its raw Arguments.
 	Command, Arguments string
@@ -92,7 +95,7 @@ func (s *service) ChiefLeads(ctx context.Context, chiefID string, includeClosed 
 	byID := map[string]int{}
 	for _, row := range rows {
 		lead := ChiefLead{
-			SessionID: row.SessionID, Handle: row.Handle, Title: row.Title,
+			SessionID: row.SessionID, Handle: row.Handle, Title: row.Title, Label: row.Label,
 			Command: row.Command, Arguments: row.Arguments, Interactive: row.Interactive == 1,
 			LastCallID: row.LastCallID, LastCallState: SubagentCallState(row.LastCallState),
 			LastCallInstanceID: row.LastCallInstanceID, LastCallPid: int(row.LastCallPid), LastCallStartToken: row.LastCallStartToken,

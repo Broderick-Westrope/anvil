@@ -25,6 +25,7 @@ var chiefTaskToolDescription string
 type chiefTaskParams struct {
 	Prompt      string   `json:"prompt" description:"The lead's brief. When resuming, the follow-up message for it"`
 	Description string   `json:"description" description:"A 3-4 word phrase naming the work; it becomes the lead's name and handle"`
+	Label       string   `json:"label,omitempty" description:"One line telling the user what the lead is doing and why, shown beside it in his list of leads. Required for a new lead"`
 	Command     string   `json:"command,omitempty" description:"A command from <available_commands>, without the slash, to start the lead on after your brief. New leads only"`
 	Arguments   string   `json:"arguments,omitempty" description:"The command's arguments, as the user would type them after its name"`
 	Skills      []string `json:"skills,omitempty" description:"Skills to send with the command, besides the ones it preloads"`
@@ -34,6 +35,9 @@ type chiefTaskParams struct {
 // leadCommandFraming follows the chief's brief in the first message of a
 // lead started on a command.
 const leadCommandFraming = "The chief started you on the user's behalf with the command below. Where it says to ask, confirm with or hand over to the user, use `ask_chief`."
+
+// errLabelRequired refuses a new lead without a label.
+const errLabelRequired = "label is required when starting a lead"
 
 // errCommandWithResume refuses a command sent to an existing lead.
 const errCommandWithResume = "a new command is a new task; start a new lead"
@@ -46,7 +50,11 @@ func (c *coordinator) runChiefTask(run func(context.Context, taskRequest, fantas
 			Prompt: params.Prompt, Description: params.Description, Resume: params.Resume, RunInBackground: true,
 		}}
 		if params.Resume == "" {
+			if strings.TrimSpace(params.Label) == "" {
+				return fantasy.NewTextErrorResponse(errLabelRequired), nil
+			}
 			req.SubagentType = config.AgentLead
+			req.lead.Label = strings.TrimSpace(params.Label)
 		}
 		if params.Command == "" {
 			return run(ctx, req, call)
@@ -72,7 +80,7 @@ func (c *coordinator) runChiefTask(run func(context.Context, taskRequest, fantas
 		expansion := commands.Expand(cmd, params.Arguments, nil, c.ActiveSkillByName)
 		req.Prompt = params.Prompt + "\n\n" + leadCommandFraming + "\n\n" + expansion.Message()
 		req.lead = session.Lead{
-			Command: cmd.SlashName(), Arguments: params.Arguments, Location: cmd.Location, Interactive: cmd.Interactive,
+			Label: req.lead.Label, Command: cmd.SlashName(), Arguments: params.Arguments, Location: cmd.Location, Interactive: cmd.Interactive,
 		}
 		return run(ctx, req, call)
 	}

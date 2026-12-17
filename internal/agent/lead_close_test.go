@@ -97,7 +97,7 @@ func TestLeadCloseRefuses(t *testing.T) {
 		}},
 		"a lead with open questions": {setup: func(t *testing.T, f *leadQuestionFixture) (string, func()) {
 			first, second := f.ask(t, "Which branch?"), f.ask(t, "Which PR?")
-			require.NoError(t, f.questions.ProposeAnswer(t.Context(), second, "this one"))
+			require.NoError(t, f.questions.ProposeAnswer(t.Context(), second, "this one", ""))
 			return fmt.Sprintf("Lead %s has questions waiting: q%d (open), q%d (proposed)", f.handle, first, second), func() {}
 		}},
 		"a closed lead": {setup: func(t *testing.T, f *leadQuestionFixture) (string, func()) {

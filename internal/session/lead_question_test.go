@@ -189,7 +189,7 @@ func TestReturningAnAnswerRestoresTheQuestionsEarlierState(t *testing.T) {
 			q := f.ask(t, "Which branch?")
 			ctx := t.Context()
 			if tc.proposal != "" {
-				require.NoError(t, f.store.ProposeAnswer(ctx, q.ID, tc.proposal))
+				require.NoError(t, f.store.ProposeAnswer(ctx, q.ID, tc.proposal, ""))
 			}
 			require.NoError(t, f.store.BeginAnswer(ctx, q.ID, "main", time.Unix(300, 0)))
 
@@ -224,7 +224,7 @@ func TestReturningADismissalRestoresTheQuestionsEarlierState(t *testing.T) {
 			q := f.ask(t, "Which branch?")
 			ctx := t.Context()
 			if tc.proposal != "" {
-				require.NoError(t, f.store.ProposeAnswer(ctx, q.ID, tc.proposal))
+				require.NoError(t, f.store.ProposeAnswer(ctx, q.ID, tc.proposal, ""))
 			}
 			require.NoError(t, f.store.BeginDismissal(ctx, q.ID, "not needed", time.Unix(300, 0)))
 
@@ -314,7 +314,7 @@ func TestQuestionChangesAreRefusedByState(t *testing.T) {
 		"proposing for an answer in flight": {
 			setup: beginAnswer,
 			change: func(ctx context.Context, f questionFixture, id int64) error {
-				return f.store.ProposeAnswer(ctx, id, "dev")
+				return f.store.ProposeAnswer(ctx, id, "dev", "")
 			},
 			want: session.ErrAnswerInFlight,
 		},
@@ -340,7 +340,7 @@ func TestQuestionChangesAreRefusedByState(t *testing.T) {
 				f.dismiss(t, id)
 			},
 			change: func(ctx context.Context, f questionFixture, id int64) error {
-				return f.store.ProposeAnswer(ctx, id, "dev")
+				return f.store.ProposeAnswer(ctx, id, "dev", "")
 			},
 			want: session.ErrQuestionResolved,
 		},
@@ -375,7 +375,7 @@ func TestProposingAndDismissing(t *testing.T) {
 	q := f.ask(t, "Which branch?")
 	ctx := t.Context()
 
-	require.NoError(t, f.store.ProposeAnswer(ctx, q.ID, "main"))
+	require.NoError(t, f.store.ProposeAnswer(ctx, q.ID, "main", ""))
 	got, err := f.store.GetQuestion(ctx, q.ID)
 	require.NoError(t, err)
 	require.Equal(t, session.QuestionProposed, got.State)

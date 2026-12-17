@@ -157,7 +157,7 @@ func TestGetLeadAndMarkViewed(t *testing.T) {
 	chief, err := sessions.Create(ctx, "chief", "/tmp")
 	require.NoError(t, err)
 	want := session.Lead{
-		Command: "grill", Arguments: "plans/x.md", Location: "/c/grill/COMMAND.md", Interactive: true, CreatedAt: 20,
+		Label: "Close the memory leak in the parser", Command: "grill", Arguments: "plans/x.md", Location: "/c/grill/COMMAND.md", Interactive: true, CreatedAt: 20,
 	}
 	lead := newLead(t, sessions, chief.ID, "call-1", want)
 	require.NoError(t, sessions.MarkLeadViewed(ctx, lead.ID, time.Unix(40, 0)))

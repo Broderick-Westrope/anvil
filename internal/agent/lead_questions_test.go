@@ -165,7 +165,7 @@ func (f *leadQuestionFixture) startLead(t *testing.T, prompt, description string
 	t.Helper()
 	task, err := f.c.taskTool(t.Context(), config.AgentOrchestrator, chiefDepth)
 	require.NoError(t, err)
-	resp := runTaskTool(t, task, f.chief.ID, TaskParams{Prompt: prompt, SubagentType: config.AgentLead, Description: description})
+	resp := runChiefTask(t, task, f.chief.ID, chiefTaskParams{Prompt: prompt, Description: description, Label: description})
 	require.False(t, resp.IsError, resp.Content)
 	queuedResult(t, f.store, f.chief.ID)
 	require.Eventually(t, func() bool { return f.c.background.count() == 0 }, 5*time.Second, time.Millisecond)
@@ -225,6 +225,15 @@ func (f *leadQuestionFixture) ask(t *testing.T, body string) int64 {
 func (f *leadQuestionFixture) chiefTool(t *testing.T, name string, input map[string]string) fantasy.ToolResponse {
 	t.Helper()
 	return runTool(t, f.roleTool(t, config.AgentOrchestrator, chiefDepth, name), f.chief.ID, input)
+}
+
+// beginAnswer puts text in flight as a person's answer to id, as this
+// process's own, with onRead to queue once the lead reads it.
+func (f *leadQuestionFixture) beginAnswer(t *testing.T, id int64, text string, onRead *jobevents.ChildResult) (questionDelivery, error) {
+	t.Helper()
+	return f.c.beginAnswer(id, func(sentAt time.Time) error {
+		return f.c.sessions.BeginAnswer(t.Context(), id, text, sentAt)
+	}, onRead)
 }
 
 func (f *leadQuestionFixture) question(t *testing.T, id int64) session.LeadQuestion {
@@ -490,21 +499,65 @@ func TestProposingAndDismissingAQuestion(t *testing.T) {
 	id := f.ask(t, "Which branch?")
 	qid := fmt.Sprintf("q%d", id)
 
-	resp := f.chiefTool(t, QuestionProposeToolName, map[string]string{"id": qid, "text": "Use main."})
+	resp := f.chiefTool(t, QuestionProposeToolName, map[string]string{"id": qid, "text": "Use main.", "reason": "Not sure which branch."})
 	require.False(t, resp.IsError, resp.Content)
 	q := f.question(t, id)
 	require.Equal(t, session.QuestionProposed, q.State)
 	require.Equal(t, "Use main.", q.Proposal)
+	require.Equal(t, session.ChiefVerdictProposed, q.ChiefVerdict)
+	require.Equal(t, "Not sure which branch.", q.ChiefReason)
 
 	resp = f.chiefTool(t, QuestionDismissToolName, map[string]string{"id": qid, "reason": "You found it yourself."})
 	require.False(t, resp.IsError, resp.Content)
 	f.eventuallyState(t, id, session.QuestionDismissed)
 	f.eventuallyIdle(t)
 	require.Contains(t, f.leadModel.allPrompts(), fmt.Sprintf("The chief dismissed your question %s: You found it yourself.", qid))
+	require.Equal(t, session.ChiefVerdictProposed, f.question(t, id).ChiefVerdict, "the first action stays")
 
 	resp = f.chiefTool(t, QuestionAnswerToolName, map[string]string{"id": qid, "text": "Use main."})
 	require.True(t, resp.IsError)
 	require.Contains(t, resp.Content, "already resolved")
+}
+
+func TestTheChiefsAnswerOrDismissalIsItsVerdict(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		tool        string
+		input       map[string]string
+		wantVerdict session.ChiefVerdict
+		wantReason  string
+		wantState   session.QuestionState
+	}{
+		"answered with a reason": {
+			tool: QuestionAnswerToolName, input: map[string]string{"text": "Use main.", "reason": "The plan says main."},
+			wantVerdict: session.ChiefVerdictAnswered, wantReason: "The plan says main.", wantState: session.QuestionAnswered,
+		},
+		"answered without one": {
+			tool: QuestionAnswerToolName, input: map[string]string{"text": "Use main."},
+			wantVerdict: session.ChiefVerdictAnswered, wantState: session.QuestionAnswered,
+		},
+		"dismissed": {
+			tool: QuestionDismissToolName, input: map[string]string{"reason": "You found it yourself."},
+			wantVerdict: session.ChiefVerdictDismissed, wantReason: "You found it yourself.", wantState: session.QuestionDismissed,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newLeadQuestionFixture(t)
+			id := f.ask(t, "Which branch?")
+			tc.input["id"] = fmt.Sprintf("q%d", id)
+
+			resp := f.chiefTool(t, tc.tool, tc.input)
+
+			require.False(t, resp.IsError, resp.Content)
+			f.eventuallyState(t, id, tc.wantState)
+			f.eventuallyIdle(t)
+			q := f.question(t, id)
+			require.Equal(t, tc.wantVerdict, q.ChiefVerdict)
+			require.Equal(t, tc.wantReason, q.ChiefReason)
+		})
+	}
 }
 
 func TestADismissalTheLeadCantReceiveLeavesTheQuestionOpen(t *testing.T) {
@@ -637,7 +690,7 @@ func TestTheChiefReturnsOnlyAnswersAnEarlierProcessLeftInFlight(t *testing.T) {
 	mine := f.ask(t, "Mine?")
 	require.NoError(t, f.questions.BeginAnswer(t.Context(), old, "a", time.Now().Add(-time.Hour)))
 	require.NoError(t, f.questions.BeginAnswer(t.Context(), recent, "b", time.Now()))
-	_, err := f.c.beginAnswer(t.Context(), mine, "c", false, nil)
+	_, err := f.beginAnswer(t, mine, "c", nil)
 	require.NoError(t, err)
 
 	f.c.AdoptBackgroundCalls(t.Context())
@@ -699,6 +752,7 @@ func TestTheUserAnswersAQuestionFromTheLead(t *testing.T) {
 	f.eventuallyState(t, id, session.QuestionAnswered)
 	f.eventuallyIdle(t)
 	require.Equal(t, sentAt, f.question(t, id).AnswerSentAt, "it returns the send time the lead read")
+	require.Equal(t, session.ChiefVerdictNone, f.question(t, id).ChiefVerdict, "the user's answer isn't the chief's")
 	require.Contains(t, f.leadModel.allPrompts(), fmt.Sprintf("The user answered your question q%d:\n\nUse main.", id))
 	results, _, _ := f.store.ClaimNotices(f.chief.ID, 5, nil)
 	var update jobevents.ChildResult
@@ -726,7 +780,7 @@ func TestAnAgentWithNoReadCallbackStillMarksAnswersRead(t *testing.T) {
 	t.Parallel()
 	f := newLeadQuestionFixture(t)
 	id := f.ask(t, "Which branch?")
-	delivery, err := f.c.beginAnswer(t.Context(), id, "Use main.", false, nil)
+	delivery, err := f.beginAnswer(t, id, "Use main.", nil)
 	require.NoError(t, err)
 	a := testSessionAgent(f.env, &scriptedModel{}, &scriptedModel{}, "lead").(*sessionAgent)
 
@@ -792,10 +846,10 @@ func TestAStaleReturnLeavesALaterAnswerInFlight(t *testing.T) {
 	t.Parallel()
 	f := newLeadQuestionFixture(t)
 	id := f.ask(t, "Which branch?")
-	first, err := f.c.beginAnswer(t.Context(), id, "Use main.", false, nil)
+	first, err := f.beginAnswer(t, id, "Use main.", nil)
 	require.NoError(t, err)
 	f.c.returnAnswers(t.Context(), []questionDelivery{first})
-	second, err := f.c.beginAnswer(t.Context(), id, "Use dev.", false, nil)
+	second, err := f.beginAnswer(t, id, "Use dev.", nil)
 	require.NoError(t, err)
 	require.Greater(t, second.sentAt, first.sentAt, "each delivery is told apart")
 	lease, err := f.c.leases.acquire(f.leadID, f.chief.ID, "first-call", func(error) {})
@@ -822,7 +876,7 @@ func TestADeliverySentBehindTheClockStillComesAfterTheLast(t *testing.T) {
 	f.c.own.lastSentAt = last
 	f.c.own.mu.Unlock()
 
-	delivery, err := f.c.beginAnswer(t.Context(), id, "Use main.", false, nil)
+	delivery, err := f.beginAnswer(t, id, "Use main.", nil)
 	require.NoError(t, err)
 	require.Equal(t, last+1, delivery.sentAt)
 	require.Equal(t, last+1, f.question(t, id).AnswerSentAt)
@@ -845,7 +899,7 @@ func TestRecoveryRetriesAnAnswerThisProcessFailedToReturn(t *testing.T) {
 	t.Parallel()
 	f := newLeadQuestionFixture(t)
 	id := f.ask(t, "Which branch?")
-	delivery, err := f.c.beginAnswer(t.Context(), id, "Use main.", false, nil)
+	delivery, err := f.beginAnswer(t, id, "Use main.", nil)
 	require.NoError(t, err)
 	failing := &failingReturns{Service: f.env.sessions}
 	failing.armed.Store(true)
@@ -868,7 +922,7 @@ func TestThisProcessForgetsQuestionsOnceTheyAreSettled(t *testing.T) {
 	_, err = f.questions.ClaimQuestionNotices(t.Context(), tx, []int64{asked, answered}, time.Now())
 	require.NoError(t, err)
 	require.NoError(t, tx.Commit())
-	delivery, err := f.c.beginAnswer(t.Context(), answered, "That one.", false, nil)
+	delivery, err := f.beginAnswer(t, answered, "That one.", nil)
 	require.NoError(t, err)
 	f.c.returnAnswers(t.Context(), []questionDelivery{delivery})
 
@@ -913,7 +967,7 @@ func TestARecoveryThatCantListAnswersForgetsNothing(t *testing.T) {
 	t.Parallel()
 	f := newLeadQuestionFixture(t)
 	id := f.ask(t, "Which branch?")
-	_, err := f.c.beginAnswer(t.Context(), id, "Use main.", false, nil)
+	_, err := f.beginAnswer(t, id, "Use main.", nil)
 	require.NoError(t, err)
 	f.c.sessions = unlistableAnswers{f.env.sessions}
 
@@ -1081,7 +1135,7 @@ func TestARecoveryBetweenTheAnswersReadAndItsCallbackKeepsTheUsersNotice(t *test
 	id := f.ask(t, "Which branch?")
 	f.store.SettleChildResults([]string{questionNoticeID(id)})
 	q := f.question(t, id)
-	delivery, err := f.c.beginAnswer(t.Context(), id, "Use main.", false, userAnswerNotice(q, "Use main."))
+	delivery, err := f.beginAnswer(t, id, "Use main.", userAnswerNotice(q, "Use main."))
 	require.NoError(t, err)
 	tx, err := f.env.conn.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
