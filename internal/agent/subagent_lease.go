@@ -375,3 +375,15 @@ func (l *subagentLease) takeBack(id string) (string, error) {
 	l.pending = slices.Delete(l.pending, i, i+1)
 	return text, nil
 }
+
+// children lists the child sessions a task call is running in, sorted.
+func (l *subagentLeases) children() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]string, 0, len(l.byChild))
+	for id := range l.byChild {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}

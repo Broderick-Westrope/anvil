@@ -798,6 +798,10 @@ func (c *coordinator) TakeReturnedSteers(rootSessionID string) []SubagentSteersR
 		}
 	}
 	c.returned = kept
+	if len(taken) > 0 {
+		// Only a nudge, so readers of PendingReturnedSteers see the take.
+		c.subagentBroker().Publish(pubsub.UpdatedEvent, SubagentSteersReturned{RootSessionID: rootSessionID})
+	}
 	return taken
 }
 
