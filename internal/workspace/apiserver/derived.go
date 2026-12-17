@@ -19,6 +19,9 @@ const (
 	derivedSweep = 30 * time.Second
 	// derivedSettle gathers a burst of changes into one re-read.
 	derivedSettle = 20 * time.Millisecond
+	// derivedActive is how often derived state is re-read while
+	// subagents or jobs run.
+	derivedActive = time.Second
 )
 
 // derived publishes state that has no event of its own and is read from
@@ -59,25 +62,49 @@ func (d *derived) poke(questionID int64) {
 	}
 }
 
+// run publishes on each poke, and otherwise every sweep, or every
+// derivedActive while subagents or jobs run, whose queued steers and
+// output times change with no event.
 func (d *derived) run(sweep time.Duration) {
-	tick := time.NewTicker(sweep)
-	defer tick.Stop()
+	timer := time.NewTimer(sweep)
+	defer timer.Stop()
 	for {
 		select {
 		case <-d.s.ctx.Done():
 			return
 		case <-d.wake:
 			time.Sleep(derivedSettle)
-		case <-tick.C:
+		case <-timer.C:
 		}
-		d.publish(d.s.ctx)
+		active := d.publish(d.s.ctx)
+		next := sweep
+		if active {
+			next = min(sweep, derivedActive)
+		}
+		timer.Reset(next)
 	}
 }
 
-func (d *derived) publish(ctx context.Context) {
+// publish publishes what changed, and reports whether subagents or jobs
+// are running.
+func (d *derived) publish(ctx context.Context) bool {
 	d.publishQuestions(ctx)
 	d.emit(api.EventInstanceChanged, api.ScopeGlobal, "instance", d.s.instance())
 	d.publishLeads(ctx)
+	subagents := d.s.subagents()
+	d.emit(api.EventSubagentsChanged, api.ScopeGlobal, "subagents", subagents)
+	d.emit(api.EventBackgroundTasksChanged, api.ScopeGlobal, "background_tasks", d.s.backgroundTasks())
+	d.emit(api.EventReturnedSteersChanged, api.ScopeGlobal, "returned_steers", d.s.returnedSteers())
+	jobs := d.s.jobs()
+	d.emit(api.EventJobsChanged, api.ScopeProject, "jobs", jobs)
+	for _, l := range lspStates() {
+		d.emit(api.EventLSPChanged, api.ScopeProject, "lsp:"+l.Name, l)
+	}
+	running := len(subagents.Running) > 0
+	for _, j := range jobs.Jobs {
+		running = running || !j.Done
+	}
+	return running
 }
 
 // emit records v under key unless it encodes as what was last published.

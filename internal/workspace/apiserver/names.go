@@ -6,6 +6,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
 	"github.com/Broderick-Westrope/anvil/internal/lsp"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
 
 func formatInt(n int64) string { return strconv.FormatInt(n, 10) }
@@ -32,21 +33,7 @@ func mcpKind(t mcp.EventType) string {
 	return "unknown"
 }
 
-var lspStates = map[lsp.ServerState]string{
-	lsp.StateUnstarted: "unstarted",
-	lsp.StateStarting:  "starting",
-	lsp.StateReady:     "ready",
-	lsp.StateError:     "error",
-	lsp.StateStopped:   "stopped",
-	lsp.StateDisabled:  "disabled",
-}
-
-func lspStateName(s lsp.ServerState) string {
-	if name, ok := lspStates[s]; ok {
-		return name
-	}
-	return "unknown"
-}
+func lspStateName(s lsp.ServerState) string { return apiconv.LSPStateName(s) }
 
 func skillStateName(s skills.DiscoveryState) string {
 	if s == skills.StateError {

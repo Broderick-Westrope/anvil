@@ -289,19 +289,6 @@ func (w *Workspace) AgentIsSessionBusy(sessionID string) bool {
 	return w.busy[sessionID]
 }
 
-func (w *Workspace) AgentIsBusy() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	for _, b := range w.busy {
-		if b {
-			return true
-		}
-	}
-	return false
-}
-
-func (w *Workspace) AgentIsForegroundBusy() bool { return w.AgentIsBusy() }
-
 // AgentIsStepRunning reports whether assistantMessageID is the step in
 // flight of a session, as the stream last said.
 func (w *Workspace) AgentIsStepRunning(assistantMessageID string) bool {
@@ -314,22 +301,6 @@ func (w *Workspace) AgentIsStepRunning(assistantMessageID string) bool {
 	}
 	return false
 }
-
-// AgentModel reads the large model from this host's copy of the config;
-// the contract doesn't carry the server's live model yet.
-func (w *Workspace) AgentModel() workspace.AgentModel {
-	cfg := w.store.Config()
-	selected := cfg.Models[config.SelectedModelTypeLarge]
-	m := workspace.AgentModel{ModelCfg: selected}
-	if cm := cfg.GetModel(selected.Provider, selected.Model); cm != nil {
-		m.CatwalkCfg = *cm
-	}
-	return m
-}
-
-// AgentIsReady is true once attached: the server only listens after its
-// coordinator exists.
-func (w *Workspace) AgentIsReady() bool { return true }
 
 func (w *Workspace) queue(sessionID string) api.Queue {
 	w.mu.Lock()
@@ -437,8 +408,7 @@ func (w *Workspace) PermissionSetBouncerMode(mode permission.BouncerMode) {
 
 // -- Config, read from this host --
 
-func (w *Workspace) DiagramsEnabled() bool { return w.store.DiagramsEnabled() }
-func (w *Workspace) WorkingDir() string    { return w.info.Instance.WorkingDir }
+func (w *Workspace) WorkingDir() string { return w.info.Instance.WorkingDir }
 
 func (w *Workspace) Shutdown() {}
 

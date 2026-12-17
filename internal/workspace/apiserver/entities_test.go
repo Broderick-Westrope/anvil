@@ -1,0 +1,63 @@
+package apiserver_test
+
+import (
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/shell"
+	"github.com/stretchr/testify/require"
+)
+
+func TestJobsArePublishedAndReadByTheAttachedWindow(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("tui"))
+	w := attach(t, h)
+	go func() { _ = w.Stream(t.Context(), func(tea.Msg) {}) }()
+
+	bs, err := shell.GetBackgroundShellManager().Start(h.f.Context, t.TempDir(), nil, "sleep 30", "a sleeper")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = shell.GetBackgroundShellManager().Kill(bs.ID()) })
+	id, err := shell.GetBackgroundShellManager().Publish(h.f.Context, bs.ID(), shell.PublishOptions{SessionID: sess.ID})
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		for _, j := range w.RunningJobs() {
+			if j.ID == id {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 20*time.Millisecond)
+	require.NotEmpty(t, w.ListSessionJobs(sess.ID))
+}
+
+func TestReturnedSteersAckIsEmptyWithNothingReturned(t *testing.T) {
+	h := start(t, false)
+	w := attach(t, h)
+
+	require.Empty(t, w.AgentTakeReturnedSteers("root"))
+	require.Empty(t, w.NotCarried())
+}
+
+func TestReloadPreviewListsQueuesAndJobs(t *testing.T) {
+	h := start(t, false)
+	var preview api.ReloadPreview
+	_, err := h.client("tui").Call(t.Context(), "instance.reload_preview", nil, &preview)
+	require.NoError(t, err)
+	require.True(t, preview.PreflightOK)
+
+	_, err = h.client("tui").Call(t.Context(), "instance.reload", map[string]any{"confirmed": true}, nil)
+	requireReason(t, err, api.ReasonNotImplemented)
+}
+
+func TestTheAttachedWindowReadsTheInstance(t *testing.T) {
+	h := start(t, false)
+	w := attach(t, h)
+	go func() { _ = w.Stream(t.Context(), func(tea.Msg) {}) }()
+
+	require.Eventually(t, func() bool { return w.AgentModel().ModelCfg.Model == "claude-local" }, 5*time.Second, 20*time.Millisecond)
+	require.True(t, w.AgentIsReady())
+	require.Zero(t, w.AgentQueuedPromptsTotal())
+}

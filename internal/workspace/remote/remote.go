@@ -49,6 +49,7 @@ type Workspace struct {
 	appliedCh  chan struct{}
 	busy       map[string]bool
 	steps      map[string]string
+	live       liveState
 	queues     map[string]api.Queue
 	modes      api.Modes
 	pending    *permission.PermissionRequest
@@ -84,6 +85,9 @@ func Attach(ctx context.Context, c *apiclient.Client, store *config.ConfigStore)
 	var modes api.Modes
 	if _, err := c.Call(ctx, "modes.get", nil, &modes); err == nil {
 		w.modes = modes
+	}
+	if _, err := c.Call(ctx, "instance.get", nil, &w.live.instance); err != nil {
+		return nil, fmt.Errorf("attach: %w", err)
 	}
 	return w, nil
 }
@@ -264,6 +268,8 @@ func (w *Workspace) apply(ctx context.Context, ev api.Event) []tea.Msg {
 		return []tea.Msg{pubsub.Event[permission.PermissionNotification]{Type: pubsub.CreatedEvent, Payload: permission.PermissionNotification{
 			ToolCallID: r.ToolCallID, Granted: r.Granted, Denied: r.Denied, Reason: r.Reason,
 		}}}
+	case api.EventConfigChanged:
+		return w.applyConfig(ev)
 	case api.EventTurnFinished:
 		var f api.TurnFinished
 		if json.Unmarshal(ev.Data, &f) != nil {
@@ -277,6 +283,9 @@ func (w *Workspace) apply(ctx context.Context, ev api.Event) []tea.Msg {
 			w.finishTurn(d.TurnID, nil)
 		}
 		return nil
+	}
+	if msgs, ok := w.applyLive(ev); ok {
+		return msgs
 	}
 	return w.applyOther(ev)
 }
@@ -303,6 +312,11 @@ func (w *Workspace) applySnapshot(ev api.Event) {
 	if json.Unmarshal(ev.Data, &snap) != nil {
 		return
 	}
+	for _, s := range snap.Scopes {
+		if s.Config != nil {
+			w.setConfig(*s.Config)
+		}
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for scope, s := range snap.Scopes {
@@ -321,6 +335,7 @@ func (w *Workspace) applySnapshot(ev api.Event) {
 		if s.BusyState != nil {
 			w.steps[s.BusyState.SessionID] = s.BusyState.RunningStepMessageID
 		}
+		w.live.applySnapshot(s)
 		for _, b := range s.BusyStates {
 			w.busy[b.SessionID] = b.Busy
 			w.steps[b.SessionID] = b.RunningStepMessageID

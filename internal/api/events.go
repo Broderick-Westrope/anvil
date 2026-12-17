@@ -278,9 +278,18 @@ type ScopeSnapshot struct {
 	Queue             *Queue             `json:"queue,omitempty"`
 	BusyState         *SessionBusy       `json:"busy_state,omitempty"`
 	// BusyStates are every working session's busy state, for session:*.
-	BusyStates []SessionBusy  `json:"busy_states,omitempty"`
-	Leads      []Lead         `json:"leads,omitempty"`
-	Instance   *InstanceState `json:"instance,omitempty"`
+	BusyStates      []SessionBusy    `json:"busy_states,omitempty"`
+	Leads           []Lead           `json:"leads,omitempty"`
+	Instance        *InstanceState   `json:"instance,omitempty"`
+	Subagents       *Subagents       `json:"subagents,omitempty"`
+	BackgroundTasks *BackgroundTasks `json:"background_tasks,omitempty"`
+	ReturnedSteers  *ReturnedSteers  `json:"returned_steers,omitempty"`
+	Jobs            *Jobs            `json:"jobs,omitempty"`
+	LSP             []LSPState       `json:"lsp,omitempty"`
+	MCP             []MCPChanged     `json:"mcp,omitempty"`
+	Skills          []SkillState     `json:"skills,omitempty"`
+	Config          *Config          `json:"config,omitempty"`
+	Commands        []Command        `json:"commands,omitempty"`
 }
 
 // TurnTicket is turn.submit's result.

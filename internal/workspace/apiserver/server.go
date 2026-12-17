@@ -84,6 +84,7 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 	maps.Copy(s.methods, s.leadMethods())
 	maps.Copy(s.methods, s.plainMethods())
 	maps.Copy(s.methods, s.configMethods())
+	maps.Copy(s.methods, s.entityMethods())
 	s.methods["permission.answer"] = s.namingAnswerer(s.methods["permission.answer"])
 	go s.janitor(5 * time.Second)
 	go s.derived.run(derivedSweep)

@@ -321,6 +321,7 @@ func (r *recorder) leadQuestion(ev pubsub.Event[agent.LeadQuestionChanged]) {
 
 func (r *recorder) steersReturned(ev pubsub.Event[agent.SubagentSteersReturned]) {
 	s := ev.Payload
+	r.leadsChanged(0)
 	r.record(api.EventSteersReturned, api.ClassOrdered, api.SessionScope(s.RootSessionID), "",
 		api.SteersReturned{RootSessionID: s.RootSessionID, SessionID: s.SessionID, Steers: s.Steers, Reason: s.Reason})
 }
@@ -333,20 +334,22 @@ func (r *recorder) mcp(ev pubsub.Event[mcp.Event]) {
 	})
 }
 
-func (r *recorder) lsp(ev pubsub.Event[app.LSPEvent]) {
-	e := ev.Payload
-	r.record(api.EventLSPChanged, api.ClassState, api.ScopeProject, "lsp:"+e.Name, api.LSPChanged{
-		Kind: string(e.Type), Name: e.Name, State: lspStateName(e.State), Error: errString(e.Error),
-		DiagnosticCount: e.DiagnosticCount,
-	})
+// lsp leaves recording language servers to the derived publisher, which
+// reads their diagnostic counts off this goroutine.
+func (r *recorder) lsp(pubsub.Event[app.LSPEvent]) {
+	r.leadsChanged(0)
 }
 
 func (r *recorder) skills(ev pubsub.Event[skills.Event]) {
-	states := make([]api.SkillState, 0, len(ev.Payload.States))
-	for _, s := range ev.Payload.States {
+	r.record(api.EventSkillsChanged, api.ClassState, api.ScopeProject, "skills", skillStates(ev.Payload.States))
+}
+
+func skillStates(in []*skills.SkillState) []api.SkillState {
+	states := make([]api.SkillState, 0, len(in))
+	for _, s := range in {
 		states = append(states, api.SkillState{Name: s.Name, Path: s.Path, State: skillStateName(s.State), Error: errString(s.Err)})
 	}
-	r.record(api.EventSkillsChanged, api.ClassState, api.ScopeProject, "skills", states)
+	return states
 }
 
 func (r *recorder) branchSummary(ev pubsub.Event[branchsummaries.Event]) {

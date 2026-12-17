@@ -46,7 +46,13 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 			info := s.info()
 			modes := s.modes()
 			inst := s.instance()
-			snap := api.ScopeSnapshot{Info: &info, Modes: &modes, PendingPermission: s.pendingPermission(), Instance: &inst}
+			subagents := s.subagents()
+			bg := s.backgroundTasks()
+			returned := s.returnedSteers()
+			snap := api.ScopeSnapshot{
+				Info: &info, Modes: &modes, PendingPermission: s.pendingPermission(), Instance: &inst,
+				Subagents: &subagents, BackgroundTasks: &bg, ReturnedSteers: &returned,
+			}
 			if chief := s.ws.ChiefSessionID(); chief != "" {
 				leads, err := s.listLeads(s.ctx, chief, false)
 				if err != nil {
@@ -56,7 +62,16 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 			}
 			out[scope] = snap
 		case scope == api.ScopeProject:
-			out[scope] = api.ScopeSnapshot{}
+			jobs := s.jobs()
+			cfg := s.configProjection()
+			commands, err := s.commands()
+			if err != nil {
+				slog.Warn("Failed to list commands for a snapshot", "error", err)
+			}
+			out[scope] = api.ScopeSnapshot{
+				Jobs: &jobs, LSP: lspStates(), MCP: mcpStates(), Skills: skillStates(s.ws.SkillStates()),
+				Config: &cfg, Commands: commands,
+			}
 		case scope == api.ScopeSessionPrefix+"*":
 			out[scope] = api.ScopeSnapshot{BusyStates: s.turns.busyStates()}
 		case strings.HasPrefix(scope, api.ScopeSessionPrefix):
