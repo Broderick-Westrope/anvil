@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/message"
@@ -98,4 +99,23 @@ func TestAWriteWithoutAPathIsNotALeadsChange(t *testing.T) {
 	writeCall(t, h, leadID, "w2", `not json`)
 
 	require.Empty(t, apiserver.WrittenFiles(t.Context(), h.s, leadID))
+}
+
+func TestASubagentWhoseTaskCallFailedStillCountsItsWrites(t *testing.T) {
+	h := startChief(t)
+	_, leadID := chiefWithLead(t, h)
+	call, err := h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "t1", Name: agent.TaskToolName, Input: `{"prompt":"x"}`, Finished: true}},
+	})
+	require.NoError(t, err)
+	_, err = h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+		Role: message.Tool, ParentMessageID: call.ID, Parts: []message.ContentPart{message.ToolResult{ToolCallID: "t1", Name: agent.TaskToolName, Content: "the subagent failed", IsError: true}},
+	})
+	require.NoError(t, err)
+	child, err := h.f.Sessions.CreateTaskSession(h.f.Context, h.f.Workspace.CreateAgentToolSessionID(call.ID, "t1"), leadID, "Child")
+	require.NoError(t, err)
+	file := filepath.Join(t.TempDir(), "half.go")
+	writeCall(t, h, child.ID, "w1", `{"file_path":"`+file+`"}`)
+
+	require.Equal(t, []string{file}, apiserver.WrittenFiles(t.Context(), h.s, leadID), "it may have written before failing, and a resume writes in the same child")
 }

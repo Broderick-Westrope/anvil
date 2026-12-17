@@ -124,7 +124,7 @@ func TestChangesOnAnUnpushedRepoDefaultBranchAreFlagged(t *testing.T) {
 	require.Empty(t, got[0].Base)
 }
 
-func TestRouteKeysSkipGitHub(t *testing.T) {
+func TestRouteKeySkipsGitHub(t *testing.T) {
 	t.Parallel()
 	clone := clonedRepo(t)
 	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package d\n"), 0o644))
@@ -133,11 +133,31 @@ func TestRouteKeysSkipGitHub(t *testing.T) {
 		return "", errNoPR
 	}}
 
-	got := r.routeKeys(t.Context(), []string{filepath.Join(clone, "a.go")})
+	branch, onDefault, err := r.routeKey(t.Context(), clone)
 
-	require.Len(t, got, 1)
-	require.Equal(t, "feat/x", got[0].Branch)
-	require.False(t, got[0].OnDefaultBranch)
+	require.NoError(t, err)
+	require.Equal(t, "feat/x", branch)
+	require.False(t, onDefault)
+}
+
+func TestARouteKeyOutsideARepoIsAnError(t *testing.T) {
+	t.Parallel()
+
+	_, _, err := changeReader{git: runGit, gh: noPR}.routeKey(t.Context(), t.TempDir())
+
+	require.Error(t, err, "routing must not read a git failure as no branch")
+}
+
+func TestADetachedWorktreeHasNoRouteBranch(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	gitIn(t, clone, "checkout", "-q", "--detach")
+
+	branch, onDefault, err := changeReader{git: runGit, gh: noPR}.routeKey(t.Context(), clone)
+
+	require.NoError(t, err)
+	require.Empty(t, branch)
+	require.False(t, onDefault)
 }
 
 func TestPullRequestChecksReadStatusContexts(t *testing.T) {
@@ -251,22 +271,22 @@ func TestTheConfiguredDefaultBranchIsADefaultBranch(t *testing.T) {
 	gitIn(t, repo, "commit", "-q", "-m", "seed")
 	r := changeReader{git: runGit, gh: noPR}
 
-	got := r.routeKeys(t.Context(), []string{filepath.Join(repo, "notes.md")})
+	_, onDefault, err := r.routeKey(t.Context(), repo)
 
-	require.Len(t, got, 1)
-	require.True(t, got[0].OnDefaultBranch)
+	require.NoError(t, err)
+	require.True(t, onDefault)
 }
 
-func TestRouteKeysFlagTheDefaultBranch(t *testing.T) {
+func TestRouteKeyFlagsTheDefaultBranch(t *testing.T) {
 	t.Parallel()
 	clone := clonedRepo(t)
 	gitIn(t, clone, "checkout", "-q", "main")
 
-	got := changeReader{git: runGit, gh: noPR}.routeKeys(t.Context(), []string{filepath.Join(clone, "a.go")})
+	branch, onDefault, err := changeReader{git: runGit, gh: noPR}.routeKey(t.Context(), clone)
 
-	require.Len(t, got, 1)
-	require.Equal(t, "main", got[0].Branch)
-	require.True(t, got[0].OnDefaultBranch)
+	require.NoError(t, err)
+	require.Equal(t, "main", branch)
+	require.True(t, onDefault)
 }
 
 func TestChangesKeepReadingPastFilesOutsideTheWorktree(t *testing.T) {

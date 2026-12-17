@@ -186,22 +186,21 @@ func (r changeReader) defaultBranch(ctx context.Context, top string) (remote, lo
 	return "", ""
 }
 
-func (r changeReader) routeKeys(ctx context.Context, files []string) []api.LeadChange {
-	byWorktree := r.worktrees(ctx, files)
-	worktrees := make([]string, 0, len(byWorktree))
-	for top := range byWorktree {
-		worktrees = append(worktrees, top)
+// routeKey reads what review routing needs of worktree, without gh: its
+// branch ("" when detached) and whether that's the default branch. A git
+// failure is an error, never "no branch", so routing can't guess.
+func (r changeReader) routeKey(ctx context.Context, worktree string) (branch string, onDefault bool, err error) {
+	head, err := r.git(ctx, worktree, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil {
+		// symbolic-ref fails on a detached HEAD too; only a worktree git
+		// can still read is detached rather than unreadable.
+		if _, repoErr := r.git(ctx, worktree, "rev-parse", "--git-dir"); repoErr != nil {
+			return "", false, fmt.Errorf("read the branch of %s: %w", worktree, repoErr)
+		}
+		return "", false, nil
 	}
-	slices.Sort(worktrees)
-	var out []api.LeadChange
-	for _, top := range worktrees {
-		c := api.LeadChange{Worktree: top}
-		c.Branch, _ = r.git(ctx, top, "symbolic-ref", "--short", "HEAD")
-		_, localDefault := r.defaultBranch(ctx, top)
-		c.OnDefaultBranch = localDefault != "" && c.Branch == localDefault
-		out = append(out, c)
-	}
-	return out
+	_, localDefault := r.defaultBranch(ctx, worktree)
+	return head, head == localDefault, nil
 }
 
 func countOf(out string, err error) *int {

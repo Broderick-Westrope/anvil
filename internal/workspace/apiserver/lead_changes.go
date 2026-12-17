@@ -3,6 +3,8 @@ package apiserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"path/filepath"
 	"sync"
 	"time"
@@ -88,7 +90,11 @@ func (c *leadChanges) want(leadID string) {
 
 func (c *leadChanges) read(leadID string, finishedAt int64) {
 	c.reads <- struct{}{}
-	changes := c.reader.read(c.s.ctx, c.s.writtenFiles(c.s.ctx, leadID))
+	files, err := c.s.writtenFiles(c.s.ctx, leadID)
+	if err != nil {
+		slog.Warn("Failed to read every file a lead wrote; its changes may be short", "lead", leadID, "error", err)
+	}
+	changes := c.reader.read(c.s.ctx, files)
 	<-c.reads
 	c.mu.Lock()
 	if e := c.entries[leadID]; e != nil {
@@ -103,17 +109,21 @@ func (c *leadChanges) read(leadID string, finishedAt int64) {
 
 var fileTools = map[string]bool{tools.EditToolName: true, tools.MultiEditToolName: true, tools.WriteToolName: true}
 
-func (s *Server) writtenFiles(ctx context.Context, sessionID string) []string {
+// writtenFiles lists the files sessionID's tree wrote. On an error it
+// returns what it read before it.
+func (s *Server) writtenFiles(ctx context.Context, sessionID string) ([]string, error) {
 	w := writtenWalk{s: s, written: map[string]bool{}, seen: map[string]bool{}, queue: []string{sessionID}}
 	for len(w.queue) > 0 {
 		id := w.queue[0]
 		w.queue = w.queue[1:]
 		if !w.seen[id] {
 			w.seen[id] = true
-			w.session(ctx, id)
+			if err := w.session(ctx, id); err != nil {
+				return w.files, err
+			}
 		}
 	}
-	return w.files
+	return w.files, nil
 }
 
 type writtenWalk struct {
@@ -124,10 +134,10 @@ type writtenWalk struct {
 	queue   []string
 }
 
-func (w *writtenWalk) session(ctx context.Context, id string) {
+func (w *writtenWalk) session(ctx context.Context, id string) error {
 	msgs, err := w.s.app.Messages.List(ctx, id)
 	if err != nil {
-		return
+		return fmt.Errorf("read the messages of %s: %w", id, err)
 	}
 	dir := w.s.ws.WorkingDir()
 	if sess, err := w.s.app.Sessions.Get(ctx, id); err == nil && sess.WorkingDir != "" {
@@ -143,11 +153,14 @@ func (w *writtenWalk) session(ctx context.Context, id string) {
 	}
 	for _, msg := range msgs {
 		for _, call := range msg.ToolCalls() {
-			if !failed[call.ID] {
+			// A failed task call may still have a child that wrote, and a
+			// later resume writes in that same child.
+			if call.Name == agent.TaskToolName || !failed[call.ID] {
 				w.call(msg.ID, call, dir)
 			}
 		}
 	}
+	return nil
 }
 
 func (w *writtenWalk) call(messageID string, call message.ToolCall, dir string) {

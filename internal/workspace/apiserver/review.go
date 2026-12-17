@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,22 +78,38 @@ func (s *Server) reviewOwner(ctx context.Context, chief, worktree, branch string
 	}
 	ctx, cancel := context.WithTimeout(ctx, reviewRouteBudget)
 	defer cancel()
+	current, onDefault, err := s.changes.reader.routeKey(ctx, worktree)
+	if err != nil {
+		return "", false, fmt.Errorf("find the review's owner: %w", err)
+	}
+	if current != branch || onDefault {
+		return "", false, nil
+	}
 	leads, err := s.listLeads(ctx, chief, false)
 	if err != nil {
 		return "", false, err
 	}
 	var owner api.Lead
 	for _, l := range leads {
-		for _, c := range s.changes.reader.routeKeys(ctx, s.writtenFiles(ctx, l.SessionID)) {
-			if c.Worktree == worktree && c.Branch == branch && !c.OnDefaultBranch && l.StateSince >= owner.StateSince {
-				owner = l
-			}
+		files, err := s.writtenFiles(ctx, l.SessionID)
+		if err != nil {
+			return "", false, fmt.Errorf("find the review's owner: %w", err)
+		}
+		if l.StateSince >= owner.StateSince && slices.ContainsFunc(files, func(f string) bool { return within(worktree, f) }) {
+			owner = l
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return "", false, fmt.Errorf("find the review's owner: %w", err)
 	}
 	return owner.SessionID, owner.SessionID != "", nil
+}
+
+// within reports whether path, with symlinks in its existing part
+// resolved, lies inside dir.
+func within(dir, path string) bool {
+	rel, err := filepath.Rel(dir, resolvedPath(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func formatReview(p reviewParams) string {

@@ -175,3 +175,18 @@ func TestReviewOfABranchTwoLeadsChangedGoesToTheLaterListed(t *testing.T) {
 
 	require.Equal(t, leads[1].SessionID, got.SessionID, "of leads that changed the branch equally recently, the later listed owns it")
 }
+
+func TestAReviewOfAWorktreeGitCantReadIsAnErrorNotNoOwner(t *testing.T) {
+	h := startChief(t)
+	chiefWithLead(t, h)
+
+	_, err := h.client("revu").Call(t.Context(), "review.submit", map[string]any{
+		"worktree": t.TempDir(), "branch": "feat/x", "owner_only": true,
+		"comments": []map[string]any{{"path": "a.go", "line": 1, "body": "x"}},
+	}, nil)
+
+	require.Error(t, err)
+	var apiErr *api.Error
+	require.ErrorAs(t, err, &apiErr)
+	require.NotEqual(t, api.ReasonNotOwner, apiErr.Reason, "not_owner would send the CLI on to another chief")
+}
