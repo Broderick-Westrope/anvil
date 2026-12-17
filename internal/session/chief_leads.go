@@ -74,7 +74,7 @@ func (l ChiefLead) State(runningHere bool, ownedElsewhere func(instanceID string
 		return LeadWorking, l.LastCallStartedAt
 	case l.ClosedAt != 0:
 		return LeadClosed, l.ClosedAt
-	case l.Running && ownedElsewhere(l.LastCallInstanceID, l.LastCallPid, l.LastCallStartToken):
+	case l.RunningElsewhere(ownedElsewhere):
 		return LeadWorking, l.LastCallStartedAt
 	case l.Running, l.LastCallState == SubagentCallInterrupted:
 		return LeadInterrupted, l.stateSince()
@@ -84,6 +84,12 @@ func (l ChiefLead) State(runningHere bool, ownedElsewhere func(instanceID string
 		return LeadError, l.stateSince()
 	}
 	return LeadIdle, l.stateSince()
+}
+
+// RunningElsewhere reports whether l's row is running and another live
+// process, by ownedElsewhere, owns the call.
+func (l ChiefLead) RunningElsewhere(ownedElsewhere func(instanceID string, pid int, token int64) bool) bool {
+	return l.Running && ownedElsewhere(l.LastCallInstanceID, l.LastCallPid, l.LastCallStartToken)
 }
 
 func (s *service) ChiefLeads(ctx context.Context, chiefID string, includeClosed bool) ([]ChiefLead, error) {

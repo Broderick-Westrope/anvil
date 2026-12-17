@@ -81,7 +81,7 @@ func (w *AppWorkspace) Leads(ctx context.Context, chiefSessionID string, include
 		state, since := l.State(runningHere, c.CallOwnedElsewhere)
 		row := ChiefLead{
 			ChiefLead: l, Display: state, StateSince: since,
-			RunsElsewhere: !runningHere && l.Running && c.CallOwnedElsewhere(l.LastCallInstanceID, l.LastCallPid, l.LastCallStartToken),
+			RunsElsewhere: !runningHere && l.RunningElsewhere(c.CallOwnedElsewhere),
 		}
 		if state == session.LeadWorking {
 			row.CurrentTool = w.currentTool(ctx, l.LeafMessageID)
