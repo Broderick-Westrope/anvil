@@ -1,6 +1,6 @@
 # `anvil serve` v1 Catalogue
 
-The contract the client/server build implements. Reasoning is in `plans/design-2026-12-17-serve-contract-v1.md` (the "v1 design"). Wire mechanics (carrier, envelope, journal, classes, scopes, snapshots, idempotency, read-your-writes) are `plans/design-2026-12-16-serve-contract.md` §1-19 (the "spike design"). The spike already carries the rows marked **spike**.
+The contract the client/server build implements. Reasoning is in `plans/design-2026-12-17-serve-contract-v1.md` (the "v1 design"). Wire mechanics (carrier, envelope, journal, classes, scopes, snapshots, idempotency, read-your-writes) are `plans/design-2026-12-16-serve-contract.md` §1-19 (the "spike design"). The spike already carries the rows marked **spike**. Rows marked **reshaped** exist in the spike in a different shape, which v1 replaces.
 
 **Access:**
 - **read**: anyone, agents included.
@@ -53,14 +53,14 @@ Each method has one fate:
 | `AgentRun` | call | `turn.submit {session_id, prompt, input}` → `{disposition, turn_id}` **spike**. The Go client waits for `turn.finished` to keep `AgentRun`'s blocking shape | agent |
 | `AgentCancel` | call | `turn.cancel {session_id}` **spike** | agent |
 | `AgentIsBusy` | entity | `instance.busy` | read |
-| `AgentIsSessionBusy` | entity | `session.busy` **spike** | read |
-| `AgentIsStepRunning` | client | true while the session is busy and the assistant message has no `finish` part | - |
+| `AgentIsSessionBusy` | entity | `busy.busy` **reshaped** (the spike's `session.busy` gains turn fields, see Entities) | read |
+| `AgentIsStepRunning` | entity | `busy.running_step_message_id == id` | read |
 | `AgentModel` | entity | `instance.model` (selected model plus catalogue entry) | read |
 | `AgentIsReady` | entity | `instance.ready` | read |
 | `AgentQueuedPrompts` | entity | `queue` entity, `len(items)` **spike** | read |
 | `AgentQueuedItems` | entity | `queue.items` **spike** | read |
-| `AgentQueuedPromptsTotal` | call | in `instance.reload_preview` (see Lifecycle) | human |
-| `AgentQueuedItemsBySession` | call | same | human |
+| `AgentQueuedPromptsTotal` | entity | `instance.queued_total` (the quit warning and the reload prompt) | read |
+| `AgentQueuedItemsBySession` | call | `instance.reload_preview` → `queued_by_session` | human |
 | `AgentRemoveQueued` | call | `queue.remove {session_id, item_id}` **spike** | human |
 | `AgentEditQueued` | call | `queue.edit {session_id, item_id}` **spike** | human |
 | `AgentMoveQueued` | call | `queue.move {session_id, item_id, delta}` **spike** | human |
@@ -77,7 +77,7 @@ Each method has one fate:
 | Workspace method | Fate | Wire | Access |
 |---|---|---|---|
 | `AgentSteerSubagent` | call | `subagent.steer {child_session_id, text, interrupt}` | human |
-| `AgentCancelSubagent` | call | `subagent.cancel {child_session_id}` → `{cancelled}` | human |
+| `AgentCancelSubagent` | call | `subagent.cancel {child_session_id}` → `{cancelled}`; also how a client cancels a lead | human |
 | `AgentSubagentRunning` | entity | `subagent_call.state == running` | read |
 | `AgentCallRunning` | entity | `subagent_call.runs_elsewhere` (the server computes `CallOwnedElsewhere`) | read |
 | `AgentRunningBackgroundTasks` | entity | `background_task` entities, `global` scope | read |
@@ -88,9 +88,9 @@ Each method has one fate:
 | `AgentSubagentQueuedMessages` | entity | `subagent_call.pending_steers` | read |
 | `AgentRemoveSubagentSteer` | call | `subagent.steer_remove {child_session_id, id}` | human |
 | `AgentTakeBackSubagentSteer` | call | `subagent.steer_take_back {child_session_id, id}` → `{text}` | human |
-| `AnswerLeadQuestion` | call | `question.answer {id, text, source?}` → `{answer_sent_at}` | human |
-| `ChiefLeads` | call + entity | `lead.list {chief_session_id?}`; `lead` entities | read |
-| `MarkLeadViewed` | call | `lead.mark_viewed {session_id}` | human |
+| `AnswerLeadQuestion` | call | `question.answer {id, text}` → `{answer_sent_at}`. Lead's chief endpoint only, else `wrong_endpoint` | human |
+| `ChiefLeads` | call + entity | `lead.list {chief_session_id?, include_closed?}`; `lead` entities | read |
+| `MarkLeadViewed` | call | `lead.mark_viewed {session_id}`; also refreshes the lead's changes | human |
 | `AgentRegenerateTitle` | call | `session.regenerate_title {id}` | human |
 | `AgentSummarize` | call | `session.compact {id}` | human |
 | `AgentCarryResults` | call | `session.carry_results {id}` → `{leaf_id}` | human |
@@ -111,7 +111,7 @@ Each method has one fate:
 | Workspace method | Fate | Wire | Access |
 |---|---|---|---|
 | `AgentPause` | host | the restart drain | - |
-| `UpdateAgentModel` | dropped | The server rebuilds models itself after any write that changes them (`model.set_preferred`, `config.set` on `models.*`), so clients never ask | - |
+| `UpdateAgentModel` | host | The server rebuilds after `model.set_preferred`, `provider.set_credential`, `config.set` on `providers.*.auth_mode`, and MCP state changes (v1 design §7). Write results carry `rebuild_error` | - |
 | `InitOrchestratorAgent` | call | `agent.init` (onboarding) | human |
 | `GetDefaultSmallModel` | call | `model.default_small {provider}` | read |
 
@@ -119,18 +119,18 @@ Each method has one fate:
 
 | Workspace method | Fate | Wire | Access |
 |---|---|---|---|
-| `PermissionGrant` | call | `permission.answer {id, decision: allow}` **spike** | human |
-| `PermissionGrantSession` | call | `permission.answer {id, decision: allow, remember: {scope: session, patterns[]}}`. A rule that fails to save still allows once, and the result carries `rule_error` (the TUI's current behaviour) | human |
-| `PermissionGrantForever` | call | same, with `scope: project \| global` | human |
+| `PermissionGrant` | call | `permission.answer {id, decision: allow_once}` **spike** | human |
+| `PermissionGrantSession` | call | `permission.answer {id, decision: allow_session, tool_pattern, input_patterns[]}` **reshaped**: the spike takes one `input_pattern` and refuses to grant when the rule fails to save. v1 takes the TUI's split patterns and still allows once, with `rule_error` in the result, as the TUI does today (`ui.go:2645-2660`) | human |
+| `PermissionGrantForever` | call | same with `decision: allow_forever, scope: global \| workspace` **reshaped** | human |
 | `PermissionDeny` | call | `permission.answer {id, decision: deny, reason?}` **spike** | human |
 | `PermissionPending` | entity | `permission` entity **spike** | read |
-| `PermissionYoloLevel` | entity | `modes.yolo` **spike** | read |
-| `PermissionSetYoloLevel` | call | `modes.set {yolo}` **spike** | human |
+| `PermissionYoloLevel` | entity | `modes.yolo_level` **spike** | read |
+| `PermissionSetYoloLevel` | call | `modes.set {yolo_level}` **spike** | human |
 | `PermissionBouncerConfigured` | entity | `modes.bouncer_configured` **spike** | read |
 | `PermissionBouncerMode` | entity | `modes.bouncer` **spike** | read |
 | `PermissionSetBouncerMode` | call | `modes.set {bouncer}` **spike** | human |
 | `PermissionUnresolvedCount` | call | `permission.unresolved_count {since}` | read |
-| `PermissionLastTriage` | entity | `config.options.last_permission_triage` in the projection | read |
+| `PermissionLastTriage` | entity | `config.last_permission_triage` in the projection (a top-level config field) | read |
 
 ### File tracker, LSP, jobs (9)
 
@@ -158,12 +158,12 @@ Each method has one fate:
 | `SetCompactMode` | call | `config.set {scope, key: "options.tui.compact_mode", value}` | human |
 | `SetTransparentBackground` | call | `config.set {scope, key: "options.tui.transparent", value}` | human |
 | `SetProviderAPIKey` | call | `provider.set_credential {scope, provider, api_key \| oauth_token}`, write-only | human |
-| `SetConfigField` | call | `config.set {scope, key, value}`; key on the server's allow-list, else `forbidden` | human |
+| `SetConfigField` | call | `config.set {scope, key, value}`; key on the allow-list below, else `forbidden` | human |
 | `RemoveConfigField` | dropped | No callers | - |
 | `RefreshOAuthToken` | dropped | No UI callers; the host refreshes tokens itself | - |
 | `InitializePrompt` | call | `project.init_prompt` → `{prompt}` | read |
 | `ReloadConfigAndPlugins` | call | `config.reload` → `{config_error?, apply_error?, plugins_error?, warnings[]}`, errors as strings | human |
-| `SkillStates` | call + entity | `skill.list`; `skills.changed` **spike**, replayed in snapshots | read |
+| `SkillStates` | call + entity | `skill.list`, builtin skills included, so the client stops calling `skills.DiscoverBuiltin`; `skills.changed` **spike**, replayed in snapshots | read |
 | `ActiveSkillByName` | call | `skill.get {name}` → skill with instructions | read |
 | `Subscribe` | call | `GET /v1/events` **spike** | read |
 | `Shutdown` | host | - | - |
@@ -187,18 +187,33 @@ Each method has one fate:
 
 That makes 10 + 7 + 21 + 18 + 6 + 4 + 12 + 9 + 17 + 12 = 116.
 
+### `config.set` allow-list
+
+Exactly the keys the UI writes today. A new key is added here when a UI write needs it.
+
+| Key | Value | Written by |
+|---|---|---|
+| `options.tui.compact_mode` | bool | `SetCompactMode` |
+| `options.tui.transparent` | bool | `SetTransparentBackground` |
+| `options.tui.mouse` | bool | `ui.go:3856` |
+| `options.disable_notifications` | bool | `ui.go:2399` |
+| `providers.<id>.auth_mode` | string | `ui.go:6321`; triggers a rebuild |
+| `recent_models.<type>` | `[]SelectedModel` | `dialog/models.go:489` |
+
+Model selection goes through `model.set_preferred`, and MCP enable flags through `mcp.set_enabled`, not `config.set`.
+
 ## 2. Calls with no Workspace method
 
 | Call | Purpose | Access |
 |---|---|---|
 | `events.scope {add[], remove[]}` | Refocus without reconnecting **spike** | read |
 | `client.ping` | Keep holds alive without a stream **spike** | read |
-| `lead.message {session_id, text, interrupt?}` | Steer a running lead; resume an idle, done or failed one in the background as the chief's call (v1 design §4). Refused with `lead_closed`, or `lead_finishing` while a close runs | human |
-| `lead.cancel {session_id}` | Cancel the lead's running call | human |
-| `lead.close {session_id}` | As the `lead_close` tool. Refused with `lead_running` or `lead_open_questions` | human |
-| `question.list {chief_session_id?, state?, answered_by?}` | The GUI's ledger of chief-handled questions | read |
-| `usage.summary {from, to}` | Cost from `step_usage` grouped by chief session and by lead, for the GUI's cost breakdown. Times are Unix ms; the client picks its local day | read |
-| `review.submit {worktree, branch, comments[{path, line, body}]}` | Revu's send-back; routing in v1 design §6. → `{routed_to: lead \| chief, session_id}` or `not_owner` | revu |
+| `queue.get`, `modes.get`, `permission.get` | Point reads of state the stream also carries **spike**; kept for `anvil api` | read |
+| `lead.message {session_id, text, interrupt?}` | A running lead gets a steer and the chief a "You messaged" notice. A stopped lead's text is queued to its chief as "About @handle: <text>" (v1 design §4). → `{delivered: steer \| chief, turn_id?}`. Refusals: `not_found`, `lead_closed`, `running_elsewhere`, `wrong_endpoint` | human |
+| `lead.close {session_id}` | As the `lead_close` tool. → `{call_id}`. Refusals: `not_found`, `lead_closed`, `lead_running`, `lead_open_questions`, `running_elsewhere`, `wrong_endpoint` | human |
+| `question.list {chief_session_id?, state?, chief_verdict?, since?, limit}` | The GUI's ledger of what the chief settled alone (`chief_verdict: answered \| dismissed`). Reads the shared DB | read |
+| `usage.summary {from, to, chief_session_id?}` | Cost from `step_usage` grouped by chief session and by lead, for the GUI's cost breakdown. Times are Unix ms; the client picks its local day. Reads the shared DB, so call one endpoint | read |
+| `review.submit {worktree, branch, comments[{path, line, end_line?, body}], owner_only}` | Revu's send-back. `path` is relative to the worktree root; lines are in the working-tree file. Routing is in v1 design §6. → `{delivered: steer \| chief, session_id}` or `not_owner` | revu |
 | `steers.ack {root_session_id, id}` | Acknowledge returned steers | human |
 | `config.get` | The config projection | read |
 | `provider.has_key`, `provider.test`, `provider.set_credential` | See Config | human |
@@ -211,15 +226,16 @@ All are `state` class: a later value replaces an earlier one per key. Fields are
 
 | Entity (key) | Scope | Fields beyond today's type | Source |
 |---|---|---|---|
-| `instance` (`instance`) | global | `chief_session_ids[]`, `ready`, `busy`, `foreground_busy`, `model`, `diagrams_enabled`, `draining`, `build_id` | app, admission, coordinator |
+| `instance` (`instance`) | global | `chief_session_ids[]`, `ready`, `busy`, `foreground_busy`, `queued_total`, `model`, `diagrams_enabled`, `draining`, `build_id`, `update_available {version}?` (replaces `app.UpdateAvailableMsg`) | app, admission, coordinator |
 | `modes` (`modes`) | global | as spike | permission service |
 | `session` (`session:<id>`) | session, and global for conversational sessions | as spike `api.Session` | session service |
+| `busy` (`busy:<session_id>`) | session | `busy`, `turn_id?`, `resumes?`, `running_step_message_id?`, `deferred_tool_call_ids[]` | admission, turn loop, restart resume |
 | `queue` (`queue:<session_id>`) | session | `items[]`, `paused`, `holds[]` | admission |
 | `permission` (`permission:<id>`) | global and session | `tool`, `params` (the tool's permissions params as JSON, tagged by `tool`), `requester_session_id`, `bouncer`, `review` | permission service |
 | `subagent_call` (`call:<id>`) | session (parent) | `state`, `background`, `runs_elsewhere`, `pending_steers[]`, `cost` | coordinator |
 | `background_task` (`bg:<call_id>`) | global | as `agent.BackgroundTask` | coordinator |
-| `lead` (`lead:<session_id>`) | global | `chief_session_id`, `handle`, `title`, `label`, `display_state` (working, error, done, interrupted, idle, closed), `state_since`, `current_activity {tool, summary, since}?`, `cost`, `created_at`, `finished_at`, `viewed_at`, `closed_at`, `last_error?`, `changes[]`, `pr_error?` | coordinator, session, changes refresher |
-| `question` (`question:<id>`) | global and lead's session | today's `LeadQuestion` plus `answered_by`, `chief {verdict, proposal, reason}`, `source?` | session (DB claim) |
+| `lead` (`lead:<session_id>`) | global (unclosed only) | `chief_session_id`, `handle`, `title`, `label`, `display_state` (working, error, done, interrupted, idle, closed), `state_since`, `unseen`, `runs_elsewhere`, `current_activity {tool, summary, since}?`, `cost`, `created_at`, `finished_at`, `viewed_at`, `closed_at`, `last_error?`, `changes[]`, `pr_error?` | coordinator, session, changes refresher, 30s liveness sweep |
+| `question` (`question:<id>`) | global and lead's session | today's `LeadQuestion` plus `chief {verdict, reason}?` (verdict = the chief's first action) | session (DB claim) |
 | `returned_steers` (`returned:<root_session_id>`) | session (root) | `items[{id, session_id, steers[], reason}]` | coordinator |
 | `branch_summary` (`branch_summary:<session_id>`) | session | `run_id`, `agent`, `state`, `summary_id`, `error?` | branch summaries |
 | `job` (`job:<id>`) | project | as `shell.JobInfo`, snake_case | shell manager |
@@ -238,7 +254,9 @@ A change in `lead.changes[]`:
  "pr": {"number": 231, "url": "https://github.com/...", "state": "open", "draft": false, "checks": "pending"}}
 ```
 
-`pr.state` is `open`, `merged` or `closed`, and `draft` is separate. With no PR, the field is absent, and the client shows a local branch. A gh stack is one change per layer, and the client groups layers by matching `base` to another change's `branch`.
+`pr.state` is `open`, `merged` or `closed`, and `draft` is separate. With no PR, the field is absent, and the client shows a local branch. `base` is the PR's base when a PR exists, else the remote's default branch. A gh stack is one change per layer, and the client groups layers by matching `base` to another change's `branch`.
+
+**Merging across endpoints** (v1 design §12): `session`, `message`, `lead`, `question`, `subagent_call`, `background_task` and `permission` merge by key, preferring the copy with `runs_elsewhere` false. All other entities are per process and keyed by endpoint plus key. Job IDs, for one, are per-process counters.
 
 ## 4. Events
 
@@ -249,15 +267,15 @@ Each type is listed once, with its class. Unknown types are skipped by clients.
 | `snapshot`, `resumed`, `resync`, `head` | control | - | spike |
 | `session.created`, `session.deleted` | ordered | session, global | spike |
 | `session.updated` | state | session, global | spike |
-| `session.busy` | state | session | spike |
+| `session.busy` | state | session | spike; carries the `busy` entity |
 | `message.created`, `message.deleted` | ordered | session | spike |
 | `message.updated` | ordered if terminal, else state | session | spike |
 | `message.append` | append | session | spike |
 | `turn.started {session_id, turn_id, resumes?}` | ordered | session | new; `resumes` after a restart |
-| `turn.finished {session_id, turn_id, outcome, error?}` | ordered | session | `outcome` added: done, failed, cancelled, restarting |
+| `turn.finished {session_id, turn_id, outcome, reason?, error?}` | ordered | session | `outcome` added: done, failed, cancelled, restarting. The spike's `reason` and `error` carry a failure |
 | `queue.changed` | state | session | spike |
 | `queue.item_dropped {turn_id, reason}` | ordered | session | spike; `reason` adds `shutdown`, never for carried queues |
-| `permission.requested`, `permission.resolved` | ordered | global, session | spike; `resolved` carries the request ID and the winning client |
+| `permission.requested`, `permission.resolved` | ordered | global, session | spike; `resolved` gains the request ID, the winning client and `outcome` (`granted`, `denied`, `deferred` when a restart withdraws the prompt) |
 | `permission.reviewed` | state | global, session | spike |
 | `modes.changed`, `instance.changed` | state | global | `instance.changed` is new |
 | `subagent_call.changed` | state | session (parent) | spike |
@@ -281,6 +299,9 @@ New:
 | Reason | When | Maps to |
 |---|---|---|
 | `chief_window` | `session.create` in a chief window | `ErrChiefWindowSessions` |
+| `running_elsewhere` | A lead call when another live process runs the lead | `ErrRunningElsewhere` |
+| `wrong_endpoint` | A lead or question call at an endpoint that doesn't hold the lead's chief | - |
+| `restarting` | `turn.finished` outcome; `AgentRun` in the Go client | `ErrRestarting` |
 | `lead_running` | `lead.close` while the lead runs | the `lead_close` refusal |
 | `lead_open_questions` | `lead.close` with open or proposed questions | same |
 | `not_owner` | `review.submit` at an endpoint with no owner and no chief | - |
@@ -309,6 +330,8 @@ New:
 | Inventory §5 | `EnableJobWake` cast in `cmd/root.go` | Host: the serving process enables wakes; attach clients don't |
 | Inventory §5 | `fsext.ListDirectory(".")`, `PrettyPath`, attachments, editor, file tracker paths | Same host in v1: the client uses server paths directly. Path mapping waits for TCP or a phone |
 | Inventory §5 | Clipboard, notifications, browser, recovery, herdr, `shell.*` formatting, reload handoff | Client |
+| Inventory §5 | `app.UpdateAvailableMsg` | `instance.update_available` |
+| Inventory §5 | `skills.DiscoverBuiltin` | Builtins included in `skill.list` |
 | Inventory §4 | `PermissionRequest.Params any` | `permission.params` JSON tagged by `tool`; the tool param types are part of the contract |
 | Inventory §4 | `AgentTakeReturnedSteers` destructive read | `returned_steers` + `steers.ack` |
 | Inventory §4 | `AgentPause` / `AgentInterruptBackgroundTasks` closures | Host; `instance.reload` |
