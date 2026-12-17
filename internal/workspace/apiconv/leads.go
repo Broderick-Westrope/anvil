@@ -47,6 +47,7 @@ func Question(q session.LeadQuestion) api.Question {
 		AnswerSentAt: q.AnswerSentAt, CreatedAt: q.CreatedAt, ResolvedAt: q.ResolvedAt,
 		Handle: q.Handle, LeadTitle: q.LeadTitle,
 	}
+	wire.UpdatedAt = max(q.CreatedAt, q.AnswerSentAt, q.ResolvedAt)
 	if q.ChiefVerdict != session.ChiefVerdictNone {
 		wire.Chief = &api.ChiefVerdict{Verdict: string(q.ChiefVerdict), Reason: q.ChiefReason}
 	}

@@ -21,9 +21,18 @@ func (s *Server) liveState() agent.LiveState {
 }
 
 func (s *Server) runningCalls() []api.SubagentCallChanged {
+	calls, leases := s.readRunningCalls()
+	s.rec.forgetEndedCalls(leases)
+	return calls
+}
+
+// readRunningCalls is runningCalls without pruning the recorder's ended
+// calls, for a snapshot: only the derived publisher, which reads leases in
+// order, may prune.
+func (s *Server) readRunningCalls() ([]api.SubagentCallChanged, map[string]bool) {
 	ls := s.liveState()
 	if ls == nil {
-		return nil
+		return nil, nil
 	}
 	background := map[string]bool{}
 	for _, t := range s.ws.AgentRunningBackgroundTasks("") {
@@ -42,8 +51,7 @@ func (s *Server) runningCalls() []api.SubagentCallChanged {
 		}
 		out = append(out, call)
 	}
-	s.rec.forgetEndedCalls(leases)
-	return out
+	return out, leases
 }
 
 func (s *Server) backgroundTasks() []api.BackgroundTask {

@@ -13,6 +13,7 @@ import (
 	mcptools "github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/lsp"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
@@ -38,7 +39,20 @@ func newLiveState() liveState {
 	}
 }
 
-func (l *liveState) applySnapshot(s api.ScopeSnapshot) {
+// applySnapshot replaces what scope's snapshot carries: a snapshot after a
+// resync drops entities that ended while the stream was away.
+func (l *liveState) applySnapshot(scope string, s api.ScopeSnapshot) {
+	switch scope {
+	case api.ScopeGlobal:
+		clear(l.background)
+	case api.ScopeProject:
+		clear(l.jobs)
+		clear(l.lsp)
+		clear(l.mcp)
+	case api.ScopeSessionPrefix + "*":
+		clear(l.calls)
+		clear(l.returned)
+	}
 	if s.Instance != nil {
 		l.instance = *s.Instance
 	}
@@ -89,8 +103,18 @@ func (w *Workspace) applyLive(ev api.Event) ([]tea.Msg, bool) {
 		return nil, true
 	case api.EventReturnedSteersChanged:
 		var r api.ReturnedSteers
-		if json.Unmarshal(ev.Data, &r) == nil {
-			l.returned[r.RootSessionID] = r
+		if json.Unmarshal(ev.Data, &r) != nil {
+			return nil, true
+		}
+		l.returned[r.RootSessionID] = r
+		// The steers.returned nudge may have come before this state, so the
+		// TUI is nudged again once this client's steers are here to take.
+		for _, item := range r.Items {
+			if item.Client == w.c.ID {
+				return []tea.Msg{pubsub.Event[agent.SubagentSteersReturned]{
+					Type: pubsub.CreatedEvent, Payload: agent.SubagentSteersReturned{RootSessionID: r.RootSessionID},
+				}}, true
+			}
 		}
 		return nil, true
 	case api.EventJobChanged:

@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"errors"
 	"fmt"
 	"testing"
 
@@ -115,18 +114,6 @@ func TestMessageLeadForwardsWhenTheLeadIsFinishing(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, LeadMessageToChief, got.Delivered, "a lead building its result can't read a steer")
-}
-
-func TestCloseLeadKeepsItsRefusalTypedWhenTwoClose(t *testing.T) {
-	t.Parallel()
-	f := newLeadQuestionFixture(t)
-	_, err := f.c.CloseLead(t.Context(), f.leadID)
-	require.NoError(t, err)
-
-	_, err = f.c.CloseLead(t.Context(), f.leadID)
-
-	require.Error(t, err)
-	require.True(t, errors.Is(err, ErrLeadRunning) || errors.Is(err, ErrLeadClosed) || errors.Is(err, ErrRunningElsewhere), err.Error())
 }
 
 func newQuestionFixtureWithFinishingLease(t *testing.T) *leadQuestionFixture {

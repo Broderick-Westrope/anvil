@@ -311,7 +311,7 @@ func (w *Workspace) applySnapshot(ev api.Event) {
 		if s.BusyState != nil {
 			w.steps[s.BusyState.SessionID] = s.BusyState.RunningStepMessageID
 		}
-		w.live.applySnapshot(s)
+		w.live.applySnapshot(scope, s)
 		for _, b := range s.BusyStates {
 			w.busy[b.SessionID] = b.Busy
 			w.steps[b.SessionID] = b.RunningStepMessageID

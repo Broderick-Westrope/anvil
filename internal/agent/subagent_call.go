@@ -306,8 +306,9 @@ func (c *coordinator) acquireOrFollowUp(ctx context.Context, tc *taskCall, child
 		if running != nil && tc.params.closeLead {
 			// A lead that started since lead_close checked it would read
 			// the close prompt as a follow-up and stay open.
-			return nil, fantasy.NewTextErrorResponse(fmt.Sprintf(
-				"Lead %s is running; retry once its result arrives.\n\nsubagent_id: %s", tc.handle, tc.handle)), nil
+			return nil, fantasy.ToolResponse{}, &resumeRefused{
+				err: ErrLeadRunning, text: fmt.Sprintf("Lead %s is running; retry once its result arrives.", tc.handle), handle: tc.handle,
+			}
 		}
 		if running != nil {
 			from := SteerFromChief

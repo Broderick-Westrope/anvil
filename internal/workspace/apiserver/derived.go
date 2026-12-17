@@ -54,7 +54,12 @@ func (d *derived) poke(questionID int64) {
 func (d *derived) run(sweep time.Duration) {
 	timer := time.NewTimer(sweep)
 	defer timer.Stop()
-	var last time.Time
+	// One publish at start seeds what later ones compare against, so a
+	// lead a client saw in a snapshot is published when it closes.
+	last := time.Now()
+	if d.publish(d.s.ctx) {
+		timer.Reset(min(sweep, derivedActive))
+	}
 	for {
 		select {
 		case <-d.s.ctx.Done():
@@ -178,7 +183,6 @@ func (d *derived) publishQuestions(ctx context.Context) {
 			continue
 		}
 		wire := apiconv.Question(q)
-		wire.UpdatedAt = time.Now().UnixMilli()
 		d.s.rec.record(api.EventLeadQuestionChanged, api.ClassState, api.ScopeGlobal, "question:"+formatInt(id), wire)
 	}
 }

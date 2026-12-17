@@ -126,7 +126,8 @@ func (s *Server) clientPresence(_ context.Context, call *callContext, p presence
 func (s *Server) stampedCalls(keep func(api.SubagentCallChanged) bool) []api.SubagentCallChanged {
 	now := time.Now().UnixMilli()
 	var out []api.SubagentCallChanged
-	for _, c := range s.runningCalls() {
+	calls, _ := s.readRunningCalls()
+	for _, c := range calls {
 		if keep(c) && !s.rec.callEnded(c.CallID) {
 			c.UpdatedAt = now
 			out = append(out, c)
