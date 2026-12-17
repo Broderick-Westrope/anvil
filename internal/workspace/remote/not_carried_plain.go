@@ -15,19 +15,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
 
-func (w *Workspace) AgentEditQueued(_ string, _ string) (agent.QueuedInput, error) {
-	w.missing("AgentEditQueued")
-	return agent.QueuedInput{}, errNotCarried("AgentEditQueued")
-}
-
-func (w *Workspace) AgentEndQueueEdit(_ string) {
-	w.missing("AgentEndQueueEdit")
-}
-
-func (w *Workspace) AgentSetQueueDialogOpen(_ string, _ bool) {
-	w.missing("AgentSetQueueDialogOpen")
-}
-
 func (w *Workspace) AgentSteerSubagent(_ string, _ string, _ bool) error {
 	w.missing("AgentSteerSubagent")
 	return errNotCarried("AgentSteerSubagent")
