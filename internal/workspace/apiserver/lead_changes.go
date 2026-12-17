@@ -35,6 +35,8 @@ type changesEntry struct {
 	readAt     time.Time
 	reading    bool
 	wanted     bool
+	// timer is set while a wake is pending for a view's rate limit.
+	timer bool
 }
 
 func newLeadChanges(s *Server) *leadChanges {
@@ -64,7 +66,15 @@ func (c *leadChanges) attach(l *api.Lead) {
 	}
 	// Only views are rate limited; a finished call always reads again.
 	if wait := changesInterval - time.Since(e.readAt); !finished && wait > 0 {
-		time.AfterFunc(wait, func() { c.s.derived.poke(0) })
+		if !e.timer {
+			e.timer = true
+			time.AfterFunc(wait, func() {
+				c.mu.Lock()
+				e.timer = false
+				c.mu.Unlock()
+				c.s.derived.poke(0)
+			})
+		}
 		return
 	}
 	e.reading = true

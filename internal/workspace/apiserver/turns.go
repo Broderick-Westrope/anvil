@@ -89,15 +89,10 @@ func outcome(err error) string {
 }
 
 // setBusy records a session starting or stopping work. The running turn
-// is left to turn events, since busy changes and turn events reach here
-// through separate queues; a session that stops has no running step.
+// and step are left to turn and step events, since busy changes reach
+// here through a separate queue and may arrive late.
 func (t *turns) setBusy(sessionID string, busy bool) {
-	t.update(sessionID, func(b *api.SessionBusy) {
-		b.Busy = busy
-		if !busy {
-			b.RunningStepMessageID = ""
-		}
-	})
+	t.update(sessionID, func(b *api.SessionBusy) { b.Busy = busy })
 }
 
 // step records a step of sessionID starting or ending.

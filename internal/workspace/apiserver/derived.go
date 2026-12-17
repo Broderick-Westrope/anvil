@@ -17,8 +17,10 @@ const (
 	// derivedSweep is how often derived state is re-read even when nothing
 	// changed here, so a lead whose host process died shows interrupted.
 	derivedSweep = 30 * time.Second
-	// derivedSettle gathers a burst of changes into one re-read.
-	derivedSettle = 20 * time.Millisecond
+	// derivedSettle gathers a burst of changes into one re-read, and
+	// derivedMinInterval spaces re-reads while changes keep coming.
+	derivedSettle      = 20 * time.Millisecond
+	derivedMinInterval = 250 * time.Millisecond
 	// derivedActive is how often derived state is re-read while
 	// subagents or jobs run.
 	derivedActive = time.Second
@@ -68,14 +70,16 @@ func (d *derived) poke(questionID int64) {
 func (d *derived) run(sweep time.Duration) {
 	timer := time.NewTimer(sweep)
 	defer timer.Stop()
+	var last time.Time
 	for {
 		select {
 		case <-d.s.ctx.Done():
 			return
 		case <-d.wake:
-			time.Sleep(derivedSettle)
+			time.Sleep(max(derivedSettle, derivedMinInterval-time.Since(last)))
 		case <-timer.C:
 		}
+		last = time.Now()
 		active := d.publish(d.s.ctx)
 		next := sweep
 		if active {
