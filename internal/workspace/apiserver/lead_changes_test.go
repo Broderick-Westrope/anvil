@@ -69,3 +69,33 @@ func TestAFailedWriteIsNotALeadsChange(t *testing.T) {
 
 	require.Empty(t, apiserver.WrittenFiles(t.Context(), h.s, leadID))
 }
+
+func writeCall(t *testing.T, h *harness, sessionID, id, input string) {
+	t.Helper()
+	_, err := h.f.Messages.Create(h.f.Context, sessionID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: id, Name: tools.WriteToolName, Input: input, Finished: true}},
+	})
+	require.NoError(t, err)
+}
+
+func TestARelativeWriteIsUnderTheLeadsWorkingDir(t *testing.T) {
+	h := startChief(t)
+	_, leadID := chiefWithLead(t, h)
+	writeCall(t, h, leadID, "w1", `{"file_path":"rel.go"}`)
+
+	require.Equal(t, []string{filepath.Join("/work", "rel.go")}, apiserver.WrittenFiles(t.Context(), h.s, leadID), "the lead has its chief's working dir")
+
+	_, err := h.f.Conn.ExecContext(h.f.Context, "UPDATE sessions SET working_dir = '' WHERE id = ?", leadID)
+	require.NoError(t, err)
+	require.Equal(t, []string{filepath.Join(h.f.Workspace.WorkingDir(), "rel.go")}, apiserver.WrittenFiles(t.Context(), h.s, leadID),
+		"a session without a working dir writes under the workspace's")
+}
+
+func TestAWriteWithoutAPathIsNotALeadsChange(t *testing.T) {
+	h := startChief(t)
+	_, leadID := chiefWithLead(t, h)
+	writeCall(t, h, leadID, "w1", `{"content":"x"}`)
+	writeCall(t, h, leadID, "w2", `not json`)
+
+	require.Empty(t, apiserver.WrittenFiles(t.Context(), h.s, leadID))
+}

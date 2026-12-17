@@ -6,8 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/stretchr/testify/require"
 )
 
@@ -179,4 +181,133 @@ func TestAGhFailureIsAPRErrorNotNoPR(t *testing.T) {
 
 	r.gh = func(context.Context, string, ...string) (string, error) { return "", errNoPR }
 	require.Empty(t, r.read(t.Context(), []string{filepath.Join(clone, "a.go")})[0].PRError, "no PR isn't an error")
+}
+
+func noPR(context.Context, string, ...string) (string, error) { return "", errNoPR }
+
+func TestChangesInALinkedWorktreeNameTheMainRepo(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	linked := filepath.Join(t.TempDir(), "linked")
+	gitIn(t, clone, "worktree", "add", "-q", "-b", "feat/linked", linked)
+	require.NoError(t, os.WriteFile(filepath.Join(linked, "a.go"), []byte("package l\n"), 0o644))
+
+	got := changeReader{git: runGit, gh: noPR}.read(t.Context(), []string{filepath.Join(linked, "a.go")})
+
+	require.Len(t, got, 1)
+	wantRepo, err := filepath.EvalSymlinks(clone)
+	require.NoError(t, err)
+	wantWorktree, err := filepath.EvalSymlinks(linked)
+	require.NoError(t, err)
+	require.Equal(t, wantWorktree, got[0].Worktree)
+	require.Equal(t, wantRepo, got[0].Repo)
+	require.Equal(t, "feat/linked", got[0].Branch)
+}
+
+func TestChangesCompareAgainstThePullRequestsBase(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		base string
+		want string
+	}{
+		"a PR naming its base":    {base: "develop", want: "develop"},
+		"a PR without a base ref": {base: "", want: "main"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			clone := clonedRepo(t)
+			require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package f\n"), 0o644))
+			gh := func(context.Context, string, ...string) (string, error) {
+				return `{"number":7,"url":"u","state":"OPEN","baseRefName":"` + tc.base + `"}`, nil
+			}
+
+			got := changeReader{git: runGit, gh: gh}.read(t.Context(), []string{filepath.Join(clone, "a.go")})
+
+			require.Equal(t, tc.want, got[0].Base)
+		})
+	}
+}
+
+func TestChangesOnACleanWorktreeHaveNothingUncommitted(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package g\n"), 0o644))
+	gitIn(t, clone, "commit", "-q", "-am", "change a")
+
+	got := changeReader{git: runGit, gh: noPR}.read(t.Context(), []string{filepath.Join(clone, "a.go")})
+
+	require.Zero(t, got[0].Uncommitted)
+	require.Equal(t, 1, *got[0].Ahead)
+}
+
+func TestTheConfiguredDefaultBranchIsADefaultBranch(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "trunk")
+	gitIn(t, repo, "config", "init.defaultBranch", "trunk")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "notes.md"), []byte("x\n"), 0o644))
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-q", "-m", "seed")
+	r := changeReader{git: runGit, gh: noPR}
+
+	got := r.routeKeys(t.Context(), []string{filepath.Join(repo, "notes.md")})
+
+	require.Len(t, got, 1)
+	require.True(t, got[0].OnDefaultBranch)
+}
+
+func TestRouteKeysFlagTheDefaultBranch(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	gitIn(t, clone, "checkout", "-q", "main")
+
+	got := changeReader{git: runGit, gh: noPR}.routeKeys(t.Context(), []string{filepath.Join(clone, "a.go")})
+
+	require.Len(t, got, 1)
+	require.Equal(t, "main", got[0].Branch)
+	require.True(t, got[0].OnDefaultBranch)
+}
+
+func TestChangesKeepReadingPastFilesOutsideTheWorktree(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	resolved, err := filepath.EvalSymlinks(clone)
+	require.NoError(t, err)
+	elsewhere := t.TempDir()
+	git := func(ctx context.Context, dir string, args ...string) (string, error) {
+		if slices.Equal(args, []string{"rev-parse", "--show-toplevel"}) && dir == elsewhere {
+			return clone, nil
+		}
+		return runGit(ctx, dir, args...)
+	}
+	r := changeReader{git: git, gh: noPR}
+
+	got := r.routeKeys(t.Context(), []string{
+		filepath.Join(t.TempDir(), "no-repo.go"),
+		filepath.Join(elsewhere, "outside.go"),
+		filepath.Join(clone, "a.go"),
+	})
+
+	require.Len(t, got, 1, "a file git places in the worktree but that lies outside it isn't the worktree's")
+	require.Equal(t, resolved, got[0].Worktree)
+}
+
+func TestChangedFilesSkipLinesAndFilesTheyCantRead(t *testing.T) {
+	t.Parallel()
+	top := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(top, "new.go"), []byte("a\nb\n"), 0o644))
+	git := func(_ context.Context, _ string, args ...string) (string, error) {
+		switch args[0] {
+		case "diff":
+			return "not numstat\n1\t2\tkept.go", nil
+		case "ls-files":
+			return "gone.go\nnew.go", nil
+		}
+		return "", errors.New("unexpected git " + args[0])
+	}
+
+	got := changeReader{git: git}.files(t.Context(), top, "HEAD", []string{"kept.go", "gone.go", "new.go"})
+
+	require.Equal(t, []api.ChangedFile{{Path: "kept.go", Added: 1, Deleted: 2}, {Path: "new.go", Added: 2}}, got)
 }
