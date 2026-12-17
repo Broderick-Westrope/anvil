@@ -34,3 +34,21 @@ func TestANewerCallCopyWins(t *testing.T) {
 
 	require.Equal(t, "completed", l.calls["c"].State)
 }
+
+func TestALaterCallCopyReplacesAnEarlierOne(t *testing.T) {
+	t.Parallel()
+	l := newLiveState()
+	l.setCall(api.SubagentCallChanged{CallID: "c", State: "running", UpdatedAt: 10})
+	l.setCall(api.SubagentCallChanged{CallID: "c", State: "completed", UpdatedAt: 20})
+
+	require.Equal(t, "completed", l.calls["c"].State)
+}
+
+func TestACallCopyFromTheSameMomentReplacesTheStoredOne(t *testing.T) {
+	t.Parallel()
+	l := newLiveState()
+	l.setCall(api.SubagentCallChanged{CallID: "c", State: "running", UpdatedAt: 10})
+	l.setCall(api.SubagentCallChanged{CallID: "c", State: "completed", UpdatedAt: 10})
+
+	require.Equal(t, "completed", l.calls["c"].State)
+}
