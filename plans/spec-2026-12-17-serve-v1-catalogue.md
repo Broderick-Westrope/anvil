@@ -212,7 +212,7 @@ Model selection goes through `model.set_preferred`, and MCP enable flags through
 | `lead.message {session_id, text, interrupt?}` | A running lead gets a steer and the chief a "You messaged" notice. A stopped lead's text is queued to its chief as "About @handle: <text>" (v1 design §4). → `{delivered: steer \| chief, turn_id?}`. A lead running in another process counts as stopped. Refusals: `not_found`, `lead_closed`, `wrong_endpoint` | human |
 | `lead.close {session_id}` | As the `lead_close` tool. → `{call_id}`. Refusals: `not_found`, `lead_closed`, `lead_running`, `lead_open_questions`, `running_elsewhere`, `wrong_endpoint` | human |
 | `question.list {chief_session_id?, state?, chief_verdict?, since?, limit}` | The GUI's ledger of what the chief settled alone (`chief_verdict: answered \| dismissed`). Reads the shared DB | read |
-| `usage.summary {from, to, chief_session_id?}` | Cost from `step_usage` grouped by chief session and by lead, for the GUI's cost breakdown. Times are Unix ms; the client picks its local day. Reads the shared DB, so call one endpoint | read |
+| `usage.summary {from, to, chief_session_id?}` | Cost from `step_usage` grouped by chief session and by lead, for the GUI's cost breakdown. Times are Unix ms; the client picks its local day. Reads the shared DB, so call one endpoint. It prices rows at list cost (flat-rate and estimated rows count 0, OpenRouter's billed cost isn't stored), so it can differ from `lead.cost`, which is the session's billed cost: show one per view, not both side by side | read |
 | `review.submit {worktree, branch, comments[{path, line, end_line?, body}], owner_only}` | Revu's send-back. `path` is relative to the worktree root; lines are in the working-tree file. Routing is in v1 design §6. → `{delivered: steer \| chief, session_id}` or `not_owner` | revu |
 | `steers.ack {root_session_id, ids[]}` | Take the returned steers a client showed a person, by ID; others see them go | human |
 | `instance.get` | The `instance` entity, for a client before its stream opens | read |
@@ -282,7 +282,7 @@ Each type is listed once, with its class. Unknown types are skipped by clients.
 | `message.updated` | ordered if terminal, else state | session | spike |
 | `message.append` | append | session | spike |
 | `turn.started {session_id, turn_id, resumes?}` | ordered | session | new; `resumes` after a restart |
-| `turn.finished {session_id, turn_id, outcome, reason?, error?}` | ordered | session | `outcome` added: done, failed, cancelled, restarting. The spike's `reason` and `error` carry a failure |
+| `turn.finished {session_id, turn_id, outcome, reason?, error?}` | ordered | session | `outcome` added: done, failed, cancelled, restarting. The spike's `reason` and `error` carry a failure. `restarting`, like `permission.resolved`'s `deferred`, is only sent once the upgrade design's drain is built; clients handle it from v1 |
 | `queue.changed` | state | session | spike |
 | `queue.item_dropped {turn_id, reason}` | ordered | session | spike; `reason` adds `shutdown`, never for carried queues |
 | `permission.requested`, `permission.resolved` | ordered | global, session | spike; `resolved` gains the request ID, the winning client and `outcome` (`granted`, `denied`, `deferred` when a restart withdraws the prompt) |
