@@ -196,6 +196,15 @@ func (h *holds) releaseHold(client, id string) bool {
 	return true
 }
 
+// connected reports whether id has an open stream or was seen within
+// quiet.
+func (c *clients) connected(id string, quiet time.Duration, now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	st, ok := c.byID[id]
+	return ok && (st.streams > 0 || now.Sub(st.lastSeen) <= quiet)
+}
+
 // quietClients returns the clients with no open stream that haven't been
 // seen for longer than quiet, and forgets them. On a Unix socket an open
 // stream proves the client is alive, because the server sees the peer's

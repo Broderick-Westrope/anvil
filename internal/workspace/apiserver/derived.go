@@ -98,6 +98,7 @@ func (d *derived) publish(ctx context.Context) bool {
 	subagents := d.s.subagents()
 	d.emit(api.EventSubagentsChanged, api.ScopeGlobal, "subagents", subagents)
 	d.emit(api.EventBackgroundTasksChanged, api.ScopeGlobal, "background_tasks", d.s.backgroundTasks())
+	d.s.releaseOrphanedSteers()
 	d.emit(api.EventReturnedSteersChanged, api.ScopeGlobal, "returned_steers", d.s.returnedSteers())
 	jobs := d.s.jobs()
 	d.emit(api.EventJobsChanged, api.ScopeProject, "jobs", jobs)

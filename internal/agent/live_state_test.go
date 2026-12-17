@@ -51,3 +51,19 @@ func TestAckReturnedSteersTakesOnlyTheNamedOnes(t *testing.T) {
 	require.Equal(t, "a", taken[0].SessionID)
 	require.Equal(t, []SubagentSteersReturned{pending[1]}, c.PendingReturnedSteers())
 }
+
+func TestReleasedSteersGoToTheServingWindow(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{}
+	nudges := c.subagentBroker().Subscribe(t.Context())
+	c.handBackSteers("root", "child", []string{"use main"}, nil, "gone")
+	<-nudges
+	require.Empty(t, c.TakeReturnedSteers("root"), "a client's steers wait for it")
+
+	c.ReleaseReturnedSteers("gone")
+
+	require.Equal(t, "root", (<-nudges).Payload.RootSessionID, "the window is told to take them")
+	taken := c.TakeReturnedSteers("root")
+	require.Len(t, taken, 1)
+	require.Equal(t, []string{"use main"}, taken[0].Steers)
+}

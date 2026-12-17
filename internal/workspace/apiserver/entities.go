@@ -52,6 +52,24 @@ func (s *Server) returnedSteers() api.ReturnedSteers {
 	return api.ReturnedSteers{Items: apiconv.SteersReturned(items)}
 }
 
+// releaseOrphanedSteers hands the returned steers of clients that went
+// away to the serving window's TUI, so a person's text isn't lost with
+// the window that sent it.
+func (s *Server) releaseOrphanedSteers() {
+	ls := s.liveState()
+	if ls == nil {
+		return
+	}
+	now := time.Now()
+	released := map[string]bool{}
+	for _, r := range ls.PendingReturnedSteers() {
+		if r.Client != "" && !released[r.Client] && !s.clients.connected(r.Client, s.quiet, now) {
+			released[r.Client] = true
+			ls.ReleaseReturnedSteers(r.Client)
+		}
+	}
+}
+
 // jobOutputGranularity is how finely the jobs entity carries a job's last
 // output time, so a job printing steadily doesn't republish the list
 // every second.
