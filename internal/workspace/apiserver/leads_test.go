@@ -66,17 +66,20 @@ func TestMarkingALeadViewedPublishesItSeen(t *testing.T) {
 	c := h.client("gui")
 	events := stream(t, c, []string{api.ScopeGlobal}, "")
 
-	_, err := c.Call(t.Context(), "lead.mark_viewed", map[string]any{"session_id": leadID}, nil)
+	cursor, err := c.Call(t.Context(), "lead.mark_viewed", map[string]any{"session_id": leadID}, nil)
 	require.NoError(t, err)
 
-	until(t, events, func(ev api.Event) bool {
+	got := until(t, events, func(ev api.Event) bool { return seqOf(t, ev.Seq) >= seqOf(t, cursor) })
+	seen := false
+	for _, ev := range got {
 		if ev.Type != api.EventLeadChanged {
-			return false
+			continue
 		}
 		var l api.Lead
 		require.NoError(t, json.Unmarshal(ev.Data, &l))
-		return l.SessionID == leadID && !l.Unseen && l.ViewedAt != 0
-	})
+		seen = seen || (l.SessionID == leadID && !l.Unseen && l.ViewedAt != 0)
+	}
+	require.True(t, seen, "the call's cursor covers the lead it marked seen")
 }
 
 func TestLeadCallsAtAnEndpointWithoutTheChief(t *testing.T) {

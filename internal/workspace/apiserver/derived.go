@@ -26,6 +26,9 @@ const (
 type derived struct {
 	s    *Server
 	wake chan struct{}
+	// flushes asks for a publish now, closing the channel sent once it's
+	// recorded.
+	flushes chan chan struct{}
 
 	mu        sync.Mutex
 	questions map[int64]struct{}
@@ -36,7 +39,7 @@ type derived struct {
 
 func newDerived(s *Server) *derived {
 	return &derived{
-		s: s, wake: make(chan struct{}, 1), questions: map[int64]struct{}{},
+		s: s, wake: make(chan struct{}, 1), flushes: make(chan chan struct{}), questions: map[int64]struct{}{},
 		last: map[string][]byte{}, leads: map[string]bool{},
 	}
 }
@@ -66,10 +69,34 @@ func (d *derived) run(sweep time.Duration) {
 			return
 		case <-d.wake:
 			time.Sleep(max(derivedSettle, derivedMinInterval-time.Since(last)))
+		case done := <-d.flushes:
+			timer.Reset(d.publish(d.s.ctx).next(sweep))
+			last = time.Now()
+			close(done)
+			continue
 		case <-timer.C:
 		}
 		last = time.Now()
 		timer.Reset(d.publish(d.s.ctx).next(sweep))
+	}
+}
+
+// flush publishes what changed before returning, so a call that made the
+// change returns a cursor that covers it.
+func (d *derived) flush(ctx context.Context) error {
+	done := make(chan struct{})
+	select {
+	case d.flushes <- done:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-d.s.ctx.Done():
+		return d.s.ctx.Err()
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

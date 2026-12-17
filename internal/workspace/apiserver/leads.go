@@ -102,7 +102,7 @@ func (s *Server) leadMarkViewed(ctx context.Context, _ *callContext, p sessionRe
 		return empty{}, err
 	}
 	s.changes.want(p.SessionID)
-	return empty{}, nil
+	return empty{}, s.derived.flush(ctx)
 }
 
 // ownLead refuses a call on a lead this process's chief doesn't hold:
