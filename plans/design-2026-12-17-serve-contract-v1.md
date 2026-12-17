@@ -60,18 +60,20 @@ flowchart LR
 
    Changes are derived on the server:
    - **Repos:** those containing a path written by a file-writing tool (edit, multiedit, write) in the lead's session or any descendant session, resolved with `git rev-parse --show-toplevel`. Reads don't count. Bash calls don't either, because a bash call with no working dir runs in the process cwd and would list the hub. A lead that changes a repo only through shell commands is missed. That's accepted (Risks).
-   - **Base:** the PR's base when a PR exists, else the remote's default branch (`refs/remotes/origin/HEAD`).
-   - **When:** recomputed, `gh pr view <branch> --json` included, when one of the lead's turns finishes and on `lead.mark_viewed`. There's no timed polling until stale CI status is seen to matter. A failed or missing `gh` leaves `pr` empty with `pr_error` set. It never fails the lead.
+   - **Files:** only the paths the lead's session tree wrote, with their counts against `base`. A repo several leads touch, such as a topic repo on its default branch, shows only each lead's own files, not the others' edits.
+   - **Ownership:** a change on the repo's default branch is flagged `on_default_branch` and never makes its lead the owner for `review.submit`. Review is for branches.
+   - **Base:** the PR's base when a PR exists, else the remote's default branch (`refs/remotes/origin/HEAD`). With neither (an unpushed topic repo), `base`, `ahead` and `unpushed` are omitted.
+   - **When:** computed for every unclosed lead at startup, then recomputed, `gh pr view <branch> --json` included, when one of the lead's turns finishes and after `lead.mark_viewed`. The refresh runs in the background after the call returns, with at most one in flight per lead and at least 30s between refreshes, because the TUI marks a lead viewed on open, on leave and on each call end. There's no timed polling until stale CI status is seen to matter. Changes live in the chief process's memory, not the DB. A failed or missing `gh` leaves `pr` empty with `pr_error` set. It never fails the lead.
 
 4. **Lead calls.** Three calls cover the GUI's lead actions. Cancelling a lead is the existing `subagent.cancel`.
    - `lead.message {session_id, text, interrupt?}` does what the TUI does today when Brodie types into a lead (`subagentSteer.send`, `internal/ui/model/subagent_steer.go:334-341`):
      - A running lead gets a steer, and the chief gets the usual "You messaged @handle" notice (`leadSteersNotice`, `internal/agent/lead_questions.go:361`).
-     - A stopped lead isn't resumed directly. The text is queued to its chief as "About @handle: <text>" (`forwardToChief`), because the chief is the one who resumes leads.
+     - A stopped lead isn't resumed directly. The text is queued to its chief as "About @handle: <text>" (`forwardToChief`), because the chief is the one who resumes leads. A lead running in another process is treated the same way, as the TUI does today.
      - It returns `{delivered: steer | chief, turn_id?}`.
-   - `lead.close` runs exactly what the `lead_close` tool does and returns `{call_id}`. Its refusals map to `not_found`, `lead_closed`, `lead_running`, `lead_open_questions` and `running_elsewhere` (`closableLead`, `internal/agent/lead_close.go:52-80`).
+   - `lead.close` runs exactly what the `lead_close` tool does and returns `{call_id}`. Its refusals map to `not_found`, `lead_closed`, `lead_running`, `lead_open_questions` and `running_elsewhere` (`closableLead`, `internal/agent/lead_close.go:52-80`). Those refusals are untyped tool-refusal text today, so the build gives them typed errors rather than matching strings. That includes the race where a close starts while the lead runs.
    - `lead.mark_viewed` records that a client viewed the lead and refreshes its changes.
 
-   Lead and question calls run in the process that holds the lead's chief, since those code paths read the chief from the process (`chiefID()`, `lead_questions.go:301-309`). Another endpoint answers `wrong_endpoint`, and clients send these calls to the endpoint whose `chief_session_ids` contains the lead's `chief_session_id`.
+   Lead and question calls run in the process that holds the lead's chief, since those code paths read the chief from the process (`chiefID()`, `lead_questions.go:301-309`). Another endpoint answers `wrong_endpoint`, where the code returns `ErrChiefReadOnly` or a wrapped not-found today. Clients send these calls, and `lead.list`, to the endpoint whose `chief_session_ids` contains the lead's `chief_session_id`.
 
    `lead.start` is deliberately absent: leads start only through the chief (17 Dec). Follow-ups on needs-you items need no new call. A question follow-up is a free-text `question.answer`. A permission follow-up is `permission.answer {decision: deny, reason}`. An error follow-up is `lead.message`, which reaches the chief because a failed lead has stopped.
 
@@ -138,8 +140,12 @@ flowchart LR
     - No call implies "the chief". Lead and question calls take IDs, and lists take an optional `chief_session_id`.
     - `info.instance.chief_session_ids` is a list, replacing `chief_session_id`. Run-dir endpoint files carry the same list.
     - A client may hold several endpoints, with one stream and cursor each.
-    - **Merging:** entities keyed by IDs unique across processes merge by key: sessions, messages, leads, questions, subagent calls, background tasks and permissions (session UUIDs, question IDs from the shared DB, UUIDs elsewhere). When two endpoints send the same lead or call, the one whose `runs_elsewhere` is false wins. Every other entity is per process (`instance`, `modes`, `config`, `skills`, `commands`, `mcp`, `lsp`, `job`, `queue`), and the client keys it by endpoint and key.
-    - **Shared-DB reads:** `lead.list`, `question.list` and `usage.summary` read the shared DB, so their results are the same at every endpoint. A client calls one endpoint for them, never sums across endpoints.
+    - **Merging:** entities keyed by IDs unique across processes merge by key: sessions, messages, leads, questions, subagent calls, background tasks and permissions (session UUIDs, question IDs from the shared DB, UUIDs elsewhere).
+      - Only the endpoint holding a lead's chief publishes that `lead` entity.
+      - Entities backed by DB rows (`session`, `question`, `subagent_call`) carry `updated_at`, and the newest copy wins, so a lagging stream can't overwrite a fresher read.
+      - `runs_elsewhere: false` breaks a tie between two copies of a live call.
+      - Every other entity is per process (`instance`, `modes`, `config`, `skills`, `commands`, `mcp`, `lsp`, `job`, `queue`, `busy`), and the client keys it by endpoint and key.
+    - **Shared-DB reads:** `question.list` and `usage.summary` read the shared DB, so their results are the same at every endpoint. A client calls one endpoint for them, never sums across endpoints. `lead.list` adds changes from the chief's memory, so it goes to the chief's endpoint.
     - No cross-endpoint order is promised. Each entity's updates come from the process that changes it.
     - The GUI discovers endpoints by watching the run dir. A later front process or daemon that owns one sequencer can replace several endpoints, since cursors are opaque.
 
@@ -162,7 +168,8 @@ flowchart LR
 **Risks and Tradeoffs:**
 - Deriving changes from file-writing tools misses repos a lead changed only through shell commands (generators, `git -C /other/repo`). Accepted for v1, because leads edit in their own worktree. It's wrong if review rows are seen missing repos. Then bash calls with an explicit working dir are added.
 - PR state and CI checks go stale between refreshes. It's wrong if Brodie acts on stale checks, and then a timer for leads with open PRs follows.
-- Several endpoints with no shared order is fine while each entity's updates come from one process. A lead run by a process other than its chief's appears at both endpoints, and the `runs_elsewhere` rule picks one. It's wrong if that rule is seen flickering, and then a front process with one sequencer moves up.
+- Several endpoints with no shared order is fine while each entity's updates come from one process. A lead's call run by a process other than its chief's appears at both endpoints, and `updated_at` then `runs_elsewhere` pick one. It's wrong if that rule is seen flickering, and then a front process with one sequencer moves up.
+- A question's verdict is the chief's first action, so when Brodie tells the chief in chat what to answer and the chief answers without proposing first, the ledger counts it as settled by the chief alone. Accepted: the ledger is a review aid, not an audit.
 - `lead.message` to a stopped lead costs a chief turn before the lead resumes, including for Revu comments. It's wrong if that latency or cost is felt, and then the direct-resume option in Decisions comes back.
 - Config written by another process stays stale until `config.reload`, as today.
 - The Revu exception trusts process ancestry. A same-user process started under VS Code can submit review comments to a lead. That has the same threat model as the agent check: it stops accidents, not a determined local process.

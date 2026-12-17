@@ -209,7 +209,7 @@ Model selection goes through `model.set_preferred`, and MCP enable flags through
 | `events.scope {add[], remove[]}` | Refocus without reconnecting **spike** | read |
 | `client.ping` | Keep holds alive without a stream **spike** | read |
 | `queue.get`, `modes.get`, `permission.get` | Point reads of state the stream also carries **spike**; kept for `anvil api` | read |
-| `lead.message {session_id, text, interrupt?}` | A running lead gets a steer and the chief a "You messaged" notice. A stopped lead's text is queued to its chief as "About @handle: <text>" (v1 design §4). → `{delivered: steer \| chief, turn_id?}`. Refusals: `not_found`, `lead_closed`, `running_elsewhere`, `wrong_endpoint` | human |
+| `lead.message {session_id, text, interrupt?}` | A running lead gets a steer and the chief a "You messaged" notice. A stopped lead's text is queued to its chief as "About @handle: <text>" (v1 design §4). → `{delivered: steer \| chief, turn_id?}`. A lead running in another process counts as stopped. Refusals: `not_found`, `lead_closed`, `wrong_endpoint` | human |
 | `lead.close {session_id}` | As the `lead_close` tool. → `{call_id}`. Refusals: `not_found`, `lead_closed`, `lead_running`, `lead_open_questions`, `running_elsewhere`, `wrong_endpoint` | human |
 | `question.list {chief_session_id?, state?, chief_verdict?, since?, limit}` | The GUI's ledger of what the chief settled alone (`chief_verdict: answered \| dismissed`). Reads the shared DB | read |
 | `usage.summary {from, to, chief_session_id?}` | Cost from `step_usage` grouped by chief session and by lead, for the GUI's cost breakdown. Times are Unix ms; the client picks its local day. Reads the shared DB, so call one endpoint | read |
@@ -256,7 +256,13 @@ A change in `lead.changes[]`:
 
 `pr.state` is `open`, `merged` or `closed`, and `draft` is separate. With no PR, the field is absent, and the client shows a local branch. `base` is the PR's base when a PR exists, else the remote's default branch. A gh stack is one change per layer, and the client groups layers by matching `base` to another change's `branch`.
 
-**Merging across endpoints** (v1 design §12): `session`, `message`, `lead`, `question`, `subagent_call`, `background_task` and `permission` merge by key, preferring the copy with `runs_elsewhere` false. All other entities are per process and keyed by endpoint plus key. Job IDs, for one, are per-process counters.
+**Merging across endpoints** (v1 design §12):
+- `session`, `message`, `lead`, `question`, `subagent_call`, `background_task` and `permission` merge by key.
+- Only the chief's endpoint publishes a `lead`.
+- For the DB-backed ones, the newest `updated_at` wins, and `runs_elsewhere: false` breaks ties between live calls.
+- All other entities are per process and keyed by endpoint plus key. Job IDs, for one, are per-process counters.
+
+A change also carries `on_default_branch`. Such a change never makes its lead the owner in `review.submit`. `files` lists only paths the lead's session tree wrote. `base`, `ahead` and `unpushed` are omitted when the repo has no remote default branch.
 
 ## 4. Events
 
@@ -267,7 +273,7 @@ Each type is listed once, with its class. Unknown types are skipped by clients.
 | `snapshot`, `resumed`, `resync`, `head` | control | - | spike |
 | `session.created`, `session.deleted` | ordered | session, global | spike |
 | `session.updated` | state | session, global | spike |
-| `session.busy` | state | session | spike; carries the `busy` entity |
+| `session.busy` | state | session | **reshaped**: the spike records it in `project` scope; v1 moves it to `session` and makes it carry the `busy` entity |
 | `message.created`, `message.deleted` | ordered | session | spike |
 | `message.updated` | ordered if terminal, else state | session | spike |
 | `message.append` | append | session | spike |
@@ -299,8 +305,8 @@ New:
 | Reason | When | Maps to |
 |---|---|---|
 | `chief_window` | `session.create` in a chief window | `ErrChiefWindowSessions` |
-| `running_elsewhere` | A lead call when another live process runs the lead | `ErrRunningElsewhere` |
-| `wrong_endpoint` | A lead or question call at an endpoint that doesn't hold the lead's chief | - |
+| `running_elsewhere` | `lead.close` when another live process runs the lead | `ErrRunningElsewhere` |
+| `wrong_endpoint` | A lead or question call at an endpoint that doesn't hold the lead's chief | Replaces `ErrChiefReadOnly` and the wrapped not-found that `AnswerLeadQuestion` returns there today |
 | `restarting` | `turn.finished` outcome; `AgentRun` in the Go client | `ErrRestarting` |
 | `lead_running` | `lead.close` while the lead runs | the `lead_close` refusal |
 | `lead_open_questions` | `lead.close` with open or proposed questions | same |
