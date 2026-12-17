@@ -147,7 +147,8 @@ func TestTakeReturnedSteersAcksOnlyThisWindowsSteers(t *testing.T) {
 		RootSessionID: "root",
 		Items: []api.SteersReturned{
 			{ID: "mine", RootSessionID: "root", Steers: []string{"hi"}, Client: "tui"},
-			{Client: "tui"}, {ID: "theirs", Client: "other"},
+			{Client: "tui"},
+			{ID: "theirs", Client: "other"},
 		},
 	})
 	settle(t, w)
