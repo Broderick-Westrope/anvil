@@ -259,7 +259,12 @@ func (s *Server) messageWriteMetadata(ctx context.Context, _ *callContext, p api
 	return empty{}, s.ws.WriteMetadataEntry(ctx, p.SessionID, params)
 }
 
-func (s *Server) subagentSteer(_ context.Context, _ *callContext, p subagentSteerParams) (empty, error) {
+// subagentSteer queues the client's steer, so the text goes back to that
+// client if the call never reads it.
+func (s *Server) subagentSteer(_ context.Context, call *callContext, p subagentSteerParams) (empty, error) {
+	if steerer, ok := s.app.AgentCoordinator.(agent.ClientSteerer); ok && call.client != "" {
+		return empty{}, steerer.SteerSubagentFrom(p.ChildSessionID, p.Text, p.Interrupt, call.client)
+	}
 	return empty{}, s.ws.AgentSteerSubagent(p.ChildSessionID, p.Text, p.Interrupt)
 }
 

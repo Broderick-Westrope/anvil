@@ -49,7 +49,7 @@ func FromBackgroundTask(t api.BackgroundTask) agent.BackgroundTask {
 func SteersReturned(items []agent.SubagentSteersReturned) []api.SteersReturned {
 	out := make([]api.SteersReturned, 0, len(items))
 	for _, r := range items {
-		out = append(out, api.SteersReturned{ID: r.ID, RootSessionID: r.RootSessionID, SessionID: r.SessionID, Steers: r.Steers, Reason: r.Reason})
+		out = append(out, api.SteersReturned{ID: r.ID, RootSessionID: r.RootSessionID, SessionID: r.SessionID, Steers: r.Steers, Reason: r.Reason, Client: r.Client})
 	}
 	return out
 }
@@ -58,7 +58,7 @@ func SteersReturned(items []agent.SubagentSteersReturned) []api.SteersReturned {
 func FromSteersReturned(items []api.SteersReturned) []agent.SubagentSteersReturned {
 	out := make([]agent.SubagentSteersReturned, 0, len(items))
 	for _, r := range items {
-		out = append(out, agent.SubagentSteersReturned{ID: r.ID, RootSessionID: r.RootSessionID, SessionID: r.SessionID, Steers: r.Steers, Reason: r.Reason})
+		out = append(out, agent.SubagentSteersReturned{ID: r.ID, RootSessionID: r.RootSessionID, SessionID: r.SessionID, Steers: r.Steers, Reason: r.Reason, Client: r.Client})
 	}
 	return out
 }

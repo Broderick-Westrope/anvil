@@ -317,8 +317,12 @@ func (r *recorder) leadQuestion(ev pubsub.Event[agent.LeadQuestionChanged]) {
 func (r *recorder) steersReturned(ev pubsub.Event[agent.SubagentSteersReturned]) {
 	s := ev.Payload
 	r.leadsChanged(0)
+	if ev.Type != pubsub.CreatedEvent {
+		// A take's nudge: the returned_steers entity shows it.
+		return
+	}
 	r.record(api.EventSteersReturned, api.ClassOrdered, api.SessionScope(s.RootSessionID), "",
-		api.SteersReturned{RootSessionID: s.RootSessionID, SessionID: s.SessionID, Steers: s.Steers, Reason: s.Reason})
+		api.SteersReturned{ID: s.ID, RootSessionID: s.RootSessionID, SessionID: s.SessionID, Steers: s.Steers, Reason: s.Reason, Client: s.Client})
 }
 
 func (r *recorder) mcp(ev pubsub.Event[mcp.Event]) {

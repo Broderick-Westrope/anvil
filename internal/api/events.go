@@ -236,6 +236,9 @@ type SteersReturned struct {
 	SessionID     string   `json:"session_id"`
 	Steers        []string `json:"steers"`
 	Reason        string   `json:"reason"`
+	// Client is the client that sent the steers, which alone takes them
+	// back; "" for the serving window's own TUI.
+	Client string `json:"client,omitempty"`
 }
 
 // Notification is a domain event worth telling the user about.
