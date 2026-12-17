@@ -15,6 +15,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/oauth"
+	"github.com/Broderick-Westrope/anvil/internal/skills"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
@@ -229,4 +230,23 @@ func (w *Workspace) RemoveConfigField(config.Scope, string) error {
 
 func (w *Workspace) RefreshOAuthToken(context.Context, config.Scope, string) error {
 	return fmt.Errorf("RefreshOAuthToken: %w", ErrDropped)
+}
+
+func (w *Workspace) SkillStates() []*skills.SkillState {
+	var list api.SkillList
+	if _, err := w.c.Call(context.Background(), "skill.list", nil, &list); err != nil {
+		slog.Warn("Failed to read the attached instance's skills", "error", err)
+		return nil
+	}
+	return apiconv.FromSkillStates(list.States)
+}
+
+// ActiveSkillByName fetches the skill with its instructions, or returns
+// nil when the server has no active skill by that name.
+func (w *Workspace) ActiveSkillByName(name string) *skills.Skill {
+	var skill api.Skill
+	if _, err := w.c.Call(context.Background(), "skill.get", map[string]any{"name": name}, &skill); err != nil {
+		return nil
+	}
+	return apiconv.FromSkill(skill)
 }

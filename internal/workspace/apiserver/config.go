@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"regexp"
 	"slices"
@@ -11,9 +12,12 @@ import (
 
 	"charm.land/catwalk/pkg/catwalk"
 
+	"github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/oauth"
+	"github.com/Broderick-Westrope/anvil/internal/skills"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
@@ -25,7 +29,10 @@ func (s *Server) configMethods() map[string]method {
 		return method{fn: fn, agentAllowed: true}
 	}
 	return map[string]method{
-		"config.get": read(handle(s.configGet)),
+		"config.get":   read(handle(s.configGet)),
+		"skill.list":   read(handle(s.skillList)),
+		"skill.get":    read(handle(s.skillGet)),
+		"command.list": read(handle(s.commandList)),
 
 		"config.set":              {fn: handle(s.configSet), mutates: true},
 		"model.set_preferred":     {fn: handle(s.modelSetPreferred), mutates: true},
@@ -38,6 +45,9 @@ func (s *Server) configMethods() map[string]method {
 }
 
 type (
+	skillRef struct {
+		Name string `json:"name"`
+	}
 	providerRef struct {
 		Provider string `json:"provider"`
 	}
@@ -306,6 +316,9 @@ func (s *Server) configReload(ctx context.Context, _ *callContext, _ empty) (api
 		report.Warnings = append(report.Warnings, api.PluginWarning{Path: w.Path, Error: errString(w.Err)})
 	}
 	s.publishConfig()
+	if r.PluginsErr == nil && !r.PluginsSkipped && !r.PluginsBusy {
+		s.publishCommands()
+	}
 	return report, nil
 }
 
@@ -313,6 +326,55 @@ func (s *Server) configReload(ctx context.Context, _ *callContext, _ empty) (api
 func (s *Server) agentInit(ctx context.Context, _ *callContext, _ empty) (empty, error) {
 	s.ws.Store().SetupAgents()
 	return empty{}, s.ws.InitOrchestratorAgent(ctx)
+}
+
+// skillList returns the agent's skill discovery states, or the latest
+// discovery's before the agent starts, with the skills built into the
+// binary, which the UI lists whatever discovery found.
+func (s *Server) skillList(context.Context, *callContext, empty) (api.SkillList, error) {
+	states := s.ws.SkillStates()
+	if states == nil {
+		states = skills.GetLatestStates()
+	}
+	list := api.SkillList{States: apiconv.SkillStates(states), Builtin: []api.SkillSummary{}}
+	for _, b := range skills.DiscoverBuiltin() {
+		list.Builtin = append(list.Builtin, api.SkillSummary{Name: b.Name, Description: b.Description})
+	}
+	return list, nil
+}
+
+func (s *Server) skillGet(_ context.Context, _ *callContext, p skillRef) (api.Skill, error) {
+	skill := s.ws.ActiveSkillByName(p.Name)
+	if skill == nil {
+		return api.Skill{}, &api.Error{Reason: api.ReasonNotFound, Message: fmt.Sprintf("no active skill %q", p.Name)}
+	}
+	return apiconv.Skill(skill), nil
+}
+
+func (s *Server) commandList(context.Context, *callContext, empty) ([]api.Command, error) {
+	return s.commands()
+}
+
+// commands reads the user, project and plugin COMMAND.md files this
+// process sees, and its MCP servers' prompts.
+func (s *Server) commands() ([]api.Command, error) {
+	custom, err := commands.LoadAllCommands(s.ws.Config(), nil)
+	if err != nil {
+		return nil, err
+	}
+	return apiconv.Commands(custom, mcp.PromptCommands()), nil
+}
+
+// publishCommands records commands.changed with the commands as they are
+// now. A reload that re-read plugins calls it, and so should anything else
+// that changes the commands or MCP prompts.
+func (s *Server) publishCommands() {
+	cmds, err := s.commands()
+	if err != nil {
+		slog.Warn("Failed to read commands for the api journal", "error", err)
+		return
+	}
+	s.rec.record(api.EventCommandsChanged, api.ClassState, api.ScopeProject, "commands", cmds)
 }
 
 // configProjection is the config as clients see it, for config.get, the
