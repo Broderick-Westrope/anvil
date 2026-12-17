@@ -11,6 +11,7 @@ Starts the TUI in the current directory.
 | `--there` | With `--session` or `--continue`, change into the session's original directory first |
 | `--chief` | Run the chief of staff, in the chief session and its working directory. Only one window across every Anvil instance may be the chief; a second `--chief` exits naming the first (pid, start time, directory, Herdr pane). With `--cwd`, it moves the chief session to that directory, such as when its own was deleted. It refuses `--continue` and any `--session` but the chief's |
 | `--fresh` | With `--chief`, start a new chief session; refused while the old one has unclosed leads |
+| `--listen` | Also serve this window over the anvil serve contract on a user-only socket, so `anvil attach`, `anvil api`, `anvil review submit` and other clients can reach it |
 | `-y, --yolo[=level]` | Start in yolo mode: `--yolo` is standard, `--yolo=full` skips every check, `--yolo=false` overrides a config default. See [Yolo mode](./permissions.md#yolo-mode). |
 
 These work on every command:
@@ -67,6 +68,18 @@ result says so.
 | `delete <id>` | Delete a session. Unlike the session picker, it doesn't check for background subagents still running in it |
 
 Most take `--json`.
+
+## Clients of a listening window
+
+These reach a window started with `--listen`. A client picks the window with
+`--pid`, or else the listening window whose directory most deeply contains the
+current one.
+
+| Command | Does |
+| --- | --- |
+| `anvil attach` | Run the TUI against the listening window instead of in this process. Several attached TUIs can share one window. `--attach-any` allows a different build |
+| `anvil api info\|call\|events` | Call the contract directly: `info`, `call <method> [json]`, or stream `events` (`--scopes`, `--since`, `--count`). Calls from processes an agent started may only read, stream, and create or drive their own sessions |
+| `anvil review submit` | Send review comments, a JSON array on stdin, to the lead that changed the branch; a stopped lead's chief gets them about it. With no owner and exactly one chief listening, the chief gets them. `--worktree`, `--branch` default to the current directory's. Editor extensions such as Revu run this |
 
 ## `anvil permissions`
 
