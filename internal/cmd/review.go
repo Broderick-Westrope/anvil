@@ -27,7 +27,7 @@ var reviewSubmitCmd = &cobra.Command{
 gets them as a message, a stopped one's chief gets them about it. With no
 owning lead and exactly one listening chief, the chief gets them. Comments
 are a JSON array on stdin: [{"path":"a.go","line":3,"end_line":5,"body":"..."}],
-with paths relative to the worktree. Editor extensions such as Revu run this.`,
+with paths relative to the worktree. Editor extensions run this.`,
 	Example: `echo '[{"path":"main.go","line":12,"body":"name it after the domain"}]' | anvil review submit`,
 	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {

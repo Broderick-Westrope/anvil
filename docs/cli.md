@@ -79,7 +79,7 @@ current one.
 | --- | --- |
 | `anvil attach` | Run the TUI against the listening window instead of in this process. Several attached TUIs can share one window. `--attach-any` allows a different build |
 | `anvil api info\|call\|events` | Call the contract directly: `info`, `call <method> [json]`, or stream `events` (`--scopes`, `--since`, `--count`). Calls from processes an agent started may only read, stream, and create or drive their own sessions |
-| `anvil review submit` | Send review comments, a JSON array on stdin, to the lead that changed the branch; a stopped lead's chief gets them about it. With no owner and exactly one chief listening, the chief gets them. `--worktree`, `--branch` default to the current directory's. Editor extensions such as Revu run this |
+| `anvil review submit` | Send review comments, a JSON array on stdin, to the lead that changed the branch; a stopped lead's chief gets them about it. With no owner and exactly one chief listening, the chief gets them. `--worktree`, `--branch` default to the current directory's. Editor extensions run this |
 
 ## `anvil permissions`
 
