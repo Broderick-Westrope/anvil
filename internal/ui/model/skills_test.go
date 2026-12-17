@@ -3,6 +3,8 @@ package model
 import (
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
@@ -80,6 +82,7 @@ func TestSkillItemsComeFromTheLoadedSkillsWithoutPerSkillLookups(t *testing.T) {
 	f.ws.skillStates = []*skills.SkillState{
 		{Name: "listed", State: skills.StateNormal},
 		{Name: "broken", State: skills.StateError},
+		{Name: "inactive", State: skills.StateNormal},
 	}
 	f.ws.active = map[string]*skills.Skill{"listed": {Name: "listed", Description: "listed desc"}}
 	counter := &skillLookupCounter{uiTestWorkspace: f.ws}
@@ -87,6 +90,10 @@ func TestSkillItemsComeFromTheLoadedSkillsWithoutPerSkillLookups(t *testing.T) {
 
 	f.run(f.u.loadSkills)
 	f.u.openSkillPickerDialog()
+	picker, ok := f.u.dialog.Dialog(dialog.SkillPickerID).(*dialog.SkillPicker)
+	require.True(t, ok)
+	require.Equal(t, dialog.ActionAttachSkill{Name: "listed"}, picker.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter}),
+		"the picker lists the active skill, not the inactive one")
 	f.ws.active["fresh"] = &skills.Skill{Name: "fresh", Description: "fresh desc", Unlisted: true}
 	f.ws.skillStates = []*skills.SkillState{
 		{Name: "listed", State: skills.StateNormal},
