@@ -176,6 +176,7 @@ func (s *Server) plainMethods() map[string]method {
 
 		"mcp.refresh":       human(handle(s.mcpRefresh)),
 		"mcp.routes":        read(handle(s.mcpRoutes)),
+		"mcp.resource_list": read(handle(s.mcpResourceList)),
 		"mcp.resource_read": human(handle(s.mcpResourceRead)),
 		"mcp.prompt_get":    human(handle(s.mcpPromptGet)),
 		"mcp.docker_set":    human(handle(s.mcpDockerSet)),
@@ -422,6 +423,14 @@ func (s *Server) mcpRefresh(ctx context.Context, _ *callContext, p mcpRefreshPar
 
 func (s *Server) mcpRoutes(context.Context, *callContext, empty) (api.MCPRoutes, error) {
 	return apiconv.MCPRoutes(s.ws.MCPRoutes()), nil
+}
+
+func (s *Server) mcpResourceList(context.Context, *callContext, empty) ([]api.MCPResource, error) {
+	out := []api.MCPResource{}
+	for _, r := range s.ws.MCPResources() {
+		out = append(out, api.MCPResource{Server: r.Server, URI: r.URI, Name: r.Name, MIMEType: r.MIMEType})
+	}
+	return out, nil
 }
 
 func (s *Server) mcpResourceRead(ctx context.Context, _ *callContext, p mcpResourceParams) ([]api.MCPResourceContents, error) {

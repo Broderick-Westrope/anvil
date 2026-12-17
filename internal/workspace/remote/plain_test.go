@@ -254,6 +254,7 @@ func TestCallsReturnTheServersResult(t *testing.T) {
 	f.result("project.init_prompt", map[string]any{"prompt": "init"})
 	f.result("mcp.routes", api.MCPRoutes{Routes: []api.MCPRoute{{Server: "gh"}}, Enabled: true})
 	f.result("mcp.resource_read", []api.MCPResourceContents{{URI: "u", Text: "body"}})
+	f.result("mcp.resource_list", []api.MCPResource{{Server: "gh", URI: "u", Name: "notes", MIMEType: "text/plain"}})
 	f.result("mcp.prompt_get", map[string]any{"text": "prompt"})
 	w := attach(t, f)
 	ctx := t.Context()
@@ -294,6 +295,8 @@ func TestCallsReturnTheServersResult(t *testing.T) {
 	require.True(t, enabled)
 	require.Equal(t, []agenttools.MCPRouteInfo{{Server: "gh"}}, routes)
 
+	require.Equal(t, []workspace.MCPResource{{Server: "gh", URI: "u", Name: "notes", MIMEType: "text/plain"}}, w.MCPResources())
+
 	contents, err := w.ReadMCPResource(ctx, "gh", "u")
 	require.NoError(t, err)
 	require.Equal(t, []workspace.MCPResourceContents{{URI: "u", Text: "body"}}, contents)
@@ -310,6 +313,7 @@ func TestCallsReportTheServersFailure(t *testing.T) {
 		"subagent.steer_take_back", "session.carry_results", "branch_summary.start", "branch_summary.agents",
 		"branch_summary.worth", "permission.unresolved_count", "filetracker.last_read", "filetracker.list",
 		"project.init_prompt", "mcp.routes", "mcp.resource_read", "mcp.prompt_get",
+		"mcp.resource_list",
 	} {
 		f.result(method, map[string]any{})
 		f.fail(method, "down")
@@ -336,6 +340,7 @@ func TestCallsReportTheServersFailure(t *testing.T) {
 	routes, enabled := w.MCPRoutes()
 	require.Nil(t, routes)
 	require.False(t, enabled)
+	require.Empty(t, w.MCPResources())
 	_, err = w.ReadMCPResource(ctx, "gh", "u")
 	require.ErrorContains(t, err, "down")
 	_, err = w.GetMCPPrompt("gh", "p", nil)

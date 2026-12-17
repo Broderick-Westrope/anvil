@@ -317,6 +317,9 @@ type Workspace interface {
 	// MCPRoutes returns how each MCP server's tools reach the model, in
 	// name order, and false until MCP initialisation has finished.
 	MCPRoutes() ([]agenttools.MCPRouteInfo, bool)
+	// MCPResources lists the resources the connected MCP servers offer, in
+	// server order.
+	MCPResources() []MCPResource
 	ReadMCPResource(ctx context.Context, name, uri string) ([]MCPResourceContents, error)
 	GetMCPPrompt(clientID, promptID string, args map[string]string) (string, error)
 	EnableDockerMCP(ctx context.Context) error
@@ -338,6 +341,14 @@ type Workspace interface {
 	// Events
 	Subscribe(program *tea.Program)
 	Shutdown()
+}
+
+// MCPResource is a resource an MCP server offers.
+type MCPResource struct {
+	Server   string
+	URI      string
+	Name     string
+	MIMEType string
 }
 
 // MCPResourceContents holds the contents of an MCP resource.

@@ -61,6 +61,15 @@ type MCPRoute struct {
 	Short     string `json:"short"`
 }
 
+// MCPResource is a resource an MCP server offers, for mcp.resource_list,
+// which lists them in server order.
+type MCPResource struct {
+	Server   string `json:"server"`
+	URI      string `json:"uri"`
+	Name     string `json:"name"`
+	MIMEType string `json:"mime_type,omitempty"`
+}
+
 // MCPResourceContents is one part of an MCP resource. Blob is base64 in
 // JSON.
 type MCPResourceContents struct {

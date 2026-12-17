@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -752,6 +753,17 @@ func (w *AppWorkspace) MCPRoutes() ([]agenttools.MCPRouteInfo, bool) {
 		return nil, false
 	}
 	return w.app.AgentCoordinator.MCPRoutes()
+}
+
+func (w *AppWorkspace) MCPResources() []MCPResource {
+	var out []MCPResource
+	for server, resources := range mcptools.Resources() {
+		for _, r := range resources {
+			out = append(out, MCPResource{Server: server, URI: r.URI, Name: r.Name, MIMEType: r.MIMEType})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b MCPResource) int { return strings.Compare(a.Server, b.Server) })
+	return out
 }
 
 func (w *AppWorkspace) ReadMCPResource(ctx context.Context, name, uri string) ([]MCPResourceContents, error) {

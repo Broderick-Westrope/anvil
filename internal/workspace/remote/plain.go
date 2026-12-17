@@ -342,6 +342,21 @@ func (w *Workspace) MCPRoutes() ([]agenttools.MCPRouteInfo, bool) {
 	return apiconv.FromMCPRoutes(got)
 }
 
+// MCPResources lists the server's MCP resources, or none when it can't be
+// read.
+func (w *Workspace) MCPResources() []workspace.MCPResource {
+	var got []api.MCPResource
+	if err := w.read("mcp.resource_list", nil, &got); err != nil {
+		slog.Warn("Failed to read the attached MCP resources", "error", err)
+		return nil
+	}
+	out := make([]workspace.MCPResource, 0, len(got))
+	for _, r := range got {
+		out = append(out, workspace.MCPResource{Server: r.Server, URI: r.URI, Name: r.Name, MIMEType: r.MIMEType})
+	}
+	return out
+}
+
 func (w *Workspace) ReadMCPResource(ctx context.Context, name, uri string) ([]workspace.MCPResourceContents, error) {
 	var got []api.MCPResourceContents
 	if _, err := w.c.Call(ctx, "mcp.resource_read", map[string]any{"name": name, "uri": uri}, &got); err != nil {

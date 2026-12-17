@@ -404,6 +404,7 @@ func TestPlainReadsAreOpenToAgents(t *testing.T) {
 		"filetracker.list":            {"session_id": "none"},
 		"project.init_prompt":         {},
 		"mcp.routes":                  {},
+		"mcp.resource_list":           {},
 	}
 	for method, params := range reads {
 		t.Run(method, func(t *testing.T) {

@@ -16,6 +16,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/mcpauth"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
+	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
 
 func notesServer(t *testing.T) string {
@@ -60,6 +61,10 @@ func TestAttachedMCPCalls(t *testing.T) {
 	w.RefreshMCPTools(ctx, "notes")
 	w.MCPRefreshPrompts(ctx, "notes")
 	w.MCPRefreshResources(ctx, "notes")
+
+	resources := w.MCPResources()
+	require.Equal(t, h.f.Workspace.MCPResources(), resources)
+	require.Contains(t, resources, workspace.MCPResource{Server: "notes", URI: "notes://today", Name: "today", MIMEType: "text/plain"})
 
 	require.NoError(t, w.DisableMCP("notes"))
 	state, _ := toolsmcp.GetState("notes")
