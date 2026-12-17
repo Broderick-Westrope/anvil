@@ -48,7 +48,8 @@ func TestAckReturnedSteersTakesOnlyTheNamedOnes(t *testing.T) {
 	require.Len(t, pending, 2)
 	require.NotEqual(t, pending[0].ID, pending[1].ID)
 
-	taken := c.AckReturnedSteers("root", []string{pending[0].ID, "unknown"})
+	require.Empty(t, c.AckReturnedSteers("root", "someone else", []string{pending[0].ID}), "only the sender takes its steers")
+	taken := c.AckReturnedSteers("root", LocalClient, []string{pending[0].ID, "unknown"})
 
 	require.Len(t, taken, 1)
 	require.Equal(t, "a", taken[0].SessionID)

@@ -812,8 +812,8 @@ func (c *coordinator) TakeReturnedSteers(rootSessionID string) []SubagentSteersR
 	return c.takeReturned(rootSessionID, func(r SubagentSteersReturned) bool { return r.Client == LocalClient })
 }
 
-func (c *coordinator) AckReturnedSteers(rootSessionID string, ids []string) []SubagentSteersReturned {
-	return c.takeReturned(rootSessionID, func(r SubagentSteersReturned) bool { return slices.Contains(ids, r.ID) })
+func (c *coordinator) AckReturnedSteers(rootSessionID, client string, ids []string) []SubagentSteersReturned {
+	return c.takeReturned(rootSessionID, func(r SubagentSteersReturned) bool { return r.Client == client && slices.Contains(ids, r.ID) })
 }
 
 func (c *coordinator) takeReturned(rootSessionID string, pick func(SubagentSteersReturned) bool) []SubagentSteersReturned {

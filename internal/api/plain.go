@@ -38,11 +38,11 @@ const EventMCPAuthProgress = "mcp_auth.progress"
 
 // MCPAuthProgress is how far the server's OAuth flow for an MCP server has
 // got. Stage is discovering, registering, awaiting_browser, exchanging or
-// persisting; for awaiting_browser, Detail is the URL the server opened.
+// persisting. It carries no URL: agents may read the stream, and the
+// server opens the browser itself.
 type MCPAuthProgress struct {
-	Name   string `json:"name"`
-	Stage  string `json:"stage"`
-	Detail string `json:"detail,omitempty"`
+	Name  string `json:"name"`
+	Stage string `json:"stage"`
 }
 
 // MCPRoutes is how each MCP server's tools reach the model, in name order.

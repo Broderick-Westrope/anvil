@@ -337,7 +337,9 @@ func (s *Server) branchSummaryWorth(ctx context.Context, _ *callContext, p branc
 }
 
 func (s *Server) modelDefaultSmall(_ context.Context, _ *callContext, p defaultSmallParams) (config.SelectedModel, error) {
-	return s.ws.GetDefaultSmallModel(p.Provider), nil
+	m := s.ws.GetDefaultSmallModel(p.Provider)
+	m.ProviderOptions = nil
+	return m, nil
 }
 
 func (s *Server) permissionUnresolvedCount(ctx context.Context, _ *callContext, p sinceParams) (countResult, error) {
@@ -447,9 +449,9 @@ func (s *Server) mcpSetEnabled(ctx context.Context, _ *callContext, p mcpEnableP
 }
 
 func (s *Server) mcpAuthenticate(ctx context.Context, _ *callContext, p mcpNameRef) (empty, error) {
-	progress := func(stage mcpauth.Stage, detail string) {
+	progress := func(stage mcpauth.Stage, _ string) {
 		s.rec.record(api.EventMCPAuthProgress, api.ClassState, api.ScopeProject, "mcp_auth:"+p.Name,
-			api.MCPAuthProgress{Name: p.Name, Stage: apiconv.MCPAuthStage(stage), Detail: detail})
+			api.MCPAuthProgress{Name: p.Name, Stage: apiconv.MCPAuthStage(stage)})
 	}
 	return empty{}, s.ws.MCPAuthenticate(ctx, p.Name, browser.OpenURL, progress)
 }

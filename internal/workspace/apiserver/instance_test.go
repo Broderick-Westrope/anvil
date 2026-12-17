@@ -1,7 +1,10 @@
 package apiserver_test
 
 import (
+	"encoding/json"
 	"testing"
+
+	"github.com/Broderick-Westrope/anvil/internal/config"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/stretchr/testify/require"
@@ -46,4 +49,19 @@ func instanceOf(t *testing.T, ev api.Event) api.InstanceState {
 	var inst api.InstanceState
 	require.NoError(t, jsonUnmarshal(ev.Data, &inst))
 	return inst
+}
+
+func TestTheInstanceModelCarriesNoProviderOptions(t *testing.T) {
+	h := start(t, false)
+	large := h.f.Config.Config().Models[config.SelectedModelTypeLarge]
+	large.ProviderOptions = map[string]any{"api_token": "secret-option"}
+	h.f.Config.Config().Models[config.SelectedModelTypeLarge] = large
+	require.NoError(t, h.f.Workspace.UpdateAgentModel(t.Context()))
+
+	var raw json.RawMessage
+	_, err := h.client("agent").Call(t.Context(), "instance.get", nil, &raw)
+	require.NoError(t, err)
+
+	require.Contains(t, string(raw), "claude-local")
+	require.NotContains(t, string(raw), "secret-option")
 }

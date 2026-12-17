@@ -168,12 +168,12 @@ func (s *Server) callRunning(_ context.Context, _ *callContext, p callRunningPar
 	}), nil
 }
 
-func (s *Server) steersAck(_ context.Context, _ *callContext, p steersAckParams) ([]api.SteersReturned, error) {
+func (s *Server) steersAck(_ context.Context, call *callContext, p steersAckParams) ([]api.SteersReturned, error) {
 	ls := s.liveState()
 	if ls == nil || len(p.IDs) == 0 {
 		return []api.SteersReturned{}, nil
 	}
-	taken := apiconv.SteersReturned(ls.AckReturnedSteers(p.RootSessionID, p.IDs))
+	taken := apiconv.SteersReturned(ls.AckReturnedSteers(p.RootSessionID, call.client, p.IDs))
 	s.derived.poke(0)
 	return taken, nil
 }

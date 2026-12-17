@@ -413,7 +413,7 @@ func (w *Workspace) MCPAuthenticate(ctx context.Context, name string, _ func(str
 				var p api.MCPAuthProgress
 				if json.Unmarshal(ev.Data, &p) == nil && p.Name == name && progress != nil {
 					if stage, ok := apiconv.FromMCPAuthStage(p.Stage); ok {
-						progress(stage, p.Detail)
+						progress(stage, "")
 					}
 				}
 			}
