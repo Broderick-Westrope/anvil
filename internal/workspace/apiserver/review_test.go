@@ -50,7 +50,7 @@ func review(repo, branch string, ownerOnly bool) map[string]any {
 }
 
 func TestReviewGoesToTheLeadThatOwnsTheBranch(t *testing.T) {
-	h := start(t, false)
+	h := startChief(t)
 	_, leadID, repo := leadOwningRepo(t, h)
 	h.f.Provider.Enqueue(branchfixtureText("noted"))
 
@@ -63,7 +63,7 @@ func TestReviewGoesToTheLeadThatOwnsTheBranch(t *testing.T) {
 }
 
 func TestReviewWithNoOwner(t *testing.T) {
-	h := start(t, false)
+	h := startChief(t)
 	chiefID, _, repo := leadOwningRepo(t, h)
 	c := h.client("revu")
 
@@ -79,8 +79,7 @@ func TestReviewWithNoOwner(t *testing.T) {
 }
 
 func TestAnEditorMaySubmitReviewsButNothingElse(t *testing.T) {
-	h := start(t, true)
-	apiserver.TreatPeersAsEditor(h.s)
+	h := startPeers(t, apiserver.TreatPeersAsEditor)
 	c := h.client("revu")
 
 	_, err := c.Call(t.Context(), "review.submit", review(t.TempDir(), "x", true), nil)
@@ -90,7 +89,7 @@ func TestAnEditorMaySubmitReviewsButNothingElse(t *testing.T) {
 }
 
 func TestReviewRightAfterAStartFindsTheOwner(t *testing.T) {
-	h := start(t, false)
+	h := startChief(t)
 	_, leadID := chiefWithLead(t, h)
 	repo := t.TempDir()
 	out, err := exec.CommandContext(t.Context(), "git", "-C", repo, "init", "-q", "-b", "feat/r").CombinedOutput()

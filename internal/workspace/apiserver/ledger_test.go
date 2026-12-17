@@ -9,7 +9,7 @@ import (
 )
 
 func TestLeadsCarryTheirLabel(t *testing.T) {
-	h := start(t, false)
+	h := startChief(t)
 	_, leadID := chiefWithLead(t, h)
 	_, err := h.f.Conn.ExecContext(h.f.Context, "UPDATE leads SET label = ? WHERE session_id = ?", "fix the leak", leadID)
 	require.NoError(t, err)
@@ -21,7 +21,7 @@ func TestLeadsCarryTheirLabel(t *testing.T) {
 }
 
 func TestQuestionListIsTheChiefsLedger(t *testing.T) {
-	h := start(t, false)
+	h := startChief(t)
 	chiefID, leadID := chiefWithLead(t, h)
 	q, err := h.f.Sessions.CreateQuestion(h.f.Context, leadID, "Which branch?", time.Now())
 	require.NoError(t, err)
@@ -39,7 +39,7 @@ func TestQuestionListIsTheChiefsLedger(t *testing.T) {
 }
 
 func TestUsageSummary(t *testing.T) {
-	h := start(t, false)
+	h := startChief(t)
 	chiefID, _ := chiefWithLead(t, h)
 	now := time.Now().UnixMilli()
 

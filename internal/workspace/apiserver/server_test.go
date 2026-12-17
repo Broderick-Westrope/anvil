@@ -50,17 +50,41 @@ type harness struct {
 	f      *branchfixture.Fixture
 	s      *apiserver.Server
 	socket string
+	// chiefID is the chief session startChief made this process hold.
+	chiefID string
 }
 
 func start(t *testing.T, peersAreAgents bool) *harness {
 	t.Helper()
+	return serveFixture(t, branchfixture.New(t), func(s *apiserver.Server) { apiserver.TreatPeersAs(s, peersAreAgents) }, "")
+}
+
+// startPeers starts a server whose peers setPeers classifies, before it
+// listens.
+func startPeers(t *testing.T, setPeers func(*apiserver.Server)) *harness {
+	t.Helper()
+	return serveFixture(t, branchfixture.New(t), setPeers, "")
+}
+
+// startChief starts a server for a process that holds a chief from the
+// start, as a chief window does.
+func startChief(t *testing.T) *harness {
+	t.Helper()
 	f := branchfixture.New(t)
+	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
+	require.NoError(t, err)
+	f.Config.Overrides().ChiefSessionID = chief.ID
+	return serveFixture(t, f, func(s *apiserver.Server) { apiserver.TreatPeersAs(s, false) }, chief.ID)
+}
+
+func serveFixture(t *testing.T, f *branchfixture.Fixture, setPeers func(*apiserver.Server), chiefID string) *harness {
+	t.Helper()
 	s := apiserver.New(f.Context, f.Workspace, "test-build")
-	apiserver.TreatPeersAs(s, peersAreAgents)
+	setPeers(s)
 	l, err := s.Listen(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = l.Close() })
-	return &harness{f: f, s: s, socket: l.Endpoint.Socket}
+	return &harness{f: f, s: s, socket: l.Endpoint.Socket, chiefID: chiefID}
 }
 
 func (h *harness) client(id string) *apiclient.Client { return apiclient.New(h.socket, id) }
@@ -332,8 +356,7 @@ func TestAgentCallersGetTheAllowList(t *testing.T) {
 }
 
 func TestRealPeerThatDescendsFromAnvilIsAnAgent(t *testing.T) {
-	h := start(t, false)
-	apiserver.InspectPeers(h.s)
+	h := startPeers(t, apiserver.InspectPeers)
 
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
 	cmd.Env = append(os.Environ(), childSocketEnv+"="+h.socket)

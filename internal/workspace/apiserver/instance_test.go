@@ -8,7 +8,7 @@ import (
 )
 
 func TestInfoListsTheChiefSessions(t *testing.T) {
-	h := start(t, false)
+	h := startChief(t)
 	chiefID, _ := chiefWithLead(t, h)
 
 	info, err := h.client("gui").Info(t.Context())

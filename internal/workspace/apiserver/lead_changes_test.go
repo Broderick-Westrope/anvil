@@ -16,7 +16,7 @@ import (
 )
 
 func TestALeadsChangesComeFromTheFilesItWrote(t *testing.T) {
-	h := start(t, false)
+	h := startChief(t)
 	_, leadID := chiefWithLead(t, h)
 	repo := t.TempDir()
 	out, err := exec.CommandContext(t.Context(), "git", "-C", repo, "init", "-q", "-b", "feat/y").CombinedOutput()

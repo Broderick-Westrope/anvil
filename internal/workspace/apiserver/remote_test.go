@@ -17,7 +17,7 @@ func attach(t *testing.T, h *harness) *remote.Workspace {
 }
 
 func TestAttachedChiefWindowReadsAndMarksLeads(t *testing.T) {
-	h := start(t, false)
+	h := startChief(t)
 	chiefID, leadID := chiefWithLead(t, h)
 	w := attach(t, h)
 

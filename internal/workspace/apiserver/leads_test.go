@@ -9,14 +9,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// chiefWithLead makes this process a chief with one lead whose first call
-// completed, and returns the chief's and the lead's session IDs.
+// chiefWithLead gives h's chief, from startChief, one lead whose first
+// call completed, and returns the chief's and the lead's session IDs.
 func chiefWithLead(t *testing.T, h *harness) (string, string) {
 	t.Helper()
 	f := h.f
-	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
-	require.NoError(t, err)
-	f.Config.Overrides().ChiefSessionID = chief.ID
+	require.NotEmpty(t, h.chiefID, "start the harness with startChief")
+	chief := struct{ ID string }{h.chiefID}
 	lead, err := f.Sessions.CreateTaskSession(f.Context, "msg-1$$call-1", chief.ID, "Fix the leak")
 	require.NoError(t, err)
 	_, err = f.Sessions.CreateLeadSubagent(f.Context, session.Subagent{
@@ -33,7 +32,7 @@ func chiefWithLead(t *testing.T, h *harness) (string, string) {
 }
 
 func TestLeadListReturnsTheChiefsLeads(t *testing.T) {
-	h := start(t, false)
+	h := startChief(t)
 	chiefID, leadID := chiefWithLead(t, h)
 
 	var leads []api.Lead
@@ -49,7 +48,7 @@ func TestLeadListReturnsTheChiefsLeads(t *testing.T) {
 }
 
 func TestTheGlobalSnapshotCarriesLeads(t *testing.T) {
-	h := start(t, false)
+	h := startChief(t)
 	_, leadID := chiefWithLead(t, h)
 
 	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
@@ -63,7 +62,7 @@ func TestTheGlobalSnapshotCarriesLeads(t *testing.T) {
 }
 
 func TestMarkingALeadViewedPublishesItSeen(t *testing.T) {
-	h := start(t, false)
+	h := startChief(t)
 	_, leadID := chiefWithLead(t, h)
 	c := h.client("gui")
 	events := stream(t, c, []string{api.ScopeGlobal}, "")
@@ -99,7 +98,7 @@ func TestLeadCallsAtAnEndpointWithoutTheChief(t *testing.T) {
 }
 
 func TestLeadMessageForwardsAStoppedLeadsTextToTheChief(t *testing.T) {
-	h := start(t, false)
+	h := startChief(t)
 	chiefID, leadID := chiefWithLead(t, h)
 	c := h.client("gui")
 	events := stream(t, c, []string{api.SessionScope(chiefID)}, "")
