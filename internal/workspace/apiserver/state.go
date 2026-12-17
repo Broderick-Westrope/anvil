@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
@@ -46,12 +47,9 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 			info := s.info()
 			modes := s.modes()
 			inst := s.instance()
-			subagents := s.subagents()
-			bg := s.backgroundTasks()
-			returned := s.returnedSteers()
 			snap := api.ScopeSnapshot{
 				Info: &info, Modes: &modes, PendingPermission: s.pendingPermission(), Instance: &inst,
-				Subagents: &subagents, BackgroundTasks: &bg, ReturnedSteers: &returned,
+				BackgroundTasks: s.backgroundTasks(),
 			}
 			if chief := s.ws.ChiefSessionID(); chief != "" {
 				leads, err := s.listLeads(s.ctx, chief, false)
@@ -62,18 +60,20 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 			}
 			out[scope] = snap
 		case scope == api.ScopeProject:
-			jobs := s.jobs()
 			cfg := s.configProjection()
 			commands, err := s.commands()
 			if err != nil {
 				slog.Warn("Failed to list commands for a snapshot", "error", err)
 			}
 			out[scope] = api.ScopeSnapshot{
-				Jobs: &jobs, LSP: lspStates(), MCP: mcpStates(), Skills: skillStates(s.ws.SkillStates()),
+				Jobs: s.jobs(), LSP: lspStates(), MCP: mcpStates(), Skills: skillStates(s.ws.SkillStates()),
 				Config: &cfg, Commands: commands,
 			}
 		case scope == api.ScopeSessionPrefix+"*":
-			out[scope] = api.ScopeSnapshot{BusyStates: s.turns.busyStates()}
+			out[scope] = api.ScopeSnapshot{
+				BusyStates: s.turns.busyStates(), SubagentCalls: s.stampedCalls(func(api.SubagentCallChanged) bool { return true }),
+				ReturnedSteers: s.returnedSteers(),
+			}
 		case strings.HasPrefix(scope, api.ScopeSessionPrefix):
 			id := strings.TrimPrefix(scope, api.ScopeSessionPrefix)
 			busy := s.turns.busyState(id)
@@ -85,6 +85,12 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 			}
 			q := s.queue(id)
 			snap.Queue = &q
+			snap.SubagentCalls = s.stampedCalls(func(c api.SubagentCallChanged) bool { return c.ParentID == id })
+			for _, r := range s.returnedSteers() {
+				if r.RootSessionID == id {
+					snap.ReturnedSteers = append(snap.ReturnedSteers, r)
+				}
+			}
 			out[scope] = snap
 		}
 	}
@@ -115,4 +121,17 @@ func (s *Server) clientPresence(_ context.Context, call *callContext, p presence
 		Open: p.Open, HasDraft: p.HasDraft, Navigating: p.Navigating, Focused: p.Focused,
 	})
 	return empty{}, nil
+}
+
+// stampedCalls returns the running calls keep picks, stamped now.
+func (s *Server) stampedCalls(keep func(api.SubagentCallChanged) bool) []api.SubagentCallChanged {
+	now := time.Now().UnixMilli()
+	var out []api.SubagentCallChanged
+	for _, c := range s.runningCalls() {
+		if keep(c) && !s.rec.callEnded(c.CallID) {
+			c.UpdatedAt = now
+			out = append(out, c)
+		}
+	}
+	return out
 }

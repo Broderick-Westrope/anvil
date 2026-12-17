@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -21,94 +22,127 @@ import (
 // liveState is the server's in-memory state as the stream last said: what
 // the TUI reads while drawing. Guarded by Workspace.mu.
 type liveState struct {
-	instance        api.InstanceState
-	subagents       api.Subagents
-	backgroundTasks api.BackgroundTasks
-	returnedSteers  api.ReturnedSteers
-	jobs            api.Jobs
-	lsp             map[string]api.LSPState
-	mcp             map[string]api.MCPChanged
-	summarizing     map[string]bool
+	instance    api.InstanceState
+	calls       map[string]api.SubagentCallChanged
+	background  map[string]api.BackgroundTask
+	returned    map[string]api.ReturnedSteers
+	jobs        map[string]api.Job
+	lsp         map[string]api.LSPState
+	mcp         map[string]api.MCPChanged
+	summarizing map[string]bool
+}
+
+func newLiveState() liveState {
+	return liveState{
+		calls: map[string]api.SubagentCallChanged{}, background: map[string]api.BackgroundTask{},
+		returned: map[string]api.ReturnedSteers{}, jobs: map[string]api.Job{},
+		lsp: map[string]api.LSPState{}, mcp: map[string]api.MCPChanged{}, summarizing: map[string]bool{},
+	}
 }
 
 func (l *liveState) applySnapshot(s api.ScopeSnapshot) {
 	if s.Instance != nil {
 		l.instance = *s.Instance
 	}
-	if s.Subagents != nil {
-		l.subagents = *s.Subagents
+	for _, c := range s.SubagentCalls {
+		l.setCall(c)
 	}
-	if s.BackgroundTasks != nil {
-		l.backgroundTasks = *s.BackgroundTasks
+	for _, t := range s.BackgroundTasks {
+		l.background[t.CallID] = t
 	}
-	if s.ReturnedSteers != nil {
-		l.returnedSteers = *s.ReturnedSteers
+	for _, r := range s.ReturnedSteers {
+		l.returned[r.RootSessionID] = r
 	}
-	if s.Jobs != nil {
-		l.jobs = *s.Jobs
+	for _, j := range s.Jobs {
+		l.jobs[j.ID] = j
 	}
 	for _, st := range s.LSP {
-		l.setLSP(st)
+		l.lsp[st.Name] = st
 	}
 	for _, st := range s.MCP {
-		l.setMCP(st)
+		l.mcp[st.Name] = st
 	}
 }
 
-func (l *liveState) setLSP(st api.LSPState) {
-	if l.lsp == nil {
-		l.lsp = map[string]api.LSPState{}
+// setCall keeps c unless the store holds a newer copy of the call.
+func (l *liveState) setCall(c api.SubagentCallChanged) {
+	if prev, ok := l.calls[c.CallID]; ok && prev.UpdatedAt > c.UpdatedAt {
+		return
 	}
-	l.lsp[st.Name] = st
-}
-
-func (l *liveState) setMCP(st api.MCPChanged) {
-	if l.mcp == nil {
-		l.mcp = map[string]api.MCPChanged{}
-	}
-	l.mcp[st.Name] = st
-}
-
-// liveTargets decodes each live-state event into its place in the store.
-var liveTargets = map[string]func(*liveState) any{
-	api.EventInstanceChanged:        func(l *liveState) any { return &l.instance },
-	api.EventSubagentsChanged:       func(l *liveState) any { return &l.subagents },
-	api.EventBackgroundTasksChanged: func(l *liveState) any { return &l.backgroundTasks },
-	api.EventReturnedSteersChanged:  func(l *liveState) any { return &l.returnedSteers },
-	api.EventJobsChanged:            func(l *liveState) any { return &l.jobs },
+	l.calls[c.CallID] = c
 }
 
 // applyLive updates the live state from an event it holds, reporting
-// whether it did. MCP and branch summary events also go on to the TUI.
+// whether it handled it. Task call, MCP and branch summary events also go
+// on to the TUI.
 func (w *Workspace) applyLive(ev api.Event) ([]tea.Msg, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if target, ok := liveTargets[ev.Type]; ok {
-		_ = json.Unmarshal(ev.Data, target(&w.live))
-		return nil, true
-	}
+	l := &w.live
 	switch ev.Type {
+	case api.EventInstanceChanged:
+		_ = json.Unmarshal(ev.Data, &l.instance)
+		return nil, true
+	case api.EventBackgroundTaskChanged:
+		var t api.BackgroundTask
+		if json.Unmarshal(ev.Data, &t) == nil {
+			if t.Removed {
+				delete(l.background, t.CallID)
+			} else {
+				l.background[t.CallID] = t
+			}
+		}
+		return nil, true
+	case api.EventReturnedSteersChanged:
+		var r api.ReturnedSteers
+		if json.Unmarshal(ev.Data, &r) == nil {
+			l.returned[r.RootSessionID] = r
+		}
+		return nil, true
+	case api.EventJobChanged:
+		var j api.Job
+		if json.Unmarshal(ev.Data, &j) == nil {
+			if j.Removed {
+				delete(l.jobs, j.ID)
+			} else {
+				l.jobs[j.ID] = j
+			}
+		}
+		return nil, true
 	case api.EventLSPChanged:
 		var st api.LSPState
 		if json.Unmarshal(ev.Data, &st) == nil {
-			w.live.setLSP(st)
+			l.lsp[st.Name] = st
 		}
 		return nil, true
+	case api.EventSubagentCallChanged:
+		var c api.SubagentCallChanged
+		if json.Unmarshal(ev.Data, &c) == nil {
+			l.setCall(c)
+		}
 	case api.EventMCPChanged:
 		var st api.MCPChanged
 		if json.Unmarshal(ev.Data, &st) == nil {
-			w.live.setMCP(st)
+			l.mcp[st.Name] = st
 		}
 	case api.EventBranchSummaryChanged:
 		var b api.BranchSummaryChanged
 		if json.Unmarshal(ev.Data, &b) == nil {
-			if w.live.summarizing == nil {
-				w.live.summarizing = map[string]bool{}
-			}
-			w.live.summarizing[b.SessionID] = b.State == "running"
+			l.summarizing[b.SessionID] = b.State == "running"
 		}
 	}
 	return nil, false
+}
+
+// runningCall returns the running call in childSessionID, if the stream
+// said one runs.
+func (l *liveState) runningCall(childSessionID string) (api.SubagentCallChanged, bool) {
+	for _, c := range l.calls {
+		if c.SessionID == childSessionID && c.State == string(session.SubagentCallRunning) {
+			return c, true
+		}
+	}
+	return api.SubagentCallChanged{}, false
 }
 
 func (w *Workspace) AgentIsBusy() bool {
@@ -165,22 +199,18 @@ func (w *Workspace) AgentQueuedItemsBySession() map[string][]agent.QueuedItem {
 func (w *Workspace) AgentSubagentRunning(childSessionID string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for _, id := range w.live.subagents.Running {
-		if id == childSessionID {
-			return true
-		}
-	}
-	return false
+	_, ok := w.live.runningCall(childSessionID)
+	return ok
 }
 
 func (w *Workspace) AgentSubagentQueuedMessages(childSessionID string) []agent.PendingSteer {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	steers := w.live.subagents.PendingSteers[childSessionID]
-	if len(steers) == 0 {
+	c, ok := w.live.runningCall(childSessionID)
+	if !ok || len(c.PendingSteers) == 0 {
 		return nil
 	}
-	return apiconv.FromPendingSteers(steers)
+	return apiconv.FromPendingSteers(c.PendingSteers)
 }
 
 func (w *Workspace) AgentCallRunning(call session.SubagentCall) bool {
@@ -196,11 +226,12 @@ func (w *Workspace) AgentRunningBackgroundTasks(parentSessionID string) []agent.
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var out []agent.BackgroundTask
-	for _, t := range w.live.backgroundTasks.Tasks {
+	for _, t := range w.live.background {
 		if parentSessionID == "" || t.ParentSessionID == parentSessionID {
 			out = append(out, apiconv.FromBackgroundTask(t))
 		}
 	}
+	slices.SortFunc(out, func(a, b agent.BackgroundTask) int { return a.StartedAt.Compare(b.StartedAt) })
 	return out
 }
 
@@ -224,8 +255,8 @@ func (w *Workspace) AgentPause(context.Context, time.Duration) (func(), error) {
 func (w *Workspace) AgentTakeReturnedSteers(rootSessionID string) []agent.SubagentSteersReturned {
 	w.mu.Lock()
 	var ids []string
-	for _, r := range w.live.returnedSteers.Items {
-		if r.RootSessionID == rootSessionID && r.ID != "" && r.Client == w.c.ID {
+	for _, r := range w.live.returned[rootSessionID].Items {
+		if r.ID != "" && r.Client == w.c.ID {
 			ids = append(ids, r.ID)
 		}
 	}
@@ -283,11 +314,12 @@ func (w *Workspace) filterJobs(keep func(api.Job) bool) []shell.JobInfo {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var out []shell.JobInfo
-	for _, j := range w.live.jobs.Jobs {
+	for _, j := range w.live.jobs {
 		if keep(j) {
 			out = append(out, apiconv.FromJob(j))
 		}
 	}
+	slices.SortFunc(out, func(a, b shell.JobInfo) int { return strings.Compare(a.ID, b.ID) })
 	return out
 }
 

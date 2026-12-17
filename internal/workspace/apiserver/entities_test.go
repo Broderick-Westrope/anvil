@@ -33,6 +33,10 @@ func TestJobsArePublishedAndReadByTheAttachedWindow(t *testing.T) {
 		return false
 	}, 5*time.Second, 20*time.Millisecond)
 	require.NotEmpty(t, w.ListSessionJobs(sess.ID), "a subagent's job is in its parent's tree")
+
+	require.NoError(t, shell.GetBackgroundShellManager().Kill(id))
+	h.s.Poke()
+	require.Eventually(t, func() bool { return len(w.ListSessionJobs(sess.ID)) == 0 }, 35*time.Second, 50*time.Millisecond, "a removed job is published removed")
 }
 
 func TestReturnedSteersAckIsEmptyWithNothingReturned(t *testing.T) {

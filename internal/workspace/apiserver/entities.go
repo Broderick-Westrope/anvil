@@ -20,36 +20,57 @@ func (s *Server) liveState() agent.LiveState {
 	return ls
 }
 
-// subagents returns the child sessions a task call runs in here, with
-// their queued messages.
-func (s *Server) subagents() api.Subagents {
-	out := api.Subagents{Running: []string{}}
+// runningCalls returns the task calls running here as subagent_call
+// entities, with their queued messages.
+func (s *Server) runningCalls() []api.SubagentCallChanged {
 	ls := s.liveState()
 	if ls == nil {
-		return out
+		return nil
 	}
-	out.Running = ls.RunningSubagents()
-	for _, child := range out.Running {
-		if steers := s.ws.AgentSubagentQueuedMessages(child); len(steers) > 0 {
-			if out.PendingSteers == nil {
-				out.PendingSteers = map[string][]api.PendingSteer{}
-			}
-			out.PendingSteers[child] = apiconv.PendingSteers(steers)
+	background := map[string]bool{}
+	for _, t := range s.ws.AgentRunningBackgroundTasks("") {
+		background[t.CallID] = true
+	}
+	leases := map[string]bool{}
+	var out []api.SubagentCallChanged
+	for _, c := range ls.RunningCalls() {
+		leases[c.CallID] = true
+		call := api.SubagentCallChanged{
+			CallID: c.CallID, SessionID: c.ChildSessionID, ParentID: c.ParentSessionID,
+			State: string(session.SubagentCallRunning), Background: background[c.CallID],
 		}
+		if steers := s.ws.AgentSubagentQueuedMessages(c.ChildSessionID); len(steers) > 0 {
+			call.PendingSteers = apiconv.PendingSteers(steers)
+		}
+		out = append(out, call)
 	}
+	s.rec.forgetEndedCalls(leases)
 	return out
 }
 
-func (s *Server) backgroundTasks() api.BackgroundTasks {
-	return api.BackgroundTasks{Tasks: apiconv.BackgroundTasks(s.ws.AgentRunningBackgroundTasks(""))}
+func (s *Server) backgroundTasks() []api.BackgroundTask {
+	return apiconv.BackgroundTasks(s.ws.AgentRunningBackgroundTasks(""))
 }
 
-func (s *Server) returnedSteers() api.ReturnedSteers {
-	var items []agent.SubagentSteersReturned
-	if ls := s.liveState(); ls != nil {
-		items = ls.PendingReturnedSteers()
+// returnedSteers returns the steers waiting to go back, one entity per
+// root session.
+func (s *Server) returnedSteers() []api.ReturnedSteers {
+	ls := s.liveState()
+	if ls == nil {
+		return nil
 	}
-	return api.ReturnedSteers{Items: apiconv.SteersReturned(items)}
+	var out []api.ReturnedSteers
+	byRoot := map[string]int{}
+	for _, r := range apiconv.SteersReturned(ls.PendingReturnedSteers()) {
+		i, ok := byRoot[r.RootSessionID]
+		if !ok {
+			i = len(out)
+			byRoot[r.RootSessionID] = i
+			out = append(out, api.ReturnedSteers{RootSessionID: r.RootSessionID})
+		}
+		out[i].Items = append(out[i].Items, r)
+	}
+	return out
 }
 
 // releaseOrphanedSteers hands the returned steers of clients that went
@@ -70,18 +91,17 @@ func (s *Server) releaseOrphanedSteers() {
 	}
 }
 
-// jobOutputGranularity is how finely the jobs entity carries a job's last
-// output time, so a job printing steadily doesn't republish the list
-// every second.
+// jobOutputGranularity is how finely a job entity carries its last output
+// time, so a job printing steadily isn't republished on every read.
 const jobOutputGranularity = 10 * time.Second
 
-func (s *Server) jobs() api.Jobs {
+func (s *Server) jobs() []api.Job {
 	jobs := apiconv.Jobs(shell.GetBackgroundShellManager().ListAll())
 	for i := range jobs {
 		jobs[i].AncestorSessionIDs = s.ws.SessionAncestors(s.ctx, jobs[i].SessionID)
 		jobs[i].LastOutputAt = jobs[i].LastOutputAt.Truncate(jobOutputGranularity)
 	}
-	return api.Jobs{Jobs: jobs}
+	return jobs
 }
 
 // lspStates returns each language server's state, by name.

@@ -2,20 +2,12 @@ package api
 
 import "time"
 
-// Derived state event types.
+// Live state event types, one entity per key.
 const (
-	EventSubagentsChanged       = "subagents.changed"
-	EventBackgroundTasksChanged = "background_tasks.changed"
-	EventReturnedSteersChanged  = "returned_steers.changed"
-	EventJobsChanged            = "jobs.changed"
+	EventBackgroundTaskChanged = "background_task.changed"
+	EventReturnedSteersChanged = "returned_steers.changed"
+	EventJobChanged            = "job.changed"
 )
-
-// Subagents are the child sessions a task call runs in here, with the
-// messages queued for each.
-type Subagents struct {
-	Running       []string                  `json:"running"`
-	PendingSteers map[string][]PendingSteer `json:"pending_steers,omitempty"`
-}
 
 // PendingSteer is a message queued for a running subagent.
 type PendingSteer struct {
@@ -26,35 +18,31 @@ type PendingSteer struct {
 	QuestionID int64  `json:"question_id,omitempty"`
 }
 
-// BackgroundTasks are the background task calls running here.
-type BackgroundTasks struct {
-	Tasks []BackgroundTask `json:"tasks"`
-}
-
-// BackgroundTask is one running background task call.
+// BackgroundTask is one running background task call, key bg:<call_id>.
+// Removed marks a call that has stopped running.
 type BackgroundTask struct {
 	CallID          string    `json:"call_id"`
-	ChildSessionID  string    `json:"child_session_id"`
-	ParentSessionID string    `json:"parent_session_id"`
-	Handle          string    `json:"handle"`
-	Description     string    `json:"description"`
-	AgentType       string    `json:"agent_type"`
-	StartedAt       time.Time `json:"started_at"`
+	ChildSessionID  string    `json:"child_session_id,omitempty"`
+	ParentSessionID string    `json:"parent_session_id,omitempty"`
+	Handle          string    `json:"handle,omitempty"`
+	Description     string    `json:"description,omitempty"`
+	AgentType       string    `json:"agent_type,omitempty"`
+	StartedAt       time.Time `json:"started_at,omitzero"`
+	Removed         bool      `json:"removed,omitempty"`
 }
 
-// ReturnedSteers are steers task calls ended without delivering, waiting
-// for a client to take them back to a person.
+// ReturnedSteers are the steers task calls working for a root session
+// ended without delivering, key returned:<root_session_id>, waiting for
+// the client that sent them to take them back. Empty once all are taken.
 type ReturnedSteers struct {
-	Items []SteersReturned `json:"items"`
+	RootSessionID string           `json:"root_session_id"`
+	Items         []SteersReturned `json:"items"`
 }
 
-// Jobs are the background shell jobs of this process.
-type Jobs struct {
-	Jobs []Job `json:"jobs"`
-}
-
-// Job is one background shell job.
+// Job is one background shell job, key job:<id>. Removed marks a job the
+// shell manager no longer holds.
 type Job struct {
+	Removed   bool   `json:"removed,omitempty"`
 	ID        string `json:"id"`
 	SessionID string `json:"session_id"`
 	// AncestorSessionIDs are SessionID's ancestors, so a client can list

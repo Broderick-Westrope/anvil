@@ -79,8 +79,8 @@ Each method has one fate:
 | `AgentSteerSubagent` | call | `subagent.steer {child_session_id, text, interrupt}` | human |
 | `AgentCancelSubagent` | call | `subagent.cancel {child_session_id}` → `{cancelled}`; also how a client cancels a lead | human |
 | `AgentSubagentRunning` | entity | `subagent_call.state == running` | read |
-| `AgentCallRunning` | entity | `subagent_call.runs_elsewhere` (the server computes `CallOwnedElsewhere`) | read |
-| `AgentRunningBackgroundTasks` | entity | `background_tasks` entity, `global` scope | read |
+| `AgentCallRunning` | call | `subagent_call.running {...}`: another process's liveness is the server's to judge | read |
+| `AgentRunningBackgroundTasks` | entity | `background_task` entities, `global` scope | read |
 | `AgentBackgroundRequester` | entity | `permission.requester_session_id` | read |
 | `AgentInterruptBackgroundTasks` | host | part of the restart drain (upgrade design) | - |
 | `GetSubagentCall` | call | `subagent_call.get {id}`. `not_found` maps to `sql.ErrNoRows` | read |
@@ -143,7 +143,7 @@ Each method has one fate:
 | `LSPStopAll` | dropped | It disturbs other clients; idle reaping covers it (spike design §15) | - |
 | `LSPGetStates` | entity | `lsp` entities, `project` scope | read |
 | `LSPGetDiagnosticCounts` | entity | `lsp.diagnostics` | read |
-| `ListSessionJobs` | entity | `jobs` entity, filtered by `session_id` (the session's own jobs only: the tree isn't on the wire), `project` scope | read |
+| `ListSessionJobs` | entity | `job` entities whose `session_id` or `ancestor_session_ids` holds the session, `project` scope | read |
 | `RunningJobs` | entity | same, `done == false` | read |
 
 ### Config (17)
@@ -235,14 +235,13 @@ All are `state` class: a later value replaces an earlier one per key. Fields are
 | `busy` (`busy:<session_id>`) | session | `busy`, `turn_id?`, `resumes?`, `running_step_message_id?`, `deferred_tool_call_ids[]` | admission, turn loop, restart resume |
 | `queue` (`queue:<session_id>`) | session | `items[]`, `paused`, `holds[]` | admission |
 | `permission` (`permission:<id>`) | global and session | `tool`, `params` (the tool's permissions params as JSON, tagged by `tool`), `requester_session_id`, `bouncer`, `review` | permission service |
-| `subagent_call` (`call:<id>`) | session (parent) | `state` (as the spike's `subagent_call.changed`) | coordinator |
-| `subagents` (`subagents`) | global | `running[]` child sessions, `pending_steers {child: [...]}`; re-read every second while any run, since queued steers have no event | coordinator |
-| `background_tasks` (`background_tasks`) | global | `tasks[]` as `agent.BackgroundTask` | coordinator |
+| `subagent_call` (`call:<id>`) | session (parent) | `state`, `background`, `pending_steers[]` while running, `updated_at`. Running calls are re-read every second, since queued steers have no event; an ended call is never republished running | coordinator |
+| `background_task` (`bg:<call_id>`) | global | as `agent.BackgroundTask`; `removed: true` once it stops | coordinator |
 | `lead` (`lead:<session_id>`) | global (unclosed only) | `chief_session_id`, `handle`, `title`, `label`, `display_state` (working, error, done, interrupted, idle, closed), `state_since`, `unseen`, `runs_elsewhere`, `current_activity {tool, summary, since}?`, `cost`, `created_at`, `finished_at`, `viewed_at`, `closed_at`, `last_error?`, `changes[]`, `pr_error?` | coordinator, session, changes refresher, 30s liveness sweep |
-| `question` (`question:<id>`) | global and lead's session | today's `LeadQuestion` plus `chief {verdict, reason}?` (verdict = the chief's first action) | session (DB claim) |
-| `returned_steers` (`returned_steers`) | global | `items[{id, root_session_id, session_id, steers[], reason}]` | coordinator |
+| `question` (`question:<id>`) | global and lead's session | today's `LeadQuestion` plus `chief {verdict, reason}?` (verdict = the chief's first action) and `updated_at` | session (DB claim) |
+| `returned_steers` (`returned:<root_session_id>`) | session (root) | `root_session_id`, `items[{id, session_id, steers[], reason, client}]`; empty once taken | coordinator |
 | `branch_summary` (`branch_summary:<session_id>`) | session | `run_id`, `agent`, `state`, `summary_id`, `error?` | branch summaries |
-| `jobs` (`jobs`) | project | `jobs[]` as `shell.JobInfo`, snake_case; re-read every second while any runs | shell manager |
+| `job` (`job:<id>`) | project | as `shell.JobInfo`, snake_case, plus `ancestor_session_ids`; `last_output_at` to 10s; `removed: true` once the manager drops it | shell manager |
 | `mcp` (`mcp:<name>`) | project | `state`, `error`, `counts` | MCP |
 | `lsp` (`lsp:<name>`) | project | `state`, `error`, `diagnostics {errors, warnings, hints, info}` | LSP |
 | `skills` (`skills`) | project | `states[]` with `error` as a string | skills |
@@ -261,9 +260,9 @@ A change in `lead.changes[]`:
 `pr.state` is `open`, `merged` or `closed`, and `draft` is separate. With no PR, the field is absent, and the client shows a local branch. `base` is the PR's base when a PR exists, else the remote's default branch. A gh stack is one change per layer, and the client groups layers by matching `base` to another change's `branch`.
 
 **Merging across endpoints** (v1 design §12):
-- `session`, `message`, `lead`, `question`, `subagent_call` and `permission` merge by key.
+- `session`, `message`, `lead`, `question`, `subagent_call`, `background_task` and `permission` merge by key.
 - Only the chief's endpoint publishes a `lead`.
-- For the DB-backed ones, the newest `updated_at` wins, and `runs_elsewhere: false` breaks ties between live calls.
+- `session`, `question` and `subagent_call` carry `updated_at`; the newest copy wins. A lead only comes from its chief's endpoint, so it needs no tiebreak.
 - All other entities are per process and keyed by endpoint plus key. Job IDs, for one, are per-process counters.
 
 A change also carries `on_default_branch`. Such a change never makes its lead the owner in `review.submit`. `files` lists only paths the lead's session tree wrote. `base`, `ahead` and `unpushed` are omitted when the repo has no remote default branch.
@@ -288,11 +287,11 @@ Each type is listed once, with its class. Unknown types are skipped by clients.
 | `permission.requested`, `permission.resolved` | ordered | global, session | spike; `resolved` gains the request ID, the winning client and `outcome` (`granted`, `denied`, `deferred` when a restart withdraws the prompt) |
 | `permission.reviewed` | state | global, session | spike |
 | `modes.changed`, `instance.changed` | state | global | `instance.changed` is new |
-| `subagent_call.changed` | state | session (parent) | spike |
-| `subagents.changed`, `background_tasks.changed`, `jobs.changed` | state | global (jobs: project) | new, whole lists |
+| `subagent_call.changed` | state | session (parent) | spike, now the full `subagent_call` entity |
+| `background_task.changed`, `job.changed` | state | global (job: project) | new, one entity per key |
 | `lead.changed` | state | global | new |
 | `lead_question.changed` | state | global, session | spike; carries the full `question` entity |
-| `returned_steers.changed` | state | global | new; the `steers.returned` nudge stays for the TUI |
+| `returned_steers.changed` | state | session (root) | new, one entity per root; the `steers.returned` nudge stays for the TUI |
 | `branch_summary.changed` | state | session | spike |
 | `job.changed` | state | project | new |
 | `mcp.changed`, `lsp.changed`, `skills.changed` | state | project | spike |

@@ -91,6 +91,13 @@ type SubagentCallChanged struct {
 	SessionID string `json:"session_id"`
 	ParentID  string `json:"parent_id"`
 	State     string `json:"state"`
+	// Background is true for a call running in the background, and
+	// PendingSteers the messages queued for it while it runs.
+	Background    bool           `json:"background,omitempty"`
+	PendingSteers []PendingSteer `json:"pending_steers,omitempty"`
+	// UpdatedAt is when this copy was published, Unix ms: of two copies
+	// from different endpoints, the newer wins.
+	UpdatedAt int64 `json:"updated_at"`
 }
 
 // LeadQuestionChanged reports a change to a lead's question: the
@@ -112,6 +119,9 @@ type Question struct {
 	ResolvedAt   int64  `json:"resolved_at,omitempty"`
 	Handle       string `json:"handle,omitempty"`
 	LeadTitle    string `json:"lead_title,omitempty"`
+	// UpdatedAt is when this copy was published, Unix ms: of two copies
+	// from different endpoints, the newer wins.
+	UpdatedAt int64 `json:"updated_at,omitempty"`
 	// Chief is the chief's first action on the question, absent until it
 	// takes one.
 	Chief *ChiefVerdict `json:"chief,omitempty"`
@@ -357,18 +367,18 @@ type ScopeSnapshot struct {
 	Queue             *Queue             `json:"queue,omitempty"`
 	BusyState         *SessionBusy       `json:"busy_state,omitempty"`
 	// BusyStates are every working session's busy state, for session:*.
-	BusyStates      []SessionBusy    `json:"busy_states,omitempty"`
-	Leads           []Lead           `json:"leads,omitempty"`
-	Instance        *InstanceState   `json:"instance,omitempty"`
-	Subagents       *Subagents       `json:"subagents,omitempty"`
-	BackgroundTasks *BackgroundTasks `json:"background_tasks,omitempty"`
-	ReturnedSteers  *ReturnedSteers  `json:"returned_steers,omitempty"`
-	Jobs            *Jobs            `json:"jobs,omitempty"`
-	LSP             []LSPState       `json:"lsp,omitempty"`
-	MCP             []MCPChanged     `json:"mcp,omitempty"`
-	Skills          []SkillState     `json:"skills,omitempty"`
-	Config          *Config          `json:"config,omitempty"`
-	Commands        []Command        `json:"commands,omitempty"`
+	BusyStates      []SessionBusy         `json:"busy_states,omitempty"`
+	Leads           []Lead                `json:"leads,omitempty"`
+	Instance        *InstanceState        `json:"instance,omitempty"`
+	SubagentCalls   []SubagentCallChanged `json:"subagent_calls,omitempty"`
+	BackgroundTasks []BackgroundTask      `json:"background_tasks,omitempty"`
+	ReturnedSteers  []ReturnedSteers      `json:"returned_steers,omitempty"`
+	Jobs            []Job                 `json:"jobs,omitempty"`
+	LSP             []LSPState            `json:"lsp,omitempty"`
+	MCP             []MCPChanged          `json:"mcp,omitempty"`
+	Skills          []SkillState          `json:"skills,omitempty"`
+	Config          *Config               `json:"config,omitempty"`
+	Commands        []Command             `json:"commands,omitempty"`
 }
 
 // TurnTicket is turn.submit's result.

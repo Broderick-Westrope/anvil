@@ -40,3 +40,6 @@ func WrittenFiles(ctx context.Context, s *Server, sessionID string) []string {
 func TreatPeersAsEditor(s *Server) {
 	s.classifyOverride = func(net.Conn) caller { return caller{agent: true, editor: true} }
 }
+
+// Poke asks the server to re-read its derived state now.
+func (s *Server) Poke() { s.derived.poke(0) }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -65,8 +66,9 @@ func (d *derived) poke(questionID int64) {
 }
 
 // run publishes on each poke, and otherwise every sweep, or every
-// derivedActive while subagents or jobs run, whose queued steers and
-// output times change with no event.
+// derivedActive while task calls run, whose queued steers change with no
+// event. A running job alone doesn't speed it up: a job that ends leaves
+// a notice in its session, which pokes.
 func (d *derived) run(sweep time.Duration) {
 	timer := time.NewTimer(sweep)
 	defer timer.Stop()
@@ -89,27 +91,87 @@ func (d *derived) run(sweep time.Duration) {
 	}
 }
 
-// publish publishes what changed, and reports whether subagents or jobs
-// are running.
+// publish publishes what changed, and reports whether task calls run.
 func (d *derived) publish(ctx context.Context) bool {
 	d.publishQuestions(ctx)
 	d.emit(api.EventInstanceChanged, api.ScopeGlobal, "instance", d.s.instance())
 	d.publishLeads(ctx)
-	subagents := d.s.subagents()
-	d.emit(api.EventSubagentsChanged, api.ScopeGlobal, "subagents", subagents)
-	d.emit(api.EventBackgroundTasksChanged, api.ScopeGlobal, "background_tasks", d.s.backgroundTasks())
+	calls := d.s.runningCalls()
+	for _, c := range calls {
+		d.publishCall(c)
+	}
 	d.s.releaseOrphanedSteers()
-	d.emit(api.EventReturnedSteersChanged, api.ScopeGlobal, "returned_steers", d.s.returnedSteers())
-	jobs := d.s.jobs()
-	d.emit(api.EventJobsChanged, api.ScopeProject, "jobs", jobs)
+	d.publishKeyed("bg:", api.EventBackgroundTaskChanged, publishedSet(d.s.backgroundTasks(), func(t api.BackgroundTask) (string, string, any) {
+		return t.CallID, api.ScopeGlobal, t
+	}), func(id string) (string, any) { return api.ScopeGlobal, api.BackgroundTask{CallID: id, Removed: true} })
+	d.publishKeyed("returned:", api.EventReturnedSteersChanged, publishedSet(d.s.returnedSteers(), func(r api.ReturnedSteers) (string, string, any) {
+		return r.RootSessionID, api.SessionScope(r.RootSessionID), r
+	}), func(root string) (string, any) {
+		return api.SessionScope(root), api.ReturnedSteers{RootSessionID: root, Items: []api.SteersReturned{}}
+	})
+	d.publishKeyed("job:", api.EventJobChanged, publishedSet(d.s.jobs(), func(j api.Job) (string, string, any) {
+		return j.ID, api.ScopeProject, j
+	}), func(id string) (string, any) { return api.ScopeProject, api.Job{ID: id, Removed: true} })
 	for _, l := range lspStates() {
 		d.emit(api.EventLSPChanged, api.ScopeProject, "lsp:"+l.Name, l)
 	}
-	running := len(subagents.Running) > 0
-	for _, j := range jobs.Jobs {
-		running = running || !j.Done
+	return len(calls) > 0
+}
+
+// keyedEntity is one entity of a kind published one per key.
+type keyedEntity struct {
+	scope string
+	value any
+}
+
+// publishedSet keys items by id for publishKeyed.
+func publishedSet[T any](items []T, key func(T) (id, scope string, value any)) map[string]keyedEntity {
+	out := make(map[string]keyedEntity, len(items))
+	for _, item := range items {
+		id, scope, value := key(item)
+		out[id] = keyedEntity{scope: scope, value: value}
 	}
-	return running
+	return out
+}
+
+// publishKeyed publishes each current entity of a kind that changed, and
+// for each published before and now gone, the value removed returns, once.
+func (d *derived) publishKeyed(prefix, typ string, current map[string]keyedEntity, removed func(id string) (string, any)) {
+	ids := make([]string, 0, len(current))
+	for id := range current {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		d.emit(typ, current[id].scope, prefix+id, current[id].value)
+	}
+	var gone []string
+	for key := range d.last {
+		if id, ok := strings.CutPrefix(key, prefix); ok {
+			if _, still := current[id]; !still {
+				gone = append(gone, id)
+			}
+		}
+	}
+	slices.Sort(gone)
+	for _, id := range gone {
+		scope, value := removed(id)
+		d.s.rec.record(typ, api.ClassState, scope, prefix+id, value)
+		delete(d.last, prefix+id)
+	}
+}
+
+// publishCall publishes a running call when its queued messages or its
+// background flag changed since it was last published.
+func (d *derived) publishCall(c api.SubagentCallChanged) {
+	key := "call:" + c.CallID
+	raw, err := json.Marshal(c)
+	if err != nil || bytes.Equal(d.last[key], raw) {
+		return
+	}
+	if d.s.rec.recordCall(c) {
+		d.last[key] = raw
+	}
 }
 
 // emit records v under key unless it encodes as what was last published.
@@ -141,7 +203,9 @@ func (d *derived) publishQuestions(ctx context.Context) {
 			slog.Warn("Failed to read a lead question for the api journal", "question", id, "error", err)
 			continue
 		}
-		d.s.rec.record(api.EventLeadQuestionChanged, api.ClassState, api.ScopeGlobal, "question:"+formatInt(id), apiconv.Question(q))
+		wire := apiconv.Question(q)
+		wire.UpdatedAt = time.Now().UnixMilli()
+		d.s.rec.record(api.EventLeadQuestionChanged, api.ClassState, api.ScopeGlobal, "question:"+formatInt(id), wire)
 	}
 }
 

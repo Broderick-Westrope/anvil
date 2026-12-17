@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
@@ -40,6 +41,8 @@ type recorder struct {
 
 	mu       sync.Mutex
 	messages map[string]messageMemo
+	// ended are task calls the recorder saw end.
+	ended map[string]bool
 }
 
 // messageMemo is what the recorder last stamped for a message: enough to
@@ -304,8 +307,48 @@ func (r *recorder) busy(ev pubsub.Event[agent.SessionBusyChanged]) {
 func (r *recorder) subagentCall(ev pubsub.Event[agent.SubagentCallChanged]) {
 	c := ev.Payload
 	r.leadsChanged(0)
-	r.record(api.EventSubagentCallChanged, api.ClassState, api.ScopeProject, "call:"+c.CallID,
-		api.SubagentCallChanged{CallID: c.CallID, SessionID: c.SessionID, ParentID: c.ParentID, State: string(c.State)})
+	r.recordCall(api.SubagentCallChanged{CallID: c.CallID, SessionID: c.SessionID, ParentID: c.ParentID, State: string(c.State)})
+}
+
+// recordCall records a task call's state, stamped now. Once a call is
+// recorded ended it is never recorded running again: the derived
+// publisher reads running calls from leases, which may outlive the end by
+// a moment. The check and the record share the lock, so they can't
+// interleave with an end.
+func (r *recorder) recordCall(c api.SubagentCallChanged) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	running := c.State == string(session.SubagentCallRunning)
+	if running && r.ended[c.CallID] {
+		return false
+	}
+	if !running {
+		if r.ended == nil {
+			r.ended = map[string]bool{}
+		}
+		r.ended[c.CallID] = true
+	}
+	c.UpdatedAt = time.Now().UnixMilli()
+	r.record(api.EventSubagentCallChanged, api.ClassState, api.SessionScope(c.ParentID), "call:"+c.CallID, c)
+	return true
+}
+
+func (r *recorder) callEnded(callID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ended[callID]
+}
+
+// forgetEndedCalls drops the ended calls whose leases are gone, leases
+// being the calls still holding one.
+func (r *recorder) forgetEndedCalls(leases map[string]bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id := range r.ended {
+		if !leases[id] {
+			delete(r.ended, id)
+		}
+	}
 }
 
 // leadQuestion leaves recording the question to the leads publisher, which

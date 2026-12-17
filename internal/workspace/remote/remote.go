@@ -74,6 +74,7 @@ func Attach(ctx context.Context, c *apiclient.Client, store *config.ConfigStore)
 		transcript: apiclient.NewTranscript(nil),
 		turns:      map[string]chan error{},
 		plainSt:    plainState{editHolds: map[string]string{}, dialogHolds: map[string]string{}},
+		live:       newLiveState(),
 	}
 	var modes api.Modes
 	if _, err := c.Call(ctx, "modes.get", nil, &modes); err == nil {
