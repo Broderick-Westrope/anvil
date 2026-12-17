@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -253,11 +254,12 @@ func (w *Workspace) LSPGetDiagnosticCounts(name string) lsp.DiagnosticCounts {
 	return lsp.DiagnosticCounts{Error: d.Errors, Warning: d.Warnings, Information: d.Info, Hint: d.Hints}
 }
 
-// ListSessionJobs returns the jobs sessionID started. Unlike the
-// in-process workspace it leaves out jobs its child sessions started: the
-// session tree isn't on the wire.
+// ListSessionJobs returns the jobs sessionID or a session below it
+// started.
 func (w *Workspace) ListSessionJobs(sessionID string) []shell.JobInfo {
-	return w.filterJobs(func(j api.Job) bool { return j.SessionID == sessionID })
+	return w.filterJobs(func(j api.Job) bool {
+		return j.SessionID == sessionID || slices.Contains(j.AncestorSessionIDs, sessionID)
+	})
 }
 
 func (w *Workspace) RunningJobs() []shell.JobInfo {

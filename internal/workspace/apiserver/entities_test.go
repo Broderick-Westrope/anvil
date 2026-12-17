@@ -19,7 +19,9 @@ func TestJobsArePublishedAndReadByTheAttachedWindow(t *testing.T) {
 	bs, err := shell.GetBackgroundShellManager().Start(h.f.Context, t.TempDir(), nil, "sleep 30", "a sleeper")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = shell.GetBackgroundShellManager().Kill(bs.ID()) })
-	id, err := shell.GetBackgroundShellManager().Publish(h.f.Context, bs.ID(), shell.PublishOptions{SessionID: sess.ID})
+	child, err := h.f.Sessions.CreateTaskSession(h.f.Context, "m1$$c1", sess.ID, "a subagent")
+	require.NoError(t, err)
+	id, err := shell.GetBackgroundShellManager().Publish(h.f.Context, bs.ID(), shell.PublishOptions{SessionID: child.ID})
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool {
@@ -30,7 +32,7 @@ func TestJobsArePublishedAndReadByTheAttachedWindow(t *testing.T) {
 		}
 		return false
 	}, 5*time.Second, 20*time.Millisecond)
-	require.NotEmpty(t, w.ListSessionJobs(sess.ID))
+	require.NotEmpty(t, w.ListSessionJobs(sess.ID), "a subagent's job is in its parent's tree")
 }
 
 func TestReturnedSteersAckIsEmptyWithNothingReturned(t *testing.T) {

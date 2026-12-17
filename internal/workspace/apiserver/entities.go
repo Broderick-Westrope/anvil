@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
@@ -51,8 +52,18 @@ func (s *Server) returnedSteers() api.ReturnedSteers {
 	return api.ReturnedSteers{Items: apiconv.SteersReturned(items)}
 }
 
+// jobOutputGranularity is how finely the jobs entity carries a job's last
+// output time, so a job printing steadily doesn't republish the list
+// every second.
+const jobOutputGranularity = 10 * time.Second
+
 func (s *Server) jobs() api.Jobs {
-	return api.Jobs{Jobs: apiconv.Jobs(shell.GetBackgroundShellManager().ListAll())}
+	jobs := apiconv.Jobs(shell.GetBackgroundShellManager().ListAll())
+	for i := range jobs {
+		jobs[i].AncestorSessionIDs = s.ws.SessionAncestors(s.ctx, jobs[i].SessionID)
+		jobs[i].LastOutputAt = jobs[i].LastOutputAt.Truncate(jobOutputGranularity)
+	}
+	return api.Jobs{Jobs: jobs}
 }
 
 // lspStates returns each language server's state, by name.

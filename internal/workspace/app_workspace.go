@@ -565,6 +565,12 @@ func (w *AppWorkspace) ListSessionJobs(sessionID string) []shell.JobInfo {
 	return w.ancestry.filterSessionTreeJobs(context.Background(), shell.GetBackgroundShellManager().ListAll(), sessionID)
 }
 
+// SessionAncestors returns sessionID's ancestor sessions, nearest first,
+// so a client holding jobs can filter them by session tree.
+func (w *AppWorkspace) SessionAncestors(ctx context.Context, sessionID string) []string {
+	return w.ancestry.ancestors(ctx, sessionID)
+}
+
 func (w *AppWorkspace) RunningJobs() []shell.JobInfo {
 	if w.app == nil || w.app.AgentCoordinator == nil {
 		return nil

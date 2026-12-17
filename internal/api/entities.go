@@ -55,18 +55,21 @@ type Jobs struct {
 
 // Job is one background shell job.
 type Job struct {
-	ID           string    `json:"id"`
-	SessionID    string    `json:"session_id"`
-	Origin       string    `json:"origin"`
-	Command      string    `json:"command"`
-	Description  string    `json:"description"`
-	WorkingDir   string    `json:"working_dir"`
-	StartedAt    time.Time `json:"started_at"`
-	CompletedAt  time.Time `json:"completed_at,omitzero"`
-	LastOutputAt time.Time `json:"last_output_at,omitzero"`
-	Done         bool      `json:"done"`
-	ExitCode     int       `json:"exit_code"`
-	EndReason    string    `json:"end_reason,omitempty"`
+	ID        string `json:"id"`
+	SessionID string `json:"session_id"`
+	// AncestorSessionIDs are SessionID's ancestors, so a client can list
+	// a session tree's jobs.
+	AncestorSessionIDs []string  `json:"ancestor_session_ids,omitempty"`
+	Origin             string    `json:"origin"`
+	Command            string    `json:"command"`
+	Description        string    `json:"description"`
+	WorkingDir         string    `json:"working_dir"`
+	StartedAt          time.Time `json:"started_at"`
+	CompletedAt        time.Time `json:"completed_at,omitzero"`
+	LastOutputAt       time.Time `json:"last_output_at,omitzero"`
+	Done               bool      `json:"done"`
+	ExitCode           int       `json:"exit_code"`
+	EndReason          string    `json:"end_reason,omitempty"`
 }
 
 // LSPState is one language server's state with its diagnostics.
