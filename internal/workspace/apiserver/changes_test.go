@@ -303,9 +303,9 @@ func TestChangedFilesSkipLinesAndFilesTheyCantRead(t *testing.T) {
 	git := func(_ context.Context, _ string, args ...string) (string, error) {
 		switch args[0] {
 		case "diff":
-			return "not numstat\n1\t2\tkept.go", nil
+			return "not numstat\x001\t2\tkept.go\x00", nil
 		case "ls-files":
-			return "gone.go\nnew.go", nil
+			return "gone.go\x00new.go\x00", nil
 		}
 		return "", errors.New("unexpected git " + args[0])
 	}
@@ -313,4 +313,50 @@ func TestChangedFilesSkipLinesAndFilesTheyCantRead(t *testing.T) {
 	got := changeReader{git: git}.files(t.Context(), top, "HEAD", []string{"kept.go", "gone.go", "new.go"})
 
 	require.Equal(t, []api.ChangedFile{{Path: "kept.go", Added: 1, Deleted: 2}, {Path: "new.go", Added: 2}}, got)
+}
+
+func TestChangeReadsNeverRunTheReposFsmonitor(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	hook := filepath.Join(t.TempDir(), "fsmonitor.sh")
+	require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755))
+	gitIn(t, clone, "config", "core.fsmonitor", hook)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package f\n"), 0o644))
+	r := changeReader{git: runGit, gh: func(context.Context, string, ...string) (string, error) { return "", errNoPR }}
+
+	r.read(t.Context(), []string{filepath.Join(clone, "a.go")})
+
+	require.NoFileExists(t, marker, "a lead could set core.fsmonitor; the chief must not run it")
+}
+
+func TestChangesKeepNonASCIIPaths(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	tracked := filepath.Join(clone, "a.go")
+	require.NoError(t, os.WriteFile(tracked, []byte("package g\n\nvar x = 1\n"), 0o644))
+	untracked := filepath.Join(clone, "café.md")
+	require.NoError(t, os.WriteFile(untracked, []byte("one\ntwo\n"), 0o644))
+	r := changeReader{git: runGit, gh: func(context.Context, string, ...string) (string, error) { return "", errNoPR }}
+
+	got := r.read(t.Context(), []string{tracked, untracked})
+
+	require.Len(t, got, 1)
+	require.Equal(t, []api.ChangedFile{{Path: "a.go", Added: 3, Deleted: 1}, {Path: "café.md", Added: 2}}, got[0].Files)
+}
+
+func TestARepoWithoutARemoteHasNoPRAndNoPRError(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "feat/z")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "z.go"), []byte("package z\n"), 0o644))
+	r := changeReader{git: runGit, gh: func(context.Context, string, ...string) (string, error) {
+		t.Error("a repo with no remote has nothing for gh to find")
+		return "", errors.New("no git remotes found")
+	}}
+
+	got := r.read(t.Context(), []string{filepath.Join(repo, "z.go")})
+
+	require.Empty(t, got[0].PRError)
+	require.Nil(t, got[0].PR)
 }

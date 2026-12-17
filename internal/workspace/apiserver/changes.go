@@ -25,8 +25,11 @@ type changeReader struct {
 
 func newChangeReader() changeReader { return changeReader{git: runGit, gh: runGH} }
 
+// runGit runs git with the repo's command-running config switched off:
+// the files it reads were written by an agent, and a lead's edit could set
+// core.fsmonitor or an external diff to run in the chief's process.
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	return run(ctx, dir, "git", args...)
+	return run(ctx, dir, "git", append([]string{"-c", "core.fsmonitor=false", "-c", "diff.external="}, args...)...)
 }
 
 func runGH(ctx context.Context, dir string, args ...string) (string, error) {
@@ -213,9 +216,9 @@ func countOf(out string, err error) *int {
 
 func (r changeReader) files(ctx context.Context, top, compare string, paths []string) []api.ChangedFile {
 	counted := map[string]api.ChangedFile{}
-	args := append([]string{"diff", "--numstat", compare, "--"}, paths...)
+	args := append([]string{"diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", compare, "--"}, paths...)
 	if out, err := r.git(ctx, top, args...); err == nil {
-		for line := range strings.SplitSeq(out, "\n") {
+		for line := range strings.SplitSeq(out, "\x00") {
 			fields := strings.SplitN(line, "\t", 3)
 			if len(fields) != 3 {
 				continue
@@ -225,9 +228,9 @@ func (r changeReader) files(ctx context.Context, top, compare string, paths []st
 			counted[fields[2]] = api.ChangedFile{Path: fields[2], Added: added, Deleted: deleted}
 		}
 	}
-	untrackedArgs := append([]string{"ls-files", "--others", "--exclude-standard", "--"}, paths...)
+	untrackedArgs := append([]string{"ls-files", "-z", "--others", "--exclude-standard", "--"}, paths...)
 	if out, err := r.git(ctx, top, untrackedArgs...); err == nil && out != "" {
-		for path := range strings.SplitSeq(out, "\n") {
+		for path := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
 			raw, err := os.ReadFile(filepath.Join(top, path))
 			if err != nil {
 				continue
@@ -243,6 +246,15 @@ func (r changeReader) files(ctx context.Context, top, compare string, paths []st
 	return out
 }
 
+// noPullRequest reports whether gh's err says the branch has no pull
+// request to find, rather than that gh couldn't look.
+func noPullRequest(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "no pull requests found") ||
+		strings.Contains(msg, "no git remotes found") ||
+		strings.Contains(msg, "point to a known GitHub host")
+}
+
 var failedChecks = map[string]bool{
 	"FAILURE": true, "CANCELLED": true, "TIMED_OUT": true, "ACTION_REQUIRED": true, "STARTUP_FAILURE": true,
 }
@@ -253,9 +265,12 @@ func (r changeReader) pullRequest(ctx context.Context, top, branch string) (*api
 	if branch == "" {
 		return nil, nil
 	}
+	if remotes, err := r.git(ctx, top, "remote"); err == nil && remotes == "" {
+		return nil, nil
+	}
 	out, err := r.gh(ctx, top, "pr", "view", branch, "--json", "number,url,state,isDraft,baseRefName,statusCheckRollup")
 	if err != nil {
-		if strings.Contains(err.Error(), "no pull requests found") {
+		if noPullRequest(err) {
 			return nil, nil
 		}
 		return nil, err
