@@ -90,7 +90,9 @@ type RuntimeOverrides struct {
 // swaps it in under writeMu rather than mutating the live Config in
 // place.
 type ConfigStore struct {
-	config             *Config
+	config *Config
+	// onChange, when set, hears every swap of the active config.
+	onChange           atomic.Pointer[func()]
 	workingDir         string
 	resolver           VariableResolver
 	globalConfigPath   string   // ~/.config/anvil/anvil.json (user-maintained)
@@ -297,8 +299,22 @@ func (s *ConfigStore) Config() *Config {
 // untouched and run under mu instead.
 func (s *ConfigStore) setConfig(cfg *Config) {
 	s.configMu.Lock()
-	defer s.configMu.Unlock()
 	s.config = cfg
+	s.configMu.Unlock()
+	if fn := s.onChange.Load(); fn != nil {
+		(*fn)()
+	}
+}
+
+// OnChange sets fn to hear every change to the active config, whoever
+// made it; nil stops it. fn runs on the changing goroutine, often under
+// the store's write lock, so it must only signal.
+func (s *ConfigStore) OnChange(fn func()) {
+	if fn == nil {
+		s.onChange.Store(nil)
+		return
+	}
+	s.onChange.Store(&fn)
 }
 
 // setMeta republishes the store metadata that a reload rebuilds. It is

@@ -34,7 +34,9 @@ const maxMessageMemos = 4096
 type recorder struct {
 	j         *journal.Journal
 	onDerived func(questionID int64)
-	onBusy    func(sessionID string, busy bool)
+	// onCommands hears a plugin reload, which may change the commands.
+	onCommands func()
+	onBusy     func(sessionID string, busy bool)
 
 	mu       sync.Mutex
 	messages map[string]messageMemo
@@ -365,6 +367,11 @@ func (r *recorder) lsp(pubsub.Event[app.LSPEvent]) {
 
 func (r *recorder) skills(ev pubsub.Event[skills.Event]) {
 	r.record(api.EventSkillsChanged, api.ClassState, api.ScopeProject, "skills", apiconv.SkillStates(ev.Payload.States))
+	// Skills are rebuilt by a plugin reload, from any window, which may
+	// change the commands too.
+	if r.onCommands != nil {
+		r.onCommands()
+	}
 }
 
 func (r *recorder) branchSummary(ev pubsub.Event[branchsummaries.Event]) {

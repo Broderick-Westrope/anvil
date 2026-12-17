@@ -32,6 +32,9 @@ type derived struct {
 
 	mu        sync.Mutex
 	questions map[int64]struct{}
+	// configDue and commandsDue ask the next publish to re-read config,
+	// or the commands a plugin reload may have changed.
+	configDue, commandsDue bool
 
 	last  map[string][]byte
 	leads map[string]bool
@@ -42,6 +45,22 @@ func newDerived(s *Server) *derived {
 		s: s, wake: make(chan struct{}, 1), flushes: make(chan chan struct{}), questions: map[int64]struct{}{},
 		last: map[string][]byte{}, leads: map[string]bool{},
 	}
+}
+
+// pokeConfig asks for a publish that re-reads config.
+func (d *derived) pokeConfig() {
+	d.mu.Lock()
+	d.configDue = true
+	d.mu.Unlock()
+	d.poke(0)
+}
+
+// pokeCommands asks for a publish that re-reads commands.
+func (d *derived) pokeCommands() {
+	d.mu.Lock()
+	d.commandsDue = true
+	d.mu.Unlock()
+	d.poke(0)
 }
 
 func (d *derived) poke(questionID int64) {
@@ -66,6 +85,7 @@ func (d *derived) run(sweep time.Duration) {
 	for {
 		select {
 		case <-d.s.ctx.Done():
+			d.s.ws.Store().OnChange(nil)
 			return
 		case <-d.wake:
 			time.Sleep(max(derivedSettle, derivedMinInterval-time.Since(last)))
@@ -101,6 +121,20 @@ func (d *derived) flush(ctx context.Context) error {
 }
 
 func (d *derived) publish(ctx context.Context) activity {
+	d.mu.Lock()
+	configDue, commandsDue := d.configDue, d.commandsDue
+	d.configDue, d.commandsDue = false, false
+	d.mu.Unlock()
+	if configDue {
+		d.emit(api.EventConfigChanged, api.ScopeProject, "config", d.s.configProjection())
+	}
+	if commandsDue {
+		if cmds, err := d.s.commands(); err != nil {
+			slog.Warn("Failed to read commands for the api journal", "error", err)
+		} else {
+			d.emit(api.EventCommandsChanged, api.ScopeProject, "commands", cmds)
+		}
+	}
 	d.publishQuestions(ctx)
 	d.emit(api.EventInstanceChanged, api.ScopeGlobal, "instance", d.s.instance())
 	d.publishLeads(ctx)

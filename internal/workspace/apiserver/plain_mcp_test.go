@@ -133,5 +133,5 @@ func TestMCPToggleRebuildsAndPublishesTheConfig(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Empty(t, res.RebuildError)
-	until(t, events, func(ev api.Event) bool { return ev.Type == api.EventConfigChanged })
+	until(t, events, func(ev api.Event) bool { return ev.Type == api.EventMCPChanged })
 }

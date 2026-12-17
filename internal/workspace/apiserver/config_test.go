@@ -486,3 +486,21 @@ func TestProviderTestTriesTheFirstKnownProvider(t *testing.T) {
 
 	require.NoError(t, err)
 }
+
+func TestAModelChosenInTheServingWindowReachesClients(t *testing.T) {
+	h := start(t, false)
+	events := stream(t, h.client("gui"), []string{api.ScopeProject}, "")
+	large := h.f.Config.Config().Models[config.SelectedModelTypeLarge]
+	large.ReasoningEffort = "high"
+
+	require.NoError(t, h.f.Config.UpdatePreferredModel(config.ScopeGlobal, config.SelectedModelTypeLarge, large))
+
+	until(t, events, func(ev api.Event) bool {
+		if ev.Type != api.EventConfigChanged {
+			return false
+		}
+		var c api.Config
+		require.NoError(t, json.Unmarshal(ev.Data, &c))
+		return c.Models[string(config.SelectedModelTypeLarge)].ReasoningEffort == "high"
+	})
+}

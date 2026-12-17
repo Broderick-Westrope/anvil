@@ -208,14 +208,18 @@ func (s *Server) configWritten(ctx context.Context, rebuild bool) api.ConfigWrit
 			res.RebuildError = err.Error()
 		}
 	}
-	res.Config = s.publishConfig()
+	res.Config = s.publishConfig(ctx)
 	return res
 }
 
-func (s *Server) publishConfig() api.Config {
-	c := s.configProjection()
-	s.rec.record(api.EventConfigChanged, api.ClassState, api.ScopeProject, "config", c)
-	return c
+// publishConfig publishes config and commands before returning, so the
+// write's cursor covers them, and returns the config.
+func (s *Server) publishConfig(ctx context.Context) api.Config {
+	s.derived.pokeConfig()
+	if err := s.derived.flush(ctx); err != nil {
+		slog.Warn("Failed to publish config before returning", "error", err)
+	}
+	return s.configProjection()
 }
 
 func (s *Server) configGet(context.Context, *callContext, empty) (api.Config, error) {
@@ -292,10 +296,7 @@ func (s *Server) configReload(ctx context.Context, _ *callContext, _ empty) (api
 	for _, w := range r.PluginWarnings {
 		report.Warnings = append(report.Warnings, api.PluginWarning{Path: w.Path, Error: errString(w.Err)})
 	}
-	s.publishConfig()
-	if r.PluginsErr == nil && !r.PluginsSkipped && !r.PluginsBusy {
-		s.publishCommands()
-	}
+	s.publishConfig(ctx)
 	return report, nil
 }
 
@@ -334,15 +335,6 @@ func (s *Server) commands() ([]api.Command, error) {
 		return nil, err
 	}
 	return apiconv.Commands(custom, mcp.PromptCommands()), nil
-}
-
-func (s *Server) publishCommands() {
-	cmds, err := s.commands()
-	if err != nil {
-		slog.Warn("Failed to read commands for the api journal", "error", err)
-		return
-	}
-	s.rec.record(api.EventCommandsChanged, api.ClassState, api.ScopeProject, "commands", cmds)
 }
 
 func (s *Server) configProjection() api.Config {

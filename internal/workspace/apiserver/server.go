@@ -78,6 +78,9 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 	s.derived = newDerived(s)
 	s.changes = newLeadChanges(s)
 	s.rec.onDerived = s.derived.poke
+	s.rec.onCommands = s.derived.pokeCommands
+	// Config changed by the serving window's own TUI reaches clients too.
+	ws.Store().OnChange(func() { s.derived.pokeConfig() })
 	s.rec.onBusy = s.turns.setBusy
 	s.rec.attach(s.app)
 	s.observeState()
