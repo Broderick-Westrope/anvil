@@ -21,7 +21,7 @@ func leadOwningRepo(t *testing.T, h *harness) (string, string, string) {
 	t.Helper()
 	chiefID, leadID := chiefWithLead(t, h)
 	repo := t.TempDir()
-	out, err := exec.Command("git", "-C", repo, "init", "-q", "-b", "feat/r").CombinedOutput()
+	out, err := exec.CommandContext(t.Context(), "git", "-C", repo, "init", "-q", "-b", "feat/r").CombinedOutput()
 	require.NoError(t, err, string(out))
 	file := filepath.Join(repo, "r.go")
 	require.NoError(t, os.WriteFile(file, []byte("package r\n"), 0o644))

@@ -19,7 +19,7 @@ func TestALeadsChangesComeFromTheFilesItWrote(t *testing.T) {
 	h := start(t, false)
 	_, leadID := chiefWithLead(t, h)
 	repo := t.TempDir()
-	out, err := exec.Command("git", "-C", repo, "init", "-q", "-b", "feat/y").CombinedOutput()
+	out, err := exec.CommandContext(t.Context(), "git", "-C", repo, "init", "-q", "-b", "feat/y").CombinedOutput()
 	require.NoError(t, err, string(out))
 	file := filepath.Join(repo, "new.go")
 	require.NoError(t, os.WriteFile(file, []byte("package y\n"), 0o644))
@@ -29,7 +29,7 @@ func TestALeadsChangesComeFromTheFilesItWrote(t *testing.T) {
 		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "w1", Name: tools.WriteToolName, Input: string(input), Finished: true}},
 	})
 	require.NoError(t, err)
-	require.Equal(t, []string{file}, apiserver.WrittenFiles(h.s, t.Context(), leadID))
+	require.Equal(t, []string{file}, apiserver.WrittenFiles(t.Context(), h.s, leadID))
 	c := h.client("gui")
 	var before []api.Lead
 	_, err = c.Call(t.Context(), "lead.list", nil, &before)

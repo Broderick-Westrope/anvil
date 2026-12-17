@@ -31,7 +31,7 @@ func HoldCount(s *Server) int {
 }
 
 // WrittenFiles returns the files file tools wrote in sessionID's tree.
-func WrittenFiles(s *Server, ctx context.Context, sessionID string) []string {
+func WrittenFiles(ctx context.Context, s *Server, sessionID string) []string {
 	return s.writtenFiles(ctx, sessionID)
 }
 
