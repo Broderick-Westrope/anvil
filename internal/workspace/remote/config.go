@@ -113,3 +113,34 @@ func (r attachedResolver) ResolveValue(value string) (string, error) {
 	}
 	return value, nil
 }
+
+// wireScopes names each config scope on the wire.
+var wireScopes = map[config.Scope]string{config.ScopeGlobal: "global", config.ScopeWorkspace: "workspace"}
+
+// configWrite makes a config write and takes the config in its result,
+// keeping the result's rebuild error for UpdateAgentModel. The result
+// carries the config, so it doesn't wait for the stream.
+func (w *Workspace) configWrite(method string, params any) error {
+	var res api.ConfigWriteResult
+	if _, err := w.c.Call(context.Background(), method, params, &res); err != nil {
+		return err
+	}
+	st := w.configState()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.cfg = attachedConfig(res.Config)
+	st.rebuildErr = errorOf(res.RebuildError)
+	return nil
+}
+
+func (w *Workspace) SetConfigField(scope config.Scope, key string, value any) error {
+	return w.configWrite("config.set", map[string]any{"scope": wireScopes[scope], "key": key, "value": value})
+}
+
+func (w *Workspace) SetCompactMode(scope config.Scope, enabled bool) error {
+	return w.SetConfigField(scope, "options.tui.compact_mode", enabled)
+}
+
+func (w *Workspace) SetTransparentBackground(scope config.Scope, enabled bool) error {
+	return w.SetConfigField(scope, "options.tui.transparent", enabled)
+}

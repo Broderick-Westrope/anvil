@@ -111,3 +111,107 @@ func mcpNames(cfg *config.Config) []string {
 	}
 	return names
 }
+
+func TestConfigSetRefusesKeysOffTheAllowList(t *testing.T) {
+	h := start(t, false)
+	keys := map[string]string{
+		"provider credential":   "providers.anthropic.api_key",
+		"provider headers":      "providers.anthropic.extra_headers",
+		"other option":          "options.debug",
+		"dotted provider ID":    "providers.a.b.auth_mode",
+		"wildcard provider ID":  "providers.*.auth_mode",
+		"unknown model type":    "recent_models.huge",
+		"mcp headers":           "mcp.svc.headers",
+		"selected model":        "models.large",
+		"whole recent models":   "recent_models",
+		"prefix of allowed key": "options.tui",
+		"suffix of allowed key": "options.tui.mouse.extra",
+		"empty":                 "",
+	}
+	for name, key := range keys {
+		t.Run(name, func(t *testing.T) {
+			_, err := h.client("tui").Call(t.Context(), "config.set", map[string]any{"scope": "global", "key": key, "value": true}, nil)
+			requireReason(t, err, api.ReasonForbidden)
+		})
+	}
+}
+
+func TestConfigSetRefusesValuesOfTheWrongType(t *testing.T) {
+	h := start(t, false)
+	cases := map[string]struct {
+		key   string
+		value any
+	}{
+		"bool as string":    {key: "options.tui.mouse", value: "yes"},
+		"bool as null":      {key: "options.disable_notifications", value: nil},
+		"unknown auth mode": {key: "providers.anthropic.auth_mode", value: "password"},
+		"auth mode as bool": {key: "providers.anthropic.auth_mode", value: true},
+		"models as string":  {key: "recent_models.large", value: "x"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := h.client("tui").Call(t.Context(), "config.set", map[string]any{"scope": "global", "key": tc.key, "value": tc.value}, nil)
+			requireReason(t, err, api.ReasonBadRequest)
+		})
+	}
+}
+
+func TestConfigSetRefusesAnUnknownScope(t *testing.T) {
+	h := start(t, false)
+
+	_, err := h.client("tui").Call(t.Context(), "config.set", map[string]any{"scope": "everywhere", "key": "options.tui.mouse", "value": true}, nil)
+
+	requireReason(t, err, api.ReasonBadRequest)
+}
+
+func TestConfigSetWritesAndPublishesConfigChanged(t *testing.T) {
+	h := start(t, false)
+	c := h.client("tui")
+	events := stream(t, c, []string{api.ScopeProject}, "")
+
+	var res api.ConfigWriteResult
+	_, err := c.Call(t.Context(), "config.set", map[string]any{"scope": "global", "key": "options.tui.mouse", "value": false}, &res)
+	require.NoError(t, err)
+
+	require.NotNil(t, res.Config.Options.TUI.Mouse)
+	require.False(t, *res.Config.Options.TUI.Mouse)
+	require.False(t, *h.f.Config.Config().Options.TUI.Mouse)
+	got := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventConfigChanged })
+	ev := got[len(got)-1]
+	require.Equal(t, "config", ev.Key)
+	require.Equal(t, api.ClassState, ev.Class)
+	var published api.Config
+	require.NoError(t, json.Unmarshal(ev.Data, &published))
+	require.False(t, *published.Options.TUI.Mouse)
+}
+
+func TestConfigWritesNeedAPerson(t *testing.T) {
+	h := start(t, true)
+	methods := []string{"config.set", "provider.has_key"}
+	for _, m := range methods {
+		t.Run(m, func(t *testing.T) {
+			_, err := h.client("agent").Call(t.Context(), m, map[string]any{}, nil)
+			requireReason(t, err, api.ReasonForbidden)
+		})
+	}
+}
+
+func TestAttachedConfigWritesReachTheServer(t *testing.T) {
+	h := start(t, false)
+	w := attach(t, h)
+	recent := []config.SelectedModel{{Provider: "anthropic", Model: "claude-local", Think: true}}
+
+	require.NoError(t, w.SetCompactMode(config.ScopeGlobal, true))
+	require.NoError(t, w.SetTransparentBackground(config.ScopeGlobal, true))
+	require.NoError(t, w.SetConfigField(config.ScopeGlobal, "options.disable_notifications", true))
+	require.NoError(t, w.SetConfigField(config.ScopeGlobal, "recent_models.large", recent))
+
+	for _, cfg := range []*config.Config{w.Config(), h.f.Config.Config()} {
+		require.True(t, cfg.Options.TUI.CompactMode)
+		require.True(t, *cfg.Options.TUI.Transparent)
+		require.True(t, cfg.Options.DisableNotifications)
+		require.Equal(t, recent, cfg.RecentModels[config.SelectedModelTypeLarge])
+	}
+	requireReason(t, w.SetConfigField(config.ScopeGlobal, "options.debug", true), api.ReasonForbidden)
+	require.Empty(t, w.NotCarried())
+}

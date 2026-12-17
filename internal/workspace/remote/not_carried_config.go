@@ -32,24 +32,9 @@ func (w *Workspace) UpdatePreferredModel(_ config.Scope, _ config.SelectedModelT
 	return errNotCarried("UpdatePreferredModel")
 }
 
-func (w *Workspace) SetCompactMode(_ config.Scope, _ bool) error {
-	w.missing("SetCompactMode")
-	return errNotCarried("SetCompactMode")
-}
-
-func (w *Workspace) SetTransparentBackground(_ config.Scope, _ bool) error {
-	w.missing("SetTransparentBackground")
-	return errNotCarried("SetTransparentBackground")
-}
-
 func (w *Workspace) SetProviderAPIKey(_ config.Scope, _ string, _ any) error {
 	w.missing("SetProviderAPIKey")
 	return errNotCarried("SetProviderAPIKey")
-}
-
-func (w *Workspace) SetConfigField(_ config.Scope, _ string, _ any) error {
-	w.missing("SetConfigField")
-	return errNotCarried("SetConfigField")
 }
 
 func (w *Workspace) RemoveConfigField(_ config.Scope, _ string) error {
