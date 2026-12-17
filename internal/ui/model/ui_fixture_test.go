@@ -145,8 +145,10 @@ type uiTestWorkspace struct {
 	// skillStates and builtin are the workspace's skills.
 	skillStates []*skills.SkillState
 	builtin     []*skills.Skill
-	// lsp are the workspace's LSP clients.
-	lsp map[string]workspace.LSPClientInfo
+	// lsp are the workspace's LSP clients, and resources its MCP
+	// resources.
+	lsp       map[string]workspace.LSPClientInfo
+	resources []workspace.MCPResource
 	// active are the active skills by name.
 	active map[string]*skills.Skill
 	// chief is the chief session this process holds, or "".
@@ -193,6 +195,7 @@ func (w *uiTestWorkspace) CustomCommands() ([]commands.CustomCommand, error) {
 }
 
 func (w *uiTestWorkspace) MCPPromptCommands() []commands.MCPPrompt { return w.prompts }
+func (w *uiTestWorkspace) MCPResources() []workspace.MCPResource   { return w.resources }
 func (w *uiTestWorkspace) BuiltinSkills() []*skills.Skill          { return w.builtin }
 
 func (*uiTestWorkspace) ParseAgentToolSessionID(string) (string, string, bool) {

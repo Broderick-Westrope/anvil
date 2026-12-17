@@ -10,9 +10,9 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
 	"github.com/Broderick-Westrope/anvil/internal/fsext"
 	"github.com/Broderick-Westrope/anvil/internal/ui/list"
+	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/exp/ordered"
 )
@@ -142,8 +142,9 @@ func (c *Completions) KeyMap() KeyMap {
 	return c.keyMap
 }
 
-// Open opens the completions with file items from the filesystem.
-func (c *Completions) Open(depth, limit int) tea.Cmd {
+// Open opens the completions with file items from the filesystem and the
+// MCP resources listResources returns.
+func (c *Completions) Open(depth, limit int, listResources func() []workspace.MCPResource) tea.Cmd {
 	return func() tea.Msg {
 		var msg CompletionItemsLoadedMsg
 		var wg sync.WaitGroup
@@ -151,7 +152,7 @@ func (c *Completions) Open(depth, limit int) tea.Cmd {
 			msg.Files = loadFiles(depth, limit)
 		})
 		wg.Go(func() {
-			msg.Resources = loadMCPResources()
+			msg.Resources = loadMCPResources(listResources)
 		})
 		wg.Wait()
 		return msg
@@ -418,17 +419,15 @@ func loadFiles(depth, limit int) []FileCompletionValue {
 	return result
 }
 
-func loadMCPResources() []ResourceCompletionValue {
+func loadMCPResources(listResources func() []workspace.MCPResource) []ResourceCompletionValue {
 	var resources []ResourceCompletionValue
-	for mcpName, mcpResources := range mcp.Resources() {
-		for _, r := range mcpResources {
-			resources = append(resources, ResourceCompletionValue{
-				MCPName:  mcpName,
-				URI:      r.URI,
-				Title:    r.Name,
-				MIMEType: r.MIMEType,
-			})
-		}
+	for _, r := range listResources() {
+		resources = append(resources, ResourceCompletionValue{
+			MCPName:  r.Server,
+			URI:      r.URI,
+			Title:    r.Name,
+			MIMEType: r.MIMEType,
+		})
 	}
 	return resources
 }
