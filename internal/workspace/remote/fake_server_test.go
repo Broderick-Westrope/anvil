@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -49,6 +50,14 @@ func (r *logRecorder) Handle(_ context.Context, rec slog.Record) error {
 func (r *logRecorder) WithAttrs([]slog.Attr) slog.Handler { return r }
 
 func (r *logRecorder) WithGroup(string) slog.Handler { return r }
+
+var uniqueSeq atomic.Int64
+
+// unique returns a value no other test, or other run of this one, uses.
+func unique(t *testing.T) string {
+	t.Helper()
+	return fmt.Sprintf("%s#%d", t.Name(), uniqueSeq.Add(1))
+}
 
 // warnings returns the messages of the warnings logged with key set to
 // value; tests pass a value unique to them, as they run in parallel.
@@ -131,6 +140,15 @@ func (f *fakeServer) fail(method, message string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.errs[method] = &api.Error{Reason: api.ReasonInternal, Message: message}
+}
+
+// respondAt makes method answer with cursor seq, and run after once it has
+// answered, as a server whose events reach the stream late.
+func (f *fakeServer) respondAt(method, seq string, after func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.seqs[method] = seq
+	f.after[method] = after
 }
 
 // publish appends events to the stream, numbering them in order.
@@ -274,7 +292,7 @@ func stream(t *testing.T, w *remote.Workspace) <-chan tea.Msg {
 		select {
 		case err := <-done:
 			require.ErrorIs(t, err, context.Canceled)
-		case <-time.After(5 * time.Second):
+		case <-time.After(time.Second):
 			t.Error("Stream didn't return after its context ended")
 		}
 	})
