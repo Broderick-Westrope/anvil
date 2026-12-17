@@ -143,6 +143,13 @@ func (f *fakeServer) fail(method, message string) {
 	f.errs[method] = &api.Error{Reason: api.ReasonInternal, Message: message}
 }
 
+// heal makes method answer without an error again.
+func (f *fakeServer) heal(method string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.errs, method)
+}
+
 // respondAt makes method answer with cursor seq, and run after once it has
 // answered, as a server whose events reach the stream late.
 // stall makes calls to method hang until the caller gives up.

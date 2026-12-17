@@ -194,9 +194,9 @@ func TestTakeReturnedSteersAcksOnlyThisWindowsSteers(t *testing.T) {
 	f.publish(t, api.SessionScope("root"), api.EventReturnedSteersChanged, api.ReturnedSteers{
 		RootSessionID: "root",
 		Items: []api.SteersReturned{
-			{ID: "mine", RootSessionID: "root", Steers: []string{"hi"}, Client: "tui"},
 			{Client: "tui"},
 			{ID: "theirs", Client: "other"},
+			{ID: "mine", RootSessionID: "root", Steers: []string{"hi"}, Client: "tui"},
 		},
 	})
 	settle(t, w)
@@ -386,4 +386,19 @@ func TestAStalledReadGivesUpInsteadOfFreezingTheTUI(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("a read the TUI makes from Update must have a deadline")
 	}
+}
+
+func TestAFailedQueueReadIsEmptyAndReadAgainNextTime(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.result("queue.get", api.Queue{SessionID: "s", Paused: true, Items: []api.QueuedItem{{ID: "q1"}}})
+	f.fail("queue.get", "down")
+	w := attach(t, f)
+
+	require.Zero(t, w.AgentQueuedPrompts("s"))
+	require.False(t, w.AgentQueuePaused("s"))
+
+	f.heal("queue.get")
+	require.Equal(t, 1, w.AgentQueuedPrompts("s"), "a failed read isn't kept as the session's queue")
+	require.True(t, w.AgentQueuePaused("s"))
 }
