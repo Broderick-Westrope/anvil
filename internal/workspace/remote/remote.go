@@ -266,7 +266,7 @@ func (w *Workspace) apply(ctx context.Context, ev api.Event) []tea.Msg {
 		}
 		w.mu.Unlock()
 		return []tea.Msg{pubsub.Event[permission.PermissionNotification]{Type: pubsub.CreatedEvent, Payload: permission.PermissionNotification{
-			ToolCallID: r.ToolCallID, Granted: r.Granted, Denied: r.Denied, Reason: r.Reason,
+			ToolCallID: r.ToolCallID, RequestID: r.RequestID, Granted: r.Granted, Denied: r.Denied, Reason: r.Reason,
 		}}}
 	case api.EventConfigChanged:
 		return w.applyConfig(ev)

@@ -305,6 +305,9 @@ func NewPermissions(com *common.Common, perm permission.PermissionRequest, opts 
 }
 
 // Calculate usable content width (dialog border + horizontal padding).
+// RequestID is the prompt the dialog asks about.
+func (p *Permissions) RequestID() string { return p.permission.ID }
+
 func (p *Permissions) calculateContentWidth(width int) int {
 	t := p.com.Styles
 	const dialogHorizontalPadding = 2
