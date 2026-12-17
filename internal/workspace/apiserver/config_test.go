@@ -12,6 +12,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/oauth"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/remote"
 	"github.com/stretchr/testify/require"
 )
@@ -520,4 +521,53 @@ func TestProviderTestRunsTheKeyCommandOnce(t *testing.T) {
 	got, err := os.ReadFile(runs)
 	require.NoError(t, err)
 	require.Equal(t, "x\n", string(got), "a key command such as a password manager's runs once per test")
+}
+
+// A config write's cursor covers the config.changed it caused, so a client
+// that waits for the cursor has the new config.
+func TestAConfigWritesCursorCoversItsConfigChanged(t *testing.T) {
+	tests := map[string]struct {
+		write   func(t *testing.T, c *apiclient.Client) string
+		changed func(api.Config) bool
+	}{
+		"config.set": {
+			write: func(t *testing.T, c *apiclient.Client) string {
+				cursor, err := c.Call(t.Context(), "config.set", map[string]any{"scope": "global", "key": "options.tui.mouse", "value": false}, nil)
+				require.NoError(t, err)
+				return cursor
+			},
+			changed: func(c api.Config) bool { return c.Options.TUI.Mouse != nil && !*c.Options.TUI.Mouse },
+		},
+		"config.reload": {
+			write: func(t *testing.T, c *apiclient.Client) string {
+				require.NoError(t, os.WriteFile(config.GlobalConfigData(), []byte(`{"options":{"tui":{"compact_mode":true}}}`), 0o600))
+				cursor, err := c.Call(t.Context(), "config.reload", nil, nil)
+				require.NoError(t, err)
+				return cursor
+			},
+			changed: func(c api.Config) bool { return c.Options.TUI.CompactMode },
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := start(t, false)
+			c := h.client("tui")
+			events := stream(t, c, []string{api.ScopeProject}, "")
+			until(t, events, func(ev api.Event) bool { return ev.Type == api.EventSnapshot })
+
+			cursor := tc.write(t, c)
+
+			got := until(t, events, func(ev api.Event) bool { return seqOf(t, ev.Seq) >= seqOf(t, cursor) })
+			seen := false
+			for _, ev := range got {
+				if ev.Type != api.EventConfigChanged {
+					continue
+				}
+				var published api.Config
+				require.NoError(t, json.Unmarshal(ev.Data, &published))
+				seen = seen || tc.changed(published)
+			}
+			require.True(t, seen, "the write's cursor covers the config it changed")
+		})
+	}
 }

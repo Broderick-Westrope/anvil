@@ -211,8 +211,9 @@ func (s *Server) configWritten(ctx context.Context, rebuild bool) api.ConfigWrit
 	return res
 }
 
-// publishConfig publishes config and commands before returning, so the
-// write's cursor covers them, and returns the config.
+// publishConfig publishes config before returning, so the write's cursor
+// covers it, and returns the config. Commands aren't covered: they follow
+// the skills event a plugin reload publishes.
 func (s *Server) publishConfig(ctx context.Context) api.Config {
 	s.derived.pokeConfig()
 	// Flush fails only once the caller or the server is gone, and the write
