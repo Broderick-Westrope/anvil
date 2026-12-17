@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -54,8 +55,9 @@ func run(ctx context.Context, dir, name string, args ...string) (string, error) 
 	return strings.TrimSpace(string(out)), nil
 }
 
+// read is best effort: a file git couldn't place is left out.
 func (r changeReader) read(ctx context.Context, files []string) []api.LeadChange {
-	byWorktree := r.worktrees(ctx, files)
+	byWorktree, _ := r.worktrees(ctx, files)
 	var worktrees []string
 	for top := range byWorktree {
 		worktrees = append(worktrees, top)
@@ -70,14 +72,22 @@ func (r changeReader) read(ctx context.Context, files []string) []api.LeadChange
 	return out
 }
 
-func (r changeReader) worktrees(ctx context.Context, files []string) map[string][]string {
+// worktrees groups files by the git worktree each lies in, as paths
+// relative to its toplevel, leaving out files in no repo. The error joins
+// every directory git couldn't place; the files there are left out too.
+func (r changeReader) worktrees(ctx context.Context, files []string) (map[string][]string, error) {
 	byWorktree := map[string][]string{}
 	tops := map[string]string{}
+	var errs []error
 	for _, f := range files {
 		dir := existingDir(f)
 		top, ok := tops[dir]
 		if !ok {
-			top = r.toplevel(ctx, dir)
+			var err error
+			top, err = r.toplevel(ctx, dir)
+			if err != nil {
+				errs = append(errs, err)
+			}
 			tops[dir] = top
 		}
 		if top == "" {
@@ -91,7 +101,7 @@ func (r changeReader) worktrees(ctx context.Context, files []string) map[string]
 			byWorktree[top] = append(byWorktree[top], rel)
 		}
 	}
-	return byWorktree
+	return byWorktree, errors.Join(errs...)
 }
 
 func existingDir(path string) string {
@@ -108,16 +118,21 @@ func existingDir(path string) string {
 	}
 }
 
-func (r changeReader) toplevel(ctx context.Context, dir string) string {
+// toplevel returns the toplevel of the worktree dir lies in, "" when it
+// lies in no repo, and an error when git couldn't tell.
+func (r changeReader) toplevel(ctx context.Context, dir string) (string, error) {
 	top, err := r.git(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return ""
+		if strings.Contains(err.Error(), "not a git repository") {
+			return "", nil
+		}
+		return "", fmt.Errorf("find the worktree of %s: %w", dir, err)
 	}
-	top, err = filepath.EvalSymlinks(top)
+	resolved, err := filepath.EvalSymlinks(top)
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("find the worktree of %s: %w", dir, err)
 	}
-	return top
+	return resolved, nil
 }
 
 func resolvedPath(path string) string {

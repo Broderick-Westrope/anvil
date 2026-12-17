@@ -394,3 +394,38 @@ func TestUntrackedFilesThatArentRegularAreNotRead(t *testing.T) {
 
 	require.Equal(t, []api.ChangedFile{{Path: "kept.txt", Added: 1}}, got[0].Files)
 }
+
+// Review routing must not guess, so a directory git couldn't place is an
+// error, while a file in no repo simply lies in no worktree.
+func TestWorktreesReportDirectoriesGitCouldntPlace(t *testing.T) {
+	t.Parallel()
+	failing := func(err error) func(context.Context, string, ...string) (string, error) {
+		return func(context.Context, string, ...string) (string, error) { return "", err }
+	}
+	tests := map[string]struct {
+		git     func(context.Context, string, ...string) (string, error)
+		wantErr string
+	}{
+		"outside any repo": {git: failing(errors.New("git rev-parse: exit status 128: fatal: not a git repository"))},
+		"git failed":       {git: failing(errors.New("git rev-parse: signal: killed")), wantErr: "find the worktree of"},
+		"an unresolvable toplevel": {
+			git:     func(context.Context, string, ...string) (string, error) { return "/no/such/toplevel", nil },
+			wantErr: "find the worktree of",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := changeReader{git: tc.git, gh: noPR}
+
+			got, err := r.worktrees(t.Context(), []string{filepath.Join(t.TempDir(), "a.go")})
+
+			require.Empty(t, got)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantErr)
+			}
+		})
+	}
+}

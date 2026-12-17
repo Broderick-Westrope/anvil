@@ -214,3 +214,33 @@ func TestAReviewOfAWorktreeGitCantReadIsAnErrorNotNoOwner(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	require.NotEqual(t, api.ReasonNotOwner, apiErr.Reason, "not_owner would send the CLI on to another chief")
 }
+
+// A linked worktree nested inside a repo is a worktree of its own, so a
+// lead that wrote only there doesn't own a review of the outer repo.
+func TestALeadThatWroteInANestedWorktreeDoesntOwnTheOuterRepo(t *testing.T) {
+	h := startChief(t)
+	_, leadID := chiefWithLead(t, h)
+	repo := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	git("init", "-q", "-b", "feat/r")
+	git("commit", "-q", "--allow-empty", "-m", "seed")
+	nested := filepath.Join(repo, ".worktrees", "y")
+	git("worktree", "add", "-q", nested, "-b", "other")
+	file := filepath.Join(nested, "r.go")
+	require.NoError(t, os.WriteFile(file, []byte("package r\n"), 0o644))
+	input, err := json.Marshal(map[string]string{"file_path": file})
+	require.NoError(t, err)
+	_, err = h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "w1", Name: tools.WriteToolName, Input: string(input), Finished: true}},
+	})
+	require.NoError(t, err)
+
+	_, err = h.client("revu").Call(t.Context(), "review.submit", review(repo, "feat/r", true), nil)
+
+	requireReason(t, err, api.ReasonNotOwner)
+}
