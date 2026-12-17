@@ -386,6 +386,7 @@ func (w *Workspace) applySnapshot(ev api.Event) {
 			w.steps[b.SessionID] = b.RunningStepMessageID
 		}
 	}
+	w.forgetAckedSteers()
 }
 
 // applyMessage turns message events into the full-message updates the TUI

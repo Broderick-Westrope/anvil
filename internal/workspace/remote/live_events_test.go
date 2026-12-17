@@ -402,3 +402,24 @@ func TestAFailedQueueReadIsEmptyAndReadAgainNextTime(t *testing.T) {
 	require.Equal(t, 1, w.AgentQueuedPrompts("s"), "a failed read isn't kept as the session's queue")
 	require.True(t, w.AgentQueuePaused("s"))
 }
+
+// A resync snapshot that no longer lists a taken steer means the server
+// acked it, so the window forgets it, as it does on a returned-steers event.
+func TestAResyncForgetsTakenSteersTheServerNoLongerHolds(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	stream(t, w)
+	mine := api.SteersReturned{ID: "mine", RootSessionID: "root", Steers: []string{"hi"}, Client: "tui"}
+	f.publish(t, api.SessionScope("root"), api.EventReturnedSteersChanged, api.ReturnedSteers{RootSessionID: "root", Items: []api.SteersReturned{mine}})
+	settle(t, w)
+	require.Len(t, w.AgentTakeReturnedSteers("root"), 1)
+
+	f.publish(t, api.ScopeGlobal, api.EventSnapshot, api.Snapshot{Scopes: map[string]api.ScopeSnapshot{api.ScopeSessionPrefix + "*": {}}})
+	f.publish(t, api.ScopeGlobal, api.EventSnapshot, api.Snapshot{Scopes: map[string]api.ScopeSnapshot{
+		api.ScopeSessionPrefix + "*": {ReturnedSteers: []api.ReturnedSteers{{RootSessionID: "root", Items: []api.SteersReturned{mine}}}},
+	}})
+	settle(t, w)
+
+	require.Len(t, w.AgentTakeReturnedSteers("root"), 1, "a steer returned again after the resync is handed back again")
+}
