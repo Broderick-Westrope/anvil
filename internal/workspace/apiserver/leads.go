@@ -54,6 +54,8 @@ func (s *Server) leadMethods() map[string]method {
 		"lead.message":     {fn: handle(s.leadMessage), mutates: true},
 		"lead.close":       {fn: handle(s.leadClose), mutates: true},
 		"question.answer":  {fn: handle(s.questionAnswer), mutates: true},
+		"question.list":    {fn: handle(s.questionList), agentAllowed: true},
+		"usage.summary":    {fn: handle(s.usageSummary), agentAllowed: true},
 	}
 }
 
@@ -148,4 +150,57 @@ func (s *Server) questionAnswer(ctx context.Context, _ *callContext, p questionA
 		return questionAnswerResult{}, endpointError(err)
 	}
 	return questionAnswerResult{AnswerSentAt: sentAt}, nil
+}
+
+type (
+	questionListParams struct {
+		ChiefSessionID string `json:"chief_session_id"`
+		State          string `json:"state"`
+		ChiefVerdict   string `json:"chief_verdict"`
+		Since          int64  `json:"since"`
+		Limit          int    `json:"limit"`
+	}
+	usageParams struct {
+		From           int64  `json:"from"`
+		To             int64  `json:"to"`
+		ChiefSessionID string `json:"chief_session_id"`
+	}
+)
+
+// questionList reads a chief's questions, newest first, from the shared
+// database; with no chief named, this process's.
+func (s *Server) questionList(ctx context.Context, _ *callContext, p questionListParams) ([]api.Question, error) {
+	chief := p.ChiefSessionID
+	if chief == "" {
+		chief = s.ws.ChiefSessionID()
+	}
+	if chief == "" {
+		return nil, &api.Error{Reason: api.ReasonBadRequest, Message: "name a chief_session_id; this process holds no chief"}
+	}
+	if p.Limit <= 0 {
+		return nil, &api.Error{Reason: api.ReasonBadRequest, Message: "limit must be positive"}
+	}
+	qs, err := s.app.Sessions.ListQuestions(ctx, session.QuestionFilter{
+		ChiefSessionID: chief, State: session.QuestionState(p.State), ChiefVerdict: session.ChiefVerdict(p.ChiefVerdict),
+		Since: p.Since, Limit: p.Limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.Question, 0, len(qs))
+	for _, q := range qs {
+		out = append(out, apiconv.Question(q))
+	}
+	return out, nil
+}
+
+func (s *Server) usageSummary(ctx context.Context, _ *callContext, p usageParams) (api.UsageSummary, error) {
+	u, err := s.app.Sessions.UsageSummary(ctx, p.From, p.To, p.ChiefSessionID)
+	if errors.Is(err, session.ErrUsageRange) {
+		return api.UsageSummary{}, &api.Error{Reason: api.ReasonBadRequest, Message: err.Error()}
+	}
+	if err != nil {
+		return api.UsageSummary{}, err
+	}
+	return apiconv.UsageSummary(u), nil
 }

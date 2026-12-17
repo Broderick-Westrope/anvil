@@ -112,6 +112,39 @@ type Question struct {
 	ResolvedAt   int64  `json:"resolved_at,omitempty"`
 	Handle       string `json:"handle,omitempty"`
 	LeadTitle    string `json:"lead_title,omitempty"`
+	// Chief is the chief's first action on the question, absent until it
+	// takes one.
+	Chief *ChiefVerdict `json:"chief,omitempty"`
+}
+
+// ChiefVerdict is the chief's first action on a question and its reason.
+type ChiefVerdict struct {
+	// Verdict is answered, proposed or dismissed.
+	Verdict string `json:"verdict"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// UsageSummary is cost from step usage over [From, To), Unix ms, by chief
+// and by lead.
+type UsageSummary struct {
+	From   int64        `json:"from"`
+	To     int64        `json:"to"`
+	Chiefs []ChiefUsage `json:"chiefs"`
+}
+
+// ChiefUsage is one chief's cost: Cost is everything under it, OwnCost its
+// own session and its subagents that aren't leads.
+type ChiefUsage struct {
+	ChiefSessionID string      `json:"chief_session_id"`
+	Cost           float64     `json:"cost"`
+	OwnCost        float64     `json:"own_cost"`
+	Leads          []LeadUsage `json:"leads"`
+}
+
+// LeadUsage is one lead's cost, its subagents' included.
+type LeadUsage struct {
+	SessionID string  `json:"session_id"`
+	Cost      float64 `json:"cost"`
 }
 
 // EventLeadChanged is the type of a Lead state event.
@@ -123,6 +156,8 @@ type Lead struct {
 	ChiefSessionID string `json:"chief_session_id"`
 	Handle         string `json:"handle"`
 	Title          string `json:"title"`
+	// Label is what the chief named the lead when it started it.
+	Label string `json:"label"`
 	// DisplayState is working, error, done, interrupted, idle or closed.
 	DisplayState string `json:"display_state"`
 	StateSince   int64  `json:"state_since"`
