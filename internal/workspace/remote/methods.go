@@ -419,10 +419,8 @@ func (w *Workspace) PermissionSetBouncerMode(mode permission.BouncerMode) {
 
 // -- Config, read from this host --
 
-func (w *Workspace) Config() *config.Config            { return w.store.Config() }
-func (w *Workspace) DiagramsEnabled() bool             { return w.store.DiagramsEnabled() }
-func (w *Workspace) WorkingDir() string                { return w.info.Instance.WorkingDir }
-func (w *Workspace) Resolver() config.VariableResolver { return w.store.Resolver() }
+func (w *Workspace) DiagramsEnabled() bool { return w.store.DiagramsEnabled() }
+func (w *Workspace) WorkingDir() string    { return w.info.Instance.WorkingDir }
 
 func (w *Workspace) Shutdown() {}
 

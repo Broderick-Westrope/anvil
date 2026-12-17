@@ -81,6 +81,8 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 	s.methods = s.registerMethods()
 	maps.Copy(s.methods, s.queueMethods())
 	maps.Copy(s.methods, s.leadMethods())
+	maps.Copy(s.methods, s.plainMethods())
+	maps.Copy(s.methods, s.configMethods())
 	go s.janitor(5 * time.Second)
 	go s.leads.run(leadSweep)
 	return s
