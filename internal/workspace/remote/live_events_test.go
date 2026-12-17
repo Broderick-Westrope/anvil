@@ -188,7 +188,6 @@ func TestReturnedSteersNudgeOnlyTheWindowThatSentThem(t *testing.T) {
 func TestTakeReturnedSteersAcksOnlyThisWindowsSteers(t *testing.T) {
 	t.Parallel()
 	f := newFakeServer(t)
-	f.result("steers.ack", []api.SteersReturned{{ID: "mine", RootSessionID: "root", Steers: []string{"hi"}}})
 	w := attach(t, f)
 	stream(t, w)
 	f.publish(t, api.SessionScope("root"), api.EventReturnedSteersChanged, api.ReturnedSteers{

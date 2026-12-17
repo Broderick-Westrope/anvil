@@ -307,8 +307,7 @@ func (w *Workspace) AgentTakeReturnedSteers(rootSessionID string) []agent.Subage
 	if len(ids) == 0 {
 		return nil
 	}
-	var taken []api.SteersReturned
-	if err := w.call(context.Background(), "steers.ack", map[string]any{"root_session_id": rootSessionID, "ids": ids}, &taken); err != nil {
+	if err := w.call(context.Background(), "steers.ack", map[string]any{"root_session_id": rootSessionID, "ids": ids}, nil); err != nil {
 		slog.Warn("Failed to ack returned steers; acking again on the next take", "root", rootSessionID, "error", err)
 	}
 	return apiconv.FromSteersReturned(fresh)
