@@ -2,6 +2,7 @@ package apiserver
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
@@ -40,7 +41,15 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 		case scope == api.ScopeGlobal:
 			info := s.info()
 			modes := s.modes()
-			out[scope] = api.ScopeSnapshot{Info: &info, Modes: &modes, PendingPermission: s.pendingPermission()}
+			snap := api.ScopeSnapshot{Info: &info, Modes: &modes, PendingPermission: s.pendingPermission()}
+			if chief := s.ws.ChiefSessionID(); chief != "" {
+				leads, err := s.leads.list(s.ctx, chief, false)
+				if err != nil {
+					slog.Warn("Failed to read the chief's leads for a snapshot", "error", err)
+				}
+				snap.Leads = leads
+			}
+			out[scope] = snap
 		case scope == api.ScopeProject:
 			out[scope] = api.ScopeSnapshot{}
 		case strings.HasPrefix(scope, api.ScopeSessionPrefix) && scope != api.ScopeSessionPrefix+"*":

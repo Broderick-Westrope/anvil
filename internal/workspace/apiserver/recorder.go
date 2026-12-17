@@ -31,6 +31,9 @@ const maxMessageMemos = 4096
 // taps run on the publisher's goroutine, so entries follow publish order.
 type recorder struct {
 	j *journal.Journal
+	// onLeads is told of changes that may change the chief's leads, with
+	// the question that changed, or 0.
+	onLeads func(questionID int64)
 
 	mu       sync.Mutex
 	messages map[string]messageMemo
@@ -104,7 +107,14 @@ func (r *recorder) record(typ string, class api.Class, scope, key string, data a
 	return r.j.Append(journal.Entry{Type: typ, Class: class, Scope: scope, Key: key, Data: raw})
 }
 
+func (r *recorder) leadsChanged(questionID int64) {
+	if r.onLeads != nil {
+		r.onLeads(questionID)
+	}
+}
+
 func (r *recorder) session(ev pubsub.Event[session.Session]) {
+	r.leadsChanged(0)
 	data := apiconv.Session(ev.Payload)
 	key := "session:" + ev.Payload.ID
 	switch ev.Type {
@@ -274,20 +284,22 @@ func (r *recorder) notification(ev pubsub.Event[notify.Notification]) {
 
 func (r *recorder) busy(ev pubsub.Event[agent.SessionBusyChanged]) {
 	b := ev.Payload
+	r.leadsChanged(0)
 	r.record(api.EventSessionBusy, api.ClassState, api.ScopeProject, "busy:"+b.SessionID,
 		api.SessionBusy{SessionID: b.SessionID, Busy: b.Busy})
 }
 
 func (r *recorder) subagentCall(ev pubsub.Event[agent.SubagentCallChanged]) {
 	c := ev.Payload
+	r.leadsChanged(0)
 	r.record(api.EventSubagentCallChanged, api.ClassState, api.ScopeProject, "call:"+c.CallID,
 		api.SubagentCallChanged{CallID: c.CallID, SessionID: c.SessionID, ParentID: c.ParentID, State: string(c.State)})
 }
 
+// leadQuestion leaves recording the question to the leads publisher, which
+// reads it whole from the database off this goroutine.
 func (r *recorder) leadQuestion(ev pubsub.Event[agent.LeadQuestionChanged]) {
-	q := ev.Payload
-	r.record(api.EventLeadQuestionChanged, api.ClassState, api.ScopeGlobal, "question:"+formatInt(q.QuestionID),
-		api.LeadQuestionChanged{QuestionID: q.QuestionID, LeadID: q.LeadID, ChiefID: q.ChiefID, State: string(q.State)})
+	r.leadsChanged(ev.Payload.QuestionID)
 }
 
 func (r *recorder) steersReturned(ev pubsub.Event[agent.SubagentSteersReturned]) {

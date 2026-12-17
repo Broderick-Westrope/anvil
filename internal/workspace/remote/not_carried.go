@@ -158,21 +158,6 @@ func (w *Workspace) AgentTakeBackSubagentSteer(_ string, _ string) (string, erro
 	return "", errNotCarried("AgentTakeBackSubagentSteer")
 }
 
-func (w *Workspace) AnswerLeadQuestion(_ context.Context, _ int64, _ string) (int64, error) {
-	w.missing("AnswerLeadQuestion")
-	return 0, errNotCarried("AnswerLeadQuestion")
-}
-
-func (w *Workspace) ChiefLeads(_ context.Context, _ string) ([]workspace.ChiefLead, error) {
-	w.missing("ChiefLeads")
-	return nil, errNotCarried("ChiefLeads")
-}
-
-func (w *Workspace) MarkLeadViewed(_ context.Context, _ string) error {
-	w.missing("MarkLeadViewed")
-	return errNotCarried("MarkLeadViewed")
-}
-
 func (w *Workspace) AgentSummarize(_ context.Context, _ string) error {
 	w.missing("AgentSummarize")
 	return errNotCarried("AgentSummarize")

@@ -69,12 +69,65 @@ type SubagentCallChanged struct {
 	State     string `json:"state"`
 }
 
-// LeadQuestionChanged reports a change to a lead's question.
-type LeadQuestionChanged struct {
-	QuestionID int64  `json:"question_id"`
-	LeadID     string `json:"lead_id"`
-	ChiefID    string `json:"chief_id"`
-	State      string `json:"state"`
+// LeadQuestionChanged reports a change to a lead's question: the
+// question as it now stands.
+type LeadQuestionChanged = Question
+
+// Question is a question a lead asked its chief. Times are Unix ms.
+type Question struct {
+	QuestionID   int64  `json:"question_id"`
+	LeadID       string `json:"lead_id"`
+	ChiefID      string `json:"chief_id"`
+	State        string `json:"state"`
+	Body         string `json:"body,omitempty"`
+	Proposal     string `json:"proposal,omitempty"`
+	Answer       string `json:"answer,omitempty"`
+	Dismissal    bool   `json:"dismissal,omitempty"`
+	AnswerSentAt int64  `json:"answer_sent_at,omitempty"`
+	CreatedAt    int64  `json:"created_at,omitempty"`
+	ResolvedAt   int64  `json:"resolved_at,omitempty"`
+	Handle       string `json:"handle,omitempty"`
+	LeadTitle    string `json:"lead_title,omitempty"`
+}
+
+// EventLeadChanged is the type of a Lead state event.
+const EventLeadChanged = "lead.changed"
+
+// Lead is one of a chief's leads as it stands. Times are Unix ms.
+type Lead struct {
+	SessionID      string `json:"session_id"`
+	ChiefSessionID string `json:"chief_session_id"`
+	Handle         string `json:"handle"`
+	Title          string `json:"title"`
+	// DisplayState is working, error, done, interrupted, idle or closed.
+	DisplayState string `json:"display_state"`
+	StateSince   int64  `json:"state_since"`
+	// Unseen is true when the lead's latest call ended after it was last
+	// viewed.
+	Unseen bool `json:"unseen"`
+	// RunsElsewhere is true when another live process runs its call.
+	RunsElsewhere   bool          `json:"runs_elsewhere"`
+	CurrentActivity *LeadActivity `json:"current_activity,omitempty"`
+	LastCallState   string        `json:"last_call_state,omitempty"`
+	Cost            float64       `json:"cost"`
+	CreatedAt       int64         `json:"created_at"`
+	FinishedAt      int64         `json:"finished_at,omitempty"`
+	ViewedAt        int64         `json:"viewed_at,omitempty"`
+	ClosedAt        int64         `json:"closed_at,omitempty"`
+	// Questions are its open and proposed questions, oldest first.
+	Questions []Question `json:"questions,omitempty"`
+}
+
+// LeadActivity is what a working lead is doing.
+type LeadActivity struct {
+	Tool string `json:"tool"`
+}
+
+// LeadMessageResult is lead.message's result.
+type LeadMessageResult struct {
+	// Delivered is steer or chief.
+	Delivered string `json:"delivered"`
+	TurnID    string `json:"turn_id,omitempty"`
 }
 
 // SteersReturned reports steers a task call ended without delivering.
@@ -197,6 +250,7 @@ type ScopeSnapshot struct {
 	Session           *Session           `json:"session,omitempty"`
 	Busy              bool               `json:"busy,omitempty"`
 	Queue             *Queue             `json:"queue,omitempty"`
+	Leads             []Lead             `json:"leads,omitempty"`
 }
 
 // TurnTicket is turn.submit's result.

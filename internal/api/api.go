@@ -74,6 +74,10 @@ const (
 	ReasonSameHostRequired   = "same_host_required"
 	ReasonForbidden          = "forbidden"
 	ReasonCancelled          = "cancelled"
+	ReasonWrongEndpoint      = "wrong_endpoint"
+	ReasonRunningElsewhere   = "running_elsewhere"
+	ReasonLeadRunning        = "lead_running"
+	ReasonLeadOpenQuestions  = "lead_open_questions"
 )
 
 // Info is the body of GET /v1/info.

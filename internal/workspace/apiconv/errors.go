@@ -30,6 +30,10 @@ var sentinels = []struct {
 	{api.ReasonLeadClosed, agent.ErrLeadClosed},
 	{api.ReasonLeafMoved, message.ErrLeafMoved},
 	{api.ReasonCancelled, context.Canceled},
+	{api.ReasonNotFound, agent.ErrLeadNotFound},
+	{api.ReasonRunningElsewhere, agent.ErrRunningElsewhere},
+	{api.ReasonLeadRunning, agent.ErrLeadRunning},
+	{api.ReasonLeadOpenQuestions, agent.ErrLeadOpenQuestions},
 }
 
 // Error converts an error from the workspace into a wire error.

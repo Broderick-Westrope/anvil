@@ -54,23 +54,35 @@ type ChiefLead struct {
 	StateSince int64
 	// CurrentTool is the tool a working lead is on, read from its leaf.
 	CurrentTool string
+	// RunsElsewhere is whether another live process runs its call.
+	RunsElsewhere bool
 }
 
 // ChiefLeads returns chiefSessionID's unclosed leads with their state: a
 // lead whose call this process is running is working before its row says
 // so, and a running row no live process owns is interrupted.
 func (w *AppWorkspace) ChiefLeads(ctx context.Context, chiefSessionID string) ([]ChiefLead, error) {
+	return w.Leads(ctx, chiefSessionID, false)
+}
+
+// Leads is ChiefLeads with closed leads too when includeClosed.
+func (w *AppWorkspace) Leads(ctx context.Context, chiefSessionID string, includeClosed bool) ([]ChiefLead, error) {
 	if w.app.AgentCoordinator == nil {
 		return nil, errors.New("agent coordinator not initialized")
 	}
-	leads, err := w.app.Sessions.ChiefLeads(ctx, chiefSessionID, false)
+	leads, err := w.app.Sessions.ChiefLeads(ctx, chiefSessionID, includeClosed)
 	if err != nil {
 		return nil, err
 	}
+	c := w.app.AgentCoordinator
 	rows := make([]ChiefLead, 0, len(leads))
 	for _, l := range leads {
-		state, since := l.State(w.app.AgentCoordinator.SubagentRunning(l.SessionID), w.app.AgentCoordinator.CallOwnedElsewhere)
-		row := ChiefLead{ChiefLead: l, Display: state, StateSince: since}
+		runningHere := c.SubagentRunning(l.SessionID)
+		state, since := l.State(runningHere, c.CallOwnedElsewhere)
+		row := ChiefLead{
+			ChiefLead: l, Display: state, StateSince: since,
+			RunsElsewhere: !runningHere && l.Running && c.CallOwnedElsewhere(l.LastCallInstanceID, l.LastCallPid, l.LastCallStartToken),
+		}
 		if state == session.LeadWorking {
 			row.CurrentTool = w.currentTool(ctx, l.LeafMessageID)
 		}

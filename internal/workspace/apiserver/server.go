@@ -47,6 +47,7 @@ type Server struct {
 	clients  *clients
 	idem     *idempotency
 	turns    *turns
+	leads    *leads
 	creators creators
 	holds    holds
 	// quiet is how long a client may go without a stream, call or ping
@@ -73,11 +74,15 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 		quiet:   30 * time.Second,
 	}
 	s.turns = newTurns(s)
+	s.leads = newLeads(s)
+	s.rec.onLeads = s.leads.poke
 	s.rec.attach(s.app)
 	s.observeState()
 	s.methods = s.registerMethods()
 	maps.Copy(s.methods, s.queueMethods())
+	maps.Copy(s.methods, s.leadMethods())
 	go s.janitor(5 * time.Second)
+	go s.leads.run(leadSweep)
 	return s
 }
 
