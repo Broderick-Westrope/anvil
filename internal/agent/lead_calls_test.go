@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
 )
@@ -104,6 +105,21 @@ func TestHandedBackSteersGoBackToTheClientThatSentThem(t *testing.T) {
 	require.Len(t, pending, 1)
 	require.Equal(t, "gui", pending[0].Client)
 	require.Equal(t, []string{"from the gui"}, pending[0].Steers)
+}
+
+func TestAHandedBackFollowUpDoesntHideTheSteersAfterIt(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{}
+	steers := []queuedInjection{
+		{inj: message.InjectionContent{Kind: message.InjectionKindFollowUp, Text: "keep going"}, client: "gui"},
+		{inj: message.InjectionContent{Text: "from the gui"}, client: "gui"},
+	}
+
+	c.handBackQueued("root", "child", steers, nil)
+
+	pending := c.PendingReturnedSteers()
+	require.Len(t, pending, 1)
+	require.Equal(t, []string{"from the gui"}, pending[0].Steers, "a follow-up isn't a steer to hand back")
 }
 
 func TestMessageLeadForwardsWhenTheLeadIsFinishing(t *testing.T) {
