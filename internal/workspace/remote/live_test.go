@@ -44,6 +44,28 @@ func TestALaterCallCopyReplacesAnEarlierOne(t *testing.T) {
 	require.Equal(t, "completed", l.calls["c"].State)
 }
 
+func TestOnlyTheRunningCallEndingStopsItsSessionRunning(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		ended    string
+		wantCall string
+	}{
+		"the running call ends":   {ended: "c1", wantCall: ""},
+		"an earlier call reports": {ended: "c0", wantCall: "c1"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newLiveState()
+			l.setCall(api.SubagentCallChanged{CallID: "c1", SessionID: "child", State: "running", UpdatedAt: 10})
+			l.setCall(api.SubagentCallChanged{CallID: tt.ended, SessionID: "child", State: "completed", UpdatedAt: 20})
+
+			c, _ := l.runningCall("child")
+			require.Equal(t, tt.wantCall, c.CallID)
+		})
+	}
+}
+
 func TestACallCopyFromTheSameMomentReplacesTheStoredOne(t *testing.T) {
 	t.Parallel()
 	l := newLiveState()
