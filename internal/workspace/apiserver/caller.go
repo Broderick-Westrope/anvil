@@ -27,13 +27,19 @@ type process struct {
 	name string
 }
 
-// editorProcesses are the process name prefixes of the editors whose
-// extensions may submit reviews. Names are cut to 15 or 16 bytes by the
-// kernel, so these are prefixes.
-var editorProcesses = []string{"Code", "code", "Cursor", "cursor"}
+// editorProcesses are the process names of the editors whose extensions
+// may submit reviews, and editorHelpers the prefixes of their helper
+// processes, whose names the kernel cuts to 15 or 16 bytes.
+var (
+	editorProcesses = map[string]bool{"Code": true, "code": true, "Cursor": true, "cursor": true}
+	editorHelpers   = []string{"Code Helper", "Cursor Helper"}
+)
 
 func isEditor(name string) bool {
-	for _, prefix := range editorProcesses {
+	if editorProcesses[name] {
+		return true
+	}
+	for _, prefix := range editorHelpers {
 		if strings.HasPrefix(name, prefix) {
 			return true
 		}
