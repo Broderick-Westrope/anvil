@@ -252,3 +252,7 @@ func (m *mockSessionService) PendingStarts(context.Context, string) (map[string]
 }
 
 func (m *mockSessionService) AddCost(context.Context, string, float64) error { return nil }
+
+func (m *mockSessionService) UsageSummary(context.Context, int64, int64, string) (session.UsageSummary, error) {
+	return session.UsageSummary{}, nil
+}
