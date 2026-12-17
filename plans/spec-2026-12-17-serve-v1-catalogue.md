@@ -177,8 +177,8 @@ Each method has one fate:
 | `MCPRefreshResources` | call | `mcp.refresh {name, what: resources}` | human |
 | `RefreshMCPTools` | call | `mcp.refresh {name, what: tools}` | human |
 | `MCPRoutes` | call | `mcp.routes` → `{routes[], enabled}` | read |
-| `ReadMCPResource` | call | `mcp.resource_read {name, uri}` | read |
-| `GetMCPPrompt` | call | `mcp.prompt_get {client_id, prompt_id, args}`; the 30s timeout becomes the server's | read |
+| `ReadMCPResource` | call | `mcp.resource_read {name, uri}`; human-only, since the agent's own tool asks permission | human |
+| `GetMCPPrompt` | call | `mcp.prompt_get {client_id, prompt_id, args}`; the 30s timeout becomes the server's | human |
 | `EnableDockerMCP` | call | `mcp.docker_set {enabled: true}` | human |
 | `DisableDockerMCP` | call | `mcp.docker_set {enabled: false}` | human |
 | `EnableMCP` | call | `mcp.set_enabled {name, enabled: true}` | human |

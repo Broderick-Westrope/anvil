@@ -386,7 +386,7 @@ func TestPlainWritesAreRefusedToAgents(t *testing.T) {
 		"session.regenerate_title", "session.compact", "session.carry_results",
 		"branch_summary.start", "branch_summary.cancel", "branch_summary.discard",
 		"filetracker.record_read", "lsp.start",
-		"mcp.refresh", "mcp.docker_set", "mcp.set_enabled", "mcp.authenticate",
+		"mcp.refresh", "mcp.docker_set", "mcp.set_enabled", "mcp.authenticate", "mcp.resource_read", "mcp.prompt_get",
 	}
 	for _, method := range human {
 		t.Run(method, func(t *testing.T) {

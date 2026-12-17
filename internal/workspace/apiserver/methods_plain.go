@@ -178,8 +178,10 @@ func (s *Server) plainMethods() map[string]method {
 
 		"mcp.refresh":       human(handle(s.mcpRefresh)),
 		"mcp.routes":        read(handle(s.mcpRoutes)),
-		"mcp.resource_read": read(handle(s.mcpResourceRead)),
-		"mcp.prompt_get":    read(handle(s.mcpPromptGet)),
+		// Reading resources and prompts calls MCP servers with the user's
+		// credentials, which an agent's own tool asks permission for.
+		"mcp.resource_read": human(handle(s.mcpResourceRead)),
+		"mcp.prompt_get":    human(handle(s.mcpPromptGet)),
 		"mcp.docker_set":    human(handle(s.mcpDockerSet)),
 		"mcp.set_enabled":   human(handle(s.mcpSetEnabled)),
 		"mcp.authenticate":  human(handle(s.mcpAuthenticate)),
