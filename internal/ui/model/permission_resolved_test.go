@@ -22,3 +22,13 @@ func TestThePermissionDialogClosesWhenAnotherClientAnswers(t *testing.T) {
 	u.handlePermissionNotification(permission.PermissionNotification{ToolCallID: "tc1", RequestID: "p1", Denied: true})
 	require.False(t, u.dialog.ContainsDialog(dialog.PermissionsID))
 }
+
+func TestANotificationWithoutARequestIDLeavesAPromptWithoutOneOpen(t *testing.T) {
+	t.Parallel()
+	u, _ := newTimerTestUI()
+	u.dialog.OpenDialog(dialog.NewPermissions(u.com, permission.PermissionRequest{ToolCallID: "tc1", ToolName: "bash"}))
+
+	u.handlePermissionNotification(permission.PermissionNotification{ToolCallID: "tc1", Granted: true})
+
+	require.True(t, u.dialog.ContainsDialog(dialog.PermissionsID), "only an answer naming the prompt closes it")
+}
