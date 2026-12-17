@@ -25,7 +25,7 @@ func TestPendingReturnedSteersPeeksAndTakeNudges(t *testing.T) {
 	}
 }
 
-func TestRunningSubagentsListsLeasedChildren(t *testing.T) {
+func TestRunningCallsListsLeasedChildren(t *testing.T) {
 	t.Parallel()
 	c := &coordinator{}
 	_, err := c.leases.acquire("b", "p", "call-b", nil)
@@ -33,7 +33,10 @@ func TestRunningSubagentsListsLeasedChildren(t *testing.T) {
 	_, err = c.leases.acquire("a", "p", "call-a", nil)
 	require.NoError(t, err)
 
-	require.Equal(t, []string{"a", "b"}, c.RunningSubagents())
+	require.Equal(t, []RunningCall{
+		{CallID: "call-a", ChildSessionID: "a", ParentSessionID: "p"},
+		{CallID: "call-b", ChildSessionID: "b", ParentSessionID: "p"},
+	}, c.RunningCalls())
 }
 
 func TestAckReturnedSteersTakesOnlyTheNamedOnes(t *testing.T) {

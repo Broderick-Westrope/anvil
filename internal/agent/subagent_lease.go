@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -381,14 +382,14 @@ func (l *subagentLease) takeBack(id string) (string, error) {
 	return text, nil
 }
 
-// children lists the child sessions a task call is running in, sorted.
-func (l *subagentLeases) children() []string {
+// calls lists the task calls running here, by child session.
+func (l *subagentLeases) calls() []RunningCall {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	out := make([]string, 0, len(l.byChild))
-	for id := range l.byChild {
-		out = append(out, id)
+	out := make([]RunningCall, 0, len(l.byChild))
+	for _, lease := range l.byChild {
+		out = append(out, RunningCall{CallID: lease.callID, ChildSessionID: lease.childID, ParentSessionID: lease.parentID})
 	}
-	slices.Sort(out)
+	slices.SortFunc(out, func(a, b RunningCall) int { return strings.Compare(a.ChildSessionID, b.ChildSessionID) })
 	return out
 }
