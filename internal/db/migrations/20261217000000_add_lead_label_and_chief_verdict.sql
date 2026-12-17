@@ -1,7 +1,8 @@
 -- +goose Up
--- SQLite has no ADD COLUMN IF NOT EXISTS. goose's version row keeps each
--- statement to one run per database, and no other migration adds these
--- columns, so applying this one out of order (ADR 0013) is safe.
+-- SQLite has no ADD COLUMN IF NOT EXISTS. goose's version row, read under
+-- the migration lock (db.migrate), keeps each statement to one run per
+-- database, and no other migration adds these columns, so applying this
+-- one out of order (ADR 0013) is safe.
 -- +goose StatementBegin
 -- Free text the chief set when it started the lead; empty for leads from
 -- before the column, which show their session's title instead.

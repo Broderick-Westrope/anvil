@@ -235,3 +235,22 @@ func TestConnect_AppliesTheLeadLabelMigrationOutOfOrder(t *testing.T) {
 	require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT count(*) FROM lead_questions WHERE chief_verdict = '' AND chief_reason = ''`).Scan(&count))
 	require.NoError(t, Release(dataDir))
 }
+
+func TestConcurrentOpensMigrateOnce(t *testing.T) {
+	for range 5 {
+		dbPath := filepath.Join(t.TempDir(), "anvil.db")
+		errs := make(chan error, 4)
+		for range 4 {
+			go func() {
+				conn, err := openPooled(t.Context(), dbPath)
+				if err == nil {
+					err = conn.Close()
+				}
+				errs <- err
+			}()
+		}
+		for range 4 {
+			require.NoError(t, <-errs, "a process opening the database while another migrates it must not fail")
+		}
+	}
+}

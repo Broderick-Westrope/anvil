@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/lock"
 	"github.com/pressly/goose/v3"
 )
 
@@ -165,12 +167,31 @@ func openPooled(ctx context.Context, dbPath string) (*sql.DB, error) {
 		return nil, fmt.Errorf("failed to initialize goose: %w", err)
 	}
 
-	if err := goose.Up(conn, "migrations", goose.WithAllowMissing()); err != nil {
+	if err := migrate(ctx, conn, dbPath); err != nil {
 		conn.Close()
 		slog.Error("Failed to apply migrations", "error", err)
 		return nil, fmt.Errorf("failed to apply migrations: %w", err)
 	}
 	return conn, nil
+}
+
+// migrateLockTimeout bounds how long opening waits for another process to
+// finish migrating the same database.
+const migrateLockTimeout = 2 * time.Minute
+
+// migrate applies pending migrations while holding a lock beside the
+// database file. goose takes no lock of its own, so two processes opening
+// a database at once (windows re-execing onto a new build) would both
+// apply the same migration, and a plain ADD COLUMN fails the second time.
+func migrate(ctx context.Context, conn *sql.DB, dbPath string) error {
+	ctx, cancel := context.WithTimeout(ctx, migrateLockTimeout)
+	defer cancel()
+	release, err := lock.File(ctx, dbPath+".migrate.lock")
+	if err != nil {
+		return fmt.Errorf("wait for another process migrating %s: %w", dbPath, err)
+	}
+	defer release()
+	return goose.Up(conn, "migrations", goose.WithAllowMissing())
 }
 
 // releaseByPath is the shared implementation for releasing a pooled
