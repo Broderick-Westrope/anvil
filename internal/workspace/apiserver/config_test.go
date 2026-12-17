@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"charm.land/catwalk/pkg/catwalk"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/oauth"
@@ -187,7 +188,7 @@ func TestConfigSetWritesAndPublishesConfigChanged(t *testing.T) {
 
 func TestConfigWritesNeedAPerson(t *testing.T) {
 	h := start(t, true)
-	methods := []string{"config.set", "model.set_preferred", "provider.has_key"}
+	methods := []string{"config.set", "model.set_preferred", "provider.set_credential", "provider.has_key", "provider.test"}
 	for _, m := range methods {
 		t.Run(m, func(t *testing.T) {
 			_, err := h.client("agent").Call(t.Context(), m, map[string]any{}, nil)
@@ -271,5 +272,117 @@ func TestAttachedModelChangeReportsTheServersRebuildError(t *testing.T) {
 	require.Error(t, w.UpdateAgentModel(t.Context()))
 	require.NoError(t, w.UpdatePreferredModel(config.ScopeGlobal, config.SelectedModelTypeLarge, config.SelectedModel{Provider: "anthropic", Model: "claude-local"}))
 	require.NoError(t, w.UpdateAgentModel(t.Context()))
+	require.Empty(t, w.NotCarried())
+}
+
+func TestProviderSetCredentialStoresWithoutEchoing(t *testing.T) {
+	cases := map[string]struct {
+		params map[string]any
+		check  func(t *testing.T, pc config.ProviderConfig)
+	}{
+		"api key": {
+			params: map[string]any{"api_key": "secret-new-key"},
+			check:  func(t *testing.T, pc config.ProviderConfig) { require.Equal(t, "secret-new-key", pc.APIKey) },
+		},
+		"oauth token": {
+			params: map[string]any{"oauth_token": api.OAuthToken{AccessToken: "secret-new-key", RefreshToken: "secret-refresh", ExpiresAt: 9999999999}},
+			check: func(t *testing.T, pc config.ProviderConfig) {
+				require.NotNil(t, pc.OAuthToken)
+				require.Equal(t, "secret-new-key", pc.OAuthToken.AccessToken)
+			},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := start(t, false)
+			params := map[string]any{"scope": "global", "provider": "anthropic"}
+			for k, v := range tc.params {
+				params[k] = v
+			}
+
+			var raw json.RawMessage
+			_, err := h.client("tui").Call(t.Context(), "provider.set_credential", params, &raw)
+			require.NoError(t, err)
+
+			require.NotContains(t, string(raw), "secret-new-key")
+			pc, ok := h.f.Config.Config().Providers.Get("anthropic")
+			require.True(t, ok)
+			tc.check(t, pc)
+		})
+	}
+}
+
+func TestProviderSetCredentialRefusesBadParams(t *testing.T) {
+	h := start(t, false)
+	cases := map[string]map[string]any{
+		"neither":         {"scope": "global", "provider": "anthropic"},
+		"both":            {"scope": "global", "provider": "anthropic", "api_key": "k", "oauth_token": api.OAuthToken{AccessToken: "a"}},
+		"dotted provider": {"scope": "global", "provider": "anthropic.extra_headers", "api_key": "k"},
+		"unknown scope":   {"scope": "nowhere", "provider": "anthropic", "api_key": "k"},
+	}
+	for name, params := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := h.client("tui").Call(t.Context(), "provider.set_credential", params, nil)
+			requireReason(t, err, api.ReasonBadRequest)
+		})
+	}
+}
+
+func TestProviderTestHidesTheKeyInItsError(t *testing.T) {
+	h := start(t, false)
+	h.f.Config.Config().Providers.Set("gtest", config.ProviderConfig{ID: "gtest", Type: catwalk.TypeGoogle, BaseURL: "http://127.0.0.1:1", APIKey: "secret-google-key"})
+
+	var res api.ProviderTestResult
+	_, err := h.client("tui").Call(t.Context(), "provider.test", map[string]any{"provider": "gtest"}, &res)
+	require.NoError(t, err)
+
+	require.False(t, res.OK)
+	require.NotEmpty(t, res.Error)
+	require.NotContains(t, res.Error, "secret-google-key")
+}
+
+func TestProviderTestTriesAGivenKey(t *testing.T) {
+	h := start(t, false)
+	h.f.Config.Config().Providers.Set("vtest", config.ProviderConfig{ID: "vtest", Type: catwalk.TypeVercel})
+	tests := map[string]struct {
+		key  string
+		want bool
+	}{
+		"valid":   {key: "vck_123", want: true},
+		"invalid": {key: "nope", want: false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			var res api.ProviderTestResult
+			_, err := h.client("tui").Call(t.Context(), "provider.test", map[string]any{"provider": "vtest", "api_key": tc.key}, &res)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, res.OK, res.Error)
+		})
+	}
+}
+
+func TestProviderTestRefusesAnUnknownProvider(t *testing.T) {
+	h := start(t, false)
+
+	_, err := h.client("tui").Call(t.Context(), "provider.test", map[string]any{"provider": "nobody"}, nil)
+
+	requireReason(t, err, api.ReasonNotFound)
+}
+
+func TestAttachedSetProviderAPIKey(t *testing.T) {
+	h := start(t, false)
+	w := attach(t, h)
+
+	require.NoError(t, w.SetProviderAPIKey(config.ScopeGlobal, "anthropic", "new-key"))
+	pc, _ := h.f.Config.Config().Providers.Get("anthropic")
+	require.Equal(t, "new-key", pc.APIKey)
+
+	require.NoError(t, w.SetProviderAPIKey(config.ScopeGlobal, "anthropic", &oauth.Token{AccessToken: "new-access", ExpiresAt: 9999999999}))
+	pc, _ = h.f.Config.Config().Providers.Get("anthropic")
+	require.Equal(t, "new-access", pc.OAuthToken.AccessToken)
+	got, _ := w.Config().Providers.Get("anthropic")
+	require.NotNil(t, got.OAuthToken)
+
+	require.Error(t, w.SetProviderAPIKey(config.ScopeGlobal, "anthropic", 42))
 	require.Empty(t, w.NotCarried())
 }

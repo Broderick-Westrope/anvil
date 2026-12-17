@@ -22,11 +22,6 @@ func (w *Workspace) PermissionLastTriage() time.Time {
 	return time.Time{}
 }
 
-func (w *Workspace) SetProviderAPIKey(_ config.Scope, _ string, _ any) error {
-	w.missing("SetProviderAPIKey")
-	return errNotCarried("SetProviderAPIKey")
-}
-
 func (w *Workspace) RemoveConfigField(_ config.Scope, _ string) error {
 	w.missing("RemoveConfigField")
 	return errNotCarried("RemoveConfigField")

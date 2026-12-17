@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -159,4 +160,22 @@ func (w *Workspace) UpdateAgentModel(context.Context) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return st.rebuildErr
+}
+
+// SetProviderAPIKey sends an API key (a string) or a sign-in (an
+// *oauth.Token) to the server, which stores it and never sends it back.
+func (w *Workspace) SetProviderAPIKey(scope config.Scope, providerID string, credential any) error {
+	params := map[string]any{"scope": wireScopes[scope], "provider": providerID}
+	switch v := credential.(type) {
+	case string:
+		params["api_key"] = v
+	case *oauth.Token:
+		params["oauth_token"] = api.OAuthToken{
+			AccessToken: v.AccessToken, RefreshToken: v.RefreshToken, IDToken: v.IDToken, AccountID: v.AccountID,
+			ExpiresIn: v.ExpiresIn, ExpiresAt: v.ExpiresAt,
+		}
+	default:
+		return fmt.Errorf("unsupported credential type %T for provider %s", credential, providerID)
+	}
+	return w.configWrite("provider.set_credential", params)
 }

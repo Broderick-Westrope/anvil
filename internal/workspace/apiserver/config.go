@@ -4,11 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
+
+	"charm.land/catwalk/pkg/catwalk"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/oauth"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
@@ -22,9 +27,11 @@ func (s *Server) configMethods() map[string]method {
 	return map[string]method{
 		"config.get": read(handle(s.configGet)),
 
-		"config.set":          {fn: handle(s.configSet), mutates: true},
-		"model.set_preferred": {fn: handle(s.modelSetPreferred), mutates: true},
-		"provider.has_key":    {fn: handle(s.providerHasKey)},
+		"config.set":              {fn: handle(s.configSet), mutates: true},
+		"model.set_preferred":     {fn: handle(s.modelSetPreferred), mutates: true},
+		"provider.set_credential": {fn: handle(s.providerSetCredential), mutates: true},
+		"provider.has_key":        {fn: handle(s.providerHasKey)},
+		"provider.test":           {fn: handle(s.providerTest)},
 	}
 }
 
@@ -36,6 +43,17 @@ type (
 		Scope string          `json:"scope"`
 		Key   string          `json:"key"`
 		Value json.RawMessage `json:"value"`
+	}
+	credentialParams struct {
+		Scope      string          `json:"scope"`
+		Provider   string          `json:"provider"`
+		APIKey     string          `json:"api_key"`
+		OAuthToken *api.OAuthToken `json:"oauth_token"`
+	}
+	providerTestParams struct {
+		Provider string `json:"provider"`
+		// APIKey is a key to try instead of the configured one.
+		APIKey string `json:"api_key"`
 	}
 	modelSetParams struct {
 		Scope string            `json:"scope"`
@@ -214,6 +232,65 @@ func (s *Server) configGet(context.Context, *callContext, empty) (api.Config, er
 func (s *Server) providerHasKey(_ context.Context, _ *callContext, p providerRef) (api.ProviderHasKey, error) {
 	pc, ok := s.ws.Config().Providers.Get(p.Provider)
 	return api.ProviderHasKey{HasKey: ok && pc.HasAPIKey(s.ws.Resolver())}, nil
+}
+
+// providerSetCredential stores a credential and never returns it.
+func (s *Server) providerSetCredential(ctx context.Context, _ *callContext, p credentialParams) (api.ConfigWriteResult, error) {
+	if !providerID.MatchString(p.Provider) {
+		return api.ConfigWriteResult{}, &api.Error{Reason: api.ReasonBadRequest, Message: fmt.Sprintf("%q is not a provider ID", p.Provider)}
+	}
+	scope, err := parseScope(p.Scope)
+	if err != nil {
+		return api.ConfigWriteResult{}, err
+	}
+	var credential any
+	switch {
+	case p.APIKey != "" && p.OAuthToken == nil:
+		credential = p.APIKey
+	case p.APIKey == "" && p.OAuthToken != nil:
+		t := p.OAuthToken
+		credential = &oauth.Token{
+			AccessToken: t.AccessToken, RefreshToken: t.RefreshToken, IDToken: t.IDToken, AccountID: t.AccountID,
+			ExpiresIn: t.ExpiresIn, ExpiresAt: t.ExpiresAt,
+		}
+	default:
+		return api.ConfigWriteResult{}, &api.Error{Reason: api.ReasonBadRequest, Message: "provider.set_credential takes exactly one of api_key and oauth_token"}
+	}
+	if err := s.ws.SetProviderAPIKey(scope, p.Provider, credential); err != nil {
+		return api.ConfigWriteResult{}, err
+	}
+	return s.configWritten(ctx, true), nil
+}
+
+// providerTest probes the provider with its configured key, or with the
+// given one, from the server. A known provider that isn't configured yet
+// can be tested with a given key, as onboarding does.
+func (s *Server) providerTest(_ context.Context, _ *callContext, p providerTestParams) (api.ProviderTestResult, error) {
+	pc, ok := s.ws.Config().Providers.Get(p.Provider)
+	if !ok {
+		known := s.ws.Store().KnownProviders()
+		i := slices.IndexFunc(known, func(k catwalk.Provider) bool { return string(k.ID) == p.Provider })
+		if i < 0 {
+			return api.ProviderTestResult{}, &api.Error{Reason: api.ReasonNotFound, Message: fmt.Sprintf("no provider %q", p.Provider)}
+		}
+		pc = config.ProviderConfig{ID: p.Provider, Name: known[i].Name, Type: known[i].Type, BaseURL: known[i].APIEndpoint}
+	}
+	if p.APIKey != "" {
+		pc.APIKey = p.APIKey
+	}
+	resolver := s.ws.Resolver()
+	err := pc.TestConnection(resolver)
+	if err == nil {
+		return api.ProviderTestResult{OK: true}, nil
+	}
+	msg := err.Error()
+	// Some probes carry the key in their URL, which a failed request
+	// quotes.
+	if key, rerr := resolver.ResolveValue(pc.APIKey); rerr == nil && key != "" {
+		msg = strings.ReplaceAll(msg, key, "[key]")
+		msg = strings.ReplaceAll(msg, url.QueryEscape(key), "[key]")
+	}
+	return api.ProviderTestResult{Error: msg}, nil
 }
 
 // configProjection is the config as clients see it, for config.get, the
