@@ -244,8 +244,9 @@ func (w *Workspace) AgentCallRunning(call session.SubagentCall) bool {
 	}, &running)
 	if err != nil {
 		slog.Warn("Failed to ask whether a task call runs", "call", call.ID, "error", err)
+		return false
 	}
-	return err == nil && running
+	return running
 }
 
 func (w *Workspace) AgentRunningBackgroundTasks(parentSessionID string) []agent.BackgroundTask {

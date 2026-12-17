@@ -55,20 +55,24 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 				leads, err := s.listLeads(s.ctx, chief, false)
 				if err != nil {
 					slog.Warn("Failed to read the chief's leads for a snapshot", "error", err)
+				} else {
+					snap.Leads = leads
 				}
-				snap.Leads = leads
 			}
 			out[scope] = snap
 		case scope == api.ScopeProject:
 			cfg := s.configProjection()
+			snap := api.ScopeSnapshot{
+				Jobs: s.jobs(), LSP: lspStates(), MCP: mcpStates(), Skills: apiconv.SkillStates(s.ws.SkillStates()),
+				Config: &cfg,
+			}
 			commands, err := s.commands()
 			if err != nil {
 				slog.Warn("Failed to list commands for a snapshot", "error", err)
+			} else {
+				snap.Commands = commands
 			}
-			out[scope] = api.ScopeSnapshot{
-				Jobs: s.jobs(), LSP: lspStates(), MCP: mcpStates(), Skills: apiconv.SkillStates(s.ws.SkillStates()),
-				Config: &cfg, Commands: commands,
-			}
+			out[scope] = snap
 		case scope == api.ScopeSessionPrefix+"*":
 			out[scope] = api.ScopeSnapshot{
 				BusyStates: s.turns.busyStates(), SubagentCalls: s.stampedCalls(func(api.SubagentCallChanged) bool { return true }),

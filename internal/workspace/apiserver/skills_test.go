@@ -97,3 +97,17 @@ func TestConfigReloadPublishesCommands(t *testing.T) {
 	require.Len(t, cmds, 1)
 	require.Equal(t, "Ship it", cmds[0].Description)
 }
+
+func TestTheProjectSnapshotCarriesCommands(t *testing.T) {
+	h := start(t, false)
+	dir := filepath.Join(h.f.Config.Config().Options.ProjectDirectory, "commands", "ship")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "COMMAND.md"), []byte("---\ndescription: Ship it\n---\nShip\n"), 0o644))
+
+	events := stream(t, h.client("gui"), []string{api.ScopeProject}, "")
+	got := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventSnapshot })
+
+	var snap api.Snapshot
+	require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &snap))
+	require.NotEmpty(t, snap.Scopes[api.ScopeProject].Commands)
+}
