@@ -105,9 +105,11 @@ type permissionResponse struct {
 
 type PermissionNotification struct {
 	ToolCallID string `json:"tool_call_id"`
-	Granted    bool   `json:"granted"`
-	Denied     bool   `json:"denied"`
-	Reason     string `json:"reason,omitempty"`
+	// RequestID is the prompt a person answered, if one was.
+	RequestID string `json:"request_id,omitempty"`
+	Granted   bool   `json:"granted"`
+	Denied    bool   `json:"denied"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 type PermissionRequest struct {
@@ -263,6 +265,7 @@ func (s *permissionService) Answer(id string, granted bool, reason string) bool 
 	}
 	s.notificationBroker.Publish(pubsub.CreatedEvent, PermissionNotification{
 		ToolCallID: req.ToolCallID,
+		RequestID:  req.ID,
 		Granted:    granted,
 		Denied:     !granted,
 		Reason:     reason,

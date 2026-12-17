@@ -49,10 +49,25 @@ type PermissionRequest struct {
 // PermissionResolved reports how a prompt for a tool call ended.
 type PermissionResolved struct {
 	ToolCallID string `json:"tool_call_id"`
-	Granted    bool   `json:"granted"`
-	Denied     bool   `json:"denied"`
-	Reason     string `json:"reason,omitempty"`
+	// RequestID is the prompt that was answered, when a person answered
+	// one, and Client who did: a contract client's ID, or "local" for
+	// the serving window itself.
+	RequestID string `json:"request_id,omitempty"`
+	Client    string `json:"client,omitempty"`
+	Granted   bool   `json:"granted"`
+	Denied    bool   `json:"denied"`
+	Reason    string `json:"reason,omitempty"`
+	// Outcome is granted, denied, or deferred when a restart withdrew
+	// the prompt to ask it again.
+	Outcome string `json:"outcome"`
 }
+
+// Permission outcomes.
+const (
+	PermissionGranted  = "granted"
+	PermissionDenied   = "denied"
+	PermissionDeferred = "deferred"
+)
 
 // SessionBusy reports a run starting or ending in a session.
 type SessionBusy struct {

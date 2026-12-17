@@ -36,6 +36,9 @@ type recorder struct {
 	onLeads func(questionID int64)
 	// onBusy is told of each session starting or stopping work.
 	onBusy func(sessionID string, busy bool)
+	// answerers holds, by prompt ID, the client answering it through the
+	// contract, so permission.resolved can name the winner.
+	answerers sync.Map
 
 	mu       sync.Mutex
 	messages map[string]messageMemo
@@ -272,8 +275,20 @@ func (r *recorder) permissionNotification(ev pubsub.Event[permission.PermissionN
 		// permission.requested event already carries that.
 		return
 	}
-	r.record(api.EventPermissionResolved, api.ClassOrdered, api.ScopeGlobal, "",
-		api.PermissionResolved{ToolCallID: n.ToolCallID, Granted: n.Granted, Denied: n.Denied, Reason: n.Reason})
+	resolved := api.PermissionResolved{
+		ToolCallID: n.ToolCallID, RequestID: n.RequestID, Granted: n.Granted, Denied: n.Denied, Reason: n.Reason,
+		Outcome: api.PermissionDenied,
+	}
+	if n.Granted {
+		resolved.Outcome = api.PermissionGranted
+	}
+	if n.RequestID != "" {
+		resolved.Client = app.LocalClientID
+		if client, ok := r.answerers.LoadAndDelete(n.RequestID); ok {
+			resolved.Client = client.(string)
+		}
+	}
+	r.record(api.EventPermissionResolved, api.ClassOrdered, api.ScopeGlobal, "", resolved)
 }
 
 func (r *recorder) notification(ev pubsub.Event[notify.Notification]) {

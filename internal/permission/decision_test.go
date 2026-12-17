@@ -127,6 +127,10 @@ func TestDecisionRequest(t *testing.T) {
 						expected.Granted = result.Granted
 						expected.Denied = !result.Granted
 						expected.Reason = result.Reason
+						if tt.source == DecisionSourceHuman {
+							require.NotEmpty(t, n.RequestID, "an answered prompt names itself")
+							expected.RequestID = n.RequestID
+						}
 					}
 					require.Equal(t, expected, n)
 				}
