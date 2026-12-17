@@ -56,6 +56,12 @@ func (t *turns) observe(ev agent.TurnEvent) {
 		t.update(ev.SessionID, func(b *api.SessionBusy) { b.TurnID = ev.TurnID })
 		return
 	}
+	t.update(ev.SessionID, func(b *api.SessionBusy) {
+		if b.TurnID == ev.TurnID {
+			b.TurnID = ""
+			b.Resumes = ""
+		}
+	})
 	if ev.Dropped {
 		t.s.rec.record(api.EventQueueItemDropped, api.ClassOrdered, scope, key,
 			api.QueueItemDropped{SessionID: ev.SessionID, TurnID: ev.TurnID, Reason: ev.Reason})
@@ -82,14 +88,13 @@ func outcome(err error) string {
 	}
 }
 
-// setBusy records a session starting or stopping work; a session that
-// stops has no running turn or step.
+// setBusy records a session starting or stopping work. The running turn
+// is left to turn events, since busy changes and turn events reach here
+// through separate queues; a session that stops has no running step.
 func (t *turns) setBusy(sessionID string, busy bool) {
 	t.update(sessionID, func(b *api.SessionBusy) {
 		b.Busy = busy
 		if !busy {
-			b.TurnID = ""
-			b.Resumes = ""
 			b.RunningStepMessageID = ""
 		}
 	})
