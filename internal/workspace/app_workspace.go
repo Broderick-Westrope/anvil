@@ -10,10 +10,12 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/catwalk/pkg/catwalk"
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	agenttools "github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	mcptools "github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
 	"github.com/Broderick-Westrope/anvil/internal/app"
+	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/lsp"
 	"github.com/Broderick-Westrope/anvil/internal/mcpauth"
@@ -636,6 +638,17 @@ func (w *AppWorkspace) RefreshOAuthToken(ctx context.Context, scope config.Scope
 	return w.store.RefreshOAuthToken(ctx, scope, providerID)
 }
 
+func (w *AppWorkspace) TestProviderAPIKey(provider catwalk.Provider, apiKey string) error {
+	pc := config.ProviderConfig{
+		ID:      string(provider.ID),
+		Name:    provider.Name,
+		APIKey:  apiKey,
+		Type:    provider.Type,
+		BaseURL: provider.APIEndpoint,
+	}
+	return pc.TestConnection(w.store.Resolver())
+}
+
 // -- Project lifecycle --
 
 func (w *AppWorkspace) InitializePrompt() (string, error) {
@@ -682,13 +695,29 @@ func (w *AppWorkspace) ReloadConfigAndPlugins(ctx context.Context) ReloadReport 
 	return r
 }
 
+// -- Commands --
+
+func (w *AppWorkspace) CustomCommands() ([]commands.CustomCommand, error) {
+	return commands.LoadAllCommands(w.store.Config(), nil)
+}
+
+func (w *AppWorkspace) MCPPromptCommands() []commands.MCPPrompt {
+	return mcptools.PromptCommands()
+}
+
 // -- Skills --
 
+// SkillStates returns the coordinator's skill states, or the last
+// discovery's before the coordinator exists.
 func (w *AppWorkspace) SkillStates() []*skills.SkillState {
 	if w.app.AgentCoordinator == nil {
-		return nil
+		return skills.GetLatestStates()
 	}
 	return w.app.AgentCoordinator.SkillStates()
+}
+
+func (w *AppWorkspace) BuiltinSkills() []*skills.Skill {
+	return skills.DiscoverBuiltin()
 }
 
 // ActiveSkillByName returns the active skill with the given name, or nil if

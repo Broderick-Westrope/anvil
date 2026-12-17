@@ -13,6 +13,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	mcptools "github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/app"
 	"github.com/Broderick-Westrope/anvil/internal/lsp"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/session"
@@ -139,10 +140,15 @@ func (w *Workspace) applyLive(ev api.Event) ([]tea.Msg, bool) {
 		return nil, true
 	case api.EventLSPChanged:
 		var st api.LSPState
-		if json.Unmarshal(ev.Data, &st) == nil {
-			l.lsp[st.Name] = st
+		if json.Unmarshal(ev.Data, &st) != nil {
+			return nil, true
 		}
-		return nil, true
+		l.lsp[st.Name] = st
+		info := lspClientInfo(st)
+		return []tea.Msg{pubsub.Event[app.LSPEvent]{Type: pubsub.UpdatedEvent, Payload: app.LSPEvent{
+			Type: app.LSPEventStateChanged, Name: info.Name, State: info.State, Error: info.Error,
+			DiagnosticCount: info.DiagnosticCount,
+		}}}, true
 	case api.EventSubagentCallChanged:
 		var c api.SubagentCallChanged
 		if json.Unmarshal(ev.Data, &c) == nil {
@@ -319,13 +325,17 @@ func (w *Workspace) LSPGetStates() map[string]workspace.LSPClientInfo {
 	defer w.mu.Unlock()
 	out := make(map[string]workspace.LSPClientInfo, len(w.live.lsp))
 	for name, st := range w.live.lsp {
-		d := st.Diagnostics
-		out[name] = workspace.LSPClientInfo{
-			Name: st.Name, State: apiconv.FromLSPStateName(st.State), Error: errorOf(st.Error),
-			DiagnosticCount: d.Errors + d.Warnings + d.Info + d.Hints, ConnectedAt: st.ConnectedAt,
-		}
+		out[name] = lspClientInfo(st)
 	}
 	return out
+}
+
+func lspClientInfo(st api.LSPState) workspace.LSPClientInfo {
+	d := st.Diagnostics
+	return workspace.LSPClientInfo{
+		Name: st.Name, State: apiconv.FromLSPStateName(st.State), Error: errorOf(st.Error),
+		DiagnosticCount: d.Errors + d.Warnings + d.Info + d.Hints, ConnectedAt: st.ConnectedAt,
+	}
 }
 
 func (w *Workspace) LSPGetDiagnosticCounts(name string) lsp.DiagnosticCounts {

@@ -165,9 +165,9 @@ func (w *Workspace) applyOther(ev api.Event) []tea.Msg {
 			SessionID: b.SessionID, RunID: b.RunID, Agent: b.Agent, State: branchsummaries.State(b.State),
 			SummaryID: b.SummaryID, Err: errorOf(b.Error),
 		}}}
+	case api.EventCommandsChanged:
+		return []tea.Msg{pubsub.Event[workspace.CommandsChanged]{Type: pubsub.UpdatedEvent}}
 	}
-	// lsp.changed: the TUI reads LSP state from the app package's globals,
-	// which an attached process doesn't have; see LSPGetStates.
 	return nil
 }
 

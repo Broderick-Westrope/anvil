@@ -13,6 +13,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	agenttools "github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	mcptools "github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
+	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/lsp"
 	"github.com/Broderick-Westrope/anvil/internal/mcpauth"
@@ -64,6 +65,10 @@ const (
 	LSPEventStateChanged       LSPEventType = "state_changed"
 	LSPEventDiagnosticsChanged LSPEventType = "diagnostics_changed"
 )
+
+// CommandsChanged tells the TUI that the workspace's commands changed, so
+// it reloads them.
+type CommandsChanged struct{}
 
 // LSPEvent represents an LSP event forwarded to the TUI.
 type LSPEvent struct {
@@ -273,6 +278,9 @@ type Workspace interface {
 	SetConfigField(scope config.Scope, key string, value any) error
 	RemoveConfigField(scope config.Scope, key string) error
 	RefreshOAuthToken(ctx context.Context, scope config.Scope, providerID string) error
+	// TestProviderAPIKey checks that apiKey reaches provider, from the host
+	// that will use it.
+	TestProviderAPIKey(provider catwalk.Provider, apiKey string) error
 
 	// Project lifecycle
 	InitializePrompt() (string, error)
@@ -284,8 +292,19 @@ type Workspace interface {
 	// plugins succeed or fail independently; the report says which.
 	ReloadConfigAndPlugins(ctx context.Context) ReloadReport
 
+	// Commands.
+
+	// CustomCommands loads the user, project and plugin commands. It does
+	// IO, so call it from a tea.Cmd.
+	CustomCommands() ([]commands.CustomCommand, error)
+	// MCPPromptCommands lists the connected MCP servers' prompts as
+	// commands.
+	MCPPromptCommands() []commands.MCPPrompt
+
 	// Skills.
 	SkillStates() []*skills.SkillState
+	// BuiltinSkills lists the skills built into the workspace's binary.
+	BuiltinSkills() []*skills.Skill
 	// ActiveSkillByName returns the active skill with the given name, or nil
 	// if not found.
 	ActiveSkillByName(name string) *skills.Skill

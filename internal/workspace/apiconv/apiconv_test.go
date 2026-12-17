@@ -309,3 +309,29 @@ func TestCommandsListsMCPPromptsWithoutCustomCommands(t *testing.T) {
 
 	require.Equal(t, []api.Command{{Kind: api.CommandMCPPrompt, ID: "p", PromptID: "pid", ClientID: "c"}}, got)
 }
+
+func TestCommandsRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	args := []commands.Argument{{ID: "A", Title: "a", Description: "d", DefaultValue: "v", Required: true}}
+	custom := []commands.CustomCommand{{
+		ID: "project:fix", Name: "fix", Description: "Fix", ArgumentHint: "<what>", Skills: []string{"go"},
+		Content: "Fix $A.", Arguments: args, Source: "project", DisplayName: "fix (project)", Location: "/p/COMMAND.md",
+		Problems: []string{"broken"}, UserOnly: true, ChiefFollow: true, Interactive: true,
+	}}
+	prompts := []commands.MCPPrompt{{ID: "srv:p", Title: "P", Description: "pd", PromptID: "p", ClientID: "srv", Arguments: args}}
+
+	gotCustom, gotPrompts := apiconv.FromCommands(apiconv.Commands(custom, prompts))
+
+	require.Equal(t, custom, gotCustom)
+	require.Equal(t, prompts, gotPrompts)
+}
+
+func TestFromCommandsDropsAnUnknownKind(t *testing.T) {
+	t.Parallel()
+
+	custom, prompts := apiconv.FromCommands([]api.Command{{Kind: "future", ID: "x"}})
+
+	require.Nil(t, custom)
+	require.Nil(t, prompts)
+}

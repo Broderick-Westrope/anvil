@@ -1,0 +1,144 @@
+package remote_test
+
+import (
+	"testing"
+
+	"charm.land/catwalk/pkg/catwalk"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/app"
+	"github.com/Broderick-Westrope/anvil/internal/commands"
+	"github.com/Broderick-Westrope/anvil/internal/lsp"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
+	"github.com/Broderick-Westrope/anvil/internal/skills"
+	"github.com/Broderick-Westrope/anvil/internal/workspace"
+)
+
+// An lsp.changed reaches the TUI as the LSP event the serving process's
+// TUI gets, so the attached sidebar redraws.
+func TestLSPChangedNudgesTheTUIWithAnLSPEvent(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	msgs := stream(t, w)
+
+	f.publish(t, api.ScopeProject, api.EventLSPChanged, api.LSPState{
+		Name: "gopls", State: "error", Error: "crashed", Diagnostics: api.LSPDiagnostics{Errors: 1, Hints: 2},
+	})
+	settle(t, w)
+
+	var got []app.LSPEvent
+	for _, m := range drain(msgs) {
+		if ev, ok := m.(pubsub.Event[app.LSPEvent]); ok {
+			got = append(got, ev.Payload)
+		}
+	}
+	require.Len(t, got, 1)
+	require.Equal(t, "gopls", got[0].Name)
+	require.Equal(t, lsp.StateError, got[0].State)
+	require.EqualError(t, got[0].Error, "crashed")
+	require.Equal(t, 3, got[0].DiagnosticCount)
+}
+
+func TestCommandsComeFromTheServersCommandList(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.result("command.list", []api.Command{
+		{Kind: api.CommandCustom, ID: "project:fix", Name: "fix", Source: "project", Problems: []string{"broken"}},
+		{Kind: api.CommandMCPPrompt, ID: "srv:review", Title: "review", PromptID: "review", ClientID: "srv"},
+	})
+	w := attach(t, f)
+
+	custom, err := w.CustomCommands()
+
+	require.NoError(t, err)
+	require.Equal(t, []commands.CustomCommand{{ID: "project:fix", Name: "fix", Source: "project", Problems: []string{"broken"}}}, custom)
+	require.Equal(t, []commands.MCPPrompt{{ID: "srv:review", Title: "review", PromptID: "review", ClientID: "srv"}}, w.MCPPromptCommands())
+}
+
+func TestCommandsFailWhenTheServerFails(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.result("command.list", []api.Command{{Kind: api.CommandCustom, ID: "fix"}, {Kind: api.CommandMCPPrompt, ID: "p"}})
+	f.fail("command.list", "down")
+	w := attach(t, f)
+
+	custom, err := w.CustomCommands()
+
+	require.ErrorContains(t, err, "down")
+	require.Nil(t, custom)
+	require.Nil(t, w.MCPPromptCommands())
+}
+
+// A commands.changed, from a plugin reload in another window, tells the
+// TUI to read the commands again.
+func TestCommandsChangedNudgesTheTUI(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	msgs := stream(t, w)
+
+	f.publish(t, api.ScopeProject, api.EventCommandsChanged, []api.Command{})
+	settle(t, w)
+
+	var nudged int
+	for _, m := range drain(msgs) {
+		if _, ok := m.(pubsub.Event[workspace.CommandsChanged]); ok {
+			nudged++
+		}
+	}
+	require.Equal(t, 1, nudged)
+}
+
+func TestBuiltinSkillsComeFromTheServersSkillList(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.result("skill.list", api.SkillList{Builtin: []api.SkillSummary{{Name: "jq", Description: "Query JSON"}}})
+
+	got := attach(t, f).BuiltinSkills()
+
+	require.Equal(t, []*skills.Skill{{Name: "jq", Description: "Query JSON"}}, got)
+}
+
+func TestBuiltinSkillsAreEmptyWhenTheServerFails(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.result("skill.list", api.SkillList{Builtin: []api.SkillSummary{{Name: "jq"}}})
+	f.fail("skill.list", "down")
+
+	require.Empty(t, attach(t, f).BuiltinSkills())
+}
+
+func TestProviderAPIKeyIsTestedByTheServer(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		result  api.ProviderTestResult
+		fail    string
+		wantErr string
+	}{
+		"accepted":           {result: api.ProviderTestResult{OK: true}},
+		"rejected":           {result: api.ProviderTestResult{Error: "401 unauthorized"}, wantErr: "401 unauthorized"},
+		"server unreachable": {result: api.ProviderTestResult{OK: true}, fail: "down", wantErr: "down"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeServer(t)
+			f.result("provider.test", tc.result)
+			if tc.fail != "" {
+				f.fail("provider.test", tc.fail)
+			}
+			w := attach(t, f)
+
+			err := w.TestProviderAPIKey(catwalk.Provider{ID: "openai", Name: "OpenAI"}, "sk-typed")
+
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantErr)
+			}
+			require.Equal(t, []map[string]any{{"provider": "openai", "api_key": "sk-typed"}}, f.callsTo("provider.test"))
+		})
+	}
+}

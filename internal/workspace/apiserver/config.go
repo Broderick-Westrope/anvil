@@ -12,12 +12,9 @@ import (
 
 	"charm.land/catwalk/pkg/catwalk"
 
-	"github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
 	"github.com/Broderick-Westrope/anvil/internal/api"
-	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/oauth"
-	"github.com/Broderick-Westrope/anvil/internal/skills"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
@@ -312,12 +309,8 @@ func (s *Server) agentInit(ctx context.Context, _ *callContext, _ empty) (empty,
 }
 
 func (s *Server) skillList(context.Context, *callContext, empty) (api.SkillList, error) {
-	states := s.ws.SkillStates()
-	if states == nil {
-		states = skills.GetLatestStates()
-	}
-	list := api.SkillList{States: apiconv.SkillStates(states), Builtin: []api.SkillSummary{}}
-	for _, b := range skills.DiscoverBuiltin() {
+	list := api.SkillList{States: apiconv.SkillStates(s.ws.SkillStates()), Builtin: []api.SkillSummary{}}
+	for _, b := range s.ws.BuiltinSkills() {
 		list.Builtin = append(list.Builtin, api.SkillSummary{Name: b.Name, Description: b.Description})
 	}
 	return list, nil
@@ -336,11 +329,11 @@ func (s *Server) commandList(context.Context, *callContext, empty) ([]api.Comman
 }
 
 func (s *Server) commands() ([]api.Command, error) {
-	custom, err := commands.LoadAllCommands(s.ws.Config(), nil)
+	custom, err := s.ws.CustomCommands()
 	if err != nil {
 		return nil, err
 	}
-	return apiconv.Commands(custom, mcp.PromptCommands()), nil
+	return apiconv.Commands(custom, s.ws.MCPPromptCommands()), nil
 }
 
 func (s *Server) configProjection() api.Config {

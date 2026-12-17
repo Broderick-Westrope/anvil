@@ -11,8 +11,10 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/catwalk/pkg/catwalk"
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/oauth"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
@@ -214,6 +216,59 @@ func (w *Workspace) SkillStates() []*skills.SkillState {
 		return nil
 	}
 	return apiconv.FromSkillStates(list.States)
+}
+
+// BuiltinSkills lists the skills built into the server's binary, by name
+// and description.
+func (w *Workspace) BuiltinSkills() []*skills.Skill {
+	var list api.SkillList
+	if err := w.read("skill.list", nil, &list); err != nil {
+		slog.Warn("Failed to read the attached instance's builtin skills", "error", err)
+		return nil
+	}
+	out := make([]*skills.Skill, 0, len(list.Builtin))
+	for _, b := range list.Builtin {
+		out = append(out, &skills.Skill{Name: b.Name, Description: b.Description})
+	}
+	return out
+}
+
+func (w *Workspace) commands() ([]commands.CustomCommand, []commands.MCPPrompt, error) {
+	var list []api.Command
+	if err := w.read("command.list", nil, &list); err != nil {
+		return nil, nil, err
+	}
+	custom, prompts := apiconv.FromCommands(list)
+	return custom, prompts, nil
+}
+
+// CustomCommands lists the server's custom and plugin commands.
+func (w *Workspace) CustomCommands() ([]commands.CustomCommand, error) {
+	custom, _, err := w.commands()
+	return custom, err
+}
+
+// MCPPromptCommands lists the server's MCP prompts as commands.
+func (w *Workspace) MCPPromptCommands() []commands.MCPPrompt {
+	_, prompts, err := w.commands()
+	if err != nil {
+		slog.Warn("Failed to read the attached instance's MCP prompts", "error", err)
+	}
+	return prompts
+}
+
+// TestProviderAPIKey asks the server to try apiKey against provider, since
+// the server is the host that will use it.
+func (w *Workspace) TestProviderAPIKey(provider catwalk.Provider, apiKey string) error {
+	var res api.ProviderTestResult
+	params := map[string]any{"provider": string(provider.ID), "api_key": apiKey}
+	if err := w.readWithin(writeTimeout, "provider.test", params, &res); err != nil {
+		return err
+	}
+	if !res.OK {
+		return errors.New(res.Error)
+	}
+	return nil
 }
 
 // ActiveSkillByName fetches the skill with its instructions, or returns

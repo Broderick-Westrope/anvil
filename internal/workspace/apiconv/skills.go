@@ -84,3 +84,37 @@ func arguments(in []commands.Argument) []api.CommandArgument {
 	}
 	return out
 }
+
+// FromCommands splits wire commands back into custom commands and MCP
+// prompts. A command of an unknown kind is dropped.
+func FromCommands(in []api.Command) ([]commands.CustomCommand, []commands.MCPPrompt) {
+	var custom []commands.CustomCommand
+	var prompts []commands.MCPPrompt
+	for _, c := range in {
+		switch c.Kind {
+		case api.CommandCustom:
+			custom = append(custom, commands.CustomCommand{
+				ID: c.ID, Name: c.Name, Description: c.Description, ArgumentHint: c.ArgumentHint,
+				Skills: c.Skills, Content: c.Content, Arguments: fromArguments(c.Arguments), Source: c.Source,
+				DisplayName: c.DisplayName, Location: c.Location, Problems: c.Problems, UserOnly: c.UserOnly,
+				ChiefFollow: c.ChiefFollow, Interactive: c.Interactive,
+			})
+		case api.CommandMCPPrompt:
+			prompts = append(prompts, commands.MCPPrompt{
+				ID: c.ID, Title: c.Title, Description: c.Description,
+				Arguments: fromArguments(c.Arguments), PromptID: c.PromptID, ClientID: c.ClientID,
+			})
+		}
+	}
+	return custom, prompts
+}
+
+func fromArguments(in []api.CommandArgument) []commands.Argument {
+	var out []commands.Argument
+	for _, a := range in {
+		out = append(out, commands.Argument{
+			ID: a.ID, Title: a.Title, Description: a.Description, DefaultValue: a.DefaultValue, Required: a.Required,
+		})
+	}
+	return out
+}
