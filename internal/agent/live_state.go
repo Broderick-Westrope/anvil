@@ -36,7 +36,7 @@ func (c *coordinator) ReleaseReturnedSteers(client string) {
 	c.returnedMu.Lock()
 	for i := range c.returned {
 		if c.returned[i].Client == client {
-			c.returned[i].Client = ""
+			c.returned[i].Client = LocalClient
 			released = append(released, c.returned[i])
 		}
 	}

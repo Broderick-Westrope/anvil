@@ -809,7 +809,7 @@ func (c *coordinator) handBackSteers(rootID, childID string, texts []string, cal
 }
 
 func (c *coordinator) TakeReturnedSteers(rootSessionID string) []SubagentSteersReturned {
-	return c.takeReturned(rootSessionID, func(r SubagentSteersReturned) bool { return r.Client == "" })
+	return c.takeReturned(rootSessionID, func(r SubagentSteersReturned) bool { return r.Client == LocalClient })
 }
 
 func (c *coordinator) AckReturnedSteers(rootSessionID string, ids []string) []SubagentSteersReturned {
@@ -850,7 +850,7 @@ func (c *coordinator) SubscribeSubagentEvents(ctx context.Context) <-chan pubsub
 
 // SteerSubagent implements Coordinator.
 func (c *coordinator) SteerSubagent(childID, text string, interrupt bool) error {
-	return c.SteerSubagentFrom(childID, text, interrupt, "")
+	return c.SteerSubagentFrom(childID, text, interrupt, LocalClient)
 }
 
 func (c *coordinator) SteerSubagentFrom(childID, text string, interrupt bool, client string) error {

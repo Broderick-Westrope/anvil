@@ -25,6 +25,10 @@ type ClientSteerer interface {
 	SteerSubagentFrom(childSessionID, text string, interrupt bool, client string) error
 }
 
+// LocalClient is the sender of a steer this process's own TUI sent, as
+// opposed to an anvil serve client.
+const LocalClient = ""
+
 const leadMessageClient = "\x00lead.message"
 
 type LeadMessageDelivery string
