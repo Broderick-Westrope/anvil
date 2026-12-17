@@ -15,11 +15,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
 
-func (w *Workspace) AgentIsStepRunning(_ string) bool {
-	w.missing("AgentIsStepRunning")
-	return false
-}
-
 func (w *Workspace) AgentQueuedPromptsTotal() int {
 	w.missing("AgentQueuedPromptsTotal")
 	return 0

@@ -58,6 +58,15 @@ type PermissionResolved struct {
 type SessionBusy struct {
 	SessionID string `json:"session_id"`
 	Busy      bool   `json:"busy"`
+	// TurnID is the running turn, and Resumes the turn it resumes after
+	// a restart.
+	TurnID  string `json:"turn_id,omitempty"`
+	Resumes string `json:"resumes,omitempty"`
+	// RunningStepMessageID is the assistant message of the step in flight.
+	RunningStepMessageID string `json:"running_step_message_id,omitempty"`
+	// DeferredToolCallIDs are tool calls a restart deferred, waiting for
+	// their resume to write results.
+	DeferredToolCallIDs []string `json:"deferred_tool_call_ids,omitempty"`
 }
 
 // SubagentCallChanged reports a task call's row created or ended, or its
@@ -191,8 +200,10 @@ type BranchSummaryChanged struct {
 type TurnFinished struct {
 	SessionID string `json:"session_id"`
 	TurnID    string `json:"turn_id"`
-	Error     string `json:"error,omitempty"`
-	Reason    string `json:"reason,omitempty"`
+	// Outcome is done, failed, cancelled or restarting.
+	Outcome string `json:"outcome"`
+	Error   string `json:"error,omitempty"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 // QueuedInput is a prompt waiting in a session's queue, or handed back to
@@ -250,8 +261,11 @@ type ScopeSnapshot struct {
 	Session           *Session           `json:"session,omitempty"`
 	Busy              bool               `json:"busy,omitempty"`
 	Queue             *Queue             `json:"queue,omitempty"`
-	Leads             []Lead             `json:"leads,omitempty"`
-	Instance          *InstanceState     `json:"instance,omitempty"`
+	BusyState         *SessionBusy       `json:"busy_state,omitempty"`
+	// BusyStates are every working session's busy state, for session:*.
+	BusyStates []SessionBusy  `json:"busy_states,omitempty"`
+	Leads      []Lead         `json:"leads,omitempty"`
+	Instance   *InstanceState `json:"instance,omitempty"`
 }
 
 // TurnTicket is turn.submit's result.
@@ -290,3 +304,22 @@ type InstanceState struct {
 	Draining bool   `json:"draining"`
 	BuildID  string `json:"build_id"`
 }
+
+// EventTurnStarted is the type of a TurnStarted event.
+const EventTurnStarted = "turn.started"
+
+// TurnStarted reports a turn starting to run.
+type TurnStarted struct {
+	SessionID string `json:"session_id"`
+	TurnID    string `json:"turn_id"`
+	// Resumes is the turn this one resumes after a restart.
+	Resumes string `json:"resumes,omitempty"`
+}
+
+// Turn outcomes.
+const (
+	OutcomeDone       = "done"
+	OutcomeFailed     = "failed"
+	OutcomeCancelled  = "cancelled"
+	OutcomeRestarting = "restarting"
+)

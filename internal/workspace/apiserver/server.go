@@ -76,6 +76,7 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 	s.turns = newTurns(s)
 	s.derived = newDerived(s)
 	s.rec.onLeads = s.derived.poke
+	s.rec.onBusy = s.turns.setBusy
 	s.rec.attach(s.app)
 	s.observeState()
 	s.methods = s.registerMethods()

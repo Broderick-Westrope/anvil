@@ -48,6 +48,7 @@ type Workspace struct {
 	applied    uint64
 	appliedCh  chan struct{}
 	busy       map[string]bool
+	steps      map[string]string
 	queues     map[string]api.Queue
 	modes      api.Modes
 	pending    *permission.PermissionRequest
@@ -75,6 +76,7 @@ func Attach(ctx context.Context, c *apiclient.Client, store *config.ConfigStore)
 		store:      store,
 		appliedCh:  make(chan struct{}),
 		busy:       map[string]bool{},
+		steps:      map[string]string{},
 		queues:     map[string]api.Queue{},
 		transcript: apiclient.NewTranscript(nil),
 		turns:      map[string]chan error{},
@@ -164,17 +166,26 @@ func (w *Workspace) markApplied(cursor string) {
 // Subscribe streams events into program until the program ends,
 // reconnecting with the last cursor when the stream drops.
 func (w *Workspace) Subscribe(program *tea.Program) {
-	ctx := context.Background()
+	_ = w.Stream(context.Background(), program.Send)
+}
+
+// Stream applies the event stream to the store and hands each TUI message
+// it becomes to send, until ctx ends, reconnecting with the last cursor
+// when the stream drops.
+func (w *Workspace) Stream(ctx context.Context, send func(tea.Msg)) error {
 	since := ""
 	for {
 		err := w.c.Events(ctx, []string{api.ScopeGlobal, api.ScopeProject, api.ScopeSessionPrefix + "*"}, since, func(ev api.Event) error {
 			since = ev.Seq
 			for _, msg := range w.apply(ctx, ev) {
-				program.Send(msg)
+				send(msg)
 			}
 			w.markApplied(ev.Seq)
 			return nil
 		})
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		slog.Warn("Attached event stream ended; reconnecting", "error", err)
 		time.Sleep(500 * time.Millisecond)
 	}
@@ -205,6 +216,7 @@ func (w *Workspace) apply(ctx context.Context, ev api.Event) []tea.Msg {
 		}
 		w.mu.Lock()
 		w.busy[b.SessionID] = b.Busy
+		w.steps[b.SessionID] = b.RunningStepMessageID
 		w.mu.Unlock()
 		return []tea.Msg{pubsub.Event[agent.SessionBusyChanged]{Type: pubsub.UpdatedEvent, Payload: agent.SessionBusyChanged{SessionID: b.SessionID, Busy: b.Busy}, MustDeliver: true}}
 	case api.EventQueueChanged:
@@ -305,6 +317,13 @@ func (w *Workspace) applySnapshot(ev api.Event) {
 		}
 		if s.Session != nil {
 			w.busy[s.Session.ID] = s.Busy
+		}
+		if s.BusyState != nil {
+			w.steps[s.BusyState.SessionID] = s.BusyState.RunningStepMessageID
+		}
+		for _, b := range s.BusyStates {
+			w.busy[b.SessionID] = b.Busy
+			w.steps[b.SessionID] = b.RunningStepMessageID
 		}
 	}
 }

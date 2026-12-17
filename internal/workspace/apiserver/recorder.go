@@ -34,6 +34,8 @@ type recorder struct {
 	// onLeads is told of changes that may change the chief's leads, with
 	// the question that changed, or 0.
 	onLeads func(questionID int64)
+	// onBusy is told of each session starting or stopping work.
+	onBusy func(sessionID string, busy bool)
 
 	mu       sync.Mutex
 	messages map[string]messageMemo
@@ -283,10 +285,10 @@ func (r *recorder) notification(ev pubsub.Event[notify.Notification]) {
 }
 
 func (r *recorder) busy(ev pubsub.Event[agent.SessionBusyChanged]) {
-	b := ev.Payload
 	r.leadsChanged(0)
-	r.record(api.EventSessionBusy, api.ClassState, api.ScopeProject, "busy:"+b.SessionID,
-		api.SessionBusy{SessionID: b.SessionID, Busy: b.Busy})
+	if r.onBusy != nil {
+		r.onBusy(ev.Payload.SessionID, ev.Payload.Busy)
+	}
 }
 
 func (r *recorder) subagentCall(ev pubsub.Event[agent.SubagentCallChanged]) {

@@ -31,6 +31,9 @@ func (s *Server) observeState() {
 		if t, ok := c.(agent.TurnObservable); ok {
 			t.SetTurnObserver(s.turns.observe)
 		}
+		if st, ok := c.(agent.StepObservable); ok {
+			st.SetStepObserver(s.turns.step)
+		}
 	})
 }
 
@@ -54,9 +57,13 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 			out[scope] = snap
 		case scope == api.ScopeProject:
 			out[scope] = api.ScopeSnapshot{}
-		case strings.HasPrefix(scope, api.ScopeSessionPrefix) && scope != api.ScopeSessionPrefix+"*":
+		case scope == api.ScopeSessionPrefix+"*":
+			out[scope] = api.ScopeSnapshot{BusyStates: s.turns.busyStates()}
+		case strings.HasPrefix(scope, api.ScopeSessionPrefix):
 			id := strings.TrimPrefix(scope, api.ScopeSessionPrefix)
-			snap := api.ScopeSnapshot{Busy: s.ws.AgentIsSessionBusy(id)}
+			busy := s.turns.busyState(id)
+			busy.Busy = s.ws.AgentIsSessionBusy(id)
+			snap := api.ScopeSnapshot{Busy: busy.Busy, BusyState: &busy}
 			if sess, err := s.ws.GetSession(s.ctx, id); err == nil {
 				wire := apiconv.Session(sess)
 				snap.Session = &wire
