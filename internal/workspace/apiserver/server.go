@@ -48,6 +48,7 @@ type Server struct {
 	idem     *idempotency
 	turns    *turns
 	derived  *derived
+	changes  *leadChanges
 	creators creators
 	holds    holds
 	// quiet is how long a client may go without a stream, call or ping
@@ -75,6 +76,7 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 	}
 	s.turns = newTurns(s)
 	s.derived = newDerived(s)
+	s.changes = newLeadChanges(s)
 	s.rec.onLeads = s.derived.poke
 	s.rec.onBusy = s.turns.setBusy
 	s.rec.attach(s.app)

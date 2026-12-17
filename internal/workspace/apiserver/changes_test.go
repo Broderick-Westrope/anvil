@@ -1,0 +1,105 @@
+package apiserver
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t", "GIT_CONFIG_GLOBAL=/dev/null")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+}
+
+// clonedRepo makes a remote with one commit on main and returns a clone
+// on a new branch feat/x.
+func clonedRepo(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	remote := filepath.Join(root, "remote.git")
+	seed := filepath.Join(root, "seed")
+	gitIn(t, root, "init", "-q", "--bare", "-b", "main", remote)
+	gitIn(t, root, "init", "-q", "-b", "main", seed)
+	require.NoError(t, os.WriteFile(filepath.Join(seed, "a.go"), []byte("package a\n"), 0o644))
+	gitIn(t, seed, "add", ".")
+	gitIn(t, seed, "commit", "-q", "-m", "seed")
+	gitIn(t, seed, "push", "-q", remote, "main")
+	clone := filepath.Join(root, "clone")
+	gitIn(t, root, "clone", "-q", remote, clone)
+	gitIn(t, clone, "checkout", "-q", "-b", "feat/x")
+	return clone
+}
+
+func TestChangesOfABranchCountOnlyTheLeadsFiles(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package a\n\nfunc A() {}\n"), 0o644))
+	gitIn(t, clone, "commit", "-q", "-am", "add A")
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "b.go"), []byte("package a\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "other.go"), []byte("package a\n"), 0o644))
+	r := changeReader{git: runGit, gh: func(context.Context, string, ...string) (string, error) { return "", errNoPR }}
+
+	got := r.read(t.Context(), []string{filepath.Join(clone, "a.go"), filepath.Join(clone, "b.go")})
+
+	require.Len(t, got, 1)
+	c := got[0]
+	resolved, err := filepath.EvalSymlinks(clone)
+	require.NoError(t, err)
+	require.Equal(t, resolved, c.Worktree)
+	require.Equal(t, "feat/x", c.Branch)
+	require.Equal(t, "main", c.Base)
+	require.False(t, c.OnDefaultBranch)
+	require.Equal(t, 1, *c.Ahead)
+	require.Equal(t, 1, *c.Unpushed)
+	require.Equal(t, 2, c.Uncommitted, "b.go and other.go are untracked")
+	require.Len(t, c.Files, 2, "other.go isn't the lead's")
+	require.Equal(t, "a.go", c.Files[0].Path)
+	require.Equal(t, 2, c.Files[0].Added)
+	require.Nil(t, c.PR)
+}
+
+func TestChangesOnTheDefaultBranchAreFlagged(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	gitIn(t, clone, "checkout", "-q", "main")
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package b\n"), 0o644))
+	r := changeReader{git: runGit, gh: func(context.Context, string, ...string) (string, error) { return "", errNoPR }}
+
+	got := r.read(t.Context(), []string{filepath.Join(clone, "a.go")})
+
+	require.Len(t, got, 1)
+	require.True(t, got[0].OnDefaultBranch)
+}
+
+func TestChangesReadAPullRequest(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package c\n"), 0o644))
+	gh := func(context.Context, string, ...string) (string, error) {
+		return `{"number":231,"url":"https://github.com/o/r/pull/231","state":"OPEN","isDraft":true,"baseRefName":"main","statusCheckRollup":[{"conclusion":"SUCCESS","status":"COMPLETED"},{"conclusion":"","status":"IN_PROGRESS"}]}`, nil
+	}
+	r := changeReader{git: runGit, gh: gh}
+
+	got := r.read(t.Context(), []string{filepath.Join(clone, "a.go")})
+
+	require.NotNil(t, got[0].PR)
+	require.Equal(t, 231, got[0].PR.Number)
+	require.Equal(t, "open", got[0].PR.State)
+	require.True(t, got[0].PR.Draft)
+	require.Equal(t, "pending", got[0].PR.Checks)
+}
+
+func TestChangesSkipPathsOutsideARepo(t *testing.T) {
+	t.Parallel()
+	r := changeReader{git: runGit, gh: func(context.Context, string, ...string) (string, error) { return "", errNoPR }}
+
+	require.Empty(t, r.read(t.Context(), []string{filepath.Join(t.TempDir(), "x.go")}))
+}

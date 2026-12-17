@@ -18,7 +18,9 @@ func (s *Server) listLeads(ctx context.Context, chiefID string, includeClosed bo
 	}
 	out := make([]api.Lead, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, apiconv.Lead(chiefID, row))
+		l := apiconv.Lead(chiefID, row)
+		s.changes.attach(&l)
+		out = append(out, l)
 	}
 	return out, nil
 }
@@ -100,7 +102,7 @@ func (s *Server) leadMarkViewed(ctx context.Context, _ *callContext, p sessionRe
 	if err := s.ws.MarkLeadViewed(ctx, p.SessionID); err != nil {
 		return empty{}, err
 	}
-	s.derived.poke(0)
+	s.changes.want(p.SessionID)
 	return empty{}, nil
 }
 

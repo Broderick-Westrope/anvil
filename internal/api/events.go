@@ -140,6 +140,46 @@ type Lead struct {
 	ClosedAt        int64         `json:"closed_at,omitempty"`
 	// Questions are its open and proposed questions, oldest first.
 	Questions []Question `json:"questions,omitempty"`
+	// Changes are what it changed, one per worktree it wrote to, and
+	// PRError why they couldn't be read, if they couldn't.
+	Changes []LeadChange `json:"changes,omitempty"`
+	PRError string       `json:"pr_error,omitempty"`
+}
+
+// LeadChange is what a lead changed in one worktree.
+type LeadChange struct {
+	Repo     string `json:"repo"`
+	Worktree string `json:"worktree"`
+	Branch   string `json:"branch"`
+	// Base is the pull request's base, else the remote's default branch;
+	// it, Ahead and Unpushed are absent when the repo has neither.
+	Base            string        `json:"base,omitempty"`
+	Ahead           *int          `json:"ahead,omitempty"`
+	Unpushed        *int          `json:"unpushed,omitempty"`
+	Uncommitted     int           `json:"uncommitted"`
+	OnDefaultBranch bool          `json:"on_default_branch"`
+	Files           []ChangedFile `json:"files"`
+	PR              *PullRequest  `json:"pr,omitempty"`
+}
+
+// ChangedFile is one file a lead wrote, with its lines changed since the
+// change's base.
+type ChangedFile struct {
+	Path    string `json:"path"`
+	Added   int    `json:"added"`
+	Deleted int    `json:"deleted"`
+}
+
+// PullRequest is a change's pull request.
+type PullRequest struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+	// State is open, merged or closed.
+	State string `json:"state"`
+	Draft bool   `json:"draft"`
+	Base  string `json:"base,omitempty"`
+	// Checks is success, failure or pending, or empty with no checks.
+	Checks string `json:"checks,omitempty"`
 }
 
 // LeadActivity is what a working lead is doing.

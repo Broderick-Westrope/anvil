@@ -1,6 +1,7 @@
 package apiserver
 
 import (
+	"context"
 	"net"
 	"time"
 )
@@ -27,4 +28,9 @@ func HoldCount(s *Server) int {
 	s.holds.mu.Lock()
 	defer s.holds.mu.Unlock()
 	return len(s.holds.byID)
+}
+
+// WrittenFiles returns the files file tools wrote in sessionID's tree.
+func WrittenFiles(s *Server, ctx context.Context, sessionID string) []string {
+	return s.writtenFiles(ctx, sessionID)
 }
