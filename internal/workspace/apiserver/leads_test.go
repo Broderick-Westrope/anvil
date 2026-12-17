@@ -84,9 +84,10 @@ func TestLeadCallsAtAnEndpointWithoutTheChief(t *testing.T) {
 	h := start(t, false)
 	c := h.client("gui")
 	calls := map[string]map[string]any{
-		"lead.close":      {"session_id": "lead"},
-		"lead.message":    {"session_id": "lead", "text": "x"},
-		"question.answer": {"id": 1, "text": "x"},
+		"lead.close":       {"session_id": "lead"},
+		"lead.message":     {"session_id": "lead", "text": "x"},
+		"question.answer":  {"id": 1, "text": "x"},
+		"lead.mark_viewed": {"session_id": "lead"},
 	}
 	for method, params := range calls {
 		t.Run(method, func(t *testing.T) {

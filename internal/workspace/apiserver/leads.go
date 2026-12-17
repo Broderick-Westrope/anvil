@@ -101,6 +101,19 @@ func (s *Server) leadList(ctx context.Context, _ *callContext, p leadListParams)
 }
 
 func (s *Server) leadMarkViewed(ctx context.Context, _ *callContext, p sessionRef) (empty, error) {
+	chief, err := s.chief("")
+	if err != nil {
+		return empty{}, err
+	}
+	lead, ok, err := s.app.Sessions.GetLead(ctx, p.SessionID)
+	switch {
+	case err != nil:
+		return empty{}, err
+	case !ok:
+		return empty{}, &api.Error{Reason: api.ReasonNotFound, Message: "no lead " + p.SessionID}
+	case lead.ChiefSessionID != chief:
+		return empty{}, errWrongEndpoint
+	}
 	if err := s.ws.MarkLeadViewed(ctx, p.SessionID); err != nil {
 		return empty{}, err
 	}

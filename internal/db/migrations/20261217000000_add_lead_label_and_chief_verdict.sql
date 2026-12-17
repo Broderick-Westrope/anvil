@@ -9,8 +9,9 @@ ALTER TABLE leads ADD COLUMN label TEXT NOT NULL DEFAULT '';
 -- +goose StatementEnd
 -- +goose StatementBegin
 -- The chief's first action on the question (answered, proposed or
--- dismissed), empty while it has taken none, and the reason it gave. Never
--- changed once set; a person's answer leaves both alone.
+-- dismissed), empty while it has taken none, and the reason it gave. Later
+-- actions and a person's answer leave both alone; an answer or dismissal
+-- returned unread clears them.
 ALTER TABLE lead_questions ADD COLUMN chief_verdict TEXT NOT NULL DEFAULT '';
 -- +goose StatementEnd
 -- +goose StatementBegin

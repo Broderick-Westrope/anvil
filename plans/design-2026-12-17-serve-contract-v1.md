@@ -172,7 +172,7 @@ flowchart LR
 - A question's verdict is the chief's first action, so when Brodie tells the chief in chat what to answer and the chief answers without proposing first, the ledger counts it as settled by the chief alone. Accepted: the ledger is a review aid, not an audit.
 - `lead.message` to a stopped lead costs a chief turn before the lead resumes, including for Revu comments. It's wrong if that latency or cost is felt, and then the direct-resume option in Decisions comes back.
 - Config written by another process stays stale until `config.reload`, as today.
-- A chief on an older binary answers without recording a verdict, so the ledger misses its answers until every window runs this build. Accepted: the ledger is a review aid.
+- A chief on an older binary answers without recording a verdict, and an older binary returning an unread answer doesn't clear one, so the ledger can miss or overstate the chief's answers until every window runs this build. Accepted: the ledger is a review aid.
 - The Revu exception trusts process ancestry. A same-user process started under VS Code can submit review comments to a lead. That has the same threat model as the agent check: it stops accidents, not a determined local process.
 - Freezing at "TUI on attach for core flows" could freeze before the GUI exercises lead calls. The GUI's needs are all additive to what's here, so that's acceptable.
 

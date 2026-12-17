@@ -5,10 +5,15 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 )
+
+// reviewRouteBudget bounds how long finding a review's owner may read
+// leads' changes.
+const reviewRouteBudget = 15 * time.Second
 
 type (
 	reviewComment struct {
@@ -71,6 +76,8 @@ func (s *Server) reviewOwner(ctx context.Context, chief, worktree, branch string
 	if resolved, err := filepath.EvalSymlinks(worktree); err == nil {
 		worktree = resolved
 	}
+	ctx, cancel := context.WithTimeout(ctx, reviewRouteBudget)
+	defer cancel()
 	leads, err := s.listLeads(ctx, chief, false)
 	if err != nil {
 		return "", false
@@ -88,7 +95,7 @@ func (s *Server) reviewOwner(ctx context.Context, chief, worktree, branch string
 
 func formatReview(p reviewParams) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Review comments on %s in %s:\n", p.Branch, p.Worktree)
+	fmt.Fprintf(&b, "Review comments sent from the editor on %s in %s:\n", p.Branch, p.Worktree)
 	for _, c := range p.Comments {
 		where := c.Path
 		switch {

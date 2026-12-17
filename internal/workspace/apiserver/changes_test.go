@@ -136,3 +136,28 @@ func TestRouteKeysSkipGitHub(t *testing.T) {
 	require.Equal(t, "feat/x", got[0].Branch)
 	require.False(t, got[0].OnDefaultBranch)
 }
+
+func TestPullRequestChecksReadStatusContexts(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		rollup string
+		want   string
+	}{
+		"a pending status":      {rollup: `[{"state":"PENDING"}]`, want: "pending"},
+		"a failed status":       {rollup: `[{"state":"FAILURE"},{"status":"COMPLETED","conclusion":"SUCCESS"}]`, want: "failure"},
+		"an erroring status":    {rollup: `[{"state":"ERROR"}]`, want: "failure"},
+		"a startup failure":     {rollup: `[{"status":"COMPLETED","conclusion":"STARTUP_FAILURE"}]`, want: "failure"},
+		"all passed":            {rollup: `[{"state":"SUCCESS"},{"status":"COMPLETED","conclusion":"SUCCESS"}]`, want: "success"},
+		"pending beats failure": {rollup: `[{"state":"FAILURE"},{"status":"IN_PROGRESS"}]`, want: "pending"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			gh := func(context.Context, string, ...string) (string, error) {
+				return `{"number":1,"url":"u","state":"OPEN","statusCheckRollup":` + tc.rollup + `}`, nil
+			}
+			pr := changeReader{git: runGit, gh: gh}.pullRequest(t.Context(), t.TempDir(), "b")
+			require.Equal(t, tc.want, pr.Checks)
+		})
+	}
+}

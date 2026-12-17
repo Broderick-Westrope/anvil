@@ -25,9 +25,15 @@ type leadChanges struct {
 	s      *Server
 	reader changeReader
 
+	// reads bounds how many leads' changes are read at once.
+	reads chan struct{}
+
 	mu      sync.Mutex
 	entries map[string]*changesEntry
 }
+
+// changesReads is how many leads' changes may be read at once.
+const changesReads = 3
 
 type changesEntry struct {
 	changes    []api.LeadChange
@@ -40,7 +46,7 @@ type changesEntry struct {
 }
 
 func newLeadChanges(s *Server) *leadChanges {
-	return &leadChanges{s: s, reader: newChangeReader(), entries: map[string]*changesEntry{}}
+	return &leadChanges{s: s, reader: newChangeReader(), reads: make(chan struct{}, changesReads), entries: map[string]*changesEntry{}}
 }
 
 // attach sets l's changes to the last read, and starts a read when the
@@ -94,7 +100,9 @@ func (c *leadChanges) want(leadID string) {
 }
 
 func (c *leadChanges) read(leadID string, finishedAt int64) {
+	c.reads <- struct{}{}
 	changes := c.reader.read(c.s.ctx, c.s.writtenFiles(c.s.ctx, leadID))
+	<-c.reads
 	c.mu.Lock()
 	if e := c.entries[leadID]; e != nil {
 		e.changes = changes

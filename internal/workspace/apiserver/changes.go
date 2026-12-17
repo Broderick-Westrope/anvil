@@ -253,6 +253,11 @@ func (r changeReader) files(ctx context.Context, top, compare string, paths []st
 	return out
 }
 
+// failedChecks are the check run conclusions that count as failed.
+var failedChecks = map[string]bool{
+	"FAILURE": true, "CANCELLED": true, "TIMED_OUT": true, "ACTION_REQUIRED": true, "STARTUP_FAILURE": true,
+}
+
 // pullRequest reads branch's pull request with gh, or nil when it has
 // none or gh can't tell.
 func (r changeReader) pullRequest(ctx context.Context, top, branch string) *api.PullRequest {
@@ -269,9 +274,12 @@ func (r changeReader) pullRequest(ctx context.Context, top, branch string) *api.
 		State       string `json:"state"`
 		IsDraft     bool   `json:"isDraft"`
 		BaseRefName string `json:"baseRefName"`
-		Checks      []struct {
+		// Checks mixes check runs (status, conclusion) and commit
+		// statuses (state).
+		Checks []struct {
 			Status     string `json:"status"`
 			Conclusion string `json:"conclusion"`
+			State      string `json:"state"`
 		} `json:"statusCheckRollup"`
 	}
 	if json.Unmarshal([]byte(out), &pr) != nil || pr.Number == 0 {
@@ -280,9 +288,10 @@ func (r changeReader) pullRequest(ctx context.Context, top, branch string) *api.
 	checks := ""
 	for _, c := range pr.Checks {
 		switch {
-		case c.Status != "" && c.Status != "COMPLETED":
+		case c.Status != "" && c.Status != "COMPLETED", c.State == "PENDING" || c.State == "EXPECTED":
 			checks = "pending"
-		case slices.Contains([]string{"FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED"}, c.Conclusion) && checks != "pending":
+		case checks == "pending":
+		case failedChecks[c.Conclusion], c.State == "FAILURE" || c.State == "ERROR":
 			checks = "failure"
 		case checks == "":
 			checks = "success"

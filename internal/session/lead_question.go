@@ -22,7 +22,8 @@ const (
 
 // ChiefVerdict is the chief's first action on a lead's question, which
 // says whether it settled the question alone. Later actions never change
-// it, and a person's answer never sets it.
+// it, a person's answer never sets it, and an answer or dismissal that
+// comes back unread clears it, since it settled nothing.
 type ChiefVerdict string
 
 const (
