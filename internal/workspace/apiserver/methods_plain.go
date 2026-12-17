@@ -3,11 +3,16 @@ package apiserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+
+	"github.com/pkg/browser"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/mcpauth"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
 
@@ -103,6 +108,30 @@ type (
 	promptResult struct {
 		Prompt string `json:"prompt"`
 	}
+	mcpRefreshParams struct {
+		Name string `json:"name"`
+		// What is tools, prompts or resources.
+		What string `json:"what"`
+	}
+	mcpResourceParams struct {
+		Name string `json:"name"`
+		URI  string `json:"uri"`
+	}
+	mcpPromptParams struct {
+		ClientID string            `json:"client_id"`
+		PromptID string            `json:"prompt_id"`
+		Args     map[string]string `json:"args"`
+	}
+	mcpDockerParams struct {
+		Enabled bool `json:"enabled"`
+	}
+	mcpEnableParams struct {
+		Name    string `json:"name"`
+		Enabled bool   `json:"enabled"`
+	}
+	mcpNameRef struct {
+		Name string `json:"name"`
+	}
 )
 
 // plainMethods carries Workspace methods that map one to one onto a call.
@@ -146,6 +175,14 @@ func (s *Server) plainMethods() map[string]method {
 		"filetracker.list":            read(handle(s.filetrackerList)),
 		"lsp.start":                   human(handle(s.lspStart)),
 		"project.init_prompt":         read(handle(s.projectInitPrompt)),
+
+		"mcp.refresh":       human(handle(s.mcpRefresh)),
+		"mcp.routes":        read(handle(s.mcpRoutes)),
+		"mcp.resource_read": read(handle(s.mcpResourceRead)),
+		"mcp.prompt_get":    read(handle(s.mcpPromptGet)),
+		"mcp.docker_set":    human(handle(s.mcpDockerSet)),
+		"mcp.set_enabled":   human(handle(s.mcpSetEnabled)),
+		"mcp.authenticate":  human(handle(s.mcpAuthenticate)),
 	}
 }
 
@@ -348,4 +385,83 @@ func (s *Server) projectInitPrompt(context.Context, *callContext, empty) (prompt
 		return promptResult{}, err
 	}
 	return promptResult{Prompt: prompt}, nil
+}
+
+// mcpRefreshers are mcp.refresh's kinds of refresh.
+var mcpRefreshers = map[string]func(workspace.Workspace, context.Context, string){
+	"tools":     workspace.Workspace.RefreshMCPTools,
+	"prompts":   workspace.Workspace.MCPRefreshPrompts,
+	"resources": workspace.Workspace.MCPRefreshResources,
+}
+
+func (s *Server) mcpRefresh(ctx context.Context, _ *callContext, p mcpRefreshParams) (empty, error) {
+	refresh, ok := mcpRefreshers[p.What]
+	if !ok {
+		return empty{}, &api.Error{Reason: api.ReasonBadRequest, Message: fmt.Sprintf("unknown refresh %q; want tools, prompts or resources", p.What)}
+	}
+	refresh(s.ws, ctx, p.Name)
+	return empty{}, nil
+}
+
+func (s *Server) mcpRoutes(context.Context, *callContext, empty) (api.MCPRoutes, error) {
+	return apiconv.MCPRoutes(s.ws.MCPRoutes()), nil
+}
+
+func (s *Server) mcpResourceRead(ctx context.Context, _ *callContext, p mcpResourceParams) ([]api.MCPResourceContents, error) {
+	contents, err := s.ws.ReadMCPResource(ctx, p.Name, p.URI)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.MCPResourceContents, 0, len(contents))
+	for _, c := range contents {
+		out = append(out, api.MCPResourceContents{URI: c.URI, MIMEType: c.MIMEType, Text: c.Text, Blob: c.Blob})
+	}
+	return out, nil
+}
+
+func (s *Server) mcpPromptGet(_ context.Context, _ *callContext, p mcpPromptParams) (textResult, error) {
+	text, err := s.ws.GetMCPPrompt(p.ClientID, p.PromptID, p.Args)
+	if err != nil {
+		return textResult{}, err
+	}
+	return textResult{Text: text}, nil
+}
+
+// mcpDockerSet and mcpSetEnabled change which MCP tools the agent has, so
+// they rebuild its models as a config write does.
+func (s *Server) mcpDockerSet(ctx context.Context, _ *callContext, p mcpDockerParams) (api.ConfigWriteResult, error) {
+	var err error
+	if p.Enabled {
+		err = s.ws.EnableDockerMCP(ctx)
+	} else {
+		err = s.ws.DisableDockerMCP()
+	}
+	if err != nil {
+		return api.ConfigWriteResult{}, err
+	}
+	return s.configWritten(ctx, true), nil
+}
+
+func (s *Server) mcpSetEnabled(ctx context.Context, _ *callContext, p mcpEnableParams) (api.ConfigWriteResult, error) {
+	var err error
+	if p.Enabled {
+		err = s.ws.EnableMCP(ctx, p.Name)
+	} else {
+		err = s.ws.DisableMCP(p.Name)
+	}
+	if err != nil {
+		return api.ConfigWriteResult{}, err
+	}
+	return s.configWritten(ctx, true), nil
+}
+
+// mcpAuthenticate runs the OAuth flow on this host, opening its browser,
+// and records each stage as an mcp_auth.progress event. The call returns
+// when the flow ends.
+func (s *Server) mcpAuthenticate(ctx context.Context, _ *callContext, p mcpNameRef) (empty, error) {
+	progress := func(stage mcpauth.Stage, detail string) {
+		s.rec.record(api.EventMCPAuthProgress, api.ClassState, api.ScopeProject, "mcp_auth:"+p.Name,
+			api.MCPAuthProgress{Name: p.Name, Stage: apiconv.MCPAuthStage(stage), Detail: detail})
+	}
+	return empty{}, s.ws.MCPAuthenticate(ctx, p.Name, browser.OpenURL, progress)
 }

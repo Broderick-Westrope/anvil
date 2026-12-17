@@ -31,3 +31,41 @@ type StoredSubagentCall struct {
 	Result             string `json:"result,omitempty"`
 	NotifiedAt         int64  `json:"notified_at,omitempty"`
 }
+
+// EventMCPAuthProgress is the type of an MCPAuthProgress state event,
+// keyed mcp_auth:<name> in the project scope.
+const EventMCPAuthProgress = "mcp_auth.progress"
+
+// MCPAuthProgress is how far the server's OAuth flow for an MCP server has
+// got. Stage is discovering, registering, awaiting_browser, exchanging or
+// persisting; for awaiting_browser, Detail is the URL the server opened.
+type MCPAuthProgress struct {
+	Name   string `json:"name"`
+	Stage  string `json:"stage"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// MCPRoutes is how each MCP server's tools reach the model, in name order.
+// Enabled is false until MCP initialisation has finished.
+type MCPRoutes struct {
+	Routes  []MCPRoute `json:"routes"`
+	Enabled bool       `json:"enabled"`
+}
+
+// MCPRoute is one server's route: through the catalogue or listed
+// directly, and why.
+type MCPRoute struct {
+	Server    string `json:"server"`
+	Catalogue bool   `json:"catalogue"`
+	Reason    string `json:"reason"`
+	Short     string `json:"short"`
+}
+
+// MCPResourceContents is one part of an MCP resource. Blob is base64 in
+// JSON.
+type MCPResourceContents struct {
+	URI      string `json:"uri"`
+	MIMEType string `json:"mime_type,omitempty"`
+	Text     string `json:"text,omitempty"`
+	Blob     []byte `json:"blob,omitempty"`
+}
