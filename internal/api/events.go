@@ -185,10 +185,8 @@ type Lead struct {
 	ClosedAt        int64         `json:"closed_at,omitempty"`
 	// Questions are its open and proposed questions, oldest first.
 	Questions []Question `json:"questions,omitempty"`
-	// Changes are what it changed, one per worktree it wrote to, and
-	// PRError why they couldn't be read, if they couldn't.
+	// Changes are what it changed, one per worktree it wrote to.
 	Changes []LeadChange `json:"changes,omitempty"`
-	PRError string       `json:"pr_error,omitempty"`
 }
 
 // LeadChange is what a lead changed in one worktree.
@@ -205,6 +203,9 @@ type LeadChange struct {
 	OnDefaultBranch bool          `json:"on_default_branch"`
 	Files           []ChangedFile `json:"files"`
 	PR              *PullRequest  `json:"pr,omitempty"`
+	// PRError says why gh couldn't tell whether the branch has a pull
+	// request; PR is then absent though one may exist.
+	PRError string `json:"pr_error,omitempty"`
 }
 
 // ChangedFile is one file a lead wrote, with its lines changed since the

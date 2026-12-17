@@ -237,7 +237,7 @@ All are `state` class: a later value replaces an earlier one per key. Fields are
 | `permission` (`permission:<id>`) | global and session | `tool`, `params` (the tool's permissions params as JSON, tagged by `tool`), `requester_session_id`, `bouncer`, `review` | permission service |
 | `subagent_call` (`call:<id>`) | session (parent) | `state`, `background`, `pending_steers[]` while running, `updated_at`. Running calls are re-read every second, since queued steers have no event; an ended call is never republished running | coordinator |
 | `background_task` (`bg:<call_id>`) | global | as `agent.BackgroundTask`; `removed: true` once it stops | coordinator |
-| `lead` (`lead:<session_id>`) | global (unclosed only) | `chief_session_id`, `handle`, `title`, `label`, `display_state` (working, error, done, interrupted, idle, closed), `state_since`, `unseen`, `runs_elsewhere`, `current_activity {tool, summary, since}?`, `cost`, `created_at`, `finished_at`, `viewed_at`, `closed_at`, `last_error?`, `changes[]`, `pr_error?` | coordinator, session, changes refresher, 30s liveness sweep |
+| `lead` (`lead:<session_id>`) | global (unclosed only) | `chief_session_id`, `handle`, `title`, `label`, `display_state` (working, error, done, interrupted, idle, closed), `state_since`, `unseen`, `runs_elsewhere`, `current_activity {tool}?`, `cost`, `created_at`, `finished_at`, `viewed_at`, `closed_at`, `changes[]` (each with `pr_error?` when gh couldn't tell) | coordinator, session, changes refresher, 30s liveness sweep |
 | `question` (`question:<id>`) | global and lead's session | today's `LeadQuestion` plus `chief {verdict, reason}?` (verdict = the chief's first action) and `updated_at` | session (DB claim) |
 | `returned_steers` (`returned:<root_session_id>`) | session (root) | `root_session_id`, `items[{id, session_id, steers[], reason, client}]`; empty once taken | coordinator |
 | `branch_summary` (`branch_summary:<session_id>`) | session | `run_id`, `agent`, `state`, `summary_id`, `error?` | branch summaries |
@@ -254,7 +254,7 @@ A change in `lead.changes[]`:
 {"repo": "/abs/repo", "worktree": "/abs/worktree", "branch": "feat/x", "base": "main",
  "ahead": 3, "unpushed": 1, "uncommitted": 2,
  "files": [{"path": "internal/a.go", "added": 10, "deleted": 2}],
- "pr": {"number": 231, "url": "https://github.com/...", "state": "open", "draft": false, "checks": "pending"}}
+ "pr": {"number": 231, "url": "https://github.com/...", "state": "open", "draft": false, "checks": "pending"}, "pr_error": ""}
 ```
 
 `pr.state` is `open`, `merged` or `closed`, and `draft` is separate. With no PR, the field is absent, and the client shows a local branch. `base` is the PR's base when a PR exists, else the remote's default branch. A gh stack is one change per layer, and the client groups layers by matching `base` to another change's `branch`.

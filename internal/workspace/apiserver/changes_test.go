@@ -2,6 +2,7 @@ package apiserver
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 )
+
+var errNoPR = errors.New("no pull requests found for branch")
 
 func gitIn(t *testing.T, dir string, args ...string) {
 	t.Helper()
@@ -154,8 +157,26 @@ func TestPullRequestChecksReadStatusContexts(t *testing.T) {
 			gh := func(context.Context, string, ...string) (string, error) {
 				return `{"number":1,"url":"u","state":"OPEN","statusCheckRollup":` + tc.rollup + `}`, nil
 			}
-			pr := changeReader{git: runGit, gh: gh}.pullRequest(t.Context(), t.TempDir(), "b")
+			pr, err := changeReader{git: runGit, gh: gh}.pullRequest(t.Context(), t.TempDir(), "b")
+			require.NoError(t, err)
 			require.Equal(t, tc.want, pr.Checks)
 		})
 	}
+}
+
+func TestAGhFailureIsAPRErrorNotNoPR(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package e\n"), 0o644))
+	r := changeReader{git: runGit, gh: func(context.Context, string, ...string) (string, error) {
+		return "", errors.New("gh pr: exit status 4: gh auth login required")
+	}}
+
+	got := r.read(t.Context(), []string{filepath.Join(clone, "a.go")})
+
+	require.Nil(t, got[0].PR)
+	require.Contains(t, got[0].PRError, "auth login")
+
+	r.gh = func(context.Context, string, ...string) (string, error) { return "", errNoPR }
+	require.Empty(t, r.read(t.Context(), []string{filepath.Join(clone, "a.go")})[0].PRError, "no PR isn't an error")
 }

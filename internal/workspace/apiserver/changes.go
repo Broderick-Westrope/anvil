@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,8 +17,6 @@ import (
 )
 
 const changeCommandTimeout = 10 * time.Second
-
-var errNoPR = errors.New("no pull request")
 
 type changeReader struct {
 	git func(ctx context.Context, dir string, args ...string) (string, error)
@@ -40,11 +38,14 @@ func run(ctx context.Context, dir, name string, args ...string) (string, error) 
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
+	// A lead may be running git in the same worktree; optional locks
+	// would make its index.lock writes fail against ours.
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return "", errors.New(strings.TrimSpace(name + " " + args[0] + ": " + err.Error() + ": " + stderr.String()))
+		return "", fmt.Errorf("%s %s: %w: %s", name, args[0], err, strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -140,7 +141,11 @@ func (r changeReader) change(ctx context.Context, top string, paths []string) ap
 	c.Branch, _ = r.git(ctx, top, "symbolic-ref", "--short", "HEAD")
 	remoteDefault, localDefault := r.defaultBranch(ctx, top)
 	c.OnDefaultBranch = localDefault != "" && c.Branch == localDefault
-	c.PR = r.pullRequest(ctx, top, c.Branch)
+	pr, err := r.pullRequest(ctx, top, c.Branch)
+	c.PR = pr
+	if err != nil {
+		c.PRError = err.Error()
+	}
 	c.Base = remoteDefault
 	if c.PR != nil && c.PR.Base != "" {
 		c.Base = c.PR.Base
@@ -178,8 +183,14 @@ func (r changeReader) defaultBranch(ctx context.Context, top string) (remote, lo
 }
 
 func (r changeReader) routeKeys(ctx context.Context, files []string) []api.LeadChange {
+	byWorktree := r.worktrees(ctx, files)
+	worktrees := make([]string, 0, len(byWorktree))
+	for top := range byWorktree {
+		worktrees = append(worktrees, top)
+	}
+	slices.Sort(worktrees)
 	var out []api.LeadChange
-	for top := range r.worktrees(ctx, files) {
+	for _, top := range worktrees {
 		c := api.LeadChange{Worktree: top}
 		c.Branch, _ = r.git(ctx, top, "symbolic-ref", "--short", "HEAD")
 		_, localDefault := r.defaultBranch(ctx, top)
@@ -236,13 +247,18 @@ var failedChecks = map[string]bool{
 	"FAILURE": true, "CANCELLED": true, "TIMED_OUT": true, "ACTION_REQUIRED": true, "STARTUP_FAILURE": true,
 }
 
-func (r changeReader) pullRequest(ctx context.Context, top, branch string) *api.PullRequest {
+// pullRequest reads branch's pull request with gh: nil with no error when
+// it has none, and an error when gh couldn't tell.
+func (r changeReader) pullRequest(ctx context.Context, top, branch string) (*api.PullRequest, error) {
 	if branch == "" {
-		return nil
+		return nil, nil
 	}
 	out, err := r.gh(ctx, top, "pr", "view", branch, "--json", "number,url,state,isDraft,baseRefName,statusCheckRollup")
 	if err != nil {
-		return nil
+		if strings.Contains(err.Error(), "no pull requests found") {
+			return nil, nil
+		}
+		return nil, err
 	}
 	var pr struct {
 		Number      int    `json:"number"`
@@ -258,8 +274,11 @@ func (r changeReader) pullRequest(ctx context.Context, top, branch string) *api.
 			State      string `json:"state"`
 		} `json:"statusCheckRollup"`
 	}
-	if json.Unmarshal([]byte(out), &pr) != nil || pr.Number == 0 {
-		return nil
+	if err := json.Unmarshal([]byte(out), &pr); err != nil {
+		return nil, fmt.Errorf("read gh pr view: %w", err)
+	}
+	if pr.Number == 0 {
+		return nil, nil
 	}
 	checks := ""
 	for _, c := range pr.Checks {
@@ -275,5 +294,5 @@ func (r changeReader) pullRequest(ctx context.Context, top, branch string) *api.
 	}
 	return &api.PullRequest{
 		Number: pr.Number, URL: pr.URL, State: strings.ToLower(pr.State), Draft: pr.IsDraft, Base: pr.BaseRefName, Checks: checks,
-	}
+	}, nil
 }

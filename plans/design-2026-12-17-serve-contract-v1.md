@@ -51,7 +51,7 @@ flowchart LR
 3. **Leads are a first-class entity** (`lead`, state class, key `lead:<session_id>`). It joins what `ChiefLeads` returns today with what the GUI needs:
    - `display_state`, `state_since` and `unseen`.
    - `runs_elsewhere`: another live process runs the lead's call.
-   - `current_activity {tool, summary, since}`, from the running call's last step.
+   - `current_activity {tool}`, the tool the running call is on.
    - `label`: free text the chief sets when it starts the lead. It needs a `label` argument on the chief's `task` call, required for leads, and a column on `leads`. Rows from before the column fall back to the session title.
    - `cost`, `viewed_at`, `finished_at` and `closed_at`.
    - `changes[]`: one per repo the lead changed, with repo, worktree, branch, base, commits ahead, unpushed count, uncommitted count, per-file add and delete counts, and an optional `pr {number, url, state, draft, base, checks}`. No hunks: review happens in Revu.
@@ -63,7 +63,7 @@ flowchart LR
    - **Files:** only the paths the lead's session tree wrote, with their counts against `base`. A repo several leads touch, such as a topic repo on its default branch, shows only each lead's own files, not the others' edits.
    - **Ownership:** a change on the repo's default branch is flagged `on_default_branch` and never makes its lead the owner for `review.submit`. Review is for branches.
    - **Base:** the PR's base when a PR exists, else the remote's default branch (`refs/remotes/origin/HEAD`). With neither (an unpushed topic repo), `base`, `ahead` and `unpushed` are omitted.
-   - **When:** computed for every unclosed lead at startup, then recomputed, `gh pr view <branch> --json` included, when one of the lead's turns finishes and after `lead.mark_viewed`. The refresh runs in the background after the call returns, with at most one in flight per lead and at least 30s between refreshes, because the TUI marks a lead viewed on open, on leave and on each call end. There's no timed polling until stale CI status is seen to matter. Changes live in the chief process's memory, not the DB. A failed or missing `gh` leaves `pr` empty with `pr_error` set. It never fails the lead.
+   - **When:** computed for every unclosed lead at startup, then recomputed, `gh pr view <branch> --json` included, when one of the lead's turns finishes and after `lead.mark_viewed`. The refresh runs in the background after the call returns, with at most one in flight per lead and at least 30s between refreshes, because the TUI marks a lead viewed on open, on leave and on each call end. There's no timed polling until stale CI status is seen to matter. Changes live in the chief process's memory, not the DB. A failed or missing `gh` leaves that change's `pr` empty with its `pr_error` set; gh saying the branch has no PR is no error. It never fails the lead.
 
 4. **Lead calls.** Three calls cover the GUI's lead actions. Cancelling a lead is the existing `subagent.cancel`.
    - `lead.message {session_id, text, interrupt?}` does what the TUI does today when Brodie types into a lead (`subagentSteer.send`, `internal/ui/model/subagent_steer.go:334-341`):
