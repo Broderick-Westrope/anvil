@@ -63,7 +63,7 @@ func (w *AppWorkspace) ChiefSessionID() string {
 	if w.store == nil {
 		return ""
 	}
-	return w.store.Overrides().ChiefSessionID
+	return w.store.ChiefSessionID()
 }
 
 // refuseChiefWrite keeps every window but the chief's from writing to the

@@ -373,6 +373,14 @@ func (s *ConfigStore) Overrides() *RuntimeOverrides {
 	return &s.overrides
 }
 
+// ChiefSessionID returns the chief session override, read under the lock
+// a reload writes overrides under, for readers on other goroutines.
+func (s *ConfigStore) ChiefSessionID() string {
+	s.metaMu.RLock()
+	defer s.metaMu.RUnlock()
+	return s.overrides.ChiefSessionID
+}
+
 // LoadedPaths returns the config file paths that were successfully loaded.
 func (s *ConfigStore) LoadedPaths() []string {
 	s.metaMu.RLock()
