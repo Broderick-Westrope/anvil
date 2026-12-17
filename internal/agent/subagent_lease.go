@@ -59,6 +59,9 @@ type queuedInjection struct {
 	id   string
 	from SteerSource
 	inj  message.InjectionContent
+	// client is the anvil serve client a steer came from, "" for this
+	// process's own TUI.
+	client string
 }
 
 // steerSeq numbers queued messages across calls, so an ID never names a
@@ -230,7 +233,7 @@ func (l *subagentLease) beginAttempt(callCtx context.Context) (context.Context, 
 // steer queues a human message for the subagent. With interrupt, it also
 // cancels the current attempt so the call continues with the message. It
 // fails with errSteerRejected once the call is finalising.
-func (l *subagentLease) steer(text string, interrupt bool) error {
+func (l *subagentLease) steer(text string, interrupt bool, client string) error {
 	kind := message.InjectionKindSteer
 	if interrupt {
 		kind = message.InjectionKindInterruptSteer
@@ -240,9 +243,11 @@ func (l *subagentLease) steer(text string, interrupt bool) error {
 		l.mu.Unlock()
 		return errSteerRejected
 	}
-	l.pending = append(l.pending, newQueuedInjection(message.InjectionContent{
+	q := newQueuedInjection(message.InjectionContent{
 		Source: message.InjectionSourceHuman, Kind: kind, Text: text, CallID: l.callID,
-	}, SteerFromUser))
+	}, SteerFromUser)
+	q.client = client
+	l.pending = append(l.pending, q)
 	defer l.mu.Unlock()
 	if !interrupt {
 		return nil
@@ -333,13 +338,13 @@ func (l *subagentLease) finaliseOrTake() []message.InjectionContent {
 	return nil
 }
 
-// finalise marks the call finalising and returns the steers it never
-// delivered, which go back to the human.
-func (l *subagentLease) finalise() []message.InjectionContent {
+// finalise marks the call finalising and returns the messages it never
+// delivered: steers go back to whoever sent them.
+func (l *subagentLease) finalise() []queuedInjection {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.finalising = true
-	undelivered := injectionsOf(l.pending)
+	undelivered := l.pending
 	l.pending = nil
 	return undelivered
 }

@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
-	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 )
 
@@ -153,7 +152,7 @@ func TestSubagentCallsLogNothingWhenAllGoesWell(t *testing.T) {
 	require.NotContains(t, logs.String(), "Failed to record the end of a task call")
 
 	for i := range maxReturnedSteers {
-		c.handBackSteers("root", fmt.Sprintf("child-%d", i), []message.InjectionContent{{Text: "x"}}, nil)
+		c.handBackSteers("root", fmt.Sprintf("child-%d", i), []string{"x"}, nil, "")
 	}
 	require.NotContains(t, logs.String(), "Dropping returned subagent steers", "a full queue drops nothing")
 }

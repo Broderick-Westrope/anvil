@@ -52,7 +52,7 @@ func TestSubagentLeaseRejectsSteersOnceFinalising(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Empty(t, lease.finaliseOrTake())
-	require.ErrorIs(t, lease.steer("too late", false), errSteerRejected)
+	require.ErrorIs(t, lease.steer("too late", false, ""), errSteerRejected)
 }
 
 func TestSubagentLeaseFinaliseOrTakeHandsBackPendingSteers(t *testing.T) {
@@ -61,12 +61,12 @@ func TestSubagentLeaseFinaliseOrTakeHandsBackPendingSteers(t *testing.T) {
 	lease, err := leases.acquire("child", "", "call", func(error) {})
 	require.NoError(t, err)
 
-	require.NoError(t, lease.steer("one more thing", false))
+	require.NoError(t, lease.steer("one more thing", false, ""))
 	got := lease.finaliseOrTake()
 	require.Equal(t, []message.InjectionContent{{
 		Source: message.InjectionSourceHuman, Kind: message.InjectionKindSteer, Text: "one more thing", CallID: "call",
 	}}, got)
-	require.NoError(t, lease.steer("still open", false), "taking steers doesn't finalise")
+	require.NoError(t, lease.steer("still open", false, ""), "taking steers doesn't finalise")
 }
 
 func TestSubagentLeaseSteerRacingFinaliseIsNeverLost(t *testing.T) {
@@ -79,7 +79,7 @@ func TestSubagentLeaseSteerRacingFinaliseIsNeverLost(t *testing.T) {
 		var steerErr error
 		var taken []message.InjectionContent
 		var wg sync.WaitGroup
-		wg.Go(func() { steerErr = lease.steer("racing", false) })
+		wg.Go(func() { steerErr = lease.steer("racing", false, "") })
 		wg.Go(func() { taken = lease.finaliseOrTake() })
 		wg.Wait()
 		leftover := lease.finalise()
@@ -90,7 +90,7 @@ func TestSubagentLeaseSteerRacingFinaliseIsNeverLost(t *testing.T) {
 			require.Empty(t, leftover)
 			continue
 		}
-		require.Len(t, append(taken, leftover...), 1)
+		require.Len(t, append(taken, injectionsOf(leftover)...), 1)
 	}
 }
 
@@ -103,7 +103,7 @@ func TestSubagentLeaseInterruptCancelsOnlyTheAttempt(t *testing.T) {
 	require.NoError(t, err)
 
 	attemptCtx, _ := lease.beginAttempt(callCtx)
-	require.NoError(t, lease.steer("stop, do X instead", true))
+	require.NoError(t, lease.steer("stop, do X instead", true, ""))
 
 	require.ErrorIs(t, context.Cause(attemptCtx), errSubagentInterrupted)
 	require.NoError(t, callCtx.Err())
@@ -131,14 +131,14 @@ func TestSubagentLeaseRestorePutsUndeliveredSteersFirst(t *testing.T) {
 	lease, err := leases.acquire("child", "", "call", func(error) {})
 	require.NoError(t, err)
 
-	require.NoError(t, lease.steer("a", false))
+	require.NoError(t, lease.steer("a", false, ""))
 	claimed := lease.takePending()
-	require.NoError(t, lease.steer("b", false))
+	require.NoError(t, lease.steer("b", false, ""))
 	lease.restore(claimed)
 
 	texts := []string{}
-	for _, inj := range lease.finalise() {
-		texts = append(texts, inj.Text)
+	for _, q := range lease.finalise() {
+		texts = append(texts, q.inj.Text)
 	}
 	require.Equal(t, []string{"a", "b"}, texts)
 }
@@ -150,8 +150,8 @@ func TestSubagentQueuedMessagesListUndeliveredText(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, c.SubagentQueuedMessages("child"))
 
-	require.NoError(t, lease.steer("first", false))
-	require.NoError(t, lease.steer("second", true))
+	require.NoError(t, lease.steer("first", false, ""))
+	require.NoError(t, lease.steer("second", true, ""))
 	require.Equal(t, []string{"first", "second"}, steerTexts(c.SubagentQueuedMessages("child")))
 
 	lease.takePending()
@@ -181,7 +181,7 @@ func TestInterruptBetweenAttemptsLeavesNoStaleWake(t *testing.T) {
 	end()
 	// Between attempts: the steer waits for the next attempt's first step,
 	// and its wake must not cut that attempt's later backoff short.
-	require.NoError(t, lease.steer("stop", true))
+	require.NoError(t, lease.steer("stop", true, ""))
 	_, end = lease.beginAttempt(t.Context())
 	defer end()
 	select {
@@ -203,7 +203,7 @@ func TestInterruptRacingBeginAttemptCancelsTheNewAttemptOrWaits(t *testing.T) {
 		var end func()
 		var wg sync.WaitGroup
 		wg.Go(func() { attemptCtx, end = lease.beginAttempt(t.Context()) })
-		wg.Go(func() { require.NoError(t, lease.steer("stop", true)) })
+		wg.Go(func() { require.NoError(t, lease.steer("stop", true, "")) })
 		wg.Wait()
 
 		cancelled := attemptCtx.Err() != nil

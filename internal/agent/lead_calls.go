@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/google/uuid"
 
@@ -17,6 +18,17 @@ type LeadCaller interface {
 	CloseLead(ctx context.Context, leadSessionID string) (callID string, err error)
 	MessageLead(ctx context.Context, leadSessionID, text string, interrupt bool) (LeadMessage, error)
 }
+
+// ClientSteerer steers a running subagent for an anvil serve client, which
+// gets the text back if the call never reads it.
+type ClientSteerer interface {
+	SteerSubagentFrom(childSessionID, text string, interrupt bool, client string) error
+}
+
+// leadMessageClient marks a steer lead.message sent: undelivered, it goes
+// to the lead's chief, like a message to a stopped lead, rather than back
+// to a client that may not be watching.
+const leadMessageClient = "\x00lead.message"
 
 // LeadMessageDelivery is where a message to a lead went.
 type LeadMessageDelivery string
@@ -56,6 +68,8 @@ func (c *coordinator) CloseLead(ctx context.Context, leadSessionID string) (stri
 	}
 	resp, err := c.startLeadClose(ctx, sub, toolCallID)
 	if err != nil {
+		// A refused resume, such as a close racing another, unwraps to
+		// its sentinel.
 		return "", err
 	}
 	if resp.IsError {
@@ -75,18 +89,30 @@ func (c *coordinator) MessageLead(ctx context.Context, leadSessionID, text strin
 	if lead.ClosedAt != 0 {
 		return LeadMessage{}, ErrLeadClosed
 	}
-	if c.SubagentRunning(leadSessionID) {
-		if err := c.SteerSubagent(leadSessionID, text, interrupt); err != nil {
-			return LeadMessage{}, err
-		}
+	switch err := c.SteerSubagentFrom(leadSessionID, text, interrupt, leadMessageClient); {
+	case err == nil:
 		return LeadMessage{Delivered: LeadMessageSteer}, nil
+	case !errors.Is(err, errSteerRejected):
+		return LeadMessage{}, err
 	}
-	prompt := "About " + lead.Handle + ": " + text
-	ticket, err := c.SubmitInput(ctx, c.chiefID(), prompt, QueuedInput{Text: prompt})
+	// Stopped, or building its result: the chief resumes leads.
+	turnID, err := c.forwardToChief(ctx, c.chiefID(), lead.Handle, text)
 	if err != nil {
 		return LeadMessage{}, err
 	}
-	return LeadMessage{Delivered: LeadMessageToChief, TurnID: ticket.TurnID}, nil
+	return LeadMessage{Delivered: LeadMessageToChief, TurnID: turnID}, nil
+}
+
+// forwardToChief queues text for chiefID about its lead handle, as the
+// TUI does with a message to a stopped lead.
+func (c *coordinator) forwardToChief(ctx context.Context, chiefID, handle, text string) (string, error) {
+	prompt := "About " + handle + ": " + text
+	ticket, err := c.SubmitInput(context.WithoutCancel(ctx), chiefID, prompt, QueuedInput{Text: prompt})
+	if err != nil {
+		slog.Warn("Failed to forward a message about a lead to the chief", "lead", handle, "error", err)
+		return "", err
+	}
+	return ticket.TurnID, nil
 }
 
 // chiefLead finds this chief's lead in leadSessionID, closed or not.

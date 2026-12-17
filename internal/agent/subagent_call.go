@@ -51,6 +51,9 @@ type SubagentSteersReturned struct {
 	Steers    []string
 	// Reason says why the steers weren't delivered.
 	Reason string
+	// Client is the anvil serve client that sent the steers, "" for this
+	// process's own TUI; only it takes them back.
+	Client string
 }
 
 // subAgentParams holds the parameters for running a subagent.
@@ -430,20 +433,45 @@ func (c *coordinator) runningElsewhere(ctx context.Context, childID, handle stri
 // finaliseLease stops the call taking messages. Human steers it never
 // delivered go back to the human; follow-ups are listed in its result.
 func (c *coordinator) finaliseLease(ctx context.Context, tc *taskCall, callErr error) {
-	var steers []message.InjectionContent
+	var steers []queuedInjection
+	var toChief []string
 	unread := []questionDelivery{tc.params.question}
-	for _, inj := range tc.lease.finalise() {
-		if inj.Kind == message.InjectionKindFollowUp {
-			tc.unreadFollowUps = append(tc.unreadFollowUps, inj.Text)
-			unread = append(unread, questionDelivery{id: inj.QuestionID, sentAt: inj.QuestionSentAt})
-		} else {
-			steers = append(steers, inj)
+	for _, q := range tc.lease.finalise() {
+		switch {
+		case q.inj.Kind == message.InjectionKindFollowUp:
+			tc.unreadFollowUps = append(tc.unreadFollowUps, q.inj.Text)
+			unread = append(unread, questionDelivery{id: q.inj.QuestionID, sentAt: q.inj.QuestionSentAt})
+		case q.client == leadMessageClient:
+			toChief = append(toChief, q.inj.Text)
+		default:
+			steers = append(steers, q)
 		}
 	}
 	c.returnAnswers(ctx, unread)
+	for _, text := range toChief {
+		c.forwardToChief(ctx, tc.params.SessionID, tc.handle, text)
+	}
 	if len(steers) > 0 {
 		root := cmp.Or(tools.GetRootSessionFromContext(ctx), tc.params.SessionID)
-		c.handBackSteers(root, tc.lease.childID, steers, callErr)
+		c.handBackQueued(root, tc.lease.childID, steers, callErr)
+	}
+}
+
+// handBackQueued hands each client's undelivered steers back to it.
+func (c *coordinator) handBackQueued(rootID, childID string, steers []queuedInjection, callErr error) {
+	var clients []string
+	byClient := map[string][]string{}
+	for _, q := range steers {
+		if q.inj.Kind == message.InjectionKindFollowUp {
+			continue
+		}
+		if _, ok := byClient[q.client]; !ok {
+			clients = append(clients, q.client)
+		}
+		byClient[q.client] = append(byClient[q.client], q.inj.Text)
+	}
+	for _, client := range clients {
+		c.handBackSteers(rootID, childID, byClient[client], callErr, client)
 	}
 }
 
@@ -765,16 +793,12 @@ func injectionSummaryLine(inj message.InjectionContent) string {
 
 // handBackSteers queues the accepted steers a call ended without
 // delivering, so the human gets their text back, and tells the UI.
-func (c *coordinator) handBackSteers(rootID, childID string, undelivered []message.InjectionContent, callErr error) {
-	var texts []string
-	for _, inj := range undelivered {
-		texts = append(texts, inj.Text)
-	}
+func (c *coordinator) handBackSteers(rootID, childID string, texts []string, callErr error, client string) {
 	reason := "The subagent finished before it could read your message."
 	if callErr != nil {
 		reason = "The subagent's task call ended before it could read your message: " + callErr.Error()
 	}
-	returned := SubagentSteersReturned{ID: uuid.NewString(), RootSessionID: rootID, SessionID: childID, Steers: texts, Reason: reason}
+	returned := SubagentSteersReturned{ID: uuid.NewString(), RootSessionID: rootID, SessionID: childID, Steers: texts, Reason: reason, Client: client}
 	c.returnedMu.Lock()
 	c.returned = append(c.returned, returned)
 	if over := len(c.returned) - maxReturnedSteers; over > 0 {
@@ -789,8 +813,9 @@ func (c *coordinator) handBackSteers(rootID, childID string, undelivered []messa
 }
 
 // TakeReturnedSteers implements Coordinator.
+// It takes only the steers this process's own TUI sent.
 func (c *coordinator) TakeReturnedSteers(rootSessionID string) []SubagentSteersReturned {
-	return c.takeReturned(rootSessionID, func(SubagentSteersReturned) bool { return true })
+	return c.takeReturned(rootSessionID, func(r SubagentSteersReturned) bool { return r.Client == "" })
 }
 
 // AckReturnedSteers implements LiveState.
@@ -835,11 +860,18 @@ func (c *coordinator) SubscribeSubagentEvents(ctx context.Context) <-chan pubsub
 
 // SteerSubagent implements Coordinator.
 func (c *coordinator) SteerSubagent(childID, text string, interrupt bool) error {
+	return c.SteerSubagentFrom(childID, text, interrupt, "")
+}
+
+// SteerSubagentFrom implements ClientSteerer: it is SteerSubagent for a
+// message client sent, which gets the text back if the call never reads
+// it.
+func (c *coordinator) SteerSubagentFrom(childID, text string, interrupt bool, client string) error {
 	lease := c.leases.get(childID)
 	if lease == nil {
 		return errSteerRejected
 	}
-	return lease.steer(text, interrupt)
+	return lease.steer(text, interrupt, client)
 }
 
 // CancelSubagent implements Coordinator.

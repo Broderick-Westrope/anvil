@@ -39,8 +39,8 @@ func TestRunningSubagentsListsLeasedChildren(t *testing.T) {
 func TestAckReturnedSteersTakesOnlyTheNamedOnes(t *testing.T) {
 	t.Parallel()
 	c := &coordinator{}
-	c.handBackSteers("root", "a", nil, nil)
-	c.handBackSteers("root", "b", nil, nil)
+	c.handBackSteers("root", "a", nil, nil, "")
+	c.handBackSteers("root", "b", nil, nil, "")
 	pending := c.PendingReturnedSteers()
 	require.Len(t, pending, 2)
 	require.NotEqual(t, pending[0].ID, pending[1].ID)

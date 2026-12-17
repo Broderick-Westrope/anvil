@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 
@@ -87,4 +88,55 @@ func TestMessageLeadRefusesAnUnknownLead(t *testing.T) {
 	_, err := f.c.MessageLead(t.Context(), "no-such-session", "x", false)
 
 	require.ErrorIs(t, err, ErrLeadNotFound)
+}
+
+func TestHandedBackSteersGoBackToTheClientThatSentThem(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{}
+	lease, err := c.leases.acquire("child", "root", "call", func(error) {})
+	require.NoError(t, err)
+	require.NoError(t, lease.steer("from the window", false, ""))
+	require.NoError(t, lease.steer("from the gui", false, "gui"))
+
+	c.handBackQueued("root", "child", lease.finalise(), nil)
+
+	require.Len(t, c.TakeReturnedSteers("root"), 1, "the serving window takes only its own")
+	pending := c.PendingReturnedSteers()
+	require.Len(t, pending, 1)
+	require.Equal(t, "gui", pending[0].Client)
+	require.Equal(t, []string{"from the gui"}, pending[0].Steers)
+}
+
+func TestMessageLeadForwardsWhenTheLeadIsFinishing(t *testing.T) {
+	t.Parallel()
+	f := newQuestionFixtureWithFinishingLease(t)
+
+	got, err := f.c.MessageLead(t.Context(), f.leadID, "use main", false)
+	require.NoError(t, err)
+
+	require.Equal(t, LeadMessageToChief, got.Delivered, "a lead building its result can't read a steer")
+}
+
+func TestCloseLeadKeepsItsRefusalTypedWhenTwoClose(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	_, err := f.c.CloseLead(t.Context(), f.leadID)
+	require.NoError(t, err)
+
+	_, err = f.c.CloseLead(t.Context(), f.leadID)
+
+	require.Error(t, err)
+	require.True(t, errors.Is(err, ErrLeadRunning) || errors.Is(err, ErrLeadClosed) || errors.Is(err, ErrRunningElsewhere), err.Error())
+}
+
+// newQuestionFixtureWithFinishingLease is a lead fixture whose lead holds
+// a lease that is building its result.
+func newQuestionFixtureWithFinishingLease(t *testing.T) *leadQuestionFixture {
+	t.Helper()
+	f := newLeadQuestionFixture(t)
+	lease, err := f.c.leases.acquire(f.leadID, f.chief.ID, "finishing", func(error) {})
+	require.NoError(t, err)
+	t.Cleanup(func() { f.c.leases.release(lease) })
+	lease.finalise()
+	return f
 }

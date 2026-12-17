@@ -30,7 +30,7 @@ func (c *coordinator) leadCloseTool() fantasy.AgentTool {
 			if err != nil {
 				return refusalAsText(err)
 			}
-			resp, err := c.startLeadClose(ctx, sub, call.ID)
+			resp, err := refusedAsText(c.startLeadClose(ctx, sub, call.ID))
 			if err != nil || resp.IsError {
 				return resp, err
 			}
@@ -50,9 +50,9 @@ func (c *coordinator) startLeadClose(ctx context.Context, sub session.Subagent, 
 	if err != nil {
 		return fantasy.ToolResponse{}, err
 	}
-	return refusedAsText(c.resumeSubagent(ctx, config.AgentOrchestrator, chiefDepth, TaskParams{
+	return c.resumeSubagent(ctx, config.AgentOrchestrator, chiefDepth, TaskParams{
 		Prompt: c.cfg.Config().Options.ChiefClosePrompt(), Resume: sub.Handle, Description: sess.Title, RunInBackground: true,
-	}, resumeOptions{closeLead: true, lastQuestion: last}, fantasy.ToolCall{ID: toolCallID}))
+	}, resumeOptions{closeLead: true, lastQuestion: last}, fantasy.ToolCall{ID: toolCallID})
 }
 
 // closableLead looks up the chief's lead handle, or refuses with a
