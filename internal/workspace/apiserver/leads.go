@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
@@ -198,10 +197,10 @@ type (
 
 func (s *Server) questionList(ctx context.Context, _ *callContext, p questionListParams) ([]api.Question, error) {
 	state, verdict := session.QuestionState(p.State), session.ChiefVerdict(p.ChiefVerdict)
-	if !slices.Contains([]session.QuestionState{"", session.QuestionOpen, session.QuestionProposed, session.QuestionAnswered, session.QuestionDismissed}, state) {
+	if state != "" && !state.Valid() {
 		return nil, &api.Error{Reason: api.ReasonBadRequest, Message: fmt.Sprintf("no question state %q", p.State)}
 	}
-	if !slices.Contains([]session.ChiefVerdict{session.ChiefVerdictNone, session.ChiefVerdictAnswered, session.ChiefVerdictProposed, session.ChiefVerdictDismissed}, verdict) {
+	if !verdict.Valid() {
 		return nil, &api.Error{Reason: api.ReasonBadRequest, Message: fmt.Sprintf("no chief verdict %q", p.ChiefVerdict)}
 	}
 	qs, err := s.app.Sessions.ListQuestions(ctx, session.QuestionFilter{

@@ -447,3 +447,21 @@ func TestAStaleReadLeavesALaterAnswerInFlight(t *testing.T) {
 	require.Equal(t, int64(310_000), got.AnswerSentAt, "the second answer is still in flight")
 	require.Equal(t, "Use dev.", got.Answer)
 }
+
+func TestQuestionStatesAndVerdictsKnowTheirValues(t *testing.T) {
+	t.Parallel()
+	states := map[session.QuestionState]bool{
+		session.QuestionOpen: true, session.QuestionProposed: true, session.QuestionAnswered: true, session.QuestionDismissed: true,
+		"": false, "closed": false,
+	}
+	for s, want := range states {
+		require.Equal(t, want, s.Valid(), "state %q", s)
+	}
+	verdicts := map[session.ChiefVerdict]bool{
+		session.ChiefVerdictNone: true, session.ChiefVerdictAnswered: true, session.ChiefVerdictProposed: true, session.ChiefVerdictDismissed: true,
+		"open": false,
+	}
+	for v, want := range verdicts {
+		require.Equal(t, want, v.Valid(), "verdict %q", v)
+	}
+}

@@ -20,6 +20,15 @@ const (
 	QuestionDismissed QuestionState = "dismissed"
 )
 
+// Valid reports whether s is one of the question states.
+func (s QuestionState) Valid() bool {
+	switch s {
+	case QuestionOpen, QuestionProposed, QuestionAnswered, QuestionDismissed:
+		return true
+	}
+	return false
+}
+
 // ChiefVerdict is the chief's first action on a lead's question, which
 // says whether it settled the question alone. Later actions never change
 // it, a person's answer never sets it, and an answer or dismissal that
@@ -32,6 +41,16 @@ const (
 	ChiefVerdictProposed  ChiefVerdict = "proposed"
 	ChiefVerdictDismissed ChiefVerdict = "dismissed"
 )
+
+// Valid reports whether v is one of the verdicts, ChiefVerdictNone
+// included.
+func (v ChiefVerdict) Valid() bool {
+	switch v {
+	case ChiefVerdictNone, ChiefVerdictAnswered, ChiefVerdictProposed, ChiefVerdictDismissed:
+		return true
+	}
+	return false
+}
 
 // MaxQuestionListLimit caps QuestionFilter.Limit.
 const MaxQuestionListLimit = 500
