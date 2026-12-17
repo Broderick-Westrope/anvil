@@ -30,17 +30,7 @@ func (c *coordinator) leadCloseTool() fantasy.AgentTool {
 			if err != nil {
 				return refusalAsText(err)
 			}
-			sess, err := c.sessions.Get(ctx, sub.SessionID)
-			if err != nil {
-				return fantasy.ToolResponse{}, err
-			}
-			last, err := c.sessions.LastQuestionID(ctx, sub.SessionID)
-			if err != nil {
-				return fantasy.ToolResponse{}, err
-			}
-			resp, err := refusedAsText(c.resumeSubagent(ctx, config.AgentOrchestrator, chiefDepth, TaskParams{
-				Prompt: c.cfg.Config().Options.ChiefClosePrompt(), Resume: sub.Handle, Description: sess.Title, RunInBackground: true,
-			}, resumeOptions{closeLead: true, lastQuestion: last}, call))
+			resp, err := c.startLeadClose(ctx, sub, call.ID)
 			if err != nil || resp.IsError {
 				return resp, err
 			}
@@ -49,11 +39,27 @@ func (c *coordinator) leadCloseTool() fantasy.AgentTool {
 		})
 }
 
+// startLeadClose resumes sub, a closable lead, in the background with the
+// close prompt, as the call toolCallID of the chief's message in ctx.
+func (c *coordinator) startLeadClose(ctx context.Context, sub session.Subagent, toolCallID string) (fantasy.ToolResponse, error) {
+	sess, err := c.sessions.Get(ctx, sub.SessionID)
+	if err != nil {
+		return fantasy.ToolResponse{}, err
+	}
+	last, err := c.sessions.LastQuestionID(ctx, sub.SessionID)
+	if err != nil {
+		return fantasy.ToolResponse{}, err
+	}
+	return refusedAsText(c.resumeSubagent(ctx, config.AgentOrchestrator, chiefDepth, TaskParams{
+		Prompt: c.cfg.Config().Options.ChiefClosePrompt(), Resume: sub.Handle, Description: sess.Title, RunInBackground: true,
+	}, resumeOptions{closeLead: true, lastQuestion: last}, fantasy.ToolCall{ID: toolCallID}))
+}
+
 // closableLead looks up the chief's lead handle, or refuses with a
 // *toolRefusal saying why lead_close won't close it.
 func (c *coordinator) closableLead(ctx context.Context, handle string) (session.Subagent, error) {
 	chiefID := tools.GetSessionFromContext(ctx)
-	noLead := &toolRefusal{text: fmt.Sprintf("You have no lead %q; lead_list shows your leads.", handle)}
+	noLead := &toolRefusal{text: fmt.Sprintf("You have no lead %q; lead_list shows your leads.", handle), kind: ErrLeadNotFound}
 	sub, err := c.sessions.GetSubagentByHandle(ctx, chiefID, handle)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sub, noLead
@@ -68,13 +74,13 @@ func (c *coordinator) closableLead(ctx context.Context, handle string) (session.
 	case !ok:
 		return sub, noLead
 	case lead.ClosedAt != 0:
-		return sub, &toolRefusal{text: fmt.Sprintf("Lead %s is already closed.", handle)}
+		return sub, &toolRefusal{text: fmt.Sprintf("Lead %s is already closed.", handle), kind: ErrLeadClosed}
 	case c.SubagentRunning(sub.SessionID):
-		return sub, &toolRefusal{text: fmt.Sprintf("Lead %s is running; close it once its result arrives.", handle)}
+		return sub, &toolRefusal{text: fmt.Sprintf("Lead %s is running; close it once its result arrives.", handle), kind: ErrLeadRunning}
 	}
 	var elsewhere *resumeRefused
 	if errors.As(c.runningElsewhere(ctx, sub.SessionID, handle), &elsewhere) {
-		return sub, &toolRefusal{text: elsewhere.text}
+		return sub, &toolRefusal{text: elsewhere.text, kind: ErrRunningElsewhere}
 	}
 	open, err := c.sessions.ListOpenQuestions(ctx, chiefID)
 	if err != nil {
@@ -87,7 +93,7 @@ func (c *coordinator) closableLead(ctx context.Context, handle string) (session.
 		}
 	}
 	if len(waiting) > 0 {
-		return sub, &toolRefusal{text: fmt.Sprintf("Lead %s has questions waiting: %s. Answer or dismiss them before closing it.", handle, strings.Join(waiting, ", "))}
+		return sub, &toolRefusal{text: fmt.Sprintf("Lead %s has questions waiting: %s. Answer or dismiss them before closing it.", handle, strings.Join(waiting, ", ")), kind: ErrLeadOpenQuestions}
 	}
 	return sub, nil
 }

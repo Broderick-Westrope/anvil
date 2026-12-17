@@ -359,9 +359,14 @@ func refusedAsText(resp fantasy.ToolResponse, err error) (fantasy.ToolResponse, 
 // toolRefusal is a refusal a tool returns as its text.
 type toolRefusal struct {
 	text string
+	// kind, when set, is the sentinel a caller outside a tool call
+	// matches the refusal by.
+	kind error
 }
 
 func (r *toolRefusal) Error() string { return r.text }
+
+func (r *toolRefusal) Unwrap() error { return r.kind }
 
 // refusalAsText renders a *toolRefusal in err as the tool's response, and
 // returns anything else as the error.
