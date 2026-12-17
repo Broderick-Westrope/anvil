@@ -19,6 +19,8 @@ const (
 	derivedSettle      = 20 * time.Millisecond
 	derivedMinInterval = 250 * time.Millisecond
 	derivedActive      = time.Second
+	// derivedJobs is how often it's re-read while only jobs run.
+	derivedJobs = 5 * time.Second
 )
 
 type derived struct {
@@ -57,9 +59,7 @@ func (d *derived) run(sweep time.Duration) {
 	// One publish at start seeds what later ones compare against, so a
 	// lead a client saw in a snapshot is published when it closes.
 	last := time.Now()
-	if d.publish(d.s.ctx) {
-		timer.Reset(min(sweep, derivedActive))
-	}
+	timer.Reset(d.publish(d.s.ctx).next(sweep))
 	for {
 		select {
 		case <-d.s.ctx.Done():
@@ -69,16 +69,11 @@ func (d *derived) run(sweep time.Duration) {
 		case <-timer.C:
 		}
 		last = time.Now()
-		active := d.publish(d.s.ctx)
-		next := sweep
-		if active {
-			next = min(sweep, derivedActive)
-		}
-		timer.Reset(next)
+		timer.Reset(d.publish(d.s.ctx).next(sweep))
 	}
 }
 
-func (d *derived) publish(ctx context.Context) bool {
+func (d *derived) publish(ctx context.Context) activity {
 	d.publishQuestions(ctx)
 	d.emit(api.EventInstanceChanged, api.ScopeGlobal, "instance", d.s.instance())
 	d.publishLeads(ctx)
@@ -95,13 +90,29 @@ func (d *derived) publish(ctx context.Context) bool {
 	}), func(root string) (string, any) {
 		return api.SessionScope(root), api.ReturnedSteers{RootSessionID: root, Items: []api.SteersReturned{}}
 	})
-	d.publishKeyed("job:", api.EventJobChanged, publishedSet(d.s.jobs(), func(j api.Job) (string, string, any) {
+	jobs := d.s.jobs()
+	d.publishKeyed("job:", api.EventJobChanged, publishedSet(jobs, func(j api.Job) (string, string, any) {
 		return j.ID, api.ScopeProject, j
 	}), func(id string) (string, any) { return api.ScopeProject, api.Job{ID: id, Removed: true} })
 	for _, l := range lspStates() {
 		d.emit(api.EventLSPChanged, api.ScopeProject, "lsp:"+l.Name, l)
 	}
-	return len(calls) > 0
+	return activity{calls: len(calls) > 0, jobs: slices.ContainsFunc(jobs, func(j api.Job) bool { return !j.Done })}
+}
+
+// activity is what runs that changes with no event: task calls (queued
+// steers) and jobs (a short job's start and end).
+type activity struct{ calls, jobs bool }
+
+// next is how long to wait before the next re-read.
+func (a activity) next(sweep time.Duration) time.Duration {
+	switch {
+	case a.calls:
+		return min(sweep, derivedActive)
+	case a.jobs:
+		return min(sweep, derivedJobs)
+	}
+	return sweep
 }
 
 type keyedEntity struct {

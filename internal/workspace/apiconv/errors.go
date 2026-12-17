@@ -9,6 +9,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
 
 // sentinels maps each error reason to the sentinel the in-process
@@ -35,6 +36,7 @@ var sentinels = []struct {
 	{api.ReasonLeadRunning, agent.ErrLeadRunning},
 	{api.ReasonLeadOpenQuestions, agent.ErrLeadOpenQuestions},
 	{api.ReasonSteerReadOnly, agent.ErrSteerReadOnly},
+	{api.ReasonChiefWindow, workspace.ErrChiefWindowSessions},
 }
 
 // Error converts an error from the workspace into a wire error.

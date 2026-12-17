@@ -143,3 +143,36 @@ func TestAClosingLeadIsPublishedClosed(t *testing.T) {
 		return ev.Type == api.EventLeadChanged && json.Unmarshal(ev.Data, &l) == nil && l.ClosedAt != 0
 	})
 }
+
+func TestAnotherChiefsLeadIsTheWrongEndpoint(t *testing.T) {
+	h := startChief(t)
+	f := h.f
+	other, err := f.Sessions.CreateChiefSession(f.Context, "Another chief", "/elsewhere")
+	require.NoError(t, err)
+	lead, err := f.Sessions.CreateTaskSession(f.Context, "msg-9$$call-9", other.ID, "Theirs")
+	require.NoError(t, err)
+	_, err = f.Sessions.CreateLeadSubagent(f.Context, session.Subagent{
+		SessionID: lead.ID, ParentSessionID: other.ID, Origin: session.SubagentOriginTask, AgentType: "lead", Depth: 3,
+	}, session.Lead{ChiefSessionID: other.ID}, session.SubagentCall{ID: lead.ID + "-start", SessionID: lead.ID, Kind: session.SubagentCallNew})
+	require.NoError(t, err)
+	c := h.client("gui")
+
+	for method, params := range map[string]map[string]any{
+		"lead.message":     {"session_id": lead.ID, "text": "x"},
+		"lead.close":       {"session_id": lead.ID},
+		"lead.mark_viewed": {"session_id": lead.ID},
+	} {
+		_, err := c.Call(t.Context(), method, params, nil)
+		requireReason(t, err, api.ReasonWrongEndpoint)
+	}
+	_, err = c.Call(t.Context(), "lead.message", map[string]any{"session_id": "nobody", "text": "x"}, nil)
+	requireReason(t, err, api.ReasonNotFound)
+}
+
+func TestTheChiefWindowRefusesNewSessionsWithItsOwnReason(t *testing.T) {
+	h := startChief(t)
+
+	_, err := h.client("gui").Call(t.Context(), "session.create", map[string]any{"title": "x"}, nil)
+
+	requireReason(t, err, api.ReasonChiefWindow)
+}

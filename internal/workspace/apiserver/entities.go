@@ -170,6 +170,9 @@ func (s *Server) callRunning(_ context.Context, _ *callContext, p callRunningPar
 }
 
 func (s *Server) steersAck(_ context.Context, call *callContext, p steersAckParams) ([]api.SteersReturned, error) {
+	if call.client == "" {
+		return nil, &api.Error{Reason: api.ReasonBadRequest, Message: "acking returned steers needs a client ID: only their sender takes them"}
+	}
 	ls := s.liveState()
 	if ls == nil || len(p.IDs) == 0 {
 		return []api.SteersReturned{}, nil

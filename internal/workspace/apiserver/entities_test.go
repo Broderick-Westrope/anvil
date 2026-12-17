@@ -66,3 +66,11 @@ func TestTheAttachedWindowReadsTheInstance(t *testing.T) {
 	require.True(t, w.AgentIsReady())
 	require.Zero(t, w.AgentQueuedPromptsTotal())
 }
+
+func TestAckingReturnedSteersNeedsAClientID(t *testing.T) {
+	h := start(t, false)
+
+	_, err := h.client("").Call(t.Context(), "steers.ack", map[string]any{"root_session_id": "r", "ids": []string{"x"}}, nil)
+
+	requireReason(t, err, api.ReasonBadRequest)
+}

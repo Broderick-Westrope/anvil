@@ -95,18 +95,8 @@ func (s *Server) leadList(ctx context.Context, _ *callContext, p leadListParams)
 }
 
 func (s *Server) leadMarkViewed(ctx context.Context, _ *callContext, p sessionRef) (empty, error) {
-	chief, err := s.chief("")
-	if err != nil {
+	if err := s.ownLead(ctx, p.SessionID); err != nil {
 		return empty{}, err
-	}
-	lead, ok, err := s.app.Sessions.GetLead(ctx, p.SessionID)
-	switch {
-	case err != nil:
-		return empty{}, err
-	case !ok:
-		return empty{}, &api.Error{Reason: api.ReasonNotFound, Message: "no lead " + p.SessionID}
-	case lead.ChiefSessionID != chief:
-		return empty{}, errWrongEndpoint
 	}
 	if err := s.ws.MarkLeadViewed(ctx, p.SessionID); err != nil {
 		return empty{}, err
@@ -115,7 +105,29 @@ func (s *Server) leadMarkViewed(ctx context.Context, _ *callContext, p sessionRe
 	return empty{}, nil
 }
 
+// ownLead refuses a call on a lead this process's chief doesn't hold:
+// another chief's lead is wrong_endpoint, an unknown one not_found.
+func (s *Server) ownLead(ctx context.Context, sessionID string) error {
+	chief, err := s.chief("")
+	if err != nil {
+		return err
+	}
+	lead, ok, err := s.app.Sessions.GetLead(ctx, sessionID)
+	switch {
+	case err != nil:
+		return err
+	case !ok:
+		return &api.Error{Reason: api.ReasonNotFound, Message: "no lead " + sessionID}
+	case lead.ChiefSessionID != chief:
+		return errWrongEndpoint
+	}
+	return nil
+}
+
 func (s *Server) leadMessage(ctx context.Context, _ *callContext, p leadMessageParams) (api.LeadMessageResult, error) {
+	if err := s.ownLead(ctx, p.SessionID); err != nil {
+		return api.LeadMessageResult{}, err
+	}
 	c, err := s.leadCaller()
 	if err != nil {
 		return api.LeadMessageResult{}, err
@@ -128,6 +140,9 @@ func (s *Server) leadMessage(ctx context.Context, _ *callContext, p leadMessageP
 }
 
 func (s *Server) leadClose(ctx context.Context, _ *callContext, p sessionRef) (leadCloseResult, error) {
+	if err := s.ownLead(ctx, p.SessionID); err != nil {
+		return leadCloseResult{}, err
+	}
 	c, err := s.leadCaller()
 	if err != nil {
 		return leadCloseResult{}, err
@@ -155,6 +170,11 @@ func (s *Server) questionAnswer(ctx context.Context, _ *callContext, p questionA
 	sentAt, err := s.ws.AnswerLeadQuestion(ctx, p.ID, p.Text)
 	if err != nil {
 		return questionAnswerResult{}, endpointError(err)
+	}
+	// Recorded before returning, so the call's cursor covers it and the
+	// caller reads its own answer.
+	if q, err := s.app.Sessions.GetQuestion(ctx, p.ID); err == nil {
+		s.rec.record(api.EventLeadQuestionChanged, api.ClassState, api.ScopeGlobal, "question:"+formatInt(p.ID), apiconv.Question(q))
 	}
 	return questionAnswerResult{AnswerSentAt: sentAt}, nil
 }

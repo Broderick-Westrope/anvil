@@ -80,6 +80,7 @@ const (
 	ReasonLeadOpenQuestions  = "lead_open_questions"
 	ReasonSteerReadOnly      = "steer_read_only"
 	ReasonNotOwner           = "not_owner"
+	ReasonChiefWindow        = "chief_window"
 )
 
 // Info is the body of GET /v1/info.

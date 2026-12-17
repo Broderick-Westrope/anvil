@@ -45,7 +45,7 @@ func TestLeadCloseReportsWhyItCant(t *testing.T) {
 	_, err = c.Call(t.Context(), "lead.close", map[string]any{"session_id": leadID}, nil)
 	require.ErrorContains(t, err, "has questions waiting")
 	_, err = c.Call(t.Context(), "lead.close", map[string]any{"session_id": "nope"}, nil)
-	require.ErrorContains(t, err, "no such lead")
+	requireReason(t, err, api.ReasonNotFound)
 }
 
 func TestQuestionListNeedsAPositiveLimit(t *testing.T) {
