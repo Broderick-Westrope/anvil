@@ -17,7 +17,7 @@ func TestRouteReview(t *testing.T) {
 	a, b := api.Endpoint{PID: 1}, api.Endpoint{PID: 2}
 	tests := map[string]struct {
 		endpoints []api.Endpoint
-		owner     int // the pid owning the branch, or 0
+		owner     int
 		wantPID   int
 		wantErr   string
 	}{

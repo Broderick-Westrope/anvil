@@ -30,7 +30,6 @@ func HoldCount(s *Server) int {
 	return len(s.holds.byID)
 }
 
-// WrittenFiles returns the files file tools wrote in sessionID's tree.
 func WrittenFiles(ctx context.Context, s *Server, sessionID string) []string {
 	return s.writtenFiles(ctx, sessionID)
 }
@@ -41,5 +40,4 @@ func TreatPeersAsEditor(s *Server) {
 	s.classifyOverride = func(net.Conn) caller { return caller{agent: true, editor: true} }
 }
 
-// Poke asks the server to re-read its derived state now.
 func (s *Server) Poke() { s.derived.poke(0) }

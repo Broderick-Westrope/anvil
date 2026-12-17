@@ -22,7 +22,6 @@ type UsageSummary struct {
 	Chiefs []ChiefUsage
 }
 
-// ChiefUsage is a chief's cost in a UsageSummary.
 type ChiefUsage struct {
 	ChiefSessionID string
 	// Cost is everything spent under the chief, its leads included.

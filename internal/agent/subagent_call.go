@@ -41,7 +41,6 @@ const (
 // SubagentSteersReturned reports human steers that a task call ended
 // without delivering, so the UI can give the text back.
 type SubagentSteersReturned struct {
-	// ID names this hand-back while it waits to be taken.
 	ID string
 	// RootSessionID is the top-level session the subagent works for,
 	// whose editor gets the steers back.
@@ -365,8 +364,6 @@ func refusedAsText(resp fantasy.ToolResponse, err error) (fantasy.ToolResponse, 
 // toolRefusal is a refusal a tool returns as its text.
 type toolRefusal struct {
 	text string
-	// kind, when set, is the sentinel a caller outside a tool call
-	// matches the refusal by.
 	kind error
 }
 
@@ -457,7 +454,6 @@ func (c *coordinator) finaliseLease(ctx context.Context, tc *taskCall, callErr e
 	}
 }
 
-// handBackQueued hands each client's undelivered steers back to it.
 func (c *coordinator) handBackQueued(rootID, childID string, steers []queuedInjection, callErr error) {
 	var clients []string
 	byClient := map[string][]string{}
@@ -812,19 +808,14 @@ func (c *coordinator) handBackSteers(rootID, childID string, texts []string, cal
 	c.subagentBroker().Publish(pubsub.CreatedEvent, returned)
 }
 
-// TakeReturnedSteers implements Coordinator.
-// It takes only the steers this process's own TUI sent.
 func (c *coordinator) TakeReturnedSteers(rootSessionID string) []SubagentSteersReturned {
 	return c.takeReturned(rootSessionID, func(r SubagentSteersReturned) bool { return r.Client == "" })
 }
 
-// AckReturnedSteers implements LiveState.
 func (c *coordinator) AckReturnedSteers(rootSessionID string, ids []string) []SubagentSteersReturned {
 	return c.takeReturned(rootSessionID, func(r SubagentSteersReturned) bool { return slices.Contains(ids, r.ID) })
 }
 
-// takeReturned removes and returns rootSessionID's returned steers that
-// pick keeps, nudging subscribers when it took any.
 func (c *coordinator) takeReturned(rootSessionID string, pick func(SubagentSteersReturned) bool) []SubagentSteersReturned {
 	c.returnedMu.Lock()
 	var taken, kept []SubagentSteersReturned
@@ -838,7 +829,6 @@ func (c *coordinator) takeReturned(rootSessionID string, pick func(SubagentSteer
 	c.returned = kept
 	c.returnedMu.Unlock()
 	if len(taken) > 0 {
-		// Only a nudge, so readers of PendingReturnedSteers see the take.
 		c.subagentBroker().Publish(pubsub.UpdatedEvent, SubagentSteersReturned{RootSessionID: rootSessionID})
 	}
 	return taken
@@ -863,9 +853,6 @@ func (c *coordinator) SteerSubagent(childID, text string, interrupt bool) error 
 	return c.SteerSubagentFrom(childID, text, interrupt, "")
 }
 
-// SteerSubagentFrom implements ClientSteerer: it is SteerSubagent for a
-// message client sent, which gets the text back if the call never reads
-// it.
 func (c *coordinator) SteerSubagentFrom(childID, text string, interrupt bool, client string) error {
 	lease := c.leases.get(childID)
 	if lease == nil {

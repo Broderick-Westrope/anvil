@@ -7,7 +7,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 )
 
-// PendingSteers converts the messages queued for a subagent.
 func PendingSteers(steers []agent.PendingSteer) []api.PendingSteer {
 	out := make([]api.PendingSteer, 0, len(steers))
 	for _, s := range steers {
@@ -16,7 +15,6 @@ func PendingSteers(steers []agent.PendingSteer) []api.PendingSteer {
 	return out
 }
 
-// FromPendingSteers converts them back.
 func FromPendingSteers(steers []api.PendingSteer) []agent.PendingSteer {
 	out := make([]agent.PendingSteer, 0, len(steers))
 	for _, s := range steers {
@@ -25,7 +23,6 @@ func FromPendingSteers(steers []api.PendingSteer) []agent.PendingSteer {
 	return out
 }
 
-// BackgroundTasks converts the running background task calls.
 func BackgroundTasks(tasks []agent.BackgroundTask) []api.BackgroundTask {
 	out := make([]api.BackgroundTask, 0, len(tasks))
 	for _, t := range tasks {
@@ -37,7 +34,6 @@ func BackgroundTasks(tasks []agent.BackgroundTask) []api.BackgroundTask {
 	return out
 }
 
-// FromBackgroundTask converts one back.
 func FromBackgroundTask(t api.BackgroundTask) agent.BackgroundTask {
 	return agent.BackgroundTask{
 		CallID: t.CallID, ChildSessionID: t.ChildSessionID, ParentSessionID: t.ParentSessionID,
@@ -45,7 +41,6 @@ func FromBackgroundTask(t api.BackgroundTask) agent.BackgroundTask {
 	}
 }
 
-// SteersReturned converts returned steers.
 func SteersReturned(items []agent.SubagentSteersReturned) []api.SteersReturned {
 	out := make([]api.SteersReturned, 0, len(items))
 	for _, r := range items {
@@ -54,7 +49,6 @@ func SteersReturned(items []agent.SubagentSteersReturned) []api.SteersReturned {
 	return out
 }
 
-// FromSteersReturned converts them back.
 func FromSteersReturned(items []api.SteersReturned) []agent.SubagentSteersReturned {
 	out := make([]agent.SubagentSteersReturned, 0, len(items))
 	for _, r := range items {
@@ -63,7 +57,6 @@ func FromSteersReturned(items []api.SteersReturned) []agent.SubagentSteersReturn
 	return out
 }
 
-// Jobs converts background shell jobs.
 func Jobs(jobs []shell.JobInfo) []api.Job {
 	out := make([]api.Job, 0, len(jobs))
 	for _, j := range jobs {
@@ -76,7 +69,6 @@ func Jobs(jobs []shell.JobInfo) []api.Job {
 	return out
 }
 
-// FromJob converts one back.
 func FromJob(j api.Job) shell.JobInfo {
 	return shell.JobInfo{
 		ID: j.ID, SessionID: j.SessionID, Origin: shell.JobOrigin(j.Origin), Command: j.Command, Description: j.Description,
@@ -94,7 +86,6 @@ var lspStateNames = map[lsp.ServerState]string{
 	lsp.StateDisabled:  "disabled",
 }
 
-// LSPStateName names a language server state on the wire.
 func LSPStateName(s lsp.ServerState) string {
 	if name, ok := lspStateNames[s]; ok {
 		return name
@@ -102,7 +93,6 @@ func LSPStateName(s lsp.ServerState) string {
 	return "unknown"
 }
 
-// FromLSPStateName reads one back.
 func FromLSPStateName(name string) lsp.ServerState {
 	for s, n := range lspStateNames {
 		if n == name {

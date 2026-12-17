@@ -77,7 +77,6 @@ func RouteReview(ctx context.Context, endpoints []api.Endpoint, submit ReviewSub
 		got, err := submit(ctx, answered[0], false)
 		return got, answered[0], err
 	case skipped != nil:
-		// The skipped instance may hold the owning lead.
 		return api.ReviewResult{}, api.Endpoint{}, fmt.Errorf("no answering lead owns this branch, and an instance didn't answer, so it can't tell whose it is: %w", skipped)
 	}
 	pids := make([]string, 0, len(answered))

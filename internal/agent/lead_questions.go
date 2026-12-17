@@ -146,9 +146,6 @@ func (c *coordinator) createQuestion(ctx context.Context, leadID, body string) (
 	return q, nil
 }
 
-// beginAnswer puts an answer or dismissal of question id in flight with
-// begin, which stores it as sent at its argument, as this process's own,
-// with onRead, if set, to queue once the lead reads it.
 func (c *coordinator) beginAnswer(id int64, begin func(sentAt time.Time) error, onRead *jobevents.ChildResult) (questionDelivery, error) {
 	c.own.mu.Lock()
 	defer c.own.mu.Unlock()
@@ -263,15 +260,6 @@ func (c *coordinator) questionAnswerTool() fantasy.AgentTool {
 		})
 }
 
-// answerQuestion sends text to q's lead as its answer from the chief, with
-// reason as its verdict's, or the user when byUser, over the task tool's
-// resume path, from the chief session and message in ctx, with the
-// delivery it sent. Only the chief's answer can set the chief's verdict.
-// The question
-// stays open, with the answer in flight, until the lead's session
-// persists the message; a send that's refused or fails returns the
-// answer. A question that can't take an answer fails with
-// session.ErrAnswerInFlight or ErrQuestionResolved.
 func (c *coordinator) answerQuestion(ctx context.Context, q session.LeadQuestion, byUser bool, text, reason, toolCallID string) (fantasy.ToolResponse, questionDelivery, error) {
 	var onRead *jobevents.ChildResult
 	begin := func(sentAt time.Time) error { return c.sessions.BeginChiefAnswer(ctx, q.ID, text, reason, sentAt) }

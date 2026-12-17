@@ -10,7 +10,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
 
-// listLeads returns chiefID's leads, as this process sees them.
 func (s *Server) listLeads(ctx context.Context, chiefID string, includeClosed bool) ([]api.Lead, error) {
 	rows, err := s.ws.Leads(ctx, chiefID, includeClosed)
 	if err != nil {
@@ -61,8 +60,6 @@ func (s *Server) leadMethods() map[string]method {
 
 var errWrongEndpoint = &api.Error{Reason: api.ReasonWrongEndpoint, Message: "this process doesn't hold the lead's chief; send it to the endpoint whose chief_session_ids has it"}
 
-// chief returns this process's chief, or refuses when chiefID names
-// another, or it has none.
 func (s *Server) chief(chiefID string) (string, error) {
 	own := s.ws.ChiefSessionID()
 	if own == "" || chiefID != "" && chiefID != own {
@@ -71,7 +68,6 @@ func (s *Server) chief(chiefID string) (string, error) {
 	return own, nil
 }
 
-// leadCaller returns the coordinator's lead calls.
 func (s *Server) leadCaller() (agent.LeadCaller, error) {
 	if _, err := s.chief(""); err != nil {
 		return nil, err
@@ -83,8 +79,6 @@ func (s *Server) leadCaller() (agent.LeadCaller, error) {
 	return c, nil
 }
 
-// endpointError turns the coordinator's "not the chief" into the
-// contract's wrong_endpoint.
 func endpointError(err error) error {
 	if errors.Is(err, session.ErrChiefReadOnly) {
 		return errWrongEndpoint
@@ -180,8 +174,6 @@ type (
 	}
 )
 
-// questionList reads questions, newest first, from the shared database,
-// so every endpoint answers alike; with no chief named, every chief's.
 func (s *Server) questionList(ctx context.Context, _ *callContext, p questionListParams) ([]api.Question, error) {
 	if p.Limit <= 0 {
 		return nil, &api.Error{Reason: api.ReasonBadRequest, Message: "limit must be positive"}

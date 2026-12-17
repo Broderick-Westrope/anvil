@@ -13,15 +13,11 @@ import (
 type caller struct {
 	// agent is true when the peer process looks like something an agent
 	// started rather than a person's client; see classifyPeer.
-	agent bool
-	// editor is true for an agent-looking peer that descends from VS Code
-	// or Cursor and no Anvil: an extension such as Revu, allowed only the
-	// calls marked editorAllowed.
+	agent  bool
 	editor bool
 	pid    int
 }
 
-// process is one ancestor of a peer.
 type process struct {
 	pid  int
 	name string

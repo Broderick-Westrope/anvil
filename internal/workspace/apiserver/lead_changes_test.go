@@ -38,7 +38,6 @@ func TestALeadsChangesComeFromTheFilesItWrote(t *testing.T) {
 	var before []api.Lead
 	_, err = c.Call(t.Context(), "lead.list", nil, &before)
 	require.NoError(t, err)
-	// The lead's call finishing is what reads its changes again.
 	_, err = h.f.Conn.ExecContext(h.f.Context, "UPDATE subagent_calls SET finished_at = ? WHERE id = ?", time.Now().Unix(), "msg-1$$call-1")
 	require.NoError(t, err)
 	_, err = c.Call(t.Context(), "lead.mark_viewed", map[string]any{"session_id": leadID}, nil)

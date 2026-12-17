@@ -59,8 +59,6 @@ func taskToolOf(t *testing.T, agent SessionAgent) fantasy.AgentTool {
 // taskCallSeq numbers runTaskTool's calls so each has its own ID.
 var taskCallSeq atomic.Int64
 
-// runTaskTool runs task with params from parentID. The chief's task reads
-// a label too, which a new lead needs; other agents' tasks ignore it.
 func runTaskTool(t *testing.T, task fantasy.AgentTool, parentID string, params TaskParams) fantasy.ToolResponse {
 	t.Helper()
 	ctx := context.WithValue(t.Context(), tools.SessionIDContextKey, parentID)

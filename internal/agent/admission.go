@@ -221,7 +221,6 @@ func (a *admission) setQueueObserver(fn func(sessionID string)) {
 	a.onQueue = fn
 }
 
-// setBusyObserver sets onBusy, which hears sessions start and stop work.
 func (a *admission) setBusyObserver(fn func(id string, busy bool)) {
 	a.busyMu.Lock()
 	defer a.busyMu.Unlock()

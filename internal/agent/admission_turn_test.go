@@ -25,7 +25,6 @@ type turnRecorder struct {
 	seq    []string
 }
 
-// observe records turn ends and drops, and starts in the sequence only.
 func (r *turnRecorder) observe(a *admission) {
 	a.setTurnObserver(func(event TurnEvent) {
 		r.mu.Lock()

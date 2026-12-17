@@ -6,7 +6,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
 
-// Lead converts one of chiefID's leads to its wire form.
 func Lead(chiefID string, l workspace.ChiefLead) api.Lead {
 	wire := api.Lead{
 		SessionID: l.SessionID, ChiefSessionID: chiefID, Handle: l.Handle, Title: l.Title, Label: l.Label,
@@ -23,7 +22,6 @@ func Lead(chiefID string, l workspace.ChiefLead) api.Lead {
 	return wire
 }
 
-// FromLead converts a wire lead back to the chief window's row.
 func FromLead(l api.Lead) workspace.ChiefLead {
 	row := workspace.ChiefLead{
 		ChiefLead: session.ChiefLead{
@@ -42,7 +40,6 @@ func FromLead(l api.Lead) workspace.ChiefLead {
 	return row
 }
 
-// Question converts a lead's question to its wire form.
 func Question(q session.LeadQuestion) api.Question {
 	wire := api.Question{
 		QuestionID: q.ID, LeadID: q.LeadSessionID, ChiefID: q.ChiefSessionID, State: string(q.State),
@@ -56,7 +53,6 @@ func Question(q session.LeadQuestion) api.Question {
 	return wire
 }
 
-// FromQuestion converts a wire question back.
 func FromQuestion(q api.Question) session.LeadQuestion {
 	lq := session.LeadQuestion{
 		ID: q.QuestionID, LeadSessionID: q.LeadID, ChiefSessionID: q.ChiefID, State: session.QuestionState(q.State),
@@ -71,7 +67,6 @@ func FromQuestion(q api.Question) session.LeadQuestion {
 	return lq
 }
 
-// UsageSummary converts a usage summary.
 func UsageSummary(u session.UsageSummary) api.UsageSummary {
 	out := api.UsageSummary{From: u.From, To: u.To, Chiefs: []api.ChiefUsage{}}
 	for _, c := range u.Chiefs {

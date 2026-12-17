@@ -47,10 +47,9 @@ func TestMain(m *testing.M) {
 }
 
 type harness struct {
-	f      *branchfixture.Fixture
-	s      *apiserver.Server
-	socket string
-	// chiefID is the chief session startChief made this process hold.
+	f       *branchfixture.Fixture
+	s       *apiserver.Server
+	socket  string
 	chiefID string
 }
 
@@ -59,15 +58,11 @@ func start(t *testing.T, peersAreAgents bool) *harness {
 	return serveFixture(t, branchfixture.New(t), func(s *apiserver.Server) { apiserver.TreatPeersAs(s, peersAreAgents) }, "")
 }
 
-// startPeers starts a server whose peers setPeers classifies, before it
-// listens.
 func startPeers(t *testing.T, setPeers func(*apiserver.Server)) *harness {
 	t.Helper()
 	return serveFixture(t, branchfixture.New(t), setPeers, "")
 }
 
-// startChief starts a server for a process that holds a chief from the
-// start, as a chief window does.
 func startChief(t *testing.T) *harness {
 	t.Helper()
 	f := branchfixture.New(t)

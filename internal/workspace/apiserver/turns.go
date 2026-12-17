@@ -13,8 +13,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
 
-// turns submits prompts without blocking, records every turn's start and
-// end, and keeps each session's busy state: its running turn and step.
 type turns struct {
 	s *Server
 
@@ -76,7 +74,6 @@ func (t *turns) observe(ev agent.TurnEvent) {
 	t.s.rec.record(api.EventTurnFinished, api.ClassOrdered, scope, key, finished)
 }
 
-// outcome is how a turn that ended with err went.
 func outcome(err error) string {
 	switch {
 	case err == nil:
@@ -88,14 +85,10 @@ func outcome(err error) string {
 	}
 }
 
-// setBusy records a session starting or stopping work. The running turn
-// and step are left to turn and step events, since busy changes reach
-// here through a separate queue and may arrive late.
 func (t *turns) setBusy(sessionID string, busy bool) {
 	t.update(sessionID, func(b *api.SessionBusy) { b.Busy = busy })
 }
 
-// step records a step of sessionID starting or ending.
 func (t *turns) step(sessionID, messageID string, running bool) {
 	t.update(sessionID, func(b *api.SessionBusy) {
 		switch {
@@ -107,8 +100,6 @@ func (t *turns) step(sessionID, messageID string, running bool) {
 	})
 }
 
-// update changes sessionID's busy state and records it when it changed.
-// It records under the lock, so the journal has the updates in order.
 func (t *turns) update(sessionID string, change func(*api.SessionBusy)) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -127,7 +118,6 @@ func (t *turns) update(sessionID string, change func(*api.SessionBusy)) {
 	t.s.rec.record(api.EventSessionBusy, api.ClassState, api.SessionScope(sessionID), "busy:"+sessionID, next)
 }
 
-// busyState returns sessionID's busy state.
 func (t *turns) busyState(sessionID string) api.SessionBusy {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -136,7 +126,6 @@ func (t *turns) busyState(sessionID string) api.SessionBusy {
 	return b
 }
 
-// busyStates returns every working session's busy state, by session ID.
 func (t *turns) busyStates() []api.SessionBusy {
 	t.mu.Lock()
 	defer t.mu.Unlock()

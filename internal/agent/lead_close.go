@@ -39,8 +39,6 @@ func (c *coordinator) leadCloseTool() fantasy.AgentTool {
 		})
 }
 
-// startLeadClose resumes sub, a closable lead, in the background with the
-// close prompt, as the call toolCallID of the chief's message in ctx.
 func (c *coordinator) startLeadClose(ctx context.Context, sub session.Subagent, toolCallID string) (fantasy.ToolResponse, error) {
 	sess, err := c.sessions.Get(ctx, sub.SessionID)
 	if err != nil {

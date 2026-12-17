@@ -227,8 +227,6 @@ func (f *leadQuestionFixture) chiefTool(t *testing.T, name string, input map[str
 	return runTool(t, f.roleTool(t, config.AgentOrchestrator, chiefDepth, name), f.chief.ID, input)
 }
 
-// beginAnswer puts text in flight as a person's answer to id, as this
-// process's own, with onRead to queue once the lead reads it.
 func (f *leadQuestionFixture) beginAnswer(t *testing.T, id int64, text string, onRead *jobevents.ChildResult) (questionDelivery, error) {
 	t.Helper()
 	return f.c.beginAnswer(id, func(sentAt time.Time) error {

@@ -24,17 +24,11 @@ import (
 // purpose, because nothing in the UI calls them.
 var ErrDropped = errors.New("dropped from the anvil serve contract")
 
-// attachedKeyPrefix stands in for a provider's api_key in the attached
-// config. The key stays on the server; the attached resolver asks the
-// server whether it resolves.
 const attachedKeyPrefix = "anvil-attached-key:"
 
-// configState is an attached workspace's copy of the server's config.
 type configState struct {
-	mu  sync.Mutex
-	cfg *config.Config
-	// rebuildErr is the last write's model rebuild error, which
-	// UpdateAgentModel reports.
+	mu         sync.Mutex
+	cfg        *config.Config
 	rebuildErr error
 }
 
@@ -59,7 +53,6 @@ func (w *Workspace) Config() *config.Config {
 	return st.cfg
 }
 
-// setConfig replaces the attached copy of the server's config.
 func (w *Workspace) setConfig(c api.Config) {
 	st := w.configState()
 	st.mu.Lock()
@@ -67,7 +60,6 @@ func (w *Workspace) setConfig(c api.Config) {
 	st.cfg = attachedConfig(c)
 }
 
-// applyConfig takes a config.changed event into the attached copy.
 func (w *Workspace) applyConfig(ev api.Event) []tea.Msg {
 	var c api.Config
 	if json.Unmarshal(ev.Data, &c) == nil {
@@ -76,9 +68,6 @@ func (w *Workspace) applyConfig(ev api.Event) []tea.Msg {
 	return nil
 }
 
-// attachedConfig rebuilds the config from c, marking the providers that
-// hold credentials the way the UI checks for them: a non-nil OAuth token,
-// and an api_key the attached resolver recognises.
 func attachedConfig(c api.Config) *config.Config {
 	cfg := apiconv.FromConfig(c)
 	for _, p := range c.Providers {
@@ -117,12 +106,8 @@ func (r attachedResolver) ResolveValue(value string) (string, error) {
 	return value, nil
 }
 
-// wireScopes names each config scope on the wire.
 var wireScopes = map[config.Scope]string{config.ScopeGlobal: "global", config.ScopeWorkspace: "workspace"}
 
-// configWrite makes a config write and takes the config in its result,
-// keeping the result's rebuild error for UpdateAgentModel. The result
-// carries the config, so it doesn't wait for the stream.
 func (w *Workspace) configWrite(method string, params any) error {
 	var res api.ConfigWriteResult
 	if _, err := w.c.Call(context.Background(), method, params, &res); err != nil {
@@ -208,7 +193,6 @@ func (w *Workspace) InitOrchestratorAgent(ctx context.Context) error {
 	return err
 }
 
-// PermissionLastTriage reads the projection's last_permission_triage.
 func (w *Workspace) PermissionLastTriage() time.Time {
 	sec := w.Config().LastPermissionTriage
 	if sec <= 0 {

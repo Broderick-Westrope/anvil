@@ -36,7 +36,6 @@ type chiefTaskParams struct {
 // lead started on a command.
 const leadCommandFraming = "The chief started you on the user's behalf with the command below. Where it says to ask, confirm with or hand over to the user, use `ask_chief`."
 
-// errLabelRequired refuses a new lead without a label.
 const errLabelRequired = "label is required when starting a lead"
 
 // errCommandWithResume refuses a command sent to an existing lead.

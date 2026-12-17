@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// attach returns a remote workspace attached to h's server.
 func attach(t *testing.T, h *harness) *remote.Workspace {
 	t.Helper()
 	w, err := remote.Attach(t.Context(), h.client("tui"), h.f.Config)

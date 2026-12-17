@@ -77,8 +77,6 @@ func (a *sessionAncestry) filterSessionTreeJobs(ctx context.Context, jobs []shel
 	return out
 }
 
-// ancestors returns sessionID's ancestors, nearest first, as far as they
-// resolve.
 func (a *sessionAncestry) ancestors(ctx context.Context, sessionID string) []string {
 	var out []string
 	current := sessionID

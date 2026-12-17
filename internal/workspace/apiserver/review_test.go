@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// leadOwningRepo gives the chief's lead a change on branch feat/r in a
-// fresh repo and returns the lead's session ID and the repo.
 func leadOwningRepo(t *testing.T, h *harness) (string, string, string) {
 	t.Helper()
 	chiefID, leadID := chiefWithLead(t, h)

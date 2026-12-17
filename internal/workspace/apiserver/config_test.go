@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fixtureSecrets fills every credential the config holds with a value the
-// tests can look for on the wire, and returns those values.
 func fixtureSecrets(t *testing.T, h *harness) []string {
 	t.Helper()
 	cfg := h.f.Config.Config()

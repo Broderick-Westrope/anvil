@@ -123,7 +123,6 @@ func (s *Server) clientPresence(_ context.Context, call *callContext, p presence
 	return empty{}, nil
 }
 
-// stampedCalls returns the running calls keep picks, stamped now.
 func (s *Server) stampedCalls(keep func(api.SubagentCallChanged) bool) []api.SubagentCallChanged {
 	now := time.Now().UnixMilli()
 	var out []api.SubagentCallChanged

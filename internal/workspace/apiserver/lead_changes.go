@@ -13,26 +13,18 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/message"
 )
 
-// changesInterval is the least time between two reads of one lead's
-// changes, since the TUI marks a lead viewed on opening, on leaving and on
-// each call's end.
 const changesInterval = 30 * time.Second
 
-// leadChanges keeps each lead's changes, read off the derived publisher's
-// goroutine: when first seen, when a call of it finishes, and when a
-// client views it, at most once per changesInterval.
 type leadChanges struct {
 	s      *Server
 	reader changeReader
 
-	// reads bounds how many leads' changes are read at once.
 	reads chan struct{}
 
 	mu      sync.Mutex
 	entries map[string]*changesEntry
 }
 
-// changesReads is how many leads' changes may be read at once.
 const changesReads = 3
 
 type changesEntry struct {
@@ -41,16 +33,13 @@ type changesEntry struct {
 	readAt     time.Time
 	reading    bool
 	wanted     bool
-	// timer is set while a wake is pending for a view's rate limit.
-	timer bool
+	timer      bool
 }
 
 func newLeadChanges(s *Server) *leadChanges {
 	return &leadChanges{s: s, reader: newChangeReader(), reads: make(chan struct{}, changesReads), entries: map[string]*changesEntry{}}
 }
 
-// attach sets l's changes to the last read, and starts a read when the
-// lead is new, finished a call since, or a client asked for one.
 func (c *leadChanges) attach(l *api.Lead) {
 	if l.ClosedAt != 0 {
 		c.mu.Lock()
@@ -70,7 +59,6 @@ func (c *leadChanges) attach(l *api.Lead) {
 	if !finished && !e.wanted || e.reading {
 		return
 	}
-	// Only views are rate limited; a finished call always reads again.
 	if wait := changesInterval - time.Since(e.readAt); !finished && wait > 0 {
 		if !e.timer {
 			e.timer = true
@@ -89,7 +77,6 @@ func (c *leadChanges) attach(l *api.Lead) {
 	go c.read(l.SessionID, finishedAt)
 }
 
-// want asks for leadID's changes to be read again, as when it's viewed.
 func (c *leadChanges) want(leadID string) {
 	c.mu.Lock()
 	if e := c.entries[leadID]; e != nil {
@@ -114,12 +101,8 @@ func (c *leadChanges) read(leadID string, finishedAt int64) {
 	c.s.derived.poke(0)
 }
 
-// fileTools are the tools whose file_path input names a file they wrote.
 var fileTools = map[string]bool{tools.EditToolName: true, tools.MultiEditToolName: true, tools.WriteToolName: true}
 
-// writtenFiles returns the absolute paths file tools wrote in sessionID
-// and the subagent sessions below it, which its task calls started, each
-// once.
 func (s *Server) writtenFiles(ctx context.Context, sessionID string) []string {
 	w := writtenWalk{s: s, written: map[string]bool{}, seen: map[string]bool{}, queue: []string{sessionID}}
 	for len(w.queue) > 0 {
@@ -133,7 +116,6 @@ func (s *Server) writtenFiles(ctx context.Context, sessionID string) []string {
 	return w.files
 }
 
-// writtenWalk walks a session tree for the files its file tools wrote.
 type writtenWalk struct {
 	s       *Server
 	files   []string
@@ -158,8 +140,6 @@ func (w *writtenWalk) session(ctx context.Context, id string) {
 	}
 }
 
-// call follows a task call into its child session, and notes the file a
-// file tool wrote, relative paths taken against dir.
 func (w *writtenWalk) call(messageID string, call message.ToolCall, dir string) {
 	if call.Name == agent.TaskToolName {
 		w.queue = append(w.queue, w.s.ws.CreateAgentToolSessionID(messageID, call.ID))
@@ -184,9 +164,6 @@ func (w *writtenWalk) call(messageID string, call message.ToolCall, dir string) 
 	}
 }
 
-// routeKeys returns what review routing matches l on, from its cached
-// changes when they're up to date with its last finished call, else read
-// now without gh, so routing never waits on GitHub or a read under way.
 func (c *leadChanges) routeKeys(ctx context.Context, l api.Lead) []api.LeadChange {
 	c.mu.Lock()
 	e := c.entries[l.SessionID]
@@ -197,6 +174,5 @@ func (c *leadChanges) routeKeys(ctx context.Context, l api.Lead) []api.LeadChang
 		return changes
 	}
 	c.mu.Unlock()
-	// A working lead may have written since its last read.
 	return c.reader.routeKeys(ctx, c.s.writtenFiles(ctx, l.SessionID))
 }

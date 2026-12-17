@@ -18,8 +18,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 )
 
-// notesServer serves an MCP server with one tool, one resource and one
-// prompt.
 func notesServer(t *testing.T) string {
 	t.Helper()
 	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "notes"}, nil)
@@ -79,8 +77,6 @@ func TestMCPRefreshRefusesAnUnknownKind(t *testing.T) {
 	requireReason(t, err, api.ReasonBadRequest)
 }
 
-// failingRegistration serves OAuth discovery for an MCP server at /mcp
-// whose client registration fails.
 func failingRegistration(t *testing.T) string {
 	t.Helper()
 	var ts *httptest.Server

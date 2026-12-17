@@ -19,8 +19,6 @@ func newUsageTestService(t *testing.T) (session.Service, *sql.DB) {
 	return session.NewService(db.New(conn), conn), conn
 }
 
-// step records a step of sessionID that finished at finished (Unix
-// milliseconds), as the usage recorder would.
 type step struct {
 	sessionID                       string
 	finished                        int64
@@ -44,7 +42,6 @@ func recordSteps(t *testing.T, conn *sql.DB, steps ...step) {
 	}
 }
 
-// costs is a step of sessionID at 1000 costing cost at the input price.
 func costs(sessionID string, cost float64) step {
 	return step{sessionID: sessionID, finished: 1000, input: 1_000_000, priceIn: cost}
 }

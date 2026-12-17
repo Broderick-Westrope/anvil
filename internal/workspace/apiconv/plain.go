@@ -11,7 +11,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/session"
 )
 
-// MetadataEntry converts a metadata message for sessionID to its wire form.
 func MetadataEntry(sessionID string, p message.CreateMessageParams) (api.MetadataEntry, error) {
 	parts, err := message.EncodeParts(p.Parts)
 	if err != nil {
@@ -30,7 +29,6 @@ func FromMetadataEntry(e api.MetadataEntry) (message.CreateMessageParams, error)
 	return message.CreateMessageParams{Role: message.MessageRole(e.Role), MessageType: message.MessageType(e.MessageType), Parts: parts}, nil
 }
 
-// StoredSubagentCall converts a task call's link to its wire form.
 func StoredSubagentCall(c session.SubagentCall) api.StoredSubagentCall {
 	return api.StoredSubagentCall{
 		ID: c.ID, SessionID: c.SessionID, Kind: string(c.Kind), Cost: c.Cost,
@@ -40,7 +38,6 @@ func StoredSubagentCall(c session.SubagentCall) api.StoredSubagentCall {
 	}
 }
 
-// FromStoredSubagentCall converts a wire task call link back.
 func FromStoredSubagentCall(c api.StoredSubagentCall) session.SubagentCall {
 	return session.SubagentCall{
 		ID: c.ID, SessionID: c.SessionID, Kind: session.SubagentCallKind(c.Kind), Cost: c.Cost,
@@ -74,7 +71,6 @@ var mcpAuthStages = map[mcpauth.Stage]string{
 	mcpauth.StagePersisting:      "persisting",
 }
 
-// MCPAuthStage names an OAuth flow stage on the wire.
 func MCPAuthStage(s mcpauth.Stage) string { return mcpAuthStages[s] }
 
 // FromMCPAuthStage converts a wire stage name back; false for a name this
@@ -88,7 +84,6 @@ func FromMCPAuthStage(name string) (mcpauth.Stage, bool) {
 	return 0, false
 }
 
-// MCPRoutes converts the MCP route table to its wire form.
 func MCPRoutes(routes []agenttools.MCPRouteInfo, enabled bool) api.MCPRoutes {
 	out := api.MCPRoutes{Routes: make([]api.MCPRoute, 0, len(routes)), Enabled: enabled}
 	for _, r := range routes {
@@ -97,7 +92,6 @@ func MCPRoutes(routes []agenttools.MCPRouteInfo, enabled bool) api.MCPRoutes {
 	return out
 }
 
-// FromMCPRoutes converts a wire route table back.
 func FromMCPRoutes(r api.MCPRoutes) ([]agenttools.MCPRouteInfo, bool) {
 	var out []agenttools.MCPRouteInfo
 	for _, route := range r.Routes {

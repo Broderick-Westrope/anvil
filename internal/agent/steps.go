@@ -12,8 +12,6 @@ type StepObservable interface {
 	SetStepObserver(fn func(sessionID, messageID string, running bool))
 }
 
-// stepSet holds the assistant message IDs of steps in flight. A
-// coordinator shares one between all its agents.
 type stepSet struct {
 	*csync.Map[string, struct{}]
 	observer atomic.Pointer[func(sessionID, messageID string, running bool)]
@@ -39,7 +37,6 @@ func (s *stepSet) notify(sessionID, messageID string, running bool) {
 	}
 }
 
-// SetStepObserver implements StepObservable.
 func (c *coordinator) SetStepObserver(fn func(sessionID, messageID string, running bool)) {
 	c.runningSteps.observer.Store(&fn)
 }

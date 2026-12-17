@@ -129,8 +129,6 @@ func TestCloseLeadKeepsItsRefusalTypedWhenTwoClose(t *testing.T) {
 	require.True(t, errors.Is(err, ErrLeadRunning) || errors.Is(err, ErrLeadClosed) || errors.Is(err, ErrRunningElsewhere), err.Error())
 }
 
-// newQuestionFixtureWithFinishingLease is a lead fixture whose lead holds
-// a lease that is building its result.
 func newQuestionFixtureWithFinishingLease(t *testing.T) *leadQuestionFixture {
 	t.Helper()
 	f := newLeadQuestionFixture(t)

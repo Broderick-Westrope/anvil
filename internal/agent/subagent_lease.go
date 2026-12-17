@@ -57,11 +57,9 @@ type PendingSteer struct {
 
 // queuedInjection is an injection waiting in a lease, with its ID.
 type queuedInjection struct {
-	id   string
-	from SteerSource
-	inj  message.InjectionContent
-	// client is the anvil serve client a steer came from, "" for this
-	// process's own TUI.
+	id     string
+	from   SteerSource
+	inj    message.InjectionContent
 	client string
 }
 
@@ -339,8 +337,6 @@ func (l *subagentLease) finaliseOrTake() []message.InjectionContent {
 	return nil
 }
 
-// finalise marks the call finalising and returns the messages it never
-// delivered: steers go back to whoever sent them.
 func (l *subagentLease) finalise() []queuedInjection {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -382,7 +378,6 @@ func (l *subagentLease) takeBack(id string) (string, error) {
 	return text, nil
 }
 
-// calls lists the task calls running here, by child session.
 func (l *subagentLeases) calls() []RunningCall {
 	l.mu.Lock()
 	defer l.mu.Unlock()

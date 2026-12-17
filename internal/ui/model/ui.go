@@ -5894,7 +5894,6 @@ func (m *UI) handlePermissionNotification(notification permission.PermissionNoti
 	for _, item := range m.toolItemsByCallID(notification.ToolCallID) {
 		item.SetStatus(status)
 	}
-	// Another client of the same instance may have answered the prompt.
 	if d, ok := m.dialog.Dialog(dialog.PermissionsID).(*dialog.Permissions); ok && notification.RequestID != "" && d.RequestID() == notification.RequestID {
 		m.dialog.CloseDialog(dialog.PermissionsID)
 	}

@@ -21,8 +21,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
 
-// -- Sessions --
-
 // SaveSession saves only the title, as custom: its one caller saves an
 // edited title.
 func (w *Workspace) SaveSession(ctx context.Context, sess session.Session) (session.Session, error) {
@@ -44,8 +42,6 @@ func (w *Workspace) SetSessionPin(ctx context.Context, sessionID string, pinned 
 func (w *Workspace) DeleteSession(ctx context.Context, sessionID string) error {
 	return w.call(ctx, "session.delete", map[string]any{"id": sessionID}, nil)
 }
-
-// -- Messages --
 
 func (w *Workspace) messages(ctx context.Context, method string, params map[string]any) ([]message.Message, error) {
 	var wire []api.Message
@@ -108,8 +104,6 @@ func (w *Workspace) WriteMetadataEntry(ctx context.Context, sessionID string, pa
 	return w.call(ctx, "message.write_metadata", entry, nil)
 }
 
-// -- Queue holds --
-
 // AgentEditQueued takes the prompt back to edit; the server holds the
 // queue until AgentEndQueueEdit releases the edit's hold.
 func (w *Workspace) AgentEditQueued(sessionID, itemID string) (agent.QueuedInput, error) {
@@ -154,8 +148,6 @@ func (w *Workspace) release(holdID string) {
 		slog.Warn("Failed to release an attached queue hold", "hold", holdID, "error", err)
 	}
 }
-
-// -- Subagents --
 
 func (w *Workspace) AgentSteerSubagent(childSessionID, text string, interrupt bool) error {
 	return w.call(context.Background(), "subagent.steer", map[string]any{"child_session_id": childSessionID, "text": text, "interrupt": interrupt}, nil)
@@ -214,8 +206,6 @@ func (w *Workspace) AgentCarryResults(ctx context.Context, sessionID string) (st
 	return got.LeafID, nil
 }
 
-// -- Branch summaries --
-
 func (w *Workspace) AgentStartBranchSummary(req agent.BranchSummaryRequest) (string, error) {
 	var got struct {
 		RunID string `json:"run_id"`
@@ -262,8 +252,6 @@ func (w *Workspace) AgentBranchWorthSummarizing(ctx context.Context, fromLeaf, t
 	}
 	return got.Worth, nil
 }
-
-// -- Model, permissions, file tracker, LSP, project --
 
 // GetDefaultSmallModel returns the zero model when the call fails, as the
 // signature leaves no room for an error.
@@ -330,8 +318,6 @@ func (w *Workspace) InitializePrompt() (string, error) {
 	return got.Prompt, nil
 }
 
-// -- MCP --
-
 func (w *Workspace) mcpRefresh(ctx context.Context, name, what string) {
 	if err := w.call(ctx, "mcp.refresh", map[string]any{"name": name, "what": what}, nil); err != nil {
 		slog.Warn("Failed to refresh an attached MCP server", "name", name, "what", what, "error", err)
@@ -383,8 +369,6 @@ func (w *Workspace) GetMCPPrompt(clientID, promptID string, args map[string]stri
 	return got.Text, nil
 }
 
-// mcpWrite makes an MCP toggle, which the server follows with a model
-// rebuild, and fails with the rebuild's error when only that failed.
 func (w *Workspace) mcpWrite(method string, params any) error {
 	if err := w.configWrite(method, params); err != nil {
 		return err
@@ -452,7 +436,6 @@ func (w *Workspace) MCPAuthenticate(ctx context.Context, name string, _ func(str
 	case <-time.After(readYourWritesTimeout):
 	}
 	seq, err := w.c.Call(ctx, "mcp.authenticate", map[string]any{"name": name}, nil)
-	// Deliver the stages the call recorded before it returned.
 	target := seqOf(seq)
 	deadline := time.After(readYourWritesTimeout)
 	for {
@@ -469,14 +452,6 @@ func (w *Workspace) MCPAuthenticate(ctx context.Context, name string, _ func(str
 		}
 	}
 }
-
-// -- Permission rules --
-
-// The permission dialog saves a rule by calling PermissionGrantSession or
-// PermissionGrantForever once per input pattern, then PermissionGrant. On
-// the wire that is one permission.answer, so the rule calls only record
-// their pattern, and the grant sends them all (see grantAnswer). Whether a
-// rule saved is known only then, so these never fail on save.
 
 func (w *Workspace) PermissionGrantSession(sessionID, toolPattern, inputPattern string, action config.PermissionAction) error {
 	return w.recordRule(pendingRule{decision: "allow_session", sessionID: sessionID, toolPattern: toolPattern}, inputPattern, action)
@@ -502,9 +477,6 @@ func (w *Workspace) recordRule(rule pendingRule, inputPattern string, action con
 	return nil
 }
 
-// grantAnswer returns permission.answer's params for granting perm: with
-// the rule recorded for its tool and session, if any, else allow_once. It
-// forgets the rule either way.
 func (w *Workspace) grantAnswer(perm permission.PermissionRequest) map[string]any {
 	st := w.plain()
 	st.mu.Lock()
@@ -524,8 +496,6 @@ func (w *Workspace) grantAnswer(perm permission.PermissionRequest) map[string]an
 	return params
 }
 
-// grant sends perm's answer, logging a rule the server couldn't save; the
-// prompt is allowed once regardless.
 func (w *Workspace) grant(perm permission.PermissionRequest) {
 	var got api.PermissionAnswerResult
 	if err := w.call(context.Background(), "permission.answer", w.grantAnswer(perm), &got); err != nil {

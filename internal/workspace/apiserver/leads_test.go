@@ -9,8 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// chiefWithLead gives h's chief, from startChief, one lead whose first
-// call completed, and returns the chief's and the lead's session IDs.
 func chiefWithLead(t *testing.T, h *harness) (string, string) {
 	t.Helper()
 	f := h.f

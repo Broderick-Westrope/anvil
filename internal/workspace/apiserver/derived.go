@@ -15,22 +15,12 @@ import (
 )
 
 const (
-	// derivedSweep is how often derived state is re-read even when nothing
-	// changed here, so a lead whose host process died shows interrupted.
-	derivedSweep = 30 * time.Second
-	// derivedSettle gathers a burst of changes into one re-read, and
-	// derivedMinInterval spaces re-reads while changes keep coming.
+	derivedSweep       = 30 * time.Second
 	derivedSettle      = 20 * time.Millisecond
 	derivedMinInterval = 250 * time.Millisecond
-	// derivedActive is how often derived state is re-read while
-	// subagents or jobs run.
-	derivedActive = time.Second
+	derivedActive      = time.Second
 )
 
-// derived publishes state that has no event of its own and is read from
-// the coordinator or the database: the instance, the chief's leads and
-// their questions. Sources only poke it; it reads on its own goroutine,
-// never on a publisher's, which may hold the locks those reads take.
 type derived struct {
 	s    *Server
 	wake chan struct{}
@@ -38,8 +28,6 @@ type derived struct {
 	mu        sync.Mutex
 	questions map[int64]struct{}
 
-	// last is the encoding last published for each key, and leads the
-	// unclosed leads published; only run's goroutine touches them.
 	last  map[string][]byte
 	leads map[string]bool
 }
@@ -51,8 +39,6 @@ func newDerived(s *Server) *derived {
 	}
 }
 
-// poke asks for derived state to be read again, and question questionID
-// too when it isn't 0.
 func (d *derived) poke(questionID int64) {
 	if questionID != 0 {
 		d.mu.Lock()
@@ -65,10 +51,6 @@ func (d *derived) poke(questionID int64) {
 	}
 }
 
-// run publishes on each poke, and otherwise every sweep, or every
-// derivedActive while task calls run, whose queued steers change with no
-// event. A running job alone doesn't speed it up: a job that ends leaves
-// a notice in its session, which pokes.
 func (d *derived) run(sweep time.Duration) {
 	timer := time.NewTimer(sweep)
 	defer timer.Stop()
@@ -91,7 +73,6 @@ func (d *derived) run(sweep time.Duration) {
 	}
 }
 
-// publish publishes what changed, and reports whether task calls run.
 func (d *derived) publish(ctx context.Context) bool {
 	d.publishQuestions(ctx)
 	d.emit(api.EventInstanceChanged, api.ScopeGlobal, "instance", d.s.instance())
@@ -118,13 +99,11 @@ func (d *derived) publish(ctx context.Context) bool {
 	return len(calls) > 0
 }
 
-// keyedEntity is one entity of a kind published one per key.
 type keyedEntity struct {
 	scope string
 	value any
 }
 
-// publishedSet keys items by id for publishKeyed.
 func publishedSet[T any](items []T, key func(T) (id, scope string, value any)) map[string]keyedEntity {
 	out := make(map[string]keyedEntity, len(items))
 	for _, item := range items {
@@ -134,8 +113,6 @@ func publishedSet[T any](items []T, key func(T) (id, scope string, value any)) m
 	return out
 }
 
-// publishKeyed publishes each current entity of a kind that changed, and
-// for each published before and now gone, the value removed returns, once.
 func (d *derived) publishKeyed(prefix, typ string, current map[string]keyedEntity, removed func(id string) (string, any)) {
 	ids := make([]string, 0, len(current))
 	for id := range current {
@@ -161,8 +138,6 @@ func (d *derived) publishKeyed(prefix, typ string, current map[string]keyedEntit
 	}
 }
 
-// publishCall publishes a running call when its queued messages or its
-// background flag changed since it was last published.
 func (d *derived) publishCall(c api.SubagentCallChanged) {
 	key := "call:" + c.CallID
 	raw, err := json.Marshal(c)
@@ -174,7 +149,6 @@ func (d *derived) publishCall(c api.SubagentCallChanged) {
 	}
 }
 
-// emit records v under key unless it encodes as what was last published.
 func (d *derived) emit(typ, scope, key string, v any) {
 	raw, err := json.Marshal(v)
 	if err != nil {
@@ -209,9 +183,6 @@ func (d *derived) publishQuestions(ctx context.Context) {
 	}
 }
 
-// publishLeads publishes each unclosed lead that changed, and each lead it
-// published that has since closed, once. It reads closed leads only when
-// one went missing, so the cost doesn't grow with the chief's history.
 func (d *derived) publishLeads(ctx context.Context) {
 	chief := d.s.ws.ChiefSessionID()
 	if chief == "" {
@@ -247,8 +218,6 @@ func (d *derived) publishLeads(ctx context.Context) {
 			d.emit(api.EventLeadChanged, api.ScopeGlobal, "lead:"+l.SessionID, l)
 		}
 	}
-	// A lead missing even from the closed ones was deleted with its
-	// session; it was published, so it's published closed.
 	for _, id := range gone {
 		if !slices.ContainsFunc(all, func(l api.Lead) bool { return l.SessionID == id }) {
 			d.emit(api.EventLeadChanged, api.ScopeGlobal, "lead:"+id, api.Lead{SessionID: id, ChiefSessionID: chief, DisplayState: "closed", ClosedAt: time.Now().UnixMilli()})
@@ -258,7 +227,6 @@ func (d *derived) publishLeads(ctx context.Context) {
 	}
 }
 
-// instance returns the serving process's own state.
 func (s *Server) instance() api.InstanceState {
 	inst := api.InstanceState{
 		ChiefSessionIDs: s.chiefSessionIDs(),
@@ -277,7 +245,6 @@ func (s *Server) instance() api.InstanceState {
 	return inst
 }
 
-// chiefSessionIDs lists the chief sessions this process holds.
 func (s *Server) chiefSessionIDs() []string {
 	if id := s.ws.ChiefSessionID(); id != "" {
 		return []string{id}

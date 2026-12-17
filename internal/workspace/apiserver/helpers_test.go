@@ -11,7 +11,6 @@ import (
 
 func jsonUnmarshal(raw []byte, v any) error { return json.Unmarshal(raw, v) }
 
-// requireReason checks err is a wire error with reason.
 func requireReason(t *testing.T, err error, reason string) {
 	t.Helper()
 	var wire *api.Error
@@ -23,7 +22,6 @@ func branchfixtureText(text string) branchfixture.Response {
 	return branchfixture.Response{Text: text, InputTokens: 10}
 }
 
-// turnID is the turn a turn.finished event ends.
 func turnID(t *testing.T, ev api.Event) string {
 	t.Helper()
 	var fin api.TurnFinished
@@ -31,7 +29,6 @@ func turnID(t *testing.T, ev api.Event) string {
 	return fin.TurnID
 }
 
-// branchfixtureHeld replies with text once release is closed.
 func branchfixtureHeld(text string, release <-chan struct{}) branchfixture.Response {
 	return branchfixture.Response{Text: text, InputTokens: 10, Release: release}
 }

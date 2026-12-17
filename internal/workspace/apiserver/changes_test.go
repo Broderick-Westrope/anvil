@@ -19,8 +19,6 @@ func gitIn(t *testing.T, dir string, args ...string) {
 	require.NoError(t, err, string(out))
 }
 
-// clonedRepo makes a remote with one commit on main and returns a clone
-// on a new branch feat/x.
 func clonedRepo(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()

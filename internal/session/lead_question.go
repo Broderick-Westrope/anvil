@@ -253,7 +253,6 @@ func (s *service) BeginDismissal(ctx context.Context, id int64, reason string, n
 	}, now)
 }
 
-// beginAnswer puts params in flight as id's answer, sent at now.
 func (s *service) beginAnswer(ctx context.Context, id int64, params db.BeginAnswerParams, now time.Time) error {
 	params.ID = id
 	params.AnswerSentAt = millis(now)

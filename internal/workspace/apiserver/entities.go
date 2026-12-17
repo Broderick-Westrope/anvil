@@ -20,8 +20,6 @@ func (s *Server) liveState() agent.LiveState {
 	return ls
 }
 
-// runningCalls returns the task calls running here as subagent_call
-// entities, with their queued messages.
 func (s *Server) runningCalls() []api.SubagentCallChanged {
 	ls := s.liveState()
 	if ls == nil {
@@ -52,8 +50,6 @@ func (s *Server) backgroundTasks() []api.BackgroundTask {
 	return apiconv.BackgroundTasks(s.ws.AgentRunningBackgroundTasks(""))
 }
 
-// returnedSteers returns the steers waiting to go back, one entity per
-// root session.
 func (s *Server) returnedSteers() []api.ReturnedSteers {
 	ls := s.liveState()
 	if ls == nil {
@@ -73,9 +69,6 @@ func (s *Server) returnedSteers() []api.ReturnedSteers {
 	return out
 }
 
-// releaseOrphanedSteers hands the returned steers of clients that went
-// away to the serving window's TUI, so a person's text isn't lost with
-// the window that sent it.
 func (s *Server) releaseOrphanedSteers() {
 	ls := s.liveState()
 	if ls == nil {
@@ -91,8 +84,6 @@ func (s *Server) releaseOrphanedSteers() {
 	}
 }
 
-// jobOutputGranularity is how finely a job entity carries its last output
-// time, so a job printing steadily isn't republished on every read.
 const jobOutputGranularity = 10 * time.Second
 
 func (s *Server) jobs() []api.Job {
@@ -104,7 +95,6 @@ func (s *Server) jobs() []api.Job {
 	return jobs
 }
 
-// lspStates returns each language server's state, by name.
 func lspStates() []api.LSPState {
 	states := app.GetLSPStates()
 	out := make([]api.LSPState, 0, len(states))
@@ -119,8 +109,6 @@ func lspStates() []api.LSPState {
 	return out
 }
 
-// mcpStates returns each MCP server's state, by name, as mcp.changed
-// carries it.
 func mcpStates() []api.MCPChanged {
 	states := mcp.GetStates()
 	out := make([]api.MCPChanged, 0, len(states))
@@ -180,8 +168,6 @@ func (s *Server) callRunning(_ context.Context, _ *callContext, p callRunningPar
 	}), nil
 }
 
-// steersAck takes the returned steers a client showed a person, by ID,
-// leaving any it didn't see; other clients see them go.
 func (s *Server) steersAck(_ context.Context, _ *callContext, p steersAckParams) ([]api.SteersReturned, error) {
 	ls := s.liveState()
 	if ls == nil || len(p.IDs) == 0 {
@@ -201,8 +187,6 @@ func (s *Server) reloadPreview(context.Context, *callContext, empty) (api.Reload
 	return preview, nil
 }
 
-// reload waits for the restart drain of the upgrade design, which isn't
-// built: a serving window still reloads itself with /reload-instance.
 func (s *Server) reload(context.Context, *callContext, reloadParams) (empty, error) {
 	return empty{}, &api.Error{Reason: api.ReasonNotImplemented, Message: "restarting a serving instance from a client waits for the drain in plans/design-2026-12-17-serve-upgrades.md"}
 }

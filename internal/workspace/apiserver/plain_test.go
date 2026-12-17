@@ -20,8 +20,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// attachLive returns a remote workspace that applies h's event stream, so
-// its writes return once their effects arrived instead of timing out.
 func attachLive(t *testing.T, h *harness) *remote.Workspace {
 	t.Helper()
 	w := attach(t, h)
@@ -121,7 +119,6 @@ func TestBranchPathCarriesACursor(t *testing.T) {
 	require.NotEmpty(t, got.Seq)
 }
 
-// serve is start for a fixture the test set up itself.
 func serve(t *testing.T, f *branchfixture.Fixture) *harness {
 	t.Helper()
 	s := apiserver.New(f.Context, f.Workspace, "test-build")
@@ -161,8 +158,6 @@ func TestAttachedQueueEditAndDialogHolds(t *testing.T) {
 	close(release)
 }
 
-// runningChild starts a task call in a new session whose child blocks
-// until the test ends, and returns the child's session ID.
 func runningChild(t *testing.T, h *harness, w *remote.Workspace) string {
 	t.Helper()
 	parent, err := w.CreateSession(t.Context(), "parent")
@@ -218,14 +213,12 @@ func TestAttachedSubagentSteersAndCancel(t *testing.T) {
 	require.False(t, w.AgentCancelSubagent("no-such-child"))
 }
 
-// chatted returns a session with one finished, titled turn.
 func chatted(t *testing.T, h *harness, w *remote.Workspace) session.Session {
 	t.Helper()
 	sess, err := w.CreateSession(t.Context(), "chat")
 	require.NoError(t, err)
 	h.f.Provider.Enqueue(branchfixtureText("hi there"))
 	require.NoError(t, w.AgentRun(t.Context(), sess.ID, "hello", agent.QueuedInput{Text: "hello"}))
-	// Wait out the first turn's title, so it takes no later response.
 	require.Eventually(t, func() bool {
 		sess, err = w.GetSession(t.Context(), sess.ID)
 		return err == nil && sess.Title != "chat"
@@ -239,7 +232,6 @@ func TestAttachedSessionAgentCalls(t *testing.T) {
 	ctx := t.Context()
 	sess := chatted(t, h, w)
 
-	// The first turn labels the session too, so regenerating makes two.
 	labels := func() int {
 		n := 0
 		for _, r := range h.f.Provider.Requests() {

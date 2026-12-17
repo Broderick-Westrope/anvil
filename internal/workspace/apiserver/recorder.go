@@ -32,17 +32,13 @@ const maxMessageMemos = 4096
 // recorder turns what the app's services publish into journal entries. Its
 // taps run on the publisher's goroutine, so entries follow publish order.
 type recorder struct {
-	j *journal.Journal
-	// onLeads is told of changes that may change the chief's leads, with
-	// the question that changed, or 0.
+	j       *journal.Journal
 	onLeads func(questionID int64)
-	// onBusy is told of each session starting or stopping work.
-	onBusy func(sessionID string, busy bool)
+	onBusy  func(sessionID string, busy bool)
 
 	mu       sync.Mutex
 	messages map[string]messageMemo
-	// ended are task calls the recorder saw end.
-	ended map[string]bool
+	ended    map[string]bool
 }
 
 // messageMemo is what the recorder last stamped for a message: enough to
@@ -310,11 +306,6 @@ func (r *recorder) subagentCall(ev pubsub.Event[agent.SubagentCallChanged]) {
 	r.recordCall(api.SubagentCallChanged{CallID: c.CallID, SessionID: c.SessionID, ParentID: c.ParentID, State: string(c.State)})
 }
 
-// recordCall records a task call's state, stamped now. Once a call is
-// recorded ended it is never recorded running again: the derived
-// publisher reads running calls from leases, which may outlive the end by
-// a moment. The check and the record share the lock, so they can't
-// interleave with an end.
 func (r *recorder) recordCall(c api.SubagentCallChanged) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -339,8 +330,6 @@ func (r *recorder) callEnded(callID string) bool {
 	return r.ended[callID]
 }
 
-// forgetEndedCalls drops the ended calls whose leases are gone, leases
-// being the calls still holding one.
 func (r *recorder) forgetEndedCalls(leases map[string]bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -351,8 +340,6 @@ func (r *recorder) forgetEndedCalls(leases map[string]bool) {
 	}
 }
 
-// leadQuestion leaves recording the question to the leads publisher, which
-// reads it whole from the database off this goroutine.
 func (r *recorder) leadQuestion(ev pubsub.Event[agent.LeadQuestionChanged]) {
 	r.leadsChanged(ev.Payload.QuestionID)
 }
@@ -361,7 +348,6 @@ func (r *recorder) steersReturned(ev pubsub.Event[agent.SubagentSteersReturned])
 	s := ev.Payload
 	r.leadsChanged(0)
 	if ev.Type != pubsub.CreatedEvent {
-		// A take's nudge: the returned_steers entity shows it.
 		return
 	}
 	r.record(api.EventSteersReturned, api.ClassOrdered, api.SessionScope(s.RootSessionID), "",
@@ -376,8 +362,6 @@ func (r *recorder) mcp(ev pubsub.Event[mcp.Event]) {
 	})
 }
 
-// lsp leaves recording language servers to the derived publisher, which
-// reads their diagnostic counts off this goroutine.
 func (r *recorder) lsp(pubsub.Event[app.LSPEvent]) {
 	r.leadsChanged(0)
 }

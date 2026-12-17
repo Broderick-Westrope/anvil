@@ -8,10 +8,8 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/skills"
 )
 
-// skillStateNames names each discovery state on the wire.
 var skillStateNames = map[skills.DiscoveryState]string{skills.StateNormal: "normal", skills.StateError: "error"}
 
-// SkillStates converts skill discovery states to their wire form.
 func SkillStates(states []*skills.SkillState) []api.SkillState {
 	out := make([]api.SkillState, 0, len(states))
 	for _, s := range states {
@@ -50,7 +48,6 @@ func Skill(s *skills.Skill) api.Skill {
 	}
 }
 
-// FromSkill converts a wire skill back.
 func FromSkill(s api.Skill) *skills.Skill {
 	return &skills.Skill{
 		Name: s.Name, Description: s.Description, License: s.License, Compatibility: s.Compatibility,
@@ -59,7 +56,6 @@ func FromSkill(s api.Skill) *skills.Skill {
 	}
 }
 
-// Commands converts COMMAND.md commands and MCP prompts to their wire form.
 func Commands(custom []commands.CustomCommand, prompts []commands.MCPPrompt) []api.Command {
 	out := make([]api.Command, 0, len(custom)+len(prompts))
 	for _, c := range custom {

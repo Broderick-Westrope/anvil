@@ -19,8 +19,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
 
-// liveState is the server's in-memory state as the stream last said: what
-// the TUI reads while drawing. Guarded by Workspace.mu.
 type liveState struct {
 	instance    api.InstanceState
 	calls       map[string]api.SubagentCallChanged
@@ -64,7 +62,6 @@ func (l *liveState) applySnapshot(s api.ScopeSnapshot) {
 	}
 }
 
-// setCall keeps c unless the store holds a newer copy of the call.
 func (l *liveState) setCall(c api.SubagentCallChanged) {
 	if prev, ok := l.calls[c.CallID]; ok && prev.UpdatedAt > c.UpdatedAt {
 		return
@@ -72,9 +69,6 @@ func (l *liveState) setCall(c api.SubagentCallChanged) {
 	l.calls[c.CallID] = c
 }
 
-// applyLive updates the live state from an event it holds, reporting
-// whether it handled it. Task call, MCP and branch summary events also go
-// on to the TUI.
 func (w *Workspace) applyLive(ev api.Event) ([]tea.Msg, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -134,8 +128,6 @@ func (w *Workspace) applyLive(ev api.Event) ([]tea.Msg, bool) {
 	return nil, false
 }
 
-// runningCall returns the running call in childSessionID, if the stream
-// said one runs.
 func (l *liveState) runningCall(childSessionID string) (api.SubagentCallChanged, bool) {
 	for _, c := range l.calls {
 		if c.SessionID == childSessionID && c.State == string(session.SubagentCallRunning) {

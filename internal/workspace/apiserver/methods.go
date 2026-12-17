@@ -18,9 +18,7 @@ type method struct {
 	// agentAllowed lets agent processes call it (see classifyConn).
 	agentAllowed bool
 	// mutates marks calls whose results are kept by idempotency key.
-	mutates bool
-	// editorAllowed lets an editor extension call it although it looks
-	// like an agent (see caller.editor).
+	mutates       bool
 	editorAllowed bool
 }
 
@@ -242,10 +240,6 @@ func (s *Server) permissionAnswer(_ context.Context, call *callContext, p permis
 	if !ok || pending.ID != p.ID {
 		return api.PermissionAnswerResult{}, &api.Error{Reason: api.ReasonAlreadyResolved, Message: "the prompt is no longer pending"}
 	}
-	// Rules are written before answering, as the TUI does, so the
-	// requester's retry sees them. A losing answer may still have added a
-	// rule; that is the same outcome as the TUI's grant racing a cancel. A
-	// rule that fails to save still allows once, as in the TUI.
 	var res api.PermissionAnswerResult
 	if grant := s.ruleGrant(pending.SessionID, p); grant != nil {
 		var ruleErr error
@@ -264,8 +258,6 @@ func (s *Server) permissionAnswer(_ context.Context, call *callContext, p permis
 	return res, nil
 }
 
-// ruleGrant returns how the decision saves a rule for one input pattern,
-// or nil when it saves none.
 func (s *Server) ruleGrant(sessionID string, p permissionAnswerParams) func(string) error {
 	switch p.Decision {
 	case "allow_session":
@@ -284,8 +276,6 @@ func (s *Server) ruleGrant(sessionID string, p permissionAnswerParams) func(stri
 	return nil
 }
 
-// inputPatterns lists the answer's patterns; with none, one empty pattern
-// allows every input of the tool.
 func inputPatterns(p permissionAnswerParams) []string {
 	patterns := p.InputPatterns
 	if p.InputPattern != "" {

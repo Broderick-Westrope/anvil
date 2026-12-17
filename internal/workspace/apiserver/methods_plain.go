@@ -134,7 +134,6 @@ type (
 	}
 )
 
-// plainMethods carries Workspace methods that map one to one onto a call.
 func (s *Server) plainMethods() map[string]method {
 	read := func(fn func(context.Context, *callContext, json.RawMessage) (any, error)) method {
 		return method{fn: fn, agentAllowed: true}
@@ -176,10 +175,8 @@ func (s *Server) plainMethods() map[string]method {
 		"lsp.start":                   human(handle(s.lspStart)),
 		"project.init_prompt":         read(handle(s.projectInitPrompt)),
 
-		"mcp.refresh": human(handle(s.mcpRefresh)),
-		"mcp.routes":  read(handle(s.mcpRoutes)),
-		// Reading resources and prompts calls MCP servers with the user's
-		// credentials, which an agent's own tool asks permission for.
+		"mcp.refresh":       human(handle(s.mcpRefresh)),
+		"mcp.routes":        read(handle(s.mcpRoutes)),
 		"mcp.resource_read": human(handle(s.mcpResourceRead)),
 		"mcp.prompt_get":    human(handle(s.mcpPromptGet)),
 		"mcp.docker_set":    human(handle(s.mcpDockerSet)),
@@ -207,8 +204,6 @@ func (s *Server) sessionDelete(ctx context.Context, _ *callContext, p idRef) (em
 	return empty{}, s.ws.DeleteSession(ctx, p.ID)
 }
 
-// messageListUser lists the session's prompts, or with no session those
-// of every session in working_dir.
 func (s *Server) messageListUser(ctx context.Context, _ *callContext, p listUserParams) ([]api.Message, error) {
 	var msgs []message.Message
 	var err error
@@ -223,8 +218,6 @@ func (s *Server) messageListUser(ctx context.Context, _ *callContext, p listUser
 	return apiconv.Messages(msgs)
 }
 
-// messageBranchPath flushes first, as messageList does, so every message
-// event after its cursor is newer than what it returns.
 func (s *Server) messageBranchPath(ctx context.Context, _ *callContext, p leafParams) (api.Messages, error) {
 	if err := s.app.Messages.FlushAll(ctx); err != nil {
 		return api.Messages{}, err
@@ -261,8 +254,6 @@ func (s *Server) messageWriteMetadata(ctx context.Context, _ *callContext, p api
 	return empty{}, s.ws.WriteMetadataEntry(ctx, p.SessionID, params)
 }
 
-// subagentSteer queues the client's steer, so the text goes back to that
-// client if the call never reads it.
 func (s *Server) subagentSteer(_ context.Context, call *callContext, p subagentSteerParams) (empty, error) {
 	if steerer, ok := s.app.AgentCoordinator.(agent.ClientSteerer); ok && call.client != "" {
 		return empty{}, steerer.SteerSubagentFrom(p.ChildSessionID, p.Text, p.Interrupt, call.client)
@@ -338,8 +329,6 @@ func (s *Server) branchSummaryAgents(context.Context, *callContext, empty) ([]st
 	return agents, nil
 }
 
-// branchSummaryWorth takes session_id for symmetry with the other calls;
-// the leaves alone decide.
 func (s *Server) branchSummaryWorth(ctx context.Context, _ *callContext, p branchWorthParams) (worthResult, error) {
 	worth, err := s.ws.AgentBranchWorthSummarizing(ctx, p.FromLeafID, p.TargetID)
 	if err != nil {
@@ -348,7 +337,6 @@ func (s *Server) branchSummaryWorth(ctx context.Context, _ *callContext, p branc
 	return worthResult{Worth: worth}, nil
 }
 
-// modelDefaultSmall sends the selected model as the config stores it.
 func (s *Server) modelDefaultSmall(_ context.Context, _ *callContext, p defaultSmallParams) (config.SelectedModel, error) {
 	return s.ws.GetDefaultSmallModel(p.Provider), nil
 }
@@ -394,7 +382,6 @@ func (s *Server) projectInitPrompt(context.Context, *callContext, empty) (prompt
 	return promptResult{Prompt: prompt}, nil
 }
 
-// mcpRefreshers are mcp.refresh's kinds of refresh.
 var mcpRefreshers = map[string]func(workspace.Workspace, context.Context, string){
 	"tools":     workspace.Workspace.RefreshMCPTools,
 	"prompts":   workspace.Workspace.MCPRefreshPrompts,
@@ -434,8 +421,6 @@ func (s *Server) mcpPromptGet(_ context.Context, _ *callContext, p mcpPromptPara
 	return textResult{Text: text}, nil
 }
 
-// mcpDockerSet and mcpSetEnabled change which MCP tools the agent has, so
-// they rebuild its models as a config write does.
 func (s *Server) mcpDockerSet(ctx context.Context, _ *callContext, p mcpDockerParams) (api.ConfigWriteResult, error) {
 	var err error
 	if p.Enabled {
@@ -462,9 +447,6 @@ func (s *Server) mcpSetEnabled(ctx context.Context, _ *callContext, p mcpEnableP
 	return s.configWritten(ctx, true), nil
 }
 
-// mcpAuthenticate runs the OAuth flow on this host, opening its browser,
-// and records each stage as an mcp_auth.progress event. The call returns
-// when the flow ends.
 func (s *Server) mcpAuthenticate(ctx context.Context, _ *callContext, p mcpNameRef) (empty, error) {
 	progress := func(stage mcpauth.Stage, detail string) {
 		s.rec.record(api.EventMCPAuthProgress, api.ClassState, api.ScopeProject, "mcp_auth:"+p.Name,

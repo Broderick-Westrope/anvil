@@ -462,8 +462,6 @@ func NewCoordinator(
 	c.admission.gate = c.admit
 	c.admission.onUnwatchedError = c.reportUnwatchedError
 	if c.chiefMode() {
-		// Only the chief window shows sessions' busy changes, and anvil
-		// serve's clients, which turn it on when they tap busy events.
 		c.admission.onBusy = c.publishBusy
 	}
 	context.AfterFunc(ctx, c.events.shutdown)

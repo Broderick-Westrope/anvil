@@ -11,8 +11,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/api"
 )
 
-// reviewRouteBudget bounds how long finding a review's owner may read
-// leads' changes.
 const reviewRouteBudget = 15 * time.Second
 
 type (
@@ -36,9 +34,6 @@ func (s *Server) reviewMethods() map[string]method {
 	}
 }
 
-// reviewSubmit delivers review comments on a worktree's branch to the lead
-// that changed it, as a message from the user would reach it, or with no
-// such lead and owner_only unset, to this process's chief.
 func (s *Server) reviewSubmit(ctx context.Context, _ *callContext, p reviewParams) (api.ReviewResult, error) {
 	if len(p.Comments) == 0 || p.Worktree == "" || p.Branch == "" {
 		return api.ReviewResult{}, &api.Error{Reason: api.ReasonBadRequest, Message: "a review needs a worktree, a branch and comments"}
@@ -70,8 +65,6 @@ func (s *Server) reviewSubmit(ctx context.Context, _ *callContext, p reviewParam
 	return api.ReviewResult{Delivered: string(agent.LeadMessageToChief), SessionID: chief, TurnID: ticket.TurnID}, nil
 }
 
-// reviewOwner is the chief's lead with a change on branch in worktree,
-// off the default branch; of several, the one that moved last.
 func (s *Server) reviewOwner(ctx context.Context, chief, worktree, branch string) (string, bool) {
 	if resolved, err := filepath.EvalSymlinks(worktree); err == nil {
 		worktree = resolved

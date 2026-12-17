@@ -196,8 +196,6 @@ func (h *holds) releaseHold(client, id string) bool {
 	return true
 }
 
-// connected reports whether id has an open stream or was seen within
-// quiet.
 func (c *clients) connected(id string, quiet time.Duration, now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -103,7 +103,6 @@ func SelectedModel(m config.SelectedModel) api.SelectedModel {
 	}
 }
 
-// FromSelectedModel converts a wire model choice back.
 func FromSelectedModel(m api.SelectedModel) config.SelectedModel {
 	return config.SelectedModel{
 		Model: m.Model, Provider: m.Provider, Variant: m.Variant, ReasoningEffort: m.ReasoningEffort, Think: m.Think,

@@ -11,8 +11,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 )
 
-// pendingPrompt opens a bash prompt in s-prompt and returns its wire form
-// and its result.
 func pendingPrompt(t *testing.T, h *harness, events <-chan api.Event) (api.PermissionRequest, <-chan permission.RequestResult) {
 	t.Helper()
 	result := prompt(t, h)
@@ -22,8 +20,6 @@ func pendingPrompt(t *testing.T, h *harness, events <-chan api.Event) (api.Permi
 	return pending, result
 }
 
-// requestNow asks for input in s-prompt and returns the result if it
-// arrives without a person answering.
 func requestNow(t *testing.T, h *harness, input string) (permission.RequestResult, bool) {
 	t.Helper()
 	out := make(chan permission.RequestResult, 1)
@@ -92,7 +88,6 @@ func TestAttachedAllowForSessionSendsTheDialogsPatterns(t *testing.T) {
 		return ok
 	}, 5*time.Second, 20*time.Millisecond)
 
-	// The dialog's call sequence for "rm -rf build && ls *".
 	for _, pattern := range []string{"rm -rf build", "ls *"} {
 		require.NoError(t, w.PermissionGrantSession(perm.SessionID, perm.ToolName, pattern, config.PermissionAllow))
 	}

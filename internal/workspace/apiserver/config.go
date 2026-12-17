@@ -22,8 +22,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
 
-// configMethods carries the config projection, config writes and the
-// skill and command catalogues.
 func (s *Server) configMethods() map[string]method {
 	read := func(fn func(context.Context, *callContext, json.RawMessage) (any, error)) method {
 		return method{fn: fn, agentAllowed: true}
@@ -84,15 +82,11 @@ func parseScope(name string) (config.Scope, error) {
 	return scope, nil
 }
 
-// configSetting is a key config.set accepts: how its value is checked and
-// written, and whether writing it changes the models the agent runs on.
 type configSetting struct {
 	write   func(ws *workspace.AppWorkspace, scope config.Scope, key string, value json.RawMessage) error
 	rebuild bool
 }
 
-// fixedSettings are the allow-listed keys without a variable part: exactly
-// what the UI writes today.
 var fixedSettings = map[string]configSetting{
 	"options.tui.compact_mode": boolSetting(func(ws *workspace.AppWorkspace, scope config.Scope, _ string, v bool) error {
 		return ws.SetCompactMode(scope, v)
@@ -112,8 +106,6 @@ var (
 	modelTypes = map[string]bool{string(config.SelectedModelTypeLarge): true, string(config.SelectedModelTypeSmall): true}
 )
 
-// settingFor returns the setting for key, or false when config.set must
-// refuse it.
 func settingFor(key string) (configSetting, bool) {
 	if setting, ok := fixedSettings[key]; ok {
 		return setting, true
@@ -163,9 +155,6 @@ func writeRecentModels(ws *workspace.AppWorkspace, scope config.Scope, key strin
 	return ws.SetConfigField(scope, key, models)
 }
 
-// keepProviderOptions gives m the provider options of the same model in
-// current. The projection leaves provider options out, so a client writing
-// back a model it read would otherwise drop them.
 func keepProviderOptions(current []config.SelectedModel, m config.SelectedModel) config.SelectedModel {
 	for _, c := range current {
 		if c.Provider == m.Provider && c.Model == m.Model {
@@ -212,9 +201,6 @@ func (s *Server) modelSetPreferred(ctx context.Context, _ *callContext, p modelS
 	return s.configWritten(ctx, true), nil
 }
 
-// configWritten follows a config write: it rebuilds the agent's models
-// when the write changed them, publishes config.changed, and reports both.
-// A rebuild waits for onboarding to start the agent.
 func (s *Server) configWritten(ctx context.Context, rebuild bool) api.ConfigWriteResult {
 	var res api.ConfigWriteResult
 	if rebuild && s.ws.AgentIsReady() {
@@ -226,9 +212,6 @@ func (s *Server) configWritten(ctx context.Context, rebuild bool) api.ConfigWrit
 	return res
 }
 
-// publishConfig records config.changed with the current projection and
-// returns it. Config writes call it, and so should any other call that
-// changes the config.
 func (s *Server) publishConfig() api.Config {
 	c := s.configProjection()
 	s.rec.record(api.EventConfigChanged, api.ClassState, api.ScopeProject, "config", c)
@@ -239,14 +222,11 @@ func (s *Server) configGet(context.Context, *callContext, empty) (api.Config, er
 	return s.configProjection(), nil
 }
 
-// providerHasKey resolves the provider's api_key on the server, which may
-// expand a template such as $OPENAI_API_KEY. The key itself never leaves.
 func (s *Server) providerHasKey(_ context.Context, _ *callContext, p providerRef) (api.ProviderHasKey, error) {
 	pc, ok := s.ws.Config().Providers.Get(p.Provider)
 	return api.ProviderHasKey{HasKey: ok && pc.HasAPIKey(s.ws.Resolver())}, nil
 }
 
-// providerSetCredential stores a credential and never returns it.
 func (s *Server) providerSetCredential(ctx context.Context, _ *callContext, p credentialParams) (api.ConfigWriteResult, error) {
 	if !providerID.MatchString(p.Provider) {
 		return api.ConfigWriteResult{}, &api.Error{Reason: api.ReasonBadRequest, Message: fmt.Sprintf("%q is not a provider ID", p.Provider)}
@@ -274,9 +254,6 @@ func (s *Server) providerSetCredential(ctx context.Context, _ *callContext, p cr
 	return s.configWritten(ctx, true), nil
 }
 
-// providerTest probes the provider with its configured key, or with the
-// given one, from the server. A known provider that isn't configured yet
-// can be tested with a given key, as onboarding does.
 func (s *Server) providerTest(_ context.Context, _ *callContext, p providerTestParams) (api.ProviderTestResult, error) {
 	pc, ok := s.ws.Config().Providers.Get(p.Provider)
 	if !ok {
@@ -322,15 +299,11 @@ func (s *Server) configReload(ctx context.Context, _ *callContext, _ empty) (api
 	return report, nil
 }
 
-// agentInit starts the agent once onboarding has chosen a model.
 func (s *Server) agentInit(ctx context.Context, _ *callContext, _ empty) (empty, error) {
 	s.ws.Store().SetupAgents()
 	return empty{}, s.ws.InitOrchestratorAgent(ctx)
 }
 
-// skillList returns the agent's skill discovery states, or the latest
-// discovery's before the agent starts, with the skills built into the
-// binary, which the UI lists whatever discovery found.
 func (s *Server) skillList(context.Context, *callContext, empty) (api.SkillList, error) {
 	states := s.ws.SkillStates()
 	if states == nil {
@@ -355,8 +328,6 @@ func (s *Server) commandList(context.Context, *callContext, empty) ([]api.Comman
 	return s.commands()
 }
 
-// commands reads the user, project and plugin COMMAND.md files this
-// process sees, and its MCP servers' prompts.
 func (s *Server) commands() ([]api.Command, error) {
 	custom, err := commands.LoadAllCommands(s.ws.Config(), nil)
 	if err != nil {
@@ -365,9 +336,6 @@ func (s *Server) commands() ([]api.Command, error) {
 	return apiconv.Commands(custom, mcp.PromptCommands()), nil
 }
 
-// publishCommands records commands.changed with the commands as they are
-// now. A reload that re-read plugins calls it, and so should anything else
-// that changes the commands or MCP prompts.
 func (s *Server) publishCommands() {
 	cmds, err := s.commands()
 	if err != nil {
@@ -377,8 +345,6 @@ func (s *Server) publishCommands() {
 	s.rec.record(api.EventCommandsChanged, api.ClassState, api.ScopeProject, "commands", cmds)
 }
 
-// configProjection is the config as clients see it, for config.get, the
-// config.changed event and the project snapshot.
 func (s *Server) configProjection() api.Config {
 	var triage int64
 	if t := s.ws.PermissionLastTriage(); !t.IsZero() {

@@ -5,7 +5,6 @@ import "github.com/Broderick-Westrope/anvil/internal/pubsub"
 // LiveState is what the coordinator holds only in memory, read by the
 // anvil serve contract to publish it to other processes.
 type LiveState interface {
-	// RunningCalls lists the task calls running here, by child session.
 	RunningCalls() []RunningCall
 	// PendingReturnedSteers returns the steers TakeReturnedSteers would
 	// hand back, for every root session, without taking them.
@@ -18,15 +17,12 @@ type LiveState interface {
 	ReleaseReturnedSteers(client string)
 }
 
-// RunningCall is a task call running in this process.
 type RunningCall struct {
 	CallID, ChildSessionID, ParentSessionID string
 }
 
-// RunningCalls implements LiveState.
 func (c *coordinator) RunningCalls() []RunningCall { return c.leases.calls() }
 
-// PendingReturnedSteers implements LiveState.
 func (c *coordinator) PendingReturnedSteers() []SubagentSteersReturned {
 	c.returnedMu.Lock()
 	defer c.returnedMu.Unlock()
@@ -35,7 +31,6 @@ func (c *coordinator) PendingReturnedSteers() []SubagentSteersReturned {
 	return out
 }
 
-// ReleaseReturnedSteers implements LiveState.
 func (c *coordinator) ReleaseReturnedSteers(client string) {
 	var released []SubagentSteersReturned
 	c.returnedMu.Lock()

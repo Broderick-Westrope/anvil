@@ -16,13 +16,10 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/api"
 )
 
-// changeCommandTimeout bounds each git or gh command a changes read runs.
 const changeCommandTimeout = 10 * time.Second
 
 var errNoPR = errors.New("no pull request")
 
-// changeReader reads what a lead changed, one entry per worktree it wrote
-// to, from git and, for the pull request, gh.
 type changeReader struct {
 	git func(ctx context.Context, dir string, args ...string) (string, error)
 	gh  func(ctx context.Context, dir string, args ...string) (string, error)
@@ -52,8 +49,6 @@ func run(ctx context.Context, dir, name string, args ...string) (string, error) 
 	return strings.TrimSpace(string(out)), nil
 }
 
-// read returns the changes in the worktrees holding files, the absolute
-// paths a lead wrote. Paths outside any worktree are skipped.
 func (r changeReader) read(ctx context.Context, files []string) []api.LeadChange {
 	byWorktree := r.worktrees(ctx, files)
 	worktrees := make([]string, 0, len(byWorktree))
@@ -70,8 +65,6 @@ func (r changeReader) read(ctx context.Context, files []string) []api.LeadChange
 	return out
 }
 
-// worktrees groups files by the worktree holding them, as paths relative
-// to it. Files outside any worktree are left out.
 func (r changeReader) worktrees(ctx context.Context, files []string) map[string][]string {
 	byWorktree := map[string][]string{}
 	tops := map[string]string{}
@@ -96,7 +89,6 @@ func (r changeReader) worktrees(ctx context.Context, files []string) map[string]
 	return byWorktree
 }
 
-// existingDir is the deepest existing directory above path.
 func existingDir(path string) string {
 	dir := filepath.Dir(path)
 	for {
@@ -111,8 +103,6 @@ func existingDir(path string) string {
 	}
 }
 
-// toplevel returns the resolved root of the worktree holding dir, or ""
-// outside one.
 func (r changeReader) toplevel(ctx context.Context, dir string) string {
 	top, err := r.git(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -125,8 +115,6 @@ func (r changeReader) toplevel(ctx context.Context, dir string) string {
 	return top
 }
 
-// resolvedPath resolves symlinks in path's deepest existing directory, so
-// it compares with git's resolved worktree root.
 func resolvedPath(path string) string {
 	dir, rest := filepath.Dir(path), filepath.Base(path)
 	for {
@@ -172,9 +160,6 @@ func (r changeReader) change(ctx context.Context, top string, paths []string) ap
 	return c
 }
 
-// defaultBranch returns the remote's default branch, "" with no remote
-// default, and the branch that counts as default here: the remote's, else
-// init.defaultBranch, else main or master, whichever exists.
 func (r changeReader) defaultBranch(ctx context.Context, top string) (remote, local string) {
 	if head, err := r.git(ctx, top, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
 		remote = strings.TrimPrefix(head, "origin/")
@@ -192,9 +177,6 @@ func (r changeReader) defaultBranch(ctx context.Context, top string) (remote, lo
 	return "", ""
 }
 
-// routeKeys returns, per worktree holding files, only what review routing
-// matches on: worktree, branch and whether it's the default branch. It
-// runs no gh and counts no lines, so routing stays quick.
 func (r changeReader) routeKeys(ctx context.Context, files []string) []api.LeadChange {
 	var out []api.LeadChange
 	for top := range r.worktrees(ctx, files) {
@@ -218,9 +200,6 @@ func countOf(out string, err error) *int {
 	return &n
 }
 
-// files counts each of paths' lines added and deleted since compare,
-// uncommitted changes included; an untracked file counts as all added.
-// Paths with no change are left out.
 func (r changeReader) files(ctx context.Context, top, compare string, paths []string) []api.ChangedFile {
 	counted := map[string]api.ChangedFile{}
 	args := append([]string{"diff", "--numstat", compare, "--"}, paths...)
@@ -253,13 +232,10 @@ func (r changeReader) files(ctx context.Context, top, compare string, paths []st
 	return out
 }
 
-// failedChecks are the check run conclusions that count as failed.
 var failedChecks = map[string]bool{
 	"FAILURE": true, "CANCELLED": true, "TIMED_OUT": true, "ACTION_REQUIRED": true, "STARTUP_FAILURE": true,
 }
 
-// pullRequest reads branch's pull request with gh, or nil when it has
-// none or gh can't tell.
 func (r changeReader) pullRequest(ctx context.Context, top, branch string) *api.PullRequest {
 	if branch == "" {
 		return nil
@@ -285,8 +261,6 @@ func (r changeReader) pullRequest(ctx context.Context, top, branch string) *api.
 	if json.Unmarshal([]byte(out), &pr) != nil || pr.Number == 0 {
 		return nil
 	}
-	// A failure wins over pending, which wins over success: a failed
-	// check needs attention however many still run.
 	checks := ""
 	for _, c := range pr.Checks {
 		switch {
