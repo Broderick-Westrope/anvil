@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -67,7 +68,12 @@ func TestReviewSubmitReachesTheListeningChief(t *testing.T) {
 	serveAsPerson(t, apiserver.New(f.Context, f.Workspace, "test-build"), config.GlobalDataDir(), chief.ID)
 	f.Provider.Enqueue(branchfixture.Response{Text: "noted", InputTokens: 10})
 
-	out, err := runReviewSubmit(t, strings.NewReader(oneComment), "--worktree", t.TempDir(), "--branch", "feat/x")
+	worktree := t.TempDir()
+	gitInit := exec.CommandContext(t.Context(), "git", "-C", worktree, "init", "-q", "-b", "feat/x")
+	gitOut, err := gitInit.CombinedOutput()
+	require.NoError(t, err, string(gitOut))
+
+	out, err := runReviewSubmit(t, strings.NewReader(oneComment), "--worktree", worktree, "--branch", "feat/x")
 
 	require.NoError(t, err)
 	var got api.ReviewResult
