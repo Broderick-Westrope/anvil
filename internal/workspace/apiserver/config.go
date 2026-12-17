@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/url"
 	"regexp"
 	"slices"
@@ -216,9 +215,9 @@ func (s *Server) configWritten(ctx context.Context, rebuild bool) api.ConfigWrit
 // write's cursor covers them, and returns the config.
 func (s *Server) publishConfig(ctx context.Context) api.Config {
 	s.derived.pokeConfig()
-	if err := s.derived.flush(ctx); err != nil {
-		slog.Warn("Failed to publish config before returning", "error", err)
-	}
+	// Flush fails only once the caller or the server is gone, and the write
+	// has already happened, so there's no one to tell.
+	_ = s.derived.flush(ctx)
 	return s.configProjection()
 }
 

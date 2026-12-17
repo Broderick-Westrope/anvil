@@ -83,21 +83,21 @@ func (d *derived) run(sweep time.Duration) {
 	last := time.Now()
 	timer.Reset(d.publish(d.s.ctx).next(sweep))
 	for {
+		var done chan struct{}
 		select {
 		case <-d.s.ctx.Done():
 			d.s.ws.Store().OnChange(nil)
 			return
 		case <-d.wake:
 			time.Sleep(max(derivedSettle, derivedMinInterval-time.Since(last)))
-		case done := <-d.flushes:
-			timer.Reset(d.publish(d.s.ctx).next(sweep))
-			last = time.Now()
-			close(done)
-			continue
+		case done = <-d.flushes:
 		case <-timer.C:
 		}
 		last = time.Now()
 		timer.Reset(d.publish(d.s.ctx).next(sweep))
+		if done != nil {
+			close(done)
+		}
 	}
 }
 
