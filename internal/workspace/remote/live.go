@@ -219,7 +219,7 @@ func (w *Workspace) AgentQueuedItemsBySession() map[string][]agent.QueuedItem {
 		slog.Warn("Failed to read the attached instance's queues", "error", err)
 		return nil
 	}
-	out := make(map[string][]agent.QueuedItem, len(preview.QueuedBySession))
+	out := make(map[string][]agent.QueuedItem)
 	for id, items := range preview.QueuedBySession {
 		out[id] = apiconv.FromQueuedItems(items)
 	}
@@ -323,7 +323,7 @@ func (w *Workspace) AgentBranchSummaryRunning(sessionID string) bool {
 func (w *Workspace) LSPGetStates() map[string]workspace.LSPClientInfo {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	out := make(map[string]workspace.LSPClientInfo, len(w.live.lsp))
+	out := make(map[string]workspace.LSPClientInfo)
 	for name, st := range w.live.lsp {
 		out[name] = lspClientInfo(st)
 	}
@@ -373,7 +373,7 @@ func (w *Workspace) filterJobs(keep func(api.Job) bool) []shell.JobInfo {
 func (w *Workspace) MCPGetStates() map[string]mcptools.ClientInfo {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	out := make(map[string]mcptools.ClientInfo, len(w.live.mcp))
+	out := make(map[string]mcptools.ClientInfo)
 	for name, st := range w.live.mcp {
 		state := mcpStates[st.State]
 		out[name] = mcptools.ClientInfo{

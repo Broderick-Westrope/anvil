@@ -395,7 +395,7 @@ func (l *subagentLease) takeBack(id, client string) (string, error) {
 func (l *subagentLeases) calls() []RunningCall {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	out := make([]RunningCall, 0, len(l.byChild))
+	var out []RunningCall
 	for _, lease := range l.byChild {
 		out = append(out, RunningCall{CallID: lease.callID, ChildSessionID: lease.childID, ParentSessionID: lease.parentID})
 	}

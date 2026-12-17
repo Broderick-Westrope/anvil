@@ -11,7 +11,7 @@ import (
 var skillStateNames = map[skills.DiscoveryState]string{skills.StateNormal: "normal", skills.StateError: "error"}
 
 func SkillStates(states []*skills.SkillState) []api.SkillState {
-	out := make([]api.SkillState, 0, len(states))
+	out := []api.SkillState{}
 	for _, s := range states {
 		wire := api.SkillState{Name: s.Name, Path: s.Path, State: skillStateNames[s.State]}
 		if s.Err != nil {
@@ -25,7 +25,7 @@ func SkillStates(states []*skills.SkillState) []api.SkillState {
 // FromSkillStates converts wire skill states back. An unknown state reads
 // as an error.
 func FromSkillStates(states []api.SkillState) []*skills.SkillState {
-	out := make([]*skills.SkillState, 0, len(states))
+	var out []*skills.SkillState
 	for _, s := range states {
 		state := &skills.SkillState{Name: s.Name, Path: s.Path, State: skills.StateError}
 		if s.State == skillStateNames[skills.StateNormal] {
@@ -57,7 +57,7 @@ func FromSkill(s api.Skill) *skills.Skill {
 }
 
 func Commands(custom []commands.CustomCommand, prompts []commands.MCPPrompt) []api.Command {
-	out := make([]api.Command, 0, len(custom)+len(prompts))
+	out := []api.Command{}
 	for _, c := range custom {
 		out = append(out, api.Command{
 			Kind: api.CommandCustom, ID: c.ID, Name: c.Name, Description: c.Description, ArgumentHint: c.ArgumentHint,

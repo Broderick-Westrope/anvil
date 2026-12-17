@@ -39,7 +39,7 @@ func TestChiefEndpointsListOnlyLiveInstancesHoldingAChief(t *testing.T) {
 	got, err := apiclient.ChiefEndpoints(dataDir)
 
 	require.NoError(t, err)
-	sockets := make([]string, 0, len(got))
+	var sockets []string
 	for _, ep := range got {
 		sockets = append(sockets, ep.Socket)
 	}

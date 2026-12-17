@@ -50,7 +50,7 @@ func (w *Workspace) MCPResources() []workspace.MCPResource {
 		slog.Warn("Failed to read the attached MCP resources", "error", err)
 		return nil
 	}
-	out := make([]workspace.MCPResource, 0, len(got))
+	var out []workspace.MCPResource
 	for _, r := range got {
 		out = append(out, workspace.MCPResource{Server: r.Server, URI: r.URI, Name: r.Name, MIMEType: r.MIMEType})
 	}
@@ -62,7 +62,7 @@ func (w *Workspace) ReadMCPResource(ctx context.Context, name, uri string) ([]wo
 	if _, err := w.c.Call(ctx, "mcp.resource_read", map[string]any{"name": name, "uri": uri}, &got); err != nil {
 		return nil, err
 	}
-	out := make([]workspace.MCPResourceContents, 0, len(got))
+	var out []workspace.MCPResourceContents
 	for _, c := range got {
 		out = append(out, workspace.MCPResourceContents{URI: c.URI, MIMEType: c.MIMEType, Text: c.Text, Blob: c.Blob})
 	}

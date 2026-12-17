@@ -129,7 +129,7 @@ func (t *turns) busyState(sessionID string) api.SessionBusy {
 func (t *turns) busyStates() []api.SessionBusy {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := make([]api.SessionBusy, 0, len(t.busy))
+	out := []api.SessionBusy{}
 	for _, b := range t.busy {
 		out = append(out, b)
 	}

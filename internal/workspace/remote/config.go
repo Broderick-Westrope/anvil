@@ -226,7 +226,7 @@ func (w *Workspace) BuiltinSkills() []*skills.Skill {
 		slog.Warn("Failed to read the attached instance's builtin skills", "error", err)
 		return nil
 	}
-	out := make([]*skills.Skill, 0, len(list.Builtin))
+	var out []*skills.Skill
 	for _, b := range list.Builtin {
 		out = append(out, &skills.Skill{Name: b.Name, Description: b.Description})
 	}

@@ -13,7 +13,7 @@ func (w *Workspace) ChiefLeads(ctx context.Context, chiefSessionID string) ([]wo
 	if _, err := w.c.Call(ctx, "lead.list", map[string]any{"chief_session_id": chiefSessionID}, &leads); err != nil {
 		return nil, err
 	}
-	out := make([]workspace.ChiefLead, 0, len(leads))
+	var out []workspace.ChiefLead
 	for _, l := range leads {
 		out = append(out, apiconv.FromLead(l))
 	}

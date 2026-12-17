@@ -189,7 +189,7 @@ type keyedEntity struct {
 }
 
 func publishedSet[T any](items []T, key func(T) (id, scope string, value any)) map[string]keyedEntity {
-	out := make(map[string]keyedEntity, len(items))
+	out := make(map[string]keyedEntity)
 	for _, item := range items {
 		id, scope, value := key(item)
 		out[id] = keyedEntity{scope: scope, value: value}
@@ -198,7 +198,7 @@ func publishedSet[T any](items []T, key func(T) (id, scope string, value any)) m
 }
 
 func (d *derived) publishKeyed(prefix, typ string, current map[string]keyedEntity, removed func(id string) (string, any)) {
-	ids := make([]string, 0, len(current))
+	var ids []string
 	for id := range current {
 		ids = append(ids, id)
 	}
@@ -248,7 +248,7 @@ func (d *derived) emit(typ, scope, key string, v any) {
 
 func (d *derived) publishQuestions(ctx context.Context) {
 	d.mu.Lock()
-	ids := make([]int64, 0, len(d.questions))
+	var ids []int64
 	for id := range d.questions {
 		ids = append(ids, id)
 	}

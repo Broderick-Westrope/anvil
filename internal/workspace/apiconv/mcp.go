@@ -28,7 +28,7 @@ func FromMCPAuthStage(name string) (mcpauth.Stage, bool) {
 }
 
 func MCPRoutes(routes []agenttools.MCPRouteInfo, enabled bool) api.MCPRoutes {
-	out := api.MCPRoutes{Routes: make([]api.MCPRoute, 0, len(routes)), Enabled: enabled}
+	out := api.MCPRoutes{Routes: []api.MCPRoute{}, Enabled: enabled}
 	for _, r := range routes {
 		out.Routes = append(out.Routes, api.MCPRoute{Server: r.Server, Catalogue: r.Catalogue, Reason: r.Reason, Short: r.Short})
 	}

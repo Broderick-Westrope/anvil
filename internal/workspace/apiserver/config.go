@@ -148,7 +148,7 @@ func writeRecentModels(ws *workspace.AppWorkspace, scope config.Scope, key strin
 		return badValue(key, "a list of models")
 	}
 	current := ws.Config().RecentModels[config.SelectedModelType(strings.TrimPrefix(key, "recent_models."))]
-	models := make([]config.SelectedModel, 0, len(wire))
+	models := []config.SelectedModel{}
 	for _, m := range wire {
 		models = append(models, keepProviderOptions(current, apiconv.FromSelectedModel(m)))
 	}
@@ -296,7 +296,7 @@ func (s *Server) configReload(ctx context.Context, _ *callContext, _ empty) (api
 	r := s.ws.ReloadConfigAndPlugins(ctx)
 	report := api.ReloadReport{
 		ConfigError: errString(r.ConfigErr), ApplyError: errString(r.ApplyErr), PluginsError: errString(r.PluginsErr),
-		Warnings: make([]api.PluginWarning, 0, len(r.PluginWarnings)), PluginsSkipped: r.PluginsSkipped,
+		Warnings: []api.PluginWarning{}, PluginsSkipped: r.PluginsSkipped,
 		PluginsBusy: r.PluginsBusy, RestartRequired: r.RestartRequired,
 	}
 	for _, w := range r.PluginWarnings {

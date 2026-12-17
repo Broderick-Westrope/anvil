@@ -27,7 +27,7 @@ func Config(cfg *config.Config, lastTriageMillis int64, dockerAvailable *bool) a
 		out.Models[string(typ)] = SelectedModel(m)
 	}
 	for typ, list := range cfg.RecentModels {
-		wire := make([]api.SelectedModel, 0, len(list))
+		wire := []api.SelectedModel{}
 		for _, m := range list {
 			wire = append(wire, SelectedModel(m))
 		}
@@ -63,7 +63,7 @@ func models(in []catwalk.Model) []api.Model {
 	if in == nil {
 		return nil
 	}
-	out := make([]api.Model, 0, len(in))
+	out := []api.Model{}
 	for _, m := range in {
 		out = append(out, api.Model{
 			ID: m.ID, Name: m.Name, CostPer1MIn: m.CostPer1MIn, CostPer1MOut: m.CostPer1MOut,
@@ -127,7 +127,7 @@ func FromConfig(c api.Config) *config.Config {
 		cfg.Models[config.SelectedModelType(typ)] = FromSelectedModel(m)
 	}
 	for typ, list := range c.RecentModels {
-		models := make([]config.SelectedModel, 0, len(list))
+		models := []config.SelectedModel{}
 		for _, m := range list {
 			models = append(models, FromSelectedModel(m))
 		}
@@ -152,7 +152,7 @@ func fromModels(in []api.Model) []catwalk.Model {
 	if in == nil {
 		return nil
 	}
-	out := make([]catwalk.Model, 0, len(in))
+	out := []catwalk.Model{}
 	for _, m := range in {
 		out = append(out, catwalk.Model{
 			ID: m.ID, Name: m.Name, CostPer1MIn: m.CostPer1MIn, CostPer1MOut: m.CostPer1MOut,

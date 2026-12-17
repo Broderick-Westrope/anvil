@@ -84,7 +84,7 @@ func (s *Server) mcpResourceRead(ctx context.Context, _ *callContext, p mcpResou
 	if err != nil {
 		return nil, err
 	}
-	out := make([]api.MCPResourceContents, 0, len(contents))
+	out := []api.MCPResourceContents{}
 	for _, c := range contents {
 		out = append(out, api.MCPResourceContents{URI: c.URI, MIMEType: c.MIMEType, Text: c.Text, Blob: c.Blob})
 	}

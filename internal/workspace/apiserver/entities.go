@@ -115,7 +115,7 @@ func (s *Server) jobs() []api.Job {
 
 func lspStates() []api.LSPState {
 	states := app.GetLSPStates()
-	out := make([]api.LSPState, 0, len(states))
+	out := []api.LSPState{}
 	for _, st := range states {
 		counts := st.Client.GetDiagnosticCounts()
 		out = append(out, api.LSPState{
@@ -129,7 +129,7 @@ func lspStates() []api.LSPState {
 
 func mcpStates() []api.MCPChanged {
 	states := mcp.GetStates()
-	out := make([]api.MCPChanged, 0, len(states))
+	out := []api.MCPChanged{}
 	for _, st := range states {
 		out = append(out, mcpChanged(mcp.EventStateChanged, st.Name, st.State, st.Error, st.Counts))
 	}

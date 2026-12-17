@@ -56,12 +56,12 @@ func run(ctx context.Context, dir, name string, args ...string) (string, error) 
 
 func (r changeReader) read(ctx context.Context, files []string) []api.LeadChange {
 	byWorktree := r.worktrees(ctx, files)
-	worktrees := make([]string, 0, len(byWorktree))
+	var worktrees []string
 	for top := range byWorktree {
 		worktrees = append(worktrees, top)
 	}
 	slices.Sort(worktrees)
-	out := make([]api.LeadChange, 0, len(worktrees))
+	out := []api.LeadChange{}
 	for _, top := range worktrees {
 		paths := byWorktree[top]
 		slices.Sort(paths)
@@ -238,7 +238,7 @@ func (r changeReader) files(ctx context.Context, top, compare string, paths []st
 			counted[path] = api.ChangedFile{Path: path, Added: lines}
 		}
 	}
-	out := make([]api.ChangedFile, 0, len(counted))
+	out := []api.ChangedFile{}
 	for _, f := range counted {
 		out = append(out, f)
 	}

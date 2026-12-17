@@ -10,7 +10,7 @@ import (
 )
 
 func PendingSteers(steers []agent.PendingSteer) []api.PendingSteer {
-	out := make([]api.PendingSteer, 0, len(steers))
+	out := []api.PendingSteer{}
 	for _, s := range steers {
 		out = append(out, api.PendingSteer{ID: s.ID, Text: s.Text, From: string(s.From), Interrupt: s.Interrupt, QuestionID: s.QuestionID})
 	}
@@ -18,7 +18,7 @@ func PendingSteers(steers []agent.PendingSteer) []api.PendingSteer {
 }
 
 func FromPendingSteers(steers []api.PendingSteer) []agent.PendingSteer {
-	out := make([]agent.PendingSteer, 0, len(steers))
+	var out []agent.PendingSteer
 	for _, s := range steers {
 		out = append(out, agent.PendingSteer{ID: s.ID, Text: s.Text, From: agent.SteerSource(s.From), Interrupt: s.Interrupt, QuestionID: s.QuestionID})
 	}
@@ -26,7 +26,7 @@ func FromPendingSteers(steers []api.PendingSteer) []agent.PendingSteer {
 }
 
 func BackgroundTasks(tasks []agent.BackgroundTask) []api.BackgroundTask {
-	out := make([]api.BackgroundTask, 0, len(tasks))
+	out := []api.BackgroundTask{}
 	for _, t := range tasks {
 		out = append(out, api.BackgroundTask{
 			CallID: t.CallID, ChildSessionID: t.ChildSessionID, ParentSessionID: t.ParentSessionID,
@@ -44,7 +44,7 @@ func FromBackgroundTask(t api.BackgroundTask) agent.BackgroundTask {
 }
 
 func SteersReturned(items []agent.SubagentSteersReturned) []api.SteersReturned {
-	out := make([]api.SteersReturned, 0, len(items))
+	out := []api.SteersReturned{}
 	for _, r := range items {
 		out = append(out, api.SteersReturned{ID: r.ID, RootSessionID: r.RootSessionID, SessionID: r.SessionID, Steers: r.Steers, Reason: r.Reason, Client: r.Client})
 	}
@@ -52,7 +52,7 @@ func SteersReturned(items []agent.SubagentSteersReturned) []api.SteersReturned {
 }
 
 func FromSteersReturned(items []api.SteersReturned) []agent.SubagentSteersReturned {
-	out := make([]agent.SubagentSteersReturned, 0, len(items))
+	var out []agent.SubagentSteersReturned
 	for _, r := range items {
 		out = append(out, agent.SubagentSteersReturned{ID: r.ID, RootSessionID: r.RootSessionID, SessionID: r.SessionID, Steers: r.Steers, Reason: r.Reason, Client: r.Client})
 	}
@@ -60,7 +60,7 @@ func FromSteersReturned(items []api.SteersReturned) []agent.SubagentSteersReturn
 }
 
 func Jobs(jobs []shell.JobInfo) []api.Job {
-	out := make([]api.Job, 0, len(jobs))
+	out := []api.Job{}
 	for _, j := range jobs {
 		out = append(out, api.Job{
 			ID: j.ID, SessionID: j.SessionID, Origin: string(j.Origin), Command: j.Command, Description: j.Description,

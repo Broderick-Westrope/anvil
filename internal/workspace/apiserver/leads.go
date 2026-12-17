@@ -17,7 +17,7 @@ func (s *Server) listLeads(ctx context.Context, chiefID string, includeClosed bo
 	if err != nil {
 		return nil, err
 	}
-	out := make([]api.Lead, 0, len(rows))
+	out := []api.Lead{}
 	for _, row := range rows {
 		l := apiconv.Lead(chiefID, row)
 		s.changes.attach(&l)
@@ -211,7 +211,7 @@ func (s *Server) questionList(ctx context.Context, _ *callContext, p questionLis
 	if err != nil {
 		return nil, err
 	}
-	out := make([]api.Question, 0, len(qs))
+	out := []api.Question{}
 	for _, q := range qs {
 		out = append(out, apiconv.Question(q))
 	}

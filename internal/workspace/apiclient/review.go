@@ -66,7 +66,7 @@ func RouteReview(ctx context.Context, endpoints []api.Endpoint, submit ReviewSub
 	case skipped != nil:
 		return api.ReviewResult{}, api.Endpoint{}, fmt.Errorf("no answering lead owns this branch, and an instance didn't answer, so it can't tell whose it is: %w", skipped)
 	}
-	pids := make([]string, 0, len(answered))
+	var pids []string
 	for _, ep := range answered {
 		pids = append(pids, strconv.Itoa(ep.PID))
 	}
