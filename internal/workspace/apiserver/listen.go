@@ -64,7 +64,7 @@ func (s *Server) Listen(dataDir string) (*Listening, error) {
 	info := s.info()
 	ep := api.Endpoint{
 		PID: pid, Socket: socket, WorkingDir: info.Instance.WorkingDir,
-		ChiefSessionID: info.Instance.ChiefSessionID, BuildID: s.buildID, Protocol: api.Protocol,
+		ChiefSessionIDs: info.Instance.ChiefSessionIDs, BuildID: s.buildID, Protocol: api.Protocol,
 	}
 	runFile := filepath.Join(dir, fmt.Sprintf("%d.json", pid))
 	raw, err := json.Marshal(ep)

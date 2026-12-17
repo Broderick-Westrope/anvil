@@ -1,0 +1,167 @@
+package apiserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
+)
+
+const (
+	// derivedSweep is how often derived state is re-read even when nothing
+	// changed here, so a lead whose host process died shows interrupted.
+	derivedSweep = 30 * time.Second
+	// derivedSettle gathers a burst of changes into one re-read.
+	derivedSettle = 20 * time.Millisecond
+)
+
+// derived publishes state that has no event of its own and is read from
+// the coordinator or the database: the instance, the chief's leads and
+// their questions. Sources only poke it; it reads on its own goroutine,
+// never on a publisher's, which may hold the locks those reads take.
+type derived struct {
+	s    *Server
+	wake chan struct{}
+
+	mu        sync.Mutex
+	questions map[int64]struct{}
+
+	// last is the encoding last published for each key, and leads the
+	// unclosed leads published; only run's goroutine touches them.
+	last  map[string][]byte
+	leads map[string]bool
+}
+
+func newDerived(s *Server) *derived {
+	return &derived{
+		s: s, wake: make(chan struct{}, 1), questions: map[int64]struct{}{},
+		last: map[string][]byte{}, leads: map[string]bool{},
+	}
+}
+
+// poke asks for derived state to be read again, and question questionID
+// too when it isn't 0.
+func (d *derived) poke(questionID int64) {
+	if questionID != 0 {
+		d.mu.Lock()
+		d.questions[questionID] = struct{}{}
+		d.mu.Unlock()
+	}
+	select {
+	case d.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (d *derived) run(sweep time.Duration) {
+	tick := time.NewTicker(sweep)
+	defer tick.Stop()
+	for {
+		select {
+		case <-d.s.ctx.Done():
+			return
+		case <-d.wake:
+			time.Sleep(derivedSettle)
+		case <-tick.C:
+		}
+		d.publish(d.s.ctx)
+	}
+}
+
+func (d *derived) publish(ctx context.Context) {
+	d.publishQuestions(ctx)
+	d.emit(api.EventInstanceChanged, api.ScopeGlobal, "instance", d.s.instance())
+	d.publishLeads(ctx)
+}
+
+// emit records v under key unless it encodes as what was last published.
+func (d *derived) emit(typ, scope, key string, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		slog.Error("Failed to encode derived state for the api journal", "key", key, "error", err)
+		return
+	}
+	if bytes.Equal(d.last[key], raw) {
+		return
+	}
+	d.last[key] = raw
+	d.s.rec.record(typ, api.ClassState, scope, key, v)
+}
+
+func (d *derived) publishQuestions(ctx context.Context) {
+	d.mu.Lock()
+	ids := make([]int64, 0, len(d.questions))
+	for id := range d.questions {
+		ids = append(ids, id)
+	}
+	clear(d.questions)
+	d.mu.Unlock()
+	slices.Sort(ids)
+	for _, id := range ids {
+		q, err := d.s.app.Sessions.GetQuestion(ctx, id)
+		if err != nil {
+			slog.Warn("Failed to read a lead question for the api journal", "question", id, "error", err)
+			continue
+		}
+		d.s.rec.record(api.EventLeadQuestionChanged, api.ClassState, api.ScopeGlobal, "question:"+formatInt(id), apiconv.Question(q))
+	}
+}
+
+// publishLeads publishes each unclosed lead that changed, and a lead's
+// closing once; closed leads it never published stay out.
+func (d *derived) publishLeads(ctx context.Context) {
+	chief := d.s.ws.ChiefSessionID()
+	if chief == "" {
+		return
+	}
+	leads, err := d.s.listLeads(ctx, chief, true)
+	if err != nil {
+		slog.Warn("Failed to read the chief's leads for the api journal", "error", err)
+		return
+	}
+	for _, l := range leads {
+		key := "lead:" + l.SessionID
+		if l.ClosedAt != 0 {
+			if !d.leads[l.SessionID] {
+				continue
+			}
+			delete(d.leads, l.SessionID)
+		} else {
+			d.leads[l.SessionID] = true
+		}
+		d.emit(api.EventLeadChanged, api.ScopeGlobal, key, l)
+	}
+}
+
+// instance returns the serving process's own state.
+func (s *Server) instance() api.InstanceState {
+	inst := api.InstanceState{
+		ChiefSessionIDs: s.chiefSessionIDs(),
+		Ready:           s.ws.AgentIsReady(),
+		Busy:            s.ws.AgentIsBusy(),
+		ForegroundBusy:  s.ws.AgentIsForegroundBusy(),
+		QueuedTotal:     s.ws.AgentQueuedPromptsTotal(),
+		DiagramsEnabled: s.ws.DiagramsEnabled(),
+		BuildID:         s.buildID,
+	}
+	if inst.Ready {
+		if raw, err := json.Marshal(s.ws.AgentModel()); err == nil {
+			inst.Model = raw
+		}
+	}
+	return inst
+}
+
+// chiefSessionIDs lists the chief sessions this process holds.
+func (s *Server) chiefSessionIDs() []string {
+	if id := s.ws.ChiefSessionID(); id != "" {
+		return []string{id}
+	}
+	return nil
+}

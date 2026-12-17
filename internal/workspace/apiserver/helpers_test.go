@@ -30,3 +30,8 @@ func turnID(t *testing.T, ev api.Event) string {
 	require.NoError(t, json.Unmarshal(ev.Data, &fin))
 	return fin.TurnID
 }
+
+// branchfixtureHeld replies with text once release is closed.
+func branchfixtureHeld(text string, release <-chan struct{}) branchfixture.Response {
+	return branchfixture.Response{Text: text, InputTokens: 10, Release: release}
+}

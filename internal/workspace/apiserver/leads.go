@@ -1,14 +1,8 @@
 package apiserver
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"log/slog"
-	"slices"
-	"sync"
-	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
@@ -16,107 +10,9 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
 
-// leadSweep is how often the chief's leads are re-read even when nothing
-// changed here, so a lead whose host process died shows interrupted.
-const leadSweep = 30 * time.Second
-
-// leads publishes the chief's leads and their questions as entities. The
-// sources that change them only nudge it, and it reads the database on its
-// own goroutine, never on a publisher's.
-type leads struct {
-	s    *Server
-	wake chan struct{}
-
-	mu        sync.Mutex
-	questions map[int64]struct{}
-
-	// last is what was last published for each unclosed lead; only run's
-	// goroutine touches it.
-	last map[string][]byte
-}
-
-func newLeads(s *Server) *leads {
-	return &leads{s: s, wake: make(chan struct{}, 1), questions: map[int64]struct{}{}, last: map[string][]byte{}}
-}
-
-// poke asks for the leads to be published again, and question questionID
-// too when it isn't 0.
-func (l *leads) poke(questionID int64) {
-	if questionID != 0 {
-		l.mu.Lock()
-		l.questions[questionID] = struct{}{}
-		l.mu.Unlock()
-	}
-	select {
-	case l.wake <- struct{}{}:
-	default:
-	}
-}
-
-func (l *leads) run(sweep time.Duration) {
-	tick := time.NewTicker(sweep)
-	defer tick.Stop()
-	for {
-		select {
-		case <-l.s.ctx.Done():
-			return
-		case <-l.wake:
-		case <-tick.C:
-		}
-		l.publish(l.s.ctx)
-	}
-}
-
-func (l *leads) publish(ctx context.Context) {
-	l.mu.Lock()
-	ids := make([]int64, 0, len(l.questions))
-	for id := range l.questions {
-		ids = append(ids, id)
-	}
-	clear(l.questions)
-	l.mu.Unlock()
-	slices.Sort(ids)
-	for _, id := range ids {
-		q, err := l.s.app.Sessions.GetQuestion(ctx, id)
-		if err != nil {
-			slog.Warn("Failed to read a lead question for the api journal", "question", id, "error", err)
-			continue
-		}
-		l.s.rec.record(api.EventLeadQuestionChanged, api.ClassState, api.ScopeGlobal, "question:"+formatInt(id), apiconv.Question(q))
-	}
-
-	chief := l.s.ws.ChiefSessionID()
-	if chief == "" {
-		return
-	}
-	rows, err := l.s.ws.Leads(ctx, chief, true)
-	if err != nil {
-		slog.Warn("Failed to read the chief's leads for the api journal", "error", err)
-		return
-	}
-	for _, row := range rows {
-		wire := apiconv.Lead(chief, row)
-		raw, err := json.Marshal(wire)
-		if err != nil {
-			continue
-		}
-		prev, known := l.last[wire.SessionID]
-		closed := wire.ClosedAt != 0
-		if closed && !known || bytes.Equal(prev, raw) {
-			continue
-		}
-		l.s.rec.record(api.EventLeadChanged, api.ClassState, api.ScopeGlobal, "lead:"+wire.SessionID, wire)
-		if closed {
-			delete(l.last, wire.SessionID)
-		} else {
-			l.last[wire.SessionID] = raw
-		}
-	}
-}
-
-// list returns chiefID's leads, as this process sees them.
-func (l *leads) list(ctx context.Context, chiefID string, includeClosed bool) ([]api.Lead, error) {
-	rows, err := l.s.ws.Leads(ctx, chiefID, includeClosed)
+// listLeads returns chiefID's leads, as this process sees them.
+func (s *Server) listLeads(ctx context.Context, chiefID string, includeClosed bool) ([]api.Lead, error) {
+	rows, err := s.ws.Leads(ctx, chiefID, includeClosed)
 	if err != nil {
 		return nil, err
 	}
@@ -197,14 +93,14 @@ func (s *Server) leadList(ctx context.Context, _ *callContext, p leadListParams)
 	if err != nil {
 		return nil, err
 	}
-	return s.leads.list(ctx, chief, p.IncludeClosed)
+	return s.listLeads(ctx, chief, p.IncludeClosed)
 }
 
 func (s *Server) leadMarkViewed(ctx context.Context, _ *callContext, p sessionRef) (empty, error) {
 	if err := s.ws.MarkLeadViewed(ctx, p.SessionID); err != nil {
 		return empty{}, err
 	}
-	s.leads.poke(0)
+	s.derived.poke(0)
 	return empty{}, nil
 }
 
@@ -229,7 +125,7 @@ func (s *Server) leadClose(ctx context.Context, _ *callContext, p sessionRef) (l
 	if err != nil {
 		return leadCloseResult{}, endpointError(err)
 	}
-	s.leads.poke(0)
+	s.derived.poke(0)
 	return leadCloseResult{CallID: callID}, nil
 }
 

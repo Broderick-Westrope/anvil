@@ -93,8 +93,9 @@ type Info struct {
 
 // Instance describes what a serving process hosts.
 type Instance struct {
-	WorkingDir     string `json:"working_dir"`
-	ChiefSessionID string `json:"chief_session_id,omitempty"`
+	WorkingDir string `json:"working_dir"`
+	// ChiefSessionIDs are the chief sessions this process holds.
+	ChiefSessionIDs []string `json:"chief_session_ids,omitempty"`
 }
 
 // Scope names.
@@ -138,10 +139,10 @@ type PartAppend struct {
 // Endpoint is the run file a listening instance writes next to its socket,
 // <data dir>/run/<pid>.json, so clients can find it.
 type Endpoint struct {
-	PID            int    `json:"pid"`
-	Socket         string `json:"socket"`
-	WorkingDir     string `json:"working_dir"`
-	ChiefSessionID string `json:"chief_session_id,omitempty"`
-	BuildID        string `json:"build_id"`
-	Protocol       int    `json:"protocol"`
+	PID             int      `json:"pid"`
+	Socket          string   `json:"socket"`
+	WorkingDir      string   `json:"working_dir"`
+	ChiefSessionIDs []string `json:"chief_session_ids,omitempty"`
+	BuildID         string   `json:"build_id"`
+	Protocol        int      `json:"protocol"`
 }

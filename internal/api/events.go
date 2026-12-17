@@ -251,6 +251,7 @@ type ScopeSnapshot struct {
 	Busy              bool               `json:"busy,omitempty"`
 	Queue             *Queue             `json:"queue,omitempty"`
 	Leads             []Lead             `json:"leads,omitempty"`
+	Instance          *InstanceState     `json:"instance,omitempty"`
 }
 
 // TurnTicket is turn.submit's result.
@@ -270,4 +271,22 @@ type QueueItemDropped struct {
 	SessionID string `json:"session_id"`
 	TurnID    string `json:"turn_id"`
 	Reason    string `json:"reason"`
+}
+
+// EventInstanceChanged is the type of an InstanceState event.
+const EventInstanceChanged = "instance.changed"
+
+// InstanceState is the serving process's own state.
+type InstanceState struct {
+	ChiefSessionIDs []string `json:"chief_session_ids,omitempty"`
+	Ready           bool     `json:"ready"`
+	Busy            bool     `json:"busy"`
+	ForegroundBusy  bool     `json:"foreground_busy"`
+	QueuedTotal     int      `json:"queued_total"`
+	// Model is the large model, as workspace.AgentModel encodes it.
+	Model           json.RawMessage `json:"model,omitempty"`
+	DiagramsEnabled bool            `json:"diagrams_enabled"`
+	// Draining is true while a restart drains the process.
+	Draining bool   `json:"draining"`
+	BuildID  string `json:"build_id"`
 }

@@ -205,7 +205,12 @@ func (w *Workspace) ListSessions(ctx context.Context, workingDir string) ([]sess
 
 // ChiefSessionID is the attached instance's chief session, if it is the
 // chief window.
-func (w *Workspace) ChiefSessionID() string { return w.info.Instance.ChiefSessionID }
+func (w *Workspace) ChiefSessionID() string {
+	if len(w.info.Instance.ChiefSessionIDs) == 0 {
+		return ""
+	}
+	return w.info.Instance.ChiefSessionIDs[0]
+}
 
 func (w *Workspace) CreateAgentToolSessionID(messageID, toolCallID string) string {
 	return messageID + "$$" + toolCallID

@@ -25,6 +25,7 @@ func (s *Server) observeState() {
 		if q, ok := c.(agent.QueueObservable); ok {
 			q.SetQueueObserver(func(sessionID string) {
 				s.rec.record(api.EventQueueChanged, api.ClassState, api.SessionScope(sessionID), "queue:"+sessionID, s.queue(sessionID))
+				s.derived.poke(0)
 			})
 		}
 		if t, ok := c.(agent.TurnObservable); ok {
@@ -41,9 +42,10 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 		case scope == api.ScopeGlobal:
 			info := s.info()
 			modes := s.modes()
-			snap := api.ScopeSnapshot{Info: &info, Modes: &modes, PendingPermission: s.pendingPermission()}
+			inst := s.instance()
+			snap := api.ScopeSnapshot{Info: &info, Modes: &modes, PendingPermission: s.pendingPermission(), Instance: &inst}
 			if chief := s.ws.ChiefSessionID(); chief != "" {
-				leads, err := s.leads.list(s.ctx, chief, false)
+				leads, err := s.listLeads(s.ctx, chief, false)
 				if err != nil {
 					slog.Warn("Failed to read the chief's leads for a snapshot", "error", err)
 				}
