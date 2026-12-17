@@ -1,14 +1,17 @@
 package apiserver_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
 
+	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
+	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/stretchr/testify/require"
 )
@@ -84,4 +87,106 @@ func TestAJobsLastOutputIsPublishedToTheTenSeconds(t *testing.T) {
 	}, 10*time.Second, 100*time.Millisecond)
 
 	require.Equal(t, job.LastOutputAt.Truncate(10*time.Second), job.LastOutputAt, "output times are coarse so a chatty job doesn't flood the journal")
+}
+
+// startJob starts a background job, which nothing announces, so only a
+// derived publish reports it.
+func startJob(t *testing.T, h *harness) string {
+	t.Helper()
+	bs, err := shell.GetBackgroundShellManager().Start(h.f.Context, t.TempDir(), nil, "sleep 30", "a sleeper")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = shell.GetBackgroundShellManager().Kill(bs.ID()) })
+	id, err := shell.GetBackgroundShellManager().Publish(h.f.Context, bs.ID(), shell.PublishOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = shell.GetBackgroundShellManager().Kill(id) })
+	return id
+}
+
+func jobPublished(t *testing.T, events <-chan api.Event, id string) time.Time {
+	t.Helper()
+	until(t, events, func(ev api.Event) bool { return ev.Type == api.EventJobChanged && ev.Key == "job:"+id })
+	return time.Now()
+}
+
+func TestThePublisherSettlesAndSpacesItsPublishes(t *testing.T) {
+	h := start(t, false)
+	events := stream(t, h.client("w"), []string{api.ScopeProject}, "")
+	until(t, events, func(ev api.Event) bool { return ev.Type == api.EventSnapshot })
+	quiet := 400 * time.Millisecond
+	time.Sleep(quiet)
+
+	first := time.Now()
+	a := startJob(t, h)
+	h.s.Poke()
+	require.GreaterOrEqual(t, jobPublished(t, events, a).Sub(first), 20*time.Millisecond,
+		"a poke waits for the changes behind it to settle")
+
+	b := startJob(t, h)
+	h.s.Poke()
+	require.GreaterOrEqual(t, jobPublished(t, events, b).Sub(first), 250*time.Millisecond,
+		"publishes are at least a quarter second apart")
+
+	time.Sleep(quiet)
+	c := startJob(t, h)
+	poked := time.Now()
+	h.s.Poke()
+	require.Less(t, jobPublished(t, events, c).Sub(poked), quiet, "a poke long after the last publish waits only to settle")
+}
+
+// localRunningChild runs a subagent from the server's own workspace, so no
+// attached window's calls poke the publisher.
+func localRunningChild(t *testing.T, h *harness) (child, parent string) {
+	t.Helper()
+	sess, err := h.f.Workspace.CreateSession(t.Context(), "parent")
+	require.NoError(t, err)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	h.f.Provider.Enqueue(
+		branchfixture.Response{ToolName: "task", ToolInput: `{"subagent_type":"reviewer","prompt":"go","description":"go"}`},
+		branchfixture.Response{Text: "child", Started: started, Release: release},
+		branchfixtureText("parent done"),
+	)
+	go func() {
+		_ = h.f.Workspace.AgentRun(context.Background(), sess.ID, "delegate", agent.QueuedInput{Text: "delegate"})
+	}()
+	<-started
+	require.NoError(t, h.f.Conn.QueryRowContext(t.Context(), "SELECT id FROM sessions WHERE parent_session_id = ?", sess.ID).Scan(&child))
+	return child, sess.ID
+}
+
+func TestARunningCallKeepsThePublisherSweeping(t *testing.T) {
+	h := serve(t, branchfixture.New(t, branchfixture.WithAgents("reviewer")))
+	child, parent := localRunningChild(t, h)
+	steer(t, h, "gui", child, "look at main")
+	events := stream(t, h.client("w"), []string{api.SessionScope(parent), api.ScopeProject}, "")
+	h.s.Poke()
+	until(t, events, func(ev api.Event) bool {
+		var c api.SubagentCallChanged
+		return ev.Type == api.EventSubagentCallChanged && json.Unmarshal(ev.Data, &c) == nil &&
+			c.SessionID == child && len(c.PendingSteers) == 1 && c.PendingSteers[0].Text == "look at main"
+	})
+
+	id := startJob(t, h)
+
+	got := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventJobChanged && ev.Key == "job:"+id })
+	for _, ev := range got {
+		require.NotEqual(t, api.EventSubagentCallChanged, ev.Type, "an unchanged call isn't published again")
+	}
+}
+
+func TestWithoutRunningCallsThePublisherWaitsForAPoke(t *testing.T) {
+	h := start(t, false)
+	events := stream(t, h.client("w"), []string{api.ScopeProject}, "")
+	until(t, events, func(ev api.Event) bool { return ev.Type == api.EventSnapshot })
+	const activeSweep = time.Second
+	id := startJob(t, h)
+
+	select {
+	case ev := <-events:
+		require.NotEqual(t, api.EventJobChanged, ev.Type, "nothing is running, so the job waits for the half-minute sweep or a poke")
+	case <-time.After(2 * activeSweep):
+	}
+	h.s.Poke()
+	jobPublished(t, events, id)
 }

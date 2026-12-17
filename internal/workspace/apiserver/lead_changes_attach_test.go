@@ -34,7 +34,7 @@ func TestALeadSeenForTheFirstTimeIsRead(t *testing.T) {
 
 	c.attach(&api.Lead{SessionID: "lead", FinishedAt: 1})
 
-	require.Eventually(t, func() bool { return c.entry("lead").finishedAt == 1 }, 5*time.Second, 10*time.Millisecond,
+	require.Eventually(t, func() bool { return !c.entry("lead").readAt.IsZero() }, 5*time.Second, 10*time.Millisecond,
 		"even a lead that finished at the epoch's first second is read once")
 }
 

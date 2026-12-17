@@ -126,7 +126,9 @@ func TestSteersACancelledChildNeverReadGoBackToTheirClient(t *testing.T) {
 
 func TestAQuietClientsReturnedSteersGoToTheWindow(t *testing.T) {
 	h := serve(t, branchfixture.New(t, branchfixture.WithAgents("reviewer")))
-	apiserver.SetQuiet(h.s, 300*time.Millisecond, 50*time.Millisecond)
+	// The janitor would forget a quiet client, which also releases its
+	// steers; keep it away so only the quiet check decides.
+	apiserver.SetQuiet(h.s, 300*time.Millisecond, time.Hour)
 	child, _ := steeredChild(t, h, "gui", "from the gui")
 	streaming := h.client("streaming")
 	stream(t, streaming, []string{api.ScopeGlobal}, "")
@@ -138,6 +140,6 @@ func TestAQuietClientsReturnedSteersGoToTheWindow(t *testing.T) {
 		h.s.Poke()
 		client, ok := returnedTo(snapshotOf(t, h, api.ScopeSessionPrefix+"*"))["from the gui"]
 		return ok && client == agent.LocalClient
-	}, 5*time.Second, 100*time.Millisecond, "the window takes a quiet client's steers")
+	}, 3*time.Second, 100*time.Millisecond, "the window takes a quiet client's steers")
 	require.Equal(t, "streaming", returnedTo(snapshotOf(t, h, api.ScopeSessionPrefix+"*"))["from a stream"], "an open stream keeps a client connected")
 }

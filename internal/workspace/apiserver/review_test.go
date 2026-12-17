@@ -11,6 +11,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/stretchr/testify/require"
 )
@@ -131,4 +132,46 @@ func TestAReviewNeedsAWorktreeABranchAndComments(t *testing.T) {
 			requireReason(t, err, api.ReasonBadRequest)
 		})
 	}
+}
+
+func TestReviewOfABranchTwoLeadsChangedGoesToTheLaterListed(t *testing.T) {
+	h := startChief(t)
+	chiefID, first := chiefWithLead(t, h)
+	second, err := h.f.Sessions.CreateTaskSession(h.f.Context, "msg-2$$call-2", chiefID, "Fix it again")
+	require.NoError(t, err)
+	_, err = h.f.Sessions.CreateLeadSubagent(h.f.Context, session.Subagent{
+		SessionID: second.ID, ParentSessionID: chiefID, Origin: session.SubagentOriginTask, AgentType: "lead", Depth: 3,
+	}, session.Lead{ChiefSessionID: chiefID}, session.SubagentCall{ID: second.ID + "-start", SessionID: second.ID, Kind: session.SubagentCallNew})
+	require.NoError(t, err)
+	require.NoError(t, h.f.Sessions.CreateSubagentCall(h.f.Context, session.SubagentCall{
+		ID: "msg-2$$call-2", SessionID: second.ID, Kind: session.SubagentCallNew, Background: true, State: session.SubagentCallCompleted,
+	}))
+	finished := time.Now().Add(-time.Minute).Unix()
+	_, err = h.f.Conn.ExecContext(h.f.Context, "UPDATE subagent_calls SET finished_at = ?", finished)
+	require.NoError(t, err)
+	repo := t.TempDir()
+	out, err := exec.CommandContext(t.Context(), "git", "-C", repo, "init", "-q", "-b", "feat/r").CombinedOutput()
+	require.NoError(t, err, string(out))
+	file := filepath.Join(repo, "r.go")
+	require.NoError(t, os.WriteFile(file, []byte("package r\n"), 0o644))
+	input, err := json.Marshal(map[string]string{"file_path": file})
+	require.NoError(t, err)
+	for _, lead := range []string{first, second.ID} {
+		_, err = h.f.Messages.Create(h.f.Context, lead, message.CreateMessageParams{
+			Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "w1", Name: tools.WriteToolName, Input: string(input), Finished: true}},
+		})
+		require.NoError(t, err)
+	}
+	var leads []api.Lead
+	_, err = h.client("gui").Call(t.Context(), "lead.list", nil, &leads)
+	require.NoError(t, err)
+	require.Len(t, leads, 2)
+	require.Equal(t, leads[0].StateSince, leads[1].StateSince)
+	h.f.Provider.Enqueue(branchfixtureText("noted"))
+
+	var got api.ReviewResult
+	_, err = h.client("revu").Call(t.Context(), "review.submit", review(repo, "feat/r", true), &got)
+	require.NoError(t, err)
+
+	require.Equal(t, leads[1].SessionID, got.SessionID, "of leads that changed the branch equally recently, the later listed owns it")
 }

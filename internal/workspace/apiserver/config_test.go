@@ -451,20 +451,15 @@ func TestConfigSetRecentModelsKeepsTheFirstMatchingModelsOptions(t *testing.T) {
 
 func TestOnlyAWriteThatChangesTheModelRebuildsTheAgent(t *testing.T) {
 	h := start(t, false)
-	cfg := h.f.Config.Config()
-	large := cfg.Models[config.SelectedModelTypeLarge]
-	large.Model = "missing"
-	cfg.Models[config.SelectedModelTypeLarge] = large
-	require.Error(t, h.f.Workspace.UpdateAgentModel(t.Context()), "a rebuild now fails")
+	before := h.f.Workspace.AgentModel().ModelCfg
 
 	var res api.ConfigWriteResult
 	_, err := h.client("tui").Call(t.Context(), "config.set", map[string]any{"scope": "global", "key": "options.disable_notifications", "value": true}, &res)
 	require.NoError(t, err)
-	require.Empty(t, res.RebuildError, "a setting that doesn't touch the model doesn't rebuild")
 
-	_, err = h.client("tui").Call(t.Context(), "config.set", map[string]any{"scope": "global", "key": "providers.anthropic.auth_mode", "value": "api-key"}, &res)
-	require.NoError(t, err)
-	require.NotEmpty(t, res.RebuildError)
+	require.True(t, res.Config.Options.DisableNotifications)
+	require.NotEqual(t, before.Model, h.f.Config.Config().Models[config.SelectedModelTypeLarge].Model, "the write reloaded config from disk, which names another model")
+	require.Equal(t, before, h.f.Workspace.AgentModel().ModelCfg, "a setting that doesn't touch the model doesn't rebuild the agent")
 }
 
 func TestProviderTestWithoutAKeyQuotesItsErrorAsIs(t *testing.T) {

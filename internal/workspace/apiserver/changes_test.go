@@ -272,6 +272,7 @@ func TestRouteKeysFlagTheDefaultBranch(t *testing.T) {
 func TestChangesKeepReadingPastFilesOutsideTheWorktree(t *testing.T) {
 	t.Parallel()
 	clone := clonedRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package h\n"), 0o644))
 	resolved, err := filepath.EvalSymlinks(clone)
 	require.NoError(t, err)
 	elsewhere := t.TempDir()
@@ -283,14 +284,16 @@ func TestChangesKeepReadingPastFilesOutsideTheWorktree(t *testing.T) {
 	}
 	r := changeReader{git: git, gh: noPR}
 
-	got := r.routeKeys(t.Context(), []string{
+	got := r.read(t.Context(), []string{
 		filepath.Join(t.TempDir(), "no-repo.go"),
 		filepath.Join(elsewhere, "outside.go"),
 		filepath.Join(clone, "a.go"),
 	})
 
-	require.Len(t, got, 1, "a file git places in the worktree but that lies outside it isn't the worktree's")
+	require.Len(t, got, 1)
 	require.Equal(t, resolved, got[0].Worktree)
+	require.Equal(t, []api.ChangedFile{{Path: "a.go", Added: 1, Deleted: 1}}, got[0].Files,
+		"a file git places in the worktree but that lies outside it isn't the worktree's")
 }
 
 func TestChangedFilesSkipLinesAndFilesTheyCantRead(t *testing.T) {

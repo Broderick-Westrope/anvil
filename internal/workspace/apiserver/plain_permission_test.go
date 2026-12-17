@@ -77,6 +77,23 @@ func TestARuleThatFailsToSaveStillAllowsOnce(t *testing.T) {
 	require.True(t, (<-result).Granted)
 }
 
+func TestSeveralRulesThatFailToSaveReportTheFirst(t *testing.T) {
+	h := start(t, false)
+	c := h.client("gui")
+	events := stream(t, c, []string{api.ScopeGlobal}, "")
+	pending, result := pendingPrompt(t, h, events)
+
+	var got api.PermissionAnswerResult
+	_, err := c.Call(t.Context(), "permission.answer", map[string]any{
+		"id": pending.ID, "decision": "allow_session", "tool_pattern": "bash", "input_patterns": []string{"rm {", "ls *", "cp {"},
+	}, &got)
+	require.NoError(t, err)
+
+	require.Contains(t, got.RuleError, "rm {")
+	require.NotContains(t, got.RuleError, "cp {")
+	require.True(t, (<-result).Granted)
+}
+
 func TestAttachedAllowForSessionSendsTheDialogsPatterns(t *testing.T) {
 	h := start(t, false)
 	w := attachLive(t, h)
