@@ -2,6 +2,7 @@ package apiserver
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"log/slog"
 	"slices"
@@ -36,9 +37,6 @@ type recorder struct {
 	onLeads func(questionID int64)
 	// onBusy is told of each session starting or stopping work.
 	onBusy func(sessionID string, busy bool)
-	// answerers holds, by prompt ID, the client answering it through the
-	// contract, so permission.resolved can name the winner.
-	answerers sync.Map
 
 	mu       sync.Mutex
 	messages map[string]messageMemo
@@ -283,10 +281,7 @@ func (r *recorder) permissionNotification(ev pubsub.Event[permission.PermissionN
 		resolved.Outcome = api.PermissionGranted
 	}
 	if n.RequestID != "" {
-		resolved.Client = app.LocalClientID
-		if client, ok := r.answerers.LoadAndDelete(n.RequestID); ok {
-			resolved.Client = client.(string)
-		}
+		resolved.Client = cmp.Or(n.Client, app.LocalClientID)
 	}
 	r.record(api.EventPermissionResolved, api.ClassOrdered, api.ScopeGlobal, "", resolved)
 }

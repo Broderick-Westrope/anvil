@@ -230,7 +230,7 @@ func (s *Server) turnCancel(_ context.Context, call *callContext, p sessionRef) 
 
 var decisions = map[string]bool{"allow_once": true, "allow_session": true, "allow_forever": true, "deny": true}
 
-func (s *Server) permissionAnswer(_ context.Context, _ *callContext, p permissionAnswerParams) (api.PermissionAnswerResult, error) {
+func (s *Server) permissionAnswer(_ context.Context, call *callContext, p permissionAnswerParams) (api.PermissionAnswerResult, error) {
 	if !decisions[p.Decision] {
 		return api.PermissionAnswerResult{}, &api.Error{Reason: api.ReasonBadRequest, Message: fmt.Sprintf("unknown decision %q", p.Decision)}
 	}
@@ -258,7 +258,7 @@ func (s *Server) permissionAnswer(_ context.Context, _ *callContext, p permissio
 			res.RuleError = ruleErr.Error()
 		}
 	}
-	if !answerer.Answer(p.ID, p.Decision != "deny", p.Reason) {
+	if !answerer.Answer(p.ID, call.client, p.Decision != "deny", p.Reason) {
 		return api.PermissionAnswerResult{}, &api.Error{Reason: api.ReasonAlreadyResolved, Message: "another client answered first"}
 	}
 	return res, nil

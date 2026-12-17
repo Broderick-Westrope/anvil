@@ -518,3 +518,21 @@ func TestCancelEndsTheTurn(t *testing.T) {
 	require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &fin))
 	require.Equal(t, ticket.TurnID, fin.TurnID)
 }
+
+func TestALocalAnswerIsNamedLocal(t *testing.T) {
+	h := start(t, false)
+	c := h.client("gui")
+	events := stream(t, c, []string{api.ScopeGlobal}, "")
+	result := prompt(t, h)
+	req := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventPermissionRequested })
+	var pending api.PermissionRequest
+	require.NoError(t, json.Unmarshal(req[len(req)-1].Data, &pending))
+
+	h.f.Permissions.Grant(permission.PermissionRequest{ID: pending.ID, ToolCallID: pending.ToolCallID})
+
+	<-result
+	got := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventPermissionResolved })
+	var resolved api.PermissionResolved
+	require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &resolved))
+	require.Equal(t, "local", resolved.Client)
+}

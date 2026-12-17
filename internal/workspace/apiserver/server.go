@@ -88,7 +88,6 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 	maps.Copy(s.methods, s.configMethods())
 	maps.Copy(s.methods, s.entityMethods())
 	maps.Copy(s.methods, s.reviewMethods())
-	s.methods["permission.answer"] = s.namingAnswerer(s.methods["permission.answer"])
 	go s.janitor(5 * time.Second)
 	go s.derived.run(derivedSweep)
 	return s
@@ -234,21 +233,4 @@ type idemEntry struct {
 
 func newIdempotency() *idempotency {
 	return &idempotency{results: map[string]*idemEntry{}}
-}
-
-// namingAnswerer wraps permission.answer so the prompt's resolution names
-// the client whose answer won. The service publishes it while answering,
-// so the name is noted first; a losing answer's note is never read.
-func (s *Server) namingAnswerer(m method) method {
-	inner := m.fn
-	m.fn = func(ctx context.Context, call *callContext, raw json.RawMessage) (any, error) {
-		var p struct {
-			ID string `json:"id"`
-		}
-		if json.Unmarshal(raw, &p) == nil && p.ID != "" && call.client != "" {
-			s.rec.answerers.Store(p.ID, call.client)
-		}
-		return inner(ctx, call, raw)
-	}
-	return m
 }

@@ -105,8 +105,10 @@ type permissionResponse struct {
 
 type PermissionNotification struct {
 	ToolCallID string `json:"tool_call_id"`
-	// RequestID is the prompt a person answered, if one was.
+	// RequestID is the prompt a person answered, if one was, and Client
+	// the anvil serve client that answered it, "" for this process's own.
 	RequestID string `json:"request_id,omitempty"`
+	Client    string `json:"client,omitempty"`
 	Granted   bool   `json:"granted"`
 	Denied    bool   `json:"denied"`
 	Reason    string `json:"reason,omitempty"`
@@ -243,14 +245,14 @@ type permissionService struct {
 
 // Answerer resolves a pending prompt for whichever client answers first.
 type Answerer interface {
-	Answer(id string, granted bool, reason string) bool
+	Answer(id, client string, granted bool, reason string) bool
 }
 
 // Answer resolves the pending prompt id, if it is still the pending one,
 // and reports whether this answer won. Several clients may answer the same
 // prompt; only the first takes effect. The prompt stops being pending and
 // its requester gets the answer before the resolution is published.
-func (s *permissionService) Answer(id string, granted bool, reason string) bool {
+func (s *permissionService) Answer(id, client string, granted bool, reason string) bool {
 	s.activeRequestMu.Lock()
 	if s.activeRequest == nil || s.activeRequest.ID != id {
 		s.activeRequestMu.Unlock()
@@ -266,6 +268,7 @@ func (s *permissionService) Answer(id string, granted bool, reason string) bool 
 	s.notificationBroker.Publish(pubsub.CreatedEvent, PermissionNotification{
 		ToolCallID: req.ToolCallID,
 		RequestID:  req.ID,
+		Client:     client,
 		Granted:    granted,
 		Denied:     !granted,
 		Reason:     reason,
@@ -274,11 +277,11 @@ func (s *permissionService) Answer(id string, granted bool, reason string) bool 
 }
 
 func (s *permissionService) Grant(permission PermissionRequest) {
-	s.Answer(permission.ID, true, "")
+	s.Answer(permission.ID, "", true, "")
 }
 
 func (s *permissionService) Deny(permission PermissionRequest, reason string) {
-	s.Answer(permission.ID, false, reason)
+	s.Answer(permission.ID, "", false, reason)
 }
 
 func (s *permissionService) Request(ctx context.Context, opts CreatePermissionRequest) (RequestResult, error) {

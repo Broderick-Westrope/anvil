@@ -35,9 +35,9 @@ func TestAnswer_FirstAnswerWinsAndResolvesBeforePublishing(t *testing.T) {
 	})
 	req := recv(t, events).Payload
 
-	require.False(t, svc.Answer("not-the-prompt", true, ""), "an unknown prompt can't be answered")
-	require.True(t, svc.Answer(req.ID, false, "no"))
-	require.False(t, svc.Answer(req.ID, true, ""), "a second answer must lose")
+	require.False(t, svc.Answer("not-the-prompt", "", true, ""), "an unknown prompt can't be answered")
+	require.True(t, svc.Answer(req.ID, "", false, "no"))
+	require.False(t, svc.Answer(req.ID, "", true, ""), "a second answer must lose")
 	wait(t, &wg)
 
 	require.False(t, result.Granted)
