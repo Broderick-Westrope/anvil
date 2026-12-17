@@ -281,7 +281,7 @@ Each type is listed once, with its class. Unknown types are skipped by clients.
 | `snapshot`, `resumed`, `resync`, `head` | control | - | spike |
 | `session.created`, `session.deleted` | ordered | session, global | spike |
 | `session.updated` | state | session, global | spike |
-| `session.busy` | state | session | **reshaped**: the spike records it in `project` scope; v1 moves it to `session` and makes it carry the `busy` entity |
+| `session.busy` | state | session | **reshaped**: the spike records it in `project` scope; v1 moves it to `session` and makes it carry the `busy` entity. A `session:<id>` snapshot carries the entity as `busy_state`, and the spike's bare `busy` flag is gone |
 | `message.created`, `message.deleted` | ordered | session | spike |
 | `message.updated` | ordered if terminal, else state | session | spike |
 | `message.append` | append | session | spike |
@@ -289,7 +289,7 @@ Each type is listed once, with its class. Unknown types are skipped by clients.
 | `turn.finished {session_id, turn_id, outcome, reason?, error?}` | ordered | session | `outcome` added: done, failed, cancelled, restarting. The spike's `reason` and `error` carry a failure. `restarting`, like `permission.resolved`'s `deferred`, is only sent once the upgrade design's drain is built; clients handle it from v1. Until then `busy.resumes`, `busy.deferred_tool_call_ids` and `instance.draining` are reserved and always empty |
 | `queue.changed` | state | session | spike |
 | `queue.item_dropped {turn_id, reason}` | ordered | session | spike; `reason` adds `shutdown`, never for carried queues |
-| `permission.requested`, `permission.resolved` | ordered | global, session | spike; `resolved` gains the request ID, the winning client and `outcome` (`granted`, `denied`, `deferred` when a restart withdraws the prompt) |
+| `permission.requested`, `permission.resolved` | ordered | global, session | spike; `resolved` gains the request ID, the winning client and `outcome` (`granted`, `denied`, `deferred` when a restart withdraws the prompt), which replaces the spike's `granted` and `denied` booleans |
 | `permission.reviewed` | state | global, session | spike |
 | `modes.changed`, `instance.changed` | state | global | `instance.changed` is new |
 | `subagent_call.changed` | state | session (parent) | spike, now the full `subagent_call` entity |

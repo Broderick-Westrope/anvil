@@ -54,8 +54,6 @@ type PermissionResolved struct {
 	// the serving window itself.
 	RequestID string `json:"request_id,omitempty"`
 	Client    string `json:"client,omitempty"`
-	Granted   bool   `json:"granted"`
-	Denied    bool   `json:"denied"`
 	Reason    string `json:"reason,omitempty"`
 	// Outcome is granted, denied, or deferred when a restart withdrew
 	// the prompt to ask it again.
@@ -99,10 +97,6 @@ type SubagentCallChanged struct {
 	// from different endpoints, the newer wins.
 	UpdatedAt int64 `json:"updated_at"`
 }
-
-// LeadQuestionChanged reports a change to a lead's question: the
-// question as it now stands.
-type LeadQuestionChanged = Question
 
 // Question is a question a lead asked its chief. Times are Unix ms.
 type Question struct {
@@ -356,7 +350,6 @@ type ScopeSnapshot struct {
 	PendingPermission *PermissionRequest `json:"pending_permission,omitempty"`
 	BusySessions      []string           `json:"busy_sessions,omitempty"`
 	Session           *Session           `json:"session,omitempty"`
-	Busy              bool               `json:"busy,omitempty"`
 	Queue             *Queue             `json:"queue,omitempty"`
 	BusyState         *SessionBusy       `json:"busy_state,omitempty"`
 	// BusyStates are every working session's busy state, for session:*.

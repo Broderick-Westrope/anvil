@@ -275,7 +275,7 @@ func (r *recorder) permissionNotification(ev pubsub.Event[permission.PermissionN
 		return
 	}
 	resolved := api.PermissionResolved{
-		ToolCallID: n.ToolCallID, RequestID: n.RequestID, Granted: n.Granted, Denied: n.Denied, Reason: n.Reason,
+		ToolCallID: n.ToolCallID, RequestID: n.RequestID, Reason: n.Reason,
 		Outcome: api.PermissionDenied,
 	}
 	if n.Granted {

@@ -278,7 +278,8 @@ func (w *Workspace) apply(ctx context.Context, ev api.Event) []tea.Msg {
 		}
 		w.mu.Unlock()
 		return []tea.Msg{pubsub.Event[permission.PermissionNotification]{Type: pubsub.CreatedEvent, Payload: permission.PermissionNotification{
-			ToolCallID: r.ToolCallID, RequestID: r.RequestID, Granted: r.Granted, Denied: r.Denied, Reason: r.Reason,
+			ToolCallID: r.ToolCallID, RequestID: r.RequestID, Reason: r.Reason,
+			Granted: r.Outcome == api.PermissionGranted, Denied: r.Outcome == api.PermissionDenied,
 		}}}
 	case api.EventConfigChanged:
 		return w.applyConfig(ev)
@@ -348,10 +349,8 @@ func (w *Workspace) applySnapshot(ev api.Event) {
 		if s.Queue != nil {
 			w.queues[s.Queue.SessionID] = *s.Queue
 		}
-		if s.Session != nil {
-			w.busy[s.Session.ID] = s.Busy
-		}
 		if s.BusyState != nil {
+			w.busy[s.BusyState.SessionID] = s.BusyState.Busy
 			w.steps[s.BusyState.SessionID] = s.BusyState.RunningStepMessageID
 		}
 		w.live.applySnapshot(scope, s)

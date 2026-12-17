@@ -109,7 +109,7 @@ func (w *Workspace) applyOther(ev api.Event) []tea.Msg {
 			CallID: c.CallID, SessionID: c.SessionID, ParentID: c.ParentID, State: session.SubagentCallState(c.State),
 		}}}
 	case api.EventLeadQuestionChanged:
-		var q api.LeadQuestionChanged
+		var q api.Question
 		if json.Unmarshal(ev.Data, &q) != nil {
 			return nil
 		}

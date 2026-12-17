@@ -8,6 +8,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 )
 
@@ -79,6 +80,53 @@ func TestASnapshotCarriesConfigAndRunningSteps(t *testing.T) {
 	require.Empty(t, f.callsTo("config.get"))
 	require.True(t, w.AgentIsStepRunning("m1"))
 	require.False(t, w.AgentIsStepRunning("m2"))
+}
+
+func TestASnapshotCarriesEachSessionsBusyState(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	stream(t, w)
+
+	f.publish(t, "", api.EventSnapshot, api.Snapshot{Scopes: map[string]api.ScopeSnapshot{
+		api.SessionScope("busy"): {BusyState: &api.SessionBusy{SessionID: "busy", Busy: true}},
+		api.SessionScope("idle"): {BusyState: &api.SessionBusy{SessionID: "idle"}},
+	}})
+	settle(t, w)
+
+	require.True(t, w.AgentIsSessionBusy("busy"))
+	require.False(t, w.AgentIsSessionBusy("idle"))
+}
+
+func TestPermissionResolvedReportsItsOutcome(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		outcome string
+		want    permission.PermissionNotification
+	}{
+		"granted":  {outcome: api.PermissionGranted, want: permission.PermissionNotification{ToolCallID: "tc", Granted: true}},
+		"denied":   {outcome: api.PermissionDenied, want: permission.PermissionNotification{ToolCallID: "tc", Denied: true}},
+		"deferred": {outcome: api.PermissionDeferred, want: permission.PermissionNotification{ToolCallID: "tc"}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeServer(t)
+			w := attach(t, f)
+			msgs := stream(t, w)
+
+			f.publish(t, api.ScopeGlobal, api.EventPermissionResolved, api.PermissionResolved{ToolCallID: "tc", Outcome: tc.outcome})
+			settle(t, w)
+
+			var got []permission.PermissionNotification
+			for _, m := range drain(msgs) {
+				if ev, ok := m.(pubsub.Event[permission.PermissionNotification]); ok {
+					got = append(got, ev.Payload)
+				}
+			}
+			require.Equal(t, []permission.PermissionNotification{tc.want}, got)
+		})
+	}
 }
 
 func TestBackgroundTasksFollowTheStream(t *testing.T) {

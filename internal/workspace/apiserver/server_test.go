@@ -316,7 +316,6 @@ func TestPermissionFirstAnswerWinsAcrossClients(t *testing.T) {
 		got := until(t, ch, func(ev api.Event) bool { return ev.Type == api.EventPermissionResolved })
 		var resolved api.PermissionResolved
 		require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &resolved))
-		require.True(t, resolved.Denied)
 		require.Equal(t, "call-1", resolved.ToolCallID)
 		require.Equal(t, pending.ID, resolved.RequestID)
 		require.Equal(t, "gui", resolved.Client, "the winner is named, so a loser can say who answered")

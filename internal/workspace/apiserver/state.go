@@ -82,7 +82,7 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 			id := strings.TrimPrefix(scope, api.ScopeSessionPrefix)
 			busy := s.turns.busyState(id)
 			busy.Busy = s.ws.AgentIsSessionBusy(id)
-			snap := api.ScopeSnapshot{Busy: busy.Busy, BusyState: &busy}
+			snap := api.ScopeSnapshot{BusyState: &busy}
 			if sess, err := s.ws.GetSession(s.ctx, id); err == nil {
 				wire := apiconv.Session(sess)
 				snap.Session = &wire
