@@ -571,3 +571,20 @@ func TestAConfigWritesCursorCoversItsConfigChanged(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderTestReportsAKeyThatWontResolveWithoutTestingIt(t *testing.T) {
+	h := start(t, false)
+	runs := filepath.ToSlash(filepath.Join(t.TempDir(), "runs"))
+	key := fmt.Sprintf("$(echo x >> %q; exit 3)", runs)
+	h.f.Config.Config().Providers.Set("gtest", config.ProviderConfig{ID: "gtest", Type: catwalk.TypeGoogle, BaseURL: "http://127.0.0.1:1", APIKey: key})
+
+	var res api.ProviderTestResult
+	_, err := h.client("tui").Call(t.Context(), "provider.test", map[string]any{"provider": "gtest"}, &res)
+	require.NoError(t, err)
+
+	require.False(t, res.OK)
+	require.Contains(t, res.Error, "resolve the API key")
+	got, err := os.ReadFile(runs)
+	require.NoError(t, err)
+	require.Equal(t, "x\n", string(got), "a failing key command isn't run again by the connection test")
+}
