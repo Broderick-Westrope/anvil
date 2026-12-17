@@ -48,11 +48,33 @@ func TestRouteReview(t *testing.T) {
 	}
 }
 
-func TestRouteReviewStopsAtAnotherError(t *testing.T) {
+func TestRouteReviewSkipsUnreachableEndpoints(t *testing.T) {
 	t.Parallel()
-	boom := errors.New("boom")
+	refused := errors.New("connection refused")
+	submit := func(_ context.Context, ep api.Endpoint, ownerOnly bool) (api.ReviewResult, error) {
+		switch {
+		case ep.PID == 1:
+			return api.ReviewResult{}, refused
+		case ep.PID == 2:
+			return api.ReviewResult{}, &api.Error{Reason: api.ReasonUnknownMethod}
+		case ownerOnly:
+			return api.ReviewResult{}, notOwner
+		}
+		return api.ReviewResult{SessionID: "chief"}, nil
+	}
+
+	_, ep, err := apiclient.RouteReview(t.Context(), []api.Endpoint{{PID: 1}, {PID: 2}, {PID: 3}}, submit)
+	require.NoError(t, err)
+	require.Equal(t, 3, ep.PID, "the only chief that answered gets it")
+
+	_, _, err = apiclient.RouteReview(t.Context(), []api.Endpoint{{PID: 1}}, submit)
+	require.ErrorIs(t, err, refused)
+}
+
+func TestRouteReviewStopsAtARefusal(t *testing.T) {
+	t.Parallel()
 	_, _, err := apiclient.RouteReview(t.Context(), []api.Endpoint{{PID: 1}, {PID: 2}}, func(context.Context, api.Endpoint, bool) (api.ReviewResult, error) {
-		return api.ReviewResult{}, boom
+		return api.ReviewResult{}, &api.Error{Reason: api.ReasonBadRequest, Message: "no comments"}
 	})
-	require.ErrorIs(t, err, boom)
+	require.ErrorContains(t, err, "no comments")
 }

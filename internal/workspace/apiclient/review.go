@@ -45,29 +45,41 @@ type ReviewSubmitter func(ctx context.Context, ep api.Endpoint, ownerOnly bool) 
 // RouteReview sends a review to whoever owns its branch among endpoints,
 // without knowing which chief that is: first to each endpoint asking only
 // for the owning lead, then, when no endpoint owns it and exactly one
-// exists, to that endpoint's chief. With several chiefs and no owner it
-// fails, naming them, rather than guess.
+// answered, to that endpoint's chief. An endpoint that can't be reached or
+// doesn't know review.submit (a stale socket, an older build) is skipped.
+// With several chiefs and no owner it fails, naming them, rather than
+// guess.
 func RouteReview(ctx context.Context, endpoints []api.Endpoint, submit ReviewSubmitter) (api.ReviewResult, api.Endpoint, error) {
 	if len(endpoints) == 0 {
 		return api.ReviewResult{}, api.Endpoint{}, errors.New("no listening Anvil instance holds a chief")
 	}
+	var answered []api.Endpoint
+	var skipped error
 	for _, ep := range endpoints {
 		got, err := submit(ctx, ep, true)
 		if err == nil {
 			return got, ep, nil
 		}
 		var wire *api.Error
-		if !errors.As(err, &wire) || wire.Reason != api.ReasonNotOwner {
+		switch {
+		case !errors.As(err, &wire), wire.Reason == api.ReasonUnknownMethod:
+			skipped = fmt.Errorf("instance %d: %w", ep.PID, err)
+		case wire.Reason == api.ReasonNotOwner:
+			answered = append(answered, ep)
+		default:
 			return api.ReviewResult{}, ep, err
 		}
 	}
-	if len(endpoints) > 1 {
-		pids := make([]string, 0, len(endpoints))
-		for _, ep := range endpoints {
-			pids = append(pids, strconv.Itoa(ep.PID))
-		}
-		return api.ReviewResult{}, api.Endpoint{}, fmt.Errorf("no lead owns this branch, and several chiefs listen (pids %s), so it can't tell whose it is", strings.Join(pids, ", "))
+	switch len(answered) {
+	case 0:
+		return api.ReviewResult{}, api.Endpoint{}, skipped
+	case 1:
+		got, err := submit(ctx, answered[0], false)
+		return got, answered[0], err
 	}
-	got, err := submit(ctx, endpoints[0], false)
-	return got, endpoints[0], err
+	pids := make([]string, 0, len(answered))
+	for _, ep := range answered {
+		pids = append(pids, strconv.Itoa(ep.PID))
+	}
+	return api.ReviewResult{}, api.Endpoint{}, fmt.Errorf("no lead owns this branch, and several chiefs listen (pids %s), so it can't tell whose it is", strings.Join(pids, ", "))
 }
