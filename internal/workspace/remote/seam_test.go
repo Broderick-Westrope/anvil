@@ -2,6 +2,7 @@ package remote_test
 
 import (
 	"testing"
+	"time"
 
 	"charm.land/catwalk/pkg/catwalk"
 	"github.com/stretchr/testify/require"
@@ -12,6 +13,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/lsp"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/remote"
 )
 
 // An lsp.changed reaches the TUI as the LSP event the serving process's
@@ -68,6 +70,62 @@ func TestCommandsFailWhenTheServerFails(t *testing.T) {
 	require.ErrorContains(t, err, "down")
 	require.Nil(t, custom)
 	require.Nil(t, w.MCPPromptCommands())
+}
+
+// The TUI reads custom commands and MCP prompts in two Cmds after one
+// commands.changed; both halves come from one command.list.
+func TestOneLoadOfCommandsAndPromptsMakesOneCall(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.result("command.list", []api.Command{{Kind: api.CommandCustom, ID: "fix"}, {Kind: api.CommandMCPPrompt, ID: "p"}})
+	w := attach(t, f)
+	stream(t, w)
+
+	_, err := w.CustomCommands()
+	require.NoError(t, err)
+	w.MCPPromptCommands()
+	require.Len(t, f.callsTo("command.list"), 1)
+
+	f.publish(t, api.ScopeProject, api.EventCommandsChanged, []api.Command{})
+	settle(t, w)
+	w.MCPPromptCommands()
+	require.Len(t, f.callsTo("command.list"), 2, "an event starts a new load")
+
+	w.ReloadConfigAndPlugins(t.Context())
+	_, err = w.CustomCommands()
+	require.NoError(t, err)
+	require.Len(t, f.callsTo("command.list"), 3, "a reload starts a new load")
+}
+
+func TestCommandsAreReadAgainOnceTheLoadIsOver(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.result("command.list", []api.Command{{Kind: api.CommandCustom, ID: "fix"}})
+	w := attach(t, f)
+	_, err := w.CustomCommands()
+	require.NoError(t, err)
+
+	time.Sleep(remote.CommandsShare)
+	_, err = w.CustomCommands()
+
+	require.NoError(t, err)
+	require.Len(t, f.callsTo("command.list"), 2)
+}
+
+func TestAFailedCommandListIsReadAgain(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.result("command.list", []api.Command{{Kind: api.CommandCustom, ID: "fix"}})
+	f.fail("command.list", "down")
+	w := attach(t, f)
+	_, err := w.CustomCommands()
+	require.ErrorContains(t, err, "down")
+
+	f.heal("command.list")
+	custom, err := w.CustomCommands()
+
+	require.NoError(t, err)
+	require.Equal(t, []commands.CustomCommand{{ID: "fix"}}, custom)
 }
 
 // A commands.changed, from a plugin reload in another window, tells the

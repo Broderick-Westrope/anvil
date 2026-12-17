@@ -17,3 +17,6 @@ func DefaultDeadlines() map[string]time.Duration {
 		"prompt margin": promptMargin,
 	}
 }
+
+// CommandsShare is how long one command.list answers a load.
+const CommandsShare = commandsShare

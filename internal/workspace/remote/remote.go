@@ -51,6 +51,7 @@ type Workspace struct {
 	turns       map[string]chan error
 
 	cfg       configState
+	cmds      commandsCache
 	held      heldState
 	deadlines deadlines
 }

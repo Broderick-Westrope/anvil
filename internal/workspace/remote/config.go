@@ -172,8 +172,9 @@ func (w *Workspace) SetProviderAPIKey(scope config.Scope, providerID string, cre
 }
 
 // ReloadConfigAndPlugins reloads the server's config and plugins, then
-// reads the config again.
+// reads the config again. The commands read next are read afresh.
 func (w *Workspace) ReloadConfigAndPlugins(ctx context.Context) workspace.ReloadReport {
+	defer w.forgetCommands()
 	var r api.ReloadReport
 	if _, err := w.c.Call(ctx, "config.reload", nil, &r); err != nil {
 		return workspace.ReloadReport{ConfigErr: err}
@@ -231,13 +232,47 @@ func (w *Workspace) Skills() workspace.SkillCatalog {
 	return c
 }
 
+// commandsShare is how long one command.list answers a load, while no
+// event arrives: the TUI reads custom commands and MCP prompts in two Cmds
+// after one commands.changed.
+const commandsShare = time.Second
+
+type commandsCache struct {
+	mu      sync.Mutex
+	ok      bool
+	at      time.Time
+	applied uint64
+	custom  []commands.CustomCommand
+	prompts []commands.MCPPrompt
+}
+
+// commands reads the server's commands, sharing one read between the
+// calls of a load. Concurrent callers wait for the first one's read.
 func (w *Workspace) commands() ([]commands.CustomCommand, []commands.MCPPrompt, error) {
+	c := &w.cmds
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	w.mu.Lock()
+	applied := w.applied
+	w.mu.Unlock()
+	if c.ok && c.applied == applied && time.Since(c.at) < commandsShare {
+		return c.custom, c.prompts, nil
+	}
 	var list []api.Command
 	if err := w.read("command.list", nil, &list); err != nil {
 		return nil, nil, err
 	}
-	custom, prompts := apiconv.FromCommands(list)
-	return custom, prompts, nil
+	c.custom, c.prompts = apiconv.FromCommands(list)
+	c.ok = true
+	c.at = time.Now()
+	c.applied = applied
+	return c.custom, c.prompts, nil
+}
+
+func (w *Workspace) forgetCommands() {
+	w.cmds.mu.Lock()
+	defer w.cmds.mu.Unlock()
+	w.cmds.ok = false
 }
 
 // CustomCommands lists the server's custom and plugin commands.
