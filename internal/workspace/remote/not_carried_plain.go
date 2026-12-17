@@ -11,40 +11,9 @@ import (
 	agenttools "github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/mcpauth"
-	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
-
-func (w *Workspace) ListUserMessages(_ context.Context, _ string) ([]message.Message, error) {
-	w.missing("ListUserMessages")
-	return nil, errNotCarried("ListUserMessages")
-}
-
-func (w *Workspace) ListUserMessagesByWorkingDir(_ context.Context, _ string) ([]message.Message, error) {
-	w.missing("ListUserMessagesByWorkingDir")
-	return nil, errNotCarried("ListUserMessagesByWorkingDir")
-}
-
-func (w *Workspace) GetBranchPath(_ context.Context, _ string) ([]message.Message, error) {
-	w.missing("GetBranchPath")
-	return nil, errNotCarried("GetBranchPath")
-}
-
-func (w *Workspace) GetAllSessionMessages(_ context.Context, _ string) ([]message.Message, error) {
-	w.missing("GetAllSessionMessages")
-	return nil, errNotCarried("GetAllSessionMessages")
-}
-
-func (w *Workspace) MoveLeaf(_ context.Context, _ string, _ string) error {
-	w.missing("MoveLeaf")
-	return errNotCarried("MoveLeaf")
-}
-
-func (w *Workspace) WriteMetadataEntry(_ context.Context, _ string, _ message.CreateMessageParams) error {
-	w.missing("WriteMetadataEntry")
-	return errNotCarried("WriteMetadataEntry")
-}
 
 func (w *Workspace) AgentEditQueued(_ string, _ string) (agent.QueuedInput, error) {
 	w.missing("AgentEditQueued")

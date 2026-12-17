@@ -6,6 +6,9 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/remote"
 	"github.com/stretchr/testify/require"
 )
@@ -50,4 +53,65 @@ func TestAttachedSessionWrites(t *testing.T) {
 	_, err = w.GetSession(ctx, sess.ID)
 	require.ErrorIs(t, err, sql.ErrNoRows)
 	require.Empty(t, w.NotCarried())
+}
+
+func TestAttachedMessageReadsAndWrites(t *testing.T) {
+	h := start(t, false)
+	w := attachLive(t, h)
+	ctx := t.Context()
+	sess, err := w.CreateSession(ctx, "chat")
+	require.NoError(t, err)
+	h.f.Provider.Enqueue(branchfixtureText("hi there"))
+	require.NoError(t, w.AgentRun(ctx, sess.ID, "hello", agent.QueuedInput{Text: "hello"}))
+
+	users, err := w.ListUserMessages(ctx, sess.ID)
+	require.NoError(t, err)
+	require.Len(t, users, 1)
+	require.Equal(t, "hello", users[0].Content().Text)
+	byDir, err := w.ListUserMessagesByWorkingDir(ctx, sess.WorkingDir)
+	require.NoError(t, err)
+	require.Len(t, byDir, 1)
+
+	tree, err := w.GetAllSessionMessages(ctx, sess.ID)
+	require.NoError(t, err)
+	require.Len(t, tree, 2)
+	got, err := w.GetSession(ctx, sess.ID)
+	require.NoError(t, err)
+	path, err := w.GetBranchPath(ctx, got.LeafMessageID)
+	require.NoError(t, err)
+	require.Len(t, path, 2)
+	require.Equal(t, users[0].ID, path[0].ID)
+
+	require.NoError(t, w.MoveLeaf(ctx, sess.ID, users[0].ID))
+	got, err = w.GetSession(ctx, sess.ID)
+	require.NoError(t, err)
+	require.Equal(t, users[0].ID, got.LeafMessageID)
+
+	require.NoError(t, w.WriteMetadataEntry(ctx, sess.ID, message.CreateMessageParams{
+		Role: message.System, MessageType: message.MessageTypeThinkingLevelChange,
+		Parts: []message.ContentPart{message.ThinkingLevelChangeContent{ThinkingLevel: "high"}},
+	}))
+	got, err = w.GetSession(ctx, sess.ID)
+	require.NoError(t, err)
+	path, err = w.GetBranchPath(ctx, got.LeafMessageID)
+	require.NoError(t, err)
+	require.Len(t, path, 2)
+	require.Equal(t, message.MessageTypeThinkingLevelChange, path[1].MessageType)
+	require.Equal(t, message.ThinkingLevelChangeContent{ThinkingLevel: "high"}, path[1].Parts[0])
+	require.Empty(t, w.NotCarried())
+}
+
+func TestBranchPathCarriesACursor(t *testing.T) {
+	h := start(t, false)
+	c := h.client("gui")
+	sess := createSession(t, c)
+	msg, err := h.f.Messages.Create(h.f.Context, sess.ID, message.CreateMessageParams{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "x"}}})
+	require.NoError(t, err)
+
+	var got api.Messages
+	_, err = c.Call(t.Context(), "message.branch_path", map[string]any{"session_id": sess.ID, "leaf_id": msg.ID}, &got)
+	require.NoError(t, err)
+
+	require.Len(t, got.Messages, 1)
+	require.NotEmpty(t, got.Seq)
 }
