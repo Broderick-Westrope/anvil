@@ -125,3 +125,21 @@ func TestLeadsAreRefusedToAgents(t *testing.T) {
 		})
 	}
 }
+
+func TestAClosingLeadIsPublishedClosed(t *testing.T) {
+	h := startChief(t)
+	_, leadID := chiefWithLead(t, h)
+	c := h.client("gui")
+	events := stream(t, c, []string{api.ScopeGlobal}, "")
+	until(t, events, func(ev api.Event) bool { return ev.Type == api.EventLeadChanged })
+
+	_, err := h.f.Conn.ExecContext(h.f.Context, "UPDATE leads SET closed_at = ? WHERE session_id = ?", time.Now().UnixMilli(), leadID)
+	require.NoError(t, err)
+	_, err = c.Call(t.Context(), "lead.mark_viewed", map[string]any{"session_id": leadID}, nil)
+	require.NoError(t, err)
+
+	until(t, events, func(ev api.Event) bool {
+		var l api.Lead
+		return ev.Type == api.EventLeadChanged && jsonUnmarshal(ev.Data, &l) == nil && l.ClosedAt != 0
+	})
+}

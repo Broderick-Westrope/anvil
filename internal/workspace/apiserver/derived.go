@@ -140,29 +140,45 @@ func (d *derived) publishQuestions(ctx context.Context) {
 	}
 }
 
-// publishLeads publishes each unclosed lead that changed, and a lead's
-// closing once; closed leads it never published stay out.
+// publishLeads publishes each unclosed lead that changed, and each lead it
+// published that has since closed, once. It reads closed leads only when
+// one went missing, so the cost doesn't grow with the chief's history.
 func (d *derived) publishLeads(ctx context.Context) {
 	chief := d.s.ws.ChiefSessionID()
 	if chief == "" {
 		return
 	}
-	leads, err := d.s.listLeads(ctx, chief, true)
+	leads, err := d.s.listLeads(ctx, chief, false)
 	if err != nil {
 		slog.Warn("Failed to read the chief's leads for the api journal", "error", err)
 		return
 	}
+	open := map[string]bool{}
 	for _, l := range leads {
-		key := "lead:" + l.SessionID
-		if l.ClosedAt != 0 {
-			if !d.leads[l.SessionID] {
-				continue
-			}
-			delete(d.leads, l.SessionID)
-		} else {
-			d.leads[l.SessionID] = true
+		open[l.SessionID] = true
+		d.leads[l.SessionID] = true
+		d.emit(api.EventLeadChanged, api.ScopeGlobal, "lead:"+l.SessionID, l)
+	}
+	var gone []string
+	for id := range d.leads {
+		if !open[id] {
+			gone = append(gone, id)
 		}
-		d.emit(api.EventLeadChanged, api.ScopeGlobal, key, l)
+	}
+	if len(gone) == 0 {
+		return
+	}
+	all, err := d.s.listLeads(ctx, chief, true)
+	if err != nil {
+		slog.Warn("Failed to read the chief's closed leads for the api journal", "error", err)
+		return
+	}
+	for _, l := range all {
+		if slices.Contains(gone, l.SessionID) {
+			delete(d.leads, l.SessionID)
+			d.emit(api.EventLeadChanged, api.ScopeGlobal, "lead:"+l.SessionID, l)
+			delete(d.last, "lead:"+l.SessionID)
+		}
 	}
 }
 
