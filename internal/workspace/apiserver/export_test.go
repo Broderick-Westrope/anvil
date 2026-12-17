@@ -41,3 +41,6 @@ func TreatPeersAsEditor(s *Server) {
 }
 
 func (s *Server) Poke() { s.derived.poke(0) }
+
+// PokeQuestion tells the derived publisher that a lead question changed.
+func PokeQuestion(s *Server, id int64) { s.derived.poke(id) }

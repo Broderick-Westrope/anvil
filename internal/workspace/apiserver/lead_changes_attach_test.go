@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 	"github.com/stretchr/testify/require"
 )
@@ -96,4 +97,27 @@ func TestWantingAnUnknownLeadIsHarmless(t *testing.T) {
 	c.want("lead")
 
 	require.True(t, c.entry("lead").wanted)
+}
+
+func TestMarkingALeadViewedAsksForItsChanges(t *testing.T) {
+	f := branchfixture.New(t)
+	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
+	require.NoError(t, err)
+	f.Config.Overrides().ChiefSessionID = chief.ID
+	lead, err := f.Sessions.CreateTaskSession(f.Context, "msg-1$$call-1", chief.ID, "Fix the leak")
+	require.NoError(t, err)
+	_, err = f.Sessions.CreateLeadSubagent(f.Context, session.Subagent{
+		SessionID: lead.ID, ParentSessionID: chief.ID, Origin: session.SubagentOriginTask, AgentType: "lead", Depth: 3,
+	}, session.Lead{ChiefSessionID: chief.ID}, session.SubagentCall{ID: lead.ID + "-start", SessionID: lead.ID, Kind: session.SubagentCallNew})
+	require.NoError(t, err)
+	s := New(f.Context, f.Workspace, "test-build")
+	leads, err := s.listLeads(t.Context(), chief.ID, false)
+	require.NoError(t, err)
+	require.Len(t, leads, 1)
+	s.changes.seed(lead.ID, changesEntry{finishedAt: leads[0].FinishedAt, readAt: time.Now()})
+
+	_, err = s.leadMarkViewed(t.Context(), nil, sessionRef{SessionID: lead.ID})
+
+	require.NoError(t, err)
+	require.True(t, s.changes.entry(lead.ID).wanted, "viewing a lead re-reads its changes once the interval allows")
 }

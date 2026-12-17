@@ -86,7 +86,12 @@ func TestSteersACancelledChildNeverReadGoBackToTheirClient(t *testing.T) {
 
 	cancelChild(t, h, child)
 
-	got := until(t, events, func(ev api.Event) bool {
+	got := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventSteersReturned })
+	var announced api.SteersReturned
+	require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &announced))
+	require.Equal(t, []string{"look at main"}, announced.Steers)
+	require.Equal(t, "gui", announced.Client)
+	got = until(t, events, func(ev api.Event) bool {
 		if ev.Type != api.EventReturnedSteersChanged {
 			return false
 		}
