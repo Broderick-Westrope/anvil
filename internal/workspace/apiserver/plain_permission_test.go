@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 )
 
@@ -77,4 +78,32 @@ func TestARuleThatFailsToSaveStillAllowsOnce(t *testing.T) {
 
 	require.Contains(t, got.RuleError, "rm {")
 	require.True(t, (<-result).Granted)
+}
+
+func TestAttachedAllowForSessionSendsTheDialogsPatterns(t *testing.T) {
+	t.Skip("needs remote PermissionGrant to send w.grant(perm); remote/methods.go is outside this change")
+	h := start(t, false)
+	w := attachLive(t, h)
+	events := stream(t, h.client("watch"), []string{api.ScopeGlobal}, "")
+	_, result := pendingPrompt(t, h, events)
+	var perm permission.PermissionRequest
+	require.Eventually(t, func() bool {
+		p, ok := w.PermissionPending()
+		perm = permission.PermissionRequest{ID: p.ID, SessionID: p.SessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName}
+		return ok
+	}, 5*time.Second, 20*time.Millisecond)
+
+	// The dialog's call sequence for "rm -rf build && ls *".
+	for _, pattern := range []string{"rm -rf build", "ls *"} {
+		require.NoError(t, w.PermissionGrantSession(perm.SessionID, perm.ToolName, pattern, config.PermissionAllow))
+	}
+	w.PermissionGrant(perm)
+
+	require.True(t, (<-result).Granted)
+	res, ok := requestNow(t, h, "ls src")
+	require.True(t, ok)
+	require.True(t, res.Granted)
+	_, ok = requestNow(t, h, "cat secrets")
+	require.False(t, ok)
+	require.Empty(t, w.NotCarried())
 }

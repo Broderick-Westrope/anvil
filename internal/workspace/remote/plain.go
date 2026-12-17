@@ -15,6 +15,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/mcpauth"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
@@ -466,5 +467,72 @@ func (w *Workspace) MCPAuthenticate(ctx context.Context, name string, _ func(str
 		case <-deadline:
 			return err
 		}
+	}
+}
+
+// -- Permission rules --
+
+// The permission dialog saves a rule by calling PermissionGrantSession or
+// PermissionGrantForever once per input pattern, then PermissionGrant. On
+// the wire that is one permission.answer, so the rule calls only record
+// their pattern, and the grant sends them all (see grantAnswer). Whether a
+// rule saved is known only then, so these never fail on save.
+
+func (w *Workspace) PermissionGrantSession(sessionID, toolPattern, inputPattern string, action config.PermissionAction) error {
+	return w.recordRule(pendingRule{decision: "allow_session", sessionID: sessionID, toolPattern: toolPattern}, inputPattern, action)
+}
+
+func (w *Workspace) PermissionGrantForever(toolPattern, inputPattern string, action config.PermissionAction, scope config.Scope) error {
+	return w.recordRule(pendingRule{decision: "allow_forever", toolPattern: toolPattern, scope: wireScopes[scope]}, inputPattern, action)
+}
+
+func (w *Workspace) recordRule(rule pendingRule, inputPattern string, action config.PermissionAction) error {
+	if action != config.PermissionAllow {
+		return fmt.Errorf("only allow rules cross the anvil serve contract, not %q", action)
+	}
+	st := w.plain()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if prev := st.rule; prev != nil && prev.decision == rule.decision && prev.sessionID == rule.sessionID &&
+		prev.toolPattern == rule.toolPattern && prev.scope == rule.scope {
+		rule.patterns = prev.patterns
+	}
+	rule.patterns = append(rule.patterns, inputPattern)
+	st.rule = &rule
+	return nil
+}
+
+// grantAnswer returns permission.answer's params for granting perm: with
+// the rule recorded for its tool and session, if any, else allow_once. It
+// forgets the rule either way.
+func (w *Workspace) grantAnswer(perm permission.PermissionRequest) map[string]any {
+	st := w.plain()
+	st.mu.Lock()
+	rule := st.rule
+	st.rule = nil
+	st.mu.Unlock()
+	params := map[string]any{"id": perm.ID, "decision": "allow_once"}
+	if rule == nil || rule.toolPattern != perm.ToolName || rule.decision == "allow_session" && rule.sessionID != perm.SessionID {
+		return params
+	}
+	params["decision"] = rule.decision
+	params["tool_pattern"] = rule.toolPattern
+	params["input_patterns"] = rule.patterns
+	if rule.scope != "" {
+		params["scope"] = rule.scope
+	}
+	return params
+}
+
+// grant sends perm's answer, logging a rule the server couldn't save; the
+// prompt is allowed once regardless.
+func (w *Workspace) grant(perm permission.PermissionRequest) {
+	var got api.PermissionAnswerResult
+	if err := w.call(context.Background(), "permission.answer", w.grantAnswer(perm), &got); err != nil {
+		slog.Warn("Failed to answer an attached permission prompt", "id", perm.ID, "error", err)
+		return
+	}
+	if got.RuleError != "" {
+		slog.Warn("Permission rule not saved (allowed once)", "tool", perm.ToolName, "error", got.RuleError)
 	}
 }
