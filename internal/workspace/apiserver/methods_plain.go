@@ -31,6 +31,24 @@ type (
 		SessionID string `json:"session_id"`
 		LeafID    string `json:"leaf_id"`
 	}
+	childRef struct {
+		ChildSessionID string `json:"child_session_id"`
+	}
+	subagentSteerParams struct {
+		ChildSessionID string `json:"child_session_id"`
+		Text           string `json:"text"`
+		Interrupt      bool   `json:"interrupt"`
+	}
+	steerRef struct {
+		ChildSessionID string `json:"child_session_id"`
+		ID             string `json:"id"`
+	}
+	cancelledResult struct {
+		Cancelled bool `json:"cancelled"`
+	}
+	textResult struct {
+		Text string `json:"text"`
+	}
 )
 
 // plainMethods carries Workspace methods that map one to one onto a call.
@@ -51,6 +69,12 @@ func (s *Server) plainMethods() map[string]method {
 		"message.tree":           read(handle(s.messageTree)),
 		"session.move_leaf":      human(handle(s.sessionMoveLeaf)),
 		"message.write_metadata": human(handle(s.messageWriteMetadata)),
+
+		"subagent.steer":           human(handle(s.subagentSteer)),
+		"subagent.cancel":          human(handle(s.subagentCancel)),
+		"subagent_call.get":        read(handle(s.subagentCallGet)),
+		"subagent.steer_remove":    human(handle(s.subagentSteerRemove)),
+		"subagent.steer_take_back": human(handle(s.subagentSteerTakeBack)),
 	}
 }
 
@@ -125,4 +149,32 @@ func (s *Server) messageWriteMetadata(ctx context.Context, _ *callContext, p api
 		return empty{}, &api.Error{Reason: api.ReasonBadRequest, Message: err.Error()}
 	}
 	return empty{}, s.ws.WriteMetadataEntry(ctx, p.SessionID, params)
+}
+
+func (s *Server) subagentSteer(_ context.Context, _ *callContext, p subagentSteerParams) (empty, error) {
+	return empty{}, s.ws.AgentSteerSubagent(p.ChildSessionID, p.Text, p.Interrupt)
+}
+
+func (s *Server) subagentCancel(_ context.Context, _ *callContext, p childRef) (cancelledResult, error) {
+	return cancelledResult{Cancelled: s.ws.AgentCancelSubagent(p.ChildSessionID)}, nil
+}
+
+func (s *Server) subagentCallGet(ctx context.Context, _ *callContext, p idRef) (api.StoredSubagentCall, error) {
+	call, err := s.ws.GetSubagentCall(ctx, p.ID)
+	if err != nil {
+		return api.StoredSubagentCall{}, err
+	}
+	return apiconv.StoredSubagentCall(call), nil
+}
+
+func (s *Server) subagentSteerRemove(_ context.Context, _ *callContext, p steerRef) (empty, error) {
+	return empty{}, s.ws.AgentRemoveSubagentSteer(p.ChildSessionID, p.ID)
+}
+
+func (s *Server) subagentSteerTakeBack(_ context.Context, _ *callContext, p steerRef) (textResult, error) {
+	text, err := s.ws.AgentTakeBackSubagentSteer(p.ChildSessionID, p.ID)
+	if err != nil {
+		return textResult{}, err
+	}
+	return textResult{Text: text}, nil
 }

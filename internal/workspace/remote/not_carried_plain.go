@@ -11,34 +11,8 @@ import (
 	agenttools "github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/mcpauth"
-	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
-
-func (w *Workspace) AgentSteerSubagent(_ string, _ string, _ bool) error {
-	w.missing("AgentSteerSubagent")
-	return errNotCarried("AgentSteerSubagent")
-}
-
-func (w *Workspace) AgentCancelSubagent(_ string) bool {
-	w.missing("AgentCancelSubagent")
-	return false
-}
-
-func (w *Workspace) GetSubagentCall(_ context.Context, _ string) (session.SubagentCall, error) {
-	w.missing("GetSubagentCall")
-	return session.SubagentCall{}, errNotCarried("GetSubagentCall")
-}
-
-func (w *Workspace) AgentRemoveSubagentSteer(_ string, _ string) error {
-	w.missing("AgentRemoveSubagentSteer")
-	return errNotCarried("AgentRemoveSubagentSteer")
-}
-
-func (w *Workspace) AgentTakeBackSubagentSteer(_ string, _ string) (string, error) {
-	w.missing("AgentTakeBackSubagentSteer")
-	return "", errNotCarried("AgentTakeBackSubagentSteer")
-}
 
 func (w *Workspace) AgentSummarize(_ context.Context, _ string) error {
 	w.missing("AgentSummarize")
