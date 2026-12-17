@@ -150,3 +150,11 @@ func TestDisablingDockerMCPReturnsTheNewConfig(t *testing.T) {
 
 	require.NotEmpty(t, res.Config.Models, "the result carries the config after the write")
 }
+
+func TestEnablingAnUnconfiguredMCPFails(t *testing.T) {
+	h := start(t, false)
+
+	_, err := h.client("tui").Call(t.Context(), "mcp.set_enabled", map[string]any{"name": "nowhere-mcp", "enabled": true}, nil)
+
+	require.ErrorContains(t, err, "not found in configuration")
+}
