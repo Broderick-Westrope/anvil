@@ -253,6 +253,7 @@ func (w *Workspace) MCPPromptCommands() []commands.MCPPrompt {
 	_, prompts, err := w.commands()
 	if err != nil {
 		slog.Warn("Failed to read the attached instance's MCP prompts", "error", err)
+		return nil
 	}
 	return prompts
 }

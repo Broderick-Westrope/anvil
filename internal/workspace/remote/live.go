@@ -237,7 +237,7 @@ func (w *Workspace) AgentSubagentQueuedMessages(childSessionID string) []agent.P
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	c, ok := w.live.runningCall(childSessionID)
-	if !ok || len(c.PendingSteers) == 0 {
+	if !ok {
 		return nil
 	}
 	return apiconv.FromPendingSteers(c.PendingSteers)
