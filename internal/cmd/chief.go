@@ -12,8 +12,8 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
-	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 )
 
 // errChiefRunning refuses --chief while another process holds the lease.

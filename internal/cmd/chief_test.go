@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/db"
-	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
 )
 
