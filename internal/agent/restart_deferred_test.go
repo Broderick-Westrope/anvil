@@ -34,9 +34,9 @@ func toolResults(t *testing.T, f *branchfixture.Fixture, sessionID string) []mes
 }
 
 // drainDuring starts a turn in sessionID on first, drains once its
-// request is in flight, then lets the request finish, and returns once
-// the turn has stopped for the restart and the drain has ended.
-func drainDuring(t *testing.T, f *branchfixture.Fixture, sessionID string, first branchfixture.Response) {
+// request is in flight, then lets the request finish, and returns the
+// turn's end once it has stopped for the restart and the drain has ended.
+func drainDuring(t *testing.T, f *branchfixture.Fixture, sessionID string, first branchfixture.Response) agent.TurnEvent {
 	t.Helper()
 	ends := observeTurnEnds(f)
 	started, release := make(chan struct{}), make(chan struct{})
@@ -47,8 +47,10 @@ func drainDuring(t *testing.T, f *branchfixture.Fixture, sessionID string, first
 	<-started
 	drained := startDrain(t, f, sessionID, 2*time.Minute)
 	close(release)
-	require.ErrorIs(t, ends.wait(t, ticket.TurnID).Err, agent.ErrRestarting)
+	end := ends.wait(t, ticket.TurnID)
+	require.ErrorIs(t, end.Err, agent.ErrRestarting)
 	require.NoError(t, <-drained)
+	return end
 }
 
 // resumeAndSettle resumes after the restart and waits until want requests
@@ -352,4 +354,16 @@ func TestAForegroundChildCancelledAtTheDeadlineDefersItsParentsCall(t *testing.T
 	require.Len(t, results, 1)
 	require.Contains(t, results[0].Content, "fixed it")
 	require.Empty(t, markers(t, f))
+}
+
+func TestATurnStoppedWithDeferredCallsNamesThemInItsEnd(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithAgents("fixer"))
+	sessionID := newParent(t, f)
+
+	end := drainDuring(t, f, sessionID, branchfixture.Response{Tools: []branchfixture.ToolUse{
+		{Name: "task", Input: taskInput("fixer", "one")},
+		{Name: "task", Input: taskInput("fixer", "two")},
+	}})
+
+	require.Equal(t, []string{"tool_local", "tool_local_2"}, end.DeferredToolCallIDs)
 }

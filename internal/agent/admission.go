@@ -114,6 +114,9 @@ type TurnEvent struct {
 	Err     error
 	Dropped bool
 	Reason  string
+	// DeferredToolCallIDs, on the end of a turn a restart stopped, are the
+	// tool calls it deferred, which wait for its resume.
+	DeferredToolCallIDs []string
 }
 
 // Reasons a queued turn left the queue without running.
@@ -980,7 +983,7 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 	}
 	// Noted after the busy and queue changes of the run ending, so the
 	// observer hears the turn finish once the session moved on.
-	a.noteTurn(TurnEvent{SessionID: owner.sessionID, TurnID: job.turnID, Err: err})
+	a.noteTurn(TurnEvent{SessionID: owner.sessionID, TurnID: job.turnID, Err: err, DeferredToolCallIDs: deferredToolCallIDs(err)})
 	done := owner.done
 	owner.done = nil
 	a.mu.Unlock()

@@ -126,7 +126,34 @@ func (a *sessionAgent) stopForRestart(ctx context.Context, t *turn) error {
 	if err := a.restarts.store.SaveMarker(context.WithoutCancel(ctx), m); err != nil {
 		slog.Error("Failed to save a stopped turn's resume marker", "session", m.SessionID, "error", err)
 	}
-	return ErrRestarting
+	if len(m.DeferredCalls) == 0 {
+		return ErrRestarting
+	}
+	stop := &deferringStop{}
+	for _, call := range m.DeferredCalls {
+		stop.toolCallIDs = append(stop.toolCallIDs, call.ToolCallID)
+	}
+	return stop
+}
+
+// deferringStop is ErrRestarting for a turn whose last step deferred the
+// tool calls toolCallIDs.
+type deferringStop struct {
+	toolCallIDs []string
+}
+
+func (s *deferringStop) Error() string { return ErrRestarting.Error() }
+
+func (s *deferringStop) Unwrap() error { return ErrRestarting }
+
+// deferredToolCallIDs returns the tool calls the turn that ended with err
+// deferred for a restart.
+func deferredToolCallIDs(err error) []string {
+	var stop *deferringStop
+	if errors.As(err, &stop) {
+		return stop.toolCallIDs
+	}
+	return nil
 }
 
 // Drain implements Coordinator. Waiting permission prompts are withdrawn

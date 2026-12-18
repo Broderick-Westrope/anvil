@@ -54,6 +54,8 @@ func (t *turns) observe(ev agent.TurnEvent) {
 		t.update(ev.SessionID, func(b *api.SessionBusy) {
 			b.TurnID = ev.TurnID
 			b.Resumes = ev.Resumes
+			// The resume runs the deferred calls first.
+			b.DeferredToolCallIDs = nil
 		})
 		return
 	}
@@ -61,6 +63,9 @@ func (t *turns) observe(ev agent.TurnEvent) {
 		if b.TurnID == ev.TurnID {
 			b.TurnID = ""
 			b.Resumes = ""
+		}
+		if len(ev.DeferredToolCallIDs) > 0 {
+			b.DeferredToolCallIDs = ev.DeferredToolCallIDs
 		}
 	})
 	if ev.Dropped {
@@ -115,7 +120,7 @@ func (t *turns) update(sessionID string, change func(*api.SessionBusy)) {
 	if reflect.DeepEqual(prev, next) {
 		return
 	}
-	if !next.Busy && next.TurnID == "" && next.RunningStepMessageID == "" {
+	if !next.Busy && next.TurnID == "" && next.RunningStepMessageID == "" && len(next.DeferredToolCallIDs) == 0 {
 		delete(t.busy, sessionID)
 	} else {
 		t.busy[sessionID] = next

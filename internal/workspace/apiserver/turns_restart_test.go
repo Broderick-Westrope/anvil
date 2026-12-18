@@ -38,3 +38,15 @@ func TestARestartedTurnFinishesRestartingAndItsResumeNamesIt(t *testing.T) {
 	require.Len(t, started, 2)
 	require.Equal(t, "e1.t4", started[1].Resumes)
 }
+
+func TestBusyListsATurnsDeferredCallsUntilItsResumeStarts(t *testing.T) {
+	t.Parallel()
+	tr := newTestTurns()
+
+	tr.observe(agent.TurnEvent{SessionID: "s", TurnID: "e1.t4", Started: true})
+	tr.observe(agent.TurnEvent{SessionID: "s", TurnID: "e1.t4", Err: agent.ErrRestarting, DeferredToolCallIDs: []string{"tc1", "tc2"}})
+	require.Equal(t, []api.SessionBusy{{SessionID: "s", DeferredToolCallIDs: []string{"tc1", "tc2"}}}, tr.busyStates())
+
+	tr.observe(agent.TurnEvent{SessionID: "s", TurnID: "e2.t1", Started: true, Resumes: "e1.t4"})
+	require.Equal(t, []api.SessionBusy{{SessionID: "s", TurnID: "e2.t1", Resumes: "e1.t4"}}, tr.busyStates())
+}
