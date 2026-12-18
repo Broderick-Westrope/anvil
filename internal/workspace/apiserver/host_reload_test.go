@@ -96,3 +96,10 @@ func TestAHostThatStopsServingForARestartKeepsItsEndpointRestarting(t *testing.T
 	_, err = c.Info(t.Context())
 	require.Error(t, err, "the host stops serving")
 }
+
+func TestSettingTheStateOfNoListeningDoesNothing(t *testing.T) {
+	t.Parallel()
+	var l *apiserver.Listening
+
+	require.NotPanics(t, func() { l.SetState(api.HostRestarting) })
+}

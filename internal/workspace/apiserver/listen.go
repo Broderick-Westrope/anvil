@@ -106,8 +106,11 @@ func (s *Server) ListenHost(dataDir string, opts HostOptions) (*Listening, error
 
 // SetState writes a host's state to its endpoint file through the same
 // writer as its live sessions, so neither overwrites the other. It does
-// nothing once StopServing has begun.
+// nothing once StopServing has begun, or on a nil Listening.
 func (l *Listening) SetState(state api.HostState) {
+	if l == nil {
+		return
+	}
 	select {
 	case l.states <- state:
 	case <-l.kept:
