@@ -50,8 +50,11 @@ func (t *turns) observe(ev agent.TurnEvent) {
 	scope := api.SessionScope(ev.SessionID)
 	key := "turn:" + ev.TurnID
 	if ev.Started {
-		t.s.rec.record(api.EventTurnStarted, api.ClassOrdered, scope, key, api.TurnStarted{SessionID: ev.SessionID, TurnID: ev.TurnID})
-		t.update(ev.SessionID, func(b *api.SessionBusy) { b.TurnID = ev.TurnID })
+		t.s.rec.record(api.EventTurnStarted, api.ClassOrdered, scope, key, api.TurnStarted{SessionID: ev.SessionID, TurnID: ev.TurnID, Resumes: ev.Resumes})
+		t.update(ev.SessionID, func(b *api.SessionBusy) {
+			b.TurnID = ev.TurnID
+			b.Resumes = ev.Resumes
+		})
 		return
 	}
 	t.update(ev.SessionID, func(b *api.SessionBusy) {
@@ -66,7 +69,7 @@ func (t *turns) observe(ev agent.TurnEvent) {
 		return
 	}
 	finished := api.TurnFinished{SessionID: ev.SessionID, TurnID: ev.TurnID, Outcome: outcome(ev.Err)}
-	if ev.Err != nil {
+	if ev.Err != nil && finished.Outcome != api.OutcomeRestarting {
 		wire := apiconv.Error(ev.Err)
 		finished.Error = wire.Message
 		finished.Reason = wire.Reason
@@ -78,6 +81,8 @@ func outcome(err error) string {
 	switch {
 	case err == nil:
 		return api.OutcomeDone
+	case errors.Is(err, agent.ErrRestarting):
+		return api.OutcomeRestarting
 	case errors.Is(err, context.Canceled):
 		return api.OutcomeCancelled
 	default:
