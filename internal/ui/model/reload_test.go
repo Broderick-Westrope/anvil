@@ -62,6 +62,34 @@ type reloadWorkspace struct {
 	reloadsHost   bool
 	hostReloads   int
 	hostReloadErr error
+	// drains counts AgentDrain calls, drained the ones not yet resumed;
+	// a drain fails with drainErr.
+	drains   int
+	drained  int
+	drainErr error
+}
+
+func (w *reloadWorkspace) AgentDrain(context.Context) (func(), error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.events = append(w.events, "drain")
+	w.drains++
+	w.drained++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.events = append(w.events, "resume")
+			w.drained--
+		})
+	}, w.drainErr
+}
+
+func (w *reloadWorkspace) drainState() (drains, drained int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.drains, w.drained
 }
 
 func (w *reloadWorkspace) ReloadsHost() bool { return w.reloadsHost }
@@ -211,6 +239,7 @@ func newReloadFixture(t *testing.T) *reloadFixture {
 		handoffDir:    func() string { return f.dir },
 		write:         reload.Write,
 		clientChanged: func(string) bool { return false },
+		buildID:       func(string) (string, error) { return "b1", nil },
 	}
 	u.features.register(newBackgroundTasksFeature(uiHost{u}, f.ws))
 	f.u = u
@@ -308,6 +337,8 @@ func (f *reloadFixture) requireIdle(t *testing.T) {
 	require.False(t, f.u.reloading)
 	_, paused, _ := f.ws.state()
 	require.Zero(t, paused)
+	_, drained := f.ws.drainState()
+	require.Zero(t, drained, "an abandoned reload resumes what it drained")
 }
 
 func TestSetReloadHandoffRestoresDraftAndAcksOnce(t *testing.T) {
@@ -372,9 +403,6 @@ func TestSendMessagePendingUntilAgentRunReturns(t *testing.T) {
 		require.False(t, isDone)
 	}
 	require.Equal(t, 1, f.u.pendingSends)
-	refused := f.pump(f.u.startReloadInstance())
-	require.True(t, hasInfo(refused, reloadPendingMsg))
-	f.requireIdle(t)
 
 	close(gate)
 	msg := <-results
@@ -459,16 +487,6 @@ func TestReloadRefusals(t *testing.T) {
 			want: "Answer the permission prompt before reloading",
 		},
 		{
-			name:  "pending send",
-			setup: func(f *reloadFixture) { f.u.pendingSends = 1 },
-			want:  reloadPendingMsg,
-		},
-		{
-			name:  "agent busy",
-			setup: func(f *reloadFixture) { f.ws.busy = true },
-			want:  "Agent is busy; wait for it or cancel it",
-		},
-		{
 			name: "go run binary",
 			setup: func(f *reloadFixture) {
 				f.u.reloadOps.executable = func() (string, error) { return "", reload.ErrGoRun }
@@ -485,9 +503,29 @@ func TestReloadRefusals(t *testing.T) {
 			want: "New binary failed its check: exit status 1: bad config",
 		},
 		{
-			name:  "pause times out",
-			setup: func(f *reloadFixture) { f.ws.pauseErr = agent.ErrBusy },
-			want:  "Agent started a turn; try again when it's idle",
+			name:  "drain fails",
+			setup: func(f *reloadFixture) { f.ws.drainErr = errors.New("carry prompts: disk full") },
+			want:  "Couldn't stop for the reload: carry prompts: disk full",
+		},
+		{
+			name: "binary replaced during the drain fails its check",
+			setup: func(f *reloadFixture) {
+				ids := []string{"b1", "b2"}
+				f.u.reloadOps.buildID = func(string) (string, error) {
+					id := ids[0]
+					ids = ids[1:]
+					return id, nil
+				}
+				checks := 0
+				f.u.reloadOps.preflight = func(context.Context, string, string, string) (string, error) {
+					checks++
+					if checks > 1 {
+						return "", errors.New("exit status 1: broken")
+					}
+					return "v9.9.9", nil
+				}
+			},
+			want: "New binary failed its check: exit status 1: broken",
 		},
 		{
 			name: "handoff write fails",
@@ -515,17 +553,31 @@ func TestReloadRefusals(t *testing.T) {
 	}
 }
 
-func TestReloadPauseTimeoutLeavesAgentUnpaused(t *testing.T) {
+func TestAReloadDoesntWaitForARunningTurn(t *testing.T) {
 	t.Parallel()
 	f := newReloadFixture(t)
-	f.ws.pauseErr = agent.ErrBusy
+	f.ws.busy = true
+	f.u.pendingSends = 1
 
-	f.pump(f.u.startReloadInstance())
+	msgs := f.pump(f.u.startReloadInstance())
 
-	pauses, paused, _ := f.ws.state()
-	require.Equal(t, 1, pauses)
-	require.Zero(t, paused)
-	f.requireIdle(t)
+	require.True(t, hasQuit(msgs), "messages: %v", msgs)
+	require.Equal(t, []string{"drain"}, f.ws.eventLog(), "the drain stops the turn after its step")
+}
+
+func TestAReloadExecsABinaryReplacedDuringTheDrainOnceItPassesItsCheck(t *testing.T) {
+	t.Parallel()
+	f := newReloadFixture(t)
+	ids := []string{"b1", "b2"}
+	f.u.reloadOps.buildID = func(string) (string, error) {
+		id := ids[0]
+		ids = ids[1:]
+		return id, nil
+	}
+
+	msgs := f.pump(f.u.startReloadInstance())
+
+	require.True(t, hasQuit(msgs))
 }
 
 func TestReloadHandoffWriteFailureResumes(t *testing.T) {
@@ -537,9 +589,8 @@ func TestReloadHandoffWriteFailureResumes(t *testing.T) {
 
 	f.pump(f.u.startReloadInstance())
 
-	pauses, paused, _ := f.ws.state()
-	require.Equal(t, 1, pauses)
-	require.Zero(t, paused)
+	drains, _ := f.ws.drainState()
+	require.Equal(t, 1, drains)
 	f.requireIdle(t)
 }
 
@@ -553,10 +604,10 @@ func TestReloadWithoutConfirmation(t *testing.T) {
 	msgs := f.pump(f.u.startReloadInstance())
 
 	require.True(t, hasInfo(msgs, "Checking new anvil binary…"))
-	require.True(t, hasInfo(msgs, "Waiting for agent to settle…"))
+	require.True(t, hasInfo(msgs, reloadDrainingMsg))
 	require.True(t, hasQuit(msgs))
-	_, paused, _ := f.ws.state()
-	require.Equal(t, 1, paused, "the pause stays in place until exit")
+	_, drained := f.ws.drainState()
+	require.Equal(t, 1, drained, "the drain stays in place until exit")
 
 	req := f.u.ReloadRequest()
 	require.NotNil(t, req)
@@ -582,8 +633,8 @@ func TestReloadConfirmWithJobs(t *testing.T) {
 	msgs := f.pump(f.u.startReloadInstance())
 	require.False(t, hasQuit(msgs))
 	require.True(t, f.u.dialog.ContainsDialog(dialog.ReloadConfirmID))
-	pauses, _, _ := f.ws.state()
-	require.Zero(t, pauses, "nothing pauses before the user confirms")
+	drains, _ := f.ws.drainState()
+	require.Zero(t, drains, "nothing drains before the user confirms")
 
 	msgs = f.press(tea.KeyPressMsg{Code: 'y', Text: "y"})
 	require.True(t, hasQuit(msgs))
@@ -593,22 +644,6 @@ func TestReloadConfirmWithJobs(t *testing.T) {
 	h, err := reload.Load(f.dir, req.HandoffPath)
 	require.NoError(t, err)
 	require.Equal(t, "draft", h.Draft)
-}
-
-func TestReloadConfirmRechecksPendingSends(t *testing.T) {
-	t.Parallel()
-	f := newReloadFixture(t)
-	f.ws.jobs = []shell.JobInfo{{ID: "j1", Command: "sleep 300"}}
-
-	f.pump(f.u.startReloadInstance())
-	require.True(t, f.u.dialog.ContainsDialog(dialog.ReloadConfirmID))
-	f.u.pendingSends = 1
-
-	msgs := f.press(tea.KeyPressMsg{Code: 'y', Text: "y"})
-	require.True(t, hasInfo(msgs, reloadPendingMsg))
-	pauses, _, _ := f.ws.state()
-	require.Zero(t, pauses)
-	f.requireIdle(t)
 }
 
 func TestReloadAttachmentSurvivesRefusalAndCancel(t *testing.T) {
@@ -640,12 +675,14 @@ func TestReloadAttachmentSurvivesRefusalAndCancel(t *testing.T) {
 		t.Run(p.name+"/refused", func(t *testing.T) {
 			t.Parallel()
 			f := newReloadFixture(t)
-			f.ws.busy = true
+			f.u.reloadOps.preflight = func(context.Context, string, string, string) (string, error) {
+				return "", errors.New("exit status 1")
+			}
 			f.u.attachments.Update(message.Attachment{FileName: "notes.txt"})
 
 			msgs := p.submit(t, f)
 
-			require.True(t, hasInfo(msgs, "Agent is busy; wait for it or cancel it"), "messages: %v", msgs)
+			require.True(t, hasInfo(msgs, "New binary failed its check: exit status 1"), "messages: %v", msgs)
 			require.Len(t, f.u.attachments.List(), 1)
 			f.requireIdle(t)
 		})
@@ -663,8 +700,8 @@ func TestReloadAttachmentSurvivesRefusalAndCancel(t *testing.T) {
 			require.True(t, hasInfo(msgs, "Reload cancelled"), "messages: %v", msgs)
 			require.False(t, f.u.dialog.ContainsDialog(dialog.ReloadConfirmID))
 			require.Len(t, f.u.attachments.List(), 1)
-			pauses, _, _ := f.ws.state()
-			require.Zero(t, pauses)
+			drains, _ := f.ws.drainState()
+			require.Zero(t, drains)
 			f.requireIdle(t)
 		})
 	}
@@ -693,13 +730,14 @@ func TestReloadCarriesParkedItemsWithoutTheirAttachments(t *testing.T) {
 	}, h.Parked)
 }
 
-func TestReloadConfirmsQueuedPromptsOnIdleSessions(t *testing.T) {
+func TestAReloadAsksNothingAboutQueuedPromptsTheDrainCarries(t *testing.T) {
 	t.Parallel()
 	f := newReloadFixture(t)
 	f.ws.queuedTotal = 2
 
-	f.pump(f.u.startReloadInstance())
-	require.True(t, f.u.dialog.ContainsDialog(dialog.ReloadConfirmID))
+	msgs := f.pump(f.u.startReloadInstance())
+
+	require.True(t, hasQuit(msgs))
 }
 
 func TestSetReloadHandoffRestoresParkedItems(t *testing.T) {
@@ -719,7 +757,7 @@ func TestHandoffSkipsParkedItemsThatWereOnlyFiles(t *testing.T) {
 	require.Equal(t, map[string][]reload.ParkedItem{"s": {{Text: "kept"}}}, handoffParked(parked))
 }
 
-func TestReloadCarriesPausedQueuedPromptsAsParked(t *testing.T) {
+func TestAReloadHandoffLeavesQueuedPromptsToTheDrain(t *testing.T) {
 	t.Parallel()
 	f := newReloadFixture(t)
 	f.u.queue.parked["sess-1"] = []agent.QueuedInput{{Text: "later"}}
@@ -729,16 +767,12 @@ func TestReloadCarriesPausedQueuedPromptsAsParked(t *testing.T) {
 		"other":  {{ID: "q2", Input: agent.QueuedInput{Text: "two"}}},
 	}
 
-	f.pump(f.u.startReloadInstance())
-	require.True(t, f.u.dialog.ContainsDialog(dialog.ReloadConfirmID))
-	msgs := f.press(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	msgs := f.pump(f.u.startReloadInstance())
+
 	require.True(t, hasQuit(msgs))
 	h, err := reload.Load(f.dir, f.u.ReloadRequest().HandoffPath)
 	require.NoError(t, err)
-	require.Equal(t, map[string][]reload.ParkedItem{
-		"sess-1": {{Text: "later"}, {Text: "one", Skills: []string{"go-style"}}},
-		"other":  {{Text: "two"}},
-	}, h.Parked)
+	require.Equal(t, map[string][]reload.ParkedItem{"sess-1": {{Text: "later"}}}, h.Parked, "only this window's parked items, which no drain carries")
 }
 
 func TestAReloadHandoffWithoutParkedItemsKeepsTheParkedItems(t *testing.T) {

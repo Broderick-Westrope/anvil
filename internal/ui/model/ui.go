@@ -412,9 +412,9 @@ type UI struct {
 	// is being checked or confirmed; reloadExe is the binary it checked.
 	reloading bool
 	reloadExe string
-	// reloadReopen admits background task calls again once a reload that
-	// interrupted them is abandoned.
-	reloadReopen func()
+	// reloadBuildID is the build ID of reloadExe that its preflight
+	// checked.
+	reloadBuildID string
 	// reloadOps is nil outside tests.
 	reloadOps *reloadOps
 	// pendingSends counts tracked send commands that haven't returned,

@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/agent"
@@ -23,15 +22,10 @@ import (
 const (
 	// reloadInstanceCommand is the builtin slash command name.
 	reloadInstanceCommand = "reload-instance"
-	// reloadPauseBudget is how long a reload waits for in-flight runs.
-	reloadPauseBudget = 2 * time.Second
-	// reloadInterruptBudget is how long a reload waits for interrupted
-	// background task calls to record their end.
-	reloadInterruptBudget = 3 * time.Second
-
-	reloadInProgressMsg = "Reload in progress"
-	reloadPendingMsg    = "Wait for the message to send"
-	hostRestartingMsg   = "Anvil is restarting"
+	reloadInProgressMsg   = "Reload in progress"
+	reloadPendingMsg      = "Wait for the message to send"
+	hostRestartingMsg     = "Anvil is restarting"
+	reloadDrainingMsg     = "Stopping turns after their step…"
 )
 
 // ReloadRequest asks the caller of the TUI to replace the process with Exe
@@ -61,6 +55,7 @@ type reloadOps struct {
 	// clientChanged reports whether the binary at exe isn't the one this
 	// attached window runs.
 	clientChanged func(exe string) bool
+	buildID       func(path string) (string, error)
 }
 
 func defaultReloadOps() *reloadOps {
@@ -72,6 +67,7 @@ func defaultReloadOps() *reloadOps {
 		handoffDir:    func() string { return reload.Dir(config.GlobalDataDir()) },
 		write:         reload.Write,
 		clientChanged: clientBinaryChanged,
+		buildID:       version.FileBuildID,
 	}
 }
 
@@ -88,19 +84,21 @@ type (
 	// whatever the command produced.
 	sendDoneMsg struct{ inner tea.Msg }
 
-	// reloadPreflightMsg reports the new binary's check.
+	// reloadPreflightMsg reports the new binary's check, and the build ID
+	// it checked.
 	reloadPreflightMsg struct {
 		exe     string
 		version string
+		buildID string
 		exeErr  error
 		err     error
 	}
-	// reloadPausedMsg reports the coordinator pause, and the reopen of the
-	// background task registry the reload closed before pausing.
+	// reloadPausedMsg reports the drain, and the resume that undoes it. A
+	// failed one has resumed already, and says why after refusal.
 	reloadPausedMsg struct {
-		resume func()
-		reopen func()
-		err    error
+		resume  func()
+		refusal string
+		err     error
 	}
 	// hostReloadedMsg reports the host's answer to instance.reload.
 	hostReloadedMsg struct{ err error }
@@ -211,15 +209,12 @@ func reportReloadError(prefix string, err error) tea.Cmd {
 	return util.CmdHandler(util.InfoMsg{Type: util.InfoTypeError, Msg: prefix + ": " + err.Error()})
 }
 
-// refuseReload abandons a reload that hasn't paused the agent, admitting
-// background task calls again if it had stopped them.
+// refuseReload abandons a reload that hasn't drained the agent, or has
+// resumed it.
 func (m *UI) refuseReload(cmd tea.Cmd) tea.Cmd {
 	m.reloading = false
 	m.reloadExe = ""
-	if m.reloadReopen != nil {
-		m.reloadReopen()
-		m.reloadReopen = nil
-	}
+	m.reloadBuildID = ""
 	return cmd
 }
 
@@ -257,16 +252,11 @@ func (m *UI) startReloadInstance() tea.Cmd {
 	case m.dialog.ContainsDialog(dialog.PermissionsID):
 		return m.refuseReload(util.ReportWarn("Answer the permission prompt before reloading"))
 	case m.com.Workspace.ReloadsHost():
-		// The host drains its own turns and carries its queue, so neither
-		// a running turn nor a send in flight holds the restart up.
 		return m.checkClientBinary()
-	// A tracked send stays pending for its whole turn, so check for a
-	// busy agent first to report the more useful reason.
-	case m.foregroundTurnRunning():
-		return m.refuseReload(util.ReportWarn("Agent is busy; wait for it or cancel it"))
-	case m.pendingSends > 0:
-		return m.refuseReload(util.ReportWarn(reloadPendingMsg))
 	}
+	// The drain stops running turns after their step and carries the
+	// queue, so neither a running turn nor a send in flight holds a reload
+	// up.
 	return tea.Sequence(util.ReportInfo("Checking new anvil binary…"), m.preflightReload())
 }
 
@@ -282,8 +272,12 @@ func (m *UI) preflightReload() tea.Cmd {
 		if err != nil {
 			return reloadPreflightMsg{exeErr: err}
 		}
+		id, err := ops.buildID(exe)
+		if err != nil {
+			return reloadPreflightMsg{exeErr: err}
+		}
 		v, err := ops.preflight(context.Background(), exe, workDir, dataDir)
-		return reloadPreflightMsg{exe: exe, version: v, err: err}
+		return reloadPreflightMsg{exe: exe, version: v, buildID: id, err: err}
 	}
 }
 
@@ -372,18 +366,17 @@ func (m *UI) handleReloadPreflight(msg reloadPreflightMsg) tea.Cmd {
 		return m.refuseReload(reportReloadError("New binary failed its check", msg.err))
 	}
 	m.reloadExe = msg.exe
+	m.reloadBuildID = msg.buildID
+	// The drain carries queued prompts and resumes turns and background
+	// calls, so a reload loses only shell jobs and files: the editor's
+	// attachments and those of parked items, which the handoff carries as
+	// text.
 	jobs := m.com.Workspace.RunningJobs()
-	tasks := m.runningBackgroundTasks()
 	hasAttachments := m.attachments.HasContent()
-	// The agent is idle, so prompts still queued are paused ones; the
-	// reload carries them across as parked, which keep their text but not
-	// their files.
-	queued := m.com.Workspace.AgentQueuedPromptsTotal()
-	parkedFiles := parkedAttachmentNames(m.reloadCarried())
-	if len(jobs) > 0 || len(tasks) > 0 || hasAttachments || queued > 0 || len(parkedFiles) > 0 {
+	parkedFiles := parkedAttachmentNames(m.queue.AllParked())
+	if len(jobs) > 0 || hasAttachments || len(parkedFiles) > 0 {
 		m.dialog.OpenDialog(dialog.NewReloadConfirm(m.com, msg.version, dialog.ReloadLosses{
-			Jobs: jobLabels(jobs), Tasks: backgroundTaskLabels(tasks, time.Now()), Attachments: hasAttachments,
-			Queued: queued, ParkedAttachments: parkedFiles,
+			Jobs: jobLabels(jobs), Attachments: hasAttachments, ParkedAttachments: parkedFiles,
 		}))
 		return nil
 	}
@@ -402,22 +395,6 @@ func parkedAttachmentNames(parked map[string][]agent.QueuedInput) []string {
 		}
 	}
 	return names
-}
-
-// reloadCarried is what a reload carries across as parked prompts: each
-// session's parked items, then its paused queued prompts in run order, so
-// a prompt kept by a cancel isn't lost to a reload.
-func (m *UI) reloadCarried() map[string][]agent.QueuedInput {
-	carried := make(map[string][]agent.QueuedInput)
-	for id, items := range m.queue.AllParked() {
-		carried[id] = slices.Clone(items)
-	}
-	for id, items := range m.com.Workspace.AgentQueuedItemsBySession() {
-		for _, item := range items {
-			carried[id] = append(carried[id], item.Input)
-		}
-	}
-	return carried
 }
 
 // handoffParked is the parked items as the reload handoff carries them.
@@ -470,33 +447,44 @@ func (m *UI) confirmReloadInstance() tea.Cmd {
 	if m.com.Workspace.ReloadsHost() {
 		return m.restartHost()
 	}
-	// A producer started before the freeze may still be running; its
-	// prompt would land in the editor after the draft is saved.
-	if m.pendingSends > 0 {
-		return m.refuseReload(util.ReportWarn(reloadPendingMsg))
-	}
+	return tea.Sequence(util.ReportInfo(reloadDrainingMsg), m.drainForReload())
+}
+
+// drainForReload drains this process, then checks the binary again if it
+// changed meanwhile: the reload execs only a binary that passed its
+// check, and resumes in place when the replacement fails it.
+func (m *UI) drainForReload() tea.Cmd {
 	ws := m.com.Workspace
-	pause := func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), reloadInterruptBudget)
-		reopen := ws.AgentInterruptBackgroundTasks(ctx)
-		cancel()
-		resume, err := ws.AgentPause(context.Background(), reloadPauseBudget)
-		return reloadPausedMsg{resume: resume, reopen: reopen, err: err}
+	ops := m.reloadOperations()
+	exe, checked := m.reloadExe, m.reloadBuildID
+	workDir := ws.WorkingDir()
+	var dataDir string
+	if cfg := m.com.Config(); cfg != nil && cfg.Options != nil {
+		dataDir = cfg.Options.ProjectDirectory
 	}
-	return tea.Sequence(util.ReportInfo("Waiting for agent to settle…"), pause)
+	return func() tea.Msg {
+		resume, err := ws.AgentDrain(context.Background())
+		if err != nil {
+			resume()
+			return reloadPausedMsg{refusal: "Couldn't stop for the reload", err: err}
+		}
+		if now, err := ops.buildID(exe); err != nil || now != checked {
+			if _, err := ops.preflight(context.Background(), exe, workDir, dataDir); err != nil {
+				resume()
+				return reloadPausedMsg{refusal: "New binary failed its check", err: err}
+			}
+		}
+		return reloadPausedMsg{resume: resume}
+	}
 }
 
 func (m *UI) handleReloadPaused(msg reloadPausedMsg) tea.Cmd {
-	m.reloadReopen = msg.reopen
 	if msg.err != nil {
-		if errors.Is(msg.err, agent.ErrBusy) {
-			return m.refuseReload(util.ReportWarn("Agent started a turn; try again when it's idle"))
-		}
-		return m.refuseReload(util.ReportError(msg.err))
+		return m.refuseReload(reportReloadError(msg.refusal, msg.err))
 	}
-	if !m.reloading || m.pendingSends > 0 {
+	if !m.reloading {
 		msg.resume()
-		return m.refuseReload(util.ReportWarn(reloadPendingMsg))
+		return nil
 	}
 
 	ws := m.com.Workspace
@@ -504,7 +492,7 @@ func (m *UI) handleReloadPaused(msg reloadPausedMsg) tea.Cmd {
 		Draft:       m.textarea.Value(),
 		YoloLevel:   ws.PermissionYoloLevel().String(),
 		FromVersion: version.Version,
-		Parked:      handoffParked(m.reloadCarried()),
+		Parked:      handoffParked(m.queue.AllParked()),
 	}
 	if m.hasSession() {
 		h.SessionID = m.session.ID
@@ -530,9 +518,8 @@ func (m *UI) handleReloadHandoffWritten(msg reloadHandoffWrittenMsg) tea.Cmd {
 		return m.refuseReload(reportReloadError(prefix, msg.err))
 	}
 	// A late producer may have put its prompt in the editor while the
-	// handoff was being written. A host's turn outlives this window, so a
-	// send it waits on doesn't hold the window's re-exec up.
-	if (m.pendingSends > 0 && !m.com.Workspace.ReloadsHost()) || m.textarea.Value() != msg.draft {
+	// handoff was being written.
+	if m.textarea.Value() != msg.draft {
 		msg.resume()
 		ops := m.reloadOperations()
 		path := msg.path
