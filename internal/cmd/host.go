@@ -45,7 +45,7 @@ func hostCommand(spawn hostSpawn) *exec.Cmd {
 	if spawn.debug {
 		args = append(args, "--debug")
 	}
-	c := exec.Command(spawn.executable, args...)
+	c := exec.CommandContext(context.Background(), spawn.executable, args...)
 	c.Dir = spawn.dir
 	for _, kv := range spawn.environ {
 		if !dropFromHost(kv) {
