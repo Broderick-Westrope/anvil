@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
@@ -26,6 +27,9 @@ type chiefHolder struct {
 	StartedAt  time.Time `json:"started_at"`
 	WorkingDir string    `json:"working_dir"`
 	HerdrPane  string    `json:"herdr_pane,omitempty"`
+	// ClientPanes are the Herdr panes of the clients attached to the chief
+	// host, most recently focused first.
+	ClientPanes []string `json:"client_panes,omitempty"`
 }
 
 // chiefLease is this process's hold on locks/chief.lock. The kernel drops
@@ -90,7 +94,12 @@ func describeChiefHolder(path string) string {
 		return "holder unknown"
 	}
 	where := fmt.Sprintf("pid %d, started %s, in %s", h.Pid, h.StartedAt.Format(hintTimeLayout), h.WorkingDir)
-	if h.HerdrPane != "" {
+	switch {
+	case len(h.ClientPanes) == 1:
+		where += ", attached in herdr pane " + h.ClientPanes[0]
+	case len(h.ClientPanes) > 1:
+		where += ", attached in herdr panes " + strings.Join(h.ClientPanes, ", ")
+	case h.HerdrPane != "":
 		where += ", herdr pane " + h.HerdrPane
 	}
 	return where

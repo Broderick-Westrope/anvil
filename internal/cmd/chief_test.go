@@ -30,6 +30,35 @@ func TestChiefLeaseRefusesASecondHolderNamingTheFirst(t *testing.T) {
 		"chief already running (pid 4242, started 2026-12-07 09:30:00 UTC, in /work, herdr pane w1:p2); switch to that window or quit it first")
 }
 
+func TestARefusedChiefNamesTheChiefHostsAttachedPanes(t *testing.T) {
+	t.Parallel()
+	started := time.Date(2026, 12, 7, 9, 30, 0, 0, time.UTC)
+	tests := map[string]struct {
+		panes []string
+		want  string
+	}{
+		"no client attached names the starting pane": {want: "herdr pane w1:p2"},
+		"one client":  {panes: []string{"w2:p1"}, want: "attached in herdr pane w2:p1"},
+		"two clients": {panes: []string{"w2:p1", "w3:p1"}, want: "attached in herdr panes w2:p1, w3:p1"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dataDir := t.TempDir()
+			lease, err := takeChiefLease(dataDir)
+			require.NoError(t, err)
+			t.Cleanup(lease.release)
+			require.NoError(t, lease.record(chiefHolder{
+				Pid: 4242, StartedAt: started, WorkingDir: "/work", HerdrPane: "w1:p2", ClientPanes: tc.panes,
+			}))
+
+			_, err = takeChiefLease(dataDir)
+			require.EqualError(t, err,
+				"chief already running (pid 4242, started 2026-12-07 09:30:00 UTC, in /work, "+tc.want+"); switch to that window or quit it first")
+		})
+	}
+}
+
 func TestChiefLeaseIsFreeAgainAfterRelease(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
