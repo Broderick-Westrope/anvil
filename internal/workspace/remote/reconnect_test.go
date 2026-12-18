@@ -24,6 +24,23 @@ func connected(t *testing.T, msgs <-chan tea.Msg) {
 	}
 }
 
+// reconnected waits until the stream says it is back, which it says once
+// it has claimed its presence and holds again.
+func reconnected(t *testing.T, msgs <-chan tea.Msg) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case m := <-msgs:
+			if c, ok := m.(remote.HostConnection); ok && c.State == remote.HostReconnected {
+				return
+			}
+		case <-deadline:
+			t.Fatal("the stream never reconnected")
+		}
+	}
+}
+
 func TestPresenceIsSentAgainWhenTheStreamReconnects(t *testing.T) {
 	t.Parallel()
 	f := newFakeServer(t)
@@ -46,16 +63,55 @@ func TestAnOpenQueueDialogHoldsTheQueueAgainWhenTheStreamReconnects(t *testing.T
 	f := newFakeServer(t)
 	f.result("queue.hold", map[string]any{"hold_id": "h1"})
 	w := attach(t, f)
-	connected(t, stream(t, w))
+	msgs := stream(t, w)
+	connected(t, msgs)
 	w.AgentSetQueueDialogOpen("s", true)
 	f.result("queue.hold", map[string]any{"hold_id": "h2"})
 
 	f.dropStreams()
 
-	require.Eventually(t, func() bool { return len(f.callsTo("queue.hold")) == 2 }, 5*time.Second, 10*time.Millisecond)
+	reconnected(t, msgs)
+	require.Len(t, f.callsTo("queue.hold"), 2)
 	require.Equal(t, map[string]any{"session_id": "s"}, f.callsTo("queue.hold")[1])
 	w.AgentSetQueueDialogOpen("s", false)
 	require.Equal(t, []map[string]any{{"hold_id": "h2"}}, f.callsTo("queue.release"))
+}
+
+func TestEveryOpenQueueDialogHoldsTheQueueAgainWhenTheStreamReconnects(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.result("queue.hold", map[string]any{"hold_id": "h1"})
+	w := attach(t, f)
+	msgs := stream(t, w)
+	connected(t, msgs)
+	w.AgentSetQueueDialogOpen("s1", true)
+	w.AgentSetQueueDialogOpen("s2", true)
+
+	f.dropStreams()
+
+	reconnected(t, msgs)
+	require.Equal(t, []map[string]any{{"session_id": "s1"}, {"session_id": "s2"}}, f.callsTo("queue.hold")[2:])
+}
+
+func TestAFailedReleaseOfAStaleReholdIsLogged(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.result("queue.hold", map[string]any{"hold_id": unique(t)})
+	w := attach(t, f)
+	msgs := stream(t, w)
+	connected(t, msgs)
+	w.AgentSetQueueDialogOpen("s", true)
+	stale := unique(t)
+	f.result("queue.hold", map[string]any{"hold_id": stale})
+	f.delay("queue.hold", 300*time.Millisecond)
+	f.fail("queue.release", "down")
+
+	f.dropStreams()
+	require.Eventually(t, func() bool { return len(f.callsTo("queue.hold")) == 2 }, 5*time.Second, 10*time.Millisecond)
+	w.AgentSetQueueDialogOpen("s", false)
+	reconnected(t, msgs)
+
+	require.Equal(t, []string{"Failed to release an attached queue hold"}, warnings("hold", stale))
 }
 
 func TestAQueueEditHoldsTheQueueAgainWhenTheStreamReconnects(t *testing.T) {
