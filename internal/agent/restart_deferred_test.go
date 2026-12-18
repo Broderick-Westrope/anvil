@@ -268,3 +268,60 @@ func TestAResumeWhoseLeafMovedDropsTheDeferredCalls(t *testing.T) {
 		require.NotEqual(t, msgs[len(msgs)-1].ID, m.ParentMessageID, "nothing forks the branch at the old leaf")
 	}
 }
+
+func TestAResumeEndsTheTurnWhenTheReaskedPromptIsDenied(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithOrchestratorTools("write"))
+	sessionID := newParent(t, f)
+	ends := observeTurnEnds(f)
+	f.Provider.Enqueue(branchfixture.Response{ToolName: "write", ToolInput: `{"file_path":"out.txt","content":"hi\n"}`})
+	ticket, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "write it", agent.QueuedInput{Text: "write it"})
+	require.NoError(t, err)
+	first := waitForPrompt(t, f, "")
+	drained := startDrain(t, f, sessionID, 2*time.Minute)
+	require.ErrorIs(t, ends.wait(t, ticket.TurnID).Err, agent.ErrRestarting)
+	require.NoError(t, <-drained)
+
+	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
+	again := waitForPrompt(t, f, first.ID)
+	require.True(t, f.Permissions.(permission.Answerer).Answer(again.ID, "", false, ""))
+	require.Eventually(t, func() bool {
+		return len(f.Provider.Requests()) == 2 && !f.Coordinator.IsSessionBusy(sessionID)
+	}, 10*time.Second, 5*time.Millisecond)
+
+	require.NotContains(t, f.Provider.Requests()[1].Body, "Anvil restarted for an update", "a denial ends the turn")
+	results := toolResults(t, f, sessionID)
+	require.Len(t, results, 1)
+	require.True(t, results[0].IsError)
+	require.Contains(t, results[0].Content, "Permission denied")
+}
+
+func TestAResumeAnswersADeferredCallButEndsTheTurnASiblingStopped(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithOrchestratorTools("write", "view"),
+		branchfixture.WithPreToolUseHook(config.HookConfig{Matcher: "^view$", Command: `echo '{"halt":true,"reason":"stop here"}'`}))
+	sessionID := newParent(t, f)
+	ends := observeTurnEnds(f)
+	f.Provider.Enqueue(branchfixture.Response{Tools: []branchfixture.ToolUse{
+		{Name: "view", Input: `{"file_path":"a.txt"}`},
+		{Name: "write", Input: `{"file_path":"out.txt","content":"hi\n"}`},
+	}})
+	ticket, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "go", agent.QueuedInput{Text: "go"})
+	require.NoError(t, err)
+	first := waitForPrompt(t, f, "")
+	drained := startDrain(t, f, sessionID, 2*time.Minute)
+	require.ErrorIs(t, ends.wait(t, ticket.TurnID).Err, agent.ErrRestarting, "the deferred call keeps a marker")
+	require.NoError(t, <-drained)
+	require.Len(t, markers(t, f), 1)
+
+	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
+	again := waitForPrompt(t, f, first.ID)
+	require.True(t, f.Permissions.(permission.Answerer).Answer(again.ID, "", true, ""))
+	require.Eventually(t, func() bool {
+		return len(f.Provider.Requests()) == 2 && !f.Coordinator.IsSessionBusy(sessionID)
+	}, 10*time.Second, 5*time.Millisecond)
+
+	require.NotContains(t, f.Provider.Requests()[1].Body, "Anvil restarted for an update")
+	results := toolResults(t, f, sessionID)
+	require.Len(t, results, 2)
+	require.Equal(t, "tool_local_2", results[1].ToolCallID)
+	require.False(t, results[1].IsError, results[1].Content)
+}
