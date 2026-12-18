@@ -66,11 +66,8 @@ func (r *hostRestart) check(ctx context.Context) (exe, checked string, err error
 
 func (r *hostRestart) run(exe, checked string) {
 	r.setState(api.HostRestarting)
-	if err := r.drain(r.ctx); err != nil {
-		slog.Warn("The restart's drain didn't carry everything", "error", err)
-	}
-	var failed error
-	if now, err := r.buildID(exe); err != nil || now != checked {
+	failed := r.drain(r.ctx)
+	if now, err := r.buildID(exe); failed == nil && (err != nil || now != checked) {
 		var rechecked string
 		if _, rechecked, failed = r.check(r.ctx); failed == nil {
 			checked = rechecked
@@ -82,7 +79,7 @@ func (r *hostRestart) run(exe, checked string) {
 	case r.stopped:
 		r.running.Store(false)
 	case failed != nil:
-		slog.Error("The binary changed during the restart and fails its check; resuming in place", "error", failed)
+		slog.Error("The restart can't go ahead; resuming in place", "error", failed)
 		if err := r.resume(r.ctx); err != nil {
 			slog.Error("Failed to resume after an abandoned restart", "error", err)
 		}

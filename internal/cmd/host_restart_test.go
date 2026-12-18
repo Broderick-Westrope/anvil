@@ -20,6 +20,7 @@ type fakeRestartHost struct {
 	drained    bool
 	resumed    bool
 	cantHost   bool
+	drainErr   error
 }
 
 func (f *fakeRestartHost) restart() *hostRestart {
@@ -46,7 +47,7 @@ func (f *fakeRestartHost) restart() *hostRestart {
 			}
 			return nil
 		},
-		drain:    func(context.Context) error { f.drained = true; return nil },
+		drain:    func(context.Context) error { f.drained = true; return f.drainErr },
 		resume:   func(context.Context) error { f.resumed = true; return nil },
 		setState: func(s api.HostState) { f.states = append(f.states, s) },
 		ready:    make(chan restartTarget, 1),
@@ -121,6 +122,19 @@ func TestAHostRestartWhoseReplacedBinaryFailsResumesInPlace(t *testing.T) {
 
 	require.Eventually(t, func() bool { return r.idle() }, 5*time.Second, time.Millisecond)
 	require.True(t, f.resumed, "the host resumes its own markers and stays up")
+	require.Equal(t, []api.HostState{api.HostRestarting, api.HostReady}, f.states)
+	require.Empty(t, r.ready)
+}
+
+func TestAHostRestartWhoseDrainCantCarryEverythingResumesInPlace(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2"}, drainErr: errors.New("carry prompts: disk full")}
+	r := f.restart()
+
+	require.NoError(t, r.start(t.Context()))
+
+	require.Eventually(t, func() bool { return r.idle() }, 5*time.Second, time.Millisecond)
+	require.True(t, f.resumed, "what the drain couldn't carry stays in this host")
 	require.Equal(t, []api.HostState{api.HostRestarting, api.HostReady}, f.states)
 	require.Empty(t, r.ready)
 }
