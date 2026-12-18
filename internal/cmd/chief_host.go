@@ -1,5 +1,17 @@
 package cmd
 
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
+)
+
 // chiefSpawn is what a client passes to the chief host it starts.
 type chiefSpawn struct {
 	fresh bool
@@ -23,3 +35,55 @@ func (s chiefSpawn) serveArgs() []string {
 	}
 	return args
 }
+
+// ensureChiefHost returns the endpoint of the chief host, starting one
+// when no process holds the chief lease.
+func ensureChiefHost(ctx context.Context, spawn hostSpawn) (api.Endpoint, error) {
+	dataDir := config.GlobalDataDir()
+	runDir := apiserver.RunDir(dataDir)
+	logPath := filepath.Join(runDir, hosts.ChiefKey+".start.log")
+	var refused error
+	ep, err := hosts.Ensure(ctx, hosts.EnsureOptions{
+		RunDir:   runDir,
+		Key:      hosts.ChiefKey,
+		LockPath: hosts.ChiefLock(dataDir),
+		Timeout:  hostStartTimeout,
+		Start: func() (hosts.Started, error) {
+			return startHost(spawn, logPath)
+		},
+		Verify: func(ep api.Endpoint, ready bool) error {
+			refused = vetChiefHost(dataDir, spawn, ep, ready)
+			return refused
+		},
+	})
+	if refused != nil {
+		return api.Endpoint{}, refused
+	}
+	if err != nil {
+		return api.Endpoint{}, fmt.Errorf("reach the chief host (log: %s): %w", logPath, err)
+	}
+	return ep, nil
+}
+
+// vetChiefHost refuses a chief lease this client can't attach to: one held
+// by a process that isn't a ready chief host of this executable, such as an
+// old standalone anvil --chief, and a running chief host --fresh or --cwd
+// would have to change.
+func vetChiefHost(dataDir string, spawn hostSpawn, ep api.Endpoint, ready bool) error {
+	holderPath := filepath.Join(dataDir, "chief.json")
+	holder, _ := readChiefHolder(holderPath)
+	if !ready || ep.Executable != spawn.executable || ep.PID != holder.Pid {
+		return chiefRunning(holderPath)
+	}
+	if spawn.chief.fresh {
+		return errors.New("can't start a fresh chief while the chief host runs; stop it first with " + stopChiefHost)
+	}
+	if spawn.chief.moveTo != "" && spawn.chief.moveTo != ep.WorkingDir {
+		return fmt.Errorf("can't move the chief to %s while the chief host runs in %s; stop it first with %s",
+			spawn.chief.moveTo, ep.WorkingDir, stopChiefHost)
+	}
+	return nil
+}
+
+// stopChiefHost is the command that stops the chief host.
+const stopChiefHost = "anvil hosts stop chief"

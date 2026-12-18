@@ -46,7 +46,7 @@ func takeChiefLease(dataDir string) (*chiefLease, error) {
 	}
 	release, err := lock.TryFile(lockPath)
 	if errors.Is(err, lock.ErrContended) {
-		return nil, fmt.Errorf("%w (%s); switch to that window or quit it first", errChiefRunning, describeChiefHolder(holderPath))
+		return nil, chiefRunning(holderPath)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("take chief lease: %w", err)
@@ -67,10 +67,26 @@ func (l *chiefLease) record(h chiefHolder) error {
 	return nil
 }
 
-func describeChiefHolder(path string) string {
+// chiefRunning is the refusal of a second chief, naming the holder recorded
+// at holderPath.
+func chiefRunning(holderPath string) error {
+	return fmt.Errorf("%w (%s); switch to that window or quit it first", errChiefRunning, describeChiefHolder(holderPath))
+}
+
+// readChiefHolder reads the holder recorded at path, reporting false when
+// there is no usable record.
+func readChiefHolder(path string) (chiefHolder, bool) {
 	var h chiefHolder
 	data, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(data, &h) != nil || h.Pid == 0 {
+		return chiefHolder{}, false
+	}
+	return h, true
+}
+
+func describeChiefHolder(path string) string {
+	h, ok := readChiefHolder(path)
+	if !ok {
 		return "holder unknown"
 	}
 	where := fmt.Sprintf("pid %d, started %s, in %s", h.Pid, h.StartedAt.Format(hintTimeLayout), h.WorkingDir)
