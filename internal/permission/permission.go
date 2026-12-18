@@ -143,7 +143,7 @@ type PermissionRequest struct {
 	Review *ReviewSummary `json:"review,omitempty"`
 }
 
-// PendingPermission identifies the prompt waiting for a human decision.
+// PendingPermission identifies a prompt waiting for a human decision.
 type PendingPermission struct {
 	ID         string
 	SessionID  string
@@ -166,9 +166,8 @@ type Service interface {
 	YoloLevel() config.YoloLevel
 	SubscribeNotifications(ctx context.Context) <-chan pubsub.Event[PermissionNotification]
 
-	// PendingRequest returns the permission prompt currently waiting for a
-	// human decision, if any. Requests are serialised, so at most one is
-	// pending at a time.
+	// PendingRequest returns the oldest permission prompt waiting for a
+	// human decision, if any. Each session tree has at most one waiting.
 	PendingRequest() (PendingPermission, bool)
 
 	// GrantSession adds an ephemeral permission rule for this session.
@@ -293,6 +292,13 @@ func (s *permissionService) takeActive(id string) (PermissionRequest, bool) {
 	req := *s.active[i]
 	s.active = slices.Delete(s.active, i, i+1)
 	return req, true
+}
+
+// PendingLister lists every prompt waiting for a person, since prompts in
+// different session trees wait at once.
+type PendingLister interface {
+	// PendingRequests returns the waiting prompts, oldest first.
+	PendingRequests() []PendingPermission
 }
 
 // Answerer resolves a pending prompt for whichever client answers first.
@@ -667,6 +673,16 @@ func (s *permissionService) PendingRequest() (PendingPermission, bool) {
 		ToolCallID: oldest.ToolCallID,
 		ToolName:   oldest.ToolName,
 	}, true
+}
+
+func (s *permissionService) PendingRequests() []PendingPermission {
+	s.activeRequestMu.Lock()
+	defer s.activeRequestMu.Unlock()
+	var out []PendingPermission
+	for _, p := range s.active {
+		out = append(out, PendingPermission{ID: p.ID, SessionID: p.SessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName})
+	}
+	return out
 }
 
 func (s *permissionService) SetYoloLevel(level config.YoloLevel) {

@@ -66,3 +66,40 @@ func TestPromptsInOneSessionTreeWaitInTurn(t *testing.T) {
 	service.Grant(second)
 	wait(t, &wg)
 }
+
+func TestAnsweringAPromptByIDLeavesOtherTreesPromptsWaiting(t *testing.T) {
+	t.Parallel()
+
+	service := NewPermissionService("/tmp", config.YoloOff, nil, nil).(*permissionService)
+	events := service.Subscribe(t.Context())
+
+	var wg sync.WaitGroup
+	results := make(chan string, 2)
+	request := func(sessionID string) {
+		res, err := service.Request(t.Context(), promptRequest(sessionID, "tc-"+sessionID))
+		if err == nil && res.Granted {
+			results <- sessionID
+		}
+	}
+	wg.Go(func() { request("a") })
+	first := recv(t, events).Payload
+	wg.Go(func() { request("b") })
+	second := recv(t, events).Payload
+
+	require.Equal(t, []PendingPermission{
+		{ID: first.ID, SessionID: "a", ToolCallID: "tc-a", ToolName: "bash"},
+		{ID: second.ID, SessionID: "b", ToolCallID: "tc-b", ToolName: "bash"},
+	}, service.PendingRequests(), "pending prompts are listed oldest first")
+
+	require.True(t, service.Answer(second.ID, "", true, ""))
+	require.Equal(t, "b", recv(t, results))
+	oldest, ok := service.PendingRequest()
+	require.True(t, ok)
+	require.Equal(t, first.ID, oldest.ID)
+	require.Len(t, service.PendingRequests(), 1)
+
+	require.True(t, service.Answer(first.ID, "", true, ""))
+	require.Equal(t, "a", recv(t, results))
+	require.Empty(t, service.PendingRequests())
+	wait(t, &wg)
+}
