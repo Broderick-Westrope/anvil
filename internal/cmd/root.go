@@ -248,7 +248,7 @@ anvil --chief --cwd /path/to/dir
 				deps.instanceID = appWs.App().InstanceID()
 				deps.keepInstance = appWs.App().KeepInstance
 			}
-			deps.standalone = hostsEnabled(false)
+			deps.stayStandalone = hostsEnabled(false)
 			return finishReload(req, deps)
 		}
 		printResumeHint(cmd.OutOrStdout(), finalUI.SessionID(), finalUI.SessionTitle(), chief.chief, time.Now())

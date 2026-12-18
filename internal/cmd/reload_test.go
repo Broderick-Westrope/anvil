@@ -343,7 +343,7 @@ func TestFinishReloadKeepsAStandaloneWindowStandaloneWhereHostsAreOn(t *testing.
 	t.Parallel()
 	r := &reloadRecorder{}
 	deps := r.deps()
-	deps.standalone = true
+	deps.stayStandalone = true
 
 	require.NoError(t, finishReload(testReloadRequest(), deps))
 

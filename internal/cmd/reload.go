@@ -28,17 +28,17 @@ type reloadDeps struct {
 	cleanup func()
 	// releaseChief, set in a chief window, releases the chief lease, which
 	// the new process takes before this one exits on Windows.
-	releaseChief func()
-	passChief    func() (uintptr, error)
-	instanceID   string
-	keepInstance func()
-	standalone   bool
-	exec         func(exe string, args, env []string) error
-	workDir      string
-	dataDir      string
-	debug        bool
-	chief        bool
-	now          func() time.Time
+	releaseChief   func()
+	passChief      func() (uintptr, error)
+	instanceID     string
+	keepInstance   func()
+	stayStandalone bool
+	exec           func(exe string, args, env []string) error
+	workDir        string
+	dataDir        string
+	debug          bool
+	chief          bool
+	now            func() time.Time
 }
 
 // hintTimeLayout stamps the resume instructions printed on exit, so a
@@ -61,7 +61,7 @@ func finishReload(req *ui.ReloadRequest, deps reloadDeps) error {
 		Yolo:      req.Yolo,
 		Chief:     deps.chief,
 	})
-	if deps.standalone {
+	if deps.stayStandalone {
 		args = append(args, "--standalone")
 	}
 	// The trailing blank line separates this block from whatever the next
