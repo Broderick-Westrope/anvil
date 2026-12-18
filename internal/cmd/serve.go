@@ -127,6 +127,16 @@ chief session's directory.`,
 		slog.Info("Serving as the host", "dir", dir, "key", key, "socket", l.Endpoint.Socket)
 		resumeHost(ctx, a, dir, passed.InstanceID != "")
 		releaseIdleMemory(ctx)
+		go func() {
+			polls := time.NewTicker(hosts.UpdatePoll)
+			defer polls.Stop()
+			checks := time.NewTicker(hosts.UpdateCheck)
+			defer checks.Stop()
+			w := hostUpdateWatch(exe, version.BuildID(), restart, a.BusyForRestart, srv.SetUpdateReady, srv.LastInput)
+			w.Polls = polls.C
+			w.Checks = checks.C
+			w.Run(ctx)
+		}()
 		watched := make(chan hosts.StopReason, 1)
 		go func() {
 			ticker := time.NewTicker(hosts.WatchInterval)
