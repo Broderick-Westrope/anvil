@@ -235,6 +235,10 @@ func (m *mockSessionService) EndBackgroundSubagentCall(context.Context, string, 
 	return false, nil
 }
 
+func (m *mockSessionService) TakeOverBackgroundSubagentCall(context.Context, string, string, session.SubagentCall) (bool, error) {
+	return false, nil
+}
+
 func (m *mockSessionService) ClaimSubagentNotices(context.Context, *sql.Tx, []string, time.Time) ([]string, error) {
 	return nil, nil
 }
