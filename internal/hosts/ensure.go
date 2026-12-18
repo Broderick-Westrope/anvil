@@ -93,7 +93,13 @@ func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
 		if ok {
 			return ep, nil
 		}
-		return waitReady(ctx, opts, nil)
+		if ep, err = waitReady(ctx, opts, nil); err != nil {
+			return api.Endpoint{}, err
+		}
+		if err := verify(opts, ep, true); err != nil {
+			return api.Endpoint{}, err
+		}
+		return ep, nil
 	}
 	if opts.Start == nil {
 		return api.Endpoint{}, ErrNoHost

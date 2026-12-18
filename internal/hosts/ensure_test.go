@@ -342,3 +342,21 @@ func TestEnsureWaitsForAStoppingHostLongerThanItsStartTimeout(t *testing.T) {
 
 	require.NoError(t, err)
 }
+
+func TestEnsureRefusesAHostThatBecomesReadyInAReplacedDirectory(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	dir := t.TempDir()
+	held, err := hosts.Claim(runDir, "k")
+	require.NoError(t, err)
+	t.Cleanup(held.Release)
+	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "k", State: api.HostStarting}))
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		_ = hosts.WriteEndpoint(runDir, api.Endpoint{Key: "k", Socket: "/sock", State: api.HostReady, DirID: "1:2"})
+	}()
+
+	_, err = hosts.Ensure(context.Background(), hosts.EnsureOptions{RunDir: runDir, Key: "k", Dir: dir, Timeout: 2 * time.Second})
+
+	require.ErrorIs(t, err, hosts.ErrDirGone)
+}
