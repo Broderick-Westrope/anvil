@@ -124,6 +124,9 @@ func runChiefHostClient(cmd *cobra.Command, f chiefFlags) error {
 	}
 	spawn := chiefSpawn{fresh: f.fresh, herdrPane: os.Getenv("HERDR_PANE_ID")}
 	if f.cwd != "" {
+		if info, err := os.Stat(f.cwd); err != nil || !info.IsDir() {
+			return fmt.Errorf("can't move the chief to %s: not a directory", f.cwd)
+		}
 		if spawn.moveTo, err = hostDir(f.cwd); err != nil {
 			return err
 		}
