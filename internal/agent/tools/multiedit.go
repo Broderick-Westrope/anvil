@@ -59,7 +59,9 @@ func NewMultiEditTool(
 	permissions permission.Service,
 	filetracker filetracker.Service,
 	workingDir string,
+	opts ...FileToolOption,
 ) fantasy.AgentTool {
+	o := newFileToolOptions(opts)
 	return fantasy.NewAgentTool(
 		MultiEditToolName,
 		multieditDescription,
@@ -82,7 +84,7 @@ func NewMultiEditTool(
 			var response fantasy.ToolResponse
 			var err error
 
-			editCtx := editContext{ctx, permissions, filetracker, workingDir}
+			editCtx := editContext{ctx, permissions, filetracker, workingDir, o}
 			// Handle file creation case (first edit has empty old_string)
 			if len(params.Edits) > 0 && params.Edits[0].OldString == "" {
 				response, err = processMultiEditWithCreation(editCtx, params, call)
@@ -156,6 +158,9 @@ func processMultiEditWithCreation(edit editContext, params MultiEditParams, call
 		return fantasy.ToolResponse{}, fmt.Errorf("failed to access file: %w", err)
 	}
 
+	if refusal, refused := edit.opts.refuseGoneDir(); refused {
+		return refusal, nil
+	}
 	// Create parent directories
 	dir := filepath.Dir(params.FilePath)
 	if err := os.MkdirAll(dir, 0o755); err != nil {

@@ -48,6 +48,7 @@ type editContext struct {
 	permissions permission.Service
 	filetracker filetracker.Service
 	workingDir  string
+	opts        fileToolOptions
 }
 
 func NewEditTool(
@@ -55,7 +56,9 @@ func NewEditTool(
 	permissions permission.Service,
 	filetracker filetracker.Service,
 	workingDir string,
+	opts ...FileToolOption,
 ) fantasy.AgentTool {
+	o := newFileToolOptions(opts)
 	return fantasy.NewAgentTool(
 		EditToolName,
 		editDescription,
@@ -69,7 +72,7 @@ func NewEditTool(
 			var response fantasy.ToolResponse
 			var err error
 
-			editCtx := editContext{ctx, permissions, filetracker, workingDir}
+			editCtx := editContext{ctx, permissions, filetracker, workingDir, o}
 
 			if params.OldString == "" {
 				response, err = createNewFile(editCtx, params.FilePath, params.NewString, call)
@@ -109,6 +112,9 @@ func createNewFile(edit editContext, filePath, content string, call fantasy.Tool
 		return fantasy.ToolResponse{}, fmt.Errorf("failed to access file: %w", err)
 	}
 
+	if refusal, refused := edit.opts.refuseGoneDir(); refused {
+		return refusal, nil
+	}
 	dir := filepath.Dir(filePath)
 	if err = os.MkdirAll(dir, 0o755); err != nil {
 		return fantasy.ToolResponse{}, fmt.Errorf("failed to create parent directories: %w", err)
