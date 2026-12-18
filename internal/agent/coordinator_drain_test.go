@@ -385,3 +385,24 @@ func TestADrainAfterAResumeDrainsAgain(t *testing.T) {
 
 	require.Equal(t, 2, starts)
 }
+
+func TestATurnWhoseResumeMarkerCantBeSavedEndsAsAFailure(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()))
+	sessionID := newParent(t, f)
+	_, err := f.Conn.ExecContext(f.Context, "DROP TABLE resume_markers")
+	require.NoError(t, err)
+	ends := observeTurnEnds(f)
+	started, release := make(chan struct{}), make(chan struct{})
+	f.Provider.Enqueue(branchfixture.Response{ToolName: "todos", ToolInput: todosInput, Started: started, Release: release})
+	ticket, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "plan it", agent.QueuedInput{Text: "plan it"})
+	require.NoError(t, err)
+	<-started
+
+	drained := startDrain(t, f, sessionID, 2*time.Minute)
+	close(release)
+
+	end := ends.wait(t, ticket.TurnID)
+	require.NotErrorIs(t, end.Err, agent.ErrRestarting, "a lost resume is a failure the user hears about")
+	require.ErrorContains(t, end.Err, "save resume marker")
+	<-drained
+}

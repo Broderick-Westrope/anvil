@@ -103,7 +103,7 @@ func (a *sessionAgent) stopForRestart(ctx context.Context, t *turn) error {
 		m.ContinuesUserTurn = owner.continuesUserTurn
 	}
 	if err := a.restarts.store.SaveMarker(context.WithoutCancel(ctx), m); err != nil {
-		slog.Error("Failed to save a stopped turn's resume marker", "session", m.SessionID, "error", err)
+		return fmt.Errorf("keep the turn a restart stopped, so it won't resume: %w", err)
 	}
 	if len(m.DeferredCalls) == 0 {
 		return ErrRestarting
