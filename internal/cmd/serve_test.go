@@ -1,0 +1,167 @@
+package cmd
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/Broderick-Westrope/anvil/internal/db"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
+)
+
+// newServeTestCommand is a command with serve's flags parsed from args,
+// against a global data directory of its own. claimHost changes directory,
+// so the test's directory is restored afterwards.
+func newServeTestCommand(t *testing.T, globalData string, args ...string) *cobra.Command {
+	t.Helper()
+	t.Setenv("ANVIL_GLOBAL_DATA", globalData)
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	t.Chdir(wd)
+	c := &cobra.Command{}
+	c.Flags().String("cwd", "", "")
+	c.Flags().String("data-dir", "", "")
+	c.Flags().Bool("chief", false, "")
+	c.Flags().Bool("fresh", false, "")
+	c.Flags().String("herdr-pane", "", "")
+	require.NoError(t, c.ParseFlags(args))
+	c.SetContext(t.Context())
+	return c
+}
+
+// markChief marks a new chief session in dir.
+func markChief(t *testing.T, dir string) session.Session {
+	t.Helper()
+	conn, err := db.ConnectGlobal(t.Context())
+	require.NoError(t, err)
+	sess, err := session.NewService(db.New(conn), conn).CreateChiefSession(t.Context(), chiefTitle, dir)
+	require.NoError(t, err)
+	require.NoError(t, db.ReleaseGlobal())
+	return sess
+}
+
+func realDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	return dir
+}
+
+func TestTheChiefHostClaimsTheChiefLeaseAndMovesToTheChiefsDirectory(t *testing.T) {
+	globalData := t.TempDir()
+	runDir := filepath.Join(globalData, "run")
+	c := newServeTestCommand(t, globalData, "--chief", "--herdr-pane", "w1:p2")
+	chiefDir := realDir(t)
+	chief := markChief(t, chiefDir)
+
+	claim, err := claimHost(c, runDir, "/bin/anvil")
+
+	require.NoError(t, err)
+	t.Cleanup(claim.release)
+	require.Equal(t, hostClaim{key: hosts.ChiefKey, dir: chiefDir, chiefSessionID: chief.ID}, hostClaim{key: claim.key, dir: claim.dir, chiefSessionID: claim.chiefSessionID})
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	require.Equal(t, chiefDir, wd)
+	_, err = takeChiefLease(globalData)
+	require.ErrorIs(t, err, errChiefRunning)
+	require.ErrorContains(t, err, "herdr pane w1:p2")
+	require.False(t, hosts.Running(runDir, hosts.ChiefKey), "the chief lease is the chief host's lock")
+}
+
+func TestTheChiefHostMovesTheChiefToCwd(t *testing.T) {
+	globalData := t.TempDir()
+	newDir := realDir(t)
+	c := newServeTestCommand(t, globalData, "--chief", "--cwd", newDir)
+	chief := markChief(t, realDir(t))
+
+	claim, err := claimHost(c, filepath.Join(globalData, "run"), "/bin/anvil")
+
+	require.NoError(t, err)
+	t.Cleanup(claim.release)
+	require.Equal(t, newDir, claim.dir)
+	require.Equal(t, chief.ID, claim.chiefSessionID)
+}
+
+func TestTheChiefHostStartsAFreshChief(t *testing.T) {
+	globalData := t.TempDir()
+	c := newServeTestCommand(t, globalData, "--chief", "--fresh")
+	old := markChief(t, realDir(t))
+
+	claim, err := claimHost(c, filepath.Join(globalData, "run"), "/bin/anvil")
+
+	require.NoError(t, err)
+	t.Cleanup(claim.release)
+	require.NotEmpty(t, claim.chiefSessionID)
+	require.NotEqual(t, old.ID, claim.chiefSessionID)
+}
+
+func TestTheChiefHostRefusesWhatItCantStart(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "gone")
+	tests := map[string]struct {
+		args  []string
+		setup func(t *testing.T, globalData string)
+		want  string
+	}{
+		"--fresh without --chief": {args: []string{"--fresh"}, want: "using --fresh requires --chief"},
+		"a held chief lease": {
+			args: []string{"--chief"},
+			setup: func(t *testing.T, globalData string) {
+				lease, err := takeChiefLease(globalData)
+				require.NoError(t, err)
+				t.Cleanup(lease.release)
+			},
+			want: errChiefRunning.Error(),
+		},
+		"a chief whose directory is gone": {
+			args:  []string{"--chief"},
+			setup: func(t *testing.T, _ string) { markChief(t, gone) },
+			want:  "anvil --chief --cwd <dir>",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			globalData := t.TempDir()
+			c := newServeTestCommand(t, globalData, tc.args...)
+			if tc.setup != nil {
+				tc.setup(t, globalData)
+			}
+
+			_, err := claimHost(c, filepath.Join(globalData, "run"), "/bin/anvil")
+
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+func TestAChiefHostThatCantStartDropsTheLease(t *testing.T) {
+	globalData := t.TempDir()
+	c := newServeTestCommand(t, globalData, "--chief")
+	markChief(t, filepath.Join(t.TempDir(), "gone"))
+
+	_, err := claimHost(c, filepath.Join(globalData, "run"), "/bin/anvil")
+
+	require.Error(t, err)
+	lease, err := takeChiefLease(globalData)
+	require.NoError(t, err)
+	lease.release()
+}
+
+func TestAPlainHostClaimsTheLockForItsDirectory(t *testing.T) {
+	globalData := t.TempDir()
+	runDir := filepath.Join(globalData, "run")
+	dir := realDir(t)
+	c := newServeTestCommand(t, globalData, "--cwd", dir)
+
+	claim, err := claimHost(c, runDir, "/bin/anvil")
+
+	require.NoError(t, err)
+	t.Cleanup(claim.release)
+	key := hosts.Key("/bin/anvil", "", dir)
+	require.Equal(t, key, claim.key)
+	require.Equal(t, dir, claim.dir)
+	require.Empty(t, claim.chiefSessionID)
+	require.True(t, hosts.Running(runDir, key))
+}

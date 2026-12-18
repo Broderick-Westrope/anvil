@@ -25,17 +25,11 @@ var serveCmd = &cobra.Command{
 	Short: "Run the headless host for a working directory",
 	Long: `Run every session of one working directory in this process, with no TUI,
 serving them over the anvil serve contract. A bare anvil starts one when
-ANVIL_HOSTS=1 and attaches to it; there is rarely a reason to run it by hand.`,
+ANVIL_HOSTS=1 and attaches to it; there is rarely a reason to run it by hand.
+With --chief it runs the chief host instead, holding the chief lease, in the
+chief session's directory.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		cwd, err := ResolveCwd(cmd)
-		if err != nil {
-			return err
-		}
-		dir, err := hostDir(cwd)
-		if err != nil {
-			return err
-		}
 		exe, err := hostExecutable()
 		if err != nil {
 			return err
@@ -43,14 +37,14 @@ ANVIL_HOSTS=1 and attaches to it; there is rarely a reason to run it by hand.`,
 		if strings.Contains(exe, string(filepath.Separator)+"go-build") {
 			return errors.New("a host can't run from a go run build; run standalone instead")
 		}
-		dataDir := absDataDir(cmd)
 		runDir := apiserver.RunDir(config.GlobalDataDir())
-		key := hosts.Key(exe, dataDir, dir)
-		release, err := hosts.Claim(runDir, key)
+		claim, err := claimHost(cmd, runDir, exe)
 		if err != nil {
-			return fmt.Errorf("claim host %s for %s: %w", key, dir, err)
+			return err
 		}
-		defer release()
+		defer claim.release()
+		key := claim.key
+		dir := claim.dir
 		token, _ := jobstore.StartToken(os.Getpid())
 		if err := hosts.WriteEndpoint(runDir, api.Endpoint{
 			PID: os.Getpid(), Key: key, Executable: exe, StartToken: token,
@@ -60,7 +54,7 @@ ANVIL_HOSTS=1 and attaches to it; there is rarely a reason to run it by hand.`,
 		}
 		defer hosts.RemoveEndpoint(runDir, key)
 
-		ws, cleanup, err := setupLocalWorkspace(cmd, false, "")
+		ws, cleanup, err := setupLocalWorkspace(cmd, false, claim.chiefSessionID)
 		if err != nil {
 			return err
 		}
@@ -84,4 +78,66 @@ ANVIL_HOSTS=1 and attaches to it; there is rarely a reason to run it by hand.`,
 		slog.Info("Stopping the host", "dir", dir)
 		return l.Close()
 	},
+}
+
+// hostClaim is a host's hold on its host lock: the chief lease for the
+// chief host, run/host-<key>.lock for a plain one.
+type hostClaim struct {
+	key, dir       string
+	chiefSessionID string
+	release        func()
+}
+
+// claimHost takes the host lock and changes to the host's directory. The
+// chief host takes the chief lease before resolving the chief session, and
+// its --cwd moves that session rather than naming the host's directory.
+func claimHost(cmd *cobra.Command, runDir, exe string) (hostClaim, error) {
+	f := chiefFlags{}
+	f.chief, _ = cmd.Flags().GetBool("chief")
+	f.fresh, _ = cmd.Flags().GetBool("fresh")
+	if err := f.validate(); err != nil {
+		return hostClaim{}, err
+	}
+	if f.chief {
+		return claimChiefHost(cmd, f)
+	}
+	cwd, err := ResolveCwd(cmd)
+	if err != nil {
+		return hostClaim{}, err
+	}
+	dir, err := hostDir(cwd)
+	if err != nil {
+		return hostClaim{}, err
+	}
+	key := hosts.Key(exe, absDataDir(cmd), dir)
+	release, err := hosts.Claim(runDir, key)
+	if err != nil {
+		return hostClaim{}, fmt.Errorf("claim host %s for %s: %w", key, dir, err)
+	}
+	return hostClaim{key: key, dir: dir, release: release}, nil
+}
+
+func claimChiefHost(cmd *cobra.Command, f chiefFlags) (hostClaim, error) {
+	f.cwd, _ = cmd.Flags().GetString("cwd")
+	herdrPane, _ := cmd.Flags().GetString("herdr-pane")
+	lease, sess, err := openChief(cmd.Context(), config.GlobalDataDir(), f, herdrPane)
+	if err != nil {
+		return hostClaim{}, err
+	}
+	if err := cmd.Flags().Set("cwd", sess.WorkingDir); err != nil {
+		lease.release()
+		return hostClaim{}, err
+	}
+	if _, err := ResolveCwd(cmd); err != nil {
+		lease.release()
+		return hostClaim{}, fmt.Errorf("open the chief session's working directory %s (move it with anvil --chief --cwd <dir>): %w", sess.WorkingDir, err)
+	}
+	return hostClaim{key: hosts.ChiefKey, dir: sess.WorkingDir, chiefSessionID: sess.ID, release: lease.release}, nil
+}
+
+func init() {
+	serveCmd.Flags().Bool("chief", false, "Run the chief host, holding the chief lease")
+	serveCmd.Flags().Bool("fresh", false, "With --chief, start a new chief session")
+	serveCmd.Flags().String("herdr-pane", "", "The herdr pane of the client starting the chief host, recorded as the chief's holder")
+	_ = serveCmd.Flags().MarkHidden("herdr-pane")
 }
