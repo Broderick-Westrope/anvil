@@ -34,8 +34,12 @@ func lockFile(ctx context.Context, f *os.File) (func(), error) {
 	}
 }
 
-func tryLockFile(f *os.File) (func(), error) {
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+func tryLockFile(f *os.File, exclusive bool) (func(), error) {
+	how := unix.LOCK_SH
+	if exclusive {
+		how = unix.LOCK_EX
+	}
+	if err := unix.Flock(int(f.Fd()), how|unix.LOCK_NB); err != nil {
 		if errors.Is(err, unix.EWOULDBLOCK) {
 			return nil, ErrContended
 		}
@@ -72,7 +76,7 @@ func adoptFile(fd uintptr, path string) (*os.File, func(), error) {
 		return nil, nil, fmt.Errorf("descriptor %d isn't that file", fd)
 	}
 	f := os.NewFile(fd, path)
-	release, err := tryLockFile(f)
+	release, err := tryLockFile(f, true)
 	if err != nil {
 		f.Close()
 		return nil, nil, err

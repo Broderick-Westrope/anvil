@@ -3,6 +3,8 @@ package hosts_test
 import (
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -67,6 +69,25 @@ func TestAClaimWaitsOutAMomentaryProbe(t *testing.T) {
 
 	require.NoError(t, err)
 	release.Release()
+}
+
+func TestConcurrentProbesNeverSeeAHost(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	var seen atomic.Bool
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 200 {
+				if hosts.Running(runDir, "k") {
+					seen.Store(true)
+				}
+			}
+		})
+	}
+	wg.Wait()
+
+	require.False(t, seen.Load())
 }
 
 func TestTheChiefHostIsRunningWhileTheChiefLeaseIsHeld(t *testing.T) {

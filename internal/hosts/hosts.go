@@ -58,13 +58,13 @@ func Adopt(runDir, key string, fd int) (*lock.Held, error) {
 }
 
 // Running reports whether some process holds the host lock for key. It
-// takes the lock for a moment to find out, which Claim waits out.
+// takes a shared lock for a moment to find out, which Claim waits out.
 func Running(runDir, key string) bool {
 	return held(lockPath(runDir, key))
 }
 
 func held(path string) bool {
-	release, err := lock.TryFile(path)
+	release, err := lock.TryShared(path)
 	if err != nil {
 		return errors.Is(err, lock.ErrContended)
 	}

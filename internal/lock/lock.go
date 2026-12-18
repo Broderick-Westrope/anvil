@@ -66,7 +66,18 @@ func Hold(ctx context.Context, path string) (*Held, error) {
 }
 
 func TryHold(path string) (*Held, error) {
-	return hold(path, tryLockFile)
+	return hold(path, func(f *os.File) (func(), error) { return tryLockFile(f, true) })
+}
+
+// TryShared takes a shared lock on path, failing with ErrContended only
+// while another process holds it exclusively, so concurrent probes don't
+// see each other as a holder.
+func TryShared(path string) (func(), error) {
+	h, err := hold(path, func(f *os.File) (func(), error) { return tryLockFile(f, false) })
+	if err != nil {
+		return nil, err
+	}
+	return h.Release, nil
 }
 
 func hold(path string, take func(f *os.File) (func(), error)) (*Held, error) {
