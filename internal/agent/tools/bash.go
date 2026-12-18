@@ -262,6 +262,20 @@ func NewBashTool(permissions permission.Service, workingDir, spillDir string, wa
 	}
 }
 
+// shellEnv is the environment ctx's shell runs in: the process's, naming
+// its root session, and, when the process has no Herdr tab of its own,
+// the tab herdrTab gives for that root, all scoped by [shell.ScopeEnv].
+func shellEnv(ctx context.Context, herdrTab func(rootSessionID string) string) []string {
+	root := cmp.Or(shell.IsolatedEnvRoot(ctx), RootSessionOrCurrent(ctx))
+	env := append(os.Environ(), "ANVIL_ROOT_SESSION_ID="+root)
+	if _, own := os.LookupEnv("HERDR_TAB_ID"); !own && herdrTab != nil {
+		if tab := herdrTab(root); tab != "" {
+			env = append(env, "HERDR_TAB_ID="+tab)
+		}
+	}
+	return shell.ScopeEnv(ctx, env)
+}
+
 func newBashTool(permissions permission.Service, workingDir, spillDir string, herdrTab func(rootSessionID string) string) fantasy.AgentTool {
 	return fantasy.NewAgentTool(
 		BashToolName,
@@ -286,14 +300,7 @@ func newBashTool(permissions permission.Service, workingDir, spillDir string, he
 			if sessionID == "" {
 				return fantasy.ToolResponse{}, fmt.Errorf("session ID is required for executing shell command")
 			}
-			root := cmp.Or(shell.IsolatedEnvRoot(ctx), RootSessionOrCurrent(ctx))
-			env := append(os.Environ(), "ANVIL_ROOT_SESSION_ID="+root)
-			if _, own := os.LookupEnv("HERDR_TAB_ID"); !own && herdrTab != nil {
-				if tab := herdrTab(root); tab != "" {
-					env = append(env, "HERDR_TAB_ID="+tab)
-				}
-			}
-			env = shell.ScopeEnv(ctx, env)
+			env := shellEnv(ctx, herdrTab)
 			if !isSafeReadOnly(params.Command, runtime.GOOS) {
 				denied, granted, err := requestPermission(ctx, permissions,
 					permission.CreatePermissionRequest{
