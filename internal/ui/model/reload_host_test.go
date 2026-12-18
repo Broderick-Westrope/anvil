@@ -85,18 +85,6 @@ func TestAnAttachedWindowReexecsWithItsDraftWhenItsOwnBinaryChanged(t *testing.T
 	require.Equal(t, "unsent draft", h.Draft)
 }
 
-func TestAWindowAttachedToAWindowReexecsOnlyItself(t *testing.T) {
-	t.Parallel()
-	f := newHostReloadFixture(t)
-	f.ws.hostReloadErr = &api.Error{Reason: api.ReasonNotImplemented, Message: "only a host restarts through instance.reload"}
-	f.u.reloadOps.clientChanged = func(string) bool { return true }
-
-	msgs := f.pump(f.u.startReloadInstance())
-
-	require.True(t, hasQuit(msgs))
-	require.NotNil(t, f.u.ReloadRequest())
-}
-
 func TestAHostReloadThatCantFindItsOwnBinaryStillRestartsTheHost(t *testing.T) {
 	t.Parallel()
 	f := newHostReloadFixture(t)

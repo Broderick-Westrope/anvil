@@ -318,19 +318,15 @@ func (m *UI) handleHostReloaded(msg hostReloadedMsg) tea.Cmd {
 	if !m.reloading {
 		return nil
 	}
-	var wire *api.Error
-	selfReloading := errors.As(msg.err, &wire) && wire.Reason == api.ReasonNotImplemented
-	if msg.err != nil && !selfReloading {
+	if msg.err != nil {
 		reason := msg.err.Error()
-		if wire != nil {
+		var wire *api.Error
+		if errors.As(msg.err, &wire) {
 			reason = wire.Message
 		}
 		return m.refuseReload(reportReloadError("Can't restart", errors.New(reason)))
 	}
 	if m.reloadExe == "" {
-		if selfReloading {
-			return m.refuseReload(util.ReportInfo("The window this one is attached to reloads itself, and this window's binary hasn't changed"))
-		}
 		return m.refuseReload(util.ReportInfo(hostRestartingMsg))
 	}
 	return m.reexecWindow()
