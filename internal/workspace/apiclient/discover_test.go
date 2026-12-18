@@ -202,3 +202,16 @@ func TestDiscoverWithAPidMatchesTheEndpointsPidField(t *testing.T) {
 	_, err := apiclient.Discover(r.dataDir, 4, "/")
 	require.ErrorContains(t, err, "no listening Anvil instance with pid 4")
 }
+
+func TestChiefEndpointsListAChiefHostHoldingItsLock(t *testing.T) {
+	t.Parallel()
+	r := newRunDir(t)
+	r.host(api.Endpoint{Key: hosts.ChiefKey, PID: notAnAncestor, Socket: "chief", ChiefSessionIDs: []string{"c"}})
+	r.staleHost(api.Endpoint{Key: "old-chief", PID: os.Getpid(), Socket: "stale", ChiefSessionIDs: []string{"c"}})
+
+	got, err := apiclient.ChiefEndpoints(r.dataDir)
+
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, "chief", got[0].Socket)
+}
