@@ -2,6 +2,7 @@ package hosts_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -11,6 +12,9 @@ import (
 )
 
 var updateStart = time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
+
+// unreadable stands for an executable a poll can't read.
+const unreadable = "!"
 
 // tick is one poll of the executable's hash, or one quiet check, at an
 // offset from updateStart.
@@ -44,6 +48,9 @@ func (h *updateHost) watch() hosts.UpdateWatch {
 			next := h.hashes[0]
 			if len(h.hashes) > 1 {
 				h.hashes = h.hashes[1:]
+			}
+			if next == unreadable {
+				return "", errors.New("read build ID: no such file")
 			}
 			return next, nil
 		},
@@ -114,6 +121,33 @@ func TestOnePollOfANewBuildDoesNotRestart(t *testing.T) {
 	h := &updateHost{hashes: []string{"new"}}
 
 	updating(t, h, poll(0), check(5*time.Second))
+
+	require.Zero(t, h.restarts)
+}
+
+func TestAnExecutableStillBeingWrittenDoesNotRestart(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"part1", "part2", "new"}}
+
+	updating(t, h, poll(0), poll(time.Minute), poll(2*time.Minute))
+
+	require.Zero(t, h.restarts)
+}
+
+func TestTheRunningBuildDoesNotRestart(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"old", "old"}}
+
+	updating(t, h, poll(0), poll(time.Minute))
+
+	require.Zero(t, h.restarts)
+}
+
+func TestPollsThatCantReadTheExecutableDoNotRestart(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{unreadable, unreadable}}
+
+	updating(t, h, poll(0), poll(time.Minute))
 
 	require.Zero(t, h.restarts)
 }

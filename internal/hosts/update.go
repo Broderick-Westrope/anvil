@@ -2,6 +2,7 @@ package hosts
 
 import (
 	"context"
+	"log/slog"
 	"time"
 )
 
@@ -36,7 +37,12 @@ func (w UpdateWatch) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-w.Polls:
-			hash, _ := w.Hash()
+			hash, err := w.Hash()
+			if err != nil {
+				slog.Warn("Failed to read the executable's build ID for updates", "error", err)
+				last = ""
+				continue
+			}
 			if hash == last && hash != w.Running {
 				_ = w.Restart(ctx)
 			}
