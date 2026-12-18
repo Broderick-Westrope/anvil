@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -369,7 +370,9 @@ func (c *coordinator) ResumeAfterRestart(ctx context.Context) error {
 	if c.restarts == nil {
 		return keepErr
 	}
-	return errors.Join(keepErr, c.restoreGrants(ctx), c.restoreSteers(ctx), c.resumeMarkers(ctx), c.restorePrompts(ctx))
+	self := c.restarts.self.InstanceID
+	everywhere := func(string) bool { return true }
+	return errors.Join(keepErr, c.restoreGrants(ctx), c.restoreSteers(ctx), c.resumeMarkers(ctx, self, everywhere), c.restorePrompts(ctx, self, everywhere))
 }
 
 func (c *coordinator) restoreGrants(ctx context.Context) error {
@@ -403,11 +406,7 @@ func (c *coordinator) restoreSteers(ctx context.Context) error {
 	return nil
 }
 
-func (c *coordinator) restorePrompts(ctx context.Context) error {
-	return c.restorePromptsOf(ctx, c.restarts.self.InstanceID, func(string) bool { return true })
-}
-
-func (c *coordinator) restorePromptsOf(ctx context.Context, instanceID string, here func(sessionID string) bool) error {
+func (c *coordinator) restorePrompts(ctx context.Context, instanceID string, here func(sessionID string) bool) error {
 	prompts, err := c.restarts.store.Prompts(ctx, instanceID)
 	if err != nil {
 		return err
@@ -427,14 +426,16 @@ func (c *coordinator) restorePromptsOf(ctx context.Context, instanceID string, h
 	return errors.Join(errs...)
 }
 
-func (c *coordinator) resumeMarkers(ctx context.Context) error {
-	markers, err := c.restarts.store.Markers(ctx, c.restarts.self.InstanceID)
+func (c *coordinator) resumeMarkers(ctx context.Context, instanceID string, here func(sessionID string) bool) error {
+	markers, err := c.restarts.store.Markers(ctx, instanceID)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, m := range markers {
-		errs = append(errs, c.resumeMarker(ctx, m))
+		if here(session.RootOf(ctx, c.parentOf, m.SessionID)) {
+			errs = append(errs, c.resumeMarker(ctx, m))
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -470,12 +471,28 @@ func (c *coordinator) settleCallMarker(ctx context.Context, m restart.Marker) er
 	if err == nil && !call.Background {
 		return nil
 	}
-	if err == nil && call.State == session.SubagentCallRunning && call.InstanceID == c.instanceID {
+	if err == nil && call.State == session.SubagentCallRunning && c.holdsCall(ctx, call) {
 		if err := c.continueBackgroundCall(ctx, call, m); err != nil {
 			slog.Warn("Failed to continue a background task call a restart stopped; it ends interrupted", "call", call.ID, "error", err)
 		}
 	}
 	return c.restarts.store.DeleteMarker(ctx, m.ID)
+}
+
+func (c *coordinator) holdsCall(ctx context.Context, call session.SubagentCall) bool {
+	if call.InstanceID == c.instanceID {
+		return true
+	}
+	if !jobstore.InstanceDead(call.InstanceID, call.Pid, call.InstanceStartToken, jobstore.HeartbeatUnknown, c.instanceID) {
+		return false
+	}
+	won, err := c.sessions.TakeOverBackgroundSubagentCall(ctx, call.ID, call.InstanceID, session.SubagentCall{
+		InstanceID: c.instanceID, Pid: os.Getpid(), InstanceStartToken: jobstore.SelfStartToken,
+	})
+	if err != nil {
+		slog.Warn("Failed to take over a background task call an exited process left", "call", call.ID, "error", err)
+	}
+	return won
 }
 
 func (c *coordinator) resumeSubmission(m restart.Marker) submission {
@@ -641,26 +658,7 @@ func (c *coordinator) ResumeStranded(ctx context.Context, dir string) error {
 			continue
 		}
 		here := func(sessionID string) bool { return c.strandedHere(ctx, dir, sessionID) }
-		errs = append(errs, c.resumeStrandedMarkers(ctx, o.InstanceID, here), c.restorePromptsOf(ctx, o.InstanceID, here))
-	}
-	return errors.Join(errs...)
-}
-
-func (c *coordinator) resumeStrandedMarkers(ctx context.Context, instanceID string, here func(sessionID string) bool) error {
-	markers, err := c.restarts.store.Markers(ctx, instanceID)
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, m := range markers {
-		if !here(session.RootOf(ctx, c.parentOf, m.SessionID)) {
-			continue
-		}
-		if m.CallID != "" {
-			errs = append(errs, c.restarts.store.DeleteMarker(ctx, m.ID))
-			continue
-		}
-		errs = append(errs, c.resumeMarker(ctx, m))
+		errs = append(errs, c.resumeMarkers(ctx, o.InstanceID, here), c.restorePrompts(ctx, o.InstanceID, here))
 	}
 	return errors.Join(errs...)
 }

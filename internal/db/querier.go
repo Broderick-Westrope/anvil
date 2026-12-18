@@ -132,6 +132,7 @@ type Querier interface {
 	SetSessionPin(ctx context.Context, arg SetSessionPinParams) error
 	SetSubagentCallStart(ctx context.Context, arg SetSubagentCallStartParams) error
 	SubagentHandleExists(ctx context.Context, arg SubagentHandleExistsParams) (int64, error)
+	TakeOverBackgroundSubagentCall(ctx context.Context, arg TakeOverBackgroundSubagentCallParams) (int64, error)
 	TakeOverSessionRunner(ctx context.Context, arg TakeOverSessionRunnerParams) (int64, error)
 	TransferBackgroundJobs(ctx context.Context, arg TransferBackgroundJobsParams) error
 	UpdateMessage(ctx context.Context, arg UpdateMessageParams) error

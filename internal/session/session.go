@@ -156,6 +156,9 @@ type Service interface {
 	// and its notice, only while instanceID is running it. It reports
 	// whether it did.
 	EndBackgroundSubagentCall(ctx context.Context, id, instanceID string, state SubagentCallState, result string) (bool, error)
+	// TakeOverBackgroundSubagentCall moves the running background call id
+	// from the instance from to the one to, reporting whether it did.
+	TakeOverBackgroundSubagentCall(ctx context.Context, id, from string, to SubagentCall) (bool, error)
 	// ClaimSubagentNotices marks, in tx, the notices of the finished
 	// background calls ids as delivered at at, and returns those no one
 	// had delivered.

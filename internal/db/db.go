@@ -354,6 +354,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.subagentHandleExistsStmt, err = db.PrepareContext(ctx, subagentHandleExists); err != nil {
 		return nil, fmt.Errorf("error preparing query SubagentHandleExists: %w", err)
 	}
+	if q.takeOverBackgroundSubagentCallStmt, err = db.PrepareContext(ctx, takeOverBackgroundSubagentCall); err != nil {
+		return nil, fmt.Errorf("error preparing query TakeOverBackgroundSubagentCall: %w", err)
+	}
 	if q.takeOverSessionRunnerStmt, err = db.PrepareContext(ctx, takeOverSessionRunner); err != nil {
 		return nil, fmt.Errorf("error preparing query TakeOverSessionRunner: %w", err)
 	}
@@ -942,6 +945,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing subagentHandleExistsStmt: %w", cerr)
 		}
 	}
+	if q.takeOverBackgroundSubagentCallStmt != nil {
+		if cerr := q.takeOverBackgroundSubagentCallStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing takeOverBackgroundSubagentCallStmt: %w", cerr)
+		}
+	}
 	if q.takeOverSessionRunnerStmt != nil {
 		if cerr := q.takeOverSessionRunnerStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing takeOverSessionRunnerStmt: %w", cerr)
@@ -1146,6 +1154,7 @@ type Queries struct {
 	setSessionPinStmt                           *sql.Stmt
 	setSubagentCallStartStmt                    *sql.Stmt
 	subagentHandleExistsStmt                    *sql.Stmt
+	takeOverBackgroundSubagentCallStmt          *sql.Stmt
 	takeOverSessionRunnerStmt                   *sql.Stmt
 	transferBackgroundJobsStmt                  *sql.Stmt
 	updateMessageStmt                           *sql.Stmt
@@ -1273,6 +1282,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setSessionPinStmt:                           q.setSessionPinStmt,
 		setSubagentCallStartStmt:                    q.setSubagentCallStartStmt,
 		subagentHandleExistsStmt:                    q.subagentHandleExistsStmt,
+		takeOverBackgroundSubagentCallStmt:          q.takeOverBackgroundSubagentCallStmt,
 		takeOverSessionRunnerStmt:                   q.takeOverSessionRunnerStmt,
 		transferBackgroundJobsStmt:                  q.transferBackgroundJobsStmt,
 		updateMessageStmt:                           q.updateMessageStmt,

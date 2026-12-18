@@ -248,6 +248,18 @@ func (s *service) EndBackgroundSubagentCall(ctx context.Context, id, instanceID 
 	return n == 1, nil
 }
 
+// TakeOverBackgroundSubagentCall implements Service.
+func (s *service) TakeOverBackgroundSubagentCall(ctx context.Context, id, from string, to SubagentCall) (bool, error) {
+	n, err := s.q.TakeOverBackgroundSubagentCall(ctx, db.TakeOverBackgroundSubagentCallParams{
+		InstanceID: to.InstanceID, Pid: int64(to.Pid), InstanceStartToken: to.InstanceStartToken,
+		ID: id, FromInstanceID: from,
+	})
+	if err != nil {
+		return false, fmt.Errorf("take over background call %s: %w", id, err)
+	}
+	return n == 1, nil
+}
+
 // ClaimSubagentNotices implements Service.
 func (s *service) ClaimSubagentNotices(ctx context.Context, tx *sql.Tx, ids []string, at time.Time) ([]string, error) {
 	qtx := s.q.WithTx(tx)

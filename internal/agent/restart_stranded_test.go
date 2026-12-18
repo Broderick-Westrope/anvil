@@ -13,6 +13,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/restart"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 )
 
 func hostDirForTest(t *testing.T) string {
@@ -151,23 +152,50 @@ func TestAPlainHostLeavesTheChiefsStrandedMarker(t *testing.T) {
 	require.Len(t, left, 1)
 }
 
-func TestAHostDropsTheStrandedMarkerOfABackgroundCallItsParentRunsHere(t *testing.T) {
+func TestAHostContinuesTheStrandedBackgroundCallOfAParentItRunsHere(t *testing.T) {
+	t.Parallel()
+	c, env, restarts, store := newBackgroundRestartCoordinator(t)
+	here := hostDirForTest(t)
+	parent, err := env.sessions.Create(t.Context(), "Parent", here)
+	require.NoError(t, err)
+	dead := strandedOwner(t)
+	callID, _ := stoppedBackgroundCall(t, env, restarts, dead, parent.ID)
+	c.agents.Set("helper|2", newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		return agentResultWithText("Fixed it."), nil
+	}))
+
+	require.NoError(t, c.ResumeStranded(t.Context(), here))
+
+	result := queuedResult(t, store, parent.ID)
+	require.Equal(t, callID, result.CallID)
+	require.Contains(t, result.Text, "Fixed it.")
+	require.NotContains(t, result.Text, "interrupted")
+	call, err := env.sessions.GetSubagentCall(t.Context(), callID)
+	require.NoError(t, err)
+	require.Equal(t, session.SubagentCallCompleted, call.State)
+	left, err := restarts.Markers(t.Context(), dead.InstanceID)
+	require.NoError(t, err)
+	require.Empty(t, left)
+}
+
+func TestAHostLeavesAStrandedForegroundChildsMarkerForItsParentsResume(t *testing.T) {
 	t.Parallel()
 	c, env, _, store := newRestartCoordinator(t)
 	here := hostDirForTest(t)
 	parent, err := env.sessions.Create(t.Context(), "Parent", here)
 	require.NoError(t, err)
 	dead := strandedOwner(t)
-	id, _ := backgroundRow(t, env, parent.ID, "msg-1$$call-1", dead.InstanceID, dead.PID)
-	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: dead, SessionID: id, CallID: id}))
+	callID := "msg-1$$call-1"
+	child, err := env.sessions.CreateTaskSession(t.Context(), callID, parent.ID, "child")
+	require.NoError(t, err)
+	require.NoError(t, env.sessions.CreateSubagentCall(t.Context(), session.SubagentCall{ID: callID, SessionID: child.ID, Kind: session.SubagentCallNew}))
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: dead, SessionID: child.ID, CallID: callID}))
 
 	require.NoError(t, c.ResumeStranded(t.Context(), here))
 
-	left, err := store.Markers(t.Context(), dead.InstanceID)
+	_, ok, err := store.CallMarker(t.Context(), callID)
 	require.NoError(t, err)
-	require.Empty(t, left, "adoption then ends the call interrupted and tells its parent")
-	awaits := c.awaitsResume(t.Context(), id)
-	require.False(t, awaits)
+	require.True(t, ok, "the parent's resumed task call continues the child from it")
 }
 
 func TestAHostResumesAStrandedMarkerOfASessionStartedThroughASymlink(t *testing.T) {

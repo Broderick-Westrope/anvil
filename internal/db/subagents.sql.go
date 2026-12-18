@@ -407,3 +407,31 @@ func (q *Queries) SubagentHandleExists(ctx context.Context, arg SubagentHandleEx
 	err := row.Scan(&column_1)
 	return column_1, err
 }
+
+const takeOverBackgroundSubagentCall = `-- name: TakeOverBackgroundSubagentCall :execrows
+UPDATE subagent_calls
+SET instance_id = ?1, pid = ?2, instance_start_token = ?3
+WHERE id = ?4 AND instance_id = ?5 AND state = 'running'
+`
+
+type TakeOverBackgroundSubagentCallParams struct {
+	InstanceID         string `json:"instance_id"`
+	Pid                int64  `json:"pid"`
+	InstanceStartToken int64  `json:"instance_start_token"`
+	ID                 string `json:"id"`
+	FromInstanceID     string `json:"from_instance_id"`
+}
+
+func (q *Queries) TakeOverBackgroundSubagentCall(ctx context.Context, arg TakeOverBackgroundSubagentCallParams) (int64, error) {
+	result, err := q.exec(ctx, q.takeOverBackgroundSubagentCallStmt, takeOverBackgroundSubagentCall,
+		arg.InstanceID,
+		arg.Pid,
+		arg.InstanceStartToken,
+		arg.ID,
+		arg.FromInstanceID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}

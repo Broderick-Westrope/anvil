@@ -17,7 +17,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/session"
 )
 
-func stoppedBackgroundCall(t *testing.T, c *coordinator, env fakeEnv, restarts *restart.Store, parentID string) (callID, childID string) {
+func stoppedBackgroundCall(t *testing.T, env fakeEnv, restarts *restart.Store, owner jobstore.Runner, parentID string) (callID, childID string) {
 	t.Helper()
 	ctx := t.Context()
 	callID = "msg-1$$call-1"
@@ -30,7 +30,7 @@ func stoppedBackgroundCall(t *testing.T, c *coordinator, env fakeEnv, restarts *
 	require.NoError(t, err)
 	require.NoError(t, env.sessions.CreateSubagentCall(ctx, session.SubagentCall{
 		ID: callID, SessionID: child.ID, Kind: session.SubagentCallNew, Background: true,
-		State: session.SubagentCallRunning, InstanceID: testInstanceID, Pid: os.Getpid(), InstanceStartToken: jobstore.SelfStartToken,
+		State: session.SubagentCallRunning, InstanceID: owner.InstanceID, Pid: owner.PID, InstanceStartToken: owner.StartToken,
 	}))
 	_, err = env.messages.Create(ctx, child.ID, message.CreateMessageParams{
 		Role: message.Assistant, Parts: []message.ContentPart{
@@ -44,7 +44,7 @@ func stoppedBackgroundCall(t *testing.T, c *coordinator, env fakeEnv, restarts *
 	})
 	require.NoError(t, err)
 	require.NoError(t, restarts.SaveMarker(ctx, restart.Marker{
-		Owner: c.restarts.self, SessionID: child.ID, CallID: callID, LastStepFinished: true, AgentType: "helper",
+		Owner: owner, SessionID: child.ID, CallID: callID, LastStepFinished: true, AgentType: "helper",
 	}))
 	return callID, child.ID
 }
@@ -64,7 +64,7 @@ func TestABackgroundCallARestartStoppedResumesOnItsRowWithItsRealResult(t *testi
 	c, env, restarts, store := newBackgroundRestartCoordinator(t)
 	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
 	require.NoError(t, err)
-	callID, childID := stoppedBackgroundCall(t, c, env, restarts, parent.ID)
+	callID, childID := stoppedBackgroundCall(t, env, restarts, c.restarts.self, parent.ID)
 	var mu sync.Mutex
 	var resumed SessionAgentCall
 	c.agents.Set("helper|2", newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
@@ -99,7 +99,7 @@ func TestAdoptionLeavesABackgroundCallItsRestartResumes(t *testing.T) {
 	c, env, restarts, store := newBackgroundRestartCoordinator(t)
 	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
 	require.NoError(t, err)
-	stoppedBackgroundCall(t, c, env, restarts, parent.ID)
+	stoppedBackgroundCall(t, env, restarts, c.restarts.self, parent.ID)
 	release := make(chan struct{})
 	c.agents.Set("helper|2", newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
 		<-release
@@ -150,7 +150,7 @@ func TestABackgroundCallResumesWithTheCallsItsRestartDeferred(t *testing.T) {
 	c, env, restarts, store := newBackgroundRestartCoordinator(t)
 	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
 	require.NoError(t, err)
-	callID, childID := stoppedBackgroundCall(t, c, env, restarts, parent.ID)
+	callID, childID := stoppedBackgroundCall(t, env, restarts, c.restarts.self, parent.ID)
 	markers, err := restarts.Markers(t.Context(), testInstanceID)
 	require.NoError(t, err)
 	require.NoError(t, restarts.DeleteMarker(t.Context(), markers[0].ID))

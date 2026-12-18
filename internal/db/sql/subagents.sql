@@ -46,6 +46,11 @@ UPDATE subagent_calls
 SET state = sqlc.arg(state), result = sqlc.arg(result), finished_at = strftime('%s', 'now')
 WHERE id = sqlc.arg(id) AND instance_id = sqlc.arg(instance_id) AND state = 'running';
 
+-- name: TakeOverBackgroundSubagentCall :execrows
+UPDATE subagent_calls
+SET instance_id = sqlc.arg(instance_id), pid = sqlc.arg(pid), instance_start_token = sqlc.arg(instance_start_token)
+WHERE id = sqlc.arg(id) AND instance_id = sqlc.arg(from_instance_id) AND state = 'running';
+
 -- name: ClaimSubagentNotice :execrows
 UPDATE subagent_calls SET notified_at = sqlc.arg(notified_at)
 WHERE id = sqlc.arg(id) AND notified_at IS NULL AND background = 1 AND state NOT IN ('', 'running');
