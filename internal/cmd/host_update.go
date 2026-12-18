@@ -15,7 +15,7 @@ import (
 func hostUpdateWatch(exe, running string, restart *hostRestart, busy func() bool, ready func(string), lastInput func() time.Time) hosts.UpdateWatch {
 	return hosts.UpdateWatch{
 		Running:   running,
-		Hash:      func() (string, error) { return version.FileBuildID(exe) },
+		Hash:      version.NewFileWatch(exe).BuildID,
 		Busy:      func() bool { return !restart.idle() || busy() },
 		LastInput: lastInput,
 		Restart:   restart.start,

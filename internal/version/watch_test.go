@@ -1,0 +1,84 @@
+package version
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// countingWatch is a watch of path that counts its hashes.
+func countingWatch(t *testing.T, path string) (*FileWatch, *int) {
+	t.Helper()
+	w := NewFileWatch(path)
+	hashes := 0
+	hash := w.hash
+	w.hash = func(path string) (string, error) {
+		hashes++
+		return hash(path)
+	}
+	return w, &hashes
+}
+
+func TestAFileWatchHashesOnlyWhenTheFileChanges(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "anvil")
+	require.NoError(t, os.WriteFile(path, []byte("build one"), 0o700))
+	w, hashes := countingWatch(t, path)
+
+	first, err := w.BuildID()
+	require.NoError(t, err)
+	again, err := w.BuildID()
+	require.NoError(t, err)
+
+	require.Equal(t, first, again)
+	require.Equal(t, 1, *hashes, "an unchanged file isn't hashed again")
+}
+
+func TestAFileWatchHashesAReplacedFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "anvil")
+	require.NoError(t, os.WriteFile(path, []byte("build one"), 0o700))
+	w, hashes := countingWatch(t, path)
+	first, err := w.BuildID()
+	require.NoError(t, err)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+
+	// Same size and modification time, as an install that copies times
+	// could leave; the new inode still gives it away.
+	replacement := filepath.Join(dir, "anvil.new")
+	require.NoError(t, os.WriteFile(replacement, []byte("build two"), 0o700))
+	require.NoError(t, os.Chtimes(replacement, info.ModTime(), info.ModTime()))
+	require.NoError(t, os.Rename(replacement, path))
+	second, err := w.BuildID()
+
+	require.NoError(t, err)
+	require.NotEqual(t, first, second)
+	require.Equal(t, 2, *hashes)
+}
+
+func TestAFileWatchHashesAFileRewrittenInPlace(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "anvil")
+	require.NoError(t, os.WriteFile(path, []byte("build one"), 0o700))
+	w, _ := countingWatch(t, path)
+	first, err := w.BuildID()
+	require.NoError(t, err)
+
+	time.Sleep(10 * time.Millisecond)
+	require.NoError(t, os.WriteFile(path, []byte("build two"), 0o700))
+	second, err := w.BuildID()
+
+	require.NoError(t, err)
+	require.NotEqual(t, first, second)
+}
+
+func TestAFileWatchOfAMissingFileFails(t *testing.T) {
+	t.Parallel()
+	_, err := NewFileWatch(filepath.Join(t.TempDir(), "gone")).BuildID()
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
