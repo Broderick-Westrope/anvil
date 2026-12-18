@@ -183,6 +183,9 @@ type admission struct {
 	// guarded by mu and may be nil.
 	onTurn   func(TurnEvent)
 	nextTurn int
+	// deferred holds each session's tool calls its last turn deferred for
+	// a restart, until its next turn starts; guarded by mu.
+	deferred map[string][]string
 	// epoch qualifies turn IDs, so a process after an exec, whose counter
 	// starts again, never reuses one; "" leaves them bare.
 	epoch string
@@ -934,6 +937,14 @@ func (a *admission) claimIdle(ctx context.Context, id string, check func() error
 	return a.claim(ctx, id), nil
 }
 
+// deferredCalls returns the tool calls sessionID's last turn deferred for
+// a restart, if its next turn hasn't started.
+func (a *admission) deferredCalls(sessionID string) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.deferred[sessionID])
+}
+
 func (a *admission) execute(owner *submissionOwner, job submission) (result *fantasy.AgentResult, err error) {
 	a.mu.Lock()
 	owner.done = job.done
@@ -944,6 +955,7 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 		job.turnID = a.newTurnID()
 	}
 	owner.turnID = job.turnID
+	delete(a.deferred, owner.sessionID)
 	a.noteTurn(TurnEvent{SessionID: owner.sessionID, TurnID: job.turnID, Started: true, Resumes: job.resumes})
 	a.mu.Unlock()
 	// Every claim is followed by an execute, so its change is told here,
@@ -983,7 +995,14 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 	}
 	// Noted after the busy and queue changes of the run ending, so the
 	// observer hears the turn finish once the session moved on.
-	a.noteTurn(TurnEvent{SessionID: owner.sessionID, TurnID: job.turnID, Err: err, DeferredToolCallIDs: deferredToolCallIDs(err)})
+	deferred := deferredToolCallIDs(err)
+	if len(deferred) > 0 {
+		if a.deferred == nil {
+			a.deferred = map[string][]string{}
+		}
+		a.deferred[owner.sessionID] = deferred
+	}
+	a.noteTurn(TurnEvent{SessionID: owner.sessionID, TurnID: job.turnID, Err: err, DeferredToolCallIDs: deferred})
 	done := owner.done
 	owner.done = nil
 	a.mu.Unlock()

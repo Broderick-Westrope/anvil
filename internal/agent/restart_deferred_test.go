@@ -458,3 +458,18 @@ func TestAResumeDueToCompactCompactsButEndsTheTurnASiblingStopped(t *testing.T) 
 	require.NotContains(t, requests[2].Body, "Anvil restarted for an update", "the sibling's stop ends the turn")
 	require.Len(t, toolResults(t, f, sessionID), 2)
 }
+
+func TestASessionListsItsDeferredCallsUntilItsResumeStarts(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithAgents("fixer"))
+	sessionID := newParent(t, f)
+	drainDuring(t, f, sessionID, branchfixture.Response{Tools: []branchfixture.ToolUse{
+		{Name: "task", Input: taskInput("fixer", "one")},
+		{Name: "task", Input: taskInput("fixer", "two")},
+	}})
+
+	require.Equal(t, []string{"tool_local", "tool_local_2"}, f.Coordinator.DeferredToolCalls(sessionID))
+
+	f.Provider.Enqueue(branchfixture.Response{Text: "one done"}, branchfixture.Response{Text: "two done"}, branchfixture.Response{Text: "parent done"})
+	resumeAndSettle(t, f, sessionID, 5)
+	require.Empty(t, f.Coordinator.DeferredToolCalls(sessionID))
+}

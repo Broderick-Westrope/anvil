@@ -144,6 +144,9 @@ type Coordinator interface {
 	Cancel(sessionID string)
 	CancelAll()
 	IsSessionBusy(sessionID string) bool
+	// DeferredToolCalls lists the tool calls of sessionID's last turn that
+	// a restart deferred, until the session's next turn starts.
+	DeferredToolCalls(sessionID string) []string
 	IsBusy() bool
 	// IsForegroundBusy reports whether a run the user waits on is active:
 	// in a chief process, the chief's own turn, so running leads don't
@@ -1759,6 +1762,10 @@ func (c *coordinator) ReserveSession(sessionID string) (release func()) {
 
 func (c *coordinator) IsSessionBusy(sessionID string) bool {
 	return c.getOrchestrator().IsSessionBusy(sessionID)
+}
+
+func (c *coordinator) DeferredToolCalls(sessionID string) []string {
+	return c.admission.deferredCalls(sessionID)
 }
 
 func (c *coordinator) IsStepRunning(assistantMessageID string) bool {
