@@ -112,6 +112,14 @@ claims, and the chief host holds the chief lease, so stop them first:
    its turns, so installing an older build never takes a running host down,
    but it also won't stop it.
 
+If the older build is already installed, it has no `anvil hosts`, and running
+hosts refuse to restart onto it, so stop them by signal: each host's pid is in
+`<data dir>/run/*.json` (`anvil dirs` names the data dir; the chief host's is
+`chief.json`), and `kill -TERM <pid>` stops it the same way, parking its
+running turns where no older build resumes them. An older `anvil --chief`
+refused with an unknown holder while a newer client is polling the chief
+lease can simply be run again.
+
 ## Clients of a running host
 
 These reach a host that already runs and never start one. A client picks the
