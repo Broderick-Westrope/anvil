@@ -138,18 +138,16 @@ func (c *coordinator) Drain(ctx context.Context, deadline time.Duration, opts Dr
 		if opts.GrantsFirst && run.takeGrants() {
 			grantsErr = c.carryGrants(ctx)
 		}
-		return errors.Join(grantsErr, c.drains.wait())
+		return errors.Join(grantsErr, run.wait())
 	}
 	err := c.drain(ctx, run, opts)
-	c.drains.finish(err)
+	run.finish(err)
 	return err
 }
 
 type drainOnce struct {
-	mu   sync.Mutex
-	run  *drainRun
-	done chan struct{}
-	err  error
+	mu  sync.Mutex
+	run *drainRun
 }
 
 func (d *drainOnce) join(deadline time.Duration, opts DrainOptions) (*drainRun, bool) {
@@ -160,33 +158,13 @@ func (d *drainOnce) join(deadline time.Duration, opts DrainOptions) (*drainRun, 
 		return d.run, false
 	}
 	d.run = newDrainRun(deadline, opts)
-	d.done = make(chan struct{})
 	return d.run, true
-}
-
-func (d *drainOnce) wait() error {
-	d.mu.Lock()
-	done := d.done
-	d.mu.Unlock()
-	<-done
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.err
-}
-
-func (d *drainOnce) finish(err error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.err = err
-	close(d.done)
 }
 
 func (d *drainOnce) reset() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.run = nil
-	d.done = nil
-	d.err = nil
 }
 
 type drainRun struct {
@@ -196,14 +174,26 @@ type drainRun struct {
 	noExtension   bool
 	grantsCarried bool
 	changed       chan struct{}
+	done          chan struct{}
+	err           error
 }
 
 func newDrainRun(deadline time.Duration, opts DrainOptions) *drainRun {
 	now := time.Now()
 	return &drainRun{
 		started: now, deadline: now.Add(deadline), noExtension: opts.NoCompactionExtension,
-		grantsCarried: opts.GrantsFirst, changed: make(chan struct{}),
+		grantsCarried: opts.GrantsFirst, changed: make(chan struct{}), done: make(chan struct{}),
 	}
+}
+
+func (r *drainRun) wait() error {
+	<-r.done
+	return r.err
+}
+
+func (r *drainRun) finish(err error) {
+	r.err = err
+	close(r.done)
 }
 
 func (r *drainRun) tighten(deadline time.Duration, opts DrainOptions) {

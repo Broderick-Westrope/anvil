@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -309,5 +310,26 @@ func TestAMarkerWhoseSessionMovedOnIsDroppedWithANotice(t *testing.T) {
 		require.Contains(t, ev.Payload.Error, "moved on")
 	case <-time.After(time.Second):
 		t.Fatal("the dropped resume was never reported")
+	}
+}
+
+func TestAJoinedDrainWaitsForTheDrainItJoinedEvenAfterAReset(t *testing.T) {
+	t.Parallel()
+	var drains drainOnce
+	first, _ := drains.join(time.Second, DrainOptions{})
+	joined, isFirst := drains.join(time.Second, DrainOptions{})
+	require.False(t, isFirst)
+	drains.reset()
+	failed := errors.New("carry failed")
+
+	done := make(chan error, 1)
+	go func() { done <- joined.wait() }()
+	first.finish(failed)
+
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, failed)
+	case <-time.After(time.Second):
+		t.Fatal("the joined drain never saw the first finish")
 	}
 }
