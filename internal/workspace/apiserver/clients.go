@@ -257,3 +257,15 @@ func (h *holds) releaseClient(client string) {
 
 // Clients counts the clients with an event stream open.
 func (s *Server) Clients() int { return s.clients.streaming() }
+
+// LastInput is when a client last reported presence or made a call that
+// changes something, zero when none has.
+func (s *Server) LastInput() time.Time {
+	at := s.lastInput.Load()
+	if at == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, at)
+}
+
+func (s *Server) noteInput() { s.lastInput.Store(time.Now().UnixNano()) }

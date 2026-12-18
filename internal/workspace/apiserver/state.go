@@ -130,6 +130,7 @@ func (s *Server) clientPresence(_ context.Context, call *callContext, p presence
 	if call.client == "" || call.client == app.LocalClientID {
 		return empty{}, &api.Error{Reason: api.ReasonBadRequest, Message: "presence needs a client ID of its own"}
 	}
+	s.noteInput()
 	s.app.SetClientPresence(call.client, p.SessionID, app.Presence{
 		Open: p.Open, HasDraft: p.HasDraft, Navigating: p.Navigating, Focused: p.Focused,
 		HerdrTab: p.HerdrTab, HerdrPane: p.HerdrPane,

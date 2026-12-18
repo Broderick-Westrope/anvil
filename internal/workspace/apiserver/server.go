@@ -67,6 +67,8 @@ type Server struct {
 	updateReady atomic.Pointer[string]
 	// updateAvailable reads the newer release the instance carries.
 	updateAvailable atomic.Pointer[func() (app.UpdateAvailableMsg, bool)]
+	// lastInput is when a client last gave input, in Unix nanoseconds.
+	lastInput atomic.Int64
 	// quiet is how long a client may go without a stream, call or ping
 	// before its holds are released.
 	quiet time.Duration
@@ -195,6 +197,9 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		client = r.URL.Query().Get(api.QueryClient)
 	}
 	s.clients.touch(client)
+	if m.mutates {
+		s.noteInput()
+	}
 	call := &callContext{client: client, caller: caller}
 
 	run := func() api.CallResponse {
