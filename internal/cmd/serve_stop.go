@@ -39,3 +39,11 @@ func stopHost(ctx context.Context, l *apiserver.Listening, a *app.App, drain hos
 	l.SetState(api.HostStopping)
 	return errors.Join(l.StopServing(), a.Drain(ctx, drain.deadline, drain.opts))
 }
+
+// abandonHost stops a host whose directory is gone: no host will run
+// there again, so it cancels its turns at once, kills its shell jobs and
+// drops what the drain would leave to resume, telling each session why.
+func abandonHost(ctx context.Context, l *apiserver.Listening, a *app.App, why string) error {
+	l.SetState(api.HostStopping)
+	return errors.Join(l.StopServing(), a.Drain(ctx, 0, agent.DrainOptions{NoCompactionExtension: true}), a.AbandonRestart(ctx, why))
+}

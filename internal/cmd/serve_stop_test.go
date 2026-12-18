@@ -116,3 +116,36 @@ func TestASIGTERMStopCarriesPromptsAndGrantsThenCancelsTurnsAtItsDeadline(t *tes
 	require.Len(t, markers, 1)
 	require.False(t, markers[0].LastStepFinished, "the deadline cut the step off")
 }
+
+func TestAHostWhoseDirectoryWentCancelsItsTurnsAndLeavesNothingToResume(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(stopSelf()))
+	l, endpoint := servedHost(t, f)
+	sessionID := parentSession(t, f)
+	started := make(chan struct{})
+	f.Provider.Enqueue(branchfixture.Response{Text: "never sent", Started: started, Release: make(chan struct{})})
+	submitter := f.Coordinator.(agent.TurnSubmitter)
+	_, err := submitter.SubmitInput(f.Context, sessionID, "think hard", agent.QueuedInput{Text: "think hard"})
+	require.NoError(t, err)
+	<-started
+	_, err = submitter.SubmitInput(f.Context, sessionID, "queued", agent.QueuedInput{Text: "queued"})
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() { done <- abandonHost(f.Context, l, f.Workspace.App(), "/repo/wt was removed") }()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the host waited on its turn")
+	}
+
+	require.Equal(t, api.HostStopping, endpoint().State)
+	require.False(t, f.Coordinator.IsBusy())
+	store := restart.NewStore(f.Queries)
+	markers, err := store.Markers(f.Context, stopSelf().InstanceID)
+	require.NoError(t, err)
+	require.Empty(t, markers)
+	prompts, err := store.Prompts(f.Context, stopSelf().InstanceID)
+	require.NoError(t, err)
+	require.Empty(t, prompts)
+}

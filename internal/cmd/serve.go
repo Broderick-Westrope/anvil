@@ -131,6 +131,9 @@ chief session's directory.`,
 			reason = hosts.StopSignal
 		}
 		slog.Info("Stopping the host", "dir", dir, "reason", reason)
+		if reason == hosts.StopDirGone {
+			return abandonHost(context.WithoutCancel(ctx), l, a, "the directory "+dir+" was removed or replaced")
+		}
 		return stopHost(context.WithoutCancel(ctx), l, a, drainFor(reason))
 	},
 }

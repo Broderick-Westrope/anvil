@@ -55,3 +55,12 @@ func (app *App) ResumeAfterRestart(ctx context.Context) error {
 	}
 	return app.AgentCoordinator.ResumeAfterRestart(ctx)
 }
+
+// AbandonRestart drops what this instance's drain left for a restart, with
+// a notice to each session (agent.Coordinator.AbandonRestart).
+func (app *App) AbandonRestart(ctx context.Context, why string) error {
+	if app.AgentCoordinator == nil {
+		return nil
+	}
+	return app.AgentCoordinator.AbandonRestart(ctx, why)
+}
