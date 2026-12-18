@@ -31,6 +31,8 @@ type hostSpawn struct {
 	// chief, when set, starts the chief host, and dir is only where it
 	// starts.
 	chief *chiefSpawn
+	// starts, when set, counts the started host's failed start.
+	starts *hostStarts
 }
 
 // hostEnvDrop lists the variables a host must not inherit from the client
@@ -70,7 +72,8 @@ func dropFromHost(kv string) bool {
 }
 
 // startHost starts the host process, logging its output beside its run
-// files, and reaps it when it exits.
+// files, and reaps it when it exits, counting the exit with spawn.starts
+// before Exited hears of it.
 func startHost(spawn hostSpawn, logPath string) (hosts.Started, error) {
 	c := hostCommand(spawn)
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
@@ -83,10 +86,15 @@ func startHost(spawn hostSpawn, logPath string) (hosts.Started, error) {
 		_ = logFile.Close()
 		return hosts.Started{}, fmt.Errorf("start anvil serve: %w", err)
 	}
+	startedAt := time.Now()
 	exited := make(chan error, 1)
 	go func() {
-		exited <- c.Wait()
+		err := c.Wait()
 		_ = logFile.Close()
+		if spawn.starts != nil {
+			spawn.starts.exited(startedAt)
+		}
+		exited <- err
 	}()
 	return hosts.Started{
 		Exited: exited,
