@@ -92,20 +92,23 @@ func TestAHoldReleasedWhileItsReholdIsInFlightIsReleasedAgain(t *testing.T) {
 	require.Equal(t, []map[string]any{{"hold_id": "h1"}, {"hold_id": "h2"}}, f.callsTo("queue.release"))
 }
 
-func TestAFailedReholdIsLogged(t *testing.T) {
+func TestAFailedReholdIsLoggedAndTheOthersStillTried(t *testing.T) {
 	t.Parallel()
 	f := newFakeServer(t)
-	session := unique(t)
+	first := unique(t)
+	second := unique(t)
 	f.result("queue.hold", map[string]any{"hold_id": "h1"})
 	w := attach(t, f)
 	connected(t, stream(t, w))
-	w.AgentSetQueueDialogOpen(session, true)
+	w.AgentSetQueueDialogOpen(first, true)
+	w.AgentSetQueueDialogOpen(second, true)
 	f.fail("queue.hold", "down")
 
 	f.dropStreams()
 
-	require.Eventually(t, func() bool { return len(warnings("session", session)) == 1 }, 5*time.Second, 10*time.Millisecond)
-	require.Equal(t, []string{"Failed to hold the attached queue again"}, warnings("session", session))
+	require.Eventually(t, func() bool { return len(warnings("session", second)) == 1 }, 5*time.Second, 10*time.Millisecond)
+	require.Equal(t, []string{"Failed to hold the attached queue again"}, warnings("session", first))
+	require.Equal(t, []string{"Failed to hold the attached queue again"}, warnings("session", second))
 }
 
 // deadSocket is a socket nothing listens on.

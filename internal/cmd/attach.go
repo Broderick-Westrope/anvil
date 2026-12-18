@@ -57,9 +57,9 @@ type attachedRun struct {
 	continueLast bool
 	dataDir      string
 	debug        bool
-	// locator, when set, finds the host again when the stream ends;
-	// without one the client reconnects to the same socket.
-	locator *hostLocator
+	// locate, when set, finds the host again when the stream ends;
+	// without it the client reconnects to the same socket.
+	locate func(ctx context.Context) (string, error)
 }
 
 // runAttached runs the TUI as a client of the instance at ep, from the
@@ -82,9 +82,7 @@ func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 	if err != nil {
 		return err
 	}
-	if run.locator != nil {
-		ws.SetLocator(run.locator.locate)
-	}
+	ws.SetLocator(run.locate)
 	modes := newHostModes(ctx, client, ws)
 	if err := applyYoloFlag(cmd, modes); err != nil {
 		return err

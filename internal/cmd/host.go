@@ -185,7 +185,7 @@ func runHostClient(cmd *cobra.Command, sessionID string, continueLast bool) erro
 		slog.Warn("The host's environment differs from this client's", "warning", warning, "key", ep.Key)
 	}
 	return runAttached(cmd, ep, attachedRun{
-		sessionID: sessionID, continueLast: continueLast, dataDir: dataDir, debug: debug, locator: locator,
+		sessionID: sessionID, continueLast: continueLast, dataDir: dataDir, debug: debug, locate: locator.locate,
 	})
 }
 

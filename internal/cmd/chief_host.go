@@ -128,5 +128,5 @@ func runChiefHostClient(cmd *cobra.Command, f chiefFlags) error {
 	if len(ep.ChiefSessionIDs) > 0 {
 		sessionID = ep.ChiefSessionIDs[0]
 	}
-	return runAttached(cmd, ep, attachedRun{sessionID: sessionID, dataDir: dataDir, debug: debug, locator: locator})
+	return runAttached(cmd, ep, attachedRun{sessionID: sessionID, dataDir: dataDir, debug: debug, locate: locator.locate})
 }

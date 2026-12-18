@@ -86,7 +86,7 @@ type ConnectionState int
 
 const (
 	// HostLost means the stream ended and the client is reconnecting.
-	HostLost ConnectionState = iota + 1
+	HostLost ConnectionState = iota
 	// HostReconnected means a stream is back after HostLost.
 	HostReconnected
 	// HostUnreachable means the locator couldn't find or restart the host.
@@ -94,8 +94,8 @@ const (
 )
 
 // SetLocator sets how the stream finds the host again once it ends:
-// locate returns the socket to reconnect to. Without one, the stream
-// reconnects to the socket it had.
+// locate returns the socket to reconnect to. Without one (or with nil),
+// the stream reconnects to the socket it had.
 func (w *Workspace) SetLocator(locate func(ctx context.Context) (string, error)) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
