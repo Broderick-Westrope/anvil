@@ -97,6 +97,29 @@ func TestASnapshotKeepsOnlyThePromptsAddressedToThisClient(t *testing.T) {
 	require.Equal(t, "d", pendingID(w))
 }
 
+func TestASnapshotOpensItsPromptsAndClosesThoseItNoLongerHolds(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	msgs := stream(t, w)
+	theirs := addressed("c", api.Audience{ClientIDs: []string{"gui"}})
+	snapshot := func(prompts ...api.PermissionRequest) api.Snapshot {
+		return api.Snapshot{Scopes: map[string]api.ScopeSnapshot{api.ScopeGlobal: {PendingPermissions: prompts}}}
+	}
+
+	f.publish(t, "", api.EventSnapshot, snapshot(prompt("a"), theirs))
+	settle(t, w)
+	require.Equal(t, []string{string(pubsub.CreatedEvent) + " a"}, promptEvents(drain(msgs)))
+
+	f.publish(t, "", api.EventSnapshot, snapshot(prompt("a"), prompt("b")))
+	settle(t, w)
+	require.Equal(t, []string{string(pubsub.CreatedEvent) + " b"}, promptEvents(drain(msgs)), "a prompt already open stays as it is")
+
+	f.publish(t, "", api.EventSnapshot, snapshot(prompt("b")))
+	settle(t, w)
+	require.Equal(t, []string{string(pubsub.DeletedEvent) + " a"}, promptEvents(drain(msgs)))
+}
+
 func TestAPromptKeepsItsRootSession(t *testing.T) {
 	t.Parallel()
 	f := newFakeServer(t)

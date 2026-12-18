@@ -420,15 +420,7 @@ func (w *Workspace) applySnapshot(ev api.Event) []tea.Msg {
 			w.modes = *s.Modes
 		}
 		if scope == api.ScopeGlobal {
-			w.pending = nil
-			if s.PendingPermission != nil && w.addressed(s.PendingPermission.Audience) {
-				w.addPending(*s.PendingPermission)
-			}
-			for _, p := range s.PendingPermissions {
-				if w.addressed(p.Audience) {
-					w.addPending(p)
-				}
-			}
+			news = append(news, w.reconcilePrompts(s)...)
 		}
 		if s.Queue != nil {
 			w.queues[s.Queue.SessionID] = *s.Queue
@@ -443,6 +435,39 @@ func (w *Workspace) applySnapshot(ev api.Event) []tea.Msg {
 	}
 	w.forgetAckedSteers()
 	return append(news, w.live.updateNews(w.info.Version)...)
+}
+
+// reconcilePrompts replaces the pending prompts with the snapshot's and
+// returns the events that open the new ones and close the ones gone, since
+// a snapshot stands in for the events the stream missed.
+func (w *Workspace) reconcilePrompts(s api.ScopeSnapshot) []tea.Msg {
+	before := w.pending
+	w.pending = nil
+	held := s.PendingPermissions
+	if s.PendingPermission != nil {
+		held = append([]api.PermissionRequest{*s.PendingPermission}, held...)
+	}
+	var msgs []tea.Msg
+	for _, p := range held {
+		if !w.addressed(p.Audience) {
+			continue
+		}
+		if !hasPending(w.pending, p.ID) && !hasPending(before, p.ID) {
+			msgs = append(msgs, pubsub.Event[permission.PermissionRequest]{Type: pubsub.CreatedEvent, Payload: fromPermissionRequest(p)})
+		}
+		w.addPending(p)
+	}
+	for _, q := range before {
+		if !hasPending(w.pending, q.ID) {
+			gone := permission.PermissionRequest{ID: q.ID, SessionID: q.SessionID, ToolCallID: q.ToolCallID, ToolName: q.ToolName}
+			msgs = append(msgs, pubsub.Event[permission.PermissionRequest]{Type: pubsub.DeletedEvent, Payload: gone})
+		}
+	}
+	return msgs
+}
+
+func hasPending(pending []permission.PendingPermission, id string) bool {
+	return slices.ContainsFunc(pending, func(q permission.PendingPermission) bool { return q.ID == id })
 }
 
 func (w *Workspace) followEpoch(snap api.Snapshot) (news []tea.Msg, newEpoch bool) {
@@ -471,7 +496,7 @@ func (w *Workspace) addressed(a api.Audience) bool {
 func (w *Workspace) trackPrompt(evType string, p api.PermissionRequest) (typ pubsub.EventType, ok bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	known := slices.ContainsFunc(w.pending, func(q permission.PendingPermission) bool { return q.ID == p.ID })
+	known := hasPending(w.pending, p.ID)
 	if !w.addressed(p.Audience) {
 		w.pending = slices.DeleteFunc(w.pending, func(q permission.PendingPermission) bool { return q.ID == p.ID })
 		return pubsub.DeletedEvent, known
