@@ -11,9 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
 )
 
 // maxSocketPath is the longest Unix socket path every supported OS accepts
@@ -33,33 +35,11 @@ func RunDir(dataDir string) string { return filepath.Join(dataDir, "run") }
 // Listen binds the server to a socket only the current user can reach and
 // writes its run file. Windows isn't served yet.
 func (s *Server) Listen(dataDir string) (*Listening, error) {
-	if runtime.GOOS == "windows" {
-		return nil, errors.New("anvil serve isn't available on Windows yet")
-	}
-	dir := RunDir(dataDir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("create run dir: %w", err)
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("restrict run dir: %w", err)
-	}
 	pid := os.Getpid()
-	socket := filepath.Join(dir, fmt.Sprintf("%d.sock", pid))
-	if len(socket) > maxSocketPath {
-		short := filepath.Join(os.TempDir(), fmt.Sprintf("anvil-%d", os.Getuid()))
-		if err := os.MkdirAll(short, 0o700); err != nil {
-			return nil, fmt.Errorf("create socket dir: %w", err)
-		}
-		socket = filepath.Join(short, fmt.Sprintf("%d.sock", pid))
-	}
-	_ = os.Remove(socket)
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", socket)
+	dir := RunDir(dataDir)
+	ln, socket, err := s.bind(dir, strconv.Itoa(pid))
 	if err != nil {
-		return nil, fmt.Errorf("listen on %s: %w", socket, err)
-	}
-	if err := os.Chmod(socket, 0o600); err != nil {
-		_ = ln.Close()
-		return nil, fmt.Errorf("restrict socket: %w", err)
+		return nil, err
 	}
 	info := s.info()
 	ep := api.Endpoint{
@@ -75,6 +55,70 @@ func (s *Server) Listen(dataDir string) (*Listening, error) {
 		_ = ln.Close()
 		return nil, fmt.Errorf("write run file: %w", err)
 	}
+	return s.serve(ln, ep, runFile), nil
+}
+
+// HostOptions are the host fields ListenHost writes to its endpoint file.
+type HostOptions struct {
+	Key        string
+	Executable string
+	StartToken int64
+}
+
+// ListenHost binds a host's socket and marks its endpoint file ready. The
+// caller holds the host lock for opts.Key.
+func (s *Server) ListenHost(dataDir string, opts HostOptions) (*Listening, error) {
+	dir := RunDir(dataDir)
+	ln, socket, err := s.bind(dir, opts.Key)
+	if err != nil {
+		return nil, err
+	}
+	info := s.info()
+	ep := api.Endpoint{
+		PID: os.Getpid(), Socket: socket, WorkingDir: info.Instance.WorkingDir,
+		ChiefSessionIDs: info.Instance.ChiefSessionIDs, BuildID: s.buildID, Protocol: api.Protocol,
+		Key: opts.Key, Executable: opts.Executable, StartToken: opts.StartToken, State: api.HostReady,
+	}
+	if err := hosts.WriteEndpoint(dir, ep); err != nil {
+		_ = ln.Close()
+		return nil, err
+	}
+	return s.serve(ln, ep, filepath.Join(dir, opts.Key+".json")), nil
+}
+
+// bind listens on <dir>/<name>.sock, or under $TMPDIR when that path is too
+// long for a socket.
+func (s *Server) bind(dir, name string) (net.Listener, string, error) {
+	if runtime.GOOS == "windows" {
+		return nil, "", errors.New("anvil serve isn't available on Windows yet")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, "", fmt.Errorf("create run dir: %w", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return nil, "", fmt.Errorf("restrict run dir: %w", err)
+	}
+	socket := filepath.Join(dir, name+".sock")
+	if len(socket) > maxSocketPath {
+		short := filepath.Join(os.TempDir(), fmt.Sprintf("anvil-%d", os.Getuid()))
+		if err := os.MkdirAll(short, 0o700); err != nil {
+			return nil, "", fmt.Errorf("create socket dir: %w", err)
+		}
+		socket = filepath.Join(short, name+".sock")
+	}
+	_ = os.Remove(socket)
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", socket)
+	if err != nil {
+		return nil, "", fmt.Errorf("listen on %s: %w", socket, err)
+	}
+	if err := os.Chmod(socket, 0o600); err != nil {
+		_ = ln.Close()
+		return nil, "", fmt.Errorf("restrict socket: %w", err)
+	}
+	return ln, socket, nil
+}
+
+func (s *Server) serve(ln net.Listener, ep api.Endpoint, runFile string) *Listening {
 	srv := &http.Server{
 		Handler:           s.Handler(),
 		ConnContext:       s.ConnContext,
@@ -85,7 +129,7 @@ func (s *Server) Listen(dataDir string) (*Listening, error) {
 			slog.Error("The api server stopped", "error", err)
 		}
 	}()
-	return &Listening{Endpoint: ep, srv: srv, runFile: runFile}, nil
+	return &Listening{Endpoint: ep, srv: srv, runFile: runFile}
 }
 
 // Close stops serving and removes the socket and run file. Open event
