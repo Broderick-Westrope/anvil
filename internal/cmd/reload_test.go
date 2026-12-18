@@ -158,13 +158,14 @@ func (s *handoffPermsStub) PermissionSetBouncerMode(mode permission.BouncerMode)
 type handoffReceiverStub struct {
 	calls  int
 	draft  string
+	parked map[string][]reload.ParkedItem
 	notice string
 	ack    func()
 }
 
-func (s *handoffReceiverStub) SetReloadHandoff(draft string, _ map[string][]reload.ParkedItem, notice string, ack func()) {
+func (s *handoffReceiverStub) SetReloadHandoff(draft string, parked map[string][]reload.ParkedItem, notice string, ack func()) {
 	s.calls++
-	s.draft, s.notice, s.ack = draft, notice, ack
+	s.draft, s.parked, s.notice, s.ack = draft, parked, notice, ack
 }
 
 func writeTestHandoff(t *testing.T, h reload.Handoff) (string, string) {
@@ -179,15 +180,17 @@ func TestApplyStartupHandoff(t *testing.T) {
 	t.Parallel()
 	dir, path := writeTestHandoff(t, reload.Handoff{
 		SessionID: "sess-1", Draft: "unsent", BouncerMode: "shadow", FromVersion: "v1",
+		Parked: map[string][]reload.ParkedItem{"sess-1": {{Text: "later"}}},
 	})
 	perms := &handoffPermsStub{configured: true}
 	model := &handoffReceiverStub{}
 
-	applyStartupHandoff(dir, path, "sess-1", perms, model)
+	applyStartupHandoff(dir, path, "sess-1", perms, model, nil)
 
 	require.Equal(t, []permission.BouncerMode{permission.BouncerShadow}, perms.set)
 	require.Equal(t, 1, model.calls)
 	require.Equal(t, "unsent", model.draft)
+	require.Equal(t, map[string][]reload.ParkedItem{"sess-1": {{Text: "later"}}}, model.parked, "a standalone window keeps them parked")
 	require.Equal(t, "Reloaded v1 → "+version.Version, model.notice)
 	require.FileExists(t, path)
 	model.ack()
@@ -206,7 +209,7 @@ func TestApplyStartupHandoffOtherSession(t *testing.T) {
 	perms := &handoffPermsStub{configured: true}
 	model := &handoffReceiverStub{}
 
-	applyStartupHandoff(dir, path, "sess-2", perms, model)
+	applyStartupHandoff(dir, path, "sess-2", perms, model, nil)
 
 	require.Empty(t, perms.set)
 	require.Zero(t, model.calls)
@@ -219,7 +222,7 @@ func TestApplyStartupHandoffBouncerNotConfigured(t *testing.T) {
 	perms := &handoffPermsStub{}
 	model := &handoffReceiverStub{}
 
-	applyStartupHandoff(dir, path, "sess-1", perms, model)
+	applyStartupHandoff(dir, path, "sess-1", perms, model, nil)
 
 	require.Empty(t, perms.set)
 	require.Equal(t, 1, model.calls)
@@ -231,8 +234,8 @@ func TestApplyStartupHandoffInvalid(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	model := &handoffReceiverStub{}
 
-	applyStartupHandoff(dir, "/elsewhere/handoff.json", "sess-1", &handoffPermsStub{}, model)
-	applyStartupHandoff(dir, "", "sess-1", &handoffPermsStub{}, model)
+	applyStartupHandoff(dir, "/elsewhere/handoff.json", "sess-1", &handoffPermsStub{}, model, nil)
+	applyStartupHandoff(dir, "", "sess-1", &handoffPermsStub{}, model, nil)
 
 	require.Zero(t, model.calls)
 }

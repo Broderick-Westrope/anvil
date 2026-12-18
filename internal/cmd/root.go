@@ -217,7 +217,7 @@ anvil --chief --cwd /path/to/dir
 
 		handoffDir := reload.Dir(config.GlobalDataDir())
 		reload.Sweep(handoffDir, time.Now())
-		applyStartupHandoff(handoffDir, reload.StartupHandoffPath(), sessionID, ws, model)
+		applyStartupHandoff(handoffDir, reload.StartupHandoffPath(), sessionID, ws, model, nil)
 
 		termination := watchTermination()
 		defer termination.Stop()

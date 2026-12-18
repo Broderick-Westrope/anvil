@@ -93,10 +93,15 @@ type handoffReceiver interface {
 	SetReloadHandoff(draft string, parked map[string][]reload.ParkedItem, notice string, ack func())
 }
 
+// parkedSubmitter sends a handoff's parked prompts on and returns the ones
+// it didn't send.
+type parkedSubmitter func(parked map[string][]reload.ParkedItem) map[string][]reload.ParkedItem
+
 // applyStartupHandoff restores the state a reloading process left at path,
 // if it was for sessionID. Any problem is logged and startup continues.
-// The yolo level arrives by flag instead.
-func applyStartupHandoff(dir, path, sessionID string, perms handoffPermissions, model handoffReceiver) {
+// The yolo level arrives by flag instead. submit, when set, sends the parked
+// prompts on, and the UI keeps only what it didn't send.
+func applyStartupHandoff(dir, path, sessionID string, perms handoffPermissions, model handoffReceiver, submit parkedSubmitter) {
 	if path == "" {
 		return
 	}
@@ -112,7 +117,11 @@ func applyStartupHandoff(dir, path, sessionID string, perms handoffPermissions, 
 	if h.BouncerMode != "" && perms.PermissionBouncerConfigured() {
 		perms.PermissionSetBouncerMode(permission.BouncerMode(h.BouncerMode))
 	}
-	model.SetReloadHandoff(h.Draft, h.Parked, reloadNotice(h.FromVersion, version.Version), func() {
+	parked := h.Parked
+	if submit != nil {
+		parked = submit(parked)
+	}
+	model.SetReloadHandoff(h.Draft, parked, reloadNotice(h.FromVersion, version.Version), func() {
 		if err := reload.Remove(dir, path); err != nil {
 			slog.Warn("Failed to remove reload handoff", "path", path, "error", err)
 		}
