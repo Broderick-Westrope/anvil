@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -112,8 +111,12 @@ chief session's directory.`,
 		defer signal.Stop(signals)
 		signal.Ignore(syscall.SIGHUP)
 		asked := make(chan struct{}, 1)
-		var listening atomic.Pointer[apiserver.Listening]
-		restart := newHostRestart(ctx, dir, absDataDir(cmd), a, func(s api.HostState) { listening.Load().SetState(s) })
+		var listening *apiserver.Listening
+		listened := make(chan struct{})
+		restart := newHostRestart(ctx, dir, absDataDir(cmd), a, func(s api.HostState) {
+			<-listened
+			listening.SetState(s)
+		})
 		srv := apiserver.New(ctx, appWs, version.BuildID())
 		l, err := hostOpen{
 			recover: func(ctx context.Context) { resumeHost(ctx, a, dir, passed.InstanceID != "") },
@@ -137,7 +140,8 @@ chief session's directory.`,
 		if err != nil {
 			return err
 		}
-		listening.Store(l)
+		listening = l
+		close(listened)
 		slog.Info("Serving as the host", "dir", dir, "key", key, "socket", l.Endpoint.Socket)
 		releaseIdleMemory(ctx)
 		go func() {
