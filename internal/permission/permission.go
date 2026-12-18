@@ -372,7 +372,9 @@ func (s *permissionService) Request(ctx context.Context, opts CreatePermissionRe
 		InputSegments: opts.InputSegments,
 	}}
 
-	// classified in parallel rather than queued behind a human prompt.
+	// The bouncer runs before the session's prompt slot is taken, so
+	// requests are classified in parallel rather than queued behind a
+	// human prompt.
 	if s.shouldAssess(p) {
 		res, decided, err := s.consultBouncer(ctx, opts, r)
 		if decided {

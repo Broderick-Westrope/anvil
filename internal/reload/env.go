@@ -90,7 +90,8 @@ func CaptureStartup() {
 	startupDone = true
 	startupMu.Unlock()
 
-	// Children (MCP servers, jobs) inherit from StartupEnv or the live
+	// Children (MCP servers, jobs) inherit StartupEnv or the live
+	// environment, so neither may carry what a reload passed.
 	for _, name := range passedVars {
 		_ = os.Unsetenv(name)
 	}

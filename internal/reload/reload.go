@@ -222,10 +222,10 @@ func truncate(s string, n int) string {
 
 var ErrCantHost = errors.New("the new binary can't take over this process's turns")
 
-// CheckHost runs `<exe> serve --check`, which only builds that host and
-// carry a restart's state across it pass, printing their carry format;
-// older ones reject the command or the flag. A target whose carry format
-// is missing or older than format would misread what this build's drain
+// CheckHost runs `<exe> serve --check`, which passes only on a build that
+// can host and carry a restart's state, printing its carry format; older
+// builds reject the command or the flag. A target whose carry format is
+// missing or older than format would misread what this build's drain
 // leaves, so it's refused too.
 func CheckHost(ctx context.Context, exe string, format int) error {
 	ctx, cancel := context.WithTimeout(ctx, preflightTimeout)
