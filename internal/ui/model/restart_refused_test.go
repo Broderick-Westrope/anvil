@@ -5,6 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/stretchr/testify/require"
@@ -108,4 +109,18 @@ func TestAPromptRefusedBeforeARestartThatHasAlreadyFinishedIsSentAtOnce(t *testi
 
 	require.Equal(t, []string{"late"}, f.ws.runs)
 	require.Empty(t, f.u.queue.Parked("sess-1"))
+}
+
+func TestAPromptARestartRefusedIsSentOnceAReexecReattaches(t *testing.T) {
+	t.Parallel()
+	f := newUIFixture(t)
+	f.u.SetReloadHandoff("", map[string][]reload.ParkedItem{"sess-1": {
+		{Text: "kept parked"},
+		{Text: "later", Held: true, Sent: "rendered later"},
+	}}, "Reloaded", nil)
+
+	f.settleSends(f.u.applyReloadHandoff())
+
+	require.Equal(t, []string{"rendered later"}, f.ws.runs)
+	require.Equal(t, []agent.QueuedInput{{Text: "kept parked"}}, f.u.queue.Parked("sess-1"))
 }

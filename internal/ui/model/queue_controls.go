@@ -12,6 +12,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
+	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/attachments"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
@@ -117,6 +118,32 @@ func (q *queueControls) takeHeld() []heldSend {
 		}
 	}
 	q.held = nil
+	return out
+}
+
+// attachedParked is the parked items as an attached window's re-exec
+// carries them, files included, since nothing else holds them, with the
+// prompts a restart refused marked to send once it reattaches.
+func (q *queueControls) attachedParked() map[string][]reload.ParkedItem {
+	if q == nil || len(q.parked) == 0 {
+		return nil
+	}
+	held := slices.Clone(q.held)
+	out := make(map[string][]reload.ParkedItem, len(q.parked))
+	for id, items := range q.parked {
+		for _, input := range items {
+			item := reload.ParkedItem{Text: input.Text, Skills: input.Skills}
+			for _, a := range input.Attachments {
+				item.Attachments = append(item.Attachments, reload.Attachment(a))
+			}
+			if i := slices.IndexFunc(held, func(h heldSend) bool { return h.sessionID == id && reflect.DeepEqual(h.input, input) }); i >= 0 {
+				item.Held = true
+				item.Sent = held[i].content
+				held = slices.Delete(held, i, i+1)
+			}
+			out[id] = append(out[id], item)
+		}
+	}
 	return out
 }
 
