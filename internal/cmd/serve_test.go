@@ -8,6 +8,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -29,6 +30,7 @@ func newServeTestCommand(t *testing.T, globalData string, args ...string) *cobra
 	c.Flags().Bool("fresh", false, "")
 	c.Flags().String("herdr-pane", "", "")
 	c.Flags().Bool("check", false, "")
+	c.Flags().String("bouncer", "", "")
 	require.NoError(t, c.ParseFlags(args))
 	c.SetContext(t.Context())
 	return c
@@ -199,7 +201,7 @@ func TestARestartedHostStartsAgainWithTheSameDirectoryAndYolo(t *testing.T) {
 	c.Flags().Bool("debug", false, "")
 	require.NoError(t, c.ParseFlags([]string{"--debug"}))
 
-	args := hostRestartArgs(c, hostClaim{key: "k1", dir: "/work/repo"}, config.YoloFull)
+	args := hostRestartArgs(c, hostClaim{key: "k1", dir: "/work/repo"}, config.YoloFull, "")
 
 	require.Equal(t, []string{"serve", "--cwd", "/work/repo", "--debug", "--yolo=full"}, args)
 }
@@ -207,7 +209,7 @@ func TestARestartedHostStartsAgainWithTheSameDirectoryAndYolo(t *testing.T) {
 func TestARestartedChiefHostStartsAsTheChiefInItsPane(t *testing.T) {
 	c := newServeTestCommand(t, t.TempDir(), "--chief", "--herdr-pane", "w1:p2")
 
-	args := hostRestartArgs(c, hostClaim{key: hosts.ChiefKey, dir: "/chief"}, config.YoloOff)
+	args := hostRestartArgs(c, hostClaim{key: hosts.ChiefKey, dir: "/chief"}, config.YoloOff, "")
 
 	require.Equal(t, []string{"serve", "--chief", "--yolo=false", "--herdr-pane", "w1:p2"}, args)
 }
@@ -220,4 +222,52 @@ func TestServeCheckPassesWithoutStartingAHost(t *testing.T) {
 
 	_, err := os.Stat(filepath.Join(globalData, "run"))
 	require.ErrorIs(t, err, os.ErrNotExist, "nothing was claimed or written")
+}
+
+func TestARestartedHostKeepsItsBouncerMode(t *testing.T) {
+	c := newServeTestCommand(t, t.TempDir(), "--cwd", "/work")
+
+	args := hostRestartArgs(c, hostClaim{key: "k1", dir: "/work/repo"}, config.YoloOff, permission.BouncerShadow)
+
+	require.Equal(t, []string{"serve", "--cwd", "/work/repo", "--yolo=false", "--bouncer", "shadow"}, args)
+}
+
+// bouncerPerms records the bouncer mode set on it.
+type bouncerPerms struct {
+	configured bool
+	mode       permission.BouncerMode
+}
+
+func (p *bouncerPerms) PermissionBouncerConfigured() bool { return p.configured }
+
+func (p *bouncerPerms) PermissionSetBouncerMode(mode permission.BouncerMode) { p.mode = mode }
+
+func TestAHostStartsInTheBouncerModeItWasRestartedIn(t *testing.T) {
+	tests := map[string]struct {
+		configured bool
+		flag       string
+		want       permission.BouncerMode
+		err        string
+	}{
+		"passed":             {configured: true, flag: "shadow", want: permission.BouncerShadow},
+		"none passed":        {configured: true},
+		"bouncer not set up": {flag: "enforce"},
+		"unknown mode":       {configured: true, flag: "loud", err: `unknown bouncer mode "loud"`},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			c := newServeTestCommand(t, t.TempDir())
+			require.NoError(t, c.Flags().Set("bouncer", tc.flag))
+			perms := &bouncerPerms{configured: tc.configured}
+
+			err := applyBouncerFlag(c, perms)
+
+			if tc.err != "" {
+				require.ErrorContains(t, err, tc.err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, perms.mode)
+		})
+	}
 }

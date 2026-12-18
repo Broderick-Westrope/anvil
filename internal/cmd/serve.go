@@ -21,6 +21,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/lock"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/version"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
@@ -100,6 +101,9 @@ chief session's directory.`,
 		if !ok {
 			return errors.New("anvil serve needs an in-process workspace")
 		}
+		if err := applyBouncerFlag(cmd, appWs); err != nil {
+			return err
+		}
 		a := appWs.App()
 		a.EnableHostWakes(dir)
 		a.EnableJobWake()
@@ -166,7 +170,7 @@ chief session's directory.`,
 			slog.Info("Restarting the host in place", "dir", dir, "executable", next)
 			return hostExec{
 				instanceID: a.InstanceID(),
-				args:       hostRestartArgs(cmd, claim, appWs.PermissionYoloLevel()),
+				args:       hostRestartArgs(cmd, claim, appWs.PermissionYoloLevel(), hostBouncerMode(appWs)),
 				keep:       a.KeepInstance,
 				closeServe: l.StopServing,
 				shutdown:   cleanup,
@@ -216,10 +220,13 @@ func resumeHost(ctx context.Context, a *app.App, dir string, restarted bool) {
 // hostRestartArgs are the arguments that start this host again after a
 // restart's exec: the same directory, or the chief, with the yolo level
 // it has now, since modes are per host.
-func hostRestartArgs(cmd *cobra.Command, claim hostClaim, yolo config.YoloLevel) []string {
+func hostRestartArgs(cmd *cobra.Command, claim hostClaim, yolo config.YoloLevel, bouncer permission.BouncerMode) []string {
 	debug, _ := cmd.Flags().GetBool("debug")
 	opts := reload.Options{WorkDir: claim.dir, DataDir: absDataDir(cmd), Debug: debug, Yolo: yolo, Chief: claim.key == hosts.ChiefKey}
 	args := append([]string{"serve"}, reload.Args(opts)...)
+	if bouncer != "" {
+		args = append(args, "--bouncer", string(bouncer))
+	}
 	if pane, _ := cmd.Flags().GetString("herdr-pane"); opts.Chief && pane != "" {
 		args = append(args, "--herdr-pane", pane)
 	}
@@ -305,6 +312,31 @@ func init() {
 	_ = serveCmd.Flags().MarkHidden("herdr-pane")
 	serveCmd.Flags().Bool("check", false, "Exit at once, succeeding: a restart runs it to tell a build that can host and carry its turns from an older one")
 	_ = serveCmd.Flags().MarkHidden("check")
+	serveCmd.Flags().String("bouncer", "", "The bouncer mode a restarting host carries into its replacement")
+	_ = serveCmd.Flags().MarkHidden("bouncer")
 	serveCmd.Flags().StringP("yolo", "y", "", "Permission bypass level for the host: --yolo (standard), --yolo=full, or --yolo=false; overrides the yolo config default")
 	serveCmd.Flags().Lookup("yolo").NoOptDefVal = "true"
+}
+
+// applyBouncerFlag sets the bouncer mode a restart passed with --bouncer,
+// when the host has a bouncer.
+func applyBouncerFlag(cmd *cobra.Command, perms handoffPermissions) error {
+	mode, _ := cmd.Flags().GetString("bouncer")
+	if mode == "" || !perms.PermissionBouncerConfigured() {
+		return nil
+	}
+	switch m := permission.BouncerMode(mode); m {
+	case permission.BouncerOff, permission.BouncerShadow, permission.BouncerEnforce:
+		perms.PermissionSetBouncerMode(m)
+		return nil
+	}
+	return fmt.Errorf("unknown bouncer mode %q", mode)
+}
+
+// hostBouncerMode is the host's bouncer mode now, or "" without a bouncer.
+func hostBouncerMode(ws *workspace.AppWorkspace) permission.BouncerMode {
+	if !ws.PermissionBouncerConfigured() {
+		return ""
+	}
+	return ws.PermissionBouncerMode()
 }
