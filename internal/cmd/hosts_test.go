@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"runtime"
 	"strconv"
@@ -482,4 +483,44 @@ func TestACallerUnderALiveAnvilInstanceRunsUnderAnvil(t *testing.T) {
 	require.NoError(t, db.ReleaseGlobal())
 
 	require.True(t, runsUnderAnvil(t.Context()))
+}
+
+func TestHostsAsksEachHostAtOnce(t *testing.T) {
+	skipWithoutHosts(t)
+	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
+	runDir := apiserver.RunDir(config.GlobalDataDir())
+	for _, key := range []string{"k1", "k2", "k3"} {
+		release, err := hosts.Claim(runDir, key)
+		require.NoError(t, err)
+		t.Cleanup(release.Release)
+		require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: key, Socket: silentSocket(t), State: api.HostReady}))
+	}
+	start := time.Now()
+
+	out, err := runHostsCommand(t, hostsCmd)
+
+	require.NoError(t, err)
+	require.Len(t, strings.Split(strings.TrimSpace(out), "\n"), 4, out)
+	require.Less(t, time.Since(start), 2*hostActivityTimeout, "three silent hosts are waited on together")
+}
+
+func silentSocket(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "hosts")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := dir + "/s.sock"
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", socket)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+		}
+	}()
+	return socket
 }

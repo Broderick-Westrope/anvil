@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -38,11 +39,20 @@ directory per executable, started by a bare anvil unless --standalone.`,
 			_, err := fmt.Fprintln(cmd.OutOrStdout(), "No Anvil hosts are running.")
 			return err
 		}
+		activity := make([][3]string, len(running))
+		var wg sync.WaitGroup
+		for i, ep := range running {
+			wg.Go(func() {
+				busy, queued, jobs := hostActivity(cmd.Context(), ep)
+				activity[i] = [3]string{busy, queued, jobs}
+			})
+		}
+		wg.Wait()
 		w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
 		fmt.Fprintln(w, "KEY\tPID\tSTATE\tBUILD\tBUSY\tQUEUED\tJOBS\tDIRECTORY")
-		for _, ep := range running {
-			busy, queued, jobs := hostActivity(cmd.Context(), ep)
-			fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", ep.Key, ep.PID, ep.State, ep.BuildID, busy, queued, jobs, ep.WorkingDir)
+		for i, ep := range running {
+			a := activity[i]
+			fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", ep.Key, ep.PID, ep.State, ep.BuildID, a[0], a[1], a[2], ep.WorkingDir)
 		}
 		return w.Flush()
 	},
