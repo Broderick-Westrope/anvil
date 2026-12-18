@@ -537,6 +537,18 @@ func TestCoordinatorOptionsOfferBackgroundTasksRunnerClaimsAndRestartsOnlyWithJo
 	require.Len(t, app.coordinatorOptions(), 6)
 }
 
+func TestCoordinatorOptionsCheckAHostsDirectory(t *testing.T) {
+	t.Parallel()
+	store, err := config.Init(t.TempDir(), t.TempDir(), false)
+	require.NoError(t, err)
+	app := &App{jobWaker: newJobWaker(jobevents.NewStore(nil), fakeSessions{}), config: store}
+	require.Len(t, app.coordinatorOptions(), 3)
+
+	store.Overrides().DirCheck = func() error { return nil }
+
+	require.Len(t, app.coordinatorOptions(), 4)
+}
+
 func TestAppHerdrTabNamesTheViewersTab(t *testing.T) {
 	t.Parallel()
 	app := &App{}
