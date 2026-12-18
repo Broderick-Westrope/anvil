@@ -49,12 +49,21 @@ type Response struct {
 	InputTokens  int
 	ToolName     string
 	ToolInput    string
-	Started      chan<- struct{}
+	// Tools, when set, makes several tool calls in one reply instead of
+	// ToolName's one, with IDs tool_local, tool_local_2 and so on.
+	Tools   []ToolUse
+	Started chan<- struct{}
 	Release      <-chan struct{}
 	// Chunks, when set, streams the reply text as these deltas, flushed
 	// ChunkDelay apart, instead of Text in one delta.
 	Chunks     []string
 	ChunkDelay time.Duration
+}
+
+// ToolUse is one tool call of a reply.
+type ToolUse struct {
+	Name  string
+	Input string
 }
 
 type Provider struct {
@@ -127,10 +136,23 @@ func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	event("message_start", map[string]any{"type": "message_start", "message": map[string]any{"id": "msg_local", "type": "message", "role": "assistant", "model": "claude-local", "content": []any{}, "stop_reason": nil, "usage": map[string]int{"input_tokens": response.InputTokens, "output_tokens": 0}}})
 	stop := "end_turn"
+	toolUses := response.Tools
 	if response.ToolName != "" {
+		toolUses = []ToolUse{{Name: response.ToolName, Input: response.ToolInput}}
+	}
+	if len(toolUses) > 0 {
 		stop = "tool_use"
-		event("content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "tool_use", "id": "tool_local", "name": response.ToolName, "input": map[string]any{}}})
-		event("content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "input_json_delta", "partial_json": response.ToolInput}})
+		for i, use := range toolUses {
+			id := "tool_local"
+			if i > 0 {
+				id = fmt.Sprintf("tool_local_%d", i+1)
+			}
+			if i > 0 {
+				event("content_block_stop", map[string]any{"type": "content_block_stop", "index": i - 1})
+			}
+			event("content_block_start", map[string]any{"type": "content_block_start", "index": i, "content_block": map[string]any{"type": "tool_use", "id": id, "name": use.Name, "input": map[string]any{}}})
+			event("content_block_delta", map[string]any{"type": "content_block_delta", "index": i, "delta": map[string]any{"type": "input_json_delta", "partial_json": use.Input}})
+		}
 	} else {
 		event("content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text", "text": ""}})
 		chunks := response.Chunks
@@ -145,7 +167,7 @@ func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			time.Sleep(response.ChunkDelay)
 		}
 	}
-	event("content_block_stop", map[string]any{"type": "content_block_stop", "index": 0})
+	event("content_block_stop", map[string]any{"type": "content_block_stop", "index": max(len(toolUses)-1, 0)})
 	event("message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": stop, "stop_sequence": nil}, "usage": map[string]int{"output_tokens": 5}})
 	event("message_stop", map[string]any{"type": "message_stop"})
 }

@@ -198,3 +198,51 @@ func TestAForegroundChainCaughtByTheDrainResumesFromTheDeepestChild(t *testing.T
 	require.Contains(t, results[0].Content, "coder done")
 	require.Empty(t, markers(t, f))
 }
+
+func TestParallelTaskCallsDeferredInOneStepRunAtOnceAfterTheResume(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithAgents("fixer"))
+	sessionID := newParent(t, f)
+	calls := []branchfixture.ToolUse{
+		{Name: "task", Input: taskInput("fixer", "one")},
+		{Name: "task", Input: taskInput("fixer", "two")},
+		{Name: "task", Input: taskInput("fixer", "three")},
+	}
+
+	drainDuring(t, f, sessionID, branchfixture.Response{Tools: calls})
+
+	got := markers(t, f)
+	require.Len(t, got, 1)
+	require.Equal(t, []restart.DeferredCall{
+		{ToolCallID: "tool_local", ToolName: "task", Input: calls[0].Input},
+		{ToolCallID: "tool_local_2", ToolName: "task", Input: calls[1].Input},
+		{ToolCallID: "tool_local_3", ToolName: "task", Input: calls[2].Input},
+	}, got[0].DeferredCalls)
+
+	release := make(chan struct{})
+	var started []chan struct{}
+	for range calls {
+		ch := make(chan struct{})
+		started = append(started, ch)
+		f.Provider.Enqueue(branchfixture.Response{Text: "child done", Started: ch, Release: release})
+	}
+	f.Provider.Enqueue(branchfixture.Response{Text: "parent done"})
+	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
+	for _, ch := range started {
+		select {
+		case <-ch:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the deferred task calls didn't all start before any finished")
+		}
+	}
+	close(release)
+	require.Eventually(t, func() bool {
+		return len(f.Provider.Requests()) == 6 && !f.Coordinator.IsSessionBusy(sessionID)
+	}, 10*time.Second, 5*time.Millisecond)
+
+	results := toolResults(t, f, sessionID)
+	require.Len(t, results, 3)
+	for i, id := range []string{"tool_local", "tool_local_2", "tool_local_3"} {
+		require.Equal(t, id, results[i].ToolCallID, "results are written in call order")
+		require.Contains(t, results[i].Content, "child done")
+	}
+}
