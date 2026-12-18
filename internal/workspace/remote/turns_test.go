@@ -190,3 +190,31 @@ func TestAgentRunReturnsWhenItsTurnFinishedBeforeItStartedWaiting(t *testing.T) 
 
 	require.NoError(t, runResult(t, done))
 }
+
+func TestAPromptTheHostRefusesForItsRestartIsReportedAsRefused(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.errs["turn.submit"] = &api.Error{Reason: api.ReasonRestarting, Message: "anvil is about to restart"}
+	w := attach(t, f)
+
+	err := w.AgentRun(t.Context(), "s1", "hi", agent.QueuedInput{Text: "hi"})
+
+	require.ErrorIs(t, err, workspace.ErrRestartRefused)
+	require.NotErrorIs(t, err, workspace.ErrRestarting, "nothing carries a refused prompt, so it mustn't read as a stopped turn")
+}
+
+func TestAResyncToANewEpochSaysTheHostRestarted(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.info.Epoch = "e1"
+	w := attach(t, f)
+	msgs := stream(t, w)
+
+	resync(t, f, "e1")
+	settle(t, w)
+	require.NotContains(t, drain(msgs), remote.HostRestarted{})
+
+	resync(t, f, "e2")
+	settle(t, w)
+	require.Contains(t, drain(msgs), remote.HostRestarted{})
+}

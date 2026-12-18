@@ -494,7 +494,7 @@ func (w *Workspace) followEpoch(snap api.Snapshot) (news []tea.Msg, newEpoch boo
 	}
 	w.info = *g.Info
 	w.settleTurns(snap, workspace.ErrRestarting)
-	return news, true
+	return append(news, HostRestarted{}), true
 }
 
 func (w *Workspace) setBusy(b api.SessionBusy) {

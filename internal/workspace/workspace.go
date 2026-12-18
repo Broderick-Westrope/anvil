@@ -30,6 +30,11 @@ import (
 // failure.
 var ErrRestarting = errors.New("anvil is restarting; the turn resumes after the restart")
 
+// ErrRestartRefused is what AgentRun returns when a restart refused the
+// prompt before admitting it: nothing carries it, so the caller keeps it
+// and sends it again once Anvil is back.
+var ErrRestartRefused = errors.New("anvil is restarting; send the prompt again once it's back")
+
 // ReloadReport is the outcome of [Workspace.ReloadConfigAndPlugins].
 type ReloadReport struct {
 	// ConfigErr is set when config could not be re-read; the previous

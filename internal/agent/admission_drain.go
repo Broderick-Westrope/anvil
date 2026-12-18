@@ -11,7 +11,9 @@ import (
 // across a restart.
 const DropCarried = "carried"
 
-var errPromptAfterCarry = fmt.Errorf("anvil is about to restart, so send the prompt again once it's back: %w", ErrRestarting)
+// ErrRefusedForRestart refuses a user's prompt that arrives after a drain's
+// final carry: nothing carries it, so its sender must keep it.
+var ErrRefusedForRestart = fmt.Errorf("anvil is about to restart, so send the prompt again once it's back: %w", ErrRestarting)
 
 func (a *admission) heldByDrain(job submission) bool {
 	return a.draining.Load() && job.done == nil

@@ -74,6 +74,10 @@ type HostConnection struct {
 // re-execs onto it.
 type HostRebuilt struct{ BuildID string }
 
+// HostRestarted is news that the stream reached a new host process, which
+// takes the prompts the old one refused while it restarted.
+type HostRestarted struct{}
+
 // ConnectionState is what happened to the stream's connection.
 type ConnectionState int
 

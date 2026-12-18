@@ -684,7 +684,7 @@ func (a *admission) admitLocked(ctx context.Context, id string, job submission) 
 	}
 	if a.carried && job.isUserPrompt() {
 		unlock()
-		return admitted{}, errPromptAfterCarry
+		return admitted{}, ErrRefusedForRestart
 	}
 	if a.owners[id] != nil || a.held[id] > 0 || a.nextIndex(id) >= 0 || a.heldByDrain(job) {
 		if job.exclusive {

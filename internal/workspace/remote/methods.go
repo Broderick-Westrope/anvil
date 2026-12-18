@@ -264,6 +264,9 @@ func (w *Workspace) AgentRun(ctx context.Context, sessionID, prompt string, inpu
 	var ticket api.TurnTicket
 	params := map[string]any{"session_id": sessionID, "prompt": prompt, "input": apiconv.QueuedInput(input)}
 	if _, err := w.c.Call(ctx, "turn.submit", params, &ticket); err != nil {
+		if errors.Is(err, workspace.ErrRestarting) {
+			return workspace.ErrRestartRefused
+		}
 		return err
 	}
 	if ticket.Disposition == "queued" {
