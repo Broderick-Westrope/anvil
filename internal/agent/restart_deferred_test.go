@@ -246,3 +246,25 @@ func TestParallelTaskCallsDeferredInOneStepRunAtOnceAfterTheResume(t *testing.T)
 		require.Contains(t, results[i].Content, "child done")
 	}
 }
+
+func TestAResumeWhoseLeafMovedDropsTheDeferredCalls(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithAgents("fixer"))
+	sessionID := newParent(t, f)
+	drainDuring(t, f, sessionID, branchfixture.Response{ToolName: "task", ToolInput: taskInput("fixer", "fix it")})
+	msgs, err := f.Messages.List(f.Context, sessionID)
+	require.NoError(t, err)
+	require.Equal(t, message.User, msgs[0].Role)
+	require.NoError(t, f.Sessions.MoveLeaf(f.Context, sessionID, msgs[0].ID))
+
+	requests := resumeAndSettle(t, f, sessionID, 2)
+
+	require.NotContains(t, requests[1].Body, "You are fixer.", "the deferred call never runs")
+	require.NotContains(t, requests[1].Body, "Anvil restarted for an update", "the turn doesn't continue")
+	require.Empty(t, toolResults(t, f, sessionID))
+	require.Empty(t, markers(t, f))
+	after, err := f.Messages.List(f.Context, sessionID)
+	require.NoError(t, err)
+	for _, m := range after[len(msgs):] {
+		require.NotEqual(t, msgs[len(msgs)-1].ID, m.ParentMessageID, "nothing forks the branch at the old leaf")
+	}
+}
