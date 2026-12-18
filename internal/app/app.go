@@ -390,18 +390,7 @@ func (app *App) RunNonInteractive(ctx context.Context, output io.Writer, prompt,
 		select {
 		case result := <-done:
 			onResponse()
-			if result.err != nil {
-				if errors.Is(result.err, context.Canceled) || errors.Is(result.err, agent.ErrRequestCancelled) {
-					slog.Debug("Non-interactive: agent processing cancelled", "session_id", sess.ID)
-					return nil
-				}
-				var wrong *agent.WrongHostError
-				if errors.As(result.err, &wrong) {
-					return fmt.Errorf("session %s: %w", sess.ID, wrong)
-				}
-				return fmt.Errorf("agent processing failed: %w", result.err)
-			}
-			return nil
+			return runFailure(sess.ID, result.err)
 
 		case event := <-messageEvents:
 			if err := printer.print(event.Payload); err != nil {
@@ -413,6 +402,24 @@ func (app *App) RunNonInteractive(ctx context.Context, output io.Writer, prompt,
 			return ctx.Err()
 		}
 	}
+}
+
+// runFailure is how a non-interactive run in sessionID that ended with err
+// fails: cancelling it isn't a failure, and a session another process
+// runs is named with that process.
+func runFailure(sessionID string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, agent.ErrRequestCancelled) {
+		slog.Debug("Non-interactive: agent processing cancelled", "session_id", sessionID)
+		return nil
+	}
+	var wrong *agent.WrongHostError
+	if errors.As(err, &wrong) {
+		return fmt.Errorf("session %s: %w", sessionID, wrong)
+	}
+	return fmt.Errorf("agent processing failed: %w", err)
 }
 
 func (app *App) UpdateAgentModel(ctx context.Context) error {

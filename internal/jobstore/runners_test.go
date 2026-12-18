@@ -37,7 +37,7 @@ func self(instanceID string) jobstore.Runner {
 // exitedPID runs a process to completion and returns its pid.
 func exitedPID(t *testing.T) int {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
 	require.NoError(t, cmd.Run())
 	return cmd.Process.Pid
 }
