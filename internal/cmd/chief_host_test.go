@@ -109,7 +109,7 @@ func TestAClientRefusesAChiefHostItCantAttachTo(t *testing.T) {
 	}
 }
 
-func TestRootChiefUsesTheChiefHostUnderAnvilHosts(t *testing.T) {
+func TestRootChiefUsesTheChiefHostByDefault(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("hosts don't run on Windows")
 	}
@@ -128,7 +128,6 @@ func TestRootChiefUsesTheChiefHostUnderAnvilHosts(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv("ANVIL_HOSTS", "1")
 			t.Setenv("ANVIL_STANDALONE", "")
 			globalData := chiefHostTestData(t, os.Getpid())
 			readyChiefEndpoint(t, globalData, api.Endpoint{PID: os.Getpid(), Executable: exe, Socket: "/chief.sock", WorkingDir: "/work/chief"})

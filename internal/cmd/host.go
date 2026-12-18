@@ -104,10 +104,11 @@ func startHost(spawn hostSpawn, logPath string) (hosts.Started, error) {
 	}, nil
 }
 
-// hostsEnabled reports whether a bare anvil should be a client of a host.
+// hostsEnabled reports whether a bare anvil should be a client of a host:
+// always, except on Windows, which has no socket endpoint, or when asked
+// to run standalone.
 func hostsEnabled(standalone bool) bool {
-	return runtime.GOOS != "windows" && !standalone &&
-		os.Getenv("ANVIL_HOSTS") == "1" && os.Getenv("ANVIL_STANDALONE") != "1"
+	return runtime.GOOS != "windows" && !standalone && os.Getenv("ANVIL_STANDALONE") != "1"
 }
 
 // hostDir is the directory a host is keyed by: absolute, symlinks resolved.

@@ -34,6 +34,7 @@ func newRootTestCommand(t *testing.T, globalData string, args ...string) *cobra.
 	c.Flags().Bool("chief", false, "")
 	c.Flags().Bool("fresh", false, "")
 	c.Flags().String("cwd", "", "")
+	c.Flags().Bool("standalone", false, "")
 	require.NoError(t, c.ParseFlags(args))
 	c.SetContext(t.Context())
 	return c
@@ -56,11 +57,14 @@ func TestRootRefusesWhatItCantStart(t *testing.T) {
 			want: "can't move the chief to " + missing + ": not a directory",
 		},
 	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			err := runRoot(t, t.TempDir(), tc.args...)
-			require.ErrorContains(t, err, tc.want)
-		})
+	for mode, modeArgs := range map[string][]string{"hosts": nil, "standalone": {"--standalone"}} {
+		for name, tc := range tests {
+			t.Run(mode+"/"+name, func(t *testing.T) {
+				t.Setenv("ANVIL_STANDALONE", "")
+				err := runRoot(t, t.TempDir(), append(tc.args, modeArgs...)...)
+				require.ErrorContains(t, err, tc.want)
+			})
+		}
 	}
 }
 
@@ -70,7 +74,7 @@ func TestRootChiefRefusesWhileAnotherHoldsTheLease(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(lease.release)
 
-	err = runRoot(t, globalData, "--chief")
+	err = runRoot(t, globalData, "--chief", "--standalone")
 
 	require.ErrorIs(t, err, errChiefRunning)
 }
@@ -88,7 +92,7 @@ func TestRootChiefOpensTheMarkedChiefInItsDirectory(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.ReleaseGlobal())
 
-	err = runRoot(t, globalData, "--chief")
+	err = runRoot(t, globalData, "--chief", "--standalone")
 
 	require.EqualError(t, err, "the chief session's working directory no longer exists: "+gone+
 		"\nUse anvil --chief --cwd <dir> to move the chief session to another directory")
@@ -135,7 +139,7 @@ func TestRootChiefPointsCwdAtTheDirectoryTheChiefMovedTo(t *testing.T) {
 	require.NoError(t, os.Chmod(locked, 0))
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
 
-	c := newRootTestCommand(t, t.TempDir(), "--chief", "--cwd", link)
+	c := newRootTestCommand(t, t.TempDir(), "--chief", "--cwd", link, "--standalone")
 	err = rootCmd.RunE(c, nil)
 
 	require.ErrorContains(t, err, "failed to change to session working directory")

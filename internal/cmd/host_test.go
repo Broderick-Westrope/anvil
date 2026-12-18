@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
@@ -81,4 +82,30 @@ func TestAHostDigestsTheSameEnvironmentAsTheClientThatStartsIt(t *testing.T) {
 	c := hostCommand(hostSpawn{executable: "/bin/anvil", dir: "/work/repo", environ: environ})
 
 	require.Equal(t, hosts.EnvDigest(environ), hosts.EnvDigest(c.Env))
+}
+
+func TestABareAnvilIsAHostClientUnlessStandalone(t *testing.T) {
+	onHostOS := runtime.GOOS != "windows"
+	tests := map[string]struct {
+		standalone bool
+		env        map[string]string
+		want       bool
+	}{
+		"by default":                 {want: onHostOS},
+		"with --standalone":          {standalone: true, want: false},
+		"with ANVIL_STANDALONE=1":    {env: map[string]string{"ANVIL_STANDALONE": "1"}, want: false},
+		"with ANVIL_STANDALONE=0":    {env: map[string]string{"ANVIL_STANDALONE": "0"}, want: onHostOS},
+		"with the old ANVIL_HOSTS=1": {env: map[string]string{"ANVIL_HOSTS": "1"}, want: onHostOS},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("ANVIL_STANDALONE", "")
+			t.Setenv("ANVIL_HOSTS", "")
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+
+			require.Equal(t, tc.want, hostsEnabled(tc.standalone))
+		})
+	}
 }
