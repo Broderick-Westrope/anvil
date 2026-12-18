@@ -52,7 +52,7 @@ func TestTheChiefHostARestartStartedAdoptsTheChiefLeaseItWasPassed(t *testing.T)
 	t.Cleanup(next.release)
 	require.Equal(t, hosts.ChiefKey, next.key)
 	require.Equal(t, chief.ID, next.chiefSessionID)
-	_, err = takeChiefLease(globalData)
+	_, err = holdChiefLease(globalData, 0)
 	require.ErrorIs(t, err, errChiefRunning)
 }
 

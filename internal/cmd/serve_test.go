@@ -68,7 +68,7 @@ func TestTheChiefHostClaimsTheChiefLeaseAndMovesToTheChiefsDirectory(t *testing.
 	wd, err := os.Getwd()
 	require.NoError(t, err)
 	require.Equal(t, chiefDir, wd)
-	_, err = takeChiefLease(globalData)
+	_, err = holdChiefLease(globalData, 0)
 	require.ErrorIs(t, err, errChiefRunning)
 	require.ErrorContains(t, err, "herdr pane w1:p2")
 	require.True(t, hosts.Running(runDir, hosts.ChiefKey), "the chief lease is the chief host's lock")
@@ -83,11 +83,11 @@ func TestTheChiefHostRecordsItsClientsPanesAsTheChiefsHolder(t *testing.T) {
 	t.Cleanup(claim.release)
 
 	claim.onPanes([]string{"w5:p1"})
-	_, err = takeChiefLease(globalData)
+	_, err = holdChiefLease(globalData, 0)
 	require.ErrorContains(t, err, "attached in herdr pane w5:p1")
 
 	claim.onPanes(nil)
-	_, err = takeChiefLease(globalData)
+	_, err = holdChiefLease(globalData, 0)
 	require.ErrorContains(t, err, ", herdr pane w1:p2)", "with no client attached, the starting pane is named again")
 }
 
@@ -137,7 +137,7 @@ func TestTheChiefHostRefusesWhatItCantStart(t *testing.T) {
 		"a held chief lease": {
 			args: []string{"--chief"},
 			setup: func(t *testing.T, globalData string) {
-				lease, err := takeChiefLease(globalData)
+				lease, err := holdChiefLease(globalData, 0)
 				require.NoError(t, err)
 				t.Cleanup(lease.release)
 			},
@@ -172,7 +172,7 @@ func TestAChiefHostThatCantStartDropsTheLease(t *testing.T) {
 	_, err := claimHost(c, filepath.Join(globalData, "run"), "/bin/anvil", 0)
 
 	require.Error(t, err)
-	lease, err := takeChiefLease(globalData)
+	lease, err := holdChiefLease(globalData, 0)
 	require.NoError(t, err)
 	lease.release()
 }

@@ -18,14 +18,14 @@ func TestChiefLeaseRefusesASecondHolderNamingTheFirst(t *testing.T) {
 	dataDir := t.TempDir()
 	started := time.Date(2026, 12, 7, 9, 30, 0, 0, time.UTC)
 
-	lease, err := takeChiefLease(dataDir)
+	lease, err := holdChiefLease(dataDir, 0)
 	require.NoError(t, err)
 	t.Cleanup(lease.release)
 	require.NoError(t, lease.record(chiefHolder{
 		Pid: 4242, StartedAt: started, WorkingDir: "/work", HerdrPane: "w1:p2",
 	}))
 
-	_, err = takeChiefLease(dataDir)
+	_, err = holdChiefLease(dataDir, 0)
 	require.ErrorIs(t, err, errChiefRunning)
 	require.EqualError(t, err,
 		"chief already running (pid 4242, started 2026-12-07 09:30:00 UTC, in /work, herdr pane w1:p2); switch to that window or quit it first")
@@ -46,14 +46,14 @@ func TestARefusedChiefNamesTheChiefHostsAttachedPanes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dataDir := t.TempDir()
-			lease, err := takeChiefLease(dataDir)
+			lease, err := holdChiefLease(dataDir, 0)
 			require.NoError(t, err)
 			t.Cleanup(lease.release)
 			require.NoError(t, lease.record(chiefHolder{
 				Pid: 4242, StartedAt: started, WorkingDir: "/work", HerdrPane: "w1:p2", ClientPanes: tc.panes,
 			}))
 
-			_, err = takeChiefLease(dataDir)
+			_, err = holdChiefLease(dataDir, 0)
 			require.EqualError(t, err,
 				"chief already running (pid 4242, started 2026-12-07 09:30:00 UTC, in /work, "+tc.want+"); switch to that window or quit it first")
 		})
@@ -64,11 +64,11 @@ func TestChiefLeaseIsFreeAgainAfterRelease(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
 
-	lease, err := takeChiefLease(dataDir)
+	lease, err := holdChiefLease(dataDir, 0)
 	require.NoError(t, err)
 	lease.release()
 
-	again, err := takeChiefLease(dataDir)
+	again, err := holdChiefLease(dataDir, 0)
 	require.NoError(t, err)
 	again.release()
 }
@@ -76,7 +76,7 @@ func TestChiefLeaseIsFreeAgainAfterRelease(t *testing.T) {
 func TestChiefLeaseRecordReplacesTheHolderFile(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
-	lease, err := takeChiefLease(dataDir)
+	lease, err := holdChiefLease(dataDir, 0)
 	require.NoError(t, err)
 	t.Cleanup(lease.release)
 
@@ -112,14 +112,14 @@ func TestChiefLeaseContentionWithoutAUsableHolderFile(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dataDir := t.TempDir()
-			lease, err := takeChiefLease(dataDir)
+			lease, err := holdChiefLease(dataDir, 0)
 			require.NoError(t, err)
 			t.Cleanup(lease.release)
 			if tc.holder != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "chief.json"), []byte(tc.holder), 0o600))
 			}
 
-			_, err = takeChiefLease(dataDir)
+			_, err = holdChiefLease(dataDir, 0)
 			require.ErrorIs(t, err, errChiefRunning)
 			require.EqualError(t, err, "chief already running (holder unknown); switch to that window or quit it first")
 		})
@@ -293,7 +293,7 @@ func TestTheChiefLeaseIsTakenWhileClientsProbeIt(t *testing.T) {
 	}()
 
 	for range 20 {
-		lease, err := takeChiefLease(dataDir)
+		lease, err := holdChiefLease(dataDir, 0)
 		require.NoError(t, err)
 		lease.release()
 	}

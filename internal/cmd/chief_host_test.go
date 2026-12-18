@@ -18,7 +18,7 @@ func chiefHostTestData(t *testing.T, holderPid int) string {
 	t.Helper()
 	globalData := t.TempDir()
 	t.Setenv("ANVIL_GLOBAL_DATA", globalData)
-	lease, err := takeChiefLease(globalData)
+	lease, err := holdChiefLease(globalData, 0)
 	require.NoError(t, err)
 	t.Cleanup(lease.release)
 	require.NoError(t, lease.record(chiefHolder{

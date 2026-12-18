@@ -70,7 +70,7 @@ func TestRootRefusesWhatItCantStart(t *testing.T) {
 
 func TestRootChiefRefusesWhileAnotherHoldsTheLease(t *testing.T) {
 	globalData := t.TempDir()
-	lease, err := takeChiefLease(globalData)
+	lease, err := holdChiefLease(globalData, 0)
 	require.NoError(t, err)
 	t.Cleanup(lease.release)
 
@@ -177,7 +177,7 @@ func TestOpenChiefDropsTheLeaseWhenTheChiefCantOpen(t *testing.T) {
 	_, _, err := openChief(t.Context(), globalData, chiefFlags{chief: true, cwd: missing}, "", 0)
 
 	require.ErrorContains(t, err, "not a directory")
-	lease, err := takeChiefLease(globalData)
+	lease, err := holdChiefLease(globalData, 0)
 	require.NoError(t, err)
 	lease.release()
 }

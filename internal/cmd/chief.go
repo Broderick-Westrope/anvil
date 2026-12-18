@@ -41,12 +41,8 @@ type chiefLease struct {
 	holder     chiefHolder
 }
 
-// takeChiefLease takes the chief lease in dataDir, or fails with
-// errChiefRunning naming the holder.
-func takeChiefLease(dataDir string) (*chiefLease, error) {
-	return holdChiefLease(dataDir, 0)
-}
-
+// holdChiefLease takes the chief lease in dataDir, or adopts the one a
+// restart passed as passedFD, failing with errChiefRunning naming the holder.
 func holdChiefLease(dataDir string, passedFD int) (*chiefLease, error) {
 	holderPath := filepath.Join(dataDir, "chief.json")
 	runDir := apiserver.RunDir(dataDir)
