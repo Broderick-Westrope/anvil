@@ -251,6 +251,42 @@ func (q *Queries) ListRestartCarry(ctx context.Context, arg ListRestartCarryPara
 	return items, nil
 }
 
+const listRestartOwners = `-- name: ListRestartOwners :many
+SELECT instance_id, pid, start_token FROM resume_markers
+UNION
+SELECT instance_id, pid, start_token FROM restart_carry
+ORDER BY instance_id
+`
+
+type ListRestartOwnersRow struct {
+	InstanceID string `json:"instance_id"`
+	Pid        int64  `json:"pid"`
+	StartToken int64  `json:"start_token"`
+}
+
+func (q *Queries) ListRestartOwners(ctx context.Context) ([]ListRestartOwnersRow, error) {
+	rows, err := q.query(ctx, q.listRestartOwnersStmt, listRestartOwners)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRestartOwnersRow{}
+	for rows.Next() {
+		var i ListRestartOwnersRow
+		if err := rows.Scan(&i.InstanceID, &i.Pid, &i.StartToken); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listResumeMarkers = `-- name: ListResumeMarkers :many
 SELECT id, instance_id, pid, start_token, session_id, turn_id, assistant_message_id, leaf_message_id, call_id, last_step_finished, due_to_compact, deferred_calls, agent_type, provider, model, wake, harness_prompt, user_turn, unwatched, continues_user_turn, attempts, created_at
 FROM resume_markers

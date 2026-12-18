@@ -184,12 +184,15 @@ func newHostRestart(ctx context.Context, dir, dataDir string, a *app.App, setSta
 }
 
 // resumeHost resumes what this host's own restart carried, when a restart
-// exec'd it.
-func resumeHost(ctx context.Context, a *app.App, _ string, restarted bool) {
+// exec'd it, and what exited processes left for its directory.
+func resumeHost(ctx context.Context, a *app.App, dir string, restarted bool) {
 	if restarted {
 		if err := a.ResumeAfterRestart(ctx); err != nil {
 			slog.Error("Failed to resume everything the restart carried", "error", err)
 		}
+	}
+	if err := a.ResumeStranded(ctx, dir); err != nil {
+		slog.Error("Failed to resume what exited Anvil processes left for this host", "error", err)
 	}
 }
 

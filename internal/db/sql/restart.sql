@@ -74,3 +74,9 @@ ORDER BY id;
 -- name: DeleteRestartCarry :exec
 DELETE FROM restart_carry
 WHERE id = ?;
+
+-- name: ListRestartOwners :many
+SELECT instance_id, pid, start_token FROM resume_markers
+UNION
+SELECT instance_id, pid, start_token FROM restart_carry
+ORDER BY instance_id;

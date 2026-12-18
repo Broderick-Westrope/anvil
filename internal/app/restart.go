@@ -81,3 +81,12 @@ func (app *App) InstanceID() string {
 	}
 	return app.jobs.store.InstanceID()
 }
+
+// ResumeStranded resumes what dead instances left for this process, a
+// host in dir (agent.Coordinator.ResumeStranded).
+func (app *App) ResumeStranded(ctx context.Context, dir string) error {
+	if app.AgentCoordinator == nil {
+		return nil
+	}
+	return app.AgentCoordinator.ResumeStranded(ctx, dir)
+}

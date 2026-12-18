@@ -96,6 +96,7 @@ type Querier interface {
 	ListPinnedSessions(ctx context.Context) ([]Session, error)
 	ListQuestions(ctx context.Context, arg ListQuestionsParams) ([]ListQuestionsRow, error)
 	ListRestartCarry(ctx context.Context, arg ListRestartCarryParams) ([]RestartCarry, error)
+	ListRestartOwners(ctx context.Context) ([]ListRestartOwnersRow, error)
 	ListResumeMarkers(ctx context.Context, instanceID string) ([]ResumeMarker, error)
 	ListRunningBackgroundJobs(ctx context.Context) ([]BackgroundJob, error)
 	ListSessionReadFiles(ctx context.Context, sessionID string) ([]ReadFile, error)

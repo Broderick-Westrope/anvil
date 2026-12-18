@@ -1,0 +1,166 @@
+package agent
+
+import (
+	"context"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"charm.land/fantasy"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
+)
+
+// strandedOwner is an instance that died, leaving markers behind.
+func strandedOwner(t *testing.T) jobstore.Runner {
+	t.Helper()
+	return jobstore.Runner{InstanceID: "crashed", PID: exitedProcessID(t)}
+}
+
+// liveOwner is another instance that is still running.
+func liveOwner() jobstore.Runner {
+	token, _ := jobstore.StartToken(os.Getppid())
+	return jobstore.Runner{InstanceID: "alive", PID: os.Getppid(), StartToken: token}
+}
+
+// resumedSessions records the sessions whose turns run.
+type resumedSessions struct {
+	mu  sync.Mutex
+	ids map[string]int
+}
+
+func (r *resumedSessions) run(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ids[call.SessionID]++
+	return agentResultWithText("ok"), nil
+}
+
+func (r *resumedSessions) count(id string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ids[id]
+}
+
+func TestAHostResumesTheStrandedMarkersOfItsDirectoryOnly(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	runs := &resumedSessions{ids: map[string]int{}}
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, runs.run))
+	here, elsewhere := t.TempDir(), t.TempDir()
+	mine, err := env.sessions.Create(t.Context(), "Mine", here)
+	require.NoError(t, err)
+	theirs, err := env.sessions.Create(t.Context(), "Theirs", elsewhere)
+	require.NoError(t, err)
+	busy, err := env.sessions.Create(t.Context(), "Busy", here)
+	require.NoError(t, err)
+	dead := strandedOwner(t)
+	for _, m := range []restart.Marker{
+		{Owner: dead, SessionID: mine.ID, TurnID: "e1.t1"},
+		{Owner: dead, SessionID: theirs.ID, TurnID: "e1.t2"},
+		{Owner: liveOwner(), SessionID: busy.ID, TurnID: "e2.t1"},
+	} {
+		require.NoError(t, store.SaveMarker(t.Context(), m))
+	}
+
+	require.NoError(t, c.ResumeStranded(t.Context(), here))
+
+	require.Eventually(t, func() bool { return runs.count(mine.ID) == 1 }, 5*time.Second, time.Millisecond)
+	require.Never(t, func() bool { return runs.count(theirs.ID)+runs.count(busy.ID) > 0 }, 100*time.Millisecond, 5*time.Millisecond)
+	left, err := store.Markers(t.Context(), dead.InstanceID)
+	require.NoError(t, err)
+	require.Len(t, left, 1)
+	require.Equal(t, theirs.ID, left[0].SessionID, "another directory's marker waits for its own host")
+	live, err := store.Markers(t.Context(), "alive")
+	require.NoError(t, err)
+	require.Len(t, live, 1, "a live instance keeps its markers")
+}
+
+func TestAHostRestoresTheStrandedPromptsOfItsDirectoryOnly(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	runs := &resumedSessions{ids: map[string]int{}}
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, runs.run))
+	here := t.TempDir()
+	mine, err := env.sessions.Create(t.Context(), "Mine", here)
+	require.NoError(t, err)
+	theirs, err := env.sessions.Create(t.Context(), "Theirs", t.TempDir())
+	require.NoError(t, err)
+	dead := strandedOwner(t)
+	require.NoError(t, store.CarryPrompts(t.Context(), dead, []restart.Prompt{
+		{SessionID: mine.ID, Prompt: "carry on", Text: "carry on"},
+		{SessionID: theirs.ID, Prompt: "not here", Text: "not here"},
+	}))
+
+	require.NoError(t, c.ResumeStranded(t.Context(), here))
+
+	require.Eventually(t, func() bool { return runs.count(mine.ID) == 1 }, 5*time.Second, time.Millisecond)
+	left, err := store.Prompts(t.Context(), dead.InstanceID)
+	require.NoError(t, err)
+	require.Len(t, left, 1)
+	require.Equal(t, theirs.ID, left[0].SessionID)
+}
+
+func TestTheChiefHostResumesOnlyTheChiefsStrandedMarkers(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	runs := &resumedSessions{ids: map[string]int{}}
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, runs.run))
+	here := t.TempDir()
+	chief, err := env.sessions.CreateChiefSession(t.Context(), "Chief", here)
+	require.NoError(t, err)
+	c.cfg.Overrides().ChiefSessionID = chief.ID
+	plain, err := env.sessions.Create(t.Context(), "Plain", here)
+	require.NoError(t, err)
+	dead := strandedOwner(t)
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: dead, SessionID: chief.ID, TurnID: "e1.t1"}))
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: dead, SessionID: plain.ID, TurnID: "e1.t2"}))
+
+	require.NoError(t, c.ResumeStranded(t.Context(), here))
+
+	require.Eventually(t, func() bool { return runs.count(chief.ID) == 1 }, 5*time.Second, time.Millisecond)
+	left, err := store.Markers(t.Context(), dead.InstanceID)
+	require.NoError(t, err)
+	require.Len(t, left, 1)
+	require.Equal(t, plain.ID, left[0].SessionID, "the plain session's marker waits for its directory's plain host")
+}
+
+func TestAPlainHostLeavesTheChiefsStrandedMarker(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	runs := &resumedSessions{ids: map[string]int{}}
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, runs.run))
+	here := t.TempDir()
+	chief, err := env.sessions.CreateChiefSession(t.Context(), "Chief", here)
+	require.NoError(t, err)
+	dead := strandedOwner(t)
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: dead, SessionID: chief.ID, TurnID: "e1.t1"}))
+
+	require.NoError(t, c.ResumeStranded(t.Context(), here))
+
+	left, err := store.Markers(t.Context(), dead.InstanceID)
+	require.NoError(t, err)
+	require.Len(t, left, 1)
+}
+
+func TestAHostDropsTheStrandedMarkerOfABackgroundCallItsParentRunsHere(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	here := t.TempDir()
+	parent, err := env.sessions.Create(t.Context(), "Parent", here)
+	require.NoError(t, err)
+	dead := strandedOwner(t)
+	id, _ := backgroundRow(t, env, parent.ID, "msg-1$$call-1", dead.InstanceID, dead.PID)
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: dead, SessionID: id, CallID: id}))
+
+	require.NoError(t, c.ResumeStranded(t.Context(), here))
+
+	left, err := store.Markers(t.Context(), dead.InstanceID)
+	require.NoError(t, err)
+	require.Empty(t, left, "adoption then ends the call interrupted and tells its parent")
+	awaits := c.awaitsResume(t.Context(), id)
+	require.False(t, awaits)
+}

@@ -273,6 +273,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listRestartCarryStmt, err = db.PrepareContext(ctx, listRestartCarry); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRestartCarry: %w", err)
 	}
+	if q.listRestartOwnersStmt, err = db.PrepareContext(ctx, listRestartOwners); err != nil {
+		return nil, fmt.Errorf("error preparing query ListRestartOwners: %w", err)
+	}
 	if q.listResumeMarkersStmt, err = db.PrepareContext(ctx, listResumeMarkers); err != nil {
 		return nil, fmt.Errorf("error preparing query ListResumeMarkers: %w", err)
 	}
@@ -798,6 +801,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listRestartCarryStmt: %w", cerr)
 		}
 	}
+	if q.listRestartOwnersStmt != nil {
+		if cerr := q.listRestartOwnersStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listRestartOwnersStmt: %w", cerr)
+		}
+	}
 	if q.listResumeMarkersStmt != nil {
 		if cerr := q.listResumeMarkersStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listResumeMarkersStmt: %w", cerr)
@@ -1095,6 +1103,7 @@ type Queries struct {
 	listPinnedSessionsStmt                      *sql.Stmt
 	listQuestionsStmt                           *sql.Stmt
 	listRestartCarryStmt                        *sql.Stmt
+	listRestartOwnersStmt                       *sql.Stmt
 	listResumeMarkersStmt                       *sql.Stmt
 	listRunningBackgroundJobsStmt               *sql.Stmt
 	listSessionReadFilesStmt                    *sql.Stmt
@@ -1219,6 +1228,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listPinnedSessionsStmt:                      q.listPinnedSessionsStmt,
 		listQuestionsStmt:                           q.listQuestionsStmt,
 		listRestartCarryStmt:                        q.listRestartCarryStmt,
+		listRestartOwnersStmt:                       q.listRestartOwnersStmt,
 		listResumeMarkersStmt:                       q.listResumeMarkersStmt,
 		listRunningBackgroundJobsStmt:               q.listRunningBackgroundJobsStmt,
 		listSessionReadFilesStmt:                    q.listSessionReadFilesStmt,

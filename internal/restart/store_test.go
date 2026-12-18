@@ -154,3 +154,17 @@ func TestCallMarkerFindsATaskCallsMarker(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, ok)
 }
+
+func TestOwnersListsEveryInstanceThatLeftSomethingOnce(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	ctx := t.Context()
+	require.NoError(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst-a"), SessionID: "s1"}))
+	require.NoError(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst-a"), SessionID: "s2"}))
+	require.NoError(t, s.CarryPrompts(ctx, owner("inst-b"), []restart.Prompt{{SessionID: "s3", Text: "hi"}}))
+
+	owners, err := s.Owners(ctx)
+
+	require.NoError(t, err)
+	require.Equal(t, []jobstore.Runner{owner("inst-a"), owner("inst-b")}, owners)
+}

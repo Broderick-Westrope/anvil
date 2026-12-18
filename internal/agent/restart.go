@@ -315,12 +315,21 @@ func (c *coordinator) restoreSteers(ctx context.Context) error {
 // restorePrompts queues each carried prompt again, in the order carried.
 // A prompt that can't be queued stays carried.
 func (c *coordinator) restorePrompts(ctx context.Context) error {
-	prompts, err := c.restarts.store.Prompts(ctx, c.restarts.self.InstanceID)
+	return c.restorePromptsOf(ctx, c.restarts.self.InstanceID, func(string) bool { return true })
+}
+
+// restorePromptsOf queues again the prompts instanceID carried for the
+// sessions here accepts.
+func (c *coordinator) restorePromptsOf(ctx context.Context, instanceID string, here func(sessionID string) bool) error {
+	prompts, err := c.restarts.store.Prompts(ctx, instanceID)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, p := range prompts {
+		if !here(p.SessionID) {
+			continue
+		}
 		input := QueuedInput{Text: p.Text, Attachments: p.Attachments, Skills: p.Skills}
 		// Under the coordinator's lifetime: a prompt that starts runs on
 		// past this call.
@@ -517,4 +526,83 @@ func newEpoch() string {
 	var b [3]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+// ResumeStranded implements Coordinator. Each dead instance's markers and
+// prompts are taken in turn, under the same rules as this instance's own.
+func (c *coordinator) ResumeStranded(ctx context.Context, dir string) error {
+	if c.restarts == nil {
+		return nil
+	}
+	owners, err := c.restarts.store.Owners(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, o := range owners {
+		if o.InstanceID == c.restarts.self.InstanceID || !jobstore.InstanceDead(o.InstanceID, o.PID, o.StartToken, jobstore.HeartbeatUnknown, c.restarts.self.InstanceID) {
+			continue
+		}
+		here := func(sessionID string) bool { return c.strandedHere(ctx, dir, sessionID) }
+		errs = append(errs, c.resumeStrandedMarkers(ctx, o.InstanceID, here), c.restorePromptsOf(ctx, o.InstanceID, here))
+	}
+	return errors.Join(errs...)
+}
+
+// resumeStrandedMarkers resumes the markers of the dead instance
+// instanceID whose top-level session runs here. A task call's marker is
+// dropped instead: its row belongs to the dead instance, so adoption ends
+// it interrupted and tells its parent how to resume it.
+func (c *coordinator) resumeStrandedMarkers(ctx context.Context, instanceID string, here func(sessionID string) bool) error {
+	markers, err := c.restarts.store.Markers(ctx, instanceID)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, m := range markers {
+		if !here(c.rootSession(ctx, m.SessionID)) {
+			continue
+		}
+		if m.CallID != "" {
+			errs = append(errs, c.restarts.store.DeleteMarker(ctx, m.ID))
+			continue
+		}
+		errs = append(errs, c.resumeMarker(ctx, m))
+	}
+	return errors.Join(errs...)
+}
+
+// strandedHere reports whether this process, a host in dir, is the
+// rightful one for the stranded work of the top-level session sessionID:
+// the chief host for the chief session only, and a plain host for its
+// directory's other sessions, since a resumed turn's tools run in its
+// process's directory.
+func (c *coordinator) strandedHere(ctx context.Context, dir, sessionID string) bool {
+	if c.chiefMode() {
+		return sessionID == c.chiefID()
+	}
+	sess, err := c.sessions.Get(ctx, sessionID)
+	if err != nil || sess.ParentSessionID != "" || sess.WorkingDir != dir {
+		return false
+	}
+	return session.RefuseChiefWrite(ctx, c.sessions, false, sessionID) == nil
+}
+
+// maxSessionDepth bounds rootSession's walk, in case of a parent cycle.
+const maxSessionDepth = 16
+
+// rootSession returns the top-level session above sessionID, or "" when
+// one on the way can't be loaded.
+func (c *coordinator) rootSession(ctx context.Context, sessionID string) string {
+	for range maxSessionDepth {
+		sess, err := c.sessions.Get(ctx, sessionID)
+		if err != nil {
+			return ""
+		}
+		if sess.ParentSessionID == "" {
+			return sess.ID
+		}
+		sessionID = sess.ParentSessionID
+	}
+	return ""
 }

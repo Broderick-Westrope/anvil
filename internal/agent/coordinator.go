@@ -222,6 +222,11 @@ type Coordinator interface {
 	// session whose turn or prompt it drops why. A host whose directory is
 	// gone calls it, since no host will resume them.
 	AbandonRestart(ctx context.Context, why string) error
+	// ResumeStranded resumes the markers and restores the carried prompts
+	// that dead instances left for this process, a host in dir: the chief
+	// host takes the chief's, a plain host its directory's other
+	// sessions'. Nothing of another directory's is touched.
+	ResumeStranded(ctx context.Context, dir string) error
 	// RefreshMCPTools rebuilds the orchestrator's tool list after an MCP
 	// server has been (re)connected. Without this, the orchestrator's
 	// PrepareStep would still use a stale snapshot that omits the

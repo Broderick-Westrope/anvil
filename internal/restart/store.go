@@ -405,3 +405,16 @@ func flag(b bool) int64 {
 	}
 	return 0
 }
+
+// Owners lists the instances with markers or carried items, by ID.
+func (s *Store) Owners(ctx context.Context) ([]jobstore.Runner, error) {
+	rows, err := s.q.ListRestartOwners(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list restart owners: %w", err)
+	}
+	var owners []jobstore.Runner
+	for _, r := range rows {
+		owners = append(owners, jobstore.Runner{InstanceID: r.InstanceID, PID: int(r.Pid), StartToken: r.StartToken})
+	}
+	return owners, nil
+}

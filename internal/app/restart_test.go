@@ -20,6 +20,8 @@ type drainRecorder struct {
 	deadline time.Duration
 	opts     agent.DrainOptions
 	resumed  bool
+	// strandedDir is the directory ResumeStranded was asked for.
+	strandedDir string
 }
 
 func (d *drainRecorder) Drain(_ context.Context, deadline time.Duration, opts agent.DrainOptions) error {
@@ -33,6 +35,21 @@ func (d *drainRecorder) Drain(_ context.Context, deadline time.Duration, opts ag
 func (d *drainRecorder) ResumeAfterRestart(context.Context) error {
 	d.resumed = true
 	return nil
+}
+
+func (d *drainRecorder) ResumeStranded(_ context.Context, dir string) error {
+	d.strandedDir = dir
+	return nil
+}
+
+func TestResumeStrandedTakesTheStrandedWorkOfTheHostsDirectory(t *testing.T) {
+	t.Parallel()
+	coord := &drainRecorder{}
+	app := &App{AgentCoordinator: coord}
+
+	require.NoError(t, app.ResumeStranded(t.Context(), "/work/repo"))
+
+	require.Equal(t, "/work/repo", coord.strandedDir)
 }
 
 type completedJobs struct{ infos chan shell.JobInfo }
