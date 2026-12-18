@@ -47,6 +47,7 @@ func init() {
 	rootCmd.MarkFlagsMutuallyExclusive("there", "cwd")
 	rootCmd.Flags().Bool("chief", false, "Run the chief of staff: one window across every instance, always in the chief session and its working directory")
 	rootCmd.Flags().Bool("fresh", false, "With --chief, start a new chief session; refused while the old one has unclosed leads")
+	rootCmd.Flags().Bool("standalone", false, "Run the agent in this process instead of in the host for this directory (hosts are on with ANVIL_HOSTS=1)")
 	rootCmd.Flags().Bool("listen", false, "Also serve this window over the anvil serve contract on a user-only socket, so `anvil attach`, `anvil api` and other clients can reach it")
 
 	rootCmd.AddCommand(
@@ -58,6 +59,7 @@ func init() {
 		apiCmd,
 		attachCmd,
 		reviewCmd,
+		serveCmd,
 		mcpCmd,
 		permissionsCmd,
 		preflightCmd,
@@ -176,6 +178,10 @@ anvil --chief --cwd /path/to/dir
 			}
 			sessionID = sess.ID
 			continueLast = false
+		}
+
+		if standalone, _ := cmd.Flags().GetBool("standalone"); !chief.chief && hostsEnabled(standalone) {
+			return runHostClient(cmd, sessionID, continueLast)
 		}
 
 		ws, wsCleanup, err := setupWorkspaceWithProgressBar(cmd, chiefSessionID)

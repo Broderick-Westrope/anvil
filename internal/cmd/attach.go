@@ -3,8 +3,10 @@ package cmd
 import (
 	"fmt"
 	"path/filepath"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	anvillog "github.com/Broderick-Westrope/anvil/internal/log"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
@@ -40,23 +42,42 @@ sends what you type, and several attached TUIs can share one window.`,
 		if ep.BuildID != version.BuildID() && !attachAny {
 			return fmt.Errorf("window %d runs a different build (%s, this is %s); pass --attach-any to attach anyway", ep.PID, ep.BuildID, version.BuildID())
 		}
-		store, err := config.Init(ep.WorkingDir, dataDir, debug)
-		if err != nil {
-			return err
-		}
-		anvillog.Setup(filepath.Join(store.Config().Options.ProjectDirectory, "logs", "anvil-attach.log"), debug)
-
-		client := apiclient.New(ep.Socket, apiclient.NewID("tui"))
-		ws, err := remote.Attach(cmd.Context(), client, store)
-		if err != nil {
-			return err
-		}
-		model := ui.New(common.DefaultCommon(ws), sessionID, false)
-		program := tea.NewProgram(model, tea.WithContext(cmd.Context()))
-		go ws.Subscribe(program)
-		_, err = program.Run()
-		return err
+		return runAttached(cmd, ep, attachedRun{sessionID: sessionID, dataDir: dataDir, debug: debug})
 	},
+}
+
+// attachedRun says what an attached TUI opens.
+type attachedRun struct {
+	sessionID    string
+	continueLast bool
+	dataDir      string
+	debug        bool
+}
+
+// runAttached runs the TUI as a client of the instance at ep.
+func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
+	store, err := config.Init(ep.WorkingDir, run.dataDir, run.debug)
+	if err != nil {
+		return err
+	}
+	anvillog.Setup(filepath.Join(store.Config().Options.ProjectDirectory, "logs", "anvil-attach.log"), run.debug)
+
+	client := apiclient.New(ep.Socket, apiclient.NewID("tui"))
+	ws, err := remote.Attach(cmd.Context(), client, store)
+	if err != nil {
+		return err
+	}
+	model := ui.New(common.DefaultCommon(ws), run.sessionID, run.continueLast)
+	program := tea.NewProgram(model, tea.WithContext(cmd.Context()))
+	go ws.Subscribe(program)
+	finalModel, err := program.Run()
+	if err != nil {
+		return err
+	}
+	if finalUI, ok := finalModel.(*ui.UI); ok {
+		printResumeHint(cmd.OutOrStdout(), finalUI.SessionID(), finalUI.SessionTitle(), false, time.Now())
+	}
+	return nil
 }
 
 func init() {
