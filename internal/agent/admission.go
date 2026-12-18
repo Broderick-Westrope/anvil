@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -176,6 +177,9 @@ type admission struct {
 	runnerMu sync.Mutex
 	claimed  map[string]bool
 	claiming map[string]int
+	// onClaims hears each change to claimed, after it and never under mu.
+	// It is guarded by mu and may be nil.
+	onClaims func()
 }
 
 // admissionNote is a change for flushNotes: a turn event when turn is
@@ -345,7 +349,34 @@ func (a *admission) claimRunner(ctx context.Context, id string) (done func(), er
 	a.mu.Lock()
 	a.claimed[id] = true
 	a.mu.Unlock()
+	a.tellClaims()
 	return done, nil
+}
+
+// setClaimObserver sets fn to hear each change to the sessions this
+// process claims, after claimedSessions shows it; nil stops it.
+func (a *admission) setClaimObserver(fn func()) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.onClaims = fn
+}
+
+// claimedSessions returns, sorted, the sessions this process claims.
+func (a *admission) claimedSessions() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Sorted(maps.Keys(a.claimed))
+}
+
+// tellClaims tells onClaims the claimed sessions changed. The caller must
+// not hold a.mu.
+func (a *admission) tellClaims() {
+	a.mu.Lock()
+	onClaims := a.onClaims
+	a.mu.Unlock()
+	if onClaims != nil {
+		onClaims()
+	}
 }
 
 // endClaiming ends one submission's wait between claiming id and its
@@ -385,6 +416,9 @@ func (a *admission) releaseIdle() {
 		if err := a.runners.Release(ctx, id); err != nil {
 			slog.Warn("Releasing session claim", "session", id, "error", err)
 		}
+	}
+	if len(idle) > 0 {
+		a.tellClaims()
 	}
 }
 

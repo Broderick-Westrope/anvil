@@ -202,3 +202,19 @@ func TestCoordinatorRunRefusesASessionAnotherLiveProcessRuns(t *testing.T) {
 	require.ErrorAs(t, err, &wrong)
 	require.Equal(t, os.Getppid(), wrong.PID)
 }
+
+func TestAdmissionTellsItsClaimObserverWhatItHolds(t *testing.T) {
+	t.Parallel()
+	a := thisProcess(t, newRunnerDB(t))
+	heard := make(chan []string, 4)
+	a.setClaimObserver(func() { heard <- a.claimedSessions() })
+
+	release, done := runBlocked(t, a, "s")
+	require.Equal(t, []string{"s"}, <-heard)
+	require.Equal(t, []string{"s"}, a.claimedSessions())
+
+	release()
+	require.NoError(t, <-done)
+	require.Empty(t, <-heard)
+	require.Empty(t, a.claimedSessions())
+}
