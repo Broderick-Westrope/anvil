@@ -185,3 +185,27 @@ func TestHostsWithNoneRunningSaysSo(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "No Anvil hosts are running.\n", out)
 }
+
+func TestHostsEnsureSessionOfALeadOrTheChiefPrintsTheChiefHost(t *testing.T) {
+	skipWithoutHosts(t)
+	tests := map[string]func(chief, lead session.Session) string{
+		"the chief's session": func(chief, _ session.Session) string { return chief.ID },
+		"a lead's session":    func(_, lead session.Session) string { return lead.ID },
+	}
+	for name, pick := range tests {
+		t.Run(name, func(t *testing.T) {
+			globalData := chiefHostTestData(t, os.Getpid())
+			exe, err := hostExecutable()
+			require.NoError(t, err)
+			readyChiefEndpoint(t, globalData, api.Endpoint{PID: os.Getpid(), Executable: exe, Socket: "/chief.sock", WorkingDir: "/work/chief"})
+			chiefDir := hostDirOf(t, t.TempDir())
+			readyHost(t, api.Endpoint{Key: plainHostKey(t, chiefDir), PID: 42, Socket: "/plain", WorkingDir: chiefDir})
+			sessionID := pick(storeChiefAndLead(t, chiefDir))
+
+			out, err := runHostsCommand(t, hostsEnsureCmd, "--session", sessionID)
+
+			require.NoError(t, err)
+			require.Equal(t, "/chief.sock", decodeEndpoint(t, out).Socket)
+		})
+	}
+}

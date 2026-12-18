@@ -67,6 +67,27 @@ func ensureChiefHost(ctx context.Context, spawn hostSpawn) (api.Endpoint, error)
 	return ep, nil
 }
 
+// reachChiefHost returns the chief host's endpoint, starting the host only
+// when mayStart.
+func reachChiefHost(ctx context.Context, spawn hostSpawn, mayStart bool) (api.Endpoint, error) {
+	if mayStart {
+		return ensureChiefHost(ctx, spawn)
+	}
+	dataDir := config.GlobalDataDir()
+	ep, err := hosts.Ensure(ctx, hosts.EnsureOptions{
+		RunDir:  apiserver.RunDir(dataDir),
+		Key:     hosts.ChiefKey,
+		Timeout: hostStartTimeout,
+		Verify: func(ep api.Endpoint, ready bool) error {
+			return vetChiefHost(dataDir, spawn, ep, ready)
+		},
+	})
+	if errors.Is(err, hosts.ErrNoHost) {
+		return api.Endpoint{}, errors.New("no chief host runs; run anvil --chief from a terminal to start one")
+	}
+	return ep, err
+}
+
 // vetChiefHost refuses a chief lease this client can't attach to: one held
 // by a process that isn't a ready chief host of this executable, such as an
 // old standalone anvil --chief, and a running chief host --fresh or --cwd

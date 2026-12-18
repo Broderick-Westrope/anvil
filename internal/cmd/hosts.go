@@ -93,16 +93,17 @@ caller gets a running host or an error.`,
 		runDir := apiserver.RunDir(config.GlobalDataDir())
 		dir, _ := cmd.Flags().GetString("cwd")
 		if sessionID, _ := cmd.Flags().GetString("session"); sessionID != "" {
-			if ep, ok := hostHoldingSession(runDir, sessionID); ok {
-				return printJSON(cmd.OutOrStdout(), ep)
-			}
-			sess, err := resolveThereSession(cmd.Context(), sessionID, false)
+			route, err := routeSession(cmd.Context(), runDir, sessionID)
 			if err != nil {
 				return err
 			}
-			if ep, ok := hostHoldingSession(runDir, sess.ID); ok {
-				return printJSON(cmd.OutOrStdout(), ep)
+			if route.chief {
+				return printChiefHost(cmd)
 			}
+			if route.held {
+				return printJSON(cmd.OutOrStdout(), route.holder)
+			}
+			sess := route.session
 			if _, err := os.Stat(sess.WorkingDir); err != nil {
 				return fmt.Errorf("session %s's directory is gone: %s", sess.ID, sess.WorkingDir)
 			}
@@ -123,6 +124,21 @@ caller gets a running host or an error.`,
 func init() {
 	hostsEnsureCmd.Flags().String("session", "", "Session ID or hash prefix whose host to print")
 	hostsCmd.AddCommand(hostsEnsureCmd)
+}
+
+// printChiefHost prints the chief host's endpoint, starting the host only
+// when the caller has a terminal.
+func printChiefHost(cmd *cobra.Command) error {
+	spawn, err := plainHostSpawn(cmd, "")
+	if err != nil {
+		return err
+	}
+	spawn.chief = &chiefSpawn{herdrPane: os.Getenv("HERDR_PANE_ID")}
+	ep, err := reachChiefHost(cmd.Context(), spawn, mayStartHost(cmd))
+	if err != nil {
+		return err
+	}
+	return printJSON(cmd.OutOrStdout(), ep)
 }
 
 // hostHoldingSession returns the running host whose endpoint lists
