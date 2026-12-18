@@ -325,3 +325,31 @@ func TestAResumeAnswersADeferredCallButEndsTheTurnASiblingStopped(t *testing.T) 
 	require.Equal(t, "tool_local_2", results[1].ToolCallID)
 	require.False(t, results[1].IsError, results[1].Content)
 }
+
+func TestAForegroundChildCancelledAtTheDeadlineDefersItsParentsCall(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithAgents("fixer"))
+	sessionID := newParent(t, f)
+	ends := observeTurnEnds(f)
+	childStarted := make(chan struct{})
+	f.Provider.Enqueue(
+		branchfixture.Response{ToolName: "task", ToolInput: taskInput("fixer", "fix it")},
+		branchfixture.Response{Text: "never sent", Started: childStarted, Release: make(chan struct{})},
+	)
+	ticket, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "go", agent.QueuedInput{Text: "go"})
+	require.NoError(t, err)
+	<-childStarted
+	drained := startDrain(t, f, sessionID, 50*time.Millisecond)
+	require.ErrorIs(t, ends.wait(t, ticket.TurnID).Err, agent.ErrRestarting)
+	require.NoError(t, <-drained)
+	require.Empty(t, toolResults(t, f, sessionID), "the task call isn't answered as interrupted")
+
+	f.Provider.Enqueue(branchfixture.Response{Text: "fixed it"}, branchfixture.Response{Text: "parent done"})
+	requests := resumeAndSettle(t, f, sessionID, 5)
+
+	require.Contains(t, requests[2].Body, "You are fixer.")
+	require.Contains(t, requests[2].Body, "Anvil restarted for an update")
+	results := toolResults(t, f, sessionID)
+	require.Len(t, results, 1)
+	require.Contains(t, results[0].Content, "fixed it")
+	require.Empty(t, markers(t, f))
+}
