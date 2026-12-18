@@ -189,3 +189,78 @@ func TestAStandaloneOfferIsYesOnlyWhenTheUserSaysSo(t *testing.T) {
 		})
 	}
 }
+
+func TestALocatorReconnectsToTheSameSocketWhileTheHostLockIsHeld(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	release, err := hosts.Claim(runDir, "k")
+	require.NoError(t, err)
+	t.Cleanup(release)
+	starts := newHostStarts(time.Now)
+	script := &scriptedEnsure{starts: starts, ep: api.Endpoint{Socket: "new.sock"}}
+	l := &hostLocator{runDir: runDir, key: "k", socket: "old.sock", ensure: script.ensure, starts: starts}
+
+	socket, err := l.locate(t.Context())
+
+	require.NoError(t, err)
+	require.Equal(t, "old.sock", socket)
+	require.Zero(t, script.calls)
+}
+
+func TestALocatorRestartsAHostWhoseLockIsFree(t *testing.T) {
+	t.Parallel()
+	failed := fmt.Errorf("reach the Anvil host: %w", hosts.ErrStartFailed)
+	refused := errors.New("a standalone chief holds the lease")
+	tests := map[string]struct {
+		errs      []error
+		want      string
+		wantErr   error
+		wantCalls int
+	}{
+		"starts":                    {want: "new.sock", wantCalls: 1},
+		"crashes twice then starts": {errs: []error{failed, failed}, want: "new.sock", wantCalls: 3},
+		"crashes thrice":            {errs: []error{failed, failed, failed}, wantErr: hosts.ErrStartFailed, wantCalls: 3},
+		"refused":                   {errs: []error{refused}, wantErr: refused, wantCalls: 1},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			starts := newHostStarts((&clock{t: time.Unix(1_000_000, 0)}).now)
+			script := &scriptedEnsure{starts: starts, errs: tc.errs, ep: api.Endpoint{Socket: "new.sock"}}
+			l := &hostLocator{runDir: t.TempDir(), key: "k", socket: "old.sock", ensure: script.ensure, starts: starts}
+
+			socket, err := l.locate(t.Context())
+
+			require.Equal(t, tc.wantCalls, script.calls)
+			require.Equal(t, tc.want, socket)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			again, err := l.locate(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, "new.sock", again, "the restarted host's socket is the one to keep")
+		})
+	}
+}
+
+func TestALocatorStopsRestartingAHostWhoseStartsAreFailing(t *testing.T) {
+	t.Parallel()
+	c := &clock{t: time.Unix(1_000_000, 0)}
+	starts := newHostStarts(c.now)
+	for range maxFailedStarts {
+		starts.exited(c.t)
+	}
+	script := &scriptedEnsure{starts: starts, ep: api.Endpoint{Socket: "new.sock"}}
+	l := &hostLocator{runDir: t.TempDir(), key: "k", socket: "old.sock", logPath: "/run/k.start.log", ensure: script.ensure, starts: starts}
+
+	_, err := l.locate(t.Context())
+
+	require.EqualError(t, err, "the Anvil host keeps stopping as it starts (log: /run/k.start.log)")
+	require.Zero(t, script.calls)
+	c.t = c.t.Add(failedStartWindow)
+	socket, err := l.locate(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "new.sock", socket)
+}

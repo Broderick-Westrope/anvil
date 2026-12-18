@@ -92,23 +92,28 @@ type hostReach struct {
 // out, it shows the start log's tail and offers to run standalone,
 // returning errStandalone for a yes.
 func (r hostReach) reach(ctx context.Context) (api.Endpoint, error) {
-	for {
-		ep, err := r.ensure(ctx)
-		if err == nil {
-			return ep, nil
-		}
-		crashed := errors.Is(err, hosts.ErrStartFailed)
-		if crashed && !r.starts.failing() {
-			continue
-		}
-		if !crashed && !errors.Is(err, hosts.ErrStartTimeout) {
-			return api.Endpoint{}, err
-		}
-		_, _ = fmt.Fprintf(r.out, "%v\n\nLast lines of %s:\n%s\n\n", err, r.logPath, startLogTail(r.logPath))
-		if r.confirm("Continue without a host, in this window only?") {
-			return api.Endpoint{}, errStandalone
-		}
+	ep, err := ensureRetrying(ctx, r.ensure, r.starts)
+	if err == nil {
+		return ep, nil
+	}
+	if !errors.Is(err, hosts.ErrStartFailed) && !errors.Is(err, hosts.ErrStartTimeout) {
 		return api.Endpoint{}, err
+	}
+	_, _ = fmt.Fprintf(r.out, "%v\n\nLast lines of %s:\n%s\n\n", err, r.logPath, startLogTail(r.logPath))
+	if r.confirm("Continue without a host, in this window only?") {
+		return api.Endpoint{}, errStandalone
+	}
+	return api.Endpoint{}, err
+}
+
+// ensureRetrying ensures the host, starting it again after a crash on
+// start until starts are failing.
+func ensureRetrying(ctx context.Context, ensure func(context.Context) (api.Endpoint, error), starts *hostStarts) (api.Endpoint, error) {
+	for {
+		ep, err := ensure(ctx)
+		if !errors.Is(err, hosts.ErrStartFailed) || starts.failing() {
+			return ep, err
+		}
 	}
 }
 
@@ -120,4 +125,34 @@ func promptConfirm(in io.Reader, out io.Writer) func(question string) bool {
 		answer = strings.ToLower(strings.TrimSpace(answer))
 		return answer == "y" || answer == "yes"
 	}
+}
+
+// hostLocator finds the host again for an attached client whose stream
+// ended.
+type hostLocator struct {
+	runDir  string
+	key     string
+	socket  string
+	logPath string
+	ensure  func(ctx context.Context) (api.Endpoint, error)
+	starts  *hostStarts
+}
+
+// locate returns the socket to reconnect to: the same one while the host
+// lock is held, and otherwise a restarted host's, so the first client to
+// notice a dead host restarts it. It stops restarting a host whose starts
+// are failing until they age out.
+func (l *hostLocator) locate(ctx context.Context) (string, error) {
+	if hosts.Running(l.runDir, l.key) {
+		return l.socket, nil
+	}
+	if l.starts.failing() {
+		return "", fmt.Errorf("the Anvil host keeps stopping as it starts (log: %s)", l.logPath)
+	}
+	ep, err := ensureRetrying(ctx, l.ensure, l.starts)
+	if err != nil {
+		return "", err
+	}
+	l.socket = ep.Socket
+	return ep.Socket, nil
 }
