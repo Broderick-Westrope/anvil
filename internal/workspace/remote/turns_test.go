@@ -13,31 +13,31 @@ import (
 )
 
 // startRun submits a prompt that starts turn turnID and returns what
-// AgentRun returns.
+// AgentRun returns, once it waits on the turn.
 func startRun(t *testing.T, f *fakeServer, w *remote.Workspace, turnID string) <-chan error {
 	t.Helper()
 	f.result("turn.submit", api.TurnTicket{TurnID: turnID, Disposition: "started"})
 	done := make(chan error, 1)
 	go func() { done <- w.AgentRun(t.Context(), "s1", "hi", agent.QueuedInput{}) }()
-	require.Eventually(t, func() bool { return len(f.callsTo("turn.submit")) == 1 }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return remote.Waiting(w, turnID) }, 5*time.Second, time.Millisecond)
 	return done
 }
 
-// awaitRun publishes events with publish until the run returns, since the
-// run may not yet wait on its turn when the first lot arrives.
-func awaitRun(t *testing.T, done <-chan error, publish func()) error {
+// runResult is what a run started with startRun returned.
+func runResult(t *testing.T, done <-chan error) error {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
-	for {
-		publish()
-		select {
-		case err := <-done:
-			return err
-		case <-time.After(20 * time.Millisecond):
-		case <-deadline:
-			t.Fatal("AgentRun didn't return")
-		}
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("AgentRun didn't return")
+		return nil
 	}
+}
+
+func finishTurn(t *testing.T, f *fakeServer, turnID string) {
+	t.Helper()
+	f.publish(t, api.ScopeSessionPrefix+"s1", api.EventTurnFinished, api.TurnFinished{SessionID: "s1", TurnID: turnID, Outcome: api.OutcomeDone})
 }
 
 func TestAgentRunReportsHowItsTurnFinished(t *testing.T) {
@@ -63,7 +63,9 @@ func TestAgentRunReportsHowItsTurnFinished(t *testing.T) {
 			tc.finished.SessionID = "s1"
 			tc.finished.TurnID = "t1"
 
-			err := awaitRun(t, done, func() { f.publish(t, api.ScopeSessionPrefix+"s1", api.EventTurnFinished, tc.finished) })
+			f.publish(t, api.ScopeSessionPrefix+"s1", api.EventTurnFinished, tc.finished)
+
+			err := runResult(t, done)
 
 			if tc.want == nil {
 				require.NoError(t, err)
@@ -72,4 +74,79 @@ func TestAgentRunReportsHowItsTurnFinished(t *testing.T) {
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
+}
+
+// resync publishes the resync and snapshot a stream gets on reconnecting to
+// epoch, with busy as the working sessions' busy states.
+func resync(t *testing.T, f *fakeServer, epoch string, busy ...api.SessionBusy) {
+	t.Helper()
+	f.publish(t, "", api.EventResync, nil)
+	f.publish(t, "", api.EventSnapshot, api.Snapshot{Scopes: map[string]api.ScopeSnapshot{
+		api.ScopeGlobal:               {Info: &api.Info{Protocol: api.Protocol, Epoch: epoch}},
+		api.ScopeSessionPrefix + "*": {BusyStates: busy},
+	}})
+}
+
+func TestAResyncToANewEpochSettlesRunsWaitingOnTheOldOne(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		epoch string
+		busy  []api.SessionBusy
+		// finish is the turn whose end the run waits on after the resync,
+		// or "" when the resync ends the run.
+		finish string
+		want   error
+	}{
+		"not running": {epoch: "e2", want: workspace.ErrRestarting},
+		"another turn running": {
+			epoch: "e2", busy: []api.SessionBusy{{SessionID: "s1", Busy: true, TurnID: "e2.t9"}},
+			want: workspace.ErrRestarting,
+		},
+		"still running": {
+			epoch: "e2", busy: []api.SessionBusy{{SessionID: "s1", Busy: true, TurnID: "t1"}},
+			finish: "t1",
+		},
+		"resumed": {
+			epoch: "e2", busy: []api.SessionBusy{{SessionID: "s1", Busy: true, TurnID: "e2.t1", Resumes: "t1"}},
+			finish: "e2.t1",
+		},
+		"same epoch": {epoch: "e1", finish: "t1"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeServer(t)
+			f.info.Epoch = "e1"
+			w := attach(t, f)
+			stream(t, w)
+			done := startRun(t, f, w, "t1")
+
+			resync(t, f, tc.epoch, tc.busy...)
+			if tc.finish != "" {
+				settle(t, w)
+				require.True(t, remote.Waiting(w, tc.finish))
+				finishTurn(t, f, tc.finish)
+			}
+
+			err := runResult(t, done)
+			if tc.want == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
+func TestInfoFollowsANewEpoch(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.info.Epoch = "e1"
+	w := attach(t, f)
+	stream(t, w)
+
+	resync(t, f, "e2")
+	settle(t, w)
+
+	require.Equal(t, "e2", w.Info().Epoch)
 }

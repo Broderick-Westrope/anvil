@@ -95,8 +95,12 @@ func Attach(ctx context.Context, c *apiclient.Client, store *config.ConfigStore)
 	return w, nil
 }
 
-// Info returns the attached instance's identity.
-func (w *Workspace) Info() api.Info { return w.info }
+// Info returns the attached instance's identity, as of its latest epoch.
+func (w *Workspace) Info() api.Info {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.info
+}
 
 // deadlines bound the calls the TUI makes, mostly from Update, so a stuck
 // server can't freeze it.
@@ -366,6 +370,10 @@ func (w *Workspace) applySnapshot(ev api.Event) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if g := snap.Scopes[api.ScopeGlobal]; g.Info != nil && g.Info.Epoch != w.info.Epoch {
+		w.info = *g.Info
+		w.settleTurnsAfterRestart(snap)
+	}
 	if _, ok := snap.Scopes[api.ScopeSessionPrefix+"*"]; ok {
 		// After a resync, sessions that stopped or whose queue changed
 		// while the stream was away aren't in the snapshot to say so.
@@ -463,6 +471,38 @@ func (w *Workspace) refetch(ctx context.Context, messageID string) []tea.Msg {
 		}
 	}
 	return nil
+}
+
+// settleTurnsAfterRestart moves each run waiting on a turn of the old epoch
+// to the turn that resumes it, keeps it on a turn still running, and ends
+// it with ErrRestarting otherwise, since that turn's end never arrives. The
+// caller holds w.mu.
+func (w *Workspace) settleTurnsAfterRestart(snap api.Snapshot) {
+	running := map[string]bool{}
+	resumedBy := map[string]string{}
+	for _, s := range snap.Scopes {
+		busy := s.BusyStates
+		if s.BusyState != nil {
+			busy = append(busy, *s.BusyState)
+		}
+		for _, b := range busy {
+			running[b.TurnID] = true
+			if b.Resumes != "" {
+				resumedBy[b.Resumes] = b.TurnID
+			}
+		}
+	}
+	for turnID, ch := range w.turns {
+		if running[turnID] {
+			continue
+		}
+		delete(w.turns, turnID)
+		if next, ok := resumedBy[turnID]; ok {
+			w.turns[next] = ch
+			continue
+		}
+		ch <- workspace.ErrRestarting
+	}
 }
 
 func (w *Workspace) finishTurn(turnID string, err error) {

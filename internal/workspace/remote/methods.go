@@ -205,10 +205,11 @@ func (w *Workspace) ListSessions(ctx context.Context, workingDir string) ([]sess
 // ChiefSessionID is the attached instance's chief session, if it is the
 // chief window.
 func (w *Workspace) ChiefSessionID() string {
-	if len(w.info.Instance.ChiefSessionIDs) == 0 {
+	chiefs := w.Info().Instance.ChiefSessionIDs
+	if len(chiefs) == 0 {
 		return ""
 	}
-	return w.info.Instance.ChiefSessionIDs[0]
+	return chiefs[0]
 }
 
 func (w *Workspace) CreateAgentToolSessionID(messageID, toolCallID string) string {
@@ -410,7 +411,7 @@ func (w *Workspace) PermissionSetBouncerMode(mode permission.BouncerMode) {
 
 // -- Config, read from this host --
 
-func (w *Workspace) WorkingDir() string { return w.info.Instance.WorkingDir }
+func (w *Workspace) WorkingDir() string { return w.Info().Instance.WorkingDir }
 
 func (w *Workspace) Shutdown() {}
 

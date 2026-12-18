@@ -20,3 +20,11 @@ func DefaultDeadlines() map[string]time.Duration {
 
 // CommandsShare is how long one command.list answers a load.
 const CommandsShare = commandsShare
+
+// Waiting reports whether an AgentRun waits on turnID.
+func Waiting(w *Workspace, turnID string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, ok := w.turns[turnID]
+	return ok
+}
