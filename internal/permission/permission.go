@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -102,6 +103,22 @@ type CreatePermissionRequest struct {
 type permissionResponse struct {
 	Granted bool
 	Reason  string
+	// deferred marks a prompt withdrawn by DeferPrompts.
+	deferred bool
+}
+
+// ErrDeferred is what Request returns for a prompt a restart withdrew, or
+// would have shown while prompts are deferred; it's asked again after the
+// restart. Tools pass it up unwrapped.
+var ErrDeferred = errors.New("permission prompt deferred for an Anvil restart")
+
+// Deferrer withdraws prompts for a restart and asks them again after it.
+type Deferrer interface {
+	// DeferPrompts withdraws every waiting prompt, and defers every prompt
+	// that would be shown until ResumePrompts, so Request returns
+	// ErrDeferred. Requests a rule, grant or yolo decides are unaffected.
+	DeferPrompts()
+	ResumePrompts()
 }
 
 type PermissionNotification struct {
@@ -113,6 +130,8 @@ type PermissionNotification struct {
 	Granted   bool   `json:"granted"`
 	Denied    bool   `json:"denied"`
 	Reason    string `json:"reason,omitempty"`
+	// Deferred marks a prompt a restart withdrew, to ask again after it.
+	Deferred bool `json:"deferred,omitempty"`
 }
 
 type PermissionRequest struct {
@@ -247,8 +266,10 @@ type permissionService struct {
 	// prompts one at a time while different trees prompt at once.
 	slotsMu sync.Mutex
 	slots   map[string]*promptSlot
-	// active are the prompts waiting for a person, oldest first.
+	// active are the prompts waiting for a person, oldest first, and
+	// deferring is set between DeferPrompts and ResumePrompts.
 	active          []*PermissionRequest
+	deferring       bool
 	activeRequestMu sync.Mutex
 }
 
@@ -492,13 +513,19 @@ func (s *permissionService) promptHuman(ctx context.Context, opts CreatePermissi
 		return s.finish(opts, DecisionSourceYolo, VerdictAllow, "", r.details, ""), nil
 	}
 
-	s.activeRequestMu.Lock()
-	s.active = append(s.active, &r.perm)
-	s.activeRequestMu.Unlock()
-
 	respCh := make(chan permissionResponse, 1)
 	s.pendingRequests.Set(r.perm.ID, respCh)
 	defer s.pendingRequests.Del(r.perm.ID)
+
+	s.activeRequestMu.Lock()
+	deferring := s.deferring
+	if !deferring {
+		s.active = append(s.active, &r.perm)
+	}
+	s.activeRequestMu.Unlock()
+	if deferring {
+		return s.deferred(opts, r, "")
+	}
 
 	// Publish the request.
 	s.publishWithReview(&r.perm, r.review)
@@ -512,6 +539,9 @@ func (s *permissionService) promptHuman(ctx context.Context, opts CreatePermissi
 		return RequestResult{}, ctx.Err()
 	case resp := <-respCh:
 		notifyPromptClosed(ctx, opts.ToolCallID, time.Now())
+		if resp.deferred {
+			return s.deferred(opts, r, r.perm.ID)
+		}
 		verdict := VerdictDeny
 		if resp.Granted {
 			verdict = VerdictAllow
@@ -523,6 +553,39 @@ func (s *permissionService) promptHuman(ctx context.Context, opts CreatePermissi
 		}
 		return RequestResult{Granted: resp.Granted, Reason: reason}, nil
 	}
+}
+
+// deferred ends r, whose prompt a restart withdrew or deferred before it
+// was shown, and tells the UI, which heard of the request either way.
+// shownID is the withdrawn prompt, "" for one never shown.
+func (s *permissionService) deferred(opts CreatePermissionRequest, r *inflightRequest, shownID string) (RequestResult, error) {
+	r.review.stop()
+	s.recordReviewed(opts, VerdictCancelled, r.details, r.review)
+	s.notificationBroker.Publish(pubsub.CreatedEvent, PermissionNotification{
+		ToolCallID: opts.ToolCallID, RequestID: shownID, Deferred: true,
+	})
+	return RequestResult{}, ErrDeferred
+}
+
+// DeferPrompts implements Deferrer.
+func (s *permissionService) DeferPrompts() {
+	s.activeRequestMu.Lock()
+	s.deferring = true
+	withdrawn := s.active
+	s.active = nil
+	s.activeRequestMu.Unlock()
+	for _, req := range withdrawn {
+		if respCh, ok := s.pendingRequests.Get(req.ID); ok {
+			respCh <- permissionResponse{deferred: true}
+		}
+	}
+}
+
+// ResumePrompts implements Deferrer.
+func (s *permissionService) ResumePrompts() {
+	s.activeRequestMu.Lock()
+	s.deferring = false
+	s.activeRequestMu.Unlock()
 }
 
 // policyResult is the outcome of the deterministic policy layers.
