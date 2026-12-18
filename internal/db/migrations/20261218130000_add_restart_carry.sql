@@ -40,8 +40,9 @@ CREATE INDEX IF NOT EXISTS idx_resume_markers_call ON resume_markers (call_id);
 -- What a restart carries across the exec besides markers, one row per
 -- item in the order it was carried: a session's queued prompt, steers
 -- handed back to the human, or a session's permission grants. kind is
--- prompt, steers or grants; payload is its JSON. created_at is Unix
--- milliseconds.
+-- prompt, steers or grants; payload is its JSON. attempts counts tries to
+-- restore it, so one that keeps failing is dropped rather than retried
+-- forever. created_at is Unix milliseconds.
 CREATE TABLE IF NOT EXISTS restart_carry (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     instance_id TEXT NOT NULL,
@@ -50,6 +51,7 @@ CREATE TABLE IF NOT EXISTS restart_carry (
     session_id TEXT NOT NULL,
     kind TEXT NOT NULL,
     payload TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
 );
 -- +goose StatementEnd

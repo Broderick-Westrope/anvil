@@ -165,8 +165,8 @@ type RestartCarry struct {
 	SessionID  string `json:"session_id"`
 	Kind       string `json:"kind"`
 	Payload    string `json:"payload"`
-	CreatedAt  int64  `json:"created_at"`
 	Attempts   int64  `json:"attempts"`
+	CreatedAt  int64  `json:"created_at"`
 }
 
 type ResumeMarker struct {

@@ -222,7 +222,7 @@ func (q *Queries) InsertResumeMarker(ctx context.Context, arg InsertResumeMarker
 }
 
 const listRestartCarry = `-- name: ListRestartCarry :many
-SELECT id, instance_id, pid, start_token, session_id, kind, payload, created_at, attempts
+SELECT id, instance_id, pid, start_token, session_id, kind, payload, attempts, created_at
 FROM restart_carry
 WHERE instance_id = ? AND kind = ?
 ORDER BY id
@@ -250,8 +250,8 @@ func (q *Queries) ListRestartCarry(ctx context.Context, arg ListRestartCarryPara
 			&i.SessionID,
 			&i.Kind,
 			&i.Payload,
-			&i.CreatedAt,
 			&i.Attempts,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
