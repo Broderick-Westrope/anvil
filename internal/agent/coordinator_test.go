@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"maps"
@@ -936,6 +937,30 @@ func TestJobToolNamesCoversRegisteredJobTools(t *testing.T) {
 	}
 	require.ElementsMatch(t, tools.JobToolNames(), registered,
 		"every job_* tool must be listed in tools.JobToolNames so agents with bash get it")
+}
+
+func TestWithHerdrTabReachesTheBashTool(t *testing.T) {
+	t.Setenv("HERDR_TAB_ID", "")
+	require.NoError(t, os.Unsetenv("HERDR_TAB_ID"))
+	cfg, err := config.Init(t.TempDir(), t.TempDir(), false)
+	require.NoError(t, err)
+	cfg.Config().MCP = nil
+	c := &coordinator{cfg: cfg}
+	WithHerdrTab(func(root string) string { return "tab-of-" + root })(c)
+	builtTools, _, err := c.buildToolsWithState(t.Context(), config.Agent{ID: "all"}, 1, nil, nil, nil, nil, nil)
+	require.NoError(t, err)
+	i := slices.IndexFunc(builtTools, func(tool fantasy.AgentTool) bool { return tool.Info().Name == tools.BashToolName })
+	require.NotEqual(t, -1, i)
+
+	ctx := context.WithValue(t.Context(), tools.SessionIDContextKey, "root-1")
+	resp, err := builtTools[i].Run(ctx, fantasy.ToolCall{
+		ID: "call-1", Name: tools.BashToolName,
+		Input: `{"description":"print tab","command":"echo \"$HERDR_TAB_ID\""}`,
+	})
+	require.NoError(t, err)
+	var meta tools.BashResponseMetadata
+	require.NoError(t, json.Unmarshal([]byte(resp.Metadata), &meta))
+	require.Equal(t, "tab-of-root-1", strings.TrimSpace(meta.Output))
 }
 
 func TestBuildToolsAutoGrantsJobTools(t *testing.T) {

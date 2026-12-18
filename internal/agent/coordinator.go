@@ -302,6 +302,9 @@ type coordinator struct {
 	// secrets masks credentials in every model request; nil when masking
 	// is off.
 	secrets *secrets.Detector
+	// herdrTab names the Herdr tab of the client viewing a root session;
+	// nil when shells get only the process's own tab.
+	herdrTab func(rootSessionID string) string
 
 	// orchestrator is the eagerly-built top-level agent. Protected by orchestratorMu.
 	// Do NOT use csync.Value[SessionAgent] — it panics on interface types backed by pointers.
@@ -416,6 +419,14 @@ func WithSecrets(d *secrets.Detector) CoordinatorOption {
 // process holds with a *WrongHostError. Without it, nothing is claimed.
 func WithRunnerClaims(r *jobstore.SessionRunners) CoordinatorOption {
 	return func(c *coordinator) { c.admission.runners = r }
+}
+
+// WithHerdrTab gives each shell the Herdr tab tab names for its root
+// session, as HERDR_TAB_ID, when its process has no tab of its own; tab
+// returns "" when no client views the session. Without it, shells get
+// only the process's own tab.
+func WithHerdrTab(tab func(rootSessionID string) string) CoordinatorOption {
+	return func(c *coordinator) { c.herdrTab = tab }
 }
 
 func NewCoordinator(
@@ -1426,7 +1437,7 @@ func (c *coordinator) buildToolsWithState(
 	candidateTools = append(
 		candidateTools,
 		agenticFetch,
-		tools.NewBashTool(c.permissions, c.cfg.WorkingDir(), spillDataDir, c.jobWakeEnabled, nil),
+		tools.NewBashTool(c.permissions, c.cfg.WorkingDir(), spillDataDir, c.jobWakeEnabled, c.herdrTab),
 		tools.NewAnvilInfoTool(c.cfg, c.lspManager, allSkills, activeSkills, skillTracker, c.MCPRoutes),
 		tools.NewAnvilLogsTool(logFile),
 		tools.NewJobOutputTool(jobOpts),
