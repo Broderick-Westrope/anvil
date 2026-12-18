@@ -27,6 +27,9 @@ type hostSpawn struct {
 	environ    []string
 	chief      *chiefSpawn
 	starts     *hostStarts
+	// noStart attaches only to a running host, for a caller mayStartHost
+	// refuses.
+	noStart bool
 }
 
 var hostEnvDrop = []string{
@@ -120,7 +123,7 @@ func hostExecutable() (string, error) {
 }
 
 func ensureHost(ctx context.Context, spawn hostSpawn) (api.Endpoint, error) {
-	opts := spawn.ensureOptions(true)
+	opts := spawn.ensureOptions(!spawn.noStart)
 	ep, err := hosts.Ensure(ctx, opts)
 	if err != nil {
 		return api.Endpoint{}, fmt.Errorf("reach the Anvil host for %s (log: %s): %w",
@@ -166,6 +169,7 @@ func runHostClient(cmd *cobra.Command, sessionID string, continueLast bool) erro
 	starts := newHostStarts(time.Now)
 	spawn := hostSpawn{
 		executable: exe, dir: dir, dataDir: dataDir, debug: debug, environ: os.Environ(), starts: starts,
+		noStart: !mayStartHost(cmd),
 	}
 	host, err := chooseClientHost(cmd.Context(), cmd.ErrOrStderr(), spawn, sessionID)
 	if err != nil {

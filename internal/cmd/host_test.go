@@ -1,10 +1,15 @@
 package cmd
 
 import (
+	"io"
+	"os"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
 
@@ -106,6 +111,32 @@ func TestABareAnvilIsAHostClientUnlessStandalone(t *testing.T) {
 			}
 
 			require.Equal(t, tc.want, hostsEnabled(tc.standalone))
+		})
+	}
+}
+
+func TestAClientThatMayNotStartAHostRunsStandaloneWhenNoneRuns(t *testing.T) {
+	tests := map[string]func(c *cobra.Command) error{
+		"plain": func(c *cobra.Command) error { return runHostClient(c, "", false) },
+		"chief": func(c *cobra.Command) error { return runChiefHostClient(c, chiefFlags{chief: true}) },
+	}
+	for name, run := range tests {
+		t.Run(name, func(t *testing.T) {
+			globalData := t.TempDir()
+			c := newServeTestCommand(t, globalData, "--cwd", realDir(t))
+			c.SetIn(strings.NewReader(""))
+			c.SetOut(io.Discard)
+			var stderr strings.Builder
+			c.SetErr(&stderr)
+
+			err := run(c)
+
+			require.ErrorIs(t, err, errStandalone)
+			require.Contains(t, stderr.String(), "running standalone")
+			entries, _ := os.ReadDir(apiserver.RunDir(globalData))
+			for _, e := range entries {
+				require.NotContains(t, e.Name(), ".start.log", "no host was started")
+			}
 		})
 	}
 }

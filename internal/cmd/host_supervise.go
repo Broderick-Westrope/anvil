@@ -85,6 +85,10 @@ func (r hostReach) reach(ctx context.Context) (api.Endpoint, error) {
 	if err == nil {
 		return ep, nil
 	}
+	if errors.Is(err, hosts.ErrNoHost) {
+		_, _ = fmt.Fprintln(r.out, "No Anvil host runs here, and only a terminal outside Anvil starts one; running standalone.")
+		return api.Endpoint{}, errStandalone
+	}
 	if !errors.Is(err, hosts.ErrStartFailed) && !errors.Is(err, hosts.ErrStartTimeout) {
 		return api.Endpoint{}, err
 	}

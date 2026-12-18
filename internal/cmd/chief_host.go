@@ -36,7 +36,7 @@ func (s chiefSpawn) serveArgs() []string {
 }
 
 func ensureChiefHost(ctx context.Context, spawn hostSpawn) (api.Endpoint, error) {
-	opts := spawn.ensureOptions(true)
+	opts := spawn.ensureOptions(!spawn.noStart)
 	var refused error
 	vet := opts.Verify
 	opts.Verify = func(ep api.Endpoint, ready bool) error {
@@ -105,6 +105,7 @@ func runChiefHostClient(cmd *cobra.Command, f chiefFlags) error {
 	starts := newHostStarts(time.Now)
 	host := hostSpawn{
 		executable: exe, dir: cwd, dataDir: dataDir, debug: debug, environ: os.Environ(), chief: &spawn, starts: starts,
+		noStart: !mayStartHost(cmd),
 	}
 	restart := host
 	restart.chief = &chiefSpawn{herdrPane: spawn.herdrPane}
