@@ -176,10 +176,12 @@ func runHostClient(cmd *cobra.Command, sessionID string, continueLast bool) erro
 	spawn := hostSpawn{
 		executable: exe, dir: dir, dataDir: dataDir, debug: debug, environ: os.Environ(), starts: starts,
 	}
+	host, err := chooseClientHost(cmd.Context(), cmd.ErrOrStderr(), spawn, sessionID)
+	if err != nil {
+		return err
+	}
 	runDir := apiserver.RunDir(config.GlobalDataDir())
-	key := hosts.Key(exe, dataDir, dir)
-	ensure := func(ctx context.Context) (api.Endpoint, error) { return ensureHost(ctx, spawn) }
-	ep, locator, err := supervisedHost(cmd, runDir, key, ensure, ensure, starts)
+	ep, locator, err := supervisedHost(cmd, runDir, host.key, host.first, host.again, starts)
 	if err != nil {
 		return err
 	}
