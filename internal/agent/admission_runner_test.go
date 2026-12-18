@@ -10,7 +10,6 @@ import (
 	"charm.land/fantasy"
 	"github.com/stretchr/testify/require"
 
-	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/dbtest"
@@ -179,17 +178,14 @@ func TestCoordinatorRunRefusesASessionAnotherLiveProcessRuns(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)
 	q := db.New(env.conn)
-	cfg, err := config.Init(env.workingDir, "", false)
-	require.NoError(t, err)
 	sess, err := env.sessions.Create(t.Context(), "Held", env.workingDir)
 	require.NoError(t, err)
 	_, err = otherProcess(t, q).claimIdle(t.Context(), sess.ID, func() error { return nil })
 	require.NoError(t, err)
 
 	me := jobstore.Runner{InstanceID: "me", PID: os.Getpid(), StartToken: jobstore.SelfStartToken}
-	coord, err := NewCoordinator(t.Context(), cfg, env.sessions, env.messages, env.permissions,
-		*env.filetracker, nil, nil, nil, nil, nil, nil, nil, WithRunnerClaims(jobstore.NewSessionRunners(q, me)))
-	require.NoError(t, err)
+	coord, _ := newReloadTestCoordinator(t, env)
+	WithRunnerClaims(jobstore.NewSessionRunners(q, me))(coord)
 	_, err = coord.Run(t.Context(), sess.ID, "hi")
 	var wrong *WrongHostError
 	require.ErrorAs(t, err, &wrong)
