@@ -14,6 +14,8 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	anvillog "github.com/Broderick-Westrope/anvil/internal/log"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
+	"github.com/Broderick-Westrope/anvil/internal/ui/util"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	ui "github.com/Broderick-Westrope/anvil/internal/ui/model"
 	"github.com/Broderick-Westrope/anvil/internal/version"
@@ -103,8 +105,12 @@ func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 
 	// No closed composer report on the way out: the host would read it as
 	// navigating away, while the stream ending is this client leaving.
+	envWarning := hosts.EnvWarning(ep, os.Environ())
 	finalModel, err := win.run(ctx, model, func(program *tea.Program) {
 		go func() { _ = ws.Stream(context.Background(), hostNotices(program.Send)) }()
+		if envWarning != "" {
+			go program.Send(util.InfoMsg{Type: util.InfoTypeWarn, Msg: envWarning, TTL: connectionNoticeTTL})
+		}
 	})
 	if err != nil {
 		return err
