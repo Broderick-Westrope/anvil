@@ -106,10 +106,8 @@ chief session's directory.`,
 
 		ctx, cancel := context.WithCancel(cmd.Context())
 		defer cancel()
-		signals := make(chan os.Signal, 1)
-		signal.Notify(signals, syscall.SIGTERM, os.Interrupt)
-		defer signal.Stop(signals)
-		signal.Ignore(syscall.SIGHUP)
+		signals, stopSignals := hostSignals()
+		defer stopSignals()
 		asked := make(chan struct{}, 1)
 		var listening *apiserver.Listening
 		listened := make(chan struct{})
@@ -183,6 +181,19 @@ chief session's directory.`,
 			},
 		}.run()
 	},
+}
+
+func hostSignals() (<-chan os.Signal, func()) {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGTERM, os.Interrupt)
+	// Catching SIGHUP rather than ignoring it lets children start with the
+	// default action; signal never blocks on the full, unread channel.
+	hangups := make(chan os.Signal, 1)
+	signal.Notify(hangups, syscall.SIGHUP)
+	return signals, func() {
+		signal.Stop(signals)
+		signal.Stop(hangups)
+	}
 }
 
 func newHostRestart(ctx context.Context, dir, dataDir string, a *app.App, setState func(api.HostState)) *hostRestart {
