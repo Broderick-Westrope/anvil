@@ -7,7 +7,9 @@ package restart
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -42,8 +44,27 @@ type Marker struct {
 	UserTurn          bool
 	Unwatched         bool
 	ContinuesUserTurn bool
+	// DeferredCalls are the tool calls of the turn's last step that the
+	// drain deferred, in call order; the resume runs them first.
+	DeferredCalls []DeferredCall
 	// Attempts counts the resumes tried so far.
 	Attempts int
+}
+
+// DeferredCall is a tool call a restart deferred, with what its resume
+// runs it with.
+type DeferredCall struct {
+	ToolCallID string `json:"tool_call_id"`
+	ToolName   string `json:"tool_name"`
+	// Input is the call's input: the model's for a call deferred before
+	// its PreToolUse hooks ran, the hooks' for one deferred after
+	// (HooksRan), which the resume runs below the hooks.
+	Input    string `json:"input"`
+	HooksRan bool   `json:"hooks_ran,omitempty"`
+	// HookContext and HookMetadata are what the hooks add to the result
+	// of a call deferred after they ran.
+	HookContext  string `json:"hook_context,omitempty"`
+	HookMetadata string `json:"hook_metadata,omitempty"`
 }
 
 // Prompt is a session's queued user prompt: the rendered Prompt and the
@@ -93,7 +114,11 @@ func NewStore(q db.Querier) *Store {
 
 // SaveMarker writes m, ignoring its ID and Attempts.
 func (s *Store) SaveMarker(ctx context.Context, m Marker) error {
-	err := s.q.InsertResumeMarker(ctx, db.InsertResumeMarkerParams{
+	deferred, err := json.Marshal(m.DeferredCalls)
+	if err != nil {
+		return fmt.Errorf("encode deferred calls for session %s: %w", m.SessionID, err)
+	}
+	err = s.q.InsertResumeMarker(ctx, db.InsertResumeMarkerParams{
 		InstanceID:         m.Owner.InstanceID,
 		Pid:                int64(m.Owner.PID),
 		StartToken:         m.Owner.StartToken,
@@ -104,6 +129,7 @@ func (s *Store) SaveMarker(ctx context.Context, m Marker) error {
 		CallID:             m.CallID,
 		LastStepFinished:   flag(m.LastStepFinished),
 		DueToCompact:       flag(m.DueToCompact),
+		DeferredCalls:      string(deferred),
 		AgentType:          m.AgentType,
 		Provider:           m.Provider,
 		Model:              m.Model,
@@ -128,28 +154,54 @@ func (s *Store) Markers(ctx context.Context, instanceID string) ([]Marker, error
 	}
 	markers := make([]Marker, 0, len(rows))
 	for _, r := range rows {
-		markers = append(markers, Marker{
-			ID:                 r.ID,
-			Owner:              jobstore.Runner{InstanceID: r.InstanceID, PID: int(r.Pid), StartToken: r.StartToken},
-			SessionID:          r.SessionID,
-			TurnID:             r.TurnID,
-			AssistantMessageID: r.AssistantMessageID,
-			LeafMessageID:      r.LeafMessageID,
-			CallID:             r.CallID,
-			LastStepFinished:   r.LastStepFinished != 0,
-			DueToCompact:       r.DueToCompact != 0,
-			AgentType:          r.AgentType,
-			Provider:           r.Provider,
-			Model:              r.Model,
-			Wake:               r.Wake != 0,
-			HarnessPrompt:      r.HarnessPrompt != 0,
-			UserTurn:           r.UserTurn != 0,
-			Unwatched:          r.Unwatched != 0,
-			ContinuesUserTurn:  r.ContinuesUserTurn != 0,
-			Attempts:           int(r.Attempts),
-		})
+		m, err := markerFromRow(r)
+		if err != nil {
+			return nil, err
+		}
+		markers = append(markers, m)
 	}
 	return markers, nil
+}
+
+// CallMarker returns the marker of task call callID's child turn, and
+// whether it has one.
+func (s *Store) CallMarker(ctx context.Context, callID string) (Marker, bool, error) {
+	row, err := s.q.GetCallResumeMarker(ctx, callID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Marker{}, false, nil
+	}
+	if err != nil {
+		return Marker{}, false, fmt.Errorf("get resume marker of call %s: %w", callID, err)
+	}
+	m, err := markerFromRow(row)
+	return m, err == nil, err
+}
+
+func markerFromRow(r db.ResumeMarker) (Marker, error) {
+	m := Marker{
+		ID:                 r.ID,
+		Owner:              jobstore.Runner{InstanceID: r.InstanceID, PID: int(r.Pid), StartToken: r.StartToken},
+		SessionID:          r.SessionID,
+		TurnID:             r.TurnID,
+		AssistantMessageID: r.AssistantMessageID,
+		LeafMessageID:      r.LeafMessageID,
+		CallID:             r.CallID,
+		LastStepFinished:   r.LastStepFinished != 0,
+		DueToCompact:       r.DueToCompact != 0,
+		AgentType:          r.AgentType,
+		Provider:           r.Provider,
+		Model:              r.Model,
+		Wake:               r.Wake != 0,
+		HarnessPrompt:      r.HarnessPrompt != 0,
+		UserTurn:           r.UserTurn != 0,
+		Unwatched:          r.Unwatched != 0,
+		ContinuesUserTurn:  r.ContinuesUserTurn != 0,
+		Attempts:           int(r.Attempts),
+	}
+	if err := json.Unmarshal([]byte(r.DeferredCalls), &m.DeferredCalls); err != nil {
+		return Marker{}, fmt.Errorf("decode deferred calls of marker %d: %w", r.ID, err)
+	}
+	return m, nil
 }
 
 // Attempt counts one more resume of marker id and returns the count.

@@ -144,6 +144,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getBranchPathTailStmt, err = db.PrepareContext(ctx, getBranchPathTail); err != nil {
 		return nil, fmt.Errorf("error preparing query GetBranchPathTail: %w", err)
 	}
+	if q.getCallResumeMarkerStmt, err = db.PrepareContext(ctx, getCallResumeMarker); err != nil {
+		return nil, fmt.Errorf("error preparing query GetCallResumeMarker: %w", err)
+	}
 	if q.getChiefSessionIDStmt, err = db.PrepareContext(ctx, getChiefSessionID); err != nil {
 		return nil, fmt.Errorf("error preparing query GetChiefSessionID: %w", err)
 	}
@@ -578,6 +581,11 @@ func (q *Queries) Close() error {
 	if q.getBranchPathTailStmt != nil {
 		if cerr := q.getBranchPathTailStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getBranchPathTailStmt: %w", cerr)
+		}
+	}
+	if q.getCallResumeMarkerStmt != nil {
+		if cerr := q.getCallResumeMarkerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getCallResumeMarkerStmt: %w", cerr)
 		}
 	}
 	if q.getChiefSessionIDStmt != nil {
@@ -1044,6 +1052,7 @@ type Queries struct {
 	getBranchPathStmt                           *sql.Stmt
 	getBranchPathIDsStmt                        *sql.Stmt
 	getBranchPathTailStmt                       *sql.Stmt
+	getCallResumeMarkerStmt                     *sql.Stmt
 	getChiefSessionIDStmt                       *sql.Stmt
 	getFileReadStmt                             *sql.Stmt
 	getLastGlobalSessionStmt                    *sql.Stmt
@@ -1167,6 +1176,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getBranchPathStmt:                           q.getBranchPathStmt,
 		getBranchPathIDsStmt:                        q.getBranchPathIDsStmt,
 		getBranchPathTailStmt:                       q.getBranchPathTailStmt,
+		getCallResumeMarkerStmt:                     q.getCallResumeMarkerStmt,
 		getChiefSessionIDStmt:                       q.getChiefSessionIDStmt,
 		getFileReadStmt:                             q.getFileReadStmt,
 		getLastGlobalSessionStmt:                    q.getLastGlobalSessionStmt,

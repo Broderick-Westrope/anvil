@@ -43,6 +43,44 @@ func (q *Queries) DeleteResumeMarker(ctx context.Context, id int64) error {
 	return err
 }
 
+const getCallResumeMarker = `-- name: GetCallResumeMarker :one
+SELECT id, instance_id, pid, start_token, session_id, turn_id, assistant_message_id, leaf_message_id, call_id, last_step_finished, due_to_compact, deferred_calls, agent_type, provider, model, wake, harness_prompt, user_turn, unwatched, continues_user_turn, attempts, created_at
+FROM resume_markers
+WHERE call_id = ?1
+ORDER BY id DESC
+LIMIT 1
+`
+
+func (q *Queries) GetCallResumeMarker(ctx context.Context, callID string) (ResumeMarker, error) {
+	row := q.queryRow(ctx, q.getCallResumeMarkerStmt, getCallResumeMarker, callID)
+	var i ResumeMarker
+	err := row.Scan(
+		&i.ID,
+		&i.InstanceID,
+		&i.Pid,
+		&i.StartToken,
+		&i.SessionID,
+		&i.TurnID,
+		&i.AssistantMessageID,
+		&i.LeafMessageID,
+		&i.CallID,
+		&i.LastStepFinished,
+		&i.DueToCompact,
+		&i.DeferredCalls,
+		&i.AgentType,
+		&i.Provider,
+		&i.Model,
+		&i.Wake,
+		&i.HarnessPrompt,
+		&i.UserTurn,
+		&i.Unwatched,
+		&i.ContinuesUserTurn,
+		&i.Attempts,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const hasCallResumeMarker = `-- name: HasCallResumeMarker :one
 SELECT EXISTS (
     SELECT 1 FROM resume_markers WHERE call_id = ?1
@@ -105,6 +143,7 @@ INSERT INTO resume_markers (
     call_id,
     last_step_finished,
     due_to_compact,
+    deferred_calls,
     agent_type,
     provider,
     model,
@@ -115,7 +154,7 @@ INSERT INTO resume_markers (
     continues_user_turn,
     created_at
 ) VALUES (
-    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
 `
 
@@ -130,6 +169,7 @@ type InsertResumeMarkerParams struct {
 	CallID             string `json:"call_id"`
 	LastStepFinished   int64  `json:"last_step_finished"`
 	DueToCompact       int64  `json:"due_to_compact"`
+	DeferredCalls      string `json:"deferred_calls"`
 	AgentType          string `json:"agent_type"`
 	Provider           string `json:"provider"`
 	Model              string `json:"model"`
@@ -153,6 +193,7 @@ func (q *Queries) InsertResumeMarker(ctx context.Context, arg InsertResumeMarker
 		arg.CallID,
 		arg.LastStepFinished,
 		arg.DueToCompact,
+		arg.DeferredCalls,
 		arg.AgentType,
 		arg.Provider,
 		arg.Model,

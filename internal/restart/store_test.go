@@ -36,6 +36,10 @@ func TestMarkersRoundTripPerInstance(t *testing.T) {
 		CallID: "m0$$call", LastStepFinished: true, DueToCompact: true, AgentType: "orchestrator",
 		Provider: "anthropic", Model: "claude", Wake: true, HarnessPrompt: true, UserTurn: true,
 		Unwatched: true, ContinuesUserTurn: true,
+		DeferredCalls: []restart.DeferredCall{
+			{ToolCallID: "tc1", ToolName: "task", Input: `{"prompt":"go"}`},
+			{ToolCallID: "tc2", ToolName: "edit", Input: `{"file_path":"a"}`, HooksRan: true, HookContext: "ctx", HookMetadata: `{"hook_count":1}`},
+		},
 	}
 	require.NoError(t, s.SaveMarker(ctx, want))
 	require.NoError(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst-b"), SessionID: "s2"}))
@@ -130,4 +134,23 @@ func TestCarriedSteersAndGrantsAreTakenOnce(t *testing.T) {
 	gotGrants, err = s.TakeGrants(ctx, "inst")
 	require.NoError(t, err)
 	require.Empty(t, gotGrants)
+}
+
+func TestCallMarkerFindsATaskCallsMarker(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	ctx := t.Context()
+	want := restart.Marker{Owner: owner("inst"), SessionID: "child", CallID: "m0$$call", DeferredCalls: []restart.DeferredCall{{ToolCallID: "tc", ToolName: "task"}}}
+	require.NoError(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst"), SessionID: "top"}))
+	require.NoError(t, s.SaveMarker(ctx, want))
+
+	got, ok, err := s.CallMarker(ctx, "m0$$call")
+	require.NoError(t, err)
+	require.True(t, ok)
+	want.ID = got.ID
+	require.Equal(t, want, got)
+
+	_, ok, err = s.CallMarker(ctx, "m0$$other")
+	require.NoError(t, err)
+	require.False(t, ok)
 }

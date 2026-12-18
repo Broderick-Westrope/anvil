@@ -53,6 +53,7 @@ type Querier interface {
 	GetBranchPath(ctx context.Context, leafID string) ([]GetBranchPathRow, error)
 	GetBranchPathIDs(ctx context.Context, leafID string) ([]string, error)
 	GetBranchPathTail(ctx context.Context, arg GetBranchPathTailParams) ([]GetBranchPathTailRow, error)
+	GetCallResumeMarker(ctx context.Context, callID string) (ResumeMarker, error)
 	GetChiefSessionID(ctx context.Context) (string, error)
 	GetFileRead(ctx context.Context, arg GetFileReadParams) (ReadFile, error)
 	GetLastGlobalSession(ctx context.Context) (Session, error)

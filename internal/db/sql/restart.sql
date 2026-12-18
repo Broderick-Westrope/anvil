@@ -10,6 +10,7 @@ INSERT INTO resume_markers (
     call_id,
     last_step_finished,
     due_to_compact,
+    deferred_calls,
     agent_type,
     provider,
     model,
@@ -20,7 +21,7 @@ INSERT INTO resume_markers (
     continues_user_turn,
     created_at
 ) VALUES (
-    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 );
 
 -- name: ListResumeMarkers :many
@@ -43,6 +44,13 @@ WHERE id = ?;
 SELECT EXISTS (
     SELECT 1 FROM resume_markers WHERE call_id = sqlc.arg(call_id)
 );
+
+-- name: GetCallResumeMarker :one
+SELECT *
+FROM resume_markers
+WHERE call_id = sqlc.arg(call_id)
+ORDER BY id DESC
+LIMIT 1;
 
 -- name: InsertRestartCarry :exec
 INSERT INTO restart_carry (
