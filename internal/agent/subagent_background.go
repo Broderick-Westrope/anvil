@@ -335,9 +335,10 @@ func (c *coordinator) continueBackgroundCall(ctx context.Context, call session.S
 	params := subAgentParams{
 		Agent: agent, AgentType: sub.AgentType, Depth: sub.Depth, SessionID: pending.ParentSessionID,
 		AgentMessageID: messageID, ToolCallID: toolCallID, SessionTitle: pending.Description, Resume: &sub, Background: true,
+		afterRestart: &restartedCall{},
 	}
 	tc, child, _ := c.newTaskCall(params)
-	tc.background, tc.restarted, tc.replies, tc.childID = true, true, replies, child.ID
+	tc.background, tc.replies, tc.childID = true, replies, child.ID
 	entry := newBackgroundCall(tc, child, params)
 	// The call's tools run as the parent's tool call that started it.
 	ctx = context.WithValue(ctx, tools.SessionIDContextKey, pending.ParentSessionID)
