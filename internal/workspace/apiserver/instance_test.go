@@ -8,6 +8,8 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/app"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/stretchr/testify/require"
 )
@@ -101,4 +103,28 @@ func TestAWithdrawnUpdateReadyLeavesTheInstance(t *testing.T) {
 	h.s.SetUpdateReady("")
 
 	until(t, events, func(ev api.Event) bool { return ev.Type == api.EventInstanceChanged && instanceOf(t, ev).UpdateReady == nil })
+}
+
+func TestTheInstanceCarriesANewerRelease(t *testing.T) {
+	h := start(t, false)
+	apiserver.ReadUpdateAvailableWith(h.s, func() (app.UpdateAvailableMsg, bool) {
+		return app.UpdateAvailableMsg{CurrentVersion: "1.0.0", LatestVersion: "1.1.0"}, true
+	})
+
+	var inst api.InstanceState
+	_, err := h.client("gui").Call(t.Context(), "instance.get", nil, &inst)
+	require.NoError(t, err)
+
+	require.Equal(t, &api.UpdateAvailable{Version: "1.1.0"}, inst.UpdateAvailable)
+}
+
+func TestTheInstanceCarriesNoReleaseWhenNoneIsNewer(t *testing.T) {
+	h := start(t, false)
+	apiserver.ReadUpdateAvailableWith(h.s, func() (app.UpdateAvailableMsg, bool) { return app.UpdateAvailableMsg{}, false })
+
+	var inst api.InstanceState
+	_, err := h.client("gui").Call(t.Context(), "instance.get", nil, &inst)
+	require.NoError(t, err)
+
+	require.Nil(t, inst.UpdateAvailable)
 }

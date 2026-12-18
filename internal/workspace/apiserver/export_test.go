@@ -7,6 +7,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/app"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 )
 
@@ -80,4 +81,10 @@ func SetPromptTimer(s *Server, after func(d time.Duration, f func()) (stop func(
 // test's app has no agent notification broker.
 func RecordNotification(s *Server, n notify.Notification) {
 	s.rec.notification(pubsub.Event[notify.Notification]{Type: pubsub.CreatedEvent, Payload: n})
+}
+
+// ReadUpdateAvailableWith makes the instance read the newer release with
+// read instead of from the app.
+func ReadUpdateAvailableWith(s *Server, read func() (app.UpdateAvailableMsg, bool)) {
+	s.updateAvailable.Store(&read)
 }

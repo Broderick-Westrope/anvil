@@ -65,6 +65,8 @@ type Server struct {
 	onReload func(ctx context.Context) error
 	// updateReady is the build SetUpdateReady last published.
 	updateReady atomic.Pointer[string]
+	// updateAvailable reads the newer release the instance carries.
+	updateAvailable atomic.Pointer[func() (app.UpdateAvailableMsg, bool)]
 	// quiet is how long a client may go without a stream, call or ping
 	// before its holds are released.
 	quiet time.Duration
@@ -90,6 +92,8 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 
 		liveChanged: make(chan struct{}, 1),
 	}
+	readUpdate := s.app.UpdateAvailable
+	s.updateAvailable.Store(&readUpdate)
 	s.turns = newTurns(s)
 	s.derived = newDerived(s)
 	s.changes = newLeadChanges(s)

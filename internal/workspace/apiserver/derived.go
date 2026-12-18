@@ -366,6 +366,9 @@ func (s *Server) instance() api.InstanceState {
 	if inst.Ready {
 		inst.Model = apiconv.AgentModel(s.ws.AgentModel())
 	}
+	if release, ok := (*s.updateAvailable.Load())(); ok {
+		inst.UpdateAvailable = &api.UpdateAvailable{Version: release.LatestVersion}
+	}
 	return inst
 }
 
