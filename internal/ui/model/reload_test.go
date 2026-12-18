@@ -240,6 +240,7 @@ func newReloadFixture(t *testing.T) *reloadFixture {
 		write:         reload.Write,
 		clientChanged: func(string) bool { return false },
 		buildID:       func(string) (string, error) { return "b1", nil },
+		canHost:       func(context.Context, string) error { return nil },
 	}
 	u.features.register(newBackgroundTasksFeature(uiHost{u}, f.ws))
 	f.u = u
@@ -503,6 +504,33 @@ func TestReloadRefusals(t *testing.T) {
 			want: "New binary failed its check: exit status 1: bad config",
 		},
 		{
+			name: "new binary can't take the turns over",
+			setup: func(f *reloadFixture) {
+				f.u.reloadOps.canHost = func(context.Context, string) error { return reload.ErrCantHost }
+			},
+			want: cantTakeOverMsg,
+		},
+		{
+			name: "binary replaced during the drain can't take the turns over",
+			setup: func(f *reloadFixture) {
+				ids := []string{"b1", "b2"}
+				f.u.reloadOps.buildID = func(string) (string, error) {
+					id := ids[0]
+					ids = ids[1:]
+					return id, nil
+				}
+				checks := 0
+				f.u.reloadOps.canHost = func(context.Context, string) error {
+					checks++
+					if checks > 1 {
+						return reload.ErrCantHost
+					}
+					return nil
+				}
+			},
+			want: "New binary can't take over this window's turns: " + reload.ErrCantHost.Error(),
+		},
+		{
 			name:  "drain fails",
 			setup: func(f *reloadFixture) { f.ws.drainErr = errors.New("carry prompts: disk full") },
 			want:  "Couldn't stop for the reload: carry prompts: disk full",
@@ -549,6 +577,10 @@ func TestReloadRefusals(t *testing.T) {
 			require.True(t, hasInfo(msgs, tt.want), "messages: %v", msgs)
 			require.False(t, hasQuit(msgs))
 			f.requireIdle(t)
+			if tt.name == "new binary can't take the turns over" {
+				drains, _ := f.ws.drainState()
+				require.Zero(t, drains, "nothing drains for a binary that can't resume it")
+			}
 		})
 	}
 }

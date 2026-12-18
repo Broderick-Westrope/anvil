@@ -26,6 +26,7 @@ const (
 	reloadPendingMsg      = "Wait for the message to send"
 	hostRestartingMsg     = "Anvil is restarting"
 	reloadDrainingMsg     = "Stopping turns after their step…"
+	cantTakeOverMsg       = "The new binary can't take over this window's turns; quit and start it fresh"
 )
 
 // ReloadRequest asks the caller of the TUI to replace the process with Exe
@@ -56,6 +57,7 @@ type reloadOps struct {
 	// attached window runs.
 	clientChanged func(exe string) bool
 	buildID       func(path string) (string, error)
+	canHost       func(ctx context.Context, exe string) error
 }
 
 func defaultReloadOps() *reloadOps {
@@ -68,6 +70,7 @@ func defaultReloadOps() *reloadOps {
 		write:         reload.Write,
 		clientChanged: clientBinaryChanged,
 		buildID:       version.FileBuildID,
+		canHost:       reload.CheckHost,
 	}
 }
 
@@ -92,6 +95,8 @@ type (
 		buildID string
 		exeErr  error
 		err     error
+		// cantHost is why the binary can't resume what a drain leaves.
+		cantHost error
 	}
 	// reloadPausedMsg reports the drain, and the resume that undoes it. A
 	// failed one has resumed already, and says why after refusal.
@@ -277,6 +282,11 @@ func (m *UI) preflightReload() tea.Cmd {
 			return reloadPreflightMsg{exeErr: err}
 		}
 		v, err := ops.preflight(context.Background(), exe, workDir, dataDir)
+		if err == nil {
+			if hostErr := ops.canHost(context.Background(), exe); hostErr != nil {
+				return reloadPreflightMsg{exe: exe, cantHost: hostErr}
+			}
+		}
 		return reloadPreflightMsg{exe: exe, version: v, buildID: id, err: err}
 	}
 }
@@ -364,6 +374,9 @@ func (m *UI) handleReloadPreflight(msg reloadPreflightMsg) tea.Cmd {
 		return m.refuseReload(reportReloadError("Can't reload", msg.exeErr))
 	case msg.err != nil:
 		return m.refuseReload(reportReloadError("New binary failed its check", msg.err))
+	case msg.cantHost != nil:
+		slog.Warn("Refusing a reload onto a binary that can't resume a drain", "exe", msg.exe, "error", msg.cantHost)
+		return m.refuseReload(util.ReportWarn(cantTakeOverMsg))
 	}
 	m.reloadExe = msg.exe
 	m.reloadBuildID = msg.buildID
@@ -472,6 +485,10 @@ func (m *UI) drainForReload() tea.Cmd {
 			if _, err := ops.preflight(context.Background(), exe, workDir, dataDir); err != nil {
 				resume()
 				return reloadPausedMsg{refusal: "New binary failed its check", err: err}
+			}
+			if err := ops.canHost(context.Background(), exe); err != nil {
+				resume()
+				return reloadPausedMsg{refusal: "New binary can't take over this window's turns", err: err}
 			}
 		}
 		return reloadPausedMsg{resume: resume}
