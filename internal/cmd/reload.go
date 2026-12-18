@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
 	ui "github.com/Broderick-Westrope/anvil/internal/ui/model"
@@ -136,4 +137,12 @@ func reloadNotice(from, to string) string {
 		return "Reloaded " + to + " (same version)"
 	}
 	return "Reloaded " + from + " → " + to
+}
+
+// restoreStartupHandoff restores the handoff this process was started
+// with, if any, after sweeping away stale ones. See applyStartupHandoff.
+func restoreStartupHandoff(sessionID string, perms handoffPermissions, model handoffReceiver, submit parkedSubmitter) {
+	dir := reload.Dir(config.GlobalDataDir())
+	reload.Sweep(dir, time.Now())
+	applyStartupHandoff(dir, reload.StartupHandoffPath(), sessionID, perms, model, submit)
 }

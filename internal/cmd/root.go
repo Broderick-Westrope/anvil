@@ -19,14 +19,11 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	anvillog "github.com/Broderick-Westrope/anvil/internal/log"
-	"github.com/Broderick-Westrope/anvil/internal/recovery"
-	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	ui "github.com/Broderick-Westrope/anvil/internal/ui/model"
 	"github.com/Broderick-Westrope/anvil/internal/version"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
-	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	xstrings "github.com/charmbracelet/x/exp/strings"
 	"github.com/charmbracelet/x/term"
@@ -209,55 +206,21 @@ anvil --chief --cwd /path/to/dir
 		com := common.DefaultCommon(ws)
 		model := ui.New(com, sessionID, continueLast)
 
-		herdrReporter := startHerdrReporter(chief.chief)
-		defer herdrReporter.Close()
-		if herdrReporter != nil {
-			model.SetHerdrHandler(herdrReporter.Update)
-		}
+		win := openWindow(model, chief.chief)
+		defer win.close()
+		restoreStartupHandoff(sessionID, ws, model, nil)
 
-		handoffDir := reload.Dir(config.GlobalDataDir())
-		reload.Sweep(handoffDir, time.Now())
-		applyStartupHandoff(handoffDir, reload.StartupHandoffPath(), sessionID, ws, model, nil)
-
-		termination := watchTermination()
-		defer termination.Stop()
-
-		var tracker recoveryCloser
-		recoveryTracker, trackErr := recovery.NewTracker(filepath.Join(config.GlobalDataDir(), "recovery"))
-		cleanExit := false
-		if trackErr != nil {
-			slog.Error("Failed to enable session recovery", "error", trackErr)
-		} else {
-			tracker = recoveryTracker
-			model.SetRecoveryHandler(recoveryTracker.Track)
-			defer func() {
-				if err := tracker.Close(cleanExit); err != nil {
-					slog.Error("Failed to close session recovery record", "error", err)
-				}
-			}()
-		}
-
-		inputFilter := ui.NewFilter()
-		var env uv.Environ = os.Environ()
-		program := tea.NewProgram(
-			model,
-			tea.WithEnvironment(env),
-			tea.WithContext(cmd.Context()),
-			tea.WithFilter(inputFilter.Filter),
-		)
-		go ws.Subscribe(program)
-		if appWs, ok := ws.(*workspace.AppWorkspace); ok {
-			appWs.App().EnableJobWake()
-		}
-
-		releaseIdleMemory(cmd.Context())
-		finalModel, err := program.Run()
+		finalModel, err := win.run(cmd.Context(), model, func(program *tea.Program) {
+			go ws.Subscribe(program)
+			if appWs, ok := ws.(*workspace.AppWorkspace); ok {
+				appWs.App().EnableJobWake()
+			}
+		})
 		model.CloseComposerState()
 		if err != nil {
-			slog.Error("TUI run error", "error", err)
-			return errors.New("Anvil crashed. Please copy the stacktrace above and open an issue at https://github.com/Broderick-Westrope/anvil/issues/new?template=bug.yml") //nolint:staticcheck
+			return err
 		}
-		cleanExit = cmd.Context().Err() == nil && !termination.Received()
+		cleanExit := win.exitedCleanly(cmd.Context())
 		finalUI, ok := finalModel.(*ui.UI)
 		if !ok {
 			return nil
@@ -266,8 +229,8 @@ anvil --chief --cwd /path/to/dir
 			debug, _ := cmd.Flags().GetBool("debug")
 			return finishReload(req, reloadDeps{
 				out:          cmd.OutOrStdout(),
-				tracker:      tracker,
-				cleanup:      func() { herdrReporter.Close(); cleanup() },
+				tracker:      win.tracker,
+				cleanup:      func() { win.herdr.Close(); cleanup() },
 				releaseChief: releaseChief,
 				exec:         execAnvil,
 				workDir:      ws.WorkingDir(),
