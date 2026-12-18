@@ -123,12 +123,13 @@ func (h hostExec) run(target restartTarget) error {
 		slog.Warn("Failed to stop serving cleanly for the restart", "error", err)
 	}
 	h.shutdown()
+	if now, err := h.buildID(exe); err != nil || now != target.buildID {
+		return fmt.Errorf("the binary %s changed after its check, so the host won't exec it; the next host for this directory resumes its turns", exe)
+	}
+	// Last before exec, so nothing spawned meanwhile inherits the lock.
 	fd, err := h.pass()
 	if err != nil {
 		return err
-	}
-	if now, err := h.buildID(exe); err != nil || now != target.buildID {
-		return fmt.Errorf("the binary %s changed after its check, so the host won't exec it; the next host for this directory resumes its turns", exe)
 	}
 	env := append(reload.StartupEnv(), reload.PassEnv(reload.Passed{InstanceID: h.instanceID, LockFD: int(fd)})...)
 	if err := h.exec(exe, h.args, env); err != nil {

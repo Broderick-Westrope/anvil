@@ -285,7 +285,10 @@ func TestAHostRestartWontExecABinaryReplacedDuringShutdown(t *testing.T) {
 	h := hostExec{
 		buildID: func(string) (string, error) { return "b3", nil },
 		keep:    func() {}, closeServe: func() error { return nil }, shutdown: func() {},
-		pass: func() (uintptr, error) { return 9, nil },
+		pass: func() (uintptr, error) {
+			t.Error("made the lock inheritable for a binary it won't exec")
+			return 9, nil
+		},
 		exec: func(string, []string, []string) error {
 			t.Fatal("exec'd a binary nothing checked")
 			return nil
