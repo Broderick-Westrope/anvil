@@ -653,7 +653,7 @@ func (c *coordinator) resumeStrandedMarkers(ctx context.Context, instanceID stri
 	}
 	var errs []error
 	for _, m := range markers {
-		if !here(c.rootSession(ctx, m.SessionID)) {
+		if !here(session.RootOf(ctx, c.parentOf, m.SessionID)) {
 			continue
 		}
 		if m.CallID != "" {
@@ -676,18 +676,7 @@ func (c *coordinator) strandedHere(ctx context.Context, dir, sessionID string) b
 	return session.RefuseChiefWrite(ctx, c.sessions, false, sessionID) == nil
 }
 
-const maxSessionDepth = 16
-
-func (c *coordinator) rootSession(ctx context.Context, sessionID string) string {
-	for range maxSessionDepth {
-		sess, err := c.sessions.Get(ctx, sessionID)
-		if err != nil {
-			return ""
-		}
-		if sess.ParentSessionID == "" {
-			return sess.ID
-		}
-		sessionID = sess.ParentSessionID
-	}
-	return ""
+func (c *coordinator) parentOf(ctx context.Context, sessionID string) (string, error) {
+	sess, err := c.sessions.Get(ctx, sessionID)
+	return sess.ParentSessionID, err
 }
