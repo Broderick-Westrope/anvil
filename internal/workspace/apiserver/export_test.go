@@ -65,3 +65,11 @@ func PublishCommands(ctx context.Context, s *Server) error {
 
 // Flush waits for a derived publish.
 func Flush(ctx context.Context, s *Server) error { return s.derived.flush(ctx) }
+
+// SetPromptTimer replaces the timer that notifies every client of a
+// prompt nobody views. Call it before the first prompt.
+func SetPromptTimer(s *Server, after func(d time.Duration, f func()) (stop func() bool)) {
+	s.prompts.mu.Lock()
+	defer s.prompts.mu.Unlock()
+	s.prompts.afterFunc = after
+}

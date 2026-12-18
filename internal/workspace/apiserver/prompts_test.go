@@ -2,13 +2,16 @@ package apiserver_test
 
 import (
 	"encoding/json"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
 )
 
@@ -150,4 +153,93 @@ func TestAHostsEndpointListsTheSessionOfEveryWaitingPrompt(t *testing.T) {
 	promptIn(h, "s-b", "call-b")
 
 	requireSessionIDs(t, sessionIDs, []string{"s-a", "s-b"}, "both sessions wait on a person")
+}
+
+// promptTimers stands in for the server's prompt timers, firing each only
+// when the test says.
+type promptTimers struct {
+	mu     sync.Mutex
+	timers []*promptTimer
+}
+
+type promptTimer struct {
+	d       time.Duration
+	f       func()
+	stopped bool
+}
+
+func usePromptTimers(s *apiserver.Server) *promptTimers {
+	pt := &promptTimers{}
+	apiserver.SetPromptTimer(s, func(d time.Duration, f func()) func() bool {
+		pt.mu.Lock()
+		defer pt.mu.Unlock()
+		timer := &promptTimer{d: d, f: f}
+		pt.timers = append(pt.timers, timer)
+		return func() bool {
+			pt.mu.Lock()
+			defer pt.mu.Unlock()
+			was := !timer.stopped
+			timer.stopped = true
+			return was
+		}
+	})
+	return pt
+}
+
+// running returns the timers not stopped.
+func (pt *promptTimers) running() []*promptTimer {
+	pt.mu.Lock()
+	defer pt.mu.Unlock()
+	var out []*promptTimer
+	for _, timer := range pt.timers {
+		if !timer.stopped {
+			out = append(out, timer)
+		}
+	}
+	return out
+}
+
+func nextNotification(t *testing.T, events <-chan api.Event) api.Notification {
+	t.Helper()
+	got := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventNotification })
+	var n api.Notification
+	require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &n))
+	return n
+}
+
+func TestAPromptNobodyViewsFor30SecondsNotifiesEveryClient(t *testing.T) {
+	h := start(t, false)
+	timers := usePromptTimers(h.s)
+	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
+	promptIn(h, "s-prompt", "call-1")
+	nextPrompt(t, events)
+
+	running := timers.running()
+	require.Len(t, running, 1)
+	require.Equal(t, 30*time.Second, running[0].d)
+	running[0].f()
+
+	n := nextNotification(t, events)
+	require.Equal(t, "permission_waiting", n.Type)
+	require.Equal(t, "s-prompt", n.SessionID)
+	require.Equal(t, api.Audience{All: true}, n.Audience)
+}
+
+func TestAViewedPromptWaitsToNotifyUntilItsViewerLeaves(t *testing.T) {
+	h := start(t, false)
+	timers := usePromptTimers(h.s)
+	a := h.client("a")
+	view(t, a, "s-prompt", true)
+	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
+	promptIn(h, "s-prompt", "call-1")
+	nextPrompt(t, events)
+	require.Empty(t, timers.running(), "a viewed prompt doesn't count down")
+
+	view(t, a, "s-prompt", false)
+	nextPrompt(t, events)
+	require.Len(t, timers.running(), 1, "an unviewed prompt counts down")
+
+	view(t, a, "s-prompt", true)
+	nextPrompt(t, events)
+	require.Empty(t, timers.running(), "a viewer coming back stops the countdown")
 }
