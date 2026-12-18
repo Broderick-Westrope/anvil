@@ -226,18 +226,17 @@ func (s *Store) HasCallMarker(ctx context.Context, callID string) (bool, error) 
 	return n != 0, nil
 }
 
-// CarryPrompts writes prompts after any owner carried before.
+// CarryPrompts writes prompts after any owner carried before, all or none.
 func (s *Store) CarryPrompts(ctx context.Context, owner jobstore.Runner, prompts []Prompt) error {
+	var items []carried
 	for _, p := range prompts {
 		payload := promptPayload{Prompt: p.Prompt, Text: p.Text, Skills: p.Skills}
 		for _, a := range p.Attachments {
 			payload.Attachments = append(payload.Attachments, attachmentPayload(a))
 		}
-		if err := s.carry(ctx, owner, p.SessionID, kindPrompt, payload); err != nil {
-			return err
-		}
+		items = append(items, carried{sessionID: p.SessionID, item: payload})
 	}
-	return nil
+	return s.carry(ctx, owner, kindPrompt, items)
 }
 
 // Prompts lists the prompts instanceID carried, in order. Each stays
@@ -270,12 +269,11 @@ func (s *Store) DeleteCarried(ctx context.Context, id int64) error {
 }
 
 func (s *Store) CarrySteers(ctx context.Context, owner jobstore.Runner, steers []Steers) error {
+	var items []carried
 	for _, st := range steers {
-		if err := s.carry(ctx, owner, st.RootSessionID, kindSteers, st); err != nil {
-			return err
-		}
+		items = append(items, carried{sessionID: st.RootSessionID, item: st})
 	}
-	return nil
+	return s.carry(ctx, owner, kindSteers, items)
 }
 
 func (s *Store) TakeSteers(ctx context.Context, instanceID string) ([]Steers, error) {
@@ -283,6 +281,7 @@ func (s *Store) TakeSteers(ctx context.Context, instanceID string) ([]Steers, er
 }
 
 func (s *Store) CarryGrants(ctx context.Context, owner jobstore.Runner, grants []Grants) error {
+	var items []carried
 	for _, g := range grants {
 		payload := grantsPayload{AutoApprove: g.AutoApprove}
 		for _, r := range g.Rules {
@@ -292,11 +291,9 @@ func (s *Store) CarryGrants(ctx context.Context, owner jobstore.Runner, grants [
 			}
 			payload.Rules = append(payload.Rules, rule)
 		}
-		if err := s.carry(ctx, owner, g.SessionID, kindGrants, payload); err != nil {
-			return err
-		}
+		items = append(items, carried{sessionID: g.SessionID, item: payload})
 	}
-	return nil
+	return s.carry(ctx, owner, kindGrants, items)
 }
 
 func (s *Store) TakeGrants(ctx context.Context, instanceID string) ([]Grants, error) {
@@ -343,22 +340,41 @@ type (
 	}
 )
 
-func (s *Store) carry(ctx context.Context, owner jobstore.Runner, sessionID, kind string, item any) error {
-	payload, err := json.Marshal(item)
+type carried struct {
+	sessionID string
+	item      any
+}
+
+func (s *Store) carry(ctx context.Context, owner jobstore.Runner, kind string, items []carried) error {
+	if len(items) == 0 {
+		return nil
+	}
+	type row struct {
+		SessionID string `json:"session_id"`
+		Payload   string `json:"payload"`
+	}
+	var rows []row
+	for _, c := range items {
+		payload, err := json.Marshal(c.item)
+		if err != nil {
+			return fmt.Errorf("encode carried %s for session %s: %w", kind, c.sessionID, err)
+		}
+		rows = append(rows, row{SessionID: c.sessionID, Payload: string(payload)})
+	}
+	batch, err := json.Marshal(rows)
 	if err != nil {
-		return fmt.Errorf("encode carried %s for session %s: %w", kind, sessionID, err)
+		return fmt.Errorf("encode carried %s: %w", kind, err)
 	}
 	err = s.q.InsertRestartCarry(ctx, db.InsertRestartCarryParams{
 		InstanceID: owner.InstanceID,
 		Pid:        int64(owner.PID),
 		StartToken: owner.StartToken,
-		SessionID:  sessionID,
 		Kind:       kind,
-		Payload:    string(payload),
 		CreatedAt:  s.now().UnixMilli(),
+		Items:      string(batch),
 	})
 	if err != nil {
-		return fmt.Errorf("carry %s for session %s: %w", kind, sessionID, err)
+		return fmt.Errorf("carry %d %s items: %w", len(items), kind, err)
 	}
 	return nil
 }

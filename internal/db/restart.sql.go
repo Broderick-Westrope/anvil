@@ -117,30 +117,38 @@ INSERT INTO restart_carry (
     kind,
     payload,
     created_at
-) VALUES (
-    ?, ?, ?, ?, ?, ?, ?
 )
+SELECT
+    CAST(?1 AS TEXT),
+    CAST(?2 AS INTEGER),
+    CAST(?3 AS INTEGER),
+    json_extract(item.value, '$.session_id'),
+    CAST(?4 AS TEXT),
+    json_extract(item.value, '$.payload'),
+    CAST(?5 AS INTEGER)
+FROM (SELECT CAST(?6 AS TEXT) AS items) AS batch, json_each(batch.items) AS item
+ORDER BY item.key
 `
 
 type InsertRestartCarryParams struct {
 	InstanceID string `json:"instance_id"`
 	Pid        int64  `json:"pid"`
 	StartToken int64  `json:"start_token"`
-	SessionID  string `json:"session_id"`
 	Kind       string `json:"kind"`
-	Payload    string `json:"payload"`
 	CreatedAt  int64  `json:"created_at"`
+	Items      string `json:"items"`
 }
 
+// items is a JSON array of {session_id, payload} objects, written in order
+// by one statement so a batch is carried whole or not at all.
 func (q *Queries) InsertRestartCarry(ctx context.Context, arg InsertRestartCarryParams) error {
 	_, err := q.exec(ctx, q.insertRestartCarryStmt, insertRestartCarry,
 		arg.InstanceID,
 		arg.Pid,
 		arg.StartToken,
-		arg.SessionID,
 		arg.Kind,
-		arg.Payload,
 		arg.CreatedAt,
+		arg.Items,
 	)
 	return err
 }

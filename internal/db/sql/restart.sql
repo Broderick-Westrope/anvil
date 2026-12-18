@@ -59,6 +59,8 @@ ORDER BY id DESC
 LIMIT 1;
 
 -- name: InsertRestartCarry :exec
+-- items is a JSON array of {session_id, payload} objects, written in order
+-- by one statement so a batch is carried whole or not at all.
 INSERT INTO restart_carry (
     instance_id,
     pid,
@@ -67,9 +69,17 @@ INSERT INTO restart_carry (
     kind,
     payload,
     created_at
-) VALUES (
-    ?, ?, ?, ?, ?, ?, ?
-);
+)
+SELECT
+    CAST(sqlc.arg(instance_id) AS TEXT),
+    CAST(sqlc.arg(pid) AS INTEGER),
+    CAST(sqlc.arg(start_token) AS INTEGER),
+    json_extract(item.value, '$.session_id'),
+    CAST(sqlc.arg(kind) AS TEXT),
+    json_extract(item.value, '$.payload'),
+    CAST(sqlc.arg(created_at) AS INTEGER)
+FROM (SELECT CAST(sqlc.arg(items) AS TEXT) AS items) AS batch, json_each(batch.items) AS item
+ORDER BY item.key;
 
 -- name: ListRestartCarry :many
 SELECT *

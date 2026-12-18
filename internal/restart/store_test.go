@@ -1,6 +1,7 @@
 package restart_test
 
 import (
+	"database/sql"
 	"os"
 	"testing"
 	"time"
@@ -17,11 +18,17 @@ import (
 
 func newStore(t *testing.T) *restart.Store {
 	t.Helper()
+	s, _ := newStoreConn(t)
+	return s
+}
+
+func newStoreConn(t *testing.T) (*restart.Store, *sql.DB) {
+	t.Helper()
 	dataDir := dbtest.DataDir(t)
 	conn, err := db.Connect(t.Context(), dataDir)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Release(dataDir)) })
-	return restart.NewStore(db.New(conn))
+	return restart.NewStore(db.New(conn)), conn
 }
 
 func owner(instanceID string) jobstore.Runner {
@@ -202,4 +209,23 @@ func TestDeferredToolCallIDsListsASessionsDeferredCallsInEveryMarker(t *testing.
 
 	require.NoError(t, err)
 	require.Equal(t, []string{"tc1", "tc2", "tc3"}, got)
+}
+
+func TestCarryPromptsWritesNoneWhenOneFails(t *testing.T) {
+	t.Parallel()
+	s, conn := newStoreConn(t)
+	ctx := t.Context()
+	_, err := conn.ExecContext(ctx, `CREATE TRIGGER refuse_bad BEFORE INSERT ON restart_carry
+		WHEN NEW.session_id = 'bad' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	require.NoError(t, err)
+
+	err = s.CarryPrompts(ctx, owner("inst"), []restart.Prompt{
+		{SessionID: "s1", Prompt: "one", Text: "one"},
+		{SessionID: "bad", Prompt: "two", Text: "two"},
+	})
+
+	require.ErrorContains(t, err, "refused")
+	got, err := s.Prompts(ctx, "inst")
+	require.NoError(t, err)
+	require.Empty(t, got)
 }

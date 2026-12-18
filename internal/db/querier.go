@@ -73,6 +73,8 @@ type Querier interface {
 	HasCallResumeMarker(ctx context.Context, callID string) (int64, error)
 	HoldQuestionWake(ctx context.Context, arg HoldQuestionWakeParams) error
 	InsertPermissionDecision(ctx context.Context, arg InsertPermissionDecisionParams) error
+	// items is a JSON array of {session_id, payload} objects, written in order
+	// by one statement so a batch is carried whole or not at all.
 	InsertRestartCarry(ctx context.Context, arg InsertRestartCarryParams) error
 	InsertResumeMarker(ctx context.Context, arg InsertResumeMarkerParams) error
 	InsertSessionRunner(ctx context.Context, arg InsertSessionRunnerParams) (int64, error)
