@@ -621,3 +621,16 @@ func TestAgenticFetchRejectsBadCalls(t *testing.T) {
 	}
 	require.Zero(t, providerCalls.Load())
 }
+
+func TestAgenticFetchPassesADeferredPromptUp(t *testing.T) {
+	c, ctx := newAgenticFetchTestCoordinator(t, &config.Config{})
+	perms := permission.NewPermissionService(t.TempDir(), config.YoloOff, nil, nil)
+	perms.(permission.Deferrer).DeferPrompts()
+	c.permissions = perms
+	tool, err := c.agenticFetchTool(ctx, http.DefaultClient)
+	require.NoError(t, err)
+
+	_, err = tool.Run(ctx, fantasy.ToolCall{ID: "fetch_call", Name: tools.AgenticFetchToolName, Input: `{"prompt":"p","url":"http://127.0.0.1:1/page"}`})
+
+	require.ErrorIs(t, err, permission.ErrDeferred)
+}
