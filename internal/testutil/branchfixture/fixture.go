@@ -278,7 +278,7 @@ func New(t *testing.T, opts ...Option) *Fixture {
 	queries := db.New(conn)
 	messages := message.NewService(queries, message.WithConn(conn))
 	sessions := session.NewService(queries, conn)
-	permissions := permission.NewPermissionService(cfg.WorkingDir(), config.YoloOff, nil, cfg)
+	permissions := permission.NewPermissionService(cfg.WorkingDir(), config.YoloOff, nil, cfg, permission.WithSessionRoots(app.SessionRoots(sessions)))
 	tracker := filetracker.NewService(queries)
 	manager := lsp.NewManager(cfg)
 	var coordOpts []agent.CoordinatorOption

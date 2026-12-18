@@ -126,7 +126,7 @@ func New(ctx context.Context, conn *sql.DB, store *config.ConfigStore) (*App, er
 	if cfg.Permissions != nil {
 		configRules = cfg.Permissions.Rules
 	}
-	permOpts := []permission.Option{permission.WithDecisionRecorder(recorder)}
+	permOpts := []permission.Option{permission.WithDecisionRecorder(recorder), permission.WithSessionRoots(SessionRoots(sessions))}
 	var bnc *bouncer.Bouncer
 	completer := &smallCompleter{}
 	if ta := store.TrustedBouncer(); ta != nil {

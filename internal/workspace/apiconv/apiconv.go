@@ -101,7 +101,7 @@ func FromMessages(msgs []api.Message) ([]message.Message, error) {
 // is the tool's own parameters struct, encoded as JSON.
 func PermissionRequest(p permission.PermissionRequest) api.PermissionRequest {
 	return api.PermissionRequest{
-		ID: p.ID, SessionID: p.SessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName,
+		ID: p.ID, SessionID: p.SessionID, RootSessionID: p.RootSessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName,
 		Description: p.Description, Action: p.Action, Params: rawJSON(p.Params), Path: p.Path,
 		Input: p.Input, InputSegments: p.InputSegments, BouncerNote: p.BouncerNote,
 		Bouncer: rawJSON(p.Bouncer), Review: rawJSON(p.Review),
