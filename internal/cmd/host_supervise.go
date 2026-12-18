@@ -11,8 +11,11 @@ import (
 	"sync"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/ui/util"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/remote"
 )
 
 // A host this client started that dies within quickDeath has failed to
@@ -155,4 +158,28 @@ func (l *hostLocator) locate(ctx context.Context) (string, error) {
 	}
 	l.socket = ep.Socket
 	return ep.Socket, nil
+}
+
+// connectionNoticeTTL keeps news of a lost host on the status line until
+// the next news replaces it.
+const connectionNoticeTTL = 24 * time.Hour
+
+// hostNotices wraps send so the stream's connection news reaches the
+// status line.
+func hostNotices(send func(tea.Msg)) func(tea.Msg) {
+	return func(msg tea.Msg) {
+		c, ok := msg.(remote.HostConnection)
+		if !ok {
+			send(msg)
+			return
+		}
+		switch c.State {
+		case remote.HostLost:
+			send(util.InfoMsg{Type: util.InfoTypeWarn, Msg: "Anvil is restarting", TTL: connectionNoticeTTL})
+		case remote.HostReconnected:
+			send(util.InfoMsg{Type: util.InfoTypeSuccess, Msg: "Reconnected"})
+		case remote.HostUnreachable:
+			send(util.InfoMsg{Type: util.InfoTypeError, Msg: "Can't reach the Anvil host: " + c.Err.Error(), TTL: connectionNoticeTTL})
+		}
+	}
 }

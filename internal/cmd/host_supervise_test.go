@@ -10,8 +10,13 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
+	"github.com/Broderick-Westrope/anvil/internal/ui/util"
+	"github.com/Broderick-Westrope/anvil/internal/workspace"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/remote"
 	"github.com/stretchr/testify/require"
 )
 
@@ -263,4 +268,43 @@ func TestALocatorStopsRestartingAHostWhoseStartsAreFailing(t *testing.T) {
 	socket, err := l.locate(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, "new.sock", socket)
+}
+
+func TestHostConnectionNewsReachesTheStatusLine(t *testing.T) {
+	t.Parallel()
+	other := pubsub.Event[workspace.InstanceChanged]{}
+	tests := map[string]struct {
+		msg  tea.Msg
+		want tea.Msg
+	}{
+		"lost": {
+			msg:  remote.HostConnection{State: remote.HostLost},
+			want: util.InfoMsg{Type: util.InfoTypeWarn, Msg: "Anvil is restarting", TTL: connectionNoticeTTL},
+		},
+		"reconnected": {
+			msg:  remote.HostConnection{State: remote.HostReconnected},
+			want: util.InfoMsg{Type: util.InfoTypeSuccess, Msg: "Reconnected"},
+		},
+		"unreachable": {
+			msg:  remote.HostConnection{State: remote.HostUnreachable, Err: errors.New("boom")},
+			want: util.InfoMsg{Type: util.InfoTypeError, Msg: "Can't reach the Anvil host: boom", TTL: connectionNoticeTTL},
+		},
+		"other": {msg: other, want: other},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var got []tea.Msg
+
+			hostNotices(func(m tea.Msg) { got = append(got, m) })(tc.msg)
+
+			require.Equal(t, []tea.Msg{tc.want}, got)
+		})
+	}
+}
+
+func TestAConnectionNoticeStaysUntilTheNextOne(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, 24*time.Hour, connectionNoticeTTL)
 }
