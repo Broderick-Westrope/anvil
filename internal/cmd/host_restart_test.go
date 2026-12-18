@@ -104,7 +104,13 @@ func TestAHostRestartRechecksABinaryReplacedDuringTheDrain(t *testing.T) {
 
 	require.NoError(t, r.start(t.Context()))
 
-	require.Equal(t, "/bin/anvil", waitReady(t, r))
+	select {
+	case target := <-r.ready:
+		require.Equal(t, "/bin/anvil", target.exe)
+		require.Equal(t, "b3", target.buildID, "the exec checks the binary the recheck passed")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the restart never got ready to exec")
+	}
 	require.Equal(t, 2, f.preflights)
 }
 

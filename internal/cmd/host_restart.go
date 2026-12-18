@@ -85,7 +85,10 @@ func (r *hostRestart) run(exe, checked string) {
 	}
 	var failed error
 	if now, err := r.buildID(exe); err != nil || now != checked {
-		_, _, failed = r.check(r.ctx)
+		var rechecked string
+		if _, rechecked, failed = r.check(r.ctx); failed == nil {
+			checked = rechecked
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
