@@ -116,9 +116,6 @@ func runsUnderChief(ctx context.Context, sessions session.Service, sessionID str
 	if chiefID == sessionID {
 		return true, nil
 	}
-	if !sessions.IsAgentToolSession(sessionID) {
-		return false, nil
-	}
 	_, lead, err := sessions.GetLead(ctx, sessionID)
 	if err != nil {
 		return false, fmt.Errorf("check whether session %s is a lead's: %w", sessionID, err)
