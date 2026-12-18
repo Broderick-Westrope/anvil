@@ -32,8 +32,9 @@ var serveCmd = &cobra.Command{
 	Use:   "serve",
 	Short: "Run the headless host for a working directory",
 	Long: `Run every session of one working directory in this process, with no TUI,
-serving them over the anvil serve contract. A bare anvil starts one when
-ANVIL_HOSTS=1 and attaches to it; there is rarely a reason to run it by hand.
+serving them over the anvil serve contract. A bare anvil starts one unless
+run with --standalone and attaches to it; there is rarely a reason to run it
+by hand.
 With --chief it runs the chief host instead, holding the chief lease, in the
 chief session's directory.`,
 	Args: cobra.NoArgs,

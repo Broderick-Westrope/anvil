@@ -24,7 +24,7 @@ var hostsCmd = &cobra.Command{
 	Use:   "hosts",
 	Short: "List the running Anvil hosts",
 	Long: `List the headless hosts that run each directory's sessions: one per
-directory per executable, started by a bare anvil when ANVIL_HOSTS=1.`,
+directory per executable, started by a bare anvil unless --standalone.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		running, err := hosts.List(apiserver.RunDir(config.GlobalDataDir()))
