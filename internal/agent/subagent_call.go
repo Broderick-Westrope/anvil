@@ -239,7 +239,7 @@ func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (f
 	c.finaliseLease(ctx, tc, runErr)
 	resp, err := tc.response(runErr, handedOff)
 	tc.endState = backgroundState(runErr, resp)
-	if tc.childID != "" {
+	if tc.childID != "" && !errors.Is(runErr, ErrRestarting) {
 		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subagentCostTimeout)
 		finishErr := c.sessions.FinishSubagentCall(finishCtx, tc.id)
 		if finishErr != nil {
@@ -476,6 +476,13 @@ func (c *coordinator) handBackQueued(rootID, childID string, steers []queuedInje
 // handed handedOff to its parent. Every response ends with the subagent's
 // handle, when it has one, so the caller can resume it.
 func (tc *taskCall) response(err error, handedOff string) (fantasy.ToolResponse, error) {
+	if errors.Is(err, ErrRestarting) {
+		resp := fantasy.NewTextResponse(restartedCallText)
+		if tc.handle != "" {
+			resp.Content += "\n\nsubagent_id: " + tc.handle
+		}
+		return resp, nil
+	}
 	var runErr errSubAgentRun
 	if err != nil && !errors.As(err, &runErr) && tc.handle != "" {
 		// The subagent exists, so the orchestrator gets its handle to
@@ -623,6 +630,10 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 			tc.keepReply(result)
 			tc.output = strings.Join(tc.replies, "\n\n")
 			return nil
+		}
+		if errors.Is(runErr, ErrRestarting) {
+			// Not a failure: the call resumes after the restart.
+			return ErrRestarting
 		}
 		if errors.Is(runErr, errLocalPersistence) {
 			return tc.failure(ctx, runErr)

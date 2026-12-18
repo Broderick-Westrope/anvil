@@ -29,6 +29,9 @@ const (
 	compactionCap = 5 * time.Minute
 	// drainUnwindWait bounds the wait for cancelled turns to unwind.
 	drainUnwindWait = 5 * time.Second
+	// restartedCallText is the result of a foreground task call whose
+	// child a restart stopped.
+	restartedCallText = "The subagent was stopped by an Anvil restart before it finished. Resume it with `task` and this subagent_id once Anvil is back."
 )
 
 // DrainOptions tunes a drain.

@@ -287,6 +287,14 @@ func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, chil
 		c.jobEvents.ReserveChildResult(tc.id, tc.params.SessionID)
 		return err
 	})
+	if errors.Is(err, ErrRestarting) {
+		// The row stays running and nothing is delivered: the call resumes
+		// after the restart. Its undelivered steers go back to the human,
+		// and the drain carries them.
+		c.jobEvents.DropChildResult(tc.id)
+		c.finaliseLease(ctx, tc, err)
+		return
+	}
 	// When the child never ran, nothing was reserved yet; reserving again
 	// is a no-op.
 	c.jobEvents.ReserveChildResult(tc.id, tc.params.SessionID)
@@ -401,6 +409,8 @@ func (b *backgroundCalls) takeUnwritten(callID string) (callEnd, bool) {
 // failed doesn't change how it ended.
 func backgroundState(err error, resp fantasy.ToolResponse) session.SubagentCallState {
 	switch {
+	case errors.Is(err, ErrRestarting):
+		return session.SubagentCallRunning
 	case errors.Is(err, errAnvilExiting):
 		return session.SubagentCallInterrupted
 	case errors.Is(err, errCancelledByHuman):
@@ -464,6 +474,9 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 		if owned || c.jobEvents.HasChildResult(call.ID) {
 			continue
 		}
+		if call.State == session.SubagentCallRunning && c.awaitsResume(ctx, call.ID) {
+			continue
+		}
 		if call.State != session.SubagentCallRunning {
 			stored, err := c.sessions.GetSubagentCall(ctx, call.ID)
 			if err != nil {
@@ -494,6 +507,21 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 		c.rollUpChildCost(ctx, call.SessionID, call.ID)
 		c.jobEvents.AddChildResult(jobevents.ChildResult{CallID: call.ID, SessionID: call.ParentSessionID, Text: notice})
 	}
+}
+
+// awaitsResume reports whether a restart stopped call callID, which its
+// resume marker then continues rather than adoption. A marker that can't
+// be looked up counts as there, since adopting the call would end it.
+func (c *coordinator) awaitsResume(ctx context.Context, callID string) bool {
+	if c.restarts == nil {
+		return false
+	}
+	has, err := c.restarts.store.HasCallMarker(ctx, callID)
+	if err != nil {
+		slog.Warn("Failed to look up a background task call's resume marker", "call", callID, "error", err)
+		return true
+	}
+	return has
 }
 
 // adopts reports whether this process queues or adopts the calls of
