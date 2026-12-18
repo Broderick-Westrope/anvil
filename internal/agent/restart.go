@@ -53,6 +53,10 @@ type DrainOptions struct {
 	// NoCompactionExtension cancels a running compaction at the deadline
 	// like any turn, for a stop that can't wait, such as on SIGTERM.
 	NoCompactionExtension bool
+	// GrantsFirst writes session grants before waiting for turns rather
+	// than after, for a stop that may be killed before it ends, such as on
+	// SIGTERM. Grants made while it waits are lost.
+	GrantsFirst bool
 	// AtStart, when set, runs once the drain stops admitting work and
 	// before it waits for turns, such as to kill shell jobs, whose
 	// notices then wait for the restart.
@@ -132,8 +136,14 @@ func (c *coordinator) Drain(ctx context.Context, deadline time.Duration, opts Dr
 		opts.AtStart()
 	}
 	carryErr := c.carryPrompts(ctx)
+	if opts.GrantsFirst {
+		carryErr = errors.Join(carryErr, c.carryGrants(ctx))
+	}
 	c.waitForTurns(ctx, deadline, opts)
-	return errors.Join(carryErr, c.carryPrompts(ctx), c.carrySteers(ctx), c.carryGrants(ctx))
+	if !opts.GrantsFirst {
+		carryErr = errors.Join(carryErr, c.carryGrants(ctx))
+	}
+	return errors.Join(carryErr, c.carryPrompts(ctx), c.carrySteers(ctx))
 }
 
 // waitForTurns waits for running turns to stop after their step, and

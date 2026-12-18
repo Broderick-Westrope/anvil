@@ -273,3 +273,31 @@ func TestAResumeDueToCompactCompactsFirst(t *testing.T) {
 	require.True(t, strings.Contains(requests[2].Body, "Anvil restarted for an update; continue where you left off"))
 	require.True(t, strings.Contains(requests[2].Body, "the summary"), "the resumed turn starts from the summary")
 }
+
+func TestADrainThatCantWaitCarriesGrantsBeforeWaitingForTurns(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()))
+	sessionID := newParent(t, f)
+	f.Permissions.AutoApproveSession(sessionID)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	f.Provider.Enqueue(branchfixture.Response{Text: "slow", Started: started, Release: release})
+	_, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "think hard", agent.QueuedInput{Text: "think hard"})
+	require.NoError(t, err)
+	<-started
+	store := restart.NewStore(f.Queries)
+	drained := make(chan error, 1)
+	go func() {
+		drained <- f.Coordinator.Drain(f.Context, 10*time.Second, agent.DrainOptions{GrantsFirst: true})
+	}()
+
+	require.Eventually(t, func() bool {
+		grants, err := store.TakeGrants(f.Context, restartSelf().InstanceID)
+		require.NoError(t, err)
+		return len(grants) == 1
+	}, 5*time.Second, 5*time.Millisecond, "the grants are written while the turn still runs")
+	close(release)
+	require.NoError(t, <-drained)
+	grants, err := store.TakeGrants(f.Context, restartSelf().InstanceID)
+	require.NoError(t, err)
+	require.Empty(t, grants, "the drain's end doesn't write them again")
+}
