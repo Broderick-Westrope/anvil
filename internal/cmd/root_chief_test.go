@@ -26,6 +26,7 @@ func runRoot(t *testing.T, globalData string, args ...string) error {
 // flags afterwards.
 func newRootTestCommand(t *testing.T, globalData string, args ...string) *cobra.Command {
 	t.Helper()
+	isolateUser(t)
 	t.Setenv("ANVIL_GLOBAL_DATA", globalData)
 	c := &cobra.Command{}
 	c.Flags().String("session", "", "")

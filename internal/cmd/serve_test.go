@@ -19,6 +19,7 @@ import (
 
 func newServeTestCommand(t *testing.T, globalData string, args ...string) *cobra.Command {
 	t.Helper()
+	isolateUser(t)
 	t.Setenv("ANVIL_GLOBAL_DATA", globalData)
 	wd, err := os.Getwd()
 	require.NoError(t, err)
@@ -34,6 +35,25 @@ func newServeTestCommand(t *testing.T, globalData string, args ...string) *cobra
 	require.NoError(t, c.ParseFlags(args))
 	c.SetContext(t.Context())
 	return c
+}
+
+func TestCommandTestsCantReachTheDevelopersCredentials(t *testing.T) {
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	path := os.Getenv("PATH")
+	for name, build := range map[string]func(t *testing.T) *cobra.Command{
+		"serve": func(t *testing.T) *cobra.Command { return newServeTestCommand(t, t.TempDir()) },
+		"root":  func(t *testing.T) *cobra.Command { return newRootTestCommand(t, t.TempDir()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			build(t)
+
+			require.NotEqual(t, home, os.Getenv("HOME"))
+			require.NotEqual(t, path, os.Getenv("PATH"))
+			require.NotEmpty(t, os.Getenv("ANVIL_GLOBAL_CONFIG"))
+			require.NotEmpty(t, os.Getenv("XDG_CONFIG_HOME"))
+		})
+	}
 }
 
 func markChief(t *testing.T, dir string) session.Session {
@@ -294,4 +314,15 @@ func TestAHostRefusesToRunFromAGoRunBuild(t *testing.T) {
 			require.EqualError(t, err, tc.want)
 		})
 	}
+}
+
+// isolateUser gives a command test a home, config and PATH of its own, so
+// the workspace it builds can't find the developer's credentials.
+func isolateUser(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("ANVIL_GLOBAL_CONFIG", filepath.Join(home, ".config", "anvil"))
+	t.Setenv("PATH", t.TempDir())
 }
