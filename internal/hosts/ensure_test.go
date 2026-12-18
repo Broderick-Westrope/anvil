@@ -269,3 +269,62 @@ func TestEnsureStartsAHostWhenARestartingOneDies(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "/sock", ep.Socket)
 }
+
+func TestEnsureStartsAHostOnceAStoppingOneLetsGoPastItsStartTimeout(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	held, err := hosts.Claim(runDir, "k")
+	require.NoError(t, err)
+	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "k", Socket: "/old", State: api.HostStopping}))
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		hosts.RemoveEndpoint(runDir, "k")
+		held.Release()
+	}()
+	var stops []func()
+	defer func() {
+		for _, stop := range stops {
+			stop()
+		}
+	}()
+
+	ep, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{
+		RunDir: runDir, Key: "k", Timeout: 2 * time.Second,
+		Start: func() (hosts.Started, error) {
+			require.False(t, hosts.Running(runDir, "k"), "the stopping host has let go before a new one starts")
+			stops = append(stops, fakeHost(t, runDir, "k", 0))
+			return hosts.Started{Exited: make(chan error), Kill: func() {}}, nil
+		},
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, "/sock", ep.Socket)
+}
+
+func TestEnsureWaitsForAStoppingHostLongerThanItsStartTimeout(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	held, err := hosts.Claim(runDir, "k")
+	require.NoError(t, err)
+	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "k", State: api.HostStopping}))
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		held.Release()
+	}()
+	var stops []func()
+	defer func() {
+		for _, stop := range stops {
+			stop()
+		}
+	}()
+
+	_, err = hosts.Ensure(context.Background(), hosts.EnsureOptions{
+		RunDir: runDir, Key: "k", Timeout: 100 * time.Millisecond,
+		Start: func() (hosts.Started, error) {
+			stops = append(stops, fakeHost(t, runDir, "k", 0))
+			return hosts.Started{Exited: make(chan error), Kill: func() {}}, nil
+		},
+	})
+
+	require.NoError(t, err)
+}

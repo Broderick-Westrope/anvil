@@ -25,9 +25,9 @@ var (
 
 const pollInterval = 25 * time.Millisecond
 
-// restartWait bounds the wait for a restarting host, whose drain alone
-// may take minutes, well past a start's timeout.
-const restartWait = 10 * time.Minute
+// drainWait bounds the wait for a restarting or stopping host, whose drain
+// alone may take minutes, well past a start's timeout.
+const drainWait = 10 * time.Minute
 
 // Started is a host process Ensure started.
 type Started struct {
@@ -78,6 +78,9 @@ func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
 		}
 		return ep, nil
 	}
+	if err := waitStopped(ctx, opts); err != nil {
+		return api.Endpoint{}, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()
 	if err := os.MkdirAll(opts.RunDir, 0o700); err != nil {
@@ -122,10 +125,31 @@ func waitRestart(ctx context.Context, opts EnsureOptions) (api.Endpoint, bool) {
 	if err != nil || ep.State != api.HostRestarting || !Running(opts.RunDir, opts.Key) {
 		return api.Endpoint{}, false
 	}
-	ctx, cancel := context.WithTimeout(ctx, restartWait)
+	ctx, cancel := context.WithTimeout(ctx, drainWait)
 	defer cancel()
 	ep, err = waitReady(ctx, opts, nil)
 	return ep, err == nil
+}
+
+// waitStopped waits for a stopping host to let go of its lock, so the
+// host Ensure then starts doesn't time out behind its drain.
+func waitStopped(ctx context.Context, opts EnsureOptions) error {
+	ep, err := ReadEndpoint(opts.RunDir, opts.Key)
+	if err != nil || ep.State != api.HostStopping {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, drainWait)
+	defer cancel()
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+	for Running(opts.RunDir, opts.Key) {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for the stopping host to exit: %w", ctx.Err())
+		case <-ticker.C:
+		}
+	}
+	return nil
 }
 
 func verify(opts EnsureOptions, ep api.Endpoint, ready bool) error {
