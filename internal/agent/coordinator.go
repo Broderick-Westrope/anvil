@@ -217,6 +217,11 @@ type Coordinator interface {
 	// queued prompts this instance's drain carried, and resumes each turn
 	// it stopped ahead of its session's prompts.
 	ResumeAfterRestart(ctx context.Context) error
+	// AbandonRestart drops what this instance's drain left for a restart:
+	// resume markers and carried prompts, steers and grants, telling each
+	// session whose turn or prompt it drops why. A host whose directory is
+	// gone calls it, since no host will resume them.
+	AbandonRestart(ctx context.Context, why string) error
 	// RefreshMCPTools rebuilds the orchestrator's tool list after an MCP
 	// server has been (re)connected. Without this, the orchestrator's
 	// PrepareStep would still use a stale snapshot that omits the

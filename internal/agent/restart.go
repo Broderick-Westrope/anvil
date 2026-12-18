@@ -376,6 +376,41 @@ func (c *coordinator) resumeSubmission(m restart.Marker) submission {
 	}
 }
 
+// AbandonRestart implements Coordinator.
+func (c *coordinator) AbandonRestart(ctx context.Context, why string) error {
+	if c.restarts == nil {
+		return nil
+	}
+	self := c.restarts.self.InstanceID
+	markers, err := c.restarts.store.Markers(ctx, self)
+	if err != nil {
+		return err
+	}
+	prompts, err := c.restarts.store.Prompts(ctx, self)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	var dropped []string
+	for _, m := range markers {
+		dropped = append(dropped, m.SessionID)
+		errs = append(errs, c.restarts.store.DeleteMarker(ctx, m.ID))
+	}
+	for _, p := range prompts {
+		dropped = append(dropped, p.SessionID)
+		errs = append(errs, c.restarts.store.DeleteCarried(ctx, p.ID))
+	}
+	_, err = c.restarts.store.TakeSteers(ctx, self)
+	errs = append(errs, err)
+	_, err = c.restarts.store.TakeGrants(ctx, self)
+	errs = append(errs, err)
+	slices.Sort(dropped)
+	for _, sessionID := range slices.Compact(dropped) {
+		c.publishRunFailed(ctx, sessionID, fmt.Errorf("%s, so the turn or prompt Anvil stopped won't resume", why))
+	}
+	return errors.Join(errs...)
+}
+
 // newEpoch returns a short random name for this process's turn IDs.
 func newEpoch() string {
 	var b [3]byte

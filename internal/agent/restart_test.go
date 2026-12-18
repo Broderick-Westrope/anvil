@@ -245,3 +245,39 @@ func TestDrainRunsItsStartHookOnceNothingNewStarts(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, queued, "work the hook causes, such as a killed job's wake, waits for the restart")
 }
+
+func TestAbandoningARestartDropsItsMarkersAndPromptsWithANoticeToEachSession(t *testing.T) {
+	t.Parallel()
+	c, env, events, store := newRestartCoordinator(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: c.restarts.self, SessionID: sess.ID, TurnID: "e1.t1"}))
+	require.NoError(t, store.CarryPrompts(t.Context(), c.restarts.self, []restart.Prompt{{SessionID: sess.ID, Prompt: "next", Text: "next"}}))
+	env.permissions.AutoApproveSession(sess.ID)
+	require.NoError(t, c.carryGrants(t.Context()))
+
+	require.NoError(t, c.AbandonRestart(t.Context(), "/repo/wt was removed"))
+
+	markers, err := store.Markers(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	require.Empty(t, markers)
+	prompts, err := store.Prompts(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	require.Empty(t, prompts)
+	grants, err := store.TakeGrants(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	require.Empty(t, grants)
+	select {
+	case ev := <-events:
+		require.Equal(t, notify.TypeRunFailed, ev.Payload.Type)
+		require.Equal(t, sess.ID, ev.Payload.SessionID)
+		require.Contains(t, ev.Payload.Error, "/repo/wt was removed")
+	case <-time.After(time.Second):
+		t.Fatal("the session never heard why its turn won't resume")
+	}
+	select {
+	case ev := <-events:
+		t.Fatalf("one notice per session, got another: %+v", ev.Payload)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
