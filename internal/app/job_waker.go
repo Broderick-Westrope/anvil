@@ -186,6 +186,39 @@ func (w *jobWaker) enableHostWakes(dir string, chief func() string) {
 	w.trigger("")
 }
 
+// chief returns the chief session in the chief host, else "".
+func (w *jobWaker) chief() string {
+	w.mu.Lock()
+	host := w.host
+	w.mu.Unlock()
+	if host == nil {
+		return ""
+	}
+	return host.chief()
+}
+
+// hasWakingWork reports whether, in a host, a session it runs holds a
+// notice of this instance that may wake it.
+func (w *jobWaker) hasWakingWork(ctx context.Context) bool {
+	w.mu.Lock()
+	host := w.host
+	wakeAgent := w.agent
+	w.mu.Unlock()
+	if host == nil || wakeAgent == nil {
+		return false
+	}
+	for _, id := range w.store.OwnNoticeSessions() {
+		sess, err := w.sessions.Get(ctx, id)
+		if err != nil || !sess.Conversational() || !host.runs(sess) {
+			continue
+		}
+		if w.hasWakingNotice(ctx, wakeAgent, id, true) {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *jobWaker) checkAll(ctx context.Context) {
 	w.mu.Lock()
 	ids := make(map[string]bool, len(w.presence.views))

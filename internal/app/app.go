@@ -101,6 +101,7 @@ type App struct {
 	rootsOnce    sync.Once
 	jobs         *jobLifecycle // Nil when job persistence is unavailable.
 	coordHooks   coordinatorHooks
+	kept         keptJobs
 }
 
 // New initializes a new application instance.
