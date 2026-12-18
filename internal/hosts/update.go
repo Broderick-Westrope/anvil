@@ -29,9 +29,18 @@ type UpdateWatch struct {
 	Ready func(buildID string)
 }
 
-// InputQuiet is how long a host waits after a client's last input before
-// restarting by itself, so a restart doesn't land while someone reads.
-const InputQuiet = 30 * time.Second
+const (
+	// UpdatePoll is how often a host hashes its executable for a new
+	// build.
+	UpdatePoll = time.Minute
+	// UpdateCheck is how often a host with an update waiting checks
+	// whether it has gone quiet.
+	UpdateCheck = 5 * time.Second
+	// InputQuiet is how long a host waits after a client's last input
+	// before restarting by itself, so a restart doesn't land while
+	// someone reads.
+	InputQuiet = 30 * time.Second
+)
 
 // Run watches until ctx ends.
 func (w UpdateWatch) Run(ctx context.Context) {

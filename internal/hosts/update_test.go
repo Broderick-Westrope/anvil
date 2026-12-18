@@ -235,3 +235,10 @@ func TestTheNextInstallAfterAFailedPreflightIsTried(t *testing.T) {
 
 	require.Equal(t, 2, h.restarts)
 }
+
+func TestAHostPollsEveryMinuteAndWaitsThirtySecondsAfterInput(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, time.Minute, hosts.UpdatePoll)
+	require.Equal(t, 5*time.Second, hosts.UpdateCheck)
+	require.Equal(t, 30*time.Second, hosts.InputQuiet)
+}
