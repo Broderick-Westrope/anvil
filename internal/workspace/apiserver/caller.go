@@ -7,6 +7,9 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 )
 
 // caller is what the server knows about who made a request.
@@ -115,7 +118,9 @@ func (s *Server) classifyConn(c net.Conn) caller {
 }
 
 // anvilPIDs lists the processes of every live Anvil instance this server
-// knows of: itself and every instance registered in the database.
+// knows of: itself and every live instance registered in the database. A
+// dead instance's row is left out, so a reused pid can't make the user's
+// shell look like an agent.
 func (s *Server) anvilPIDs() map[int]bool {
 	pids := map[int]bool{os.Getpid(): true}
 	if s.app.Queries == nil {
@@ -125,8 +130,11 @@ func (s *Server) anvilPIDs() map[int]bool {
 	if err != nil {
 		return pids
 	}
+	now := time.Now()
 	for _, in := range instances {
-		pids[int(in.Pid)] = true
+		if !jobstore.InstanceRowDead(in, now, "") {
+			pids[int(in.Pid)] = true
+		}
 	}
 	return pids
 }
