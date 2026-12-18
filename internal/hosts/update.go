@@ -27,6 +27,9 @@ type UpdateWatch struct {
 	Restart func(ctx context.Context) error
 	// Ready publishes the build waiting for a restart, or "" for none.
 	Ready func(buildID string)
+	// Failed publishes a build whose restart failed and why, or "" for
+	// none.
+	Failed func(buildID, reason string)
 }
 
 const (
@@ -40,6 +43,10 @@ const (
 	// before restarting by itself, so a restart doesn't land while
 	// someone reads.
 	InputQuiet = 30 * time.Second
+	// UpdateRetry is how long a host waits before trying a build whose
+	// restart failed once more, since a failure may pass, such as a config
+	// error fixed since; a second failure is final.
+	UpdateRetry = 10 * time.Minute
 )
 
 // Run watches until ctx ends.
@@ -66,8 +73,11 @@ type updater struct {
 	last string
 	// pending is the build waiting for the host to go quiet.
 	pending string
-	// failed is the last build that failed its preflight, never retried.
-	failed string
+	// failed is the last build that failed its restart, at failedAt;
+	// retried marks it tried once more, after which it isn't again.
+	failed   string
+	failedAt time.Time
+	retried  bool
 }
 
 func (u *updater) poll(ctx context.Context, now time.Time) {
@@ -78,7 +88,11 @@ func (u *updater) poll(ctx context.Context, now time.Time) {
 		return
 	}
 	switch {
-	case hash == u.last && hash != u.w.Running && hash != u.failed:
+	case hash == u.last && hash != u.w.Running && u.mayTry(hash, now):
+		if u.failed != "" && hash != u.failed {
+			u.failed, u.retried = "", false
+			u.w.Failed("", "")
+		}
 		u.pending = hash
 		u.try(ctx, now)
 	case u.pending != "":
@@ -97,8 +111,16 @@ func (u *updater) try(ctx context.Context, now time.Time) {
 	}
 	if err := u.w.Restart(ctx); err != nil {
 		slog.Warn("The new build can't restart the host; keeping this one", "build", u.pending, "error", err)
-		u.failed = u.pending
+		u.retried = u.failed == u.pending
+		u.failed, u.failedAt = u.pending, now
 		u.w.Ready("")
+		u.w.Failed(u.pending, err.Error())
 	}
 	u.pending = ""
+}
+
+// mayTry reports whether hash may be tried: any build but one that failed,
+// which is tried once more after UpdateRetry.
+func (u *updater) mayTry(hash string, now time.Time) bool {
+	return hash != u.failed || !u.retried && now.Sub(u.failedAt) >= UpdateRetry
 }

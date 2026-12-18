@@ -285,3 +285,14 @@ func (s *Server) updateReadyState() *api.UpdateReady {
 	}
 	return &api.UpdateReady{BuildID: *id, Jobs: apiconv.Jobs(s.ws.RunningJobs())}
 }
+
+// SetUpdateFailed publishes buildID as an installed binary the host
+// couldn't restart onto, and why, or withdraws it when buildID is "".
+func (s *Server) SetUpdateFailed(buildID, reason string) {
+	var failed *api.UpdateFailed
+	if buildID != "" {
+		failed = &api.UpdateFailed{BuildID: buildID, Reason: reason}
+	}
+	s.updateFailed.Store(failed)
+	s.derived.poke(0)
+}

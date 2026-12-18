@@ -38,6 +38,8 @@ type liveState struct {
 	// toldReady and toldRelease are the update news the TUI was last
 	// told: the ready update's build and jobs, and the newer release.
 	toldReady, toldRelease string
+	// toldFailed is the failed update the TUI was last told of, or nil.
+	toldFailed *api.UpdateFailed
 }
 
 func newLiveState() liveState {
@@ -451,6 +453,12 @@ type HostUpdateReady struct {
 	Ready *api.UpdateReady
 }
 
+// HostUpdateFailed says the host couldn't restart onto an installed binary,
+// and why; a nil Failed withdraws it.
+type HostUpdateFailed struct {
+	Failed *api.UpdateFailed
+}
+
 // updateNews returns the update news in the instance that the TUI hasn't
 // been told: an update ready or withdrawn, or a newer release of the
 // host's hostVersion.
@@ -461,12 +469,20 @@ func (l *liveState) updateNews(hostVersion string) []tea.Msg {
 		l.toldReady = key
 		out = append(out, HostUpdateReady{Ready: ready})
 	}
+	if failed := l.instance.UpdateFailed; !sameFailure(failed, l.toldFailed) {
+		l.toldFailed = failed
+		out = append(out, HostUpdateFailed{Failed: failed})
+	}
 	if r := l.instance.UpdateAvailable; r != nil && r.Version != l.toldRelease {
 		l.toldRelease = r.Version
 		info := update.Info{Current: hostVersion, Latest: r.Version}
 		out = append(out, app.UpdateAvailableMsg{CurrentVersion: hostVersion, LatestVersion: r.Version, IsDevelopment: info.IsDevelopment()})
 	}
 	return out
+}
+
+func sameFailure(a, b *api.UpdateFailed) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
 // updateReadyKey identifies a ready update by its build and the jobs it

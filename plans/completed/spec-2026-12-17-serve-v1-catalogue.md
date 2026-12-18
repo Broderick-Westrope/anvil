@@ -237,7 +237,7 @@ All are `state` class: a later value replaces an earlier one per key. Fields are
 
 | Entity (key) | Scope | Fields beyond today's type | Source |
 |---|---|---|---|
-| `instance` (`instance`) | global | `chief_session_ids[]`, `ready`, `busy`, `foreground_busy`, `queued_total`, `model`, `diagrams_enabled`, `draining`, `build_id`, `update_available {version}?` (replaces `app.UpdateAvailableMsg`), `update_ready {build_id, jobs[]}?` (a newer binary is installed and waiting for the restart; `jobs` are the shell jobs it would kill). Docker MCP availability is `config.docker_mcp_available` in the projection, not an `instance` field | app, admission, coordinator |
+| `instance` (`instance`) | global | `chief_session_ids[]`, `ready`, `busy`, `foreground_busy`, `queued_total`, `model`, `diagrams_enabled`, `draining`, `build_id`, `update_available {version}?` (replaces `app.UpdateAvailableMsg`), `update_ready {build_id, jobs[]}?` (a newer binary is installed and waiting for the restart; `jobs` are the shell jobs it would kill), `update_failed {build_id, reason}?` (the host couldn't restart onto an installed binary, such as its preflight failing; withdrawn when a newer build turns up). Docker MCP availability is `config.docker_mcp_available` in the projection, not an `instance` field | app, admission, coordinator |
 | `modes` (`modes`) | global | as spike | permission service |
 | `session` (`session:<id>`) | session, and global for conversational sessions | as spike `api.Session` | session service |
 | `busy` (`busy:<session_id>`) | session | `busy`, `turn_id?`, `resumes?`, `running_step_message_id?`, `deferred_tool_call_ids[]` | admission, turn loop, restart resume |

@@ -50,7 +50,7 @@ func TestAQuietHostRestartsOntoABuildInstalledOverItsExecutable(t *testing.T) {
 	r.executable = func() (string, error) { return exe, nil }
 
 	pollTwice(t, func(ctx context.Context, polls <-chan time.Time) {
-		w := hostUpdateWatch(exe, running, r, func() bool { return false }, func(string) {}, func() time.Time { return time.Time{} })
+		w := hostUpdateWatch(exe, running, r, func() bool { return false }, func(string) {}, func(string, string) {}, func() time.Time { return time.Time{} })
 		w.Polls = polls
 		w.Run(ctx)
 	})
@@ -72,7 +72,7 @@ func TestAHostAlreadyRestartingOnlySaysTheUpdateIsReady(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			readies = append(readies, id)
-		}, func() time.Time { return time.Time{} })
+		}, func(string, string) {}, func() time.Time { return time.Time{} })
 		w.Polls = polls
 		w.Run(ctx)
 	})
@@ -91,7 +91,7 @@ func TestAHostWithWorkOnlySaysTheUpdateIsReady(t *testing.T) {
 	var readies int
 
 	pollTwice(t, func(ctx context.Context, polls <-chan time.Time) {
-		w := hostUpdateWatch(exe, running, r, func() bool { return true }, func(string) { readies++ }, func() time.Time { return time.Time{} })
+		w := hostUpdateWatch(exe, running, r, func() bool { return true }, func(string) { readies++ }, func(string, string) {}, func() time.Time { return time.Time{} })
 		w.Polls = polls
 		w.Run(ctx)
 	})

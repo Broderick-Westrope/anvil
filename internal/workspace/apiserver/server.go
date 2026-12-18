@@ -65,6 +65,8 @@ type Server struct {
 	onReload func(ctx context.Context) error
 	// updateReady is the build SetUpdateReady last published.
 	updateReady atomic.Pointer[string]
+	// updateFailed is the update SetUpdateFailed last published, or nil.
+	updateFailed atomic.Pointer[api.UpdateFailed]
 	// updateAvailable reads the newer release the instance carries.
 	updateAvailable atomic.Pointer[func() (app.UpdateAvailableMsg, bool)]
 	// lastInput is when a client last gave input, in Unix nanoseconds.

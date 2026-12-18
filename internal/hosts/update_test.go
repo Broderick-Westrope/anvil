@@ -37,6 +37,8 @@ type updateHost struct {
 	failWith error
 	restarts int
 	readies  []string
+	// failures are the failed builds and why, as Failed heard them.
+	failures []string
 }
 
 func (h *updateHost) watch() hosts.UpdateWatch {
@@ -77,6 +79,11 @@ func (h *updateHost) watch() hosts.UpdateWatch {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			h.readies = append(h.readies, buildID)
+		},
+		Failed: func(buildID, reason string) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			h.failures = append(h.failures, buildID+": "+reason)
 		},
 	}
 }
@@ -241,4 +248,35 @@ func TestAHostPollsEveryMinuteAndWaitsThirtySecondsAfterInput(t *testing.T) {
 	require.Equal(t, time.Minute, hosts.UpdatePoll)
 	require.Equal(t, 5*time.Second, hosts.UpdateCheck)
 	require.Equal(t, 30*time.Second, hosts.InputQuiet)
+}
+
+func TestAFailedRestartSaysWhy(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"bad", "bad"}, failWith: errors.New("new binary failed its check: exit status 1")}
+
+	updating(t, h, poll(0), poll(time.Minute))
+
+	require.Equal(t, []string{"bad: new binary failed its check: exit status 1"}, h.failures)
+}
+
+func TestAFailedBuildIsRetriedOnceAfterAWhile(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"bad"}, failWith: errors.New("new binary failed its check")}
+
+	ticks := []tick{}
+	for m := range 40 {
+		ticks = append(ticks, poll(time.Duration(m)*time.Minute))
+	}
+	updating(t, h, ticks...)
+
+	require.Equal(t, 2, h.restarts, "one retry after %s, then never again", hosts.UpdateRetry)
+}
+
+func TestANewBuildClearsTheLastOnesFailure(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"bad", "bad", "fixed", "fixed"}, busy: []bool{false, true}, failWith: errors.New("new binary failed its check")}
+
+	updating(t, h, poll(0), poll(time.Minute), poll(2*time.Minute), poll(3*time.Minute))
+
+	require.Equal(t, []string{"bad: new binary failed its check", ": "}, h.failures)
 }

@@ -132,3 +132,22 @@ func TestTheInstanceCarriesNoReleaseWhenNoneIsNewer(t *testing.T) {
 
 	require.Nil(t, inst.UpdateAvailable)
 }
+
+func TestAFailedUpdateShowsOnTheInstanceUntilWithdrawn(t *testing.T) {
+	h := start(t, false)
+	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
+
+	h.s.SetUpdateFailed("bad-build", "new binary failed its check: exit status 1")
+
+	until(t, events, func(ev api.Event) bool {
+		if ev.Type != api.EventInstanceChanged {
+			return false
+		}
+		failed := instanceOf(t, ev).UpdateFailed
+		return failed != nil && *failed == api.UpdateFailed{BuildID: "bad-build", Reason: "new binary failed its check: exit status 1"}
+	})
+	h.s.SetUpdateFailed("", "")
+	until(t, events, func(ev api.Event) bool {
+		return ev.Type == api.EventInstanceChanged && instanceOf(t, ev).UpdateFailed == nil
+	})
+}

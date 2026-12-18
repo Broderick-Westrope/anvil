@@ -168,7 +168,7 @@ const connectionNoticeTTL = 24 * time.Hour
 // hostNotices wraps send so the stream's connection and update news
 // reaches the status line.
 func hostNotices(send func(tea.Msg)) func(tea.Msg) {
-	var ready util.InfoMsg
+	var ready, failed util.InfoMsg
 	return func(msg tea.Msg) {
 		switch m := msg.(type) {
 		case remote.HostConnection:
@@ -180,6 +180,13 @@ func hostNotices(send func(tea.Msg)) func(tea.Msg) {
 			case remote.HostUnreachable:
 				send(util.InfoMsg{Type: util.InfoTypeError, Msg: "Can't reach the Anvil host: " + m.Err.Error(), TTL: connectionNoticeTTL})
 			}
+		case remote.HostUpdateFailed:
+			if m.Failed == nil {
+				send(util.ClearStatusMsg{Of: failed})
+				return
+			}
+			failed = util.InfoMsg{Type: util.InfoTypeError, Msg: "Anvil update failed its check: " + m.Failed.Reason, TTL: connectionNoticeTTL}
+			send(failed)
 		case remote.HostRebuilt:
 			send(ui.HostRebuiltMsg{})
 		case remote.HostUpdateReady:

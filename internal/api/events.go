@@ -414,6 +414,15 @@ type InstanceState struct {
 	// newer installed binary waiting for the process to restart.
 	UpdateAvailable *UpdateAvailable `json:"update_available,omitempty"`
 	UpdateReady     *UpdateReady     `json:"update_ready,omitempty"`
+	// UpdateFailed is an installed binary the host couldn't restart onto.
+	UpdateFailed *UpdateFailed `json:"update_failed,omitempty"`
+}
+
+// UpdateFailed is an installed binary whose restart failed: its build and
+// why, such as its preflight failing.
+type UpdateFailed struct {
+	BuildID string `json:"build_id"`
+	Reason  string `json:"reason"`
 }
 
 // UpdateAvailable is a newer Anvil release.

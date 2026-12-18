@@ -353,3 +353,15 @@ func TestAWithdrawnUpdateReadyLeavesTheStatusLine(t *testing.T) {
 	shown := util.InfoMsg{Type: util.InfoTypeUpdate, Msg: "Anvil update ready; /reload-instance restarts it", TTL: connectionNoticeTTL}
 	require.Equal(t, []tea.Msg{shown, util.ClearStatusMsg{Of: shown}}, got)
 }
+
+func TestAFailedUpdateShowsOnTheStatusLineUntilWithdrawn(t *testing.T) {
+	t.Parallel()
+	var got []tea.Msg
+	notices := hostNotices(func(m tea.Msg) { got = append(got, m) })
+
+	notices(remote.HostUpdateFailed{Failed: &api.UpdateFailed{BuildID: "bad", Reason: "exit status 1: broken config"}})
+	notices(remote.HostUpdateFailed{})
+
+	shown := util.InfoMsg{Type: util.InfoTypeError, Msg: "Anvil update failed its check: exit status 1: broken config", TTL: connectionNoticeTTL}
+	require.Equal(t, []tea.Msg{shown, util.ClearStatusMsg{Of: shown}}, got)
+}

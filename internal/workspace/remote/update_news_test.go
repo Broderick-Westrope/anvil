@@ -17,7 +17,7 @@ func updateNews(msgs []tea.Msg) []tea.Msg {
 	var out []tea.Msg
 	for _, m := range msgs {
 		switch m.(type) {
-		case remote.HostUpdateReady, app.UpdateAvailableMsg:
+		case remote.HostUpdateReady, remote.HostUpdateFailed, app.UpdateAvailableMsg:
 			out = append(out, m)
 		}
 	}
@@ -137,4 +137,18 @@ func TestANewerReleaseFromADevelopmentHostSaysSo(t *testing.T) {
 	f.publish(t, api.ScopeGlobal, api.EventInstanceChanged, api.InstanceState{UpdateAvailable: &api.UpdateAvailable{Version: "1.1.0"}})
 
 	require.Equal(t, []tea.Msg{app.UpdateAvailableMsg{CurrentVersion: "devel", LatestVersion: "1.1.0", IsDevelopment: true}}, awaitNews(t, w, msgs, 1))
+}
+
+func TestAFailedUpdateReachesTheTUIOnce(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	msgs := stream(t, w)
+	failed := &api.UpdateFailed{BuildID: "bad", Reason: "new binary failed its check"}
+
+	f.publish(t, api.ScopeGlobal, api.EventInstanceChanged, api.InstanceState{UpdateFailed: failed})
+	f.publish(t, api.ScopeGlobal, api.EventInstanceChanged, api.InstanceState{Busy: true, UpdateFailed: failed})
+	f.publish(t, api.ScopeGlobal, api.EventInstanceChanged, api.InstanceState{})
+
+	require.Equal(t, []tea.Msg{remote.HostUpdateFailed{Failed: failed}, remote.HostUpdateFailed{}}, awaitNews(t, w, msgs, 2))
 }

@@ -143,7 +143,7 @@ chief session's directory.`,
 			defer polls.Stop()
 			checks := time.NewTicker(hosts.UpdateCheck)
 			defer checks.Stop()
-			w := hostUpdateWatch(exe, version.BuildID(), restart, a.BusyForRestart, srv.SetUpdateReady, srv.LastInput)
+			w := hostUpdateWatch(exe, version.BuildID(), restart, a.BusyForRestart, srv.SetUpdateReady, srv.SetUpdateFailed, srv.LastInput)
 			w.Polls = polls.C
 			w.Checks = checks.C
 			w.Run(ctx)
