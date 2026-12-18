@@ -121,27 +121,41 @@ func TestEnsureKillsAHostThatIsNotReadyInTime(t *testing.T) {
 	_, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{
 		RunDir: runDir, Key: "k", Timeout: 100 * time.Millisecond,
 		Start: func() (hosts.Started, error) {
-			return hosts.Started{Exited: make(chan error), Kill: func() { killed.Store(true) }}, nil
+			exited := make(chan error, 1)
+			return hosts.Started{Exited: exited, Kill: func() {
+				killed.Store(true)
+				exited <- errors.New("signal: killed")
+			}}, nil
 		},
 	})
 	require.ErrorIs(t, err, hosts.ErrStartTimeout)
 	require.True(t, killed.Load())
 }
 
-func TestEnsureCancelledWhileStartingReturnsTheCancellation(t *testing.T) {
+func TestEnsureCancelledWhileStartingKillsAndReapsTheHostItStarted(t *testing.T) {
 	t.Parallel()
 	runDir := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
+	var reaped atomic.Bool
 
 	_, err := hosts.Ensure(ctx, hosts.EnsureOptions{
 		RunDir: runDir, Key: "k", Timeout: time.Minute,
 		Start: func() (hosts.Started, error) {
 			cancel()
-			return hosts.Started{Exited: make(chan error), Kill: func() {}}, nil
+			exited := make(chan error)
+			return hosts.Started{Exited: exited, Kill: func() {
+				go func() {
+					time.Sleep(50 * time.Millisecond)
+					reaped.Store(true)
+					exited <- errors.New("signal: killed")
+				}()
+			}}, nil
 		},
 	})
+
 	require.ErrorIs(t, err, context.Canceled)
 	require.NotErrorIs(t, err, hosts.ErrStartTimeout)
+	require.True(t, reaped.Load(), "Ensure returns once the killed host has exited")
 }
 
 func TestEnsureReportsAHostThatExitsBeforeItIsReady(t *testing.T) {

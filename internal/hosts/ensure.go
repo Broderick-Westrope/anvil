@@ -14,7 +14,8 @@ import (
 
 var (
 	// ErrStartTimeout is returned when a started host isn't ready in time.
-	// Ensure kills it first, so it can't come up later beside a fallback.
+	// Ensure kills and reaps a host it started on any failed wait, so it
+	// can't come up later beside a fallback.
 	ErrStartTimeout = errors.New("the host didn't become ready in time")
 	ErrStartFailed  = errors.New("the host stopped before it was ready")
 	// ErrNoHost is returned by an Ensure that may not start a host when
@@ -109,8 +110,9 @@ func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
 		return api.Endpoint{}, fmt.Errorf("start host: %w", err)
 	}
 	ep, err := waitReady(ctx, opts, &started)
-	if errors.Is(err, ErrStartTimeout) {
+	if err != nil && !errors.Is(err, ErrStartFailed) {
 		started.Kill()
+		<-started.Exited
 	}
 	return ep, err
 }
