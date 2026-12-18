@@ -237,3 +237,42 @@ func TestAHostDropsStrandedWorkOverADayOld(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, owners)
 }
+
+func TestAHostDeletesStrandedWorkOfSessionsThatNoLongerExist(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	here := hostDirForTest(t)
+	gone, err := env.sessions.Create(t.Context(), "Gone", here)
+	require.NoError(t, err)
+	dead := strandedOwner(t)
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: dead, SessionID: gone.ID, TurnID: "e1.t1"}))
+	require.NoError(t, store.CarryPrompts(t.Context(), dead, []restart.Prompt{{SessionID: gone.ID, Prompt: "next", Text: "next"}}))
+	require.NoError(t, env.sessions.Delete(t.Context(), gone.ID))
+
+	require.NoError(t, c.ResumeStranded(t.Context(), t.TempDir()))
+
+	owners, err := store.Owners(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, owners, "any host deletes what nothing can resume")
+}
+
+func TestAResumeDeletesAPromptCarriedForASessionThatNoLongerExists(t *testing.T) {
+	t.Parallel()
+	c, env, events, store := newRestartCoordinator(t)
+	ran := make(chan struct{}, 1)
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		ran <- struct{}{}
+		return nil, nil
+	}))
+	gone, err := env.sessions.Create(t.Context(), "Gone", t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, store.CarryPrompts(t.Context(), c.restarts.self, []restart.Prompt{{SessionID: gone.ID, Prompt: "next", Text: "next"}}))
+	require.NoError(t, env.sessions.Delete(t.Context(), gone.ID))
+
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	prompts, err := store.Prompts(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	require.Empty(t, prompts)
+	require.Never(t, func() bool { return len(ran) > 0 || len(events) > 0 }, 100*time.Millisecond, 5*time.Millisecond, "nothing runs, and no one is left to tell")
+}

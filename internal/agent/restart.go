@@ -414,6 +414,10 @@ func (c *coordinator) restorePrompts(ctx context.Context, instanceID string, her
 	}
 	var errs []error
 	for _, p := range prompts {
+		if c.sessionGone(ctx, p.SessionID) {
+			errs = append(errs, c.restarts.store.DeleteCarried(ctx, p.ID))
+			continue
+		}
 		if !here(p.SessionID) {
 			continue
 		}
@@ -450,6 +454,8 @@ func (c *coordinator) resumeMarkers(ctx context.Context, instanceID string, here
 	var errs []error
 	for _, m := range markers {
 		switch {
+		case c.sessionGone(ctx, m.SessionID):
+			errs = append(errs, c.restarts.store.DeleteMarker(ctx, m.ID))
 		case !here(session.RootOf(ctx, c.parentOf, m.SessionID)):
 		case time.Since(m.CreatedAt) > maxCarryAge:
 			c.publishRunFailed(ctx, m.SessionID, errors.New("the turn Anvil stopped for a restart is over a day old, so it won't resume; send a message to carry on"))
@@ -459,6 +465,11 @@ func (c *coordinator) resumeMarkers(ctx context.Context, instanceID string, here
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (c *coordinator) sessionGone(ctx context.Context, sessionID string) bool {
+	_, err := c.sessions.Get(ctx, sessionID)
+	return errors.Is(err, sql.ErrNoRows)
 }
 
 func (c *coordinator) resumeMarker(ctx context.Context, m restart.Marker) error {
