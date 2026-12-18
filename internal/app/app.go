@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -86,6 +87,7 @@ type App struct {
 	serviceEventsWG *sync.WaitGroup
 	eventsCtx       context.Context
 	events          *pubsub.Broker[tea.Msg]
+	updateAvailable atomic.Pointer[UpdateAvailableMsg]
 	tuiWG           *sync.WaitGroup
 
 	// global context and cleanup functions
@@ -192,7 +194,7 @@ func New(ctx context.Context, conn *sql.DB, store *config.ConfigStore) (*App, er
 	app.startMemoryMonitor(ctx)
 
 	// Check for updates in the background.
-	go app.checkForUpdates(ctx)
+	go app.checkForUpdates(ctx, update.Default)
 	// The detector exists before any token refresh or MCP connection, so
 	// the credentials they produce are known from the first request.
 	app.secrets = newSecretsDetector(ctx, store, q, os.Environ())
@@ -1086,17 +1088,29 @@ func shutdownEndReason(job shell.UnfinalizedJob, exited, abandoned []string) str
 }
 
 // checkForUpdates checks for available updates.
-func (app *App) checkForUpdates(ctx context.Context) {
+func (app *App) checkForUpdates(ctx context.Context, client update.Client) {
 	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	info, err := update.Check(checkCtx, version.Version, update.Default)
+	info, err := update.Check(checkCtx, version.Version, client)
 	if err != nil || !info.Available() {
 		return
 	}
-	app.events.Publish(pubsub.UpdatedEvent, UpdateAvailableMsg{
+	msg := UpdateAvailableMsg{
 		CurrentVersion: info.Current,
 		LatestVersion:  info.Latest,
 		IsDevelopment:  info.IsDevelopment(),
-	})
+	}
+	app.updateAvailable.Store(&msg)
+	app.events.Publish(pubsub.UpdatedEvent, msg)
+}
+
+// UpdateAvailable returns the newer release the start's update check
+// found, for a host to tell its clients.
+func (app *App) UpdateAvailable() (UpdateAvailableMsg, bool) {
+	msg := app.updateAvailable.Load()
+	if msg == nil {
+		return UpdateAvailableMsg{}, false
+	}
+	return *msg, true
 }
