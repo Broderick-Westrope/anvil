@@ -6,6 +6,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -23,6 +24,11 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
 )
+
+// ErrRestarting is what AgentRun returns when its turn stopped for a
+// restart of the serving process, which resumes it: neither success nor
+// failure.
+var ErrRestarting = errors.New("anvil is restarting; the turn resumes after the restart")
 
 // ReloadReport is the outcome of [Workspace.ReloadConfigAndPlugins].
 type ReloadReport struct {
@@ -124,7 +130,9 @@ type Workspace interface {
 
 	// Agent
 	// AgentRun sends the rendered prompt, with input's attachments, and
-	// keeps input so a queued prompt can be handed back to edit.
+	// keeps input so a queued prompt can be handed back to edit. An
+	// attached workspace returns ErrRestarting when a restart stopped the
+	// turn.
 	AgentRun(ctx context.Context, sessionID, prompt string, input agent.QueuedInput) error
 	AgentCancel(sessionID string)
 	AgentIsBusy() bool

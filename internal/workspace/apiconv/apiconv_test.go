@@ -335,3 +335,9 @@ func TestFromCommandsDropsAnUnknownKind(t *testing.T) {
 	require.Nil(t, custom)
 	require.Nil(t, prompts)
 }
+
+func TestTheRestartingReasonIsErrRestarting(t *testing.T) {
+	t.Parallel()
+	require.ErrorIs(t, apiconv.FromError(&api.Error{Reason: api.ReasonRestarting, Message: "m"}), workspace.ErrRestarting)
+	require.Equal(t, api.ReasonRestarting, apiconv.Error(workspace.ErrRestarting).Reason)
+}

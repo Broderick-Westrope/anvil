@@ -37,6 +37,7 @@ var sentinels = []struct {
 	{api.ReasonLeadOpenQuestions, agent.ErrLeadOpenQuestions},
 	{api.ReasonSteerReadOnly, agent.ErrSteerReadOnly},
 	{api.ReasonChiefWindow, workspace.ErrChiefWindowSessions},
+	{api.ReasonRestarting, workspace.ErrRestarting},
 	{api.ReasonNotFound, session.ErrQuestionNotFound},
 	{api.ReasonBadRequest, session.ErrQuestionListLimit},
 	{api.ReasonBadRequest, session.ErrUsageRange},

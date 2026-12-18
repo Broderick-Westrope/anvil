@@ -22,6 +22,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
@@ -334,6 +335,9 @@ func (w *Workspace) apply(ctx context.Context, ev api.Event) []tea.Msg {
 }
 
 func turnError(f api.TurnFinished) error {
+	if f.Outcome == api.OutcomeRestarting {
+		return workspace.ErrRestarting
+	}
 	if f.Error == "" {
 		return nil
 	}
