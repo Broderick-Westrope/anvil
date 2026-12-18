@@ -145,9 +145,9 @@ type PartAppend struct {
 	Text      string `json:"text"`
 }
 
-// Endpoint is the run file a listening instance writes next to its socket,
-// <data dir>/run/<pid>.json for a window and <data dir>/run/<key>.json for
-// a host, so clients can find it.
+// Endpoint is the run file a host writes next to its socket,
+// <data dir>/run/<key>.json, so clients can find it. Windows of older
+// builds started with --listen write <data dir>/run/<pid>.json.
 type Endpoint struct {
 	PID             int      `json:"pid"`
 	Socket          string   `json:"socket"`
