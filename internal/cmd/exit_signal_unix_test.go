@@ -24,7 +24,7 @@ func TestAHostSurvivesSIGHUPWithoutPassingItsIgnoreToChildren(t *testing.T) {
 	_, stop := hostSignals()
 	defer stop()
 	require.NoError(t, syscall.Kill(syscall.Getpid(), syscall.SIGHUP))
-	out, err := exec.Command("sh", "-c", "kill -HUP $$; echo survived").Output()
+	out, err := exec.CommandContext(t.Context(), "sh", "-c", "kill -HUP $$; echo survived").Output()
 	require.Error(t, err, "a child must get the default SIGHUP action")
 	require.Empty(t, string(out))
 }
