@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
@@ -242,4 +243,20 @@ func TestAViewedPromptWaitsToNotifyUntilItsViewerLeaves(t *testing.T) {
 	view(t, a, "s-prompt", true)
 	nextPrompt(t, events)
 	require.Empty(t, timers.running(), "a viewer coming back stops the countdown")
+}
+
+func TestANotificationIsAddressedToItsSessionTreesViewers(t *testing.T) {
+	h := start(t, false)
+	root, err := h.f.Sessions.Create(h.f.Context, "root", "/tmp")
+	require.NoError(t, err)
+	child, err := h.f.Sessions.CreateTaskSession(h.f.Context, "call-task", root.ID, "child")
+	require.NoError(t, err)
+	view(t, h.client("a"), root.ID, true)
+	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
+
+	apiserver.RecordNotification(h.s, notify.Notification{SessionID: child.ID, Type: notify.TypeAgentFinished})
+	require.Equal(t, api.Audience{ClientIDs: []string{"a"}}, nextNotification(t, events).Audience)
+
+	apiserver.RecordNotification(h.s, notify.Notification{SessionID: "unviewed", Type: notify.TypeAgentFinished})
+	require.Equal(t, api.Audience{All: true}, nextNotification(t, events).Audience)
 }

@@ -5,7 +5,9 @@ import (
 	"net"
 	"time"
 
+	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 )
 
 // TreatPeersAs makes the server classify every connection's peer as an
@@ -72,4 +74,10 @@ func SetPromptTimer(s *Server, after func(d time.Duration, f func()) (stop func(
 	s.prompts.mu.Lock()
 	defer s.prompts.mu.Unlock()
 	s.prompts.afterFunc = after
+}
+
+// RecordNotification records n as if the agent had published it, since a
+// test's app has no agent notification broker.
+func RecordNotification(s *Server, n notify.Notification) {
+	s.rec.notification(pubsub.Event[notify.Notification]{Type: pubsub.CreatedEvent, Payload: n})
 }

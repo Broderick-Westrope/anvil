@@ -188,6 +188,12 @@ func sameAudience(a, b api.Audience) bool {
 	return a.All == b.All && slices.Equal(a.ClientIDs, b.ClientIDs)
 }
 
+// audienceOf returns the clients viewing a session in sessionID's session
+// tree, or every client when none does.
+func (s *Server) audienceOf(sessionID string) api.Audience {
+	return s.audienceOfRoot(cmp.Or(s.app.SessionRoot(s.ctx, sessionID), sessionID))
+}
+
 // audienceOfRoot returns the clients viewing a session in root's session
 // tree, or every client when none does.
 func (s *Server) audienceOfRoot(root string) api.Audience {

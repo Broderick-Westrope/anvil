@@ -93,6 +93,7 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 	s.prompts = newPrompts(s)
 	s.rec.publishPrompt = s.prompts.publish
 	s.rec.promptResolved = s.prompts.resolve
+	s.rec.audience = s.audienceOf
 	s.rec.attach(s.app)
 	s.observeState()
 	s.observeLiveSessions()

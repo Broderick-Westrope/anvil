@@ -44,6 +44,8 @@ type recorder struct {
 	// place of recordPrompt, and promptResolved hears its answer.
 	publishPrompt  func(typ string, req api.PermissionRequest)
 	promptResolved func(requestID string)
+	// audience, when set, addresses a notification about a session.
+	audience func(sessionID string) api.Audience
 
 	mu       sync.Mutex
 	messages map[string]messageMemo
@@ -322,10 +324,14 @@ func (r *recorder) promptsChanged() {
 
 func (r *recorder) notification(ev pubsub.Event[notify.Notification]) {
 	n := ev.Payload
-	r.record(api.EventNotification, api.ClassOrdered, api.ScopeGlobal, "", api.Notification{
+	wire := api.Notification{
 		SessionID: n.SessionID, SessionTitle: n.SessionTitle, Type: string(n.Type), ProviderID: n.ProviderID,
 		Error: n.Error, Detail: n.Detail, WaitMillis: n.Wait.Milliseconds(),
-	})
+	}
+	if r.audience != nil {
+		wire.Audience = r.audience(n.SessionID)
+	}
+	r.record(api.EventNotification, api.ClassOrdered, api.ScopeGlobal, "", wire)
 }
 
 func (r *recorder) busy(ev pubsub.Event[agent.SessionBusyChanged]) {
