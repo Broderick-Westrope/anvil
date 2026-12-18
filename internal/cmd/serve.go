@@ -106,8 +106,6 @@ chief session's directory.`,
 			return err
 		}
 		a := appWs.App()
-		a.EnableHostWakes(dir)
-		a.EnableJobWake()
 
 		ctx, cancel := context.WithCancel(cmd.Context())
 		defer cancel()
@@ -119,22 +117,30 @@ chief session's directory.`,
 		var listening atomic.Pointer[apiserver.Listening]
 		restart := newHostRestart(ctx, dir, absDataDir(cmd), a, func(s api.HostState) { listening.Load().SetState(s) })
 		srv := apiserver.New(ctx, appWs, version.BuildID())
-		l, err := srv.ListenHost(config.GlobalDataDir(), apiserver.HostOptions{
-			Key: key, Executable: exe, StartToken: token, EnvDigest: envDigest, DirID: dirID, OnPanes: claim.onPanes,
-			OnStop: func() {
-				select {
-				case asked <- struct{}{}:
-				default:
-				}
+		l, err := hostOpen{
+			recover: func(ctx context.Context) { resumeHost(ctx, a, dir, passed.InstanceID != "") },
+			wake: func() {
+				a.EnableHostWakes(dir)
+				a.EnableJobWake()
 			},
-			Reload: restart.start,
-		})
+			listen: func() (*apiserver.Listening, error) {
+				return srv.ListenHost(config.GlobalDataDir(), apiserver.HostOptions{
+					Key: key, Executable: exe, StartToken: token, EnvDigest: envDigest, DirID: dirID, OnPanes: claim.onPanes,
+					OnStop: func() {
+						select {
+						case asked <- struct{}{}:
+						default:
+						}
+					},
+					Reload: restart.start,
+				})
+			},
+		}.run(ctx)
 		if err != nil {
 			return err
 		}
 		listening.Store(l)
 		slog.Info("Serving as the host", "dir", dir, "key", key, "socket", l.Endpoint.Socket)
-		resumeHost(ctx, a, dir, passed.InstanceID != "")
 		releaseIdleMemory(ctx)
 		go func() {
 			polls := time.NewTicker(hosts.UpdatePoll)
@@ -188,6 +194,22 @@ func newHostRestart(ctx context.Context, dir, dataDir string, a *app.App, setSta
 		setState: setState,
 		ready:    make(chan restartTarget, 1),
 	}
+}
+
+// hostOpen starts a host in the order that keeps its restored work first
+// in line: the carried and stranded work is admitted before wakes can
+// submit, and clients reach the host only once it listens and its endpoint
+// turns ready.
+type hostOpen struct {
+	recover func(ctx context.Context)
+	wake    func()
+	listen  func() (*apiserver.Listening, error)
+}
+
+func (o hostOpen) run(ctx context.Context) (*apiserver.Listening, error) {
+	o.recover(ctx)
+	o.wake()
+	return o.listen()
 }
 
 func resumeHost(ctx context.Context, a *app.App, dir string, restarted bool) {
