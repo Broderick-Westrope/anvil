@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
+	"github.com/spf13/cobra"
 )
 
 // chiefSpawn is what a client passes to the chief host it starts.
@@ -87,3 +89,35 @@ func vetChiefHost(dataDir string, spawn hostSpawn, ep api.Endpoint, ready bool) 
 
 // stopChiefHost is the command that stops the chief host.
 const stopChiefHost = "anvil hosts stop chief"
+
+// runChiefHostClient runs the TUI as a client of the chief host, in the
+// chief session, starting the host when no process holds the chief lease.
+func runChiefHostClient(cmd *cobra.Command, f chiefFlags) error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("get working directory: %w", err)
+	}
+	exe, err := hostExecutable()
+	if err != nil {
+		return err
+	}
+	spawn := chiefSpawn{fresh: f.fresh, herdrPane: os.Getenv("HERDR_PANE_ID")}
+	if f.cwd != "" {
+		if spawn.moveTo, err = hostDir(f.cwd); err != nil {
+			return err
+		}
+	}
+	debug, _ := cmd.Flags().GetBool("debug")
+	dataDir := absDataDir(cmd)
+	ep, err := ensureChiefHost(cmd.Context(), hostSpawn{
+		executable: exe, dir: cwd, dataDir: dataDir, debug: debug, environ: os.Environ(), chief: &spawn,
+	})
+	if err != nil {
+		return err
+	}
+	var sessionID string
+	if len(ep.ChiefSessionIDs) > 0 {
+		sessionID = ep.ChiefSessionIDs[0]
+	}
+	return runAttached(cmd, ep, attachedRun{sessionID: sessionID, dataDir: dataDir, debug: debug})
+}

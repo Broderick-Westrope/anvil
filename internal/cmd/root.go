@@ -129,6 +129,11 @@ anvil --chief --cwd /path/to/dir
 			return errors.New("--there requires --session or --continue")
 		}
 
+		standalone, _ := cmd.Flags().GetBool("standalone")
+		if chief.chief && hostsEnabled(standalone) {
+			return runChiefHostClient(cmd, chief)
+		}
+
 		// --chief takes the lease before anything else starts, then opens
 		// the chief session in its own working directory, as --there does.
 		var chiefSessionID string
@@ -171,7 +176,7 @@ anvil --chief --cwd /path/to/dir
 			continueLast = false
 		}
 
-		if standalone, _ := cmd.Flags().GetBool("standalone"); !chief.chief && hostsEnabled(standalone) {
+		if !chief.chief && hostsEnabled(standalone) {
 			return runHostClient(cmd, sessionID, continueLast)
 		}
 

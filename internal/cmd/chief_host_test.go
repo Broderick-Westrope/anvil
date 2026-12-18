@@ -3,6 +3,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -102,6 +103,37 @@ func TestAClientRefusesAChiefHostItCantAttachTo(t *testing.T) {
 			readyChiefEndpoint(t, globalData, tc.endpoint)
 
 			_, err := ensureChiefHost(t.Context(), hostSpawn{executable: chiefTestExe, dir: t.TempDir(), chief: &tc.spawn})
+
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+func TestRootChiefUsesTheChiefHostUnderAnvilHosts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hosts don't run on Windows")
+	}
+	exe, err := hostExecutable()
+	require.NoError(t, err)
+	moveTo := realDir(t)
+	link := filepath.Join(t.TempDir(), "link")
+	require.NoError(t, os.Symlink(moveTo, link))
+	tests := map[string]struct {
+		args []string
+		want string
+	}{
+		"--fresh":      {args: []string{"--chief", "--fresh"}, want: "can't start a fresh chief while the chief host runs"},
+		"--cwd":        {args: []string{"--chief", "--cwd", moveTo}, want: "can't move the chief to " + moveTo + " while"},
+		"a --cwd link": {args: []string{"--chief", "--cwd", link}, want: "can't move the chief to " + moveTo + " while"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("ANVIL_HOSTS", "1")
+			t.Setenv("ANVIL_STANDALONE", "")
+			globalData := chiefHostTestData(t, os.Getpid())
+			readyChiefEndpoint(t, globalData, api.Endpoint{PID: os.Getpid(), Executable: exe, Socket: "/chief.sock", WorkingDir: "/work/chief"})
+
+			err := runRoot(t, globalData, tc.args...)
 
 			require.ErrorContains(t, err, tc.want)
 		})
