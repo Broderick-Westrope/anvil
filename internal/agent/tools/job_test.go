@@ -1131,6 +1131,12 @@ func TestJobTools_ArchivedKilledJobsShowNoExitCode(t *testing.T) {
 	require.Equal(t, "Job "+killed+" was already killed (30s).", kill.Content)
 	kill = runJobTool(t, ctx, NewJobKillTool(opts), JobKillParams{ShellID: anvilExit})
 	require.Equal(t, "Job "+anvilExit+" was already killed when Anvil exited (30s).", kill.Content)
+
+	restarted := finalizeAs(shell.EndRestart)
+	out = runJobTool(t, ctx, NewJobOutputTool(opts), JobOutputParams{ShellID: restarted})
+	require.True(t, strings.HasPrefix(out.Content, "Status: killed for an Anvil restart (30s)"), out.Content)
+	kill = runJobTool(t, ctx, NewJobKillTool(opts), JobKillParams{ShellID: restarted})
+	require.Equal(t, "Job "+restarted+" was already killed for an Anvil restart (30s).", kill.Content)
 }
 
 func TestFormatJobStatus_KilledJobHasNoExitCode(t *testing.T) {

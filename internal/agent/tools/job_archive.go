@@ -165,6 +165,8 @@ func FormatArchivedJobStatus(rec jobstore.Record, now time.Time) string {
 			info.CompletedAt.Format(time.DateTime))
 	case rec.EndReason == shell.EndAnvilExit:
 		return fmt.Sprintf("Status: killed when Anvil exited (%s)", runtime)
+	case rec.EndReason == shell.EndRestart:
+		return fmt.Sprintf("Status: killed for an Anvil restart (%s)", runtime)
 	case rec.EndReason == shell.EndKilled:
 		return fmt.Sprintf("Status: killed (%s)", runtime)
 	case rec.EndReason == shell.EndAbandoned:
@@ -207,6 +209,9 @@ func killArchivedJob(archive JobArchive, rec jobstore.Record, id string) fantasy
 		metadata.Exited = true
 	case rec.EndReason == shell.EndAnvilExit:
 		result = fmt.Sprintf("Job %s was already killed when Anvil exited (%s).", id, runtime)
+		metadata.Exited = true
+	case rec.EndReason == shell.EndRestart:
+		result = fmt.Sprintf("Job %s was already killed for an Anvil restart (%s).", id, runtime)
 		metadata.Exited = true
 	case !rec.ExitCodeKnown:
 		result = fmt.Sprintf("Job %s had already exited (%s) before kill.", id, runtime)
