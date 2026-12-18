@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -170,12 +171,15 @@ func (f *Fixture) WaitBackgroundJobs() {
 type Option func(*options)
 
 type options struct {
-	agents   []string
-	mcps     config.MCPs
-	runner   jobstore.Runner
-	claims   bool
-	restarts *jobstore.Runner
-	coord    []agent.CoordinatorOption
+	agents    []string
+	delegates map[string][]string
+	tools     []string
+	hooks     []config.HookConfig
+	mcps      config.MCPs
+	runner    jobstore.Runner
+	claims    bool
+	restarts  *jobstore.Runner
+	coord     []agent.CoordinatorOption
 }
 
 // WithCoordinatorOptions builds the coordinator with opts too.
@@ -196,6 +200,28 @@ func WithMCP(mcps config.MCPs) Option {
 // view, grep and bash.
 func WithAgents(names ...string) Option {
 	return func(o *options) { o.agents = append(o.agents, names...) }
+}
+
+// WithAgentDelegating adds a specialist agent, like WithAgents, that may
+// also delegate to delegates with task.
+func WithAgentDelegating(name string, delegates ...string) Option {
+	return func(o *options) {
+		o.agents = append(o.agents, name)
+		if o.delegates == nil {
+			o.delegates = map[string][]string{}
+		}
+		o.delegates[name] = delegates
+	}
+}
+
+// WithOrchestratorTools gives the orchestrator tools besides todos.
+func WithOrchestratorTools(names ...string) Option {
+	return func(o *options) { o.tools = append(o.tools, names...) }
+}
+
+// WithPreToolUseHook adds a PreToolUse hook.
+func WithPreToolUseHook(hook config.HookConfig) Option {
+	return func(o *options) { o.hooks = append(o.hooks, hook) }
 }
 
 // WithRunnerClaims has the coordinator claim the sessions it runs as the
@@ -247,7 +273,9 @@ func New(t *testing.T, opts ...Option) *Fixture {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
 	workingDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(workingDir, "anvil.json"), []byte(`{"agents":{"orchestrator":{"tools":["todos"]}}}`), 0o600))
+	orchestratorTools, err := json.Marshal(append([]string{"todos"}, o.tools...))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(workingDir, "anvil.json"), []byte(`{"agents":{"orchestrator":{"tools":`+string(orchestratorTools)+`}}}`), 0o600))
 	cfg, err := config.Init(workingDir, t.TempDir(), false)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(config.GlobalConfigData(), []byte(`{"providers":{"anthropic":{"oauth":{"access_token":"fresh-token","refresh_token":"fresh-refresh","expires_in":3600,"expires_at":9999999999}}}}`), 0o600))
@@ -268,12 +296,19 @@ func New(t *testing.T, opts ...Option) *Fixture {
 	cfg.Config().LSP = nil
 	cfg.Config().MCP = nil
 	cfg.Config().Plugins = nil
+	if len(o.hooks) > 0 {
+		cfg.Config().Hooks = map[string][]config.HookConfig{"PreToolUse": o.hooks}
+	}
 	connectMCPs(t, ctx, cfg, o.mcps)
 	if len(o.agents) > 0 {
 		pluginDir := t.TempDir()
 		require.NoError(t, os.MkdirAll(filepath.Join(pluginDir, "agents"), 0o755))
 		for _, name := range o.agents {
-			md := "---\nrole: Test " + name + "\ndelegates_to: []\ntools:\n  - view\n  - grep\n  - bash\n---\nYou are " + name + ".\n"
+			delegates, taskTool := "[]", ""
+			if d := o.delegates[name]; len(d) > 0 {
+				delegates, taskTool = "["+strings.Join(d, ", ")+"]", "\n  - task"
+			}
+			md := "---\nrole: Test " + name + "\ndelegates_to: " + delegates + "\ntools:\n  - view\n  - grep\n  - bash" + taskTool + "\n---\nYou are " + name + ".\n"
 			require.NoError(t, os.WriteFile(filepath.Join(pluginDir, "agents", name+".md"), []byte(md), 0o644))
 		}
 		cfg.Config().Plugins = []config.PluginConfig{{Path: pluginDir}}

@@ -1,13 +1,17 @@
 package agent_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 )
@@ -84,4 +88,65 @@ func TestATaskCallMadeDuringTheDrainStartsItsChildAfterTheResume(t *testing.T) {
 	require.False(t, results[0].IsError)
 	require.Contains(t, results[0].Content, "fixed it")
 	require.Empty(t, markers(t, f))
+}
+
+// waitForPrompt waits for a permission prompt other than skip, and
+// returns it.
+func waitForPrompt(t *testing.T, f *branchfixture.Fixture, skip string) permission.PendingPermission {
+	t.Helper()
+	var got permission.PendingPermission
+	require.Eventually(t, func() bool {
+		for _, p := range f.Permissions.(permission.PendingLister).PendingRequests() {
+			if p.ID != skip {
+				got = p
+				return true
+			}
+		}
+		return false
+	}, 10*time.Second, 5*time.Millisecond)
+	return got
+}
+
+func TestAPromptWaitingAtTheDrainIsAskedAgainAfterTheResume(t *testing.T) {
+	hookLog := filepath.Join(t.TempDir(), "hook.log")
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithOrchestratorTools("write"),
+		branchfixture.WithPreToolUseHook(config.HookConfig{Matcher: "^write$", Command: "echo ran >> " + hookLog}))
+	sessionID := newParent(t, f)
+	ends := observeTurnEnds(f)
+	input := `{"file_path":"out.txt","content":"hi\n"}`
+	f.Provider.Enqueue(branchfixture.Response{ToolName: "write", ToolInput: input})
+	ticket, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "write it", agent.QueuedInput{Text: "write it"})
+	require.NoError(t, err)
+	first := waitForPrompt(t, f, "")
+
+	drained := startDrain(t, f, sessionID, 2*time.Minute)
+	require.ErrorIs(t, ends.wait(t, ticket.TurnID).Err, agent.ErrRestarting)
+	require.NoError(t, <-drained)
+
+	got := markers(t, f)
+	require.Len(t, got, 1)
+	require.Equal(t, []restart.DeferredCall{{ToolCallID: "tool_local", ToolName: "write", Input: input, HooksRan: true, HookMetadata: got[0].DeferredCalls[0].HookMetadata}}, got[0].DeferredCalls)
+	require.NotEmpty(t, got[0].DeferredCalls[0].HookMetadata)
+	require.Empty(t, toolResults(t, f, sessionID))
+
+	f.Provider.Enqueue(branchfixture.Response{Text: "written"})
+	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
+	again := waitForPrompt(t, f, first.ID)
+	require.Equal(t, "tool_local", again.ToolCallID)
+	require.True(t, f.Permissions.(permission.Answerer).Answer(again.ID, "", true, ""))
+	require.Eventually(t, func() bool {
+		return len(f.Provider.Requests()) == 3 && !f.Coordinator.IsSessionBusy(sessionID)
+	}, 10*time.Second, 5*time.Millisecond)
+
+	ran, err := os.ReadFile(hookLog)
+	require.NoError(t, err)
+	require.Equal(t, "ran\n", string(ran), "the hooks run once")
+	written, err := os.ReadFile(filepath.Join(f.Config.WorkingDir(), "out.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "hi\n", string(written))
+	results := toolResults(t, f, sessionID)
+	require.Len(t, results, 1)
+	require.Equal(t, "tool_local", results[0].ToolCallID)
+	require.False(t, results[0].IsError, results[0].Content)
+	require.Contains(t, results[0].Metadata, `"hook"`)
 }

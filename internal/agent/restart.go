@@ -128,11 +128,15 @@ func (a *sessionAgent) stopForRestart(ctx context.Context, t *turn) error {
 	return ErrRestarting
 }
 
-// Drain implements Coordinator. Prompts are carried at the start, in case
+// Drain implements Coordinator. Waiting permission prompts are withdrawn
+// at once, deferring their calls to the resume. Prompts are carried at the start, in case
 // the process is killed before the end, and again at the end for those
 // sent meanwhile; each carry takes them out of their queues.
 func (c *coordinator) Drain(ctx context.Context, deadline time.Duration, opts DrainOptions) error {
 	c.admission.startDrain()
+	if deferrer, ok := c.permissions.(permission.Deferrer); ok {
+		deferrer.DeferPrompts()
+	}
 	if opts.AtStart != nil {
 		opts.AtStart()
 	}
@@ -239,6 +243,9 @@ func (c *coordinator) carryGrants(ctx context.Context) error {
 // its session's prompts, which queue behind it.
 func (c *coordinator) ResumeAfterRestart(ctx context.Context) error {
 	c.admission.endDrain()
+	if deferrer, ok := c.permissions.(permission.Deferrer); ok {
+		deferrer.ResumePrompts()
+	}
 	if c.restarts == nil {
 		return nil
 	}
