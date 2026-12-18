@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
@@ -28,6 +29,9 @@ type Listening struct {
 	Endpoint api.Endpoint
 	srv      *http.Server
 	runFile  string
+	// stopKeeping stops a host's endpoint rewrites and waits for them to
+	// end; nil for a window.
+	stopKeeping func()
 }
 
 // RunDir is where listening instances put their run files.
@@ -68,7 +72,8 @@ type HostOptions struct {
 }
 
 // ListenHost binds a host's socket and marks its endpoint file ready. The
-// caller holds the host lock for opts.Key.
+// caller holds the host lock for opts.Key. Until Close, the file is
+// rewritten as the host's live sessions change.
 func (s *Server) ListenHost(dataDir string, opts HostOptions) (*Listening, error) {
 	dir := RunDir(dataDir)
 	ln, socket, err := s.bind(dir, opts.Key)
@@ -80,13 +85,24 @@ func (s *Server) ListenHost(dataDir string, opts HostOptions) (*Listening, error
 		PID: os.Getpid(), Socket: socket, WorkingDir: info.Instance.WorkingDir,
 		ChiefSessionIDs: info.Instance.ChiefSessionIDs, BuildID: s.buildID, Protocol: api.Protocol,
 		Key: opts.Key, Executable: opts.Executable, StartToken: opts.StartToken, State: api.HostReady,
-		EnvDigest: opts.EnvDigest,
+		SessionIDs: s.liveSessions(), EnvDigest: opts.EnvDigest,
 	}
 	if err := hosts.WriteEndpoint(dir, ep); err != nil {
 		_ = ln.Close()
 		return nil, err
 	}
-	return s.serve(ln, ep, filepath.Join(dir, opts.Key+".json")), nil
+	l := s.serve(ln, ep, filepath.Join(dir, opts.Key+".json"))
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.keepEndpoint(dir, ep, stop)
+	}()
+	l.stopKeeping = sync.OnceFunc(func() {
+		close(stop)
+		<-done
+	})
+	return l, nil
 }
 
 // bind listens on <dir>/<name>.sock, or under $TMPDIR when that path is too
@@ -171,6 +187,9 @@ func (l *Listening) Close() error {
 	err := l.srv.Shutdown(ctx)
 	if errors.Is(err, context.DeadlineExceeded) {
 		err = l.srv.Close()
+	}
+	if l.stopKeeping != nil {
+		l.stopKeeping()
 	}
 	_ = os.Remove(l.runFile)
 	_ = os.Remove(l.Endpoint.Socket)

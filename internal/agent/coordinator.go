@@ -76,6 +76,14 @@ type QueueObservable interface {
 	SetQueueObserver(fn func(sessionID string))
 }
 
+// ClaimObservable hears each change to the sessions this process claims
+// with runner claims, after ClaimedSessions shows it; a nil fn stops it.
+type ClaimObservable interface {
+	SetClaimObserver(fn func())
+	// ClaimedSessions returns, sorted, the sessions this process claims.
+	ClaimedSessions() []string
+}
+
 // TurnObservable hears each turn start, and each turn end or its queued
 // item drop after the session's busy and queue changes for it; a nil fn
 // stops it.
@@ -1829,6 +1837,16 @@ func (c *coordinator) SetQueueDialogOpen(sessionID string, open bool) {
 // SetQueueObserver implements QueueObservable.
 func (c *coordinator) SetQueueObserver(fn func(sessionID string)) {
 	c.admission.setQueueObserver(fn)
+}
+
+// SetClaimObserver implements ClaimObservable.
+func (c *coordinator) SetClaimObserver(fn func()) {
+	c.admission.setClaimObserver(fn)
+}
+
+// ClaimedSessions implements ClaimObservable.
+func (c *coordinator) ClaimedSessions() []string {
+	return c.admission.claimedSessions()
 }
 
 func (c *coordinator) Summarize(ctx context.Context, sessionID string) error {

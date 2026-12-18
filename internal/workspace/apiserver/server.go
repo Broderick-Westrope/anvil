@@ -52,6 +52,9 @@ type Server struct {
 	changes     *leadChanges
 	creators    creators
 	holds       holds
+	// liveChanged says liveSessions may have changed; capacity 1,
+	// non-blocking sends.
+	liveChanged chan struct{}
 	// quiet is how long a client may go without a stream, call or ping
 	// before its holds are released.
 	quiet time.Duration
@@ -74,6 +77,8 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 		clients: newClients(),
 		idem:    newIdempotency(),
 		quiet:   30 * time.Second,
+
+		liveChanged: make(chan struct{}, 1),
 	}
 	s.turns = newTurns(s)
 	s.derived = newDerived(s)
@@ -83,8 +88,10 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 	// Config changed by the serving window's own TUI reaches clients too.
 	ws.Store().OnChange(func() { s.derived.pokeConfig() })
 	s.rec.onBusy = s.turns.setBusy
+	s.rec.onPrompts = s.pokeLive
 	s.rec.attach(s.app)
 	s.observeState()
+	s.observeLiveSessions()
 	s.methods = s.registerMethods()
 	maps.Copy(s.methods, s.queueMethods())
 	maps.Copy(s.methods, s.leadMethods())

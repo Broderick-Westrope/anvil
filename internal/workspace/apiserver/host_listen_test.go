@@ -5,11 +5,15 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
@@ -107,4 +111,79 @@ func TestAFallbackSocketDirThatCantBeMadeSaysSo(t *testing.T) {
 
 	_, err := s.ListenHost(dataDir, apiserver.HostOptions{Key: "k1"})
 	require.ErrorContains(t, err, "create socket dir")
+}
+
+// listenHost serves f as host k1 and returns a client of it and a reader
+// of the session_ids in its endpoint file.
+func listenHost(t *testing.T, f *branchfixture.Fixture) (*apiclient.Client, func() []string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix sockets")
+	}
+	dataDir := t.TempDir()
+	s := apiserver.New(f.Context, f.Workspace, "test-build")
+	apiserver.TreatPeersAs(s, false)
+	l, err := s.ListenHost(dataDir, apiserver.HostOptions{Key: "k1"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	return apiclient.New(l.Endpoint.Socket, "window"), func() []string {
+		ep, err := hosts.ReadEndpoint(apiserver.RunDir(dataDir), "k1")
+		require.NoError(t, err)
+		return ep.SessionIDs
+	}
+}
+
+func requireSessionIDs(t *testing.T, read func() []string, want []string, msg string) {
+	t.Helper()
+	require.Eventually(t, func() bool { return slices.Equal(read(), want) }, 5*time.Second, 20*time.Millisecond, msg)
+}
+
+func TestAHostsEndpointListsTheSessionsClientsView(t *testing.T) {
+	c, sessionIDs := listenHost(t, branchfixture.New(t))
+	require.Empty(t, sessionIDs())
+	sess := createSession(t, c)
+
+	_, err := c.Call(t.Context(), "client.presence", map[string]any{"session_id": sess.ID, "open": true}, nil)
+	require.NoError(t, err)
+	requireSessionIDs(t, sessionIDs, []string{sess.ID}, "a viewed session is listed")
+
+	_, err = c.Call(t.Context(), "client.presence", map[string]any{"session_id": sess.ID, "open": false}, nil)
+	require.NoError(t, err)
+	requireSessionIDs(t, sessionIDs, nil, "a session nobody views any more is pruned")
+}
+
+func TestAHostsEndpointListsTheSessionsItClaims(t *testing.T) {
+	me := jobstore.Runner{InstanceID: "me", PID: os.Getpid(), StartToken: jobstore.SelfStartToken}
+	f := branchfixture.New(t, branchfixture.WithRunnerClaims(me))
+	c, sessionIDs := listenHost(t, f)
+	sess := createSession(t, c)
+
+	release := make(chan struct{})
+	f.Provider.Enqueue(branchfixtureHeld("held", release))
+	_, err := c.Call(t.Context(), "turn.submit", map[string]any{"session_id": sess.ID, "prompt": "hi"}, nil)
+	require.NoError(t, err)
+	requireSessionIDs(t, sessionIDs, []string{sess.ID}, "a session the host runs is listed")
+
+	close(release)
+	requireSessionIDs(t, sessionIDs, nil, "the claim ends with the run")
+}
+
+func TestAHostsEndpointListsTheSessionOfAPendingPrompt(t *testing.T) {
+	f := branchfixture.New(t)
+	c, sessionIDs := listenHost(t, f)
+	result := make(chan permission.RequestResult, 1)
+	go func() {
+		res, _ := f.Permissions.Request(f.Context, permission.CreatePermissionRequest{
+			SessionID: "s-prompt", ToolCallID: "call-1", ToolName: "bash", Action: "execute", Input: "rm -rf build", Path: "/tmp",
+		})
+		result <- res
+	}()
+	requireSessionIDs(t, sessionIDs, []string{"s-prompt"}, "a session waiting on a person is listed")
+
+	pending, ok := f.Workspace.PermissionPending()
+	require.True(t, ok)
+	_, err := c.Call(t.Context(), "permission.answer", map[string]any{"id": pending.ID, "decision": "deny"}, nil)
+	require.NoError(t, err)
+	<-result
+	requireSessionIDs(t, sessionIDs, nil, "the answered prompt's session is pruned")
 }

@@ -37,6 +37,9 @@ type recorder struct {
 	// onCommands hears a plugin reload, which may change the commands.
 	onCommands func()
 	onBusy     func(sessionID string, busy bool)
+	// onPrompts hears each permission prompt open or resolve, after
+	// PermissionPending shows it.
+	onPrompts func()
 
 	mu       sync.Mutex
 	messages map[string]messageMemo
@@ -262,6 +265,7 @@ func (r *recorder) permission(ev pubsub.Event[permission.PermissionRequest]) {
 	data := apiconv.PermissionRequest(ev.Payload)
 	if ev.Type == pubsub.CreatedEvent {
 		r.record(api.EventPermissionRequested, api.ClassOrdered, api.ScopeGlobal, "permission:"+ev.Payload.ID, data)
+		r.promptsChanged()
 		return
 	}
 	r.record(api.EventPermissionReviewed, api.ClassState, api.ScopeGlobal, "permission:"+ev.Payload.ID, data)
@@ -285,6 +289,13 @@ func (r *recorder) permissionNotification(ev pubsub.Event[permission.PermissionN
 		resolved.Client = cmp.Or(n.Client, app.LocalClientID)
 	}
 	r.record(api.EventPermissionResolved, api.ClassOrdered, api.ScopeGlobal, "", resolved)
+	r.promptsChanged()
+}
+
+func (r *recorder) promptsChanged() {
+	if r.onPrompts != nil {
+		r.onPrompts()
+	}
 }
 
 func (r *recorder) notification(ev pubsub.Event[notify.Notification]) {

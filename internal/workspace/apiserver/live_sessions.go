@@ -1,0 +1,73 @@
+package apiserver
+
+import (
+	"log/slog"
+	"slices"
+	"time"
+
+	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
+)
+
+// endpointDebounce is the least time between two rewrites of a host's
+// endpoint file for changes to its live sessions.
+const endpointDebounce = 250 * time.Millisecond
+
+// observeLiveSessions pokes liveChanged whenever a runner claim changes.
+// The recorder pokes it for permission prompts, and the presence handlers
+// for clients.
+func (s *Server) observeLiveSessions() {
+	s.app.OnCoordinator(func(c agent.Coordinator) {
+		if o, ok := c.(agent.ClaimObservable); ok {
+			o.SetClaimObserver(s.pokeLive)
+		}
+		s.pokeLive()
+	})
+}
+
+// pokeLive says liveSessions may have changed. It never blocks.
+func (s *Server) pokeLive() {
+	select {
+	case s.liveChanged <- struct{}{}:
+	default:
+	}
+}
+
+// liveSessions returns, sorted, the sessions with live state in this
+// process: a runner claim it holds, a pending permission prompt, or a
+// client viewing it.
+func (s *Server) liveSessions() []string {
+	ids := s.app.ViewedSessions()
+	if p, ok := s.ws.PermissionPending(); ok {
+		ids = append(ids, p.SessionID)
+	}
+	if c, ok := s.app.AgentCoordinator.(agent.ClaimObservable); ok {
+		ids = append(ids, c.ClaimedSessions()...)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+// keepEndpoint rewrites ep's endpoint file in dir whenever liveSessions
+// changes, at most once per endpointDebounce, until stop closes.
+func (s *Server) keepEndpoint(dir string, ep api.Endpoint, stop <-chan struct{}) {
+	for {
+		select {
+		case <-stop:
+			return
+		case <-s.liveChanged:
+		}
+		if ids := s.liveSessions(); !slices.Equal(ids, ep.SessionIDs) {
+			ep.SessionIDs = ids
+			if err := hosts.WriteEndpoint(dir, ep); err != nil {
+				slog.Warn("Failed to rewrite the host's endpoint file with its live sessions", "error", err)
+			}
+		}
+		select {
+		case <-stop:
+			return
+		case <-time.After(endpointDebounce):
+		}
+	}
+}
