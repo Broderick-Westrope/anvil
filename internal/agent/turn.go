@@ -742,8 +742,12 @@ func (t *turn) nearlyFull() bool {
 
 // recordFailure closes the failed step: it finishes open tool calls, gives
 // every tool call without a result an error result, sets the assistant
-// message's finish reason from err, and syncs the session leaf.
+// message's finish reason from err, and syncs the session leaf. A turn
+// that failed before its first step has none to close.
 func (t *turn) recordFailure(err error) error {
+	if t.assistant == nil {
+		return nil
+	}
 	isCancelErr := errors.Is(err, context.Canceled)
 	// Ensure we finish thinking on error to close the reasoning state.
 	t.assistant.FinishThinking()

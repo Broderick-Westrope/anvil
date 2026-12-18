@@ -78,10 +78,13 @@ func restartCancelled(ctx context.Context) bool {
 	return errors.Is(context.Cause(ctx), errRestartCancelled)
 }
 
-// stopForRestart writes the resume marker of t, which a restart stopped,
-// and returns ErrRestarting. Only top-level turns and task calls' child
-// turns get one; other subagent runs are rerun by their callers.
-func (a *sessionAgent) stopForRestart(ctx context.Context, t *turn, lastStepFinished, dueToCompact bool) error {
+// stopForRestart writes the resume marker of t, which a restart stopped
+// after a step or cancelled at the drain deadline, and returns
+// ErrRestarting. A turn cancelled while compacting had finished its last
+// step and resumes by compacting. Only top-level turns and task calls'
+// child turns get a marker; other subagent runs are rerun by their
+// callers.
+func (a *sessionAgent) stopForRestart(ctx context.Context, t *turn) error {
 	if a.restarts == nil {
 		return ErrRestarting
 	}
@@ -97,8 +100,8 @@ func (a *sessionAgent) stopForRestart(ctx context.Context, t *turn, lastStepFini
 		SessionID:        t.call.SessionID,
 		LeafMessageID:    t.currentLeaf(),
 		CallID:           callID,
-		LastStepFinished: lastStepFinished,
-		DueToCompact:     dueToCompact,
+		LastStepFinished: t.stoppedForRestart || t.shouldSummarize,
+		DueToCompact:     t.dueToCompact || t.shouldSummarize,
 		AgentType:        a.agentName,
 		Provider:         t.largeModel.ModelCfg.Provider,
 		Model:            t.largeModel.ModelCfg.Model,

@@ -631,10 +631,6 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 			tc.output = strings.Join(tc.replies, "\n\n")
 			return nil
 		}
-		if errors.Is(runErr, ErrRestarting) {
-			// Not a failure: the call resumes after the restart.
-			return ErrRestarting
-		}
 		if errors.Is(runErr, errLocalPersistence) {
 			return tc.failure(ctx, runErr)
 		}
@@ -725,8 +721,12 @@ func (tc *taskCall) afterInterrupt(interrupted SessionAgentCall, accepted bool) 
 	})
 }
 
-// failure returns the tool error for a call that ended with err.
+// failure returns the tool error for a call that ended with err. A call
+// a restart stopped isn't one: it resumes after the restart.
 func (tc *taskCall) failure(ctx context.Context, err error) error {
+	if errors.Is(err, ErrRestarting) {
+		return ErrRestarting
+	}
 	if ctx.Err() != nil {
 		cause := context.Cause(ctx)
 		switch {

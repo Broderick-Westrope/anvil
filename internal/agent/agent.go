@@ -477,32 +477,20 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 		err = t.persistFailure()
 	}
 	if err != nil {
-		if t.assistant == nil {
-			if restartCancelled(ctx) {
-				return nil, a.stopForRestart(ctx, t, false, false)
-			}
-			return result, err
-		}
 		recordErr := t.recordFailure(err)
 		t.chargeUnfinishedStep()
 		if recordErr != nil {
 			return nil, localPersistence(t.persistCtx, recordErr)
 		}
-		if restartCancelled(ctx) {
-			return nil, a.stopForRestart(ctx, t, false, false)
-		}
-		return nil, err
 	}
-	if t.stoppedForRestart {
-		return nil, a.stopForRestart(ctx, t, true, t.dueToCompact)
+	if err == nil && t.shouldSummarize {
+		err = a.summarizeAndResume(ctx, call, len(t.assistant.ToolCalls()) > 0)
 	}
-	if t.shouldSummarize {
-		if err := a.summarizeAndResume(ctx, call, len(t.assistant.ToolCalls()) > 0); err != nil {
-			if restartCancelled(ctx) {
-				return nil, a.stopForRestart(ctx, t, true, true)
-			}
-			return nil, err
-		}
+	if t.stoppedForRestart || (err != nil && restartCancelled(ctx)) {
+		return nil, a.stopForRestart(ctx, t)
+	}
+	if err != nil {
+		return result, err
 	}
 
 	// Retitle after the first reply, except in non-interactive (task)
