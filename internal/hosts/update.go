@@ -35,42 +35,61 @@ const InputQuiet = 30 * time.Second
 
 // Run watches until ctx ends.
 func (w UpdateWatch) Run(ctx context.Context) {
-	var last, pending string
+	u := updater{w: w}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-w.Polls:
-			hash, err := w.Hash()
-			if err != nil {
-				slog.Warn("Failed to read the executable's build ID for updates", "error", err)
-				last = ""
-				continue
-			}
-			switch {
-			case hash == last && hash != w.Running:
-				pending = w.try(ctx, now, hash)
-			case pending != "":
-				pending = ""
-				w.Ready("")
-			}
-			last = hash
+			u.poll(ctx, now)
 		case now := <-w.Checks:
-			if pending != "" {
-				pending = w.try(ctx, now, pending)
+			if u.pending != "" {
+				u.try(ctx, now)
 			}
 		}
 	}
 }
 
-// try restarts the host onto build when it is quiet, and otherwise says
-// the update is ready. It returns the build still waiting, "" once the
-// restart has started.
-func (w UpdateWatch) try(ctx context.Context, now time.Time, build string) string {
-	if w.Busy() || now.Sub(w.LastInput()) < InputQuiet {
-		w.Ready(build)
-		return build
+// updater is what an UpdateWatch has seen of the executable.
+type updater struct {
+	w UpdateWatch
+	// last is the previous poll's build, "" when it couldn't read one.
+	last string
+	// pending is the build waiting for the host to go quiet.
+	pending string
+	// failed is the last build that failed its preflight, never retried.
+	failed string
+}
+
+func (u *updater) poll(ctx context.Context, now time.Time) {
+	hash, err := u.w.Hash()
+	if err != nil {
+		slog.Warn("Failed to read the executable's build ID for updates", "error", err)
+		u.last = ""
+		return
 	}
-	_ = w.Restart(ctx)
-	return ""
+	switch {
+	case hash == u.last && hash != u.w.Running && hash != u.failed:
+		u.pending = hash
+		u.try(ctx, now)
+	case u.pending != "":
+		u.pending = ""
+		u.w.Ready("")
+	}
+	u.last = hash
+}
+
+// try restarts the host onto the pending build when it is quiet, and
+// otherwise says the update is ready.
+func (u *updater) try(ctx context.Context, now time.Time) {
+	if u.w.Busy() || now.Sub(u.w.LastInput()) < InputQuiet {
+		u.w.Ready(u.pending)
+		return
+	}
+	if err := u.w.Restart(ctx); err != nil {
+		slog.Warn("The new build can't restart the host; keeping this one", "build", u.pending, "error", err)
+		u.failed = u.pending
+		u.w.Ready("")
+	}
+	u.pending = ""
 }

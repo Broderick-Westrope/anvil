@@ -208,3 +208,30 @@ func TestAnInstallOverAWaitingUpdateWaitsForPollsToAgreeAgain(t *testing.T) {
 	require.Zero(t, h.restarts)
 	require.Equal(t, []string{"new", ""}, h.readies, "the update half written over is no longer ready")
 }
+
+func TestABuildThatFailsItsPreflightIsNotRetried(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"bad", "bad", "bad", "bad"}, failWith: errors.New("new binary failed its check")}
+
+	updating(t, h, poll(0), poll(time.Minute), check(time.Minute+5*time.Second), poll(2*time.Minute), poll(3*time.Minute))
+
+	require.Equal(t, 1, h.restarts)
+}
+
+func TestABuildThatFailsItsPreflightIsNotShownAsReady(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"bad", "bad", "bad"}, busy: []bool{true, false}, failWith: errors.New("new binary failed its check")}
+
+	updating(t, h, poll(0), poll(time.Minute), check(time.Minute+5*time.Second), poll(2*time.Minute))
+
+	require.Equal(t, []string{"bad", ""}, h.readies)
+}
+
+func TestTheNextInstallAfterAFailedPreflightIsTried(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"bad", "bad", "fixed", "fixed"}, failWith: errors.New("new binary failed its check")}
+
+	updating(t, h, poll(0), poll(time.Minute), poll(2*time.Minute), poll(3*time.Minute))
+
+	require.Equal(t, 2, h.restarts)
+}
