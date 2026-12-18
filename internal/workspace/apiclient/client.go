@@ -23,8 +23,8 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/lineage"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
-	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 )
 
 // maxEvent bounds one event's size; tool results can carry base64 media.
@@ -228,7 +228,7 @@ func Discover(dataDir string, pid int, cwd string) (api.Endpoint, error) {
 	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
 		cwd = resolved
 	}
-	c := chooser{cwd: cwd, ancestors: apiserver.Ancestors(os.Getpid())}
+	c := chooser{cwd: cwd, ancestors: lineage.Ancestors(os.Getpid())}
 	if exe, err := os.Executable(); err == nil {
 		c.executable = exe
 		if resolved, err := filepath.EvalSymlinks(exe); err == nil {

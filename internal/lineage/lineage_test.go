@@ -1,11 +1,11 @@
-package apiserver_test
+package lineage_test
 
 import (
 	"os"
 	"runtime"
 	"testing"
 
-	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
+	"github.com/Broderick-Westrope/anvil/internal/lineage"
 	"github.com/stretchr/testify/require"
 )
 
@@ -15,7 +15,7 @@ func TestAncestorsStartWithTheParentProcess(t *testing.T) {
 		t.Skip("process lineage is read only on macOS and Linux")
 	}
 
-	got := apiserver.Ancestors(os.Getpid())
+	got := lineage.Ancestors(os.Getpid())
 
 	require.NotEmpty(t, got)
 	require.Equal(t, os.Getppid(), got[0])

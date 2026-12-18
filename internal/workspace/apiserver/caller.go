@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
+	"github.com/Broderick-Westrope/anvil/internal/lineage"
 )
 
 // caller is what the server knows about who made a request.
@@ -19,11 +20,6 @@ type caller struct {
 	agent  bool
 	editor bool
 	pid    int
-}
-
-type process struct {
-	pid  int
-	name string
 }
 
 // editorProcesses are the process names of the editors whose extensions
@@ -100,16 +96,16 @@ func (s *Server) classifyConn(c net.Conn) caller {
 	if anvils[pid] {
 		return caller{agent: true, pid: pid}
 	}
-	hasTTY, ancestors, err := processLineage(pid)
+	hasTTY, ancestors, err := lineage.Read(pid)
 	if err != nil {
 		return caller{agent: true, pid: pid}
 	}
 	editor := false
 	for _, a := range ancestors {
-		if anvils[a.pid] {
+		if anvils[a.PID] {
 			return caller{agent: true, pid: pid}
 		}
-		editor = editor || isEditor(a.name)
+		editor = editor || isEditor(a.Name)
 	}
 	if !hasTTY {
 		return caller{agent: true, editor: editor, pid: pid}
@@ -135,18 +131,4 @@ func (s *Server) anvilPIDs() map[int]bool {
 		}
 	}
 	return pids
-}
-
-// Ancestors returns pid's ancestor processes, parent first, or nil when
-// they can't be read. A client uses it to find the host it runs under.
-func Ancestors(pid int) []int {
-	_, ancestors, err := processLineage(pid)
-	if err != nil {
-		return nil
-	}
-	var out []int
-	for _, a := range ancestors {
-		out = append(out, a.pid)
-	}
-	return out
 }
