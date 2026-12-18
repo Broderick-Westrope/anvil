@@ -200,7 +200,7 @@ func TestALocatorReconnectsToTheSameSocketWhileTheHostLockIsHeld(t *testing.T) {
 	runDir := t.TempDir()
 	release, err := hosts.Claim(runDir, "k")
 	require.NoError(t, err)
-	t.Cleanup(release)
+	t.Cleanup(release.Release)
 	starts := newHostStarts(time.Now)
 	script := &scriptedEnsure{starts: starts, ep: api.Endpoint{Socket: "new.sock"}}
 	l := &hostLocator{runDir: runDir, key: "k", socket: "old.sock", ensure: script.ensure, starts: starts}

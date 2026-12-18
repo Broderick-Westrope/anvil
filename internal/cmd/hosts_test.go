@@ -49,7 +49,7 @@ func readyHost(t *testing.T, ep api.Endpoint) api.Endpoint {
 	runDir := apiserver.RunDir(config.GlobalDataDir())
 	release, err := hosts.Claim(runDir, ep.Key)
 	require.NoError(t, err)
-	t.Cleanup(release)
+	t.Cleanup(release.Release)
 	ep.State = api.HostReady
 	require.NoError(t, hosts.WriteEndpoint(runDir, ep))
 	return ep
@@ -164,7 +164,7 @@ func TestHostsListsRunningHostsWithTheirState(t *testing.T) {
 	runDir := apiserver.RunDir(dataDir)
 	release, err := hosts.Claim(runDir, "k1")
 	require.NoError(t, err)
-	t.Cleanup(release)
+	t.Cleanup(release.Release)
 	l, err := apiserver.New(f.Context, f.Workspace, "build-7").ListenHost(dataDir, apiserver.HostOptions{Key: "k1", Executable: "/bin/anvil"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = l.Close() })

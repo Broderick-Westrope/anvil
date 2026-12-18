@@ -171,11 +171,11 @@ func claimHost(cmd *cobra.Command, runDir, exe string) (hostClaim, error) {
 		return hostClaim{}, err
 	}
 	key := hosts.Key(exe, absDataDir(cmd), dir)
-	release, err := hosts.Claim(runDir, key)
+	held, err := hosts.Claim(runDir, key)
 	if err != nil {
 		return hostClaim{}, fmt.Errorf("claim host %s for %s: %w", key, dir, err)
 	}
-	return hostClaim{key: key, dir: dir, release: release}, nil
+	return hostClaim{key: key, dir: dir, release: held.Release}, nil
 }
 
 func claimChiefHost(cmd *cobra.Command, f chiefFlags) (hostClaim, error) {

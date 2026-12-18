@@ -41,7 +41,7 @@ func fakeHost(t *testing.T, runDir, key string, readyAfter time.Duration) func()
 		case <-done:
 		}
 	}()
-	return sync.OnceFunc(func() { close(done); release() })
+	return sync.OnceFunc(func() { close(done); release.Release() })
 }
 
 func TestEnsureReturnsARunningReadyHostWithoutStarting(t *testing.T) {

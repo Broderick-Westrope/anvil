@@ -22,7 +22,7 @@ func TestAHostIsRunningOnlyWhileItHoldsItsLock(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, hosts.Running(runDir, key))
 
-	release()
+	release.Release()
 	require.False(t, hosts.Running(runDir, key))
 }
 
@@ -33,7 +33,7 @@ func TestASecondClaimForTheSameKeyIsRefused(t *testing.T) {
 
 	release, err := hosts.Claim(runDir, key)
 	require.NoError(t, err)
-	defer release()
+	defer release.Release()
 
 	_, err = hosts.Claim(runDir, key)
 	require.ErrorIs(t, err, hosts.ErrRunning)
@@ -66,7 +66,7 @@ func TestAClaimWaitsOutAMomentaryProbe(t *testing.T) {
 	release, err := hosts.Claim(runDir, "k")
 
 	require.NoError(t, err)
-	release()
+	release.Release()
 }
 
 func TestTheChiefHostIsRunningWhileTheChiefLeaseIsHeld(t *testing.T) {

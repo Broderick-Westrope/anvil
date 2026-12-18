@@ -45,7 +45,7 @@ func (r runDir) host(ep api.Endpoint) {
 	r.t.Helper()
 	release, err := hosts.Claim(r.dir, ep.Key)
 	require.NoError(r.t, err)
-	r.t.Cleanup(release)
+	r.t.Cleanup(release.Release)
 	r.staleHost(ep)
 }
 

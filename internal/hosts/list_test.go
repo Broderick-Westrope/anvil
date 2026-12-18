@@ -16,7 +16,7 @@ func TestListReturnsOnlyHostsHoldingTheirLock(t *testing.T) {
 	for _, key := range []string{"b", "a", "copy"} {
 		release, err := hosts.Claim(runDir, key)
 		require.NoError(t, err)
-		t.Cleanup(release)
+		t.Cleanup(release.Release)
 		require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: key, WorkingDir: "/repo/" + key, State: api.HostReady}))
 	}
 	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "stale", WorkingDir: "/repo/stale"}))
