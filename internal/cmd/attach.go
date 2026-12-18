@@ -100,7 +100,7 @@ func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 
 	envWarning := hosts.EnvWarning(ep, os.Environ())
 	finalModel, err := win.run(ctx, model, func(program *tea.Program) {
-		go func() { _ = ws.Stream(context.Background(), hostNotices(program.Send)) }()
+		go func() { _ = ws.Stream(ctx, hostNotices(program.Send)) }()
 		if envWarning != "" {
 			go program.Send(util.InfoMsg{Type: util.InfoTypeWarn, Msg: envWarning, TTL: connectionNoticeTTL})
 		}
