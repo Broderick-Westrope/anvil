@@ -57,7 +57,7 @@ chief session's directory.`,
 			return err
 		}
 		defer claim.release()
-		token, _ := jobstore.StartToken(os.Getpid())
+		token := jobstore.SelfStartToken
 		envDigest := hosts.EnvDigest(os.Environ())
 		dirID, err := hosts.DirID(claim.dir)
 		if err != nil {
