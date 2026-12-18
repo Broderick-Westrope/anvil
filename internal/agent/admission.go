@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"charm.land/fantasy"
@@ -180,6 +181,10 @@ type admission struct {
 	// onClaims hears each change to claimed, after it and never under mu.
 	// It is guarded by mu and may be nil.
 	onClaims func()
+	// draining is set while a restart drains this process: no top-level
+	// work or wake starts, and running turns stop after their step. It's
+	// written under mu, and turns read it without.
+	draining atomic.Bool
 }
 
 // admissionNote is a change for flushNotes: a turn event when turn is
@@ -678,7 +683,7 @@ func (a *admission) admitLocked(ctx context.Context, id string, job submission) 
 		a.mu.Unlock()
 		a.flushNotes()
 	}
-	if a.owners[id] != nil || a.held[id] > 0 || a.nextIndex(id) >= 0 {
+	if a.owners[id] != nil || a.held[id] > 0 || a.nextIndex(id) >= 0 || a.heldByDrain(job) {
 		if job.exclusive {
 			a.mu.Unlock()
 			return admitted{}, fmt.Errorf("admitting submission: %w", ErrSessionBusy)
@@ -753,6 +758,9 @@ func (a *admission) nextIndex(id string) int {
 	uq := a.userQueues[id]
 	paused, dialog := uq != nil && uq.paused, uq != nil && uq.dialogOpen
 	return slices.IndexFunc(a.queues[id], func(job submission) bool {
+		if a.heldByDrain(job) {
+			return false
+		}
 		if !job.isUserPrompt() {
 			return true
 		}
@@ -871,7 +879,7 @@ func (a *admission) claimIdle(ctx context.Context, id string, check func() error
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if a.owners[id] != nil || a.held[id] > 0 {
+	if a.owners[id] != nil || a.held[id] > 0 || a.draining.Load() {
 		return nil, ErrSessionBusy
 	}
 	if err := check(); err != nil {
@@ -1035,4 +1043,18 @@ func (a *admission) cancelAll() {
 		case <-tick.C:
 		}
 	}
+}
+
+// heldByDrain reports whether the drain keeps job from starting: any work
+// but an awaited submission, such as a task call's child run, which its
+// caller's step waits on. The caller holds a.mu.
+func (a *admission) heldByDrain(job submission) bool {
+	return a.draining.Load() && job.done == nil
+}
+
+// startDrain sets the drain flag.
+func (a *admission) startDrain() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.draining.Store(true)
 }
