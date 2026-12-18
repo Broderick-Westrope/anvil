@@ -69,6 +69,9 @@ type attachedRun struct {
 // process's own.
 func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 	debug.SetGCPercent(attachedGCPercent)
+	// Read this binary's build ID now, before an install can replace the
+	// file, so /reload-instance can tell whether the binary on disk changed.
+	go version.BuildID()
 	ctx := cmd.Context()
 	if err := os.Chdir(ep.WorkingDir); err != nil {
 		return fmt.Errorf("change to the host's directory: %w", err)
