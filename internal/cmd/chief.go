@@ -12,7 +12,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
-	"github.com/Broderick-Westrope/anvil/internal/lock"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 )
 
@@ -45,13 +45,9 @@ type chiefLease struct {
 // takeChiefLease takes the chief lease in dataDir, or fails with
 // errChiefRunning naming the holder.
 func takeChiefLease(dataDir string) (*chiefLease, error) {
-	lockPath := hosts.ChiefLock(dataDir)
 	holderPath := filepath.Join(dataDir, "chief.json")
-	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
-		return nil, fmt.Errorf("create locks dir: %w", err)
-	}
-	release, err := lock.TryFile(lockPath)
-	if errors.Is(err, lock.ErrContended) {
+	release, err := hosts.Claim(apiserver.RunDir(dataDir), hosts.ChiefKey)
+	if errors.Is(err, hosts.ErrRunning) {
 		return nil, chiefRunning(holderPath)
 	}
 	if err != nil {

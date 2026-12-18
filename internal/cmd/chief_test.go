@@ -9,6 +9,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/stretchr/testify/require"
 )
 
@@ -267,4 +268,33 @@ func TestRunRefusesChief(t *testing.T) {
 
 	err := runCmd.RunE(runCmd, []string{"hello"})
 	require.EqualError(t, err, "anvil run can't be the chief; start it with anvil --chief")
+}
+
+func TestTheChiefLeaseIsTakenWhileClientsProbeIt(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	runDir := filepath.Join(dataDir, "run")
+	stop := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				hosts.Running(runDir, hosts.ChiefKey)
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-stopped
+	}()
+
+	for range 20 {
+		lease, err := takeChiefLease(dataDir)
+		require.NoError(t, err)
+		lease.release()
+	}
 }
