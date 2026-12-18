@@ -145,4 +145,9 @@ func init() {
 	serveCmd.Flags().Bool("fresh", false, "With --chief, start a new chief session")
 	serveCmd.Flags().String("herdr-pane", "", "The herdr pane of the client starting the chief host, recorded as the chief's holder")
 	_ = serveCmd.Flags().MarkHidden("herdr-pane")
+	// The flag's presence makes the host start at the configured yolo
+	// default, as a window does; resolveYoloLevel gives commands without
+	// it yolo off.
+	serveCmd.Flags().StringP("yolo", "y", "", "Permission bypass level for the host: --yolo (standard), --yolo=full, or --yolo=false; overrides the yolo config default")
+	serveCmd.Flags().Lookup("yolo").NoOptDefVal = "true"
 }
