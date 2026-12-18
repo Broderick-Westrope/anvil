@@ -198,3 +198,13 @@ func TestAQuietCheckWithNoUpdateWaitingDoesNotRestart(t *testing.T) {
 
 	require.Zero(t, h.restarts)
 }
+
+func TestAnInstallOverAWaitingUpdateWaitsForPollsToAgreeAgain(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"new", "new", "newer-part"}, busy: []bool{true, false}}
+
+	updating(t, h, poll(0), poll(time.Minute), poll(2*time.Minute), check(2*time.Minute+5*time.Second))
+
+	require.Zero(t, h.restarts)
+	require.Equal(t, []string{"new", ""}, h.readies, "the update half written over is no longer ready")
+}

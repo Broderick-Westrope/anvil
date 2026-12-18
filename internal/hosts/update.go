@@ -47,8 +47,12 @@ func (w UpdateWatch) Run(ctx context.Context) {
 				last = ""
 				continue
 			}
-			if hash == last && hash != w.Running {
+			switch {
+			case hash == last && hash != w.Running:
 				pending = w.try(ctx, now, hash)
+			case pending != "":
+				pending = ""
+				w.Ready("")
 			}
 			last = hash
 		case now := <-w.Checks:
