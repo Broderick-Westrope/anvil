@@ -19,6 +19,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
+	"github.com/Broderick-Westrope/anvil/internal/update"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
@@ -34,6 +35,9 @@ type liveState struct {
 	lsp         map[string]api.LSPState
 	mcp         map[string]api.MCPChanged
 	summarizing map[string]bool
+	// toldReady and toldRelease are the update news the TUI was last
+	// told: the ready update's build and jobs, and the newer release.
+	toldReady, toldRelease string
 }
 
 func newLiveState() liveState {
@@ -107,7 +111,7 @@ func (w *Workspace) applyLive(ev api.Event) ([]tea.Msg, bool) {
 			return nil, true
 		}
 		l.instance = inst
-		return []tea.Msg{instanceChanged()}, true
+		return append([]tea.Msg{instanceChanged()}, l.updateNews(w.info.Version)...), true
 	case api.EventBackgroundTaskChanged:
 		var t api.BackgroundTask
 		if json.Unmarshal(ev.Data, &t) == nil {
@@ -439,4 +443,41 @@ func (w *Workspace) HostReload(ctx context.Context) error {
 // HostReload, and the host drains itself.
 func (w *Workspace) AgentDrain(context.Context) (func(), error) {
 	return func() {}, errors.New("an attached window restarts its host rather than draining")
+}
+
+// HostUpdateReady says the host has a newer binary installed, waiting
+// for a restart that would kill Ready's jobs; a nil Ready withdraws it.
+type HostUpdateReady struct {
+	Ready *api.UpdateReady
+}
+
+// updateNews returns the update news in the instance that the TUI hasn't
+// been told: an update ready or withdrawn, or a newer release of the
+// host's hostVersion.
+func (l *liveState) updateNews(hostVersion string) []tea.Msg {
+	var out []tea.Msg
+	ready := l.instance.UpdateReady
+	if key := updateReadyKey(ready); key != l.toldReady {
+		l.toldReady = key
+		out = append(out, HostUpdateReady{Ready: ready})
+	}
+	if r := l.instance.UpdateAvailable; r != nil && r.Version != l.toldRelease {
+		l.toldRelease = r.Version
+		info := update.Info{Current: hostVersion, Latest: r.Version}
+		out = append(out, app.UpdateAvailableMsg{CurrentVersion: hostVersion, LatestVersion: r.Version, IsDevelopment: info.IsDevelopment()})
+	}
+	return out
+}
+
+// updateReadyKey identifies a ready update by its build and the jobs it
+// would kill, "" for none.
+func updateReadyKey(r *api.UpdateReady) string {
+	if r == nil {
+		return ""
+	}
+	ids := []string{r.BuildID}
+	for _, j := range r.Jobs {
+		ids = append(ids, j.ID)
+	}
+	return strings.Join(ids, "\x00")
 }

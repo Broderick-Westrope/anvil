@@ -289,10 +289,10 @@ func (w *Workspace) Stream(ctx context.Context, send func(tea.Msg)) error {
 func (w *Workspace) apply(ctx context.Context, ev api.Event) []tea.Msg {
 	switch ev.Type {
 	case api.EventSnapshot:
-		w.applySnapshot(ev)
+		news := w.applySnapshot(ev)
 		// The TUI read MCP and LSP state when it started, before any
 		// snapshot; tell it to read them again.
-		return []tea.Msg{mcpStateChanged(""), pubsub.Event[app.LSPEvent]{Type: pubsub.UpdatedEvent}}
+		return append([]tea.Msg{mcpStateChanged(""), pubsub.Event[app.LSPEvent]{Type: pubsub.UpdatedEvent}}, news...)
 	case api.EventResync:
 		// The snapshot that follows replaces the store's state.
 		return nil
@@ -398,10 +398,12 @@ func eventType(t string) pubsub.EventType {
 	return pubsub.UpdatedEvent
 }
 
-func (w *Workspace) applySnapshot(ev api.Event) {
+// applySnapshot applies a snapshot and returns the update news it
+// carries.
+func (w *Workspace) applySnapshot(ev api.Event) []tea.Msg {
 	var snap api.Snapshot
 	if json.Unmarshal(ev.Data, &snap) != nil {
-		return
+		return nil
 	}
 	for _, s := range snap.Scopes {
 		if s.Config != nil {
@@ -452,6 +454,7 @@ func (w *Workspace) applySnapshot(ev api.Event) {
 		}
 	}
 	w.forgetAckedSteers()
+	return w.live.updateNews(w.info.Version)
 }
 
 // setBusy keeps a session's busy state. The caller holds w.mu.
