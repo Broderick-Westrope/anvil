@@ -99,9 +99,13 @@ func (w *Workspace) applyLive(ev api.Event) ([]tea.Msg, bool) {
 	l := &w.live
 	switch ev.Type {
 	case api.EventInstanceChanged:
-		if json.Unmarshal(ev.Data, &l.instance) != nil {
+		// Decoded fresh: decoding into the held state would keep fields
+		// the new copy omits, such as the last model's reasoning effort.
+		var inst api.InstanceState
+		if json.Unmarshal(ev.Data, &inst) != nil {
 			return nil, true
 		}
+		l.instance = inst
 		return []tea.Msg{instanceChanged()}, true
 	case api.EventBackgroundTaskChanged:
 		var t api.BackgroundTask

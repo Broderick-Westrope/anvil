@@ -254,3 +254,25 @@ func TestConfigAndInstanceChangesTellTheTUIToRedraw(t *testing.T) {
 		})
 	}
 }
+
+// Each instance.changed replaces the held instance: a field the new copy
+// omits, like the last model's reasoning effort, must not survive it.
+func TestAnInstanceChangeReplacesTheModelWhole(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	stream(t, w)
+	f.publish(t, api.ScopeGlobal, api.EventInstanceChanged, api.InstanceState{Ready: true, Model: &api.AgentModel{
+		Selected: api.SelectedModel{Model: "opus", Provider: "anthropic", ReasoningEffort: "medium"},
+		Catwalk:  api.Model{ID: "opus", CanReason: true, ReasoningLevels: []string{"low", "medium", "high"}},
+	}})
+	f.publish(t, api.ScopeGlobal, api.EventInstanceChanged, api.InstanceState{Ready: true, Model: &api.AgentModel{
+		Selected: api.SelectedModel{Model: "haiku", Provider: "anthropic"},
+		Catwalk:  api.Model{ID: "haiku", CanReason: true},
+	}})
+
+	require.Eventually(t, func() bool { return w.AgentModel().ModelCfg.Model == "haiku" }, 5*time.Second, 10*time.Millisecond)
+	got := w.AgentModel()
+	require.Empty(t, got.ModelCfg.ReasoningEffort)
+	require.Empty(t, got.CatwalkCfg.ReasoningLevels)
+}
