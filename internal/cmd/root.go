@@ -110,6 +110,10 @@ anvil --chief --fresh
 anvil --chief --cwd /path/to/dir
   `,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// First, before finding or starting a host, so an install meanwhile
+		// isn't taken for this window's build when /reload-instance or a
+		// host's restart asks whether the binary on disk changed.
+		version.PinExecutable()
 		sessionID, _ := cmd.Flags().GetString("session")
 		continueLast, _ := cmd.Flags().GetBool("continue")
 		there, _ := cmd.Flags().GetBool("there")

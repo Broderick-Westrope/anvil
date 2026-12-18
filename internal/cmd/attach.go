@@ -34,6 +34,7 @@ anvil api would pick. The host does the work; this TUI shows it and sends
 what you type, and several attached TUIs can share one host.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
+		version.PinExecutable()
 		pid, _ := cmd.Flags().GetInt("pid")
 		attachAny, _ := cmd.Flags().GetBool("attach-any")
 		sessionID, _ := cmd.Flags().GetString("session")
@@ -71,9 +72,6 @@ type attachedRun struct {
 // process's own.
 func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 	debug.SetGCPercent(attachedGCPercent)
-	// Before an install can replace the file, so /reload-instance can tell
-	// whether the binary on disk changed.
-	version.PinExecutable()
 	ctx := cmd.Context()
 	if err := os.Chdir(ep.WorkingDir); err != nil {
 		return fmt.Errorf("change to the host's directory: %w", err)
