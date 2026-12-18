@@ -1,0 +1,68 @@
+-- name: InsertResumeMarker :exec
+INSERT INTO resume_markers (
+    instance_id,
+    pid,
+    start_token,
+    session_id,
+    turn_id,
+    assistant_message_id,
+    leaf_message_id,
+    call_id,
+    last_step_finished,
+    due_to_compact,
+    agent_type,
+    provider,
+    model,
+    wake,
+    harness_prompt,
+    user_turn,
+    unwatched,
+    continues_user_turn,
+    created_at
+) VALUES (
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+);
+
+-- name: ListResumeMarkers :many
+SELECT *
+FROM resume_markers
+WHERE instance_id = ?
+ORDER BY id;
+
+-- name: AttemptResumeMarker :one
+UPDATE resume_markers
+SET attempts = attempts + 1
+WHERE id = ?
+RETURNING attempts;
+
+-- name: DeleteResumeMarker :exec
+DELETE FROM resume_markers
+WHERE id = ?;
+
+-- name: HasCallResumeMarker :one
+SELECT EXISTS (
+    SELECT 1 FROM resume_markers WHERE call_id = sqlc.arg(call_id)
+);
+
+-- name: InsertRestartCarry :exec
+INSERT INTO restart_carry (
+    instance_id,
+    pid,
+    start_token,
+    session_id,
+    kind,
+    payload,
+    created_at
+) VALUES (
+    ?, ?, ?, ?, ?, ?, ?
+);
+
+-- name: ListRestartCarry :many
+SELECT *
+FROM restart_carry
+WHERE instance_id = ? AND kind = ?
+ORDER BY id;
+
+-- name: DeleteRestartCarry :exec
+DELETE FROM restart_carry
+WHERE id = ?;

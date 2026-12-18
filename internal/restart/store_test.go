@@ -1,0 +1,133 @@
+package restart_test
+
+import (
+	"os"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/db"
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
+	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
+	"github.com/Broderick-Westrope/anvil/internal/testutil/dbtest"
+)
+
+func newStore(t *testing.T) *restart.Store {
+	t.Helper()
+	dataDir := dbtest.DataDir(t)
+	conn, err := db.Connect(t.Context(), dataDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Release(dataDir)) })
+	return restart.NewStore(db.New(conn))
+}
+
+func owner(instanceID string) jobstore.Runner {
+	return jobstore.Runner{InstanceID: instanceID, PID: os.Getpid(), StartToken: jobstore.SelfStartToken}
+}
+
+func TestMarkersRoundTripPerInstance(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	ctx := t.Context()
+	want := restart.Marker{
+		Owner: owner("inst-a"), SessionID: "s1", TurnID: "e1.t3", AssistantMessageID: "m1", LeafMessageID: "m2",
+		CallID: "m0$$call", LastStepFinished: true, DueToCompact: true, AgentType: "orchestrator",
+		Provider: "anthropic", Model: "claude", Wake: true, HarnessPrompt: true, UserTurn: true,
+		Unwatched: true, ContinuesUserTurn: true,
+	}
+	require.NoError(t, s.SaveMarker(ctx, want))
+	require.NoError(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst-b"), SessionID: "s2"}))
+
+	got, err := s.Markers(ctx, "inst-a")
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.NotZero(t, got[0].ID)
+	want.ID = got[0].ID
+	require.Equal(t, want, got[0])
+}
+
+func TestAttemptCountsEachResumeTry(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	ctx := t.Context()
+	require.NoError(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst"), SessionID: "s1"}))
+	markers, err := s.Markers(ctx, "inst")
+	require.NoError(t, err)
+
+	for want := 1; want <= 3; want++ {
+		n, err := s.Attempt(ctx, markers[0].ID)
+		require.NoError(t, err)
+		require.Equal(t, want, n)
+	}
+	require.NoError(t, s.DeleteMarker(ctx, markers[0].ID))
+	markers, err = s.Markers(ctx, "inst")
+	require.NoError(t, err)
+	require.Empty(t, markers)
+}
+
+func TestHasCallMarker(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	ctx := t.Context()
+	require.NoError(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst"), SessionID: "child", CallID: "m$$c1"}))
+
+	has, err := s.HasCallMarker(ctx, "m$$c1")
+	require.NoError(t, err)
+	require.True(t, has)
+	has, err = s.HasCallMarker(ctx, "m$$c2")
+	require.NoError(t, err)
+	require.False(t, has)
+}
+
+func TestCarriedPromptsKeepTheirOrderAndInput(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	ctx := t.Context()
+	first := restart.Prompt{
+		SessionID: "s1", Prompt: "<skill>x</skill> one", Text: "/x one", Skills: []string{"go-style"},
+		Attachments: []message.Attachment{{FilePath: "/tmp/a.txt", FileName: "a.txt", MimeType: "text/plain", Content: []byte("hi")}},
+	}
+	second := restart.Prompt{SessionID: "s1", Prompt: "two", Text: "two"}
+	require.NoError(t, s.CarryPrompts(ctx, owner("inst"), []restart.Prompt{first}))
+	require.NoError(t, s.CarryPrompts(ctx, owner("inst"), []restart.Prompt{second}))
+	require.NoError(t, s.CarryPrompts(ctx, owner("other"), []restart.Prompt{{SessionID: "s9", Prompt: "theirs"}}))
+
+	got, err := s.Prompts(ctx, "inst")
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	first.ID, second.ID = got[0].ID, got[1].ID
+	require.Equal(t, []restart.Prompt{first, second}, got)
+
+	require.NoError(t, s.DeleteCarried(ctx, got[0].ID))
+	got, err = s.Prompts(ctx, "inst")
+	require.NoError(t, err)
+	require.Equal(t, []restart.Prompt{second}, got)
+}
+
+func TestCarriedSteersAndGrantsAreTakenOnce(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	ctx := t.Context()
+	steers := restart.Steers{RootSessionID: "root", SessionID: "child", Steers: []string{"use v2"}, Reason: "stopped", Client: "local"}
+	grants := restart.Grants{SessionID: "s1", AutoApprove: true, Rules: []config.PermissionRule{
+		{ToolPattern: "bash", SubRules: []config.PermissionSubRule{{InputPattern: "git *", Action: config.PermissionAllow}}},
+	}}
+	require.NoError(t, s.CarrySteers(ctx, owner("inst"), []restart.Steers{steers}))
+	require.NoError(t, s.CarryGrants(ctx, owner("inst"), []restart.Grants{grants}))
+
+	gotSteers, err := s.TakeSteers(ctx, "inst")
+	require.NoError(t, err)
+	require.Equal(t, []restart.Steers{steers}, gotSteers)
+	gotGrants, err := s.TakeGrants(ctx, "inst")
+	require.NoError(t, err)
+	require.Equal(t, []restart.Grants{grants}, gotGrants)
+
+	gotSteers, err = s.TakeSteers(ctx, "inst")
+	require.NoError(t, err)
+	require.Empty(t, gotSteers)
+	gotGrants, err = s.TakeGrants(ctx, "inst")
+	require.NoError(t, err)
+	require.Empty(t, gotGrants)
+}

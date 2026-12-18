@@ -12,6 +12,7 @@ import (
 type Querier interface {
 	AddSessionCost(ctx context.Context, arg AddSessionCostParams) (int64, error)
 	AddSubagentCallCost(ctx context.Context, arg AddSubagentCallCostParams) error
+	AttemptResumeMarker(ctx context.Context, id int64) (int64, error)
 	// An empty chief_verdict is a person's answer, which leaves the chief's
 	// verdict alone; otherwise only the chief's first action sets it.
 	BeginAnswer(ctx context.Context, arg BeginAnswerParams) (int64, error)
@@ -38,6 +39,8 @@ type Querier interface {
 	DeleteMCPOAuthToken(ctx context.Context, serverName string) error
 	DeleteMessage(ctx context.Context, id string) error
 	DeletePermissionDecisionsBefore(ctx context.Context, createdAt int64) error
+	DeleteRestartCarry(ctx context.Context, id int64) error
+	DeleteResumeMarker(ctx context.Context, id int64) error
 	DeleteSession(ctx context.Context, id string) error
 	DeleteSessionMessages(ctx context.Context, sessionID string) error
 	DeleteSessionRunner(ctx context.Context, arg DeleteSessionRunnerParams) error
@@ -65,8 +68,11 @@ type Querier interface {
 	GetSubagent(ctx context.Context, sessionID string) (Subagent, error)
 	GetSubagentByHandle(ctx context.Context, arg GetSubagentByHandleParams) (Subagent, error)
 	GetSubagentCall(ctx context.Context, id string) (SubagentCall, error)
+	HasCallResumeMarker(ctx context.Context, callID string) (int64, error)
 	HoldQuestionWake(ctx context.Context, arg HoldQuestionWakeParams) error
 	InsertPermissionDecision(ctx context.Context, arg InsertPermissionDecisionParams) error
+	InsertRestartCarry(ctx context.Context, arg InsertRestartCarryParams) error
+	InsertResumeMarker(ctx context.Context, arg InsertResumeMarkerParams) error
 	InsertSessionRunner(ctx context.Context, arg InsertSessionRunnerParams) (int64, error)
 	InsertStepUsage(ctx context.Context, arg InsertStepUsageParams) error
 	LastQuestionID(ctx context.Context, leadSessionID string) (int64, error)
@@ -88,6 +94,8 @@ type Querier interface {
 	ListPermissionDecisionsSince(ctx context.Context, createdAt int64) ([]PermissionDecision, error)
 	ListPinnedSessions(ctx context.Context) ([]Session, error)
 	ListQuestions(ctx context.Context, arg ListQuestionsParams) ([]ListQuestionsRow, error)
+	ListRestartCarry(ctx context.Context, arg ListRestartCarryParams) ([]RestartCarry, error)
+	ListResumeMarkers(ctx context.Context, instanceID string) ([]ResumeMarker, error)
 	ListRunningBackgroundJobs(ctx context.Context) ([]BackgroundJob, error)
 	ListSessionReadFiles(ctx context.Context, sessionID string) ([]ReadFile, error)
 	ListSessionsByWorkingDir(ctx context.Context, workingDir string) ([]Session, error)

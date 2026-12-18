@@ -30,6 +30,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.addSubagentCallCostStmt, err = db.PrepareContext(ctx, addSubagentCallCost); err != nil {
 		return nil, fmt.Errorf("error preparing query AddSubagentCallCost: %w", err)
 	}
+	if q.attemptResumeMarkerStmt, err = db.PrepareContext(ctx, attemptResumeMarker); err != nil {
+		return nil, fmt.Errorf("error preparing query AttemptResumeMarker: %w", err)
+	}
 	if q.beginAnswerStmt, err = db.PrepareContext(ctx, beginAnswer); err != nil {
 		return nil, fmt.Errorf("error preparing query BeginAnswer: %w", err)
 	}
@@ -98,6 +101,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.deletePermissionDecisionsBeforeStmt, err = db.PrepareContext(ctx, deletePermissionDecisionsBefore); err != nil {
 		return nil, fmt.Errorf("error preparing query DeletePermissionDecisionsBefore: %w", err)
+	}
+	if q.deleteRestartCarryStmt, err = db.PrepareContext(ctx, deleteRestartCarry); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteRestartCarry: %w", err)
+	}
+	if q.deleteResumeMarkerStmt, err = db.PrepareContext(ctx, deleteResumeMarker); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteResumeMarker: %w", err)
 	}
 	if q.deleteSessionStmt, err = db.PrepareContext(ctx, deleteSession); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteSession: %w", err)
@@ -180,11 +189,20 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getSubagentCallStmt, err = db.PrepareContext(ctx, getSubagentCall); err != nil {
 		return nil, fmt.Errorf("error preparing query GetSubagentCall: %w", err)
 	}
+	if q.hasCallResumeMarkerStmt, err = db.PrepareContext(ctx, hasCallResumeMarker); err != nil {
+		return nil, fmt.Errorf("error preparing query HasCallResumeMarker: %w", err)
+	}
 	if q.holdQuestionWakeStmt, err = db.PrepareContext(ctx, holdQuestionWake); err != nil {
 		return nil, fmt.Errorf("error preparing query HoldQuestionWake: %w", err)
 	}
 	if q.insertPermissionDecisionStmt, err = db.PrepareContext(ctx, insertPermissionDecision); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertPermissionDecision: %w", err)
+	}
+	if q.insertRestartCarryStmt, err = db.PrepareContext(ctx, insertRestartCarry); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertRestartCarry: %w", err)
+	}
+	if q.insertResumeMarkerStmt, err = db.PrepareContext(ctx, insertResumeMarker); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertResumeMarker: %w", err)
 	}
 	if q.insertSessionRunnerStmt, err = db.PrepareContext(ctx, insertSessionRunner); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertSessionRunner: %w", err)
@@ -248,6 +266,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listQuestionsStmt, err = db.PrepareContext(ctx, listQuestions); err != nil {
 		return nil, fmt.Errorf("error preparing query ListQuestions: %w", err)
+	}
+	if q.listRestartCarryStmt, err = db.PrepareContext(ctx, listRestartCarry); err != nil {
+		return nil, fmt.Errorf("error preparing query ListRestartCarry: %w", err)
+	}
+	if q.listResumeMarkersStmt, err = db.PrepareContext(ctx, listResumeMarkers); err != nil {
+		return nil, fmt.Errorf("error preparing query ListResumeMarkers: %w", err)
 	}
 	if q.listRunningBackgroundJobsStmt, err = db.PrepareContext(ctx, listRunningBackgroundJobs); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRunningBackgroundJobs: %w", err)
@@ -366,6 +390,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing addSubagentCallCostStmt: %w", cerr)
 		}
 	}
+	if q.attemptResumeMarkerStmt != nil {
+		if cerr := q.attemptResumeMarkerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing attemptResumeMarkerStmt: %w", cerr)
+		}
+	}
 	if q.beginAnswerStmt != nil {
 		if cerr := q.beginAnswerStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing beginAnswerStmt: %w", cerr)
@@ -479,6 +508,16 @@ func (q *Queries) Close() error {
 	if q.deletePermissionDecisionsBeforeStmt != nil {
 		if cerr := q.deletePermissionDecisionsBeforeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deletePermissionDecisionsBeforeStmt: %w", cerr)
+		}
+	}
+	if q.deleteRestartCarryStmt != nil {
+		if cerr := q.deleteRestartCarryStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteRestartCarryStmt: %w", cerr)
+		}
+	}
+	if q.deleteResumeMarkerStmt != nil {
+		if cerr := q.deleteResumeMarkerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteResumeMarkerStmt: %w", cerr)
 		}
 	}
 	if q.deleteSessionStmt != nil {
@@ -616,6 +655,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getSubagentCallStmt: %w", cerr)
 		}
 	}
+	if q.hasCallResumeMarkerStmt != nil {
+		if cerr := q.hasCallResumeMarkerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing hasCallResumeMarkerStmt: %w", cerr)
+		}
+	}
 	if q.holdQuestionWakeStmt != nil {
 		if cerr := q.holdQuestionWakeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing holdQuestionWakeStmt: %w", cerr)
@@ -624,6 +668,16 @@ func (q *Queries) Close() error {
 	if q.insertPermissionDecisionStmt != nil {
 		if cerr := q.insertPermissionDecisionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing insertPermissionDecisionStmt: %w", cerr)
+		}
+	}
+	if q.insertRestartCarryStmt != nil {
+		if cerr := q.insertRestartCarryStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertRestartCarryStmt: %w", cerr)
+		}
+	}
+	if q.insertResumeMarkerStmt != nil {
+		if cerr := q.insertResumeMarkerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertResumeMarkerStmt: %w", cerr)
 		}
 	}
 	if q.insertSessionRunnerStmt != nil {
@@ -729,6 +783,16 @@ func (q *Queries) Close() error {
 	if q.listQuestionsStmt != nil {
 		if cerr := q.listQuestionsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listQuestionsStmt: %w", cerr)
+		}
+	}
+	if q.listRestartCarryStmt != nil {
+		if cerr := q.listRestartCarryStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listRestartCarryStmt: %w", cerr)
+		}
+	}
+	if q.listResumeMarkersStmt != nil {
+		if cerr := q.listResumeMarkersStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listResumeMarkersStmt: %w", cerr)
 		}
 	}
 	if q.listRunningBackgroundJobsStmt != nil {
@@ -942,6 +1006,7 @@ type Queries struct {
 	tx                                          *sql.Tx
 	addSessionCostStmt                          *sql.Stmt
 	addSubagentCallCostStmt                     *sql.Stmt
+	attemptResumeMarkerStmt                     *sql.Stmt
 	beginAnswerStmt                             *sql.Stmt
 	claimBackgroundJobEventsStmt                *sql.Stmt
 	claimQuestionNoticeStmt                     *sql.Stmt
@@ -965,6 +1030,8 @@ type Queries struct {
 	deleteMCPOAuthTokenStmt                     *sql.Stmt
 	deleteMessageStmt                           *sql.Stmt
 	deletePermissionDecisionsBeforeStmt         *sql.Stmt
+	deleteRestartCarryStmt                      *sql.Stmt
+	deleteResumeMarkerStmt                      *sql.Stmt
 	deleteSessionStmt                           *sql.Stmt
 	deleteSessionMessagesStmt                   *sql.Stmt
 	deleteSessionRunnerStmt                     *sql.Stmt
@@ -992,8 +1059,11 @@ type Queries struct {
 	getSubagentStmt                             *sql.Stmt
 	getSubagentByHandleStmt                     *sql.Stmt
 	getSubagentCallStmt                         *sql.Stmt
+	hasCallResumeMarkerStmt                     *sql.Stmt
 	holdQuestionWakeStmt                        *sql.Stmt
 	insertPermissionDecisionStmt                *sql.Stmt
+	insertRestartCarryStmt                      *sql.Stmt
+	insertResumeMarkerStmt                      *sql.Stmt
 	insertSessionRunnerStmt                     *sql.Stmt
 	insertStepUsageStmt                         *sql.Stmt
 	lastQuestionIDStmt                          *sql.Stmt
@@ -1015,6 +1085,8 @@ type Queries struct {
 	listPermissionDecisionsSinceStmt            *sql.Stmt
 	listPinnedSessionsStmt                      *sql.Stmt
 	listQuestionsStmt                           *sql.Stmt
+	listRestartCarryStmt                        *sql.Stmt
+	listResumeMarkersStmt                       *sql.Stmt
 	listRunningBackgroundJobsStmt               *sql.Stmt
 	listSessionReadFilesStmt                    *sql.Stmt
 	listSessionsByWorkingDirStmt                *sql.Stmt
@@ -1057,6 +1129,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		tx:                           tx,
 		addSessionCostStmt:           q.addSessionCostStmt,
 		addSubagentCallCostStmt:      q.addSubagentCallCostStmt,
+		attemptResumeMarkerStmt:      q.attemptResumeMarkerStmt,
 		beginAnswerStmt:              q.beginAnswerStmt,
 		claimBackgroundJobEventsStmt: q.claimBackgroundJobEventsStmt,
 		claimQuestionNoticeStmt:      q.claimQuestionNoticeStmt,
@@ -1080,6 +1153,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteMCPOAuthTokenStmt:                     q.deleteMCPOAuthTokenStmt,
 		deleteMessageStmt:                           q.deleteMessageStmt,
 		deletePermissionDecisionsBeforeStmt:         q.deletePermissionDecisionsBeforeStmt,
+		deleteRestartCarryStmt:                      q.deleteRestartCarryStmt,
+		deleteResumeMarkerStmt:                      q.deleteResumeMarkerStmt,
 		deleteSessionStmt:                           q.deleteSessionStmt,
 		deleteSessionMessagesStmt:                   q.deleteSessionMessagesStmt,
 		deleteSessionRunnerStmt:                     q.deleteSessionRunnerStmt,
@@ -1107,8 +1182,11 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getSubagentStmt:                             q.getSubagentStmt,
 		getSubagentByHandleStmt:                     q.getSubagentByHandleStmt,
 		getSubagentCallStmt:                         q.getSubagentCallStmt,
+		hasCallResumeMarkerStmt:                     q.hasCallResumeMarkerStmt,
 		holdQuestionWakeStmt:                        q.holdQuestionWakeStmt,
 		insertPermissionDecisionStmt:                q.insertPermissionDecisionStmt,
+		insertRestartCarryStmt:                      q.insertRestartCarryStmt,
+		insertResumeMarkerStmt:                      q.insertResumeMarkerStmt,
 		insertSessionRunnerStmt:                     q.insertSessionRunnerStmt,
 		insertStepUsageStmt:                         q.insertStepUsageStmt,
 		lastQuestionIDStmt:                          q.lastQuestionIDStmt,
@@ -1130,6 +1208,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listPermissionDecisionsSinceStmt:            q.listPermissionDecisionsSinceStmt,
 		listPinnedSessionsStmt:                      q.listPinnedSessionsStmt,
 		listQuestionsStmt:                           q.listQuestionsStmt,
+		listRestartCarryStmt:                        q.listRestartCarryStmt,
+		listResumeMarkersStmt:                       q.listResumeMarkersStmt,
 		listRunningBackgroundJobsStmt:               q.listRunningBackgroundJobsStmt,
 		listSessionReadFilesStmt:                    q.listSessionReadFilesStmt,
 		listSessionsByWorkingDirStmt:                q.listSessionsByWorkingDirStmt,
