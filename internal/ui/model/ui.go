@@ -1140,6 +1140,10 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.lspStates = m.com.Workspace.LSPGetStates()
 	case pubsub.Event[workspace.CommandsChanged]:
 		cmds = append(cmds, m.loadCustomCommands(), m.loadMCPrompts)
+	case pubsub.Event[workspace.InstanceChanged]:
+		// The views read config and the model as they render; the pills
+		// are rendered ahead.
+		m.renderPills()
 	case skillsLoadedMsg:
 		m.skillStates = msg.catalog.States
 		m.builtinSkills = msg.catalog.Builtin

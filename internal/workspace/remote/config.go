@@ -17,6 +17,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/oauth"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
@@ -62,10 +63,17 @@ func (w *Workspace) setConfig(c api.Config) {
 
 func (w *Workspace) applyConfig(ev api.Event) []tea.Msg {
 	var c api.Config
-	if json.Unmarshal(ev.Data, &c) == nil {
-		w.setConfig(c)
+	if json.Unmarshal(ev.Data, &c) != nil {
+		return nil
 	}
-	return nil
+	w.setConfig(c)
+	return []tea.Msg{instanceChanged()}
+}
+
+// instanceChanged tells the TUI to redraw what it shows of config and the
+// instance.
+func instanceChanged() tea.Msg {
+	return pubsub.Event[workspace.InstanceChanged]{Type: pubsub.UpdatedEvent}
 }
 
 func attachedConfig(c api.Config) *config.Config {

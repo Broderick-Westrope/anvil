@@ -99,8 +99,10 @@ func (w *Workspace) applyLive(ev api.Event) ([]tea.Msg, bool) {
 	l := &w.live
 	switch ev.Type {
 	case api.EventInstanceChanged:
-		_ = json.Unmarshal(ev.Data, &l.instance)
-		return nil, true
+		if json.Unmarshal(ev.Data, &l.instance) != nil {
+			return nil, true
+		}
+		return []tea.Msg{instanceChanged()}, true
 	case api.EventBackgroundTaskChanged:
 		var t api.BackgroundTask
 		if json.Unmarshal(ev.Data, &t) == nil {

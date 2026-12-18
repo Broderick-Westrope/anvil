@@ -70,6 +70,11 @@ const (
 // it reloads them.
 type CommandsChanged struct{}
 
+// InstanceChanged tells the TUI that config or instance state (such as
+// the agent's model) changed somewhere other than its own Update, so it
+// redraws what it shows of them.
+type InstanceChanged struct{}
+
 // LSPEvent represents an LSP event forwarded to the TUI.
 type LSPEvent struct {
 	Type            LSPEventType

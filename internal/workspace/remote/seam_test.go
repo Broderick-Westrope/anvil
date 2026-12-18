@@ -225,3 +225,32 @@ func TestASnapshotNudgesTheTUIToRereadMCPAndLSP(t *testing.T) {
 		return mcpNudged && lspNudged
 	}, 5*time.Second, 10*time.Millisecond)
 }
+
+// A model chosen in the serving window arrives as config and instance
+// state; the attached TUI is told to redraw so its header shows it.
+func TestConfigAndInstanceChangesTellTheTUIToRedraw(t *testing.T) {
+	t.Parallel()
+	for _, typ := range []string{api.EventConfigChanged, api.EventInstanceChanged} {
+		t.Run(typ, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeServer(t)
+			w := attach(t, f)
+			msgs := stream(t, w)
+			var data any = api.Config{}
+			if typ == api.EventInstanceChanged {
+				data = api.InstanceState{Ready: true, Model: &api.AgentModel{Selected: api.SelectedModel{Model: "claude-haiku-5-5", Provider: "anthropic"}}}
+			}
+
+			f.publish(t, api.ScopeGlobal, typ, data)
+
+			require.Eventually(t, func() bool {
+				for _, m := range drain(msgs) {
+					if _, ok := m.(pubsub.Event[workspace.InstanceChanged]); ok {
+						return true
+					}
+				}
+				return false
+			}, 5*time.Second, 10*time.Millisecond)
+		})
+	}
+}
