@@ -4,8 +4,8 @@ import (
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/message"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 )
 

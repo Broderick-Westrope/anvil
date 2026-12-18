@@ -53,7 +53,7 @@ type Response struct {
 	// ToolName's one, with IDs tool_local, tool_local_2 and so on.
 	Tools   []ToolUse
 	Started chan<- struct{}
-	Release      <-chan struct{}
+	Release <-chan struct{}
 	// Chunks, when set, streams the reply text as these deltas, flushed
 	// ChunkDelay apart, instead of Text in one delta.
 	Chunks     []string
