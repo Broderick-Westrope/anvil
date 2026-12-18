@@ -2,6 +2,7 @@ package agent_test
 
 import (
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -251,4 +252,24 @@ func TestDrainWithoutTheCompactionExtensionMarksACancelledCompaction(t *testing.
 	got := markers(t, f)
 	require.Len(t, got, 1)
 	require.True(t, got[0].DueToCompact, "the resume compacts first")
+}
+
+func TestAResumeDueToCompactCompactsFirst(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()))
+	sessionID := newParent(t, f)
+	f.Provider.Enqueue(branchfixture.Response{Text: "earlier reply"})
+	_, err := f.Coordinator.Run(f.Context, sessionID, "earlier prompt")
+	require.NoError(t, err)
+	f.Provider.Enqueue(branchfixture.Response{Text: "the summary"}, branchfixture.Response{Text: "continued"})
+	require.NoError(t, restart.NewStore(f.Queries).SaveMarker(f.Context, restart.Marker{
+		Owner: restartSelf(), SessionID: sessionID, TurnID: "e0.t1", LastStepFinished: true, DueToCompact: true,
+	}))
+
+	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
+
+	require.Eventually(t, func() bool { return len(f.Provider.Requests()) == 3 && !f.Coordinator.IsSessionBusy(sessionID) }, 10*time.Second, 5*time.Millisecond)
+	requests := f.Provider.Requests()
+	require.False(t, strings.Contains(requests[1].Body, "Anvil restarted for an update"), "the compaction comes first")
+	require.True(t, strings.Contains(requests[2].Body, "Anvil restarted for an update; continue where you left off"))
+	require.True(t, strings.Contains(requests[2].Body, "the summary"), "the resumed turn starts from the summary")
 }
