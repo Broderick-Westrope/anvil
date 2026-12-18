@@ -28,6 +28,7 @@ var errRestartCancelled = errors.New("cancelled for an Anvil restart")
 const (
 	restartInterruptedToolResult = "Interrupted by an Anvil restart"
 	restartCancelledTitle        = "Stopped for an Anvil restart"
+	restartDroppedTitle          = "Dropped after an Anvil restart"
 	// DefaultDrainDeadline is how long a drain lets turns finish their
 	// step before cancelling them.
 	DefaultDrainDeadline = 2 * time.Minute
@@ -422,7 +423,7 @@ func (c *coordinator) restorePrompts(ctx context.Context, instanceID string, her
 			continue
 		}
 		if time.Since(p.CreatedAt) > maxCarryAge {
-			c.publishRunFailed(ctx, p.SessionID, fmt.Errorf("the prompt %q a restart carried is over a day old, so Anvil dropped it; send it again", p.Text))
+			c.reportDropped(ctx, p.SessionID, fmt.Errorf("the prompt %q a restart carried is over a day old, so Anvil dropped it; send it again", p.Text))
 			errs = append(errs, c.restarts.store.DeleteCarried(ctx, p.ID))
 			continue
 		}
@@ -432,7 +433,7 @@ func (c *coordinator) restorePrompts(ctx context.Context, instanceID string, her
 			continue
 		}
 		if attempts > maxResumeAttempts {
-			c.publishRunFailed(ctx, p.SessionID, fmt.Errorf("anvil couldn't restore the prompt %q a restart carried after %d attempts; send it again", p.Text, maxResumeAttempts))
+			c.reportDropped(ctx, p.SessionID, fmt.Errorf("anvil couldn't restore the prompt %q a restart carried after %d attempts; send it again", p.Text, maxResumeAttempts))
 			errs = append(errs, c.restarts.store.DeleteCarried(ctx, p.ID))
 			continue
 		}
@@ -458,13 +459,25 @@ func (c *coordinator) resumeMarkers(ctx context.Context, instanceID string, here
 			errs = append(errs, c.restarts.store.DeleteMarker(ctx, m.ID))
 		case !here(session.RootOf(ctx, c.parentOf, m.SessionID)):
 		case time.Since(m.CreatedAt) > maxCarryAge:
-			c.publishRunFailed(ctx, m.SessionID, errors.New("the turn Anvil stopped for a restart is over a day old, so it won't resume; send a message to carry on"))
+			c.reportDropped(ctx, m.SessionID, errors.New("the turn Anvil stopped for a restart is over a day old, so it won't resume; send a message to carry on"))
 			errs = append(errs, c.restarts.store.DeleteMarker(ctx, m.ID))
 		default:
 			errs = append(errs, c.resumeMarker(ctx, m))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// reportDropped tells the session's transcript, not just whoever is
+// listening now, since a restart reports before any client reconnects.
+func (c *coordinator) reportDropped(ctx context.Context, sessionID string, err error) {
+	var msg message.Message
+	msg.AddFinish(message.FinishReasonError, restartDroppedTitle, err.Error())
+	_, writeErr := c.messages.AppendToLeaf(context.WithoutCancel(ctx), sessionID, message.CreateMessageParams{Role: message.Assistant, Parts: msg.Parts})
+	if writeErr != nil {
+		slog.Warn("Failed to record work a restart dropped in its session", "session", sessionID, "error", writeErr)
+	}
+	c.publishRunFailed(ctx, sessionID, err)
 }
 
 func (c *coordinator) sessionGone(ctx context.Context, sessionID string) bool {
@@ -481,7 +494,7 @@ func (c *coordinator) resumeMarker(ctx context.Context, m restart.Marker) error 
 		return err
 	}
 	if attempts > maxResumeAttempts {
-		c.publishRunFailed(ctx, m.SessionID, fmt.Errorf("anvil couldn't resume the turn a restart stopped after %d attempts; send a message to carry on", maxResumeAttempts))
+		c.reportDropped(ctx, m.SessionID, fmt.Errorf("anvil couldn't resume the turn a restart stopped after %d attempts; send a message to carry on", maxResumeAttempts))
 		return c.restarts.store.DeleteMarker(ctx, m.ID)
 	}
 	sess, err := c.sessions.Get(ctx, m.SessionID)
@@ -489,7 +502,7 @@ func (c *coordinator) resumeMarker(ctx context.Context, m restart.Marker) error 
 		return c.restarts.store.DeleteMarker(ctx, m.ID)
 	}
 	if sess.LeafMessageID != m.LeafMessageID {
-		c.publishRunFailed(ctx, m.SessionID, errors.New("the conversation moved on while Anvil restarted, so the turn it stopped won't resume; send a message to carry on"))
+		c.reportDropped(ctx, m.SessionID, errors.New("the conversation moved on while Anvil restarted, so the turn it stopped won't resume; send a message to carry on"))
 		return c.restarts.store.DeleteMarker(ctx, m.ID)
 	}
 	if _, err := c.admission.submitDetached(c.lifetime, m.SessionID, c.resumeSubmission(m)); err != nil {
@@ -645,7 +658,7 @@ func (c *coordinator) AbandonRestart(ctx context.Context, why string) error {
 	errs = append(errs, err)
 	slices.Sort(dropped)
 	for _, sessionID := range slices.Compact(dropped) {
-		c.publishRunFailed(ctx, sessionID, fmt.Errorf("%s, so the turn or prompt Anvil stopped won't resume", why))
+		c.reportDropped(ctx, sessionID, fmt.Errorf("%s, so the turn or prompt Anvil stopped won't resume", why))
 	}
 	c.admission.releaseKept()
 	return errors.Join(errs...)

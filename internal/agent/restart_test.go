@@ -473,3 +473,23 @@ func TestAResumeThatFailsBeforeItContinuesKeepsItsMarker(t *testing.T) {
 	require.Len(t, markers, 1, "the next start tries again")
 	require.Equal(t, 1, markers[0].Attempts)
 }
+
+func TestWorkARestartDropsIsReportedInItsSessionsTranscript(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, store.CarryPrompts(t.Context(), c.restarts.self, []restart.Prompt{{SessionID: sess.ID, Prompt: "next", Text: "next"}}))
+	ageCarried(t, env, 25*time.Hour)
+
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	msgs, err := env.messages.List(t.Context(), sess.ID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	require.True(t, msgs[0].IsErrorLike())
+	require.Contains(t, msgs[0].FinishPart().Details, `"next"`)
+	got, err := env.sessions.Get(t.Context(), sess.ID)
+	require.NoError(t, err)
+	require.Equal(t, msgs[0].ID, got.LeafMessageID, "a window opening the session shows it")
+}
