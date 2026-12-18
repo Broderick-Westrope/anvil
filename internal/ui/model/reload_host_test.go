@@ -152,6 +152,7 @@ func TestAWindowFollowingItsHostCarriesThePromptsARestartRefused(t *testing.T) {
 	t.Parallel()
 	f := newHostReloadFixture(t)
 	f.u.reloadOps.clientChanged = func(string) bool { return true }
+	f.u.queue.parked["sess-1"] = []agent.QueuedInput{{Text: "parked"}}
 	f.u.queue.holdForRestart(heldSend{sessionID: "sess-1", content: "rendered later", input: agent.QueuedInput{Text: "later"}})
 
 	msgs := f.pump(func() tea.Msg { return HostRebuiltMsg{} })
@@ -159,7 +160,14 @@ func TestAWindowFollowingItsHostCarriesThePromptsARestartRefused(t *testing.T) {
 	require.True(t, hasQuit(msgs))
 	h, err := reload.Load(f.dir, f.u.ReloadRequest().HandoffPath)
 	require.NoError(t, err)
-	require.Equal(t, map[string][]reload.ParkedItem{"sess-1": {{Text: "later", Held: true, Sent: "rendered later"}}}, h.Parked)
+	require.Equal(t, map[string][]reload.ParkedItem{"sess-1": {{Text: "parked"}, {Text: "later", Held: true, Sent: "rendered later"}}}, h.Parked)
+}
+
+func TestNoQueueControlsCarryNothingParked(t *testing.T) {
+	t.Parallel()
+	var q *queueControls
+
+	require.Nil(t, q.attachedParked())
 }
 
 func TestAWindowStaysWhenItsHostRebuiltButItsOwnBinaryDidnt(t *testing.T) {

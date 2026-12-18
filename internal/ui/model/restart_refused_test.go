@@ -115,8 +115,8 @@ func TestAPromptARestartRefusedIsSentOnceAReexecReattaches(t *testing.T) {
 	t.Parallel()
 	f := newUIFixture(t)
 	f.u.SetReloadHandoff("", map[string][]reload.ParkedItem{"sess-1": {
-		{Text: "kept parked"},
 		{Text: "later", Held: true, Sent: "rendered later"},
+		{Text: "kept parked"},
 	}}, "Reloaded", nil)
 
 	f.settleSends(f.u.applyReloadHandoff())
