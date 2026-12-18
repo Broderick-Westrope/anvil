@@ -68,7 +68,8 @@ func TestTheFallbackSocketDirIsTightenedToTheUserOnly(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = l.Close() })
 
-	require.Equal(t, filepath.Join(socketDir, "k1.sock"), l.Endpoint.Socket)
+	require.Equal(t, socketDir, filepath.Dir(l.Endpoint.Socket))
+	require.True(t, strings.HasSuffix(l.Endpoint.Socket, "-k1.sock"), l.Endpoint.Socket)
 	info, err := os.Stat(socketDir)
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o700), info.Mode().Perm())
@@ -209,4 +210,24 @@ func TestAHostTellsItsOwnerTheHerdrPanesOfItsViewers(t *testing.T) {
 	_, err = c.Call(t.Context(), "client.presence", map[string]any{"session_id": sess.ID, "open": false, "herdr_pane_id": "w1:p4"}, nil)
 	require.NoError(t, err)
 	require.Empty(t, <-heard)
+}
+
+func TestHostsOfTwoDataDirsWithTheSameKeyGetDifferentFallbackSockets(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix sockets")
+	}
+	dataDir, _ := longDataDir(t)
+	otherDataDir := filepath.Join(t.TempDir(), strings.Repeat("e", 100))
+	f := branchfixture.New(t)
+
+	first, err := apiserver.New(f.Context, f.Workspace, "test-build").ListenHost(dataDir, apiserver.HostOptions{Key: "chief"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = first.Close() })
+	second, err := apiserver.New(f.Context, f.Workspace, "test-build").ListenHost(otherDataDir, apiserver.HostOptions{Key: "chief"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = second.Close() })
+
+	require.NotEqual(t, first.Endpoint.Socket, second.Endpoint.Socket)
+	_, err = apiclient.New(first.Endpoint.Socket, "test").Info(t.Context())
+	require.NoError(t, err, "the second host must not remove the first one's socket")
 }

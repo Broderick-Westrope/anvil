@@ -2,6 +2,8 @@ package apiserver
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -126,7 +128,8 @@ func (s *Server) bind(dir, name string) (net.Listener, string, error) {
 		if err := ownSocketDir(short); err != nil {
 			return nil, "", err
 		}
-		socket = filepath.Join(short, name+".sock")
+		runDirSum := sha256.Sum256([]byte(dir))
+		socket = filepath.Join(short, hex.EncodeToString(runDirSum[:4])+"-"+name+".sock")
 	}
 	_ = os.Remove(socket)
 	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", socket)
