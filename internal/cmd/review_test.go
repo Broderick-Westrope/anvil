@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -61,6 +62,9 @@ func serveAsPerson(t *testing.T, s *apiserver.Server, dataDir, chiefID string) {
 }
 
 func TestReviewSubmitReachesTheListeningChief(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows serves nothing yet (no named pipe), so discovery finds no listening window")
+	}
 	f := branchfixture.New(t)
 	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
 	require.NoError(t, err)
