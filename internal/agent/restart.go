@@ -408,25 +408,60 @@ func (c *coordinator) resumeSubmission(m restart.Marker) submission {
 		continuesUserTurn: m.UserTurn,
 		resumes:           m.TurnID,
 		run: func(ctx context.Context) (*fantasy.AgentResult, error) {
-			if m.DueToCompact {
-				if err := c.summarizeOwned(ctx, m.SessionID); err != nil {
-					c.reportFailure(ctx, m.SessionID, err)
-					return nil, err
-				}
-			}
-			first := SessionAgentCall{
-				SessionID: m.SessionID,
-				Injections: []message.InjectionContent{{
-					Source: message.InjectionSourceHarness, Kind: message.InjectionKindRestart, Text: restartContinueText,
-				}},
-				state:     &runState{},
-				restarted: &m,
-			}
-			result, err := c.runOwned(ctx, first)
+			result, err := c.resumeOwned(ctx, m)
 			c.reportFailure(ctx, m.SessionID, err)
 			return result, err
 		},
 	}
+}
+
+// resumeOwned resumes m's turn as its session's owner. A turn due to
+// compact first answers its deferred calls against the leaf m holds, since
+// compacting moves the leaf, then compacts, then goes on unless the leaf
+// moved or the answers ended the turn.
+func (c *coordinator) resumeOwned(ctx context.Context, m restart.Marker) (*fantasy.AgentResult, error) {
+	goOn := true
+	if m.DueToCompact && len(m.DeferredCalls) > 0 {
+		held, answeredGoOn, err := c.answerDeferred(ctx, m)
+		if err != nil || !held {
+			return nil, err
+		}
+		m.DeferredCalls = nil
+		goOn = answeredGoOn
+	}
+	if m.DueToCompact {
+		if err := c.summarizeOwned(ctx, m.SessionID); err != nil {
+			return nil, err
+		}
+	}
+	if !goOn {
+		return nil, nil
+	}
+	return c.runOwned(ctx, SessionAgentCall{
+		SessionID: m.SessionID,
+		Injections: []message.InjectionContent{{
+			Source: message.InjectionSourceHarness, Kind: message.InjectionKindRestart, Text: restartContinueText,
+		}},
+		state:     &runState{},
+		restarted: &m,
+	})
+}
+
+// answerDeferred runs the calls m deferred on the orchestrator and writes
+// their results, as a resumed turn does at its start. It reports whether
+// the leaf m holds was still the session's, and whether the turn goes on.
+func (c *coordinator) answerDeferred(ctx context.Context, m restart.Marker) (held, goOn bool, err error) {
+	orch, ok := c.getOrchestrator().(*sessionAgent)
+	if !ok {
+		return false, false, errors.New("orchestrator is not a *sessionAgent")
+	}
+	sess, err := orch.sessions.Get(ctx, m.SessionID)
+	if err != nil {
+		return false, false, fmt.Errorf("get session %s: %w", m.SessionID, err)
+	}
+	t := &turn{a: orch, call: SessionAgentCall{SessionID: m.SessionID}, largeModel: orch.largeModel.Get(), session: sess, leaf: sess.LeafMessageID}
+	written, goOn, err := t.runDeferred(ctx, m)
+	return len(written) > 0, goOn, err
 }
 
 // AbandonRestart implements Coordinator.

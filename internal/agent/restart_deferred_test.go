@@ -367,3 +367,94 @@ func TestATurnStoppedWithDeferredCallsNamesThemInItsEnd(t *testing.T) {
 
 	require.Equal(t, []string{"tool_local", "tool_local_2"}, end.DeferredToolCallIDs)
 }
+
+func TestAResumeDueToCompactRunsItsDeferredCallsBeforeCompacting(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithAgents("fixer"))
+	sessionID := newParent(t, f)
+	drainDuring(t, f, sessionID, branchfixture.Response{ToolName: "task", ToolInput: taskInput("fixer", "fix it")})
+	store := restart.NewStore(f.Queries)
+	got := markers(t, f)
+	require.Len(t, got, 1)
+	require.NoError(t, store.DeleteMarker(f.Context, got[0].ID))
+	due := got[0]
+	due.DueToCompact = true
+	require.NoError(t, store.SaveMarker(f.Context, due))
+
+	f.Provider.Enqueue(
+		branchfixture.Response{Text: "fixed it"},
+		branchfixture.Response{Text: "the summary"},
+		branchfixture.Response{Text: "parent done"},
+	)
+	requests := resumeAndSettle(t, f, sessionID, 5)
+
+	require.Contains(t, requests[1].Body, "You are fixer.", "the deferred call runs first")
+	require.Contains(t, requests[2].Body, "fixed it", "the compaction sees the deferred call's result")
+	require.NotContains(t, requests[2].Body, "Anvil restarted for an update")
+	require.Contains(t, requests[3].Body, "Anvil restarted for an update")
+	require.Contains(t, requests[3].Body, "the summary", "the resumed turn starts from the summary")
+	results := toolResults(t, f, sessionID)
+	require.Len(t, results, 1)
+	require.Equal(t, "tool_local", results[0].ToolCallID)
+	require.Contains(t, results[0].Content, "fixed it")
+	require.Empty(t, markers(t, f))
+}
+
+func TestAResumeDueToCompactWhoseLeafMovedNeitherCompactsNorContinues(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithAgents("fixer"))
+	sessionID := newParent(t, f)
+	drainDuring(t, f, sessionID, branchfixture.Response{ToolName: "task", ToolInput: taskInput("fixer", "fix it")})
+	store := restart.NewStore(f.Queries)
+	got := markers(t, f)
+	require.Len(t, got, 1)
+	require.NoError(t, store.DeleteMarker(f.Context, got[0].ID))
+	due := got[0]
+	due.DueToCompact = true
+	require.NoError(t, store.SaveMarker(f.Context, due))
+	msgs, err := f.Messages.List(f.Context, sessionID)
+	require.NoError(t, err)
+	require.NoError(t, f.Sessions.MoveLeaf(f.Context, sessionID, msgs[0].ID))
+
+	requests := resumeAndSettle(t, f, sessionID, 2)
+
+	require.NotContains(t, requests[1].Body, "You are fixer.", "the deferred call never runs")
+	require.NotContains(t, requests[1].Body, "briefing a teammate", "nothing compacts")
+	require.NotContains(t, requests[1].Body, "Anvil restarted for an update", "the turn doesn't continue")
+	require.Empty(t, toolResults(t, f, sessionID))
+}
+
+func TestAResumeDueToCompactCompactsButEndsTheTurnASiblingStopped(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithOrchestratorTools("write", "view"),
+		branchfixture.WithPreToolUseHook(config.HookConfig{Matcher: "^view$", Command: `echo '{"halt":true,"reason":"stop here"}'`}))
+	sessionID := newParent(t, f)
+	ends := observeTurnEnds(f)
+	f.Provider.Enqueue(branchfixture.Response{Tools: []branchfixture.ToolUse{
+		{Name: "view", Input: `{"file_path":"a.txt"}`},
+		{Name: "write", Input: `{"file_path":"out.txt","content":"hi\n"}`},
+	}})
+	ticket, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "go", agent.QueuedInput{Text: "go"})
+	require.NoError(t, err)
+	first := waitForPrompt(t, f, "")
+	drained := startDrain(t, f, sessionID, 2*time.Minute)
+	require.ErrorIs(t, ends.wait(t, ticket.TurnID).Err, agent.ErrRestarting)
+	require.NoError(t, <-drained)
+	store := restart.NewStore(f.Queries)
+	got := markers(t, f)
+	require.Len(t, got, 1)
+	require.NoError(t, store.DeleteMarker(f.Context, got[0].ID))
+	due := got[0]
+	due.DueToCompact = true
+	require.NoError(t, store.SaveMarker(f.Context, due))
+
+	f.Provider.Enqueue(branchfixture.Response{Text: "the summary"})
+	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
+	again := waitForPrompt(t, f, first.ID)
+	require.True(t, f.Permissions.(permission.Answerer).Answer(again.ID, "", true, ""))
+	require.Eventually(t, func() bool {
+		return len(f.Provider.Requests()) == 3 && !f.Coordinator.IsSessionBusy(sessionID)
+	}, 10*time.Second, 5*time.Millisecond)
+
+	requests := f.Provider.Requests()
+	require.Contains(t, requests[1].Body, "briefing a teammate", "the session still compacts")
+	require.NotContains(t, requests[2].Body, "Anvil restarted for an update", "the sibling's stop ends the turn")
+	require.Len(t, toolResults(t, f, sessionID), 2)
+}
