@@ -38,6 +38,11 @@ type EnsureOptions struct {
 	// The chief host passes ChiefLock.
 	LockPath string
 	Timeout  time.Duration
+	// Verify, when set, vets a host this call didn't start before Ensure
+	// returns it or waits for it, and an error ends Ensure at once. ready
+	// is false when the lock is held under the start lock with no ready
+	// endpoint, so the holder isn't a host a peer is starting.
+	Verify func(ep api.Endpoint, ready bool) error
 	// Start starts the host process. Ensure calls it at most once, and
 	// only while it holds the start lock for Key.
 	Start func() (Started, error)
@@ -50,6 +55,9 @@ func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
 		opts.LockPath = lockPath(opts.RunDir, opts.Key)
 	}
 	if ep, ok := ready(opts); ok {
+		if err := verify(opts, ep, true); err != nil {
+			return api.Endpoint{}, err
+		}
 		return ep, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
@@ -64,6 +72,13 @@ func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
 	defer release()
 
 	if held(opts.LockPath) {
+		ep, ok := ready(opts)
+		if err := verify(opts, ep, ok); err != nil {
+			return api.Endpoint{}, err
+		}
+		if ok {
+			return ep, nil
+		}
 		return waitReady(ctx, opts, nil)
 	}
 	started, err := opts.Start()
@@ -75,6 +90,13 @@ func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
 		started.Kill()
 	}
 	return ep, err
+}
+
+func verify(opts EnsureOptions, ep api.Endpoint, ready bool) error {
+	if opts.Verify == nil {
+		return nil
+	}
+	return opts.Verify(ep, ready)
 }
 
 // waitReady polls until the host for opts.Key is ready. With started, it
