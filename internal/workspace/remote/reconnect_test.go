@@ -94,6 +94,41 @@ func TestAHoldReleasedWhileItsReholdIsInFlightIsReleasedAgain(t *testing.T) {
 	require.Equal(t, []map[string]any{{"hold_id": "h1"}, {"hold_id": "h2"}}, f.callsTo("queue.release"))
 }
 
+func TestReleasingAStaleReholdDoesNotStallTheStream(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.result("queue.hold", map[string]any{"hold_id": "h1"})
+	w := attach(t, f)
+	msgs := stream(t, w)
+	connected(t, msgs)
+	w.AgentSetQueueDialogOpen("s", true)
+	f.result("queue.hold", map[string]any{"hold_id": "h2"})
+	f.delay("queue.hold", 300*time.Millisecond)
+	f.respondAt("queue.release", "e.99", nil)
+
+	dropped := time.Now()
+	f.dropStreams()
+	require.Eventually(t, func() bool { return len(f.callsTo("queue.hold")) == 2 }, 5*time.Second, 10*time.Millisecond)
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		w.AgentSetQueueDialogOpen("s", false)
+	}()
+
+	for {
+		select {
+		case m := <-msgs:
+			if c, ok := m.(remote.HostConnection); ok && c.State == remote.HostReconnected {
+				require.Less(t, time.Since(dropped), 1500*time.Millisecond)
+				<-closed
+				return
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the stream never reconnected")
+		}
+	}
+}
+
 func TestAFailedReholdIsLoggedAndTheOthersStillTried(t *testing.T) {
 	t.Parallel()
 	f := newFakeServer(t)

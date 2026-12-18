@@ -55,8 +55,13 @@ func (w *Workspace) rehold(holds map[string]string) {
 			slog.Warn("Failed to hold the attached queue again", "session", sessionID, "error", err)
 			continue
 		}
-		if !st.replaceHold(holds, sessionID, old[sessionID], got.HoldID) {
-			w.release(got.HoldID)
+		if st.replaceHold(holds, sessionID, old[sessionID], got.HoldID) {
+			continue
+		}
+		// The stream is blocked on this callback, so this release can't wait
+		// for its cursor the way call does.
+		if err := w.read("queue.release", map[string]any{"hold_id": got.HoldID}, nil); err != nil {
+			slog.Warn("Failed to release an attached queue hold", "hold", got.HoldID, "error", err)
 		}
 	}
 }
