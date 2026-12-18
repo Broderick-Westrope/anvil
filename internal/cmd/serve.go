@@ -158,31 +158,24 @@ chief session's directory.`,
 				CheckDir: checkDir,
 			}.Run(ctx)
 		}()
-		end := hostEvents{
-			signals: signals, asked: asked, watched: watched, dirGone: dirGone, ready: restart.ready, done: cmd.Context().Done(),
-		}.await()
-		if next := end.restart; next != nil {
-			slog.Info("Restarting the host in place", "dir", dir, "executable", next.exe)
-			return hostExec{
-				buildID:    version.FileBuildID,
-				instanceID: a.InstanceID(),
-				args:       hostRestartArgs(cmd, claim, appWs.PermissionYoloLevel(), hostBouncerMode(appWs)),
-				keep:       a.KeepInstance,
-				closeServe: l.StopServing,
-				shutdown:   cleanup,
-				pass:       claim.pass,
-				exec:       execAnvil,
-			}.run(*next)
-		}
-		reason := end.reason
-		slog.Info("Stopping the host", "dir", dir, "reason", reason)
-		// A restart draining now leaves its drain to this stop, which waits
-		// for it rather than draining twice.
-		restart.stop()
-		if reason == hosts.StopDirGone {
-			return abandonHost(context.WithoutCancel(ctx), l, a, "the directory "+dir+" was removed or replaced")
-		}
-		return stopHost(context.WithoutCancel(ctx), l, a, drainFor(reason))
+		return hostLoop{
+			events: hostEvents{
+				signals: signals, asked: asked, watched: watched, dirGone: dirGone, ready: restart.ready, done: cmd.Context().Done(),
+			},
+			restart: restart, l: l, app: a, dir: dir, drainFor: drainFor,
+			exec: func(next restartTarget) error {
+				return hostExec{
+					buildID:    version.FileBuildID,
+					instanceID: a.InstanceID(),
+					args:       hostRestartArgs(cmd, claim, appWs.PermissionYoloLevel(), hostBouncerMode(appWs)),
+					keep:       a.KeepInstance,
+					closeServe: l.StopServing,
+					shutdown:   cleanup,
+					pass:       claim.pass,
+					exec:       execAnvil,
+				}.run(next)
+			},
+		}.run()
 	},
 }
 
@@ -396,4 +389,33 @@ func (e hostEvents) stopNow() (hosts.StopReason, bool) {
 	default:
 		return "", false
 	}
+}
+
+// hostLoop is how a serving host ends: it waits for its events, then
+// restarts in place through exec or stops, draining as drainFor says.
+type hostLoop struct {
+	events   hostEvents
+	restart  *hostRestart
+	l        *apiserver.Listening
+	app      *app.App
+	dir      string
+	drainFor func(hosts.StopReason) hostDrain
+	exec     func(restartTarget) error
+}
+
+func (h hostLoop) run() error {
+	end := h.events.await()
+	if next := end.restart; next != nil {
+		slog.Info("Restarting the host in place", "dir", h.dir, "executable", next.exe)
+		return h.exec(*next)
+	}
+	slog.Info("Stopping the host", "dir", h.dir, "reason", end.reason)
+	// A restart draining now leaves its drain to this stop, whose own
+	// deadline tightens it rather than draining twice.
+	h.restart.stop()
+	ctx := context.WithoutCancel(h.restart.ctx)
+	if end.reason == hosts.StopDirGone {
+		return abandonHost(ctx, h.l, h.app, "the directory "+h.dir+" was removed or replaced")
+	}
+	return stopHost(ctx, h.l, h.app, h.drainFor(end.reason))
 }
