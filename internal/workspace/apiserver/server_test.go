@@ -582,6 +582,23 @@ func TestALocalAnswerIsNamedLocal(t *testing.T) {
 	require.Equal(t, "local", resolved.Client)
 }
 
+func TestAPromptARestartWithdrawsResolvesAsDeferred(t *testing.T) {
+	h := start(t, false)
+	c := h.client("gui")
+	events := stream(t, c, []string{api.ScopeGlobal}, "")
+	prompt(t, h)
+	req := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventPermissionRequested })
+	var pending api.PermissionRequest
+	require.NoError(t, json.Unmarshal(req[len(req)-1].Data, &pending))
+
+	h.f.Permissions.(permission.Deferrer).DeferPrompts()
+
+	got := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventPermissionResolved })
+	var resolved api.PermissionResolved
+	require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &resolved))
+	require.Equal(t, api.PermissionResolved{ToolCallID: "call-1", RequestID: pending.ID, Outcome: api.PermissionDeferred}, resolved)
+}
+
 func TestPresenceRecordsTheClientsHerdrTab(t *testing.T) {
 	h := start(t, false)
 	c := h.client("window")

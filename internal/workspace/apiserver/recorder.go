@@ -294,7 +294,7 @@ func (r *recorder) recordPrompt(typ string, req api.PermissionRequest) {
 
 func (r *recorder) permissionNotification(ev pubsub.Event[permission.PermissionNotification]) {
 	n := ev.Payload
-	if !n.Granted && !n.Denied {
+	if !n.Granted && !n.Denied && !n.Deferred {
 		// Request announces a prompt this way before it opens; the
 		// permission.requested event already carries that.
 		return
@@ -303,11 +303,16 @@ func (r *recorder) permissionNotification(ev pubsub.Event[permission.PermissionN
 		ToolCallID: n.ToolCallID, RequestID: n.RequestID, Reason: n.Reason,
 		Outcome: api.PermissionDenied,
 	}
-	if n.Granted {
+	switch {
+	case n.Granted:
 		resolved.Outcome = api.PermissionGranted
+	case n.Deferred:
+		resolved.Outcome = api.PermissionDeferred
 	}
 	if n.RequestID != "" {
-		resolved.Client = cmp.Or(n.Client, app.LocalClientID)
+		if !n.Deferred {
+			resolved.Client = cmp.Or(n.Client, app.LocalClientID)
+		}
 		if r.promptResolved != nil {
 			r.promptResolved(n.RequestID)
 		}

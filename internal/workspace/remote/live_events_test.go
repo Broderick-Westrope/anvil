@@ -106,7 +106,7 @@ func TestPermissionResolvedReportsItsOutcome(t *testing.T) {
 	}{
 		"granted":  {outcome: api.PermissionGranted, want: permission.PermissionNotification{ToolCallID: "tc", Granted: true}},
 		"denied":   {outcome: api.PermissionDenied, want: permission.PermissionNotification{ToolCallID: "tc", Denied: true}},
-		"deferred": {outcome: api.PermissionDeferred, want: permission.PermissionNotification{ToolCallID: "tc"}},
+		"deferred": {outcome: api.PermissionDeferred, want: permission.PermissionNotification{ToolCallID: "tc", Deferred: true}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
