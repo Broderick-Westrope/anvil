@@ -966,6 +966,9 @@ func toolHeaderWithIcon(sty *styles.Styles, icon, name string, width int, opts *
 	prefix := fmt.Sprintf("%s %s ", icon, toolName)
 	prefixWidth := lipgloss.Width(prefix)
 	suffix, remainingWidth := fitToolTimerSuffix(sty, duration, width, prefixWidth)
+	if opts != nil && opts.Status == ToolStatusWaitingForRestart {
+		suffix, remainingWidth = fitToolSuffix(sty.Tool.StatsSep.Render(" · ")+sty.Tool.StateWaiting.Render("waiting for restart"), width, prefixWidth)
+	}
 	paramsStr := toolParamList(sty, params, remainingWidth, opts)
 
 	// When expanded, toolParamList may return multiple lines. Indent

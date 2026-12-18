@@ -48,7 +48,13 @@ func fitToolTimerSuffix(sty *styles.Styles, d time.Duration, width, fixed int) (
 	if d <= 0 {
 		return "", remaining
 	}
-	suffix = sty.Tool.StatsSep.Render(" · ") + sty.Tool.StatsLine.Render(common.FormatDuration(d))
+	return fitToolSuffix(sty.Tool.StatsSep.Render(" · ")+sty.Tool.StatsLine.Render(common.FormatDuration(d)), width, fixed)
+}
+
+// fitToolSuffix returns suffix and the width left for a header's params
+// when it fits beside fixed columns of width, or no suffix when it doesn't.
+func fitToolSuffix(suffix string, width, fixed int) (string, int) {
+	remaining := width - fixed
 	// Leave the params at least one column: an expanded header can't wrap
 	// them into none.
 	if withSuffix := remaining - lipgloss.Width(suffix); withSuffix > 0 {

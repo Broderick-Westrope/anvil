@@ -64,3 +64,27 @@ func TestACallWaitingForARestartSaysSo(t *testing.T) {
 	require.Equal(t, ToolStatusWaitingForRestart, item.Status())
 	require.Contains(t, ansi.Strip(item.Render(100)), "Waiting for restart...")
 }
+
+func TestACompactCallWaitingForARestartSaysSoInItsHeader(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+	item := NewToolMessageItem(&sty, "msg", message.ToolCall{ID: "tc", Name: "bash", Input: `{"command":"make"}`, Finished: true}, nil, false, ToolItemOptions{})
+
+	item.SetStatus(ToolStatusWaitingForRestart)
+
+	require.Contains(t, ansi.Strip(item.Render(100)), "Bash make · waiting for restart")
+}
+
+func TestATaskCallWaitingForARestartSaysSo(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+	tc := message.ToolCall{ID: "tc", Name: "task", Input: `{"subagent_type":"fixer","description":"Fix the bug"}`, Finished: true}
+	item := NewAgentToolMessageItem(&sty, tc, nil, false)
+	item.SetHasChildMessages(true)
+
+	item.SetStatus(ToolStatusWaitingForRestart)
+
+	require.Contains(t, ansi.Strip(item.Render(120)), ansi.Strip(sty.Tool.IconPending.String())+" Fixer — Fix the bug")
+	require.Contains(t, ansi.Strip(item.Render(120)), "waiting for restart")
+	require.False(t, item.Spinning(), "nothing runs it until the restart")
+}
