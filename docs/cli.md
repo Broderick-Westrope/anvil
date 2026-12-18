@@ -2,17 +2,23 @@
 
 ## `anvil`
 
-Starts the TUI in the current directory.
+Starts the TUI in the current directory. On macOS and Linux the TUI is a
+client of a host: a headless `anvil serve` process that runs every session of
+the directory. `anvil` attaches to the directory's host, starting one when
+none runs, so closing the window leaves its turns, background calls and leads
+running. A second window in the same directory shares the host and sees the
+same sessions live. On Windows, and with `--standalone`, the agent runs in the
+TUI's own process instead.
 
 | Flag | Meaning |
 | --- | --- |
 | `-s, --session <id>` | Resume a session by ID or ID prefix |
 | `-C, --continue` | Resume the most recent session, from any project |
 | `--there` | With `--session` or `--continue`, change into the session's original directory first |
-| `--chief` | Run the chief of staff, in the chief session and its working directory. Only one window across every Anvil instance may be the chief; a second `--chief` exits naming the first (pid, start time, directory, Herdr pane). With `--cwd`, it moves the chief session to that directory, such as when its own was deleted. It refuses `--continue` and any `--session` but the chief's |
-| `--fresh` | With `--chief`, start a new chief session; refused while the old one has unclosed leads |
-| `--listen` | Also serve this window over the anvil serve contract on a user-only socket, so `anvil attach`, `anvil api`, `anvil review submit` and other clients can reach it |
-| `-y, --yolo[=level]` | Start in yolo mode: `--yolo` is standard, `--yolo=full` skips every check, `--yolo=false` overrides a config default. See [Yolo mode](./permissions.md#yolo-mode). |
+| `--chief` | Run the chief of staff, in the chief session and its working directory. The chief runs in one process across every Anvil instance, the chief host, and every `--chief` window attaches to it; when an older standalone `--chief` window holds the chief instead, `--chief` exits naming it (pid, start time, directory, Herdr pane). With `--cwd`, it moves the chief session to that directory, such as when its own was deleted. It refuses `--continue` and any `--session` but the chief's |
+| `--fresh` | With `--chief`, start a new chief session; refused while the old one has unclosed leads, or while the chief host runs (stop it with `anvil hosts stop chief`) |
+| `--standalone` | Run the agent in this process instead of in the directory's host, as every window did before hosts. `ANVIL_STANDALONE=1` does the same |
+| `-y, --yolo[=level]` | Start in yolo mode: `--yolo` is standard, `--yolo=full` skips every check, `--yolo=false` overrides a config default. Modes belong to the host, so this sets the level for every window on it. See [Yolo mode](./permissions.md#yolo-mode). |
 
 These work on every command:
 
@@ -69,17 +75,35 @@ result says so.
 
 Most take `--json`.
 
-## Clients of a listening window
+## Hosts
 
-These reach a window started with `--listen`. A client picks the window with
-`--pid`, or else the listening window whose directory most deeply contains the
-current one.
+A plain host runs one directory for one `anvil` executable and data
+directory, so a worktree build never drives the installed binary's host. The
+chief host runs the chief session and its leads. A host stops by itself after
+15 minutes with no window attached and no work left (a running turn or
+background call, a shell job kept at quit, a waiting prompt); the chief host
+waits while any lead is open. What a stopping host leaves unfinished resumes
+in the next host for its directory.
 
 | Command | Does |
 | --- | --- |
-| `anvil attach` | Run the TUI against the listening window instead of in this process. Several attached TUIs can share one window. `--attach-any` allows a different build |
+| `anvil serve` | Run a host. `anvil` starts one when needed, so there's rarely a reason to run it by hand. `--chief` runs the chief host (`--fresh` starts a new chief session); `--yolo` sets the host's permission level |
+| `anvil hosts` | List the running hosts: key, pid, state, build, whether busy, queued prompts, shell jobs, directory |
+| `anvil hosts ensure` | Print the endpoint JSON of the host for the current directory (or `--cwd`), the host running `--session <id>`, or the chief host (`--chief`), starting it when the caller has a terminal |
+| `anvil hosts stop <key\|dir>` | Stop a host as an idle one stops, listing the shell jobs it will kill and asking first. `--yes` skips the question |
+
+## Clients of a running host
+
+These reach a host that already runs and never start one. A client picks the
+host with `--pid`, or else the first that matches of: the host it runs under
+(an agent's shell), the plain host of its own executable whose directory most
+deeply contains the current one, and the chief host.
+
+| Command | Does |
+| --- | --- |
+| `anvil attach` | Run the TUI against the host. Several attached TUIs can share one host. `--attach-any` allows a different build |
 | `anvil api info\|call\|events` | Call the contract directly: `info`, `call <method> [json]`, or stream `events` (`--scopes`, `--since`, `--count`). Calls from processes an agent started may only read, stream, and create or drive their own sessions |
-| `anvil review submit` | Send review comments, a JSON array on stdin, to the lead that changed the branch; a stopped lead's chief gets them about it. With no owner and exactly one chief listening, the chief gets them. `--worktree`, `--branch` default to the current directory's. Editor extensions run this |
+| `anvil review submit` | Send review comments, a JSON array on stdin, to the lead that changed the branch; a stopped lead's chief gets them about it. With no owner, the chief host's chief gets them. `--worktree`, `--branch` default to the current directory's. Editor extensions run this |
 
 ## `anvil permissions`
 
