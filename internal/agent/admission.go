@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
 
 	"charm.land/fantasy"
+
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 )
 
 type ownerKey struct{}
@@ -163,6 +166,16 @@ type admission struct {
 	// across flushes.
 	notes   []admissionNote
 	notesMu sync.Mutex
+	// runners claims each session this process runs, so no other process
+	// runs it meanwhile; nil means sessions aren't claimed. runnerMu
+	// orders its claims and releases. claimed holds the sessions this
+	// process has claimed, and claiming counts the submissions between
+	// their claim and their admission, whose claims stay; both are guarded
+	// by mu.
+	runners  *jobstore.SessionRunners
+	runnerMu sync.Mutex
+	claimed  map[string]bool
+	claiming map[string]int
 }
 
 // admissionNote is a change for flushNotes: a turn event when turn is
@@ -178,6 +191,8 @@ func newAdmission(ctx context.Context) *admission {
 		queues:     make(map[string][]submission),
 		held:       make(map[string]int),
 		userQueues: make(map[string]*userQueue),
+		claimed:    make(map[string]bool),
+		claiming:   make(map[string]int),
 		lifetime:   ctx,
 		gate:       func(context.Context) (func(), error) { return func() {}, nil },
 	}
@@ -265,9 +280,16 @@ func (a *admission) noteDropped(id string, reason string, jobs ...submission) {
 	}
 }
 
-// flushNotes tells onQueue and onTurn the changes queued so far. The
-// caller must not hold a.mu.
+// flushNotes tells onQueue and onTurn the changes queued so far, then
+// releases the claims of sessions those changes left idle. The caller
+// must not hold a.mu.
 func (a *admission) flushNotes() {
+	a.tellNotes()
+	a.releaseIdle()
+}
+
+// tellNotes tells onQueue and onTurn the changes queued so far.
+func (a *admission) tellNotes() {
 	a.notesMu.Lock()
 	defer a.notesMu.Unlock()
 	a.mu.Lock()
@@ -282,6 +304,101 @@ func (a *admission) flushNotes() {
 			onQueue(note.sessionID)
 		}
 	}
+}
+
+// claimRunner claims id for this process before work is admitted to it,
+// unless this process holds it already. It fails with a *WrongHostError
+// when another live process holds it. Until the returned done is called,
+// once the work is admitted or refused, the claim stays even while the
+// session looks idle.
+func (a *admission) claimRunner(ctx context.Context, id string) (done func(), err error) {
+	if a.runners == nil {
+		return func() {}, nil
+	}
+	a.mu.Lock()
+	a.claiming[id]++
+	held := a.claimed[id]
+	a.mu.Unlock()
+	done = func() {
+		a.endClaiming(id)
+		a.releaseIdle()
+	}
+	if held {
+		return done, nil
+	}
+	a.runnerMu.Lock()
+	defer a.runnerMu.Unlock()
+	a.mu.Lock()
+	held = a.claimed[id]
+	a.mu.Unlock()
+	if held {
+		return done, nil
+	}
+	holder, ok, err := a.runners.Claim(ctx, id)
+	if err == nil && !ok {
+		err = &WrongHostError{PID: holder.PID}
+	}
+	if err != nil {
+		a.endClaiming(id)
+		return nil, err
+	}
+	a.mu.Lock()
+	a.claimed[id] = true
+	a.mu.Unlock()
+	return done, nil
+}
+
+// endClaiming ends one submission's wait between claiming id and its
+// admission.
+func (a *admission) endClaiming(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.claiming[id]--; a.claiming[id] <= 0 {
+		delete(a.claiming, id)
+	}
+}
+
+// releaseIdle releases the claims of sessions with no run and no queued
+// work in this process. The caller must not hold a.mu or a.runnerMu.
+func (a *admission) releaseIdle() {
+	if a.runners == nil {
+		return
+	}
+	a.mu.Lock()
+	idle := a.idleClaimsLocked()
+	a.mu.Unlock()
+	if len(idle) == 0 {
+		return
+	}
+	a.runnerMu.Lock()
+	defer a.runnerMu.Unlock()
+	a.mu.Lock()
+	idle = a.idleClaimsLocked()
+	for _, id := range idle {
+		delete(a.claimed, id)
+	}
+	a.mu.Unlock()
+	// A release that fails leaves a row a later claim judges by this
+	// process's liveness, so it's logged rather than retried.
+	ctx := context.WithoutCancel(a.lifetime)
+	for _, id := range idle {
+		if err := a.runners.Release(ctx, id); err != nil {
+			slog.Warn("Releasing session claim", "session", id, "error", err)
+		}
+	}
+}
+
+// idleClaimsLocked returns, sorted, the claimed sessions with no run, no
+// queued work and no submission on its way. The caller holds a.mu.
+func (a *admission) idleClaimsLocked() []string {
+	var idle []string
+	for id := range a.claimed {
+		if a.owners[id] == nil && len(a.queues[id]) == 0 && a.claiming[id] == 0 {
+			idle = append(idle, id)
+		}
+	}
+	slices.Sort(idle)
+	return idle
 }
 
 // flush tells onBusy, onQueue and onTurn the changes queued so far. The
@@ -451,7 +568,14 @@ func (a *admission) submit(ctx context.Context, id string, job submission) (*fan
 		}
 		return job.run(ctx)
 	}
+	a.mu.Unlock()
+	claimed, err := a.claimRunner(ctx, id)
+	if err != nil {
+		return nil, a.refuse(id, job, err)
+	}
+	a.mu.Lock()
 	adm, err := a.admitLocked(ctx, id, job)
+	claimed()
 	if err != nil || adm.owner == nil {
 		return nil, err
 	}
@@ -462,8 +586,13 @@ func (a *admission) submit(ctx context.Context, id string, job submission) (*fan
 // that starts now runs on its own goroutine, and its failure is reported
 // as unwatched work's is. It never runs in place under ctx's owner.
 func (a *admission) submitDetached(ctx context.Context, id string, job submission) (TurnTicket, error) {
+	claimed, err := a.claimRunner(ctx, id)
+	if err != nil {
+		return TurnTicket{}, a.refuse(id, job, err)
+	}
 	a.mu.Lock()
 	adm, err := a.admitLocked(ctx, id, job)
+	claimed()
 	if err != nil {
 		return TurnTicket{}, err
 	}
@@ -471,6 +600,15 @@ func (a *admission) submitDetached(ctx context.Context, id string, job submissio
 		a.start(adm.owner, adm.next)
 	}
 	return TurnTicket{TurnID: adm.turnID, Queued: adm.next.turnID != adm.turnID}, nil
+}
+
+// refuse ends the edit of a send refused before admission, and returns
+// err.
+func (a *admission) refuse(id string, job submission, err error) error {
+	if job.input.EndsEdit {
+		a.endEdit(id)
+	}
+	return err
 }
 
 // admitted is what admitLocked decided: the submitted job's turn ID, and
@@ -689,6 +827,11 @@ func (a *admission) unhold(ids []string) {
 }
 
 func (a *admission) claimIdle(ctx context.Context, id string, check func() error) (*submissionOwner, error) {
+	claimed, err := a.claimRunner(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer claimed()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := ctx.Err(); err != nil {
