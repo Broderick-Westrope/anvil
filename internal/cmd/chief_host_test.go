@@ -135,3 +135,12 @@ func TestRootChiefUsesTheChiefHostByDefault(t *testing.T) {
 		})
 	}
 }
+
+// notGoRun points the go run build roots away from the test binary, which
+// go test builds where go run would, so the root command runs as a host
+// client.
+func notGoRun(t *testing.T) {
+	t.Helper()
+	t.Setenv("GOTMPDIR", "")
+	t.Setenv("TMPDIR", t.TempDir())
+}

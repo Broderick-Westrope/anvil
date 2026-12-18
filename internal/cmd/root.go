@@ -129,7 +129,8 @@ anvil --chief --cwd /path/to/dir
 		}
 
 		standalone, _ := cmd.Flags().GetBool("standalone")
-		if chief.chief && hostsEnabled(standalone) {
+		exe, _ := hostExecutable()
+		if chief.chief && hostsEnabled(standalone, exe) {
 			if err := runChiefHostClient(cmd, chief); !errors.Is(err, errStandalone) {
 				return err
 			}
@@ -180,7 +181,7 @@ anvil --chief --cwd /path/to/dir
 			continueLast = false
 		}
 
-		if !chief.chief && hostsEnabled(standalone) {
+		if !chief.chief && hostsEnabled(standalone, exe) {
 			if err := runHostClient(cmd, sessionID, continueLast); !errors.Is(err, errStandalone) {
 				return err
 			}
@@ -248,7 +249,7 @@ anvil --chief --cwd /path/to/dir
 				deps.instanceID = appWs.App().InstanceID()
 				deps.keepInstance = appWs.App().KeepInstance
 			}
-			deps.stayStandalone = hostsEnabled(false)
+			deps.stayStandalone = hostsEnabled(false, exe)
 			return finishReload(req, deps)
 		}
 		printResumeHint(cmd.OutOrStdout(), finalUI.SessionID(), finalUI.SessionTitle(), chief.chief, time.Now())

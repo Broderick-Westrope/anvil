@@ -275,9 +275,23 @@ func TestAHostStartsInTheBouncerModeItWasRestartedIn(t *testing.T) {
 }
 
 func TestAHostRefusesToRunFromAGoRunBuild(t *testing.T) {
-	c := newServeTestCommand(t, t.TempDir())
-
-	err := serveCmd.RunE(c, nil)
-
-	require.ErrorContains(t, err, "go run build")
+	t.Parallel()
+	tests := map[string]struct {
+		exe  string
+		want string
+	}{
+		"a go run build":     {exe: filepath.Join(os.TempDir(), "go-build123", "b001", "exe", "anvil"), want: "a host can't run from a go run build; run standalone instead"},
+		"an installed build": {exe: filepath.FromSlash("/usr/local/bin/anvil")},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := refuseGoRunHost(tc.exe)
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.EqualError(t, err, tc.want)
+		})
+	}
 }

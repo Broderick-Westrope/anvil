@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -98,14 +97,10 @@ func startHost(spawn hostSpawn, logPath string) (hosts.Started, error) {
 	}, nil
 }
 
-// hostsEnabled reports whether a window runs as a host client. A go run
-// build can't, since anvil serve refuses one.
-func hostsEnabled(standalone bool) bool {
-	if runtime.GOOS == "windows" || standalone || os.Getenv("ANVIL_STANDALONE") == "1" {
-		return false
-	}
-	_, err := reload.Executable()
-	return !errors.Is(err, reload.ErrGoRun)
+// hostsEnabled reports whether a window of executable exe runs as a host
+// client. A go run build can't, since anvil serve refuses one.
+func hostsEnabled(standalone bool, exe string) bool {
+	return runtime.GOOS != "windows" && !standalone && os.Getenv("ANVIL_STANDALONE") != "1" && !reload.IsGoRunPath(exe)
 }
 
 func hostDir(dir string) (string, error) {

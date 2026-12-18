@@ -116,10 +116,15 @@ func Executable() (string, error) {
 	if _, err := os.Stat(exe); err != nil {
 		return "", err
 	}
-	if isGoRunPath(exe, goBuildRoots()) {
+	if IsGoRunPath(exe) {
 		return "", ErrGoRun
 	}
 	return exe, nil
+}
+
+// IsGoRunPath reports whether exe is where `go run` builds its binaries.
+func IsGoRunPath(exe string) bool {
+	return isGoRunPath(exe, goBuildRoots())
 }
 
 // goBuildRoots returns the directories under which `go run` places its

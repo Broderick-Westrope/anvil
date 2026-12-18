@@ -1,15 +1,14 @@
 package cmd
 
 import (
-	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
-	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -93,8 +92,10 @@ func TestAHostDigestsTheSameEnvironmentAsTheClientThatStartsIt(t *testing.T) {
 
 func TestABareAnvilIsAHostClientUnlessStandalone(t *testing.T) {
 	onHostOS := runtime.GOOS != "windows"
+	installed := filepath.FromSlash("/usr/local/bin/anvil")
 	tests := map[string]struct {
 		standalone bool
+		exe        string
 		env        map[string]string
 		want       bool
 	}{
@@ -103,38 +104,23 @@ func TestABareAnvilIsAHostClientUnlessStandalone(t *testing.T) {
 		"with ANVIL_STANDALONE=1":    {env: map[string]string{"ANVIL_STANDALONE": "1"}, want: false},
 		"with ANVIL_STANDALONE=0":    {env: map[string]string{"ANVIL_STANDALONE": "0"}, want: onHostOS},
 		"with the old ANVIL_HOSTS=1": {env: map[string]string{"ANVIL_HOSTS": "1"}, want: onHostOS},
+		"from a go run build":        {exe: filepath.Join(os.TempDir(), "go-build123", "b001", "exe", "anvil"), want: false},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			notGoRun(t)
 			t.Setenv("ANVIL_STANDALONE", "")
 			t.Setenv("ANVIL_HOSTS", "")
 			for k, v := range tc.env {
 				t.Setenv(k, v)
 			}
+			exe := tc.exe
+			if exe == "" {
+				exe = installed
+			}
 
-			require.Equal(t, tc.want, hostsEnabled(tc.standalone))
+			require.Equal(t, tc.want, hostsEnabled(tc.standalone, exe))
 		})
 	}
-}
-
-// notGoRun points the go run build roots away from the test binary, which
-// go test builds where go run would.
-func notGoRun(t *testing.T) {
-	t.Helper()
-	t.Setenv("GOTMPDIR", "")
-	t.Setenv("TMPDIR", t.TempDir())
-}
-
-func TestAGoRunBuildRunsStandalone(t *testing.T) {
-	exe, err := os.Executable()
-	require.NoError(t, err)
-	if _, err := reload.Executable(); !errors.Is(err, reload.ErrGoRun) {
-		t.Skipf("the test binary %s isn't where go run builds", exe)
-	}
-	t.Setenv("ANVIL_STANDALONE", "")
-
-	require.False(t, hostsEnabled(false))
 }
 
 func TestAClientThatMayNotStartAHostRunsStandaloneWhenNoneRuns(t *testing.T) {

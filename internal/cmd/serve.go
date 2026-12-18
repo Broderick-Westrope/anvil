@@ -43,11 +43,11 @@ chief session's directory.`,
 			return err
 		}
 		version.PinExecutable()
-		if _, err := reload.Executable(); errors.Is(err, reload.ErrGoRun) {
-			return errors.New("a host can't run from a go run build; run standalone instead")
-		}
 		exe, err := hostExecutable()
 		if err != nil {
+			return err
+		}
+		if err := refuseGoRunHost(exe); err != nil {
 			return err
 		}
 		runDir := apiserver.RunDir(config.GlobalDataDir())
@@ -179,6 +179,13 @@ chief session's directory.`,
 			},
 		}.run()
 	},
+}
+
+func refuseGoRunHost(exe string) error {
+	if reload.IsGoRunPath(exe) {
+		return errors.New("a host can't run from a go run build; run standalone instead")
+	}
+	return nil
 }
 
 func hostSignals() (<-chan os.Signal, func()) {
