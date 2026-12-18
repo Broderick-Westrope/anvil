@@ -8,6 +8,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/app"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 )
 
@@ -81,4 +82,33 @@ func RecordNotification(s *Server, n notify.Notification) {
 
 func ReadUpdateAvailableWith(s *Server, read func() (app.UpdateAvailableMsg, bool)) {
 	s.updateAvailable.Store(&read)
+}
+
+// PublishPromptDuringReaddress publishes req between a readdress reading
+// the pending prompts and acting on them, as a prompt raised at that moment
+// is, and reports whether req is still open afterwards.
+func PublishPromptDuringReaddress(s *Server, req api.PermissionRequest) bool {
+	p := s.prompts
+	p.mu.Lock()
+	pending := p.pending
+	published := make(chan struct{})
+	p.pending = func() []permission.PendingPermission {
+		before := pending()
+		go func() {
+			p.publish(api.EventPermissionRequested, req)
+			close(published)
+		}()
+		select {
+		case <-published:
+		case <-time.After(100 * time.Millisecond):
+		}
+		return before
+	}
+	p.mu.Unlock()
+	p.readdress()
+	<-published
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pending = pending
+	return p.find(req.ID) >= 0
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
 )
 
 const unviewedPromptWait = 30 * time.Second
@@ -19,6 +20,7 @@ type prompts struct {
 	mu        sync.Mutex
 	open      []*openPrompt
 	afterFunc func(d time.Duration, f func()) (stop func() bool)
+	pending   func() []permission.PendingPermission
 }
 
 type openPrompt struct {
@@ -31,6 +33,7 @@ func newPrompts(s *Server) *prompts {
 	return &prompts{
 		s: s, changed: make(chan struct{}, 1),
 		afterFunc: func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
+		pending:   s.ws.PermissionsPending,
 	}
 }
 
@@ -74,9 +77,11 @@ func (p *prompts) resolve(id string) {
 }
 
 func (p *prompts) readdress() {
-	waiting := p.waitingIDs()
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// Read under mu, so a prompt published meanwhile can't be dropped as
+	// no longer waiting.
+	waiting := p.waitingIDs()
 	p.open = slices.DeleteFunc(p.open, func(o *openPrompt) bool { return !waiting[o.req.ID] && o.forget() })
 	for _, o := range p.open {
 		audience := p.s.audienceOfRoot(rootOf(o.req))
@@ -134,7 +139,7 @@ func (o *openPrompt) forget() bool {
 
 func (p *prompts) waitingIDs() map[string]bool {
 	waiting := map[string]bool{}
-	for _, w := range p.s.ws.PermissionsPending() {
+	for _, w := range p.pending() {
 		waiting[w.ID] = true
 	}
 	return waiting

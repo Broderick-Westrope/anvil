@@ -253,3 +253,11 @@ func TestANotificationIsAddressedToItsSessionTreesViewers(t *testing.T) {
 	apiserver.RecordNotification(h.s, notify.Notification{SessionID: "unviewed", Type: notify.TypeAgentFinished})
 	require.Equal(t, api.Audience{All: true}, nextNotification(t, events).Audience)
 }
+
+func TestAPromptRaisedWhileTheAudienceIsRecomputedStaysOpen(t *testing.T) {
+	h := start(t, false)
+
+	open := apiserver.PublishPromptDuringReaddress(h.s, api.PermissionRequest{ID: "late", SessionID: "s-late", ToolName: "bash"})
+
+	require.True(t, open)
+}
