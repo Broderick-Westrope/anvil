@@ -179,7 +179,7 @@ chief session's directory.`,
 
 func newHostRestart(ctx context.Context, dir, dataDir string, a *app.App, setState func(api.HostState)) *hostRestart {
 	return &hostRestart{
-		ctx: ctx, workDir: dir, dataDir: dataDir,
+		ctx: ctx, workDir: dir, dataDir: dataDir, instanceID: a.InstanceID(),
 		executable: reload.Executable, buildID: version.FileBuildID, preflight: reload.Preflight, canHost: checkHost,
 		drain: func(ctx context.Context) error {
 			return a.Drain(ctx, agent.DefaultDrainDeadline, agent.DrainOptions{})

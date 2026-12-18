@@ -14,6 +14,7 @@ import (
 type hostRestart struct {
 	ctx              context.Context
 	workDir, dataDir string
+	instanceID       string
 	executable       func() (string, error)
 	buildID          func(path string) (string, error)
 	preflight        func(ctx context.Context, exe, workDir, dataDir string) (string, error)
@@ -47,6 +48,9 @@ func (r *hostRestart) start(ctx context.Context) error {
 }
 
 func (r *hostRestart) check(ctx context.Context) (exe, checked string, err error) {
+	if r.instanceID == "" {
+		return "", "", &api.Error{Reason: api.ReasonPreflightFailed, Message: "can't reload: this host's jobs aren't persisted, so a restart would lose them"}
+	}
 	exe, err = r.executable()
 	if err != nil {
 		return "", "", &api.Error{Reason: api.ReasonPreflightFailed, Message: "can't reload: " + err.Error()}

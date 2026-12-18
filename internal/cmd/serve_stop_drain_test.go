@@ -43,6 +43,7 @@ func drainingHost(t *testing.T) (loop hostLoop, events *pendingEvents, execs *in
 	srv := apiserver.New(f.Context, f.Workspace, "test-build")
 	r := &hostRestart{
 		ctx:        f.Context,
+		instanceID: self.InstanceID,
 		executable: func() (string, error) { return "/bin/anvil", nil },
 		buildID:    func(string) (string, error) { return "b2", nil },
 		preflight:  func(context.Context, string, string, string) (string, error) { return "v2", nil },

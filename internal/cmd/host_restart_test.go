@@ -21,11 +21,17 @@ type fakeRestartHost struct {
 	resumed    bool
 	cantHost   bool
 	drainErr   error
+	noInstance bool
 }
 
 func (f *fakeRestartHost) restart() *hostRestart {
+	instanceID := "feedbeef"
+	if f.noInstance {
+		instanceID = ""
+	}
 	return &hostRestart{
 		ctx:        context.Background(),
+		instanceID: instanceID,
 		executable: func() (string, error) { return "/bin/anvil", nil },
 		buildID: func(string) (string, error) {
 			id := f.builds[0]
@@ -299,4 +305,18 @@ func TestAHostRestartHandsOverTheBuildItChecked(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the restart never got ready to exec")
 	}
+}
+
+func TestAHostRestartWithoutAnInstanceIDChangesNothing(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2"}, noInstance: true}
+	r := f.restart()
+
+	err := r.start(t.Context())
+
+	var wire *api.Error
+	require.ErrorAs(t, err, &wire)
+	require.Equal(t, api.ReasonPreflightFailed, wire.Reason)
+	require.False(t, f.drained, "a host whose jobs aren't persisted can't carry them across an exec")
+	require.Empty(t, f.states)
 }
