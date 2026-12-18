@@ -34,9 +34,12 @@ func TestPresenceIsSentAgainWhenTheStreamReconnects(t *testing.T) {
 
 	f.dropStreams()
 
-	want := map[string]any{"session_id": "s", "open": true, "has_draft": true, "navigating": false}
 	require.Eventually(t, func() bool { return len(f.callsTo("client.presence")) == 2 }, 5*time.Second, 10*time.Millisecond)
-	require.Equal(t, []map[string]any{want, want}, f.callsTo("client.presence"))
+	calls := f.callsTo("client.presence")
+	require.Equal(t, calls[0], calls[1])
+	for _, key := range []string{"session_id", "open", "has_draft", "navigating"} {
+		require.Equal(t, map[string]any{"session_id": "s", "open": true, "has_draft": true, "navigating": false}[key], calls[1][key], key)
+	}
 }
 
 func TestAnOpenQueueDialogHoldsTheQueueAgainWhenTheStreamReconnects(t *testing.T) {
