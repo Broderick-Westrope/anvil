@@ -9,7 +9,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 )
 
-// allWake lets every notice through, as an unbranched session's do.
 func allWake(string) bool { return true }
 
 func TestAWakeIsAllowedForAShellEventWhenShellWakesAreOn(t *testing.T) {

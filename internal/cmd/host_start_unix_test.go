@@ -13,7 +13,6 @@ import (
 func TestAStartedHostThatExitsAtOnceCountsAsAFailedStart(t *testing.T) {
 	t.Parallel()
 	starts := newHostStarts(time.Now)
-	// sh can't open a script named serve, so it exits at once.
 	spawn := hostSpawn{executable: "/bin/sh", dir: t.TempDir(), starts: starts}
 
 	for range maxFailedStarts {

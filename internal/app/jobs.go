@@ -44,8 +44,7 @@ type jobLifecycle struct {
 	// goroutine, one pass at a time, so a slow pass never delays a beat.
 	onTick  atomic.Pointer[func(ctx context.Context)]
 	ticking atomic.Bool
-	// kept marks an instance a restart carries to the process it execs.
-	kept atomic.Bool
+	kept    atomic.Bool
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -270,15 +269,10 @@ func (l *jobLifecycle) expire(ctx context.Context, key int64, now time.Time) err
 	return nil
 }
 
-// keepInstance makes Close leave this instance registered, for the
-// process a restart execs, which carries on as it.
 func (l *jobLifecycle) keepInstance() {
 	l.kept.Store(true)
 }
 
-// Close stops the heartbeat and sweeper, unregisters this instance unless
-// a restart keeps it, and closes the store, after which nothing reaches
-// the database.
 func (l *jobLifecycle) Close(ctx context.Context) {
 	l.Stop()
 	if !l.kept.Load() {

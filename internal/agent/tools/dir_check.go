@@ -30,9 +30,6 @@ func newFileToolOptions(opts []FileToolOption) fileToolOptions {
 	return o
 }
 
-// makeParentDirs makes path's parent directories and reports true, or,
-// while the dir check fails, makes nothing and reports false with the
-// refusal to answer the model with.
 func (o fileToolOptions) makeParentDirs(path string) (fantasy.ToolResponse, bool, error) {
 	if o.dirCheck != nil {
 		if err := o.dirCheck(); err != nil {

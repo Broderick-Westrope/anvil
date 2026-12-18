@@ -252,14 +252,12 @@ func Discover(dataDir string, pid int, cwd string) (api.Endpoint, error) {
 	return api.Endpoint{}, fmt.Errorf("no listening Anvil instance contains %s; pass --pid", cwd)
 }
 
-// chooser ranks listening instances for a caller in cwd.
 type chooser struct {
 	cwd        string
 	executable string
 	ancestors  []int
 }
 
-// underCaller is the instance nearest the caller among its ancestors.
 func (c chooser) underCaller(endpoints []api.Endpoint) []api.Endpoint {
 	for _, pid := range c.ancestors {
 		for _, ep := range endpoints {
@@ -291,8 +289,6 @@ func (c chooser) windows(endpoints []api.Endpoint) []api.Endpoint {
 	return c.deepest(endpoints, func(ep api.Endpoint) bool { return ep.Key == "" })
 }
 
-// deepest returns the endpoints keep accepts whose working directory is
-// the deepest that contains cwd.
 func (c chooser) deepest(endpoints []api.Endpoint, keep func(api.Endpoint) bool) []api.Endpoint {
 	var best []api.Endpoint
 	bestDepth := -1
@@ -323,9 +319,6 @@ func isChief(ep api.Endpoint) bool {
 	return ep.Key == hosts.ChiefKey || len(ep.ChiefSessionIDs) > 0
 }
 
-// liveEndpoints returns the endpoints of the listening instances still
-// alive: hosts holding their lock (hosts.List), then the windows older
-// binaries started with --listen whose process still runs.
 func liveEndpoints(dataDir string) ([]api.Endpoint, error) {
 	dir := filepath.Join(dataDir, "run")
 	entries, err := os.ReadDir(dir)
@@ -339,9 +332,6 @@ func liveEndpoints(dataDir string) ([]api.Endpoint, error) {
 	return append(out, olderWindows(dir, entries)...), nil
 }
 
-// olderWindows reads the run files among entries with no host key, which
-// only windows of binaries from before hosts write, keeping those whose
-// process still runs.
 func olderWindows(dir string, entries []os.DirEntry) []api.Endpoint {
 	var out []api.Endpoint
 	for _, e := range entries {

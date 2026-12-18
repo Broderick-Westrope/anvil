@@ -45,7 +45,6 @@ func WriteEndpoint(runDir string, ep api.Endpoint) error {
 	return nil
 }
 
-// ReadEndpoint reads the endpoint file for key.
 func ReadEndpoint(runDir, key string) (api.Endpoint, error) {
 	raw, err := os.ReadFile(endpointPath(runDir, key))
 	if err != nil {
@@ -58,7 +57,6 @@ func ReadEndpoint(runDir, key string) (api.Endpoint, error) {
 	return ep, nil
 }
 
-// RemoveEndpoint deletes the endpoint file for key.
 func RemoveEndpoint(runDir, key string) {
 	_ = os.Remove(endpointPath(runDir, key))
 }

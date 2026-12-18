@@ -11,8 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// watching runs w in the background with ticks it sends at the minutes
-// given, and returns the reason it stopped, or "" if it hadn't.
 func watching(t *testing.T, w hosts.Watch, minutes ...int) hosts.StopReason {
 	t.Helper()
 	ticks := make(chan time.Time)

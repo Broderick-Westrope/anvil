@@ -44,22 +44,16 @@ type Workspace struct {
 	appliedCh chan struct{}
 	busy      map[string]bool
 	steps     map[string]string
-	// deferred holds each session's tool calls a restart deferred.
-	deferred map[string][]string
-	live     liveState
+	deferred  map[string][]string
+	live      liveState
 	// takenSteers are the returned steers handed to the TUI whose ack the
 	// server hasn't yet reflected.
-	takenSteers map[string]struct{}
-	queues      map[string]api.Queue
-	modes       api.Modes
-	// pending are the prompts addressed to this client waiting for a
-	// person, oldest first.
-	pending    []permission.PendingPermission
-	transcript *apiclient.Transcript
-	turns      map[string]chan error
-	// finished holds how recent turns ended when their turn.finished came
-	// before any run waited on them (the stream can beat turn.submit's
-	// response), oldest first in finishedOrder, bounded by maxFinished.
+	takenSteers   map[string]struct{}
+	queues        map[string]api.Queue
+	modes         api.Modes
+	pending       []permission.PendingPermission
+	transcript    *apiclient.Transcript
+	turns         map[string]chan error
 	finished      map[string]error
 	finishedOrder []string
 
@@ -68,9 +62,8 @@ type Workspace struct {
 	held      heldState
 	claims    claims
 	deadlines deadlines
-	// wait pauses between reconnects.
-	wait   func(ctx context.Context, d time.Duration) error
-	locate func(ctx context.Context) (string, error)
+	wait      func(ctx context.Context, d time.Duration) error
+	locate    func(ctx context.Context) (string, error)
 }
 
 // Attach connects to the instance described by info through c. store is
@@ -112,7 +105,6 @@ func Attach(ctx context.Context, c *apiclient.Client, store *config.ConfigStore)
 	return w, nil
 }
 
-// Info returns the attached instance's identity, as of its latest epoch.
 func (w *Workspace) Info() api.Info {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -398,8 +390,6 @@ func eventType(t string) pubsub.EventType {
 	return pubsub.UpdatedEvent
 }
 
-// applySnapshot applies a snapshot and returns the update news it
-// carries.
 func (w *Workspace) applySnapshot(ev api.Event) []tea.Msg {
 	var snap api.Snapshot
 	if json.Unmarshal(ev.Data, &snap) != nil {
@@ -455,9 +445,6 @@ func (w *Workspace) applySnapshot(ev api.Event) []tea.Msg {
 	return append(news, w.live.updateNews(w.info.Version)...)
 }
 
-// followEpoch takes on a snapshot from a host process this client hasn't
-// seen, as after a restart: runs waiting on the old one settle, and news
-// says when it runs another build. The caller holds w.mu.
 func (w *Workspace) followEpoch(snap api.Snapshot) (news []tea.Msg, newEpoch bool) {
 	g := snap.Scopes[api.ScopeGlobal]
 	if g.Info == nil || g.Info.Epoch == w.info.Epoch {
@@ -471,24 +458,16 @@ func (w *Workspace) followEpoch(snap api.Snapshot) (news []tea.Msg, newEpoch boo
 	return news, true
 }
 
-// setBusy keeps a session's busy state. The caller holds w.mu.
 func (w *Workspace) setBusy(b api.SessionBusy) {
 	w.busy[b.SessionID] = b.Busy
 	w.steps[b.SessionID] = b.RunningStepMessageID
 	w.deferred[b.SessionID] = b.DeferredToolCallIDs
 }
 
-// addressed reports whether a prompt or notification is for this client:
-// one naming it, or every client. One with no audience comes from a
-// server that doesn't address them, so it is for every client too.
 func (w *Workspace) addressed(a api.Audience) bool {
 	return a.All || len(a.ClientIDs) == 0 || slices.Contains(a.ClientIDs, w.c.ID)
 }
 
-// trackPrompt records a prompt event and returns what it means to this
-// client's TUI: a prompt opening for it, an update to one it shows, or one
-// it shows readdressed to other clients. ok is false when the TUI need not
-// hear of it.
 func (w *Workspace) trackPrompt(evType string, p api.PermissionRequest) (typ pubsub.EventType, ok bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -504,8 +483,6 @@ func (w *Workspace) trackPrompt(evType string, p api.PermissionRequest) (typ pub
 	return pubsub.CreatedEvent, true
 }
 
-// addPending records a waiting prompt, in place if it is already known.
-// The caller holds w.mu.
 func (w *Workspace) addPending(p api.PermissionRequest) {
 	pending := permission.PendingPermission{ID: p.ID, SessionID: p.SessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName}
 	i := slices.IndexFunc(w.pending, func(q permission.PendingPermission) bool { return q.ID == p.ID })
@@ -585,9 +562,6 @@ func (w *Workspace) refetch(ctx context.Context, messageID string) []tea.Msg {
 	return nil
 }
 
-// settleTurns moves each waiting run to the turn that resumes it, keeps it
-// on a turn still running, and otherwise ends it with gone, since that
-// turn's end came while the stream was away. The caller holds w.mu.
 func (w *Workspace) settleTurns(snap api.Snapshot, gone error) {
 	running := map[string]bool{}
 	resumedBy := map[string]string{}
@@ -615,7 +589,6 @@ func (w *Workspace) settleTurns(snap api.Snapshot, gone error) {
 	}
 }
 
-// maxFinished bounds how many unclaimed turn endings a client remembers.
 const maxFinished = 64
 
 func (w *Workspace) finishTurn(turnID string, err error) {
@@ -639,8 +612,6 @@ func (w *Workspace) finishTurn(turnID string, err error) {
 	}
 }
 
-// waitTurn returns the channel a run waits on for turnID, already holding
-// the turn's ending when the stream delivered it first.
 func (w *Workspace) waitTurn(turnID string) chan error {
 	done := make(chan error, 1)
 	w.mu.Lock()

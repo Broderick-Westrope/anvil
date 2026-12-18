@@ -13,8 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newHostReloadFixture is a reload fixture attached to a host whose own
-// binary hasn't changed, unless clientChanged says so.
 func newHostReloadFixture(t *testing.T) *reloadFixture {
 	t.Helper()
 	f := newReloadFixture(t)

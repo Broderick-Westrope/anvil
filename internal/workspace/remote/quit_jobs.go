@@ -27,7 +27,6 @@ func (w *Workspace) KeepJobs(ctx context.Context, ids []string) error {
 	return w.call(ctx, "job.keep", map[string]any{"ids": ids}, nil)
 }
 
-// KillJobs kills shell jobs.
 func (w *Workspace) KillJobs(ctx context.Context, ids []string) error {
 	return w.call(ctx, "job.kill", map[string]any{"ids": ids}, nil)
 }

@@ -110,7 +110,6 @@ func (r *ReloadConfirm) HandleMsg(msg tea.Msg) Action {
 func (r *ReloadConfirm) lines() []string {
 	lines := []string{fmt.Sprintf("Reload onto anvil %s?", r.version)}
 	if r.version == "" {
-		// A host checks its own new binary, so its version isn't known here.
 		lines[0] = "Restart Anvil on its new binary?"
 	}
 	if len(r.losses.Jobs) > 0 {

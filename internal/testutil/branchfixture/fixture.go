@@ -49,18 +49,15 @@ type Response struct {
 	InputTokens  int
 	ToolName     string
 	ToolInput    string
-	// Tools, when set, makes several tool calls in one reply instead of
-	// ToolName's one, with IDs tool_local, tool_local_2 and so on.
-	Tools   []ToolUse
-	Started chan<- struct{}
-	Release <-chan struct{}
+	Tools        []ToolUse
+	Started      chan<- struct{}
+	Release      <-chan struct{}
 	// Chunks, when set, streams the reply text as these deltas, flushed
 	// ChunkDelay apart, instead of Text in one delta.
 	Chunks     []string
 	ChunkDelay time.Duration
 }
 
-// ToolUse is one tool call of a reply.
 type ToolUse struct {
 	Name  string
 	Input string
@@ -204,7 +201,6 @@ type options struct {
 	coord     []agent.CoordinatorOption
 }
 
-// WithCoordinatorOptions builds the coordinator with opts too.
 func WithCoordinatorOptions(opts ...agent.CoordinatorOption) Option {
 	return func(o *options) { o.coord = append(o.coord, opts...) }
 }
@@ -224,8 +220,6 @@ func WithAgents(names ...string) Option {
 	return func(o *options) { o.agents = append(o.agents, names...) }
 }
 
-// WithAgentDelegating adds a specialist agent, like WithAgents, that may
-// also delegate to delegates with task.
 func WithAgentDelegating(name string, delegates ...string) Option {
 	return func(o *options) {
 		o.agents = append(o.agents, name)
@@ -236,18 +230,14 @@ func WithAgentDelegating(name string, delegates ...string) Option {
 	}
 }
 
-// WithOrchestratorTools gives the orchestrator tools besides todos.
 func WithOrchestratorTools(names ...string) Option {
 	return func(o *options) { o.tools = append(o.tools, names...) }
 }
 
-// WithPreToolUseHook adds a PreToolUse hook.
 func WithPreToolUseHook(hook config.HookConfig) Option {
 	return func(o *options) { o.hooks = append(o.hooks, hook) }
 }
 
-// WithRunnerClaims has the coordinator claim the sessions it runs as the
-// process self.
 func WithRunnerClaims(self jobstore.Runner) Option {
 	return func(o *options) {
 		o.runner = self
@@ -255,8 +245,6 @@ func WithRunnerClaims(self jobstore.Runner) Option {
 	}
 }
 
-// WithRestarts has the coordinator keep what a restart carries in the
-// fixture's database, as the process self.
 func WithRestarts(self jobstore.Runner) Option {
 	return func(o *options) { o.restarts = &self }
 }

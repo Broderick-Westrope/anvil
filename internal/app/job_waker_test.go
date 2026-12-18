@@ -29,8 +29,7 @@ type fakeWakeAgent struct {
 	holds  []string
 	// heldFor are sources held for another branch.
 	heldFor map[string]struct{}
-	// refuse makes WakeAllowed say no, as a cancelled or capped session's.
-	refuse bool
+	refuse  bool
 }
 
 func (f *fakeWakeAgent) WakeAllowed(string, jobevents.Deliverable) bool {

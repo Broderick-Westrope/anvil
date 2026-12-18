@@ -15,17 +15,11 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 )
 
-// clientHost is the host an attached client reaches at startup with
-// first, and again with again once its stream ends while key's host lock
-// is free.
 type clientHost struct {
 	key          string
 	first, again func(context.Context) (api.Endpoint, error)
 }
 
-// chooseClientHost picks the host a bare anvil in base.dir attaches to:
-// the running host that holds sessionID, and otherwise the plain host for
-// base.dir. It tells out when that isn't base.dir's host.
 func chooseClientHost(ctx context.Context, out io.Writer, base hostSpawn, sessionID string) (clientHost, error) {
 	runDir := apiserver.RunDir(config.GlobalDataDir())
 	plain := clientHost{
@@ -68,9 +62,6 @@ func chooseClientHost(ctx context.Context, out io.Writer, base hostSpawn, sessio
 	}, nil
 }
 
-// sessionRoute is what decides a session's host: the running host that
-// holds it, when held; otherwise the chief host for the chief's and its
-// leads' sessions, which run nowhere else; otherwise the session itself.
 type sessionRoute struct {
 	holder  api.Endpoint
 	held    bool
@@ -78,9 +69,6 @@ type sessionRoute struct {
 	session session.Session
 }
 
-// routeSession finds the running host that holds sessionID, as given or
-// resolved from a hash prefix, and otherwise loads the session and
-// whether it is the chief's or a lead's.
 func routeSession(ctx context.Context, runDir, sessionID string) (sessionRoute, error) {
 	if ep, ok := hostHoldingSession(runDir, sessionID); ok {
 		return sessionRoute{holder: ep, held: true, chief: ep.Key == hosts.ChiefKey}, nil
@@ -105,9 +93,6 @@ func routeSession(ctx context.Context, runDir, sessionID string) (sessionRoute, 
 	return sessionRoute{chief: chief, session: sess}, nil
 }
 
-// runsUnderChief reports whether sessionID is the chief's session or a
-// lead's, from the same facts the coordinator refuses their runs by
-// elsewhere.
 func runsUnderChief(ctx context.Context, sessions session.Service, sessionID string) (bool, error) {
 	chiefID, err := sessions.ChiefSessionID(ctx)
 	if err != nil {

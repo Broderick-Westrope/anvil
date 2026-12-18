@@ -11,7 +11,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
 )
 
-// pendingEvents is a host's event channels, each with room for one.
 type pendingEvents struct {
 	signals chan os.Signal
 	asked   chan struct{}

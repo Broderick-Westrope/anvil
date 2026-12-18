@@ -5,7 +5,6 @@ import (
 	"errors"
 )
 
-// audienceAll is the wire form of an audience of every client.
 const audienceAll = "all"
 
 // Audience is the clients a prompt or notification is addressed to: on the

@@ -24,24 +24,21 @@ var errChiefRunning = errors.New("chief already running")
 // --chief can point the user at it. The chief session lives only in the
 // database.
 type chiefHolder struct {
-	Pid        int       `json:"pid"`
-	StartedAt  time.Time `json:"started_at"`
-	WorkingDir string    `json:"working_dir"`
-	HerdrPane  string    `json:"herdr_pane,omitempty"`
-	// ClientPanes are the Herdr panes of the clients attached to the chief
-	// host, most recently focused first.
-	ClientPanes []string `json:"client_panes,omitempty"`
+	Pid         int       `json:"pid"`
+	StartedAt   time.Time `json:"started_at"`
+	WorkingDir  string    `json:"working_dir"`
+	HerdrPane   string    `json:"herdr_pane,omitempty"`
+	ClientPanes []string  `json:"client_panes,omitempty"`
 }
 
 // chiefLease is this process's hold on locks/chief.lock. The kernel drops
 // the lock when the process ends, crash or exec included, since the file is
-// opened close-on-exec, unless a host's restart passes it across its exec.
+// opened close-on-exec.
 type chiefLease struct {
 	held       *lock.Held
 	release    func()
 	holderPath string
-	// holder is what record last wrote.
-	holder chiefHolder
+	holder     chiefHolder
 }
 
 // takeChiefLease takes the chief lease in dataDir, or fails with
@@ -50,8 +47,6 @@ func takeChiefLease(dataDir string) (*chiefLease, error) {
 	return holdChiefLease(dataDir, 0)
 }
 
-// holdChiefLease takes the chief lease in dataDir, or adopts it as passedFD
-// when a restart passed it (0 when none).
 func holdChiefLease(dataDir string, passedFD int) (*chiefLease, error) {
 	holderPath := filepath.Join(dataDir, "chief.json")
 	runDir := apiserver.RunDir(dataDir)
@@ -85,21 +80,16 @@ func (l *chiefLease) record(h chiefHolder) error {
 	return nil
 }
 
-// recordClientPanes rewrites the holder with panes as its clients' panes.
 func (l *chiefLease) recordClientPanes(panes []string) error {
 	h := l.holder
 	h.ClientPanes = panes
 	return l.record(h)
 }
 
-// chiefRunning is the refusal of a second chief, naming the holder recorded
-// at holderPath.
 func chiefRunning(holderPath string) error {
 	return fmt.Errorf("%w (%s); switch to that window or quit it first", errChiefRunning, describeChiefHolder(holderPath))
 }
 
-// readChiefHolder reads the holder recorded at path, reporting false when
-// there is no usable record.
 func readChiefHolder(path string) (chiefHolder, bool) {
 	var h chiefHolder
 	data, err := os.ReadFile(path)
@@ -198,9 +188,6 @@ func findChiefSession(ctx context.Context, sessions session.Service, f chiefFlag
 	return sessions.CreateChiefSession(ctx, chiefTitle, workingDir)
 }
 
-// openChief takes the chief lease, or adopts it as passedFD from a
-// restart, then resolves the chief session under it and records this
-// process as the holder in herdrPane.
 func openChief(ctx context.Context, dataDir string, f chiefFlags, herdrPane string, passedFD int) (*chiefLease, session.Session, error) {
 	lease, err := holdChiefLease(dataDir, passedFD)
 	if err != nil {

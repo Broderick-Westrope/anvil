@@ -17,31 +17,23 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// hostStartTimeout bounds how long a client waits for a host it started.
 const hostStartTimeout = 15 * time.Second
 
-// hostSpawn is what a client passes to the host it starts.
 type hostSpawn struct {
 	executable string
 	dir        string
 	dataDir    string
 	debug      bool
 	environ    []string
-	// chief, when set, starts the chief host, and dir is only where it
-	// starts.
-	chief *chiefSpawn
-	// starts, when set, counts the started host's failed start.
-	starts *hostStarts
+	chief      *chiefSpawn
+	starts     *hostStarts
 }
 
-// hostEnvDrop lists the variables a host must not inherit from the client
-// that starts it: the client's herdr pane, and state meant for one process.
 var hostEnvDrop = []string{
 	"HERDR_", "ANVIL_RELOAD_", "ANVIL_ROOT_SESSION_ID=", "ANVIL_STANDALONE=",
 	"TMUX_PANE=", "WEZTERM_PANE=", "KITTY_WINDOW_ID=", "ITERM_SESSION_ID=", "TERM_SESSION_ID=",
 }
 
-// hostCommand builds the `anvil serve` command a client starts.
 func hostCommand(spawn hostSpawn) *exec.Cmd {
 	args := []string{"serve", "--cwd", spawn.dir}
 	if spawn.chief != nil {
@@ -53,7 +45,7 @@ func hostCommand(spawn hostSpawn) *exec.Cmd {
 	if spawn.debug {
 		args = append(args, "--debug")
 	}
-	c := exec.Command(spawn.executable, args...) //nolint:gosec,noctx // the host outlives the client's context
+	c := exec.Command(spawn.executable, args...)
 	c.Dir = spawn.dir
 	for _, kv := range spawn.environ {
 		if !dropFromHost(kv) {
@@ -73,9 +65,6 @@ func dropFromHost(kv string) bool {
 	return false
 }
 
-// startHost starts the host process, logging its output beside its run
-// files, and reaps it when it exits, counting the exit with spawn.starts
-// before Exited hears of it.
 func startHost(spawn hostSpawn, logPath string) (hosts.Started, error) {
 	c := hostCommand(spawn)
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
@@ -104,14 +93,10 @@ func startHost(spawn hostSpawn, logPath string) (hosts.Started, error) {
 	}, nil
 }
 
-// hostsEnabled reports whether a bare anvil should be a client of a host:
-// always, except on Windows, which has no socket endpoint, or when asked
-// to run standalone.
 func hostsEnabled(standalone bool) bool {
 	return runtime.GOOS != "windows" && !standalone && os.Getenv("ANVIL_STANDALONE") != "1"
 }
 
-// hostDir is the directory a host is keyed by: absolute, symlinks resolved.
 func hostDir(dir string) (string, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -123,8 +108,6 @@ func hostDir(dir string) (string, error) {
 	return abs, nil
 }
 
-// hostExecutable is the resolved path of this binary, which hosts are
-// keyed by so a worktree build never drives the installed host.
 func hostExecutable() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -136,8 +119,6 @@ func hostExecutable() (string, error) {
 	return exe, nil
 }
 
-// ensureHost returns the endpoint of the host for dir, starting one when
-// none runs.
 func ensureHost(ctx context.Context, spawn hostSpawn) (api.Endpoint, error) {
 	runDir := apiserver.RunDir(config.GlobalDataDir())
 	key := hosts.Key(spawn.executable, spawn.dataDir, spawn.dir)
@@ -157,8 +138,6 @@ func ensureHost(ctx context.Context, spawn hostSpawn) (api.Endpoint, error) {
 	return ep, nil
 }
 
-// runHostClient runs the TUI as a client of the host for the current
-// directory, starting the host when none runs.
 func runHostClient(cmd *cobra.Command, sessionID string, continueLast bool) error {
 	cwd, err := ResolveCwd(cmd)
 	if err != nil {
@@ -192,9 +171,6 @@ func runHostClient(cmd *cobra.Command, sessionID string, continueLast bool) erro
 	})
 }
 
-// supervisedHost reaches the host for key at startup with first, offering
-// standalone when it can't start, and returns the locator that finds it
-// again with again when the attached stream ends.
 func supervisedHost(cmd *cobra.Command, runDir, key string, first, again func(context.Context) (api.Endpoint, error), starts *hostStarts) (api.Endpoint, *hostLocator, error) {
 	logPath := filepath.Join(runDir, key+".start.log")
 	ep, err := hostReach{

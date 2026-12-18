@@ -10,17 +10,12 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 )
 
-// QuitJobsID is the identifier for the quit dialog about a host's jobs.
 const QuitJobsID = "quit_jobs"
 
-// ActionQuitJobs answers the quit dialog about a host's shell jobs: keep
-// them running after the window quits, or stop them.
 type ActionQuitJobs struct {
 	Keep bool
 }
 
-// QuitJobs asks the host's last window, as it quits, whether to keep the
-// host's shell jobs running or stop them.
 type QuitJobs struct {
 	com        *common.Common
 	jobs       []string
@@ -37,8 +32,6 @@ type QuitJobs struct {
 
 var _ Dialog = (*QuitJobs)(nil)
 
-// NewQuitJobs creates the dialog for the jobs labelled jobs, with stop
-// selected.
 func NewQuitJobs(com *common.Common, jobs []string) *QuitJobs {
 	q := &QuitJobs{com: com, jobs: jobs}
 	q.keyMap.LeftRight = key.NewBinding(
@@ -65,12 +58,10 @@ func NewQuitJobs(com *common.Common, jobs []string) *QuitJobs {
 	return q
 }
 
-// ID implements [Dialog].
 func (*QuitJobs) ID() string {
 	return QuitJobsID
 }
 
-// HandleMsg implements [Dialog].
 func (q *QuitJobs) HandleMsg(msg tea.Msg) Action {
 	keyMsg, ok := msg.(tea.KeyPressMsg)
 	if !ok {
@@ -91,13 +82,11 @@ func (q *QuitJobs) HandleMsg(msg tea.Msg) Action {
 	return nil
 }
 
-// lines returns the dialog's text, one entry per line.
 func (q *QuitJobs) lines() []string {
 	lines := []string{fmt.Sprintf("Keep %s running in the background, or stop them?", common.Count(len(q.jobs), "job")), ""}
 	return append(lines, bulletList(q.jobs)...)
 }
 
-// Draw implements [Dialog].
 func (q *QuitJobs) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	buttons := common.ButtonGroup(q.com.Styles, []common.ButtonOpts{
 		{Text: "Stop", Selected: !q.selectKeep, Padding: 3},
@@ -113,12 +102,10 @@ func (q *QuitJobs) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	return nil
 }
 
-// ShortHelp implements [help.KeyMap].
 func (q *QuitJobs) ShortHelp() []key.Binding {
 	return []key.Binding{q.keyMap.LeftRight, q.keyMap.EnterSpace}
 }
 
-// FullHelp implements [help.KeyMap].
 func (q *QuitJobs) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{q.keyMap.LeftRight, q.keyMap.EnterSpace, q.keyMap.Keep, q.keyMap.Stop},

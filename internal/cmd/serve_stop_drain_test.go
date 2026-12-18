@@ -23,8 +23,6 @@ import (
 
 const stopTodos = `{"todos":[{"content":"Fix it","status":"in_progress","active_form":"Fixing it"}]}`
 
-// drainingHost is a host whose restart is draining a turn held mid-step,
-// with a drain deadline of two minutes, and the loop that ends it.
 func drainingHost(t *testing.T) (loop hostLoop, events *pendingEvents, execs *int, dataDir string, f *branchfixture.Fixture, finishTurn func()) {
 	t.Helper()
 	self := jobstore.Runner{InstanceID: "inst-serve-stop", PID: os.Getpid(), StartToken: jobstore.SelfStartToken}
@@ -88,9 +86,7 @@ func drainingHost(t *testing.T) (loop hostLoop, events *pendingEvents, execs *in
 
 func TestAStopDuringARestartDrainEndsTheHostWithoutExec(t *testing.T) {
 	tests := map[string]struct {
-		fire func(p *pendingEvents)
-		// turnEnds lets the held turn finish its step, as one does well
-		// inside a drain's two minutes.
+		fire     func(p *pendingEvents)
 		turnEnds bool
 	}{
 		"SIGTERM":       {fire: func(p *pendingEvents) { p.signals <- syscall.SIGTERM }},

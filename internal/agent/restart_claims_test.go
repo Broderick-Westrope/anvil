@@ -19,7 +19,6 @@ func claimsFixture(t *testing.T) *branchfixture.Fixture {
 	return branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithRunnerClaims(restartSelf()))
 }
 
-// claimed reports whether some process claims sessionID.
 func claimed(t *testing.T, f *branchfixture.Fixture, sessionID string) bool {
 	t.Helper()
 	_, err := f.Queries.GetSessionRunner(f.Context, sessionID)
@@ -30,8 +29,6 @@ func claimed(t *testing.T, f *branchfixture.Fixture, sessionID string) bool {
 	return true
 }
 
-// drainedSession is a session whose turn a drain stopped, leaving a
-// marker and a carried prompt.
 func drainedSession(t *testing.T, f *branchfixture.Fixture) string {
 	t.Helper()
 	sessionID := newParent(t, f)

@@ -15,18 +15,13 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 )
 
-// window is what an interactive TUI runs beside the model, whether it runs
-// the agent itself or is attached to a host: Herdr status, session
-// recovery, the input filter and the termination watch.
 type window struct {
 	herdr       *herdr.Reporter
 	termination *terminationWatch
-	tracker     recoveryCloser // Nil when session recovery is disabled.
+	tracker     recoveryCloser
 	clean       bool
 }
 
-// openWindow starts the window and wires it into model. chief makes the
-// Herdr pane's resume command reopen the chief. Close it with close.
 func openWindow(model *ui.UI, chief bool) *window {
 	w := &window{herdr: startHerdrReporter(chief), termination: watchTermination()}
 	if w.herdr != nil {
@@ -42,8 +37,6 @@ func openWindow(model *ui.UI, chief bool) *window {
 	return w
 }
 
-// run runs model until it quits, calling start with the program first so
-// the caller can stream events into it.
 func (w *window) run(ctx context.Context, model *ui.UI, start func(*tea.Program)) (tea.Model, error) {
 	inputFilter := ui.NewFilter()
 	var env uv.Environ = os.Environ()
@@ -63,9 +56,6 @@ func (w *window) run(ctx context.Context, model *ui.UI, start func(*tea.Program)
 	return finalModel, nil
 }
 
-// exitedCleanly reports whether the TUI quit because the user quit it,
-// rather than for a cancelled context or a termination signal, and keeps
-// the answer for close: only a clean exit discards the recovery record.
 func (w *window) exitedCleanly(ctx context.Context) bool {
 	w.clean = ctx.Err() == nil && !w.termination.Received()
 	return w.clean

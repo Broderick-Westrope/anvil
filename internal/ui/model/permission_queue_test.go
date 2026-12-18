@@ -27,7 +27,6 @@ func promptAnswered(id string) pubsub.Event[permission.PermissionNotification] {
 	}}
 }
 
-// promptUIWorkspace takes the dialog's answers and drops them.
 type promptUIWorkspace struct{ permissionsUIWorkspace }
 
 func (promptUIWorkspace) PermissionGrant(permission.PermissionRequest)        {}
@@ -40,7 +39,6 @@ func newPromptUI(t *testing.T) *UI {
 	return u
 }
 
-// shownPrompt returns the ID of the prompt the dialog shows, or "".
 func shownPrompt(u *UI) string {
 	d, ok := u.dialog.Dialog(dialog.PermissionsID).(*dialog.Permissions)
 	if !ok {
@@ -79,7 +77,6 @@ func TestAnsweringAPromptHereShowsTheNext(t *testing.T) {
 		u := newPromptUI(t)
 		u.Update(promptOpened("a"))
 		u.Update(promptOpened("b"))
-		// Past the dialog's input grace period.
 		time.Sleep(2 * time.Second)
 
 		u.handleDialogMsg(tea.KeyPressMsg{Code: 'a', Text: "a"})

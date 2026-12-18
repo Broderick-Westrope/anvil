@@ -18,7 +18,6 @@ func addressed(id string, audience api.Audience) api.PermissionRequest {
 	return p
 }
 
-// promptEvents returns the prompt events among msgs, as type and ID.
 func promptEvents(msgs []tea.Msg) []string {
 	var out []string
 	for _, m := range msgs {

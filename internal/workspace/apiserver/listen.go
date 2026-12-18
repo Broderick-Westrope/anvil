@@ -26,16 +26,12 @@ const maxSocketPath = 103
 
 // Listening is a server bound to its socket.
 type Listening struct {
-	Endpoint api.Endpoint
-	srv      *http.Server
-	runFile  string
-	// stopKeeping stops a host's endpoint rewrites and waits for them to
-	// end.
+	Endpoint    api.Endpoint
+	srv         *http.Server
+	runFile     string
 	stopKeeping func()
-	// states hands state changes to the endpoint rewrites, and kept is
-	// closed once they end.
-	states chan api.HostState
-	kept   chan struct{}
+	states      chan api.HostState
+	kept        chan struct{}
 }
 
 // RunDir is where listening instances put their run files.
@@ -109,8 +105,6 @@ func (l *Listening) SetState(state api.HostState) {
 	}
 }
 
-// bind listens on <dir>/<name>.sock, or under $TMPDIR when that path is too
-// long for a socket.
 func (s *Server) bind(dir, name string) (net.Listener, string, error) {
 	if runtime.GOOS == "windows" {
 		return nil, "", errors.New("anvil serve isn't available on Windows yet")
@@ -142,9 +136,6 @@ func (s *Server) bind(dir, name string) (net.Listener, string, error) {
 	return ln, socket, nil
 }
 
-// ownSocketDir creates dir for this user only, or checks that an existing
-// one is a real directory this user owns and tightens it to 0700. $TMPDIR
-// can be shared, so another user could have made the directory first.
 func ownSocketDir(dir string) error {
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("create socket dir: %w", err)

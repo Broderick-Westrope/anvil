@@ -14,7 +14,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 )
 
-// workingCoordinator is a coordinator with the in-memory work it reports.
 type workingCoordinator struct {
 	agent.Coordinator
 	busy   bool
@@ -30,7 +29,6 @@ func (workingCoordinator) SetClaimObserver(func()) {}
 
 func (c workingCoordinator) ClaimedSessions() []string { return c.claims }
 
-// chiefSessions is the chief's leads and questions.
 type chiefSessions struct {
 	session.Service
 	leads     []session.ChiefLead
@@ -45,8 +43,6 @@ func (s chiefSessions) ListOpenQuestions(context.Context, string) ([]session.Lea
 	return s.questions, nil
 }
 
-// quietHost is an App with no work: an idle coordinator, no prompt, no
-// shell job and no notice, in a plain host.
 func quietHost(t *testing.T) (*App, *wakerFixture) {
 	t.Helper()
 	f := newWakerFixture(t)

@@ -10,29 +10,22 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/db"
 )
 
-// Runner is an Anvil process that runs sessions: its instance ID, pid and
-// start token (StartToken; 0 when unknown).
 type Runner struct {
 	InstanceID string
 	PID        int
 	StartToken int64
 }
 
-// SessionRunners claims sessions for one process, so that a session runs
-// in at most one process at a time.
 type SessionRunners struct {
 	q    db.Querier
 	self Runner
 	now  func() time.Time
 }
 
-// NewSessionRunners returns the claims of the process self.
 func NewSessionRunners(q db.Querier, self Runner) *SessionRunners {
 	return &SessionRunners{q: q, self: self, now: time.Now}
 }
 
-// claimTries bounds how often Claim retries after another process changed
-// the session's claim between its reads and writes.
 const claimTries = 3
 
 // Claim claims sessionID for this process. It reports false, with the

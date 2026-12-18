@@ -45,8 +45,6 @@ chief session's directory.`,
 			_, err := fmt.Fprintln(cmd.OutOrStdout(), restart.CarryFormat)
 			return err
 		}
-		// Before anything slow, so an install during startup isn't taken
-		// for the build this host runs.
 		version.PinExecutable()
 		exe, err := hostExecutable()
 		if err != nil {
@@ -70,8 +68,6 @@ chief session's directory.`,
 		if err != nil {
 			return err
 		}
-		// A host a restart exec'd still says restarting until it serves,
-		// so clients wait for it rather than give up on it.
 		state := api.HostStarting
 		if passed.InstanceID != "" {
 			state = api.HostRestarting
@@ -181,8 +177,6 @@ chief session's directory.`,
 	},
 }
 
-// newHostRestart is the restart a host runs for instance.reload, draining
-// with the default deadline.
 func newHostRestart(ctx context.Context, dir, dataDir string, a *app.App, setState func(api.HostState)) *hostRestart {
 	return &hostRestart{
 		ctx: ctx, workDir: dir, dataDir: dataDir,
@@ -196,8 +190,6 @@ func newHostRestart(ctx context.Context, dir, dataDir string, a *app.App, setSta
 	}
 }
 
-// resumeHost resumes what this host's own restart carried, when a restart
-// exec'd it, and what exited processes left for its directory.
 func resumeHost(ctx context.Context, a *app.App, dir string, restarted bool) {
 	if restarted {
 		if err := a.ResumeAfterRestart(ctx); err != nil {
@@ -209,9 +201,6 @@ func resumeHost(ctx context.Context, a *app.App, dir string, restarted bool) {
 	}
 }
 
-// hostRestartArgs are the arguments that start this host again after a
-// restart's exec: the same directory, or the chief, with the yolo level
-// it has now, since modes are per host.
 func hostRestartArgs(cmd *cobra.Command, claim hostClaim, yolo config.YoloLevel, bouncer permission.BouncerMode) []string {
 	debug, _ := cmd.Flags().GetBool("debug")
 	opts := reload.Options{WorkDir: claim.dir, DataDir: absDataDir(cmd), Debug: debug, Yolo: yolo, Chief: claim.key == hosts.ChiefKey}
@@ -225,24 +214,14 @@ func hostRestartArgs(cmd *cobra.Command, claim hostClaim, yolo config.YoloLevel,
 	return args
 }
 
-// hostClaim is a host's hold on its host lock: the chief lease for the
-// chief host, run/host-<key>.lock for a plain one.
 type hostClaim struct {
 	key, dir       string
 	chiefSessionID string
 	release        func()
-	// pass readies the host lock for the process a restart execs.
-	pass func() (uintptr, error)
-	// onPanes records the Herdr panes of the host's clients; nil for a
-	// plain host.
-	onPanes func(panes []string)
+	pass           func() (uintptr, error)
+	onPanes        func(panes []string)
 }
 
-// claimHost takes the host lock and changes to the host's directory. The
-// chief host takes the chief lease before resolving the chief session, and
-// its --cwd moves that session rather than naming the host's directory. A
-// host a restart exec'd adopts the lock its predecessor passed as passedFD
-// instead (0 when none), since that lock never drops.
 func claimHost(cmd *cobra.Command, runDir, exe string, passedFD int) (hostClaim, error) {
 	f := chiefFlags{}
 	f.chief, _ = cmd.Flags().GetBool("chief")
@@ -310,8 +289,6 @@ func init() {
 	serveCmd.Flags().Lookup("yolo").NoOptDefVal = "true"
 }
 
-// applyBouncerFlag sets the bouncer mode a restart passed with --bouncer,
-// when the host has a bouncer.
 func applyBouncerFlag(cmd *cobra.Command, perms handoffPermissions) error {
 	mode, _ := cmd.Flags().GetString("bouncer")
 	if mode == "" || !perms.PermissionBouncerConfigured() {
@@ -325,7 +302,6 @@ func applyBouncerFlag(cmd *cobra.Command, perms handoffPermissions) error {
 	return fmt.Errorf("unknown bouncer mode %q", mode)
 }
 
-// hostBouncerMode is the host's bouncer mode now, or "" without a bouncer.
 func hostBouncerMode(ws *workspace.AppWorkspace) permission.BouncerMode {
 	if !ws.PermissionBouncerConfigured() {
 		return ""
@@ -333,28 +309,20 @@ func hostBouncerMode(ws *workspace.AppWorkspace) permission.BouncerMode {
 	return ws.PermissionBouncerMode()
 }
 
-// hostEvents are what ends a host: a stop for some reason, or its restart
-// once drained.
 type hostEvents struct {
 	signals <-chan os.Signal
 	asked   <-chan struct{}
 	watched <-chan hosts.StopReason
 	dirGone <-chan struct{}
 	ready   <-chan restartTarget
-	// done is the command's context ending.
-	done <-chan struct{}
+	done    <-chan struct{}
 }
 
-// hostEnd is how a host ends: by stopping for reason, or by restarting
-// onto restart when it's set.
 type hostEnd struct {
 	reason  hosts.StopReason
 	restart *restartTarget
 }
 
-// await waits for the host to end. A stop that fires along with a
-// finished restart wins, since a host told to stop must not exec only to
-// be killed while it resumes.
 func (e hostEvents) await() hostEnd {
 	select {
 	case next := <-e.ready:
@@ -375,7 +343,6 @@ func (e hostEvents) await() hostEnd {
 	}
 }
 
-// stopNow reports a stop that has already fired, without waiting.
 func (e hostEvents) stopNow() (hosts.StopReason, bool) {
 	select {
 	case <-e.signals:
@@ -393,8 +360,6 @@ func (e hostEvents) stopNow() (hosts.StopReason, bool) {
 	}
 }
 
-// hostLoop is how a serving host ends: it waits for its events, then
-// restarts in place through exec or stops, draining as drainFor says.
 type hostLoop struct {
 	events   hostEvents
 	restart  *hostRestart
@@ -412,8 +377,6 @@ func (h hostLoop) run() error {
 		return h.exec(*next)
 	}
 	slog.Info("Stopping the host", "dir", h.dir, "reason", end.reason)
-	// A restart draining now leaves its drain to this stop, whose own
-	// deadline tightens it rather than draining twice.
 	h.restart.stop()
 	ctx := context.WithoutCancel(h.restart.ctx)
 	if end.reason == hosts.StopDirGone {
@@ -422,8 +385,6 @@ func (h hostLoop) run() error {
 	return stopHost(ctx, h.l, h.app, h.drainFor(end.reason))
 }
 
-// checkHost refuses a target that can't host or would misread what this
-// build's drain carries.
 func checkHost(ctx context.Context, exe string) error {
 	return reload.CheckHost(ctx, exe, restart.CarryFormat)
 }

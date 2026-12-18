@@ -11,13 +11,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/reload"
 )
 
-// hostRestart restarts a host in place for instance.reload (upgrade
-// design point 1): it checks the new binary before touching anything,
-// drains, checks again if the binary changed meanwhile, and hands the
-// checked binary to the host on ready to exec. A binary that fails its
-// second check leaves the host resuming its own turns in place.
 type hostRestart struct {
-	// ctx is the host's lifetime, which the drain runs under.
 	ctx              context.Context
 	workDir, dataDir string
 	executable       func() (string, error)
@@ -27,18 +21,12 @@ type hostRestart struct {
 	drain            func(ctx context.Context) error
 	resume           func(ctx context.Context) error
 	setState         func(api.HostState)
-	// ready receives the binary to exec once the drain is done.
-	ready chan restartTarget
-	// running is set from an accepted start until the restart execs or
-	// gives up.
-	running atomic.Bool
-	// mu orders a restart's end against stop; stopped is set by stop.
-	mu      sync.Mutex
-	stopped bool
+	ready            chan restartTarget
+	running          atomic.Bool
+	mu               sync.Mutex
+	stopped          bool
 }
 
-// start checks the new binary and, once it passes, starts the restart and
-// returns. A refusal is an *api.Error, and changes nothing.
 func (r *hostRestart) start(ctx context.Context) error {
 	r.mu.Lock()
 	stopped := r.stopped
@@ -58,8 +46,6 @@ func (r *hostRestart) start(ctx context.Context) error {
 	return nil
 }
 
-// check finds the binary on disk, reads its build ID and runs its
-// preflight, returning the binary and the build ID it checked.
 func (r *hostRestart) check(ctx context.Context) (exe, checked string, err error) {
 	exe, err = r.executable()
 	if err != nil {
@@ -107,39 +93,25 @@ func (r *hostRestart) run(exe, checked string) {
 	}
 }
 
-// idle reports whether no restart is under way.
 func (r *hostRestart) idle() bool {
 	return !r.running.Load()
 }
 
-// restartTarget is the binary a restart execs and the build ID its
-// preflight checked.
 type restartTarget struct {
 	exe, buildID string
 }
 
-// hostExec replaces a drained host with its new binary (upgrade design
-// point 8): the new process carries on as instanceID, holding the host
-// lock this one passes, so no other host can start in between.
 type hostExec struct {
-	// buildID reads the target's build ID now, which must still be the one
-	// checked.
 	buildID    func(path string) (string, error)
 	instanceID string
 	args       []string
-	// keep leaves this instance registered for the new process.
-	keep func()
-	// closeServe stops serving, leaving the endpoint file restarting.
+	keep       func()
 	closeServe func() error
 	shutdown   func()
-	// pass readies the host lock to survive the exec.
-	pass func() (uintptr, error)
-	exec func(exe string, args, env []string) error
+	pass       func() (uintptr, error)
+	exec       func(exe string, args, env []string) error
 }
 
-// run shuts the host down and execs exe. The lock is passed last, after
-// shutdown, so no child started during teardown inherits it. It returns
-// only when the exec fails, which ends the host.
 func (h hostExec) run(target restartTarget) error {
 	exe := target.exe
 	h.keep()
@@ -151,8 +123,6 @@ func (h hostExec) run(target restartTarget) error {
 	if err != nil {
 		return err
 	}
-	// Shutdown takes seconds, so an install can land meanwhile. Exiting
-	// instead leaves the drained turns to the next host of this directory.
 	if now, err := h.buildID(exe); err != nil || now != target.buildID {
 		return fmt.Errorf("the binary %s changed after its check, so the host won't exec it; the next host for this directory resumes its turns", exe)
 	}
@@ -163,9 +133,6 @@ func (h hostExec) run(target restartTarget) error {
 	return nil
 }
 
-// stop keeps the host from restarting, because it is stopping: a restart
-// draining now neither execs nor resumes, leaving its drain to the stop,
-// and no new one starts.
 func (r *hostRestart) stop() {
 	r.mu.Lock()
 	defer r.mu.Unlock()

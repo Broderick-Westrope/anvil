@@ -21,7 +21,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// clock is a settable now for tests.
 type clock struct{ t time.Time }
 
 func (c *clock) now() time.Time { return c.t }
@@ -29,10 +28,7 @@ func (c *clock) now() time.Time { return c.t }
 func TestThreeHostsDyingWithinAMinuteOfStartingInTenMinutesAreFailing(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
-		// lives are how long each started host ran, started a minute
-		// apart.
 		lives []time.Duration
-		// after is how long after the last exit failing is asked.
 		after time.Duration
 		want  bool
 	}{
@@ -93,8 +89,6 @@ func TestAMissingStartLogHasNoTail(t *testing.T) {
 	require.Empty(t, startLogTail(filepath.Join(t.TempDir(), "gone.start.log")))
 }
 
-// scriptedEnsure answers each ensure with the next of errs, counting a host
-// that dies on start for each ErrStartFailed, then with ep.
 type scriptedEnsure struct {
 	starts *hostStarts
 	errs   []error
@@ -121,9 +115,8 @@ func TestAClientReachingItsHostAtStartup(t *testing.T) {
 	timedOut := fmt.Errorf("reach the Anvil host: %w", hosts.ErrStartTimeout)
 	refused := errors.New("a standalone chief holds the lease")
 	tests := map[string]struct {
-		errs   []error
-		answer bool
-		// want is the endpoint's socket, or "" when reaching fails.
+		errs      []error
+		answer    bool
 		want      string
 		wantErr   error
 		wantCalls int

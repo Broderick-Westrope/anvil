@@ -16,8 +16,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 )
 
-// promptIn opens a permission prompt in sessionID and returns its result
-// once answered.
 func promptIn(h *harness, sessionID, toolCallID string) <-chan permission.RequestResult {
 	out := make(chan permission.RequestResult, 1)
 	go func() {
@@ -31,8 +29,6 @@ func promptIn(h *harness, sessionID, toolCallID string) <-chan permission.Reques
 	return out
 }
 
-// nextPrompt reads events until the next permission.requested or
-// permission.reviewed and returns its prompt.
 func nextPrompt(t *testing.T, events <-chan api.Event) api.PermissionRequest {
 	t.Helper()
 	got := until(t, events, func(ev api.Event) bool {
@@ -156,8 +152,6 @@ func TestAHostsEndpointListsTheSessionOfEveryWaitingPrompt(t *testing.T) {
 	requireSessionIDs(t, sessionIDs, []string{"s-a", "s-b"}, "both sessions wait on a person")
 }
 
-// promptTimers stands in for the server's prompt timers, firing each only
-// when the test says.
 type promptTimers struct {
 	mu     sync.Mutex
 	timers []*promptTimer
@@ -187,7 +181,6 @@ func usePromptTimers(s *apiserver.Server) *promptTimers {
 	return pt
 }
 
-// running returns the timers not stopped.
 func (pt *promptTimers) running() []*promptTimer {
 	pt.mu.Lock()
 	defer pt.mu.Unlock()

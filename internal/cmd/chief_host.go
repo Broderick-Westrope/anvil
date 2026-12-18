@@ -15,13 +15,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// chiefSpawn is what a client passes to the chief host it starts.
 type chiefSpawn struct {
-	fresh bool
-	// moveTo is --cwd, resolved, which moves the chief session there.
-	moveTo string
-	// herdrPane is the client's pane, recorded as the chief's holder,
-	// since a host starts without HERDR_* variables.
+	fresh     bool
+	moveTo    string
 	herdrPane string
 }
 
@@ -39,8 +35,6 @@ func (s chiefSpawn) serveArgs() []string {
 	return args
 }
 
-// ensureChiefHost returns the endpoint of the chief host, starting one
-// when no process holds the chief lease.
 func ensureChiefHost(ctx context.Context, spawn hostSpawn) (api.Endpoint, error) {
 	dataDir := config.GlobalDataDir()
 	runDir := apiserver.RunDir(dataDir)
@@ -67,8 +61,6 @@ func ensureChiefHost(ctx context.Context, spawn hostSpawn) (api.Endpoint, error)
 	return ep, nil
 }
 
-// reachChiefHost returns the chief host's endpoint, starting the host only
-// when mayStart.
 func reachChiefHost(ctx context.Context, spawn hostSpawn, mayStart bool) (api.Endpoint, error) {
 	if mayStart {
 		return ensureChiefHost(ctx, spawn)
@@ -88,10 +80,6 @@ func reachChiefHost(ctx context.Context, spawn hostSpawn, mayStart bool) (api.En
 	return ep, err
 }
 
-// vetChiefHost refuses a chief lease this client can't attach to: one held
-// by a process that isn't a ready chief host of this executable, such as an
-// old standalone anvil --chief, and a running chief host --fresh or --cwd
-// would have to change.
 func vetChiefHost(dataDir string, spawn hostSpawn, ep api.Endpoint, ready bool) error {
 	holderPath := filepath.Join(dataDir, "chief.json")
 	holder, _ := readChiefHolder(holderPath)
@@ -108,11 +96,8 @@ func vetChiefHost(dataDir string, spawn hostSpawn, ep api.Endpoint, ready bool) 
 	return nil
 }
 
-// stopChiefHost is the command that stops the chief host.
 const stopChiefHost = "anvil hosts stop chief"
 
-// runChiefHostClient runs the TUI as a client of the chief host, in the
-// chief session, starting the host when no process holds the chief lease.
 func runChiefHostClient(cmd *cobra.Command, f chiefFlags) error {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -137,8 +122,6 @@ func runChiefHostClient(cmd *cobra.Command, f chiefFlags) error {
 	host := hostSpawn{
 		executable: exe, dir: cwd, dataDir: dataDir, debug: debug, environ: os.Environ(), chief: &spawn, starts: starts,
 	}
-	// A restart only brings the chief back: --fresh and --cwd were for the
-	// first start.
 	restart := host
 	restart.chief = &chiefSpawn{herdrPane: spawn.herdrPane}
 	first := func(ctx context.Context) (api.Endpoint, error) { return ensureChiefHost(ctx, host) }

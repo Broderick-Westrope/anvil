@@ -8,8 +8,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 )
 
-// restartKillWait bounds how long a restart waits for killed shell jobs
-// to exit.
 const restartKillWait = 5 * time.Second
 
 // Drain readies the app for a restart: once the coordinator stops
@@ -32,7 +30,6 @@ func (app *App) drain(ctx context.Context, mgr *shell.BackgroundShellManager, de
 	return app.AgentCoordinator.Drain(ctx, deadline, opts)
 }
 
-// RestartJobs lists the running shell jobs a restart would kill.
 func (app *App) RestartJobs() []shell.JobInfo {
 	return restartJobs(shell.GetBackgroundShellManager())
 }
@@ -47,8 +44,6 @@ func restartJobs(mgr *shell.BackgroundShellManager) []shell.JobInfo {
 	return running
 }
 
-// ResumeAfterRestart resumes the turns this instance's drain stopped and
-// restores what it carried (agent.Coordinator.ResumeAfterRestart).
 func (app *App) ResumeAfterRestart(ctx context.Context) error {
 	if app.AgentCoordinator == nil {
 		return nil
@@ -56,8 +51,6 @@ func (app *App) ResumeAfterRestart(ctx context.Context) error {
 	return app.AgentCoordinator.ResumeAfterRestart(ctx)
 }
 
-// AbandonRestart drops what this instance's drain left for a restart, with
-// a notice to each session (agent.Coordinator.AbandonRestart).
 func (app *App) AbandonRestart(ctx context.Context, why string) error {
 	if app.AgentCoordinator == nil {
 		return nil
@@ -65,8 +58,6 @@ func (app *App) AbandonRestart(ctx context.Context, why string) error {
 	return app.AgentCoordinator.AbandonRestart(ctx, why)
 }
 
-// KeepInstance makes Shutdown leave this instance registered, for the
-// process a restart execs, which carries on as it.
 func (app *App) KeepInstance() {
 	if app.jobs != nil {
 		app.jobs.keepInstance()
@@ -82,8 +73,6 @@ func (app *App) InstanceID() string {
 	return app.jobs.store.InstanceID()
 }
 
-// ResumeStranded resumes what dead instances left for this process, a
-// host in dir (agent.Coordinator.ResumeStranded).
 func (app *App) ResumeStranded(ctx context.Context, dir string) error {
 	if app.AgentCoordinator == nil {
 		return nil

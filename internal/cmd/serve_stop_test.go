@@ -22,7 +22,6 @@ func stopSelf() jobstore.Runner {
 	return jobstore.Runner{InstanceID: "inst-stop", PID: os.Getpid(), StartToken: jobstore.SelfStartToken}
 }
 
-// servedHost is f served as host k1, and a reader of its endpoint.
 func servedHost(t *testing.T, f *branchfixture.Fixture) (*apiserver.Listening, func() api.Endpoint) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -39,8 +38,6 @@ func servedHost(t *testing.T, f *branchfixture.Fixture) (*apiserver.Listening, f
 	}
 }
 
-// parentSession is a top-level session with a title of its own, so no
-// title request reaches the scripted provider.
 func parentSession(t *testing.T, f *branchfixture.Fixture) string {
 	t.Helper()
 	s, err := f.Workspace.CreateSession(f.Context, "parent")

@@ -12,8 +12,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace/remote"
 )
 
-// startRun submits a prompt that starts turn turnID and returns what
-// AgentRun returns, once it waits on the turn.
 func startRun(t *testing.T, f *fakeServer, w *remote.Workspace, turnID string) <-chan error {
 	t.Helper()
 	f.result("turn.submit", api.TurnTicket{TurnID: turnID, Disposition: "started"})
@@ -23,7 +21,6 @@ func startRun(t *testing.T, f *fakeServer, w *remote.Workspace, turnID string) <
 	return done
 }
 
-// runResult is what a run started with startRun returned.
 func runResult(t *testing.T, done <-chan error) error {
 	t.Helper()
 	select {
@@ -76,8 +73,6 @@ func TestAgentRunReportsHowItsTurnFinished(t *testing.T) {
 	}
 }
 
-// resync publishes the resync and snapshot a stream gets on reconnecting to
-// epoch, with busy as the working sessions' busy states.
 func resync(t *testing.T, f *fakeServer, epoch string, busy ...api.SessionBusy) {
 	t.Helper()
 	f.publish(t, "", api.EventResync, nil)
@@ -90,10 +85,8 @@ func resync(t *testing.T, f *fakeServer, epoch string, busy ...api.SessionBusy) 
 func TestAResyncToANewEpochSettlesRunsWaitingOnTheOldOne(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
-		epoch string
-		busy  []api.SessionBusy
-		// finish is the turn whose end the run waits on after the resync,
-		// or "" when the resync ends the run.
+		epoch  string
+		busy   []api.SessionBusy
 		finish string
 		want   error
 	}{
@@ -158,8 +151,7 @@ func TestInfoFollowsANewEpoch(t *testing.T) {
 func TestAResyncToANewEpochSettlesEveryWaitingRun(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
-		busy api.SessionBusy
-		// finish is the turn t1's run waits on after the resync.
+		busy   api.SessionBusy
 		finish string
 	}{
 		"still running": {busy: api.SessionBusy{SessionID: "s1", Busy: true, TurnID: "t1"}, finish: "t1"},

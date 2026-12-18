@@ -46,8 +46,6 @@ func TestOutputSessionHumanPrintsTheTranscript(t *testing.T) {
 	require.Contains(t, text, "first answer")
 }
 
-// TestOutputSessionHumanShowsADeferredCallWaitingForTheRestart swaps
-// os.Stdout, so it must not run in parallel.
 func TestOutputSessionHumanShowsADeferredCallWaitingForTheRestart(t *testing.T) {
 	sess := session.Session{ID: "11111111-2222-3333-4444-555555555555", Title: "Show me"}
 	msgs := []*message.Message{
@@ -64,8 +62,6 @@ func TestOutputSessionHumanShowsADeferredCallWaitingForTheRestart(t *testing.T) 
 	require.Equal(t, 1, strings.Count(out, "waiting for restart"), "only the deferred call waits for the restart")
 }
 
-// sessionWithADeferredCall stores a session in dir whose bash call tc1 a
-// resume marker deferred, and returns it.
 func sessionWithADeferredCall(t *testing.T, dir string) session.Session {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
@@ -91,7 +87,6 @@ func sessionWithADeferredCall(t *testing.T, dir string) session.Session {
 	return sess
 }
 
-// stdoutOf returns what run writes to os.Stdout.
 func stdoutOf(t *testing.T, run func() error) string {
 	t.Helper()
 	r, w, err := os.Pipe()
@@ -106,8 +101,6 @@ func stdoutOf(t *testing.T, run func() error) string {
 	return ansi.Strip(string(out))
 }
 
-// TestSessionShowShowsADeferredCallFromItsResumeMarker swaps os.Stdout and
-// sets the environment, so it must not run in parallel.
 func TestSessionShowShowsADeferredCallFromItsResumeMarker(t *testing.T) {
 	sess := sessionWithADeferredCall(t, t.TempDir())
 	sessionShowCmd.SetContext(t.Context())
@@ -117,9 +110,6 @@ func TestSessionShowShowsADeferredCallFromItsResumeMarker(t *testing.T) {
 	require.Contains(t, out, "Bash make · waiting for restart")
 }
 
-// TestSessionLastShowsADeferredCallFromItsResumeMarker swaps os.Stdout,
-// sets the environment and changes directory, so it must not run in
-// parallel.
 func TestSessionLastShowsADeferredCallFromItsResumeMarker(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)

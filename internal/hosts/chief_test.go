@@ -14,8 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// holdChiefLease plays the part of a chief host's lease, returning the run
-// dir its endpoint goes in.
 func holdChiefLease(t *testing.T, dataDir string) string {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(hosts.ChiefLock(dataDir)), 0o700))

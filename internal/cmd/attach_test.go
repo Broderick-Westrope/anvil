@@ -22,9 +22,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// attachedHost serves f's workspace as a host and attaches a client to it,
-// the way an attached TUI does. It serves without the server's peer check,
-// which counts this test process as an agent.
 func attachedHost(t *testing.T, f *branchfixture.Fixture) (*remote.Workspace, *apiclient.Client) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -45,7 +42,6 @@ func attachedHost(t *testing.T, f *branchfixture.Fixture) (*remote.Workspace, *a
 	return ws, client
 }
 
-// userTexts returns the text of sessionID's user messages, oldest first.
 func userTexts(t *testing.T, f *branchfixture.Fixture, sessionID string) []string {
 	t.Helper()
 	msgs, err := f.Messages.List(f.Context, sessionID)

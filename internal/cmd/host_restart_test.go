@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeRestartHost records what a host restart does.
 type fakeRestartHost struct {
 	builds     []string
 	preflights int
@@ -20,8 +19,7 @@ type fakeRestartHost struct {
 	states     []api.HostState
 	drained    bool
 	resumed    bool
-	// cantHost makes the target fail serve --check.
-	cantHost bool
+	cantHost   bool
 }
 
 func (f *fakeRestartHost) restart() *hostRestart {
@@ -201,7 +199,6 @@ func TestAHostRestartOntoABuildThatCantHostChangesNothing(t *testing.T) {
 	require.Empty(t, f.states)
 }
 
-// blockDrain makes r's drain wait until the returned func is called.
 func blockDrain(r *hostRestart) (draining <-chan struct{}, release func()) {
 	entered := make(chan struct{})
 	gate := make(chan struct{})

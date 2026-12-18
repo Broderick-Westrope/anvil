@@ -183,7 +183,6 @@ func (s *Server) permissionGet(context.Context, *callContext, empty) (*api.Permi
 	return s.pendingPermission(), nil
 }
 
-// pendingPermission returns the oldest prompt waiting for a person.
 func (s *Server) pendingPermission() *api.PermissionRequest {
 	waiting := s.prompts.waitingPrompts()
 	if len(waiting) == 0 {

@@ -14,9 +14,6 @@ import (
 
 const chiefTestExe = "/bin/anvil"
 
-// chiefHostTestData returns a global data dir whose chief lease is held by
-// a process recorded as holderPid, as a chief host or an old standalone
-// chief would hold it.
 func chiefHostTestData(t *testing.T, holderPid int) string {
 	t.Helper()
 	globalData := t.TempDir()
@@ -30,7 +27,6 @@ func chiefHostTestData(t *testing.T, holderPid int) string {
 	return globalData
 }
 
-// readyChiefEndpoint writes the endpoint of a ready chief host.
 func readyChiefEndpoint(t *testing.T, globalData string, ep api.Endpoint) {
 	t.Helper()
 	runDir := filepath.Join(globalData, "run")

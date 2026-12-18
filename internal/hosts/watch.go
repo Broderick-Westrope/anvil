@@ -7,34 +7,22 @@ import (
 )
 
 const (
-	// IdleStop is how long a host stays up with no client and no work.
-	IdleStop = 15 * time.Minute
-	// WatchInterval is how often a host checks its directory and whether
-	// it is idle.
+	IdleStop      = 15 * time.Minute
 	WatchInterval = time.Minute
 )
 
-// StopReason is why a host stops.
 type StopReason string
 
 const (
-	// StopIdle: no client and no work for IdleStop.
-	StopIdle StopReason = "idle"
-	// StopDirGone: the host's directory was removed or replaced.
+	StopIdle    StopReason = "idle"
 	StopDirGone StopReason = "dir_gone"
-	// StopAsked: anvil hosts stop asked it to.
-	StopAsked StopReason = "asked"
-	// StopSignal: SIGTERM or SIGINT, as at logout or reboot.
-	StopSignal StopReason = "signal"
+	StopAsked   StopReason = "asked"
+	StopSignal  StopReason = "signal"
 )
 
-// Watch decides when a host stops by itself.
 type Watch struct {
-	// Ticks drives each check, every WatchInterval in a host.
-	Ticks <-chan time.Time
-	// Idle reports whether the host has no client and no work.
-	Idle func() bool
-	// CheckDir fails with ErrDirGone once the host's directory is gone.
+	Ticks    <-chan time.Time
+	Idle     func() bool
 	CheckDir func() error
 }
 

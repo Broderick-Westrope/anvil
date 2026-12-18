@@ -113,9 +113,7 @@ type SessionAgentCall struct {
 	Injections []message.InjectionContent
 	// steering, when set, supplies human steers to deliver at each step
 	// boundary of a subagent run.
-	steering *subagentLease
-	// restarted, when set, is the marker of the turn a restart stopped
-	// that this run resumes: its deferred calls run first.
+	steering  *subagentLease
 	restarted *restart.Marker
 
 	// OnAuthRefresh, when non-nil, is called by fantasy when a stream
@@ -201,9 +199,7 @@ type sessionAgent struct {
 
 	admission *admission
 	onIdle    func(sessionID string)
-	// restarts writes the resume markers of turns a restart stops; nil
-	// writes none.
-	restarts *restarts
+	restarts  *restarts
 
 	// usageRecorder receives one row per model response; nil disables
 	// recording. agentName and workingDir are copied onto each row.
@@ -718,8 +714,6 @@ func (a *sessionAgent) admitWake(sessionID string, plan wakePlan) error {
 	return ErrWakeNotAllowed
 }
 
-// wakeAllowedLocked reports whether plan's wake of sessionID gets past its
-// caps. The caller holds the admission lock.
 func (a *sessionAgent) wakeAllowedLocked(sessionID string, plan wakePlan) bool {
 	if a.leadWakeBudget && a.admission.pausedLocked(sessionID) {
 		return false
@@ -730,8 +724,6 @@ func (a *sessionAgent) wakeAllowedLocked(sessionID string, plan wakePlan) bool {
 	if plan.spent {
 		return false
 	}
-	// The shell option is about shell jobs: past the exempt cap, child
-	// results follow the ordinary cap and Esc.
 	return !plan.suppressed && a.wakeCount(sessionID) < maxConsecutiveWakes &&
 		(plan.childResult || a.shellWakes == nil || a.shellWakes())
 }
@@ -1734,10 +1726,6 @@ func sanitizeToolInput(toolName, toolCallID, input string) (string, bool) {
 	return input, false
 }
 
-// WakeAllowed reports whether a wake of sessionID for its deliverable
-// notices would get past the caps RunWake enforces, without claiming
-// anything, so a host doesn't count a notice it would never wake for as
-// work.
 func (a *sessionAgent) WakeAllowed(sessionID string, deliverable jobevents.Deliverable) bool {
 	unlock := a.lockDispatch(sessionID)
 	defer unlock()

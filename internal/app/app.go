@@ -74,8 +74,7 @@ type App struct {
 	// is off.
 	secrets *secrets.Detector
 
-	config *config.ConfigStore
-	// runWait is zero outside tests, meaning the default wait.
+	config  *config.ConfigStore
 	runWait runWait
 	// bouncer is the same Bouncer the permission service assesses with,
 	// kept so ApplyConfig can swap its thresholds. Nil when unconfigured.
@@ -97,13 +96,11 @@ type App struct {
 	jobEvents          *jobevents.Store
 	jobWaker           *jobWaker
 	wakerOnce          sync.Once
-	// sessionRoots finds a session's root; an App built without New gets
-	// one on first use.
-	sessionRoots func(ctx context.Context, sessionID string) string
-	rootsOnce    sync.Once
-	jobs         *jobLifecycle // Nil when job persistence is unavailable.
-	coordHooks   coordinatorHooks
-	kept         keptJobs
+	sessionRoots       func(ctx context.Context, sessionID string) string
+	rootsOnce          sync.Once
+	jobs               *jobLifecycle
+	coordHooks         coordinatorHooks
+	kept               keptJobs
 }
 
 // New initializes a new application instance.
@@ -416,17 +413,11 @@ func (app *App) RunNonInteractive(ctx context.Context, output io.Writer, prompt,
 	}
 }
 
-// runWait is how long a non-interactive run waits for another process to
-// finish with its session, retrying every retry until limit.
 type runWait struct {
 	retry time.Duration
 	limit time.Duration
 }
 
-// runWhenFree runs prompt in sessionID, waiting while another live process
-// runs the session: its turn may be ending, as when /wrap closes its window
-// and hands the session to a background run. A refusal runs nothing, so
-// retrying is safe.
 func (app *App) runWhenFree(ctx context.Context, sessionID, prompt string) (*fantasy.AgentResult, error) {
 	wait := app.runWait
 	if wait.limit == 0 {
@@ -446,9 +437,6 @@ func (app *App) runWhenFree(ctx context.Context, sessionID, prompt string) (*fan
 	}
 }
 
-// runFailure is how a non-interactive run in sessionID that ended with err
-// fails: cancelling it isn't a failure, and a session another process
-// runs is named with that process.
 func runFailure(sessionID string, err error) error {
 	if err == nil {
 		return nil
@@ -712,8 +700,8 @@ func (app *App) branchSummaryCoordinator() branchsummaries.Coordinator {
 }
 
 // startJobPersistence persists published jobs in the global database
-// so they survive eviction and restarts, as instanceID when a restart
-// passed one. On failure, jobs run in memory only.
+// so they survive eviction and restarts. On failure, jobs run in memory
+// only.
 func (app *App) startJobPersistence(ctx context.Context, q db.Querier, mgr *shell.BackgroundShellManager, instanceID string) {
 	jobs, err := newJobLifecycle(q, jobstore.DefaultLogDir(), instanceID)
 	if err == nil {
@@ -773,16 +761,10 @@ func (app *App) EnableJobWake() {
 	}
 }
 
-// EnableHostWakes makes this process a host for dir: a session no client
-// views also wakes when it's one this host runs (in dir or, in the chief
-// host, the chief alone) and no connected client navigated away from it,
-// for notices this instance created. Call it before EnableJobWake.
 func (app *App) EnableHostWakes(dir string) {
 	app.jobWaker.enableHostWakes(dir, func() string { return app.config.Overrides().ChiefSessionID })
 }
 
-// waker returns the job waker. An App built without New, as tests build
-// one, gets a waker that keeps presence but never wakes a session.
 func (app *App) waker() *jobWaker {
 	app.wakerOnce.Do(func() {
 		if app.jobWaker == nil {
@@ -793,14 +775,16 @@ func (app *App) waker() *jobWaker {
 }
 
 // SetComposerState tells the job waker whether a session is open in the
-// TUI and whether its composer has a draft or is navigating.
+// TUI and whether its composer has a draft or is navigating. It is a
+// no-op when the app has no waker.
 func (app *App) SetComposerState(sessionID string, open, hasDraft, navigating bool) {
 	app.waker().SetComposerState(sessionID, open, hasDraft, navigating)
 }
 
 // SetClientPresence tells the job waker what clientID reports about
 // sessionID. A session is woken only when some client has it open and no
-// attentive client holds it with a draft or branch navigation.
+// attentive client holds it with a draft or branch navigation. It is a
+// no-op when the app has no waker.
 func (app *App) SetClientPresence(clientID, sessionID string, p Presence) {
 	app.waker().SetClientPresence(clientID, sessionID, p)
 }
@@ -839,7 +823,7 @@ func (app *App) SessionRoot(ctx context.Context, sessionID string) string {
 }
 
 // ForgetClient drops everything clientID reported to the job waker, as
-// when it disconnects.
+// when it disconnects. It is a no-op when the app has no waker.
 func (app *App) ForgetClient(clientID string) {
 	app.waker().ForgetClient(clientID)
 }
@@ -1105,8 +1089,6 @@ func (app *App) checkForUpdates(ctx context.Context, client update.Client) {
 	app.events.Publish(pubsub.UpdatedEvent, msg)
 }
 
-// UpdateAvailable returns the newer release the start's update check
-// found, for a host to tell its clients.
 func (app *App) UpdateAvailable() (UpdateAvailableMsg, bool) {
 	msg := app.updateAvailable.Load()
 	if msg == nil {

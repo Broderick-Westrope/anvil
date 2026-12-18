@@ -10,28 +10,19 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/api"
 )
 
-// unviewedPromptWait is how long a prompt nobody views waits before every
-// client is notified of it.
 const unviewedPromptWait = 30 * time.Second
 
-// prompts keeps each open permission prompt as last published, so a
-// change in who views its session tree can readdress it.
 type prompts struct {
-	s *Server
-	// changed says presence changed; capacity 1, non-blocking sends.
+	s       *Server
 	changed chan struct{}
 
-	mu sync.Mutex
-	// open are the published prompts not yet resolved, oldest first.
-	open []*openPrompt
-	// afterFunc runs f after d unless stopped, as time.AfterFunc does.
+	mu        sync.Mutex
+	open      []*openPrompt
 	afterFunc func(d time.Duration, f func()) (stop func() bool)
 }
 
 type openPrompt struct {
-	req api.PermissionRequest
-	// stopWait stops the countdown to notifying every client; nil when
-	// none runs.
+	req      api.PermissionRequest
 	stopWait func() bool
 	notified bool
 }
@@ -43,8 +34,6 @@ func newPrompts(s *Server) *prompts {
 	}
 }
 
-// poke says presence may have changed. It never blocks, so it's safe to
-// call from anywhere, as long as the presence lock isn't held.
 func (p *prompts) poke() {
 	select {
 	case p.changed <- struct{}{}:
@@ -52,9 +41,6 @@ func (p *prompts) poke() {
 	}
 }
 
-// run readdresses the open prompts after each presence change until the
-// server's context ends. It runs on its own goroutine so readdressing
-// never happens under the presence lock or a prompt slot.
 func (p *prompts) run() {
 	for {
 		select {
@@ -66,8 +52,6 @@ func (p *prompts) run() {
 	}
 }
 
-// publish records a prompt, or an update to one, addressed to its
-// audience as of now.
 func (p *prompts) publish(typ string, req api.PermissionRequest) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -83,16 +67,12 @@ func (p *prompts) publish(typ string, req api.PermissionRequest) {
 	p.s.rec.recordPrompt(typ, req)
 }
 
-// resolve forgets an answered prompt.
 func (p *prompts) resolve(id string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.open = slices.DeleteFunc(p.open, func(o *openPrompt) bool { return o.req.ID == id && o.forget() })
 }
 
-// readdress republishes each open prompt whose audience changed. A prompt
-// that stopped waiting without an answer, as when its turn was cancelled,
-// is dropped.
 func (p *prompts) readdress() {
 	waiting := p.waitingIDs()
 	p.mu.Lock()
@@ -109,8 +89,6 @@ func (p *prompts) readdress() {
 	}
 }
 
-// countdown starts the wait to notify every client of o while nobody
-// views it, and stops it once someone does. p.mu must be held.
 func (p *prompts) countdown(o *openPrompt) {
 	switch {
 	case !o.req.Audience.All && o.stopWait != nil:
@@ -122,7 +100,6 @@ func (p *prompts) countdown(o *openPrompt) {
 	}
 }
 
-// unviewed notifies every client of prompt id, if nobody views it yet.
 func (p *prompts) unviewed(id string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -143,12 +120,10 @@ func (p *prompts) unviewed(id string) {
 	p.s.rec.record(api.EventNotification, api.ClassOrdered, api.ScopeGlobal, "", n)
 }
 
-// find returns the index of open prompt id, or -1. p.mu must be held.
 func (p *prompts) find(id string) int {
 	return slices.IndexFunc(p.open, func(o *openPrompt) bool { return o.req.ID == id })
 }
 
-// forget stops o's countdown and reports true, for slices.DeleteFunc.
 func (o *openPrompt) forget() bool {
 	if o.stopWait != nil {
 		o.stopWait()
@@ -165,8 +140,6 @@ func (p *prompts) waitingIDs() map[string]bool {
 	return waiting
 }
 
-// waitingPrompts returns the prompts still waiting for a person, oldest
-// first, as last published.
 func (p *prompts) waitingPrompts() []api.PermissionRequest {
 	waiting := p.waitingIDs()
 	p.mu.Lock()
@@ -188,14 +161,10 @@ func sameAudience(a, b api.Audience) bool {
 	return a.All == b.All && slices.Equal(a.ClientIDs, b.ClientIDs)
 }
 
-// audienceOf returns the clients viewing a session in sessionID's session
-// tree, or every client when none does.
 func (s *Server) audienceOf(sessionID string) api.Audience {
 	return s.audienceOfRoot(cmp.Or(s.app.SessionRoot(s.ctx, sessionID), sessionID))
 }
 
-// audienceOfRoot returns the clients viewing a session in root's session
-// tree, or every client when none does.
 func (s *Server) audienceOfRoot(root string) api.Audience {
 	var ids []string
 	for sessionID, clients := range s.app.SessionViewers() {

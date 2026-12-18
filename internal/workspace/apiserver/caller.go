@@ -118,9 +118,7 @@ func (s *Server) classifyConn(c net.Conn) caller {
 }
 
 // anvilPIDs lists the processes of every live Anvil instance this server
-// knows of: itself and every live instance registered in the database. A
-// dead instance's row is left out, so a reused pid can't make the user's
-// shell look like an agent.
+// knows of: itself and every instance registered in the database.
 func (s *Server) anvilPIDs() map[int]bool {
 	pids := map[int]bool{os.Getpid(): true}
 	if s.app.Queries == nil {

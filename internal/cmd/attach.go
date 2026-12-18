@@ -56,20 +56,14 @@ what you type, and several attached TUIs can share one host.`,
 	},
 }
 
-// attachedRun says what an attached TUI opens.
 type attachedRun struct {
 	sessionID    string
 	continueLast bool
 	dataDir      string
 	debug        bool
-	// locate, when set, finds the host again when the stream ends;
-	// without it the client reconnects to the same socket.
-	locate func(ctx context.Context) (string, error)
+	locate       func(ctx context.Context) (string, error)
 }
 
-// runAttached runs the TUI as a client of the instance at ep, from the
-// instance's directory, since the file picker and completions read the
-// process's own.
 func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 	debug.SetGCPercent(attachedGCPercent)
 	ctx := cmd.Context()
@@ -106,8 +100,6 @@ func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 	defer win.close()
 	restoreStartupHandoff(sessionID, modes, model, submitParkedToHost(ctx, client, ws.ActiveSkillByName))
 
-	// No closed composer report on the way out: the host would read it as
-	// navigating away, while the stream ending is this client leaving.
 	envWarning := hosts.EnvWarning(ep, os.Environ())
 	finalModel, err := win.run(ctx, model, func(program *tea.Program) {
 		go func() { _ = ws.Stream(context.Background(), hostNotices(program.Send)) }()
@@ -131,9 +123,6 @@ func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 	return nil
 }
 
-// reloadAttached replaces this client with req.Exe, carrying its draft,
-// once its own binary changed. The host restarts itself through
-// instance.reload, so the new client attaches to it after its exec.
 func reloadAttached(cmd *cobra.Command, req *ui.ReloadRequest, win *window, workDir string, run attachedRun) error {
 	path, err := draftOnlyHandoff(reload.Dir(config.GlobalDataDir()), req.HandoffPath)
 	if err != nil {

@@ -110,9 +110,6 @@ anvil --chief --fresh
 anvil --chief --cwd /path/to/dir
   `,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		// First, before finding or starting a host, so an install meanwhile
-		// isn't taken for this window's build when /reload-instance or a
-		// host's restart asks whether the binary on disk changed.
 		version.PinExecutable()
 		sessionID, _ := cmd.Flags().GetString("session")
 		continueLast, _ := cmd.Flags().GetBool("continue")
@@ -357,8 +354,6 @@ func resolveYoloLevel(cmd *cobra.Command, cfg *config.Config) (config.YoloLevel,
 // setupLocalWorkspace creates an in-process app.App and wraps it in an
 // AppWorkspace. chiefSessionID is set when this process holds the chief
 // lease.
-// localSetup is what sets a local workspace apart: a headless run, the
-// chief, or a host, which checks its directory.
 type localSetup struct {
 	headless       bool
 	chiefSessionID string
@@ -496,8 +491,6 @@ func resolveThereSession(ctx context.Context, sessionID string, continueLast boo
 	return findSession(ctx, sessSvc, sessionID)
 }
 
-// findSession returns the session whose UUID is sessionID, or whose hash
-// sessionID prefixes.
 func findSession(ctx context.Context, sessSvc session.Service, sessionID string) (session.Session, error) {
 	sess, err := sessSvc.Get(ctx, sessionID)
 	if err == nil {

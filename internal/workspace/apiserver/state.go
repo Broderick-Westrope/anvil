@@ -106,7 +106,6 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 	return out
 }
 
-// forgetClient drops what a gone client reported about itself.
 func (s *Server) forgetClient(client string) {
 	s.app.ForgetClient(client)
 	s.pokeLive()

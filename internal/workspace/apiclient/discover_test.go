@@ -13,10 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// notAnAncestor is a pid no test process descends from.
 const notAnAncestor = 999_999
 
-// runDir is a data dir's run dir holding endpoint files for Discover.
 type runDir struct {
 	t       *testing.T
 	dataDir string
@@ -39,8 +37,6 @@ func newRunDir(t *testing.T) runDir {
 	return runDir{t: t, dataDir: dataDir, dir: dir, exe: exe}
 }
 
-// host writes ep as a running host's endpoint, holding its lock until the
-// test ends.
 func (r runDir) host(ep api.Endpoint) {
 	r.t.Helper()
 	release, err := hosts.Claim(r.dir, ep.Key)
@@ -49,14 +45,12 @@ func (r runDir) host(ep api.Endpoint) {
 	r.staleHost(ep)
 }
 
-// staleHost writes ep as the endpoint of a host that no longer runs.
 func (r runDir) staleHost(ep api.Endpoint) {
 	r.t.Helper()
 	ep.State = api.HostReady
 	require.NoError(r.t, hosts.WriteEndpoint(r.dir, ep))
 }
 
-// window writes ep as a --listen window's pid-named endpoint.
 func (r runDir) window(name string, ep api.Endpoint) {
 	r.t.Helper()
 	raw, err := json.Marshal(ep)
@@ -64,7 +58,6 @@ func (r runDir) window(name string, ep api.Endpoint) {
 	require.NoError(r.t, os.WriteFile(filepath.Join(r.dir, name+".json"), raw, 0o600))
 }
 
-// repo makes a real directory, since Discover resolves symlinks.
 func repo(t *testing.T, parts ...string) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())

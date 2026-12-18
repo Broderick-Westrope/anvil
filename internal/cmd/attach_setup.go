@@ -18,9 +18,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// submitParkedToHost sends parked prompts to the host through client
-// without waiting for their turns, so the host runs the first and queues
-// the rest behind it.
 func submitParkedToHost(ctx context.Context, client *apiclient.Client, skill func(string) *skills.Skill) parkedSubmitter {
 	return submitParked(func(sessionID, prompt string, item reload.ParkedItem) error {
 		params := map[string]any{
@@ -33,11 +30,6 @@ func submitParkedToHost(ctx context.Context, client *apiclient.Client, skill fun
 	}, skill)
 }
 
-// submitParked sends each session's parked prompts in order, with their
-// skills rendered in front as the composer does. A session stops at the
-// first prompt it can't send as the composer would: a slash command, which
-// only the TUI expands, a skill that's no longer active, or a refused send.
-// That prompt and the ones behind it stay parked.
 func submitParked(send func(sessionID, prompt string, item reload.ParkedItem) error, skill func(string) *skills.Skill) parkedSubmitter {
 	return func(parked map[string][]reload.ParkedItem) map[string][]reload.ParkedItem {
 		left := make(map[string][]reload.ParkedItem)
@@ -61,8 +53,6 @@ func submitParked(send func(sessionID, prompt string, item reload.ParkedItem) er
 	}
 }
 
-// renderParked is the prompt the composer would send for item, or false
-// when only the TUI can send it.
 func renderParked(item reload.ParkedItem, skill func(string) *skills.Skill) (string, bool) {
 	if strings.HasPrefix(item.Text, "/") {
 		return "", false
@@ -78,9 +68,6 @@ func renderParked(item reload.ParkedItem, skill func(string) *skills.Skill) (str
 	return strings.Join(append(parts, item.Text), "\n\n"), true
 }
 
-// hostModes sets the host's modes at startup. The workspace's own setters
-// wait to see their change on the event stream, which isn't read until the
-// TUI runs, so these don't wait.
 type hostModes struct {
 	ctx        context.Context
 	client     *apiclient.Client
@@ -107,8 +94,6 @@ func (m hostModes) set(params map[string]any) {
 	}
 }
 
-// applyYoloFlag sets the host's yolo level when --yolo was passed. Modes
-// belong to the host, so without the flag the client leaves them alone.
 func applyYoloFlag(cmd *cobra.Command, perms interface {
 	PermissionSetYoloLevel(config.YoloLevel)
 },
@@ -125,10 +110,6 @@ func applyYoloFlag(cmd *cobra.Command, perms interface {
 	return nil
 }
 
-// draftOnlyHandoff replaces the handoff an attached client's reload wrote
-// with one carrying only its draft, and returns the new path. The UI
-// carries the queues and modes too, but the host holds those and keeps
-// running, so the replacement client must not send or set them again.
 func draftOnlyHandoff(dir, path string) (string, error) {
 	h, err := reload.Load(dir, path)
 	if err != nil {

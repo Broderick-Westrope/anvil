@@ -56,8 +56,6 @@ const (
 	ToolStatusSuccess
 	ToolStatusError
 	ToolStatusCanceled
-	// ToolStatusWaitingForRestart is a call a restart deferred, which runs
-	// once Anvil is back.
 	ToolStatusWaitingForRestart
 )
 

@@ -11,8 +11,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// inherit passes claim's host lock as a restart does and returns the
-// descriptor the exec'd process would find it at.
 func inherit(t *testing.T, claim hostClaim) int {
 	t.Helper()
 	fd, err := claim.pass()

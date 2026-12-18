@@ -44,7 +44,6 @@ func tryLockFile(f *os.File) (func(), error) {
 	return func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN) }, nil
 }
 
-// keepOnExec clears close-on-exec on fd, so an exec'd process keeps it.
 func keepOnExec(fd uintptr) error {
 	flags, err := unix.FcntlInt(fd, unix.F_GETFD, 0)
 	if err != nil {

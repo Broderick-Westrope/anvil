@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// installedOver writes a first build to an executable, returns its path
-// and build ID, then installs a second build over it.
 func installedOver(t *testing.T) (exe, running string) {
 	t.Helper()
 	exe = filepath.Join(t.TempDir(), "anvil")
@@ -24,8 +22,6 @@ func installedOver(t *testing.T) (exe, running string) {
 	return exe, running
 }
 
-// pollTwice runs the watch through two polls a minute apart, long after
-// any client input.
 func pollTwice(t *testing.T, run func(ctx context.Context, polls <-chan time.Time)) {
 	t.Helper()
 	polls := make(chan time.Time)

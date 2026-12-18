@@ -82,13 +82,9 @@ type subAgentParams struct {
 	// Lead holds the command a new lead was started on, for its leads row.
 	Lead session.Lead
 	resumeOptions
-	// afterRestart continues a call a restart stopped, in its existing
-	// call row: with the harness's continue instead of Prompt, after the
-	// calls its child's marker deferred, when it has one.
 	afterRestart *restartedCall
 }
 
-// restartedCall is a stopped task call a resume continues.
 type restartedCall struct {
 	marker *restart.Marker
 }
@@ -739,8 +735,6 @@ func (tc *taskCall) afterInterrupt(interrupted SessionAgentCall, accepted bool) 
 	})
 }
 
-// failure returns the tool error for a call that ended with err. A call
-// a restart stopped isn't one: it resumes after the restart.
 func (tc *taskCall) failure(ctx context.Context, err error) error {
 	if errors.Is(err, ErrRestarting) {
 		return ErrRestarting
@@ -829,7 +823,6 @@ func (c *coordinator) handBackSteers(rootID, childID string, texts []string, cal
 	c.returnSteers(SubagentSteersReturned{ID: uuid.NewString(), RootSessionID: rootID, SessionID: childID, Steers: texts, Reason: reason, Client: client})
 }
 
-// returnSteers queues steers handed back to the human and tells the UI.
 func (c *coordinator) returnSteers(returned SubagentSteersReturned) {
 	c.returnedMu.Lock()
 	c.returned = append(c.returned, returned)

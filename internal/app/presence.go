@@ -19,9 +19,7 @@ const focusWindow = 10 * time.Minute
 type Presence struct {
 	Open, HasDraft, Navigating bool
 	// Focused is nil when the client can't tell, which counts as focused.
-	Focused *bool
-	// HerdrTab and HerdrPane are the client's Herdr tab and pane, "" when
-	// it doesn't run in Herdr.
+	Focused             *bool
 	HerdrTab, HerdrPane string
 }
 
@@ -32,9 +30,7 @@ func (p Presence) composing() bool {
 type clientFocus struct {
 	known, focused bool
 	// last is when the client was last known to be focused.
-	last time.Time
-	// active is when the client last reported itself focused or couldn't
-	// tell.
+	last   time.Time
 	active time.Time
 }
 
@@ -75,9 +71,7 @@ func (f clientFocus) attentive(now time.Time) bool {
 type presenceSet struct {
 	views map[string]map[string]Presence // Session ID, then client ID; only open entries.
 	focus map[string]clientFocus         // By client ID.
-	// left holds, by client ID, the sessions the client navigated away
-	// from; it only counts while the session is unviewed.
-	left map[string]map[string]bool
+	left  map[string]map[string]bool
 }
 
 func newPresenceSet() presenceSet {
@@ -90,8 +84,7 @@ func newPresenceSet() presenceSet {
 
 type sessionPresence struct {
 	open, blocked bool
-	// left is set when a connected client navigated away from the session.
-	left bool
+	left          bool
 	// lapse is when the earliest unfocused blocking client stops
 	// blocking; zero when none will.
 	lapse time.Time
@@ -120,7 +113,6 @@ func (ps presenceSet) state(sessionID string, now time.Time) sessionPresence {
 	return st
 }
 
-// sessionsOf lists the sessions clientID has open or left.
 func (ps presenceSet) sessionsOf(clientID string) []string {
 	var ids []string
 	for sessionID, clients := range ps.views {
@@ -175,8 +167,7 @@ type lapseTimer struct {
 }
 
 // SetClientPresence records what clientID reports about sessionID. A
-// report with Open false removes the client's entry for the session and
-// records that the client left it.
+// report with Open false removes the client's entry for the session.
 func (w *jobWaker) SetClientPresence(clientID, sessionID string, p Presence) {
 	if sessionID == "" {
 		return
@@ -186,8 +177,6 @@ func (w *jobWaker) SetClientPresence(clientID, sessionID string, p Presence) {
 	})
 }
 
-// HerdrTab returns the Herdr tab of the most recently focused client
-// viewing sessionID, or "" when no client with a tab views it.
 func (w *jobWaker) HerdrTab(sessionID string) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -205,8 +194,6 @@ func (w *jobWaker) HerdrTab(sessionID string) string {
 	return tab
 }
 
-// herdrPanes returns the Herdr panes of the clients viewing a session,
-// most recently focused first.
 func (w *jobWaker) herdrPanes() []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -230,14 +217,12 @@ func (w *jobWaker) herdrPanes() []string {
 	return panes
 }
 
-// viewedSessions returns, sorted, the sessions some client has open.
 func (w *jobWaker) viewedSessions() []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return slices.Sorted(maps.Keys(w.presence.views))
 }
 
-// sessionViewers returns the clients viewing each viewed session, sorted.
 func (w *jobWaker) sessionViewers() map[string][]string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -255,9 +240,6 @@ func (w *jobWaker) ForgetClient(clientID string) {
 	})
 }
 
-// changePresence applies change and triggers the sessions it made
-// wakeable. A client's focus spans its sessions, so every session it has
-// open or left is affected, plus sessionID.
 func (w *jobWaker) changePresence(clientID, sessionID string, change func(now time.Time)) {
 	w.mu.Lock()
 	now := w.now()

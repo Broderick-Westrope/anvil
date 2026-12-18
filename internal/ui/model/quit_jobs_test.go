@@ -13,8 +13,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
 )
 
-// quitJobsHost is an attached window's host: it answers with jobs when
-// the window is its last client, and records the choice.
 type quitJobsHost struct {
 	jobs   []shell.JobInfo
 	kept   [][]string
@@ -33,7 +31,6 @@ func (h *quitJobsHost) KillJobs(_ context.Context, ids []string) error {
 	return nil
 }
 
-// standaloneWorkspace runs jobs in its own process, so it never asks.
 type standaloneWorkspace struct{}
 
 func newQuitJobsFixture(t *testing.T, ws any) (*quitJobs, *fakeHost) {
@@ -43,8 +40,6 @@ func newQuitJobsFixture(t *testing.T, ws any) (*quitJobs, *fakeHost) {
 	return newQuitJobs(host, &common.Common{Styles: &s}, ws), host
 }
 
-// run runs cmd and offers the message it returns to f, as UI would, and
-// returns the command f answered with.
 func run(t *testing.T, f *quitJobs, cmd tea.Cmd) tea.Cmd {
 	t.Helper()
 	require.NotNil(t, cmd)
@@ -120,13 +115,11 @@ func TestKeepingOrStoppingTheJobsThenQuits(t *testing.T) {
 	}
 }
 
-// attachedTestWorkspace is a UI test workspace attached to a host.
 type attachedTestWorkspace struct {
 	*uiTestWorkspace
 	*quitJobsHost
 }
 
-// msgOf returns the first message of type T that cmd produces.
 func msgOf[T tea.Msg](t *testing.T, cmd tea.Cmd) T {
 	t.Helper()
 	for _, msg := range cmdMsgs(cmd) {

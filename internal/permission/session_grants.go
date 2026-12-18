@@ -7,16 +7,12 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 )
 
-// SessionGrants are what a session was allowed for its lifetime: auto
-// approval and the rules GrantSession added.
 type SessionGrants struct {
 	SessionID   string
 	AutoApprove bool
 	Rules       []config.PermissionRule
 }
 
-// ExportSessionGrants returns every session's grants, by session ID, so a
-// restart can carry them.
 func (s *permissionService) ExportSessionGrants() []SessionGrants {
 	bySession := map[string]*SessionGrants{}
 	get := func(id string) *SessionGrants {
@@ -47,7 +43,6 @@ func (s *permissionService) ExportSessionGrants() []SessionGrants {
 	return grants
 }
 
-// ImportSessionGrants adds grants, such as those a restart carried.
 func (s *permissionService) ImportSessionGrants(grants []SessionGrants) {
 	s.autoApproveSessionsMu.Lock()
 	for _, g := range grants {

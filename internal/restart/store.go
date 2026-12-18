@@ -19,61 +19,39 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/message"
 )
 
-// CarryFormat names the shapes of resume markers and carried items. Bump
-// it whenever they change: a restart refuses a target whose `serve
-// --check` reports an older one, which would misread what the drain left.
 const CarryFormat = 1
 
-// Marker records a turn the drain stopped, with what its resume needs.
 type Marker struct {
-	ID    int64
-	Owner jobstore.Runner
-	// SessionID is the session the turn ran in; CallID is set for a task
-	// call's child turn.
+	ID                 int64
+	Owner              jobstore.Runner
 	SessionID          string
 	TurnID             string
 	AssistantMessageID string
 	LeafMessageID      string
 	CallID             string
-	// LastStepFinished is false for a turn the drain deadline cancelled
-	// mid-step; DueToCompact for one that stopped as it was about to
-	// compact, whose resume compacts first.
-	LastStepFinished bool
-	DueToCompact     bool
-	// The run's settings a resume rebuilds.
-	AgentType         string
-	Provider          string
-	Model             string
-	Wake              bool
-	HarnessPrompt     bool
-	UserTurn          bool
-	Unwatched         bool
-	ContinuesUserTurn bool
-	// DeferredCalls are the tool calls of the turn's last step that the
-	// drain deferred, in call order; the resume runs them first.
-	DeferredCalls []DeferredCall
-	// Attempts counts the resumes tried so far.
-	Attempts int
+	LastStepFinished   bool
+	DueToCompact       bool
+	AgentType          string
+	Provider           string
+	Model              string
+	Wake               bool
+	HarnessPrompt      bool
+	UserTurn           bool
+	Unwatched          bool
+	ContinuesUserTurn  bool
+	DeferredCalls      []DeferredCall
+	Attempts           int
 }
 
-// DeferredCall is a tool call a restart deferred, with what its resume
-// runs it with.
 type DeferredCall struct {
-	ToolCallID string `json:"tool_call_id"`
-	ToolName   string `json:"tool_name"`
-	// Input is the call's input: the model's for a call deferred before
-	// its PreToolUse hooks ran, the hooks' for one deferred after
-	// (HooksRan), which the resume runs below the hooks.
-	Input    string `json:"input"`
-	HooksRan bool   `json:"hooks_ran,omitempty"`
-	// HookContext and HookMetadata are what the hooks add to the result
-	// of a call deferred after they ran.
+	ToolCallID   string `json:"tool_call_id"`
+	ToolName     string `json:"tool_name"`
+	Input        string `json:"input"`
+	HooksRan     bool   `json:"hooks_ran,omitempty"`
 	HookContext  string `json:"hook_context,omitempty"`
 	HookMetadata string `json:"hook_metadata,omitempty"`
 }
 
-// Prompt is a session's queued user prompt: the rendered Prompt and the
-// input it was rendered from.
 type Prompt struct {
 	ID          int64
 	SessionID   string
@@ -83,7 +61,6 @@ type Prompt struct {
 	Skills      []string
 }
 
-// Steers are human steers a stopping task call handed back undelivered.
 type Steers struct {
 	RootSessionID string   `json:"-"`
 	SessionID     string   `json:"session_id"`
@@ -92,27 +69,23 @@ type Steers struct {
 	Client        string   `json:"client"`
 }
 
-// Grants are a session's permission grants for its lifetime.
 type Grants struct {
 	SessionID   string
 	AutoApprove bool
 	Rules       []config.PermissionRule
 }
 
-// Kinds of carried item.
 const (
 	kindPrompt = "prompt"
 	kindSteers = "steers"
 	kindGrants = "grants"
 )
 
-// Store reads and writes markers and carried items.
 type Store struct {
 	q   db.Querier
 	now func() time.Time
 }
 
-// NewStore returns a store over q.
 func NewStore(q db.Querier) *Store {
 	return &Store{q: q, now: time.Now}
 }
@@ -188,8 +161,6 @@ func (s *Store) DeferredToolCallIDs(ctx context.Context, sessionID string) ([]st
 	return ids, nil
 }
 
-// CallMarker returns the marker of task call callID's child turn, and
-// whether it has one.
 func (s *Store) CallMarker(ctx context.Context, callID string) (Marker, bool, error) {
 	row, err := s.q.GetCallResumeMarker(ctx, callID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -229,7 +200,6 @@ func markerFromRow(r db.ResumeMarker) (Marker, error) {
 	return m, nil
 }
 
-// Attempt counts one more resume of marker id and returns the count.
 func (s *Store) Attempt(ctx context.Context, id int64) (int, error) {
 	n, err := s.q.AttemptResumeMarker(ctx, id)
 	if err != nil {
@@ -238,7 +208,6 @@ func (s *Store) Attempt(ctx context.Context, id int64) (int, error) {
 	return int(n), nil
 }
 
-// DeleteMarker deletes marker id.
 func (s *Store) DeleteMarker(ctx context.Context, id int64) error {
 	if err := s.q.DeleteResumeMarker(ctx, id); err != nil {
 		return fmt.Errorf("delete resume marker %d: %w", id, err)
@@ -246,7 +215,6 @@ func (s *Store) DeleteMarker(ctx context.Context, id int64) error {
 	return nil
 }
 
-// HasCallMarker reports whether task call callID has a marker.
 func (s *Store) HasCallMarker(ctx context.Context, callID string) (bool, error) {
 	n, err := s.q.HasCallResumeMarker(ctx, callID)
 	if err != nil {
@@ -283,7 +251,6 @@ func (s *Store) Prompts(ctx context.Context, instanceID string) ([]Prompt, error
 	return prompts, err
 }
 
-// DeleteCarried deletes the carried item id.
 func (s *Store) DeleteCarried(ctx context.Context, id int64) error {
 	if err := s.q.DeleteRestartCarry(ctx, id); err != nil {
 		return fmt.Errorf("delete carried item %d: %w", id, err)
@@ -291,7 +258,6 @@ func (s *Store) DeleteCarried(ctx context.Context, id int64) error {
 	return nil
 }
 
-// CarrySteers writes handed-back steers.
 func (s *Store) CarrySteers(ctx context.Context, owner jobstore.Runner, steers []Steers) error {
 	for _, st := range steers {
 		if err := s.carry(ctx, owner, st.RootSessionID, kindSteers, st); err != nil {
@@ -301,12 +267,10 @@ func (s *Store) CarrySteers(ctx context.Context, owner jobstore.Runner, steers [
 	return nil
 }
 
-// TakeSteers returns, and deletes, the steers instanceID carried.
 func (s *Store) TakeSteers(ctx context.Context, instanceID string) ([]Steers, error) {
 	return take(ctx, s, instanceID, kindSteers, func(st *Steers, sessionID string) { st.RootSessionID = sessionID })
 }
 
-// CarryGrants writes sessions' permission grants.
 func (s *Store) CarryGrants(ctx context.Context, owner jobstore.Runner, grants []Grants) error {
 	for _, g := range grants {
 		payload := grantsPayload{AutoApprove: g.AutoApprove}
@@ -324,7 +288,6 @@ func (s *Store) CarryGrants(ctx context.Context, owner jobstore.Runner, grants [
 	return nil
 }
 
-// TakeGrants returns, and deletes, the grants instanceID carried.
 func (s *Store) TakeGrants(ctx context.Context, instanceID string) ([]Grants, error) {
 	var grants []Grants
 	_, err := take(ctx, s, instanceID, kindGrants, func(g *grantsPayload, sessionID string) {
@@ -341,7 +304,6 @@ func (s *Store) TakeGrants(ctx context.Context, instanceID string) ([]Grants, er
 	return grants, err
 }
 
-// The JSON shapes of carried items.
 type (
 	promptPayload struct {
 		Prompt      string              `json:"prompt"`
@@ -431,7 +393,6 @@ func flag(b bool) int64 {
 	return 0
 }
 
-// Owners lists the instances with markers or carried items, by ID.
 func (s *Store) Owners(ctx context.Context) ([]jobstore.Runner, error) {
 	rows, err := s.q.ListRestartOwners(ctx)
 	if err != nil {

@@ -69,22 +69,16 @@ func PublishCommands(ctx context.Context, s *Server) error {
 // Flush waits for a derived publish.
 func Flush(ctx context.Context, s *Server) error { return s.derived.flush(ctx) }
 
-// SetPromptTimer replaces the timer that notifies every client of a
-// prompt nobody views. Call it before the first prompt.
 func SetPromptTimer(s *Server, after func(d time.Duration, f func()) (stop func() bool)) {
 	s.prompts.mu.Lock()
 	defer s.prompts.mu.Unlock()
 	s.prompts.afterFunc = after
 }
 
-// RecordNotification records n as if the agent had published it, since a
-// test's app has no agent notification broker.
 func RecordNotification(s *Server, n notify.Notification) {
 	s.rec.notification(pubsub.Event[notify.Notification]{Type: pubsub.CreatedEvent, Payload: n})
 }
 
-// ReadUpdateAvailableWith makes the instance read the newer release with
-// read instead of from the app.
 func ReadUpdateAvailableWith(s *Server, read func() (app.UpdateAvailableMsg, bool)) {
 	s.updateAvailable.Store(&read)
 }

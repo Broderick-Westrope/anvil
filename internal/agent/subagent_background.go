@@ -225,7 +225,6 @@ func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAge
 	err = c.recordTaskCall(held.ctx, tc, child.ID, kind)
 	if err != nil {
 		if created {
-			// Nothing records the session yet, so nothing could resume it.
 			if delErr := c.sessions.Delete(held.ctx, child.ID); delErr != nil {
 				slog.Warn("Failed to delete a subagent session that failed to start", "session", child.ID, "error", delErr)
 			}
@@ -252,20 +251,11 @@ func newBackgroundCall(tc *taskCall, child childSession, params subAgentParams) 
 	}
 }
 
-// heldCall is a background call that holds its child and is registered as
-// running.
 type heldCall struct {
-	// ctx outlives the tool call that started the call but keeps its
-	// values: session, message and permission context.
-	ctx context.Context
-	// release gives up the child and the registration.
+	ctx     context.Context
 	release func()
 }
 
-// holdInBackground leases tc's child and registers entry as running, or
-// returns no call with the tool response or error that refuses it. A
-// resume that became a follow-up, or waited for another call, never
-// counts as running.
 func (c *coordinator) holdInBackground(ctx context.Context, tc *taskCall, child childSession, entry *backgroundCall) (*heldCall, fantasy.ToolResponse, error) {
 	callCtx, cancelCall := context.WithCancelCause(context.WithoutCancel(ctx))
 	entry.cancel = cancelCall
@@ -294,8 +284,6 @@ func (c *coordinator) holdInBackground(ctx context.Context, tc *taskCall, child 
 	return &heldCall{ctx: callCtx, release: release}, fantasy.ToolResponse{}, nil
 }
 
-// finish runs the held call to its end in a goroutine that owns it from
-// then on.
 func (h *heldCall) finish(c *coordinator, tc *taskCall, child childSession, entry *backgroundCall) {
 	go func() {
 		// Release the lease, then deregister: an empty registry means
@@ -305,11 +293,6 @@ func (h *heldCall) finish(c *coordinator, tc *taskCall, child childSession, entr
 	}()
 }
 
-// continueBackgroundCall continues call, a background task call a restart
-// stopped whose row still runs under this instance, on that same row: its
-// child picks up from a harness continue, and its result keeps the replies
-// the child gave before the restart, read back from the child session
-// since the call started.
 func (c *coordinator) continueBackgroundCall(ctx context.Context, call session.SubagentCall) error {
 	pending, err := c.pendingBackgroundCall(ctx, call.ID)
 	if err != nil {
@@ -340,7 +323,6 @@ func (c *coordinator) continueBackgroundCall(ctx context.Context, call session.S
 	tc, child, _ := c.newTaskCall(params)
 	tc.background, tc.replies, tc.childID = true, replies, child.ID
 	entry := newBackgroundCall(tc, child, params)
-	// The call's tools run as the parent's tool call that started it.
 	ctx = context.WithValue(ctx, tools.SessionIDContextKey, pending.ParentSessionID)
 	ctx = context.WithValue(ctx, tools.MessageIDContextKey, messageID)
 	ctx = context.WithValue(ctx, tools.RootSessionIDContextKey, pending.ParentSessionID)
@@ -355,8 +337,6 @@ func (c *coordinator) continueBackgroundCall(ctx context.Context, call session.S
 	return nil
 }
 
-// pendingBackgroundCall returns the background call id among those whose
-// notice hasn't reached their parent.
 func (c *coordinator) pendingBackgroundCall(ctx context.Context, id string) (session.BackgroundCall, error) {
 	calls, err := c.sessions.ListPendingBackgroundCalls(ctx)
 	if err != nil {
@@ -370,9 +350,6 @@ func (c *coordinator) pendingBackgroundCall(ctx context.Context, id string) (ses
 	return session.BackgroundCall{}, fmt.Errorf("background task call %s isn't pending", id)
 }
 
-// repliesSince returns the replies sessionID's subagent gave from
-// since (Unix seconds) on: its assistant messages with text and no tool
-// calls, each one an attempt's last.
 func (c *coordinator) repliesSince(ctx context.Context, sessionID string, since int64) ([]string, error) {
 	msgs, err := c.messages.List(ctx, sessionID)
 	if err != nil {
@@ -401,9 +378,6 @@ func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, chil
 		return err
 	})
 	if errors.Is(err, ErrRestarting) {
-		// The row stays running and nothing is delivered: the call resumes
-		// after the restart. Its undelivered steers go back to the human,
-		// and the drain carries them.
 		c.jobEvents.DropChildResult(tc.id)
 		c.finaliseLease(ctx, tc, err)
 		return
@@ -622,9 +596,6 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 	}
 }
 
-// awaitsResume reports whether a restart stopped call callID, which its
-// resume marker then continues rather than adoption. A marker that can't
-// be looked up counts as there, since adopting the call would end it.
 func (c *coordinator) awaitsResume(ctx context.Context, callID string) bool {
 	if c.restarts == nil {
 		return false

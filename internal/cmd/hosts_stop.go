@@ -31,7 +31,6 @@ jobs, which it lists first.`,
 	},
 }
 
-// hostCaller calls a host's methods: the host is another process.
 type hostCaller interface {
 	Call(ctx context.Context, method string, params, result any) (string, error)
 }
@@ -42,18 +41,11 @@ func runHostsStopWith(cmd *cobra.Command, args []string, dial func(socket string
 	})
 }
 
-// hostAction is something anvil hosts does to a host that kills its shell
-// jobs, so it lists them and asks first.
 type hostAction struct {
-	// doing and question introduce the jobs and ask to go ahead.
 	doing, question string
-	// method is called with confirmed: true once the person agrees.
-	method string
-	// verb names the action in an error, and done says it worked.
-	verb, done string
-	// parks marks a stop, whose stopped turns and queued prompts wait for
-	// the next host rather than resuming at once.
-	parks bool
+	method          string
+	verb, done      string
+	parks           bool
 }
 
 func runHostAction(cmd *cobra.Command, args []string, dial func(socket string) hostCaller, action hostAction) error {
@@ -98,8 +90,6 @@ func init() {
 	hostsCmd.AddCommand(hostsStopCmd)
 }
 
-// describeParked says which turns and prompts a stop keeps, and that
-// only a host resumes them.
 func describeParked(out io.Writer, dir string, preview api.ReloadPreview) {
 	var queued int
 	for _, items := range preview.QueuedBySession {
@@ -120,8 +110,6 @@ func plural(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-// findHost returns the running host whose key is target, or else the
-// plain host for the directory target names.
 func findHost(target string) (api.Endpoint, error) {
 	running, err := hosts.List(apiserver.RunDir(config.GlobalDataDir()))
 	if err != nil {
@@ -144,8 +132,6 @@ func findHost(target string) (api.Endpoint, error) {
 	return api.Endpoint{}, errors.New("no Anvil host runs for " + dir + "; anvil hosts lists the running ones")
 }
 
-// confirm asks question on out and reports whether the answer read from in
-// is yes.
 func confirm(in io.Reader, out io.Writer, question string) bool {
 	fmt.Fprint(out, question)
 	answer, _ := bufio.NewReader(in).ReadString('\n')

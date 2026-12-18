@@ -23,8 +23,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// runHostsCommand runs c's RunE as `anvil hosts ...` would, with stdin and
-// stdout that aren't terminals.
 func runHostsCommand(t *testing.T, c *cobra.Command, args ...string) (string, error) {
 	t.Helper()
 	cmd := &cobra.Command{Use: c.Use, Args: c.Args, RunE: c.RunE, SilenceUsage: true, SilenceErrors: true}
@@ -42,8 +40,6 @@ func runHostsCommand(t *testing.T, c *cobra.Command, args ...string) (string, er
 	return out.String(), err
 }
 
-// readyHost stands in for a running host: it holds the host lock for key
-// and writes ep as its ready endpoint until the test ends.
 func readyHost(t *testing.T, ep api.Endpoint) api.Endpoint {
 	t.Helper()
 	runDir := apiserver.RunDir(config.GlobalDataDir())
@@ -55,8 +51,6 @@ func readyHost(t *testing.T, ep api.Endpoint) api.Endpoint {
 	return ep
 }
 
-// plainHostKey is the key of the plain host this test binary would start
-// for dir.
 func plainHostKey(t *testing.T, dir string) string {
 	t.Helper()
 	exe, err := hostExecutable()
@@ -258,8 +252,6 @@ func TestHostsEnsureRefusesAHostWhoseDirectoryWasReplaced(t *testing.T) {
 	require.ErrorIs(t, err, hosts.ErrDirGone)
 }
 
-// fakeHostCalls answers the calls anvil hosts stop makes, as a host running
-// jobs would, and records the stops it is asked for.
 type fakeHostCalls struct {
 	jobs      []api.Job
 	turns     []string
@@ -284,8 +276,6 @@ func (h *fakeHostCalls) Call(_ context.Context, method string, params, result an
 	return "", nil
 }
 
-// stoppableHost stands in for a running host k1 for dir and returns the
-// calls it hears.
 func stoppableHost(t *testing.T, dir string, jobs ...api.Job) (*fakeHostCalls, func(string) hostCaller) {
 	t.Helper()
 	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
@@ -297,7 +287,6 @@ func stoppableHost(t *testing.T, dir string, jobs ...api.Job) (*fakeHostCalls, f
 	}
 }
 
-// runHostsStop runs anvil hosts stop with answer on stdin against dial.
 func runHostsStop(t *testing.T, dial func(string) hostCaller, answer string, args ...string) (string, error) {
 	t.Helper()
 	cmd := &cobra.Command{Use: hostsStopCmd.Use, Args: hostsStopCmd.Args, SilenceUsage: true, SilenceErrors: true}
@@ -358,8 +347,6 @@ func TestHostsStopSaysWhenNoHostRunsThere(t *testing.T) {
 	require.ErrorContains(t, err, "no Anvil host runs for "+dir)
 }
 
-// runHostsRestart runs anvil hosts restart with answer on stdin against
-// dial.
 func runHostsRestart(t *testing.T, dial func(string) hostCaller, answer string, args ...string) (string, error) {
 	t.Helper()
 	cmd := &cobra.Command{Use: hostsRestartCmd.Use, Args: hostsRestartCmd.Args, SilenceUsage: true, SilenceErrors: true}

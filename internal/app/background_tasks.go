@@ -16,10 +16,8 @@ import (
 const backgroundInterruptWait = 3 * time.Second
 
 // coordinatorOptions configures the coordinator beyond its required
-// dependencies. Background task calls, runner claims and what a restart
-// carries need job persistence, whose instance ID lets a restart find the
-// calls, markers and prompts this process leaves and other processes
-// judge its claims.
+// dependencies. Background task calls need job persistence, whose
+// instance ID lets a restart find the calls this process leaves running.
 func (app *App) coordinatorOptions() []agent.CoordinatorOption {
 	// Job wake is enabled exactly when the interactive TUI runs, which is
 	// also when someone can see a network wait and stop it.

@@ -13,11 +13,8 @@ import (
 
 var updateStart = time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
 
-// unreadable stands for an executable a poll can't read.
 const unreadable = "!"
 
-// tick is one poll of the executable's hash, or one quiet check, at an
-// offset from updateStart.
 type tick struct {
 	poll bool
 	at   time.Duration
@@ -27,8 +24,6 @@ func poll(at time.Duration) tick { return tick{poll: true, at: at} }
 
 func check(at time.Duration) tick { return tick{at: at} }
 
-// updateHost is a host whose executable hashes to each of hashes in turn,
-// recording the restarts and update_ready builds the watch asks for.
 type updateHost struct {
 	mu       sync.Mutex
 	hashes   []string
@@ -37,7 +32,6 @@ type updateHost struct {
 	failWith error
 	restarts int
 	readies  []string
-	// failures are the failed builds and why, as Failed heard them.
 	failures []string
 }
 
@@ -88,8 +82,6 @@ func (h *updateHost) watch() hosts.UpdateWatch {
 	}
 }
 
-// updating runs h's watch through ticks and returns once it has handled
-// them all.
 func updating(t *testing.T, h *updateHost, ticks ...tick) {
 	t.Helper()
 	polls := make(chan time.Time)

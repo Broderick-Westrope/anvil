@@ -44,17 +44,11 @@ type submissionOwner struct {
 	cancelled bool
 	// unwatched is set on runs admission started itself, and the runs
 	// chained after them, whose failures nobody else hears.
-	unwatched bool
-	// turnID and continuesUserTurn are the running job's, for its resume
-	// marker if a restart stops it.
+	unwatched         bool
 	turnID            string
 	continuesUserTurn bool
-	// cancelCause cancels the owner's run with a cause; cancel is it with
-	// none.
-	cancelCause context.CancelCauseFunc
-	// compacting is set while the owner's run compacts the session, which
-	// a drain gives longer to finish.
-	compacting atomic.Bool
+	cancelCause       context.CancelCauseFunc
+	compacting        atomic.Bool
 }
 
 type submission struct {
@@ -86,8 +80,7 @@ type submission struct {
 	input QueuedInput
 	// turnID identifies the turn for the turn observer; work run in place
 	// under the session's owner has none.
-	turnID string
-	// resumes is the turn a restart stopped that this job resumes.
+	turnID  string
 	resumes string
 }
 
@@ -142,7 +135,6 @@ type submissionResult struct {
 }
 
 type admission struct {
-	// dirCheck, when set, refuses work while it fails (WithDirCheck).
 	dirCheck func() error
 	mu       sync.Mutex
 	owners   map[string]*submissionOwner
@@ -183,37 +175,19 @@ type admission struct {
 	// guarded by mu and may be nil.
 	onTurn   func(TurnEvent)
 	nextTurn int
-	// deferred holds each session's tool calls its last turn deferred for
-	// a restart, until its next turn starts; guarded by mu.
 	deferred map[string][]string
-	// epoch qualifies turn IDs, so a process after an exec, whose counter
-	// starts again, never reuses one; "" leaves them bare.
-	epoch string
+	epoch    string
 	// notes are the changes onQueue and onTurn haven't heard yet, in the
 	// order they happened, guarded by mu; notesMu keeps them in order
 	// across flushes.
-	notes   []admissionNote
-	notesMu sync.Mutex
-	// runners claims each session this process runs, so no other process
-	// runs it meanwhile; nil means sessions aren't claimed. runnerMu
-	// orders its claims and releases. claimed holds the sessions this
-	// process has claimed, and claiming counts the submissions between
-	// their claim and their admission, whose claims stay; both are guarded
-	// by mu.
-	runners  *jobstore.SessionRunners
-	runnerMu sync.Mutex
-	claimed  map[string]bool
-	claiming map[string]int
-	// onClaims hears each change to claimed, after it and never under mu.
-	// It is guarded by mu and may be nil.
-	onClaims func()
-	// draining is set while a restart drains this process: no top-level
-	// work or wake starts, and running turns stop after their step. It's
-	// written under mu, and turns read it without.
-	draining atomic.Bool
-	// keepClaims, guarded by mu, keeps every claim while a restart's drain
-	// or resume runs: a drained session has no run or queue here, but a
-	// marker or carried prompt only this instance resumes.
+	notes      []admissionNote
+	notesMu    sync.Mutex
+	runners    *jobstore.SessionRunners
+	runnerMu   sync.Mutex
+	claimed    map[string]bool
+	claiming   map[string]int
+	onClaims   func()
+	draining   atomic.Bool
 	keepClaims bool
 }
 
@@ -319,15 +293,11 @@ func (a *admission) noteDropped(id string, reason string, jobs ...submission) {
 	}
 }
 
-// flushNotes tells onQueue and onTurn the changes queued so far, then
-// releases the claims of sessions those changes left idle. The caller
-// must not hold a.mu.
 func (a *admission) flushNotes() {
 	a.tellNotes()
 	a.releaseIdle()
 }
 
-// tellNotes tells onQueue and onTurn the changes queued so far.
 func (a *admission) tellNotes() {
 	a.notesMu.Lock()
 	defer a.notesMu.Unlock()
@@ -345,8 +315,6 @@ func (a *admission) tellNotes() {
 	}
 }
 
-// checkAndClaim checks the directory, then claims id's runner
-// (claimRunner).
 func (a *admission) checkAndClaim(ctx context.Context, id string) (func(), error) {
 	if a.dirCheck != nil {
 		if err := a.dirCheck(); err != nil {
@@ -356,11 +324,6 @@ func (a *admission) checkAndClaim(ctx context.Context, id string) (func(), error
 	return a.claimRunner(ctx, id)
 }
 
-// claimRunner claims id for this process before work is admitted to it,
-// unless this process holds it already. It fails with a *WrongHostError
-// when another live process holds it. Until the returned done is called,
-// once the work is admitted or refused, the claim stays even while the
-// session looks idle.
 func (a *admission) claimRunner(ctx context.Context, id string) (done func(), err error) {
 	if a.runners == nil {
 		return func() {}, nil
@@ -399,23 +362,18 @@ func (a *admission) claimRunner(ctx context.Context, id string) (done func(), er
 	return done, nil
 }
 
-// setClaimObserver sets fn to hear each change to the sessions this
-// process claims, after claimedSessions shows it; nil stops it.
 func (a *admission) setClaimObserver(fn func()) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.onClaims = fn
 }
 
-// claimedSessions returns, sorted, the sessions this process claims.
 func (a *admission) claimedSessions() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return slices.Sorted(maps.Keys(a.claimed))
 }
 
-// tellClaims tells onClaims the claimed sessions changed. The caller must
-// not hold a.mu.
 func (a *admission) tellClaims() {
 	a.mu.Lock()
 	onClaims := a.onClaims
@@ -425,8 +383,6 @@ func (a *admission) tellClaims() {
 	}
 }
 
-// endClaiming ends one submission's wait between claiming id and its
-// admission.
 func (a *admission) endClaiming(id string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -435,8 +391,6 @@ func (a *admission) endClaiming(id string) {
 	}
 }
 
-// releaseIdle releases the claims of sessions with no run and no queued
-// work in this process. The caller must not hold a.mu or a.runnerMu.
 func (a *admission) releaseIdle() {
 	if a.runners == nil {
 		return
@@ -455,8 +409,6 @@ func (a *admission) releaseIdle() {
 		delete(a.claimed, id)
 	}
 	a.mu.Unlock()
-	// A release that fails leaves a row a later claim judges by this
-	// process's liveness, so it's logged rather than retried.
 	ctx := context.WithoutCancel(a.lifetime)
 	for _, id := range idle {
 		if err := a.runners.Release(ctx, id); err != nil {
@@ -468,9 +420,6 @@ func (a *admission) releaseIdle() {
 	}
 }
 
-// idleClaimsLocked returns, sorted, the claimed sessions with no run, no
-// queued work and no submission on its way, none while claims are kept.
-// The caller holds a.mu.
 func (a *admission) idleClaimsLocked() []string {
 	if a.keepClaims {
 		return nil
@@ -567,10 +516,6 @@ func (a *admission) start(owner *submissionOwner, job submission) {
 	}()
 }
 
-// endedWithoutFailure reports whether a run that returned err didn't fail:
-// it finished, or a restart stopped it to resume afterwards. Neither
-// reportUnwatched nor coordinator.reportFailure reports such a run, and
-// it doesn't pause the prompts behind it.
 func endedWithoutFailure(err error) bool {
 	return err == nil || errors.Is(err, ErrRestarting)
 }
@@ -694,8 +639,6 @@ func (a *admission) submitDetached(ctx context.Context, id string, job submissio
 	return TurnTicket{TurnID: adm.turnID, Queued: adm.next.turnID != adm.turnID}, nil
 }
 
-// refuse ends the edit of a send refused before admission, and returns
-// err.
 func (a *admission) refuse(id string, job submission, err error) error {
 	if job.input.EndsEdit {
 		a.endEdit(id)
@@ -945,8 +888,6 @@ func (a *admission) claimIdle(ctx context.Context, id string, check func() error
 	return a.claim(ctx, id), nil
 }
 
-// deferredCalls returns the tool calls sessionID's last turn deferred for
-// a restart, if its next turn hasn't started.
 func (a *admission) deferredCalls(sessionID string) []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -1123,9 +1064,6 @@ func (a *admission) cancelAll() {
 	}
 }
 
-// keepAllClaims keeps every claim until releaseKept, adopting first the
-// claims this instance holds in the database but not here, as a process a
-// restart exec'd does, since its instance ID carries over.
 func (a *admission) keepAllClaims(ctx context.Context) error {
 	a.mu.Lock()
 	a.keepClaims = true
@@ -1146,8 +1084,6 @@ func (a *admission) keepAllClaims(ctx context.Context) error {
 	return nil
 }
 
-// releaseKept stops keeping claims and releases those of sessions left
-// idle.
 func (a *admission) releaseKept() {
 	a.mu.Lock()
 	a.keepClaims = false

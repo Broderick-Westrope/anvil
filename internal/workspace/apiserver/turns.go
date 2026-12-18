@@ -54,7 +54,6 @@ func (t *turns) observe(ev agent.TurnEvent) {
 		t.update(ev.SessionID, func(b *api.SessionBusy) {
 			b.TurnID = ev.TurnID
 			b.Resumes = ev.Resumes
-			// The resume runs the deferred calls first.
 			b.DeferredToolCallIDs = nil
 		})
 		return

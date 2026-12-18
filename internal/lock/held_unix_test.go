@@ -34,8 +34,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// passAndExec takes the lock, passes it, releases it as a process
-// shutting down would, then execs itself to adopt it.
 func passAndExec() {
 	path := os.Getenv(helperPathEnv)
 	held, err := lock.TryHold(path)
@@ -59,8 +57,6 @@ func passAndExec() {
 	os.Exit(1)
 }
 
-// adoptAndWait adopts the passed lock, reports whether it's close-on-exec
-// again, and holds it until stdin closes.
 func adoptAndWait() {
 	fd, _ := strconv.Atoi(os.Getenv(helperFDEnv))
 	held, err := lock.Adopt(uintptr(fd), os.Getenv(helperPathEnv))

@@ -14,8 +14,6 @@ import (
 // the handoff file path to its replacement.
 const EnvHandoff = "ANVIL_RELOAD_HANDOFF"
 
-// The variables through which a restarting host passes its instance ID
-// and host lock to the process its exec starts.
 const (
 	EnvInstanceID = "ANVIL_RELOAD_INSTANCE_ID"
 	EnvLockFD     = "ANVIL_RELOAD_LOCK_FD"
@@ -29,7 +27,6 @@ type Passed struct {
 	LockFD     int
 }
 
-// PassEnv returns the environment entries that pass p.
 func PassEnv(p Passed) []string {
 	return []string{EnvInstanceID + "=" + p.InstanceID, EnvLockFD + "=" + strconv.Itoa(p.LockFD)}
 }
@@ -90,13 +87,11 @@ func CaptureStartup() {
 	startupMu.Unlock()
 
 	// Children (MCP servers, jobs) inherit from StartupEnv or the live
-	// environment; neither should carry what a reload passed.
 	for _, name := range passedVars {
 		_ = os.Unsetenv(name)
 	}
 }
 
-// passedVars are the variables a reload passes to its replacement.
 var passedVars = []string{EnvHandoff, EnvInstanceID, EnvLockFD}
 
 // StartupEnv returns the environment captured by CaptureStartup, without

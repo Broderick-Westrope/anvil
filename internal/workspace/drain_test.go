@@ -12,7 +12,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/app"
 )
 
-// drainCoordinator records a restart's drain and resume.
 type drainCoordinator struct {
 	agent.Coordinator
 	mu       sync.Mutex

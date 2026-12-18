@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// clientBase is the spawn a bare anvil in dir starts its host with.
 func clientBase(t *testing.T, dir string) hostSpawn {
 	t.Helper()
 	exe, err := hostExecutable()
@@ -42,7 +41,6 @@ func TestAClientOfASessionAttachesToTheHostHoldingIt(t *testing.T) {
 	require.Equal(t, "Session s1 runs in the host for /elsewhere; attaching there.\n", out.String())
 }
 
-// storeSession creates a top-level session in dir in the global DB.
 func storeSession(t *testing.T, dir string) session.Session {
 	t.Helper()
 	conn, err := db.ConnectGlobal(t.Context())
@@ -72,8 +70,6 @@ func TestAClientOfASessionByHashPrefixAttachesToTheHostHoldingIt(t *testing.T) {
 	require.Equal(t, "Session "+prefix+" runs in the host for /elsewhere; attaching there.\n", out.String())
 }
 
-// storeChiefAndLead marks a new chief session in dir and starts a lead
-// under it, returning both.
 func storeChiefAndLead(t *testing.T, dir string) (chief, lead session.Session) {
 	t.Helper()
 	ctx := t.Context()
@@ -124,8 +120,6 @@ func TestAClientOfALeadOrTheChiefAttachesToTheChiefHost(t *testing.T) {
 func TestAClientOfASessionNoHostHoldsAttachesToItsDirectorysHost(t *testing.T) {
 	skipWithoutHosts(t)
 	tests := map[string]struct {
-		// clientInSessionDir is anvil --session X --there, which has
-		// changed to the session's directory before choosing.
 		clientInSessionDir bool
 	}{
 		"from another directory":   {},

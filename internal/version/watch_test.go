@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// countingWatch is a watch of path that counts its hashes.
 func countingWatch(t *testing.T, path string) (*FileWatch, *int) {
 	t.Helper()
 	w := NewFileWatch(path)
@@ -48,8 +47,6 @@ func TestAFileWatchHashesAReplacedFile(t *testing.T) {
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 
-	// Same size and modification time, as an install that copies times
-	// could leave; the new inode still gives it away.
 	replacement := filepath.Join(dir, "anvil.new")
 	require.NoError(t, os.WriteFile(replacement, []byte("build two"), 0o700))
 	require.NoError(t, os.Chtimes(replacement, info.ModTime(), info.ModTime()))

@@ -77,8 +77,7 @@ func (c *clients) touch(id string) {
 }
 
 // open registers a stream for id and returns the channel that nudges it,
-// and a func to call when the stream ends, which reports whether it was
-// the client's last stream; the client is then forgotten.
+// and a func to call when the stream ends.
 func (c *clients) open(id string) (chan struct{}, func() bool) {
 	nudge := make(chan struct{}, 1)
 	if id == "" {
@@ -202,7 +201,6 @@ func (h *holds) releaseHold(client, id string) bool {
 	return true
 }
 
-// streaming counts the clients with an event stream open.
 func (c *clients) streaming() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -66,17 +66,12 @@ type turn struct {
 	// assistant is the current step's assistant message. PrepareStep sets
 	// it and the stream callbacks, which fantasy calls in order, update it.
 	assistant *message.Message
-	// deferred are the calls of the step a restart deferred, by tool call
-	// ID; the turn stops after that step.
-	deferred map[string]restart.DeferredCall
+	deferred  map[string]restart.DeferredCall
 
 	sanitizedMu sync.Mutex
 	sanitized   map[string]bool
 
-	shouldSummarize bool
-	// stoppedForRestart is set when a restart's drain stopped the turn
-	// after a step, and dueToCompact when the turn would then have
-	// compacted.
+	shouldSummarize   bool
 	stoppedForRestart bool
 	dueToCompact      bool
 
@@ -241,9 +236,7 @@ func (t *turn) toolStarted(toolCallID string, at time.Time) {
 // start adds the message this turn begins from to msgs and moves the leaf
 // to it: background job notices for a wake, a new user message for a
 // prompt, or nothing when retrying a user message that was already
-// accepted. A resume after a restart first adds the results of the calls
-// the restart deferred. It reports false when a wake has no notices to
-// deliver, or a resume's turn doesn't go on.
+// accepted. It reports false when a wake has no notices to deliver.
 func (t *turn) start(ctx context.Context, msgs []message.Message) ([]message.Message, bool, error) {
 	a, call, state := t.a, t.call, t.call.state
 	if call.wake {
@@ -350,8 +343,6 @@ func (t *turn) streamCall(history []fantasy.Message, files []fantasy.FilePart) f
 		OnToolResult: t.onToolResult,
 		OnStepFinish: t.onStepFinish,
 		StopWhen: []fantasy.StopCondition{
-			// First, so a turn the drain stops records that it was due to
-			// compact rather than compacting.
 			t.stopForRestart,
 			func([]fantasy.StepResult) bool { return t.persistFailure() != nil },
 			t.contextNearlyFull,
@@ -712,12 +703,6 @@ func stopsTurn(stepResult fantasy.StepResult) bool {
 	return false
 }
 
-// stopForRestart stops the stream after a step while a restart drains,
-// but only when the turn would otherwise have gone on: the step ended on
-// tool calls and none of their results stops the turn. A turn whose model
-// just finished ends normally, so a resume never continues a finished
-// turn. A step with a deferred call always stops, so its resume answers
-// the call even when a sibling's result ended the turn.
 func (t *turn) stopForRestart(steps []fantasy.StepResult) bool {
 	if !t.hasDeferred() && (!t.a.admission.draining.Load() || len(steps) == 0) {
 		return false
@@ -743,8 +728,6 @@ func (t *turn) contextNearlyFull(_ []fantasy.StepResult) bool {
 	return true
 }
 
-// nearlyFull reports whether the session's prompt is close enough to the
-// model's context window to compact.
 func (t *turn) nearlyFull() bool {
 	cw := int64(t.largeModel.CatwalkCfg.ContextWindow)
 	// If context window is unknown (0), skip auto-summarize to avoid
@@ -761,8 +744,7 @@ func (t *turn) nearlyFull() bool {
 
 // recordFailure closes the failed step: it finishes open tool calls, gives
 // every tool call without a result an error result, sets the assistant
-// message's finish reason from err, and syncs the session leaf. A turn
-// that failed before its first step has none to close.
+// message's finish reason from err, and syncs the session leaf.
 func (t *turn) recordFailure(err error) error {
 	if t.assistant == nil {
 		return nil

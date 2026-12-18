@@ -35,17 +35,12 @@ type recorder struct {
 	j         *journal.Journal
 	onDerived func(questionID int64)
 	// onCommands hears a plugin reload, which may change the commands.
-	onCommands func()
-	onBusy     func(sessionID string, busy bool)
-	// onPrompts hears each permission prompt open or resolve, after
-	// PermissionPending shows it.
-	onPrompts func()
-	// publishPrompt, when set, records a prompt or an update to one in
-	// place of recordPrompt, and promptResolved hears its answer.
+	onCommands     func()
+	onBusy         func(sessionID string, busy bool)
+	onPrompts      func()
 	publishPrompt  func(typ string, req api.PermissionRequest)
 	promptResolved func(requestID string)
-	// audience, when set, addresses a notification about a session.
-	audience func(sessionID string) api.Audience
+	audience       func(sessionID string) api.Audience
 
 	mu       sync.Mutex
 	messages map[string]messageMemo
@@ -283,7 +278,6 @@ func (r *recorder) permission(ev pubsub.Event[permission.PermissionRequest]) {
 	}
 }
 
-// recordPrompt records a prompt opening, or a later state of it.
 func (r *recorder) recordPrompt(typ string, req api.PermissionRequest) {
 	class := api.ClassState
 	if typ == api.EventPermissionRequested {

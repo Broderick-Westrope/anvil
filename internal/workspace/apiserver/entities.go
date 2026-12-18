@@ -181,8 +181,6 @@ type instanceReloadParams struct {
 	Confirmed bool `json:"confirmed"`
 }
 
-// instanceReload starts a host's restart in place once its new binary
-// passes preflight. The restart runs on after the call returns.
 func (s *Server) instanceReload(ctx context.Context, _ *callContext, p instanceReloadParams) (empty, error) {
 	if s.onReload == nil {
 		return empty{}, &api.Error{Reason: api.ReasonNotImplemented, Message: "only a host restarts through instance.reload; this window reloads itself"}
@@ -235,8 +233,6 @@ func (s *Server) reloadPreview(context.Context, *callContext, empty) (api.Reload
 	return preview, nil
 }
 
-// instanceStop asks a host to stop as an idle one does: it drains, which
-// kills the shell jobs instance.reload_preview lists, and exits.
 func (s *Server) instanceStop(_ context.Context, _ *callContext, p instanceStopParams) (empty, error) {
 	if s.onStop == nil {
 		return empty{}, &api.Error{Reason: api.ReasonBadRequest, Message: "only a host stops this way; quit the window instead"}
@@ -248,16 +244,11 @@ func (s *Server) instanceStop(_ context.Context, _ *callContext, p instanceStopP
 	return empty{}, nil
 }
 
-// jobKeep keeps shell jobs running after the host's last window quits:
-// they keep the host up until they end, rather than ending with its idle
-// stop.
 func (s *Server) jobKeep(_ context.Context, _ *callContext, p jobIDsParams) (empty, error) {
 	s.app.KeepJobs(p.IDs)
 	return empty{}, nil
 }
 
-// jobKill kills shell jobs, as quitting the host's last window and
-// choosing to stop them does.
 func (s *Server) jobKill(_ context.Context, _ *callContext, p jobIDsParams) (empty, error) {
 	mgr := shell.GetBackgroundShellManager()
 	var errs []error
@@ -276,8 +267,6 @@ func (s *Server) SetUpdateReady(buildID string) {
 	s.derived.poke(0)
 }
 
-// updateReadyState is the update waiting for a restart, with the shell
-// jobs running now, or nil for none.
 func (s *Server) updateReadyState() *api.UpdateReady {
 	id := s.updateReady.Load()
 	if id == nil || *id == "" {

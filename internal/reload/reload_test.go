@@ -212,7 +212,6 @@ func TestPreflight(t *testing.T) {
 	})
 }
 
-// Not parallel: uses t.Setenv and the startup capture.
 func TestCheckHost(t *testing.T) {
 	bin := buildFakeBin(t)
 	tests := map[string]struct {

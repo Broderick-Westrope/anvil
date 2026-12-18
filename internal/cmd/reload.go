@@ -29,23 +29,16 @@ type reloadDeps struct {
 	// releaseChief, set in a chief window, releases the chief lease, which
 	// the new process takes before this one exits on Windows.
 	releaseChief func()
-	// passChief, set in a chief window, readies the chief lease for the
-	// new process instead; where there's no exec to pass it across it
-	// fails with errors.ErrUnsupported and the lease is released.
-	passChief func() (uintptr, error)
-	// instanceID is the instance the new process carries on as, so the
-	// turns its drain stopped stay this instance's; keepInstance, when
-	// set, leaves it registered.
+	passChief    func() (uintptr, error)
 	instanceID   string
 	keepInstance func()
-	// standalone keeps the new process standalone where hosts are on.
-	standalone bool
-	exec       func(exe string, args, env []string) error
-	workDir    string
-	dataDir    string
-	debug      bool
-	chief      bool
-	now        func() time.Time
+	standalone   bool
+	exec         func(exe string, args, env []string) error
+	workDir      string
+	dataDir      string
+	debug        bool
+	chief        bool
+	now          func() time.Time
 }
 
 // hintTimeLayout stamps the resume instructions printed on exit, so a
@@ -108,10 +101,6 @@ func finishReload(req *ui.ReloadRequest, deps reloadDeps) error {
 	return nil
 }
 
-// passOrReleaseChief passes the chief lease to the new process, after
-// shutdown so no child started during it inherits the lease, or releases
-// it where it can't be passed. It returns the passed descriptor, 0 when
-// none.
 func passOrReleaseChief(deps reloadDeps) (int, error) {
 	if deps.passChief != nil {
 		fd, err := deps.passChief()
@@ -139,14 +128,10 @@ type handoffReceiver interface {
 	SetReloadHandoff(draft string, parked map[string][]reload.ParkedItem, notice string, ack func())
 }
 
-// parkedSubmitter sends a handoff's parked prompts on and returns the ones
-// it didn't send.
 type parkedSubmitter func(parked map[string][]reload.ParkedItem) map[string][]reload.ParkedItem
 
 // applyStartupHandoff restores the state a reloading process left at path,
 // if it was for sessionID. Any problem is logged and startup continues.
-// The yolo level arrives by flag instead. submit, when set, sends the parked
-// prompts on, and the UI keeps only what it didn't send.
 func applyStartupHandoff(dir, path, sessionID string, perms handoffPermissions, model handoffReceiver, submit parkedSubmitter) {
 	if path == "" {
 		return
@@ -184,16 +169,12 @@ func reloadNotice(from, to string) string {
 	return "Reloaded " + from + " → " + to
 }
 
-// restoreStartupHandoff restores the handoff this process was started
-// with, if any, after sweeping away stale ones. See applyStartupHandoff.
 func restoreStartupHandoff(sessionID string, perms handoffPermissions, model handoffReceiver, submit parkedSubmitter) {
 	dir := reload.Dir(config.GlobalDataDir())
 	reload.Sweep(dir, time.Now())
 	applyStartupHandoff(dir, reload.StartupHandoffPath(), sessionID, perms, model, submit)
 }
 
-// resumeAfterReload resumes what the reload that exec'd this window
-// carried: the turns its drain stopped and the prompts it queued.
 func resumeAfterReload(ctx context.Context, a *app.App) {
 	if err := a.ResumeAfterRestart(ctx); err != nil {
 		slog.Error("Failed to resume everything the reload carried", "error", err)

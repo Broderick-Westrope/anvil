@@ -101,9 +101,8 @@ type CreatePermissionRequest struct {
 // permissionResponse is sent through the pending request channel to convey
 // the user's grant/deny decision along with an optional reason.
 type permissionResponse struct {
-	Granted bool
-	Reason  string
-	// deferred marks a prompt withdrawn by DeferPrompts.
+	Granted  bool
+	Reason   string
 	deferred bool
 }
 
@@ -112,7 +111,6 @@ type permissionResponse struct {
 // restart. Tools pass it up unwrapped.
 var ErrDeferred = errors.New("permission prompt deferred for an Anvil restart")
 
-// Deferrer withdraws prompts for a restart and asks them again after it.
 type Deferrer interface {
 	// DeferPrompts withdraws every waiting prompt, and defers every prompt
 	// that would be shown until ResumePrompts, so Request returns
@@ -130,15 +128,12 @@ type PermissionNotification struct {
 	Granted   bool   `json:"granted"`
 	Denied    bool   `json:"denied"`
 	Reason    string `json:"reason,omitempty"`
-	// Deferred marks a prompt a restart withdrew, to ask again after it.
-	Deferred bool `json:"deferred,omitempty"`
+	Deferred  bool   `json:"deferred,omitempty"`
 }
 
 type PermissionRequest struct {
-	ID        string `json:"id"`
-	SessionID string `json:"session_id"`
-	// RootSessionID is the root of SessionID's session tree, whose
-	// prompt slot the request waits for.
+	ID            string `json:"id"`
+	SessionID     string `json:"session_id"`
 	RootSessionID string `json:"root_session_id,omitempty"`
 	ToolCallID    string `json:"tool_call_id"`
 	ToolName      string `json:"tool_name"`
@@ -162,7 +157,6 @@ type PermissionRequest struct {
 	Review *ReviewSummary `json:"review,omitempty"`
 }
 
-// PendingPermission identifies a prompt waiting for a human decision.
 type PendingPermission struct {
 	ID         string
 	SessionID  string
@@ -215,11 +209,6 @@ type Service interface {
 	ResetBouncerCache()
 }
 
-// Lock ordering: a prompt slot's mu is the outermost lock and must not be
-// held when acquiring configRulesMu, sessionRulesMu, or activeRequestMu.
-// The latter three are independent and never nested. slotsMu is never
-// held with a slot's mu. A request's pendingReview.mu may be taken while
-// a slot's mu is held, and nothing is acquired under it.
 // ModesObservable hears each change to the yolo level or bouncer mode,
 // after YoloLevel and BouncerMode return the new value; a nil fn stops
 // it.
@@ -252,35 +241,24 @@ type permissionService struct {
 	// after the new value is readable.
 	modesObserver atomic.Pointer[func()]
 
-	// beforePromptLock, when set, runs just before the prompt slot is
-	// acquired. Tests use it as a barrier.
 	beforePromptLock func(CreatePermissionRequest)
 	// beforeAllowCache, when set, runs just before the allow cache is
 	// consulted. Tests use it to change policy at that point.
 	beforeAllowCache func(CreatePermissionRequest)
 
-	// sessionRoot returns a session's root session, or "" when it can't
-	// tell; nil makes every session its own root.
-	sessionRoot func(ctx context.Context, sessionID string) string
-	// slots holds a prompt slot per root session, so a session tree
-	// prompts one at a time while different trees prompt at once.
-	slotsMu sync.Mutex
-	slots   map[string]*promptSlot
-	// active are the prompts waiting for a person, oldest first, and
-	// deferring is set between DeferPrompts and ResumePrompts.
+	sessionRoot     func(ctx context.Context, sessionID string) string
+	slotsMu         sync.Mutex
+	slots           map[string]*promptSlot
 	active          []*PermissionRequest
 	deferring       bool
 	activeRequestMu sync.Mutex
 }
 
-// promptSlot serialises one session tree's prompts; users counts the
-// requests holding or waiting for it, so an unused slot can be dropped.
 type promptSlot struct {
 	mu    sync.Mutex
 	users int
 }
 
-// lockSlot waits for root's prompt slot and returns what releases it.
 func (s *permissionService) lockSlot(root string) func() {
 	s.slotsMu.Lock()
 	slot := s.slots[root]
@@ -302,7 +280,6 @@ func (s *permissionService) lockSlot(root string) func() {
 	}
 }
 
-// takeActive stops prompt id being pending and returns it, if it was.
 func (s *permissionService) takeActive(id string) (PermissionRequest, bool) {
 	s.activeRequestMu.Lock()
 	defer s.activeRequestMu.Unlock()
@@ -315,8 +292,6 @@ func (s *permissionService) takeActive(id string) (PermissionRequest, bool) {
 	return req, true
 }
 
-// PendingLister lists every prompt waiting for a person, since prompts in
-// different session trees wait at once.
 type PendingLister interface {
 	// PendingRequests returns the waiting prompts, oldest first.
 	PendingRequests() []PendingPermission
@@ -397,7 +372,6 @@ func (s *permissionService) Request(ctx context.Context, opts CreatePermissionRe
 		InputSegments: opts.InputSegments,
 	}}
 
-	// The bouncer runs without the prompt slot so concurrent requests are
 	// classified in parallel rather than queued behind a human prompt.
 	if s.shouldAssess(p) {
 		res, decided, err := s.consultBouncer(ctx, opts, r)
@@ -555,9 +529,6 @@ func (s *permissionService) promptHuman(ctx context.Context, opts CreatePermissi
 	}
 }
 
-// deferred ends r, whose prompt a restart withdrew or deferred before it
-// was shown, and tells the UI, which heard of the request either way.
-// shownID is the withdrawn prompt, "" for one never shown.
 func (s *permissionService) deferred(opts CreatePermissionRequest, r *inflightRequest, shownID string) (RequestResult, error) {
 	r.review.stop()
 	s.recordReviewed(opts, VerdictCancelled, r.details, r.review)
@@ -567,7 +538,6 @@ func (s *permissionService) deferred(opts CreatePermissionRequest, r *inflightRe
 	return RequestResult{}, ErrDeferred
 }
 
-// DeferPrompts implements Deferrer.
 func (s *permissionService) DeferPrompts() {
 	s.activeRequestMu.Lock()
 	s.deferring = true
@@ -581,7 +551,6 @@ func (s *permissionService) DeferPrompts() {
 	}
 }
 
-// ResumePrompts implements Deferrer.
 func (s *permissionService) ResumePrompts() {
 	s.activeRequestMu.Lock()
 	s.deferring = false

@@ -21,7 +21,6 @@ func taskInput(agentType, prompt string) string {
 	return `{"subagent_type":"` + agentType + `","prompt":"` + prompt + `","description":"` + prompt + `"}`
 }
 
-// toolResults returns the tool results stored in sessionID, in order.
 func toolResults(t *testing.T, f *branchfixture.Fixture, sessionID string) []message.ToolResult {
 	t.Helper()
 	msgs, err := f.Messages.List(f.Context, sessionID)
@@ -33,9 +32,6 @@ func toolResults(t *testing.T, f *branchfixture.Fixture, sessionID string) []mes
 	return out
 }
 
-// drainDuring starts a turn in sessionID on first, drains once its
-// request is in flight, then lets the request finish, and returns the
-// turn's end once it has stopped for the restart and the drain has ended.
 func drainDuring(t *testing.T, f *branchfixture.Fixture, sessionID string, first branchfixture.Response) agent.TurnEvent {
 	t.Helper()
 	ends := observeTurnEnds(f)
@@ -53,8 +49,6 @@ func drainDuring(t *testing.T, f *branchfixture.Fixture, sessionID string, first
 	return end
 }
 
-// resumeAndSettle resumes after the restart and waits until want requests
-// have reached the provider and sessionID is idle.
 func resumeAndSettle(t *testing.T, f *branchfixture.Fixture, sessionID string, want int) []branchfixture.Request {
 	t.Helper()
 	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
@@ -93,8 +87,6 @@ func TestATaskCallMadeDuringTheDrainStartsItsChildAfterTheResume(t *testing.T) {
 	require.Empty(t, markers(t, f))
 }
 
-// waitForPrompt waits for a permission prompt other than skip, and
-// returns it.
 func waitForPrompt(t *testing.T, f *branchfixture.Fixture, skip string) permission.PendingPermission {
 	t.Helper()
 	var got permission.PendingPermission

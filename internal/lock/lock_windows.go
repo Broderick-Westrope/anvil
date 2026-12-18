@@ -56,7 +56,6 @@ func tryLockFile(f *os.File) (func(), error) {
 	}, nil
 }
 
-// errNoExec refuses passing a lock across an exec, which Windows lacks.
 var errNoExec = fmt.Errorf("windows has no exec to pass a lock across: %w", errors.ErrUnsupported)
 
 func keepOnExec(uintptr) error { return errNoExec }

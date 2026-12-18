@@ -15,7 +15,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace/remote"
 )
 
-// connected waits until w's stream has delivered its first event.
 func connected(t *testing.T, msgs <-chan tea.Msg) {
 	t.Helper()
 	select {
@@ -114,7 +113,6 @@ func TestAFailedReholdIsLoggedAndTheOthersStillTried(t *testing.T) {
 	require.Equal(t, []string{"Failed to hold the attached queue again"}, warnings("session", second))
 }
 
-// deadSocket is a socket nothing listens on.
 func deadSocket(t *testing.T) string {
 	t.Helper()
 	return filepath.Join(t.TempDir(), "gone.sock")
@@ -163,7 +161,6 @@ func TestTheStreamReconnectsToTheSocketTheLocatorReturns(t *testing.T) {
 	require.Empty(t, before.callsTo("session.rename"))
 }
 
-// connections returns the connection news among msgs.
 func connections(msgs []tea.Msg) []remote.HostConnection {
 	var out []remote.HostConnection
 	for _, m := range msgs {

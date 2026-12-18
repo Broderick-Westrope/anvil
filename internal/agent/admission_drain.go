@@ -10,14 +10,10 @@ import (
 // across a restart.
 const DropCarried = "carried"
 
-// heldByDrain reports whether the drain keeps job from starting: any work
-// but an awaited submission, such as a task call's child run, which its
-// caller's step waits on. The caller holds a.mu.
 func (a *admission) heldByDrain(job submission) bool {
 	return a.draining.Load() && job.done == nil
 }
 
-// startDrain sets the drain flag.
 func (a *admission) startDrain() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -25,8 +21,6 @@ func (a *admission) startDrain() {
 	a.keepClaims = true
 }
 
-// endDrain clears the drain flag and starts the work queued on idle
-// sessions meanwhile.
 func (a *admission) endDrain() {
 	type start struct {
 		owner *submissionOwner
@@ -52,8 +46,6 @@ func (a *admission) endDrain() {
 	}
 }
 
-// queuedPrompt is a user prompt queued on a session, as a drain carries
-// it.
 type queuedPrompt struct {
 	sessionID string
 	itemID    string
@@ -61,8 +53,6 @@ type queuedPrompt struct {
 	input     QueuedInput
 }
 
-// queuedPrompts lists every session's queued user prompts, sessions in
-// ID order and each session's in run order.
 func (a *admission) queuedPrompts() []queuedPrompt {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -86,8 +76,6 @@ func (a *admission) queuedPrompts() []queuedPrompt {
 	return prompts
 }
 
-// dropCarried removes the carried prompts from their queues. A prompt
-// that has left its queue since is skipped.
 func (a *admission) dropCarried(prompts []queuedPrompt) {
 	defer a.flushNotes()
 	a.mu.Lock()
@@ -99,8 +87,6 @@ func (a *admission) dropCarried(prompts []queuedPrompt) {
 	}
 }
 
-// waitIdle waits up to d for no run to be in flight, and reports whether
-// none is.
 func (a *admission) waitIdle(ctx context.Context, d time.Duration) bool {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
@@ -125,7 +111,6 @@ func (a *admission) waitIdle(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// cancelRuns cancels, with cause, the runs in flight that pick chooses.
 func (a *admission) cancelRuns(cause error, pick func(*submissionOwner) bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

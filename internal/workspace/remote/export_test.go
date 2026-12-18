@@ -26,7 +26,6 @@ func DefaultDeadlines() map[string]time.Duration {
 // CommandsShare is how long one command.list answers a load.
 const CommandsShare = commandsShare
 
-// Waiting reports whether an AgentRun waits on turnID.
 func Waiting(w *Workspace, turnID string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -34,8 +33,6 @@ func Waiting(w *Workspace, turnID string) bool {
 	return ok
 }
 
-// SawTurnFinished reports whether the stream delivered turnID's
-// turn.finished with no run waiting on it yet.
 func SawTurnFinished(w *Workspace, turnID string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -43,8 +40,6 @@ func SawTurnFinished(w *Workspace, turnID string) bool {
 	return ok
 }
 
-// RecordWaits makes w's waits between reconnects return at once, and
-// returns a func that reports how long each was asked to wait so far.
 func RecordWaits(w *Workspace) func() []time.Duration {
 	var mu sync.Mutex
 	var waits []time.Duration

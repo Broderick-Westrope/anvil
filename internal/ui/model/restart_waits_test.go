@@ -14,7 +14,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
 )
 
-// deferringWorkspace reports each session's deferred tool calls.
 type deferringWorkspace struct {
 	deferred map[string][]string
 }
@@ -31,8 +30,6 @@ func taskItem(sty *styles.Styles, id string) chat.ToolMessageItem {
 	return chat.NewToolMessageItem(sty, "a1", message.ToolCall{ID: id, Name: agent.TaskToolName, Input: `{"prompt":"fix it"}`, Finished: true}, nil, false, chat.ToolItemOptions{})
 }
 
-// offer gives msg to f as UI would: observed, and the message its command
-// produces handled.
 func offer(t *testing.T, f *restartWaits, msg tea.Msg) {
 	t.Helper()
 	cmd := f.Observe(msg)

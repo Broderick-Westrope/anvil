@@ -12,7 +12,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace/remote"
 )
 
-// updateNews returns the update news among msgs.
 func updateNews(msgs []tea.Msg) []tea.Msg {
 	var out []tea.Msg
 	for _, m := range msgs {
@@ -24,8 +23,6 @@ func updateNews(msgs []tea.Msg) []tea.Msg {
 	return out
 }
 
-// awaitNews waits until the stream has sent want update news, and returns
-// it.
 func awaitNews(t *testing.T, w *remote.Workspace, msgs <-chan tea.Msg, want int) []tea.Msg {
 	t.Helper()
 	settle(t, w)

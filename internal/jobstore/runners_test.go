@@ -21,8 +21,6 @@ func newRunnerQueries(t *testing.T) *db.Queries {
 	return db.New(conn)
 }
 
-// liveOther is another running process, as another Anvil instance would be:
-// this test's parent, with its real start token.
 func liveOther(t *testing.T) jobstore.Runner {
 	t.Helper()
 	pid := os.Getppid()
@@ -34,7 +32,6 @@ func self(instanceID string) jobstore.Runner {
 	return jobstore.Runner{InstanceID: instanceID, PID: os.Getpid(), StartToken: jobstore.SelfStartToken}
 }
 
-// exitedPID runs a process to completion and returns its pid.
 func exitedPID(t *testing.T) int {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")

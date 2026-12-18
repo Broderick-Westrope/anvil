@@ -37,15 +37,14 @@ type jobWaker struct {
 	// sends, so triggers are coalesced but never lost.
 	signal chan struct{}
 
-	mu       sync.Mutex
-	agent    wakeAgent
-	presence presenceSet
-	// host is set in a host, where unviewed sessions it runs wake too.
+	mu        sync.Mutex
+	agent     wakeAgent
+	presence  presenceSet
 	host      *hostScope
 	lapses    map[string]*lapseTimer // Re-checks for when a session's unfocused drafts stop blocking.
-	triggered map[string]bool        // Sessions to re-check; "" means every session checkAll walks.
-	inflight  map[string]bool        // Sessions with a RunWake call in progress.
-	recheck   map[string]bool        // Triggered while in flight; re-checked when it returns.
+	triggered map[string]bool
+	inflight  map[string]bool // Sessions with a RunWake call in progress.
+	recheck   map[string]bool // Triggered while in flight; re-checked when it returns.
 	wg        sync.WaitGroup
 
 	now       func() time.Time
@@ -58,8 +57,6 @@ type wakeAgent interface {
 	// DeliverableNotices says which of the session's notices its current
 	// branch may receive.
 	DeliverableNotices(ctx context.Context, sessionID string) (jobevents.Deliverable, error)
-	// WakeAllowed reports whether a wake for deliverable notices would get
-	// past the session's caps.
 	WakeAllowed(sessionID string, deliverable jobevents.Deliverable) bool
 }
 
@@ -161,8 +158,6 @@ func (w *jobWaker) run(ctx context.Context) {
 	}
 }
 
-// hostScope is which sessions a host runs: the chief alone in the chief
-// host, otherwise every session of its directory, which is resolved.
 type hostScope struct {
 	dir   string
 	chief func() string
@@ -175,9 +170,6 @@ func (h *hostScope) runs(sess session.Session) bool {
 	return sess.InDir(h.dir)
 }
 
-// enableHostWakes makes the waker wake the unviewed sessions this host
-// runs, in dir or, once chief returns one, the chief session alone, for
-// notices of this instance.
 func (w *jobWaker) enableHostWakes(dir string, chief func() string) {
 	w.mu.Lock()
 	w.host = &hostScope{dir: filepath.Clean(dir), chief: chief}
@@ -185,7 +177,6 @@ func (w *jobWaker) enableHostWakes(dir string, chief func() string) {
 	w.trigger("")
 }
 
-// chief returns the chief session in the chief host, else "".
 func (w *jobWaker) chief() string {
 	w.mu.Lock()
 	host := w.host
@@ -196,10 +187,6 @@ func (w *jobWaker) chief() string {
 	return host.chief()
 }
 
-// hasWakingWork reports whether, in a host, a session it runs holds a
-// notice of this instance that may wake it, past the caps a wake would
-// meet: a cancelled or capped session's notice waits for its user, so it
-// keeps no host up.
 func (w *jobWaker) hasWakingWork(ctx context.Context) bool {
 	w.mu.Lock()
 	host := w.host
@@ -249,9 +236,6 @@ func (w *jobWaker) eligible(sessionID string) bool {
 	return w.wakeableLocked(w.presence.state(sessionID, w.now()))
 }
 
-// wakeableLocked reports whether clients let a session in st wake: one
-// views it and none holds it, or, in a host, none views it and no
-// connected one navigated away from it. w.mu must be held.
 func (w *jobWaker) wakeableLocked(st sessionPresence) bool {
 	if st.open {
 		return !st.blocked
@@ -260,15 +244,12 @@ func (w *jobWaker) wakeableLocked(st sessionPresence) bool {
 }
 
 // hasWakingNotice reports whether the session has a pending notice that
-// may wake it and that its current branch may receive; with own, only
-// shell job events this instance created count.
+// may wake it and that its current branch may receive.
 func (w *jobWaker) hasWakingNotice(ctx context.Context, runner wakeAgent, sessionID string, own bool) bool {
 	_, ok := w.wakingNotice(ctx, runner, sessionID, own)
 	return ok
 }
 
-// wakingNotice is hasWakingNotice that also returns which notices the
-// session's branch may receive.
 func (w *jobWaker) wakingNotice(ctx context.Context, runner wakeAgent, sessionID string, own bool) (jobevents.Deliverable, bool) {
 	if w.store.Holding(sessionID) {
 		// Nothing can be delivered yet; completing the result signals.

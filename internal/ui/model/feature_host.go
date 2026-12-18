@@ -53,8 +53,6 @@ type featureHost interface {
 	// OpenQuitDialog opens the quit confirmation, or the pinned settle
 	// variant, as the quit key does.
 	OpenQuitDialog() tea.Cmd
-	// Quit quits as a confirmed quit does, asking the pinned session's
-	// settle question first when it needs one.
 	Quit() tea.Cmd
 	// ViewedChildSessionID is the subagent session being viewed: the topmost
 	// drill-in with a session, which a tool or thinking view on top still
@@ -78,9 +76,6 @@ type featureHost interface {
 	// ClearDrillIns closes every drill-in, back to the root chat, and
 	// focuses it.
 	ClearDrillIns()
-	// ToolItems is every tool item for the tool call callID, in the root
-	// chat, the drill-ins and the nested children of agent items; reading
-	// has no side effects.
 	ToolItems(callID string) []chat.ToolMessageItem
 }
 

@@ -368,8 +368,7 @@ type UI struct {
 	queue *queueControls
 	// queuePaused is whether the pills session's queue is paused.
 	queuePaused bool
-	// prompts are the permission prompts waiting behind the one shown.
-	prompts promptQueue
+	prompts     promptQueue
 
 	// diagrams renders Mermaid diagrams in the chat, or is nil when
 	// options.tui.diagrams is off.
@@ -410,10 +409,8 @@ type UI struct {
 	reloadRequest *ReloadRequest
 	// reloading freezes submissions and session changes while a reload
 	// is being checked or confirmed; reloadExe is the binary it checked.
-	reloading bool
-	reloadExe string
-	// reloadBuildID is the build ID of reloadExe that its preflight
-	// checked.
+	reloading     bool
+	reloadExe     string
 	reloadBuildID string
 	// reloadOps is nil outside tests.
 	reloadOps *reloadOps
@@ -5709,19 +5706,10 @@ func (m *UI) setSessionPinCmd(msg dialog.ActionSetSessionPin) tea.Cmd {
 	}
 }
 
-// quit quits for a confirmed quit.
 func (m *UI) quit() tea.Cmd {
-	// A settle write is in flight: ignore the quit request so a
-	// plain quit cannot race the write.
 	if m.pinSettling {
 		return util.ReportInfo("Saving pin changes…")
 	}
-	// Choke point B: backstop for quit paths that emit tea.QuitMsg
-	// directly (e.g. the command palette quit item). If the active
-	// session is pinned and the settle prompt has not been answered,
-	// intercept the quit: close the emitting dialog first so the
-	// settle prompt is not stacked under it, then open the pinned
-	// quit dialog.
 	if !m.pinSettled && m.session != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		sess, err := m.com.Workspace.GetSession(ctx, m.session.ID)

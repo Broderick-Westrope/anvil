@@ -43,8 +43,6 @@ func TestResolveYoloLevel(t *testing.T) {
 	}
 }
 
-// Not parallel: it reads serveCmd's flags, which cobra builds lazily while
-// other tests walk the command tree.
 func TestAHostStartsWithTheConfiguredYoloDefault(t *testing.T) {
 	got, err := resolveYoloLevel(serveCmd, &config.Config{Yolo: config.YoloModeStandard})
 

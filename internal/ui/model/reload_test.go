@@ -56,17 +56,13 @@ type reloadWorkspace struct {
 	// queuedBySession is what AgentQueuedItemsBySession returns.
 	queuedBySession map[string][]agent.QueuedItem
 	// chief is what ChiefSessionID returns.
-	chief string
-	// reloadsHost is what ReloadsHost returns; hostReloads counts
-	// HostReload calls, which fail with hostReloadErr.
+	chief         string
 	reloadsHost   bool
 	hostReloads   int
 	hostReloadErr error
-	// drains counts AgentDrain calls, drained the ones not yet resumed;
-	// a drain fails with drainErr.
-	drains   int
-	drained  int
-	drainErr error
+	drains        int
+	drained       int
+	drainErr      error
 }
 
 func (w *reloadWorkspace) AgentDrain(context.Context) (func(), error) {

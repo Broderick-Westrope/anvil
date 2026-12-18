@@ -10,26 +10,17 @@ import (
 	"time"
 )
 
-// The stream waits firstRetry before its first reconnect, doubling up to
-// maxRetry, and slowRetry after the locator fails, which may mean a host
-// that keeps crashing on start.
 const (
 	firstRetry = 250 * time.Millisecond
 	maxRetry   = 5 * time.Second
 	slowRetry  = 30 * time.Second
 )
 
-// claims are what this client told the host about itself, which the host
-// forgets once the client's last stream closes, so the client tells it
-// again when the stream reconnects.
 type claims struct {
-	// mu orders presence reports, so a re-sent report can't overtake a
-	// newer one.
 	mu       sync.Mutex
 	presence map[string]any
 }
 
-// SetComposerState reports this client's presence for a session.
 func (w *Workspace) SetComposerState(sessionID string, open, hasDraft, navigating bool) {
 	w.claims.mu.Lock()
 	defer w.claims.mu.Unlock()
@@ -40,8 +31,6 @@ func (w *Workspace) SetComposerState(sessionID string, open, hasDraft, navigatin
 	_ = w.read("client.presence", w.claims.presence, nil)
 }
 
-// reclaim tells a host that has forgotten this client what it last
-// reported, and holds again each queue it held.
 func (w *Workspace) reclaim() {
 	w.claims.mu.Lock()
 	if w.claims.presence != nil {
@@ -53,9 +42,6 @@ func (w *Workspace) reclaim() {
 	w.rehold(st.dialogHolds)
 }
 
-// rehold takes a new hold for each of holds. A queue edit's hold comes
-// back as a plain hold, which holds the queue the same way, since its
-// prompt is already out of the queue.
 func (w *Workspace) rehold(holds map[string]string) {
 	st := &w.held
 	st.mu.Lock()
@@ -109,7 +95,6 @@ func (w *Workspace) SetLocator(locate func(ctx context.Context) (string, error))
 	w.locate = locate
 }
 
-// relocate points the client at the host the locator finds.
 func (w *Workspace) relocate(ctx context.Context) error {
 	w.mu.Lock()
 	locate := w.locate

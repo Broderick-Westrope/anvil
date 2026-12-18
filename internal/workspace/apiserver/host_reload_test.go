@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// reloadHost serves a fixture as host k1 whose restarts run reload, and
-// returns a client of it and its data dir.
 func reloadHost(t *testing.T, reload func(ctx context.Context) error) (*apiclient.Client, *apiserver.Listening, string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {

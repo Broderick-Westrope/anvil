@@ -13,8 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// checkAllNow runs one synchronous pass over every session the waker
-// walks and waits for the wakes it started.
 func (f *wakerFixture) checkAllNow(t *testing.T) (tries, wakes int) {
 	t.Helper()
 	f.waker.checkAll(t.Context())

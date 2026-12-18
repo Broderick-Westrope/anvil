@@ -17,9 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newServeTestCommand is a command with serve's flags parsed from args,
-// against a global data directory of its own. claimHost changes directory,
-// so the test's directory is restored afterwards.
 func newServeTestCommand(t *testing.T, globalData string, args ...string) *cobra.Command {
 	t.Helper()
 	t.Setenv("ANVIL_GLOBAL_DATA", globalData)
@@ -39,7 +36,6 @@ func newServeTestCommand(t *testing.T, globalData string, args ...string) *cobra
 	return c
 }
 
-// markChief marks a new chief session in dir.
 func markChief(t *testing.T, dir string) session.Session {
 	t.Helper()
 	conn, err := db.ConnectGlobal(t.Context())
@@ -239,7 +235,6 @@ func TestARestartedHostKeepsItsBouncerMode(t *testing.T) {
 	require.Equal(t, []string{"serve", "--cwd", "/work/repo", "--yolo=false", "--bouncer", "shadow"}, args)
 }
 
-// bouncerPerms records the bouncer mode set on it.
 type bouncerPerms struct {
 	configured bool
 	mode       permission.BouncerMode

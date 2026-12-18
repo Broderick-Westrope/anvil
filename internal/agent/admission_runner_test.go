@@ -25,8 +25,6 @@ func newRunnerDB(t *testing.T) *db.Queries {
 	return db.New(conn)
 }
 
-// otherProcess is an admission in another live Anvil process sharing q:
-// it claims as this test's parent, which is running.
 func otherProcess(t *testing.T, q db.Querier) *admission {
 	t.Helper()
 	pid := os.Getppid()
@@ -36,7 +34,6 @@ func otherProcess(t *testing.T, q db.Querier) *admission {
 	return a
 }
 
-// thisProcess is an admission in this process sharing q.
 func thisProcess(t *testing.T, q db.Querier) *admission {
 	t.Helper()
 	a := newAdmission(t.Context())
@@ -44,9 +41,6 @@ func thisProcess(t *testing.T, q db.Querier) *admission {
 	return a
 }
 
-// runBlocked starts a run of id in a that blocks until the returned
-// release is called, and waits for it to start. The run's result arrives
-// on done.
 func runBlocked(t *testing.T, a *admission, id string) (release func(), done <-chan error) {
 	t.Helper()
 	entered, unblock := make(chan struct{}), make(chan struct{})
@@ -100,7 +94,6 @@ func TestAdmissionRefusesASessionAnotherLiveProcessRuns(t *testing.T) {
 	}
 }
 
-// requireWrongHost asserts that a submission to id in a is refused.
 func requireWrongHost(t *testing.T, a *admission, id string) {
 	t.Helper()
 	_, err := a.submit(t.Context(), id, submission{prompt: "hi", run: noRun})

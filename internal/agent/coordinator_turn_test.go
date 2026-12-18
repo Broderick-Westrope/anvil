@@ -68,8 +68,6 @@ func TestCoordinatorSubmitInputRefusesAnEmptyPrompt(t *testing.T) {
 }
 
 func TestTurnIDsAreQualifiedByTheProcessEpoch(t *testing.T) {
-	// Each process in its own subtest, so one's fixture is torn down
-	// before the next is built.
 	var ids []string
 	for _, process := range []string{"before exec", "after exec"} {
 		t.Run(process, func(t *testing.T) {

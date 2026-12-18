@@ -38,39 +38,29 @@ const (
 // Server serves one workspace. Create it with New before the workspace's
 // services publish anything worth recording.
 type Server struct {
-	noLiveState sync.Once
-	ws          *workspace.AppWorkspace
-	app         *app.App
-	j           *journal.Journal
-	rec         *recorder
-	ctx         context.Context
-	buildID     string
-	methods     map[string]method
-	clients     *clients
-	idem        *idempotency
-	turns       *turns
-	derived     *derived
-	// onStop asks the host to stop; nil in a window. ListenHost sets it
-	// before serving.
-	onStop   func()
-	changes  *leadChanges
-	creators creators
-	holds    holds
-	prompts  *prompts
-	// liveChanged says liveSessions may have changed; capacity 1,
-	// non-blocking sends.
-	liveChanged chan struct{}
-	// onReload restarts a host for instance.reload; nil in a window.
-	// ListenHost sets it before serving.
-	onReload func(ctx context.Context) error
-	// updateReady is the build SetUpdateReady last published.
-	updateReady atomic.Pointer[string]
-	// updateFailed is the update SetUpdateFailed last published, or nil.
-	updateFailed atomic.Pointer[api.UpdateFailed]
-	// updateAvailable reads the newer release the instance carries.
+	noLiveState     sync.Once
+	ws              *workspace.AppWorkspace
+	app             *app.App
+	j               *journal.Journal
+	rec             *recorder
+	ctx             context.Context
+	buildID         string
+	methods         map[string]method
+	clients         *clients
+	idem            *idempotency
+	turns           *turns
+	derived         *derived
+	onStop          func()
+	changes         *leadChanges
+	creators        creators
+	holds           holds
+	prompts         *prompts
+	liveChanged     chan struct{}
+	onReload        func(ctx context.Context) error
+	updateReady     atomic.Pointer[string]
+	updateFailed    atomic.Pointer[api.UpdateFailed]
 	updateAvailable atomic.Pointer[func() (app.UpdateAvailableMsg, bool)]
-	// lastInput is when a client last gave input, in Unix nanoseconds.
-	lastInput atomic.Int64
+	lastInput       atomic.Int64
 	// quiet is how long a client may go without a stream, call or ping
 	// before its holds are released.
 	quiet time.Duration

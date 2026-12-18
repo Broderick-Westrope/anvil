@@ -18,17 +18,10 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/restart"
 )
 
-// deferredCallText answers a deferred call within the step. onToolResult
-// never stores it and the turn stops after the step, so no provider sees
-// it.
 const deferredCallText = "Deferred for an Anvil restart"
 
-// maxParallelDeferred is how many parallel tools a resume runs at once,
-// as fantasy runs a step's.
 const maxParallelDeferred = 5
 
-// hookedDeferral is a call hookedTool's inner tool deferred after the
-// hooks ran: the input they produced and what they add to the result.
 type hookedDeferral struct {
 	err      error
 	toolName string
@@ -41,8 +34,6 @@ func (d *hookedDeferral) Error() string { return d.err.Error() }
 
 func (d *hookedDeferral) Unwrap() error { return d.err }
 
-// stoppedCall is a foreground task call whose child a restart stopped:
-// the parent's task call defers, and other callers answer with resp.
 type stoppedCall struct {
 	resp fantasy.ToolResponse
 }
@@ -51,24 +42,16 @@ func (s *stoppedCall) Error() string { return ErrRestarting.Error() }
 
 func (s *stoppedCall) Unwrap() error { return ErrRestarting }
 
-// isDeferral reports whether a tool's err defers its call: a prompt a
-// restart withdrew, or a child a restart stopped.
 func isDeferral(err error) bool {
 	return errors.Is(err, permission.ErrDeferred) || errors.Is(err, ErrRestarting)
 }
 
-// deferredRunKey marks the context of a deferred call a resume runs.
 type deferredRunKey struct{}
 
-// resumingDeferred reports whether ctx runs a deferred call after a
-// restart.
 func resumingDeferred(ctx context.Context) bool {
 	return ctx.Value(deferredRunKey{}) != nil
 }
 
-// deferringTool is one turn's view of a tool whose calls a restart can
-// defer. It wraps hookedTool, so a task call made during the drain defers
-// before its hooks run, and they run once, at the resume.
 type deferringTool struct {
 	fantasy.AgentTool
 	turn *turn
@@ -100,15 +83,11 @@ func (d *deferringTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy
 	case errors.As(err, &hooked) && hooked.toolName == call.Name:
 		deferred.Input, deferred.HookContext, deferred.HookMetadata = hooked.input, hooked.context, hooked.metadata
 	case hooked != nil:
-		// A tool that runs another, hooked, tool (call_mcp_tool) reruns
-		// whole, since its own input isn't the inner tool's.
 		deferred.HooksRan = false
 	}
 	return d.turn.deferCall(deferred), nil
 }
 
-// deferCall records call as deferred in the current step and returns the
-// response that stands in for its result.
 func (t *turn) deferCall(call restart.DeferredCall) fantasy.ToolResponse {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -132,7 +111,6 @@ func (t *turn) isDeferred(toolCallID string) bool {
 	return ok
 }
 
-// deferredCalls returns the calls the restart deferred, in call order.
 func (t *turn) deferredCalls() []restart.DeferredCall {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -148,12 +126,6 @@ func (t *turn) deferredCalls() []restart.DeferredCall {
 	return calls
 }
 
-// runDeferred runs the calls m deferred and writes their results under
-// their original tool call IDs, chained from the leaf m holds, moves t's
-// leaf past them and returns them. It reports whether the turn goes on:
-// not when the leaf has moved since, which leaves the calls to the history
-// builder's interrupted result, nor when a sibling or a re-asked prompt
-// ended the turn.
 func (t *turn) runDeferred(ctx context.Context, m restart.Marker) ([]message.Message, bool, error) {
 	if t.leaf != m.LeafMessageID {
 		return nil, false, nil
@@ -183,9 +155,6 @@ func (t *turn) runDeferred(ctx context.Context, m restart.Marker) ([]message.Mes
 	return written, !stopped, nil
 }
 
-// siblingStoppedTurn reports whether a call in the step m stopped after
-// ended the turn, such as a denial: the step was then finished as the end
-// of the turn.
 func (t *turn) siblingStoppedTurn(ctx context.Context, m restart.Marker) bool {
 	if m.AssistantMessageID == "" {
 		return false
@@ -194,8 +163,6 @@ func (t *turn) siblingStoppedTurn(ctx context.Context, m restart.Marker) bool {
 	return err == nil && assistant.FinishReason() == message.FinishReasonEndTurn
 }
 
-// deferredContext is the context m's deferred calls run with: what
-// prepareStep gives a step's tools.
 func (t *turn) deferredContext(ctx context.Context, m restart.Marker) context.Context {
 	ctx = context.WithValue(ctx, tools.SessionIDContextKey, t.call.SessionID)
 	ctx = context.WithValue(ctx, tools.RootSessionIDContextKey, cmp.Or(tools.GetRootSessionFromContext(ctx), t.call.SessionID))
@@ -206,9 +173,6 @@ func (t *turn) deferredContext(ctx context.Context, m restart.Marker) context.Co
 	return context.WithValue(ctx, deferredRunKey{}, struct{}{})
 }
 
-// runDeferredCalls runs calls as fantasy runs a step's: parallel tools at
-// once, up to maxParallelDeferred, the others in order. It returns their
-// results in call order.
 func (a *sessionAgent) runDeferredCalls(ctx context.Context, calls []restart.DeferredCall) []fantasy.ToolResultContent {
 	byName := map[string]fantasy.AgentTool{}
 	for _, tool := range a.tools.Copy() {
@@ -233,9 +197,6 @@ func (a *sessionAgent) runDeferredCalls(ctx context.Context, calls []restart.Def
 	return results
 }
 
-// runDeferredCall runs call on tool: whole when its hooks haven't run,
-// otherwise below them, on the input they produced, adding what they add
-// to the result.
 func runDeferredCall(ctx context.Context, tool fantasy.AgentTool, call restart.DeferredCall) fantasy.ToolResultContent {
 	result := fantasy.ToolResultContent{ToolCallID: call.ToolCallID, ToolName: call.ToolName}
 	if tool == nil {
@@ -266,8 +227,6 @@ func runDeferredCall(ctx context.Context, tool fantasy.AgentTool, call restart.D
 	return result
 }
 
-// withHookAdditions adds to resp what the hooks of call add, as
-// hookedTool's finishResponse does.
 func withHookAdditions(resp fantasy.ToolResponse, call restart.DeferredCall) fantasy.ToolResponse {
 	if call.HookContext != "" {
 		if resp.Content != "" {

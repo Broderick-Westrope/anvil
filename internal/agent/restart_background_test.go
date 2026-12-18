@@ -17,9 +17,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/session"
 )
 
-// stoppedBackgroundCall is a background helper call of parent that a
-// restart stopped after the child replied once: its row still running
-// under this instance, and its marker saved.
 func stoppedBackgroundCall(t *testing.T, c *coordinator, env fakeEnv, restarts *restart.Store, parentID string) (callID, childID string) {
 	t.Helper()
 	ctx := t.Context()
@@ -52,8 +49,6 @@ func stoppedBackgroundCall(t *testing.T, c *coordinator, env fakeEnv, restarts *
 	return callID, child.ID
 }
 
-// newBackgroundRestartCoordinator is newRestartCoordinator with
-// background task calls and a notice store.
 func newBackgroundRestartCoordinator(t *testing.T) (*coordinator, fakeEnv, *restart.Store, *jobevents.Store) {
 	t.Helper()
 	c, env, _, restarts := newRestartCoordinator(t)

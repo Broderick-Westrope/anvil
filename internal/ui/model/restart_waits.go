@@ -11,21 +11,15 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
 )
 
-// restartWaitsWorkspace is what restartWaits reads of the workspace.
 type restartWaitsWorkspace interface {
 	AgentDeferredToolCalls(sessionID string) []string
 }
 
-// restartWaitsMsg asks restartWaits to show sessionID's deferred calls,
-// once its chat items exist.
 type restartWaitsMsg struct{ sessionID string }
 
-// restartWaits shows each tool call a restart deferred as waiting for the
-// restart, not running, until its session's resume starts and runs it.
 type restartWaits struct {
-	host featureHost
-	ws   restartWaitsWorkspace
-	// shown holds the calls shown waiting, by session.
+	host  featureHost
+	ws    restartWaitsWorkspace
 	shown map[string][]string
 }
 
@@ -33,8 +27,6 @@ func newRestartWaits(host featureHost, ws restartWaitsWorkspace) *restartWaits {
 	return &restartWaits{host: host, ws: ws, shown: map[string][]string{}}
 }
 
-// Observe syncs a session's calls after its busy state changes or its
-// chat loads, which UI builds after Observe, hence the message.
 func (r *restartWaits) Observe(msg tea.Msg) tea.Cmd {
 	var sessionID string
 	switch msg := msg.(type) {
@@ -62,8 +54,6 @@ func (r *restartWaits) HandleMsg(msg tea.Msg) (tea.Cmd, bool) {
 	return nil, true
 }
 
-// sync shows sessionID's deferred calls waiting, and those no longer
-// deferred, which its resume now runs, running.
 func (r *restartWaits) sync(sessionID string) {
 	deferred := r.ws.AgentDeferredToolCalls(sessionID)
 	for _, id := range r.shown[sessionID] {

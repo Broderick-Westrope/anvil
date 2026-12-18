@@ -259,9 +259,6 @@ func (f *fakeServer) serveCall(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// serveEvents opens with an empty snapshot, or resumed for a client with a
-// cursor, then sends every event after the client's cursor, from the start
-// for a fresh client.
 func (f *fakeServer) serveEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	flusher := w.(http.Flusher)

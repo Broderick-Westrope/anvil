@@ -55,23 +55,16 @@ func TryFile(path string) (func(), error) {
 	return h.Release, nil
 }
 
-// Held is an exclusive lock this process holds on a file.
 type Held struct {
 	f       *os.File
 	release func()
-	// passed marks a lock handed to the process this one execs, which
-	// Release then leaves alone.
-	passed atomic.Bool
+	passed  atomic.Bool
 }
 
-// Hold is like File but returns the held lock, which can be passed
-// across an exec.
 func Hold(ctx context.Context, path string) (*Held, error) {
 	return hold(path, func(f *os.File) (func(), error) { return lockFile(ctx, f) })
 }
 
-// TryHold is like TryFile but returns the held lock, which can be passed
-// across an exec.
 func TryHold(path string) (*Held, error) {
 	return hold(path, tryLockFile)
 }
@@ -100,7 +93,6 @@ func (h *Held) Release() {
 	h.f.Close()
 }
 
-// Fd is the lock's descriptor.
 func (h *Held) Fd() uintptr {
 	return h.f.Fd()
 }

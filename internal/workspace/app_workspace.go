@@ -488,8 +488,6 @@ func (w *AppWorkspace) PermissionPending() (permission.PendingPermission, bool) 
 	return w.app.Permissions.PendingRequest()
 }
 
-// PermissionsPending returns every prompt waiting for a person, oldest
-// first.
 func (w *AppWorkspace) PermissionsPending() []permission.PendingPermission {
 	if l, ok := w.app.Permissions.(permission.PendingLister); ok {
 		return l.PendingRequests()
@@ -926,13 +924,10 @@ var _ Workspace = (*AppWorkspace)(nil)
 // ErrReloadsItself refuses HostReload in a process that reloads itself.
 var ErrReloadsItself = errors.New("this window reloads itself rather than a host")
 
-// ReloadsHost reports false: this process runs its own agent.
 func (w *AppWorkspace) ReloadsHost() bool { return false }
 
-// HostReload fails with ErrReloadsItself.
 func (w *AppWorkspace) HostReload(context.Context) error { return ErrReloadsItself }
 
-// AgentDrain implements Workspace.
 func (w *AppWorkspace) AgentDrain(ctx context.Context) (func(), error) {
 	err := w.app.Drain(ctx, agent.DefaultDrainDeadline, agent.DrainOptions{})
 	resume := sync.OnceFunc(func() {

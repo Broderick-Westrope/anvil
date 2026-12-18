@@ -28,18 +28,15 @@ type liveState struct {
 	instance api.InstanceState
 	calls    map[string]api.SubagentCallChanged
 	// running indexes the running call by child session.
-	running     map[string]string
-	background  map[string]api.BackgroundTask
-	returned    map[string]api.ReturnedSteers
-	jobs        map[string]api.Job
-	lsp         map[string]api.LSPState
-	mcp         map[string]api.MCPChanged
-	summarizing map[string]bool
-	// toldReady and toldRelease are the update news the TUI was last
-	// told: the ready update's build and jobs, and the newer release.
+	running                map[string]string
+	background             map[string]api.BackgroundTask
+	returned               map[string]api.ReturnedSteers
+	jobs                   map[string]api.Job
+	lsp                    map[string]api.LSPState
+	mcp                    map[string]api.MCPChanged
+	summarizing            map[string]bool
 	toldReady, toldRelease string
-	// toldFailed is the failed update the TUI was last told of, or nil.
-	toldFailed *api.UpdateFailed
+	toldFailed             *api.UpdateFailed
 }
 
 func newLiveState() liveState {
@@ -421,19 +418,10 @@ func mcpStateChanged(name string) tea.Msg {
 	return pubsub.Event[mcptools.Event]{Type: pubsub.UpdatedEvent, Payload: mcptools.Event{Type: mcptools.EventStateChanged, Name: name}}
 }
 
-// hostReloadTimeout bounds instance.reload, which answers once the host
-// has run the new binary's preflight.
 const hostReloadTimeout = 45 * time.Second
 
-// ReloadsHost reports true: an attached window's /reload-instance restarts
-// the instance it is attached to.
 func (w *Workspace) ReloadsHost() bool { return true }
 
-// HostReload asks the instance to restart in place on its new binary,
-// confirmed (instance.reload). It returns once the host has checked the
-// binary and started its drain; a host that refuses says why in an
-// *api.Error, such as preflight_failed, or not_implemented for a window
-// that reloads itself.
 func (w *Workspace) HostReload(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, hostReloadTimeout)
 	defer cancel()
@@ -441,8 +429,6 @@ func (w *Workspace) HostReload(ctx context.Context) error {
 	return err
 }
 
-// AgentDrain refuses: an attached window restarts its host with
-// HostReload, and the host drains itself.
 func (w *Workspace) AgentDrain(context.Context) (func(), error) {
 	return func() {}, errors.New("an attached window restarts its host rather than draining")
 }
@@ -459,9 +445,6 @@ type HostUpdateFailed struct {
 	Failed *api.UpdateFailed
 }
 
-// updateNews returns the update news in the instance that the TUI hasn't
-// been told: an update ready or withdrawn, or a newer release of the
-// host's hostVersion.
 func (l *liveState) updateNews(hostVersion string) []tea.Msg {
 	var out []tea.Msg
 	ready := l.instance.UpdateReady
@@ -485,8 +468,6 @@ func sameFailure(a, b *api.UpdateFailed) bool {
 	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
-// updateReadyKey identifies a ready update by its build and the jobs it
-// would kill, "" for none.
 func updateReadyKey(r *api.UpdateReady) string {
 	if r == nil {
 		return ""

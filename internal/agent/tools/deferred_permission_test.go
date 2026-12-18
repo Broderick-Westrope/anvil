@@ -14,14 +14,9 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 )
 
-// TestADeferredPromptPassesUpFromEveryPermissionCallSite runs each tool
-// that asks permission while a restart defers prompts, and checks the tool
-// returns permission.ErrDeferred, so the call is deferred rather than
-// answered.
 func TestADeferredPromptPassesUpFromEveryPermissionCallSite(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
-		// setup returns the tool and its input.
 		setup func(t *testing.T, perms permission.Service, workingDir string) (fantasy.AgentTool, any)
 	}{
 		"write": {setup: func(t *testing.T, perms permission.Service, workingDir string) (fantasy.AgentTool, any) {
@@ -104,8 +99,6 @@ func TestADeferredPromptPassesUpFromEveryPermissionCallSite(t *testing.T) {
 	}
 }
 
-// readFile writes content to name in dir and returns a tracker that has
-// seen it read.
 func readFile(t *testing.T, dir, name, content string) *mockFileTrackerService {
 	t.Helper()
 	path := filepath.Join(dir, name)

@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// shape lists t's fields with their types and tags, recursively for
-// structs declared in package restart.
 func shape(t reflect.Type, b *strings.Builder) {
 	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Map {
 		b.WriteString(t.Kind().String() + ":")
@@ -32,9 +30,6 @@ func shape(t reflect.Type, b *strings.Builder) {
 	b.WriteString("}")
 }
 
-// TestTheCarryFormatChangesWithTheCarriedShapes fails when a marker or a
-// carried item changes shape: bump restart.CarryFormat, then update want,
-// so a host never restarts onto a build that reads them differently.
 func TestTheCarryFormatChangesWithTheCarriedShapes(t *testing.T) {
 	t.Parallel()
 	var b strings.Builder

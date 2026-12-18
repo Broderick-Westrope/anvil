@@ -490,8 +490,6 @@ func (s *Store) OwnNoticeSessions() []string {
 	return slices.Compact(ids)
 }
 
-// ownLocked reports whether this instance created e, whose ID is its
-// instance ID and a sequence number.
 func (s *Store) ownLocked(e *Event) bool {
 	i := strings.LastIndexByte(e.ID, '-')
 	return i >= 0 && e.ID[:i] == s.idPrefix

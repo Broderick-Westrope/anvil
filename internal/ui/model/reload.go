@@ -50,12 +50,10 @@ type reloadHandoff struct {
 
 // reloadOps are the side effects of /reload-instance, replaceable in tests.
 type reloadOps struct {
-	executable func() (string, error)
-	preflight  func(ctx context.Context, exe, workDir, dataDir string) (string, error)
-	handoffDir func() string
-	write      func(dir string, h reload.Handoff) (string, error)
-	// clientChanged reports whether the binary at exe isn't the one this
-	// attached window runs.
+	executable    func() (string, error)
+	preflight     func(ctx context.Context, exe, workDir, dataDir string) (string, error)
+	handoffDir    func() string
+	write         func(dir string, h reload.Handoff) (string, error)
 	clientChanged func(exe string) bool
 	buildID       func(path string) (string, error)
 	canHost       func(ctx context.Context, exe string) error
@@ -77,9 +75,6 @@ func defaultReloadOps() *reloadOps {
 	}
 }
 
-// clientBinaryChanged reports whether the binary at exe is another build
-// than this process's, so an attached window follows an install but not
-// a host's worktree build. A binary it can't read hasn't changed.
 func clientBinaryChanged(exe string) bool {
 	id, err := version.FileBuildID(exe)
 	return err == nil && id != version.BuildID()
@@ -90,28 +85,20 @@ type (
 	// whatever the command produced.
 	sendDoneMsg struct{ inner tea.Msg }
 
-	// reloadPreflightMsg reports the new binary's check, and the build ID
-	// it checked.
 	reloadPreflightMsg struct {
-		exe     string
-		version string
-		buildID string
-		exeErr  error
-		err     error
-		// cantHost is why the binary can't resume what a drain leaves.
+		exe      string
+		version  string
+		buildID  string
+		exeErr   error
+		err      error
 		cantHost error
 	}
-	// reloadPausedMsg reports the drain, and the resume that undoes it. A
-	// failed one has resumed already, and says why after refusal.
 	reloadPausedMsg struct {
 		resume  func()
 		refusal string
 		err     error
 	}
-	// hostReloadedMsg reports the host's answer to instance.reload.
-	hostReloadedMsg struct{ err error }
-	// clientRebuiltMsg reports this window's binary, exe, when it changed
-	// since the window started, else "".
+	hostReloadedMsg  struct{ err error }
 	clientRebuiltMsg struct{ exe string }
 	// reloadHandoffWrittenMsg reports the handoff write.
 	reloadHandoffWrittenMsg struct {
@@ -220,8 +207,6 @@ func reportReloadError(prefix string, err error) tea.Cmd {
 	return util.CmdHandler(util.InfoMsg{Type: util.InfoTypeError, Msg: prefix + ": " + err.Error()})
 }
 
-// refuseReload abandons a reload that hasn't drained the agent, or has
-// resumed it.
 func (m *UI) refuseReload(cmd tea.Cmd) tea.Cmd {
 	m.reloading = false
 	m.reloadExe = ""
@@ -265,9 +250,6 @@ func (m *UI) startReloadInstance() tea.Cmd {
 	case m.com.Workspace.ReloadsHost():
 		return m.checkClientBinary()
 	}
-	// The drain stops running turns after their step and carries the
-	// queue, so neither a running turn nor a send in flight holds a reload
-	// up.
 	return tea.Sequence(util.ReportInfo("Checking new anvil binary…"), m.preflightReload())
 }
 
@@ -297,9 +279,6 @@ func (m *UI) preflightReload() tea.Cmd {
 	}
 }
 
-// checkClientBinary starts a host's restart from an attached window: the
-// host checks its new binary, so this only finds out whether the
-// window's own binary changed too, which it then re-execs onto.
 func (m *UI) checkClientBinary() tea.Cmd {
 	ops := m.reloadOperations()
 	return func() tea.Msg {
@@ -311,8 +290,6 @@ func (m *UI) checkClientBinary() tea.Cmd {
 	}
 }
 
-// handleHostReloadChecked confirms a host's restart when it would kill
-// shell jobs, or loses attachments the window's own re-exec drops.
 func (m *UI) handleHostReloadChecked(msg reloadPreflightMsg) tea.Cmd {
 	m.reloadExe = msg.exe
 	losses := dialog.ReloadLosses{
@@ -326,7 +303,6 @@ func (m *UI) handleHostReloadChecked(msg reloadPreflightMsg) tea.Cmd {
 	return m.confirmReloadInstance()
 }
 
-// restartHost asks the host to restart once nothing is left to confirm.
 func (m *UI) restartHost() tea.Cmd {
 	ws := m.com.Workspace
 	return tea.Sequence(util.ReportInfo("Restarting the host…"), func() tea.Msg {
@@ -334,10 +310,6 @@ func (m *UI) restartHost() tea.Cmd {
 	})
 }
 
-// handleHostReloaded follows the host's answer: a refusal ends the reload,
-// and once the host is restarting the window re-execs only if its own
-// binary changed, carrying its draft. A window attached to a window that
-// reloads itself can still re-exec onto its own new binary.
 func (m *UI) handleHostReloaded(msg hostReloadedMsg) tea.Cmd {
 	if !m.reloading {
 		return nil
@@ -360,8 +332,6 @@ func (m *UI) handleHostReloaded(msg hostReloadedMsg) tea.Cmd {
 	return m.reexecWindow()
 }
 
-// reexecWindow writes the handoff that carries this attached window's
-// draft onto reloadExe, which ends the program to exec it.
 func (m *UI) reexecWindow() tea.Cmd {
 	h := reload.Handoff{Draft: m.textarea.Value(), FromVersion: version.Version}
 	if m.hasSession() {
@@ -374,9 +344,6 @@ func (m *UI) reexecWindow() tea.Cmd {
 	}
 }
 
-// handleHostRebuilt checks, once the host came back on another build,
-// whether this window's own binary changed too (upgrade design point 10),
-// so windows follow an install but not a host's worktree build.
 func (m *UI) handleHostRebuilt() tea.Cmd {
 	if m.reloading {
 		return nil
@@ -391,7 +358,6 @@ func (m *UI) handleHostRebuilt() tea.Cmd {
 	}
 }
 
-// handleClientRebuilt re-execs the window onto its changed binary.
 func (m *UI) handleClientRebuilt(msg clientRebuiltMsg) tea.Cmd {
 	if msg.exe == "" || m.reloading {
 		return nil
@@ -419,10 +385,6 @@ func (m *UI) handleReloadPreflight(msg reloadPreflightMsg) tea.Cmd {
 	}
 	m.reloadExe = msg.exe
 	m.reloadBuildID = msg.buildID
-	// The drain carries queued prompts and resumes turns and background
-	// calls, so a reload loses only shell jobs and files: the editor's
-	// attachments and those of parked items, which the handoff carries as
-	// text.
 	jobs := m.com.Workspace.RunningJobs()
 	hasAttachments := m.attachments.HasContent()
 	parkedFiles := parkedAttachmentNames(m.queue.AllParked())
@@ -502,9 +464,6 @@ func (m *UI) confirmReloadInstance() tea.Cmd {
 	return tea.Sequence(util.ReportInfo(reloadDrainingMsg), m.drainForReload())
 }
 
-// drainForReload drains this process, then checks the binary again if it
-// changed meanwhile: the reload execs only a binary that passed its
-// check, and resumes in place when the replacement fails it.
 func (m *UI) drainForReload() tea.Cmd {
 	ws := m.com.Workspace
 	ops := m.reloadOperations()
@@ -604,6 +563,4 @@ func (m *UI) handleReloadHandoffWritten(msg reloadHandoffWrittenMsg) tea.Cmd {
 	return tea.Quit
 }
 
-// HostRebuiltMsg says the host came back from a restart running another
-// build.
 type HostRebuiltMsg struct{}

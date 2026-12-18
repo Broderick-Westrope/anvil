@@ -9,12 +9,8 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/api"
 )
 
-// digestVars are the variables whose values a host's tools depend on and
-// a shell commonly changes: a stale SSH_AUTH_SOCK breaks git push with no
-// clue why.
 var digestVars = []string{"PATH", "SSH_AUTH_SOCK", "DIRENV_DIFF", "VIRTUAL_ENV", "IN_NIX_SHELL", "GITHUB_TOKEN"}
 
-// digestPrefixes are the families of variables digested whole.
 var digestPrefixes = []string{"AWS_"}
 
 // EnvDigest hashes the values in environ that a host takes from the client

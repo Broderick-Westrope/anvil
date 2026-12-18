@@ -26,8 +26,6 @@ func TestAnEndpointReadsBackAsWritten(t *testing.T) {
 	require.Equal(t, ep, got)
 }
 
-// fakeHost plays the part of `anvil serve`: it claims the lock, then
-// becomes ready.
 func fakeHost(t *testing.T, runDir, key string, readyAfter time.Duration) func() {
 	t.Helper()
 	release, err := hosts.Claim(runDir, key)

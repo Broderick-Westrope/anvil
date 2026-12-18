@@ -15,8 +15,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
 )
 
-// infoServer answers /v1/info with epoch on a new Unix socket, keeping
-// connections alive as a host does.
 func infoServer(t *testing.T, epoch string) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "apiclient")

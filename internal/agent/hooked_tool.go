@@ -206,9 +206,6 @@ func (h *hookedTool) finishSinglePass(ctx context.Context, call fantasy.ToolCall
 	return h.finishResponse(resp, result), nil
 }
 
-// deferredAfterHooks returns err, and when it defers call, with the input
-// the hooks produced and what they add to the result, which the resume
-// runs and adds below the hooks.
 func deferredAfterHooks(err error, call fantasy.ToolCall, result hooks.AggregateResult) error {
 	if !isDeferral(err) {
 		return err

@@ -14,13 +14,11 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 )
 
-// drainRecorder records drains, running each one's start hook.
 type drainRecorder struct {
 	agent.Coordinator
-	deadline time.Duration
-	opts     agent.DrainOptions
-	resumed  bool
-	// strandedDir is the directory ResumeStranded was asked for.
+	deadline    time.Duration
+	opts        agent.DrainOptions
+	resumed     bool
 	strandedDir string
 }
 

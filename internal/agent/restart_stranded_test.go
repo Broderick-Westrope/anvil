@@ -15,7 +15,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/restart"
 )
 
-// hostDirForTest is a fresh directory as a host names it: resolved.
 func hostDirForTest(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -23,19 +22,16 @@ func hostDirForTest(t *testing.T) string {
 	return dir
 }
 
-// strandedOwner is an instance that died, leaving markers behind.
 func strandedOwner(t *testing.T) jobstore.Runner {
 	t.Helper()
 	return jobstore.Runner{InstanceID: "crashed", PID: exitedProcessID(t)}
 }
 
-// liveOwner is another instance that is still running.
 func liveOwner() jobstore.Runner {
 	token, _ := jobstore.StartToken(os.Getppid())
 	return jobstore.Runner{InstanceID: "alive", PID: os.Getppid(), StartToken: token}
 }
 
-// resumedSessions records the sessions whose turns run.
 type resumedSessions struct {
 	mu  sync.Mutex
 	ids map[string]int

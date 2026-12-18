@@ -47,9 +47,6 @@ func TestAHostListensUnderItsKeyAndSaysItIsReady(t *testing.T) {
 	require.Equal(t, "test-build", info.BuildID)
 }
 
-// longDataDir is a data dir whose run dir is too long for a socket path,
-// so binding falls back to a socket directory under $TMPDIR, which the test
-// points at a fresh short directory.
 func longDataDir(t *testing.T) (dataDir, socketDir string) {
 	t.Helper()
 	tmp, err := os.MkdirTemp("/tmp", "anv")
@@ -118,8 +115,6 @@ func TestAFallbackSocketDirThatCantBeMadeSaysSo(t *testing.T) {
 	require.ErrorContains(t, err, "create socket dir")
 }
 
-// listenHost serves f as host k1 and returns a client of it and a reader
-// of the session_ids in its endpoint file.
 func listenHost(t *testing.T, f *branchfixture.Fixture) (*apiclient.Client, func() []string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -264,8 +259,6 @@ func TestAHostsStateSurvivesItsSessionIDsRewrites(t *testing.T) {
 	require.Equal(t, api.HostStopping, read().State, "a session_ids rewrite keeps the state")
 }
 
-// openStream keeps an event stream open as client until the test ends or
-// the returned func is called, and returns once its snapshot arrives.
 func openStream(t *testing.T, socket, client string) func() {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -378,8 +371,6 @@ func TestAStoppingHostStopsServingAndKeepsItsEndpointSayingSo(t *testing.T) {
 	require.Equal(t, api.HostStopping, ep.State, "until the host exits, a client sees it stopping")
 }
 
-// runningShellJob starts a published shell job in the process's shell
-// manager and returns its ID.
 func runningShellJob(t *testing.T) string {
 	t.Helper()
 	mgr := shell.GetBackgroundShellManager()

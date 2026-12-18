@@ -45,11 +45,8 @@ directory per executable, started by a bare anvil unless --standalone.`,
 	},
 }
 
-// hostActivityTimeout bounds how long listing waits on one host.
 const hostActivityTimeout = 2 * time.Second
 
-// hostActivity asks ep's host whether it is busy, how many prompts it has
-// queued and how many shell jobs it runs, with "?" for what it can't say.
 func hostActivity(ctx context.Context, ep api.Endpoint) (busy, queued, jobs string) {
 	busy, queued, jobs = "?", "?", "?"
 	ctx, cancel := context.WithTimeout(ctx, hostActivityTimeout)
@@ -132,8 +129,6 @@ func init() {
 	hostsCmd.AddCommand(hostsEnsureCmd)
 }
 
-// printChiefHost prints the chief host's endpoint, starting the host only
-// when the caller has a terminal.
 func printChiefHost(cmd *cobra.Command) error {
 	spawn, err := plainHostSpawn(cmd, "")
 	if err != nil {
@@ -147,8 +142,6 @@ func printChiefHost(cmd *cobra.Command) error {
 	return printJSON(cmd.OutOrStdout(), ep)
 }
 
-// hostHoldingSession returns the running host whose endpoint lists
-// sessionID among the sessions it has live state for.
 func hostHoldingSession(runDir, sessionID string) (api.Endpoint, bool) {
 	running, err := hosts.List(runDir)
 	if err != nil {
@@ -162,8 +155,6 @@ func hostHoldingSession(runDir, sessionID string) (api.Endpoint, bool) {
 	return api.Endpoint{}, false
 }
 
-// plainHostSpawn is how to start the plain host for dir, or for the
-// current directory when dir is empty.
 func plainHostSpawn(cmd *cobra.Command, dir string) (hostSpawn, error) {
 	exe, err := hostExecutable()
 	if err != nil {
@@ -181,8 +172,6 @@ func plainHostSpawn(cmd *cobra.Command, dir string) (hostSpawn, error) {
 	return hostSpawn{executable: exe, dir: dir, dataDir: absDataDir(cmd), debug: debug, environ: os.Environ()}, nil
 }
 
-// reachHost returns the endpoint of spawn's host, starting it only when
-// mayStart.
 func reachHost(ctx context.Context, spawn hostSpawn, mayStart bool) (api.Endpoint, error) {
 	if mayStart {
 		return ensureHost(ctx, spawn)
@@ -202,9 +191,6 @@ func reachHost(ctx context.Context, spawn hostSpawn, mayStart bool) (api.Endpoin
 	return ep, nil
 }
 
-// mayStartHost reports whether the caller has a terminal, so a host it
-// starts takes a shell's environment rather than an editor's or an
-// agent's. A command whose streams aren't this process's never starts one.
 func mayStartHost(cmd *cobra.Command) bool {
 	in, inFile := cmd.InOrStdin().(*os.File)
 	out, outFile := cmd.OutOrStdout().(*os.File)

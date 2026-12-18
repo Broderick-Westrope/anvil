@@ -35,7 +35,6 @@ func TestHostReloadPassesOnTheHostsRefusal(t *testing.T) {
 	require.Equal(t, api.ReasonPreflightFailed, wire.Reason)
 }
 
-// resyncOnto publishes a resync and snapshot onto epoch running buildID.
 func resyncOnto(t *testing.T, f *fakeServer, epoch, buildID string) {
 	t.Helper()
 	f.publish(t, "", api.EventResync, nil)

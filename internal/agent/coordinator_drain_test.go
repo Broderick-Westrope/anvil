@@ -21,7 +21,6 @@ func restartSelf() jobstore.Runner {
 	return jobstore.Runner{InstanceID: "inst-drain", PID: os.Getpid(), StartToken: jobstore.SelfStartToken}
 }
 
-// turnEnds records the end of each turn the coordinator reports.
 type turnEnds struct {
 	mu   sync.Mutex
 	ends map[string]agent.TurnEvent
@@ -53,8 +52,6 @@ func (e *turnEnds) wait(t *testing.T, turnID string) agent.TurnEvent {
 	return ev
 }
 
-// startDrain drains f in the background, and returns once the drain has
-// begun: it has carried the prompt queued on sessionID for the purpose.
 func startDrain(t *testing.T, f *branchfixture.Fixture, sessionID string, deadline time.Duration) <-chan error {
 	t.Helper()
 	submitter := f.Coordinator.(agent.TurnSubmitter)
@@ -202,9 +199,6 @@ func TestResumeAfterRestartContinuesTheTurnThenRunsTheCarriedPromptsInOrder(t *t
 	require.Equal(t, sessionID, resumes[0].SessionID)
 }
 
-// compactingTurn starts a turn whose reply fills the context, so it then
-// compacts, and returns its turn ID once the compaction's request is in
-// flight; closing release lets the compaction finish.
 func compactingTurn(t *testing.T, f *branchfixture.Fixture, sessionID string, release chan struct{}) string {
 	t.Helper()
 	compacting := make(chan struct{})
@@ -304,8 +298,6 @@ func TestADrainThatCantWaitCarriesGrantsBeforeWaitingForTurns(t *testing.T) {
 	require.Empty(t, grants, "the drain's end doesn't write them again")
 }
 
-// heldTurnFixture is a fixture with a turn held mid-step on sessionID,
-// released by closing release.
 func heldTurnFixture(t *testing.T) (f *branchfixture.Fixture, sessionID string, release chan struct{}) {
 	t.Helper()
 	f = branchfixture.New(t, branchfixture.WithRestarts(restartSelf()))

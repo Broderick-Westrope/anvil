@@ -135,8 +135,6 @@ func TestAForegroundCallStoppedForARestartIsNotAFailedToolCall(t *testing.T) {
 	require.Zero(t, call.FinishedAt, "the call resumes after the restart")
 }
 
-// newRestartCoordinator returns a coordinator that keeps what a restart
-// carries, its notifications, and its restart store.
 func newRestartCoordinator(t *testing.T) (*coordinator, fakeEnv, <-chan pubsub.Event[notify.Notification], *restart.Store) {
 	t.Helper()
 	env := testEnv(t)
@@ -208,7 +206,6 @@ func TestSessionGrantsSurviveARestart(t *testing.T) {
 	require.Len(t, before, 2)
 
 	require.NoError(t, c.Drain(t.Context(), time.Second, DrainOptions{}))
-	// The process after the restart starts with no grants.
 	fresh := permission.NewPermissionService(t.TempDir(), config.YoloOff, nil, nil)
 	c.permissions = fresh
 	require.NoError(t, c.ResumeAfterRestart(t.Context()))

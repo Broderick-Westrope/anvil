@@ -262,9 +262,6 @@ func NewBashTool(permissions permission.Service, workingDir, spillDir string, wa
 	}
 }
 
-// shellEnv is the environment ctx's shell runs in: the process's, naming
-// its root session, and, when the process has no Herdr tab of its own,
-// the tab herdrTab gives for that root, all scoped by [shell.ScopeEnv].
 func shellEnv(ctx context.Context, herdrTab func(rootSessionID string) string) []string {
 	root := cmp.Or(shell.IsolatedEnvRoot(ctx), RootSessionOrCurrent(ctx))
 	env := append(os.Environ(), "ANVIL_ROOT_SESSION_ID="+root)

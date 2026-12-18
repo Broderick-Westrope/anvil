@@ -42,10 +42,6 @@ func runReviewSubmit(t *testing.T, stdin io.Reader, args ...string) (string, err
 	return out.String(), err
 }
 
-// serveChiefHost serves s as the chief host, holding the chief lease and
-// writing the chief host's endpoint in dataDir's run directory. It serves
-// without the server's peer check, which counts this test process as an
-// agent because it is the server's own process.
 func serveChiefHost(t *testing.T, s *apiserver.Server, dataDir, chiefID string) {
 	t.Helper()
 	socketDir, err := os.MkdirTemp("", "rv")

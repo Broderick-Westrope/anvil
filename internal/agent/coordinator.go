@@ -314,11 +314,8 @@ type Coordinator interface {
 
 type coordinator struct {
 	admission *admission
-	// restarts keeps what a restart carries; nil when nothing is kept.
-	restarts *restarts
-	// drains serialises Drain: a drain asked for while one runs, or after
-	// one until ResumeAfterRestart, shares it rather than carrying again.
-	drains drainOnce
+	restarts  *restarts
+	drains    drainOnce
 	// carryFailed holds the sessions whose last carry at navigation, or
 	// the backstop after it, failed, until a turn gets through: the results
 	// it found are deliverable at the new leaf and would otherwise wake the
@@ -343,12 +340,8 @@ type coordinator struct {
 	usageRecorder *cacheusage.Recorder
 	// secrets masks credentials in every model request; nil when masking
 	// is off.
-	secrets *secrets.Detector
-	// herdrTab names the Herdr tab of the client viewing a root session;
-	// nil when shells get only the process's own tab.
+	secrets  *secrets.Detector
 	herdrTab func(rootSessionID string) string
-	// dirCheck fails once the working directory is gone (WithDirCheck);
-	// nil when nothing checks it.
 	dirCheck func() error
 
 	// orchestrator is the eagerly-built top-level agent. Protected by orchestratorMu.
@@ -940,8 +933,6 @@ func (c *coordinator) inputSubmission(sessionID, prompt string, input QueuedInpu
 	}}, nil
 }
 
-// runOwned runs first, a top-level turn, as the session's owner, and
-// resumes it after transient failures.
 func (c *coordinator) runOwned(ctx context.Context, first SessionAgentCall) (*fantasy.AgentResult, error) {
 	sessionID, attachments := first.SessionID, first.Attachments
 	// Wait for MCP initialization to complete before building the tool list.
@@ -1082,7 +1073,6 @@ func (c *coordinator) DeliverableNotices(ctx context.Context, sessionID string) 
 	return c.noticeRouter().deliverableAt(ctx, sessionID)
 }
 
-// WakeAllowed implements Coordinator.
 func (c *coordinator) WakeAllowed(sessionID string, deliverable jobevents.Deliverable) bool {
 	if _, failed := c.carryFailed.Load(sessionID); failed {
 		return false
@@ -1907,7 +1897,6 @@ func (c *coordinator) SetQueueObserver(fn func(sessionID string)) {
 	c.admission.setQueueObserver(fn)
 }
 
-// SetClaimObserver implements ClaimObservable.
 func (c *coordinator) SetClaimObserver(fn func()) {
 	c.admission.setClaimObserver(fn)
 }
