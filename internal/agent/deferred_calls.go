@@ -184,7 +184,6 @@ func (a *sessionAgent) runDeferredCalls(ctx context.Context, calls []restart.Def
 	for i, call := range calls {
 		tool := byName[call.ToolName]
 		if tool == nil || !tool.Info().Parallel {
-			wg.Wait()
 			results[i] = runDeferredCall(ctx, tool, call)
 			continue
 		}
