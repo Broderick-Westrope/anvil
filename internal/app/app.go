@@ -74,6 +74,8 @@ type App struct {
 	secrets *secrets.Detector
 
 	config *config.ConfigStore
+	// runWait is zero outside tests, meaning the default wait.
+	runWait runWait
 	// bouncer is the same Bouncer the permission service assesses with,
 	// kept so ApplyConfig can swap its thresholds. Nil when unconfigured.
 	bouncer *bouncer.Bouncer
@@ -366,7 +368,7 @@ func (app *App) RunNonInteractive(ctx context.Context, output io.Writer, prompt,
 	done := make(chan response, 1)
 
 	go func(ctx context.Context, sessionID, prompt string) {
-		result, err := app.AgentCoordinator.Run(ctx, sess.ID, prompt)
+		result, err := app.runWhenFree(ctx, sess.ID, prompt)
 		if err != nil {
 			done <- response{
 				err: fmt.Errorf("failed to start agent processing stream: %w", err),
@@ -401,6 +403,36 @@ func (app *App) RunNonInteractive(ctx context.Context, output io.Writer, prompt,
 		case <-ctx.Done():
 			onResponse()
 			return ctx.Err()
+		}
+	}
+}
+
+// runWait is how long a non-interactive run waits for another process to
+// finish with its session, retrying every retry until limit.
+type runWait struct {
+	retry time.Duration
+	limit time.Duration
+}
+
+// runWhenFree runs prompt in sessionID, waiting while another live process
+// runs the session: its turn may be ending, as when /wrap closes its window
+// and hands the session to a background run. A refusal runs nothing, so
+// retrying is safe.
+func (app *App) runWhenFree(ctx context.Context, sessionID, prompt string) (*fantasy.AgentResult, error) {
+	wait := app.runWait
+	if wait.limit == 0 {
+		wait = runWait{retry: time.Second, limit: 30 * time.Second}
+	}
+	deadline := time.Now().Add(wait.limit)
+	for {
+		result, err := app.AgentCoordinator.Run(ctx, sessionID, prompt)
+		if !errors.Is(err, agent.ErrWrongHost) || time.Now().Add(wait.retry).After(deadline) {
+			return result, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait.retry):
 		}
 	}
 }
