@@ -69,6 +69,17 @@ func TestRootRefusesWhatItCantStart(t *testing.T) {
 	}
 }
 
+func TestAStandaloneRootOpensItsOwnWorkspace(t *testing.T) {
+	t.Setenv("ANVIL_STANDALONE", "")
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	err := runRoot(t, t.TempDir(), "--standalone", "--session", "nope", "--cwd", dir)
+
+	require.EqualError(t, err, "session not found: nope")
+	require.DirExists(t, filepath.Join(dir, ".anvil"), "the workspace it opened keeps its data in the directory")
+}
+
 func TestRootChiefRefusesWhileAnotherHoldsTheLease(t *testing.T) {
 	globalData := t.TempDir()
 	lease, err := holdChiefLease(globalData, 0)
