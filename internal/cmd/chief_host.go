@@ -46,10 +46,9 @@ func ensureChiefHost(ctx context.Context, spawn hostSpawn) (api.Endpoint, error)
 	logPath := filepath.Join(runDir, hosts.ChiefKey+".start.log")
 	var refused error
 	ep, err := hosts.Ensure(ctx, hosts.EnsureOptions{
-		RunDir:   runDir,
-		Key:      hosts.ChiefKey,
-		LockPath: hosts.ChiefLock(dataDir),
-		Timeout:  hostStartTimeout,
+		RunDir:  runDir,
+		Key:     hosts.ChiefKey,
+		Timeout: hostStartTimeout,
 		Start: func() (hosts.Started, error) {
 			return startHost(spawn, logPath)
 		},

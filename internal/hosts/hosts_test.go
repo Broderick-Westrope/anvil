@@ -1,6 +1,7 @@
 package hosts_test
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -66,4 +67,18 @@ func TestAClaimWaitsOutAMomentaryProbe(t *testing.T) {
 
 	require.NoError(t, err)
 	release()
+}
+
+func TestTheChiefHostIsRunningWhileTheChiefLeaseIsHeld(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	runDir := filepath.Join(dataDir, "run")
+	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "locks"), 0o700))
+	release, err := lock.TryFile(hosts.ChiefLock(dataDir))
+	require.NoError(t, err)
+
+	require.True(t, hosts.Running(runDir, hosts.ChiefKey))
+
+	release()
+	require.False(t, hosts.Running(runDir, hosts.ChiefKey))
 }

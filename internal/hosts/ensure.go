@@ -35,12 +35,9 @@ type Started struct {
 
 // EnsureOptions says which host to find and how to start it.
 type EnsureOptions struct {
-	RunDir string
-	Key    string
-	// LockPath is the host lock; empty means the plain host lock for Key.
-	// The chief host passes ChiefLock.
-	LockPath string
-	Timeout  time.Duration
+	RunDir  string
+	Key     string
+	Timeout time.Duration
 	// Verify, when set, vets a host this call didn't start before Ensure
 	// returns it or waits for it, and an error ends Ensure at once. ready
 	// is false when the lock is held under the start lock with no ready
@@ -56,9 +53,6 @@ type EnsureOptions struct {
 // one when no host holds its lock, or failing with ErrNoHost when
 // opts.Start is nil.
 func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
-	if opts.LockPath == "" {
-		opts.LockPath = lockPath(opts.RunDir, opts.Key)
-	}
 	if ep, ok := ready(opts); ok {
 		if err := verify(opts, ep, true); err != nil {
 			return api.Endpoint{}, err
@@ -76,7 +70,7 @@ func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
 	}
 	defer release()
 
-	if held(opts.LockPath) {
+	if Running(opts.RunDir, opts.Key) {
 		ep, ok := ready(opts)
 		if err := verify(opts, ep, ok); err != nil {
 			return api.Endpoint{}, err
@@ -121,7 +115,7 @@ func waitReady(ctx context.Context, opts EnsureOptions, started *Started) (api.E
 		if ep, ok := ready(opts); ok {
 			return ep, nil
 		}
-		if started == nil && !held(opts.LockPath) {
+		if started == nil && !Running(opts.RunDir, opts.Key) {
 			return api.Endpoint{}, ErrStartFailed
 		}
 		select {
@@ -137,7 +131,7 @@ func waitReady(ctx context.Context, opts EnsureOptions, started *Started) (api.E
 // ready returns the endpoint of a host that holds its lock and says it is
 // ready.
 func ready(opts EnsureOptions) (api.Endpoint, bool) {
-	if !held(opts.LockPath) {
+	if !Running(opts.RunDir, opts.Key) {
 		return api.Endpoint{}, false
 	}
 	ep, err := ReadEndpoint(opts.RunDir, opts.Key)

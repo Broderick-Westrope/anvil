@@ -68,7 +68,7 @@ func TestTheChiefHostClaimsTheChiefLeaseAndMovesToTheChiefsDirectory(t *testing.
 	_, err = takeChiefLease(globalData)
 	require.ErrorIs(t, err, errChiefRunning)
 	require.ErrorContains(t, err, "herdr pane w1:p2")
-	require.False(t, hosts.Running(runDir, hosts.ChiefKey), "the chief lease is the chief host's lock")
+	require.True(t, hosts.Running(runDir, hosts.ChiefKey), "the chief lease is the chief host's lock")
 }
 
 func TestTheChiefHostMovesTheChiefToCwd(t *testing.T) {

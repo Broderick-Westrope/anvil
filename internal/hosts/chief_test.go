@@ -47,7 +47,7 @@ func TestEnsureFindsTheChiefHostByTheChiefLease(t *testing.T) {
 	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: hosts.ChiefKey, Socket: "/chief.sock", State: api.HostReady}))
 
 	ep, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{
-		RunDir: runDir, Key: hosts.ChiefKey, LockPath: hosts.ChiefLock(dataDir),
+		RunDir: runDir, Key: hosts.ChiefKey,
 		Timeout: 2 * time.Second, Start: refuseStart(t),
 	})
 
@@ -64,7 +64,7 @@ func TestEnsureEndsAtOnceWhenVerifyRefusesAHeldLockWithNoReadyHost(t *testing.T)
 	begun := time.Now()
 
 	_, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{
-		RunDir: runDir, Key: hosts.ChiefKey, LockPath: hosts.ChiefLock(dataDir),
+		RunDir: runDir, Key: hosts.ChiefKey,
 		Timeout: 5 * time.Second, Start: refuseStart(t),
 		Verify: func(_ api.Endpoint, ready bool) error {
 			sawReady = append(sawReady, ready)
@@ -87,7 +87,7 @@ func TestEnsureEndsWhenVerifyRefusesAReadyHost(t *testing.T) {
 	var saw []api.Endpoint
 
 	_, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{
-		RunDir: runDir, Key: hosts.ChiefKey, LockPath: hosts.ChiefLock(dataDir),
+		RunDir: runDir, Key: hosts.ChiefKey,
 		Timeout: 2 * time.Second, Start: refuseStart(t),
 		Verify: func(ep api.Endpoint, ready bool) error {
 			require.True(t, ready)

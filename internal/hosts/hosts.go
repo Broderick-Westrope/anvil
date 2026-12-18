@@ -36,7 +36,12 @@ func ChiefLock(dataDir string) string {
 	return filepath.Join(dataDir, "locks", "chief.lock")
 }
 
+// lockPath is the host lock for key: the chief lease for the chief host,
+// whose run dir sits in the same global data dir.
 func lockPath(runDir, key string) string {
+	if key == ChiefKey {
+		return ChiefLock(filepath.Dir(runDir))
+	}
 	return filepath.Join(runDir, "host-"+key+".lock")
 }
 
@@ -46,12 +51,13 @@ const probeWait = 300 * time.Millisecond
 
 // Claim takes the host lock for key and returns the func that drops it.
 func Claim(runDir, key string) (func(), error) {
-	if err := os.MkdirAll(runDir, 0o700); err != nil {
-		return nil, fmt.Errorf("create run dir: %w", err)
+	path := lockPath(runDir, key)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("create lock dir: %w", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), probeWait)
 	defer cancel()
-	release, err := lock.File(ctx, lockPath(runDir, key))
+	release, err := lock.File(ctx, path)
 	if errors.Is(err, context.DeadlineExceeded) {
 		return nil, ErrRunning
 	}
