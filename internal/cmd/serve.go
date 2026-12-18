@@ -57,11 +57,9 @@ chief session's directory.`,
 			return err
 		}
 		defer claim.release()
-		key := claim.key
-		dir := claim.dir
 		token, _ := jobstore.StartToken(os.Getpid())
 		envDigest := hosts.EnvDigest(os.Environ())
-		dirID, err := hosts.DirID(dir)
+		dirID, err := hosts.DirID(claim.dir)
 		if err != nil {
 			return err
 		}
@@ -70,17 +68,17 @@ chief session's directory.`,
 			state = api.HostRestarting
 		}
 		if err := hosts.WriteEndpoint(runDir, api.Endpoint{
-			PID: os.Getpid(), Key: key, Executable: exe, StartToken: token,
-			WorkingDir: dir, State: state, BuildID: version.BuildID(), Protocol: api.Protocol,
+			PID: os.Getpid(), Key: claim.key, Executable: exe, StartToken: token,
+			WorkingDir: claim.dir, State: state, BuildID: version.BuildID(), Protocol: api.Protocol,
 			EnvDigest: envDigest, DirID: dirID,
 		}); err != nil {
 			return err
 		}
-		defer hosts.RemoveEndpoint(runDir, key)
+		defer hosts.RemoveEndpoint(runDir, claim.key)
 
 		dirGone := make(chan struct{}, 1)
 		checkDir := func() error {
-			err := hosts.CheckDir(dir, dirID)
+			err := hosts.CheckDir(claim.dir, dirID)
 			if err != nil {
 				select {
 				case dirGone <- struct{}{}:
@@ -111,20 +109,20 @@ chief session's directory.`,
 		asked := make(chan struct{}, 1)
 		var listening *apiserver.Listening
 		listened := make(chan struct{})
-		restarter := newHostRestart(ctx, dir, absDataDir(cmd), a, func(s api.HostState) {
+		restarter := newHostRestart(ctx, claim.dir, absDataDir(cmd), a, func(s api.HostState) {
 			<-listened
 			listening.SetState(s)
 		})
 		srv := apiserver.New(ctx, appWs, version.BuildID())
 		l, err := hostOpen{
-			recover: func(ctx context.Context) { resumeHost(ctx, a, dir, passed.InstanceID != "") },
+			recover: func(ctx context.Context) { resumeHost(ctx, a, claim.dir, passed.InstanceID != "") },
 			wake: func() {
-				a.EnableHostWakes(dir)
+				a.EnableHostWakes(claim.dir)
 				a.EnableJobWake()
 			},
 			listen: func() (*apiserver.Listening, error) {
 				return srv.ListenHost(config.GlobalDataDir(), apiserver.HostOptions{
-					Key: key, Executable: exe, StartToken: token, EnvDigest: envDigest, DirID: dirID, OnPanes: claim.onPanes,
+					Key: claim.key, Executable: exe, StartToken: token, EnvDigest: envDigest, DirID: dirID, OnPanes: claim.onPanes,
 					OnStop: func() {
 						select {
 						case asked <- struct{}{}:
@@ -140,7 +138,7 @@ chief session's directory.`,
 		}
 		listening = l
 		close(listened)
-		slog.Info("Serving as the host", "dir", dir, "key", key, "socket", l.Endpoint.Socket)
+		slog.Info("Serving as the host", "dir", claim.dir, "key", claim.key, "socket", l.Endpoint.Socket)
 		releaseIdleMemory(ctx)
 		go func() {
 			polls := time.NewTicker(hosts.UpdatePoll)
@@ -166,7 +164,7 @@ chief session's directory.`,
 			events: hostEvents{
 				signals: signals, asked: asked, watched: watched, dirGone: dirGone, ready: restarter.ready, done: cmd.Context().Done(),
 			},
-			restart: restarter, l: l, app: a, dir: dir, drainFor: drainFor,
+			restart: restarter, l: l, app: a, dir: claim.dir, drainFor: drainFor,
 			exec: func(next restartTarget) error {
 				return hostExec{
 					buildID:    version.FileBuildID,
