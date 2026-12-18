@@ -47,6 +47,7 @@ func parentSession(t *testing.T, f *branchfixture.Fixture) string {
 }
 
 func TestHowAStoppingHostDrains(t *testing.T) {
+	t.Parallel()
 	tests := map[hosts.StopReason]hostDrain{
 		hosts.StopIdle:   {deadline: 2 * time.Minute},
 		hosts.StopAsked:  {deadline: 2 * time.Minute},

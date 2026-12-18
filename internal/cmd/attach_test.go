@@ -110,6 +110,7 @@ func TestAnAttachedHandoffKeepsParkedFromTheFirstPromptItCantSend(t *testing.T) 
 }
 
 func TestAParkedPromptGoesToTheHostWithItsSkillsInFront(t *testing.T) {
+	t.Parallel()
 	var got []string
 	submit := submitParked(func(sessionID, prompt string, item reload.ParkedItem) error {
 		got = append(got, sessionID+": "+prompt)
@@ -131,6 +132,7 @@ func TestAParkedPromptGoesToTheHostWithItsSkillsInFront(t *testing.T) {
 }
 
 func TestParkedPromptsTheHostRefusesStayParked(t *testing.T) {
+	t.Parallel()
 	model := &handoffReceiverStub{}
 	sessionDir := t.TempDir()
 	dir, path := writeTestHandoff(t, reload.Handoff{
@@ -173,6 +175,7 @@ func TestYoloFlagSetsTheHostLevelOnlyWhenPassed(t *testing.T) {
 }
 
 func TestABadYoloFlagIsAnError(t *testing.T) {
+	t.Parallel()
 	cmd := &cobra.Command{Use: "test"}
 	cmd.Flags().String("yolo", "", "")
 	require.NoError(t, cmd.ParseFlags([]string{"--yolo=sideways"}))
