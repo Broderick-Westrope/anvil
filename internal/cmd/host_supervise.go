@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -108,5 +109,15 @@ func (r hostReach) reach(ctx context.Context) (api.Endpoint, error) {
 			return api.Endpoint{}, errStandalone
 		}
 		return api.Endpoint{}, err
+	}
+}
+
+// promptConfirm asks a yes/no question on out, reading the answer from in.
+func promptConfirm(in io.Reader, out io.Writer) func(question string) bool {
+	return func(question string) bool {
+		_, _ = fmt.Fprintf(out, "%s [y/N] ", question)
+		answer, _ := bufio.NewReader(in).ReadString('\n')
+		answer = strings.ToLower(strings.TrimSpace(answer))
+		return answer == "y" || answer == "yes"
 	}
 }

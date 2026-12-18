@@ -163,3 +163,29 @@ func TestAClientReachingItsHostAtStartup(t *testing.T) {
 		})
 	}
 }
+
+func TestAStandaloneOfferIsYesOnlyWhenTheUserSaysSo(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		input string
+		want  bool
+	}{
+		"y":        {input: "y\n", want: true},
+		"yes":      {input: "yes\n", want: true},
+		"Y":        {input: " Y \n", want: true},
+		"enter":    {input: "\n"},
+		"n":        {input: "n\n"},
+		"no input": {input: ""},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var out strings.Builder
+
+			got := promptConfirm(strings.NewReader(tc.input), &out)("Continue?")
+
+			require.Equal(t, tc.want, got)
+			require.Equal(t, "Continue? [y/N] ", out.String())
+		})
+	}
+}
