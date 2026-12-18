@@ -329,7 +329,7 @@ func liveEndpoints(dataDir string) ([]api.Endpoint, error) {
 	dir := filepath.Join(dataDir, "run")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, fmt.Errorf("no listening Anvil instances (%s): %w", dir, err)
+		return nil, fmt.Errorf("no Anvil host runs (%s): %w", dir, err)
 	}
 	var out []api.Endpoint
 	for _, e := range entries {

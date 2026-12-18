@@ -24,7 +24,7 @@ func TestRouteReview(t *testing.T) {
 		"the second chief owns it": {endpoints: []api.Endpoint{a, b}, owner: 2, wantPID: 2},
 		"one chief, no owner":      {endpoints: []api.Endpoint{a}, wantPID: 1},
 		"two chiefs, no owner":     {endpoints: []api.Endpoint{a, b}, wantErr: "several chiefs listen (pids 1, 2)"},
-		"no chief listens":         {wantErr: "no listening Anvil instance holds a chief"},
+		"no chief host runs":       {wantErr: "no chief host runs; start one with anvil --chief"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
