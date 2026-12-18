@@ -180,12 +180,7 @@ func reachHost(ctx context.Context, spawn hostSpawn, mayStart bool) (api.Endpoin
 	if mayStart {
 		return ensureHost(ctx, spawn)
 	}
-	ep, err := hosts.Ensure(ctx, hosts.EnsureOptions{
-		RunDir:  apiserver.RunDir(config.GlobalDataDir()),
-		Key:     hosts.Key(spawn.executable, spawn.dataDir, spawn.dir),
-		Dir:     spawn.dir,
-		Timeout: hostStartTimeout,
-	})
+	ep, err := hosts.Ensure(ctx, spawn.ensureOptions(false))
 	if errors.Is(err, hosts.ErrNoHost) {
 		return api.Endpoint{}, fmt.Errorf("no Anvil host runs for %s; run anvil there from a terminal to start one", spawn.dir)
 	}

@@ -36,27 +36,19 @@ func (s chiefSpawn) serveArgs() []string {
 }
 
 func ensureChiefHost(ctx context.Context, spawn hostSpawn) (api.Endpoint, error) {
-	dataDir := config.GlobalDataDir()
-	runDir := apiserver.RunDir(dataDir)
-	logPath := filepath.Join(runDir, hosts.ChiefKey+".start.log")
+	opts := spawn.ensureOptions(true)
 	var refused error
-	ep, err := hosts.Ensure(ctx, hosts.EnsureOptions{
-		RunDir:  runDir,
-		Key:     hosts.ChiefKey,
-		Timeout: hostStartTimeout,
-		Start: func() (hosts.Started, error) {
-			return startHost(spawn, logPath)
-		},
-		Verify: func(ep api.Endpoint, ready bool) error {
-			refused = vetChiefHost(dataDir, spawn, ep, ready)
-			return refused
-		},
-	})
+	vet := opts.Verify
+	opts.Verify = func(ep api.Endpoint, ready bool) error {
+		refused = vet(ep, ready)
+		return refused
+	}
+	ep, err := hosts.Ensure(ctx, opts)
 	if refused != nil {
 		return api.Endpoint{}, refused
 	}
 	if err != nil {
-		return api.Endpoint{}, fmt.Errorf("reach the chief host (log: %s): %w", logPath, err)
+		return api.Endpoint{}, fmt.Errorf("reach the chief host (log: %s): %w", filepath.Join(opts.RunDir, hosts.ChiefKey+".start.log"), err)
 	}
 	return ep, nil
 }
@@ -65,15 +57,7 @@ func reachChiefHost(ctx context.Context, spawn hostSpawn, mayStart bool) (api.En
 	if mayStart {
 		return ensureChiefHost(ctx, spawn)
 	}
-	dataDir := config.GlobalDataDir()
-	ep, err := hosts.Ensure(ctx, hosts.EnsureOptions{
-		RunDir:  apiserver.RunDir(dataDir),
-		Key:     hosts.ChiefKey,
-		Timeout: hostStartTimeout,
-		Verify: func(ep api.Endpoint, ready bool) error {
-			return vetChiefHost(dataDir, spawn, ep, ready)
-		},
-	})
+	ep, err := hosts.Ensure(ctx, spawn.ensureOptions(false))
 	if errors.Is(err, hosts.ErrNoHost) {
 		return api.Endpoint{}, errors.New("no chief host runs; run anvil --chief from a terminal to start one")
 	}

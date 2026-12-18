@@ -120,22 +120,32 @@ func hostExecutable() (string, error) {
 }
 
 func ensureHost(ctx context.Context, spawn hostSpawn) (api.Endpoint, error) {
-	runDir := apiserver.RunDir(config.GlobalDataDir())
-	key := hosts.Key(spawn.executable, spawn.dataDir, spawn.dir)
-	ep, err := hosts.Ensure(ctx, hosts.EnsureOptions{
-		RunDir:  runDir,
-		Key:     key,
-		Dir:     spawn.dir,
-		Timeout: hostStartTimeout,
-		Start: func() (hosts.Started, error) {
-			return startHost(spawn, filepath.Join(runDir, key+".start.log"))
-		},
-	})
+	opts := spawn.ensureOptions(true)
+	ep, err := hosts.Ensure(ctx, opts)
 	if err != nil {
 		return api.Endpoint{}, fmt.Errorf("reach the Anvil host for %s (log: %s): %w",
-			spawn.dir, filepath.Join(runDir, key+".start.log"), err)
+			spawn.dir, filepath.Join(opts.RunDir, opts.Key+".start.log"), err)
 	}
 	return ep, nil
+}
+
+// ensureOptions finds the host spawn would start, the chief host when it
+// has chief settings, and starts it only when mayStart.
+func (s hostSpawn) ensureOptions(mayStart bool) hosts.EnsureOptions {
+	dataDir := config.GlobalDataDir()
+	opts := hosts.EnsureOptions{RunDir: apiserver.RunDir(dataDir), Timeout: hostStartTimeout}
+	if s.chief != nil {
+		opts.Key = hosts.ChiefKey
+		opts.Verify = func(ep api.Endpoint, ready bool) error { return vetChiefHost(dataDir, s, ep, ready) }
+	} else {
+		opts.Key = hosts.Key(s.executable, s.dataDir, s.dir)
+		opts.Dir = s.dir
+	}
+	if mayStart {
+		logPath := filepath.Join(opts.RunDir, opts.Key+".start.log")
+		opts.Start = func() (hosts.Started, error) { return startHost(s, logPath) }
+	}
+	return opts
 }
 
 func runHostClient(cmd *cobra.Command, sessionID string, continueLast bool) error {
