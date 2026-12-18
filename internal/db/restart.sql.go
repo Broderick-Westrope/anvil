@@ -47,21 +47,6 @@ func (q *Queries) DeleteRestartCarry(ctx context.Context, id int64) error {
 	return err
 }
 
-const deleteRestartCarryBefore = `-- name: DeleteRestartCarryBefore :exec
-DELETE FROM restart_carry
-WHERE instance_id = ? AND created_at < ?
-`
-
-type DeleteRestartCarryBeforeParams struct {
-	InstanceID string `json:"instance_id"`
-	CreatedAt  int64  `json:"created_at"`
-}
-
-func (q *Queries) DeleteRestartCarryBefore(ctx context.Context, arg DeleteRestartCarryBeforeParams) error {
-	_, err := q.exec(ctx, q.deleteRestartCarryBeforeStmt, deleteRestartCarryBefore, arg.InstanceID, arg.CreatedAt)
-	return err
-}
-
 const deleteResumeMarker = `-- name: DeleteResumeMarker :exec
 DELETE FROM resume_markers
 WHERE id = ?
@@ -69,21 +54,6 @@ WHERE id = ?
 
 func (q *Queries) DeleteResumeMarker(ctx context.Context, id int64) error {
 	_, err := q.exec(ctx, q.deleteResumeMarkerStmt, deleteResumeMarker, id)
-	return err
-}
-
-const deleteResumeMarkersBefore = `-- name: DeleteResumeMarkersBefore :exec
-DELETE FROM resume_markers
-WHERE instance_id = ? AND created_at < ?
-`
-
-type DeleteResumeMarkersBeforeParams struct {
-	InstanceID string `json:"instance_id"`
-	CreatedAt  int64  `json:"created_at"`
-}
-
-func (q *Queries) DeleteResumeMarkersBefore(ctx context.Context, arg DeleteResumeMarkersBeforeParams) error {
-	_, err := q.exec(ctx, q.deleteResumeMarkersBeforeStmt, deleteResumeMarkersBefore, arg.InstanceID, arg.CreatedAt)
 	return err
 }
 

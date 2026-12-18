@@ -311,7 +311,7 @@ func TestAHostRestoresTheStrandedGrantsAndSteersOfItsDirectoryOnly(t *testing.T)
 	require.Equal(t, theirs.ID, leftSteers[0].RootSessionID)
 }
 
-func TestAHostSweepsStrandedWorkOverADayOldFromEveryDirectory(t *testing.T) {
+func TestAHostLeavesAnotherDirectorysStrandedWorkOverADayOld(t *testing.T) {
 	t.Parallel()
 	c, env, _, store := newRestartCoordinator(t)
 	theirs, err := env.sessions.Create(t.Context(), "Theirs", t.TempDir())
@@ -319,13 +319,14 @@ func TestAHostSweepsStrandedWorkOverADayOldFromEveryDirectory(t *testing.T) {
 	dead := strandedOwner(t)
 	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: dead, SessionID: theirs.ID, TurnID: "e1.t1"}))
 	require.NoError(t, store.CarryPrompts(t.Context(), dead, []restart.Prompt{{SessionID: theirs.ID, Prompt: "next", Text: "next"}}))
-	require.NoError(t, store.CarryGrants(t.Context(), dead, []restart.Grants{{SessionID: theirs.ID, AutoApprove: true}}))
-	require.NoError(t, store.CarrySteers(t.Context(), dead, []restart.Steers{{RootSessionID: theirs.ID, SessionID: "child"}}))
 	ageCarried(t, env, 25*time.Hour)
 
 	require.NoError(t, c.ResumeStranded(t.Context(), hostDirForTest(t)))
 
-	owners, err := store.Owners(t.Context())
+	markers, err := store.Markers(t.Context(), dead.InstanceID)
 	require.NoError(t, err)
-	require.Empty(t, owners)
+	require.Len(t, markers, 1, "its own host reports and drops it")
+	prompts, err := store.Prompts(t.Context(), dead.InstanceID)
+	require.NoError(t, err)
+	require.Len(t, prompts, 1, "its own host reports and drops it")
 }

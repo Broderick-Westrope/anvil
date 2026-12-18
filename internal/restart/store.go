@@ -431,19 +431,6 @@ func flag(b bool) int64 {
 	return 0
 }
 
-// DeleteBefore deletes every marker and carried item instanceID wrote
-// before cutoff.
-func (s *Store) DeleteBefore(ctx context.Context, instanceID string, cutoff time.Time) error {
-	at := cutoff.UnixMilli()
-	if err := s.q.DeleteResumeMarkersBefore(ctx, db.DeleteResumeMarkersBeforeParams{InstanceID: instanceID, CreatedAt: at}); err != nil {
-		return fmt.Errorf("delete resume markers of %s: %w", instanceID, err)
-	}
-	if err := s.q.DeleteRestartCarryBefore(ctx, db.DeleteRestartCarryBeforeParams{InstanceID: instanceID, CreatedAt: at}); err != nil {
-		return fmt.Errorf("delete carried items of %s: %w", instanceID, err)
-	}
-	return nil
-}
-
 func (s *Store) Owners(ctx context.Context) ([]jobstore.Runner, error) {
 	rows, err := s.q.ListRestartOwners(ctx)
 	if err != nil {

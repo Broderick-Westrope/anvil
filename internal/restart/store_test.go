@@ -253,33 +253,3 @@ func TestTakeLeavesWhatItsFilterRefuses(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []restart.Steers{{RootSessionID: "there"}}, steers)
 }
-
-func TestDeleteBeforeDeletesOnlyTheInstancesOlderRows(t *testing.T) {
-	t.Parallel()
-	s, conn := newStoreConn(t)
-	ctx := t.Context()
-	require.NoError(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst"), SessionID: "old"}))
-	require.NoError(t, s.CarryPrompts(ctx, owner("inst"), []restart.Prompt{{SessionID: "old"}}))
-	require.NoError(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("other"), SessionID: "old"}))
-	old := time.Now().Add(-2 * time.Hour).UnixMilli()
-	for _, table := range []string{"resume_markers", "restart_carry"} {
-		_, err := conn.ExecContext(ctx, "UPDATE "+table+" SET created_at = ?", old)
-		require.NoError(t, err)
-	}
-	require.NoError(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst"), SessionID: "new"}))
-	require.NoError(t, s.CarryPrompts(ctx, owner("inst"), []restart.Prompt{{SessionID: "new"}}))
-
-	require.NoError(t, s.DeleteBefore(ctx, "inst", time.Now().Add(-time.Hour)))
-
-	markers, err := s.Markers(ctx, "inst")
-	require.NoError(t, err)
-	require.Len(t, markers, 1)
-	require.Equal(t, "new", markers[0].SessionID)
-	prompts, err := s.Prompts(ctx, "inst")
-	require.NoError(t, err)
-	require.Len(t, prompts, 1)
-	require.Equal(t, "new", prompts[0].SessionID)
-	others, err := s.Markers(ctx, "other")
-	require.NoError(t, err)
-	require.Len(t, others, 1)
-}

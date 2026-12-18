@@ -741,8 +741,7 @@ func (c *coordinator) ResumeStranded(ctx context.Context, dir string) error {
 		here := func(sessionID string) bool { return c.strandedHere(ctx, dir, sessionID) }
 		errs = append(errs,
 			c.restoreGrants(ctx, o.InstanceID, here), c.restoreSteers(ctx, o.InstanceID, here),
-			c.resumeMarkers(ctx, o.InstanceID, here), c.restorePrompts(ctx, o.InstanceID, here),
-			c.restarts.store.DeleteBefore(ctx, o.InstanceID, time.Now().Add(-maxCarryAge)))
+			c.resumeMarkers(ctx, o.InstanceID, here), c.restorePrompts(ctx, o.InstanceID, here))
 	}
 	return errors.Join(errs...)
 }
