@@ -128,6 +128,22 @@ func TestEnsureKillsAHostThatIsNotReadyInTime(t *testing.T) {
 	require.True(t, killed.Load())
 }
 
+func TestEnsureCancelledWhileStartingReturnsTheCancellation(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+
+	_, err := hosts.Ensure(ctx, hosts.EnsureOptions{
+		RunDir: runDir, Key: "k", Timeout: time.Minute,
+		Start: func() (hosts.Started, error) {
+			cancel()
+			return hosts.Started{Exited: make(chan error), Kill: func() {}}, nil
+		},
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotErrorIs(t, err, hosts.ErrStartTimeout)
+}
+
 func TestEnsureReportsAHostThatExitsBeforeItIsReady(t *testing.T) {
 	t.Parallel()
 	runDir := t.TempDir()

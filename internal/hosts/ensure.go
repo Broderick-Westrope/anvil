@@ -74,7 +74,7 @@ func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
 	if err := waitStopped(ctx, opts); err != nil {
 		return api.Endpoint{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
+	ctx, cancel := context.WithTimeoutCause(ctx, opts.Timeout, ErrStartTimeout)
 	defer cancel()
 	if err := os.MkdirAll(opts.RunDir, 0o700); err != nil {
 		return api.Endpoint{}, fmt.Errorf("create run dir: %w", err)
@@ -169,7 +169,7 @@ func waitReady(ctx context.Context, opts EnsureOptions, started *Started) (api.E
 		case err := <-exited:
 			return api.Endpoint{}, fmt.Errorf("%w: %w", ErrStartFailed, err)
 		case <-ctx.Done():
-			return api.Endpoint{}, ErrStartTimeout
+			return api.Endpoint{}, context.Cause(ctx)
 		case <-ticker.C:
 		}
 	}
