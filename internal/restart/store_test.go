@@ -118,7 +118,7 @@ func TestCarriedPromptsKeepTheirOrderAndInput(t *testing.T) {
 		SessionID: "s1", Prompt: "<skill>x</skill> one", Text: "/x one", Skills: []string{"go-style"},
 		Attachments: []message.Attachment{{FilePath: "/tmp/a.txt", FileName: "a.txt", MimeType: "text/plain", Content: []byte("hi")}},
 	}
-	second := restart.Prompt{SessionID: "s1", Prompt: "two", Text: "two"}
+	second := restart.Prompt{SessionID: "s1", Prompt: "two", Text: "two", Paused: true}
 	require.NoError(t, s.CarryPrompts(ctx, owner("inst"), []restart.Prompt{first}))
 	require.NoError(t, s.CarryPrompts(ctx, owner("inst"), []restart.Prompt{second}))
 	require.NoError(t, s.CarryPrompts(ctx, owner("other"), []restart.Prompt{{SessionID: "s9", Prompt: "theirs"}}))

@@ -70,6 +70,9 @@ type submission struct {
 	// but for a hold, the open dialog or a cancelled run still unwinding:
 	// it starts past their pause once that clears (sentPastPause).
 	pastPause bool
+	// paused queues the user's prompt and pauses the queue, as a restart
+	// restores one its session's paused queue held.
+	paused bool
 	// silent marks work that isn't a prompt, which the queue doesn't list.
 	silent bool
 	// wake marks a run started for job events rather than a prompt.
@@ -685,6 +688,12 @@ func (a *admission) admitLocked(ctx context.Context, id string, job submission) 
 	if a.carried && job.isUserPrompt() {
 		unlock()
 		return admitted{}, ErrRefusedForRestart
+	}
+	if job.paused {
+		adm := admitted{turnID: a.enqueue(id, job)}
+		a.pause(id)
+		unlock()
+		return adm, nil
 	}
 	if a.owners[id] != nil || a.held[id] > 0 || a.nextIndex(id) >= 0 || a.heldByDrain(job) {
 		if job.exclusive {

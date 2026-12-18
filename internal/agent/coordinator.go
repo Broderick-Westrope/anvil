@@ -859,6 +859,12 @@ func (c *coordinator) RunInput(ctx context.Context, sessionID, prompt string, in
 // gets past a pause in progress, and its failure is reported as other
 // unwatched runs' are.
 func (c *coordinator) SubmitInput(ctx context.Context, sessionID, prompt string, input QueuedInput) (TurnTicket, error) {
+	return c.submitInput(ctx, sessionID, prompt, input, false)
+}
+
+// submitInput is SubmitInput, but with paused it queues the prompt behind
+// a paused queue even on an idle session.
+func (c *coordinator) submitInput(ctx context.Context, sessionID, prompt string, input QueuedInput, paused bool) (TurnTicket, error) {
 	if err := c.checkInput(ctx, sessionID, prompt, input); err != nil {
 		return TurnTicket{}, err
 	}
@@ -866,6 +872,7 @@ func (c *coordinator) SubmitInput(ctx context.Context, sessionID, prompt string,
 	if err != nil {
 		return TurnTicket{}, err
 	}
+	job.paused = paused
 	return c.admission.submitDetached(ctx, sessionID, job)
 }
 

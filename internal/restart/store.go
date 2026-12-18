@@ -19,7 +19,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/message"
 )
 
-const CarryFormat = 2
+const CarryFormat = 3
 
 type Marker struct {
 	ID                 int64
@@ -60,6 +60,7 @@ type Prompt struct {
 	Text        string
 	Attachments []message.Attachment
 	Skills      []string
+	Paused      bool
 	CreatedAt   time.Time
 }
 
@@ -230,7 +231,7 @@ func (s *Store) HasCallMarker(ctx context.Context, callID string) (bool, error) 
 func (s *Store) CarryPrompts(ctx context.Context, owner jobstore.Runner, prompts []Prompt) error {
 	var items []carried
 	for _, p := range prompts {
-		payload := promptPayload{Prompt: p.Prompt, Text: p.Text, Skills: p.Skills}
+		payload := promptPayload{Prompt: p.Prompt, Text: p.Text, Skills: p.Skills, Paused: p.Paused}
 		for _, a := range p.Attachments {
 			payload.Attachments = append(payload.Attachments, attachmentPayload(a))
 		}
@@ -244,7 +245,7 @@ func (s *Store) CarryPrompts(ctx context.Context, owner jobstore.Runner, prompts
 func (s *Store) Prompts(ctx context.Context, instanceID string) ([]Prompt, error) {
 	var prompts []Prompt
 	_, err := list(ctx, s, instanceID, kindPrompt, func(p *promptPayload, r db.RestartCarry) {
-		prompt := Prompt{ID: r.ID, SessionID: r.SessionID, Prompt: p.Prompt, Text: p.Text, Skills: p.Skills, CreatedAt: time.UnixMilli(r.CreatedAt)}
+		prompt := Prompt{ID: r.ID, SessionID: r.SessionID, Prompt: p.Prompt, Text: p.Text, Skills: p.Skills, Paused: p.Paused, CreatedAt: time.UnixMilli(r.CreatedAt)}
 		for _, a := range p.Attachments {
 			prompt.Attachments = append(prompt.Attachments, message.Attachment(a))
 		}
@@ -318,6 +319,7 @@ type (
 		Text        string              `json:"text"`
 		Attachments []attachmentPayload `json:"attachments,omitempty"`
 		Skills      []string            `json:"skills,omitempty"`
+		Paused      bool                `json:"paused,omitempty"`
 	}
 	attachmentPayload struct {
 		FilePath string `json:"file_path"`

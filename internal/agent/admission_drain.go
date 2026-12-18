@@ -57,6 +57,7 @@ type queuedPrompt struct {
 	itemID    string
 	prompt    string
 	input     QueuedInput
+	paused    bool
 }
 
 // queuedPrompts lists the queued user prompts. With final, it also refuses
@@ -79,7 +80,10 @@ func (a *admission) queuedPrompts(final bool) []queuedPrompt {
 			input := job.input
 			input.Attachments = slices.Clone(input.Attachments)
 			input.Skills = slices.Clone(input.Skills)
-			prompts = append(prompts, queuedPrompt{sessionID: id, itemID: job.id, prompt: job.prompt, input: input})
+			prompts = append(prompts, queuedPrompt{
+				sessionID: id, itemID: job.id, prompt: job.prompt, input: input,
+				paused: a.pausedLocked(id) && !job.pastPause,
+			})
 		}
 	}
 	return prompts

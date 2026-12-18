@@ -406,3 +406,23 @@ func TestATurnWhoseResumeMarkerCantBeSavedEndsAsAFailure(t *testing.T) {
 	require.ErrorContains(t, end.Err, "save resume marker")
 	<-drained
 }
+
+func TestAPausedQueuedPromptComesBackPausedAfterARestart(t *testing.T) {
+	f, sessionID, release := heldTurnFixture(t)
+	submitter := f.Coordinator.(agent.TurnSubmitter)
+	_, err := submitter.SubmitInput(f.Context, sessionID, "held prompt", agent.QueuedInput{Text: "held prompt"})
+	require.NoError(t, err)
+	f.Coordinator.SetQueuePaused(sessionID, true)
+	close(release)
+	require.Eventually(t, func() bool { return !f.Coordinator.IsSessionBusy(sessionID) }, 10*time.Second, 5*time.Millisecond)
+	require.NoError(t, f.Coordinator.Drain(f.Context, time.Minute, agent.DrainOptions{}))
+	require.Empty(t, f.Coordinator.QueuedItems(sessionID))
+
+	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
+
+	queued := f.Coordinator.QueuedItems(sessionID)
+	require.Len(t, queued, 1)
+	require.Equal(t, "held prompt", queued[0].Input.Text)
+	require.True(t, f.Coordinator.QueuePaused(sessionID))
+	require.Never(t, func() bool { return len(f.Provider.Requests()) > 2 }, 200*time.Millisecond, 10*time.Millisecond, "the held prompt doesn't run")
+}

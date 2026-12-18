@@ -308,7 +308,7 @@ func (c *coordinator) carryPrompts(ctx context.Context, final bool) error {
 	for _, q := range queued {
 		prompts = append(prompts, restart.Prompt{
 			SessionID: q.sessionID, Prompt: q.prompt, Text: q.input.Text,
-			Attachments: q.input.Attachments, Skills: q.input.Skills,
+			Attachments: q.input.Attachments, Skills: q.input.Skills, Paused: q.paused,
 		})
 	}
 	if err := c.restarts.store.CarryPrompts(context.WithoutCancel(ctx), c.restarts.self, prompts); err != nil {
@@ -437,7 +437,7 @@ func (c *coordinator) restorePrompts(ctx context.Context, instanceID string, her
 			continue
 		}
 		input := QueuedInput{Text: p.Text, Attachments: p.Attachments, Skills: p.Skills}
-		if _, err := c.SubmitInput(c.lifetime, p.SessionID, p.Prompt, input); err != nil {
+		if _, err := c.submitInput(c.lifetime, p.SessionID, p.Prompt, input, p.Paused); err != nil {
 			errs = append(errs, fmt.Errorf("restore a prompt carried for session %s: %w", p.SessionID, err))
 			continue
 		}
