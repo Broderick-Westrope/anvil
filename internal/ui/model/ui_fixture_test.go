@@ -40,8 +40,10 @@ type fakeHost struct {
 	relayouts    int
 	// chatItems are the items shown in the root chat, in order.
 	chatItems []chat.MessageItem
-	// quitOpens counts the quit dialogs a feature asked for.
+	// quitOpens counts the quit dialogs a feature asked for, and quits
+	// the quits.
 	quitOpens int
+	quits     int
 	// notified are the desktop notifications a feature sent.
 	notified []notification.Notification
 	// mainArea is what MainArea reports; drillInsCleared counts
@@ -101,6 +103,11 @@ func (h *fakeHost) RootChatItem(id string) chat.MessageItem {
 
 func (h *fakeHost) OpenQuitDialog() tea.Cmd {
 	h.quitOpens++
+	return nil
+}
+
+func (h *fakeHost) Quit() tea.Cmd {
+	h.quits++
 	return nil
 }
 

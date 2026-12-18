@@ -515,6 +515,7 @@ func New(com *common.Common, initialSessionID string, continueLast bool) *UI {
 	ui.features.register(ui.queue)
 	ui.features.register(newSubagentCalls())
 	ui.features.register(newBackgroundTasksFeature(uiHost{ui}, com.Workspace))
+	ui.features.register(newQuitJobs(uiHost{ui}, com, com.Workspace))
 	ui.features.register(newSessionIDCopy(uiHost{ui}, com))
 	ui.features.register(newAwayNotices(uiHost{ui}))
 	ui.features.register(newLeadsFeature(uiHost{ui}, com, com.Workspace))
@@ -2594,33 +2595,7 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		cmds = append(cmds, m.toggleAnthropicAuthMode)
 		m.dialog.CloseDialog(dialog.CommandsID)
 	case dialog.ActionQuit:
-		// A settle write is in flight: ignore the quit request so a
-		// plain quit cannot race the write.
-		if m.pinSettling {
-			cmds = append(cmds, util.ReportInfo("Saving pin changes…"))
-			break
-		}
-		// Choke point B: backstop for quit paths that emit tea.QuitMsg
-		// directly (e.g. the command palette quit item). If the active
-		// session is pinned and the settle prompt has not been answered,
-		// intercept the quit: close the emitting dialog first so the
-		// settle prompt is not stacked under it, then open the pinned
-		// quit dialog.
-		if !m.pinSettled && m.session != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			sess, err := m.com.Workspace.GetSession(ctx, m.session.ID)
-			cancel()
-			if err != nil {
-				slog.Warn("Failed to read pin state at quit", "error", err)
-			}
-			if err == nil && sess.Pinned {
-				m.dialog.CloseDialog(dialog.CommandsID)
-				m.dialog.CloseDialog(dialog.QuitID)
-				m.dialog.OpenDialog(dialog.NewQuitPinned(m.com, sess, m.queue.QueueLossWarning()))
-				break
-			}
-		}
-		cmds = append(cmds, tea.Quit)
+		cmds = append(cmds, m.quit())
 	case dialog.ActionQuitSettled:
 		// The user answered the settle prompt. Mark it settled so choke
 		// point B does not re-intercept, then persist (if needed) and
@@ -5725,6 +5700,36 @@ func (m *UI) setSessionPinCmd(msg dialog.ActionSetSessionPin) tea.Cmd {
 			return util.NewInfoMsg("Session pinned")
 		}
 	}
+}
+
+// quit quits for a confirmed quit.
+func (m *UI) quit() tea.Cmd {
+	// A settle write is in flight: ignore the quit request so a
+	// plain quit cannot race the write.
+	if m.pinSettling {
+		return util.ReportInfo("Saving pin changes…")
+	}
+	// Choke point B: backstop for quit paths that emit tea.QuitMsg
+	// directly (e.g. the command palette quit item). If the active
+	// session is pinned and the settle prompt has not been answered,
+	// intercept the quit: close the emitting dialog first so the
+	// settle prompt is not stacked under it, then open the pinned
+	// quit dialog.
+	if !m.pinSettled && m.session != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		sess, err := m.com.Workspace.GetSession(ctx, m.session.ID)
+		cancel()
+		if err != nil {
+			slog.Warn("Failed to read pin state at quit", "error", err)
+		}
+		if err == nil && sess.Pinned {
+			m.dialog.CloseDialog(dialog.CommandsID)
+			m.dialog.CloseDialog(dialog.QuitID)
+			m.dialog.OpenDialog(dialog.NewQuitPinned(m.com, sess, m.queue.QueueLossWarning()))
+			return nil
+		}
+	}
+	return tea.Quit
 }
 
 // openQuitDialog opens the quit confirmation dialog. When the active
