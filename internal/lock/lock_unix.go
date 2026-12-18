@@ -56,14 +56,28 @@ func keepOnExec(fd uintptr) error {
 	return nil
 }
 
-// adoptFile checks f, inherited across an exec, still holds its lock and
-// makes it close-on-exec again. Locking a file this open file already
-// locks succeeds; one it doesn't is refused like any held lock.
-func adoptFile(f *os.File) (func(), error) {
+// adoptFile checks fd, inherited across an exec, is open on path's file
+// and still holds its lock, and makes it close-on-exec again. Locking a
+// file this open file already locks succeeds; one it doesn't is refused
+// like any held lock. The descriptor becomes an *os.File only once it's
+// known to be the lock, since closing that file closes the descriptor.
+func adoptFile(fd uintptr, path string) (*os.File, func(), error) {
+	var opened, want unix.Stat_t
+	if err := unix.Fstat(int(fd), &opened); err != nil {
+		return nil, nil, fmt.Errorf("descriptor %d: %w", fd, err)
+	}
+	if err := unix.Stat(path, &want); err != nil {
+		return nil, nil, fmt.Errorf("stat: %w", err)
+	}
+	if opened.Dev != want.Dev || opened.Ino != want.Ino {
+		return nil, nil, fmt.Errorf("descriptor %d isn't that file", fd)
+	}
+	f := os.NewFile(fd, path)
 	release, err := tryLockFile(f)
 	if err != nil {
-		return nil, err
+		f.Close()
+		return nil, nil, err
 	}
-	unix.CloseOnExec(int(f.Fd()))
-	return release, nil
+	unix.CloseOnExec(int(fd))
+	return f, release, nil
 }

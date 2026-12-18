@@ -61,4 +61,4 @@ var errNoExec = errors.New("windows has no exec to pass a lock across")
 
 func keepOnExec(uintptr) error { return errNoExec }
 
-func adoptFile(*os.File) (func(), error) { return nil, errNoExec }
+func adoptFile(uintptr, string) (*os.File, func(), error) { return nil, nil, errNoExec }

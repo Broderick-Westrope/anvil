@@ -120,24 +120,11 @@ func (h *Held) Pass() (uintptr, error) {
 
 // Adopt takes over the lock on path that the process which exec'd this
 // one passed as fd. It checks fd is open on path's file and holds its
-// lock, then makes it close-on-exec again so no child inherits it.
+// lock, then makes it close-on-exec again so no child inherits it. A
+// descriptor open on some other file is left alone.
 func Adopt(fd uintptr, path string) (*Held, error) {
-	info, err := os.Stat(path)
+	f, release, err := adoptFile(fd, path)
 	if err != nil {
-		return nil, fmt.Errorf("adopt lock %s: %w", path, err)
-	}
-	f := os.NewFile(fd, path)
-	opened, err := f.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("adopt lock %s: descriptor %d: %w", path, fd, err)
-	}
-	if !os.SameFile(info, opened) {
-		// Not ours to close: the descriptor is some other open file.
-		return nil, fmt.Errorf("adopt lock %s: descriptor %d isn't that file", path, fd)
-	}
-	release, err := adoptFile(f)
-	if err != nil {
-		f.Close()
 		return nil, fmt.Errorf("adopt lock %s: %w", path, err)
 	}
 	return &Held{f: f, release: release}, nil
