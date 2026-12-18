@@ -14,7 +14,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	anvillog "github.com/Broderick-Westrope/anvil/internal/log"
-	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	ui "github.com/Broderick-Westrope/anvil/internal/ui/model"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
@@ -124,12 +123,6 @@ func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 }
 
 func reloadAttached(cmd *cobra.Command, req *ui.ReloadRequest, win *window, workDir string, run attachedRun) error {
-	path, err := draftOnlyHandoff(reload.Dir(config.GlobalDataDir()), req.HandoffPath)
-	if err != nil {
-		printResumeHint(cmd.OutOrStdout(), req.SessionID, "", false, time.Now())
-		return err
-	}
-	req.HandoffPath = path
 	return finishReload(req, reloadDeps{
 		out:     cmd.OutOrStdout(),
 		tracker: win.tracker,

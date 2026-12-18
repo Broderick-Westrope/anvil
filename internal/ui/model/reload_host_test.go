@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
@@ -139,6 +141,25 @@ func TestAWindowFollowsItsHostOntoANewBuildWhenItsOwnBinaryChanged(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, "unsent draft", h.Draft)
 	require.Zero(t, f.ws.hostReloads, "the host has restarted already")
+}
+
+func TestAWindowFollowingItsHostCarriesItsParkedItemsWithTheirFiles(t *testing.T) {
+	t.Parallel()
+	f := newHostReloadFixture(t)
+	f.u.reloadOps.clientChanged = func(string) bool { return true }
+	shot := message.Attachment{FilePath: "/tmp/shot.png", FileName: "shot.png", MimeType: "image/png", Content: []byte("png")}
+	f.u.queue.parked["sess-1"] = []agent.QueuedInput{{Text: "later", Skills: []string{"go-style"}}, {Attachments: []message.Attachment{shot}}}
+
+	msgs := f.pump(func() tea.Msg { return HostRebuiltMsg{} })
+
+	require.True(t, hasQuit(msgs))
+	h, err := reload.Load(f.dir, f.u.ReloadRequest().HandoffPath)
+	require.NoError(t, err)
+	require.True(t, h.Attached)
+	require.Equal(t, map[string][]reload.ParkedItem{"sess-1": {
+		{Text: "later", Skills: []string{"go-style"}},
+		{Attachments: []reload.Attachment{{FilePath: "/tmp/shot.png", FileName: "shot.png", MimeType: "image/png", Content: []byte("png")}}},
+	}}, h.Parked)
 }
 
 func TestAWindowStaysWhenItsHostRebuiltButItsOwnBinaryDidnt(t *testing.T) {

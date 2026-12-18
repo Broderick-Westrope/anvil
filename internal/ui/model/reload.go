@@ -136,7 +136,11 @@ func (m *UI) applyReloadHandoff() tea.Cmd {
 		parked := make(map[string][]agent.QueuedInput, len(h.parked))
 		for id, items := range h.parked {
 			for _, item := range items {
-				parked[id] = append(parked[id], agent.QueuedInput{Text: item.Text, Skills: item.Skills})
+				input := agent.QueuedInput{Text: item.Text, Skills: item.Skills}
+				for _, a := range item.Attachments {
+					input.Attachments = append(input.Attachments, message.Attachment(a))
+				}
+				parked[id] = append(parked[id], input)
 			}
 		}
 		m.queue.RestoreParked(parked)
@@ -333,7 +337,7 @@ func (m *UI) handleHostReloaded(msg hostReloadedMsg) tea.Cmd {
 }
 
 func (m *UI) reexecWindow() tea.Cmd {
-	h := reload.Handoff{Draft: m.textarea.Value(), FromVersion: version.Version}
+	h := reload.Handoff{Draft: m.textarea.Value(), FromVersion: version.Version, Attached: true, Parked: attachedParked(m.queue.AllParked())}
 	if m.hasSession() {
 		h.SessionID = m.session.ID
 	}
@@ -424,6 +428,25 @@ func handoffParked(parked map[string][]agent.QueuedInput) map[string][]reload.Pa
 				continue
 			}
 			out[id] = append(out[id], reload.ParkedItem{Text: input.Text, Skills: input.Skills})
+		}
+	}
+	return out
+}
+
+// attachedParked is the parked items as an attached window's re-exec
+// carries them, files included, since nothing else holds them.
+func attachedParked(parked map[string][]agent.QueuedInput) map[string][]reload.ParkedItem {
+	if len(parked) == 0 {
+		return nil
+	}
+	out := make(map[string][]reload.ParkedItem, len(parked))
+	for id, items := range parked {
+		for _, input := range items {
+			item := reload.ParkedItem{Text: input.Text, Skills: input.Skills}
+			for _, a := range input.Attachments {
+				item.Attachments = append(item.Attachments, reload.Attachment(a))
+			}
+			out[id] = append(out[id], item)
 		}
 	}
 	return out

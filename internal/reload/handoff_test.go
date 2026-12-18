@@ -1,6 +1,7 @@
 package reload
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -46,6 +47,20 @@ func TestHandoffRoundTrip(t *testing.T) {
 	require.NoError(t, Remove(dir, path))
 	_, err = os.Stat(path)
 	require.True(t, os.IsNotExist(err))
+}
+
+func TestAHandoffCarriesAParkedImage(t *testing.T) {
+	t.Parallel()
+	dir := resolvedDir(t)
+	image := bytes.Repeat([]byte{0x89}, 5<<20)
+	h := Handoff{Attached: true, Parked: map[string][]ParkedItem{"s": {{Attachments: []Attachment{{FileName: "shot.png", MimeType: "image/png", Content: image}}}}}}
+
+	path, err := Write(dir, h)
+	require.NoError(t, err)
+	got, err := Load(dir, path)
+
+	require.NoError(t, err)
+	require.Equal(t, image, got.Parked["s"][0].Attachments[0].Content)
 }
 
 func TestLoadIgnoresAge(t *testing.T) {

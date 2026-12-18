@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	maxHandoffSize   = 64 << 10
+	maxHandoffSize   = 64 << 20
 	handoffRetention = 7 * 24 * time.Hour // Sweep only; never gates Load.
 )
 
@@ -28,13 +28,24 @@ type Handoff struct {
 	CreatedAt   time.Time `json:"created_at"`
 	// Parked holds each session's parked items, by session ID.
 	Parked map[string][]ParkedItem `json:"parked,omitempty"`
+	// Attached marks an attached window's re-exec onto a new build: its
+	// parked items stay parked rather than going to the host.
+	Attached bool `json:"attached,omitempty"`
 }
 
-// ParkedItem is a parked prompt carried across a reload. Its file
-// attachments aren't: one image would exceed the handoff's size limit.
+// ParkedItem is a parked prompt carried across a reload. A standalone
+// reload drops its attachments; an attached window's re-exec keeps them.
 type ParkedItem struct {
-	Text   string   `json:"text"`
-	Skills []string `json:"skills,omitempty"`
+	Text        string       `json:"text"`
+	Skills      []string     `json:"skills,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
+}
+
+type Attachment struct {
+	FilePath string `json:"file_path,omitempty"`
+	FileName string `json:"file_name"`
+	MimeType string `json:"mime_type"`
+	Content  []byte `json:"content"`
 }
 
 // Dir returns the directory that holds handoff files for dataDir.

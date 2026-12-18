@@ -776,6 +776,15 @@ func TestSetReloadHandoffRestoresParkedItems(t *testing.T) {
 	require.Equal(t, []agent.QueuedInput{{Text: "later", Skills: []string{"go-style"}}}, u.queue.Parked("sess-1"))
 }
 
+func TestSetReloadHandoffRestoresParkedFiles(t *testing.T) {
+	t.Parallel()
+	u := newTestUI()
+	file := reload.Attachment{FilePath: "/tmp/notes.txt", FileName: "notes.txt", MimeType: "text/plain", Content: []byte("hi")}
+	u.SetReloadHandoff("", map[string][]reload.ParkedItem{"sess-1": {{Attachments: []reload.Attachment{file}}}}, "Reloaded", nil)
+	cmdMsgs(u.applyReloadHandoff())
+	require.Equal(t, []agent.QueuedInput{{Attachments: []message.Attachment{{FilePath: "/tmp/notes.txt", FileName: "notes.txt", MimeType: "text/plain", Content: []byte("hi")}}}}, u.queue.Parked("sess-1"))
+}
+
 func TestHandoffSkipsParkedItemsThatWereOnlyFiles(t *testing.T) {
 	t.Parallel()
 	parked := map[string][]agent.QueuedInput{"s": {

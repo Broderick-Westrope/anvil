@@ -147,7 +147,7 @@ func applyStartupHandoff(dir, path, sessionID string, perms handoffPermissions, 
 		perms.PermissionSetBouncerMode(permission.BouncerMode(h.BouncerMode))
 	}
 	parked := h.Parked
-	if submit != nil {
+	if submit != nil && !h.Attached {
 		parked = submit(parked)
 	}
 	model.SetReloadHandoff(h.Draft, parked, reloadNotice(h.FromVersion, version.Version), func() {

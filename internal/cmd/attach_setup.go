@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
@@ -108,19 +107,4 @@ func applyYoloFlag(cmd *cobra.Command, perms interface {
 	}
 	perms.PermissionSetYoloLevel(level)
 	return nil
-}
-
-func draftOnlyHandoff(dir, path string) (string, error) {
-	h, err := reload.Load(dir, path)
-	if err != nil {
-		return "", fmt.Errorf("load reload handoff: %w", err)
-	}
-	draft, err := reload.Write(dir, reload.Handoff{SessionID: h.SessionID, Draft: h.Draft, FromVersion: h.FromVersion})
-	if err != nil {
-		return "", fmt.Errorf("write reload handoff: %w", err)
-	}
-	if err := reload.Remove(dir, path); err != nil {
-		slog.Warn("Failed to remove the full reload handoff", "path", path, "error", err)
-	}
-	return draft, nil
 }

@@ -229,6 +229,21 @@ func TestApplyStartupHandoffBouncerNotConfigured(t *testing.T) {
 	require.Equal(t, 1, model.calls)
 }
 
+func TestAnAttachedWindowsOwnHandoffKeepsItsParkedItemsParked(t *testing.T) {
+	t.Parallel()
+	parked := map[string][]reload.ParkedItem{"sess-1": {{Text: "later"}}}
+	dir, path := writeTestHandoff(t, reload.Handoff{SessionID: "sess-1", Attached: true, Parked: parked})
+	model := &handoffReceiverStub{}
+	submit := func(map[string][]reload.ParkedItem) map[string][]reload.ParkedItem {
+		t.Error("an attached window's parked items went to the host")
+		return nil
+	}
+
+	applyStartupHandoff(dir, path, "sess-1", &handoffPermsStub{}, model, submit)
+
+	require.Equal(t, parked, model.parked)
+}
+
 func TestApplyStartupHandoffInvalid(t *testing.T) {
 	t.Parallel()
 	dir := reload.Dir(t.TempDir())

@@ -1,11 +1,13 @@
 package cmd
 
 import (
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
+	ui "github.com/Broderick-Westrope/anvil/internal/ui/model"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/remote"
@@ -188,31 +191,32 @@ func TestAnAttachedSessionResolvesByHashPrefixThroughTheHost(t *testing.T) {
 	require.Equal(t, sess.ID, got.ID)
 }
 
-func TestAnAttachedReloadCarriesOnlyTheDraft(t *testing.T) {
-	t.Parallel()
-	dir, path := writeTestHandoff(t, reload.Handoff{
-		SessionID: "s1", Draft: "unsent", YoloLevel: "full", BouncerMode: "enforce", FromVersion: "v1",
-		Parked: map[string][]reload.ParkedItem{"s1": {{Text: "queued on the host"}}},
-	})
-
-	got, err := draftOnlyHandoff(dir, path)
-
+// TestAnAttachedReloadExecsWithTheWindowsOwnHandoff mutates the
+// package-level execAnvil, so it can't run in parallel.
+func TestAnAttachedReloadExecsWithTheWindowsOwnHandoff(t *testing.T) {
+	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
+	dir := reload.Dir(config.GlobalDataDir())
+	parked := map[string][]reload.ParkedItem{"s1": {{Text: "parked in this window"}}}
+	path, err := reload.Write(dir, reload.Handoff{SessionID: "s1", Draft: "unsent", Attached: true, Parked: parked})
 	require.NoError(t, err)
-	require.NoFileExists(t, path)
-	h, err := reload.Load(dir, got)
+	orig := execAnvil
+	t.Cleanup(func() { execAnvil = orig })
+	var handoff string
+	execAnvil = func(_ string, _, env []string) error {
+		for _, kv := range env {
+			if v, ok := strings.CutPrefix(kv, reload.EnvHandoff+"="); ok {
+				handoff = v
+			}
+		}
+		return nil
+	}
+	cmd := &cobra.Command{}
+	cmd.SetOut(io.Discard)
+
+	require.NoError(t, reloadAttached(cmd, &ui.ReloadRequest{Exe: "/bin/anvil", SessionID: "s1", HandoffPath: path}, &window{}, "/work", attachedRun{}))
+
+	require.Equal(t, path, handoff)
+	h, err := reload.Load(dir, path)
 	require.NoError(t, err)
-	require.Equal(t, "s1", h.SessionID)
-	require.Equal(t, "unsent", h.Draft)
-	require.Equal(t, "v1", h.FromVersion)
-	require.Empty(t, h.Parked, "the host still holds its queue, so carrying it would send it twice")
-	require.Empty(t, h.BouncerMode, "modes belong to the host, which keeps running")
-}
-
-func TestAnAttachedReloadWithAMissingHandoffIsAnError(t *testing.T) {
-	t.Parallel()
-	dir := reload.Dir(t.TempDir())
-
-	_, err := draftOnlyHandoff(dir, filepath.Join(dir, "gone.json"))
-
-	require.Error(t, err)
+	require.Equal(t, parked, h.Parked)
 }
