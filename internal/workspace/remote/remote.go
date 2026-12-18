@@ -413,14 +413,8 @@ func (w *Workspace) applySnapshot(ev api.Event) []tea.Msg {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	_, allSessions := snap.Scopes[api.ScopeSessionPrefix+"*"]
-	var news []tea.Msg
-	if g := snap.Scopes[api.ScopeGlobal]; g.Info != nil && g.Info.Epoch != w.info.Epoch {
-		if w.info.BuildID != "" && g.Info.BuildID != w.info.BuildID {
-			news = append(news, HostRebuilt{BuildID: g.Info.BuildID})
-		}
-		w.info = *g.Info
-		w.settleTurns(snap, workspace.ErrRestarting)
-	} else if allSessions {
+	news, newEpoch := w.followEpoch(snap)
+	if !newEpoch && allSessions {
 		w.settleTurns(snap, nil)
 	}
 	if allSessions {
@@ -459,6 +453,22 @@ func (w *Workspace) applySnapshot(ev api.Event) []tea.Msg {
 	}
 	w.forgetAckedSteers()
 	return append(news, w.live.updateNews(w.info.Version)...)
+}
+
+// followEpoch takes on a snapshot from a host process this client hasn't
+// seen, as after a restart: runs waiting on the old one settle, and news
+// says when it runs another build. The caller holds w.mu.
+func (w *Workspace) followEpoch(snap api.Snapshot) (news []tea.Msg, newEpoch bool) {
+	g := snap.Scopes[api.ScopeGlobal]
+	if g.Info == nil || g.Info.Epoch == w.info.Epoch {
+		return nil, false
+	}
+	if w.info.BuildID != "" && g.Info.BuildID != w.info.BuildID {
+		news = append(news, HostRebuilt{BuildID: g.Info.BuildID})
+	}
+	w.info = *g.Info
+	w.settleTurns(snap, workspace.ErrRestarting)
+	return news, true
 }
 
 // setBusy keeps a session's busy state. The caller holds w.mu.
