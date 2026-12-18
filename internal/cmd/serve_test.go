@@ -71,6 +71,31 @@ func TestTheChiefHostClaimsTheChiefLeaseAndMovesToTheChiefsDirectory(t *testing.
 	require.True(t, hosts.Running(runDir, hosts.ChiefKey), "the chief lease is the chief host's lock")
 }
 
+func TestTheChiefHostRecordsItsClientsPanesAsTheChiefsHolder(t *testing.T) {
+	globalData := t.TempDir()
+	c := newServeTestCommand(t, globalData, "--chief", "--herdr-pane", "w1:p2")
+	markChief(t, realDir(t))
+	claim, err := claimHost(c, filepath.Join(globalData, "run"), "/bin/anvil")
+	require.NoError(t, err)
+	t.Cleanup(claim.release)
+
+	claim.onPanes([]string{"w5:p1"})
+	_, err = takeChiefLease(globalData)
+	require.ErrorContains(t, err, "attached in herdr pane w5:p1")
+
+	claim.onPanes(nil)
+	_, err = takeChiefLease(globalData)
+	require.ErrorContains(t, err, ", herdr pane w1:p2)", "with no client attached, the starting pane is named again")
+}
+
+func TestThePlainHostRecordsNoPanes(t *testing.T) {
+	c := newServeTestCommand(t, t.TempDir(), "--cwd", realDir(t))
+	claim, err := claimHost(c, filepath.Join(t.TempDir(), "run"), "/bin/anvil")
+	require.NoError(t, err)
+	t.Cleanup(claim.release)
+	require.Nil(t, claim.onPanes)
+}
+
 func TestTheChiefHostMovesTheChiefToCwd(t *testing.T) {
 	globalData := t.TempDir()
 	newDir := realDir(t)

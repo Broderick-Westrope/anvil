@@ -38,6 +38,8 @@ type chiefHolder struct {
 type chiefLease struct {
 	release    func()
 	holderPath string
+	// holder is what record last wrote.
+	holder chiefHolder
 }
 
 // takeChiefLease takes the chief lease in dataDir, or fails with
@@ -68,7 +70,15 @@ func (l *chiefLease) record(h chiefHolder) error {
 	if err := config.AtomicWriteFile(l.holderPath, data, 0o600); err != nil {
 		return fmt.Errorf("write %s: %w", l.holderPath, err)
 	}
+	l.holder = h
 	return nil
+}
+
+// recordClientPanes rewrites the holder with panes as its clients' panes.
+func (l *chiefLease) recordClientPanes(panes []string) error {
+	h := l.holder
+	h.ClientPanes = panes
+	return l.record(h)
 }
 
 // chiefRunning is the refusal of a second chief, naming the holder recorded

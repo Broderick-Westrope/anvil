@@ -73,7 +73,7 @@ chief session's directory.`,
 		signal.Ignore(syscall.SIGHUP)
 		srv := apiserver.New(ctx, appWs, version.BuildID())
 		l, err := srv.ListenHost(config.GlobalDataDir(), apiserver.HostOptions{
-			Key: key, Executable: exe, StartToken: token, EnvDigest: envDigest,
+			Key: key, Executable: exe, StartToken: token, EnvDigest: envDigest, OnPanes: claim.onPanes,
 		})
 		if err != nil {
 			return err
@@ -92,6 +92,9 @@ type hostClaim struct {
 	key, dir       string
 	chiefSessionID string
 	release        func()
+	// onPanes records the Herdr panes of the host's clients; nil for a
+	// plain host.
+	onPanes func(panes []string)
 }
 
 // claimHost takes the host lock and changes to the host's directory. The
@@ -138,7 +141,12 @@ func claimChiefHost(cmd *cobra.Command, f chiefFlags) (hostClaim, error) {
 		lease.release()
 		return hostClaim{}, fmt.Errorf("open the chief session's working directory %s (move it with anvil --chief --cwd <dir>): %w", sess.WorkingDir, err)
 	}
-	return hostClaim{key: hosts.ChiefKey, dir: sess.WorkingDir, chiefSessionID: sess.ID, release: lease.release}, nil
+	onPanes := func(panes []string) {
+		if err := lease.recordClientPanes(panes); err != nil {
+			slog.Warn("Failed to record the chief host's client panes", "error", err)
+		}
+	}
+	return hostClaim{key: hosts.ChiefKey, dir: sess.WorkingDir, chiefSessionID: sess.ID, release: lease.release, onPanes: onPanes}, nil
 }
 
 func init() {
