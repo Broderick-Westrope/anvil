@@ -178,6 +178,15 @@ type Workspace interface {
 	// interrupts the running ones and waits until ctx ends for them to
 	// record it. reopen admits background calls again.
 	AgentInterruptBackgroundTasks(ctx context.Context) (reopen func())
+	// ReloadsHost reports whether /reload-instance restarts the instance
+	// this workspace is attached to, through HostReload, rather than this
+	// process reloading itself.
+	ReloadsHost() bool
+	// HostReload asks the attached instance to restart in place on its new
+	// binary, once the person confirmed it; it returns once the instance
+	// has checked the binary and started its drain. An in-process
+	// workspace fails with ErrReloadsItself.
+	HostReload(ctx context.Context) error
 	// GetSubagentCall returns the stored link of the task call callID. It
 	// fails with sql.ErrNoRows for calls made before links were stored.
 	GetSubagentCall(ctx context.Context, callID string) (session.SubagentCall, error)

@@ -355,3 +355,11 @@ func TestMCPRoutes(t *testing.T) {
 	require.True(t, ready)
 	require.Equal(t, []agenttools.MCPRouteInfo{{Server: "datadog", Catalogue: true}}, routes)
 }
+
+func TestAnInProcessWorkspaceReloadsItselfNotAHost(t *testing.T) {
+	t.Parallel()
+	w := &AppWorkspace{}
+
+	require.False(t, w.ReloadsHost())
+	require.ErrorIs(t, w.HostReload(t.Context()), ErrReloadsItself)
+}

@@ -413,3 +413,23 @@ func (w *Workspace) forgetAckedSteers() {
 func mcpStateChanged(name string) tea.Msg {
 	return pubsub.Event[mcptools.Event]{Type: pubsub.UpdatedEvent, Payload: mcptools.Event{Type: mcptools.EventStateChanged, Name: name}}
 }
+
+// hostReloadTimeout bounds instance.reload, which answers once the host
+// has run the new binary's preflight.
+const hostReloadTimeout = 45 * time.Second
+
+// ReloadsHost reports true: an attached window's /reload-instance restarts
+// the instance it is attached to.
+func (w *Workspace) ReloadsHost() bool { return true }
+
+// HostReload asks the instance to restart in place on its new binary,
+// confirmed (instance.reload). It returns once the host has checked the
+// binary and started its drain; a host that refuses says why in an
+// *api.Error, such as preflight_failed, or not_implemented for a window
+// that reloads itself.
+func (w *Workspace) HostReload(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, hostReloadTimeout)
+	defer cancel()
+	_, err := w.c.Call(ctx, "instance.reload", map[string]any{"confirmed": true}, nil)
+	return err
+}

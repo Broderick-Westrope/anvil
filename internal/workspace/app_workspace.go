@@ -921,3 +921,12 @@ func (w *AppWorkspace) Store() *config.ConfigStore {
 
 // Compile-time check that AppWorkspace implements Workspace.
 var _ Workspace = (*AppWorkspace)(nil)
+
+// ErrReloadsItself refuses HostReload in a process that reloads itself.
+var ErrReloadsItself = errors.New("this window reloads itself rather than a host")
+
+// ReloadsHost reports false: this process runs its own agent.
+func (w *AppWorkspace) ReloadsHost() bool { return false }
+
+// HostReload fails with ErrReloadsItself.
+func (w *AppWorkspace) HostReload(context.Context) error { return ErrReloadsItself }
