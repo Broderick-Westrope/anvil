@@ -68,13 +68,20 @@ func TestCoordinatorSubmitInputRefusesAnEmptyPrompt(t *testing.T) {
 }
 
 func TestTurnIDsAreQualifiedByTheProcessEpoch(t *testing.T) {
-	first := func() string {
-		f := branchfixture.New(t)
-		sessionID := newParent(t, f)
-		ticket, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "hi", agent.QueuedInput{Text: "hi"})
-		require.NoError(t, err)
-		require.Regexp(t, `^[0-9a-f]+\.t1$`, ticket.TurnID)
-		return ticket.TurnID
+	// Each process in its own subtest, so one's fixture is torn down
+	// before the next is built.
+	var ids []string
+	for _, process := range []string{"before exec", "after exec"} {
+		t.Run(process, func(t *testing.T) {
+			f := branchfixture.New(t)
+			sessionID := newParent(t, f)
+			ticket, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "hi", agent.QueuedInput{Text: "hi"})
+			require.NoError(t, err)
+			require.Regexp(t, `^[0-9a-f]+\.t1$`, ticket.TurnID)
+			require.Eventually(t, func() bool { return !f.Coordinator.IsSessionBusy(sessionID) }, 5*time.Second, 5*time.Millisecond)
+			ids = append(ids, ticket.TurnID)
+		})
 	}
-	require.NotEqual(t, first(), first(), "a process after an exec never reuses a turn ID")
+	require.Len(t, ids, 2)
+	require.NotEqual(t, ids[0], ids[1], "a process after an exec never reuses a turn ID")
 }

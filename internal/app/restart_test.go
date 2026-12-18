@@ -34,9 +34,9 @@ func (d *drainRecorder) ResumeAfterRestart(context.Context) error {
 
 type completedJobs struct{ infos chan shell.JobInfo }
 
-func (c completedJobs) JobCompleted(info shell.JobInfo, _ string)        { c.infos <- info }
-func (completedJobs) WatchReplaced(string, uint64)                        {}
-func (completedJobs) PatternMatched(shell.JobInfo, uint64, string)        {}
+func (c completedJobs) JobCompleted(info shell.JobInfo, _ string)  { c.infos <- info }
+func (completedJobs) WatchReplaced(string, uint64)                 {}
+func (completedJobs) PatternMatched(shell.JobInfo, uint64, string) {}
 
 func TestDrainKillsShellJobsForTheRestartOnceAdmissionStops(t *testing.T) {
 	t.Parallel()

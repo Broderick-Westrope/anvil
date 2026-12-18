@@ -213,7 +213,9 @@ func TestSessionGrantsSurviveARestart(t *testing.T) {
 }
 
 func exportGrants(s permission.Service) []permission.SessionGrants {
-	return s.(interface{ ExportSessionGrants() []permission.SessionGrants }).ExportSessionGrants()
+	return s.(interface {
+		ExportSessionGrants() []permission.SessionGrants
+	}).ExportSessionGrants()
 }
 
 func TestHandedBackSteersSurviveARestart(t *testing.T) {

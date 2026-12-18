@@ -170,8 +170,8 @@ func (f *Fixture) WaitBackgroundJobs() {
 type Option func(*options)
 
 type options struct {
-	agents []string
-	mcps   config.MCPs
+	agents   []string
+	mcps     config.MCPs
 	runner   jobstore.Runner
 	claims   bool
 	restarts *jobstore.Runner
