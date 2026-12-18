@@ -417,6 +417,9 @@ type UI struct {
 	// pendingSends counts tracked send commands that haven't returned,
 	// so a reload never exits while a prompt is on its way to the agent.
 	pendingSends int
+	// hostRestarts counts the host restarts this window has seen, so a
+	// refusal that arrives after its restart ended is sent again at once.
+	hostRestarts int
 
 	// canvas is the reusable screen buffer. It is reallocated only when the
 	// terminal dimensions change; screen.Clear resets every cell so stale
@@ -5175,13 +5178,14 @@ func (m *UI) sendInput(content string, input agent.QueuedInput) tea.Cmd {
 // submitted, for a restart that refuses it to hand back.
 func (m *UI) runSend(sessionID, content string, input agent.QueuedInput) func() tea.Msg {
 	ws := m.com.Workspace
+	restarts := m.hostRestarts
 	return func() tea.Msg {
 		err := ws.AgentRun(context.Background(), sessionID, content, input)
 		switch {
 		case err == nil, errors.Is(err, context.Canceled), errors.Is(err, workspace.ErrRestarting):
 			return nil
 		case errors.Is(err, workspace.ErrRestartRefused):
-			return restartRefusedMsg{sessionID: sessionID, content: content, input: input}
+			return restartRefusedMsg{sessionID: sessionID, content: content, input: input, restarts: restarts}
 		}
 		return util.InfoMsg{
 			Type: util.InfoTypeError,

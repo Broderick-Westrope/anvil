@@ -84,3 +84,28 @@ func TestAPromptARestartRefusesDuringThisWindowsReloadGoesBackToTheEditor(t *tes
 	require.Equal(t, "late", f.u.textarea.Value(), "the reload's handoff carries the draft")
 	require.Empty(t, f.u.queue.Parked("sess-1"))
 }
+
+func TestAPromptRefusedBeforeARestartThatHasAlreadyFinishedIsSentAtOnce(t *testing.T) {
+	t.Parallel()
+	f := newUIFixture(t)
+	f.ws.runErr = workspace.ErrRestartRefused
+	f.u.focus = uiFocusEditor
+	f.u.textarea.SetValue("late")
+	_, cmd := f.u.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	refusals := cmdMsgs(cmd)
+	f.ws.runErr = nil
+	f.ws.runs = nil
+	_, restarted := f.u.Update(HostRestartedMsg{})
+	f.settleSends(restarted)
+
+	f.settleSends(func() tea.Msg {
+		var replay []tea.Cmd
+		for _, msg := range refusals {
+			replay = append(replay, func() tea.Msg { return msg })
+		}
+		return tea.BatchMsg(replay)
+	})
+
+	require.Equal(t, []string{"late"}, f.ws.runs)
+	require.Empty(t, f.u.queue.Parked("sess-1"))
+}
