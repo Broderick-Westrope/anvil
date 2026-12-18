@@ -770,6 +770,12 @@ func (app *App) HerdrTab(sessionID string) string {
 	return app.waker().HerdrTab(sessionID)
 }
 
+// HerdrPanes returns the Herdr panes of the clients viewing a session,
+// most recently focused first.
+func (app *App) HerdrPanes() []string {
+	return app.waker().herdrPanes()
+}
+
 // ViewedSessions returns, sorted, the sessions some client has open.
 func (app *App) ViewedSessions() []string {
 	return app.waker().viewedSessions()

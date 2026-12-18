@@ -1,8 +1,10 @@
 package app
 
 import (
+	"cmp"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -201,6 +203,31 @@ func (w *jobWaker) HerdrTab(sessionID string) string {
 		at = active
 	}
 	return tab
+}
+
+// herdrPanes returns the Herdr panes of the clients viewing a session,
+// most recently focused first.
+func (w *jobWaker) herdrPanes() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	pane := make(map[string]string)
+	for _, clients := range w.presence.views {
+		for clientID, p := range clients {
+			if p.HerdrPane != "" {
+				pane[clientID] = p.HerdrPane
+			}
+		}
+	}
+	clientIDs := slices.SortedFunc(maps.Keys(pane), func(a, b string) int {
+		return cmp.Or(w.presence.focus[b].active.Compare(w.presence.focus[a].active), strings.Compare(a, b))
+	})
+	var panes []string
+	for _, clientID := range clientIDs {
+		if !slices.Contains(panes, pane[clientID]) {
+			panes = append(panes, pane[clientID])
+		}
+	}
+	return panes
 }
 
 // viewedSessions returns, sorted, the sessions some client has open.

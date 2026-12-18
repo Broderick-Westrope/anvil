@@ -403,3 +403,21 @@ func TestJobWaker_HerdrTabIsTheMostRecentlyFocusedViewers(t *testing.T) {
 		})
 	}
 }
+
+func TestJobWaker_HerdrPanesAreTheViewersMostRecentlyFocusedFirst(t *testing.T) {
+	t.Parallel()
+	f := newWakerFixture(t)
+	clock := useFakeClock(f)
+	require.Empty(t, f.waker.herdrPanes())
+
+	f.waker.SetClientPresence("a", topSession, Presence{Open: true, HerdrPane: "pane-a"})
+	clock.advance(time.Second)
+	f.waker.SetClientPresence("b", siblingSession, Presence{Open: true, HerdrPane: "pane-b"})
+	f.waker.SetClientPresence("b", topSession, Presence{Open: true, HerdrPane: "pane-b"})
+	f.waker.SetClientPresence(LocalClientID, topSession, Presence{Open: true})
+	f.waker.SetClientPresence("c", topSession, Presence{HerdrPane: "pane-c"})
+	require.Equal(t, []string{"pane-b", "pane-a"}, f.waker.herdrPanes())
+
+	f.waker.ForgetClient("b")
+	require.Equal(t, []string{"pane-a"}, f.waker.herdrPanes())
+}

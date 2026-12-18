@@ -565,3 +565,10 @@ func TestAppViewedSessionsAreTheOnesAClientHasOpen(t *testing.T) {
 	app.ForgetClient("a")
 	require.Equal(t, []string{topSession}, app.ViewedSessions())
 }
+
+func TestAppHerdrPanesNameTheViewersPanes(t *testing.T) {
+	t.Parallel()
+	app := &App{}
+	app.SetClientPresence("web", topSession, Presence{Open: true, HerdrPane: "pane-1"})
+	require.Equal(t, []string{"pane-1"}, app.HerdrPanes())
+}
