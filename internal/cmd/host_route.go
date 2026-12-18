@@ -45,6 +45,10 @@ func chooseClientHost(ctx context.Context, out io.Writer, base hostSpawn, sessio
 	if !route.held || holder.Key == plain.key {
 		return plain, nil
 	}
+	if holder.Executable != base.executable {
+		return clientHost{}, fmt.Errorf("session %s runs in a host started by %s, not this executable (%s); attach with that build, or stop its host with anvil hosts stop %s",
+			sessionID, holder.Executable, base.executable, holder.Key)
+	}
 	_, _ = fmt.Fprintf(out, "Session %s runs in the host for %s; attaching there.\n", sessionID, holder.WorkingDir)
 	fallback := base
 	fallback.dir = holder.WorkingDir

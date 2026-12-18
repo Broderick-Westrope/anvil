@@ -28,7 +28,7 @@ func TestAClientOfASessionAttachesToTheHostHoldingIt(t *testing.T) {
 	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
 	cwd := hostDirOf(t, t.TempDir())
 	readyHost(t, api.Endpoint{Key: plainHostKey(t, cwd), PID: 42, Socket: "/plain", WorkingDir: cwd})
-	want := readyHost(t, api.Endpoint{Key: "holder", PID: 43, Socket: "/holder", WorkingDir: "/elsewhere", SessionIDs: []string{"s0", "s1"}})
+	want := readyHost(t, api.Endpoint{Key: "holder", PID: 43, Executable: clientBase(t, cwd).executable, Socket: "/holder", WorkingDir: "/elsewhere", SessionIDs: []string{"s0", "s1"}})
 	var out bytes.Buffer
 
 	host, err := chooseClientHost(t.Context(), &out, clientBase(t, cwd), "s1")
@@ -39,6 +39,17 @@ func TestAClientOfASessionAttachesToTheHostHoldingIt(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, ep)
 	require.Equal(t, "Session s1 runs in the host for /elsewhere; attaching there.\n", out.String())
+}
+
+func TestAClientOfASessionHeldByAnotherExecutableIsRefused(t *testing.T) {
+	skipWithoutHosts(t)
+	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
+	cwd := hostDirOf(t, t.TempDir())
+	readyHost(t, api.Endpoint{Key: "holder", PID: 43, Executable: "/opt/other/anvil", Socket: "/holder", WorkingDir: "/elsewhere", SessionIDs: []string{"s1"}})
+
+	_, err := chooseClientHost(t.Context(), io.Discard, clientBase(t, cwd), "s1")
+
+	require.ErrorContains(t, err, "/opt/other/anvil")
 }
 
 func storeSession(t *testing.T, dir string) session.Session {
@@ -57,7 +68,7 @@ func TestAClientOfASessionByHashPrefixAttachesToTheHostHoldingIt(t *testing.T) {
 	cwd := hostDirOf(t, t.TempDir())
 	sess := storeSession(t, "/elsewhere")
 	readyHost(t, api.Endpoint{Key: plainHostKey(t, cwd), PID: 42, Socket: "/plain", WorkingDir: cwd})
-	want := readyHost(t, api.Endpoint{Key: "holder", PID: 43, Socket: "/holder", WorkingDir: "/elsewhere", SessionIDs: []string{sess.ID}})
+	want := readyHost(t, api.Endpoint{Key: "holder", PID: 43, Executable: clientBase(t, cwd).executable, Socket: "/holder", WorkingDir: "/elsewhere", SessionIDs: []string{sess.ID}})
 	prefix := session.HashID(sess.ID)[:8]
 	var out bytes.Buffer
 
@@ -174,7 +185,7 @@ func TestAClientOfAHeldSessionFindsItsDirectorysHostOnceTheHolderStops(t *testin
 	want := readyHost(t, api.Endpoint{Key: plainHostKey(t, holderDir), PID: 44, Socket: "/restarted", WorkingDir: holderDir})
 	release, err := hosts.Claim(runDir, "holder")
 	require.NoError(t, err)
-	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "holder", PID: 43, Socket: "/holder", WorkingDir: holderDir, State: api.HostReady, SessionIDs: []string{"s1"}}))
+	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "holder", PID: 43, Executable: clientBase(t, cwd).executable, Socket: "/holder", WorkingDir: holderDir, State: api.HostReady, SessionIDs: []string{"s1"}}))
 	host, err := chooseClientHost(t.Context(), io.Discard, clientBase(t, cwd), "s1")
 	require.NoError(t, err)
 
