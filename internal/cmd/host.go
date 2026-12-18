@@ -195,6 +195,9 @@ func runHostClient(cmd *cobra.Command, sessionID string, continueLast bool) erro
 
 func supervisedHost(cmd *cobra.Command, runDir, key string, first, again func(context.Context) (api.Endpoint, error), starts *hostStarts) (api.Endpoint, *hostLocator, error) {
 	logPath := filepath.Join(runDir, key+".start.log")
+	if ep, err := hosts.ReadEndpoint(runDir, key); err == nil && (ep.State == api.HostRestarting || ep.State == api.HostStopping) && hosts.Running(runDir, key) {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Waiting for the Anvil host to restart…")
+	}
 	ep, err := hostReach{
 		ensure: first, starts: starts, logPath: logPath, out: cmd.ErrOrStderr(),
 		confirm: promptConfirm(cmd.InOrStdin(), cmd.ErrOrStderr()),

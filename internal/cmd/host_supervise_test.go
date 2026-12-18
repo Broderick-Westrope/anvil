@@ -18,6 +18,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/remote"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
 
@@ -358,4 +359,36 @@ func TestAFailedUpdateShowsOnTheStatusLineUntilWithdrawn(t *testing.T) {
 
 	shown := util.InfoMsg{Type: util.InfoTypeError, Msg: "Anvil update failed its check: exit status 1: broken config", TTL: connectionNoticeTTL}
 	require.Equal(t, []tea.Msg{shown, util.ClearStatusMsg{Of: shown}}, got)
+}
+
+func TestAClientSaysWhenItWaitsForItsHostToRestart(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		state api.HostState
+		want  string
+	}{
+		"restarting": {state: api.HostRestarting, want: "Waiting for the Anvil host to restart…\n"},
+		"stopping":   {state: api.HostStopping, want: "Waiting for the Anvil host to restart…\n"},
+		"ready":      {state: api.HostReady},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runDir := t.TempDir()
+			held, err := hosts.Claim(runDir, "k")
+			require.NoError(t, err)
+			t.Cleanup(held.Release)
+			require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "k", State: tc.state}))
+			c := &cobra.Command{}
+			c.SetContext(t.Context())
+			var stderr strings.Builder
+			c.SetErr(&stderr)
+			ready := func(context.Context) (api.Endpoint, error) { return api.Endpoint{Socket: "s.sock"}, nil }
+
+			_, _, err = supervisedHost(c, runDir, "k", ready, ready, newHostStarts(time.Now))
+
+			require.NoError(t, err)
+			require.Equal(t, tc.want, stderr.String())
+		})
+	}
 }
