@@ -170,9 +170,14 @@ func runHostClient(cmd *cobra.Command, sessionID string, continueLast bool) erro
 	}
 	debug, _ := cmd.Flags().GetBool("debug")
 	dataDir := absDataDir(cmd)
-	ep, err := ensureHost(cmd.Context(), hostSpawn{
-		executable: exe, dir: dir, dataDir: dataDir, debug: debug, environ: os.Environ(),
-	})
+	starts := newHostStarts(time.Now)
+	spawn := hostSpawn{
+		executable: exe, dir: dir, dataDir: dataDir, debug: debug, environ: os.Environ(), starts: starts,
+	}
+	runDir := apiserver.RunDir(config.GlobalDataDir())
+	key := hosts.Key(exe, dataDir, dir)
+	ensure := func(ctx context.Context) (api.Endpoint, error) { return ensureHost(ctx, spawn) }
+	ep, locator, err := supervisedHost(cmd, runDir, key, ensure, ensure, starts)
 	if err != nil {
 		return err
 	}
@@ -180,6 +185,23 @@ func runHostClient(cmd *cobra.Command, sessionID string, continueLast bool) erro
 		slog.Warn("The host's environment differs from this client's", "warning", warning, "key", ep.Key)
 	}
 	return runAttached(cmd, ep, attachedRun{
-		sessionID: sessionID, continueLast: continueLast, dataDir: dataDir, debug: debug,
+		sessionID: sessionID, continueLast: continueLast, dataDir: dataDir, debug: debug, locator: locator,
 	})
+}
+
+// supervisedHost reaches the host for key at startup with first, offering
+// standalone when it can't start, and returns the locator that finds it
+// again with again when the attached stream ends.
+func supervisedHost(cmd *cobra.Command, runDir, key string, first, again func(context.Context) (api.Endpoint, error), starts *hostStarts) (api.Endpoint, *hostLocator, error) {
+	logPath := filepath.Join(runDir, key+".start.log")
+	ep, err := hostReach{
+		ensure: first, starts: starts, logPath: logPath, out: cmd.ErrOrStderr(),
+		confirm: promptConfirm(cmd.InOrStdin(), cmd.ErrOrStderr()),
+	}.reach(cmd.Context())
+	if err != nil {
+		return api.Endpoint{}, nil, err
+	}
+	return ep, &hostLocator{
+		runDir: runDir, key: key, socket: ep.Socket, logPath: logPath, ensure: again, starts: starts,
+	}, nil
 }

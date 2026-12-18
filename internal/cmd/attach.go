@@ -1,10 +1,11 @@
 package cmd
 
 import (
-	"runtime/debug"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"time"
 
@@ -56,6 +57,9 @@ type attachedRun struct {
 	continueLast bool
 	dataDir      string
 	debug        bool
+	// locator, when set, finds the host again when the stream ends;
+	// without one the client reconnects to the same socket.
+	locator *hostLocator
 }
 
 // runAttached runs the TUI as a client of the instance at ep, from the
@@ -78,6 +82,9 @@ func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 	if err != nil {
 		return err
 	}
+	if run.locator != nil {
+		ws.SetLocator(run.locator.locate)
+	}
 	modes := newHostModes(ctx, client, ws)
 	if err := applyYoloFlag(cmd, modes); err != nil {
 		return err
@@ -98,7 +105,9 @@ func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 
 	// No closed composer report on the way out: the host would read it as
 	// navigating away, while the stream ending is this client leaving.
-	finalModel, err := win.run(ctx, model, func(program *tea.Program) { go ws.Subscribe(program) })
+	finalModel, err := win.run(ctx, model, func(program *tea.Program) {
+		go func() { _ = ws.Stream(context.Background(), hostNotices(program.Send)) }()
+	})
 	if err != nil {
 		return err
 	}

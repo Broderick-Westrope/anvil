@@ -129,7 +129,9 @@ anvil --chief --cwd /path/to/dir
 
 		standalone, _ := cmd.Flags().GetBool("standalone")
 		if chief.chief && hostsEnabled(standalone) {
-			return runChiefHostClient(cmd, chief)
+			if err := runChiefHostClient(cmd, chief); !errors.Is(err, errStandalone) {
+				return err
+			}
 		}
 
 		// --chief takes the lease before anything else starts, then opens
@@ -175,7 +177,9 @@ anvil --chief --cwd /path/to/dir
 		}
 
 		if !chief.chief && hostsEnabled(standalone) {
-			return runHostClient(cmd, sessionID, continueLast)
+			if err := runHostClient(cmd, sessionID, continueLast); !errors.Is(err, errStandalone) {
+				return err
+			}
 		}
 
 		ws, wsCleanup, err := setupWorkspaceWithProgressBar(cmd, chiefSessionID)

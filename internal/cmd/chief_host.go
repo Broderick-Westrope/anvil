@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
@@ -108,9 +109,18 @@ func runChiefHostClient(cmd *cobra.Command, f chiefFlags) error {
 	}
 	debug, _ := cmd.Flags().GetBool("debug")
 	dataDir := absDataDir(cmd)
-	ep, err := ensureChiefHost(cmd.Context(), hostSpawn{
-		executable: exe, dir: cwd, dataDir: dataDir, debug: debug, environ: os.Environ(), chief: &spawn,
-	})
+	starts := newHostStarts(time.Now)
+	host := hostSpawn{
+		executable: exe, dir: cwd, dataDir: dataDir, debug: debug, environ: os.Environ(), chief: &spawn, starts: starts,
+	}
+	// A restart only brings the chief back: --fresh and --cwd were for the
+	// first start.
+	restart := host
+	restart.chief = &chiefSpawn{herdrPane: spawn.herdrPane}
+	first := func(ctx context.Context) (api.Endpoint, error) { return ensureChiefHost(ctx, host) }
+	again := func(ctx context.Context) (api.Endpoint, error) { return ensureChiefHost(ctx, restart) }
+	runDir := apiserver.RunDir(config.GlobalDataDir())
+	ep, locator, err := supervisedHost(cmd, runDir, hosts.ChiefKey, first, again, starts)
 	if err != nil {
 		return err
 	}
@@ -118,5 +128,5 @@ func runChiefHostClient(cmd *cobra.Command, f chiefFlags) error {
 	if len(ep.ChiefSessionIDs) > 0 {
 		sessionID = ep.ChiefSessionIDs[0]
 	}
-	return runAttached(cmd, ep, attachedRun{sessionID: sessionID, dataDir: dataDir, debug: debug})
+	return runAttached(cmd, ep, attachedRun{sessionID: sessionID, dataDir: dataDir, debug: debug, locator: locator})
 }
