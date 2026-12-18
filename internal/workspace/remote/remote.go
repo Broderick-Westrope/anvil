@@ -311,7 +311,7 @@ func (w *Workspace) apply(ctx context.Context, ev api.Event) []tea.Msg {
 		}
 		w.mu.Lock()
 		w.pending = slices.DeleteFunc(w.pending, func(p permission.PendingPermission) bool {
-			return (r.RequestID != "" && p.ID == r.RequestID) || p.ToolCallID == r.ToolCallID
+			return p.ID == r.RequestID || p.ToolCallID == r.ToolCallID
 		})
 		w.mu.Unlock()
 		return []tea.Msg{pubsub.Event[permission.PermissionNotification]{Type: pubsub.CreatedEvent, Payload: permission.PermissionNotification{
@@ -507,9 +507,7 @@ func (w *Workspace) settleTurnsAfterRestart(snap api.Snapshot) {
 		}
 		for _, b := range busy {
 			running[b.TurnID] = true
-			if b.Resumes != "" {
-				resumedBy[b.Resumes] = b.TurnID
-			}
+			resumedBy[b.Resumes] = b.TurnID
 		}
 	}
 	for turnID, ch := range w.turns {
