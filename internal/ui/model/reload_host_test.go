@@ -124,3 +124,43 @@ func TestAClientBinaryChangedOnlyWhenTheFileOnDiskIsAnotherBuild(t *testing.T) {
 	require.True(t, clientBinaryChanged(other))
 	require.False(t, clientBinaryChanged(filepath.Join(t.TempDir(), "gone")), "a binary it can't read hasn't changed")
 }
+
+func TestAWindowFollowsItsHostOntoANewBuildWhenItsOwnBinaryChanged(t *testing.T) {
+	t.Parallel()
+	f := newHostReloadFixture(t)
+	f.u.reloadOps.clientChanged = func(string) bool { return true }
+	f.u.textarea.SetValue("unsent draft")
+
+	msgs := f.pump(func() tea.Msg { return HostRebuiltMsg{} })
+
+	require.True(t, hasQuit(msgs))
+	req := f.u.ReloadRequest()
+	require.NotNil(t, req)
+	require.Equal(t, "/bin/anvil-new", req.Exe)
+	h, err := reload.Load(f.dir, req.HandoffPath)
+	require.NoError(t, err)
+	require.Equal(t, "unsent draft", h.Draft)
+	require.Zero(t, f.ws.hostReloads, "the host has restarted already")
+}
+
+func TestAWindowStaysWhenItsHostRebuiltButItsOwnBinaryDidnt(t *testing.T) {
+	t.Parallel()
+	f := newHostReloadFixture(t)
+
+	msgs := f.pump(func() tea.Msg { return HostRebuiltMsg{} })
+
+	require.False(t, hasQuit(msgs))
+	f.requireIdle(t)
+}
+
+func TestAWindowMidReloadLetsItsReloadFollowTheHost(t *testing.T) {
+	t.Parallel()
+	f := newHostReloadFixture(t)
+	f.u.reloadOps.clientChanged = func(string) bool { return true }
+	f.u.reloading = true
+
+	msgs := f.pump(func() tea.Msg { return HostRebuiltMsg{} })
+
+	require.False(t, hasQuit(msgs))
+	require.Nil(t, f.u.ReloadRequest())
+}

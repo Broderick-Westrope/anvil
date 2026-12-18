@@ -270,7 +270,7 @@ func cmdMsgs(cmd tea.Cmd) []tea.Msg {
 
 func isPumped(msg tea.Msg) bool {
 	switch msg.(type) {
-	case sendDoneMsg, sendMessageMsg, reloadPreflightMsg, reloadPausedMsg, reloadHandoffWrittenMsg, hostReloadedMsg:
+	case sendDoneMsg, sendMessageMsg, reloadPreflightMsg, reloadPausedMsg, reloadHandoffWrittenMsg, hostReloadedMsg, HostRebuiltMsg, clientRebuiltMsg:
 		return true
 	}
 	return false

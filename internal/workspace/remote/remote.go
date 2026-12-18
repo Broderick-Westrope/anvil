@@ -413,7 +413,11 @@ func (w *Workspace) applySnapshot(ev api.Event) []tea.Msg {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	_, allSessions := snap.Scopes[api.ScopeSessionPrefix+"*"]
+	var news []tea.Msg
 	if g := snap.Scopes[api.ScopeGlobal]; g.Info != nil && g.Info.Epoch != w.info.Epoch {
+		if w.info.BuildID != "" && g.Info.BuildID != w.info.BuildID {
+			news = append(news, HostRebuilt{BuildID: g.Info.BuildID})
+		}
 		w.info = *g.Info
 		w.settleTurns(snap, workspace.ErrRestarting)
 	} else if allSessions {
@@ -454,7 +458,7 @@ func (w *Workspace) applySnapshot(ev api.Event) []tea.Msg {
 		}
 	}
 	w.forgetAckedSteers()
-	return w.live.updateNews(w.info.Version)
+	return append(news, w.live.updateNews(w.info.Version)...)
 }
 
 // setBusy keeps a session's busy state. The caller holds w.mu.

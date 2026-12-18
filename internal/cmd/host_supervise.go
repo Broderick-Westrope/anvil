@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	ui "github.com/Broderick-Westrope/anvil/internal/ui/model"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/remote"
 )
@@ -179,6 +180,8 @@ func hostNotices(send func(tea.Msg)) func(tea.Msg) {
 			case remote.HostUnreachable:
 				send(util.InfoMsg{Type: util.InfoTypeError, Msg: "Can't reach the Anvil host: " + m.Err.Error(), TTL: connectionNoticeTTL})
 			}
+		case remote.HostRebuilt:
+			send(ui.HostRebuiltMsg{})
 		case remote.HostUpdateReady:
 			if m.Ready == nil {
 				send(util.ClearStatusMsg{Of: ready})

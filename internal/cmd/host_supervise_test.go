@@ -14,6 +14,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
+	ui "github.com/Broderick-Westrope/anvil/internal/ui/model"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/remote"
@@ -289,7 +290,8 @@ func TestHostConnectionNewsReachesTheStatusLine(t *testing.T) {
 			msg:  remote.HostConnection{State: remote.HostUnreachable, Err: errors.New("boom")},
 			want: util.InfoMsg{Type: util.InfoTypeError, Msg: "Can't reach the Anvil host: boom", TTL: connectionNoticeTTL},
 		},
-		"other": {msg: other, want: other},
+		"rebuilt": {msg: remote.HostRebuilt{BuildID: "b2"}, want: ui.HostRebuiltMsg{}},
+		"other":   {msg: other, want: other},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

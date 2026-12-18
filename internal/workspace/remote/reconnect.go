@@ -83,6 +83,11 @@ type HostConnection struct {
 	Err error
 }
 
+// HostRebuilt is news that the host came back from a restart running
+// another build, BuildID; an attached window whose own binary changed too
+// re-execs onto it.
+type HostRebuilt struct{ BuildID string }
+
 // ConnectionState is what happened to the stream's connection.
 type ConnectionState int
 

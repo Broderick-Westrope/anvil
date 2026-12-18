@@ -920,6 +920,10 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, m.handleReloadPreflight(msg))
 	case hostReloadedMsg:
 		cmds = append(cmds, m.handleHostReloaded(msg))
+	case HostRebuiltMsg:
+		cmds = append(cmds, m.handleHostRebuilt())
+	case clientRebuiltMsg:
+		cmds = append(cmds, m.handleClientRebuilt(msg))
 	case reloadPausedMsg:
 		cmds = append(cmds, m.handleReloadPaused(msg))
 	case reloadHandoffWrittenMsg:

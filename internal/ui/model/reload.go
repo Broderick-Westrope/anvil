@@ -107,6 +107,9 @@ type (
 	}
 	// hostReloadedMsg reports the host's answer to instance.reload.
 	hostReloadedMsg struct{ err error }
+	// clientRebuiltMsg reports this window's binary, exe, when it changed
+	// since the window started, else "".
+	clientRebuiltMsg struct{ exe string }
 	// reloadHandoffWrittenMsg reports the handoff write.
 	reloadHandoffWrittenMsg struct {
 		path   string
@@ -351,6 +354,12 @@ func (m *UI) handleHostReloaded(msg hostReloadedMsg) tea.Cmd {
 		}
 		return m.refuseReload(util.ReportInfo(hostRestartingMsg))
 	}
+	return m.reexecWindow()
+}
+
+// reexecWindow writes the handoff that carries this attached window's
+// draft onto reloadExe, which ends the program to exec it.
+func (m *UI) reexecWindow() tea.Cmd {
 	h := reload.Handoff{Draft: m.textarea.Value(), FromVersion: version.Version}
 	if m.hasSession() {
 		h.SessionID = m.session.ID
@@ -360,6 +369,33 @@ func (m *UI) handleHostReloaded(msg hostReloadedMsg) tea.Cmd {
 		path, err := ops.write(ops.handoffDir(), h)
 		return reloadHandoffWrittenMsg{path: path, draft: h.Draft, resume: func() {}, err: err}
 	}
+}
+
+// handleHostRebuilt checks, once the host came back on another build,
+// whether this window's own binary changed too (upgrade design point 10),
+// so windows follow an install but not a host's worktree build.
+func (m *UI) handleHostRebuilt() tea.Cmd {
+	if m.reloading {
+		return nil
+	}
+	ops := m.reloadOperations()
+	return func() tea.Msg {
+		exe, err := ops.executable()
+		if err != nil || !ops.clientChanged(exe) {
+			return clientRebuiltMsg{}
+		}
+		return clientRebuiltMsg{exe: exe}
+	}
+}
+
+// handleClientRebuilt re-execs the window onto its changed binary.
+func (m *UI) handleClientRebuilt(msg clientRebuiltMsg) tea.Cmd {
+	if msg.exe == "" || m.reloading {
+		return nil
+	}
+	m.reloading = true
+	m.reloadExe = msg.exe
+	return tea.Sequence(util.ReportInfo("Anvil was updated; restarting this window on the new build…"), m.reexecWindow())
 }
 
 func (m *UI) handleReloadPreflight(msg reloadPreflightMsg) tea.Cmd {
@@ -564,3 +600,7 @@ func (m *UI) handleReloadHandoffWritten(msg reloadHandoffWrittenMsg) tea.Cmd {
 	// quitting doesn't apply. The pause stays in place until exit.
 	return tea.Quit
 }
+
+// HostRebuiltMsg says the host came back from a restart running another
+// build.
+type HostRebuiltMsg struct{}
