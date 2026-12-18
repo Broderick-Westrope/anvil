@@ -138,3 +138,17 @@ func (s *Server) anvilPIDs() map[int]bool {
 	}
 	return pids
 }
+
+// Ancestors returns pid's ancestor processes, parent first, or nil when
+// they can't be read. A client uses it to find the host it runs under.
+func Ancestors(pid int) []int {
+	_, ancestors, err := processLineage(pid)
+	if err != nil {
+		return nil
+	}
+	var out []int
+	for _, a := range ancestors {
+		out = append(out, a.pid)
+	}
+	return out
+}
