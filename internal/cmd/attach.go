@@ -26,10 +26,12 @@ import (
 
 var attachCmd = &cobra.Command{
 	Use:   "attach",
-	Short: "Run the TUI attached to a window started with --listen",
-	Long: `Run the TUI against another Anvil window over the anvil serve contract
-instead of in this process. The window does the work; this TUI shows it and
-sends what you type, and several attached TUIs can share one window.`,
+	Short: "Run the TUI attached to a running Anvil host, picked by pid or directory",
+	Long: `Run the TUI against a running Anvil host over the anvil serve contract. A bare
+anvil already attaches to its directory's host and starts one when needed;
+attach never starts one, and reaches the host with --pid, or else the host
+anvil api would pick. The host does the work; this TUI shows it and sends
+what you type, and several attached TUIs can share one host.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		pid, _ := cmd.Flags().GetInt("pid")
@@ -47,7 +49,7 @@ sends what you type, and several attached TUIs can share one window.`,
 			return err
 		}
 		if ep.BuildID != version.BuildID() && !attachAny {
-			return fmt.Errorf("window %d runs a different build (%s, this is %s); pass --attach-any to attach anyway", ep.PID, ep.BuildID, version.BuildID())
+			return fmt.Errorf("host %d runs a different build (%s, this is %s); pass --attach-any to attach anyway", ep.PID, ep.BuildID, version.BuildID())
 		}
 		return runAttached(cmd, ep, attachedRun{sessionID: sessionID, dataDir: dataDir, debug: debug})
 	},
@@ -154,7 +156,7 @@ func reloadAttached(cmd *cobra.Command, req *ui.ReloadRequest, win *window, work
 }
 
 func init() {
-	attachCmd.Flags().Int("pid", 0, "Process ID of the listening window")
-	attachCmd.Flags().Bool("attach-any", false, "Attach even when the window runs a different build")
+	attachCmd.Flags().Int("pid", 0, "Process ID of the host")
+	attachCmd.Flags().Bool("attach-any", false, "Attach even when the host runs a different build")
 	attachCmd.Flags().StringP("session", "s", "", "Open this session")
 }

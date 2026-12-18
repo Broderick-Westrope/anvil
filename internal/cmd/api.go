@@ -6,45 +6,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"strings"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
-	"github.com/Broderick-Westrope/anvil/internal/version"
-	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
-	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/spf13/cobra"
 )
 
-// startListening serves ws over the contract and returns a func that stops.
-func startListening(ctx context.Context, ws workspace.Workspace) (func(), error) {
-	appWs, ok := ws.(*workspace.AppWorkspace)
-	if !ok {
-		return nil, errors.New("--listen needs an in-process workspace")
-	}
-	srv := apiserver.New(ctx, appWs, version.BuildID())
-	l, err := srv.Listen(config.GlobalDataDir())
-	if err != nil {
-		return nil, err
-	}
-	slog.Info("Serving the anvil api", "socket", l.Endpoint.Socket)
-	return func() {
-		if err := l.Close(); err != nil {
-			slog.Warn("Failed to stop the anvil api", "error", err)
-		}
-	}, nil
-}
-
 var apiCmd = &cobra.Command{
 	Use:   "api",
-	Short: "Talk to a listening Anvil window over the anvil serve contract",
-	Long: `Talk to an Anvil window started with --listen. The target is the window with
---pid, or else the listening window whose working directory most deeply
-contains the current directory. Calls from processes an Anvil agent started
-may only read, submit or cancel turns on sessions they created, and stream
-events.`,
+	Short: "Talk to a running Anvil host over the anvil serve contract",
+	Long: `Talk to a running Anvil host; this never starts one. The target is the
+host with --pid, or else the first that matches of: the host this command
+runs under (an agent's shell), the host of this executable whose working
+directory most deeply contains the current directory, and the chief host.
+Calls from processes an Anvil agent started may only read, submit or cancel
+turns on sessions they created, and stream events.`,
 	Example: `anvil api info
 anvil api call session.list '{}'
 anvil api call turn.submit '{"session_id":"...","prompt":"hello"}'
@@ -52,7 +30,7 @@ anvil api events --scopes global,session:<id> --count 20`,
 }
 
 func init() {
-	apiCmd.PersistentFlags().Int("pid", 0, "Process ID of the listening window")
+	apiCmd.PersistentFlags().Int("pid", 0, "Process ID of the host")
 	apiCmd.PersistentFlags().String("client", "", "Client ID to send (default: a fresh one per invocation)")
 	apiEventsCmd.Flags().String("scopes", api.ScopeGlobal, "Comma-separated scopes: global, project, session:<id>, session:*")
 	apiEventsCmd.Flags().String("since", "", "Resume after this cursor")
@@ -82,7 +60,7 @@ func apiClient(cmd *cobra.Command) (*apiclient.Client, api.Endpoint, error) {
 		return nil, api.Endpoint{}, err
 	}
 	if ep.Protocol != api.Protocol {
-		return nil, ep, fmt.Errorf("window %d speaks protocol %d, this binary %d", ep.PID, ep.Protocol, api.Protocol)
+		return nil, ep, fmt.Errorf("host %d speaks protocol %d, this binary %d", ep.PID, ep.Protocol, api.Protocol)
 	}
 	return apiclient.New(ep.Socket, id), ep, nil
 }
@@ -95,7 +73,7 @@ func printJSON(w io.Writer, v any) error {
 
 var apiInfoCmd = &cobra.Command{
 	Use:   "info",
-	Short: "Show the listening window's identity",
+	Short: "Show the host's identity",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		c, _, err := apiClient(cmd)

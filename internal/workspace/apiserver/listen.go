@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"sync"
 	"time"
 
@@ -32,42 +30,16 @@ type Listening struct {
 	srv      *http.Server
 	runFile  string
 	// stopKeeping stops a host's endpoint rewrites and waits for them to
-	// end; nil for a window.
+	// end.
 	stopKeeping func()
 	// states hands state changes to the endpoint rewrites, and kept is
-	// closed once they end; both nil for a window.
+	// closed once they end.
 	states chan api.HostState
 	kept   chan struct{}
 }
 
 // RunDir is where listening instances put their run files.
 func RunDir(dataDir string) string { return filepath.Join(dataDir, "run") }
-
-// Listen binds the server to a socket only the current user can reach and
-// writes its run file. Windows isn't served yet.
-func (s *Server) Listen(dataDir string) (*Listening, error) {
-	pid := os.Getpid()
-	dir := RunDir(dataDir)
-	ln, socket, err := s.bind(dir, strconv.Itoa(pid))
-	if err != nil {
-		return nil, err
-	}
-	info := s.info()
-	ep := api.Endpoint{
-		PID: pid, Socket: socket, WorkingDir: info.Instance.WorkingDir,
-		ChiefSessionIDs: info.Instance.ChiefSessionIDs, BuildID: s.buildID, Protocol: api.Protocol,
-	}
-	runFile := filepath.Join(dir, fmt.Sprintf("%d.json", pid))
-	raw, err := json.Marshal(ep)
-	if err == nil {
-		err = os.WriteFile(runFile, raw, 0o600)
-	}
-	if err != nil {
-		_ = ln.Close()
-		return nil, fmt.Errorf("write run file: %w", err)
-	}
-	return s.serve(ln, ep, runFile), nil
-}
 
 // HostOptions are the host fields ListenHost writes to its endpoint file.
 type HostOptions struct {
@@ -129,11 +101,8 @@ func (s *Server) ListenHost(dataDir string, opts HostOptions) (*Listening, error
 
 // SetState writes a host's state to its endpoint file through the same
 // writer as its live sessions, so neither overwrites the other. It does
-// nothing for a window or once Close has begun.
+// nothing once Close has begun.
 func (l *Listening) SetState(state api.HostState) {
-	if l.states == nil {
-		return
-	}
 	select {
 	case l.states <- state:
 	case <-l.kept:
@@ -232,9 +201,7 @@ func (l *Listening) StopServing() error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		err = l.srv.Close()
 	}
-	if l.stopKeeping != nil {
-		l.stopKeeping()
-	}
+	l.stopKeeping()
 	_ = os.Remove(l.Endpoint.Socket)
 	return err
 }

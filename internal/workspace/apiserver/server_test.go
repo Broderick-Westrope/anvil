@@ -83,7 +83,7 @@ func serveFixture(t *testing.T, f *branchfixture.Fixture, setPeers func(*apiserv
 	}
 	s := apiserver.New(f.Context, f.Workspace, "test-build")
 	setPeers(s)
-	l, err := s.Listen(t.TempDir())
+	l, err := s.ListenHost(t.TempDir(), apiserver.HostOptions{Key: "k1"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = l.Close() })
 	return &harness{f: f, s: s, socket: l.Endpoint.Socket, chiefID: chiefID}
