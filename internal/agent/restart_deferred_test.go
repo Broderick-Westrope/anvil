@@ -492,3 +492,36 @@ func TestAResumeKeepsItsMarkerUntilItsDeferredCallsAreAnswered(t *testing.T) {
 	close(release)
 	require.Eventually(t, func() bool { return !f.Coordinator.IsSessionBusy(sessionID) }, 10*time.Second, 5*time.Millisecond)
 }
+
+func TestADeferredSerialCallWaitsForTheParallelCallsBeforeIt(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithAgents("fixer"))
+	sessionID := newParent(t, f)
+	drainDuring(t, f, sessionID, branchfixture.Response{ToolName: "task", ToolInput: taskInput("fixer", "fix it")})
+	store := restart.NewStore(f.Queries)
+	got := markers(t, f)
+	require.Len(t, got, 1)
+	require.NoError(t, store.DeleteMarker(f.Context, got[0].ID))
+	m := got[0]
+	m.DeferredCalls = append(m.DeferredCalls, restart.DeferredCall{ToolCallID: "todos_after", ToolName: "todos", Input: todosInput})
+	require.NoError(t, store.SaveMarker(f.Context, m))
+	childStarted, release := make(chan struct{}), make(chan struct{})
+	f.Provider.Enqueue(
+		branchfixture.Response{Text: "fixed it", Started: childStarted, Release: release},
+		branchfixture.Response{Text: "parent done"},
+	)
+
+	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
+	<-childStarted
+
+	require.Never(t, func() bool {
+		sess, err := f.Sessions.Get(f.Context, sessionID)
+		require.NoError(t, err)
+		return len(sess.Todos) > 0
+	}, 300*time.Millisecond, 10*time.Millisecond, "the serial call waits for the task call still running")
+	close(release)
+	require.Eventually(t, func() bool {
+		sess, err := f.Sessions.Get(f.Context, sessionID)
+		require.NoError(t, err)
+		return len(sess.Todos) > 0 && !f.Coordinator.IsSessionBusy(sessionID)
+	}, 10*time.Second, 5*time.Millisecond)
+}
