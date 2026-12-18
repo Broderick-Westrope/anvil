@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
@@ -30,6 +31,7 @@ const (
 
 	reloadInProgressMsg = "Reload in progress"
 	reloadPendingMsg    = "Wait for the message to send"
+	hostRestartingMsg   = "Anvil is restarting"
 )
 
 // ReloadRequest asks the caller of the TUI to replace the process with Exe
@@ -56,6 +58,9 @@ type reloadOps struct {
 	preflight  func(ctx context.Context, exe, workDir, dataDir string) (string, error)
 	handoffDir func() string
 	write      func(dir string, h reload.Handoff) (string, error)
+	// clientChanged reports whether the binary at exe isn't the one this
+	// attached window runs.
+	clientChanged func(exe string) bool
 }
 
 func defaultReloadOps() *reloadOps {
@@ -64,9 +69,18 @@ func defaultReloadOps() *reloadOps {
 		preflight:  reload.Preflight,
 		// Must match the directory the replacement's root command loads
 		// handoffs from.
-		handoffDir: func() string { return reload.Dir(config.GlobalDataDir()) },
-		write:      reload.Write,
+		handoffDir:    func() string { return reload.Dir(config.GlobalDataDir()) },
+		write:         reload.Write,
+		clientChanged: clientBinaryChanged,
 	}
+}
+
+// clientBinaryChanged reports whether the binary at exe is another build
+// than this process's, so an attached window follows an install but not
+// a host's worktree build. A binary it can't read hasn't changed.
+func clientBinaryChanged(exe string) bool {
+	id, err := version.FileBuildID(exe)
+	return err == nil && id != version.BuildID()
 }
 
 type (
@@ -88,6 +102,8 @@ type (
 		reopen func()
 		err    error
 	}
+	// hostReloadedMsg reports the host's answer to instance.reload.
+	hostReloadedMsg struct{ err error }
 	// reloadHandoffWrittenMsg reports the handoff write.
 	reloadHandoffWrittenMsg struct {
 		path   string
@@ -240,6 +256,10 @@ func (m *UI) startReloadInstance() tea.Cmd {
 	switch {
 	case m.dialog.ContainsDialog(dialog.PermissionsID):
 		return m.refuseReload(util.ReportWarn("Answer the permission prompt before reloading"))
+	case m.com.Workspace.ReloadsHost():
+		// The host drains its own turns and carries its queue, so neither
+		// a running turn nor a send in flight holds the restart up.
+		return m.checkClientBinary()
 	// A tracked send stays pending for its whole turn, so check for a
 	// busy agent first to report the more useful reason.
 	case m.foregroundTurnRunning():
@@ -267,9 +287,83 @@ func (m *UI) preflightReload() tea.Cmd {
 	}
 }
 
+// checkClientBinary starts a host's restart from an attached window: the
+// host checks its new binary, so this only finds out whether the
+// window's own binary changed too, which it then re-execs onto.
+func (m *UI) checkClientBinary() tea.Cmd {
+	ops := m.reloadOperations()
+	return func() tea.Msg {
+		exe, err := ops.executable()
+		if err != nil || !ops.clientChanged(exe) {
+			return reloadPreflightMsg{}
+		}
+		return reloadPreflightMsg{exe: exe}
+	}
+}
+
+// handleHostReloadChecked confirms a host's restart when it would kill
+// shell jobs, or loses attachments the window's own re-exec drops.
+func (m *UI) handleHostReloadChecked(msg reloadPreflightMsg) tea.Cmd {
+	m.reloadExe = msg.exe
+	losses := dialog.ReloadLosses{
+		Jobs:        jobLabels(m.com.Workspace.RunningJobs()),
+		Attachments: msg.exe != "" && m.attachments.HasContent(),
+	}
+	if len(losses.Jobs) > 0 || losses.Attachments {
+		m.dialog.OpenDialog(dialog.NewReloadConfirm(m.com, "", losses))
+		return nil
+	}
+	return m.confirmReloadInstance()
+}
+
+// restartHost asks the host to restart once nothing is left to confirm.
+func (m *UI) restartHost() tea.Cmd {
+	ws := m.com.Workspace
+	return tea.Sequence(util.ReportInfo("Restarting the host…"), func() tea.Msg {
+		return hostReloadedMsg{err: ws.HostReload(context.Background())}
+	})
+}
+
+// handleHostReloaded follows the host's answer: a refusal ends the reload,
+// and once the host is restarting the window re-execs only if its own
+// binary changed, carrying its draft. A window attached to a window that
+// reloads itself can still re-exec onto its own new binary.
+func (m *UI) handleHostReloaded(msg hostReloadedMsg) tea.Cmd {
+	if !m.reloading {
+		return nil
+	}
+	var wire *api.Error
+	selfReloading := errors.As(msg.err, &wire) && wire.Reason == api.ReasonNotImplemented
+	if msg.err != nil && !selfReloading {
+		reason := msg.err.Error()
+		if wire != nil {
+			reason = wire.Message
+		}
+		return m.refuseReload(reportReloadError("Can't restart", errors.New(reason)))
+	}
+	if m.reloadExe == "" {
+		if selfReloading {
+			return m.refuseReload(util.ReportInfo("The window this one is attached to reloads itself, and this window's binary hasn't changed"))
+		}
+		return m.refuseReload(util.ReportInfo(hostRestartingMsg))
+	}
+	h := reload.Handoff{Draft: m.textarea.Value(), FromVersion: version.Version}
+	if m.hasSession() {
+		h.SessionID = m.session.ID
+	}
+	ops := m.reloadOperations()
+	return func() tea.Msg {
+		path, err := ops.write(ops.handoffDir(), h)
+		return reloadHandoffWrittenMsg{path: path, draft: h.Draft, resume: func() {}, err: err}
+	}
+}
+
 func (m *UI) handleReloadPreflight(msg reloadPreflightMsg) tea.Cmd {
 	if !m.reloading {
 		return nil
+	}
+	if m.com.Workspace.ReloadsHost() {
+		return m.handleHostReloadChecked(msg)
 	}
 	switch {
 	case msg.exeErr != nil:
@@ -373,6 +467,9 @@ func (m *UI) confirmReloadInstance() tea.Cmd {
 	if !m.reloading {
 		return nil
 	}
+	if m.com.Workspace.ReloadsHost() {
+		return m.restartHost()
+	}
 	// A producer started before the freeze may still be running; its
 	// prompt would land in the editor after the draft is saved.
 	if m.pendingSends > 0 {
@@ -433,8 +530,9 @@ func (m *UI) handleReloadHandoffWritten(msg reloadHandoffWrittenMsg) tea.Cmd {
 		return m.refuseReload(reportReloadError(prefix, msg.err))
 	}
 	// A late producer may have put its prompt in the editor while the
-	// handoff was being written.
-	if m.pendingSends > 0 || m.textarea.Value() != msg.draft {
+	// handoff was being written. A host's turn outlives this window, so a
+	// send it waits on doesn't hold the window's re-exec up.
+	if (m.pendingSends > 0 && !m.com.Workspace.ReloadsHost()) || m.textarea.Value() != msg.draft {
 		msg.resume()
 		ops := m.reloadOperations()
 		path := msg.path

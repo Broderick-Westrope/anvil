@@ -109,6 +109,10 @@ func (r *ReloadConfirm) HandleMsg(msg tea.Msg) Action {
 // lines returns the dialog's text, one entry per line.
 func (r *ReloadConfirm) lines() []string {
 	lines := []string{fmt.Sprintf("Reload onto anvil %s?", r.version)}
+	if r.version == "" {
+		// A host checks its own new binary, so its version isn't known here.
+		lines[0] = "Restart Anvil on its new binary?"
+	}
 	if len(r.losses.Jobs) > 0 {
 		lines = append(lines, "", "These background jobs will be stopped:")
 		lines = append(lines, bulletList(r.losses.Jobs)...)

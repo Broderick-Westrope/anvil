@@ -128,9 +128,9 @@ func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 	return nil
 }
 
-// reloadAttached replaces this client with req.Exe. The host owns the
-// workspace and keeps running, so only the client restarts, carrying its
-// draft.
+// reloadAttached replaces this client with req.Exe, carrying its draft,
+// once its own binary changed. The host restarts itself through
+// instance.reload, so the new client attaches to it after its exec.
 func reloadAttached(cmd *cobra.Command, req *ui.ReloadRequest, win *window, workDir string, run attachedRun) error {
 	path, err := draftOnlyHandoff(reload.Dir(config.GlobalDataDir()), req.HandoffPath)
 	if err != nil {

@@ -99,3 +99,11 @@ func TestReloadConfirm_QueueLosses(t *testing.T) {
 		"• shot.png",
 	}, r.lines())
 }
+
+func TestReloadConfirm_AHostRestartNamesNoVersion(t *testing.T) {
+	t.Parallel()
+	s := styles.TokyoNight()
+	r := NewReloadConfirm(&common.Common{Styles: &s}, "", ReloadLosses{Jobs: []string{"dev server"}})
+
+	require.Equal(t, []string{"Restart Anvil on its new binary?", "", "These background jobs will be stopped:", "• dev server"}, r.lines())
+}

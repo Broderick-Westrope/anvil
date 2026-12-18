@@ -57,6 +57,20 @@ type reloadWorkspace struct {
 	queuedBySession map[string][]agent.QueuedItem
 	// chief is what ChiefSessionID returns.
 	chief string
+	// reloadsHost is what ReloadsHost returns; hostReloads counts
+	// HostReload calls, which fail with hostReloadErr.
+	reloadsHost   bool
+	hostReloads   int
+	hostReloadErr error
+}
+
+func (w *reloadWorkspace) ReloadsHost() bool { return w.reloadsHost }
+
+func (w *reloadWorkspace) HostReload(context.Context) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.hostReloads++
+	return w.hostReloadErr
 }
 
 func (w *reloadWorkspace) ChiefSessionID() string { return w.chief }
@@ -194,8 +208,9 @@ func newReloadFixture(t *testing.T) *reloadFixture {
 		preflight: func(context.Context, string, string, string) (string, error) {
 			return "v9.9.9", nil
 		},
-		handoffDir: func() string { return f.dir },
-		write:      reload.Write,
+		handoffDir:    func() string { return f.dir },
+		write:         reload.Write,
+		clientChanged: func(string) bool { return false },
 	}
 	u.features.register(newBackgroundTasksFeature(uiHost{u}, f.ws))
 	f.u = u
@@ -225,7 +240,7 @@ func cmdMsgs(cmd tea.Cmd) []tea.Msg {
 
 func isPumped(msg tea.Msg) bool {
 	switch msg.(type) {
-	case sendDoneMsg, sendMessageMsg, reloadPreflightMsg, reloadPausedMsg, reloadHandoffWrittenMsg:
+	case sendDoneMsg, sendMessageMsg, reloadPreflightMsg, reloadPausedMsg, reloadHandoffWrittenMsg, hostReloadedMsg:
 		return true
 	}
 	return false

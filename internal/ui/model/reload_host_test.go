@@ -1,0 +1,126 @@
+package model
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/reload"
+	"github.com/Broderick-Westrope/anvil/internal/shell"
+	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
+	"github.com/stretchr/testify/require"
+)
+
+// newHostReloadFixture is a reload fixture attached to a host whose own
+// binary hasn't changed, unless clientChanged says so.
+func newHostReloadFixture(t *testing.T) *reloadFixture {
+	t.Helper()
+	f := newReloadFixture(t)
+	f.ws.reloadsHost = true
+	return f
+}
+
+func TestAHostReloadRestartsTheHostWithoutWaitingForItsTurns(t *testing.T) {
+	t.Parallel()
+	f := newHostReloadFixture(t)
+	f.ws.busy = true
+	f.u.pendingSends = 1
+	f.u.textarea.SetValue("unsent draft")
+
+	msgs := f.pump(f.u.startReloadInstance())
+
+	require.Equal(t, 1, f.ws.hostReloads)
+	require.True(t, hasInfo(msgs, hostRestartingMsg), "messages: %v", msgs)
+	require.False(t, hasQuit(msgs), "the client's own binary didn't change, so it stays")
+	require.Equal(t, "unsent draft", f.u.textarea.Value())
+	pauses, _, _ := f.ws.state()
+	require.Zero(t, pauses, "the host drains its own turns")
+	require.Empty(t, f.ws.eventLog(), "background calls aren't interrupted: the host resumes them")
+	f.requireIdle(t)
+}
+
+func TestAHostReloadShowsWhyTheHostRefused(t *testing.T) {
+	t.Parallel()
+	f := newHostReloadFixture(t)
+	f.ws.hostReloadErr = &api.Error{Reason: api.ReasonPreflightFailed, Message: "new binary failed its check: exit status 1"}
+
+	msgs := f.pump(f.u.startReloadInstance())
+
+	require.True(t, hasInfo(msgs, "Can't restart: new binary failed its check: exit status 1"), "messages: %v", msgs)
+	require.False(t, hasQuit(msgs))
+	f.requireIdle(t)
+}
+
+func TestAHostReloadConfirmsTheJobsItKills(t *testing.T) {
+	t.Parallel()
+	f := newHostReloadFixture(t)
+	f.ws.jobs = []shell.JobInfo{{ID: "j1", Description: "dev server"}}
+
+	f.pump(f.u.startReloadInstance())
+	require.True(t, f.u.dialog.ContainsDialog(dialog.ReloadConfirmID))
+	require.Zero(t, f.ws.hostReloads, "nothing restarts before the user confirms")
+
+	f.press(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	require.Equal(t, 1, f.ws.hostReloads)
+	f.requireIdle(t)
+}
+
+func TestAnAttachedWindowReexecsWithItsDraftWhenItsOwnBinaryChanged(t *testing.T) {
+	t.Parallel()
+	f := newHostReloadFixture(t)
+	f.u.reloadOps.clientChanged = func(string) bool { return true }
+	f.u.textarea.SetValue("unsent draft")
+
+	msgs := f.pump(f.u.startReloadInstance())
+
+	require.Equal(t, 1, f.ws.hostReloads)
+	require.True(t, hasQuit(msgs))
+	req := f.u.ReloadRequest()
+	require.NotNil(t, req)
+	require.Equal(t, "/bin/anvil-new", req.Exe)
+	h, err := reload.Load(f.dir, req.HandoffPath)
+	require.NoError(t, err)
+	require.Equal(t, "unsent draft", h.Draft)
+}
+
+func TestAWindowAttachedToAWindowReexecsOnlyItself(t *testing.T) {
+	t.Parallel()
+	f := newHostReloadFixture(t)
+	f.ws.hostReloadErr = &api.Error{Reason: api.ReasonNotImplemented, Message: "only a host restarts through instance.reload"}
+	f.u.reloadOps.clientChanged = func(string) bool { return true }
+
+	msgs := f.pump(f.u.startReloadInstance())
+
+	require.True(t, hasQuit(msgs))
+	require.NotNil(t, f.u.ReloadRequest())
+}
+
+func TestAHostReloadThatCantFindItsOwnBinaryStillRestartsTheHost(t *testing.T) {
+	t.Parallel()
+	f := newHostReloadFixture(t)
+	f.u.reloadOps.executable = func() (string, error) { return "", reload.ErrGoRun }
+	f.u.reloadOps.clientChanged = func(string) bool {
+		t.Error("checked a binary it couldn't find")
+		return true
+	}
+
+	msgs := f.pump(f.u.startReloadInstance())
+
+	require.Equal(t, 1, f.ws.hostReloads)
+	require.False(t, hasQuit(msgs))
+	f.requireIdle(t)
+}
+
+func TestAClientBinaryChangedOnlyWhenTheFileOnDiskIsAnotherBuild(t *testing.T) {
+	t.Parallel()
+	self, err := os.Executable()
+	require.NoError(t, err)
+	other := filepath.Join(t.TempDir(), "anvil")
+	require.NoError(t, os.WriteFile(other, []byte("another build"), 0o700))
+
+	require.False(t, clientBinaryChanged(self), "the running binary is this build")
+	require.True(t, clientBinaryChanged(other))
+	require.False(t, clientBinaryChanged(filepath.Join(t.TempDir(), "gone")), "a binary it can't read hasn't changed")
+}
