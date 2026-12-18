@@ -32,9 +32,12 @@ type Started struct {
 
 // EnsureOptions says which host to find and how to start it.
 type EnsureOptions struct {
-	RunDir  string
-	Key     string
-	Timeout time.Duration
+	RunDir string
+	Key    string
+	// LockPath is the host lock; empty means the plain host lock for Key.
+	// The chief host passes ChiefLock.
+	LockPath string
+	Timeout  time.Duration
 	// Start starts the host process. Ensure calls it at most once, and
 	// only while it holds the start lock for Key.
 	Start func() (Started, error)
@@ -43,7 +46,10 @@ type EnsureOptions struct {
 // Ensure returns the endpoint of the ready host for opts.Key, starting
 // one when no host holds its lock.
 func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
-	if ep, ok := ready(opts.RunDir, opts.Key); ok {
+	if opts.LockPath == "" {
+		opts.LockPath = lockPath(opts.RunDir, opts.Key)
+	}
+	if ep, ok := ready(opts); ok {
 		return ep, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
@@ -57,7 +63,7 @@ func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
 	}
 	defer release()
 
-	if Running(opts.RunDir, opts.Key) {
+	if held(opts.LockPath) {
 		return waitReady(ctx, opts, nil)
 	}
 	started, err := opts.Start()
@@ -82,10 +88,10 @@ func waitReady(ctx context.Context, opts EnsureOptions, started *Started) (api.E
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	for {
-		if ep, ok := ready(opts.RunDir, opts.Key); ok {
+		if ep, ok := ready(opts); ok {
 			return ep, nil
 		}
-		if started == nil && !Running(opts.RunDir, opts.Key) {
+		if started == nil && !held(opts.LockPath) {
 			return api.Endpoint{}, ErrStartFailed
 		}
 		select {
@@ -100,11 +106,11 @@ func waitReady(ctx context.Context, opts EnsureOptions, started *Started) (api.E
 
 // ready returns the endpoint of a host that holds its lock and says it is
 // ready.
-func ready(runDir, key string) (api.Endpoint, bool) {
-	if !Running(runDir, key) {
+func ready(opts EnsureOptions) (api.Endpoint, bool) {
+	if !held(opts.LockPath) {
 		return api.Endpoint{}, false
 	}
-	ep, err := ReadEndpoint(runDir, key)
+	ep, err := ReadEndpoint(opts.RunDir, opts.Key)
 	if err != nil || ep.State != api.HostReady {
 		return api.Endpoint{}, false
 	}

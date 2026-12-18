@@ -27,6 +27,13 @@ func Key(executable, dataDir, dir string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// ChiefLock is the chief lease in the global data dir. It is the chief
+// host's host lock, so an old standalone chief and a chief host exclude
+// each other.
+func ChiefLock(dataDir string) string {
+	return filepath.Join(dataDir, "locks", "chief.lock")
+}
+
 func lockPath(runDir, key string) string {
 	return filepath.Join(runDir, "host-"+key+".lock")
 }
@@ -45,7 +52,11 @@ func Claim(runDir, key string) (func(), error) {
 
 // Running reports whether some process holds the host lock for key.
 func Running(runDir, key string) bool {
-	release, err := lock.TryFile(lockPath(runDir, key))
+	return held(lockPath(runDir, key))
+}
+
+func held(path string) bool {
+	release, err := lock.TryFile(path)
 	if err != nil {
 		return errors.Is(err, lock.ErrContended)
 	}
