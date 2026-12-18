@@ -49,6 +49,9 @@ type CallResponse struct {
 type Error struct {
 	Reason  string `json:"reason"`
 	Message string `json:"message"`
+	// Endpoint is where to go instead, set with wrong_host when the
+	// process that claimed the session is a host.
+	Endpoint *Endpoint `json:"endpoint,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Reason + ": " + e.Message }
@@ -81,6 +84,8 @@ const (
 	ReasonSteerReadOnly      = "steer_read_only"
 	ReasonNotOwner           = "not_owner"
 	ReasonChiefWindow        = "chief_window"
+	ReasonRestarting         = "restarting"
+	ReasonWrongHost          = "wrong_host"
 )
 
 // Info is the body of GET /v1/info.
@@ -155,6 +160,13 @@ type Endpoint struct {
 	Executable string    `json:"executable,omitempty"`
 	StartToken int64     `json:"start_token,omitempty"`
 	State      HostState `json:"state,omitempty"`
+	// DirID is the working directory's identity (device and inode), opaque
+	// to clients, so a removed and recreated directory doesn't match.
+	DirID string `json:"dir_id,omitempty"`
+	// SessionIDs are the sessions with live state in the host now.
+	SessionIDs []string `json:"session_ids,omitempty"`
+	// EnvDigest hashes the environment the host started with.
+	EnvDigest string `json:"env_digest,omitempty"`
 }
 
 // HostState is where a host is in its life.

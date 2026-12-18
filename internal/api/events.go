@@ -44,6 +44,10 @@ type PermissionRequest struct {
 	BouncerNote   string          `json:"bouncer_note,omitempty"`
 	Bouncer       json.RawMessage `json:"bouncer,omitempty"`
 	Review        json.RawMessage `json:"review,omitempty"`
+	// RootSessionID is the root of SessionID's tree, which holds the
+	// prompt's slot, and Audience the clients it is addressed to.
+	RootSessionID string   `json:"root_session_id,omitempty"`
+	Audience      Audience `json:"audience,omitzero"`
 }
 
 // PermissionResolved reports how a prompt for a tool call ended.
@@ -256,6 +260,8 @@ type Notification struct {
 	Error        string `json:"error,omitempty"`
 	Detail       string `json:"detail,omitempty"`
 	WaitMillis   int64  `json:"wait_ms,omitempty"`
+	// Audience is the clients it is addressed to, as a prompt's.
+	Audience Audience `json:"audience,omitzero"`
 }
 
 // MCPChanged reports an MCP server's state or lists changing.
@@ -401,6 +407,22 @@ type InstanceState struct {
 	// Draining is true while a restart drains the process.
 	Draining bool   `json:"draining"`
 	BuildID  string `json:"build_id"`
+	// UpdateAvailable is a newer release to install, and UpdateReady a
+	// newer installed binary waiting for the process to restart.
+	UpdateAvailable *UpdateAvailable `json:"update_available,omitempty"`
+	UpdateReady     *UpdateReady     `json:"update_ready,omitempty"`
+}
+
+// UpdateAvailable is a newer Anvil release.
+type UpdateAvailable struct {
+	Version string `json:"version"`
+}
+
+// UpdateReady is an installed binary newer than the running one: its
+// build and the shell jobs a restart onto it would kill.
+type UpdateReady struct {
+	BuildID string `json:"build_id"`
+	Jobs    []Job  `json:"jobs"`
 }
 
 // EventTurnStarted is the type of a TurnStarted event.
