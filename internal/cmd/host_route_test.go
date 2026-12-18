@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"testing"
 
@@ -115,4 +116,53 @@ func TestAClientOfALeadOrTheChiefAttachesToTheChiefHost(t *testing.T) {
 			require.Equal(t, "Session "+sessionID+" runs in the chief host; attaching there.\n", out.String())
 		})
 	}
+}
+
+func TestAClientOfASessionNoHostHoldsAttachesToItsDirectorysHost(t *testing.T) {
+	skipWithoutHosts(t)
+	tests := map[string]struct {
+		// clientInSessionDir is anvil --session X --there, which has
+		// changed to the session's directory before choosing.
+		clientInSessionDir bool
+	}{
+		"from another directory":   {},
+		"with --there, in its own": {clientInSessionDir: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
+			sessionDir := hostDirOf(t, t.TempDir())
+			cwd := hostDirOf(t, t.TempDir())
+			if tc.clientInSessionDir {
+				cwd = sessionDir
+			}
+			sess := storeSession(t, sessionDir)
+			readyHost(t, api.Endpoint{Key: "holder", PID: 43, Socket: "/holder", WorkingDir: "/elsewhere", SessionIDs: []string{"other"}})
+			want := readyHost(t, api.Endpoint{Key: plainHostKey(t, cwd), PID: 42, Socket: "/plain", WorkingDir: cwd})
+			var out bytes.Buffer
+
+			host, err := chooseClientHost(t.Context(), &out, clientBase(t, cwd), sess.ID)
+
+			require.NoError(t, err)
+			require.Equal(t, want.Key, host.key)
+			ep, err := host.first(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, want, ep)
+			require.Empty(t, out.String())
+		})
+	}
+}
+
+func TestAClientWithoutASessionAttachesToItsDirectorysHost(t *testing.T) {
+	skipWithoutHosts(t)
+	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
+	cwd := hostDirOf(t, t.TempDir())
+	want := readyHost(t, api.Endpoint{Key: plainHostKey(t, cwd), PID: 42, Socket: "/plain", WorkingDir: cwd})
+
+	host, err := chooseClientHost(t.Context(), io.Discard, clientBase(t, cwd), "")
+
+	require.NoError(t, err)
+	ep, err := host.again(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, want, ep)
 }
