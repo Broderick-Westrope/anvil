@@ -27,6 +27,9 @@ type hostSpawn struct {
 	dataDir    string
 	debug      bool
 	environ    []string
+	// chief, when set, starts the chief host, and dir is only where it
+	// starts.
+	chief *chiefSpawn
 }
 
 // hostEnvDrop lists the variables a host must not inherit from the client
@@ -36,6 +39,9 @@ var hostEnvDrop = []string{"HERDR_", "ANVIL_RELOAD_", "ANVIL_ROOT_SESSION_ID=", 
 // hostCommand builds the `anvil serve` command a client starts.
 func hostCommand(spawn hostSpawn) *exec.Cmd {
 	args := []string{"serve", "--cwd", spawn.dir}
+	if spawn.chief != nil {
+		args = spawn.chief.serveArgs()
+	}
 	if spawn.dataDir != "" {
 		args = append(args, "--data-dir", spawn.dataDir)
 	}

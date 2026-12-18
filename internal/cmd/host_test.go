@@ -43,6 +43,17 @@ func TestAHostStartsAsServeInItsDirectory(t *testing.T) {
 			spawn: hostSpawn{executable: "/bin/anvil", dir: "/work/repo", dataDir: "/d", debug: true},
 			want:  []string{"/bin/anvil", "serve", "--cwd", "/work/repo", "--data-dir", "/d", "--debug"},
 		},
+		"chief": {
+			spawn: hostSpawn{executable: "/bin/anvil", dir: "/work/repo", dataDir: "/d", chief: &chiefSpawn{}},
+			want:  []string{"/bin/anvil", "serve", "--chief", "--data-dir", "/d"},
+		},
+		"fresh chief moved from a herdr pane": {
+			spawn: hostSpawn{
+				executable: "/bin/anvil", dir: "/work/repo",
+				chief: &chiefSpawn{fresh: true, moveTo: "/work/new", herdrPane: "w1:p2"},
+			},
+			want: []string{"/bin/anvil", "serve", "--chief", "--fresh", "--cwd", "/work/new", "--herdr-pane", "w1:p2"},
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
