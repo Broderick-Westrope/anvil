@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -34,6 +35,7 @@ func (w *Workspace) SetComposerState(sessionID string, open, hasDraft, navigatin
 	defer w.claims.mu.Unlock()
 	w.claims.presence = map[string]any{
 		"session_id": sessionID, "open": open, "has_draft": hasDraft, "navigating": navigating,
+		"herdr_tab_id": os.Getenv("HERDR_TAB_ID"), "herdr_pane_id": os.Getenv("HERDR_PANE_ID"),
 	}
 	_ = w.read("client.presence", w.claims.presence, nil)
 }
