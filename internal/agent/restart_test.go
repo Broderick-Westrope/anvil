@@ -451,3 +451,25 @@ func TestAPromptRacingTheEndOfADrainIsCarriedOrRefused(t *testing.T) {
 	require.Equal(t, sent, n+len(prompts), "every prompt is carried or refused")
 	require.Empty(t, c.QueuedItems(sess.ID), "nothing waits in a host about to exec")
 }
+
+func TestAResumeThatFailsBeforeItContinuesKeepsItsMarker(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	ran := make(chan struct{})
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		close(ran)
+		return nil, errors.New("provider down")
+	}))
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: c.restarts.self, SessionID: sess.ID, TurnID: "e1.t1"}))
+
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	<-ran
+	require.Eventually(t, func() bool { return !c.IsSessionBusy(sess.ID) }, 5*time.Second, time.Millisecond)
+	markers, err := store.Markers(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	require.Len(t, markers, 1, "the next start tries again")
+	require.Equal(t, 1, markers[0].Attempts)
+}

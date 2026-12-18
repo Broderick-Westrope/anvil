@@ -555,7 +555,10 @@ func (c *coordinator) resumeSubmission(m restart.Marker) submission {
 		resumes:           m.TurnID,
 		run: func(ctx context.Context) (*fantasy.AgentResult, error) {
 			result, err := c.resumeOwned(ctx, m)
-			c.restarts.spend(ctx, m)
+			// A drain that stops it again leaves a newer marker in its place.
+			if err == nil || errors.Is(err, ErrRestarting) {
+				c.restarts.spend(ctx, m)
+			}
 			c.reportFailure(ctx, m.SessionID, err)
 			return result, err
 		},
