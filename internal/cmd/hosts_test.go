@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"os"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
@@ -12,6 +15,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -148,4 +152,36 @@ func TestHostsEnsureSessionByHashPrefixGoesToTheHostHoldingIt(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, want, decodeEndpoint(t, out))
+}
+
+func TestHostsListsRunningHostsWithTheirState(t *testing.T) {
+	skipWithoutHosts(t)
+	f := branchfixture.New(t)
+	dataDir := config.GlobalDataDir()
+	runDir := apiserver.RunDir(dataDir)
+	release, err := hosts.Claim(runDir, "k1")
+	require.NoError(t, err)
+	t.Cleanup(release)
+	l, err := apiserver.New(f.Context, f.Workspace, "build-7").ListenHost(dataDir, apiserver.HostOptions{Key: "k1", Executable: "/bin/anvil"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "gone", PID: 9, WorkingDir: "/gone", State: api.HostReady}))
+
+	out, err := runHostsCommand(t, hostsCmd)
+
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	require.Len(t, lines, 2, out)
+	require.Equal(t, []string{"KEY", "PID", "STATE", "BUILD", "BUSY", "QUEUED", "JOBS", "DIRECTORY"}, strings.Fields(lines[0]))
+	require.Equal(t, []string{"k1", strconv.Itoa(os.Getpid()), "ready", "build-7", "no", "0", "0", l.Endpoint.WorkingDir}, strings.Fields(lines[1]))
+}
+
+func TestHostsWithNoneRunningSaysSo(t *testing.T) {
+	skipWithoutHosts(t)
+	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
+
+	out, err := runHostsCommand(t, hostsCmd)
+
+	require.NoError(t, err)
+	require.Equal(t, "No Anvil hosts are running.\n", out)
 }

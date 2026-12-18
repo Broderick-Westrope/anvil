@@ -2,14 +2,19 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
+	"text/tabwriter"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
@@ -21,6 +26,59 @@ var hostsCmd = &cobra.Command{
 	Long: `List the headless hosts that run each directory's sessions: one per
 directory per executable, started by a bare anvil when ANVIL_HOSTS=1.`,
 	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		running, err := hosts.List(apiserver.RunDir(config.GlobalDataDir()))
+		if err != nil {
+			return err
+		}
+		if len(running) == 0 {
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), "No Anvil hosts are running.")
+			return err
+		}
+		w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "KEY\tPID\tSTATE\tBUILD\tBUSY\tQUEUED\tJOBS\tDIRECTORY")
+		for _, ep := range running {
+			busy, queued, jobs := hostActivity(cmd.Context(), ep)
+			fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", ep.Key, ep.PID, ep.State, ep.BuildID, busy, queued, jobs, ep.WorkingDir)
+		}
+		return w.Flush()
+	},
+}
+
+// hostActivityTimeout bounds how long listing waits on one host.
+const hostActivityTimeout = 2 * time.Second
+
+// hostActivity asks ep's host whether it is busy, how many prompts it has
+// queued and how many shell jobs it runs, with "?" for what it can't say.
+func hostActivity(ctx context.Context, ep api.Endpoint) (busy, queued, jobs string) {
+	busy, queued, jobs = "?", "?", "?"
+	ctx, cancel := context.WithTimeout(ctx, hostActivityTimeout)
+	defer cancel()
+	c := apiclient.New(ep.Socket, apiclient.NewID("hosts"))
+	var state api.InstanceState
+	if _, err := c.Call(ctx, "instance.get", nil, &state); err == nil {
+		busy = "no"
+		if state.Busy {
+			busy = "yes"
+		}
+		queued = strconv.Itoa(state.QueuedTotal)
+	}
+	errSnapshot := errors.New("snapshot read")
+	_ = c.Events(ctx, []string{api.ScopeProject}, "", func(ev api.Event) error {
+		var snap api.Snapshot
+		if ev.Type != api.EventSnapshot || json.Unmarshal(ev.Data, &snap) != nil {
+			return errSnapshot
+		}
+		running := 0
+		for _, job := range snap.Scopes[api.ScopeProject].Jobs {
+			if !job.Done && !job.Removed {
+				running++
+			}
+		}
+		jobs = strconv.Itoa(running)
+		return errSnapshot
+	})
+	return busy, queued, jobs
 }
 
 var hostsEnsureCmd = &cobra.Command{
