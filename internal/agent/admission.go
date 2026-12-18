@@ -142,8 +142,8 @@ type admission struct {
 	// dirCheck, when set, refuses work while it fails (WithDirCheck).
 	dirCheck func() error
 	mu       sync.Mutex
-	owners map[string]*submissionOwner
-	queues map[string][]submission
+	owners   map[string]*submissionOwner
+	queues   map[string][]submission
 	// held counts the active holds on each session. While a session is
 	// held, no new run starts in it; submissions queue instead.
 	held map[string]int

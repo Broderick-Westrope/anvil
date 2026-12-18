@@ -51,11 +51,11 @@ type Server struct {
 	derived     *derived
 	// onStop asks the host to stop; nil in a window. ListenHost sets it
 	// before serving.
-	onStop func()
-	changes     *leadChanges
-	creators    creators
-	holds       holds
-	prompts     *prompts
+	onStop   func()
+	changes  *leadChanges
+	creators creators
+	holds    holds
+	prompts  *prompts
 	// liveChanged says liveSessions may have changed; capacity 1,
 	// non-blocking sends.
 	liveChanged chan struct{}

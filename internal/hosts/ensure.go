@@ -35,8 +35,8 @@ type Started struct {
 
 // EnsureOptions says which host to find and how to start it.
 type EnsureOptions struct {
-	RunDir  string
-	Key     string
+	RunDir string
+	Key    string
 	// Dir, when set, is the host's directory: Ensure fails with
 	// ErrDirGone when it doesn't exist, or isn't the directory a running
 	// host started in.

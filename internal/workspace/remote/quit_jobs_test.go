@@ -23,7 +23,7 @@ func TestTheLastWindowIsAskedAboutTheHostsRunningJobs(t *testing.T) {
 		clients int
 		want    []string
 	}{
-		"the last window":    {clients: 1, want: []string{"1"}},
+		"the last window":     {clients: 1, want: []string{"1"}},
 		"another is attached": {clients: 2},
 	}
 	for name, tc := range tests {
