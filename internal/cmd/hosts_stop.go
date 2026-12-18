@@ -1,0 +1,105 @@
+package cmd
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
+	"github.com/spf13/cobra"
+)
+
+var hostsStopCmd = &cobra.Command{
+	Use:   "stop <key|dir>",
+	Short: "Stop a running Anvil host",
+	Long: `Stop the host with this key, or the plain host for this directory, as an
+idle host stops: it lets turns finish their step, keeps queued prompts and
+stopped turns for the next host of its directory, and kills its shell
+jobs, which it lists first.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runHostsStopWith(cmd, args, func(socket string) hostCaller {
+			return apiclient.New(socket, apiclient.NewID("hosts"))
+		})
+	},
+}
+
+// hostCaller calls a host's methods: the host is another process.
+type hostCaller interface {
+	Call(ctx context.Context, method string, params, result any) (string, error)
+}
+
+func runHostsStopWith(cmd *cobra.Command, args []string, dial func(socket string) hostCaller) error {
+	ep, err := findHost(args[0])
+	if err != nil {
+		return err
+	}
+	c := dial(ep.Socket)
+	var preview api.ReloadPreview
+	if _, err := c.Call(cmd.Context(), "instance.reload_preview", nil, &preview); err != nil {
+		return fmt.Errorf("ask the host for %s which jobs it runs: %w", ep.WorkingDir, err)
+	}
+	out := cmd.OutOrStdout()
+	if len(preview.JobsToKill) == 0 {
+		fmt.Fprintf(out, "The host for %s runs no shell jobs.\n", ep.WorkingDir)
+	} else {
+		fmt.Fprintf(out, "Stopping the host for %s kills these shell jobs:\n", ep.WorkingDir)
+		for _, job := range preview.JobsToKill {
+			fmt.Fprintf(out, "  %s  %s\n", job.ID, job.Command)
+		}
+	}
+	if yes, _ := cmd.Flags().GetBool("yes"); !yes && !confirm(cmd.InOrStdin(), out, "Stop it? [y/N] ") {
+		_, err := fmt.Fprintln(out, "Left the host running.")
+		return err
+	}
+	if _, err := c.Call(cmd.Context(), "instance.stop", map[string]bool{"confirmed": true}, nil); err != nil {
+		return fmt.Errorf("stop the host for %s: %w", ep.WorkingDir, err)
+	}
+	_, err = fmt.Fprintf(out, "The host for %s is stopping.\n", ep.WorkingDir)
+	return err
+}
+
+func init() {
+	hostsStopCmd.Flags().BoolP("yes", "y", false, "Stop without asking")
+	hostsCmd.AddCommand(hostsStopCmd)
+}
+
+// findHost returns the running host whose key is target, or else the
+// plain host for the directory target names.
+func findHost(target string) (api.Endpoint, error) {
+	running, err := hosts.List(apiserver.RunDir(config.GlobalDataDir()))
+	if err != nil {
+		return api.Endpoint{}, err
+	}
+	for _, ep := range running {
+		if ep.Key == target {
+			return ep, nil
+		}
+	}
+	dir, err := hostDir(target)
+	if err != nil {
+		return api.Endpoint{}, err
+	}
+	for _, ep := range running {
+		if ep.Key != hosts.ChiefKey && ep.WorkingDir == dir {
+			return ep, nil
+		}
+	}
+	return api.Endpoint{}, errors.New("no Anvil host runs for " + dir + "; anvil hosts lists the running ones")
+}
+
+// confirm asks question on out and reports whether the answer read from in
+// is yes.
+func confirm(in io.Reader, out io.Writer, question string) bool {
+	fmt.Fprint(out, question)
+	answer, _ := bufio.NewReader(in).ReadString('\n')
+	answer = strings.ToLower(strings.TrimSpace(answer))
+	return answer == "y" || answer == "yes"
+}

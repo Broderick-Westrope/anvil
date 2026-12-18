@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"runtime"
@@ -254,4 +256,97 @@ func TestHostsEnsureRefusesAHostWhoseDirectoryWasReplaced(t *testing.T) {
 	_, err := runHostsCommand(t, hostsEnsureCmd, "--cwd", dir)
 
 	require.ErrorIs(t, err, hosts.ErrDirGone)
+}
+
+// fakeHostCalls answers the calls anvil hosts stop makes, as a host running
+// jobs would, and records the stops it is asked for.
+type fakeHostCalls struct {
+	jobs    []api.Job
+	stopped []map[string]bool
+}
+
+func (h *fakeHostCalls) Call(_ context.Context, method string, params, result any) (string, error) {
+	switch method {
+	case "instance.reload_preview":
+		*result.(*api.ReloadPreview) = api.ReloadPreview{JobsToKill: h.jobs}
+	case "instance.stop":
+		h.stopped = append(h.stopped, params.(map[string]bool))
+	default:
+		return "", fmt.Errorf("unexpected call %s", method)
+	}
+	return "", nil
+}
+
+// stoppableHost stands in for a running host k1 for dir and returns the
+// calls it hears.
+func stoppableHost(t *testing.T, dir string, jobs ...api.Job) (*fakeHostCalls, func(string) hostCaller) {
+	t.Helper()
+	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
+	ep := readyHost(t, api.Endpoint{Key: "k1", PID: 42, Socket: "/k1.sock", WorkingDir: dir})
+	calls := &fakeHostCalls{jobs: jobs}
+	return calls, func(socket string) hostCaller {
+		require.Equal(t, ep.Socket, socket)
+		return calls
+	}
+}
+
+// runHostsStop runs anvil hosts stop with answer on stdin against dial.
+func runHostsStop(t *testing.T, dial func(string) hostCaller, answer string, args ...string) (string, error) {
+	t.Helper()
+	cmd := &cobra.Command{Use: hostsStopCmd.Use, Args: hostsStopCmd.Args, SilenceUsage: true, SilenceErrors: true}
+	cmd.RunE = func(cmd *cobra.Command, args []string) error { return runHostsStopWith(cmd, args, dial) }
+	cmd.Flags().Bool("yes", false, "")
+	var out bytes.Buffer
+	cmd.SetIn(strings.NewReader(answer))
+	cmd.SetOut(&out)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs(args)
+	err := cmd.ExecuteContext(t.Context())
+	return out.String(), err
+}
+
+func TestHostsStopListsTheJobsItWillKillAndStopsTheHostOnYes(t *testing.T) {
+	skipWithoutHosts(t)
+	dir := hostDirOf(t, t.TempDir())
+	calls, dial := stoppableHost(t, dir, api.Job{ID: "J7", Command: "npm run dev"})
+
+	out, err := runHostsStop(t, dial, "y\n", dir)
+
+	require.NoError(t, err)
+	require.Contains(t, out, "J7  npm run dev")
+	require.Equal(t, []map[string]bool{{"confirmed": true}}, calls.stopped)
+}
+
+func TestHostsStopLeavesTheHostRunningUnlessToldYes(t *testing.T) {
+	skipWithoutHosts(t)
+	dir := hostDirOf(t, t.TempDir())
+	calls, dial := stoppableHost(t, dir)
+
+	out, err := runHostsStop(t, dial, "\n", "k1")
+
+	require.NoError(t, err)
+	require.Contains(t, out, "Left the host running")
+	require.Empty(t, calls.stopped)
+}
+
+func TestHostsStopWithYesDoesNotAsk(t *testing.T) {
+	skipWithoutHosts(t)
+	dir := hostDirOf(t, t.TempDir())
+	calls, dial := stoppableHost(t, dir)
+
+	out, err := runHostsStop(t, dial, "", "--yes", dir)
+
+	require.NoError(t, err)
+	require.NotContains(t, out, "[y/N]")
+	require.Len(t, calls.stopped, 1)
+}
+
+func TestHostsStopSaysWhenNoHostRunsThere(t *testing.T) {
+	skipWithoutHosts(t)
+	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
+	dir := hostDirOf(t, t.TempDir())
+
+	_, err := runHostsStop(t, func(string) hostCaller { return &fakeHostCalls{} }, "", "--yes", dir)
+
+	require.ErrorContains(t, err, "no Anvil host runs for "+dir)
 }
