@@ -69,6 +69,9 @@ type submission struct {
 	id string
 	// input is what the user submitted, handed back when they edit it.
 	input QueuedInput
+	// turnID identifies the turn for the turn observer; work run in place
+	// under the session's owner has none.
+	turnID string
 }
 
 // isUserPrompt reports whether job is one of the user's own prompts: what
@@ -76,6 +79,38 @@ type submission struct {
 // work (compaction) never queues, so it isn't one either.
 func (job submission) isUserPrompt() bool {
 	return !job.silent && !job.continuation && !job.wake && !job.exclusive && !isAwaitedTurn(job)
+}
+
+// TurnEvent reports a turn starting to run, with Started set, or ending:
+// its run returned, with Err set when it failed or was cancelled, or, with
+// Dropped set, its queued item left the queue without running for Reason.
+// Each turn has exactly one end, after its start if it ran.
+type TurnEvent struct {
+	SessionID string
+	TurnID    string
+	// Started marks a turn starting to run; otherwise the event is its
+	// end, or with Dropped its leaving the queue without running.
+	Started bool
+	Err     error
+	Dropped bool
+	Reason  string
+}
+
+// Reasons a queued turn left the queue without running.
+const (
+	DropRemoved   = "removed"
+	DropEdited    = "edited"
+	DropCleared   = "cleared"
+	DropCancelled = "cancelled"
+	DropForgotten = "forgotten"
+	DropWithdrawn = "withdrawn"
+)
+
+// TurnTicket is how a submission was admitted: its turn ID, and whether
+// it queued rather than starting straight away.
+type TurnTicket struct {
+	TurnID string
+	Queued bool
 }
 
 type submissionResult struct {
@@ -114,6 +149,27 @@ type admission struct {
 	// busyMu keeps them in order across flushes.
 	busyChanges []SessionBusyChanged
 	busyMu      sync.Mutex
+	// onQueue hears that a session's queued prompts, their order, its
+	// pause, its dialog hold or its open edits changed, after the change
+	// and never under mu. It is guarded by mu and may be nil.
+	onQueue func(sessionID string)
+	// onTurn hears each turn start and end, or its queued item leave
+	// without running, after the change and never under mu. It is
+	// guarded by mu and may be nil.
+	onTurn   func(TurnEvent)
+	nextTurn int
+	// notes are the changes onQueue and onTurn haven't heard yet, in the
+	// order they happened, guarded by mu; notesMu keeps them in order
+	// across flushes.
+	notes   []admissionNote
+	notesMu sync.Mutex
+}
+
+// admissionNote is a change for flushNotes: a turn event when turn is
+// set, otherwise a change to sessionID's queue.
+type admissionNote struct {
+	sessionID string
+	turn      *TurnEvent
 }
 
 func newAdmission(ctx context.Context) *admission {
@@ -147,9 +203,6 @@ func (a *admission) noteBusy(id string, busy bool) {
 // flushBusy tells onBusy the changes queued so far. The caller must not
 // hold a.mu.
 func (a *admission) flushBusy() {
-	if a.onBusy == nil {
-		return
-	}
 	a.busyMu.Lock()
 	defer a.busyMu.Unlock()
 	a.mu.Lock()
@@ -159,6 +212,83 @@ func (a *admission) flushBusy() {
 	for _, change := range changes {
 		a.onBusy(change.SessionID, change.Busy)
 	}
+}
+
+// setQueueObserver sets onQueue; nil stops it.
+func (a *admission) setQueueObserver(fn func(sessionID string)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.onQueue = fn
+}
+
+func (a *admission) setBusyObserver(fn func(id string, busy bool)) {
+	a.busyMu.Lock()
+	defer a.busyMu.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.onBusy = fn
+}
+
+// setTurnObserver sets onTurn; nil stops it.
+func (a *admission) setTurnObserver(fn func(TurnEvent)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.onTurn = fn
+}
+
+// noteQueue queues a change to id's queue for flushNotes. The caller
+// holds a.mu.
+func (a *admission) noteQueue(id string) {
+	if a.onQueue == nil {
+		return
+	}
+	if n := len(a.notes); n > 0 && a.notes[n-1].turn == nil && a.notes[n-1].sessionID == id {
+		return
+	}
+	a.notes = append(a.notes, admissionNote{sessionID: id})
+}
+
+// noteTurn queues a turn event for flushNotes. Work admitted without a
+// turn ID has no events. The caller holds a.mu.
+func (a *admission) noteTurn(event TurnEvent) {
+	if a.onTurn == nil || event.TurnID == "" {
+		return
+	}
+	a.notes = append(a.notes, admissionNote{sessionID: event.SessionID, turn: &event})
+}
+
+// noteDropped notes a turn event for each of jobs, queued on id, which
+// left the queue without running for reason. The caller holds a.mu.
+func (a *admission) noteDropped(id string, reason string, jobs ...submission) {
+	for _, job := range jobs {
+		a.noteTurn(TurnEvent{SessionID: id, TurnID: job.turnID, Dropped: true, Reason: reason})
+	}
+}
+
+// flushNotes tells onQueue and onTurn the changes queued so far. The
+// caller must not hold a.mu.
+func (a *admission) flushNotes() {
+	a.notesMu.Lock()
+	defer a.notesMu.Unlock()
+	a.mu.Lock()
+	onQueue, onTurn, notes := a.onQueue, a.onTurn, a.notes
+	a.notes = nil
+	a.mu.Unlock()
+	for _, note := range notes {
+		switch {
+		case note.turn != nil && onTurn != nil:
+			onTurn(*note.turn)
+		case note.turn == nil && onQueue != nil:
+			onQueue(note.sessionID)
+		}
+	}
+}
+
+// flush tells onBusy, onQueue and onTurn the changes queued so far. The
+// caller must not hold a.mu.
+func (a *admission) flush() {
+	a.flushBusy()
+	a.flushNotes()
 }
 
 // claimFor claims the session for a queued job, under the job's own
@@ -202,6 +332,7 @@ func (a *admission) submitAwait(ctx context.Context, id string, job submission) 
 	a.enqueue(id, job)
 	next, owner := a.startable(id)
 	a.mu.Unlock()
+	a.flushNotes()
 	if owner != nil {
 		a.start(owner, next)
 	}
@@ -253,11 +384,14 @@ func (a *admission) reportUnwatched(owner *submissionOwner, job submission, err 
 
 // withdraw removes a still-queued awaited submission.
 func (a *admission) withdraw(id string, done chan<- submissionResult) bool {
+	defer a.flushNotes()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for i, job := range a.queues[id] {
 		if job.done == done {
 			a.queues[id] = append(a.queues[id][:i:i], a.queues[id][i+1:]...)
+			a.noteQueue(id)
+			a.noteDropped(id, DropWithdrawn, job)
 			return true
 		}
 	}
@@ -269,6 +403,7 @@ func (a *admission) withdraw(id string, done chan<- submissionResult) bool {
 // awaited, the continuation runs next and its submitter gets the
 // continuation's result instead.
 func (a *admission) continueWith(ctx context.Context, id string, job submission) {
+	defer a.flushNotes()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if ctx.Err() != nil {
@@ -277,6 +412,7 @@ func (a *admission) continueWith(ctx context.Context, id string, job submission)
 		return
 	}
 	job.continuation = true
+	job.turnID = a.newTurnID()
 	owner, ok := ctx.Value(ownerKey{}).(*submissionOwner)
 	if ok && owner != nil && owner.sessionID == id {
 		owner.continued = true
@@ -284,11 +420,13 @@ func (a *admission) continueWith(ctx context.Context, id string, job submission)
 	}
 	if !ok || owner == nil || owner.sessionID != id || owner.done == nil {
 		a.queues[id] = append(a.queues[id], job)
+		a.noteQueue(id)
 		return
 	}
 	job.done, job.ctx = owner.done, owner.parent
 	owner.done = nil
 	a.queues[id] = append([]submission{job}, a.queues[id]...)
+	a.noteQueue(id)
 }
 
 // ownsWithNothingWaiting reports whether ctx's run owns the session, isn't
@@ -313,12 +451,48 @@ func (a *admission) submit(ctx context.Context, id string, job submission) (*fan
 		}
 		return job.run(ctx)
 	}
+	adm, err := a.admitLocked(ctx, id, job)
+	if err != nil || adm.owner == nil {
+		return nil, err
+	}
+	return a.execute(adm.owner, adm.next)
+}
+
+// submitDetached admits job as submit does, but returns at once: a job
+// that starts now runs on its own goroutine, and its failure is reported
+// as unwatched work's is. It never runs in place under ctx's owner.
+func (a *admission) submitDetached(ctx context.Context, id string, job submission) (TurnTicket, error) {
+	a.mu.Lock()
+	adm, err := a.admitLocked(ctx, id, job)
+	if err != nil {
+		return TurnTicket{}, err
+	}
+	if adm.owner != nil {
+		a.start(adm.owner, adm.next)
+	}
+	return TurnTicket{TurnID: adm.turnID, Queued: adm.next.turnID != adm.turnID}, nil
+}
+
+// admitted is what admitLocked decided: the submitted job's turn ID, and
+// the job to run now with its claimed owner, if any. That job is the
+// submitted one unless earlier queued work was due first.
+type admitted struct {
+	turnID string
+	next   submission
+	owner  *submissionOwner
+}
+
+// admitLocked queues job on id or claims id to run it, then unlocks a.mu,
+// which the caller holds, and tells the observers what changed. The
+// caller executes the returned job when the owner is set.
+func (a *admission) admitLocked(ctx context.Context, id string, job submission) (admitted, error) {
 	if err := ctx.Err(); err != nil {
 		if job.input.EndsEdit {
 			a.endEditLocked(id)
 		}
 		a.mu.Unlock()
-		return nil, err
+		a.flushNotes()
+		return admitted{}, err
 	}
 	// Sending an edited prompt ends its edit once the prompt has either
 	// queued, which keeps the pause, or been claimed to run, which lifts
@@ -330,55 +504,70 @@ func (a *admission) submit(ctx context.Context, id string, job submission) (*fan
 			a.endEditLocked(id)
 		}
 		a.mu.Unlock()
+		a.flushNotes()
 	}
 	if a.owners[id] != nil || a.held[id] > 0 || a.nextIndex(id) >= 0 {
 		if job.exclusive {
 			a.mu.Unlock()
-			return nil, fmt.Errorf("admitting submission: %w", ErrSessionBusy)
+			return admitted{}, fmt.Errorf("admitting submission: %w", ErrSessionBusy)
 		}
 		if job.isUserPrompt() && a.sentPastPause(id) {
 			job.pastPause = true
 		}
-		a.enqueue(id, job)
+		adm := admitted{turnID: a.enqueue(id, job)}
 		if a.owners[id] != nil || a.held[id] > 0 {
 			unlock()
-			return nil, nil
+			return adm, nil
 		}
 		i := a.nextIndex(id)
 		if i < 0 {
 			// The lifetime ended in between: nothing starts any more.
 			unlock()
-			return nil, nil
+			return adm, nil
 		}
-		job = a.queues[id][i]
+		adm.next = a.queues[id][i]
 		a.queues[id] = slices.Delete(a.queues[id], i, i+1)
+		a.noteQueue(id)
 		a.tidy(id)
+		adm.owner = a.claim(ctx, id)
+		unlock()
+		return adm, nil
 	} else if job.isUserPrompt() && a.hasUserPrompts(id) && a.userQueues[id] != nil && a.userQueues[id].dialogOpen {
 		// Only paused prompts wait on this idle session, and the dialog
 		// showing them is open: the new prompt joins them until it closes,
 		// then runs past the user's pause like any idle send.
 		job.pastPause = true
-		a.enqueue(id, job)
+		adm := admitted{turnID: a.enqueue(id, job)}
 		unlock()
-		return nil, nil
+		return adm, nil
 	}
 	// The user's own send on an idle session runs straight away, even past
 	// a paused queue: they pressed enter on a session doing nothing.
-	owner := a.claim(ctx, id)
+	job.turnID = a.newTurnID()
+	adm := admitted{turnID: job.turnID, next: job, owner: a.claim(ctx, id)}
 	unlock()
-	return a.execute(owner, job)
+	return adm, nil
 }
 
-// enqueue appends job to id's queue, giving it an ID. A prompt that didn't
-// come from the editor is handed back as its rendered text. The caller
-// holds a.mu.
-func (a *admission) enqueue(id string, job submission) {
+// enqueue appends job to id's queue, giving it an ID and a turn ID, which
+// it returns. A prompt that didn't come from the editor is handed back as
+// its rendered text. The caller holds a.mu.
+func (a *admission) enqueue(id string, job submission) string {
 	a.nextID++
 	job.id = fmt.Sprintf("q%d", a.nextID)
+	job.turnID = a.newTurnID()
 	if job.isUserPrompt() && job.input.Text == "" && len(job.input.Attachments) == 0 && len(job.input.Skills) == 0 {
 		job.input.Text = job.prompt
 	}
 	a.queues[id] = append(a.queues[id], job)
+	a.noteQueue(id)
+	return job.turnID
+}
+
+// newTurnID returns the next turn ID. The caller holds a.mu.
+func (a *admission) newTurnID() string {
+	a.nextTurn++
+	return fmt.Sprintf("t%d", a.nextTurn)
 }
 
 // nextIndex picks the job that starts next in id's queue, or -1: the
@@ -408,6 +597,7 @@ func (a *admission) takeNext(id string) (submission, *submissionOwner) {
 	}
 	job := a.queues[id][i]
 	a.queues[id] = slices.Delete(a.queues[id], i, i+1)
+	a.noteQueue(id)
 	a.tidy(id)
 	return job, a.claimFor(job, id)
 }
@@ -492,6 +682,7 @@ func (a *admission) unhold(ids []string) {
 		}
 	}
 	a.mu.Unlock()
+	a.flushNotes()
 	for _, s := range starts {
 		a.start(s.owner, s.job)
 	}
@@ -516,9 +707,15 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 	a.mu.Lock()
 	owner.done = job.done
 	owner.userTurn = job.isUserPrompt() || job.continuesUserTurn
+	if job.turnID == "" {
+		// A wake is claimed without a submission (claimIdle).
+		job.turnID = a.newTurnID()
+	}
+	a.noteTurn(TurnEvent{SessionID: owner.sessionID, TurnID: job.turnID, Started: true})
 	a.mu.Unlock()
-	// Every claim is followed by an execute, so its change is told here.
-	a.flushBusy()
+	// Every claim is followed by an execute, so its change is told here,
+	// with the queue change of a claim that took a queued job.
+	a.flush()
 	defer func() {
 		a.mu.Lock()
 		if a.owners[owner.sessionID] == owner {
@@ -526,7 +723,7 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 		}
 		a.mu.Unlock()
 		owner.cancel()
-		a.flushBusy()
+		a.flush()
 	}()
 	result, err = job.run(owner.ctx)
 	a.reportUnwatched(owner, job, err)
@@ -542,6 +739,7 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 			// its continuation; new submissions stay queued.
 			queued = q[i]
 			a.queues[owner.sessionID] = append(q[:i:i], q[i+1:]...)
+			a.noteQueue(owner.sessionID)
 			next = a.claimFor(queued, owner.sessionID)
 		} else {
 			a.holdAfterFailure(owner, err)
@@ -550,11 +748,14 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 			}
 		}
 	}
+	// Noted after the busy and queue changes of the run ending, so the
+	// observer hears the turn finish once the session moved on.
+	a.noteTurn(TurnEvent{SessionID: owner.sessionID, TurnID: job.turnID, Err: err})
 	done := owner.done
 	owner.done = nil
 	a.mu.Unlock()
 	owner.cancel()
-	a.flushBusy()
+	a.flush()
 	if done != nil {
 		done <- submissionResult{result: result, err: err}
 	}
@@ -623,8 +824,20 @@ func (a *admission) cancelAll() {
 		owners = append(owners, owner)
 	}
 	var dropped []submission
-	for _, q := range a.queues {
+	var ids []string
+	for id, q := range a.queues {
 		dropped = append(dropped, q...)
+		ids = append(ids, id)
+	}
+	for id := range a.userQueues {
+		if _, ok := a.queues[id]; !ok {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		a.noteQueue(id)
+		a.noteDropped(id, DropCancelled, a.queues[id]...)
 	}
 	clear(a.queues)
 	clear(a.userQueues)
@@ -632,6 +845,7 @@ func (a *admission) cancelAll() {
 		owner.cancel()
 	}
 	a.mu.Unlock()
+	a.flushNotes()
 	cancelAwaited(dropped)
 	timeout := time.NewTimer(5 * time.Second)
 	defer timeout.Stop()

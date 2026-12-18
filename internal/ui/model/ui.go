@@ -135,6 +135,15 @@ type (
 	userCommandsLoadedMsg struct {
 		Commands []commands.CustomCommand
 	}
+	// skillsLoadedMsg carries the skills read at startup.
+	skillsLoadedMsg struct {
+		catalog workspace.SkillCatalog
+	}
+	// activeSkillsLoadedMsg carries the active skills read after a skills
+	// event, which carries only the states.
+	activeSkillsLoadedMsg struct {
+		active []*skills.Skill
+	}
 	// mcpPromptsLoadedMsg is sent when mcp prompts are loaded.
 	mcpPromptsLoadedMsg struct {
 		Prompts []commands.MCPPrompt
@@ -310,7 +319,7 @@ type UI struct {
 	now func() time.Time
 
 	// lsp
-	lspStates map[string]app.LSPClientInfo
+	lspStates map[string]workspace.LSPClientInfo
 
 	// mcp
 	mcpStates         map[string]mcp.ClientInfo
@@ -318,7 +327,11 @@ type UI struct {
 	nextMCPAuthFlowID uint64
 
 	// skills
-	skillStates []*skills.SkillState
+	skillStates   []*skills.SkillState
+	builtinSkills []*skills.Skill
+	// activeSkills are the active skills by name, read with the states so
+	// Update never asks the workspace for one skill at a time.
+	activeSkills map[string]*skills.Skill
 
 	// sidebarLogo keeps a cached version of the sidebar sidebarLogo.
 	sidebarLogo string
@@ -477,10 +490,9 @@ func New(com *common.Common, initialSessionID string, continueLast bool) *UI {
 		completions:         comp,
 		attachments:         attachments,
 		todoSpinner:         todoSpinner,
-		lspStates:           make(map[string]app.LSPClientInfo),
+		lspStates:           make(map[string]workspace.LSPClientInfo),
 		mcpStates:           make(map[string]mcp.ClientInfo),
 		mcpAuthFlows:        make(map[string]*mcpAuthFlow),
-		skillStates:         skills.GetLatestStates(),
 		notifyBackend:       notification.NoopBackend{},
 		notifyWindowFocused: true,
 		initialSessionID:    initialSessionID,
@@ -558,8 +570,9 @@ func (m *UI) Init() tea.Cmd {
 	}
 	// load the user commands async
 	cmds = append(cmds, m.loadCustomCommands())
+	cmds = append(cmds, m.loadSkills)
 	// load initial LSP state
-	m.lspStates = app.GetLSPStates()
+	m.lspStates = m.com.Workspace.LSPGetStates()
 	// Load initial MCP state. Like skills and LSPs, MCP clients that
 	// connect during startup publish their state-changed events before
 	// this model subscribes, so without a seed the sidebar and MCP
@@ -651,7 +664,26 @@ func (m *UI) loadCustomCommands() tea.Cmd {
 
 // loadMCPrompts loads the MCP prompts asynchronously.
 func (m *UI) loadMCPrompts() tea.Msg {
-	return mcpPromptsLoadedMsg{Prompts: mcp.PromptCommands()}
+	return mcpPromptsLoadedMsg{Prompts: m.com.Workspace.MCPPromptCommands()}
+}
+
+// loadSkills reads the skills, which may take a call to the server.
+func (m *UI) loadSkills() tea.Msg {
+	return skillsLoadedMsg{catalog: m.com.Workspace.Skills()}
+}
+
+// loadActiveSkills reads the active skills, which may take a call to the
+// server.
+func (m *UI) loadActiveSkills() tea.Msg {
+	return activeSkillsLoadedMsg{active: m.com.Workspace.Skills().Active}
+}
+
+func skillsByName(list []*skills.Skill) map[string]*skills.Skill {
+	out := map[string]*skills.Skill{}
+	for _, s := range list {
+		out[s.Name] = s
+	}
+	return out
 }
 
 // activeChat returns the currently visible Chat — the top of the drill stack,
@@ -1105,17 +1137,27 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// there is a number of things that could change the pills here so we want to re-render
 		m.renderPills()
 	case pubsub.Event[app.LSPEvent]:
-		m.lspStates = app.GetLSPStates()
+		m.lspStates = m.com.Workspace.LSPGetStates()
+	case pubsub.Event[workspace.CommandsChanged]:
+		cmds = append(cmds, m.loadCustomCommands(), m.loadMCPrompts)
+	case pubsub.Event[workspace.InstanceChanged]:
+		// The views read config and the model as they render; the pills
+		// are rendered ahead.
+		m.renderPills()
+	case skillsLoadedMsg:
+		m.skillStates = msg.catalog.States
+		m.builtinSkills = msg.catalog.Builtin
+		m.activeSkills = skillsByName(msg.catalog.Active)
+		m.slashAC.SetItems(m.buildSlashACItems())
+	case activeSkillsLoadedMsg:
+		m.activeSkills = skillsByName(msg.active)
+		m.slashAC.SetItems(m.buildSlashACItems())
 	case pubsub.Event[skills.Event]:
-		// NOTE: msg.Payload.States contains only user-discovered states
-		// (not builtins). The initial seed in New() includes both builtin
-		// and user states via Workspace.SkillStates(). This event
-		// currently fires before the subscription is wired (the original
-		// timing bug this branch fixes), so it is effectively dropped.
-		// If the pubsub timing is ever fixed upstream, this handler
-		// should merge with builtins rather than blindly replacing.
+		// The states are the discovered ones; builtin skills are kept
+		// apart in m.builtinSkills, so replacing them loses nothing.
 		m.skillStates = msg.Payload.States
 		m.slashAC.SetItems(m.buildSlashACItems())
+		cmds = append(cmds, m.loadActiveSkills)
 	case pubsub.Event[mcp.Event]:
 		switch msg.Payload.Type {
 		case mcp.EventStateChanged:
@@ -3222,7 +3264,7 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 						// needed since ActionAttachSkill is only handled
 						// by handleDialogMsg which requires an open dialog.
 						skillName := strings.TrimPrefix(selected.ID, "skill:")
-						skill := m.com.Workspace.ActiveSkillByName(skillName)
+						skill := m.activeSkills[skillName]
 						m.closeSlashAC(true)
 						if skill != nil {
 							m.attachments.Update(attachments.SkillAttachment{
@@ -3464,7 +3506,7 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 						m.completionsStartIndex = curIdx
 						m.completionsPositionStart = m.completionsPosition()
 						depth, limit := m.com.Config().Options.TUI.Completions.Limits()
-						cmds = append(cmds, m.completions.Open(depth, limit))
+						cmds = append(cmds, m.completions.Open(depth, limit, m.com.Workspace.MCPResources))
 					}
 				}
 
@@ -4708,7 +4750,7 @@ func (m *UI) buildSlashACItems() []autocomplete.Item {
 		}
 		desc := ""
 		unlisted := false
-		if skill := m.com.Workspace.ActiveSkillByName(ss.Name); skill != nil {
+		if skill := m.activeSkills[ss.Name]; skill != nil {
 			desc = skill.Description
 			unlisted = skill.Unlisted
 		}
@@ -5288,16 +5330,12 @@ func (m *UI) openSkillPickerDialog() tea.Cmd {
 		return nil
 	}
 
-	// Collect active skills from skill states. This is safe to call
-	// in Update because ActiveSkillByName is an in-memory lookup
-	// (no IO). If it ever becomes an RPC, this must move to a
-	// tea.Cmd.
 	var activeSkills []*skills.Skill
 	for _, ss := range m.skillStates {
 		if ss.State != skills.StateNormal {
 			continue
 		}
-		if skill := m.com.Workspace.ActiveSkillByName(ss.Name); skill != nil {
+		if skill := m.activeSkills[ss.Name]; skill != nil {
 			activeSkills = append(activeSkills, skill)
 		}
 	}
@@ -5893,6 +5931,9 @@ func (m *UI) handlePermissionNotification(notification permission.PermissionNoti
 	}
 	for _, item := range m.toolItemsByCallID(notification.ToolCallID) {
 		item.SetStatus(status)
+	}
+	if d, ok := m.dialog.Dialog(dialog.PermissionsID).(*dialog.Permissions); ok && notification.RequestID != "" && d.RequestID() == notification.RequestID {
+		m.dialog.CloseDialog(dialog.PermissionsID)
 	}
 }
 

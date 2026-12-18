@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 
 	"charm.land/lipgloss/v2"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
@@ -19,18 +18,6 @@ type skillStatusItem struct {
 	title string
 	// description is reserved for future use (e.g. showing error details).
 	description string
-}
-
-var builtinSkillsCache struct {
-	once   sync.Once
-	skills []*skills.Skill
-}
-
-func cachedBuiltinSkills() []*skills.Skill {
-	builtinSkillsCache.once.Do(func() {
-		builtinSkillsCache.skills = skills.DiscoverBuiltin()
-	})
-	return builtinSkillsCache.skills
 }
 
 // skillsInfo renders the skill discovery status section showing loaded and
@@ -94,7 +81,7 @@ func (m *UI) skillStatusItems() []skillStatusItem {
 		})
 	}
 
-	builtin := cachedBuiltinSkills()
+	builtin := slices.Clone(m.builtinSkills)
 	slices.SortStableFunc(builtin, func(a, b *skills.Skill) int {
 		return strings.Compare(a.Name, b.Name)
 	})

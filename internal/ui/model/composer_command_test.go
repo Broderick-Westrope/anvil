@@ -192,10 +192,11 @@ func TestBuildSlashACItemsMarksUnlistedSkills(t *testing.T) {
 	t.Parallel()
 
 	u := newTestUI()
-	u.com.Workspace = &composerSkillWorkspace{Workspace: u.com.Workspace, active: map[string]*skills.Skill{
+	u.com.Workspace = &composerSkillWorkspace{Workspace: u.com.Workspace}
+	u.activeSkills = map[string]*skills.Skill{
 		"listed":   {Name: "listed", Description: "listed desc"},
 		"unlisted": {Name: "unlisted", Description: "unlisted desc", Unlisted: true},
-	}}
+	}
 	u.skillStates = []*skills.SkillState{
 		{Name: "listed", State: skills.StateNormal},
 		{Name: "unlisted", State: skills.StateNormal},

@@ -30,6 +30,8 @@ type composerWorkspace struct {
 
 func (composerWorkspace) ChiefSessionID() string { return "" }
 
+func (*composerWorkspace) LSPGetStates() map[string]workspace.LSPClientInfo { return nil }
+
 func (w *composerWorkspace) SetComposerState(sessionID string, open, hasDraft, navigating bool) {
 	w.calls = append(w.calls, composerCall{sessionID, open, hasDraft, navigating})
 }

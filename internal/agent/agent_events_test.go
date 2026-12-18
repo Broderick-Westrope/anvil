@@ -316,3 +316,35 @@ func TestTheCoordinatorsAgentsReportQuestionChanges(t *testing.T) {
 
 	require.NotNil(t, lead.(*sessionAgent).onQuestionsChanged)
 }
+
+func TestTappingBusyMakesAnyWindowPublishBusyChanges(t *testing.T) {
+	t.Parallel()
+	c, _ := newReloadTestCoordinator(t, testEnv(t))
+	var mu sync.Mutex
+	var got []SessionBusyChanged
+	c.TapAgentEvents(AgentEventTaps{Busy: func(e pubsub.Event[SessionBusyChanged]) {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, e.Payload)
+	}})
+
+	_, err := c.admission.submit(t.Context(), "s1", submission{run: func(context.Context) (*fantasy.AgentResult, error) {
+		return nil, nil
+	}})
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Equal([]SessionBusyChanged{{SessionID: "s1", Busy: true}, {SessionID: "s1", Busy: false}}, got)
+	}, 5*time.Second, time.Millisecond)
+}
+
+func TestTappingWithoutBusyLeavesBusyUnpublished(t *testing.T) {
+	t.Parallel()
+	c, _ := newReloadTestCoordinator(t, testEnv(t))
+
+	c.TapAgentEvents(AgentEventTaps{})
+
+	require.Nil(t, c.admission.onBusy)
+}

@@ -11,22 +11,31 @@ import (
 )
 
 const beginAnswer = `-- name: BeginAnswer :execrows
-UPDATE lead_questions SET answer = ?1, dismissal = ?2, answer_sent_at = ?3
-WHERE id = ?4 AND state IN ('open', 'proposed') AND answer_sent_at IS NULL
+UPDATE lead_questions SET answer = ?1, dismissal = ?2, answer_sent_at = ?3,
+    updated_at = MAX(updated_at + 1, ?3),
+    chief_verdict = CASE WHEN chief_verdict = '' THEN ?4 ELSE chief_verdict END,
+    chief_reason = CASE WHEN chief_verdict = '' AND ?4 != '' THEN ?5 ELSE chief_reason END
+WHERE id = ?6 AND state IN ('open', 'proposed') AND answer_sent_at IS NULL
 `
 
 type BeginAnswerParams struct {
 	Answer       string        `json:"answer"`
 	Dismissal    int64         `json:"dismissal"`
 	AnswerSentAt sql.NullInt64 `json:"answer_sent_at"`
+	ChiefVerdict string        `json:"chief_verdict"`
+	ChiefReason  string        `json:"chief_reason"`
 	ID           int64         `json:"id"`
 }
 
+// An empty chief_verdict is a person's answer, which leaves the chief's
+// verdict alone; otherwise only the chief's first action sets it.
 func (q *Queries) BeginAnswer(ctx context.Context, arg BeginAnswerParams) (int64, error) {
 	result, err := q.exec(ctx, q.beginAnswerStmt, beginAnswer,
 		arg.Answer,
 		arg.Dismissal,
 		arg.AnswerSentAt,
+		arg.ChiefVerdict,
+		arg.ChiefReason,
 		arg.ID,
 	)
 	if err != nil {
@@ -79,13 +88,14 @@ func (q *Queries) CountChiefOpenLeads(ctx context.Context) (int64, error) {
 }
 
 const createLead = `-- name: CreateLead :exec
-INSERT INTO leads (session_id, chief_session_id, command, arguments, command_location, interactive, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO leads (session_id, chief_session_id, label, command, arguments, command_location, interactive, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateLeadParams struct {
 	SessionID       string `json:"session_id"`
 	ChiefSessionID  string `json:"chief_session_id"`
+	Label           string `json:"label"`
 	Command         string `json:"command"`
 	Arguments       string `json:"arguments"`
 	CommandLocation string `json:"command_location"`
@@ -97,6 +107,7 @@ func (q *Queries) CreateLead(ctx context.Context, arg CreateLeadParams) error {
 	_, err := q.exec(ctx, q.createLeadStmt, createLead,
 		arg.SessionID,
 		arg.ChiefSessionID,
+		arg.Label,
 		arg.Command,
 		arg.Arguments,
 		arg.CommandLocation,
@@ -107,8 +118,8 @@ func (q *Queries) CreateLead(ctx context.Context, arg CreateLeadParams) error {
 }
 
 const createQuestion = `-- name: CreateQuestion :execresult
-INSERT INTO lead_questions (lead_session_id, chief_session_id, body, created_at)
-SELECT session_id, chief_session_id, ?1, ?2 FROM leads WHERE session_id = ?3
+INSERT INTO lead_questions (lead_session_id, chief_session_id, body, created_at, updated_at)
+SELECT session_id, chief_session_id, ?1, ?2, ?2 FROM leads WHERE session_id = ?3
 `
 
 type CreateQuestionParams struct {
@@ -133,7 +144,7 @@ func (q *Queries) GetChiefSessionID(ctx context.Context) (string, error) {
 }
 
 const getLead = `-- name: GetLead :one
-SELECT session_id, chief_session_id, command, arguments, command_location, interactive, created_at, closed_at, viewed_at FROM leads WHERE session_id = ?
+SELECT session_id, chief_session_id, command, arguments, command_location, interactive, created_at, closed_at, viewed_at, label FROM leads WHERE session_id = ?
 `
 
 func (q *Queries) GetLead(ctx context.Context, sessionID string) (Lead, error) {
@@ -149,6 +160,7 @@ func (q *Queries) GetLead(ctx context.Context, sessionID string) (Lead, error) {
 		&i.CreatedAt,
 		&i.ClosedAt,
 		&i.ViewedAt,
+		&i.Label,
 	)
 	return i, err
 }
@@ -157,6 +169,7 @@ const getQuestion = `-- name: GetQuestion :one
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
     q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.chief_verdict, q.chief_reason, q.updated_at,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
     CAST(COALESCE(l.command, '') AS TEXT) AS command,
@@ -182,6 +195,9 @@ type GetQuestionRow struct {
 	CreatedAt      int64         `json:"created_at"`
 	ResolvedAt     sql.NullInt64 `json:"resolved_at"`
 	NotifiedAt     sql.NullInt64 `json:"notified_at"`
+	ChiefVerdict   string        `json:"chief_verdict"`
+	ChiefReason    string        `json:"chief_reason"`
+	UpdatedAt      int64         `json:"updated_at"`
 	Handle         string        `json:"handle"`
 	LeadTitle      string        `json:"lead_title"`
 	Command        string        `json:"command"`
@@ -205,6 +221,9 @@ func (q *Queries) GetQuestion(ctx context.Context, id int64) (GetQuestionRow, er
 		&i.CreatedAt,
 		&i.ResolvedAt,
 		&i.NotifiedAt,
+		&i.ChiefVerdict,
+		&i.ChiefReason,
+		&i.UpdatedAt,
 		&i.Handle,
 		&i.LeadTitle,
 		&i.Command,
@@ -243,6 +262,8 @@ SELECT
     l.session_id,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS title,
+    -- Leads from before the label column show their session's title.
+    CAST(COALESCE(NULLIF(l.label, ''), s.title, '') AS TEXT) AS label,
     l.command,
     l.arguments,
     l.interactive,
@@ -276,6 +297,7 @@ type ListChiefLeadsRow struct {
 	SessionID          string        `json:"session_id"`
 	Handle             string        `json:"handle"`
 	Title              string        `json:"title"`
+	Label              string        `json:"label"`
 	Command            string        `json:"command"`
 	Arguments          string        `json:"arguments"`
 	Interactive        int64         `json:"interactive"`
@@ -306,6 +328,7 @@ func (q *Queries) ListChiefLeads(ctx context.Context, arg ListChiefLeadsParams) 
 			&i.SessionID,
 			&i.Handle,
 			&i.Title,
+			&i.Label,
 			&i.Command,
 			&i.Arguments,
 			&i.Interactive,
@@ -373,6 +396,7 @@ const listInFlightAnswers = `-- name: ListInFlightAnswers :many
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
     q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.chief_verdict, q.chief_reason, q.updated_at,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
     CAST(COALESCE(l.command, '') AS TEXT) AS command,
@@ -399,6 +423,9 @@ type ListInFlightAnswersRow struct {
 	CreatedAt      int64         `json:"created_at"`
 	ResolvedAt     sql.NullInt64 `json:"resolved_at"`
 	NotifiedAt     sql.NullInt64 `json:"notified_at"`
+	ChiefVerdict   string        `json:"chief_verdict"`
+	ChiefReason    string        `json:"chief_reason"`
+	UpdatedAt      int64         `json:"updated_at"`
 	Handle         string        `json:"handle"`
 	LeadTitle      string        `json:"lead_title"`
 	Command        string        `json:"command"`
@@ -428,6 +455,9 @@ func (q *Queries) ListInFlightAnswers(ctx context.Context, chiefSessionID string
 			&i.CreatedAt,
 			&i.ResolvedAt,
 			&i.NotifiedAt,
+			&i.ChiefVerdict,
+			&i.ChiefReason,
+			&i.UpdatedAt,
 			&i.Handle,
 			&i.LeadTitle,
 			&i.Command,
@@ -450,6 +480,7 @@ const listOpenQuestions = `-- name: ListOpenQuestions :many
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
     q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.chief_verdict, q.chief_reason, q.updated_at,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
     CAST(COALESCE(l.command, '') AS TEXT) AS command,
@@ -476,6 +507,9 @@ type ListOpenQuestionsRow struct {
 	CreatedAt      int64         `json:"created_at"`
 	ResolvedAt     sql.NullInt64 `json:"resolved_at"`
 	NotifiedAt     sql.NullInt64 `json:"notified_at"`
+	ChiefVerdict   string        `json:"chief_verdict"`
+	ChiefReason    string        `json:"chief_reason"`
+	UpdatedAt      int64         `json:"updated_at"`
 	Handle         string        `json:"handle"`
 	LeadTitle      string        `json:"lead_title"`
 	Command        string        `json:"command"`
@@ -505,6 +539,111 @@ func (q *Queries) ListOpenQuestions(ctx context.Context, chiefSessionID string) 
 			&i.CreatedAt,
 			&i.ResolvedAt,
 			&i.NotifiedAt,
+			&i.ChiefVerdict,
+			&i.ChiefReason,
+			&i.UpdatedAt,
+			&i.Handle,
+			&i.LeadTitle,
+			&i.Command,
+			&i.Interactive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listQuestions = `-- name: ListQuestions :many
+SELECT
+    q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
+    q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.chief_verdict, q.chief_reason, q.updated_at,
+    CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
+    CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
+    CAST(COALESCE(l.command, '') AS TEXT) AS command,
+    CAST(COALESCE(l.interactive, 0) AS INTEGER) AS interactive
+FROM lead_questions q
+LEFT JOIN subagents sa ON sa.session_id = q.lead_session_id
+LEFT JOIN sessions s ON s.id = q.lead_session_id
+LEFT JOIN leads l ON l.session_id = q.lead_session_id
+WHERE (CAST(?1 AS TEXT) = '' OR q.chief_session_id = ?1)
+    AND (CAST(?2 AS TEXT) = '' OR q.state = ?2)
+    AND (CAST(?3 AS TEXT) = '' OR q.chief_verdict = ?3)
+    AND q.created_at >= ?4
+ORDER BY q.created_at DESC, q.id DESC
+LIMIT ?5
+`
+
+type ListQuestionsParams struct {
+	ChiefSessionID string `json:"chief_session_id"`
+	State          string `json:"state"`
+	ChiefVerdict   string `json:"chief_verdict"`
+	Since          int64  `json:"since"`
+	MaxRows        int64  `json:"max_rows"`
+}
+
+type ListQuestionsRow struct {
+	ID             int64         `json:"id"`
+	LeadSessionID  string        `json:"lead_session_id"`
+	ChiefSessionID string        `json:"chief_session_id"`
+	Body           string        `json:"body"`
+	State          string        `json:"state"`
+	Proposal       string        `json:"proposal"`
+	Answer         string        `json:"answer"`
+	Dismissal      int64         `json:"dismissal"`
+	AnswerSentAt   sql.NullInt64 `json:"answer_sent_at"`
+	WakeHeldAt     sql.NullInt64 `json:"wake_held_at"`
+	CreatedAt      int64         `json:"created_at"`
+	ResolvedAt     sql.NullInt64 `json:"resolved_at"`
+	NotifiedAt     sql.NullInt64 `json:"notified_at"`
+	ChiefVerdict   string        `json:"chief_verdict"`
+	ChiefReason    string        `json:"chief_reason"`
+	UpdatedAt      int64         `json:"updated_at"`
+	Handle         string        `json:"handle"`
+	LeadTitle      string        `json:"lead_title"`
+	Command        string        `json:"command"`
+	Interactive    int64         `json:"interactive"`
+}
+
+func (q *Queries) ListQuestions(ctx context.Context, arg ListQuestionsParams) ([]ListQuestionsRow, error) {
+	rows, err := q.query(ctx, q.listQuestionsStmt, listQuestions,
+		arg.ChiefSessionID,
+		arg.State,
+		arg.ChiefVerdict,
+		arg.Since,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListQuestionsRow{}
+	for rows.Next() {
+		var i ListQuestionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.LeadSessionID,
+			&i.ChiefSessionID,
+			&i.Body,
+			&i.State,
+			&i.Proposal,
+			&i.Answer,
+			&i.Dismissal,
+			&i.AnswerSentAt,
+			&i.WakeHeldAt,
+			&i.CreatedAt,
+			&i.ResolvedAt,
+			&i.NotifiedAt,
+			&i.ChiefVerdict,
+			&i.ChiefReason,
+			&i.UpdatedAt,
 			&i.Handle,
 			&i.LeadTitle,
 			&i.Command,
@@ -527,6 +666,7 @@ const listUndeliveredQuestions = `-- name: ListUndeliveredQuestions :many
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
     q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.chief_verdict, q.chief_reason, q.updated_at,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
     CAST(COALESCE(l.command, '') AS TEXT) AS command,
@@ -553,6 +693,9 @@ type ListUndeliveredQuestionsRow struct {
 	CreatedAt      int64         `json:"created_at"`
 	ResolvedAt     sql.NullInt64 `json:"resolved_at"`
 	NotifiedAt     sql.NullInt64 `json:"notified_at"`
+	ChiefVerdict   string        `json:"chief_verdict"`
+	ChiefReason    string        `json:"chief_reason"`
+	UpdatedAt      int64         `json:"updated_at"`
 	Handle         string        `json:"handle"`
 	LeadTitle      string        `json:"lead_title"`
 	Command        string        `json:"command"`
@@ -582,6 +725,9 @@ func (q *Queries) ListUndeliveredQuestions(ctx context.Context, chiefSessionID s
 			&i.CreatedAt,
 			&i.ResolvedAt,
 			&i.NotifiedAt,
+			&i.ChiefVerdict,
+			&i.ChiefReason,
+			&i.UpdatedAt,
 			&i.Handle,
 			&i.LeadTitle,
 			&i.Command,
@@ -630,7 +776,8 @@ func (q *Queries) MarkLeadViewed(ctx context.Context, arg MarkLeadViewedParams) 
 }
 
 const markQuestionRead = `-- name: MarkQuestionRead :exec
-UPDATE lead_questions SET state = CASE WHEN dismissal = 1 THEN 'dismissed' ELSE 'answered' END, resolved_at = ?1
+UPDATE lead_questions SET state = CASE WHEN dismissal = 1 THEN 'dismissed' ELSE 'answered' END, resolved_at = ?1,
+    updated_at = MAX(updated_at + 1, ?1)
 WHERE id = ?2 AND state IN ('open', 'proposed') AND answer_sent_at = ?3
 `
 
@@ -646,17 +793,27 @@ func (q *Queries) MarkQuestionRead(ctx context.Context, arg MarkQuestionReadPara
 }
 
 const proposeAnswer = `-- name: ProposeAnswer :execrows
-UPDATE lead_questions SET state = 'proposed', proposal = ?1
-WHERE id = ?2 AND state IN ('open', 'proposed') AND answer_sent_at IS NULL
+UPDATE lead_questions SET state = 'proposed', proposal = ?1,
+    updated_at = MAX(updated_at + 1, ?2),
+    chief_verdict = CASE WHEN chief_verdict = '' THEN 'proposed' ELSE chief_verdict END,
+    chief_reason = CASE WHEN chief_verdict = '' THEN ?3 ELSE chief_reason END
+WHERE id = ?4 AND state IN ('open', 'proposed') AND answer_sent_at IS NULL
 `
 
 type ProposeAnswerParams struct {
-	Proposal string `json:"proposal"`
-	ID       int64  `json:"id"`
+	Proposal    string      `json:"proposal"`
+	UpdatedAt   interface{} `json:"updated_at"`
+	ChiefReason string      `json:"chief_reason"`
+	ID          int64       `json:"id"`
 }
 
 func (q *Queries) ProposeAnswer(ctx context.Context, arg ProposeAnswerParams) (int64, error) {
-	result, err := q.exec(ctx, q.proposeAnswerStmt, proposeAnswer, arg.Proposal, arg.ID)
+	result, err := q.exec(ctx, q.proposeAnswerStmt, proposeAnswer,
+		arg.Proposal,
+		arg.UpdatedAt,
+		arg.ChiefReason,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -664,17 +821,23 @@ func (q *Queries) ProposeAnswer(ctx context.Context, arg ProposeAnswerParams) (i
 }
 
 const returnAnswer = `-- name: ReturnAnswer :execrows
-UPDATE lead_questions SET answer = '', dismissal = 0, answer_sent_at = NULL
-WHERE id = ?1 AND state IN ('open', 'proposed') AND answer_sent_at = ?2
+UPDATE lead_questions SET answer = '', dismissal = 0, answer_sent_at = NULL,
+    updated_at = MAX(updated_at + 1, ?1),
+    chief_reason = CASE WHEN chief_verdict IN ('answered', 'dismissed') THEN '' ELSE chief_reason END,
+    chief_verdict = CASE WHEN chief_verdict IN ('answered', 'dismissed') THEN '' ELSE chief_verdict END
+WHERE id = ?2 AND state IN ('open', 'proposed') AND answer_sent_at = ?3
 `
 
 type ReturnAnswerParams struct {
+	UpdatedAt    interface{}   `json:"updated_at"`
 	ID           int64         `json:"id"`
 	AnswerSentAt sql.NullInt64 `json:"answer_sent_at"`
 }
 
+// A returned answer or dismissal didn't settle the question, so its
+// verdict goes with it; a proposal stays the chief's first action.
 func (q *Queries) ReturnAnswer(ctx context.Context, arg ReturnAnswerParams) (int64, error) {
-	result, err := q.exec(ctx, q.returnAnswerStmt, returnAnswer, arg.ID, arg.AnswerSentAt)
+	result, err := q.exec(ctx, q.returnAnswerStmt, returnAnswer, arg.UpdatedAt, arg.ID, arg.AnswerSentAt)
 	if err != nil {
 		return 0, err
 	}

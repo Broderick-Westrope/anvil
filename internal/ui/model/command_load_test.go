@@ -4,14 +4,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"os"
-	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/commands"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
@@ -83,47 +80,53 @@ func TestConfigReloadWarnsAboutBrokenCommands(t *testing.T) {
 	}
 }
 
-// writeProjectWorkflowCommand adds a command that still sets the removed
-// workflow: key to a fresh project directory and points the workspace at
-// it. It moves the user config directory somewhere empty, so the caller
-// can't run in parallel; the commands in ~/.anvil still load, because
-// home.Dir is read at startup.
-func (f *uiFixture) writeProjectWorkflowCommand(t *testing.T, name string) {
-	t.Helper()
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	dir := filepath.Join(t.TempDir(), "project")
-	cmdDir := filepath.Join(dir, "commands", name)
-	require.NoError(t, os.MkdirAll(cmdDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(cmdDir, "COMMAND.md"), []byte("---\nworkflow: workflow.js\n---\n"), 0o644))
-	f.ws.projectDir = dir
+// workflowCommand still sets the removed workflow: key, so it loads with
+// a problem.
+var workflowCommand = commands.CustomCommand{
+	ID: "project:zz-routing-demo", Name: "zz-routing-demo", Problems: []string{"workflow commands were removed"},
 }
 
-func TestInitialCommandLoadWarnsAboutAWorkflowCommand(t *testing.T) {
+func TestInitialCommandLoadReadsTheWorkspacesCommands(t *testing.T) {
+	t.Parallel()
+
 	f := newUIFixture(t)
-	f.writeProjectWorkflowCommand(t, "zz-routing-demo")
+	f.ws.commands = []commands.CustomCommand{workflowCommand}
 	infos := f.run(f.u.loadCustomCommands())
 
-	idx := slices.IndexFunc(f.u.customCommands, func(c commands.CustomCommand) bool { return strings.HasSuffix(c.ID, "zz-routing-demo") })
-	require.GreaterOrEqual(t, idx, 0)
-	require.Equal(t, []string{"workflow commands were removed"}, f.u.customCommands[idx].Problems)
+	require.Equal(t, []commands.CustomCommand{workflowCommand}, f.u.customCommands)
 	require.Len(t, infos, 1)
 	require.Equal(t, util.InfoTypeWarn, infos[0].Type)
 	require.Contains(t, infos[0].Msg, "zz-routing-demo: workflow commands were removed")
 }
 
-func TestConfigReloadWarnsAboutAWorkflowCommand(t *testing.T) {
+func TestConfigReloadReadsTheWorkspacesCommands(t *testing.T) {
+	t.Parallel()
+
 	f := newUIFixture(t)
-	f.writeProjectWorkflowCommand(t, "zz-routing-demo")
+	f.ws.commands = []commands.CustomCommand{workflowCommand}
 	msg, ok := f.u.runConfigReload().(configReloadedMsg)
 	require.True(t, ok)
 	infos := f.run(f.u.handleConfigReloaded(msg))
 
-	idx := slices.IndexFunc(f.u.customCommands, func(c commands.CustomCommand) bool { return strings.HasSuffix(c.ID, "zz-routing-demo") })
-	require.GreaterOrEqual(t, idx, 0)
-	require.Equal(t, []string{"workflow commands were removed"}, f.u.customCommands[idx].Problems)
+	require.Equal(t, []commands.CustomCommand{workflowCommand}, f.u.customCommands)
 	require.Len(t, infos, 1)
 	require.Equal(t, util.InfoTypeWarn, infos[0].Type)
 	require.Contains(t, infos[0].Msg, "zz-routing-demo: workflow commands were removed")
+}
+
+// A commands.changed from the server reloads both the custom commands and
+// the MCP prompts through the workspace.
+func TestCommandsChangedReloadsCommandsAndPrompts(t *testing.T) {
+	t.Parallel()
+
+	f := newUIFixture(t)
+	f.ws.commands = []commands.CustomCommand{{ID: "fix", Name: "fix"}}
+	f.ws.prompts = []commands.MCPPrompt{{ID: "srv:p", PromptID: "p", ClientID: "srv"}}
+	_, cmd := f.u.Update(pubsub.Event[workspace.CommandsChanged]{Type: pubsub.UpdatedEvent})
+	f.run(cmd)
+
+	require.Equal(t, f.ws.commands, f.u.customCommands)
+	require.Equal(t, f.ws.prompts, f.u.mcpPrompts)
 }
 
 // A command with problems is refused from the slash line and the palette,
@@ -260,14 +263,27 @@ func (r *errorRecorder) WithAttrs([]slog.Attr) slog.Handler { return r }
 func (r *errorRecorder) WithGroup(string) slog.Handler      { return r }
 
 // Not parallel: it swaps the default logger.
-func TestLoadingCommandsLogsNoErrorWhenItWorks(t *testing.T) {
-	rec := &errorRecorder{}
-	prev := slog.Default()
-	slog.SetDefault(slog.New(rec))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+func TestLoadingCommandsLogsOnlyAFailure(t *testing.T) {
+	tests := map[string]struct {
+		err        error
+		wantErrors int
+	}{
+		"loaded": {},
+		"failed": {err: errors.New("bad plugin dir"), wantErrors: 1},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			rec := &errorRecorder{}
+			prev := slog.Default()
+			slog.SetDefault(slog.New(rec))
+			t.Cleanup(func() { slog.SetDefault(prev) })
 
-	f := newUIFixture(t)
-	f.writeProjectWorkflowCommand(t, "zz-routing-demo")
-	loadCommands(f.u.com)
-	require.Empty(t, rec.errors)
+			f := newUIFixture(t)
+			f.ws.commands = []commands.CustomCommand{workflowCommand}
+			f.ws.commandsErr = tc.err
+			got := loadCommands(f.u.com)
+			require.Len(t, rec.errors, tc.wantErrors)
+			require.Equal(t, f.ws.commands, got)
+		})
+	}
 }

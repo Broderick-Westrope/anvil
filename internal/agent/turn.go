@@ -183,7 +183,7 @@ func (c *cacheMarkedTool) SetProviderOptions(opts fantasy.ProviderOptions) { c.o
 // it before starting the next step, and the run when it ends.
 func (t *turn) endStep() {
 	if t.assistant != nil {
-		t.a.runningSteps.Del(t.assistant.ID)
+		t.a.runningSteps.end(t.assistant.SessionID, t.assistant.ID)
 	}
 }
 
@@ -396,7 +396,7 @@ func (t *turn) prepareStep(callContext context.Context, options fantasy.PrepareS
 	t.call.state.assistantIDs = append(t.call.state.assistantIDs, assistantMsg.ID)
 	t.setLeaf(assistantMsg.ID)
 	t.endStep()
-	a.runningSteps.Set(assistantMsg.ID, struct{}{})
+	a.runningSteps.start(assistantMsg.SessionID, assistantMsg.ID)
 	// The capture starts after the message is created so
 	// request_started_at is as close to the provider request as
 	// PrepareStep allows.

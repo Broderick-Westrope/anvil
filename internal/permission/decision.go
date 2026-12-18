@@ -261,6 +261,7 @@ func (s *permissionService) SetBouncerMode(mode BouncerMode) {
 		if (old == "" || old == BouncerOff) && mode != BouncerOff && s.bouncer.Warm != nil {
 			go s.bouncer.Warm(context.Background())
 		}
+		s.modesChanged()
 		return
 	}
 }

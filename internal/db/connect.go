@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/lock"
 	"github.com/pressly/goose/v3"
 )
 
@@ -154,6 +156,13 @@ func openPooled(ctx context.Context, dbPath string) (*sql.DB, error) {
 	// resulting in SQLITE_NOTADB (26) on the next open.
 	conn.SetMaxOpenConns(1)
 
+	release, err := migrationLock(ctx, dbPath)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	defer release()
+
 	if err = conn.PingContext(ctx); err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
@@ -171,6 +180,26 @@ func openPooled(ctx context.Context, dbPath string) (*sql.DB, error) {
 		return nil, fmt.Errorf("failed to apply migrations: %w", err)
 	}
 	return conn, nil
+}
+
+// migrateLockTimeout bounds how long opening waits for another process to
+// finish setting up or migrating the same database.
+const migrateLockTimeout = 2 * time.Minute
+
+// migrationLock takes the lock beside the database file that opening
+// holds while it first touches the file and migrates it. goose takes no
+// lock of its own, so two processes opening a database at once (windows
+// re-execing onto a new build) would both apply the same migration, and a
+// plain ADD COLUMN fails the second time; a new file's journal mode
+// switch collides the same way.
+func migrationLock(ctx context.Context, dbPath string) (func(), error) {
+	ctx, cancel := context.WithTimeout(ctx, migrateLockTimeout)
+	defer cancel()
+	release, err := lock.File(ctx, dbPath+".migrate.lock")
+	if err != nil {
+		return nil, fmt.Errorf("wait for another process opening %s: %w", dbPath, err)
+	}
+	return release, nil
 }
 
 // releaseByPath is the shared implementation for releasing a pooled

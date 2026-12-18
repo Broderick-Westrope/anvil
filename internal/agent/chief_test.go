@@ -59,12 +59,14 @@ func taskToolOf(t *testing.T, agent SessionAgent) fantasy.AgentTool {
 // taskCallSeq numbers runTaskTool's calls so each has its own ID.
 var taskCallSeq atomic.Int64
 
-// runTaskTool runs task with params from parentID.
 func runTaskTool(t *testing.T, task fantasy.AgentTool, parentID string, params TaskParams) fantasy.ToolResponse {
 	t.Helper()
 	ctx := context.WithValue(t.Context(), tools.SessionIDContextKey, parentID)
 	ctx = context.WithValue(ctx, tools.MessageIDContextKey, "msg-1")
-	input, err := json.Marshal(params)
+	input, err := json.Marshal(struct {
+		TaskParams
+		Label string `json:"label"`
+	}{params, params.Description})
 	require.NoError(t, err)
 	callID := fmt.Sprintf("call-%s-%d", t.Name(), taskCallSeq.Add(1))
 	resp, err := task.Run(ctx, fantasy.ToolCall{ID: callID, Name: TaskToolName, Input: string(input)})
@@ -864,12 +866,12 @@ func (f *failingGet) Get(ctx context.Context, id string) (session.Session, error
 
 func TestALeadCallFailsWhenItsParentCantBeLoaded(t *testing.T) {
 	t.Parallel()
-	tests := map[string]func(f *leadQuestionFixture) TaskParams{
-		"a start": func(*leadQuestionFixture) TaskParams {
-			return TaskParams{Prompt: "fix it", SubagentType: config.AgentLead, Description: "Fix another leak"}
+	tests := map[string]func(f *leadQuestionFixture) chiefTaskParams{
+		"a start": func(*leadQuestionFixture) chiefTaskParams {
+			return chiefTaskParams{Prompt: "fix it", Description: "Fix another leak", Label: "Fix another leak"}
 		},
-		"a resume": func(f *leadQuestionFixture) TaskParams {
-			return TaskParams{Prompt: "go on", Resume: f.handle, Description: "Fix the leak", RunInBackground: true}
+		"a resume": func(f *leadQuestionFixture) chiefTaskParams {
+			return chiefTaskParams{Prompt: "go on", Resume: f.handle, Description: "Fix the leak"}
 		},
 	}
 	for name, params := range tests {

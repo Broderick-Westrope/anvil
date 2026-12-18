@@ -110,6 +110,10 @@ func sanitizePinNote(note string) string {
 type Service interface {
 	pubsub.Subscriber[Session]
 	Leads
+	// UsageSummary sums the cost of the steps that finished in [fromMs,
+	// toMs) by chief and lead, for chiefSessionID alone unless it's "".
+	// It fails with ErrUsageRange unless fromMs is before toMs.
+	UsageSummary(ctx context.Context, fromMs, toMs int64, chiefSessionID string) (UsageSummary, error)
 	Create(ctx context.Context, title, workingDir string) (Session, error)
 	CreateTitleSession(ctx context.Context, parentSessionID string) (Session, error)
 	CreateTaskSession(ctx context.Context, toolCallID, parentSessionID, title string) (Session, error)

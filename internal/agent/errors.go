@@ -21,4 +21,10 @@ var (
 	// ErrRunningElsewhere refuses resuming a subagent another live Anvil
 	// process runs in the background.
 	ErrRunningElsewhere = errors.New("another Anvil process is running it in the background; try again once its result arrives")
+	// ErrLeadNotFound, ErrLeadRunning and ErrLeadOpenQuestions refuse a
+	// lead call: no such lead of this chief, a lead that is running, or
+	// one with questions waiting for an answer.
+	ErrLeadNotFound      = errors.New("no such lead of this chief")
+	ErrLeadRunning       = errors.New("the lead is running; close it once its result arrives")
+	ErrLeadOpenQuestions = errors.New("the lead has questions waiting; answer or dismiss them first")
 )

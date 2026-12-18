@@ -11,7 +11,6 @@ import (
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/config"
-	"github.com/Broderick-Westrope/anvil/internal/csync"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/stretchr/testify/assert" //nolint:depguard // Reports failures off the test goroutine, where require would stop the wrong goroutine.
@@ -271,7 +270,7 @@ func TestStepIsRunningOnlyWhileItsToolsRun(t *testing.T) {
 func TestCoordinatorIsStepRunningReadsSharedSteps(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)
-	steps := csync.NewMap[string, struct{}]()
+	steps := newStepSet()
 	c := &coordinator{runningSteps: steps}
 	sess := newTestSession(t, env)
 

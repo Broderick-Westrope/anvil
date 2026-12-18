@@ -103,7 +103,7 @@ func TestAQuestionIsStoredOpenWithItsLead(t *testing.T) {
 	require.NotZero(t, q.ID)
 	require.Equal(t, session.LeadQuestion{
 		ID: q.ID, LeadSessionID: f.lead.ID, ChiefSessionID: f.chief.ID, Body: "Which branch?",
-		State: session.QuestionOpen, CreatedAt: 100_000,
+		State: session.QuestionOpen, CreatedAt: 100_000, UpdatedAt: 100_000,
 		Handle: "fix-the-leak", LeadTitle: f.lead.Title, Command: "grill", Interactive: true,
 	}, q)
 	got, err := f.store.GetQuestion(t.Context(), q.ID)
@@ -189,7 +189,7 @@ func TestReturningAnAnswerRestoresTheQuestionsEarlierState(t *testing.T) {
 			q := f.ask(t, "Which branch?")
 			ctx := t.Context()
 			if tc.proposal != "" {
-				require.NoError(t, f.store.ProposeAnswer(ctx, q.ID, tc.proposal))
+				require.NoError(t, f.store.ProposeAnswer(ctx, q.ID, tc.proposal, ""))
 			}
 			require.NoError(t, f.store.BeginAnswer(ctx, q.ID, "main", time.Unix(300, 0)))
 
@@ -224,7 +224,7 @@ func TestReturningADismissalRestoresTheQuestionsEarlierState(t *testing.T) {
 			q := f.ask(t, "Which branch?")
 			ctx := t.Context()
 			if tc.proposal != "" {
-				require.NoError(t, f.store.ProposeAnswer(ctx, q.ID, tc.proposal))
+				require.NoError(t, f.store.ProposeAnswer(ctx, q.ID, tc.proposal, ""))
 			}
 			require.NoError(t, f.store.BeginDismissal(ctx, q.ID, "not needed", time.Unix(300, 0)))
 
@@ -314,7 +314,7 @@ func TestQuestionChangesAreRefusedByState(t *testing.T) {
 		"proposing for an answer in flight": {
 			setup: beginAnswer,
 			change: func(ctx context.Context, f questionFixture, id int64) error {
-				return f.store.ProposeAnswer(ctx, id, "dev")
+				return f.store.ProposeAnswer(ctx, id, "dev", "")
 			},
 			want: session.ErrAnswerInFlight,
 		},
@@ -340,7 +340,7 @@ func TestQuestionChangesAreRefusedByState(t *testing.T) {
 				f.dismiss(t, id)
 			},
 			change: func(ctx context.Context, f questionFixture, id int64) error {
-				return f.store.ProposeAnswer(ctx, id, "dev")
+				return f.store.ProposeAnswer(ctx, id, "dev", "")
 			},
 			want: session.ErrQuestionResolved,
 		},
@@ -375,7 +375,7 @@ func TestProposingAndDismissing(t *testing.T) {
 	q := f.ask(t, "Which branch?")
 	ctx := t.Context()
 
-	require.NoError(t, f.store.ProposeAnswer(ctx, q.ID, "main"))
+	require.NoError(t, f.store.ProposeAnswer(ctx, q.ID, "main", ""))
 	got, err := f.store.GetQuestion(ctx, q.ID)
 	require.NoError(t, err)
 	require.Equal(t, session.QuestionProposed, got.State)
@@ -446,4 +446,22 @@ func TestAStaleReadLeavesALaterAnswerInFlight(t *testing.T) {
 	require.Equal(t, session.QuestionOpen, got.State)
 	require.Equal(t, int64(310_000), got.AnswerSentAt, "the second answer is still in flight")
 	require.Equal(t, "Use dev.", got.Answer)
+}
+
+func TestQuestionStatesAndVerdictsKnowTheirValues(t *testing.T) {
+	t.Parallel()
+	states := map[session.QuestionState]bool{
+		session.QuestionOpen: true, session.QuestionProposed: true, session.QuestionAnswered: true, session.QuestionDismissed: true,
+		"": false, "closed": false,
+	}
+	for s, want := range states {
+		require.Equal(t, want, s.Valid(), "state %q", s)
+	}
+	verdicts := map[session.ChiefVerdict]bool{
+		session.ChiefVerdictNone: true, session.ChiefVerdictAnswered: true, session.ChiefVerdictProposed: true, session.ChiefVerdictDismissed: true,
+		"open": false,
+	}
+	for v, want := range verdicts {
+		require.Equal(t, want, v.Valid(), "verdict %q", v)
+	}
 }

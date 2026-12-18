@@ -54,7 +54,7 @@ func TestOpenQuestionsLeaveOutResolvedOnes(t *testing.T) {
 	open := f.ask(t, "Which branch?")
 	proposed := f.ask(t, "Which PR?")
 	dismissed := f.ask(t, "Lunch?")
-	require.NoError(t, f.store.ProposeAnswer(ctx, proposed.ID, "this one"))
+	require.NoError(t, f.store.ProposeAnswer(ctx, proposed.ID, "this one", ""))
 	f.dismiss(t, dismissed.ID)
 
 	got, err := f.store.ListOpenQuestions(ctx, f.chief.ID)

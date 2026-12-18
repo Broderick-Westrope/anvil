@@ -231,6 +231,12 @@ type ClientInfo struct {
 }
 
 // SubscribeEvents returns a channel for MCP events.
+// TapEvents taps every MCP event as it is published; see
+// [pubsub.Broker.Tap].
+func TapEvents(fn func(pubsub.Event[Event])) {
+	broker.Tap(fn)
+}
+
 func SubscribeEvents(ctx context.Context) <-chan pubsub.Event[Event] {
 	return broker.Subscribe(ctx)
 }

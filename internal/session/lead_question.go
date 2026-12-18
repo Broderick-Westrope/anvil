@@ -20,7 +20,45 @@ const (
 	QuestionDismissed QuestionState = "dismissed"
 )
 
+// Valid reports whether s is one of the question states.
+func (s QuestionState) Valid() bool {
+	switch s {
+	case QuestionOpen, QuestionProposed, QuestionAnswered, QuestionDismissed:
+		return true
+	}
+	return false
+}
+
+// ChiefVerdict is the chief's first action on a lead's question, which
+// says whether it settled the question alone. Later actions never change
+// it, a person's answer never sets it, and an answer or dismissal that
+// comes back unread clears it, since it settled nothing.
+type ChiefVerdict string
+
+const (
+	ChiefVerdictNone      ChiefVerdict = ""
+	ChiefVerdictAnswered  ChiefVerdict = "answered"
+	ChiefVerdictProposed  ChiefVerdict = "proposed"
+	ChiefVerdictDismissed ChiefVerdict = "dismissed"
+)
+
+// Valid reports whether v is one of the verdicts, ChiefVerdictNone
+// included.
+func (v ChiefVerdict) Valid() bool {
+	switch v {
+	case ChiefVerdictNone, ChiefVerdictAnswered, ChiefVerdictProposed, ChiefVerdictDismissed:
+		return true
+	}
+	return false
+}
+
+// MaxQuestionListLimit caps QuestionFilter.Limit.
+const MaxQuestionListLimit = 500
+
 var (
+	// ErrQuestionListLimit refuses a question listing without a positive
+	// limit.
+	ErrQuestionListLimit = errors.New("a question listing needs a positive limit")
 	// ErrNotALead refuses a question from a session that isn't a lead.
 	ErrNotALead = errors.New("the session isn't a lead")
 	// ErrQuestionNotFound is returned for an unknown question ID.
@@ -47,8 +85,13 @@ type LeadQuestion struct {
 	// Dismissal marks an Answer that dismisses the question: once the lead
 	// reads it, the question is dismissed rather than answered.
 	Dismissal bool
-	// The times are Unix milliseconds, 0 until set.
-	AnswerSentAt, WakeHeldAt, CreatedAt, ResolvedAt, NotifiedAt int64
+	// The times are Unix milliseconds, 0 until set. UpdatedAt grows with
+	// every change a reader sees, so of two copies the larger is newer.
+	AnswerSentAt, WakeHeldAt, CreatedAt, ResolvedAt, NotifiedAt, UpdatedAt int64
+	// ChiefVerdict is the chief's first action on the question, with the
+	// reason it gave; none while it has taken none.
+	ChiefVerdict ChiefVerdict
+	ChiefReason  string
 
 	// What its notice shows about the lead: its handle, its session's
 	// title, and the command it was started on, if any.
@@ -63,7 +106,8 @@ func fromQuestionRow(row db.GetQuestionRow) LeadQuestion {
 		ID: row.ID, LeadSessionID: row.LeadSessionID, ChiefSessionID: row.ChiefSessionID,
 		Body: row.Body, State: QuestionState(row.State), Proposal: row.Proposal, Answer: row.Answer, Dismissal: row.Dismissal == 1,
 		AnswerSentAt: row.AnswerSentAt.Int64, WakeHeldAt: row.WakeHeldAt.Int64, CreatedAt: row.CreatedAt,
-		ResolvedAt: row.ResolvedAt.Int64, NotifiedAt: row.NotifiedAt.Int64,
+		ResolvedAt: row.ResolvedAt.Int64, NotifiedAt: row.NotifiedAt.Int64, UpdatedAt: row.UpdatedAt,
+		ChiefVerdict: ChiefVerdict(row.ChiefVerdict), ChiefReason: row.ChiefReason,
 		Handle: row.Handle, LeadTitle: row.LeadTitle, Command: row.Command, Interactive: row.Interactive == 1,
 	}
 }
@@ -130,6 +174,36 @@ func (s *service) ListOpenQuestions(ctx context.Context, chiefID string) ([]Lead
 	return questions, nil
 }
 
+// QuestionFilter picks the questions ListQuestions returns. Its zero
+// fields match every question.
+type QuestionFilter struct {
+	ChiefSessionID string
+	State          QuestionState
+	ChiefVerdict   ChiefVerdict
+	// Since keeps questions asked at or after it, in Unix milliseconds.
+	Since int64
+	// Limit is required, and capped at MaxQuestionListLimit.
+	Limit int
+}
+
+func (s *service) ListQuestions(ctx context.Context, filter QuestionFilter) ([]LeadQuestion, error) {
+	if filter.Limit <= 0 {
+		return nil, fmt.Errorf("list questions with limit %d: %w", filter.Limit, ErrQuestionListLimit)
+	}
+	rows, err := s.q.ListQuestions(ctx, db.ListQuestionsParams{
+		ChiefSessionID: filter.ChiefSessionID, State: string(filter.State), ChiefVerdict: string(filter.ChiefVerdict),
+		Since: filter.Since, MaxRows: int64(min(filter.Limit, MaxQuestionListLimit)),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list questions: %w", err)
+	}
+	var questions []LeadQuestion
+	for _, row := range rows {
+		questions = append(questions, fromQuestionRow(db.GetQuestionRow(row)))
+	}
+	return questions, nil
+}
+
 func (s *service) ListInFlightAnswers(ctx context.Context, chiefID string) ([]LeadQuestion, error) {
 	rows, err := s.q.ListInFlightAnswers(ctx, chiefID)
 	if err != nil {
@@ -179,23 +253,31 @@ func (s *service) changeUnresolved(ctx context.Context, id int64, update func() 
 	}
 }
 
-func (s *service) ProposeAnswer(ctx context.Context, id int64, proposal string) error {
+func (s *service) ProposeAnswer(ctx context.Context, id int64, proposal, reason string) error {
 	return s.changeUnresolved(ctx, id, func() (int64, error) {
-		return s.q.ProposeAnswer(ctx, db.ProposeAnswerParams{Proposal: proposal, ID: id})
+		return s.q.ProposeAnswer(ctx, db.ProposeAnswerParams{Proposal: proposal, ChiefReason: reason, UpdatedAt: time.Now().UnixMilli(), ID: id})
 	})
 }
 
 func (s *service) BeginAnswer(ctx context.Context, id int64, answer string, now time.Time) error {
-	return s.beginAnswer(ctx, id, answer, false, now)
+	return s.beginAnswer(ctx, id, db.BeginAnswerParams{Answer: answer}, now)
+}
+
+func (s *service) BeginChiefAnswer(ctx context.Context, id int64, answer, reason string, now time.Time) error {
+	return s.beginAnswer(ctx, id, db.BeginAnswerParams{Answer: answer, ChiefVerdict: string(ChiefVerdictAnswered), ChiefReason: reason}, now)
 }
 
 func (s *service) BeginDismissal(ctx context.Context, id int64, reason string, now time.Time) error {
-	return s.beginAnswer(ctx, id, reason, true, now)
+	return s.beginAnswer(ctx, id, db.BeginAnswerParams{
+		Answer: reason, Dismissal: 1, ChiefVerdict: string(ChiefVerdictDismissed), ChiefReason: reason,
+	}, now)
 }
 
-func (s *service) beginAnswer(ctx context.Context, id int64, text string, dismissal bool, now time.Time) error {
+func (s *service) beginAnswer(ctx context.Context, id int64, params db.BeginAnswerParams, now time.Time) error {
+	params.ID = id
+	params.AnswerSentAt = millis(now)
 	return s.changeUnresolved(ctx, id, func() (int64, error) {
-		return s.q.BeginAnswer(ctx, db.BeginAnswerParams{Answer: text, Dismissal: boolInt(dismissal), AnswerSentAt: millis(now), ID: id})
+		return s.q.BeginAnswer(ctx, params)
 	})
 }
 
@@ -220,7 +302,7 @@ func (s *service) MarkQuestionsRead(ctx context.Context, tx *sql.Tx, read []Answ
 }
 
 func (s *service) ReturnAnswer(ctx context.Context, id, sentAt int64) (bool, error) {
-	n, err := s.q.ReturnAnswer(ctx, db.ReturnAnswerParams{ID: id, AnswerSentAt: sql.NullInt64{Int64: sentAt, Valid: true}})
+	n, err := s.q.ReturnAnswer(ctx, db.ReturnAnswerParams{ID: id, UpdatedAt: time.Now().UnixMilli(), AnswerSentAt: sql.NullInt64{Int64: sentAt, Valid: true}})
 	if err != nil {
 		return false, fmt.Errorf("return the answer to q%d: %w", id, err)
 	}

@@ -1,0 +1,337 @@
+package apiconv_test
+
+import (
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"charm.land/catwalk/pkg/catwalk"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/commands"
+	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/csync"
+	"github.com/Broderick-Westrope/anvil/internal/lsp"
+	"github.com/Broderick-Westrope/anvil/internal/mcpauth"
+	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/oauth"
+	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/skills"
+	"github.com/Broderick-Westrope/anvil/internal/workspace"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
+)
+
+func TestConfigReportsWhichMCPServersHoldACredential(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{
+		Providers: csync.NewMap[string, config.ProviderConfig](),
+		MCP: config.MCPs{
+			"bare":    {Type: config.MCPType("http")},
+			"env":     {Env: map[string]string{"TOKEN": "x"}},
+			"headers": {Headers: map[string]string{"Authorization": "x"}},
+			"secret":  {ClientSecret: "x"},
+		},
+	}
+
+	got := map[string]bool{}
+	for _, m := range apiconv.Config(cfg, 0, nil).MCP {
+		got[m.Name] = m.HasCredential
+	}
+
+	require.Equal(t, map[string]bool{"bare": false, "env": true, "headers": true, "secret": true}, got)
+}
+
+func TestConfigReportsHowEachProviderIsSignedIn(t *testing.T) {
+	t.Parallel()
+	providers := csync.NewMap[string, config.ProviderConfig]()
+	providers.Set("key", config.ProviderConfig{ID: "key", APIKey: "sk"})
+	providers.Set("none", config.ProviderConfig{ID: "none"})
+	providers.Set("oauth", config.ProviderConfig{ID: "oauth", OAuthToken: &oauth.Token{AccessToken: "t"}})
+
+	type creds struct{ apiKeySet, signedIn, hasCredential bool }
+	got := map[string]creds{}
+	for _, p := range apiconv.Config(&config.Config{Providers: providers}, 0, nil).Providers {
+		got[p.ID] = creds{p.APIKeySet, p.SignedIn, p.HasCredential}
+	}
+
+	require.Equal(t, map[string]creds{
+		"key":   {apiKeySet: true, hasCredential: true},
+		"none":  {},
+		"oauth": {signedIn: true, hasCredential: true},
+	}, got)
+}
+
+func TestConfigRoundTripKeepsModelListsAndOptions(t *testing.T) {
+	t.Parallel()
+	models := []catwalk.Model{{ID: "gpt", Name: "GPT", ContextWindow: 1000}}
+	providers := csync.NewMap[string, config.ProviderConfig]()
+	providers.Set("openai", config.ProviderConfig{ID: "openai", ChatGPTModels: models})
+	cfg := &config.Config{
+		Providers: providers,
+		Options: &config.Options{
+			Progress:       new(true),
+			DisabledSkills: []string{"x"},
+			TUI: &config.TUIOptions{
+				CompactMode: true,
+				Completions: config.Completions{MaxDepth: new(3)},
+			},
+		},
+	}
+
+	wire := apiconv.Config(cfg, 0, nil)
+
+	require.Len(t, wire.Providers, 1)
+	require.Nil(t, wire.Providers[0].Models)
+	require.Equal(t, []api.Model{{ID: "gpt", Name: "GPT", ContextWindow: 1000}}, wire.Providers[0].ChatGPTModels)
+	require.Equal(t, new(true), wire.Options.Progress)
+	require.Equal(t, []string{"x"}, wire.Options.DisabledSkills)
+	require.True(t, wire.Options.TUI.CompactMode)
+	require.Equal(t, new(3), wire.Options.TUI.CompletionsMaxDepth)
+
+	back := apiconv.FromConfig(wire)
+
+	p, ok := back.Providers.Get("openai")
+	require.True(t, ok)
+	require.Nil(t, p.Models)
+	require.Equal(t, models, p.ChatGPTModels)
+	require.True(t, back.Options.TUI.CompactMode)
+	require.Equal(t, new(true), back.Options.Progress)
+}
+
+func TestConfigWithoutOptionsSendsZeroOptions(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{Providers: csync.NewMap[string, config.ProviderConfig]()}
+
+	require.Equal(t, api.ConfigOptions{}, apiconv.Config(cfg, 0, nil).Options)
+}
+
+func TestConfigWithoutTUIOptionsSendsZeroTUI(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{
+		Providers: csync.NewMap[string, config.ProviderConfig](),
+		Options:   &config.Options{Progress: new(true)},
+	}
+
+	wire := apiconv.Config(cfg, 0, nil)
+
+	require.Equal(t, new(true), wire.Options.Progress)
+	require.Equal(t, api.ConfigTUI{}, wire.Options.TUI)
+}
+
+func TestFromConfigReadsTheTriageTimeInSeconds(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, int64(5), apiconv.FromConfig(api.Config{LastPermissionTriage: 5000}).LastPermissionTriage)
+}
+
+func TestLSPStateNamesRoundTrip(t *testing.T) {
+	t.Parallel()
+	for _, s := range []lsp.ServerState{lsp.StateUnstarted, lsp.StateStarting, lsp.StateReady, lsp.StateError, lsp.StateStopped, lsp.StateDisabled} {
+		require.Equal(t, s, apiconv.FromLSPStateName(apiconv.LSPStateName(s)))
+	}
+	require.Equal(t, "unknown", apiconv.LSPStateName(lsp.ServerState(99)))
+	require.Equal(t, lsp.StateUnstarted, apiconv.FromLSPStateName("bogus"))
+}
+
+func TestAgentModelRoundTripDropsProviderOptions(t *testing.T) {
+	t.Parallel()
+	m := workspace.AgentModel{
+		CatwalkCfg: catwalk.Model{ID: "gpt", ContextWindow: 1000},
+		ModelCfg:   config.SelectedModel{Model: "gpt", Provider: "openai", ProviderOptions: map[string]any{"k": "v"}},
+	}
+
+	wire := apiconv.AgentModel(m)
+
+	require.NotNil(t, wire)
+	got := apiconv.FromAgentModel(wire)
+	require.Equal(t, m.CatwalkCfg, got.CatwalkCfg)
+	require.Equal(t, config.SelectedModel{Model: "gpt", Provider: "openai"}, got.ModelCfg)
+}
+
+func TestFromAgentModelOfNilIsZero(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, workspace.AgentModel{}, apiconv.FromAgentModel(nil))
+}
+
+func TestLeadCarriesItsCurrentTool(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		tool string
+		want *api.LeadActivity
+	}{
+		"working on a tool": {tool: "bash", want: &api.LeadActivity{Tool: "bash"}},
+		"idle":              {},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			wire := apiconv.Lead("chief", workspace.ChiefLead{CurrentTool: tc.tool})
+
+			require.Equal(t, tc.want, wire.CurrentActivity)
+			require.Equal(t, tc.tool, apiconv.FromLead(wire).CurrentTool)
+		})
+	}
+}
+
+func TestFromLeadIsRunningOnlyWhileWorking(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		state string
+		want  bool
+	}{
+		"working": {state: string(session.LeadWorking), want: true},
+		"other":   {state: "finished", want: false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			require.Equal(t, tc.want, apiconv.FromLead(api.Lead{DisplayState: tc.state}).Running)
+		})
+	}
+}
+
+func TestQuestionCarriesTheChiefVerdictOnlyWhenThereIsOne(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		verdict session.ChiefVerdict
+		want    *api.ChiefVerdict
+	}{
+		"answered": {verdict: session.ChiefVerdictAnswered, want: &api.ChiefVerdict{Verdict: "answered", Reason: "why"}},
+		"none":     {verdict: session.ChiefVerdictNone},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := session.LeadQuestion{ID: 7, ChiefVerdict: tc.verdict}
+			if tc.verdict != session.ChiefVerdictNone {
+				q.ChiefReason = "why"
+			}
+
+			wire := apiconv.Question(q)
+
+			require.Equal(t, tc.want, wire.Chief)
+			require.Equal(t, q, apiconv.FromQuestion(wire))
+		})
+	}
+}
+
+func TestMetadataEntryRoundTrip(t *testing.T) {
+	t.Parallel()
+	p := message.CreateMessageParams{
+		Role:        message.User,
+		MessageType: message.MessageType("note"),
+		Parts:       []message.ContentPart{message.TextContent{Text: "hi"}},
+	}
+
+	wire, err := apiconv.MetadataEntry("s1", p)
+	require.NoError(t, err)
+	require.Equal(t, "s1", wire.SessionID)
+
+	got, err := apiconv.FromMetadataEntry(wire)
+	require.NoError(t, err)
+	require.Equal(t, p, got)
+}
+
+func TestFromMetadataEntryRejectsBadParts(t *testing.T) {
+	t.Parallel()
+
+	_, err := apiconv.FromMetadataEntry(api.MetadataEntry{Parts: json.RawMessage(`{`)})
+
+	require.ErrorContains(t, err, "decode metadata parts")
+}
+
+func TestStoredSubagentCallSendsMillisAndReadsSeconds(t *testing.T) {
+	t.Parallel()
+	c := session.SubagentCall{ID: "c", CreatedAt: 2, FinishedAt: 3, NotifiedAt: 4}
+
+	wire := apiconv.StoredSubagentCall(c)
+
+	require.Equal(t, [3]int64{2000, 3000, 4000}, [3]int64{wire.CreatedAt, wire.FinishedAt, wire.NotifiedAt})
+	require.Equal(t, c, apiconv.FromStoredSubagentCall(wire))
+}
+
+func TestUnixMillisKeepsTheZeroTime(t *testing.T) {
+	t.Parallel()
+	at := time.UnixMilli(1500)
+
+	require.True(t, apiconv.FromUnixMillis(0).IsZero())
+	require.Equal(t, int64(0), apiconv.UnixMillis(time.Time{}))
+	require.True(t, at.Equal(apiconv.FromUnixMillis(apiconv.UnixMillis(at))))
+}
+
+func TestMCPAuthStageNamesRoundTrip(t *testing.T) {
+	t.Parallel()
+	for _, s := range []mcpauth.Stage{mcpauth.StageDiscovering, mcpauth.StageRegistering, mcpauth.StageAwaitingBrowser, mcpauth.StageExchanging, mcpauth.StagePersisting} {
+		got, ok := apiconv.FromMCPAuthStage(apiconv.MCPAuthStage(s))
+		require.True(t, ok)
+		require.Equal(t, s, got)
+	}
+	_, ok := apiconv.FromMCPAuthStage("bogus")
+	require.False(t, ok)
+}
+
+func TestSkillStatesRoundTrip(t *testing.T) {
+	t.Parallel()
+	in := []*skills.SkillState{
+		{Name: "ok", Path: "/ok", State: skills.StateNormal},
+		{Name: "bad", Path: "/bad", State: skills.StateError, Err: errors.New("boom")},
+	}
+
+	wire := apiconv.SkillStates(in)
+
+	require.Equal(t, []api.SkillState{
+		{Name: "ok", Path: "/ok", State: "normal"},
+		{Name: "bad", Path: "/bad", State: "error", Error: "boom"},
+	}, wire)
+	back := apiconv.FromSkillStates(wire)
+	require.Equal(t, skills.StateNormal, back[0].State)
+	require.NoError(t, back[0].Err)
+	require.Equal(t, skills.StateError, back[1].State)
+	require.EqualError(t, back[1].Err, "boom")
+}
+
+func TestFromSkillStatesReadsAnUnknownStateAsAnError(t *testing.T) {
+	t.Parallel()
+
+	got := apiconv.FromSkillStates([]api.SkillState{{Name: "x", State: "future"}})
+
+	require.Equal(t, skills.StateError, got[0].State)
+}
+
+func TestCommandsListsMCPPromptsWithoutCustomCommands(t *testing.T) {
+	t.Parallel()
+
+	got := apiconv.Commands(nil, []commands.MCPPrompt{{ID: "p", PromptID: "pid", ClientID: "c"}})
+
+	require.Equal(t, []api.Command{{Kind: api.CommandMCPPrompt, ID: "p", PromptID: "pid", ClientID: "c"}}, got)
+}
+
+func TestCommandsRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	args := []commands.Argument{{ID: "A", Title: "a", Description: "d", DefaultValue: "v", Required: true}}
+	custom := []commands.CustomCommand{{
+		ID: "project:fix", Name: "fix", Description: "Fix", ArgumentHint: "<what>", Skills: []string{"go"},
+		Content: "Fix $A.", Arguments: args, Source: "project", DisplayName: "fix (project)", Location: "/p/COMMAND.md",
+		Problems: []string{"broken"}, UserOnly: true, ChiefFollow: true, Interactive: true,
+	}}
+	prompts := []commands.MCPPrompt{{ID: "srv:p", Title: "P", Description: "pd", PromptID: "p", ClientID: "srv", Arguments: args}}
+
+	gotCustom, gotPrompts := apiconv.FromCommands(apiconv.Commands(custom, prompts))
+
+	require.Equal(t, custom, gotCustom)
+	require.Equal(t, prompts, gotPrompts)
+}
+
+func TestFromCommandsDropsAnUnknownKind(t *testing.T) {
+	t.Parallel()
+
+	custom, prompts := apiconv.FromCommands([]api.Command{{Kind: "future", ID: "x"}})
+
+	require.Nil(t, custom)
+	require.Nil(t, prompts)
+}

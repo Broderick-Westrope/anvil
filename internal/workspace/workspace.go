@@ -13,6 +13,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	agenttools "github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	mcptools "github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
+	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/lsp"
 	"github.com/Broderick-Westrope/anvil/internal/mcpauth"
@@ -64,6 +65,15 @@ const (
 	LSPEventStateChanged       LSPEventType = "state_changed"
 	LSPEventDiagnosticsChanged LSPEventType = "diagnostics_changed"
 )
+
+// CommandsChanged tells the TUI that the workspace's commands changed, so
+// it reloads them.
+type CommandsChanged struct{}
+
+// InstanceChanged tells the TUI that config or instance state (such as
+// the agent's model) changed somewhere other than its own Update, so it
+// redraws what it shows of them.
+type InstanceChanged struct{}
 
 // LSPEvent represents an LSP event forwarded to the TUI.
 type LSPEvent struct {
@@ -273,6 +283,9 @@ type Workspace interface {
 	SetConfigField(scope config.Scope, key string, value any) error
 	RemoveConfigField(scope config.Scope, key string) error
 	RefreshOAuthToken(ctx context.Context, scope config.Scope, providerID string) error
+	// TestProviderAPIKey checks that apiKey reaches provider, from the host
+	// that will use it.
+	TestProviderAPIKey(provider catwalk.Provider, apiKey string) error
 
 	// Project lifecycle
 	InitializePrompt() (string, error)
@@ -284,8 +297,18 @@ type Workspace interface {
 	// plugins succeed or fail independently; the report says which.
 	ReloadConfigAndPlugins(ctx context.Context) ReloadReport
 
-	// Skills.
-	SkillStates() []*skills.SkillState
+	// Commands.
+
+	// CustomCommands loads the user, project and plugin commands. It does
+	// IO, so call it from a tea.Cmd.
+	CustomCommands() ([]commands.CustomCommand, error)
+	// MCPPromptCommands lists the connected MCP servers' prompts as
+	// commands.
+	MCPPromptCommands() []commands.MCPPrompt
+
+	// Skills lists the skills in one read, which may be a call to the
+	// server, so call it from a tea.Cmd.
+	Skills() SkillCatalog
 	// ActiveSkillByName returns the active skill with the given name, or nil
 	// if not found.
 	ActiveSkillByName(name string) *skills.Skill
@@ -298,6 +321,9 @@ type Workspace interface {
 	// MCPRoutes returns how each MCP server's tools reach the model, in
 	// name order, and false until MCP initialisation has finished.
 	MCPRoutes() ([]agenttools.MCPRouteInfo, bool)
+	// MCPResources lists the resources the connected MCP servers offer, in
+	// server order.
+	MCPResources() []MCPResource
 	ReadMCPResource(ctx context.Context, name, uri string) ([]MCPResourceContents, error)
 	GetMCPPrompt(clientID, promptID string, args map[string]string) (string, error)
 	EnableDockerMCP(ctx context.Context) error
@@ -319,6 +345,25 @@ type Workspace interface {
 	// Events
 	Subscribe(program *tea.Program)
 	Shutdown()
+}
+
+// SkillCatalog is what the UI shows of the skills.
+type SkillCatalog struct {
+	// States are the discovered skills' states.
+	States []*skills.SkillState
+	// Builtin are the skills built into the workspace's binary, by name
+	// and description.
+	Builtin []*skills.Skill
+	// Active are the active skills among States, with their instructions.
+	Active []*skills.Skill
+}
+
+// MCPResource is a resource an MCP server offers.
+type MCPResource struct {
+	Server   string
+	URI      string
+	Name     string
+	MIMEType string
 }
 
 // MCPResourceContents holds the contents of an MCP resource.

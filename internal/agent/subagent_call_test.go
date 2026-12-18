@@ -542,7 +542,7 @@ func TestReturnedSteersQueueIsBounded(t *testing.T) {
 	t.Parallel()
 	c := &coordinator{}
 	for i := range maxReturnedSteers + 5 {
-		c.handBackSteers("root", fmt.Sprintf("child-%d", i), []message.InjectionContent{{Text: "x"}}, nil)
+		c.handBackSteers("root", fmt.Sprintf("child-%d", i), []string{"x"}, nil, "")
 	}
 	returned := c.TakeReturnedSteers("root")
 	require.Len(t, returned, maxReturnedSteers)
@@ -624,7 +624,7 @@ func TestAfterInterrupt(t *testing.T) {
 			lease, err := leases.acquire("child", "", "call", func(error) {})
 			require.NoError(t, err)
 			if tc.pending {
-				require.NoError(t, lease.steer("stop", true))
+				require.NoError(t, lease.steer("stop", true, steerSender{}))
 			}
 			tc2 := &taskCall{id: "call", lease: lease}
 			require.Equal(t, tc.want, tc2.afterInterrupt(tc.interrupted, tc.accepted))

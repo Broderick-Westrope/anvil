@@ -40,7 +40,7 @@ func TestSteerReachesTheNextStepAndStaysInLaterOnes(t *testing.T) {
 
 	tool := stepTool("work", func(_ context.Context, call int) fantasy.ToolResponse {
 		if call == 0 {
-			require.NoError(t, lease.steer("use the v2 API", false))
+			require.NoError(t, lease.steer("use the v2 API", false, steerSender{}))
 		}
 		return fantasy.NewTextResponse("ok")
 	})
@@ -78,7 +78,7 @@ func TestSteerKeepsTheEarlierRequestPrefixByteIdentical(t *testing.T) {
 
 	tool := stepTool("work", func(_ context.Context, call int) fantasy.ToolResponse {
 		if call == 1 {
-			require.NoError(t, lease.steer("use the v2 API", false))
+			require.NoError(t, lease.steer("use the v2 API", false, steerSender{}))
 		}
 		return fantasy.NewTextResponse("ok")
 	})
@@ -127,7 +127,7 @@ func TestInterruptGivesInFlightToolsAnInterruptedResult(t *testing.T) {
 
 	tool := fantasy.NewAgentTool("work", "Test tool.",
 		func(ctx context.Context, _ struct{}, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
-			require.NoError(t, lease.steer("stop", true))
+			require.NoError(t, lease.steer("stop", true, steerSender{}))
 			<-ctx.Done()
 			return fantasy.ToolResponse{}, ctx.Err()
 		})
@@ -157,7 +157,7 @@ func TestInterruptKeepsToolErrorsThatWerentCutOff(t *testing.T) {
 		func(_ context.Context, _ struct{}, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			// A real failure (or a grandchild task's error result) that
 			// finished just as the interrupt landed.
-			require.NoError(t, lease.steer("stop", true))
+			require.NoError(t, lease.steer("stop", true, steerSender{}))
 			return fantasy.NewTextErrorResponse("exit 1: tests failed\n\nsubagent_id: worker-1234"), nil
 		})
 	model := &scriptedModel{toolName: "work", toolSteps: 1}

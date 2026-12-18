@@ -40,6 +40,7 @@ const (
 )
 
 type Broker[T any] struct {
+	tap                  atomic.Pointer[func(Event[T])]
 	subs                 map[chan Event[T]]struct{}
 	mu                   sync.RWMutex
 	done                 chan struct{}
@@ -131,6 +132,24 @@ func (b *Broker[T]) Subscribe(ctx context.Context) <-chan Event[T] {
 	return sub
 }
 
+// Tap sets fn to be called with every event this broker publishes, on the
+// publisher's goroutine and before any subscriber sees it, so its calls
+// follow publish order exactly and none are dropped. fn must not block.
+// A nil fn removes the tap.
+func (b *Broker[T]) Tap(fn func(Event[T])) {
+	if fn == nil {
+		b.tap.Store(nil)
+		return
+	}
+	b.tap.Store(&fn)
+}
+
+func (b *Broker[T]) callTap(event Event[T]) {
+	if fn := b.tap.Load(); fn != nil {
+		(*fn)(event)
+	}
+}
+
 func (b *Broker[T]) GetSubscriberCount() int {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
@@ -167,6 +186,7 @@ func (b *Broker[T]) Publish(t EventType, payload T) {
 	}
 
 	event := Event[T]{Type: t, Payload: payload}
+	b.callTap(event)
 
 	for sub := range b.subs {
 		select {
@@ -201,6 +221,7 @@ func (b *Broker[T]) PublishMustDeliver(ctx context.Context, t EventType, payload
 	}
 
 	event := Event[T]{Type: t, Payload: payload, MustDeliver: true}
+	b.callTap(event)
 	timeout := b.mustDeliverTimeout
 
 	for sub := range b.subs {

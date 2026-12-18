@@ -13,6 +13,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/csync"
+	"github.com/Broderick-Westrope/anvil/internal/lsp"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
@@ -136,8 +137,18 @@ type uiTestWorkspace struct {
 	runErr     error
 	cancelled  []string
 	historyFor []string
-	// projectDir is the project directory commands load from.
-	projectDir string
+	// commands and commandsErr are what CustomCommands returns, and
+	// prompts what MCPPromptCommands returns.
+	commands    []commands.CustomCommand
+	commandsErr error
+	prompts     []commands.MCPPrompt
+	// skillStates and builtin are the workspace's skills.
+	skillStates []*skills.SkillState
+	builtin     []*skills.Skill
+	// lsp are the workspace's LSP clients, and resources its MCP
+	// resources.
+	lsp       map[string]workspace.LSPClientInfo
+	resources []workspace.MCPResource
 	// active are the active skills by name.
 	active map[string]*skills.Skill
 	// chief is the chief session this process holds, or "".
@@ -169,13 +180,22 @@ func (w *uiTestWorkspace) AgentQueuedItems(id string) []agent.QueuedItem {
 }
 func (w *uiTestWorkspace) AgentQueuePaused(id string) bool { return w.paused[id] }
 
-func (w *uiTestWorkspace) AgentCancel(id string)                   { w.cancelled = append(w.cancelled, id) }
-func (*uiTestWorkspace) WorkingDir() string                        { return "/work" }
-func (*uiTestWorkspace) SetComposerState(string, bool, bool, bool) {}
-func (*uiTestWorkspace) ListSessionJobs(string) []shell.JobInfo    { return nil }
-func (*uiTestWorkspace) LSPGetStates() map[string]workspace.LSPClientInfo {
-	return nil
+func (w *uiTestWorkspace) AgentCancel(id string)                            { w.cancelled = append(w.cancelled, id) }
+func (*uiTestWorkspace) WorkingDir() string                                 { return "/work" }
+func (*uiTestWorkspace) SetComposerState(string, bool, bool, bool)          {}
+func (*uiTestWorkspace) ListSessionJobs(string) []shell.JobInfo             { return nil }
+func (w *uiTestWorkspace) LSPGetStates() map[string]workspace.LSPClientInfo { return w.lsp }
+
+func (*uiTestWorkspace) LSPGetDiagnosticCounts(string) lsp.DiagnosticCounts {
+	return lsp.DiagnosticCounts{}
 }
+
+func (w *uiTestWorkspace) CustomCommands() ([]commands.CustomCommand, error) {
+	return w.commands, w.commandsErr
+}
+
+func (w *uiTestWorkspace) MCPPromptCommands() []commands.MCPPrompt { return w.prompts }
+func (w *uiTestWorkspace) MCPResources() []workspace.MCPResource   { return w.resources }
 
 func (*uiTestWorkspace) ParseAgentToolSessionID(string) (string, string, bool) {
 	return "", "", false
@@ -185,7 +205,7 @@ func (*uiTestWorkspace) PermissionBouncerConfigured() bool     { return false }
 func (w *uiTestWorkspace) DiagramsEnabled() bool               { return !w.diagramsOff }
 func (w *uiTestWorkspace) Config() *config.Config {
 	return &config.Config{
-		Options:   &config.Options{TUI: &config.TUIOptions{}, ProjectDirectory: w.projectDir},
+		Options:   &config.Options{TUI: &config.TUIOptions{}},
 		Providers: csync.NewMap[string, config.ProviderConfig](),
 	}
 }
@@ -211,7 +231,17 @@ func (*uiTestWorkspace) ReloadConfigAndPlugins(context.Context) workspace.Reload
 	return workspace.ReloadReport{}
 }
 
-func (*uiTestWorkspace) SkillStates() []*skills.SkillState { return nil }
+// Skills returns the active skills among the states, as the workspace
+// does.
+func (w *uiTestWorkspace) Skills() workspace.SkillCatalog {
+	c := workspace.SkillCatalog{States: w.skillStates, Builtin: w.builtin}
+	for _, ss := range w.skillStates {
+		if skill := w.active[ss.Name]; skill != nil && ss.State == skills.StateNormal {
+			c.Active = append(c.Active, skill)
+		}
+	}
+	return c
+}
 
 func (w *uiTestWorkspace) GetSession(_ context.Context, id string) (session.Session, error) {
 	s, ok := w.sessions[id]
@@ -292,7 +322,7 @@ func (f *uiFixture) run(cmd tea.Cmd) []util.InfoMsg {
 		switch msg := msg.(type) {
 		case util.InfoMsg:
 			infos = append(infos, msg)
-		case loadSessionMsg, util.AgentDrillInMsg, userCommandsLoadedMsg, agentDrillInSessionLoadedMsg:
+		case loadSessionMsg, util.AgentDrillInMsg, userCommandsLoadedMsg, agentDrillInSessionLoadedMsg, mcpPromptsLoadedMsg, skillsLoadedMsg, activeSkillsLoadedMsg:
 			_, next := f.u.Update(msg)
 			queue = append(queue, cmdMsgs(next)...)
 		}

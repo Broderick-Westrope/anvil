@@ -21,3 +21,4 @@ Both `goose.Up` calls in `internal/db/connect.go` pass `goose.WithAllowMissing()
 
 - Migrations can run out of order, so one that drops, renames or rebuilds a table needs its own design and can't rely on this ADR.
 - A migration that isn't idempotent can fail at startup on a database another binary already changed; `internal/db/connect_test.go` covers the out-of-order case for the chief and leads migration.
+- SQLite has no `ADD COLUMN IF NOT EXISTS`, so a column is guarded instead by goose's version row, read under `<db>.migrate.lock`, which opening a database holds from its first touch (`migrationLock`, `internal/db/connect.go`, added 2026-12-17). goose takes no lock of its own, and two processes opening a database at once (windows re-execing onto a new build) would otherwise both apply the same migration. A column migration must add only columns no other migration adds.

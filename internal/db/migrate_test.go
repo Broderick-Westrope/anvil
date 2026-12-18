@@ -25,6 +25,8 @@ func TestMigrations_RoundTrip(t *testing.T) {
 	// Apply all migrations, roll back every recently added one (newest
 	// first), then re-apply. Extend this list when adding migrations.
 	recent := []int64{
+		20261217000001, // add_lead_question_updated_at
+		20261217000000, // add_lead_label_and_chief_verdict
 		20261208000000, // add_background_starts
 		20261207120000, // add_chief_and_leads
 		20261205000000, // add_background_subagent_calls
@@ -258,4 +260,40 @@ func TestMigrations_BackgroundSubagentCallsReadExistingRowsAsForeground(t *testi
 	require.Empty(t, undelivered, "foreground rows are never notices")
 
 	require.NoError(t, goose.DownTo(conn, "migrations", before))
+}
+
+func TestMigrations_QuestionUpdatedAtStartsAtItsLatestTime(t *testing.T) {
+	t.Parallel()
+
+	require.NoError(t, initGoose())
+
+	conn, err := openDB(filepath.Join(t.TempDir(), "anvil.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { conn.Close() })
+	conn.SetMaxOpenConns(1)
+
+	const before, stamped = 20261217000000, 20261217000001
+	require.NoError(t, goose.UpTo(conn, "migrations", before))
+	_, err = conn.ExecContext(t.Context(), `PRAGMA foreign_keys = OFF`)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO lead_questions
+		(id, lead_session_id, chief_session_id, body, created_at, answer_sent_at, resolved_at) VALUES
+		(1, 'l', 'c', 'open', 100, NULL, NULL),
+		(2, 'l', 'c', 'in flight', 100, 200, NULL),
+		(3, 'l', 'c', 'read', 100, 200, 300)`)
+	require.NoError(t, err)
+
+	require.NoError(t, goose.UpTo(conn, "migrations", stamped))
+
+	rows, err := conn.QueryContext(t.Context(), `SELECT id, updated_at FROM lead_questions ORDER BY id`)
+	require.NoError(t, err)
+	defer rows.Close()
+	got := map[int64]int64{}
+	for rows.Next() {
+		var id, at int64
+		require.NoError(t, rows.Scan(&id, &at))
+		got[id] = at
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, map[int64]int64{1: 100, 2: 200, 3: 300}, got)
 }

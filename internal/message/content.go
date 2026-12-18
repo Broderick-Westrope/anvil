@@ -283,6 +283,12 @@ type Message struct {
 	MessageType     MessageType
 	CreatedAt       int64
 	UpdatedAt       int64
+	// Revision orders the snapshots the message service publishes: a later
+	// state of a message always has a higher revision, even when it's
+	// published first. It is assigned under the service's lock when the
+	// state is taken, never stored, and zero on messages read from the
+	// database.
+	Revision uint64
 
 	// textAccum and thinkingAccum are amortized accumulation buffers
 	// for AppendContent / AppendReasoningContent. Without them every

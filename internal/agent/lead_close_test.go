@@ -97,7 +97,7 @@ func TestLeadCloseRefuses(t *testing.T) {
 		}},
 		"a lead with open questions": {setup: func(t *testing.T, f *leadQuestionFixture) (string, func()) {
 			first, second := f.ask(t, "Which branch?"), f.ask(t, "Which PR?")
-			require.NoError(t, f.questions.ProposeAnswer(t.Context(), second, "this one"))
+			require.NoError(t, f.questions.ProposeAnswer(t.Context(), second, "this one", ""))
 			return fmt.Sprintf("Lead %s has questions waiting: q%d (open), q%d (proposed)", f.handle, first, second), func() {}
 		}},
 		"a closed lead": {setup: func(t *testing.T, f *leadQuestionFixture) (string, func()) {
@@ -185,6 +185,8 @@ func TestACloseRacingALeadThatStartedIsRefused(t *testing.T) {
 		Prompt: config.DefaultChiefClosePrompt, Resume: f.handle, Description: "Fix the leak", RunInBackground: true,
 	}, resumeOptions{closeLead: true}, fantasy.ToolCall{ID: "call-close"})
 
+	require.ErrorIs(t, err, ErrLeadRunning, "a client's close gets the refusal typed")
+	resp, err = refusedAsText(resp, err)
 	require.NoError(t, err)
 	require.True(t, resp.IsError, resp.Content)
 	require.Contains(t, resp.Content, fmt.Sprintf("Lead %s is running; retry once its result arrives.", f.handle))

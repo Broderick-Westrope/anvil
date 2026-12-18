@@ -1,0 +1,53 @@
+package api
+
+import "encoding/json"
+
+// Session is a conversation or a child session.
+type Session struct {
+	ID               string  `json:"id"`
+	ParentSessionID  string  `json:"parent_session_id,omitempty"`
+	Title            string  `json:"title"`
+	TitleIsCustom    bool    `json:"title_is_custom,omitempty"`
+	MessageCount     int64   `json:"message_count"`
+	PromptTokens     int64   `json:"prompt_tokens"`
+	CompletionTokens int64   `json:"completion_tokens"`
+	LeafMessageID    string  `json:"leaf_message_id,omitempty"`
+	WorkingDir       string  `json:"working_dir"`
+	EstimatedUsage   bool    `json:"estimated_usage,omitempty"`
+	SummaryMessageID string  `json:"summary_message_id,omitempty"`
+	Cost             float64 `json:"cost"`
+	Todos            []Todo  `json:"todos,omitempty"`
+	Pinned           bool    `json:"pinned,omitempty"`
+	PinNote          string  `json:"pin_note,omitempty"`
+	CreatedAt        int64   `json:"created_at"`
+	UpdatedAt        int64   `json:"updated_at"`
+}
+
+// Todo is one item of a session's todo list.
+type Todo struct {
+	Content    string `json:"content"`
+	Status     string `json:"status"`
+	ActiveForm string `json:"active_form"`
+}
+
+// Message is one node of a session's message tree. Parts is the list of
+// content parts as [{"type": <tag>, "data": <part>}], the encoding the
+// database stores; clients skip tags they don't know.
+type Message struct {
+	ID              string          `json:"id"`
+	Role            string          `json:"role"`
+	SessionID       string          `json:"session_id"`
+	Parts           json.RawMessage `json:"parts"`
+	Model           string          `json:"model,omitempty"`
+	Provider        string          `json:"provider,omitempty"`
+	ParentMessageID string          `json:"parent_message_id,omitempty"`
+	MessageType     string          `json:"message_type"`
+	CreatedAt       int64           `json:"created_at"`
+	UpdatedAt       int64           `json:"updated_at"`
+}
+
+// Messages is a list of messages consistent as of Seq.
+type Messages struct {
+	Messages []Message `json:"messages"`
+	Seq      string    `json:"seq"`
+}

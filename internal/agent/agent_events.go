@@ -62,6 +62,28 @@ func (e *agentEvents) shutdown() {
 	e.busy.Shutdown()
 }
 
+// AgentEventTaps holds one tap per agent event stream; a nil field leaves
+// that stream untapped.
+type AgentEventTaps struct {
+	SteersReturned func(pubsub.Event[SubagentSteersReturned])
+	Calls          func(pubsub.Event[SubagentCallChanged])
+	Questions      func(pubsub.Event[LeadQuestionChanged])
+	Busy           func(pubsub.Event[SessionBusyChanged])
+}
+
+// TapAgentEvents taps every steers-returned, task call, lead question and
+// busy event as it is published; see [pubsub.Broker.Tap].
+func (c *coordinator) TapAgentEvents(taps AgentEventTaps) {
+	e := c.events.init()
+	e.calls.Tap(taps.Calls)
+	e.questions.Tap(taps.Questions)
+	e.busy.Tap(taps.Busy)
+	if taps.Busy != nil {
+		c.admission.setBusyObserver(c.publishBusy)
+	}
+	c.subagentBroker().Tap(taps.SteersReturned)
+}
+
 // SubscribeSubagentCalls implements Coordinator.
 func (c *coordinator) SubscribeSubagentCalls(ctx context.Context) <-chan pubsub.Event[SubagentCallChanged] {
 	return c.events.init().calls.Subscribe(ctx)

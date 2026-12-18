@@ -105,9 +105,13 @@ type permissionResponse struct {
 
 type PermissionNotification struct {
 	ToolCallID string `json:"tool_call_id"`
-	Granted    bool   `json:"granted"`
-	Denied     bool   `json:"denied"`
-	Reason     string `json:"reason,omitempty"`
+	// RequestID is the prompt a person answered, if one was, and Client
+	// the anvil serve client that answered it, "" for this process's own.
+	RequestID string `json:"request_id,omitempty"`
+	Client    string `json:"client,omitempty"`
+	Granted   bool   `json:"granted"`
+	Denied    bool   `json:"denied"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 type PermissionRequest struct {
@@ -194,6 +198,13 @@ type Service interface {
 // latter three are independent and never nested. A request's
 // pendingReview.mu may be taken while requestMu is held, and nothing is
 // acquired under it.
+// ModesObservable hears each change to the yolo level or bouncer mode,
+// after YoloLevel and BouncerMode return the new value; a nil fn stops
+// it.
+type ModesObservable interface {
+	SetModesObserver(fn func())
+}
+
 type permissionService struct {
 	*pubsub.Broker[PermissionRequest]
 
@@ -215,6 +226,9 @@ type permissionService struct {
 	// allowCache is swapped rather than cleared so an assessment that was
 	// in flight during a reset writes into the orphaned map.
 	allowCache atomic.Pointer[csync.Map[string, struct{}]]
+	// modesObserver hears each change to the yolo level or bouncer mode,
+	// after the new value is readable.
+	modesObserver atomic.Pointer[func()]
 
 	// beforePromptLock, when set, runs just before requestMu is acquired.
 	// Tests use it as a barrier.
@@ -229,40 +243,45 @@ type permissionService struct {
 	activeRequestMu sync.Mutex
 }
 
-func (s *permissionService) Grant(permission PermissionRequest) {
-	s.notificationBroker.Publish(pubsub.CreatedEvent, PermissionNotification{
-		ToolCallID: permission.ToolCallID,
-		Granted:    true,
-	})
-	respCh, ok := s.pendingRequests.Get(permission.ID)
-	if ok {
-		respCh <- permissionResponse{Granted: true}
-	}
+// Answerer resolves a pending prompt for whichever client answers first.
+type Answerer interface {
+	Answer(id, client string, granted bool, reason string) bool
+}
 
+// Answer resolves the pending prompt id, if it is still the pending one,
+// and reports whether this answer won. Several clients may answer the same
+// prompt; only the first takes effect. The prompt stops being pending and
+// its requester gets the answer before the resolution is published.
+func (s *permissionService) Answer(id, client string, granted bool, reason string) bool {
 	s.activeRequestMu.Lock()
-	if s.activeRequest != nil && s.activeRequest.ID == permission.ID {
-		s.activeRequest = nil
+	if s.activeRequest == nil || s.activeRequest.ID != id {
+		s.activeRequestMu.Unlock()
+		return false
 	}
+	req := *s.activeRequest
+	s.activeRequest = nil
 	s.activeRequestMu.Unlock()
+
+	if respCh, ok := s.pendingRequests.Get(id); ok {
+		respCh <- permissionResponse{Granted: granted, Reason: reason}
+	}
+	s.notificationBroker.Publish(pubsub.CreatedEvent, PermissionNotification{
+		ToolCallID: req.ToolCallID,
+		RequestID:  req.ID,
+		Client:     client,
+		Granted:    granted,
+		Denied:     !granted,
+		Reason:     reason,
+	})
+	return true
+}
+
+func (s *permissionService) Grant(permission PermissionRequest) {
+	s.Answer(permission.ID, "", true, "")
 }
 
 func (s *permissionService) Deny(permission PermissionRequest, reason string) {
-	s.notificationBroker.Publish(pubsub.CreatedEvent, PermissionNotification{
-		ToolCallID: permission.ToolCallID,
-		Granted:    false,
-		Denied:     true,
-		Reason:     reason,
-	})
-	respCh, ok := s.pendingRequests.Get(permission.ID)
-	if ok {
-		respCh <- permissionResponse{Granted: false, Reason: reason}
-	}
-
-	s.activeRequestMu.Lock()
-	if s.activeRequest != nil && s.activeRequest.ID == permission.ID {
-		s.activeRequest = nil
-	}
-	s.activeRequestMu.Unlock()
+	s.Answer(permission.ID, "", false, reason)
 }
 
 func (s *permissionService) Request(ctx context.Context, opts CreatePermissionRequest) (RequestResult, error) {
@@ -582,6 +601,10 @@ func (s *permissionService) SubscribeNotifications(ctx context.Context) <-chan p
 	return s.notificationBroker.Subscribe(ctx)
 }
 
+func (s *permissionService) TapNotifications(fn func(pubsub.Event[PermissionNotification])) {
+	s.notificationBroker.Tap(fn)
+}
+
 func (s *permissionService) PendingRequest() (PendingPermission, bool) {
 	s.activeRequestMu.Lock()
 	defer s.activeRequestMu.Unlock()
@@ -599,7 +622,24 @@ func (s *permissionService) PendingRequest() (PendingPermission, bool) {
 }
 
 func (s *permissionService) SetYoloLevel(level config.YoloLevel) {
-	s.yoloLevel.Store(int32(level))
+	if s.yoloLevel.Swap(int32(level)) != int32(level) {
+		s.modesChanged()
+	}
+}
+
+// SetModesObserver implements ModesObservable.
+func (s *permissionService) SetModesObserver(fn func()) {
+	if fn == nil {
+		s.modesObserver.Store(nil)
+		return
+	}
+	s.modesObserver.Store(&fn)
+}
+
+func (s *permissionService) modesChanged() {
+	if fn := s.modesObserver.Load(); fn != nil {
+		(*fn)()
+	}
 }
 
 func (s *permissionService) YoloLevel() config.YoloLevel {

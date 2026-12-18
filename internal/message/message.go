@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/db"
@@ -215,6 +216,8 @@ func (p *pendingState) endFlush(snap Message, err error) bool {
 
 type service struct {
 	*pubsub.Broker[Message]
+	// revision numbers every published snapshot; see [Message.Revision].
+	revision atomic.Uint64
 	conn     *sql.DB
 	q        db.Querier
 	debounce time.Duration
@@ -268,7 +271,9 @@ func (s *service) Delete(ctx context.Context, id string) error {
 	s.forget(id)
 	// Clone the message before publishing to avoid race conditions with
 	// concurrent modifications to the Parts slice.
-	s.Publish(pubsub.DeletedEvent, message.Clone())
+	deleted := message.Clone()
+	deleted.Revision = s.revision.Add(1)
+	s.Publish(pubsub.DeletedEvent, deleted)
 	return nil
 }
 
@@ -320,7 +325,9 @@ func (s *service) DeleteChildless(ctx context.Context, sessionID, id string) err
 		return err
 	}
 	s.forget(id)
-	s.Publish(pubsub.DeletedEvent, message.Clone())
+	deleted := message.Clone()
+	deleted.Revision = s.revision.Add(1)
+	s.Publish(pubsub.DeletedEvent, deleted)
 	return nil
 }
 
@@ -467,7 +474,9 @@ func (s *service) create(ctx context.Context, sessionID string, rule leafRule, p
 	}
 	// Clone the message before publishing to avoid race conditions with
 	// concurrent modifications to the Parts slice.
-	s.Publish(pubsub.CreatedEvent, message.Clone())
+	published := message.Clone()
+	published.Revision = s.revision.Add(1)
+	s.Publish(pubsub.CreatedEvent, published)
 	return message, nil
 }
 
@@ -616,6 +625,7 @@ func (s *service) flushOne(ctx context.Context, id string, syncCaller bool) erro
 		}
 
 		snap, isTerminal := p.beginFlush()
+		snap.Revision = s.revision.Add(1)
 		s.mu.Unlock()
 
 		err := s.write(ctx, snap)
@@ -1037,4 +1047,21 @@ func unmarshalParts(data []byte) ([]ContentPart, error) {
 	}
 
 	return parts, nil
+}
+
+// EncodeParts encodes parts as stored in the database:
+// [{"type": <tag>, "data": <part>}]. The anvil serve contract carries
+// parts in the same encoding, which already has to stay readable by
+// every binary sharing the database.
+func EncodeParts(parts []ContentPart) (json.RawMessage, error) {
+	return marshalParts(parts)
+}
+
+// DecodeParts decodes parts from [EncodeParts], skipping types this
+// binary doesn't know.
+func DecodeParts(data json.RawMessage) ([]ContentPart, error) {
+	if len(data) == 0 {
+		return nil, nil
+	}
+	return unmarshalParts(data)
 }

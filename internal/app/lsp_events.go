@@ -42,6 +42,12 @@ var (
 )
 
 // SubscribeLSPEvents returns a channel for LSP events.
+// TapLSPEvents taps every LSP event as it is published; see
+// [pubsub.Broker.Tap].
+func TapLSPEvents(fn func(pubsub.Event[LSPEvent])) {
+	lspBroker.Tap(fn)
+}
+
 func SubscribeLSPEvents(ctx context.Context) <-chan pubsub.Event[LSPEvent] {
 	return lspBroker.Subscribe(ctx)
 }

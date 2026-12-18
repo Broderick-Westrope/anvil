@@ -237,6 +237,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listPinnedSessionsStmt, err = db.PrepareContext(ctx, listPinnedSessions); err != nil {
 		return nil, fmt.Errorf("error preparing query ListPinnedSessions: %w", err)
 	}
+	if q.listQuestionsStmt, err = db.PrepareContext(ctx, listQuestions); err != nil {
+		return nil, fmt.Errorf("error preparing query ListQuestions: %w", err)
+	}
 	if q.listRunningBackgroundJobsStmt, err = db.PrepareContext(ctx, listRunningBackgroundJobs); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRunningBackgroundJobs: %w", err)
 	}
@@ -332,6 +335,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.upsertMCPOAuthTokenStmt, err = db.PrepareContext(ctx, upsertMCPOAuthToken); err != nil {
 		return nil, fmt.Errorf("error preparing query UpsertMCPOAuthToken: %w", err)
+	}
+	if q.usageByChiefAndLeadStmt, err = db.PrepareContext(ctx, usageByChiefAndLead); err != nil {
+		return nil, fmt.Errorf("error preparing query UsageByChiefAndLead: %w", err)
 	}
 	return &q, nil
 }
@@ -693,6 +699,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listPinnedSessionsStmt: %w", cerr)
 		}
 	}
+	if q.listQuestionsStmt != nil {
+		if cerr := q.listQuestionsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listQuestionsStmt: %w", cerr)
+		}
+	}
 	if q.listRunningBackgroundJobsStmt != nil {
 		if cerr := q.listRunningBackgroundJobsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listRunningBackgroundJobsStmt: %w", cerr)
@@ -853,6 +864,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing upsertMCPOAuthTokenStmt: %w", cerr)
 		}
 	}
+	if q.usageByChiefAndLeadStmt != nil {
+		if cerr := q.usageByChiefAndLeadStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing usageByChiefAndLeadStmt: %w", cerr)
+		}
+	}
 	return err
 }
 
@@ -963,6 +979,7 @@ type Queries struct {
 	listPendingStartsStmt                       *sql.Stmt
 	listPermissionDecisionsSinceStmt            *sql.Stmt
 	listPinnedSessionsStmt                      *sql.Stmt
+	listQuestionsStmt                           *sql.Stmt
 	listRunningBackgroundJobsStmt               *sql.Stmt
 	listSessionReadFilesStmt                    *sql.Stmt
 	listSessionsByWorkingDirStmt                *sql.Stmt
@@ -995,6 +1012,7 @@ type Queries struct {
 	upsertAnvilInstanceStmt                     *sql.Stmt
 	upsertMCPOAuthClientStmt                    *sql.Stmt
 	upsertMCPOAuthTokenStmt                     *sql.Stmt
+	usageByChiefAndLeadStmt                     *sql.Stmt
 }
 
 func (q *Queries) WithTx(tx *sql.Tx) *Queries {
@@ -1072,6 +1090,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listPendingStartsStmt:                       q.listPendingStartsStmt,
 		listPermissionDecisionsSinceStmt:            q.listPermissionDecisionsSinceStmt,
 		listPinnedSessionsStmt:                      q.listPinnedSessionsStmt,
+		listQuestionsStmt:                           q.listQuestionsStmt,
 		listRunningBackgroundJobsStmt:               q.listRunningBackgroundJobsStmt,
 		listSessionReadFilesStmt:                    q.listSessionReadFilesStmt,
 		listSessionsByWorkingDirStmt:                q.listSessionsByWorkingDirStmt,
@@ -1104,5 +1123,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		upsertAnvilInstanceStmt:                     q.upsertAnvilInstanceStmt,
 		upsertMCPOAuthClientStmt:                    q.upsertMCPOAuthClientStmt,
 		upsertMCPOAuthTokenStmt:                     q.upsertMCPOAuthTokenStmt,
+		usageByChiefAndLeadStmt:                     q.usageByChiefAndLeadStmt,
 	}
 }

@@ -70,6 +70,7 @@ type Lead struct {
 	CreatedAt       int64         `json:"created_at"`
 	ClosedAt        sql.NullInt64 `json:"closed_at"`
 	ViewedAt        sql.NullInt64 `json:"viewed_at"`
+	Label           string        `json:"label"`
 }
 
 type LeadQuestion struct {
@@ -86,6 +87,9 @@ type LeadQuestion struct {
 	CreatedAt      int64         `json:"created_at"`
 	ResolvedAt     sql.NullInt64 `json:"resolved_at"`
 	NotifiedAt     sql.NullInt64 `json:"notified_at"`
+	ChiefVerdict   string        `json:"chief_verdict"`
+	ChiefReason    string        `json:"chief_reason"`
+	UpdatedAt      int64         `json:"updated_at"`
 }
 
 type McpOauthClient struct {

@@ -76,3 +76,17 @@ func (a *sessionAncestry) filterSessionTreeJobs(ctx context.Context, jobs []shel
 	}
 	return out
 }
+
+func (a *sessionAncestry) ancestors(ctx context.Context, sessionID string) []string {
+	var out []string
+	current := sessionID
+	for range maxSessionDepth {
+		parentID, ok := a.parent(ctx, current)
+		if !ok || parentID == "" {
+			return out
+		}
+		out = append(out, parentID)
+		current = parentID
+	}
+	return out
+}

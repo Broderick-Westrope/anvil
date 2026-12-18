@@ -11,6 +11,9 @@ import (
 // ChiefLead is a lead with what the chief window and lead_list show of it.
 type ChiefLead struct {
 	SessionID, Handle, Title string
+	// Label is the text the chief gave the lead, or its Title for a lead
+	// from before labels.
+	Label string
 	// Command is the slash command the lead was started on, or "", with
 	// its raw Arguments.
 	Command, Arguments string
@@ -71,7 +74,7 @@ func (l ChiefLead) State(runningHere bool, ownedElsewhere func(instanceID string
 		return LeadWorking, l.LastCallStartedAt
 	case l.ClosedAt != 0:
 		return LeadClosed, l.ClosedAt
-	case l.Running && ownedElsewhere(l.LastCallInstanceID, l.LastCallPid, l.LastCallStartToken):
+	case l.RunningElsewhere(ownedElsewhere):
 		return LeadWorking, l.LastCallStartedAt
 	case l.Running, l.LastCallState == SubagentCallInterrupted:
 		return LeadInterrupted, l.stateSince()
@@ -83,6 +86,12 @@ func (l ChiefLead) State(runningHere bool, ownedElsewhere func(instanceID string
 	return LeadIdle, l.stateSince()
 }
 
+// RunningElsewhere reports whether l's row is running and another live
+// process, by ownedElsewhere, owns the call.
+func (l ChiefLead) RunningElsewhere(ownedElsewhere func(instanceID string, pid int, token int64) bool) bool {
+	return l.Running && ownedElsewhere(l.LastCallInstanceID, l.LastCallPid, l.LastCallStartToken)
+}
+
 func (s *service) ChiefLeads(ctx context.Context, chiefID string, includeClosed bool) ([]ChiefLead, error) {
 	rows, err := s.q.ListChiefLeads(ctx, db.ListChiefLeadsParams{ChiefSessionID: chiefID, IncludeClosed: boolInt(includeClosed)})
 	if err != nil {
@@ -92,7 +101,7 @@ func (s *service) ChiefLeads(ctx context.Context, chiefID string, includeClosed 
 	byID := map[string]int{}
 	for _, row := range rows {
 		lead := ChiefLead{
-			SessionID: row.SessionID, Handle: row.Handle, Title: row.Title,
+			SessionID: row.SessionID, Handle: row.Handle, Title: row.Title, Label: row.Label,
 			Command: row.Command, Arguments: row.Arguments, Interactive: row.Interactive == 1,
 			LastCallID: row.LastCallID, LastCallState: SubagentCallState(row.LastCallState),
 			LastCallInstanceID: row.LastCallInstanceID, LastCallPid: int(row.LastCallPid), LastCallStartToken: row.LastCallStartToken,

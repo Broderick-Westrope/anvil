@@ -164,7 +164,7 @@ type sessionAgent struct {
 	mcpListing         *csync.Value[mcpListing]
 	// runningSteps holds the assistant message IDs of steps in flight.
 	// The coordinator shares one set between all its agents.
-	runningSteps *csync.Map[string, struct{}]
+	runningSteps *stepSet
 
 	depth                int
 	isSubAgent           bool
@@ -253,7 +253,7 @@ func (a *sessionAgent) WaitBackgroundJobs() {
 
 type SessionAgentOptions struct {
 	admission            *admission
-	runningSteps         *csync.Map[string, struct{}]
+	runningSteps         *stepSet
 	LargeModel           Model
 	SmallModel           Model
 	SystemPromptPrefix   string
@@ -312,7 +312,7 @@ func NewSessionAgent(
 		opts.admission = newAdmission(context.Background())
 	}
 	if opts.runningSteps == nil {
-		opts.runningSteps = csync.NewMap[string, struct{}]()
+		opts.runningSteps = newStepSet()
 	}
 	return &sessionAgent{
 		runningSteps:         opts.runningSteps,

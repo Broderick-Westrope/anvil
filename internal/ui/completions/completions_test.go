@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"charm.land/lipgloss/v2"
+	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/stretchr/testify/require"
 )
 
@@ -105,4 +106,20 @@ func TestFilterPrefersPathSegmentExact(t *testing.T) {
 	first, ok := filtered[0].(*CompletionItem)
 	require.True(t, ok)
 	require.Equal(t, "internal/ui/chat/mcp.go", first.Text())
+}
+
+func TestOpenListsTheResourcesItIsGiven(t *testing.T) {
+	t.Parallel()
+
+	c := New(lipgloss.NewStyle(), lipgloss.NewStyle(), lipgloss.NewStyle())
+	list := func() []workspace.MCPResource {
+		return []workspace.MCPResource{{Server: "notes", URI: "notes://today", Name: "today", MIMEType: "text/plain"}}
+	}
+
+	msg, ok := c.Open(1, 1, list)().(CompletionItemsLoadedMsg)
+
+	require.True(t, ok)
+	require.Equal(t, []ResourceCompletionValue{
+		{MCPName: "notes", URI: "notes://today", Title: "today", MIMEType: "text/plain"},
+	}, msg.Resources)
 }

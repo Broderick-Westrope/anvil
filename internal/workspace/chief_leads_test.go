@@ -103,11 +103,14 @@ func TestChiefLeadsMarksALeadRunningInThisProcess(t *testing.T) {
 
 func TestChiefLeadsReadsARunningRowByWhetherItsOwnerLives(t *testing.T) {
 	tests := map[string]struct {
-		live bool
-		want session.LeadState
+		live          bool
+		runningHere   bool
+		want          session.LeadState
+		wantElsewhere bool
 	}{
-		"a live owner": {live: true, want: session.LeadWorking},
-		"a dead owner": {live: false, want: session.LeadInterrupted},
+		"a live owner":         {live: true, want: session.LeadWorking, wantElsewhere: true},
+		"a dead owner":         {live: false, want: session.LeadInterrupted},
+		"this process runs it": {live: true, runningHere: true, want: session.LeadWorking},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -124,7 +127,10 @@ func TestChiefLeadsReadsARunningRowByWhetherItsOwnerLives(t *testing.T) {
 				ID: "msg-1$$call-1", SessionID: lead.ID, Kind: session.SubagentCallNew,
 				Background: true, State: session.SubagentCallRunning, InstanceID: "owner",
 			}))
-			coord := &leadsCoordinator{live: map[string]bool{"owner": tt.live}}
+			coord := &leadsCoordinator{
+				running: map[string]bool{lead.ID: tt.runningHere},
+				live:    map[string]bool{"owner": tt.live},
+			}
 			w := workspace.NewAppWorkspace(&app.App{Sessions: f.Sessions, Messages: f.Messages, AgentCoordinator: coord}, f.Config)
 
 			got, err := w.ChiefLeads(f.Context, chief.ID)
@@ -132,6 +138,7 @@ func TestChiefLeadsReadsARunningRowByWhetherItsOwnerLives(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, got, 1)
 			require.Equal(t, tt.want, got[0].Display)
+			require.Equal(t, tt.wantElsewhere, got[0].RunsElsewhere)
 			require.True(t, got[0].Running, "the stored row is left as read")
 		})
 	}

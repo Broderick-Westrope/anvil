@@ -51,6 +51,9 @@ func RefuseChiefWrite(ctx context.Context, leads Leads, holdsLease bool, session
 type Lead struct {
 	SessionID      string
 	ChiefSessionID string
+	// Label is the free text the chief gave the lead when it started it;
+	// "" for leads from before labels.
+	Label string
 	// Command is the slash command (SlashName) the lead was started on,
 	// with its raw Arguments and its COMMAND.md Location; all empty for a
 	// lead started on a brief.
@@ -110,21 +113,32 @@ type Leads interface {
 	// ListOpenQuestions returns chiefID's open and proposed questions,
 	// oldest first.
 	ListOpenQuestions(ctx context.Context, chiefID string) ([]LeadQuestion, error)
+	// ListQuestions returns the questions filter matches, newest first.
+	// It fails with ErrQuestionListLimit when filter.Limit isn't positive.
+	ListQuestions(ctx context.Context, filter QuestionFilter) ([]LeadQuestion, error)
 	// ListInFlightAnswers returns chiefID's questions with an answer sent
 	// and not yet read.
 	ListInFlightAnswers(ctx context.Context, chiefID string) ([]LeadQuestion, error)
 	// ClaimQuestionNotices marks, in tx, the notices of the questions ids
 	// as delivered at at, and returns those no one had delivered.
 	ClaimQuestionNotices(ctx context.Context, tx *sql.Tx, ids []int64, at time.Time) ([]int64, error)
-	// ProposeAnswer stores the chief's proposal and sets proposed.
-	ProposeAnswer(ctx context.Context, id int64, proposal string) error
-	// BeginAnswer stores the answer being sent and when, leaving the
-	// question open or proposed until the lead reads it. It fails with
+	// ProposeAnswer stores the chief's proposal and sets proposed. When
+	// it's the chief's first action on the question, its verdict becomes
+	// proposed, with reason.
+	ProposeAnswer(ctx context.Context, id int64, proposal, reason string) error
+	// BeginAnswer stores the answer a person is sending and when, leaving
+	// the question open or proposed until the lead reads it. It fails with
 	// ErrAnswerInFlight while another answer or dismissal is in flight,
-	// and with ErrQuestionResolved once it's answered or dismissed.
+	// and with ErrQuestionResolved once it's answered or dismissed. It
+	// leaves the chief's verdict alone.
 	BeginAnswer(ctx context.Context, id int64, answer string, now time.Time) error
-	// BeginDismissal is BeginAnswer for a dismissal with reason: the
-	// question is dismissed once the lead reads it.
+	// BeginChiefAnswer is BeginAnswer for the chief's answer: when it's
+	// the chief's first action on the question, its verdict becomes
+	// answered, with reason.
+	BeginChiefAnswer(ctx context.Context, id int64, answer, reason string, now time.Time) error
+	// BeginDismissal is BeginAnswer for the chief's dismissal with reason:
+	// the question is dismissed once the lead reads it. When it's the
+	// chief's first action, its verdict becomes dismissed, with reason.
 	BeginDismissal(ctx context.Context, id int64, reason string, now time.Time) error
 	// MarkQuestionsRead marks, in tx, each question in read whose answer or
 	// dismissal sent at its SentAt is still in flight as answered or
@@ -234,7 +248,7 @@ func createLead(ctx context.Context, qtx *db.Queries, lead Lead) error {
 		created = time.Now().UnixMilli()
 	}
 	err := qtx.CreateLead(ctx, db.CreateLeadParams{
-		SessionID: lead.SessionID, ChiefSessionID: lead.ChiefSessionID, Command: lead.Command, Arguments: lead.Arguments,
+		SessionID: lead.SessionID, ChiefSessionID: lead.ChiefSessionID, Label: lead.Label, Command: lead.Command, Arguments: lead.Arguments,
 		CommandLocation: lead.Location, Interactive: boolInt(lead.Interactive), CreatedAt: created,
 	})
 	if err != nil {
@@ -252,7 +266,7 @@ func (s *service) GetLead(ctx context.Context, sessionID string) (Lead, bool, er
 		return Lead{}, false, fmt.Errorf("get lead %s: %w", sessionID, err)
 	}
 	return Lead{
-		SessionID: row.SessionID, ChiefSessionID: row.ChiefSessionID,
+		SessionID: row.SessionID, ChiefSessionID: row.ChiefSessionID, Label: row.Label,
 		Command: row.Command, Arguments: row.Arguments, Location: row.CommandLocation,
 		Interactive: row.Interactive == 1, CreatedAt: row.CreatedAt, ClosedAt: row.ClosedAt.Int64, ViewedAt: row.ViewedAt.Int64,
 	}, true, nil

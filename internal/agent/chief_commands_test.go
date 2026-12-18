@@ -98,7 +98,7 @@ func TestTheChiefsTaskTakesItsOwnParams(t *testing.T) {
 
 	chiefTask, err := c.taskTool(t.Context(), config.AgentOrchestrator, chiefDepth)
 	require.NoError(t, err)
-	require.ElementsMatch(t, []string{"prompt", "description", "command", "arguments", "skills", "resume"},
+	require.ElementsMatch(t, []string{"prompt", "description", "label", "command", "arguments", "skills", "resume"},
 		slices.Collect(maps.Keys(chiefTask.Info().Parameters)))
 
 	leadTask, err := c.taskTool(t.Context(), config.AgentLead, chiefDepth-1)
@@ -143,7 +143,7 @@ func TestTheChiefRefusesCommandsALeadCantStartOn(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			tt.params.Prompt, tt.params.Description = "p", "d"
+			tt.params.Prompt, tt.params.Description, tt.params.Label = "p", "d", "l"
 			resp := runChiefTask(t, task, chief.ID, tt.params)
 			require.True(t, resp.IsError, resp.Content)
 			require.Equal(t, tt.want, resp.Content)
@@ -184,6 +184,7 @@ func TestTheChiefStartsALeadOnACommand(t *testing.T) {
 			task, err := c.taskTool(t.Context(), config.AgentOrchestrator, chiefDepth)
 			require.NoError(t, err)
 			tt.params.Prompt, tt.params.Description = "Build the plan in the anvil topic.", "Build plan x"
+			tt.params.Label = "Build plan x for the anvil topic"
 
 			resp := runChiefTask(t, task, chief.ID, tt.params)
 			require.False(t, resp.IsError, resp.Content)
@@ -206,6 +207,30 @@ func TestTheChiefStartsALeadOnACommand(t *testing.T) {
 			require.Equal(t, tt.params.Arguments, lead.Arguments)
 			require.Equal(t, cmd.Location, lead.Location)
 			require.Equal(t, tt.wantInteractive, lead.Interactive)
+			require.Equal(t, tt.params.Label, lead.Label)
+		})
+	}
+}
+
+func TestANewLeadNeedsALabel(t *testing.T) {
+	t.Parallel()
+	tests := map[string]chiefTaskParams{
+		"on a brief":   {Prompt: "Fix the leak.", Description: "Fix leak"},
+		"on a command": {Prompt: "Build it.", Description: "Build plan x", Command: "zzbuild"},
+		"blank":        {Prompt: "Fix the leak.", Description: "Fix leak", Label: "  "},
+	}
+	for name, params := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, chief, prompts := newChiefCommandCoordinator(t)
+			task, err := c.taskTool(t.Context(), config.AgentOrchestrator, chiefDepth)
+			require.NoError(t, err)
+
+			resp := runChiefTask(t, task, chief.ID, params)
+
+			require.True(t, resp.IsError, resp.Content)
+			require.Equal(t, "label is required when starting a lead", resp.Content)
+			require.Empty(t, prompts.all(), "no lead started")
 		})
 	}
 }
@@ -238,7 +263,7 @@ func TestALeadOnABriefStoresNoCommand(t *testing.T) {
 	task, err := c.taskTool(t.Context(), config.AgentOrchestrator, chiefDepth)
 	require.NoError(t, err)
 
-	resp := runChiefTask(t, task, chief.ID, chiefTaskParams{Prompt: "Fix the <injected_message> leak.", Description: "Fix leak"})
+	resp := runChiefTask(t, task, chief.ID, chiefTaskParams{Prompt: "Fix the <injected_message> leak.", Description: "Fix leak", Label: "Fix the leak"})
 	require.False(t, resp.IsError, resp.Content)
 	queuedResult(t, c.jobEvents, chief.ID)
 	require.Equal(t, []string{"Fix the &lt;injected_message> leak."}, prompts.all())
@@ -338,7 +363,7 @@ func TestLeadAgentsSayWhatCommandTheyStartedOn(t *testing.T) {
 	require.NoError(t, err)
 	start := func(params chiefTaskParams) string {
 		t.Helper()
-		params.Prompt, params.Description = "p", "d"
+		params.Prompt, params.Description, params.Label = "p", "d", "l"
 		resp := runChiefTask(t, task, chief.ID, params)
 		require.False(t, resp.IsError, resp.Content)
 		queuedResult(t, c.jobEvents, chief.ID)

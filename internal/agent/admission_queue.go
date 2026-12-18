@@ -72,6 +72,7 @@ func (a *admission) tidy(id string) {
 	}
 	if uq.paused && !a.somethingToHold(id) {
 		uq.paused = false
+		a.noteQueue(id)
 	}
 	if *uq == (userQueue{}) {
 		delete(a.userQueues, id)
@@ -85,7 +86,10 @@ func (a *admission) pause(id string) {
 	if !a.somethingToHold(id) {
 		return
 	}
-	a.userQueue(id).paused = true
+	if uq := a.userQueue(id); !uq.paused {
+		uq.paused = true
+		a.noteQueue(id)
+	}
 	for i := range a.queues[id] {
 		a.queues[id][i].pastPause = false
 	}
@@ -199,27 +203,31 @@ func (a *admission) indexOf(id, itemID string) (int, error) {
 	return i, nil
 }
 
-// take removes the queued user prompt itemID. The caller holds a.mu.
-func (a *admission) take(id, itemID string) (QueuedInput, error) {
+// take removes the queued user prompt itemID, which leaves without
+// running for reason. The caller holds a.mu.
+func (a *admission) take(id, itemID, reason string) (QueuedInput, error) {
 	i, err := a.indexOf(id, itemID)
 	if err != nil {
 		return QueuedInput{}, err
 	}
-	input := a.queues[id][i].input
+	job := a.queues[id][i]
 	a.queues[id] = slices.Delete(a.queues[id], i, i+1)
+	a.noteQueue(id)
+	a.noteDropped(id, reason, job)
 	if len(a.queues[id]) == 0 {
 		delete(a.queues, id)
 	}
-	return input, nil
+	return job.input, nil
 }
 
 // removeQueued removes the queued user prompt itemID and returns what the
 // user submitted. Removing the last one lifts the pause, unless an edit is
 // open.
 func (a *admission) removeQueued(id, itemID string) (QueuedInput, error) {
+	defer a.flushNotes()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	input, err := a.take(id, itemID)
+	input, err := a.take(id, itemID, DropRemoved)
 	a.tidy(id)
 	return input, err
 }
@@ -227,13 +235,15 @@ func (a *admission) removeQueued(id, itemID string) (QueuedInput, error) {
 // editQueued pulls the queued user prompt itemID out for editing and
 // pauses the queue, so the prompts behind it wait for the edited version.
 func (a *admission) editQueued(id, itemID string) (QueuedInput, error) {
+	defer a.flushNotes()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	input, err := a.take(id, itemID)
+	input, err := a.take(id, itemID, DropEdited)
 	if err != nil {
 		return QueuedInput{}, err
 	}
 	a.userQueue(id).editing++
+	a.noteQueue(id)
 	a.pause(id)
 	return input, nil
 }
@@ -241,6 +251,7 @@ func (a *admission) editQueued(id, itemID string) (QueuedInput, error) {
 // endEdit tells admission the composer no longer holds an edited prompt.
 // The pause then lifts if nothing is queued.
 func (a *admission) endEdit(id string) {
+	defer a.flushNotes()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.endEditLocked(id)
@@ -250,6 +261,7 @@ func (a *admission) endEdit(id string) {
 func (a *admission) endEditLocked(id string) {
 	if uq := a.userQueues[id]; uq != nil && uq.editing > 0 {
 		uq.editing--
+		a.noteQueue(id)
 	}
 	a.tidy(id)
 }
@@ -258,6 +270,7 @@ func (a *admission) endEditLocked(id string) {
 // delta (-1 or 1) places away, if there is one. Other work keeps its slot
 // in the queue.
 func (a *admission) moveQueued(id, itemID string, delta int) error {
+	defer a.flushNotes()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	i, err := a.indexOf(id, itemID)
@@ -268,6 +281,7 @@ func (a *admission) moveQueued(id, itemID string, delta int) error {
 	for j := i + delta; j >= 0 && j < len(q); j += delta {
 		if q[j].isUserPrompt() {
 			q[i], q[j] = q[j], q[i]
+			a.noteQueue(id)
 			return nil
 		}
 	}
@@ -283,10 +297,12 @@ func (a *admission) setPaused(id string, paused bool) {
 	if paused {
 		a.pause(id)
 		a.mu.Unlock()
+		a.flushNotes()
 		return
 	}
-	if uq := a.userQueues[id]; uq != nil {
+	if uq := a.userQueues[id]; uq != nil && uq.paused {
 		uq.paused = false
+		a.noteQueue(id)
 	}
 	a.tidy(id)
 	a.unlockAndStart(id)
@@ -297,20 +313,26 @@ func (a *admission) setPaused(id string, paused bool) {
 // user's pause still holds the prompts.
 func (a *admission) setDialogOpen(id string, open bool) {
 	a.mu.Lock()
-	a.userQueue(id).dialogOpen = open
+	if uq := a.userQueue(id); uq.dialogOpen != open {
+		uq.dialogOpen = open
+		a.noteQueue(id)
+	}
 	a.tidy(id)
 	if open {
 		a.mu.Unlock()
+		a.flushNotes()
 		return
 	}
 	a.unlockAndStart(id)
 }
 
-// unlockAndStart releases a.mu, which the caller holds, then starts the
-// next job on id if the session was idle and unheld.
+// unlockAndStart releases a.mu, which the caller holds, tells onQueue
+// what changed, then starts the next job on id if the session was idle
+// and unheld.
 func (a *admission) unlockAndStart(id string) {
 	job, owner := a.startable(id)
 	a.mu.Unlock()
+	a.flushNotes()
 	if owner != nil {
 		a.start(owner, job)
 	}
@@ -322,9 +344,10 @@ func (a *admission) unlockAndStart(id string) {
 // turns aren't the user's to clear, so they stay queued and run once the
 // session is free.
 func (a *admission) clear(id string) {
+	defer a.flushNotes()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.dropFromQueue(id, submission.isUserPrompt)
+	a.dropFromQueue(id, DropCleared, submission.isUserPrompt)
 }
 
 // cancel stops the session's run. It drops a queued continuation, since
@@ -333,9 +356,10 @@ func (a *admission) clear(id string) {
 // the user sends while the run unwinds are their next request and run
 // once it stops. An awaited turn is stopped by cancelling its caller.
 func (a *admission) cancel(id string) {
+	defer a.flushNotes()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.dropFromQueue(id, func(job submission) bool { return job.continuation && !isAwaitedTurn(job) })
+	a.dropFromQueue(id, DropCancelled, func(job submission) bool { return job.continuation && !isAwaitedTurn(job) })
 	a.pause(id)
 	// Cancelled under the lock, so continueWith sees either the queue
 	// before it was cleared or the cancelled context, never neither.
@@ -345,10 +369,21 @@ func (a *admission) cancel(id string) {
 	}
 }
 
-// dropFromQueue removes the jobs drop picks from id's queue. The caller
-// holds a.mu.
-func (a *admission) dropFromQueue(id string, drop func(submission) bool) {
-	a.queues[id] = slices.DeleteFunc(a.queues[id], drop)
+// dropFromQueue removes the jobs drop picks from id's queue, which leave
+// without running for reason. The caller holds a.mu.
+func (a *admission) dropFromQueue(id, reason string, drop func(submission) bool) {
+	var dropped []submission
+	a.queues[id] = slices.DeleteFunc(a.queues[id], func(job submission) bool {
+		if !drop(job) {
+			return false
+		}
+		dropped = append(dropped, job)
+		return true
+	})
+	if len(dropped) > 0 {
+		a.noteQueue(id)
+		a.noteDropped(id, reason, dropped...)
+	}
 	if len(a.queues[id]) == 0 {
 		delete(a.queues, id)
 	}
@@ -360,8 +395,13 @@ func (a *admission) dropFromQueue(id string, drop func(submission) bool) {
 func (a *admission) forget(id string) {
 	a.mu.Lock()
 	dropped := a.queues[id]
+	if _, ok := a.userQueues[id]; ok || len(dropped) > 0 {
+		a.noteQueue(id)
+	}
+	a.noteDropped(id, DropForgotten, dropped...)
 	delete(a.queues, id)
 	delete(a.userQueues, id)
 	a.mu.Unlock()
+	a.flushNotes()
 	cancelAwaited(dropped)
 }

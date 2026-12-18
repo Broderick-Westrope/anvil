@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/agent"
@@ -15,7 +16,7 @@ import (
 
 // jobWaker starts a turn for an idle session when its background jobs
 // produce events. It runs a single goroutine fed by the job event
-// store's Pending channel and OnIdle/composer triggers, so producers
+// store's Pending channel and OnIdle/presence triggers, so producers
 // never block on it.
 type jobWaker struct {
 	store    *jobevents.Store
@@ -37,11 +38,15 @@ type jobWaker struct {
 
 	mu        sync.Mutex
 	agent     wakeAgent
-	composer  map[string]composerState // Present only for sessions open in the TUI.
-	triggered map[string]bool          // Sessions to re-check; "" means all open sessions.
-	inflight  map[string]bool          // Sessions with a RunWake call in progress.
-	recheck   map[string]bool          // Triggered while in flight; re-checked when it returns.
+	presence  presenceSet
+	lapses    map[string]*lapseTimer // Re-checks for when a session's unfocused drafts stop blocking.
+	triggered map[string]bool        // Sessions to re-check; "" means all open sessions.
+	inflight  map[string]bool        // Sessions with a RunWake call in progress.
+	recheck   map[string]bool        // Triggered while in flight; re-checked when it returns.
 	wg        sync.WaitGroup
+
+	now       func() time.Time
+	afterFunc func(d time.Duration, f func()) timerStopper
 }
 
 type wakeAgent interface {
@@ -56,15 +61,6 @@ type sessionGetter interface {
 	Get(ctx context.Context, id string) (session.Session, error)
 }
 
-type composerState struct {
-	hasDraft   bool
-	navigating bool
-}
-
-func (s composerState) idle() bool {
-	return !s.hasDraft && !s.navigating
-}
-
 func newJobWaker(store *jobevents.Store, sessions sessionGetter) *jobWaker {
 	lifetime, stop := context.WithCancel(context.Background())
 	return &jobWaker{
@@ -73,10 +69,13 @@ func newJobWaker(store *jobevents.Store, sessions sessionGetter) *jobWaker {
 		lifetime:  lifetime,
 		stop:      stop,
 		signal:    make(chan struct{}, 1),
-		composer:  make(map[string]composerState),
+		presence:  newPresenceSet(),
+		lapses:    make(map[string]*lapseTimer),
 		triggered: make(map[string]bool),
 		inflight:  make(map[string]bool),
 		recheck:   make(map[string]bool),
+		now:       time.Now,
+		afterFunc: func(d time.Duration, f func()) timerStopper { return time.AfterFunc(d, f) },
 	}
 }
 
@@ -88,25 +87,11 @@ func (w *jobWaker) setAgent(a wakeAgent) {
 	w.agent = a
 }
 
-// SetComposerState records whether the session is open in the TUI and
-// whether its composer has a draft or is navigating the branch tree.
+// SetComposerState records, for the in-process TUI, whether the session
+// is open and whether its composer has a draft or is navigating the
+// branch tree.
 func (w *jobWaker) SetComposerState(sessionID string, open, hasDraft, navigating bool) {
-	if sessionID == "" {
-		return
-	}
-	w.mu.Lock()
-	prev, wasOpen := w.composer[sessionID]
-	next := composerState{hasDraft: hasDraft, navigating: navigating}
-	if open {
-		w.composer[sessionID] = next
-	} else {
-		delete(w.composer, sessionID)
-	}
-	w.mu.Unlock()
-
-	if open && next.idle() && (!wasOpen || !prev.idle()) {
-		w.trigger(sessionID)
-	}
+	w.SetClientPresence(LocalClientID, sessionID, Presence{Open: open, HasDraft: hasDraft, Navigating: navigating})
 }
 
 // trigger asks the loop to re-check sessionID ("" for every open
@@ -127,6 +112,7 @@ func (w *jobWaker) trigger(sessionID string) {
 func (w *jobWaker) close() {
 	w.closed.Store(true)
 	w.stop()
+	w.stopLapses()
 }
 
 // wait blocks until in-flight RunWake calls return or ctx is done, and
@@ -171,8 +157,8 @@ func (w *jobWaker) run(ctx context.Context) {
 
 func (w *jobWaker) checkAll(ctx context.Context) {
 	w.mu.Lock()
-	ids := make([]string, 0, len(w.composer))
-	for id := range w.composer {
+	ids := make([]string, 0, len(w.presence.views))
+	for id := range w.presence.views {
 		ids = append(ids, id)
 	}
 	w.mu.Unlock()
@@ -182,15 +168,15 @@ func (w *jobWaker) checkAll(ctx context.Context) {
 }
 
 // eligible reports whether the session may be woken right now, from the
-// TUI's point of view.
+// clients' point of view.
 func (w *jobWaker) eligible(sessionID string) bool {
 	if !w.enabled.Load() || w.closed.Load() {
 		return false
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	state, open := w.composer[sessionID]
-	return open && state.idle()
+	st := w.presence.state(sessionID, w.now())
+	return st.open && !st.blocked
 }
 
 // hasWakingNotice reports whether the session has a pending notice that
@@ -211,17 +197,18 @@ func (w *jobWaker) hasWakingNotice(ctx context.Context, runner wakeAgent, sessio
 	return w.store.HasWakingResult(sessionID, deliverable) || (w.shellWakes.Load() && w.store.HasPending(sessionID, deliverable))
 }
 
-// heldByComposer tells the agent when the composer of open sessionID, by
-// a draft or branch navigation, holds its wake before RunWake can.
+// heldByComposer tells the agent when a client's composer on open
+// sessionID, by a draft or branch navigation, holds its wake before
+// RunWake can.
 func (w *jobWaker) heldByComposer(ctx context.Context, sessionID string) {
 	if !w.enabled.Load() || w.closed.Load() {
 		return
 	}
 	w.mu.Lock()
-	state, open := w.composer[sessionID]
+	st := w.presence.state(sessionID, w.now())
 	wakeAgent := w.agent
 	w.mu.Unlock()
-	if open && !state.idle() && wakeAgent != nil {
+	if st.blocked && wakeAgent != nil {
 		wakeAgent.HoldWake(ctx, sessionID)
 	}
 }

@@ -1,0 +1,230 @@
+package app
+
+import (
+	"time"
+)
+
+// LocalClientID is the client ID the in-process TUI reports presence as.
+const LocalClientID = "local"
+
+// focusWindow is how long after a client was last focused its draft or
+// branch navigation still holds back wakes.
+const focusWindow = 10 * time.Minute
+
+// Presence is what one client reports about one session.
+type Presence struct {
+	Open, HasDraft, Navigating bool
+	// Focused is nil when the client can't tell, which counts as focused.
+	Focused *bool
+}
+
+func (p Presence) composing() bool {
+	return p.HasDraft || p.Navigating
+}
+
+type clientFocus struct {
+	known, focused bool
+	// last is when the client was last known to be focused.
+	last time.Time
+}
+
+func (f clientFocus) update(focused *bool, now time.Time) clientFocus {
+	if focused == nil {
+		return clientFocus{last: f.last}
+	}
+	if *focused || (f.known && f.focused) {
+		// A client unfocusing was focused until now.
+		f.last = now
+	}
+	f.known, f.focused = true, *focused
+	return f
+}
+
+// lapse reports when the client's focus window ends, if it is unfocused
+// and still within it.
+func (f clientFocus) lapse(now time.Time) (time.Time, bool) {
+	if !f.known || f.focused || f.last.IsZero() {
+		return time.Time{}, false
+	}
+	end := f.last.Add(focusWindow)
+	return end, now.Before(end)
+}
+
+func (f clientFocus) attentive(now time.Time) bool {
+	if !f.known || f.focused {
+		return true
+	}
+	_, within := f.lapse(now)
+	return within
+}
+
+// presenceSet aggregates what every client reports about each session.
+type presenceSet struct {
+	views map[string]map[string]Presence // Session ID, then client ID; only open entries.
+	focus map[string]clientFocus         // By client ID.
+}
+
+func newPresenceSet() presenceSet {
+	return presenceSet{
+		views: make(map[string]map[string]Presence),
+		focus: make(map[string]clientFocus),
+	}
+}
+
+type sessionPresence struct {
+	open, blocked bool
+	// lapse is when the earliest unfocused blocking client stops
+	// blocking; zero when none will.
+	lapse time.Time
+}
+
+func (s sessionPresence) becameIdle(before sessionPresence) bool {
+	return s.open && !s.blocked && (!before.open || before.blocked)
+}
+
+func (ps presenceSet) state(sessionID string, now time.Time) sessionPresence {
+	clients := ps.views[sessionID]
+	st := sessionPresence{open: len(clients) > 0}
+	for clientID, p := range clients {
+		focus := ps.focus[clientID]
+		if !p.composing() || !focus.attentive(now) {
+			continue
+		}
+		st.blocked = true
+		if end, ok := focus.lapse(now); ok && (st.lapse.IsZero() || end.Before(st.lapse)) {
+			st.lapse = end
+		}
+	}
+	return st
+}
+
+// sessionsOf lists the sessions clientID has open.
+func (ps presenceSet) sessionsOf(clientID string) []string {
+	var ids []string
+	for sessionID, clients := range ps.views {
+		if _, ok := clients[clientID]; ok {
+			ids = append(ids, sessionID)
+		}
+	}
+	return ids
+}
+
+func (ps presenceSet) set(clientID, sessionID string, p Presence, now time.Time) {
+	ps.focus[clientID] = ps.focus[clientID].update(p.Focused, now)
+	if p.Open {
+		if ps.views[sessionID] == nil {
+			ps.views[sessionID] = make(map[string]Presence)
+		}
+		ps.views[sessionID][clientID] = p
+		return
+	}
+	ps.drop(clientID, sessionID)
+}
+
+func (ps presenceSet) drop(clientID, sessionID string) {
+	delete(ps.views[sessionID], clientID)
+	if len(ps.views[sessionID]) == 0 {
+		delete(ps.views, sessionID)
+	}
+}
+
+func (ps presenceSet) forget(clientID string) {
+	for _, sessionID := range ps.sessionsOf(clientID) {
+		ps.drop(clientID, sessionID)
+	}
+	delete(ps.focus, clientID)
+}
+
+// timerStopper is the part of *time.Timer the waker uses.
+type timerStopper interface {
+	Stop() bool
+}
+
+type lapseTimer struct {
+	timer timerStopper
+}
+
+// SetClientPresence records what clientID reports about sessionID. A
+// report with Open false removes the client's entry for the session.
+func (w *jobWaker) SetClientPresence(clientID, sessionID string, p Presence) {
+	if sessionID == "" {
+		return
+	}
+	w.changePresence(clientID, sessionID, func(now time.Time) {
+		w.presence.set(clientID, sessionID, p, now)
+	})
+}
+
+// ForgetClient removes everything clientID reported.
+func (w *jobWaker) ForgetClient(clientID string) {
+	w.changePresence(clientID, "", func(time.Time) {
+		w.presence.forget(clientID)
+	})
+}
+
+// changePresence applies change and triggers the sessions it left open
+// and idle. A client's focus spans its sessions, so every session it has
+// open is affected, plus sessionID.
+func (w *jobWaker) changePresence(clientID, sessionID string, change func(now time.Time)) {
+	w.mu.Lock()
+	now := w.now()
+	affected := w.presence.sessionsOf(clientID)
+	if sessionID != "" {
+		affected = append(affected, sessionID)
+	}
+	before := make(map[string]sessionPresence, len(affected))
+	for _, id := range affected {
+		before[id] = w.presence.state(id, now)
+	}
+	change(now)
+	var idle []string
+	for _, id := range affected {
+		after := w.presence.state(id, now)
+		w.scheduleLapse(id, after, now)
+		if after.becameIdle(before[id]) {
+			idle = append(idle, id)
+		}
+	}
+	w.mu.Unlock()
+
+	for _, id := range idle {
+		w.trigger(id)
+	}
+}
+
+// scheduleLapse arranges a re-check of sessionID when its earliest
+// unfocused blocking client stops blocking. w.mu must be held.
+func (w *jobWaker) scheduleLapse(sessionID string, st sessionPresence, now time.Time) {
+	if prev, ok := w.lapses[sessionID]; ok {
+		prev.timer.Stop()
+		delete(w.lapses, sessionID)
+	}
+	if st.lapse.IsZero() || w.closed.Load() {
+		return
+	}
+	lt := &lapseTimer{}
+	lt.timer = w.afterFunc(st.lapse.Sub(now), func() { w.lapsed(sessionID, lt) })
+	w.lapses[sessionID] = lt
+}
+
+func (w *jobWaker) lapsed(sessionID string, lt *lapseTimer) {
+	w.mu.Lock()
+	if w.lapses[sessionID] != lt {
+		w.mu.Unlock()
+		return
+	}
+	delete(w.lapses, sessionID)
+	now := w.now()
+	w.scheduleLapse(sessionID, w.presence.state(sessionID, now), now)
+	w.mu.Unlock()
+	w.trigger(sessionID)
+}
+
+func (w *jobWaker) stopLapses() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for id, lt := range w.lapses {
+		lt.timer.Stop()
+		delete(w.lapses, id)
+	}
+}

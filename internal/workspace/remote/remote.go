@@ -1,0 +1,472 @@
+// Package remote implements workspace.Workspace over the anvil serve
+// contract, so the TUI can run attached to another Anvil process. It
+// rebuilds the event types the TUI already handles from the event stream,
+// keeps the live state the TUI reads while drawing in a local store, and
+// turns commands into calls.
+package remote
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/app"
+	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
+	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
+)
+
+// readYourWritesTimeout bounds how long a call waits for its own effects
+// to arrive on the stream before returning anyway.
+const readYourWritesTimeout = 2 * time.Second
+
+// Workspace is a workspace.Workspace backed by a listening Anvil process.
+type Workspace struct {
+	c     *apiclient.Client
+	info  api.Info
+	store *config.ConfigStore
+
+	mu        sync.Mutex
+	applied   uint64
+	appliedCh chan struct{}
+	busy      map[string]bool
+	steps     map[string]string
+	live      liveState
+	// takenSteers are the returned steers handed to the TUI whose ack the
+	// server hasn't yet reflected.
+	takenSteers map[string]struct{}
+	queues      map[string]api.Queue
+	modes       api.Modes
+	pending     *permission.PermissionRequest
+	transcript  *apiclient.Transcript
+	turns       map[string]chan error
+
+	cfg       configState
+	cmds      commandsCache
+	held      heldState
+	deadlines deadlines
+}
+
+// Attach connects to the instance described by info through c. store is
+// a config store for the same working directory, read on this host: the
+// contract has no config projection yet, so the attached TUI reads config
+// from disk like the server does.
+func Attach(ctx context.Context, c *apiclient.Client, store *config.ConfigStore) (*Workspace, error) {
+	info, err := c.Info(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("attach: %w", err)
+	}
+	if info.Protocol != api.Protocol {
+		return nil, fmt.Errorf("attach: server speaks protocol %d, this binary %d", info.Protocol, api.Protocol)
+	}
+	w := &Workspace{
+		c:           c,
+		info:        info,
+		store:       store,
+		appliedCh:   make(chan struct{}),
+		busy:        map[string]bool{},
+		steps:       map[string]string{},
+		queues:      map[string]api.Queue{},
+		transcript:  apiclient.NewTranscript(nil),
+		turns:       map[string]chan error{},
+		held:        heldState{editHolds: map[string]string{}, dialogHolds: map[string]string{}},
+		live:        newLiveState(),
+		takenSteers: map[string]struct{}{},
+		deadlines:   defaultDeadlines,
+	}
+	var modes api.Modes
+	if _, err := c.Call(ctx, "modes.get", nil, &modes); err == nil {
+		w.modes = modes
+	}
+	if _, err := c.Call(ctx, "instance.get", nil, &w.live.instance); err != nil {
+		return nil, fmt.Errorf("attach: %w", err)
+	}
+	return w, nil
+}
+
+// Info returns the attached instance's identity.
+func (w *Workspace) Info() api.Info { return w.info }
+
+// deadlines bound the calls the TUI makes, mostly from Update, so a stuck
+// server can't freeze it.
+type deadlines struct {
+	read time.Duration
+	// write allows for a write that rebuilds an agent.
+	write time.Duration
+	// agent allows for a write that waits on an agent's model call, such as
+	// a compaction queued behind a running turn.
+	agent time.Duration
+	// mcpConnect allows for a write that connects an MCP server. The server
+	// gives each attempt the server's connect timeout (10s by default, 30s
+	// for OAuth, or as configured) plus a 5s auth probe, retries a transient
+	// failure once, then lists the server's tools and prompts.
+	mcpConnect time.Duration
+}
+
+var defaultDeadlines = deadlines{
+	read:       5 * time.Second,
+	write:      30 * time.Second,
+	agent:      10 * time.Minute,
+	mcpConnect: 5 * time.Minute,
+}
+
+// promptMargin is how much longer than the server's own 30s bound an MCP
+// prompt fetch waits, so the server's error is the one the user sees.
+const promptMargin = 5 * time.Second
+
+// withDefaultDeadline gives ctx a deadline d away unless it has one.
+func withDefaultDeadline(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, d)
+}
+
+// call makes a write and waits until the stream has applied its cursor,
+// bounded by readYourWritesTimeout. A ctx with no deadline gets the write
+// deadline.
+func (w *Workspace) call(ctx context.Context, method string, params, result any) error {
+	ctx, cancel := withDefaultDeadline(ctx, w.deadlines.write)
+	defer cancel()
+	seq, err := w.c.Call(ctx, method, params, result)
+	if seq != "" {
+		w.waitApplied(seq)
+	}
+	return err
+}
+
+// read makes a read with the read deadline.
+func (w *Workspace) read(method string, params, result any) error {
+	return w.callWithin(w.deadlines.read, method, params, result)
+}
+
+// callWithin makes a call that may take up to timeout without waiting for
+// its effects on the stream.
+func (w *Workspace) callWithin(timeout time.Duration, method string, params, result any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	_, err := w.c.Call(ctx, method, params, result)
+	return err
+}
+
+func (w *Workspace) waitApplied(cursor string) {
+	target := seqOf(cursor)
+	deadline := time.NewTimer(readYourWritesTimeout)
+	defer deadline.Stop()
+	for {
+		w.mu.Lock()
+		done := w.applied >= target
+		ch := w.appliedCh
+		w.mu.Unlock()
+		if done {
+			return
+		}
+		select {
+		case <-ch:
+		case <-deadline.C:
+			return
+		}
+	}
+}
+
+func seqOf(cursor string) uint64 {
+	var n uint64
+	for i := len(cursor) - 1; i >= 0; i-- {
+		if cursor[i] == '.' {
+			for _, r := range cursor[i+1:] {
+				n = n*10 + uint64(r-'0')
+			}
+			return n
+		}
+	}
+	return 0
+}
+
+func (w *Workspace) markApplied(cursor string) {
+	seq := seqOf(cursor)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if seq > w.applied {
+		w.applied = seq
+		close(w.appliedCh)
+		w.appliedCh = make(chan struct{})
+	}
+}
+
+// Subscribe streams events into program until the program ends,
+// reconnecting with the last cursor when the stream drops.
+func (w *Workspace) Subscribe(program *tea.Program) {
+	_ = w.Stream(context.Background(), program.Send)
+}
+
+// Stream applies the event stream to the store and hands each TUI message
+// it becomes to send, until ctx ends, reconnecting with the last cursor
+// when the stream drops.
+func (w *Workspace) Stream(ctx context.Context, send func(tea.Msg)) error {
+	since := ""
+	for {
+		err := w.c.Events(ctx, []string{api.ScopeGlobal, api.ScopeProject, api.ScopeSessionPrefix + "*"}, since, func(ev api.Event) error {
+			since = ev.Seq
+			msgs := w.apply(ctx, ev)
+			// Marked applied before the TUI hears of it: a call the TUI
+			// makes from Update waits for its cursor, and send blocks
+			// until Update is free.
+			w.markApplied(ev.Seq)
+			for _, msg := range msgs {
+				send(msg)
+			}
+			return nil
+		})
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		slog.Warn("Attached event stream ended; reconnecting", "error", err)
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// apply updates the store from one event and returns the TUI messages it
+// becomes: the same pubsub events the in-process workspace sends.
+func (w *Workspace) apply(ctx context.Context, ev api.Event) []tea.Msg {
+	switch ev.Type {
+	case api.EventSnapshot:
+		w.applySnapshot(ev)
+		// The TUI read MCP and LSP state when it started, before any
+		// snapshot; tell it to read them again.
+		return []tea.Msg{mcpStateChanged(""), pubsub.Event[app.LSPEvent]{Type: pubsub.UpdatedEvent}}
+	case api.EventResync:
+		// The snapshot that follows replaces the store's state.
+		return nil
+	case api.EventMessageCreated, api.EventMessageUpdated, api.EventMessageDeleted, api.EventMessageAppend:
+		return w.applyMessage(ctx, ev)
+	case api.EventSessionCreated, api.EventSessionUpdated, api.EventSessionDeleted:
+		var s api.Session
+		if json.Unmarshal(ev.Data, &s) != nil {
+			return nil
+		}
+		return []tea.Msg{pubsub.Event[session.Session]{Type: eventType(ev.Type), Payload: apiconv.FromSession(s)}}
+	case api.EventSessionBusy:
+		var b api.SessionBusy
+		if json.Unmarshal(ev.Data, &b) != nil {
+			return nil
+		}
+		w.mu.Lock()
+		w.busy[b.SessionID] = b.Busy
+		w.steps[b.SessionID] = b.RunningStepMessageID
+		w.mu.Unlock()
+		return []tea.Msg{pubsub.Event[agent.SessionBusyChanged]{Type: pubsub.UpdatedEvent, Payload: agent.SessionBusyChanged{SessionID: b.SessionID, Busy: b.Busy}, MustDeliver: true}}
+	case api.EventQueueChanged:
+		var q api.Queue
+		if json.Unmarshal(ev.Data, &q) != nil {
+			return nil
+		}
+		w.mu.Lock()
+		w.queues[q.SessionID] = q
+		w.mu.Unlock()
+		return nil
+	case api.EventModesChanged:
+		var m api.Modes
+		if json.Unmarshal(ev.Data, &m) != nil {
+			return nil
+		}
+		w.mu.Lock()
+		w.modes = m
+		w.mu.Unlock()
+		return nil
+	case api.EventPermissionRequested, api.EventPermissionReviewed:
+		var p api.PermissionRequest
+		if json.Unmarshal(ev.Data, &p) != nil {
+			return nil
+		}
+		req := fromPermissionRequest(p)
+		w.mu.Lock()
+		w.pending = &req
+		w.mu.Unlock()
+		typ := pubsub.CreatedEvent
+		if ev.Type == api.EventPermissionReviewed {
+			typ = pubsub.UpdatedEvent
+		}
+		return []tea.Msg{pubsub.Event[permission.PermissionRequest]{Type: typ, Payload: req}}
+	case api.EventPermissionResolved:
+		var r api.PermissionResolved
+		if json.Unmarshal(ev.Data, &r) != nil {
+			return nil
+		}
+		w.mu.Lock()
+		if w.pending != nil && w.pending.ToolCallID == r.ToolCallID {
+			w.pending = nil
+		}
+		w.mu.Unlock()
+		return []tea.Msg{pubsub.Event[permission.PermissionNotification]{Type: pubsub.CreatedEvent, Payload: permission.PermissionNotification{
+			ToolCallID: r.ToolCallID, RequestID: r.RequestID, Reason: r.Reason,
+			Granted: r.Outcome == api.PermissionGranted, Denied: r.Outcome == api.PermissionDenied,
+		}}}
+	case api.EventConfigChanged:
+		return w.applyConfig(ev)
+	case api.EventTurnFinished:
+		var f api.TurnFinished
+		if json.Unmarshal(ev.Data, &f) != nil {
+			return nil
+		}
+		w.finishTurn(f.TurnID, turnError(f))
+		return nil
+	case api.EventQueueItemDropped:
+		var d api.QueueItemDropped
+		if json.Unmarshal(ev.Data, &d) == nil {
+			w.finishTurn(d.TurnID, nil)
+		}
+		return nil
+	}
+	if msgs, ok := w.applyLive(ev); ok {
+		return msgs
+	}
+	return w.applyOther(ev)
+}
+
+func turnError(f api.TurnFinished) error {
+	if f.Error == "" {
+		return nil
+	}
+	return apiconv.FromError(&api.Error{Reason: f.Reason, Message: f.Error})
+}
+
+func eventType(t string) pubsub.EventType {
+	switch t {
+	case api.EventSessionCreated, api.EventMessageCreated:
+		return pubsub.CreatedEvent
+	case api.EventSessionDeleted, api.EventMessageDeleted:
+		return pubsub.DeletedEvent
+	}
+	return pubsub.UpdatedEvent
+}
+
+func (w *Workspace) applySnapshot(ev api.Event) {
+	var snap api.Snapshot
+	if json.Unmarshal(ev.Data, &snap) != nil {
+		return
+	}
+	for _, s := range snap.Scopes {
+		if s.Config != nil {
+			w.setConfig(*s.Config)
+		}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, ok := snap.Scopes[api.ScopeSessionPrefix+"*"]; ok {
+		// After a resync, sessions that stopped or whose queue changed
+		// while the stream was away aren't in the snapshot to say so.
+		clear(w.busy)
+		clear(w.steps)
+		clear(w.queues)
+	}
+	for scope, s := range snap.Scopes {
+		if s.Modes != nil {
+			w.modes = *s.Modes
+		}
+		if scope == api.ScopeGlobal && s.PendingPermission == nil {
+			w.pending = nil
+		}
+		if s.Queue != nil {
+			w.queues[s.Queue.SessionID] = *s.Queue
+		}
+		if s.BusyState != nil {
+			w.busy[s.BusyState.SessionID] = s.BusyState.Busy
+			w.steps[s.BusyState.SessionID] = s.BusyState.RunningStepMessageID
+		}
+		w.live.applySnapshot(scope, s)
+		for _, b := range s.BusyStates {
+			w.busy[b.SessionID] = b.Busy
+			w.steps[b.SessionID] = b.RunningStepMessageID
+		}
+	}
+	w.forgetAckedSteers()
+}
+
+// applyMessage turns message events into the full-message updates the TUI
+// expects, rebuilding streamed messages from appends. An append the store
+// can't place refetches the message's session.
+func (w *Workspace) applyMessage(ctx context.Context, ev api.Event) []tea.Msg {
+	w.mu.Lock()
+	refetch, err := w.transcript.Apply(ev)
+	var id string
+	if err == nil && refetch == "" {
+		switch ev.Type {
+		case api.EventMessageAppend:
+			var a api.PartAppend
+			_ = json.Unmarshal(ev.Data, &a)
+			id = a.MessageID
+		default:
+			var m api.Message
+			_ = json.Unmarshal(ev.Data, &m)
+			id = m.ID
+		}
+	}
+	msg, ok := w.transcript.Messages[id]
+	w.mu.Unlock()
+	if err != nil {
+		slog.Warn("Failed to apply a message event", "error", err)
+		return nil
+	}
+	if refetch != "" {
+		return w.refetch(ctx, refetch)
+	}
+	if ev.Type == api.EventMessageDeleted {
+		var m api.Message
+		if json.Unmarshal(ev.Data, &m) != nil {
+			return nil
+		}
+		gone, err := apiconv.FromMessage(m)
+		if err != nil {
+			return nil
+		}
+		return []tea.Msg{pubsub.Event[message.Message]{Type: pubsub.DeletedEvent, Payload: gone, MustDeliver: true}}
+	}
+	if !ok {
+		return nil
+	}
+	return []tea.Msg{pubsub.Event[message.Message]{Type: eventType(ev.Type), Payload: msg.Clone(), MustDeliver: ev.Class == api.ClassOrdered}}
+}
+
+// refetch reloads the session holding message id, which the store missed
+// the start of, and sends its current state.
+func (w *Workspace) refetch(ctx context.Context, messageID string) []tea.Msg {
+	sessionID := ""
+	w.mu.Lock()
+	if m, ok := w.transcript.Messages[messageID]; ok {
+		sessionID = m.SessionID
+	}
+	w.mu.Unlock()
+	if sessionID == "" {
+		return nil
+	}
+	msgs, err := w.listMessages(ctx, sessionID)
+	if err != nil {
+		return nil
+	}
+	for _, m := range msgs {
+		if m.ID == messageID {
+			return []tea.Msg{pubsub.Event[message.Message]{Type: pubsub.UpdatedEvent, Payload: m}}
+		}
+	}
+	return nil
+}
+
+func (w *Workspace) finishTurn(turnID string, err error) {
+	w.mu.Lock()
+	ch, ok := w.turns[turnID]
+	delete(w.turns, turnID)
+	w.mu.Unlock()
+	if ok {
+		ch <- err
+	}
+}

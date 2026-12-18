@@ -155,6 +155,8 @@ An MCP server with `lazy_description` set. It doesn't connect at startup, goes t
 
 A background child of the chief that owns one piece of work, from its start until it's closed. It runs the orchestrator's prompt and tools plus a lead section and `ask_chief`, delegates to every specialist, and is named by a handle drawn from its task description (`herdr-env-leak`). The chief starts it on a brief or a command and steers it by resuming it; the user can open it and talk to it directly.
 
+The chief gives it a free-text label when it starts it, which clients show; leads from before labels show their session's title.
+
 - **Code:** `config.AgentLead`, `session.Lead`, `session.ChiefLead` and its `State` (`internal/session/chief_leads.go`), the `leads` table
 - **Not:** specialist. A lead's specialists work under it; the chief starts only leads.
 
@@ -167,7 +169,7 @@ The last call of a lead: `lead_close` resumes it in the background with the clos
 
 ## Lead Question
 
-A question a lead asks the chief with `ask_chief`, stored with its state: open, proposed, answered or dismissed. Its notice reaches the chief exactly once, by claiming `lead_questions.notified_at` in the transaction that stores the notice (`noticeRouter.store`). An answer or dismissal stays in flight (`answer_sent_at`) until the lead's session persists the message carrying it, and goes back to the question when it never does.
+A question a lead asks the chief with `ask_chief`, stored with its state: open, proposed, answered or dismissed. Its notice reaches the chief exactly once, by claiming `lead_questions.notified_at` in the transaction that stores the notice (`noticeRouter.store`). An answer or dismissal stays in flight (`answer_sent_at`) until the lead's session persists the message carrying it, and goes back to the question when it never does. Its chief verdict is the chief's first action on it (answered, proposed or dismissed) with the reason given, which says whether the chief settled it alone; a person's answer never sets it, and an answer that comes back unread clears it.
 
 - **Code:** `session.LeadQuestion`, `internal/agent/lead_questions.go`, the `lead_questions` table
 - **Not:** follow-up. An answer reaches a running lead as a follow-up, but the question is its own row with its own state.
