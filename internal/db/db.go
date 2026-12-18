@@ -285,6 +285,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listSessionReadFilesStmt, err = db.PrepareContext(ctx, listSessionReadFiles); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionReadFiles: %w", err)
 	}
+	if q.listSessionResumeMarkersStmt, err = db.PrepareContext(ctx, listSessionResumeMarkers); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSessionResumeMarkers: %w", err)
+	}
 	if q.listSessionsByWorkingDirStmt, err = db.PrepareContext(ctx, listSessionsByWorkingDir); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionsByWorkingDir: %w", err)
 	}
@@ -821,6 +824,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listSessionReadFilesStmt: %w", cerr)
 		}
 	}
+	if q.listSessionResumeMarkersStmt != nil {
+		if cerr := q.listSessionResumeMarkersStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSessionResumeMarkersStmt: %w", cerr)
+		}
+	}
 	if q.listSessionsByWorkingDirStmt != nil {
 		if cerr := q.listSessionsByWorkingDirStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSessionsByWorkingDirStmt: %w", cerr)
@@ -1107,6 +1115,7 @@ type Queries struct {
 	listResumeMarkersStmt                       *sql.Stmt
 	listRunningBackgroundJobsStmt               *sql.Stmt
 	listSessionReadFilesStmt                    *sql.Stmt
+	listSessionResumeMarkersStmt                *sql.Stmt
 	listSessionsByWorkingDirStmt                *sql.Stmt
 	listUndeliveredBackgroundJobEventsStmt      *sql.Stmt
 	listUndeliveredQuestionsStmt                *sql.Stmt
@@ -1232,6 +1241,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listResumeMarkersStmt:                       q.listResumeMarkersStmt,
 		listRunningBackgroundJobsStmt:               q.listRunningBackgroundJobsStmt,
 		listSessionReadFilesStmt:                    q.listSessionReadFilesStmt,
+		listSessionResumeMarkersStmt:                q.listSessionResumeMarkersStmt,
 		listSessionsByWorkingDirStmt:                q.listSessionsByWorkingDirStmt,
 		listUndeliveredBackgroundJobEventsStmt:      q.listUndeliveredBackgroundJobEventsStmt,
 		listUndeliveredQuestionsStmt:                q.listUndeliveredQuestionsStmt,

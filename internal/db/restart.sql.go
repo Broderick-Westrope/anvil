@@ -339,3 +339,56 @@ func (q *Queries) ListResumeMarkers(ctx context.Context, instanceID string) ([]R
 	}
 	return items, nil
 }
+
+const listSessionResumeMarkers = `-- name: ListSessionResumeMarkers :many
+SELECT id, instance_id, pid, start_token, session_id, turn_id, assistant_message_id, leaf_message_id, call_id, last_step_finished, due_to_compact, deferred_calls, agent_type, provider, model, wake, harness_prompt, user_turn, unwatched, continues_user_turn, attempts, created_at
+FROM resume_markers
+WHERE session_id = ?1
+ORDER BY id
+`
+
+func (q *Queries) ListSessionResumeMarkers(ctx context.Context, sessionID string) ([]ResumeMarker, error) {
+	rows, err := q.query(ctx, q.listSessionResumeMarkersStmt, listSessionResumeMarkers, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ResumeMarker{}
+	for rows.Next() {
+		var i ResumeMarker
+		if err := rows.Scan(
+			&i.ID,
+			&i.InstanceID,
+			&i.Pid,
+			&i.StartToken,
+			&i.SessionID,
+			&i.TurnID,
+			&i.AssistantMessageID,
+			&i.LeafMessageID,
+			&i.CallID,
+			&i.LastStepFinished,
+			&i.DueToCompact,
+			&i.DeferredCalls,
+			&i.AgentType,
+			&i.Provider,
+			&i.Model,
+			&i.Wake,
+			&i.HarnessPrompt,
+			&i.UserTurn,
+			&i.Unwatched,
+			&i.ContinuesUserTurn,
+			&i.Attempts,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

@@ -30,6 +30,12 @@ FROM resume_markers
 WHERE instance_id = ?
 ORDER BY id;
 
+-- name: ListSessionResumeMarkers :many
+SELECT *
+FROM resume_markers
+WHERE session_id = sqlc.arg(session_id)
+ORDER BY id;
+
 -- name: AttemptResumeMarker :one
 UPDATE resume_markers
 SET attempts = attempts + 1

@@ -168,3 +168,17 @@ func TestOwnersListsEveryInstanceThatLeftSomethingOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []jobstore.Runner{owner("inst-a"), owner("inst-b")}, owners)
 }
+
+func TestDeferredToolCallIDsListsASessionsDeferredCallsInEveryMarker(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	ctx := t.Context()
+	require.NoError(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst-a"), SessionID: "s1", DeferredCalls: []restart.DeferredCall{{ToolCallID: "tc1"}, {ToolCallID: "tc2"}}}))
+	require.NoError(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst-b"), SessionID: "s1", DeferredCalls: []restart.DeferredCall{{ToolCallID: "tc3"}}}))
+	require.NoError(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst-a"), SessionID: "s2", DeferredCalls: []restart.DeferredCall{{ToolCallID: "tc9"}}}))
+
+	got, err := s.DeferredToolCallIDs(ctx, "s1")
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"tc1", "tc2", "tc3"}, got)
+}

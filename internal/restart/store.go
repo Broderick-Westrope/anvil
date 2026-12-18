@@ -163,6 +163,26 @@ func (s *Store) Markers(ctx context.Context, instanceID string) ([]Marker, error
 	return markers, nil
 }
 
+// DeferredToolCallIDs lists the tool calls a restart deferred in
+// sessionID, from every marker of the session, oldest first.
+func (s *Store) DeferredToolCallIDs(ctx context.Context, sessionID string) ([]string, error) {
+	rows, err := s.q.ListSessionResumeMarkers(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list resume markers of session %s: %w", sessionID, err)
+	}
+	var ids []string
+	for _, r := range rows {
+		m, err := markerFromRow(r)
+		if err != nil {
+			return nil, err
+		}
+		for _, call := range m.DeferredCalls {
+			ids = append(ids, call.ToolCallID)
+		}
+	}
+	return ids, nil
+}
+
 // CallMarker returns the marker of task call callID's child turn, and
 // whether it has one.
 func (s *Store) CallMarker(ctx context.Context, callID string) (Marker, bool, error) {

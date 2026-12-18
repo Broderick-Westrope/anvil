@@ -100,6 +100,7 @@ type Querier interface {
 	ListResumeMarkers(ctx context.Context, instanceID string) ([]ResumeMarker, error)
 	ListRunningBackgroundJobs(ctx context.Context) ([]BackgroundJob, error)
 	ListSessionReadFiles(ctx context.Context, sessionID string) ([]ReadFile, error)
+	ListSessionResumeMarkers(ctx context.Context, sessionID string) ([]ResumeMarker, error)
 	ListSessionsByWorkingDir(ctx context.Context, workingDir string) ([]Session, error)
 	ListUndeliveredBackgroundJobEvents(ctx context.Context) ([]ListUndeliveredBackgroundJobEventsRow, error)
 	ListUndeliveredQuestions(ctx context.Context, chiefSessionID string) ([]ListUndeliveredQuestionsRow, error)
