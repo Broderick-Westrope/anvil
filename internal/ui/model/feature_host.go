@@ -78,10 +78,18 @@ type featureHost interface {
 	// ClearDrillIns closes every drill-in, back to the root chat, and
 	// focuses it.
 	ClearDrillIns()
+	// ToolItems is every tool item for the tool call callID, in the root
+	// chat, the drill-ins and the nested children of agent items; reading
+	// has no side effects.
+	ToolItems(callID string) []chat.ToolMessageItem
 }
 
 // uiHost is UI as a featureHost.
 type uiHost struct{ m *UI }
+
+func (h uiHost) ToolItems(callID string) []chat.ToolMessageItem {
+	return h.m.toolItemsByCallID(callID)
+}
 
 func (h uiHost) SessionID() string {
 	if h.m.session == nil {

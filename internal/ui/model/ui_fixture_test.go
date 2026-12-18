@@ -111,6 +111,16 @@ func (h *fakeHost) Quit() tea.Cmd {
 	return nil
 }
 
+func (h *fakeHost) ToolItems(callID string) []chat.ToolMessageItem {
+	var out []chat.ToolMessageItem
+	for _, item := range h.chatItems {
+		if tool, ok := item.(chat.ToolMessageItem); ok && tool.ID() == callID {
+			out = append(out, tool)
+		}
+	}
+	return out
+}
+
 func (h *fakeHost) RemoveChatItem(id string) {
 	h.chatItems = slices.DeleteFunc(h.chatItems, func(item chat.MessageItem) bool { return item.ID() == id })
 }
