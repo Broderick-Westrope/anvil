@@ -151,3 +151,32 @@ func TestPollsThatCantReadTheExecutableDoNotRestart(t *testing.T) {
 
 	require.Zero(t, h.restarts)
 }
+
+func TestABusyHostSaysTheUpdateIsReadyInsteadOfRestarting(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"new", "new"}, busy: []bool{true}}
+
+	updating(t, h, poll(0), poll(time.Minute))
+
+	require.Zero(t, h.restarts)
+	require.Equal(t, []string{"new"}, h.readies)
+}
+
+func TestAHostWithRecentClientInputSaysTheUpdateIsReady(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"new", "new"}, input: updateStart.Add(time.Minute - 29*time.Second)}
+
+	updating(t, h, poll(0), poll(time.Minute))
+
+	require.Zero(t, h.restarts)
+	require.Equal(t, []string{"new"}, h.readies)
+}
+
+func TestClientInputThirtySecondsAgoNoLongerHoldsARestart(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"new", "new"}, input: updateStart.Add(time.Minute - 30*time.Second)}
+
+	updating(t, h, poll(0), poll(time.Minute))
+
+	require.Equal(t, 1, h.restarts)
+}
