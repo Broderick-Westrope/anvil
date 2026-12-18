@@ -115,8 +115,11 @@ type PermissionNotification struct {
 }
 
 type PermissionRequest struct {
-	ID          string `json:"id"`
-	SessionID   string `json:"session_id"`
+	ID        string `json:"id"`
+	SessionID string `json:"session_id"`
+	// RootSessionID is the root of SessionID's session tree, whose
+	// prompt slot the request waits for.
+	RootSessionID string `json:"root_session_id,omitempty"`
 	ToolCallID  string `json:"tool_call_id"`
 	ToolName    string `json:"tool_name"`
 	Description string `json:"description"`
@@ -193,11 +196,11 @@ type Service interface {
 	ResetBouncerCache()
 }
 
-// Lock ordering: requestMu is the outermost lock and must not be held
-// when acquiring configRulesMu, sessionRulesMu, or activeRequestMu. The
-// latter three are independent and never nested. A request's
-// pendingReview.mu may be taken while requestMu is held, and nothing is
-// acquired under it.
+// Lock ordering: a prompt slot's mu is the outermost lock and must not be
+// held when acquiring configRulesMu, sessionRulesMu, or activeRequestMu.
+// The latter three are independent and never nested. slotsMu is never
+// held with a slot's mu. A request's pendingReview.mu may be taken while
+// a slot's mu is held, and nothing is acquired under it.
 // ModesObservable hears each change to the yolo level or bouncer mode,
 // after YoloLevel and BouncerMode return the new value; a nil fn stops
 // it.
@@ -230,17 +233,62 @@ type permissionService struct {
 	// after the new value is readable.
 	modesObserver atomic.Pointer[func()]
 
-	// beforePromptLock, when set, runs just before requestMu is acquired.
-	// Tests use it as a barrier.
+	// beforePromptLock, when set, runs just before the prompt slot is
+	// acquired. Tests use it as a barrier.
 	beforePromptLock func(CreatePermissionRequest)
 	// beforeAllowCache, when set, runs just before the allow cache is
 	// consulted. Tests use it to change policy at that point.
 	beforeAllowCache func(CreatePermissionRequest)
 
-	// requestMu makes sure we only process one request at a time.
-	requestMu       sync.Mutex
-	activeRequest   *PermissionRequest
+	// slots holds a prompt slot per root session, so a session tree
+	// prompts one at a time while different trees prompt at once.
+	slotsMu sync.Mutex
+	slots   map[string]*promptSlot
+	// active are the prompts waiting for a person, oldest first.
+	active          []*PermissionRequest
 	activeRequestMu sync.Mutex
+}
+
+// promptSlot serialises one session tree's prompts; users counts the
+// requests holding or waiting for it, so an unused slot can be dropped.
+type promptSlot struct {
+	mu    sync.Mutex
+	users int
+}
+
+// lockSlot waits for root's prompt slot and returns what releases it.
+func (s *permissionService) lockSlot(root string) func() {
+	s.slotsMu.Lock()
+	slot := s.slots[root]
+	if slot == nil {
+		slot = &promptSlot{}
+		s.slots[root] = slot
+	}
+	slot.users++
+	s.slotsMu.Unlock()
+	slot.mu.Lock()
+	return func() {
+		slot.mu.Unlock()
+		s.slotsMu.Lock()
+		slot.users--
+		if slot.users == 0 {
+			delete(s.slots, root)
+		}
+		s.slotsMu.Unlock()
+	}
+}
+
+// takeActive stops prompt id being pending and returns it, if it was.
+func (s *permissionService) takeActive(id string) (PermissionRequest, bool) {
+	s.activeRequestMu.Lock()
+	defer s.activeRequestMu.Unlock()
+	i := slices.IndexFunc(s.active, func(p *PermissionRequest) bool { return p.ID == id })
+	if i < 0 {
+		return PermissionRequest{}, false
+	}
+	req := *s.active[i]
+	s.active = slices.Delete(s.active, i, i+1)
+	return req, true
 }
 
 // Answerer resolves a pending prompt for whichever client answers first.
@@ -253,14 +301,10 @@ type Answerer interface {
 // prompt; only the first takes effect. The prompt stops being pending and
 // its requester gets the answer before the resolution is published.
 func (s *permissionService) Answer(id, client string, granted bool, reason string) bool {
-	s.activeRequestMu.Lock()
-	if s.activeRequest == nil || s.activeRequest.ID != id {
-		s.activeRequestMu.Unlock()
+	req, ok := s.takeActive(id)
+	if !ok {
 		return false
 	}
-	req := *s.activeRequest
-	s.activeRequest = nil
-	s.activeRequestMu.Unlock()
 
 	if respCh, ok := s.pendingRequests.Get(id); ok {
 		respCh <- permissionResponse{Granted: granted, Reason: reason}
@@ -311,6 +355,7 @@ func (s *permissionService) Request(ctx context.Context, opts CreatePermissionRe
 
 	r := &inflightRequest{perm: PermissionRequest{
 		ID:            uuid.New().String(),
+		RootSessionID: opts.SessionID,
 		Path:          s.requestDir(opts.Path),
 		SessionID:     opts.SessionID,
 		ToolCallID:    opts.ToolCallID,
@@ -322,7 +367,7 @@ func (s *permissionService) Request(ctx context.Context, opts CreatePermissionRe
 		InputSegments: opts.InputSegments,
 	}}
 
-	// The bouncer runs without requestMu so concurrent requests are
+	// The bouncer runs without the prompt slot so concurrent requests are
 	// classified in parallel rather than queued behind a human prompt.
 	if s.shouldAssess(p) {
 		res, decided, err := s.consultBouncer(ctx, opts, r)
@@ -412,8 +457,7 @@ func (s *permissionService) promptHuman(ctx context.Context, opts CreatePermissi
 	if s.beforePromptLock != nil {
 		s.beforePromptLock(opts)
 	}
-	s.requestMu.Lock()
-	defer s.requestMu.Unlock()
+	defer s.lockSlot(r.perm.RootSessionID)()
 
 	if ctx.Err() != nil {
 		r.review.stop()
@@ -436,7 +480,7 @@ func (s *permissionService) promptHuman(ctx context.Context, opts CreatePermissi
 	}
 
 	s.activeRequestMu.Lock()
-	s.activeRequest = &r.perm
+	s.active = append(s.active, &r.perm)
 	s.activeRequestMu.Unlock()
 
 	respCh := make(chan permissionResponse, 1)
@@ -449,11 +493,7 @@ func (s *permissionService) promptHuman(ctx context.Context, opts CreatePermissi
 	select {
 	case <-ctx.Done():
 		notifyPromptClosed(ctx, opts.ToolCallID, time.Now())
-		s.activeRequestMu.Lock()
-		if s.activeRequest != nil && s.activeRequest.ID == r.perm.ID {
-			s.activeRequest = nil
-		}
-		s.activeRequestMu.Unlock()
+		s.takeActive(r.perm.ID)
 		r.review.stop()
 		s.recordReviewed(opts, VerdictCancelled, r.details, r.review)
 		return RequestResult{}, ctx.Err()
@@ -608,16 +648,17 @@ func (s *permissionService) TapNotifications(fn func(pubsub.Event[PermissionNoti
 func (s *permissionService) PendingRequest() (PendingPermission, bool) {
 	s.activeRequestMu.Lock()
 	defer s.activeRequestMu.Unlock()
-	if s.activeRequest == nil {
+	if len(s.active) == 0 {
 		return PendingPermission{}, false
 	}
 	// Only fields never written after the request is stored; Review is
 	// updated concurrently without this lock.
+	oldest := s.active[0]
 	return PendingPermission{
-		ID:         s.activeRequest.ID,
-		SessionID:  s.activeRequest.SessionID,
-		ToolCallID: s.activeRequest.ToolCallID,
-		ToolName:   s.activeRequest.ToolName,
+		ID:         oldest.ID,
+		SessionID:  oldest.SessionID,
+		ToolCallID: oldest.ToolCallID,
+		ToolName:   oldest.ToolName,
 	}, true
 }
 
@@ -722,6 +763,7 @@ func NewPermissionService(workingDir string, yoloLevel config.YoloLevel, configR
 		configRules:         configRules,
 		sessionRules:        make(map[string][]config.PermissionRule),
 		pendingRequests:     csync.NewMap[string, chan permissionResponse](),
+		slots:               make(map[string]*promptSlot),
 		configStore:         configStore,
 	}
 	svc.allowCache.Store(csync.NewMap[string, struct{}]())

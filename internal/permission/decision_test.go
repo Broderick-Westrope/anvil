@@ -108,9 +108,9 @@ func TestDecisionRequest(t *testing.T) {
 				if tt.verdict == VerdictCancelled {
 					require.ErrorIs(t, err, context.Canceled)
 					svc.activeRequestMu.Lock()
-					active := svc.activeRequest
+					active := svc.active
 					svc.activeRequestMu.Unlock()
-					require.Nil(t, active)
+					require.Empty(t, active)
 				} else {
 					require.NoError(t, err)
 				}
@@ -169,14 +169,15 @@ func TestDecisionCancelPreservesOtherActiveRequest(t *testing.T) {
 			t.Fatal("request was not published")
 		}
 		svc.activeRequestMu.Lock()
-		svc.activeRequest = &PermissionRequest{ID: "other"}
+		svc.active = append(svc.active, &PermissionRequest{ID: "other"})
 		svc.activeRequestMu.Unlock()
 		cancel()
 		wait(t, &wg)
 		require.ErrorIs(t, err, context.Canceled)
 		svc.activeRequestMu.Lock()
 		defer svc.activeRequestMu.Unlock()
-		require.Equal(t, "other", svc.activeRequest.ID)
+		require.Len(t, svc.active, 1)
+		require.Equal(t, "other", svc.active[0].ID)
 	})
 }
 
