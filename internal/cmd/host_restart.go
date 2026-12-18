@@ -22,6 +22,7 @@ type hostRestart struct {
 	executable       func() (string, error)
 	buildID          func(path string) (string, error)
 	preflight        func(ctx context.Context, exe, workDir, dataDir string) (string, error)
+	canHost          func(ctx context.Context, exe string) error
 	drain            func(ctx context.Context) error
 	resume           func(ctx context.Context) error
 	setState         func(api.HostState)
@@ -60,6 +61,9 @@ func (r *hostRestart) check(ctx context.Context) (exe, checked string, err error
 	}
 	if _, err := r.preflight(ctx, exe, r.workDir, r.dataDir); err != nil {
 		return "", "", &api.Error{Reason: api.ReasonPreflightFailed, Message: "new binary failed its check: " + err.Error()}
+	}
+	if err := r.canHost(ctx, exe); err != nil {
+		return "", "", &api.Error{Reason: api.ReasonPreflightFailed, Message: err.Error()}
 	}
 	return exe, checked, nil
 }

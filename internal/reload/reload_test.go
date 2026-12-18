@@ -211,3 +211,27 @@ func TestPreflight(t *testing.T) {
 		require.NoError(t, err, "variables set after capture must not reach the child")
 	})
 }
+
+// Not parallel: uses t.Setenv and the startup capture.
+func TestCheckHost(t *testing.T) {
+	bin := buildFakeBin(t)
+
+	t.Run("a build that hosts", func(t *testing.T) {
+		resetStartup(t)
+		t.Setenv("FAKEBIN_MODE", "host")
+		CaptureStartup()
+
+		require.NoError(t, CheckHost(context.Background(), bin))
+	})
+
+	t.Run("a build from before hosts", func(t *testing.T) {
+		resetStartup(t)
+		t.Setenv("FAKEBIN_MODE", "old")
+		CaptureStartup()
+
+		err := CheckHost(context.Background(), bin)
+
+		require.ErrorIs(t, err, ErrCantHost)
+		require.ErrorContains(t, err, `unknown command "serve"`)
+	})
+}

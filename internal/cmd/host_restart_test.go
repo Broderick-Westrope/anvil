@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -19,6 +20,8 @@ type fakeRestartHost struct {
 	states     []api.HostState
 	drained    bool
 	resumed    bool
+	// cantHost makes the target fail serve --check.
+	cantHost bool
 }
 
 func (f *fakeRestartHost) restart() *hostRestart {
@@ -38,6 +41,12 @@ func (f *fakeRestartHost) restart() *hostRestart {
 				return "", errors.New("exit status 1: config is broken")
 			}
 			return "v2", nil
+		},
+		canHost: func(context.Context, string) error {
+			if f.cantHost {
+				return fmt.Errorf("%w: exit status 1: unknown command \"serve\"", reload.ErrCantHost)
+			}
+			return nil
 		},
 		drain:    func(context.Context) error { f.drained = true; return nil },
 		resume:   func(context.Context) error { f.resumed = true; return nil },
@@ -167,4 +176,19 @@ func TestAHostRestartThatCantPassItsLockDoesntExec(t *testing.T) {
 	}
 
 	require.ErrorContains(t, h.run("/bin/anvil"), "bad descriptor")
+}
+
+func TestAHostRestartOntoABuildThatCantHostChangesNothing(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2"}, cantHost: true}
+	r := f.restart()
+
+	err := r.start(t.Context())
+
+	var wire *api.Error
+	require.ErrorAs(t, err, &wire)
+	require.Equal(t, api.ReasonPreflightFailed, wire.Reason)
+	require.Contains(t, wire.Message, `unknown command "serve"`)
+	require.False(t, f.drained, "nothing drains for a binary that can't take the turns over")
+	require.Empty(t, f.states)
 }

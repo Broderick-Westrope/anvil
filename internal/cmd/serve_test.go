@@ -28,6 +28,7 @@ func newServeTestCommand(t *testing.T, globalData string, args ...string) *cobra
 	c.Flags().Bool("chief", false, "")
 	c.Flags().Bool("fresh", false, "")
 	c.Flags().String("herdr-pane", "", "")
+	c.Flags().Bool("check", false, "")
 	require.NoError(t, c.ParseFlags(args))
 	c.SetContext(t.Context())
 	return c
@@ -209,4 +210,14 @@ func TestARestartedChiefHostStartsAsTheChiefInItsPane(t *testing.T) {
 	args := hostRestartArgs(c, hostClaim{key: hosts.ChiefKey, dir: "/chief"}, config.YoloOff)
 
 	require.Equal(t, []string{"serve", "--chief", "--yolo=false", "--herdr-pane", "w1:p2"}, args)
+}
+
+func TestServeCheckPassesWithoutStartingAHost(t *testing.T) {
+	globalData := t.TempDir()
+	c := newServeTestCommand(t, globalData, "--check")
+
+	require.NoError(t, serveCmd.RunE(c, nil))
+
+	_, err := os.Stat(filepath.Join(globalData, "run"))
+	require.ErrorIs(t, err, os.ErrNotExist, "nothing was claimed or written")
 }

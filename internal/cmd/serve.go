@@ -39,6 +39,9 @@ With --chief it runs the chief host instead, holding the chief lease, in the
 chief session's directory.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
+		if check, _ := cmd.Flags().GetBool("check"); check {
+			return nil
+		}
 		exe, err := hostExecutable()
 		if err != nil {
 			return err
@@ -184,7 +187,7 @@ chief session's directory.`,
 func newHostRestart(ctx context.Context, dir, dataDir string, a *app.App, setState func(api.HostState)) *hostRestart {
 	return &hostRestart{
 		ctx: ctx, workDir: dir, dataDir: dataDir,
-		executable: reload.Executable, buildID: version.FileBuildID, preflight: reload.Preflight,
+		executable: reload.Executable, buildID: version.FileBuildID, preflight: reload.Preflight, canHost: reload.CheckHost,
 		drain: func(ctx context.Context) error {
 			return a.Drain(ctx, agent.DefaultDrainDeadline, agent.DrainOptions{})
 		},
@@ -297,6 +300,8 @@ func init() {
 	serveCmd.Flags().Bool("fresh", false, "With --chief, start a new chief session")
 	serveCmd.Flags().String("herdr-pane", "", "The herdr pane of the client starting the chief host, recorded as the chief's holder")
 	_ = serveCmd.Flags().MarkHidden("herdr-pane")
+	serveCmd.Flags().Bool("check", false, "Exit at once, succeeding: a restart runs it to tell a build that can host and carry its turns from an older one")
+	_ = serveCmd.Flags().MarkHidden("check")
 	serveCmd.Flags().StringP("yolo", "y", "", "Permission bypass level for the host: --yolo (standard), --yolo=full, or --yolo=false; overrides the yolo config default")
 	serveCmd.Flags().Lookup("yolo").NoOptDefVal = "true"
 }

@@ -218,3 +218,28 @@ func truncate(s string, n int) string {
 	}
 	return s[:n]
 }
+
+// ErrCantHost reports a binary that can't take over a process's turns: a
+// build from before hosts, which has no `serve --check`, can't run as a
+// host or read the prompts and resume markers a drain leaves.
+var ErrCantHost = errors.New("the new binary can't take over this process's turns")
+
+// CheckHost runs `<exe> serve --check`, which only builds that host and
+// carry a restart's state across it pass; older ones reject the command
+// or the flag.
+func CheckHost(ctx context.Context, exe string) error {
+	ctx, cancel := context.WithTimeout(ctx, preflightTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "serve", "--check")
+	cmd.Env = StartupEnv()
+	cmd.WaitDelay = time.Second
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if msg := truncate(strings.Join(strings.Fields(stderr.String()), " "), maxPreflightStderr); msg != "" {
+			return fmt.Errorf("%w: %w: %s", ErrCantHost, err, msg)
+		}
+		return fmt.Errorf("%w: %w", ErrCantHost, err)
+	}
+	return nil
+}
