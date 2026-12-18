@@ -77,6 +77,12 @@ FROM restart_carry
 WHERE instance_id = ? AND kind = ?
 ORDER BY id;
 
+-- name: AttemptRestartCarry :one
+UPDATE restart_carry
+SET attempts = attempts + 1
+WHERE id = ?
+RETURNING attempts;
+
 -- name: DeleteRestartCarry :exec
 DELETE FROM restart_carry
 WHERE id = ?;

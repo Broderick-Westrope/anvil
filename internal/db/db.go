@@ -30,6 +30,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.addSubagentCallCostStmt, err = db.PrepareContext(ctx, addSubagentCallCost); err != nil {
 		return nil, fmt.Errorf("error preparing query AddSubagentCallCost: %w", err)
 	}
+	if q.attemptRestartCarryStmt, err = db.PrepareContext(ctx, attemptRestartCarry); err != nil {
+		return nil, fmt.Errorf("error preparing query AttemptRestartCarry: %w", err)
+	}
 	if q.attemptResumeMarkerStmt, err = db.PrepareContext(ctx, attemptResumeMarker); err != nil {
 		return nil, fmt.Errorf("error preparing query AttemptResumeMarker: %w", err)
 	}
@@ -403,6 +406,11 @@ func (q *Queries) Close() error {
 	if q.addSubagentCallCostStmt != nil {
 		if cerr := q.addSubagentCallCostStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing addSubagentCallCostStmt: %w", cerr)
+		}
+	}
+	if q.attemptRestartCarryStmt != nil {
+		if cerr := q.attemptRestartCarryStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing attemptRestartCarryStmt: %w", cerr)
 		}
 	}
 	if q.attemptResumeMarkerStmt != nil {
@@ -1046,6 +1054,7 @@ type Queries struct {
 	tx                                          *sql.Tx
 	addSessionCostStmt                          *sql.Stmt
 	addSubagentCallCostStmt                     *sql.Stmt
+	attemptRestartCarryStmt                     *sql.Stmt
 	attemptResumeMarkerStmt                     *sql.Stmt
 	beginAnswerStmt                             *sql.Stmt
 	claimBackgroundJobEventsStmt                *sql.Stmt
@@ -1174,6 +1183,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		tx:                           tx,
 		addSessionCostStmt:           q.addSessionCostStmt,
 		addSubagentCallCostStmt:      q.addSubagentCallCostStmt,
+		attemptRestartCarryStmt:      q.attemptRestartCarryStmt,
 		attemptResumeMarkerStmt:      q.attemptResumeMarkerStmt,
 		beginAnswerStmt:              q.beginAnswerStmt,
 		claimBackgroundJobEventsStmt: q.claimBackgroundJobEventsStmt,

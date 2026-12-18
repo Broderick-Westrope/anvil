@@ -333,3 +333,35 @@ func TestAJoinedDrainWaitsForTheDrainItJoinedEvenAfterAReset(t *testing.T) {
 		t.Fatal("the joined drain never saw the first finish")
 	}
 }
+
+func TestAPromptRestoredThreeTimesIsDroppedWithANotice(t *testing.T) {
+	t.Parallel()
+	c, env, events, store := newRestartCoordinator(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		t.Error("a prompt past its attempts was restored")
+		return nil, nil
+	}))
+	require.NoError(t, store.CarryPrompts(t.Context(), c.restarts.self, []restart.Prompt{{SessionID: sess.ID, Prompt: "next", Text: "next"}}))
+	prompts, err := store.Prompts(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	for range 3 {
+		_, err := store.AttemptCarried(t.Context(), prompts[0].ID)
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	prompts, err = store.Prompts(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	require.Empty(t, prompts)
+	select {
+	case ev := <-events:
+		require.Equal(t, notify.TypeRunFailed, ev.Payload.Type)
+		require.Equal(t, sess.ID, ev.Payload.SessionID)
+		require.Contains(t, ev.Payload.Error, "next")
+	case <-time.After(time.Second):
+		t.Fatal("the dropped prompt was never reported")
+	}
+}

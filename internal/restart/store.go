@@ -251,6 +251,14 @@ func (s *Store) Prompts(ctx context.Context, instanceID string) ([]Prompt, error
 	return prompts, err
 }
 
+func (s *Store) AttemptCarried(ctx context.Context, id int64) (int, error) {
+	n, err := s.q.AttemptRestartCarry(ctx, id)
+	if err != nil {
+		return 0, fmt.Errorf("count restore of carried item %d: %w", id, err)
+	}
+	return int(n), nil
+}
+
 func (s *Store) DeleteCarried(ctx context.Context, id int64) error {
 	if err := s.q.DeleteRestartCarry(ctx, id); err != nil {
 		return fmt.Errorf("delete carried item %d: %w", id, err)

@@ -416,6 +416,16 @@ func (c *coordinator) restorePrompts(ctx context.Context, instanceID string, her
 		if !here(p.SessionID) {
 			continue
 		}
+		attempts, err := c.restarts.store.AttemptCarried(ctx, p.ID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if attempts > maxResumeAttempts {
+			c.publishRunFailed(ctx, p.SessionID, fmt.Errorf("anvil couldn't restore the prompt %q a restart carried after %d attempts; send it again", p.Text, maxResumeAttempts))
+			errs = append(errs, c.restarts.store.DeleteCarried(ctx, p.ID))
+			continue
+		}
 		input := QueuedInput{Text: p.Text, Attachments: p.Attachments, Skills: p.Skills}
 		if _, err := c.SubmitInput(c.lifetime, p.SessionID, p.Prompt, input); err != nil {
 			errs = append(errs, fmt.Errorf("restore a prompt carried for session %s: %w", p.SessionID, err))

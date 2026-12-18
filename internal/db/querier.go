@@ -12,6 +12,7 @@ import (
 type Querier interface {
 	AddSessionCost(ctx context.Context, arg AddSessionCostParams) (int64, error)
 	AddSubagentCallCost(ctx context.Context, arg AddSubagentCallCostParams) error
+	AttemptRestartCarry(ctx context.Context, id int64) (int64, error)
 	AttemptResumeMarker(ctx context.Context, id int64) (int64, error)
 	// An empty chief_verdict is a person's answer, which leaves the chief's
 	// verdict alone; otherwise only the chief's first action sets it.

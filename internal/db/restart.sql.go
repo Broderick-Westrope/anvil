@@ -9,6 +9,20 @@ import (
 	"context"
 )
 
+const attemptRestartCarry = `-- name: AttemptRestartCarry :one
+UPDATE restart_carry
+SET attempts = attempts + 1
+WHERE id = ?
+RETURNING attempts
+`
+
+func (q *Queries) AttemptRestartCarry(ctx context.Context, id int64) (int64, error) {
+	row := q.queryRow(ctx, q.attemptRestartCarryStmt, attemptRestartCarry, id)
+	var attempts int64
+	err := row.Scan(&attempts)
+	return attempts, err
+}
+
 const attemptResumeMarker = `-- name: AttemptResumeMarker :one
 UPDATE resume_markers
 SET attempts = attempts + 1
@@ -208,7 +222,7 @@ func (q *Queries) InsertResumeMarker(ctx context.Context, arg InsertResumeMarker
 }
 
 const listRestartCarry = `-- name: ListRestartCarry :many
-SELECT id, instance_id, pid, start_token, session_id, kind, payload, created_at
+SELECT id, instance_id, pid, start_token, session_id, kind, payload, created_at, attempts
 FROM restart_carry
 WHERE instance_id = ? AND kind = ?
 ORDER BY id
@@ -237,6 +251,7 @@ func (q *Queries) ListRestartCarry(ctx context.Context, arg ListRestartCarryPara
 			&i.Kind,
 			&i.Payload,
 			&i.CreatedAt,
+			&i.Attempts,
 		); err != nil {
 			return nil, err
 		}

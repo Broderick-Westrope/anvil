@@ -71,6 +71,21 @@ func TestAttemptCountsEachResumeTry(t *testing.T) {
 	require.Empty(t, markers)
 }
 
+func TestAttemptCarriedCountsEachRestoreTry(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	ctx := t.Context()
+	require.NoError(t, s.CarryPrompts(ctx, owner("inst"), []restart.Prompt{{SessionID: "s1", Prompt: "p", Text: "p"}}))
+	prompts, err := s.Prompts(ctx, "inst")
+	require.NoError(t, err)
+
+	for want := 1; want <= 3; want++ {
+		n, err := s.AttemptCarried(ctx, prompts[0].ID)
+		require.NoError(t, err)
+		require.Equal(t, want, n)
+	}
+}
+
 func TestHasCallMarker(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
