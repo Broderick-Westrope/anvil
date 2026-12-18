@@ -22,7 +22,7 @@ its stopped turns and queued prompts in the new binary.`,
 
 func runHostsRestartWith(cmd *cobra.Command, args []string, dial func(socket string) hostCaller) error {
 	return runHostAction(cmd, args, dial, hostAction{
-		doing: "Restarting", question: "Restart it? [y/N] ", method: "instance.reload", verb: "restart", done: "is restarting",
+		doing: "Restarting", question: "Restart it?", method: "instance.reload", verb: "restart", done: "is restarting",
 	})
 }
 

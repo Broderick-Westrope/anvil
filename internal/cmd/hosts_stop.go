@@ -1,12 +1,10 @@
 package cmd
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
@@ -37,7 +35,7 @@ type hostCaller interface {
 
 func runHostsStopWith(cmd *cobra.Command, args []string, dial func(socket string) hostCaller) error {
 	return runHostAction(cmd, args, dial, hostAction{
-		doing: "Stopping", question: "Stop it? [y/N] ", method: "instance.stop", verb: "stop", done: "is stopping", parks: true,
+		doing: "Stopping", question: "Stop it?", method: "instance.stop", verb: "stop", done: "is stopping", parks: true,
 	})
 }
 
@@ -70,7 +68,7 @@ func runHostAction(cmd *cobra.Command, args []string, dial func(socket string) h
 	if action.parks {
 		describeParked(out, ep.WorkingDir, preview)
 	}
-	if yes, _ := cmd.Flags().GetBool("yes"); !yes && !confirm(cmd.InOrStdin(), out, action.question) {
+	if yes, _ := cmd.Flags().GetBool("yes"); !yes && !promptConfirm(cmd.InOrStdin(), out)(action.question) {
 		_, err := fmt.Fprintln(out, "Left the host running.")
 		return err
 	}
@@ -132,9 +130,3 @@ func findHost(target string) (api.Endpoint, error) {
 	return api.Endpoint{}, errors.New("no Anvil host runs for " + dir + "; anvil hosts lists the running ones")
 }
 
-func confirm(in io.Reader, out io.Writer, question string) bool {
-	fmt.Fprint(out, question)
-	answer, _ := bufio.NewReader(in).ReadString('\n')
-	answer = strings.ToLower(strings.TrimSpace(answer))
-	return answer == "y" || answer == "yes"
-}
