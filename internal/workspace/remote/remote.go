@@ -44,7 +44,9 @@ type Workspace struct {
 	appliedCh chan struct{}
 	busy      map[string]bool
 	steps     map[string]string
-	live      liveState
+	// deferred holds each session's tool calls a restart deferred.
+	deferred map[string][]string
+	live     liveState
 	// takenSteers are the returned steers handed to the TUI whose ack the
 	// server hasn't yet reflected.
 	takenSteers map[string]struct{}
@@ -90,6 +92,7 @@ func Attach(ctx context.Context, c *apiclient.Client, store *config.ConfigStore)
 		appliedCh:   make(chan struct{}),
 		busy:        map[string]bool{},
 		steps:       map[string]string{},
+		deferred:    map[string][]string{},
 		queues:      map[string]api.Queue{},
 		transcript:  apiclient.NewTranscript(nil),
 		turns:       map[string]chan error{},
@@ -307,8 +310,7 @@ func (w *Workspace) apply(ctx context.Context, ev api.Event) []tea.Msg {
 			return nil
 		}
 		w.mu.Lock()
-		w.busy[b.SessionID] = b.Busy
-		w.steps[b.SessionID] = b.RunningStepMessageID
+		w.setBusy(b)
 		w.mu.Unlock()
 		return []tea.Msg{pubsub.Event[agent.SessionBusyChanged]{Type: pubsub.UpdatedEvent, Payload: agent.SessionBusyChanged{SessionID: b.SessionID, Busy: b.Busy}, MustDeliver: true}}
 	case api.EventQueueChanged:
@@ -420,6 +422,7 @@ func (w *Workspace) applySnapshot(ev api.Event) {
 		// while the stream was away aren't in the snapshot to say so.
 		clear(w.busy)
 		clear(w.steps)
+		clear(w.deferred)
 		clear(w.queues)
 	}
 	for scope, s := range snap.Scopes {
@@ -441,16 +444,21 @@ func (w *Workspace) applySnapshot(ev api.Event) {
 			w.queues[s.Queue.SessionID] = *s.Queue
 		}
 		if s.BusyState != nil {
-			w.busy[s.BusyState.SessionID] = s.BusyState.Busy
-			w.steps[s.BusyState.SessionID] = s.BusyState.RunningStepMessageID
+			w.setBusy(*s.BusyState)
 		}
 		w.live.applySnapshot(scope, s)
 		for _, b := range s.BusyStates {
-			w.busy[b.SessionID] = b.Busy
-			w.steps[b.SessionID] = b.RunningStepMessageID
+			w.setBusy(b)
 		}
 	}
 	w.forgetAckedSteers()
+}
+
+// setBusy keeps a session's busy state. The caller holds w.mu.
+func (w *Workspace) setBusy(b api.SessionBusy) {
+	w.busy[b.SessionID] = b.Busy
+	w.steps[b.SessionID] = b.RunningStepMessageID
+	w.deferred[b.SessionID] = b.DeferredToolCallIDs
 }
 
 // addressed reports whether a prompt or notification is for this client:

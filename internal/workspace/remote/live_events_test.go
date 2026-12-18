@@ -422,3 +422,34 @@ func TestAResyncForgetsTakenSteersTheServerNoLongerHolds(t *testing.T) {
 
 	require.Len(t, w.AgentTakeReturnedSteers("root"), 1, "a steer returned again after the resync is handed back again")
 }
+
+func TestABusyEventListsTheSessionsDeferredToolCalls(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	stream(t, w)
+
+	f.publish(t, api.SessionScope("s"), api.EventSessionBusy, api.SessionBusy{SessionID: "s", DeferredToolCallIDs: []string{"tc1", "tc2"}})
+	settle(t, w)
+	require.Equal(t, []string{"tc1", "tc2"}, w.AgentDeferredToolCalls("s"))
+
+	f.publish(t, api.SessionScope("s"), api.EventSessionBusy, api.SessionBusy{SessionID: "s", Busy: true, TurnID: "e2.t1"})
+	settle(t, w)
+	require.Empty(t, w.AgentDeferredToolCalls("s"))
+}
+
+func TestASnapshotListsEachSessionsDeferredToolCalls(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	stream(t, w)
+
+	f.publish(t, "", api.EventSnapshot, api.Snapshot{Scopes: map[string]api.ScopeSnapshot{
+		api.ScopeGlobal:       {BusyStates: []api.SessionBusy{{SessionID: "a", DeferredToolCallIDs: []string{"tc1"}}}},
+		api.SessionScope("b"): {BusyState: &api.SessionBusy{SessionID: "b", DeferredToolCallIDs: []string{"tc2"}}},
+	}})
+	settle(t, w)
+
+	require.Equal(t, []string{"tc1"}, w.AgentDeferredToolCalls("a"))
+	require.Equal(t, []string{"tc2"}, w.AgentDeferredToolCalls("b"))
+}

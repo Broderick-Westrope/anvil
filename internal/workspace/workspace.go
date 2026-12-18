@@ -137,6 +137,9 @@ type Workspace interface {
 	AgentCancel(sessionID string)
 	AgentIsBusy() bool
 	AgentIsSessionBusy(sessionID string) bool
+	// AgentDeferredToolCalls lists the tool calls of the session's last
+	// turn that a restart deferred, which wait for its resume.
+	AgentDeferredToolCalls(sessionID string) []string
 	// AgentIsStepRunning reports whether the step that created the
 	// assistant message is still in flight, so its result-less tool calls
 	// are running rather than orphaned.

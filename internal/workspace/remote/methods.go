@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -284,6 +285,12 @@ func (w *Workspace) AgentIsSessionBusy(sessionID string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.busy[sessionID]
+}
+
+func (w *Workspace) AgentDeferredToolCalls(sessionID string) []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.deferred[sessionID])
 }
 
 // AgentIsStepRunning reports whether assistantMessageID is the step in
