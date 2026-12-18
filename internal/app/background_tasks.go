@@ -21,7 +21,9 @@ const backgroundInterruptWait = 3 * time.Second
 func (app *App) coordinatorOptions() []agent.CoordinatorOption {
 	// Job wake is enabled exactly when the interactive TUI runs, which is
 	// also when someone can see a network wait and stop it.
-	opts := []agent.CoordinatorOption{agent.WithSecrets(app.secrets), agent.WithNetworkWait(app.jobWaker.enabled.Load)}
+	opts := []agent.CoordinatorOption{
+		agent.WithSecrets(app.secrets), agent.WithNetworkWait(app.jobWaker.enabled.Load), agent.WithHerdrTab(app.HerdrTab),
+	}
 	if app.jobs != nil {
 		self := jobstore.Runner{InstanceID: app.jobs.store.InstanceID(), PID: os.Getpid(), StartToken: jobstore.SelfStartToken}
 		opts = append(opts,

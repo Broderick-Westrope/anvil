@@ -531,10 +531,19 @@ func TestJobWaker_AReservedResultHoldsBackShellWakes(t *testing.T) {
 func TestCoordinatorOptionsOfferBackgroundTasksAndRunnerClaimsOnlyWithJobPersistence(t *testing.T) {
 	t.Parallel()
 	app := &App{jobWaker: newJobWaker(jobevents.NewStore(nil), fakeSessions{})}
-	require.Len(t, app.coordinatorOptions(), 2, "secrets and the network wait, which needs no job store")
+	require.Len(t, app.coordinatorOptions(), 3, "secrets, the network wait and the herdr tab, which need no job store")
 
 	app.jobs = newTestJobLifecycle(t, newTestJobQueries(t))
-	require.Len(t, app.coordinatorOptions(), 4)
+	require.Len(t, app.coordinatorOptions(), 5)
+}
+
+func TestAppHerdrTabNamesTheViewersTab(t *testing.T) {
+	t.Parallel()
+	require.Empty(t, (&App{}).HerdrTab(topSession), "an app with no waker has no viewers")
+
+	app := &App{jobWaker: newJobWaker(jobevents.NewStore(nil), fakeSessions{})}
+	app.SetClientPresence("web", topSession, Presence{Open: true, HerdrTab: "tab-1"})
+	require.Equal(t, "tab-1", app.HerdrTab(topSession))
 }
 
 func TestAdoptingBeforeTheCoordinatorExistsDoesNothing(t *testing.T) {

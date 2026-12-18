@@ -760,6 +760,16 @@ func (app *App) SetClientPresence(clientID, sessionID string, p Presence) {
 	app.jobWaker.SetClientPresence(clientID, sessionID, p)
 }
 
+// HerdrTab returns the Herdr tab of the most recently focused client
+// viewing sessionID, or "" when none with a tab does or the app has no
+// waker.
+func (app *App) HerdrTab(sessionID string) string {
+	if app.jobWaker == nil {
+		return ""
+	}
+	return app.jobWaker.HerdrTab(sessionID)
+}
+
 // ForgetClient drops everything clientID reported to the job waker, as
 // when it disconnects. It is a no-op when the app has no waker.
 func (app *App) ForgetClient(clientID string) {
