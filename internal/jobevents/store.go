@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -427,11 +428,21 @@ func (s *Store) Release(ids []string) {
 // HasPending reports whether the session owns any deliverable pending
 // event.
 func (s *Store) HasPending(sessionID string, deliverable Deliverable) bool {
+	return s.hasPending(sessionID, deliverable, false)
+}
+
+// HasOwnPending is HasPending for only the events this instance created,
+// in this process or in an earlier one with the same instance ID.
+func (s *Store) HasOwnPending(sessionID string, deliverable Deliverable) bool {
+	return s.hasPending(sessionID, deliverable, true)
+}
+
+func (s *Store) hasPending(sessionID string, deliverable Deliverable, own bool) bool {
 	s.mu.Lock()
 	var pending []*Event
 	var jobIDs []string
 	for _, e := range s.events {
-		if e.State == StatePending && e.claimable {
+		if e.State == StatePending && e.claimable && (!own || s.ownLocked(e)) {
 			pending = append(pending, e)
 			jobIDs = append(jobIDs, e.JobID)
 		}
@@ -448,6 +459,42 @@ func (s *Store) HasPending(sessionID string, deliverable Deliverable) bool {
 		}
 	}
 	return false
+}
+
+// OwnNoticeSessions lists, sorted, the sessions holding a ready, pending
+// result or a pending event this instance created. Results are only ever
+// queued by this process, so they are all its own.
+func (s *Store) OwnNoticeSessions() []string {
+	s.mu.Lock()
+	var pending []*Event
+	var jobIDs []string
+	for _, e := range s.events {
+		if e.State == StatePending && e.claimable && s.ownLocked(e) {
+			pending = append(pending, e)
+			jobIDs = append(jobIDs, e.JobID)
+		}
+	}
+	var ids []string
+	for _, r := range s.results {
+		if r.ready && !r.claimed {
+			ids = append(ids, r.SessionID)
+		}
+	}
+	s.mu.Unlock()
+
+	owners := s.resolve(jobIDs)
+	for _, e := range pending {
+		ids = append(ids, owners[e.JobID].sessionID(e))
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+// ownLocked reports whether this instance created e, whose ID is its
+// instance ID and a sequence number.
+func (s *Store) ownLocked(e *Event) bool {
+	i := strings.LastIndexByte(e.ID, '-')
+	return i >= 0 && e.ID[:i] == s.idPrefix
 }
 
 // DropJobs discards the jobs' pending events and any created later.

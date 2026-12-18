@@ -325,3 +325,37 @@ func TestPersist_CloseDrainsQueue(t *testing.T) {
 		require.True(t, slices.ContainsFunc(infos, func(info shell.JobInfo) bool { return info.ID == jobstore.FormatID(row.JobID) }))
 	}
 }
+
+func TestPersist_OwnNoticesAreOnlyThisInstances(t *testing.T) {
+	t.Parallel()
+
+	q := newPersistQueries(t)
+	stale := persistedStore(t, q, "old")
+	stale.JobCompleted(createJobRow(t, q, "stale"), "")
+	require.NoError(t, stale.Flush(t.Context()))
+	stale.Close(t.Context())
+
+	s := persistedStore(t, q, "host")
+	s.JobCompleted(createJobRow(t, q, "fresh"), "")
+	require.NoError(t, s.Flush(t.Context()))
+	s.AddChildResult(ChildResult{CallID: "call", SessionID: "parent", Wake: WakeFree})
+
+	require.True(t, s.HasPending("stale", nil), "another instance's row still waits for its session")
+	require.False(t, s.HasOwnPending("stale", nil))
+	require.True(t, s.HasOwnPending("fresh", nil))
+	require.Equal(t, []string{"fresh", "parent"}, s.OwnNoticeSessions())
+}
+
+func TestPersist_AnEventSurvivesAsOwnAcrossTheSameInstancesRestart(t *testing.T) {
+	t.Parallel()
+
+	q := newPersistQueries(t)
+	first := persistedStore(t, q, "host")
+	first.JobCompleted(createJobRow(t, q, "sess"), "")
+	require.NoError(t, first.Flush(t.Context()))
+	first.Close(t.Context())
+
+	again := persistedStore(t, q, "host")
+	require.True(t, again.HasOwnPending("sess", nil))
+	require.Equal(t, []string{"sess"}, again.OwnNoticeSessions())
+}
