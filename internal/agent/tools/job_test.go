@@ -954,7 +954,7 @@ func newTestArchive(t *testing.T) (*jobstore.Store, *db.Queries, string) {
 
 	q := db.New(conn)
 	logDir := filepath.Join(t.TempDir(), "jobs")
-	s, err := jobstore.New(q, logDir)
+	s, err := jobstore.New(q, logDir, "")
 	require.NoError(t, err)
 	return s, q, logDir
 }
@@ -1033,7 +1033,7 @@ func TestJobOutputTool_ArchivedIncremental(t *testing.T) {
 
 	ctx, sessionID := sessionContext(t)
 	archive, q, logDir := newTestArchive(t)
-	other, err := jobstore.New(q, logDir)
+	other, err := jobstore.New(q, logDir, "")
 	require.NoError(t, err)
 	require.NoError(t, q.UpsertAnvilInstance(t.Context(), db.UpsertAnvilInstanceParams{
 		ID:          other.InstanceID(),
@@ -1172,7 +1172,7 @@ func TestJobKillTool_ArchivedRemoteRefused(t *testing.T) {
 
 	ctx, sessionID := sessionContext(t)
 	archive, q, logDir := newTestArchive(t)
-	other, err := jobstore.New(q, logDir)
+	other, err := jobstore.New(q, logDir, "")
 	require.NoError(t, err)
 	require.NoError(t, q.UpsertAnvilInstance(t.Context(), db.UpsertAnvilInstanceParams{
 		ID:          other.InstanceID(),

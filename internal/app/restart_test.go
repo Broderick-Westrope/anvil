@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 )
 
@@ -65,4 +68,31 @@ func TestDrainKillsShellJobsForTheRestartOnceAdmissionStops(t *testing.T) {
 
 	require.NoError(t, app.ResumeAfterRestart(t.Context()))
 	require.True(t, coord.resumed)
+}
+
+func TestAnAppCarriesOnAsTheInstanceARestartPassedIt(t *testing.T) {
+	t.Setenv("ANVIL_GLOBAL_CONFIG", t.TempDir())
+	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
+	t.Setenv("ANVIL_CACHE_DIR", t.TempDir())
+	t.Setenv("ANVIL_DISABLE_PROVIDER_AUTO_UPDATE", "1")
+	store, err := config.Load(t.TempDir(), t.TempDir(), false)
+	require.NoError(t, err)
+	store.Config().Providers.Reset(map[string]config.ProviderConfig{})
+	store.Overrides().InstanceID = "feedbeef"
+	conn, err := db.ConnectGlobal(t.Context())
+	require.NoError(t, err)
+	app, err := New(t.Context(), conn, store)
+	require.NoError(t, err)
+
+	app.KeepInstance()
+	app.Shutdown()
+
+	conn, err = db.ConnectGlobal(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.ReleaseGlobal() })
+	instances, err := db.New(conn).ListAnvilInstances(t.Context())
+	require.NoError(t, err)
+	require.Len(t, instances, 1)
+	require.Equal(t, "feedbeef", instances[0].ID)
+	require.Equal(t, int64(os.Getpid()), instances[0].Pid)
 }

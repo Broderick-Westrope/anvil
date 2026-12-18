@@ -64,3 +64,11 @@ func (app *App) AbandonRestart(ctx context.Context, why string) error {
 	}
 	return app.AgentCoordinator.AbandonRestart(ctx, why)
 }
+
+// KeepInstance makes Shutdown leave this instance registered, for the
+// process a restart execs, which carries on as it.
+func (app *App) KeepInstance() {
+	if app.jobs != nil {
+		app.jobs.keepInstance()
+	}
+}

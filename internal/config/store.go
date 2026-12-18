@@ -65,6 +65,9 @@ type RuntimeOverrides struct {
 	// DirCheck is set in a host: it fails once the host's working
 	// directory is removed or replaced. Nil in every other process.
 	DirCheck func() error
+	// InstanceID, set in a process a restart exec'd, is the instance ID it
+	// carries on as; empty otherwise, for a new one.
+	InstanceID string
 	// Models records the model choices made in this instance, whether
 	// persisted or not. They are reapplied after a config reload so that a
 	// selection made here always outranks whatever the shared config file

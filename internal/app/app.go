@@ -172,7 +172,7 @@ func New(ctx context.Context, conn *sql.DB, store *config.ConfigStore) (*App, er
 	}
 
 	mgr := shell.GetBackgroundShellManager()
-	app.startJobPersistence(ctx, q, mgr)
+	app.startJobPersistence(ctx, q, mgr, store.Overrides().InstanceID)
 	app.jobEvents = jobevents.NewStore(app.jobOwner(mgr))
 	if app.jobs != nil {
 		if err := app.jobEvents.Persist(ctx, q, app.jobs.store.InstanceID()); err != nil {
@@ -710,10 +710,10 @@ func (app *App) branchSummaryCoordinator() branchsummaries.Coordinator {
 }
 
 // startJobPersistence persists published jobs in the global database
-// so they survive eviction and restarts. On failure, jobs run in memory
-// only.
-func (app *App) startJobPersistence(ctx context.Context, q db.Querier, mgr *shell.BackgroundShellManager) {
-	jobs, err := newJobLifecycle(q, jobstore.DefaultLogDir())
+// so they survive eviction and restarts, as instanceID when a restart
+// passed one. On failure, jobs run in memory only.
+func (app *App) startJobPersistence(ctx context.Context, q db.Querier, mgr *shell.BackgroundShellManager, instanceID string) {
+	jobs, err := newJobLifecycle(q, jobstore.DefaultLogDir(), instanceID)
 	if err == nil {
 		err = jobs.Start(ctx)
 	}

@@ -26,7 +26,7 @@ func newTestQueries(t *testing.T) *db.Queries {
 func newTestStore(t *testing.T) (*Store, *db.Queries) {
 	t.Helper()
 	q := newTestQueries(t)
-	s, err := New(q, filepath.Join(t.TempDir(), "jobs"))
+	s, err := New(q, filepath.Join(t.TempDir(), "jobs"), "")
 	require.NoError(t, err)
 	return s, q
 }
@@ -178,7 +178,7 @@ type panicQuerier struct{ db.Querier }
 func TestStore_ClosedNeverTouchesDB(t *testing.T) {
 	t.Parallel()
 
-	s, err := New(panicQuerier{}, t.TempDir())
+	s, err := New(panicQuerier{}, t.TempDir(), "")
 	require.NoError(t, err)
 	s.Close()
 
@@ -365,7 +365,7 @@ func TestStore_LargeOutputCapped(t *testing.T) {
 func TestStore_ClosedRecorderNeverTouchesDB(t *testing.T) {
 	t.Parallel()
 
-	s, err := New(panicQuerier{}, t.TempDir())
+	s, err := New(panicQuerier{}, t.TempDir(), "")
 	require.NoError(t, err)
 	s.Close()
 
