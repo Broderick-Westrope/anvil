@@ -2,11 +2,13 @@ package apiserver_test
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/stretchr/testify/require"
 )
 
@@ -67,4 +69,36 @@ func TestTheInstanceModelCarriesNoProviderOptions(t *testing.T) {
 
 	require.Contains(t, string(raw), "claude-local")
 	require.NotContains(t, string(raw), "secret-option")
+}
+
+func TestAnUpdateReadyIsPublishedWithTheJobsARestartWouldKill(t *testing.T) {
+	h := start(t, false)
+	bs, err := shell.GetBackgroundShellManager().Start(h.f.Context, t.TempDir(), nil, "sleep 30", "a sleeper")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = shell.GetBackgroundShellManager().Kill(bs.ID()) })
+	sess := createSession(t, h.client("gui"))
+	id, err := shell.GetBackgroundShellManager().Publish(h.f.Context, bs.ID(), shell.PublishOptions{SessionID: sess.ID})
+	require.NoError(t, err)
+	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
+
+	h.s.SetUpdateReady("new-build")
+
+	until(t, events, func(ev api.Event) bool {
+		if ev.Type != api.EventInstanceChanged {
+			return false
+		}
+		ready := instanceOf(t, ev).UpdateReady
+		return ready != nil && ready.BuildID == "new-build" && slices.ContainsFunc(ready.Jobs, func(j api.Job) bool { return j.ID == id })
+	})
+}
+
+func TestAWithdrawnUpdateReadyLeavesTheInstance(t *testing.T) {
+	h := start(t, false)
+	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
+	h.s.SetUpdateReady("new-build")
+	until(t, events, func(ev api.Event) bool { return ev.Type == api.EventInstanceChanged && instanceOf(t, ev).UpdateReady != nil })
+
+	h.s.SetUpdateReady("")
+
+	until(t, events, func(ev api.Event) bool { return ev.Type == api.EventInstanceChanged && instanceOf(t, ev).UpdateReady == nil })
 }

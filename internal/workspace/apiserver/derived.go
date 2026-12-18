@@ -361,6 +361,7 @@ func (s *Server) instance() api.InstanceState {
 		QueuedTotal:     s.ws.AgentQueuedPromptsTotal(),
 		DiagramsEnabled: s.ws.DiagramsEnabled(),
 		BuildID:         s.buildID,
+		UpdateReady:     s.updateReadyState(),
 	}
 	if inst.Ready {
 		inst.Model = apiconv.AgentModel(s.ws.AgentModel())

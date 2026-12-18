@@ -16,6 +16,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
@@ -62,6 +63,8 @@ type Server struct {
 	// onReload restarts a host for instance.reload; nil in a window.
 	// ListenHost sets it before serving.
 	onReload func(ctx context.Context) error
+	// updateReady is the build SetUpdateReady last published.
+	updateReady atomic.Pointer[string]
 	// quiet is how long a client may go without a stream, call or ping
 	// before its holds are released.
 	quiet time.Duration
