@@ -43,6 +43,9 @@ chief session's directory.`,
 		if check, _ := cmd.Flags().GetBool("check"); check {
 			return nil
 		}
+		// Before anything slow, so an install during startup isn't taken
+		// for the build this host runs.
+		version.PinExecutable()
 		exe, err := hostExecutable()
 		if err != nil {
 			return err
@@ -167,8 +170,9 @@ chief session's directory.`,
 		case <-cmd.Context().Done():
 			reason = hosts.StopSignal
 		case next := <-restart.ready:
-			slog.Info("Restarting the host in place", "dir", dir, "executable", next)
+			slog.Info("Restarting the host in place", "dir", dir, "executable", next.exe)
 			return hostExec{
+				buildID:    version.FileBuildID,
 				instanceID: a.InstanceID(),
 				args:       hostRestartArgs(cmd, claim, appWs.PermissionYoloLevel(), hostBouncerMode(appWs)),
 				keep:       a.KeepInstance,
@@ -200,7 +204,7 @@ func newHostRestart(ctx context.Context, dir, dataDir string, a *app.App, setSta
 		},
 		resume:   a.ResumeAfterRestart,
 		setState: setState,
-		ready:    make(chan string, 1),
+		ready:    make(chan restartTarget, 1),
 	}
 }
 

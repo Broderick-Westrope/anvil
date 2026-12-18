@@ -28,7 +28,7 @@ type hostRestart struct {
 	resume           func(ctx context.Context) error
 	setState         func(api.HostState)
 	// ready receives the binary to exec once the drain is done.
-	ready chan string
+	ready chan restartTarget
 	// running is set from an accepted start until the restart execs or
 	// gives up.
 	running atomic.Bool
@@ -100,7 +100,7 @@ func (r *hostRestart) run(exe, checked string) {
 		r.setState(api.HostReady)
 		r.running.Store(false)
 	default:
-		r.ready <- exe
+		r.ready <- restartTarget{exe: exe, buildID: checked}
 	}
 }
 
@@ -109,10 +109,19 @@ func (r *hostRestart) idle() bool {
 	return !r.running.Load()
 }
 
+// restartTarget is the binary a restart execs and the build ID its
+// preflight checked.
+type restartTarget struct {
+	exe, buildID string
+}
+
 // hostExec replaces a drained host with its new binary (upgrade design
 // point 8): the new process carries on as instanceID, holding the host
 // lock this one passes, so no other host can start in between.
 type hostExec struct {
+	// buildID reads the target's build ID now, which must still be the one
+	// checked.
+	buildID    func(path string) (string, error)
 	instanceID string
 	args       []string
 	// keep leaves this instance registered for the new process.
@@ -128,7 +137,8 @@ type hostExec struct {
 // run shuts the host down and execs exe. The lock is passed last, after
 // shutdown, so no child started during teardown inherits it. It returns
 // only when the exec fails, which ends the host.
-func (h hostExec) run(exe string) error {
+func (h hostExec) run(target restartTarget) error {
+	exe := target.exe
 	h.keep()
 	if err := h.closeServe(); err != nil {
 		slog.Warn("Failed to stop serving cleanly for the restart", "error", err)
@@ -137,6 +147,11 @@ func (h hostExec) run(exe string) error {
 	fd, err := h.pass()
 	if err != nil {
 		return err
+	}
+	// Shutdown takes seconds, so an install can land meanwhile. Exiting
+	// instead leaves the drained turns to the next host of this directory.
+	if now, err := h.buildID(exe); err != nil || now != target.buildID {
+		return fmt.Errorf("the binary %s changed after its check, so the host won't exec it; the next host for this directory resumes its turns", exe)
 	}
 	env := append(reload.StartupEnv(), reload.PassEnv(reload.Passed{InstanceID: h.instanceID, LockFD: int(fd)})...)
 	if err := h.exec(exe, h.args, env); err != nil {

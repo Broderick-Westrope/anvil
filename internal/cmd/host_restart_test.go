@@ -51,15 +51,15 @@ func (f *fakeRestartHost) restart() *hostRestart {
 		drain:    func(context.Context) error { f.drained = true; return nil },
 		resume:   func(context.Context) error { f.resumed = true; return nil },
 		setState: func(s api.HostState) { f.states = append(f.states, s) },
-		ready:    make(chan string, 1),
+		ready:    make(chan restartTarget, 1),
 	}
 }
 
 func waitReady(t *testing.T, r *hostRestart) string {
 	t.Helper()
 	select {
-	case exe := <-r.ready:
-		return exe
+	case target := <-r.ready:
+		return target.exe
 	case <-time.After(5 * time.Second):
 		t.Fatal("the restart never got ready to exec")
 		return ""
@@ -140,6 +140,7 @@ func TestAHostRestartPassesItsInstanceAndLockOnlyAfterShuttingDown(t *testing.T)
 	var gotExe string
 	var gotArgs, gotEnv []string
 	h := hostExec{
+		buildID:    func(string) (string, error) { return "b2", nil },
 		instanceID: "feedbeef",
 		args:       []string{"serve", "--cwd", "/work"},
 		keep:       func() { steps = append(steps, "keep instance") },
@@ -156,7 +157,7 @@ func TestAHostRestartPassesItsInstanceAndLockOnlyAfterShuttingDown(t *testing.T)
 		},
 	}
 
-	require.NoError(t, h.run("/bin/anvil"))
+	require.NoError(t, h.run(restartTarget{exe: "/bin/anvil", buildID: "b2"}))
 
 	require.Equal(t, []string{"keep instance", "stop serving", "shut down", "pass lock", "exec"}, steps)
 	require.Equal(t, "/bin/anvil", gotExe)
@@ -167,7 +168,8 @@ func TestAHostRestartPassesItsInstanceAndLockOnlyAfterShuttingDown(t *testing.T)
 func TestAHostRestartThatCantPassItsLockDoesntExec(t *testing.T) {
 	t.Parallel()
 	h := hostExec{
-		keep: func() {}, closeServe: func() error { return nil }, shutdown: func() {},
+		buildID: func(string) (string, error) { return "b2", nil },
+		keep:    func() {}, closeServe: func() error { return nil }, shutdown: func() {},
 		pass: func() (uintptr, error) { return 0, errors.New("bad descriptor") },
 		exec: func(string, []string, []string) error {
 			t.Fatal("exec'd without passing the lock")
@@ -175,7 +177,7 @@ func TestAHostRestartThatCantPassItsLockDoesntExec(t *testing.T) {
 		},
 	}
 
-	require.ErrorContains(t, h.run("/bin/anvil"), "bad descriptor")
+	require.ErrorContains(t, h.run(restartTarget{exe: "/bin/anvil", buildID: "b2"}), "bad descriptor")
 }
 
 func TestAHostRestartOntoABuildThatCantHostChangesNothing(t *testing.T) {
@@ -249,4 +251,35 @@ func TestAStoppedHostRefusesARestart(t *testing.T) {
 	var wire *api.Error
 	require.ErrorAs(t, err, &wire)
 	require.False(t, f.drained)
+}
+
+func TestAHostRestartWontExecABinaryReplacedDuringShutdown(t *testing.T) {
+	t.Parallel()
+	h := hostExec{
+		buildID: func(string) (string, error) { return "b3", nil },
+		keep:    func() {}, closeServe: func() error { return nil }, shutdown: func() {},
+		pass: func() (uintptr, error) { return 9, nil },
+		exec: func(string, []string, []string) error {
+			t.Fatal("exec'd a binary nothing checked")
+			return nil
+		},
+	}
+
+	err := h.run(restartTarget{exe: "/bin/anvil", buildID: "b2"})
+
+	require.ErrorContains(t, err, "changed")
+}
+
+func TestAHostRestartHandsOverTheBuildItChecked(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2"}}
+	r := f.restart()
+	require.NoError(t, r.start(t.Context()))
+
+	select {
+	case target := <-r.ready:
+		require.Equal(t, restartTarget{exe: "/bin/anvil", buildID: "b2"}, target)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the restart never got ready to exec")
+	}
 }
