@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -264,4 +265,49 @@ func TestExecResumeUsesStartupEnv(t *testing.T) {
 	for _, kv := range gotEnv {
 		require.False(t, strings.HasPrefix(kv, reload.EnvHandoff+"="))
 	}
+}
+
+func TestFinishReloadPassesItsInstanceAndTheChiefLeaseOnlyAfterShuttingDown(t *testing.T) {
+	t.Parallel()
+	r := &reloadRecorder{}
+	deps := r.deps()
+	deps.chief = true
+	deps.instanceID = "feedbeef"
+	deps.keepInstance = func() { r.steps = append(r.steps, "keep instance") }
+	deps.passChief = func() (uintptr, error) {
+		r.steps = append(r.steps, "pass chief")
+		return 9, nil
+	}
+	deps.releaseChief = func() { r.steps = append(r.steps, "release chief") }
+
+	require.NoError(t, finishReload(testReloadRequest(), deps))
+
+	require.Equal(t, []string{"close:clean", "keep instance", "cleanup", "pass chief", "exec"}, r.steps, "a passed lease is never released")
+	require.Subset(t, r.execed.env, reload.PassEnv(reload.Passed{InstanceID: "feedbeef", LockFD: 9}))
+}
+
+func TestFinishReloadReleasesAChiefLeaseItCantPass(t *testing.T) {
+	t.Parallel()
+	r := &reloadRecorder{}
+	deps := r.deps()
+	deps.chief = true
+	deps.instanceID = "feedbeef"
+	deps.passChief = func() (uintptr, error) { return 0, fmt.Errorf("pass lock: %w", errors.ErrUnsupported) }
+	deps.releaseChief = func() { r.steps = append(r.steps, "release chief") }
+
+	require.NoError(t, finishReload(testReloadRequest(), deps))
+
+	require.Equal(t, []string{"close:clean", "cleanup", "release chief", "exec"}, r.steps)
+	require.Subset(t, r.execed.env, reload.PassEnv(reload.Passed{InstanceID: "feedbeef"}))
+}
+
+func TestFinishReloadStopsWhenTheChiefLeaseFailsToPass(t *testing.T) {
+	t.Parallel()
+	r := &reloadRecorder{}
+	deps := r.deps()
+	deps.chief = true
+	deps.passChief = func() (uintptr, error) { return 0, errors.New("bad descriptor") }
+
+	require.ErrorContains(t, finishReload(testReloadRequest(), deps), "bad descriptor")
+	require.NotContains(t, r.steps, "exec")
 }

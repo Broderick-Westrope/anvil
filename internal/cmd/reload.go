@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -26,6 +27,15 @@ type reloadDeps struct {
 	// releaseChief, set in a chief window, releases the chief lease, which
 	// the new process takes before this one exits on Windows.
 	releaseChief func()
+	// passChief, set in a chief window, readies the chief lease for the
+	// new process instead; where there's no exec to pass it across it
+	// fails with errors.ErrUnsupported and the lease is released.
+	passChief func() (uintptr, error)
+	// instanceID is the instance the new process carries on as, so the
+	// turns its drain stopped stay this instance's; keepInstance, when
+	// set, leaves it registered.
+	instanceID   string
+	keepInstance func()
 	exec         func(exe string, args, env []string) error
 	workDir      string
 	dataDir      string
@@ -70,17 +80,45 @@ func finishReload(req *ui.ReloadRequest, deps reloadDeps) error {
 			slog.Error("Failed to close session recovery record", "error", err)
 		}
 	}
+	if deps.keepInstance != nil {
+		deps.keepInstance()
+	}
 	deps.cleanup()
-	if deps.releaseChief != nil {
-		deps.releaseChief()
+	lockFD, err := passOrReleaseChief(deps)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.out, "Reload failed: %v\n", err)
+		return err
 	}
 
 	env := append(reload.StartupEnv(), reload.EnvHandoff+"="+req.HandoffPath)
+	if deps.instanceID != "" {
+		env = append(env, reload.PassEnv(reload.Passed{InstanceID: deps.instanceID, LockFD: lockFD})...)
+	}
 	if err := deps.exec(req.Exe, args, env); err != nil {
 		_, _ = fmt.Fprintf(deps.out, "Reload failed: %v\n", err)
 		return err
 	}
 	return nil
+}
+
+// passOrReleaseChief passes the chief lease to the new process, after
+// shutdown so no child started during it inherits the lease, or releases
+// it where it can't be passed. It returns the passed descriptor, 0 when
+// none.
+func passOrReleaseChief(deps reloadDeps) (int, error) {
+	if deps.passChief != nil {
+		fd, err := deps.passChief()
+		if err == nil {
+			return int(fd), nil
+		}
+		if !errors.Is(err, errors.ErrUnsupported) {
+			return 0, err
+		}
+	}
+	if deps.releaseChief != nil {
+		deps.releaseChief()
+	}
+	return 0, nil
 }
 
 // handoffPermissions is the part of the workspace a handoff restores.
