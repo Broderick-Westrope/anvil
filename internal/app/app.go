@@ -770,6 +770,11 @@ func (app *App) HerdrTab(sessionID string) string {
 	return app.waker().HerdrTab(sessionID)
 }
 
+// ViewedSessions returns, sorted, the sessions some client has open.
+func (app *App) ViewedSessions() []string {
+	return app.waker().viewedSessions()
+}
+
 // ForgetClient drops everything clientID reported to the job waker, as
 // when it disconnects.
 func (app *App) ForgetClient(clientID string) {

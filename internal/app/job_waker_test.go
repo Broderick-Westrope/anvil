@@ -550,3 +550,18 @@ func TestAdoptingBeforeTheCoordinatorExistsDoesNothing(t *testing.T) {
 	t.Parallel()
 	(&App{}).adoptBackgroundCalls(t.Context())
 }
+
+func TestAppViewedSessionsAreTheOnesAClientHasOpen(t *testing.T) {
+	t.Parallel()
+	app := &App{}
+	require.Empty(t, app.ViewedSessions())
+
+	app.SetClientPresence("a", siblingSession, Presence{Open: true})
+	app.SetClientPresence("b", topSession, Presence{Open: true})
+	app.SetClientPresence("c", childSession, Presence{Open: true})
+	app.SetClientPresence("c", childSession, Presence{})
+	require.Equal(t, []string{siblingSession, topSession}, app.ViewedSessions())
+
+	app.ForgetClient("a")
+	require.Equal(t, []string{topSession}, app.ViewedSessions())
+}

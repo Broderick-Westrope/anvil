@@ -203,6 +203,13 @@ func (w *jobWaker) HerdrTab(sessionID string) string {
 	return tab
 }
 
+// viewedSessions returns, sorted, the sessions some client has open.
+func (w *jobWaker) viewedSessions() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Sorted(maps.Keys(w.presence.views))
+}
+
 // ForgetClient removes everything clientID reported.
 func (w *jobWaker) ForgetClient(clientID string) {
 	w.changePresence(clientID, "", func(time.Time) {
