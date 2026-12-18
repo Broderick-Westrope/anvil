@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -414,4 +416,38 @@ func TestAResumeDropsWhatARestartCarriedOverADayAgoWithANotice(t *testing.T) {
 	for _, notice := range runFailures(t, events, 2) {
 		require.Contains(t, notice, "a day")
 	}
+}
+
+func TestAPromptRacingTheEndOfADrainIsCarriedOrRefused(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	const sent = 50
+	refused := make(chan error, sent)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range sent {
+		wg.Go(func() {
+			<-start
+			text := fmt.Sprintf("prompt %d", i)
+			if _, err := c.SubmitInput(t.Context(), sess.ID, text, QueuedInput{Text: text}); err != nil {
+				refused <- err
+			}
+		})
+	}
+
+	require.NoError(t, c.Drain(t.Context(), time.Second, DrainOptions{AtStart: func() { close(start) }}))
+	wg.Wait()
+	close(refused)
+
+	n := 0
+	for err := range refused {
+		require.ErrorIs(t, err, ErrRestarting)
+		n++
+	}
+	prompts, err := store.Prompts(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	require.Equal(t, sent, n+len(prompts), "every prompt is carried or refused")
+	require.Empty(t, c.QueuedItems(sess.ID), "nothing waits in a host about to exec")
 }

@@ -344,6 +344,13 @@ func TestTheRestartingReasonIsErrRestarting(t *testing.T) {
 	require.Equal(t, api.ReasonRestarting, apiconv.Error(workspace.ErrRestarting).Reason)
 }
 
+func TestAPromptRefusedForARestartIsRestartingOverTheWire(t *testing.T) {
+	t.Parallel()
+	refusal := fmt.Errorf("submit: %w", agent.ErrRestarting)
+
+	require.Equal(t, api.ReasonRestarting, apiconv.Error(refusal).Reason, "the client sends it again once the host is back")
+}
+
 func TestAWrongHostRefusalCarriesTheHoldersPIDOverTheWire(t *testing.T) {
 	t.Parallel()
 	refusal := fmt.Errorf("submit: %w", &agent.WrongHostError{PID: 4242})

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"time"
 )
@@ -9,6 +10,8 @@ import (
 // DropCarried is the reason a queued prompt left the queue to be carried
 // across a restart.
 const DropCarried = "carried"
+
+var errPromptAfterCarry = fmt.Errorf("anvil is about to restart, so send the prompt again once it's back: %w", ErrRestarting)
 
 func (a *admission) heldByDrain(job submission) bool {
 	return a.draining.Load() && job.done == nil
@@ -29,6 +32,7 @@ func (a *admission) endDrain() {
 	var starts []start
 	a.mu.Lock()
 	a.draining.Store(false)
+	a.carried = false
 	var ids []string
 	for id := range a.queues {
 		ids = append(ids, id)
@@ -53,9 +57,12 @@ type queuedPrompt struct {
 	input     QueuedInput
 }
 
-func (a *admission) queuedPrompts() []queuedPrompt {
+// queuedPrompts lists the queued user prompts. With final, it also refuses
+// any prompt submitted after it until the drain ends.
+func (a *admission) queuedPrompts(final bool) []queuedPrompt {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.carried = a.carried || final
 	var ids []string
 	for id := range a.queues {
 		ids = append(ids, id)

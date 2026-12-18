@@ -238,7 +238,7 @@ func (c *coordinator) drain(ctx context.Context, run *drainRun, opts DrainOption
 	if opts.AtStart != nil {
 		opts.AtStart()
 	}
-	carryErr := c.carryPrompts(ctx)
+	carryErr := c.carryPrompts(ctx, false)
 	if opts.GrantsFirst {
 		carryErr = errors.Join(carryErr, c.carryGrants(ctx))
 	}
@@ -246,7 +246,7 @@ func (c *coordinator) drain(ctx context.Context, run *drainRun, opts DrainOption
 	if run.takeGrants() {
 		carryErr = errors.Join(carryErr, c.carryGrants(ctx))
 	}
-	return errors.Join(carryErr, c.carryPrompts(ctx), c.carrySteers(ctx))
+	return errors.Join(carryErr, c.carryPrompts(ctx, true), c.carrySteers(ctx))
 }
 
 func (c *coordinator) waitForTurns(ctx context.Context, run *drainRun) {
@@ -296,11 +296,11 @@ func (c *coordinator) waitIdleUntil(ctx context.Context, run *drainRun, until fu
 	}
 }
 
-func (c *coordinator) carryPrompts(ctx context.Context) error {
+func (c *coordinator) carryPrompts(ctx context.Context, final bool) error {
 	if c.restarts == nil {
 		return nil
 	}
-	queued := c.admission.queuedPrompts()
+	queued := c.admission.queuedPrompts(final)
 	if len(queued) == 0 {
 		return nil
 	}

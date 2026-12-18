@@ -189,6 +189,9 @@ type admission struct {
 	onClaims   func()
 	draining   atomic.Bool
 	keepClaims bool
+	// carried is set once a drain's final carry has taken the queued
+	// prompts, so new ones are refused until the drain ends; guarded by mu.
+	carried bool
 }
 
 // admissionNote is a change for flushNotes: a turn event when turn is
@@ -678,6 +681,10 @@ func (a *admission) admitLocked(ctx context.Context, id string, job submission) 
 		}
 		a.mu.Unlock()
 		a.flushNotes()
+	}
+	if a.carried && job.isUserPrompt() {
+		unlock()
+		return admitted{}, errPromptAfterCarry
 	}
 	if a.owners[id] != nil || a.held[id] > 0 || a.nextIndex(id) >= 0 || a.heldByDrain(job) {
 		if job.exclusive {
