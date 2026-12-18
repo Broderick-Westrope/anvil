@@ -573,6 +573,15 @@ func TestARunFailureNamesItsSession(t *testing.T) {
 	require.Equal(t, "Mine: provider error", infos[0].Msg)
 }
 
+func TestAPromptNobodyViewsIsReportedInEveryWindow(t *testing.T) {
+	t.Parallel()
+
+	f := newUIFixture(t)
+	infos := f.run(f.u.handleAgentNotification(notify.Notification{Type: notify.TypePermissionWaiting, SessionTitle: "Other", Detail: "bash"}))
+	require.Len(t, infos, 1)
+	require.Equal(t, `Other: "bash" is waiting for permission`, infos[0].Msg)
+}
+
 func TestTheQueuePillCheckNeedsNoSession(t *testing.T) {
 	t.Parallel()
 

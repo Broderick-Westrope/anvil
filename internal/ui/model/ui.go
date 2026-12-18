@@ -5958,6 +5958,15 @@ func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
 			return util.ReportError(errors.New(n.Error))
 		}
 		return util.ReportError(fmt.Errorf("%s: %s", n.SessionTitle, n.Error))
+	case notify.TypePermissionWaiting:
+		msg := fmt.Sprintf("%q is waiting for permission", n.Detail)
+		if n.SessionTitle != "" {
+			msg = n.SessionTitle + ": " + msg
+		}
+		return tea.Batch(
+			util.ReportWarn(msg),
+			m.sendNotification(notification.Notification{Title: "Anvil is waiting...", Message: msg}),
+		)
 	default:
 		return nil
 	}
