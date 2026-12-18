@@ -1,0 +1,58 @@
+package hosts_test
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/stretchr/testify/require"
+)
+
+func TestCheckDirPassesTheSameDirectory(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	id, err := hosts.DirID(dir)
+	require.NoError(t, err)
+	require.NotEmpty(t, id)
+
+	require.NoError(t, hosts.CheckDir(dir, id))
+}
+
+func TestCheckDirRefusesARemovedDirectory(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "wt")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	id, err := hosts.DirID(dir)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(dir))
+
+	require.ErrorIs(t, hosts.CheckDir(dir, id), hosts.ErrDirGone)
+}
+
+func TestCheckDirRefusesAReplacedDirectory(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("hosts don't run on Windows")
+	}
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "wt")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	id, err := hosts.DirID(dir)
+	require.NoError(t, err)
+	require.NoError(t, os.Rename(dir, filepath.Join(parent, "old")))
+	require.NoError(t, os.Mkdir(dir, 0o700))
+
+	err = hosts.CheckDir(dir, id)
+
+	require.ErrorIs(t, err, hosts.ErrDirGone)
+	require.ErrorContains(t, err, dir)
+}
+
+func TestCheckDirWithNoIDChecksOnlyThatItExists(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, hosts.CheckDir(dir, ""))
+	require.ErrorIs(t, hosts.CheckDir(filepath.Join(dir, "missing"), ""), hosts.ErrDirGone)
+}

@@ -75,6 +75,8 @@ type HostOptions struct {
 	Executable string
 	StartToken int64
 	EnvDigest  string
+	// DirID is the identity of the host's directory (hosts.DirID).
+	DirID string
 	// OnPanes, when set, hears each change to the Herdr panes of the
 	// clients viewing a session, most recently focused first.
 	OnPanes func(panes []string)
@@ -94,7 +96,7 @@ func (s *Server) ListenHost(dataDir string, opts HostOptions) (*Listening, error
 		PID: os.Getpid(), Socket: socket, WorkingDir: info.Instance.WorkingDir,
 		ChiefSessionIDs: info.Instance.ChiefSessionIDs, BuildID: s.buildID, Protocol: api.Protocol,
 		Key: opts.Key, Executable: opts.Executable, StartToken: opts.StartToken, State: api.HostReady,
-		SessionIDs: s.liveSessions(), EnvDigest: opts.EnvDigest,
+		SessionIDs: s.liveSessions(), EnvDigest: opts.EnvDigest, DirID: opts.DirID,
 	}
 	if err := hosts.WriteEndpoint(dir, ep); err != nil {
 		_ = ln.Close()

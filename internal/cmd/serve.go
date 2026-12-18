@@ -47,10 +47,14 @@ chief session's directory.`,
 		dir := claim.dir
 		token, _ := jobstore.StartToken(os.Getpid())
 		envDigest := hosts.EnvDigest(os.Environ())
+		dirID, err := hosts.DirID(dir)
+		if err != nil {
+			return err
+		}
 		if err := hosts.WriteEndpoint(runDir, api.Endpoint{
 			PID: os.Getpid(), Key: key, Executable: exe, StartToken: token,
 			WorkingDir: dir, State: api.HostStarting, BuildID: version.BuildID(), Protocol: api.Protocol,
-			EnvDigest: envDigest,
+			EnvDigest: envDigest, DirID: dirID,
 		}); err != nil {
 			return err
 		}
@@ -73,7 +77,7 @@ chief session's directory.`,
 		signal.Ignore(syscall.SIGHUP)
 		srv := apiserver.New(ctx, appWs, version.BuildID())
 		l, err := srv.ListenHost(config.GlobalDataDir(), apiserver.HostOptions{
-			Key: key, Executable: exe, StartToken: token, EnvDigest: envDigest, OnPanes: claim.onPanes,
+			Key: key, Executable: exe, StartToken: token, EnvDigest: envDigest, DirID: dirID, OnPanes: claim.onPanes,
 		})
 		if err != nil {
 			return err
