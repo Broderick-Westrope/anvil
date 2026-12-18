@@ -86,6 +86,7 @@ const (
 	ReasonChiefWindow        = "chief_window"
 	ReasonRestarting         = "restarting"
 	ReasonWrongHost          = "wrong_host"
+	ReasonPreflightFailed    = "preflight_failed"
 )
 
 // Info is the body of GET /v1/info.

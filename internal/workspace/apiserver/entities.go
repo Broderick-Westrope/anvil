@@ -171,7 +171,26 @@ func (s *Server) entityMethods() map[string]method {
 		"instance.stop":           {fn: handle(s.instanceStop)},
 		"job.keep":                {fn: handle(s.jobKeep), mutates: true},
 		"job.kill":                {fn: handle(s.jobKill), mutates: true},
+		"instance.reload":         {fn: handle(s.instanceReload), mutates: true},
 	}
+}
+
+type instanceReloadParams struct {
+	// Confirmed says the person agreed to what instance.reload_preview
+	// showed.
+	Confirmed bool `json:"confirmed"`
+}
+
+// instanceReload starts a host's restart in place once its new binary
+// passes preflight. The restart runs on after the call returns.
+func (s *Server) instanceReload(ctx context.Context, _ *callContext, p instanceReloadParams) (empty, error) {
+	if s.onReload == nil {
+		return empty{}, &api.Error{Reason: api.ReasonNotImplemented, Message: "only a host restarts through instance.reload; this window reloads itself"}
+	}
+	if !p.Confirmed {
+		return empty{}, &api.Error{Reason: api.ReasonBadRequest, Message: "instance.reload needs confirmed: true, once the person has agreed to what instance.reload_preview showed"}
+	}
+	return empty{}, s.onReload(ctx)
 }
 
 func (s *Server) instanceGet(context.Context, *callContext, empty) (api.InstanceState, error) {

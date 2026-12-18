@@ -83,6 +83,10 @@ type HostOptions struct {
 	// OnPanes, when set, hears each change to the Herdr panes of the
 	// clients viewing a session, most recently focused first.
 	OnPanes func(panes []string)
+	// Reload, when set, restarts the host in place for instance.reload: it
+	// checks the new binary and starts the restart, or refuses with an
+	// *api.Error such as preflight_failed and changes nothing.
+	Reload func(ctx context.Context) error
 }
 
 // ListenHost binds a host's socket and marks its endpoint file ready. The
@@ -95,6 +99,7 @@ func (s *Server) ListenHost(dataDir string, opts HostOptions) (*Listening, error
 		return nil, err
 	}
 	s.onStop = opts.OnStop
+	s.onReload = opts.Reload
 	info := s.info()
 	ep := api.Endpoint{
 		PID: os.Getpid(), Socket: socket, WorkingDir: info.Instance.WorkingDir,

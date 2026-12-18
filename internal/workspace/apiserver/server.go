@@ -59,6 +59,9 @@ type Server struct {
 	// liveChanged says liveSessions may have changed; capacity 1,
 	// non-blocking sends.
 	liveChanged chan struct{}
+	// onReload restarts a host for instance.reload; nil in a window.
+	// ListenHost sets it before serving.
+	onReload func(ctx context.Context) error
 	// quiet is how long a client may go without a stream, call or ping
 	// before its holds are released.
 	quiet time.Duration

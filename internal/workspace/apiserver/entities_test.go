@@ -52,9 +52,6 @@ func TestReloadPreviewListsQueuesAndJobs(t *testing.T) {
 	_, err := h.client("tui").Call(t.Context(), "instance.reload_preview", nil, &preview)
 	require.NoError(t, err)
 	require.Empty(t, preview.QueuedBySession)
-
-	_, err = h.client("tui").Call(t.Context(), "instance.reload", map[string]any{"confirmed": true}, nil)
-	requireReason(t, err, api.ReasonUnknownMethod)
 }
 
 func TestTheAttachedWindowReadsTheInstance(t *testing.T) {
