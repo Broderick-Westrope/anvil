@@ -40,6 +40,7 @@ type Querier interface {
 	DeletePermissionDecisionsBefore(ctx context.Context, createdAt int64) error
 	DeleteSession(ctx context.Context, id string) error
 	DeleteSessionMessages(ctx context.Context, sessionID string) error
+	DeleteSessionRunner(ctx context.Context, arg DeleteSessionRunnerParams) error
 	DeleteStepUsageBefore(ctx context.Context, responseFinishedAt int64) error
 	EndBackgroundSubagentCall(ctx context.Context, arg EndBackgroundSubagentCallParams) (int64, error)
 	FinalizeBackgroundJob(ctx context.Context, arg FinalizeBackgroundJobParams) (int64, error)
@@ -60,11 +61,13 @@ type Querier interface {
 	GetMessageChildren(ctx context.Context, parentID sql.NullString) ([]Message, error)
 	GetQuestion(ctx context.Context, id int64) (GetQuestionRow, error)
 	GetSessionByID(ctx context.Context, id string) (Session, error)
+	GetSessionRunner(ctx context.Context, sessionID string) (SessionRunner, error)
 	GetSubagent(ctx context.Context, sessionID string) (Subagent, error)
 	GetSubagentByHandle(ctx context.Context, arg GetSubagentByHandleParams) (Subagent, error)
 	GetSubagentCall(ctx context.Context, id string) (SubagentCall, error)
 	HoldQuestionWake(ctx context.Context, arg HoldQuestionWakeParams) error
 	InsertPermissionDecision(ctx context.Context, arg InsertPermissionDecisionParams) error
+	InsertSessionRunner(ctx context.Context, arg InsertSessionRunnerParams) (int64, error)
 	InsertStepUsage(ctx context.Context, arg InsertStepUsageParams) error
 	LastQuestionID(ctx context.Context, leadSessionID string) (int64, error)
 	ListAllSessions(ctx context.Context) ([]Session, error)
@@ -117,6 +120,7 @@ type Querier interface {
 	SetSessionPin(ctx context.Context, arg SetSessionPinParams) error
 	SetSubagentCallStart(ctx context.Context, arg SetSubagentCallStartParams) error
 	SubagentHandleExists(ctx context.Context, arg SubagentHandleExistsParams) (int64, error)
+	TakeOverSessionRunner(ctx context.Context, arg TakeOverSessionRunnerParams) (int64, error)
 	TransferBackgroundJobs(ctx context.Context, arg TransferBackgroundJobsParams) error
 	UpdateMessage(ctx context.Context, arg UpdateMessageParams) error
 	UpdateSession(ctx context.Context, arg UpdateSessionParams) (Session, error)

@@ -180,6 +180,14 @@ type Session struct {
 	ForkedFromMessageID string         `json:"forked_from_message_id"`
 }
 
+type SessionRunner struct {
+	SessionID  string `json:"session_id"`
+	InstanceID string `json:"instance_id"`
+	Pid        int64  `json:"pid"`
+	StartToken int64  `json:"start_token"`
+	ClaimedAt  int64  `json:"claimed_at"`
+}
+
 type StepUsage struct {
 	ID                 string        `json:"id"`
 	SessionID          string        `json:"session_id"`

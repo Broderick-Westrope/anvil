@@ -25,6 +25,7 @@ func TestMigrations_RoundTrip(t *testing.T) {
 	// Apply all migrations, roll back every recently added one (newest
 	// first), then re-apply. Extend this list when adding migrations.
 	recent := []int64{
+		20261218120000, // add_session_runners
 		20261217000001, // add_lead_question_updated_at
 		20261217000000, // add_lead_label_and_chief_verdict
 		20261208000000, // add_background_starts

@@ -105,6 +105,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteSessionMessagesStmt, err = db.PrepareContext(ctx, deleteSessionMessages); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteSessionMessages: %w", err)
 	}
+	if q.deleteSessionRunnerStmt, err = db.PrepareContext(ctx, deleteSessionRunner); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteSessionRunner: %w", err)
+	}
 	if q.deleteStepUsageBeforeStmt, err = db.PrepareContext(ctx, deleteStepUsageBefore); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteStepUsageBefore: %w", err)
 	}
@@ -165,6 +168,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getSessionByIDStmt, err = db.PrepareContext(ctx, getSessionByID); err != nil {
 		return nil, fmt.Errorf("error preparing query GetSessionByID: %w", err)
 	}
+	if q.getSessionRunnerStmt, err = db.PrepareContext(ctx, getSessionRunner); err != nil {
+		return nil, fmt.Errorf("error preparing query GetSessionRunner: %w", err)
+	}
 	if q.getSubagentStmt, err = db.PrepareContext(ctx, getSubagent); err != nil {
 		return nil, fmt.Errorf("error preparing query GetSubagent: %w", err)
 	}
@@ -179,6 +185,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.insertPermissionDecisionStmt, err = db.PrepareContext(ctx, insertPermissionDecision); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertPermissionDecision: %w", err)
+	}
+	if q.insertSessionRunnerStmt, err = db.PrepareContext(ctx, insertSessionRunner); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertSessionRunner: %w", err)
 	}
 	if q.insertStepUsageStmt, err = db.PrepareContext(ctx, insertStepUsage); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertStepUsage: %w", err)
@@ -308,6 +317,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.subagentHandleExistsStmt, err = db.PrepareContext(ctx, subagentHandleExists); err != nil {
 		return nil, fmt.Errorf("error preparing query SubagentHandleExists: %w", err)
+	}
+	if q.takeOverSessionRunnerStmt, err = db.PrepareContext(ctx, takeOverSessionRunner); err != nil {
+		return nil, fmt.Errorf("error preparing query TakeOverSessionRunner: %w", err)
 	}
 	if q.transferBackgroundJobsStmt, err = db.PrepareContext(ctx, transferBackgroundJobs); err != nil {
 		return nil, fmt.Errorf("error preparing query TransferBackgroundJobs: %w", err)
@@ -479,6 +491,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing deleteSessionMessagesStmt: %w", cerr)
 		}
 	}
+	if q.deleteSessionRunnerStmt != nil {
+		if cerr := q.deleteSessionRunnerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteSessionRunnerStmt: %w", cerr)
+		}
+	}
 	if q.deleteStepUsageBeforeStmt != nil {
 		if cerr := q.deleteStepUsageBeforeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteStepUsageBeforeStmt: %w", cerr)
@@ -579,6 +596,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getSessionByIDStmt: %w", cerr)
 		}
 	}
+	if q.getSessionRunnerStmt != nil {
+		if cerr := q.getSessionRunnerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getSessionRunnerStmt: %w", cerr)
+		}
+	}
 	if q.getSubagentStmt != nil {
 		if cerr := q.getSubagentStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getSubagentStmt: %w", cerr)
@@ -602,6 +624,11 @@ func (q *Queries) Close() error {
 	if q.insertPermissionDecisionStmt != nil {
 		if cerr := q.insertPermissionDecisionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing insertPermissionDecisionStmt: %w", cerr)
+		}
+	}
+	if q.insertSessionRunnerStmt != nil {
+		if cerr := q.insertSessionRunnerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertSessionRunnerStmt: %w", cerr)
 		}
 	}
 	if q.insertStepUsageStmt != nil {
@@ -819,6 +846,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing subagentHandleExistsStmt: %w", cerr)
 		}
 	}
+	if q.takeOverSessionRunnerStmt != nil {
+		if cerr := q.takeOverSessionRunnerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing takeOverSessionRunnerStmt: %w", cerr)
+		}
+	}
 	if q.transferBackgroundJobsStmt != nil {
 		if cerr := q.transferBackgroundJobsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing transferBackgroundJobsStmt: %w", cerr)
@@ -935,6 +967,7 @@ type Queries struct {
 	deletePermissionDecisionsBeforeStmt         *sql.Stmt
 	deleteSessionStmt                           *sql.Stmt
 	deleteSessionMessagesStmt                   *sql.Stmt
+	deleteSessionRunnerStmt                     *sql.Stmt
 	deleteStepUsageBeforeStmt                   *sql.Stmt
 	endBackgroundSubagentCallStmt               *sql.Stmt
 	finalizeBackgroundJobStmt                   *sql.Stmt
@@ -955,11 +988,13 @@ type Queries struct {
 	getMessageChildrenStmt                      *sql.Stmt
 	getQuestionStmt                             *sql.Stmt
 	getSessionByIDStmt                          *sql.Stmt
+	getSessionRunnerStmt                        *sql.Stmt
 	getSubagentStmt                             *sql.Stmt
 	getSubagentByHandleStmt                     *sql.Stmt
 	getSubagentCallStmt                         *sql.Stmt
 	holdQuestionWakeStmt                        *sql.Stmt
 	insertPermissionDecisionStmt                *sql.Stmt
+	insertSessionRunnerStmt                     *sql.Stmt
 	insertStepUsageStmt                         *sql.Stmt
 	lastQuestionIDStmt                          *sql.Stmt
 	listAllSessionsStmt                         *sql.Stmt
@@ -1003,6 +1038,7 @@ type Queries struct {
 	setSessionPinStmt                           *sql.Stmt
 	setSubagentCallStartStmt                    *sql.Stmt
 	subagentHandleExistsStmt                    *sql.Stmt
+	takeOverSessionRunnerStmt                   *sql.Stmt
 	transferBackgroundJobsStmt                  *sql.Stmt
 	updateMessageStmt                           *sql.Stmt
 	updateSessionStmt                           *sql.Stmt
@@ -1046,6 +1082,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deletePermissionDecisionsBeforeStmt:         q.deletePermissionDecisionsBeforeStmt,
 		deleteSessionStmt:                           q.deleteSessionStmt,
 		deleteSessionMessagesStmt:                   q.deleteSessionMessagesStmt,
+		deleteSessionRunnerStmt:                     q.deleteSessionRunnerStmt,
 		deleteStepUsageBeforeStmt:                   q.deleteStepUsageBeforeStmt,
 		endBackgroundSubagentCallStmt:               q.endBackgroundSubagentCallStmt,
 		finalizeBackgroundJobStmt:                   q.finalizeBackgroundJobStmt,
@@ -1066,11 +1103,13 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getMessageChildrenStmt:                      q.getMessageChildrenStmt,
 		getQuestionStmt:                             q.getQuestionStmt,
 		getSessionByIDStmt:                          q.getSessionByIDStmt,
+		getSessionRunnerStmt:                        q.getSessionRunnerStmt,
 		getSubagentStmt:                             q.getSubagentStmt,
 		getSubagentByHandleStmt:                     q.getSubagentByHandleStmt,
 		getSubagentCallStmt:                         q.getSubagentCallStmt,
 		holdQuestionWakeStmt:                        q.holdQuestionWakeStmt,
 		insertPermissionDecisionStmt:                q.insertPermissionDecisionStmt,
+		insertSessionRunnerStmt:                     q.insertSessionRunnerStmt,
 		insertStepUsageStmt:                         q.insertStepUsageStmt,
 		lastQuestionIDStmt:                          q.lastQuestionIDStmt,
 		listAllSessionsStmt:                         q.listAllSessionsStmt,
@@ -1114,6 +1153,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setSessionPinStmt:                           q.setSessionPinStmt,
 		setSubagentCallStartStmt:                    q.setSubagentCallStartStmt,
 		subagentHandleExistsStmt:                    q.subagentHandleExistsStmt,
+		takeOverSessionRunnerStmt:                   q.takeOverSessionRunnerStmt,
 		transferBackgroundJobsStmt:                  q.transferBackgroundJobsStmt,
 		updateMessageStmt:                           q.updateMessageStmt,
 		updateSessionStmt:                           q.updateSessionStmt,
