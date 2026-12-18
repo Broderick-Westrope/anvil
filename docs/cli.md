@@ -101,9 +101,13 @@ start a fresh host for their directory.
 Hosts keep running after their windows close, hold their sessions' runner
 claims, and the chief host holds the chief lease, so stop them first:
 
-1. Run `anvil hosts` and `anvil hosts stop <key>` for each host (`--yes`
-   skips the question). The chief host's key is `chief`.
-2. Then run windows with `--standalone` (or `ANVIL_STANDALONE=1`), or install
+1. Wait until `anvil hosts` shows no host busy or with queued prompts:
+   stopping a host parks its running turns and queued prompts, and only a
+   host resumes them, so a standalone window or an older build would leave
+   them parked.
+2. Run `anvil hosts stop <key>` for each host (`--yes` skips the question).
+   The chief host's key is `chief`.
+3. Then run windows with `--standalone` (or `ANVIL_STANDALONE=1`), or install
    the older build. A host only restarts onto a binary that can host and carry
    its turns, so installing an older build never takes a running host down,
    but it also won't stop it.
