@@ -134,21 +134,12 @@ anvil --chief --cwd /path/to/dir
 		var chiefSessionID string
 		var releaseChief func()
 		if chief.chief {
-			lease, err := takeChiefLease(config.GlobalDataDir())
+			lease, sess, err := openChief(cmd.Context(), config.GlobalDataDir(), chief, os.Getenv("HERDR_PANE_ID"))
 			if err != nil {
 				return err
 			}
 			releaseChief = sync.OnceFunc(lease.release)
 			defer releaseChief()
-			sess, err := resolveChiefSession(cmd.Context(), chief)
-			if err != nil {
-				return err
-			}
-			if err := lease.record(chiefHolder{
-				Pid: os.Getpid(), StartedAt: time.Now(), WorkingDir: sess.WorkingDir, HerdrPane: os.Getenv("HERDR_PANE_ID"),
-			}); err != nil {
-				return err
-			}
 			chiefSessionID = sess.ID
 			sessionID = sess.ID
 			there = true

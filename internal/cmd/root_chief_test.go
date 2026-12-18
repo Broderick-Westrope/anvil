@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/session"
@@ -141,4 +142,38 @@ func TestRootChiefPointsCwdAtTheDirectoryTheChiefMovedTo(t *testing.T) {
 	got, err := c.Flags().GetString("cwd")
 	require.NoError(t, err)
 	require.Equal(t, want, got)
+}
+
+func TestOpenChiefRecordsTheHolderWithTheHerdrPaneItIsGiven(t *testing.T) {
+	globalData := t.TempDir()
+	t.Setenv("ANVIL_GLOBAL_DATA", globalData)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	lease, sess, err := openChief(t.Context(), globalData, chiefFlags{chief: true, cwd: dir}, "w1:p2")
+
+	require.NoError(t, err)
+	t.Cleanup(lease.release)
+	require.Equal(t, dir, sess.WorkingDir)
+	data, err := os.ReadFile(filepath.Join(globalData, "chief.json"))
+	require.NoError(t, err)
+	var holder chiefHolder
+	require.NoError(t, json.Unmarshal(data, &holder))
+	require.Equal(t, os.Getpid(), holder.Pid)
+	require.Equal(t, dir, holder.WorkingDir)
+	require.Equal(t, "w1:p2", holder.HerdrPane)
+	require.WithinDuration(t, time.Now(), holder.StartedAt, time.Minute)
+}
+
+func TestOpenChiefDropsTheLeaseWhenTheChiefCantOpen(t *testing.T) {
+	globalData := t.TempDir()
+	t.Setenv("ANVIL_GLOBAL_DATA", globalData)
+	missing := filepath.Join(t.TempDir(), "missing")
+
+	_, _, err := openChief(t.Context(), globalData, chiefFlags{chief: true, cwd: missing}, "")
+
+	require.ErrorContains(t, err, "not a directory")
+	lease, err := takeChiefLease(globalData)
+	require.NoError(t, err)
+	lease.release()
 }

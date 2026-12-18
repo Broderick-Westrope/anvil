@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/lock"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 )
@@ -38,7 +39,7 @@ type chiefLease struct {
 // takeChiefLease takes the chief lease in dataDir, or fails with
 // errChiefRunning naming the holder.
 func takeChiefLease(dataDir string) (*chiefLease, error) {
-	lockPath := filepath.Join(dataDir, "locks", "chief.lock")
+	lockPath := hosts.ChiefLock(dataDir)
 	holderPath := filepath.Join(dataDir, "chief.json")
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
 		return nil, fmt.Errorf("create locks dir: %w", err)
@@ -149,4 +150,24 @@ func findChiefSession(ctx context.Context, sessions session.Service, f chiefFlag
 		return sess, nil
 	}
 	return sessions.CreateChiefSession(ctx, chiefTitle, workingDir)
+}
+
+// openChief takes the chief lease, then resolves the chief session under it
+// and records this process as the holder in herdrPane.
+func openChief(ctx context.Context, dataDir string, f chiefFlags, herdrPane string) (*chiefLease, session.Session, error) {
+	lease, err := takeChiefLease(dataDir)
+	if err != nil {
+		return nil, session.Session{}, err
+	}
+	sess, err := resolveChiefSession(ctx, f)
+	if err == nil {
+		err = lease.record(chiefHolder{
+			Pid: os.Getpid(), StartedAt: time.Now(), WorkingDir: sess.WorkingDir, HerdrPane: herdrPane,
+		})
+	}
+	if err != nil {
+		lease.release()
+		return nil, session.Session{}, err
+	}
+	return lease, sess, nil
 }
