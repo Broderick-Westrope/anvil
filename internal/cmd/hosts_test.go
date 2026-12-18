@@ -163,7 +163,7 @@ func TestHostsListsRunningHostsWithTheirState(t *testing.T) {
 	t.Cleanup(release.Release)
 	l, err := apiserver.New(f.Context, f.Workspace, "build-7").ListenHost(dataDir, apiserver.HostOptions{Key: "k1", Executable: "/bin/anvil"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() { _ = l.StopServing() })
 	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "gone", PID: 9, WorkingDir: "/gone", State: api.HostReady}))
 
 	out, err := runHostsCommand(t, hostsCmd)

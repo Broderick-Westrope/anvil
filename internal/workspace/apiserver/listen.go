@@ -28,7 +28,6 @@ const maxSocketPath = 103
 type Listening struct {
 	Endpoint    api.Endpoint
 	srv         *http.Server
-	runFile     string
 	stopKeeping func()
 	states      chan api.HostState
 	kept        chan struct{}
@@ -58,7 +57,7 @@ type HostOptions struct {
 }
 
 // ListenHost binds a host's socket and marks its endpoint file ready. The
-// caller holds the host lock for opts.Key. Until Close, the file is
+// caller holds the host lock for opts.Key. Until StopServing, the file is
 // rewritten as the host's live sessions change.
 func (s *Server) ListenHost(dataDir string, opts HostOptions) (*Listening, error) {
 	dir := RunDir(dataDir)
@@ -79,7 +78,17 @@ func (s *Server) ListenHost(dataDir string, opts HostOptions) (*Listening, error
 		_ = ln.Close()
 		return nil, err
 	}
-	l := s.serve(ln, ep, filepath.Join(dir, opts.Key+".json"))
+	srv := &http.Server{
+		Handler:           s.Handler(),
+		ConnContext:       s.ConnContext,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("The api server stopped", "error", err)
+		}
+	}()
+	l := &Listening{Endpoint: ep, srv: srv}
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	l.states = make(chan api.HostState)
@@ -97,7 +106,7 @@ func (s *Server) ListenHost(dataDir string, opts HostOptions) (*Listening, error
 
 // SetState writes a host's state to its endpoint file through the same
 // writer as its live sessions, so neither overwrites the other. It does
-// nothing once Close has begun.
+// nothing once StopServing has begun.
 func (l *Listening) SetState(state api.HostState) {
 	select {
 	case l.states <- state:
@@ -161,30 +170,9 @@ func ownSocketDir(dir string) error {
 	return nil
 }
 
-func (s *Server) serve(ln net.Listener, ep api.Endpoint, runFile string) *Listening {
-	srv := &http.Server{
-		Handler:           s.Handler(),
-		ConnContext:       s.ConnContext,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	go func() {
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("The api server stopped", "error", err)
-		}
-	}()
-	return &Listening{Endpoint: ep, srv: srv, runFile: runFile}
-}
-
-// Close stops serving and removes the socket and run file. Open event
-// streams end at once.
-func (l *Listening) Close() error {
-	err := l.StopServing()
-	_ = os.Remove(l.runFile)
-	return err
-}
-
-// StopServing is Close that leaves the run file, so a stopping host's
-// endpoint still says it is stopping until the host exits and removes it.
+// StopServing stops serving and removes the socket, leaving the endpoint
+// file, so a stopping host's endpoint still says it is stopping until the
+// host exits and removes it. Open event streams end at once.
 func (l *Listening) StopServing() error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()

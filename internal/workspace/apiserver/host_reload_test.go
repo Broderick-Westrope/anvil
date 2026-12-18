@@ -26,7 +26,7 @@ func reloadHost(t *testing.T, reload func(ctx context.Context) error) (*apiclien
 	apiserver.TreatPeersAs(s, false)
 	l, err := s.ListenHost(dataDir, apiserver.HostOptions{Key: "k1", Reload: reload})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() { _ = l.StopServing() })
 	return apiclient.New(l.Endpoint.Socket, "window"), l, dataDir
 }
 

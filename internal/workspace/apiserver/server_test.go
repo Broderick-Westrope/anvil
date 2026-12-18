@@ -85,7 +85,7 @@ func serveFixture(t *testing.T, f *branchfixture.Fixture, setPeers func(*apiserv
 	setPeers(s)
 	l, err := s.ListenHost(t.TempDir(), apiserver.HostOptions{Key: "k1"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() { _ = l.StopServing() })
 	return &harness{f: f, s: s, socket: l.Endpoint.Socket, chiefID: chiefID}
 }
 

@@ -30,7 +30,7 @@ func TestAHostListensUnderItsKeyAndSaysItIsReady(t *testing.T) {
 
 	l, err := s.ListenHost(dataDir, apiserver.HostOptions{Key: "k1", Executable: "/bin/anvil", EnvDigest: "d1", DirID: "7:42"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() { _ = l.StopServing() })
 
 	ep, err := hosts.ReadEndpoint(apiserver.RunDir(dataDir), "k1")
 	require.NoError(t, err)
@@ -67,7 +67,7 @@ func TestTheFallbackSocketDirIsTightenedToTheUserOnly(t *testing.T) {
 
 	l, err := s.ListenHost(dataDir, apiserver.HostOptions{Key: "k1"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() { _ = l.StopServing() })
 
 	require.Equal(t, socketDir, filepath.Dir(l.Endpoint.Socket))
 	require.True(t, strings.HasSuffix(l.Endpoint.Socket, "-k1.sock"), l.Endpoint.Socket)
@@ -125,7 +125,7 @@ func listenHost(t *testing.T, f *branchfixture.Fixture) (*apiclient.Client, func
 	apiserver.TreatPeersAs(s, false)
 	l, err := s.ListenHost(dataDir, apiserver.HostOptions{Key: "k1"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() { _ = l.StopServing() })
 	return apiclient.New(l.Endpoint.Socket, "window"), func() []string {
 		ep, err := hosts.ReadEndpoint(apiserver.RunDir(dataDir), "k1")
 		require.NoError(t, err)
@@ -198,7 +198,7 @@ func TestAHostTellsItsOwnerTheHerdrPanesOfItsViewers(t *testing.T) {
 	heard := make(chan []string, 4)
 	l, err := s.ListenHost(t.TempDir(), apiserver.HostOptions{Key: "chief", OnPanes: func(panes []string) { heard <- panes }})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() { _ = l.StopServing() })
 	c := apiclient.New(l.Endpoint.Socket, "window")
 	sess := createSession(t, c)
 
@@ -221,10 +221,10 @@ func TestHostsOfTwoDataDirsWithTheSameKeyGetDifferentFallbackSockets(t *testing.
 
 	first, err := apiserver.New(f.Context, f.Workspace, "test-build").ListenHost(dataDir, apiserver.HostOptions{Key: "chief"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = first.Close() })
+	t.Cleanup(func() { _ = first.StopServing() })
 	second, err := apiserver.New(f.Context, f.Workspace, "test-build").ListenHost(otherDataDir, apiserver.HostOptions{Key: "chief"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = second.Close() })
+	t.Cleanup(func() { _ = second.StopServing() })
 
 	require.NotEqual(t, first.Endpoint.Socket, second.Endpoint.Socket)
 	_, err = apiclient.New(first.Endpoint.Socket, "test").Info(t.Context())
@@ -241,7 +241,7 @@ func TestAHostsStateSurvivesItsSessionIDsRewrites(t *testing.T) {
 	apiserver.TreatPeersAs(s, false)
 	l, err := s.ListenHost(dataDir, apiserver.HostOptions{Key: "k1"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() { _ = l.StopServing() })
 	read := func() api.Endpoint {
 		ep, err := hosts.ReadEndpoint(apiserver.RunDir(dataDir), "k1")
 		require.NoError(t, err)
@@ -294,7 +294,7 @@ func TestClientCountCountsClientsWithAStreamOpen(t *testing.T) {
 	apiserver.TreatPeersAs(s, false)
 	l, err := s.ListenHost(t.TempDir(), apiserver.HostOptions{Key: "k1"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() { _ = l.StopServing() })
 	window := apiclient.New(l.Endpoint.Socket, "w1")
 	require.Zero(t, clientCount(t, window))
 	require.Zero(t, s.Clients())
@@ -318,7 +318,7 @@ func TestInstanceStopConfirmedAsksTheHostToStop(t *testing.T) {
 	asked := make(chan struct{}, 2)
 	l, err := s.ListenHost(t.TempDir(), apiserver.HostOptions{Key: "k1", OnStop: func() { asked <- struct{}{} }})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() { _ = l.StopServing() })
 	c := apiclient.New(l.Endpoint.Socket, "hosts")
 
 	_, err = c.Call(t.Context(), "instance.stop", map[string]any{"confirmed": false}, nil)
@@ -341,7 +341,7 @@ func TestInstanceStopIsRefusedByAServerThatCantStop(t *testing.T) {
 	apiserver.TreatPeersAs(s, false)
 	l, err := s.ListenHost(t.TempDir(), apiserver.HostOptions{Key: "k1"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() { _ = l.StopServing() })
 
 	_, err = apiclient.New(l.Endpoint.Socket, "hosts").Call(t.Context(), "instance.stop", map[string]any{"confirmed": true}, nil)
 
@@ -359,7 +359,7 @@ func TestAStoppingHostStopsServingAndKeepsItsEndpointSayingSo(t *testing.T) {
 	s := apiserver.New(f.Context, f.Workspace, "test-build")
 	l, err := s.ListenHost(dataDir, apiserver.HostOptions{Key: "k1"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() { _ = l.StopServing() })
 
 	l.SetState(api.HostStopping)
 	require.NoError(t, l.StopServing())

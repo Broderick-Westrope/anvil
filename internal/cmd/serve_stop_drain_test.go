@@ -56,7 +56,7 @@ func drainingHost(t *testing.T) (loop hostLoop, events *pendingEvents, execs *in
 	}
 	l, err := srv.ListenHost(dataDir, apiserver.HostOptions{Key: "k1", Reload: r.start})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() { _ = l.StopServing() })
 	r.setState = l.SetState
 	require.NoError(t, r.start(f.Context))
 	require.Eventually(t, func() bool {

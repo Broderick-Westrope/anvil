@@ -30,7 +30,7 @@ func servedHost(t *testing.T, f *branchfixture.Fixture) (*apiserver.Listening, f
 	dataDir := t.TempDir()
 	l, err := apiserver.New(f.Context, f.Workspace, "test-build").ListenHost(dataDir, apiserver.HostOptions{Key: "k1"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() { _ = l.StopServing() })
 	return l, func() api.Endpoint {
 		ep, err := hosts.ReadEndpoint(apiserver.RunDir(dataDir), "k1")
 		require.NoError(t, err)
