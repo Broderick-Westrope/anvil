@@ -9,9 +9,11 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/remote"
 	"github.com/spf13/cobra"
 )
 
@@ -73,6 +75,35 @@ func renderParked(item reload.ParkedItem, skill func(string) *skills.Skill) (str
 		parts = append(parts, skills.FormatContentXML(s.Name, s.Instructions))
 	}
 	return strings.Join(append(parts, item.Text), "\n\n"), true
+}
+
+// hostModes sets the host's modes at startup. The workspace's own setters
+// wait to see their change on the event stream, which isn't read until the
+// TUI runs, so these don't wait.
+type hostModes struct {
+	ctx        context.Context
+	client     *apiclient.Client
+	configured bool
+}
+
+func newHostModes(ctx context.Context, client *apiclient.Client, ws *remote.Workspace) hostModes {
+	return hostModes{ctx: ctx, client: client, configured: ws.PermissionBouncerConfigured()}
+}
+
+func (m hostModes) PermissionBouncerConfigured() bool { return m.configured }
+
+func (m hostModes) PermissionSetBouncerMode(mode permission.BouncerMode) {
+	m.set(map[string]any{"bouncer": string(mode)})
+}
+
+func (m hostModes) PermissionSetYoloLevel(level config.YoloLevel) {
+	m.set(map[string]any{"yolo_level": int(level)})
+}
+
+func (m hostModes) set(params map[string]any) {
+	if _, err := m.client.Call(m.ctx, "modes.set", params, nil); err != nil {
+		slog.Warn("Failed to set the host's modes", "error", err)
+	}
 }
 
 // applyYoloFlag sets the host's yolo level when --yolo was passed. Modes
