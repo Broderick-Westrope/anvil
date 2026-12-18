@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -77,6 +78,9 @@ func startChief(t *testing.T) *harness {
 
 func serveFixture(t *testing.T, f *branchfixture.Fixture, setPeers func(*apiserver.Server), chiefID string) *harness {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows serves nothing yet (no named pipe), so there's no socket to test against")
+	}
 	s := apiserver.New(f.Context, f.Workspace, "test-build")
 	setPeers(s)
 	l, err := s.Listen(t.TempDir())

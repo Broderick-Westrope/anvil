@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -382,6 +383,9 @@ func TestARepoWithoutARemoteHasNoPRAndNoPRError(t *testing.T) {
 }
 
 func TestUntrackedFilesThatArentRegularAreNotRead(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a symlink to /dev/zero")
+	}
 	t.Parallel()
 	clone := clonedRepo(t)
 	link := filepath.Join(clone, "zero.txt")
