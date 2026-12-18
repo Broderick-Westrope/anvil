@@ -8,6 +8,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
+	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
 )
 
@@ -104,4 +105,49 @@ func TestAPresenceChangeReaddressesOpenPrompts(t *testing.T) {
 
 	view(t, a, root.ID, false)
 	require.Equal(t, api.Audience{All: true}, nextPrompt(t, events).Audience)
+}
+
+func TestAClientAnswersAnyWaitingPromptByID(t *testing.T) {
+	h := start(t, false)
+	gui := h.client("gui")
+	events := stream(t, gui, []string{api.ScopeGlobal}, "")
+	promptIn(h, "s-a", "call-a")
+	nextPrompt(t, events)
+	second := promptIn(h, "s-b", "call-b")
+	newer := nextPrompt(t, events)
+
+	_, err := gui.Call(t.Context(), "permission.answer", map[string]any{"id": newer.ID, "decision": "allow_once"}, nil)
+	require.NoError(t, err)
+	require.True(t, (<-second).Granted)
+}
+
+func TestTheSnapshotListsEveryWaitingPromptWithItsAudience(t *testing.T) {
+	h := start(t, false)
+	a := h.client("a")
+	view(t, a, "s-b", true)
+	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
+	promptIn(h, "s-a", "call-a")
+	older := nextPrompt(t, events)
+	promptIn(h, "s-b", "call-b")
+	newer := nextPrompt(t, events)
+
+	snap := until(t, stream(t, h.client("late"), []string{api.ScopeGlobal}, ""), func(ev api.Event) bool { return ev.Type == api.EventSnapshot })
+	var got api.Snapshot
+	require.NoError(t, json.Unmarshal(snap[len(snap)-1].Data, &got))
+	global := got.Scopes[api.ScopeGlobal]
+	require.Equal(t, []api.PermissionRequest{older, newer}, global.PendingPermissions)
+	require.Equal(t, api.Audience{ClientIDs: []string{"a"}}, global.PendingPermissions[1].Audience)
+	require.Equal(t, older.ID, global.PendingPermission.ID)
+	require.Equal(t, api.Audience{All: true}, global.PendingPermission.Audience)
+}
+
+func TestAHostsEndpointListsTheSessionOfEveryWaitingPrompt(t *testing.T) {
+	f := branchfixture.New(t)
+	_, sessionIDs := listenHost(t, f)
+	h := &harness{f: f}
+
+	promptIn(h, "s-a", "call-a")
+	promptIn(h, "s-b", "call-b")
+
+	requireSessionIDs(t, sessionIDs, []string{"s-a", "s-b"}, "both sessions wait on a person")
 }

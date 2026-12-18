@@ -39,7 +39,7 @@ func (s *Server) pokeLive() {
 // client viewing it.
 func (s *Server) liveSessions() []string {
 	ids := s.app.ViewedSessions()
-	if p, ok := s.ws.PermissionPending(); ok {
+	for _, p := range s.ws.PermissionsPending() {
 		ids = append(ids, p.SessionID)
 	}
 	if c, ok := s.app.AgentCoordinator.(agent.ClaimObservable); ok {

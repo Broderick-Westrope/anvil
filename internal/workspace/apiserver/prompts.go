@@ -90,6 +90,24 @@ func (p *prompts) readdress() {
 	}
 }
 
+// waitingPrompts returns the prompts still waiting for a person, oldest
+// first, as last published.
+func (p *prompts) waitingPrompts() []api.PermissionRequest {
+	waiting := map[string]bool{}
+	for _, w := range p.s.ws.PermissionsPending() {
+		waiting[w.ID] = true
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []api.PermissionRequest
+	for _, req := range p.open {
+		if waiting[req.ID] {
+			out = append(out, req)
+		}
+	}
+	return out
+}
+
 func rootOf(req api.PermissionRequest) string {
 	return cmp.Or(req.RootSessionID, req.SessionID)
 }

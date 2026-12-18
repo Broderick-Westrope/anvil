@@ -48,8 +48,12 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 			modes := s.modes()
 			inst := s.instance()
 			snap := api.ScopeSnapshot{
-				Info: &info, Modes: &modes, PendingPermission: s.pendingPermission(), Instance: &inst,
+				Info: &info, Modes: &modes, Instance: &inst,
 				BackgroundTasks: s.backgroundTasks(),
+			}
+			if waiting := s.prompts.waitingPrompts(); len(waiting) > 0 {
+				snap.PendingPermission = &waiting[0]
+				snap.PendingPermissions = waiting
 			}
 			if chief := s.ws.ChiefSessionID(); chief != "" {
 				leads, err := s.listLeads(s.ctx, chief, false)

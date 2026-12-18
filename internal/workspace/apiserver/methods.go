@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
@@ -179,15 +180,13 @@ func (s *Server) permissionGet(context.Context, *callContext, empty) (*api.Permi
 	return s.pendingPermission(), nil
 }
 
-// pendingPermission returns the prompt waiting for a person, as far as the
-// permission service exposes it: its identity, not its parameters, which
-// arrived on the permission.requested event.
+// pendingPermission returns the oldest prompt waiting for a person.
 func (s *Server) pendingPermission() *api.PermissionRequest {
-	p, ok := s.ws.PermissionPending()
-	if !ok {
+	waiting := s.prompts.waitingPrompts()
+	if len(waiting) == 0 {
 		return nil
 	}
-	return &api.PermissionRequest{ID: p.ID, SessionID: p.SessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName}
+	return &waiting[0]
 }
 
 func (s *Server) eventsScope(_ context.Context, call *callContext, p scopeParams) (empty, error) {
@@ -240,12 +239,13 @@ func (s *Server) permissionAnswer(_ context.Context, call *callContext, p permis
 	if !ok {
 		return api.PermissionAnswerResult{}, &api.Error{Reason: api.ReasonNotImplemented, Message: "permission service can't take answers"}
 	}
-	pending, ok := s.ws.PermissionPending()
-	if !ok || pending.ID != p.ID {
+	waiting := s.ws.PermissionsPending()
+	i := slices.IndexFunc(waiting, func(w permission.PendingPermission) bool { return w.ID == p.ID })
+	if i < 0 {
 		return api.PermissionAnswerResult{}, &api.Error{Reason: api.ReasonAlreadyResolved, Message: "the prompt is no longer pending"}
 	}
 	var res api.PermissionAnswerResult
-	if grant := s.ruleGrant(pending.SessionID, p); grant != nil {
+	if grant := s.ruleGrant(waiting[i].SessionID, p); grant != nil {
 		var ruleErr error
 		for _, pattern := range inputPatterns(p) {
 			if err := grant(pattern); err != nil && ruleErr == nil {
