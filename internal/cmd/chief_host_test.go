@@ -124,6 +124,7 @@ func TestRootChiefUsesTheChiefHostByDefault(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
+			notGoRun(t)
 			t.Setenv("ANVIL_STANDALONE", "")
 			globalData := chiefHostTestData(t, os.Getpid())
 			readyChiefEndpoint(t, globalData, api.Endpoint{PID: os.Getpid(), Executable: exe, Socket: "/chief.sock", WorkingDir: "/work/chief"})

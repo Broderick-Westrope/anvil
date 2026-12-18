@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"io"
 	"os"
 	"runtime"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -104,6 +106,7 @@ func TestABareAnvilIsAHostClientUnlessStandalone(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
+			notGoRun(t)
 			t.Setenv("ANVIL_STANDALONE", "")
 			t.Setenv("ANVIL_HOSTS", "")
 			for k, v := range tc.env {
@@ -113,6 +116,25 @@ func TestABareAnvilIsAHostClientUnlessStandalone(t *testing.T) {
 			require.Equal(t, tc.want, hostsEnabled(tc.standalone))
 		})
 	}
+}
+
+// notGoRun points the go run build roots away from the test binary, which
+// go test builds where go run would.
+func notGoRun(t *testing.T) {
+	t.Helper()
+	t.Setenv("GOTMPDIR", "")
+	t.Setenv("TMPDIR", t.TempDir())
+}
+
+func TestAGoRunBuildRunsStandalone(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	if _, err := reload.Executable(); !errors.Is(err, reload.ErrGoRun) {
+		t.Skipf("the test binary %s isn't where go run builds", exe)
+	}
+	t.Setenv("ANVIL_STANDALONE", "")
+
+	require.False(t, hostsEnabled(false))
 }
 
 func TestAClientThatMayNotStartAHostRunsStandaloneWhenNoneRuns(t *testing.T) {
