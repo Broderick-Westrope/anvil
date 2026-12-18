@@ -463,7 +463,7 @@ func (c *coordinator) resumeMarker(ctx context.Context, m restart.Marker) error 
 	if _, err := c.admission.submitDetached(c.lifetime, m.SessionID, c.resumeSubmission(m)); err != nil {
 		return fmt.Errorf("resume turn %s of session %s: %w", m.TurnID, m.SessionID, err)
 	}
-	return c.restarts.store.DeleteMarker(ctx, m.ID)
+	return nil
 }
 
 func (c *coordinator) settleCallMarker(ctx context.Context, m restart.Marker) error {
@@ -503,9 +503,19 @@ func (c *coordinator) resumeSubmission(m restart.Marker) submission {
 		resumes:           m.TurnID,
 		run: func(ctx context.Context) (*fantasy.AgentResult, error) {
 			result, err := c.resumeOwned(ctx, m)
+			c.restarts.spend(ctx, m)
 			c.reportFailure(ctx, m.SessionID, err)
 			return result, err
 		},
+	}
+}
+
+func (r *restarts) spend(ctx context.Context, m restart.Marker) {
+	if r == nil || m.ID == 0 {
+		return
+	}
+	if err := r.store.DeleteMarker(context.WithoutCancel(ctx), m.ID); err != nil {
+		slog.Warn("Failed to delete a resumed turn's marker; the next start drops it", "session", m.SessionID, "error", err)
 	}
 }
 

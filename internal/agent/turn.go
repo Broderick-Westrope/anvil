@@ -272,6 +272,9 @@ func (t *turn) start(ctx context.Context, msgs []message.Message) ([]message.Mes
 	}
 	t.leaf = userMsg.ID
 	state.acceptedUserID = userMsg.ID
+	if m := call.restarted; m != nil {
+		a.restarts.spend(ctx, *m)
+	}
 	return msgs, true, nil
 }
 

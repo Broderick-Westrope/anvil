@@ -465,3 +465,30 @@ func TestASessionListsItsDeferredCallsUntilItsResumeStarts(t *testing.T) {
 	resumeAndSettle(t, f, sessionID, 5)
 	require.Empty(t, f.Coordinator.DeferredToolCalls(sessionID))
 }
+
+func TestAResumeKeepsItsMarkerUntilItsDeferredCallsAreAnswered(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithOrchestratorTools("write"))
+	sessionID := newParent(t, f)
+	ends := observeTurnEnds(f)
+	f.Provider.Enqueue(branchfixture.Response{ToolName: "write", ToolInput: `{"file_path":"out.txt","content":"hi\n"}`})
+	ticket, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "write it", agent.QueuedInput{Text: "write it"})
+	require.NoError(t, err)
+	first := waitForPrompt(t, f, "")
+	drained := startDrain(t, f, sessionID, 2*time.Minute)
+	require.ErrorIs(t, ends.wait(t, ticket.TurnID).Err, agent.ErrRestarting)
+	require.NoError(t, <-drained)
+	continued, release := make(chan struct{}), make(chan struct{})
+	f.Provider.Enqueue(branchfixture.Response{Text: "written", Started: continued, Release: release})
+
+	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
+	again := waitForPrompt(t, f, first.ID)
+
+	kept := markers(t, f)
+	require.Len(t, kept, 1, "a crash while the prompt waits leaves the marker for the next attempt")
+	require.Equal(t, 1, kept[0].Attempts)
+	require.True(t, f.Permissions.(permission.Answerer).Answer(again.ID, "", true, ""))
+	<-continued
+	require.Empty(t, markers(t, f), "once the turn continues, its marker is spent")
+	close(release)
+	require.Eventually(t, func() bool { return !f.Coordinator.IsSessionBusy(sessionID) }, 10*time.Second, 5*time.Millisecond)
+}
