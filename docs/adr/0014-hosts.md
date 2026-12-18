@@ -56,5 +56,7 @@ Within the chosen topology:
 - Binaries from before runner claims don't take them, so an old window can still run a session a host runs until every window runs a current build.
 - A prompt raised with no window attached notifies nobody until one attaches; `anvil hosts` shows it waiting.
 - A pane closed without quitting keeps its turn, background calls and shell jobs running, the jobs for 15 idle minutes. A plain directory's resume markers wait until a terminal next opens there.
+- Clients learn whether a host runs by taking its lock for a moment. For the chief host that lock is the chief lease, so an older `anvil --chief` starting at the same instant as a probe can be refused once, and a probe can briefly see a dead host as running; both clear on retry, and this binary's lease takes wait out a probe.
+- Going back needs the hosts stopped first (`docs/cli.md`, "Going back to standalone or an older build"): the chief host holds the lease and plain hosts hold their sessions' runner claims. A host never restarts onto a binary that can't host and carry its turns.
 - Testing must never reach the user's real hosts: manual and automated tests run with a sandbox `ANVIL_GLOBAL_DATA`, and `scripts/tui-test.sh` runs standalone unless given `--hosts`.
 - Revisit the topology if lingering hosts pile up (shorten the idle window first), if per-window yolo is missed (move modes to the session), or if one process across directories becomes affordable.
