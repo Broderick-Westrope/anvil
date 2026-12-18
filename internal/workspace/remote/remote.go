@@ -410,11 +410,14 @@ func (w *Workspace) applySnapshot(ev api.Event) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	_, allSessions := snap.Scopes[api.ScopeSessionPrefix+"*"]
 	if g := snap.Scopes[api.ScopeGlobal]; g.Info != nil && g.Info.Epoch != w.info.Epoch {
 		w.info = *g.Info
-		w.settleTurnsAfterRestart(snap)
+		w.settleTurns(snap, workspace.ErrRestarting)
+	} else if allSessions {
+		w.settleTurns(snap, nil)
 	}
-	if _, ok := snap.Scopes[api.ScopeSessionPrefix+"*"]; ok {
+	if allSessions {
 		// After a resync, sessions that stopped or whose queue changed
 		// while the stream was away aren't in the snapshot to say so.
 		clear(w.busy)
@@ -531,11 +534,10 @@ func (w *Workspace) refetch(ctx context.Context, messageID string) []tea.Msg {
 	return nil
 }
 
-// settleTurnsAfterRestart moves each run waiting on a turn of the old epoch
-// to the turn that resumes it, keeps it on a turn still running, and ends
-// it with ErrRestarting otherwise, since that turn's end never arrives. The
-// caller holds w.mu.
-func (w *Workspace) settleTurnsAfterRestart(snap api.Snapshot) {
+// settleTurns moves each waiting run to the turn that resumes it, keeps it
+// on a turn still running, and otherwise ends it with gone, since that
+// turn's end came while the stream was away. The caller holds w.mu.
+func (w *Workspace) settleTurns(snap api.Snapshot, gone error) {
 	running := map[string]bool{}
 	resumedBy := map[string]string{}
 	for _, s := range snap.Scopes {
@@ -558,7 +560,7 @@ func (w *Workspace) settleTurnsAfterRestart(snap api.Snapshot) {
 			w.turns[next] = ch
 			continue
 		}
-		ch <- workspace.ErrRestarting
+		ch <- gone
 	}
 }
 

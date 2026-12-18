@@ -110,7 +110,11 @@ func TestAResyncToANewEpochSettlesRunsWaitingOnTheOldOne(t *testing.T) {
 			epoch: "e2", busy: []api.SessionBusy{{SessionID: "s1", Busy: true, TurnID: "e2.t1", Resumes: "t1"}},
 			finish: "e2.t1",
 		},
-		"same epoch": {epoch: "e1", finish: "t1"},
+		"same epoch, finished while the stream was away": {epoch: "e1"},
+		"same epoch, still running": {
+			epoch: "e1", busy: []api.SessionBusy{{SessionID: "s1", Busy: true, TurnID: "t1"}},
+			finish: "t1",
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
