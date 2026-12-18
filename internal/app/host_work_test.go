@@ -152,3 +152,51 @@ func TestOpenLeadsKeepOnlyTheChiefHostUp(t *testing.T) {
 
 	require.False(t, app.hasWork(t.Context(), shell.NewBackgroundShellManager()))
 }
+
+func TestAQuietHostIsNotBusyForARestart(t *testing.T) {
+	t.Parallel()
+	app, _ := quietHost(t)
+
+	require.False(t, app.busyForRestart(shell.NewBackgroundShellManager()))
+}
+
+func TestEachKindOfWorkHoldsAnAutomaticRestart(t *testing.T) {
+	t.Parallel()
+	tests := map[string]func(t *testing.T, app *App, mgr *shell.BackgroundShellManager){
+		"a running turn": func(_ *testing.T, app *App, _ *shell.BackgroundShellManager) {
+			app.AgentCoordinator = workingCoordinator{busy: true}
+		},
+		"a runner claim": func(_ *testing.T, app *App, _ *shell.BackgroundShellManager) {
+			app.AgentCoordinator = workingCoordinator{claims: []string{topSession}}
+		},
+		"a running background call": func(_ *testing.T, app *App, _ *shell.BackgroundShellManager) {
+			app.AgentCoordinator = workingCoordinator{tasks: []agent.BackgroundTask{{CallID: "c1"}}}
+		},
+		"a pending prompt": func(t *testing.T, app *App, _ *shell.BackgroundShellManager) {
+			ctx, cancel := context.WithCancel(t.Context())
+			t.Cleanup(cancel)
+			go func() {
+				_, _ = app.Permissions.Request(ctx, permission.CreatePermissionRequest{
+					SessionID: topSession, ToolCallID: "call-1", ToolName: "bash", Action: "execute", Input: "rm -rf build", Path: "/tmp",
+				})
+			}()
+			require.Eventually(t, func() bool {
+				_, ok := app.Permissions.PendingRequest()
+				return ok
+			}, 5*time.Second, 5*time.Millisecond)
+		},
+		"a shell job nobody kept": func(t *testing.T, _ *App, mgr *shell.BackgroundShellManager) {
+			runningJob(t, mgr)
+		},
+	}
+	for name, setup := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			app, _ := quietHost(t)
+			mgr := shell.NewBackgroundShellManager()
+			setup(t, app, mgr)
+
+			require.True(t, app.busyForRestart(mgr))
+		})
+	}
+}

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
@@ -48,20 +49,7 @@ func (app *App) HasWork(ctx context.Context) bool {
 }
 
 func (app *App) hasWork(ctx context.Context, mgr *shell.BackgroundShellManager) bool {
-	if c := app.AgentCoordinator; c != nil {
-		if c.IsBusy() || len(c.RunningBackgroundTasks("")) > 0 {
-			return true
-		}
-		if o, ok := c.(agent.ClaimObservable); ok && len(o.ClaimedSessions()) > 0 {
-			return true
-		}
-	}
-	if app.Permissions != nil {
-		if _, ok := app.Permissions.PendingRequest(); ok {
-			return true
-		}
-	}
-	if app.keptJobRunning(mgr) {
+	if app.agentWorking() || app.keptJobRunning(mgr) {
 		return true
 	}
 	w := app.waker()
@@ -92,4 +80,36 @@ func (app *App) chiefHasOpenLeads(ctx context.Context, chief string) bool {
 		return true
 	}
 	return len(questions) > 0
+}
+
+// BusyForRestart reports whether a host has work an automatic restart
+// would interrupt.
+func (app *App) BusyForRestart() bool {
+	return app.busyForRestart(shell.GetBackgroundShellManager())
+}
+
+func (app *App) busyForRestart(mgr *shell.BackgroundShellManager) bool {
+	if app.agentWorking() {
+		return true
+	}
+	return slices.ContainsFunc(mgr.ListAll(), func(info shell.JobInfo) bool { return !info.Done })
+}
+
+// agentWorking reports whether a turn runs or is queued under a runner
+// claim, a background call runs, or a prompt waits for an answer.
+func (app *App) agentWorking() bool {
+	if c := app.AgentCoordinator; c != nil {
+		if c.IsBusy() || len(c.RunningBackgroundTasks("")) > 0 {
+			return true
+		}
+		if o, ok := c.(agent.ClaimObservable); ok && len(o.ClaimedSessions()) > 0 {
+			return true
+		}
+	}
+	if app.Permissions != nil {
+		if _, ok := app.Permissions.PendingRequest(); ok {
+			return true
+		}
+	}
+	return false
 }
