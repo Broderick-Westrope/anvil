@@ -82,7 +82,7 @@ func adoptAndWait() {
 func TestPassedLockIsHeldAcrossExec(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "host.lock")
-	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
 	cmd.Env = append(os.Environ(), helperEnv+"=pass", helperPathEnv+"="+path)
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
