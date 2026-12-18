@@ -150,3 +150,32 @@ func TestInfoFollowsANewEpoch(t *testing.T) {
 
 	require.Equal(t, "e2", w.Info().Epoch)
 }
+
+func TestAResyncToANewEpochSettlesEveryWaitingRun(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		busy api.SessionBusy
+		// finish is the turn t1's run waits on after the resync.
+		finish string
+	}{
+		"still running": {busy: api.SessionBusy{SessionID: "s1", Busy: true, TurnID: "t1"}, finish: "t1"},
+		"resumed":       {busy: api.SessionBusy{SessionID: "s1", Busy: true, TurnID: "e2.t1", Resumes: "t1"}, finish: "e2.t1"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeServer(t)
+			f.info.Epoch = "e1"
+			w := attach(t, f)
+			stream(t, w)
+			first := startRun(t, f, w, "t1")
+			second := startRun(t, f, w, "t2")
+
+			resync(t, f, "e2", tc.busy)
+
+			require.ErrorIs(t, runResult(t, second), workspace.ErrRestarting)
+			finishTurn(t, f, tc.finish)
+			require.NoError(t, runResult(t, first))
+		})
+	}
+}

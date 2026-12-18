@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -510,7 +511,8 @@ func (w *Workspace) settleTurnsAfterRestart(snap api.Snapshot) {
 			resumedBy[b.Resumes] = b.TurnID
 		}
 	}
-	for turnID, ch := range w.turns {
+	for _, turnID := range slices.Sorted(maps.Keys(w.turns)) {
+		ch := w.turns[turnID]
 		if running[turnID] {
 			continue
 		}

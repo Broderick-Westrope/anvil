@@ -34,11 +34,15 @@ func TestASecondPromptWaitsBehindTheFirst(t *testing.T) {
 
 	f.publish(t, api.ScopeGlobal, api.EventPermissionRequested, prompt("a"))
 	f.publish(t, api.ScopeGlobal, api.EventPermissionRequested, prompt("b"))
-	f.publish(t, api.ScopeGlobal, api.EventPermissionReviewed, prompt("a"))
+	reviewed := prompt("a")
+	reviewed.ToolName = "edit"
+	f.publish(t, api.ScopeGlobal, api.EventPermissionReviewed, reviewed)
 	settle(t, w)
 	got, ok := w.PermissionPending()
 	require.True(t, ok)
-	require.Equal(t, pendingPrompt("a"), got)
+	want := pendingPrompt("a")
+	want.ToolName = "edit"
+	require.Equal(t, want, got, "the reviewed copy replaces the first in place")
 
 	f.publish(t, api.ScopeGlobal, api.EventPermissionResolved, api.PermissionResolved{ToolCallID: "tc-a", Outcome: api.PermissionGranted})
 	settle(t, w)
