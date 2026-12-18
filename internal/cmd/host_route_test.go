@@ -2,14 +2,17 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/stretchr/testify/require"
 )
 
@@ -165,4 +168,43 @@ func TestAClientWithoutASessionAttachesToItsDirectorysHost(t *testing.T) {
 	ep, err := host.again(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, want, ep)
+}
+
+func TestAClientOfAHeldSessionFindsItsDirectorysHostOnceTheHolderStops(t *testing.T) {
+	skipWithoutHosts(t)
+	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
+	runDir := apiserver.RunDir(config.GlobalDataDir())
+	cwd := hostDirOf(t, t.TempDir())
+	holderDir := hostDirOf(t, t.TempDir())
+	readyHost(t, api.Endpoint{Key: plainHostKey(t, cwd), PID: 42, Socket: "/plain", WorkingDir: cwd})
+	want := readyHost(t, api.Endpoint{Key: plainHostKey(t, holderDir), PID: 44, Socket: "/restarted", WorkingDir: holderDir})
+	release, err := hosts.Claim(runDir, "holder")
+	require.NoError(t, err)
+	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "holder", PID: 43, Socket: "/holder", WorkingDir: holderDir, State: api.HostReady, SessionIDs: []string{"s1"}}))
+	host, err := chooseClientHost(t.Context(), io.Discard, clientBase(t, cwd), "s1")
+	require.NoError(t, err)
+
+	release()
+
+	for name, reach := range map[string]func(context.Context) (api.Endpoint, error){"first": host.first, "again": host.again} {
+		ep, err := reach(t.Context())
+		require.NoError(t, err, name)
+		require.Equal(t, want, ep, name)
+	}
+}
+
+func TestAClientOfASessionItsOwnDirectorysHostHoldsSaysNothing(t *testing.T) {
+	skipWithoutHosts(t)
+	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
+	cwd := hostDirOf(t, t.TempDir())
+	want := readyHost(t, api.Endpoint{Key: plainHostKey(t, cwd), PID: 42, Socket: "/plain", WorkingDir: cwd, SessionIDs: []string{"s1"}})
+	var out bytes.Buffer
+
+	host, err := chooseClientHost(t.Context(), &out, clientBase(t, cwd), "s1")
+
+	require.NoError(t, err)
+	ep, err := host.first(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, want, ep)
+	require.Empty(t, out.String())
 }
