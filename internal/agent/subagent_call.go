@@ -193,6 +193,9 @@ type taskCall struct {
 	costCall string
 	// background marks a call that reports through a notice.
 	background bool
+	// restarted marks a call continuing after a restart stopped it, whose
+	// child picks up from the harness's continue.
+	restarted bool
 	// unreadFollowUps are follow-ups the call ended without delivering.
 	unreadFollowUps []string
 	// replies are the attempts' replies, in order. An attempt that ends
@@ -594,11 +597,13 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 	next := SessionAgentCall{Prompt: message.EscapeInjectionTags(tc.params.Prompt)}
 	var restarted *restart.Marker
 	switch {
-	case tc.params.afterRestart != nil:
+	case tc.params.afterRestart != nil || tc.restarted:
 		next = tc.injection(message.InjectionContent{
 			Source: message.InjectionSourceHarness, Kind: message.InjectionKindRestart, Text: restartContinueText,
 		})
-		restarted = tc.params.afterRestart.marker
+		if tc.params.afterRestart != nil {
+			restarted = tc.params.afterRestart.marker
+		}
 	case tc.params.Resume != nil:
 		next = tc.injection(message.InjectionContent{
 			Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, Text: tc.params.Prompt,

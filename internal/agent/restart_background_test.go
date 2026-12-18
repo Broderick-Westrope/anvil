@@ -1,0 +1,121 @@
+package agent
+
+import (
+	"context"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"charm.land/fantasy"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Broderick-Westrope/anvil/internal/jobevents"
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
+	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
+	"github.com/Broderick-Westrope/anvil/internal/session"
+)
+
+// stoppedBackgroundCall is a background helper call of parent that a
+// restart stopped after the child replied once: its row still running
+// under this instance, and its marker saved.
+func stoppedBackgroundCall(t *testing.T, c *coordinator, env fakeEnv, restarts *restart.Store, parentID string) (callID, childID string) {
+	t.Helper()
+	ctx := t.Context()
+	callID = "msg-1$$call-1"
+	child, err := env.sessions.CreateTaskSession(ctx, callID, parentID, "Fix the parser")
+	require.NoError(t, err)
+	_, err = env.sessions.CreateSubagent(ctx, session.Subagent{
+		SessionID: child.ID, ParentSessionID: parentID, Origin: session.SubagentOriginTask,
+		AgentType: "helper", Depth: 2, Provider: reloadTestProvider, Model: reloadTestModel,
+	})
+	require.NoError(t, err)
+	require.NoError(t, env.sessions.CreateSubagentCall(ctx, session.SubagentCall{
+		ID: callID, SessionID: child.ID, Kind: session.SubagentCallNew, Background: true,
+		State: session.SubagentCallRunning, InstanceID: testInstanceID, Pid: os.Getpid(), InstanceStartToken: jobstore.SelfStartToken,
+	}))
+	_, err = env.messages.Create(ctx, child.ID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{
+			message.TextContent{Text: "Reading parse.go first."},
+			message.ToolCall{ID: "tc-1", Name: "view", Input: `{"file_path":"parse.go"}`, Finished: true},
+		},
+	})
+	require.NoError(t, err)
+	_, err = env.messages.Create(ctx, child.ID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{message.TextContent{Text: "Found the bug in parse.go."}, message.Finish{Reason: message.FinishReasonEndTurn}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, restarts.SaveMarker(ctx, restart.Marker{
+		Owner: c.restarts.self, SessionID: child.ID, CallID: callID, LastStepFinished: true, AgentType: "helper",
+	}))
+	return callID, child.ID
+}
+
+// newBackgroundRestartCoordinator is newRestartCoordinator with
+// background task calls and a notice store.
+func newBackgroundRestartCoordinator(t *testing.T) (*coordinator, fakeEnv, *restart.Store, *jobevents.Store) {
+	t.Helper()
+	c, env, _, restarts := newRestartCoordinator(t)
+	store, _ := newJobEventsStore()
+	c.jobEvents = store
+	c.endRowDelay = time.Millisecond
+	WithBackgroundTasks(testInstanceID, func() bool { return true })(c)
+	return c, env, restarts, store
+}
+
+func TestABackgroundCallARestartStoppedResumesOnItsRowWithItsRealResult(t *testing.T) {
+	t.Parallel()
+	c, env, restarts, store := newBackgroundRestartCoordinator(t)
+	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	callID, childID := stoppedBackgroundCall(t, c, env, restarts, parent.ID)
+	var mu sync.Mutex
+	var resumed SessionAgentCall
+	c.agents.Set("helper|2", newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		mu.Lock()
+		resumed = call
+		mu.Unlock()
+		return agentResultWithText("Fixed it."), nil
+	}))
+
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	result := queuedResult(t, store, parent.ID)
+	require.Equal(t, callID, result.CallID)
+	require.Contains(t, result.Text, "Found the bug in parse.go.\n\n  Fixed it.", "the result keeps the reply from before the restart")
+	require.NotContains(t, result.Text, "Reading parse.go first.")
+	require.NotContains(t, result.Text, "interrupted")
+	call, err := env.sessions.GetSubagentCall(t.Context(), callID)
+	require.NoError(t, err)
+	require.Equal(t, session.SubagentCallCompleted, call.State)
+	mu.Lock()
+	require.Equal(t, childID, resumed.SessionID)
+	require.Len(t, resumed.Injections, 1)
+	require.Equal(t, message.InjectionKindRestart, resumed.Injections[0].Kind)
+	mu.Unlock()
+	markers, err := restarts.Markers(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	require.Empty(t, markers)
+}
+
+func TestAdoptionLeavesABackgroundCallItsRestartResumes(t *testing.T) {
+	t.Parallel()
+	c, env, restarts, store := newBackgroundRestartCoordinator(t)
+	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	stoppedBackgroundCall(t, c, env, restarts, parent.ID)
+	release := make(chan struct{})
+	c.agents.Set("helper|2", newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		<-release
+		return agentResultWithText("Fixed it."), nil
+	}))
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	c.AdoptBackgroundCalls(t.Context())
+
+	results, _, _ := store.ClaimNotices(parent.ID, 5, nil)
+	require.Empty(t, results, "the resumed call is running, so adoption doesn't interrupt it")
+	close(release)
+	require.NotContains(t, queuedResult(t, store, parent.ID).Text, "interrupted")
+}

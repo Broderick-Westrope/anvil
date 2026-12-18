@@ -18,6 +18,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/restart"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 )
 
 // errRestartCancelled is the cause of a run the drain deadline cancelled,
@@ -373,12 +374,18 @@ func (c *coordinator) resumeMarker(ctx context.Context, m restart.Marker) error 
 // settleCallMarker handles a task call's marker. A foreground call's is
 // left for its parent's resume. A background call's is dropped when the
 // call no longer runs, such as when an old binary marked it interrupted;
-// a running one is dropped too for now, so adoption interrupts the call
-// and tells its parent how to resume it.
+// a running one continues on its row. One that can't continue is dropped
+// too, so adoption interrupts the call and tells its parent how to
+// resume it.
 func (c *coordinator) settleCallMarker(ctx context.Context, m restart.Marker) error {
 	call, err := c.sessions.GetSubagentCall(ctx, m.CallID)
 	if err == nil && !call.Background {
 		return nil
+	}
+	if err == nil && call.State == session.SubagentCallRunning && call.InstanceID == c.instanceID {
+		if err := c.continueBackgroundCall(ctx, call); err != nil {
+			slog.Warn("Failed to continue a background task call a restart stopped; it ends interrupted", "call", call.ID, "error", err)
+		}
 	}
 	return c.restarts.store.DeleteMarker(ctx, m.ID)
 }
