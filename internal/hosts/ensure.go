@@ -18,6 +18,9 @@ var (
 	ErrStartTimeout = errors.New("the host didn't become ready in time")
 	// ErrStartFailed is returned when a host exits before it is ready.
 	ErrStartFailed = errors.New("the host stopped before it was ready")
+	// ErrNoHost is returned by an Ensure that may not start a host when
+	// none runs.
+	ErrNoHost = errors.New("no host is running")
 )
 
 const pollInterval = 25 * time.Millisecond
@@ -44,12 +47,14 @@ type EnsureOptions struct {
 	// endpoint, so the holder isn't a host a peer is starting.
 	Verify func(ep api.Endpoint, ready bool) error
 	// Start starts the host process. Ensure calls it at most once, and
-	// only while it holds the start lock for Key.
+	// only while it holds the start lock for Key. Without it, Ensure only
+	// finds a running host.
 	Start func() (Started, error)
 }
 
 // Ensure returns the endpoint of the ready host for opts.Key, starting
-// one when no host holds its lock.
+// one when no host holds its lock, or failing with ErrNoHost when
+// opts.Start is nil.
 func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
 	if opts.LockPath == "" {
 		opts.LockPath = lockPath(opts.RunDir, opts.Key)
@@ -80,6 +85,9 @@ func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
 			return ep, nil
 		}
 		return waitReady(ctx, opts, nil)
+	}
+	if opts.Start == nil {
+		return api.Endpoint{}, ErrNoHost
 	}
 	started, err := opts.Start()
 	if err != nil {

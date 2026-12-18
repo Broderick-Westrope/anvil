@@ -146,3 +146,25 @@ func TestEnsureReportsAHostThatExitsBeforeItIsReady(t *testing.T) {
 	require.ErrorIs(t, err, hosts.ErrStartFailed)
 	require.ErrorIs(t, err, crash)
 }
+
+func TestEnsureWithoutAStarterFindsARunningHost(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	stop := fakeHost(t, runDir, "k", 50*time.Millisecond)
+	defer stop()
+
+	ep, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{RunDir: runDir, Key: "k", Timeout: 2 * time.Second})
+
+	require.NoError(t, err)
+	require.Equal(t, api.HostReady, ep.State)
+}
+
+func TestEnsureWithoutAStarterAndNoHostFails(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+
+	_, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{RunDir: runDir, Key: "k", Timeout: 2 * time.Second})
+
+	require.ErrorIs(t, err, hosts.ErrNoHost)
+	require.False(t, hosts.Running(runDir, "k"))
+}
