@@ -1426,7 +1426,7 @@ func (c *coordinator) buildToolsWithState(
 	candidateTools = append(
 		candidateTools,
 		agenticFetch,
-		tools.NewBashTool(c.permissions, c.cfg.WorkingDir(), spillDataDir, c.jobWakeEnabled),
+		tools.NewBashTool(c.permissions, c.cfg.WorkingDir(), spillDataDir, c.jobWakeEnabled, nil),
 		tools.NewAnvilInfoTool(c.cfg, c.lspManager, allSkills, activeSkills, skillTracker, c.MCPRoutes),
 		tools.NewAnvilLogsTool(logFile),
 		tools.NewJobOutputTool(jobOpts),

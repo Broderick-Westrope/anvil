@@ -174,6 +174,54 @@ func TestBashTool_IsolatedEnv(t *testing.T) {
 	}
 }
 
+func TestBashTool_HerdrTab(t *testing.T) {
+	tests := map[string]struct {
+		ownTab   string
+		isolated bool
+		viewers  map[string]string
+		want     string
+	}{
+		"a root session gets its viewer's tab": {
+			viewers: map[string]string{"chief": "tab-9"}, want: "tab-9 1",
+		},
+		"an isolated session gets none": {
+			isolated: true, viewers: map[string]string{"chief": "tab-9", "lead-1": "tab-9"}, want: "none 0",
+		},
+		"a session nobody views gets none": {
+			viewers: map[string]string{"other": "tab-9"}, want: "none 0",
+		},
+		"a window keeps its own tab": {
+			ownTab: "own", viewers: map[string]string{"chief": "tab-9"}, want: "own 1",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HERDR_TAB_ID", tc.ownTab)
+			if tc.ownTab == "" {
+				require.NoError(t, os.Unsetenv("HERDR_TAB_ID"))
+			}
+			permissions := &mockBashPermissionService{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
+			herdrTab := func(rootSessionID string) string { return tc.viewers[rootSessionID] }
+			tool := NewBashTool(permissions, t.TempDir(), t.TempDir(), nil, herdrTab)
+			ctx := context.WithValue(context.Background(), SessionIDContextKey, "specialist")
+			ctx = context.WithValue(ctx, RootSessionIDContextKey, "chief")
+			if tc.isolated {
+				ctx = shell.WithIsolatedEnv(ctx, "lead-1")
+			}
+
+			resp := runBashTool(t, ctx, tool, BashParams{
+				Description: "print herdr tab",
+				Command:     "echo \"${HERDR_TAB_ID:-none} $(env | grep -c '^HERDR_TAB_ID=')\"",
+			})
+
+			require.False(t, resp.IsError)
+			var meta BashResponseMetadata
+			require.NoError(t, json.Unmarshal([]byte(resp.Metadata), &meta))
+			require.Equal(t, tc.want, strings.TrimSpace(meta.Output))
+		})
+	}
+}
+
 type recordingPermissionService struct {
 	*pubsub.Broker[permission.PermissionRequest]
 	requestCount int
@@ -233,7 +281,7 @@ func (m *recordingPermissionService) GrantForever(toolPattern string, inputPatte
 
 func newBashToolForTest(workingDir string) fantasy.AgentTool {
 	permissions := &mockBashPermissionService{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
-	return NewBashTool(permissions, workingDir, workingDir, nil)
+	return NewBashTool(permissions, workingDir, workingDir, nil, nil)
 }
 
 func newBashToolWithRecordingPerms(workingDir string, allow bool) (fantasy.AgentTool, *recordingPermissionService) {
@@ -241,7 +289,7 @@ func newBashToolWithRecordingPerms(workingDir string, allow bool) (fantasy.Agent
 		Broker: pubsub.NewBroker[permission.PermissionRequest](),
 		allow:  allow,
 	}
-	return NewBashTool(perms, workingDir, workingDir, nil), perms
+	return NewBashTool(perms, workingDir, workingDir, nil, nil), perms
 }
 
 func TestBashTool_CIGuidanceFollowsJobWake(t *testing.T) {
@@ -253,12 +301,12 @@ func TestBashTool_CIGuidanceFollowsJobWake(t *testing.T) {
 	)
 	permissions := &mockBashPermissionService{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
 
-	withoutWaker := NewBashTool(permissions, t.TempDir(), t.TempDir(), nil).Info().Description
+	withoutWaker := NewBashTool(permissions, t.TempDir(), t.TempDir(), nil, nil).Info().Description
 	require.Contains(t, withoutWaker, blockGuidance)
 	require.NotContains(t, withoutWaker, handBackGuidance)
 
 	var wake atomic.Bool
-	tool := NewBashTool(permissions, t.TempDir(), t.TempDir(), wake.Load)
+	tool := NewBashTool(permissions, t.TempDir(), t.TempDir(), wake.Load, nil)
 
 	asleep := tool.Info().Description
 	require.Equal(t, withoutWaker, asleep)
@@ -849,7 +897,7 @@ func TestBashTool_PermissionRequestErrorIsReturned(t *testing.T) {
 			return permission.RequestResult{}, requestErr
 		},
 	}
-	tool := NewBashTool(perms, t.TempDir(), t.TempDir(), nil)
+	tool := NewBashTool(perms, t.TempDir(), t.TempDir(), nil, nil)
 
 	_, err := tool.Run(sessionCtx(), fantasy.ToolCall{
 		ID:    "test-call",

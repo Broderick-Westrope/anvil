@@ -247,9 +247,11 @@ func (t *bashTool) Info() fantasy.ToolInfo {
 // NewBashTool builds the bash tool. Output too long to return in full is
 // spilled to a file under spillDir; see [TruncateOutput]. wakeOnJobEvents,
 // when non-nil, reports whether finished background jobs wake an idle
-// session; nil means they never do.
-func NewBashTool(permissions permission.Service, workingDir, spillDir string, wakeOnJobEvents func() bool) fantasy.AgentTool {
-	tool := newBashTool(permissions, workingDir, spillDir)
+// session; nil means they never do. herdrTab, when non-nil, names the
+// Herdr tab of the client viewing a root session, "" when none does; a
+// shell gets it as HERDR_TAB_ID unless its process has a tab of its own.
+func NewBashTool(permissions permission.Service, workingDir, spillDir string, wakeOnJobEvents func() bool, herdrTab func(rootSessionID string) string) fantasy.AgentTool {
+	tool := newBashTool(permissions, workingDir, spillDir, herdrTab)
 	if wakeOnJobEvents == nil {
 		return tool
 	}
@@ -260,7 +262,7 @@ func NewBashTool(permissions permission.Service, workingDir, spillDir string, wa
 	}
 }
 
-func newBashTool(permissions permission.Service, workingDir, spillDir string) fantasy.AgentTool {
+func newBashTool(permissions permission.Service, workingDir, spillDir string, herdrTab func(rootSessionID string) string) fantasy.AgentTool {
 	return fantasy.NewAgentTool(
 		BashToolName,
 		bashDescription(false),
@@ -285,7 +287,13 @@ func newBashTool(permissions permission.Service, workingDir, spillDir string) fa
 				return fantasy.ToolResponse{}, fmt.Errorf("session ID is required for executing shell command")
 			}
 			root := cmp.Or(shell.IsolatedEnvRoot(ctx), RootSessionOrCurrent(ctx))
-			env := shell.ScopeEnv(ctx, append(os.Environ(), "ANVIL_ROOT_SESSION_ID="+root))
+			env := append(os.Environ(), "ANVIL_ROOT_SESSION_ID="+root)
+			if _, own := os.LookupEnv("HERDR_TAB_ID"); !own && herdrTab != nil {
+				if tab := herdrTab(root); tab != "" {
+					env = append(env, "HERDR_TAB_ID="+tab)
+				}
+			}
+			env = shell.ScopeEnv(ctx, env)
 			if !isSafeReadOnly(params.Command, runtime.GOOS) {
 				denied, granted, err := requestPermission(ctx, permissions,
 					permission.CreatePermissionRequest{
