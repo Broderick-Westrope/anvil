@@ -185,6 +185,9 @@ func (s *Server) instanceReload(ctx context.Context, _ *callContext, p instanceR
 	if !p.Confirmed {
 		return empty{}, &api.Error{Reason: api.ReasonBadRequest, Message: "instance.reload needs confirmed: true, once the person has agreed to what instance.reload_preview showed"}
 	}
+	if s.onReload == nil {
+		return empty{}, &api.Error{Reason: api.ReasonNotImplemented, Message: "this server isn't a host, so it can't restart"}
+	}
 	return empty{}, s.onReload(ctx)
 }
 
@@ -233,6 +236,9 @@ func (s *Server) reloadPreview(context.Context, *callContext, empty) (api.Reload
 func (s *Server) instanceStop(_ context.Context, _ *callContext, p instanceStopParams) (empty, error) {
 	if !p.Confirmed {
 		return empty{}, &api.Error{Reason: api.ReasonBadRequest, Message: "stopping kills the host's shell jobs: list them with instance.reload_preview, then send confirmed: true"}
+	}
+	if s.onStop == nil {
+		return empty{}, &api.Error{Reason: api.ReasonNotImplemented, Message: "this server isn't a host, so it can't stop"}
 	}
 	s.onStop()
 	return empty{}, nil

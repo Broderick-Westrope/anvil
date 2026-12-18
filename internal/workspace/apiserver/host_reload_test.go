@@ -113,3 +113,14 @@ func TestSettingTheStateOfNoListeningDoesNothing(t *testing.T) {
 
 	require.NotPanics(t, func() { l.SetState(api.HostRestarting) })
 }
+
+func TestAServerThatIsntAHostCantReloadOrStop(t *testing.T) {
+	h := start(t, false)
+	c := h.client("gui")
+
+	_, reloadErr := c.Call(t.Context(), "instance.reload", map[string]any{"confirmed": true}, nil)
+	_, stopErr := c.Call(t.Context(), "instance.stop", map[string]any{"confirmed": true}, nil)
+
+	requireReason(t, reloadErr, api.ReasonNotImplemented)
+	requireReason(t, stopErr, api.ReasonNotImplemented)
+}
