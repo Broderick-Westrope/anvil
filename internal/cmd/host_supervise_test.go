@@ -308,3 +308,46 @@ func TestAConnectionNoticeStaysUntilTheNextOne(t *testing.T) {
 
 	require.Equal(t, 24*time.Hour, connectionNoticeTTL)
 }
+
+func TestAnUpdateReadyStaysOnTheStatusLine(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		ready *api.UpdateReady
+		want  string
+	}{
+		"no jobs": {
+			ready: &api.UpdateReady{BuildID: "new"},
+			want:  "Anvil update ready; /reload-instance restarts it",
+		},
+		"jobs": {
+			ready: &api.UpdateReady{BuildID: "new", Jobs: []api.Job{{ID: "J1", Command: "npm run dev"}, {ID: "J2", Command: "go test ./..."}}},
+			want:  "Anvil update ready; /reload-instance restarts it (kills 2 jobs: npm run dev, go test ./...)",
+		},
+		"one job": {
+			ready: &api.UpdateReady{BuildID: "new", Jobs: []api.Job{{ID: "J1", Command: "npm run dev"}}},
+			want:  "Anvil update ready; /reload-instance restarts it (kills 1 job: npm run dev)",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var got []tea.Msg
+
+			hostNotices(func(m tea.Msg) { got = append(got, m) })(remote.HostUpdateReady{Ready: tc.ready})
+
+			require.Equal(t, []tea.Msg{util.InfoMsg{Type: util.InfoTypeUpdate, Msg: tc.want, TTL: connectionNoticeTTL}}, got)
+		})
+	}
+}
+
+func TestAWithdrawnUpdateReadyLeavesTheStatusLine(t *testing.T) {
+	t.Parallel()
+	var got []tea.Msg
+	notices := hostNotices(func(m tea.Msg) { got = append(got, m) })
+	notices(remote.HostUpdateReady{Ready: &api.UpdateReady{BuildID: "new"}})
+
+	notices(remote.HostUpdateReady{})
+
+	shown := util.InfoMsg{Type: util.InfoTypeUpdate, Msg: "Anvil update ready; /reload-instance restarts it", TTL: connectionNoticeTTL}
+	require.Equal(t, []tea.Msg{shown, util.ClearStatusMsg{Of: shown}}, got)
+}

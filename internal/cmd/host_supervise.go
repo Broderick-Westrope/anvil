@@ -164,22 +164,48 @@ func (l *hostLocator) locate(ctx context.Context) (string, error) {
 // the next news replaces it.
 const connectionNoticeTTL = 24 * time.Hour
 
-// hostNotices wraps send so the stream's connection news reaches the
-// status line.
+// hostNotices wraps send so the stream's connection and update news
+// reaches the status line.
 func hostNotices(send func(tea.Msg)) func(tea.Msg) {
+	var ready util.InfoMsg
 	return func(msg tea.Msg) {
-		c, ok := msg.(remote.HostConnection)
-		if !ok {
+		switch m := msg.(type) {
+		case remote.HostConnection:
+			switch m.State {
+			case remote.HostLost:
+				send(util.InfoMsg{Type: util.InfoTypeWarn, Msg: "Anvil is restarting", TTL: connectionNoticeTTL})
+			case remote.HostReconnected:
+				send(util.InfoMsg{Type: util.InfoTypeSuccess, Msg: "Reconnected"})
+			case remote.HostUnreachable:
+				send(util.InfoMsg{Type: util.InfoTypeError, Msg: "Can't reach the Anvil host: " + m.Err.Error(), TTL: connectionNoticeTTL})
+			}
+		case remote.HostUpdateReady:
+			if m.Ready == nil {
+				send(util.ClearStatusMsg{Of: ready})
+				return
+			}
+			ready = util.InfoMsg{Type: util.InfoTypeUpdate, Msg: updateReadyNotice(m.Ready), TTL: connectionNoticeTTL}
+			send(ready)
+		default:
 			send(msg)
-			return
-		}
-		switch c.State {
-		case remote.HostLost:
-			send(util.InfoMsg{Type: util.InfoTypeWarn, Msg: "Anvil is restarting", TTL: connectionNoticeTTL})
-		case remote.HostReconnected:
-			send(util.InfoMsg{Type: util.InfoTypeSuccess, Msg: "Reconnected"})
-		case remote.HostUnreachable:
-			send(util.InfoMsg{Type: util.InfoTypeError, Msg: "Can't reach the Anvil host: " + c.Err.Error(), TTL: connectionNoticeTTL})
 		}
 	}
+}
+
+// updateReadyNotice says how to restart onto a ready update and which
+// shell jobs that kills.
+func updateReadyNotice(r *api.UpdateReady) string {
+	text := "Anvil update ready; /reload-instance restarts it"
+	if len(r.Jobs) == 0 {
+		return text
+	}
+	var commands []string
+	for _, j := range r.Jobs {
+		commands = append(commands, j.Command)
+	}
+	noun := "jobs"
+	if len(r.Jobs) == 1 {
+		noun = "job"
+	}
+	return fmt.Sprintf("%s (kills %d %s: %s)", text, len(r.Jobs), noun, strings.Join(commands, ", "))
 }
