@@ -2,13 +2,13 @@
 
 **TL;DR:** Once a host serves every session of its directory, installing a new Anvil restarts all of them at once, so a restart has to stop work cleanly and pick it back up on its own. The restart is a better `/reload-instance`: stop admitting work, let each running turn end after its current step with a distinct `restarting` outcome, carry the queue and the process's identity across the exec, then resume every stopped turn in the new process. It is built together with the hosts of `plans/design-2026-12-18-anvil-hosts.md`, which run every session in a headless process per working directory and use this restart for upgrades, `anvil hosts stop` and idle exit. Point 11 says when a host restarts by itself.
 
-**Problem:** Today each Anvil window is its own process and upgrades on its own: `/reload-instance` asks first, refuses unless the window settles within 2 seconds ("Agent started a turn; try again when it's idle", `internal/ui/model/reload.go`), interrupts background task calls, carries the draft and parked prompts in a 64 KB handoff file, and re-execs. A chief window already holds every lead, and `anvil serve` (`plans/completed/design-2026-12-16-serve-contract.md`) will hold every session, so "settled" may never happen and an interrupt costs a lot: each background task call is marked interrupted and the chief must resume it by hand (`interruptedText`, `internal/agent/subagent_background.go`), queued prompts with attachments are dropped by the handoff's size cap, and the chief lease is released for the length of the exec.
+**Problem:** Today each Anvil window is its own process and upgrades on its own: `/reload-instance` asks first, refuses unless the window settles within 2 seconds ("Agent started a turn; try again when it's idle", `internal/ui/model/reload.go`), interrupts background task calls, carries the draft and parked prompts in a 64 KB handoff file, and re-execs. A chief window already holds every lead, and a host (`plans/design-2026-12-18-anvil-hosts.md`) holds every session of its directory, so "settled" may never happen and an interrupt costs a lot: each background task call is marked interrupted and the chief must resume it by hand (`interruptedText`, `internal/agent/subagent_background.go`), queued prompts with attachments are dropped by the handoff's size cap, and the chief lease is released for the length of the exec.
 
-**Goal:** Restarting a busy instance loses no queued prompt, leaves no stopped turn without an automatic resume, and keeps the chief lease. Brodie can restart whenever he chooses without checking what is running first, and the daemon can later restart on its own using the same mechanism.
+**Goal:** Restarting a busy instance loses no queued prompt, leaves no stopped turn without an automatic resume, and keeps the chief lease. Brodie can restart whenever he chooses without checking what is running first, and a host restarts on its own for a new binary using the same mechanism.
 
 **Scope:**
 - In (now, as `/reload-instance`): the drain, the `restarting` stop, carrying identity, lease and queue across the exec, resuming, shell jobs at restart, and what clients see.
-- In (daemon, recorded here so the daemon ADR starts from it): detecting a new binary, when to restart, crash loops, and client upgrades.
+- In (for hosts, `plans/design-2026-12-18-anvil-hosts.md`): detecting a new binary, when to restart, crash loops, and client upgrades. Standalone windows use the same drain for `/reload-instance`.
 - Out:
   - Surviving a crash. Planned restarts only; crash recovery stays `anvil session recover` and background call adoption.
   - Shell jobs that survive a restart. A job is an interpreter goroutine inside Anvil (`internal/shell/background.go`), so surviving means moving the interpreter out of process, its own project.
@@ -20,7 +20,7 @@
 
 ```mermaid
 sequenceDiagram
-    participant B as Brodie or the daemon
+    participant B as Brodie or the host itself
     participant O as Old process
     participant N as New process (same pid)
     B->>O: restart
@@ -55,7 +55,7 @@ sequenceDiagram
    - **Meanwhile.** Until the resume writes them, a deferred call shows in the TUI and `anvil session show` as "waiting for restart", not as a running tool. A crash in that window leaves the calls unanswered, as a crash mid-tool does today, and the marker resumes them when its rightful process restarts (point 9).
 5. **Shell jobs are killed at the start of the drain.** Waiting doesn't help: the jobs worth worrying about are dev servers and watchers, which never end on their own. Each job is killed as `/reload-instance` kills them today (SIGINT to its process group, SIGKILL after 2 seconds) and its session's agent gets the job-ended notice with reason `restart`. The restart prompt lists the jobs it will kill before Brodie confirms.
 6. **Resume markers.** Each stopped turn writes a row. A foreground task call's child writes one too, holding its own deferred calls, but isn't resumed on its own: its parent's deferred `task` call resumes it, which runs the child's deferred calls first and then continues it, recursively, so a foreground chain several levels deep loses nothing. A row holds: the instance ID with its pid and start token, the session, the turn ID, the assistant message ID and the leaf at the stop, the call ID for a task call, whether its last step finished, whether it was due to compact, its deferred tool calls (tool call ID, tool name, input, and for a prompt whether its hooks have run), and the run's settings a resume must rebuild (agent type, model, and the run flags `wake`, `harnessPrompt`, `userTurn`, `unwatched`, `continuesUserTurn`). Each marker also counts resume attempts.
-7. **Carried prompts.** At drain, with the flag set, the server writes each session's queued user prompts, with attachments, to a table keyed by the instance ID (with pid and start token), outside admission's lock. Undelivered steers that a stopping subagent would hand back to the human (`handBackSteers`, today held only in memory) are carried the same way and returned after the restart. Session-scoped permission grants (`autoApproveSessions` and `sessionRules`, `internal/permission/permission.go:214-215`) are carried too, so a restart doesn't re-ask what Brodie allowed for the session. Client presence isn't carried: clients re-send it on reconnect. This replaces the handoff file's `Parked` list and its size cap. Other queued work (awaited calls, follow-on runs, wakes) is code and channels, not data; it is either re-created by the resumes or recovered the way it is after any restart today.
+7. **Carried prompts.** At drain, with the flag set, the server writes each session's queued user prompts, with attachments, to a table keyed by the instance ID (with pid and start token), outside admission's lock. Undelivered steers that a stopping subagent would hand back to the human (`handBackSteers`, today held only in memory) are carried the same way and returned after the restart. Session-scoped permission grants (`autoApproveSessions` and `sessionRules`, `internal/permission/permission.go:214,219`) are carried too, so a restart doesn't re-ask what Brodie allowed for the session. Client presence isn't carried: clients re-send it on reconnect. This replaces the handoff file's `Parked` list and its size cap. Other queued work (awaited calls, follow-on runs, wakes) is code and channels, not data; it is either re-created by the resumes or recovered the way it is after any restart today.
 8. **Keep identity and the lease across exec.** The old process passes its instance ID, its host lock's descriptor (`plans/design-2026-12-18-anvil-hosts.md` §1) and the chief lease's descriptor to the new process in the environment; the guards below apply to each descriptor. `jobstore.New` gains an instance ID to reuse (it generates one today, `internal/jobstore/store.go:87-101`), shutdown on the restart path keeps the `anvil_instances` row (`internal/app/jobs.go:271` deletes it), and the lock package exports and adopts a descriptor (`TryFile` returns only a release func, `internal/lock/lock.go:57-75`). Reload execs with `syscall.Exec`, and an flock belongs to the open file, which survives exec, so the lease never drops. Guards:
    - The old process skips `releaseChief` (its `LOCK_UN` would drop the inherited lock too) and clears close-on-exec on the lease fd last, after shutdown, so no child forked during teardown inherits it.
    - The new process first checks the fd (its inode matches the lock file, and `LOCK_EX|LOCK_NB` succeeds on it), then sets close-on-exec again and unsets the environment variables before anything spawns, so no shell job or child `anvil` inherits the lease.
@@ -77,7 +77,7 @@ sequenceDiagram
 | Option | For | Against | Verdict |
 |---|---|---|---|
 | Stop after the current step, carry state across exec, resume | Bounded; reuses `StopWhen`, harness resumes, adoption and reload's exec | Each resume costs a model call; foreground task calls need the switch to background | **Chosen** |
-| Wait until the whole instance is idle | No resume logic | Watchers, dev servers and leads mean it is never idle | Declined; quiet restarts stay first choice for the daemon |
+| Wait until the whole instance is idle | No resume logic | Watchers, dev servers and leads mean it is never idle | Declined; restarting when quiet stays first choice (point 11) |
 | One worker process per session behind a front process | Sessions upgrade on their own, as today | Twice the processes of hosts; the front process owns the sequencer and routes every call | Declined for now; the opaque cursor keeps it possible |
 | Two servers sharing the DB, moving sessions across | No pause | Session migration, two journals, two leases | Declined |
 | Hot code reload | No restart | Go plugins are fragile and Unix-only | Declined |
@@ -88,9 +88,9 @@ sequenceDiagram
 - **Stranded markers restored only by their rightful process:** a resumed turn runs tools in its process's working directory, so the chief's work resumes only in a chief and a session's only where that session is opened.
 - **Resume foreground children through their parent rather than converting them to background calls:** only top-level sessions can run background calls, and the parent's resume reuses `resumeSubagent`.
 - **Defer tool calls rather than refuse them with "call it again":** a refusal leaves an error in the transcript, costs a model call and relies on the model retrying; a deferred call costs only a field in the marker and a step at resume that runs tools before the turn continues.
-- **Pass the lease fd rather than release and re-take it:** with the server holding everything, losing the re-take race stops every session, not one window.
+- **Pass the lease fd rather than release and re-take it:** with the server holding everything, losing the re-take race stops every session, not one session.
 - **Kill jobs at once rather than wait:** the jobs that matter never finish; waiting only delays the restart.
-- **Shell jobs block an automatic restart:** an automatic restart that kills a dev server Brodie is using, with no prompt, is worse than a host that stays on the old build until he chooses. This reverses the 17 Dec draft, where jobs were only listed.
+- **Shell jobs block an automatic restart:** an automatic restart that kills a dev server Brodie is using, with no prompt, is worse than a host that stays on the old build until he chooses.
 - **No automatic deadline for now:** with watchers, dev servers and long-pending prompts, a deadline would turn most installs into forced restarts at times Brodie didn't choose. Add one only when a stale instance is actually felt.
 - **Clients re-exec on a new build rather than the server serving older protocols:** installs come from `main` several times a day, so "one release of compatibility" would mean nothing, while a client restart is free.
 
@@ -98,17 +98,17 @@ sequenceDiagram
 - A resumed turn pays for one extra model call and may redo reasoning. If resumes visibly derail turns, lengthen the drain deadline first.
 - A tool call longer than the drain deadline is cancelled; its turn resumes knowing the last step didn't finish.
 - Killing shell jobs is the most disruptive part, and only an out-of-process interpreter removes it.
-- An unserved window with the same session open keeps its own queue; carried prompts belong to the process that queued them, so the restart only restores its own.
+- An old binary with the same session open keeps its own queue; carried prompts belong to the process that queued them, so the restart only restores its own.
 - Takeover by instance ID means a process from before the restart and its replacement share an identity in `anvil_instances`; anything else that keys on instance ID must treat the exec as continuity.
 
 **Success Criteria:**
-- [ ] `/reload-instance` in a window with a streaming turn no longer refuses: the turn stops after its current step, the window restarts, and the turn continues after a `harness` injection with no lost or duplicated tool call.
+- [ ] `/reload-instance` in a host or standalone window with a streaming turn no longer refuses: the turn stops after its current step, the process restarts, and the turn continues after a `harness` injection with no lost or duplicated tool call.
 - [ ] A background task call running at restart resumes on its own; its parent gets no "interrupted, resume it" notice, and an old binary sharing the DB never sees its row leave `running` early.
 - [ ] A foreground task call running at restart, including one under a lead, has no result until the resume, which resumes its child and writes the child's real result before the parent continues; the parent's transcript shows no restart error.
 - [ ] A turn whose model finished just as the drain began finishes normally and gets no marker.
 - [ ] A prompt sent from an attached client during the drain runs after the restart.
-- [ ] When the new binary crashes on start, the next `anvil --chief` resumes the chief's and leads' markers, and opening any other stranded session resumes its marker and carried prompts; no other window touches them.
-- [ ] During the restart's exec, no other Anvil window takes its markers or carried prompts.
+- [ ] When the new binary crashes on start, the next chief host resumes the chief's and leads' markers, and the next host for any other stranded session's directory resumes its marker and carried prompts; no other process touches them.
+- [ ] During the restart's exec, no other Anvil process takes its markers or carried prompts.
 - [ ] A `task` call made during the drain starts its child after the restart, and the parent's transcript shows only its real result.
 - [ ] In a chain chief → lead → coder (foreground) → explorer (foreground) caught by the drain, the explorer runs once after the restart and its real result reaches the coder.
 - [ ] Three parallel `task` calls deferred in one step run concurrently after the restart.
@@ -117,11 +117,12 @@ sequenceDiagram
 - [ ] Queued prompts with attachments run in order after the restart.
 - [ ] A pending permission prompt at restart is asked again after it, without its PreToolUse hooks running a second time, and the tool's result lands against the original tool call.
 - [ ] A running shell job is listed in the restart prompt, killed at drain, and reported to its agent as ended by restart.
-- [ ] A new binary that fails preflight leaves the window running and unchanged.
+- [ ] A new binary that fails preflight leaves the host or window running and unchanged.
 - [ ] A resume that crashes the process three times is dropped with a notice, not retried forever.
 
 **Context Files:**
-- `plans/completed/design-2026-12-16-serve-contract.md`: the contract, `build_id`, the daemon this feeds.
+- `plans/design-2026-12-18-anvil-hosts.md`: the hosts this restart serves, built in the same PR.
+- `plans/completed/design-2026-12-16-serve-contract.md`: the contract and `build_id`.
 - `internal/ui/model/reload.go`, `internal/cmd/reload.go`, `internal/reload/`: today's restart.
 - `internal/agent/turn.go` (`StopWhen` conditions, cancellation wording, stop-turn results), `internal/agent/run_retry.go` (resumes), `internal/agent/injected_messages.go` (harness injections).
 - `internal/agent/task_tool.go`, `internal/agent/subagent_background.go` (`InterruptBackgroundTasks`, `AdoptBackgroundCalls`): task calls across a restart.
