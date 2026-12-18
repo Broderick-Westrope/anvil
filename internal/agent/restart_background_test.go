@@ -115,9 +115,8 @@ func TestAdoptionLeavesABackgroundCallItsRestartResumes(t *testing.T) {
 	require.NotContains(t, queuedResult(t, store, parent.ID).Text, "interrupted")
 }
 
-func TestABackgroundCallWithAMalformedIDIsNotContinued(t *testing.T) {
-	t.Parallel()
-	c, env, _, _ := newBackgroundRestartCoordinator(t)
+func malformedBackgroundCall(t *testing.T, c *coordinator, env fakeEnv) session.SubagentCall {
+	t.Helper()
 	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
 	require.NoError(t, err)
 	id := "not-a-task-call-id"
@@ -138,11 +137,53 @@ func TestABackgroundCallWithAMalformedIDIsNotContinued(t *testing.T) {
 	}))
 	call, err := env.sessions.GetSubagentCall(t.Context(), id)
 	require.NoError(t, err)
+	return call
+}
 
-	err = c.continueBackgroundCall(t.Context(), call, restart.Marker{})
+func TestABackgroundCallWithAMalformedIDIsNotContinued(t *testing.T) {
+	t.Parallel()
+	c, env, _, _ := newBackgroundRestartCoordinator(t)
+	call := malformedBackgroundCall(t, c, env)
 
-	require.ErrorContains(t, err, id)
+	err := c.continueBackgroundCall(t.Context(), call, restart.Marker{})
+
+	require.ErrorContains(t, err, call.ID)
 	require.Zero(t, c.background.count())
+}
+
+func TestABackgroundCallWhoseContinueFailsKeepsItsMarkerForTheNextStart(t *testing.T) {
+	t.Parallel()
+	c, env, restarts, _ := newBackgroundRestartCoordinator(t)
+	call := malformedBackgroundCall(t, c, env)
+	require.NoError(t, restarts.SaveMarker(t.Context(), restart.Marker{Owner: c.restarts.self, SessionID: call.SessionID, CallID: call.ID}))
+
+	err := c.ResumeAfterRestart(t.Context())
+
+	require.ErrorContains(t, err, call.ID)
+	markers, err := restarts.Markers(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	require.Len(t, markers, 1)
+	require.Equal(t, 1, markers[0].Attempts)
+	require.True(t, c.awaitsResume(t.Context(), call.ID), "adoption leaves the call for the next start")
+}
+
+func TestABackgroundCallWhoseContinueKeepsFailingIsLeftToAdoption(t *testing.T) {
+	t.Parallel()
+	c, env, restarts, _ := newBackgroundRestartCoordinator(t)
+	call := malformedBackgroundCall(t, c, env)
+	require.NoError(t, restarts.SaveMarker(t.Context(), restart.Marker{Owner: c.restarts.self, SessionID: call.SessionID, CallID: call.ID}))
+	markers, err := restarts.Markers(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	for range maxResumeAttempts {
+		_, err := restarts.Attempt(t.Context(), markers[0].ID)
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	markers, err = restarts.Markers(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	require.Empty(t, markers)
 }
 
 func TestABackgroundCallResumesWithTheCallsItsRestartDeferred(t *testing.T) {

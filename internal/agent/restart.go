@@ -500,31 +500,51 @@ func (c *coordinator) resumeMarker(ctx context.Context, m restart.Marker) error 
 
 func (c *coordinator) settleCallMarker(ctx context.Context, m restart.Marker) error {
 	call, err := c.sessions.GetSubagentCall(ctx, m.CallID)
-	if err == nil && !call.Background {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return c.restarts.store.DeleteMarker(ctx, m.ID)
+	case err != nil:
+		return fmt.Errorf("look up task call %s: %w", m.CallID, err)
+	case !call.Background:
 		return nil
+	case call.State != session.SubagentCallRunning:
+		return c.restarts.store.DeleteMarker(ctx, m.ID)
 	}
-	if err == nil && call.State == session.SubagentCallRunning && c.holdsCall(ctx, call) {
-		if err := c.continueBackgroundCall(ctx, call, m); err != nil {
-			slog.Warn("Failed to continue a background task call a restart stopped; it ends interrupted", "call", call.ID, "error", err)
-		}
+	held, err := c.holdsCall(ctx, call)
+	if err != nil {
+		return err
+	}
+	if !held {
+		return c.restarts.store.DeleteMarker(ctx, m.ID)
+	}
+	attempts, err := c.restarts.store.Attempt(ctx, m.ID)
+	if err != nil {
+		return err
+	}
+	if attempts > maxResumeAttempts {
+		slog.Warn("Gave up continuing a background task call a restart stopped; it ends interrupted", "call", call.ID)
+		return c.restarts.store.DeleteMarker(ctx, m.ID)
+	}
+	if err := c.continueBackgroundCall(ctx, call, m); err != nil {
+		return fmt.Errorf("continue background task call %s: %w", call.ID, err)
 	}
 	return c.restarts.store.DeleteMarker(ctx, m.ID)
 }
 
-func (c *coordinator) holdsCall(ctx context.Context, call session.SubagentCall) bool {
+func (c *coordinator) holdsCall(ctx context.Context, call session.SubagentCall) (bool, error) {
 	if call.InstanceID == c.instanceID {
-		return true
+		return true, nil
 	}
 	if !jobstore.InstanceDead(call.InstanceID, call.Pid, call.InstanceStartToken, jobstore.HeartbeatUnknown, c.instanceID) {
-		return false
+		return false, nil
 	}
 	won, err := c.sessions.TakeOverBackgroundSubagentCall(ctx, call.ID, call.InstanceID, session.SubagentCall{
 		InstanceID: c.instanceID, Pid: os.Getpid(), InstanceStartToken: jobstore.SelfStartToken,
 	})
 	if err != nil {
-		slog.Warn("Failed to take over a background task call an exited process left", "call", call.ID, "error", err)
+		return false, fmt.Errorf("take over background task call %s: %w", call.ID, err)
 	}
-	return won
+	return won, nil
 }
 
 func (c *coordinator) resumeSubmission(m restart.Marker) submission {
