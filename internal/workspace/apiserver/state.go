@@ -106,6 +106,7 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 func (s *Server) forgetClient(client string) {
 	s.app.ForgetClient(client)
 	s.pokeLive()
+	s.prompts.poke()
 }
 
 type presenceParams struct {
@@ -130,6 +131,7 @@ func (s *Server) clientPresence(_ context.Context, call *callContext, p presence
 		HerdrTab: p.HerdrTab, HerdrPane: p.HerdrPane,
 	})
 	s.pokeLive()
+	s.prompts.poke()
 	return empty{}, nil
 }
 

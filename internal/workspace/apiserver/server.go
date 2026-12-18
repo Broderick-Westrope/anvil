@@ -52,6 +52,7 @@ type Server struct {
 	changes     *leadChanges
 	creators    creators
 	holds       holds
+	prompts     *prompts
 	// liveChanged says liveSessions may have changed; capacity 1,
 	// non-blocking sends.
 	liveChanged chan struct{}
@@ -89,7 +90,9 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 	ws.Store().OnChange(func() { s.derived.pokeConfig() })
 	s.rec.onBusy = s.turns.setBusy
 	s.rec.onPrompts = s.pokeLive
-	s.rec.audience = s.audienceOfRoot
+	s.prompts = newPrompts(s)
+	s.rec.publishPrompt = s.prompts.publish
+	s.rec.promptResolved = s.prompts.resolve
 	s.rec.attach(s.app)
 	s.observeState()
 	s.observeLiveSessions()
@@ -107,6 +110,7 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 	maps.Copy(s.methods, s.reviewMethods())
 	go s.janitor(5 * time.Second)
 	go s.derived.run(derivedSweep)
+	go s.prompts.run()
 	return s
 }
 

@@ -487,6 +487,18 @@ func (w *AppWorkspace) PermissionPending() (permission.PendingPermission, bool) 
 	return w.app.Permissions.PendingRequest()
 }
 
+// PermissionsPending returns every prompt waiting for a person, oldest
+// first.
+func (w *AppWorkspace) PermissionsPending() []permission.PendingPermission {
+	if l, ok := w.app.Permissions.(permission.PendingLister); ok {
+		return l.PendingRequests()
+	}
+	if p, ok := w.PermissionPending(); ok {
+		return []permission.PendingPermission{p}
+	}
+	return nil
+}
+
 func (w *AppWorkspace) PermissionYoloLevel() config.YoloLevel {
 	return w.app.Permissions.YoloLevel()
 }

@@ -85,3 +85,23 @@ func TestAPromptIsAddressedToTheClientsViewingItsSessionTree(t *testing.T) {
 
 	require.Equal(t, api.Audience{ClientIDs: []string{"a"}}, nextPrompt(t, events).Audience)
 }
+
+func TestAPresenceChangeReaddressesOpenPrompts(t *testing.T) {
+	h := start(t, false)
+	root, err := h.f.Sessions.Create(h.f.Context, "root", "/tmp")
+	require.NoError(t, err)
+	a := h.client("a")
+	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
+	promptIn(h, root.ID, "call-root")
+	opened := nextPrompt(t, events)
+	require.Equal(t, api.Audience{All: true}, opened.Audience)
+
+	view(t, a, root.ID, true)
+	readdressed := nextPrompt(t, events)
+	require.Equal(t, opened.ID, readdressed.ID)
+	require.Equal(t, "echo call-root", readdressed.Input, "a readdressed prompt carries the whole prompt")
+	require.Equal(t, api.Audience{ClientIDs: []string{"a"}}, readdressed.Audience)
+
+	view(t, a, root.ID, false)
+	require.Equal(t, api.Audience{All: true}, nextPrompt(t, events).Audience)
+}

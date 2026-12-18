@@ -40,8 +40,10 @@ type recorder struct {
 	// onPrompts hears each permission prompt open or resolve, after
 	// PermissionPending shows it.
 	onPrompts func()
-	// audience addresses a prompt to the clients that should answer it.
-	audience func(root string) api.Audience
+	// publishPrompt, when set, records a prompt or an update to one in
+	// place of recordPrompt, and promptResolved hears its answer.
+	publishPrompt  func(typ string, req api.PermissionRequest)
+	promptResolved func(requestID string)
 
 	mu       sync.Mutex
 	messages map[string]messageMemo
@@ -265,15 +267,27 @@ func memoOf(msg message.Message) messageMemo {
 
 func (r *recorder) permission(ev pubsub.Event[permission.PermissionRequest]) {
 	data := apiconv.PermissionRequest(ev.Payload)
-	if r.audience != nil {
-		data.Audience = r.audience(cmp.Or(data.RootSessionID, data.SessionID))
-	}
+	typ := api.EventPermissionReviewed
 	if ev.Type == pubsub.CreatedEvent {
-		r.record(api.EventPermissionRequested, api.ClassOrdered, api.ScopeGlobal, "permission:"+ev.Payload.ID, data)
-		r.promptsChanged()
-		return
+		typ = api.EventPermissionRequested
 	}
-	r.record(api.EventPermissionReviewed, api.ClassState, api.ScopeGlobal, "permission:"+ev.Payload.ID, data)
+	if r.publishPrompt != nil {
+		r.publishPrompt(typ, data)
+	} else {
+		r.recordPrompt(typ, data)
+	}
+	if typ == api.EventPermissionRequested {
+		r.promptsChanged()
+	}
+}
+
+// recordPrompt records a prompt opening, or a later state of it.
+func (r *recorder) recordPrompt(typ string, req api.PermissionRequest) {
+	class := api.ClassState
+	if typ == api.EventPermissionRequested {
+		class = api.ClassOrdered
+	}
+	r.record(typ, class, api.ScopeGlobal, "permission:"+req.ID, req)
 }
 
 func (r *recorder) permissionNotification(ev pubsub.Event[permission.PermissionNotification]) {
@@ -292,6 +306,9 @@ func (r *recorder) permissionNotification(ev pubsub.Event[permission.PermissionN
 	}
 	if n.RequestID != "" {
 		resolved.Client = cmp.Or(n.Client, app.LocalClientID)
+		if r.promptResolved != nil {
+			r.promptResolved(n.RequestID)
+		}
 	}
 	r.record(api.EventPermissionResolved, api.ClassOrdered, api.ScopeGlobal, "", resolved)
 	r.promptsChanged()
