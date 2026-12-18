@@ -26,6 +26,9 @@ func (app *App) coordinatorOptions() []agent.CoordinatorOption {
 	opts := []agent.CoordinatorOption{
 		agent.WithSecrets(app.secrets), agent.WithNetworkWait(app.jobWaker.enabled.Load), agent.WithHerdrTab(app.HerdrTab),
 	}
+	if check := app.config.Overrides().DirCheck; check != nil {
+		opts = append(opts, agent.WithDirCheck(check))
+	}
 	if app.jobs != nil {
 		self := jobstore.Runner{InstanceID: app.jobs.store.InstanceID(), PID: os.Getpid(), StartToken: jobstore.SelfStartToken}
 		opts = append(opts,

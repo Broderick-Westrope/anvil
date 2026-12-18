@@ -62,6 +62,9 @@ type RuntimeOverrides struct {
 	// (`anvil --chief`): the session marked as the chief of staff. Empty
 	// in every other process.
 	ChiefSessionID string
+	// DirCheck is set in a host: it fails once the host's working
+	// directory is removed or replaced. Nil in every other process.
+	DirCheck func() error
 	// Models records the model choices made in this instance, whether
 	// persisted or not. They are reapplied after a config reload so that a
 	// selection made here always outranks whatever the shared config file

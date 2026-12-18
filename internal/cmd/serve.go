@@ -62,7 +62,18 @@ chief session's directory.`,
 		}
 		defer hosts.RemoveEndpoint(runDir, key)
 
-		ws, cleanup, err := setupLocalWorkspace(cmd, false, claim.chiefSessionID)
+		dirGone := make(chan struct{}, 1)
+		checkDir := func() error {
+			err := hosts.CheckDir(dir, dirID)
+			if err != nil {
+				select {
+				case dirGone <- struct{}{}:
+				default:
+				}
+			}
+			return err
+		}
+		ws, cleanup, err := setupLocalWorkspace(cmd, localSetup{chiefSessionID: claim.chiefSessionID, dirCheck: checkDir})
 		if err != nil {
 			return err
 		}
@@ -104,7 +115,7 @@ chief session's directory.`,
 			watched <- hosts.Watch{
 				Ticks:    ticker.C,
 				Idle:     func() bool { return srv.Clients() == 0 && !a.HasWork(ctx) },
-				CheckDir: func() error { return hosts.CheckDir(dir, dirID) },
+				CheckDir: checkDir,
 			}.Run(ctx)
 		}()
 		var reason hosts.StopReason
@@ -114,6 +125,8 @@ chief session's directory.`,
 		case <-asked:
 			reason = hosts.StopAsked
 		case reason = <-watched:
+		case <-dirGone:
+			reason = hosts.StopDirGone
 		case <-cmd.Context().Done():
 			reason = hosts.StopSignal
 		}

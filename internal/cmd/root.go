@@ -321,7 +321,7 @@ func setupWorkspaceWithProgressBar(cmd *cobra.Command, chiefSessionID string) (w
 		_, _ = fmt.Fprintf(os.Stderr, ansi.SetIndeterminateProgressBar)
 	}
 
-	ws, cleanup, err := setupLocalWorkspace(cmd, false, chiefSessionID)
+	ws, cleanup, err := setupLocalWorkspace(cmd, localSetup{chiefSessionID: chiefSessionID})
 
 	if showProgress {
 		_, _ = fmt.Fprintf(os.Stderr, ansi.ResetProgressBar)
@@ -348,7 +348,15 @@ func resolveYoloLevel(cmd *cobra.Command, cfg *config.Config) (config.YoloLevel,
 // setupLocalWorkspace creates an in-process app.App and wraps it in an
 // AppWorkspace. chiefSessionID is set when this process holds the chief
 // lease.
-func setupLocalWorkspace(cmd *cobra.Command, headless bool, chiefSessionID string) (workspace.Workspace, func(), error) {
+// localSetup is what sets a local workspace apart: a headless run, the
+// chief, or a host, which checks its directory.
+type localSetup struct {
+	headless       bool
+	chiefSessionID string
+	dirCheck       func() error
+}
+
+func setupLocalWorkspace(cmd *cobra.Command, setup localSetup) (workspace.Workspace, func(), error) {
 	debug, _ := cmd.Flags().GetBool("debug")
 	dataDir, _ := cmd.Flags().GetString("data-dir")
 	ctx := cmd.Context()
@@ -369,8 +377,9 @@ func setupLocalWorkspace(cmd *cobra.Command, headless bool, chiefSessionID strin
 		return nil, nil, err
 	}
 	store.Overrides().YoloLevel = yoloLevel
-	store.Overrides().Headless = headless
-	store.Overrides().ChiefSessionID = chiefSessionID
+	store.Overrides().Headless = setup.headless
+	store.Overrides().ChiefSessionID = setup.chiefSessionID
+	store.Overrides().DirCheck = setup.dirCheck
 
 	if err := os.MkdirAll(cfg.Options.ProjectDirectory, 0o700); err != nil {
 		return nil, nil, fmt.Errorf("failed to create data directory: %q %w", cfg.Options.ProjectDirectory, err)

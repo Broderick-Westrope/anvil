@@ -90,7 +90,7 @@ anvil run --reasoning-effort high "Review this design"
 			return fmt.Errorf("no prompt provided")
 		}
 
-		ws, cleanup, err := setupLocalWorkspace(cmd, true, "")
+		ws, cleanup, err := setupLocalWorkspace(cmd, localSetup{headless: true})
 		if err != nil {
 			return err
 		}
