@@ -9,6 +9,7 @@ import (
 const (
 	memoryReleaseAfter = 10 * time.Second
 	memoryReleaseEvery = 2 * time.Minute
+	attachedGCPercent  = 50
 )
 
 // releaseIdleMemory hands the Go heap's idle pages back to the OS once

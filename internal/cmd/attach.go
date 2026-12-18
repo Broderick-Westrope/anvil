@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"runtime/debug"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -61,6 +62,7 @@ type attachedRun struct {
 // instance's directory, since the file picker and completions read the
 // process's own.
 func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
+	debug.SetGCPercent(attachedGCPercent)
 	ctx := cmd.Context()
 	if err := os.Chdir(ep.WorkingDir); err != nil {
 		return fmt.Errorf("change to the host's directory: %w", err)

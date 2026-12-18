@@ -79,6 +79,7 @@ chief session's directory.`,
 			return err
 		}
 		slog.Info("Serving as the host", "dir", dir, "key", key, "socket", l.Endpoint.Socket)
+		releaseIdleMemory(ctx)
 		<-ctx.Done()
 		slog.Info("Stopping the host", "dir", dir)
 		return l.Close()

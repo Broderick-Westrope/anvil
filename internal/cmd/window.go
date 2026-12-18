@@ -54,6 +54,7 @@ func (w *window) run(ctx context.Context, model *ui.UI, start func(*tea.Program)
 		tea.WithFilter(inputFilter.Filter),
 	)
 	start(program)
+	releaseIdleMemory(ctx)
 	finalModel, err := program.Run()
 	if err != nil {
 		slog.Error("TUI run error", "error", err)
