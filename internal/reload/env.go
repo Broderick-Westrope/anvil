@@ -5,6 +5,7 @@ package reload
 import (
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -12,6 +13,34 @@ import (
 // EnvHandoff names the variable through which a reloading process passes
 // the handoff file path to its replacement.
 const EnvHandoff = "ANVIL_RELOAD_HANDOFF"
+
+// The variables through which a restarting host passes its instance ID
+// and host lock to the process its exec starts.
+const (
+	EnvInstanceID = "ANVIL_RELOAD_INSTANCE_ID"
+	EnvLockFD     = "ANVIL_RELOAD_LOCK_FD"
+)
+
+// Passed is what a restart passes across its exec: the instance ID the
+// new process carries on as, and the descriptor of the host lock it
+// keeps holding. LockFD is 0 when no lock was passed.
+type Passed struct {
+	InstanceID string
+	LockFD     int
+}
+
+// PassEnv returns the environment entries that pass p.
+func PassEnv(p Passed) []string {
+	return []string{EnvInstanceID + "=" + p.InstanceID, EnvLockFD + "=" + strconv.Itoa(p.LockFD)}
+}
+
+// StartupPassed returns what a restart passed to this process, captured
+// by CaptureStartup; the zero Passed when it wasn't started by one.
+func StartupPassed() Passed {
+	startupMu.RLock()
+	defer startupMu.RUnlock()
+	return startupPassed
+}
 
 // Package init order note. CaptureStartup runs first thing in main, but
 // every package init (and package-level var initialiser) still runs before
@@ -37,35 +66,47 @@ var (
 	startupMu      sync.RWMutex
 	startupEnv     []string
 	startupHandoff string
+	startupPassed  Passed
 	startupDone    bool
 )
 
 // CaptureStartup records the inherited environment and removes the
-// handoff variable from the process, keeping its value for
-// StartupHandoffPath.
+// variables a reload passes from the process, keeping their values for
+// StartupHandoffPath and StartupPassed.
 func CaptureStartup() {
 	env := os.Environ()
 	handoff := os.Getenv(EnvHandoff)
+	passed := Passed{InstanceID: os.Getenv(EnvInstanceID)}
+	passed.LockFD, _ = strconv.Atoi(os.Getenv(EnvLockFD))
+	if passed.InstanceID == "" {
+		passed = Passed{}
+	}
 
 	startupMu.Lock()
-	startupEnv = withoutHandoff(env)
+	startupEnv = withoutPassed(env)
 	startupHandoff = handoff
+	startupPassed = passed
 	startupDone = true
 	startupMu.Unlock()
 
 	// Children (MCP servers, jobs) inherit from StartupEnv or the live
-	// environment; neither should carry the handoff path.
-	_ = os.Unsetenv(EnvHandoff)
+	// environment; neither should carry what a reload passed.
+	for _, name := range passedVars {
+		_ = os.Unsetenv(name)
+	}
 }
 
+// passedVars are the variables a reload passes to its replacement.
+var passedVars = []string{EnvHandoff, EnvInstanceID, EnvLockFD}
+
 // StartupEnv returns the environment captured by CaptureStartup, without
-// EnvHandoff. Before CaptureStartup runs it falls back to the current
-// environment, still without EnvHandoff.
+// the variables a reload passes. Before CaptureStartup runs it falls back
+// to the current environment, still without them.
 func StartupEnv() []string {
 	startupMu.RLock()
 	defer startupMu.RUnlock()
 	if !startupDone {
-		return withoutHandoff(os.Environ())
+		return withoutPassed(os.Environ())
 	}
 	return slices.Clone(startupEnv)
 }
@@ -78,11 +119,11 @@ func StartupHandoffPath() string {
 	return startupHandoff
 }
 
-func withoutHandoff(env []string) []string {
-	prefix := EnvHandoff + "="
+func withoutPassed(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
-		if strings.HasPrefix(kv, prefix) {
+		name, _, _ := strings.Cut(kv, "=")
+		if slices.Contains(passedVars, name) {
 			continue
 		}
 		out = append(out, kv)

@@ -2,6 +2,7 @@ package reload
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -11,7 +12,7 @@ func resetStartup(t *testing.T) {
 	t.Helper()
 	reset := func() {
 		startupMu.Lock()
-		startupEnv, startupHandoff, startupDone = nil, "", false
+		startupEnv, startupHandoff, startupPassed, startupDone = nil, "", Passed{}, false
 		startupMu.Unlock()
 	}
 	reset()
@@ -57,4 +58,32 @@ func TestStartupEnvReturnsCopy(t *testing.T) {
 	require.NotEmpty(t, env)
 	env[0] = "MUTATED=1"
 	require.NotEqual(t, "MUTATED=1", StartupEnv()[0])
+}
+
+func TestCaptureStartupTakesWhatARestartPassed(t *testing.T) {
+	resetStartup(t)
+	for _, kv := range PassEnv(Passed{InstanceID: "feedbeef", LockFD: 7}) {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
+
+	CaptureStartup()
+
+	require.Equal(t, Passed{InstanceID: "feedbeef", LockFD: 7}, StartupPassed())
+	for _, name := range []string{EnvInstanceID, EnvLockFD} {
+		_, set := os.LookupEnv(name)
+		require.False(t, set, "%s is unset so no child inherits it", name)
+		for _, kv := range StartupEnv() {
+			require.NotContains(t, kv, name+"=")
+		}
+	}
+}
+
+func TestCaptureStartupWithoutARestartPassesNothing(t *testing.T) {
+	resetStartup(t)
+	t.Setenv(EnvLockFD, "not a number")
+
+	CaptureStartup()
+
+	require.Equal(t, Passed{}, StartupPassed())
 }
