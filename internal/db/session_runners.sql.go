@@ -78,6 +78,36 @@ func (q *Queries) InsertSessionRunner(ctx context.Context, arg InsertSessionRunn
 	return result.RowsAffected()
 }
 
+const listInstanceSessionRunners = `-- name: ListInstanceSessionRunners :many
+SELECT session_id
+FROM session_runners
+WHERE instance_id = ?
+ORDER BY session_id
+`
+
+func (q *Queries) ListInstanceSessionRunners(ctx context.Context, instanceID string) ([]string, error) {
+	rows, err := q.query(ctx, q.listInstanceSessionRunnersStmt, listInstanceSessionRunners, instanceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var session_id string
+		if err := rows.Scan(&session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, session_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const takeOverSessionRunner = `-- name: TakeOverSessionRunner :execrows
 UPDATE session_runners
 SET

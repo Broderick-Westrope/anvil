@@ -98,3 +98,14 @@ func (r *SessionRunners) Release(ctx context.Context, sessionID string) error {
 	}
 	return nil
 }
+
+// Held lists, sorted, the sessions this instance claims in the database,
+// such as those a process claimed before a restart's exec, which carries
+// its instance ID over.
+func (r *SessionRunners) Held(ctx context.Context) ([]string, error) {
+	held, err := r.q.ListInstanceSessionRunners(ctx, r.self.InstanceID)
+	if err != nil {
+		return nil, fmt.Errorf("list sessions claimed by %s: %w", r.self.InstanceID, err)
+	}
+	return held, nil
+}

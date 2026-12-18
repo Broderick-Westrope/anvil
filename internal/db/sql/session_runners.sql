@@ -30,3 +30,9 @@ WHERE session_id = sqlc.arg(session_id)
 -- name: DeleteSessionRunner :exec
 DELETE FROM session_runners
 WHERE session_id = ? AND instance_id = ?;
+
+-- name: ListInstanceSessionRunners :many
+SELECT session_id
+FROM session_runners
+WHERE instance_id = ?
+ORDER BY session_id;

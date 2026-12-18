@@ -86,6 +86,7 @@ type Querier interface {
 	ListChiefLeads(ctx context.Context, arg ListChiefLeadsParams) ([]ListChiefLeadsRow, error)
 	ListCloseBlockers(ctx context.Context, arg ListCloseBlockersParams) ([]int64, error)
 	ListInFlightAnswers(ctx context.Context, chiefSessionID string) ([]ListInFlightAnswersRow, error)
+	ListInstanceSessionRunners(ctx context.Context, instanceID string) ([]string, error)
 	ListMessagesBySession(ctx context.Context, sessionID string) ([]Message, error)
 	ListMessagesBySessionAndType(ctx context.Context, arg ListMessagesBySessionAndTypeParams) ([]Message, error)
 	ListNewestMessagesBySession(ctx context.Context, arg ListNewestMessagesBySessionParams) ([]ListNewestMessagesBySessionRow, error)

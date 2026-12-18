@@ -261,8 +261,10 @@ func TestAResumeDueToCompactCompactsFirst(t *testing.T) {
 	_, err := f.Coordinator.Run(f.Context, sessionID, "earlier prompt")
 	require.NoError(t, err)
 	f.Provider.Enqueue(branchfixture.Response{Text: "the summary"}, branchfixture.Response{Text: "continued"})
+	sess, err := f.Sessions.Get(f.Context, sessionID)
+	require.NoError(t, err)
 	require.NoError(t, restart.NewStore(f.Queries).SaveMarker(f.Context, restart.Marker{
-		Owner: restartSelf(), SessionID: sessionID, TurnID: "e0.t1", LastStepFinished: true, DueToCompact: true,
+		Owner: restartSelf(), SessionID: sessionID, TurnID: "e0.t1", LeafMessageID: sess.LeafMessageID, LastStepFinished: true, DueToCompact: true,
 	}))
 
 	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))

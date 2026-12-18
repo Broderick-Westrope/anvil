@@ -314,14 +314,18 @@ func (c *coordinator) carryGrants(ctx context.Context) error {
 // its session's prompts, which queue behind it.
 func (c *coordinator) ResumeAfterRestart(ctx context.Context) error {
 	c.drains.reset()
+	keepErr := c.admission.keepAllClaims(ctx)
+	// Released once the resume pass has admitted or queued its work, so a
+	// session waiting for it is never left unclaimed.
+	defer c.admission.releaseKept()
 	c.admission.endDrain()
 	if deferrer, ok := c.permissions.(permission.Deferrer); ok {
 		deferrer.ResumePrompts()
 	}
 	if c.restarts == nil {
-		return nil
+		return keepErr
 	}
-	return errors.Join(c.restoreGrants(ctx), c.restoreSteers(ctx), c.resumeMarkers(ctx), c.restorePrompts(ctx))
+	return errors.Join(keepErr, c.restoreGrants(ctx), c.restoreSteers(ctx), c.resumeMarkers(ctx), c.restorePrompts(ctx))
 }
 
 func (c *coordinator) restoreGrants(ctx context.Context) error {
@@ -415,6 +419,10 @@ func (c *coordinator) resumeMarker(ctx context.Context, m restart.Marker) error 
 	sess, err := c.sessions.Get(ctx, m.SessionID)
 	if err != nil || sess.ParentSessionID != "" {
 		// The session is gone, or isn't one a process resumes on its own.
+		return c.restarts.store.DeleteMarker(ctx, m.ID)
+	}
+	if sess.LeafMessageID != m.LeafMessageID {
+		c.publishRunFailed(ctx, m.SessionID, errors.New("the conversation moved on while Anvil restarted, so the turn it stopped won't resume; send a message to carry on"))
 		return c.restarts.store.DeleteMarker(ctx, m.ID)
 	}
 	if _, err := c.admission.submitDetached(c.lifetime, m.SessionID, c.resumeSubmission(m)); err != nil {
@@ -539,6 +547,7 @@ func (c *coordinator) AbandonRestart(ctx context.Context, why string) error {
 	for _, sessionID := range slices.Compact(dropped) {
 		c.publishRunFailed(ctx, sessionID, fmt.Errorf("%s, so the turn or prompt Anvil stopped won't resume", why))
 	}
+	c.admission.releaseKept()
 	return errors.Join(errs...)
 }
 

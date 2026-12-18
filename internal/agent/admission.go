@@ -211,6 +211,10 @@ type admission struct {
 	// work or wake starts, and running turns stop after their step. It's
 	// written under mu, and turns read it without.
 	draining atomic.Bool
+	// keepClaims, guarded by mu, keeps every claim while a restart's drain
+	// or resume runs: a drained session has no run or queue here, but a
+	// marker or carried prompt only this instance resumes.
+	keepClaims bool
 }
 
 // admissionNote is a change for flushNotes: a turn event when turn is
@@ -465,8 +469,12 @@ func (a *admission) releaseIdle() {
 }
 
 // idleClaimsLocked returns, sorted, the claimed sessions with no run, no
-// queued work and no submission on its way. The caller holds a.mu.
+// queued work and no submission on its way, none while claims are kept.
+// The caller holds a.mu.
 func (a *admission) idleClaimsLocked() []string {
+	if a.keepClaims {
+		return nil
+	}
 	var idle []string
 	for id := range a.claimed {
 		if a.owners[id] == nil && len(a.queues[id]) == 0 && a.claiming[id] == 0 {
@@ -1113,4 +1121,36 @@ func (a *admission) cancelAll() {
 		case <-tick.C:
 		}
 	}
+}
+
+// keepAllClaims keeps every claim until releaseKept, adopting first the
+// claims this instance holds in the database but not here, as a process a
+// restart exec'd does, since its instance ID carries over.
+func (a *admission) keepAllClaims(ctx context.Context) error {
+	a.mu.Lock()
+	a.keepClaims = true
+	a.mu.Unlock()
+	if a.runners == nil {
+		return nil
+	}
+	held, err := a.runners.Held(ctx)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	for _, id := range held {
+		a.claimed[id] = true
+	}
+	a.mu.Unlock()
+	a.tellClaims()
+	return nil
+}
+
+// releaseKept stops keeping claims and releases those of sessions left
+// idle.
+func (a *admission) releaseKept() {
+	a.mu.Lock()
+	a.keepClaims = false
+	a.mu.Unlock()
+	a.releaseIdle()
 }

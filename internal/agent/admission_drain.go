@@ -22,6 +22,7 @@ func (a *admission) startDrain() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.draining.Store(true)
+	a.keepClaims = true
 }
 
 // endDrain clears the drain flag and starts the work queued on idle

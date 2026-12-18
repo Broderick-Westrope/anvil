@@ -139,3 +139,22 @@ func TestReleaseLeavesAnotherProcessesClaim(t *testing.T) {
 	require.False(t, ok)
 	require.Equal(t, holder, got)
 }
+
+func TestHeldListsTheSessionsThisInstanceClaims(t *testing.T) {
+	t.Parallel()
+	q := newRunnerQueries(t)
+	mine := jobstore.NewSessionRunners(q, self("me"))
+	for _, id := range []string{"s2", "s1"} {
+		_, ok, err := mine.Claim(t.Context(), id)
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+	_, ok, err := jobstore.NewSessionRunners(q, liveOther(t)).Claim(t.Context(), "s3")
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	held, err := mine.Held(t.Context())
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"s1", "s2"}, held)
+}

@@ -13,6 +13,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/restart"
@@ -282,5 +283,34 @@ func TestAbandoningARestartDropsItsMarkersAndPromptsWithANoticeToEachSession(t *
 	case ev := <-events:
 		t.Fatalf("one notice per session, got another: %+v", ev.Payload)
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestAMarkerWhoseSessionMovedOnIsDroppedWithANotice(t *testing.T) {
+	t.Parallel()
+	c, env, events, store := newRestartCoordinator(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		t.Error("a marker for a conversation that moved on was resumed")
+		return nil, nil
+	}))
+	msg, err := env.messages.Create(t.Context(), sess.ID, message.CreateMessageParams{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "something else"}}})
+	require.NoError(t, err)
+	require.NoError(t, env.sessions.MoveLeaf(t.Context(), sess.ID, msg.ID))
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: c.restarts.self, SessionID: sess.ID, TurnID: "e1.t1", LeafMessageID: "the-leaf-at-the-stop"}))
+
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	markers, err := store.Markers(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	require.Empty(t, markers)
+	select {
+	case ev := <-events:
+		require.Equal(t, notify.TypeRunFailed, ev.Payload.Type)
+		require.Equal(t, sess.ID, ev.Payload.SessionID)
+		require.Contains(t, ev.Payload.Error, "moved on")
+	case <-time.After(time.Second):
+		t.Fatal("the dropped resume was never reported")
 	}
 }
