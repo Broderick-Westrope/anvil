@@ -36,7 +36,10 @@ type hostSpawn struct {
 
 // hostEnvDrop lists the variables a host must not inherit from the client
 // that starts it: the client's herdr pane, and state meant for one process.
-var hostEnvDrop = []string{"HERDR_", "ANVIL_RELOAD_", "ANVIL_ROOT_SESSION_ID=", "ANVIL_STANDALONE="}
+var hostEnvDrop = []string{
+	"HERDR_", "ANVIL_RELOAD_", "ANVIL_ROOT_SESSION_ID=", "ANVIL_STANDALONE=",
+	"TMUX_PANE=", "WEZTERM_PANE=", "KITTY_WINDOW_ID=", "ITERM_SESSION_ID=", "TERM_SESSION_ID=",
+}
 
 // hostCommand builds the `anvil serve` command a client starts.
 func hostCommand(spawn hostSpawn) *exec.Cmd {

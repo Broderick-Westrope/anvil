@@ -19,6 +19,11 @@ func TestAHostStartsWithTheClientEnvironmentMinusPaneAndRunState(t *testing.T) {
 		"ANVIL_ROOT_SESSION_ID=abc",
 		"ANVIL_STANDALONE=1",
 		"ANVIL_GLOBAL_DATA=/sandbox/data",
+		"TMUX_PANE=%3",
+		"WEZTERM_PANE=4",
+		"KITTY_WINDOW_ID=5",
+		"ITERM_SESSION_ID=w0t0p0",
+		"TERM_SESSION_ID=abc",
 	}
 
 	c := hostCommand(hostSpawn{executable: "/bin/anvil", dir: "/work/repo", environ: environ})
