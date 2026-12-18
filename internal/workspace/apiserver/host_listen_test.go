@@ -95,3 +95,16 @@ func TestAFallbackSocketDirThatIsAFileIsRefused(t *testing.T) {
 	_, err := s.ListenHost(dataDir, apiserver.HostOptions{Key: "k1"})
 	require.ErrorContains(t, err, "isn't a directory")
 }
+
+func TestAFallbackSocketDirThatCantBeMadeSaysSo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix sockets")
+	}
+	dataDir, _ := longDataDir(t)
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	f := branchfixture.New(t)
+	s := apiserver.New(f.Context, f.Workspace, "test-build")
+
+	_, err := s.ListenHost(dataDir, apiserver.HostOptions{Key: "k1"})
+	require.ErrorContains(t, err, "create socket dir")
+}

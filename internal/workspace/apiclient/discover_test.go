@@ -78,7 +78,7 @@ func TestDiscoverPrefersThePlainHostToAChiefHostInTheSameDirectory(t *testing.T)
 	t.Parallel()
 	r := newRunDir(t)
 	dir := repo(t)
-	r.host(api.Endpoint{Key: hosts.ChiefKey, PID: notAnAncestor, Socket: "chief", WorkingDir: dir, ChiefSessionIDs: []string{"c"}})
+	r.host(api.Endpoint{Key: hosts.ChiefKey, PID: notAnAncestor, Socket: "chief", WorkingDir: dir, Executable: r.exe, ChiefSessionIDs: []string{"c"}})
 	r.host(api.Endpoint{Key: "plain", PID: notAnAncestor, Socket: "plain", WorkingDir: dir, Executable: r.exe})
 
 	ep, err := apiclient.Discover(r.dataDir, 0, dir)
