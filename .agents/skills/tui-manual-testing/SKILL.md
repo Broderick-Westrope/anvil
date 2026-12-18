@@ -41,8 +41,15 @@ the global database and `ScopeGlobal` config writes — the `--data-dir`
 flag alone only moves logs, so omitting the env var silently leaks
 session and config writes into the real `~/.local/share/anvil/`.
 
+The printed env runs the TUI standalone (`ANVIL_STANDALONE=1`), in one
+process. To test host behaviour (a window attached to `anvil serve`,
+several windows on one host, restarts), pass `--hosts`: the env then omits
+`ANVIL_STANDALONE`, and the window starts a host keyed to the sandbox's
+`ANVIL_GLOBAL_DATA`. Never point a test window at the user's real global
+data, or it attaches to their real hosts.
+
 Pass `--reset` to wipe the sandbox between runs when session state
-matters. Pass `--clean` when finished.
+matters. Pass `--clean` when finished. Both stop the sandbox's hosts first.
 
 ### 2. Spawn the session
 
@@ -50,7 +57,7 @@ Use `create_session` with the values the script printed:
 
 - `command`: `/tmp/anvil-tui-test`
 - `args`: `["--cwd", "<repo root>", "--data-dir", "/tmp/anvil-tui-sandbox/data"]`
-- `env`: `{"ANVIL_GLOBAL_CONFIG": "/tmp/anvil-tui-sandbox/config", "ANVIL_GLOBAL_DATA": "/tmp/anvil-tui-sandbox/global-data", "TERM": "xterm-256color"}`
+- `env`: `{"ANVIL_GLOBAL_CONFIG": "/tmp/anvil-tui-sandbox/config", "ANVIL_GLOBAL_DATA": "/tmp/anvil-tui-sandbox/global-data", "TERM": "xterm-256color", "ANVIL_STANDALONE": "1"}` (without `ANVIL_STANDALONE` under `--hosts`)
 - `cols`/`rows`: pick deliberately. Anvil's layout is responsive, so test
   the width the bug involves. 100x30 is a reasonable default; go to 60x20
   to exercise narrow-terminal paths and 200x50 for wide ones.
@@ -78,7 +85,9 @@ Read the screen again after each interaction.
 
 `close_session` when done, then `scripts/tui-test.sh --clean`. Leaving
 sessions alive holds a PTY and an Anvil process; the server's idle
-timeout will eventually reap them, but do not rely on it.
+timeout will eventually reap them, but do not rely on it. Under `--hosts`
+the host outlives the window for 15 idle minutes, so `--clean` is what
+stops it.
 
 ## Gotchas
 

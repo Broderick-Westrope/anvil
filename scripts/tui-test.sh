@@ -1,28 +1,67 @@
 #!/usr/bin/env bash
 # Build Anvil and print the launch command for driving the TUI in a
 # throwaway sandbox, so manual testing never touches the real config,
-# session database, or project state.
+# session database, project state or hosts.
 #
 # Usage:
-#   scripts/tui-test.sh            # build + print launch details
-#   scripts/tui-test.sh --reset    # also wipe the sandbox first
-#   scripts/tui-test.sh --clean    # remove the binary and sandbox, then exit
+#   scripts/tui-test.sh            # build + print launch details (standalone)
+#   scripts/tui-test.sh --hosts    # launch as a host client instead
+#   scripts/tui-test.sh --reset    # also stop sandbox hosts and wipe the sandbox
+#   scripts/tui-test.sh --clean    # stop sandbox hosts, remove the binary and sandbox, then exit
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BINARY="${ANVIL_TUI_BINARY:-/tmp/anvil-tui-test}"
 SANDBOX="${ANVIL_TUI_SANDBOX:-/tmp/anvil-tui-sandbox}"
 
-case "${1:-}" in
---clean)
-	rm -rf "$BINARY" "$SANDBOX"
-	echo "Removed $BINARY and $SANDBOX"
-	exit 0
-	;;
---reset)
-	rm -rf "$SANDBOX"
-	;;
-esac
+# stop_sandbox_hosts stops every host whose endpoint file is in the
+# sandbox's run directory: SIGTERM, so it stops its MCP servers, language
+# servers and shell jobs, then SIGKILL for any still up after 15 seconds.
+# It checks each pid still runs `serve`, since a dead host's pid may have
+# been reused.
+stop_sandbox_hosts() {
+	local run="$SANDBOX/global-data/run" pids=() file pid
+	[ -d "$run" ] || return 0
+	for file in "$run"/*.json; do
+		[ -f "$file" ] || continue
+		pid="$(grep -o '"pid":[0-9]*' "$file" | head -n1 | cut -d: -f2)"
+		[ -n "$pid" ] || continue
+		if ps -o command= -p "$pid" 2>/dev/null | grep -q ' serve'; then
+			pids+=("$pid")
+		fi
+	done
+	[ "${#pids[@]}" -gt 0 ] || return 0
+	echo "Stopping sandbox hosts: ${pids[*]}" >&2
+	kill -TERM "${pids[@]}" 2>/dev/null || true
+	for _ in $(seq 1 30); do
+		kill -0 "${pids[@]}" 2>/dev/null || return 0
+		sleep 0.5
+	done
+	kill -KILL "${pids[@]}" 2>/dev/null || true
+}
+
+hosts=false
+for arg in "$@"; do
+	case "$arg" in
+	--clean)
+		stop_sandbox_hosts
+		rm -rf "$BINARY" "$SANDBOX"
+		echo "Removed $BINARY and $SANDBOX"
+		exit 0
+		;;
+	--reset)
+		stop_sandbox_hosts
+		rm -rf "$SANDBOX"
+		;;
+	--hosts)
+		hosts=true
+		;;
+	*)
+		echo "unknown argument: $arg" >&2
+		exit 2
+		;;
+	esac
+done
 
 mkdir -p "$SANDBOX/config" "$SANDBOX/data" "$SANDBOX/global-data"
 if [ ! -f "$SANDBOX/config/anvil.json" ]; then
@@ -36,9 +75,14 @@ fi
 echo "Building $BINARY..." >&2
 (cd "$REPO_ROOT" && go build -o "$BINARY" .)
 
+env="ANVIL_GLOBAL_CONFIG=$SANDBOX/config ANVIL_GLOBAL_DATA=$SANDBOX/global-data TERM=xterm-256color"
+if [ "$hosts" = false ]; then
+	env="$env ANVIL_STANDALONE=1"
+fi
+
 cat <<EOF
 binary:  $BINARY
 cwd:     $REPO_ROOT
 args:    --cwd $REPO_ROOT --data-dir $SANDBOX/data
-env:     ANVIL_GLOBAL_CONFIG=$SANDBOX/config ANVIL_GLOBAL_DATA=$SANDBOX/global-data TERM=xterm-256color
+env:     $env
 EOF
