@@ -77,3 +77,15 @@ func (p *heldState) putHold(holds map[string]string, sessionID, id string) (prev
 	holds[sessionID] = id
 	return previous
 }
+
+// replaceHold swaps the hold for sessionID from old to id, reporting false
+// when the hold was released or replaced meanwhile.
+func (p *heldState) replaceHold(holds map[string]string, sessionID, old, id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if holds[sessionID] != old {
+		return false
+	}
+	holds[sessionID] = id
+	return true
+}
