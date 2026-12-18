@@ -99,8 +99,8 @@ type App struct {
 	// one on first use.
 	sessionRoots func(ctx context.Context, sessionID string) string
 	rootsOnce    sync.Once
-	jobs               *jobLifecycle // Nil when job persistence is unavailable.
-	coordHooks         coordinatorHooks
+	jobs         *jobLifecycle // Nil when job persistence is unavailable.
+	coordHooks   coordinatorHooks
 }
 
 // New initializes a new application instance.

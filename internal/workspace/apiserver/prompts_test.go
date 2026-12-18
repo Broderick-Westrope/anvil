@@ -12,8 +12,8 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
-	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 )
 
 // promptIn opens a permission prompt in sessionID and returns its result

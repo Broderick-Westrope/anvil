@@ -121,13 +121,13 @@ type PermissionRequest struct {
 	// RootSessionID is the root of SessionID's session tree, whose
 	// prompt slot the request waits for.
 	RootSessionID string `json:"root_session_id,omitempty"`
-	ToolCallID  string `json:"tool_call_id"`
-	ToolName    string `json:"tool_name"`
-	Description string `json:"description"`
-	Action      string `json:"action"`
-	Params      any    `json:"params"`
-	Path        string `json:"path"`
-	Input       string `json:"input"`
+	ToolCallID    string `json:"tool_call_id"`
+	ToolName      string `json:"tool_name"`
+	Description   string `json:"description"`
+	Action        string `json:"action"`
+	Params        any    `json:"params"`
+	Path          string `json:"path"`
+	Input         string `json:"input"`
 	// InputSegments mirrors CreatePermissionRequest.InputSegments so the
 	// UI dialog can access the individually-evaluated segments.
 	InputSegments []string `json:"input_segments,omitempty"`
