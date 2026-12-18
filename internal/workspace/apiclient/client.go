@@ -21,7 +21,9 @@ import (
 	"strings"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 )
 
 // maxEvent bounds one event's size; tool results can carry base64 media.
@@ -182,31 +184,105 @@ func (c *Client) Events(ctx context.Context, scopes []string, since string, fn f
 }
 
 // Discover finds the listening instance to talk to: the one with process
-// pid when pid isn't 0, or else the one whose working directory is the
-// deepest that contains cwd. It fails when no instance or more than one
-// equally deep instance matches, rather than guess.
+// pid when pid isn't 0, or else, in order of preference, the host or
+// window the caller runs under (an agent's shell), the plain host of the
+// caller's own executable whose directory most deeply contains cwd, the
+// chief host, and the window whose directory most deeply contains cwd. It
+// fails when nothing matches, or when the first preference that matches
+// matches more than one, rather than guess.
 func Discover(dataDir string, pid int, cwd string) (api.Endpoint, error) {
 	endpoints, err := liveEndpoints(dataDir)
 	if err != nil {
 		return api.Endpoint{}, err
 	}
-	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
-		cwd = resolved
-	}
-	var best []api.Endpoint
-	bestDepth := -1
-	for _, ep := range endpoints {
-		if pid != 0 {
+	if pid != 0 {
+		for _, ep := range endpoints {
 			if ep.PID == pid {
 				return ep, nil
 			}
+		}
+		return api.Endpoint{}, fmt.Errorf("no listening Anvil instance with pid %d", pid)
+	}
+	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
+		cwd = resolved
+	}
+	c := chooser{cwd: cwd, ancestors: apiserver.Ancestors(os.Getpid())}
+	if exe, err := os.Executable(); err == nil {
+		c.executable = exe
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			c.executable = resolved
+		}
+	}
+	for _, prefer := range []func([]api.Endpoint) []api.Endpoint{c.underCaller, c.plainHosts, c.chiefHosts, c.windows} {
+		best := prefer(endpoints)
+		switch len(best) {
+		case 0:
+			continue
+		case 1:
+			return best[0], nil
+		}
+		var pids []string
+		for _, ep := range best {
+			pids = append(pids, strconv.Itoa(ep.PID))
+		}
+		return api.Endpoint{}, fmt.Errorf("several listening instances contain %s (pids %s); pass --pid", cwd, strings.Join(pids, ", "))
+	}
+	return api.Endpoint{}, fmt.Errorf("no listening Anvil instance contains %s; pass --pid", cwd)
+}
+
+// chooser ranks listening instances for a caller in cwd.
+type chooser struct {
+	cwd        string
+	executable string
+	ancestors  []int
+}
+
+// underCaller is the instance nearest the caller among its ancestors.
+func (c chooser) underCaller(endpoints []api.Endpoint) []api.Endpoint {
+	for _, pid := range c.ancestors {
+		for _, ep := range endpoints {
+			if ep.PID == pid {
+				return []api.Endpoint{ep}
+			}
+		}
+	}
+	return nil
+}
+
+func (c chooser) plainHosts(endpoints []api.Endpoint) []api.Endpoint {
+	return c.deepest(endpoints, func(ep api.Endpoint) bool {
+		return ep.Key != "" && !isChief(ep) && ep.Executable == c.executable
+	})
+}
+
+func (c chooser) chiefHosts(endpoints []api.Endpoint) []api.Endpoint {
+	var out []api.Endpoint
+	for _, ep := range endpoints {
+		if ep.Key != "" && isChief(ep) {
+			out = append(out, ep)
+		}
+	}
+	return out
+}
+
+func (c chooser) windows(endpoints []api.Endpoint) []api.Endpoint {
+	return c.deepest(endpoints, func(ep api.Endpoint) bool { return ep.Key == "" })
+}
+
+// deepest returns the endpoints keep accepts whose working directory is
+// the deepest that contains cwd.
+func (c chooser) deepest(endpoints []api.Endpoint, keep func(api.Endpoint) bool) []api.Endpoint {
+	var best []api.Endpoint
+	bestDepth := -1
+	for _, ep := range endpoints {
+		if !keep(ep) {
 			continue
 		}
 		root := ep.WorkingDir
 		if resolved, err := filepath.EvalSymlinks(root); err == nil {
 			root = resolved
 		}
-		rel, err := filepath.Rel(root, cwd)
+		rel, err := filepath.Rel(root, c.cwd)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			continue
 		}
@@ -218,22 +294,15 @@ func Discover(dataDir string, pid int, cwd string) (api.Endpoint, error) {
 			best = append(best, ep)
 		}
 	}
-	switch {
-	case pid != 0:
-		return api.Endpoint{}, fmt.Errorf("no listening Anvil instance with pid %d", pid)
-	case len(best) == 0:
-		return api.Endpoint{}, fmt.Errorf("no listening Anvil instance contains %s; pass --pid", cwd)
-	case len(best) > 1:
-		pids := make([]string, 0, len(best))
-		for _, ep := range best {
-			pids = append(pids, strconv.Itoa(ep.PID))
-		}
-		return api.Endpoint{}, fmt.Errorf("several listening instances contain %s (pids %s); pass --pid", cwd, strings.Join(pids, ", "))
-	}
-	return best[0], nil
+	return best
 }
 
-// liveEndpoints reads the run files of the listening instances still alive.
+func isChief(ep api.Endpoint) bool {
+	return ep.Key == hosts.ChiefKey || len(ep.ChiefSessionIDs) > 0
+}
+
+// liveEndpoints reads the run files of the listening instances still
+// alive: hosts holding their lock, and windows whose process runs.
 func liveEndpoints(dataDir string) ([]api.Endpoint, error) {
 	dir := filepath.Join(dataDir, "run")
 	entries, err := os.ReadDir(dir)
@@ -242,7 +311,8 @@ func liveEndpoints(dataDir string) ([]api.Endpoint, error) {
 	}
 	var out []api.Endpoint
 	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".json") {
+		name, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok {
 			continue
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
@@ -250,10 +320,16 @@ func liveEndpoints(dataDir string) ([]api.Endpoint, error) {
 			continue
 		}
 		var ep api.Endpoint
-		if json.Unmarshal(raw, &ep) != nil || !alive(ep.PID) {
+		if json.Unmarshal(raw, &ep) != nil {
 			continue
 		}
-		out = append(out, ep)
+		live := alive(ep.PID)
+		if ep.Key != "" {
+			live = ep.Key == name && hosts.Running(dir, ep.Key)
+		}
+		if live {
+			out = append(out, ep)
+		}
 	}
 	return out, nil
 }
