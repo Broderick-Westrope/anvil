@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -107,7 +108,8 @@ func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 	if req := finalUI.ReloadRequest(); req != nil && cleanExit {
 		return reloadAttached(cmd, req, win, ws.WorkingDir(), run)
 	}
-	printResumeHint(cmd.OutOrStdout(), finalUI.SessionID(), finalUI.SessionTitle(), false, time.Now())
+	chief := slices.Contains(ep.ChiefSessionIDs, finalUI.SessionID())
+	printResumeHint(cmd.OutOrStdout(), finalUI.SessionID(), finalUI.SessionTitle(), chief, time.Now())
 	return nil
 }
 
