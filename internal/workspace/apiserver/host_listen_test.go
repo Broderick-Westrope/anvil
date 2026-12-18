@@ -1,12 +1,14 @@
 package apiserver_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -259,4 +261,55 @@ func TestAHostsStateSurvivesItsSessionIDsRewrites(t *testing.T) {
 	require.Eventually(t, func() bool { return slices.Equal(read().SessionIDs, []string{sess.ID}) }, 5*time.Second, 20*time.Millisecond)
 
 	require.Equal(t, api.HostStopping, read().State, "a session_ids rewrite keeps the state")
+}
+
+// openStream keeps an event stream open as client until the test ends or
+// the returned func is called, and returns once its snapshot arrives.
+func openStream(t *testing.T, socket, client string) func() {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	snapshot := make(chan struct{})
+	var once sync.Once
+	go func() {
+		_ = apiclient.New(socket, client).Events(ctx, []string{api.ScopeGlobal}, "", func(api.Event) error {
+			once.Do(func() { close(snapshot) })
+			return nil
+		})
+	}()
+	<-snapshot
+	return cancel
+}
+
+func clientCount(t *testing.T, c *apiclient.Client) int {
+	t.Helper()
+	var got struct {
+		Clients int `json:"clients"`
+	}
+	_, err := c.Call(t.Context(), "client.count", nil, &got)
+	require.NoError(t, err)
+	return got.Clients
+}
+
+func TestClientCountCountsClientsWithAStreamOpen(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix sockets")
+	}
+	f := branchfixture.New(t)
+	s := apiserver.New(f.Context, f.Workspace, "test-build")
+	apiserver.TreatPeersAs(s, false)
+	l, err := s.ListenHost(t.TempDir(), apiserver.HostOptions{Key: "k1"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	window := apiclient.New(l.Endpoint.Socket, "w1")
+	require.Zero(t, clientCount(t, window))
+	require.Zero(t, s.Clients())
+
+	openStream(t, l.Endpoint.Socket, "w1")
+	closeSecond := openStream(t, l.Endpoint.Socket, "w2")
+	require.Equal(t, 2, clientCount(t, window))
+
+	closeSecond()
+	require.Eventually(t, func() bool { return s.Clients() == 1 }, 5*time.Second, 10*time.Millisecond)
+	require.Equal(t, 1, clientCount(t, window), "the window is the last client")
 }

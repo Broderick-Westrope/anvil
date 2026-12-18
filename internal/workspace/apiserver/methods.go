@@ -97,6 +97,7 @@ func (s *Server) registerMethods() map[string]method {
 		"permission.get": read(handle(s.permissionGet)),
 		"events.scope":   read(handle(s.eventsScope)),
 		"client.ping":    read(handle(func(context.Context, *callContext, empty) (empty, error) { return empty{}, nil })),
+		"client.count":   read(handle(func(context.Context, *callContext, empty) (api.ClientCount, error) { return api.ClientCount{Clients: s.Clients()}, nil })),
 
 		"session.create": {fn: handle(s.sessionCreate), agentAllowed: true, mutates: true},
 		"turn.submit":    {fn: handle(s.turnSubmit), agentAllowed: true, mutates: true},

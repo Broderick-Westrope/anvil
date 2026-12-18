@@ -202,6 +202,19 @@ func (h *holds) releaseHold(client, id string) bool {
 	return true
 }
 
+// streaming counts the clients with an event stream open.
+func (c *clients) streaming() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, st := range c.byID {
+		if st.streams > 0 {
+			n++
+		}
+	}
+	return n
+}
+
 func (c *clients) connected(id string, quiet time.Duration, now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -241,3 +254,6 @@ func (h *holds) releaseClient(client string) {
 		fn()
 	}
 }
+
+// Clients counts the clients with an event stream open.
+func (s *Server) Clients() int { return s.clients.streaming() }
