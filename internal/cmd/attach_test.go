@@ -191,3 +191,32 @@ func TestAnAttachedSessionResolvesByHashPrefixThroughTheHost(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, sess.ID, got.ID)
 }
+
+func TestAnAttachedReloadCarriesOnlyTheDraft(t *testing.T) {
+	t.Parallel()
+	dir, path := writeTestHandoff(t, reload.Handoff{
+		SessionID: "s1", Draft: "unsent", YoloLevel: "full", BouncerMode: "enforce", FromVersion: "v1",
+		Parked: map[string][]reload.ParkedItem{"s1": {{Text: "queued on the host"}}},
+	})
+
+	got, err := draftOnlyHandoff(dir, path)
+
+	require.NoError(t, err)
+	require.NoFileExists(t, path)
+	h, err := reload.Load(dir, got)
+	require.NoError(t, err)
+	require.Equal(t, "s1", h.SessionID)
+	require.Equal(t, "unsent", h.Draft)
+	require.Equal(t, "v1", h.FromVersion)
+	require.Empty(t, h.Parked, "the host still holds its queue, so carrying it would send it twice")
+	require.Empty(t, h.BouncerMode, "modes belong to the host, which keeps running")
+}
+
+func TestAnAttachedReloadWithAMissingHandoffIsAnError(t *testing.T) {
+	t.Parallel()
+	dir := reload.Dir(t.TempDir())
+
+	_, err := draftOnlyHandoff(dir, filepath.Join(dir, "gone.json"))
+
+	require.Error(t, err)
+}
