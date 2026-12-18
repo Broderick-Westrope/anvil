@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync"
 	"time"
 
 	"charm.land/fantasy"
@@ -162,6 +163,47 @@ func deferredToolCallIDs(err error) []string {
 // the process is killed before the end, and again at the end for those
 // sent meanwhile; each carry takes them out of their queues.
 func (c *coordinator) Drain(ctx context.Context, deadline time.Duration, opts DrainOptions) error {
+	return c.drains.do(func() error { return c.drain(ctx, deadline, opts) })
+}
+
+// drainOnce runs one drain at a time and remembers it until reset.
+type drainOnce struct {
+	mu   sync.Mutex
+	done chan struct{}
+	err  error
+}
+
+// do runs drain unless a drain runs or ran since the last reset, in which
+// case it waits for that one and returns its error.
+func (d *drainOnce) do(drain func() error) error {
+	d.mu.Lock()
+	if done := d.done; done != nil {
+		d.mu.Unlock()
+		<-done
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.err
+	}
+	done := make(chan struct{})
+	d.done = done
+	d.mu.Unlock()
+	err := drain()
+	d.mu.Lock()
+	d.err = err
+	d.mu.Unlock()
+	close(done)
+	return err
+}
+
+// reset lets the next drain run.
+func (d *drainOnce) reset() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.done = nil
+	d.err = nil
+}
+
+func (c *coordinator) drain(ctx context.Context, deadline time.Duration, opts DrainOptions) error {
 	c.admission.startDrain()
 	if deferrer, ok := c.permissions.(permission.Deferrer); ok {
 		deferrer.DeferPrompts()
@@ -271,6 +313,7 @@ func (c *coordinator) carryGrants(ctx context.Context) error {
 // resumed turn asks again, and each marker's resume is admitted before
 // its session's prompts, which queue behind it.
 func (c *coordinator) ResumeAfterRestart(ctx context.Context) error {
+	c.drains.reset()
 	c.admission.endDrain()
 	if deferrer, ok := c.permissions.(permission.Deferrer); ok {
 		deferrer.ResumePrompts()

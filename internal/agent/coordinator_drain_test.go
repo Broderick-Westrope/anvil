@@ -301,3 +301,54 @@ func TestADrainThatCantWaitCarriesGrantsBeforeWaitingForTurns(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, grants, "the drain's end doesn't write them again")
 }
+
+func TestASecondDrainWaitsForTheFirstAndCarriesNothingAgain(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()))
+	sessionID := newParent(t, f)
+	started, release := make(chan struct{}), make(chan struct{})
+	f.Provider.Enqueue(
+		branchfixture.Response{ToolName: "todos", ToolInput: todosInput, Started: started, Release: release},
+		branchfixture.Response{Text: "continued"},
+	)
+	submitter := f.Coordinator.(agent.TurnSubmitter)
+	_, err := submitter.SubmitInput(f.Context, sessionID, "plan it", agent.QueuedInput{Text: "plan it"})
+	require.NoError(t, err)
+	<-started
+	var mu sync.Mutex
+	var starts int
+	opts := agent.DrainOptions{AtStart: func() {
+		mu.Lock()
+		defer mu.Unlock()
+		starts++
+	}}
+	first := make(chan error, 1)
+	go func() { first <- f.Coordinator.Drain(f.Context, 2*time.Minute, opts) }()
+	require.Eventually(t, func() bool { mu.Lock(); defer mu.Unlock(); return starts == 1 }, 5*time.Second, time.Millisecond)
+	second := make(chan error, 1)
+	go func() { second <- f.Coordinator.Drain(f.Context, 10*time.Second, opts) }()
+
+	select {
+	case <-second:
+		t.Fatal("the second drain returned while the first still waited for its turn")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	require.NoError(t, <-first)
+	require.NoError(t, <-second)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, 1, starts, "the second drain neither kills jobs again nor carries again")
+	require.Len(t, markers(t, f), 1)
+}
+
+func TestADrainAfterAResumeDrainsAgain(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()))
+	var starts int
+	opts := agent.DrainOptions{AtStart: func() { starts++ }}
+	require.NoError(t, f.Coordinator.Drain(f.Context, time.Second, opts))
+	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
+
+	require.NoError(t, f.Coordinator.Drain(f.Context, time.Second, opts))
+
+	require.Equal(t, 2, starts)
+}

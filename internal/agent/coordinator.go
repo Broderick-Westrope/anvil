@@ -214,7 +214,9 @@ type Coordinator interface {
 	// asks every running turn to stop after its step, and cancels those
 	// still mid-step after deadline. Each stopped turn writes a resume
 	// marker, and queued prompts, handed-back steers and session grants
-	// are carried for ResumeAfterRestart.
+	// are carried for ResumeAfterRestart. A drain called while one runs,
+	// or after one until ResumeAfterRestart, waits for it and returns its
+	// error rather than draining again.
 	Drain(ctx context.Context, deadline time.Duration, opts DrainOptions) error
 	// ResumeAfterRestart lifts the drain, restores the grants, steers and
 	// queued prompts this instance's drain carried, and resumes each turn
@@ -310,6 +312,9 @@ type coordinator struct {
 	admission *admission
 	// restarts keeps what a restart carries; nil when nothing is kept.
 	restarts *restarts
+	// drains serialises Drain: a drain asked for while one runs, or after
+	// one until ResumeAfterRestart, shares it rather than carrying again.
+	drains drainOnce
 	// carryFailed holds the sessions whose last carry at navigation, or
 	// the backstop after it, failed, until a turn gets through: the results
 	// it found are deliverable at the new leaf and would otherwise wake the
