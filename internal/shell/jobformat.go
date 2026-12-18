@@ -16,6 +16,8 @@ func JobOutcome(info JobInfo) string {
 		return "killed"
 	case EndAnvilExit:
 		return "killed when Anvil exited"
+	case EndRestart:
+		return "killed for an Anvil restart"
 	case EndAbandoned:
 		return "abandoned"
 	case EndInterrupted:
