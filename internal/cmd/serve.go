@@ -175,6 +175,9 @@ chief session's directory.`,
 			}.run(next)
 		}
 		slog.Info("Stopping the host", "dir", dir, "reason", reason)
+		// A restart draining now leaves its drain to this stop, which waits
+		// for it rather than draining twice.
+		restart.stop()
 		if reason == hosts.StopDirGone {
 			return abandonHost(context.WithoutCancel(ctx), l, a, "the directory "+dir+" was removed or replaced")
 		}

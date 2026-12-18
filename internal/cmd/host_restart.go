@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
@@ -31,11 +32,20 @@ type hostRestart struct {
 	// running is set from an accepted start until the restart execs or
 	// gives up.
 	running atomic.Bool
+	// mu orders a restart's end against stop; stopped is set by stop.
+	mu      sync.Mutex
+	stopped bool
 }
 
 // start checks the new binary and, once it passes, starts the restart and
 // returns. A refusal is an *api.Error, and changes nothing.
 func (r *hostRestart) start(ctx context.Context) error {
+	r.mu.Lock()
+	stopped := r.stopped
+	r.mu.Unlock()
+	if stopped {
+		return &api.Error{Reason: api.ReasonBusy, Message: "the host is stopping"}
+	}
 	if !r.running.CompareAndSwap(false, true) {
 		return &api.Error{Reason: api.ReasonRestarting, Message: "the host is already restarting"}
 	}
@@ -73,18 +83,25 @@ func (r *hostRestart) run(exe, checked string) {
 	if err := r.drain(r.ctx); err != nil {
 		slog.Warn("The restart's drain didn't carry everything", "error", err)
 	}
+	var failed error
 	if now, err := r.buildID(exe); err != nil || now != checked {
-		if _, _, err := r.check(r.ctx); err != nil {
-			slog.Error("The binary changed during the restart and fails its check; resuming in place", "error", err)
-			if err := r.resume(r.ctx); err != nil {
-				slog.Error("Failed to resume after an abandoned restart", "error", err)
-			}
-			r.setState(api.HostReady)
-			r.running.Store(false)
-			return
-		}
+		_, _, failed = r.check(r.ctx)
 	}
-	r.ready <- exe
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case r.stopped:
+		r.running.Store(false)
+	case failed != nil:
+		slog.Error("The binary changed during the restart and fails its check; resuming in place", "error", failed)
+		if err := r.resume(r.ctx); err != nil {
+			slog.Error("Failed to resume after an abandoned restart", "error", err)
+		}
+		r.setState(api.HostReady)
+		r.running.Store(false)
+	default:
+		r.ready <- exe
+	}
 }
 
 // idle reports whether no restart is under way.
@@ -126,4 +143,13 @@ func (h hostExec) run(exe string) error {
 		return fmt.Errorf("exec %s for the restart: %w", exe, err)
 	}
 	return nil
+}
+
+// stop keeps the host from restarting, because it is stopping: a restart
+// draining now neither execs nor resumes, leaving its drain to the stop,
+// and no new one starts.
+func (r *hostRestart) stop() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stopped = true
 }

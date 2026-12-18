@@ -192,3 +192,61 @@ func TestAHostRestartOntoABuildThatCantHostChangesNothing(t *testing.T) {
 	require.False(t, f.drained, "nothing drains for a binary that can't take the turns over")
 	require.Empty(t, f.states)
 }
+
+// blockDrain makes r's drain wait until the returned func is called.
+func blockDrain(r *hostRestart) (draining <-chan struct{}, release func()) {
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	drain := r.drain
+	r.drain = func(ctx context.Context) error {
+		close(entered)
+		<-gate
+		return drain(ctx)
+	}
+	return entered, func() { close(gate) }
+}
+
+func TestAStopDuringARestartDrainKeepsTheHostFromExecing(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2"}}
+	r := f.restart()
+	draining, release := blockDrain(r)
+	require.NoError(t, r.start(t.Context()))
+	<-draining
+
+	r.stop()
+	release()
+
+	require.Never(t, func() bool { return len(r.ready) > 0 }, 100*time.Millisecond, 5*time.Millisecond)
+	require.Eventually(t, r.idle, time.Second, time.Millisecond)
+	require.False(t, f.resumed)
+}
+
+func TestAStopDuringAnAbandonedRestartLeavesTheHostStopping(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2", "b3"}, failFrom: 2}
+	r := f.restart()
+	draining, release := blockDrain(r)
+	require.NoError(t, r.start(t.Context()))
+	<-draining
+
+	r.stop()
+	release()
+
+	require.Eventually(t, r.idle, time.Second, time.Millisecond)
+	require.False(t, f.resumed, "the stop's own drain is the one that ends the host")
+	require.Equal(t, []api.HostState{api.HostRestarting}, f.states, "nothing says ready in the middle of a stop")
+}
+
+func TestAStoppedHostRefusesARestart(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2"}}
+	r := f.restart()
+	r.stop()
+
+	err := r.start(t.Context())
+
+	var wire *api.Error
+	require.ErrorAs(t, err, &wire)
+	require.False(t, f.drained)
+}
