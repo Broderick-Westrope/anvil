@@ -28,7 +28,14 @@ type Passed struct {
 }
 
 func PassEnv(p Passed) []string {
-	return []string{EnvInstanceID + "=" + p.InstanceID, EnvLockFD + "=" + strconv.Itoa(p.LockFD)}
+	var env []string
+	if p.InstanceID != "" {
+		env = append(env, EnvInstanceID+"="+p.InstanceID)
+	}
+	if p.LockFD != 0 {
+		env = append(env, EnvLockFD+"="+strconv.Itoa(p.LockFD))
+	}
+	return env
 }
 
 // StartupPassed returns what a restart passed to this process, captured
@@ -75,9 +82,6 @@ func CaptureStartup() {
 	handoff := os.Getenv(EnvHandoff)
 	passed := Passed{InstanceID: os.Getenv(EnvInstanceID)}
 	passed.LockFD, _ = strconv.Atoi(os.Getenv(EnvLockFD))
-	if passed.InstanceID == "" {
-		passed = Passed{}
-	}
 
 	startupMu.Lock()
 	startupEnv = withoutPassed(env)

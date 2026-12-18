@@ -79,6 +79,18 @@ func TestCaptureStartupTakesWhatARestartPassed(t *testing.T) {
 	}
 }
 
+func TestCaptureStartupKeepsAPassedLockWithoutAnInstance(t *testing.T) {
+	resetStartup(t)
+	for _, kv := range PassEnv(Passed{LockFD: 7}) {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
+
+	CaptureStartup()
+
+	require.Equal(t, Passed{LockFD: 7}, StartupPassed())
+}
+
 func TestCaptureStartupWithoutARestartPassesNothing(t *testing.T) {
 	resetStartup(t)
 	t.Setenv(EnvLockFD, "not a number")

@@ -286,6 +286,18 @@ func TestFinishReloadPassesItsInstanceAndTheChiefLeaseOnlyAfterShuttingDown(t *t
 	require.Subset(t, r.execed.env, reload.PassEnv(reload.Passed{InstanceID: "feedbeef", LockFD: 9}))
 }
 
+func TestFinishReloadPassesTheChiefLeaseWithoutAnInstance(t *testing.T) {
+	t.Parallel()
+	r := &reloadRecorder{}
+	deps := r.deps()
+	deps.chief = true
+	deps.passChief = func() (uintptr, error) { return 9, nil }
+
+	require.NoError(t, finishReload(testReloadRequest(), deps))
+
+	require.Contains(t, r.execed.env, reload.EnvLockFD+"=9")
+}
+
 func TestFinishReloadReleasesAChiefLeaseItCantPass(t *testing.T) {
 	t.Parallel()
 	r := &reloadRecorder{}

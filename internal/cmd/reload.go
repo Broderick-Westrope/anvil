@@ -91,9 +91,7 @@ func finishReload(req *ui.ReloadRequest, deps reloadDeps) error {
 	}
 
 	env := append(reload.StartupEnv(), reload.EnvHandoff+"="+req.HandoffPath)
-	if deps.instanceID != "" {
-		env = append(env, reload.PassEnv(reload.Passed{InstanceID: deps.instanceID, LockFD: lockFD})...)
-	}
+	env = append(env, reload.PassEnv(reload.Passed{InstanceID: deps.instanceID, LockFD: lockFD})...)
 	if err := deps.exec(req.Exe, args, env); err != nil {
 		_, _ = fmt.Fprintf(deps.out, "Reload failed: %v\n", err)
 		return err
