@@ -368,6 +368,8 @@ type UI struct {
 	queue *queueControls
 	// queuePaused is whether the pills session's queue is paused.
 	queuePaused bool
+	// prompts are the permission prompts waiting behind the one shown.
+	prompts promptQueue
 
 	// diagrams renders Mermaid diagrams in the chat, or is nil when
 	// options.tui.diagrams is off.
@@ -1184,11 +1186,14 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if d, ok := m.dialog.Dialog(dialog.PermissionsID).(*dialog.Permissions); ok {
 				d.SetReview(msg.Payload.ID, msg.Payload.Review)
 			}
+			m.prompts.update(msg.Payload)
 			break
 		}
-		if cmd := m.openPermissionsDialog(msg.Payload); cmd != nil {
-			cmds = append(cmds, cmd)
+		if msg.Type == pubsub.DeletedEvent {
+			m.endPrompt(msg.Payload.ID)
+			break
 		}
+		m.showPrompt(msg.Payload)
 		if cmd := m.sendNotification(notification.Notification{
 			Title:   "Anvil is waiting...",
 			Message: fmt.Sprintf("Permission required to execute \"%s\"", msg.Payload.ToolName),
@@ -2680,6 +2685,7 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		m.dialog.CloseDialog(dialog.ReasoningID)
 	case dialog.ActionPermissionResponse:
 		m.dialog.CloseDialog(dialog.PermissionsID)
+		m.showNextPrompt()
 		switch msg.Action {
 		case dialog.PermissionAllow:
 			m.com.Workspace.PermissionGrant(msg.Permission)
@@ -5931,8 +5937,8 @@ func (m *UI) handlePermissionNotification(notification permission.PermissionNoti
 	for _, item := range m.toolItemsByCallID(notification.ToolCallID) {
 		item.SetStatus(status)
 	}
-	if d, ok := m.dialog.Dialog(dialog.PermissionsID).(*dialog.Permissions); ok && notification.RequestID != "" && d.RequestID() == notification.RequestID {
-		m.dialog.CloseDialog(dialog.PermissionsID)
+	if notification.RequestID != "" {
+		m.endPrompt(notification.RequestID)
 	}
 }
 
