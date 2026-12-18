@@ -23,6 +23,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/lock"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/version"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
@@ -41,7 +42,8 @@ chief session's directory.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		if check, _ := cmd.Flags().GetBool("check"); check {
-			return nil
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), restart.CarryFormat)
+			return err
 		}
 		// Before anything slow, so an install during startup isn't taken
 		// for the build this host runs.
@@ -184,7 +186,7 @@ chief session's directory.`,
 func newHostRestart(ctx context.Context, dir, dataDir string, a *app.App, setState func(api.HostState)) *hostRestart {
 	return &hostRestart{
 		ctx: ctx, workDir: dir, dataDir: dataDir,
-		executable: reload.Executable, buildID: version.FileBuildID, preflight: reload.Preflight, canHost: reload.CheckHost,
+		executable: reload.Executable, buildID: version.FileBuildID, preflight: reload.Preflight, canHost: checkHost,
 		drain: func(ctx context.Context) error {
 			return a.Drain(ctx, agent.DefaultDrainDeadline, agent.DrainOptions{})
 		},
@@ -300,7 +302,7 @@ func init() {
 	serveCmd.Flags().Bool("fresh", false, "With --chief, start a new chief session")
 	serveCmd.Flags().String("herdr-pane", "", "The herdr pane of the client starting the chief host, recorded as the chief's holder")
 	_ = serveCmd.Flags().MarkHidden("herdr-pane")
-	serveCmd.Flags().Bool("check", false, "Exit at once, succeeding: a restart runs it to tell a build that can host and carry its turns from an older one")
+	serveCmd.Flags().Bool("check", false, "Print this build's carry format and exit: a restart runs it to tell a build that can host and carry its turns from an older one")
 	_ = serveCmd.Flags().MarkHidden("check")
 	serveCmd.Flags().String("bouncer", "", "The bouncer mode a restarting host carries into its replacement")
 	_ = serveCmd.Flags().MarkHidden("bouncer")
@@ -418,4 +420,10 @@ func (h hostLoop) run() error {
 		return abandonHost(ctx, h.l, h.app, "the directory "+h.dir+" was removed or replaced")
 	}
 	return stopHost(ctx, h.l, h.app, h.drainFor(end.reason))
+}
+
+// checkHost refuses a target that can't host or would misread what this
+// build's drain carries.
+func checkHost(ctx context.Context, exe string) error {
+	return reload.CheckHost(ctx, exe, restart.CarryFormat)
 }

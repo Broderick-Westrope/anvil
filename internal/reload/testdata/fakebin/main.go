@@ -13,6 +13,9 @@ func main() {
 		if strings.Join(os.Args[1:], " ") != "serve --check" {
 			os.Exit(2)
 		}
+		if format := os.Getenv("FAKEBIN_FORMAT"); format != "" {
+			fmt.Println(format)
+		}
 	case "old":
 		if len(os.Args) > 1 && os.Args[1] == "serve" {
 			fmt.Fprintln(os.Stderr, `Error: unknown command "serve" for "anvil"`)

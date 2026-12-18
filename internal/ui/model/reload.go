@@ -13,6 +13,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
@@ -70,7 +71,9 @@ func defaultReloadOps() *reloadOps {
 		write:         reload.Write,
 		clientChanged: clientBinaryChanged,
 		buildID:       version.FileBuildID,
-		canHost:       reload.CheckHost,
+		canHost: func(ctx context.Context, exe string) error {
+			return reload.CheckHost(ctx, exe, restart.CarryFormat)
+		},
 	}
 }
 

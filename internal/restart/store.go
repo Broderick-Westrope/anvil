@@ -19,6 +19,11 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/message"
 )
 
+// CarryFormat names the shapes of resume markers and carried items. Bump
+// it whenever they change: a restart refuses a target whose `serve
+// --check` reports an older one, which would misread what the drain left.
+const CarryFormat = 1
+
 // Marker records a turn the drain stopped, with what its resume needs.
 type Marker struct {
 	ID    int64

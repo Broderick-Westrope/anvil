@@ -1,14 +1,17 @@
 package cmd
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -217,8 +220,12 @@ func TestARestartedChiefHostStartsAsTheChiefInItsPane(t *testing.T) {
 func TestServeCheckPassesWithoutStartingAHost(t *testing.T) {
 	globalData := t.TempDir()
 	c := newServeTestCommand(t, globalData, "--check")
+	var out bytes.Buffer
+	c.SetOut(&out)
 
 	require.NoError(t, serveCmd.RunE(c, nil))
+
+	require.Equal(t, strconv.Itoa(restart.CarryFormat)+"\n", out.String(), "a restart reads the carry format from the first line")
 
 	_, err := os.Stat(filepath.Join(globalData, "run"))
 	require.ErrorIs(t, err, os.ErrNotExist, "nothing was claimed or written")
