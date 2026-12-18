@@ -1,0 +1,57 @@
+package app
+
+import (
+	"context"
+	"time"
+
+	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/shell"
+)
+
+// restartKillWait bounds how long a restart waits for killed shell jobs
+// to exit.
+const restartKillWait = 5 * time.Second
+
+// Drain readies the app for a restart: once the coordinator stops
+// admitting work it kills every shell job, each job's session hearing it
+// ended for the restart, then waits for turns to stop as
+// agent.Coordinator.Drain does.
+func (app *App) Drain(ctx context.Context, deadline time.Duration, opts agent.DrainOptions) error {
+	return app.drain(ctx, shell.GetBackgroundShellManager(), deadline, opts)
+}
+
+func (app *App) drain(ctx context.Context, mgr *shell.BackgroundShellManager, deadline time.Duration, opts agent.DrainOptions) error {
+	if app.AgentCoordinator == nil {
+		return nil
+	}
+	opts.AtStart = func() {
+		killCtx, cancel := context.WithTimeout(ctx, restartKillWait)
+		defer cancel()
+		mgr.KillForRestart(killCtx)
+	}
+	return app.AgentCoordinator.Drain(ctx, deadline, opts)
+}
+
+// RestartJobs lists the running shell jobs a restart would kill.
+func (app *App) RestartJobs() []shell.JobInfo {
+	return restartJobs(shell.GetBackgroundShellManager())
+}
+
+func restartJobs(mgr *shell.BackgroundShellManager) []shell.JobInfo {
+	var running []shell.JobInfo
+	for _, info := range mgr.ListAll() {
+		if !info.Done {
+			running = append(running, info)
+		}
+	}
+	return running
+}
+
+// ResumeAfterRestart resumes the turns this instance's drain stopped and
+// restores what it carried (agent.Coordinator.ResumeAfterRestart).
+func (app *App) ResumeAfterRestart(ctx context.Context) error {
+	if app.AgentCoordinator == nil {
+		return nil
+	}
+	return app.AgentCoordinator.ResumeAfterRestart(ctx)
+}
