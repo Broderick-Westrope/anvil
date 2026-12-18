@@ -28,3 +28,12 @@ func Waiting(w *Workspace, turnID string) bool {
 	_, ok := w.turns[turnID]
 	return ok
 }
+
+// SawTurnFinished reports whether the stream delivered turnID's
+// turn.finished with no run waiting on it yet.
+func SawTurnFinished(w *Workspace, turnID string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, ok := w.finished[turnID]
+	return ok
+}

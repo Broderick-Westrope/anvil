@@ -267,10 +267,7 @@ func (w *Workspace) AgentRun(ctx context.Context, sessionID, prompt string, inpu
 	if ticket.Disposition == "queued" {
 		return nil
 	}
-	done := make(chan error, 1)
-	w.mu.Lock()
-	w.turns[ticket.TurnID] = done
-	w.mu.Unlock()
+	done := w.waitTurn(ticket.TurnID)
 	select {
 	case err := <-done:
 		return err

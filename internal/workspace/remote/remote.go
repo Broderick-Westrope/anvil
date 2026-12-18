@@ -54,6 +54,11 @@ type Workspace struct {
 	pending    []permission.PendingPermission
 	transcript *apiclient.Transcript
 	turns      map[string]chan error
+	// finished holds how recent turns ended when their turn.finished came
+	// before any run waited on them (the stream can beat turn.submit's
+	// response), oldest first in finishedOrder, bounded by maxFinished.
+	finished      map[string]error
+	finishedOrder []string
 
 	cfg       configState
 	cmds      commandsCache
@@ -525,12 +530,41 @@ func (w *Workspace) settleTurnsAfterRestart(snap api.Snapshot) {
 	}
 }
 
+// maxFinished bounds how many unclaimed turn endings a client remembers.
+const maxFinished = 64
+
 func (w *Workspace) finishTurn(turnID string, err error) {
 	w.mu.Lock()
 	ch, ok := w.turns[turnID]
 	delete(w.turns, turnID)
+	if !ok {
+		if w.finished == nil {
+			w.finished = map[string]error{}
+		}
+		w.finished[turnID] = err
+		w.finishedOrder = append(w.finishedOrder, turnID)
+		if len(w.finishedOrder) > maxFinished {
+			delete(w.finished, w.finishedOrder[0])
+			w.finishedOrder = w.finishedOrder[1:]
+		}
+	}
 	w.mu.Unlock()
 	if ok {
 		ch <- err
 	}
+}
+
+// waitTurn returns the channel a run waits on for turnID, already holding
+// the turn's ending when the stream delivered it first.
+func (w *Workspace) waitTurn(turnID string) chan error {
+	done := make(chan error, 1)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err, ok := w.finished[turnID]; ok {
+		delete(w.finished, turnID)
+		done <- err
+		return done
+	}
+	w.turns[turnID] = done
+	return done
 }

@@ -179,3 +179,18 @@ func TestAResyncToANewEpochSettlesEveryWaitingRun(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentRunReturnsWhenItsTurnFinishedBeforeItStartedWaiting(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	stream(t, w)
+	finishTurn(t, f, "t1")
+	require.Eventually(t, func() bool { return remote.SawTurnFinished(w, "t1") }, 5*time.Second, time.Millisecond)
+	f.result("turn.submit", api.TurnTicket{TurnID: "t1", Disposition: "started"})
+
+	done := make(chan error, 1)
+	go func() { done <- w.AgentRun(t.Context(), "s1", "hi", agent.QueuedInput{}) }()
+
+	require.NoError(t, runResult(t, done))
+}
