@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -352,4 +354,11 @@ func (c *coordinator) resumeSubmission(m restart.Marker) submission {
 			return result, err
 		},
 	}
+}
+
+// newEpoch returns a short random name for this process's turn IDs.
+func newEpoch() string {
+	var b [3]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
 }

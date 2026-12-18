@@ -178,6 +178,9 @@ type admission struct {
 	// guarded by mu and may be nil.
 	onTurn   func(TurnEvent)
 	nextTurn int
+	// epoch qualifies turn IDs, so a process after an exec, whose counter
+	// starts again, never reuses one; "" leaves them bare.
+	epoch string
 	// notes are the changes onQueue and onTurn haven't heard yet, in the
 	// order they happened, guarded by mu; notesMu keeps them in order
 	// across flushes.
@@ -767,7 +770,11 @@ func (a *admission) enqueue(id string, job submission) string {
 // newTurnID returns the next turn ID. The caller holds a.mu.
 func (a *admission) newTurnID() string {
 	a.nextTurn++
-	return fmt.Sprintf("t%d", a.nextTurn)
+	id := fmt.Sprintf("t%d", a.nextTurn)
+	if a.epoch != "" {
+		id = a.epoch + "." + id
+	}
+	return id
 }
 
 // nextIndex picks the job that starts next in id's queue, or -1: the

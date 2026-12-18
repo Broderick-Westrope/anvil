@@ -497,6 +497,7 @@ func NewCoordinator(
 	for _, opt := range opts {
 		opt(c)
 	}
+	c.admission.epoch = newEpoch()
 	// Runs the admission queue starts on their own goroutines count as
 	// active for Pause, but a cancelled submission stops waiting for one.
 	c.admission.gate = c.admit

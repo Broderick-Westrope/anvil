@@ -66,3 +66,15 @@ func TestCoordinatorSubmitInputRefusesAnEmptyPrompt(t *testing.T) {
 	_, err = f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, "", "hi", agent.QueuedInput{Text: "hi"})
 	require.ErrorIs(t, err, agent.ErrSessionMissing)
 }
+
+func TestTurnIDsAreQualifiedByTheProcessEpoch(t *testing.T) {
+	first := func() string {
+		f := branchfixture.New(t)
+		sessionID := newParent(t, f)
+		ticket, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "hi", agent.QueuedInput{Text: "hi"})
+		require.NoError(t, err)
+		require.Regexp(t, `^[0-9a-f]+\.t1$`, ticket.TurnID)
+		return ticket.TurnID
+	}
+	require.NotEqual(t, first(), first(), "a process after an exec never reuses a turn ID")
+}
