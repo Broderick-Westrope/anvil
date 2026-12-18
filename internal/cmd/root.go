@@ -139,12 +139,15 @@ anvil --chief --cwd /path/to/dir
 		// the chief session in its own working directory, as --there does.
 		var chiefSessionID string
 		var releaseChief func()
+		var passChief func() (uintptr, error)
+		passed := reload.StartupPassed()
 		if chief.chief {
-			lease, sess, err := openChief(cmd.Context(), config.GlobalDataDir(), chief, os.Getenv("HERDR_PANE_ID"), 0)
+			lease, sess, err := openChief(cmd.Context(), config.GlobalDataDir(), chief, os.Getenv("HERDR_PANE_ID"), passed.LockFD)
 			if err != nil {
 				return err
 			}
 			releaseChief = sync.OnceFunc(lease.release)
+			passChief = lease.held.Pass
 			defer releaseChief()
 			chiefSessionID = sess.ID
 			sessionID = sess.ID
@@ -216,10 +219,14 @@ anvil --chief --cwd /path/to/dir
 		defer win.close()
 		restoreStartupHandoff(sessionID, ws, model, nil)
 
+		appWs, _ := ws.(*workspace.AppWorkspace)
 		finalModel, err := win.run(cmd.Context(), model, func(program *tea.Program) {
 			go ws.Subscribe(program)
-			if appWs, ok := ws.(*workspace.AppWorkspace); ok {
+			if appWs != nil {
 				appWs.App().EnableJobWake()
+				if passed.InstanceID != "" {
+					go resumeAfterReload(cmd.Context(), appWs.App())
+				}
 			}
 		})
 		model.CloseComposerState()
@@ -233,18 +240,25 @@ anvil --chief --cwd /path/to/dir
 		}
 		if req := finalUI.ReloadRequest(); req != nil && cleanExit {
 			debug, _ := cmd.Flags().GetBool("debug")
-			return finishReload(req, reloadDeps{
+			deps := reloadDeps{
 				out:          cmd.OutOrStdout(),
 				tracker:      win.tracker,
 				cleanup:      func() { win.herdr.Close(); cleanup() },
 				releaseChief: releaseChief,
+				passChief:    passChief,
 				exec:         execAnvil,
 				workDir:      ws.WorkingDir(),
 				dataDir:      absDataDir(cmd),
 				debug:        debug,
 				chief:        chief.chief,
 				now:          time.Now,
-			})
+			}
+			if appWs != nil {
+				deps.instanceID = appWs.App().InstanceID()
+				deps.keepInstance = appWs.App().KeepInstance
+			}
+			deps.standalone = hostsEnabled(false)
+			return finishReload(req, deps)
 		}
 		printResumeHint(cmd.OutOrStdout(), finalUI.SessionID(), finalUI.SessionTitle(), chief.chief, time.Now())
 		return nil

@@ -1,12 +1,14 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"time"
 
+	"github.com/Broderick-Westrope/anvil/internal/app"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
@@ -36,12 +38,14 @@ type reloadDeps struct {
 	// set, leaves it registered.
 	instanceID   string
 	keepInstance func()
-	exec         func(exe string, args, env []string) error
-	workDir      string
-	dataDir      string
-	debug        bool
-	chief        bool
-	now          func() time.Time
+	// standalone keeps the new process standalone where hosts are on.
+	standalone bool
+	exec       func(exe string, args, env []string) error
+	workDir    string
+	dataDir    string
+	debug      bool
+	chief      bool
+	now        func() time.Time
 }
 
 // hintTimeLayout stamps the resume instructions printed on exit, so a
@@ -64,6 +68,9 @@ func finishReload(req *ui.ReloadRequest, deps reloadDeps) error {
 		Yolo:      req.Yolo,
 		Chief:     deps.chief,
 	})
+	if deps.standalone {
+		args = append(args, "--standalone")
+	}
 	// The trailing blank line separates this block from whatever the next
 	// process prints when it exits.
 	_, _ = fmt.Fprintf(deps.out,
@@ -183,4 +190,12 @@ func restoreStartupHandoff(sessionID string, perms handoffPermissions, model han
 	dir := reload.Dir(config.GlobalDataDir())
 	reload.Sweep(dir, time.Now())
 	applyStartupHandoff(dir, reload.StartupHandoffPath(), sessionID, perms, model, submit)
+}
+
+// resumeAfterReload resumes what the reload that exec'd this window
+// carried: the turns its drain stopped and the prompts it queued.
+func resumeAfterReload(ctx context.Context, a *app.App) {
+	if err := a.ResumeAfterRestart(ctx); err != nil {
+		slog.Error("Failed to resume everything the reload carried", "error", err)
+	}
 }

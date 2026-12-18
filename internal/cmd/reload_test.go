@@ -311,3 +311,15 @@ func TestFinishReloadStopsWhenTheChiefLeaseFailsToPass(t *testing.T) {
 	require.ErrorContains(t, finishReload(testReloadRequest(), deps), "bad descriptor")
 	require.NotContains(t, r.steps, "exec")
 }
+
+func TestFinishReloadKeepsAStandaloneWindowStandaloneWhereHostsAreOn(t *testing.T) {
+	t.Parallel()
+	r := &reloadRecorder{}
+	deps := r.deps()
+	deps.standalone = true
+
+	require.NoError(t, finishReload(testReloadRequest(), deps))
+
+	require.Equal(t, []string{"--session", "sess-1", "--there", "--data-dir", "/data dir", "--debug", "--yolo=full", "--standalone"}, r.execed.args,
+		"the drained turns are this instance's, which only a standalone process resumes")
+}
