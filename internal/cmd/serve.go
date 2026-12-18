@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
@@ -69,24 +71,54 @@ chief session's directory.`,
 		if !ok {
 			return errors.New("anvil serve needs an in-process workspace")
 		}
-		appWs.App().EnableHostWakes(dir)
-		appWs.App().EnableJobWake()
+		a := appWs.App()
+		a.EnableHostWakes(dir)
+		a.EnableJobWake()
 
-		ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, os.Interrupt)
-		defer stop()
+		ctx, cancel := context.WithCancel(cmd.Context())
+		defer cancel()
+		signals := make(chan os.Signal, 1)
+		signal.Notify(signals, syscall.SIGTERM, os.Interrupt)
+		defer signal.Stop(signals)
 		signal.Ignore(syscall.SIGHUP)
+		asked := make(chan struct{}, 1)
 		srv := apiserver.New(ctx, appWs, version.BuildID())
 		l, err := srv.ListenHost(config.GlobalDataDir(), apiserver.HostOptions{
 			Key: key, Executable: exe, StartToken: token, EnvDigest: envDigest, DirID: dirID, OnPanes: claim.onPanes,
+			OnStop: func() {
+				select {
+				case asked <- struct{}{}:
+				default:
+				}
+			},
 		})
 		if err != nil {
 			return err
 		}
 		slog.Info("Serving as the host", "dir", dir, "key", key, "socket", l.Endpoint.Socket)
 		releaseIdleMemory(ctx)
-		<-ctx.Done()
-		slog.Info("Stopping the host", "dir", dir)
-		return l.Close()
+		watched := make(chan hosts.StopReason, 1)
+		go func() {
+			ticker := time.NewTicker(hosts.WatchInterval)
+			defer ticker.Stop()
+			watched <- hosts.Watch{
+				Ticks:    ticker.C,
+				Idle:     func() bool { return srv.Clients() == 0 && !a.HasWork(ctx) },
+				CheckDir: func() error { return hosts.CheckDir(dir, dirID) },
+			}.Run(ctx)
+		}()
+		var reason hosts.StopReason
+		select {
+		case <-signals:
+			reason = hosts.StopSignal
+		case <-asked:
+			reason = hosts.StopAsked
+		case reason = <-watched:
+		case <-cmd.Context().Done():
+			reason = hosts.StopSignal
+		}
+		slog.Info("Stopping the host", "dir", dir, "reason", reason)
+		return stopHost(context.WithoutCancel(ctx), l, a, drainFor(reason))
 	},
 }
 
