@@ -1,0 +1,112 @@
+package hosts
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/lock"
+)
+
+var (
+	// ErrStartTimeout is returned when a started host isn't ready in time.
+	// Ensure kills it first, so it can't come up later beside a fallback.
+	ErrStartTimeout = errors.New("the host didn't become ready in time")
+	// ErrStartFailed is returned when a host exits before it is ready.
+	ErrStartFailed = errors.New("the host stopped before it was ready")
+)
+
+const pollInterval = 25 * time.Millisecond
+
+// Started is a host process Ensure started.
+type Started struct {
+	// Exited receives the process's exit error once it exits.
+	Exited <-chan error
+	// Kill stops the process.
+	Kill func()
+}
+
+// EnsureOptions says which host to find and how to start it.
+type EnsureOptions struct {
+	RunDir  string
+	Key     string
+	Timeout time.Duration
+	// Start starts the host process. Ensure calls it at most once, and
+	// only while it holds the start lock for Key.
+	Start func() (Started, error)
+}
+
+// Ensure returns the endpoint of the ready host for opts.Key, starting
+// one when no host holds its lock.
+func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
+	if ep, ok := ready(opts.RunDir, opts.Key); ok {
+		return ep, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
+	defer cancel()
+	if err := os.MkdirAll(opts.RunDir, 0o700); err != nil {
+		return api.Endpoint{}, fmt.Errorf("create run dir: %w", err)
+	}
+	release, err := lock.File(ctx, filepath.Join(opts.RunDir, "start-"+opts.Key+".lock"))
+	if err != nil {
+		return api.Endpoint{}, fmt.Errorf("wait for the host start lock: %w", err)
+	}
+	defer release()
+
+	if Running(opts.RunDir, opts.Key) {
+		return waitReady(ctx, opts, nil)
+	}
+	started, err := opts.Start()
+	if err != nil {
+		return api.Endpoint{}, fmt.Errorf("start host: %w", err)
+	}
+	ep, err := waitReady(ctx, opts, &started)
+	if errors.Is(err, ErrStartTimeout) {
+		started.Kill()
+	}
+	return ep, err
+}
+
+// waitReady polls until the host for opts.Key is ready. With started, it
+// also watches that process for an early exit; without, the host was
+// already running and must keep holding its lock.
+func waitReady(ctx context.Context, opts EnsureOptions, started *Started) (api.Endpoint, error) {
+	var exited <-chan error
+	if started != nil {
+		exited = started.Exited
+	}
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+	for {
+		if ep, ok := ready(opts.RunDir, opts.Key); ok {
+			return ep, nil
+		}
+		if started == nil && !Running(opts.RunDir, opts.Key) {
+			return api.Endpoint{}, ErrStartFailed
+		}
+		select {
+		case err := <-exited:
+			return api.Endpoint{}, fmt.Errorf("%w: %w", ErrStartFailed, err)
+		case <-ctx.Done():
+			return api.Endpoint{}, ErrStartTimeout
+		case <-ticker.C:
+		}
+	}
+}
+
+// ready returns the endpoint of a host that holds its lock and says it is
+// ready.
+func ready(runDir, key string) (api.Endpoint, bool) {
+	if !Running(runDir, key) {
+		return api.Endpoint{}, false
+	}
+	ep, err := ReadEndpoint(runDir, key)
+	if err != nil || ep.State != api.HostReady {
+		return api.Endpoint{}, false
+	}
+	return ep, true
+}

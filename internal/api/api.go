@@ -140,7 +140,8 @@ type PartAppend struct {
 }
 
 // Endpoint is the run file a listening instance writes next to its socket,
-// <data dir>/run/<pid>.json, so clients can find it.
+// <data dir>/run/<pid>.json for a window and <data dir>/run/<key>.json for
+// a host, so clients can find it.
 type Endpoint struct {
 	PID             int      `json:"pid"`
 	Socket          string   `json:"socket"`
@@ -148,4 +149,20 @@ type Endpoint struct {
 	ChiefSessionIDs []string `json:"chief_session_ids,omitempty"`
 	BuildID         string   `json:"build_id"`
 	Protocol        int      `json:"protocol"`
+
+	// Host fields, set only by `anvil serve`.
+	Key        string    `json:"key,omitempty"`
+	Executable string    `json:"executable,omitempty"`
+	StartToken int64     `json:"start_token,omitempty"`
+	State      HostState `json:"state,omitempty"`
 }
+
+// HostState is where a host is in its life.
+type HostState string
+
+const (
+	HostStarting   HostState = "starting"
+	HostReady      HostState = "ready"
+	HostRestarting HostState = "restarting"
+	HostStopping   HostState = "stopping"
+)

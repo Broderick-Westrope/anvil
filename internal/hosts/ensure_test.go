@@ -1,0 +1,148 @@
+package hosts_test
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/stretchr/testify/require"
+)
+
+func TestAnEndpointReadsBackAsWritten(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	ep := api.Endpoint{PID: 42, Key: "k1", Socket: "/s", WorkingDir: "/repo", State: api.HostReady}
+
+	require.NoError(t, hosts.WriteEndpoint(runDir, ep))
+
+	got, err := hosts.ReadEndpoint(runDir, "k1")
+	require.NoError(t, err)
+	require.Equal(t, ep, got)
+}
+
+// fakeHost plays the part of `anvil serve`: it claims the lock, then
+// becomes ready.
+func fakeHost(t *testing.T, runDir, key string, readyAfter time.Duration) func() {
+	t.Helper()
+	release, err := hosts.Claim(runDir, key)
+	require.NoError(t, err)
+	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: key, State: api.HostStarting}))
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-time.After(readyAfter):
+			_ = hosts.WriteEndpoint(runDir, api.Endpoint{Key: key, Socket: "/sock", State: api.HostReady})
+		case <-done:
+		}
+	}()
+	return sync.OnceFunc(func() { close(done); release() })
+}
+
+func TestEnsureReturnsARunningReadyHostWithoutStarting(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	stop := fakeHost(t, runDir, "k", 0)
+	defer stop()
+
+	ep, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{
+		RunDir: runDir, Key: "k", Timeout: 2 * time.Second,
+		Start: func() (hosts.Started, error) {
+			t.Error("Ensure started a host when one was running")
+			return hosts.Started{}, errors.New("unexpected start")
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "/sock", ep.Socket)
+}
+
+func TestEnsureStartsAHostAndWaitsUntilItIsReady(t *testing.T) {
+	t.Parallel()
+	runDir := filepath.Join(t.TempDir(), "run")
+	var stops []func()
+	defer func() {
+		for _, stop := range stops {
+			stop()
+		}
+	}()
+
+	ep, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{
+		RunDir: runDir, Key: "k", Timeout: 2 * time.Second,
+		Start: func() (hosts.Started, error) {
+			stops = append(stops, fakeHost(t, runDir, "k", 50*time.Millisecond))
+			return hosts.Started{Exited: make(chan error), Kill: func() {}}, nil
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, api.HostReady, ep.State)
+}
+
+func TestConcurrentEnsuresStartOneHost(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	var starts atomic.Int32
+	var mu sync.Mutex
+	var stops []func()
+	defer func() {
+		for _, stop := range stops {
+			stop()
+		}
+	}()
+	opts := hosts.EnsureOptions{
+		RunDir: runDir, Key: "k", Timeout: 2 * time.Second,
+		Start: func() (hosts.Started, error) {
+			starts.Add(1)
+			mu.Lock()
+			stops = append(stops, fakeHost(t, runDir, "k", 20*time.Millisecond))
+			mu.Unlock()
+			return hosts.Started{Exited: make(chan error), Kill: func() {}}, nil
+		},
+	}
+
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			_, err := hosts.Ensure(context.Background(), opts)
+			require.NoError(t, err)
+		})
+	}
+	wg.Wait()
+	require.Equal(t, int32(1), starts.Load())
+}
+
+func TestEnsureKillsAHostThatIsNotReadyInTime(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	var killed atomic.Bool
+
+	_, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{
+		RunDir: runDir, Key: "k", Timeout: 100 * time.Millisecond,
+		Start: func() (hosts.Started, error) {
+			return hosts.Started{Exited: make(chan error), Kill: func() { killed.Store(true) }}, nil
+		},
+	})
+	require.ErrorIs(t, err, hosts.ErrStartTimeout)
+	require.True(t, killed.Load())
+}
+
+func TestEnsureReportsAHostThatExitsBeforeItIsReady(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	crash := errors.New("exit status 2")
+
+	_, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{
+		RunDir: runDir, Key: "k", Timeout: 2 * time.Second,
+		Start: func() (hosts.Started, error) {
+			exited := make(chan error, 1)
+			exited <- crash
+			return hosts.Started{Exited: exited, Kill: func() {}}, nil
+		},
+	})
+	require.ErrorIs(t, err, hosts.ErrStartFailed)
+	require.ErrorIs(t, err, crash)
+}
