@@ -19,6 +19,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	anvillog "github.com/Broderick-Westrope/anvil/internal/log"
+	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	ui "github.com/Broderick-Westrope/anvil/internal/ui/model"
@@ -380,6 +381,7 @@ func setupLocalWorkspace(cmd *cobra.Command, setup localSetup) (workspace.Worksp
 	store.Overrides().Headless = setup.headless
 	store.Overrides().ChiefSessionID = setup.chiefSessionID
 	store.Overrides().DirCheck = setup.dirCheck
+	store.Overrides().InstanceID = reload.StartupPassed().InstanceID
 
 	if err := os.MkdirAll(cfg.Options.ProjectDirectory, 0o700); err != nil {
 		return nil, nil, fmt.Errorf("failed to create data directory: %q %w", cfg.Options.ProjectDirectory, err)

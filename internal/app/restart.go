@@ -72,3 +72,12 @@ func (app *App) KeepInstance() {
 		app.jobs.keepInstance()
 	}
 }
+
+// InstanceID is the ID this process is registered under, which a restart
+// passes to the process it execs; "" when jobs aren't persisted.
+func (app *App) InstanceID() string {
+	if app.jobs == nil {
+		return ""
+	}
+	return app.jobs.store.InstanceID()
+}

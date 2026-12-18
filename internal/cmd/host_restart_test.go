@@ -1,0 +1,170 @@
+package cmd
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/reload"
+	"github.com/stretchr/testify/require"
+)
+
+// fakeRestartHost records what a host restart does.
+type fakeRestartHost struct {
+	builds     []string
+	preflights int
+	failFrom   int
+	states     []api.HostState
+	drained    bool
+	resumed    bool
+}
+
+func (f *fakeRestartHost) restart() *hostRestart {
+	return &hostRestart{
+		ctx:        context.Background(),
+		executable: func() (string, error) { return "/bin/anvil", nil },
+		buildID: func(string) (string, error) {
+			id := f.builds[0]
+			if len(f.builds) > 1 {
+				f.builds = f.builds[1:]
+			}
+			return id, nil
+		},
+		preflight: func(context.Context, string, string, string) (string, error) {
+			f.preflights++
+			if f.failFrom > 0 && f.preflights >= f.failFrom {
+				return "", errors.New("exit status 1: config is broken")
+			}
+			return "v2", nil
+		},
+		drain:    func(context.Context) error { f.drained = true; return nil },
+		resume:   func(context.Context) error { f.resumed = true; return nil },
+		setState: func(s api.HostState) { f.states = append(f.states, s) },
+		ready:    make(chan string, 1),
+	}
+}
+
+func waitReady(t *testing.T, r *hostRestart) string {
+	t.Helper()
+	select {
+	case exe := <-r.ready:
+		return exe
+	case <-time.After(5 * time.Second):
+		t.Fatal("the restart never got ready to exec")
+		return ""
+	}
+}
+
+func TestAHostRestartDrainsThenExecsTheCheckedBinary(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2"}}
+	r := f.restart()
+
+	require.NoError(t, r.start(t.Context()))
+
+	require.Equal(t, "/bin/anvil", waitReady(t, r))
+	require.True(t, f.drained)
+	require.Equal(t, []api.HostState{api.HostRestarting}, f.states)
+	require.False(t, f.resumed)
+}
+
+func TestAHostRestartWhoseBinaryFailsPreflightChangesNothing(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2"}, failFrom: 1}
+	r := f.restart()
+
+	err := r.start(t.Context())
+
+	var wire *api.Error
+	require.ErrorAs(t, err, &wire)
+	require.Equal(t, api.ReasonPreflightFailed, wire.Reason)
+	require.Contains(t, wire.Message, "config is broken")
+	require.False(t, f.drained)
+	require.Empty(t, f.states)
+	require.Empty(t, r.ready)
+	f.failFrom = 0
+	require.NoError(t, r.start(t.Context()), "a refused restart can be tried again")
+}
+
+func TestAHostRestartRechecksABinaryReplacedDuringTheDrain(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2", "b3"}}
+	r := f.restart()
+
+	require.NoError(t, r.start(t.Context()))
+
+	require.Equal(t, "/bin/anvil", waitReady(t, r))
+	require.Equal(t, 2, f.preflights)
+}
+
+func TestAHostRestartWhoseReplacedBinaryFailsResumesInPlace(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2", "b3"}, failFrom: 2}
+	r := f.restart()
+
+	require.NoError(t, r.start(t.Context()))
+
+	require.Eventually(t, func() bool { return r.idle() }, 5*time.Second, time.Millisecond)
+	require.True(t, f.resumed, "the host resumes its own markers and stays up")
+	require.Equal(t, []api.HostState{api.HostRestarting, api.HostReady}, f.states)
+	require.Empty(t, r.ready)
+}
+
+func TestASecondHostRestartWaitsForTheFirst(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2"}}
+	r := f.restart()
+	require.NoError(t, r.start(t.Context()))
+
+	err := r.start(t.Context())
+
+	var wire *api.Error
+	require.ErrorAs(t, err, &wire)
+	require.Equal(t, api.ReasonRestarting, wire.Reason)
+}
+
+func TestAHostRestartPassesItsInstanceAndLockOnlyAfterShuttingDown(t *testing.T) {
+	t.Parallel()
+	var steps []string
+	var gotExe string
+	var gotArgs, gotEnv []string
+	h := hostExec{
+		instanceID: "feedbeef",
+		args:       []string{"serve", "--cwd", "/work"},
+		keep:       func() { steps = append(steps, "keep instance") },
+		closeServe: func() error { steps = append(steps, "stop serving"); return nil },
+		shutdown:   func() { steps = append(steps, "shut down") },
+		pass: func() (uintptr, error) {
+			steps = append(steps, "pass lock")
+			return 9, nil
+		},
+		exec: func(exe string, args, env []string) error {
+			steps = append(steps, "exec")
+			gotExe, gotArgs, gotEnv = exe, args, env
+			return nil
+		},
+	}
+
+	require.NoError(t, h.run("/bin/anvil"))
+
+	require.Equal(t, []string{"keep instance", "stop serving", "shut down", "pass lock", "exec"}, steps)
+	require.Equal(t, "/bin/anvil", gotExe)
+	require.Equal(t, []string{"serve", "--cwd", "/work"}, gotArgs)
+	require.Subset(t, gotEnv, reload.PassEnv(reload.Passed{InstanceID: "feedbeef", LockFD: 9}))
+}
+
+func TestAHostRestartThatCantPassItsLockDoesntExec(t *testing.T) {
+	t.Parallel()
+	h := hostExec{
+		keep: func() {}, closeServe: func() error { return nil }, shutdown: func() {},
+		pass: func() (uintptr, error) { return 0, errors.New("bad descriptor") },
+		exec: func(string, []string, []string) error {
+			t.Fatal("exec'd without passing the lock")
+			return nil
+		},
+	}
+
+	require.ErrorContains(t, h.run("/bin/anvil"), "bad descriptor")
+}

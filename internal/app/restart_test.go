@@ -83,6 +83,7 @@ func TestAnAppCarriesOnAsTheInstanceARestartPassedIt(t *testing.T) {
 	require.NoError(t, err)
 	app, err := New(t.Context(), conn, store)
 	require.NoError(t, err)
+	require.Equal(t, "feedbeef", app.InstanceID())
 
 	app.KeepInstance()
 	app.Shutdown()

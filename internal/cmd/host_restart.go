@@ -1,0 +1,125 @@
+package cmd
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"sync/atomic"
+
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/reload"
+)
+
+// hostRestart restarts a host in place for instance.reload (upgrade
+// design point 1): it checks the new binary before touching anything,
+// drains, checks again if the binary changed meanwhile, and hands the
+// checked binary to the host on ready to exec. A binary that fails its
+// second check leaves the host resuming its own turns in place.
+type hostRestart struct {
+	// ctx is the host's lifetime, which the drain runs under.
+	ctx              context.Context
+	workDir, dataDir string
+	executable       func() (string, error)
+	buildID          func(path string) (string, error)
+	preflight        func(ctx context.Context, exe, workDir, dataDir string) (string, error)
+	drain            func(ctx context.Context) error
+	resume           func(ctx context.Context) error
+	setState         func(api.HostState)
+	// ready receives the binary to exec once the drain is done.
+	ready chan string
+	// running is set from an accepted start until the restart execs or
+	// gives up.
+	running atomic.Bool
+}
+
+// start checks the new binary and, once it passes, starts the restart and
+// returns. A refusal is an *api.Error, and changes nothing.
+func (r *hostRestart) start(ctx context.Context) error {
+	if !r.running.CompareAndSwap(false, true) {
+		return &api.Error{Reason: api.ReasonRestarting, Message: "the host is already restarting"}
+	}
+	exe, checked, err := r.check(ctx)
+	if err != nil {
+		r.running.Store(false)
+		return err
+	}
+	go r.run(exe, checked)
+	return nil
+}
+
+// check finds the binary on disk, reads its build ID and runs its
+// preflight, returning the binary and the build ID it checked.
+func (r *hostRestart) check(ctx context.Context) (exe, checked string, err error) {
+	exe, err = r.executable()
+	if err != nil {
+		return "", "", &api.Error{Reason: api.ReasonPreflightFailed, Message: "can't reload: " + err.Error()}
+	}
+	checked, err = r.buildID(exe)
+	if err != nil {
+		return "", "", &api.Error{Reason: api.ReasonPreflightFailed, Message: "can't reload: " + err.Error()}
+	}
+	if _, err := r.preflight(ctx, exe, r.workDir, r.dataDir); err != nil {
+		return "", "", &api.Error{Reason: api.ReasonPreflightFailed, Message: "new binary failed its check: " + err.Error()}
+	}
+	return exe, checked, nil
+}
+
+func (r *hostRestart) run(exe, checked string) {
+	r.setState(api.HostRestarting)
+	if err := r.drain(r.ctx); err != nil {
+		slog.Warn("The restart's drain didn't carry everything", "error", err)
+	}
+	if now, err := r.buildID(exe); err != nil || now != checked {
+		if _, _, err := r.check(r.ctx); err != nil {
+			slog.Error("The binary changed during the restart and fails its check; resuming in place", "error", err)
+			if err := r.resume(r.ctx); err != nil {
+				slog.Error("Failed to resume after an abandoned restart", "error", err)
+			}
+			r.setState(api.HostReady)
+			r.running.Store(false)
+			return
+		}
+	}
+	r.ready <- exe
+}
+
+// idle reports whether no restart is under way.
+func (r *hostRestart) idle() bool {
+	return !r.running.Load()
+}
+
+// hostExec replaces a drained host with its new binary (upgrade design
+// point 8): the new process carries on as instanceID, holding the host
+// lock this one passes, so no other host can start in between.
+type hostExec struct {
+	instanceID string
+	args       []string
+	// keep leaves this instance registered for the new process.
+	keep func()
+	// closeServe stops serving, leaving the endpoint file restarting.
+	closeServe func() error
+	shutdown   func()
+	// pass readies the host lock to survive the exec.
+	pass func() (uintptr, error)
+	exec func(exe string, args, env []string) error
+}
+
+// run shuts the host down and execs exe. The lock is passed last, after
+// shutdown, so no child started during teardown inherits it. It returns
+// only when the exec fails, which ends the host.
+func (h hostExec) run(exe string) error {
+	h.keep()
+	if err := h.closeServe(); err != nil {
+		slog.Warn("Failed to stop serving cleanly for the restart", "error", err)
+	}
+	h.shutdown()
+	fd, err := h.pass()
+	if err != nil {
+		return err
+	}
+	env := append(reload.StartupEnv(), reload.PassEnv(reload.Passed{InstanceID: h.instanceID, LockFD: int(fd)})...)
+	if err := h.exec(exe, h.args, env); err != nil {
+		return fmt.Errorf("exec %s for the restart: %w", exe, err)
+	}
+	return nil
+}

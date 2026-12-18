@@ -9,10 +9,14 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/app"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
@@ -42,7 +46,8 @@ chief session's directory.`,
 			return errors.New("a host can't run from a go run build; run standalone instead")
 		}
 		runDir := apiserver.RunDir(config.GlobalDataDir())
-		claim, err := claimHost(cmd, runDir, exe, reload.StartupPassed().LockFD)
+		passed := reload.StartupPassed()
+		claim, err := claimHost(cmd, runDir, exe, passed.LockFD)
 		if err != nil {
 			return err
 		}
@@ -55,9 +60,15 @@ chief session's directory.`,
 		if err != nil {
 			return err
 		}
+		// A host a restart exec'd still says restarting until it serves,
+		// so clients wait for it rather than give up on it.
+		state := api.HostStarting
+		if passed.InstanceID != "" {
+			state = api.HostRestarting
+		}
 		if err := hosts.WriteEndpoint(runDir, api.Endpoint{
 			PID: os.Getpid(), Key: key, Executable: exe, StartToken: token,
-			WorkingDir: dir, State: api.HostStarting, BuildID: version.BuildID(), Protocol: api.Protocol,
+			WorkingDir: dir, State: state, BuildID: version.BuildID(), Protocol: api.Protocol,
 			EnvDigest: envDigest, DirID: dirID,
 		}); err != nil {
 			return err
@@ -79,6 +90,7 @@ chief session's directory.`,
 		if err != nil {
 			return err
 		}
+		cleanup = sync.OnceFunc(cleanup)
 		defer cleanup()
 		appWs, ok := ws.(*workspace.AppWorkspace)
 		if !ok {
@@ -95,6 +107,8 @@ chief session's directory.`,
 		defer signal.Stop(signals)
 		signal.Ignore(syscall.SIGHUP)
 		asked := make(chan struct{}, 1)
+		var listening atomic.Pointer[apiserver.Listening]
+		restart := newHostRestart(ctx, dir, absDataDir(cmd), a, func(s api.HostState) { listening.Load().SetState(s) })
 		srv := apiserver.New(ctx, appWs, version.BuildID())
 		l, err := srv.ListenHost(config.GlobalDataDir(), apiserver.HostOptions{
 			Key: key, Executable: exe, StartToken: token, EnvDigest: envDigest, DirID: dirID, OnPanes: claim.onPanes,
@@ -104,11 +118,14 @@ chief session's directory.`,
 				default:
 				}
 			},
+			Reload: restart.start,
 		})
 		if err != nil {
 			return err
 		}
+		listening.Store(l)
 		slog.Info("Serving as the host", "dir", dir, "key", key, "socket", l.Endpoint.Socket)
+		resumeHost(ctx, a, dir, passed.InstanceID != "")
 		releaseIdleMemory(ctx)
 		watched := make(chan hosts.StopReason, 1)
 		go func() {
@@ -116,7 +133,7 @@ chief session's directory.`,
 			defer ticker.Stop()
 			watched <- hosts.Watch{
 				Ticks:    ticker.C,
-				Idle:     func() bool { return srv.Clients() == 0 && !a.HasWork(ctx) },
+				Idle:     func() bool { return restart.idle() && srv.Clients() == 0 && !a.HasWork(ctx) },
 				CheckDir: checkDir,
 			}.Run(ctx)
 		}()
@@ -131,6 +148,17 @@ chief session's directory.`,
 			reason = hosts.StopDirGone
 		case <-cmd.Context().Done():
 			reason = hosts.StopSignal
+		case next := <-restart.ready:
+			slog.Info("Restarting the host in place", "dir", dir, "executable", next)
+			return hostExec{
+				instanceID: a.InstanceID(),
+				args:       hostRestartArgs(cmd, claim, appWs.PermissionYoloLevel()),
+				keep:       a.KeepInstance,
+				closeServe: l.StopServing,
+				shutdown:   cleanup,
+				pass:       claim.pass,
+				exec:       execAnvil,
+			}.run(next)
 		}
 		slog.Info("Stopping the host", "dir", dir, "reason", reason)
 		if reason == hosts.StopDirGone {
@@ -138,6 +166,44 @@ chief session's directory.`,
 		}
 		return stopHost(context.WithoutCancel(ctx), l, a, drainFor(reason))
 	},
+}
+
+// newHostRestart is the restart a host runs for instance.reload, draining
+// with the default deadline.
+func newHostRestart(ctx context.Context, dir, dataDir string, a *app.App, setState func(api.HostState)) *hostRestart {
+	return &hostRestart{
+		ctx: ctx, workDir: dir, dataDir: dataDir,
+		executable: reload.Executable, buildID: version.FileBuildID, preflight: reload.Preflight,
+		drain: func(ctx context.Context) error {
+			return a.Drain(ctx, agent.DefaultDrainDeadline, agent.DrainOptions{})
+		},
+		resume:   a.ResumeAfterRestart,
+		setState: setState,
+		ready:    make(chan string, 1),
+	}
+}
+
+// resumeHost resumes what this host's own restart carried, when a restart
+// exec'd it.
+func resumeHost(ctx context.Context, a *app.App, _ string, restarted bool) {
+	if restarted {
+		if err := a.ResumeAfterRestart(ctx); err != nil {
+			slog.Error("Failed to resume everything the restart carried", "error", err)
+		}
+	}
+}
+
+// hostRestartArgs are the arguments that start this host again after a
+// restart's exec: the same directory, or the chief, with the yolo level
+// it has now, since modes are per host.
+func hostRestartArgs(cmd *cobra.Command, claim hostClaim, yolo config.YoloLevel) []string {
+	debug, _ := cmd.Flags().GetBool("debug")
+	opts := reload.Options{WorkDir: claim.dir, DataDir: absDataDir(cmd), Debug: debug, Yolo: yolo, Chief: claim.key == hosts.ChiefKey}
+	args := append([]string{"serve"}, reload.Args(opts)...)
+	if pane, _ := cmd.Flags().GetString("herdr-pane"); opts.Chief && pane != "" {
+		args = append(args, "--herdr-pane", pane)
+	}
+	return args
 }
 
 // hostClaim is a host's hold on its host lock: the chief lease for the

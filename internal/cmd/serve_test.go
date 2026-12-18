@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/session"
@@ -189,4 +190,23 @@ func TestAPlainHostClaimsTheLockForItsDirectory(t *testing.T) {
 	require.Equal(t, dir, claim.dir)
 	require.Empty(t, claim.chiefSessionID)
 	require.True(t, hosts.Running(runDir, key))
+}
+
+func TestARestartedHostStartsAgainWithTheSameDirectoryAndYolo(t *testing.T) {
+	globalData := t.TempDir()
+	c := newServeTestCommand(t, globalData, "--cwd", "/work")
+	c.Flags().Bool("debug", false, "")
+	require.NoError(t, c.ParseFlags([]string{"--debug"}))
+
+	args := hostRestartArgs(c, hostClaim{key: "k1", dir: "/work/repo"}, config.YoloFull)
+
+	require.Equal(t, []string{"serve", "--cwd", "/work/repo", "--debug", "--yolo=full"}, args)
+}
+
+func TestARestartedChiefHostStartsAsTheChiefInItsPane(t *testing.T) {
+	c := newServeTestCommand(t, t.TempDir(), "--chief", "--herdr-pane", "w1:p2")
+
+	args := hostRestartArgs(c, hostClaim{key: hosts.ChiefKey, dir: "/chief"}, config.YoloOff)
+
+	require.Equal(t, []string{"serve", "--chief", "--yolo=false", "--herdr-pane", "w1:p2"}, args)
 }
