@@ -14,14 +14,14 @@ func TestTheEnvDigestChangesWithEachVariableAHostTakes(t *testing.T) {
 	t.Parallel()
 	base := hosts.EnvDigest(baseEnv)
 	changes := map[string]string{
-		"PATH":            "PATH=/usr/bin",
-		"SSH_AUTH_SOCK":   "SSH_AUTH_SOCK=/tmp/agent.2",
-		"DIRENV_DIFF":     "DIRENV_DIFF=abc",
-		"VIRTUAL_ENV":     "VIRTUAL_ENV=/venv",
-		"IN_NIX_SHELL":    "IN_NIX_SHELL=impure",
-		"AWS_PROFILE":     "AWS_PROFILE=prod",
+		"PATH":              "PATH=/usr/bin",
+		"SSH_AUTH_SOCK":     "SSH_AUTH_SOCK=/tmp/agent.2",
+		"DIRENV_DIFF":       "DIRENV_DIFF=abc",
+		"VIRTUAL_ENV":       "VIRTUAL_ENV=/venv",
+		"IN_NIX_SHELL":      "IN_NIX_SHELL=impure",
+		"AWS_PROFILE":       "AWS_PROFILE=prod",
 		"AWS_SESSION_TOKEN": "AWS_SESSION_TOKEN=t",
-		"GITHUB_TOKEN":    "GITHUB_TOKEN=gh",
+		"GITHUB_TOKEN":      "GITHUB_TOKEN=gh",
 	}
 	for name, kv := range changes {
 		t.Run(name, func(t *testing.T) {
