@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -666,4 +667,15 @@ func (s *service) ParseAgentToolSessionID(sessionID string) (messageID string, t
 func (s *service) IsAgentToolSession(sessionID string) bool {
 	_, _, ok := s.ParseAgentToolSessionID(sessionID)
 	return ok
+}
+
+// InDir reports whether the session's working directory is dir, an
+// absolute path with symlinks resolved. Sessions store the directory as
+// their process saw it, which may run through a symlink.
+func (s Session) InDir(dir string) bool {
+	workingDir := filepath.Clean(s.WorkingDir)
+	if resolved, err := filepath.EvalSymlinks(workingDir); err == nil {
+		workingDir = resolved
+	}
+	return workingDir == dir
 }

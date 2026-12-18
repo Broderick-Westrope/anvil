@@ -6,9 +6,12 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
+	"github.com/Broderick-Westrope/anvil/internal/version"
 )
 
 type hostRestart struct {
@@ -138,4 +141,16 @@ func (r *hostRestart) stop() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.stopped = true
+}
+
+func hostUpdateWatch(exe, running string, restart *hostRestart, busy func() bool, ready func(string), failed func(buildID, reason string), lastInput func() time.Time) hosts.UpdateWatch {
+	return hosts.UpdateWatch{
+		Running:   running,
+		Hash:      version.NewFileWatch(exe).BuildID,
+		Busy:      func() bool { return !restart.idle() || busy() },
+		LastInput: lastInput,
+		Restart:   restart.start,
+		Ready:     ready,
+		Failed:    failed,
+	}
 }
