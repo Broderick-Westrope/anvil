@@ -378,10 +378,20 @@ func (w *Workspace) apply(ctx context.Context, ev api.Event) []tea.Msg {
 		}
 		return nil
 	}
+	wasDraining := w.draining()
 	if msgs, ok := w.applyLive(ev); ok {
+		if wasDraining && !w.draining() {
+			msgs = append(msgs, HostRestarted{})
+		}
 		return msgs
 	}
 	return w.applyOther(ev)
+}
+
+func (w *Workspace) draining() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.live.instance.Draining
 }
 
 func turnError(f api.TurnFinished) error {

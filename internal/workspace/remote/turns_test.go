@@ -218,3 +218,19 @@ func TestAResyncToANewEpochSaysTheHostRestarted(t *testing.T) {
 	settle(t, w)
 	require.Contains(t, drain(msgs), remote.HostRestarted{})
 }
+
+func TestARestartAbandonedInPlaceSaysTheHostIsBack(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	msgs := stream(t, w)
+
+	f.publish(t, api.ScopeGlobal, api.EventInstanceChanged, api.InstanceState{Ready: true})
+	f.publish(t, api.ScopeGlobal, api.EventInstanceChanged, api.InstanceState{Ready: true, Draining: true})
+	settle(t, w)
+	require.NotContains(t, drain(msgs), remote.HostRestarted{})
+
+	f.publish(t, api.ScopeGlobal, api.EventInstanceChanged, api.InstanceState{Ready: true})
+	settle(t, w)
+	require.Contains(t, drain(msgs), remote.HostRestarted{})
+}

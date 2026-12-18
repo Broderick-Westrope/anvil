@@ -84,6 +84,16 @@ func TestAHostsEndpointSaysWhenItIsRestarting(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond)
 }
 
+func TestTheInstanceSaysWhileTheHostDrainsForARestart(t *testing.T) {
+	c, l, _ := reloadHost(t, nil)
+	events := stream(t, c, []string{api.ScopeGlobal}, "")
+
+	l.SetState(api.HostRestarting)
+	until(t, events, func(ev api.Event) bool { return ev.Type == api.EventInstanceChanged && instanceOf(t, ev).Draining })
+	l.SetState(api.HostReady)
+	until(t, events, func(ev api.Event) bool { return ev.Type == api.EventInstanceChanged && !instanceOf(t, ev).Draining })
+}
+
 func TestAHostThatStopsServingForARestartKeepsItsEndpointRestarting(t *testing.T) {
 	c, l, dataDir := reloadHost(t, nil)
 	l.SetState(api.HostRestarting)

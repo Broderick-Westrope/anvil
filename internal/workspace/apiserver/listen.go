@@ -31,6 +31,7 @@ type Listening struct {
 	stopKeeping func()
 	states      chan api.HostState
 	kept        chan struct{}
+	s           *Server
 }
 
 // RunDir is where listening instances put their run files.
@@ -88,7 +89,7 @@ func (s *Server) ListenHost(dataDir string, opts HostOptions) (*Listening, error
 			slog.Error("The api server stopped", "error", err)
 		}
 	}()
-	l := &Listening{Endpoint: ep, srv: srv}
+	l := &Listening{Endpoint: ep, srv: srv, s: s}
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	l.states = make(chan api.HostState)
@@ -105,12 +106,15 @@ func (s *Server) ListenHost(dataDir string, opts HostOptions) (*Listening, error
 }
 
 // SetState writes a host's state to its endpoint file through the same
-// writer as its live sessions, so neither overwrites the other. It does
-// nothing once StopServing has begun, or on a nil Listening.
+// writer as its live sessions, so neither overwrites the other, and tells
+// clients through the instance whether it is draining for a restart. It
+// does nothing once StopServing has begun, or on a nil Listening.
 func (l *Listening) SetState(state api.HostState) {
 	if l == nil {
 		return
 	}
+	l.s.draining.Store(state == api.HostRestarting)
+	l.s.derived.poke(0)
 	select {
 	case l.states <- state:
 	case <-l.kept:

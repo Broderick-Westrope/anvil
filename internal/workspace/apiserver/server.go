@@ -61,6 +61,7 @@ type Server struct {
 	updateFailed    atomic.Pointer[api.UpdateFailed]
 	updateAvailable atomic.Pointer[func() (app.UpdateAvailableMsg, bool)]
 	lastInput       atomic.Int64
+	draining        atomic.Bool
 	// quiet is how long a client may go without a stream, call or ping
 	// before its holds are released.
 	quiet time.Duration
