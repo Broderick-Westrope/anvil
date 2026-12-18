@@ -318,7 +318,7 @@ New:
 | `steer_read_only` | Taking back or removing a steer someone else sent, or a chief follow-up | `ErrSteerReadOnly` |
 | `wrong_endpoint` | A lead or question call at an endpoint that doesn't hold the lead's chief | Replaces `ErrChiefReadOnly` and the wrapped not-found that `AnswerLeadQuestion` returns there today |
 | `restarting` | `turn.finished` outcome; `AgentRun` in the Go client | `ErrRestarting` |
-| `wrong_host` | A submission to a session another live process has claimed (runner claims, hosts design §2). The error carries `endpoint` (§7) when that process is a host | the runner claim's refusal |
+| `wrong_host` | A submission to a session another live process has claimed (runner claims, hosts design §2). The error carries `pid`, the holding process, by which a client finds its endpoint (§7) when it is a host | the runner claim's refusal |
 | `lead_running` | `lead.close` while the lead runs | the `lead_close` refusal |
 | `lead_open_questions` | `lead.close` with open or proposed questions | same |
 | `not_owner` | `review.submit` at an endpoint with no owner and no chief | - |

@@ -25,6 +25,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/csync"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/filetracker"
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/lsp"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
@@ -170,6 +171,8 @@ type Option func(*options)
 type options struct {
 	agents []string
 	mcps   config.MCPs
+	runner jobstore.Runner
+	claims bool
 }
 
 // WithMCP configures MCP servers before the coordinator is built, as if
@@ -185,6 +188,15 @@ func WithMCP(mcps config.MCPs) Option {
 // view, grep and bash.
 func WithAgents(names ...string) Option {
 	return func(o *options) { o.agents = append(o.agents, names...) }
+}
+
+// WithRunnerClaims has the coordinator claim the sessions it runs as the
+// process self.
+func WithRunnerClaims(self jobstore.Runner) Option {
+	return func(o *options) {
+		o.runner = self
+		o.claims = true
+	}
 }
 
 func New(t *testing.T, opts ...Option) *Fixture {
@@ -261,7 +273,11 @@ func New(t *testing.T, opts ...Option) *Fixture {
 	permissions := permission.NewPermissionService(cfg.WorkingDir(), config.YoloOff, nil, cfg)
 	tracker := filetracker.NewService(queries)
 	manager := lsp.NewManager(cfg)
-	coord, err := agent.NewCoordinator(ctx, cfg, sessions, messages, permissions, tracker, manager, nil, nil, nil, nil, nil, nil)
+	var coordOpts []agent.CoordinatorOption
+	if o.claims {
+		coordOpts = append(coordOpts, agent.WithRunnerClaims(jobstore.NewSessionRunners(queries, o.runner)))
+	}
+	coord, err := agent.NewCoordinator(ctx, cfg, sessions, messages, permissions, tracker, manager, nil, nil, nil, nil, nil, nil, coordOpts...)
 	require.NoError(t, err)
 	w := workspace.NewAppWorkspace(&app.App{Sessions: sessions, Messages: messages, Permissions: permissions, FileTracker: tracker, Queries: queries, LSPManager: manager, AgentCoordinator: coord}, cfg)
 	t.Cleanup(func() {

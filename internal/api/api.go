@@ -49,9 +49,9 @@ type CallResponse struct {
 type Error struct {
 	Reason  string `json:"reason"`
 	Message string `json:"message"`
-	// Endpoint is where to go instead, set with wrong_host when the
-	// process that claimed the session is a host.
-	Endpoint *Endpoint `json:"endpoint,omitempty"`
+	// PID is, for ReasonWrongHost, the process running the session, by
+	// which a client can find that process's endpoint.
+	PID int `json:"pid,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Reason + ": " + e.Message }

@@ -36,8 +36,8 @@ func TestHostWireAdditionsUseTheCataloguesNames(t *testing.T) {
 			want: `{"ready":false,"busy":false,"foreground_busy":false,"queued_total":0,"diagrams_enabled":false,"draining":false,"build_id":"b1","update_available":{"version":"v2"},"update_ready":{"build_id":"b2","jobs":[]}}`,
 		},
 		"wrong host error": {
-			value: api.Error{Reason: api.ReasonWrongHost, Message: "m", Endpoint: &api.Endpoint{Key: "k"}},
-			want:  `{"reason":"wrong_host","message":"m","endpoint":{"pid":0,"socket":"","working_dir":"","build_id":"","protocol":0,"key":"k"}}`,
+			value: api.Error{Reason: api.ReasonWrongHost, Message: "m", PID: 7},
+			want:  `{"reason":"wrong_host","message":"m","pid":7}`,
 		},
 		"restarting reason": {
 			value: api.Error{Reason: api.ReasonRestarting},

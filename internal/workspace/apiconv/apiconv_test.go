@@ -3,12 +3,14 @@ package apiconv_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"charm.land/catwalk/pkg/catwalk"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/config"
@@ -340,4 +342,25 @@ func TestTheRestartingReasonIsErrRestarting(t *testing.T) {
 	t.Parallel()
 	require.ErrorIs(t, apiconv.FromError(&api.Error{Reason: api.ReasonRestarting, Message: "m"}), workspace.ErrRestarting)
 	require.Equal(t, api.ReasonRestarting, apiconv.Error(workspace.ErrRestarting).Reason)
+}
+
+func TestAWrongHostRefusalCarriesTheHoldersPIDOverTheWire(t *testing.T) {
+	t.Parallel()
+	refusal := fmt.Errorf("submit: %w", &agent.WrongHostError{PID: 4242})
+
+	wire := apiconv.Error(refusal)
+	require.Equal(t, api.ReasonWrongHost, wire.Reason)
+	require.Equal(t, 4242, wire.PID)
+	require.Equal(t, refusal.Error(), wire.Message)
+
+	data, err := json.Marshal(wire)
+	require.NoError(t, err)
+	var decoded api.Error
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	got := apiconv.FromError(&decoded)
+	require.ErrorIs(t, got, agent.ErrWrongHost)
+	var wrong *agent.WrongHostError
+	require.ErrorAs(t, got, &wrong)
+	require.Equal(t, 4242, wrong.PID)
+	require.Equal(t, refusal.Error(), got.Error())
 }
