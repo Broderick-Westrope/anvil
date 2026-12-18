@@ -9,7 +9,7 @@
 **Scope:**
 - In: the wire (carrier, framing, envelope, errors, versioning, identity, auth on the Unix socket); the journal with revisions and delivery classes; scopes and snapshots; prompts, questions, holds and presence; the runtime-scope rules; `--listen`; `anvil api`; an attach-mode TUI client (`anvil attach`) far enough to measure the cost of moving the TUI.
 - Out (each with its trigger):
-  - A general daemon (auto-start, drain-and-restart, in-process fallback): when "every window is a client" or memory is felt in use. How a serving instance restarts for an upgrade, and what the daemon adds to it, is decided in `plans/design-2026-12-17-serve-upgrades.md`.
+  - A general daemon (auto-start, drain-and-restart, in-process fallback): when "every window is a client" or memory is felt in use. How a serving instance restarts for an upgrade, and what the daemon adds to it, is decided in `plans/completed/design-2026-12-17-serve-upgrades.md`.
   - Several projects in one process: MCP, LSP, skills, shell and `os.Chdir`/`os.Setenv` are process-global (inventory §6). The package-global brokers also have one tap slot each, so only one serving App per process for now.
   - TCP with token and `Origin` allow-list: when the GUI client exists. Windows: builds, serves nothing (no named pipe yet).
   - `anvil run` as a client: its per-run model override rebuilds the process's models today (`OverridePreferredModel`), and it needs its own submission flags.

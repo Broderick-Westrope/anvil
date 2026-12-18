@@ -1,6 +1,6 @@
 # Anvil Hosts Design Doc
 
-**TL;DR:** A bare `anvil` stops running its own agent. It finds the headless host process that holds its session or directory, starts one if there is none, and attaches to it as a client over the serve contract. Hosts outlive their windows, restart themselves for upgrades with the drain in `plans/design-2026-12-17-serve-upgrades.md` (built in the same PR), and stop once they have no clients and no work. The key decision is one host per working directory (plus one chief host) rather than one daemon for everything: every subsystem that pins a process to a directory stays as it is, and a crash or upgrade touches one directory.
+**TL;DR:** A bare `anvil` stops running its own agent. It finds the headless host process that holds its session or directory, starts one if there is none, and attaches to it as a client over the serve contract. Hosts outlive their windows, restart themselves for upgrades with the drain in `plans/completed/design-2026-12-17-serve-upgrades.md` (built in the same PR), and stop once they have no clients and no work. The key decision is one host per working directory (plus one chief host) rather than one daemon for everything: every subsystem that pins a process to a directory stays as it is, and a crash or upgrade touches one directory.
 
 **Problem:** Client/server landed in https://github.com/Broderick-Westrope/anvil/pull/231 but is opt-in: only a window started with `--listen` serves, and `anvil attach` must be run by hand. Brodie asked for it to replace the standalone mode, with the first window starting the server (18 Dec). Step 3's GUI is meant to become his daily driver, which needs sessions that run with no terminal window. Today a session lives and dies with its window, a second `anvil --chief` is refused rather than reaching the chief, and work in windows that don't serve never reaches the event stream.
 
@@ -12,7 +12,7 @@
   - Host locks, session runner claims, client behaviour when a host restarts or dies, stopping idle hosts.
   - Per-session-tree permission slots, and prompts and notifications sent only to the window that owns them.
   - Wakes for sessions whose window closed.
-  - `plans/design-2026-12-17-serve-upgrades.md` points 1-12, amended in this PR.
+  - `plans/completed/design-2026-12-17-serve-upgrades.md` points 1-12, amended in this PR.
   - The catalogue additions in §11, before v1 freezes.
 - Out:
   - Several working directories in one process. MCP, LSP, skills, shell jobs, `os.Setenv` and the default logger are package globals (`internal/agent/tools/mcp/init.go:57-100`, `internal/app/lsp_events.go:39-48`, `internal/skills/skills.go:93`, `internal/shell/background.go:574`, `internal/config/load.go:206-211`, `internal/log/log.go:56`).
@@ -138,7 +138,7 @@ The topology:
 - [ ] [3] Closing the only window mid-turn, by quitting or by closing its herdr pane, leaves the turn running; a background call finishing then wakes its session; reopening shows the result. A 19-day-old session from another directory with an undelivered event doesn't wake.
 - [ ] [3] With `ANVIL_HOSTS` unset, standalone wakes and prompts behave as today.
 - [ ] [4] A new `anvil` started during a host's restart attaches to it after the exec, without a second host; a prompt pending across the restart reaches the window viewing its session; `/reload-instance` from a second attached window restarts the host.
-- [ ] [4] Every success criterion in `plans/design-2026-12-17-serve-upgrades.md` passes against a host and in a standalone window.
+- [ ] [4] Every success criterion in `plans/completed/design-2026-12-17-serve-upgrades.md` passes against a host and in a standalone window.
 - [ ] [5] A chief host with an open lead that isn't running restarts itself for a new build with no window attached; the lead is then messaged, finishes, and wakes the chief.
 - [ ] [5] Installing a new binary: a quiet host restarts by itself within two polls and its clients resync with drafts intact; a host busy at install restarts once it goes quiet; a host with a shell job shows "update ready" listing it and waits.
 - [ ] [5] With no clients and no work a plain host stops after 15 minutes; the chief host with an open lead doesn't.
@@ -148,7 +148,7 @@ The topology:
 - [ ] [6] `anvil review submit` reaches a chief host with an open lead after its window closed; an old standalone window's `/reload-instance` lands in a client with its draft and parked prompts; `anvil` on Windows runs standalone.
 
 **Context Files:**
-- `plans/design-2026-12-17-serve-upgrades.md`: the restart this builds, amended in this PR.
+- `plans/completed/design-2026-12-17-serve-upgrades.md`: the restart this builds, amended in this PR.
 - `plans/completed/design-2026-12-17-serve-contract-v1.md` (§12 merging, §13 agent callers, §14 freezing), `plans/completed/spec-2026-12-17-serve-v1-catalogue.md`.
 - `internal/cmd/root.go`, `attach.go`, `api.go`, `chief.go`, `review.go`: today's entry points and chief order.
 - `internal/workspace/apiserver/listen.go`, `caller.go`, `queue.go`; `internal/workspace/apiclient/client.go` (`Discover`), `review.go`; `internal/api/api.go` (`Endpoint`).
