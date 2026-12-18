@@ -38,7 +38,7 @@ type hostCaller interface {
 
 func runHostsStopWith(cmd *cobra.Command, args []string, dial func(socket string) hostCaller) error {
 	return runHostAction(cmd, args, dial, hostAction{
-		doing: "Stopping", question: "Stop it? [y/N] ", method: "instance.stop", verb: "stop", done: "is stopping",
+		doing: "Stopping", question: "Stop it? [y/N] ", method: "instance.stop", verb: "stop", done: "is stopping", parks: true,
 	})
 }
 
@@ -51,6 +51,9 @@ type hostAction struct {
 	method string
 	// verb names the action in an error, and done says it worked.
 	verb, done string
+	// parks marks a stop, whose stopped turns and queued prompts wait for
+	// the next host rather than resuming at once.
+	parks bool
 }
 
 func runHostAction(cmd *cobra.Command, args []string, dial func(socket string) hostCaller, action hostAction) error {
@@ -72,6 +75,9 @@ func runHostAction(cmd *cobra.Command, args []string, dial func(socket string) h
 			fmt.Fprintf(out, "  %s  %s\n", job.ID, job.Command)
 		}
 	}
+	if action.parks {
+		describeParked(out, ep.WorkingDir, preview)
+	}
 	if yes, _ := cmd.Flags().GetBool("yes"); !yes && !confirm(cmd.InOrStdin(), out, action.question) {
 		_, err := fmt.Fprintln(out, "Left the host running.")
 		return err
@@ -90,6 +96,28 @@ func runHostAction(cmd *cobra.Command, args []string, dial func(socket string) h
 func init() {
 	hostsStopCmd.Flags().BoolP("yes", "y", false, "Stop without asking")
 	hostsCmd.AddCommand(hostsStopCmd)
+}
+
+// describeParked says which turns and prompts a stop keeps, and that
+// only a host resumes them.
+func describeParked(out io.Writer, dir string, preview api.ReloadPreview) {
+	var queued int
+	for _, items := range preview.QueuedBySession {
+		queued += len(items)
+	}
+	if len(preview.TurnsToStop) == 0 && queued == 0 {
+		return
+	}
+	fmt.Fprintf(out, "%s and %s; they resume when the next host for %s starts.\n",
+		plural(len(preview.TurnsToStop), "running turn stops after its step", "running turns stop after their step"),
+		plural(queued, "queued prompt is kept", "queued prompts are kept"), dir)
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 // findHost returns the running host whose key is target, or else the

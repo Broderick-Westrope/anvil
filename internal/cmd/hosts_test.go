@@ -262,6 +262,8 @@ func TestHostsEnsureRefusesAHostWhoseDirectoryWasReplaced(t *testing.T) {
 // jobs would, and records the stops it is asked for.
 type fakeHostCalls struct {
 	jobs      []api.Job
+	turns     []string
+	queued    map[string][]api.QueuedItem
 	stopped   []map[string]bool
 	reloaded  []map[string]bool
 	reloadErr error
@@ -270,7 +272,7 @@ type fakeHostCalls struct {
 func (h *fakeHostCalls) Call(_ context.Context, method string, params, result any) (string, error) {
 	switch method {
 	case "instance.reload_preview":
-		*result.(*api.ReloadPreview) = api.ReloadPreview{JobsToKill: h.jobs}
+		*result.(*api.ReloadPreview) = api.ReloadPreview{JobsToKill: h.jobs, TurnsToStop: h.turns, QueuedBySession: h.queued}
 	case "instance.stop":
 		h.stopped = append(h.stopped, params.(map[string]bool))
 	case "instance.reload":
@@ -433,4 +435,42 @@ func TestHostsRestartPassesOnAnyOtherRefusal(t *testing.T) {
 	var wire *api.Error
 	require.ErrorAs(t, err, &wire)
 	require.Equal(t, api.ReasonRestarting, wire.Reason)
+}
+
+func TestHostsStopSaysWhatItParksAndThatOnlyTheNextHostResumesIt(t *testing.T) {
+	skipWithoutHosts(t)
+	dir := hostDirOf(t, t.TempDir())
+	calls, dial := stoppableHost(t, dir)
+	calls.turns = []string{"s1", "s2"}
+	calls.queued = map[string][]api.QueuedItem{"s1": {{ID: "q1"}, {ID: "q2"}}, "s3": {{ID: "q3"}}}
+
+	out, err := runHostsStop(t, dial, "y\n", dir)
+
+	require.NoError(t, err)
+	require.Contains(t, out, "2 running turns stop after their step and 3 queued prompts are kept")
+	require.Contains(t, out, "they resume when the next host for "+dir+" starts")
+}
+
+func TestHostsStopSaysNothingIsParkedWhenNothingIs(t *testing.T) {
+	skipWithoutHosts(t)
+	dir := hostDirOf(t, t.TempDir())
+	_, dial := stoppableHost(t, dir)
+
+	out, err := runHostsStop(t, dial, "y\n", dir)
+
+	require.NoError(t, err)
+	require.NotContains(t, out, "resume when")
+}
+
+func TestHostsStopCountsOneParkedTurnAndPromptInTheSingular(t *testing.T) {
+	skipWithoutHosts(t)
+	dir := hostDirOf(t, t.TempDir())
+	calls, dial := stoppableHost(t, dir)
+	calls.turns = []string{"s1"}
+	calls.queued = map[string][]api.QueuedItem{"s1": {{ID: "q1"}}}
+
+	out, err := runHostsStop(t, dial, "y\n", dir)
+
+	require.NoError(t, err)
+	require.Contains(t, out, "1 running turn stops after its step and 1 queued prompt is kept")
 }

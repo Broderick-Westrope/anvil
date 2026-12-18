@@ -92,3 +92,23 @@ func TestAJobSeenOnlyInASnapshotIsPublishedRemoved(t *testing.T) {
 
 	require.Eventually(t, func() bool { return len(w.ListSessionJobs(sess.ID)) == 0 }, 5*time.Second, 20*time.Millisecond)
 }
+
+func TestReloadPreviewListsTheTurnsAStopWouldPark(t *testing.T) {
+	h := start(t, false)
+	c := h.client("tui")
+	sess := createSession(t, c)
+	release := make(chan struct{})
+	h.f.Provider.Enqueue(branchfixtureHeld("held", release))
+	_, err := c.Call(t.Context(), "turn.submit", map[string]any{"session_id": sess.ID, "prompt": "hi"}, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { close(release) })
+
+	var preview api.ReloadPreview
+	require.Eventually(t, func() bool {
+		_, err := c.Call(t.Context(), "instance.reload_preview", nil, &preview)
+		require.NoError(t, err)
+		return len(preview.TurnsToStop) == 1
+	}, 5*time.Second, 10*time.Millisecond)
+
+	require.Equal(t, []string{sess.ID}, preview.TurnsToStop)
+}

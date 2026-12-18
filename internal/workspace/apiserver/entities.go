@@ -227,6 +227,11 @@ func (s *Server) reloadPreview(context.Context, *callContext, empty) (api.Reload
 		preview.QueuedBySession[id] = apiconv.QueuedItems(items)
 	}
 	preview.JobsToKill = apiconv.Jobs(s.ws.RunningJobs())
+	for _, b := range s.turns.busyStates() {
+		if b.Busy {
+			preview.TurnsToStop = append(preview.TurnsToStop, b.SessionID)
+		}
+	}
 	return preview, nil
 }
 

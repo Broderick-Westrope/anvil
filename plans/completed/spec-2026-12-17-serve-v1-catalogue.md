@@ -224,7 +224,7 @@ Model selection goes through `model.set_preferred`, and MCP enable flags through
 | `subagent_call.running {session_id, state, instance_id, pid, instance_start_token}` | `AgentCallRunning`: liveness of another process's call is the server's to judge | read |
 | `config.get` | The config projection | read |
 | `provider.has_key`, `provider.test`, `provider.set_credential` | See Config | human |
-| `instance.reload_preview` | Before `/reload-instance`: `{queued_by_session, jobs_to_kill[]}` | human |
+| `instance.reload_preview` | Before `/reload-instance`: `{queued_by_session, jobs_to_kill[], turns_to_stop[]}`, `turns_to_stop` naming the sessions with a running turn | human |
 | `instance.reload {confirmed}` | Start the restart drain in the upgrade design, once the person has confirmed what `instance.reload_preview` showed (hosts design §10). Preflight runs on the host. Refusals: `preflight_failed` | human |
 | `instance.stop {confirmed}` | Stop a host as an idle one stops (hosts design §7): it says `stopping`, stops serving and drains, killing the shell jobs `instance.reload_preview` listed. `anvil hosts stop` sends it. Refusals: `bad_request` unconfirmed or from a window | human |
 | `client.count` | `{clients}`: how many clients have an event stream open, the caller included, so a quitting window knows it's the host's last (hosts design §8) | read |

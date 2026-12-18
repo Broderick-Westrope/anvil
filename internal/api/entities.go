@@ -82,4 +82,7 @@ type LSPDiagnostics struct {
 type ReloadPreview struct {
 	QueuedBySession map[string][]QueuedItem `json:"queued_by_session,omitempty"`
 	JobsToKill      []Job                   `json:"jobs_to_kill,omitempty"`
+	// TurnsToStop are the sessions with a running turn, which a restart or
+	// stop ends after its step and leaves to resume.
+	TurnsToStop []string `json:"turns_to_stop,omitempty"`
 }
