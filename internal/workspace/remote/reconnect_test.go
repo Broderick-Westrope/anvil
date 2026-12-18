@@ -217,3 +217,28 @@ func TestALocatorThatFailsIsReportedAndRetriedSlowly(t *testing.T) {
 	}, connections(got))
 	require.Equal(t, []time.Duration{250 * time.Millisecond, 30 * time.Second}, waits())
 }
+
+func TestAnUnreachableHostIsRetriedSlowlyUntilTheStreamIsBack(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	waits := remote.RecordWaits(w)
+	dead := deadSocket(t)
+	var located atomic.Int32
+	w.SetLocator(func(context.Context) (string, error) {
+		switch located.Add(1) {
+		case 1:
+			return "", errors.New("the host keeps crashing")
+		case 2, 3:
+			return dead, nil
+		}
+		return f.socket, nil
+	})
+	connected(t, stream(t, w))
+
+	f.dropStreams()
+
+	want := []time.Duration{250 * time.Millisecond, 30 * time.Second, 30 * time.Second, 30 * time.Second}
+	require.Eventually(t, func() bool { return len(waits()) == len(want) }, 5*time.Second, 10*time.Millisecond)
+	require.Equal(t, want, waits())
+}

@@ -238,11 +238,13 @@ func (w *Workspace) Stream(ctx context.Context, send func(tea.Msg)) error {
 	w.streaming.Store(true)
 	since := ""
 	lost := false
+	unreachable := false
 	retry := firstRetry
 	for {
 		err := w.c.Events(ctx, []string{api.ScopeGlobal, api.ScopeProject, api.ScopeSessionPrefix + "*"}, since, func(ev api.Event) error {
 			if lost {
 				lost = false
+				unreachable = false
 				retry = firstRetry
 				w.reclaim()
 				send(HostConnection{State: HostReconnected})
@@ -271,6 +273,9 @@ func (w *Workspace) Stream(ctx context.Context, send func(tea.Msg)) error {
 				return err
 			}
 			retry = min(2*retry, maxRetry)
+			if unreachable {
+				retry = slowRetry
+			}
 			err := w.relocate(ctx)
 			if err == nil {
 				break
@@ -279,6 +284,7 @@ func (w *Workspace) Stream(ctx context.Context, send func(tea.Msg)) error {
 				return ctx.Err()
 			}
 			send(HostConnection{State: HostUnreachable, Err: err})
+			unreachable = true
 			retry = slowRetry
 		}
 	}
