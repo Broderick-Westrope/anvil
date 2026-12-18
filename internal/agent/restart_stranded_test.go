@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,14 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/restart"
 )
+
+// hostDirForTest is a fresh directory as a host names it: resolved.
+func hostDirForTest(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	return dir
+}
 
 // strandedOwner is an instance that died, leaving markers behind.
 func strandedOwner(t *testing.T) jobstore.Runner {
@@ -50,7 +59,7 @@ func TestAHostResumesTheStrandedMarkersOfItsDirectoryOnly(t *testing.T) {
 	c, env, _, store := newRestartCoordinator(t)
 	runs := &resumedSessions{ids: map[string]int{}}
 	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, runs.run))
-	here, elsewhere := t.TempDir(), t.TempDir()
+	here, elsewhere := hostDirForTest(t), t.TempDir()
 	mine, err := env.sessions.Create(t.Context(), "Mine", here)
 	require.NoError(t, err)
 	theirs, err := env.sessions.Create(t.Context(), "Theirs", elsewhere)
@@ -84,7 +93,7 @@ func TestAHostRestoresTheStrandedPromptsOfItsDirectoryOnly(t *testing.T) {
 	c, env, _, store := newRestartCoordinator(t)
 	runs := &resumedSessions{ids: map[string]int{}}
 	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, runs.run))
-	here := t.TempDir()
+	here := hostDirForTest(t)
 	mine, err := env.sessions.Create(t.Context(), "Mine", here)
 	require.NoError(t, err)
 	theirs, err := env.sessions.Create(t.Context(), "Theirs", t.TempDir())
@@ -109,7 +118,7 @@ func TestTheChiefHostResumesOnlyTheChiefsStrandedMarkers(t *testing.T) {
 	c, env, _, store := newRestartCoordinator(t)
 	runs := &resumedSessions{ids: map[string]int{}}
 	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, runs.run))
-	here := t.TempDir()
+	here := hostDirForTest(t)
 	chief, err := env.sessions.CreateChiefSession(t.Context(), "Chief", here)
 	require.NoError(t, err)
 	c.cfg.Overrides().ChiefSessionID = chief.ID
@@ -133,7 +142,7 @@ func TestAPlainHostLeavesTheChiefsStrandedMarker(t *testing.T) {
 	c, env, _, store := newRestartCoordinator(t)
 	runs := &resumedSessions{ids: map[string]int{}}
 	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, runs.run))
-	here := t.TempDir()
+	here := hostDirForTest(t)
 	chief, err := env.sessions.CreateChiefSession(t.Context(), "Chief", here)
 	require.NoError(t, err)
 	dead := strandedOwner(t)
@@ -149,7 +158,7 @@ func TestAPlainHostLeavesTheChiefsStrandedMarker(t *testing.T) {
 func TestAHostDropsTheStrandedMarkerOfABackgroundCallItsParentRunsHere(t *testing.T) {
 	t.Parallel()
 	c, env, _, store := newRestartCoordinator(t)
-	here := t.TempDir()
+	here := hostDirForTest(t)
 	parent, err := env.sessions.Create(t.Context(), "Parent", here)
 	require.NoError(t, err)
 	dead := strandedOwner(t)
@@ -163,4 +172,22 @@ func TestAHostDropsTheStrandedMarkerOfABackgroundCallItsParentRunsHere(t *testin
 	require.Empty(t, left, "adoption then ends the call interrupted and tells its parent")
 	awaits := c.awaitsResume(t.Context(), id)
 	require.False(t, awaits)
+}
+
+func TestAHostResumesAStrandedMarkerOfASessionStartedThroughASymlink(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	runs := &resumedSessions{ids: map[string]int{}}
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, runs.run))
+	here, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	link := filepath.Join(t.TempDir(), "link")
+	require.NoError(t, os.Symlink(here, link))
+	mine, err := env.sessions.Create(t.Context(), "Mine", link)
+	require.NoError(t, err)
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: strandedOwner(t), SessionID: mine.ID, TurnID: "e1.t1"}))
+
+	require.NoError(t, c.ResumeStranded(t.Context(), here))
+
+	require.Eventually(t, func() bool { return runs.count(mine.ID) == 1 }, 5*time.Second, time.Millisecond)
 }

@@ -790,7 +790,7 @@ func (c *coordinator) strandedHere(ctx context.Context, dir, sessionID string) b
 		return sessionID == c.chiefID()
 	}
 	sess, err := c.sessions.Get(ctx, sessionID)
-	if err != nil || sess.ParentSessionID != "" || sess.WorkingDir != dir {
+	if err != nil || sess.ParentSessionID != "" || !sess.InDir(dir) {
 		return false
 	}
 	return session.RefuseChiefWrite(ctx, c.sessions, false, sessionID) == nil

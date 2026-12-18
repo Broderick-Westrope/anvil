@@ -172,11 +172,7 @@ func (h *hostScope) runs(sess session.Session) bool {
 	if chief := h.chief(); chief != "" {
 		return sess.ID == chief
 	}
-	dir := filepath.Clean(sess.WorkingDir)
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = resolved
-	}
-	return dir == h.dir
+	return sess.InDir(h.dir)
 }
 
 // enableHostWakes makes the waker wake the unviewed sessions this host
