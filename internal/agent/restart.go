@@ -53,6 +53,10 @@ type DrainOptions struct {
 	// NoCompactionExtension cancels a running compaction at the deadline
 	// like any turn, for a stop that can't wait, such as on SIGTERM.
 	NoCompactionExtension bool
+	// AtStart, when set, runs once the drain stops admitting work and
+	// before it waits for turns, such as to kill shell jobs, whose
+	// notices then wait for the restart.
+	AtStart func()
 }
 
 // restarts is where the process keeps what a restart carries, and the
@@ -121,6 +125,9 @@ func (a *sessionAgent) stopForRestart(ctx context.Context, t *turn, lastStepFini
 // sent meanwhile; each carry takes them out of their queues.
 func (c *coordinator) Drain(ctx context.Context, deadline time.Duration, opts DrainOptions) error {
 	c.admission.startDrain()
+	if opts.AtStart != nil {
+		opts.AtStart()
+	}
 	carryErr := c.carryPrompts(ctx)
 	c.waitForTurns(ctx, deadline, opts)
 	return errors.Join(carryErr, c.carryPrompts(ctx), c.carrySteers(ctx), c.carryGrants(ctx))

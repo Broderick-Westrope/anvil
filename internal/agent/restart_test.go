@@ -230,3 +230,16 @@ func TestHandedBackSteersSurviveARestart(t *testing.T) {
 	require.Equal(t, []string{"use the v2 API"}, got[0].Steers)
 	require.Equal(t, "child", got[0].SessionID)
 }
+
+func TestDrainRunsItsStartHookOnceNothingNewStarts(t *testing.T) {
+	t.Parallel()
+	c, _, _, _ := newRestartCoordinator(t)
+	var queued bool
+	err := c.Drain(t.Context(), time.Second, DrainOptions{AtStart: func() {
+		ticket, err := c.admission.submitDetached(t.Context(), "s", userJob("woken", instantRun("woken")))
+		require.NoError(t, err)
+		queued = ticket.Queued
+	}})
+	require.NoError(t, err)
+	require.True(t, queued, "work the hook causes, such as a killed job's wake, waits for the restart")
+}
