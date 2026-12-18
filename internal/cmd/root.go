@@ -139,7 +139,7 @@ anvil --chief --cwd /path/to/dir
 		var chiefSessionID string
 		var releaseChief func()
 		if chief.chief {
-			lease, sess, err := openChief(cmd.Context(), config.GlobalDataDir(), chief, os.Getenv("HERDR_PANE_ID"))
+			lease, sess, err := openChief(cmd.Context(), config.GlobalDataDir(), chief, os.Getenv("HERDR_PANE_ID"), 0)
 			if err != nil {
 				return err
 			}

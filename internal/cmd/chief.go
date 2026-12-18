@@ -12,6 +12,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/lock"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 )
@@ -34,8 +35,9 @@ type chiefHolder struct {
 
 // chiefLease is this process's hold on locks/chief.lock. The kernel drops
 // the lock when the process ends, crash or exec included, since the file is
-// opened close-on-exec.
+// opened close-on-exec, unless a host's restart passes it across its exec.
 type chiefLease struct {
+	held       *lock.Held
 	release    func()
 	holderPath string
 	// holder is what record last wrote.
@@ -45,15 +47,28 @@ type chiefLease struct {
 // takeChiefLease takes the chief lease in dataDir, or fails with
 // errChiefRunning naming the holder.
 func takeChiefLease(dataDir string) (*chiefLease, error) {
+	return holdChiefLease(dataDir, 0)
+}
+
+// holdChiefLease takes the chief lease in dataDir, or adopts it as passedFD
+// when a restart passed it (0 when none).
+func holdChiefLease(dataDir string, passedFD int) (*chiefLease, error) {
 	holderPath := filepath.Join(dataDir, "chief.json")
-	release, err := hosts.Claim(apiserver.RunDir(dataDir), hosts.ChiefKey)
+	runDir := apiserver.RunDir(dataDir)
+	var held *lock.Held
+	var err error
+	if passedFD != 0 {
+		held, err = hosts.Adopt(runDir, hosts.ChiefKey, passedFD)
+	} else {
+		held, err = hosts.Claim(runDir, hosts.ChiefKey)
+	}
 	if errors.Is(err, hosts.ErrRunning) {
 		return nil, chiefRunning(holderPath)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("take chief lease: %w", err)
 	}
-	return &chiefLease{release: release, holderPath: holderPath}, nil
+	return &chiefLease{held: held, release: held.Release, holderPath: holderPath}, nil
 }
 
 // record writes h as the holder, atomically so a refused --chief never
@@ -183,10 +198,11 @@ func findChiefSession(ctx context.Context, sessions session.Service, f chiefFlag
 	return sessions.CreateChiefSession(ctx, chiefTitle, workingDir)
 }
 
-// openChief takes the chief lease, then resolves the chief session under it
-// and records this process as the holder in herdrPane.
-func openChief(ctx context.Context, dataDir string, f chiefFlags, herdrPane string) (*chiefLease, session.Session, error) {
-	lease, err := takeChiefLease(dataDir)
+// openChief takes the chief lease, or adopts it as passedFD from a
+// restart, then resolves the chief session under it and records this
+// process as the holder in herdrPane.
+func openChief(ctx context.Context, dataDir string, f chiefFlags, herdrPane string, passedFD int) (*chiefLease, session.Session, error) {
+	lease, err := holdChiefLease(dataDir, passedFD)
 	if err != nil {
 		return nil, session.Session{}, err
 	}

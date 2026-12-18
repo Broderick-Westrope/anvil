@@ -184,7 +184,7 @@ func TestAClientOfAHeldSessionFindsItsDirectorysHostOnceTheHolderStops(t *testin
 	host, err := chooseClientHost(t.Context(), io.Discard, clientBase(t, cwd), "s1")
 	require.NoError(t, err)
 
-	release()
+	release.Release()
 
 	for name, reach := range map[string]func(context.Context) (api.Endpoint, error){"first": host.first, "again": host.again} {
 		ep, err := reach(t.Context())

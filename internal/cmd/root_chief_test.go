@@ -150,7 +150,7 @@ func TestOpenChiefRecordsTheHolderWithTheHerdrPaneItIsGiven(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 
-	lease, sess, err := openChief(t.Context(), globalData, chiefFlags{chief: true, cwd: dir}, "w1:p2")
+	lease, sess, err := openChief(t.Context(), globalData, chiefFlags{chief: true, cwd: dir}, "w1:p2", 0)
 
 	require.NoError(t, err)
 	t.Cleanup(lease.release)
@@ -170,7 +170,7 @@ func TestOpenChiefDropsTheLeaseWhenTheChiefCantOpen(t *testing.T) {
 	t.Setenv("ANVIL_GLOBAL_DATA", globalData)
 	missing := filepath.Join(t.TempDir(), "missing")
 
-	_, _, err := openChief(t.Context(), globalData, chiefFlags{chief: true, cwd: missing}, "")
+	_, _, err := openChief(t.Context(), globalData, chiefFlags{chief: true, cwd: missing}, "", 0)
 
 	require.ErrorContains(t, err, "not a directory")
 	lease, err := takeChiefLease(globalData)

@@ -57,7 +57,7 @@ func TestTheChiefHostClaimsTheChiefLeaseAndMovesToTheChiefsDirectory(t *testing.
 	chiefDir := realDir(t)
 	chief := markChief(t, chiefDir)
 
-	claim, err := claimHost(c, runDir, "/bin/anvil")
+	claim, err := claimHost(c, runDir, "/bin/anvil", 0)
 
 	require.NoError(t, err)
 	t.Cleanup(claim.release)
@@ -75,7 +75,7 @@ func TestTheChiefHostRecordsItsClientsPanesAsTheChiefsHolder(t *testing.T) {
 	globalData := t.TempDir()
 	c := newServeTestCommand(t, globalData, "--chief", "--herdr-pane", "w1:p2")
 	markChief(t, realDir(t))
-	claim, err := claimHost(c, filepath.Join(globalData, "run"), "/bin/anvil")
+	claim, err := claimHost(c, filepath.Join(globalData, "run"), "/bin/anvil", 0)
 	require.NoError(t, err)
 	t.Cleanup(claim.release)
 
@@ -90,7 +90,7 @@ func TestTheChiefHostRecordsItsClientsPanesAsTheChiefsHolder(t *testing.T) {
 
 func TestThePlainHostRecordsNoPanes(t *testing.T) {
 	c := newServeTestCommand(t, t.TempDir(), "--cwd", realDir(t))
-	claim, err := claimHost(c, filepath.Join(t.TempDir(), "run"), "/bin/anvil")
+	claim, err := claimHost(c, filepath.Join(t.TempDir(), "run"), "/bin/anvil", 0)
 	require.NoError(t, err)
 	t.Cleanup(claim.release)
 	require.Nil(t, claim.onPanes)
@@ -102,7 +102,7 @@ func TestTheChiefHostMovesTheChiefToCwd(t *testing.T) {
 	c := newServeTestCommand(t, globalData, "--chief", "--cwd", newDir)
 	chief := markChief(t, realDir(t))
 
-	claim, err := claimHost(c, filepath.Join(globalData, "run"), "/bin/anvil")
+	claim, err := claimHost(c, filepath.Join(globalData, "run"), "/bin/anvil", 0)
 
 	require.NoError(t, err)
 	t.Cleanup(claim.release)
@@ -115,7 +115,7 @@ func TestTheChiefHostStartsAFreshChief(t *testing.T) {
 	c := newServeTestCommand(t, globalData, "--chief", "--fresh")
 	old := markChief(t, realDir(t))
 
-	claim, err := claimHost(c, filepath.Join(globalData, "run"), "/bin/anvil")
+	claim, err := claimHost(c, filepath.Join(globalData, "run"), "/bin/anvil", 0)
 
 	require.NoError(t, err)
 	t.Cleanup(claim.release)
@@ -154,7 +154,7 @@ func TestTheChiefHostRefusesWhatItCantStart(t *testing.T) {
 				tc.setup(t, globalData)
 			}
 
-			_, err := claimHost(c, filepath.Join(globalData, "run"), "/bin/anvil")
+			_, err := claimHost(c, filepath.Join(globalData, "run"), "/bin/anvil", 0)
 
 			require.ErrorContains(t, err, tc.want)
 		})
@@ -166,7 +166,7 @@ func TestAChiefHostThatCantStartDropsTheLease(t *testing.T) {
 	c := newServeTestCommand(t, globalData, "--chief")
 	markChief(t, filepath.Join(t.TempDir(), "gone"))
 
-	_, err := claimHost(c, filepath.Join(globalData, "run"), "/bin/anvil")
+	_, err := claimHost(c, filepath.Join(globalData, "run"), "/bin/anvil", 0)
 
 	require.Error(t, err)
 	lease, err := takeChiefLease(globalData)
@@ -180,7 +180,7 @@ func TestAPlainHostClaimsTheLockForItsDirectory(t *testing.T) {
 	dir := realDir(t)
 	c := newServeTestCommand(t, globalData, "--cwd", dir)
 
-	claim, err := claimHost(c, runDir, "/bin/anvil")
+	claim, err := claimHost(c, runDir, "/bin/anvil", 0)
 
 	require.NoError(t, err)
 	t.Cleanup(claim.release)

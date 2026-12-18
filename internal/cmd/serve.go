@@ -16,6 +16,8 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
+	"github.com/Broderick-Westrope/anvil/internal/lock"
+	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/version"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
@@ -40,7 +42,7 @@ chief session's directory.`,
 			return errors.New("a host can't run from a go run build; run standalone instead")
 		}
 		runDir := apiserver.RunDir(config.GlobalDataDir())
-		claim, err := claimHost(cmd, runDir, exe)
+		claim, err := claimHost(cmd, runDir, exe, reload.StartupPassed().LockFD)
 		if err != nil {
 			return err
 		}
@@ -144,6 +146,8 @@ type hostClaim struct {
 	key, dir       string
 	chiefSessionID string
 	release        func()
+	// pass readies the host lock for the process a restart execs.
+	pass func() (uintptr, error)
 	// onPanes records the Herdr panes of the host's clients; nil for a
 	// plain host.
 	onPanes func(panes []string)
@@ -151,8 +155,10 @@ type hostClaim struct {
 
 // claimHost takes the host lock and changes to the host's directory. The
 // chief host takes the chief lease before resolving the chief session, and
-// its --cwd moves that session rather than naming the host's directory.
-func claimHost(cmd *cobra.Command, runDir, exe string) (hostClaim, error) {
+// its --cwd moves that session rather than naming the host's directory. A
+// host a restart exec'd adopts the lock its predecessor passed as passedFD
+// instead (0 when none), since that lock never drops.
+func claimHost(cmd *cobra.Command, runDir, exe string, passedFD int) (hostClaim, error) {
 	f := chiefFlags{}
 	f.chief, _ = cmd.Flags().GetBool("chief")
 	f.fresh, _ = cmd.Flags().GetBool("fresh")
@@ -160,7 +166,7 @@ func claimHost(cmd *cobra.Command, runDir, exe string) (hostClaim, error) {
 		return hostClaim{}, err
 	}
 	if f.chief {
-		return claimChiefHost(cmd, f)
+		return claimChiefHost(cmd, f, passedFD)
 	}
 	cwd, err := ResolveCwd(cmd)
 	if err != nil {
@@ -171,17 +177,22 @@ func claimHost(cmd *cobra.Command, runDir, exe string) (hostClaim, error) {
 		return hostClaim{}, err
 	}
 	key := hosts.Key(exe, absDataDir(cmd), dir)
-	held, err := hosts.Claim(runDir, key)
+	var held *lock.Held
+	if passedFD != 0 {
+		held, err = hosts.Adopt(runDir, key, passedFD)
+	} else {
+		held, err = hosts.Claim(runDir, key)
+	}
 	if err != nil {
 		return hostClaim{}, fmt.Errorf("claim host %s for %s: %w", key, dir, err)
 	}
-	return hostClaim{key: key, dir: dir, release: held.Release}, nil
+	return hostClaim{key: key, dir: dir, release: held.Release, pass: held.Pass}, nil
 }
 
-func claimChiefHost(cmd *cobra.Command, f chiefFlags) (hostClaim, error) {
+func claimChiefHost(cmd *cobra.Command, f chiefFlags, passedFD int) (hostClaim, error) {
 	f.cwd, _ = cmd.Flags().GetString("cwd")
 	herdrPane, _ := cmd.Flags().GetString("herdr-pane")
-	lease, sess, err := openChief(cmd.Context(), config.GlobalDataDir(), f, herdrPane)
+	lease, sess, err := openChief(cmd.Context(), config.GlobalDataDir(), f, herdrPane, passedFD)
 	if err != nil {
 		return hostClaim{}, err
 	}
@@ -198,7 +209,7 @@ func claimChiefHost(cmd *cobra.Command, f chiefFlags) (hostClaim, error) {
 			slog.Warn("Failed to record the chief host's client panes", "error", err)
 		}
 	}
-	return hostClaim{key: hosts.ChiefKey, dir: sess.WorkingDir, chiefSessionID: sess.ID, release: lease.release, onPanes: onPanes}, nil
+	return hostClaim{key: hosts.ChiefKey, dir: sess.WorkingDir, chiefSessionID: sess.ID, release: lease.release, pass: lease.held.Pass, onPanes: onPanes}, nil
 }
 
 func init() {

@@ -191,7 +191,7 @@ func TestEnsureRefusesAHostWhoseDirectoryWasReplaced(t *testing.T) {
 	dir := t.TempDir()
 	release, err := hosts.Claim(runDir, "k")
 	require.NoError(t, err)
-	defer release()
+	defer release.Release()
 	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "k", Socket: "/sock", State: api.HostReady, DirID: "1:2"}))
 
 	_, err = hosts.Ensure(context.Background(), hosts.EnsureOptions{RunDir: runDir, Key: "k", Dir: dir, Timeout: time.Second})
@@ -208,7 +208,7 @@ func TestEnsureAttachesToAHostOfTheSameDirectory(t *testing.T) {
 	require.NoError(t, err)
 	release, err := hosts.Claim(runDir, "k")
 	require.NoError(t, err)
-	defer release()
+	defer release.Release()
 	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "k", Socket: "/sock", State: api.HostReady, DirID: id}))
 
 	ep, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{RunDir: runDir, Key: "k", Dir: dir, Timeout: time.Second})
