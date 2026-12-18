@@ -261,8 +261,10 @@ func TestHostsEnsureRefusesAHostWhoseDirectoryWasReplaced(t *testing.T) {
 // fakeHostCalls answers the calls anvil hosts stop makes, as a host running
 // jobs would, and records the stops it is asked for.
 type fakeHostCalls struct {
-	jobs    []api.Job
-	stopped []map[string]bool
+	jobs      []api.Job
+	stopped   []map[string]bool
+	reloaded  []map[string]bool
+	reloadErr error
 }
 
 func (h *fakeHostCalls) Call(_ context.Context, method string, params, result any) (string, error) {
@@ -271,6 +273,9 @@ func (h *fakeHostCalls) Call(_ context.Context, method string, params, result an
 		*result.(*api.ReloadPreview) = api.ReloadPreview{JobsToKill: h.jobs}
 	case "instance.stop":
 		h.stopped = append(h.stopped, params.(map[string]bool))
+	case "instance.reload":
+		h.reloaded = append(h.reloaded, params.(map[string]bool))
+		return "", h.reloadErr
 	default:
 		return "", fmt.Errorf("unexpected call %s", method)
 	}
@@ -349,4 +354,83 @@ func TestHostsStopSaysWhenNoHostRunsThere(t *testing.T) {
 	_, err := runHostsStop(t, func(string) hostCaller { return &fakeHostCalls{} }, "", "--yes", dir)
 
 	require.ErrorContains(t, err, "no Anvil host runs for "+dir)
+}
+
+// runHostsRestart runs anvil hosts restart with answer on stdin against
+// dial.
+func runHostsRestart(t *testing.T, dial func(string) hostCaller, answer string, args ...string) (string, error) {
+	t.Helper()
+	cmd := &cobra.Command{Use: hostsRestartCmd.Use, Args: hostsRestartCmd.Args, SilenceUsage: true, SilenceErrors: true}
+	cmd.RunE = func(cmd *cobra.Command, args []string) error { return runHostsRestartWith(cmd, args, dial) }
+	cmd.Flags().Bool("yes", false, "")
+	var out bytes.Buffer
+	cmd.SetIn(strings.NewReader(answer))
+	cmd.SetOut(&out)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs(args)
+	err := cmd.ExecuteContext(t.Context())
+	return out.String(), err
+}
+
+func TestHostsRestartListsTheJobsItWillKillAndRestartsTheHostOnYes(t *testing.T) {
+	skipWithoutHosts(t)
+	dir := hostDirOf(t, t.TempDir())
+	calls, dial := stoppableHost(t, dir, api.Job{ID: "J7", Command: "npm run dev"})
+
+	out, err := runHostsRestart(t, dial, "y\n", dir)
+
+	require.NoError(t, err)
+	require.Contains(t, out, "Restarting the host for "+dir+" kills these shell jobs:\n  J7  npm run dev")
+	require.Contains(t, out, "Restart it? [y/N]")
+	require.Contains(t, out, "The host for "+dir+" is restarting.")
+	require.Equal(t, []map[string]bool{{"confirmed": true}}, calls.reloaded)
+	require.Empty(t, calls.stopped)
+}
+
+func TestHostsRestartLeavesTheHostRunningUnlessToldYes(t *testing.T) {
+	skipWithoutHosts(t)
+	dir := hostDirOf(t, t.TempDir())
+	calls, dial := stoppableHost(t, dir)
+
+	out, err := runHostsRestart(t, dial, "\n", "k1")
+
+	require.NoError(t, err)
+	require.Contains(t, out, "Left the host running")
+	require.Empty(t, calls.reloaded)
+}
+
+func TestHostsRestartWithYesDoesNotAsk(t *testing.T) {
+	skipWithoutHosts(t)
+	dir := hostDirOf(t, t.TempDir())
+	calls, dial := stoppableHost(t, dir)
+
+	out, err := runHostsRestart(t, dial, "", "--yes", dir)
+
+	require.NoError(t, err)
+	require.NotContains(t, out, "[y/N]")
+	require.Len(t, calls.reloaded, 1)
+}
+
+func TestHostsRestartSaysWhyTheNewBinaryWasRefused(t *testing.T) {
+	skipWithoutHosts(t)
+	dir := hostDirOf(t, t.TempDir())
+	calls, dial := stoppableHost(t, dir)
+	calls.reloadErr = &api.Error{Reason: api.ReasonPreflightFailed, Message: "new binary failed its check: exit status 2"}
+
+	_, err := runHostsRestart(t, dial, "", "--yes", dir)
+
+	require.ErrorContains(t, err, "restart the host for "+dir+": new binary failed its check: exit status 2")
+}
+
+func TestHostsRestartPassesOnAnyOtherRefusal(t *testing.T) {
+	skipWithoutHosts(t)
+	dir := hostDirOf(t, t.TempDir())
+	calls, dial := stoppableHost(t, dir)
+	calls.reloadErr = &api.Error{Reason: api.ReasonRestarting, Message: "the host is already restarting"}
+
+	_, err := runHostsRestart(t, dial, "", "--yes", dir)
+
+	var wire *api.Error
+	require.ErrorAs(t, err, &wire)
+	require.Equal(t, api.ReasonRestarting, wire.Reason)
 }

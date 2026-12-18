@@ -37,6 +37,23 @@ type hostCaller interface {
 }
 
 func runHostsStopWith(cmd *cobra.Command, args []string, dial func(socket string) hostCaller) error {
+	return runHostAction(cmd, args, dial, hostAction{
+		doing: "Stopping", question: "Stop it? [y/N] ", method: "instance.stop", verb: "stop", done: "is stopping",
+	})
+}
+
+// hostAction is something anvil hosts does to a host that kills its shell
+// jobs, so it lists them and asks first.
+type hostAction struct {
+	// doing and question introduce the jobs and ask to go ahead.
+	doing, question string
+	// method is called with confirmed: true once the person agrees.
+	method string
+	// verb names the action in an error, and done says it worked.
+	verb, done string
+}
+
+func runHostAction(cmd *cobra.Command, args []string, dial func(socket string) hostCaller, action hostAction) error {
 	ep, err := findHost(args[0])
 	if err != nil {
 		return err
@@ -50,19 +67,23 @@ func runHostsStopWith(cmd *cobra.Command, args []string, dial func(socket string
 	if len(preview.JobsToKill) == 0 {
 		fmt.Fprintf(out, "The host for %s runs no shell jobs.\n", ep.WorkingDir)
 	} else {
-		fmt.Fprintf(out, "Stopping the host for %s kills these shell jobs:\n", ep.WorkingDir)
+		fmt.Fprintf(out, "%s the host for %s kills these shell jobs:\n", action.doing, ep.WorkingDir)
 		for _, job := range preview.JobsToKill {
 			fmt.Fprintf(out, "  %s  %s\n", job.ID, job.Command)
 		}
 	}
-	if yes, _ := cmd.Flags().GetBool("yes"); !yes && !confirm(cmd.InOrStdin(), out, "Stop it? [y/N] ") {
+	if yes, _ := cmd.Flags().GetBool("yes"); !yes && !confirm(cmd.InOrStdin(), out, action.question) {
 		_, err := fmt.Fprintln(out, "Left the host running.")
 		return err
 	}
-	if _, err := c.Call(cmd.Context(), "instance.stop", map[string]bool{"confirmed": true}, nil); err != nil {
-		return fmt.Errorf("stop the host for %s: %w", ep.WorkingDir, err)
+	if _, err := c.Call(cmd.Context(), action.method, map[string]bool{"confirmed": true}, nil); err != nil {
+		var wire *api.Error
+		if errors.As(err, &wire) && wire.Reason == api.ReasonPreflightFailed {
+			return fmt.Errorf("%s the host for %s: %s", action.verb, ep.WorkingDir, wire.Message)
+		}
+		return fmt.Errorf("%s the host for %s: %w", action.verb, ep.WorkingDir, err)
 	}
-	_, err = fmt.Fprintf(out, "The host for %s is stopping.\n", ep.WorkingDir)
+	_, err = fmt.Fprintf(out, "The host for %s %s.\n", ep.WorkingDir, action.done)
 	return err
 }
 
