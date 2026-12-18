@@ -4,12 +4,14 @@
 package hosts
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/lock"
 )
@@ -38,19 +40,26 @@ func lockPath(runDir, key string) string {
 	return filepath.Join(runDir, "host-"+key+".lock")
 }
 
+// probeWait is how long Claim waits out a lock held by someone else, which
+// outlasts a Running probe but not a host.
+const probeWait = 300 * time.Millisecond
+
 // Claim takes the host lock for key and returns the func that drops it.
 func Claim(runDir, key string) (func(), error) {
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create run dir: %w", err)
 	}
-	release, err := lock.TryFile(lockPath(runDir, key))
-	if errors.Is(err, lock.ErrContended) {
+	ctx, cancel := context.WithTimeout(context.Background(), probeWait)
+	defer cancel()
+	release, err := lock.File(ctx, lockPath(runDir, key))
+	if errors.Is(err, context.DeadlineExceeded) {
 		return nil, ErrRunning
 	}
 	return release, err
 }
 
-// Running reports whether some process holds the host lock for key.
+// Running reports whether some process holds the host lock for key. It
+// takes the lock for a moment to find out, which Claim waits out.
 func Running(runDir, key string) bool {
 	return held(lockPath(runDir, key))
 }

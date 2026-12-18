@@ -1,9 +1,12 @@
 package hosts_test
 
 import (
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/lock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -47,4 +50,20 @@ func TestKeysDifferByExecutableDataDirAndDirectory(t *testing.T) {
 		require.NotEqual(t, base, key, name)
 	}
 	require.Equal(t, base, hosts.Key("/bin/anvil", "/data", "/repo"))
+}
+
+func TestAClaimWaitsOutAMomentaryProbe(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	probe, err := lock.TryFile(filepath.Join(runDir, "host-k.lock"))
+	require.NoError(t, err)
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		probe()
+	}()
+
+	release, err := hosts.Claim(runDir, "k")
+
+	require.NoError(t, err)
+	release()
 }
