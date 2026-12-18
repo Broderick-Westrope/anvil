@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -148,18 +149,19 @@ func (t *turn) deferredCalls() []restart.DeferredCall {
 }
 
 // runDeferred runs the calls m deferred and writes their results under
-// their original tool call IDs, chained from the leaf m holds, and moves
-// t's leaf past them. It reports whether the turn goes on: not when the
-// leaf has moved since, which leaves the calls to the history builder's
-// interrupted result, nor when a sibling or a re-asked prompt ended the
-// turn.
-func (t *turn) runDeferred(ctx context.Context, m restart.Marker) (bool, error) {
+// their original tool call IDs, chained from the leaf m holds, moves t's
+// leaf past them and returns them. It reports whether the turn goes on:
+// not when the leaf has moved since, which leaves the calls to the history
+// builder's interrupted result, nor when a sibling or a re-asked prompt
+// ended the turn.
+func (t *turn) runDeferred(ctx context.Context, m restart.Marker) ([]message.Message, bool, error) {
 	if t.leaf != m.LeafMessageID {
-		return false, nil
+		return nil, false, nil
 	}
 	stopped := t.siblingStoppedTurn(ctx, m)
 	results := t.a.runDeferredCalls(t.deferredContext(ctx, m), m.DeferredCalls)
 	leaf := m.LeafMessageID
+	var written []message.Message
 	for _, result := range results {
 		toolResult := t.a.convertToToolResult(result)
 		toolResult.FinishedAt = time.Now().UnixMilli()
@@ -168,16 +170,17 @@ func (t *turn) runDeferred(ctx context.Context, m restart.Marker) (bool, error) 
 			Parts: []message.ContentPart{toolResult},
 		})
 		if errors.Is(err, message.ErrLeafMoved) {
-			return false, nil
+			return nil, false, nil
 		}
 		if err != nil {
-			return false, err
+			return nil, false, fmt.Errorf("write the result of deferred call %s: %w", result.ToolCallID, err)
 		}
+		written = append(written, msg)
 		leaf = msg.ID
 		stopped = stopped || result.StopTurn
 	}
 	t.leaf = leaf
-	return !stopped, nil
+	return written, !stopped, nil
 }
 
 // siblingStoppedTurn reports whether a call in the step m stopped after

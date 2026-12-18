@@ -241,7 +241,9 @@ func (t *turn) toolStarted(toolCallID string, at time.Time) {
 // start adds the message this turn begins from to msgs and moves the leaf
 // to it: background job notices for a wake, a new user message for a
 // prompt, or nothing when retrying a user message that was already
-// accepted. It reports false when a wake has no notices to deliver.
+// accepted. A resume after a restart first adds the results of the calls
+// the restart deferred. It reports false when a wake has no notices to
+// deliver, or a resume's turn doesn't go on.
 func (t *turn) start(ctx context.Context, msgs []message.Message) ([]message.Message, bool, error) {
 	a, call, state := t.a, t.call, t.call.state
 	if call.wake {
@@ -263,6 +265,13 @@ func (t *turn) start(ctx context.Context, msgs []message.Message) ([]message.Mes
 	}
 	if state.acceptedUserID != "" {
 		return slices.DeleteFunc(msgs, func(m message.Message) bool { return m.ID == state.acceptedUserID }), true, nil
+	}
+	if m := call.restarted; m != nil && len(m.DeferredCalls) > 0 {
+		results, goOn, err := t.runDeferred(ctx, *m)
+		if err != nil || !goOn {
+			return nil, false, err
+		}
+		msgs = append(msgs, results...)
 	}
 	userMsg, err := a.createUserMessage(ctx, call, t.leaf)
 	if err != nil {

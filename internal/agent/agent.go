@@ -419,16 +419,6 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 	t.session = currentSession
 	t.leaf = currentSession.LeafMessageID
 	t.parentSessionID = currentSession.ParentSessionID
-	if m := call.restarted; m != nil && len(m.DeferredCalls) > 0 {
-		goOn, err := t.runDeferred(ctx, *m)
-		if err != nil {
-			return a.abortSetup(ctx, fmt.Errorf("run calls a restart deferred: %w", err))
-		}
-		if !goOn {
-			return nil, nil
-		}
-		currentSession.LeafMessageID = t.leaf
-	}
 
 	msgs, raw, err := a.getSessionMessages(ctx, currentSession)
 	if err != nil {
