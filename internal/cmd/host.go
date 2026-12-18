@@ -88,7 +88,7 @@ func startHost(spawn hostSpawn, logPath string) (hosts.Started, error) {
 		err := c.Wait()
 		_ = logFile.Close()
 		if spawn.starts != nil {
-			spawn.starts.exited(startedAt)
+			spawn.starts.exited(startedAt, err)
 		}
 		exited <- err
 	}()

@@ -24,6 +24,8 @@ import (
 
 type clock struct{ t time.Time }
 
+var errCrash = errors.New("exit status 2")
+
 func (c *clock) now() time.Time { return c.t }
 
 func TestThreeHostsDyingWithinAMinuteOfStartingInTenMinutesAreFailing(t *testing.T) {
@@ -48,7 +50,7 @@ func TestThreeHostsDyingWithinAMinuteOfStartingInTenMinutesAreFailing(t *testing
 			for _, life := range tc.lives {
 				started := c.t
 				c.t = started.Add(life)
-				starts.exited(started)
+				starts.exited(started, errCrash)
 				c.t = started.Add(time.Minute)
 			}
 			c.t = c.t.Add(-time.Minute + tc.lives[len(tc.lives)-1] + tc.after)
@@ -56,6 +58,18 @@ func TestThreeHostsDyingWithinAMinuteOfStartingInTenMinutesAreFailing(t *testing
 			require.Equal(t, tc.want, starts.failing())
 		})
 	}
+}
+
+func TestAHostThatStopsCleanlyAsItStartsIsntAFailedStart(t *testing.T) {
+	t.Parallel()
+	c := &clock{t: time.Unix(1_000_000, 0)}
+	starts := newHostStarts(c.now)
+
+	for range maxFailedStarts {
+		starts.exited(c.t, nil)
+	}
+
+	require.False(t, starts.failing(), "a host told to stop exits cleanly")
 }
 
 func TestAStartLogTailIsItsLastTwentyLines(t *testing.T) {
@@ -105,7 +119,7 @@ func (s *scriptedEnsure) ensure(context.Context) (api.Endpoint, error) {
 	err := s.errs[0]
 	s.errs = s.errs[1:]
 	if errors.Is(err, hosts.ErrStartFailed) {
-		s.starts.exited(s.starts.now())
+		s.starts.exited(s.starts.now(), errCrash)
 	}
 	return api.Endpoint{}, err
 }
@@ -250,7 +264,7 @@ func TestALocatorStopsRestartingAHostWhoseStartsAreFailing(t *testing.T) {
 	c := &clock{t: time.Unix(1_000_000, 0)}
 	starts := newHostStarts(c.now)
 	for range maxFailedStarts {
-		starts.exited(c.t)
+		starts.exited(c.t, errCrash)
 	}
 	script := &scriptedEnsure{starts: starts, ep: api.Endpoint{Socket: "new.sock"}}
 	l := &hostLocator{runDir: t.TempDir(), key: "k", socket: "old.sock", logPath: "/run/k.start.log", ensure: script.ensure, starts: starts}

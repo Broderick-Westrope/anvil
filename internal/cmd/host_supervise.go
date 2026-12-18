@@ -36,9 +36,11 @@ func newHostStarts(now func() time.Time) *hostStarts {
 	return &hostStarts{now: now}
 }
 
-func (s *hostStarts) exited(startedAt time.Time) {
+// exited records a host's exit, err being its exit status. A host that
+// exits cleanly was told to stop, so only a failed exit counts.
+func (s *hostStarts) exited(startedAt time.Time, err error) {
 	now := s.now()
-	if now.Sub(startedAt) >= quickDeath {
+	if err == nil || now.Sub(startedAt) >= quickDeath {
 		return
 	}
 	s.mu.Lock()
