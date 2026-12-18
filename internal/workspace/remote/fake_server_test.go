@@ -259,14 +259,16 @@ func (f *fakeServer) serveCall(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// serveEvents opens with an empty snapshot, then sends every event after
-// the client's cursor, from the start for a fresh client.
+// serveEvents opens with an empty snapshot, or resumed for a client with a
+// cursor, then sends every event after the client's cursor, from the start
+// for a fresh client.
 func (f *fakeServer) serveEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	flusher := w.(http.Flusher)
 	next := 0
 	if since := r.URL.Query().Get(api.QuerySince); since != "" {
 		_, _ = fmt.Sscanf(since[strings.LastIndex(since, ".")+1:], "%d", &next)
+		writeEvent(w, api.Event{Seq: since, Type: api.EventResumed, Class: api.ClassOrdered})
 	} else {
 		writeEvent(w, api.Event{Seq: "e.0", Type: api.EventSnapshot, Data: json.RawMessage(`{"scopes":{}}`)})
 	}

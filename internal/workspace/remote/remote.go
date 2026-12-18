@@ -63,6 +63,7 @@ type Workspace struct {
 	cfg       configState
 	cmds      commandsCache
 	held      heldState
+	claims    claims
 	deadlines deadlines
 }
 
@@ -227,8 +228,13 @@ func (w *Workspace) Subscribe(program *tea.Program) {
 // when the stream drops.
 func (w *Workspace) Stream(ctx context.Context, send func(tea.Msg)) error {
 	since := ""
+	reconnecting := false
 	for {
 		err := w.c.Events(ctx, []string{api.ScopeGlobal, api.ScopeProject, api.ScopeSessionPrefix + "*"}, since, func(ev api.Event) error {
+			if reconnecting {
+				reconnecting = false
+				w.reclaim()
+			}
 			since = ev.Seq
 			msgs := w.apply(ctx, ev)
 			// Marked applied before the TUI hears of it: a call the TUI
@@ -244,6 +250,7 @@ func (w *Workspace) Stream(ctx context.Context, send func(tea.Msg)) error {
 			return ctx.Err()
 		}
 		slog.Warn("Attached event stream ended; reconnecting", "error", err)
+		reconnecting = true
 		time.Sleep(500 * time.Millisecond)
 	}
 }

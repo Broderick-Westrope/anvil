@@ -349,13 +349,6 @@ func (w *Workspace) AgentClearQueue(sessionID string) {
 	_ = w.call(context.Background(), "queue.clear", map[string]any{"session_id": sessionID}, nil)
 }
 
-// SetComposerState reports this client's presence for a session.
-func (w *Workspace) SetComposerState(sessionID string, open, hasDraft, navigating bool) {
-	_ = w.read("client.presence", map[string]any{
-		"session_id": sessionID, "open": open, "has_draft": hasDraft, "navigating": navigating,
-	}, nil)
-}
-
 // -- Permissions --
 
 func (w *Workspace) answer(perm permission.PermissionRequest, decision, reason string) {
