@@ -215,3 +215,25 @@ func TestAHostResumesAStrandedMarkerOfASessionStartedThroughASymlink(t *testing.
 
 	require.Eventually(t, func() bool { return runs.count(mine.ID) == 1 }, 5*time.Second, time.Millisecond)
 }
+
+func TestAHostDropsStrandedWorkOverADayOld(t *testing.T) {
+	t.Parallel()
+	c, env, events, store := newRestartCoordinator(t)
+	runs := &resumedSessions{ids: map[string]int{}}
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, runs.run))
+	here := hostDirForTest(t)
+	mine, err := env.sessions.Create(t.Context(), "Mine", here)
+	require.NoError(t, err)
+	dead := strandedOwner(t)
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: dead, SessionID: mine.ID, TurnID: "e1.t1"}))
+	require.NoError(t, store.CarryPrompts(t.Context(), dead, []restart.Prompt{{SessionID: mine.ID, Prompt: "next", Text: "next"}}))
+	ageCarried(t, env, 25*time.Hour)
+
+	require.NoError(t, c.ResumeStranded(t.Context(), here))
+
+	require.Len(t, runFailures(t, events, 2), 2)
+	require.Zero(t, runs.count(mine.ID))
+	owners, err := store.Owners(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, owners)
+}

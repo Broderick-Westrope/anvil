@@ -19,7 +19,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/message"
 )
 
-const CarryFormat = 1
+const CarryFormat = 2
 
 type Marker struct {
 	ID                 int64
@@ -41,6 +41,7 @@ type Marker struct {
 	ContinuesUserTurn  bool
 	DeferredCalls      []DeferredCall
 	Attempts           int
+	CreatedAt          time.Time
 }
 
 type DeferredCall struct {
@@ -59,6 +60,7 @@ type Prompt struct {
 	Text        string
 	Attachments []message.Attachment
 	Skills      []string
+	CreatedAt   time.Time
 }
 
 type Steers struct {
@@ -90,7 +92,7 @@ func NewStore(q db.Querier) *Store {
 	return &Store{q: q, now: time.Now}
 }
 
-// SaveMarker writes m, ignoring its ID and Attempts.
+// SaveMarker writes m, ignoring its ID, Attempts and CreatedAt.
 func (s *Store) SaveMarker(ctx context.Context, m Marker) error {
 	deferred, err := json.Marshal(m.DeferredCalls)
 	if err != nil {
@@ -193,6 +195,7 @@ func markerFromRow(r db.ResumeMarker) (Marker, error) {
 		Unwatched:          r.Unwatched != 0,
 		ContinuesUserTurn:  r.ContinuesUserTurn != 0,
 		Attempts:           int(r.Attempts),
+		CreatedAt:          time.UnixMilli(r.CreatedAt),
 	}
 	if err := json.Unmarshal([]byte(r.DeferredCalls), &m.DeferredCalls); err != nil {
 		return Marker{}, fmt.Errorf("decode deferred calls of marker %d: %w", r.ID, err)
@@ -241,8 +244,8 @@ func (s *Store) CarryPrompts(ctx context.Context, owner jobstore.Runner, prompts
 // until DeleteCarried.
 func (s *Store) Prompts(ctx context.Context, instanceID string) ([]Prompt, error) {
 	var prompts []Prompt
-	_, err := list(ctx, s, instanceID, kindPrompt, func(p *promptPayload, id int64, sessionID string) {
-		prompt := Prompt{ID: id, SessionID: sessionID, Prompt: p.Prompt, Text: p.Text, Skills: p.Skills}
+	_, err := list(ctx, s, instanceID, kindPrompt, func(p *promptPayload, r db.RestartCarry) {
+		prompt := Prompt{ID: r.ID, SessionID: r.SessionID, Prompt: p.Prompt, Text: p.Text, Skills: p.Skills, CreatedAt: time.UnixMilli(r.CreatedAt)}
 		for _, a := range p.Attachments {
 			prompt.Attachments = append(prompt.Attachments, message.Attachment(a))
 		}
@@ -360,7 +363,7 @@ func (s *Store) carry(ctx context.Context, owner jobstore.Runner, sessionID, kin
 	return nil
 }
 
-func list[T any](ctx context.Context, s *Store, instanceID, kind string, fill func(item *T, id int64, sessionID string)) ([]T, error) {
+func list[T any](ctx context.Context, s *Store, instanceID, kind string, fill func(item *T, r db.RestartCarry)) ([]T, error) {
 	rows, err := s.q.ListRestartCarry(ctx, db.ListRestartCarryParams{InstanceID: instanceID, Kind: kind})
 	if err != nil {
 		return nil, fmt.Errorf("list carried %s of %s: %w", kind, instanceID, err)
@@ -371,7 +374,7 @@ func list[T any](ctx context.Context, s *Store, instanceID, kind string, fill fu
 		if err := json.Unmarshal([]byte(r.Payload), &item); err != nil {
 			return nil, fmt.Errorf("decode carried %s %d: %w", kind, r.ID, err)
 		}
-		fill(&item, r.ID, r.SessionID)
+		fill(&item, r)
 		items = append(items, item)
 	}
 	return items, nil
@@ -379,9 +382,9 @@ func list[T any](ctx context.Context, s *Store, instanceID, kind string, fill fu
 
 func take[T any](ctx context.Context, s *Store, instanceID, kind string, fill func(item *T, sessionID string)) ([]T, error) {
 	var ids []int64
-	items, err := list(ctx, s, instanceID, kind, func(item *T, id int64, sessionID string) {
-		ids = append(ids, id)
-		fill(item, sessionID)
+	items, err := list(ctx, s, instanceID, kind, func(item *T, r db.RestartCarry) {
+		ids = append(ids, r.ID)
+		fill(item, r.SessionID)
 	})
 	if err != nil {
 		return nil, err

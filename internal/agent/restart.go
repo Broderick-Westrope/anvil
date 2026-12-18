@@ -34,6 +34,7 @@ const (
 	compactionCap        = 5 * time.Minute
 	drainUnwindWait      = 5 * time.Second
 	maxResumeAttempts    = 3
+	maxCarryAge          = 24 * time.Hour
 	restartContinueText  = "Anvil restarted for an update; continue where you left off."
 	restartedCallText    = "The subagent was stopped by an Anvil restart before it finished. Resume it with `task` and this subagent_id once Anvil is back."
 )
@@ -416,6 +417,11 @@ func (c *coordinator) restorePrompts(ctx context.Context, instanceID string, her
 		if !here(p.SessionID) {
 			continue
 		}
+		if time.Since(p.CreatedAt) > maxCarryAge {
+			c.publishRunFailed(ctx, p.SessionID, fmt.Errorf("the prompt %q a restart carried is over a day old, so Anvil dropped it; send it again", p.Text))
+			errs = append(errs, c.restarts.store.DeleteCarried(ctx, p.ID))
+			continue
+		}
 		attempts, err := c.restarts.store.AttemptCarried(ctx, p.ID)
 		if err != nil {
 			errs = append(errs, err)
@@ -443,7 +449,12 @@ func (c *coordinator) resumeMarkers(ctx context.Context, instanceID string, here
 	}
 	var errs []error
 	for _, m := range markers {
-		if here(session.RootOf(ctx, c.parentOf, m.SessionID)) {
+		switch {
+		case !here(session.RootOf(ctx, c.parentOf, m.SessionID)):
+		case time.Since(m.CreatedAt) > maxCarryAge:
+			c.publishRunFailed(ctx, m.SessionID, errors.New("the turn Anvil stopped for a restart is over a day old, so it won't resume; send a message to carry on"))
+			errs = append(errs, c.restarts.store.DeleteMarker(ctx, m.ID))
+		default:
 			errs = append(errs, c.resumeMarker(ctx, m))
 		}
 	}

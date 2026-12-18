@@ -3,6 +3,7 @@ package restart_test
 import (
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -48,7 +49,9 @@ func TestMarkersRoundTripPerInstance(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.NotZero(t, got[0].ID)
+	require.WithinDuration(t, time.Now(), got[0].CreatedAt, time.Minute)
 	want.ID = got[0].ID
+	want.CreatedAt = got[0].CreatedAt
 	require.Equal(t, want, got[0])
 }
 
@@ -116,7 +119,9 @@ func TestCarriedPromptsKeepTheirOrderAndInput(t *testing.T) {
 	got, err := s.Prompts(ctx, "inst")
 	require.NoError(t, err)
 	require.Len(t, got, 2)
+	require.WithinDuration(t, time.Now(), got[0].CreatedAt, time.Minute)
 	first.ID, second.ID = got[0].ID, got[1].ID
+	first.CreatedAt, second.CreatedAt = got[0].CreatedAt, got[1].CreatedAt
 	require.Equal(t, []restart.Prompt{first, second}, got)
 
 	require.NoError(t, s.DeleteCarried(ctx, got[0].ID))
@@ -163,6 +168,7 @@ func TestCallMarkerFindsATaskCallsMarker(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	want.ID = got.ID
+	want.CreatedAt = got.CreatedAt
 	require.Equal(t, want, got)
 
 	_, ok, err = s.CallMarker(ctx, "m0$$other")

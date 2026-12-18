@@ -365,3 +365,53 @@ func TestAPromptRestoredThreeTimesIsDroppedWithANotice(t *testing.T) {
 		t.Fatal("the dropped prompt was never reported")
 	}
 }
+
+func ageCarried(t *testing.T, env fakeEnv, age time.Duration) {
+	t.Helper()
+	at := time.Now().Add(-age).UnixMilli()
+	for _, table := range []string{"resume_markers", "restart_carry"} {
+		_, err := env.conn.ExecContext(t.Context(), "UPDATE "+table+" SET created_at = ?", at)
+		require.NoError(t, err)
+	}
+}
+
+func runFailures(t *testing.T, events <-chan pubsub.Event[notify.Notification], n int) []string {
+	t.Helper()
+	var got []string
+	for range n {
+		select {
+		case ev := <-events:
+			require.Equal(t, notify.TypeRunFailed, ev.Payload.Type)
+			got = append(got, ev.Payload.Error)
+		case <-time.After(time.Second):
+			t.Fatalf("heard %d of %d notices", len(got), n)
+		}
+	}
+	return got
+}
+
+func TestAResumeDropsWhatARestartCarriedOverADayAgoWithANotice(t *testing.T) {
+	t.Parallel()
+	c, env, events, store := newRestartCoordinator(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		t.Error("something a day old was resumed")
+		return nil, nil
+	}))
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: c.restarts.self, SessionID: sess.ID, TurnID: "e1.t1"}))
+	require.NoError(t, store.CarryPrompts(t.Context(), c.restarts.self, []restart.Prompt{{SessionID: sess.ID, Prompt: "next", Text: "next"}}))
+	ageCarried(t, env, 25*time.Hour)
+
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	markers, err := store.Markers(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	require.Empty(t, markers)
+	prompts, err := store.Prompts(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	require.Empty(t, prompts)
+	for _, notice := range runFailures(t, events, 2) {
+		require.Contains(t, notice, "a day")
+	}
+}
