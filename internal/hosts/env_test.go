@@ -20,6 +20,7 @@ func TestTheEnvDigestChangesWithEachVariableAHostTakes(t *testing.T) {
 		"VIRTUAL_ENV":       "VIRTUAL_ENV=/venv",
 		"IN_NIX_SHELL":      "IN_NIX_SHELL=impure",
 		"AWS_PROFILE":       "AWS_PROFILE=prod",
+		"AWS_REGION":        "AWS_REGION=eu-west-1",
 		"AWS_SESSION_TOKEN": "AWS_SESSION_TOKEN=t",
 		"GITHUB_TOKEN":      "GITHUB_TOKEN=gh",
 	}
@@ -46,6 +47,18 @@ func TestTheEnvDigestIgnoresOtherVariablesAndOrder(t *testing.T) {
 			require.Equal(t, base, hosts.EnvDigest(env))
 		})
 	}
+}
+
+func TestTheEnvDigestIgnoresRotatedAWSCredentials(t *testing.T) {
+	t.Parallel()
+	creds := func(n string) []string {
+		return append([]string{
+			"AWS_ACCESS_KEY_ID=ASIA" + n, "AWS_SECRET_ACCESS_KEY=secret" + n, "AWS_SESSION_TOKEN=token" + n,
+			"AWS_SECURITY_TOKEN=token" + n, "AWS_CREDENTIAL_EXPIRATION=2026-12-19T0" + n,
+		}, baseEnv...)
+	}
+
+	require.Equal(t, hosts.EnvDigest(creds("1")), hosts.EnvDigest(creds("2")))
 }
 
 func TestEnvWarningSaysWhenTheHostStartedFromAnotherEnvironment(t *testing.T) {

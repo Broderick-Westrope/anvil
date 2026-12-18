@@ -13,6 +13,12 @@ var digestVars = []string{"PATH", "SSH_AUTH_SOCK", "DIRENV_DIFF", "VIRTUAL_ENV",
 
 var digestPrefixes = []string{"AWS_"}
 
+// rotatingVars are credentials that rotate under a running shell, so only
+// whether they're set counts.
+var rotatingVars = []string{
+	"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_SECURITY_TOKEN", "AWS_CREDENTIAL_EXPIRATION",
+}
+
 // EnvDigest hashes the values in environ that a host takes from the client
 // that starts it, so two environments that would run tools alike match.
 func EnvDigest(environ []string) string {
@@ -22,6 +28,9 @@ func EnvDigest(environ []string) string {
 		if slices.Contains(digestVars, name) || slices.ContainsFunc(digestPrefixes, func(p string) bool {
 			return strings.HasPrefix(name, p)
 		}) {
+			if slices.Contains(rotatingVars, name) {
+				kv = name
+			}
 			picked = append(picked, kv)
 		}
 	}
