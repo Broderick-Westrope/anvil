@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -46,12 +44,12 @@ chief session's directory.`,
 			return err
 		}
 		version.PinExecutable()
+		if _, err := reload.Executable(); errors.Is(err, reload.ErrGoRun) {
+			return errors.New("a host can't run from a go run build; run standalone instead")
+		}
 		exe, err := hostExecutable()
 		if err != nil {
 			return err
-		}
-		if strings.Contains(exe, string(filepath.Separator)+"go-build") {
-			return errors.New("a host can't run from a go run build; run standalone instead")
 		}
 		runDir := apiserver.RunDir(config.GlobalDataDir())
 		passed := reload.StartupPassed()

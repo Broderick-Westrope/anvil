@@ -273,3 +273,11 @@ func TestAHostStartsInTheBouncerModeItWasRestartedIn(t *testing.T) {
 		})
 	}
 }
+
+func TestAHostRefusesToRunFromAGoRunBuild(t *testing.T) {
+	c := newServeTestCommand(t, t.TempDir())
+
+	err := serveCmd.RunE(c, nil)
+
+	require.ErrorContains(t, err, "go run build")
+}
