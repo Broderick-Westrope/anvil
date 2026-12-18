@@ -156,9 +156,11 @@ func (w *Workspace) applyLive(ev api.Event) ([]tea.Msg, bool) {
 		}
 	case api.EventMCPChanged:
 		var st api.MCPChanged
-		if json.Unmarshal(ev.Data, &st) == nil {
-			l.mcp[st.Name] = st
+		if json.Unmarshal(ev.Data, &st) != nil {
+			return nil, true
 		}
+		l.mcp[st.Name] = st
+		return []tea.Msg{mcpStateChanged(st.Name)}, true
 	case api.EventBranchSummaryChanged:
 		var b api.BranchSummaryChanged
 		if json.Unmarshal(ev.Data, &b) == nil {
@@ -398,4 +400,10 @@ func (w *Workspace) forgetAckedSteers() {
 			delete(w.takenSteers, id)
 		}
 	}
+}
+
+// mcpStateChanged is the message the in-process TUI hears when an MCP
+// server's state changes; the TUI re-reads every state on it.
+func mcpStateChanged(name string) tea.Msg {
+	return pubsub.Event[mcptools.Event]{Type: pubsub.UpdatedEvent, Payload: mcptools.Event{Type: mcptools.EventStateChanged, Name: name}}
 }

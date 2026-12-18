@@ -7,6 +7,7 @@ import (
 	"charm.land/catwalk/pkg/catwalk"
 	"github.com/stretchr/testify/require"
 
+	mcptools "github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/app"
 	"github.com/Broderick-Westrope/anvil/internal/commands"
@@ -31,7 +32,8 @@ func TestLSPChangedNudgesTheTUIWithAnLSPEvent(t *testing.T) {
 
 	var got []app.LSPEvent
 	for _, m := range drain(msgs) {
-		if ev, ok := m.(pubsub.Event[app.LSPEvent]); ok {
+		// The snapshot's nudge to re-read names no server.
+		if ev, ok := m.(pubsub.Event[app.LSPEvent]); ok && ev.Payload.Name != "" {
 			got = append(got, ev.Payload)
 		}
 	}
@@ -179,4 +181,47 @@ func TestProviderAPIKeyIsTestedByTheServer(t *testing.T) {
 			require.Equal(t, []map[string]any{{"provider": "openai", "api_key": "sk-typed"}}, f.callsTo("provider.test"))
 		})
 	}
+}
+
+// An mcp.changed reaches the TUI as the MCP state event the serving
+// process's TUI gets, so the attached status list redraws.
+func TestMCPChangedNudgesTheTUIWithAnMCPEvent(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	msgs := stream(t, w)
+
+	f.publish(t, api.ScopeProject, api.EventMCPChanged, api.MCPChanged{Name: "notes", State: "connected", Tools: 3})
+
+	require.Eventually(t, func() bool {
+		for _, m := range drain(msgs) {
+			if ev, ok := m.(pubsub.Event[mcptools.Event]); ok && ev.Payload == (mcptools.Event{Type: mcptools.EventStateChanged, Name: "notes"}) {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 10*time.Millisecond)
+	require.Equal(t, 3, w.MCPGetStates()["notes"].Counts.Tools)
+}
+
+// The TUI reads MCP and LSP state at start, before the stream's snapshot,
+// so the snapshot tells it to read them again.
+func TestASnapshotNudgesTheTUIToRereadMCPAndLSP(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	msgs := stream(t, w)
+
+	var mcpNudged, lspNudged bool
+	require.Eventually(t, func() bool {
+		for _, m := range drain(msgs) {
+			switch m.(type) {
+			case pubsub.Event[mcptools.Event]:
+				mcpNudged = true
+			case pubsub.Event[app.LSPEvent]:
+				lspNudged = true
+			}
+		}
+		return mcpNudged && lspNudged
+	}, 5*time.Second, 10*time.Millisecond)
 }

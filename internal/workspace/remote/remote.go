@@ -16,6 +16,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/app"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
@@ -240,7 +241,9 @@ func (w *Workspace) apply(ctx context.Context, ev api.Event) []tea.Msg {
 	switch ev.Type {
 	case api.EventSnapshot:
 		w.applySnapshot(ev)
-		return nil
+		// The TUI read MCP and LSP state when it started, before any
+		// snapshot; tell it to read them again.
+		return []tea.Msg{mcpStateChanged(""), pubsub.Event[app.LSPEvent]{Type: pubsub.UpdatedEvent}}
 	case api.EventResync:
 		// The snapshot that follows replaces the store's state.
 		return nil
