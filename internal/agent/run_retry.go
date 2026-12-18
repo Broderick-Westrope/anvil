@@ -309,7 +309,7 @@ func withNext(base, next SessionAgentCall) SessionAgentCall {
 // after a wake goes back to the waker, which only logs it), so this always
 // reports, and a failure seen twice beats one never shown.
 func (c *coordinator) reportFailure(ctx context.Context, sessionID string, err error) {
-	if err == nil || c.notify == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) ||
+	if endedWithoutFailure(err) || c.notify == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) ||
 		errors.Is(err, ErrRequestCancelled) || errors.Is(err, ErrSessionBusy) {
 		return
 	}

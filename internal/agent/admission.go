@@ -532,6 +532,14 @@ func (a *admission) start(owner *submissionOwner, job submission) {
 	}()
 }
 
+// endedWithoutFailure reports whether a run that returned err didn't fail:
+// it finished, or a restart stopped it to resume afterwards. Neither
+// reportUnwatched nor coordinator.reportFailure reports such a run, and
+// it doesn't pause the prompts behind it.
+func endedWithoutFailure(err error) bool {
+	return err == nil || errors.Is(err, ErrRestarting)
+}
+
 // unwatchedUserTurn reports whether the owner runs a user turn admission
 // started itself. Admission reports such a turn's failure, so the
 // coordinator's own report (reportFailure) skips it.
@@ -541,7 +549,7 @@ func (o *submissionOwner) unwatchedUserTurn() bool { return o.unwatched && o.use
 // nobody waits on. Silent work and wakes aren't turns the user sees, and
 // an awaited turn's caller hears its own result.
 func (a *admission) reportUnwatched(owner *submissionOwner, job submission, err error) {
-	if err == nil || !owner.unwatchedUserTurn() || job.done != nil ||
+	if endedWithoutFailure(err) || !owner.unwatchedUserTurn() || job.done != nil ||
 		errors.Is(err, context.Canceled) || a.onUnwatchedError == nil {
 		return
 	}
@@ -983,6 +991,9 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 // work or wakes, so their failure says nothing about the prompts. The
 // caller holds a.mu.
 func (a *admission) holdAfterFailure(owner *submissionOwner, err error) {
+	if errors.Is(err, ErrRestarting) {
+		return
+	}
 	failed := (err != nil && !owner.handoffOnError) || owner.ctx.Err() != nil
 	if failed && !owner.cancelled && owner.userTurn {
 		a.pause(owner.sessionID)
