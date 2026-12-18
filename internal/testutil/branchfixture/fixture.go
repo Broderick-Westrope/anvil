@@ -29,6 +29,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/lsp"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/dbtest"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
@@ -171,8 +172,9 @@ type Option func(*options)
 type options struct {
 	agents []string
 	mcps   config.MCPs
-	runner jobstore.Runner
-	claims bool
+	runner   jobstore.Runner
+	claims   bool
+	restarts *jobstore.Runner
 }
 
 // WithMCP configures MCP servers before the coordinator is built, as if
@@ -197,6 +199,12 @@ func WithRunnerClaims(self jobstore.Runner) Option {
 		o.runner = self
 		o.claims = true
 	}
+}
+
+// WithRestarts has the coordinator keep what a restart carries in the
+// fixture's database, as the process self.
+func WithRestarts(self jobstore.Runner) Option {
+	return func(o *options) { o.restarts = &self }
 }
 
 func New(t *testing.T, opts ...Option) *Fixture {
@@ -276,6 +284,9 @@ func New(t *testing.T, opts ...Option) *Fixture {
 	var coordOpts []agent.CoordinatorOption
 	if o.claims {
 		coordOpts = append(coordOpts, agent.WithRunnerClaims(jobstore.NewSessionRunners(queries, o.runner)))
+	}
+	if o.restarts != nil {
+		coordOpts = append(coordOpts, agent.WithRestarts(restart.NewStore(queries), *o.restarts))
 	}
 	coord, err := agent.NewCoordinator(ctx, cfg, sessions, messages, permissions, tracker, manager, nil, nil, nil, nil, nil, nil, coordOpts...)
 	require.NoError(t, err)

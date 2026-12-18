@@ -33,6 +33,10 @@ var (
 	// ErrWrongHost refuses work in a session another live Anvil process
 	// runs; the refusal is a *WrongHostError naming that process.
 	ErrWrongHost = errors.New("another Anvil process is running this session")
+	// ErrRestarting ends a turn a restart's drain stopped. It's neither
+	// success nor failure: the turn resumes after the restart, so nothing
+	// reports it, pauses behind it or ends a task call's row over it.
+	ErrRestarting = errors.New("stopped for an Anvil restart")
 )
 
 // WrongHostError refuses work in a session the live Anvil process PID

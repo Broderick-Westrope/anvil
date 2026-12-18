@@ -45,6 +45,16 @@ type submissionOwner struct {
 	// unwatched is set on runs admission started itself, and the runs
 	// chained after them, whose failures nobody else hears.
 	unwatched bool
+	// turnID and continuesUserTurn are the running job's, for its resume
+	// marker if a restart stops it.
+	turnID            string
+	continuesUserTurn bool
+	// cancelCause cancels the owner's run with a cause; cancel is it with
+	// none.
+	cancelCause context.CancelCauseFunc
+	// compacting is set while the owner's run compacts the session, which
+	// a drain gives longer to finish.
+	compacting atomic.Bool
 }
 
 type submission struct {
@@ -209,8 +219,8 @@ func newAdmission(ctx context.Context) *admission {
 
 func (a *admission) claim(ctx context.Context, id string) *submissionOwner {
 	parent := ctx
-	ctx, cancel := context.WithCancel(ctx)
-	owner := &submissionOwner{sessionID: id, cancel: cancel, parent: parent}
+	ctx, cancel := context.WithCancelCause(ctx)
+	owner := &submissionOwner{sessionID: id, cancel: func() { cancel(nil) }, cancelCause: cancel, parent: parent}
 	owner.ctx = context.WithValue(ctx, ownerKey{}, owner)
 	a.owners[id] = owner
 	a.noteBusy(id, true)
@@ -892,10 +902,12 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 	a.mu.Lock()
 	owner.done = job.done
 	owner.userTurn = job.isUserPrompt() || job.continuesUserTurn
+	owner.continuesUserTurn = job.continuesUserTurn
 	if job.turnID == "" {
 		// A wake is claimed without a submission (claimIdle).
 		job.turnID = a.newTurnID()
 	}
+	owner.turnID = job.turnID
 	a.noteTurn(TurnEvent{SessionID: owner.sessionID, TurnID: job.turnID, Started: true})
 	a.mu.Unlock()
 	// Every claim is followed by an execute, so its change is told here,
@@ -1043,18 +1055,4 @@ func (a *admission) cancelAll() {
 		case <-tick.C:
 		}
 	}
-}
-
-// heldByDrain reports whether the drain keeps job from starting: any work
-// but an awaited submission, such as a task call's child run, which its
-// caller's step waits on. The caller holds a.mu.
-func (a *admission) heldByDrain(job submission) bool {
-	return a.draining.Load() && job.done == nil
-}
-
-// startDrain sets the drain flag.
-func (a *admission) startDrain() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.draining.Store(true)
 }

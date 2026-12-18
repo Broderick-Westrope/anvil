@@ -207,6 +207,12 @@ type Coordinator interface {
 	// ActiveSkillByName returns the active skill with the given name, or nil
 	// if not found.
 	ActiveSkillByName(name string) *skills.Skill
+	// Drain readies the process for a restart: it stops admitting work,
+	// asks every running turn to stop after its step, and cancels those
+	// still mid-step after deadline. Each stopped turn writes a resume
+	// marker, and queued prompts, handed-back steers and session grants
+	// are carried for ResumeAfterRestart.
+	Drain(ctx context.Context, deadline time.Duration, opts DrainOptions) error
 	// RefreshMCPTools rebuilds the orchestrator's tool list after an MCP
 	// server has been (re)connected. Without this, the orchestrator's
 	// PrepareStep would still use a stale snapshot that omits the
@@ -285,6 +291,8 @@ type Coordinator interface {
 
 type coordinator struct {
 	admission *admission
+	// restarts keeps what a restart carries; nil when nothing is kept.
+	restarts *restarts
 	// carryFailed holds the sessions whose last carry at navigation, or
 	// the backstop after it, failed, until a turn gets through: the results
 	// it found are deliverable at the new leaf and would otherwise wake the
@@ -1138,6 +1146,7 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 	}
 	result := NewSessionAgent(SessionAgentOptions{
 		admission:            c.admission,
+		restarts:             c.restarts,
 		runningSteps:         c.runningSteps,
 		LargeModel:           large,
 		SmallModel:           small,

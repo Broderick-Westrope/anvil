@@ -70,6 +70,11 @@ type turn struct {
 	sanitized   map[string]bool
 
 	shouldSummarize bool
+	// stoppedForRestart is set when a restart's drain stopped the turn
+	// after a step, and dueToCompact when the turn would then have
+	// compacted.
+	stoppedForRestart bool
+	dueToCompact      bool
 
 	// uncharged is the usage the provider reported for the current step,
 	// until onStepFinish saves it to the session. A step cut off before
@@ -332,6 +337,9 @@ func (t *turn) streamCall(history []fantasy.Message, files []fantasy.FilePart) f
 		OnToolResult: t.onToolResult,
 		OnStepFinish: t.onStepFinish,
 		StopWhen: []fantasy.StopCondition{
+			// First, so a turn the drain stops records that it was due to
+			// compact rather than compacting.
+			t.stopForRestart,
 			func([]fantasy.StepResult) bool { return t.persistFailure() != nil },
 			t.contextNearlyFull,
 			func(steps []fantasy.StepResult) bool {
@@ -688,9 +696,37 @@ func stopsTurn(stepResult fantasy.StepResult) bool {
 	return false
 }
 
+// stopForRestart stops the stream after a step while a restart drains,
+// but only when the turn would otherwise have gone on: the step ended on
+// tool calls and none of their results stops the turn. A turn whose model
+// just finished ends normally, so a resume never continues a finished
+// turn.
+func (t *turn) stopForRestart(steps []fantasy.StepResult) bool {
+	if !t.a.admission.draining.Load() || len(steps) == 0 {
+		return false
+	}
+	last := steps[len(steps)-1]
+	if len(last.Content.ToolCalls()) == 0 || stopsTurn(last) {
+		return false
+	}
+	t.stoppedForRestart = true
+	t.dueToCompact = t.nearlyFull()
+	return true
+}
+
 // contextNearlyFull stops the stream and marks the turn for summarizing
 // when the session's prompt is close to the model's context window.
 func (t *turn) contextNearlyFull(_ []fantasy.StepResult) bool {
+	if !t.nearlyFull() {
+		return false
+	}
+	t.shouldSummarize = true
+	return true
+}
+
+// nearlyFull reports whether the session's prompt is close enough to the
+// model's context window to compact.
+func (t *turn) nearlyFull() bool {
 	cw := int64(t.largeModel.CatwalkCfg.ContextWindow)
 	// If context window is unknown (0), skip auto-summarize to avoid
 	// immediately truncating custom/local models.
@@ -701,11 +737,7 @@ func (t *turn) contextNearlyFull(_ []fantasy.StepResult) bool {
 	if cw >= largeContextWindowThreshold {
 		threshold = largeContextWindowBuffer
 	}
-	if cw-t.session.PromptTokens > threshold {
-		return false
-	}
-	t.shouldSummarize = true
-	return true
+	return cw-t.session.PromptTokens <= threshold
 }
 
 // recordFailure closes the failed step: it finishes open tool calls, gives
@@ -734,8 +766,12 @@ func (t *turn) recordFailure(err error) error {
 	if isCancelErr {
 		content = "Error: user cancelled assistant tool calling"
 	}
-	if errors.Is(context.Cause(t.genCtx), errSubagentInterrupted) {
+	cause := context.Cause(t.genCtx)
+	if errors.Is(cause, errSubagentInterrupted) {
 		content = interruptedToolResult
+	}
+	if errors.Is(cause, errRestartCancelled) {
+		content = restartInterruptedToolResult
 	}
 	for _, tc := range t.assistant.ToolCalls() {
 		if !tc.Finished {
@@ -766,6 +802,9 @@ func (t *turn) recordFailure(err error) error {
 		t.setLeaf(errToolMsg.ID)
 	}
 	reason, title, detail := failureFinish(err)
+	if errors.Is(cause, errRestartCancelled) {
+		title = restartCancelledTitle
+	}
 	t.assistant.AddFinish(reason, title, detail)
 	if updateErr := t.a.messages.Update(t.persistCtx, *t.assistant); updateErr != nil {
 		return updateErr

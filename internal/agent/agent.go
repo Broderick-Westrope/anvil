@@ -194,6 +194,9 @@ type sessionAgent struct {
 
 	admission *admission
 	onIdle    func(sessionID string)
+	// restarts writes the resume markers of turns a restart stops; nil
+	// writes none.
+	restarts *restarts
 
 	// usageRecorder receives one row per model response; nil disables
 	// recording. agentName and workingDir are copied onto each row.
@@ -253,6 +256,7 @@ func (a *sessionAgent) WaitBackgroundJobs() {
 
 type SessionAgentOptions struct {
 	admission            *admission
+	restarts             *restarts
 	runningSteps         *stepSet
 	LargeModel           Model
 	SmallModel           Model
@@ -332,6 +336,7 @@ func NewSessionAgent(
 		notify:               opts.Notify,
 		providerConfig:       csync.NewValue(opts.ProviderConfig),
 		admission:            opts.admission,
+		restarts:             opts.restarts,
 		jobEvents:            opts.JobEvents,
 		onIdle:               opts.OnIdle,
 		shellWakes:           opts.ShellWakes,
@@ -473,6 +478,9 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 	}
 	if err != nil {
 		if t.assistant == nil {
+			if restartCancelled(ctx) {
+				return nil, a.stopForRestart(ctx, t, false, false)
+			}
 			return result, err
 		}
 		recordErr := t.recordFailure(err)
@@ -480,10 +488,19 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 		if recordErr != nil {
 			return nil, localPersistence(t.persistCtx, recordErr)
 		}
+		if restartCancelled(ctx) {
+			return nil, a.stopForRestart(ctx, t, false, false)
+		}
 		return nil, err
+	}
+	if t.stoppedForRestart {
+		return nil, a.stopForRestart(ctx, t, true, t.dueToCompact)
 	}
 	if t.shouldSummarize {
 		if err := a.summarizeAndResume(ctx, call, len(t.assistant.ToolCalls()) > 0); err != nil {
+			if restartCancelled(ctx) {
+				return nil, a.stopForRestart(ctx, t, true, true)
+			}
 			return nil, err
 		}
 	}
@@ -809,6 +826,8 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	if owner, ok := ctx.Value(ownerKey{}).(*submissionOwner); ok && owner != nil {
 		a.summarizing.Set(sessionID, owner)
 		defer a.summarizing.CompareAndDelete(sessionID, owner)
+		owner.compacting.Store(true)
+		defer owner.compacting.Store(false)
 	}
 	currentSession, err := a.sessions.Get(ctx, sessionID)
 	if err != nil {
