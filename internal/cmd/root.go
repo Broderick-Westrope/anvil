@@ -248,6 +248,7 @@ anvil --chief --cwd /path/to/dir
 			appWs.App().EnableJobWake()
 		}
 
+		releaseIdleMemory(cmd.Context())
 		finalModel, err := program.Run()
 		model.CloseComposerState()
 		if err != nil {
