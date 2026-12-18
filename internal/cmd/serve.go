@@ -158,18 +158,10 @@ chief session's directory.`,
 				CheckDir: checkDir,
 			}.Run(ctx)
 		}()
-		var reason hosts.StopReason
-		select {
-		case <-signals:
-			reason = hosts.StopSignal
-		case <-asked:
-			reason = hosts.StopAsked
-		case reason = <-watched:
-		case <-dirGone:
-			reason = hosts.StopDirGone
-		case <-cmd.Context().Done():
-			reason = hosts.StopSignal
-		case next := <-restart.ready:
+		end := hostEvents{
+			signals: signals, asked: asked, watched: watched, dirGone: dirGone, ready: restart.ready, done: cmd.Context().Done(),
+		}.await()
+		if next := end.restart; next != nil {
 			slog.Info("Restarting the host in place", "dir", dir, "executable", next.exe)
 			return hostExec{
 				buildID:    version.FileBuildID,
@@ -180,8 +172,9 @@ chief session's directory.`,
 				shutdown:   cleanup,
 				pass:       claim.pass,
 				exec:       execAnvil,
-			}.run(next)
+			}.run(*next)
 		}
+		reason := end.reason
 		slog.Info("Stopping the host", "dir", dir, "reason", reason)
 		// A restart draining now leaves its drain to this stop, which waits
 		// for it rather than draining twice.
@@ -343,4 +336,64 @@ func hostBouncerMode(ws *workspace.AppWorkspace) permission.BouncerMode {
 		return ""
 	}
 	return ws.PermissionBouncerMode()
+}
+
+// hostEvents are what ends a host: a stop for some reason, or its restart
+// once drained.
+type hostEvents struct {
+	signals <-chan os.Signal
+	asked   <-chan struct{}
+	watched <-chan hosts.StopReason
+	dirGone <-chan struct{}
+	ready   <-chan restartTarget
+	// done is the command's context ending.
+	done <-chan struct{}
+}
+
+// hostEnd is how a host ends: by stopping for reason, or by restarting
+// onto restart when it's set.
+type hostEnd struct {
+	reason  hosts.StopReason
+	restart *restartTarget
+}
+
+// await waits for the host to end. A stop that fires along with a
+// finished restart wins, since a host told to stop must not exec only to
+// be killed while it resumes.
+func (e hostEvents) await() hostEnd {
+	select {
+	case next := <-e.ready:
+		if reason, ok := e.stopNow(); ok {
+			return hostEnd{reason: reason}
+		}
+		return hostEnd{restart: &next}
+	case <-e.signals:
+		return hostEnd{reason: hosts.StopSignal}
+	case <-e.asked:
+		return hostEnd{reason: hosts.StopAsked}
+	case reason := <-e.watched:
+		return hostEnd{reason: reason}
+	case <-e.dirGone:
+		return hostEnd{reason: hosts.StopDirGone}
+	case <-e.done:
+		return hostEnd{reason: hosts.StopSignal}
+	}
+}
+
+// stopNow reports a stop that has already fired, without waiting.
+func (e hostEvents) stopNow() (hosts.StopReason, bool) {
+	select {
+	case <-e.signals:
+		return hosts.StopSignal, true
+	case <-e.asked:
+		return hosts.StopAsked, true
+	case reason := <-e.watched:
+		return reason, true
+	case <-e.dirGone:
+		return hosts.StopDirGone, true
+	case <-e.done:
+		return hosts.StopSignal, true
+	default:
+		return "", false
+	}
 }
