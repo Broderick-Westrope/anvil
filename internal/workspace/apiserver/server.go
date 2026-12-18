@@ -49,6 +49,9 @@ type Server struct {
 	idem        *idempotency
 	turns       *turns
 	derived     *derived
+	// onStop asks the host to stop; nil in a window. ListenHost sets it
+	// before serving.
+	onStop func()
 	changes     *leadChanges
 	creators    creators
 	holds       holds

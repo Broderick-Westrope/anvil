@@ -313,3 +313,66 @@ func TestClientCountCountsClientsWithAStreamOpen(t *testing.T) {
 	require.Eventually(t, func() bool { return s.Clients() == 1 }, 5*time.Second, 10*time.Millisecond)
 	require.Equal(t, 1, clientCount(t, window), "the window is the last client")
 }
+
+func TestInstanceStopConfirmedAsksTheHostToStop(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix sockets")
+	}
+	f := branchfixture.New(t)
+	s := apiserver.New(f.Context, f.Workspace, "test-build")
+	apiserver.TreatPeersAs(s, false)
+	asked := make(chan struct{}, 2)
+	l, err := s.ListenHost(t.TempDir(), apiserver.HostOptions{Key: "k1", OnStop: func() { asked <- struct{}{} }})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	c := apiclient.New(l.Endpoint.Socket, "hosts")
+
+	_, err = c.Call(t.Context(), "instance.stop", map[string]any{"confirmed": false}, nil)
+	var apiErr *api.Error
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, api.ReasonBadRequest, apiErr.Reason)
+	require.Empty(t, asked, "an unconfirmed stop stops nothing")
+
+	_, err = c.Call(t.Context(), "instance.stop", map[string]any{"confirmed": true}, nil)
+	require.NoError(t, err)
+	require.Len(t, asked, 1)
+}
+
+func TestInstanceStopIsRefusedByAWindow(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix sockets")
+	}
+	f := branchfixture.New(t)
+	s := apiserver.New(f.Context, f.Workspace, "test-build")
+	apiserver.TreatPeersAs(s, false)
+	l, err := s.Listen(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+
+	_, err = apiclient.New(l.Endpoint.Socket, "hosts").Call(t.Context(), "instance.stop", map[string]any{"confirmed": true}, nil)
+
+	var apiErr *api.Error
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, api.ReasonBadRequest, apiErr.Reason)
+}
+
+func TestAStoppingHostStopsServingAndKeepsItsEndpointSayingSo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix sockets")
+	}
+	f := branchfixture.New(t)
+	dataDir := t.TempDir()
+	s := apiserver.New(f.Context, f.Workspace, "test-build")
+	l, err := s.ListenHost(dataDir, apiserver.HostOptions{Key: "k1"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+
+	l.SetState(api.HostStopping)
+	require.NoError(t, l.StopServing())
+
+	_, err = apiclient.New(l.Endpoint.Socket, "window").Info(t.Context())
+	require.Error(t, err, "the listener is closed")
+	ep, err := hosts.ReadEndpoint(apiserver.RunDir(dataDir), "k1")
+	require.NoError(t, err)
+	require.Equal(t, api.HostStopping, ep.State, "until the host exits, a client sees it stopping")
+}

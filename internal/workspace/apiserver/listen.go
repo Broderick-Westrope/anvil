@@ -77,6 +77,9 @@ type HostOptions struct {
 	EnvDigest  string
 	// DirID is the identity of the host's directory (hosts.DirID).
 	DirID string
+	// OnStop is called when a client asks the host to stop with a
+	// confirmed instance.stop. It must not block.
+	OnStop func()
 	// OnPanes, when set, hears each change to the Herdr panes of the
 	// clients viewing a session, most recently focused first.
 	OnPanes func(panes []string)
@@ -91,6 +94,7 @@ func (s *Server) ListenHost(dataDir string, opts HostOptions) (*Listening, error
 	if err != nil {
 		return nil, err
 	}
+	s.onStop = opts.OnStop
 	info := s.info()
 	ep := api.Endpoint{
 		PID: os.Getpid(), Socket: socket, WorkingDir: info.Instance.WorkingDir,
@@ -209,6 +213,14 @@ func (s *Server) serve(ln net.Listener, ep api.Endpoint, runFile string) *Listen
 // Close stops serving and removes the socket and run file. Open event
 // streams end at once.
 func (l *Listening) Close() error {
+	err := l.StopServing()
+	_ = os.Remove(l.runFile)
+	return err
+}
+
+// StopServing is Close that leaves the run file, so a stopping host's
+// endpoint still says it is stopping until the host exits and removes it.
+func (l *Listening) StopServing() error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	err := l.srv.Shutdown(ctx)
@@ -218,7 +230,6 @@ func (l *Listening) Close() error {
 	if l.stopKeeping != nil {
 		l.stopKeeping()
 	}
-	_ = os.Remove(l.runFile)
 	_ = os.Remove(l.Endpoint.Socket)
 	return err
 }

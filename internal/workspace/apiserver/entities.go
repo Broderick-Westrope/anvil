@@ -148,6 +148,9 @@ type (
 		Pid                int    `json:"pid"`
 		InstanceStartToken int64  `json:"instance_start_token"`
 	}
+	instanceStopParams struct {
+		Confirmed bool `json:"confirmed"`
+	}
 	steersAckParams struct {
 		RootSessionID string   `json:"root_session_id"`
 		IDs           []string `json:"ids"`
@@ -161,6 +164,7 @@ func (s *Server) entityMethods() map[string]method {
 		"subagent_call.running":   {fn: handle(s.callRunning), agentAllowed: true},
 		"steers.ack":              {fn: handle(s.steersAck), mutates: true},
 		"instance.reload_preview": {fn: handle(s.reloadPreview)},
+		"instance.stop":           {fn: handle(s.instanceStop)},
 	}
 }
 
@@ -199,4 +203,17 @@ func (s *Server) reloadPreview(context.Context, *callContext, empty) (api.Reload
 	}
 	preview.JobsToKill = apiconv.Jobs(s.ws.RunningJobs())
 	return preview, nil
+}
+
+// instanceStop asks a host to stop as an idle one does: it drains, which
+// kills the shell jobs instance.reload_preview lists, and exits.
+func (s *Server) instanceStop(_ context.Context, _ *callContext, p instanceStopParams) (empty, error) {
+	if s.onStop == nil {
+		return empty{}, &api.Error{Reason: api.ReasonBadRequest, Message: "only a host stops this way; quit the window instead"}
+	}
+	if !p.Confirmed {
+		return empty{}, &api.Error{Reason: api.ReasonBadRequest, Message: "stopping kills the host's shell jobs: list them with instance.reload_preview, then send confirmed: true"}
+	}
+	s.onStop()
+	return empty{}, nil
 }
