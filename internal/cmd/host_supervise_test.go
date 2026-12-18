@@ -1,6 +1,10 @@
 package cmd
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,4 +49,36 @@ func TestThreeHostsDyingWithinAMinuteOfStartingInTenMinutesAreFailing(t *testing
 			require.Equal(t, tc.want, starts.failing())
 		})
 	}
+}
+
+func TestAStartLogTailIsItsLastTwentyLines(t *testing.T) {
+	t.Parallel()
+	var lines []string
+	for i := range 25 {
+		lines = append(lines, fmt.Sprintf("line %d", i+1))
+	}
+	tests := map[string]struct {
+		content string
+		want    string
+	}{
+		"long":                {content: strings.Join(lines, "\n") + "\n", want: strings.Join(lines[5:], "\n")},
+		"short":               {content: "panic: boom\ngoroutine 1\n", want: "panic: boom\ngoroutine 1"},
+		"no trailing newline": {content: "a\nb", want: "a\nb"},
+		"empty":               {content: "", want: ""},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "k.start.log")
+			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
+
+			require.Equal(t, tc.want, startLogTail(path))
+		})
+	}
+}
+
+func TestAMissingStartLogHasNoTail(t *testing.T) {
+	t.Parallel()
+
+	require.Empty(t, startLogTail(filepath.Join(t.TempDir(), "gone.start.log")))
 }

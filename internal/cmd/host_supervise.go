@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -49,4 +51,18 @@ func (s *hostStarts) failing() bool {
 		}
 	}
 	return recent >= maxFailedStarts
+}
+
+// startLogTailLines is how much of a host's start log a client shows.
+const startLogTailLines = 20
+
+// startLogTail returns the last lines of a host's start log, or nothing
+// when it can't be read.
+func startLogTail(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	return strings.Join(lines[max(0, len(lines)-startLogTailLines):], "\n")
 }
