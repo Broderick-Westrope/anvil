@@ -1,6 +1,6 @@
 # `anvil serve` v1 Catalogue
 
-The contract the client/server build implements. Reasoning is in `plans/design-2026-12-17-serve-contract-v1.md` (the "v1 design"). Wire mechanics (carrier, envelope, journal, classes, scopes, snapshots, idempotency, read-your-writes) are `plans/design-2026-12-16-serve-contract.md` §1-19 (the "spike design"). The spike already carries the rows marked **spike**. Rows marked **reshaped** exist in the spike in a different shape, which v1 replaces.
+The contract the client/server build implements. Reasoning is in `plans/completed/design-2026-12-17-serve-contract-v1.md` (the "v1 design"). Wire mechanics (carrier, envelope, journal, classes, scopes, snapshots, idempotency, read-your-writes) are `plans/completed/design-2026-12-16-serve-contract.md` §1-19 (the "spike design"). The spike already carries the rows marked **spike**. Rows marked **reshaped** exist in the spike in a different shape, which v1 replaces.
 
 **Access:**
 - **read**: anyone, agents included.

@@ -1,8 +1,8 @@
 # `anvil serve` Contract v1 Design Doc
 
-**TL;DR:** This fixes the full v1 contract that the client/server build implements. The wire mechanics from the spike stand unchanged. The new parts: a catalogue covering all 116 Workspace methods (`plans/spec-2026-12-17-serve-v1-catalogue.md`), the entities the GUI and Revu need (leads with state, changes and cost; questions with the chief's verdict; `review.submit`), a config projection and server-side replacements for the seam bypasses, the restart outcomes from the upgrade design, and rules that keep a chief per topic possible. The key decision is that the server sends entities and the client works out attention, grouping and "seen", so the contract never encodes one chief or one GUI layout.
+**TL;DR:** This fixes the full v1 contract that the client/server build implements. The wire mechanics from the spike stand unchanged. The new parts: a catalogue covering all 116 Workspace methods (`plans/completed/spec-2026-12-17-serve-v1-catalogue.md`), the entities the GUI and Revu need (leads with state, changes and cost; questions with the chief's verdict; `review.submit`), a config projection and server-side replacements for the seam bypasses, the restart outcomes from the upgrade design, and rules that keep a chief per topic possible. The key decision is that the server sends entities and the client works out attention, grouping and "seen", so the contract never encodes one chief or one GUI layout.
 
-**Problem:** The spike (`plans/design-2026-12-16-serve-contract.md`, the "spike design") proved the wire and carried 36 of 116 Workspace methods. Three sources of requirements were left out: the 80 uncarried methods and the seam bypasses the spike report found, the GUI's additions (`tooling/mockups/gui-poc-2026-12-16/contract-comparison.md` in the topics hub), and the restart behaviour from `plans/design-2026-12-17-serve-upgrades.md`. The spike design also assumes a single `--listen` chief, while the chief-per-session trial (week of 21 Dec) may pick several. Building client/server against that leaves each of these open, to be decided ad hoc mid-build.
+**Problem:** The spike (`plans/completed/design-2026-12-16-serve-contract.md`, the "spike design") proved the wire and carried 36 of 116 Workspace methods. Three sources of requirements were left out: the 80 uncarried methods and the seam bypasses the spike report found, the GUI's additions (`tooling/mockups/gui-poc-2026-12-16/contract-comparison.md` in the topics hub), and the restart behaviour from `plans/design-2026-12-17-serve-upgrades.md`. The spike design also assumes a single `--listen` chief, while the chief-per-session trial (week of 21 Dec) may pick several. Building client/server against that leaves each of these open, to be decided ad hoc mid-build.
 
 **Goal:** One contract document set that a builder can implement method by method, where the TUI, the Rune GUI and Revu all fit without wire changes, and the only later changes are additive.
 
@@ -39,7 +39,7 @@ flowchart LR
   cli["agents: anvil api"] <--> srv
 ```
 
-1. **Catalogue.** `plans/spec-2026-12-17-serve-v1-catalogue.md` lists every method, event and entity with its scope, delivery class, who may call it, and the Workspace method it replaces. That file is the contract. This doc says why.
+1. **Catalogue.** `plans/completed/spec-2026-12-17-serve-v1-catalogue.md` lists every method, event and entity with its scope, delivery class, who may call it, and the Workspace method it replaces. That file is the contract. This doc says why.
 
 2. **Entities, not views.** The server sends what it knows, and the client derives the rest:
    - The GUI's attention queue is built from pending permissions, open and proposed questions, leads whose last turn failed, and leads with `unseen` set. The server computes `unseen`, because `finished_at` is stored in seconds and the rule needs care (`ChiefLead.EndSeen`, `internal/session/chief_leads.go:46`).
@@ -186,10 +186,10 @@ flowchart LR
 - [ ] No catalogue entry sends a secret to a client.
 
 **Context Files:**
-- `plans/spec-2026-12-17-serve-v1-catalogue.md`: the catalogue itself.
-- `plans/design-2026-12-16-serve-contract.md`: wire mechanics §1-19, unchanged.
-- `plans/report-2026-12-16-serve-contract-spike.md`: the coverage table and roadblocks this closes.
-- `plans/survey-2026-12-16-serve-contract-inventory.md`: per-method detail, bypasses (§5), closures (§4).
+- `plans/completed/spec-2026-12-17-serve-v1-catalogue.md`: the catalogue itself.
+- `plans/completed/design-2026-12-16-serve-contract.md`: wire mechanics §1-19, unchanged.
+- `plans/completed/report-2026-12-16-serve-contract-spike.md`: the coverage table and roadblocks this closes.
+- `plans/completed/survey-2026-12-16-serve-contract-inventory.md`: per-method detail, bypasses (§5), closures (§4).
 - `plans/design-2026-12-17-serve-upgrades.md`: restart behaviour.
 - `internal/api/`, `internal/workspace/apiserver/`: the spike's types, methods and reasons to extend.
 - `internal/agent/lead_close.go`, `lead_questions.go`, `task_tool.go`: the chief tools whose behaviour the lead and question calls reuse.

@@ -2,7 +2,7 @@
 
 **TL;DR:** Frontends reach Anvil through one contract: RPC-shaped JSON calls (`POST /v1/call/{method}`) plus one ordered event stream per client (`GET /v1/events`, SSE framing), carried over HTTP on a user-only Unix socket. Every change is stamped with an instance-wide sequence number when its service publishes it, and entities carry revisions so a late publish can't overwrite a newer one; clients get a snapshot, then ordered changes, then cursor resume. Prompts and questions are state plus an answer command where the first answer wins, and only a human's client may answer. The contract is served first from inside an ordinary Anvil process (`--listen`), not a new daemon, so the GUI gets real data without moving the TUI or deciding topology. The spike runs in three phases, each with a kill criterion, ending with a measured answer to "what does it cost to put the TUI on the contract?".
 
-**Problem:** Every Anvil window is its own process and its own frontend. The GUI (T82), one chief reachable from every window (T43), a phone, an ACP adapter and agent test harnesses all need a second client to reach a running Anvil, and nothing can. The in-process seam (`workspace.Workspace`, 116 methods) can't go on a wire: it passes closures and `*tea.Program`, returns interface-typed parts and `error` fields, and its live state is read from `Draw` with no events (`plans/survey-2026-12-16-serve-contract-inventory.md`, the "inventory").
+**Problem:** Every Anvil window is its own process and its own frontend. The GUI (T82), one chief reachable from every window (T43), a phone, an ACP adapter and agent test harnesses all need a second client to reach a running Anvil, and nothing can. The in-process seam (`workspace.Workspace`, 116 methods) can't go on a wire: it passes closures and `*tea.Program`, returns interface-typed parts and `error` fields, and its live state is read from `Draw` with no events (`plans/completed/survey-2026-12-16-serve-contract-inventory.md`, the "inventory").
 
 **Goal:** One versioned contract the Go TUI, a TypeScript GUI, the `anvil api` CLI and later an ACP adapter can use. Whether it's served by a window, the chief, or a daemon hosting many projects is a topology choice behind the contract.
 
@@ -111,7 +111,7 @@ flowchart LR
 - [ ] A request over the socket carrying `X-Forwarded-For` is refused.
 
 **Context Files:**
-- `plans/survey-2026-12-16-serve-contract-inventory.md`: every Workspace method, event stream, closure seam, bypass and per-process state.
+- `plans/completed/survey-2026-12-16-serve-contract-inventory.md`: every Workspace method, event stream, closure seam, bypass and per-process state.
 - `internal/workspace/workspace.go`, `internal/workspace/app_workspace.go`: the seam the server adapts and `RemoteWorkspace` implements.
 - `internal/pubsub/broker.go`: the tap.
 - `internal/app/app.go` (`setupEvents`, `InitOrchestratorAgent`): the event sources.

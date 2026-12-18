@@ -1,5 +1,5 @@
 // Package apiserver serves the anvil serve contract (see
-// plans/design-2026-12-16-serve-contract.md) for one running workspace:
+// plans/completed/design-2026-12-16-serve-contract.md) for one running workspace:
 // calls on POST /v1/call/{method}, the event stream on GET /v1/events, and
 // GET /v1/info.
 package apiserver

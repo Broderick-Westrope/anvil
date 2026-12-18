@@ -2,7 +2,7 @@
 
 **Verdict:** the contract holds and the cost of putting the TUI on it is low. All three phases passed their kill criteria. The attached TUI ran a real session over the socket (new session, streamed reply, auto-allowed and prompted bash calls, permission dialog answered remotely, title generation) with **zero UI files changed**. What's left is breadth (80 of 116 Workspace methods aren't carried yet) and a short list of real roadblocks, none of which forces a different contract.
 
-Design: `plans/design-2026-12-16-serve-contract.md`. Inventory: `plans/survey-2026-12-16-serve-contract-inventory.md`. Brainstorm and reviews: topics hub `tooling/research_notes/anvil-serve-contract/`.
+Design: `plans/completed/design-2026-12-16-serve-contract.md`. Inventory: `plans/completed/survey-2026-12-16-serve-contract-inventory.md`. Brainstorm and reviews: topics hub `tooling/research_notes/anvil-serve-contract/`.
 
 ## Phase results
 
