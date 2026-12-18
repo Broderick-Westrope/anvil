@@ -1,6 +1,7 @@
 package permission
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -240,6 +241,9 @@ type permissionService struct {
 	// consulted. Tests use it to change policy at that point.
 	beforeAllowCache func(CreatePermissionRequest)
 
+	// sessionRoot returns a session's root session, or "" when it can't
+	// tell; nil makes every session its own root.
+	sessionRoot func(ctx context.Context, sessionID string) string
 	// slots holds a prompt slot per root session, so a session tree
 	// prompts one at a time while different trees prompt at once.
 	slotsMu sync.Mutex
@@ -355,7 +359,6 @@ func (s *permissionService) Request(ctx context.Context, opts CreatePermissionRe
 
 	r := &inflightRequest{perm: PermissionRequest{
 		ID:            uuid.New().String(),
-		RootSessionID: opts.SessionID,
 		Path:          s.requestDir(opts.Path),
 		SessionID:     opts.SessionID,
 		ToolCallID:    opts.ToolCallID,
@@ -454,6 +457,10 @@ func (s *permissionService) consultBouncer(ctx context.Context, opts CreatePermi
 // promptHuman waits for the prompt slot, then asks the human about r
 // unless a grant, rule, or yolo settles the request first.
 func (s *permissionService) promptHuman(ctx context.Context, opts CreatePermissionRequest, r *inflightRequest) (RequestResult, error) {
+	r.perm.RootSessionID = opts.SessionID
+	if s.sessionRoot != nil {
+		r.perm.RootSessionID = cmp.Or(s.sessionRoot(ctx, opts.SessionID), opts.SessionID)
+	}
 	if s.beforePromptLock != nil {
 		s.beforePromptLock(opts)
 	}

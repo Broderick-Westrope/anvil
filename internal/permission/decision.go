@@ -180,6 +180,13 @@ func WithDecisionRecorder(r DecisionRecorder) Option {
 	return func(s *permissionService) { s.recorder = r }
 }
 
+// WithSessionRoots sets how a session's root session is found, which
+// decides the prompt slot its requests wait for. root returns "" when it
+// can't tell, which makes the session its own root.
+func WithSessionRoots(root func(ctx context.Context, sessionID string) string) Option {
+	return func(s *permissionService) { s.sessionRoot = root }
+}
+
 // WithBouncer sets the bouncer consulted for requests that no explicit
 // rule resolves.
 func WithBouncer(o BouncerOptions) Option {
