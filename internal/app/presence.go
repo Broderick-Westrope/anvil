@@ -1,6 +1,8 @@
 package app
 
 import (
+	"maps"
+	"slices"
 	"time"
 )
 
@@ -16,6 +18,9 @@ type Presence struct {
 	Open, HasDraft, Navigating bool
 	// Focused is nil when the client can't tell, which counts as focused.
 	Focused *bool
+	// HerdrTab and HerdrPane are the client's Herdr tab and pane, "" when
+	// it doesn't run in Herdr.
+	HerdrTab, HerdrPane string
 }
 
 func (p Presence) composing() bool {
@@ -26,11 +31,17 @@ type clientFocus struct {
 	known, focused bool
 	// last is when the client was last known to be focused.
 	last time.Time
+	// active is when the client last reported itself focused or couldn't
+	// tell.
+	active time.Time
 }
 
 func (f clientFocus) update(focused *bool, now time.Time) clientFocus {
 	if focused == nil {
-		return clientFocus{last: f.last}
+		return clientFocus{last: f.last, active: now}
+	}
+	if *focused {
+		f.active = now
 	}
 	if *focused || (f.known && f.focused) {
 		// A client unfocusing was focused until now.
@@ -171,6 +182,25 @@ func (w *jobWaker) SetClientPresence(clientID, sessionID string, p Presence) {
 	w.changePresence(clientID, sessionID, func(now time.Time) {
 		w.presence.set(clientID, sessionID, p, now)
 	})
+}
+
+// HerdrTab returns the Herdr tab of the most recently focused client
+// viewing sessionID, or "" when no client with a tab views it.
+func (w *jobWaker) HerdrTab(sessionID string) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var tab string
+	var at time.Time
+	for _, clientID := range slices.Sorted(maps.Keys(w.presence.views[sessionID])) {
+		p := w.presence.views[sessionID][clientID]
+		active := w.presence.focus[clientID].active
+		if p.HerdrTab == "" || (tab != "" && !active.After(at)) {
+			continue
+		}
+		tab = p.HerdrTab
+		at = active
+	}
+	return tab
 }
 
 // ForgetClient removes everything clientID reported.
