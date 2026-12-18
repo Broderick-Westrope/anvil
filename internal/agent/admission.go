@@ -87,6 +87,8 @@ type submission struct {
 	// turnID identifies the turn for the turn observer; work run in place
 	// under the session's owner has none.
 	turnID string
+	// resumes is the turn a restart stopped that this job resumes.
+	resumes string
 }
 
 // isUserPrompt reports whether job is one of the user's own prompts: what
@@ -106,6 +108,9 @@ type TurnEvent struct {
 	// Started marks a turn starting to run; otherwise the event is its
 	// end, or with Dropped its leaving the queue without running.
 	Started bool
+	// Resumes, on a start, is the turn a restart stopped that this one
+	// resumes.
+	Resumes string
 	Err     error
 	Dropped bool
 	Reason  string
@@ -916,7 +921,7 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 		job.turnID = a.newTurnID()
 	}
 	owner.turnID = job.turnID
-	a.noteTurn(TurnEvent{SessionID: owner.sessionID, TurnID: job.turnID, Started: true})
+	a.noteTurn(TurnEvent{SessionID: owner.sessionID, TurnID: job.turnID, Started: true, Resumes: job.resumes})
 	a.mu.Unlock()
 	// Every claim is followed by an execute, so its change is told here,
 	// with the queue change of a claim that took a queued job.

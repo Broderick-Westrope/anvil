@@ -24,6 +24,33 @@ func (a *admission) startDrain() {
 	a.draining.Store(true)
 }
 
+// endDrain clears the drain flag and starts the work queued on idle
+// sessions meanwhile.
+func (a *admission) endDrain() {
+	type start struct {
+		owner *submissionOwner
+		job   submission
+	}
+	var starts []start
+	a.mu.Lock()
+	a.draining.Store(false)
+	var ids []string
+	for id := range a.queues {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		if job, owner := a.startable(id); owner != nil {
+			starts = append(starts, start{owner: owner, job: job})
+		}
+	}
+	a.mu.Unlock()
+	a.flushNotes()
+	for _, s := range starts {
+		a.start(s.owner, s.job)
+	}
+}
+
 // queuedPrompt is a user prompt queued on a session, as a drain carries
 // it.
 type queuedPrompt struct {

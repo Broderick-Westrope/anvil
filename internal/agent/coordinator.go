@@ -213,6 +213,10 @@ type Coordinator interface {
 	// marker, and queued prompts, handed-back steers and session grants
 	// are carried for ResumeAfterRestart.
 	Drain(ctx context.Context, deadline time.Duration, opts DrainOptions) error
+	// ResumeAfterRestart lifts the drain, restores the grants, steers and
+	// queued prompts this instance's drain carried, and resumes each turn
+	// it stopped ahead of its session's prompts.
+	ResumeAfterRestart(ctx context.Context) error
 	// RefreshMCPTools rebuilds the orchestrator's tool list after an MCP
 	// server has been (re)connected. Without this, the orchestrator's
 	// PrepareStep would still use a stale snapshot that omits the
@@ -886,7 +890,7 @@ func (c *coordinator) inputSubmission(sessionID, prompt string, input QueuedInpu
 			return nil, selectionErr
 		}
 		ctx = context.WithValue(ctx, modelSelectionKey{}, modelSelection{large: largeSelection, small: smallSelection})
-		result, err := c.runOwned(ctx, sessionID, prompt, state, attachments)
+		result, err := c.runOwned(ctx, SessionAgentCall{SessionID: sessionID, Prompt: prompt, Attachments: attachments, state: state})
 		switch {
 		case state.backstopFailed:
 			// A retry's backstop can fail too, losing the notice its first
@@ -900,7 +904,10 @@ func (c *coordinator) inputSubmission(sessionID, prompt string, input QueuedInpu
 	}}, nil
 }
 
-func (c *coordinator) runOwned(ctx context.Context, sessionID, prompt string, state *runState, attachments []message.Attachment) (*fantasy.AgentResult, error) {
+// runOwned runs first, a top-level turn, as the session's owner, and
+// resumes it after transient failures.
+func (c *coordinator) runOwned(ctx context.Context, first SessionAgentCall) (*fantasy.AgentResult, error) {
+	sessionID, attachments := first.SessionID, first.Attachments
 	// Wait for MCP initialization to complete before building the tool list.
 	// Without this, slow-to-start MCP servers (e.g. stdio Python via uv) may
 	// not have registered their tools yet when buildTools reads the registry,
@@ -975,12 +982,12 @@ func (c *coordinator) runOwned(ctx context.Context, sessionID, prompt string, st
 	skillTrackerSnap := c.skillTracker
 	c.orchestratorMu.RUnlock()
 
-	first := SessionAgentCall{SessionID: sessionID, Prompt: prompt, Attachments: attachments, state: state}
+	first.Attachments = attachments
 	beforeLoaded := skillTrackerSnap.LoadedNames()
 	result, originalErr := run(first)
-	logTurnSkillUsage(sessionID, prompt, activeSkillsSnap, skillTrackerSnap, beforeLoaded)
+	logTurnSkillUsage(sessionID, first.Prompt, activeSkillsSnap, skillTrackerSnap, beforeLoaded)
 
-	if c.isUnauthorized(originalErr) && !state.summaryFailed {
+	if c.isUnauthorized(originalErr) && !first.state.summaryFailed {
 		if err := c.retryAfterUnauthorized(ctx, providerCfg); err == nil {
 			// The refreshed run resumes after a transient failure too.
 			result, originalErr = run(first)

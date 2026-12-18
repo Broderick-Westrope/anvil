@@ -145,3 +145,58 @@ func TestDrainCancelsATurnStillMidStepAtItsDeadline(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Stopped for an Anvil restart", assistant.FinishPart().Message, "not the user's cancel")
 }
+
+func TestResumeAfterRestartContinuesTheTurnThenRunsTheCarriedPromptsInOrder(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()))
+	sessionID := newParent(t, f)
+	ends := observeTurnEnds(f)
+	var mu sync.Mutex
+	var resumes []agent.TurnEvent
+	observer := f.Coordinator.(agent.TurnObservable)
+	observer.SetTurnObserver(func(ev agent.TurnEvent) {
+		if ev.Started && ev.Resumes != "" {
+			mu.Lock()
+			resumes = append(resumes, ev)
+			mu.Unlock()
+		}
+		if !ev.Started {
+			ends.mu.Lock()
+			ends.ends[ev.TurnID] = ev
+			ends.mu.Unlock()
+		}
+	})
+	started, release := make(chan struct{}), make(chan struct{})
+	f.Provider.Enqueue(
+		branchfixture.Response{ToolName: "todos", ToolInput: todosInput, Started: started, Release: release},
+		branchfixture.Response{Text: "continued"},
+		branchfixture.Response{Text: "first reply"},
+		branchfixture.Response{Text: "second reply"},
+	)
+	submitter := f.Coordinator.(agent.TurnSubmitter)
+	ticket, err := submitter.SubmitInput(f.Context, sessionID, "plan it", agent.QueuedInput{Text: "plan it"})
+	require.NoError(t, err)
+	<-started
+	drained := startDrain(t, f, sessionID, 2*time.Minute)
+	during, err := submitter.SubmitInput(f.Context, sessionID, "sent during the drain", agent.QueuedInput{Text: "sent during the drain"})
+	require.NoError(t, err)
+	require.True(t, during.Queued, "a prompt sent during the drain queues")
+	close(release)
+	require.ErrorIs(t, ends.wait(t, ticket.TurnID).Err, agent.ErrRestarting)
+	require.NoError(t, <-drained)
+	require.Empty(t, f.Coordinator.QueuedItems(sessionID), "the drain carried every queued prompt")
+
+	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
+
+	require.Eventually(t, func() bool { return len(f.Provider.Requests()) == 4 && !f.Coordinator.IsSessionBusy(sessionID) }, 10*time.Second, 5*time.Millisecond)
+	requests := f.Provider.Requests()
+	require.Contains(t, requests[1].Body, "Anvil restarted for an update; continue where you left off")
+	require.Contains(t, requests[2].Body, "queued before the drain")
+	require.NotContains(t, requests[2].Body, "sent during the drain")
+	require.Contains(t, requests[3].Body, "sent during the drain")
+	require.Empty(t, markers(t, f), "a marker is deleted once its resume is admitted")
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, resumes, 1)
+	require.Equal(t, ticket.TurnID, resumes[0].Resumes)
+	require.Equal(t, sessionID, resumes[0].SessionID)
+}

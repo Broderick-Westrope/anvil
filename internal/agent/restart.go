@@ -3,10 +3,17 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
+	"charm.land/fantasy"
+	"github.com/google/uuid"
+
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
+	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/restart"
 )
 
@@ -29,6 +36,11 @@ const (
 	compactionCap = 5 * time.Minute
 	// drainUnwindWait bounds the wait for cancelled turns to unwind.
 	drainUnwindWait = 5 * time.Second
+	// maxResumeAttempts is how many times a marker's resume is tried
+	// before it's dropped, so a resume that crashes Anvil can't loop.
+	maxResumeAttempts = 3
+	// restartContinueText is the harness's message to a resumed turn.
+	restartContinueText = "Anvil restarted for an update; continue where you left off."
 	// restartedCallText is the result of a foreground task call whose
 	// child a restart stopped.
 	restartedCallText = "The subagent was stopped by an Anvil restart before it finished. Resume it with `task` and this subagent_id once Anvil is back."
@@ -102,12 +114,14 @@ func (a *sessionAgent) stopForRestart(ctx context.Context, t *turn, lastStepFini
 	return ErrRestarting
 }
 
-// Drain implements Coordinator.
+// Drain implements Coordinator. Prompts are carried at the start, in case
+// the process is killed before the end, and again at the end for those
+// sent meanwhile; each carry takes them out of their queues.
 func (c *coordinator) Drain(ctx context.Context, deadline time.Duration, opts DrainOptions) error {
 	c.admission.startDrain()
 	carryErr := c.carryPrompts(ctx)
 	c.waitForTurns(ctx, deadline, opts)
-	return errors.Join(carryErr, c.carryPrompts(ctx))
+	return errors.Join(carryErr, c.carryPrompts(ctx), c.carrySteers(ctx), c.carryGrants(ctx))
 }
 
 // waitForTurns waits for running turns to stop after their step, and
@@ -148,4 +162,194 @@ func (c *coordinator) carryPrompts(ctx context.Context) error {
 	}
 	c.admission.dropCarried(queued)
 	return nil
+}
+
+// carrySteers writes the steers handed back to the human for the restart
+// and forgets them here.
+func (c *coordinator) carrySteers(ctx context.Context) error {
+	if c.restarts == nil {
+		return nil
+	}
+	c.returnedMu.Lock()
+	returned := slices.Clone(c.returned)
+	c.returnedMu.Unlock()
+	if len(returned) == 0 {
+		return nil
+	}
+	steers := make([]restart.Steers, 0, len(returned))
+	for _, r := range returned {
+		steers = append(steers, restart.Steers{RootSessionID: r.RootSessionID, SessionID: r.SessionID, Steers: r.Steers, Reason: r.Reason, Client: r.Client})
+	}
+	if err := c.restarts.store.CarrySteers(context.WithoutCancel(ctx), c.restarts.self, steers); err != nil {
+		return err
+	}
+	c.returnedMu.Lock()
+	c.returned = slices.DeleteFunc(c.returned, func(r SubagentSteersReturned) bool {
+		return slices.ContainsFunc(returned, func(carried SubagentSteersReturned) bool { return carried.ID == r.ID })
+	})
+	c.returnedMu.Unlock()
+	return nil
+}
+
+// grantCarrier is a permission service whose session grants a restart
+// can carry.
+type grantCarrier interface {
+	ExportSessionGrants() []permission.SessionGrants
+	ImportSessionGrants(grants []permission.SessionGrants)
+}
+
+// carryGrants writes every session's permission grants for the restart.
+func (c *coordinator) carryGrants(ctx context.Context) error {
+	carrier, ok := c.permissions.(grantCarrier)
+	if c.restarts == nil || !ok {
+		return nil
+	}
+	var grants []restart.Grants
+	for _, g := range carrier.ExportSessionGrants() {
+		grants = append(grants, restart.Grants(g))
+	}
+	return c.restarts.store.CarryGrants(context.WithoutCancel(ctx), c.restarts.self, grants)
+}
+
+// ResumeAfterRestart implements Coordinator. Grants come first, so no
+// resumed turn asks again, and each marker's resume is admitted before
+// its session's prompts, which queue behind it.
+func (c *coordinator) ResumeAfterRestart(ctx context.Context) error {
+	c.admission.endDrain()
+	if c.restarts == nil {
+		return nil
+	}
+	return errors.Join(c.restoreGrants(ctx), c.restoreSteers(ctx), c.resumeMarkers(ctx), c.restorePrompts(ctx))
+}
+
+func (c *coordinator) restoreGrants(ctx context.Context) error {
+	grants, err := c.restarts.store.TakeGrants(ctx, c.restarts.self.InstanceID)
+	if err != nil {
+		return err
+	}
+	carrier, ok := c.permissions.(grantCarrier)
+	if !ok || len(grants) == 0 {
+		return nil
+	}
+	imported := make([]permission.SessionGrants, 0, len(grants))
+	for _, g := range grants {
+		imported = append(imported, permission.SessionGrants(g))
+	}
+	carrier.ImportSessionGrants(imported)
+	return nil
+}
+
+func (c *coordinator) restoreSteers(ctx context.Context) error {
+	steers, err := c.restarts.store.TakeSteers(ctx, c.restarts.self.InstanceID)
+	if err != nil {
+		return err
+	}
+	for _, st := range steers {
+		c.returnSteers(SubagentSteersReturned{
+			ID: uuid.NewString(), RootSessionID: st.RootSessionID, SessionID: st.SessionID,
+			Steers: st.Steers, Reason: st.Reason, Client: st.Client,
+		})
+	}
+	return nil
+}
+
+// restorePrompts queues each carried prompt again, in the order carried.
+// A prompt that can't be queued stays carried.
+func (c *coordinator) restorePrompts(ctx context.Context) error {
+	prompts, err := c.restarts.store.Prompts(ctx, c.restarts.self.InstanceID)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, p := range prompts {
+		input := QueuedInput{Text: p.Text, Attachments: p.Attachments, Skills: p.Skills}
+		// Under the coordinator's lifetime: a prompt that starts runs on
+		// past this call.
+		if _, err := c.SubmitInput(c.lifetime, p.SessionID, p.Prompt, input); err != nil {
+			errs = append(errs, fmt.Errorf("restore a prompt carried for session %s: %w", p.SessionID, err))
+			continue
+		}
+		errs = append(errs, c.restarts.store.DeleteCarried(ctx, p.ID))
+	}
+	return errors.Join(errs...)
+}
+
+// resumeMarkers resumes each of this instance's markers that a process
+// resumes on its own: top-level turns. A foreground task call's child is
+// left to its parent's resume.
+func (c *coordinator) resumeMarkers(ctx context.Context) error {
+	markers, err := c.restarts.store.Markers(ctx, c.restarts.self.InstanceID)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, m := range markers {
+		errs = append(errs, c.resumeMarker(ctx, m))
+	}
+	return errors.Join(errs...)
+}
+
+func (c *coordinator) resumeMarker(ctx context.Context, m restart.Marker) error {
+	if m.CallID != "" {
+		return c.settleCallMarker(ctx, m)
+	}
+	attempts, err := c.restarts.store.Attempt(ctx, m.ID)
+	if err != nil {
+		return err
+	}
+	if attempts > maxResumeAttempts {
+		c.publishRunFailed(ctx, m.SessionID, fmt.Errorf("anvil couldn't resume the turn a restart stopped after %d attempts; send a message to carry on", maxResumeAttempts))
+		return c.restarts.store.DeleteMarker(ctx, m.ID)
+	}
+	sess, err := c.sessions.Get(ctx, m.SessionID)
+	if err != nil || sess.ParentSessionID != "" {
+		// The session is gone, or isn't one a process resumes on its own.
+		return c.restarts.store.DeleteMarker(ctx, m.ID)
+	}
+	if _, err := c.admission.submitDetached(c.lifetime, m.SessionID, c.resumeSubmission(m)); err != nil {
+		return fmt.Errorf("resume turn %s of session %s: %w", m.TurnID, m.SessionID, err)
+	}
+	return c.restarts.store.DeleteMarker(ctx, m.ID)
+}
+
+// settleCallMarker handles a task call's marker. A foreground call's is
+// left for its parent's resume. A background call's is dropped when the
+// call no longer runs, such as when an old binary marked it interrupted;
+// a running one is dropped too for now, so adoption interrupts the call
+// and tells its parent how to resume it.
+func (c *coordinator) settleCallMarker(ctx context.Context, m restart.Marker) error {
+	call, err := c.sessions.GetSubagentCall(ctx, m.CallID)
+	if err == nil && !call.Background {
+		return nil
+	}
+	return c.restarts.store.DeleteMarker(ctx, m.ID)
+}
+
+// resumeSubmission is the work that resumes m's turn: compacting first if
+// the turn was due to, then a turn that continues from a harness message.
+func (c *coordinator) resumeSubmission(m restart.Marker) submission {
+	return submission{
+		prompt:            restartContinueText,
+		continuation:      true,
+		continuesUserTurn: m.UserTurn,
+		resumes:           m.TurnID,
+		run: func(ctx context.Context) (*fantasy.AgentResult, error) {
+			if m.DueToCompact {
+				if err := c.summarizeOwned(ctx, m.SessionID); err != nil {
+					c.reportFailure(ctx, m.SessionID, err)
+					return nil, err
+				}
+			}
+			first := SessionAgentCall{
+				SessionID: m.SessionID,
+				Injections: []message.InjectionContent{{
+					Source: message.InjectionSourceHarness, Kind: message.InjectionKindRestart, Text: restartContinueText,
+				}},
+				state: &runState{},
+			}
+			result, err := c.runOwned(ctx, first)
+			c.reportFailure(ctx, m.SessionID, err)
+			return result, err
+		},
+	}
 }

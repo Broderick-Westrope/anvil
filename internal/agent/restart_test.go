@@ -10,8 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
@@ -127,4 +129,104 @@ func TestAForegroundCallStoppedForARestartIsNotAFailedToolCall(t *testing.T) {
 	call, err := env.sessions.GetSubagentCall(t.Context(), "msg-1$$call-1")
 	require.NoError(t, err)
 	require.Zero(t, call.FinishedAt, "the call resumes after the restart")
+}
+
+// newRestartCoordinator returns a coordinator that keeps what a restart
+// carries, its notifications, and its restart store.
+func newRestartCoordinator(t *testing.T) (*coordinator, fakeEnv, <-chan pubsub.Event[notify.Notification], *restart.Store) {
+	t.Helper()
+	env := testEnv(t)
+	c, _ := newReloadTestCoordinator(t, env)
+	broker := pubsub.NewBroker[notify.Notification]()
+	t.Cleanup(broker.Shutdown)
+	events := broker.Subscribe(t.Context())
+	c.notify = broker
+	store := restart.NewStore(db.New(env.conn))
+	WithRestarts(store, jobstore.Runner{InstanceID: testInstanceID, PID: os.Getpid(), StartToken: jobstore.SelfStartToken})(c)
+	return c, env, events, store
+}
+
+func TestAMarkerResumedThreeTimesIsDroppedWithANotice(t *testing.T) {
+	t.Parallel()
+	c, env, events, store := newRestartCoordinator(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		t.Error("a marker past its attempts was resumed")
+		return nil, nil
+	}))
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: c.restarts.self, SessionID: sess.ID, TurnID: "e1.t1"}))
+	markers, err := store.Markers(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	for range 3 {
+		_, err := store.Attempt(t.Context(), markers[0].ID)
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	markers, err = store.Markers(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	require.Empty(t, markers)
+	select {
+	case ev := <-events:
+		require.Equal(t, notify.TypeRunFailed, ev.Payload.Type)
+		require.Equal(t, sess.ID, ev.Payload.SessionID)
+		require.Contains(t, ev.Payload.Error, "restart")
+	case <-time.After(time.Second):
+		t.Fatal("the dropped resume was never reported")
+	}
+}
+
+func TestAMarkerOfATaskCallThatNoLongerRunsIsDropped(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	id, _ := backgroundRow(t, env, parent.ID, "msg-1$$call-1", "old-binary", os.Getpid())
+	_, err = env.sessions.EndBackgroundSubagentCall(t.Context(), id, "old-binary", session.SubagentCallInterrupted, "interrupted")
+	require.NoError(t, err)
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: c.restarts.self, SessionID: id, CallID: id}))
+
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	markers, err := store.Markers(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	require.Empty(t, markers)
+}
+
+func TestSessionGrantsSurviveARestart(t *testing.T) {
+	t.Parallel()
+	c, env, _, _ := newRestartCoordinator(t)
+	env.permissions.AutoApproveSession("s1")
+	require.NoError(t, env.permissions.GrantSession("s2", "bash", "git *", config.PermissionAllow))
+	before := exportGrants(env.permissions)
+	require.Len(t, before, 2)
+
+	require.NoError(t, c.Drain(t.Context(), time.Second, DrainOptions{}))
+	// The process after the restart starts with no grants.
+	fresh := permission.NewPermissionService(t.TempDir(), config.YoloOff, nil, nil)
+	c.permissions = fresh
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	require.Equal(t, before, exportGrants(fresh))
+}
+
+func exportGrants(s permission.Service) []permission.SessionGrants {
+	return s.(interface{ ExportSessionGrants() []permission.SessionGrants }).ExportSessionGrants()
+}
+
+func TestHandedBackSteersSurviveARestart(t *testing.T) {
+	t.Parallel()
+	c, _, _, _ := newRestartCoordinator(t)
+	c.handBackSteers("root", "child", []string{"use the v2 API"}, ErrRestarting, LocalClient)
+
+	require.NoError(t, c.Drain(t.Context(), time.Second, DrainOptions{}))
+	require.Empty(t, c.TakeReturnedSteers("root"), "the drain carried them out of memory")
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	got := c.TakeReturnedSteers("root")
+	require.Len(t, got, 1)
+	require.Equal(t, []string{"use the v2 API"}, got[0].Steers)
+	require.Equal(t, "child", got[0].SessionID)
 }

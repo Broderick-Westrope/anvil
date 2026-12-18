@@ -786,6 +786,8 @@ func injectionSummaryLine(inj message.InjectionContent) string {
 		return fmt.Sprintf("harness: resumed after %s (retry %d/%d)", inj.Reason, inj.Attempt, inj.MaxAttempts)
 	case message.InjectionKindContinue:
 		return "harness: continued after an interrupt"
+	case message.InjectionKindRestart:
+		return "harness: continued after an Anvil restart"
 	case message.InjectionKindDiagramFix:
 		return "harness: asked to fix diagrams that don't render"
 	case message.InjectionKindSteer:
@@ -806,7 +808,11 @@ func (c *coordinator) handBackSteers(rootID, childID string, texts []string, cal
 	if callErr != nil {
 		reason = "The subagent's task call ended before it could read your message: " + callErr.Error()
 	}
-	returned := SubagentSteersReturned{ID: uuid.NewString(), RootSessionID: rootID, SessionID: childID, Steers: texts, Reason: reason, Client: client}
+	c.returnSteers(SubagentSteersReturned{ID: uuid.NewString(), RootSessionID: rootID, SessionID: childID, Steers: texts, Reason: reason, Client: client})
+}
+
+// returnSteers queues steers handed back to the human and tells the UI.
+func (c *coordinator) returnSteers(returned SubagentSteersReturned) {
 	c.returnedMu.Lock()
 	c.returned = append(c.returned, returned)
 	if over := len(c.returned) - maxReturnedSteers; over > 0 {
