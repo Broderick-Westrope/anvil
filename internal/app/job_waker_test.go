@@ -29,6 +29,14 @@ type fakeWakeAgent struct {
 	holds  []string
 	// heldFor are sources held for another branch.
 	heldFor map[string]struct{}
+	// refuse makes WakeAllowed say no, as a cancelled or capped session's.
+	refuse bool
+}
+
+func (f *fakeWakeAgent) WakeAllowed(string, jobevents.Deliverable) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.refuse
 }
 
 func (f *fakeWakeAgent) DeliverableNotices(context.Context, string) (jobevents.Deliverable, error) {
@@ -407,6 +415,8 @@ func TestJobWaker_WaitIsBounded(t *testing.T) {
 type pausedWakeAgent struct {
 	entered chan struct{}
 }
+
+func (p *pausedWakeAgent) WakeAllowed(string, jobevents.Deliverable) bool { return true }
 
 func (p *pausedWakeAgent) RunWake(ctx context.Context, _ string, _ func() bool) (*fantasy.AgentResult, error) {
 	close(p.entered)

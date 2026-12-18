@@ -28,6 +28,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/csync"
 	"github.com/Broderick-Westrope/anvil/internal/discover"
 	"github.com/Broderick-Westrope/anvil/internal/hooks"
+	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/plugin"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
@@ -71,6 +72,8 @@ func (m *mockSessionAgent) IsBusy() bool                        { return false }
 func (m *mockSessionAgent) Summarize(context.Context, string, fantasy.ProviderOptions) error {
 	return nil
 }
+
+func (m *mockSessionAgent) WakeAllowed(string, jobevents.Deliverable) bool { return true }
 
 func (m *mockSessionAgent) RunWake(ctx context.Context, call SessionAgentCall, _ func() bool) (*fantasy.AgentResult, error) {
 	if m.wakeFunc != nil {

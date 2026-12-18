@@ -143,6 +143,9 @@ type SessionAgent interface {
 	// re-checked under the dispatch lock. It returns ErrSessionBusy,
 	// ErrWakeNotAllowed, or nil without running when nothing is pending.
 	RunWake(ctx context.Context, call SessionAgentCall, eligible func() bool) (*fantasy.AgentResult, error)
+	// WakeAllowed reports whether RunWake's caps would let a wake of
+	// sessionID for deliverable notices through, claiming nothing.
+	WakeAllowed(sessionID string, deliverable jobevents.Deliverable) bool
 	IsSummarizing(sessionID string) bool
 	Model() Model
 	// RequestOverhead is the size, in characters, of what every request
@@ -702,27 +705,35 @@ func (a *sessionAgent) planWake(sessionID string, deliverable jobevents.Delivera
 // admitWake returns ErrWakeNotAllowed when plan's wake of sessionID is
 // past its caps. The caller holds the admission lock.
 func (a *sessionAgent) admitWake(sessionID string, plan wakePlan) error {
-	if a.leadWakeBudget && a.admission.pausedLocked(sessionID) {
-		return ErrWakeNotAllowed
-	}
-	if plan.free || plan.exempt {
+	if a.wakeAllowedLocked(sessionID, plan) {
 		return nil
 	}
-	if plan.spent {
+	switch {
+	case a.leadWakeBudget && a.admission.pausedLocked(sessionID):
+	case plan.spent:
 		slog.Info("Wake refused with a lead's notice waiting", "session_id", sessionID, "cancelled", plan.suppressed)
-		return ErrWakeNotAllowed
+	case plan.childResult:
+		slog.Info("Wake refused with a background result waiting", "session_id", sessionID, "cancelled", plan.suppressed)
 	}
-	if plan.suppressed ||
-		a.wakeCount(sessionID) >= maxConsecutiveWakes ||
-		// The shell option is about shell jobs: past the exempt
-		// cap, child results follow the ordinary cap and Esc.
-		(!plan.childResult && a.shellWakes != nil && !a.shellWakes()) {
-		if plan.childResult {
-			slog.Info("Wake refused with a background result waiting", "session_id", sessionID, "cancelled", plan.suppressed)
-		}
-		return ErrWakeNotAllowed
+	return ErrWakeNotAllowed
+}
+
+// wakeAllowedLocked reports whether plan's wake of sessionID gets past its
+// caps. The caller holds the admission lock.
+func (a *sessionAgent) wakeAllowedLocked(sessionID string, plan wakePlan) bool {
+	if a.leadWakeBudget && a.admission.pausedLocked(sessionID) {
+		return false
 	}
-	return nil
+	if plan.free || plan.exempt {
+		return true
+	}
+	if plan.spent {
+		return false
+	}
+	// The shell option is about shell jobs: past the exempt cap, child
+	// results follow the ordinary cap and Esc.
+	return !plan.suppressed && a.wakeCount(sessionID) < maxConsecutiveWakes &&
+		(plan.childResult || a.shellWakes == nil || a.shellWakes())
 }
 
 func (a *sessionAgent) wakeCount(sessionID string) int {
@@ -1721,4 +1732,17 @@ func sanitizeToolInput(toolName, toolCallID, input string) (string, bool) {
 		return "{}", true
 	}
 	return input, false
+}
+
+// WakeAllowed reports whether a wake of sessionID for its deliverable
+// notices would get past the caps RunWake enforces, without claiming
+// anything, so a host doesn't count a notice it would never wake for as
+// work.
+func (a *sessionAgent) WakeAllowed(sessionID string, deliverable jobevents.Deliverable) bool {
+	unlock := a.lockDispatch(sessionID)
+	defer unlock()
+	plan := a.planWake(sessionID, deliverable)
+	a.admission.mu.Lock()
+	defer a.admission.mu.Unlock()
+	return a.wakeAllowedLocked(sessionID, plan)
 }

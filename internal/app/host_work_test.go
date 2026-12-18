@@ -200,3 +200,16 @@ func TestEachKindOfWorkHoldsAnAutomaticRestart(t *testing.T) {
 		})
 	}
 }
+
+func TestAWakingEventTheAgentWontWakeForDoesNotKeepAHostUp(t *testing.T) {
+	t.Parallel()
+	app, f := quietHost(t)
+	f.waker.enabled.Store(false)
+	f.agent.mu.Lock()
+	f.agent.refuse = true
+	f.agent.mu.Unlock()
+
+	f.complete("J-top", topSession)
+
+	require.False(t, app.hasWork(t.Context(), shell.NewBackgroundShellManager()), "a cancelled or capped session's notice waits for its user")
+}

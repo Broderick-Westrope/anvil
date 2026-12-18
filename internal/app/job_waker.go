@@ -58,6 +58,9 @@ type wakeAgent interface {
 	// DeliverableNotices says which of the session's notices its current
 	// branch may receive.
 	DeliverableNotices(ctx context.Context, sessionID string) (jobevents.Deliverable, error)
+	// WakeAllowed reports whether a wake for deliverable notices would get
+	// past the session's caps.
+	WakeAllowed(sessionID string, deliverable jobevents.Deliverable) bool
 }
 
 type sessionGetter interface {
@@ -198,7 +201,9 @@ func (w *jobWaker) chief() string {
 }
 
 // hasWakingWork reports whether, in a host, a session it runs holds a
-// notice of this instance that may wake it.
+// notice of this instance that may wake it, past the caps a wake would
+// meet: a cancelled or capped session's notice waits for its user, so it
+// keeps no host up.
 func (w *jobWaker) hasWakingWork(ctx context.Context) bool {
 	w.mu.Lock()
 	host := w.host
@@ -212,7 +217,7 @@ func (w *jobWaker) hasWakingWork(ctx context.Context) bool {
 		if err != nil || !sess.Conversational() || !host.runs(sess) {
 			continue
 		}
-		if w.hasWakingNotice(ctx, wakeAgent, id, true) {
+		if deliverable, ok := w.wakingNotice(ctx, wakeAgent, id, true); ok && wakeAgent.WakeAllowed(id, deliverable) {
 			return true
 		}
 	}
@@ -262,23 +267,30 @@ func (w *jobWaker) wakeableLocked(st sessionPresence) bool {
 // may wake it and that its current branch may receive; with own, only
 // shell job events this instance created count.
 func (w *jobWaker) hasWakingNotice(ctx context.Context, runner wakeAgent, sessionID string, own bool) bool {
+	_, ok := w.wakingNotice(ctx, runner, sessionID, own)
+	return ok
+}
+
+// wakingNotice is hasWakingNotice that also returns which notices the
+// session's branch may receive.
+func (w *jobWaker) wakingNotice(ctx context.Context, runner wakeAgent, sessionID string, own bool) (jobevents.Deliverable, bool) {
 	if w.store.Holding(sessionID) {
 		// Nothing can be delivered yet; completing the result signals.
-		return false
+		return nil, false
 	}
 	if !w.store.HasNotices(sessionID) {
-		return false
+		return nil, false
 	}
 	deliverable, err := runner.DeliverableNotices(ctx, sessionID)
 	if err != nil {
 		slog.Debug("Failed to find which background notices a session's branch may receive", "session_id", sessionID, "error", err)
-		return false
+		return nil, false
 	}
 	hasPending := w.store.HasPending
 	if own {
 		hasPending = w.store.HasOwnPending
 	}
-	return w.store.HasWakingResult(sessionID, deliverable) || (w.shellWakes.Load() && hasPending(sessionID, deliverable))
+	return deliverable, w.store.HasWakingResult(sessionID, deliverable) || (w.shellWakes.Load() && hasPending(sessionID, deliverable))
 }
 
 // heldByComposer tells the agent when a client's composer on open

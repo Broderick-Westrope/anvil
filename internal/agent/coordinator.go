@@ -129,6 +129,9 @@ type Coordinator interface {
 	// DeliverableNotices says which of the session's pending background
 	// notices its current branch may receive.
 	DeliverableNotices(ctx context.Context, sessionID string) (jobevents.Deliverable, error)
+	// WakeAllowed reports whether a wake of sessionID for deliverable
+	// notices would get past RunWake's caps. See SessionAgent.WakeAllowed.
+	WakeAllowed(sessionID string, deliverable jobevents.Deliverable) bool
 	// SummarizeBranch summarizes the branch a user rewound from and stores
 	// the summary under the rewind target. See BranchSummaryRequest.
 	SummarizeBranch(ctx context.Context, req BranchSummaryRequest) (message.Message, error)
@@ -1076,6 +1079,14 @@ func (c *coordinator) carryUnderHold(ctx context.Context, sessionID string) (str
 // DeliverableNotices implements Coordinator.
 func (c *coordinator) DeliverableNotices(ctx context.Context, sessionID string) (jobevents.Deliverable, error) {
 	return c.noticeRouter().deliverableAt(ctx, sessionID)
+}
+
+// WakeAllowed implements Coordinator.
+func (c *coordinator) WakeAllowed(sessionID string, deliverable jobevents.Deliverable) bool {
+	if _, failed := c.carryFailed.Load(sessionID); failed {
+		return false
+	}
+	return c.getOrchestrator().WakeAllowed(sessionID, deliverable)
 }
 
 // RunWake implements Coordinator.
