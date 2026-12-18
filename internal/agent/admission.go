@@ -996,7 +996,7 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 	// Noted after the busy and queue changes of the run ending, so the
 	// observer hears the turn finish once the session moved on.
 	deferred := deferredToolCallIDs(err)
-	if len(deferred) > 0 {
+	if deferred != nil {
 		if a.deferred == nil {
 			a.deferred = map[string][]string{}
 		}

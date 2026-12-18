@@ -60,6 +60,22 @@ func TestADeferredCallWaitsForTheRestartUntilItsResumeStarts(t *testing.T) {
 	require.Equal(t, chat.ToolStatusRunning, item.Status(), "the resume runs it")
 }
 
+func TestOnlyTheCallsNoLongerDeferredGoBackToRunning(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+	first, second := taskItem(&sty, "tc1"), taskItem(&sty, "tc2")
+	host := &fakeHost{chatItems: []chat.MessageItem{first, second}}
+	ws := &deferringWorkspace{deferred: map[string][]string{"s": {"tc1", "tc2"}}}
+	f := newRestartWaits(host, ws)
+	offer(t, f, busyChanged("s", false))
+
+	ws.deferred["s"] = []string{"tc1"}
+	offer(t, f, busyChanged("s", false))
+
+	require.Equal(t, chat.ToolStatusWaitingForRestart, first.Status())
+	require.Equal(t, chat.ToolStatusRunning, second.Status())
+}
+
 func TestALoadedSessionShowsItsDeferredCallsWaitingForTheRestart(t *testing.T) {
 	t.Parallel()
 	tests := map[string]tea.Msg{

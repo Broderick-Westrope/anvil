@@ -88,3 +88,12 @@ func TestATaskCallWaitingForARestartSaysSo(t *testing.T) {
 	require.Contains(t, ansi.Strip(item.Render(120)), "waiting for restart")
 	require.False(t, item.Spinning(), "nothing runs it until the restart")
 }
+
+func TestARunningTaskCallShowsItIsStarting(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+	tc := message.ToolCall{ID: "tc", Name: "task", Input: `{"subagent_type":"fixer","description":"Fix the bug"}`, Finished: true}
+	item := NewAgentToolMessageItem(&sty, tc, nil, false)
+
+	require.Contains(t, ansi.Strip(item.Render(120)), ansi.Strip(sty.Tool.IconPending.Render(styles.SpinnerIcon))+" Fixer — Fix the bug")
+}
