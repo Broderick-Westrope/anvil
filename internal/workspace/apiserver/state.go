@@ -98,6 +98,7 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 			out[scope] = snap
 		}
 	}
+	s.derived.noteShown(out)
 	return out
 }
 

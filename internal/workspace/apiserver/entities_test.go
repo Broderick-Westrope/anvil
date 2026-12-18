@@ -74,3 +74,24 @@ func TestAckingReturnedSteersNeedsAClientID(t *testing.T) {
 
 	requireReason(t, err, api.ReasonBadRequest)
 }
+
+// A job a client first saw in its snapshot, which the publisher never
+// published itself, is still published removed when it goes.
+func TestAJobSeenOnlyInASnapshotIsPublishedRemoved(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("tui"))
+	bs, err := shell.GetBackgroundShellManager().Start(h.f.Context, t.TempDir(), nil, "sleep 30", "a sleeper")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = shell.GetBackgroundShellManager().Kill(bs.ID()) })
+	id, err := shell.GetBackgroundShellManager().Publish(h.f.Context, bs.ID(), shell.PublishOptions{SessionID: sess.ID})
+	require.NoError(t, err)
+
+	w := attach(t, h)
+	go func() { _ = w.Stream(t.Context(), func(tea.Msg) {}) }()
+	require.Eventually(t, func() bool { return len(w.ListSessionJobs(sess.ID)) == 1 }, 5*time.Second, 20*time.Millisecond)
+
+	require.NoError(t, shell.GetBackgroundShellManager().Kill(id))
+	h.s.Poke()
+
+	require.Eventually(t, func() bool { return len(w.ListSessionJobs(sess.ID)) == 0 }, 5*time.Second, 20*time.Millisecond)
+}

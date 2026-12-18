@@ -35,6 +35,10 @@ type derived struct {
 	// configDue and commandsDue ask the next publish to re-read config,
 	// or the commands a plugin reload may have changed.
 	configDue, commandsDue bool
+	// shown are keyed entities a snapshot handed out, which the next
+	// publish must tombstone if they've gone, even if it never published
+	// them itself.
+	shown map[string]struct{}
 
 	last  map[string][]byte
 	leads map[string]bool
@@ -45,8 +49,28 @@ type derived struct {
 
 func newDerived(s *Server) *derived {
 	return &derived{
-		s: s, wake: make(chan struct{}, 1), flushes: make(chan chan struct{}), questions: map[int64]struct{}{},
+		s: s, wake: make(chan struct{}, 1), flushes: make(chan chan struct{}), questions: map[int64]struct{}{}, shown: map[string]struct{}{},
 		last: map[string][]byte{}, leads: map[string]bool{}, readCommands: s.commands,
+	}
+}
+
+// noteShown records the keyed entities a snapshot carried.
+func (d *derived) noteShown(scopes map[string]api.ScopeSnapshot) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, snap := range scopes {
+		for _, t := range snap.BackgroundTasks {
+			d.shown["bg:"+t.CallID] = struct{}{}
+		}
+		for _, j := range snap.Jobs {
+			d.shown["job:"+j.ID] = struct{}{}
+		}
+		for _, r := range snap.ReturnedSteers {
+			d.shown["returned:"+r.RootSessionID] = struct{}{}
+		}
+		for _, l := range snap.Leads {
+			d.shown["lead:"+l.SessionID] = struct{}{}
+		}
 	}
 }
 
@@ -128,7 +152,18 @@ func (d *derived) publish(ctx context.Context) activity {
 	configDue, commandsDue := d.configDue, d.commandsDue
 	d.configDue, d.commandsDue = false, false
 	readCommands := d.readCommands
+	shown := d.shown
+	d.shown = map[string]struct{}{}
 	d.mu.Unlock()
+	for key := range shown {
+		if id, ok := strings.CutPrefix(key, "lead:"); ok {
+			d.leads[id] = true
+		} else if _, ok := d.last[key]; !ok {
+			// A placeholder no entity encodes to, so the entity is
+			// republished if it's still there and tombstoned if it's gone.
+			d.last[key] = []byte{}
+		}
+	}
 	if configDue {
 		d.emit(api.EventConfigChanged, api.ScopeProject, "config", d.s.configProjection())
 	}
