@@ -35,7 +35,7 @@ const InputQuiet = 30 * time.Second
 
 // Run watches until ctx ends.
 func (w UpdateWatch) Run(ctx context.Context) {
-	var last string
+	var last, pending string
 	for {
 		select {
 		case <-ctx.Done():
@@ -48,20 +48,25 @@ func (w UpdateWatch) Run(ctx context.Context) {
 				continue
 			}
 			if hash == last && hash != w.Running {
-				w.try(ctx, now, hash)
+				pending = w.try(ctx, now, hash)
 			}
 			last = hash
-		case <-w.Checks:
+		case now := <-w.Checks:
+			if pending != "" {
+				pending = w.try(ctx, now, pending)
+			}
 		}
 	}
 }
 
 // try restarts the host onto build when it is quiet, and otherwise says
-// the update is ready.
-func (w UpdateWatch) try(ctx context.Context, now time.Time, build string) {
+// the update is ready. It returns the build still waiting, "" once the
+// restart has started.
+func (w UpdateWatch) try(ctx context.Context, now time.Time, build string) string {
 	if w.Busy() || now.Sub(w.LastInput()) < InputQuiet {
 		w.Ready(build)
-		return
+		return build
 	}
 	_ = w.Restart(ctx)
+	return ""
 }

@@ -180,3 +180,21 @@ func TestClientInputThirtySecondsAgoNoLongerHoldsARestart(t *testing.T) {
 
 	require.Equal(t, 1, h.restarts)
 }
+
+func TestAHostBusyAtTheInstallRestartsOnceItGoesQuiet(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"new", "new"}, busy: []bool{true, true, false}}
+
+	updating(t, h, poll(0), poll(time.Minute), check(time.Minute+5*time.Second), check(time.Minute+10*time.Second))
+
+	require.Equal(t, 1, h.restarts)
+}
+
+func TestAQuietCheckWithNoUpdateWaitingDoesNotRestart(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"new"}}
+
+	updating(t, h, check(0), poll(time.Minute), check(time.Minute+5*time.Second))
+
+	require.Zero(t, h.restarts)
+}
