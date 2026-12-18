@@ -223,13 +223,6 @@ func (w *AppWorkspace) AgentIsBusy() bool {
 	return w.app.AgentCoordinator.IsBusy()
 }
 
-func (w *AppWorkspace) AgentPause(ctx context.Context, budget time.Duration) (func(), error) {
-	if w.app.AgentCoordinator == nil {
-		return func() {}, nil
-	}
-	return w.app.AgentCoordinator.Pause(ctx, budget)
-}
-
 func (w *AppWorkspace) AgentIsSessionBusy(sessionID string) bool {
 	if w.app.AgentCoordinator == nil {
 		return false
@@ -363,13 +356,6 @@ func (w *AppWorkspace) AgentBackgroundRequester(sessionID string) string {
 		return ""
 	}
 	return w.app.AgentCoordinator.BackgroundRequester(sessionID)
-}
-
-func (w *AppWorkspace) AgentInterruptBackgroundTasks(ctx context.Context) (reopen func()) {
-	if w.app.AgentCoordinator == nil {
-		return func() {}
-	}
-	return w.app.AgentCoordinator.InterruptBackgroundTasks(ctx)
 }
 
 func (w *AppWorkspace) GetSubagentCall(ctx context.Context, callID string) (session.SubagentCall, error) {

@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"context"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
@@ -12,9 +11,7 @@ import (
 // backgroundCoordinator answers the background task calls with fixed values.
 type backgroundCoordinator struct {
 	agent.Coordinator
-	listed      []string
-	interrupted int
-	reopened    int
+	listed []string
 }
 
 func (c *backgroundCoordinator) RunningBackgroundTasks(parent string) []agent.BackgroundTask {
@@ -24,11 +21,6 @@ func (c *backgroundCoordinator) RunningBackgroundTasks(parent string) []agent.Ba
 
 func (*backgroundCoordinator) BackgroundRequester(sessionID string) string {
 	return "fixer-3a2f for " + sessionID
-}
-
-func (c *backgroundCoordinator) InterruptBackgroundTasks(context.Context) func() {
-	c.interrupted++
-	return func() { c.reopened++ }
 }
 
 func TestBackgroundTasksReachTheCoordinator(t *testing.T) {
@@ -41,11 +33,6 @@ func TestBackgroundTasksReachTheCoordinator(t *testing.T) {
 		w.AgentRunningBackgroundTasks("parent"))
 	require.Equal(t, []string{"parent"}, coord.listed)
 	require.Equal(t, "fixer-3a2f for child", w.AgentBackgroundRequester("child"))
-
-	reopen := w.AgentInterruptBackgroundTasks(t.Context())
-	require.Equal(t, 1, coord.interrupted)
-	reopen()
-	require.Equal(t, 1, coord.reopened)
 }
 
 func TestBackgroundTasksWithoutACoordinator(t *testing.T) {
@@ -54,7 +41,4 @@ func TestBackgroundTasksWithoutACoordinator(t *testing.T) {
 
 	require.Nil(t, w.AgentRunningBackgroundTasks(""))
 	require.Empty(t, w.AgentBackgroundRequester("child"))
-	reopen := w.AgentInterruptBackgroundTasks(t.Context())
-	require.NotNil(t, reopen)
-	reopen()
 }

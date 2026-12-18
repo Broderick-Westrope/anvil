@@ -182,10 +182,6 @@ type Workspace interface {
 	// whose work goes on in sessionID, or "". It reads only memory, so the
 	// TUI may call it from Update.
 	AgentBackgroundRequester(sessionID string) string
-	// AgentInterruptBackgroundTasks refuses new background task calls,
-	// interrupts the running ones and waits until ctx ends for them to
-	// record it. reopen admits background calls again.
-	AgentInterruptBackgroundTasks(ctx context.Context) (reopen func())
 	// AgentDrain readies this process for a restart as a host's drain does:
 	// it stops admitting work, kills shell jobs, stops turns after their
 	// step and carries the queue, for the process the reload execs to
@@ -253,10 +249,6 @@ type Workspace interface {
 	// to target leaves anything a summary could say.
 	AgentBranchWorthSummarizing(ctx context.Context, fromLeaf, target string) (bool, error)
 	AgentRegenerateTitle(ctx context.Context, sessionID string) error
-	// AgentPause stops new top-level runs from being admitted and waits up
-	// to budget for active ones to finish. On success the caller must call
-	// resume; on timeout it returns agent.ErrBusy, already un-paused.
-	AgentPause(ctx context.Context, budget time.Duration) (resume func(), err error)
 	UpdateAgentModel(ctx context.Context) error
 	InitOrchestratorAgent(ctx context.Context) error
 	// SetComposerState reports whether a session is open in the TUI and

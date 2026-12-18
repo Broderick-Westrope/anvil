@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"sync"
 	"testing"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/agent"
@@ -26,28 +25,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// reloadWorkspace is a workspace stub for /reload-instance. It tracks the
-// coordinator pause the way phase 1's Pause behaves: a timeout leaves it
-// un-paused.
+// reloadWorkspace is a workspace stub for /reload-instance.
 type reloadWorkspace struct {
 	workspace.Workspace
 
-	mu       sync.Mutex
-	ready    bool
-	busy     bool
-	jobs     []shell.JobInfo
-	pauseErr error
-	pauses   int // Calls to AgentPause.
-	paused   int // Pauses not yet resumed.
-	runs     []string
-	runGate  chan struct{} // When set, AgentRun blocks until it's closed.
-	prompt   string
-	pinned   bool
+	mu      sync.Mutex
+	ready   bool
+	busy    bool
+	jobs    []shell.JobInfo
+	runs    []string
+	runGate chan struct{} // When set, AgentRun blocks until it's closed.
+	prompt  string
+	pinned  bool
 
-	background   []agent.BackgroundTask
-	sessionBusy  map[string]struct{}
-	events       []string // AgentInterruptBackgroundTasks, AgentPause and reopen calls, in order.
-	interruptCtx context.Context
+	background  []agent.BackgroundTask
+	sessionBusy map[string]struct{}
+	events      []string // AgentDrain and resume calls, in order.
 
 	yolo    config.YoloLevel
 	bouncer permission.BouncerMode
@@ -154,47 +147,16 @@ func (w *reloadWorkspace) AgentRunningBackgroundTasks(parent string) []agent.Bac
 	return tasks
 }
 
-func (w *reloadWorkspace) AgentInterruptBackgroundTasks(ctx context.Context) func() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.events = append(w.events, "interrupt")
-	w.interruptCtx = ctx
-	return func() {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		w.events = append(w.events, "reopen")
-	}
-}
-
 func (w *reloadWorkspace) eventLog() []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return append([]string(nil), w.events...)
 }
 
-func (w *reloadWorkspace) AgentPause(context.Context, time.Duration) (func(), error) {
+func (w *reloadWorkspace) runsSoFar() []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.events = append(w.events, "pause")
-	w.pauses++
-	if w.pauseErr != nil {
-		return nil, w.pauseErr
-	}
-	w.paused++
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			w.mu.Lock()
-			w.paused--
-			w.mu.Unlock()
-		})
-	}, nil
-}
-
-func (w *reloadWorkspace) state() (pauses, paused int, runs []string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.pauses, w.paused, append([]string(nil), w.runs...)
+	return append([]string(nil), w.runs...)
 }
 
 // stubDialog returns action for any message.
@@ -332,8 +294,6 @@ func (f *reloadFixture) requireIdle(t *testing.T) {
 	t.Helper()
 	require.Nil(t, f.u.ReloadRequest())
 	require.False(t, f.u.reloading)
-	_, paused, _ := f.ws.state()
-	require.Zero(t, paused)
 	_, drained := f.ws.drainState()
 	require.Zero(t, drained, "an abandoned reload resumes what it drained")
 }
@@ -432,7 +392,7 @@ func TestMCPPromptChainNeverDropsToZero(t *testing.T) {
 
 	f.pump(next)
 	require.Zero(t, f.u.pendingSends)
-	_, _, runs := f.ws.state()
+	runs := f.ws.runsSoFar()
 	require.Len(t, runs, 1)
 	require.Contains(t, runs[0], "expanded prompt")
 }
@@ -449,7 +409,7 @@ func TestSendMessageWhileReloadingRestoresDraft(t *testing.T) {
 	require.Equal(t, "typed\n\nlate prompt", f.u.textarea.Value())
 	require.Len(t, f.u.attachments.List(), 1)
 	require.Zero(t, f.u.pendingSends)
-	_, _, runs := f.ws.state()
+	runs := f.ws.runsSoFar()
 	require.Empty(t, runs)
 }
 

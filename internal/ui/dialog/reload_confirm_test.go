@@ -10,12 +10,8 @@ import (
 )
 
 func newTestReloadConfirm(jobs []string, attachments bool) *ReloadConfirm {
-	return newTestReloadConfirmWithTasks(jobs, nil, attachments)
-}
-
-func newTestReloadConfirmWithTasks(jobs, tasks []string, attachments bool) *ReloadConfirm {
 	s := styles.TokyoNight()
-	return NewReloadConfirm(&common.Common{Styles: &s}, "v2.0.0", ReloadLosses{Jobs: jobs, Tasks: tasks, Attachments: attachments})
+	return NewReloadConfirm(&common.Common{Styles: &s}, "v2.0.0", ReloadLosses{Jobs: jobs, Attachments: attachments})
 }
 
 func TestReloadConfirm_Lines(t *testing.T) {
@@ -39,23 +35,6 @@ func TestReloadConfirm_Lines(t *testing.T) {
 
 	r = newTestReloadConfirm([]string{"one"}, false)
 	require.Equal(t, []string{"Reload onto anvil v2.0.0?", "", "These background jobs will be stopped:", "• one"}, r.lines())
-}
-
-func TestReloadConfirm_LinesWithBackgroundTasks(t *testing.T) {
-	t.Parallel()
-
-	r := newTestReloadConfirmWithTasks([]string{"sleep 300"}, []string{"fixer-3a2f: fix the bug (running 4m)"}, false)
-	require.Equal(t, []string{
-		"Reload onto anvil v2.0.0?",
-		"",
-		"These background jobs will be stopped:",
-		"• sleep 300",
-		"",
-		"These background subagents will be interrupted,",
-		"even if the reload fails:",
-		"• fixer-3a2f: fix the bug (running 4m)",
-		"Each one's parent gets a notice saying how to resume it.",
-	}, r.lines())
 }
 
 func TestReloadConfirm_Keys(t *testing.T) {
@@ -85,15 +64,13 @@ func TestReloadConfirm_Keys(t *testing.T) {
 	}
 }
 
-func TestReloadConfirm_QueueLosses(t *testing.T) {
+func TestReloadConfirm_ParkedAttachmentLosses(t *testing.T) {
 	t.Parallel()
 
 	s := styles.TokyoNight()
-	r := NewReloadConfirm(&common.Common{Styles: &s}, "v2.0.0", ReloadLosses{Queued: 2, ParkedAttachments: []string{"shot.png"}})
+	r := NewReloadConfirm(&common.Common{Styles: &s}, "v2.0.0", ReloadLosses{ParkedAttachments: []string{"shot.png"}})
 	require.Equal(t, []string{
 		"Reload onto anvil v2.0.0?",
-		"",
-		"2 queued prompts will come back parked.",
 		"",
 		"Parked prompts keep their text but lose these files (one that was only a file goes):",
 		"• shot.png",

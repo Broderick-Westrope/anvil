@@ -290,13 +290,6 @@ func (w *Workspace) AgentBackgroundRequester(sessionID string) string {
 	return requester
 }
 
-// AgentInterruptBackgroundTasks and AgentPause belong to the serving
-// process's restart drain; an attached window reloading reloads only
-// itself, so there is nothing to stop.
-func (w *Workspace) AgentInterruptBackgroundTasks(context.Context) func() { return func() {} }
-
-func (w *Workspace) AgentPause(context.Context, time.Duration) (func(), error) { return func() {}, nil }
-
 // AgentTakeReturnedSteers takes the root's returned steers this client
 // sent, by ID, so it never takes another window's. It hands back the copies
 // the stream delivered before acking them, so a lost ack response can't

@@ -35,8 +35,6 @@ func TestAHostReloadRestartsTheHostWithoutWaitingForItsTurns(t *testing.T) {
 	require.True(t, hasInfo(msgs, hostRestartingMsg), "messages: %v", msgs)
 	require.False(t, hasQuit(msgs), "the client's own binary didn't change, so it stays")
 	require.Equal(t, "unsent draft", f.u.textarea.Value())
-	pauses, _, _ := f.ws.state()
-	require.Zero(t, pauses, "the host drains its own turns")
 	require.Empty(t, f.ws.eventLog(), "background calls aren't interrupted: the host resumes them")
 	f.requireIdle(t)
 }
