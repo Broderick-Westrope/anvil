@@ -34,6 +34,10 @@ type Listening struct {
 	// stopKeeping stops a host's endpoint rewrites and waits for them to
 	// end; nil for a window.
 	stopKeeping func()
+	// states hands state changes to the endpoint rewrites, and kept is
+	// closed once they end; both nil for a window.
+	states chan api.HostState
+	kept   chan struct{}
 }
 
 // RunDir is where listening instances put their run files.
@@ -99,15 +103,30 @@ func (s *Server) ListenHost(dataDir string, opts HostOptions) (*Listening, error
 	l := s.serve(ln, ep, filepath.Join(dir, opts.Key+".json"))
 	stop := make(chan struct{})
 	done := make(chan struct{})
+	l.states = make(chan api.HostState)
+	l.kept = done
 	go func() {
 		defer close(done)
-		s.keepEndpoint(dir, ep, opts.OnPanes, stop)
+		s.keepEndpoint(dir, ep, opts.OnPanes, l.states, stop)
 	}()
 	l.stopKeeping = sync.OnceFunc(func() {
 		close(stop)
 		<-done
 	})
 	return l, nil
+}
+
+// SetState writes a host's state to its endpoint file through the same
+// writer as its live sessions, so neither overwrites the other. It does
+// nothing for a window or once Close has begun.
+func (l *Listening) SetState(state api.HostState) {
+	if l.states == nil {
+		return
+	}
+	select {
+	case l.states <- state:
+	case <-l.kept:
+	}
 }
 
 // bind listens on <dir>/<name>.sock, or under $TMPDIR when that path is too

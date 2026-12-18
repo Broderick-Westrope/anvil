@@ -231,3 +231,31 @@ func TestHostsOfTwoDataDirsWithTheSameKeyGetDifferentFallbackSockets(t *testing.
 	_, err = apiclient.New(first.Endpoint.Socket, "test").Info(t.Context())
 	require.NoError(t, err, "the second host must not remove the first one's socket")
 }
+
+func TestAHostsStateSurvivesItsSessionIDsRewrites(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix sockets")
+	}
+	f := branchfixture.New(t)
+	dataDir := t.TempDir()
+	s := apiserver.New(f.Context, f.Workspace, "test-build")
+	apiserver.TreatPeersAs(s, false)
+	l, err := s.ListenHost(dataDir, apiserver.HostOptions{Key: "k1"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	read := func() api.Endpoint {
+		ep, err := hosts.ReadEndpoint(apiserver.RunDir(dataDir), "k1")
+		require.NoError(t, err)
+		return ep
+	}
+	c := apiclient.New(l.Endpoint.Socket, "window")
+	sess := createSession(t, c)
+
+	l.SetState(api.HostStopping)
+	require.Eventually(t, func() bool { return read().State == api.HostStopping }, 5*time.Second, 20*time.Millisecond)
+	_, err = c.Call(t.Context(), "client.presence", map[string]any{"session_id": sess.ID, "open": true}, nil)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return slices.Equal(read().SessionIDs, []string{sess.ID}) }, 5*time.Second, 20*time.Millisecond)
+
+	require.Equal(t, api.HostStopping, read().State, "a session_ids rewrite keeps the state")
+}

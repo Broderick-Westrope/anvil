@@ -51,31 +51,40 @@ func (s *Server) liveSessions() []string {
 
 // keepEndpoint rewrites ep's endpoint file in dir whenever liveSessions
 // changes, and tells onPanes, when set, of each change to the viewers'
-// Herdr panes, at most once per endpointDebounce, until stop closes.
-func (s *Server) keepEndpoint(dir string, ep api.Endpoint, onPanes func([]string), stop <-chan struct{}) {
+// Herdr panes, at most once per endpointDebounce, until stop closes. A
+// state from states is written at once.
+func (s *Server) keepEndpoint(dir string, ep api.Endpoint, onPanes func([]string), states <-chan api.HostState, stop <-chan struct{}) {
 	var panes []string
+	var debounce <-chan time.Time
 	for {
+		live := s.liveChanged
+		if debounce != nil {
+			live = nil
+		}
 		select {
 		case <-stop:
 			return
-		case <-s.liveChanged:
-		}
-		if onPanes != nil {
-			if now := s.app.HerdrPanes(); !slices.Equal(now, panes) {
-				panes = now
-				onPanes(panes)
-			}
-		}
-		if ids := s.liveSessions(); !slices.Equal(ids, ep.SessionIDs) {
-			ep.SessionIDs = ids
+		case state := <-states:
+			ep.State = state
 			if err := hosts.WriteEndpoint(dir, ep); err != nil {
-				slog.Warn("Failed to rewrite the host's endpoint file with its live sessions", "error", err)
+				slog.Warn("Failed to write the host's state to its endpoint file", "state", state, "error", err)
 			}
-		}
-		select {
-		case <-stop:
-			return
-		case <-time.After(endpointDebounce):
+		case <-debounce:
+			debounce = nil
+		case <-live:
+			if onPanes != nil {
+				if now := s.app.HerdrPanes(); !slices.Equal(now, panes) {
+					panes = now
+					onPanes(panes)
+				}
+			}
+			if ids := s.liveSessions(); !slices.Equal(ids, ep.SessionIDs) {
+				ep.SessionIDs = ids
+				if err := hosts.WriteEndpoint(dir, ep); err != nil {
+					slog.Warn("Failed to rewrite the host's endpoint file with its live sessions", "error", err)
+				}
+			}
+			debounce = time.After(endpointDebounce)
 		}
 	}
 }
