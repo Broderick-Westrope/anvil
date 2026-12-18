@@ -8,7 +8,9 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 )
 
@@ -33,8 +35,12 @@ func chooseClientHost(ctx context.Context, out io.Writer, base hostSpawn, sessio
 	if sessionID == "" {
 		return plain, nil
 	}
-	holder, ok := hostHoldingSession(runDir, sessionID)
-	if !ok || holder.Key == plain.key {
+	route, err := routeSession(ctx, runDir, sessionID)
+	if err != nil {
+		return clientHost{}, err
+	}
+	holder := route.holder
+	if !route.held || holder.Key == plain.key {
 		return plain, nil
 	}
 	_, _ = fmt.Fprintf(out, "Session %s runs in the host for %s; attaching there.\n", sessionID, holder.WorkingDir)
@@ -52,4 +58,33 @@ func chooseClientHost(ctx context.Context, out io.Writer, base hostSpawn, sessio
 		},
 		again: again,
 	}, nil
+}
+
+// sessionRoute is what decides a session's host: the running host that
+// holds it, when held, and otherwise the session itself.
+type sessionRoute struct {
+	holder  api.Endpoint
+	held    bool
+	session session.Session
+}
+
+// routeSession finds the running host that holds sessionID, as given or
+// resolved from a hash prefix, and otherwise loads the session.
+func routeSession(ctx context.Context, runDir, sessionID string) (sessionRoute, error) {
+	if ep, ok := hostHoldingSession(runDir, sessionID); ok {
+		return sessionRoute{holder: ep, held: true}, nil
+	}
+	conn, err := db.ConnectGlobal(ctx)
+	if err != nil {
+		return sessionRoute{}, err
+	}
+	defer func() { _ = db.ReleaseGlobal() }()
+	sess, err := findSession(ctx, session.NewService(db.New(conn), conn), sessionID)
+	if err != nil {
+		return sessionRoute{}, err
+	}
+	if ep, ok := hostHoldingSession(runDir, sess.ID); ok {
+		return sessionRoute{holder: ep, held: true, session: sess}, nil
+	}
+	return sessionRoute{session: sess}, nil
 }

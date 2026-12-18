@@ -474,7 +474,12 @@ func resolveThereSession(ctx context.Context, sessionID string, continueLast boo
 		return sess, nil
 	}
 
-	// --session --there: resolve by UUID or hash prefix.
+	return findSession(ctx, sessSvc, sessionID)
+}
+
+// findSession returns the session whose UUID is sessionID, or whose hash
+// sessionID prefixes.
+func findSession(ctx context.Context, sessSvc session.Service, sessionID string) (session.Session, error) {
 	sess, err := sessSvc.Get(ctx, sessionID)
 	if err == nil {
 		return sess, nil
