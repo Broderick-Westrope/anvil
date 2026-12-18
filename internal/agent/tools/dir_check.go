@@ -1,6 +1,12 @@
 package tools
 
-import "charm.land/fantasy"
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"charm.land/fantasy"
+)
 
 // FileToolOption configures the edit, write and multiedit tools.
 type FileToolOption func(*fileToolOptions)
@@ -24,14 +30,17 @@ func newFileToolOptions(opts []FileToolOption) fileToolOptions {
 	return o
 }
 
-// refuseGoneDir returns the refusal to make directories when the dir
-// check fails, and false when the tool may go on.
-func (o fileToolOptions) refuseGoneDir() (fantasy.ToolResponse, bool) {
-	if o.dirCheck == nil {
-		return fantasy.ToolResponse{}, false
+// makeParentDirs makes path's parent directories and reports true, or,
+// while the dir check fails, makes nothing and reports false with the
+// refusal to answer the model with.
+func (o fileToolOptions) makeParentDirs(path string) (fantasy.ToolResponse, bool, error) {
+	if o.dirCheck != nil {
+		if err := o.dirCheck(); err != nil {
+			return fantasy.NewTextErrorResponse("Nothing was written: " + err.Error() + ". Anvil is stopping this directory's host."), false, nil
+		}
 	}
-	if err := o.dirCheck(); err != nil {
-		return fantasy.NewTextErrorResponse("Nothing was written: " + err.Error() + ". Anvil is stopping this directory's host."), true
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fantasy.ToolResponse{}, false, fmt.Errorf("create parent directories: %w", err)
 	}
-	return fantasy.ToolResponse{}, false
+	return fantasy.ToolResponse{}, true, nil
 }

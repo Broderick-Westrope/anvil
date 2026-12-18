@@ -95,12 +95,8 @@ func NewWriteTool(
 				return fantasy.ToolResponse{}, fmt.Errorf("error checking file: %w", err)
 			}
 
-			if refusal, refused := o.refuseGoneDir(); refused {
-				return refusal, nil
-			}
-			dir := filepath.Dir(filePath)
-			if err = os.MkdirAll(dir, 0o755); err != nil {
-				return fantasy.ToolResponse{}, fmt.Errorf("error creating directory: %w", err)
+			if resp, made, err := o.makeParentDirs(filePath); !made {
+				return resp, err
 			}
 
 			diffText, additions, removals := diff.GenerateDiff(

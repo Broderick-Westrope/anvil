@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"charm.land/fantasy"
@@ -112,12 +111,8 @@ func createNewFile(edit editContext, filePath, content string, call fantasy.Tool
 		return fantasy.ToolResponse{}, fmt.Errorf("failed to access file: %w", err)
 	}
 
-	if refusal, refused := edit.opts.refuseGoneDir(); refused {
-		return refusal, nil
-	}
-	dir := filepath.Dir(filePath)
-	if err = os.MkdirAll(dir, 0o755); err != nil {
-		return fantasy.ToolResponse{}, fmt.Errorf("failed to create parent directories: %w", err)
+	if resp, made, err := edit.opts.makeParentDirs(filePath); !made {
+		return resp, err
 	}
 
 	sessionID := GetSessionFromContext(edit.ctx)
