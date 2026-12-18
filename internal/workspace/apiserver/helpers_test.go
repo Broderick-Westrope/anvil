@@ -47,10 +47,5 @@ func attachLive(t *testing.T, h *harness) *remote.Workspace {
 
 func serve(t *testing.T, f *branchfixture.Fixture) *harness {
 	t.Helper()
-	s := apiserver.New(f.Context, f.Workspace, "test-build")
-	apiserver.TreatPeersAs(s, false)
-	l, err := s.Listen(t.TempDir())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
-	return &harness{f: f, s: s, socket: l.Endpoint.Socket}
+	return serveFixture(t, f, func(s *apiserver.Server) { apiserver.TreatPeersAs(s, false) }, "")
 }
