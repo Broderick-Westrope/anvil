@@ -65,7 +65,7 @@ func TestDrainKillsShellJobsForTheRestartOnceAdmissionStops(t *testing.T) {
 	require.NoError(t, err)
 	_, err = mgr.Publish(t.Context(), bs.ID(), shell.PublishOptions{SessionID: "sess", Origin: shell.OriginExplicit})
 	require.NoError(t, err)
-	require.Len(t, restartJobs(mgr), 1, "the restart lists the job it will kill")
+	require.Len(t, mgr.ListRunning(), 1, "the restart lists the job it will kill")
 	coord := &drainRecorder{}
 	app := &App{AgentCoordinator: coord}
 
@@ -79,7 +79,7 @@ func TestDrainKillsShellJobsForTheRestartOnceAdmissionStops(t *testing.T) {
 	case <-time.After(slowRunnerTimeout):
 		t.Fatal("the job's session never heard it ended")
 	}
-	require.Empty(t, restartJobs(mgr))
+	require.Empty(t, mgr.ListRunning())
 
 	require.NoError(t, app.ResumeAfterRestart(t.Context()))
 	require.True(t, coord.resumed)

@@ -651,6 +651,7 @@ func TestBackgroundShellManager_ListBySession(t *testing.T) {
 
 	require.Equal(t, []string{otherID}, jobIDs(manager.ListBySession("other")))
 	require.Len(t, manager.ListAll(), 6)
+	require.ElementsMatch(t, []string{id1, id2, otherID}, jobIDs(manager.ListRunning()))
 }
 
 func TestBackgroundShellManager_Transfer(t *testing.T) {

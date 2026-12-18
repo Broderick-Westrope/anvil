@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"log/slog"
-	"slices"
 	"sync"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
@@ -84,7 +83,7 @@ func (app *App) busyForRestart(mgr *shell.BackgroundShellManager) bool {
 	if app.agentWorking() {
 		return true
 	}
-	return slices.ContainsFunc(mgr.ListAll(), func(info shell.JobInfo) bool { return !info.Done })
+	return len(mgr.ListRunning()) > 0
 }
 
 func (app *App) agentWorking() bool {

@@ -1009,6 +1009,12 @@ func (m *BackgroundShellManager) ListAll() []JobInfo {
 	return m.listJobs(func(JobInfo) bool { return true })
 }
 
+// ListRunning returns every published job still running, ordered as in
+// [ListBySession].
+func (m *BackgroundShellManager) ListRunning() []JobInfo {
+	return m.listJobs(func(info JobInfo) bool { return !info.Done })
+}
+
 func (m *BackgroundShellManager) listJobs(keep func(JobInfo) bool) []JobInfo {
 	m.mu.Lock()
 	shells := slices.Collect(m.shells.Seq())

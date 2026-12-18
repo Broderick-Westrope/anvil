@@ -30,20 +30,6 @@ func (app *App) drain(ctx context.Context, mgr *shell.BackgroundShellManager, de
 	return app.AgentCoordinator.Drain(ctx, deadline, opts)
 }
 
-func (app *App) RestartJobs() []shell.JobInfo {
-	return restartJobs(shell.GetBackgroundShellManager())
-}
-
-func restartJobs(mgr *shell.BackgroundShellManager) []shell.JobInfo {
-	var running []shell.JobInfo
-	for _, info := range mgr.ListAll() {
-		if !info.Done {
-			running = append(running, info)
-		}
-	}
-	return running
-}
-
 func (app *App) ResumeAfterRestart(ctx context.Context) error {
 	if app.AgentCoordinator == nil {
 		return nil

@@ -589,13 +589,7 @@ func (w *AppWorkspace) RunningJobs() []shell.JobInfo {
 	if w.app == nil || w.app.AgentCoordinator == nil {
 		return nil
 	}
-	var running []shell.JobInfo
-	for _, job := range shell.GetBackgroundShellManager().ListAll() {
-		if !job.Done {
-			running = append(running, job)
-		}
-	}
-	return running
+	return shell.GetBackgroundShellManager().ListRunning()
 }
 
 // -- Config (read-only) --
