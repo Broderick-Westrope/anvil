@@ -40,6 +40,8 @@ type recorder struct {
 	// onPrompts hears each permission prompt open or resolve, after
 	// PermissionPending shows it.
 	onPrompts func()
+	// audience addresses a prompt to the clients that should answer it.
+	audience func(root string) api.Audience
 
 	mu       sync.Mutex
 	messages map[string]messageMemo
@@ -263,6 +265,9 @@ func memoOf(msg message.Message) messageMemo {
 
 func (r *recorder) permission(ev pubsub.Event[permission.PermissionRequest]) {
 	data := apiconv.PermissionRequest(ev.Payload)
+	if r.audience != nil {
+		data.Audience = r.audience(cmp.Or(data.RootSessionID, data.SessionID))
+	}
 	if ev.Type == pubsub.CreatedEvent {
 		r.record(api.EventPermissionRequested, api.ClassOrdered, api.ScopeGlobal, "permission:"+ev.Payload.ID, data)
 		r.promptsChanged()

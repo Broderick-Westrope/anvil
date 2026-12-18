@@ -95,6 +95,10 @@ type App struct {
 	jobEvents          *jobevents.Store
 	jobWaker           *jobWaker
 	wakerOnce          sync.Once
+	// sessionRoots finds a session's root; an App built without New gets
+	// one on first use.
+	sessionRoots func(ctx context.Context, sessionID string) string
+	rootsOnce    sync.Once
 	jobs               *jobLifecycle // Nil when job persistence is unavailable.
 	coordHooks         coordinatorHooks
 }
@@ -126,7 +130,8 @@ func New(ctx context.Context, conn *sql.DB, store *config.ConfigStore) (*App, er
 	if cfg.Permissions != nil {
 		configRules = cfg.Permissions.Rules
 	}
-	permOpts := []permission.Option{permission.WithDecisionRecorder(recorder), permission.WithSessionRoots(SessionRoots(sessions))}
+	roots := SessionRoots(sessions)
+	permOpts := []permission.Option{permission.WithDecisionRecorder(recorder), permission.WithSessionRoots(roots)}
 	var bnc *bouncer.Bouncer
 	completer := &smallCompleter{}
 	if ta := store.TrustedBouncer(); ta != nil {
@@ -162,6 +167,7 @@ func New(ctx context.Context, conn *sql.DB, store *config.ConfigStore) (*App, er
 		serviceEventsWG:    &sync.WaitGroup{},
 		tuiWG:              &sync.WaitGroup{},
 		agentNotifications: pubsub.NewBroker[notify.Notification](),
+		sessionRoots:       roots,
 	}
 
 	mgr := shell.GetBackgroundShellManager()
@@ -811,6 +817,22 @@ func (app *App) HerdrPanes() []string {
 // ViewedSessions returns, sorted, the sessions some client has open.
 func (app *App) ViewedSessions() []string {
 	return app.waker().viewedSessions()
+}
+
+// SessionViewers returns the clients viewing each viewed session, sorted.
+func (app *App) SessionViewers() map[string][]string {
+	return app.waker().sessionViewers()
+}
+
+// SessionRoot returns sessionID's root session, or "" when a lookup
+// fails.
+func (app *App) SessionRoot(ctx context.Context, sessionID string) string {
+	app.rootsOnce.Do(func() {
+		if app.sessionRoots == nil {
+			app.sessionRoots = SessionRoots(app.Sessions)
+		}
+	})
+	return app.sessionRoots(ctx, sessionID)
 }
 
 // ForgetClient drops everything clientID reported to the job waker, as

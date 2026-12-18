@@ -8,6 +8,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
 )
 
 // promptIn opens a permission prompt in sessionID and returns its result
@@ -50,4 +51,37 @@ func TestAPromptNamesItsRootSession(t *testing.T) {
 	p := nextPrompt(t, events)
 	require.Equal(t, child.ID, p.SessionID)
 	require.Equal(t, root.ID, p.RootSessionID)
+}
+
+func view(t *testing.T, c *apiclient.Client, sessionID string, open bool) {
+	t.Helper()
+	_, err := c.Call(t.Context(), "client.presence", map[string]any{"session_id": sessionID, "open": open}, nil)
+	require.NoError(t, err)
+}
+
+func TestAPromptNobodyViewsIsAddressedToEveryClient(t *testing.T) {
+	h := start(t, false)
+	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
+
+	promptIn(h, "s-prompt", "call-1")
+
+	require.Equal(t, api.Audience{All: true}, nextPrompt(t, events).Audience)
+}
+
+func TestAPromptIsAddressedToTheClientsViewingItsSessionTree(t *testing.T) {
+	h := start(t, false)
+	root, err := h.f.Sessions.Create(h.f.Context, "root", "/tmp")
+	require.NoError(t, err)
+	child, err := h.f.Sessions.CreateTaskSession(h.f.Context, "call-task", root.ID, "child")
+	require.NoError(t, err)
+	other, err := h.f.Sessions.Create(h.f.Context, "other", "/tmp")
+	require.NoError(t, err)
+	a, b := h.client("a"), h.client("b")
+	view(t, a, child.ID, true)
+	view(t, b, other.ID, true)
+	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
+
+	promptIn(h, root.ID, "call-root")
+
+	require.Equal(t, api.Audience{ClientIDs: []string{"a"}}, nextPrompt(t, events).Audience)
 }

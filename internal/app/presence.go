@@ -237,6 +237,17 @@ func (w *jobWaker) viewedSessions() []string {
 	return slices.Sorted(maps.Keys(w.presence.views))
 }
 
+// sessionViewers returns the clients viewing each viewed session, sorted.
+func (w *jobWaker) sessionViewers() map[string][]string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := make(map[string][]string, len(w.presence.views))
+	for sessionID, clients := range w.presence.views {
+		out[sessionID] = slices.Sorted(maps.Keys(clients))
+	}
+	return out
+}
+
 // ForgetClient removes everything clientID reported.
 func (w *jobWaker) ForgetClient(clientID string) {
 	w.changePresence(clientID, "", func(time.Time) {

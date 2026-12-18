@@ -89,6 +89,7 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 	ws.Store().OnChange(func() { s.derived.pokeConfig() })
 	s.rec.onBusy = s.turns.setBusy
 	s.rec.onPrompts = s.pokeLive
+	s.rec.audience = s.audienceOfRoot
 	s.rec.attach(s.app)
 	s.observeState()
 	s.observeLiveSessions()
