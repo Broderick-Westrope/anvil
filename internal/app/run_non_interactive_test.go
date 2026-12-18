@@ -261,3 +261,16 @@ func TestRunNonInteractive_ReportsHowTheRunEnded(t *testing.T) {
 		})
 	}
 }
+
+func TestRunNonInteractive_NamesTheProcessRunningTheSession(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t, func(context.Context, *runFixture, string) error {
+		return &agent.WrongHostError{PID: 4242}
+	})
+	sess, err := f.app.Sessions.Create(t.Context(), "Held", t.TempDir())
+	require.NoError(t, err)
+
+	err = f.app.RunNonInteractive(t.Context(), f.output, "prompt", "", "", "", func() {}, sess.ID, false)
+	require.ErrorIs(t, err, agent.ErrWrongHost)
+	require.EqualError(t, err, fmt.Sprintf("session %s: another Anvil process (pid 4242) is running this session; try again once it goes idle", sess.ID))
+}

@@ -10,6 +10,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/dbtest"
@@ -179,4 +180,25 @@ func TestAdmissionDoesNotClaimChildSessions(t *testing.T) {
 	require.NoError(t, err)
 	_, err = q.GetSessionRunner(t.Context(), "parent")
 	require.ErrorIs(t, err, sql.ErrNoRows, "the parent's claim is released once it goes idle")
+}
+
+func TestCoordinatorRunRefusesASessionAnotherLiveProcessRuns(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	q := db.New(env.conn)
+	cfg, err := config.Init(env.workingDir, "", false)
+	require.NoError(t, err)
+	sess, err := env.sessions.Create(t.Context(), "Held", env.workingDir)
+	require.NoError(t, err)
+	_, err = otherProcess(t, q).claimIdle(t.Context(), sess.ID, func() error { return nil })
+	require.NoError(t, err)
+
+	me := jobstore.Runner{InstanceID: "me", PID: os.Getpid(), StartToken: jobstore.SelfStartToken}
+	coord, err := NewCoordinator(t.Context(), cfg, env.sessions, env.messages, env.permissions,
+		*env.filetracker, nil, nil, nil, nil, nil, nil, nil, WithRunnerClaims(jobstore.NewSessionRunners(q, me)))
+	require.NoError(t, err)
+	_, err = coord.Run(t.Context(), sess.ID, "hi")
+	var wrong *WrongHostError
+	require.ErrorAs(t, err, &wrong)
+	require.Equal(t, os.Getppid(), wrong.PID)
 }

@@ -528,13 +528,13 @@ func TestJobWaker_AReservedResultHoldsBackShellWakes(t *testing.T) {
 	require.Zero(t, tries, "a wake now would deliver nothing and wake again at once")
 }
 
-func TestCoordinatorOptionsOfferBackgroundTasksOnlyWithJobPersistence(t *testing.T) {
+func TestCoordinatorOptionsOfferBackgroundTasksAndRunnerClaimsOnlyWithJobPersistence(t *testing.T) {
 	t.Parallel()
 	app := &App{jobWaker: newJobWaker(jobevents.NewStore(nil), fakeSessions{})}
 	require.Len(t, app.coordinatorOptions(), 2, "secrets and the network wait, which needs no job store")
 
 	app.jobs = newTestJobLifecycle(t, newTestJobQueries(t))
-	require.Len(t, app.coordinatorOptions(), 3)
+	require.Len(t, app.coordinatorOptions(), 4)
 }
 
 func TestAdoptingBeforeTheCoordinatorExistsDoesNothing(t *testing.T) {

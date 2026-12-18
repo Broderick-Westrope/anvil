@@ -30,6 +30,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/home"
 	"github.com/Broderick-Westrope/anvil/internal/hooks"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/lsp"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	anthropicoauth "github.com/Broderick-Westrope/anvil/internal/oauth/anthropic"
@@ -408,6 +409,13 @@ type CoordinatorOption func(*coordinator)
 // tools against writing its placeholders. Without it, nothing is masked.
 func WithSecrets(d *secrets.Detector) CoordinatorOption {
 	return func(c *coordinator) { c.secrets = d }
+}
+
+// WithRunnerClaims claims each top-level session for this process with r
+// while it has work here, and refuses work in a session another live
+// process holds with a *WrongHostError. Without it, nothing is claimed.
+func WithRunnerClaims(r *jobstore.SessionRunners) CoordinatorOption {
+	return func(c *coordinator) { c.admission.runners = r }
 }
 
 func NewCoordinator(

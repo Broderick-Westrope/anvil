@@ -395,6 +395,10 @@ func (app *App) RunNonInteractive(ctx context.Context, output io.Writer, prompt,
 					slog.Debug("Non-interactive: agent processing cancelled", "session_id", sess.ID)
 					return nil
 				}
+				var wrong *agent.WrongHostError
+				if errors.As(result.err, &wrong) {
+					return fmt.Errorf("session %s: %w", sess.ID, wrong)
+				}
 				return fmt.Errorf("agent processing failed: %w", result.err)
 			}
 			return nil

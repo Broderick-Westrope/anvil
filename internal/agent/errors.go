@@ -42,7 +42,7 @@ type WrongHostError struct {
 }
 
 func (e *WrongHostError) Error() string {
-	return fmt.Sprintf("another Anvil process (pid %d) is running this session; send to it there, or wait until it goes idle", e.PID)
+	return fmt.Sprintf("another Anvil process (pid %d) is running this session; try again once it goes idle", e.PID)
 }
 
 // Is reports whether target is ErrWrongHost.
