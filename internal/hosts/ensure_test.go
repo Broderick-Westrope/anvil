@@ -216,3 +216,56 @@ func TestEnsureAttachesToAHostOfTheSameDirectory(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "/sock", ep.Socket)
 }
+
+func TestEnsureWaitsOutARestartLongerThanItsStartTimeout(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	held, err := hosts.Claim(runDir, "k")
+	require.NoError(t, err)
+	t.Cleanup(held.Release)
+	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "k", State: api.HostRestarting}))
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		_ = hosts.WriteEndpoint(runDir, api.Endpoint{Key: "k", Socket: "/sock", State: api.HostReady})
+	}()
+
+	ep, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{
+		RunDir: runDir, Key: "k", Timeout: 50 * time.Millisecond,
+		Start: func() (hosts.Started, error) {
+			t.Error("Ensure started a second host during a restart")
+			return hosts.Started{}, errors.New("unexpected start")
+		},
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, "/sock", ep.Socket)
+}
+
+func TestEnsureStartsAHostWhenARestartingOneDies(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	held, err := hosts.Claim(runDir, "k")
+	require.NoError(t, err)
+	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "k", State: api.HostRestarting}))
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		held.Release()
+	}()
+	var stops []func()
+	defer func() {
+		for _, stop := range stops {
+			stop()
+		}
+	}()
+
+	ep, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{
+		RunDir: runDir, Key: "k", Timeout: 2 * time.Second,
+		Start: func() (hosts.Started, error) {
+			stops = append(stops, fakeHost(t, runDir, "k", 0))
+			return hosts.Started{Exited: make(chan error), Kill: func() {}}, nil
+		},
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, "/sock", ep.Socket)
+}

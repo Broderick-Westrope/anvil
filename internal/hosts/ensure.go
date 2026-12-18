@@ -25,6 +25,10 @@ var (
 
 const pollInterval = 25 * time.Millisecond
 
+// restartWait bounds the wait for a restarting host, whose drain alone
+// may take minutes, well past a start's timeout.
+const restartWait = 10 * time.Minute
+
 // Started is a host process Ensure started.
 type Started struct {
 	// Exited receives the process's exit error once it exits.
@@ -68,6 +72,12 @@ func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
 		}
 		return ep, nil
 	}
+	if ep, ok := waitRestart(ctx, opts); ok {
+		if err := verify(opts, ep, true); err != nil {
+			return api.Endpoint{}, err
+		}
+		return ep, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()
 	if err := os.MkdirAll(opts.RunDir, 0o700); err != nil {
@@ -101,6 +111,21 @@ func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
 		started.Kill()
 	}
 	return ep, err
+}
+
+// waitRestart waits for a host that is restarting in place to be ready
+// again, and reports false when none is restarting or it died meanwhile.
+// Its lock never drops across the restart, so no other host may start
+// until it does.
+func waitRestart(ctx context.Context, opts EnsureOptions) (api.Endpoint, bool) {
+	ep, err := ReadEndpoint(opts.RunDir, opts.Key)
+	if err != nil || ep.State != api.HostRestarting || !Running(opts.RunDir, opts.Key) {
+		return api.Endpoint{}, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, restartWait)
+	defer cancel()
+	ep, err = waitReady(ctx, opts, nil)
+	return ep, err == nil
 }
 
 func verify(opts EnsureOptions, ep api.Endpoint, ready bool) error {
