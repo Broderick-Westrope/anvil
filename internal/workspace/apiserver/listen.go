@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -101,8 +102,8 @@ func (s *Server) bind(dir, name string) (net.Listener, string, error) {
 	socket := filepath.Join(dir, name+".sock")
 	if len(socket) > maxSocketPath {
 		short := filepath.Join(os.TempDir(), fmt.Sprintf("anvil-%d", os.Getuid()))
-		if err := os.MkdirAll(short, 0o700); err != nil {
-			return nil, "", fmt.Errorf("create socket dir: %w", err)
+		if err := ownSocketDir(short); err != nil {
+			return nil, "", err
 		}
 		socket = filepath.Join(short, name+".sock")
 	}
@@ -116,6 +117,34 @@ func (s *Server) bind(dir, name string) (net.Listener, string, error) {
 		return nil, "", fmt.Errorf("restrict socket: %w", err)
 	}
 	return ln, socket, nil
+}
+
+// ownSocketDir creates dir for this user only, or checks that an existing
+// one is a real directory this user owns and tightens it to 0700. $TMPDIR
+// can be shared, so another user could have made the directory first.
+func ownSocketDir(dir string) error {
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("create socket dir: %w", err)
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("check socket dir: %w", err)
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("socket dir %s is a symlink; remove it", dir)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("socket dir %s isn't a directory; remove it", dir)
+	}
+	if uid, ok := fileOwner(info); !ok || uid != os.Getuid() {
+		return fmt.Errorf("socket dir %s isn't owned by you; remove it", dir)
+	}
+	if info.Mode().Perm() != 0o700 {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return fmt.Errorf("restrict socket dir: %w", err)
+		}
+	}
+	return nil
 }
 
 func (s *Server) serve(ln net.Listener, ep api.Endpoint, runFile string) *Listening {
