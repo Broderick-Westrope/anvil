@@ -219,7 +219,8 @@ type Coordinator interface {
 	// marker, and queued prompts, handed-back steers and session grants
 	// are carried for ResumeAfterRestart. A drain called while one runs,
 	// or after one until ResumeAfterRestart, waits for it and returns its
-	// error rather than draining again.
+	// error rather than draining again, after tightening it: a sooner
+	// deadline, NoCompactionExtension and GrantsFirst take effect at once.
 	Drain(ctx context.Context, deadline time.Duration, opts DrainOptions) error
 	// ResumeAfterRestart lifts the drain, restores the grants, steers and
 	// queued prompts this instance's drain carried, and resumes each turn

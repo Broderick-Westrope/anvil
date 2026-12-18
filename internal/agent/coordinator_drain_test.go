@@ -304,18 +304,27 @@ func TestADrainThatCantWaitCarriesGrantsBeforeWaitingForTurns(t *testing.T) {
 	require.Empty(t, grants, "the drain's end doesn't write them again")
 }
 
-func TestASecondDrainWaitsForTheFirstAndCarriesNothingAgain(t *testing.T) {
-	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()))
-	sessionID := newParent(t, f)
-	started, release := make(chan struct{}), make(chan struct{})
+// heldTurnFixture is a fixture with a turn held mid-step on sessionID,
+// released by closing release.
+func heldTurnFixture(t *testing.T) (f *branchfixture.Fixture, sessionID string, release chan struct{}) {
+	t.Helper()
+	f = branchfixture.New(t, branchfixture.WithRestarts(restartSelf()))
+	sessionID = newParent(t, f)
+	started := make(chan struct{})
+	release = make(chan struct{})
 	f.Provider.Enqueue(
 		branchfixture.Response{ToolName: "todos", ToolInput: todosInput, Started: started, Release: release},
 		branchfixture.Response{Text: "continued"},
 	)
-	submitter := f.Coordinator.(agent.TurnSubmitter)
-	_, err := submitter.SubmitInput(f.Context, sessionID, "plan it", agent.QueuedInput{Text: "plan it"})
+	_, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "plan it", agent.QueuedInput{Text: "plan it"})
 	require.NoError(t, err)
 	<-started
+	return f, sessionID, release
+}
+
+func TestASecondDrainTightensTheDeadlineOfTheOneInFlight(t *testing.T) {
+	f, _, release := heldTurnFixture(t)
+	t.Cleanup(func() { close(release) })
 	var mu sync.Mutex
 	var starts int
 	opts := agent.DrainOptions{AtStart: func() {
@@ -326,21 +335,51 @@ func TestASecondDrainWaitsForTheFirstAndCarriesNothingAgain(t *testing.T) {
 	first := make(chan error, 1)
 	go func() { first <- f.Coordinator.Drain(f.Context, 2*time.Minute, opts) }()
 	require.Eventually(t, func() bool { mu.Lock(); defer mu.Unlock(); return starts == 1 }, 5*time.Second, time.Millisecond)
-	second := make(chan error, 1)
-	go func() { second <- f.Coordinator.Drain(f.Context, 10*time.Second, opts) }()
 
-	select {
-	case <-second:
-		t.Fatal("the second drain returned while the first still waited for its turn")
-	case <-time.After(100 * time.Millisecond):
+	second := make(chan error, 1)
+	go func() { second <- f.Coordinator.Drain(f.Context, 100*time.Millisecond, opts) }()
+
+	for _, done := range []chan error{first, second} {
+		select {
+		case err := <-done:
+			require.NoError(t, err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("the drain kept the first drain's two minutes")
+		}
 	}
-	close(release)
-	require.NoError(t, <-first)
-	require.NoError(t, <-second)
 	mu.Lock()
 	defer mu.Unlock()
 	require.Equal(t, 1, starts, "the second drain neither kills jobs again nor carries again")
-	require.Len(t, markers(t, f), 1)
+	got := markers(t, f)
+	require.Len(t, got, 1)
+	require.False(t, got[0].LastStepFinished, "the tightened deadline cancelled the turn mid-step")
+}
+
+func TestASecondDrainAskingForGrantsFirstCarriesThemAtOnceAndOnce(t *testing.T) {
+	f, sessionID, release := heldTurnFixture(t)
+	f.Permissions.AutoApproveSession(sessionID)
+	first := make(chan error, 1)
+	go func() { first <- f.Coordinator.Drain(f.Context, 2*time.Minute, agent.DrainOptions{}) }()
+	store := restart.NewStore(f.Queries)
+
+	second := make(chan error, 1)
+	go func() {
+		second <- f.Coordinator.Drain(f.Context, 2*time.Minute, agent.DrainOptions{GrantsFirst: true})
+	}()
+
+	var grants []restart.Grants
+	require.Eventually(t, func() bool {
+		got, err := store.TakeGrants(f.Context, restartSelf().InstanceID)
+		require.NoError(t, err)
+		grants = append(grants, got...)
+		return len(grants) > 0
+	}, 5*time.Second, 10*time.Millisecond, "grants are written before the turn ends, in case the signal's kill comes first")
+	close(release)
+	require.NoError(t, <-first)
+	require.NoError(t, <-second)
+	again, err := store.TakeGrants(f.Context, restartSelf().InstanceID)
+	require.NoError(t, err)
+	require.Empty(t, again, "the first drain doesn't carry them a second time")
 }
 
 func TestADrainAfterAResumeDrainsAgain(t *testing.T) {

@@ -163,47 +163,130 @@ func deferredToolCallIDs(err error) []string {
 // the process is killed before the end, and again at the end for those
 // sent meanwhile; each carry takes them out of their queues.
 func (c *coordinator) Drain(ctx context.Context, deadline time.Duration, opts DrainOptions) error {
-	return c.drains.do(func() error { return c.drain(ctx, deadline, opts) })
+	run, first := c.drains.join(deadline, opts)
+	if !first {
+		var grantsErr error
+		if opts.GrantsFirst && run.takeGrants() {
+			grantsErr = c.carryGrants(ctx)
+		}
+		return errors.Join(grantsErr, c.drains.wait())
+	}
+	err := c.drain(ctx, run, opts)
+	c.drains.finish(err)
+	return err
 }
 
-// drainOnce runs one drain at a time and remembers it until reset.
+// drainOnce runs one drain at a time and remembers it until reset. A
+// drain asked for while one runs tightens it rather than running again.
 type drainOnce struct {
 	mu   sync.Mutex
+	run  *drainRun
 	done chan struct{}
 	err  error
 }
 
-// do runs drain unless a drain runs or ran since the last reset, in which
-// case it waits for that one and returns its error.
-func (d *drainOnce) do(drain func() error) error {
+// join returns the drain running or run since the last reset, tightened
+// to deadline and opts, or starts a new one, reporting true, for the
+// caller to run and finish.
+func (d *drainOnce) join(deadline time.Duration, opts DrainOptions) (*drainRun, bool) {
 	d.mu.Lock()
-	if done := d.done; done != nil {
-		d.mu.Unlock()
-		<-done
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		return d.err
+	defer d.mu.Unlock()
+	if d.run != nil {
+		d.run.tighten(deadline, opts)
+		return d.run, false
 	}
-	done := make(chan struct{})
-	d.done = done
-	d.mu.Unlock()
-	err := drain()
+	d.run = newDrainRun(deadline, opts)
+	d.done = make(chan struct{})
+	return d.run, true
+}
+
+// wait waits for the drain join found and returns its error.
+func (d *drainOnce) wait() error {
 	d.mu.Lock()
-	d.err = err
+	done := d.done
 	d.mu.Unlock()
-	close(done)
-	return err
+	<-done
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.err
+}
+
+// finish records the running drain's end.
+func (d *drainOnce) finish(err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.err = err
+	close(d.done)
 }
 
 // reset lets the next drain run.
 func (d *drainOnce) reset() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.run = nil
 	d.done = nil
 	d.err = nil
 }
 
-func (c *coordinator) drain(ctx context.Context, deadline time.Duration, opts DrainOptions) error {
+// drainRun is a drain's deadline and options, which a later Drain may
+// tighten while it waits for turns.
+type drainRun struct {
+	mu            sync.Mutex
+	started       time.Time
+	deadline      time.Time
+	noExtension   bool
+	grantsCarried bool
+	// changed is closed, and replaced, when tighten changes anything.
+	changed chan struct{}
+}
+
+func newDrainRun(deadline time.Duration, opts DrainOptions) *drainRun {
+	now := time.Now()
+	return &drainRun{
+		started: now, deadline: now.Add(deadline), noExtension: opts.NoCompactionExtension,
+		grantsCarried: opts.GrantsFirst, changed: make(chan struct{}),
+	}
+}
+
+// tighten pulls the deadline in to deadline from now when that's sooner,
+// and drops the compaction extension when opts does.
+func (r *drainRun) tighten(deadline time.Duration, opts DrainOptions) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	changed := false
+	if at := time.Now().Add(deadline); at.Before(r.deadline) {
+		r.deadline, changed = at, true
+	}
+	if opts.NoCompactionExtension && !r.noExtension {
+		r.noExtension, changed = true, true
+	}
+	if changed {
+		close(r.changed)
+		r.changed = make(chan struct{})
+	}
+}
+
+// takeGrants reports whether the caller is the one to carry the grants,
+// marking them carried.
+func (r *drainRun) takeGrants() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.grantsCarried {
+		return false
+	}
+	r.grantsCarried = true
+	return true
+}
+
+// state returns the deadline, whether a compaction gets its extension,
+// and the channel closed on the next change.
+func (r *drainRun) state() (deadline time.Time, extend bool, changed <-chan struct{}) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.deadline, !r.noExtension, r.changed
+}
+
+func (c *coordinator) drain(ctx context.Context, run *drainRun, opts DrainOptions) error {
 	c.admission.startDrain()
 	if deferrer, ok := c.permissions.(permission.Deferrer); ok {
 		deferrer.DeferPrompts()
@@ -215,27 +298,65 @@ func (c *coordinator) drain(ctx context.Context, deadline time.Duration, opts Dr
 	if opts.GrantsFirst {
 		carryErr = errors.Join(carryErr, c.carryGrants(ctx))
 	}
-	c.waitForTurns(ctx, deadline, opts)
-	if !opts.GrantsFirst {
+	c.waitForTurns(ctx, run)
+	if run.takeGrants() {
 		carryErr = errors.Join(carryErr, c.carryGrants(ctx))
 	}
 	return errors.Join(carryErr, c.carryPrompts(ctx), c.carrySteers(ctx))
 }
 
 // waitForTurns waits for running turns to stop after their step, and
-// cancels those still running at deadline; a compaction gets until
-// compactionCap unless opts says otherwise.
-func (c *coordinator) waitForTurns(ctx context.Context, deadline time.Duration, opts DrainOptions) {
-	if c.admission.waitIdle(ctx, deadline) {
+// cancels those still running at run's deadline; a compaction gets until
+// compactionCap from the drain's start unless run drops the extension.
+// Each tightening of run takes effect at once.
+func (c *coordinator) waitForTurns(ctx context.Context, run *drainRun) {
+	if c.waitIdleUntil(ctx, run, func() (time.Time, bool) {
+		deadline, _, _ := run.state()
+		return deadline, false
+	}) {
 		return
 	}
 	c.admission.cancelRuns(errRestartCancelled, func(o *submissionOwner) bool {
-		return opts.NoCompactionExtension || !o.compacting.Load()
+		_, extend, _ := run.state()
+		return !extend || !o.compacting.Load()
 	})
-	if !opts.NoCompactionExtension && !c.admission.waitIdle(ctx, compactionCap-deadline) {
+	if !c.waitIdleUntil(ctx, run, func() (time.Time, bool) {
+		_, extend, _ := run.state()
+		return run.started.Add(compactionCap), !extend
+	}) {
 		c.admission.cancelRuns(errRestartCancelled, func(*submissionOwner) bool { return true })
 	}
 	c.admission.waitIdle(ctx, drainUnwindWait)
+}
+
+// waitIdleUntil waits for no run to be in flight until the time until
+// returns, looking again whenever run changes, and reports whether none
+// is. until's second result ends the wait early, as unmet.
+func (c *coordinator) waitIdleUntil(ctx context.Context, run *drainRun, until func() (time.Time, bool)) bool {
+	for {
+		at, giveUp := until()
+		if giveUp {
+			return false
+		}
+		_, _, changed := run.state()
+		waitCtx, cancel := context.WithCancel(ctx)
+		go func() {
+			select {
+			case <-changed:
+				cancel()
+			case <-waitCtx.Done():
+			}
+		}()
+		idle := c.admission.waitIdle(waitCtx, time.Until(at))
+		tightened := waitCtx.Err() != nil && ctx.Err() == nil
+		cancel()
+		if idle {
+			return true
+		}
+		if !tightened {
+			return false
+		}
+	}
 }
 
 // carryPrompts writes every session's queued prompts for the restart and
