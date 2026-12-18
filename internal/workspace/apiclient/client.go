@@ -323,35 +323,43 @@ func isChief(ep api.Endpoint) bool {
 	return ep.Key == hosts.ChiefKey || len(ep.ChiefSessionIDs) > 0
 }
 
-// liveEndpoints reads the run files of the listening instances still
-// alive: hosts holding their lock, and windows whose process runs.
+// liveEndpoints returns the endpoints of the listening instances still
+// alive: hosts holding their lock (hosts.List), then the windows older
+// binaries started with --listen whose process still runs.
 func liveEndpoints(dataDir string) ([]api.Endpoint, error) {
 	dir := filepath.Join(dataDir, "run")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("no Anvil host runs (%s): %w", dir, err)
 	}
+	out, err := hosts.List(dir)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, olderWindows(dir, entries)...), nil
+}
+
+// olderWindows reads the run files among entries with no host key, which
+// only windows of binaries from before hosts write, keeping those whose
+// process still runs.
+func olderWindows(dir string, entries []os.DirEntry) []api.Endpoint {
 	var out []api.Endpoint
 	for _, e := range entries {
 		name, ok := strings.CutSuffix(e.Name(), ".json")
 		if !ok {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		raw, err := os.ReadFile(filepath.Join(dir, name+".json"))
 		if err != nil {
 			continue
 		}
 		var ep api.Endpoint
-		if json.Unmarshal(raw, &ep) != nil {
+		if json.Unmarshal(raw, &ep) != nil || ep.Key != "" {
 			continue
 		}
-		live := alive(ep.PID)
-		if ep.Key != "" {
-			live = ep.Key == name && hosts.Running(dir, ep.Key)
-		}
-		if live {
+		if alive(ep.PID) {
 			out = append(out, ep)
 		}
 	}
-	return out, nil
+	return out
 }
