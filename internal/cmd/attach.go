@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	anvillog "github.com/Broderick-Westrope/anvil/internal/log"
+	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	ui "github.com/Broderick-Westrope/anvil/internal/ui/model"
 	"github.com/Broderick-Westrope/anvil/internal/version"
@@ -29,7 +31,7 @@ sends what you type, and several attached TUIs can share one window.`,
 		attachAny, _ := cmd.Flags().GetBool("attach-any")
 		sessionID, _ := cmd.Flags().GetString("session")
 		debug, _ := cmd.Flags().GetBool("debug")
-		dataDir, _ := cmd.Flags().GetString("data-dir")
+		dataDir := absDataDir(cmd)
 
 		cwd, err := ResolveCwd(cmd)
 		if err != nil {
@@ -54,8 +56,14 @@ type attachedRun struct {
 	debug        bool
 }
 
-// runAttached runs the TUI as a client of the instance at ep.
+// runAttached runs the TUI as a client of the instance at ep, from the
+// instance's directory, since the file picker and completions read the
+// process's own.
 func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
+	ctx := cmd.Context()
+	if err := os.Chdir(ep.WorkingDir); err != nil {
+		return fmt.Errorf("change to the host's directory: %w", err)
+	}
 	store, err := config.Init(ep.WorkingDir, run.dataDir, run.debug)
 	if err != nil {
 		return err
@@ -63,21 +71,66 @@ func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 	anvillog.Setup(filepath.Join(store.Config().Options.ProjectDirectory, "logs", "anvil-attach.log"), run.debug)
 
 	client := apiclient.New(ep.Socket, apiclient.NewID("tui"))
-	ws, err := remote.Attach(cmd.Context(), client, store)
+	ws, err := remote.Attach(ctx, client, store)
 	if err != nil {
 		return err
 	}
-	model := ui.New(common.DefaultCommon(ws), run.sessionID, run.continueLast)
-	program := tea.NewProgram(model, tea.WithContext(cmd.Context()))
-	go ws.Subscribe(program)
-	finalModel, err := program.Run()
+	modes := newHostModes(ctx, client, ws)
+	if err := applyYoloFlag(cmd, modes); err != nil {
+		return err
+	}
+	sessionID := run.sessionID
+	if sessionID != "" {
+		sess, err := resolveWorkspaceSessionID(ctx, ws, sessionID)
+		if err != nil {
+			return err
+		}
+		sessionID = sess.ID
+	}
+
+	model := ui.New(common.DefaultCommon(ws), sessionID, run.continueLast)
+	win := openWindow(model, false)
+	defer win.close()
+	restoreStartupHandoff(sessionID, modes, model, submitParkedToHost(ctx, client, ws.ActiveSkillByName))
+
+	// No closed composer report on the way out: the host would read it as
+	// navigating away, while the stream ending is this client leaving.
+	finalModel, err := win.run(ctx, model, func(program *tea.Program) { go ws.Subscribe(program) })
 	if err != nil {
 		return err
 	}
-	if finalUI, ok := finalModel.(*ui.UI); ok {
-		printResumeHint(cmd.OutOrStdout(), finalUI.SessionID(), finalUI.SessionTitle(), false, time.Now())
+	cleanExit := win.exitedCleanly(ctx)
+	finalUI, ok := finalModel.(*ui.UI)
+	if !ok {
+		return nil
 	}
+	if req := finalUI.ReloadRequest(); req != nil && cleanExit {
+		return reloadAttached(cmd, req, win, ws.WorkingDir(), run)
+	}
+	printResumeHint(cmd.OutOrStdout(), finalUI.SessionID(), finalUI.SessionTitle(), false, time.Now())
 	return nil
+}
+
+// reloadAttached replaces this client with req.Exe. The host owns the
+// workspace and keeps running, so only the client restarts, carrying its
+// draft.
+func reloadAttached(cmd *cobra.Command, req *ui.ReloadRequest, win *window, workDir string, run attachedRun) error {
+	path, err := draftOnlyHandoff(reload.Dir(config.GlobalDataDir()), req.HandoffPath)
+	if err != nil {
+		printResumeHint(cmd.OutOrStdout(), req.SessionID, "", false, time.Now())
+		return err
+	}
+	req.HandoffPath = path
+	return finishReload(req, reloadDeps{
+		out:     cmd.OutOrStdout(),
+		tracker: win.tracker,
+		cleanup: win.herdr.Close,
+		exec:    execAnvil,
+		workDir: workDir,
+		dataDir: run.dataDir,
+		debug:   run.debug,
+		now:     time.Now,
+	})
 }
 
 func init() {
