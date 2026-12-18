@@ -50,7 +50,8 @@ type Workspace struct {
 	takenSteers map[string]struct{}
 	queues      map[string]api.Queue
 	modes       api.Modes
-	// pending are the prompts waiting for a person, oldest first.
+	// pending are the prompts addressed to this client waiting for a
+	// person, oldest first.
 	pending    []permission.PendingPermission
 	transcript *apiclient.Transcript
 	turns      map[string]chan error
@@ -333,15 +334,11 @@ func (w *Workspace) apply(ctx context.Context, ev api.Event) []tea.Msg {
 		if json.Unmarshal(ev.Data, &p) != nil {
 			return nil
 		}
-		req := fromPermissionRequest(p)
-		w.mu.Lock()
-		w.addPending(p)
-		w.mu.Unlock()
-		typ := pubsub.CreatedEvent
-		if ev.Type == api.EventPermissionReviewed {
-			typ = pubsub.UpdatedEvent
+		typ, ok := w.trackPrompt(ev.Type, p)
+		if !ok {
+			return nil
 		}
-		return []tea.Msg{pubsub.Event[permission.PermissionRequest]{Type: typ, Payload: req}}
+		return []tea.Msg{pubsub.Event[permission.PermissionRequest]{Type: typ, Payload: fromPermissionRequest(p)}}
 	case api.EventPermissionResolved:
 		var r api.PermissionResolved
 		if json.Unmarshal(ev.Data, &r) != nil {
@@ -430,11 +427,13 @@ func (w *Workspace) applySnapshot(ev api.Event) {
 		}
 		if scope == api.ScopeGlobal {
 			w.pending = nil
-			if s.PendingPermission != nil {
+			if s.PendingPermission != nil && w.addressed(s.PendingPermission.Audience) {
 				w.addPending(*s.PendingPermission)
 			}
 			for _, p := range s.PendingPermissions {
-				w.addPending(p)
+				if w.addressed(p.Audience) {
+					w.addPending(p)
+				}
 			}
 		}
 		if s.Queue != nil {
@@ -451,6 +450,32 @@ func (w *Workspace) applySnapshot(ev api.Event) {
 		}
 	}
 	w.forgetAckedSteers()
+}
+
+// addressed reports whether a prompt or notification is for this client:
+// one naming it, or every client. One with no audience comes from a
+// server that doesn't address them, so it is for every client too.
+func (w *Workspace) addressed(a api.Audience) bool {
+	return a.All || len(a.ClientIDs) == 0 || slices.Contains(a.ClientIDs, w.c.ID)
+}
+
+// trackPrompt records a prompt event and returns what it means to this
+// client's TUI: a prompt opening for it, an update to one it shows, or one
+// it shows readdressed to other clients. ok is false when the TUI need not
+// hear of it.
+func (w *Workspace) trackPrompt(evType string, p api.PermissionRequest) (typ pubsub.EventType, ok bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	known := slices.ContainsFunc(w.pending, func(q permission.PendingPermission) bool { return q.ID == p.ID })
+	if !w.addressed(p.Audience) {
+		w.pending = slices.DeleteFunc(w.pending, func(q permission.PendingPermission) bool { return q.ID == p.ID })
+		return pubsub.DeletedEvent, known
+	}
+	w.addPending(p)
+	if evType == api.EventPermissionReviewed && known {
+		return pubsub.UpdatedEvent, true
+	}
+	return pubsub.CreatedEvent, true
 }
 
 // addPending records a waiting prompt, in place if it is already known.

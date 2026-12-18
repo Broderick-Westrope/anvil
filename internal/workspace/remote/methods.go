@@ -49,7 +49,7 @@ func decodeParams[T any](raw json.RawMessage) any {
 
 func fromPermissionRequest(p api.PermissionRequest) permission.PermissionRequest {
 	req := permission.PermissionRequest{
-		ID: p.ID, SessionID: p.SessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName,
+		ID: p.ID, SessionID: p.SessionID, RootSessionID: p.RootSessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName,
 		Description: p.Description, Action: p.Action, Path: p.Path, Input: p.Input,
 		InputSegments: p.InputSegments, BouncerNote: p.BouncerNote,
 	}
@@ -126,7 +126,7 @@ func (w *Workspace) applyOther(ev api.Event) []tea.Msg {
 		}}}
 	case api.EventNotification:
 		var n api.Notification
-		if json.Unmarshal(ev.Data, &n) != nil {
+		if json.Unmarshal(ev.Data, &n) != nil || !w.addressed(n.Audience) {
 			return nil
 		}
 		return []tea.Msg{pubsub.Event[notify.Notification]{Type: pubsub.CreatedEvent, Payload: notify.Notification{
