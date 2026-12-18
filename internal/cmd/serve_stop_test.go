@@ -55,6 +55,7 @@ func TestHowAStoppingHostDrains(t *testing.T) {
 	}
 	for reason, want := range tests {
 		t.Run(string(reason), func(t *testing.T) {
+			t.Parallel()
 			require.Equal(t, want, drainFor(reason))
 		})
 	}
