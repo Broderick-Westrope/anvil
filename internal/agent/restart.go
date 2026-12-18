@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -418,6 +419,63 @@ func (c *coordinator) AbandonRestart(ctx context.Context, why string) error {
 		c.publishRunFailed(ctx, sessionID, fmt.Errorf("%s, so the turn or prompt Anvil stopped won't resume", why))
 	}
 	return errors.Join(errs...)
+}
+
+// continueStoppedCall continues the task call a resume runs when a
+// restart stopped its foreground child: in its existing call row, after
+// the calls the child's own marker deferred, so the child's real result
+// becomes the call's. It reports false for a call that never started, such
+// as one made during the drain, which starts as usual.
+func (c *coordinator) continueStoppedCall(ctx context.Context, callerDepth int, call fantasy.ToolCall) (bool, fantasy.ToolResponse, error) {
+	sessionID, agentMessageID, err := subAgentOrigin(ctx)
+	if err != nil {
+		return true, fantasy.ToolResponse{}, err
+	}
+	callID := c.sessions.CreateAgentToolSessionID(agentMessageID, call.ID)
+	row, err := c.sessions.GetSubagentCall(ctx, callID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, fantasy.ToolResponse{}, nil
+	}
+	if err != nil {
+		return true, fantasy.ToolResponse{}, fmt.Errorf("look up task call %s: %w", callID, err)
+	}
+	sub, err := c.sessions.GetSubagent(ctx, row.SessionID)
+	if err != nil {
+		return true, fantasy.ToolResponse{}, fmt.Errorf("look up subagent of task call %s: %w", callID, err)
+	}
+	override, refusal := c.storedModelOverride(sub)
+	if refusal != "" {
+		return true, fantasy.NewTextErrorResponse(refusal), nil
+	}
+	agent, err := c.getOrBuildAgent(ctx, sub.AgentType, callerDepth-1, override)
+	if err != nil {
+		return true, fantasy.ToolResponse{}, fmt.Errorf("building agent %q: %w", sub.AgentType, err)
+	}
+	restarted := &restartedCall{}
+	if c.restarts != nil {
+		m, ok, err := c.restarts.store.CallMarker(ctx, callID)
+		if err != nil {
+			return true, fantasy.ToolResponse{}, err
+		}
+		if ok {
+			restarted.marker = &m
+			if err := c.restarts.store.DeleteMarker(ctx, m.ID); err != nil {
+				return true, fantasy.ToolResponse{}, err
+			}
+		}
+	}
+	slog.Info("Continuing a task call a restart stopped", "subagent_id", sub.Handle, "agent", sub.AgentType)
+	resp, err := c.runSubAgent(ctx, subAgentParams{
+		Agent:          agent,
+		AgentType:      sub.AgentType,
+		Depth:          sub.Depth,
+		SessionID:      sessionID,
+		AgentMessageID: agentMessageID,
+		ToolCallID:     call.ID,
+		Resume:         &sub,
+		afterRestart:   restarted,
+	})
+	return true, resp, err
 }
 
 // newEpoch returns a short random name for this process's turn IDs.

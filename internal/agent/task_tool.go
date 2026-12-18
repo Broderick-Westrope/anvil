@@ -86,6 +86,11 @@ func (c *coordinator) runTask(callerName string, callerDepth int) func(context.C
 		if params.Prompt == "" {
 			return fantasy.NewTextErrorResponse("prompt is required"), nil
 		}
+		if resumingDeferred(ctx) {
+			if continued, resp, err := c.continueStoppedCall(ctx, callerDepth, call); continued {
+				return resp, err
+			}
+		}
 		if params.Resume != "" {
 			return refusedAsText(c.resumeSubagent(ctx, callerName, callerDepth, params, resumeOptions{}, call))
 		}

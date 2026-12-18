@@ -18,6 +18,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/google/uuid"
@@ -81,6 +82,15 @@ type subAgentParams struct {
 	// Lead holds the command a new lead was started on, for its leads row.
 	Lead session.Lead
 	resumeOptions
+	// afterRestart continues a call a restart stopped, in its existing
+	// call row: with the harness's continue instead of Prompt, after the
+	// calls its child's marker deferred, when it has one.
+	afterRestart *restartedCall
+}
+
+// restartedCall is a stopped task call a resume continues.
+type restartedCall struct {
+	marker *restart.Marker
 }
 
 // resumeOptions are what the chief's question and close tools add to a
@@ -562,7 +572,7 @@ func (c *coordinator) recordTaskCall(ctx context.Context, tc *taskCall, sessionI
 		}
 		tc.handle = sub.Handle
 	}
-	if !newLead {
+	if !newLead && tc.params.afterRestart == nil {
 		if err := c.sessions.CreateSubagentCall(ctx, link); err != nil {
 			return fmt.Errorf("link task call to subagent: %w", err)
 		}
@@ -582,7 +592,14 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 		ctx = shell.WithIsolatedEnv(ctx, sessionID)
 	}
 	next := SessionAgentCall{Prompt: message.EscapeInjectionTags(tc.params.Prompt)}
-	if tc.params.Resume != nil {
+	var restarted *restart.Marker
+	switch {
+	case tc.params.afterRestart != nil:
+		next = tc.injection(message.InjectionContent{
+			Source: message.InjectionSourceHarness, Kind: message.InjectionKindRestart, Text: restartContinueText,
+		})
+		restarted = tc.params.afterRestart.marker
+	case tc.params.Resume != nil:
 		next = tc.injection(message.InjectionContent{
 			Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, Text: tc.params.Prompt,
 			QuestionID: tc.params.question.id, QuestionSentAt: tc.params.question.sentAt,
@@ -603,6 +620,7 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 		// even after it continues past auto-compaction.
 		call.Await = true
 		call.Injections, call.steering, call.state = next.Injections, tc.lease, &runState{}
+		call.restarted, restarted = restarted, nil
 		attemptCtx, endAttempt := tc.lease.beginAttempt(ctx)
 		result, runErr := tc.params.Agent.Run(attemptCtx, call)
 		interrupted := errors.Is(context.Cause(attemptCtx), errSubagentInterrupted)

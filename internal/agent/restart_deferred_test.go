@@ -3,6 +3,7 @@ package agent_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -149,4 +150,51 @@ func TestAPromptWaitingAtTheDrainIsAskedAgainAfterTheResume(t *testing.T) {
 	require.Equal(t, "tool_local", results[0].ToolCallID)
 	require.False(t, results[0].IsError, results[0].Content)
 	require.Contains(t, results[0].Metadata, `"hook"`)
+}
+
+func TestAForegroundChainCaughtByTheDrainResumesFromTheDeepestChild(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()),
+		branchfixture.WithAgentDelegating("coder", "helper"), branchfixture.WithAgents("helper"))
+	sessionID := newParent(t, f)
+	ends := observeTurnEnds(f)
+	started, release := make(chan struct{}), make(chan struct{})
+	f.Provider.Enqueue(
+		branchfixture.Response{ToolName: "task", ToolInput: taskInput("coder", "code it")},
+		branchfixture.Response{ToolName: "task", ToolInput: taskInput("helper", "help")},
+		branchfixture.Response{ToolName: "view", ToolInput: `{"file_path":"missing.txt"}`, Started: started, Release: release},
+	)
+	ticket, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "go", agent.QueuedInput{Text: "go"})
+	require.NoError(t, err)
+	<-started
+	drained := startDrain(t, f, sessionID, 2*time.Minute)
+	close(release)
+	require.ErrorIs(t, ends.wait(t, ticket.TurnID).Err, agent.ErrRestarting)
+	require.NoError(t, <-drained)
+	require.Len(t, markers(t, f), 3, "each turn of the chain keeps a marker")
+	require.Empty(t, toolResults(t, f, sessionID))
+
+	f.Provider.Enqueue(
+		branchfixture.Response{Text: "helper done"},
+		branchfixture.Response{Text: "coder done"},
+		branchfixture.Response{Text: "parent done"},
+	)
+	requests := resumeAndSettle(t, f, sessionID, 7)
+
+	require.Contains(t, requests[3].Body, "You are helper.")
+	require.Contains(t, requests[3].Body, "Anvil restarted for an update")
+	require.Contains(t, requests[4].Body, "You are coder.")
+	require.Contains(t, requests[4].Body, "helper done")
+	require.NotContains(t, requests[5].Body, "You are coder.")
+	require.Contains(t, requests[5].Body, "coder done")
+	helperRuns := 0
+	for _, r := range requests {
+		if strings.Contains(r.Body, "You are helper.") {
+			helperRuns++
+		}
+	}
+	require.Equal(t, 2, helperRuns, "the helper runs once after the resume")
+	results := toolResults(t, f, sessionID)
+	require.Len(t, results, 1)
+	require.Contains(t, results[0].Content, "coder done")
+	require.Empty(t, markers(t, f))
 }

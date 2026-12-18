@@ -148,6 +148,8 @@ type Service interface {
 	// Subagent identity and task call links.
 	CreateSubagent(ctx context.Context, sub Subagent) (Subagent, error)
 	GetSubagentByHandle(ctx context.Context, parentID, handle string) (Subagent, error)
+	// GetSubagent returns the subagent whose session is sessionID.
+	GetSubagent(ctx context.Context, sessionID string) (Subagent, error)
 	CreateSubagentCall(ctx context.Context, call SubagentCall) error
 	GetSubagentCall(ctx context.Context, id string) (SubagentCall, error)
 	FinishSubagentCall(ctx context.Context, id string) error

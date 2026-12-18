@@ -183,6 +183,14 @@ func (s *service) GetSubagentByHandle(ctx context.Context, parentID, handle stri
 	return subagentFromDB(row), nil
 }
 
+func (s *service) GetSubagent(ctx context.Context, sessionID string) (Subagent, error) {
+	row, err := s.q.GetSubagent(ctx, sessionID)
+	if err != nil {
+		return Subagent{}, err
+	}
+	return subagentFromDB(row), nil
+}
+
 func subagentFromDB(row db.Subagent) Subagent {
 	return Subagent{
 		SessionID:       row.SessionID,
