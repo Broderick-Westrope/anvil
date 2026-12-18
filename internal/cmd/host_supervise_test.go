@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/stretchr/testify/require"
 )
 
@@ -81,4 +85,81 @@ func TestAMissingStartLogHasNoTail(t *testing.T) {
 	t.Parallel()
 
 	require.Empty(t, startLogTail(filepath.Join(t.TempDir(), "gone.start.log")))
+}
+
+// scriptedEnsure answers each ensure with the next of errs, counting a host
+// that dies on start for each ErrStartFailed, then with ep.
+type scriptedEnsure struct {
+	starts *hostStarts
+	errs   []error
+	ep     api.Endpoint
+	calls  int
+}
+
+func (s *scriptedEnsure) ensure(context.Context) (api.Endpoint, error) {
+	s.calls++
+	if len(s.errs) == 0 {
+		return s.ep, nil
+	}
+	err := s.errs[0]
+	s.errs = s.errs[1:]
+	if errors.Is(err, hosts.ErrStartFailed) {
+		s.starts.exited(s.starts.now())
+	}
+	return api.Endpoint{}, err
+}
+
+func TestAClientReachingItsHostAtStartup(t *testing.T) {
+	t.Parallel()
+	failed := fmt.Errorf("reach the Anvil host: %w", hosts.ErrStartFailed)
+	timedOut := fmt.Errorf("reach the Anvil host: %w", hosts.ErrStartTimeout)
+	refused := errors.New("a standalone chief holds the lease")
+	tests := map[string]struct {
+		errs   []error
+		answer bool
+		// want is the endpoint's socket, or "" when reaching fails.
+		want      string
+		wantErr   error
+		wantCalls int
+		asked     bool
+	}{
+		"ready":                      {want: "s.sock", wantCalls: 1},
+		"crashes twice then starts":  {errs: []error{failed, failed}, want: "s.sock", wantCalls: 3},
+		"crashes thrice, declined":   {errs: []error{failed, failed, failed}, wantErr: hosts.ErrStartFailed, wantCalls: 3, asked: true},
+		"crashes thrice, standalone": {errs: []error{failed, failed, failed}, answer: true, wantErr: errStandalone, wantCalls: 3, asked: true},
+		"times out, declined":        {errs: []error{timedOut}, wantErr: hosts.ErrStartTimeout, wantCalls: 1, asked: true},
+		"times out, standalone":      {errs: []error{timedOut}, answer: true, wantErr: errStandalone, wantCalls: 1, asked: true},
+		"refused":                    {errs: []error{refused}, wantErr: refused, wantCalls: 1},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			logPath := filepath.Join(t.TempDir(), "k.start.log")
+			require.NoError(t, os.WriteFile(logPath, []byte("panic: boom\n"), 0o600))
+			starts := newHostStarts((&clock{t: time.Unix(1_000_000, 0)}).now)
+			script := &scriptedEnsure{starts: starts, errs: tc.errs, ep: api.Endpoint{Socket: "s.sock"}}
+			var out strings.Builder
+			var questions []string
+
+			ep, err := hostReach{
+				ensure: script.ensure, starts: starts, logPath: logPath, out: &out,
+				confirm: func(q string) bool { questions = append(questions, q); return tc.answer },
+			}.reach(t.Context())
+
+			require.Equal(t, tc.wantCalls, script.calls)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tc.want, ep.Socket)
+			if !tc.asked {
+				require.Empty(t, questions)
+				require.Empty(t, out.String())
+				return
+			}
+			require.Equal(t, []string{"Continue without a host, in this window only?"}, questions)
+			require.Contains(t, out.String(), "Last lines of "+logPath+":\npanic: boom\n")
+		})
+	}
 }

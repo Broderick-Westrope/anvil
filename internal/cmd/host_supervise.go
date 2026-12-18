@@ -1,10 +1,17 @@
 package cmd
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
 )
 
 // A host this client started that dies within quickDeath has failed to
@@ -65,4 +72,41 @@ func startLogTail(path string) string {
 	}
 	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 	return strings.Join(lines[max(0, len(lines)-startLogTailLines):], "\n")
+}
+
+// errStandalone is returned when the user chose to run without a host.
+var errStandalone = errors.New("continue standalone")
+
+// hostReach is how a client reaches its host at startup.
+type hostReach struct {
+	ensure  func(ctx context.Context) (api.Endpoint, error)
+	starts  *hostStarts
+	logPath string
+	out     io.Writer
+	confirm func(question string) bool
+}
+
+// reach returns the host's endpoint, starting the host again after a
+// crash on start until starts are failing. Then, or when a start times
+// out, it shows the start log's tail and offers to run standalone,
+// returning errStandalone for a yes.
+func (r hostReach) reach(ctx context.Context) (api.Endpoint, error) {
+	for {
+		ep, err := r.ensure(ctx)
+		if err == nil {
+			return ep, nil
+		}
+		crashed := errors.Is(err, hosts.ErrStartFailed)
+		if crashed && !r.starts.failing() {
+			continue
+		}
+		if !crashed && !errors.Is(err, hosts.ErrStartTimeout) {
+			return api.Endpoint{}, err
+		}
+		_, _ = fmt.Fprintf(r.out, "%v\n\nLast lines of %s:\n%s\n\n", err, r.logPath, startLogTail(r.logPath))
+		if r.confirm("Continue without a host, in this window only?") {
+			return api.Endpoint{}, errStandalone
+		}
+		return api.Endpoint{}, err
+	}
 }
