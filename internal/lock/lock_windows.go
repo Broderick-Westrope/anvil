@@ -55,3 +55,10 @@ func tryLockFile(f *os.File) (func(), error) {
 		_ = windows.UnlockFileEx(windows.Handle(f.Fd()), 0, math.MaxUint32, math.MaxUint32, ol)
 	}, nil
 }
+
+// errNoExec refuses passing a lock across an exec, which Windows lacks.
+var errNoExec = errors.New("windows has no exec to pass a lock across")
+
+func keepOnExec(uintptr) error { return errNoExec }
+
+func adoptFile(*os.File) (func(), error) { return nil, errNoExec }
