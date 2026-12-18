@@ -294,6 +294,10 @@ func (h *heldCall) finish(c *coordinator, tc *taskCall, child childSession, entr
 }
 
 func (c *coordinator) continueBackgroundCall(ctx context.Context, call session.SubagentCall) error {
+	messageID, toolCallID, ok := c.sessions.ParseAgentToolSessionID(call.ID)
+	if !ok {
+		return fmt.Errorf("background task call %s has a malformed ID", call.ID)
+	}
 	pending, err := c.pendingBackgroundCall(ctx, call.ID)
 	if err != nil {
 		return err
@@ -314,7 +318,6 @@ func (c *coordinator) continueBackgroundCall(ctx context.Context, call session.S
 	if err != nil {
 		return err
 	}
-	messageID, toolCallID, _ := c.sessions.ParseAgentToolSessionID(call.ID)
 	params := subAgentParams{
 		Agent: agent, AgentType: sub.AgentType, Depth: sub.Depth, SessionID: pending.ParentSessionID,
 		AgentMessageID: messageID, ToolCallID: toolCallID, SessionTitle: pending.Description, Resume: &sub, Background: true,

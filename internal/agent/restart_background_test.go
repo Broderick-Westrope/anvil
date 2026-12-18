@@ -114,3 +114,33 @@ func TestAdoptionLeavesABackgroundCallItsRestartResumes(t *testing.T) {
 	close(release)
 	require.NotContains(t, queuedResult(t, store, parent.ID).Text, "interrupted")
 }
+
+func TestABackgroundCallWithAMalformedIDIsNotContinued(t *testing.T) {
+	t.Parallel()
+	c, env, _, _ := newBackgroundRestartCoordinator(t)
+	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	id := "not-a-task-call-id"
+	child, err := env.sessions.CreateTaskSession(t.Context(), id, parent.ID, "child")
+	require.NoError(t, err)
+	_, err = env.sessions.CreateSubagent(t.Context(), session.Subagent{
+		SessionID: child.ID, ParentSessionID: parent.ID, Origin: session.SubagentOriginTask,
+		AgentType: "helper", Depth: 2, Provider: reloadTestProvider, Model: reloadTestModel,
+	})
+	require.NoError(t, err)
+	require.NoError(t, env.sessions.CreateSubagentCall(t.Context(), session.SubagentCall{
+		ID: id, SessionID: child.ID, Kind: session.SubagentCallNew, Background: true,
+		State: session.SubagentCallRunning, InstanceID: testInstanceID, Pid: os.Getpid(),
+	}))
+	c.agents.Set("helper|2", newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		t.Error("a call with a malformed ID was continued")
+		return nil, nil
+	}))
+	call, err := env.sessions.GetSubagentCall(t.Context(), id)
+	require.NoError(t, err)
+
+	err = c.continueBackgroundCall(t.Context(), call)
+
+	require.ErrorContains(t, err, id)
+	require.Zero(t, c.background.count())
+}
