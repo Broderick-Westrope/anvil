@@ -129,4 +129,3 @@ func findHost(target string) (api.Endpoint, error) {
 	}
 	return api.Endpoint{}, errors.New("no Anvil host runs for " + dir + "; anvil hosts lists the running ones")
 }
-
