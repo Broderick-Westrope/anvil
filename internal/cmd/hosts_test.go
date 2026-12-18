@@ -30,6 +30,7 @@ func runHostsCommand(t *testing.T, c *cobra.Command, args ...string) (string, er
 		cmd.Flags().String(name, "", "")
 	}
 	cmd.Flags().Bool("debug", false, "")
+	cmd.Flags().Bool("chief", false, "")
 	var out bytes.Buffer
 	cmd.SetIn(&bytes.Buffer{})
 	cmd.SetOut(&out)
@@ -208,4 +209,27 @@ func TestHostsEnsureSessionOfALeadOrTheChiefPrintsTheChiefHost(t *testing.T) {
 			require.Equal(t, "/chief.sock", decodeEndpoint(t, out).Socket)
 		})
 	}
+}
+
+func TestHostsEnsureChiefPrintsTheRunningChiefHost(t *testing.T) {
+	skipWithoutHosts(t)
+	globalData := chiefHostTestData(t, os.Getpid())
+	exe, err := hostExecutable()
+	require.NoError(t, err)
+	readyChiefEndpoint(t, globalData, api.Endpoint{PID: os.Getpid(), Executable: exe, Socket: "/chief.sock", WorkingDir: "/work/chief"})
+
+	out, err := runHostsCommand(t, hostsEnsureCmd, "--chief")
+
+	require.NoError(t, err)
+	require.Equal(t, "/chief.sock", decodeEndpoint(t, out).Socket)
+}
+
+func TestHostsEnsureChiefWithoutATerminalStartsNoHost(t *testing.T) {
+	skipWithoutHosts(t)
+	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
+
+	_, err := runHostsCommand(t, hostsEnsureCmd, "--chief")
+
+	require.EqualError(t, err, "no chief host runs; run anvil --chief from a terminal to start one")
+	require.False(t, hosts.Running(apiserver.RunDir(config.GlobalDataDir()), hosts.ChiefKey))
 }

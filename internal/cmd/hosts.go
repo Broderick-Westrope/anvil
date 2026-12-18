@@ -84,14 +84,18 @@ func hostActivity(ctx context.Context, ep api.Endpoint) (busy, queued, jobs stri
 var hostsEnsureCmd = &cobra.Command{
 	Use:   "ensure",
 	Short: "Print the endpoint of the host for a directory or session, starting it when needed",
-	Long: `Print the endpoint JSON of the host for the current directory (or --cwd), or
-of the host running --session. Only a caller with a terminal starts a host,
-so a host never inherits an editor's or an agent's environment; any other
-caller gets a running host or an error.`,
+	Long: `Print the endpoint JSON of the host for the current directory (or --cwd), of
+the host running --session, or of the chief host (--chief), which also runs
+the chief's and its leads' sessions. Only a caller with a terminal starts a
+host, so a host never inherits an editor's or an agent's environment; any
+other caller gets a running host or an error.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		runDir := apiserver.RunDir(config.GlobalDataDir())
 		dir, _ := cmd.Flags().GetString("cwd")
+		if chief, _ := cmd.Flags().GetBool("chief"); chief {
+			return printChiefHost(cmd)
+		}
 		if sessionID, _ := cmd.Flags().GetString("session"); sessionID != "" {
 			route, err := routeSession(cmd.Context(), runDir, sessionID)
 			if err != nil {
@@ -123,6 +127,8 @@ caller gets a running host or an error.`,
 
 func init() {
 	hostsEnsureCmd.Flags().String("session", "", "Session ID or hash prefix whose host to print")
+	hostsEnsureCmd.Flags().Bool("chief", false, "Print the chief host")
+	hostsEnsureCmd.MarkFlagsMutuallyExclusive("chief", "session")
 	hostsCmd.AddCommand(hostsEnsureCmd)
 }
 
