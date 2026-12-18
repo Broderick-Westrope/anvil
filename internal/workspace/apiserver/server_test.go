@@ -418,6 +418,43 @@ func TestHoldIsReleasedWhenItsClientGoesQuiet(t *testing.T) {
 	require.Eventually(t, func() bool { return apiserver.HoldCount(h.s) == 0 }, 5*time.Second, 50*time.Millisecond)
 }
 
+func TestAClientIsForgottenWhenItsLastStreamCloses(t *testing.T) {
+	h := start(t, false)
+	c := h.client("window")
+	sess := createSession(t, c)
+	openStream := func() (closeStream func()) {
+		ctx, cancel := context.WithCancel(t.Context())
+		opened := make(chan struct{})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			var once sync.Once
+			_ = c.Events(ctx, []string{api.ScopeGlobal}, "", func(api.Event) error {
+				once.Do(func() { close(opened) })
+				return nil
+			})
+		}()
+		<-opened
+		return func() {
+			cancel()
+			<-done
+		}
+	}
+	closeFirst := openStream()
+	closeSecond := openStream()
+
+	_, err := c.Call(t.Context(), "queue.hold", map[string]any{"session_id": sess.ID}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, apiserver.HoldCount(h.s))
+
+	closeFirst()
+	require.Never(t, func() bool { return apiserver.HoldCount(h.s) == 0 }, 200*time.Millisecond, 10*time.Millisecond,
+		"another open stream keeps the client")
+	closeSecond()
+	require.Eventually(t, func() bool { return apiserver.HoldCount(h.s) == 0 }, 2*time.Second, 10*time.Millisecond,
+		"closing the last stream forgets the client well before the 30s quiet timeout")
+}
+
 func TestProxiedRequestsAreRefused(t *testing.T) {
 	h := start(t, false)
 	httpc := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {

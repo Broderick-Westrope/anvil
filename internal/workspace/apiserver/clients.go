@@ -77,11 +77,12 @@ func (c *clients) touch(id string) {
 }
 
 // open registers a stream for id and returns the channel that nudges it,
-// and a func to call when the stream ends.
-func (c *clients) open(id string) (chan struct{}, func()) {
+// and a func to call when the stream ends, which reports whether it was
+// the client's last stream; the client is then forgotten.
+func (c *clients) open(id string) (chan struct{}, func() bool) {
 	nudge := make(chan struct{}, 1)
 	if id == "" {
-		return nudge, func() {}
+		return nudge, func() bool { return false }
 	}
 	c.mu.Lock()
 	st := c.state(id)
@@ -89,13 +90,18 @@ func (c *clients) open(id string) (chan struct{}, func()) {
 	st.lastSeen = time.Now()
 	st.nudges[nudge] = struct{}{}
 	c.mu.Unlock()
-	return nudge, func() {
+	return nudge, func() bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		st.streams--
 		st.lastSeen = time.Now()
 		delete(st.nudges, nudge)
 		delete(st.scopes, nudge)
+		if st.streams > 0 {
+			return false
+		}
+		delete(c.byID, id)
+		return true
 	}
 }
 

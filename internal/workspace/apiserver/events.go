@@ -57,7 +57,12 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		client = r.Header.Get(api.HeaderClient)
 	}
 	nudge, closeStream := s.clients.open(client)
-	defer closeStream()
+	defer func() {
+		if closeStream() {
+			s.holds.releaseClient(client)
+			s.forgetClient(client)
+		}
+	}()
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
