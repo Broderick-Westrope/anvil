@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
@@ -31,21 +32,42 @@ const maxEvent = 16 << 20
 
 // Client talks to one listening instance.
 type Client struct {
-	http *http.Client
+	http      *http.Client
+	transport *http.Transport
 	// ID identifies this client to the server, for holds, presence and
 	// idempotency.
 	ID string
+
+	mu     sync.Mutex
+	socket string
 }
 
 // New returns a client for the instance listening on socket.
 func New(socket, clientID string) *Client {
-	transport := &http.Transport{
+	c := &Client{ID: clientID, socket: socket}
+	c.transport = &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			c.mu.Lock()
+			socket := c.socket
+			c.mu.Unlock()
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 		},
 		MaxIdleConnsPerHost: 8,
 	}
-	return &Client{http: &http.Client{Transport: transport}, ID: clientID}
+	c.http = &http.Client{Transport: c.transport}
+	return c
+}
+
+// SetSocket points the client at socket, as when its host restarted
+// somewhere new. Requests already sent finish on the old socket.
+func (c *Client) SetSocket(socket string) {
+	c.mu.Lock()
+	changed := c.socket != socket
+	c.socket = socket
+	c.mu.Unlock()
+	if changed {
+		c.transport.CloseIdleConnections()
+	}
 }
 
 // NewID returns a random client ID with a readable prefix.

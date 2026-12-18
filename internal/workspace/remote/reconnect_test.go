@@ -1,6 +1,10 @@
 package remote_test
 
 import (
+	"context"
+	"errors"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -8,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/remote"
 )
 
 // connected waits until w's stream has delivered its first event.
@@ -101,4 +106,111 @@ func TestAFailedReholdIsLogged(t *testing.T) {
 
 	require.Eventually(t, func() bool { return len(warnings("session", session)) == 1 }, 5*time.Second, 10*time.Millisecond)
 	require.Equal(t, []string{"Failed to hold the attached queue again"}, warnings("session", session))
+}
+
+// deadSocket is a socket nothing listens on.
+func deadSocket(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), "gone.sock")
+}
+
+func TestTheStreamBacksOffFrom250msTo5sUntilItReconnects(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	waits := remote.RecordWaits(w)
+	dead := deadSocket(t)
+	var located atomic.Int32
+	w.SetLocator(func(context.Context) (string, error) {
+		if located.Add(1) <= 7 {
+			return dead, nil
+		}
+		return f.socket, nil
+	})
+	connected(t, stream(t, w))
+
+	f.dropStreams()
+	require.Eventually(t, func() bool { return located.Load() == 8 }, 5*time.Second, 10*time.Millisecond)
+	settle(t, w)
+	f.dropStreams()
+
+	ms := time.Millisecond
+	want := []time.Duration{250 * ms, 500 * ms, time.Second, 2 * time.Second, 4 * time.Second, 5 * time.Second, 5 * time.Second, 5 * time.Second, 250 * ms}
+	require.Eventually(t, func() bool { return len(waits()) == len(want) }, 5*time.Second, 10*time.Millisecond)
+	require.Equal(t, want, waits())
+}
+
+func TestTheStreamReconnectsToTheSocketTheLocatorReturns(t *testing.T) {
+	t.Parallel()
+	before := newFakeServer(t)
+	after := newFakeServer(t)
+	w := attach(t, before)
+	w.SetLocator(func(context.Context) (string, error) { return after.socket, nil })
+	connected(t, stream(t, w))
+
+	before.dropStreams()
+	after.publish(t, api.SessionScope("b"), api.EventSessionBusy, api.SessionBusy{SessionID: "b", Busy: true})
+
+	require.Eventually(t, func() bool { return w.AgentIsSessionBusy("b") }, 5*time.Second, 10*time.Millisecond)
+	settle(t, w)
+	require.Len(t, after.callsTo("session.rename"), 1)
+	require.Empty(t, before.callsTo("session.rename"))
+}
+
+// connections returns the connection news among msgs.
+func connections(msgs []tea.Msg) []remote.HostConnection {
+	var out []remote.HostConnection
+	for _, m := range msgs {
+		if c, ok := m.(remote.HostConnection); ok {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func TestTheStreamTellsTheTUIWhenTheHostGoesAndComesBack(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	remote.RecordWaits(w)
+	msgs := stream(t, w)
+	connected(t, msgs)
+	var got []tea.Msg
+
+	f.dropStreams()
+
+	require.Eventually(t, func() bool {
+		got = append(got, drain(msgs)...)
+		return len(connections(got)) == 2
+	}, 5*time.Second, 10*time.Millisecond)
+	require.Equal(t, []remote.HostConnection{{State: remote.HostLost}, {State: remote.HostReconnected}}, connections(got))
+}
+
+func TestALocatorThatFailsIsReportedAndRetriedSlowly(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	waits := remote.RecordWaits(w)
+	refused := errors.New("the host keeps crashing")
+	var located atomic.Int32
+	w.SetLocator(func(context.Context) (string, error) {
+		if located.Add(1) == 1 {
+			return "", refused
+		}
+		return f.socket, nil
+	})
+	msgs := stream(t, w)
+	connected(t, msgs)
+	var got []tea.Msg
+
+	f.dropStreams()
+
+	require.Eventually(t, func() bool {
+		got = append(got, drain(msgs)...)
+		return len(connections(got)) == 3
+	}, 5*time.Second, 10*time.Millisecond)
+	require.Equal(t, []remote.HostConnection{
+		{State: remote.HostLost}, {State: remote.HostUnreachable, Err: refused}, {State: remote.HostReconnected},
+	}, connections(got))
+	require.Equal(t, []time.Duration{250 * time.Millisecond, 30 * time.Second}, waits())
 }

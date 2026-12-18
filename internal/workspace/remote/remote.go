@@ -65,6 +65,9 @@ type Workspace struct {
 	held      heldState
 	claims    claims
 	deadlines deadlines
+	// wait pauses between reconnects.
+	wait   func(ctx context.Context, d time.Duration) error
+	locate func(ctx context.Context) (string, error)
 }
 
 // Attach connects to the instance described by info through c. store is
@@ -93,6 +96,7 @@ func Attach(ctx context.Context, c *apiclient.Client, store *config.ConfigStore)
 		live:        newLiveState(),
 		takenSteers: map[string]struct{}{},
 		deadlines:   defaultDeadlines,
+		wait:        sleep,
 	}
 	var modes api.Modes
 	if _, err := c.Call(ctx, "modes.get", nil, &modes); err == nil {
@@ -224,16 +228,20 @@ func (w *Workspace) Subscribe(program *tea.Program) {
 }
 
 // Stream applies the event stream to the store and hands each TUI message
-// it becomes to send, until ctx ends, reconnecting with the last cursor
-// when the stream drops.
+// it becomes to send, until ctx ends. When the stream drops it tells the
+// TUI, finds the host again through the locator, and reconnects with the
+// last cursor, backing off between tries.
 func (w *Workspace) Stream(ctx context.Context, send func(tea.Msg)) error {
 	since := ""
-	reconnecting := false
+	lost := false
+	retry := firstRetry
 	for {
 		err := w.c.Events(ctx, []string{api.ScopeGlobal, api.ScopeProject, api.ScopeSessionPrefix + "*"}, since, func(ev api.Event) error {
-			if reconnecting {
-				reconnecting = false
+			if lost {
+				lost = false
+				retry = firstRetry
 				w.reclaim()
+				send(HostConnection{State: HostReconnected})
 			}
 			since = ev.Seq
 			msgs := w.apply(ctx, ev)
@@ -249,9 +257,26 @@ func (w *Workspace) Stream(ctx context.Context, send func(tea.Msg)) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		slog.Warn("Attached event stream ended; reconnecting", "error", err)
-		reconnecting = true
-		time.Sleep(500 * time.Millisecond)
+		if !lost {
+			lost = true
+			slog.Warn("Attached event stream ended; reconnecting", "error", err)
+			send(HostConnection{State: HostLost})
+		}
+		for {
+			if err := w.wait(ctx, retry); err != nil {
+				return err
+			}
+			retry = min(2*retry, maxRetry)
+			err := w.relocate(ctx)
+			if err == nil {
+				break
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			send(HostConnection{State: HostUnreachable, Err: err})
+			retry = slowRetry
+		}
 	}
 }
 

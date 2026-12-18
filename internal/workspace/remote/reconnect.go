@@ -1,10 +1,21 @@
 package remote
 
 import (
+	"context"
 	"log/slog"
 	"maps"
 	"slices"
 	"sync"
+	"time"
+)
+
+// The stream waits firstRetry before its first reconnect, doubling up to
+// maxRetry, and slowRetry after the locator fails, which may mean a host
+// that keeps crashing on start.
+const (
+	firstRetry = 250 * time.Millisecond
+	maxRetry   = 5 * time.Second
+	slowRetry  = 30 * time.Second
 )
 
 // claims are what this client told the host about itself, which the host
@@ -59,5 +70,61 @@ func (w *Workspace) rehold(holds map[string]string) {
 		if !st.replaceHold(holds, sessionID, old[sessionID], got.HoldID) {
 			w.release(got.HoldID)
 		}
+	}
+}
+
+// HostConnection is news about the stream's connection to the host, sent
+// to the TUI like the stream's other messages.
+type HostConnection struct {
+	State ConnectionState
+	// Err says why the host can't be reached, for HostUnreachable.
+	Err error
+}
+
+// ConnectionState is what happened to the stream's connection.
+type ConnectionState int
+
+const (
+	// HostLost means the stream ended and the client is reconnecting.
+	HostLost ConnectionState = iota + 1
+	// HostReconnected means a stream is back after HostLost.
+	HostReconnected
+	// HostUnreachable means the locator couldn't find or restart the host.
+	HostUnreachable
+)
+
+// SetLocator sets how the stream finds the host again once it ends:
+// locate returns the socket to reconnect to. Without one, the stream
+// reconnects to the socket it had.
+func (w *Workspace) SetLocator(locate func(ctx context.Context) (string, error)) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.locate = locate
+}
+
+// relocate points the client at the host the locator finds.
+func (w *Workspace) relocate(ctx context.Context) error {
+	w.mu.Lock()
+	locate := w.locate
+	w.mu.Unlock()
+	if locate == nil {
+		return nil
+	}
+	socket, err := locate(ctx)
+	if err != nil {
+		return err
+	}
+	w.c.SetSocket(socket)
+	return nil
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
