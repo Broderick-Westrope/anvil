@@ -314,7 +314,7 @@ func (w *jobWaker) check(ctx context.Context, sessionID string) {
 		defer cancel()
 		defer context.AfterFunc(w.lifetime, cancel)()
 		_, err := wakeAgent.RunWake(ctx, sessionID, func() bool { return w.eligible(sessionID) })
-		if err != nil && !errors.Is(err, agent.ErrSessionBusy) &&
+		if err != nil && !errors.Is(err, agent.ErrSessionBusy) && !errors.Is(err, agent.ErrWrongHost) &&
 			!errors.Is(err, agent.ErrWakeNotAllowed) && !errors.Is(err, context.Canceled) {
 			slog.Error("Failed to wake session for background job events", "session_id", sessionID, "error", err)
 		}
