@@ -107,9 +107,9 @@ func TestAFallbackSocketDirThatCantBeMadeSaysSo(t *testing.T) {
 		t.Skip("no unix sockets")
 	}
 	dataDir, _ := longDataDir(t)
-	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 	f := branchfixture.New(t)
 	s := apiserver.New(f.Context, f.Workspace, "test-build")
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 
 	_, err := s.ListenHost(dataDir, apiserver.HostOptions{Key: "k1"})
 	require.ErrorContains(t, err, "create socket dir")
