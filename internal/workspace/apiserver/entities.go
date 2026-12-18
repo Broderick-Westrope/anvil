@@ -182,9 +182,6 @@ type instanceReloadParams struct {
 }
 
 func (s *Server) instanceReload(ctx context.Context, _ *callContext, p instanceReloadParams) (empty, error) {
-	if s.onReload == nil {
-		return empty{}, &api.Error{Reason: api.ReasonNotImplemented, Message: "only a host restarts through instance.reload; this window reloads itself"}
-	}
 	if !p.Confirmed {
 		return empty{}, &api.Error{Reason: api.ReasonBadRequest, Message: "instance.reload needs confirmed: true, once the person has agreed to what instance.reload_preview showed"}
 	}
@@ -234,9 +231,6 @@ func (s *Server) reloadPreview(context.Context, *callContext, empty) (api.Reload
 }
 
 func (s *Server) instanceStop(_ context.Context, _ *callContext, p instanceStopParams) (empty, error) {
-	if s.onStop == nil {
-		return empty{}, &api.Error{Reason: api.ReasonBadRequest, Message: "only a host stops this way; quit the window instead"}
-	}
 	if !p.Confirmed {
 		return empty{}, &api.Error{Reason: api.ReasonBadRequest, Message: "stopping kills the host's shell jobs: list them with instance.reload_preview, then send confirmed: true"}
 	}

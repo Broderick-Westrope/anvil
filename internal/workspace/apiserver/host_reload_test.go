@@ -73,14 +73,6 @@ func TestInstanceReloadReportsOtherFailuresAsInternal(t *testing.T) {
 	requireReason(t, err, api.ReasonInternal)
 }
 
-func TestInstanceReloadIsOnlyForHosts(t *testing.T) {
-	h := start(t, false)
-
-	_, err := h.client("tui").Call(t.Context(), "instance.reload", map[string]any{"confirmed": true}, nil)
-
-	requireReason(t, err, api.ReasonNotImplemented)
-}
-
 func TestAHostsEndpointSaysWhenItIsRestarting(t *testing.T) {
 	_, l, dataDir := reloadHost(t, nil)
 

@@ -332,24 +332,6 @@ func TestInstanceStopConfirmedAsksTheHostToStop(t *testing.T) {
 	require.Len(t, asked, 1)
 }
 
-func TestInstanceStopIsRefusedByAServerThatCantStop(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no unix sockets")
-	}
-	f := branchfixture.New(t)
-	s := apiserver.New(f.Context, f.Workspace, "test-build")
-	apiserver.TreatPeersAs(s, false)
-	l, err := s.ListenHost(t.TempDir(), apiserver.HostOptions{Key: "k1"})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.StopServing() })
-
-	_, err = apiclient.New(l.Endpoint.Socket, "hosts").Call(t.Context(), "instance.stop", map[string]any{"confirmed": true}, nil)
-
-	var apiErr *api.Error
-	require.ErrorAs(t, err, &apiErr)
-	require.Equal(t, api.ReasonBadRequest, apiErr.Reason)
-}
-
 func TestAStoppingHostStopsServingAndKeepsItsEndpointSayingSo(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no unix sockets")
