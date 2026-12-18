@@ -62,17 +62,23 @@ func (f clientFocus) attentive(now time.Time) bool {
 type presenceSet struct {
 	views map[string]map[string]Presence // Session ID, then client ID; only open entries.
 	focus map[string]clientFocus         // By client ID.
+	// left holds, by client ID, the sessions the client navigated away
+	// from; it only counts while the session is unviewed.
+	left map[string]map[string]bool
 }
 
 func newPresenceSet() presenceSet {
 	return presenceSet{
 		views: make(map[string]map[string]Presence),
 		focus: make(map[string]clientFocus),
+		left:  make(map[string]map[string]bool),
 	}
 }
 
 type sessionPresence struct {
 	open, blocked bool
+	// left is set when a connected client navigated away from the session.
+	left bool
 	// lapse is when the earliest unfocused blocking client stops
 	// blocking; zero when none will.
 	lapse time.Time
@@ -85,6 +91,9 @@ func (s sessionPresence) becameIdle(before sessionPresence) bool {
 func (ps presenceSet) state(sessionID string, now time.Time) sessionPresence {
 	clients := ps.views[sessionID]
 	st := sessionPresence{open: len(clients) > 0}
+	for _, sessions := range ps.left {
+		st.left = st.left || sessions[sessionID]
+	}
 	for clientID, p := range clients {
 		focus := ps.focus[clientID]
 		if !p.composing() || !focus.attentive(now) {
@@ -98,13 +107,16 @@ func (ps presenceSet) state(sessionID string, now time.Time) sessionPresence {
 	return st
 }
 
-// sessionsOf lists the sessions clientID has open.
+// sessionsOf lists the sessions clientID has open or left.
 func (ps presenceSet) sessionsOf(clientID string) []string {
 	var ids []string
 	for sessionID, clients := range ps.views {
 		if _, ok := clients[clientID]; ok {
 			ids = append(ids, sessionID)
 		}
+	}
+	for sessionID := range ps.left[clientID] {
+		ids = append(ids, sessionID)
 	}
 	return ids
 }
@@ -119,6 +131,10 @@ func (ps presenceSet) set(clientID, sessionID string, p Presence, now time.Time)
 		return
 	}
 	ps.drop(clientID, sessionID)
+	if ps.left[clientID] == nil {
+		ps.left[clientID] = make(map[string]bool)
+	}
+	ps.left[clientID][sessionID] = true
 }
 
 func (ps presenceSet) drop(clientID, sessionID string) {
@@ -133,6 +149,7 @@ func (ps presenceSet) forget(clientID string) {
 		ps.drop(clientID, sessionID)
 	}
 	delete(ps.focus, clientID)
+	delete(ps.left, clientID)
 }
 
 // timerStopper is the part of *time.Timer the waker uses.
@@ -145,7 +162,8 @@ type lapseTimer struct {
 }
 
 // SetClientPresence records what clientID reports about sessionID. A
-// report with Open false removes the client's entry for the session.
+// report with Open false removes the client's entry for the session and
+// records that the client left it.
 func (w *jobWaker) SetClientPresence(clientID, sessionID string, p Presence) {
 	if sessionID == "" {
 		return
@@ -162,9 +180,9 @@ func (w *jobWaker) ForgetClient(clientID string) {
 	})
 }
 
-// changePresence applies change and triggers the sessions it left open
-// and idle. A client's focus spans its sessions, so every session it has
-// open is affected, plus sessionID.
+// changePresence applies change and triggers the sessions it made
+// wakeable. A client's focus spans its sessions, so every session it has
+// open or left is affected, plus sessionID.
 func (w *jobWaker) changePresence(clientID, sessionID string, change func(now time.Time)) {
 	w.mu.Lock()
 	now := w.now()
@@ -181,7 +199,7 @@ func (w *jobWaker) changePresence(clientID, sessionID string, change func(now ti
 	for _, id := range affected {
 		after := w.presence.state(id, now)
 		w.scheduleLapse(id, after, now)
-		if after.becameIdle(before[id]) {
+		if after.becameIdle(before[id]) || (!w.wakeableLocked(before[id]) && w.wakeableLocked(after)) {
 			idle = append(idle, id)
 		}
 	}

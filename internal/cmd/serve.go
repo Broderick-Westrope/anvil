@@ -63,6 +63,7 @@ chief session's directory.`,
 		if !ok {
 			return errors.New("anvil serve needs an in-process workspace")
 		}
+		appWs.App().EnableHostWakes(dir)
 		appWs.App().EnableJobWake()
 
 		ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, os.Interrupt)

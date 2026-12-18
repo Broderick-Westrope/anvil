@@ -108,20 +108,31 @@ type wakerFixture struct {
 }
 
 const (
-	topSession   = "top"
-	childSession = "child"
+	topSession       = "top"
+	childSession     = "child"
+	siblingSession   = "sibling"
+	elsewhereSession = "elsewhere"
+	hostDir          = "/work"
 )
 
 func newWakerFixture(t *testing.T) *wakerFixture {
 	t.Helper()
-	owners := map[string]string{"J-top": topSession, "J-child": childSession}
-	store := jobevents.NewStore(func(id string) (string, bool) {
+	owners := map[string]string{
+		"J-top": topSession, "J-child": childSession, "J-sibling": siblingSession, "J-elsewhere": elsewhereSession,
+	}
+	return newWakerFixtureOn(t, jobevents.NewStore(func(id string) (string, bool) {
 		s, ok := owners[id]
 		return s, ok
-	})
+	}))
+}
+
+func newWakerFixtureOn(t *testing.T, store *jobevents.Store) *wakerFixture {
+	t.Helper()
 	sessions := fakeSessions{
-		topSession:   {ID: topSession},
-		childSession: {ID: childSession, ParentSessionID: topSession},
+		topSession:       {ID: topSession, WorkingDir: hostDir},
+		childSession:     {ID: childSession, ParentSessionID: topSession, WorkingDir: hostDir},
+		siblingSession:   {ID: siblingSession, WorkingDir: hostDir},
+		elsewhereSession: {ID: elsewhereSession, WorkingDir: "/other"},
 	}
 	f := &wakerFixture{
 		waker: newJobWaker(store, sessions),

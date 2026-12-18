@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,11 +37,13 @@ type jobWaker struct {
 	// sends, so triggers are coalesced but never lost.
 	signal chan struct{}
 
-	mu        sync.Mutex
-	agent     wakeAgent
-	presence  presenceSet
+	mu       sync.Mutex
+	agent    wakeAgent
+	presence presenceSet
+	// host is set in a host, where unviewed sessions it runs wake too.
+	host      *hostScope
 	lapses    map[string]*lapseTimer // Re-checks for when a session's unfocused drafts stop blocking.
-	triggered map[string]bool        // Sessions to re-check; "" means all open sessions.
+	triggered map[string]bool        // Sessions to re-check; "" means every session checkAll walks.
 	inflight  map[string]bool        // Sessions with a RunWake call in progress.
 	recheck   map[string]bool        // Triggered while in flight; re-checked when it returns.
 	wg        sync.WaitGroup
@@ -155,14 +158,48 @@ func (w *jobWaker) run(ctx context.Context) {
 	}
 }
 
+// hostScope is which sessions a host runs: the chief alone in the chief
+// host, otherwise every session of its directory, which is resolved.
+type hostScope struct {
+	dir   string
+	chief func() string
+}
+
+func (h *hostScope) runs(sess session.Session) bool {
+	if chief := h.chief(); chief != "" {
+		return sess.ID == chief
+	}
+	dir := filepath.Clean(sess.WorkingDir)
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	return dir == h.dir
+}
+
+// enableHostWakes makes the waker wake the unviewed sessions this host
+// runs, in dir or, once chief returns one, the chief session alone, for
+// notices of this instance.
+func (w *jobWaker) enableHostWakes(dir string, chief func() string) {
+	w.mu.Lock()
+	w.host = &hostScope{dir: filepath.Clean(dir), chief: chief}
+	w.mu.Unlock()
+	w.trigger("")
+}
+
 func (w *jobWaker) checkAll(ctx context.Context) {
 	w.mu.Lock()
-	ids := make([]string, 0, len(w.presence.views))
+	ids := make(map[string]bool, len(w.presence.views))
 	for id := range w.presence.views {
-		ids = append(ids, id)
+		ids[id] = true
 	}
+	host := w.host != nil
 	w.mu.Unlock()
-	for _, id := range ids {
+	if host {
+		for _, id := range w.store.OwnNoticeSessions() {
+			ids[id] = true
+		}
+	}
+	for id := range ids {
 		w.check(ctx, id)
 	}
 }
@@ -175,13 +212,23 @@ func (w *jobWaker) eligible(sessionID string) bool {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	st := w.presence.state(sessionID, w.now())
-	return st.open && !st.blocked
+	return w.wakeableLocked(w.presence.state(sessionID, w.now()))
+}
+
+// wakeableLocked reports whether clients let a session in st wake: one
+// views it and none holds it, or, in a host, none views it and no
+// connected one navigated away from it. w.mu must be held.
+func (w *jobWaker) wakeableLocked(st sessionPresence) bool {
+	if st.open {
+		return !st.blocked
+	}
+	return w.host != nil && !st.left
 }
 
 // hasWakingNotice reports whether the session has a pending notice that
-// may wake it and that its current branch may receive.
-func (w *jobWaker) hasWakingNotice(ctx context.Context, runner wakeAgent, sessionID string) bool {
+// may wake it and that its current branch may receive; with own, only
+// shell job events this instance created count.
+func (w *jobWaker) hasWakingNotice(ctx context.Context, runner wakeAgent, sessionID string, own bool) bool {
 	if w.store.Holding(sessionID) {
 		// Nothing can be delivered yet; completing the result signals.
 		return false
@@ -194,7 +241,11 @@ func (w *jobWaker) hasWakingNotice(ctx context.Context, runner wakeAgent, sessio
 		slog.Debug("Failed to find which background notices a session's branch may receive", "session_id", sessionID, "error", err)
 		return false
 	}
-	return w.store.HasWakingResult(sessionID, deliverable) || (w.shellWakes.Load() && w.store.HasPending(sessionID, deliverable))
+	hasPending := w.store.HasPending
+	if own {
+		hasPending = w.store.HasOwnPending
+	}
+	return w.store.HasWakingResult(sessionID, deliverable) || (w.shellWakes.Load() && hasPending(sessionID, deliverable))
 }
 
 // heldByComposer tells the agent when a client's composer on open
@@ -236,7 +287,14 @@ func (w *jobWaker) check(ctx context.Context, sessionID string) {
 		slog.Debug("Failed to load session for job wake", "session_id", sessionID, "error", err)
 		return
 	}
-	if !sess.Conversational() || !w.hasWakingNotice(ctx, wakeAgent, sessionID) {
+	if !sess.Conversational() {
+		return
+	}
+	w.mu.Lock()
+	unviewed := len(w.presence.views[sessionID]) == 0
+	host := w.host
+	w.mu.Unlock()
+	if (unviewed && (host == nil || !host.runs(sess))) || !w.hasWakingNotice(ctx, wakeAgent, sessionID, unviewed) {
 		return
 	}
 

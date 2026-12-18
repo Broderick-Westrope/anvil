@@ -720,6 +720,14 @@ func (app *App) EnableJobWake() {
 	}
 }
 
+// EnableHostWakes makes this process a host for dir: a session no client
+// views also wakes when it's one this host runs (in dir or, in the chief
+// host, the chief alone) and no connected client navigated away from it,
+// for notices this instance created. Call it before EnableJobWake.
+func (app *App) EnableHostWakes(dir string) {
+	app.jobWaker.enableHostWakes(dir, func() string { return app.config.Overrides().ChiefSessionID })
+}
+
 // SetComposerState tells the job waker whether a session is open in the
 // TUI and whether its composer has a draft or is navigating. It is a
 // no-op when the app has no waker.
