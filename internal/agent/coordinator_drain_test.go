@@ -200,3 +200,55 @@ func TestResumeAfterRestartContinuesTheTurnThenRunsTheCarriedPromptsInOrder(t *t
 	require.Equal(t, ticket.TurnID, resumes[0].Resumes)
 	require.Equal(t, sessionID, resumes[0].SessionID)
 }
+
+// compactingTurn starts a turn whose reply fills the context, so it then
+// compacts, and returns its turn ID once the compaction's request is in
+// flight; closing release lets the compaction finish.
+func compactingTurn(t *testing.T, f *branchfixture.Fixture, sessionID string, release chan struct{}) string {
+	t.Helper()
+	compacting := make(chan struct{})
+	f.Provider.Enqueue(
+		branchfixture.Response{Text: "a long reply", InputTokens: 190000},
+		branchfixture.Response{Text: "the summary", Started: compacting, Release: release},
+	)
+	ticket, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "go on", agent.QueuedInput{Text: "go on"})
+	require.NoError(t, err)
+	<-compacting
+	return ticket.TurnID
+}
+
+func TestDrainGivesARunningCompactionLongerThanItsDeadline(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()))
+	sessionID := newParent(t, f)
+	ends := observeTurnEnds(f)
+	release := make(chan struct{})
+	turnID := compactingTurn(t, f, sessionID, release)
+
+	drained := startDrain(t, f, sessionID, 20*time.Millisecond)
+	select {
+	case <-drained:
+		t.Fatal("the drain cut the compaction off at its deadline")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+
+	require.NoError(t, ends.wait(t, turnID).Err)
+	require.NoError(t, <-drained)
+	require.Empty(t, markers(t, f))
+}
+
+func TestDrainWithoutTheCompactionExtensionMarksACancelledCompaction(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()))
+	sessionID := newParent(t, f)
+	ends := observeTurnEnds(f)
+	turnID := compactingTurn(t, f, sessionID, make(chan struct{}))
+
+	_, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "queued", agent.QueuedInput{Text: "queued"})
+	require.NoError(t, err)
+	require.NoError(t, f.Coordinator.Drain(f.Context, 20*time.Millisecond, agent.DrainOptions{NoCompactionExtension: true}))
+
+	require.ErrorIs(t, ends.wait(t, turnID).Err, agent.ErrRestarting)
+	got := markers(t, f)
+	require.Len(t, got, 1)
+	require.True(t, got[0].DueToCompact, "the resume compacts first")
+}
