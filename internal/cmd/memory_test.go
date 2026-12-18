@@ -22,3 +22,9 @@ func TestIdleMemoryIsReleasedAfterStartupAndThenPeriodically(t *testing.T) {
 	time.Sleep(60 * time.Millisecond)
 	require.LessOrEqual(t, frees.Load(), settled+1)
 }
+
+func TestIdleMemoryIsReleasedTenSecondsInAndEveryTwoMinutes(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, 10*time.Second, memoryReleaseAfter)
+	require.Equal(t, 2*time.Minute, memoryReleaseEvery)
+}
