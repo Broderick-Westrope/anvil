@@ -123,3 +123,25 @@ func TestDrainLetsATurnWhoseModelFinishedEndNormally(t *testing.T) {
 	require.NoError(t, <-drained)
 	require.Empty(t, markers(t, f))
 }
+
+func TestDrainCancelsATurnStillMidStepAtItsDeadline(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()))
+	sessionID := newParent(t, f)
+	ends := observeTurnEnds(f)
+	started := make(chan struct{})
+	f.Provider.Enqueue(branchfixture.Response{Text: "never sent", Started: started, Release: make(chan struct{})})
+
+	ticket, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "think hard", agent.QueuedInput{Text: "think hard"})
+	require.NoError(t, err)
+	<-started
+	drained := startDrain(t, f, sessionID, 50*time.Millisecond)
+
+	require.ErrorIs(t, ends.wait(t, ticket.TurnID).Err, agent.ErrRestarting)
+	require.NoError(t, <-drained)
+	got := markers(t, f)
+	require.Len(t, got, 1)
+	require.False(t, got[0].LastStepFinished)
+	assistant, err := f.Messages.Get(f.Context, got[0].AssistantMessageID)
+	require.NoError(t, err)
+	require.Equal(t, "Stopped for an Anvil restart", assistant.FinishPart().Message, "not the user's cancel")
+}
