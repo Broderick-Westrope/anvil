@@ -9,8 +9,8 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/app"
-	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/stretchr/testify/require"
 )
 
@@ -98,11 +98,15 @@ func TestAWithdrawnUpdateReadyLeavesTheInstance(t *testing.T) {
 	h := start(t, false)
 	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
 	h.s.SetUpdateReady("new-build")
-	until(t, events, func(ev api.Event) bool { return ev.Type == api.EventInstanceChanged && instanceOf(t, ev).UpdateReady != nil })
+	until(t, events, func(ev api.Event) bool {
+		return ev.Type == api.EventInstanceChanged && instanceOf(t, ev).UpdateReady != nil
+	})
 
 	h.s.SetUpdateReady("")
 
-	until(t, events, func(ev api.Event) bool { return ev.Type == api.EventInstanceChanged && instanceOf(t, ev).UpdateReady == nil })
+	until(t, events, func(ev api.Event) bool {
+		return ev.Type == api.EventInstanceChanged && instanceOf(t, ev).UpdateReady == nil
+	})
 }
 
 func TestTheInstanceCarriesANewerRelease(t *testing.T) {
