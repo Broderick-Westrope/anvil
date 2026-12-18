@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -166,6 +167,9 @@ func runHostClient(cmd *cobra.Command, sessionID string, continueLast bool) erro
 	})
 	if err != nil {
 		return err
+	}
+	if warning := hosts.EnvWarning(ep, os.Environ()); warning != "" {
+		slog.Warn("The host's environment differs from this client's", "warning", warning, "key", ep.Key)
 	}
 	return runAttached(cmd, ep, attachedRun{
 		sessionID: sessionID, continueLast: continueLast, dataDir: dataDir, debug: debug,

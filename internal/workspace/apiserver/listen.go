@@ -64,6 +64,7 @@ type HostOptions struct {
 	Key        string
 	Executable string
 	StartToken int64
+	EnvDigest  string
 }
 
 // ListenHost binds a host's socket and marks its endpoint file ready. The
@@ -79,6 +80,7 @@ func (s *Server) ListenHost(dataDir string, opts HostOptions) (*Listening, error
 		PID: os.Getpid(), Socket: socket, WorkingDir: info.Instance.WorkingDir,
 		ChiefSessionIDs: info.Instance.ChiefSessionIDs, BuildID: s.buildID, Protocol: api.Protocol,
 		Key: opts.Key, Executable: opts.Executable, StartToken: opts.StartToken, State: api.HostReady,
+		EnvDigest: opts.EnvDigest,
 	}
 	if err := hosts.WriteEndpoint(dir, ep); err != nil {
 		_ = ln.Close()

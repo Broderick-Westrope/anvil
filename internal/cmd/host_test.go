@@ -3,6 +3,7 @@ package cmd
 import (
 	"testing"
 
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/stretchr/testify/require"
 )
 
@@ -64,4 +65,15 @@ func TestAHostStartsAsServeInItsDirectory(t *testing.T) {
 			require.Nil(t, c.Stdin)
 		})
 	}
+}
+
+func TestAHostDigestsTheSameEnvironmentAsTheClientThatStartsIt(t *testing.T) {
+	t.Parallel()
+	environ := []string{
+		"PATH=/usr/bin", "AWS_PROFILE=dev", "HERDR_PANE_ID=w1:p2", "ANVIL_ROOT_SESSION_ID=abc",
+	}
+
+	c := hostCommand(hostSpawn{executable: "/bin/anvil", dir: "/work/repo", environ: environ})
+
+	require.Equal(t, hosts.EnvDigest(environ), hosts.EnvDigest(c.Env))
 }

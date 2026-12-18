@@ -21,7 +21,7 @@ func TestAHostListensUnderItsKeyAndSaysItIsReady(t *testing.T) {
 	dataDir := t.TempDir()
 	s := apiserver.New(f.Context, f.Workspace, "test-build")
 
-	l, err := s.ListenHost(dataDir, apiserver.HostOptions{Key: "k1", Executable: "/bin/anvil"})
+	l, err := s.ListenHost(dataDir, apiserver.HostOptions{Key: "k1", Executable: "/bin/anvil", EnvDigest: "d1"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = l.Close() })
 
@@ -32,6 +32,7 @@ func TestAHostListensUnderItsKeyAndSaysItIsReady(t *testing.T) {
 	require.Equal(t, "/bin/anvil", ep.Executable)
 	require.Equal(t, os.Getpid(), ep.PID)
 	require.Equal(t, api.Protocol, ep.Protocol)
+	require.Equal(t, "d1", ep.EnvDigest)
 
 	info, err := apiclient.New(ep.Socket, "test").Info(t.Context())
 	require.NoError(t, err)
