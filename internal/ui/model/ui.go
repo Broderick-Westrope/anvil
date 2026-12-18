@@ -919,6 +919,10 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, m.handleHostReloaded(msg))
 	case HostRebuiltMsg:
 		cmds = append(cmds, m.handleHostRebuilt())
+	case restartRefusedMsg:
+		cmds = append(cmds, m.holdRefusedSend(msg))
+	case HostRestartedMsg:
+		cmds = append(cmds, m.resendHeld())
 	case clientRebuiltMsg:
 		cmds = append(cmds, m.handleClientRebuilt(msg))
 	case reloadPausedMsg:
@@ -5163,21 +5167,27 @@ func (m *UI) sendInput(content string, input agent.QueuedInput) tea.Cmd {
 	if !input.EndsEdit && m.queuePaused && m.isBusy(sessionID) {
 		cmds = append(cmds, util.ReportInfo("Queued behind the paused queue; resume it with alt+q"))
 	}
-	ws := m.com.Workspace
-	cmds = append(cmds, m.trackSend(func() tea.Msg {
-		err := ws.AgentRun(context.Background(), sessionID, content, input)
-		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, workspace.ErrRestarting) {
-				return nil
-			}
-			return util.InfoMsg{
-				Type: util.InfoTypeError,
-				Msg:  fmt.Sprintf("%v", err),
-			}
-		}
-		return nil
-	}))
+	cmds = append(cmds, m.trackSend(m.runSend(sessionID, content, input)))
 	return tea.Batch(cmds...)
+}
+
+// runSend runs content in sessionID, keeping input, what the user
+// submitted, for a restart that refuses it to hand back.
+func (m *UI) runSend(sessionID, content string, input agent.QueuedInput) func() tea.Msg {
+	ws := m.com.Workspace
+	return func() tea.Msg {
+		err := ws.AgentRun(context.Background(), sessionID, content, input)
+		switch {
+		case err == nil, errors.Is(err, context.Canceled), errors.Is(err, workspace.ErrRestarting):
+			return nil
+		case errors.Is(err, workspace.ErrRestartRefused):
+			return restartRefusedMsg{sessionID: sessionID, content: content, input: input}
+		}
+		return util.InfoMsg{
+			Type: util.InfoTypeError,
+			Msg:  fmt.Sprintf("%v", err),
+		}
+	}
 }
 
 // ensureSession creates a session when none is open, the way the first

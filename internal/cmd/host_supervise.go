@@ -161,6 +161,8 @@ func hostNotices(send func(tea.Msg)) func(tea.Msg) {
 			send(failed)
 		case remote.HostRebuilt:
 			send(ui.HostRebuiltMsg{})
+		case remote.HostRestarted:
+			send(ui.HostRestartedMsg{})
 		case remote.HostUpdateReady:
 			if m.Ready == nil {
 				send(util.ClearStatusMsg{Of: ready})

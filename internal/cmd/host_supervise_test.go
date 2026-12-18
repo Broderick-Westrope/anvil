@@ -283,8 +283,9 @@ func TestHostConnectionNewsReachesTheStatusLine(t *testing.T) {
 			msg:  remote.HostConnection{State: remote.HostUnreachable, Err: errors.New("boom")},
 			want: util.InfoMsg{Type: util.InfoTypeError, Msg: "Can't reach the Anvil host: boom", TTL: connectionNoticeTTL},
 		},
-		"rebuilt": {msg: remote.HostRebuilt{BuildID: "b2"}, want: ui.HostRebuiltMsg{}},
-		"other":   {msg: other, want: other},
+		"rebuilt":   {msg: remote.HostRebuilt{BuildID: "b2"}, want: ui.HostRebuiltMsg{}},
+		"restarted": {msg: remote.HostRestarted{}, want: ui.HostRestartedMsg{}},
+		"other":     {msg: other, want: other},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -86,6 +87,37 @@ type queueControls struct {
 	editing string
 	// dialogFor is the session the open queue dialog shows, or "".
 	dialogFor string
+	// held are the parked sends a restart refused, oldest first, to send
+	// again once the host is back.
+	held []heldSend
+}
+
+type heldSend struct {
+	sessionID string
+	content   string
+	input     agent.QueuedInput
+}
+
+func (q *queueControls) holdForRestart(h heldSend) {
+	q.parked[h.sessionID] = append(q.parked[h.sessionID], h.input)
+	q.held = append(q.held, h)
+}
+
+// takeHeld unparks and returns the held sends still parked; one the user
+// sent or deleted meanwhile is skipped.
+func (q *queueControls) takeHeld() []heldSend {
+	if q == nil {
+		return nil
+	}
+	var out []heldSend
+	for _, h := range q.held {
+		i := slices.IndexFunc(q.parked[h.sessionID], func(in agent.QueuedInput) bool { return reflect.DeepEqual(in, h.input) })
+		if _, ok := q.dropParked(h.sessionID, i); ok {
+			out = append(out, h)
+		}
+	}
+	q.held = nil
+	return out
 }
 
 var _ paletteFeature = (*queueControls)(nil)
