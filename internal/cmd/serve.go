@@ -113,7 +113,7 @@ chief session's directory.`,
 		asked := make(chan struct{}, 1)
 		var listening *apiserver.Listening
 		listened := make(chan struct{})
-		restart := newHostRestart(ctx, dir, absDataDir(cmd), a, func(s api.HostState) {
+		restarter := newHostRestart(ctx, dir, absDataDir(cmd), a, func(s api.HostState) {
 			<-listened
 			listening.SetState(s)
 		})
@@ -133,7 +133,7 @@ chief session's directory.`,
 						default:
 						}
 					},
-					Reload: restart.start,
+					Reload: restarter.start,
 				})
 			},
 		}.run(ctx)
@@ -149,7 +149,7 @@ chief session's directory.`,
 			defer polls.Stop()
 			checks := time.NewTicker(hosts.UpdateCheck)
 			defer checks.Stop()
-			w := hostUpdateWatch(exe, version.BuildID(), restart, a.BusyForRestart, srv.SetUpdateReady, srv.SetUpdateFailed, srv.LastInput)
+			w := hostUpdateWatch(exe, version.BuildID(), restarter, a.BusyForRestart, srv.SetUpdateReady, srv.SetUpdateFailed, srv.LastInput)
 			w.Polls = polls.C
 			w.Checks = checks.C
 			w.Run(ctx)
@@ -160,15 +160,15 @@ chief session's directory.`,
 			defer ticker.Stop()
 			watched <- hosts.Watch{
 				Ticks:    ticker.C,
-				Idle:     func() bool { return restart.idle() && srv.Clients() == 0 && !a.HasWork(ctx) },
+				Idle:     func() bool { return restarter.idle() && srv.Clients() == 0 && !a.HasWork(ctx) },
 				CheckDir: checkDir,
 			}.Run(ctx)
 		}()
 		return hostLoop{
 			events: hostEvents{
-				signals: signals, asked: asked, watched: watched, dirGone: dirGone, ready: restart.ready, done: cmd.Context().Done(),
+				signals: signals, asked: asked, watched: watched, dirGone: dirGone, ready: restarter.ready, done: cmd.Context().Done(),
 			},
-			restart: restart, l: l, app: a, dir: dir, drainFor: drainFor,
+			restart: restarter, l: l, app: a, dir: dir, drainFor: drainFor,
 			exec: func(next restartTarget) error {
 				return hostExec{
 					buildID:    version.FileBuildID,
