@@ -1,10 +1,15 @@
 package hosts
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 )
@@ -56,4 +61,33 @@ func ReadEndpoint(runDir, key string) (api.Endpoint, error) {
 // RemoveEndpoint deletes the endpoint file for key.
 func RemoveEndpoint(runDir, key string) {
 	_ = os.Remove(endpointPath(runDir, key))
+}
+
+// List returns the endpoints of the hosts running now, ordered by working
+// directory then key. Files of hosts that no longer hold their lock, and
+// pid-named window files, are skipped. A missing run dir lists none.
+func List(runDir string) ([]api.Endpoint, error) {
+	entries, err := os.ReadDir(runDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list hosts in %s: %w", runDir, err)
+	}
+	var out []api.Endpoint
+	for _, e := range entries {
+		key, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok {
+			continue
+		}
+		ep, err := ReadEndpoint(runDir, key)
+		if err != nil || ep.Key != key || !Running(runDir, key) {
+			continue
+		}
+		out = append(out, ep)
+	}
+	slices.SortFunc(out, func(a, b api.Endpoint) int {
+		return cmp.Or(strings.Compare(a.WorkingDir, b.WorkingDir), strings.Compare(a.Key, b.Key))
+	})
+	return out, nil
 }
