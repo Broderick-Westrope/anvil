@@ -539,9 +539,9 @@ func TestCoordinatorOptionsOfferBackgroundTasksAndRunnerClaimsOnlyWithJobPersist
 
 func TestAppHerdrTabNamesTheViewersTab(t *testing.T) {
 	t.Parallel()
-	require.Empty(t, (&App{}).HerdrTab(topSession), "an app with no waker has no viewers")
+	app := &App{}
+	require.Empty(t, app.HerdrTab(topSession), "no client views the session yet")
 
-	app := &App{jobWaker: newJobWaker(jobevents.NewStore(nil), fakeSessions{})}
 	app.SetClientPresence("web", topSession, Presence{Open: true, HerdrTab: "tab-1"})
 	require.Equal(t, "tab-1", app.HerdrTab(topSession))
 }

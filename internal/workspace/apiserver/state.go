@@ -113,7 +113,9 @@ type presenceParams struct {
 	HasDraft   bool   `json:"has_draft"`
 	Navigating bool   `json:"navigating"`
 	// Focused is null when the client can't tell.
-	Focused *bool `json:"focused"`
+	Focused   *bool  `json:"focused"`
+	HerdrTab  string `json:"herdr_tab_id"`
+	HerdrPane string `json:"herdr_pane_id"`
 }
 
 // clientPresence records what a client shows of a session, which decides
@@ -124,6 +126,7 @@ func (s *Server) clientPresence(_ context.Context, call *callContext, p presence
 	}
 	s.app.SetClientPresence(call.client, p.SessionID, app.Presence{
 		Open: p.Open, HasDraft: p.HasDraft, Navigating: p.Navigating, Focused: p.Focused,
+		HerdrTab: p.HerdrTab, HerdrPane: p.HerdrPane,
 	})
 	return empty{}, nil
 }

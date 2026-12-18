@@ -92,6 +92,7 @@ type App struct {
 	agentNotifications *pubsub.Broker[notify.Notification]
 	jobEvents          *jobevents.Store
 	jobWaker           *jobWaker
+	wakerOnce          sync.Once
 	jobs               *jobLifecycle // Nil when job persistence is unavailable.
 	coordHooks         coordinatorHooks
 }
@@ -739,44 +740,40 @@ func (app *App) EnableHostWakes(dir string) {
 	app.jobWaker.enableHostWakes(dir, func() string { return app.config.Overrides().ChiefSessionID })
 }
 
+// waker returns the job waker. An App built without New, as tests build
+// one, gets a waker that keeps presence but never wakes a session.
+func (app *App) waker() *jobWaker {
+	app.wakerOnce.Do(func() {
+		if app.jobWaker == nil {
+			app.jobWaker = newJobWaker(jobevents.NewStore(nil), app.Sessions)
+		}
+	})
+	return app.jobWaker
+}
+
 // SetComposerState tells the job waker whether a session is open in the
-// TUI and whether its composer has a draft or is navigating. It is a
-// no-op when the app has no waker.
+// TUI and whether its composer has a draft or is navigating.
 func (app *App) SetComposerState(sessionID string, open, hasDraft, navigating bool) {
-	if app.jobWaker == nil {
-		return
-	}
-	app.jobWaker.SetComposerState(sessionID, open, hasDraft, navigating)
+	app.waker().SetComposerState(sessionID, open, hasDraft, navigating)
 }
 
 // SetClientPresence tells the job waker what clientID reports about
 // sessionID. A session is woken only when some client has it open and no
-// attentive client holds it with a draft or branch navigation. It is a
-// no-op when the app has no waker.
+// attentive client holds it with a draft or branch navigation.
 func (app *App) SetClientPresence(clientID, sessionID string, p Presence) {
-	if app.jobWaker == nil {
-		return
-	}
-	app.jobWaker.SetClientPresence(clientID, sessionID, p)
+	app.waker().SetClientPresence(clientID, sessionID, p)
 }
 
 // HerdrTab returns the Herdr tab of the most recently focused client
-// viewing sessionID, or "" when none with a tab does or the app has no
-// waker.
+// viewing sessionID, or "" when none with a tab does.
 func (app *App) HerdrTab(sessionID string) string {
-	if app.jobWaker == nil {
-		return ""
-	}
-	return app.jobWaker.HerdrTab(sessionID)
+	return app.waker().HerdrTab(sessionID)
 }
 
 // ForgetClient drops everything clientID reported to the job waker, as
-// when it disconnects. It is a no-op when the app has no waker.
+// when it disconnects.
 func (app *App) ForgetClient(clientID string) {
-	if app.jobWaker == nil {
-		return
-	}
-	app.jobWaker.ForgetClient(clientID)
+	app.waker().ForgetClient(clientID)
 }
 
 // Subscribe sends events to the TUI as tea.Msgs.

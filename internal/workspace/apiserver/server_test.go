@@ -581,3 +581,15 @@ func TestALocalAnswerIsNamedLocal(t *testing.T) {
 	require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &resolved))
 	require.Equal(t, "local", resolved.Client)
 }
+
+func TestPresenceRecordsTheClientsHerdrTab(t *testing.T) {
+	h := start(t, false)
+	c := h.client("window")
+	sess := createSession(t, c)
+
+	_, err := c.Call(t.Context(), "client.presence", map[string]any{
+		"session_id": sess.ID, "open": true, "herdr_tab_id": "tab-7", "herdr_pane_id": "pane-7",
+	}, nil)
+	require.NoError(t, err)
+	require.Equal(t, "tab-7", h.f.Workspace.App().HerdrTab(sess.ID))
+}
