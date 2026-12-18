@@ -187,3 +187,26 @@ func TestAHostsEndpointListsTheSessionOfAPendingPrompt(t *testing.T) {
 	<-result
 	requireSessionIDs(t, sessionIDs, nil, "the answered prompt's session is pruned")
 }
+
+func TestAHostTellsItsOwnerTheHerdrPanesOfItsViewers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix sockets")
+	}
+	f := branchfixture.New(t)
+	s := apiserver.New(f.Context, f.Workspace, "test-build")
+	apiserver.TreatPeersAs(s, false)
+	heard := make(chan []string, 4)
+	l, err := s.ListenHost(t.TempDir(), apiserver.HostOptions{Key: "chief", OnPanes: func(panes []string) { heard <- panes }})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	c := apiclient.New(l.Endpoint.Socket, "window")
+	sess := createSession(t, c)
+
+	_, err = c.Call(t.Context(), "client.presence", map[string]any{"session_id": sess.ID, "open": true, "herdr_pane_id": "w1:p4"}, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"w1:p4"}, <-heard)
+
+	_, err = c.Call(t.Context(), "client.presence", map[string]any{"session_id": sess.ID, "open": false, "herdr_pane_id": "w1:p4"}, nil)
+	require.NoError(t, err)
+	require.Empty(t, <-heard)
+}

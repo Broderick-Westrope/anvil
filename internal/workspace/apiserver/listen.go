@@ -69,6 +69,9 @@ type HostOptions struct {
 	Executable string
 	StartToken int64
 	EnvDigest  string
+	// OnPanes, when set, hears each change to the Herdr panes of the
+	// clients viewing a session, most recently focused first.
+	OnPanes func(panes []string)
 }
 
 // ListenHost binds a host's socket and marks its endpoint file ready. The
@@ -96,7 +99,7 @@ func (s *Server) ListenHost(dataDir string, opts HostOptions) (*Listening, error
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.keepEndpoint(dir, ep, stop)
+		s.keepEndpoint(dir, ep, opts.OnPanes, stop)
 	}()
 	l.stopKeeping = sync.OnceFunc(func() {
 		close(stop)

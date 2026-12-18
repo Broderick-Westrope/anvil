@@ -50,13 +50,21 @@ func (s *Server) liveSessions() []string {
 }
 
 // keepEndpoint rewrites ep's endpoint file in dir whenever liveSessions
-// changes, at most once per endpointDebounce, until stop closes.
-func (s *Server) keepEndpoint(dir string, ep api.Endpoint, stop <-chan struct{}) {
+// changes, and tells onPanes, when set, of each change to the viewers'
+// Herdr panes, at most once per endpointDebounce, until stop closes.
+func (s *Server) keepEndpoint(dir string, ep api.Endpoint, onPanes func([]string), stop <-chan struct{}) {
+	var panes []string
 	for {
 		select {
 		case <-stop:
 			return
 		case <-s.liveChanged:
+		}
+		if onPanes != nil {
+			if now := s.app.HerdrPanes(); !slices.Equal(now, panes) {
+				panes = now
+				onPanes(panes)
+			}
 		}
 		if ids := s.liveSessions(); !slices.Equal(ids, ep.SessionIDs) {
 			ep.SessionIDs = ids
