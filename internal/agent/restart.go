@@ -471,7 +471,7 @@ func (c *coordinator) settleCallMarker(ctx context.Context, m restart.Marker) er
 		return nil
 	}
 	if err == nil && call.State == session.SubagentCallRunning && call.InstanceID == c.instanceID {
-		if err := c.continueBackgroundCall(ctx, call); err != nil {
+		if err := c.continueBackgroundCall(ctx, call, m); err != nil {
 			slog.Warn("Failed to continue a background task call a restart stopped; it ends interrupted", "call", call.ID, "error", err)
 		}
 	}

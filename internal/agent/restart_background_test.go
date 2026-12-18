@@ -139,8 +139,40 @@ func TestABackgroundCallWithAMalformedIDIsNotContinued(t *testing.T) {
 	call, err := env.sessions.GetSubagentCall(t.Context(), id)
 	require.NoError(t, err)
 
-	err = c.continueBackgroundCall(t.Context(), call)
+	err = c.continueBackgroundCall(t.Context(), call, restart.Marker{})
 
 	require.ErrorContains(t, err, id)
 	require.Zero(t, c.background.count())
+}
+
+func TestABackgroundCallResumesWithTheCallsItsRestartDeferred(t *testing.T) {
+	t.Parallel()
+	c, env, restarts, store := newBackgroundRestartCoordinator(t)
+	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	callID, childID := stoppedBackgroundCall(t, c, env, restarts, parent.ID)
+	markers, err := restarts.Markers(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	require.NoError(t, restarts.DeleteMarker(t.Context(), markers[0].ID))
+	waiting := restart.DeferredCall{ToolCallID: "tc-2", ToolName: "write", Input: `{"file_path":"parse.go"}`}
+	require.NoError(t, restarts.SaveMarker(t.Context(), restart.Marker{
+		Owner: c.restarts.self, SessionID: childID, CallID: callID, LastStepFinished: true, AgentType: "helper",
+		DeferredCalls: []restart.DeferredCall{waiting},
+	}))
+	var mu sync.Mutex
+	var resumed SessionAgentCall
+	c.agents.Set("helper|2", newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		mu.Lock()
+		resumed = call
+		mu.Unlock()
+		return agentResultWithText("Fixed it."), nil
+	}))
+
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	queuedResult(t, store, parent.ID)
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotNil(t, resumed.restarted, "the permission prompt the drain withdrew is asked again")
+	require.Equal(t, []restart.DeferredCall{waiting}, resumed.restarted.DeferredCalls)
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 )
 
@@ -293,7 +294,7 @@ func (h *heldCall) finish(c *coordinator, tc *taskCall, child childSession, entr
 	}()
 }
 
-func (c *coordinator) continueBackgroundCall(ctx context.Context, call session.SubagentCall) error {
+func (c *coordinator) continueBackgroundCall(ctx context.Context, call session.SubagentCall, m restart.Marker) error {
 	messageID, toolCallID, ok := c.sessions.ParseAgentToolSessionID(call.ID)
 	if !ok {
 		return fmt.Errorf("background task call %s has a malformed ID", call.ID)
@@ -321,7 +322,7 @@ func (c *coordinator) continueBackgroundCall(ctx context.Context, call session.S
 	params := subAgentParams{
 		Agent: agent, AgentType: sub.AgentType, Depth: sub.Depth, SessionID: pending.ParentSessionID,
 		AgentMessageID: messageID, ToolCallID: toolCallID, SessionTitle: pending.Description, Resume: &sub, Background: true,
-		afterRestart: &restartedCall{},
+		afterRestart: &restartedCall{marker: &m},
 	}
 	tc, child, _ := c.newTaskCall(params)
 	tc.background, tc.replies, tc.childID = true, replies, child.ID
