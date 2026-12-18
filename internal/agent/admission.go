@@ -139,7 +139,9 @@ type submissionResult struct {
 }
 
 type admission struct {
-	mu     sync.Mutex
+	// dirCheck, when set, refuses work while it fails (WithDirCheck).
+	dirCheck func() error
+	mu       sync.Mutex
 	owners map[string]*submissionOwner
 	queues map[string][]submission
 	// held counts the active holds on each session. While a session is
@@ -331,6 +333,17 @@ func (a *admission) tellNotes() {
 			onQueue(note.sessionID)
 		}
 	}
+}
+
+// checkAndClaim checks the directory, then claims id's runner
+// (claimRunner).
+func (a *admission) checkAndClaim(ctx context.Context, id string) (func(), error) {
+	if a.dirCheck != nil {
+		if err := a.dirCheck(); err != nil {
+			return nil, err
+		}
+	}
+	return a.claimRunner(ctx, id)
 }
 
 // claimRunner claims id for this process before work is admitted to it,
@@ -634,7 +647,7 @@ func (a *admission) submit(ctx context.Context, id string, job submission) (*fan
 		return job.run(ctx)
 	}
 	a.mu.Unlock()
-	claimed, err := a.claimRunner(ctx, id)
+	claimed, err := a.checkAndClaim(ctx, id)
 	if err != nil {
 		return nil, a.refuse(id, job, err)
 	}
@@ -651,7 +664,7 @@ func (a *admission) submit(ctx context.Context, id string, job submission) (*fan
 // that starts now runs on its own goroutine, and its failure is reported
 // as unwatched work's is. It never runs in place under ctx's owner.
 func (a *admission) submitDetached(ctx context.Context, id string, job submission) (TurnTicket, error) {
-	claimed, err := a.claimRunner(ctx, id)
+	claimed, err := a.checkAndClaim(ctx, id)
 	if err != nil {
 		return TurnTicket{}, a.refuse(id, job, err)
 	}
@@ -899,7 +912,7 @@ func (a *admission) unhold(ids []string) {
 }
 
 func (a *admission) claimIdle(ctx context.Context, id string, check func() error) (*submissionOwner, error) {
-	claimed, err := a.claimRunner(ctx, id)
+	claimed, err := a.checkAndClaim(ctx, id)
 	if err != nil {
 		return nil, err
 	}

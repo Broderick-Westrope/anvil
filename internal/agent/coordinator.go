@@ -325,6 +325,9 @@ type coordinator struct {
 	// herdrTab names the Herdr tab of the client viewing a root session;
 	// nil when shells get only the process's own tab.
 	herdrTab func(rootSessionID string) string
+	// dirCheck fails once the working directory is gone (WithDirCheck);
+	// nil when nothing checks it.
+	dirCheck func() error
 
 	// orchestrator is the eagerly-built top-level agent. Protected by orchestratorMu.
 	// Do NOT use csync.Value[SessionAgent] — it panics on interface types backed by pointers.
@@ -447,6 +450,16 @@ func WithRunnerClaims(r *jobstore.SessionRunners) CoordinatorOption {
 // only the process's own tab.
 func WithHerdrTab(tab func(rootSessionID string) string) CoordinatorOption {
 	return func(c *coordinator) { c.herdrTab = tab }
+}
+
+// WithDirCheck refuses work, and file tools' new directories, while check
+// fails, as a host does once its working directory is removed. Without
+// it, nothing is checked.
+func WithDirCheck(check func() error) CoordinatorOption {
+	return func(c *coordinator) {
+		c.dirCheck = check
+		c.admission.dirCheck = check
+	}
 }
 
 func NewCoordinator(
@@ -1459,6 +1472,10 @@ func (c *coordinator) buildToolsWithState(
 	}
 	spillDataDir := config.GlobalDataDir()
 	jobOpts := tools.JobToolOptions{Events: c.jobEvents, Archive: c.jobArchive, SpillDir: spillDataDir}
+	var fileOpts []tools.FileToolOption
+	if c.dirCheck != nil {
+		fileOpts = append(fileOpts, tools.WithDirCheck(c.dirCheck))
+	}
 	candidateTools = append(
 		candidateTools,
 		agenticFetch,
@@ -1469,8 +1486,8 @@ func (c *coordinator) buildToolsWithState(
 		tools.NewJobKillTool(jobOpts),
 		tools.NewJobListTool(jobOpts),
 		tools.NewDownloadTool(c.permissions, c.cfg.WorkingDir(), nil),
-		tools.NewEditTool(c.lspManager, c.permissions, c.filetracker, c.cfg.WorkingDir()),
-		tools.NewMultiEditTool(c.lspManager, c.permissions, c.filetracker, c.cfg.WorkingDir()),
+		tools.NewEditTool(c.lspManager, c.permissions, c.filetracker, c.cfg.WorkingDir(), fileOpts...),
+		tools.NewMultiEditTool(c.lspManager, c.permissions, c.filetracker, c.cfg.WorkingDir(), fileOpts...),
 		tools.NewFetchTool(c.permissions, c.cfg.WorkingDir(), webClient),
 		tools.NewGlobTool(c.cfg.WorkingDir(), c.cfg.Config().Tools.Glob),
 		tools.NewGrepTool(c.cfg.WorkingDir(), c.cfg.Config().Tools.Grep),
@@ -1479,7 +1496,7 @@ func (c *coordinator) buildToolsWithState(
 		tools.NewTodosTool(c.sessions),
 		tools.NewValidateMermaidTool(c.permissions, c.cfg.WorkingDir(), []string{shell.SpillDir(spillDataDir)}, trustedReadPaths(c.cfg.Config(), plugins)...),
 		tools.NewViewTool(c.lspManager, c.permissions, c.filetracker, skillTracker, activeSkills, []string{shell.SpillDir(spillDataDir)}, c.cfg.WorkingDir(), trustedReadPaths(c.cfg.Config(), plugins)...),
-		tools.NewWriteTool(c.lspManager, c.permissions, c.filetracker, c.cfg.WorkingDir()),
+		tools.NewWriteTool(c.lspManager, c.permissions, c.filetracker, c.cfg.WorkingDir(), fileOpts...),
 	)
 
 	// Add LSP tools if user has configured LSPs or auto_lsp is enabled (nil or true).

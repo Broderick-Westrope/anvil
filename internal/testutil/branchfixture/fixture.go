@@ -175,6 +175,12 @@ type options struct {
 	runner   jobstore.Runner
 	claims   bool
 	restarts *jobstore.Runner
+	coord    []agent.CoordinatorOption
+}
+
+// WithCoordinatorOptions builds the coordinator with opts too.
+func WithCoordinatorOptions(opts ...agent.CoordinatorOption) Option {
+	return func(o *options) { o.coord = append(o.coord, opts...) }
 }
 
 // WithMCP configures MCP servers before the coordinator is built, as if
@@ -288,6 +294,7 @@ func New(t *testing.T, opts ...Option) *Fixture {
 	if o.restarts != nil {
 		coordOpts = append(coordOpts, agent.WithRestarts(restart.NewStore(queries), *o.restarts))
 	}
+	coordOpts = append(coordOpts, o.coord...)
 	coord, err := agent.NewCoordinator(ctx, cfg, sessions, messages, permissions, tracker, manager, nil, nil, nil, nil, nil, nil, coordOpts...)
 	require.NoError(t, err)
 	w := workspace.NewAppWorkspace(&app.App{Sessions: sessions, Messages: messages, Permissions: permissions, FileTracker: tracker, Queries: queries, LSPManager: manager, AgentCoordinator: coord}, cfg)
