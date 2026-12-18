@@ -268,11 +268,7 @@ func (r *recorder) permission(ev pubsub.Event[permission.PermissionRequest]) {
 	if ev.Type == pubsub.CreatedEvent {
 		typ = api.EventPermissionRequested
 	}
-	if r.publishPrompt != nil {
-		r.publishPrompt(typ, data)
-	} else {
-		r.recordPrompt(typ, data)
-	}
+	r.publishPrompt(typ, data)
 	if typ == api.EventPermissionRequested {
 		r.promptsChanged()
 	}
