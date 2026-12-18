@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/lineage"
@@ -116,19 +115,12 @@ func (s *Server) classifyConn(c net.Conn) caller {
 // anvilPIDs lists the processes of every live Anvil instance this server
 // knows of: itself and every instance registered in the database.
 func (s *Server) anvilPIDs() map[int]bool {
-	pids := map[int]bool{os.Getpid(): true}
-	if s.app.Queries == nil {
-		return pids
-	}
-	instances, err := s.app.Queries.ListAnvilInstances(s.ctx)
-	if err != nil {
-		return pids
-	}
-	now := time.Now()
-	for _, in := range instances {
-		if !jobstore.InstanceRowDead(in, now, "") {
-			pids[int(in.Pid)] = true
+	pids := map[int]bool{}
+	if s.app.Queries != nil {
+		if live, err := jobstore.LivePIDs(s.ctx, s.app.Queries); err == nil {
+			pids = live
 		}
 	}
+	pids[os.Getpid()] = true
 	return pids
 }

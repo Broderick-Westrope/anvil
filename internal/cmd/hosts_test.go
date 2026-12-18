@@ -11,11 +11,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
@@ -460,4 +462,24 @@ func TestHostsStopCountsOneParkedTurnAndPromptInTheSingular(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Contains(t, out, "1 running turn stops after its step and 1 queued prompt is kept")
+}
+
+func TestACallerUnderALiveAnvilInstanceRunsUnderAnvil(t *testing.T) {
+	skipWithoutHosts(t)
+	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
+	require.False(t, runsUnderAnvil(t.Context()), "no instance is registered")
+	parent := os.Getppid()
+	token, ok := jobstore.StartToken(parent)
+	if !ok {
+		t.Skip("without start tokens a registered pid needs a fresh heartbeat")
+	}
+	conn, err := db.ConnectGlobal(t.Context())
+	require.NoError(t, err)
+	now := time.Now().UnixMilli()
+	require.NoError(t, db.New(conn).UpsertAnvilInstance(t.Context(), db.UpsertAnvilInstanceParams{
+		ID: "parent", Pid: int64(parent), StartedAt: now, HeartbeatAt: now, StartToken: token,
+	}))
+	require.NoError(t, db.ReleaseGlobal())
+
+	require.True(t, runsUnderAnvil(t.Context()))
 }

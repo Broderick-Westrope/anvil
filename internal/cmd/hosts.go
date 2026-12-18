@@ -13,7 +13,10 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
+	"github.com/Broderick-Westrope/anvil/internal/lineage"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/charmbracelet/x/term"
@@ -83,9 +86,10 @@ var hostsEnsureCmd = &cobra.Command{
 	Short: "Print the endpoint of the host for a directory or session, starting it when needed",
 	Long: `Print the endpoint JSON of the host for the current directory (or --cwd), of
 the host running --session, or of the chief host (--chief), which also runs
-the chief's and its leads' sessions. Only a caller with a terminal starts a
-host, so a host never inherits an editor's or an agent's environment; any
-other caller gets a running host or an error.`,
+the chief's and its leads' sessions. Only a caller with a terminal, and not
+running under an Anvil instance, starts a host, so a host never inherits an
+editor's or an agent's environment; any other caller gets a running host or
+an error.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		runDir := apiserver.RunDir(config.GlobalDataDir())
@@ -192,6 +196,10 @@ func reachHost(ctx context.Context, spawn hostSpawn, mayStart bool) (api.Endpoin
 }
 
 func mayStartHost(cmd *cobra.Command) bool {
+	return callerHasTerminal(cmd) && !runsUnderAnvil(cmd.Context())
+}
+
+func callerHasTerminal(cmd *cobra.Command) bool {
 	in, inFile := cmd.InOrStdin().(*os.File)
 	out, outFile := cmd.OutOrStdout().(*os.File)
 	if !inFile && !outFile {
@@ -206,4 +214,25 @@ func mayStartHost(cmd *cobra.Command) bool {
 	}
 	_ = tty.Close()
 	return true
+}
+
+// runsUnderAnvil reports whether this process descends from a live Anvil
+// instance, such as an agent's shell under a terminal-attached Anvil. It
+// fails closed: an unreadable instance list counts as running under one.
+func runsUnderAnvil(ctx context.Context) bool {
+	conn, err := db.ConnectGlobal(ctx)
+	if err != nil {
+		return true
+	}
+	defer func() { _ = db.ReleaseGlobal() }()
+	live, err := jobstore.LivePIDs(ctx, db.New(conn))
+	if err != nil {
+		return true
+	}
+	for _, pid := range lineage.Ancestors(os.Getpid()) {
+		if live[pid] {
+			return true
+		}
+	}
+	return false
 }
