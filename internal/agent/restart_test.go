@@ -121,11 +121,14 @@ func TestAForegroundCallStoppedForARestartIsNotAFailedToolCall(t *testing.T) {
 		return nil, ErrRestarting
 	})
 
-	resp, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
-	require.NoError(t, err)
-	require.False(t, resp.IsError)
-	require.Contains(t, resp.Content, "restart")
-	require.Regexp(t, subagentIDLine, resp.Content)
+	_, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
+
+	require.ErrorIs(t, err, ErrRestarting, "the parent's task call defers")
+	var stopped *stoppedCall
+	require.ErrorAs(t, err, &stopped)
+	require.False(t, stopped.resp.IsError, "a caller that can't defer answers with this")
+	require.Contains(t, stopped.resp.Content, "restart")
+	require.Regexp(t, subagentIDLine, stopped.resp.Content)
 	call, err := env.sessions.GetSubagentCall(t.Context(), "msg-1$$call-1")
 	require.NoError(t, err)
 	require.Zero(t, call.FinishedAt, "the call resumes after the restart")

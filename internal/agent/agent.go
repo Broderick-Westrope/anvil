@@ -39,6 +39,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/secrets"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
@@ -113,6 +114,9 @@ type SessionAgentCall struct {
 	// steering, when set, supplies human steers to deliver at each step
 	// boundary of a subagent run.
 	steering *subagentLease
+	// restarted, when set, is the marker of the turn a restart stopped
+	// that this run resumes: its deferred calls run first.
+	restarted *restart.Marker
 
 	// OnAuthRefresh, when non-nil, is called by fantasy when a stream
 	// fails with an authentication error (HTTP 401). The callback should
@@ -415,6 +419,16 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 	t.session = currentSession
 	t.leaf = currentSession.LeafMessageID
 	t.parentSessionID = currentSession.ParentSessionID
+	if m := call.restarted; m != nil && len(m.DeferredCalls) > 0 {
+		goOn, err := t.runDeferred(ctx, *m)
+		if err != nil {
+			return a.abortSetup(ctx, fmt.Errorf("run calls a restart deferred: %w", err))
+		}
+		if !goOn {
+			return nil, nil
+		}
+		currentSession.LeafMessageID = t.leaf
+	}
 
 	msgs, raw, err := a.getSessionMessages(ctx, currentSession)
 	if err != nil {

@@ -1,0 +1,87 @@
+package agent_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
+	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
+)
+
+func taskInput(agentType, prompt string) string {
+	return `{"subagent_type":"` + agentType + `","prompt":"` + prompt + `","description":"` + prompt + `"}`
+}
+
+// toolResults returns the tool results stored in sessionID, in order.
+func toolResults(t *testing.T, f *branchfixture.Fixture, sessionID string) []message.ToolResult {
+	t.Helper()
+	msgs, err := f.Messages.List(f.Context, sessionID)
+	require.NoError(t, err)
+	var out []message.ToolResult
+	for _, m := range msgs {
+		out = append(out, m.ToolResults()...)
+	}
+	return out
+}
+
+// drainDuring starts a turn in sessionID on first, drains once its
+// request is in flight, then lets the request finish, and returns once
+// the turn has stopped for the restart and the drain has ended.
+func drainDuring(t *testing.T, f *branchfixture.Fixture, sessionID string, first branchfixture.Response) {
+	t.Helper()
+	ends := observeTurnEnds(f)
+	started, release := make(chan struct{}), make(chan struct{})
+	first.Started, first.Release = started, release
+	f.Provider.Enqueue(first)
+	ticket, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "go", agent.QueuedInput{Text: "go"})
+	require.NoError(t, err)
+	<-started
+	drained := startDrain(t, f, sessionID, 2*time.Minute)
+	close(release)
+	require.ErrorIs(t, ends.wait(t, ticket.TurnID).Err, agent.ErrRestarting)
+	require.NoError(t, <-drained)
+}
+
+// resumeAndSettle resumes after the restart and waits until want requests
+// have reached the provider and sessionID is idle.
+func resumeAndSettle(t *testing.T, f *branchfixture.Fixture, sessionID string, want int) []branchfixture.Request {
+	t.Helper()
+	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
+	require.Eventually(t, func() bool {
+		return len(f.Provider.Requests()) >= want && !f.Coordinator.IsSessionBusy(sessionID)
+	}, 10*time.Second, 5*time.Millisecond)
+	requests := f.Provider.Requests()
+	require.Equal(t, want, len(requests))
+	return requests
+}
+
+func TestATaskCallMadeDuringTheDrainStartsItsChildAfterTheResume(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithAgents("fixer"))
+	sessionID := newParent(t, f)
+	input := taskInput("fixer", "fix it")
+
+	drainDuring(t, f, sessionID, branchfixture.Response{ToolName: "task", ToolInput: input})
+
+	require.Equal(t, 1, len(f.Provider.Requests()), "the child doesn't start during the drain")
+	require.Empty(t, toolResults(t, f, sessionID), "a deferred call has no result yet")
+	got := markers(t, f)
+	require.Len(t, got, 1)
+	require.Equal(t, []restart.DeferredCall{{ToolCallID: "tool_local", ToolName: "task", Input: input}}, got[0].DeferredCalls)
+
+	f.Provider.Enqueue(branchfixture.Response{Text: "fixed it"}, branchfixture.Response{Text: "parent done"})
+	requests := resumeAndSettle(t, f, sessionID, 4)
+
+	require.Contains(t, requests[1].Body, "You are fixer.")
+	require.Contains(t, requests[2].Body, "Anvil restarted for an update")
+	require.Contains(t, requests[2].Body, "fixed it")
+	results := toolResults(t, f, sessionID)
+	require.Len(t, results, 1)
+	require.Equal(t, "tool_local", results[0].ToolCallID)
+	require.False(t, results[0].IsError)
+	require.Contains(t, results[0].Content, "fixed it")
+	require.Empty(t, markers(t, f))
+}

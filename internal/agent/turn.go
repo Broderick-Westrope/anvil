@@ -19,6 +19,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/stringext"
 )
@@ -65,6 +66,9 @@ type turn struct {
 	// assistant is the current step's assistant message. PrepareStep sets
 	// it and the stream callbacks, which fantasy calls in order, update it.
 	assistant *message.Message
+	// deferred are the calls of the step a restart deferred, by tool call
+	// ID; the turn stops after that step.
+	deferred map[string]restart.DeferredCall
 
 	sanitizedMu sync.Mutex
 	sanitized   map[string]bool
@@ -153,7 +157,7 @@ func (t *turn) newAgent(agentTools []fantasy.AgentTool, systemPrompt string) fan
 // its Go errors to the model here, whoever built it, so no tool error ends
 // the turn. Each tool also has the images it returns fitted by imagefit.
 func (t *turn) stepTools(agentTools []fantasy.AgentTool) []fantasy.AgentTool {
-	guarded := guardSecretPlaceholders(agentTools, t.a.secrets)
+	guarded := guardSecretPlaceholders(t.deferring(agentTools), t.a.secrets)
 	fitted := fitToolImages(wrapToolsWithErrorResults(guarded))
 	return withCachedLastTool(t.timed(fitted), t.a.getCacheControlOptions())
 }
@@ -591,6 +595,9 @@ func cutOffByInterrupt(ctx context.Context, result fantasy.ToolResultContent) bo
 }
 
 func (t *turn) onToolResult(result fantasy.ToolResultContent) error {
+	if t.isDeferred(result.ToolCallID) {
+		return nil
+	}
 	toolResult := t.a.convertToToolResult(result)
 	toolResult.FinishedAt = time.Now().UnixMilli()
 	t.sanitizedMu.Lock()
@@ -700,14 +707,17 @@ func stopsTurn(stepResult fantasy.StepResult) bool {
 // but only when the turn would otherwise have gone on: the step ended on
 // tool calls and none of their results stops the turn. A turn whose model
 // just finished ends normally, so a resume never continues a finished
-// turn.
+// turn. A step with a deferred call always stops, so its resume answers
+// the call even when a sibling's result ended the turn.
 func (t *turn) stopForRestart(steps []fantasy.StepResult) bool {
-	if !t.a.admission.draining.Load() || len(steps) == 0 {
+	if !t.hasDeferred() && (!t.a.admission.draining.Load() || len(steps) == 0) {
 		return false
 	}
-	last := steps[len(steps)-1]
-	if len(last.Content.ToolCalls()) == 0 || stopsTurn(last) {
-		return false
+	if !t.hasDeferred() {
+		last := steps[len(steps)-1]
+		if len(last.Content.ToolCalls()) == 0 || stopsTurn(last) {
+			return false
+		}
 	}
 	t.stoppedForRestart = true
 	t.dueToCompact = t.nearlyFull()
@@ -786,7 +796,7 @@ func (t *turn) recordFailure(err error) error {
 				return updateErr
 			}
 		}
-		if answered[tc.ID] {
+		if answered[tc.ID] || t.isDeferred(tc.ID) {
 			continue
 		}
 		errToolMsg, createErr := t.a.messages.Create(t.persistCtx, t.assistant.SessionID, message.CreateMessageParams{

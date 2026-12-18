@@ -111,6 +111,7 @@ func (a *sessionAgent) stopForRestart(ctx context.Context, t *turn) error {
 		Model:            t.largeModel.ModelCfg.Model,
 		Wake:             t.call.wake,
 		HarnessPrompt:    t.call.harnessPrompt,
+		DeferredCalls:    t.deferredCalls(),
 	}
 	if t.assistant != nil {
 		m.AssistantMessageID = t.assistant.ID
@@ -367,7 +368,8 @@ func (c *coordinator) resumeSubmission(m restart.Marker) submission {
 				Injections: []message.InjectionContent{{
 					Source: message.InjectionSourceHarness, Kind: message.InjectionKindRestart, Text: restartContinueText,
 				}},
-				state: &runState{},
+				state:     &runState{},
+				restarted: &m,
 			}
 			result, err := c.runOwned(ctx, first)
 			c.reportFailure(ctx, m.SessionID, err)

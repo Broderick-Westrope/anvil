@@ -481,7 +481,7 @@ func (tc *taskCall) response(err error, handedOff string) (fantasy.ToolResponse,
 		if tc.handle != "" {
 			resp.Content += "\n\nsubagent_id: " + tc.handle
 		}
-		return resp, nil
+		return fantasy.ToolResponse{}, &stoppedCall{resp: resp}
 	}
 	var runErr errSubAgentRun
 	if err != nil && !errors.As(err, &runErr) && tc.handle != "" {

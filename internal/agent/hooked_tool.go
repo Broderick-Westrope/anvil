@@ -117,7 +117,7 @@ func (h *hookedTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.To
 		call.Input = mergedInput
 		resp, runErr := h.inner.Run(ctx, call)
 		if runErr != nil {
-			return resp, runErr
+			return resp, deferredAfterHooks(runErr, call, result)
 		}
 		return h.finishResponse(resp, result), nil
 	}
@@ -169,7 +169,7 @@ func (h *hookedTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.To
 	}
 	resp, err := h.inner.Run(ctx, call)
 	if err != nil {
-		return resp, err
+		return resp, deferredAfterHooks(err, call, combined)
 	}
 	return h.finishResponse(resp, combined), nil
 }
@@ -201,9 +201,25 @@ func (h *hookedTool) finishSinglePass(ctx context.Context, call fantasy.ToolCall
 	}
 	resp, err := h.inner.Run(ctx, call)
 	if err != nil {
-		return resp, err
+		return resp, deferredAfterHooks(err, call, result)
 	}
 	return h.finishResponse(resp, result), nil
+}
+
+// deferredAfterHooks returns err, and when it defers call, with the input
+// the hooks produced and what they add to the result, which the resume
+// runs and adds below the hooks.
+func deferredAfterHooks(err error, call fantasy.ToolCall, result hooks.AggregateResult) error {
+	if !isDeferral(err) {
+		return err
+	}
+	deferral := &hookedDeferral{err: err, toolName: call.Name, input: call.Input, context: result.Context}
+	if result.HookCount > 0 || result.Retarget {
+		if meta, mErr := json.Marshal(buildHookMetadata(result)); mErr == nil {
+			deferral.metadata = string(meta)
+		}
+	}
+	return deferral
 }
 
 func (h *hookedTool) blockedResponse(result hooks.AggregateResult) fantasy.ToolResponse {
