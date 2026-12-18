@@ -76,7 +76,7 @@ func TestAnAttachedHandoffSubmitsTheParkedPromptsToTheHostInOrder(t *testing.T) 
 	})
 	model := &handoffReceiverStub{}
 
-	applyStartupHandoff(dir, path, sess.ID, newHostModes(f.Context, client, ws), model, submitParkedToHost(f.Context, client, ws.ActiveSkillByName))
+	applyStartupHandoff(dir, path, sess.ID, ws, model, submitParkedToHost(f.Context, client, ws.ActiveSkillByName))
 
 	require.Equal(t, "unsent", model.draft)
 	require.Empty(t, model.parked, "every parked prompt went to the host")
@@ -99,7 +99,7 @@ func TestAnAttachedHandoffKeepsParkedFromTheFirstPromptItCantSend(t *testing.T) 
 	})
 	model := &handoffReceiverStub{}
 
-	applyStartupHandoff(dir, path, sess.ID, newHostModes(f.Context, client, ws), model, submitParkedToHost(f.Context, client, ws.ActiveSkillByName))
+	applyStartupHandoff(dir, path, sess.ID, ws, model, submitParkedToHost(f.Context, client, ws.ActiveSkillByName))
 
 	require.Equal(t, map[string][]reload.ParkedItem{sess.ID: {{Text: "/review now"}, {Text: "three"}}}, model.parked,
 		"a slash command needs the TUI to expand it, and what follows it waits behind it")
@@ -156,7 +156,7 @@ func TestYoloFlagSetsTheHostLevelOnlyWhenPassed(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			f := branchfixture.New(t)
-			ws, client := attachedHost(t, f)
+			ws, _ := attachedHost(t, f)
 			f.Workspace.PermissionSetYoloLevel(config.YoloStandard)
 			cmd := &cobra.Command{Use: "test"}
 			cmd.Flags().StringP("yolo", "y", "", "")
@@ -164,7 +164,7 @@ func TestYoloFlagSetsTheHostLevelOnlyWhenPassed(t *testing.T) {
 			require.NoError(t, cmd.ParseFlags(tc.args))
 
 			start := time.Now()
-			require.NoError(t, applyYoloFlag(cmd, newHostModes(f.Context, client, ws)))
+			require.NoError(t, applyYoloFlag(cmd, ws))
 			require.Less(t, time.Since(start), time.Second, "the TUI isn't reading the stream yet, so the write mustn't wait to see itself there")
 
 			require.Equal(t, tc.want, f.Workspace.PermissionYoloLevel())

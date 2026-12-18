@@ -81,8 +81,7 @@ func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 		return err
 	}
 	ws.SetLocator(run.locate)
-	modes := newHostModes(ctx, client, ws)
-	if err := applyYoloFlag(cmd, modes); err != nil {
+	if err := applyYoloFlag(cmd, ws); err != nil {
 		return err
 	}
 	sessionID := run.sessionID
@@ -97,7 +96,7 @@ func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 	model := ui.New(common.DefaultCommon(ws), sessionID, run.continueLast)
 	win := openWindow(model, false)
 	defer win.close()
-	restoreStartupHandoff(sessionID, modes, model, submitParkedToHost(ctx, client, ws.ActiveSkillByName))
+	restoreStartupHandoff(sessionID, ws, model, submitParkedToHost(ctx, client, ws.ActiveSkillByName))
 
 	envWarning := hosts.EnvWarning(ep, os.Environ())
 	finalModel, err := win.run(ctx, model, func(program *tea.Program) {
