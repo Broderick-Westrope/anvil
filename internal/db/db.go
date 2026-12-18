@@ -108,8 +108,14 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteRestartCarryStmt, err = db.PrepareContext(ctx, deleteRestartCarry); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteRestartCarry: %w", err)
 	}
+	if q.deleteRestartCarryBeforeStmt, err = db.PrepareContext(ctx, deleteRestartCarryBefore); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteRestartCarryBefore: %w", err)
+	}
 	if q.deleteResumeMarkerStmt, err = db.PrepareContext(ctx, deleteResumeMarker); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteResumeMarker: %w", err)
+	}
+	if q.deleteResumeMarkersBeforeStmt, err = db.PrepareContext(ctx, deleteResumeMarkersBefore); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteResumeMarkersBefore: %w", err)
 	}
 	if q.deleteSessionStmt, err = db.PrepareContext(ctx, deleteSession); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteSession: %w", err)
@@ -538,9 +544,19 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing deleteRestartCarryStmt: %w", cerr)
 		}
 	}
+	if q.deleteRestartCarryBeforeStmt != nil {
+		if cerr := q.deleteRestartCarryBeforeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteRestartCarryBeforeStmt: %w", cerr)
+		}
+	}
 	if q.deleteResumeMarkerStmt != nil {
 		if cerr := q.deleteResumeMarkerStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteResumeMarkerStmt: %w", cerr)
+		}
+	}
+	if q.deleteResumeMarkersBeforeStmt != nil {
+		if cerr := q.deleteResumeMarkersBeforeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteResumeMarkersBeforeStmt: %w", cerr)
 		}
 	}
 	if q.deleteSessionStmt != nil {
@@ -1080,7 +1096,9 @@ type Queries struct {
 	deleteMessageStmt                           *sql.Stmt
 	deletePermissionDecisionsBeforeStmt         *sql.Stmt
 	deleteRestartCarryStmt                      *sql.Stmt
+	deleteRestartCarryBeforeStmt                *sql.Stmt
 	deleteResumeMarkerStmt                      *sql.Stmt
+	deleteResumeMarkersBeforeStmt               *sql.Stmt
 	deleteSessionStmt                           *sql.Stmt
 	deleteSessionMessagesStmt                   *sql.Stmt
 	deleteSessionRunnerStmt                     *sql.Stmt
@@ -1209,7 +1227,9 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteMessageStmt:                           q.deleteMessageStmt,
 		deletePermissionDecisionsBeforeStmt:         q.deletePermissionDecisionsBeforeStmt,
 		deleteRestartCarryStmt:                      q.deleteRestartCarryStmt,
+		deleteRestartCarryBeforeStmt:                q.deleteRestartCarryBeforeStmt,
 		deleteResumeMarkerStmt:                      q.deleteResumeMarkerStmt,
+		deleteResumeMarkersBeforeStmt:               q.deleteResumeMarkersBeforeStmt,
 		deleteSessionStmt:                           q.deleteSessionStmt,
 		deleteSessionMessagesStmt:                   q.deleteSessionMessagesStmt,
 		deleteSessionRunnerStmt:                     q.deleteSessionRunnerStmt,

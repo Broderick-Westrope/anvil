@@ -148,17 +148,17 @@ func TestCarriedSteersAndGrantsAreTakenOnce(t *testing.T) {
 	require.NoError(t, s.CarrySteers(ctx, owner("inst"), []restart.Steers{steers}))
 	require.NoError(t, s.CarryGrants(ctx, owner("inst"), []restart.Grants{grants}))
 
-	gotSteers, err := s.TakeSteers(ctx, "inst")
+	gotSteers, err := s.TakeSteers(ctx, "inst", func(string) bool { return true })
 	require.NoError(t, err)
 	require.Equal(t, []restart.Steers{steers}, gotSteers)
-	gotGrants, err := s.TakeGrants(ctx, "inst")
+	gotGrants, err := s.TakeGrants(ctx, "inst", func(string) bool { return true })
 	require.NoError(t, err)
 	require.Equal(t, []restart.Grants{grants}, gotGrants)
 
-	gotSteers, err = s.TakeSteers(ctx, "inst")
+	gotSteers, err = s.TakeSteers(ctx, "inst", func(string) bool { return true })
 	require.NoError(t, err)
 	require.Empty(t, gotSteers)
-	gotGrants, err = s.TakeGrants(ctx, "inst")
+	gotGrants, err = s.TakeGrants(ctx, "inst", func(string) bool { return true })
 	require.NoError(t, err)
 	require.Empty(t, gotGrants)
 }
@@ -228,4 +228,58 @@ func TestCarryPromptsWritesNoneWhenOneFails(t *testing.T) {
 	got, err := s.Prompts(ctx, "inst")
 	require.NoError(t, err)
 	require.Empty(t, got)
+}
+
+func TestTakeLeavesWhatItsFilterRefuses(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	ctx := t.Context()
+	require.NoError(t, s.CarryGrants(ctx, owner("inst"), []restart.Grants{{SessionID: "here", AutoApprove: true}, {SessionID: "there"}}))
+	require.NoError(t, s.CarrySteers(ctx, owner("inst"), []restart.Steers{{RootSessionID: "here"}, {RootSessionID: "there"}}))
+	here := func(sessionID string) bool { return sessionID == "here" }
+
+	grants, err := s.TakeGrants(ctx, "inst", here)
+	require.NoError(t, err)
+	steers, err := s.TakeSteers(ctx, "inst", here)
+	require.NoError(t, err)
+
+	require.Equal(t, []restart.Grants{{SessionID: "here", AutoApprove: true}}, grants)
+	require.Equal(t, []restart.Steers{{RootSessionID: "here"}}, steers)
+	everywhere := func(string) bool { return true }
+	grants, err = s.TakeGrants(ctx, "inst", everywhere)
+	require.NoError(t, err)
+	require.Equal(t, []restart.Grants{{SessionID: "there"}}, grants)
+	steers, err = s.TakeSteers(ctx, "inst", everywhere)
+	require.NoError(t, err)
+	require.Equal(t, []restart.Steers{{RootSessionID: "there"}}, steers)
+}
+
+func TestDeleteBeforeDeletesOnlyTheInstancesOlderRows(t *testing.T) {
+	t.Parallel()
+	s, conn := newStoreConn(t)
+	ctx := t.Context()
+	require.NoError(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst"), SessionID: "old"}))
+	require.NoError(t, s.CarryPrompts(ctx, owner("inst"), []restart.Prompt{{SessionID: "old"}}))
+	require.NoError(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("other"), SessionID: "old"}))
+	old := time.Now().Add(-2 * time.Hour).UnixMilli()
+	for _, table := range []string{"resume_markers", "restart_carry"} {
+		_, err := conn.ExecContext(ctx, "UPDATE "+table+" SET created_at = ?", old)
+		require.NoError(t, err)
+	}
+	require.NoError(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst"), SessionID: "new"}))
+	require.NoError(t, s.CarryPrompts(ctx, owner("inst"), []restart.Prompt{{SessionID: "new"}}))
+
+	require.NoError(t, s.DeleteBefore(ctx, "inst", time.Now().Add(-time.Hour)))
+
+	markers, err := s.Markers(ctx, "inst")
+	require.NoError(t, err)
+	require.Len(t, markers, 1)
+	require.Equal(t, "new", markers[0].SessionID)
+	prompts, err := s.Prompts(ctx, "inst")
+	require.NoError(t, err)
+	require.Len(t, prompts, 1)
+	require.Equal(t, "new", prompts[0].SessionID)
+	others, err := s.Markers(ctx, "other")
+	require.NoError(t, err)
+	require.Len(t, others, 1)
 }

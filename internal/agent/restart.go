@@ -374,11 +374,13 @@ func (c *coordinator) ResumeAfterRestart(ctx context.Context) error {
 	}
 	self := c.restarts.self.InstanceID
 	everywhere := func(string) bool { return true }
-	return errors.Join(keepErr, c.restoreGrants(ctx), c.restoreSteers(ctx), c.resumeMarkers(ctx, self, everywhere), c.restorePrompts(ctx, self, everywhere))
+	return errors.Join(keepErr, c.restoreGrants(ctx, self, everywhere), c.restoreSteers(ctx, self, everywhere), c.resumeMarkers(ctx, self, everywhere), c.restorePrompts(ctx, self, everywhere))
 }
 
-func (c *coordinator) restoreGrants(ctx context.Context) error {
-	grants, err := c.restarts.store.TakeGrants(ctx, c.restarts.self.InstanceID)
+func (c *coordinator) restoreGrants(ctx context.Context, instanceID string, here func(sessionID string) bool) error {
+	grants, err := c.restarts.store.TakeGrants(ctx, instanceID, func(sessionID string) bool {
+		return here(session.RootOf(ctx, c.parentOf, sessionID))
+	})
 	if err != nil {
 		return err
 	}
@@ -394,8 +396,8 @@ func (c *coordinator) restoreGrants(ctx context.Context) error {
 	return nil
 }
 
-func (c *coordinator) restoreSteers(ctx context.Context) error {
-	steers, err := c.restarts.store.TakeSteers(ctx, c.restarts.self.InstanceID)
+func (c *coordinator) restoreSteers(ctx context.Context, instanceID string, here func(sessionID string) bool) error {
+	steers, err := c.restarts.store.TakeSteers(ctx, instanceID, here)
 	if err != nil {
 		return err
 	}
@@ -652,9 +654,10 @@ func (c *coordinator) AbandonRestart(ctx context.Context, why string) error {
 		dropped = append(dropped, p.SessionID)
 		errs = append(errs, c.restarts.store.DeleteCarried(ctx, p.ID))
 	}
-	_, err = c.restarts.store.TakeSteers(ctx, self)
+	everywhere := func(string) bool { return true }
+	_, err = c.restarts.store.TakeSteers(ctx, self, everywhere)
 	errs = append(errs, err)
-	_, err = c.restarts.store.TakeGrants(ctx, self)
+	_, err = c.restarts.store.TakeGrants(ctx, self, everywhere)
 	errs = append(errs, err)
 	slices.Sort(dropped)
 	for _, sessionID := range slices.Compact(dropped) {
@@ -736,7 +739,10 @@ func (c *coordinator) ResumeStranded(ctx context.Context, dir string) error {
 			continue
 		}
 		here := func(sessionID string) bool { return c.strandedHere(ctx, dir, sessionID) }
-		errs = append(errs, c.resumeMarkers(ctx, o.InstanceID, here), c.restorePrompts(ctx, o.InstanceID, here))
+		errs = append(errs,
+			c.restoreGrants(ctx, o.InstanceID, here), c.restoreSteers(ctx, o.InstanceID, here),
+			c.resumeMarkers(ctx, o.InstanceID, here), c.restorePrompts(ctx, o.InstanceID, here),
+			c.restarts.store.DeleteBefore(ctx, o.InstanceID, time.Now().Add(-maxCarryAge)))
 	}
 	return errors.Join(errs...)
 }

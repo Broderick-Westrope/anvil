@@ -277,8 +277,10 @@ func (s *Store) CarrySteers(ctx context.Context, owner jobstore.Runner, steers [
 	return s.carry(ctx, owner, kindSteers, items)
 }
 
-func (s *Store) TakeSteers(ctx context.Context, instanceID string) ([]Steers, error) {
-	return take(ctx, s, instanceID, kindSteers, func(st *Steers, sessionID string) { st.RootSessionID = sessionID })
+// TakeSteers takes the steers instanceID carried for the root sessions
+// here reports.
+func (s *Store) TakeSteers(ctx context.Context, instanceID string, here func(sessionID string) bool) ([]Steers, error) {
+	return take(ctx, s, instanceID, kindSteers, here, func(st *Steers, sessionID string) { st.RootSessionID = sessionID })
 }
 
 func (s *Store) CarryGrants(ctx context.Context, owner jobstore.Runner, grants []Grants) error {
@@ -297,9 +299,11 @@ func (s *Store) CarryGrants(ctx context.Context, owner jobstore.Runner, grants [
 	return s.carry(ctx, owner, kindGrants, items)
 }
 
-func (s *Store) TakeGrants(ctx context.Context, instanceID string) ([]Grants, error) {
+// TakeGrants takes the grants instanceID carried for the sessions here
+// reports.
+func (s *Store) TakeGrants(ctx context.Context, instanceID string, here func(sessionID string) bool) ([]Grants, error) {
 	var grants []Grants
-	_, err := take(ctx, s, instanceID, kindGrants, func(g *grantsPayload, sessionID string) {
+	_, err := take(ctx, s, instanceID, kindGrants, here, func(g *grantsPayload, sessionID string) {
 		out := Grants{SessionID: sessionID, AutoApprove: g.AutoApprove}
 		for _, r := range g.Rules {
 			rule := config.PermissionRule{ToolPattern: r.ToolPattern, Action: r.Action}
@@ -398,11 +402,16 @@ func list[T any](ctx context.Context, s *Store, instanceID, kind string, fill fu
 	return items, nil
 }
 
-func take[T any](ctx context.Context, s *Store, instanceID, kind string, fill func(item *T, sessionID string)) ([]T, error) {
+func take[T any](ctx context.Context, s *Store, instanceID, kind string, here func(sessionID string) bool, fill func(item *T, sessionID string)) ([]T, error) {
 	var ids []int64
-	items, err := list(ctx, s, instanceID, kind, func(item *T, r db.RestartCarry) {
+	var taken []T
+	_, err := list(ctx, s, instanceID, kind, func(item *T, r db.RestartCarry) {
+		if !here(r.SessionID) {
+			return
+		}
 		ids = append(ids, r.ID)
 		fill(item, r.SessionID)
+		taken = append(taken, *item)
 	})
 	if err != nil {
 		return nil, err
@@ -412,7 +421,7 @@ func take[T any](ctx context.Context, s *Store, instanceID, kind string, fill fu
 			return nil, err
 		}
 	}
-	return items, nil
+	return taken, nil
 }
 
 func flag(b bool) int64 {
@@ -420,6 +429,19 @@ func flag(b bool) int64 {
 		return 1
 	}
 	return 0
+}
+
+// DeleteBefore deletes every marker and carried item instanceID wrote
+// before cutoff.
+func (s *Store) DeleteBefore(ctx context.Context, instanceID string, cutoff time.Time) error {
+	at := cutoff.UnixMilli()
+	if err := s.q.DeleteResumeMarkersBefore(ctx, db.DeleteResumeMarkersBeforeParams{InstanceID: instanceID, CreatedAt: at}); err != nil {
+		return fmt.Errorf("delete resume markers of %s: %w", instanceID, err)
+	}
+	if err := s.q.DeleteRestartCarryBefore(ctx, db.DeleteRestartCarryBeforeParams{InstanceID: instanceID, CreatedAt: at}); err != nil {
+		return fmt.Errorf("delete carried items of %s: %w", instanceID, err)
+	}
+	return nil
 }
 
 func (s *Store) Owners(ctx context.Context) ([]jobstore.Runner, error) {

@@ -268,7 +268,7 @@ func TestAbandoningARestartDropsItsMarkersAndPromptsWithANoticeToEachSession(t *
 	prompts, err := store.Prompts(t.Context(), testInstanceID)
 	require.NoError(t, err)
 	require.Empty(t, prompts)
-	grants, err := store.TakeGrants(t.Context(), testInstanceID)
+	grants, err := store.TakeGrants(t.Context(), testInstanceID, func(string) bool { return true })
 	require.NoError(t, err)
 	require.Empty(t, grants)
 	select {

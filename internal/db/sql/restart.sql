@@ -46,6 +46,10 @@ RETURNING attempts;
 DELETE FROM resume_markers
 WHERE id = ?;
 
+-- name: DeleteResumeMarkersBefore :exec
+DELETE FROM resume_markers
+WHERE instance_id = ? AND created_at < ?;
+
 -- name: HasCallResumeMarker :one
 SELECT EXISTS (
     SELECT 1 FROM resume_markers WHERE call_id = sqlc.arg(call_id)
@@ -96,6 +100,10 @@ RETURNING attempts;
 -- name: DeleteRestartCarry :exec
 DELETE FROM restart_carry
 WHERE id = ?;
+
+-- name: DeleteRestartCarryBefore :exec
+DELETE FROM restart_carry
+WHERE instance_id = ? AND created_at < ?;
 
 -- name: ListRestartOwners :many
 SELECT instance_id, pid, start_token FROM resume_markers

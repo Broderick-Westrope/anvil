@@ -41,7 +41,9 @@ type Querier interface {
 	DeleteMessage(ctx context.Context, id string) error
 	DeletePermissionDecisionsBefore(ctx context.Context, createdAt int64) error
 	DeleteRestartCarry(ctx context.Context, id int64) error
+	DeleteRestartCarryBefore(ctx context.Context, arg DeleteRestartCarryBeforeParams) error
 	DeleteResumeMarker(ctx context.Context, id int64) error
+	DeleteResumeMarkersBefore(ctx context.Context, arg DeleteResumeMarkersBeforeParams) error
 	DeleteSession(ctx context.Context, id string) error
 	DeleteSessionMessages(ctx context.Context, sessionID string) error
 	DeleteSessionRunner(ctx context.Context, arg DeleteSessionRunnerParams) error

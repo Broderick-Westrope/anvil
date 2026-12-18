@@ -287,13 +287,13 @@ func TestADrainThatCantWaitCarriesGrantsBeforeWaitingForTurns(t *testing.T) {
 	}()
 
 	require.Eventually(t, func() bool {
-		grants, err := store.TakeGrants(f.Context, restartSelf().InstanceID)
+		grants, err := store.TakeGrants(f.Context, restartSelf().InstanceID, func(string) bool { return true })
 		require.NoError(t, err)
 		return len(grants) == 1
 	}, 5*time.Second, 5*time.Millisecond, "the grants are written while the turn still runs")
 	close(release)
 	require.NoError(t, <-drained)
-	grants, err := store.TakeGrants(f.Context, restartSelf().InstanceID)
+	grants, err := store.TakeGrants(f.Context, restartSelf().InstanceID, func(string) bool { return true })
 	require.NoError(t, err)
 	require.Empty(t, grants, "the drain's end doesn't write them again")
 }
@@ -361,7 +361,7 @@ func TestASecondDrainAskingForGrantsFirstCarriesThemAtOnceAndOnce(t *testing.T) 
 
 	var grants []restart.Grants
 	require.Eventually(t, func() bool {
-		got, err := store.TakeGrants(f.Context, restartSelf().InstanceID)
+		got, err := store.TakeGrants(f.Context, restartSelf().InstanceID, func(string) bool { return true })
 		require.NoError(t, err)
 		grants = append(grants, got...)
 		return len(grants) > 0
@@ -369,7 +369,7 @@ func TestASecondDrainAskingForGrantsFirstCarriesThemAtOnceAndOnce(t *testing.T) 
 	close(release)
 	require.NoError(t, <-first)
 	require.NoError(t, <-second)
-	again, err := store.TakeGrants(f.Context, restartSelf().InstanceID)
+	again, err := store.TakeGrants(f.Context, restartSelf().InstanceID, func(string) bool { return true })
 	require.NoError(t, err)
 	require.Empty(t, again, "the first drain doesn't carry them a second time")
 }

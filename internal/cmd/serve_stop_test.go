@@ -105,7 +105,7 @@ func TestASIGTERMStopCarriesPromptsAndGrantsThenCancelsTurnsAtItsDeadline(t *tes
 	prompts, err := store.Prompts(f.Context, stopSelf().InstanceID)
 	require.NoError(t, err)
 	require.Len(t, prompts, 1)
-	grants, err := store.TakeGrants(f.Context, stopSelf().InstanceID)
+	grants, err := store.TakeGrants(f.Context, stopSelf().InstanceID, func(string) bool { return true })
 	require.NoError(t, err)
 	require.Len(t, grants, 1)
 	markers, err := store.Markers(f.Context, stopSelf().InstanceID)

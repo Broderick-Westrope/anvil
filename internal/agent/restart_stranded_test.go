@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 )
@@ -275,4 +276,56 @@ func TestAResumeDeletesAPromptCarriedForASessionThatNoLongerExists(t *testing.T)
 	require.NoError(t, err)
 	require.Empty(t, prompts)
 	require.Never(t, func() bool { return len(ran) > 0 || len(events) > 0 }, 100*time.Millisecond, 5*time.Millisecond, "nothing runs, and no one is left to tell")
+}
+
+func TestAHostRestoresTheStrandedGrantsAndSteersOfItsDirectoryOnly(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	here := hostDirForTest(t)
+	mine, err := env.sessions.Create(t.Context(), "Mine", here)
+	require.NoError(t, err)
+	theirs, err := env.sessions.Create(t.Context(), "Theirs", t.TempDir())
+	require.NoError(t, err)
+	dead := strandedOwner(t)
+	require.NoError(t, store.CarryGrants(t.Context(), dead, []restart.Grants{
+		{SessionID: mine.ID, AutoApprove: true}, {SessionID: theirs.ID, AutoApprove: true},
+	}))
+	require.NoError(t, store.CarrySteers(t.Context(), dead, []restart.Steers{
+		{RootSessionID: mine.ID, SessionID: "child", Steers: []string{"use v2"}},
+		{RootSessionID: theirs.ID, SessionID: "other", Steers: []string{"not here"}},
+	}))
+
+	require.NoError(t, c.ResumeStranded(t.Context(), here))
+
+	require.Equal(t, []permission.SessionGrants{{SessionID: mine.ID, AutoApprove: true}}, exportGrants(env.permissions))
+	steers := c.TakeReturnedSteers(mine.ID)
+	require.Len(t, steers, 1)
+	require.Equal(t, []string{"use v2"}, steers[0].Steers)
+	require.Empty(t, c.TakeReturnedSteers(theirs.ID))
+	leftGrants, err := store.TakeGrants(t.Context(), dead.InstanceID, func(string) bool { return true })
+	require.NoError(t, err)
+	require.Equal(t, []restart.Grants{{SessionID: theirs.ID, AutoApprove: true}}, leftGrants, "another directory's grants wait for its own host")
+	leftSteers, err := store.TakeSteers(t.Context(), dead.InstanceID, func(string) bool { return true })
+	require.NoError(t, err)
+	require.Len(t, leftSteers, 1)
+	require.Equal(t, theirs.ID, leftSteers[0].RootSessionID)
+}
+
+func TestAHostSweepsStrandedWorkOverADayOldFromEveryDirectory(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	theirs, err := env.sessions.Create(t.Context(), "Theirs", t.TempDir())
+	require.NoError(t, err)
+	dead := strandedOwner(t)
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: dead, SessionID: theirs.ID, TurnID: "e1.t1"}))
+	require.NoError(t, store.CarryPrompts(t.Context(), dead, []restart.Prompt{{SessionID: theirs.ID, Prompt: "next", Text: "next"}}))
+	require.NoError(t, store.CarryGrants(t.Context(), dead, []restart.Grants{{SessionID: theirs.ID, AutoApprove: true}}))
+	require.NoError(t, store.CarrySteers(t.Context(), dead, []restart.Steers{{RootSessionID: theirs.ID, SessionID: "child"}}))
+	ageCarried(t, env, 25*time.Hour)
+
+	require.NoError(t, c.ResumeStranded(t.Context(), hostDirForTest(t)))
+
+	owners, err := store.Owners(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, owners)
 }
