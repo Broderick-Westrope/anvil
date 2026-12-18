@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
@@ -39,6 +40,13 @@ func chooseClientHost(ctx context.Context, out io.Writer, base hostSpawn, sessio
 	if err != nil {
 		return clientHost{}, err
 	}
+	if route.chief {
+		_, _ = fmt.Fprintf(out, "Session %s runs in the chief host; attaching there.\n", sessionID)
+		chief := base
+		chief.chief = &chiefSpawn{herdrPane: os.Getenv("HERDR_PANE_ID")}
+		ensure := func(ctx context.Context) (api.Endpoint, error) { return ensureChiefHost(ctx, chief) }
+		return clientHost{key: hosts.ChiefKey, first: ensure, again: ensure}, nil
+	}
 	holder := route.holder
 	if !route.held || holder.Key == plain.key {
 		return plain, nil
@@ -61,30 +69,59 @@ func chooseClientHost(ctx context.Context, out io.Writer, base hostSpawn, sessio
 }
 
 // sessionRoute is what decides a session's host: the running host that
-// holds it, when held, and otherwise the session itself.
+// holds it, when held; otherwise the chief host for the chief's and its
+// leads' sessions, which run nowhere else; otherwise the session itself.
 type sessionRoute struct {
 	holder  api.Endpoint
 	held    bool
+	chief   bool
 	session session.Session
 }
 
 // routeSession finds the running host that holds sessionID, as given or
-// resolved from a hash prefix, and otherwise loads the session.
+// resolved from a hash prefix, and otherwise loads the session and
+// whether it is the chief's or a lead's.
 func routeSession(ctx context.Context, runDir, sessionID string) (sessionRoute, error) {
 	if ep, ok := hostHoldingSession(runDir, sessionID); ok {
-		return sessionRoute{holder: ep, held: true}, nil
+		return sessionRoute{holder: ep, held: true, chief: ep.Key == hosts.ChiefKey}, nil
 	}
 	conn, err := db.ConnectGlobal(ctx)
 	if err != nil {
 		return sessionRoute{}, err
 	}
 	defer func() { _ = db.ReleaseGlobal() }()
-	sess, err := findSession(ctx, session.NewService(db.New(conn), conn), sessionID)
+	sessions := session.NewService(db.New(conn), conn)
+	sess, err := findSession(ctx, sessions, sessionID)
 	if err != nil {
 		return sessionRoute{}, err
 	}
 	if ep, ok := hostHoldingSession(runDir, sess.ID); ok {
-		return sessionRoute{holder: ep, held: true, session: sess}, nil
+		return sessionRoute{holder: ep, held: true, chief: ep.Key == hosts.ChiefKey, session: sess}, nil
 	}
-	return sessionRoute{session: sess}, nil
+	chief, err := runsUnderChief(ctx, sessions, sess.ID)
+	if err != nil {
+		return sessionRoute{}, err
+	}
+	return sessionRoute{chief: chief, session: sess}, nil
+}
+
+// runsUnderChief reports whether sessionID is the chief's session or a
+// lead's, from the same facts the coordinator refuses their runs by
+// elsewhere.
+func runsUnderChief(ctx context.Context, sessions session.Service, sessionID string) (bool, error) {
+	chiefID, err := sessions.ChiefSessionID(ctx)
+	if err != nil {
+		return false, fmt.Errorf("check whether session %s is the chief's: %w", sessionID, err)
+	}
+	if chiefID == sessionID {
+		return true, nil
+	}
+	if !sessions.IsAgentToolSession(sessionID) {
+		return false, nil
+	}
+	_, lead, err := sessions.GetLead(ctx, sessionID)
+	if err != nil {
+		return false, fmt.Errorf("check whether session %s is a lead's: %w", sessionID, err)
+	}
+	return lead, nil
 }

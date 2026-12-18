@@ -2,10 +2,12 @@ package cmd
 
 import (
 	"bytes"
+	"os"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/db"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
 )
@@ -64,4 +66,53 @@ func TestAClientOfASessionByHashPrefixAttachesToTheHostHoldingIt(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, ep)
 	require.Equal(t, "Session "+prefix+" runs in the host for /elsewhere; attaching there.\n", out.String())
+}
+
+// storeChiefAndLead marks a new chief session in dir and starts a lead
+// under it, returning both.
+func storeChiefAndLead(t *testing.T, dir string) (chief, lead session.Session) {
+	t.Helper()
+	ctx := t.Context()
+	conn, err := db.ConnectGlobal(ctx)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, db.ReleaseGlobal()) }()
+	sessions := session.NewService(db.New(conn), conn)
+	chief, err = sessions.CreateChiefSession(ctx, "Chief of staff", dir)
+	require.NoError(t, err)
+	lead, err = sessions.CreateTaskSession(ctx, session.AgentToolSessionID("m1", "call1"), chief.ID, "Fix the leak")
+	require.NoError(t, err)
+	_, err = sessions.CreateLeadSubagent(ctx, session.Subagent{
+		SessionID: lead.ID, ParentSessionID: chief.ID, Origin: session.SubagentOriginTask, AgentType: "lead", Depth: 3,
+	}, session.Lead{ChiefSessionID: chief.ID}, session.SubagentCall{ID: lead.ID + "-start", SessionID: lead.ID, Kind: session.SubagentCallNew})
+	require.NoError(t, err)
+	return chief, lead
+}
+
+func TestAClientOfALeadOrTheChiefAttachesToTheChiefHost(t *testing.T) {
+	skipWithoutHosts(t)
+	tests := map[string]func(chief, lead session.Session) string{
+		"the chief's session": func(chief, _ session.Session) string { return chief.ID },
+		"a lead's session":    func(_, lead session.Session) string { return lead.ID },
+	}
+	for name, pick := range tests {
+		t.Run(name, func(t *testing.T) {
+			globalData := chiefHostTestData(t, os.Getpid())
+			exe, err := hostExecutable()
+			require.NoError(t, err)
+			readyChiefEndpoint(t, globalData, api.Endpoint{PID: os.Getpid(), Executable: exe, Socket: "/chief.sock", WorkingDir: "/work/chief"})
+			cwd := hostDirOf(t, t.TempDir())
+			readyHost(t, api.Endpoint{Key: plainHostKey(t, cwd), PID: 42, Socket: "/plain", WorkingDir: cwd})
+			sessionID := pick(storeChiefAndLead(t, "/work/chief"))
+			var out bytes.Buffer
+
+			host, err := chooseClientHost(t.Context(), &out, clientBase(t, cwd), sessionID)
+
+			require.NoError(t, err)
+			require.Equal(t, hosts.ChiefKey, host.key)
+			ep, err := host.first(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, "/chief.sock", ep.Socket)
+			require.Equal(t, "Session "+sessionID+" runs in the chief host; attaching there.\n", out.String())
+		})
+	}
 }
