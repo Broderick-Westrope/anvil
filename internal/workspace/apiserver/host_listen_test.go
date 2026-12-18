@@ -16,6 +16,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
+	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
@@ -375,4 +376,47 @@ func TestAStoppingHostStopsServingAndKeepsItsEndpointSayingSo(t *testing.T) {
 	ep, err := hosts.ReadEndpoint(apiserver.RunDir(dataDir), "k1")
 	require.NoError(t, err)
 	require.Equal(t, api.HostStopping, ep.State, "until the host exits, a client sees it stopping")
+}
+
+// runningShellJob starts a published shell job in the process's shell
+// manager and returns its ID.
+func runningShellJob(t *testing.T) string {
+	t.Helper()
+	mgr := shell.GetBackgroundShellManager()
+	bs, err := mgr.Start(t.Context(), t.TempDir(), nil, "sleep 30", "dev server")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = mgr.Kill(bs.ID()) })
+	id, err := mgr.Publish(t.Context(), bs.ID(), shell.PublishOptions{SessionID: "s1", Origin: shell.OriginExplicit})
+	require.NoError(t, err)
+	return id
+}
+
+func TestKeepingAJobAtQuitKeepsTheHostUp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix sockets")
+	}
+	f := branchfixture.New(t)
+	c, _ := listenHost(t, f)
+	id := runningShellJob(t)
+	require.False(t, f.Workspace.App().HasWork(t.Context()))
+
+	_, err := c.Call(t.Context(), "job.keep", map[string]any{"ids": []string{id}}, nil)
+
+	require.NoError(t, err)
+	require.True(t, f.Workspace.App().HasWork(t.Context()))
+}
+
+func TestStoppingJobsAtQuitKillsThem(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix sockets")
+	}
+	c, _ := listenHost(t, branchfixture.New(t))
+	id := runningShellJob(t)
+	bs, ok := shell.GetBackgroundShellManager().Get(id)
+	require.True(t, ok)
+
+	_, err := c.Call(t.Context(), "job.kill", map[string]any{"ids": []string{id}}, nil)
+
+	require.NoError(t, err)
+	require.True(t, bs.IsDone())
 }

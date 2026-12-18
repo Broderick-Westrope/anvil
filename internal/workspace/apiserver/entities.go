@@ -2,6 +2,7 @@ package apiserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -148,6 +149,9 @@ type (
 		Pid                int    `json:"pid"`
 		InstanceStartToken int64  `json:"instance_start_token"`
 	}
+	jobIDsParams struct {
+		IDs []string `json:"ids"`
+	}
 	instanceStopParams struct {
 		Confirmed bool `json:"confirmed"`
 	}
@@ -165,6 +169,8 @@ func (s *Server) entityMethods() map[string]method {
 		"steers.ack":              {fn: handle(s.steersAck), mutates: true},
 		"instance.reload_preview": {fn: handle(s.reloadPreview)},
 		"instance.stop":           {fn: handle(s.instanceStop)},
+		"job.keep":                {fn: handle(s.jobKeep), mutates: true},
+		"job.kill":                {fn: handle(s.jobKill), mutates: true},
 	}
 }
 
@@ -216,4 +222,25 @@ func (s *Server) instanceStop(_ context.Context, _ *callContext, p instanceStopP
 	}
 	s.onStop()
 	return empty{}, nil
+}
+
+// jobKeep keeps shell jobs running after the host's last window quits:
+// they keep the host up until they end, rather than ending with its idle
+// stop.
+func (s *Server) jobKeep(_ context.Context, _ *callContext, p jobIDsParams) (empty, error) {
+	s.app.KeepJobs(p.IDs)
+	return empty{}, nil
+}
+
+// jobKill kills shell jobs, as quitting the host's last window and
+// choosing to stop them does.
+func (s *Server) jobKill(_ context.Context, _ *callContext, p jobIDsParams) (empty, error) {
+	mgr := shell.GetBackgroundShellManager()
+	var errs []error
+	for _, id := range p.IDs {
+		if err := mgr.Kill(id); err != nil {
+			errs = append(errs, fmt.Errorf("kill job %s: %w", id, err))
+		}
+	}
+	return empty{}, errors.Join(errs...)
 }
