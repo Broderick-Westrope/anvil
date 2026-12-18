@@ -13,6 +13,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -38,6 +39,9 @@ type Workspace struct {
 	c     *apiclient.Client
 	info  api.Info
 	store *config.ConfigStore
+	// streaming is set once Stream runs: until then no write's effects can
+	// reach this client, so a write doesn't wait for them.
+	streaming atomic.Bool
 
 	mu        sync.Mutex
 	applied   uint64
@@ -174,6 +178,9 @@ func (w *Workspace) callWithin(timeout time.Duration, method string, params, res
 }
 
 func (w *Workspace) waitApplied(cursor string) {
+	if !w.streaming.Load() {
+		return
+	}
 	target := seqOf(cursor)
 	deadline := time.NewTimer(readYourWritesTimeout)
 	defer deadline.Stop()
@@ -228,6 +235,7 @@ func (w *Workspace) Subscribe(program *tea.Program) {
 // TUI, finds the host again through the locator, and reconnects with the
 // last cursor, backing off between tries.
 func (w *Workspace) Stream(ctx context.Context, send func(tea.Msg)) error {
+	w.streaming.Store(true)
 	since := ""
 	lost := false
 	retry := firstRetry

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -386,7 +387,7 @@ func (w *Workspace) PermissionYoloLevel() config.YoloLevel {
 }
 
 func (w *Workspace) PermissionSetYoloLevel(level config.YoloLevel) {
-	_ = w.call(context.Background(), "modes.set", map[string]any{"yolo_level": int(level)}, nil)
+	w.setModes(map[string]any{"yolo_level": int(level)})
 }
 
 func (w *Workspace) PermissionBouncerConfigured() bool {
@@ -402,7 +403,13 @@ func (w *Workspace) PermissionBouncerMode() permission.BouncerMode {
 }
 
 func (w *Workspace) PermissionSetBouncerMode(mode permission.BouncerMode) {
-	_ = w.call(context.Background(), "modes.set", map[string]any{"bouncer": string(mode)}, nil)
+	w.setModes(map[string]any{"bouncer": string(mode)})
+}
+
+func (w *Workspace) setModes(params map[string]any) {
+	if err := w.call(context.Background(), "modes.set", params, nil); err != nil {
+		slog.Warn("Failed to set the host's modes", "error", err)
+	}
 }
 
 // -- Config, read from this host --
