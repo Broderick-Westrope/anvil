@@ -354,10 +354,13 @@ type ScopeSnapshot struct {
 	Info              *Info              `json:"info,omitempty"`
 	Modes             *Modes             `json:"modes,omitempty"`
 	PendingPermission *PermissionRequest `json:"pending_permission,omitempty"`
-	BusySessions      []string           `json:"busy_sessions,omitempty"`
-	Session           *Session           `json:"session,omitempty"`
-	Queue             *Queue             `json:"queue,omitempty"`
-	BusyState         *SessionBusy       `json:"busy_state,omitempty"`
+	// PendingPermissions are every waiting prompt, oldest first, once
+	// several can wait; PendingPermission stays the oldest.
+	PendingPermissions []PermissionRequest `json:"pending_permissions,omitempty"`
+	BusySessions       []string            `json:"busy_sessions,omitempty"`
+	Session            *Session            `json:"session,omitempty"`
+	Queue              *Queue              `json:"queue,omitempty"`
+	BusyState          *SessionBusy        `json:"busy_state,omitempty"`
 	// BusyStates are every working session's busy state, for session:*.
 	BusyStates      []SessionBusy         `json:"busy_states,omitempty"`
 	Leads           []Lead                `json:"leads,omitempty"`

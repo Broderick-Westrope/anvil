@@ -376,11 +376,10 @@ func (w *Workspace) PermissionDeny(perm permission.PermissionRequest, reason str
 func (w *Workspace) PermissionPending() (permission.PendingPermission, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.pending == nil {
+	if len(w.pending) == 0 {
 		return permission.PendingPermission{}, false
 	}
-	p := w.pending
-	return permission.PendingPermission{ID: p.ID, SessionID: p.SessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName}, true
+	return w.pending[0], true
 }
 
 func (w *Workspace) PermissionYoloLevel() config.YoloLevel {

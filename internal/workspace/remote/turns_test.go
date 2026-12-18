@@ -82,7 +82,7 @@ func resync(t *testing.T, f *fakeServer, epoch string, busy ...api.SessionBusy) 
 	t.Helper()
 	f.publish(t, "", api.EventResync, nil)
 	f.publish(t, "", api.EventSnapshot, api.Snapshot{Scopes: map[string]api.ScopeSnapshot{
-		api.ScopeGlobal:               {Info: &api.Info{Protocol: api.Protocol, Epoch: epoch}},
+		api.ScopeGlobal:              {Info: &api.Info{Protocol: api.Protocol, Epoch: epoch}},
 		api.ScopeSessionPrefix + "*": {BusyStates: busy},
 	}})
 }

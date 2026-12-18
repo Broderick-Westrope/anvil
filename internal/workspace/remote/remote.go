@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -48,9 +49,10 @@ type Workspace struct {
 	takenSteers map[string]struct{}
 	queues      map[string]api.Queue
 	modes       api.Modes
-	pending     *permission.PermissionRequest
-	transcript  *apiclient.Transcript
-	turns       map[string]chan error
+	// pending are the prompts waiting for a person, oldest first.
+	pending    []permission.PendingPermission
+	transcript *apiclient.Transcript
+	turns      map[string]chan error
 
 	cfg       configState
 	cmds      commandsCache
@@ -295,7 +297,7 @@ func (w *Workspace) apply(ctx context.Context, ev api.Event) []tea.Msg {
 		}
 		req := fromPermissionRequest(p)
 		w.mu.Lock()
-		w.pending = &req
+		w.addPending(p)
 		w.mu.Unlock()
 		typ := pubsub.CreatedEvent
 		if ev.Type == api.EventPermissionReviewed {
@@ -308,9 +310,9 @@ func (w *Workspace) apply(ctx context.Context, ev api.Event) []tea.Msg {
 			return nil
 		}
 		w.mu.Lock()
-		if w.pending != nil && w.pending.ToolCallID == r.ToolCallID {
-			w.pending = nil
-		}
+		w.pending = slices.DeleteFunc(w.pending, func(p permission.PendingPermission) bool {
+			return (r.RequestID != "" && p.ID == r.RequestID) || p.ToolCallID == r.ToolCallID
+		})
 		w.mu.Unlock()
 		return []tea.Msg{pubsub.Event[permission.PermissionNotification]{Type: pubsub.CreatedEvent, Payload: permission.PermissionNotification{
 			ToolCallID: r.ToolCallID, RequestID: r.RequestID, Reason: r.Reason,
@@ -385,8 +387,14 @@ func (w *Workspace) applySnapshot(ev api.Event) {
 		if s.Modes != nil {
 			w.modes = *s.Modes
 		}
-		if scope == api.ScopeGlobal && s.PendingPermission == nil {
+		if scope == api.ScopeGlobal {
 			w.pending = nil
+			if s.PendingPermission != nil {
+				w.addPending(*s.PendingPermission)
+			}
+			for _, p := range s.PendingPermissions {
+				w.addPending(p)
+			}
 		}
 		if s.Queue != nil {
 			w.queues[s.Queue.SessionID] = *s.Queue
@@ -402,6 +410,18 @@ func (w *Workspace) applySnapshot(ev api.Event) {
 		}
 	}
 	w.forgetAckedSteers()
+}
+
+// addPending records a waiting prompt, in place if it is already known.
+// The caller holds w.mu.
+func (w *Workspace) addPending(p api.PermissionRequest) {
+	pending := permission.PendingPermission{ID: p.ID, SessionID: p.SessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName}
+	i := slices.IndexFunc(w.pending, func(q permission.PendingPermission) bool { return q.ID == p.ID })
+	if i < 0 {
+		w.pending = append(w.pending, pending)
+		return
+	}
+	w.pending[i] = pending
 }
 
 // applyMessage turns message events into the full-message updates the TUI
