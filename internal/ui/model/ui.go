@@ -5182,8 +5182,7 @@ func (m *UI) sendInput(content string, input agent.QueuedInput) tea.Cmd {
 	cmds = append(cmds, m.trackSend(func() tea.Msg {
 		err := ws.AgentRun(context.Background(), sessionID, content, input)
 		if err != nil {
-			isCancelErr := errors.Is(err, context.Canceled)
-			if isCancelErr {
+			if errors.Is(err, context.Canceled) || errors.Is(err, workspace.ErrRestarting) {
 				return nil
 			}
 			return util.InfoMsg{
