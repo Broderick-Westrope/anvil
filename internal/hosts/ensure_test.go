@@ -168,3 +168,51 @@ func TestEnsureWithoutAStarterAndNoHostFails(t *testing.T) {
 	require.ErrorIs(t, err, hosts.ErrNoHost)
 	require.False(t, hosts.Running(runDir, "k"))
 }
+
+func TestEnsureRefusesADirectoryThatIsGone(t *testing.T) {
+	t.Parallel()
+	gone := filepath.Join(t.TempDir(), "wt")
+
+	_, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{
+		RunDir: t.TempDir(), Key: "k", Dir: gone, Timeout: time.Second,
+		Start: func() (hosts.Started, error) {
+			t.Error("Ensure started a host for a gone directory")
+			return hosts.Started{}, errors.New("unexpected start")
+		},
+	})
+
+	require.ErrorIs(t, err, hosts.ErrDirGone)
+	require.ErrorContains(t, err, gone)
+}
+
+func TestEnsureRefusesAHostWhoseDirectoryWasReplaced(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	dir := t.TempDir()
+	release, err := hosts.Claim(runDir, "k")
+	require.NoError(t, err)
+	defer release()
+	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "k", Socket: "/sock", State: api.HostReady, DirID: "1:2"}))
+
+	_, err = hosts.Ensure(context.Background(), hosts.EnsureOptions{RunDir: runDir, Key: "k", Dir: dir, Timeout: time.Second})
+
+	require.ErrorIs(t, err, hosts.ErrDirGone)
+	require.ErrorContains(t, err, "stopping")
+}
+
+func TestEnsureAttachesToAHostOfTheSameDirectory(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	dir := t.TempDir()
+	id, err := hosts.DirID(dir)
+	require.NoError(t, err)
+	release, err := hosts.Claim(runDir, "k")
+	require.NoError(t, err)
+	defer release()
+	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "k", Socket: "/sock", State: api.HostReady, DirID: id}))
+
+	ep, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{RunDir: runDir, Key: "k", Dir: dir, Timeout: time.Second})
+
+	require.NoError(t, err)
+	require.Equal(t, "/sock", ep.Socket)
+}

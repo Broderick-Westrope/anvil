@@ -143,6 +143,7 @@ func ensureHost(ctx context.Context, spawn hostSpawn) (api.Endpoint, error) {
 	ep, err := hosts.Ensure(ctx, hosts.EnsureOptions{
 		RunDir:  runDir,
 		Key:     key,
+		Dir:     spawn.dir,
 		Timeout: hostStartTimeout,
 		Start: func() (hosts.Started, error) {
 			return startHost(spawn, filepath.Join(runDir, key+".start.log"))

@@ -233,3 +233,25 @@ func TestHostsEnsureChiefWithoutATerminalStartsNoHost(t *testing.T) {
 	require.EqualError(t, err, "no chief host runs; run anvil --chief from a terminal to start one")
 	require.False(t, hosts.Running(apiserver.RunDir(config.GlobalDataDir()), hosts.ChiefKey))
 }
+
+func TestHostsEnsureSaysWhenTheDirectoryIsGone(t *testing.T) {
+	skipWithoutHosts(t)
+	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
+	gone := hostDirOf(t, t.TempDir()) + "/wt"
+
+	_, err := runHostsCommand(t, hostsEnsureCmd, "--cwd", gone)
+
+	require.ErrorIs(t, err, hosts.ErrDirGone)
+	require.ErrorContains(t, err, gone)
+}
+
+func TestHostsEnsureRefusesAHostWhoseDirectoryWasReplaced(t *testing.T) {
+	skipWithoutHosts(t)
+	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
+	dir := hostDirOf(t, t.TempDir())
+	readyHost(t, api.Endpoint{Key: plainHostKey(t, dir), PID: 42, Socket: "/s", WorkingDir: dir, DirID: "1:2"})
+
+	_, err := runHostsCommand(t, hostsEnsureCmd, "--cwd", dir)
+
+	require.ErrorIs(t, err, hosts.ErrDirGone)
+}

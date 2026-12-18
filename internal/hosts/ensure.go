@@ -37,6 +37,10 @@ type Started struct {
 type EnsureOptions struct {
 	RunDir  string
 	Key     string
+	// Dir, when set, is the host's directory: Ensure fails with
+	// ErrDirGone when it doesn't exist, or isn't the directory a running
+	// host started in.
+	Dir     string
 	Timeout time.Duration
 	// Verify, when set, vets a host this call didn't start before Ensure
 	// returns it or waits for it, and an error ends Ensure at once. ready
@@ -53,6 +57,11 @@ type EnsureOptions struct {
 // one when no host holds its lock, or failing with ErrNoHost when
 // opts.Start is nil.
 func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
+	if opts.Dir != "" {
+		if err := CheckDir(opts.Dir, ""); err != nil {
+			return api.Endpoint{}, err
+		}
+	}
 	if ep, ok := ready(opts); ok {
 		if err := verify(opts, ep, true); err != nil {
 			return api.Endpoint{}, err
@@ -95,6 +104,11 @@ func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
 }
 
 func verify(opts EnsureOptions, ep api.Endpoint, ready bool) error {
+	if opts.Dir != "" && ep.DirID != "" {
+		if err := CheckDir(opts.Dir, ep.DirID); err != nil {
+			return fmt.Errorf("%w since its host started; that host is stopping, so try again in a minute", err)
+		}
+	}
 	if opts.Verify == nil {
 		return nil
 	}

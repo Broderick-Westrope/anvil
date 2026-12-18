@@ -190,6 +190,7 @@ func reachHost(ctx context.Context, spawn hostSpawn, mayStart bool) (api.Endpoin
 	ep, err := hosts.Ensure(ctx, hosts.EnsureOptions{
 		RunDir:  apiserver.RunDir(config.GlobalDataDir()),
 		Key:     hosts.Key(spawn.executable, spawn.dataDir, spawn.dir),
+		Dir:     spawn.dir,
 		Timeout: hostStartTimeout,
 	})
 	if errors.Is(err, hosts.ErrNoHost) {
