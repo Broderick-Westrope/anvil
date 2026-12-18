@@ -1,0 +1,142 @@
+package cmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
+	"github.com/charmbracelet/x/term"
+	"github.com/spf13/cobra"
+)
+
+var hostsCmd = &cobra.Command{
+	Use:   "hosts",
+	Short: "List the running Anvil hosts",
+	Long: `List the headless hosts that run each directory's sessions: one per
+directory per executable, started by a bare anvil when ANVIL_HOSTS=1.`,
+	Args: cobra.NoArgs,
+}
+
+var hostsEnsureCmd = &cobra.Command{
+	Use:   "ensure",
+	Short: "Print the endpoint of the host for a directory or session, starting it when needed",
+	Long: `Print the endpoint JSON of the host for the current directory (or --cwd), or
+of the host running --session. Only a caller with a terminal starts a host,
+so a host never inherits an editor's or an agent's environment; any other
+caller gets a running host or an error.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		runDir := apiserver.RunDir(config.GlobalDataDir())
+		dir, _ := cmd.Flags().GetString("cwd")
+		if sessionID, _ := cmd.Flags().GetString("session"); sessionID != "" {
+			if ep, ok := hostHoldingSession(runDir, sessionID); ok {
+				return printJSON(cmd.OutOrStdout(), ep)
+			}
+			sess, err := resolveThereSession(cmd.Context(), sessionID, false)
+			if err != nil {
+				return err
+			}
+			if ep, ok := hostHoldingSession(runDir, sess.ID); ok {
+				return printJSON(cmd.OutOrStdout(), ep)
+			}
+			if _, err := os.Stat(sess.WorkingDir); err != nil {
+				return fmt.Errorf("session %s's directory is gone: %s", sess.ID, sess.WorkingDir)
+			}
+			dir = sess.WorkingDir
+		}
+		spawn, err := plainHostSpawn(cmd, dir)
+		if err != nil {
+			return err
+		}
+		ep, err := reachHost(cmd.Context(), spawn, mayStartHost(cmd))
+		if err != nil {
+			return err
+		}
+		return printJSON(cmd.OutOrStdout(), ep)
+	},
+}
+
+func init() {
+	hostsEnsureCmd.Flags().String("session", "", "Session ID or hash prefix whose host to print")
+	hostsCmd.AddCommand(hostsEnsureCmd)
+}
+
+// hostHoldingSession returns the running host whose endpoint lists
+// sessionID among the sessions it has live state for.
+func hostHoldingSession(runDir, sessionID string) (api.Endpoint, bool) {
+	running, err := hosts.List(runDir)
+	if err != nil {
+		return api.Endpoint{}, false
+	}
+	for _, ep := range running {
+		if slices.Contains(ep.SessionIDs, sessionID) {
+			return ep, true
+		}
+	}
+	return api.Endpoint{}, false
+}
+
+// plainHostSpawn is how to start the plain host for dir, or for the
+// current directory when dir is empty.
+func plainHostSpawn(cmd *cobra.Command, dir string) (hostSpawn, error) {
+	exe, err := hostExecutable()
+	if err != nil {
+		return hostSpawn{}, err
+	}
+	if dir == "" {
+		if dir, err = os.Getwd(); err != nil {
+			return hostSpawn{}, fmt.Errorf("find the current directory: %w", err)
+		}
+	}
+	if dir, err = hostDir(dir); err != nil {
+		return hostSpawn{}, err
+	}
+	debug, _ := cmd.Flags().GetBool("debug")
+	return hostSpawn{executable: exe, dir: dir, dataDir: absDataDir(cmd), debug: debug, environ: os.Environ()}, nil
+}
+
+// reachHost returns the endpoint of spawn's host, starting it only when
+// mayStart.
+func reachHost(ctx context.Context, spawn hostSpawn, mayStart bool) (api.Endpoint, error) {
+	if mayStart {
+		return ensureHost(ctx, spawn)
+	}
+	ep, err := hosts.Ensure(ctx, hosts.EnsureOptions{
+		RunDir:  apiserver.RunDir(config.GlobalDataDir()),
+		Key:     hosts.Key(spawn.executable, spawn.dataDir, spawn.dir),
+		Timeout: hostStartTimeout,
+	})
+	if errors.Is(err, hosts.ErrNoHost) {
+		return api.Endpoint{}, fmt.Errorf("no Anvil host runs for %s; run anvil there from a terminal to start one", spawn.dir)
+	}
+	if err != nil {
+		return api.Endpoint{}, fmt.Errorf("reach the Anvil host for %s: %w", spawn.dir, err)
+	}
+	return ep, nil
+}
+
+// mayStartHost reports whether the caller has a terminal, so a host it
+// starts takes a shell's environment rather than an editor's or an
+// agent's. A command whose streams aren't this process's never starts one.
+func mayStartHost(cmd *cobra.Command) bool {
+	in, inFile := cmd.InOrStdin().(*os.File)
+	out, outFile := cmd.OutOrStdout().(*os.File)
+	if !inFile && !outFile {
+		return false
+	}
+	if (inFile && term.IsTerminal(in.Fd())) || (outFile && term.IsTerminal(out.Fd())) {
+		return true
+	}
+	tty, err := os.Open("/dev/tty")
+	if err != nil {
+		return false
+	}
+	_ = tty.Close()
+	return true
+}

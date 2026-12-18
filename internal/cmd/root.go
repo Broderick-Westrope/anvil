@@ -57,6 +57,7 @@ func init() {
 		attachCmd,
 		reviewCmd,
 		serveCmd,
+		hostsCmd,
 		mcpCmd,
 		permissionsCmd,
 		preflightCmd,
