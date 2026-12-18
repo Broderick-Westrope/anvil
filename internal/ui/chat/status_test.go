@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
 	"github.com/stretchr/testify/require"
 )
@@ -50,4 +51,16 @@ func TestStatus_ResultAware(t *testing.T) {
 		item.SetStatus(ToolStatusAwaitingPermission)
 		require.Equal(t, ToolStatusAwaitingPermission, item.Status())
 	})
+}
+
+func TestACallWaitingForARestartSaysSo(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+	item := NewToolMessageItem(&sty, "msg", message.ToolCall{ID: "tc", Name: "bash", Input: `{"command":"make"}`, Finished: true}, nil, false, ToolItemOptions{})
+
+	item.(Compactable).SetCompact(false)
+	item.SetStatus(ToolStatusWaitingForRestart)
+
+	require.Equal(t, ToolStatusWaitingForRestart, item.Status())
+	require.Contains(t, ansi.Strip(item.Render(100)), "Waiting for restart...")
 }

@@ -56,6 +56,9 @@ const (
 	ToolStatusSuccess
 	ToolStatusError
 	ToolStatusCanceled
+	// ToolStatusWaitingForRestart is a call a restart deferred, which runs
+	// once Anvil is back.
+	ToolStatusWaitingForRestart
 )
 
 // ToolMessageItem represents a tool call message in the chat UI.
@@ -786,6 +789,8 @@ func toolEarlyStateContent(sty *styles.Styles, opts *ToolRenderOpts, width int) 
 		msg = sty.Tool.StateCancelled.Render("Canceled.")
 	case ToolStatusAwaitingPermission:
 		msg = sty.Tool.StateWaiting.Render("Requesting permission...")
+	case ToolStatusWaitingForRestart:
+		msg = sty.Tool.StateWaiting.Render("Waiting for restart...")
 	case ToolStatusRunning:
 		msg = sty.Tool.StateWaiting.Render("Waiting for tool response...")
 	default:

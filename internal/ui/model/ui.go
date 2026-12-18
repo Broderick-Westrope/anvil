@@ -5936,8 +5936,11 @@ func (m *UI) handlePermissionNotification(notification permission.PermissionNoti
 	// Update the root and every drill-in chat, not just the visible one:
 	// a subagent's tool may sit under a thinking or tool drill-in.
 	status := chat.ToolStatusAwaitingPermission
-	if notification.Granted {
+	switch {
+	case notification.Granted:
 		status = chat.ToolStatusRunning
+	case notification.Deferred:
+		status = chat.ToolStatusWaitingForRestart
 	}
 	for _, item := range m.toolItemsByCallID(notification.ToolCallID) {
 		item.SetStatus(status)
