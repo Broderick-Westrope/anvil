@@ -289,7 +289,7 @@ Each type is listed once, with its class. Unknown types are skipped by clients.
 | `queue.changed` | state | session | spike |
 | `queue.item_dropped {turn_id, reason}` | ordered | session | spike; `reason` adds `shutdown`, never for carried queues |
 | `permission.requested`, `permission.resolved` | ordered | global, session | spike; `resolved` gains the request ID, the winning client and `outcome` (`granted`, `denied`, `deferred` when a restart withdraws the prompt), which replaces the spike's `granted` and `denied` booleans |
-| `permission.reviewed` | state | global, session | spike |
+| `permission.reviewed` | state | global, session | spike; also carries a prompt readdressed when who views its session tree changes. A client opens a prompt that becomes addressed to it, and closes one that stops being addressed to it |
 | `modes.changed`, `instance.changed` | state | global | `instance.changed` is new |
 | `subagent_call.changed` | state | session (parent) | spike, now the full `subagent_call` entity |
 | `background_task.changed` | state | global | new, one entity per key |
@@ -301,7 +301,7 @@ Each type is listed once, with its class. Unknown types are skipped by clients.
 | `mcp.changed`, `lsp.changed`, `skills.changed` | state | project | spike |
 | `commands.changed`, `config.changed` | state | project | new |
 | `mcp_auth.progress {name, stage}` (key `mcp_auth:<name>`) | state | project | new; no URL, since agents may read the stream |
-| `notification` | ordered | global | spike; clients of the contract ignore `run_failed` for a turn they saw finish. Gains `audience`, as the `permission` entity's, so two windows don't both notify |
+| `notification` | ordered | global | spike; clients of the contract ignore `run_failed` for a turn they saw finish. Gains `audience`, as the `permission` entity's, so two windows don't both notify, and type `permission_waiting` (`detail` the tool) for a prompt nobody has viewed for 30 seconds, sent to every client |
 
 `turn_id` is opaque: clients compare it for equality and never parse it, so an epoch-qualified form after a restart changes nothing a client may rely on.
 
