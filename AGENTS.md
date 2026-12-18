@@ -20,6 +20,10 @@
 - Every code path that reads an LSP client must call `Manager.Touch(name)`, or idle reaping stops an active client.
 - People run many Anvil instances at once, so per-instance memory multiplies; share it by the cheapest mechanism that meets a measured need (`docs/adr/0005-cross-instance-sharing.md`).
 - Never test against the user's default Herdr session; the isolated-session recipe is in `plans/completed/design-2026-10-08-herdr-integration.md`.
+- Never test against the user's real hosts: anything that can start or reach a host runs with a sandbox `ANVIL_GLOBAL_DATA` (`scripts/tui-test.sh --hosts`). Hosts are on by default, so a test of standalone behaviour passes `--standalone` or sets `ANVIL_STANDALONE=1`.
+- A host is one `anvil serve` per (executable, data dir, directory), plus one chief host whose host lock is the chief lease. Only a held host lock (`hosts.Running`) proves a host exists, never its endpoint file or pid (`docs/adr/0014-hosts.md`).
+- Endpoint files are written only by `Server.ListenHost`'s rewrite loop (state through `Listening.SetState`); a write from anywhere else is overwritten by the next rewrite.
+- A host stops or restarts only through the restart drain, which leaves resume markers and carried prompts for the next host of its directory, and a restart passes its host lock across the exec; releasing and retaking the lock lets a client start a second host in the gap.
 - When you change the branch-summary prompt or its serialisation, run the live eval: `ANVIL_BRANCH_SUMMARY_EVAL=1 go test ./internal/agent -run TestBranchSummaryEval -v`.
 - Secret masking stops accidental echoes, not an agent set on leaking (encodings and splits get past it).
 - A secrets detector knows real credentials, so tests pass `newSecretsDetector` a fixed environ, isolate `HOME` and config, and never print a detector.
