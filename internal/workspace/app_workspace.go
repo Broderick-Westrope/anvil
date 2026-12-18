@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -930,3 +931,14 @@ func (w *AppWorkspace) ReloadsHost() bool { return false }
 
 // HostReload fails with ErrReloadsItself.
 func (w *AppWorkspace) HostReload(context.Context) error { return ErrReloadsItself }
+
+// AgentDrain implements Workspace.
+func (w *AppWorkspace) AgentDrain(ctx context.Context) (func(), error) {
+	err := w.app.Drain(ctx, agent.DefaultDrainDeadline, agent.DrainOptions{})
+	resume := sync.OnceFunc(func() {
+		if err := w.app.ResumeAfterRestart(context.Background()); err != nil {
+			slog.Error("Failed to resume after an abandoned reload", "error", err)
+		}
+	})
+	return resume, err
+}

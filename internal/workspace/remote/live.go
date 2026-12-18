@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -432,4 +433,10 @@ func (w *Workspace) HostReload(ctx context.Context) error {
 	defer cancel()
 	_, err := w.c.Call(ctx, "instance.reload", map[string]any{"confirmed": true}, nil)
 	return err
+}
+
+// AgentDrain refuses: an attached window restarts its host with
+// HostReload, and the host drains itself.
+func (w *Workspace) AgentDrain(context.Context) (func(), error) {
+	return func() {}, errors.New("an attached window restarts its host rather than draining")
 }

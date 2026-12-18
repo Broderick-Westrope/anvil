@@ -178,6 +178,11 @@ type Workspace interface {
 	// interrupts the running ones and waits until ctx ends for them to
 	// record it. reopen admits background calls again.
 	AgentInterruptBackgroundTasks(ctx context.Context) (reopen func())
+	// AgentDrain readies this process for a restart as a host's drain does:
+	// it stops admitting work, kills shell jobs, stops turns after their
+	// step and carries the queue, for the process the reload execs to
+	// resume. resume resumes them here instead, for a reload that gives up.
+	AgentDrain(ctx context.Context) (resume func(), err error)
 	// ReloadsHost reports whether /reload-instance restarts the instance
 	// this workspace is attached to, through HostReload, rather than this
 	// process reloading itself.
