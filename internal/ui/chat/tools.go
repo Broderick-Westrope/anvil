@@ -487,13 +487,11 @@ func (t *baseToolMessageItem) renderContent(width int) (string, int, int) {
 			Duration:         t.timerDuration(now),
 		})
 
-		// Prepend hook indicator if hooks ran for this tool call. A
-		// caller that drops the header's line (the drill-in) draws them
-		// itself, since they'd sit above the header here.
+		// End the header with a marker if hooks ran for this tool call.
+		// The drill-in (one-line header) lists the hooks in full instead.
 		if t.result != nil && !t.oneLineHeader {
-			if hookLine := toolOutputHookIndicator(t.sty, t.result.Metadata, toolItemWidth, false); hookLine != "" {
-				content = hookLine + "\n\n" + content
-			}
+			marker := renderHookMarker(t.sty, HookOutcomesOf(t.result.Metadata))
+			content = withHookMarker(content, marker, toolItemWidth)
 		}
 
 		height = lipgloss.Height(content)
@@ -1126,6 +1124,7 @@ func toolOutputHookIndicator(sty *styles.Styles, metadata string, width int, noT
 	if len(h.Hooks) == 0 {
 		return ""
 	}
+	h.Hooks = hookInfos(metadata)
 
 	// Sanitize names (replace newlines with ¶) and matchers, and compute
 	// max widths for the name, matcher, and detail columns so they align.
@@ -1166,6 +1165,9 @@ func toolOutputHookIndicator(sty *styles.Styles, metadata string, width int, noT
 		}
 		line := renderHookLine(sty, hi, name, matchers[i], details[i], maxNameWidth, maxMatcherWidth)
 		lines = append(lines, fitHookLine(line, details[i], width, noTruncate))
+		if noTruncate && hi.Context != "" {
+			lines = append(lines, indentLines(lipgloss.Wrap(sty.Tool.HookDetail.Render(hi.Context), max(1, width-stackIndent), ""), stackIndent, stackIndent))
+		}
 	}
 	return strings.Join(lines, "\n")
 }
@@ -1262,6 +1264,10 @@ func renderHookLine(sty *styles.Styles, hi hooks.HookInfo, rawName, rawMatcher, 
 
 	labelStyle := sty.Tool.HookLabel
 	arrowStyle := sty.Tool.HookArrow
+	if hi.Skipped {
+		labelStyle = sty.Tool.HookSkipped
+		arrowStyle = sty.Tool.HookSkipped
+	}
 	if hi.Decision == "deny" {
 		labelStyle = sty.Tool.HookDeniedLabel
 		arrowStyle = sty.Tool.HookDeniedLabel
@@ -1283,14 +1289,27 @@ func hookDetail(sty *styles.Styles, hi hooks.HookInfo) string {
 	const (
 		okMessage      = "OK"
 		denialMessage  = "Denied"
+		haltMessage    = "Halted"
 		rewroteMessage = "Rewrote Output"
+		skippedMessage = "Skipped"
+		failedMessage  = "Failed"
 	)
+	if hi.Skipped {
+		return sty.Tool.HookSkipped.Render(skippedMessage)
+	}
+	if hi.Error != "" {
+		return sty.Tool.HookWarn.Render(failedMessage) + " " + sty.Tool.HookDetail.Render(oneLineSpace.Replace(hi.Error))
+	}
 	switch hi.Decision {
 	case "deny":
-		if hi.Reason != "" {
-			return sty.Tool.HookDenied.Render(denialMessage) + " " + sty.Tool.HookDeniedReason.Render(oneLineSpace.Replace(hi.Reason))
+		label := denialMessage
+		if hi.Halt {
+			label = haltMessage
 		}
-		return sty.Tool.HookDenied.Render(denialMessage)
+		if hi.Reason != "" {
+			return sty.Tool.HookDenied.Render(label) + " " + sty.Tool.HookDeniedReason.Render(oneLineSpace.Replace(hi.Reason))
+		}
+		return sty.Tool.HookDenied.Render(label)
 	case "allow":
 		result := sty.Tool.HookOK.Render(okMessage)
 		if hi.InputRewrite {

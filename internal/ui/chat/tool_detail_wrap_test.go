@@ -627,8 +627,8 @@ func TestToolDetailOutputKeepsHookLines(t *testing.T) {
 	require.NotEqual(t, byte(' '), lines[1][col], "the reason wraps no further in than where the detail starts: %q", lines[1])
 
 	header := strings.Split(ansi.Strip(source.Render(60)), "\n")
-	require.True(t, strings.HasPrefix(strings.TrimSpace(header[0]), "Hook "), "the chat still shows the hooks above the header: %q", header[0])
-	require.True(t, strings.HasSuffix(strings.TrimRight(header[0], " "), "…"), "the chat cuts the reason to one line: %q", header[0])
+	require.NotContains(t, header[0], "Hook ", "the chat shows a marker, not hook lines: %q", header[0])
+	require.True(t, strings.HasSuffix(strings.TrimRight(header[0], " "), HookExecutedIcon), "the chat's header ends with the hook marker: %q", header[0])
 }
 
 // A hook's detail wraps beside its name while that leaves room to read it,

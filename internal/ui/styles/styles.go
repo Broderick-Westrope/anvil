@@ -399,6 +399,9 @@ type Styles struct {
 		HookDeniedLabel  lipgloss.Style // "Hook" label when denied
 		HookDeniedReason lipgloss.Style // Denied reason text
 		HookRewrote      lipgloss.Style // "Rewrote Input" indicator
+		HookExecuted     lipgloss.Style // Tool row marker for a hook that ran
+		HookSkipped      lipgloss.Style // Tool row marker for a hook that skipped
+		HookWarn         lipgloss.Style // Marker and detail for a rewrite or a failure
 
 		// Action verb colors for tool-call headers.
 		ActionCreate  lipgloss.Style // Constructive actions (e.g. "Add", "Create")
