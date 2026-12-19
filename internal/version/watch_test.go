@@ -3,6 +3,7 @@ package version
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -51,6 +52,9 @@ func TestAFileWatchHashesAReplacedFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(replacement, []byte("build two"), 0o700))
 	require.NoError(t, os.Chtimes(replacement, info.ModTime(), info.ModTime()))
 	require.NoError(t, os.Rename(replacement, path))
+	// A filesystem with coarse change times can give the replacement the
+	// same one, so only the file's identity tells them apart.
+	w.lastC = changeTime(path)
 	second, err := w.BuildID()
 
 	require.NoError(t, err)
@@ -72,6 +76,29 @@ func TestAFileWatchHashesAFileRewrittenInPlace(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NotEqual(t, first, second)
+}
+
+func TestAFileWatchHashesAFileRewrittenInPlaceWithItsSizeAndTime(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reports no change time")
+	}
+	path := filepath.Join(t.TempDir(), "anvil")
+	require.NoError(t, os.WriteFile(path, []byte("build one"), 0o700))
+	w, hashes := countingWatch(t, path)
+	first, err := w.BuildID()
+	require.NoError(t, err)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+
+	time.Sleep(10 * time.Millisecond)
+	require.NoError(t, os.WriteFile(path, []byte("build two"), 0o700))
+	require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
+	second, err := w.BuildID()
+
+	require.NoError(t, err)
+	require.NotEqual(t, first, second)
+	require.Equal(t, 2, *hashes)
 }
 
 func TestAFileWatchOfAMissingFileFails(t *testing.T) {

@@ -11,7 +11,6 @@ type FileWatch struct {
 	last   os.FileInfo
 	lastC  int64
 	lastID string
-	hashed bool
 }
 
 func NewFileWatch(path string) *FileWatch {
@@ -24,7 +23,7 @@ func (w *FileWatch) BuildID() (string, error) {
 		return "", fmt.Errorf("read build ID: %w", err)
 	}
 	ctime := changeTime(w.path)
-	if w.hashed && os.SameFile(w.last, info) && info.Size() == w.last.Size() &&
+	if os.SameFile(w.last, info) && info.Size() == w.last.Size() &&
 		info.ModTime().Equal(w.last.ModTime()) && ctime == w.lastC {
 		return w.lastID, nil
 	}
@@ -32,6 +31,6 @@ func (w *FileWatch) BuildID() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	w.last, w.lastC, w.lastID, w.hashed = info, ctime, id, true
+	w.last, w.lastC, w.lastID = info, ctime, id
 	return id, nil
 }
