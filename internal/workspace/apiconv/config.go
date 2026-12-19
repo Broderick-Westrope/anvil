@@ -88,6 +88,7 @@ func options(o *config.Options) api.ConfigOptions {
 		out.TUI = api.ConfigTUI{
 			CompactMode: t.CompactMode, DiffMode: t.DiffMode, Transparent: t.Transparent, Mouse: t.Mouse,
 			Diagrams: t.Diagrams, CompletionsMaxDepth: t.Completions.MaxDepth, CompletionsMaxItems: t.Completions.MaxItems,
+			ExpandActions: t.ExpandActions,
 		}
 	}
 	return out
@@ -169,7 +170,7 @@ func fromOptions(o api.ConfigOptions) *config.Options {
 	return &config.Options{
 		TUI: &config.TUIOptions{
 			CompactMode: o.TUI.CompactMode, DiffMode: o.TUI.DiffMode, Transparent: o.TUI.Transparent,
-			Mouse: o.TUI.Mouse, Diagrams: o.TUI.Diagrams,
+			Mouse: o.TUI.Mouse, Diagrams: o.TUI.Diagrams, ExpandActions: o.TUI.ExpandActions,
 			Completions: config.Completions{MaxDepth: o.TUI.CompletionsMaxDepth, MaxItems: o.TUI.CompletionsMaxItems},
 		},
 		Progress: o.Progress, DisableNotifications: o.DisableNotifications,

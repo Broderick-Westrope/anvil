@@ -138,6 +138,10 @@ func TestRestartRequired(t *testing.T) {
 			want:   []string{"options.tui"},
 		},
 		{
+			name:   "expand actions is read live",
+			mutate: func(c *Config) { c.Options.TUI.ExpandActions = true },
+		},
+		{
 			name:   "diagrams turned off",
 			mutate: func(c *Config) { no := false; c.Options.TUI.Diagrams = &no },
 			want:   []string{"options.tui"},

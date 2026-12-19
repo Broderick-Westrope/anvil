@@ -100,6 +100,18 @@ func TestAConfigWriteReplacesTheConfigWithItsResult(t *testing.T) {
 	require.Equal(t, []map[string]any{{"scope": "global", "key": "options.tui.compact_mode", "value": true}}, f.callsTo("config.set"))
 }
 
+func TestSetExpandActionsWritesItsKey(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.result("config.get", api.Config{})
+	f.result("config.set", api.ConfigWriteResult{})
+	w := attach(t, f)
+
+	require.NoError(t, w.SetExpandActions(config.ScopeGlobal, true))
+
+	require.Equal(t, []map[string]any{{"scope": "global", "key": "options.tui.expand_actions", "value": true}}, f.callsTo("config.set"))
+}
+
 func TestAFailedConfigWriteKeepsTheConfig(t *testing.T) {
 	t.Parallel()
 	f := newFakeServer(t)

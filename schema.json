@@ -1125,6 +1125,11 @@
           "type": "boolean",
           "description": "When a reply's Mermaid diagrams don't render, ask the model for one more turn to fix them. Needs diagrams on",
           "default": true
+        },
+        "expand_actions": {
+          "type": "boolean",
+          "description": "Show every turn's actions expanded instead of folding them under the reply",
+          "default": false
         }
       },
       "additionalProperties": false,

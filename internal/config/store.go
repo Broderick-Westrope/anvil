@@ -685,6 +685,20 @@ func (s *ConfigStore) SetLastPermissionTriage(t time.Time) error {
 	})
 }
 
+// SetExpandActions sets whether every turn shows its actions expanded and
+// persists it. The UI applies the change live, so it is recorded as
+// applied.
+func (s *ConfigStore) SetExpandActions(scope Scope, enabled bool) error {
+	if err := s.update(scope, func(c *Config) map[string]any {
+		c.ensureTUI().ExpandActions = enabled
+		return map[string]any{"options.tui.expand_actions": enabled}
+	}); err != nil {
+		return err
+	}
+	s.markAppliedLive(func(c *Config) { c.ensureTUI().ExpandActions = enabled })
+	return nil
+}
+
 // SetCompactMode sets the compact mode setting and persists it.
 // The UI applies the change live, so it is recorded as applied.
 func (s *ConfigStore) SetCompactMode(scope Scope, enabled bool) error {
