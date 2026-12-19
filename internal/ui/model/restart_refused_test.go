@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -123,4 +124,80 @@ func TestAPromptARestartRefusedIsSentOnceAReexecReattaches(t *testing.T) {
 
 	require.Equal(t, []string{"rendered later"}, f.ws.runs)
 	require.Equal(t, []agent.QueuedInput{{Text: "kept parked"}}, f.u.queue.Parked("sess-1"))
+}
+
+func TestAReexecAcksItsHandoffOnlyOnceItsResendsAreTaken(t *testing.T) {
+	t.Parallel()
+	f := newUIFixture(t)
+	acks := 0
+	f.u.SetReloadHandoff("", map[string][]reload.ParkedItem{"sess-1": {
+		{Text: "one", Held: true, Sent: "rendered one"},
+		{Text: "two", Held: true, Sent: "rendered two"},
+	}}, "Reloaded", func() { acks++ })
+
+	cmd := f.u.applyReloadHandoff()
+	require.Zero(t, acks, "nothing is acked before the resends start")
+	f.settleSends(cmd)
+
+	require.Equal(t, []string{"rendered one", "rendered two"}, f.ws.runs)
+	require.Equal(t, 1, acks)
+	require.Empty(t, f.u.queue.Parked("sess-1"))
+}
+
+func TestAResendBeforeItsHandoffIsAckedStaysParked(t *testing.T) {
+	t.Parallel()
+	f := newUIFixture(t)
+	acks := 0
+	f.u.SetReloadHandoff("", map[string][]reload.ParkedItem{"sess-1": {
+		{Text: "later", Held: true, Sent: "rendered later"},
+	}}, "Reloaded", func() { acks++ })
+
+	cmdMsgs(f.u.applyReloadHandoff())
+
+	require.Zero(t, acks, "the resend's outcome hasn't come back yet")
+	require.Equal(t, []agent.QueuedInput{{Text: "later"}}, f.u.queue.Parked("sess-1"))
+}
+
+func TestAResendThatFailsStaysParkedOnceTheHandoffIsAcked(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		err error
+	}{
+		"refused by another restart": {err: workspace.ErrRestartRefused},
+		"failed":                     {err: errors.New("boom")},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newUIFixture(t)
+			f.ws.runErr = tc.err
+			acks := 0
+			f.u.SetReloadHandoff("", map[string][]reload.ParkedItem{"sess-1": {
+				{Text: "later", Held: true, Sent: "rendered later"},
+			}}, "Reloaded", func() { acks++ })
+
+			f.settleSends(f.u.applyReloadHandoff())
+
+			require.Equal(t, 1, acks)
+			require.Equal(t, []agent.QueuedInput{{Text: "later"}}, f.u.queue.Parked("sess-1"))
+		})
+	}
+}
+
+func TestAResendARestartRefusesIsSentAgainOnceTheHostIsBack(t *testing.T) {
+	t.Parallel()
+	f := newUIFixture(t)
+	f.ws.runErr = workspace.ErrRestartRefused
+	f.u.SetReloadHandoff("", map[string][]reload.ParkedItem{"sess-1": {
+		{Text: "later", Held: true, Sent: "rendered later"},
+	}}, "Reloaded", nil)
+	f.settleSends(f.u.applyReloadHandoff())
+	f.ws.runErr = nil
+	f.ws.runs = nil
+
+	_, cmd := f.u.Update(HostRestartedMsg{})
+	f.settleSends(cmd)
+
+	require.Equal(t, []string{"rendered later"}, f.ws.runs)
+	require.Empty(t, f.u.queue.Parked("sess-1"))
 }

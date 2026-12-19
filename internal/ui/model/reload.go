@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/agent"
@@ -18,6 +19,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 	"github.com/Broderick-Westrope/anvil/internal/version"
+	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
 
 const (
@@ -120,8 +122,10 @@ func (m *UI) SetReloadHandoff(draft string, parked map[string][]reload.ParkedIte
 	m.reloadHandoff = &reloadHandoff{draft: draft, parked: parked, notice: notice, ack: ack}
 }
 
-// applyReloadHandoff restores a pending handoff. ack runs in a command,
-// after the draft is back in the editor, because it removes a file.
+// applyReloadHandoff restores a pending handoff and sends its held prompts
+// again. The ack removes the handoff file, so it runs in a command once
+// every held prompt has been admitted or parked again, and the file keeps
+// them until then.
 func (m *UI) applyReloadHandoff() tea.Cmd {
 	h := m.reloadHandoff
 	if h == nil {
@@ -132,7 +136,7 @@ func (m *UI) applyReloadHandoff() tea.Cmd {
 		m.textarea.SetValue(h.draft)
 		m.textarea.MoveToEnd()
 	}
-	var resends []tea.Cmd
+	var held []heldSend
 	if len(h.parked) > 0 {
 		parked := make(map[string][]agent.QueuedInput, len(h.parked))
 		for _, id := range slices.Sorted(maps.Keys(h.parked)) {
@@ -141,23 +145,86 @@ func (m *UI) applyReloadHandoff() tea.Cmd {
 				for _, a := range item.Attachments {
 					input.Attachments = append(input.Attachments, message.Attachment(a))
 				}
-				if item.Held {
-					resends = append(resends, m.trackSend(m.runSend(id, item.Sent, input)))
-					continue
-				}
 				parked[id] = append(parked[id], input)
+				if item.Held {
+					held = append(held, heldSend{sessionID: id, content: item.Sent, input: input})
+				}
 			}
 		}
 		m.queue.RestoreParked(parked)
+		m.queue.markHeld(held)
 	}
-	cmds := []tea.Cmd{util.ReportInfo(h.notice), tea.Sequence(resends...)}
-	if h.ack != nil {
-		cmds = append(cmds, func() tea.Msg {
-			h.ack()
-			return nil
-		})
+	cmds := []tea.Cmd{util.ReportInfo(h.notice)}
+	if len(held) == 0 {
+		return tea.Batch(append(cmds, ackHandoff(h.ack))...)
 	}
-	return tea.Batch(cmds...)
+	m.handoffAck = h.ack
+	m.handoffResends = len(held)
+	var resends []tea.Cmd
+	for _, hs := range held {
+		resends = append(resends, m.trackSend(m.resendCarried(hs)))
+	}
+	return tea.Batch(append(cmds, tea.Sequence(resends...))...)
+}
+
+func ackHandoff(ack func()) tea.Cmd {
+	if ack == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		ack()
+		return nil
+	}
+}
+
+// carriedResentMsg reports a carried held prompt's resend: admitted, with
+// rest waiting for the turn it started, or settled with result.
+type carriedResentMsg struct {
+	held   heldSend
+	rest   func() tea.Msg
+	result tea.Msg
+}
+
+// resendCarried sends a carried held prompt again and reports as soon as
+// the host admits it, so the next one goes without waiting for its turn.
+func (m *UI) resendCarried(h heldSend) func() tea.Msg {
+	admitted := make(chan struct{})
+	ctx := workspace.WithAdmitted(context.Background(), sync.OnceFunc(func() { close(admitted) }))
+	send := m.runSend(ctx, h.sessionID, h.content, h.input)
+	return func() tea.Msg {
+		result := make(chan tea.Msg, 1)
+		go func() { result <- send() }()
+		select {
+		case <-admitted:
+			return carriedResentMsg{held: h, rest: func() tea.Msg { return <-result }}
+		case msg := <-result:
+			return carriedResentMsg{held: h, result: msg}
+		}
+	}
+}
+
+// settleCarriedResend unparks a resend the host took and keeps one it
+// didn't parked, still held when a restart refused it, then acks the
+// handoff once the last resend has settled.
+func (m *UI) settleCarriedResend(msg carriedResentMsg) tea.Cmd {
+	var cmd tea.Cmd
+	switch result := msg.result.(type) {
+	case nil:
+		m.queue.releaseHeld(msg.held, true)
+		cmd = m.trackSend(msg.rest)
+	case restartRefusedMsg:
+		cmd = util.ReportInfo(restartRefusedNote)
+	default:
+		m.queue.releaseHeld(msg.held, false)
+		cmd = func() tea.Msg { return result }
+	}
+	m.handoffResends--
+	if m.handoffResends > 0 {
+		return cmd
+	}
+	ack := m.handoffAck
+	m.handoffAck = nil
+	return tea.Batch(cmd, ackHandoff(ack))
 }
 
 // trackSend counts fn as a pending send until it returns. Wrap only leaf
@@ -180,6 +247,8 @@ func (m *UI) handleSendDone(msg sendDoneMsg) tea.Cmd {
 	var cmd tea.Cmd
 	if send, ok := msg.inner.(sendMessageMsg); ok {
 		cmd = m.sendMessage(send.Content, send.Attachments...)
+	} else if resent, ok := msg.inner.(carriedResentMsg); ok {
+		cmd = m.settleCarriedResend(resent)
 	} else if inner := msg.inner; inner != nil {
 		cmd = func() tea.Msg { return inner }
 	}

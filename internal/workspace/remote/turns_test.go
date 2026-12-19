@@ -234,3 +234,24 @@ func TestARestartAbandonedInPlaceSaysTheHostIsBack(t *testing.T) {
 	settle(t, w)
 	require.Contains(t, drain(msgs), remote.HostRestarted{})
 }
+
+func TestAgentRunNotesAdmissionBeforeItsTurnFinishes(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	stream(t, w)
+	f.result("turn.submit", api.TurnTicket{TurnID: "t1", Disposition: "started"})
+	admitted := make(chan struct{})
+	ctx := workspace.WithAdmitted(t.Context(), func() { close(admitted) })
+	done := make(chan error, 1)
+	go func() { done <- w.AgentRun(ctx, "s1", "hi", agent.QueuedInput{}) }()
+
+	select {
+	case <-admitted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("AgentRun didn't note the admission")
+	}
+	require.Empty(t, done, "the turn is still running")
+	finishTurn(t, f, "t1")
+	require.NoError(t, runResult(t, done))
+}

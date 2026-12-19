@@ -35,6 +35,22 @@ var ErrRestarting = errors.New("anvil is restarting; the turn resumes after the 
 // and sends it again once Anvil is back.
 var ErrRestartRefused = errors.New("anvil is restarting; send the prompt again once it's back")
 
+type admittedKey struct{}
+
+// WithAdmitted returns ctx carrying fn, which a remote workspace's AgentRun
+// calls once the host admits the prompt, before the turn it starts ends. An
+// in-process AgentRun never calls it.
+func WithAdmitted(ctx context.Context, fn func()) context.Context {
+	return context.WithValue(ctx, admittedKey{}, fn)
+}
+
+// NoteAdmitted calls the function WithAdmitted put on ctx, if any.
+func NoteAdmitted(ctx context.Context) {
+	if fn, ok := ctx.Value(admittedKey{}).(func()); ok {
+		fn()
+	}
+}
+
 // ReloadReport is the outcome of [Workspace.ReloadConfigAndPlugins].
 type ReloadReport struct {
 	// ConfigErr is set when config could not be re-read; the previous

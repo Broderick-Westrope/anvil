@@ -269,6 +269,7 @@ func (w *Workspace) AgentRun(ctx context.Context, sessionID, prompt string, inpu
 		}
 		return err
 	}
+	workspace.NoteAdmitted(ctx)
 	if ticket.Disposition == "queued" {
 		return nil
 	}

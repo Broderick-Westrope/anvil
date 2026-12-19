@@ -406,7 +406,11 @@ type UI struct {
 	// reloadHandoff is restored on Init, and reloadRequest is set once
 	// the user confirms /reload-instance.
 	reloadHandoff *reloadHandoff
-	reloadRequest *ReloadRequest
+	// handoffAck acks the restored handoff once handoffResends, its held
+	// prompts' resends, have all been admitted or parked again.
+	handoffAck     func()
+	handoffResends int
+	reloadRequest  *ReloadRequest
 	// reloading freezes submissions and session changes while a reload
 	// is being checked or confirmed; reloadExe is the binary it checked.
 	reloading     bool
@@ -5170,17 +5174,17 @@ func (m *UI) sendInput(content string, input agent.QueuedInput) tea.Cmd {
 	if !input.EndsEdit && m.queuePaused && m.isBusy(sessionID) {
 		cmds = append(cmds, util.ReportInfo("Queued behind the paused queue; resume it with alt+q"))
 	}
-	cmds = append(cmds, m.trackSend(m.runSend(sessionID, content, input)))
+	cmds = append(cmds, m.trackSend(m.runSend(context.Background(), sessionID, content, input)))
 	return tea.Batch(cmds...)
 }
 
 // runSend runs content in sessionID, keeping input, what the user
 // submitted, for a restart that refuses it to hand back.
-func (m *UI) runSend(sessionID, content string, input agent.QueuedInput) func() tea.Msg {
+func (m *UI) runSend(ctx context.Context, sessionID, content string, input agent.QueuedInput) func() tea.Msg {
 	ws := m.com.Workspace
 	restarts := m.hostRestarts
 	return func() tea.Msg {
-		err := ws.AgentRun(context.Background(), sessionID, content, input)
+		err := ws.AgentRun(ctx, sessionID, content, input)
 		switch {
 		case err == nil, errors.Is(err, context.Canceled), errors.Is(err, workspace.ErrRestarting):
 			return nil

@@ -1,6 +1,8 @@
 package model
 
 import (
+	"context"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
@@ -30,7 +32,7 @@ func (m *UI) holdRefusedSend(msg restartRefusedMsg) tea.Cmd {
 		return m.freezeSend(msg.content, msg.input.Attachments)
 	}
 	if msg.restarts != m.hostRestarts {
-		return m.trackSend(m.runSend(msg.sessionID, msg.content, msg.input))
+		return m.trackSend(m.runSend(context.Background(), msg.sessionID, msg.content, msg.input))
 	}
 	m.queue.holdForRestart(heldSend{sessionID: msg.sessionID, content: msg.content, input: msg.input})
 	return util.ReportInfo(restartRefusedNote)
@@ -43,7 +45,7 @@ func (m *UI) resendHeld() tea.Cmd {
 	m.hostRestarts++
 	var sends []tea.Cmd
 	for _, h := range m.queue.takeHeld() {
-		sends = append(sends, m.trackSend(m.runSend(h.sessionID, h.content, h.input)))
+		sends = append(sends, m.trackSend(m.runSend(context.Background(), h.sessionID, h.content, h.input)))
 	}
 	return tea.Sequence(sends...)
 }

@@ -104,6 +104,30 @@ func (q *queueControls) holdForRestart(h heldSend) {
 	q.held = append(q.held, h)
 }
 
+// markHeld marks parked sends as held, to send again once the host is back.
+func (q *queueControls) markHeld(held []heldSend) {
+	if q == nil {
+		return
+	}
+	q.held = append(q.held, held...)
+}
+
+// releaseHeld stops holding h and, when unpark is set, unparks it. A send
+// takeHeld already took is left alone.
+func (q *queueControls) releaseHeld(h heldSend, unpark bool) {
+	if q == nil {
+		return
+	}
+	i := slices.IndexFunc(q.held, func(x heldSend) bool { return reflect.DeepEqual(x, h) })
+	if i < 0 {
+		return
+	}
+	q.held = slices.Delete(q.held, i, i+1)
+	if unpark {
+		q.dropParked(h.sessionID, slices.IndexFunc(q.parked[h.sessionID], func(in agent.QueuedInput) bool { return reflect.DeepEqual(in, h.input) }))
+	}
+}
+
 // takeHeld unparks and returns the held sends still parked; one the user
 // sent or deleted meanwhile is skipped.
 func (q *queueControls) takeHeld() []heldSend {
