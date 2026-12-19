@@ -144,11 +144,9 @@ func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if i > 0 {
 				id = fmt.Sprintf("tool_local_%d", i+1)
 			}
-			if i > 0 {
-				event("content_block_stop", map[string]any{"type": "content_block_stop", "index": i - 1})
-			}
 			event("content_block_start", map[string]any{"type": "content_block_start", "index": i, "content_block": map[string]any{"type": "tool_use", "id": id, "name": use.Name, "input": map[string]any{}}})
 			event("content_block_delta", map[string]any{"type": "content_block_delta", "index": i, "delta": map[string]any{"type": "input_json_delta", "partial_json": use.Input}})
+			event("content_block_stop", map[string]any{"type": "content_block_stop", "index": i})
 		}
 	} else {
 		event("content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text", "text": ""}})
@@ -163,8 +161,8 @@ func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			time.Sleep(response.ChunkDelay)
 		}
+		event("content_block_stop", map[string]any{"type": "content_block_stop", "index": 0})
 	}
-	event("content_block_stop", map[string]any{"type": "content_block_stop", "index": max(len(toolUses)-1, 0)})
 	event("message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": stop, "stop_sequence": nil}, "usage": map[string]int{"output_tokens": 5}})
 	event("message_stop", map[string]any{"type": "message_stop"})
 }
@@ -314,11 +312,8 @@ func New(t *testing.T, opts ...Option) *Fixture {
 		pluginDir := t.TempDir()
 		require.NoError(t, os.MkdirAll(filepath.Join(pluginDir, "agents"), 0o755))
 		for _, name := range o.agents {
-			delegates, taskTool := "[]", ""
-			if d := o.delegates[name]; len(d) > 0 {
-				delegates, taskTool = "["+strings.Join(d, ", ")+"]", "\n  - task"
-			}
-			md := "---\nrole: Test " + name + "\ndelegates_to: " + delegates + "\ntools:\n  - view\n  - grep\n  - bash" + taskTool + "\n---\nYou are " + name + ".\n"
+			delegates := strings.Join(o.delegates[name], ", ")
+			md := "---\nrole: Test " + name + "\ndelegates_to: [" + delegates + "]\ntools:\n  - view\n  - grep\n  - bash\n  - task\n---\nYou are " + name + ".\n"
 			require.NoError(t, os.WriteFile(filepath.Join(pluginDir, "agents", name+".md"), []byte(md), 0o644))
 		}
 		cfg.Config().Plugins = []config.PluginConfig{{Path: pluginDir}}
