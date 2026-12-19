@@ -12,6 +12,8 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -208,32 +210,26 @@ func (w *Workspace) waitApplied(cursor string) {
 
 // splitCursor splits a journal cursor, "<epoch>.<seq>", into its parts.
 func splitCursor(cursor string) (epoch string, seq uint64) {
-	for i := len(cursor) - 1; i >= 0; i-- {
-		if cursor[i] == '.' {
-			for _, r := range cursor[i+1:] {
-				seq = seq*10 + uint64(r-'0')
-			}
-			return cursor[:i], seq
-		}
+	epoch, num, ok := strings.Cut(cursor, ".")
+	if !ok {
+		return "", 0
 	}
-	return "", 0
+	seq, _ = strconv.ParseUint(num, 10, 64)
+	return epoch, seq
 }
 
 func (w *Workspace) markApplied(cursor string) {
 	epoch, seq := splitCursor(cursor)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	switch {
-	case epoch != w.appliedEpoch:
+	if epoch != w.appliedEpoch {
 		if w.appliedEpoch != "" {
 			w.retired[w.appliedEpoch] = true
 		}
 		w.appliedEpoch = epoch
 		w.applied = seq
-	case seq > w.applied:
-		w.applied = seq
-	default:
-		return
+	} else {
+		w.applied = max(w.applied, seq)
 	}
 	close(w.appliedCh)
 	w.appliedCh = make(chan struct{})
