@@ -7,12 +7,13 @@ use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
 use rune::Waker;
 use serde_json::json;
 
+use crate::actions;
 use crate::api::{Endpoint, Session};
 use crate::discovery;
 use crate::model::Update;
@@ -20,18 +21,10 @@ use crate::wire::{self, Client, StreamMsg};
 
 const SCAN_EVERY: Duration = Duration::from_secs(1);
 
-/// Starts discovery and streaming for `data_dir`; updates arrive on the returned channel.
-pub fn start(data_dir: PathBuf, waker: Waker) -> Receiver<Update> {
-    let (updates, rx) = mpsc::channel();
+/// Starts discovery and streaming for `data_dir`; updates go to `updates`.
+pub fn start(data_dir: PathBuf, updates: Sender<Update>, waker: Waker) {
     let (scans, scan_rx) = mpsc::channel::<()>();
-    let mut supervisor = Supervisor {
-        data_dir,
-        updates,
-        waker,
-        client_id: format!("anvil-gui-{}", std::process::id()),
-        streams: BTreeMap::new(),
-        last: None,
-    };
+    let mut supervisor = Supervisor { data_dir, updates, waker, client_id: actions::client_id(), streams: BTreeMap::new(), last: None };
     let served = rune::task::serve("anvil-gui-hosts", scan_rx, move |()| {
         supervisor.scan();
         ControlFlow::Continue(())
@@ -43,7 +36,6 @@ pub fn start(data_dir: PathBuf, waker: Waker) -> Receiver<Update> {
             }
         });
     }
-    rx
 }
 
 struct Stream {

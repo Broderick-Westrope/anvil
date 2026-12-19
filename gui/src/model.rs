@@ -1,10 +1,11 @@
 //! Everything the GUI knows, merged from every endpoint, and the views derived from it as pure
 //! functions. Merging follows the v1 contract §12: leads, questions, permissions and background
 //! tasks merge by key across endpoints, the newer `updated_at` wins where an entity has one, and
-//! a `removed: true` value deletes its key. Nothing assumes one chief: chiefs come from every
-//! endpoint's `chief_session_ids`, and leads group by their own `chief_session_id`.
+//! a `removed: true` value deletes its key. The GUI is built around one chief, but nothing walls
+//! more off: chiefs come from every endpoint's `chief_session_ids`, and writes about a question go
+//! to whichever endpoint holds its chief.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -23,6 +24,8 @@ pub enum Update {
     Stream(String, StreamMsg),
     /// A chief session's title, read with `session.get`.
     ChiefTitle { session_id: String, title: String },
+    /// A held send's call came back: the result, or the server's refusal as text.
+    Sent { id: u64, result: Result<(), String> },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -90,6 +93,7 @@ impl Model {
             Update::ChiefTitle { session_id, title } => {
                 self.titles.insert(session_id, title);
             }
+            Update::Sent { .. } => {}
         }
     }
 
@@ -179,7 +183,9 @@ impl Model {
                 }
             }
             "permission.resolved" => {
-                if let Some(resolved) = decode::<PermissionResolved>(&event.data) {
+                if event.key.starts_with("permission:") {
+                    self.entities.remove(&event.key);
+                } else if let Some(resolved) = decode::<PermissionResolved>(&event.data) {
                     self.entities.retain(|_, entry| match &entry.entity {
                         Entity::Permission(p) => {
                             !((!resolved.request_id.is_empty() && p.id == resolved.request_id)
@@ -288,9 +294,30 @@ impl Model {
         out
     }
 
-    /// What a row says about where a session belongs: its chief's topic directory.
-    pub fn topic(&self, chief_session_id: &str) -> String {
-        self.chiefs().get(chief_session_id).map(|chief| chief.topic()).unwrap_or_default()
+    /// The socket a write about `target` goes to: for a permission the endpoint that published
+    /// it, for a question the endpoint holding its chief.
+    pub fn socket_for(&self, target: &Target) -> Option<String> {
+        let endpoint_id = match target {
+            Target::Permission(id) => self.entities.get(&format!("permission:{id}")).map(|entry| entry.source.clone())?,
+            Target::Question(id) => {
+                let chief = &self.question(*id)?.chief_id;
+                self.hosts.iter().find(|(_, host)| host.chief_ids().contains(chief)).map(|(id, _)| id.clone())?
+            }
+            Target::Lead(_) => return None,
+        };
+        self.hosts.get(&endpoint_id).map(|host| host.endpoint.socket.clone())
+    }
+
+    /// `target` still waits for Brodie's answer: a pending permission, or an open or proposed
+    /// question with no answer sent.
+    pub fn awaits_answer(&self, target: &Target) -> bool {
+        match target {
+            Target::Permission(id) => self.permission(id).is_some(),
+            Target::Question(id) => {
+                self.question(*id).is_some_and(|q| (q.state == "open" || q.state == "proposed") && q.answer_sent_at == 0)
+            }
+            Target::Lead(_) => false,
+        }
     }
 }
 
@@ -307,26 +334,12 @@ pub struct Chief {
     pub title: String,
 }
 
-impl Chief {
-    pub fn topic(&self) -> String {
-        self.working_dir.rsplit('/').find(|part| !part.is_empty()).unwrap_or_default().to_string()
-    }
-
-    pub fn name(&self) -> String {
-        match (self.title.is_empty(), self.topic().is_empty()) {
-            (false, _) => self.title.clone(),
-            (true, false) => self.topic(),
-            (true, true) => format!("chief {}", short(&self.session_id)),
-        }
-    }
-}
-
 fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
 /// What a queue or list row points at.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Target {
     Question(i64),
     Permission(String),
@@ -368,7 +381,6 @@ pub struct Item {
     pub target: Target,
     pub kind: Kind,
     pub handle: String,
-    pub topic: String,
     /// The question, the failure or the lead's label.
     pub text: String,
     /// The change state beside the handle (`PR #412`, `local`), for leads with changes.
@@ -390,8 +402,9 @@ fn handle(raw: &str, fallback: &str) -> String {
 
 /// The attention queue (v1 design §2): open and proposed questions, pending permissions and
 /// failed leads need Brodie; finished or unseen leads wait for review; questions he answered
-/// wait on their lead until it reads the answer; working leads show last. Oldest first.
-pub fn queue(model: &Model) -> Vec<Group> {
+/// wait on their lead until it reads the answer; working leads show last. Oldest first. Rows in
+/// `hidden` (sends held or in flight) are left out.
+pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
     let mut needs = Vec::new();
     let mut review = Vec::new();
     let mut waiting = Vec::new();
@@ -406,7 +419,6 @@ pub fn queue(model: &Model) -> Vec<Group> {
             target: Target::Question(q.question_id),
             kind: if q.answer_sent_at > 0 { Kind::WaitingOnLead } else { Kind::Question },
             handle: handle(&q.handle, lead.map_or(q.lead_id.as_str(), |l| l.handle.as_str())),
-            topic: model.topic(&q.chief_id),
             text: first_line(&q.body),
             badge: String::new(),
             since: q.created_at,
@@ -420,10 +432,9 @@ pub fn queue(model: &Model) -> Vec<Group> {
             target: Target::Permission(p.id.clone()),
             kind: Kind::Permission,
             handle: lead.map_or_else(|| p.tool_name.clone(), |l| handle(&l.handle, &l.session_id)),
-            topic: lead.map(|l| model.topic(&l.chief_session_id)).unwrap_or_default(),
             text: if p.description.is_empty() { format!("{} wants permission", p.tool_name) } else { first_line(&p.description) },
             badge: String::new(),
-            since: 0,
+            since: p.created_at,
             unseen: false,
         });
     }
@@ -432,7 +443,6 @@ pub fn queue(model: &Model) -> Vec<Group> {
             target: Target::Lead(lead.session_id.clone()),
             kind,
             handle: handle(&lead.handle, &lead.session_id),
-            topic: model.topic(&lead.chief_session_id),
             text,
             badge: lead.changes.first().map(badge).unwrap_or_default(),
             since: lead.state_since,
@@ -451,6 +461,7 @@ pub fn queue(model: &Model) -> Vec<Group> {
     for (kind, mut items) in
         [(GroupKind::NeedsYou, needs), (GroupKind::ToReview, review), (GroupKind::WaitingOnLead, waiting), (GroupKind::Working, working)]
     {
+        items.retain(|item| !hidden.contains(&item.target));
         if items.is_empty() {
             continue;
         }
@@ -458,6 +469,53 @@ pub fn queue(model: &Model) -> Vec<Group> {
         groups.push(Group { kind, items });
     }
     groups
+}
+
+/// Every row's target, in the order the queue shows them.
+pub fn order(groups: &[Group]) -> Vec<Target> {
+    groups.iter().flat_map(|g| g.items.iter().map(|item| item.target.clone())).collect()
+}
+
+fn needing(groups: &[Group]) -> Vec<Target> {
+    groups.iter().filter(|g| g.kind == GroupKind::NeedsYou).flat_map(|g| g.items.iter().map(|item| item.target.clone())).collect()
+}
+
+/// The row after (or before) `selected`; the first row when nothing in the queue is selected.
+pub fn step(groups: &[Group], selected: Option<&Target>, forward: bool) -> Option<Target> {
+    let rows = order(groups);
+    let Some(at) = selected.and_then(|t| rows.iter().position(|row| row == t)) else { return rows.first().cloned() };
+    let next = if forward { (at + 1).min(rows.len() - 1) } else { at.saturating_sub(1) };
+    rows.get(next).cloned()
+}
+
+/// The next item in Needs you after `selected`, wrapping; the oldest when `selected` isn't one.
+pub fn next_needing(groups: &[Group], selected: Option<&Target>) -> Option<Target> {
+    let needs = needing(groups);
+    match selected.and_then(|t| needs.iter().position(|row| row == t)) {
+        Some(at) => needs.get((at + 1) % needs.len()).cloned(),
+        None => needs.first().cloned(),
+    }
+}
+
+/// Where the cursor lands once `acted` leaves the queue (`before` with it, `after` without, as
+/// the mock's `land`): the next item that needs Brodie, wrapping, else the row after it, else the
+/// row before, else the first row.
+pub fn land(before: &[Group], after: &[Group], acted: &Target) -> Option<Target> {
+    let now = order(after);
+    let needs_before = needing(before);
+    if let Some(at) = needs_before.iter().position(|t| t == acted)
+        && let Some(next) = needs_before[at + 1..].iter().find(|t| now.contains(t)).cloned().or_else(|| needing(after).first().cloned())
+    {
+        return Some(next);
+    }
+    let rows = order(before);
+    let at = rows.iter().position(|t| t == acted).unwrap_or(0);
+    rows[at..]
+        .iter()
+        .find(|t| *t != acted && now.contains(t))
+        .or_else(|| rows[..at].iter().rev().find(|t| now.contains(t)))
+        .cloned()
+        .or_else(|| now.first().cloned())
 }
 
 pub fn label(lead: &Lead) -> String {
@@ -523,27 +581,11 @@ pub struct LeadRow {
     pub unseen: bool,
 }
 
-/// A chief and its leads.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ChiefLeads {
-    pub chief: Chief,
-    pub leads: Vec<LeadRow>,
-}
-
-/// Every lead, grouped by the chief that runs it, chiefs in name order. A lead whose chief no
-/// endpoint lists still shows, under that chief's ID.
-pub fn leads_by_chief(model: &Model) -> Vec<ChiefLeads> {
-    let chiefs = model.chiefs();
-    let mut groups: BTreeMap<String, ChiefLeads> = BTreeMap::new();
-    for lead in model.leads() {
-        let chief = chiefs.get(&lead.chief_session_id).cloned().unwrap_or_else(|| Chief {
-            session_id: lead.chief_session_id.clone(),
-            endpoint_id: None,
-            working_dir: String::new(),
-            title: String::new(),
-        });
-        let group = groups.entry(lead.chief_session_id.clone()).or_insert_with(|| ChiefLeads { chief, leads: Vec::new() });
-        group.leads.push(LeadRow {
+/// Every lead, in handle order.
+pub fn lead_rows(model: &Model) -> Vec<LeadRow> {
+    let mut rows: Vec<LeadRow> = model
+        .leads()
+        .map(|lead| LeadRow {
             session_id: lead.session_id.clone(),
             handle: handle(&lead.handle, &lead.session_id),
             label: label(lead),
@@ -552,14 +594,10 @@ pub fn leads_by_chief(model: &Model) -> Vec<ChiefLeads> {
             changes: lead.changes.iter().map(|change| format!("{} · {}", badge(change), change_summary(change))).collect(),
             since: lead.state_since,
             unseen: lead.unseen,
-        });
-    }
-    let mut out: Vec<ChiefLeads> = groups.into_values().collect();
-    for group in &mut out {
-        group.leads.sort_by(|a, b| a.handle.cmp(&b.handle));
-    }
-    out.sort_by(|a, b| a.chief.name().cmp(&b.chief.name()).then_with(|| a.chief.session_id.cmp(&b.chief.session_id)));
-    out
+        })
+        .collect();
+    rows.sort_by(|a, b| a.handle.cmp(&b.handle).then_with(|| a.session_id.cmp(&b.session_id)));
+    rows
 }
 
 /// How long ago `since` (Unix ms) was, in the queue's short form.
@@ -708,7 +746,7 @@ mod tests {
             ),
         );
 
-        let groups = queue(&model);
+        let groups = queue(&model, &BTreeSet::new());
         let shape: Vec<(GroupKind, Vec<(Kind, String)>)> =
             groups.iter().map(|g| (g.kind, g.items.iter().map(|i| (i.kind, i.handle.clone())).collect())).collect();
         assert_eq!(
@@ -729,13 +767,11 @@ mod tests {
             ]
         );
         assert_eq!(groups[0].items[1].text, "Cap at 5?");
-        assert_eq!(groups[0].items[1].topic, "topics");
     }
 
     #[test]
-    fn leads_group_under_their_own_chief_across_endpoints() {
+    fn leads_list_flat_by_handle_across_endpoints() {
         let mut model = two_hosts();
-        model.apply(Update::ChiefTitle { session_id: "c-bank".into(), title: "Bank chief".into() });
         let lead = |id: &str, chief: &str| {
             event(
                 "lead.changed",
@@ -747,20 +783,138 @@ mod tests {
         model.apply_event("chief", lead("t1", "c-topics"));
         model.apply_event("bank", lead("b1", "c-bank"));
         model.apply_event("bank", lead("orphan", "c-gone"));
+        let handles: Vec<String> = lead_rows(&model).into_iter().map(|row| row.handle).collect();
+        assert_eq!(handles, ["@b1", "@orphan", "@t1", "@t2"]);
+    }
 
-        let groups = leads_by_chief(&model);
-        let shape: Vec<(String, Option<String>, Vec<String>)> = groups
-            .iter()
-            .map(|g| (g.chief.name(), g.chief.endpoint_id.clone(), g.leads.iter().map(|l| l.handle.clone()).collect()))
-            .collect();
+    #[test]
+    fn permissions_age_and_sort_by_when_they_were_shown() {
+        let mut model = two_hosts();
+        let ask = |id: &str, at: i64| {
+            event("permission.requested", &format!("permission:{id}"), json!({"id": id, "tool_name": "bash", "created_at": at}))
+        };
+        model.apply_event("chief", ask("late", 300));
+        model.apply_event("bank", ask("early", 100));
+        model.apply_event(
+            "chief",
+            event(
+                "lead_question.changed",
+                "question:1",
+                json!({"question_id": 1, "lead_id": "l", "chief_id": "c-topics", "state": "open", "created_at": 200, "updated_at": 1}),
+            ),
+        );
+        let needs = &queue(&model, &BTreeSet::new())[0];
+        let order: Vec<(Target, i64)> = needs.items.iter().map(|i| (i.target.clone(), i.since)).collect();
         assert_eq!(
-            shape,
-            vec![
-                ("Bank chief".into(), Some("bank".into()), vec!["@b1".into()]),
-                ("chief c-gone".into(), None, vec!["@orphan".into()]),
-                ("topics".into(), Some("chief".into()), vec!["@t1".into(), "@t2".into()]),
+            order,
+            [(Target::Permission("early".into()), 100), (Target::Question(1), 200), (Target::Permission("late".into()), 300)]
+        );
+        assert_eq!(age(100 + 3 * 60_000, needs.items[0].since), "3m");
+    }
+
+    #[test]
+    fn a_resolved_permission_drops_by_key_or_by_request() {
+        let mut model = two_hosts();
+        for id in ["p1", "p2", "p3"] {
+            model.apply_event(
+                "chief",
+                event("permission.requested", &format!("permission:{id}"), json!({"id": id, "tool_call_id": format!("call-{id}")})),
+            );
+        }
+        model.apply_event("chief", event("permission.resolved", "permission:p1", json!({"outcome": "granted"})));
+        assert!(model.permission("p1").is_none());
+        model.apply_event("chief", event("permission.resolved", "", json!({"tool_call_id": "call-p2", "outcome": "denied"})));
+        assert!(model.permission("p2").is_none());
+        assert!(model.permission("p3").is_some());
+    }
+
+    #[test]
+    fn writes_route_to_the_publishing_endpoint_or_the_questions_chief() {
+        let mut model = Model::default();
+        let mut chief = endpoint("chief", "/dev/topics", &["c-topics"]);
+        chief.socket = "/run/chief.sock".into();
+        let mut bank = endpoint("9f2c1a", "/dev/topics/bank", &[]);
+        bank.socket = "/run/9f2c1a.sock".into();
+        model.set_hosts(vec![chief, bank]);
+        model.apply_event("9f2c1a", event("permission.requested", "permission:p", json!({"id": "p", "tool_name": "bash"})));
+        model.apply_event(
+            "9f2c1a",
+            event(
+                "lead_question.changed",
+                "question:4",
+                json!({"question_id": 4, "lead_id": "l", "chief_id": "c-topics", "state": "open", "updated_at": 1}),
+            ),
+        );
+        model.apply_event(
+            "9f2c1a",
+            event("lead_question.changed", "question:5", json!({"question_id": 5, "chief_id": "c-gone", "state": "open", "updated_at": 1})),
+        );
+        assert_eq!(model.socket_for(&Target::Permission("p".into())).as_deref(), Some("/run/9f2c1a.sock"));
+        assert_eq!(model.socket_for(&Target::Question(4)).as_deref(), Some("/run/chief.sock"));
+        assert_eq!(model.socket_for(&Target::Question(5)), None);
+        assert_eq!(model.socket_for(&Target::Permission("gone".into())), None);
+    }
+
+    #[test]
+    fn hidden_rows_leave_the_queue() {
+        let model = crate::fixture::model();
+        let all = order(&queue(&model, &BTreeSet::new()));
+        let hidden = BTreeSet::from([Target::Question(41), Target::Permission("perm-1".into())]);
+        let left = order(&queue(&model, &hidden));
+        assert_eq!(left.len(), all.len() - 2);
+        assert!(left.iter().all(|t| !hidden.contains(t)));
+    }
+
+    #[test]
+    fn the_cursor_moves_through_rows_and_jumps_to_what_needs_brodie() {
+        let groups = queue(&crate::fixture::model(), &BTreeSet::new());
+        let needs: Vec<Target> = groups[0].items.iter().map(|i| i.target.clone()).collect();
+        assert_eq!(
+            needs,
+            [
+                Target::Question(41),
+                Target::Question(57),
+                Target::Lead("lead-decay".into()),
+                Target::Permission("perm-1".into()),
+                Target::Permission("perm-2".into())
             ]
         );
+        let rows = order(&groups);
+        assert_eq!(step(&groups, None, true), Some(rows[0].clone()));
+        assert_eq!(step(&groups, Some(&rows[0]), true), Some(rows[1].clone()));
+        assert_eq!(step(&groups, Some(&rows[0]), false), Some(rows[0].clone()));
+        assert_eq!(step(&groups, rows.last(), true), rows.last().cloned());
+        assert_eq!(next_needing(&groups, None), Some(Target::Question(41)));
+        assert_eq!(next_needing(&groups, Some(&Target::Question(57))), Some(Target::Lead("lead-decay".into())));
+        assert_eq!(next_needing(&groups, Some(&Target::Permission("perm-2".into()))), Some(Target::Question(41)));
+        assert_eq!(next_needing(&groups, Some(&Target::Lead("lead-vera".into()))), Some(Target::Question(41)));
+    }
+
+    #[test]
+    fn after_an_action_the_cursor_lands_on_the_next_thing_that_needs_brodie() {
+        let model = crate::fixture::model();
+        let before = queue(&model, &BTreeSet::new());
+        let without = |t: Target| queue(&model, &BTreeSet::from([t]));
+        let acted = Target::Question(57);
+        assert_eq!(land(&before, &without(acted.clone()), &acted), Some(Target::Lead("lead-decay".into())));
+        let last = Target::Permission("perm-2".into());
+        assert_eq!(land(&before, &without(last.clone()), &last), Some(Target::Question(41)), "wraps to the oldest");
+
+        let alone = BTreeSet::from([Target::Question(41), Target::Question(57), Target::Lead("lead-decay".into())]);
+        let mut hidden = alone.clone();
+        hidden.insert(Target::Permission("perm-1".into()));
+        let before = queue(&model, &alone);
+        let acted = Target::Permission("perm-1".into());
+        assert_eq!(land(&before, &queue(&model, &hidden), &acted), Some(Target::Permission("perm-2".into())));
+        hidden.insert(Target::Permission("perm-2".into()));
+        let rows = order(&queue(&model, &hidden));
+        let before = queue(&model, &{
+            let mut h = hidden.clone();
+            h.remove(&Target::Permission("perm-2".into()));
+            h
+        });
+        let acted = Target::Permission("perm-2".into());
+        assert_eq!(land(&before, &queue(&model, &hidden), &acted), Some(rows[0].clone()), "no needs left: the row after it");
     }
 
     #[test]

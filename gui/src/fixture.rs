@@ -1,6 +1,6 @@
-//! A two-endpoint model for scenes and tests: a chief host in the topics hub and a second host
-//! with its own chief in `bank/`, built by feeding snapshots and events through the same path
-//! live data takes.
+//! A two-endpoint model for scenes and tests: the chief host in the topics hub, holding every
+//! lead, and a directory host in `bank/` with an ordinary session waiting on a permission, built
+//! by feeding snapshots through the same path live data takes.
 
 use serde_json::json;
 
@@ -13,13 +13,13 @@ pub const NOW: i64 = 1_797_779_520_000;
 
 const MIN: i64 = 60_000;
 
-fn endpoint(key: &str, dir: &str, chief: &str) -> Endpoint {
+fn endpoint(key: &str, dir: &str, chiefs: &[&str]) -> Endpoint {
     Endpoint {
         key: key.into(),
         pid: 100,
         socket: format!("/tmp/anvil-fixture/{key}.sock"),
         working_dir: dir.into(),
-        chief_session_ids: vec![chief.into()],
+        chief_session_ids: chiefs.iter().map(|id| id.to_string()).collect(),
         protocol: 1,
         state: "ready".into(),
         ..Endpoint::default()
@@ -33,8 +33,8 @@ fn snapshot(global: serde_json::Value) -> StreamMsg {
 pub fn model() -> Model {
     let mut model = Model::default();
     model.apply(Update::Hosts(vec![
-        endpoint("chief", "/Users/brodie/dev/topics", "chief-topics"),
-        endpoint("9f2c1a", "/Users/brodie/dev/topics/bank", "chief-bank"),
+        endpoint("chief", "/Users/brodie/dev/topics", &["chief-topics"]),
+        endpoint("9f2c1a", "/Users/brodie/dev/topics/bank", &[]),
     ]));
     model.apply(Update::ChiefTitle { session_id: "chief-topics".into(), title: "Topics chief".into() });
 
@@ -87,33 +87,36 @@ pub fn model() -> Model {
                         "repo": "/Users/brodie/dev/wtp", "worktree": "/Users/brodie/wt/wtp-prune", "branch": "wtp-prune-dry", "base": "main",
                         "ahead": 2, "unpushed": 2, "uncommitted": 1, "files": [{"path": "cmd/prune.go", "added": 48, "deleted": 6}]
                     }]
+                },
+                {
+                    "session_id": "lead-decay", "chief_session_id": "chief-topics", "handle": "eucoin-decay",
+                    "label": "go test ./bank/decay/... failed to build", "display_state": "error", "state_since": ago(23)
+                },
+                {
+                    "session_id": "lead-triage", "chief_session_id": "chief-topics", "handle": "triage-intake",
+                    "label": "Decide intake escalation", "display_state": "idle", "state_since": ago(31),
+                    "questions": [{
+                        "question_id": 57, "lead_id": "lead-triage", "chief_id": "chief-topics", "state": "open",
+                        "handle": "triage-intake", "created_at": ago(31), "updated_at": ago(31),
+                        "body": "An unacked page: escalate to the secondary after 5 minutes, or 10?"
+                    }]
                 }
             ],
             "pending_permissions": [{
                 "id": "perm-1", "session_id": "lead-flaky", "tool_call_id": "call-9", "tool_name": "bash",
                 "description": "Run the e2e suite against staging", "path": "/Users/brodie/wt/lgtm-flaky",
-                "input": "npm run e2e -- --project=staging --repeat-each=5"
+                "input": "npm run e2e -- --project=staging --repeat-each=5", "created_at": ago(9)
             }]
         })),
     ));
     model.apply(Update::Stream(
         "9f2c1a".into(),
         snapshot(json!({
-            "leads": [
-                {
-                    "session_id": "lead-decay", "chief_session_id": "chief-bank", "handle": "eucoin-decay",
-                    "label": "go test ./bank/decay/... failed to build", "display_state": "error", "state_since": ago(23)
-                },
-                {
-                    "session_id": "lead-triage", "chief_session_id": "chief-bank", "handle": "triage-intake",
-                    "label": "Decide intake escalation", "display_state": "idle", "state_since": ago(31),
-                    "questions": [{
-                        "question_id": 57, "lead_id": "lead-triage", "chief_id": "chief-bank", "state": "open",
-                        "handle": "triage-intake", "created_at": ago(31), "updated_at": ago(31),
-                        "body": "An unacked page: escalate to the secondary after 5 minutes, or 10?"
-                    }]
-                }
-            ]
+            "pending_permissions": [{
+                "id": "perm-2", "session_id": "ses-bank", "tool_call_id": "call-3", "tool_name": "bash",
+                "description": "Run the decay tests", "path": "/Users/brodie/dev/topics/bank",
+                "input": "go test ./bank/decay/... -run TestDecay -count=1", "created_at": ago(4)
+            }]
         })),
     ));
     model

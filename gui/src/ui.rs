@@ -1,5 +1,7 @@
-//! The window: the attention queue on the left, the focus sheet in the middle and the lead list
-//! by chief on the right, laid out after the blend mockup. Read-only: rows select, nothing sends.
+//! The window: the attention queue on the left, the focus sheet with its decision dock in the
+//! middle and the lead list on the right, laid out after the blend mockup.
+
+mod dock;
 
 use rune::{Color, Cx, El, Icon, ScrollSpec, col, el, icon, row, text};
 
@@ -21,10 +23,9 @@ fn queue_pane(s: &State, p: &Palette) -> El {
         .px(20.0)
         .pt(18.0)
         .pb(6.0)
-        .child(text("anvil").font(serif(19.0, 600.0)).color(p.ink))
-        .child(text("read-only").font(sans(12.0, 500.0)).color(p.ink4));
+        .child(text("anvil").font(serif(19.0, 600.0)).color(p.ink));
     let mut list = col().w_full().pb(24.0);
-    let groups = model::queue(&s.model);
+    let groups = model::queue(&s.model, &s.actions.hidden());
     if groups.is_empty() {
         list = list.child(text("Nothing needs you").font(sans(13.0, 400.0)).color(p.ink4).px(20.0).pt(24.0));
     }
@@ -86,7 +87,7 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
     if selected {
         shape = shape.fill(p.page).corners([12.0, 0.0, 0.0, 12.0]);
     }
-    let shape = shape.on_press(move |s: &mut State| s.selected = Some(target.clone()));
+    let shape = shape.on_press(move |s: &mut State| s.select(Some(target.clone())));
 
     if item.kind == Kind::Working {
         return shape
@@ -105,9 +106,6 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
         .child(text(item.handle.clone()).font(sans(14.0, 600.0)).color(if item.kind == Kind::WaitingOnLead { p.ink3 } else { p.ink }));
     if !item.badge.is_empty() {
         head = head.child(text(item.badge.clone()).font(sans(12.5, 400.0)).color(p.ink3));
-    }
-    if !item.topic.is_empty() {
-        head = head.child(text(item.topic.clone()).font(sans(12.5, 400.0)).color(p.ink4).truncate().min_w(0.0));
     }
     head = head.child(el().grow(1.0));
     if item.unseen {
@@ -167,8 +165,8 @@ fn focus_pane(s: &State, p: &Palette) -> El {
     let body = body.unwrap_or_else(|| {
         col().w_full().pt(120.0).items_center().child(text("Select a row to see it here").font(serif(17.0, 400.0)).color(p.ink4))
     });
-    let page = col().w_full().max_w(720.0).px(56.0).pt(40.0).pb(80.0).child(body);
-    col()
+    let page = col().w_full().max_w(720.0).px(56.0).pt(40.0).pb(40.0).child(body);
+    let mut pane = col()
         .key("focus")
         .grow(1.0)
         .min_w(0.0)
@@ -176,7 +174,14 @@ fn focus_pane(s: &State, p: &Palette) -> El {
         .my(8.0)
         .fill(p.page)
         .radius(16.0)
-        .child(col().key("focus-scroll").w_full().grow(1.0).items_center().scroll(ScrollSpec::default()).child(page))
+        .child(col().key("focus-scroll").w_full().grow(1.0).min_h(0.0).items_center().scroll(ScrollSpec::default()).child(page));
+    if let Some(toast) = &s.actions.toast {
+        pane = pane.child(dock::toast(toast, p));
+    }
+    if let Some(bar) = dock::bar(s, p) {
+        pane = pane.child(bar);
+    }
+    pane
 }
 
 fn kind_line(glyph: &'static Icon, word: &str, tint: Color, p: &Palette) -> El {
@@ -208,7 +213,7 @@ fn section(name: &str, p: &Palette) -> El {
     text(name.to_string()).font(sans(13.0, 600.0)).color(p.ink2).pt(32.0).pb(10.0)
 }
 
-fn read_only_note(content: &str, p: &Palette) -> El {
+fn note(content: &str, p: &Palette) -> El {
     text(content.to_string()).font(sans(12.5, 400.0)).color(p.ink4).pt(40.0).wrap()
 }
 
@@ -222,10 +227,6 @@ fn question_focus(s: &State, q: &Question, p: &Palette) -> El {
     let mut about = vec![format!("@{handle}")];
     if let Some(lead) = lead {
         about.push(model::label(lead));
-    }
-    let topic = s.model.topic(&q.chief_id);
-    if !topic.is_empty() {
-        about.push(topic);
     }
     let asked = model::age(s.now, q.created_at);
     if !asked.is_empty() {
@@ -241,50 +242,66 @@ fn question_focus(s: &State, q: &Question, p: &Palette) -> El {
     if !rest.is_empty() {
         out = out.child(prose(&rest, p));
     }
-    if !q.proposal.is_empty() {
-        let mut card = col()
-            .key("proposal")
-            .w_full()
-            .mt(32.0)
-            .padding(22.0)
-            .gap(8.0)
-            .fill(p.wash)
-            .radius(12.0)
-            .child(text("The chief proposes").font(sans(13.0, 600.0)).color(p.ink2));
-        if let Some(chief) = q.chief.as_ref().filter(|chief| !chief.reason.is_empty()) {
-            card = card.child(text(format!("Unsure: {}", chief.reason)).font(sans(12.5, 400.0)).color(p.ink3).wrap());
-        }
-        out = out.child(card.child(text(q.proposal.clone()).font(serif(19.0, 400.0).lh(27.0)).color(p.ink).wrap().pt(4.0)));
-    }
     if q.answer_sent_at > 0 {
-        out = out.child(subtitle(format!("You answered {} ago; waiting on @{handle} to read it.", model::age(s.now, q.answer_sent_at)), p));
+        if !q.proposal.is_empty() {
+            out = out.child(dock::proposal_card(s, q, false, p));
+        }
+        return out
+            .child(subtitle(format!("You answered {} ago; waiting on @{handle} to read it.", model::age(s.now, q.answer_sent_at)), p));
     }
-    out.child(read_only_note("Read-only for now: answer from the TUI or the chief.", p))
+    out.child(dock::proposal_card(s, q, true, p))
 }
 
 fn permission_focus(s: &State, perm: &Permission, p: &Palette) -> El {
     let lead = s.model.lead(&perm.session_id).or_else(|| s.model.lead(&perm.root_session_id));
-    let headline = if perm.description.is_empty() { format!("{} wants permission", perm.tool_name) } else { perm.description.clone() };
-    let mut about = vec![perm.tool_name.clone()];
+    let who = s.handle_of(&Target::Permission(perm.id.clone()));
+    let command = perm.tool_name == "bash";
+    let headline = match (lead, command) {
+        (Some(_), true) => format!("{who} wants to run a command"),
+        _ if !perm.description.is_empty() => perm.description.clone(),
+        _ => format!("{} wants permission", perm.tool_name),
+    };
+    let mut about = Vec::new();
     if let Some(lead) = lead {
-        about.push(format!("@{}", lead.handle));
         about.push(model::label(lead));
+    }
+    if command && lead.is_some() && !perm.description.is_empty() {
+        about.push(perm.description.clone());
     }
     let mut out = col()
         .key("focus-permission")
         .w_full()
-        .child(kind_line(&theme::SHIELD, "Permission", p.accent, p))
-        .child(title(headline, p))
-        .child(subtitle(about.join(" · "), p));
-    let mut detail = col().w_full().mt(28.0).padding(18.0).gap(6.0).fill(p.wash).radius(12.0);
+        .child(kind_line(&theme::SHIELD, "Permission request", p.accent, p))
+        .child(title(headline, p));
+    if !about.is_empty() {
+        out = out.child(subtitle(about.join(" · "), p));
+    }
     if !perm.input.is_empty() {
-        detail = detail.child(text(perm.input.clone()).font(mono(12.5)).color(p.ink).wrap());
+        let mut code = row().key("permission-input").w_full().padding(18.0).gap(0.0).fill(p.wash).radius(12.0).items_start();
+        if command {
+            code = code.child(text("$ ").font(mono(13.5).lh(21.0)).color(p.ink4));
+        }
+        out = out
+            .child(section(if command { "The exact command" } else { "Input" }, p))
+            .child(code.child(text(perm.input.clone()).font(mono(13.5).lh(21.0)).color(p.ink).wrap().grow(1.0).min_w(0.0)));
     }
+    let mut facts = col().w_full().pt(20.0).gap(12.0).child(fact("Tool", &perm.tool_name, p));
     if !perm.path.is_empty() {
-        detail = detail.child(text(perm.path.clone()).font(mono(12.0)).color(p.ink3).wrap());
+        facts = facts.child(fact("Working directory", &perm.path, p));
     }
-    out = out.child(detail);
-    out.child(read_only_note("Read-only for now: allow or deny it in the window that asked.", p))
+    if !perm.action.is_empty() && perm.action != "execute" {
+        facts = facts.child(fact("Action", &perm.action, p));
+    }
+    out.child(facts)
+}
+
+fn fact(name: &str, value: &str, p: &Palette) -> El {
+    row()
+        .w_full()
+        .gap(16.0)
+        .items_start()
+        .child(text(name.to_string()).font(sans(13.0, 400.0).lh(22.0)).color(p.ink3).w(140.0))
+        .child(text(value.to_string()).font(mono(12.5).lh(22.0)).color(p.ink).wrap().grow(1.0).min_w(0.0))
 }
 
 fn state_word(state: &str) -> &'static str {
@@ -310,8 +327,7 @@ fn state_look(state: &str, p: &Palette) -> (&'static Icon, Color) {
 
 fn lead_focus(s: &State, lead: &Lead, p: &Palette) -> El {
     let (glyph, tint) = state_look(&lead.display_state, p);
-    let chief = s.model.chiefs().get(&lead.chief_session_id).map(|chief| chief.name()).unwrap_or_else(|| "a chief no host lists".into());
-    let mut about = vec![format!("@{}", lead.handle), format!("under {chief}")];
+    let mut about = vec![format!("@{}", lead.handle)];
     let since = model::age(s.now, lead.state_since);
     if !since.is_empty() {
         about.push(format!("{} for {since}", state_word(&lead.display_state).to_lowercase()));
@@ -369,11 +385,11 @@ fn lead_focus(s: &State, lead: &Lead, p: &Palette) -> El {
                             .grow(1.0)
                             .min_w(0.0),
                     )
-                    .on_press(move |s: &mut State| s.selected = Some(target.clone())),
+                    .on_press(move |s: &mut State| s.select(Some(target.clone()))),
             );
         }
     }
-    out.child(read_only_note("Read-only for now: message or close the lead from the TUI.", p))
+    out.child(note("Message or close the lead from the TUI.", p))
 }
 
 fn pr_look(change: &LeadChange, p: &Palette) -> (&'static Icon, Color, String) {
@@ -428,25 +444,13 @@ fn change_card(change: &LeadChange, index: usize, p: &Palette) -> El {
 }
 
 fn leads_pane(s: &State, p: &Palette) -> El {
-    let mut list = col().w_full().pb(24.0);
-    let groups = model::leads_by_chief(&s.model);
-    if groups.is_empty() {
+    let mut list = col().w_full().pt(8.0).pb(24.0);
+    let leads = model::lead_rows(&s.model);
+    if leads.is_empty() {
         list = list.child(text("No leads").font(sans(13.0, 400.0)).color(p.ink4).px(20.0).pt(12.0));
     }
-    for group in &groups {
-        let mut header =
-            row().items_center().gap(8.0).px(20.0).pt(20.0).pb(6.0).child(text(group.chief.name()).font(serif(16.0, 600.0)).color(p.ink));
-        let topic = group.chief.topic();
-        if !topic.is_empty() && topic != group.chief.name() {
-            header = header.child(text(topic).font(sans(12.5, 400.0)).color(p.ink4));
-        }
-        if group.chief.endpoint_id.is_none() {
-            header = header.child(text("no host lists this chief").font(sans(12.0, 400.0)).color(p.bad));
-        }
-        list = list.child(header.key(format!("chief-{}", group.chief.session_id)));
-        for lead in &group.leads {
-            list = list.child(lead_row(s, lead, p));
-        }
+    for lead in &leads {
+        list = list.child(lead_row(s, lead, p));
     }
     col()
         .key("leads")
@@ -489,5 +493,5 @@ fn lead_row(s: &State, lead: &LeadRow, p: &Palette) -> El {
     if selected {
         out = out.fill(p.page);
     }
-    out.on_press(move |s: &mut State| s.selected = Some(target.clone()))
+    out.on_press(move |s: &mut State| s.select(Some(target.clone())))
 }

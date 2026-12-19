@@ -206,10 +206,12 @@ pub struct Permission {
     pub path: String,
     pub input: String,
     pub root_session_id: String,
+    /// When the prompt was shown, Unix ms.
+    pub created_at: i64,
 }
 
-/// How a permission prompt ended. The event has no key, so it names the prompt by request and
-/// tool call.
+/// How a permission prompt ended. A person's prompt ends with the key `permission:<id>`; older
+/// servers send no key, so the event also names the prompt by request and tool call.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct PermissionResolved {
