@@ -107,6 +107,11 @@ func TestDirGuardSignalsARemovedDirectory(t *testing.T) {
 	require.NoError(t, err)
 	check, gone := hosts.DirGuard(dir, id)
 	require.NoError(t, check())
+	select {
+	case <-gone:
+		t.Fatal("a directory still there doesn't signal gone")
+	default:
+	}
 	require.NoError(t, os.Remove(dir))
 
 	require.ErrorIs(t, check(), hosts.ErrDirGone)

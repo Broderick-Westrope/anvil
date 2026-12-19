@@ -40,7 +40,7 @@ func TestAHostIdleForTheWholeWindowStops(t *testing.T) {
 	t.Parallel()
 	w := hosts.Watch{Idle: idle, CheckDir: dirThere}
 
-	require.Equal(t, hosts.StopIdle, watching(t, w, 0, 1, 14, 15, 16))
+	require.Equal(t, hosts.StopIdle, watching(t, w, 0, 1, 14, 15))
 }
 
 func TestAHostIdleForLessThanTheWindowStays(t *testing.T) {

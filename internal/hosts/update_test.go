@@ -264,6 +264,15 @@ func TestAFailedBuildIsRetriedOnceAfterAWhile(t *testing.T) {
 	require.Equal(t, 2, h.restarts, "one retry after %s, then never again", hosts.UpdateRetry)
 }
 
+func TestAFailedBuildIsRetriedAsSoonAsTheRetryWaitHasPassed(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"bad"}, failWith: errors.New("new binary failed its check")}
+
+	updating(t, h, poll(0), poll(time.Minute), poll(time.Minute+hosts.UpdateRetry))
+
+	require.Equal(t, 2, h.restarts)
+}
+
 func TestANewBuildClearsTheLastOnesFailure(t *testing.T) {
 	t.Parallel()
 	h := &updateHost{hashes: []string{"bad", "bad", "fixed", "fixed"}, busy: []bool{false, true}, failWith: errors.New("new binary failed its check")}

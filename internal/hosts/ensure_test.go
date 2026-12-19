@@ -3,6 +3,7 @@ package hosts_test
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -437,4 +438,43 @@ func TestEnsureDoesntCallAHostThatExitedFirstReady(t *testing.T) {
 	})
 
 	require.ErrorIs(t, err, hosts.ErrStartFailed)
+}
+
+func TestEnsureWaitsForAStartingHostOnlyItsStartTimeout(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	held, err := hosts.Claim(runDir, "k")
+	require.NoError(t, err)
+	t.Cleanup(held.Release)
+	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "k", State: api.HostStarting}))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	_, err = hosts.Ensure(ctx, hosts.EnsureOptions{RunDir: runDir, Key: "k", Timeout: 100 * time.Millisecond})
+
+	require.ErrorIs(t, err, hosts.ErrStartTimeout, "only a restarting host is waited on past the start timeout")
+}
+
+func TestEnsureWithoutADirectoryAttachesToAHostOfOne(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	release, err := hosts.Claim(runDir, "k")
+	require.NoError(t, err)
+	defer release.Release()
+	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: "k", Socket: "/sock", State: api.HostReady, DirID: "1:2"}))
+
+	ep, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{RunDir: runDir, Key: "k", Timeout: time.Second})
+
+	require.NoError(t, err)
+	require.Equal(t, "/sock", ep.Socket)
+}
+
+func TestEnsureReportsAStartLockItCannotOpen(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(runDir, "start-k.lock"), 0o700))
+
+	_, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{RunDir: runDir, Key: "k", Timeout: time.Second})
+
+	require.ErrorContains(t, err, "open lock file")
 }
