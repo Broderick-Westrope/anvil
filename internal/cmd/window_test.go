@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/herdr"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
@@ -110,10 +111,12 @@ func TestAWindowTracksItsSessionsForRecoveryWhenItCan(t *testing.T) {
 			}
 			logs := captureLogs(t)
 
-			w := openWindow(ui.New(common.DefaultCommon(f.Workspace), "", false), false)
+			model := ui.New(common.DefaultCommon(f.Workspace), "", false)
+			w := openWindow(model, false)
 			defer w.close()
 
 			require.Equal(t, tc.want, w.tracker != nil)
+			require.NotPanics(t, func() { model.Update(tea.WindowSizeMsg{Width: 80, Height: 24}) }, "outside herdr the window reports its state to no one")
 			require.Equal(t, !tc.want, strings.Contains(logs.String(), "Failed to enable session recovery"), logs.String())
 		})
 	}

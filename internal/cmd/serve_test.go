@@ -409,6 +409,7 @@ func TestAServedHostTurnsReadyAndStopsWhenItsContextEnds(t *testing.T) {
 	require.Equal(t, os.Getpid(), ep.PID)
 	require.Equal(t, dir, ep.WorkingDir)
 	require.FileExists(t, ep.Socket)
+	require.Never(t, func() bool { return len(served) > 0 }, 200*time.Millisecond, 10*time.Millisecond, "a ready host serves until told to stop")
 	stop()
 	select {
 	case err := <-served:
