@@ -19,7 +19,7 @@ func promptRequest(sessionID, toolCallID string) CreatePermissionRequest {
 func TestPromptsInDifferentSessionTreesWaitAtOnce(t *testing.T) {
 	t.Parallel()
 
-	service := NewPermissionService("/tmp", config.YoloOff, nil, nil)
+	service := NewPermissionService("/tmp", config.YoloOff, nil, nil).(*permissionService)
 	events := service.Subscribe(t.Context())
 
 	var wg sync.WaitGroup
@@ -33,6 +33,9 @@ func TestPromptsInDifferentSessionTreesWaitAtOnce(t *testing.T) {
 	service.Grant(first)
 	service.Grant(second)
 	wait(t, &wg)
+	service.slotsMu.Lock()
+	defer service.slotsMu.Unlock()
+	require.Empty(t, service.slots, "each tree's slot is freed once its prompt ends")
 }
 
 func TestPromptsInOneSessionTreeWaitInTurn(t *testing.T) {
@@ -65,6 +68,9 @@ func TestPromptsInOneSessionTreeWaitInTurn(t *testing.T) {
 	require.Equal(t, "root", second.RootSessionID)
 	service.Grant(second)
 	wait(t, &wg)
+	service.slotsMu.Lock()
+	defer service.slotsMu.Unlock()
+	require.Empty(t, service.slots, "a tree's slot is freed once its prompts end")
 }
 
 func TestAnsweringAPromptByIDLeavesOtherTreesPromptsWaiting(t *testing.T) {

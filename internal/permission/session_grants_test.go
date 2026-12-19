@@ -31,3 +31,15 @@ func TestSessionGrantsSurviveExportAndImport(t *testing.T) {
 	after.(grantCarrier).ImportSessionGrants(exported)
 	require.Equal(t, exported, after.(grantCarrier).ExportSessionGrants())
 }
+
+func TestASessionImportedWithoutGrantsIsNotExported(t *testing.T) {
+	t.Parallel()
+	service := permission.NewPermissionService(t.TempDir(), config.YoloOff, nil, nil)
+
+	service.(grantCarrier).ImportSessionGrants([]permission.SessionGrants{
+		{SessionID: "s1", Rules: []config.PermissionRule{}},
+		{SessionID: "s2"},
+	})
+
+	require.Empty(t, service.(grantCarrier).ExportSessionGrants())
+}

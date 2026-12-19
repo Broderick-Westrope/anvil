@@ -30,9 +30,7 @@ func (s *permissionService) ExportSessionGrants() []SessionGrants {
 	s.autoApproveSessionsMu.RUnlock()
 	s.sessionRulesMu.RLock()
 	for id, rules := range s.sessionRules {
-		if len(rules) > 0 {
-			get(id).Rules = cloneRules(rules)
-		}
+		get(id).Rules = cloneRules(rules)
 	}
 	s.sessionRulesMu.RUnlock()
 	grants := make([]SessionGrants, 0, len(bySession))
