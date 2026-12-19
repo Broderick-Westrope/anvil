@@ -207,3 +207,40 @@ func TestAdmissionTellsItsClaimObserverWhatItHolds(t *testing.T) {
 	require.Empty(t, <-heard)
 	require.Empty(t, a.claimedSessions())
 }
+
+func TestAdmissionHoldsAClaimUntilItsLastClaimantEnds(t *testing.T) {
+	t.Parallel()
+	q := newRunnerDB(t)
+	a := thisProcess(t, q)
+	first, err := a.claimRunner(t.Context(), "s")
+	require.NoError(t, err)
+	second, err := a.claimRunner(t.Context(), "s")
+	require.NoError(t, err)
+
+	first()
+	_, err = q.GetSessionRunner(t.Context(), "s")
+	require.NoError(t, err, "the second claimant still holds the claim")
+	require.Equal(t, []string{"s"}, a.claimedSessions())
+
+	second()
+	_, err = q.GetSessionRunner(t.Context(), "s")
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	require.Empty(t, a.claimedSessions())
+}
+
+// Not parallel: it captures the default logger.
+func TestAdmissionLogsAClaimItCannotRelease(t *testing.T) {
+	logs := captureLogs(t)
+	dataDir := dbtest.DataDir(t)
+	conn, err := db.Connect(t.Context(), dataDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Release(dataDir)) })
+	a := thisProcess(t, db.New(conn))
+	done, err := a.claimRunner(t.Context(), "s")
+	require.NoError(t, err)
+
+	require.NoError(t, conn.Close())
+	done()
+	require.Contains(t, logs.String(), "Releasing session claim")
+	require.Empty(t, a.claimedSessions())
+}

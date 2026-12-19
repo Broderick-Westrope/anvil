@@ -392,7 +392,7 @@ func (a *admission) tellClaims() {
 func (a *admission) endClaiming(id string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.claiming[id]--; a.claiming[id] <= 0 {
+	if a.claiming[id]--; a.claiming[id] == 0 {
 		delete(a.claiming, id)
 	}
 }
@@ -415,15 +415,16 @@ func (a *admission) releaseIdle() {
 		delete(a.claimed, id)
 	}
 	a.mu.Unlock()
+	if len(idle) == 0 {
+		return
+	}
 	ctx := context.WithoutCancel(a.lifetime)
 	for _, id := range idle {
 		if err := a.runners.Release(ctx, id); err != nil {
 			slog.Warn("Releasing session claim", "session", id, "error", err)
 		}
 	}
-	if len(idle) > 0 {
-		a.tellClaims()
-	}
+	a.tellClaims()
 }
 
 func (a *admission) idleClaimsLocked() []string {
