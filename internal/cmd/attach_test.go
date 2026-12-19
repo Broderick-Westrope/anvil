@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"bytes"
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
@@ -27,6 +30,15 @@ import (
 
 func attachedHost(t *testing.T, f *branchfixture.Fixture) (*remote.Workspace, *apiclient.Client) {
 	t.Helper()
+	client := apiclient.New(hostSocket(t, f), apiclient.NewID("tui"))
+	ws, err := remote.Attach(f.Context, client, f.Config)
+	require.NoError(t, err)
+	return ws, client
+}
+
+// hostSocket serves the fixture's workspace as a host does.
+func hostSocket(t *testing.T, f *branchfixture.Fixture) string {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("hosts serve on Unix sockets")
 	}
@@ -39,10 +51,7 @@ func attachedHost(t *testing.T, f *branchfixture.Fixture) (*remote.Workspace, *a
 	srv := &http.Server{Handler: apiserver.New(f.Context, f.Workspace, "test-build").Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
-	client := apiclient.New(socket, apiclient.NewID("tui"))
-	ws, err := remote.Attach(f.Context, client, f.Config)
-	require.NoError(t, err)
-	return ws, client
+	return socket
 }
 
 func userTexts(t *testing.T, f *branchfixture.Fixture, sessionID string) []string {
@@ -222,4 +231,92 @@ func TestAnAttachedReloadExecsWithTheWindowsOwnHandoff(t *testing.T) {
 	h, err := reload.Load(dir, path)
 	require.NoError(t, err)
 	require.Equal(t, parked, h.Parked)
+}
+
+func TestAnAttachedWindowRefusesToOpenWhatItCantReach(t *testing.T) {
+	tests := map[string]struct {
+		endpoint  func(dir, socket string) api.Endpoint
+		yolo      string
+		sessionID string
+		want      string
+	}{
+		"a directory that's gone": {
+			endpoint: func(dir, socket string) api.Endpoint {
+				return api.Endpoint{WorkingDir: filepath.Join(dir, "gone"), Socket: socket}
+			},
+			want: "change to the host's directory",
+		},
+		"a directory whose config is broken": {
+			endpoint: func(dir, socket string) api.Endpoint {
+				broken := filepath.Join(dir, "broken")
+				require.NoError(t, os.MkdirAll(broken, 0o700))
+				require.NoError(t, os.WriteFile(filepath.Join(broken, "anvil.json"), []byte("{"), 0o600))
+				return api.Endpoint{WorkingDir: broken, Socket: socket}
+			},
+			want: "anvil.json",
+		},
+		"no host on the socket": {
+			endpoint: func(dir, socket string) api.Endpoint {
+				return api.Endpoint{WorkingDir: dir, Socket: filepath.Join(filepath.Dir(socket), "gone.sock")}
+			},
+			want: "gone.sock",
+		},
+		"a bad --yolo": {
+			endpoint: func(dir, socket string) api.Endpoint { return api.Endpoint{WorkingDir: dir, Socket: socket} },
+			yolo:     "sideways",
+			want:     "sideways",
+		},
+		"a session the host doesn't have": {
+			endpoint:  func(dir, socket string) api.Endpoint { return api.Endpoint{WorkingDir: dir, Socket: socket} },
+			sessionID: "nope",
+			want:      "session not found: nope",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := branchfixture.New(t)
+			wd, err := os.Getwd()
+			require.NoError(t, err)
+			t.Chdir(wd)
+			ep := tc.endpoint(f.Config.WorkingDir(), hostSocket(t, f))
+			cmd := &cobra.Command{Use: "test"}
+			cmd.Flags().String("yolo", "", "")
+			if tc.yolo != "" {
+				require.NoError(t, cmd.Flags().Set("yolo", tc.yolo))
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			cmd.SetContext(ctx)
+			cmd.SetOut(io.Discard)
+
+			err = runAttached(cmd, ep, attachedRun{sessionID: tc.sessionID})
+
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+func TestAChiefClientOpensTheChiefSessionItsHostHolds(t *testing.T) {
+	f := branchfixture.New(t)
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	t.Chdir(wd)
+	socket := hostSocket(t, f)
+	globalData := chiefHostTestData(t, os.Getpid())
+	exe, err := hostExecutable()
+	require.NoError(t, err)
+	readyChiefEndpoint(t, globalData, api.Endpoint{
+		PID: os.Getpid(), Executable: exe, Socket: socket, WorkingDir: f.Config.WorkingDir(), ChiefSessionIDs: []string{"gone-chief"},
+	})
+	cmd := &cobra.Command{Use: "test"}
+	cmd.SetIn(&bytes.Buffer{})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd.SetContext(ctx)
+
+	err = runChiefHostClient(cmd, chiefFlags{chief: true})
+
+	require.ErrorContains(t, err, "session not found: gone-chief", "the window opens the chief session the host holds")
 }
