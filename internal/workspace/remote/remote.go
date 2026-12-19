@@ -43,13 +43,18 @@ type Workspace struct {
 	// reach this client, so a write doesn't wait for them.
 	streaming atomic.Bool
 
-	mu        sync.Mutex
-	applied   uint64
-	appliedCh chan struct{}
-	busy      map[string]bool
-	steps     map[string]string
-	deferred  map[string][]string
-	live      liveState
+	mu sync.Mutex
+	// applied is the last sequence number the stream applied in
+	// appliedEpoch, the journal epoch of the host it's on. retired are the
+	// epochs it has left, whose events can no longer arrive.
+	applied      uint64
+	appliedEpoch string
+	retired      map[string]bool
+	appliedCh    chan struct{}
+	busy         map[string]bool
+	steps        map[string]string
+	deferred     map[string][]string
+	live         liveState
 	// takenSteers are the returned steers handed to the TUI whose ack the
 	// server hasn't yet reflected.
 	takenSteers   map[string]struct{}
@@ -87,6 +92,7 @@ func Attach(ctx context.Context, c *apiclient.Client, store *config.ConfigStore)
 		info:        info,
 		store:       store,
 		appliedCh:   make(chan struct{}),
+		retired:     map[string]bool{},
 		busy:        map[string]bool{},
 		steps:       map[string]string{},
 		deferred:    map[string][]string{},
@@ -181,12 +187,12 @@ func (w *Workspace) waitApplied(cursor string) {
 	if !w.streaming.Load() {
 		return
 	}
-	target := seqOf(cursor)
+	epoch, target := splitCursor(cursor)
 	deadline := time.NewTimer(readYourWritesTimeout)
 	defer deadline.Stop()
 	for {
 		w.mu.Lock()
-		done := w.applied >= target
+		done := w.retired[epoch] || (epoch == w.appliedEpoch && w.applied >= target)
 		ch := w.appliedCh
 		w.mu.Unlock()
 		if done {
@@ -200,28 +206,37 @@ func (w *Workspace) waitApplied(cursor string) {
 	}
 }
 
-func seqOf(cursor string) uint64 {
-	var n uint64
+// splitCursor splits a journal cursor, "<epoch>.<seq>", into its parts.
+func splitCursor(cursor string) (epoch string, seq uint64) {
 	for i := len(cursor) - 1; i >= 0; i-- {
 		if cursor[i] == '.' {
 			for _, r := range cursor[i+1:] {
-				n = n*10 + uint64(r-'0')
+				seq = seq*10 + uint64(r-'0')
 			}
-			return n
+			return cursor[:i], seq
 		}
 	}
-	return 0
+	return "", 0
 }
 
 func (w *Workspace) markApplied(cursor string) {
-	seq := seqOf(cursor)
+	epoch, seq := splitCursor(cursor)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if seq > w.applied {
+	switch {
+	case epoch != w.appliedEpoch:
+		if w.appliedEpoch != "" {
+			w.retired[w.appliedEpoch] = true
+		}
+		w.appliedEpoch = epoch
 		w.applied = seq
-		close(w.appliedCh)
-		w.appliedCh = make(chan struct{})
+	case seq > w.applied:
+		w.applied = seq
+	default:
+		return
 	}
+	close(w.appliedCh)
+	w.appliedCh = make(chan struct{})
 }
 
 // Subscribe streams events into program until the program ends,

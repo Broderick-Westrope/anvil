@@ -181,13 +181,21 @@ func (f *fakeServer) respondAt(method, seq string, after func()) {
 // publish appends events to the stream, numbering them in order.
 func (f *fakeServer) publish(t *testing.T, scope, typ string, data any) {
 	t.Helper()
+	f.mu.Lock()
+	seq := fmt.Sprintf("e.%d", len(f.events)+1)
+	f.mu.Unlock()
+	f.publishAt(t, seq, scope, typ, data)
+}
+
+// publishAt appends an event with cursor seq, as a replacement host's
+// journal numbers its own events from a new epoch.
+func (f *fakeServer) publishAt(t *testing.T, seq, scope, typ string, data any) {
+	t.Helper()
 	raw, err := json.Marshal(data)
 	require.NoError(t, err)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.events = append(f.events, api.Event{
-		Seq: fmt.Sprintf("e.%d", len(f.events)+1), Type: typ, Class: api.ClassOrdered, Scope: scope, Data: raw,
-	})
+	f.events = append(f.events, api.Event{Seq: seq, Type: typ, Class: api.ClassOrdered, Scope: scope, Data: raw})
 	f.notifyLocked()
 }
 

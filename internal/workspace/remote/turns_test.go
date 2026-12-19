@@ -255,3 +255,40 @@ func TestAgentRunNotesAdmissionBeforeItsTurnFinishes(t *testing.T) {
 	finishTurn(t, f, "t1")
 	require.NoError(t, runResult(t, done))
 }
+
+func TestAWriteToAReplacementHostWaitsForItsOwnEpochsEvents(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	stream(t, w)
+	for range 3 {
+		f.publish(t, api.SessionScope("a"), api.EventSessionBusy, api.SessionBusy{SessionID: "a"})
+	}
+	settle(t, w)
+	f.respondAt("session.rename", "f.1", func() {
+		time.Sleep(100 * time.Millisecond)
+		f.publishAt(t, "f.1", api.SessionScope("b"), api.EventSessionBusy, api.SessionBusy{SessionID: "b", Busy: true})
+	})
+
+	require.NoError(t, w.RenameSession(t.Context(), "s1", "renamed", false))
+
+	require.True(t, w.AgentIsSessionBusy("b"), "the write returns once the new epoch's event is applied")
+}
+
+func TestAWriteAnsweredFromARetiredEpochDoesntWaitForIt(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	stream(t, w)
+	f.publish(t, api.SessionScope("a"), api.EventSessionBusy, api.SessionBusy{SessionID: "a"})
+	settle(t, w)
+	f.publishAt(t, "f.1", api.SessionScope("b"), api.EventSessionBusy, api.SessionBusy{SessionID: "b", Busy: true})
+	f.respondAt("session.rename", "f.1", nil)
+	settle(t, w)
+	f.respondAt("session.rename", "e.9", nil)
+	start := time.Now()
+
+	require.NoError(t, w.RenameSession(t.Context(), "s1", "renamed", false))
+
+	require.Less(t, time.Since(start), time.Second, "the old host's events will never arrive")
+}
