@@ -70,6 +70,9 @@ func TestRootRefusesWhatItCantStart(t *testing.T) {
 }
 
 func TestAStandaloneRootOpensItsOwnWorkspace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the process-wide log keeps the workspace's anvil.log open, so Windows can't remove the directory")
+	}
 	t.Setenv("ANVIL_STANDALONE", "")
 	dir := t.TempDir()
 	t.Chdir(dir)
