@@ -81,6 +81,9 @@ func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
 		return api.Endpoint{}, fmt.Errorf("create run dir: %w", err)
 	}
 	release, err := lock.File(ctx, filepath.Join(opts.RunDir, "start-"+opts.Key+".lock"))
+	if err != nil && ctx.Err() != nil {
+		return api.Endpoint{}, fmt.Errorf("wait for the host start lock: %w", context.Cause(ctx))
+	}
 	if err != nil {
 		return api.Endpoint{}, fmt.Errorf("wait for the host start lock: %w", err)
 	}

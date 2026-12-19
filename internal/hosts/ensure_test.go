@@ -11,6 +11,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/lock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -373,4 +374,22 @@ func TestEnsureRefusesAHostThatBecomesReadyInAReplacedDirectory(t *testing.T) {
 	_, err = hosts.Ensure(context.Background(), hosts.EnsureOptions{RunDir: runDir, Key: "k", Dir: dir, Timeout: 2 * time.Second})
 
 	require.ErrorIs(t, err, hosts.ErrDirGone)
+}
+
+func TestEnsureWaitingTooLongBehindAPeersStartTimesOut(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	release, err := lock.File(t.Context(), filepath.Join(runDir, "start-k.lock"))
+	require.NoError(t, err)
+	t.Cleanup(release)
+
+	_, err = hosts.Ensure(context.Background(), hosts.EnsureOptions{
+		RunDir: runDir, Key: "k", Timeout: 50 * time.Millisecond,
+		Start: func() (hosts.Started, error) {
+			t.Error("Ensure started a host without the start lock")
+			return hosts.Started{}, errors.New("unexpected start")
+		},
+	})
+
+	require.ErrorIs(t, err, hosts.ErrStartTimeout)
 }
