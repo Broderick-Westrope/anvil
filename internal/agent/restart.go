@@ -385,15 +385,15 @@ func (c *coordinator) ResumeAfterRestart(ctx context.Context) error {
 }
 
 func (c *coordinator) endDrain() {
-	c.admission.endDrain()
 	if deferrer, ok := c.permissions.(permission.Deferrer); ok {
 		deferrer.ResumePrompts()
 	}
+	c.admission.endDrain()
 }
 
 func (c *coordinator) restoreGrants(ctx context.Context, instanceID string, here func(sessionID string) bool) error {
 	grants, err := c.restarts.store.TakeGrants(ctx, instanceID, func(sessionID string) bool {
-		return here(session.RootOf(ctx, c.parentOf, sessionID))
+		return here(session.RootOf(ctx, c.parentOf, sessionID)) || c.sessionGone(ctx, sessionID)
 	})
 	if err != nil {
 		return err
@@ -404,18 +404,25 @@ func (c *coordinator) restoreGrants(ctx context.Context, instanceID string, here
 	}
 	imported := make([]permission.SessionGrants, 0, len(grants))
 	for _, g := range grants {
-		imported = append(imported, permission.SessionGrants(g))
+		if here(session.RootOf(ctx, c.parentOf, g.SessionID)) {
+			imported = append(imported, permission.SessionGrants(g))
+		}
 	}
 	carrier.ImportSessionGrants(imported)
 	return nil
 }
 
 func (c *coordinator) restoreSteers(ctx context.Context, instanceID string, here func(sessionID string) bool) error {
-	steers, err := c.restarts.store.TakeSteers(ctx, instanceID, here)
+	steers, err := c.restarts.store.TakeSteers(ctx, instanceID, func(sessionID string) bool {
+		return here(sessionID) || c.sessionGone(ctx, sessionID)
+	})
 	if err != nil {
 		return err
 	}
 	for _, st := range steers {
+		if !here(st.RootSessionID) {
+			continue
+		}
 		c.returnSteers(SubagentSteersReturned{
 			ID: uuid.NewString(), RootSessionID: st.RootSessionID, SessionID: st.SessionID,
 			Steers: st.Steers, Reason: st.Reason, Client: st.Client,

@@ -28,7 +28,7 @@ stop_sandbox_hosts() {
 		[ -f "$file" ] || continue
 		pid="$(grep -o '"pid":[0-9]*' "$file" | head -n1 | cut -d: -f2)"
 		[ -n "$pid" ] || continue
-		command="$(ps -o command= -p "$pid" 2>/dev/null)"
+		command="$(ps -o command= -p "$pid" 2>/dev/null || true)"
 		case "$command" in
 		"$BINARY serve"* | "$resolved serve"*) pids+=("$pid") ;;
 		esac

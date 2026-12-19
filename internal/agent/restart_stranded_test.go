@@ -391,3 +391,20 @@ func TestOpeningASessionAnotherHostRunsLeavesItsStrandedWork(t *testing.T) {
 	require.Len(t, markers, 1)
 	require.Zero(t, markers[0].Attempts)
 }
+
+func TestAHostDropsTheStrandedGrantsAndSteersOfDeletedSessions(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	here := hostDirForTest(t)
+	dead := strandedOwner(t)
+	require.NoError(t, store.CarryGrants(t.Context(), dead, []restart.Grants{{SessionID: "deleted", AutoApprove: true}}))
+	require.NoError(t, store.CarrySteers(t.Context(), dead, []restart.Steers{{RootSessionID: "deleted", SessionID: "child", Steers: []string{"gone"}}}))
+
+	require.NoError(t, c.ResumeStranded(t.Context(), here))
+
+	require.Empty(t, exportGrants(env.permissions), "a deleted session's grants aren't imported")
+	require.Empty(t, c.TakeReturnedSteers("deleted"), "a deleted session's steers aren't returned")
+	owners, err := store.Owners(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, owners, "nothing keeps the dead owner listed")
+}

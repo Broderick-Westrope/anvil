@@ -147,7 +147,7 @@ type PartAppend struct {
 
 // Endpoint is the run file a host writes next to its socket,
 // <data dir>/run/<key>.json, so clients can find it. A <pid>.json run file
-// has no Key: it is a listening window's, not a host's.
+// has no Key: a listening window of an older build wrote it, not a host.
 type Endpoint struct {
 	PID             int      `json:"pid"`
 	Socket          string   `json:"socket"`
@@ -161,7 +161,7 @@ type Endpoint struct {
 	Executable string    `json:"executable,omitempty"`
 	StartToken int64     `json:"start_token,omitempty"`
 	State      HostState `json:"state,omitempty"`
-	// DirID is the working directory's identity (device and inode), opaque
+	// DirID is the working directory's identity (its inode), opaque
 	// to clients, so a removed and recreated directory doesn't match.
 	DirID string `json:"dir_id,omitempty"`
 	// SessionIDs are the sessions with live state in the host now.

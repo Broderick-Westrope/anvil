@@ -261,8 +261,12 @@ func (t *turn) start(ctx context.Context, msgs []message.Message) ([]message.Mes
 	}
 	if m := call.restarted; m != nil && len(m.DeferredCalls) > 0 {
 		results, goOn, err := t.runDeferred(ctx, *m)
-		if err != nil || !goOn {
+		if err != nil {
 			return nil, false, err
+		}
+		if !goOn {
+			a.restarts.spend(ctx, *m)
+			return nil, false, nil
 		}
 		msgs = append(msgs, results...)
 	}
