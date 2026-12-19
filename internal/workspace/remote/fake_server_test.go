@@ -325,13 +325,21 @@ func sessionCall() session.SubagentCall {
 }
 
 // stream runs w's event stream until the test ends, collecting the TUI
-// messages it sends.
+// messages it sends. It returns once the stream has sent its first message:
+// until Stream runs, a call doesn't wait for its effects, so settle wouldn't.
 func stream(t *testing.T, w *remote.Workspace) <-chan tea.Msg {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	msgs := make(chan tea.Msg, 1024)
 	done := make(chan error, 1)
-	go func() { done <- w.Stream(ctx, func(m tea.Msg) { msgs <- m }) }()
+	started := make(chan struct{})
+	var once sync.Once
+	go func() {
+		done <- w.Stream(ctx, func(m tea.Msg) {
+			msgs <- m
+			once.Do(func() { close(started) })
+		})
+	}()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -341,6 +349,11 @@ func stream(t *testing.T, w *remote.Workspace) <-chan tea.Msg {
 			t.Error("Stream didn't return after its context ended")
 		}
 	})
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream never sent a message")
+	}
 	return msgs
 }
 
