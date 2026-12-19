@@ -15,7 +15,7 @@ set -euo pipefail
 # reports survivors without failing.
 base="$1"
 
-chimera_version="v0.2.0"
+chimera_version="71d59fe686a41913bc6ce7373e0a675215733417"
 run_dir="$(mktemp -d)"
 trap 'rm -rf "$run_dir"' EXIT
 report="$run_dir/report.json"
