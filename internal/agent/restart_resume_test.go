@@ -307,3 +307,23 @@ func TestRestartFailuresNobodyWaitsOnAreLogged(t *testing.T) {
 		require.Contains(t, logs.String(), "Failed to recover work a dead Anvil process left in the session")
 	})
 }
+
+func TestStrandedSteersForAnotherSessionDontHoldBackThoseAfterThem(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	elsewhere, err := env.sessions.Create(t.Context(), "Elsewhere", t.TempDir())
+	require.NoError(t, err)
+	mine, err := env.sessions.Create(t.Context(), "Mine", t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, store.CarrySteers(t.Context(), c.restarts.self, []restart.Steers{
+		{RootSessionID: elsewhere.ID, SessionID: "child-a", Steers: []string{"not here"}},
+		{RootSessionID: mine.ID, SessionID: "child-b", Steers: []string{"here"}},
+	}))
+
+	require.NoError(t, c.restoreSteers(t.Context(), testInstanceID, func(id string) bool { return id == mine.ID }))
+
+	require.Empty(t, c.TakeReturnedSteers(elsewhere.ID))
+	returned := c.TakeReturnedSteers(mine.ID)
+	require.Len(t, returned, 1)
+	require.Equal(t, []string{"here"}, returned[0].Steers)
+}
