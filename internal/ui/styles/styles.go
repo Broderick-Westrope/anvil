@@ -299,6 +299,10 @@ type Styles struct {
 		AssistantInfoProvider  lipgloss.Style
 		AssistantInfoDuration  lipgloss.Style
 		AssistantCanceled      lipgloss.Style // Italic "Canceled" footer
+		// TurnSummary styles the line a turn's folded actions collapse
+		// into, and TurnSummaryError its failed and blocked counts.
+		TurnSummary      lipgloss.Style
+		TurnSummaryError lipgloss.Style
 	}
 
 	// Tool - styles for tool call rendering

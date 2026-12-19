@@ -830,6 +830,8 @@ func quickStyle(o quickStyleOpts) Styles {
 	s.Messages.AssistantInfoProvider = subtle
 	s.Messages.AssistantInfoDuration = subtle
 	s.Messages.AssistantCanceled = lipgloss.NewStyle().Foreground(o.fgSubtle).Italic(true)
+	s.Messages.TurnSummary = subtle
+	s.Messages.TurnSummaryError = base.Foreground(o.error)
 
 	// Thinking section styles
 	s.Messages.ThinkingFooterTitle = muted

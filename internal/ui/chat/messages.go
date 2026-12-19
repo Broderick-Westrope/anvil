@@ -361,6 +361,16 @@ func (a *AssistantInfoItem) Render(width int) string {
 }
 
 func (a *AssistantInfoItem) renderContent(width int) string {
+	text := a.footerText()
+	if text == "" {
+		return ""
+	}
+	return common.Section(a.sty, text, width)
+}
+
+// footerText is the footer's text without the section rule: model,
+// provider and how long the turn took, or "" before the message finished.
+func (a *AssistantInfoItem) footerText() string {
 	finishData := a.message.FinishPart()
 	if finishData == nil {
 		return ""
@@ -379,8 +389,7 @@ func (a *AssistantInfoItem) renderContent(width int) string {
 		providerName = providerConfig.Name
 	}
 	provider := a.sty.Messages.AssistantInfoProvider.Render(fmt.Sprintf("via %s", providerName))
-	assistant := fmt.Sprintf("%s %s %s %s", icon, modelFormatted, provider, infoMsg)
-	return common.Section(a.sty, assistant, width)
+	return fmt.Sprintf("%s %s %s %s", icon, modelFormatted, provider, infoMsg)
 }
 
 // cappedMessageWidth returns the maximum width for message content for readability.
