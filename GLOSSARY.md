@@ -333,7 +333,14 @@ An agent defined in an agent `.md` file, built in or from a plugin, with its own
 A message a human sends a running subagent from its drill-in view. It's delivered at the subagent's next step boundary; interrupt+steer also cuts off the current attempt so the task call continues with it. A steer the call ends without delivering goes back to the human.
 
 - **Code:** `subagentLease.steer` (`internal/agent/subagent_lease.go`), `subagentSteer` (`internal/ui/model/subagent_steer.go`)
-- **Not:** queued prompt, resume. Only the orchestrator resumes a subagent.
+- **Not:** queued prompt, resume, steer row. Only the orchestrator resumes a subagent.
+
+## Steer Row
+
+The chat row of a task call that only delivers its prompt to a subagent that already exists: a follow-up queued for a running one, or a background resume of a stopped one. It reads "Steer → <subagent>" with the delivery and a preview of the message, never the call as completed, and its drill-in shows the whole message and links to the subagent's session. The word is the user's view of the chief or orchestrator messaging a subagent; in the agent layer these are follow-ups and resumes.
+
+- **Code:** `steerKind`, `renderSteer`, `buildSteerDetailItems` (`internal/ui/chat/agent_steer.go`); delivery from `agent.TaskResponseMetadata`
+- **Not:** steer, the human's message from a subagent's drill-in. A task call that runs the subagent in the foreground keeps its ordinary card.
 
 ## Step
 

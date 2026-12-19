@@ -31,7 +31,11 @@ type leadsFake struct {
 	tools map[string]string
 	// errs fail the next loads, one each.
 	errs []error
+	// running are the subagent sessions running.
+	running map[string]bool
 }
+
+func (w *leadsFake) AgentSubagentRunning(id string) bool { return w.running[id] }
 
 func (w *leadsFake) ChiefSessionID() string { return w.chief }
 

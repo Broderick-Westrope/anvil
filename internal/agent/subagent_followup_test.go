@@ -39,6 +39,7 @@ func TestFollowUpReachesARunningChildAtItsNextStep(t *testing.T) {
 	require.False(t, resp.IsError, resp.Content)
 	require.Contains(t, resp.Content, "next step")
 	require.Contains(t, resp.Content, "subagent_id: "+handle)
+	require.JSONEq(t, `{"delivery":"queued","child_session_id":"`+attempts[0].SessionID+`"}`, resp.Metadata)
 	for _, queued := range f.c.SubagentQueuedMessages(attempts[0].SessionID) {
 		require.Equal(t, SteerFromChief, queued.From, "a follow-up isn't the user's steer")
 	}

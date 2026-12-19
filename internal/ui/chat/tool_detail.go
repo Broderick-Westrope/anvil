@@ -60,6 +60,12 @@ func BuildToolDetailItems(sty *styles.Styles, source ToolMessageItem, images Ima
 	status := source.Status()
 	file := &toolFile{source: source, images: images}
 
+	if steer, ok := source.(*AgentToolMessageItem); ok {
+		if kind := steer.steerKind(); kind != notSteer {
+			return buildSteerDetailItems(sty, steer, kind, file)
+		}
+	}
+
 	var items []MessageItem
 
 	// 1. Header.
@@ -244,7 +250,10 @@ func indentLines(s string, first, rest int) string {
 type toolDetailHeaderItem struct {
 	*list.Versioned
 	*toolFile
-	sty          *styles.Styles
+	sty *styles.Styles
+	// icon and title replace the status icon and tool name when title is
+	// set.
+	icon, title  string
 	focused      bool
 	cachedRender string
 	cachedWidth  int
@@ -277,7 +286,11 @@ func (h *toolDetailHeaderItem) Render(width int) string {
 	prefix := detailPrefix(h.sty, h.focused)
 	tc := h.source.ToolCall()
 	icon := toolIcon(h.sty, status)
-	name := h.sty.Tool.NameNormal.Render(oneLineSpace.Replace(prettifyToolName(tc.Name)))
+	title := prettifyToolName(tc.Name)
+	if h.title != "" {
+		icon, title = h.icon, h.title
+	}
+	name := h.sty.Tool.NameNormal.Render(oneLineSpace.Replace(title))
 	rendered := fmt.Sprintf("%s %s", icon, name)
 	// Hints go from the right until the rest fit; the help bar still has
 	// the keys.

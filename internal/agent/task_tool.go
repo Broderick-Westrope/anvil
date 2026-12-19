@@ -34,6 +34,32 @@ type TaskParams struct {
 	RunInBackground bool   `json:"run_in_background,omitempty" jsonschema:"description=Return the subagent_id at once and deliver the result later as a notice"`
 }
 
+// TaskDelivery is how a task call reached its subagent, when it didn't
+// run it in the foreground.
+type TaskDelivery string
+
+const (
+	// TaskDeliveryQueued is a resume of a running subagent: its prompt was
+	// queued for the subagent's next step.
+	TaskDeliveryQueued TaskDelivery = "queued"
+	// TaskDeliveryBackground is a call that started its subagent, or
+	// resumed a stopped one, in the background.
+	TaskDeliveryBackground TaskDelivery = "background"
+)
+
+// TaskResponseMetadata is the metadata of a task call's result that
+// delivered its prompt without running the subagent in the foreground.
+type TaskResponseMetadata struct {
+	Delivery TaskDelivery `json:"delivery"`
+	// ChildSessionID is the subagent's session.
+	ChildSessionID string `json:"child_session_id"`
+}
+
+// withDelivery attaches how a task call delivered its prompt to resp.
+func withDelivery(resp fantasy.ToolResponse, delivery TaskDelivery, childSessionID string) fantasy.ToolResponse {
+	return fantasy.WithResponseMetadata(resp, TaskResponseMetadata{Delivery: delivery, ChildSessionID: childSessionID})
+}
+
 // subagentTaskParams are a subagent's task tool parameters. Subagents
 // can't run task calls in the background: nothing wakes them to receive
 // the result.

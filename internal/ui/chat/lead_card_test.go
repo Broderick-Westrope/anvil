@@ -42,7 +42,7 @@ func TestTaskCardsInTheChiefAreLeads(t *testing.T) {
 		},
 		"resume names no type from its handle": {
 			session: "chief", input: `{"resume":"tidy-the-docs","prompt":"also this"}`,
-			header: "Lead — tidy-the-docs", label: "tidy-the-docs",
+			header: "Steer → tidy-the-docs", label: "tidy-the-docs",
 		},
 		"a lead's own task call": {
 			session: "lead", input: `{"subagent_type":"fixer","description":"Fix the bug","prompt":"go"}`,

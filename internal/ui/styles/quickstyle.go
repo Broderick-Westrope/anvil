@@ -573,6 +573,7 @@ func quickStyle(o quickStyleOpts) Styles {
 	s.Tool.IconSuccess = base.Foreground(o.success).SetString(ToolSuccess)
 	s.Tool.IconError = base.Foreground(o.error).SetString(ToolError)
 	s.Tool.IconCancelled = muted.SetString(ToolPending)
+	s.Tool.IconSteer = base.Foreground(o.info).SetString(ToolSteer)
 
 	s.Tool.NameNormal = base.Foreground(o.info)
 	s.Tool.NameNested = base.Foreground(o.info)

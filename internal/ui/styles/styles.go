@@ -26,6 +26,7 @@ const (
 	ToolPending string = "●"
 	ToolSuccess string = "✓"
 	ToolError   string = "×"
+	ToolSteer   string = "↪"
 
 	RadioOn  string = "◉"
 	RadioOff string = "○"
@@ -307,6 +308,8 @@ type Styles struct {
 		IconSuccess   lipgloss.Style
 		IconError     lipgloss.Style
 		IconCancelled lipgloss.Style
+		// IconSteer marks a message sent to a subagent that already exists.
+		IconSteer lipgloss.Style
 
 		// Tool name styles
 		NameNormal lipgloss.Style // Top-level tool name

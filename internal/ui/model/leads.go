@@ -15,6 +15,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/ui/chat"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
@@ -39,6 +40,7 @@ type leadsWorkspace interface {
 	ChiefLeads(ctx context.Context, chiefSessionID string) ([]workspace.ChiefLead, error)
 	MarkLeadViewed(ctx context.Context, sessionID string) error
 	AgentIsSessionBusy(sessionID string) bool
+	AgentSubagentRunning(childSessionID string) bool
 }
 
 // leadsFeature is a chief window's view of its leads: the header chips,
@@ -48,7 +50,9 @@ type leadsWorkspace interface {
 // polls only while a lead works or has a question, or the last load
 // failed, every leadsResyncInterval, since another process ending a
 // lead's call publishes no event here and a dropped busy event would leave
-// chiefBusy stale. Outside a chief window it does nothing.
+// chiefBusy stale. Outside a chief window it does nothing, except give a
+// steer row's drill-in the state of the subagent it steered, lead or not
+// (showSteerTarget), so that lookup lives in one place.
 type leadsFeature struct {
 	host featureHost
 	com  *common.Common
@@ -116,8 +120,13 @@ type (
 
 func (f *leadsFeature) chief() string { return f.ws.ChiefSessionID() }
 
-// Observe implements feature: it refreshes on what can change the leads.
+// Observe implements feature: it refreshes on what can change the leads,
+// and gives a steer's drill-in its lead's state.
 func (f *leadsFeature) Observe(msg tea.Msg) tea.Cmd {
+	if drill, ok := msg.(util.ToolDrillInMsg); ok {
+		f.showSteerTarget(drill)
+		return nil
+	}
 	switch msg.(type) {
 	case loadSessionMsg, pubsub.Event[agent.SubagentCallChanged], pubsub.Event[agent.LeadQuestionChanged],
 		pubsub.Event[agent.SessionBusyChanged], pubsub.Event[session.Session], pubsub.Event[message.Message]:
@@ -166,11 +175,40 @@ func (f *leadsFeature) Observe(msg tea.Msg) tea.Cmd {
 
 // lead is the lead row of sessionID as last loaded.
 func (f *leadsFeature) lead(sessionID string) (workspace.ChiefLead, bool) {
+	view, ok := f.view(sessionID)
+	return view.lead, ok
+}
+
+// view is how the lead of sessionID shows, as last loaded.
+func (f *leadsFeature) view(sessionID string) (leadView, bool) {
 	i := slices.IndexFunc(f.views, func(v leadView) bool { return v.lead.SessionID == sessionID })
 	if i < 0 {
-		return workspace.ChiefLead{}, false
+		return leadView{}, false
 	}
-	return f.views[i].lead, true
+	return f.views[i], true
+}
+
+// showSteerTarget records, on a steer about to open its drill-in, the
+// state of the subagent it steered: a lead's as the Leads panel shows it,
+// else whether it runs, or nothing when the steer doesn't name it. It
+// runs in any window, since a lead's own steers steer other subagents.
+func (f *leadsFeature) showSteerTarget(drill util.ToolDrillInMsg) {
+	item, ok := drill.ToolItem.(*chat.AgentToolMessageItem)
+	if !ok {
+		return
+	}
+	target := item.SteerTarget()
+	view, isLead := f.view(target)
+	switch {
+	case target == "":
+		item.SetTargetState("")
+	case isLead:
+		item.SetTargetState(view.state.String())
+	case f.ws.AgentSubagentRunning(target):
+		item.SetTargetState("working")
+	default:
+		item.SetTargetState("stopped")
+	}
 }
 
 func (f *leadsFeature) isLead(sessionID string) bool {

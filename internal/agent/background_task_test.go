@@ -69,6 +69,7 @@ func TestBackgroundTaskReturnsWhileTheChildRuns(t *testing.T) {
 	call, err := env.sessions.GetSubagentCall(t.Context(), "msg-1$$call-1")
 	require.NoError(t, err)
 	require.True(t, call.Background)
+	require.JSONEq(t, `{"delivery":"background","child_session_id":"`+call.SessionID+`"}`, resp.Metadata)
 	require.Equal(t, session.SubagentCallRunning, call.State)
 	require.Equal(t, testInstanceID, call.InstanceID)
 	require.NotZero(t, call.Pid)
@@ -167,6 +168,7 @@ func TestBackgroundTaskRunsInTheForegroundWhenTheSessionCantBeWoken(t *testing.T
 	first, rest, _ := strings.Cut(resp.Content, "\n")
 	require.Contains(t, first, "ran in the foreground")
 	require.Contains(t, rest, "done")
+	require.Empty(t, resp.Metadata, "a foreground run delivers nothing to describe")
 	got, _, _ := store.ClaimNotices(parent.ID, 5, nil)
 	require.Empty(t, got)
 }
