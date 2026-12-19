@@ -428,7 +428,7 @@ pub fn queue(model: &Model) -> Vec<Group> {
             unseen: lead.unseen,
         };
         match lead.display_state.as_str() {
-            "error" => needs.push(row(Kind::Failed, format!("{} failed", label(lead)))),
+            "error" => needs.push(row(Kind::Failed, label(lead))),
             "working" => working.push(row(Kind::Working, activity(lead))),
             "done" => review.push(row(Kind::Review, label(lead))),
             _ if lead.unseen => review.push(row(Kind::Review, label(lead))),

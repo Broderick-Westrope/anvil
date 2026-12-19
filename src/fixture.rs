@@ -1,0 +1,120 @@
+//! A two-endpoint model for scenes and tests: a chief host in the topics hub and a second host
+//! with its own chief in `bank/`, built by feeding snapshots and events through the same path
+//! live data takes.
+
+use serde_json::json;
+
+use crate::api::Endpoint;
+use crate::model::{Model, Update};
+use crate::wire::StreamMsg;
+
+/// The fixture's clock, Unix ms: 15:12 on 20 Dec 2026, UTC.
+pub const NOW: i64 = 1_797_779_520_000;
+
+const MIN: i64 = 60_000;
+
+fn endpoint(key: &str, dir: &str, chief: &str) -> Endpoint {
+    Endpoint {
+        key: key.into(),
+        pid: 100,
+        socket: format!("/tmp/anvil-fixture/{key}.sock"),
+        working_dir: dir.into(),
+        chief_session_ids: vec![chief.into()],
+        protocol: 1,
+        state: "ready".into(),
+        ..Endpoint::default()
+    }
+}
+
+fn snapshot(global: serde_json::Value) -> StreamMsg {
+    StreamMsg::Snapshot(serde_json::from_value(json!({"seq": "e1.10", "scopes": {"global": global}})).expect("fixture snapshot"))
+}
+
+pub fn model() -> Model {
+    let mut model = Model::default();
+    model.apply(Update::Hosts(vec![
+        endpoint("chief", "/Users/brodie/dev/topics", "chief-topics"),
+        endpoint("9f2c1a", "/Users/brodie/dev/topics/bank", "chief-bank"),
+    ]));
+    model.apply(Update::ChiefTitle { session_id: "chief-topics".into(), title: "Topics chief".into() });
+
+    let ago = |minutes: i64| NOW - minutes * MIN;
+    model.apply(Update::Stream(
+        "chief".into(),
+        snapshot(json!({
+            "leads": [
+                {
+                    "session_id": "lead-retry", "chief_session_id": "chief-topics", "handle": "pipeline-retry",
+                    "label": "Stop flaky e2e tests blocking the deploy gate", "display_state": "working", "state_since": ago(52),
+                    "current_activity": {"tool": "bash"},
+                    "questions": [{
+                        "question_id": 41, "lead_id": "lead-retry", "chief_id": "chief-topics", "state": "proposed",
+                        "handle": "pipeline-retry", "created_at": ago(52), "updated_at": ago(50),
+                        "body": "Cap retries at 5, or time-box the retry loop to 10 minutes?\n\nI read through gates/runner.go and the last 30 days of CI. The runner retries any non-zero exit with no cap, and 41 runs were retried more than 3 times.\n\nI would like you to pick before I write the retry loop.",
+                        "proposal": "Cap at 5 attempts with exponential backoff from 2s, and treat 503 like 429. Fail the gate with the last error attached.",
+                        "chief": {"verdict": "proposed", "reason": "The retries doc only covers 429, so nothing says how 503 should behave."}
+                    }]
+                },
+                {
+                    "session_id": "lead-vera", "chief_session_id": "chief-topics", "handle": "vera-lint",
+                    "label": "Add lint rules for deploy-gate owners", "display_state": "done", "state_since": ago(14), "unseen": true,
+                    "cost": 2.41,
+                    "changes": [{
+                        "repo": "/Users/brodie/dev/agentic-pipeline", "worktree": "/Users/brodie/wt/vera-lint", "branch": "vera-lint-rules",
+                        "base": "main", "ahead": 3, "unpushed": 0, "uncommitted": 0,
+                        "files": [{"path": "lint/rules/gate-owner.yaml", "added": 13, "deleted": 0}, {"path": "lint/config.go", "added": 5, "deleted": 1}],
+                        "pr": {"number": 412, "url": "https://github.com/eucalyptusvc/agentic-pipeline/pull/412", "state": "open", "checks": "success"}
+                    }]
+                },
+                {
+                    "session_id": "lead-sse", "chief_session_id": "chief-topics", "handle": "anvil-serve-sse",
+                    "label": "serve: SSE event stream for the GUI", "display_state": "done", "state_since": ago(31), "unseen": false,
+                    "changes": [{
+                        "repo": "/Users/brodie/dev/anvil", "worktree": "/Users/brodie/wt/serve-sse", "branch": "anvil-serve-sse", "base": "main",
+                        "ahead": 3, "uncommitted": 0, "files": [],
+                        "pr": {"number": 231, "url": "https://github.com/Broderick-Westrope/anvil/pull/231", "state": "merged"}
+                    }]
+                },
+                {
+                    "session_id": "lead-flaky", "chief_session_id": "chief-topics", "handle": "lgtm-flaky",
+                    "label": "drafting gate retries for lgtm-buddy", "display_state": "working", "state_since": ago(44),
+                    "current_activity": {"tool": "edit"}
+                },
+                {
+                    "session_id": "lead-prune", "chief_session_id": "chief-topics", "handle": "wtp-prune-dry",
+                    "label": "wtp prune: list what would be removed", "display_state": "interrupted", "state_since": ago(22), "unseen": true,
+                    "changes": [{
+                        "repo": "/Users/brodie/dev/wtp", "worktree": "/Users/brodie/wt/wtp-prune", "branch": "wtp-prune-dry", "base": "main",
+                        "ahead": 2, "unpushed": 2, "uncommitted": 1, "files": [{"path": "cmd/prune.go", "added": 48, "deleted": 6}]
+                    }]
+                }
+            ],
+            "pending_permissions": [{
+                "id": "perm-1", "session_id": "lead-flaky", "tool_call_id": "call-9", "tool_name": "bash",
+                "description": "Run the e2e suite against staging", "path": "/Users/brodie/wt/lgtm-flaky",
+                "input": "npm run e2e -- --project=staging --repeat-each=5"
+            }]
+        })),
+    ));
+    model.apply(Update::Stream(
+        "9f2c1a".into(),
+        snapshot(json!({
+            "leads": [
+                {
+                    "session_id": "lead-decay", "chief_session_id": "chief-bank", "handle": "eucoin-decay",
+                    "label": "go test ./bank/decay/... failed to build", "display_state": "error", "state_since": ago(23)
+                },
+                {
+                    "session_id": "lead-triage", "chief_session_id": "chief-bank", "handle": "triage-intake",
+                    "label": "Decide intake escalation", "display_state": "idle", "state_since": ago(31),
+                    "questions": [{
+                        "question_id": 57, "lead_id": "lead-triage", "chief_id": "chief-bank", "state": "open",
+                        "handle": "triage-intake", "created_at": ago(31), "updated_at": ago(31),
+                        "body": "An unacked page: escalate to the secondary after 5 minutes, or 10?"
+                    }]
+                }
+            ]
+        })),
+    ));
+    model
+}
