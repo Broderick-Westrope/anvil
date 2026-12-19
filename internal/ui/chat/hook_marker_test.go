@@ -58,12 +58,12 @@ func TestHookOutcomesOf(t *testing.T) {
 			},
 			want: HookOutcomes{Executed: 2, Skipped: 1},
 		},
-		"retarget counts each hook once, last run wins": {
+		"two hooks sharing a name and matcher count twice": {
 			hooks: []map[string]any{
 				{"name": "a", "matcher": "^bash$", "decision": "none", "skipped": true},
 				{"name": "a", "matcher": "^bash$", "decision": "allow"},
 			},
-			want: HookOutcomes{Executed: 1},
+			want: HookOutcomes{Executed: 1, Skipped: 1},
 		},
 		"same name, different matcher are two hooks": {
 			hooks: []map[string]any{
@@ -82,7 +82,6 @@ func TestHookOutcomesOf(t *testing.T) {
 			}
 			got := HookOutcomesOf(metadata)
 			require.Equal(t, tc.want, got)
-			require.Equal(t, tc.want.Executed+tc.want.Skipped > 0, got.Any())
 		})
 	}
 	require.Equal(t, HookOutcomes{}, HookOutcomesOf(`not json`))
@@ -166,11 +165,16 @@ func TestHookDrillInOutcomes(t *testing.T) {
 		hook map[string]any
 		want []string
 	}{
-		"skipped":         {hook: map[string]any{"name": "g", "decision": "none", "skipped": true}, want: []string{"Hook g", "Skipped"}},
-		"failed":          {hook: map[string]any{"name": "g", "decision": "none", "error": "exit 1"}, want: []string{"Failed exit 1"}},
-		"halted":          {hook: map[string]any{"name": "g", "decision": "deny", "halt": true, "reason": "stop"}, want: []string{"Halted stop"}},
-		"denied":          {hook: map[string]any{"name": "g", "decision": "deny", "reason": "no"}, want: []string{"Denied no"}},
-		"ok with context": {hook: map[string]any{"name": "g", "matcher": "^grep$", "decision": "none", "context": "remember gofmt"}, want: []string{"^grep$", "OK", "remember gofmt"}},
+		"skipped":                 {hook: map[string]any{"name": "g", "decision": "none", "skipped": true}, want: []string{"Hook g", "Skipped"}},
+		"failed":                  {hook: map[string]any{"name": "g", "decision": "none", "error": "exit 1"}, want: []string{"Failed exit 1"}},
+		"halted":                  {hook: map[string]any{"name": "g", "decision": "deny", "halt": true, "reason": "stop"}, want: []string{"Halted stop"}},
+		"denied":                  {hook: map[string]any{"name": "g", "decision": "deny", "reason": "no"}, want: []string{"Denied no"}},
+		"halt without a decision": {hook: map[string]any{"name": "g", "halt": true, "reason": "wrap first"}, want: []string{"Halted wrap first"}},
+		"rewrote input":           {hook: map[string]any{"name": "g", "decision": "allow", "input_rewrite": true}, want: []string{"OK Rewrote input"}},
+		"ok with a reason":        {hook: map[string]any{"name": "g", "decision": "allow", "reason": "looks fine"}, want: []string{"OK looks fine"}},
+		"skipped with a reason":   {hook: map[string]any{"name": "g", "skipped": true, "reason": "not wrapping"}, want: []string{"Skipped not wrapping"}},
+		"timed out":               {hook: map[string]any{"name": "g", "error": "timed out after 5s"}, want: []string{"Failed timed out after 5s"}},
+		"ok with context":         {hook: map[string]any{"name": "g", "matcher": "^grep$", "decision": "none", "context": "remember gofmt"}, want: []string{"^grep$", "OK", "remember gofmt"}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -181,6 +185,8 @@ func TestHookDrillInOutcomes(t *testing.T) {
 			}
 		})
 	}
+	halted := ansi.Strip(toolOutputHookIndicator(&sty, hooksMetadata(t, map[string]any{"name": "g", "halt": true}), 80, true))
+	require.NotContains(t, halted, "OK", "a halt never reads as OK")
 	chatLine := ansi.Strip(toolOutputHookIndicator(&sty, hooksMetadata(t, map[string]any{"name": "g", "decision": "none", "context": "remember gofmt"}), 80, false))
 	require.NotContains(t, chatLine, "remember gofmt", "context shows only in the drill-in")
 }

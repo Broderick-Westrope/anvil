@@ -28,34 +28,15 @@ type HookOutcomes struct {
 	Warn bool
 }
 
-// Any reports whether any hook ran.
-func (o HookOutcomes) Any() bool { return o.Executed+o.Skipped > 0 }
-
-// hookInfos returns the hooks recorded in a tool result's metadata, each
-// once: a retargeted call runs its hooks twice and keeps both lists, so a
-// hook seen again (same name and matcher) replaces its first run.
+// hookInfos returns the hooks recorded in a tool result's metadata.
 func hookInfos(metadata string) []hooks.HookInfo {
-	if metadata == "" {
-		return nil
-	}
 	var meta struct {
 		Hook *hooks.HookMetadata `json:"hook"`
 	}
 	if err := json.Unmarshal([]byte(metadata), &meta); err != nil || meta.Hook == nil {
 		return nil
 	}
-	var out []hooks.HookInfo
-	seen := map[string]int{}
-	for _, hi := range meta.Hook.Hooks {
-		key := hi.Name + "\x00" + hi.Matcher
-		if idx, ok := seen[key]; ok {
-			out[idx] = hi
-			continue
-		}
-		seen[key] = len(out)
-		out = append(out, hi)
-	}
-	return out
+	return meta.Hook.Hooks
 }
 
 // HookOutcomesOf counts the hooks recorded in a tool result's metadata.

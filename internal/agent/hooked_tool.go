@@ -259,7 +259,7 @@ func boundedTargetErrorResponse(err error, result hooks.AggregateResult) (fantas
 func mergeRetargetResults(pass1, pass2 hooks.AggregateResult) hooks.AggregateResult {
 	merged := pass2
 	merged.HookCount = pass1.HookCount + pass2.HookCount
-	merged.Hooks = append(append([]hooks.HookInfo{}, pass1.Hooks...), pass2.Hooks...)
+	merged.Hooks = latestHookRuns(pass1.Hooks, pass2.Hooks)
 	merged.Reason = joinNonEmpty(pass1.Reason, pass2.Reason)
 	merged.Context = joinNonEmpty(pass1.Context, pass2.Context)
 	if merged.UpdatedInput == "" {
@@ -267,6 +267,23 @@ func mergeRetargetResults(pass1, pass2 hooks.AggregateResult) hooks.AggregateRes
 	}
 	merged.Retarget = true
 	return merged
+}
+
+// latestHookRuns lists each hook once across the two passes: a hook the
+// retarget ran again (same name and matcher) keeps only its second run.
+// Hooks within one pass are never merged.
+func latestHookRuns(pass1, pass2 []hooks.HookInfo) []hooks.HookInfo {
+	rerun := make(map[string]bool, len(pass2))
+	for _, hi := range pass2 {
+		rerun[hi.Name+"\x00"+hi.Matcher] = true
+	}
+	var out []hooks.HookInfo
+	for _, hi := range pass1 {
+		if !rerun[hi.Name+"\x00"+hi.Matcher] {
+			out = append(out, hi)
+		}
+	}
+	return append(out, pass2...)
 }
 
 func joinNonEmpty(a, b string) string {
