@@ -53,6 +53,10 @@ pub struct State {
     pub last_groups: Vec<Group>,
     /// The window title last set: `(N) anvil` while N items need Brodie.
     pub title: String,
+    /// The cost popover is open.
+    pub cost_open: bool,
+    /// When `usage.summary` was last asked for, on the window clock; none to ask now.
+    pub usage_asked: Option<f64>,
 }
 
 impl State {
@@ -68,6 +72,8 @@ impl State {
             clock: 0.0,
             last_groups: Vec::new(),
             title: TITLE.to_string(),
+            cost_open: false,
+            usage_asked: None,
         }
     }
 
@@ -124,6 +130,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_at(due);
     }
     s.ensure_cursor();
+    s.ask_usage(clock);
     let needing = model::needs_count(&s.last_groups);
     let title = if needing > 0 { format!("({needing}) {TITLE}") } else { TITLE.to_string() };
     if title != s.title {
@@ -135,6 +142,34 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_at(clock + 1.0 / 30.0);
     }
     changed || acted || draining
+}
+
+/// Seconds between reads of today's cost.
+const USAGE_EVERY: f64 = 60.0;
+
+impl State {
+    /// Reads today's cost once every host has answered, then every minute, and when the
+    /// popover opens (which clears `usage_asked`).
+    fn ask_usage(&mut self, clock: f64) {
+        if !self.model.settled() || self.usage_asked.is_some_and(|at| clock - at < USAGE_EVERY) {
+            return;
+        }
+        let Some(socket) = self.model.usage_socket() else { return };
+        let to = self.now;
+        let at = rune::time::LocalTime::at(to);
+        let since_midnight = i64::from(at.hour * 3600 + at.minute * 60 + at.second) * 1000 + to.rem_euclid(1000);
+        let params = serde_json::json!({"from": to - since_midnight, "to": to});
+        self.actions.read(actions::Call { socket, method: "usage.summary".into(), params });
+        self.usage_asked = Some(clock);
+    }
+
+    /// Opens or closes the cost popover; opening reads the cost again.
+    pub fn toggle_cost(&mut self) {
+        self.cost_open = !self.cost_open;
+        if self.cost_open {
+            self.usage_asked = None;
+        }
+    }
 }
 
 fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
@@ -181,6 +216,10 @@ pub fn spec() -> AppSpec<State> {
             ("question-edit", question_edit),
             ("permission-followup", permission_followup),
             ("answer-held", answer_held),
+            ("cost", |s| {
+                scene(s, Some(Target::Question(41)));
+                s.cost_open = true;
+            }),
             ("empty", |s| {
                 *s = State::fixture();
                 s.model = Model::default();
@@ -333,6 +372,52 @@ mod tests {
         updates.send(Update::Hosts(Vec::new())).unwrap();
         rt.frame(1.0 / 60.0);
         assert!(texts_of(&rt, "hosts").contains(&"No Anvil hosts running".to_string()));
+    }
+
+    #[test]
+    fn cost_today_opens_and_closes_its_popover() {
+        let mut rt = runtime(None);
+        assert!(texts(&rt).iter().any(|t| t == "$14.12 today"));
+        rt.click("cost");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.cost_open && rt.find("cost-popover").is_some());
+        let texts = texts(&rt);
+        for want in ["Cost today", "Chief", "$3.18", "@anvil-serve-sse", "ses-7f3a", "Total", "$14.12"] {
+            assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
+        }
+        press(&mut rt, Key::Escape, Mods::default());
+        assert!(!rt.state.cost_open && rt.find("cost-popover").is_none());
+        rt.click("cost");
+        rt.frame(1.0 / 60.0);
+        rt.click("row-lead-lead-docs");
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.cost_open, "a click outside closes it");
+        assert_eq!(rt.state.selected, Some(Target::Question(41)), "the click outside only closes it");
+    }
+
+    #[test]
+    fn cost_is_read_from_the_chief_host_and_hidden_until_it_arrives() {
+        let mut rt = runtime(None);
+        let reads = rt.state.actions.reads().to_vec();
+        assert_eq!(reads.len(), 1, "read once the hosts settle");
+        assert_eq!(reads[0].socket, "/tmp/anvil-fixture/chief.sock");
+        assert_eq!(reads[0].method, "usage.summary");
+        let (from, to) = (reads[0].params["from"].as_i64().unwrap(), reads[0].params["to"].as_i64().unwrap());
+        assert_eq!(to, fixture::NOW);
+        assert!(to - from < 86_400_000 && to >= from);
+        rt.frame(30.0);
+        assert_eq!(rt.state.actions.reads().len(), 1);
+        rt.frame(31.0);
+        assert_eq!(rt.state.actions.reads().len(), 2, "and again a minute later");
+        rt.click("cost");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.actions.reads().len(), 3, "and when the popover opens");
+
+        let mut rt = App::new(spec()).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.state.model.usage = None;
+        rt.frame(0.0);
+        assert!(rt.find("cost").is_none());
+        assert!(rt.find("topbar").is_some());
     }
 
     #[test]

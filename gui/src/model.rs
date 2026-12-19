@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::api::{
     BackgroundTask, Endpoint, Event, Info, InstanceState, Lead, LeadChange, Permission, PermissionResolved, Question, Snapshot,
+    UsageSummary,
 };
 use crate::wire::StreamMsg;
 
@@ -26,6 +27,8 @@ pub enum Update {
     ChiefTitle { session_id: String, title: String },
     /// A held send's call came back: the result, or the server's refusal as text.
     Sent { id: u64, result: Result<(), String> },
+    /// Today's cost, from `usage.summary`.
+    Usage(UsageSummary),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -83,6 +86,8 @@ pub struct Model {
     pub scanned: bool,
     entities: BTreeMap<String, Entry>,
     titles: BTreeMap<String, String>,
+    /// Today's cost, once a `usage.summary` has come back.
+    pub usage: Option<UsageSummary>,
 }
 
 impl Model {
@@ -94,6 +99,7 @@ impl Model {
                 self.titles.insert(session_id, title);
             }
             Update::Sent { .. } => {}
+            Update::Usage(summary) => self.usage = Some(summary),
         }
     }
 
@@ -306,6 +312,13 @@ impl Model {
             Target::Lead(_) => return None,
         };
         self.hosts.get(&endpoint_id).map(|host| host.endpoint.socket.clone())
+    }
+
+    /// The endpoint to read today's cost from: the chief host when it has a snapshot, else any
+    /// host that has one.
+    pub fn usage_socket(&self) -> Option<String> {
+        let synced = || self.hosts.values().filter(|h| h.synced);
+        synced().find(|h| !h.chief_ids().is_empty()).or_else(|| synced().next()).map(|h| h.endpoint.socket.clone())
     }
 
     /// Whether a permission prompt comes from the chief's work: its session, or the session tree
@@ -539,6 +552,38 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
         groups.push(Group { kind, items });
     }
     groups
+}
+
+/// One row of the cost popover.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CostRow {
+    pub name: String,
+    pub label: String,
+    pub cost: f64,
+}
+
+/// Today's cost as the top bar and its popover show it: the total (every chief's `cost`), the
+/// chiefs' own cost, and each lead, dearest first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CostToday {
+    pub total: f64,
+    pub chief: f64,
+    pub leads: Vec<CostRow>,
+}
+
+pub fn cost_today(model: &Model) -> Option<CostToday> {
+    let usage = model.usage.as_ref()?;
+    let mut leads: Vec<CostRow> = usage
+        .chiefs
+        .iter()
+        .flat_map(|chief| &chief.leads)
+        .map(|lead| match model.lead(&lead.session_id) {
+            Some(known) => CostRow { name: handle(&known.handle, &known.session_id), label: label(known), cost: lead.cost },
+            None => CostRow { name: short(&lead.session_id).to_string(), label: String::new(), cost: lead.cost },
+        })
+        .collect();
+    leads.sort_by(|a, b| b.cost.total_cmp(&a.cost).then_with(|| a.name.cmp(&b.name)));
+    Some(CostToday { total: usage.chiefs.iter().map(|c| c.cost).sum(), chief: usage.chiefs.iter().map(|c| c.own_cost).sum(), leads })
 }
 
 /// How many items need Brodie, for the window title.
@@ -943,6 +988,31 @@ mod tests {
 
         let fixture = queue(&crate::fixture::model(), &BTreeSet::new());
         assert!(!order(&fixture).contains(&Target::Permission("perm-2".into())));
+    }
+
+    #[test]
+    fn todays_cost_totals_the_chiefs_and_lists_leads_dearest_first() {
+        let mut model = crate::fixture::model();
+        let today = cost_today(&model).expect("fixture usage");
+        assert!((today.total - 14.12).abs() < 1e-9);
+        assert!((today.chief - 3.18).abs() < 1e-9);
+        let rows: Vec<(&str, &str)> = today.leads.iter().map(|r| (r.name.as_str(), r.label.as_str())).collect();
+        assert_eq!(
+            rows,
+            [
+                ("@anvil-serve-sse", "serve: SSE event stream for the GUI"),
+                ("ses-7f3a", ""),
+                ("@vera-lint", "Add lint rules for deploy-gate owners"),
+                ("@pipeline-retry", "Stop flaky e2e tests blocking the deploy gate"),
+                ("@cycle-time", "Chart cycle time per pilot team"),
+            ]
+        );
+        model.apply(Update::Usage(
+            serde_json::from_value(json!({"chiefs": [{"cost": 2.0, "own_cost": 0.5}, {"cost": 1.5, "own_cost": 1.5}]})).unwrap(),
+        ));
+        let today = cost_today(&model).unwrap();
+        assert_eq!((today.total, today.chief, today.leads.len()), (3.5, 2.0, 0));
+        assert!(cost_today(&Model::default()).is_none());
     }
 
     #[test]

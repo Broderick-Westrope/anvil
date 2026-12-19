@@ -240,3 +240,32 @@ pub struct Session {
     pub title: String,
     pub working_dir: String,
 }
+
+/// The result of `usage.summary {from, to}`: what each chief and its leads cost between two
+/// instants (Unix ms).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct UsageSummary {
+    pub from: i64,
+    pub to: i64,
+    pub chiefs: Vec<ChiefUsage>,
+}
+
+/// One chief's cost: `cost` is everything under it, `own_cost` its own session and the
+/// subagents that aren't leads.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ChiefUsage {
+    pub chief_session_id: String,
+    pub cost: f64,
+    pub own_cost: f64,
+    pub leads: Vec<LeadUsage>,
+}
+
+/// One lead's cost, its subagents' included.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LeadUsage {
+    pub session_id: String,
+    pub cost: f64,
+}

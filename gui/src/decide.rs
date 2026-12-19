@@ -212,6 +212,10 @@ impl State {
     /// The window's keys. With a text field focused only `esc` and `⌘↵` act; the field keeps the
     /// rest.
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if ev.key == Key::Escape && self.cost_open {
+            self.cost_open = false;
+            return true;
+        }
         if ev.key == Key::Escape {
             self.back(tx);
             return true;

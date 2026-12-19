@@ -10,6 +10,7 @@ use std::sync::mpsc::{self, Sender};
 use rune::Waker;
 use serde_json::Value;
 
+use crate::api::UsageSummary;
 use crate::app::Dock;
 use crate::model::{Model, Target, Update};
 use crate::wire::Client;
@@ -36,9 +37,11 @@ pub struct Call {
     pub params: Value,
 }
 
-pub struct Job {
-    pub id: u64,
-    pub call: Call,
+pub enum Job {
+    /// A held send, once its hold ends; its result comes back as [`Update::Sent`].
+    Send { id: u64, call: Call },
+    /// `usage.summary`, read straight away; its result comes back as [`Update::Usage`].
+    Usage(Call),
 }
 
 /// Where calls go once their hold ends: the worker thread, or a list tests and fixtures read.
@@ -53,9 +56,18 @@ pub fn start(updates: Sender<Update>, waker: Waker) -> Sender<Job> {
     let client_id = client_id();
     let _ = std::thread::Builder::new().name("anvil-gui-calls".into()).spawn(move || {
         while let Ok(job) = rx.recv() {
-            let client = Client::new(&job.call.socket, &client_id);
-            let result = client.call::<Value>(&job.call.method, &job.call.params).map(|_| ()).map_err(|err| err.to_string());
-            if updates.send(Update::Sent { id: job.id, result }).is_err() {
+            let update = match job {
+                Job::Send { id, call } => {
+                    let client = Client::new(&call.socket, &client_id);
+                    let result = client.call::<Value>(&call.method, &call.params).map(|_| ()).map_err(|err| err.to_string());
+                    Update::Sent { id, result }
+                }
+                Job::Usage(call) => match Client::new(&call.socket, &client_id).call::<UsageSummary>(&call.method, &call.params) {
+                    Ok(summary) => Update::Usage(summary),
+                    Err(_) => continue,
+                },
+            };
+            if updates.send(update).is_err() {
                 return;
             }
             waker();
@@ -111,12 +123,14 @@ pub struct Actions {
     next_id: u64,
     pending: Vec<Action>,
     sent: Vec<Sent>,
+    /// Reads a capturing outbox took instead of sending.
+    reads: Vec<Call>,
     pub toast: Option<Toast>,
 }
 
 impl Actions {
     pub fn new(outbox: Outbox) -> Actions {
-        Actions { outbox, next_id: 1, pending: Vec::new(), sent: Vec::new(), toast: None }
+        Actions { outbox, next_id: 1, pending: Vec::new(), sent: Vec::new(), reads: Vec::new(), toast: None }
     }
 
     pub fn set_outbox(&mut self, outbox: Outbox) {
@@ -128,6 +142,21 @@ impl Actions {
         match &self.outbox {
             Outbox::Capture(calls) => calls,
             Outbox::Worker(_) => &[],
+        }
+    }
+
+    /// Reads a capturing outbox has taken, oldest first.
+    pub fn reads(&self) -> &[Call] {
+        &self.reads
+    }
+
+    /// A read that needs no hold, such as `usage.summary`: sent straight away.
+    pub fn read(&mut self, call: Call) {
+        match &mut self.outbox {
+            Outbox::Worker(jobs) => {
+                let _ = jobs.send(Job::Usage(call));
+            }
+            Outbox::Capture(_) => self.reads.push(call),
         }
     }
 
@@ -179,7 +208,7 @@ impl Actions {
             action.phase = Phase::InFlight;
             match &mut self.outbox {
                 Outbox::Worker(jobs) => {
-                    if jobs.send(Job { id: action.id, call: action.call.clone() }).is_err() {
+                    if jobs.send(Job::Send { id: action.id, call: action.call.clone() }).is_err() {
                         refused.push(action.id);
                     }
                 }

@@ -1,0 +1,110 @@
+//! Cost today: the top bar's button and the popover it opens, as the mock's `.cost` and
+//! `#costPop`.
+
+use rune::time::LocalTime;
+use rune::{El, ScrollSpec, Span, col, el, rich, row, text};
+
+use crate::app::State;
+use crate::model::{self, CostRow};
+use crate::theme::{self, Palette, sans};
+
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+fn usd(cost: f64) -> String {
+    format!("${cost:.2}")
+}
+
+/// `$14.12 today`; hidden until a summary has come back.
+pub fn button(s: &State, p: &Palette) -> Option<El> {
+    let today = model::cost_today(&s.model)?;
+    let amount = format!("{:.2}", today.total);
+    let line = format!("${amount} today");
+    let number = Span::new(1, 1 + amount.len()).bold().color(p.ink);
+    let mut out = row()
+        .key("cost")
+        .label("Cost today")
+        .h(32.0)
+        .px(10.0)
+        .mr(4.0)
+        .items_center()
+        .radius(8.0)
+        .hover_fill(p.hover)
+        .help("Cost today, by chief and lead")
+        .child(rich(line, vec![number]).font(sans(13.0, 400.0)).color(p.ink3))
+        .on_press(|s: &mut State| s.toggle_cost());
+    if s.cost_open {
+        out = out.fill(p.hover);
+    }
+    Some(out)
+}
+
+/// When the day the popover counts from began, as the mock writes it: `Sun 20 Dec`.
+fn day(now: i64) -> String {
+    let at = LocalTime::at(now);
+    let local_days = (now + i64::from(at.offset) * 1000).div_euclid(86_400_000);
+    let weekday = DAYS[(local_days + 4).rem_euclid(7) as usize];
+    format!("{weekday} {} {}", at.day, MONTHS[(at.month as usize).saturating_sub(1).min(11)])
+}
+
+fn cost_row(name: &str, label: &str, cost: f64, p: &Palette) -> El {
+    row()
+        .w_full()
+        .gap(12.0)
+        .px(12.0)
+        .py(6.0)
+        .items_center()
+        .radius(6.0)
+        .hover_fill(p.hover)
+        .child(text(name.to_string()).font(sans(13.0, 600.0)).color(p.ink).truncate().min_w(0.0))
+        .child(text(label.to_string()).font(sans(12.5, 400.0)).color(p.ink3).truncate().grow(1.0).min_w(0.0))
+        .child(text(usd(cost)).font(sans(13.0, 400.0)).color(p.ink).min_w(48.0))
+}
+
+/// The popover under the button, over a scrim that closes it on a click outside.
+pub fn popover(s: &State, p: &Palette) -> Option<[El; 2]> {
+    if !s.cost_open {
+        return None;
+    }
+    let today = model::cost_today(&s.model)?;
+    let head = row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .px(12.0)
+        .pb(12.0)
+        .child(text("Cost today").font(sans(14.0, 600.0)).color(p.ink))
+        .child(text(format!("{}, from 00:00 local", day(s.now))).font(sans(12.5, 400.0)).color(p.ink3));
+    let mut rows = col().w_full().child(cost_row("Chief", "", today.chief, p));
+    for CostRow { name, label, cost } in &today.leads {
+        rows = rows.child(cost_row(name, label, *cost, p));
+    }
+    let total = row()
+        .justify_between()
+        .mx(4.0)
+        .pt(12.0)
+        .px(8.0)
+        .pb(6.0)
+        .child(text("Total").font(sans(13.5, 600.0)).color(p.ink))
+        .child(text(usd(today.total)).font(sans(13.5, 600.0)).color(p.ink));
+    let card = col()
+        .key("cost-popover")
+        .role("dialog")
+        .label("Cost today")
+        .w(340.0)
+        .absolute(8.0, 44.0)
+        .pt(16.0)
+        .px(8.0)
+        .pb(8.0)
+        .fill(p.page)
+        .radius(12.0)
+        .border(1.0, theme::rgb(0xffffff).alpha(0.07))
+        .shadow(16.0, 40.0, theme::rgb(0x000000).alpha(0.55))
+        .on_press(|_: &mut State| {})
+        .child(head)
+        .child(col().w_full().max_h(320.0).scroll(ScrollSpec::default()).child(rows))
+        .child(el().h(1.0).mx(4.0).mt(8.0).fill(p.line))
+        .child(total);
+    let scrim = el().key("cost-scrim").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_press(|s: &mut State| s.cost_open = false);
+    Some([scrim, card])
+}

@@ -2,6 +2,7 @@
 //! the focus sheet with its decision dock in the middle, and the collapsed chief rail on the
 //! right.
 
+mod cost;
 mod dock;
 mod sheet;
 
@@ -17,7 +18,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let p = theme::palette();
     let (width, _) = cx.window_size();
     let inset = cx.chrome_insets().leading;
-    row()
+    let window = row()
         .w_full()
         .h_full()
         .fill(p.side)
@@ -26,18 +27,19 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .key("queue")
                 .w(theme::queue_width(width))
                 .h_full()
-                .child(top_bar(inset, &p))
+                .child(top_bar(s, inset, &p))
                 .child(queue_list(s, &p))
                 .children(hosts_footer(s, &p)),
         )
         .child(sheet::focus_pane(s, &p))
-        .child(chief_rail(&p))
+        .child(chief_rail(&p));
+    window.children(cost::popover(s, &p).into_iter().flatten())
 }
 
 /// The bar over the queue column, which is also the window's titlebar band: the wordmark clears
-/// the macOS traffic lights (`inset`) as a native unified titlebar does. Its right side is kept
-/// for search and cost.
-fn top_bar(inset: f32, p: &Palette) -> El {
+/// the macOS traffic lights (`inset`) as a native unified titlebar does. On its right, cost today;
+/// the gap before it is kept for search.
+fn top_bar(s: &State, inset: f32, p: &Palette) -> El {
     let left = if inset > 0.0 { inset + 12.0 } else { 20.0 };
     row()
         .key("topbar")
@@ -50,6 +52,8 @@ fn top_bar(inset: f32, p: &Palette) -> El {
         .window_drag()
         .child(icon(&theme::ANVIL, 18.0).color(p.ink))
         .child(text("anvil").font(serif(19.0, 600.0).tracking(-0.19)).color(p.ink))
+        .child(el().grow(1.0))
+        .children(cost::button(s, p))
 }
 
 /// The chief pane, collapsed: a panel glyph over the word "Chief" set vertically. It opens

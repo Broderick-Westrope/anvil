@@ -21,9 +21,19 @@ fn snap(scene: &str) -> PathBuf {
 
 #[test]
 fn every_scene_renders_a_full_window() {
-    for scene in
-        ["queue", "lead", "permission", "failed", "working", "stopped", "question-edit", "permission-followup", "answer-held", "empty"]
-    {
+    for scene in [
+        "queue",
+        "lead",
+        "permission",
+        "failed",
+        "working",
+        "stopped",
+        "question-edit",
+        "permission-followup",
+        "answer-held",
+        "cost",
+        "empty",
+    ] {
         let png = std::fs::read(snap(scene)).unwrap();
         assert_eq!(&png[1..4], b"PNG", "{scene}");
         let width = u32::from_be_bytes(png[16..20].try_into().unwrap());

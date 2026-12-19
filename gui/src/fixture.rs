@@ -136,5 +136,21 @@ pub fn model() -> Model {
             }]
         })),
     ));
+    model.apply(Update::Usage(
+        serde_json::from_value(json!({
+            "from": NOW - 15 * 60 * MIN, "to": NOW,
+            "chiefs": [{
+                "chief_session_id": "chief-topics", "cost": 14.12, "own_cost": 3.18,
+                "leads": [
+                    {"session_id": "lead-retry", "cost": 1.12},
+                    {"session_id": "lead-vera", "cost": 2.41},
+                    {"session_id": "lead-sse", "cost": 3.80},
+                    {"session_id": "lead-cycle", "cost": 0.64},
+                    {"session_id": "ses-7f3a2c19e0", "cost": 2.97}
+                ]
+            }]
+        }))
+        .expect("fixture usage"),
+    ));
     model
 }
