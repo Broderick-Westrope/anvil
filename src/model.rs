@@ -41,6 +41,8 @@ pub struct Host {
     pub info: Option<Info>,
     pub instance: Option<InstanceState>,
     pub conn: Conn,
+    /// A snapshot has arrived since the stream opened.
+    pub synced: bool,
 }
 
 impl Host {
@@ -74,6 +76,8 @@ struct Entry {
 #[derive(Clone, Debug, Default)]
 pub struct Model {
     pub hosts: BTreeMap<String, Host>,
+    /// Discovery has reported at least once.
+    pub scanned: bool,
     entities: BTreeMap<String, Entry>,
     titles: BTreeMap<String, String>,
 }
@@ -91,6 +95,7 @@ impl Model {
 
     /// Replaces the endpoint list; an endpoint that left takes its entities with it.
     pub fn set_hosts(&mut self, endpoints: Vec<Endpoint>) {
+        self.scanned = true;
         let mut next = BTreeMap::new();
         for endpoint in endpoints {
             let id = endpoint.id();
@@ -115,6 +120,7 @@ impl Model {
             StreamMsg::Refused(why) => host.conn = Conn::Refused(why),
             StreamMsg::Snapshot(snapshot) => {
                 host.conn = Conn::Live;
+                host.synced = true;
                 self.apply_snapshot(id, snapshot);
             }
             StreamMsg::Event(event) => self.apply_event(id, event),
@@ -222,6 +228,11 @@ impl Model {
             return;
         }
         self.entities.insert(key, Entry { source: source.to_string(), updated_at, entity });
+    }
+
+    /// Every host has answered: with a snapshot, or by refusing its protocol.
+    pub fn settled(&self) -> bool {
+        self.scanned && self.hosts.values().all(|host| host.synced || matches!(host.conn, Conn::Refused(_)))
     }
 
     pub fn leads(&self) -> impl Iterator<Item = &Lead> {
@@ -767,6 +778,17 @@ mod tests {
         model.apply_event("chief", event("instance.changed", "instance", json!({"chief_session_ids": ["c-topics-2"]})));
         let ids: Vec<String> = model.chiefs().into_keys().collect();
         assert_eq!(ids, ["c-bank", "c-bank-2", "c-topics", "c-topics-2"]);
+    }
+
+    #[test]
+    fn the_model_settles_once_every_host_has_a_snapshot() {
+        let mut model = Model::default();
+        assert!(!model.settled());
+        model = two_hosts();
+        model.apply_stream("chief", StreamMsg::Snapshot(snapshot(json!({}))));
+        assert!(!model.settled());
+        model.apply_stream("bank", StreamMsg::Refused("speaks protocol 2".into()));
+        assert!(model.settled());
     }
 
     #[test]

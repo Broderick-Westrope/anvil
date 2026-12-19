@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rune::{App, AppSpec, Tx, Waker};
 
@@ -84,6 +84,7 @@ pub fn app() -> App<State> {
             ("empty", |s| {
                 *s = State::fixture();
                 s.model = Model::default();
+                s.model.scanned = true;
                 s.data_dir = Some(PathBuf::from("~/.local/share/anvil"));
             }),
         ],
@@ -91,7 +92,7 @@ pub fn app() -> App<State> {
         poll: Some(poll),
         ..AppSpec::new("Anvil", (1440.0, 900.0), State::fixture, ui::view)
     };
-    App::new(spec).init(State::launch)
+    App::new(spec).init(State::launch).settle_ready(Duration::from_secs(10), |s: &State| s.data_dir.is_none() || s.model.settled())
 }
 
 #[cfg(test)]
