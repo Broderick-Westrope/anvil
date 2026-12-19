@@ -7,6 +7,7 @@
 - When a lower package needs something from a higher one, inject it from the caller or move the code down; never add a depguard exclusion.
 - A function over gocognit's limit mixes concerns or grows a branch per feature: give it a different shape (a lookup table, a state machine, a type that owns the rules), not single-use helpers. Some upstream-shaped TUI functions stay over on purpose; see `docs/adr/0003-ui-complexity.md`.
 - When a term is unclear, check `GLOSSARY.md`; before changing a hard-to-reverse design, check `docs/adr/`.
+- `gui/` is the Rust GUI, a client of the serve contract with its own Cargo workspace; read `gui/AGENTS.md` before changing it or the contract it reads.
 
 ## Gotchas
 
@@ -46,8 +47,8 @@
 
 ## Merge gates
 
-- `main` requires `build` and `lint` on Ubuntu, macOS and Windows, `mutation` and `govulncheck`. Never bypass a failing check, merge with `--admin`, or change the ruleset to get a PR in.
-- `scripts/ci-code-changed.sh` lets Markdown-only PRs skip the checks; if something starts embedding or testing root, `plans/` or `docs/` Markdown, narrow it in the same PR.
+- `main` requires `build` and `lint` on Ubuntu, macOS and Windows, `mutation`, `govulncheck` and `gui`. Never bypass a failing check, merge with `--admin`, or change the ruleset to get a PR in.
+- `scripts/ci-code-changed.sh` lets Markdown-only PRs skip the checks, and splits Go from `gui/` so each side's PRs skip the other's jobs; if something starts embedding or testing root, `plans/` or `docs/` Markdown, or Go starts reading `gui/`, narrow it in the same PR.
 - Fix a failing `mutation` check by adding or tightening tests until each listed mutant makes a test fail, never by weakening the code or config.
 - Mutants on package-level `const` declarations and `switch` case expressions are judged like any other, so pin those values with a test. CI doesn't mutate files the Linux runner doesn't build (`_darwin.go`, `_windows.go`), so keep platform files down to the system call.
 - A FLAKY mutant means its tests fail even without it, or never reach it when run alone; fix the test, not the code. A disagreement between Chimera's two engines fails the check and is a Chimera bug: tell the user rather than working around it.

@@ -1,0 +1,80 @@
+name: gui
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gui-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# The Rune GUI in gui/ is its own Cargo workspace. A pull request that
+# touches neither gui/ nor how this job is gated skips the steps, not the
+# job, so the check still reports when the ruleset requires it.
+jobs:
+  changes:
+    uses: ./.github/workflows/_changes.yml
+
+  gui:
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GUI: ${{ needs.changes.outputs.gui }}
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        working-directory: gui
+    steps:
+      # A failed classification fails the job, so a broken classifier
+      # blocks the merge.
+      - if: needs.changes.result == 'failure'
+        working-directory: .
+        run: |
+          echo "Classifying the changes failed; see the changes job." >&2
+          exit 1
+      - if: env.GUI == 'false'
+        working-directory: .
+        run: echo "Nothing under gui/ changed, so there is nothing to build or test."
+      - if: env.GUI != 'false'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Rune renders headless snapshots through Vulkan; Mesa's lavapipe is
+      # a CPU implementation, as Rune's own Linux tests use.
+      - if: env.GUI != 'false'
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev
+      # gui/rust-toolchain.toml pins the toolchain.
+      - if: env.GUI != 'false'
+        run: rustup toolchain install
+      - if: env.GUI != 'false'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: gui
+      - if: env.GUI != 'false'
+        run: cargo fmt --check
+      - if: env.GUI != 'false'
+        run: cargo clippy --all-targets --locked -- -D warnings
+      # Includes tests/snapshot.rs, which renders every scene with --snap.
+      - if: env.GUI != 'false'
+        run: cargo test --locked
+      # The accessibility tree is the snapshot an agent can read: the
+      # queue scene must name its groups.
+      - if: env.GUI != 'false'
+        run: |
+          cargo run --locked -q -- --scene queue --tree "$RUNNER_TEMP/tree.json"
+          grep -q '"Needs you' "$RUNNER_TEMP/tree.json"
+          grep -q '"To review' "$RUNNER_TEMP/tree.json"
+      - if: env.GUI != 'false' && always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gui-snapshots
+          path: gui/target/snapshots/
+          if-no-files-found: ignore
