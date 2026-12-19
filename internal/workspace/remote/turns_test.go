@@ -1,6 +1,7 @@
 package remote_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -291,4 +292,19 @@ func TestAWriteAnsweredFromARetiredEpochDoesntWaitForIt(t *testing.T) {
 	require.NoError(t, w.RenameSession(t.Context(), "s1", "renamed", false))
 
 	require.Less(t, time.Since(start), time.Second, "the old host's events will never arrive")
+}
+
+func TestAHostRemembersTheLast64TurnsThatFinishedBeforeAnyoneWaited(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	w := attach(t, f)
+	stream(t, w)
+
+	for i := range 65 {
+		finishTurn(t, f, fmt.Sprintf("t%d", i))
+	}
+	require.Eventually(t, func() bool { return remote.SawTurnFinished(w, "t64") }, 5*time.Second, time.Millisecond)
+
+	require.False(t, remote.SawTurnFinished(w, "t0"), "the oldest is forgotten")
+	require.True(t, remote.SawTurnFinished(w, "t1"))
 }
