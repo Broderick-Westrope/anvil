@@ -623,6 +623,7 @@ func TestAgenticFetchRejectsBadCalls(t *testing.T) {
 }
 
 func TestAgenticFetchPassesADeferredPromptUp(t *testing.T) {
+	t.Parallel()
 	c, ctx := newAgenticFetchTestCoordinator(t, &config.Config{})
 	perms := permission.NewPermissionService(t.TempDir(), config.YoloOff, nil, nil)
 	perms.(permission.Deferrer).DeferPrompts()
