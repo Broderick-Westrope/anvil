@@ -4,10 +4,15 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 
+	"github.com/Broderick-Westrope/anvil/internal/herdr"
+	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
+	"github.com/Broderick-Westrope/anvil/internal/ui/common"
+	ui "github.com/Broderick-Westrope/anvil/internal/ui/model"
 	"github.com/stretchr/testify/require"
 )
 
@@ -81,6 +86,35 @@ func TestAWindowSaysWhenItCantCloseItsRecoveryRecord(t *testing.T) {
 			testWindow(&closeRecorder{err: tc.err}).close()
 
 			require.Equal(t, tc.want, strings.Contains(logs.String(), "Failed to close session recovery record"), logs.String())
+		})
+	}
+}
+
+func TestAWindowTracksItsSessionsForRecoveryWhenItCan(t *testing.T) {
+	tests := map[string]struct {
+		unwritable bool
+		want       bool
+	}{
+		"a writable data directory":     {want: true},
+		"a data directory it can't use": {unwritable: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := branchfixture.New(t)
+			t.Setenv("HERDR_ENV", "")
+			t.Setenv(herdr.EnvReporting, "")
+			if tc.unwritable {
+				file := filepath.Join(t.TempDir(), "file")
+				require.NoError(t, os.WriteFile(file, nil, 0o600))
+				t.Setenv("ANVIL_GLOBAL_DATA", file)
+			}
+			logs := captureLogs(t)
+
+			w := openWindow(ui.New(common.DefaultCommon(f.Workspace), "", false), false)
+			defer w.close()
+
+			require.Equal(t, tc.want, w.tracker != nil)
+			require.Equal(t, !tc.want, strings.Contains(logs.String(), "Failed to enable session recovery"), logs.String())
 		})
 	}
 }
