@@ -19,6 +19,7 @@ func TestParseStat(t *testing.T) {
 		"no terminal":                        {line: "12 (anvil) S 1 12 12 0 -1 4194560", name: "anvil", ppid: 1},
 		"spaces and parentheses in the name": {line: "9 (a) b (c)) R 3 9 9 0 -1", name: "a) b (c)", ppid: 3},
 		"exactly the fields it reads":        {line: "5 (sh) S 2 5 5 0", name: "sh", ppid: 2},
+		"a one-letter name":                  {line: "7 (x) S 3 7 7 0", name: "x", ppid: 3},
 		"a name at the start of the line":    {line: "(sh) S 4 1 1 0", name: "sh", ppid: 4},
 		"one field short":                    {line: "5 (sh) S 2 5 5", wantErr: true},
 		"no closing parenthesis":             {line: "5 (sh S 2 5 5 0", wantErr: true},
