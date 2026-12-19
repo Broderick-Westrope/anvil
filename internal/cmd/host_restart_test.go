@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/version"
 	"github.com/stretchr/testify/require"
@@ -26,6 +27,10 @@ type fakeRestartHost struct {
 	cantHost   bool
 	drainErr   error
 	noInstance bool
+	// exe is the binary the restart would exec, "/bin/anvil" by default,
+	// and key the host's key, by default the key exe resolves to.
+	exe string
+	key string
 }
 
 func (f *fakeRestartHost) restart() *hostRestart {
@@ -33,10 +38,21 @@ func (f *fakeRestartHost) restart() *hostRestart {
 	if f.noInstance {
 		instanceID = ""
 	}
+	exe := f.exe
+	if exe == "" {
+		exe = "/bin/anvil"
+	}
+	key := f.key
+	if key == "" {
+		key = hosts.Key(resolveExecutable(exe), "/data", "/repo")
+	}
 	return &hostRestart{
 		ctx:        context.Background(),
+		workDir:    "/repo",
+		dataDir:    "/data",
+		key:        key,
 		instanceID: instanceID,
-		executable: func() (string, error) { return "/bin/anvil", nil },
+		executable: func() (string, error) { return exe, nil },
 		buildID: func(string) (string, error) {
 			id := f.builds[0]
 			if len(f.builds) > 1 {
@@ -357,9 +373,8 @@ func pollTwice(t *testing.T, run func(ctx context.Context, polls <-chan time.Tim
 func TestAQuietHostRestartsOntoABuildInstalledOverItsExecutable(t *testing.T) {
 	t.Parallel()
 	exe, running := installedOver(t)
-	f := &fakeRestartHost{builds: []string{"b2"}}
+	f := &fakeRestartHost{builds: []string{"b2"}, exe: exe}
 	r := f.restart()
-	r.executable = func() (string, error) { return exe, nil }
 
 	pollTwice(t, func(ctx context.Context, polls <-chan time.Time) {
 		w := hostUpdateWatch(exe, running, r, func() bool { return false }, func(string) {}, func(string, string) {}, func() time.Time { return time.Time{} })
@@ -410,4 +425,55 @@ func TestAHostWithWorkOnlySaysTheUpdateIsReady(t *testing.T) {
 
 	require.Equal(t, 1, readies)
 	require.Zero(t, f.preflights)
+}
+
+func TestAHostRestartOntoABinaryThatNowResolvesElsewhereIsRefused(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		chief    bool
+		retarget bool
+		wantErr  bool
+	}{
+		"same target":           {},
+		"retargeted":            {retarget: true, wantErr: true},
+		"retargeted chief host": {chief: true, retarget: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			v1 := filepath.Join(dir, "v1", "anvil")
+			v2 := filepath.Join(dir, "v2", "anvil")
+			for _, bin := range []string{v1, v2} {
+				require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o700))
+				require.NoError(t, os.WriteFile(bin, nil, 0o700))
+			}
+			link := filepath.Join(dir, "anvil")
+			require.NoError(t, os.Symlink(v1, link))
+			resolved, err := filepath.EvalSymlinks(link)
+			require.NoError(t, err)
+			f := &fakeRestartHost{builds: []string{"b2"}, exe: link, key: hosts.Key(resolved, "/data", "/repo")}
+			if tc.chief {
+				f.key = hosts.ChiefKey
+			}
+			if tc.retarget {
+				require.NoError(t, os.Remove(link))
+				require.NoError(t, os.Symlink(v2, link))
+			}
+			r := f.restart()
+
+			err = r.start(t.Context())
+
+			if !tc.wantErr {
+				require.NoError(t, err)
+				waitReady(t, r)
+				return
+			}
+			var wire *api.Error
+			require.ErrorAs(t, err, &wire)
+			require.Equal(t, api.ReasonPreflightFailed, wire.Reason)
+			require.Contains(t, wire.Message, v2)
+			require.False(t, f.drained)
+		})
+	}
 }

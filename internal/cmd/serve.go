@@ -99,7 +99,7 @@ chief session's directory.`,
 		asked := make(chan struct{}, 1)
 		var listening *apiserver.Listening
 		listened := make(chan struct{})
-		restarter := newHostRestart(ctx, claim.dir, absDataDir(cmd), a, func(s api.HostState) {
+		restarter := newHostRestart(ctx, claim, absDataDir(cmd), a, func(s api.HostState) {
 			<-listened
 			listening.SetState(s)
 		})
@@ -191,9 +191,9 @@ func hostSignals() (<-chan os.Signal, func()) {
 	}
 }
 
-func newHostRestart(ctx context.Context, dir, dataDir string, a *app.App, setState func(api.HostState)) *hostRestart {
+func newHostRestart(ctx context.Context, claim hostClaim, dataDir string, a *app.App, setState func(api.HostState)) *hostRestart {
 	return &hostRestart{
-		ctx: ctx, workDir: dir, dataDir: dataDir, instanceID: a.InstanceID(),
+		ctx: ctx, workDir: claim.dir, dataDir: dataDir, key: claim.key, instanceID: a.InstanceID(),
 		executable: reload.Executable, buildID: version.FileBuildID, preflight: reload.Preflight, canHost: checkHost,
 		drain: func(ctx context.Context) error {
 			return a.Drain(ctx, agent.DefaultDrainDeadline, agent.DrainOptions{})
