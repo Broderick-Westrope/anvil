@@ -148,7 +148,7 @@ func TestAPromptWaitingAtTheDrainIsAskedAgainAfterTheResume(t *testing.T) {
 
 func TestAForegroundChainCaughtByTheDrainResumesFromTheDeepestChild(t *testing.T) {
 	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()),
-		branchfixture.WithAgentDelegating("coder", "helper"), branchfixture.WithAgents("helper"))
+		branchfixture.WithAgentDelegating("coder", "helper"), branchfixture.WithAgentDelegating("helper", "fixer"), branchfixture.WithAgents("fixer"))
 	sessionID := newParent(t, f)
 	ends := observeTurnEnds(f)
 	started, release := make(chan struct{}), make(chan struct{})
@@ -187,6 +187,8 @@ func TestAForegroundChainCaughtByTheDrainResumesFromTheDeepestChild(t *testing.T
 		}
 	}
 	require.Equal(t, 2, helperRuns, "the helper runs once after the resume")
+	require.True(t, strings.Contains(requests[4].Body, `"name":"task"`), "the coder can still delegate")
+	require.False(t, strings.Contains(requests[3].Body, `"name":"task"`), "the resumed helper keeps its depth, too deep to delegate")
 	results := toolResults(t, f, sessionID)
 	require.Len(t, results, 1)
 	require.Contains(t, results[0].Content, "coder done")
