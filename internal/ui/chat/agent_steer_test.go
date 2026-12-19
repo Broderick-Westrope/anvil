@@ -359,3 +359,20 @@ func TestAStartedSubagentsDrillInIsTheToolDetail(t *testing.T) {
 	require.Contains(t, text[0], "Task")
 	require.Contains(t, text[1], "Input")
 }
+
+func TestTheLeadRowChangesOnlyWhenItsFocusDoes(t *testing.T) {
+	t.Parallel()
+	item, sty := steerItem(t, steerInput, true, queuedResult())
+	items := BuildToolDetailItems(sty, item, nil)
+	row, ok := items[len(items)-1].(*steerTargetItem)
+	require.True(t, ok)
+	blurred := row.Render(80)
+
+	row.SetFocused(false)
+	require.Zero(t, row.Version(), "an unchanged focus doesn't redraw the row")
+	row.SetFocused(true)
+	require.Equal(t, uint64(1), row.Version())
+	require.NotEqual(t, blurred, row.Render(80), "a focused row shows the focus bar")
+	row.SetFocused(true)
+	require.Equal(t, uint64(1), row.Version())
+}
