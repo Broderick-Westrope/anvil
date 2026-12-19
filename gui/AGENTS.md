@@ -1,6 +1,6 @@
-# anvil-gui
+# gui
 
-A read-only Rune GUI over Anvil's serve contract. `README.md` covers what it shows and how to run it. The contract lives in the Anvil repo: `plans/completed/design-2026-12-16-serve-contract.md` (wire), `spec-2026-12-17-serve-v1-catalogue.md` and `design-2026-12-17-serve-contract-v1.md` (entities, merging), `design-2026-12-18-anvil-hosts.md` (hosts, run dir).
+A read-only Rune GUI over Anvil's serve contract, in its own Cargo workspace; run `cargo` from this directory. `README.md` covers what it shows and how to run it. The contract is in `../plans/completed/`: `design-2026-12-16-serve-contract.md` (wire), `spec-2026-12-17-serve-v1-catalogue.md` and `design-2026-12-17-serve-contract-v1.md` (entities, merging), `design-2026-12-18-anvil-hosts.md` (hosts, run dir). A contract change and the GUI's handling of it land in the same PR.
 
 ## Code map
 
@@ -15,7 +15,8 @@ A read-only Rune GUI over Anvil's serve contract. `README.md` covers what it sho
 
 - `cargo test`: unit tests, wire tests against a fake server on a temp socket, headless runtime tests, and `tests/snapshot.rs`, which renders every scene to `target/snapshots/`.
 - `cargo clippy --all-targets -- -D warnings`
-- Look at a change: `cargo run -- --scene queue --snap target/out.png`.
+- Look at a change: `cargo run -- --scene queue --snap target/out.png`; read it as text with `--tree out.json` (the accessibility tree, which names each queue group).
+- CI's `gui` job (`.github/workflows/gui.yml`, Ubuntu with Mesa lavapipe for Vulkan) runs `cargo fmt --check`, the clippy line above, `cargo test --locked`, and a `--tree` check of the queue scene, and uploads `target/snapshots/` as the `gui-snapshots` artifact. It runs only when a PR touches `gui/` or its gating; a PR that only touches `gui/` skips the Go build, lint, scans and mutation check (`scripts/ci-code-changed.sh`).
 
 ## Rune
 

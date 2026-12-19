@@ -1,4 +1,4 @@
-# anvil-gui
+# Anvil GUI
 
 A native, read-only window onto every running Anvil host, built on [Rune](https://github.com/anomalyco/rune). It sits beside the TUI: it finds each host's endpoint under Anvil's data dir, follows each one's event stream, and shows
 
