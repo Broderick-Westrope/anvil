@@ -157,6 +157,8 @@ type subagentLease struct {
 	// onSteersDelivered, when set, hears the user's steers once they're
 	// persisted into the child, never under mu.
 	onSteersDelivered func(steers []message.InjectionContent)
+	closeLead         bool
+	lastQuestion      int64
 
 	mu            sync.Mutex
 	cancelAttempt context.CancelCauseFunc

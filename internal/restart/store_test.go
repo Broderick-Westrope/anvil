@@ -43,7 +43,7 @@ func TestMarkersRoundTripPerInstance(t *testing.T) {
 		Owner: owner("inst-a"), SessionID: "s1", TurnID: "e1.t3", AssistantMessageID: "m1", LeafMessageID: "m2",
 		CallID: "m0$$call", LastStepFinished: true, DueToCompact: true, AgentType: "orchestrator",
 		Provider: "anthropic", Model: "claude", Wake: true, HarnessPrompt: true, UserTurn: true,
-		Unwatched: true, ContinuesUserTurn: true,
+		Unwatched: true, ContinuesUserTurn: true, CloseLead: true, LastQuestion: 7,
 		DeferredCalls: []restart.DeferredCall{
 			{ToolCallID: "tc1", ToolName: "task", Input: `{"prompt":"go"}`},
 			{ToolCallID: "tc2", ToolName: "edit", Input: `{"file_path":"a"}`, HooksRan: true, HookContext: "ctx", HookMetadata: `{"hook_count":1}`},

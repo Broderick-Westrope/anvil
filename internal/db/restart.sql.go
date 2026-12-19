@@ -58,7 +58,7 @@ func (q *Queries) DeleteResumeMarker(ctx context.Context, id int64) error {
 }
 
 const getCallResumeMarker = `-- name: GetCallResumeMarker :one
-SELECT id, instance_id, pid, start_token, session_id, turn_id, assistant_message_id, leaf_message_id, call_id, last_step_finished, due_to_compact, deferred_calls, agent_type, provider, model, wake, harness_prompt, user_turn, unwatched, continues_user_turn, attempts, created_at
+SELECT id, instance_id, pid, start_token, session_id, turn_id, assistant_message_id, leaf_message_id, call_id, last_step_finished, due_to_compact, deferred_calls, agent_type, provider, model, wake, harness_prompt, user_turn, unwatched, continues_user_turn, attempts, created_at, close_lead, last_question
 FROM resume_markers
 WHERE call_id = ?1
 ORDER BY id DESC
@@ -91,6 +91,8 @@ func (q *Queries) GetCallResumeMarker(ctx context.Context, callID string) (Resum
 		&i.ContinuesUserTurn,
 		&i.Attempts,
 		&i.CreatedAt,
+		&i.CloseLead,
+		&i.LastQuestion,
 	)
 	return i, err
 }
@@ -174,9 +176,11 @@ INSERT INTO resume_markers (
     user_turn,
     unwatched,
     continues_user_turn,
+    close_lead,
+    last_question,
     created_at
 ) VALUES (
-    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
 `
 
@@ -200,6 +204,8 @@ type InsertResumeMarkerParams struct {
 	UserTurn           int64  `json:"user_turn"`
 	Unwatched          int64  `json:"unwatched"`
 	ContinuesUserTurn  int64  `json:"continues_user_turn"`
+	CloseLead          int64  `json:"close_lead"`
+	LastQuestion       int64  `json:"last_question"`
 	CreatedAt          int64  `json:"created_at"`
 }
 
@@ -224,6 +230,8 @@ func (q *Queries) InsertResumeMarker(ctx context.Context, arg InsertResumeMarker
 		arg.UserTurn,
 		arg.Unwatched,
 		arg.ContinuesUserTurn,
+		arg.CloseLead,
+		arg.LastQuestion,
 		arg.CreatedAt,
 	)
 	return err
@@ -311,7 +319,7 @@ func (q *Queries) ListRestartOwners(ctx context.Context) ([]ListRestartOwnersRow
 }
 
 const listResumeMarkers = `-- name: ListResumeMarkers :many
-SELECT id, instance_id, pid, start_token, session_id, turn_id, assistant_message_id, leaf_message_id, call_id, last_step_finished, due_to_compact, deferred_calls, agent_type, provider, model, wake, harness_prompt, user_turn, unwatched, continues_user_turn, attempts, created_at
+SELECT id, instance_id, pid, start_token, session_id, turn_id, assistant_message_id, leaf_message_id, call_id, last_step_finished, due_to_compact, deferred_calls, agent_type, provider, model, wake, harness_prompt, user_turn, unwatched, continues_user_turn, attempts, created_at, close_lead, last_question
 FROM resume_markers
 WHERE instance_id = ?
 ORDER BY id
@@ -349,6 +357,8 @@ func (q *Queries) ListResumeMarkers(ctx context.Context, instanceID string) ([]R
 			&i.ContinuesUserTurn,
 			&i.Attempts,
 			&i.CreatedAt,
+			&i.CloseLead,
+			&i.LastQuestion,
 		); err != nil {
 			return nil, err
 		}
@@ -364,7 +374,7 @@ func (q *Queries) ListResumeMarkers(ctx context.Context, instanceID string) ([]R
 }
 
 const listSessionResumeMarkers = `-- name: ListSessionResumeMarkers :many
-SELECT id, instance_id, pid, start_token, session_id, turn_id, assistant_message_id, leaf_message_id, call_id, last_step_finished, due_to_compact, deferred_calls, agent_type, provider, model, wake, harness_prompt, user_turn, unwatched, continues_user_turn, attempts, created_at
+SELECT id, instance_id, pid, start_token, session_id, turn_id, assistant_message_id, leaf_message_id, call_id, last_step_finished, due_to_compact, deferred_calls, agent_type, provider, model, wake, harness_prompt, user_turn, unwatched, continues_user_turn, attempts, created_at, close_lead, last_question
 FROM resume_markers
 WHERE session_id = ?1
 ORDER BY id
@@ -402,6 +412,8 @@ func (q *Queries) ListSessionResumeMarkers(ctx context.Context, sessionID string
 			&i.ContinuesUserTurn,
 			&i.Attempts,
 			&i.CreatedAt,
+			&i.CloseLead,
+			&i.LastQuestion,
 		); err != nil {
 			return nil, err
 		}

@@ -43,5 +43,5 @@ func TestTheCarryFormatChangesWithTheCarriedShapes(t *testing.T) {
 
 	got := fmt.Sprintf("%d:%s", restart.CarryFormat, hex.EncodeToString(sum[:8]))
 
-	require.Equal(t, "3:e21f5808f9f1c99a", got)
+	require.Equal(t, "4:d89b31769c8b92ef", got)
 }

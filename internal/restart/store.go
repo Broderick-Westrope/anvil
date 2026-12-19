@@ -19,7 +19,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/message"
 )
 
-const CarryFormat = 3
+const CarryFormat = 4
 
 type Marker struct {
 	ID                 int64
@@ -39,6 +39,8 @@ type Marker struct {
 	UserTurn           bool
 	Unwatched          bool
 	ContinuesUserTurn  bool
+	CloseLead          bool
+	LastQuestion       int64
 	DeferredCalls      []DeferredCall
 	Attempts           int
 	CreatedAt          time.Time
@@ -119,6 +121,8 @@ func (s *Store) SaveMarker(ctx context.Context, m Marker) error {
 		UserTurn:           flag(m.UserTurn),
 		Unwatched:          flag(m.Unwatched),
 		ContinuesUserTurn:  flag(m.ContinuesUserTurn),
+		CloseLead:          flag(m.CloseLead),
+		LastQuestion:       m.LastQuestion,
 		CreatedAt:          s.now().UnixMilli(),
 	})
 	if err != nil {
@@ -195,6 +199,8 @@ func markerFromRow(r db.ResumeMarker) (Marker, error) {
 		UserTurn:           r.UserTurn != 0,
 		Unwatched:          r.Unwatched != 0,
 		ContinuesUserTurn:  r.ContinuesUserTurn != 0,
+		CloseLead:          r.CloseLead != 0,
+		LastQuestion:       r.LastQuestion,
 		Attempts:           int(r.Attempts),
 		CreatedAt:          time.UnixMilli(r.CreatedAt),
 	}

@@ -76,8 +76,12 @@ func (a *sessionAgent) stopForRestart(ctx context.Context, t *turn) error {
 		return ErrRestarting
 	}
 	var callID string
-	if t.call.steering != nil {
-		callID = t.call.steering.callID
+	var closeLead bool
+	var lastQuestion int64
+	if lease := t.call.steering; lease != nil {
+		callID = lease.callID
+		closeLead = lease.closeLead
+		lastQuestion = lease.lastQuestion
 	}
 	if t.parentSessionID != "" && callID == "" {
 		return ErrRestarting
@@ -95,6 +99,8 @@ func (a *sessionAgent) stopForRestart(ctx context.Context, t *turn) error {
 		Wake:             t.call.wake,
 		HarnessPrompt:    t.call.harnessPrompt,
 		DeferredCalls:    t.deferredCalls(),
+		CloseLead:        closeLead,
+		LastQuestion:     lastQuestion,
 	}
 	if t.assistant != nil {
 		m.AssistantMessageID = t.assistant.ID

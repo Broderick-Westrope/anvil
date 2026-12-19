@@ -266,6 +266,7 @@ func (c *coordinator) holdInBackground(ctx context.Context, tc *taskCall, child 
 		return nil, refusal, err
 	}
 	tc.lease = lease
+	lease.closeLead, lease.lastQuestion = tc.params.closeLead, tc.params.lastQuestion
 	if err := c.background.add(entry); err != nil {
 		c.leases.release(lease)
 		cancelCall(nil)
@@ -322,7 +323,8 @@ func (c *coordinator) continueBackgroundCall(ctx context.Context, call session.S
 	params := subAgentParams{
 		Agent: agent, AgentType: sub.AgentType, Depth: sub.Depth, SessionID: pending.ParentSessionID,
 		AgentMessageID: messageID, ToolCallID: toolCallID, SessionTitle: pending.Description, Resume: &sub, Background: true,
-		afterRestart: &restartedCall{marker: &m},
+		afterRestart:  &restartedCall{marker: &m},
+		resumeOptions: resumeOptions{closeLead: m.CloseLead, lastQuestion: m.LastQuestion},
 	}
 	tc, child, _ := c.newTaskCall(params)
 	tc.background, tc.replies, tc.childID = true, replies, child.ID

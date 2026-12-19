@@ -192,6 +192,8 @@ type ResumeMarker struct {
 	ContinuesUserTurn  int64  `json:"continues_user_turn"`
 	Attempts           int64  `json:"attempts"`
 	CreatedAt          int64  `json:"created_at"`
+	CloseLead          int64  `json:"close_lead"`
+	LastQuestion       int64  `json:"last_question"`
 }
 
 type Session struct {
