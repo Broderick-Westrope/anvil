@@ -225,8 +225,9 @@ impl State {
             return true;
         }
         if ev.key == Key::Enter && ev.mods.cmd {
+            let field_open = self.selected_question().is_some_and(|(_, proposal)| self.question_mode(&proposal) != Mode::Proposal);
             match &self.selected {
-                Some(Target::Question(_)) => self.send_answer(tx),
+                Some(Target::Question(_)) if field_open => self.send_answer(tx),
                 Some(Target::Permission(_)) if !self.dock.followup.text.trim().is_empty() => self.send_followup(tx),
                 _ => return false,
             }

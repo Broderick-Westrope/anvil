@@ -494,6 +494,20 @@ mod tests {
     }
 
     #[test]
+    fn command_enter_sends_only_from_an_open_field_and_y_types_there() {
+        let mut rt = runtime(Some(Target::Question(41)));
+        command_enter(&mut rt);
+        assert!(rt.state.actions.pending().is_empty(), "no field open: nothing sent");
+        typed(&mut rt, "e");
+        typed(&mut rt, " y");
+        typed(&mut rt, "y");
+        assert!(rt.state.actions.pending().is_empty(), "y typed into the field doesn't accept");
+        assert!(rt.state.dock.answer.text.ends_with(" yy"));
+        command_enter(&mut rt);
+        assert_eq!(rt.state.actions.pending().len(), 1);
+    }
+
+    #[test]
     fn a_draft_survives_esc_and_a() {
         let mut rt = runtime(Some(Target::Question(57)));
         typed(&mut rt, "a");
