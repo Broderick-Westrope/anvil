@@ -92,7 +92,7 @@ func (s *Server) classifyConn(c net.Conn) caller {
 		return caller{agent: true, pid: pid}
 	}
 	hasTTY, ancestors, err := lineage.Read(pid)
-	if err != nil || s.app.Queries == nil {
+	if err != nil {
 		return caller{agent: true, pid: pid}
 	}
 	tree := []int{pid}

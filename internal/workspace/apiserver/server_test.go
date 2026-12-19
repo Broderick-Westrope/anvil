@@ -26,14 +26,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const childSocketEnv = "ANVIL_APISERVER_TEST_CHILD_SOCKET"
+const (
+	childSocketEnv = "ANVIL_APISERVER_TEST_CHILD_SOCKET"
+	// childMethodEnv names the method the child calls, with no params,
+	// instead of setting the yolo level.
+	childMethodEnv = "ANVIL_APISERVER_TEST_CHILD_METHOD"
+)
 
 // TestMain lets a test re-run this binary as a child process that calls
-// the server, to check how the server classifies a real descendant.
+// the server, to check how the server classifies a real peer.
 func TestMain(m *testing.M) {
+	if runPeerStage() {
+		os.Exit(0)
+	}
 	if socket := os.Getenv(childSocketEnv); socket != "" {
 		c := apiclient.New(socket, "child")
-		_, err := c.Call(context.Background(), "modes.set", map[string]any{"yolo_level": 0}, nil)
+		method := "modes.set"
+		params := map[string]any{"yolo_level": 0}
+		if name := os.Getenv(childMethodEnv); name != "" {
+			method = name
+			params = map[string]any{}
+		}
+		_, err := c.Call(context.Background(), method, params, nil)
 		var wire *api.Error
 		if errors.As(err, &wire) {
 			_, _ = os.Stdout.WriteString(wire.Reason)
