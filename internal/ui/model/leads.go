@@ -50,7 +50,9 @@ type leadsWorkspace interface {
 // polls only while a lead works or has a question, or the last load
 // failed, every leadsResyncInterval, since another process ending a
 // lead's call publishes no event here and a dropped busy event would leave
-// chiefBusy stale. Outside a chief window it does nothing.
+// chiefBusy stale. Outside a chief window it does nothing, except give a
+// steer row's drill-in the state of the subagent it steered, lead or not
+// (showSteerTarget), so that lookup lives in one place.
 type leadsFeature struct {
 	host featureHost
 	com  *common.Common

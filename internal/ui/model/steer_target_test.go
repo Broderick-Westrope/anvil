@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 
@@ -86,10 +87,8 @@ func TestASteersDrillInSaysWhetherASubagentThatIsntALeadRuns(t *testing.T) {
 			x := newLeadsFixture(t)
 			x.ws.chief = tc.chief
 			x.ws.running = map[string]bool{"sub": tc.running}
-			item, sty := queuedSteer(t, "s1", tc.chief, "sub")
-			if tc.chief != "" {
-				item, sty = queuedSteer(t, tc.chief, tc.chief, "sub")
-			}
+			sessionID := cmp.Or(tc.chief, "s1")
+			item, sty := queuedSteer(t, sessionID, tc.chief, "sub")
 			item.SetTargetState("needs you")
 
 			require.Nil(t, x.f.Observe(util.ToolDrillInMsg{ToolItem: item}))
