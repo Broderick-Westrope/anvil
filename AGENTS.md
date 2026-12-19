@@ -41,7 +41,7 @@
 ## Build and test
 
 - `task --list` shows the build, test, lint and format tasks. `go test ./<pkg> -update` regenerates golden files.
-- Install: `task install` from the root checkout once the change is on `main`.
+- Install: `task install` from the root checkout once the change is on `main`; a GUI change also needs `task install-gui` (macOS).
 - After a behaviour change passes unit tests, build the binary and drive it through the `terminal` MCP to confirm it works in a real session; load the `tui-manual-testing` skill for how.
 - Before pushing Go changes, run `scripts/mutation-check.sh origin/main` and add tests for any mutant it lists; each survivor's gap line says what its tests are missing (`input`: a case with the value it names; `propagation`: a test already changes the value but checks nothing it affects). It runs [Chimera](https://github.com/Broderick-Westrope/chimera) on the Go lines the branch changes, takes seconds for a small change and a few minutes for a large one, and is the same script the CI `mutation` check runs. Re-check one mutant after adding a test with `go run github.com/Broderick-Westrope/chimera/cmd/chimera@v0.3.1 run --mutant '<id>' ./<package>`.
 
