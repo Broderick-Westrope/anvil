@@ -17,18 +17,21 @@ SANDBOX="${ANVIL_TUI_SANDBOX:-/tmp/anvil-tui-sandbox}"
 # stop_sandbox_hosts stops every host whose endpoint file is in the
 # sandbox's run directory: SIGTERM, so it stops its MCP servers, language
 # servers and shell jobs, then SIGKILL for any still up after 15 seconds.
-# It checks each pid still runs `serve`, since a dead host's pid may have
-# been reused.
+# It checks each pid still runs the test binary's `serve`, since a dead
+# host's pid may have been reused. A client starts its host by the binary's
+# resolved path (/private/tmp on macOS), so both spellings match.
 stop_sandbox_hosts() {
-	local run="$SANDBOX/global-data/run" pids=() file pid
+	local run="$SANDBOX/global-data/run" pids=() file pid command resolved
 	[ -d "$run" ] || return 0
+	resolved="$(cd "$(dirname "$BINARY")" 2>/dev/null && pwd -P)/$(basename "$BINARY")"
 	for file in "$run"/*.json; do
 		[ -f "$file" ] || continue
 		pid="$(grep -o '"pid":[0-9]*' "$file" | head -n1 | cut -d: -f2)"
 		[ -n "$pid" ] || continue
-		if ps -o command= -p "$pid" 2>/dev/null | grep -q ' serve'; then
-			pids+=("$pid")
-		fi
+		command="$(ps -o command= -p "$pid" 2>/dev/null)"
+		case "$command" in
+		"$BINARY serve"* | "$resolved serve"*) pids+=("$pid") ;;
+		esac
 	done
 	[ "${#pids[@]}" -gt 0 ] || return 0
 	echo "Stopping sandbox hosts: ${pids[*]}" >&2
