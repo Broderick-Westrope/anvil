@@ -270,6 +270,11 @@ func (f *fakeServer) serveCall(w http.ResponseWriter, r *http.Request) {
 func (f *fakeServer) serveEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	flusher := w.(http.Flusher)
+	// Read before the first flush: a test that drops streams as soon as
+	// the client sees the snapshot must end this stream too.
+	f.mu.Lock()
+	drops := f.drops
+	f.mu.Unlock()
 	next := 0
 	if since := r.URL.Query().Get(api.QuerySince); since != "" {
 		_, _ = fmt.Sscanf(since[strings.LastIndex(since, ".")+1:], "%d", &next)
@@ -278,9 +283,6 @@ func (f *fakeServer) serveEvents(w http.ResponseWriter, r *http.Request) {
 		writeEvent(w, api.Event{Seq: "e.0", Type: api.EventSnapshot, Data: json.RawMessage(`{"scopes":{}}`)})
 	}
 	flusher.Flush()
-	f.mu.Lock()
-	drops := f.drops
-	f.mu.Unlock()
 	for {
 		f.mu.Lock()
 		pending := f.events[next:]
