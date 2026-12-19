@@ -76,17 +76,7 @@ chief session's directory.`,
 		}
 		defer hosts.RemoveEndpoint(runDir, claim.key)
 
-		dirGone := make(chan struct{}, 1)
-		checkDir := func() error {
-			err := hosts.CheckDir(claim.dir, dirID)
-			if err != nil {
-				select {
-				case dirGone <- struct{}{}:
-				default:
-				}
-			}
-			return err
-		}
+		checkDir, dirGone := hosts.DirGuard(claim.dir, dirID)
 		ws, cleanup, err := setupLocalWorkspace(cmd, localSetup{chiefSessionID: claim.chiefSessionID, dirCheck: checkDir})
 		if err != nil {
 			return err

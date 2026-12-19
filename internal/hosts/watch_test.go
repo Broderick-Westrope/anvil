@@ -2,6 +2,7 @@ package hosts_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"testing"
@@ -68,4 +69,11 @@ func TestTheIdleWindowIsFifteenMinutes(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, 15*time.Minute, hosts.IdleStop)
 	require.Equal(t, time.Minute, hosts.WatchInterval)
+}
+
+func TestAHostKeepsWatchingWhenItCannotTellWhetherItsDirectoryWent(t *testing.T) {
+	t.Parallel()
+	w := hosts.Watch{Idle: func() bool { return false }, CheckDir: func() error { return errors.New("stat /wt: input/output error") }}
+
+	require.Empty(t, watching(t, w, 0, 1, 2))
 }
