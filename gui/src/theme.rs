@@ -67,12 +67,32 @@ pub const RAIL_WIDTH: f32 = 44.0;
 /// The top bar's height, which is also the window's titlebar band.
 pub const TOP_BAR: f32 = 48.0;
 
-/// The mockup's serif is Newsreader with Iowan Old Style, Charter and Georgia behind it; macOS
-/// ships the last three.
+/// The mock's fonts, bundled (SIL Open Font Licence; the licences are beside them in
+/// `assets/fonts/`): Newsreader for prose, Instrument Sans for the interface, JetBrains Mono for
+/// code.
+pub static FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/Newsreader-Regular.ttf"),
+    include_bytes!("../assets/fonts/Newsreader-Medium.ttf"),
+    include_bytes!("../assets/fonts/Newsreader-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/Newsreader-Italic.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSans-Regular.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSans-Medium.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSans-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
+];
+
+/// The app's sans and mono slots, which text without a family of its own (Markdown, fields)
+/// takes.
+pub const FAMILIES: (&str, &str) = ("Instrument Sans", "JetBrains Mono");
+
+/// Each family as the mock lists it, the bundled face first and the system's behind it.
 pub const SERIF: Family = Family::Named("Newsreader, Iowan Old Style, Charter, Georgia");
+pub const SANS: Family = Family::Named("Instrument Sans, SF Pro Text, Segoe UI");
+pub const MONO: Family = Family::Named("JetBrains Mono, SF Mono, Menlo, Consolas");
 
 pub const fn sans(size: f32, weight: f32) -> TextStyle {
-    TextStyle::new(size, weight)
+    TextStyle::new(size, weight).family(SANS)
 }
 
 pub const fn serif(size: f32, weight: f32) -> TextStyle {
@@ -80,7 +100,7 @@ pub const fn serif(size: f32, weight: f32) -> TextStyle {
 }
 
 pub const fn mono(size: f32) -> TextStyle {
-    TextStyle::new(size, 400.0).family(Family::SystemMono)
+    TextStyle::new(size, 400.0).family(MONO)
 }
 
 macro_rules! stroke_icon {

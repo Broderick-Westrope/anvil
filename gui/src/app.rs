@@ -192,6 +192,8 @@ pub fn spec() -> AppSpec<State> {
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(on_key),
+        fonts: theme::FONTS,
+        families: theme::FAMILIES,
         ..AppSpec::new("Anvil", (1440.0, 900.0), State::fixture, ui::view)
     }
 }
