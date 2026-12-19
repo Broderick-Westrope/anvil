@@ -16,7 +16,9 @@ func TestCheckDirPassesTheSameDirectory(t *testing.T) {
 	dir := t.TempDir()
 	id, err := hosts.DirID(dir)
 	require.NoError(t, err)
-	require.NotEmpty(t, id)
+	if runtime.GOOS != "windows" {
+		require.NotEmpty(t, id, "Windows has no directory identity, since hosts don't run there")
+	}
 
 	require.NoError(t, hosts.CheckDir(dir, id))
 }
