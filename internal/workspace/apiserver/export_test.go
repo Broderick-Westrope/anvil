@@ -118,3 +118,6 @@ func PublishPromptDuringReaddress(s *Server, req api.PermissionRequest) bool {
 	p.pending = pending
 	return p.find(req.ID) >= 0
 }
+
+// OwnSocketDir checks dir as the $TMPDIR socket fallback does, for user uid.
+func OwnSocketDir(dir string, uid int) error { return ownSocketDir(dir, uid) }

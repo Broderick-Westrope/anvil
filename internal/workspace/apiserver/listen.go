@@ -138,7 +138,7 @@ func (s *Server) bind(dir, name string) (net.Listener, string, error) {
 	socket := filepath.Join(dir, name+".sock")
 	if len(socket) > maxSocketPath {
 		short := filepath.Join(os.TempDir(), fmt.Sprintf("anvil-%d", os.Getuid()))
-		if err := ownSocketDir(short); err != nil {
+		if err := ownSocketDir(short, os.Getuid()); err != nil {
 			return nil, "", err
 		}
 		runDirSum := sha256.Sum256([]byte(dir))
@@ -156,7 +156,7 @@ func (s *Server) bind(dir, name string) (net.Listener, string, error) {
 	return ln, socket, nil
 }
 
-func ownSocketDir(dir string) error {
+func ownSocketDir(dir string, uid int) error {
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("create socket dir: %w", err)
 	}
@@ -170,7 +170,7 @@ func ownSocketDir(dir string) error {
 	if !info.IsDir() {
 		return fmt.Errorf("socket dir %s isn't a directory; remove it", dir)
 	}
-	if uid, ok := fileOwner(info); !ok || uid != os.Getuid() {
+	if owner, ok := fileOwner(info); !ok || owner != uid {
 		return fmt.Errorf("socket dir %s isn't owned by you; remove it", dir)
 	}
 	if info.Mode().Perm() != 0o700 {

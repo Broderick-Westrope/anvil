@@ -16,9 +16,13 @@ type restartRefusedMsg struct {
 	sessionID string
 	content   string
 	input     agent.QueuedInput
-	// restarts is UI.hostRestarts when the send went out.
-	restarts int
+	// era is UI.hostEra when the send went out.
+	era *hostEra
 }
+
+// hostEra is one stretch of a host between restarts; a new one starts
+// whenever the host comes back.
+type hostEra struct{ _ byte }
 
 // HostRestartedMsg tells an attached window its host came back from a
 // restart, which takes the sends the old process refused.
@@ -31,7 +35,7 @@ func (m *UI) holdRefusedSend(msg restartRefusedMsg) tea.Cmd {
 	if m.reloading || m.queue == nil {
 		return m.freezeSend(msg.content, msg.input.Attachments)
 	}
-	if msg.restarts != m.hostRestarts {
+	if msg.era != m.hostEra {
 		return m.trackSend(m.runSend(context.Background(), msg.sessionID, msg.content, msg.input))
 	}
 	m.queue.holdForRestart(heldSend{sessionID: msg.sessionID, content: msg.content, input: msg.input})
@@ -42,7 +46,7 @@ func (m *UI) holdRefusedSend(msg restartRefusedMsg) tea.Cmd {
 // sends still parked, in the order they were refused, each once the one
 // before it has been taken.
 func (m *UI) resendHeld() tea.Cmd {
-	m.hostRestarts++
+	m.hostEra = &hostEra{}
 	var sends []tea.Cmd
 	for _, h := range m.queue.takeHeld() {
 		sends = append(sends, m.trackSend(m.runSend(context.Background(), h.sessionID, h.content, h.input)))

@@ -393,3 +393,16 @@ func TestStoppingJobsAtQuitKillsThem(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, bs.IsDone())
 }
+
+func TestAFallbackSocketDirOwnedBySomeoneElseIsRefused(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix sockets")
+	}
+	dir := filepath.Join(t.TempDir(), "anvil-sock")
+
+	err := apiserver.OwnSocketDir(dir, os.Getuid()+1)
+
+	require.ErrorContains(t, err, "isn't owned by you")
+	require.NoError(t, apiserver.OwnSocketDir(dir, os.Getuid()))
+}
