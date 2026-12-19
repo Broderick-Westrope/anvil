@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
@@ -82,18 +83,20 @@ func startHost(spawn hostSpawn, logPath string) (hosts.Started, error) {
 		return hosts.Started{}, fmt.Errorf("start anvil serve: %w", err)
 	}
 	startedAt := time.Now()
+	var ready atomic.Bool
 	exited := make(chan error, 1)
 	go func() {
 		err := c.Wait()
 		_ = logFile.Close()
 		if spawn.starts != nil {
-			spawn.starts.exited(startedAt, err)
+			spawn.starts.exited(startedAt, err, ready.Load())
 		}
 		exited <- err
 	}()
 	return hosts.Started{
 		Exited: exited,
 		Kill:   func() { _ = c.Process.Kill() },
+		Ready:  func() { ready.Store(true) },
 	}, nil
 }
 

@@ -20,29 +20,48 @@ import (
 )
 
 const (
+	startRetryDelay   = time.Second
 	quickDeath        = time.Minute
 	failedStartWindow = 10 * time.Minute
 	maxFailedStarts   = 3
 )
 
 type hostStarts struct {
-	now func() time.Time
+	now  func() time.Time
+	wait func(ctx context.Context, d time.Duration) error
 
 	mu     sync.Mutex
 	failed []time.Time
 }
 
 func newHostStarts(now func() time.Time) *hostStarts {
-	return &hostStarts{now: now}
+	return &hostStarts{now: now, wait: sleepCtx}
 }
 
-// exited records a host's exit, err being its exit status. A host that
-// exits cleanly was told to stop, so only a failed exit counts.
-func (s *hostStarts) exited(startedAt time.Time, err error) {
-	now := s.now()
-	if err == nil || now.Sub(startedAt) >= quickDeath {
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// exited records the exit of a host this client started, err being its
+// exit status. An exit before the host was ready is the failed start
+// Ensure reports, which ensureRetrying counts; after it, a host that exits
+// cleanly was told to stop, so only a quick failed exit counts.
+func (s *hostStarts) exited(startedAt time.Time, err error, ready bool) {
+	if !ready || err == nil || s.now().Sub(startedAt) >= quickDeath {
 		return
 	}
+	s.failedStart()
+}
+
+func (s *hostStarts) failedStart() {
+	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.failed = append(s.failed, now)
@@ -101,11 +120,20 @@ func (r hostReach) reach(ctx context.Context) (api.Endpoint, error) {
 	return api.Endpoint{}, err
 }
 
+// ensureRetrying retries a start that ended before the host was ready,
+// whoever started it and however it exited, until starts are failing.
 func ensureRetrying(ctx context.Context, ensure func(context.Context) (api.Endpoint, error), starts *hostStarts) (api.Endpoint, error) {
 	for {
 		ep, err := ensure(ctx)
-		if !errors.Is(err, hosts.ErrStartFailed) || starts.failing() {
+		if !errors.Is(err, hosts.ErrStartFailed) {
 			return ep, err
+		}
+		starts.failedStart()
+		if starts.failing() {
+			return ep, err
+		}
+		if err := starts.wait(ctx, startRetryDelay); err != nil {
+			return api.Endpoint{}, err
 		}
 	}
 }

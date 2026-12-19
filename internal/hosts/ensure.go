@@ -30,6 +30,9 @@ const drainWait = 10 * time.Minute
 type Started struct {
 	Exited <-chan error
 	Kill   func()
+	// Ready, when set, is called once the host turns ready, so an exit
+	// after it isn't a failed start.
+	Ready func()
 }
 
 type EnsureOptions struct {
@@ -113,6 +116,9 @@ func Ensure(ctx context.Context, opts EnsureOptions) (api.Endpoint, error) {
 		return api.Endpoint{}, fmt.Errorf("start host: %w", err)
 	}
 	ep, err := waitReady(ctx, opts, &started)
+	if err == nil && started.Ready != nil {
+		started.Ready()
+	}
 	if err != nil && !errors.Is(err, ErrStartFailed) {
 		started.Kill()
 		<-started.Exited

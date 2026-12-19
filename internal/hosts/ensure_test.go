@@ -393,3 +393,41 @@ func TestEnsureWaitingTooLongBehindAPeersStartTimesOut(t *testing.T) {
 
 	require.ErrorIs(t, err, hosts.ErrStartTimeout)
 }
+
+func TestEnsureTellsAHostItStartedThatItIsReady(t *testing.T) {
+	t.Parallel()
+	runDir := t.TempDir()
+	var stops []func()
+	defer func() {
+		for _, stop := range stops {
+			stop()
+		}
+	}()
+	var ready atomic.Bool
+
+	_, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{
+		RunDir: runDir, Key: "k", Timeout: 2 * time.Second,
+		Start: func() (hosts.Started, error) {
+			stops = append(stops, fakeHost(t, runDir, "k", 0))
+			return hosts.Started{Exited: make(chan error), Kill: func() {}, Ready: func() { ready.Store(true) }}, nil
+		},
+	})
+
+	require.NoError(t, err)
+	require.True(t, ready.Load())
+}
+
+func TestEnsureDoesntCallAHostThatExitedFirstReady(t *testing.T) {
+	t.Parallel()
+	exited := make(chan error, 1)
+	exited <- nil
+
+	_, err := hosts.Ensure(context.Background(), hosts.EnsureOptions{
+		RunDir: t.TempDir(), Key: "k", Timeout: 2 * time.Second,
+		Start: func() (hosts.Started, error) {
+			return hosts.Started{Exited: exited, Kill: func() {}, Ready: func() { t.Error("a host that exited isn't ready") }}, nil
+		},
+	})
+
+	require.ErrorIs(t, err, hosts.ErrStartFailed)
+}

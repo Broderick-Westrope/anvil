@@ -28,6 +28,13 @@ var errCrash = errors.New("exit status 2")
 
 func (c *clock) now() time.Time { return c.t }
 
+// quickStarts is a start record whose retries don't wait.
+func quickStarts() *hostStarts {
+	starts := newHostStarts((&clock{t: time.Unix(1_000_000, 0)}).now)
+	starts.wait = func(context.Context, time.Duration) error { return nil }
+	return starts
+}
+
 func TestThreeHostsDyingWithinAMinuteOfStartingInTenMinutesAreFailing(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
@@ -50,7 +57,7 @@ func TestThreeHostsDyingWithinAMinuteOfStartingInTenMinutesAreFailing(t *testing
 			for _, life := range tc.lives {
 				started := c.t
 				c.t = started.Add(life)
-				starts.exited(started, errCrash)
+				starts.exited(started, errCrash, true)
 				c.t = started.Add(time.Minute)
 			}
 			c.t = c.t.Add(-time.Minute + tc.lives[len(tc.lives)-1] + tc.after)
@@ -60,16 +67,71 @@ func TestThreeHostsDyingWithinAMinuteOfStartingInTenMinutesAreFailing(t *testing
 	}
 }
 
-func TestAHostThatStopsCleanlyAsItStartsIsntAFailedStart(t *testing.T) {
+func TestAReadyHostThatStopsCleanlySoonAfterIsntAFailedStart(t *testing.T) {
 	t.Parallel()
 	c := &clock{t: time.Unix(1_000_000, 0)}
 	starts := newHostStarts(c.now)
 
 	for range maxFailedStarts {
-		starts.exited(c.t, nil)
+		starts.exited(c.t, nil, true)
 	}
 
-	require.False(t, starts.failing(), "a host told to stop exits cleanly")
+	require.False(t, starts.failing(), "a ready host told to stop exits cleanly")
+}
+
+func TestAnExitBeforeReadyIsLeftToTheStartThatSawIt(t *testing.T) {
+	t.Parallel()
+	c := &clock{t: time.Unix(1_000_000, 0)}
+	starts := newHostStarts(c.now)
+
+	for range maxFailedStarts {
+		starts.exited(c.t, errCrash, false)
+	}
+
+	require.False(t, starts.failing(), "Ensure reports it as ErrStartFailed, which the retry counts")
+}
+
+func TestEveryStartThatEndsBeforeReadyCountsAsFailed(t *testing.T) {
+	t.Parallel()
+	failed := fmt.Errorf("reach the Anvil host: %w", hosts.ErrStartFailed)
+	starts := quickStarts()
+	script := &scriptedEnsure{errs: []error{failed, failed, failed, failed, failed}, ep: api.Endpoint{Socket: "s.sock"}}
+
+	_, err := ensureRetrying(t.Context(), script.ensure, starts)
+
+	require.ErrorIs(t, err, hosts.ErrStartFailed)
+	require.Equal(t, maxFailedStarts, script.calls, "a clean exit or a peer's host dying counts too")
+}
+
+func TestRetriesOfAFailedStartWaitBetweenTries(t *testing.T) {
+	t.Parallel()
+	failed := fmt.Errorf("reach the Anvil host: %w", hosts.ErrStartFailed)
+	starts := quickStarts()
+	var waits []time.Duration
+	starts.wait = func(_ context.Context, d time.Duration) error {
+		waits = append(waits, d)
+		return nil
+	}
+	script := &scriptedEnsure{errs: []error{failed, failed}, ep: api.Endpoint{Socket: "s.sock"}}
+
+	ep, err := ensureRetrying(t.Context(), script.ensure, starts)
+
+	require.NoError(t, err)
+	require.Equal(t, "s.sock", ep.Socket)
+	require.Equal(t, []time.Duration{time.Second, time.Second}, waits)
+}
+
+func TestARetryStopsWhenItsContextEnds(t *testing.T) {
+	t.Parallel()
+	failed := fmt.Errorf("reach the Anvil host: %w", hosts.ErrStartFailed)
+	starts := quickStarts()
+	starts.wait = func(context.Context, time.Duration) error { return context.Canceled }
+	script := &scriptedEnsure{errs: []error{failed}, ep: api.Endpoint{Socket: "s.sock"}}
+
+	_, err := ensureRetrying(t.Context(), script.ensure, starts)
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, script.calls)
 }
 
 func TestAStartLogTailIsItsLastTwentyLines(t *testing.T) {
@@ -105,10 +167,9 @@ func TestAMissingStartLogHasNoTail(t *testing.T) {
 }
 
 type scriptedEnsure struct {
-	starts *hostStarts
-	errs   []error
-	ep     api.Endpoint
-	calls  int
+	errs  []error
+	ep    api.Endpoint
+	calls int
 }
 
 func (s *scriptedEnsure) ensure(context.Context) (api.Endpoint, error) {
@@ -118,9 +179,6 @@ func (s *scriptedEnsure) ensure(context.Context) (api.Endpoint, error) {
 	}
 	err := s.errs[0]
 	s.errs = s.errs[1:]
-	if errors.Is(err, hosts.ErrStartFailed) {
-		s.starts.exited(s.starts.now(), errCrash)
-	}
 	return api.Endpoint{}, err
 }
 
@@ -150,8 +208,8 @@ func TestAClientReachingItsHostAtStartup(t *testing.T) {
 			t.Parallel()
 			logPath := filepath.Join(t.TempDir(), "k.start.log")
 			require.NoError(t, os.WriteFile(logPath, []byte("panic: boom\n"), 0o600))
-			starts := newHostStarts((&clock{t: time.Unix(1_000_000, 0)}).now)
-			script := &scriptedEnsure{starts: starts, errs: tc.errs, ep: api.Endpoint{Socket: "s.sock"}}
+			starts := quickStarts()
+			script := &scriptedEnsure{errs: tc.errs, ep: api.Endpoint{Socket: "s.sock"}}
 			var out strings.Builder
 			var questions []string
 
@@ -211,7 +269,7 @@ func TestALocatorReconnectsToTheSameSocketWhileTheHostLockIsHeld(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(release.Release)
 	starts := newHostStarts(time.Now)
-	script := &scriptedEnsure{starts: starts, ep: api.Endpoint{Socket: "new.sock"}}
+	script := &scriptedEnsure{ep: api.Endpoint{Socket: "new.sock"}}
 	l := &hostLocator{runDir: runDir, key: "k", socket: "old.sock", ensure: script.ensure, starts: starts}
 
 	socket, err := l.locate(t.Context())
@@ -239,8 +297,8 @@ func TestALocatorRestartsAHostWhoseLockIsFree(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			starts := newHostStarts((&clock{t: time.Unix(1_000_000, 0)}).now)
-			script := &scriptedEnsure{starts: starts, errs: tc.errs, ep: api.Endpoint{Socket: "new.sock"}}
+			starts := quickStarts()
+			script := &scriptedEnsure{errs: tc.errs, ep: api.Endpoint{Socket: "new.sock"}}
 			l := &hostLocator{runDir: t.TempDir(), key: "k", socket: "old.sock", ensure: script.ensure, starts: starts}
 
 			socket, err := l.locate(t.Context())
@@ -264,9 +322,9 @@ func TestALocatorStopsRestartingAHostWhoseStartsAreFailing(t *testing.T) {
 	c := &clock{t: time.Unix(1_000_000, 0)}
 	starts := newHostStarts(c.now)
 	for range maxFailedStarts {
-		starts.exited(c.t, errCrash)
+		starts.exited(c.t, errCrash, true)
 	}
-	script := &scriptedEnsure{starts: starts, ep: api.Endpoint{Socket: "new.sock"}}
+	script := &scriptedEnsure{ep: api.Endpoint{Socket: "new.sock"}}
 	l := &hostLocator{runDir: t.TempDir(), key: "k", socket: "old.sock", logPath: "/run/k.start.log", ensure: script.ensure, starts: starts}
 
 	_, err := l.locate(t.Context())
