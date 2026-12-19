@@ -12,8 +12,11 @@ on:
   workflow_call:
     outputs:
       code:
-        description: '"false" only when every change is prose (see scripts/ci-code-changed.sh)'
+        description: '"false" only when every change is prose or under gui/ (see scripts/ci-code-changed.sh)'
         value: ${{ jobs.classify.outputs.code }}
+      gui:
+        description: '"false" only when no change touches gui/ or its gating (see scripts/ci-code-changed.sh)'
+        value: ${{ jobs.classify.outputs.gui }}
 
 permissions:
   contents: read
@@ -25,6 +28,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.classify.outputs.code }}
+      gui: ${{ steps.classify.outputs.gui }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,6 +43,7 @@ jobs:
             ! git cat-file -e HEAD^1:scripts/ci-code-changed.sh 2>/dev/null; then
             # A base without the classifier (the PR that adds it) runs in full.
             code=true
+            gui=true
           else
             # A pull request checks out its merge commit: HEAD^1 is the base
             # tip and HEAD^2 the PR's head. Both diffs must be prose. The
@@ -57,10 +62,19 @@ jobs:
             # can't loosen the rule that decides whether its own checks run.
             classifier="$RUNNER_TEMP/ci-code-changed.sh"
             git show HEAD^1:scripts/ci-code-changed.sh >"$classifier"
-            code=$(printf '%s\n%s\n' "$merged" "$own" | bash "$classifier")
+            code=$(printf '%s\n%s\n' "$merged" "$own" | bash "$classifier" go)
+            if grep -q touches_gui "$classifier"; then
+              gui=$(printf '%s\n%s\n' "$merged" "$own" | bash "$classifier" gui)
+            else
+              # A base classifier that predates the GUI can't tell, so the
+              # GUI job runs.
+              gui=true
+            fi
           fi
-          echo "Code changed: $code"
+          echo "Go code changed: $code"
+          echo "GUI changed: $gui"
           echo "code=$code" >>"$GITHUB_OUTPUT"
+          echo "gui=$gui" >>"$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}

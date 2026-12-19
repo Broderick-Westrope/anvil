@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
-# Reads `git diff --raw --no-renames` output and prints "true" when any
-# change can affect the build, tests or lint, and "false" when every change
-# is a regular Markdown file that nothing compiles, embeds or tests.
+# Usage: ci-code-changed.sh [go|gui] < `git diff --raw --no-renames` output
+#
+# go (the default) prints "true" when any change can affect the Go build,
+# tests or lint, and "false" when every change is a regular Markdown file
+# that nothing compiles, embeds or tests, or a regular file under gui/,
+# which is the Rust GUI with its own Cargo workspace and no Go.
+#
+# gui prints "true" when any change touches gui/, the GUI's workflow or
+# this classifier, and "false" otherwise, so Go-only changes skip the
+# Rust job.
 #
 # Only Markdown is safe, and only at the repo root or under plans/ or docs/.
 # Anything else counts as code: Go files under docs/ still build and test,
@@ -39,12 +46,41 @@ is_prose() {
     esac
 }
 
+# Reports whether a line is an add, modify or delete of a regular file under
+# gui/, which no Go package, lint or mutation run reads.
+is_gui_file() {
+    local meta=$1 path=$2 old_mode new_mode status
+    read -r old_mode new_mode _ _ status <<<"${meta#:}"
+    case "$status" in
+    A | M | D) ;;
+    *) return 1 ;;
+    esac
+    regular_or_absent "$old_mode" && regular_or_absent "$new_mode" && [[ "$path" == gui/* ]]
+}
+
+# Reports whether a line touches what the GUI job builds or how it's gated.
+touches_gui() {
+    case "$1" in
+    gui/* | .github/workflows/gui.yml | .github/workflows/_changes.yml | scripts/ci-code-changed.sh) return 0 ;;
+    esac
+    return 1
+}
+
+mode=${1:-go}
 seen=false
 # The `|| [ -n "$meta" ]` keeps a last line that has no trailing newline.
-while IFS=$'\t' read -r meta path || [ -n "$meta" ]; do
+while IFS=$'\t' read -r meta path path2 || [ -n "$meta" ]; do
     [ -n "$meta" ] || continue
     seen=true
-    if ! is_prose "$meta" "$path"; then
+    if [ "$mode" = gui ]; then
+        if touches_gui "$path" || touches_gui "${path2:-}"; then
+            cat >/dev/null
+            echo true
+            exit 0
+        fi
+        continue
+    fi
+    if ! is_prose "$meta" "$path" && ! is_gui_file "$meta" "$path"; then
         # Drain the rest so a large diff piped in doesn't die of SIGPIPE.
         cat >/dev/null
         echo true
