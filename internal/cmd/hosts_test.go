@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -350,6 +352,18 @@ func TestHostsStopSaysWhenNoHostRunsThere(t *testing.T) {
 	require.ErrorContains(t, err, "no Anvil host runs for "+dir)
 }
 
+func TestHostsStopSaysWhenNoHostRunsForThatDirectoryThoughOthersDo(t *testing.T) {
+	skipWithoutHosts(t)
+	other := hostDirOf(t, t.TempDir())
+	dir := hostDirOf(t, t.TempDir())
+	calls, dial := stoppableHost(t, other)
+
+	_, err := runHostsStop(t, dial, "", "--yes", dir)
+
+	require.ErrorContains(t, err, "no Anvil host runs for "+dir)
+	require.Empty(t, calls.stopped)
+}
+
 func runHostsRestart(t *testing.T, dial func(string) hostCaller, answer string, args ...string) (string, error) {
 	t.Helper()
 	cmd := &cobra.Command{Use: hostsRestartCmd.Use, Args: hostsRestartCmd.Args, SilenceUsage: true, SilenceErrors: true}
@@ -465,6 +479,33 @@ func TestHostsStopCountsOneParkedTurnAndPromptInTheSingular(t *testing.T) {
 	require.Contains(t, out, "1 running turn stops after its step and 1 queued prompt is kept")
 }
 
+func TestHostsStopSaysWhatItParksWhenOnlyOneKindIsParked(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		preview api.ReloadPreview
+		want    string
+	}{
+		"only turns": {
+			preview: api.ReloadPreview{TurnsToStop: []string{"s1"}},
+			want:    "1 running turn stops after its step and 0 queued prompts are kept; they resume when the next host for /work starts.\n",
+		},
+		"only queued prompts": {
+			preview: api.ReloadPreview{QueuedBySession: map[string][]api.QueuedItem{"s1": {{ID: "q1"}}}},
+			want:    "0 running turns stop after their step and 1 queued prompt is kept; they resume when the next host for /work starts.\n",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+
+			describeParked(&out, "/work", tc.preview)
+
+			require.Equal(t, tc.want, out.String())
+		})
+	}
+}
+
 func TestACallerUnderALiveAnvilInstanceRunsUnderAnvil(t *testing.T) {
 	skipWithoutHosts(t)
 	t.Setenv("ANVIL_GLOBAL_DATA", t.TempDir())
@@ -504,12 +545,17 @@ func TestHostsAsksEachHostAtOnce(t *testing.T) {
 	require.Less(t, time.Since(start), 2*hostActivityTimeout, "three silent hosts are waited on together")
 }
 
-func silentSocket(t *testing.T) string {
+func silentSocketPath(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "hosts")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	socket := dir + "/s.sock"
+	return dir + "/s.sock"
+}
+
+func silentSocket(t *testing.T) string {
+	t.Helper()
+	socket := silentSocketPath(t)
 	l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", socket)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = l.Close() })
@@ -523,4 +569,105 @@ func silentSocket(t *testing.T) string {
 		}
 	}()
 	return socket
+}
+
+// activityHost serves instance.get and then events on a socket, as a host
+// answers anvil hosts.
+func activityHost(t *testing.T, events ...api.Event) string {
+	t.Helper()
+	socket := silentSocketPath(t)
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", socket)
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/call/instance.get", func(w http.ResponseWriter, _ *http.Request) {
+		result, _ := json.Marshal(api.InstanceState{Busy: true, QueuedTotal: 3})
+		_ = json.NewEncoder(w).Encode(api.CallResponse{Result: result})
+	})
+	mux.HandleFunc("/v1/events", func(w http.ResponseWriter, r *http.Request) {
+		for _, ev := range events {
+			data, _ := json.Marshal(ev)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
+		}
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return socket
+}
+
+func TestHostsCountsTheJobsAHostsSnapshotShowsRunning(t *testing.T) {
+	t.Parallel()
+	skipWithoutHosts(t)
+	snapshot := func(jobs ...api.Job) api.Event {
+		data, err := json.Marshal(api.Snapshot{Scopes: map[string]api.ScopeSnapshot{api.ScopeProject: {Jobs: jobs}}})
+		require.NoError(t, err)
+		return api.Event{Type: api.EventSnapshot, Data: data}
+	}
+	tests := map[string]struct {
+		events []api.Event
+		want   string
+	}{
+		"running, done and removed jobs": {
+			events: []api.Event{snapshot(
+				api.Job{ID: "J1"}, api.Job{ID: "J2", Done: true}, api.Job{ID: "J3", Removed: true}, api.Job{ID: "J4"},
+			)},
+			want: "2",
+		},
+		"a snapshot it can't read": {
+			events: []api.Event{{Type: api.EventSnapshot, Data: json.RawMessage(`"jobs"`)}},
+			want:   "?",
+		},
+		"another event before the snapshot": {
+			events: []api.Event{{Type: "job", Data: json.RawMessage(`{}`)}, snapshot(api.Job{ID: "J1"})},
+			want:   "?",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			socket := activityHost(t, tc.events...)
+
+			busy, queued, jobs := hostActivity(t.Context(), api.Endpoint{Socket: socket})
+
+			require.Equal(t, []string{"yes", "3", tc.want}, []string{busy, queued, jobs})
+		})
+	}
+}
+
+func TestACallerHasATerminalOnlyWhenAStreamIsAFileAndATerminalIsThere(t *testing.T) {
+	t.Parallel()
+	file, err := os.Create(filepath.Join(t.TempDir(), "stream"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = file.Close() })
+	tests := map[string]struct {
+		in, out any
+		tty     bool
+		want    bool
+	}{
+		"neither stream is a file":          {in: &bytes.Buffer{}, out: &bytes.Buffer{}, tty: true},
+		"a file on stdin":                   {in: file, out: &bytes.Buffer{}, tty: true, want: true},
+		"a file on stdout":                  {in: &bytes.Buffer{}, out: file, tty: true, want: true},
+		"files but no controlling terminal": {in: file, out: file},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := hasTerminal([]any{tc.in, tc.out}, func() bool { return tc.tty })
+
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestTheControllingTerminalIsThereWhenItOpens(t *testing.T) {
+	t.Parallel()
+	tty, err := os.Open("/dev/tty")
+	if err == nil {
+		_ = tty.Close()
+	}
+
+	require.Equal(t, err == nil, controllingTerminal())
 }

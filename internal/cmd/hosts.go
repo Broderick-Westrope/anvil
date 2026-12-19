@@ -205,14 +205,28 @@ func mayStartHost(cmd *cobra.Command) bool {
 }
 
 func callerHasTerminal(cmd *cobra.Command) bool {
-	in, inFile := cmd.InOrStdin().(*os.File)
-	out, outFile := cmd.OutOrStdout().(*os.File)
-	if !inFile && !outFile {
-		return false
+	return hasTerminal([]any{cmd.InOrStdin(), cmd.OutOrStdout()}, controllingTerminal)
+}
+
+// hasTerminal reports whether a caller with these standard streams has a
+// terminal: one of the streams is one, or, when either is a file, the
+// process has a controlling terminal.
+func hasTerminal(streams []any, controllingTerminal func() bool) bool {
+	sawFile := false
+	for _, s := range streams {
+		f, ok := s.(*os.File)
+		if !ok {
+			continue
+		}
+		if term.IsTerminal(f.Fd()) {
+			return true
+		}
+		sawFile = true
 	}
-	if (inFile && term.IsTerminal(in.Fd())) || (outFile && term.IsTerminal(out.Fd())) {
-		return true
-	}
+	return sawFile && controllingTerminal()
+}
+
+func controllingTerminal() bool {
 	tty, err := os.Open("/dev/tty")
 	if err != nil {
 		return false
