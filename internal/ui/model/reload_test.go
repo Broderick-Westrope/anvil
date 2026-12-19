@@ -57,6 +57,8 @@ type reloadWorkspace struct {
 	drains        int
 	drained       int
 	drainErr      error
+	// config, when set, is what Config returns.
+	config func() *config.Config
 }
 
 func (w *reloadWorkspace) AgentDrain(context.Context) (func(), error) {
@@ -106,9 +108,14 @@ func (w *reloadWorkspace) AgentIsSessionBusy(id string) bool {
 	_, busy := w.sessionBusy[id]
 	return busy
 }
-func (*reloadWorkspace) AgentQueuedPrompts(string) int             { return 0 }
-func (*reloadWorkspace) WorkingDir() string                        { return "/work" }
-func (*reloadWorkspace) Config() *config.Config                    { return &config.Config{Options: &config.Options{}} }
+func (*reloadWorkspace) AgentQueuedPrompts(string) int { return 0 }
+func (*reloadWorkspace) WorkingDir() string            { return "/work" }
+func (w *reloadWorkspace) Config() *config.Config {
+	if w.config != nil {
+		return w.config()
+	}
+	return &config.Config{Options: &config.Options{}}
+}
 func (*reloadWorkspace) SetComposerState(string, bool, bool, bool) {}
 func (*reloadWorkspace) ListSessionJobs(string) []shell.JobInfo    { return nil }
 func (w *reloadWorkspace) RunningJobs() []shell.JobInfo            { return w.jobs }
@@ -596,6 +603,41 @@ func TestAReloadChecksTheBinaryAgainWhenItCantReadItsBuildAfterTheDrain(t *testi
 
 	require.True(t, hasQuit(msgs), "messages: %v", msgs)
 	require.Equal(t, 2, checks)
+}
+
+func TestAReloadChecksTheBinaryAgainstTheProjectsDataDir(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		config *config.Config
+		want   string
+	}{
+		"a project data dir": {config: &config.Config{Options: &config.Options{ProjectDirectory: "/work/.anvil"}}, want: "/work/.anvil"},
+		"no options":         {config: &config.Config{}},
+		"no config":          {},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newReloadFixture(t)
+			f.ws.config = func() *config.Config { return tc.config }
+			ids := []string{"b1", "b2"}
+			f.u.reloadOps.buildID = func(string) (string, error) {
+				id := ids[0]
+				ids = ids[1:]
+				return id, nil
+			}
+			var dataDirs []string
+			f.u.reloadOps.preflight = func(_ context.Context, _, _, dataDir string) (string, error) {
+				dataDirs = append(dataDirs, dataDir)
+				return "v9.9.9", nil
+			}
+
+			msgs := f.pump(f.u.startReloadInstance())
+
+			require.True(t, hasQuit(msgs), "messages: %v", msgs)
+			require.Equal(t, []string{tc.want, tc.want}, dataDirs, "checked before and after the drain")
+		})
+	}
 }
 
 func TestReloadHandoffWriteFailureResumes(t *testing.T) {
