@@ -107,8 +107,10 @@ func TestAdoptRefusesADescriptorForAnotherFile(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(held.Release)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "b.lock"), nil, 0o600))
+	fd, err := held.Pass()
+	require.NoError(t, err)
 
-	_, err = lock.Adopt(held.Fd(), filepath.Join(dir, "b.lock"))
+	_, err = lock.Adopt(fd, filepath.Join(dir, "b.lock"))
 	require.ErrorContains(t, err, "isn't")
 }
 

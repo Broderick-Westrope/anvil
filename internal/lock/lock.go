@@ -104,10 +104,6 @@ func (h *Held) Release() {
 	h.f.Close()
 }
 
-func (h *Held) Fd() uintptr {
-	return h.f.Fd()
-}
-
 // Pass readies the lock for the process this one is about to exec: its
 // descriptor, returned, stays open across the exec, and Release no
 // longer unlocks it. Call it last before the exec, so no child started
