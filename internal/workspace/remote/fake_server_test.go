@@ -364,14 +364,21 @@ func settle(t *testing.T, w *remote.Workspace) {
 	require.NoError(t, w.RenameSession(t.Context(), "settle", "", false))
 }
 
-// drain returns the messages sent so far.
+// drainQuiet is how long drain waits for another message before it calls
+// the stream quiet.
+const drainQuiet = 100 * time.Millisecond
+
+// drain returns the messages sent so far. The stream marks an event applied
+// before it hands the TUI its messages, so a call that waited for the event
+// (settle) can return a moment before they arrive; drain waits until none
+// has come for drainQuiet.
 func drain(msgs <-chan tea.Msg) []tea.Msg {
 	var out []tea.Msg
 	for {
 		select {
 		case m := <-msgs:
 			out = append(out, m)
-		default:
+		case <-time.After(drainQuiet):
 			return out
 		}
 	}
