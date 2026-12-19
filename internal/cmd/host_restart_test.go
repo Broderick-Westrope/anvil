@@ -26,6 +26,7 @@ type fakeRestartHost struct {
 	resumed    bool
 	cantHost   bool
 	drainErr   error
+	resumeErr  error
 	noInstance bool
 	// exe is the binary the restart would exec, "/bin/anvil" by default,
 	// and key the host's key, by default the key exe resolves to.
@@ -74,7 +75,7 @@ func (f *fakeRestartHost) restart() *hostRestart {
 			return nil
 		},
 		drain:    func(context.Context) error { f.drained = true; return f.drainErr },
-		resume:   func(context.Context) error { f.resumed = true; return nil },
+		resume:   func(context.Context) error { f.resumed = true; return f.resumeErr },
 		setState: func(s api.HostState) { f.states = append(f.states, s) },
 		ready:    make(chan restartTarget, 1),
 	}
@@ -102,6 +103,7 @@ func TestAHostRestartDrainsThenExecsTheCheckedBinary(t *testing.T) {
 	require.True(t, f.drained)
 	require.Equal(t, []api.HostState{api.HostRestarting}, f.states)
 	require.False(t, f.resumed)
+	require.Equal(t, 1, f.preflights, "a binary unchanged by the drain isn't checked again")
 }
 
 func TestAHostRestartWhoseBinaryFailsPreflightChangesNothing(t *testing.T) {
@@ -165,6 +167,33 @@ func TestAHostRestartWhoseDrainCantCarryEverythingResumesInPlace(t *testing.T) {
 	require.Empty(t, r.ready)
 }
 
+func TestAHostRestartWhoseDrainFailsResumesInPlaceThoughTheBinaryChanged(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2", "b3"}, drainErr: errors.New("carry prompts: disk full")}
+	r := f.restart()
+
+	require.NoError(t, r.start(t.Context()))
+
+	require.Eventually(t, func() bool { return r.idle() }, 5*time.Second, time.Millisecond)
+	require.True(t, f.resumed)
+	require.Empty(t, r.ready, "a failed drain isn't rescued by checking the new binary")
+	require.Equal(t, 1, f.preflights)
+}
+
+// Not parallel: it captures the default logger.
+func TestAHostRestartThatCantResumeInPlaceSaysSo(t *testing.T) {
+	logs := captureLogs(t)
+	f := &fakeRestartHost{builds: []string{"b2"}, drainErr: errors.New("carry prompts: disk full"), resumeErr: errors.New("queue: locked")}
+	r := f.restart()
+
+	require.NoError(t, r.start(t.Context()))
+
+	require.Eventually(t, func() bool { return r.idle() }, 5*time.Second, time.Millisecond)
+	require.Contains(t, logs.String(), "Failed to resume after an abandoned restart")
+	require.Contains(t, logs.String(), "queue: locked")
+	require.Equal(t, []api.HostState{api.HostRestarting, api.HostReady}, f.states, "the host stays up all the same")
+}
+
 func TestASecondHostRestartWaitsForTheFirst(t *testing.T) {
 	t.Parallel()
 	f := &fakeRestartHost{builds: []string{"b2"}}
@@ -207,6 +236,25 @@ func TestAHostRestartPassesItsInstanceAndLockOnlyAfterShuttingDown(t *testing.T)
 	require.Equal(t, "/bin/anvil", gotExe)
 	require.Equal(t, []string{"serve", "--cwd", "/work"}, gotArgs)
 	require.Subset(t, gotEnv, reload.PassEnv(reload.Passed{InstanceID: "feedbeef", LockFD: 9}))
+}
+
+// Not parallel: it captures the default logger.
+func TestAHostRestartThatCantStopServingCleanlyStillExecs(t *testing.T) {
+	logs := captureLogs(t)
+	execed := false
+	h := hostExec{
+		buildID: func(string) (string, error) { return "b2", nil },
+		keep:    func() {}, shutdown: func() {},
+		closeServe: func() error { return errors.New("socket: busy") },
+		pass:       func() (uintptr, error) { return 9, nil },
+		exec:       func(string, []string, []string) error { execed = true; return nil },
+	}
+
+	require.NoError(t, h.run(restartTarget{exe: "/bin/anvil", buildID: "b2"}))
+
+	require.True(t, execed)
+	require.Contains(t, logs.String(), "Failed to stop serving cleanly for the restart")
+	require.Contains(t, logs.String(), "socket: busy")
 }
 
 func TestAHostRestartThatCantPassItsLockDoesntExec(t *testing.T) {
