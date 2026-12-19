@@ -2,12 +2,14 @@
 
 A native window onto every running Anvil host, built on [Rune](https://github.com/anomalyco/rune). It sits beside the TUI: it finds each host's endpoint under Anvil's data dir, follows each one's event stream, and lays it out as the accepted blend mock (topics hub, `tooling/mockups/gui-poc-2026-12-16/visual/blend.html`; deliberate cuts are in `PRUNE.md` beside it):
 
-- **the top bar** over the queue: the wordmark, which is also the window's titlebar band (on macOS it starts clear of the traffic lights). Its right side is kept for search and cost.
-- **the attention queue**, in the mock's sections: **Needs you** (always shown: unanswered questions, pending permissions, failed leads), **Waiting on lead** (questions you answered that the lead hasn't read), **To review** (done leads, with a glyph for their PR state), **Working** (working and idle leads, by when they started) and **Stopped** (interrupted leads). Each lead shows once: while it has a question or permission in the queue, that row stands for it. Oldest first; ages read `<1m`, `52m`, `1h14`. The first row is selected when nothing is.
+- **the top bar** over the queue: the wordmark, which is also the window's titlebar band (on macOS it starts clear of the traffic lights), and **cost today** on the right (`$14.12 today`), which opens a breakdown: the chief's own cost, each lead dearest first, and the total. It reads `usage.summary` from local midnight on one host (the chief's when it can) once the hosts settle, every minute and when the popover opens, and shows nothing until the first answer. The gap before it is kept for search.
+- **the attention queue**, in the mock's sections: **Needs you** (always shown: unanswered questions, pending permissions, failed leads; an answered question leaves, and its lead shows as any other), **To review** (done leads, with a glyph for their PR state), **Working** (working and idle leads, by when they started) and **Stopped** (interrupted leads). Each lead shows once: while it has a question or permission in the queue, that row stands for it. Only prompts from the chief's work show: a permission whose session, or the session tree it belongs to, is a chief or a lead. An ordinary Anvil window's prompts stay with that window. Oldest first; ages read `<1m`, `52m`, `1h14`. The first row is selected when nothing is.
 - **a focus sheet** for the selected row: the question with the lead's message rendered as Markdown and the chief's proposal, the permission's exact command, or the lead's state, with **the decision dock** at its foot for a question or a permission.
 - **the chief rail**: the chief pane, collapsed. It opens nothing yet; `\` is kept for it.
 
-The window title reads `(N) anvil` while N items need you.
+The window title reads `(N) anvil` while N items need you. The foot of the queue speaks only when something is wrong: no hosts running, or a host whose stream is lost or refused.
+
+The fonts are the mock's, bundled in `assets/fonts/` under the SIL Open Font Licence (Newsreader, Instrument Sans, JetBrains Mono; the licences are beside them).
 
 It is built around one chief, as Anvil runs today, but assumes nothing about where it lives: entities merge across endpoints by key with `updated_at` (serve contract v1 §12), and each write goes to the endpoint that owns it, found per call.
 
@@ -24,7 +26,7 @@ It is built around one chief, as Anvil runs today, but assumes nothing about whe
 ```sh
 cargo run                                   # watches ~/.local/share/anvil (or $XDG_DATA_HOME/anvil)
 ANVIL_GLOBAL_DATA=/path/to/data cargo run   # another data dir, such as a sandbox
-cargo run -- --scene queue --snap out.png   # a fixture scene, headless (scenes: queue, lead, permission, failed, working, stopped,
+cargo run -- --scene queue --snap out.png   # a fixture scene, headless (scenes: queue, lead, permission, failed, working, stopped, cost,
                                             # question-edit, permission-followup, answer-held, empty)
 ANVIL_GLOBAL_DATA=... cargo run -- --settle --snap live.png   # live hosts, headless, once every host has sent a snapshot
 ```
@@ -48,7 +50,7 @@ The icon is the mockup's anvil mark: `gui/macos/make-icon.sh` draws it (`icon.sw
 ## Not in this slice
 
 - Steering, messaging or closing leads, `lead.mark_viewed`, and any dock for failed or finished leads.
-- The chief pane (the rail is inert), the review card, search, the cost popover, the "Chief handled" fold and the light theme from the mockup.
+- The chief pane (the rail is inert), the review card, search, the "Chief handled" fold and the light theme from the mockup.
 - A question's follow-up field and follow-up thread.
 - Transcripts, session scopes, closed leads (`lead.list {include_closed}`) and the question ledger.
 - Starting hosts (`anvil hosts ensure`); the GUI only watches.
