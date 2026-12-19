@@ -2,11 +2,14 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
+	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/app"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/db"
@@ -369,4 +372,50 @@ func isolateUser(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("ANVIL_GLOBAL_CONFIG", filepath.Join(home, ".config", "anvil"))
 	t.Setenv("PATH", t.TempDir())
+}
+
+func TestAServedHostTurnsReadyAndStopsWhenItsContextEnds(t *testing.T) {
+	skipWithoutHosts(t)
+	globalData, err := os.MkdirTemp("", "serve")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(globalData) })
+	notGoRun(t)
+	t.Setenv("ANVIL_DISABLE_PROVIDER_AUTO_UPDATE", "1")
+	dir := realDir(t)
+	c := newServeTestCommand(t, globalData, "--cwd", dir)
+	ctx, stop := context.WithCancel(t.Context())
+	c.SetContext(ctx)
+	exe, err := hostExecutable()
+	require.NoError(t, err)
+	runDir := filepath.Join(globalData, "run")
+	key := hosts.Key(exe, "", dir)
+	served := make(chan error, 1)
+
+	go func() { served <- serveCmd.RunE(c, nil) }()
+
+	var ep api.Endpoint
+	deadline := time.After(30 * time.Second)
+	for ready := false; !ready; {
+		select {
+		case err := <-served:
+			t.Fatalf("the host ended before it was ready: %v", err)
+		case <-deadline:
+			t.Fatal("the host never turned ready")
+		case <-time.After(10 * time.Millisecond):
+		}
+		ep, err = hosts.ReadEndpoint(runDir, key)
+		ready = err == nil && ep.State == api.HostReady
+	}
+	require.Equal(t, os.Getpid(), ep.PID)
+	require.Equal(t, dir, ep.WorkingDir)
+	require.FileExists(t, ep.Socket)
+	stop()
+	select {
+	case err := <-served:
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the host didn't stop when its context ended")
+	}
+	_, err = hosts.ReadEndpoint(runDir, key)
+	require.Error(t, err, "a stopped host removes its endpoint")
 }
