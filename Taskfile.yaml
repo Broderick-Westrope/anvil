@@ -134,6 +134,12 @@ tasks:
       - internal/agent/hyper/provider.json
       - internal/skills/**/*.md
 
+  install-gui:
+    desc: Build the GUI and install it as ~/Applications/Anvil.app (macOS)
+    platforms: [darwin]
+    cmds:
+      - gui/macos/install.sh
+
   profile:cpu:
     desc: 10s CPU profile
     cmds:

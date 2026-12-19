@@ -19,6 +19,20 @@ ANVIL_GLOBAL_DATA=... cargo run -- --settle --snap live.png   # live hosts, head
 
 A host counts as alive while it holds its lock (`run/host-<key>.lock`, or `locks/chief.lock` for the chief host), as `anvil hosts` judges it. Older `--listen` windows count while their socket accepts.
 
+## Installing it (macOS)
+
+```sh
+task install-gui    # from the repo root
+```
+
+This makes a release build and installs it as `~/Applications/Anvil.app` (bundle id `io.github.broderick-westrope.anvil`), so Spotlight and Raycast find it as "Anvil". It takes a few minutes on a cold build, so plain `task install` (the Go binary) doesn't run it; run it again whenever you want a newer GUI. If the app is running, the install quits it and relaunches the new build; otherwise it doesn't open it.
+
+The bundle comes from Rune's own installer, `scripts/mac-app` in the pinned Rune checkout: an ad hoc signed `.app` with a generated `Info.plist`, swapped in atomically and rolled back if the new build doesn't reach Rune's readiness signal. The script then registers it with Launch Services and Spotlight. Signing and the bundle are what `rune-notify` needs to post notifications on macOS.
+
+An app opened from the Dock, Spotlight or Raycast doesn't see your shell's environment, only launchd's (`HOME`, `USER`, `PATH=/usr/bin:/bin:/usr/sbin:/sbin`). The default data dir works from that; if you point Anvil elsewhere with `ANVIL_GLOBAL_DATA` or `XDG_DATA_HOME` in a shell rc, the app won't see it unless you also `launchctl setenv` it.
+
+The icon is the mockup's anvil mark: `gui/macos/make-icon.sh` draws it (`icon.swift`) and rewrites `gui/macos/icon.icns`.
+
 ## Not in this slice
 
 - Any write: answering questions, permissions, steering or messaging leads, closing them, `lead.mark_viewed`. Rows only select.
