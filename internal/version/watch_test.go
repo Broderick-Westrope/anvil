@@ -39,6 +39,9 @@ func TestAFileWatchHashesOnlyWhenTheFileChanges(t *testing.T) {
 
 func TestAFileWatchHashesAReplacedFile(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("a file's identity is read only on Unix, where hosts watch for installs")
+	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "anvil")
 	require.NoError(t, os.WriteFile(path, []byte("build one"), 0o700))

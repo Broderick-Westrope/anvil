@@ -24,6 +24,9 @@ import (
 )
 
 func TestAHostListensUnderItsKeyAndSaysItIsReady(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("anvil serve isn't available on Windows")
+	}
 	f := branchfixture.New(t)
 	dataDir := t.TempDir()
 	s := apiserver.New(f.Context, f.Workspace, "test-build")
