@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
@@ -147,4 +148,12 @@ func TestAClientThatMayNotStartAHostRunsStandaloneWhenNoneRuns(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAClientWaitsFifteenSecondsForTheHostToBeReady(t *testing.T) {
+	t.Parallel()
+
+	opts := hostSpawn{executable: "/bin/anvil", dir: "/work"}.ensureOptions(true)
+
+	require.Equal(t, 15*time.Second, opts.Timeout)
 }

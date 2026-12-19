@@ -102,10 +102,12 @@ func describeChiefHolder(path string) string {
 	}
 	where := fmt.Sprintf("pid %d, started %s, in %s", h.Pid, h.StartedAt.Format(hintTimeLayout), h.WorkingDir)
 	switch {
-	case len(h.ClientPanes) == 1:
-		where += ", attached in herdr pane " + h.ClientPanes[0]
-	case len(h.ClientPanes) > 1:
-		where += ", attached in herdr panes " + strings.Join(h.ClientPanes, ", ")
+	case len(h.ClientPanes) > 0:
+		panes := "pane"
+		if len(h.ClientPanes) > 1 {
+			panes = "panes"
+		}
+		where += ", attached in herdr " + panes + " " + strings.Join(h.ClientPanes, ", ")
 	case h.HerdrPane != "":
 		where += ", herdr pane " + h.HerdrPane
 	}
