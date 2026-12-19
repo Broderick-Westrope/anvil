@@ -20,6 +20,27 @@ impl State {
         if proposal.is_empty() { Mode::Own } else { self.dock.mode }
     }
 
+    /// The queue as it shows now: sends held or in flight are left out.
+    pub fn groups(&self) -> Vec<model::Group> {
+        model::queue(&self.model, &self.actions.hidden())
+    }
+
+    /// Keeps a row selected, as the mock's `ensureCursor`: the first row when nothing is, and
+    /// where `land` puts the cursor when the selected row leaves the queue.
+    pub fn ensure_cursor(&mut self) {
+        let groups = self.groups();
+        let rows = model::order(&groups);
+        let keep = self.selected.as_ref().is_some_and(|t| rows.contains(t));
+        if !keep {
+            let next = match &self.selected {
+                Some(gone) => model::land(&self.last_groups, &groups, gone),
+                None => rows.first().cloned(),
+            };
+            self.select(next);
+        }
+        self.last_groups = groups;
+    }
+
     /// How rows and toasts name who an item is from.
     pub fn handle_of(&self, target: &Target) -> String {
         model::queue(&self.model, &Default::default())
@@ -107,7 +128,7 @@ impl State {
             vec![("Sent to ".into(), Ink::Plain), (who, Ink::Strong), (" · held 5s before the lead reads it".into(), Ink::Quiet)];
         match mode {
             Mode::Edit if text != proposal.trim() => parts.push((" · edited".into(), Ink::Quiet)),
-            Mode::Own => parts.push((" · your own".into(), Ink::Quiet)),
+            Mode::Own => parts.push((" · own".into(), Ink::Quiet)),
             _ => {}
         }
         self.dispatch(target, "question.answer", json!({"id": id, "text": text}), parts, tx);
@@ -151,8 +172,7 @@ impl State {
             self.dock.followup.focused = true;
             return;
         }
-        let parts =
-            vec![("Sent to ".into(), Ink::Plain), (who, Ink::Strong), (" as a deny with your question · held 5s".into(), Ink::Quiet)];
+        let parts = vec![("Sent to ".into(), Ink::Plain), (who, Ink::Strong), (" as a deny with your question".into(), Ink::Plain)];
         self.dispatch(target, "permission.answer", json!({"id": id, "decision": "deny", "reason": reason}), parts, tx);
     }
 
@@ -161,6 +181,14 @@ impl State {
         if let Some(action) = self.actions.undo(tx.clock()) {
             self.selected = Some(action.target);
             self.dock = action.dock;
+        }
+    }
+
+    fn next_needing(&mut self, groups: &[model::Group], tx: &mut Tx) {
+        match model::next_needing(groups, self.selected.as_ref()) {
+            None => self.actions.say("Nothing needs you", tx.clock()),
+            Some(next) if self.selected.as_ref() == Some(&next) => self.actions.say("That is the only one that needs you", tx.clock()),
+            next => self.select(next),
         }
     }
 
@@ -199,12 +227,18 @@ impl State {
         if tx.text_focused() || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
             return false;
         }
-        let Key::Text(typed) = &ev.key else { return false };
-        let groups = model::queue(&self.model, &self.actions.hidden());
-        match typed.as_str() {
+        let groups = self.groups();
+        let typed = match &ev.key {
+            Key::Down => "j",
+            Key::Up => "k",
+            Key::Text(typed) => typed.as_str(),
+            _ => return false,
+        };
+        match typed {
             "j" => self.select(model::step(&groups, self.selected.as_ref(), true)),
             "k" => self.select(model::step(&groups, self.selected.as_ref(), false)),
-            "n" => self.select(model::next_needing(&groups, self.selected.as_ref())),
+            "n" => self.next_needing(&groups, tx),
+            "\\" => {}
             "y" => self.accept(tx),
             "e" => self.edit(),
             "a" => self.write_own(),

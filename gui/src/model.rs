@@ -354,23 +354,52 @@ pub enum Kind {
     Review,
     WaitingOnLead,
     Working,
+    Idle,
+    Stopped,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GroupKind {
     NeedsYou,
-    ToReview,
     WaitingOnLead,
+    ToReview,
     Working,
+    Stopped,
 }
 
 impl GroupKind {
     pub fn title(self) -> &'static str {
         match self {
             GroupKind::NeedsYou => "Needs you",
-            GroupKind::ToReview => "To review",
             GroupKind::WaitingOnLead => "Waiting on lead",
+            GroupKind::ToReview => "To review",
             GroupKind::Working => "Working",
+            GroupKind::Stopped => "Stopped",
+        }
+    }
+}
+
+/// A done lead's changes as its review row's glyph shows them: one change's PR state, or
+/// several.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeLook {
+    Open,
+    Draft,
+    Merged,
+    Closed,
+    Local,
+    Several,
+}
+
+impl ChangeLook {
+    pub fn of(changes: &[LeadChange]) -> ChangeLook {
+        let [change] = changes else { return ChangeLook::Several };
+        match &change.pr {
+            Some(pr) if pr.state == "merged" => ChangeLook::Merged,
+            Some(pr) if pr.state == "closed" => ChangeLook::Closed,
+            Some(pr) if pr.draft => ChangeLook::Draft,
+            Some(_) => ChangeLook::Open,
+            None => ChangeLook::Local,
         }
     }
 }
@@ -381,12 +410,34 @@ pub struct Item {
     pub target: Target,
     pub kind: Kind,
     pub handle: String,
-    /// The question, the failure or the lead's label.
+    /// The question's first line, a permission's description, or the lead's label.
     pub text: String,
-    /// The change state beside the handle (`PR #412`, `local`), for leads with changes.
-    pub badge: String,
+    /// A permission's command, shown after "Wants to run".
+    pub command: String,
+    /// The word before a working, idle or stopped lead's label: its tool, or its state.
+    pub status: String,
+    /// A done lead's change count and glyph.
+    pub changes: usize,
+    pub look: ChangeLook,
     pub since: i64,
     pub unseen: bool,
+}
+
+impl Item {
+    fn new(target: Target, kind: Kind, handle: String, text: String, since: i64) -> Item {
+        Item {
+            target,
+            kind,
+            handle,
+            text,
+            command: String::new(),
+            status: String::new(),
+            changes: 0,
+            look: ChangeLook::Several,
+            since,
+            unseen: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -400,75 +451,119 @@ fn handle(raw: &str, fallback: &str) -> String {
     if name.starts_with('@') { name.to_string() } else { format!("@{name}") }
 }
 
-/// The attention queue (v1 design §2): open and proposed questions, pending permissions and
-/// failed leads need Brodie; finished or unseen leads wait for review; questions he answered
-/// wait on their lead until it reads the answer; working leads show last. Oldest first. Rows in
+fn question_handle(model: &Model, q: &Question) -> String {
+    handle(&q.handle, model.lead(&q.lead_id).map_or(q.lead_id.as_str(), |l| l.handle.as_str()))
+}
+
+/// Questions Brodie answered that their lead hasn't read yet, the mock's "Waiting on lead".
+/// Kept in one place: whether the group stays is an open question.
+fn waiting_on_lead(model: &Model) -> Vec<(String, Item)> {
+    model
+        .questions()
+        .filter(|q| (q.state == "open" || q.state == "proposed") && q.answer_sent_at > 0)
+        .map(|q| {
+            let item = Item::new(
+                Target::Question(q.question_id),
+                Kind::WaitingOnLead,
+                question_handle(model, q),
+                first_line(&q.body),
+                q.created_at,
+            );
+            (q.lead_id.clone(), item)
+        })
+        .collect()
+}
+
+/// The attention queue, in the mock's sections: open and proposed questions, pending
+/// permissions and failed leads need Brodie; answered questions wait on their lead; done leads
+/// wait for review; working and idle leads, then stopped ones, show last. A lead shows once:
+/// while it has a question or permission in the queue, that row stands for it. Oldest first
+/// (working leads by when they started). Needs you is always there, even empty. Rows in
 /// `hidden` (sends held or in flight) are left out.
 pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
-    let mut needs = Vec::new();
-    let mut review = Vec::new();
-    let mut waiting = Vec::new();
-    let mut working = Vec::new();
-
+    let mut asks: Vec<(String, Item)> = Vec::new();
     for q in model.questions() {
-        if q.state != "open" && q.state != "proposed" {
-            continue;
+        if (q.state == "open" || q.state == "proposed") && q.answer_sent_at == 0 {
+            let item =
+                Item::new(Target::Question(q.question_id), Kind::Question, question_handle(model, q), first_line(&q.body), q.created_at);
+            asks.push((q.lead_id.clone(), item));
         }
-        let lead = model.lead(&q.lead_id);
-        let item = Item {
-            target: Target::Question(q.question_id),
-            kind: if q.answer_sent_at > 0 { Kind::WaitingOnLead } else { Kind::Question },
-            handle: handle(&q.handle, lead.map_or(q.lead_id.as_str(), |l| l.handle.as_str())),
-            text: first_line(&q.body),
-            badge: String::new(),
-            since: q.created_at,
-            unseen: false,
-        };
-        if q.answer_sent_at > 0 { waiting.push(item) } else { needs.push(item) }
     }
     for p in model.permissions() {
         let lead = model.lead(&p.session_id).or_else(|| model.lead(&p.root_session_id));
-        needs.push(Item {
-            target: Target::Permission(p.id.clone()),
-            kind: Kind::Permission,
-            handle: lead.map_or_else(|| p.tool_name.clone(), |l| handle(&l.handle, &l.session_id)),
-            text: if p.description.is_empty() { format!("{} wants permission", p.tool_name) } else { first_line(&p.description) },
-            badge: String::new(),
-            since: p.created_at,
-            unseen: false,
-        });
+        let text = if p.description.is_empty() { format!("{} wants permission", p.tool_name) } else { first_line(&p.description) };
+        let who = lead.map_or_else(|| p.tool_name.clone(), |l| handle(&l.handle, &l.session_id));
+        let mut item = Item::new(Target::Permission(p.id.clone()), Kind::Permission, who, text, p.created_at);
+        item.command = first_line(&p.input);
+        asks.push((lead.map(|l| l.session_id.clone()).unwrap_or_default(), item));
     }
+    let mut waiting = waiting_on_lead(model);
+    asks.retain(|(_, item)| !hidden.contains(&item.target));
+    waiting.retain(|(_, item)| !hidden.contains(&item.target));
+    let busy: BTreeSet<String> = asks.iter().chain(&waiting).map(|(lead, _)| lead.clone()).filter(|id| !id.is_empty()).collect();
+
+    let mut needs: Vec<Item> = asks.into_iter().map(|(_, item)| item).collect();
+    let mut review = Vec::new();
+    let mut working = Vec::new();
+    let mut stopped = Vec::new();
     for lead in model.leads() {
-        let row = |kind: Kind, text: String| Item {
-            target: Target::Lead(lead.session_id.clone()),
-            kind,
-            handle: handle(&lead.handle, &lead.session_id),
-            text,
-            badge: lead.changes.first().map(badge).unwrap_or_default(),
-            since: lead.state_since,
-            unseen: lead.unseen,
+        if busy.contains(&lead.session_id) {
+            continue;
+        }
+        let row = |kind: Kind, since: i64| {
+            let mut item =
+                Item::new(Target::Lead(lead.session_id.clone()), kind, handle(&lead.handle, &lead.session_id), label(lead), since);
+            item.unseen = lead.unseen;
+            item
         };
         match lead.display_state.as_str() {
-            "error" => needs.push(row(Kind::Failed, label(lead))),
-            "working" => working.push(row(Kind::Working, activity(lead))),
-            "done" => review.push(row(Kind::Review, label(lead))),
-            _ if lead.unseen => review.push(row(Kind::Review, label(lead))),
+            "error" => needs.push(row(Kind::Failed, lead.state_since)),
+            "done" => {
+                let mut item = row(Kind::Review, lead.state_since);
+                item.changes = lead.changes.len();
+                item.look = ChangeLook::of(&lead.changes);
+                review.push(item);
+            }
+            "working" => {
+                let mut item = row(Kind::Working, lead.created_at);
+                item.status = lead.current_activity.as_ref().map(|a| a.tool.clone()).unwrap_or_default();
+                working.push(item);
+            }
+            "idle" => {
+                let mut item = row(Kind::Idle, lead.created_at);
+                item.status = "idle".into();
+                working.push(item);
+            }
+            "interrupted" => {
+                let mut item = row(Kind::Stopped, lead.state_since);
+                item.status = "stopped".into();
+                stopped.push(item);
+            }
             _ => {}
         }
     }
 
     let mut groups = Vec::new();
-    for (kind, mut items) in
-        [(GroupKind::NeedsYou, needs), (GroupKind::ToReview, review), (GroupKind::WaitingOnLead, waiting), (GroupKind::Working, working)]
-    {
+    for (kind, mut items) in [
+        (GroupKind::NeedsYou, needs),
+        (GroupKind::WaitingOnLead, waiting.into_iter().map(|(_, item)| item).collect()),
+        (GroupKind::ToReview, review),
+        (GroupKind::Working, working),
+        (GroupKind::Stopped, stopped),
+    ] {
         items.retain(|item| !hidden.contains(&item.target));
-        if items.is_empty() {
+        if items.is_empty() && kind != GroupKind::NeedsYou {
             continue;
         }
         items.sort_by(|a, b| a.since.cmp(&b.since).then_with(|| a.handle.cmp(&b.handle)));
         groups.push(Group { kind, items });
     }
     groups
+}
+
+/// How many items need Brodie, for the window title.
+pub fn needs_count(groups: &[Group]) -> usize {
+    needing(groups).len()
 }
 
 /// Every row's target, in the order the queue shows them.
@@ -522,37 +617,18 @@ pub fn label(lead: &Lead) -> String {
     [&lead.label, &lead.title].into_iter().find(|text| !text.is_empty()).cloned().unwrap_or_else(|| short(&lead.session_id).to_string())
 }
 
-pub fn activity(lead: &Lead) -> String {
-    match &lead.current_activity {
-        Some(activity) if !activity.tool.is_empty() => format!("{} · {}", activity.tool, label(lead)),
-        _ => label(lead),
-    }
-}
-
 fn first_line(text: &str) -> String {
     text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().to_string()
 }
 
-/// A change's state in a word or two, as queue rows show it.
-pub fn badge(change: &LeadChange) -> String {
-    match &change.pr {
-        Some(pr) if pr.state == "merged" => format!("#{} merged", pr.number),
-        Some(pr) if pr.state == "closed" => format!("#{} closed", pr.number),
-        Some(pr) if pr.draft => format!("#{} draft", pr.number),
-        Some(pr) => format!("PR #{}", pr.number),
-        None if change.on_default_branch => change.branch.clone(),
-        None => "local".to_string(),
-    }
-}
-
-/// A change in one line: repo, branch against base, and what isn't pushed or committed.
+/// A change in one line, as the mock's change meta reads: repo, branch against base, and what
+/// isn't pushed or committed.
 pub fn change_summary(change: &LeadChange) -> String {
     let repo = change.repo.rsplit('/').find(|part| !part.is_empty()).unwrap_or(&change.repo);
-    let mut parts = vec![if change.base.is_empty() {
-        format!("{repo} {}", change.branch)
-    } else {
-        format!("{repo} {} → {}", change.branch, change.base)
-    }];
+    let mut parts = vec![
+        repo.to_string(),
+        if change.base.is_empty() { change.branch.clone() } else { format!("{} against {}", change.branch, change.base) },
+    ];
     if let Some(ahead) = change.ahead.filter(|n| *n > 0) {
         parts.push(format!("{ahead} commit{}", if ahead == 1 { "" } else { "s" }));
     }
@@ -568,49 +644,17 @@ pub fn change_summary(change: &LeadChange) -> String {
     parts.join(" · ")
 }
 
-/// One lead in the lead list.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LeadRow {
-    pub session_id: String,
-    pub handle: String,
-    pub label: String,
-    pub state: String,
-    pub activity: String,
-    pub changes: Vec<String>,
-    pub since: i64,
-    pub unseen: bool,
-}
-
-/// Every lead, in handle order.
-pub fn lead_rows(model: &Model) -> Vec<LeadRow> {
-    let mut rows: Vec<LeadRow> = model
-        .leads()
-        .map(|lead| LeadRow {
-            session_id: lead.session_id.clone(),
-            handle: handle(&lead.handle, &lead.session_id),
-            label: label(lead),
-            state: lead.display_state.clone(),
-            activity: lead.current_activity.as_ref().map(|a| a.tool.clone()).unwrap_or_default(),
-            changes: lead.changes.iter().map(|change| format!("{} · {}", badge(change), change_summary(change))).collect(),
-            since: lead.state_since,
-            unseen: lead.unseen,
-        })
-        .collect();
-    rows.sort_by(|a, b| a.handle.cmp(&b.handle).then_with(|| a.session_id.cmp(&b.session_id)));
-    rows
-}
-
-/// How long ago `since` (Unix ms) was, in the queue's short form.
+/// How long ago `since` (Unix ms) was, as the mock writes it: `<1m`, `52m`, `1h14`, and
+/// hours past a day (`26h03`).
 pub fn age(now: i64, since: i64) -> String {
-    if since <= 0 || now <= since {
+    if since <= 0 {
         return String::new();
     }
-    let minutes = (now - since) / 60_000;
+    let minutes = (now - since).max(0) / 60_000;
     match minutes {
-        0 => "now".to_string(),
+        0 => "<1m".to_string(),
         1..=59 => format!("{minutes}m"),
-        60..=1439 => format!("{}h", minutes / 60),
-        _ => format!("{}d", minutes / 1440),
+        _ => format!("{}h{:02}", minutes / 60, minutes % 60),
     }
 }
 
@@ -761,30 +805,65 @@ mod tests {
                         (Kind::Failed, "@broke".into())
                     ]
                 ),
-                (GroupKind::ToReview, vec![(Kind::Review, "@finished".into()), (Kind::Review, "@stopped".into())]),
                 (GroupKind::WaitingOnLead, vec![(Kind::WaitingOnLead, "@asker".into())]),
-                (GroupKind::Working, vec![(Kind::Working, "@busy".into()), (Kind::Working, "@asker".into())]),
+                (GroupKind::ToReview, vec![(Kind::Review, "@finished".into())]),
+                (GroupKind::Working, vec![(Kind::Idle, "@quiet".into())]),
+                (GroupKind::Stopped, vec![(Kind::Stopped, "@stopped".into())]),
             ]
         );
         assert_eq!(groups[0].items[1].text, "Cap at 5?");
+        assert_eq!(groups[4].items[0].status, "stopped");
     }
 
     #[test]
-    fn leads_list_flat_by_handle_across_endpoints() {
+    fn needs_you_always_shows_and_a_lead_shows_once() {
         let mut model = two_hosts();
-        let lead = |id: &str, chief: &str| {
+        let groups = queue(&model, &BTreeSet::new());
+        assert_eq!(groups, vec![Group { kind: GroupKind::NeedsYou, items: Vec::new() }]);
+
+        let lead = |id: &str, state: &str, created: i64| {
             event(
                 "lead.changed",
                 &format!("lead:{id}"),
-                json!({"session_id": id, "handle": id, "chief_session_id": chief, "display_state": "working"}),
+                json!({"session_id": id, "handle": id, "display_state": state, "created_at": created, "state_since": 900,
+                    "current_activity": {"tool": "bash"}}),
             )
         };
-        model.apply_event("chief", lead("t2", "c-topics"));
-        model.apply_event("chief", lead("t1", "c-topics"));
-        model.apply_event("bank", lead("b1", "c-bank"));
-        model.apply_event("bank", lead("orphan", "c-gone"));
-        let handles: Vec<String> = lead_rows(&model).into_iter().map(|row| row.handle).collect();
-        assert_eq!(handles, ["@b1", "@orphan", "@t1", "@t2"]);
+        model.apply_event("chief", lead("late", "working", 300));
+        model.apply_event("chief", lead("early", "working", 100));
+        model.apply_event("chief", lead("resting", "idle", 200));
+        model.apply_event("chief", lead("asking", "working", 50));
+        model.apply_event(
+            "chief",
+            event("permission.requested", "permission:p", json!({"id": "p", "session_id": "asking", "input": "make test\nmore"})),
+        );
+        let groups = queue(&model, &BTreeSet::new());
+        let working: Vec<(String, Kind, i64, String)> =
+            groups[1].items.iter().map(|i| (i.handle.clone(), i.kind, i.since, i.status.clone())).collect();
+        assert_eq!(
+            working,
+            [
+                ("@early".into(), Kind::Working, 100, "bash".into()),
+                ("@resting".into(), Kind::Idle, 200, "idle".into()),
+                ("@late".into(), Kind::Working, 300, "bash".into())
+            ]
+        );
+        assert_eq!(groups[0].items[0].command, "make test");
+
+        let held = queue(&model, &BTreeSet::from([Target::Permission("p".into())]));
+        assert!(order(&held).contains(&Target::Lead("asking".into())), "while its permission is held the lead shows as working");
+    }
+
+    #[test]
+    fn a_done_leads_glyph_follows_its_changes() {
+        let change = |pr: Value| -> LeadChange { serde_json::from_value(json!({"repo": "r", "branch": "b", "pr": pr})).unwrap() };
+        let look = |changes: &[LeadChange]| ChangeLook::of(changes);
+        assert_eq!(look(&[change(json!({"number": 1, "state": "open"}))]), ChangeLook::Open);
+        assert_eq!(look(&[change(json!({"number": 1, "state": "open", "draft": true}))]), ChangeLook::Draft);
+        assert_eq!(look(&[change(json!({"number": 1, "state": "merged"}))]), ChangeLook::Merged);
+        assert_eq!(look(&[change(json!({"number": 1, "state": "closed"}))]), ChangeLook::Closed);
+        assert_eq!(look(&[change(Value::Null)]), ChangeLook::Local);
+        assert_eq!(look(&[change(Value::Null), change(Value::Null)]), ChangeLook::Several);
     }
 
     #[test]
@@ -861,8 +940,9 @@ mod tests {
         let all = order(&queue(&model, &BTreeSet::new()));
         let hidden = BTreeSet::from([Target::Question(41), Target::Permission("perm-1".into())]);
         let left = order(&queue(&model, &hidden));
-        assert_eq!(left.len(), all.len() - 2);
         assert!(left.iter().all(|t| !hidden.contains(t)));
+        assert!(!all.contains(&Target::Lead("lead-retry".into())));
+        assert!(left.contains(&Target::Lead("lead-retry".into())) && left.contains(&Target::Lead("lead-flaky".into())));
     }
 
     #[test]
@@ -951,9 +1031,17 @@ mod tests {
             serde_json::from_value(json!({"repo": "/r/anvil", "branch": "feat/x", "base": "main", "ahead": 3, "unpushed": 1,
             "uncommitted": 2, "pr": {"number": 231, "state": "open", "draft": true}}))
             .unwrap();
-        assert_eq!(badge(&change), "#231 draft");
-        assert_eq!(change_summary(&change), "anvil feat/x → main · 3 commits · ↑1 · 2 uncommitted");
-        assert_eq!(age(10 * 60_000, 0), "");
-        assert_eq!(age(3 * 3_600_000, 1), "2h");
+        assert_eq!(change_summary(&change), "anvil · feat/x against main · 3 commits · ↑1 · 2 uncommitted");
+    }
+
+    #[test]
+    fn ages_read_as_the_mock_writes_them() {
+        let min = 60_000;
+        assert_eq!(age(10 * min, 0), "");
+        assert_eq!(age(1_000 + 30_000, 1_000), "<1m");
+        assert_eq!(age(1_000, 5_000), "<1m");
+        assert_eq!(age(52 * min + 1, 1), "52m");
+        assert_eq!(age(74 * min + 1, 1), "1h14");
+        assert_eq!(age((26 * 60 + 3) * min + 1, 1), "26h03");
     }
 }

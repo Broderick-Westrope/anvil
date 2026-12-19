@@ -6,14 +6,17 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rune::{App, AppSpec, TextEdit, Tx, Waker};
+use rune::{App, AppSpec, TextEdit, Titlebar, Tx, Waker};
 
 use crate::actions::{self, Actions, Outbox};
 use crate::discovery;
 use crate::fixture;
 use crate::live;
-use crate::model::{Model, Target, Update};
+use crate::model::{self, Group, Model, Target, Update};
+use crate::theme;
 use crate::ui;
+
+const TITLE: &str = "anvil";
 
 /// What the decision dock shows for a question: the proposal, or a field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,6 +49,10 @@ pub struct State {
     pub actions: Actions,
     /// The window's clock at the last poll, seconds; holds and toasts run on it.
     pub clock: f64,
+    /// The queue as the last poll saw it, for where the cursor lands when its row leaves.
+    pub last_groups: Vec<Group>,
+    /// The window title last set: `(N) anvil` while N items need Brodie.
+    pub title: String,
 }
 
 impl State {
@@ -59,6 +66,8 @@ impl State {
             dock: Dock::default(),
             actions: Actions::new(Outbox::Capture(Vec::new())),
             clock: 0.0,
+            last_groups: Vec::new(),
+            title: TITLE.to_string(),
         }
     }
 
@@ -114,7 +123,18 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     if let Some(due) = wake {
         tx.wake_at(due);
     }
-    changed || acted
+    s.ensure_cursor();
+    let needing = model::needs_count(&s.last_groups);
+    let title = if needing > 0 { format!("({needing}) {TITLE}") } else { TITLE.to_string() };
+    if title != s.title {
+        tx.set_title(title.clone());
+        s.title = title;
+    }
+    let draining = s.actions.toast.as_ref().is_some_and(|t| t.undo.is_some());
+    if draining {
+        tx.wake_at(clock + 1.0 / 30.0);
+    }
+    changed || acted || draining
 }
 
 fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
@@ -126,6 +146,7 @@ fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
 fn scene(s: &mut State, selected: Option<Target>) {
     *s = State::fixture();
     s.select(selected);
+    s.ensure_cursor();
 }
 
 /// The proposal open in the field.
@@ -155,6 +176,8 @@ pub fn spec() -> AppSpec<State> {
             ("lead", |s| scene(s, Some(Target::Lead("lead-vera".into())))),
             ("permission", |s| scene(s, Some(Target::Permission("perm-1".into())))),
             ("failed", |s| scene(s, Some(Target::Lead("lead-decay".into())))),
+            ("working", |s| scene(s, Some(Target::Lead("lead-cycle".into())))),
+            ("stopped", |s| scene(s, Some(Target::Lead("lead-prune".into())))),
             ("question-edit", question_edit),
             ("permission-followup", permission_followup),
             ("answer-held", answer_held),
@@ -162,6 +185,7 @@ pub fn spec() -> AppSpec<State> {
                 *s = State::fixture();
                 s.model = Model::default();
                 s.model.scanned = true;
+                s.ensure_cursor();
                 s.data_dir = Some(PathBuf::from("~/.local/share/anvil"));
             }),
         ],
@@ -173,7 +197,10 @@ pub fn spec() -> AppSpec<State> {
 }
 
 pub fn app() -> App<State> {
-    App::new(spec()).init(State::launch).settle_ready(Duration::from_secs(10), |s: &State| s.data_dir.is_none() || s.model.settled())
+    App::new(spec())
+        .titlebar(Titlebar::new(theme::TOP_BAR))
+        .init(State::launch)
+        .settle_ready(Duration::from_secs(10), |s: &State| s.data_dir.is_none() || s.model.settled())
 }
 
 #[cfg(test)]
@@ -221,10 +248,10 @@ mod tests {
     }
 
     #[test]
-    fn the_queue_renders_its_groups_in_order_from_the_fixture() {
+    fn the_queue_renders_the_mocks_sections_in_order_from_the_fixture() {
         let rt = runtime(Some(Target::Question(41)));
         let order: Vec<f32> =
-            ["group-Needs you", "group-To review", "group-Working"].iter().map(|key| rt.find(key).expect(key).1).collect();
+            ["group-Needs you", "group-To review", "group-Working", "group-Stopped"].iter().map(|key| rt.find(key).expect(key).1).collect();
         assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "groups out of order: {order:?}");
         for key in [
             "row-question-41",
@@ -233,30 +260,63 @@ mod tests {
             "row-permission-perm-2",
             "row-lead-lead-decay",
             "row-lead-lead-vera",
-            "row-lead-lead-flaky",
-            "leadrow-lead-decay",
+            "row-lead-lead-cycle",
+            "row-lead-lead-docs",
+            "row-lead-lead-prune",
+            "chief-rail",
+            "topbar",
         ] {
             assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        for key in ["row-lead-lead-retry", "row-lead-lead-flaky", "row-lead-lead-triage", "leads", "group-Waiting on lead"] {
+            assert!(rt.find(key).is_none(), "{key} should not show");
         }
         assert!(rt.find("focus-question").is_some());
         let texts = texts(&rt);
         assert!(texts.iter().any(|t| t == "Cap retries at 5, or time-box the retry loop to 10 minutes?"));
-        assert!(texts.iter().any(|t| t == "The chief proposes"));
-        assert!(!texts.iter().any(|t| t == "Topics chief" || t == "read-only"), "single chief: {texts:?}");
+        assert!(texts.iter().any(|t| t == "Wants to run npm run e2e -- --project=staging --repeat-each=5"));
+        assert!(!texts.iter().any(|t| t == "Leads" || t == "read-only"), "no lead list: {texts:?}");
         for key in ["dock-edit", "dock-own", "dock-accept"] {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
     }
 
     #[test]
-    fn clicking_a_lead_shows_its_changes() {
+    fn the_first_row_is_selected_and_the_title_counts_what_needs_you() {
         let mut rt = runtime(None);
-        rt.click("leadrow-lead-vera");
+        assert_eq!(rt.state.selected, Some(Target::Question(41)));
+        assert_eq!(rt.state.title, "(5) anvil");
+        rt.click("dock-accept");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.title, "(4) anvil");
+    }
+
+    #[test]
+    fn a_selected_row_that_leaves_lands_the_cursor_on_the_next_that_needs_you() {
+        let mut rt = runtime(Some(Target::Question(57)));
+        let gone = crate::api::Event {
+            kind: "lead_question.changed".into(),
+            key: "question:57".into(),
+            data: json!({"question_id": 57, "lead_id": "lead-triage", "chief_id": "chief-topics", "state": "answered", "updated_at": i64::MAX}),
+            ..Default::default()
+        };
+        rt.state.model.apply_event("chief", gone);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-decay".into())));
+    }
+
+    #[test]
+    fn a_done_lead_shows_its_changes_and_cost() {
+        let mut rt = runtime(None);
+        rt.click("row-lead-lead-vera");
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-vera".into())));
         assert!(rt.find("focus-lead").is_some());
         assert!(rt.find("dock").is_none());
-        assert!(texts(&rt).iter().any(|t| t == "#412 open"));
+        let texts = texts(&rt);
+        for want in ["Ready to review", "Cost $2.41", "#412 open", "+18", "\u{2212}1"] {
+            assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
+        }
     }
 
     #[test]
@@ -342,13 +402,13 @@ mod tests {
         updates.send(Update::Sent { id, result: Err("already_resolved: another client answered first".into()) }).unwrap();
         rt.frame(1.0 / 60.0);
         assert!(rt.find("row-question-41").is_some());
-        assert!(texts(&rt).iter().any(|t| t == ": already_resolved: another client answered first"));
+        assert!(texts(&rt).iter().any(|t| t == "Not sent to @pipeline-retry: already_resolved: another client answered first"));
     }
 
     #[test]
     fn a_permission_is_allowed_or_denied_on_the_endpoint_that_asked() {
         let mut rt = runtime(Some(Target::Permission("perm-1".into())));
-        assert!(texts(&rt).iter().any(|t| t == "npm run e2e -- --project=staging --repeat-each=5"));
+        assert!(texts(&rt).iter().any(|t| t == "$ npm run e2e -- --project=staging --repeat-each=5"));
         typed(&mut rt, "y");
         assert_eq!(rt.state.selected, Some(Target::Permission("perm-2".into())));
         rt.click("dock-deny");
@@ -379,13 +439,14 @@ mod tests {
     }
 
     #[test]
-    fn j_k_and_n_move_the_cursor() {
+    fn j_k_arrows_and_n_move_the_cursor() {
         let mut rt = runtime(None);
         typed(&mut rt, "j");
-        assert_eq!(rt.state.selected, Some(Target::Question(41)));
-        typed(&mut rt, "j");
         assert_eq!(rt.state.selected, Some(Target::Question(57)));
+        press(&mut rt, Key::Down, Mods::default());
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-decay".into())));
         typed(&mut rt, "k");
+        press(&mut rt, Key::Up, Mods::default());
         assert_eq!(rt.state.selected, Some(Target::Question(41)));
         rt.state.select(Some(Target::Lead("lead-vera".into())));
         typed(&mut rt, "n");
@@ -393,5 +454,42 @@ mod tests {
         rt.state.select(Some(Target::Permission("perm-2".into())));
         typed(&mut rt, "n");
         assert_eq!(rt.state.selected, Some(Target::Question(41)), "n wraps");
+    }
+
+    #[test]
+    fn n_says_when_nothing_else_needs_you() {
+        let mut rt = runtime(None);
+        rt.state.model = Model::default();
+        rt.frame(1.0 / 60.0);
+        typed(&mut rt, "n");
+        assert_eq!(rt.state.actions.toast.as_ref().map(|t| t.text()).as_deref(), Some("Nothing needs you"));
+        assert!(rt.find("focus-empty").is_some());
+
+        let mut rt = runtime(None);
+        for id in ["perm-1", "perm-2"] {
+            rt.state.model.apply_event(
+                "chief",
+                crate::api::Event { kind: "permission.resolved".into(), key: format!("permission:{id}"), ..Default::default() },
+            );
+        }
+        rt.state.model.apply_event(
+            "9f2c1a",
+            crate::api::Event { kind: "permission.resolved".into(), key: "permission:perm-2".into(), ..Default::default() },
+        );
+        for id in [41, 57] {
+            rt.state.model.apply_event(
+                "chief",
+                crate::api::Event {
+                    kind: "lead_question.changed".into(),
+                    key: format!("question:{id}"),
+                    data: json!({"question_id": id, "chief_id": "chief-topics", "state": "answered", "updated_at": i64::MAX}),
+                    ..Default::default()
+                },
+            );
+        }
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-decay".into())));
+        typed(&mut rt, "n");
+        assert_eq!(rt.state.actions.toast.as_ref().map(|t| t.text()).as_deref(), Some("That is the only one that needs you"));
     }
 }

@@ -29,6 +29,8 @@ pub struct Palette {
     pub ok: Color,
     pub bad: Color,
     pub merged: Color,
+    /// The mock's `--hover`: a faint ink wash.
+    pub hover: Color,
 }
 
 pub fn palette() -> Palette {
@@ -45,11 +47,25 @@ pub fn palette() -> Palette {
         ok: rgb(0x74c09e),
         bad: rgb(0xe58b80),
         merged: rgb(0xa99ad8),
+        hover: rgb(0xece9e1).alpha(0.055),
     }
 }
 
-pub const QUEUE_WIDTH: f32 = 316.0;
-pub const LEADS_WIDTH: f32 = 360.0;
+/// The queue column's width for a window `width` wide, as the mock's breakpoints set it.
+pub fn queue_width(width: f32) -> f32 {
+    if width >= 1800.0 {
+        336.0
+    } else if width < 1360.0 {
+        288.0
+    } else {
+        316.0
+    }
+}
+
+/// The collapsed chief rail's width.
+pub const RAIL_WIDTH: f32 = 44.0;
+/// The top bar's height, which is also the window's titlebar band.
+pub const TOP_BAR: f32 = 48.0;
 
 /// The mockup's serif is Newsreader with Iowan Old Style, Charter and Georgia behind it; macOS
 /// ships the last three.
@@ -116,3 +132,22 @@ stroke_icon!(
     r#"<circle cx="4" cy="3.5" r="1.75"/><circle cx="4" cy="12.5" r="1.75"/><circle cx="12" cy="5.5" r="1.75"/><path d="M4 5.25v5.5M12 7.25C12 10.5 4 8.8 4 10.75"/>"#
 );
 stroke_icon!(SEND, "anvil-send", r#"<path d="M8 13V3.5M4 7l4-4 4 4"/>"#);
+stroke_icon!(DASH, "anvil-dash", r#"<circle cx="8" cy="8" r="5" stroke-dasharray="2.2 2.6"/>"#);
+stroke_icon!(STOP, "anvil-stop", r#"<rect x="4.5" y="4.5" width="7" height="7" rx="1.6" fill="currentColor" stroke="none"/>"#);
+stroke_icon!(PANEL, "anvil-panel", r#"<rect x="2" y="3" width="12" height="10" rx="2.2"/><path d="M10 3.2v9.6"/>"#);
+
+/// The wordmark's anvil.
+pub static ANVIL: Icon = Icon::svg(
+    "anvil-mark",
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1 3h11a3 3 0 0 1-3 3H8v2h2l1 3h2v2H3v-2h2l1-3h1V6H4a3 3 0 0 1-3-3z" fill="currentColor"/></svg>"#,
+);
+
+/// The inverted corners where the selected queue row meets the sheet, above and below it.
+pub static JOIN_TOP: Icon = Icon::svg(
+    "anvil-join-top",
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M12 0V12H0A12 12 0 0 0 12 0Z" fill="currentColor"/></svg>"#,
+);
+pub static JOIN_BOTTOM: Icon = Icon::svg(
+    "anvil-join-bottom",
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M0 0H12V12A12 12 0 0 0 0 0Z" fill="currentColor"/></svg>"#,
+);

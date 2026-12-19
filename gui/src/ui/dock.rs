@@ -1,9 +1,9 @@
 //! The decision dock at the foot of the focus sheet (the mock's `#fbar`), the proposal card it
 //! edits, and the toast above it.
 
-use rune::{Color, El, Key, KeyEvent, Tx, col, el, icon, row, text, text_input};
+use rune::{Color, El, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
 
-use crate::actions::{Ink, Toast};
+use crate::actions::{self, Ink, Toast};
 use crate::api::Question;
 use crate::app::{Mode, State};
 use crate::model::Target;
@@ -20,7 +20,7 @@ enum Look {
 fn button(key: &str, label: &str, hint: &str, look: Look, p: &Palette, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     let (fill, ink, hover) = match look {
         Look::Primary => (p.ink, p.page, p.ink2),
-        Look::Plain => (Color::TRANSPARENT, p.ink, p.ink.alpha(0.055)),
+        Look::Plain => (Color::TRANSPARENT, p.ink, p.hover),
         Look::Danger => (Color::TRANSPARENT, p.ink2, p.bad.alpha(0.11)),
     };
     row()
@@ -33,7 +33,8 @@ fn button(key: &str, label: &str, hint: &str, look: Look, p: &Palette, on: impl 
         .radius(8.0)
         .fill(fill)
         .hover_fill(hover)
-        .child(text(label.to_string()).font(sans(13.5, 550.0)).color(ink))
+        .hover_group()
+        .child(text(label.to_string()).font(sans(13.5, 550.0)).color(ink).group_color(if look == Look::Danger { p.bad } else { ink }))
         .help("Key")
         .help_keys([hint.to_string()])
         .help_above()
@@ -53,7 +54,7 @@ pub fn bar(s: &State, p: &Palette) -> Option<El> {
             .w_full()
             .items_center()
             .child(el().w_full().h(1.0).fill(p.line))
-            .child(content.w_full().max_w(720.0).px(56.0).pt(14.0).pb(16.0).min_h(68.0).items_center().gap(4.0)),
+            .child(content.w_full().max_w(720.0 + 112.0).px(56.0).pt(14.0).pb(16.0).min_h(68.0).items_center().gap(4.0)),
     )
 }
 
@@ -152,23 +153,19 @@ fn permission_bar(s: &State, p: &Palette) -> El {
 /// The chief's proposal, or the field that replaces it in the dock's edit modes. `live` is false
 /// once the answer is sent: the card only shows what was proposed.
 pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
-    let mut head = row().w_full().gap(12.0).items_start().pb(4.0);
+    let mut head = row().w_full().flex_wrap().gap(12.0).items_start().pb(12.0);
     if q.proposal.is_empty() {
-        head = head.child(text("The chief has no proposal").font(sans(13.0, 600.0)).color(p.ink2));
+        head = head.child(text("The chief has no proposal").font(sans(13.0, 600.0).lh(18.0)).color(p.ink2));
     } else {
-        head = head.child(text("The chief proposes").font(sans(13.0, 600.0)).color(p.ink2));
+        head = head.child(text("The chief proposes").font(sans(13.0, 600.0).lh(18.0)).color(p.ink2));
         if let Some(chief) = q.chief.as_ref().filter(|chief| !chief.reason.is_empty()) {
-            head = head.child(
-                row()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .gap(4.0)
-                    .child(text("Unsure:").font(sans(13.0, 600.0)).color(p.ink2))
-                    .child(text(chief.reason.clone()).font(sans(13.0, 400.0)).color(p.ink3).wrap().grow(1.0).min_w(0.0)),
-            );
+            let line = format!("Unsure: {}", chief.reason);
+            let lead_in = Span::new(0, "Unsure:".len()).bold().color(p.ink2);
+            head = head
+                .child(rich(line, vec![lead_in]).key("proposal-unsure").font(sans(13.0, 400.0).lh(18.2)).color(p.ink3).wrap().min_w(0.0));
         }
     }
-    let card = col().key("proposal").w_full().mt(32.0).pt(24.0).px(28.0).pb(20.0).gap(8.0).fill(p.wash).radius(12.0).child(head);
+    let card = col().key("proposal").w_full().mt(40.0).pt(24.0).px(28.0).pb(20.0).fill(p.wash).radius(12.0).child(head);
     let mode = if live { s.question_mode(&q.proposal) } else { Mode::Proposal };
     if mode == Mode::Proposal {
         return card.child(text(q.proposal.clone()).font(serif(20.0, 400.0).lh(30.0)).color(p.ink).wrap());
@@ -196,16 +193,19 @@ pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
     )
 }
 
-/// The toast: what was sent and, while the send is held, Undo.
-pub fn toast(toast: &Toast, p: &Palette) -> El {
-    let mut message = row().grow(1.0).min_w(0.0).items_center();
+/// The toast, over the top of the focus sheet: what was sent and, while the send is held, Undo
+/// and a bar that drains as the hold runs out.
+pub fn toast(toast: &Toast, clock: f64, p: &Palette) -> El {
+    let mut line = String::new();
+    let mut spans = Vec::new();
     for (part, ink) in &toast.parts {
-        let (weight, color) = match ink {
-            Ink::Plain => (400.0, p.page),
-            Ink::Strong => (600.0, p.page),
-            Ink::Quiet => (400.0, p.page.alpha(0.62)),
-        };
-        message = message.child(text(part.clone()).font(sans(13.5, weight)).color(color).truncate().min_w(0.0));
+        let start = line.len();
+        line.push_str(part);
+        match ink {
+            Ink::Plain => {}
+            Ink::Strong => spans.push(Span::new(start, line.len()).bold()),
+            Ink::Quiet => spans.push(Span::new(start, line.len()).color(p.page.alpha(0.62))),
+        }
     }
     let mut body = row()
         .key("toast")
@@ -219,22 +219,34 @@ pub fn toast(toast: &Toast, p: &Palette) -> El {
         .items_center()
         .radius(12.0)
         .fill(p.ink)
-        .child(message);
+        .border(1.0, theme::rgb(0xffffff).alpha(0.07))
+        .shadow(16.0, 40.0, theme::rgb(0x000000).alpha(0.55))
+        .child(rich(line, spans).font(sans(13.5, 400.0)).color(p.page).truncate().grow(1.0).min_w(0.0));
     if toast.undo.is_some() {
-        body = body.child(
-            row()
-                .key("toast-undo")
-                .label("Undo")
-                .h(30.0)
-                .px(12.0)
-                .gap(8.0)
-                .items_center()
-                .radius(8.0)
-                .hover_fill(theme::rgb(0x808080).alpha(0.28))
-                .child(text("Undo").font(sans(13.5, 600.0)).color(p.page))
-                .child(text("z").font(sans(13.5, 400.0)).color(p.page.alpha(0.6)))
-                .on_press(|s: &mut State, tx: &mut Tx| s.undo(tx)),
-        );
+        let left = ((toast.until - clock) / actions::HOLD).clamp(0.0, 1.0) as f32;
+        body = body
+            .child(
+                row()
+                    .key("toast-undo")
+                    .label("Undo")
+                    .h(30.0)
+                    .px(12.0)
+                    .gap(8.0)
+                    .items_center()
+                    .radius(8.0)
+                    .hover_fill(theme::rgb(0x808080).alpha(0.28))
+                    .child(text("Undo").font(sans(13.5, 600.0)).color(p.page))
+                    .child(text("z").font(sans(13.5, 400.0)).color(p.page.alpha(0.6)))
+                    .on_press(|s: &mut State, tx: &mut Tx| s.undo(tx)),
+            )
+            .child(
+                el().key("toast-drain")
+                    .h(2.0)
+                    .pin(Some(12.0), None, Some(12.0), Some(0.0))
+                    .fill(p.page.alpha(0.45))
+                    .origin(0.0, 0.5)
+                    .scale_xy(left, 1.0),
+            );
     }
-    row().w_full().justify_center().px(24.0).pb(12.0).child(body)
+    row().pin(Some(0.0), Some(60.0), Some(0.0), None).justify_center().px(24.0).child(body)
 }
