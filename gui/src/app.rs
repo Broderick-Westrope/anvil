@@ -211,7 +211,7 @@ pub fn spec() -> AppSpec<State> {
             ("lead", |s| scene(s, Some(Target::Lead("lead-vera".into())))),
             ("permission", |s| scene(s, Some(Target::Permission("perm-1".into())))),
             ("failed", |s| scene(s, Some(Target::Lead("lead-decay".into())))),
-            ("working", |s| scene(s, Some(Target::Lead("lead-cycle".into())))),
+            ("working", |s| scene(s, Some(Target::Lead("lead-gate".into())))),
             ("stopped", |s| scene(s, Some(Target::Lead("lead-prune".into())))),
             ("question-edit", question_edit),
             ("permission-followup", permission_followup),
@@ -418,6 +418,27 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("cost").is_none());
         assert!(rt.find("topbar").is_some());
+    }
+
+    #[test]
+    fn each_scene_selects_what_it_is_named_for() {
+        let want = [
+            ("queue", Target::Question(41)),
+            ("lead", Target::Lead("lead-vera".into())),
+            ("permission", Target::Permission("perm-1".into())),
+            ("failed", Target::Lead("lead-decay".into())),
+            ("working", Target::Lead("lead-gate".into())),
+            ("stopped", Target::Lead("lead-prune".into())),
+            ("question-edit", Target::Question(41)),
+            ("permission-followup", Target::Permission("perm-1".into())),
+        ];
+        let spec = spec();
+        for (name, target) in want {
+            let (_, setup) = spec.scenes.iter().find(|(scene, _)| *scene == name).expect(name);
+            let mut s = State::fixture();
+            setup(&mut s);
+            assert_eq!(s.selected, Some(target), "{name}");
+        }
     }
 
     #[test]

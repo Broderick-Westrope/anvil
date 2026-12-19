@@ -88,6 +88,11 @@ pub fn model() -> Model {
                     "created_at": ago(38), "current_activity": {"tool": "read"}, "cost": 0.64
                 },
                 {
+                    "session_id": "lead-gate", "chief_session_id": "chief-topics", "handle": "gate-owners",
+                    "label": "Map deploy-gate owners from CODEOWNERS", "display_state": "working", "state_since": ago(9),
+                    "created_at": ago(27), "current_activity": {"tool": "grep"}, "cost": 0.38
+                },
+                {
                     "session_id": "lead-docs", "chief_session_id": "chief-topics", "handle": "serve-docs",
                     "label": "Document the serve contract's v1 writes", "display_state": "idle", "state_since": ago(12),
                     "created_at": ago(83)
