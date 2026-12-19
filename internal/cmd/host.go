@@ -122,15 +122,7 @@ func hostExecutable() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("find this executable: %w", err)
 	}
-	return resolveExecutable(exe), nil
-}
-
-// resolveExecutable is the path of exe that names its host in hosts.Key.
-func resolveExecutable(exe string) string {
-	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-		return resolved
-	}
-	return exe
+	return hosts.ResolveExecutable(exe), nil
 }
 
 func ensureHost(ctx context.Context, spawn hostSpawn) (api.Endpoint, error) {

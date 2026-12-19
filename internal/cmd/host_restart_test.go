@@ -45,7 +45,7 @@ func (f *fakeRestartHost) restart() *hostRestart {
 	}
 	key := f.key
 	if key == "" {
-		key = hosts.Key(resolveExecutable(exe), "/data", "/repo")
+		key = hosts.Key(hosts.ResolveExecutable(exe), "/data", "/repo")
 	}
 	return &hostRestart{
 		ctx:        context.Background(),

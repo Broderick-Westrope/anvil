@@ -13,8 +13,13 @@ func stat(pid int) (name string, ppid int, hasTTY bool, err error) {
 	if err != nil {
 		return "", 0, false, err
 	}
+	return parseStat(string(data))
+}
+
+// parseStat reads the command name, parent pid and controlling terminal
+// from a /proc/<pid>/stat line.
+func parseStat(rest string) (name string, ppid int, hasTTY bool, err error) {
 	// The command name is in parentheses and may contain spaces.
-	rest := string(data)
 	if open, closing := strings.IndexByte(rest, '('), strings.LastIndexByte(rest, ')'); open >= 0 && closing > open {
 		name = rest[open+1 : closing]
 		rest = rest[closing+1:]

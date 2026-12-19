@@ -59,7 +59,7 @@ func (r *hostRestart) check(ctx context.Context) (exe, checked string, err error
 	if err != nil {
 		return "", "", &api.Error{Reason: api.ReasonPreflightFailed, Message: "can't reload: " + err.Error()}
 	}
-	if resolved := resolveExecutable(exe); r.key != hosts.ChiefKey && hosts.Key(resolved, r.dataDir, r.workDir) != r.key {
+	if resolved := hosts.ResolveExecutable(exe); r.key != hosts.ChiefKey && hosts.Key(resolved, r.dataDir, r.workDir) != r.key {
 		return "", "", &api.Error{Reason: api.ReasonPreflightFailed, Message: fmt.Sprintf("can't reload: %s now resolves to %s, whose host would be another one; quit and start it fresh", exe, resolved)}
 	}
 	checked, err = r.buildID(exe)

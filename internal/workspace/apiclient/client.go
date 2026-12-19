@@ -230,10 +230,7 @@ func Discover(dataDir string, pid int, cwd string) (api.Endpoint, error) {
 	}
 	c := chooser{cwd: cwd, ancestors: lineage.Ancestors(os.Getpid())}
 	if exe, err := os.Executable(); err == nil {
-		c.executable = exe
-		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-			c.executable = resolved
-		}
+		c.executable = hosts.ResolveExecutable(exe)
 	}
 	for _, prefer := range []func([]api.Endpoint) []api.Endpoint{c.underCaller, c.plainHosts, c.chiefHosts, c.windows} {
 		best := prefer(endpoints)

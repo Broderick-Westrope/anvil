@@ -21,6 +21,15 @@ const ChiefKey = "chief"
 // ErrRunning is returned by Claim when another process holds the host lock.
 var ErrRunning = errors.New("a host with this key is already running")
 
+// ResolveExecutable is the path of exe that names its host in Key: its
+// symlinks resolved, or exe itself when they can't be.
+func ResolveExecutable(exe string) string {
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		return resolved
+	}
+	return exe
+}
+
 func Key(executable, dataDir, dir string) string {
 	sum := sha256.Sum256([]byte(executable + "\x00" + dataDir + "\x00" + dir))
 	return hex.EncodeToString(sum[:8])

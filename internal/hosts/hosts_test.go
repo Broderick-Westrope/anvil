@@ -103,3 +103,19 @@ func TestTheChiefHostIsRunningWhileTheChiefLeaseIsHeld(t *testing.T) {
 	release()
 	require.False(t, hosts.Running(runDir, hosts.ChiefKey))
 }
+
+func TestResolveExecutableFollowsSymlinks(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	target := filepath.Join(dir, "anvil")
+	require.NoError(t, os.WriteFile(target, nil, 0o755))
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("can't make a symlink here: %v", err)
+	}
+	want, err := filepath.EvalSymlinks(target)
+	require.NoError(t, err)
+
+	require.Equal(t, want, hosts.ResolveExecutable(link))
+	require.Equal(t, filepath.Join(dir, "gone"), hosts.ResolveExecutable(filepath.Join(dir, "gone")), "a path it can't resolve stays as it is")
+}
