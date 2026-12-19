@@ -1,11 +1,14 @@
 package model
 
 import (
+	"image"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
@@ -110,4 +113,38 @@ func TestAPromptReaddressedAwayLeavesTheQueue(t *testing.T) {
 	u.Update(pubsub.Event[permission.PermissionRequest]{Type: pubsub.DeletedEvent, Payload: promptFor("a")})
 
 	require.Equal(t, "c", shownPrompt(u))
+}
+
+func TestAPromptSentAgainWhileQueuedIsShownOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		u := newPromptUI(t)
+		u.Update(promptOpened("a"))
+		u.Update(promptOpened("b"))
+		u.Update(promptOpened("b"))
+		u.Update(promptAnswered("a"))
+		require.Equal(t, "b", shownPrompt(u))
+		time.Sleep(2 * time.Second)
+
+		u.handleDialogMsg(tea.KeyPressMsg{Code: 'a', Text: "a"})
+
+		require.Empty(t, shownPrompt(u))
+	})
+}
+
+func TestAReviewForAQueuedPromptShowsWhenItOpens(t *testing.T) {
+	t.Parallel()
+	u := newPromptUI(t)
+	u.Update(promptOpened("a"))
+	u.Update(promptOpened("b"))
+	reviewed := promptFor("b")
+	reviewed.Review = &permission.ReviewSummary{Effect: "allow", Reason: "routine read"}
+
+	u.Update(pubsub.Event[permission.PermissionRequest]{Type: pubsub.UpdatedEvent, Payload: reviewed})
+	u.Update(promptAnswered("a"))
+
+	require.Equal(t, "b", shownPrompt(u))
+	scr := uv.NewScreenBuffer(120, 40)
+	u.dialog.Dialog(dialog.PermissionsID).Draw(scr, image.Rect(0, 0, 120, 40))
+	require.Contains(t, ansi.Strip(scr.Render()), "routine read")
 }
