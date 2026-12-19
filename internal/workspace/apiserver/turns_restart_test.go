@@ -50,3 +50,14 @@ func TestBusyListsATurnsDeferredCallsUntilItsResumeStarts(t *testing.T) {
 	tr.observe(agent.TurnEvent{SessionID: "s", TurnID: "e2.t1", Started: true, Resumes: "e1.t4"})
 	require.Equal(t, []api.SessionBusy{{SessionID: "s", TurnID: "e2.t1", Resumes: "e1.t4"}}, tr.busyStates())
 }
+
+func TestAQueuedItemDroppedAfterARestartKeepsTheDeferredCalls(t *testing.T) {
+	t.Parallel()
+	tr := newTestTurns()
+	tr.observe(agent.TurnEvent{SessionID: "s", TurnID: "e1.t4", Started: true})
+	tr.observe(agent.TurnEvent{SessionID: "s", TurnID: "e1.t4", Err: agent.ErrRestarting, DeferredToolCallIDs: []string{"tc1"}})
+
+	tr.observe(agent.TurnEvent{SessionID: "s", TurnID: "e1.t5", Dropped: true, Reason: "cancelled"})
+
+	require.Equal(t, []api.SessionBusy{{SessionID: "s", DeferredToolCallIDs: []string{"tc1"}}}, tr.busyStates())
+}
