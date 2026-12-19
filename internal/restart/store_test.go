@@ -75,6 +75,10 @@ func TestAttemptCountsEachResumeTry(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, n)
 	}
+	require.NoError(t, s.RefundAttempt(ctx, markers[0].ID))
+	n, err := s.Attempt(ctx, markers[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, 3, n, "a refunded try isn't counted")
 	require.NoError(t, s.DeleteMarker(ctx, markers[0].ID))
 	markers, err = s.Markers(ctx, "inst")
 	require.NoError(t, err)
@@ -94,6 +98,10 @@ func TestAttemptCarriedCountsEachRestoreTry(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, n)
 	}
+	require.NoError(t, s.RefundCarried(ctx, prompts[0].ID))
+	n, err := s.AttemptCarried(ctx, prompts[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, 3, n, "a refunded try isn't counted")
 }
 
 func TestHasCallMarker(t *testing.T) {

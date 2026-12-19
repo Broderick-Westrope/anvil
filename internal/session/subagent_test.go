@@ -55,6 +55,12 @@ func TestCreateSubagentAssignsATypedHandle(t *testing.T) {
 	require.Equal(t, created, got)
 
 	require.Equal(t, child.ID, got.SessionID)
+
+	got, err = svc.GetSubagent(t.Context(), child.ID)
+	require.NoError(t, err)
+	require.Equal(t, created, got)
+	_, err = svc.GetSubagent(t.Context(), parent.ID)
+	require.ErrorIs(t, err, sql.ErrNoRows, "a top-level session isn't a subagent")
 }
 
 func TestCreateSubagentLengthensACollidingHandle(t *testing.T) {
