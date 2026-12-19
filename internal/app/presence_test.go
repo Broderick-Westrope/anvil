@@ -332,6 +332,13 @@ func TestJobWaker_HerdrTabIsTheMostRecentlyFocusedViewers(t *testing.T) {
 		"a viewer with no tab gives none": {
 			steps: []presenceStep{{client: LocalClientID, p: Presence{Open: true}}},
 		},
+		"a viewer with no tab doesn't hide one with a tab": {
+			steps: []presenceStep{
+				{client: "a", p: Presence{Open: true}},
+				{client: "b", p: tab("tab-b")},
+			},
+			want: "tab-b",
+		},
 		"a viewer of another session gives none": {
 			steps: []presenceStep{{client: "a", session: siblingSession, p: tab("tab-a")}},
 		},

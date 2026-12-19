@@ -1,8 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -592,4 +595,53 @@ func TestAppHerdrPanesNameTheViewersPanes(t *testing.T) {
 	app := &App{}
 	app.SetClientPresence("web", topSession, Presence{Open: true, HerdrPane: "pane-1"})
 	require.Equal(t, []string{"pane-1"}, app.HerdrPanes())
+}
+
+// capturedLogs sends the default logger to a buffer until the test ends
+// and returns what it has logged so far. Its callers can't run in parallel.
+func capturedLogs(t *testing.T) func() string {
+	t.Helper()
+	var buf bytes.Buffer
+	var mu sync.Mutex
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.Write(p)
+	}), nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.String()
+	}
+}
+
+// Swaps the default logger, so not parallel.
+func TestJobWaker_LogsOnlyAWakeThatFailedUnexpectedly(t *testing.T) {
+	tests := map[string]struct {
+		err     error
+		wantLog bool
+	}{
+		"woke":                {},
+		"session busy":        {err: agent.ErrSessionBusy},
+		"another host":        {err: agent.ErrWrongHost},
+		"wake not allowed":    {err: agent.ErrWakeNotAllowed},
+		"cancelled":           {err: context.Canceled},
+		"anything else fails": {err: errors.New("provider down"), wantLog: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			logs := capturedLogs(t)
+			f := newWakerFixture(t)
+			f.waker.SetComposerState(topSession, true, false, false)
+			f.complete("J-top", topSession)
+			f.agent.setErr(tc.err)
+
+			tries, _ := f.checkNow(t, topSession)
+
+			require.Equal(t, 1, tries)
+			require.Equal(t, tc.wantLog, strings.Contains(logs(), "Failed to wake session"), logs())
+		})
+	}
 }

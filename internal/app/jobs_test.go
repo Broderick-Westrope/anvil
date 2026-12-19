@@ -536,6 +536,35 @@ type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
+type failingUnregister struct{ *db.Queries }
+
+func (failingUnregister) DeleteAnvilInstance(context.Context, string) error {
+	return errors.New("database is locked")
+}
+
+// Swaps the default logger, so not parallel.
+func TestJobLifecycle_WarnsOnlyWhenItCantUnregister(t *testing.T) {
+	const warning = "Failed to unregister Anvil instance"
+	tests := map[string]struct {
+		q    func(*db.Queries) db.Querier
+		want bool
+	}{
+		"unregistered":   {q: func(q *db.Queries) db.Querier { return q }},
+		"database fails": {q: func(q *db.Queries) db.Querier { return failingUnregister{q} }, want: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			logs := capturedLogs(t)
+			l := newTestJobLifecycle(t, tc.q(newTestJobQueries(t)))
+			require.NoError(t, l.Start(t.Context()))
+
+			l.Close(context.Background())
+
+			require.Equal(t, tc.want, strings.Contains(logs(), warning), logs())
+		})
+	}
+}
+
 // Swaps the default logger, so not parallel.
 func TestJobLifecycle_WarnsOnlyWhenAHeartbeatFails(t *testing.T) {
 	require.Empty(t, heartbeatWarnings(t, newTestJobQueries(t)), "healthy heartbeats say nothing")

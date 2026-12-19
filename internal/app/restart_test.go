@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -146,4 +148,42 @@ func TestTheFirstClientOpeningASessionRecoversItsStrandedWork(t *testing.T) {
 	require.Eventually(t, func() bool { return len(coord.got()) > 0 }, slowRunnerTimeout, time.Millisecond)
 	require.Never(t, func() bool { return len(coord.got()) > 1 }, 50*time.Millisecond, time.Millisecond)
 	require.Equal(t, []string{topSession}, coord.got())
+}
+
+type failingStranded struct{ agent.Coordinator }
+
+func (failingStranded) ResumeStrandedSession(context.Context, string) error {
+	return errors.New("database is locked")
+}
+
+// Swaps the default logger, so not parallel.
+func TestOpeningASessionWarnsWhenItsStrandedWorkCantBeRecovered(t *testing.T) {
+	logs := capturedLogs(t)
+	app := &App{AgentCoordinator: failingStranded{}, globalCtx: t.Context()}
+
+	app.SetClientPresence("web", topSession, Presence{Open: true})
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(logs(), "Failed to recover work a dead Anvil process left in the session")
+	}, 5*time.Second, time.Millisecond)
+}
+
+type abandonRecorder struct {
+	agent.Coordinator
+	why string
+}
+
+func (a *abandonRecorder) AbandonRestart(_ context.Context, why string) error {
+	a.why = why
+	return nil
+}
+
+func TestAbandonRestartTellsTheCoordinatorWhy(t *testing.T) {
+	t.Parallel()
+	require.NoError(t, (&App{}).AbandonRestart(t.Context(), "no coordinator"))
+
+	coord := &abandonRecorder{}
+	require.NoError(t, (&App{AgentCoordinator: coord}).AbandonRestart(t.Context(), "drain timed out"))
+
+	require.Equal(t, "drain timed out", coord.why)
 }

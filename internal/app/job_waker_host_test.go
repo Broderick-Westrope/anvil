@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
@@ -177,4 +179,25 @@ func TestJobWaker_HostMatchesASessionDirectoryThroughASymlink(t *testing.T) {
 
 	_, wakes := f.checkAllNow(t)
 	require.Equal(t, 1, wakes)
+}
+
+func TestJobWaker_OpeningASessionTheHostCouldWakeChecksItAgain(t *testing.T) {
+	t.Parallel()
+	f := newWakerFixture(t)
+	f.waker.enableHostWakes(hostDir, noChief)
+	f.agent.setErr(agent.ErrSessionBusy)
+	f.startLoop(t)
+	f.complete("J-top", topSession)
+	require.Eventually(t, func() bool {
+		tries, _ := f.agent.counts()
+		return tries > 0
+	}, 5*time.Second, 5*time.Millisecond)
+	require.True(t, f.waker.wait(t.Context()))
+	_, wakes := f.agent.counts()
+	require.Zero(t, wakes)
+
+	f.agent.setErr(nil)
+	f.waker.SetClientPresence("window", topSession, Presence{Open: true})
+
+	f.requireWakes(t, 1)
 }

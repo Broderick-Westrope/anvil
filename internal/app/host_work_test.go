@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -31,16 +32,18 @@ func (c workingCoordinator) ClaimedSessions() []string { return c.claims }
 
 type chiefSessions struct {
 	session.Service
-	leads     []session.ChiefLead
-	questions []session.LeadQuestion
+	leads        []session.ChiefLead
+	questions    []session.LeadQuestion
+	leadsErr     error
+	questionsErr error
 }
 
 func (s chiefSessions) ChiefLeads(context.Context, string, bool) ([]session.ChiefLead, error) {
-	return s.leads, nil
+	return s.leads, s.leadsErr
 }
 
 func (s chiefSessions) ListOpenQuestions(context.Context, string) ([]session.LeadQuestion, error) {
-	return s.questions, nil
+	return s.questions, s.questionsErr
 }
 
 func quietHost(t *testing.T) (*App, *wakerFixture) {
@@ -108,6 +111,19 @@ func TestEachKindOfWorkKeepsAHostUp(t *testing.T) {
 		"an open question in the chief host": func(_ *testing.T, app *App, f *wakerFixture) {
 			f.waker.enableHostWakes(hostDir, func() string { return topSession })
 			app.Sessions = chiefSessions{questions: []session.LeadQuestion{{ID: 1}}}
+		},
+		"chief leads it can't read": func(_ *testing.T, app *App, f *wakerFixture) {
+			f.waker.enableHostWakes(hostDir, func() string { return topSession })
+			app.Sessions = chiefSessions{leadsErr: errors.New("database is locked")}
+		},
+		"chief questions it can't read": func(_ *testing.T, app *App, f *wakerFixture) {
+			f.waker.enableHostWakes(hostDir, func() string { return topSession })
+			app.Sessions = chiefSessions{questionsErr: errors.New("database is locked")}
+		},
+		"a waking event after one the host skips": func(_ *testing.T, _ *App, f *wakerFixture) {
+			f.waker.enabled.Store(false)
+			f.complete("J-elsewhere", elsewhereSession)
+			f.complete("J-top", topSession)
 		},
 	}
 	for name, setup := range tests {
@@ -208,4 +224,56 @@ func TestAWakingEventTheAgentWontWakeForDoesNotKeepAHostUp(t *testing.T) {
 	f.complete("J-top", topSession)
 
 	require.False(t, app.hasWork(t.Context(), shell.NewBackgroundShellManager()), "a cancelled or capped session's notice waits for its user")
+}
+
+func TestAQuietChiefHostHasNoWork(t *testing.T) {
+	t.Parallel()
+	app, f := quietHost(t)
+	f.waker.enableHostWakes(hostDir, func() string { return topSession })
+
+	require.False(t, app.hasWork(t.Context(), shell.NewBackgroundShellManager()))
+}
+
+func TestAWakingEventNothingWouldWakeForDoesNotKeepAHostUp(t *testing.T) {
+	t.Parallel()
+	tests := map[string]func(f *wakerFixture){
+		"no agent to wake": func(f *wakerFixture) {
+			f.waker.setAgent(nil)
+			f.complete("J-top", topSession)
+		},
+		"a subagent's event": func(f *wakerFixture) {
+			f.complete("J-child", childSession)
+		},
+	}
+	for name, setup := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			app, f := quietHost(t)
+			f.waker.enabled.Store(false)
+			setup(f)
+
+			require.False(t, app.hasWork(t.Context(), shell.NewBackgroundShellManager()))
+		})
+	}
+}
+
+type rootLookup struct {
+	session.Service
+	sessions fakeSessions
+}
+
+func (r rootLookup) Get(ctx context.Context, id string) (session.Session, error) {
+	return r.sessions.Get(ctx, id)
+}
+
+func TestSessionRootFindsTheTopOfASessionsTree(t *testing.T) {
+	t.Parallel()
+	app := &App{Sessions: rootLookup{sessions: fakeSessions{
+		topSession:   {ID: topSession},
+		childSession: {ID: childSession, ParentSessionID: topSession},
+	}}}
+
+	require.Equal(t, topSession, app.SessionRoot(t.Context(), childSession))
+	require.Equal(t, topSession, app.SessionRoot(t.Context(), topSession))
+	require.Empty(t, app.SessionRoot(t.Context(), "unknown"), "a session it can't read has no root")
 }

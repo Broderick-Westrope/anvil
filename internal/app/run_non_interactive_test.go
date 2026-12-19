@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"charm.land/fantasy"
@@ -299,4 +300,29 @@ func TestRunNonInteractive_GivesUpOnASessionThatStaysHeld(t *testing.T) {
 	f.app.runWait = runWait{retry: time.Millisecond, limit: 20 * time.Millisecond}
 
 	require.ErrorIs(t, f.run(t.Context()), agent.ErrWrongHost)
+}
+
+type heldCoordinator struct {
+	agent.Coordinator
+	runs int
+}
+
+func (c *heldCoordinator) Run(context.Context, string, string, ...message.Attachment) (*fantasy.AgentResult, error) {
+	c.runs++
+	return nil, &agent.WrongHostError{PID: 4242}
+}
+
+func TestRunWhenFreeRetriesEverySecondForThirtySeconds(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		coord := &heldCoordinator{}
+		app := &App{AgentCoordinator: coord}
+		start := time.Now()
+
+		_, err := app.runWhenFree(t.Context(), "sess", "prompt")
+
+		require.ErrorIs(t, err, agent.ErrWrongHost)
+		require.Equal(t, 30*time.Second, time.Since(start))
+		require.Equal(t, 31, coord.runs)
+	})
 }
