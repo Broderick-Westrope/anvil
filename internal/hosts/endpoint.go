@@ -25,6 +25,11 @@ func WriteEndpoint(runDir string, ep api.Endpoint) error {
 	if err != nil {
 		return fmt.Errorf("encode endpoint: %w", err)
 	}
+	// The chief host's lock lives outside runDir, so a chief host started
+	// directly on a fresh data dir may be the first to need it.
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		return fmt.Errorf("write endpoint: %w", err)
+	}
 	tmp, err := os.CreateTemp(runDir, ep.Key+".*.tmp")
 	if err != nil {
 		return fmt.Errorf("write endpoint: %w", err)

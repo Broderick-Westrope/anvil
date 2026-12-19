@@ -139,3 +139,14 @@ func TestAPlainClientInTheChiefsDirectoryStartsItsOwnHost(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, key, ep.Key)
 }
+
+func TestAChiefEndpointCreatesTheRunDirectory(t *testing.T) {
+	t.Parallel()
+	runDir := filepath.Join(t.TempDir(), "run")
+
+	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: hosts.ChiefKey, Socket: "/chief.sock", State: api.HostReady}))
+
+	got, err := hosts.ReadEndpoint(runDir, hosts.ChiefKey)
+	require.NoError(t, err)
+	require.Equal(t, "/chief.sock", got.Socket)
+}
