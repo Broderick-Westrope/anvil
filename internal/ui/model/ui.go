@@ -2065,6 +2065,8 @@ func (m *UI) updateSessionMessageToChat(c *Chat, msg message.Message) tea.Cmd {
 	}
 
 	c.AppendMessages(items...)
+	// The message's text or finish may have moved its turn's fold.
+	c.Refold()
 	// Only auto-scroll if this chat is currently visible.
 	if c == m.activeChat() && c.Follow() {
 		c.ScrollToBottomAndSelectLast()

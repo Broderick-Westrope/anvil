@@ -438,6 +438,9 @@ func (m *Chat) SetMessages(msgs ...chat.MessageItem) {
 
 // AppendMessages appends a new message item to the chat list.
 func (m *Chat) AppendMessages(msgs ...chat.MessageItem) {
+	if len(msgs) == 0 {
+		return
+	}
 	from := len(m.items)
 	m.items = append(m.items, msgs...)
 	m.reindexFrom(from)
