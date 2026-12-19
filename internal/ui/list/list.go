@@ -240,6 +240,46 @@ func (l *List) ItemTopAboveView(idx int) bool {
 // is cheaper to read than Offset.
 func (l *List) ScrollPosition() (idx, line int) { return l.offsetIdx, l.offsetLine }
 
+// SetScrollPosition makes the item at idx the first visible one with line
+// of its lines scrolled above the view, as ScrollPosition reports it. A
+// negative line leaves that many rows above the item instead, so the item
+// starts on row -line. The position is clamped to the list and to its
+// bottom.
+func (l *List) SetScrollPosition(idx, line int) {
+	if len(l.items) == 0 {
+		l.offsetIdx, l.offsetLine = 0, 0
+		return
+	}
+	gap := max(l.gap, 0)
+	idx = max(0, min(idx, len(l.items)-1))
+	for line < 0 && idx > 0 {
+		idx--
+		line += l.getItem(idx).height + gap
+	}
+	l.offsetIdx = idx
+	// The view may start in the gap after the item.
+	l.offsetLine = max(0, min(line, l.getItem(idx).height+gap-1))
+	lastIdx, lastLine, _ := l.lastOffsetItem()
+	if l.offsetIdx > lastIdx || (l.offsetIdx == lastIdx && l.offsetLine > lastLine) {
+		l.offsetIdx, l.offsetLine = lastIdx, lastLine
+	}
+}
+
+// ItemRow is the view row the first line of the item at idx is on: negative
+// when it starts above the view, and the view's height or more when it
+// starts below it.
+func (l *List) ItemRow(idx int) int {
+	gap := max(l.gap, 0)
+	row := -l.offsetLine
+	for i := l.offsetIdx; i < idx && i < len(l.items); i++ {
+		row += l.getItem(i).height + gap
+	}
+	for i := l.offsetIdx - 1; i >= idx && i >= 0; i-- {
+		row -= l.getItem(i).height + gap
+	}
+	return row
+}
+
 // Offset returns the current scroll offset in lines from the top.
 func (l *List) Offset() int {
 	offset := 0
