@@ -107,7 +107,7 @@ func (a *sessionAgent) stopForRestart(ctx context.Context, t *turn) error {
 	if t.assistant != nil {
 		m.AssistantMessageID = t.assistant.ID
 	}
-	if owner, ok := ctx.Value(ownerKey{}).(*submissionOwner); ok && owner != nil {
+	if owner, ok := ctx.Value(ownerKey{}).(*submissionOwner); ok {
 		m.TurnID = owner.turnID
 		m.UserTurn = owner.userTurn
 		m.Unwatched = owner.unwatched
