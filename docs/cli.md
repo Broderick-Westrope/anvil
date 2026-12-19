@@ -18,7 +18,7 @@ TUI's own process instead.
 | `--chief` | Run the chief of staff, in the chief session and its working directory. The chief runs in one process across every Anvil instance, the chief host, and every `--chief` window attaches to it; when an older standalone `--chief` window holds the chief instead, `--chief` exits naming it (pid, start time, directory, Herdr pane). With `--cwd`, it moves the chief session to that directory, such as when its own was deleted. It refuses `--continue` and any `--session` but the chief's |
 | `--fresh` | With `--chief`, start a new chief session; refused while the old one has unclosed leads, or while the chief host runs (stop it with `anvil hosts stop chief`) |
 | `--standalone` | Run the agent in this process instead of in the directory's host, as every window did before hosts. `ANVIL_STANDALONE=1` does the same |
-| `-y, --yolo[=level]` | Start in yolo mode: `--yolo` is standard, `--yolo=full` skips every check, `--yolo=false` overrides a config default. Modes belong to the host, so this sets the level for every window on it. See [Yolo mode](./permissions.md#yolo-mode). |
+| `-y, --yolo[=level]` | Start in yolo mode: `--yolo` is standard, `--yolo=full` skips every check, `--yolo=false` overrides a config default. Modes belong to the host, so this sets the level for every window on it, and it lasts while windows are attached: once none is, the host returns to its own level. See [Yolo mode](./permissions.md#yolo-mode). |
 
 These work on every command:
 

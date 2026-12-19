@@ -87,7 +87,7 @@ chief session's directory.`,
 		if !ok {
 			return errors.New("anvil serve needs an in-process workspace")
 		}
-		if err := applyBouncerFlag(cmd, appWs); err != nil {
+		if err := applyBouncerFlag(cmd, "bouncer", appWs); err != nil {
 			return err
 		}
 		a := appWs.App()
@@ -104,6 +104,10 @@ chief session's directory.`,
 			listening.SetState(s)
 		})
 		srv := apiserver.New(ctx, appWs, version.BuildID())
+		modes, err := hostModesFor(cmd, appWs, srv.Clients)
+		if err != nil {
+			return err
+		}
 		l, err := hostOpen{
 			recover: func(ctx context.Context) { resumeHost(ctx, a, claim.dir, passed.InstanceID != "") },
 			wake: func() {
@@ -140,6 +144,11 @@ chief session's directory.`,
 			w.Checks = checks.C
 			w.Run(ctx)
 		}()
+		go func() {
+			ticker := time.NewTicker(hostModesTick)
+			defer ticker.Stop()
+			modes.watch(ctx, ticker.C)
+		}()
 		watched := make(chan hosts.StopReason, 1)
 		go func() {
 			ticker := time.NewTicker(hosts.WatchInterval)
@@ -159,7 +168,7 @@ chief session's directory.`,
 				return hostExec{
 					buildID:    version.FileBuildID,
 					instanceID: a.InstanceID(),
-					args:       hostRestartArgs(cmd, claim, appWs.PermissionYoloLevel(), hostBouncerMode(appWs)),
+					args:       append(hostRestartArgs(cmd, claim, modes.yolo, modes.bouncer), modes.windowArgs()...),
 					keep:       a.KeepInstance,
 					closeServe: l.StopServing,
 					shutdown:   cleanup,
@@ -315,12 +324,16 @@ func init() {
 	_ = serveCmd.Flags().MarkHidden("check")
 	serveCmd.Flags().String("bouncer", "", "The bouncer mode a restarting host carries into its replacement")
 	_ = serveCmd.Flags().MarkHidden("bouncer")
+	serveCmd.Flags().String("window-yolo", "", "The yolo level the attached windows set, which a restarting host carries until they leave")
+	_ = serveCmd.Flags().MarkHidden("window-yolo")
+	serveCmd.Flags().String("window-bouncer", "", "The bouncer mode the attached windows set, which a restarting host carries until they leave")
+	_ = serveCmd.Flags().MarkHidden("window-bouncer")
 	serveCmd.Flags().StringP("yolo", "y", "", "Permission bypass level for the host: --yolo (standard), --yolo=full, or --yolo=false; overrides the yolo config default")
 	serveCmd.Flags().Lookup("yolo").NoOptDefVal = "true"
 }
 
-func applyBouncerFlag(cmd *cobra.Command, perms handoffPermissions) error {
-	mode, _ := cmd.Flags().GetString("bouncer")
+func applyBouncerFlag(cmd *cobra.Command, flag string, perms handoffPermissions) error {
+	mode, _ := cmd.Flags().GetString(flag)
 	if mode == "" || !perms.PermissionBouncerConfigured() {
 		return nil
 	}
@@ -330,13 +343,6 @@ func applyBouncerFlag(cmd *cobra.Command, perms handoffPermissions) error {
 		return nil
 	}
 	return fmt.Errorf("unknown bouncer mode %q", mode)
-}
-
-func hostBouncerMode(ws *workspace.AppWorkspace) permission.BouncerMode {
-	if !ws.PermissionBouncerConfigured() {
-		return ""
-	}
-	return ws.PermissionBouncerMode()
 }
 
 type hostEvents struct {

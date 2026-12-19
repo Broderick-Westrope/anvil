@@ -32,6 +32,8 @@ func newServeTestCommand(t *testing.T, globalData string, args ...string) *cobra
 	c.Flags().String("herdr-pane", "", "")
 	c.Flags().Bool("check", false, "")
 	c.Flags().String("bouncer", "", "")
+	c.Flags().String("window-yolo", "", "")
+	c.Flags().String("window-bouncer", "", "")
 	require.NoError(t, c.ParseFlags(args))
 	c.SetContext(t.Context())
 	return c
@@ -282,7 +284,7 @@ func TestAHostStartsInTheBouncerModeItWasRestartedIn(t *testing.T) {
 			require.NoError(t, c.Flags().Set("bouncer", tc.flag))
 			perms := &bouncerPerms{configured: tc.configured}
 
-			err := applyBouncerFlag(c, perms)
+			err := applyBouncerFlag(c, "bouncer", perms)
 
 			if tc.err != "" {
 				require.ErrorContains(t, err, tc.err)
