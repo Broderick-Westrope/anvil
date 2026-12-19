@@ -261,3 +261,124 @@ func TestAPromptRaisedWhileTheAudienceIsRecomputedStaysOpen(t *testing.T) {
 
 	require.True(t, open)
 }
+
+func TestPermissionGetReturnsTheWaitingPromptAsItLastChanged(t *testing.T) {
+	h := start(t, false)
+	gui := h.client("gui")
+	events := stream(t, gui, []string{api.ScopeGlobal}, "")
+	var got *api.PermissionRequest
+	_, err := gui.Call(t.Context(), "permission.get", nil, &got)
+	require.NoError(t, err)
+	require.Nil(t, got, "nothing waits yet")
+
+	promptIn(h, "s-prompt", "call-1")
+	opened := nextPrompt(t, events)
+	apiserver.RecordPermissionUpdate(h.s, permission.PermissionRequest{
+		ID: opened.ID, SessionID: opened.SessionID, ToolCallID: opened.ToolCallID, ToolName: opened.ToolName,
+		Input: opened.Input, BouncerNote: "reviewed: looks safe",
+	})
+	nextPrompt(t, events)
+
+	_, err = gui.Call(t.Context(), "permission.get", nil, &got)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, opened.ID, got.ID)
+	require.Equal(t, "reviewed: looks safe", got.BouncerNote)
+}
+
+func TestAPromptOpensOrderedAndIsReaddressedAsState(t *testing.T) {
+	h := start(t, false)
+	a, b := h.client("a"), h.client("b")
+	view(t, a, "s-prompt", true)
+	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
+	promptIn(h, "s-prompt", "call-1")
+	opened := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventPermissionRequested })
+	require.Equal(t, api.ClassOrdered, opened[len(opened)-1].Class)
+
+	view(t, b, "s-prompt", true)
+	got := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventPermissionReviewed })
+	readdressed := got[len(got)-1]
+	require.Equal(t, api.ClassState, readdressed.Class)
+	var p api.PermissionRequest
+	require.NoError(t, json.Unmarshal(readdressed.Data, &p))
+	require.Equal(t, api.Audience{ClientIDs: []string{"a", "b"}}, p.Audience, "a second viewer joins the audience")
+}
+
+func TestAPresenceChangeReaddressesOnlyThePromptsWhoseAudienceChanged(t *testing.T) {
+	h := start(t, false)
+	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
+	promptIn(h, "s-a", "call-a")
+	nextPrompt(t, events)
+	promptIn(h, "s-b", "call-b")
+	second := nextPrompt(t, events)
+
+	view(t, h.client("a"), "s-b", true)
+
+	readdressed := nextPrompt(t, events)
+	require.Equal(t, second.ID, readdressed.ID, "the prompt nobody started viewing keeps its audience")
+	require.Equal(t, api.Audience{ClientIDs: []string{"a"}}, readdressed.Audience)
+}
+
+func TestAnsweringAPromptStopsOnlyItsCountdown(t *testing.T) {
+	h := start(t, false)
+	timers := usePromptTimers(h.s)
+	gui := h.client("gui")
+	events := stream(t, gui, []string{api.ScopeGlobal}, "")
+	promptIn(h, "s-a", "call-a")
+	first := nextPrompt(t, events)
+	promptIn(h, "s-b", "call-b")
+	nextPrompt(t, events)
+	require.Len(t, timers.running(), 2)
+
+	_, err := gui.Call(t.Context(), "permission.answer", map[string]any{"id": first.ID, "decision": "deny"}, nil)
+	require.NoError(t, err)
+	until(t, events, func(ev api.Event) bool { return ev.Type == api.EventPermissionResolved })
+
+	running := timers.running()
+	require.Len(t, running, 1, "the answered prompt stops counting down")
+	running[0].f()
+	require.Equal(t, "s-b", nextNotification(t, events).SessionID, "the prompt still waiting keeps counting down")
+}
+
+func TestAnUnviewedPromptNotifiesWithItsSessionsTitle(t *testing.T) {
+	h := start(t, false)
+	timers := usePromptTimers(h.s)
+	sess, err := h.f.Sessions.Create(h.f.Context, "Fix the build", "/tmp")
+	require.NoError(t, err)
+	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
+	promptIn(h, sess.ID, "call-1")
+	nextPrompt(t, events)
+
+	timers.running()[0].f()
+
+	require.Equal(t, "Fix the build", nextNotification(t, events).SessionTitle)
+}
+
+func TestAPromptNotifiesOnceAndNotAfterAViewerArrives(t *testing.T) {
+	tests := map[string]func(t *testing.T, h *harness, events <-chan api.Event, timer *promptTimer){
+		"fired twice": func(t *testing.T, _ *harness, events <-chan api.Event, timer *promptTimer) {
+			timer.f()
+			require.Equal(t, "s-prompt", nextNotification(t, events).SessionID)
+			timer.f()
+		},
+		"fired after a viewer arrived": func(t *testing.T, h *harness, events <-chan api.Event, timer *promptTimer) {
+			view(t, h.client("a"), "s-prompt", true)
+			nextPrompt(t, events)
+			timer.f()
+		},
+	}
+	for name, fire := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := start(t, false)
+			timers := usePromptTimers(h.s)
+			events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
+			promptIn(h, "s-prompt", "call-1")
+			nextPrompt(t, events)
+
+			fire(t, h, events, timers.running()[0])
+			apiserver.RecordNotification(h.s, notify.Notification{SessionID: "sentinel", Type: notify.TypeAgentFinished})
+
+			require.Equal(t, "sentinel", nextNotification(t, events).SessionID, "the prompt mustn't notify again")
+		})
+	}
+}

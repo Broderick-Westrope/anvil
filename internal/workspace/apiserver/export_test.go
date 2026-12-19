@@ -80,6 +80,12 @@ func RecordNotification(s *Server, n notify.Notification) {
 	s.rec.notification(pubsub.Event[notify.Notification]{Type: pubsub.CreatedEvent, Payload: n})
 }
 
+// RecordPermissionUpdate records an update to an open prompt, as the
+// permission service publishes when a review of it finishes.
+func RecordPermissionUpdate(s *Server, req permission.PermissionRequest) {
+	s.rec.permission(pubsub.Event[permission.PermissionRequest]{Type: pubsub.UpdatedEvent, Payload: req})
+}
+
 func ReadUpdateAvailableWith(s *Server, read func() (app.UpdateAvailableMsg, bool)) {
 	s.updateAvailable.Store(&read)
 }
