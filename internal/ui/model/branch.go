@@ -49,11 +49,11 @@ func (m *Chat) branchViewport() branchViewport {
 }
 
 func (m *Chat) restoreBranchViewport(s branchViewport) {
-	index := s.selectedIndex
 	if i, ok := m.idInxMap[s.selectedID]; ok {
-		index = i
+		m.SetSelected(i)
+	} else {
+		m.selectListIndex(s.selectedIndex)
 	}
-	m.SetSelected(index)
 	m.list.ScrollToTop()
 	m.list.ScrollBy(s.offset)
 	m.follow = s.follow

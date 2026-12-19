@@ -119,6 +119,11 @@ func FoldTurns(items []MessageItem) []TurnFold {
 // foldTurn is the fold of the turn items[start:end], or false when it has
 // nothing to fold.
 func foldTurn(items []MessageItem, start, end int) (TurnFold, bool) {
+	// Items before the chat's first message, as in a drill-in that starts
+	// mid-session, aren't a run.
+	if role := roleOf(items[start]); role != turnRoleHuman && role != turnRoleInjected {
+		return TurnFold{}, false
+	}
 	reply := -1
 	var replyID string
 	for j := end - 1; j > start+1; j-- {

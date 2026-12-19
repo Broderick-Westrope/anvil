@@ -180,6 +180,11 @@ func TestFoldTurns(t *testing.T) {
 				{key: "u2", start: 4, end: 7, reply: 6, rEnd: 7, footer: -1},
 			},
 		},
+		"items before the first message don't fold": {
+			items: func(b *turnBuilder) []MessageItem {
+				return []MessageItem{b.assistant("a0", "Earlier", message.FinishReasonToolUse), b.bash("t1"), b.assistant("a1", "Later", "")}
+			},
+		},
 		"a compaction is never the reply": {
 			items: func(b *turnBuilder) []MessageItem {
 				return []MessageItem{b.user("u1"), b.bash("t1"), b.compaction("c1"), b.bash("t2")}
