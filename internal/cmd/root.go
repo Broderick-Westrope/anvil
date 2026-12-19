@@ -211,49 +211,33 @@ anvil --chief --cwd /path/to/dir
 		defer win.close()
 		restoreStartupHandoff(sessionID, ws, model, nil)
 
-		appWs, _ := ws.(*workspace.AppWorkspace)
 		finalModel, err := win.run(cmd.Context(), model, func(program *tea.Program) {
 			go ws.Subscribe(program)
-			if appWs != nil {
-				appWs.App().EnableJobWake()
-				if passed.InstanceID != "" {
-					go resumeAfterReload(cmd.Context(), appWs.App())
-				}
+			ws.App().EnableJobWake()
+			if startFrom(passed).resume {
+				go resumeAfterReload(cmd.Context(), ws.App())
 			}
 		})
 		model.CloseComposerState()
-		if err != nil {
-			return err
-		}
-		cleanExit := win.exitedCleanly(cmd.Context())
-		finalUI, ok := finalModel.(*ui.UI)
-		if !ok {
-			return nil
-		}
-		if req := finalUI.ReloadRequest(); req != nil && cleanExit {
+		return finishWindow(cmd.OutOrStdout(), win.exit(cmd.Context(), finalModel, err), chief.chief, func(req *ui.ReloadRequest) error {
 			debug, _ := cmd.Flags().GetBool("debug")
-			deps := reloadDeps{
-				out:          cmd.OutOrStdout(),
-				tracker:      win.tracker,
-				cleanup:      func() { win.herdr.Close(); cleanup() },
-				releaseChief: releaseChief,
-				passChief:    passChief,
-				exec:         execAnvil,
-				workDir:      ws.WorkingDir(),
-				dataDir:      absDataDir(cmd),
-				debug:        debug,
-				chief:        chief.chief,
-				now:          time.Now,
-			}
-			if appWs != nil {
-				deps.instanceID = appWs.App().InstanceID()
-				deps.keepInstance = appWs.App().KeepInstance
-			}
-			deps.stayStandalone = hostsEnabled(false, exe)
-			return finishReload(req, deps)
-		}
-		printResumeHint(cmd.OutOrStdout(), finalUI.SessionID(), finalUI.SessionTitle(), chief.chief, time.Now())
-		return nil
+			return finishReload(req, reloadDeps{
+				out:            cmd.OutOrStdout(),
+				tracker:        win.tracker,
+				cleanup:        func() { win.herdr.Close(); cleanup() },
+				releaseChief:   releaseChief,
+				passChief:      passChief,
+				instanceID:     ws.App().InstanceID(),
+				keepInstance:   ws.App().KeepInstance,
+				stayStandalone: hostsEnabled(false, exe),
+				exec:           execAnvil,
+				workDir:        ws.WorkingDir(),
+				dataDir:        absDataDir(cmd),
+				debug:          debug,
+				chief:          chief.chief,
+				now:            time.Now,
+			})
+		}, time.Now())
 	},
 }
 
@@ -322,7 +306,7 @@ func supportsProgressBar() bool {
 
 // setupWorkspaceWithProgressBar wraps setupWorkspace with an optional
 // terminal progress bar shown during initialization.
-func setupWorkspaceWithProgressBar(cmd *cobra.Command, chiefSessionID string) (workspace.Workspace, func(), error) {
+func setupWorkspaceWithProgressBar(cmd *cobra.Command, chiefSessionID string) (*workspace.AppWorkspace, func(), error) {
 	showProgress := supportsProgressBar()
 	if showProgress {
 		_, _ = fmt.Fprintf(os.Stderr, ansi.SetIndeterminateProgressBar)
@@ -361,7 +345,7 @@ type localSetup struct {
 	dirCheck       func() error
 }
 
-func setupLocalWorkspace(cmd *cobra.Command, setup localSetup) (workspace.Workspace, func(), error) {
+func setupLocalWorkspace(cmd *cobra.Command, setup localSetup) (*workspace.AppWorkspace, func(), error) {
 	debug, _ := cmd.Flags().GetBool("debug")
 	dataDir, _ := cmd.Flags().GetString("data-dir")
 	ctx := cmd.Context()

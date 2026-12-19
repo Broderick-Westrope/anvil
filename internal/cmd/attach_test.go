@@ -14,14 +14,17 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 	ui "github.com/Broderick-Westrope/anvil/internal/ui/model"
+	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiclient"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/remote"
@@ -334,6 +337,31 @@ func TestAChiefClientOpensTheChiefSessionItsHostHolds(t *testing.T) {
 			err = runChiefHostClient(cmd, chiefFlags{chief: true})
 
 			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+func TestAnAttachedWindowWarnsOfAHostFromAnotherEnvironment(t *testing.T) {
+	t.Parallel()
+	environ := []string{"PATH=/usr/bin"}
+	tests := map[string]struct {
+		digest string
+		want   []tea.Msg
+	}{
+		"the same environment":      {digest: hosts.EnvDigest(environ)},
+		"an unrecorded environment": {},
+		"another environment": {
+			digest: hosts.EnvDigest([]string{"PATH=/nix/bin"}),
+			want: []tea.Msg{util.InfoMsg{
+				Type: util.InfoTypeWarn, Msg: hosts.EnvWarning(api.Endpoint{EnvDigest: "other"}, environ), TTL: connectionNoticeTTL,
+			}},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			require.Equal(t, tc.want, connectionNotices(api.Endpoint{EnvDigest: tc.digest}, environ))
 		})
 	}
 }

@@ -22,7 +22,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/version"
-	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/spf13/cobra"
 )
@@ -80,14 +79,10 @@ chief session's directory.`,
 		}
 		cleanup = sync.OnceFunc(cleanup)
 		defer cleanup()
-		appWs, ok := ws.(*workspace.AppWorkspace)
-		if !ok {
-			return errors.New("anvil serve needs an in-process workspace")
-		}
-		if err := applyBouncerFlag(cmd, "bouncer", appWs); err != nil {
+		if err := applyBouncerFlag(cmd, "bouncer", ws); err != nil {
 			return err
 		}
-		a := appWs.App()
+		a := ws.App()
 
 		ctx, cancel := context.WithCancel(cmd.Context())
 		defer cancel()
@@ -100,8 +95,8 @@ chief session's directory.`,
 			<-listened
 			listening.SetState(s)
 		})
-		srv := apiserver.New(ctx, appWs, version.BuildID())
-		modes, err := hostModesFor(cmd, appWs, srv.Clients)
+		srv := apiserver.New(ctx, ws, version.BuildID())
+		modes, err := hostModesFor(cmd, ws, srv.Clients)
 		if err != nil {
 			return err
 		}

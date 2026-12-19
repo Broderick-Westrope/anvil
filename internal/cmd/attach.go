@@ -98,27 +98,27 @@ func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 	defer win.close()
 	restoreStartupHandoff(sessionID, ws, model, submitParkedToHost(ctx, client, ws.ActiveSkillByName))
 
-	envWarning := hosts.EnvWarning(ep, os.Environ())
+	notices := connectionNotices(ep, os.Environ())
 	finalModel, err := win.run(ctx, model, func(program *tea.Program) {
 		go func() { _ = ws.Stream(ctx, hostNotices(program.Send)) }()
-		if envWarning != "" {
-			go program.Send(util.InfoMsg{Type: util.InfoTypeWarn, Msg: envWarning, TTL: connectionNoticeTTL})
+		for _, notice := range notices {
+			go program.Send(notice)
 		}
 	})
-	if err != nil {
-		return err
-	}
-	cleanExit := win.exitedCleanly(ctx)
-	finalUI, ok := finalModel.(*ui.UI)
-	if !ok {
+	exit := win.exit(ctx, finalModel, err)
+	return finishWindow(cmd.OutOrStdout(), exit, slices.Contains(ep.ChiefSessionIDs, exit.sessionID), func(req *ui.ReloadRequest) error {
+		return reloadAttached(cmd, req, win, ws.WorkingDir(), run)
+	}, time.Now())
+}
+
+// connectionNotices are the notices an attached window opens with: a host
+// started from another shell environment says so.
+func connectionNotices(ep api.Endpoint, environ []string) []tea.Msg {
+	warning := hosts.EnvWarning(ep, environ)
+	if warning == "" {
 		return nil
 	}
-	if req := finalUI.ReloadRequest(); req != nil && cleanExit {
-		return reloadAttached(cmd, req, win, ws.WorkingDir(), run)
-	}
-	chief := slices.Contains(ep.ChiefSessionIDs, finalUI.SessionID())
-	printResumeHint(cmd.OutOrStdout(), finalUI.SessionID(), finalUI.SessionTitle(), chief, time.Now())
-	return nil
+	return []tea.Msg{util.InfoMsg{Type: util.InfoTypeWarn, Msg: warning, TTL: connectionNoticeTTL}}
 }
 
 func reloadAttached(cmd *cobra.Command, req *ui.ReloadRequest, win *window, workDir string, run attachedRun) error {
