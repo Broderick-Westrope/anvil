@@ -169,7 +169,6 @@ dependencies = [
 name = "anvil-gui"
 version = "0.0.1"
 dependencies = [
- "libc",
  "rune",
  "serde",
  "serde_json",
