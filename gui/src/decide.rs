@@ -210,8 +210,12 @@ impl State {
     }
 
     /// The window's keys. With a text field focused only `esc` and `⌘↵` act; the field keeps the
-    /// rest.
+    /// rest. A held key repeats only to move the cursor, so holding `y` answers one row, not every
+    /// row it lands on.
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if tx.key_repeat() && !repeatable(&ev.key) {
+            return false;
+        }
         if ev.key == Key::Escape && self.cost_open {
             self.cost_open = false;
             return true;
@@ -252,5 +256,14 @@ impl State {
             _ => return false,
         }
         true
+    }
+}
+
+/// Whether a key acts again while held: only cursor moves do.
+pub fn repeatable(key: &Key) -> bool {
+    match key {
+        Key::Up | Key::Down => true,
+        Key::Text(typed) => typed == "j" || typed == "k",
+        _ => false,
     }
 }

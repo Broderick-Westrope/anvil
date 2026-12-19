@@ -6,7 +6,7 @@
 pub mod actions;
 pub mod api;
 pub mod app;
-mod decide;
+pub mod decide;
 pub mod discovery;
 pub mod fixture;
 pub mod live;

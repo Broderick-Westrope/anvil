@@ -572,6 +572,26 @@ mod tests {
     }
 
     #[test]
+    fn a_held_key_repeats_only_to_move_the_cursor() {
+        let mut rt = runtime(Some(Target::Permission("perm-1".into())));
+        rt.key(KeyEvent { key: Key::Text("y".into()), mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+        for _ in 0..3 {
+            rt.repeat_key(KeyEvent { key: Key::Text("y".into()), mods: Mods::default() });
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.actions.pending().len(), 1, "one answer, not one per row");
+        assert_eq!(rt.state.selected, Some(Target::Permission("perm-3".into())));
+        rt.repeat_key(KeyEvent { key: Key::Text("k".into()), mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-decay".into())), "k repeats");
+        assert!(crate::decide::repeatable(&Key::Down) && crate::decide::repeatable(&Key::Text("k".into())));
+        for key in [Key::Text("y".into()), Key::Text("x".into()), Key::Text("z".into()), Key::Text("n".into()), Key::Escape, Key::Enter] {
+            assert!(!crate::decide::repeatable(&key), "{key:?}");
+        }
+    }
+
+    #[test]
     fn n_says_when_nothing_else_needs_you() {
         let mut rt = runtime(None);
         rt.state.model = Model::default();
