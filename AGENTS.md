@@ -47,7 +47,7 @@
 
 ## Merge gates
 
-- `main` requires `build` and `lint` on Ubuntu, macOS and Windows, `mutation` and `govulncheck`. Never bypass a failing check, merge with `--admin`, or change the ruleset to get a PR in.
+- `main` requires `build` and `lint` on Ubuntu, macOS and Windows, `mutation`, `govulncheck` and `gui`. Never bypass a failing check, merge with `--admin`, or change the ruleset to get a PR in.
 - `scripts/ci-code-changed.sh` lets Markdown-only PRs skip the checks, and splits Go from `gui/` so each side's PRs skip the other's jobs; if something starts embedding or testing root, `plans/` or `docs/` Markdown, or Go starts reading `gui/`, narrow it in the same PR.
 - Fix a failing `mutation` check by adding or tightening tests until each listed mutant makes a test fail, never by weakening the code or config.
 - Mutants on package-level `const` declarations and `switch` case expressions are judged like any other, so pin those values with a test. CI doesn't mutate files the Linux runner doesn't build (`_darwin.go`, `_windows.go`), so keep platform files down to the system call.

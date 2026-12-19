@@ -1,6 +1,7 @@
 name: changes
 
-# Reports whether a pull request changes anything the code checks look at.
+# Reports whether a pull request changes anything the Go checks look at
+# (code) and anything the GUI's checks look at (gui).
 # Only a pull request into the default branch can skip: pushes, schedules
 # and manual runs always count as code, so main and the nightly security
 # scan run in full. Stacked pull requests always run in full too, because
@@ -12,7 +13,7 @@ on:
   workflow_call:
     outputs:
       code:
-        description: '"false" only when every change is prose or under gui/ (see scripts/ci-code-changed.sh)'
+        description: '"false" only when every change is prose or a regular non-Go file under gui/ (see scripts/ci-code-changed.sh)'
         value: ${{ jobs.classify.outputs.code }}
       gui:
         description: '"false" only when no change touches gui/ or its gating (see scripts/ci-code-changed.sh)'
@@ -46,7 +47,7 @@ jobs:
             gui=true
           else
             # A pull request checks out its merge commit: HEAD^1 is the base
-            # tip and HEAD^2 the PR's head. Both diffs must be prose. The
+            # tip and HEAD^2 the PR's head. Both diffs must be skippable. The
             # merge result alone can look like prose when the PR carries code
             # main already has, which would merge unchecked if main later
             # reverted it.

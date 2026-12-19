@@ -57,6 +57,10 @@ check true "executable under gui" ":100644 100755 aaaaaaa aaaaaaa M\tgui/run.sh\
 check true "symlink under gui" ":000000 120000 0000000 bbbbbbb A\tgui/x\n"
 check true "lookalike gui directory" "$add\tguix/a.go\n"
 check true "gui workflow" "$mod\t.github/workflows/gui.yml\n"
+check false "gui delete" "$del\tgui/src/old.rs\n"
+check true "go file under gui" "$add\tgui/sub/x.go\n"
+check true "go test under gui" "$add\tgui/x_test.go\n"
+check true "go module under gui" "$add\tgui/go.mod\n"
 
 check true "gui: a gui file" "$mod\tinternal/x.go\n$mod\tgui/src/app.rs\n" gui
 check true "gui: its workflow" "$mod\t.github/workflows/gui.yml\n" gui
@@ -66,6 +70,9 @@ check false "gui: go only" "$mod\tinternal/x.go\n$mod\tgo.mod\n" gui
 check false "gui: prose only" "$mod\tAGENTS.md\n" gui
 check false "gui: lookalike" "$add\tguix/a.rs\n" gui
 check true "gui: no input" "" gui
+check true "gui: a deleted gui file" "$del\tgui/src/old.rs\n" gui
+check true "gui: a quoted path" "$add\t\"gui/caf\\\\303\\\\251.rs\"\n" gui
+check "exit 2" "unknown mode" "$mod\tgui/a.rs\n" gu
 
 # A diff larger than a pipe buffer must be read to the end, or the writer
 # dies of SIGPIPE and fails the pipeline under pipefail.

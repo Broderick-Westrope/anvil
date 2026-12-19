@@ -16,7 +16,7 @@ A read-only Rune GUI over Anvil's serve contract, in its own Cargo workspace; ru
 - `cargo test`: unit tests, wire tests against a fake server on a temp socket, headless runtime tests, and `tests/snapshot.rs`, which renders every scene to `target/snapshots/`.
 - `cargo clippy --all-targets -- -D warnings`
 - Look at a change: `cargo run -- --scene queue --snap target/out.png`; read it as text with `--tree out.json` (the accessibility tree, which names each queue group).
-- CI's `gui` job (`.github/workflows/gui.yml`, Ubuntu with Mesa lavapipe for Vulkan) runs `cargo fmt --check`, the clippy line above, `cargo test --locked`, and a `--tree` check of the queue scene, and uploads `target/snapshots/` as the `gui-snapshots` artifact. It runs only when a PR touches `gui/` or its gating; a PR that only touches `gui/` skips the Go build, lint, scans and mutation check (`scripts/ci-code-changed.sh`).
+- CI's `gui` job (`.github/workflows/gui.yml`, Ubuntu with Mesa lavapipe for Vulkan) runs `cargo fmt --check`, clippy and `cargo test` with `--locked`, and a `--tree` check of the queue scene, and uploads `target/snapshots/` as the `gui-snapshots` artifact. It runs only when a PR touches `gui/` or its gating. A PR that only touches non-Go files under `gui/` skips the Go build, lint and code scans, and the mutation check finds nothing to mutate (`scripts/ci-code-changed.sh`).
 
 ## Rune
 
