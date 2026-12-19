@@ -491,8 +491,7 @@ func (s *Store) OwnNoticeSessions() []string {
 }
 
 func (s *Store) ownLocked(e *Event) bool {
-	i := strings.LastIndexByte(e.ID, '-')
-	return i >= 0 && e.ID[:i] == s.idPrefix
+	return strings.TrimRight(e.ID, "0123456789") == s.idPrefix+"-"
 }
 
 // DropJobs discards the jobs' pending events and any created later.
