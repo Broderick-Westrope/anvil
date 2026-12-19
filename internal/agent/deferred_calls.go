@@ -77,15 +77,19 @@ func (d *deferringTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy
 	if errors.As(err, &stopped) && call.Name != TaskToolName {
 		return stopped.resp, nil
 	}
-	deferred := restart.DeferredCall{ToolCallID: call.ID, ToolName: call.Name, Input: call.Input, HooksRan: true}
+	return d.turn.deferCall(hookedDeferredCall(restart.DeferredCall{ToolCallID: call.ID, ToolName: call.Name, Input: call.Input}, err)), nil
+}
+
+func hookedDeferredCall(call restart.DeferredCall, err error) restart.DeferredCall {
+	call.HooksRan = true
 	var hooked *hookedDeferral
 	switch {
-	case errors.As(err, &hooked) && hooked.toolName == call.Name:
-		deferred.Input, deferred.HookContext, deferred.HookMetadata = hooked.input, hooked.context, hooked.metadata
+	case errors.As(err, &hooked) && hooked.toolName == call.ToolName:
+		call.Input, call.HookContext, call.HookMetadata = hooked.input, hooked.context, hooked.metadata
 	case hooked != nil:
-		deferred.HooksRan = false
+		call.HooksRan = false
 	}
-	return d.turn.deferCall(deferred), nil
+	return call
 }
 
 func (t *turn) deferCall(call restart.DeferredCall) fantasy.ToolResponse {
@@ -131,10 +135,13 @@ func (t *turn) runDeferred(ctx context.Context, m restart.Marker) ([]message.Mes
 		return nil, false, nil
 	}
 	stopped := t.siblingStoppedTurn(ctx, m)
-	results := t.a.runDeferredCalls(t.deferredContext(ctx, m), m.DeferredCalls)
+	results, again := t.a.runDeferredCalls(t.deferredContext(ctx, m), m.DeferredCalls)
 	leaf := m.LeafMessageID
 	var written []message.Message
-	for _, result := range results {
+	for i, result := range results {
+		if again[i] != nil {
+			continue
+		}
 		toolResult := t.a.convertToToolResult(result)
 		toolResult.FinishedAt = time.Now().UnixMilli()
 		msg, err := t.a.messages.CreateAtLeaf(context.WithoutCancel(ctx), t.call.SessionID, leaf, message.CreateMessageParams{
@@ -152,7 +159,33 @@ func (t *turn) runDeferred(ctx context.Context, m restart.Marker) ([]message.Mes
 		stopped = stopped || result.StopTurn
 	}
 	t.leaf = leaf
+	var still []restart.DeferredCall
+	for _, call := range again {
+		if call != nil {
+			still = append(still, *call)
+		}
+	}
+	if len(still) > 0 {
+		return nil, false, t.a.deferAgain(ctx, m, leaf, still)
+	}
 	return written, !stopped, nil
+}
+
+func (a *sessionAgent) deferAgain(ctx context.Context, m restart.Marker, leaf string, calls []restart.DeferredCall) error {
+	if a.restarts == nil {
+		return ErrRestarting
+	}
+	next := m
+	next.Owner, next.LeafMessageID, next.DeferredCalls = a.restarts.self, leaf, calls
+	if err := a.restarts.store.SaveMarker(context.WithoutCancel(ctx), next); err != nil {
+		return fmt.Errorf("keep the calls a restart deferred again, so they won't resume: %w", err)
+	}
+	a.restarts.spend(ctx, m)
+	stop := &deferringStop{}
+	for _, call := range calls {
+		stop.toolCallIDs = append(stop.toolCallIDs, call.ToolCallID)
+	}
+	return stop
 }
 
 func (t *turn) siblingStoppedTurn(ctx context.Context, m restart.Marker) bool {
@@ -173,40 +206,47 @@ func (t *turn) deferredContext(ctx context.Context, m restart.Marker) context.Co
 	return context.WithValue(ctx, deferredRunKey{}, struct{}{})
 }
 
-func (a *sessionAgent) runDeferredCalls(ctx context.Context, calls []restart.DeferredCall) []fantasy.ToolResultContent {
+func (a *sessionAgent) runDeferredCalls(ctx context.Context, calls []restart.DeferredCall) (results []fantasy.ToolResultContent, again []*restart.DeferredCall) {
 	byName := map[string]fantasy.AgentTool{}
 	for _, tool := range a.tools.Copy() {
 		byName[tool.Info().Name] = tool
 	}
-	results := make([]fantasy.ToolResultContent, len(calls))
+	results = make([]fantasy.ToolResultContent, len(calls))
+	again = make([]*restart.DeferredCall, len(calls))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, maxParallelDeferred)
 	for i, call := range calls {
 		tool := byName[call.ToolName]
 		if tool == nil || !tool.Info().Parallel {
-			results[i] = runDeferredCall(ctx, tool, call)
+			results[i], again[i] = runDeferredCall(ctx, tool, call)
 			continue
 		}
 		sem <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-sem }()
-			results[i] = runDeferredCall(ctx, tool, call)
+			results[i], again[i] = runDeferredCall(ctx, tool, call)
 		})
 	}
 	wg.Wait()
-	return results
+	return results, again
 }
 
-func runDeferredCall(ctx context.Context, tool fantasy.AgentTool, call restart.DeferredCall) fantasy.ToolResultContent {
+func runDeferredCall(ctx context.Context, tool fantasy.AgentTool, call restart.DeferredCall) (fantasy.ToolResultContent, *restart.DeferredCall) {
 	result := fantasy.ToolResultContent{ToolCallID: call.ToolCallID, ToolName: call.ToolName}
 	if tool == nil {
 		result.Result = fantasy.ToolResultOutputContentError{Error: errors.New("tool not found: " + call.ToolName)}
-		return result
+		return result, nil
 	}
 	if hooked, ok := tool.(*hookedTool); ok && call.HooksRan {
 		tool = hooked.inner
 	}
 	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: call.ToolCallID, Name: call.ToolName, Input: call.Input})
+	if isDeferral(err) {
+		if !call.HooksRan {
+			call = hookedDeferredCall(call, err)
+		}
+		return result, &call
+	}
 	if call.HooksRan && err == nil {
 		resp = withHookAdditions(resp, call)
 	}
@@ -224,7 +264,7 @@ func runDeferredCall(ctx context.Context, tool fantasy.AgentTool, call restart.D
 	default:
 		result.Result = fantasy.ToolResultOutputContentText{Text: resp.Content}
 	}
-	return result
+	return result, nil
 }
 
 func withHookAdditions(resp fantasy.ToolResponse, call restart.DeferredCall) fantasy.ToolResponse {

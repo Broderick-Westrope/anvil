@@ -174,9 +174,6 @@ func TestAHostContinuesTheStrandedBackgroundCallOfAParentItRunsHere(t *testing.T
 	call, err := env.sessions.GetSubagentCall(t.Context(), callID)
 	require.NoError(t, err)
 	require.Equal(t, session.SubagentCallCompleted, call.State)
-	left, err := restarts.Markers(t.Context(), dead.InstanceID)
-	require.NoError(t, err)
-	require.Empty(t, left)
 }
 
 func TestAHostLeavesAStrandedForegroundChildsMarkerForItsParentsResume(t *testing.T) {

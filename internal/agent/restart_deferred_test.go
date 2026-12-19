@@ -492,3 +492,79 @@ func TestAResumeKeepsItsMarkerUntilItsDeferredCallsAreAnswered(t *testing.T) {
 	close(release)
 	require.Eventually(t, func() bool { return !f.Coordinator.IsSessionBusy(sessionID) }, 10*time.Second, 5*time.Millisecond)
 }
+
+func callMarkers(t *testing.T, f *branchfixture.Fixture) []restart.Marker {
+	t.Helper()
+	var out []restart.Marker
+	for _, m := range markers(t, f) {
+		if m.CallID != "" {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func TestAResumedChildKeepsItsMarkerThroughASecondDrainWhileItsPromptWaits(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithAgents("fixer"))
+	sessionID := newParent(t, f)
+	ends := observeTurnEnds(f)
+	f.Provider.Enqueue(
+		branchfixture.Response{ToolName: "task", ToolInput: taskInput("fixer", "fix it")},
+		branchfixture.Response{ToolName: "bash", ToolInput: `{"command":"touch made.txt","description":"make it"}`},
+	)
+	ticket, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "go", agent.QueuedInput{Text: "go"})
+	require.NoError(t, err)
+	first := waitForPrompt(t, f, "")
+	drained := startDrain(t, f, sessionID, 2*time.Minute)
+	require.ErrorIs(t, ends.wait(t, ticket.TurnID).Err, agent.ErrRestarting)
+	require.NoError(t, <-drained)
+	require.Len(t, callMarkers(t, f), 1)
+
+	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
+	second := waitForPrompt(t, f, first.ID)
+	require.Len(t, callMarkers(t, f), 1, "the child's marker stays until its deferred call is answered")
+	drained = startDrain(t, f, sessionID, 2*time.Minute)
+	require.NoError(t, <-drained)
+	require.Len(t, callMarkers(t, f), 1, "a second drain leaves the child's marker for the next resume")
+
+	f.Provider.Enqueue(branchfixture.Response{Text: "made it"}, branchfixture.Response{Text: "parent done"})
+	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
+	third := waitForPrompt(t, f, second.ID)
+	require.True(t, f.Permissions.(permission.Answerer).Answer(third.ID, "", true, ""))
+	require.Eventually(t, func() bool {
+		results := toolResults(t, f, sessionID)
+		return len(results) == 1 && !f.Coordinator.IsSessionBusy(sessionID)
+	}, 10*time.Second, 5*time.Millisecond)
+
+	results := toolResults(t, f, sessionID)
+	require.False(t, results[0].IsError, results[0].Content)
+	require.Contains(t, results[0].Content, "made it")
+	require.FileExists(t, filepath.Join(f.Config.WorkingDir(), "made.txt"))
+	require.Empty(t, callMarkers(t, f))
+}
+
+func TestATaskCallDeferredAgainRunsItsHooksOnce(t *testing.T) {
+	hookLog := filepath.Join(t.TempDir(), "hook.log")
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithAgents("fixer"),
+		branchfixture.WithPreToolUseHook(config.HookConfig{Matcher: "^task$", Command: "echo ran >> " + hookLog}))
+	sessionID := newParent(t, f)
+	drainDuring(t, f, sessionID, branchfixture.Response{ToolName: "task", ToolInput: taskInput("fixer", "fix it")})
+
+	f.Provider.Enqueue(branchfixture.Response{ToolName: "bash", ToolInput: `{"command":"touch made.txt","description":"make it"}`})
+	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
+	first := waitForPrompt(t, f, "")
+	require.NoError(t, <-startDrain(t, f, sessionID, 2*time.Minute))
+
+	f.Provider.Enqueue(branchfixture.Response{Text: "made it"}, branchfixture.Response{Text: "parent done"})
+	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
+	again := waitForPrompt(t, f, first.ID)
+	require.True(t, f.Permissions.(permission.Answerer).Answer(again.ID, "", true, ""))
+	require.Eventually(t, func() bool {
+		return len(toolResults(t, f, sessionID)) == 1 && !f.Coordinator.IsSessionBusy(sessionID)
+	}, 10*time.Second, 5*time.Millisecond)
+
+	require.Contains(t, toolResults(t, f, sessionID)[0].Content, "made it")
+	ran, err := os.ReadFile(hookLog)
+	require.NoError(t, err)
+	require.Equal(t, "ran\n", string(ran))
+}

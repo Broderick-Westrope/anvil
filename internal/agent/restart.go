@@ -556,7 +556,7 @@ func (c *coordinator) settleCallMarker(ctx context.Context, m restart.Marker) er
 	if err := c.continueBackgroundCall(ctx, call, m); err != nil {
 		return fmt.Errorf("continue background task call %s: %w", call.ID, err)
 	}
-	return c.restarts.store.DeleteMarker(ctx, m.ID)
+	return nil
 }
 
 func (c *coordinator) holdsCall(ctx context.Context, call session.SubagentCall) (bool, error) {
@@ -713,9 +713,6 @@ func (c *coordinator) continueStoppedCall(ctx context.Context, callerDepth int, 
 		}
 		if ok {
 			restarted.marker = &m
-			if err := c.restarts.store.DeleteMarker(ctx, m.ID); err != nil {
-				return true, fantasy.ToolResponse{}, err
-			}
 		}
 	}
 	slog.Info("Continuing a task call a restart stopped", "subagent_id", sub.Handle, "agent", sub.AgentType)

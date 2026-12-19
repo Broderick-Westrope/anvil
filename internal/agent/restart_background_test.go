@@ -89,9 +89,6 @@ func TestABackgroundCallARestartStoppedResumesOnItsRowWithItsRealResult(t *testi
 	require.Len(t, resumed.Injections, 1)
 	require.Equal(t, message.InjectionKindRestart, resumed.Injections[0].Kind)
 	mu.Unlock()
-	markers, err := restarts.Markers(t.Context(), testInstanceID)
-	require.NoError(t, err)
-	require.Empty(t, markers)
 }
 
 func TestAdoptionLeavesABackgroundCallItsRestartResumes(t *testing.T) {
@@ -216,4 +213,27 @@ func TestABackgroundCallResumesWithTheCallsItsRestartDeferred(t *testing.T) {
 	defer mu.Unlock()
 	require.NotNil(t, resumed.restarted, "the permission prompt the drain withdrew is asked again")
 	require.Equal(t, []restart.DeferredCall{waiting}, resumed.restarted.DeferredCalls)
+}
+
+func TestAContinuedBackgroundCallKeepsItsMarkerUntilItsTurnContinues(t *testing.T) {
+	t.Parallel()
+	c, env, restarts, store := newBackgroundRestartCoordinator(t)
+	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	callID, _ := stoppedBackgroundCall(t, env, restarts, c.restarts.self, parent.ID)
+	started, release := make(chan struct{}), make(chan struct{})
+	c.agents.Set("helper|2", newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		close(started)
+		<-release
+		return agentResultWithText("Fixed it."), nil
+	}))
+
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+	<-started
+
+	_, kept, err := restarts.CallMarker(t.Context(), callID)
+	require.NoError(t, err)
+	require.True(t, kept, "a second restart before the child's turn writes its continue resumes it again")
+	close(release)
+	require.Equal(t, callID, queuedResult(t, store, parent.ID).CallID)
 }
