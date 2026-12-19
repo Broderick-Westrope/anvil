@@ -1,6 +1,10 @@
 package app
 
 import (
+	"cmp"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -15,7 +19,8 @@ const focusWindow = 10 * time.Minute
 type Presence struct {
 	Open, HasDraft, Navigating bool
 	// Focused is nil when the client can't tell, which counts as focused.
-	Focused *bool
+	Focused             *bool
+	HerdrTab, HerdrPane string
 }
 
 func (p Presence) composing() bool {
@@ -25,12 +30,16 @@ func (p Presence) composing() bool {
 type clientFocus struct {
 	known, focused bool
 	// last is when the client was last known to be focused.
-	last time.Time
+	last   time.Time
+	active time.Time
 }
 
 func (f clientFocus) update(focused *bool, now time.Time) clientFocus {
 	if focused == nil {
-		return clientFocus{last: f.last}
+		return clientFocus{last: f.last, active: now}
+	}
+	if *focused {
+		f.active = now
 	}
 	if *focused || (f.known && f.focused) {
 		// A client unfocusing was focused until now.
@@ -62,17 +71,20 @@ func (f clientFocus) attentive(now time.Time) bool {
 type presenceSet struct {
 	views map[string]map[string]Presence // Session ID, then client ID; only open entries.
 	focus map[string]clientFocus         // By client ID.
+	left  map[string]map[string]bool
 }
 
 func newPresenceSet() presenceSet {
 	return presenceSet{
 		views: make(map[string]map[string]Presence),
 		focus: make(map[string]clientFocus),
+		left:  make(map[string]map[string]bool),
 	}
 }
 
 type sessionPresence struct {
 	open, blocked bool
+	left          bool
 	// lapse is when the earliest unfocused blocking client stops
 	// blocking; zero when none will.
 	lapse time.Time
@@ -85,6 +97,9 @@ func (s sessionPresence) becameIdle(before sessionPresence) bool {
 func (ps presenceSet) state(sessionID string, now time.Time) sessionPresence {
 	clients := ps.views[sessionID]
 	st := sessionPresence{open: len(clients) > 0}
+	for _, sessions := range ps.left {
+		st.left = st.left || sessions[sessionID]
+	}
 	for clientID, p := range clients {
 		focus := ps.focus[clientID]
 		if !p.composing() || !focus.attentive(now) {
@@ -98,13 +113,15 @@ func (ps presenceSet) state(sessionID string, now time.Time) sessionPresence {
 	return st
 }
 
-// sessionsOf lists the sessions clientID has open.
 func (ps presenceSet) sessionsOf(clientID string) []string {
 	var ids []string
 	for sessionID, clients := range ps.views {
 		if _, ok := clients[clientID]; ok {
 			ids = append(ids, sessionID)
 		}
+	}
+	for sessionID := range ps.left[clientID] {
+		ids = append(ids, sessionID)
 	}
 	return ids
 }
@@ -119,6 +136,10 @@ func (ps presenceSet) set(clientID, sessionID string, p Presence, now time.Time)
 		return
 	}
 	ps.drop(clientID, sessionID)
+	if ps.left[clientID] == nil {
+		ps.left[clientID] = make(map[string]bool)
+	}
+	ps.left[clientID][sessionID] = true
 }
 
 func (ps presenceSet) drop(clientID, sessionID string) {
@@ -133,6 +154,7 @@ func (ps presenceSet) forget(clientID string) {
 		ps.drop(clientID, sessionID)
 	}
 	delete(ps.focus, clientID)
+	delete(ps.left, clientID)
 }
 
 // timerStopper is the part of *time.Timer the waker uses.
@@ -155,6 +177,62 @@ func (w *jobWaker) SetClientPresence(clientID, sessionID string, p Presence) {
 	})
 }
 
+func (w *jobWaker) HerdrTab(sessionID string) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var tab string
+	var at time.Time
+	for _, clientID := range slices.Sorted(maps.Keys(w.presence.views[sessionID])) {
+		p := w.presence.views[sessionID][clientID]
+		active := w.presence.focus[clientID].active
+		if p.HerdrTab == "" || (tab != "" && !active.After(at)) {
+			continue
+		}
+		tab = p.HerdrTab
+		at = active
+	}
+	return tab
+}
+
+func (w *jobWaker) herdrPanes() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	pane := make(map[string]string)
+	for _, clients := range w.presence.views {
+		for clientID, p := range clients {
+			if p.HerdrPane != "" {
+				pane[clientID] = p.HerdrPane
+			}
+		}
+	}
+	clientIDs := slices.SortedFunc(maps.Keys(pane), func(a, b string) int {
+		return cmp.Or(w.presence.focus[b].active.Compare(w.presence.focus[a].active), strings.Compare(a, b))
+	})
+	var panes []string
+	for _, clientID := range clientIDs {
+		if !slices.Contains(panes, pane[clientID]) {
+			panes = append(panes, pane[clientID])
+		}
+	}
+	return panes
+}
+
+func (w *jobWaker) viewedSessions() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Sorted(maps.Keys(w.presence.views))
+}
+
+func (w *jobWaker) sessionViewers() map[string][]string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := make(map[string][]string, len(w.presence.views))
+	for sessionID, clients := range w.presence.views {
+		out[sessionID] = slices.Sorted(maps.Keys(clients))
+	}
+	return out
+}
+
 // ForgetClient removes everything clientID reported.
 func (w *jobWaker) ForgetClient(clientID string) {
 	w.changePresence(clientID, "", func(time.Time) {
@@ -162,9 +240,6 @@ func (w *jobWaker) ForgetClient(clientID string) {
 	})
 }
 
-// changePresence applies change and triggers the sessions it left open
-// and idle. A client's focus spans its sessions, so every session it has
-// open is affected, plus sessionID.
 func (w *jobWaker) changePresence(clientID, sessionID string, change func(now time.Time)) {
 	w.mu.Lock()
 	now := w.now()
@@ -181,7 +256,7 @@ func (w *jobWaker) changePresence(clientID, sessionID string, change func(now ti
 	for _, id := range affected {
 		after := w.presence.state(id, now)
 		w.scheduleLapse(id, after, now)
-		if after.becameIdle(before[id]) {
+		if after.becameIdle(before[id]) || (!w.wakeableLocked(before[id]) && w.wakeableLocked(after)) {
 			idle = append(idle, id)
 		}
 	}

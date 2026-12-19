@@ -1,8 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -29,6 +32,13 @@ type fakeWakeAgent struct {
 	holds  []string
 	// heldFor are sources held for another branch.
 	heldFor map[string]struct{}
+	refuse  bool
+}
+
+func (f *fakeWakeAgent) WakeAllowed(string, jobevents.Deliverable) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.refuse
 }
 
 func (f *fakeWakeAgent) DeliverableNotices(context.Context, string) (jobevents.Deliverable, error) {
@@ -108,20 +118,31 @@ type wakerFixture struct {
 }
 
 const (
-	topSession   = "top"
-	childSession = "child"
+	topSession       = "top"
+	childSession     = "child"
+	siblingSession   = "sibling"
+	elsewhereSession = "elsewhere"
+	hostDir          = "/work"
 )
 
 func newWakerFixture(t *testing.T) *wakerFixture {
 	t.Helper()
-	owners := map[string]string{"J-top": topSession, "J-child": childSession}
-	store := jobevents.NewStore(func(id string) (string, bool) {
+	owners := map[string]string{
+		"J-top": topSession, "J-child": childSession, "J-sibling": siblingSession, "J-elsewhere": elsewhereSession,
+	}
+	return newWakerFixtureOn(t, jobevents.NewStore(func(id string) (string, bool) {
 		s, ok := owners[id]
 		return s, ok
-	})
+	}))
+}
+
+func newWakerFixtureOn(t *testing.T, store *jobevents.Store) *wakerFixture {
+	t.Helper()
 	sessions := fakeSessions{
-		topSession:   {ID: topSession},
-		childSession: {ID: childSession, ParentSessionID: topSession},
+		topSession:       {ID: topSession, WorkingDir: hostDir},
+		childSession:     {ID: childSession, ParentSessionID: topSession, WorkingDir: hostDir},
+		siblingSession:   {ID: siblingSession, WorkingDir: hostDir},
+		elsewhereSession: {ID: elsewhereSession, WorkingDir: "/other"},
 	}
 	f := &wakerFixture{
 		waker: newJobWaker(store, sessions),
@@ -397,6 +418,8 @@ type pausedWakeAgent struct {
 	entered chan struct{}
 }
 
+func (p *pausedWakeAgent) WakeAllowed(string, jobevents.Deliverable) bool { return true }
+
 func (p *pausedWakeAgent) RunWake(ctx context.Context, _ string, _ func() bool) (*fantasy.AgentResult, error) {
 	close(p.entered)
 	<-ctx.Done()
@@ -517,16 +540,108 @@ func TestJobWaker_AReservedResultHoldsBackShellWakes(t *testing.T) {
 	require.Zero(t, tries, "a wake now would deliver nothing and wake again at once")
 }
 
-func TestCoordinatorOptionsOfferBackgroundTasksOnlyWithJobPersistence(t *testing.T) {
+func TestCoordinatorOptionsOfferBackgroundTasksRunnerClaimsAndRestartsOnlyWithJobPersistence(t *testing.T) {
 	t.Parallel()
 	app := &App{jobWaker: newJobWaker(jobevents.NewStore(nil), fakeSessions{})}
-	require.Len(t, app.coordinatorOptions(), 2, "secrets and the network wait, which needs no job store")
+	require.Len(t, app.coordinatorOptions(), 3, "secrets, the network wait and the herdr tab, which need no job store")
 
 	app.jobs = newTestJobLifecycle(t, newTestJobQueries(t))
+	require.Len(t, app.coordinatorOptions(), 6)
+}
+
+func TestCoordinatorOptionsCheckAHostsDirectory(t *testing.T) {
+	t.Parallel()
+	store, err := config.Init(t.TempDir(), t.TempDir(), false)
+	require.NoError(t, err)
+	app := &App{jobWaker: newJobWaker(jobevents.NewStore(nil), fakeSessions{}), config: store}
 	require.Len(t, app.coordinatorOptions(), 3)
+
+	store.Overrides().DirCheck = func() error { return nil }
+
+	require.Len(t, app.coordinatorOptions(), 4)
+}
+
+func TestAppHerdrTabNamesTheViewersTab(t *testing.T) {
+	t.Parallel()
+	app := &App{}
+	require.Empty(t, app.HerdrTab(topSession), "no client views the session yet")
+
+	app.SetClientPresence("web", topSession, Presence{Open: true, HerdrTab: "tab-1"})
+	require.Equal(t, "tab-1", app.HerdrTab(topSession))
 }
 
 func TestAdoptingBeforeTheCoordinatorExistsDoesNothing(t *testing.T) {
 	t.Parallel()
 	(&App{}).adoptBackgroundCalls(t.Context())
+}
+
+func TestAppViewedSessionsAreTheOnesAClientHasOpen(t *testing.T) {
+	t.Parallel()
+	app := &App{}
+	require.Empty(t, app.ViewedSessions())
+
+	app.SetClientPresence("a", siblingSession, Presence{Open: true})
+	app.SetClientPresence("b", topSession, Presence{Open: true})
+	app.SetClientPresence("c", childSession, Presence{Open: true})
+	app.SetClientPresence("c", childSession, Presence{})
+	require.Equal(t, []string{siblingSession, topSession}, app.ViewedSessions())
+
+	app.ForgetClient("a")
+	require.Equal(t, []string{topSession}, app.ViewedSessions())
+}
+
+func TestAppHerdrPanesNameTheViewersPanes(t *testing.T) {
+	t.Parallel()
+	app := &App{}
+	app.SetClientPresence("web", topSession, Presence{Open: true, HerdrPane: "pane-1"})
+	require.Equal(t, []string{"pane-1"}, app.HerdrPanes())
+}
+
+// capturedLogs sends the default logger to a buffer until the test ends
+// and returns what it has logged so far. Its callers can't run in parallel.
+func capturedLogs(t *testing.T) func() string {
+	t.Helper()
+	var buf bytes.Buffer
+	var mu sync.Mutex
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.Write(p)
+	}), nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.String()
+	}
+}
+
+// Swaps the default logger, so not parallel.
+func TestJobWaker_LogsOnlyAWakeThatFailedUnexpectedly(t *testing.T) {
+	tests := map[string]struct {
+		err     error
+		wantLog bool
+	}{
+		"woke":                {},
+		"session busy":        {err: agent.ErrSessionBusy},
+		"another host":        {err: agent.ErrWrongHost},
+		"wake not allowed":    {err: agent.ErrWakeNotAllowed},
+		"cancelled":           {err: context.Canceled},
+		"anything else fails": {err: errors.New("provider down"), wantLog: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			logs := capturedLogs(t)
+			f := newWakerFixture(t)
+			f.waker.SetComposerState(topSession, true, false, false)
+			f.complete("J-top", topSession)
+			f.agent.setErr(tc.err)
+
+			tries, _ := f.checkNow(t, topSession)
+
+			require.Equal(t, 1, tries)
+			require.Equal(t, tc.wantLog, strings.Contains(logs(), "Failed to wake session"), logs())
+		})
+	}
 }

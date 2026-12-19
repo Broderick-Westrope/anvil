@@ -44,16 +44,30 @@ A job_event message that gives a branch the background results its path started 
 - **Code:** `noticeRouter.carry` (`internal/agent/notice_branches.go`), called by `coordinator.CarryResults` and `turn.carryMissedResults`; starts in the `background_starts` table; each notice's sources in `message.NoticeSourcesContent`
 - **Not:** branch summary, which a model writes about the branch the user left. A result *held* for another branch is not a reservation (`jobevents.Store.Holding`, which holds back a child's notices until its result is ready) or an admission hold (`coordinator.Hold`).
 
+## Carried Prompt
+
+A queued prompt a restart's drain took out of its session's queue and wrote to the database, with the session's handed-back steers and grants, so the process that resumes the session queues it again in order. A host stopped for good leaves them for the next host of its directory.
+
+- **Code:** `restart.Prompt`, `restart.Store` (`internal/restart`); carried by `Coordinator.Drain` (`internal/agent/admission_drain.go`), restored by `ResumeAfterRestart` and `ResumeStranded`
+- **Not:** parked prompt, which the user holds back on purpose; carried notice, which is a background result copied to a branch.
+
+## Chief Host
+
+The host that runs the chief session and its leads, whatever directory or executable started it. Its key is `chief` and its host lock is the chief lease, so it excludes an older standalone `anvil --chief`. Every `anvil --chief`, and any `--session` naming the chief's or a lead's session, attaches to it.
+
+- **Code:** `hosts.ChiefKey` (`internal/hosts`), `runChiefHostClient`, `ensureChiefHost`, `vetChiefHost` (`internal/cmd/chief_host.go`), `anvil serve --chief`
+- **Not:** a plain host in the chief's directory. A plain `anvil` there gets its own host, and both run side by side.
+
 ## Chief Lease
 
-The exclusive lock on `locks/chief.lock` in the global data dir that `anvil --chief` takes before its workspace starts, so at most one process is the chief. `chief.json` names the holder, so a refused start can point at it. The lease says which process is the chief; the chief mark, a `chief_session` row, says which session is, and only the lease holder writes to that session (`docs/adr/0012`).
+The exclusive lock on `locks/chief.lock` in the global data dir that the chief host (or an older standalone `anvil --chief`) takes before its workspace starts, so at most one process is the chief. It is the chief host's host lock. `chief.json` names the holder, so a refused start can point at it. The lease says which process is the chief; the chief mark, a `chief_session` row, says which session is, and only the lease holder writes to that session (`docs/adr/0012`).
 
 - **Code:** `takeChiefLease`, `chiefHolder` (`internal/cmd/chief.go`); the holder sets `config.Overrides.ChiefSessionID`; the mark is read by `session.Leads.ChiefSessionID` and guarded by `session.RefuseChiefWrite`
 - **Not:** task call lease, which holds one subagent's child session for one call.
 
 ## Chief of Staff
 
-The one session the user talks to across his Anvil windows, run in the window started with `anvil --chief`. It has no shell or edit tools: it hands all real work to leads, answers their questions where a standing rule settles them, and brings the user only what needs him. It runs at depth 4, so its leads keep an orchestrator's delegation depth.
+The one session the user talks to across his Anvil windows, run in the chief host and opened with `anvil --chief`. It has no shell or edit tools: it hands all real work to leads, answers their questions where a standing rule settles them, and brings the user only what needs him. It runs at depth 4, so its leads keep an orchestrator's delegation depth.
 
 - **Code:** `coordinator.chiefMode`, `isChief`, `chiefDepth` (`internal/agent/chief.go`), `templates/chief.md`; created by `session.Leads.CreateChiefSession`
 - **Not:** orchestrator. The chief is the orchestrator agent in a chief process, with its own prompt section and tools. "The chief" always means this.
@@ -113,6 +127,20 @@ A user-defined shell command in `anvil.json` that runs before a tool call and ca
 
 - **Code:** `internal/hooks`, applied by `hookedTool` (`internal/agent/hooked_tool.go`)
 - **Not:** callback, middleware.
+
+## Host
+
+A headless `anvil serve` process that runs every session of one working directory and serves them over the serve contract, so windows are clients and sessions outlive them. A plain host is keyed by executable, data directory and directory; the chief host is keyed `chief`. `anvil` attaches to its directory's host and starts one when none runs; a host stops after 15 minutes with no client and no work, and restarts in place through a drain for an upgrade.
+
+- **Code:** `internal/hosts` (keys, `Ensure`, endpoint files), `anvil serve` (`internal/cmd/serve.go`), `runHostClient` (`internal/cmd/host.go`), `Server.ListenHost` (`internal/workspace/apiserver/listen.go`)
+- **Not:** a standalone window (`--standalone`, `ANVIL_STANDALONE=1`, or Windows), which runs the agent in the TUI's process.
+
+## Host Lock
+
+The flock a host takes on `run/host-<key>.lock` as its first act and holds for life, passing it across a restart's exec by descriptor. A held host lock is the only proof a host exists: endpoint files and pids only say how to reach it. The chief host's lock is the chief lease.
+
+- **Code:** `hosts.Claim`, `hosts.Running`, `lockPath` (`internal/hosts/hosts.go`)
+- **Not:** `run/start-<key>.lock`, which a client holds only while it starts a host, so two clients never start the same one.
 
 ## Image Fit
 
@@ -244,12 +272,26 @@ A prompt the user sent while their session was busy. It waits in admission and r
 - **Code:** `submission` with `isUserPrompt`, `QueuedItem` (`internal/agent/admission*.go`)
 - **Not:** injection or steer, which reach a run mid-turn; continuation, silent work and awaited turns, which share the queue but aren't the user's to see or change.
 
+## Runner Claim
+
+A `session_runners` row saying which live process runs a session, so a session runs in at most one process across hosts, standalone windows and `anvil run`. Admission claims it by conditional insert before admitting top-level work and releases it once the session has nothing running or queued; a stale claim is judged with `jobstore.InstanceDead`. Work in a session another live process holds fails with `wrong_host`.
+
+- **Code:** `admission.claimRunner` (`internal/agent/admission.go`), `agent.WrongHostError` (`internal/agent/errors.go`), `internal/db/sql/session_runners.sql`
+- **Not:** task call lease, which holds one subagent's child session for one call.
+
 ## Secret Placeholder
 
 What a model sees in place of a credential: `[SECRET:<kind>:<tag>]`, where the tag is a keyed hash of the value (so one value always gets the same placeholder) followed by a check that only the install's key can produce. Nothing turns a placeholder back into its value; the write guard refuses writes and commands that hold one with a valid check.
 
 - **Code:** `secrets.Detector` (`internal/secrets`), applied by `secretMaskModel` (`internal/agent/secret_mask.go`); the guard is `secretGuardTool` (`internal/agent/secret_guard.go`)
 - **Not:** `[REDACTED]`, which `bouncer.Redact` writes before System One calls and which carries no tag.
+
+## Resume Marker
+
+The row a turn writes when a restart's drain stops it, recording what its resume needs (leaf, model, the tool calls it deferred, whether its last step finished). The process that takes over the instance, or the next host for the session's directory once that instance is dead, resumes the turn from it.
+
+- **Code:** `restart.Marker`, `restart.Store.SaveMarker` (`internal/restart/store.go`), the `resume_markers` table; resumed by `ResumeAfterRestart` and `ResumeStranded`
+- **Not:** an interrupted turn, which a crash or a cancel ends with no marker and nothing resumes.
 
 ## Root Session
 
@@ -359,7 +401,7 @@ One run of the agent loop for a prompt: the steps between the user's message (or
 
 The set of operations a frontend (the TUI or the CLI) performs against a running Anvil instance.
 
-- **Code:** `workspace.Workspace` (`internal/workspace`), implemented by `AppWorkspace`
+- **Code:** `workspace.Workspace` (`internal/workspace`), implemented in process by `AppWorkspace` and over the serve contract by `remote.Workspace`
 - **Not:** working directory, project.
 
 ## Write Gate

@@ -74,6 +74,24 @@ func TestQuitOnAPinnedSessionOpensThePinPrompt(t *testing.T) {
 	require.IsType(t, &dialog.QuitPinned{}, f.u.dialog.Dialog(dialog.QuitID))
 }
 
+func TestQuitWithoutASessionOrItsPinStateQuits(t *testing.T) {
+	t.Parallel()
+	tests := map[string]func(f *reloadFixture){
+		"no session":           func(f *reloadFixture) { f.u.session = nil },
+		"pin state unreadable": func(f *reloadFixture) { f.ws.getSessionErr = errors.New("database is locked") },
+	}
+	for name, setup := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newReloadFixture(t)
+			f.ws.pinned = true
+			setup(f)
+
+			require.True(t, hasQuit(cmdMsgs(f.u.quit())))
+		})
+	}
+}
+
 func TestPaletteQuitWithBackgroundTasksAsksFirst(t *testing.T) {
 	t.Parallel()
 	f := newReloadFixture(t)
@@ -97,25 +115,7 @@ func TestPaletteQuitWithoutBackgroundTasksQuits(t *testing.T) {
 	require.True(t, hasQuit(f.press(enterKey)))
 }
 
-func TestReloadWithBackgroundTasksInterruptsThemBeforePausing(t *testing.T) {
-	t.Parallel()
-	f := newReloadFixture(t)
-	f.ws.background = []agent.BackgroundTask{runningFixer("sess-1")}
-	f.ws.busy = true
-
-	msgs := f.pump(f.u.startReloadInstance())
-	require.False(t, hasQuit(msgs))
-	require.True(t, f.u.dialog.ContainsDialog(dialog.ReloadConfirmID))
-	require.Empty(t, f.ws.eventLog(), "nothing is interrupted before the user confirms")
-
-	msgs = f.press(tea.KeyPressMsg{Code: 'y', Text: "y"})
-	require.True(t, hasQuit(msgs))
-	require.Equal(t, []string{"interrupt", "pause"}, f.ws.eventLog())
-	_, hasDeadline := f.ws.interruptCtx.Deadline()
-	require.True(t, hasDeadline, "the interrupt wait is bounded")
-}
-
-func TestReloadWithBackgroundTasksRefusesWhileAParentTurnRuns(t *testing.T) {
+func TestAReloadDrainsBackgroundTasksWithoutAskingOrInterruptingThem(t *testing.T) {
 	t.Parallel()
 	f := newReloadFixture(t)
 	f.ws.background = []agent.BackgroundTask{runningFixer("parent")}
@@ -124,15 +124,13 @@ func TestReloadWithBackgroundTasksRefusesWhileAParentTurnRuns(t *testing.T) {
 
 	msgs := f.pump(f.u.startReloadInstance())
 
-	require.True(t, hasInfo(msgs, "Agent is busy; wait for it or cancel it"), "messages: %v", msgs)
-	require.Empty(t, f.ws.eventLog())
-	f.requireIdle(t)
+	require.True(t, hasQuit(msgs), "messages: %v", msgs)
+	require.Equal(t, []string{"drain"}, f.ws.eventLog(), "the drain stops them for the next process to resume")
 }
 
-func TestReloadAbandonedAfterInterruptReopens(t *testing.T) {
+func TestAReloadAbandonedAfterTheDrainResumesInPlace(t *testing.T) {
 	t.Parallel()
 	tests := map[string]func(f *reloadFixture){
-		"pause times out": func(f *reloadFixture) { f.ws.pauseErr = agent.ErrBusy },
 		"handoff write fails": func(f *reloadFixture) {
 			f.u.reloadOps.write = func(string, reload.Handoff) (string, error) {
 				return "", errors.New("disk full")
@@ -152,13 +150,10 @@ func TestReloadAbandonedAfterInterruptReopens(t *testing.T) {
 			f.ws.background = []agent.BackgroundTask{runningFixer("sess-1")}
 			setup(f)
 
-			f.pump(f.u.startReloadInstance())
-			msgs := f.press(tea.KeyPressMsg{Code: 'y', Text: "y"})
+			msgs := f.pump(f.u.startReloadInstance())
 
 			require.False(t, hasQuit(msgs))
-			events := f.ws.eventLog()
-			require.Equal(t, "interrupt", events[0])
-			require.Equal(t, "reopen", events[len(events)-1])
+			require.Equal(t, []string{"drain", "resume"}, f.ws.eventLog())
 			f.requireIdle(t)
 		})
 	}

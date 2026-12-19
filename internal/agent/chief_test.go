@@ -850,6 +850,37 @@ func TestALeadThatFailsToStartLeavesNoSession(t *testing.T) {
 	require.ErrorIs(t, err, sql.ErrNoRows)
 }
 
+// undeletableLeadStart also fails to delete the session it created.
+type undeletableLeadStart struct {
+	*failingLeadStart
+}
+
+func (undeletableLeadStart) Delete(context.Context, string) error {
+	return errors.New("database is locked")
+}
+
+// Not parallel: it captures the default logger.
+func TestALeadSessionThatCantBeCleanedUpIsLogged(t *testing.T) {
+	logs := captureLogs(t)
+	env := testEnv(t)
+	c, _ := newReloadTestCoordinator(t, env, asChief)
+	store, _ := newJobEventsStore()
+	c.jobEvents = store
+	c.lifetime = t.Context()
+	WithBackgroundTasks(testInstanceID, func() bool { return true })(c)
+	c.sessions = undeletableLeadStart{&failingLeadStart{Service: env.sessions}}
+	chief, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
+	require.NoError(t, err)
+	c.cfg.Overrides().ChiefSessionID = chief.ID
+	task, err := c.taskTool(t.Context(), config.AgentOrchestrator, chiefDepth)
+	require.NoError(t, err)
+
+	resp := runTaskTool(t, task, chief.ID, TaskParams{Prompt: "fix it", SubagentType: config.AgentLead, Description: "Fix the leak"})
+
+	require.True(t, resp.IsError, resp.Content)
+	require.Contains(t, logs.String(), "Failed to delete a subagent session that failed to start")
+}
+
 // failingGet fails to load session id once armed.
 type failingGet struct {
 	session.Service

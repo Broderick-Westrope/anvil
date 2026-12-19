@@ -30,6 +30,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/home"
 	"github.com/Broderick-Westrope/anvil/internal/hooks"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/lsp"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	anthropicoauth "github.com/Broderick-Westrope/anvil/internal/oauth/anthropic"
@@ -73,6 +74,14 @@ type PluginWarning = plugin.Warning
 // show it; a nil fn stops it.
 type QueueObservable interface {
 	SetQueueObserver(fn func(sessionID string))
+}
+
+// ClaimObservable hears each change to the sessions this process claims
+// with runner claims, after ClaimedSessions shows it; a nil fn stops it.
+type ClaimObservable interface {
+	SetClaimObserver(fn func())
+	// ClaimedSessions returns, sorted, the sessions this process claims.
+	ClaimedSessions() []string
 }
 
 // TurnObservable hears each turn start, and each turn end or its queued
@@ -120,6 +129,9 @@ type Coordinator interface {
 	// DeliverableNotices says which of the session's pending background
 	// notices its current branch may receive.
 	DeliverableNotices(ctx context.Context, sessionID string) (jobevents.Deliverable, error)
+	// WakeAllowed reports whether a wake of sessionID for deliverable
+	// notices would get past RunWake's caps. See SessionAgent.WakeAllowed.
+	WakeAllowed(sessionID string, deliverable jobevents.Deliverable) bool
 	// SummarizeBranch summarizes the branch a user rewound from and stores
 	// the summary under the rewind target. See BranchSummaryRequest.
 	SummarizeBranch(ctx context.Context, req BranchSummaryRequest) (message.Message, error)
@@ -135,6 +147,9 @@ type Coordinator interface {
 	Cancel(sessionID string)
 	CancelAll()
 	IsSessionBusy(sessionID string) bool
+	// DeferredToolCalls lists the tool calls of sessionID's last turn that
+	// a restart deferred, until the session's next turn starts.
+	DeferredToolCalls(sessionID string) []string
 	IsBusy() bool
 	// IsForegroundBusy reports whether a run the user waits on is active:
 	// in a chief process, the chief's own turn, so running leads don't
@@ -198,6 +213,34 @@ type Coordinator interface {
 	// ActiveSkillByName returns the active skill with the given name, or nil
 	// if not found.
 	ActiveSkillByName(name string) *skills.Skill
+	// Drain readies the process for a restart: it stops admitting work,
+	// asks every running turn to stop after its step, and cancels those
+	// still mid-step after deadline. Each stopped turn writes a resume
+	// marker, and queued prompts, handed-back steers and session grants
+	// are carried for ResumeAfterRestart. A drain called while one runs,
+	// or after one until ResumeAfterRestart, waits for it and returns its
+	// error rather than draining again, after tightening it: a sooner
+	// deadline, NoCompactionExtension and GrantsFirst take effect at once.
+	Drain(ctx context.Context, deadline time.Duration, opts DrainOptions) error
+	// ResumeAfterRestart lifts the drain, restores the grants, steers and
+	// queued prompts this instance's drain carried, and resumes each turn
+	// it stopped ahead of its session's prompts.
+	ResumeAfterRestart(ctx context.Context) error
+	// AbandonRestart drops what this instance's drain left for a restart:
+	// resume markers and carried prompts, steers and grants, telling each
+	// session whose turn or prompt it drops why. A host whose directory is
+	// gone calls it, since no host will resume them.
+	AbandonRestart(ctx context.Context, why string) error
+	// ResumeStranded resumes the markers and restores the carried prompts
+	// that dead instances left for this process, a host in dir: the chief
+	// host takes the chief's, a plain host its directory's other
+	// sessions'. Nothing of another directory's is touched.
+	ResumeStranded(ctx context.Context, dir string) error
+	// ResumeStrandedSession does what ResumeStranded does for one session,
+	// under its runner claim, when this process first opens it or before a
+	// prompt to it is admitted; it does nothing while another live process
+	// holds the session.
+	ResumeStrandedSession(ctx context.Context, sessionID string) error
 	// RefreshMCPTools rebuilds the orchestrator's tool list after an MCP
 	// server has been (re)connected. Without this, the orchestrator's
 	// PrepareStep would still use a stale snapshot that omits the
@@ -276,6 +319,8 @@ type Coordinator interface {
 
 type coordinator struct {
 	admission *admission
+	restarts  *restarts
+	drains    drainOnce
 	// carryFailed holds the sessions whose last carry at navigation, or
 	// the backstop after it, failed, until a turn gets through: the results
 	// it found are deliverable at the new leaf and would otherwise wake the
@@ -300,7 +345,9 @@ type coordinator struct {
 	usageRecorder *cacheusage.Recorder
 	// secrets masks credentials in every model request; nil when masking
 	// is off.
-	secrets *secrets.Detector
+	secrets  *secrets.Detector
+	herdrTab func(rootSessionID string) string
+	dirCheck func() error
 
 	// orchestrator is the eagerly-built top-level agent. Protected by orchestratorMu.
 	// Do NOT use csync.Value[SessionAgent] — it panics on interface types backed by pointers.
@@ -410,6 +457,31 @@ func WithSecrets(d *secrets.Detector) CoordinatorOption {
 	return func(c *coordinator) { c.secrets = d }
 }
 
+// WithRunnerClaims claims each top-level session for this process with r
+// while it has work here, and refuses work in a session another live
+// process holds with a *WrongHostError. Without it, nothing is claimed.
+func WithRunnerClaims(r *jobstore.SessionRunners) CoordinatorOption {
+	return func(c *coordinator) { c.admission.runners = r }
+}
+
+// WithHerdrTab gives each shell the Herdr tab tab names for its root
+// session, as HERDR_TAB_ID, when its process has no tab of its own; tab
+// returns "" when no client views the session. Without it, shells get
+// only the process's own tab.
+func WithHerdrTab(tab func(rootSessionID string) string) CoordinatorOption {
+	return func(c *coordinator) { c.herdrTab = tab }
+}
+
+// WithDirCheck refuses work, and file tools' new directories, while check
+// fails, as a host does once its working directory is removed. Without
+// it, nothing is checked.
+func WithDirCheck(check func() error) CoordinatorOption {
+	return func(c *coordinator) {
+		c.dirCheck = check
+		c.admission.dirCheck = check
+	}
+}
+
 func NewCoordinator(
 	ctx context.Context,
 	cfg *config.ConfigStore,
@@ -458,6 +530,7 @@ func NewCoordinator(
 	for _, opt := range opts {
 		opt(c)
 	}
+	c.admission.epoch = newEpoch()
 	// Runs the admission queue starts on their own goroutines count as
 	// active for Pause, but a cancelled submission stops waiting for one.
 	c.admission.gate = c.admit
@@ -773,6 +846,7 @@ func (c *coordinator) RunInput(ctx context.Context, sessionID, prompt string, in
 	if err := c.checkInput(ctx, sessionID, prompt, input); err != nil {
 		return nil, err
 	}
+	c.resumeStrandedBefore(ctx, sessionID)
 	release, err := c.admit(ctx)
 	if err != nil {
 		return nil, c.refuseInput(sessionID, input, err)
@@ -791,6 +865,13 @@ func (c *coordinator) RunInput(ctx context.Context, sessionID, prompt string, in
 // gets past a pause in progress, and its failure is reported as other
 // unwatched runs' are.
 func (c *coordinator) SubmitInput(ctx context.Context, sessionID, prompt string, input QueuedInput) (TurnTicket, error) {
+	c.resumeStrandedBefore(ctx, sessionID)
+	return c.submitInput(ctx, sessionID, prompt, input, false)
+}
+
+// submitInput is SubmitInput, but with paused it queues the prompt behind
+// a paused queue even on an idle session.
+func (c *coordinator) submitInput(ctx context.Context, sessionID, prompt string, input QueuedInput, paused bool) (TurnTicket, error) {
 	if err := c.checkInput(ctx, sessionID, prompt, input); err != nil {
 		return TurnTicket{}, err
 	}
@@ -798,6 +879,7 @@ func (c *coordinator) SubmitInput(ctx context.Context, sessionID, prompt string,
 	if err != nil {
 		return TurnTicket{}, err
 	}
+	job.paused = paused
 	return c.admission.submitDetached(ctx, sessionID, job)
 }
 
@@ -851,7 +933,7 @@ func (c *coordinator) inputSubmission(sessionID, prompt string, input QueuedInpu
 			return nil, selectionErr
 		}
 		ctx = context.WithValue(ctx, modelSelectionKey{}, modelSelection{large: largeSelection, small: smallSelection})
-		result, err := c.runOwned(ctx, sessionID, prompt, state, attachments)
+		result, err := c.runOwned(ctx, SessionAgentCall{SessionID: sessionID, Prompt: prompt, Attachments: attachments, state: state})
 		switch {
 		case state.backstopFailed:
 			// A retry's backstop can fail too, losing the notice its first
@@ -865,7 +947,8 @@ func (c *coordinator) inputSubmission(sessionID, prompt string, input QueuedInpu
 	}}, nil
 }
 
-func (c *coordinator) runOwned(ctx context.Context, sessionID, prompt string, state *runState, attachments []message.Attachment) (*fantasy.AgentResult, error) {
+func (c *coordinator) runOwned(ctx context.Context, first SessionAgentCall) (*fantasy.AgentResult, error) {
+	sessionID, attachments := first.SessionID, first.Attachments
 	// Wait for MCP initialization to complete before building the tool list.
 	// Without this, slow-to-start MCP servers (e.g. stdio Python via uv) may
 	// not have registered their tools yet when buildTools reads the registry,
@@ -940,12 +1023,12 @@ func (c *coordinator) runOwned(ctx context.Context, sessionID, prompt string, st
 	skillTrackerSnap := c.skillTracker
 	c.orchestratorMu.RUnlock()
 
-	first := SessionAgentCall{SessionID: sessionID, Prompt: prompt, Attachments: attachments, state: state}
+	first.Attachments = attachments
 	beforeLoaded := skillTrackerSnap.LoadedNames()
 	result, originalErr := run(first)
-	logTurnSkillUsage(sessionID, prompt, activeSkillsSnap, skillTrackerSnap, beforeLoaded)
+	logTurnSkillUsage(sessionID, first.Prompt, activeSkillsSnap, skillTrackerSnap, beforeLoaded)
 
-	if c.isUnauthorized(originalErr) && !state.summaryFailed {
+	if c.isUnauthorized(originalErr) && !first.state.summaryFailed {
 		if err := c.retryAfterUnauthorized(ctx, providerCfg); err == nil {
 			// The refreshed run resumes after a transient failure too.
 			result, originalErr = run(first)
@@ -1002,6 +1085,13 @@ func (c *coordinator) carryUnderHold(ctx context.Context, sessionID string) (str
 // DeliverableNotices implements Coordinator.
 func (c *coordinator) DeliverableNotices(ctx context.Context, sessionID string) (jobevents.Deliverable, error) {
 	return c.noticeRouter().deliverableAt(ctx, sessionID)
+}
+
+func (c *coordinator) WakeAllowed(sessionID string, deliverable jobevents.Deliverable) bool {
+	if _, failed := c.carryFailed.Load(sessionID); failed {
+		return false
+	}
+	return c.getOrchestrator().WakeAllowed(sessionID, deliverable)
 }
 
 // RunWake implements Coordinator.
@@ -1111,6 +1201,7 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 	}
 	result := NewSessionAgent(SessionAgentOptions{
 		admission:            c.admission,
+		restarts:             c.restarts,
 		runningSteps:         c.runningSteps,
 		LargeModel:           large,
 		SmallModel:           small,
@@ -1415,18 +1506,22 @@ func (c *coordinator) buildToolsWithState(
 	}
 	spillDataDir := config.GlobalDataDir()
 	jobOpts := tools.JobToolOptions{Events: c.jobEvents, Archive: c.jobArchive, SpillDir: spillDataDir}
+	var fileOpts []tools.FileToolOption
+	if c.dirCheck != nil {
+		fileOpts = append(fileOpts, tools.WithDirCheck(c.dirCheck))
+	}
 	candidateTools = append(
 		candidateTools,
 		agenticFetch,
-		tools.NewBashTool(c.permissions, c.cfg.WorkingDir(), spillDataDir, c.jobWakeEnabled),
+		tools.NewBashTool(c.permissions, c.cfg.WorkingDir(), spillDataDir, c.jobWakeEnabled, c.herdrTab),
 		tools.NewAnvilInfoTool(c.cfg, c.lspManager, allSkills, activeSkills, skillTracker, c.MCPRoutes),
 		tools.NewAnvilLogsTool(logFile),
 		tools.NewJobOutputTool(jobOpts),
 		tools.NewJobKillTool(jobOpts),
 		tools.NewJobListTool(jobOpts),
 		tools.NewDownloadTool(c.permissions, c.cfg.WorkingDir(), nil),
-		tools.NewEditTool(c.lspManager, c.permissions, c.filetracker, c.cfg.WorkingDir()),
-		tools.NewMultiEditTool(c.lspManager, c.permissions, c.filetracker, c.cfg.WorkingDir()),
+		tools.NewEditTool(c.lspManager, c.permissions, c.filetracker, c.cfg.WorkingDir(), fileOpts...),
+		tools.NewMultiEditTool(c.lspManager, c.permissions, c.filetracker, c.cfg.WorkingDir(), fileOpts...),
 		tools.NewFetchTool(c.permissions, c.cfg.WorkingDir(), webClient),
 		tools.NewGlobTool(c.cfg.WorkingDir(), c.cfg.Config().Tools.Glob),
 		tools.NewGrepTool(c.cfg.WorkingDir(), c.cfg.Config().Tools.Grep),
@@ -1435,7 +1530,7 @@ func (c *coordinator) buildToolsWithState(
 		tools.NewTodosTool(c.sessions),
 		tools.NewValidateMermaidTool(c.permissions, c.cfg.WorkingDir(), []string{shell.SpillDir(spillDataDir)}, trustedReadPaths(c.cfg.Config(), plugins)...),
 		tools.NewViewTool(c.lspManager, c.permissions, c.filetracker, skillTracker, activeSkills, []string{shell.SpillDir(spillDataDir)}, c.cfg.WorkingDir(), trustedReadPaths(c.cfg.Config(), plugins)...),
-		tools.NewWriteTool(c.lspManager, c.permissions, c.filetracker, c.cfg.WorkingDir()),
+		tools.NewWriteTool(c.lspManager, c.permissions, c.filetracker, c.cfg.WorkingDir(), fileOpts...),
 	)
 
 	// Add LSP tools if user has configured LSPs or auto_lsp is enabled (nil or true).
@@ -1690,6 +1785,10 @@ func (c *coordinator) IsSessionBusy(sessionID string) bool {
 	return c.getOrchestrator().IsSessionBusy(sessionID)
 }
 
+func (c *coordinator) DeferredToolCalls(sessionID string) []string {
+	return c.admission.deferredCalls(sessionID)
+}
+
 func (c *coordinator) IsStepRunning(assistantMessageID string) bool {
 	_, ok := c.runningSteps.Get(assistantMessageID)
 	return ok
@@ -1810,6 +1909,15 @@ func (c *coordinator) SetQueueDialogOpen(sessionID string, open bool) {
 // SetQueueObserver implements QueueObservable.
 func (c *coordinator) SetQueueObserver(fn func(sessionID string)) {
 	c.admission.setQueueObserver(fn)
+}
+
+func (c *coordinator) SetClaimObserver(fn func()) {
+	c.admission.setClaimObserver(fn)
+}
+
+// ClaimedSessions implements ClaimObservable.
+func (c *coordinator) ClaimedSessions() []string {
+	return c.admission.claimedSessions()
 }
 
 func (c *coordinator) Summarize(ctx context.Context, sessionID string) error {

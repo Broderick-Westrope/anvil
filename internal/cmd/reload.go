@@ -1,11 +1,15 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"time"
 
+	"github.com/Broderick-Westrope/anvil/internal/app"
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
 	ui "github.com/Broderick-Westrope/anvil/internal/ui/model"
@@ -24,13 +28,17 @@ type reloadDeps struct {
 	cleanup func()
 	// releaseChief, set in a chief window, releases the chief lease, which
 	// the new process takes before this one exits on Windows.
-	releaseChief func()
-	exec         func(exe string, args, env []string) error
-	workDir      string
-	dataDir      string
-	debug        bool
-	chief        bool
-	now          func() time.Time
+	releaseChief   func()
+	passChief      func() (uintptr, error)
+	instanceID     string
+	keepInstance   func()
+	stayStandalone bool
+	exec           func(exe string, args, env []string) error
+	workDir        string
+	dataDir        string
+	debug          bool
+	chief          bool
+	now            func() time.Time
 }
 
 // hintTimeLayout stamps the resume instructions printed on exit, so a
@@ -53,6 +61,9 @@ func finishReload(req *ui.ReloadRequest, deps reloadDeps) error {
 		Yolo:      req.Yolo,
 		Chief:     deps.chief,
 	})
+	if deps.stayStandalone {
+		args = append(args, "--standalone")
+	}
 	// The trailing blank line separates this block from whatever the next
 	// process prints when it exits.
 	_, _ = fmt.Fprintf(deps.out,
@@ -69,17 +80,39 @@ func finishReload(req *ui.ReloadRequest, deps reloadDeps) error {
 			slog.Error("Failed to close session recovery record", "error", err)
 		}
 	}
+	if deps.keepInstance != nil {
+		deps.keepInstance()
+	}
 	deps.cleanup()
-	if deps.releaseChief != nil {
-		deps.releaseChief()
+	lockFD, err := passOrReleaseChief(deps)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.out, "Reload failed: %v\n", err)
+		return err
 	}
 
 	env := append(reload.StartupEnv(), reload.EnvHandoff+"="+req.HandoffPath)
+	env = append(env, reload.PassEnv(reload.Passed{InstanceID: deps.instanceID, LockFD: lockFD})...)
 	if err := deps.exec(req.Exe, args, env); err != nil {
 		_, _ = fmt.Fprintf(deps.out, "Reload failed: %v\n", err)
 		return err
 	}
 	return nil
+}
+
+func passOrReleaseChief(deps reloadDeps) (int, error) {
+	if deps.passChief != nil {
+		fd, err := deps.passChief()
+		if err == nil {
+			return int(fd), nil
+		}
+		if !errors.Is(err, errors.ErrUnsupported) {
+			return 0, err
+		}
+	}
+	if deps.releaseChief != nil {
+		deps.releaseChief()
+	}
+	return 0, nil
 }
 
 // handoffPermissions is the part of the workspace a handoff restores.
@@ -93,10 +126,11 @@ type handoffReceiver interface {
 	SetReloadHandoff(draft string, parked map[string][]reload.ParkedItem, notice string, ack func())
 }
 
+type parkedSubmitter func(parked map[string][]reload.ParkedItem) map[string][]reload.ParkedItem
+
 // applyStartupHandoff restores the state a reloading process left at path,
 // if it was for sessionID. Any problem is logged and startup continues.
-// The yolo level arrives by flag instead.
-func applyStartupHandoff(dir, path, sessionID string, perms handoffPermissions, model handoffReceiver) {
+func applyStartupHandoff(dir, path, sessionID string, perms handoffPermissions, model handoffReceiver, submit parkedSubmitter) {
 	if path == "" {
 		return
 	}
@@ -112,7 +146,11 @@ func applyStartupHandoff(dir, path, sessionID string, perms handoffPermissions, 
 	if h.BouncerMode != "" && perms.PermissionBouncerConfigured() {
 		perms.PermissionSetBouncerMode(permission.BouncerMode(h.BouncerMode))
 	}
-	model.SetReloadHandoff(h.Draft, h.Parked, reloadNotice(h.FromVersion, version.Version), func() {
+	parked := h.Parked
+	if submit != nil && !h.Attached {
+		parked = submit(parked)
+	}
+	model.SetReloadHandoff(h.Draft, parked, reloadNotice(h.FromVersion, version.Version), func() {
 		if err := reload.Remove(dir, path); err != nil {
 			slog.Warn("Failed to remove reload handoff", "path", path, "error", err)
 		}
@@ -127,4 +165,16 @@ func reloadNotice(from, to string) string {
 		return "Reloaded " + to + " (same version)"
 	}
 	return "Reloaded " + from + " → " + to
+}
+
+func restoreStartupHandoff(sessionID string, perms handoffPermissions, model handoffReceiver, submit parkedSubmitter) {
+	dir := reload.Dir(config.GlobalDataDir())
+	reload.Sweep(dir, time.Now())
+	applyStartupHandoff(dir, reload.StartupHandoffPath(), sessionID, perms, model, submit)
+}
+
+func resumeAfterReload(ctx context.Context, a *app.App) {
+	if err := a.ResumeAfterRestart(ctx); err != nil {
+		slog.Error("Failed to resume everything the reload carried", "error", err)
+	}
 }

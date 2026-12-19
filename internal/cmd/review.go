@@ -25,7 +25,7 @@ var reviewSubmitCmd = &cobra.Command{
 	Short: "Send review comments, read as JSON from stdin, to the lead that owns the branch",
 	Long: `Send review comments to the lead whose change is on the branch: a running lead
 gets them as a message, a stopped one's chief gets them about it. With no
-owning lead and exactly one listening chief, the chief gets them. Comments
+owning lead, the chief host's chief gets them. This never starts a host. Comments
 are a JSON array on stdin: [{"path":"a.go","line":3,"end_line":5,"body":"..."}],
 with paths relative to the worktree. Editor extensions run this.`,
 	Example: `echo '[{"path":"main.go","line":12,"body":"name it after the domain"}]' | anvil review submit`,

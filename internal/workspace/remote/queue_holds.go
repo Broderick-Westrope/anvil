@@ -77,3 +77,13 @@ func (p *heldState) putHold(holds map[string]string, sessionID, id string) (prev
 	holds[sessionID] = id
 	return previous
 }
+
+func (p *heldState) replaceHold(holds map[string]string, sessionID, old, id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if holds[sessionID] != old {
+		return false
+	}
+	holds[sessionID] = id
+	return true
+}

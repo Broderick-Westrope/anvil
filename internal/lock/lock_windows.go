@@ -40,10 +40,13 @@ func lockFile(ctx context.Context, f *os.File) (func(), error) {
 	}
 }
 
-func tryLockFile(f *os.File) (func(), error) {
+func tryLockFile(f *os.File, exclusive bool) (func(), error) {
 	h := windows.Handle(f.Fd())
 	ol := new(windows.Overlapped)
-	flags := uint32(windows.LOCKFILE_EXCLUSIVE_LOCK | windows.LOCKFILE_FAIL_IMMEDIATELY)
+	flags := uint32(windows.LOCKFILE_FAIL_IMMEDIATELY)
+	if exclusive {
+		flags |= windows.LOCKFILE_EXCLUSIVE_LOCK
+	}
 	if err := windows.LockFileEx(h, flags, 0, math.MaxUint32, math.MaxUint32, ol); err != nil {
 		if errors.Is(err, windows.ERROR_LOCK_VIOLATION) || errors.Is(err, windows.ERROR_IO_PENDING) {
 			return nil, ErrContended
@@ -55,3 +58,9 @@ func tryLockFile(f *os.File) (func(), error) {
 		_ = windows.UnlockFileEx(windows.Handle(f.Fd()), 0, math.MaxUint32, math.MaxUint32, ol)
 	}, nil
 }
+
+var errNoExec = fmt.Errorf("windows has no exec to pass a lock across: %w", errors.ErrUnsupported)
+
+func keepOnExec(uintptr) error { return errNoExec }
+
+func adoptFile(uintptr, string) (*os.File, func(), error) { return nil, nil, errNoExec }

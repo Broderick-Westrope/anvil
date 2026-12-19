@@ -18,6 +18,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/stretchr/testify/require"
 )
@@ -38,7 +39,7 @@ func newTestJobQueries(t *testing.T) *db.Queries {
 
 func newTestJobLifecycle(t *testing.T, q db.Querier) *jobLifecycle {
 	t.Helper()
-	l, err := newJobLifecycle(q, filepath.Join(t.TempDir(), "jobs"))
+	l, err := newJobLifecycle(q, filepath.Join(t.TempDir(), "jobs"), "")
 	require.NoError(t, err)
 	return l
 }
@@ -342,7 +343,7 @@ func TestFinishJobs_RecordsAnvilExitAndFencesDB(t *testing.T) {
 	_, _, err := l.store.Get(t.Context(), runningID)
 	require.ErrorIs(t, err, jobstore.ErrClosed)
 
-	reader, err := jobstore.New(q, l.logDir)
+	reader, err := jobstore.New(q, l.logDir, "")
 	require.NoError(t, err)
 	get := func(id string) jobstore.Record {
 		rec, ok, err := reader.Get(t.Context(), id)
@@ -535,8 +536,81 @@ type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
+type failingUnregister struct{ *db.Queries }
+
+func (failingUnregister) DeleteAnvilInstance(context.Context, string) error {
+	return errors.New("database is locked")
+}
+
+// Swaps the default logger, so not parallel.
+func TestJobLifecycle_WarnsOnlyWhenItCantUnregister(t *testing.T) {
+	const warning = "Failed to unregister Anvil instance"
+	tests := map[string]struct {
+		q    func(*db.Queries) db.Querier
+		want bool
+	}{
+		"unregistered":   {q: func(q *db.Queries) db.Querier { return q }},
+		"database fails": {q: func(q *db.Queries) db.Querier { return failingUnregister{q} }, want: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			logs := capturedLogs(t)
+			l := newTestJobLifecycle(t, tc.q(newTestJobQueries(t)))
+			require.NoError(t, l.Start(t.Context()))
+
+			l.Close(context.Background())
+
+			require.Equal(t, tc.want, strings.Contains(logs(), warning), logs())
+		})
+	}
+}
+
 // Swaps the default logger, so not parallel.
 func TestJobLifecycle_WarnsOnlyWhenAHeartbeatFails(t *testing.T) {
 	require.Empty(t, heartbeatWarnings(t, newTestJobQueries(t)), "healthy heartbeats say nothing")
 	require.NotEmpty(t, heartbeatWarnings(t, &failingHeartbeats{Queries: newTestJobQueries(t)}))
+}
+
+func TestJobLifecycle_ARestartCarriesItsInstanceToTheNextProcess(t *testing.T) {
+	t.Parallel()
+	q := newTestJobQueries(t)
+	logDir := filepath.Join(t.TempDir(), "jobs")
+	old, err := newJobLifecycle(q, logDir, "")
+	require.NoError(t, err)
+	require.NoError(t, old.Start(t.Context()))
+	self := jobstore.Runner{InstanceID: old.store.InstanceID(), PID: os.Getpid(), StartToken: jobstore.SelfStartToken}
+	restarts := restart.NewStore(q)
+	require.NoError(t, restarts.SaveMarker(t.Context(), restart.Marker{Owner: self, SessionID: "sess", TurnID: "t1"}))
+
+	old.keepInstance()
+	old.Close(context.Background())
+	instances, err := q.ListAnvilInstances(t.Context())
+	require.NoError(t, err)
+	require.Len(t, instances, 1, "the restart keeps its instance registered")
+
+	next, err := newJobLifecycle(q, logDir, self.InstanceID)
+	require.NoError(t, err)
+	require.NoError(t, next.Start(t.Context()))
+	t.Cleanup(func() { next.Close(context.Background()) })
+
+	require.Equal(t, self.InstanceID, next.store.InstanceID())
+	markers, err := restarts.Markers(t.Context(), next.store.InstanceID())
+	require.NoError(t, err)
+	require.Len(t, markers, 1)
+	owner := markers[0].Owner
+	require.False(t, jobstore.InstanceDead(owner.InstanceID, owner.PID, owner.StartToken, jobstore.HeartbeatUnknown, next.store.InstanceID()),
+		"the next process sees the markers it carried as its own")
+}
+
+func TestJobLifecycle_CloseUnregistersTheInstance(t *testing.T) {
+	t.Parallel()
+	q := newTestJobQueries(t)
+	l := newTestJobLifecycle(t, q)
+	require.NoError(t, l.Start(t.Context()))
+
+	l.Close(context.Background())
+
+	instances, err := q.ListAnvilInstances(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, instances)
 }

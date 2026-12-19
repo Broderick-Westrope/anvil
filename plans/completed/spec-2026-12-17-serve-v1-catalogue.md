@@ -50,7 +50,7 @@ Each method has one fate:
 
 | Workspace method | Fate | Wire | Access |
 |---|---|---|---|
-| `AgentRun` | call | `turn.submit {session_id, prompt, input}` → `{disposition, turn_id}` **spike**. The Go client waits for `turn.finished` to keep `AgentRun`'s blocking shape | agent |
+| `AgentRun` | call | `turn.submit {session_id, prompt, input}` → `{disposition, turn_id}` **spike**. The Go client waits for `turn.finished` to keep `AgentRun`'s blocking shape, and returns `ErrRestarting`, neither success nor failure, for outcome `restarting` or when a resync to a new epoch finds the turn neither busy nor resumed (hosts design §5) | agent |
 | `AgentCancel` | call | `turn.cancel {session_id}` **spike** | agent |
 | `AgentIsBusy` | entity | `instance.busy` | read |
 | `AgentIsSessionBusy` | entity | `busy.busy` **reshaped** (the spike's `session.busy` gains turn fields, see Entities) | read |
@@ -69,7 +69,7 @@ Each method has one fate:
 | `AgentEndQueueEdit` | call | `queue.release {session_id, hold_id}` **spike** (the edit's hold) | human |
 | `AgentSetQueueDialogOpen` | call | `queue.hold` / `queue.release` **spike** | human |
 | `AgentClearQueue` | call | `queue.clear {session_id}` **spike** | human |
-| `SetComposerState` | call | `client.presence` **spike** | read |
+| `SetComposerState` | call | `client.presence` **spike**, plus `herdr_tab_id?` and `herdr_pane_id?`, the client's Herdr tab and pane (hosts design §4) | read |
 | `AgentIsForegroundBusy` | entity | `instance.foreground_busy` | read |
 
 ### Subagents, leads and questions (18)
@@ -123,7 +123,7 @@ Each method has one fate:
 | `PermissionGrantSession` | call | `permission.answer {id, decision: allow_session, tool_pattern, input_patterns[]}` **reshaped**: the spike takes one `input_pattern` and refuses to grant when the rule fails to save. v1 takes the TUI's split patterns and still allows once, with `rule_error` in the result, as the TUI does today (`ui.go:2645-2660`) | human |
 | `PermissionGrantForever` | call | same with `decision: allow_forever, scope: global \| workspace` **reshaped** | human |
 | `PermissionDeny` | call | `permission.answer {id, decision: deny, reason?}` **spike** | human |
-| `PermissionPending` | entity | `permission` entity **spike** | read |
+| `PermissionPending` | entity | `permission` entity **spike**. Several may be pending at once (one per root session, hosts design §9), so the Go client keeps every pending prompt by ID | read |
 | `PermissionYoloLevel` | entity | `modes.yolo_level` **spike** | read |
 | `PermissionSetYoloLevel` | call | `modes.set {yolo_level}` **spike** | human |
 | `PermissionBouncerConfigured` | entity | `modes.bouncer_configured` **spike** | read |
@@ -224,8 +224,12 @@ Model selection goes through `model.set_preferred`, and MCP enable flags through
 | `subagent_call.running {session_id, state, instance_id, pid, instance_start_token}` | `AgentCallRunning`: liveness of another process's call is the server's to judge | read |
 | `config.get` | The config projection | read |
 | `provider.has_key`, `provider.test`, `provider.set_credential` | See Config | human |
-| `instance.reload_preview` | Before `/reload-instance`: `{queued_by_session, jobs_to_kill[]}` | human |
-| `instance.reload {confirmed}` | Start the restart drain in the upgrade design; added with that build, not in v1 | human |
+| `instance.reload_preview` | Before `/reload-instance`: `{queued_by_session, jobs_to_kill[], turns_to_stop[]}`, `turns_to_stop` naming the sessions with a running turn | human |
+| `instance.reload {confirmed}` | Start the restart drain in the upgrade design, once the person has confirmed what `instance.reload_preview` showed (hosts design §10). Preflight runs on the host. Refusals: `preflight_failed` | human |
+| `instance.stop {confirmed}` | Stop a host as an idle one stops (hosts design §7): it says `stopping`, stops serving and drains, killing the shell jobs `instance.reload_preview` listed. `anvil hosts stop` sends it. Refusals: `bad_request` unconfirmed or from a window | human |
+| `client.count` | `{clients}`: how many clients have an event stream open, the caller included, so a quitting window knows it's the host's last (hosts design §8) | read |
+| `job.keep {ids[]}` | Keep shell jobs running after the host's last window quits: they keep the host up until they end (hosts design §8) | human |
+| `job.kill {ids[]}` | Kill shell jobs, as quitting the host's last window and choosing to stop them does | human |
 
 ## 3. Entities
 
@@ -233,12 +237,12 @@ All are `state` class: a later value replaces an earlier one per key. Fields are
 
 | Entity (key) | Scope | Fields beyond today's type | Source |
 |---|---|---|---|
-| `instance` (`instance`) | global | `chief_session_ids[]`, `ready`, `busy`, `foreground_busy`, `queued_total`, `model`, `diagrams_enabled`, `draining`, `build_id`, `update_available {version}?` (replaces `app.UpdateAvailableMsg`) | app, admission, coordinator |
+| `instance` (`instance`) | global | `chief_session_ids[]`, `ready`, `busy`, `foreground_busy`, `queued_total`, `model`, `diagrams_enabled`, `draining`, `build_id`, `update_available {version}?` (replaces `app.UpdateAvailableMsg`), `update_ready {build_id, jobs[]}?` (a newer binary is installed and waiting for the restart; `jobs` are the shell jobs it would kill), `update_failed {build_id, reason}?` (the host couldn't restart onto an installed binary, such as its preflight failing; withdrawn when a newer build turns up). Docker MCP availability is `config.docker_mcp_available` in the projection, not an `instance` field | app, admission, coordinator |
 | `modes` (`modes`) | global | as spike | permission service |
 | `session` (`session:<id>`) | session, and global for conversational sessions | as spike `api.Session` | session service |
 | `busy` (`busy:<session_id>`) | session | `busy`, `turn_id?`, `resumes?`, `running_step_message_id?`, `deferred_tool_call_ids[]` | admission, turn loop, restart resume |
 | `queue` (`queue:<session_id>`) | session | `items[]`, `paused`, `holds[]` | admission |
-| `permission` (`permission:<id>`) | global and session | `tool`, `params` (the tool's permissions params as JSON, tagged by `tool`), `requester_session_id`, `bouncer`, `review` | permission service |
+| `permission` (`permission:<id>`) | global and session | `tool`, `params` (the tool's permissions params as JSON, tagged by `tool`), `requester_session_id`, `bouncer`, `review`, `root_session_id`, `audience` (an array of client IDs, or the string `all`; absent when prompts never leave the process, so every reader treats it as addressed to it). Several may be pending at once | permission service, apiserver (audience) |
 | `subagent_call` (`call:<id>`) | session (parent) | `state`, `background`, `pending_steers[]` while running, `updated_at`. Running calls are re-read every second, since queued steers have no event; an ended call is never republished running | coordinator |
 | `background_task` (`bg:<call_id>`) | global | as `agent.BackgroundTask`; `removed: true` once it stops | coordinator |
 | `lead` (`lead:<session_id>`) | global (unclosed only) | `chief_session_id`, `handle`, `title`, `label`, `display_state` (working, error, done, interrupted, idle, closed), `state_since`, `unseen`, `runs_elsewhere`, `current_activity {tool}?`, `cost`, `created_at`, `finished_at`, `viewed_at`, `closed_at`, `changes[]` (each with `pr_error?` when gh couldn't tell) | coordinator, session, changes refresher, 30s liveness sweep |
@@ -289,7 +293,7 @@ Each type is listed once, with its class. Unknown types are skipped by clients.
 | `queue.changed` | state | session | spike |
 | `queue.item_dropped {turn_id, reason}` | ordered | session | spike; `reason` adds `shutdown`, never for carried queues |
 | `permission.requested`, `permission.resolved` | ordered | global, session | spike; `resolved` gains the request ID, the winning client and `outcome` (`granted`, `denied`, `deferred` when a restart withdraws the prompt), which replaces the spike's `granted` and `denied` booleans |
-| `permission.reviewed` | state | global, session | spike |
+| `permission.reviewed` | state | global, session | spike; also carries a prompt readdressed when who views its session tree changes. A client opens a prompt that becomes addressed to it, and closes one that stops being addressed to it |
 | `modes.changed`, `instance.changed` | state | global | `instance.changed` is new |
 | `subagent_call.changed` | state | session (parent) | spike, now the full `subagent_call` entity |
 | `background_task.changed` | state | global | new, one entity per key |
@@ -301,7 +305,9 @@ Each type is listed once, with its class. Unknown types are skipped by clients.
 | `mcp.changed`, `lsp.changed`, `skills.changed` | state | project | spike |
 | `commands.changed`, `config.changed` | state | project | new |
 | `mcp_auth.progress {name, stage}` (key `mcp_auth:<name>`) | state | project | new; no URL, since agents may read the stream |
-| `notification` | ordered | global | spike; clients of the contract ignore `run_failed` for a turn they saw finish |
+| `notification` | ordered | global | spike; clients of the contract ignore `run_failed` for a turn they saw finish. Gains `audience`, as the `permission` entity's, so two windows don't both notify, and type `permission_waiting` (`detail` the tool) for a prompt nobody has viewed for 30 seconds, sent to every client |
+
+`turn_id` is opaque: clients compare it for equality and never parse it, so an epoch-qualified form after a restart changes nothing a client may rely on.
 
 ## 5. Error reasons
 
@@ -316,6 +322,7 @@ New:
 | `steer_read_only` | Taking back or removing a steer someone else sent, or a chief follow-up | `ErrSteerReadOnly` |
 | `wrong_endpoint` | A lead or question call at an endpoint that doesn't hold the lead's chief | Replaces `ErrChiefReadOnly` and the wrapped not-found that `AnswerLeadQuestion` returns there today |
 | `restarting` | `turn.finished` outcome; `AgentRun` in the Go client | `ErrRestarting` |
+| `wrong_host` | A submission to a session another live process has claimed (runner claims, hosts design §2). The error carries `pid`, the holding process, by which a client finds its endpoint (§7) when it is a host | the runner claim's refusal |
 | `lead_running` | `lead.close` while the lead runs | the `lead_close` refusal |
 | `lead_open_questions` | `lead.close` with open or proposed questions | same |
 | `not_owner` | `review.submit` at an endpoint with no owner and no chief | - |
@@ -352,3 +359,18 @@ New:
 | Inventory §4 | `MCPAuthenticate` callbacks | `mcp.authenticate` + `mcp_auth.progress` |
 | Inventory §4 | `any`-typed config writers | `config.set` with a JSON value against the allow-list; `provider.set_credential` |
 | Inventory §4 | Coordinator pointer swap | `instance.ready` |
+
+## 7. Endpoint files
+
+A listening process writes `<data dir>/run/<pid>.json` (a `--listen` window) or `<data dir>/run/<key>.json` (a host, hosts design §1), by temp file and rename. Clients read them to find a socket; a held host lock, not the file, proves a host exists.
+
+| Field | Set by | Meaning |
+|---|---|---|
+| `pid`, `socket`, `working_dir`, `chief_session_ids[]`, `build_id`, `protocol` | every listener | as the spike |
+| `key` | host | `sha256(executable, data dir, dir)`, or `chief` |
+| `executable` | host | the binary's absolute path; a client attaches only to its own executable |
+| `start_token` | host | the process start token, judged with `InstanceDead` |
+| `state` | host | `starting`, `ready`, `restarting` or `stopping` |
+| `dir_id` | host | the working directory's identity (device and inode), opaque to clients, so a removed and recreated directory doesn't match |
+| `session_ids[]` | host | sessions with live state here now (a runner claim, a resume marker, a pending prompt or a current viewer); `ensure --session` routes by it |
+| `env_digest` | host | hash of the environment the host started with (hosts design §3); a client whose own digest differs suggests a restart |

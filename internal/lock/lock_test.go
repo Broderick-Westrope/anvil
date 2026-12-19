@@ -166,3 +166,23 @@ func TestFile_ConcurrentAcquirers(t *testing.T) {
 	require.Equal(t, n, finished)
 	require.Equal(t, 1, maxSeen, "lock must be mutually exclusive")
 }
+
+func TestTryShared_SharesWithOtherProbesButNotAnExclusiveHolder(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "test.lock")
+
+	first, err := TryShared(path)
+	require.NoError(t, err)
+	second, err := TryShared(path)
+	require.NoError(t, err)
+	_, err = TryFile(path)
+	require.ErrorIs(t, err, ErrContended)
+	first()
+	second()
+
+	release, err := TryFile(path)
+	require.NoError(t, err)
+	t.Cleanup(release)
+	_, err = TryShared(path)
+	require.ErrorIs(t, err, ErrContended)
+}

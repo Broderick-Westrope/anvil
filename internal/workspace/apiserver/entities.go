@@ -2,6 +2,7 @@ package apiserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -148,6 +149,12 @@ type (
 		Pid                int    `json:"pid"`
 		InstanceStartToken int64  `json:"instance_start_token"`
 	}
+	jobIDsParams struct {
+		IDs []string `json:"ids"`
+	}
+	instanceStopParams struct {
+		Confirmed bool `json:"confirmed"`
+	}
 	steersAckParams struct {
 		RootSessionID string   `json:"root_session_id"`
 		IDs           []string `json:"ids"`
@@ -161,7 +168,27 @@ func (s *Server) entityMethods() map[string]method {
 		"subagent_call.running":   {fn: handle(s.callRunning), agentAllowed: true},
 		"steers.ack":              {fn: handle(s.steersAck), mutates: true},
 		"instance.reload_preview": {fn: handle(s.reloadPreview)},
+		"instance.stop":           {fn: handle(s.instanceStop)},
+		"job.keep":                {fn: handle(s.jobKeep), mutates: true},
+		"job.kill":                {fn: handle(s.jobKill), mutates: true},
+		"instance.reload":         {fn: handle(s.instanceReload), mutates: true},
 	}
+}
+
+type instanceReloadParams struct {
+	// Confirmed says the person agreed to what instance.reload_preview
+	// showed.
+	Confirmed bool `json:"confirmed"`
+}
+
+func (s *Server) instanceReload(ctx context.Context, _ *callContext, p instanceReloadParams) (empty, error) {
+	if !p.Confirmed {
+		return empty{}, &api.Error{Reason: api.ReasonBadRequest, Message: "instance.reload needs confirmed: true, once the person has agreed to what instance.reload_preview showed"}
+	}
+	if s.onReload == nil {
+		return empty{}, &api.Error{Reason: api.ReasonNotImplemented, Message: "this server isn't a host, so it can't restart"}
+	}
+	return empty{}, s.onReload(ctx)
 }
 
 func (s *Server) instanceGet(context.Context, *callContext, empty) (api.InstanceState, error) {
@@ -198,5 +225,63 @@ func (s *Server) reloadPreview(context.Context, *callContext, empty) (api.Reload
 		preview.QueuedBySession[id] = apiconv.QueuedItems(items)
 	}
 	preview.JobsToKill = apiconv.Jobs(s.ws.RunningJobs())
+	for _, b := range s.turns.busyStates() {
+		if b.Busy {
+			preview.TurnsToStop = append(preview.TurnsToStop, b.SessionID)
+		}
+	}
 	return preview, nil
+}
+
+func (s *Server) instanceStop(_ context.Context, _ *callContext, p instanceStopParams) (empty, error) {
+	if !p.Confirmed {
+		return empty{}, &api.Error{Reason: api.ReasonBadRequest, Message: "stopping kills the host's shell jobs: list them with instance.reload_preview, then send confirmed: true"}
+	}
+	if s.onStop == nil {
+		return empty{}, &api.Error{Reason: api.ReasonNotImplemented, Message: "this server isn't a host, so it can't stop"}
+	}
+	s.onStop()
+	return empty{}, nil
+}
+
+func (s *Server) jobKeep(_ context.Context, _ *callContext, p jobIDsParams) (empty, error) {
+	s.app.KeepJobs(p.IDs)
+	return empty{}, nil
+}
+
+func (s *Server) jobKill(_ context.Context, _ *callContext, p jobIDsParams) (empty, error) {
+	mgr := shell.GetBackgroundShellManager()
+	var errs []error
+	for _, id := range p.IDs {
+		if err := mgr.Kill(id); err != nil {
+			errs = append(errs, fmt.Errorf("kill job %s: %w", id, err))
+		}
+	}
+	return empty{}, errors.Join(errs...)
+}
+
+// SetUpdateReady publishes buildID as an installed binary waiting for the
+// host to restart onto it, or withdraws it when buildID is "".
+func (s *Server) SetUpdateReady(buildID string) {
+	s.updateReady.Store(&buildID)
+	s.derived.poke(0)
+}
+
+func (s *Server) updateReadyState() *api.UpdateReady {
+	id := s.updateReady.Load()
+	if id == nil || *id == "" {
+		return nil
+	}
+	return &api.UpdateReady{BuildID: *id, Jobs: apiconv.Jobs(s.ws.RunningJobs())}
+}
+
+// SetUpdateFailed publishes buildID as an installed binary the host
+// couldn't restart onto, and why, or withdraws it when buildID is "".
+func (s *Server) SetUpdateFailed(buildID, reason string) {
+	var failed *api.UpdateFailed
+	if buildID != "" {
+		failed = &api.UpdateFailed{BuildID: buildID, Reason: reason}
+	}
+	s.updateFailed.Store(failed)
+	s.derived.poke(0)
 }

@@ -44,6 +44,10 @@ type PermissionRequest struct {
 	BouncerNote   string          `json:"bouncer_note,omitempty"`
 	Bouncer       json.RawMessage `json:"bouncer,omitempty"`
 	Review        json.RawMessage `json:"review,omitempty"`
+	// RootSessionID is the root of SessionID's tree, which holds the
+	// prompt's slot, and Audience the clients it is addressed to.
+	RootSessionID string   `json:"root_session_id,omitempty"`
+	Audience      Audience `json:"audience,omitzero"`
 }
 
 // PermissionResolved reports how a prompt for a tool call ended.
@@ -256,6 +260,8 @@ type Notification struct {
 	Error        string `json:"error,omitempty"`
 	Detail       string `json:"detail,omitempty"`
 	WaitMillis   int64  `json:"wait_ms,omitempty"`
+	// Audience is the clients it is addressed to, as a prompt's.
+	Audience Audience `json:"audience,omitzero"`
 }
 
 // MCPChanged reports an MCP server's state or lists changing.
@@ -348,10 +354,13 @@ type ScopeSnapshot struct {
 	Info              *Info              `json:"info,omitempty"`
 	Modes             *Modes             `json:"modes,omitempty"`
 	PendingPermission *PermissionRequest `json:"pending_permission,omitempty"`
-	BusySessions      []string           `json:"busy_sessions,omitempty"`
-	Session           *Session           `json:"session,omitempty"`
-	Queue             *Queue             `json:"queue,omitempty"`
-	BusyState         *SessionBusy       `json:"busy_state,omitempty"`
+	// PendingPermissions are every waiting prompt, oldest first, once
+	// several can wait; PendingPermission stays the oldest.
+	PendingPermissions []PermissionRequest `json:"pending_permissions,omitempty"`
+	BusySessions       []string            `json:"busy_sessions,omitempty"`
+	Session            *Session            `json:"session,omitempty"`
+	Queue              *Queue              `json:"queue,omitempty"`
+	BusyState          *SessionBusy        `json:"busy_state,omitempty"`
 	// BusyStates are every working session's busy state, for session:*.
 	BusyStates      []SessionBusy         `json:"busy_states,omitempty"`
 	Leads           []Lead                `json:"leads,omitempty"`
@@ -401,6 +410,31 @@ type InstanceState struct {
 	// Draining is true while a restart drains the process.
 	Draining bool   `json:"draining"`
 	BuildID  string `json:"build_id"`
+	// UpdateAvailable is a newer release to install, and UpdateReady a
+	// newer installed binary waiting for the process to restart.
+	UpdateAvailable *UpdateAvailable `json:"update_available,omitempty"`
+	UpdateReady     *UpdateReady     `json:"update_ready,omitempty"`
+	// UpdateFailed is an installed binary the host couldn't restart onto.
+	UpdateFailed *UpdateFailed `json:"update_failed,omitempty"`
+}
+
+// UpdateFailed is an installed binary whose restart failed: its build and
+// why, such as its preflight failing.
+type UpdateFailed struct {
+	BuildID string `json:"build_id"`
+	Reason  string `json:"reason"`
+}
+
+// UpdateAvailable is a newer Anvil release.
+type UpdateAvailable struct {
+	Version string `json:"version"`
+}
+
+// UpdateReady is an installed binary newer than the running one: its
+// build and the shell jobs a restart onto it would kill.
+type UpdateReady struct {
+	BuildID string `json:"build_id"`
+	Jobs    []Job  `json:"jobs"`
 }
 
 // EventTurnStarted is the type of a TurnStarted event.

@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
+	"github.com/Broderick-Westrope/anvil/internal/update"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
@@ -26,13 +28,15 @@ type liveState struct {
 	instance api.InstanceState
 	calls    map[string]api.SubagentCallChanged
 	// running indexes the running call by child session.
-	running     map[string]string
-	background  map[string]api.BackgroundTask
-	returned    map[string]api.ReturnedSteers
-	jobs        map[string]api.Job
-	lsp         map[string]api.LSPState
-	mcp         map[string]api.MCPChanged
-	summarizing map[string]bool
+	running                map[string]string
+	background             map[string]api.BackgroundTask
+	returned               map[string]api.ReturnedSteers
+	jobs                   map[string]api.Job
+	lsp                    map[string]api.LSPState
+	mcp                    map[string]api.MCPChanged
+	summarizing            map[string]bool
+	toldReady, toldRelease string
+	toldFailed             *api.UpdateFailed
 }
 
 func newLiveState() liveState {
@@ -106,7 +110,7 @@ func (w *Workspace) applyLive(ev api.Event) ([]tea.Msg, bool) {
 			return nil, true
 		}
 		l.instance = inst
-		return []tea.Msg{instanceChanged()}, true
+		return append([]tea.Msg{instanceChanged()}, l.updateNews(w.info.Version)...), true
 	case api.EventBackgroundTaskChanged:
 		var t api.BackgroundTask
 		if json.Unmarshal(ev.Data, &t) == nil {
@@ -286,13 +290,6 @@ func (w *Workspace) AgentBackgroundRequester(sessionID string) string {
 	return requester
 }
 
-// AgentInterruptBackgroundTasks and AgentPause belong to the serving
-// process's restart drain; an attached window reloading reloads only
-// itself, so there is nothing to stop.
-func (w *Workspace) AgentInterruptBackgroundTasks(context.Context) func() { return func() {} }
-
-func (w *Workspace) AgentPause(context.Context, time.Duration) (func(), error) { return func() {}, nil }
-
 // AgentTakeReturnedSteers takes the root's returned steers this client
 // sent, by ID, so it never takes another window's. It hands back the copies
 // the stream delivered before acking them, so a lost ack response can't
@@ -412,4 +409,65 @@ func (w *Workspace) forgetAckedSteers() {
 // server's state changes; the TUI re-reads every state on it.
 func mcpStateChanged(name string) tea.Msg {
 	return pubsub.Event[mcptools.Event]{Type: pubsub.UpdatedEvent, Payload: mcptools.Event{Type: mcptools.EventStateChanged, Name: name}}
+}
+
+const hostReloadTimeout = 45 * time.Second
+
+func (w *Workspace) ReloadsHost() bool { return true }
+
+func (w *Workspace) HostReload(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, hostReloadTimeout)
+	defer cancel()
+	_, err := w.c.Call(ctx, "instance.reload", map[string]any{"confirmed": true}, nil)
+	return err
+}
+
+func (w *Workspace) AgentDrain(context.Context) (func(), error) {
+	return func() {}, errors.New("an attached window restarts its host rather than draining")
+}
+
+// HostUpdateReady says the host has a newer binary installed, waiting
+// for a restart that would kill Ready's jobs; a nil Ready withdraws it.
+type HostUpdateReady struct {
+	Ready *api.UpdateReady
+}
+
+// HostUpdateFailed says the host couldn't restart onto an installed binary,
+// and why; a nil Failed withdraws it.
+type HostUpdateFailed struct {
+	Failed *api.UpdateFailed
+}
+
+func (l *liveState) updateNews(hostVersion string) []tea.Msg {
+	var out []tea.Msg
+	ready := l.instance.UpdateReady
+	if key := updateReadyKey(ready); key != l.toldReady {
+		l.toldReady = key
+		out = append(out, HostUpdateReady{Ready: ready})
+	}
+	if failed := l.instance.UpdateFailed; !sameFailure(failed, l.toldFailed) {
+		l.toldFailed = failed
+		out = append(out, HostUpdateFailed{Failed: failed})
+	}
+	if r := l.instance.UpdateAvailable; r != nil && r.Version != l.toldRelease {
+		l.toldRelease = r.Version
+		info := update.Info{Current: hostVersion, Latest: r.Version}
+		out = append(out, app.UpdateAvailableMsg{CurrentVersion: hostVersion, LatestVersion: r.Version, IsDevelopment: info.IsDevelopment()})
+	}
+	return out
+}
+
+func sameFailure(a, b *api.UpdateFailed) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
+}
+
+func updateReadyKey(r *api.UpdateReady) string {
+	if r == nil {
+		return ""
+	}
+	ids := []string{r.BuildID}
+	for _, j := range r.Jobs {
+		ids = append(ids, j.ID)
+	}
+	return strings.Join(ids, "\x00")
 }

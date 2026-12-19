@@ -51,3 +51,9 @@ type Messages struct {
 	Messages []Message `json:"messages"`
 	Seq      string    `json:"seq"`
 }
+
+// ClientCount is the result of client.count: how many clients have an
+// event stream open, the caller included.
+type ClientCount struct {
+	Clients int `json:"clients"`
+}

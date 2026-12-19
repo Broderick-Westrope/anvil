@@ -82,20 +82,24 @@ func LogPaths(logDir, id string) (stdout, stderr string) {
 	return filepath.Join(logDir, id+".stdout"), filepath.Join(logDir, id+".stderr")
 }
 
-// New creates a store with a random instance ID, creating logDir if
-// needed.
-func New(q db.Querier, logDir string) (*Store, error) {
+// New creates a store, creating logDir if needed. Its instance ID is
+// instanceID, which a process a restart exec'd passes to carry on as its
+// predecessor, or a random one when that's empty.
+func New(q db.Querier, logDir, instanceID string) (*Store, error) {
 	if err := os.MkdirAll(logDir, 0o700); err != nil {
 		return nil, fmt.Errorf("creating job log directory: %w", err)
 	}
-	var b [4]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return nil, fmt.Errorf("generating instance ID: %w", err)
+	if instanceID == "" {
+		var b [4]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return nil, fmt.Errorf("generating instance ID: %w", err)
+		}
+		instanceID = hex.EncodeToString(b[:])
 	}
 	return &Store{
 		q:          q,
 		logDir:     logDir,
-		instanceID: hex.EncodeToString(b[:]),
+		instanceID: instanceID,
 		now:        time.Now,
 	}, nil
 }

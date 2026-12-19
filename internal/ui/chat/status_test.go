@@ -5,6 +5,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 )
 
@@ -50,4 +51,49 @@ func TestStatus_ResultAware(t *testing.T) {
 		item.SetStatus(ToolStatusAwaitingPermission)
 		require.Equal(t, ToolStatusAwaitingPermission, item.Status())
 	})
+}
+
+func TestACallWaitingForARestartSaysSo(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+	item := NewToolMessageItem(&sty, "msg", message.ToolCall{ID: "tc", Name: "bash", Input: `{"command":"make"}`, Finished: true}, nil, false, ToolItemOptions{})
+
+	item.(Compactable).SetCompact(false)
+	item.SetStatus(ToolStatusWaitingForRestart)
+
+	require.Equal(t, ToolStatusWaitingForRestart, item.Status())
+	require.Contains(t, ansi.Strip(item.Render(100)), "Waiting for restart...")
+}
+
+func TestACompactCallWaitingForARestartSaysSoInItsHeader(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+	item := NewToolMessageItem(&sty, "msg", message.ToolCall{ID: "tc", Name: "bash", Input: `{"command":"make"}`, Finished: true}, nil, false, ToolItemOptions{})
+
+	item.SetStatus(ToolStatusWaitingForRestart)
+
+	require.Contains(t, ansi.Strip(item.Render(100)), "Bash make · waiting for restart")
+}
+
+func TestATaskCallWaitingForARestartSaysSo(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+	tc := message.ToolCall{ID: "tc", Name: "task", Input: `{"subagent_type":"fixer","description":"Fix the bug"}`, Finished: true}
+	item := NewAgentToolMessageItem(&sty, tc, nil, false)
+	item.SetHasChildMessages(true)
+
+	item.SetStatus(ToolStatusWaitingForRestart)
+
+	require.Contains(t, ansi.Strip(item.Render(120)), ansi.Strip(sty.Tool.IconPending.String())+" Fixer — Fix the bug")
+	require.Contains(t, ansi.Strip(item.Render(120)), "waiting for restart")
+	require.False(t, item.Spinning(), "nothing runs it until the restart")
+}
+
+func TestARunningTaskCallShowsItIsStarting(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+	tc := message.ToolCall{ID: "tc", Name: "task", Input: `{"subagent_type":"fixer","description":"Fix the bug"}`, Finished: true}
+	item := NewAgentToolMessageItem(&sty, tc, nil, false)
+
+	require.Contains(t, ansi.Strip(item.Render(120)), ansi.Strip(sty.Tool.IconPending.Render(styles.SpinnerIcon))+" Fixer — Fix the bug")
 }

@@ -1,6 +1,11 @@
 package remote
 
-import "time"
+import (
+	"context"
+	"slices"
+	"sync"
+	"time"
+)
 
 // ShortenDeadlines makes w's read and write deadlines d and leaves the long
 // ones, so a test can tell which calls outlast a write without waiting 30s.
@@ -20,3 +25,33 @@ func DefaultDeadlines() map[string]time.Duration {
 
 // CommandsShare is how long one command.list answers a load.
 const CommandsShare = commandsShare
+
+func Waiting(w *Workspace, turnID string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, ok := w.turns[turnID]
+	return ok
+}
+
+func SawTurnFinished(w *Workspace, turnID string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, ok := w.finished[turnID]
+	return ok
+}
+
+func RecordWaits(w *Workspace) func() []time.Duration {
+	var mu sync.Mutex
+	var waits []time.Duration
+	w.wait = func(ctx context.Context, d time.Duration) error {
+		mu.Lock()
+		waits = append(waits, d)
+		mu.Unlock()
+		return ctx.Err()
+	}
+	return func() []time.Duration {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(waits)
+	}
+}

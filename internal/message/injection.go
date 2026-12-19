@@ -40,6 +40,7 @@ const (
 	// InjectionKindDiagramFix is the harness's request to fix diagrams in
 	// the last reply that don't render.
 	InjectionKindDiagramFix InjectionKind = "diagram_fix"
+	InjectionKindRestart    InjectionKind = "restart"
 )
 
 // InjectionContent is the audit record of one injected message. It lives

@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
+	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/attachments"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
@@ -86,6 +88,87 @@ type queueControls struct {
 	editing string
 	// dialogFor is the session the open queue dialog shows, or "".
 	dialogFor string
+	// held are the parked sends a restart refused, oldest first, to send
+	// again once the host is back.
+	held []heldSend
+}
+
+type heldSend struct {
+	sessionID string
+	content   string
+	input     agent.QueuedInput
+}
+
+func (q *queueControls) holdForRestart(h heldSend) {
+	q.parked[h.sessionID] = append(q.parked[h.sessionID], h.input)
+	q.held = append(q.held, h)
+}
+
+// markHeld marks parked sends as held, to send again once the host is back.
+func (q *queueControls) markHeld(held []heldSend) {
+	if q == nil {
+		return
+	}
+	q.held = append(q.held, held...)
+}
+
+// releaseHeld stops holding h and, when unpark is set, unparks it. A send
+// takeHeld already took is left alone.
+func (q *queueControls) releaseHeld(h heldSend, unpark bool) {
+	if q == nil {
+		return
+	}
+	i := slices.IndexFunc(q.held, func(x heldSend) bool { return reflect.DeepEqual(x, h) })
+	if i < 0 {
+		return
+	}
+	q.held = slices.Delete(q.held, i, i+1)
+	if unpark {
+		q.dropParked(h.sessionID, slices.IndexFunc(q.parked[h.sessionID], func(in agent.QueuedInput) bool { return reflect.DeepEqual(in, h.input) }))
+	}
+}
+
+// takeHeld unparks and returns the held sends still parked; one the user
+// sent or deleted meanwhile is skipped.
+func (q *queueControls) takeHeld() []heldSend {
+	if q == nil {
+		return nil
+	}
+	var out []heldSend
+	for _, h := range q.held {
+		i := slices.IndexFunc(q.parked[h.sessionID], func(in agent.QueuedInput) bool { return reflect.DeepEqual(in, h.input) })
+		if _, ok := q.dropParked(h.sessionID, i); ok {
+			out = append(out, h)
+		}
+	}
+	q.held = nil
+	return out
+}
+
+// attachedParked is the parked items as an attached window's re-exec
+// carries them, files included, since nothing else holds them, with the
+// prompts a restart refused marked to send once it reattaches.
+func (q *queueControls) attachedParked() map[string][]reload.ParkedItem {
+	if q == nil || len(q.parked) == 0 {
+		return nil
+	}
+	held := slices.Clone(q.held)
+	out := make(map[string][]reload.ParkedItem, len(q.parked))
+	for id, items := range q.parked {
+		for _, input := range items {
+			item := reload.ParkedItem{Text: input.Text, Skills: input.Skills}
+			for _, a := range input.Attachments {
+				item.Attachments = append(item.Attachments, reload.Attachment(a))
+			}
+			if i := slices.IndexFunc(held, func(h heldSend) bool { return h.sessionID == id && reflect.DeepEqual(h.input, input) }); i >= 0 {
+				item.Held = true
+				item.Sent = held[i].content
+				held = slices.Delete(held, i, i+1)
+			}
+			out[id] = append(out[id], item)
+		}
+	}
+	return out
 }
 
 var _ paletteFeature = (*queueControls)(nil)

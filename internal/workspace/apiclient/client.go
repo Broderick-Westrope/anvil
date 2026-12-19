@@ -19,8 +19,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
+	"github.com/Broderick-Westrope/anvil/internal/lineage"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
 
@@ -29,21 +32,42 @@ const maxEvent = 16 << 20
 
 // Client talks to one listening instance.
 type Client struct {
-	http *http.Client
+	http      *http.Client
+	transport *http.Transport
 	// ID identifies this client to the server, for holds, presence and
 	// idempotency.
 	ID string
+
+	mu     sync.Mutex
+	socket string
 }
 
 // New returns a client for the instance listening on socket.
 func New(socket, clientID string) *Client {
-	transport := &http.Transport{
+	c := &Client{ID: clientID, socket: socket}
+	c.transport = &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			c.mu.Lock()
+			socket := c.socket
+			c.mu.Unlock()
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 		},
 		MaxIdleConnsPerHost: 8,
 	}
-	return &Client{http: &http.Client{Transport: transport}, ID: clientID}
+	c.http = &http.Client{Transport: c.transport}
+	return c
+}
+
+// SetSocket points the client at socket, as when its host restarted
+// somewhere new. Requests already sent finish on the old socket.
+func (c *Client) SetSocket(socket string) {
+	c.mu.Lock()
+	changed := c.socket != socket
+	c.socket = socket
+	c.mu.Unlock()
+	if changed {
+		c.transport.CloseIdleConnections()
+	}
 }
 
 // NewID returns a random client ID with a readable prefix.
@@ -182,31 +206,98 @@ func (c *Client) Events(ctx context.Context, scopes []string, since string, fn f
 }
 
 // Discover finds the listening instance to talk to: the one with process
-// pid when pid isn't 0, or else the one whose working directory is the
-// deepest that contains cwd. It fails when no instance or more than one
-// equally deep instance matches, rather than guess.
+// pid when pid isn't 0, or else, in order of preference, the host or
+// window the caller runs under (an agent's shell), the plain host of the
+// caller's own executable whose directory most deeply contains cwd, the
+// chief host, and the window whose directory most deeply contains cwd. It
+// fails when nothing matches, or when the first preference that matches
+// matches more than one, rather than guess.
 func Discover(dataDir string, pid int, cwd string) (api.Endpoint, error) {
 	endpoints, err := liveEndpoints(dataDir)
 	if err != nil {
 		return api.Endpoint{}, err
 	}
-	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
-		cwd = resolved
-	}
-	var best []api.Endpoint
-	bestDepth := -1
-	for _, ep := range endpoints {
-		if pid != 0 {
+	if pid != 0 {
+		for _, ep := range endpoints {
 			if ep.PID == pid {
 				return ep, nil
 			}
+		}
+		return api.Endpoint{}, fmt.Errorf("no listening Anvil instance with pid %d", pid)
+	}
+	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
+		cwd = resolved
+	}
+	c := chooser{cwd: cwd, ancestors: lineage.Ancestors(os.Getpid())}
+	if exe, err := os.Executable(); err == nil {
+		c.executable = hosts.ResolveExecutable(exe)
+	}
+	for _, prefer := range []func([]api.Endpoint) []api.Endpoint{c.underCaller, c.plainHosts, c.chiefHosts, c.windows} {
+		best := prefer(endpoints)
+		switch len(best) {
+		case 0:
+			continue
+		case 1:
+			return best[0], nil
+		}
+		var pids []string
+		for _, ep := range best {
+			pids = append(pids, strconv.Itoa(ep.PID))
+		}
+		return api.Endpoint{}, fmt.Errorf("several listening instances contain %s (pids %s); pass --pid", cwd, strings.Join(pids, ", "))
+	}
+	return api.Endpoint{}, fmt.Errorf("no listening Anvil instance contains %s; pass --pid", cwd)
+}
+
+type chooser struct {
+	cwd        string
+	executable string
+	ancestors  []int
+}
+
+func (c chooser) underCaller(endpoints []api.Endpoint) []api.Endpoint {
+	for _, pid := range c.ancestors {
+		for _, ep := range endpoints {
+			if ep.PID == pid {
+				return []api.Endpoint{ep}
+			}
+		}
+	}
+	return nil
+}
+
+func (c chooser) plainHosts(endpoints []api.Endpoint) []api.Endpoint {
+	return c.deepest(endpoints, func(ep api.Endpoint) bool {
+		return ep.Key != "" && !isChief(ep) && ep.Executable == c.executable
+	})
+}
+
+func (c chooser) chiefHosts(endpoints []api.Endpoint) []api.Endpoint {
+	var out []api.Endpoint
+	for _, ep := range endpoints {
+		if ep.Key != "" && isChief(ep) {
+			out = append(out, ep)
+		}
+	}
+	return out
+}
+
+func (c chooser) windows(endpoints []api.Endpoint) []api.Endpoint {
+	return c.deepest(endpoints, func(ep api.Endpoint) bool { return ep.Key == "" })
+}
+
+func (c chooser) deepest(endpoints []api.Endpoint, keep func(api.Endpoint) bool) []api.Endpoint {
+	var best []api.Endpoint
+	bestDepth := -1
+	for _, ep := range endpoints {
+		if !keep(ep) {
 			continue
 		}
 		root := ep.WorkingDir
 		if resolved, err := filepath.EvalSymlinks(root); err == nil {
 			root = resolved
 		}
-		rel, err := filepath.Rel(root, cwd)
+		rel, err := filepath.Rel(root, c.cwd)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			continue
 		}
@@ -218,42 +309,44 @@ func Discover(dataDir string, pid int, cwd string) (api.Endpoint, error) {
 			best = append(best, ep)
 		}
 	}
-	switch {
-	case pid != 0:
-		return api.Endpoint{}, fmt.Errorf("no listening Anvil instance with pid %d", pid)
-	case len(best) == 0:
-		return api.Endpoint{}, fmt.Errorf("no listening Anvil instance contains %s; pass --pid", cwd)
-	case len(best) > 1:
-		pids := make([]string, 0, len(best))
-		for _, ep := range best {
-			pids = append(pids, strconv.Itoa(ep.PID))
-		}
-		return api.Endpoint{}, fmt.Errorf("several listening instances contain %s (pids %s); pass --pid", cwd, strings.Join(pids, ", "))
-	}
-	return best[0], nil
+	return best
 }
 
-// liveEndpoints reads the run files of the listening instances still alive.
+func isChief(ep api.Endpoint) bool {
+	return ep.Key == hosts.ChiefKey || len(ep.ChiefSessionIDs) > 0
+}
+
 func liveEndpoints(dataDir string) ([]api.Endpoint, error) {
 	dir := filepath.Join(dataDir, "run")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, fmt.Errorf("no listening Anvil instances (%s): %w", dir, err)
+		return nil, fmt.Errorf("no Anvil host runs (%s): %w", dir, err)
 	}
+	out, err := hosts.List(dir)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, olderWindows(dir, entries)...), nil
+}
+
+func olderWindows(dir string, entries []os.DirEntry) []api.Endpoint {
 	var out []api.Endpoint
 	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".json") {
+		name, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		raw, err := os.ReadFile(filepath.Join(dir, name+".json"))
 		if err != nil {
 			continue
 		}
 		var ep api.Endpoint
-		if json.Unmarshal(raw, &ep) != nil || !alive(ep.PID) {
+		if json.Unmarshal(raw, &ep) != nil || ep.Key != "" {
 			continue
 		}
-		out = append(out, ep)
+		if alive(ep.PID) {
+			out = append(out, ep)
+		}
 	}
-	return out, nil
+	return out
 }

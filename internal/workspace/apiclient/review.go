@@ -10,7 +10,8 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/api"
 )
 
-// ChiefEndpoints lists the live listening instances that hold a chief.
+// ChiefEndpoints lists the live endpoints that hold a chief: the chief host,
+// and any chief window with a <pid>.json run file, which has no key.
 func ChiefEndpoints(dataDir string) ([]api.Endpoint, error) {
 	endpoints, err := liveEndpoints(dataDir)
 	if err != nil {
@@ -38,7 +39,7 @@ type ReviewSubmitter func(ctx context.Context, ep api.Endpoint, ownerOnly bool) 
 // naming them, rather than guess.
 func RouteReview(ctx context.Context, endpoints []api.Endpoint, submit ReviewSubmitter) (api.ReviewResult, api.Endpoint, error) {
 	if len(endpoints) == 0 {
-		return api.ReviewResult{}, api.Endpoint{}, errors.New("no listening Anvil instance holds a chief")
+		return api.ReviewResult{}, api.Endpoint{}, errors.New("no chief host runs; start one with anvil --chief")
 	}
 	var answered []api.Endpoint
 	var skipped error

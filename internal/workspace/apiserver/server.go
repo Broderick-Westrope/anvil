@@ -16,6 +16,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
@@ -37,21 +38,30 @@ const (
 // Server serves one workspace. Create it with New before the workspace's
 // services publish anything worth recording.
 type Server struct {
-	noLiveState sync.Once
-	ws          *workspace.AppWorkspace
-	app         *app.App
-	j           *journal.Journal
-	rec         *recorder
-	ctx         context.Context
-	buildID     string
-	methods     map[string]method
-	clients     *clients
-	idem        *idempotency
-	turns       *turns
-	derived     *derived
-	changes     *leadChanges
-	creators    creators
-	holds       holds
+	noLiveState     sync.Once
+	ws              *workspace.AppWorkspace
+	app             *app.App
+	j               *journal.Journal
+	rec             *recorder
+	ctx             context.Context
+	buildID         string
+	methods         map[string]method
+	clients         *clients
+	idem            *idempotency
+	turns           *turns
+	derived         *derived
+	onStop          func()
+	changes         *leadChanges
+	creators        creators
+	holds           holds
+	prompts         *prompts
+	liveChanged     chan struct{}
+	onReload        func(ctx context.Context) error
+	updateReady     atomic.Pointer[string]
+	updateFailed    atomic.Pointer[api.UpdateFailed]
+	updateAvailable atomic.Pointer[func() (app.UpdateAvailableMsg, bool)]
+	lastInput       atomic.Int64
+	draining        atomic.Bool
 	// quiet is how long a client may go without a stream, call or ping
 	// before its holds are released.
 	quiet time.Duration
@@ -74,7 +84,11 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 		clients: newClients(),
 		idem:    newIdempotency(),
 		quiet:   30 * time.Second,
+
+		liveChanged: make(chan struct{}, 1),
 	}
+	readUpdate := s.app.UpdateAvailable
+	s.updateAvailable.Store(&readUpdate)
 	s.turns = newTurns(s)
 	s.derived = newDerived(s)
 	s.changes = newLeadChanges(s)
@@ -83,8 +97,14 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 	// Config changed by the serving window's own TUI reaches clients too.
 	ws.Store().OnChange(func() { s.derived.pokeConfig() })
 	s.rec.onBusy = s.turns.setBusy
+	s.rec.onPrompts = s.pokeLive
+	s.prompts = newPrompts(s)
+	s.rec.publishPrompt = s.prompts.publish
+	s.rec.promptResolved = s.prompts.resolve
+	s.rec.audience = s.audienceOf
 	s.rec.attach(s.app)
 	s.observeState()
+	s.observeLiveSessions()
 	s.methods = s.registerMethods()
 	maps.Copy(s.methods, s.queueMethods())
 	maps.Copy(s.methods, s.leadMethods())
@@ -99,6 +119,7 @@ func New(ctx context.Context, ws *workspace.AppWorkspace, buildID string) *Serve
 	maps.Copy(s.methods, s.reviewMethods())
 	go s.janitor(5 * time.Second)
 	go s.derived.run(derivedSweep)
+	go s.prompts.run()
 	return s
 }
 
@@ -169,6 +190,9 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		client = r.URL.Query().Get(api.QueryClient)
 	}
 	s.clients.touch(client)
+	if m.mutates {
+		s.noteInput()
+	}
 	call := &callContext{client: client, caller: caller}
 
 	run := func() api.CallResponse {

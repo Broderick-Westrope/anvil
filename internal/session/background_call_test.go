@@ -152,3 +152,41 @@ func TestListPendingBackgroundCalls(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, got)
 }
+
+func TestTakingOverABackgroundCallMovesOnlyARunningRowFromItsOwner(t *testing.T) {
+	t.Parallel()
+	to := session.SubagentCall{InstanceID: "inst-b", Pid: 7, InstanceStartToken: 9}
+	tests := map[string]struct {
+		from  string
+		ended bool
+		want  bool
+	}{
+		"from its owner":         {from: "inst-a", want: true},
+		"from another instance":  {from: "inst-c", want: false},
+		"after the call has run": {from: "inst-a", ended: true, want: false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newBackgroundFixture(t)
+			if tc.ended {
+				_, err := f.svc.EndBackgroundSubagentCall(t.Context(), f.call.ID, "inst-a", session.SubagentCallCompleted, "done")
+				require.NoError(t, err)
+			}
+
+			won, err := f.svc.TakeOverBackgroundSubagentCall(t.Context(), f.call.ID, tc.from, to)
+
+			require.NoError(t, err)
+			require.Equal(t, tc.want, won)
+			got, err := f.svc.GetSubagentCall(t.Context(), f.call.ID)
+			require.NoError(t, err)
+			if !tc.want {
+				require.Equal(t, "inst-a", got.InstanceID)
+				return
+			}
+			require.Equal(t, "inst-b", got.InstanceID)
+			require.Equal(t, 7, got.Pid)
+			require.EqualValues(t, 9, got.InstanceStartToken)
+		})
+	}
+}

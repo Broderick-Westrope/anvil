@@ -19,14 +19,12 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	anvillog "github.com/Broderick-Westrope/anvil/internal/log"
-	"github.com/Broderick-Westrope/anvil/internal/recovery"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	ui "github.com/Broderick-Westrope/anvil/internal/ui/model"
 	"github.com/Broderick-Westrope/anvil/internal/version"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
-	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	xstrings "github.com/charmbracelet/x/exp/strings"
 	"github.com/charmbracelet/x/term"
@@ -47,7 +45,7 @@ func init() {
 	rootCmd.MarkFlagsMutuallyExclusive("there", "cwd")
 	rootCmd.Flags().Bool("chief", false, "Run the chief of staff: one window across every instance, always in the chief session and its working directory")
 	rootCmd.Flags().Bool("fresh", false, "With --chief, start a new chief session; refused while the old one has unclosed leads")
-	rootCmd.Flags().Bool("listen", false, "Also serve this window over the anvil serve contract on a user-only socket, so `anvil attach`, `anvil api` and other clients can reach it")
+	rootCmd.Flags().Bool("standalone", false, "Run the agent in this process instead of in the host for this directory; ANVIL_STANDALONE=1 does the same")
 
 	rootCmd.AddCommand(
 		runCmd,
@@ -58,6 +56,8 @@ func init() {
 		apiCmd,
 		attachCmd,
 		reviewCmd,
+		serveCmd,
+		hostsCmd,
 		mcpCmd,
 		permissionsCmd,
 		preflightCmd,
@@ -110,6 +110,7 @@ anvil --chief --fresh
 anvil --chief --cwd /path/to/dir
   `,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		version.PinExecutable()
 		sessionID, _ := cmd.Flags().GetString("session")
 		continueLast, _ := cmd.Flags().GetBool("continue")
 		there, _ := cmd.Flags().GetBool("there")
@@ -127,26 +128,28 @@ anvil --chief --cwd /path/to/dir
 			return errors.New("--there requires --session or --continue")
 		}
 
+		standalone, _ := cmd.Flags().GetBool("standalone")
+		exe, _ := hostExecutable()
+		if chief.chief && hostsEnabled(standalone, exe) {
+			if err := runChiefHostClient(cmd, chief); !errors.Is(err, errStandalone) {
+				return err
+			}
+		}
+
 		// --chief takes the lease before anything else starts, then opens
 		// the chief session in its own working directory, as --there does.
 		var chiefSessionID string
 		var releaseChief func()
+		var passChief func() (uintptr, error)
+		passed := reload.StartupPassed()
 		if chief.chief {
-			lease, err := takeChiefLease(config.GlobalDataDir())
+			lease, sess, err := openChief(cmd.Context(), config.GlobalDataDir(), chief, os.Getenv("HERDR_PANE_ID"), passed.LockFD)
 			if err != nil {
 				return err
 			}
 			releaseChief = sync.OnceFunc(lease.release)
+			passChief = lease.held.Pass
 			defer releaseChief()
-			sess, err := resolveChiefSession(cmd.Context(), chief)
-			if err != nil {
-				return err
-			}
-			if err := lease.record(chiefHolder{
-				Pid: os.Getpid(), StartedAt: time.Now(), WorkingDir: sess.WorkingDir, HerdrPane: os.Getenv("HERDR_PANE_ID"),
-			}); err != nil {
-				return err
-			}
 			chiefSessionID = sess.ID
 			sessionID = sess.ID
 			there = true
@@ -178,18 +181,15 @@ anvil --chief --cwd /path/to/dir
 			continueLast = false
 		}
 
+		if !chief.chief && hostsEnabled(standalone, exe) {
+			if err := runHostClient(cmd, sessionID, continueLast); !errors.Is(err, errStandalone) {
+				return err
+			}
+		}
+
 		ws, wsCleanup, err := setupWorkspaceWithProgressBar(cmd, chiefSessionID)
 		if err != nil {
 			return err
-		}
-		if listen, _ := cmd.Flags().GetBool("listen"); listen {
-			stopListening, err := startListening(cmd.Context(), ws)
-			if err != nil {
-				wsCleanup()
-				return err
-			}
-			appCleanup := wsCleanup
-			wsCleanup = func() { stopListening(); appCleanup() }
 		}
 		// A reload shuts the workspace down before exec, and the deferred
 		// call must not shut it down twice if exec fails.
@@ -207,76 +207,37 @@ anvil --chief --cwd /path/to/dir
 		com := common.DefaultCommon(ws)
 		model := ui.New(com, sessionID, continueLast)
 
-		herdrReporter := startHerdrReporter(chief.chief)
-		defer herdrReporter.Close()
-		if herdrReporter != nil {
-			model.SetHerdrHandler(herdrReporter.Update)
-		}
+		win := openWindow(model, chief.chief)
+		defer win.close()
+		restoreStartupHandoff(sessionID, ws, model, nil)
 
-		handoffDir := reload.Dir(config.GlobalDataDir())
-		reload.Sweep(handoffDir, time.Now())
-		applyStartupHandoff(handoffDir, reload.StartupHandoffPath(), sessionID, ws, model)
-
-		termination := watchTermination()
-		defer termination.Stop()
-
-		var tracker recoveryCloser
-		recoveryTracker, trackErr := recovery.NewTracker(filepath.Join(config.GlobalDataDir(), "recovery"))
-		cleanExit := false
-		if trackErr != nil {
-			slog.Error("Failed to enable session recovery", "error", trackErr)
-		} else {
-			tracker = recoveryTracker
-			model.SetRecoveryHandler(recoveryTracker.Track)
-			defer func() {
-				if err := tracker.Close(cleanExit); err != nil {
-					slog.Error("Failed to close session recovery record", "error", err)
-				}
-			}()
-		}
-
-		inputFilter := ui.NewFilter()
-		var env uv.Environ = os.Environ()
-		program := tea.NewProgram(
-			model,
-			tea.WithEnvironment(env),
-			tea.WithContext(cmd.Context()),
-			tea.WithFilter(inputFilter.Filter),
-		)
-		go ws.Subscribe(program)
-		if appWs, ok := ws.(*workspace.AppWorkspace); ok {
-			appWs.App().EnableJobWake()
-		}
-
-		releaseIdleMemory(cmd.Context())
-		finalModel, err := program.Run()
+		finalModel, err := win.run(cmd.Context(), model, func(program *tea.Program) {
+			go ws.Subscribe(program)
+			ws.App().EnableJobWake()
+			if startFrom(passed).resume {
+				go resumeAfterReload(cmd.Context(), ws.App())
+			}
+		})
 		model.CloseComposerState()
-		if err != nil {
-			slog.Error("TUI run error", "error", err)
-			return errors.New("Anvil crashed. Please copy the stacktrace above and open an issue at https://github.com/Broderick-Westrope/anvil/issues/new?template=bug.yml") //nolint:staticcheck
-		}
-		cleanExit = cmd.Context().Err() == nil && !termination.Received()
-		finalUI, ok := finalModel.(*ui.UI)
-		if !ok {
-			return nil
-		}
-		if req := finalUI.ReloadRequest(); req != nil && cleanExit {
+		return finishWindow(cmd.OutOrStdout(), win.exit(cmd.Context(), finalModel, err), chief.chief, func(req *ui.ReloadRequest) error {
 			debug, _ := cmd.Flags().GetBool("debug")
 			return finishReload(req, reloadDeps{
-				out:          cmd.OutOrStdout(),
-				tracker:      tracker,
-				cleanup:      func() { herdrReporter.Close(); cleanup() },
-				releaseChief: releaseChief,
-				exec:         execAnvil,
-				workDir:      ws.WorkingDir(),
-				dataDir:      absDataDir(cmd),
-				debug:        debug,
-				chief:        chief.chief,
-				now:          time.Now,
+				out:            cmd.OutOrStdout(),
+				tracker:        win.tracker,
+				cleanup:        func() { win.herdr.Close(); cleanup() },
+				releaseChief:   releaseChief,
+				passChief:      passChief,
+				instanceID:     ws.App().InstanceID(),
+				keepInstance:   ws.App().KeepInstance,
+				stayStandalone: hostsEnabled(false, exe),
+				exec:           execAnvil,
+				workDir:        ws.WorkingDir(),
+				dataDir:        absDataDir(cmd),
+				debug:          debug,
+				chief:          chief.chief,
+				now:            time.Now,
 			})
-		}
-		printResumeHint(cmd.OutOrStdout(), finalUI.SessionID(), finalUI.SessionTitle(), chief.chief, time.Now())
-		return nil
+		}, time.Now())
 	},
 }
 
@@ -345,13 +306,13 @@ func supportsProgressBar() bool {
 
 // setupWorkspaceWithProgressBar wraps setupWorkspace with an optional
 // terminal progress bar shown during initialization.
-func setupWorkspaceWithProgressBar(cmd *cobra.Command, chiefSessionID string) (workspace.Workspace, func(), error) {
+func setupWorkspaceWithProgressBar(cmd *cobra.Command, chiefSessionID string) (*workspace.AppWorkspace, func(), error) {
 	showProgress := supportsProgressBar()
 	if showProgress {
 		_, _ = fmt.Fprintf(os.Stderr, ansi.SetIndeterminateProgressBar)
 	}
 
-	ws, cleanup, err := setupLocalWorkspace(cmd, false, chiefSessionID)
+	ws, cleanup, err := setupLocalWorkspace(cmd, localSetup{chiefSessionID: chiefSessionID})
 
 	if showProgress {
 		_, _ = fmt.Fprintf(os.Stderr, ansi.ResetProgressBar)
@@ -378,7 +339,13 @@ func resolveYoloLevel(cmd *cobra.Command, cfg *config.Config) (config.YoloLevel,
 // setupLocalWorkspace creates an in-process app.App and wraps it in an
 // AppWorkspace. chiefSessionID is set when this process holds the chief
 // lease.
-func setupLocalWorkspace(cmd *cobra.Command, headless bool, chiefSessionID string) (workspace.Workspace, func(), error) {
+type localSetup struct {
+	headless       bool
+	chiefSessionID string
+	dirCheck       func() error
+}
+
+func setupLocalWorkspace(cmd *cobra.Command, setup localSetup) (*workspace.AppWorkspace, func(), error) {
 	debug, _ := cmd.Flags().GetBool("debug")
 	dataDir, _ := cmd.Flags().GetString("data-dir")
 	ctx := cmd.Context()
@@ -399,8 +366,10 @@ func setupLocalWorkspace(cmd *cobra.Command, headless bool, chiefSessionID strin
 		return nil, nil, err
 	}
 	store.Overrides().YoloLevel = yoloLevel
-	store.Overrides().Headless = headless
-	store.Overrides().ChiefSessionID = chiefSessionID
+	store.Overrides().Headless = setup.headless
+	store.Overrides().ChiefSessionID = setup.chiefSessionID
+	store.Overrides().DirCheck = setup.dirCheck
+	store.Overrides().InstanceID = reload.StartupPassed().InstanceID
 
 	if err := os.MkdirAll(cfg.Options.ProjectDirectory, 0o700); err != nil {
 		return nil, nil, fmt.Errorf("failed to create data directory: %q %w", cfg.Options.ProjectDirectory, err)
@@ -504,7 +473,10 @@ func resolveThereSession(ctx context.Context, sessionID string, continueLast boo
 		return sess, nil
 	}
 
-	// --session --there: resolve by UUID or hash prefix.
+	return findSession(ctx, sessSvc, sessionID)
+}
+
+func findSession(ctx context.Context, sessSvc session.Service, sessionID string) (session.Session, error) {
 	sess, err := sessSvc.Get(ctx, sessionID)
 	if err == nil {
 		return sess, nil

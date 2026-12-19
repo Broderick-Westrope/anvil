@@ -48,8 +48,12 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 			modes := s.modes()
 			inst := s.instance()
 			snap := api.ScopeSnapshot{
-				Info: &info, Modes: &modes, PendingPermission: s.pendingPermission(), Instance: &inst,
+				Info: &info, Modes: &modes, Instance: &inst,
 				BackgroundTasks: s.backgroundTasks(),
+			}
+			if waiting := s.prompts.waitingPrompts(); len(waiting) > 0 {
+				snap.PendingPermission = &waiting[0]
+				snap.PendingPermissions = waiting
 			}
 			if chief := s.ws.ChiefSessionID(); chief != "" {
 				leads, err := s.listLeads(s.ctx, chief, false)
@@ -102,9 +106,10 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 	return out
 }
 
-// forgetClient drops what a quiet client reported about itself.
 func (s *Server) forgetClient(client string) {
 	s.app.ForgetClient(client)
+	s.pokeLive()
+	s.prompts.poke()
 }
 
 type presenceParams struct {
@@ -113,7 +118,9 @@ type presenceParams struct {
 	HasDraft   bool   `json:"has_draft"`
 	Navigating bool   `json:"navigating"`
 	// Focused is null when the client can't tell.
-	Focused *bool `json:"focused"`
+	Focused   *bool  `json:"focused"`
+	HerdrTab  string `json:"herdr_tab_id"`
+	HerdrPane string `json:"herdr_pane_id"`
 }
 
 // clientPresence records what a client shows of a session, which decides
@@ -122,9 +129,13 @@ func (s *Server) clientPresence(_ context.Context, call *callContext, p presence
 	if call.client == "" || call.client == app.LocalClientID {
 		return empty{}, &api.Error{Reason: api.ReasonBadRequest, Message: "presence needs a client ID of its own"}
 	}
+	s.noteInput()
 	s.app.SetClientPresence(call.client, p.SessionID, app.Presence{
 		Open: p.Open, HasDraft: p.HasDraft, Navigating: p.Navigating, Focused: p.Focused,
+		HerdrTab: p.HerdrTab, HerdrPane: p.HerdrPane,
 	})
+	s.pokeLive()
+	s.prompts.poke()
 	return empty{}, nil
 }
 

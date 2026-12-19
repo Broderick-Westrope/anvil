@@ -78,10 +78,10 @@ func (c *clients) touch(id string) {
 
 // open registers a stream for id and returns the channel that nudges it,
 // and a func to call when the stream ends.
-func (c *clients) open(id string) (chan struct{}, func()) {
+func (c *clients) open(id string) (chan struct{}, func() bool) {
 	nudge := make(chan struct{}, 1)
 	if id == "" {
-		return nudge, func() {}
+		return nudge, func() bool { return false }
 	}
 	c.mu.Lock()
 	st := c.state(id)
@@ -89,13 +89,18 @@ func (c *clients) open(id string) (chan struct{}, func()) {
 	st.lastSeen = time.Now()
 	st.nudges[nudge] = struct{}{}
 	c.mu.Unlock()
-	return nudge, func() {
+	return nudge, func() bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		st.streams--
 		st.lastSeen = time.Now()
 		delete(st.nudges, nudge)
 		delete(st.scopes, nudge)
+		if st.streams > 0 {
+			return false
+		}
+		delete(c.byID, id)
+		return true
 	}
 }
 
@@ -196,6 +201,18 @@ func (h *holds) releaseHold(client, id string) bool {
 	return true
 }
 
+func (c *clients) streaming() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, st := range c.byID {
+		if st.streams > 0 {
+			n++
+		}
+	}
+	return n
+}
+
 func (c *clients) connected(id string, quiet time.Duration, now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -235,3 +252,18 @@ func (h *holds) releaseClient(client string) {
 		fn()
 	}
 }
+
+// Clients counts the clients with an event stream open.
+func (s *Server) Clients() int { return s.clients.streaming() }
+
+// LastInput is when a client last reported presence or made a call that
+// changes something, zero when none has.
+func (s *Server) LastInput() time.Time {
+	at := s.lastInput.Load()
+	if at == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, at)
+}
+
+func (s *Server) noteInput() { s.lastInput.Store(time.Now().UnixNano()) }

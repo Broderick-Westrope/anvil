@@ -278,3 +278,20 @@ func TestStore_PrunesSettledEventsAndUnknownJobs(t *testing.T) {
 	require.NotContains(t, s.touched, "001")
 	require.Contains(t, s.dropped, "002", "known jobs keep their bookkeeping")
 }
+
+func TestOwnNoticeSessionsListOnlyWhatStillWaits(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t, map[string]string{"001": "delivered", "002": "claimed", "003": "waiting"})
+	s.JobCompleted(info("001", "delivered"), "")
+	delivered, _ := s.Claim("delivered", 1, nil)
+	s.MarkDelivered(eventIDs(delivered))
+	s.JobCompleted(info("002", "claimed"), "")
+	_, _ = s.Claim("claimed", 1, nil)
+	s.JobCompleted(info("003", "waiting"), "")
+	s.ReserveChildResult("call-reserved", "reserved")
+	s.AddChildResult(ChildResult{CallID: "call-taken", SessionID: "taken"})
+	_, _, _ = s.ClaimNotices("taken", 1, nil)
+	s.AddChildResult(ChildResult{CallID: "call-ready", SessionID: "ready"})
+
+	require.Equal(t, []string{"ready", "waiting"}, s.OwnNoticeSessions())
+}

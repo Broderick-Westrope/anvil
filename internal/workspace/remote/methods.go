@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -49,7 +51,7 @@ func decodeParams[T any](raw json.RawMessage) any {
 
 func fromPermissionRequest(p api.PermissionRequest) permission.PermissionRequest {
 	req := permission.PermissionRequest{
-		ID: p.ID, SessionID: p.SessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName,
+		ID: p.ID, SessionID: p.SessionID, RootSessionID: p.RootSessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName,
 		Description: p.Description, Action: p.Action, Path: p.Path, Input: p.Input,
 		InputSegments: p.InputSegments, BouncerNote: p.BouncerNote,
 	}
@@ -126,7 +128,7 @@ func (w *Workspace) applyOther(ev api.Event) []tea.Msg {
 		}}}
 	case api.EventNotification:
 		var n api.Notification
-		if json.Unmarshal(ev.Data, &n) != nil {
+		if json.Unmarshal(ev.Data, &n) != nil || !w.addressed(n.Audience) {
 			return nil
 		}
 		return []tea.Msg{pubsub.Event[notify.Notification]{Type: pubsub.CreatedEvent, Payload: notify.Notification{
@@ -205,10 +207,11 @@ func (w *Workspace) ListSessions(ctx context.Context, workingDir string) ([]sess
 // ChiefSessionID is the attached instance's chief session, if it is the
 // chief window.
 func (w *Workspace) ChiefSessionID() string {
-	if len(w.info.Instance.ChiefSessionIDs) == 0 {
+	chiefs := w.Info().Instance.ChiefSessionIDs
+	if len(chiefs) == 0 {
 		return ""
 	}
-	return w.info.Instance.ChiefSessionIDs[0]
+	return chiefs[0]
 }
 
 func (w *Workspace) CreateAgentToolSessionID(messageID, toolCallID string) string {
@@ -261,15 +264,16 @@ func (w *Workspace) AgentRun(ctx context.Context, sessionID, prompt string, inpu
 	var ticket api.TurnTicket
 	params := map[string]any{"session_id": sessionID, "prompt": prompt, "input": apiconv.QueuedInput(input)}
 	if _, err := w.c.Call(ctx, "turn.submit", params, &ticket); err != nil {
+		if errors.Is(err, workspace.ErrRestarting) {
+			return workspace.ErrRestartRefused
+		}
 		return err
 	}
+	workspace.NoteAdmitted(ctx)
 	if ticket.Disposition == "queued" {
 		return nil
 	}
-	done := make(chan error, 1)
-	w.mu.Lock()
-	w.turns[ticket.TurnID] = done
-	w.mu.Unlock()
+	done := w.waitTurn(ticket.TurnID)
 	select {
 	case err := <-done:
 		return err
@@ -286,6 +290,12 @@ func (w *Workspace) AgentIsSessionBusy(sessionID string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.busy[sessionID]
+}
+
+func (w *Workspace) AgentDeferredToolCalls(sessionID string) []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.deferred[sessionID])
 }
 
 // AgentIsStepRunning reports whether assistantMessageID is the step in
@@ -351,13 +361,6 @@ func (w *Workspace) AgentClearQueue(sessionID string) {
 	_ = w.call(context.Background(), "queue.clear", map[string]any{"session_id": sessionID}, nil)
 }
 
-// SetComposerState reports this client's presence for a session.
-func (w *Workspace) SetComposerState(sessionID string, open, hasDraft, navigating bool) {
-	_ = w.read("client.presence", map[string]any{
-		"session_id": sessionID, "open": open, "has_draft": hasDraft, "navigating": navigating,
-	}, nil)
-}
-
 // -- Permissions --
 
 func (w *Workspace) answer(perm permission.PermissionRequest, decision, reason string) {
@@ -375,11 +378,10 @@ func (w *Workspace) PermissionDeny(perm permission.PermissionRequest, reason str
 func (w *Workspace) PermissionPending() (permission.PendingPermission, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.pending == nil {
+	if len(w.pending) == 0 {
 		return permission.PendingPermission{}, false
 	}
-	p := w.pending
-	return permission.PendingPermission{ID: p.ID, SessionID: p.SessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName}, true
+	return w.pending[0], true
 }
 
 func (w *Workspace) PermissionYoloLevel() config.YoloLevel {
@@ -389,7 +391,7 @@ func (w *Workspace) PermissionYoloLevel() config.YoloLevel {
 }
 
 func (w *Workspace) PermissionSetYoloLevel(level config.YoloLevel) {
-	_ = w.call(context.Background(), "modes.set", map[string]any{"yolo_level": int(level)}, nil)
+	w.setModes(map[string]any{"yolo_level": int(level)})
 }
 
 func (w *Workspace) PermissionBouncerConfigured() bool {
@@ -405,12 +407,18 @@ func (w *Workspace) PermissionBouncerMode() permission.BouncerMode {
 }
 
 func (w *Workspace) PermissionSetBouncerMode(mode permission.BouncerMode) {
-	_ = w.call(context.Background(), "modes.set", map[string]any{"bouncer": string(mode)}, nil)
+	w.setModes(map[string]any{"bouncer": string(mode)})
+}
+
+func (w *Workspace) setModes(params map[string]any) {
+	if err := w.call(context.Background(), "modes.set", params, nil); err != nil {
+		slog.Warn("Failed to set the host's modes", "error", err)
+	}
 }
 
 // -- Config, read from this host --
 
-func (w *Workspace) WorkingDir() string { return w.info.Instance.WorkingDir }
+func (w *Workspace) WorkingDir() string { return w.Info().Instance.WorkingDir }
 
 func (w *Workspace) Shutdown() {}
 

@@ -12,6 +12,8 @@ import (
 type Querier interface {
 	AddSessionCost(ctx context.Context, arg AddSessionCostParams) (int64, error)
 	AddSubagentCallCost(ctx context.Context, arg AddSubagentCallCostParams) error
+	AttemptRestartCarry(ctx context.Context, id int64) (int64, error)
+	AttemptResumeMarker(ctx context.Context, id int64) (int64, error)
 	// An empty chief_verdict is a person's answer, which leaves the chief's
 	// verdict alone; otherwise only the chief's first action sets it.
 	BeginAnswer(ctx context.Context, arg BeginAnswerParams) (int64, error)
@@ -38,8 +40,11 @@ type Querier interface {
 	DeleteMCPOAuthToken(ctx context.Context, serverName string) error
 	DeleteMessage(ctx context.Context, id string) error
 	DeletePermissionDecisionsBefore(ctx context.Context, createdAt int64) error
+	DeleteRestartCarry(ctx context.Context, id int64) error
+	DeleteResumeMarker(ctx context.Context, id int64) error
 	DeleteSession(ctx context.Context, id string) error
 	DeleteSessionMessages(ctx context.Context, sessionID string) error
+	DeleteSessionRunner(ctx context.Context, arg DeleteSessionRunnerParams) error
 	DeleteStepUsageBefore(ctx context.Context, responseFinishedAt int64) error
 	EndBackgroundSubagentCall(ctx context.Context, arg EndBackgroundSubagentCallParams) (int64, error)
 	FinalizeBackgroundJob(ctx context.Context, arg FinalizeBackgroundJobParams) (int64, error)
@@ -49,6 +54,7 @@ type Querier interface {
 	GetBranchPath(ctx context.Context, leafID string) ([]GetBranchPathRow, error)
 	GetBranchPathIDs(ctx context.Context, leafID string) ([]string, error)
 	GetBranchPathTail(ctx context.Context, arg GetBranchPathTailParams) ([]GetBranchPathTailRow, error)
+	GetCallResumeMarker(ctx context.Context, callID string) (ResumeMarker, error)
 	GetChiefSessionID(ctx context.Context) (string, error)
 	GetFileRead(ctx context.Context, arg GetFileReadParams) (ReadFile, error)
 	GetLastGlobalSession(ctx context.Context) (Session, error)
@@ -60,11 +66,18 @@ type Querier interface {
 	GetMessageChildren(ctx context.Context, parentID sql.NullString) ([]Message, error)
 	GetQuestion(ctx context.Context, id int64) (GetQuestionRow, error)
 	GetSessionByID(ctx context.Context, id string) (Session, error)
+	GetSessionRunner(ctx context.Context, sessionID string) (SessionRunner, error)
 	GetSubagent(ctx context.Context, sessionID string) (Subagent, error)
 	GetSubagentByHandle(ctx context.Context, arg GetSubagentByHandleParams) (Subagent, error)
 	GetSubagentCall(ctx context.Context, id string) (SubagentCall, error)
+	HasCallResumeMarker(ctx context.Context, callID string) (int64, error)
 	HoldQuestionWake(ctx context.Context, arg HoldQuestionWakeParams) error
 	InsertPermissionDecision(ctx context.Context, arg InsertPermissionDecisionParams) error
+	// items is a JSON array of {session_id, payload} objects, written in order
+	// by one statement so a batch is carried whole or not at all.
+	InsertRestartCarry(ctx context.Context, arg InsertRestartCarryParams) error
+	InsertResumeMarker(ctx context.Context, arg InsertResumeMarkerParams) error
+	InsertSessionRunner(ctx context.Context, arg InsertSessionRunnerParams) (int64, error)
 	InsertStepUsage(ctx context.Context, arg InsertStepUsageParams) error
 	LastQuestionID(ctx context.Context, leadSessionID string) (int64, error)
 	ListAllSessions(ctx context.Context) ([]Session, error)
@@ -76,6 +89,7 @@ type Querier interface {
 	ListChiefLeads(ctx context.Context, arg ListChiefLeadsParams) ([]ListChiefLeadsRow, error)
 	ListCloseBlockers(ctx context.Context, arg ListCloseBlockersParams) ([]int64, error)
 	ListInFlightAnswers(ctx context.Context, chiefSessionID string) ([]ListInFlightAnswersRow, error)
+	ListInstanceSessionRunners(ctx context.Context, instanceID string) ([]string, error)
 	ListMessagesBySession(ctx context.Context, sessionID string) ([]Message, error)
 	ListMessagesBySessionAndType(ctx context.Context, arg ListMessagesBySessionAndTypeParams) ([]Message, error)
 	ListNewestMessagesBySession(ctx context.Context, arg ListNewestMessagesBySessionParams) ([]ListNewestMessagesBySessionRow, error)
@@ -85,8 +99,12 @@ type Querier interface {
 	ListPermissionDecisionsSince(ctx context.Context, createdAt int64) ([]PermissionDecision, error)
 	ListPinnedSessions(ctx context.Context) ([]Session, error)
 	ListQuestions(ctx context.Context, arg ListQuestionsParams) ([]ListQuestionsRow, error)
+	ListRestartCarry(ctx context.Context, arg ListRestartCarryParams) ([]RestartCarry, error)
+	ListRestartOwners(ctx context.Context) ([]ListRestartOwnersRow, error)
+	ListResumeMarkers(ctx context.Context, instanceID string) ([]ResumeMarker, error)
 	ListRunningBackgroundJobs(ctx context.Context) ([]BackgroundJob, error)
 	ListSessionReadFiles(ctx context.Context, sessionID string) ([]ReadFile, error)
+	ListSessionResumeMarkers(ctx context.Context, sessionID string) ([]ResumeMarker, error)
 	ListSessionsByWorkingDir(ctx context.Context, workingDir string) ([]Session, error)
 	ListUndeliveredBackgroundJobEvents(ctx context.Context) ([]ListUndeliveredBackgroundJobEventsRow, error)
 	ListUndeliveredQuestions(ctx context.Context, chiefSessionID string) ([]ListUndeliveredQuestionsRow, error)
@@ -107,6 +125,8 @@ type Querier interface {
 	MarkQuestionRead(ctx context.Context, arg MarkQuestionReadParams) error
 	ProposeAnswer(ctx context.Context, arg ProposeAnswerParams) (int64, error)
 	RecordFileRead(ctx context.Context, arg RecordFileReadParams) error
+	RefundRestartCarryAttempt(ctx context.Context, id int64) error
+	RefundResumeMarkerAttempt(ctx context.Context, id int64) error
 	ReleaseBackgroundJobEvent(ctx context.Context, id string) error
 	RenameSession(ctx context.Context, arg RenameSessionParams) error
 	// A returned answer or dismissal didn't settle the question, so its
@@ -117,6 +137,8 @@ type Querier interface {
 	SetSessionPin(ctx context.Context, arg SetSessionPinParams) error
 	SetSubagentCallStart(ctx context.Context, arg SetSubagentCallStartParams) error
 	SubagentHandleExists(ctx context.Context, arg SubagentHandleExistsParams) (int64, error)
+	TakeOverBackgroundSubagentCall(ctx context.Context, arg TakeOverBackgroundSubagentCallParams) (int64, error)
+	TakeOverSessionRunner(ctx context.Context, arg TakeOverSessionRunnerParams) (int64, error)
 	TransferBackgroundJobs(ctx context.Context, arg TransferBackgroundJobsParams) error
 	UpdateMessage(ctx context.Context, arg UpdateMessageParams) error
 	UpdateSession(ctx context.Context, arg UpdateSessionParams) (Session, error)

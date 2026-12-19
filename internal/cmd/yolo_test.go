@@ -42,3 +42,10 @@ func TestResolveYoloLevel(t *testing.T) {
 		})
 	}
 }
+
+func TestAHostStartsWithTheConfiguredYoloDefault(t *testing.T) {
+	got, err := resolveYoloLevel(serveCmd, &config.Config{Yolo: config.YoloModeStandard})
+
+	require.NoError(t, err)
+	require.Equal(t, config.YoloStandard, got)
+}

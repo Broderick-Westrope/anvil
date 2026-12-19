@@ -9,9 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/catwalk/pkg/catwalk"
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/db"
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
 )
@@ -331,5 +335,39 @@ func TestACloseWhoseEndWriteKeepsFailingClosesTheLeadOnAdoption(t *testing.T) {
 
 	notice := queuedResult(t, f.store, f.chief.ID)
 	require.Contains(t, notice.Text, fmt.Sprintf("Lead %s is closed.", f.handle))
+	require.NotZero(t, f.lead(t).ClosedAt)
+}
+
+func TestALeadCloseARestartStoppedClosesTheLeadOnceItsResumeCompletes(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	store := restart.NewStore(db.New(f.env.conn))
+	WithRestarts(store, jobstore.Runner{InstanceID: testInstanceID, PID: os.Getpid(), StartToken: jobstore.SelfStartToken})(f.c)
+	m := Model{
+		Model:      f.leadModel,
+		CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 1000},
+		ModelCfg:   config.SelectedModel{Provider: reloadTestProvider, Model: reloadTestModel},
+	}
+	f.c.agents.Set(config.AgentLead+"|3", NewSessionAgent(SessionAgentOptions{
+		LargeModel: m, SmallModel: m, SystemPrompt: "lead", IsYolo: true, IsSubAgent: true,
+		Sessions: f.env.sessions, Messages: f.env.messages, OnQuestionsChanged: f.c.publishQuestions,
+		OnQuestionsRead: f.c.questionsRead, restarts: f.c.restarts, admission: f.c.admission,
+	}))
+	settled := f.ask(t, "Which branch?")
+	require.Contains(t, queuedResult(t, f.store, f.chief.ID).Text, "Which branch?")
+	_, err := f.env.conn.ExecContext(t.Context(), `UPDATE lead_questions SET state = 'answered' WHERE id = ?`, settled)
+	require.NoError(t, err)
+	started, release := f.leadModel.hold()
+	f.closeLead(t)
+	<-started
+
+	require.NoError(t, f.c.Drain(t.Context(), time.Millisecond, DrainOptions{}))
+	markers, err := store.Markers(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	require.Len(t, markers, 1)
+	release()
+	require.NoError(t, f.c.ResumeAfterRestart(t.Context()))
+
+	require.Contains(t, queuedResult(t, f.store, f.chief.ID).Text, fmt.Sprintf("Lead %s is closed.", f.handle))
 	require.NotZero(t, f.lead(t).ClosedAt)
 }

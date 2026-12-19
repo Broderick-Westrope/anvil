@@ -13,8 +13,11 @@ import (
 
 	"charm.land/fantasy"
 
+	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
+	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 )
 
@@ -204,30 +207,70 @@ func (c *coordinator) canWake() bool {
 // a goroutine that owns the lease from then on.
 func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAgentParams) (fantasy.ToolResponse, error) {
 	tc, child, kind := c.newTaskCall(params)
-	entry := &backgroundCall{
+	entry := newBackgroundCall(tc, child, params)
+	held, refusal, err := c.holdInBackground(ctx, tc, child, entry)
+	if held == nil {
+		return refusal, err
+	}
+
+	created := !child.Existing
+	if created {
+		_, err = c.sessions.CreateTaskSession(held.ctx, child.ID, child.ParentID, child.Title)
+		if err != nil {
+			held.release()
+			return fantasy.ToolResponse{}, fmt.Errorf("create session: %w", err)
+		}
+		child.Existing = true
+	}
+	tc.background = true
+	err = c.recordTaskCall(held.ctx, tc, child.ID, kind)
+	if err != nil {
+		if created {
+			if delErr := c.sessions.Delete(held.ctx, child.ID); delErr != nil {
+				slog.Warn("Failed to delete a subagent session that failed to start", "session", child.ID, "error", delErr)
+			}
+		}
+		held.release()
+		return fantasy.NewTextErrorResponse(fmt.Sprintf("Failed to start subagent: %s", err)), nil
+	}
+	c.background.setHandle(entry, tc.handle)
+	held.finish(c, tc, child, entry)
+
+	return fantasy.NewTextResponse(fmt.Sprintf(
+		"Started subagent %s in the background. Its result will arrive as a notice on its own; don't poll, sleep or redo its work while waiting.\n\nsubagent_id: %s",
+		tc.handle, tc.handle,
+	)), nil
+}
+
+func newBackgroundCall(tc *taskCall, child childSession, params subAgentParams) *backgroundCall {
+	return &backgroundCall{
 		BackgroundTask: BackgroundTask{
 			CallID: tc.id, ChildSessionID: child.ID, ParentSessionID: params.SessionID,
 			Handle: tc.handle, Description: params.SessionTitle, AgentType: params.AgentType, StartedAt: time.Now(),
 		},
 		done: make(chan struct{}),
 	}
-	// The call outlives the tool call that started it, but keeps its
-	// values: session, message and permission context.
+}
+
+type heldCall struct {
+	ctx     context.Context
+	release func()
+}
+
+func (c *coordinator) holdInBackground(ctx context.Context, tc *taskCall, child childSession, entry *backgroundCall) (*heldCall, fantasy.ToolResponse, error) {
 	callCtx, cancelCall := context.WithCancelCause(context.WithoutCancel(ctx))
 	entry.cancel = cancelCall
 	lease, refusal, err := c.acquireOrFollowUp(ctx, tc, child.ID, cancelCall)
 	if lease == nil {
 		cancelCall(nil)
-		return refusal, err
+		return nil, refusal, err
 	}
 	tc.lease = lease
-	// Registered only once it holds the child, so a resume that became a
-	// follow-up, or waited for another call, never counts as running.
-	err = c.background.add(entry)
-	if err != nil {
+	lease.closeLead, lease.lastQuestion = tc.params.closeLead, tc.params.lastQuestion
+	if err := c.background.add(entry); err != nil {
 		c.leases.release(lease)
 		cancelCall(nil)
-		return fantasy.NewTextErrorResponse("Anvil is exiting, so no new background task can start."), nil
+		return nil, fantasy.NewTextErrorResponse("Anvil is exiting, so no new background task can start."), nil
 	}
 	stopOnExit := context.AfterFunc(c.lifetime, func() { cancelCall(errAnvilExiting) })
 	release := func() {
@@ -240,41 +283,94 @@ func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAge
 		// failed to start doesn't wait for it.
 		entry.closeDone()
 	}
+	return &heldCall{ctx: callCtx, release: release}, fantasy.ToolResponse{}, nil
+}
 
-	created := !child.Existing
-	if created {
-		_, err = c.sessions.CreateTaskSession(callCtx, child.ID, child.ParentID, child.Title)
-		if err != nil {
-			release()
-			return fantasy.ToolResponse{}, fmt.Errorf("create session: %w", err)
-		}
-		child.Existing = true
-	}
-	tc.background = true
-	err = c.recordTaskCall(callCtx, tc, child.ID, kind)
-	if err != nil {
-		if created {
-			// Nothing records the session yet, so nothing could resume it.
-			if delErr := c.sessions.Delete(callCtx, child.ID); delErr != nil {
-				slog.Warn("Failed to delete a subagent session that failed to start", "session", child.ID, "error", delErr)
-			}
-		}
-		release()
-		return fantasy.NewTextErrorResponse(fmt.Sprintf("Failed to start subagent: %s", err)), nil
-	}
-	c.background.setHandle(entry, tc.handle)
-
+func (h *heldCall) finish(c *coordinator, tc *taskCall, child childSession, entry *backgroundCall) {
 	go func() {
 		// Release the lease, then deregister: an empty registry means
 		// every call's end is recorded.
-		defer release()
-		c.finishInBackground(callCtx, tc, child, entry)
+		defer h.release()
+		c.finishInBackground(h.ctx, tc, child, entry)
 	}()
+}
 
-	return fantasy.NewTextResponse(fmt.Sprintf(
-		"Started subagent %s in the background. Its result will arrive as a notice on its own; don't poll, sleep or redo its work while waiting.\n\nsubagent_id: %s",
-		tc.handle, tc.handle,
-	)), nil
+func (c *coordinator) continueBackgroundCall(ctx context.Context, call session.SubagentCall, m restart.Marker) error {
+	messageID, toolCallID, ok := c.sessions.ParseAgentToolSessionID(call.ID)
+	if !ok {
+		return fmt.Errorf("background task call %s has a malformed ID", call.ID)
+	}
+	pending, err := c.pendingBackgroundCall(ctx, call.ID)
+	if err != nil {
+		return err
+	}
+	sub, err := c.sessions.GetSubagentByHandle(ctx, pending.ParentSessionID, pending.Handle)
+	if err != nil {
+		return fmt.Errorf("load subagent %s: %w", pending.Handle, err)
+	}
+	override, unavailable := c.storedModelOverride(sub)
+	if unavailable != "" {
+		return errors.New(unavailable)
+	}
+	agent, err := c.getOrBuildAgent(ctx, sub.AgentType, sub.Depth, override)
+	if err != nil {
+		return fmt.Errorf("build agent %q: %w", sub.AgentType, err)
+	}
+	replies, err := c.repliesSince(ctx, sub.SessionID, call.CreatedAt)
+	if err != nil {
+		return err
+	}
+	params := subAgentParams{
+		Agent: agent, AgentType: sub.AgentType, Depth: sub.Depth, SessionID: pending.ParentSessionID,
+		AgentMessageID: messageID, ToolCallID: toolCallID, SessionTitle: pending.Description, Resume: &sub, Background: true,
+		afterRestart:  &restartedCall{marker: &m},
+		resumeOptions: resumeOptions{closeLead: m.CloseLead, lastQuestion: m.LastQuestion},
+	}
+	tc, child, _ := c.newTaskCall(params)
+	tc.background, tc.replies, tc.childID = true, replies, child.ID
+	entry := newBackgroundCall(tc, child, params)
+	ctx = context.WithValue(ctx, tools.SessionIDContextKey, pending.ParentSessionID)
+	ctx = context.WithValue(ctx, tools.MessageIDContextKey, messageID)
+	ctx = context.WithValue(ctx, tools.RootSessionIDContextKey, pending.ParentSessionID)
+	held, refusal, err := c.holdInBackground(ctx, tc, child, entry)
+	if err != nil {
+		return err
+	}
+	if held == nil {
+		return errors.New(refusal.Content)
+	}
+	held.finish(c, tc, child, entry)
+	return nil
+}
+
+func (c *coordinator) pendingBackgroundCall(ctx context.Context, id string) (session.BackgroundCall, error) {
+	calls, err := c.sessions.ListPendingBackgroundCalls(ctx)
+	if err != nil {
+		return session.BackgroundCall{}, fmt.Errorf("list background task calls: %w", err)
+	}
+	for _, call := range calls {
+		if call.ID == id {
+			return call, nil
+		}
+	}
+	return session.BackgroundCall{}, fmt.Errorf("background task call %s isn't pending", id)
+}
+
+func (c *coordinator) repliesSince(ctx context.Context, sessionID string, since int64) ([]string, error) {
+	msgs, err := c.messages.List(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list messages of %s: %w", sessionID, err)
+	}
+	var replies []string
+	for _, m := range msgs {
+		if m.Role != message.Assistant || m.CreatedAt < since || len(m.ToolCalls()) > 0 {
+			continue
+		}
+		if text := m.Content().Text; text != "" {
+			replies = append(replies, text)
+		}
+	}
+	return replies, nil
 }
 
 // finishInBackground runs a background call to its end, records its state
@@ -287,6 +383,11 @@ func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, chil
 		c.jobEvents.ReserveChildResult(tc.id, tc.params.SessionID)
 		return err
 	})
+	if errors.Is(err, ErrRestarting) {
+		c.jobEvents.DropChildResult(tc.id)
+		c.finaliseLease(ctx, tc, err)
+		return
+	}
 	// When the child never ran, nothing was reserved yet; reserving again
 	// is a no-op.
 	c.jobEvents.ReserveChildResult(tc.id, tc.params.SessionID)
@@ -401,6 +502,8 @@ func (b *backgroundCalls) takeUnwritten(callID string) (callEnd, bool) {
 // failed doesn't change how it ended.
 func backgroundState(err error, resp fantasy.ToolResponse) session.SubagentCallState {
 	switch {
+	case errors.Is(err, ErrRestarting):
+		return session.SubagentCallRunning
 	case errors.Is(err, errAnvilExiting):
 		return session.SubagentCallInterrupted
 	case errors.Is(err, errCancelledByHuman):
@@ -464,6 +567,9 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 		if owned || c.jobEvents.HasChildResult(call.ID) {
 			continue
 		}
+		if call.State == session.SubagentCallRunning && c.awaitsResume(ctx, call.ID) {
+			continue
+		}
 		if call.State != session.SubagentCallRunning {
 			stored, err := c.sessions.GetSubagentCall(ctx, call.ID)
 			if err != nil {
@@ -494,6 +600,18 @@ func (c *coordinator) AdoptBackgroundCalls(ctx context.Context) {
 		c.rollUpChildCost(ctx, call.SessionID, call.ID)
 		c.jobEvents.AddChildResult(jobevents.ChildResult{CallID: call.ID, SessionID: call.ParentSessionID, Text: notice})
 	}
+}
+
+func (c *coordinator) awaitsResume(ctx context.Context, callID string) bool {
+	if c.restarts == nil {
+		return false
+	}
+	has, err := c.restarts.store.HasCallMarker(ctx, callID)
+	if err != nil {
+		slog.Warn("Failed to look up a background task call's resume marker", "call", callID, "error", err)
+		return true
+	}
+	return has
 }
 
 // adopts reports whether this process queues or adopts the calls of

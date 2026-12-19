@@ -237,32 +237,6 @@ func TestReloadConfigAndPlugins_Concurrent(t *testing.T) {
 	require.Equal(t, []string{"view"}, f.perms.toolPatterns())
 }
 
-func TestAgentPause_NoCoordinator(t *testing.T) {
-	t.Parallel()
-	ws := NewAppWorkspace(&app.App{}, nil)
-
-	resume, err := ws.AgentPause(t.Context(), time.Second)
-	require.NoError(t, err)
-	require.NotNil(t, resume)
-	resume()
-	require.Nil(t, ws.RunningJobs())
-}
-
-func TestAgentPause_PassesThrough(t *testing.T) {
-	t.Parallel()
-	coord := &reloadCoordinator{}
-	ws := NewAppWorkspace(&app.App{AgentCoordinator: coord}, nil)
-
-	resume, err := ws.AgentPause(t.Context(), time.Second)
-	require.NoError(t, err)
-	resume()
-	require.Equal(t, 1, coord.resumes)
-
-	coord.pauseErr = agent.ErrBusy
-	_, err = ws.AgentPause(t.Context(), time.Second)
-	require.ErrorIs(t, err, agent.ErrBusy)
-}
-
 // stepCoordinator reports one running step.
 type stepCoordinator struct {
 	agent.Coordinator
@@ -354,4 +328,12 @@ func TestMCPRoutes(t *testing.T) {
 	routes, ready = NewAppWorkspace(&app.App{AgentCoordinator: routesCoordinator{}}, nil).MCPRoutes()
 	require.True(t, ready)
 	require.Equal(t, []agenttools.MCPRouteInfo{{Server: "datadog", Catalogue: true}}, routes)
+}
+
+func TestAnInProcessWorkspaceReloadsItselfNotAHost(t *testing.T) {
+	t.Parallel()
+	w := &AppWorkspace{}
+
+	require.False(t, w.ReloadsHost())
+	require.ErrorIs(t, w.HostReload(t.Context()), ErrReloadsItself)
 }

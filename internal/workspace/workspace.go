@@ -6,6 +6,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -23,6 +24,32 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
 )
+
+// ErrRestarting is what AgentRun returns when its turn stopped for a
+// restart of the serving process, which resumes it: neither success nor
+// failure.
+var ErrRestarting = errors.New("anvil is restarting; the turn resumes after the restart")
+
+// ErrRestartRefused is what AgentRun returns when a restart refused the
+// prompt before admitting it: nothing carries it, so the caller keeps it
+// and sends it again once Anvil is back.
+var ErrRestartRefused = errors.New("anvil is restarting; send the prompt again once it's back")
+
+type admittedKey struct{}
+
+// WithAdmitted returns ctx carrying fn, which a remote workspace's AgentRun
+// calls once the host admits the prompt, before the turn it starts ends. An
+// in-process AgentRun never calls it.
+func WithAdmitted(ctx context.Context, fn func()) context.Context {
+	return context.WithValue(ctx, admittedKey{}, fn)
+}
+
+// NoteAdmitted calls the function WithAdmitted put on ctx, if any.
+func NoteAdmitted(ctx context.Context) {
+	if fn, ok := ctx.Value(admittedKey{}).(func()); ok {
+		fn()
+	}
+}
 
 // ReloadReport is the outcome of [Workspace.ReloadConfigAndPlugins].
 type ReloadReport struct {
@@ -124,11 +151,16 @@ type Workspace interface {
 
 	// Agent
 	// AgentRun sends the rendered prompt, with input's attachments, and
-	// keeps input so a queued prompt can be handed back to edit.
+	// keeps input so a queued prompt can be handed back to edit. An
+	// attached workspace returns ErrRestarting when a restart stopped the
+	// turn.
 	AgentRun(ctx context.Context, sessionID, prompt string, input agent.QueuedInput) error
 	AgentCancel(sessionID string)
 	AgentIsBusy() bool
 	AgentIsSessionBusy(sessionID string) bool
+	// AgentDeferredToolCalls lists the tool calls of the session's last
+	// turn that a restart deferred, which wait for its resume.
+	AgentDeferredToolCalls(sessionID string) []string
 	// AgentIsStepRunning reports whether the step that created the
 	// assistant message is still in flight, so its result-less tool calls
 	// are running rather than orphaned.
@@ -166,10 +198,20 @@ type Workspace interface {
 	// whose work goes on in sessionID, or "". It reads only memory, so the
 	// TUI may call it from Update.
 	AgentBackgroundRequester(sessionID string) string
-	// AgentInterruptBackgroundTasks refuses new background task calls,
-	// interrupts the running ones and waits until ctx ends for them to
-	// record it. reopen admits background calls again.
-	AgentInterruptBackgroundTasks(ctx context.Context) (reopen func())
+	// AgentDrain readies this process for a restart as a host's drain does:
+	// it stops admitting work, kills shell jobs, stops turns after their
+	// step and carries the queue, for the process the reload execs to
+	// resume. resume resumes them here instead, for a reload that gives up.
+	AgentDrain(ctx context.Context) (resume func(), err error)
+	// ReloadsHost reports whether /reload-instance restarts the instance
+	// this workspace is attached to, through HostReload, rather than this
+	// process reloading itself.
+	ReloadsHost() bool
+	// HostReload asks the attached instance to restart in place on its new
+	// binary, once the person confirmed it; it returns once the instance
+	// has checked the binary and started its drain. An in-process
+	// workspace fails with ErrReloadsItself.
+	HostReload(ctx context.Context) error
 	// GetSubagentCall returns the stored link of the task call callID. It
 	// fails with sql.ErrNoRows for calls made before links were stored.
 	GetSubagentCall(ctx context.Context, callID string) (session.SubagentCall, error)
@@ -223,10 +265,6 @@ type Workspace interface {
 	// to target leaves anything a summary could say.
 	AgentBranchWorthSummarizing(ctx context.Context, fromLeaf, target string) (bool, error)
 	AgentRegenerateTitle(ctx context.Context, sessionID string) error
-	// AgentPause stops new top-level runs from being admitted and waits up
-	// to budget for active ones to finish. On success the caller must call
-	// resume; on timeout it returns agent.ErrBusy, already un-paused.
-	AgentPause(ctx context.Context, budget time.Duration) (resume func(), err error)
 	UpdateAgentModel(ctx context.Context) error
 	InitOrchestratorAgent(ctx context.Context) error
 	// SetComposerState reports whether a session is open in the TUI and

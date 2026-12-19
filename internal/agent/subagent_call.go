@@ -18,6 +18,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/google/uuid"
@@ -81,6 +82,11 @@ type subAgentParams struct {
 	// Lead holds the command a new lead was started on, for its leads row.
 	Lead session.Lead
 	resumeOptions
+	afterRestart *restartedCall
+}
+
+type restartedCall struct {
+	marker *restart.Marker
 }
 
 // resumeOptions are what the chief's question and close tools add to a
@@ -239,7 +245,7 @@ func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (f
 	c.finaliseLease(ctx, tc, runErr)
 	resp, err := tc.response(runErr, handedOff)
 	tc.endState = backgroundState(runErr, resp)
-	if tc.childID != "" {
+	if tc.childID != "" && !errors.Is(runErr, ErrRestarting) {
 		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subagentCostTimeout)
 		finishErr := c.sessions.FinishSubagentCall(finishCtx, tc.id)
 		if finishErr != nil {
@@ -476,6 +482,13 @@ func (c *coordinator) handBackQueued(rootID, childID string, steers []queuedInje
 // handed handedOff to its parent. Every response ends with the subagent's
 // handle, when it has one, so the caller can resume it.
 func (tc *taskCall) response(err error, handedOff string) (fantasy.ToolResponse, error) {
+	if errors.Is(err, ErrRestarting) {
+		resp := fantasy.NewTextResponse(restartedCallText)
+		if tc.handle != "" {
+			resp.Content += "\n\nsubagent_id: " + tc.handle
+		}
+		return fantasy.ToolResponse{}, &stoppedCall{resp: resp}
+	}
 	var runErr errSubAgentRun
 	if err != nil && !errors.As(err, &runErr) && tc.handle != "" {
 		// The subagent exists, so the orchestrator gets its handle to
@@ -555,7 +568,7 @@ func (c *coordinator) recordTaskCall(ctx context.Context, tc *taskCall, sessionI
 		}
 		tc.handle = sub.Handle
 	}
-	if !newLead {
+	if !newLead && tc.params.afterRestart == nil {
 		if err := c.sessions.CreateSubagentCall(ctx, link); err != nil {
 			return fmt.Errorf("link task call to subagent: %w", err)
 		}
@@ -575,7 +588,14 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 		ctx = shell.WithIsolatedEnv(ctx, sessionID)
 	}
 	next := SessionAgentCall{Prompt: message.EscapeInjectionTags(tc.params.Prompt)}
-	if tc.params.Resume != nil {
+	var restarted *restart.Marker
+	switch {
+	case tc.params.afterRestart != nil:
+		next = tc.injection(message.InjectionContent{
+			Source: message.InjectionSourceHarness, Kind: message.InjectionKindRestart, Text: restartContinueText,
+		})
+		restarted = tc.params.afterRestart.marker
+	case tc.params.Resume != nil:
 		next = tc.injection(message.InjectionContent{
 			Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, Text: tc.params.Prompt,
 			QuestionID: tc.params.question.id, QuestionSentAt: tc.params.question.sentAt,
@@ -596,6 +616,7 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 		// even after it continues past auto-compaction.
 		call.Await = true
 		call.Injections, call.steering, call.state = next.Injections, tc.lease, &runState{}
+		call.restarted, restarted = restarted, nil
 		attemptCtx, endAttempt := tc.lease.beginAttempt(ctx)
 		result, runErr := tc.params.Agent.Run(attemptCtx, call)
 		interrupted := errors.Is(context.Cause(attemptCtx), errSubagentInterrupted)
@@ -714,8 +735,10 @@ func (tc *taskCall) afterInterrupt(interrupted SessionAgentCall, accepted bool) 
 	})
 }
 
-// failure returns the tool error for a call that ended with err.
 func (tc *taskCall) failure(ctx context.Context, err error) error {
+	if errors.Is(err, ErrRestarting) {
+		return ErrRestarting
+	}
 	if ctx.Err() != nil {
 		cause := context.Cause(ctx)
 		switch {
@@ -775,6 +798,8 @@ func injectionSummaryLine(inj message.InjectionContent) string {
 		return fmt.Sprintf("harness: resumed after %s (retry %d/%d)", inj.Reason, inj.Attempt, inj.MaxAttempts)
 	case message.InjectionKindContinue:
 		return "harness: continued after an interrupt"
+	case message.InjectionKindRestart:
+		return "harness: continued after an Anvil restart"
 	case message.InjectionKindDiagramFix:
 		return "harness: asked to fix diagrams that don't render"
 	case message.InjectionKindSteer:
@@ -795,7 +820,10 @@ func (c *coordinator) handBackSteers(rootID, childID string, texts []string, cal
 	if callErr != nil {
 		reason = "The subagent's task call ended before it could read your message: " + callErr.Error()
 	}
-	returned := SubagentSteersReturned{ID: uuid.NewString(), RootSessionID: rootID, SessionID: childID, Steers: texts, Reason: reason, Client: client}
+	c.returnSteers(SubagentSteersReturned{ID: uuid.NewString(), RootSessionID: rootID, SessionID: childID, Steers: texts, Reason: reason, Client: client})
+}
+
+func (c *coordinator) returnSteers(returned SubagentSteersReturned) {
 	c.returnedMu.Lock()
 	c.returned = append(c.returned, returned)
 	if over := len(c.returned) - maxReturnedSteers; over > 0 {

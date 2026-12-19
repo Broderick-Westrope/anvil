@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/db"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
 )
@@ -17,28 +18,57 @@ func TestChiefLeaseRefusesASecondHolderNamingTheFirst(t *testing.T) {
 	dataDir := t.TempDir()
 	started := time.Date(2026, 12, 7, 9, 30, 0, 0, time.UTC)
 
-	lease, err := takeChiefLease(dataDir)
+	lease, err := holdChiefLease(dataDir, 0)
 	require.NoError(t, err)
 	t.Cleanup(lease.release)
 	require.NoError(t, lease.record(chiefHolder{
 		Pid: 4242, StartedAt: started, WorkingDir: "/work", HerdrPane: "w1:p2",
 	}))
 
-	_, err = takeChiefLease(dataDir)
+	_, err = holdChiefLease(dataDir, 0)
 	require.ErrorIs(t, err, errChiefRunning)
 	require.EqualError(t, err,
 		"chief already running (pid 4242, started 2026-12-07 09:30:00 UTC, in /work, herdr pane w1:p2); switch to that window or quit it first")
+}
+
+func TestARefusedChiefNamesTheChiefHostsAttachedPanes(t *testing.T) {
+	t.Parallel()
+	started := time.Date(2026, 12, 7, 9, 30, 0, 0, time.UTC)
+	tests := map[string]struct {
+		panes []string
+		want  string
+	}{
+		"no client attached names the starting pane": {want: "herdr pane w1:p2"},
+		"one client":  {panes: []string{"w2:p1"}, want: "attached in herdr pane w2:p1"},
+		"two clients": {panes: []string{"w2:p1", "w3:p1"}, want: "attached in herdr panes w2:p1, w3:p1"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dataDir := t.TempDir()
+			lease, err := holdChiefLease(dataDir, 0)
+			require.NoError(t, err)
+			t.Cleanup(lease.release)
+			require.NoError(t, lease.record(chiefHolder{
+				Pid: 4242, StartedAt: started, WorkingDir: "/work", HerdrPane: "w1:p2", ClientPanes: tc.panes,
+			}))
+
+			_, err = holdChiefLease(dataDir, 0)
+			require.EqualError(t, err,
+				"chief already running (pid 4242, started 2026-12-07 09:30:00 UTC, in /work, "+tc.want+"); switch to that window or quit it first")
+		})
+	}
 }
 
 func TestChiefLeaseIsFreeAgainAfterRelease(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
 
-	lease, err := takeChiefLease(dataDir)
+	lease, err := holdChiefLease(dataDir, 0)
 	require.NoError(t, err)
 	lease.release()
 
-	again, err := takeChiefLease(dataDir)
+	again, err := holdChiefLease(dataDir, 0)
 	require.NoError(t, err)
 	again.release()
 }
@@ -46,7 +76,7 @@ func TestChiefLeaseIsFreeAgainAfterRelease(t *testing.T) {
 func TestChiefLeaseRecordReplacesTheHolderFile(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
-	lease, err := takeChiefLease(dataDir)
+	lease, err := holdChiefLease(dataDir, 0)
 	require.NoError(t, err)
 	t.Cleanup(lease.release)
 
@@ -82,14 +112,14 @@ func TestChiefLeaseContentionWithoutAUsableHolderFile(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dataDir := t.TempDir()
-			lease, err := takeChiefLease(dataDir)
+			lease, err := holdChiefLease(dataDir, 0)
 			require.NoError(t, err)
 			t.Cleanup(lease.release)
 			if tc.holder != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "chief.json"), []byte(tc.holder), 0o600))
 			}
 
-			_, err = takeChiefLease(dataDir)
+			_, err = holdChiefLease(dataDir, 0)
 			require.ErrorIs(t, err, errChiefRunning)
 			require.EqualError(t, err, "chief already running (holder unknown); switch to that window or quit it first")
 		})
@@ -238,4 +268,33 @@ func TestRunRefusesChief(t *testing.T) {
 
 	err := runCmd.RunE(runCmd, []string{"hello"})
 	require.EqualError(t, err, "anvil run can't be the chief; start it with anvil --chief")
+}
+
+func TestTheChiefLeaseIsTakenWhileClientsProbeIt(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	runDir := filepath.Join(dataDir, "run")
+	stop := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				hosts.Running(runDir, hosts.ChiefKey)
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-stopped
+	}()
+
+	for range 20 {
+		lease, err := holdChiefLease(dataDir, 0)
+		require.NoError(t, err)
+		lease.release()
+	}
 }

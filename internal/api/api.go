@@ -49,6 +49,9 @@ type CallResponse struct {
 type Error struct {
 	Reason  string `json:"reason"`
 	Message string `json:"message"`
+	// PID is, for ReasonWrongHost, the process running the session, by
+	// which a client can find that process's endpoint.
+	PID int `json:"pid,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Reason + ": " + e.Message }
@@ -81,6 +84,9 @@ const (
 	ReasonSteerReadOnly      = "steer_read_only"
 	ReasonNotOwner           = "not_owner"
 	ReasonChiefWindow        = "chief_window"
+	ReasonRestarting         = "restarting"
+	ReasonWrongHost          = "wrong_host"
+	ReasonPreflightFailed    = "preflight_failed"
 )
 
 // Info is the body of GET /v1/info.
@@ -139,8 +145,9 @@ type PartAppend struct {
 	Text      string `json:"text"`
 }
 
-// Endpoint is the run file a listening instance writes next to its socket,
-// <data dir>/run/<pid>.json, so clients can find it.
+// Endpoint is the run file a host writes next to its socket,
+// <data dir>/run/<key>.json, so clients can find it. A <pid>.json run file
+// has no Key: a listening window of an older build wrote it, not a host.
 type Endpoint struct {
 	PID             int      `json:"pid"`
 	Socket          string   `json:"socket"`
@@ -148,4 +155,27 @@ type Endpoint struct {
 	ChiefSessionIDs []string `json:"chief_session_ids,omitempty"`
 	BuildID         string   `json:"build_id"`
 	Protocol        int      `json:"protocol"`
+
+	// Host fields, set only by `anvil serve`.
+	Key        string    `json:"key,omitempty"`
+	Executable string    `json:"executable,omitempty"`
+	StartToken int64     `json:"start_token,omitempty"`
+	State      HostState `json:"state,omitempty"`
+	// DirID is the working directory's identity (its inode), opaque
+	// to clients, so a removed and recreated directory doesn't match.
+	DirID string `json:"dir_id,omitempty"`
+	// SessionIDs are the sessions with live state in the host now.
+	SessionIDs []string `json:"session_ids,omitempty"`
+	// EnvDigest hashes the environment the host started with.
+	EnvDigest string `json:"env_digest,omitempty"`
 }
+
+// HostState is where a host is in its life.
+type HostState string
+
+const (
+	HostStarting   HostState = "starting"
+	HostReady      HostState = "ready"
+	HostRestarting HostState = "restarting"
+	HostStopping   HostState = "stopping"
+)

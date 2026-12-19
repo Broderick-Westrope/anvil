@@ -426,6 +426,7 @@ const (
 	EndKilled      = "killed"
 	EndAbandoned   = "abandoned"
 	EndAnvilExit   = "anvil_exit"
+	EndRestart     = "restart"
 	EndInterrupted = "interrupted"
 )
 
@@ -1008,6 +1009,12 @@ func (m *BackgroundShellManager) ListAll() []JobInfo {
 	return m.listJobs(func(JobInfo) bool { return true })
 }
 
+// ListRunning returns every published job still running, ordered as in
+// [ListBySession].
+func (m *BackgroundShellManager) ListRunning() []JobInfo {
+	return m.listJobs(func(info JobInfo) bool { return !info.Done })
+}
+
 func (m *BackgroundShellManager) listJobs(keep func(JobInfo) bool) []JobInfo {
 	m.mu.Lock()
 	shells := slices.Collect(m.shells.Seq())
@@ -1156,6 +1163,17 @@ func (m *BackgroundShellManager) BeginShutdown() {
 // that had no end reason yet get anvil_exit, and abandoned ones
 // abandoned.
 func (m *BackgroundShellManager) KillAll(ctx context.Context) (exited, abandoned []string) {
+	return m.killAll(ctx, EndAnvilExit)
+}
+
+// KillForRestart is KillAll for a restart's drain: published jobs end
+// with reason restart, and, since events still flow, each job's session
+// hears that it ended.
+func (m *BackgroundShellManager) KillForRestart(ctx context.Context) (exited, abandoned []string) {
+	return m.killAll(ctx, EndRestart)
+}
+
+func (m *BackgroundShellManager) killAll(ctx context.Context, reason string) (exited, abandoned []string) {
 	m.CleanupCompleted()
 	m.mu.Lock()
 	shells := slices.Collect(m.shells.Seq())
@@ -1171,7 +1189,7 @@ func (m *BackgroundShellManager) KillAll(ctx context.Context) (exited, abandoned
 	for _, shell := range shells {
 		wg.Go(func() {
 			if shell.isPublished() {
-				shell.setEndReason("", EndAnvilExit)
+				shell.setEndReason("", reason)
 			}
 			shell.cancel()
 			ok := true
@@ -1181,7 +1199,7 @@ func (m *BackgroundShellManager) KillAll(ctx context.Context) (exited, abandoned
 				ok = shell.IsDone()
 			}
 			if !ok && shell.isPublished() {
-				if !shell.setEndReason(EndAnvilExit, EndAbandoned) {
+				if !shell.setEndReason(reason, EndAbandoned) {
 					shell.setEndReason("", EndAbandoned)
 				}
 			}

@@ -34,6 +34,9 @@ const (
 	// provider, Detail, to answer. The network may be fine and the
 	// provider down, or its URL wrong.
 	TypeNetworkStuck Type = "network_stuck"
+	// TypePermissionWaiting indicates a permission prompt nobody views has
+	// waited a while; Detail is the tool asking.
+	TypePermissionWaiting Type = "permission_waiting"
 )
 
 // Notification represents a domain event published by the agent.
@@ -44,7 +47,8 @@ type Notification struct {
 	ProviderID   string
 	// Error is the failure, for TypeRunFailed.
 	Error string
-	// Detail is the host that doesn't answer, for TypeNetworkStuck.
+	// Detail is the host that doesn't answer, for TypeNetworkStuck, or
+	// the tool asking, for TypePermissionWaiting.
 	Detail string
 	// Wait is how long until the retry, for TypeRetryWait.
 	Wait time.Duration

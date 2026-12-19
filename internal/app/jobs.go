@@ -44,13 +44,14 @@ type jobLifecycle struct {
 	// goroutine, one pass at a time, so a slow pass never delays a beat.
 	onTick  atomic.Pointer[func(ctx context.Context)]
 	ticking atomic.Bool
+	kept    atomic.Bool
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 }
 
-func newJobLifecycle(q db.Querier, logDir string) (*jobLifecycle, error) {
-	store, err := jobstore.New(q, logDir)
+func newJobLifecycle(q db.Querier, logDir, instanceID string) (*jobLifecycle, error) {
+	store, err := jobstore.New(q, logDir, instanceID)
 	if err != nil {
 		return nil, err
 	}
@@ -268,12 +269,16 @@ func (l *jobLifecycle) expire(ctx context.Context, key int64, now time.Time) err
 	return nil
 }
 
-// Close stops the heartbeat and sweeper, unregisters this instance,
-// and closes the store, after which nothing reaches the database.
+func (l *jobLifecycle) keepInstance() {
+	l.kept.Store(true)
+}
+
 func (l *jobLifecycle) Close(ctx context.Context) {
 	l.Stop()
-	if err := l.q.DeleteAnvilInstance(ctx, l.store.InstanceID()); err != nil {
-		slog.Warn("Failed to unregister Anvil instance", "error", err)
+	if !l.kept.Load() {
+		if err := l.q.DeleteAnvilInstance(ctx, l.store.InstanceID()); err != nil {
+			slog.Warn("Failed to unregister Anvil instance", "error", err)
+		}
 	}
 	l.store.Close()
 }

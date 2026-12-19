@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"charm.land/fantasy"
@@ -260,4 +261,68 @@ func TestRunNonInteractive_ReportsHowTheRunEnded(t *testing.T) {
 			require.Positive(t, f.responses.Load())
 		})
 	}
+}
+
+func TestRunNonInteractive_NamesTheProcessRunningTheSession(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t, func(context.Context, *runFixture, string) error {
+		return &agent.WrongHostError{PID: 4242}
+	})
+	f.app.runWait = runWait{retry: time.Millisecond, limit: 5 * time.Millisecond}
+	sess, err := f.app.Sessions.Create(t.Context(), "Held", t.TempDir())
+	require.NoError(t, err)
+
+	err = f.app.RunNonInteractive(t.Context(), f.output, "prompt", "", "", "", func() {}, sess.ID, false)
+	require.ErrorIs(t, err, agent.ErrWrongHost)
+	require.EqualError(t, err, fmt.Sprintf("session %s: another Anvil process (pid 4242) is running this session; try again once it goes idle", sess.ID))
+}
+
+func TestRunNonInteractive_WaitsForAnotherProcessToFinishWithTheSession(t *testing.T) {
+	t.Parallel()
+	var attempts atomic.Int32
+	f := newRunFixture(t, func(context.Context, *runFixture, string) error {
+		if attempts.Add(1) < 3 {
+			return &agent.WrongHostError{PID: 4242}
+		}
+		return nil
+	})
+	f.app.runWait = runWait{retry: time.Millisecond, limit: time.Second}
+
+	require.NoError(t, f.run(t.Context()))
+	require.Equal(t, int32(3), attempts.Load())
+}
+
+func TestRunNonInteractive_GivesUpOnASessionThatStaysHeld(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t, func(context.Context, *runFixture, string) error {
+		return &agent.WrongHostError{PID: 4242}
+	})
+	f.app.runWait = runWait{retry: time.Millisecond, limit: 20 * time.Millisecond}
+
+	require.ErrorIs(t, f.run(t.Context()), agent.ErrWrongHost)
+}
+
+type heldCoordinator struct {
+	agent.Coordinator
+	runs int
+}
+
+func (c *heldCoordinator) Run(context.Context, string, string, ...message.Attachment) (*fantasy.AgentResult, error) {
+	c.runs++
+	return nil, &agent.WrongHostError{PID: 4242}
+}
+
+func TestRunWhenFreeRetriesEverySecondForThirtySeconds(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		coord := &heldCoordinator{}
+		app := &App{AgentCoordinator: coord}
+		start := time.Now()
+
+		_, err := app.runWhenFree(t.Context(), "sess", "prompt")
+
+		require.ErrorIs(t, err, agent.ErrWrongHost)
+		require.Equal(t, 30*time.Second, time.Since(start))
+		require.Equal(t, 31, coord.runs)
+	})
 }

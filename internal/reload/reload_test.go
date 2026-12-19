@@ -211,3 +211,34 @@ func TestPreflight(t *testing.T) {
 		require.NoError(t, err, "variables set after capture must not reach the child")
 	})
 }
+
+func TestCheckHost(t *testing.T) {
+	bin := buildFakeBin(t)
+	tests := map[string]struct {
+		mode, format string
+		err          string
+	}{
+		"the same carry format":     {mode: "host", format: "3"},
+		"a newer carry format":      {mode: "host", format: "4"},
+		"an older carry format":     {mode: "host", format: "2", err: "carry format 2, older than this build's 3"},
+		"no carry format":           {mode: "host", err: "no carry format"},
+		"a build from before hosts": {mode: "old", err: `unknown command "serve"`},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			resetStartup(t)
+			t.Setenv("FAKEBIN_MODE", tc.mode)
+			t.Setenv("FAKEBIN_FORMAT", tc.format)
+			CaptureStartup()
+
+			err := CheckHost(context.Background(), bin, 3)
+
+			if tc.err == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, ErrCantHost)
+			require.ErrorContains(t, err, tc.err)
+		})
+	}
+}

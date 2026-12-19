@@ -37,6 +37,9 @@ var sentinels = []struct {
 	{api.ReasonLeadOpenQuestions, agent.ErrLeadOpenQuestions},
 	{api.ReasonSteerReadOnly, agent.ErrSteerReadOnly},
 	{api.ReasonChiefWindow, workspace.ErrChiefWindowSessions},
+	{api.ReasonRestarting, workspace.ErrRestarting},
+	{api.ReasonRestarting, agent.ErrRestarting},
+	{api.ReasonWrongHost, agent.ErrWrongHost},
 	{api.ReasonNotFound, session.ErrQuestionNotFound},
 	{api.ReasonBadRequest, session.ErrQuestionListLimit},
 	{api.ReasonBadRequest, session.ErrUsageRange},
@@ -47,6 +50,10 @@ func Error(err error) *api.Error {
 	var wire *api.Error
 	if errors.As(err, &wire) {
 		return wire
+	}
+	var wrongHost *agent.WrongHostError
+	if errors.As(err, &wrongHost) {
+		return &api.Error{Reason: api.ReasonWrongHost, Message: err.Error(), PID: wrongHost.PID}
 	}
 	for _, s := range sentinels {
 		if errors.Is(err, s.err) {
@@ -59,6 +66,9 @@ func Error(err error) *api.Error {
 // FromError converts a wire error back into an error that matches the
 // in-process workspace's sentinel for its reason, if it has one.
 func FromError(wire *api.Error) error {
+	if wire.Reason == api.ReasonWrongHost {
+		return &remoteError{wire: wire, sentinel: &agent.WrongHostError{PID: wire.PID}}
+	}
 	for _, s := range sentinels {
 		if s.reason == wire.Reason {
 			return &remoteError{wire: wire, sentinel: s.err}

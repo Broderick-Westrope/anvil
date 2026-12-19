@@ -19,6 +19,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/stringext"
 )
@@ -65,11 +66,14 @@ type turn struct {
 	// assistant is the current step's assistant message. PrepareStep sets
 	// it and the stream callbacks, which fantasy calls in order, update it.
 	assistant *message.Message
+	deferred  map[string]restart.DeferredCall
 
 	sanitizedMu sync.Mutex
 	sanitized   map[string]bool
 
-	shouldSummarize bool
+	shouldSummarize   bool
+	stoppedForRestart bool
+	dueToCompact      bool
 
 	// uncharged is the usage the provider reported for the current step,
 	// until onStepFinish saves it to the session. A step cut off before
@@ -148,7 +152,7 @@ func (t *turn) newAgent(agentTools []fantasy.AgentTool, systemPrompt string) fan
 // its Go errors to the model here, whoever built it, so no tool error ends
 // the turn. Each tool also has the images it returns fitted by imagefit.
 func (t *turn) stepTools(agentTools []fantasy.AgentTool) []fantasy.AgentTool {
-	guarded := guardSecretPlaceholders(agentTools, t.a.secrets)
+	guarded := guardSecretPlaceholders(t.deferring(agentTools), t.a.secrets)
 	fitted := fitToolImages(wrapToolsWithErrorResults(guarded))
 	return withCachedLastTool(t.timed(fitted), t.a.getCacheControlOptions())
 }
@@ -255,12 +259,26 @@ func (t *turn) start(ctx context.Context, msgs []message.Message) ([]message.Mes
 	if state.acceptedUserID != "" {
 		return slices.DeleteFunc(msgs, func(m message.Message) bool { return m.ID == state.acceptedUserID }), true, nil
 	}
+	if m := call.restarted; m != nil && len(m.DeferredCalls) > 0 {
+		results, goOn, err := t.runDeferred(ctx, *m)
+		if err != nil {
+			return nil, false, err
+		}
+		if !goOn {
+			a.restarts.spend(ctx, *m)
+			return nil, false, nil
+		}
+		msgs = append(msgs, results...)
+	}
 	userMsg, err := a.createUserMessage(ctx, call, t.leaf)
 	if err != nil {
 		return nil, false, err
 	}
 	t.leaf = userMsg.ID
 	state.acceptedUserID = userMsg.ID
+	if m := call.restarted; m != nil {
+		a.restarts.spend(ctx, *m)
+	}
 	return msgs, true, nil
 }
 
@@ -332,6 +350,7 @@ func (t *turn) streamCall(history []fantasy.Message, files []fantasy.FilePart) f
 		OnToolResult: t.onToolResult,
 		OnStepFinish: t.onStepFinish,
 		StopWhen: []fantasy.StopCondition{
+			t.stopForRestart,
 			func([]fantasy.StepResult) bool { return t.persistFailure() != nil },
 			t.contextNearlyFull,
 			func(steps []fantasy.StepResult) bool {
@@ -583,6 +602,9 @@ func cutOffByInterrupt(ctx context.Context, result fantasy.ToolResultContent) bo
 }
 
 func (t *turn) onToolResult(result fantasy.ToolResultContent) error {
+	if t.isDeferred(result.ToolCallID) {
+		return nil
+	}
 	toolResult := t.a.convertToToolResult(result)
 	toolResult.FinishedAt = time.Now().UnixMilli()
 	t.sanitizedMu.Lock()
@@ -613,10 +635,7 @@ func (t *turn) onToolResult(result fantasy.ToolResultContent) error {
 		return err
 	}
 	t.leaf = toolMsg.ID
-	if t.a.jobEvents != nil && !toolResult.IsError {
-		t.a.observeJobResult(result.ToolName, toolResult.Metadata)
-		t.a.recordJobStart(t.persistCtx, t.assistant.SessionID, t.assistant.ID, toolResult, toolMsg.ID)
-	}
+	t.a.trackJob(t.persistCtx, t.assistant.SessionID, t.assistant.ID, toolResult, toolMsg.ID)
 	return nil
 }
 
@@ -688,9 +707,32 @@ func stopsTurn(stepResult fantasy.StepResult) bool {
 	return false
 }
 
+func (t *turn) stopForRestart(steps []fantasy.StepResult) bool {
+	if !t.hasDeferred() && (!t.a.admission.draining.Load() || len(steps) == 0) {
+		return false
+	}
+	if !t.hasDeferred() {
+		last := steps[len(steps)-1]
+		if len(last.Content.ToolCalls()) == 0 || stopsTurn(last) {
+			return false
+		}
+	}
+	t.stoppedForRestart = true
+	t.dueToCompact = t.nearlyFull()
+	return true
+}
+
 // contextNearlyFull stops the stream and marks the turn for summarizing
 // when the session's prompt is close to the model's context window.
 func (t *turn) contextNearlyFull(_ []fantasy.StepResult) bool {
+	if !t.nearlyFull() {
+		return false
+	}
+	t.shouldSummarize = true
+	return true
+}
+
+func (t *turn) nearlyFull() bool {
 	cw := int64(t.largeModel.CatwalkCfg.ContextWindow)
 	// If context window is unknown (0), skip auto-summarize to avoid
 	// immediately truncating custom/local models.
@@ -701,17 +743,16 @@ func (t *turn) contextNearlyFull(_ []fantasy.StepResult) bool {
 	if cw >= largeContextWindowThreshold {
 		threshold = largeContextWindowBuffer
 	}
-	if cw-t.session.PromptTokens > threshold {
-		return false
-	}
-	t.shouldSummarize = true
-	return true
+	return cw-t.session.PromptTokens <= threshold
 }
 
 // recordFailure closes the failed step: it finishes open tool calls, gives
 // every tool call without a result an error result, sets the assistant
 // message's finish reason from err, and syncs the session leaf.
 func (t *turn) recordFailure(err error) error {
+	if t.assistant == nil {
+		return nil
+	}
 	isCancelErr := errors.Is(err, context.Canceled)
 	// Ensure we finish thinking on error to close the reasoning state.
 	t.assistant.FinishThinking()
@@ -734,8 +775,12 @@ func (t *turn) recordFailure(err error) error {
 	if isCancelErr {
 		content = "Error: user cancelled assistant tool calling"
 	}
-	if errors.Is(context.Cause(t.genCtx), errSubagentInterrupted) {
+	cause := context.Cause(t.genCtx)
+	if errors.Is(cause, errSubagentInterrupted) {
 		content = interruptedToolResult
+	}
+	if errors.Is(cause, errRestartCancelled) {
+		content = restartInterruptedToolResult
 	}
 	for _, tc := range t.assistant.ToolCalls() {
 		if !tc.Finished {
@@ -746,7 +791,7 @@ func (t *turn) recordFailure(err error) error {
 				return updateErr
 			}
 		}
-		if answered[tc.ID] {
+		if answered[tc.ID] || t.isDeferred(tc.ID) {
 			continue
 		}
 		errToolMsg, createErr := t.a.messages.Create(t.persistCtx, t.assistant.SessionID, message.CreateMessageParams{
@@ -766,6 +811,9 @@ func (t *turn) recordFailure(err error) error {
 		t.setLeaf(errToolMsg.ID)
 	}
 	reason, title, detail := failureFinish(err)
+	if errors.Is(cause, errRestartCancelled) {
+		title = restartCancelledTitle
+	}
 	t.assistant.AddFinish(reason, title, detail)
 	if updateErr := t.a.messages.Update(t.persistCtx, *t.assistant); updateErr != nil {
 		return updateErr

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -73,7 +74,8 @@ type App struct {
 	// is off.
 	secrets *secrets.Detector
 
-	config *config.ConfigStore
+	config  *config.ConfigStore
+	runWait runWait
 	// bouncer is the same Bouncer the permission service assesses with,
 	// kept so ApplyConfig can swap its thresholds. Nil when unconfigured.
 	bouncer *bouncer.Bouncer
@@ -84,6 +86,7 @@ type App struct {
 	serviceEventsWG *sync.WaitGroup
 	eventsCtx       context.Context
 	events          *pubsub.Broker[tea.Msg]
+	updateAvailable atomic.Pointer[UpdateAvailableMsg]
 	tuiWG           *sync.WaitGroup
 
 	// global context and cleanup functions
@@ -92,8 +95,13 @@ type App struct {
 	agentNotifications *pubsub.Broker[notify.Notification]
 	jobEvents          *jobevents.Store
 	jobWaker           *jobWaker
-	jobs               *jobLifecycle // Nil when job persistence is unavailable.
+	wakerOnce          sync.Once
+	strandedOpened     sync.Map
+	sessionRoots       func(ctx context.Context, sessionID string) string
+	rootsOnce          sync.Once
+	jobs               *jobLifecycle
 	coordHooks         coordinatorHooks
+	kept               keptJobs
 }
 
 // New initializes a new application instance.
@@ -123,7 +131,8 @@ func New(ctx context.Context, conn *sql.DB, store *config.ConfigStore) (*App, er
 	if cfg.Permissions != nil {
 		configRules = cfg.Permissions.Rules
 	}
-	permOpts := []permission.Option{permission.WithDecisionRecorder(recorder)}
+	roots := SessionRoots(sessions)
+	permOpts := []permission.Option{permission.WithDecisionRecorder(recorder), permission.WithSessionRoots(roots)}
 	var bnc *bouncer.Bouncer
 	completer := &smallCompleter{}
 	if ta := store.TrustedBouncer(); ta != nil {
@@ -159,10 +168,11 @@ func New(ctx context.Context, conn *sql.DB, store *config.ConfigStore) (*App, er
 		serviceEventsWG:    &sync.WaitGroup{},
 		tuiWG:              &sync.WaitGroup{},
 		agentNotifications: pubsub.NewBroker[notify.Notification](),
+		sessionRoots:       roots,
 	}
 
 	mgr := shell.GetBackgroundShellManager()
-	app.startJobPersistence(ctx, q, mgr)
+	app.startJobPersistence(ctx, q, mgr, store.Overrides().InstanceID)
 	app.jobEvents = jobevents.NewStore(app.jobOwner(mgr))
 	if app.jobs != nil {
 		if err := app.jobEvents.Persist(ctx, q, app.jobs.store.InstanceID()); err != nil {
@@ -182,7 +192,7 @@ func New(ctx context.Context, conn *sql.DB, store *config.ConfigStore) (*App, er
 	app.startMemoryMonitor(ctx)
 
 	// Check for updates in the background.
-	go app.checkForUpdates(ctx)
+	go app.checkForUpdates(ctx, update.Default)
 	// The detector exists before any token refresh or MCP connection, so
 	// the credentials they produce are known from the first request.
 	app.secrets = newSecretsDetector(ctx, store, q, os.Environ())
@@ -365,7 +375,7 @@ func (app *App) RunNonInteractive(ctx context.Context, output io.Writer, prompt,
 	done := make(chan response, 1)
 
 	go func(ctx context.Context, sessionID, prompt string) {
-		result, err := app.AgentCoordinator.Run(ctx, sess.ID, prompt)
+		result, err := app.runWhenFree(ctx, sess.ID, prompt)
 		if err != nil {
 			done <- response{
 				err: fmt.Errorf("failed to start agent processing stream: %w", err),
@@ -390,14 +400,7 @@ func (app *App) RunNonInteractive(ctx context.Context, output io.Writer, prompt,
 		select {
 		case result := <-done:
 			onResponse()
-			if result.err != nil {
-				if errors.Is(result.err, context.Canceled) || errors.Is(result.err, agent.ErrRequestCancelled) {
-					slog.Debug("Non-interactive: agent processing cancelled", "session_id", sess.ID)
-					return nil
-				}
-				return fmt.Errorf("agent processing failed: %w", result.err)
-			}
-			return nil
+			return runFailure(sess.ID, result.err)
 
 		case event := <-messageEvents:
 			if err := printer.print(event.Payload); err != nil {
@@ -409,6 +412,45 @@ func (app *App) RunNonInteractive(ctx context.Context, output io.Writer, prompt,
 			return ctx.Err()
 		}
 	}
+}
+
+type runWait struct {
+	retry time.Duration
+	limit time.Duration
+}
+
+func (app *App) runWhenFree(ctx context.Context, sessionID, prompt string) (*fantasy.AgentResult, error) {
+	wait := app.runWait
+	if wait.limit == 0 {
+		wait = runWait{retry: time.Second, limit: 30 * time.Second}
+	}
+	deadline := time.Now().Add(wait.limit)
+	for {
+		result, err := app.AgentCoordinator.Run(ctx, sessionID, prompt)
+		if !errors.Is(err, agent.ErrWrongHost) || time.Now().Add(wait.retry).After(deadline) {
+			return result, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait.retry):
+		}
+	}
+}
+
+func runFailure(sessionID string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, agent.ErrRequestCancelled) {
+		slog.Debug("Non-interactive: agent processing cancelled", "session_id", sessionID)
+		return nil
+	}
+	var wrong *agent.WrongHostError
+	if errors.As(err, &wrong) {
+		return fmt.Errorf("session %s: %w", sessionID, wrong)
+	}
+	return fmt.Errorf("agent processing failed: %w", err)
 }
 
 func (app *App) UpdateAgentModel(ctx context.Context) error {
@@ -661,8 +703,8 @@ func (app *App) branchSummaryCoordinator() branchsummaries.Coordinator {
 // startJobPersistence persists published jobs in the global database
 // so they survive eviction and restarts. On failure, jobs run in memory
 // only.
-func (app *App) startJobPersistence(ctx context.Context, q db.Querier, mgr *shell.BackgroundShellManager) {
-	jobs, err := newJobLifecycle(q, jobstore.DefaultLogDir())
+func (app *App) startJobPersistence(ctx context.Context, q db.Querier, mgr *shell.BackgroundShellManager, instanceID string) {
+	jobs, err := newJobLifecycle(q, jobstore.DefaultLogDir(), instanceID)
 	if err == nil {
 		err = jobs.Start(ctx)
 	}
@@ -720,14 +762,24 @@ func (app *App) EnableJobWake() {
 	}
 }
 
+func (app *App) EnableHostWakes(dir string) {
+	app.jobWaker.enableHostWakes(dir, func() string { return app.config.Overrides().ChiefSessionID })
+}
+
+func (app *App) waker() *jobWaker {
+	app.wakerOnce.Do(func() {
+		if app.jobWaker == nil {
+			app.jobWaker = newJobWaker(jobevents.NewStore(nil), app.Sessions)
+		}
+	})
+	return app.jobWaker
+}
+
 // SetComposerState tells the job waker whether a session is open in the
 // TUI and whether its composer has a draft or is navigating. It is a
 // no-op when the app has no waker.
 func (app *App) SetComposerState(sessionID string, open, hasDraft, navigating bool) {
-	if app.jobWaker == nil {
-		return
-	}
-	app.jobWaker.SetComposerState(sessionID, open, hasDraft, navigating)
+	app.waker().SetComposerState(sessionID, open, hasDraft, navigating)
 }
 
 // SetClientPresence tells the job waker what clientID reports about
@@ -735,19 +787,49 @@ func (app *App) SetComposerState(sessionID string, open, hasDraft, navigating bo
 // attentive client holds it with a draft or branch navigation. It is a
 // no-op when the app has no waker.
 func (app *App) SetClientPresence(clientID, sessionID string, p Presence) {
-	if app.jobWaker == nil {
-		return
+	if p.Open {
+		app.resumeStrandedOnOpen(sessionID)
 	}
-	app.jobWaker.SetClientPresence(clientID, sessionID, p)
+	app.waker().SetClientPresence(clientID, sessionID, p)
+}
+
+// HerdrTab returns the Herdr tab of the most recently focused client
+// viewing sessionID, or "" when none with a tab does.
+func (app *App) HerdrTab(sessionID string) string {
+	return app.waker().HerdrTab(sessionID)
+}
+
+// HerdrPanes returns the Herdr panes of the clients viewing a session,
+// most recently focused first.
+func (app *App) HerdrPanes() []string {
+	return app.waker().herdrPanes()
+}
+
+// ViewedSessions returns, sorted, the sessions some client has open.
+func (app *App) ViewedSessions() []string {
+	return app.waker().viewedSessions()
+}
+
+// SessionViewers returns the clients viewing each viewed session, sorted.
+func (app *App) SessionViewers() map[string][]string {
+	return app.waker().sessionViewers()
+}
+
+// SessionRoot returns sessionID's root session, or "" when a lookup
+// fails.
+func (app *App) SessionRoot(ctx context.Context, sessionID string) string {
+	app.rootsOnce.Do(func() {
+		if app.sessionRoots == nil {
+			app.sessionRoots = SessionRoots(app.Sessions)
+		}
+	})
+	return app.sessionRoots(ctx, sessionID)
 }
 
 // ForgetClient drops everything clientID reported to the job waker, as
 // when it disconnects. It is a no-op when the app has no waker.
 func (app *App) ForgetClient(clientID string) {
-	if app.jobWaker == nil {
-		return
-	}
-	app.jobWaker.ForgetClient(clientID)
+	app.waker().ForgetClient(clientID)
 }
 
 // Subscribe sends events to the TUI as tea.Msgs.
@@ -994,17 +1076,27 @@ func shutdownEndReason(job shell.UnfinalizedJob, exited, abandoned []string) str
 }
 
 // checkForUpdates checks for available updates.
-func (app *App) checkForUpdates(ctx context.Context) {
+func (app *App) checkForUpdates(ctx context.Context, client update.Client) {
 	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	info, err := update.Check(checkCtx, version.Version, update.Default)
+	info, err := update.Check(checkCtx, version.Version, client)
 	if err != nil || !info.Available() {
 		return
 	}
-	app.events.Publish(pubsub.UpdatedEvent, UpdateAvailableMsg{
+	msg := UpdateAvailableMsg{
 		CurrentVersion: info.Current,
 		LatestVersion:  info.Latest,
 		IsDevelopment:  info.IsDevelopment(),
-	})
+	}
+	app.updateAvailable.Store(&msg)
+	app.events.Publish(pubsub.UpdatedEvent, msg)
+}
+
+func (app *App) UpdateAvailable() (UpdateAvailableMsg, bool) {
+	msg := app.updateAvailable.Load()
+	if msg == nil {
+		return UpdateAvailableMsg{}, false
+	}
+	return *msg, true
 }

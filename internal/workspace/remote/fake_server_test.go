@@ -181,13 +181,21 @@ func (f *fakeServer) respondAt(method, seq string, after func()) {
 // publish appends events to the stream, numbering them in order.
 func (f *fakeServer) publish(t *testing.T, scope, typ string, data any) {
 	t.Helper()
+	f.mu.Lock()
+	seq := fmt.Sprintf("e.%d", len(f.events)+1)
+	f.mu.Unlock()
+	f.publishAt(t, seq, scope, typ, data)
+}
+
+// publishAt appends an event with cursor seq, as a replacement host's
+// journal numbers its own events from a new epoch.
+func (f *fakeServer) publishAt(t *testing.T, seq, scope, typ string, data any) {
+	t.Helper()
 	raw, err := json.Marshal(data)
 	require.NoError(t, err)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.events = append(f.events, api.Event{
-		Seq: fmt.Sprintf("e.%d", len(f.events)+1), Type: typ, Class: api.ClassOrdered, Scope: scope, Data: raw,
-	})
+	f.events = append(f.events, api.Event{Seq: seq, Type: typ, Class: api.ClassOrdered, Scope: scope, Data: raw})
 	f.notifyLocked()
 }
 
@@ -259,21 +267,22 @@ func (f *fakeServer) serveCall(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// serveEvents opens with an empty snapshot, then sends every event after
-// the client's cursor, from the start for a fresh client.
 func (f *fakeServer) serveEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	flusher := w.(http.Flusher)
+	// Read before the first flush: a test that drops streams as soon as
+	// the client sees the snapshot must end this stream too.
+	f.mu.Lock()
+	drops := f.drops
+	f.mu.Unlock()
 	next := 0
 	if since := r.URL.Query().Get(api.QuerySince); since != "" {
 		_, _ = fmt.Sscanf(since[strings.LastIndex(since, ".")+1:], "%d", &next)
+		writeEvent(w, api.Event{Seq: since, Type: api.EventResumed, Class: api.ClassOrdered})
 	} else {
 		writeEvent(w, api.Event{Seq: "e.0", Type: api.EventSnapshot, Data: json.RawMessage(`{"scopes":{}}`)})
 	}
 	flusher.Flush()
-	f.mu.Lock()
-	drops := f.drops
-	f.mu.Unlock()
 	for {
 		f.mu.Lock()
 		pending := f.events[next:]
@@ -318,13 +327,21 @@ func sessionCall() session.SubagentCall {
 }
 
 // stream runs w's event stream until the test ends, collecting the TUI
-// messages it sends.
+// messages it sends. It returns once the stream has sent its first message:
+// until Stream runs, a call doesn't wait for its effects, so settle wouldn't.
 func stream(t *testing.T, w *remote.Workspace) <-chan tea.Msg {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	msgs := make(chan tea.Msg, 1024)
 	done := make(chan error, 1)
-	go func() { done <- w.Stream(ctx, func(m tea.Msg) { msgs <- m }) }()
+	started := make(chan struct{})
+	var once sync.Once
+	go func() {
+		done <- w.Stream(ctx, func(m tea.Msg) {
+			msgs <- m
+			once.Do(func() { close(started) })
+		})
+	}()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -334,6 +351,11 @@ func stream(t *testing.T, w *remote.Workspace) <-chan tea.Msg {
 			t.Error("Stream didn't return after its context ended")
 		}
 	})
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream never sent a message")
+	}
 	return msgs
 }
 
@@ -344,14 +366,21 @@ func settle(t *testing.T, w *remote.Workspace) {
 	require.NoError(t, w.RenameSession(t.Context(), "settle", "", false))
 }
 
-// drain returns the messages sent so far.
+// drainQuiet is how long drain waits for another message before it calls
+// the stream quiet.
+const drainQuiet = 100 * time.Millisecond
+
+// drain returns the messages sent so far. The stream marks an event applied
+// before it hands the TUI its messages, so a call that waited for the event
+// (settle) can return a moment before they arrive; drain waits until none
+// has come for drainQuiet.
 func drain(msgs <-chan tea.Msg) []tea.Msg {
 	var out []tea.Msg
 	for {
 		select {
 		case m := <-msgs:
 			out = append(out, m)
-		default:
+		case <-time.After(drainQuiet):
 			return out
 		}
 	}

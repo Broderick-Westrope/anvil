@@ -1,6 +1,7 @@
 package jobstore_test
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"runtime"
@@ -88,4 +89,51 @@ func TestInstanceRowDeadFallsBackToTheHeartbeatWithoutAToken(t *testing.T) {
 	stale := live
 	stale.HeartbeatAt = now.Add(-jobstore.InstanceLiveWindow).UnixMilli()
 	require.True(t, jobstore.InstanceRowDead(stale, now, "self"), "a stale heartbeat with nothing else to go on")
+}
+
+func registerParent(t *testing.T, q *db.Queries, tokenDelta int64) int {
+	t.Helper()
+	parent := os.Getppid()
+	token, ok := jobstore.StartToken(parent)
+	if !ok {
+		t.Skip("no start tokens on this platform")
+	}
+	now := time.Now().UnixMilli()
+	require.NoError(t, q.UpsertAnvilInstance(t.Context(), db.UpsertAnvilInstanceParams{
+		ID: "parent", Pid: int64(parent), StartedAt: now, HeartbeatAt: now, StartToken: token + tokenDelta,
+	}))
+	return parent
+}
+
+func TestAProcessTreeWithALiveInstanceInItIsUnderOne(t *testing.T) {
+	t.Parallel()
+	q := newRunnerQueries(t)
+	parent := registerParent(t, q, 0)
+
+	require.True(t, jobstore.UnderLiveInstance(t.Context(), q, []int{os.Getpid(), parent}))
+	require.False(t, jobstore.UnderLiveInstance(t.Context(), q, []int{os.Getpid()}))
+}
+
+func TestAnInstanceWhosePidWasReusedIsntLive(t *testing.T) {
+	t.Parallel()
+	q := newRunnerQueries(t)
+	parent := registerParent(t, q, 1)
+
+	require.False(t, jobstore.UnderLiveInstance(t.Context(), q, []int{os.Getpid(), parent}))
+}
+
+func TestAProcessTreeWithAnAddedPidInItIsUnderAnInstance(t *testing.T) {
+	t.Parallel()
+	q := newRunnerQueries(t)
+
+	require.True(t, jobstore.UnderLiveInstance(t.Context(), q, []int{os.Getpid(), 4242}, 4242))
+}
+
+func TestAnUnreadableInstanceListCountsAsUnderAnInstance(t *testing.T) {
+	t.Parallel()
+	q := newRunnerQueries(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	require.True(t, jobstore.UnderLiveInstance(ctx, q, []int{os.Getpid()}))
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -39,10 +40,11 @@ type jobWaker struct {
 	mu        sync.Mutex
 	agent     wakeAgent
 	presence  presenceSet
+	host      *hostScope
 	lapses    map[string]*lapseTimer // Re-checks for when a session's unfocused drafts stop blocking.
-	triggered map[string]bool        // Sessions to re-check; "" means all open sessions.
-	inflight  map[string]bool        // Sessions with a RunWake call in progress.
-	recheck   map[string]bool        // Triggered while in flight; re-checked when it returns.
+	triggered map[string]bool
+	inflight  map[string]bool // Sessions with a RunWake call in progress.
+	recheck   map[string]bool // Triggered while in flight; re-checked when it returns.
 	wg        sync.WaitGroup
 
 	now       func() time.Time
@@ -55,6 +57,7 @@ type wakeAgent interface {
 	// DeliverableNotices says which of the session's notices its current
 	// branch may receive.
 	DeliverableNotices(ctx context.Context, sessionID string) (jobevents.Deliverable, error)
+	WakeAllowed(sessionID string, deliverable jobevents.Deliverable) bool
 }
 
 type sessionGetter interface {
@@ -155,14 +158,69 @@ func (w *jobWaker) run(ctx context.Context) {
 	}
 }
 
+type hostScope struct {
+	dir   string
+	chief func() string
+}
+
+func (h *hostScope) runs(sess session.Session) bool {
+	if chief := h.chief(); chief != "" {
+		return sess.ID == chief
+	}
+	return sess.InDir(h.dir)
+}
+
+func (w *jobWaker) enableHostWakes(dir string, chief func() string) {
+	w.mu.Lock()
+	w.host = &hostScope{dir: filepath.Clean(dir), chief: chief}
+	w.mu.Unlock()
+	w.trigger("")
+}
+
+func (w *jobWaker) chief() string {
+	w.mu.Lock()
+	host := w.host
+	w.mu.Unlock()
+	if host == nil {
+		return ""
+	}
+	return host.chief()
+}
+
+func (w *jobWaker) hasWakingWork(ctx context.Context) bool {
+	w.mu.Lock()
+	host := w.host
+	wakeAgent := w.agent
+	w.mu.Unlock()
+	if host == nil || wakeAgent == nil {
+		return false
+	}
+	for _, id := range w.store.OwnNoticeSessions() {
+		sess, err := w.sessions.Get(ctx, id)
+		if err != nil || !sess.Conversational() || !host.runs(sess) {
+			continue
+		}
+		if deliverable, ok := w.wakingNotice(ctx, wakeAgent, id, true); ok && wakeAgent.WakeAllowed(id, deliverable) {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *jobWaker) checkAll(ctx context.Context) {
 	w.mu.Lock()
-	ids := make([]string, 0, len(w.presence.views))
+	ids := make(map[string]bool, len(w.presence.views))
 	for id := range w.presence.views {
-		ids = append(ids, id)
+		ids[id] = true
 	}
+	host := w.host != nil
 	w.mu.Unlock()
-	for _, id := range ids {
+	if host {
+		for _, id := range w.store.OwnNoticeSessions() {
+			ids[id] = true
+		}
+	}
+	for id := range ids {
 		w.check(ctx, id)
 	}
 }
@@ -175,26 +233,41 @@ func (w *jobWaker) eligible(sessionID string) bool {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	st := w.presence.state(sessionID, w.now())
-	return st.open && !st.blocked
+	return w.wakeableLocked(w.presence.state(sessionID, w.now()))
+}
+
+func (w *jobWaker) wakeableLocked(st sessionPresence) bool {
+	if st.open {
+		return !st.blocked
+	}
+	return w.host != nil && !st.left
 }
 
 // hasWakingNotice reports whether the session has a pending notice that
 // may wake it and that its current branch may receive.
-func (w *jobWaker) hasWakingNotice(ctx context.Context, runner wakeAgent, sessionID string) bool {
+func (w *jobWaker) hasWakingNotice(ctx context.Context, runner wakeAgent, sessionID string, own bool) bool {
+	_, ok := w.wakingNotice(ctx, runner, sessionID, own)
+	return ok
+}
+
+func (w *jobWaker) wakingNotice(ctx context.Context, runner wakeAgent, sessionID string, own bool) (jobevents.Deliverable, bool) {
 	if w.store.Holding(sessionID) {
 		// Nothing can be delivered yet; completing the result signals.
-		return false
+		return nil, false
 	}
 	if !w.store.HasNotices(sessionID) {
-		return false
+		return nil, false
 	}
 	deliverable, err := runner.DeliverableNotices(ctx, sessionID)
 	if err != nil {
 		slog.Debug("Failed to find which background notices a session's branch may receive", "session_id", sessionID, "error", err)
-		return false
+		return nil, false
 	}
-	return w.store.HasWakingResult(sessionID, deliverable) || (w.shellWakes.Load() && w.store.HasPending(sessionID, deliverable))
+	hasPending := w.store.HasPending
+	if own {
+		hasPending = w.store.HasOwnPending
+	}
+	return deliverable, w.store.HasWakingResult(sessionID, deliverable) || (w.shellWakes.Load() && hasPending(sessionID, deliverable))
 }
 
 // heldByComposer tells the agent when a client's composer on open
@@ -236,7 +309,14 @@ func (w *jobWaker) check(ctx context.Context, sessionID string) {
 		slog.Debug("Failed to load session for job wake", "session_id", sessionID, "error", err)
 		return
 	}
-	if !sess.Conversational() || !w.hasWakingNotice(ctx, wakeAgent, sessionID) {
+	if !sess.Conversational() {
+		return
+	}
+	w.mu.Lock()
+	unviewed := len(w.presence.views[sessionID]) == 0
+	host := w.host
+	w.mu.Unlock()
+	if (unviewed && (host == nil || !host.runs(sess))) || !w.hasWakingNotice(ctx, wakeAgent, sessionID, unviewed) {
 		return
 	}
 
@@ -256,7 +336,7 @@ func (w *jobWaker) check(ctx context.Context, sessionID string) {
 		defer cancel()
 		defer context.AfterFunc(w.lifetime, cancel)()
 		_, err := wakeAgent.RunWake(ctx, sessionID, func() bool { return w.eligible(sessionID) })
-		if err != nil && !errors.Is(err, agent.ErrSessionBusy) &&
+		if err != nil && !errors.Is(err, agent.ErrSessionBusy) && !errors.Is(err, agent.ErrWrongHost) &&
 			!errors.Is(err, agent.ErrWakeNotAllowed) && !errors.Is(err, context.Canceled) {
 			slog.Error("Failed to wake session for background job events", "session_id", sessionID, "error", err)
 		}

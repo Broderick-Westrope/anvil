@@ -454,7 +454,7 @@ func TestRunRetryCleanupFailureStopsProvider(t *testing.T) {
 			case <-f.Context.Done():
 				t.Fatal(f.Context.Err())
 			}
-			_, err = f.Conn.Exec("CREATE TRIGGER reject_cleanup BEFORE " + operation + " BEGIN SELECT RAISE(ABORT, 'cleanup rejected'); END")
+			_, err = f.Conn.ExecContext(t.Context(), "CREATE TRIGGER reject_cleanup BEFORE "+operation+" BEGIN SELECT RAISE(ABORT, 'cleanup rejected'); END")
 			require.NoError(t, err)
 			close(release)
 			select {

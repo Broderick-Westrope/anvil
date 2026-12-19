@@ -35,8 +35,12 @@ type recorder struct {
 	j         *journal.Journal
 	onDerived func(questionID int64)
 	// onCommands hears a plugin reload, which may change the commands.
-	onCommands func()
-	onBusy     func(sessionID string, busy bool)
+	onCommands     func()
+	onBusy         func(sessionID string, busy bool)
+	onPrompts      func()
+	publishPrompt  func(typ string, req api.PermissionRequest)
+	promptResolved func(requestID string)
+	audience       func(sessionID string) api.Audience
 
 	mu       sync.Mutex
 	messages map[string]messageMemo
@@ -260,16 +264,27 @@ func memoOf(msg message.Message) messageMemo {
 
 func (r *recorder) permission(ev pubsub.Event[permission.PermissionRequest]) {
 	data := apiconv.PermissionRequest(ev.Payload)
+	typ := api.EventPermissionReviewed
 	if ev.Type == pubsub.CreatedEvent {
-		r.record(api.EventPermissionRequested, api.ClassOrdered, api.ScopeGlobal, "permission:"+ev.Payload.ID, data)
-		return
+		typ = api.EventPermissionRequested
 	}
-	r.record(api.EventPermissionReviewed, api.ClassState, api.ScopeGlobal, "permission:"+ev.Payload.ID, data)
+	r.publishPrompt(typ, data)
+	if typ == api.EventPermissionRequested {
+		r.promptsChanged()
+	}
+}
+
+func (r *recorder) recordPrompt(typ string, req api.PermissionRequest) {
+	class := api.ClassState
+	if typ == api.EventPermissionRequested {
+		class = api.ClassOrdered
+	}
+	r.record(typ, class, api.ScopeGlobal, "permission:"+req.ID, req)
 }
 
 func (r *recorder) permissionNotification(ev pubsub.Event[permission.PermissionNotification]) {
 	n := ev.Payload
-	if !n.Granted && !n.Denied {
+	if !n.Granted && !n.Denied && !n.Deferred {
 		// Request announces a prompt this way before it opens; the
 		// permission.requested event already carries that.
 		return
@@ -278,21 +293,40 @@ func (r *recorder) permissionNotification(ev pubsub.Event[permission.PermissionN
 		ToolCallID: n.ToolCallID, RequestID: n.RequestID, Reason: n.Reason,
 		Outcome: api.PermissionDenied,
 	}
-	if n.Granted {
+	switch {
+	case n.Granted:
 		resolved.Outcome = api.PermissionGranted
+	case n.Deferred:
+		resolved.Outcome = api.PermissionDeferred
 	}
 	if n.RequestID != "" {
-		resolved.Client = cmp.Or(n.Client, app.LocalClientID)
+		if !n.Deferred {
+			resolved.Client = cmp.Or(n.Client, app.LocalClientID)
+		}
+		if r.promptResolved != nil {
+			r.promptResolved(n.RequestID)
+		}
 	}
 	r.record(api.EventPermissionResolved, api.ClassOrdered, api.ScopeGlobal, "", resolved)
+	r.promptsChanged()
+}
+
+func (r *recorder) promptsChanged() {
+	if r.onPrompts != nil {
+		r.onPrompts()
+	}
 }
 
 func (r *recorder) notification(ev pubsub.Event[notify.Notification]) {
 	n := ev.Payload
-	r.record(api.EventNotification, api.ClassOrdered, api.ScopeGlobal, "", api.Notification{
+	wire := api.Notification{
 		SessionID: n.SessionID, SessionTitle: n.SessionTitle, Type: string(n.Type), ProviderID: n.ProviderID,
 		Error: n.Error, Detail: n.Detail, WaitMillis: n.Wait.Milliseconds(),
-	})
+	}
+	if r.audience != nil {
+		wire.Audience = r.audience(n.SessionID)
+	}
+	r.record(api.EventNotification, api.ClassOrdered, api.ScopeGlobal, "", wire)
 }
 
 func (r *recorder) busy(ev pubsub.Event[agent.SessionBusyChanged]) {

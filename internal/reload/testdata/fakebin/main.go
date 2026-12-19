@@ -9,6 +9,19 @@ import (
 
 func main() {
 	switch os.Getenv("FAKEBIN_MODE") {
+	case "host":
+		if strings.Join(os.Args[1:], " ") != "serve --check" {
+			os.Exit(2)
+		}
+		if format := os.Getenv("FAKEBIN_FORMAT"); format != "" {
+			fmt.Println(format)
+		}
+	case "old":
+		if len(os.Args) > 1 && os.Args[1] == "serve" {
+			fmt.Fprintln(os.Stderr, `Error: unknown command "serve" for "anvil"`)
+			os.Exit(1)
+		}
+		fmt.Println("v0.0.1-old")
 	case "fail":
 		fmt.Fprintln(os.Stderr, "Error: "+strings.Repeat("x", 1000))
 		os.Exit(1)

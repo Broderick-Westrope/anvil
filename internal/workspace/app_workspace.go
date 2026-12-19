@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -203,6 +204,9 @@ func (w *AppWorkspace) AgentRun(ctx context.Context, sessionID, prompt string, i
 		return errors.New("agent coordinator not initialized")
 	}
 	_, err := w.app.AgentCoordinator.RunInput(ctx, sessionID, prompt, input)
+	if errors.Is(err, agent.ErrRefusedForRestart) {
+		return ErrRestartRefused
+	}
 	return err
 }
 
@@ -217,13 +221,6 @@ func (w *AppWorkspace) AgentIsBusy() bool {
 		return false
 	}
 	return w.app.AgentCoordinator.IsBusy()
-}
-
-func (w *AppWorkspace) AgentPause(ctx context.Context, budget time.Duration) (func(), error) {
-	if w.app.AgentCoordinator == nil {
-		return func() {}, nil
-	}
-	return w.app.AgentCoordinator.Pause(ctx, budget)
 }
 
 func (w *AppWorkspace) AgentIsSessionBusy(sessionID string) bool {
@@ -361,13 +358,6 @@ func (w *AppWorkspace) AgentBackgroundRequester(sessionID string) string {
 	return w.app.AgentCoordinator.BackgroundRequester(sessionID)
 }
 
-func (w *AppWorkspace) AgentInterruptBackgroundTasks(ctx context.Context) (reopen func()) {
-	if w.app.AgentCoordinator == nil {
-		return func() {}
-	}
-	return w.app.AgentCoordinator.InterruptBackgroundTasks(ctx)
-}
-
 func (w *AppWorkspace) GetSubagentCall(ctx context.Context, callID string) (session.SubagentCall, error) {
 	return w.app.Sessions.GetSubagentCall(ctx, callID)
 }
@@ -487,6 +477,16 @@ func (w *AppWorkspace) PermissionPending() (permission.PendingPermission, bool) 
 	return w.app.Permissions.PendingRequest()
 }
 
+func (w *AppWorkspace) PermissionsPending() []permission.PendingPermission {
+	if l, ok := w.app.Permissions.(permission.PendingLister); ok {
+		return l.PendingRequests()
+	}
+	if p, ok := w.PermissionPending(); ok {
+		return []permission.PendingPermission{p}
+	}
+	return nil
+}
+
 func (w *AppWorkspace) PermissionYoloLevel() config.YoloLevel {
 	return w.app.Permissions.YoloLevel()
 }
@@ -578,13 +578,7 @@ func (w *AppWorkspace) RunningJobs() []shell.JobInfo {
 	if w.app == nil || w.app.AgentCoordinator == nil {
 		return nil
 	}
-	var running []shell.JobInfo
-	for _, job := range shell.GetBackgroundShellManager().ListAll() {
-		if !job.Done {
-			running = append(running, job)
-		}
-	}
-	return running
+	return shell.GetBackgroundShellManager().ListRunning()
 }
 
 // -- Config (read-only) --
@@ -909,3 +903,20 @@ func (w *AppWorkspace) Store() *config.ConfigStore {
 
 // Compile-time check that AppWorkspace implements Workspace.
 var _ Workspace = (*AppWorkspace)(nil)
+
+// ErrReloadsItself refuses HostReload in a process that reloads itself.
+var ErrReloadsItself = errors.New("this window reloads itself rather than a host")
+
+func (w *AppWorkspace) ReloadsHost() bool { return false }
+
+func (w *AppWorkspace) HostReload(context.Context) error { return ErrReloadsItself }
+
+func (w *AppWorkspace) AgentDrain(ctx context.Context) (func(), error) {
+	err := w.app.Drain(ctx, agent.DefaultDrainDeadline, agent.DrainOptions{})
+	resume := sync.OnceFunc(func() {
+		if err := w.app.ResumeAfterRestart(context.Background()); err != nil {
+			slog.Error("Failed to resume after an abandoned reload", "error", err)
+		}
+	})
+	return resume, err
+}

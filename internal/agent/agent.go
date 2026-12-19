@@ -39,6 +39,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/secrets"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
@@ -112,7 +113,8 @@ type SessionAgentCall struct {
 	Injections []message.InjectionContent
 	// steering, when set, supplies human steers to deliver at each step
 	// boundary of a subagent run.
-	steering *subagentLease
+	steering  *subagentLease
+	restarted *restart.Marker
 
 	// OnAuthRefresh, when non-nil, is called by fantasy when a stream
 	// fails with an authentication error (HTTP 401). The callback should
@@ -139,6 +141,9 @@ type SessionAgent interface {
 	// re-checked under the dispatch lock. It returns ErrSessionBusy,
 	// ErrWakeNotAllowed, or nil without running when nothing is pending.
 	RunWake(ctx context.Context, call SessionAgentCall, eligible func() bool) (*fantasy.AgentResult, error)
+	// WakeAllowed reports whether RunWake's caps would let a wake of
+	// sessionID for deliverable notices through, claiming nothing.
+	WakeAllowed(sessionID string, deliverable jobevents.Deliverable) bool
 	IsSummarizing(sessionID string) bool
 	Model() Model
 	// RequestOverhead is the size, in characters, of what every request
@@ -194,6 +199,7 @@ type sessionAgent struct {
 
 	admission *admission
 	onIdle    func(sessionID string)
+	restarts  *restarts
 
 	// usageRecorder receives one row per model response; nil disables
 	// recording. agentName and workingDir are copied onto each row.
@@ -253,6 +259,7 @@ func (a *sessionAgent) WaitBackgroundJobs() {
 
 type SessionAgentOptions struct {
 	admission            *admission
+	restarts             *restarts
 	runningSteps         *stepSet
 	LargeModel           Model
 	SmallModel           Model
@@ -332,6 +339,7 @@ func NewSessionAgent(
 		notify:               opts.Notify,
 		providerConfig:       csync.NewValue(opts.ProviderConfig),
 		admission:            opts.admission,
+		restarts:             opts.restarts,
 		jobEvents:            opts.JobEvents,
 		onIdle:               opts.OnIdle,
 		shellWakes:           opts.ShellWakes,
@@ -472,20 +480,20 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 		err = t.persistFailure()
 	}
 	if err != nil {
-		if t.assistant == nil {
-			return result, err
-		}
 		recordErr := t.recordFailure(err)
 		t.chargeUnfinishedStep()
 		if recordErr != nil {
 			return nil, localPersistence(t.persistCtx, recordErr)
 		}
-		return nil, err
 	}
-	if t.shouldSummarize {
-		if err := a.summarizeAndResume(ctx, call, len(t.assistant.ToolCalls()) > 0); err != nil {
-			return nil, err
-		}
+	if err == nil && t.shouldSummarize {
+		err = a.summarizeAndResume(ctx, call, len(t.assistant.ToolCalls()) > 0)
+	}
+	if t.stoppedForRestart || (err != nil && restartCancelled(ctx)) {
+		return nil, a.stopForRestart(ctx, t)
+	}
+	if err != nil {
+		return result, err
 	}
 
 	// Retitle after the first reply, except in non-interactive (task)
@@ -693,27 +701,31 @@ func (a *sessionAgent) planWake(sessionID string, deliverable jobevents.Delivera
 // admitWake returns ErrWakeNotAllowed when plan's wake of sessionID is
 // past its caps. The caller holds the admission lock.
 func (a *sessionAgent) admitWake(sessionID string, plan wakePlan) error {
-	if a.leadWakeBudget && a.admission.pausedLocked(sessionID) {
-		return ErrWakeNotAllowed
-	}
-	if plan.free || plan.exempt {
+	if a.wakeAllowedLocked(sessionID, plan) {
 		return nil
 	}
-	if plan.spent {
+	switch {
+	case a.leadWakeBudget && a.admission.pausedLocked(sessionID):
+	case plan.spent:
 		slog.Info("Wake refused with a lead's notice waiting", "session_id", sessionID, "cancelled", plan.suppressed)
-		return ErrWakeNotAllowed
+	case plan.childResult:
+		slog.Info("Wake refused with a background result waiting", "session_id", sessionID, "cancelled", plan.suppressed)
 	}
-	if plan.suppressed ||
-		a.wakeCount(sessionID) >= maxConsecutiveWakes ||
-		// The shell option is about shell jobs: past the exempt
-		// cap, child results follow the ordinary cap and Esc.
-		(!plan.childResult && a.shellWakes != nil && !a.shellWakes()) {
-		if plan.childResult {
-			slog.Info("Wake refused with a background result waiting", "session_id", sessionID, "cancelled", plan.suppressed)
-		}
-		return ErrWakeNotAllowed
+	return ErrWakeNotAllowed
+}
+
+func (a *sessionAgent) wakeAllowedLocked(sessionID string, plan wakePlan) bool {
+	if a.leadWakeBudget && a.admission.pausedLocked(sessionID) {
+		return false
 	}
-	return nil
+	if plan.free || plan.exempt {
+		return true
+	}
+	if plan.spent {
+		return false
+	}
+	return !plan.suppressed && a.wakeCount(sessionID) < maxConsecutiveWakes &&
+		(plan.childResult || a.shellWakes == nil || a.shellWakes())
 }
 
 func (a *sessionAgent) wakeCount(sessionID string) int {
@@ -809,6 +821,8 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	if owner, ok := ctx.Value(ownerKey{}).(*submissionOwner); ok && owner != nil {
 		a.summarizing.Set(sessionID, owner)
 		defer a.summarizing.CompareAndDelete(sessionID, owner)
+		owner.compacting.Store(true)
+		defer owner.compacting.Store(false)
 	}
 	currentSession, err := a.sessions.Get(ctx, sessionID)
 	if err != nil {
@@ -1710,4 +1724,13 @@ func sanitizeToolInput(toolName, toolCallID, input string) (string, bool) {
 		return "{}", true
 	}
 	return input, false
+}
+
+func (a *sessionAgent) WakeAllowed(sessionID string, deliverable jobevents.Deliverable) bool {
+	unlock := a.lockDispatch(sessionID)
+	defer unlock()
+	plan := a.planWake(sessionID, deliverable)
+	a.admission.mu.Lock()
+	defer a.admission.mu.Unlock()
+	return a.wakeAllowedLocked(sessionID, plan)
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -115,10 +116,15 @@ func Executable() (string, error) {
 	if _, err := os.Stat(exe); err != nil {
 		return "", err
 	}
-	if isGoRunPath(exe, goBuildRoots()) {
+	if IsGoRunPath(exe) {
 		return "", ErrGoRun
 	}
 	return exe, nil
+}
+
+// IsGoRunPath reports whether exe is where `go run` builds its binaries.
+func IsGoRunPath(exe string) bool {
+	return isGoRunPath(exe, goBuildRoots())
 }
 
 // goBuildRoots returns the directories under which `go run` places its
@@ -217,4 +223,37 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return s[:n]
+}
+
+var ErrCantHost = errors.New("the new binary can't take over this process's turns")
+
+// CheckHost runs `<exe> serve --check`, which passes only on a build that
+// can host and carry a restart's state, printing its carry format; older
+// builds reject the command or the flag. A target whose carry format is
+// missing or older than format would misread what this build's drain
+// leaves, so it's refused too.
+func CheckHost(ctx context.Context, exe string, format int) error {
+	ctx, cancel := context.WithTimeout(ctx, preflightTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "serve", "--check")
+	cmd.Env = StartupEnv()
+	cmd.WaitDelay = time.Second
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if msg := truncate(strings.Join(strings.Fields(stderr.String()), " "), maxPreflightStderr); msg != "" {
+			return fmt.Errorf("%w: %w: %s", ErrCantHost, err, msg)
+		}
+		return fmt.Errorf("%w: %w", ErrCantHost, err)
+	}
+	line, _, _ := bufio.NewReader(&stdout).ReadLine()
+	got, err := strconv.Atoi(strings.TrimSpace(string(line)))
+	if err != nil {
+		return fmt.Errorf("%w: it reports no carry format", ErrCantHost)
+	}
+	if got < format {
+		return fmt.Errorf("%w: it has carry format %d, older than this build's %d", ErrCantHost, got, format)
+	}
+	return nil
 }

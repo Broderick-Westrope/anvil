@@ -368,6 +368,7 @@ type UI struct {
 	queue *queueControls
 	// queuePaused is whether the pills session's queue is paused.
 	queuePaused bool
+	prompts     promptQueue
 
 	// diagrams renders Mermaid diagrams in the chat, or is nil when
 	// options.tui.diagrams is off.
@@ -405,19 +406,24 @@ type UI struct {
 	// reloadHandoff is restored on Init, and reloadRequest is set once
 	// the user confirms /reload-instance.
 	reloadHandoff *reloadHandoff
-	reloadRequest *ReloadRequest
+	// handoffAck acks the restored handoff once handoffResends, its held
+	// prompts' resends, have all been admitted or parked again.
+	handoffAck     func()
+	handoffResends int
+	reloadRequest  *ReloadRequest
 	// reloading freezes submissions and session changes while a reload
 	// is being checked or confirmed; reloadExe is the binary it checked.
-	reloading bool
-	reloadExe string
-	// reloadReopen admits background task calls again once a reload that
-	// interrupted them is abandoned.
-	reloadReopen func()
+	reloading     bool
+	reloadExe     string
+	reloadBuildID string
 	// reloadOps is nil outside tests.
 	reloadOps *reloadOps
 	// pendingSends counts tracked send commands that haven't returned,
 	// so a reload never exits while a prompt is on its way to the agent.
 	pendingSends int
+	// hostEra changes at each host restart this window sees, so a refusal
+	// that arrives after its restart ended is sent again at once.
+	hostEra *hostEra
 
 	// canvas is the reusable screen buffer. It is reallocated only when the
 	// terminal dimensions change; screen.Clear resets every cell so stale
@@ -513,8 +519,10 @@ func New(com *common.Common, initialSessionID string, continueLast bool) *UI {
 	ui.features.register(ui.queue)
 	ui.features.register(newSubagentCalls())
 	ui.features.register(newBackgroundTasksFeature(uiHost{ui}, com.Workspace))
+	ui.features.register(newQuitJobs(uiHost{ui}, com, com.Workspace))
 	ui.features.register(newSessionIDCopy(uiHost{ui}, com))
 	ui.features.register(newAwayNotices(uiHost{ui}))
+	ui.features.register(newRestartWaits(uiHost{ui}, com.Workspace))
 	ui.features.register(newLeadsFeature(uiHost{ui}, com, com.Workspace))
 
 	// Initialize slash-command autocomplete.
@@ -914,6 +922,16 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, m.handleSendDone(msg))
 	case reloadPreflightMsg:
 		cmds = append(cmds, m.handleReloadPreflight(msg))
+	case hostReloadedMsg:
+		cmds = append(cmds, m.handleHostReloaded(msg))
+	case HostRebuiltMsg:
+		cmds = append(cmds, m.handleHostRebuilt())
+	case restartRefusedMsg:
+		cmds = append(cmds, m.holdRefusedSend(msg))
+	case HostRestartedMsg:
+		cmds = append(cmds, m.resendHeld())
+	case clientRebuiltMsg:
+		cmds = append(cmds, m.handleClientRebuilt(msg))
 	case reloadPausedMsg:
 		cmds = append(cmds, m.handleReloadPaused(msg))
 	case reloadHandoffWrittenMsg:
@@ -1184,11 +1202,14 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if d, ok := m.dialog.Dialog(dialog.PermissionsID).(*dialog.Permissions); ok {
 				d.SetReview(msg.Payload.ID, msg.Payload.Review)
 			}
+			m.prompts.update(msg.Payload)
 			break
 		}
-		if cmd := m.openPermissionsDialog(msg.Payload); cmd != nil {
-			cmds = append(cmds, cmd)
+		if msg.Type == pubsub.DeletedEvent {
+			m.endPrompt(msg.Payload.ID)
+			break
 		}
+		m.showPrompt(msg.Payload)
 		if cmd := m.sendNotification(notification.Notification{
 			Title:   "Anvil is waiting...",
 			Message: fmt.Sprintf("Permission required to execute \"%s\"", msg.Payload.ToolName),
@@ -2589,33 +2610,7 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		cmds = append(cmds, m.toggleAnthropicAuthMode)
 		m.dialog.CloseDialog(dialog.CommandsID)
 	case dialog.ActionQuit:
-		// A settle write is in flight: ignore the quit request so a
-		// plain quit cannot race the write.
-		if m.pinSettling {
-			cmds = append(cmds, util.ReportInfo("Saving pin changes…"))
-			break
-		}
-		// Choke point B: backstop for quit paths that emit tea.QuitMsg
-		// directly (e.g. the command palette quit item). If the active
-		// session is pinned and the settle prompt has not been answered,
-		// intercept the quit: close the emitting dialog first so the
-		// settle prompt is not stacked under it, then open the pinned
-		// quit dialog.
-		if !m.pinSettled && m.session != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			sess, err := m.com.Workspace.GetSession(ctx, m.session.ID)
-			cancel()
-			if err != nil {
-				slog.Warn("Failed to read pin state at quit", "error", err)
-			}
-			if err == nil && sess.Pinned {
-				m.dialog.CloseDialog(dialog.CommandsID)
-				m.dialog.CloseDialog(dialog.QuitID)
-				m.dialog.OpenDialog(dialog.NewQuitPinned(m.com, sess, m.queue.QueueLossWarning()))
-				break
-			}
-		}
-		cmds = append(cmds, tea.Quit)
+		cmds = append(cmds, m.quit())
 	case dialog.ActionQuitSettled:
 		// The user answered the settle prompt. Mark it settled so choke
 		// point B does not re-intercept, then persist (if needed) and
@@ -2680,6 +2675,7 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		m.dialog.CloseDialog(dialog.ReasoningID)
 	case dialog.ActionPermissionResponse:
 		m.dialog.CloseDialog(dialog.PermissionsID)
+		m.showNextPrompt()
 		switch msg.Action {
 		case dialog.PermissionAllow:
 			m.com.Workspace.PermissionGrant(msg.Permission)
@@ -5178,22 +5174,28 @@ func (m *UI) sendInput(content string, input agent.QueuedInput) tea.Cmd {
 	if !input.EndsEdit && m.queuePaused && m.isBusy(sessionID) {
 		cmds = append(cmds, util.ReportInfo("Queued behind the paused queue; resume it with alt+q"))
 	}
-	ws := m.com.Workspace
-	cmds = append(cmds, m.trackSend(func() tea.Msg {
-		err := ws.AgentRun(context.Background(), sessionID, content, input)
-		if err != nil {
-			isCancelErr := errors.Is(err, context.Canceled)
-			if isCancelErr {
-				return nil
-			}
-			return util.InfoMsg{
-				Type: util.InfoTypeError,
-				Msg:  fmt.Sprintf("%v", err),
-			}
-		}
-		return nil
-	}))
+	cmds = append(cmds, m.trackSend(m.runSend(context.Background(), sessionID, content, input)))
 	return tea.Batch(cmds...)
+}
+
+// runSend runs content in sessionID, keeping input, what the user
+// submitted, for a restart that refuses it to hand back.
+func (m *UI) runSend(ctx context.Context, sessionID, content string, input agent.QueuedInput) func() tea.Msg {
+	ws := m.com.Workspace
+	era := m.hostEra
+	return func() tea.Msg {
+		err := ws.AgentRun(ctx, sessionID, content, input)
+		switch {
+		case err == nil, errors.Is(err, context.Canceled), errors.Is(err, workspace.ErrRestarting):
+			return nil
+		case errors.Is(err, workspace.ErrRestartRefused):
+			return restartRefusedMsg{sessionID: sessionID, content: content, input: input, era: era}
+		}
+		return util.InfoMsg{
+			Type: util.InfoTypeError,
+			Msg:  fmt.Sprintf("%v", err),
+		}
+	}
 }
 
 // ensureSession creates a session when none is open, the way the first
@@ -5722,6 +5724,27 @@ func (m *UI) setSessionPinCmd(msg dialog.ActionSetSessionPin) tea.Cmd {
 	}
 }
 
+func (m *UI) quit() tea.Cmd {
+	if m.pinSettling {
+		return util.ReportInfo("Saving pin changes…")
+	}
+	if !m.pinSettled && m.session != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		sess, err := m.com.Workspace.GetSession(ctx, m.session.ID)
+		cancel()
+		switch {
+		case err != nil:
+			slog.Warn("Failed to read pin state at quit", "error", err)
+		case sess.Pinned:
+			m.dialog.CloseDialog(dialog.CommandsID)
+			m.dialog.CloseDialog(dialog.QuitID)
+			m.dialog.OpenDialog(dialog.NewQuitPinned(m.com, sess, m.queue.QueueLossWarning()))
+			return nil
+		}
+	}
+	return tea.Quit
+}
+
 // openQuitDialog opens the quit confirmation dialog. When the active
 // session is pinned (choke point A: pin state is re-read from the DB at
 // prompt time), the pinned settle variant opens instead, unless background
@@ -5926,14 +5949,17 @@ func (m *UI) handlePermissionNotification(notification permission.PermissionNoti
 	// Update the root and every drill-in chat, not just the visible one:
 	// a subagent's tool may sit under a thinking or tool drill-in.
 	status := chat.ToolStatusAwaitingPermission
-	if notification.Granted {
+	switch {
+	case notification.Granted:
 		status = chat.ToolStatusRunning
+	case notification.Deferred:
+		status = chat.ToolStatusWaitingForRestart
 	}
 	for _, item := range m.toolItemsByCallID(notification.ToolCallID) {
 		item.SetStatus(status)
 	}
-	if d, ok := m.dialog.Dialog(dialog.PermissionsID).(*dialog.Permissions); ok && notification.RequestID != "" && d.RequestID() == notification.RequestID {
-		m.dialog.CloseDialog(dialog.PermissionsID)
+	if notification.RequestID != "" {
+		m.endPrompt(notification.RequestID)
 	}
 }
 
@@ -5953,6 +5979,15 @@ func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
 			return util.ReportError(errors.New(n.Error))
 		}
 		return util.ReportError(fmt.Errorf("%s: %s", n.SessionTitle, n.Error))
+	case notify.TypePermissionWaiting:
+		msg := fmt.Sprintf("%q is waiting for permission", n.Detail)
+		if n.SessionTitle != "" {
+			msg = n.SessionTitle + ": " + msg
+		}
+		return tea.Batch(
+			util.ReportWarn(msg),
+			m.sendNotification(notification.Notification{Title: "Anvil is waiting...", Message: msg}),
+		)
 	default:
 		return nil
 	}

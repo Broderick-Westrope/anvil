@@ -211,6 +211,10 @@ func (m *mockSessionService) CreateSubagent(context.Context, session.Subagent) (
 	return session.Subagent{}, nil
 }
 
+func (m *mockSessionService) GetSubagent(context.Context, string) (session.Subagent, error) {
+	return session.Subagent{}, sql.ErrNoRows
+}
+
 func (m *mockSessionService) GetSubagentByHandle(context.Context, string, string) (session.Subagent, error) {
 	return session.Subagent{}, sql.ErrNoRows
 }
@@ -228,6 +232,10 @@ func (m *mockSessionService) RollUpChildCost(context.Context, string, string) er
 func (m *mockSessionService) FinishSubagentCall(context.Context, string) error { return nil }
 
 func (m *mockSessionService) EndBackgroundSubagentCall(context.Context, string, string, session.SubagentCallState, string) (bool, error) {
+	return false, nil
+}
+
+func (m *mockSessionService) TakeOverBackgroundSubagentCall(context.Context, string, string, session.SubagentCall) (bool, error) {
 	return false, nil
 }
 

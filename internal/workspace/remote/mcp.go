@@ -135,8 +135,9 @@ func (w *Workspace) MCPAuthenticate(ctx context.Context, name string, _ func(str
 					}
 				}
 			}
+			_, n := splitCursor(ev.Seq)
 			mu.Lock()
-			seen = max(seen, seqOf(ev.Seq))
+			seen = max(seen, n)
 			mu.Unlock()
 			select {
 			case seenCh <- struct{}{}:
@@ -151,7 +152,7 @@ func (w *Workspace) MCPAuthenticate(ctx context.Context, name string, _ func(str
 	case <-time.After(readYourWritesTimeout):
 	}
 	seq, err := w.c.Call(ctx, "mcp.authenticate", map[string]any{"name": name}, nil)
-	target := seqOf(seq)
+	_, target := splitCursor(seq)
 	deadline := time.After(readYourWritesTimeout)
 	for {
 		mu.Lock()

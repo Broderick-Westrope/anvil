@@ -410,7 +410,7 @@ func TestBouncerCommitBoundaryOneHonoursNewDeny(t *testing.T) {
 }
 
 // TestBouncerCommitBoundaryTwo stays outside a synctest bubble: B waits
-// on requestMu, a sync.Mutex, which never blocks durably, so a hung A
+// on its prompt slot, a sync.Mutex, which never blocks durably, so a hung A
 // would stop fake time and the bounded waits would never fire.
 func TestBouncerCommitBoundaryTwo(t *testing.T) {
 	t.Parallel()
@@ -507,9 +507,9 @@ func TestBouncerCancelWhileWaitingForLock(t *testing.T) {
 	require.Empty(t, h.events, "B must not prompt")
 
 	h.svc.activeRequestMu.Lock()
-	active := h.svc.activeRequest
+	active := h.svc.active
 	h.svc.activeRequestMu.Unlock()
-	require.Nil(t, active)
+	require.Empty(t, active)
 
 	var verdicts []Verdict
 	for _, d := range h.rec.snapshot() {

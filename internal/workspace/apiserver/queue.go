@@ -98,8 +98,6 @@ func (s *Server) queueClear(_ context.Context, _ *callContext, p sessionRef) (em
 	return empty{}, nil
 }
 
-// janitor releases the holds of clients that went quiet, until the
-// instance ends.
 func (s *Server) janitor(interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()

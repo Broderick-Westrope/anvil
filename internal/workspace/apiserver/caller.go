@@ -7,6 +7,9 @@ import (
 	"os"
 	"strings"
 	"sync"
+
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
+	"github.com/Broderick-Westrope/anvil/internal/lineage"
 )
 
 // caller is what the server knows about who made a request.
@@ -16,11 +19,6 @@ type caller struct {
 	agent  bool
 	editor bool
 	pid    int
-}
-
-type process struct {
-	pid  int
-	name string
 }
 
 // editorProcesses are the process names of the editors whose extensions
@@ -93,40 +91,21 @@ func (s *Server) classifyConn(c net.Conn) caller {
 	if err != nil || uid != os.Getuid() {
 		return caller{agent: true, pid: pid}
 	}
-	anvils := s.anvilPIDs()
-	if anvils[pid] {
-		return caller{agent: true, pid: pid}
-	}
-	hasTTY, ancestors, err := processLineage(pid)
+	hasTTY, ancestors, err := lineage.Read(pid)
 	if err != nil {
 		return caller{agent: true, pid: pid}
 	}
+	tree := []int{pid}
 	editor := false
 	for _, a := range ancestors {
-		if anvils[a.pid] {
-			return caller{agent: true, pid: pid}
-		}
-		editor = editor || isEditor(a.name)
+		tree = append(tree, a.PID)
+		editor = editor || isEditor(a.Name)
+	}
+	if jobstore.UnderLiveInstance(s.ctx, s.app.Queries, tree, os.Getpid()) {
+		return caller{agent: true, pid: pid}
 	}
 	if !hasTTY {
 		return caller{agent: true, editor: editor, pid: pid}
 	}
 	return caller{pid: pid}
-}
-
-// anvilPIDs lists the processes of every live Anvil instance this server
-// knows of: itself and every instance registered in the database.
-func (s *Server) anvilPIDs() map[int]bool {
-	pids := map[int]bool{os.Getpid(): true}
-	if s.app.Queries == nil {
-		return pids
-	}
-	instances, err := s.app.Queries.ListAnvilInstances(s.ctx)
-	if err != nil {
-		return pids
-	}
-	for _, in := range instances {
-		pids[int(in.Pid)] = true
-	}
-	return pids
 }

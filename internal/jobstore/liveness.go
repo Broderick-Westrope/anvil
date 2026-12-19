@@ -1,6 +1,7 @@
 package jobstore
 
 import (
+	"context"
 	"os"
 	"time"
 
@@ -16,6 +17,42 @@ const HeartbeatUnknown = false
 func InstanceRowDead(inst db.AnvilInstance, now time.Time, selfID string) bool {
 	stale := now.Sub(time.UnixMilli(inst.HeartbeatAt)) >= InstanceLiveWindow
 	return InstanceDead(inst.ID, int(inst.Pid), inst.StartToken, stale, selfID)
+}
+
+// LivePIDs returns the processes of the registered Anvil instances that
+// are still alive.
+func LivePIDs(ctx context.Context, q db.Querier) (map[int]bool, error) {
+	instances, err := q.ListAnvilInstances(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	pids := map[int]bool{}
+	for _, in := range instances {
+		if !InstanceRowDead(in, now, "") {
+			pids[int(in.Pid)] = true
+		}
+	}
+	return pids, nil
+}
+
+// UnderLiveInstance reports whether any of tree, a process and its
+// ancestors, is the process of a live Anvil instance or one of also. It
+// fails closed: an unreadable instance list counts as one.
+func UnderLiveInstance(ctx context.Context, q db.Querier, tree []int, also ...int) bool {
+	live, err := LivePIDs(ctx, q)
+	if err != nil {
+		return true
+	}
+	for _, pid := range also {
+		live[pid] = true
+	}
+	for _, pid := range tree {
+		if live[pid] {
+			return true
+		}
+	}
+	return false
 }
 
 // InstanceDead reports whether the Anvil instance instanceID, recorded as

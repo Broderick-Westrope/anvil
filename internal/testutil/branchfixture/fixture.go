@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,9 +26,11 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/csync"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/filetracker"
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/lsp"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/dbtest"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
@@ -46,12 +49,18 @@ type Response struct {
 	InputTokens  int
 	ToolName     string
 	ToolInput    string
+	Tools        []ToolUse
 	Started      chan<- struct{}
 	Release      <-chan struct{}
 	// Chunks, when set, streams the reply text as these deltas, flushed
 	// ChunkDelay apart, instead of Text in one delta.
 	Chunks     []string
 	ChunkDelay time.Duration
+}
+
+type ToolUse struct {
+	Name  string
+	Input string
 }
 
 type Provider struct {
@@ -124,10 +133,21 @@ func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	event("message_start", map[string]any{"type": "message_start", "message": map[string]any{"id": "msg_local", "type": "message", "role": "assistant", "model": "claude-local", "content": []any{}, "stop_reason": nil, "usage": map[string]int{"input_tokens": response.InputTokens, "output_tokens": 0}}})
 	stop := "end_turn"
+	toolUses := response.Tools
 	if response.ToolName != "" {
+		toolUses = []ToolUse{{Name: response.ToolName, Input: response.ToolInput}}
+	}
+	if len(toolUses) > 0 {
 		stop = "tool_use"
-		event("content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "tool_use", "id": "tool_local", "name": response.ToolName, "input": map[string]any{}}})
-		event("content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "input_json_delta", "partial_json": response.ToolInput}})
+		for i, use := range toolUses {
+			id := "tool_local"
+			if i > 0 {
+				id = fmt.Sprintf("tool_local_%d", i+1)
+			}
+			event("content_block_start", map[string]any{"type": "content_block_start", "index": i, "content_block": map[string]any{"type": "tool_use", "id": id, "name": use.Name, "input": map[string]any{}}})
+			event("content_block_delta", map[string]any{"type": "content_block_delta", "index": i, "delta": map[string]any{"type": "input_json_delta", "partial_json": use.Input}})
+			event("content_block_stop", map[string]any{"type": "content_block_stop", "index": i})
+		}
 	} else {
 		event("content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text", "text": ""}})
 		chunks := response.Chunks
@@ -141,8 +161,8 @@ func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			time.Sleep(response.ChunkDelay)
 		}
+		event("content_block_stop", map[string]any{"type": "content_block_stop", "index": 0})
 	}
-	event("content_block_stop", map[string]any{"type": "content_block_stop", "index": 0})
 	event("message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": stop, "stop_sequence": nil}, "usage": map[string]int{"output_tokens": 5}})
 	event("message_stop", map[string]any{"type": "message_stop"})
 }
@@ -168,8 +188,19 @@ func (f *Fixture) WaitBackgroundJobs() {
 type Option func(*options)
 
 type options struct {
-	agents []string
-	mcps   config.MCPs
+	agents    []string
+	delegates map[string][]string
+	tools     []string
+	hooks     []config.HookConfig
+	mcps      config.MCPs
+	runner    jobstore.Runner
+	claims    bool
+	restarts  *jobstore.Runner
+	coord     []agent.CoordinatorOption
+}
+
+func WithCoordinatorOptions(opts ...agent.CoordinatorOption) Option {
+	return func(o *options) { o.coord = append(o.coord, opts...) }
 }
 
 // WithMCP configures MCP servers before the coordinator is built, as if
@@ -185,6 +216,35 @@ func WithMCP(mcps config.MCPs) Option {
 // view, grep and bash.
 func WithAgents(names ...string) Option {
 	return func(o *options) { o.agents = append(o.agents, names...) }
+}
+
+func WithAgentDelegating(name string, delegates ...string) Option {
+	return func(o *options) {
+		o.agents = append(o.agents, name)
+		if o.delegates == nil {
+			o.delegates = map[string][]string{}
+		}
+		o.delegates[name] = delegates
+	}
+}
+
+func WithOrchestratorTools(names ...string) Option {
+	return func(o *options) { o.tools = append(o.tools, names...) }
+}
+
+func WithPreToolUseHook(hook config.HookConfig) Option {
+	return func(o *options) { o.hooks = append(o.hooks, hook) }
+}
+
+func WithRunnerClaims(self jobstore.Runner) Option {
+	return func(o *options) {
+		o.runner = self
+		o.claims = true
+	}
+}
+
+func WithRestarts(self jobstore.Runner) Option {
+	return func(o *options) { o.restarts = &self }
 }
 
 func New(t *testing.T, opts ...Option) *Fixture {
@@ -221,7 +281,9 @@ func New(t *testing.T, opts ...Option) *Fixture {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
 	workingDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(workingDir, "anvil.json"), []byte(`{"agents":{"orchestrator":{"tools":["todos"]}}}`), 0o600))
+	orchestratorTools, err := json.Marshal(append([]string{"todos"}, o.tools...))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(workingDir, "anvil.json"), []byte(`{"agents":{"orchestrator":{"tools":`+string(orchestratorTools)+`}}}`), 0o600))
 	cfg, err := config.Init(workingDir, t.TempDir(), false)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(config.GlobalConfigData(), []byte(`{"providers":{"anthropic":{"oauth":{"access_token":"fresh-token","refresh_token":"fresh-refresh","expires_in":3600,"expires_at":9999999999}}}}`), 0o600))
@@ -242,12 +304,16 @@ func New(t *testing.T, opts ...Option) *Fixture {
 	cfg.Config().LSP = nil
 	cfg.Config().MCP = nil
 	cfg.Config().Plugins = nil
+	if len(o.hooks) > 0 {
+		cfg.Config().Hooks = map[string][]config.HookConfig{"PreToolUse": o.hooks}
+	}
 	connectMCPs(t, ctx, cfg, o.mcps)
 	if len(o.agents) > 0 {
 		pluginDir := t.TempDir()
 		require.NoError(t, os.MkdirAll(filepath.Join(pluginDir, "agents"), 0o755))
 		for _, name := range o.agents {
-			md := "---\nrole: Test " + name + "\ndelegates_to: []\ntools:\n  - view\n  - grep\n  - bash\n---\nYou are " + name + ".\n"
+			delegates := strings.Join(o.delegates[name], ", ")
+			md := "---\nrole: Test " + name + "\ndelegates_to: [" + delegates + "]\ntools:\n  - view\n  - grep\n  - bash\n  - task\n---\nYou are " + name + ".\n"
 			require.NoError(t, os.WriteFile(filepath.Join(pluginDir, "agents", name+".md"), []byte(md), 0o644))
 		}
 		cfg.Config().Plugins = []config.PluginConfig{{Path: pluginDir}}
@@ -258,10 +324,18 @@ func New(t *testing.T, opts ...Option) *Fixture {
 	queries := db.New(conn)
 	messages := message.NewService(queries, message.WithConn(conn))
 	sessions := session.NewService(queries, conn)
-	permissions := permission.NewPermissionService(cfg.WorkingDir(), config.YoloOff, nil, cfg)
+	permissions := permission.NewPermissionService(cfg.WorkingDir(), config.YoloOff, nil, cfg, permission.WithSessionRoots(app.SessionRoots(sessions)))
 	tracker := filetracker.NewService(queries)
 	manager := lsp.NewManager(cfg)
-	coord, err := agent.NewCoordinator(ctx, cfg, sessions, messages, permissions, tracker, manager, nil, nil, nil, nil, nil, nil)
+	var coordOpts []agent.CoordinatorOption
+	if o.claims {
+		coordOpts = append(coordOpts, agent.WithRunnerClaims(jobstore.NewSessionRunners(queries, o.runner)))
+	}
+	if o.restarts != nil {
+		coordOpts = append(coordOpts, agent.WithRestarts(restart.NewStore(queries), *o.restarts))
+	}
+	coordOpts = append(coordOpts, o.coord...)
+	coord, err := agent.NewCoordinator(ctx, cfg, sessions, messages, permissions, tracker, manager, nil, nil, nil, nil, nil, nil, coordOpts...)
 	require.NoError(t, err)
 	w := workspace.NewAppWorkspace(&app.App{Sessions: sessions, Messages: messages, Permissions: permissions, FileTracker: tracker, Queries: queries, LSPManager: manager, AgentCoordinator: coord}, cfg)
 	t.Cleanup(func() {

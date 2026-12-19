@@ -56,6 +56,7 @@ const (
 	ToolStatusSuccess
 	ToolStatusError
 	ToolStatusCanceled
+	ToolStatusWaitingForRestart
 )
 
 // ToolMessageItem represents a tool call message in the chat UI.
@@ -786,6 +787,8 @@ func toolEarlyStateContent(sty *styles.Styles, opts *ToolRenderOpts, width int) 
 		msg = sty.Tool.StateCancelled.Render("Canceled.")
 	case ToolStatusAwaitingPermission:
 		msg = sty.Tool.StateWaiting.Render("Requesting permission...")
+	case ToolStatusWaitingForRestart:
+		msg = sty.Tool.StateWaiting.Render("Waiting for restart...")
 	case ToolStatusRunning:
 		msg = sty.Tool.StateWaiting.Render("Waiting for tool response...")
 	default:
@@ -961,6 +964,9 @@ func toolHeaderWithIcon(sty *styles.Styles, icon, name string, width int, opts *
 	prefix := fmt.Sprintf("%s %s ", icon, toolName)
 	prefixWidth := lipgloss.Width(prefix)
 	suffix, remainingWidth := fitToolTimerSuffix(sty, duration, width, prefixWidth)
+	if opts != nil && opts.Status == ToolStatusWaitingForRestart {
+		suffix, remainingWidth = fitToolSuffix(sty.Tool.StatsSep.Render(" · ")+sty.Tool.StateWaiting.Render("waiting for restart"), width, prefixWidth)
+	}
 	paramsStr := toolParamList(sty, params, remainingWidth, opts)
 
 	// When expanded, toolParamList may return multiple lines. Indent

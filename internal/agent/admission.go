@@ -4,11 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"charm.land/fantasy"
+
+	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 )
 
 type ownerKey struct{}
@@ -39,7 +44,11 @@ type submissionOwner struct {
 	cancelled bool
 	// unwatched is set on runs admission started itself, and the runs
 	// chained after them, whose failures nobody else hears.
-	unwatched bool
+	unwatched         bool
+	turnID            string
+	continuesUserTurn bool
+	cancelCause       context.CancelCauseFunc
+	compacting        atomic.Bool
 }
 
 type submission struct {
@@ -61,6 +70,9 @@ type submission struct {
 	// but for a hold, the open dialog or a cancelled run still unwinding:
 	// it starts past their pause once that clears (sentPastPause).
 	pastPause bool
+	// paused queues the user's prompt and pauses the queue, as a restart
+	// restores one its session's paused queue held.
+	paused bool
 	// silent marks work that isn't a prompt, which the queue doesn't list.
 	silent bool
 	// wake marks a run started for job events rather than a prompt.
@@ -71,7 +83,8 @@ type submission struct {
 	input QueuedInput
 	// turnID identifies the turn for the turn observer; work run in place
 	// under the session's owner has none.
-	turnID string
+	turnID  string
+	resumes string
 }
 
 // isUserPrompt reports whether job is one of the user's own prompts: what
@@ -91,9 +104,15 @@ type TurnEvent struct {
 	// Started marks a turn starting to run; otherwise the event is its
 	// end, or with Dropped its leaving the queue without running.
 	Started bool
+	// Resumes, on a start, is the turn a restart stopped that this one
+	// resumes.
+	Resumes string
 	Err     error
 	Dropped bool
 	Reason  string
+	// DeferredToolCallIDs, on the end of a turn a restart stopped, are the
+	// tool calls it deferred, which wait for its resume.
+	DeferredToolCallIDs []string
 }
 
 // Reasons a queued turn left the queue without running.
@@ -119,9 +138,10 @@ type submissionResult struct {
 }
 
 type admission struct {
-	mu     sync.Mutex
-	owners map[string]*submissionOwner
-	queues map[string][]submission
+	dirCheck func() error
+	mu       sync.Mutex
+	owners   map[string]*submissionOwner
+	queues   map[string][]submission
 	// held counts the active holds on each session. While a session is
 	// held, no new run starts in it; submissions queue instead.
 	held map[string]int
@@ -158,11 +178,23 @@ type admission struct {
 	// guarded by mu and may be nil.
 	onTurn   func(TurnEvent)
 	nextTurn int
+	deferred map[string][]string
+	epoch    string
 	// notes are the changes onQueue and onTurn haven't heard yet, in the
 	// order they happened, guarded by mu; notesMu keeps them in order
 	// across flushes.
-	notes   []admissionNote
-	notesMu sync.Mutex
+	notes      []admissionNote
+	notesMu    sync.Mutex
+	runners    *jobstore.SessionRunners
+	runnerMu   sync.Mutex
+	claimed    map[string]bool
+	claiming   map[string]int
+	onClaims   func()
+	draining   atomic.Bool
+	keepClaims bool
+	// carried is set once a drain's final carry has taken the queued
+	// prompts, so new ones are refused until the drain ends; guarded by mu.
+	carried bool
 }
 
 // admissionNote is a change for flushNotes: a turn event when turn is
@@ -178,6 +210,8 @@ func newAdmission(ctx context.Context) *admission {
 		queues:     make(map[string][]submission),
 		held:       make(map[string]int),
 		userQueues: make(map[string]*userQueue),
+		claimed:    make(map[string]bool),
+		claiming:   make(map[string]int),
 		lifetime:   ctx,
 		gate:       func(context.Context) (func(), error) { return func() {}, nil },
 	}
@@ -185,8 +219,8 @@ func newAdmission(ctx context.Context) *admission {
 
 func (a *admission) claim(ctx context.Context, id string) *submissionOwner {
 	parent := ctx
-	ctx, cancel := context.WithCancel(ctx)
-	owner := &submissionOwner{sessionID: id, cancel: cancel, parent: parent}
+	ctx, cancel := context.WithCancelCause(ctx)
+	owner := &submissionOwner{sessionID: id, cancel: func() { cancel(nil) }, cancelCause: cancel, parent: parent}
 	owner.ctx = context.WithValue(ctx, ownerKey{}, owner)
 	a.owners[id] = owner
 	a.noteBusy(id, true)
@@ -265,9 +299,12 @@ func (a *admission) noteDropped(id string, reason string, jobs ...submission) {
 	}
 }
 
-// flushNotes tells onQueue and onTurn the changes queued so far. The
-// caller must not hold a.mu.
 func (a *admission) flushNotes() {
+	a.tellNotes()
+	a.releaseIdle()
+}
+
+func (a *admission) tellNotes() {
 	a.notesMu.Lock()
 	defer a.notesMu.Unlock()
 	a.mu.Lock()
@@ -282,6 +319,126 @@ func (a *admission) flushNotes() {
 			onQueue(note.sessionID)
 		}
 	}
+}
+
+func (a *admission) checkAndClaim(ctx context.Context, id string) (func(), error) {
+	if a.dirCheck != nil {
+		if err := a.dirCheck(); err != nil {
+			return nil, err
+		}
+	}
+	return a.claimRunner(ctx, id)
+}
+
+func (a *admission) claimRunner(ctx context.Context, id string) (done func(), err error) {
+	if a.runners == nil {
+		return func() {}, nil
+	}
+	a.mu.Lock()
+	a.claiming[id]++
+	held := a.claimed[id]
+	a.mu.Unlock()
+	done = func() {
+		a.endClaiming(id)
+		a.releaseIdle()
+	}
+	if held {
+		return done, nil
+	}
+	a.runnerMu.Lock()
+	defer a.runnerMu.Unlock()
+	a.mu.Lock()
+	held = a.claimed[id]
+	a.mu.Unlock()
+	if held {
+		return done, nil
+	}
+	holder, ok, err := a.runners.Claim(ctx, id)
+	if err == nil && !ok {
+		err = &WrongHostError{PID: holder.PID}
+	}
+	if err != nil {
+		a.endClaiming(id)
+		return nil, err
+	}
+	a.mu.Lock()
+	a.claimed[id] = true
+	a.mu.Unlock()
+	a.tellClaims()
+	return done, nil
+}
+
+func (a *admission) setClaimObserver(fn func()) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.onClaims = fn
+}
+
+func (a *admission) claimedSessions() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Sorted(maps.Keys(a.claimed))
+}
+
+func (a *admission) tellClaims() {
+	a.mu.Lock()
+	onClaims := a.onClaims
+	a.mu.Unlock()
+	if onClaims != nil {
+		onClaims()
+	}
+}
+
+func (a *admission) endClaiming(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.claiming[id]--; a.claiming[id] == 0 {
+		delete(a.claiming, id)
+	}
+}
+
+func (a *admission) releaseIdle() {
+	if a.runners == nil {
+		return
+	}
+	a.mu.Lock()
+	idle := a.idleClaimsLocked()
+	a.mu.Unlock()
+	if len(idle) == 0 {
+		return
+	}
+	a.runnerMu.Lock()
+	defer a.runnerMu.Unlock()
+	a.mu.Lock()
+	idle = a.idleClaimsLocked()
+	for _, id := range idle {
+		delete(a.claimed, id)
+	}
+	a.mu.Unlock()
+	if len(idle) == 0 {
+		return
+	}
+	ctx := context.WithoutCancel(a.lifetime)
+	for _, id := range idle {
+		if err := a.runners.Release(ctx, id); err != nil {
+			slog.Warn("Releasing session claim", "session", id, "error", err)
+		}
+	}
+	a.tellClaims()
+}
+
+func (a *admission) idleClaimsLocked() []string {
+	if a.keepClaims {
+		return nil
+	}
+	var idle []string
+	for id := range a.claimed {
+		if a.owners[id] == nil && len(a.queues[id]) == 0 && a.claiming[id] == 0 {
+			idle = append(idle, id)
+		}
+	}
+	slices.Sort(idle)
+	return idle
 }
 
 // flush tells onBusy, onQueue and onTurn the changes queued so far. The
@@ -366,6 +523,10 @@ func (a *admission) start(owner *submissionOwner, job submission) {
 	}()
 }
 
+func endedWithoutFailure(err error) bool {
+	return err == nil || errors.Is(err, ErrRestarting)
+}
+
 // unwatchedUserTurn reports whether the owner runs a user turn admission
 // started itself. Admission reports such a turn's failure, so the
 // coordinator's own report (reportFailure) skips it.
@@ -375,7 +536,7 @@ func (o *submissionOwner) unwatchedUserTurn() bool { return o.unwatched && o.use
 // nobody waits on. Silent work and wakes aren't turns the user sees, and
 // an awaited turn's caller hears its own result.
 func (a *admission) reportUnwatched(owner *submissionOwner, job submission, err error) {
-	if err == nil || !owner.unwatchedUserTurn() || job.done != nil ||
+	if endedWithoutFailure(err) || !owner.unwatchedUserTurn() || job.done != nil ||
 		errors.Is(err, context.Canceled) || a.onUnwatchedError == nil {
 		return
 	}
@@ -451,7 +612,14 @@ func (a *admission) submit(ctx context.Context, id string, job submission) (*fan
 		}
 		return job.run(ctx)
 	}
+	a.mu.Unlock()
+	claimed, err := a.checkAndClaim(ctx, id)
+	if err != nil {
+		return nil, a.refuse(id, job, err)
+	}
+	a.mu.Lock()
 	adm, err := a.admitLocked(ctx, id, job)
+	claimed()
 	if err != nil || adm.owner == nil {
 		return nil, err
 	}
@@ -462,8 +630,13 @@ func (a *admission) submit(ctx context.Context, id string, job submission) (*fan
 // that starts now runs on its own goroutine, and its failure is reported
 // as unwatched work's is. It never runs in place under ctx's owner.
 func (a *admission) submitDetached(ctx context.Context, id string, job submission) (TurnTicket, error) {
+	claimed, err := a.checkAndClaim(ctx, id)
+	if err != nil {
+		return TurnTicket{}, a.refuse(id, job, err)
+	}
 	a.mu.Lock()
 	adm, err := a.admitLocked(ctx, id, job)
+	claimed()
 	if err != nil {
 		return TurnTicket{}, err
 	}
@@ -471,6 +644,13 @@ func (a *admission) submitDetached(ctx context.Context, id string, job submissio
 		a.start(adm.owner, adm.next)
 	}
 	return TurnTicket{TurnID: adm.turnID, Queued: adm.next.turnID != adm.turnID}, nil
+}
+
+func (a *admission) refuse(id string, job submission, err error) error {
+	if job.input.EndsEdit {
+		a.endEdit(id)
+	}
+	return err
 }
 
 // admitted is what admitLocked decided: the submitted job's turn ID, and
@@ -506,7 +686,17 @@ func (a *admission) admitLocked(ctx context.Context, id string, job submission) 
 		a.mu.Unlock()
 		a.flushNotes()
 	}
-	if a.owners[id] != nil || a.held[id] > 0 || a.nextIndex(id) >= 0 {
+	if a.carried && job.isUserPrompt() {
+		unlock()
+		return admitted{}, ErrRefusedForRestart
+	}
+	if job.paused {
+		adm := admitted{turnID: a.enqueue(id, job)}
+		a.pause(id)
+		unlock()
+		return adm, nil
+	}
+	if a.owners[id] != nil || a.held[id] > 0 || a.nextIndex(id) >= 0 || a.heldByDrain(job) {
 		if job.exclusive {
 			a.mu.Unlock()
 			return admitted{}, fmt.Errorf("admitting submission: %w", ErrSessionBusy)
@@ -559,7 +749,11 @@ func (a *admission) enqueue(id string, job submission) string {
 	if job.isUserPrompt() && job.input.Text == "" && len(job.input.Attachments) == 0 && len(job.input.Skills) == 0 {
 		job.input.Text = job.prompt
 	}
-	a.queues[id] = append(a.queues[id], job)
+	if job.resumes != "" {
+		a.queues[id] = slices.Insert(a.queues[id], 0, job)
+	} else {
+		a.queues[id] = append(a.queues[id], job)
+	}
 	a.noteQueue(id)
 	return job.turnID
 }
@@ -567,7 +761,11 @@ func (a *admission) enqueue(id string, job submission) string {
 // newTurnID returns the next turn ID. The caller holds a.mu.
 func (a *admission) newTurnID() string {
 	a.nextTurn++
-	return fmt.Sprintf("t%d", a.nextTurn)
+	id := fmt.Sprintf("t%d", a.nextTurn)
+	if a.epoch != "" {
+		id = a.epoch + "." + id
+	}
+	return id
 }
 
 // nextIndex picks the job that starts next in id's queue, or -1: the
@@ -581,6 +779,9 @@ func (a *admission) nextIndex(id string) int {
 	uq := a.userQueues[id]
 	paused, dialog := uq != nil && uq.paused, uq != nil && uq.dialogOpen
 	return slices.IndexFunc(a.queues[id], func(job submission) bool {
+		if a.heldByDrain(job) {
+			return false
+		}
 		if !job.isUserPrompt() {
 			return true
 		}
@@ -689,12 +890,17 @@ func (a *admission) unhold(ids []string) {
 }
 
 func (a *admission) claimIdle(ctx context.Context, id string, check func() error) (*submissionOwner, error) {
+	claimed, err := a.checkAndClaim(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer claimed()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if a.owners[id] != nil || a.held[id] > 0 {
+	if a.owners[id] != nil || a.held[id] > 0 || a.draining.Load() {
 		return nil, ErrSessionBusy
 	}
 	if err := check(); err != nil {
@@ -703,15 +909,24 @@ func (a *admission) claimIdle(ctx context.Context, id string, check func() error
 	return a.claim(ctx, id), nil
 }
 
+func (a *admission) deferredCalls(sessionID string) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.deferred[sessionID])
+}
+
 func (a *admission) execute(owner *submissionOwner, job submission) (result *fantasy.AgentResult, err error) {
 	a.mu.Lock()
 	owner.done = job.done
 	owner.userTurn = job.isUserPrompt() || job.continuesUserTurn
+	owner.continuesUserTurn = job.continuesUserTurn
 	if job.turnID == "" {
 		// A wake is claimed without a submission (claimIdle).
 		job.turnID = a.newTurnID()
 	}
-	a.noteTurn(TurnEvent{SessionID: owner.sessionID, TurnID: job.turnID, Started: true})
+	owner.turnID = job.turnID
+	delete(a.deferred, owner.sessionID)
+	a.noteTurn(TurnEvent{SessionID: owner.sessionID, TurnID: job.turnID, Started: true, Resumes: job.resumes})
 	a.mu.Unlock()
 	// Every claim is followed by an execute, so its change is told here,
 	// with the queue change of a claim that took a queued job.
@@ -750,7 +965,14 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 	}
 	// Noted after the busy and queue changes of the run ending, so the
 	// observer hears the turn finish once the session moved on.
-	a.noteTurn(TurnEvent{SessionID: owner.sessionID, TurnID: job.turnID, Err: err})
+	deferred := deferredToolCallIDs(err)
+	if deferred != nil {
+		if a.deferred == nil {
+			a.deferred = map[string][]string{}
+		}
+		a.deferred[owner.sessionID] = deferred
+	}
+	a.noteTurn(TurnEvent{SessionID: owner.sessionID, TurnID: job.turnID, Err: err, DeferredToolCallIDs: deferred})
 	done := owner.done
 	owner.done = nil
 	a.mu.Unlock()
@@ -786,6 +1008,9 @@ func (a *admission) execute(owner *submissionOwner, job submission) (result *fan
 // work or wakes, so their failure says nothing about the prompts. The
 // caller holds a.mu.
 func (a *admission) holdAfterFailure(owner *submissionOwner, err error) {
+	if errors.Is(err, ErrRestarting) {
+		return
+	}
 	failed := (err != nil && !owner.handoffOnError) || owner.ctx.Err() != nil
 	if failed && !owner.cancelled && owner.userTurn {
 		a.pause(owner.sessionID)
@@ -858,4 +1083,31 @@ func (a *admission) cancelAll() {
 		case <-tick.C:
 		}
 	}
+}
+
+func (a *admission) keepAllClaims(ctx context.Context) error {
+	a.mu.Lock()
+	a.keepClaims = true
+	a.mu.Unlock()
+	if a.runners == nil {
+		return nil
+	}
+	held, err := a.runners.Held(ctx)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	for _, id := range held {
+		a.claimed[id] = true
+	}
+	a.mu.Unlock()
+	a.tellClaims()
+	return nil
+}
+
+func (a *admission) releaseKept() {
+	a.mu.Lock()
+	a.keepClaims = false
+	a.mu.Unlock()
+	a.releaseIdle()
 }

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -148,6 +149,7 @@ type Service interface {
 	// Subagent identity and task call links.
 	CreateSubagent(ctx context.Context, sub Subagent) (Subagent, error)
 	GetSubagentByHandle(ctx context.Context, parentID, handle string) (Subagent, error)
+	GetSubagent(ctx context.Context, sessionID string) (Subagent, error)
 	CreateSubagentCall(ctx context.Context, call SubagentCall) error
 	GetSubagentCall(ctx context.Context, id string) (SubagentCall, error)
 	FinishSubagentCall(ctx context.Context, id string) error
@@ -155,6 +157,9 @@ type Service interface {
 	// and its notice, only while instanceID is running it. It reports
 	// whether it did.
 	EndBackgroundSubagentCall(ctx context.Context, id, instanceID string, state SubagentCallState, result string) (bool, error)
+	// TakeOverBackgroundSubagentCall moves the running background call id
+	// from the instance from to the one to, reporting whether it did.
+	TakeOverBackgroundSubagentCall(ctx context.Context, id, from string, to SubagentCall) (bool, error)
 	// ClaimSubagentNotices marks, in tx, the notices of the finished
 	// background calls ids as delivered at at, and returns those no one
 	// had delivered.
@@ -662,4 +667,15 @@ func (s *service) ParseAgentToolSessionID(sessionID string) (messageID string, t
 func (s *service) IsAgentToolSession(sessionID string) bool {
 	_, _, ok := s.ParseAgentToolSessionID(sessionID)
 	return ok
+}
+
+// InDir reports whether the session's working directory is dir, an
+// absolute path with symlinks resolved. Sessions store the directory as
+// their process saw it, which may run through a symlink.
+func (s Session) InDir(dir string) bool {
+	workingDir := filepath.Clean(s.WorkingDir)
+	if resolved, err := filepath.EvalSymlinks(workingDir); err == nil {
+		workingDir = resolved
+	}
+	return workingDir == dir
 }

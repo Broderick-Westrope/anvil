@@ -62,6 +62,8 @@ type RuntimeOverrides struct {
 	// (`anvil --chief`): the session marked as the chief of staff. Empty
 	// in every other process.
 	ChiefSessionID string
+	DirCheck       func() error
+	InstanceID     string
 	// Models records the model choices made in this instance, whether
 	// persisted or not. They are reapplied after a config reload so that a
 	// selection made here always outranks whatever the shared config file

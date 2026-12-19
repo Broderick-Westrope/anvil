@@ -45,7 +45,9 @@ func NewWriteTool(
 	permissions permission.Service,
 	tracker filetracker.Service,
 	workingDir string,
+	opts ...FileToolOption,
 ) fantasy.AgentTool {
+	o := newFileToolOptions(opts)
 	gate := writeGate{permissions: permissions, tracker: tracker, workingDir: workingDir}
 	return fantasy.NewAgentTool(
 		WriteToolName,
@@ -93,9 +95,8 @@ func NewWriteTool(
 				return fantasy.ToolResponse{}, fmt.Errorf("error checking file: %w", err)
 			}
 
-			dir := filepath.Dir(filePath)
-			if err = os.MkdirAll(dir, 0o755); err != nil {
-				return fantasy.ToolResponse{}, fmt.Errorf("error creating directory: %w", err)
+			if resp, made, err := o.makeParentDirs(filePath); !made {
+				return resp, err
 			}
 
 			diffText, additions, removals := diff.GenerateDiff(

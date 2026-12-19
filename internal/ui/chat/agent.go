@@ -228,7 +228,7 @@ func NewAgentToolMessageItem(
 	// For the agent tool we keep spinning until the tool call is finished,
 	// or for a background call until its child is.
 	t.spinningFunc = func(state SpinningState) bool {
-		return (!state.HasResult() || t.BackgroundRunning()) && !state.IsCanceled()
+		return (!state.HasResult() || t.BackgroundRunning()) && !state.IsCanceled() && state.Status != ToolStatusWaitingForRestart
 	}
 	// Use a single-char shimmer animation for agent items, matching the
 	// theme gradient used by other tool animations.
@@ -447,7 +447,7 @@ func (r *AgentToolRenderContext) RenderTool(sty *styles.Styles, width int, opts 
 	// A background call follows its child rather than its tool result.
 	var header string
 	endStatus, endWord, background := r.agent.backgroundEnd()
-	if (!opts.HasResult() || r.agent.BackgroundRunning()) && !opts.IsCanceled() {
+	if (!opts.HasResult() || r.agent.BackgroundRunning()) && !opts.IsCanceled() && opts.Status != ToolStatusWaitingForRestart {
 		var icon string
 		if r.agent.hasChildMessages {
 			// Working state: single-char animated shimmer.

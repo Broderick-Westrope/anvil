@@ -5,7 +5,11 @@ import (
 	"net"
 	"time"
 
+	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/app"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 )
 
 // TreatPeersAs makes the server classify every connection's peer as an
@@ -65,3 +69,55 @@ func PublishCommands(ctx context.Context, s *Server) error {
 
 // Flush waits for a derived publish.
 func Flush(ctx context.Context, s *Server) error { return s.derived.flush(ctx) }
+
+func SetPromptTimer(s *Server, after func(d time.Duration, f func()) (stop func() bool)) {
+	s.prompts.mu.Lock()
+	defer s.prompts.mu.Unlock()
+	s.prompts.afterFunc = after
+}
+
+func RecordNotification(s *Server, n notify.Notification) {
+	s.rec.notification(pubsub.Event[notify.Notification]{Type: pubsub.CreatedEvent, Payload: n})
+}
+
+// RecordPermissionUpdate records an update to an open prompt, as the
+// permission service publishes when a review of it finishes.
+func RecordPermissionUpdate(s *Server, req permission.PermissionRequest) {
+	s.rec.permission(pubsub.Event[permission.PermissionRequest]{Type: pubsub.UpdatedEvent, Payload: req})
+}
+
+func ReadUpdateAvailableWith(s *Server, read func() (app.UpdateAvailableMsg, bool)) {
+	s.updateAvailable.Store(&read)
+}
+
+// PublishPromptDuringReaddress publishes req between a readdress reading
+// the pending prompts and acting on them, as a prompt raised at that moment
+// is, and reports whether req is still open afterwards.
+func PublishPromptDuringReaddress(s *Server, req api.PermissionRequest) bool {
+	p := s.prompts
+	p.mu.Lock()
+	pending := p.pending
+	published := make(chan struct{})
+	p.pending = func() []permission.PendingPermission {
+		before := pending()
+		go func() {
+			p.publish(api.EventPermissionRequested, req)
+			close(published)
+		}()
+		select {
+		case <-published:
+		case <-time.After(100 * time.Millisecond):
+		}
+		return before
+	}
+	p.mu.Unlock()
+	p.readdress()
+	<-published
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pending = pending
+	return p.find(req.ID) >= 0
+}
+
+// OwnSocketDir checks dir as the $TMPDIR socket fallback does, for user uid.
+func OwnSocketDir(dir string, uid int) error { return ownSocketDir(dir, uid) }

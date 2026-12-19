@@ -37,7 +37,7 @@ func TestHostileDotEnvHandoffIgnored(t *testing.T) {
 
 	cmd := exec.CommandContext(t.Context(), bin, "preflight", "--cwd", project, "--data-dir", dataDir)
 	cmd.Dir = project
-	cmd.Env = append(withoutHandoff(os.Environ()),
+	cmd.Env = append(withoutPassed(os.Environ()),
 		"ANVIL_GLOBAL_CONFIG="+t.TempDir(),
 		"ANVIL_GLOBAL_DATA="+t.TempDir(),
 	)

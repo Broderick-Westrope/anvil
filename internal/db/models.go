@@ -157,6 +157,45 @@ type ReadFile struct {
 	ContentHash string `json:"content_hash"`
 }
 
+type RestartCarry struct {
+	ID         int64  `json:"id"`
+	InstanceID string `json:"instance_id"`
+	Pid        int64  `json:"pid"`
+	StartToken int64  `json:"start_token"`
+	SessionID  string `json:"session_id"`
+	Kind       string `json:"kind"`
+	Payload    string `json:"payload"`
+	Attempts   int64  `json:"attempts"`
+	CreatedAt  int64  `json:"created_at"`
+}
+
+type ResumeMarker struct {
+	ID                 int64  `json:"id"`
+	InstanceID         string `json:"instance_id"`
+	Pid                int64  `json:"pid"`
+	StartToken         int64  `json:"start_token"`
+	SessionID          string `json:"session_id"`
+	TurnID             string `json:"turn_id"`
+	AssistantMessageID string `json:"assistant_message_id"`
+	LeafMessageID      string `json:"leaf_message_id"`
+	CallID             string `json:"call_id"`
+	LastStepFinished   int64  `json:"last_step_finished"`
+	DueToCompact       int64  `json:"due_to_compact"`
+	DeferredCalls      string `json:"deferred_calls"`
+	AgentType          string `json:"agent_type"`
+	Provider           string `json:"provider"`
+	Model              string `json:"model"`
+	Wake               int64  `json:"wake"`
+	HarnessPrompt      int64  `json:"harness_prompt"`
+	UserTurn           int64  `json:"user_turn"`
+	Unwatched          int64  `json:"unwatched"`
+	ContinuesUserTurn  int64  `json:"continues_user_turn"`
+	Attempts           int64  `json:"attempts"`
+	CreatedAt          int64  `json:"created_at"`
+	CloseLead          int64  `json:"close_lead"`
+	LastQuestion       int64  `json:"last_question"`
+}
+
 type Session struct {
 	ID                  string         `json:"id"`
 	ParentSessionID     sql.NullString `json:"parent_session_id"`
@@ -178,6 +217,14 @@ type Session struct {
 	WorkflowSeq         int64          `json:"workflow_seq"`
 	WorkflowKind        string         `json:"workflow_kind"`
 	ForkedFromMessageID string         `json:"forked_from_message_id"`
+}
+
+type SessionRunner struct {
+	SessionID  string `json:"session_id"`
+	InstanceID string `json:"instance_id"`
+	Pid        int64  `json:"pid"`
+	StartToken int64  `json:"start_token"`
+	ClaimedAt  int64  `json:"claimed_at"`
 }
 
 type StepUsage struct {

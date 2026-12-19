@@ -12,7 +12,3 @@ var errNoPeerCredentials = errors.New("peer credentials aren't supported on this
 func peerCredentials(*net.UnixConn) (pid, uid int, err error) {
 	return 0, 0, errNoPeerCredentials
 }
-
-func processLineage(int) (bool, []process, error) {
-	return false, nil, errNoPeerCredentials
-}

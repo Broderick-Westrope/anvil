@@ -13,16 +13,12 @@ import (
 // ReloadConfirmID is the identifier for the reload confirmation dialog.
 const ReloadConfirmID = "reload_confirm"
 
-// ReloadLosses is what a reload loses or changes: running background jobs
-// are stopped, background subagents are interrupted, the editor's
-// attachments and parked prompts' files are dropped, and prompts left
-// queued (paused) on idle sessions come back as parked prompts.
+// ReloadLosses is what a reload loses: running background jobs are
+// stopped, and the editor's attachments and parked prompts' files are
+// dropped.
 type ReloadLosses struct {
-	Jobs []string
-	// Tasks labels the running background task calls.
-	Tasks             []string
+	Jobs              []string
 	Attachments       bool
-	Queued            int
 	ParkedAttachments []string
 }
 
@@ -109,20 +105,15 @@ func (r *ReloadConfirm) HandleMsg(msg tea.Msg) Action {
 // lines returns the dialog's text, one entry per line.
 func (r *ReloadConfirm) lines() []string {
 	lines := []string{fmt.Sprintf("Reload onto anvil %s?", r.version)}
+	if r.version == "" {
+		lines[0] = "Restart Anvil on its new binary?"
+	}
 	if len(r.losses.Jobs) > 0 {
 		lines = append(lines, "", "These background jobs will be stopped:")
 		lines = append(lines, bulletList(r.losses.Jobs)...)
 	}
-	if len(r.losses.Tasks) > 0 {
-		lines = append(lines, "", "These background subagents will be interrupted,", "even if the reload fails:")
-		lines = append(lines, bulletList(r.losses.Tasks)...)
-		lines = append(lines, backgroundTaskResumeHint)
-	}
 	if r.losses.Attachments {
 		lines = append(lines, "", "Attachments will be dropped.")
-	}
-	if q := r.losses.Queued; q > 0 {
-		lines = append(lines, "", common.Count(q, "queued prompt")+" will come back parked.")
 	}
 	if files := r.losses.ParkedAttachments; len(files) > 0 {
 		lines = append(lines, "", "Parked prompts keep their text but lose these files (one that was only a file goes):")

@@ -17,6 +17,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
 )
@@ -905,4 +906,42 @@ func TestARetryWhoseBackstopFailedRecordsAFailedCarry(t *testing.T) {
 		return nil
 	})
 	require.True(t, stillFailed, "the next turn looks for the notice the retry lost")
+}
+
+func TestABackgroundBashJobStartedByADeferredCallStartsAtItsToolResult(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	key, err := db.New(env.conn).CreateBackgroundJob(t.Context(), db.CreateBackgroundJobParams{
+		SessionID: sess.ID, Origin: "explicit", Command: "sleep 9", WorkingDir: "/tmp", StartedAt: 1, InstanceID: "inst",
+	})
+	require.NoError(t, err)
+	jobID := jobstore.FormatID(key)
+	bash := fantasy.NewAgentTool(tools.BashToolName, "Test bash tool.",
+		func(context.Context, struct{}, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			return fantasy.WithResponseMetadata(fantasy.NewTextResponse("running as "+jobID), tools.BashResponseMetadata{Background: true, ShellID: jobID}), nil
+		})
+	_, err = env.messages.AppendToLeaf(t.Context(), sess.ID, message.CreateMessageParams{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "run it"}}})
+	require.NoError(t, err)
+	assistant, err := env.messages.AppendToLeaf(t.Context(), sess.ID, message.CreateMessageParams{Role: message.Assistant, Parts: []message.ContentPart{
+		message.ToolCall{ID: "tc-1", Name: tools.BashToolName, Input: "{}", Finished: true},
+	}})
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	agent := jobEventsAgent(env, env.messages, &scriptedModel{}, store, bash)
+
+	_, err = agent.Run(t.Context(), SessionAgentCall{
+		SessionID: sess.ID, NonInteractive: true, state: &runState{},
+		Injections: []message.InjectionContent{{Source: message.InjectionSourceHarness, Kind: message.InjectionKindRestart, Text: restartContinueText}},
+		restarted: &restart.Marker{
+			SessionID: sess.ID, LeafMessageID: assistant.ID, AssistantMessageID: assistant.ID,
+			DeferredCalls: []restart.DeferredCall{{ToolCallID: "tc-1", ToolName: tools.BashToolName, Input: "{}", HooksRan: true}},
+		},
+	})
+	require.NoError(t, err)
+
+	starts, err := env.sessions.PendingStarts(t.Context(), sess.ID)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{jobID: toolResultMessageID(t, env, sess.ID, "tc-1")}, starts)
 }

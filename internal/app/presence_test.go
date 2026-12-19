@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"sync"
 	"testing"
 	"time"
@@ -78,6 +79,7 @@ func (f *wakerFixture) triggered(sessionID string) bool {
 
 type presenceStep struct {
 	client  string
+	session string
 	p       Presence
 	forget  bool
 	advance time.Duration
@@ -313,4 +315,116 @@ func TestJobWaker_CheckAllCoversSessionsOpenOnlyInAnotherClient(t *testing.T) {
 	require.True(t, f.waker.wait(t.Context()))
 	_, wakes := f.agent.counts()
 	require.Equal(t, 1, wakes)
+}
+
+func TestJobWaker_HerdrTabIsTheMostRecentlyFocusedViewers(t *testing.T) {
+	t.Parallel()
+	tab := func(id string) Presence { return Presence{Open: true, HerdrTab: id, HerdrPane: id + "-pane"} }
+	tests := map[string]struct {
+		steps []presenceStep
+		want  string
+	}{
+		"no client views the session": {},
+		"one viewer gives its tab": {
+			steps: []presenceStep{{client: "a", p: tab("tab-a")}},
+			want:  "tab-a",
+		},
+		"a viewer with no tab gives none": {
+			steps: []presenceStep{{client: LocalClientID, p: Presence{Open: true}}},
+		},
+		"a viewer with no tab doesn't hide one with a tab": {
+			steps: []presenceStep{
+				{client: "a", p: Presence{Open: true}},
+				{client: "b", p: tab("tab-b")},
+			},
+			want: "tab-b",
+		},
+		"a viewer of another session gives none": {
+			steps: []presenceStep{{client: "a", session: siblingSession, p: tab("tab-a")}},
+		},
+		"a client that closed the session gives none": {
+			steps: []presenceStep{
+				{client: "a", p: tab("tab-a")},
+				{client: "a", p: Presence{HerdrTab: "tab-a"}},
+			},
+		},
+		"a forgotten client gives none": {
+			steps: []presenceStep{
+				{client: "a", p: tab("tab-a")},
+				{client: "a", forget: true},
+			},
+		},
+		"the later of two viewers wins": {
+			steps: []presenceStep{
+				{client: "a", p: tab("tab-a")},
+				{advance: time.Second},
+				{client: "b", p: tab("tab-b")},
+			},
+			want: "tab-b",
+		},
+		"refocusing the earlier viewer wins it back": {
+			steps: []presenceStep{
+				{client: "a", p: tab("tab-a")},
+				{advance: time.Second},
+				{client: "b", p: tab("tab-b")},
+				{advance: time.Second},
+				{client: "a", p: Presence{Open: true, HerdrTab: "tab-a", Focused: focused(true)}},
+			},
+			want: "tab-a",
+		},
+		"an unfocused report doesn't win": {
+			steps: []presenceStep{
+				{client: "a", p: tab("tab-a")},
+				{advance: time.Second},
+				{client: "b", p: Presence{Open: true, HerdrTab: "tab-b", Focused: focused(false)}},
+			},
+			want: "tab-a",
+		},
+		"focus on another session counts": {
+			steps: []presenceStep{
+				{client: "a", p: tab("tab-a")},
+				{client: "b", p: tab("tab-b")},
+				{advance: time.Second},
+				{client: "a", session: siblingSession, p: Presence{Open: true, HerdrTab: "tab-a", Focused: focused(true)}},
+			},
+			want: "tab-a",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newWakerFixture(t)
+			clock := useFakeClock(f)
+			for _, s := range tc.steps {
+				switch {
+				case s.advance > 0:
+					clock.advance(s.advance)
+				case s.forget:
+					f.waker.ForgetClient(s.client)
+				default:
+					f.waker.SetClientPresence(s.client, cmp.Or(s.session, topSession), s.p)
+				}
+			}
+
+			require.Equal(t, tc.want, f.waker.HerdrTab(topSession))
+		})
+	}
+}
+
+func TestJobWaker_HerdrPanesAreTheViewersMostRecentlyFocusedFirst(t *testing.T) {
+	t.Parallel()
+	f := newWakerFixture(t)
+	clock := useFakeClock(f)
+	require.Empty(t, f.waker.herdrPanes())
+
+	f.waker.SetClientPresence("a", topSession, Presence{Open: true, HerdrPane: "pane-a"})
+	clock.advance(time.Second)
+	f.waker.SetClientPresence("b", siblingSession, Presence{Open: true, HerdrPane: "pane-b"})
+	f.waker.SetClientPresence("b", topSession, Presence{Open: true, HerdrPane: "pane-b"})
+	f.waker.SetClientPresence(LocalClientID, topSession, Presence{Open: true})
+	f.waker.SetClientPresence("c", topSession, Presence{HerdrPane: "pane-c"})
+	require.Equal(t, []string{"pane-b", "pane-a"}, f.waker.herdrPanes())
+
+	f.waker.ForgetClient("b")
+	require.Equal(t, []string{"pane-a"}, f.waker.herdrPanes())
 }

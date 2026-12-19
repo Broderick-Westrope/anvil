@@ -1,6 +1,9 @@
 package agent
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 var (
 	ErrRequestCancelled = errors.New("request canceled by user")
@@ -27,4 +30,23 @@ var (
 	ErrLeadNotFound      = errors.New("no such lead of this chief")
 	ErrLeadRunning       = errors.New("the lead is running; close it once its result arrives")
 	ErrLeadOpenQuestions = errors.New("the lead has questions waiting; answer or dismiss them first")
+	// ErrWrongHost refuses work in a session another live Anvil process
+	// runs; the refusal is a *WrongHostError naming that process.
+	ErrWrongHost = errors.New("another Anvil process is running this session")
+	// ErrRestarting ends a turn a restart's drain stopped. It's neither
+	// success nor failure: the turn resumes after the restart, so nothing
+	// reports it, pauses behind it or ends a task call's row over it.
+	ErrRestarting = errors.New("stopped for an Anvil restart")
 )
+
+// WrongHostError refuses work in a session the live Anvil process PID
+// runs. It matches ErrWrongHost.
+type WrongHostError struct {
+	PID int
+}
+
+func (e *WrongHostError) Error() string {
+	return fmt.Sprintf("another Anvil process (pid %d) is running this session; try again once it goes idle", e.PID)
+}
+
+func (e *WrongHostError) Is(target error) bool { return target == ErrWrongHost }

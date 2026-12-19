@@ -26,14 +26,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const childSocketEnv = "ANVIL_APISERVER_TEST_CHILD_SOCKET"
+const (
+	childSocketEnv = "ANVIL_APISERVER_TEST_CHILD_SOCKET"
+	// childMethodEnv names the method the child calls, with no params,
+	// instead of setting the yolo level.
+	childMethodEnv = "ANVIL_APISERVER_TEST_CHILD_METHOD"
+)
 
 // TestMain lets a test re-run this binary as a child process that calls
-// the server, to check how the server classifies a real descendant.
+// the server, to check how the server classifies a real peer.
 func TestMain(m *testing.M) {
+	if runPeerStage() {
+		os.Exit(0)
+	}
 	if socket := os.Getenv(childSocketEnv); socket != "" {
 		c := apiclient.New(socket, "child")
-		_, err := c.Call(context.Background(), "modes.set", map[string]any{"yolo_level": 0}, nil)
+		method := "modes.set"
+		params := map[string]any{"yolo_level": 0}
+		if name := os.Getenv(childMethodEnv); name != "" {
+			method = name
+			params = map[string]any{}
+		}
+		_, err := c.Call(context.Background(), method, params, nil)
 		var wire *api.Error
 		if errors.As(err, &wire) {
 			_, _ = os.Stdout.WriteString(wire.Reason)
@@ -83,9 +97,9 @@ func serveFixture(t *testing.T, f *branchfixture.Fixture, setPeers func(*apiserv
 	}
 	s := apiserver.New(f.Context, f.Workspace, "test-build")
 	setPeers(s)
-	l, err := s.Listen(t.TempDir())
+	l, err := s.ListenHost(t.TempDir(), apiserver.HostOptions{Key: "k1"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() { _ = l.StopServing() })
 	return &harness{f: f, s: s, socket: l.Endpoint.Socket, chiefID: chiefID}
 }
 
@@ -418,6 +432,43 @@ func TestHoldIsReleasedWhenItsClientGoesQuiet(t *testing.T) {
 	require.Eventually(t, func() bool { return apiserver.HoldCount(h.s) == 0 }, 5*time.Second, 50*time.Millisecond)
 }
 
+func TestAClientIsForgottenWhenItsLastStreamCloses(t *testing.T) {
+	h := start(t, false)
+	c := h.client("window")
+	sess := createSession(t, c)
+	openStream := func() (closeStream func()) {
+		ctx, cancel := context.WithCancel(t.Context())
+		opened := make(chan struct{})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			var once sync.Once
+			_ = c.Events(ctx, []string{api.ScopeGlobal}, "", func(api.Event) error {
+				once.Do(func() { close(opened) })
+				return nil
+			})
+		}()
+		<-opened
+		return func() {
+			cancel()
+			<-done
+		}
+	}
+	closeFirst := openStream()
+	closeSecond := openStream()
+
+	_, err := c.Call(t.Context(), "queue.hold", map[string]any{"session_id": sess.ID}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, apiserver.HoldCount(h.s))
+
+	closeFirst()
+	require.Never(t, func() bool { return apiserver.HoldCount(h.s) == 0 }, 200*time.Millisecond, 10*time.Millisecond,
+		"another open stream keeps the client")
+	closeSecond()
+	require.Eventually(t, func() bool { return apiserver.HoldCount(h.s) == 0 }, 2*time.Second, 10*time.Millisecond,
+		"closing the last stream forgets the client well before the 30s quiet timeout")
+}
+
 func TestProxiedRequestsAreRefused(t *testing.T) {
 	h := start(t, false)
 	httpc := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -543,4 +594,33 @@ func TestALocalAnswerIsNamedLocal(t *testing.T) {
 	var resolved api.PermissionResolved
 	require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &resolved))
 	require.Equal(t, "local", resolved.Client)
+}
+
+func TestAPromptARestartWithdrawsResolvesAsDeferred(t *testing.T) {
+	h := start(t, false)
+	c := h.client("gui")
+	events := stream(t, c, []string{api.ScopeGlobal}, "")
+	prompt(t, h)
+	req := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventPermissionRequested })
+	var pending api.PermissionRequest
+	require.NoError(t, json.Unmarshal(req[len(req)-1].Data, &pending))
+
+	h.f.Permissions.(permission.Deferrer).DeferPrompts()
+
+	got := until(t, events, func(ev api.Event) bool { return ev.Type == api.EventPermissionResolved })
+	var resolved api.PermissionResolved
+	require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &resolved))
+	require.Equal(t, api.PermissionResolved{ToolCallID: "call-1", RequestID: pending.ID, Outcome: api.PermissionDeferred}, resolved)
+}
+
+func TestPresenceRecordsTheClientsHerdrTab(t *testing.T) {
+	h := start(t, false)
+	c := h.client("window")
+	sess := createSession(t, c)
+
+	_, err := c.Call(t.Context(), "client.presence", map[string]any{
+		"session_id": sess.ID, "open": true, "herdr_tab_id": "tab-7", "herdr_pane_id": "pane-7",
+	}, nil)
+	require.NoError(t, err)
+	require.Equal(t, "tab-7", h.f.Workspace.App().HerdrTab(sess.ID))
 }

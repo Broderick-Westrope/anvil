@@ -17,7 +17,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/ui/anim"
 	"github.com/Broderick-Westrope/anvil/internal/ui/spinner"
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
-	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/exp/charmtone"
 	"github.com/charmbracelet/x/term"
@@ -90,7 +89,7 @@ anvil run --reasoning-effort high "Review this design"
 			return fmt.Errorf("no prompt provided")
 		}
 
-		ws, cleanup, err := setupLocalWorkspace(cmd, true, "")
+		ws, cleanup, err := setupLocalWorkspace(cmd, localSetup{headless: true})
 		if err != nil {
 			return err
 		}
@@ -104,10 +103,8 @@ anvil run --reasoning-effort high "Review this design"
 			slog.SetDefault(slog.New(log.New(os.Stderr)))
 		}
 
-		appWs := ws.(*workspace.AppWorkspace)
-
 		if sessionID != "" {
-			sess, err := resolveSessionID(ctx, appWs.App().Sessions, sessionID)
+			sess, err := resolveSessionID(ctx, ws.App().Sessions, sessionID)
 			if err != nil {
 				return err
 			}
@@ -141,7 +138,7 @@ anvil run --reasoning-effort high "Review this design"
 		}
 		defer stopSpinner()
 
-		return appWs.App().RunNonInteractive(ctx, os.Stdout, prompt, largeModel, smallModel, reasoningEffort, stopSpinner, sessionID, useLast)
+		return ws.App().RunNonInteractive(ctx, os.Stdout, prompt, largeModel, smallModel, reasoningEffort, stopSpinner, sessionID, useLast)
 	},
 }
 

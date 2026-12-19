@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -158,13 +159,14 @@ func (s *handoffPermsStub) PermissionSetBouncerMode(mode permission.BouncerMode)
 type handoffReceiverStub struct {
 	calls  int
 	draft  string
+	parked map[string][]reload.ParkedItem
 	notice string
 	ack    func()
 }
 
-func (s *handoffReceiverStub) SetReloadHandoff(draft string, _ map[string][]reload.ParkedItem, notice string, ack func()) {
+func (s *handoffReceiverStub) SetReloadHandoff(draft string, parked map[string][]reload.ParkedItem, notice string, ack func()) {
 	s.calls++
-	s.draft, s.notice, s.ack = draft, notice, ack
+	s.draft, s.parked, s.notice, s.ack = draft, parked, notice, ack
 }
 
 func writeTestHandoff(t *testing.T, h reload.Handoff) (string, string) {
@@ -179,15 +181,17 @@ func TestApplyStartupHandoff(t *testing.T) {
 	t.Parallel()
 	dir, path := writeTestHandoff(t, reload.Handoff{
 		SessionID: "sess-1", Draft: "unsent", BouncerMode: "shadow", FromVersion: "v1",
+		Parked: map[string][]reload.ParkedItem{"sess-1": {{Text: "later"}}},
 	})
 	perms := &handoffPermsStub{configured: true}
 	model := &handoffReceiverStub{}
 
-	applyStartupHandoff(dir, path, "sess-1", perms, model)
+	applyStartupHandoff(dir, path, "sess-1", perms, model, nil)
 
 	require.Equal(t, []permission.BouncerMode{permission.BouncerShadow}, perms.set)
 	require.Equal(t, 1, model.calls)
 	require.Equal(t, "unsent", model.draft)
+	require.Equal(t, map[string][]reload.ParkedItem{"sess-1": {{Text: "later"}}}, model.parked, "a standalone window keeps them parked")
 	require.Equal(t, "Reloaded v1 → "+version.Version, model.notice)
 	require.FileExists(t, path)
 	model.ack()
@@ -206,7 +210,7 @@ func TestApplyStartupHandoffOtherSession(t *testing.T) {
 	perms := &handoffPermsStub{configured: true}
 	model := &handoffReceiverStub{}
 
-	applyStartupHandoff(dir, path, "sess-2", perms, model)
+	applyStartupHandoff(dir, path, "sess-2", perms, model, nil)
 
 	require.Empty(t, perms.set)
 	require.Zero(t, model.calls)
@@ -219,10 +223,25 @@ func TestApplyStartupHandoffBouncerNotConfigured(t *testing.T) {
 	perms := &handoffPermsStub{}
 	model := &handoffReceiverStub{}
 
-	applyStartupHandoff(dir, path, "sess-1", perms, model)
+	applyStartupHandoff(dir, path, "sess-1", perms, model, nil)
 
 	require.Empty(t, perms.set)
 	require.Equal(t, 1, model.calls)
+}
+
+func TestAnAttachedWindowsOwnHandoffKeepsItsParkedItemsParked(t *testing.T) {
+	t.Parallel()
+	parked := map[string][]reload.ParkedItem{"sess-1": {{Text: "later"}}}
+	dir, path := writeTestHandoff(t, reload.Handoff{SessionID: "sess-1", Attached: true, Parked: parked})
+	model := &handoffReceiverStub{}
+	submit := func(map[string][]reload.ParkedItem) map[string][]reload.ParkedItem {
+		t.Error("an attached window's parked items went to the host")
+		return nil
+	}
+
+	applyStartupHandoff(dir, path, "sess-1", &handoffPermsStub{}, model, submit)
+
+	require.Equal(t, parked, model.parked)
 }
 
 func TestApplyStartupHandoffInvalid(t *testing.T) {
@@ -231,8 +250,8 @@ func TestApplyStartupHandoffInvalid(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	model := &handoffReceiverStub{}
 
-	applyStartupHandoff(dir, "/elsewhere/handoff.json", "sess-1", &handoffPermsStub{}, model)
-	applyStartupHandoff(dir, "", "sess-1", &handoffPermsStub{}, model)
+	applyStartupHandoff(dir, "/elsewhere/handoff.json", "sess-1", &handoffPermsStub{}, model, nil)
+	applyStartupHandoff(dir, "", "sess-1", &handoffPermsStub{}, model, nil)
 
 	require.Zero(t, model.calls)
 }
@@ -261,4 +280,73 @@ func TestExecResumeUsesStartupEnv(t *testing.T) {
 	for _, kv := range gotEnv {
 		require.False(t, strings.HasPrefix(kv, reload.EnvHandoff+"="))
 	}
+}
+
+func TestFinishReloadPassesItsInstanceAndTheChiefLeaseOnlyAfterShuttingDown(t *testing.T) {
+	t.Parallel()
+	r := &reloadRecorder{}
+	deps := r.deps()
+	deps.chief = true
+	deps.instanceID = "feedbeef"
+	deps.keepInstance = func() { r.steps = append(r.steps, "keep instance") }
+	deps.passChief = func() (uintptr, error) {
+		r.steps = append(r.steps, "pass chief")
+		return 9, nil
+	}
+	deps.releaseChief = func() { r.steps = append(r.steps, "release chief") }
+
+	require.NoError(t, finishReload(testReloadRequest(), deps))
+
+	require.Equal(t, []string{"close:clean", "keep instance", "cleanup", "pass chief", "exec"}, r.steps, "a passed lease is never released")
+	require.Subset(t, r.execed.env, reload.PassEnv(reload.Passed{InstanceID: "feedbeef", LockFD: 9}))
+}
+
+func TestFinishReloadPassesTheChiefLeaseWithoutAnInstance(t *testing.T) {
+	t.Parallel()
+	r := &reloadRecorder{}
+	deps := r.deps()
+	deps.chief = true
+	deps.passChief = func() (uintptr, error) { return 9, nil }
+
+	require.NoError(t, finishReload(testReloadRequest(), deps))
+
+	require.Contains(t, r.execed.env, reload.EnvLockFD+"=9")
+}
+
+func TestFinishReloadReleasesAChiefLeaseItCantPass(t *testing.T) {
+	t.Parallel()
+	r := &reloadRecorder{}
+	deps := r.deps()
+	deps.chief = true
+	deps.instanceID = "feedbeef"
+	deps.passChief = func() (uintptr, error) { return 0, fmt.Errorf("pass lock: %w", errors.ErrUnsupported) }
+	deps.releaseChief = func() { r.steps = append(r.steps, "release chief") }
+
+	require.NoError(t, finishReload(testReloadRequest(), deps))
+
+	require.Equal(t, []string{"close:clean", "cleanup", "release chief", "exec"}, r.steps)
+	require.Subset(t, r.execed.env, reload.PassEnv(reload.Passed{InstanceID: "feedbeef"}))
+}
+
+func TestFinishReloadStopsWhenTheChiefLeaseFailsToPass(t *testing.T) {
+	t.Parallel()
+	r := &reloadRecorder{}
+	deps := r.deps()
+	deps.chief = true
+	deps.passChief = func() (uintptr, error) { return 0, errors.New("bad descriptor") }
+
+	require.ErrorContains(t, finishReload(testReloadRequest(), deps), "bad descriptor")
+	require.NotContains(t, r.steps, "exec")
+}
+
+func TestFinishReloadKeepsAStandaloneWindowStandaloneWhereHostsAreOn(t *testing.T) {
+	t.Parallel()
+	r := &reloadRecorder{}
+	deps := r.deps()
+	deps.stayStandalone = true
+
+	require.NoError(t, finishReload(testReloadRequest(), deps))
+
+	require.Equal(t, []string{"--session", "sess-1", "--there", "--data-dir", "/data dir", "--debug", "--yolo=full", "--standalone"}, r.execed.args,
+		"the drained turns are this instance's, which only a standalone process resumes")
 }

@@ -28,7 +28,7 @@ func TestOutputSessionHumanKeepsMermaidAsCodeBlock(t *testing.T) {
 			message.Finish{Reason: message.FinishReasonEndTurn},
 		}},
 	}
-	err = outputSessionHuman(t.Context(), nil, session.Session{ID: "0123456789abcdef", Title: "Diagram"}, msgs)
+	err = outputSessionHuman(t.Context(), nil, session.Session{ID: "0123456789abcdef", Title: "Diagram"}, msgs, nil)
 	os.Stdout = stdout
 	require.NoError(t, err)
 	// Windows can't remove the temp dir while the file is open.

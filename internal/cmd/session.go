@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -19,6 +20,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/chat"
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
@@ -105,6 +107,7 @@ func init() {
 type sessionServices struct {
 	sessions session.Service
 	messages message.Service
+	restarts *restart.Store
 	cfg      *config.ConfigStore
 }
 
@@ -125,6 +128,7 @@ func sessionSetup(cmd *cobra.Command) (context.Context, *sessionServices, func()
 	svc := &sessionServices{
 		sessions: session.NewService(queries, conn),
 		messages: message.NewService(queries, message.WithConn(conn)),
+		restarts: restart.NewStore(queries),
 		cfg:      cfg,
 	}
 	return ctx, svc, func() { conn.Close() }, nil
@@ -368,7 +372,11 @@ func runSessionShow(cmd *cobra.Command, args []string) error {
 	if sessionShowJSON {
 		return outputSessionJSON(cmd.OutOrStdout(), sess, msgPtrs)
 	}
-	return outputSessionHuman(ctx, svc.cfg, sess, msgPtrs)
+	deferred, err := svc.restarts.DeferredToolCallIDs(ctx, sess.ID)
+	if err != nil {
+		return err
+	}
+	return outputSessionHuman(ctx, svc.cfg, sess, msgPtrs, deferred)
 }
 
 func runSessionDelete(cmd *cobra.Command, args []string) error {
@@ -462,7 +470,11 @@ func runSessionLast(cmd *cobra.Command, _ []string) error {
 	if sessionLastJSON {
 		return outputSessionJSON(cmd.OutOrStdout(), sess, msgPtrs)
 	}
-	return outputSessionHuman(ctx, svc.cfg, sess, msgPtrs)
+	deferred, err := svc.restarts.DeferredToolCallIDs(ctx, sess.ID)
+	if err != nil {
+		return err
+	}
+	return outputSessionHuman(ctx, svc.cfg, sess, msgPtrs, deferred)
 }
 
 const (
@@ -512,7 +524,7 @@ func outputSessionJSON(w io.Writer, sess session.Session, msgs []*message.Messag
 	return enc.Encode(output)
 }
 
-func outputSessionHuman(ctx context.Context, cfg *config.ConfigStore, sess session.Session, msgs []*message.Message) error {
+func outputSessionHuman(ctx context.Context, cfg *config.ConfigStore, sess session.Session, msgs []*message.Message, deferred []string) error {
 	styles := styles.TokyoNight()
 	toolResults := chat.BuildToolResultMap(msgs)
 
@@ -556,6 +568,9 @@ func outputSessionHuman(ctx context.Context, cfg *config.ConfigStore, sess sessi
 	for _, msg := range msgs {
 		items := chat.ExtractMessageItems(&styles, msg, toolResults, chat.ToolItemOptions{}, nil)
 		for _, item := range items {
+			if tool, ok := item.(chat.ToolMessageItem); ok && slices.Contains(deferred, tool.ID()) {
+				tool.SetStatus(chat.ToolStatusWaitingForRestart)
+			}
 			if !first {
 				fmt.Fprintln(&buf)
 			}

@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/lock"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 )
 
 // errChiefRunning refuses --chief while another process holds the lease.
@@ -21,36 +24,42 @@ var errChiefRunning = errors.New("chief already running")
 // --chief can point the user at it. The chief session lives only in the
 // database.
 type chiefHolder struct {
-	Pid        int       `json:"pid"`
-	StartedAt  time.Time `json:"started_at"`
-	WorkingDir string    `json:"working_dir"`
-	HerdrPane  string    `json:"herdr_pane,omitempty"`
+	Pid         int       `json:"pid"`
+	StartedAt   time.Time `json:"started_at"`
+	WorkingDir  string    `json:"working_dir"`
+	HerdrPane   string    `json:"herdr_pane,omitempty"`
+	ClientPanes []string  `json:"client_panes,omitempty"`
 }
 
 // chiefLease is this process's hold on locks/chief.lock. The kernel drops
 // the lock when the process ends, crash or exec included, since the file is
 // opened close-on-exec.
 type chiefLease struct {
+	held       *lock.Held
 	release    func()
 	holderPath string
+	holder     chiefHolder
 }
 
-// takeChiefLease takes the chief lease in dataDir, or fails with
-// errChiefRunning naming the holder.
-func takeChiefLease(dataDir string) (*chiefLease, error) {
-	lockPath := filepath.Join(dataDir, "locks", "chief.lock")
+// holdChiefLease takes the chief lease in dataDir, or adopts the one a
+// restart passed as passedFD, failing with errChiefRunning naming the holder.
+func holdChiefLease(dataDir string, passedFD int) (*chiefLease, error) {
 	holderPath := filepath.Join(dataDir, "chief.json")
-	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
-		return nil, fmt.Errorf("create locks dir: %w", err)
+	runDir := apiserver.RunDir(dataDir)
+	var held *lock.Held
+	var err error
+	if passedFD != 0 {
+		held, err = hosts.Adopt(runDir, hosts.ChiefKey, passedFD)
+	} else {
+		held, err = hosts.Claim(runDir, hosts.ChiefKey)
 	}
-	release, err := lock.TryFile(lockPath)
-	if errors.Is(err, lock.ErrContended) {
-		return nil, fmt.Errorf("%w (%s); switch to that window or quit it first", errChiefRunning, describeChiefHolder(holderPath))
+	if errors.Is(err, hosts.ErrRunning) {
+		return nil, chiefRunning(holderPath)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("take chief lease: %w", err)
 	}
-	return &chiefLease{release: release, holderPath: holderPath}, nil
+	return &chiefLease{held: held, release: held.Release, holderPath: holderPath}, nil
 }
 
 // record writes h as the holder, atomically so a refused --chief never
@@ -63,17 +72,43 @@ func (l *chiefLease) record(h chiefHolder) error {
 	if err := config.AtomicWriteFile(l.holderPath, data, 0o600); err != nil {
 		return fmt.Errorf("write %s: %w", l.holderPath, err)
 	}
+	l.holder = h
 	return nil
 }
 
-func describeChiefHolder(path string) string {
+func (l *chiefLease) recordClientPanes(panes []string) error {
+	h := l.holder
+	h.ClientPanes = panes
+	return l.record(h)
+}
+
+func chiefRunning(holderPath string) error {
+	return fmt.Errorf("%w (%s); switch to that window or quit it first", errChiefRunning, describeChiefHolder(holderPath))
+}
+
+func readChiefHolder(path string) (chiefHolder, bool) {
 	var h chiefHolder
 	data, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(data, &h) != nil || h.Pid == 0 {
+		return chiefHolder{}, false
+	}
+	return h, true
+}
+
+func describeChiefHolder(path string) string {
+	h, ok := readChiefHolder(path)
+	if !ok {
 		return "holder unknown"
 	}
 	where := fmt.Sprintf("pid %d, started %s, in %s", h.Pid, h.StartedAt.Format(hintTimeLayout), h.WorkingDir)
-	if h.HerdrPane != "" {
+	switch {
+	case len(h.ClientPanes) > 0:
+		panes := "pane"
+		if len(h.ClientPanes) > 1 {
+			panes = "panes"
+		}
+		where += ", attached in herdr " + panes + " " + strings.Join(h.ClientPanes, ", ")
+	case h.HerdrPane != "":
 		where += ", herdr pane " + h.HerdrPane
 	}
 	return where
@@ -149,4 +184,22 @@ func findChiefSession(ctx context.Context, sessions session.Service, f chiefFlag
 		return sess, nil
 	}
 	return sessions.CreateChiefSession(ctx, chiefTitle, workingDir)
+}
+
+func openChief(ctx context.Context, dataDir string, f chiefFlags, herdrPane string, passedFD int) (*chiefLease, session.Session, error) {
+	lease, err := holdChiefLease(dataDir, passedFD)
+	if err != nil {
+		return nil, session.Session{}, err
+	}
+	sess, err := resolveChiefSession(ctx, f)
+	if err == nil {
+		err = lease.record(chiefHolder{
+			Pid: os.Getpid(), StartedAt: time.Now(), WorkingDir: sess.WorkingDir, HerdrPane: herdrPane,
+		})
+	}
+	if err != nil {
+		lease.release()
+		return nil, session.Session{}, err
+	}
+	return lease, sess, nil
 }

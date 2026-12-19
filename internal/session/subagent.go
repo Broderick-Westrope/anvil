@@ -183,6 +183,14 @@ func (s *service) GetSubagentByHandle(ctx context.Context, parentID, handle stri
 	return subagentFromDB(row), nil
 }
 
+func (s *service) GetSubagent(ctx context.Context, sessionID string) (Subagent, error) {
+	row, err := s.q.GetSubagent(ctx, sessionID)
+	if err != nil {
+		return Subagent{}, err
+	}
+	return subagentFromDB(row), nil
+}
+
 func subagentFromDB(row db.Subagent) Subagent {
 	return Subagent{
 		SessionID:       row.SessionID,
@@ -236,6 +244,18 @@ func (s *service) EndBackgroundSubagentCall(ctx context.Context, id, instanceID 
 	})
 	if err != nil {
 		return false, fmt.Errorf("end background call %s: %w", id, err)
+	}
+	return n == 1, nil
+}
+
+// TakeOverBackgroundSubagentCall implements Service.
+func (s *service) TakeOverBackgroundSubagentCall(ctx context.Context, id, from string, to SubagentCall) (bool, error) {
+	n, err := s.q.TakeOverBackgroundSubagentCall(ctx, db.TakeOverBackgroundSubagentCallParams{
+		InstanceID: to.InstanceID, Pid: int64(to.Pid), InstanceStartToken: to.InstanceStartToken,
+		ID: id, FromInstanceID: from,
+	})
+	if err != nil {
+		return false, fmt.Errorf("take over background call %s: %w", id, err)
 	}
 	return n == 1, nil
 }
