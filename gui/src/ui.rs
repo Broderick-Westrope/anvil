@@ -28,7 +28,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .h_full()
                 .child(top_bar(inset, &p))
                 .child(queue_list(s, &p))
-                .child(hosts_footer(s, &p)),
+                .children(hosts_footer(s, &p)),
         )
         .child(sheet::focus_pane(s, &p))
         .child(chief_rail(&p))
@@ -202,34 +202,39 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
     shape.items_start().py(vertical).child(glyph.pt(2.0)).child(col().grow(1.0).min_w(0.0).child(head).child(body.mt(2.0)))
 }
 
-fn hosts_footer(s: &State, p: &Palette) -> El {
+/// A line at the foot of the queue, only when something is wrong: no hosts running, or a host
+/// whose stream is lost or refused.
+fn hosts_footer(s: &State, p: &Palette) -> Option<El> {
+    if !s.model.scanned {
+        return None;
+    }
     let mut footer = col().key("hosts").w_full().px(24.0).py(12.0).gap(4.0);
     if s.model.hosts.is_empty() {
-        let dir = s.data_dir.as_ref().map(|dir| dir.display().to_string()).unwrap_or_default();
         footer = footer.child(text("No Anvil hosts running").font(sans(12.5, 500.0)).color(p.ink3));
-        if !dir.is_empty() {
-            footer = footer.child(text(dir).font(mono(11.5)).color(p.ink4).truncate());
+        if let Some(dir) = &s.data_dir {
+            footer = footer.child(text(dir.display().to_string()).font(mono(11.5)).color(p.ink4).truncate());
         }
-        return footer;
+        return Some(footer);
     }
+    let mut wrong = false;
     for (id, host) in &s.model.hosts {
-        let (status, tint) = match &host.conn {
-            Conn::Connecting => ("connecting".to_string(), p.ink4),
-            Conn::Live => (if host.chief_ids().is_empty() { "live" } else { "chief" }.to_string(), p.ok),
-            Conn::Lost(why) => (format!("reconnecting: {why}"), p.bad),
-            Conn::Refused(why) => (why.clone(), p.bad),
+        let trouble = match &host.conn {
+            Conn::Lost(why) => format!(" reconnecting: {why}"),
+            Conn::Refused(why) => format!(": {why}"),
+            Conn::Connecting | Conn::Live => continue,
         };
         let dir = host.endpoint.working_dir.rsplit('/').find(|part| !part.is_empty()).unwrap_or(id).to_string();
+        let line = format!("{dir}{trouble}");
+        let name = Span::new(0, dir.len()).weight(500.0).color(p.ink2);
         footer = footer.child(
-            row()
+            rich(line, vec![name])
                 .key(format!("host-{id}"))
-                .items_center()
-                .gap(6.0)
                 .label(host.endpoint.working_dir.clone())
-                .child(icon(&theme::DOT, 12.0).color(tint))
-                .child(text(dir).font(sans(12.5, 500.0)).color(p.ink3))
-                .child(text(status).font(sans(12.0, 400.0)).color(p.ink4).truncate().min_w(0.0)),
+                .font(sans(12.5, 400.0))
+                .color(p.ink3)
+                .truncate(),
         );
+        wrong = true;
     }
-    footer
+    wrong.then_some(footer)
 }

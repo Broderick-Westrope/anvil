@@ -226,6 +226,15 @@ mod tests {
         rt.elements().into_iter().filter_map(|e| e.text).collect()
     }
 
+    fn texts_of(rt: &rune::Runtime<State>, key: &str) -> Vec<String> {
+        let Some(area) = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect) else { return Vec::new() };
+        rt.elements()
+            .into_iter()
+            .filter(|e| e.rect[1] >= area[1] && e.rect[1] < area[1] + area[3] && e.rect[0] >= area[0] && e.rect[0] < area[0] + area[2])
+            .filter_map(|e| e.text)
+            .collect()
+    }
+
     fn press(rt: &mut rune::Runtime<State>, key: Key, mods: Mods) {
         rt.key(KeyEvent { key, mods });
         rt.frame(1.0 / 60.0);
@@ -306,6 +315,24 @@ mod tests {
         rt.state.model.apply_event("chief", gone);
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-decay".into())));
+    }
+
+    #[test]
+    fn the_foot_of_the_queue_speaks_only_when_a_host_is_wrong() {
+        let mut rt = runtime(None);
+        assert!(rt.find("hosts").is_none(), "all well: nothing");
+        let (updates, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        updates.send(Update::Stream("9f2c1a".into(), crate::wire::StreamMsg::Lost("connection refused".into()))).unwrap();
+        updates.send(Update::Stream("chief".into(), crate::wire::StreamMsg::Refused("speaks protocol 2".into()))).unwrap();
+        rt.frame(1.0 / 60.0);
+        let texts = texts(&rt);
+        assert!(texts.iter().any(|t| t == "bank reconnecting: connection refused"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "topics: speaks protocol 2"));
+
+        updates.send(Update::Hosts(Vec::new())).unwrap();
+        rt.frame(1.0 / 60.0);
+        assert!(texts_of(&rt, "hosts").contains(&"No Anvil hosts running".to_string()));
     }
 
     #[test]
