@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
@@ -64,4 +65,18 @@ func (app *App) ResumeStranded(ctx context.Context, dir string) error {
 		return nil
 	}
 	return app.AgentCoordinator.ResumeStranded(ctx, dir)
+}
+
+func (app *App) resumeStrandedOnOpen(sessionID string) {
+	if app.AgentCoordinator == nil {
+		return
+	}
+	if _, opened := app.strandedOpened.LoadOrStore(sessionID, struct{}{}); opened {
+		return
+	}
+	go func() {
+		if err := app.AgentCoordinator.ResumeStrandedSession(app.globalCtx, sessionID); err != nil {
+			slog.Warn("Failed to recover work a dead Anvil process left in the session", "session", sessionID, "error", err)
+		}
+	}()
 }

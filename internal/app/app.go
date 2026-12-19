@@ -96,6 +96,7 @@ type App struct {
 	jobEvents          *jobevents.Store
 	jobWaker           *jobWaker
 	wakerOnce          sync.Once
+	strandedOpened     sync.Map
 	sessionRoots       func(ctx context.Context, sessionID string) string
 	rootsOnce          sync.Once
 	jobs               *jobLifecycle
@@ -786,6 +787,9 @@ func (app *App) SetComposerState(sessionID string, open, hasDraft, navigating bo
 // attentive client holds it with a draft or branch navigation. It is a
 // no-op when the app has no waker.
 func (app *App) SetClientPresence(clientID, sessionID string, p Presence) {
+	if p.Open {
+		app.resumeStrandedOnOpen(sessionID)
+	}
 	app.waker().SetClientPresence(clientID, sessionID, p)
 }
 

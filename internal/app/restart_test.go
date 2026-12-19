@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"os"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -111,4 +113,37 @@ func TestAnAppCarriesOnAsTheInstanceARestartPassedIt(t *testing.T) {
 	require.Len(t, instances, 1)
 	require.Equal(t, "feedbeef", instances[0].ID)
 	require.Equal(t, int64(os.Getpid()), instances[0].Pid)
+}
+
+type openedRecorder struct {
+	agent.Coordinator
+	mu     sync.Mutex
+	opened []string
+}
+
+func (o *openedRecorder) ResumeStrandedSession(_ context.Context, sessionID string) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.opened = append(o.opened, sessionID)
+	return nil
+}
+
+func (o *openedRecorder) got() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.opened)
+}
+
+func TestTheFirstClientOpeningASessionRecoversItsStrandedWork(t *testing.T) {
+	t.Parallel()
+	coord := &openedRecorder{}
+	app := &App{AgentCoordinator: coord, globalCtx: t.Context()}
+
+	app.SetClientPresence("web", topSession, Presence{Open: false})
+	app.SetClientPresence("web", topSession, Presence{Open: true})
+	app.SetClientPresence("tui", topSession, Presence{Open: true})
+
+	require.Eventually(t, func() bool { return len(coord.got()) > 0 }, slowRunnerTimeout, time.Millisecond)
+	require.Never(t, func() bool { return len(coord.got()) > 1 }, 50*time.Millisecond, time.Millisecond)
+	require.Equal(t, []string{topSession}, coord.got())
 }

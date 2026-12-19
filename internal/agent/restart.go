@@ -56,8 +56,10 @@ type DrainOptions struct {
 }
 
 type restarts struct {
-	store *restart.Store
-	self  jobstore.Runner
+	store      *restart.Store
+	self       jobstore.Runner
+	strandedMu sync.Mutex
+	resumed    sync.Map
 }
 
 // WithRestarts keeps the resume markers and carried prompts, steers and
@@ -471,6 +473,9 @@ func (c *coordinator) resumeMarkers(ctx context.Context, instanceID string, here
 	}
 	var errs []error
 	for _, m := range markers {
+		if _, ok := c.restarts.resumed.Load(m.ID); ok {
+			continue
+		}
 		switch {
 		case c.sessionGone(ctx, m.SessionID):
 			errs = append(errs, c.restarts.store.DeleteMarker(ctx, m.ID))
@@ -529,6 +534,7 @@ func (c *coordinator) resumeMarker(ctx context.Context, m restart.Marker) error 
 		}
 		return errors.Join(refundErr, fmt.Errorf("resume turn %s of session %s: %w", m.TurnID, m.SessionID, err))
 	}
+	c.restarts.resumed.Store(m.ID, struct{}{})
 	return nil
 }
 
@@ -562,6 +568,7 @@ func (c *coordinator) settleCallMarker(ctx context.Context, m restart.Marker) er
 	if err := c.continueBackgroundCall(ctx, call, m); err != nil {
 		return fmt.Errorf("continue background task call %s: %w", call.ID, err)
 	}
+	c.restarts.resumed.Store(m.ID, struct{}{})
 	return nil
 }
 
@@ -745,29 +752,74 @@ func (c *coordinator) ResumeStranded(ctx context.Context, dir string) error {
 	if c.restarts == nil {
 		return nil
 	}
-	owners, err := c.restarts.store.Owners(ctx)
+	c.restarts.strandedMu.Lock()
+	defer c.restarts.strandedMu.Unlock()
+	dead, err := c.deadOwners(ctx)
 	if err != nil {
 		return err
 	}
-	var errs []error
+	return c.recoverStranded(ctx, dead, func(sessionID string) bool {
+		return c.strandedHere(ctx, sessionID, func(sess session.Session) bool { return sess.InDir(dir) })
+	})
+}
+
+func (c *coordinator) ResumeStrandedSession(ctx context.Context, sessionID string) error {
+	if c.restarts == nil || !c.strandedHere(ctx, sessionID, func(session.Session) bool { return true }) {
+		return nil
+	}
+	c.restarts.strandedMu.Lock()
+	defer c.restarts.strandedMu.Unlock()
+	dead, err := c.deadOwners(ctx)
+	if err != nil || len(dead) == 0 {
+		return err
+	}
+	claimed, err := c.admission.claimRunner(ctx, sessionID)
+	if errors.Is(err, ErrWrongHost) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer claimed()
+	return c.recoverStranded(ctx, dead, func(id string) bool { return id == sessionID })
+}
+
+func (c *coordinator) resumeStrandedBefore(ctx context.Context, sessionID string) {
+	if err := c.ResumeStrandedSession(ctx, sessionID); err != nil {
+		slog.Warn("Failed to recover work a dead Anvil process left in the session", "session", sessionID, "error", err)
+	}
+}
+
+func (c *coordinator) deadOwners(ctx context.Context) ([]string, error) {
+	owners, err := c.restarts.store.Owners(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var dead []string
 	for _, o := range owners {
-		if o.InstanceID == c.restarts.self.InstanceID || !jobstore.InstanceDead(o.InstanceID, o.PID, o.StartToken, jobstore.HeartbeatUnknown, c.restarts.self.InstanceID) {
-			continue
+		if o.InstanceID != c.restarts.self.InstanceID && jobstore.InstanceDead(o.InstanceID, o.PID, o.StartToken, jobstore.HeartbeatUnknown, c.restarts.self.InstanceID) {
+			dead = append(dead, o.InstanceID)
 		}
-		here := func(sessionID string) bool { return c.strandedHere(ctx, dir, sessionID) }
+	}
+	return dead, nil
+}
+
+func (c *coordinator) recoverStranded(ctx context.Context, dead []string, here func(sessionID string) bool) error {
+	var errs []error
+	for _, instanceID := range dead {
 		errs = append(errs,
-			c.restoreGrants(ctx, o.InstanceID, here), c.restoreSteers(ctx, o.InstanceID, here),
-			c.resumeMarkers(ctx, o.InstanceID, here), c.restorePrompts(ctx, o.InstanceID, here))
+			c.restoreGrants(ctx, instanceID, here), c.restoreSteers(ctx, instanceID, here),
+			c.resumeMarkers(ctx, instanceID, here), c.restorePrompts(ctx, instanceID, here))
 	}
 	return errors.Join(errs...)
 }
 
-func (c *coordinator) strandedHere(ctx context.Context, dir, sessionID string) bool {
+func (c *coordinator) strandedHere(ctx context.Context, sessionID string, inDir func(session.Session) bool) bool {
 	if c.chiefMode() {
 		return sessionID == c.chiefID()
 	}
 	sess, err := c.sessions.Get(ctx, sessionID)
-	if err != nil || sess.ParentSessionID != "" || !sess.InDir(dir) {
+	if err != nil || sess.ParentSessionID != "" || !inDir(sess) {
 		return false
 	}
 	return session.RefuseChiefWrite(ctx, c.sessions, false, sessionID) == nil

@@ -236,6 +236,7 @@ type Coordinator interface {
 	// host takes the chief's, a plain host its directory's other
 	// sessions'. Nothing of another directory's is touched.
 	ResumeStranded(ctx context.Context, dir string) error
+	ResumeStrandedSession(ctx context.Context, sessionID string) error
 	// RefreshMCPTools rebuilds the orchestrator's tool list after an MCP
 	// server has been (re)connected. Without this, the orchestrator's
 	// PrepareStep would still use a stale snapshot that omits the
@@ -841,6 +842,7 @@ func (c *coordinator) RunInput(ctx context.Context, sessionID, prompt string, in
 	if err := c.checkInput(ctx, sessionID, prompt, input); err != nil {
 		return nil, err
 	}
+	c.resumeStrandedBefore(ctx, sessionID)
 	release, err := c.admit(ctx)
 	if err != nil {
 		return nil, c.refuseInput(sessionID, input, err)
@@ -859,6 +861,7 @@ func (c *coordinator) RunInput(ctx context.Context, sessionID, prompt string, in
 // gets past a pause in progress, and its failure is reported as other
 // unwatched runs' are.
 func (c *coordinator) SubmitInput(ctx context.Context, sessionID, prompt string, input QueuedInput) (TurnTicket, error) {
+	c.resumeStrandedBefore(ctx, sessionID)
 	return c.submitInput(ctx, sessionID, prompt, input, false)
 }
 

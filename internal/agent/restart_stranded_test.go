@@ -11,6 +11,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/restart"
@@ -326,4 +327,67 @@ func TestAHostLeavesAnotherDirectorysStrandedWorkOverADayOld(t *testing.T) {
 	prompts, err := store.Prompts(t.Context(), dead.InstanceID)
 	require.NoError(t, err)
 	require.Len(t, prompts, 1, "its own host reports and drops it")
+}
+
+func TestASubmissionResumesItsSessionsStrandedTurnFirstAndOnce(t *testing.T) {
+	t.Parallel()
+	tests := map[string]func(c *coordinator, sessionID, prompt string) error{
+		"SubmitInput": func(c *coordinator, sessionID, prompt string) error {
+			_, err := c.SubmitInput(t.Context(), sessionID, prompt, QueuedInput{Text: prompt})
+			return err
+		},
+		"RunInput": func(c *coordinator, sessionID, prompt string) error {
+			_, err := c.RunInput(t.Context(), sessionID, prompt, QueuedInput{Text: prompt})
+			return err
+		},
+	}
+	for name, submit := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, env, _, store := newRestartCoordinator(t)
+			order := &runOrder{}
+			c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+				if call.restarted != nil {
+					order.add("resume")
+				} else {
+					order.add(call.Prompt)
+				}
+				return agentResultWithText("ok"), nil
+			}))
+			sess, err := env.sessions.Create(t.Context(), "Mine", t.TempDir())
+			require.NoError(t, err)
+			require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: strandedOwner(t), SessionID: sess.ID, TurnID: "e1.t1"}))
+
+			require.NoError(t, submit(c, sess.ID, "first"))
+			require.NoError(t, submit(c, sess.ID, "second"))
+
+			require.Eventually(t, func() bool { return len(order.get()) == 3 }, 5*time.Second, time.Millisecond)
+			require.Equal(t, []string{"resume", "first", "second"}, order.get())
+		})
+	}
+}
+
+func TestOpeningASessionAnotherHostRunsLeavesItsStrandedWork(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	q := db.New(env.conn)
+	c.admission.runners = jobstore.NewSessionRunners(q, c.restarts.self)
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		t.Error("a session another host runs was resumed here")
+		return nil, nil
+	}))
+	sess, err := env.sessions.Create(t.Context(), "Elsewhere", t.TempDir())
+	require.NoError(t, err)
+	_, ok, err := jobstore.NewSessionRunners(q, liveOwner()).Claim(t.Context(), sess.ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	dead := strandedOwner(t)
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: dead, SessionID: sess.ID, TurnID: "e1.t1"}))
+
+	require.NoError(t, c.ResumeStrandedSession(t.Context(), sess.ID))
+
+	markers, err := store.Markers(t.Context(), dead.InstanceID)
+	require.NoError(t, err)
+	require.Len(t, markers, 1)
+	require.Zero(t, markers[0].Attempts)
 }
