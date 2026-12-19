@@ -520,7 +520,10 @@ func TestAHostRestartOntoABinaryThatNowResolvesElsewhereIsRefused(t *testing.T) 
 			var wire *api.Error
 			require.ErrorAs(t, err, &wire)
 			require.Equal(t, api.ReasonPreflightFailed, wire.Reason)
-			require.Contains(t, wire.Message, v2)
+			// Windows expands a short temp path (RUNNER~1) when resolving.
+			resolvedV2, err := filepath.EvalSymlinks(v2)
+			require.NoError(t, err)
+			require.Contains(t, wire.Message, resolvedV2)
 			require.False(t, f.drained)
 		})
 	}
