@@ -137,6 +137,10 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         tx.set_title(title.clone());
         s.title = title;
     }
+    if let Some(asked) = s.usage_asked {
+        tx.wake_at(asked + USAGE_EVERY);
+    }
+    tx.wake_at(clock + (60_000 - s.now.rem_euclid(60_000)) as f64 / 1000.0);
     let draining = s.actions.held_toast().is_some();
     if draining {
         tx.wake_at(clock + 1.0 / 30.0);
@@ -439,6 +443,18 @@ mod tests {
             setup(&mut s);
             assert_eq!(s.selected, Some(target), "{name}");
         }
+    }
+
+    #[test]
+    fn an_idle_window_wakes_once_a_minute_and_a_held_toast_drains_smoothly() {
+        let mut rt = runtime(None);
+        rt.frame(1.0);
+        let idle = rt.wake_deadline().expect("an idle window still wakes for ages and cost");
+        let wait = idle - rt.state.clock;
+        assert!((58.0..=60.5).contains(&wait), "idle wake in {wait}s");
+        typed(&mut rt, "y");
+        let wait = rt.wake_deadline().unwrap() - rt.state.clock;
+        assert!(wait <= 1.0 / 30.0 + 1e-6, "toast wake in {wait}s");
     }
 
     #[test]
