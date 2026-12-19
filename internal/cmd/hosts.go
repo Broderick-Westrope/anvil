@@ -223,21 +223,21 @@ func callerHasTerminal(cmd *cobra.Command) bool {
 
 // runsUnderAnvil reports whether this process descends from a live Anvil
 // instance, such as an agent's shell under a terminal-attached Anvil. It
-// fails closed: an unreadable instance list counts as running under one.
+// fails closed: an unreadable instance list or process tree counts as
+// running under one.
 func runsUnderAnvil(ctx context.Context) bool {
+	_, ancestors, err := lineage.Read(os.Getpid())
+	if err != nil {
+		return true
+	}
 	conn, err := db.ConnectGlobal(ctx)
 	if err != nil {
 		return true
 	}
 	defer func() { _ = db.ReleaseGlobal() }()
-	live, err := jobstore.LivePIDs(ctx, db.New(conn))
-	if err != nil {
-		return true
+	var tree []int
+	for _, a := range ancestors {
+		tree = append(tree, a.PID)
 	}
-	for _, pid := range lineage.Ancestors(os.Getpid()) {
-		if live[pid] {
-			return true
-		}
-	}
-	return false
+	return jobstore.UnderLiveInstance(ctx, db.New(conn), tree)
 }

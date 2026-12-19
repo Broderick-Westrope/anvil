@@ -36,6 +36,25 @@ func LivePIDs(ctx context.Context, q db.Querier) (map[int]bool, error) {
 	return pids, nil
 }
 
+// UnderLiveInstance reports whether any of tree, a process and its
+// ancestors, is the process of a live Anvil instance or one of also. It
+// fails closed: an unreadable instance list counts as one.
+func UnderLiveInstance(ctx context.Context, q db.Querier, tree []int, also ...int) bool {
+	live, err := LivePIDs(ctx, q)
+	if err != nil {
+		return true
+	}
+	for _, pid := range also {
+		live[pid] = true
+	}
+	for _, pid := range tree {
+		if live[pid] {
+			return true
+		}
+	}
+	return false
+}
+
 // InstanceDead reports whether the Anvil instance instanceID, recorded as
 // running in pid with start token token (StartToken; 0 when unknown), has
 // exited, as seen from the instance selfID. Every process sharing the
