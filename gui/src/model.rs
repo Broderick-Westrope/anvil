@@ -308,6 +308,14 @@ impl Model {
         self.hosts.get(&endpoint_id).map(|host| host.endpoint.socket.clone())
     }
 
+    /// Whether a permission prompt comes from the chief's work: its session, or the session tree
+    /// it belongs to, is a chief or a lead. Ordinary windows' prompts are theirs to answer.
+    pub fn in_chiefs_work(&self, p: &Permission) -> bool {
+        let ours =
+            |id: &str| !id.is_empty() && (self.lead(id).is_some() || self.hosts.values().any(|h| h.chief_ids().iter().any(|c| c == id)));
+        ours(&p.session_id) || ours(&p.root_session_id)
+    }
+
     /// `target` still waits for Brodie's answer: a pending permission, or an open or proposed
     /// question with no answer sent.
     pub fn awaits_answer(&self, target: &Target) -> bool {
@@ -467,10 +475,10 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
             asks.push((q.lead_id.clone(), item));
         }
     }
-    for p in model.permissions() {
+    for p in model.permissions().filter(|p| model.in_chiefs_work(p)) {
         let lead = model.lead(&p.session_id).or_else(|| model.lead(&p.root_session_id));
         let text = if p.description.is_empty() { format!("{} wants permission", p.tool_name) } else { first_line(&p.description) };
-        let who = lead.map_or_else(|| p.tool_name.clone(), |l| handle(&l.handle, &l.session_id));
+        let who = lead.map_or_else(|| "Chief".to_string(), |l| handle(&l.handle, &l.session_id));
         let mut item = Item::new(Target::Permission(p.id.clone()), Kind::Permission, who, text, p.created_at);
         item.command = first_line(&p.input);
         asks.push((lead.map(|l| l.session_id.clone()).unwrap_or_default(), item));
@@ -848,7 +856,11 @@ mod tests {
     fn permissions_age_and_sort_by_when_they_were_shown() {
         let mut model = two_hosts();
         let ask = |id: &str, at: i64| {
-            event("permission.requested", &format!("permission:{id}"), json!({"id": id, "tool_name": "bash", "created_at": at}))
+            event(
+                "permission.requested",
+                &format!("permission:{id}"),
+                json!({"id": id, "session_id": "c-topics", "tool_name": "bash", "created_at": at}),
+            )
         };
         model.apply_event("chief", ask("late", 300));
         model.apply_event("bank", ask("early", 100));
@@ -913,6 +925,27 @@ mod tests {
     }
 
     #[test]
+    fn only_prompts_from_the_chiefs_work_show() {
+        let mut model = two_hosts();
+        model.apply_event("chief", event("lead.changed", "lead:l", json!({"session_id": "l", "handle": "l", "display_state": "working"})));
+        let ask = |id: &str, session: &str, root: &str| {
+            event("permission.requested", &format!("permission:{id}"), json!({"id": id, "session_id": session, "root_session_id": root}))
+        };
+        model.apply_event("bank", ask("lead", "l", ""));
+        model.apply_event("bank", ask("sub", "sub-1", "l"));
+        model.apply_event("bank", ask("chief", "c-topics", ""));
+        model.apply_event("bank", ask("chief-sub", "sub-2", "c-bank"));
+        model.apply_event("bank", ask("window", "ses-9", "ses-9"));
+        let shown: BTreeSet<Target> = order(&queue(&model, &BTreeSet::new())).into_iter().collect();
+        let want: BTreeSet<Target> = ["lead", "sub", "chief", "chief-sub"].into_iter().map(|id| Target::Permission(id.into())).collect();
+        assert_eq!(shown, want);
+        assert!(model.permission("window").is_some(), "kept, just not shown");
+
+        let fixture = queue(&crate::fixture::model(), &BTreeSet::new());
+        assert!(!order(&fixture).contains(&Target::Permission("perm-2".into())));
+    }
+
+    #[test]
     fn hidden_rows_leave_the_queue() {
         let model = crate::fixture::model();
         let all = order(&queue(&model, &BTreeSet::new()));
@@ -934,7 +967,7 @@ mod tests {
                 Target::Question(57),
                 Target::Lead("lead-decay".into()),
                 Target::Permission("perm-1".into()),
-                Target::Permission("perm-2".into())
+                Target::Permission("perm-3".into())
             ]
         );
         let rows = order(&groups);
@@ -944,7 +977,7 @@ mod tests {
         assert_eq!(step(&groups, rows.last(), true), rows.last().cloned());
         assert_eq!(next_needing(&groups, None), Some(Target::Question(41)));
         assert_eq!(next_needing(&groups, Some(&Target::Question(57))), Some(Target::Lead("lead-decay".into())));
-        assert_eq!(next_needing(&groups, Some(&Target::Permission("perm-2".into()))), Some(Target::Question(41)));
+        assert_eq!(next_needing(&groups, Some(&Target::Permission("perm-3".into()))), Some(Target::Question(41)));
         assert_eq!(next_needing(&groups, Some(&Target::Lead("lead-vera".into()))), Some(Target::Question(41)));
     }
 
@@ -955,7 +988,7 @@ mod tests {
         let without = |t: Target| queue(&model, &BTreeSet::from([t]));
         let acted = Target::Question(57);
         assert_eq!(land(&before, &without(acted.clone()), &acted), Some(Target::Lead("lead-decay".into())));
-        let last = Target::Permission("perm-2".into());
+        let last = Target::Permission("perm-3".into());
         assert_eq!(land(&before, &without(last.clone()), &last), Some(Target::Question(41)), "wraps to the oldest");
 
         let alone = BTreeSet::from([Target::Question(41), Target::Question(57), Target::Lead("lead-decay".into())]);
@@ -963,15 +996,15 @@ mod tests {
         hidden.insert(Target::Permission("perm-1".into()));
         let before = queue(&model, &alone);
         let acted = Target::Permission("perm-1".into());
-        assert_eq!(land(&before, &queue(&model, &hidden), &acted), Some(Target::Permission("perm-2".into())));
-        hidden.insert(Target::Permission("perm-2".into()));
+        assert_eq!(land(&before, &queue(&model, &hidden), &acted), Some(Target::Permission("perm-3".into())));
+        hidden.insert(Target::Permission("perm-3".into()));
         let rows = order(&queue(&model, &hidden));
         let before = queue(&model, &{
             let mut h = hidden.clone();
-            h.remove(&Target::Permission("perm-2".into()));
+            h.remove(&Target::Permission("perm-3".into()));
             h
         });
-        let acted = Target::Permission("perm-2".into());
+        let acted = Target::Permission("perm-3".into());
         assert_eq!(land(&before, &queue(&model, &hidden), &acted), Some(rows[0].clone()), "no needs left: the row after it");
     }
 

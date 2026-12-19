@@ -259,10 +259,9 @@ mod tests {
             "row-question-41",
             "row-question-57",
             "row-permission-perm-1",
-            "row-permission-perm-2",
+            "row-permission-perm-3",
             "row-lead-lead-decay",
             "row-lead-lead-vera",
-            "row-lead-lead-cycle",
             "row-lead-lead-docs",
             "row-lead-lead-prune",
             "chief-rail",
@@ -270,7 +269,9 @@ mod tests {
         ] {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
-        for key in ["row-lead-lead-retry", "row-lead-lead-flaky", "row-lead-lead-triage", "leads"] {
+        for key in
+            ["row-lead-lead-retry", "row-lead-lead-flaky", "row-lead-lead-triage", "row-lead-lead-cycle", "row-permission-perm-2", "leads"]
+        {
             assert!(rt.find(key).is_none(), "{key} should not show");
         }
         assert!(rt.find("focus-question").is_some());
@@ -412,14 +413,14 @@ mod tests {
         let mut rt = runtime(Some(Target::Permission("perm-1".into())));
         assert!(texts(&rt).iter().any(|t| t == "$ npm run e2e -- --project=staging --repeat-each=5"));
         typed(&mut rt, "y");
-        assert_eq!(rt.state.selected, Some(Target::Permission("perm-2".into())));
+        assert_eq!(rt.state.selected, Some(Target::Permission("perm-3".into())));
         rt.click("dock-deny");
         hold_ends(&mut rt);
         assert_eq!(
             rt.state.actions.captured(),
             &[
                 call("chief", "permission.answer", json!({"id": "perm-1", "decision": "allow_once"})),
-                call("9f2c1a", "permission.answer", json!({"id": "perm-2", "decision": "deny"})),
+                call("9f2c1a", "permission.answer", json!({"id": "perm-3", "decision": "deny"})),
             ]
         );
     }
@@ -453,7 +454,7 @@ mod tests {
         rt.state.select(Some(Target::Lead("lead-vera".into())));
         typed(&mut rt, "n");
         assert_eq!(rt.state.selected, Some(Target::Question(41)));
-        rt.state.select(Some(Target::Permission("perm-2".into())));
+        rt.state.select(Some(Target::Permission("perm-3".into())));
         typed(&mut rt, "n");
         assert_eq!(rt.state.selected, Some(Target::Question(41)), "n wraps");
     }
@@ -468,7 +469,7 @@ mod tests {
         assert!(rt.find("focus-empty").is_some());
 
         let mut rt = runtime(None);
-        for id in ["perm-1", "perm-2"] {
+        for id in ["perm-1", "perm-3"] {
             rt.state.model.apply_event(
                 "chief",
                 crate::api::Event { kind: "permission.resolved".into(), key: format!("permission:{id}"), ..Default::default() },
@@ -476,7 +477,7 @@ mod tests {
         }
         rt.state.model.apply_event(
             "9f2c1a",
-            crate::api::Event { kind: "permission.resolved".into(), key: "permission:perm-2".into(), ..Default::default() },
+            crate::api::Event { kind: "permission.resolved".into(), key: "permission:perm-3".into(), ..Default::default() },
         );
         for id in [41, 57] {
             rt.state.model.apply_event(

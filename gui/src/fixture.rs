@@ -1,6 +1,7 @@
 //! A two-endpoint model for scenes and tests: the chief host in the topics hub, holding every
-//! lead, and a directory host in `bank/` with an ordinary session waiting on a permission, built
-//! by feeding snapshots through the same path live data takes.
+//! lead, and a directory host in `bank/` with two prompts, one from a lead's subagent (shown) and
+//! one from an ordinary session (not), built by feeding snapshots through the same path live data
+//! takes.
 
 use serde_json::json;
 
@@ -128,6 +129,10 @@ pub fn model() -> Model {
                 "id": "perm-2", "session_id": "ses-bank", "tool_call_id": "call-3", "tool_name": "bash",
                 "description": "Run the decay tests", "path": "/Users/brodie/dev/topics/bank",
                 "input": "go test ./bank/decay/... -run TestDecay -count=1", "created_at": ago(4)
+            }, {
+                "id": "perm-3", "session_id": "sub-cycle-1", "root_session_id": "lead-cycle", "tool_call_id": "call-5",
+                "tool_name": "bash", "description": "Read merge times for the pilot teams", "path": "/Users/brodie/dev/agentic-pipeline",
+                "input": "gh pr list --state merged --limit 200 --json mergedAt,createdAt,author", "created_at": ago(6)
             }]
         })),
     ));
