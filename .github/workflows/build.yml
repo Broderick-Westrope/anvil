@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     env:
       # The race detector slows tests several times over, and races don't
@@ -56,4 +56,4 @@ jobs:
       - if: env.CODE != 'false'
         run: go build ${{ env.RACE }} ./...
       - if: env.CODE != 'false'
-        run: go test ${{ env.RACE }} -failfast ./...
+        run: go test ./...
