@@ -76,6 +76,25 @@ func TestASpentLeadBudgetHoldsWakesWhateverWakeOnEventSays(t *testing.T) {
 	require.ErrorIs(t, wake(t, a, sess.ID), ErrWakeNotAllowed, "the shell cap doesn't take over")
 }
 
+// Not parallel: it captures the default logger.
+func TestAWakeRefusedPastTheLeadBudgetLogsTheNoticeItHolds(t *testing.T) {
+	logs := captureLogs(t)
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	a := chiefWakeAgent(env, &dispatchModel{}, store)
+
+	for range maxLeadWakes {
+		leadNotice(store, sess.ID, "lead-a")
+		require.NoError(t, wake(t, a, sess.ID))
+	}
+	require.NotContains(t, logs.String(), "Wake refused")
+	leadNotice(store, sess.ID, "lead-a")
+	require.ErrorIs(t, wake(t, a, sess.ID), ErrWakeNotAllowed)
+	require.Contains(t, logs.String(), "Wake refused with a lead's notice waiting")
+}
+
 func TestTheChiefsWakesAreCappedPerUserInput(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)

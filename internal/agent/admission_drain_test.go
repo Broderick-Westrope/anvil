@@ -64,3 +64,29 @@ func TestDrainRefusesToClaimAWake(t *testing.T) {
 	_, err := a.claimIdle(t.Context(), "s", func() error { return nil })
 	require.ErrorIs(t, err, ErrSessionBusy)
 }
+
+func TestADrainCarriesTheUserPromptsQueuedBehindHiddenWork(t *testing.T) {
+	t.Parallel()
+	f := newQueueFixture(t)
+	f.a.mu.Lock()
+	f.a.queues["s"] = append(f.a.queues["s"], submission{prompt: "resume", continuation: true, run: f.record("resume")})
+	f.a.mu.Unlock()
+	f.queue(t, "one")
+
+	prompts := f.a.queuedPrompts(false)
+	require.Len(t, prompts, 1)
+	require.Equal(t, "one", prompts[0].prompt)
+	f.finish(t)
+}
+
+func TestDroppingACarriedPromptLiftsAPauseWithNothingLeftToHold(t *testing.T) {
+	t.Parallel()
+	f := newQueueFixture(t)
+	f.queue(t, "one")
+	f.a.setPaused("s", true)
+
+	f.a.dropCarried(f.a.queuedPrompts(true))
+	require.Empty(t, f.a.queuedItems("s"))
+	require.False(t, f.a.paused("s"))
+	f.finish(t)
+}

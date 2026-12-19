@@ -687,6 +687,45 @@ func TestRunSummaryRetriesOnlyAfterFailure(t *testing.T) {
 	}
 }
 
+// A turn summarized for filling the context window continues from the
+// summary only when its last step called tools, so had work left.
+func TestASummarizedTurnContinuesOnlyIfItsLastStepCalledTools(t *testing.T) {
+	t.Parallel()
+
+	usage := fantasy.Usage{InputTokens: 95, OutputTokens: 1}
+	text := func(s string) []fantasy.StreamPart {
+		return textReply(s, fantasy.FinishReasonStop, fantasy.Usage{InputTokens: 1, OutputTokens: 1})
+	}
+	tests := map[string]struct {
+		last      []fantasy.StreamPart
+		wantCalls int
+	}{
+		"tool step":  {last: toolCallReply("call_0", "work", usage), wantCalls: 3},
+		"reply only": {last: textReply("done", fantasy.FinishReasonStop, usage), wantCalls: 2},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := testEnv(t)
+			sess := newTestSession(t, env)
+			model := &recordingModel{respond: func(call int) ([]fantasy.StreamPart, error) {
+				switch call {
+				case 0:
+					return tc.last, nil
+				case 1:
+					return text("summary"), nil
+				}
+				return text("continued"), nil
+			}}
+			a := turnAgent(env, model, "system", 100, okTool("work"))
+
+			_, err := a.Run(t.Context(), SessionAgentCall{SessionID: sess.ID, Prompt: "go", NonInteractive: true})
+			require.NoError(t, err)
+			require.Equal(t, tc.wantCalls, len(model.recorded()))
+		})
+	}
+}
+
 // lockedBuffer is a goroutine-safe bytes.Buffer for capturing logs.
 type lockedBuffer struct {
 	mu  sync.Mutex
