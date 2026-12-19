@@ -873,7 +873,7 @@ func TestRunnerHookInfoRecordsOutcome(t *testing.T) {
 	}
 }
 
-func TestRunnerCancelledHookRecordsError(t *testing.T) {
+func TestRunnerCancelledHookRecordsNoError(t *testing.T) {
 	t.Parallel()
 	hookCfg := config.HookConfig{Command: `sleep 10`}
 	r := NewRunner([]config.HookConfig{hookCfg}, t.TempDir(), t.TempDir())
@@ -882,5 +882,5 @@ func TestRunnerCancelledHookRecordsError(t *testing.T) {
 	result, err := r.Run(ctx, EventPreToolUse, "sess", "sess", "bash", `{}`)
 	require.NoError(t, err)
 	require.Len(t, result.Hooks, 1)
-	require.Equal(t, "cancelled", result.Hooks[0].Error)
+	require.Empty(t, result.Hooks[0].Error, "a cancelled call isn't a failed hook")
 }

@@ -212,10 +212,11 @@ func (r *Runner) runOne(parentCtx context.Context, hook config.HookConfig, envVa
 	}
 
 	if shell.IsInterrupt(err) {
-		// Distinguish timeout from parent cancellation.
+		// Distinguish timeout from parent cancellation, which stopped the
+		// call rather than the hook failing.
 		if parentCtx.Err() != nil {
 			slog.Debug("Hook cancelled by parent context", "command", hook.Command)
-			return HookResult{Decision: DecisionNone, Error: "cancelled"}
+			return HookResult{Decision: DecisionNone}
 		}
 		slog.Warn("Hook timed out", "command", hook.Command, "timeout", timeout)
 		return HookResult{Decision: DecisionNone, Error: "timed out after " + timeout.String()}
