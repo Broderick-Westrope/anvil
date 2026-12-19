@@ -37,7 +37,6 @@ pub fn model() -> Model {
         endpoint("chief", "/Users/brodie/dev/topics", &["chief-topics"]),
         endpoint("9f2c1a", "/Users/brodie/dev/topics/bank", &[]),
     ]));
-    model.apply(Update::ChiefTitle { session_id: "chief-topics".into(), title: "Topics chief".into() });
 
     let ago = |minutes: i64| NOW - minutes * MIN;
     model.apply(Update::Stream(

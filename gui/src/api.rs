@@ -232,15 +232,6 @@ pub struct BackgroundTask {
     pub removed: bool,
 }
 
-/// The part of a `session.get` result the GUI shows: a chief's title.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct Session {
-    pub id: String,
-    pub title: String,
-    pub working_dir: String,
-}
-
 /// The result of `usage.summary {from, to}`: what each chief and its leads cost between two
 /// instants (Unix ms).
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

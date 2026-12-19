@@ -11,13 +11,12 @@ use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
 use rune::Waker;
-use serde_json::json;
 
 use crate::actions;
-use crate::api::{Endpoint, Session};
+use crate::api::Endpoint;
 use crate::discovery;
 use crate::model::Update;
-use crate::wire::{self, Client, StreamMsg};
+use crate::wire::{self, Client};
 
 const SCAN_EVERY: Duration = Duration::from_secs(1);
 
@@ -86,13 +85,6 @@ impl Supervisor {
 
 fn stream(id: String, client: Client, stop: Arc<AtomicBool>, updates: Sender<Update>, waker: Waker) {
     wire::follow(&client, &stop, &mut |msg| {
-        if let StreamMsg::Connected(info) = &msg {
-            for chief in &info.instance.chief_session_ids {
-                if let Ok(session) = client.call::<Session>("session.get", &json!({ "id": chief })) {
-                    let _ = updates.send(Update::ChiefTitle { session_id: chief.clone(), title: session.title });
-                }
-            }
-        }
         if !stop.load(Ordering::Relaxed) {
             let _ = updates.send(Update::Stream(id.clone(), msg));
             waker();

@@ -23,8 +23,6 @@ pub enum Update {
     Hosts(Vec<Endpoint>),
     /// News from one endpoint's stream, by endpoint ID.
     Stream(String, StreamMsg),
-    /// A chief session's title, read with `session.get`.
-    ChiefTitle { session_id: String, title: String },
     /// A held send's call came back: the result, or the server's refusal as text.
     Sent { id: u64, result: Result<(), String> },
     /// Today's cost, from `usage.summary`.
@@ -85,7 +83,6 @@ pub struct Model {
     /// Discovery has reported at least once.
     pub scanned: bool,
     entities: BTreeMap<String, Entry>,
-    titles: BTreeMap<String, String>,
     /// Today's cost, once a `usage.summary` has come back.
     pub usage: Option<UsageSummary>,
 }
@@ -95,9 +92,6 @@ impl Model {
         match update {
             Update::Hosts(endpoints) => self.set_hosts(endpoints),
             Update::Stream(id, msg) => self.apply_stream(&id, msg),
-            Update::ChiefTitle { session_id, title } => {
-                self.titles.insert(session_id, title);
-            }
             Update::Sent { .. } => {}
             Update::Usage(summary) => self.usage = Some(summary),
         }
@@ -284,22 +278,6 @@ impl Model {
         }
     }
 
-    /// Every chief some endpoint holds, by session ID.
-    pub fn chiefs(&self) -> BTreeMap<String, Chief> {
-        let mut out = BTreeMap::new();
-        for (endpoint_id, host) in &self.hosts {
-            for id in host.chief_ids() {
-                out.entry(id.clone()).or_insert_with(|| Chief {
-                    title: self.titles.get(&id).cloned().unwrap_or_default(),
-                    session_id: id,
-                    endpoint_id: Some(endpoint_id.clone()),
-                    working_dir: host.endpoint.working_dir.clone(),
-                });
-            }
-        }
-        out
-    }
-
     /// The socket a write about `target` goes to: for a permission the endpoint that published
     /// it, for a question the endpoint holding its chief.
     pub fn socket_for(&self, target: &Target) -> Option<String> {
@@ -344,15 +322,6 @@ impl Model {
 
 fn decode<T: DeserializeOwned>(data: &Value) -> Option<T> {
     serde_json::from_value(data.clone()).ok()
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Chief {
-    pub session_id: String,
-    /// The endpoint holding it; none when only a lead names it.
-    pub endpoint_id: Option<String>,
-    pub working_dir: String,
-    pub title: String,
 }
 
 fn short(id: &str) -> &str {
@@ -1091,7 +1060,8 @@ mod tests {
             ),
         );
         model.apply_event("chief", event("instance.changed", "instance", json!({"chief_session_ids": ["c-topics-2"]})));
-        let ids: Vec<String> = model.chiefs().into_keys().collect();
+        let mut ids: Vec<String> = model.hosts.values().flat_map(Host::chief_ids).collect();
+        ids.sort();
         assert_eq!(ids, ["c-bank", "c-bank-2", "c-topics", "c-topics-2"]);
     }
 
