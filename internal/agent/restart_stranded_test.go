@@ -408,3 +408,26 @@ func TestAHostDropsTheStrandedGrantsAndSteersOfDeletedSessions(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, owners, "nothing keeps the dead owner listed")
 }
+
+func TestAHostKeepsStrandedWorkExactlyADayOld(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	runs := &resumedSessions{ids: map[string]int{}}
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, runs.run))
+	now := time.Now().Truncate(time.Millisecond)
+	c.restarts.now = func() time.Time { return now }
+	here := hostDirForTest(t)
+	mine, err := env.sessions.Create(t.Context(), "Mine", here)
+	require.NoError(t, err)
+	dead := strandedOwner(t)
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: dead, SessionID: mine.ID, TurnID: "e1.t1"}))
+	require.NoError(t, store.CarryPrompts(t.Context(), dead, []restart.Prompt{{SessionID: mine.ID, Prompt: "next", Text: "next"}}))
+	_, err = env.conn.ExecContext(t.Context(), "UPDATE resume_markers SET created_at = ?", now.Add(-maxCarryAge).UnixMilli())
+	require.NoError(t, err)
+	_, err = env.conn.ExecContext(t.Context(), "UPDATE restart_carry SET created_at = ?", now.Add(-maxCarryAge).UnixMilli())
+	require.NoError(t, err)
+
+	require.NoError(t, c.ResumeStranded(t.Context(), here))
+
+	require.Eventually(t, func() bool { return runs.count(mine.ID) == 2 }, 5*time.Second, time.Millisecond, "a day to the millisecond isn't over a day")
+}

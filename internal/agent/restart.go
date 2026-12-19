@@ -60,6 +60,15 @@ type restarts struct {
 	self       jobstore.Runner
 	strandedMu sync.Mutex
 	resumed    sync.Map
+	now        func() time.Time
+}
+
+func (r *restarts) expired(createdAt time.Time) bool {
+	now := time.Now
+	if r.now != nil {
+		now = r.now
+	}
+	return now().Sub(createdAt) > maxCarryAge
 }
 
 // WithRestarts keeps the resume markers and carried prompts, steers and
@@ -445,7 +454,7 @@ func (c *coordinator) restorePrompts(ctx context.Context, instanceID string, her
 		if !here(p.SessionID) {
 			continue
 		}
-		if time.Since(p.CreatedAt) > maxCarryAge {
+		if c.restarts.expired(p.CreatedAt) {
 			c.reportDropped(ctx, p.SessionID, fmt.Errorf("the prompt %q a restart carried is over a day old, so Anvil dropped it; send it again", p.Text))
 			errs = append(errs, c.restarts.store.DeleteCarried(ctx, p.ID))
 			continue
@@ -487,7 +496,7 @@ func (c *coordinator) resumeMarkers(ctx context.Context, instanceID string, here
 		case c.sessionGone(ctx, m.SessionID):
 			errs = append(errs, c.restarts.store.DeleteMarker(ctx, m.ID))
 		case !here(session.RootOf(ctx, c.parentOf, m.SessionID)):
-		case time.Since(m.CreatedAt) > maxCarryAge:
+		case c.restarts.expired(m.CreatedAt):
 			c.reportDropped(ctx, m.SessionID, errors.New("the turn Anvil stopped for a restart is over a day old, so it won't resume; send a message to carry on"))
 			errs = append(errs, c.restarts.store.DeleteMarker(ctx, m.ID))
 		default:
