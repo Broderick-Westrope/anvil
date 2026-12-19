@@ -216,6 +216,11 @@ type ModesObservable interface {
 	SetModesObserver(fn func())
 }
 
+// Lock ordering: a prompt slot's mu is outermost, and activeRequestMu,
+// configRulesMu or sessionRulesMu may be taken under it, never the reverse.
+// slotsMu is never held with a slot's mu. The apiserver's prompts.mu takes
+// activeRequestMu through pending(), so nothing holding activeRequestMu may
+// call out to a subscriber.
 type permissionService struct {
 	*pubsub.Broker[PermissionRequest]
 
