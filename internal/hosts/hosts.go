@@ -26,13 +26,9 @@ func Key(executable, dataDir, dir string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-func ChiefLock(dataDir string) string {
-	return filepath.Join(dataDir, "locks", "chief.lock")
-}
-
 func lockPath(runDir, key string) string {
 	if key == ChiefKey {
-		return ChiefLock(filepath.Dir(runDir))
+		return filepath.Join(filepath.Dir(runDir), "locks", "chief.lock")
 	}
 	return filepath.Join(runDir, "host-"+key+".lock")
 }

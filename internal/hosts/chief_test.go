@@ -14,10 +14,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// chiefLease is the chief lease's lock file, which the chief host holds.
+func chiefLease(dataDir string) string {
+	return filepath.Join(dataDir, "locks", "chief.lock")
+}
+
 func holdChiefLease(t *testing.T, dataDir string) string {
 	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(hosts.ChiefLock(dataDir)), 0o700))
-	release, err := lock.TryFile(hosts.ChiefLock(dataDir))
+	require.NoError(t, os.MkdirAll(filepath.Dir(chiefLease(dataDir)), 0o700))
+	release, err := lock.TryFile(chiefLease(dataDir))
 	require.NoError(t, err)
 	t.Cleanup(release)
 	runDir := filepath.Join(dataDir, "run")
@@ -31,11 +36,6 @@ func refuseStart(t *testing.T) func() (hosts.Started, error) {
 		t.Error("Ensure started a host")
 		return hosts.Started{}, errors.New("unexpected start")
 	}
-}
-
-func TestTheChiefLockIsTheChiefLease(t *testing.T) {
-	t.Parallel()
-	require.Equal(t, filepath.Join("/data", "locks", "chief.lock"), hosts.ChiefLock("/data"))
 }
 
 func TestEnsureFindsTheChiefHostByTheChiefLease(t *testing.T) {

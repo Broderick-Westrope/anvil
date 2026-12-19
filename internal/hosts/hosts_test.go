@@ -95,7 +95,7 @@ func TestTheChiefHostIsRunningWhileTheChiefLeaseIsHeld(t *testing.T) {
 	dataDir := t.TempDir()
 	runDir := filepath.Join(dataDir, "run")
 	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "locks"), 0o700))
-	release, err := lock.TryFile(hosts.ChiefLock(dataDir))
+	release, err := lock.TryFile(chiefLease(dataDir))
 	require.NoError(t, err)
 
 	require.True(t, hosts.Running(runDir, hosts.ChiefKey))
