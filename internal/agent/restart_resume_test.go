@@ -64,18 +64,13 @@ func TestWaitingForTurnsEndsWhenTheDrainIsCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	returned := make(chan bool, 1)
-	go func() {
-		returned <- c.waitIdleUntil(ctx, newDrainRun(time.Hour, DrainOptions{}), func() (time.Time, bool) {
-			return time.Now().Add(time.Hour), false
-		})
-	}()
-	select {
-	case idle := <-returned:
-		require.False(t, idle)
-	case <-time.After(5 * time.Second):
-		t.Fatal("waiting for turns outlived its cancelled drain")
-	}
+	waits := 0
+	idle := c.waitIdleUntil(ctx, newDrainRun(time.Hour, DrainOptions{}), func() (time.Time, bool) {
+		waits++
+		return time.Now().Add(time.Hour), waits > 1
+	})
+	require.False(t, idle)
+	require.Equal(t, 1, waits, "a cancelled drain isn't a tightened deadline to wait for again")
 }
 
 // plainPermissions is a permission service that can't carry session
