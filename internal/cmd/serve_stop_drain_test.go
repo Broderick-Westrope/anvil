@@ -102,7 +102,10 @@ func TestAStopDuringARestartDrainEndsTheHostWithoutExec(t *testing.T) {
 			tc.fire(events)
 			go func() { done <- loop.run() }()
 			if tc.turnEnds {
-				time.Sleep(100 * time.Millisecond)
+				require.Eventually(t, func() bool {
+					ep, err := hosts.ReadEndpoint(apiserver.RunDir(dataDir), "k1")
+					return err == nil && ep.State == api.HostStopping
+				}, 5*time.Second, 10*time.Millisecond, "the stop is under way before the turn ends")
 				finishTurn()
 			}
 

@@ -27,10 +27,17 @@ func TestAnEndpointReadsBackAsWritten(t *testing.T) {
 	require.Equal(t, ep, got)
 }
 
+// fakeHost claims key's host lock and turns ready after readyAfter, or
+// before it returns when readyAfter is 0, so a short start timeout can't
+// race the goroutine that marks it ready.
 func fakeHost(t *testing.T, runDir, key string, readyAfter time.Duration) func() {
 	t.Helper()
 	release, err := hosts.Claim(runDir, key)
 	require.NoError(t, err)
+	if readyAfter == 0 {
+		require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: key, Socket: "/sock", State: api.HostReady}))
+		return sync.OnceFunc(release.Release)
+	}
 	require.NoError(t, hosts.WriteEndpoint(runDir, api.Endpoint{Key: key, State: api.HostStarting}))
 	done := make(chan struct{})
 	go func() {
