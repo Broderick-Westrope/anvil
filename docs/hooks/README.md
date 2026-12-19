@@ -471,14 +471,17 @@ that skipped, each with a count when more than one hook had that outcome. An
 executed marker is in the error colour when a hook denied or halted, and the
 warning colour when a hook rewrote the input or failed. Hooks whose matcher
 didn't match the tool leave no marker. The tool's drill-in lists each hook with
-its name, matcher and outcome (OK, Denied, Halted, Rewrote input, Skipped,
-Failed with its exit code, Timed out), followed by its reason and context.
+its name, matcher and outcome, followed by its reason and context. The
+outcome is one of `OK` (with `Rewrote input` when it patched the input),
+`Denied`, `Halted`, `Skipped`, or `Failed` with why: `exit 1`, `timed out
+after 30s` or `abandoned after timeout`. A call cancelled while its hooks
+ran isn't a failure, so its hooks show `OK`.
 
 ### Timeouts
 
 If a hook exceeds its timeout, Anvil cancels its context and treats the
 result as a non-blocking error so the tool call proceeds; the drill-in shows
-the hook as timed out. The default
+the hook as `Failed timed out after 30s`. The default
 timeout is 30 seconds. Shebang-dispatched subprocesses are killed through
 `exec.CommandContext`; in-process hooks get a short grace period to yield
 and are then abandoned (the agent moves on regardless). Long-running work

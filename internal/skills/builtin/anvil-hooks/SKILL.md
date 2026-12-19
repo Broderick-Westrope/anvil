@@ -211,11 +211,12 @@ preserved.
 
 - Each tool row shows a marker per hook outcome: filled for executed, hollow for
   skipped, error colour for deny or halt, warning colour for a rewrite or a
-  failure. The tool's drill-in lists each hook's name, matcher, outcome,
-  reason and context.
+  failure. The tool's drill-in lists each hook's name, matcher, outcome
+  (`OK`, `OK Rewrote input`, `Denied`, `Halted`, `Skipped`, or `Failed` with
+  why), then its reason and context.
 - Timeouts and non-zero exit codes other than 2/49 don't block; the tool call
-  proceeds and the drill-in shows the hook as failed ("exit 1", "timed out
-  after 30s"). Bump `timeout` if needed.
+  proceeds and the drill-in shows `Failed exit 1` or `Failed timed out after
+  30s`. Bump `timeout` if needed.
 - Use `echo "debug info" >&2` for logging without corrupting stdout JSON.
 - `matcher` is a regex against the tool name. Use `^bash$` (not `bash`) if you
   don't also want to match `mcp_something_bash`.

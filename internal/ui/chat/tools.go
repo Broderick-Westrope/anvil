@@ -1284,45 +1284,30 @@ func renderHookLine(sty *styles.Styles, hi hooks.HookInfo, rawName, rawMatcher, 
 	)
 }
 
-// hookDetail returns the styled detail text for a single hook result.
+// hookDetail returns the styled detail text for a single hook result: its
+// outcome, then its reason when it gave one.
 func hookDetail(sty *styles.Styles, hi hooks.HookInfo) string {
-	const (
-		okMessage      = "OK"
-		denialMessage  = "Denied"
-		haltMessage    = "Halted"
-		rewroteMessage = "Rewrote Output"
-		skippedMessage = "Skipped"
-		failedMessage  = "Failed"
-	)
-	if hi.Skipped {
-		return sty.Tool.HookSkipped.Render(skippedMessage)
-	}
-	if hi.Error != "" {
-		return sty.Tool.HookWarn.Render(failedMessage) + " " + sty.Tool.HookDetail.Render(oneLineSpace.Replace(hi.Error))
-	}
-	switch hi.Decision {
-	case "deny":
-		label := denialMessage
-		if hi.Halt {
-			label = haltMessage
-		}
-		if hi.Reason != "" {
-			return sty.Tool.HookDenied.Render(label) + " " + sty.Tool.HookDeniedReason.Render(oneLineSpace.Replace(hi.Reason))
-		}
-		return sty.Tool.HookDenied.Render(label)
-	case "allow":
-		result := sty.Tool.HookOK.Render(okMessage)
-		if hi.InputRewrite {
-			result += " " + sty.Tool.HookRewrote.Render(rewroteMessage)
-		}
-		return result
+	reasonStyle := sty.Tool.HookDetail
+	var outcome string
+	switch {
+	case hi.Skipped:
+		outcome = sty.Tool.HookSkipped.Render("Skipped")
+	case hi.Error != "":
+		outcome = sty.Tool.HookWarn.Render("Failed") + " " + sty.Tool.HookDetail.Render(oneLineSpace.Replace(hi.Error))
+	case hi.Halt:
+		outcome, reasonStyle = sty.Tool.HookDenied.Render("Halted"), sty.Tool.HookDeniedReason
+	case hi.Decision == hooks.DecisionDeny.String():
+		outcome, reasonStyle = sty.Tool.HookDenied.Render("Denied"), sty.Tool.HookDeniedReason
 	default:
-		result := sty.Tool.HookOK.Render(okMessage)
+		outcome = sty.Tool.HookOK.Render("OK")
 		if hi.InputRewrite {
-			result += " " + sty.Tool.HookRewrote.Render(rewroteMessage)
+			outcome += " " + sty.Tool.HookRewrote.Render("Rewrote input")
 		}
-		return result
 	}
+	if hi.Reason == "" {
+		return outcome
+	}
+	return outcome + " " + reasonStyle.Render(oneLineSpace.Replace(hi.Reason))
 }
 
 // getDigits returns the number of digits in a number.
