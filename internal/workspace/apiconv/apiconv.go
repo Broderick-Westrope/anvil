@@ -104,7 +104,7 @@ func PermissionRequest(p permission.PermissionRequest) api.PermissionRequest {
 		ID: p.ID, SessionID: p.SessionID, RootSessionID: p.RootSessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName,
 		Description: p.Description, Action: p.Action, Params: rawJSON(p.Params), Path: p.Path,
 		Input: p.Input, InputSegments: p.InputSegments, BouncerNote: p.BouncerNote,
-		Bouncer: rawJSON(p.Bouncer), Review: rawJSON(p.Review),
+		Bouncer: rawJSON(p.Bouncer), Review: rawJSON(p.Review), CreatedAt: p.CreatedAt,
 	}
 }
 

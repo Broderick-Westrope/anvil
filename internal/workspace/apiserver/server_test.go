@@ -317,12 +317,16 @@ func TestPermissionFirstAnswerWinsAcrossClients(t *testing.T) {
 	tuiEvents := stream(t, tui, []string{api.ScopeGlobal}, "")
 	guiEvents := stream(t, gui, []string{api.ScopeGlobal}, "")
 
+	before := time.Now().UnixMilli()
 	result := prompt(t, h)
 	req := until(t, tuiEvents, func(ev api.Event) bool { return ev.Type == api.EventPermissionRequested })
 	var pending api.PermissionRequest
 	require.NoError(t, json.Unmarshal(req[len(req)-1].Data, &pending))
 	require.Equal(t, "bash", pending.ToolName)
 	require.Equal(t, "rm -rf build", pending.Input)
+	require.Equal(t, "permission:"+pending.ID, req[len(req)-1].Key)
+	require.GreaterOrEqual(t, pending.CreatedAt, before, "a prompt says when it was shown")
+	require.LessOrEqual(t, pending.CreatedAt, time.Now().UnixMilli())
 
 	_, err := gui.Call(t.Context(), "permission.answer", map[string]any{"id": pending.ID, "decision": "deny", "reason": "not now"}, nil)
 	require.NoError(t, err)
@@ -337,6 +341,7 @@ func TestPermissionFirstAnswerWinsAcrossClients(t *testing.T) {
 		got := until(t, ch, func(ev api.Event) bool { return ev.Type == api.EventPermissionResolved })
 		var resolved api.PermissionResolved
 		require.NoError(t, json.Unmarshal(got[len(got)-1].Data, &resolved))
+		require.Equal(t, "permission:"+pending.ID, got[len(got)-1].Key, "a person's prompt ends under its own key")
 		require.Equal(t, "call-1", resolved.ToolCallID)
 		require.Equal(t, pending.ID, resolved.RequestID)
 		require.Equal(t, "gui", resolved.Client, "the winner is named, so a loser can say who answered")

@@ -307,7 +307,11 @@ func (r *recorder) permissionNotification(ev pubsub.Event[permission.PermissionN
 			r.promptResolved(n.RequestID)
 		}
 	}
-	r.record(api.EventPermissionResolved, api.ClassOrdered, api.ScopeGlobal, "", resolved)
+	key := ""
+	if n.RequestID != "" {
+		key = "permission:" + n.RequestID
+	}
+	r.record(api.EventPermissionResolved, api.ClassOrdered, api.ScopeGlobal, key, resolved)
 	r.promptsChanged()
 }
 

@@ -155,6 +155,8 @@ type PermissionRequest struct {
 	// It is pending when the prompt is first published and arrives as an
 	// update event.
 	Review *ReviewSummary `json:"review,omitempty"`
+	// CreatedAt is when the prompt was shown, Unix ms.
+	CreatedAt int64 `json:"created_at,omitempty"`
 }
 
 type PendingPermission struct {
@@ -501,6 +503,7 @@ func (s *permissionService) promptHuman(ctx context.Context, opts CreatePermissi
 	s.activeRequestMu.Lock()
 	deferring := s.deferring
 	if !deferring {
+		r.perm.CreatedAt = time.Now().UnixMilli()
 		s.active = append(s.active, &r.perm)
 	}
 	s.activeRequestMu.Unlock()
