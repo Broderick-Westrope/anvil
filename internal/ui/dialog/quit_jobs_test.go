@@ -1,9 +1,12 @@
 package dialog
 
 import (
+	"image"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
@@ -47,6 +50,30 @@ func TestQuitJobsAnswers(t *testing.T) {
 				got = q.HandleMsg(k)
 			}
 			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestQuitJobsDropsItsSidePaddingOnlyWhenItWouldNotFit(t *testing.T) {
+	t.Parallel()
+	q := newTestQuitJobs()
+	question := q.lines()[0]
+	// The frame's rounded border and side padding take 3 columns a side.
+	fits := ansi.StringWidth(question) + 6
+	tests := map[string]struct {
+		width int
+		want  string
+	}{
+		"room for the padding":    {width: fits, want: "│  " + question + "  │"},
+		"no room for the padding": {width: fits - 1, want: "│" + question + "│"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			scr := uv.NewScreenBuffer(tc.width, 20)
+			q.Draw(scr, image.Rect(0, 0, tc.width, 20))
+
+			require.Contains(t, ansi.Strip(scr.Render()), tc.want)
 		})
 	}
 }

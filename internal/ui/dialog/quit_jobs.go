@@ -95,7 +95,7 @@ func (q *QuitJobs) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	body := lipgloss.JoinVertical(lipgloss.Left, q.lines()...)
 	content := q.com.Styles.Dialog.Quit.Content.Render(lipgloss.JoinVertical(lipgloss.Center, body, "", buttons))
 	frameStyle := q.com.Styles.Dialog.Quit.Frame
-	if area.Dx()-frameStyle.GetHorizontalBorderSize() < lipgloss.Width(content) {
+	if area.Dx()-frameStyle.GetHorizontalFrameSize() < lipgloss.Width(content) {
 		frameStyle = frameStyle.Padding(1, 0)
 	}
 	DrawCenter(scr, area, frameStyle.Render(content))
