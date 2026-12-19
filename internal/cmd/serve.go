@@ -63,13 +63,10 @@ chief session's directory.`,
 		if err != nil {
 			return err
 		}
-		state := api.HostStarting
-		if passed.InstanceID != "" {
-			state = api.HostRestarting
-		}
+		start := startFrom(passed)
 		if err := hosts.WriteEndpoint(runDir, api.Endpoint{
 			PID: os.Getpid(), Key: claim.key, Executable: exe, StartToken: token,
-			WorkingDir: claim.dir, State: state, BuildID: version.BuildID(), Protocol: api.Protocol,
+			WorkingDir: claim.dir, State: start.state, BuildID: version.BuildID(), Protocol: api.Protocol,
 			EnvDigest: envDigest, DirID: dirID,
 		}); err != nil {
 			return err
@@ -109,7 +106,7 @@ chief session's directory.`,
 			return err
 		}
 		l, err := hostOpen{
-			recover: func(ctx context.Context) { resumeHost(ctx, a, claim.dir, passed.InstanceID != "") },
+			recover: func(ctx context.Context) { resumeHost(ctx, a, claim.dir, start.resume) },
 			wake: func() {
 				a.EnableHostWakes(claim.dir)
 				a.EnableJobWake()
@@ -155,7 +152,7 @@ chief session's directory.`,
 			defer ticker.Stop()
 			watched <- hosts.Watch{
 				Ticks:    ticker.C,
-				Idle:     func() bool { return restarter.idle() && srv.Clients() == 0 && !a.HasWork(ctx) },
+				Idle:     func() bool { return hostIdle(restarter.idle(), srv.Clients(), func() bool { return a.HasWork(ctx) }) },
 				CheckDir: checkDir,
 			}.Run(ctx)
 		}()
@@ -178,6 +175,28 @@ chief session's directory.`,
 			},
 		}.run()
 	},
+}
+
+// carriedStart is how a process starts from what a restart or reload passed
+// it: one passed an instance resumes the turns that instance carried, and a
+// host says it's restarting until it listens.
+type carriedStart struct {
+	resume bool
+	state  api.HostState
+}
+
+func startFrom(passed reload.Passed) carriedStart {
+	if passed.InstanceID == "" {
+		return carriedStart{state: api.HostStarting}
+	}
+	return carriedStart{resume: true, state: api.HostRestarting}
+}
+
+// hostIdle reports whether a host has nothing to stay up for: no restart
+// under way, no client attached and no work. It asks for work last, as that
+// reads the database.
+func hostIdle(restartIdle bool, clients int, hasWork func() bool) bool {
+	return restartIdle && clients == 0 && !hasWork()
 }
 
 func refuseGoRunHost(exe string) error {

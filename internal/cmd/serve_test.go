@@ -15,6 +15,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
+	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/spf13/cobra"
@@ -419,4 +420,49 @@ func TestAServedHostTurnsReadyAndStopsWhenItsContextEnds(t *testing.T) {
 	}
 	_, err = hosts.ReadEndpoint(runDir, key)
 	require.Error(t, err, "a stopped host removes its endpoint")
+}
+
+func TestAProcessPassedAnInstanceStartsAsItsRestart(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		passed reload.Passed
+		want   carriedStart
+	}{
+		"started fresh":         {want: carriedStart{state: api.HostStarting}},
+		"exec'd by a restart":   {passed: reload.Passed{InstanceID: "feedbeef", LockFD: 9}, want: carriedStart{resume: true, state: api.HostRestarting}},
+		"passed only a lock fd": {passed: reload.Passed{LockFD: 9}, want: carriedStart{state: api.HostStarting}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			require.Equal(t, tc.want, startFrom(tc.passed))
+		})
+	}
+}
+
+func TestAHostIsIdleOnlyWithNoRestartClientOrWork(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		restartIdle bool
+		clients     int
+		work        bool
+		want        bool
+	}{
+		"nothing going on":  {restartIdle: true, want: true},
+		"restarting":        {},
+		"a client attached": {restartIdle: true, clients: 1},
+		"work to do":        {restartIdle: true, work: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			asked := false
+
+			got := hostIdle(tc.restartIdle, tc.clients, func() bool { asked = true; return tc.work })
+
+			require.Equal(t, tc.want, got)
+			require.Equal(t, tc.restartIdle && tc.clients == 0, asked, "work is asked for only when nothing cheaper keeps the host up")
+		})
+	}
 }
