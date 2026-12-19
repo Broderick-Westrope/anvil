@@ -229,9 +229,11 @@ func NewAgentToolMessageItem(
 	// matches the rendered header when no explicit override was passed.
 	t.modelFunc = func() string { return t.model }
 	// For the agent tool we keep spinning until the tool call is finished,
-	// or for a background call until its child is.
+	// or for a background call until its child is. A steer draws no
+	// animation: the background tick redraws its elapsed time.
 	t.spinningFunc = func(state SpinningState) bool {
-		return (!state.HasResult() || t.BackgroundRunning()) && !state.IsCanceled() && state.Status != ToolStatusWaitingForRestart
+		return (!state.HasResult() || t.BackgroundRunning()) && !state.IsCanceled() && state.Status != ToolStatusWaitingForRestart &&
+			t.steerKind() == notSteer
 	}
 	// Use a single-char shimmer animation for agent items, matching the
 	// theme gradient used by other tool animations.
@@ -366,8 +368,7 @@ func (a *AgentToolMessageItem) AddNestedTool(tool ToolMessageItem) {
 
 // AgentDrillInLabel returns the breadcrumb label for this item.
 func (a *AgentToolMessageItem) AgentDrillInLabel() string {
-	var params agent.TaskParams
-	_ = json.Unmarshal([]byte(a.toolCall.Input), &params)
+	params := a.taskParams()
 	if a.lead {
 		return leadTitle(params)
 	}
@@ -384,15 +385,20 @@ func leadTitle(params agent.TaskParams) string {
 // title and the /command the lead started on. A resume's handle names no
 // agent type.
 func leadDisplayName(input string, params agent.TaskParams, model string) string {
+	return agentDisplayName("lead", leadTitle(params), model) + leadCommand(input)
+}
+
+// leadCommand is " /<command>" for a chief task call that names a
+// command, else "".
+func leadCommand(input string) string {
 	var started struct {
 		Command string `json:"command"`
 	}
 	_ = json.Unmarshal([]byte(input), &started)
-	name := agentDisplayName("lead", leadTitle(params), model)
-	if started.Command != "" {
-		name += " /" + started.Command
+	if started.Command == "" {
+		return ""
 	}
-	return name
+	return " /" + started.Command
 }
 
 // AgentDrillIn returns the child session ID to drill into. A steer opens
@@ -405,9 +411,9 @@ func (a *AgentToolMessageItem) AgentDrillIn() string {
 }
 
 // ToolDrillIn shadows baseToolMessageItem: agents use session drill-in,
-// and only a steer has a tool drill-in.
+// and only a steer that was sent has a tool drill-in.
 func (a *AgentToolMessageItem) ToolDrillIn() ToolMessageItem {
-	if a.steerKind() != notSteer {
+	if a.steerOpens() {
 		return a
 	}
 	return nil
@@ -427,6 +433,11 @@ func (a *AgentToolMessageItem) ToolDrillInLabel() string {
 func (a *AgentToolMessageItem) HandleKeyEvent(key tea.KeyMsg) (bool, tea.Cmd) {
 	k := key.String()
 	if (k == "right" || k == "l") && a.steerKind() != notSteer {
+		// A steer being sent has no drill-in yet, and isn't the generic
+		// tool detail either.
+		if !a.steerOpens() {
+			return true, nil
+		}
 		return true, a.steerDrillIn()
 	}
 	if (k == "right" || k == "l") && a.childSessionID != "" {

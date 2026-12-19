@@ -289,7 +289,7 @@ func TestASteersDrillInShowsTheMessageItsDeliveryAndTheLead(t *testing.T) {
 	require.Contains(t, text[3], "Delivery")
 	require.Equal(t, steerDelivery[steerQueued].sentence, text[4])
 	require.Contains(t, text[5], "Lead")
-	require.Equal(t, "GUI v1 single-chief · needs you  → open", text[6])
+	require.Equal(t, "GUI v1 single-chief (gui-v1-single-chief) · needs you  → open", text[6])
 	require.Len(t, items, 7)
 
 	target := items[6]
@@ -313,7 +313,7 @@ func TestAResumedSteersDrillInTakesTheLeadFromItsRow(t *testing.T) {
 
 	text := detailText(items, 200)
 	require.Equal(t, steerDelivery[steerResumed].sentence, text[4])
-	require.Equal(t, "GUI v1 single-chief · working  → open", text[6])
+	require.Equal(t, "GUI v1 single-chief (gui-v1-single-chief) · working  → open", text[6])
 	require.Equal(t, "row-sess", items[6].(AgentDrillInHandler).AgentDrillIn())
 }
 
@@ -375,4 +375,82 @@ func TestTheLeadRowChangesOnlyWhenItsFocusDoes(t *testing.T) {
 	require.NotEqual(t, blurred, row.Render(80), "a focused row shows the focus bar")
 	row.SetFocused(true)
 	require.Equal(t, uint64(1), row.Version())
+}
+
+func TestTheRowFollowsTheLeadNotTheStateRecordedForTheDrillIn(t *testing.T) {
+	t.Parallel()
+	item, _ := steerItem(t, steerInput, true, &message.ToolResult{ToolCallID: "c1", Content: "Started", Metadata: backgroundMet})
+	item.SetBackgroundChild(true, session.SubagentCallRunning, time.Time{})
+	item.SetTargetState("needs you")
+
+	item.SetBackgroundChild(false, session.SubagentCallCompleted, time.Now())
+
+	require.True(t, strings.HasPrefix(renderLines(item, 120)[2], "lead completed · "))
+}
+
+func TestAQueuedDeliveryWinsOverABackgroundMarker(t *testing.T) {
+	t.Parallel()
+	// The background feature marks every chief result running until its
+	// row loads, and a queued steer has none.
+	item, _ := steerItem(t, steerInput, true, queuedResult())
+	item.SetBackgroundChild(true, session.SubagentCallRunning, time.Time{})
+
+	require.Equal(t, "queued, read at next step · Also check the serve contract. Then rebase on main.", renderLines(item, 120)[1])
+	require.Len(t, renderLines(item, 120), 2)
+	require.False(t, item.Spinning(), "a steer draws no animation")
+}
+
+func TestAForegroundResumeThatQueuedIsASteer(t *testing.T) {
+	t.Parallel()
+	item, _ := steerItem(t, `{"resume":"fixer-3a2f","prompt":"also X"}`, false, &message.ToolResult{ToolCallID: "c1", Metadata: queuedMeta})
+
+	require.Equal(t, "queued, read at next step · also X", renderLines(item, 120)[1])
+	require.Equal(t, "lead-sess", item.SteerTarget())
+}
+
+func TestASteerBeingSentHasNoDrillInYet(t *testing.T) {
+	t.Parallel()
+	item, _ := steerItem(t, steerInput, true, nil)
+
+	require.Nil(t, item.ToolDrillIn())
+	require.Empty(t, item.AgentDrillIn())
+	handled, cmd := item.HandleKeyEvent(tea.KeyPressMsg{Code: tea.KeyRight})
+	require.True(t, handled, "not the generic tool detail either")
+	require.Nil(t, cmd)
+	require.False(t, item.Spinning())
+}
+
+func TestASteerWaitingForARestartIsNotSentYet(t *testing.T) {
+	t.Parallel()
+	item, _ := steerItem(t, steerInput, true, nil)
+	item.SetStatus(ToolStatusWaitingForRestart)
+
+	lines := renderLines(item, 120)
+
+	require.Contains(t, lines[0], "waiting for restart")
+	require.True(t, strings.HasPrefix(lines[1], "not sent yet · "), lines[1])
+}
+
+func TestAResumedSteersLeadLineIsCutAtTheWidth(t *testing.T) {
+	t.Parallel()
+	item, _ := steerItem(t, steerInput, true, &message.ToolResult{ToolCallID: "c1", Content: "Started", Metadata: backgroundMet})
+	item.SetBackgroundChild(false, session.SubagentCallInterrupted, time.Now())
+	item.SetStartedAt(time.Now().Add(-time.Hour))
+	item.SetTokens(1_234_567)
+	item.SetCost(12.5)
+
+	lines := strings.Split(item.Render(40), "\n")
+
+	require.Len(t, lines, 3)
+	require.Equal(t, 40, ansi.StringWidth(lines[2]))
+	require.True(t, strings.HasSuffix(ansi.Strip(lines[2]), "…"), lines[2])
+}
+
+func TestTheLeadRowLeavesOutAHandleItsNameAlreadyIs(t *testing.T) {
+	t.Parallel()
+	item, sty := steerItem(t, `{"resume":"tidy","prompt":"go"}`, true, &message.ToolResult{ToolCallID: "c1", Metadata: queuedMeta})
+
+	text := detailText(BuildToolDetailItems(sty, item, nil), 200)
+
+	require.Equal(t, "tidy  → open", text[len(text)-1])
 }

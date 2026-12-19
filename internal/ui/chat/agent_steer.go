@@ -99,15 +99,14 @@ func (a *AgentToolMessageItem) steerTargetName() string {
 	if !a.lead {
 		return agentDisplayName(taskAgentType(params), oneLineSpace.Replace(params.Description), "")
 	}
-	var started struct {
-		Command string `json:"command"`
-	}
-	_ = json.Unmarshal([]byte(a.toolCall.Input), &started)
-	name := leadTitle(params)
-	if started.Command != "" {
-		name += " /" + started.Command
-	}
-	return name
+	return leadTitle(params) + leadCommand(a.toolCall.Input)
+}
+
+// steerOpens reports whether the item is a steer with a drill-in: one
+// that was sent, since a drill-in shows what it was when opened.
+func (a *AgentToolMessageItem) steerOpens() bool {
+	kind := a.steerKind()
+	return kind != notSteer && kind != steerSending
 }
 
 // steerTitle is a steer's header: "Steer → " and its target.
@@ -135,18 +134,23 @@ func (a *AgentToolMessageItem) SteerTarget() string {
 	return ""
 }
 
-// SetTargetState records the steered subagent's state as its drill-in
-// shows it, such as "working" or "needs you".
+// SetTargetState records the steered subagent's state for the drill-in
+// about to open, such as "working" or "needs you", or "" when it isn't
+// known. The chat row never shows it: the row follows the call's
+// background row, which stays live.
 func (a *AgentToolMessageItem) SetTargetState(state string) {
 	a.targetState = state
 }
 
-// targetStateWord is the steered subagent's state: the one recorded for
-// the drill-in, else what its background row says, else "".
-func (a *AgentToolMessageItem) targetStateWord() string {
-	if a.targetState != "" {
-		return a.targetState
-	}
+// drillInStateWord is the steered subagent's state for its drill-in: the
+// one recorded when it opened, else what the call's background row says.
+func (a *AgentToolMessageItem) drillInStateWord() string {
+	return cmp.Or(a.targetState, a.rowStateWord())
+}
+
+// rowStateWord is the steered subagent's state as the call's background
+// row says, or "" without one.
+func (a *AgentToolMessageItem) rowStateWord() string {
 	if !a.backgroundCall() {
 		return ""
 	}
@@ -179,7 +183,11 @@ func (a *AgentToolMessageItem) renderSteer(sty *styles.Styles, kind steerKind, w
 		return header
 	}
 	sep := sty.Tool.StatsSep.Render(" · ")
-	delivery := sty.Tool.StatsLine.Render(steerDelivery[kind].word)
+	word := steerDelivery[kind].word
+	if opts.Status == ToolStatusWaitingForRestart {
+		word = "not sent yet"
+	}
+	delivery := sty.Tool.StatsLine.Render(word)
 	detail := oneLineSpace.Replace(a.taskParams().Prompt)
 	if kind == steerRefused {
 		detail = firstLine(a.result.Content)
@@ -189,10 +197,10 @@ func (a *AgentToolMessageItem) renderSteer(sty *styles.Styles, kind steerKind, w
 		line += sep + sty.Tool.ParamMain.Render(detail)
 	}
 	lines := []string{header, ansi.Truncate(line, width, "…")}
-	if state := a.targetStateWord(); kind == steerResumed && state != "" {
+	if state := a.rowStateWord(); kind == steerResumed && state != "" {
 		stats := formatStatsLine(sty, a.turns, a.toolCalls, a.tokens, a.cost, a.elapsed(), width)
 		label := sty.Tool.StatsLine.Render(a.targetNoun() + " " + state)
-		lines = append(lines, "  "+label+sep+strings.TrimPrefix(stats, "  "))
+		lines = append(lines, ansi.Truncate("  "+label+sep+strings.TrimPrefix(stats, "  "), width, "…"))
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, lines...)
 }
@@ -250,7 +258,7 @@ func buildSteerDetailItems(sty *styles.Styles, steer *AgentToolMessageItem, kind
 	if target := steer.SteerTarget(); target != "" {
 		return append(items, &steerTargetItem{
 			Versioned: list.NewVersioned(), toolFile: file, sty: sty,
-			id: id, sessionID: target, name: steer.steerTargetName(), state: steer.targetStateWord(),
+			id: id, sessionID: target, name: steer.steerTargetName(), handle: steer.taskParams().Resume, state: steer.drillInStateWord(),
 		})
 	}
 	hint := "Its session isn't recorded on this call."
@@ -269,8 +277,11 @@ type steerTargetItem struct {
 	id        string
 	sessionID string
 	name      string
-	state     string
-	focused   bool
+	// handle is the subagent_id the call resumed, shown when the name
+	// isn't it, since a call can name a lead differently each time.
+	handle  string
+	state   string
+	focused bool
 }
 
 var (
@@ -293,6 +304,9 @@ func (s *steerTargetItem) RawRender(width int) string { return s.Render(width) }
 func (s *steerTargetItem) Render(width int) string {
 	return renderDetailPrefixed(s.sty, s.focused, width, func(inner int) string {
 		line := "  " + s.sty.Tool.NameNormal.Render(s.name)
+		if s.handle != "" && s.handle != s.name {
+			line += " " + s.sty.Tool.ParamMain.Render("("+s.handle+")")
+		}
 		if s.state != "" {
 			line += s.sty.Tool.StatsSep.Render(" · ") + s.sty.Tool.StatsLine.Render(s.state)
 		}

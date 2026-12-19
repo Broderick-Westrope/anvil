@@ -40,6 +40,7 @@ type leadsWorkspace interface {
 	ChiefLeads(ctx context.Context, chiefSessionID string) ([]workspace.ChiefLead, error)
 	MarkLeadViewed(ctx context.Context, sessionID string) error
 	AgentIsSessionBusy(sessionID string) bool
+	AgentSubagentRunning(childSessionID string) bool
 }
 
 // leadsFeature is a chief window's view of its leads: the header chips,
@@ -186,14 +187,25 @@ func (f *leadsFeature) view(sessionID string) (leadView, bool) {
 }
 
 // showSteerTarget records, on a steer about to open its drill-in, the
-// state of the lead it steered, as the Leads panel shows it.
+// state of the subagent it steered: a lead's as the Leads panel shows it,
+// else whether it runs, or nothing when the steer doesn't name it. It
+// runs in any window, since a lead's own steers steer other subagents.
 func (f *leadsFeature) showSteerTarget(drill util.ToolDrillInMsg) {
 	item, ok := drill.ToolItem.(*chat.AgentToolMessageItem)
 	if !ok {
 		return
 	}
-	if view, ok := f.view(item.SteerTarget()); ok {
+	target := item.SteerTarget()
+	view, isLead := f.view(target)
+	switch {
+	case target == "":
+		item.SetTargetState("")
+	case isLead:
 		item.SetTargetState(view.state.String())
+	case f.ws.AgentSubagentRunning(target):
+		item.SetTargetState("working")
+	default:
+		item.SetTargetState("stopped")
 	}
 }
 

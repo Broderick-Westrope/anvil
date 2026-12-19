@@ -26,6 +26,7 @@ const (
 	ToolPending string = "●"
 	ToolSuccess string = "✓"
 	ToolError   string = "×"
+	ToolSteer   string = "↪"
 
 	RadioOn  string = "◉"
 	RadioOff string = "○"
