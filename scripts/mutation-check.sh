@@ -62,7 +62,7 @@ fi
 
 disagreements=$(jq -r '.disagreements[]?' "$report")
 survivors=$(jq -r '
-    .mutants[]
+    .mutants[]?
     | select(.status == "LIVED" or .status == "NOT COVERED" or .status == "FLAKY")
     | [.file, .line, .column, .status, .type, .id, (.reason // ""), (.gap // ""), (.hint // "")] | join("\u001f")
 ' "$report")
@@ -74,7 +74,13 @@ if [ -n "$disagreements" ]; then
 fi
 
 if [ -z "$survivors" ] && [ -z "$disagreements" ]; then
-    echo "Every mutant on changed lines was killed."
+    # A change with no mutable operators (a comment, a rename) reports its
+    # mutants as null rather than an empty list.
+    if [ "$(jq '.mutants | length' "$report")" -eq 0 ]; then
+        echo "The changed lines have no mutants."
+    else
+        echo "Every mutant on changed lines was killed."
+    fi
     exit 0
 fi
 
