@@ -199,7 +199,8 @@ impl Read for Body {
                         self.reader.read_line(&mut size)?;
                     }
                     let hex = size.trim().split(';').next().unwrap_or_default();
-                    let parsed = u64::from_str_radix(hex, 16).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, format!("bad chunk size {size:?}")))?;
+                    let parsed = u64::from_str_radix(hex, 16)
+                        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, format!("bad chunk size {size:?}")))?;
                     if parsed == 0 {
                         *done = true;
                         return Ok(0);
@@ -494,7 +495,9 @@ mod tests {
             sse("lead.changed", "e1.6", r#"{"session_id":"l1","handle":"one","display_state":"working"}"#),
         ]
         .concat();
-        let second = [sse("resumed", "e1.6", "null"), sse("head", "e1.6", "null"), sse("lead_question.changed", "e1.7", r#"{"question_id":3}"#)].concat();
+        let second =
+            [sse("resumed", "e1.6", "null"), sse("head", "e1.6", "null"), sse("lead_question.changed", "e1.7", r#"{"question_id":3}"#)]
+                .concat();
         let (_dir, socket, requests) =
             fake_server(vec![info_response(), events_response(&first), info_response(), events_response(&second)]);
 
@@ -527,8 +530,7 @@ mod tests {
     #[test]
     fn follow_refuses_another_protocol() {
         let body = r#"{"protocol":2}"#;
-        let (_dir, socket, _requests) =
-            fake_server(vec![format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len())]);
+        let (_dir, socket, _requests) = fake_server(vec![format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len())]);
         let stop = AtomicBool::new(false);
         let mut got = None;
         follow(&Client::new(&socket, "gui-test"), &stop, &mut |msg| {
