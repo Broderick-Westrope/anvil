@@ -125,3 +125,36 @@ func TestAdoptRefusesAClosedDescriptor(t *testing.T) {
 	_, err = lock.Adopt(fd, path)
 	require.Error(t, err)
 }
+
+func TestAdoptTakesOverAPassedLock(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "a.lock")
+	passed, err := lock.TryHold(path)
+	require.NoError(t, err)
+	fd, err := passed.Pass()
+	require.NoError(t, err)
+
+	held, err := lock.Adopt(fd, path)
+	require.NoError(t, err)
+	_, err = lock.TryFile(path)
+	require.ErrorIs(t, err, lock.ErrContended)
+
+	held.Release()
+	release, err := lock.TryFile(path)
+	require.NoError(t, err)
+	release()
+}
+
+func TestAdoptRefusesADescriptorWithoutTheLock(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "a.lock")
+	held, err := lock.TryHold(path)
+	require.NoError(t, err)
+	t.Cleanup(held.Release)
+	other, err := os.Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = other.Close() })
+
+	_, err = lock.Adopt(other.Fd(), path)
+	require.ErrorIs(t, err, lock.ErrContended)
+}
