@@ -1,0 +1,432 @@
+package model
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/csync"
+	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/ui/attachments"
+	"github.com/Broderick-Westrope/anvil/internal/ui/chat"
+	"github.com/Broderick-Westrope/anvil/internal/ui/common"
+	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/stretchr/testify/require"
+)
+
+// foldFixture builds chat items for fold tests, one second apart.
+type foldFixture struct {
+	com *common.Common
+	cfg *config.Config
+	now int64
+}
+
+func newFoldFixture() *foldFixture {
+	return &foldFixture{
+		com: common.DefaultCommon(nil),
+		cfg: &config.Config{Providers: csync.NewMap[string, config.ProviderConfig]()},
+		now: 2_000_000,
+	}
+}
+
+func (f *foldFixture) tick() int64 {
+	f.now++
+	return f.now
+}
+
+func (f *foldFixture) user(id, text string) chat.MessageItem {
+	msg := &message.Message{ID: id, Role: message.User, CreatedAt: f.tick(), Parts: []message.ContentPart{message.TextContent{Text: text}}}
+	return chat.NewUserMessageItem(f.com.Styles, msg, attachments.NewRenderer(f.com.Styles.Attachments))
+}
+
+func (f *foldFixture) notice(id string) chat.MessageItem {
+	msg := &message.Message{ID: id, Role: message.User, MessageType: message.MessageTypeJobEvent, CreatedAt: f.tick(), Parts: []message.ContentPart{message.TextContent{Text: "- Job 019 printed a line matching your watch (ready): up"}}}
+	return chat.NewJobEventMessageItem(f.com.Styles, msg)
+}
+
+func (f *foldFixture) msg(id, text string, reason message.FinishReason) *message.Message {
+	msg := &message.Message{ID: id, Role: message.Assistant, CreatedAt: f.tick(), Parts: []message.ContentPart{message.TextContent{Text: text}}}
+	if reason != "" {
+		msg.Parts = append(msg.Parts, message.Finish{Reason: reason, Time: f.tick()})
+	}
+	return msg
+}
+
+func (f *foldFixture) assistant(id, text string, reason message.FinishReason) chat.MessageItem {
+	return chat.NewAssistantMessageItem(f.com.Styles, f.msg(id, text, reason))
+}
+
+// tool is a finished bash call printing out, failed when failed.
+func (f *foldFixture) tool(id, out string, failed bool) chat.MessageItem {
+	call := message.ToolCall{ID: id, Name: "bash", Input: `{"command":"echo ` + id + `"}`, Finished: true}
+	result := &message.ToolResult{ToolCallID: id, Content: out, IsError: failed, FinishedAt: f.tick() * 1000}
+	return chat.NewToolMessageItem(f.com.Styles, "msg-"+id, call, result, false, chat.ToolItemOptions{})
+}
+
+func (f *foldFixture) info(msg *message.Message) chat.MessageItem {
+	return chat.NewAssistantInfoItem(f.com.Styles, msg, f.cfg, time.Unix(msg.CreatedAt-3, 0))
+}
+
+// finishedTurn is a user message, two tool calls, a reply and its footer.
+func (f *foldFixture) finishedTurn(prefix string) []chat.MessageItem {
+	reply := f.msg(prefix+"a", "The answer for "+prefix+".", message.FinishReasonEndTurn)
+	return []chat.MessageItem{
+		f.user(prefix+"u", "Question "+prefix),
+		f.tool(prefix+"t1", "out-"+prefix+"1", false),
+		f.tool(prefix+"t2", "out-"+prefix+"2", false),
+		chat.NewAssistantMessageItem(f.com.Styles, reply),
+		f.info(reply),
+	}
+}
+
+// listIDs is the IDs of the items the list shows.
+func listIDs(c *Chat) []string {
+	var ids []string
+	for i := range c.list.Len() {
+		ids = append(ids, c.list.ItemAt(i).(chat.MessageItem).ID())
+	}
+	return ids
+}
+
+// summaryAt is the summary line at list index i.
+func summaryAt(t *testing.T, c *Chat, i int) *chat.TurnSummaryItem {
+	t.Helper()
+	s, ok := c.list.ItemAt(i).(*chat.TurnSummaryItem)
+	require.True(t, ok, "item %d is a summary line", i)
+	return s
+}
+
+func newFoldChat(f *foldFixture, width, height int, items ...chat.MessageItem) *Chat {
+	c := NewChat(f.com)
+	c.SetSize(width, height)
+	c.SetMessages(items...)
+	return c
+}
+
+func TestChatFoldsAFinishedTurn(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, f.finishedTurn("x")...)
+
+	require.Equal(t, []string{"xu", "xa", "xu:turn-summary"}, listIDs(c), "the message, the reply and one line")
+	line := ansi.Strip(summaryAt(t, c, 2).Render(100))
+	require.Contains(t, line, "2 tools")
+	require.Contains(t, line, "via", "the footer shares the line")
+	require.Equal(t, 5, c.Len(), "folded items are kept")
+	require.NotNil(t, c.MessageItem("xt1"), "folded items are found by ID")
+	require.NotNil(t, c.MessageItem(chat.AssistantInfoID("xa")))
+
+	tool := c.MessageItem("xt2").(chat.ToolMessageItem)
+	tool.SetResult(&message.ToolResult{ToolCallID: "xt2", Content: "redone", IsError: true})
+	require.Contains(t, ansi.Strip(summaryAt(t, c, 2).Render(100)), "1 failed", "a folded item's result still counts")
+}
+
+func TestChatTogglesATurn(t *testing.T) {
+	t.Parallel()
+
+	expanded := []string{"xu", "xt1", "xt2", "xa", "xu:turn-summary"}
+	folded := []string{"xu", "xa", "xu:turn-summary"}
+	tests := map[string]func(u *UI){
+		"space": func(u *UI) { u.handleKeyPressMsg(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}) },
+		"enter": func(u *UI) { u.handleKeyPressMsg(tea.KeyPressMsg{Code: tea.KeyEnter}) },
+		"click": func(u *UI) {
+			u.chat.pendingClickID++
+			handled, _ := u.chat.HandleDelayedClick(DelayedClickMsg{ClickID: u.chat.pendingClickID})
+			require.True(t, handled)
+		},
+	}
+	for name, toggle := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFoldFixture()
+			u := newTestUI()
+			u.chat = newFoldChat(f, 100, 40, f.finishedTurn("x")...)
+			u.focus = uiFocusMain
+			u.dialog = dialog.NewOverlay()
+			u.keyMap = DefaultKeyMap()
+			u.chat.Focus()
+			u.chat.SelectLast()
+			require.IsType(t, &chat.TurnSummaryItem{}, u.chat.SelectedItem())
+
+			toggle(u)
+			require.Equal(t, expanded, listIDs(u.chat), "the actions show in place, above the reply")
+			require.Contains(t, ansi.Strip(summaryAt(t, u.chat, 4).Render(100)), chat.TurnExpandedIcon)
+
+			toggle(u)
+			require.Equal(t, folded, listIDs(u.chat))
+		})
+	}
+}
+
+// tallTurns is two finished turns with tall tool output, so the chat
+// scrolls.
+func tallTurns(f *foldFixture) []chat.MessageItem {
+	items := f.finishedTurn("a")
+	items[1] = f.tool("at1", strings.Repeat("line\n", 8), false)
+	items = append(items, f.finishedTurn("b")...)
+	return append(items, f.finishedTurn("c")...)
+}
+
+func TestChatToggleKeepsTheSummaryOnItsRow(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 12, tallTurns(f)...)
+	c.SetFollow(false)
+	c.ScrollToTop()
+	c.Focus()
+	c.SetSelected(4)
+	s, ok := c.SelectedItem().(*chat.TurnSummaryItem)
+	require.True(t, ok, "the footer selects its summary line")
+	require.Equal(t, "au", s.Key())
+	row := c.list.ItemRow(c.indexInList(s))
+
+	c.ToggleExpandedSelectedItem()
+	require.True(t, s.Expanded())
+	require.Equal(t, row, c.list.ItemRow(c.indexInList(s)), "expanding keeps the line's row")
+	idx, line := c.list.ScrollPosition()
+	require.Positive(t, idx+line, "the view moved down to keep the line still")
+
+	c.ToggleExpandedSelectedItem()
+	require.False(t, s.Expanded())
+	require.Equal(t, row, c.list.ItemRow(c.indexInList(s)), "collapsing keeps it too")
+	require.Same(t, s, c.SelectedItem())
+}
+
+func TestChatExpandUnderATallReplyShowsTheFold(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	reply := f.msg("xa", strings.Repeat("Long answer paragraph.\n\n", 20), message.FinishReasonEndTurn)
+	c := newFoldChat(f, 100, 8,
+		f.user("xu", "Q"), f.tool("xt1", "one", false), f.tool("xt2", "two", false),
+		chat.NewAssistantMessageItem(f.com.Styles, reply), f.info(reply),
+	)
+	c.SetFollow(false)
+	c.Focus()
+	c.SelectLast()
+	s := c.SelectedItem().(*chat.TurnSummaryItem)
+	require.Positive(t, c.list.ItemRow(c.indexInList(s)), "precondition: the line is on screen")
+
+	c.ToggleExpandedSelectedItem()
+
+	idx, line := c.list.ScrollPosition()
+	require.Equal(t, "xt1", c.list.ItemAt(idx).(chat.MessageItem).ID(), "the first folded item is at the top")
+	require.Zero(t, line)
+}
+
+func TestChatFollowingKeepsFollowingOnToggle(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 12, tallTurns(f)...)
+	c.Focus()
+	c.SelectLast()
+	require.True(t, c.Follow())
+
+	c.ToggleExpandedSelectedItem()
+
+	require.True(t, c.Follow())
+	require.True(t, c.AtBottom())
+}
+
+func TestChatStreamingFoldsWhenTextStarts(t *testing.T) {
+	t.Parallel()
+
+	m := newSplitTestUI()
+	m.chat.SetSize(100, 40)
+	m.appendSessionMessage(message.Message{ID: "u", Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "Go"}}})
+	step1 := message.Message{ID: "s1", Role: message.Assistant, Parts: []message.ContentPart{
+		message.ToolCall{ID: "t1", Name: "bash", Input: `{"command":"ls"}`, Finished: true},
+		message.Finish{Reason: message.FinishReasonToolUse},
+	}}
+	m.appendSessionMessage(step1)
+	m.updateSessionMessage(step1)
+	require.Equal(t, []string{"u", "t1"}, listIDs(m.chat), "rows stream until text starts")
+
+	step2 := message.Message{ID: "s2", Role: message.Assistant, Parts: []message.ContentPart{message.TextContent{Text: ""}}}
+	m.appendSessionMessage(step2)
+	step2.Parts = []message.ContentPart{
+		message.TextContent{Text: "Found it, checking"},
+		message.ToolCall{ID: "t2", Name: "bash", Input: `{"command":"cat"}`},
+	}
+	m.updateSessionMessage(step2)
+
+	require.Equal(t, []string{"u", "s2", "u:turn-summary", "t2"}, listIDs(m.chat), "earlier rows fold; the step's own call shows below")
+}
+
+func TestChatKeepsTrailingRowsVisible(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40,
+		f.user("u", "Q"), f.tool("t1", "ok", false),
+		f.assistant("a", "Trying the fix", message.FinishReasonToolUse), f.tool("t2", "boom", true),
+	)
+
+	require.Equal(t, []string{"u", "a", "u:turn-summary", "t2"}, listIDs(c), "the failure after the text stays visible")
+}
+
+func TestChatNoticeMidRunFoldsIntoOneSummary(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40,
+		f.user("u", "Q"), f.notice("n0"), f.tool("t1", "ok", false), f.notice("n1"),
+		f.tool("t2", "ok", false), f.assistant("a", "Done", message.FinishReasonEndTurn),
+	)
+
+	require.Equal(t, []string{"u", "a", "u:turn-summary"}, listIDs(c))
+}
+
+func TestChatScrolledUpReaderKeepsRowsUntilFollowing(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 10, f.user("u", "Q"), f.tool("t1", "ok", false), f.tool("t2", "ok", false))
+	c.SetFollow(false)
+	c.ScrollToTop()
+	require.Contains(t, listIDs(c), "t1")
+
+	c.AppendMessages(f.assistant("a", "Now the answer", ""))
+
+	require.Equal(t, []string{"u", "t1", "t2", "a", "u:turn-summary"}, listIDs(c), "rows on screen stay while reading")
+	require.True(t, summaryAt(t, c, 4).Expanded())
+
+	c.ScrollToBottom()
+
+	require.Equal(t, []string{"u", "a", "u:turn-summary"}, listIDs(c), "following again folds the turn")
+}
+
+func TestChatFoldAboveTheViewKeepsTopAndSelection(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	items := []chat.MessageItem{f.user("u", "Q")}
+	for _, id := range []string{"t1", "t2", "t3", "t4"} {
+		items = append(items, f.tool(id, strings.Repeat("x\n", 4), false))
+	}
+	items = append(items,
+		f.assistant("a1", "Midway", message.FinishReasonToolUse), f.tool("t5", "ok", false),
+		f.assistant("a2", "", ""),
+	)
+	c := newFoldChat(f, 100, 6, items...)
+	c.SetFollow(false)
+	c.Focus()
+	c.SetSelected(0)
+	require.Contains(t, listIDs(c), "t5", "precondition: a1 is the reply")
+
+	// The new text streams in taller than the view, with the reader in
+	// it, before the fold catches up.
+	a2 := c.MessageItem("a2").(*chat.AssistantMessageItem)
+	a2.SetMessage(f.msg("a2", strings.Repeat("Final words.\n\n", 10), ""))
+	c.list.SetScrollPosition(c.indexInList(a2), 2)
+	top, line := c.list.ScrollPosition()
+	topItem := c.list.ItemAt(top)
+	selected := c.SelectedItem()
+	require.False(t, c.list.SelectedItemInView(), "precondition: the selection is above the view")
+
+	c.Refold()
+
+	require.NotContains(t, listIDs(c), "a1", "the fold grew to the new text")
+	require.NotContains(t, listIDs(c), "t5")
+	newTop, newLine := c.list.ScrollPosition()
+	require.Same(t, topItem, c.list.ItemAt(newTop), "the top row is unchanged")
+	require.Equal(t, line, newLine)
+	require.Same(t, selected, c.SelectedItem(), "so is the selection")
+}
+
+func TestChatKeepsAFooterForAnotherMessage(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	halted := f.msg("h", "", message.FinishReasonEndTurn)
+	c := newFoldChat(f, 100, 40,
+		f.user("u", "Q"), f.tool("t1", "ok", false),
+		f.assistant("a", "Next", message.FinishReasonToolUse), f.tool("t2", "denied", true), f.info(halted),
+	)
+
+	require.Equal(t, []string{"u", "a", "u:turn-summary", "t2", chat.AssistantInfoID("h")}, listIDs(c))
+	line := ansi.Strip(summaryAt(t, c, 2).Render(100))
+	require.NotContains(t, line, "via", "the footer stays on its own line")
+}
+
+func TestChatExpandActionsShowsEverything(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, f.finishedTurn("x")...)
+
+	c.SetExpandActions(true)
+	require.Equal(t, []string{"xu", "xt1", "xt2", "xa", chat.AssistantInfoID("xa")}, listIDs(c))
+
+	c.SetExpandActions(false)
+	require.Equal(t, []string{"xu", "xa", "xu:turn-summary"}, listIDs(c))
+}
+
+func TestChatCopyAcrossAFoldCopiesOnlyVisibleText(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, f.finishedTurn("x")...)
+	c.mouseDownItem, c.mouseDownX, c.mouseDownY = 0, 0, 0
+	c.mouseDragItem, c.mouseDragX, c.mouseDragY = c.list.Len()-1, 200, 0
+
+	c.list.Render()
+	got := c.HighlightContent()
+
+	require.Contains(t, got, "Question x")
+	require.Contains(t, got, "The answer for x.")
+	require.NotContains(t, got, "out-x1", "folded output isn't copied")
+}
+
+func TestChatSelectingAFoldedItemOpensItsTurn(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, f.finishedTurn("x")...)
+	c.Focus()
+
+	c.SetSelected(1)
+
+	require.Equal(t, "xt1", c.SelectedItem().(chat.MessageItem).ID())
+	require.Contains(t, listIDs(c), "xt1")
+
+	c.ScrollToBottom()
+	require.NotContains(t, listIDs(c), "xt1", "it folds again once following")
+}
+
+func TestChatRemovingAFoldedItemRefolds(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, f.finishedTurn("x")...)
+
+	c.RemoveMessage("xt1")
+
+	require.Nil(t, c.MessageItem("xt1"))
+	require.Contains(t, ansi.Strip(summaryAt(t, c, 2).Render(100)), "1 tool")
+	requireIndexed(t, c)
+}
+
+func TestChatSummaryCountsABackgroundTaskThatEndsLater(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	call := message.ToolCall{ID: "task1", Name: "task", Input: `{"subagent_type":"fixer","description":"Fix","run_in_background":true}`, Finished: true}
+	task := chat.NewAgentToolMessageItem(f.com.Styles, call, &message.ToolResult{ToolCallID: "task1", Content: "Started in the background"}, false)
+	task.SetBackgroundChild(true, session.SubagentCallRunning, time.Time{})
+	c := newFoldChat(f, 100, 40, f.user("u", "Q"), task, f.assistant("a", "Started it", message.FinishReasonEndTurn))
+	s := summaryAt(t, c, 2)
+	c.list.Render()
+	require.NotContains(t, ansi.Strip(s.Render(100)), "failed")
+
+	task.SetBackgroundChild(false, session.SubagentCallFailed, time.Unix(f.tick(), 0))
+
+	require.Contains(t, ansi.Strip(c.list.Render()), "1 agent · 1 failed", "the line re-renders without a refold")
+}
