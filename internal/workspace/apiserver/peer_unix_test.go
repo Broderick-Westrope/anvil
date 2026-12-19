@@ -3,6 +3,7 @@
 package apiserver_test
 
 import (
+	"context"
 	"io"
 	"os"
 	"os/exec"
@@ -33,7 +34,7 @@ const (
 // re-runs of this binary, and reports whether it did.
 func runPeerStage() bool {
 	if editor := os.Getenv(orphanEnv); editor != "" {
-		cmd := exec.Command(editor)
+		cmd := exec.CommandContext(context.Background(), editor)
 		cmd.Env = append(withoutEnv(orphanEnv), editorEnv+"="+strconv.Itoa(os.Getpid()))
 		cmd.Stdout = os.Stdout
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -51,7 +52,7 @@ func runPeerStage() bool {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		cmd := exec.Command(os.Args[0])
+		cmd := exec.CommandContext(context.Background(), os.Args[0])
 		cmd.Env = withoutEnv(editorEnv)
 		cmd.Stdout = os.Stdout
 		if err := cmd.Run(); err != nil {
