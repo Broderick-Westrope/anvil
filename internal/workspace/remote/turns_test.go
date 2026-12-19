@@ -308,3 +308,21 @@ func TestAHostRemembersTheLast64TurnsThatFinishedBeforeAnyoneWaited(t *testing.T
 	require.False(t, remote.SawTurnFinished(w, "t0"), "the oldest is forgotten")
 	require.True(t, remote.SawTurnFinished(w, "t1"))
 }
+
+func TestASnapshotOfSomeScopesLeavesRunsWaiting(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.info.Epoch = "e1"
+	w := attach(t, f)
+	stream(t, w)
+	done := startRun(t, f, w, "t1")
+
+	f.publish(t, "", api.EventSnapshot, api.Snapshot{Scopes: map[string]api.ScopeSnapshot{
+		api.ScopeGlobal: {Info: &api.Info{Protocol: api.Protocol, Epoch: "e1"}},
+	}})
+	settle(t, w)
+
+	require.True(t, remote.Waiting(w, "t1"), "a snapshot without every session can't say the turn ended")
+	finishTurn(t, f, "t1")
+	require.NoError(t, runResult(t, done))
+}
