@@ -129,7 +129,6 @@ fn change_glyph(look: ChangeLook, p: &Palette) -> (&'static Icon, Color) {
 fn row_glyph(item: &Item, p: &Palette) -> (&'static Icon, Color) {
     match item.kind {
         Kind::Question => (&theme::HELP, p.accent),
-        Kind::WaitingOnLead => (&theme::DASH, p.ink4),
         Kind::Permission => (&theme::SHIELD, p.accent),
         Kind::Failed => (&theme::X_CIRCLE, p.accent),
         Kind::Review => change_glyph(item.look, p),
@@ -145,7 +144,7 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
     let selected = s.selected.as_ref() == Some(&item.target);
     let target = item.target.clone();
     let need = needs_you(item.kind);
-    let compact = matches!(item.kind, Kind::Working | Kind::Idle | Kind::Stopped | Kind::WaitingOnLead);
+    let compact = matches!(item.kind, Kind::Working | Kind::Idle | Kind::Stopped);
     let (glyph, tint) = row_glyph(item, p);
     let lit = if need { p.accent } else { p.ink };
     let age = model::age(s.now, item.since);
@@ -171,7 +170,7 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
     let glyph = row().w(20.0).justify_center().child(icon(glyph, 16.0).color(tint).group_color(lit));
 
     if compact {
-        let status = if item.kind == Kind::WaitingOnLead { "asked" } else { item.status.as_str() };
+        let status = item.status.as_str();
         let line = if status.is_empty() { item.text.clone() } else { format!("{status} {}", item.text) };
         let spans = if status.is_empty() { Vec::new() } else { vec![Span::new(0, status.len()).color(p.ink4)] };
         let handle_ink = if item.kind == Kind::Stopped { p.ink3 } else { p.ink2 };

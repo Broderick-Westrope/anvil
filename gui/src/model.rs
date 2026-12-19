@@ -352,7 +352,6 @@ pub enum Kind {
     Permission,
     Failed,
     Review,
-    WaitingOnLead,
     Working,
     Idle,
     Stopped,
@@ -361,7 +360,6 @@ pub enum Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GroupKind {
     NeedsYou,
-    WaitingOnLead,
     ToReview,
     Working,
     Stopped,
@@ -371,7 +369,6 @@ impl GroupKind {
     pub fn title(self) -> &'static str {
         match self {
             GroupKind::NeedsYou => "Needs you",
-            GroupKind::WaitingOnLead => "Waiting on lead",
             GroupKind::ToReview => "To review",
             GroupKind::Working => "Working",
             GroupKind::Stopped => "Stopped",
@@ -455,28 +452,9 @@ fn question_handle(model: &Model, q: &Question) -> String {
     handle(&q.handle, model.lead(&q.lead_id).map_or(q.lead_id.as_str(), |l| l.handle.as_str()))
 }
 
-/// Questions Brodie answered that their lead hasn't read yet, the mock's "Waiting on lead".
-/// Kept in one place: whether the group stays is an open question.
-fn waiting_on_lead(model: &Model) -> Vec<(String, Item)> {
-    model
-        .questions()
-        .filter(|q| (q.state == "open" || q.state == "proposed") && q.answer_sent_at > 0)
-        .map(|q| {
-            let item = Item::new(
-                Target::Question(q.question_id),
-                Kind::WaitingOnLead,
-                question_handle(model, q),
-                first_line(&q.body),
-                q.created_at,
-            );
-            (q.lead_id.clone(), item)
-        })
-        .collect()
-}
-
 /// The attention queue, in the mock's sections: open and proposed questions, pending
-/// permissions and failed leads need Brodie; answered questions wait on their lead; done leads
-/// wait for review; working and idle leads, then stopped ones, show last. A lead shows once:
+/// permissions and failed leads need Brodie (an answered question leaves, and its lead shows as
+/// any other); done leads wait for review; working and idle leads, then stopped ones, show last. A lead shows once:
 /// while it has a question or permission in the queue, that row stands for it. Oldest first
 /// (working leads by when they started). Needs you is always there, even empty. Rows in
 /// `hidden` (sends held or in flight) are left out.
@@ -497,10 +475,8 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
         item.command = first_line(&p.input);
         asks.push((lead.map(|l| l.session_id.clone()).unwrap_or_default(), item));
     }
-    let mut waiting = waiting_on_lead(model);
     asks.retain(|(_, item)| !hidden.contains(&item.target));
-    waiting.retain(|(_, item)| !hidden.contains(&item.target));
-    let busy: BTreeSet<String> = asks.iter().chain(&waiting).map(|(lead, _)| lead.clone()).filter(|id| !id.is_empty()).collect();
+    let busy: BTreeSet<String> = asks.iter().map(|(lead, _)| lead.clone()).filter(|id| !id.is_empty()).collect();
 
     let mut needs: Vec<Item> = asks.into_iter().map(|(_, item)| item).collect();
     let mut review = Vec::new();
@@ -544,13 +520,9 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
     }
 
     let mut groups = Vec::new();
-    for (kind, mut items) in [
-        (GroupKind::NeedsYou, needs),
-        (GroupKind::WaitingOnLead, waiting.into_iter().map(|(_, item)| item).collect()),
-        (GroupKind::ToReview, review),
-        (GroupKind::Working, working),
-        (GroupKind::Stopped, stopped),
-    ] {
+    for (kind, mut items) in
+        [(GroupKind::NeedsYou, needs), (GroupKind::ToReview, review), (GroupKind::Working, working), (GroupKind::Stopped, stopped)]
+    {
         items.retain(|item| !hidden.contains(&item.target));
         if items.is_empty() && kind != GroupKind::NeedsYou {
             continue;
@@ -805,14 +777,20 @@ mod tests {
                         (Kind::Failed, "@broke".into())
                     ]
                 ),
-                (GroupKind::WaitingOnLead, vec![(Kind::WaitingOnLead, "@asker".into())]),
                 (GroupKind::ToReview, vec![(Kind::Review, "@finished".into())]),
                 (GroupKind::Working, vec![(Kind::Idle, "@quiet".into())]),
                 (GroupKind::Stopped, vec![(Kind::Stopped, "@stopped".into())]),
             ]
         );
         assert_eq!(groups[0].items[1].text, "Cap at 5?");
-        assert_eq!(groups[4].items[0].status, "stopped");
+        assert_eq!(groups[3].items[0].status, "stopped");
+        assert!(!order(&groups).contains(&Target::Question(3)), "an answered question leaves the queue");
+
+        for id in [1, 2] {
+            model.apply_event("chief", question(id, "answered", 0, 1));
+        }
+        let groups = queue(&model, &BTreeSet::new());
+        assert!(groups[2].items.iter().any(|i| i.handle == "@asker" && i.kind == Kind::Working), "its lead shows as working");
     }
 
     #[test]

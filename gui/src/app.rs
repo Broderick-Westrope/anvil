@@ -270,7 +270,7 @@ mod tests {
         ] {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
-        for key in ["row-lead-lead-retry", "row-lead-lead-flaky", "row-lead-lead-triage", "leads", "group-Waiting on lead"] {
+        for key in ["row-lead-lead-retry", "row-lead-lead-flaky", "row-lead-lead-triage", "leads"] {
             assert!(rt.find(key).is_none(), "{key} should not show");
         }
         assert!(rt.find("focus-question").is_some());
