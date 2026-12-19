@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Broderick-Westrope/anvil/internal/hooks"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/restart"
 )
@@ -123,4 +124,36 @@ func TestResumedCallsAllRunInOrderUnlessTheirToolRunsInParallel(t *testing.T) {
 	require.Equal(t, []string{"first", "second"}, order)
 	require.Equal(t, fantasy.ToolResultOutputContentText{Text: "second"}, results[2].Result)
 	require.EqualError(t, results[1].Result.(fantasy.ToolResultOutputContentError).Error, "tool not found: missing")
+}
+
+// A resume writes the result of every call that ran, even when an earlier
+// call is deferred again.
+func TestAResumeWritesTheResultsAfterACallDeferredAgain(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess := newTestSession(t, env)
+	stall := fantasy.NewAgentTool("stall", "Test tool.",
+		func(context.Context, struct{}, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			return fantasy.ToolResponse{}, permission.ErrDeferred
+		})
+	a := turnAgent(env, &recordingModel{}, "system", 100, stall, okTool("work"))
+	assistant, err := env.messages.AppendToLeaf(t.Context(), sess.ID, message.CreateMessageParams{
+		Role: message.Assistant,
+		Parts: []message.ContentPart{
+			message.ToolCall{ID: "first", Name: "stall", Input: "{}", Finished: true},
+			message.ToolCall{ID: "second", Name: "work", Input: "{}", Finished: true},
+		},
+	})
+	require.NoError(t, err)
+	tr := &turn{a: a, call: SessionAgentCall{SessionID: sess.ID}, largeModel: a.largeModel.Get(), leaf: assistant.ID}
+
+	_, _, err = tr.runDeferred(t.Context(), restart.Marker{
+		SessionID: sess.ID, LeafMessageID: assistant.ID, AssistantMessageID: assistant.ID,
+		DeferredCalls: []restart.DeferredCall{
+			{ToolCallID: "first", ToolName: "stall", Input: "{}"},
+			{ToolCallID: "second", ToolName: "work", Input: "{}"},
+		},
+	})
+	require.ErrorIs(t, err, ErrRestarting)
+	require.Equal(t, map[string][]string{"second": {"ok"}}, toolResultContents(t, env, sess.ID))
 }
