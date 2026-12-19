@@ -61,9 +61,11 @@ type KeyMap struct {
 		Copy           key.Binding
 		ClearHighlight key.Binding
 		Expand         key.Binding
-		FocusSidebar   key.Binding
-		FocusChat      key.Binding
-		Branch         key.Binding
+		// ToggleActionDetail shows every turn's actions or folds them.
+		ToggleActionDetail key.Binding
+		FocusSidebar       key.Binding
+		FocusChat          key.Binding
+		Branch             key.Binding
 
 		// OpenDiagram, CopyImage, OpenImage, OpenFile, EditFile and
 		// RevealFile are handled by the selected item itself; the bindings
@@ -339,8 +341,12 @@ func DefaultKeyMap() KeyMap {
 		key.WithHelp("esc", "clear selection"),
 	)
 	km.Chat.Expand = key.NewBinding(
-		key.WithKeys("space"),
-		key.WithHelp("space", "expand/collapse"),
+		key.WithKeys("space", "enter"),
+		key.WithHelp("space/enter", "expand/collapse"),
+	)
+	km.Chat.ToggleActionDetail = key.NewBinding(
+		key.WithKeys("A"),
+		key.WithHelp("A", "toggle action detail"),
 	)
 	km.Chat.FocusSidebar = key.NewBinding(
 		key.WithKeys("L", "shift+right"),
