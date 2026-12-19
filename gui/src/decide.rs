@@ -9,8 +9,11 @@ use crate::app::{Dock, Mode, State};
 use crate::model::{self, Target};
 
 impl State {
-    /// Selects `target` with a fresh dock.
+    /// Selects `target` with a fresh dock; selecting what is already selected keeps its dock.
     pub fn select(&mut self, target: Option<Target>) {
+        if self.selected == target {
+            return;
+        }
         self.selected = target;
         self.dock = Dock::default();
     }

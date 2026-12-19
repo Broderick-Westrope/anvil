@@ -508,6 +508,16 @@ mod tests {
     }
 
     #[test]
+    fn clicking_the_selected_row_keeps_its_draft() {
+        let mut rt = runtime(Some(Target::Question(57)));
+        typed(&mut rt, "a");
+        typed(&mut rt, "Ten minutes.");
+        rt.click("row-question-57");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.dock.answer.text, "Ten minutes.");
+    }
+
+    #[test]
     fn a_draft_survives_esc_and_a() {
         let mut rt = runtime(Some(Target::Question(57)));
         typed(&mut rt, "a");
