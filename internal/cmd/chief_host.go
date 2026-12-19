@@ -116,9 +116,8 @@ func runChiefHostClient(cmd *cobra.Command, f chiefFlags) error {
 	if err != nil {
 		return err
 	}
-	var sessionID string
-	if len(ep.ChiefSessionIDs) > 0 {
-		sessionID = ep.ChiefSessionIDs[0]
+	if len(ep.ChiefSessionIDs) == 0 {
+		return fmt.Errorf("the chief host (pid %d) holds no chief session; stop it with %s", ep.PID, stopChiefHost)
 	}
-	return runAttached(cmd, ep, attachedRun{sessionID: sessionID, dataDir: dataDir, debug: debug, locate: locator.locate})
+	return runAttached(cmd, ep, attachedRun{sessionID: ep.ChiefSessionIDs[0], dataDir: dataDir, debug: debug, locate: locator.locate})
 }

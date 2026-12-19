@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -297,26 +298,42 @@ func TestAnAttachedWindowRefusesToOpenWhatItCantReach(t *testing.T) {
 }
 
 func TestAChiefClientOpensTheChiefSessionItsHostHolds(t *testing.T) {
-	f := branchfixture.New(t)
-	wd, err := os.Getwd()
-	require.NoError(t, err)
-	t.Chdir(wd)
-	socket := hostSocket(t, f)
-	globalData := chiefHostTestData(t, os.Getpid())
-	exe, err := hostExecutable()
-	require.NoError(t, err)
-	readyChiefEndpoint(t, globalData, api.Endpoint{
-		PID: os.Getpid(), Executable: exe, Socket: socket, WorkingDir: f.Config.WorkingDir(), ChiefSessionIDs: []string{"gone-chief"},
-	})
-	cmd := &cobra.Command{Use: "test"}
-	cmd.SetIn(&bytes.Buffer{})
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	cmd.SetContext(ctx)
+	tests := map[string]struct {
+		chiefSessionIDs []string
+		want            string
+	}{
+		"a chief session": {
+			chiefSessionIDs: []string{"gone-chief"},
+			want:            "session not found: gone-chief",
+		},
+		"no chief session": {
+			want: "the chief host (pid " + strconv.Itoa(os.Getpid()) + ") holds no chief session; stop it with anvil hosts stop chief",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := branchfixture.New(t)
+			wd, err := os.Getwd()
+			require.NoError(t, err)
+			t.Chdir(wd)
+			socket := hostSocket(t, f)
+			globalData := chiefHostTestData(t, os.Getpid())
+			exe, err := hostExecutable()
+			require.NoError(t, err)
+			readyChiefEndpoint(t, globalData, api.Endpoint{
+				PID: os.Getpid(), Executable: exe, Socket: socket, WorkingDir: f.Config.WorkingDir(), ChiefSessionIDs: tc.chiefSessionIDs,
+			})
+			cmd := &cobra.Command{Use: "test"}
+			cmd.SetIn(&bytes.Buffer{})
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			cmd.SetContext(ctx)
 
-	err = runChiefHostClient(cmd, chiefFlags{chief: true})
+			err = runChiefHostClient(cmd, chiefFlags{chief: true})
 
-	require.ErrorContains(t, err, "session not found: gone-chief", "the window opens the chief session the host holds")
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
 }
