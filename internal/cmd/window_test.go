@@ -1,0 +1,86 @@
+package cmd
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+type closeRecorder struct {
+	closed []bool
+	err    error
+}
+
+func (r *closeRecorder) Close(clean bool) error {
+	r.closed = append(r.closed, clean)
+	return r.err
+}
+
+func testWindow(tracker recoveryCloser) *window {
+	return &window{termination: &terminationWatch{signals: make(chan os.Signal, 1)}, tracker: tracker}
+}
+
+func TestAWindowExitsCleanlyOnlyWhenNothingEndedIt(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		cancelled  bool
+		terminated bool
+		want       bool
+	}{
+		"the user quit":     {want: true},
+		"its context ended": {cancelled: true},
+		"it was terminated": {terminated: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.cancelled {
+				cancel()
+			}
+			tracker := &closeRecorder{}
+			w := testWindow(tracker)
+			if tc.terminated {
+				w.termination.signals <- syscall.SIGTERM
+			}
+
+			got := w.exitedCleanly(ctx)
+			w.close()
+
+			require.Equal(t, tc.want, got)
+			require.Equal(t, []bool{tc.want}, tracker.closed, "the recovery record is closed as the window exited")
+		})
+	}
+}
+
+func TestAWindowWithoutRecoveryCloses(t *testing.T) {
+	t.Parallel()
+
+	require.NotPanics(t, testWindow(nil).close)
+}
+
+// Not parallel: it captures the default logger.
+func TestAWindowSaysWhenItCantCloseItsRecoveryRecord(t *testing.T) {
+	tests := map[string]struct {
+		err  error
+		want bool
+	}{
+		"closed":          {},
+		"failed to close": {err: errors.New("disk full"), want: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+
+			testWindow(&closeRecorder{err: tc.err}).close()
+
+			require.Equal(t, tc.want, strings.Contains(logs.String(), "Failed to close session recovery record"), logs.String())
+		})
+	}
+}

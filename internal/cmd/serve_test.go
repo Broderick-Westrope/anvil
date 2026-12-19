@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/Broderick-Westrope/anvil/internal/app"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
@@ -97,6 +98,7 @@ func TestTheChiefHostClaimsTheChiefLeaseAndMovesToTheChiefsDirectory(t *testing.
 }
 
 func TestTheChiefHostRecordsItsClientsPanesAsTheChiefsHolder(t *testing.T) {
+	logs := captureLogs(t)
 	globalData := t.TempDir()
 	c := newServeTestCommand(t, globalData, "--chief", "--herdr-pane", "w1:p2")
 	markChief(t, realDir(t))
@@ -111,6 +113,7 @@ func TestTheChiefHostRecordsItsClientsPanesAsTheChiefsHolder(t *testing.T) {
 	claim.onPanes(nil)
 	_, err = holdChiefLease(globalData, 0)
 	require.ErrorContains(t, err, ", herdr pane w1:p2)", "with no client attached, the starting pane is named again")
+	require.NotContains(t, logs.String(), "Failed to record")
 }
 
 func TestThePlainHostRecordsNoPanes(t *testing.T) {
@@ -233,6 +236,45 @@ func TestARestartedChiefHostStartsAsTheChiefInItsPane(t *testing.T) {
 	args := hostRestartArgs(c, hostClaim{key: hosts.ChiefKey, dir: "/chief"}, config.YoloOff, "")
 
 	require.Equal(t, []string{"serve", "--chief", "--yolo=false", "--herdr-pane", "w1:p2"}, args)
+}
+
+func TestARestartedHostPassesAPaneOnlyAsTheChiefsPane(t *testing.T) {
+	tests := map[string]struct {
+		flags []string
+		claim hostClaim
+		want  []string
+	}{
+		"a chief host no pane started": {
+			flags: []string{"--chief"},
+			claim: hostClaim{key: hosts.ChiefKey, dir: "/chief"},
+			want:  []string{"serve", "--chief", "--yolo=false"},
+		},
+		"a plain host given a pane": {
+			flags: []string{"--cwd", "/work", "--herdr-pane", "w1:p2"},
+			claim: hostClaim{key: "k1", dir: "/work/repo"},
+			want:  []string{"serve", "--cwd", "/work/repo", "--yolo=false"},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			c := newServeTestCommand(t, t.TempDir(), tc.flags...)
+
+			args := hostRestartArgs(c, tc.claim, config.YoloOff, "")
+
+			require.Equal(t, tc.want, args)
+		})
+	}
+}
+
+// Not parallel: it captures the default logger.
+func TestAHostWithNothingToResumeReportsNoFailure(t *testing.T) {
+	logs := captureLogs(t)
+	a := &app.App{}
+
+	resumeHost(t.Context(), a, "/work", true)
+	resumeAfterReload(t.Context(), a)
+
+	require.NotContains(t, logs.String(), "Failed to resume")
 }
 
 func TestServeCheckPassesWithoutStartingAHost(t *testing.T) {
