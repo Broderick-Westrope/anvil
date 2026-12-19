@@ -1,13 +1,15 @@
-//! Writes. A send the lead acts on is held on the client for [`HOLD`] seconds with an undo
-//! toast, then goes to a worker thread that makes the `POST /v1/call/{method}`; the result comes
-//! back down the update channel like stream news, so the UI thread never blocks on a socket.
+//! Calls. A send the lead acts on is held on the client for [`HOLD`] seconds with an undo
+//! toast, then goes out on a thread of its own that makes the `POST /v1/call/{method}`; reads
+//! (`usage.summary`) go out the same way at once. Results come back down the update channel like
+//! stream news, so the UI thread never blocks on a socket and a slow call delays no other.
 //! While a send is held or in flight its row leaves the queue; undo or a refusal brings it back,
 //! and a success keeps it hidden until the server's events drop it (or [`SENT_FOR`] passes).
 
 use std::collections::BTreeSet;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::Sender;
 
 use rune::Waker;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::api::UsageSummary;
@@ -37,43 +39,30 @@ pub struct Call {
     pub params: Value,
 }
 
-pub enum Job {
-    /// A held send, once its hold ends; its result comes back as [`Update::Sent`].
-    Send { id: u64, call: Call },
-    /// `usage.summary`, read straight away; its result comes back as [`Update::Usage`].
-    Usage(Call),
-}
-
-/// Where calls go once their hold ends: the worker thread, or a list tests and fixtures read.
+/// Where calls go: a short-lived thread each, live, or a list tests and fixtures read.
 pub enum Outbox {
-    Worker(Sender<Job>),
+    Live { updates: Sender<Update>, waker: Waker },
     Capture(Vec<Call>),
 }
 
-/// Starts the worker; each result comes back as [`Update::Sent`] and the waker fires.
-pub fn start(updates: Sender<Update>, waker: Waker) -> Sender<Job> {
-    let (jobs, rx) = mpsc::channel::<Job>();
-    let client_id = client_id();
-    let _ = std::thread::Builder::new().name("anvil-gui-calls".into()).spawn(move || {
-        while let Ok(job) = rx.recv() {
-            let update = match job {
-                Job::Send { id, call } => {
-                    let client = Client::new(&call.socket, &client_id);
-                    let result = client.call::<Value>(&call.method, &call.params).map(|_| ()).map_err(|err| err.to_string());
-                    Update::Sent { id, result }
+impl Outbox {
+    /// Runs `call` on its own thread and sends what `finish` makes of the reply, waking the UI;
+    /// false when no thread could start.
+    fn run<T: DeserializeOwned>(&self, call: Call, finish: impl FnOnce(Result<T, String>) -> Option<Update> + Send + 'static) -> bool {
+        let Outbox::Live { updates, waker } = self else { return true };
+        let (updates, waker) = (updates.clone(), waker.clone());
+        std::thread::Builder::new()
+            .name(format!("anvil-gui-{}", call.method))
+            .spawn(move || {
+                let reply = Client::new(&call.socket, client_id()).call::<T>(&call.method, &call.params).map_err(|err| err.to_string());
+                if let Some(update) = finish(reply)
+                    && updates.send(update).is_ok()
+                {
+                    waker();
                 }
-                Job::Usage(call) => match Client::new(&call.socket, &client_id).call::<UsageSummary>(&call.method, &call.params) {
-                    Ok(summary) => Update::Usage(summary),
-                    Err(_) => continue,
-                },
-            };
-            if updates.send(update).is_err() {
-                return;
-            }
-            waker();
-        }
-    });
-    jobs
+            })
+            .is_ok()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -141,7 +130,7 @@ impl Actions {
     pub fn captured(&self) -> &[Call] {
         match &self.outbox {
             Outbox::Capture(calls) => calls,
-            Outbox::Worker(_) => &[],
+            Outbox::Live { .. } => &[],
         }
     }
 
@@ -152,9 +141,9 @@ impl Actions {
 
     /// A read that needs no hold, such as `usage.summary`: sent straight away.
     pub fn read(&mut self, call: Call) {
-        match &mut self.outbox {
-            Outbox::Worker(jobs) => {
-                let _ = jobs.send(Job::Usage(call));
+        match &self.outbox {
+            Outbox::Live { .. } => {
+                self.outbox.run::<UsageSummary>(call, |reply| reply.ok().map(Update::Usage));
             }
             Outbox::Capture(_) => self.reads.push(call),
         }
@@ -206,17 +195,19 @@ impl Actions {
                 continue;
             }
             action.phase = Phase::InFlight;
+            let id = action.id;
             match &mut self.outbox {
-                Outbox::Worker(jobs) => {
-                    if jobs.send(Job::Send { id: action.id, call: action.call.clone() }).is_err() {
-                        refused.push(action.id);
+                Outbox::Capture(calls) => calls.push(action.call.clone()),
+                live => {
+                    let started = live.run::<Value>(action.call.clone(), move |reply| Some(Update::Sent { id, result: reply.map(|_| ()) }));
+                    if !started {
+                        refused.push(id);
                     }
                 }
-                Outbox::Capture(calls) => calls.push(action.call.clone()),
             }
         }
         for id in refused {
-            changed |= self.settle(id, Err("the call worker stopped".into()), clock);
+            changed |= self.settle(id, Err("couldn't start the call".into()), clock);
         }
         if self.toast.as_ref().is_some_and(|t| t.until <= clock) {
             self.toast = None;

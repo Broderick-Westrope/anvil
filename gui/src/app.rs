@@ -112,7 +112,7 @@ fn setup(s: &mut State, waker: Waker) {
     if let Some(dir) = s.data_dir.clone() {
         let (updates, inbox) = mpsc::channel();
         live::start(dir, updates.clone(), waker.clone());
-        s.actions.set_outbox(Outbox::Worker(actions::start(updates, waker)));
+        s.actions.set_outbox(Outbox::Live { updates, waker });
         s.inbox = Some(inbox);
     }
 }
