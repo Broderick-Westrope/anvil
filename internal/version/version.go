@@ -1,3 +1,4 @@
+// Package version reports the build.
 package version
 
 import (
