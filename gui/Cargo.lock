@@ -170,6 +170,7 @@ name = "anvil-gui"
 version = "0.0.1"
 dependencies = [
  "rune",
+ "rune-kit",
  "serde",
  "serde_json",
  "tempfile",
@@ -2530,6 +2531,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags 2.13.2",
+ "memchr",
+ "unicase",
+]
+
+[[package]]
 name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2802,6 +2814,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-headless"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=abcaf8e87fd8b8f703e3c46ba3f28167048a97e4#abcaf8e87fd8b8f703e3c46ba3f28167048a97e4"
+dependencies = [
+ "rune",
+]
+
+[[package]]
 name = "rune-image"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=abcaf8e87fd8b8f703e3c46ba3f28167048a97e4#abcaf8e87fd8b8f703e3c46ba3f28167048a97e4"
@@ -2825,6 +2845,20 @@ dependencies = [
 name = "rune-justify"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=abcaf8e87fd8b8f703e3c46ba3f28167048a97e4#abcaf8e87fd8b8f703e3c46ba3f28167048a97e4"
+
+[[package]]
+name = "rune-kit"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=abcaf8e87fd8b8f703e3c46ba3f28167048a97e4#abcaf8e87fd8b8f703e3c46ba3f28167048a97e4"
+dependencies = [
+ "icu_normalizer",
+ "procwatch",
+ "pulldown-cmark",
+ "rune",
+ "rune-headless",
+ "rune-motion",
+ "unicode-segmentation",
+]
 
 [[package]]
 name = "rune-media"
@@ -3773,6 +3807,12 @@ dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "unicase"
+version = "2.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
 name = "unicode-ident"
