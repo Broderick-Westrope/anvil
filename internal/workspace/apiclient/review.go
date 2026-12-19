@@ -11,7 +11,7 @@ import (
 )
 
 // ChiefEndpoints lists the live endpoints that hold a chief: the chief host,
-// and any chief window an older build started with --listen.
+// and any chief window with a <pid>.json run file, which has no key.
 func ChiefEndpoints(dataDir string) ([]api.Endpoint, error) {
 	endpoints, err := liveEndpoints(dataDir)
 	if err != nil {

@@ -146,8 +146,8 @@ type PartAppend struct {
 }
 
 // Endpoint is the run file a host writes next to its socket,
-// <data dir>/run/<key>.json, so clients can find it. Windows of older
-// builds started with --listen write <data dir>/run/<pid>.json.
+// <data dir>/run/<key>.json, so clients can find it. A <pid>.json run file
+// has no Key: it is a listening window's, not a host's.
 type Endpoint struct {
 	PID             int      `json:"pid"`
 	Socket          string   `json:"socket"`
