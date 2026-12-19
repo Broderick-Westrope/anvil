@@ -90,7 +90,7 @@ impl State {
     /// `a`: open an empty field for an answer of Brodie's own.
     pub fn write_own(&mut self) {
         if let Some((_, proposal)) = self.selected_question() {
-            if self.question_mode(&proposal) != Mode::Own || proposal.is_empty() {
+            if self.question_mode(&proposal) != Mode::Own {
                 self.dock.mode = Mode::Own;
                 self.dock.answer = TextEdit::new("");
             }

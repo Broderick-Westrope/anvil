@@ -494,6 +494,17 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_survives_esc_and_a() {
+        let mut rt = runtime(Some(Target::Question(57)));
+        typed(&mut rt, "a");
+        typed(&mut rt, "Ten minutes.");
+        press(&mut rt, Key::Escape, Mods::default());
+        typed(&mut rt, "a");
+        assert_eq!(rt.state.dock.answer.text, "Ten minutes.");
+        assert!(rt.state.dock.answer.focused);
+    }
+
+    #[test]
     fn undo_within_the_hold_sends_nothing() {
         let mut rt = runtime(Some(Target::Question(41)));
         typed(&mut rt, "y");
