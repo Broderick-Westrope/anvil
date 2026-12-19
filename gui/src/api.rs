@@ -1,0 +1,240 @@
+//! The parts of Anvil's serve contract (`internal/api` in the Anvil repo) this slice reads.
+//! Every struct takes defaults for missing fields and ignores unknown ones, as the contract's
+//! additive-change rule (v1 design §14) requires of clients.
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use serde_json::Value;
+
+/// The contract version this client speaks; `GET /v1/info` reports the server's.
+pub const PROTOCOL: i64 = 1;
+
+/// A run file, `<data dir>/run/<key>.json` for a host or `<pid>.json` for an older
+/// `--listen` window.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Endpoint {
+    pub pid: i64,
+    pub socket: String,
+    pub working_dir: String,
+    pub chief_session_ids: Vec<String>,
+    pub build_id: String,
+    pub protocol: i64,
+    pub key: String,
+    pub state: String,
+}
+
+impl Endpoint {
+    /// How the GUI names an endpoint: its host key, or its pid for an older window.
+    pub fn id(&self) -> String {
+        if self.key.is_empty() { format!("pid:{}", self.pid) } else { self.key.clone() }
+    }
+}
+
+/// One entry of the event stream.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Event {
+    pub seq: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub class: String,
+    pub scope: String,
+    pub key: String,
+    pub data: Value,
+}
+
+/// The body of `GET /v1/info`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Info {
+    pub protocol: i64,
+    pub build_id: String,
+    pub version: String,
+    pub pid: i64,
+    pub epoch: String,
+    pub head: String,
+    pub instance: InstanceInfo,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InstanceInfo {
+    pub working_dir: String,
+    pub chief_session_ids: Vec<String>,
+}
+
+/// The first event of a stream, or the one after `resync`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Snapshot {
+    pub seq: String,
+    pub scopes: BTreeMap<String, ScopeSnapshot>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ScopeSnapshot {
+    pub info: Option<Info>,
+    pub instance: Option<InstanceState>,
+    pub pending_permission: Option<Permission>,
+    pub pending_permissions: Vec<Permission>,
+    pub leads: Vec<Lead>,
+    pub background_tasks: Vec<BackgroundTask>,
+}
+
+/// The serving process's own state, key `instance`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InstanceState {
+    pub chief_session_ids: Vec<String>,
+    pub ready: bool,
+    pub busy: bool,
+    pub draining: bool,
+    pub build_id: String,
+}
+
+/// One of a chief's leads, key `lead:<session_id>`. Times are Unix ms.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Lead {
+    pub session_id: String,
+    pub chief_session_id: String,
+    pub handle: String,
+    pub title: String,
+    pub label: String,
+    /// working, error, done, interrupted, idle or closed.
+    pub display_state: String,
+    pub state_since: i64,
+    pub unseen: bool,
+    pub runs_elsewhere: bool,
+    pub current_activity: Option<LeadActivity>,
+    pub last_call_state: String,
+    pub cost: f64,
+    pub created_at: i64,
+    pub finished_at: i64,
+    pub viewed_at: i64,
+    pub closed_at: i64,
+    pub questions: Vec<Question>,
+    pub changes: Vec<LeadChange>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LeadActivity {
+    pub tool: String,
+}
+
+/// What a lead changed in one worktree.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LeadChange {
+    pub repo: String,
+    pub worktree: String,
+    pub branch: String,
+    pub base: String,
+    pub ahead: Option<i64>,
+    pub unpushed: Option<i64>,
+    pub uncommitted: i64,
+    pub on_default_branch: bool,
+    pub files: Vec<ChangedFile>,
+    pub pr: Option<PullRequest>,
+    pub pr_error: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ChangedFile {
+    pub path: String,
+    pub added: i64,
+    pub deleted: i64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PullRequest {
+    pub number: i64,
+    pub url: String,
+    /// open, merged or closed.
+    pub state: String,
+    pub draft: bool,
+    pub base: String,
+    /// success, failure or pending, or empty with no checks.
+    pub checks: String,
+}
+
+/// A question a lead asked its chief, key `question:<question_id>`. Times are Unix ms.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Question {
+    pub question_id: i64,
+    pub lead_id: String,
+    pub chief_id: String,
+    /// open, proposed, answered or dismissed.
+    pub state: String,
+    pub body: String,
+    pub proposal: String,
+    pub answer: String,
+    pub dismissal: bool,
+    pub answer_sent_at: i64,
+    pub created_at: i64,
+    pub resolved_at: i64,
+    pub handle: String,
+    pub lead_title: String,
+    pub updated_at: i64,
+    pub chief: Option<ChiefVerdict>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ChiefVerdict {
+    pub verdict: String,
+    pub reason: String,
+}
+
+/// A permission prompt waiting for a person, key `permission:<id>`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Permission {
+    pub id: String,
+    pub session_id: String,
+    pub tool_call_id: String,
+    pub tool_name: String,
+    pub description: String,
+    pub action: String,
+    pub path: String,
+    pub input: String,
+    pub root_session_id: String,
+}
+
+/// How a permission prompt ended. The event has no key, so it names the prompt by request and
+/// tool call.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PermissionResolved {
+    pub tool_call_id: String,
+    pub request_id: String,
+    pub outcome: String,
+}
+
+/// A running background task call, key `bg:<call_id>`; `removed` once it stops.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct BackgroundTask {
+    pub call_id: String,
+    pub child_session_id: String,
+    pub parent_session_id: String,
+    pub handle: String,
+    pub description: String,
+    pub removed: bool,
+}
+
+/// The part of a `session.get` result the GUI shows: a chief's title.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Session {
+    pub id: String,
+    pub title: String,
+    pub working_dir: String,
+}
