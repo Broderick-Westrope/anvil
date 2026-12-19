@@ -236,6 +236,10 @@ type Coordinator interface {
 	// host takes the chief's, a plain host its directory's other
 	// sessions'. Nothing of another directory's is touched.
 	ResumeStranded(ctx context.Context, dir string) error
+	// ResumeStrandedSession does what ResumeStranded does for one session,
+	// under its runner claim, when this process first opens it or before a
+	// prompt to it is admitted; it does nothing while another live process
+	// holds the session.
 	ResumeStrandedSession(ctx context.Context, sessionID string) error
 	// RefreshMCPTools rebuilds the orchestrator's tool list after an MCP
 	// server has been (re)connected. Without this, the orchestrator's

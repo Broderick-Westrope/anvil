@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS resume_markers (
     user_turn INTEGER NOT NULL DEFAULT 0,
     unwatched INTEGER NOT NULL DEFAULT 0,
     continues_user_turn INTEGER NOT NULL DEFAULT 0,
+    close_lead INTEGER NOT NULL DEFAULT 0,
+    last_question INTEGER NOT NULL DEFAULT 0,
     attempts INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
 );
