@@ -137,7 +137,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         tx.set_title(title.clone());
         s.title = title;
     }
-    let draining = s.actions.toast.as_ref().is_some_and(|t| t.undo.is_some());
+    let draining = s.actions.held_toast().is_some();
     if draining {
         tx.wake_at(clock + 1.0 / 30.0);
     }
@@ -443,7 +443,7 @@ mod tests {
         assert!(rt.find("row-question-41").is_none(), "hidden while held");
         assert_eq!(rt.state.selected, Some(Target::Question(57)), "the cursor moves to the next item that needs you");
         assert_eq!(
-            rt.state.actions.toast.as_ref().map(|t| t.text()).as_deref(),
+            rt.state.actions.held_toast().map(|t| t.text()).as_deref(),
             Some("Sent to @pipeline-retry · held 5s before the lead reads it")
         );
         assert!(rt.find("toast-undo").is_some());
@@ -542,6 +542,47 @@ mod tests {
     }
 
     #[test]
+    fn undo_takes_back_the_newest_held_send_then_the_one_before() {
+        let mut rt = runtime(Some(Target::Permission("perm-1".into())));
+        typed(&mut rt, "y");
+        assert_eq!(rt.state.selected, Some(Target::Permission("perm-3".into())));
+        typed(&mut rt, "x");
+        assert_eq!(rt.state.actions.pending().len(), 2);
+        assert_eq!(
+            rt.state.actions.held_toast().map(|t| t.text()).as_deref(),
+            Some("Denied. @cycle-time will pick another route · held 5s")
+        );
+        typed(&mut rt, "z");
+        assert_eq!(rt.state.selected, Some(Target::Permission("perm-3".into())));
+        assert!(rt.find("toast-undo").is_some(), "the older send is still held");
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Undone"));
+        typed(&mut rt, "z");
+        assert_eq!(rt.state.selected, Some(Target::Permission("perm-1".into())));
+        assert!(rt.state.actions.pending().is_empty());
+        hold_ends(&mut rt);
+        assert!(rt.state.actions.captured().is_empty());
+    }
+
+    #[test]
+    fn a_refusal_while_another_send_is_held_keeps_undo() {
+        let mut rt = runtime(Some(Target::Permission("perm-1".into())));
+        typed(&mut rt, "y");
+        hold_ends(&mut rt);
+        let refused = rt.state.actions.pending()[0].id;
+        rt.state.select(Some(Target::Permission("perm-3".into())));
+        typed(&mut rt, "x");
+        let (updates, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        updates.send(Update::Sent { id: refused, result: Err("already_resolved: another client answered first".into()) }).unwrap();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("toast-notice").is_some() && rt.find("toast-undo").is_some(), "both show");
+        typed(&mut rt, "z");
+        assert_eq!(rt.state.selected, Some(Target::Permission("perm-3".into())));
+        hold_ends(&mut rt);
+        assert_eq!(rt.state.actions.captured().len(), 1, "only the first, refused, call went out");
+    }
+
+    #[test]
     fn a_refused_call_brings_the_row_back_with_the_reason() {
         let mut rt = runtime(Some(Target::Question(41)));
         rt.click("dock-accept");
@@ -632,7 +673,7 @@ mod tests {
         rt.state.model = Model::default();
         rt.frame(1.0 / 60.0);
         typed(&mut rt, "n");
-        assert_eq!(rt.state.actions.toast.as_ref().map(|t| t.text()).as_deref(), Some("Nothing needs you"));
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Nothing needs you"));
         assert!(rt.find("focus-empty").is_some());
 
         let mut rt = runtime(None);
@@ -660,6 +701,6 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-decay".into())));
         typed(&mut rt, "n");
-        assert_eq!(rt.state.actions.toast.as_ref().map(|t| t.text()).as_deref(), Some("That is the only one that needs you"));
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("That is the only one that needs you"));
     }
 }

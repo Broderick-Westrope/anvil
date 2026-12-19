@@ -33,8 +33,10 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
     if let Some(bar) = dock::bar(s, p) {
         pane = pane.child(bar);
     }
-    if let Some(toast) = &s.actions.toast {
-        pane = pane.child(dock::toast(toast, s.clock, p));
+    let toasts = s.actions.toasts();
+    if !toasts.is_empty() {
+        let stack = col().pin(Some(0.0), Some(60.0), Some(0.0), None).items_center().gap(8.0).px(24.0);
+        pane = pane.child(stack.children(toasts.iter().map(|toast| dock::toast(toast, s.clock, p))));
     }
     pane
 }

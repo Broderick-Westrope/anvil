@@ -71,7 +71,8 @@ pub enum Phase {
     InFlight,
 }
 
-/// A send that hasn't been answered yet. `dock` is the dock as it was, for undo to put back.
+/// A send that hasn't been answered yet. `dock` is the dock as it was, for undo to put back;
+/// `parts` is what its toast says while it is held.
 pub struct Action {
     pub id: u64,
     pub target: Target,
@@ -79,6 +80,7 @@ pub struct Action {
     pub call: Call,
     pub phase: Phase,
     pub dock: Dock,
+    parts: Vec<(String, Ink)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,7 +90,7 @@ pub enum Ink {
     Quiet,
 }
 
-/// The message at the foot of the focus sheet; `undo` names the held send `z` takes back.
+/// A message over the focus sheet; `undo` names the held send `z` takes back.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Toast {
     pub parts: Vec<(String, Ink)>,
@@ -114,12 +116,13 @@ pub struct Actions {
     sent: Vec<Sent>,
     /// Reads a capturing outbox took instead of sending.
     reads: Vec<Call>,
-    pub toast: Option<Toast>,
+    /// A message with no undo (`say`, a refusal), shown below the held send's toast.
+    notice: Option<Toast>,
 }
 
 impl Actions {
     pub fn new(outbox: Outbox) -> Actions {
-        Actions { outbox, next_id: 1, pending: Vec::new(), sent: Vec::new(), reads: Vec::new(), toast: None }
+        Actions { outbox, next_id: 1, pending: Vec::new(), sent: Vec::new(), reads: Vec::new(), notice: None }
     }
 
     pub fn set_outbox(&mut self, outbox: Outbox) {
@@ -163,20 +166,38 @@ impl Actions {
         let id = self.next_id;
         self.next_id += 1;
         let due = clock + HOLD;
-        self.pending.push(Action { id, target, handle, call, phase: Phase::Held { due }, dock });
-        self.toast = Some(Toast { parts, undo: Some(id), until: due });
+        self.pending.push(Action { id, target, handle, call, phase: Phase::Held { due }, dock, parts });
         id
     }
 
     pub fn say(&mut self, text: impl Into<String>, clock: f64) {
-        self.toast = Some(Toast { parts: vec![(text.into(), Ink::Plain)], undo: None, until: clock + TOAST_FOR });
+        self.notice = Some(Toast { parts: vec![(text.into(), Ink::Plain)], undo: None, until: clock + TOAST_FOR });
     }
 
-    /// Takes back the send the toast offers to undo, while it is still held.
+    fn newest_held(&self) -> Option<usize> {
+        self.pending.iter().enumerate().filter(|(_, a)| matches!(a.phase, Phase::Held { .. })).max_by_key(|(_, a)| a.id).map(|(at, _)| at)
+    }
+
+    /// The newest held send's toast, with Undo; up while any send is held.
+    pub fn held_toast(&self) -> Option<Toast> {
+        let action = &self.pending[self.newest_held()?];
+        let Phase::Held { due } = action.phase else { return None };
+        Some(Toast { parts: action.parts.clone(), undo: Some(action.id), until: due })
+    }
+
+    /// The message with no undo, if one is up.
+    pub fn notice(&self) -> Option<&Toast> {
+        self.notice.as_ref()
+    }
+
+    /// What shows over the sheet, top first: the held send's toast, then any message.
+    pub fn toasts(&self) -> Vec<Toast> {
+        self.held_toast().into_iter().chain(self.notice.clone()).collect()
+    }
+
+    /// Takes back the newest send still held, whatever message shows.
     pub fn undo(&mut self, clock: f64) -> Option<Action> {
-        let id = self.toast.as_ref().and_then(|t| t.undo);
-        let at = self.pending.iter().position(|a| Some(a.id) == id && matches!(a.phase, Phase::Held { .. }));
-        let Some(at) = at else {
+        let Some(at) = self.newest_held() else {
             self.say("Nothing to undo", clock);
             return None;
         };
@@ -195,6 +216,7 @@ impl Actions {
                 continue;
             }
             action.phase = Phase::InFlight;
+            changed = true;
             let id = action.id;
             match &mut self.outbox {
                 Outbox::Capture(calls) => calls.push(action.call.clone()),
@@ -209,8 +231,8 @@ impl Actions {
         for id in refused {
             changed |= self.settle(id, Err("couldn't start the call".into()), clock);
         }
-        if self.toast.as_ref().is_some_and(|t| t.until <= clock) {
-            self.toast = None;
+        if self.notice.as_ref().is_some_and(|t| t.until <= clock) {
+            self.notice = None;
             changed = true;
         }
         let before = self.sent.len();
@@ -221,7 +243,7 @@ impl Actions {
             .pending
             .iter()
             .filter_map(|a| if let Phase::Held { due } = a.phase { Some(due) } else { None })
-            .chain(self.toast.as_ref().map(|t| t.until))
+            .chain(self.notice.as_ref().map(|t| t.until))
             .chain(self.sent.iter().map(|s| s.at + SENT_FOR))
             .min_by(f64::total_cmp);
         (changed, wake)
@@ -235,7 +257,7 @@ impl Actions {
         match result {
             Ok(()) => self.sent.push(Sent { target: action.target, at: clock }),
             Err(why) => {
-                self.toast = Some(Toast {
+                self.notice = Some(Toast {
                     parts: vec![("Not sent to ".into(), Ink::Plain), (action.handle, Ink::Strong), (format!(": {why}"), Ink::Plain)],
                     undo: None,
                     until: clock + REFUSAL_FOR,
@@ -270,7 +292,7 @@ mod tests {
         actions.tick(15.0, &model);
         assert_eq!(actions.captured(), &[call("perm-1")]);
         assert_eq!(actions.pending()[0].phase, Phase::InFlight);
-        assert!(actions.toast.is_none(), "the undo toast ends with the hold");
+        assert!(actions.toasts().is_empty(), "the undo toast ends with the hold");
     }
 
     #[test]
@@ -284,7 +306,7 @@ mod tests {
         assert!(actions.captured().is_empty());
         assert!(actions.hidden().is_empty());
         assert!(actions.undo(10.0).is_none());
-        assert_eq!(actions.toast.as_ref().unwrap().text(), "Nothing to undo");
+        assert_eq!(actions.notice().unwrap().text(), "Nothing to undo");
     }
 
     #[test]
@@ -295,7 +317,7 @@ mod tests {
         actions.tick(5.0, &model);
         assert!(actions.settle(id, Err("already_resolved: another client answered first".into()), 6.0));
         assert!(actions.hidden().is_empty());
-        assert_eq!(actions.toast.as_ref().unwrap().text(), "Not sent to @a: already_resolved: another client answered first");
+        assert_eq!(actions.notice().unwrap().text(), "Not sent to @a: already_resolved: another client answered first");
     }
 
     #[test]

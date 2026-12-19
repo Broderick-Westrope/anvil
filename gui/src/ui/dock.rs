@@ -193,7 +193,7 @@ pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
     )
 }
 
-/// The toast, over the top of the focus sheet: what was sent and, while the send is held, Undo
+/// A toast, over the top of the focus sheet: what was sent and, while the send is held, Undo
 /// and a bar that drains as the hold runs out.
 pub fn toast(toast: &Toast, clock: f64, p: &Palette) -> El {
     let mut line = String::new();
@@ -208,7 +208,7 @@ pub fn toast(toast: &Toast, clock: f64, p: &Palette) -> El {
         }
     }
     let mut body = row()
-        .key("toast")
+        .key(if toast.undo.is_some() { "toast" } else { "toast-notice" })
         .label(toast.text())
         .h(44.0)
         .min_w(280.0)
@@ -248,5 +248,5 @@ pub fn toast(toast: &Toast, clock: f64, p: &Palette) -> El {
                     .scale_xy(left, 1.0),
             );
     }
-    row().pin(Some(0.0), Some(60.0), Some(0.0), None).justify_center().px(24.0).child(body)
+    body
 }
