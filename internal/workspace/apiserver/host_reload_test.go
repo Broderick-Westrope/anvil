@@ -3,7 +3,9 @@ package apiserver_test
 import (
 	"context"
 	"errors"
+	"os"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,4 +125,50 @@ func TestAServerThatIsntAHostCantReloadOrStop(t *testing.T) {
 
 	requireReason(t, reloadErr, api.ReasonNotImplemented)
 	requireReason(t, stopErr, api.ReasonNotImplemented)
+}
+
+func TestAHostStoppingCleanlyLogsNoServeError(t *testing.T) {
+	logs := captureLogs(t)
+	_, l, _ := reloadHost(t, nil)
+
+	require.NoError(t, l.StopServing())
+
+	require.NotContains(t, logs(), "The api server stopped")
+}
+
+// unwritableRunDir makes the host's run dir refuse new files until the test
+// ends, so rewriting its endpoint file fails.
+func unwritableRunDir(t *testing.T, dataDir string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root can write to a read-only directory")
+	}
+	dir := apiserver.RunDir(dataDir)
+	require.NoError(t, os.Chmod(dir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+}
+
+func TestAHostLogsAStateItCantWriteToItsEndpoint(t *testing.T) {
+	logs := captureLogs(t)
+	_, l, dataDir := reloadHost(t, nil)
+	unwritableRunDir(t, dataDir)
+
+	l.SetState(api.HostRestarting)
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(logs(), "Failed to write the host's state to its endpoint file")
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestAHostLogsLiveSessionsItCantWriteToItsEndpoint(t *testing.T) {
+	logs := captureLogs(t)
+	c, _, dataDir := reloadHost(t, nil)
+	sess := createSession(t, c)
+	unwritableRunDir(t, dataDir)
+
+	view(t, c, sess.ID, true)
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(logs(), "Failed to rewrite the host's endpoint file with its live sessions")
+	}, 5*time.Second, 10*time.Millisecond)
 }

@@ -28,6 +28,7 @@ const maxSocketPath = 103
 type Listening struct {
 	Endpoint    api.Endpoint
 	srv         *http.Server
+	served      chan struct{}
 	stopKeeping func()
 	states      chan api.HostState
 	kept        chan struct{}
@@ -84,12 +85,15 @@ func (s *Server) ListenHost(dataDir string, opts HostOptions) (*Listening, error
 		ConnContext:       s.ConnContext,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	served := make(chan struct{})
 	go func() {
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		defer close(served)
+		// Serve always returns an error; ErrServerClosed means StopServing.
+		if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("The api server stopped", "error", err)
 		}
 	}()
-	l := &Listening{Endpoint: ep, srv: srv, s: s}
+	l := &Listening{Endpoint: ep, srv: srv, served: served, s: s}
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	l.states = make(chan api.HostState)
@@ -187,6 +191,7 @@ func (l *Listening) StopServing() error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		err = l.srv.Close()
 	}
+	<-l.served
 	l.stopKeeping()
 	_ = os.Remove(l.Endpoint.Socket)
 	return err

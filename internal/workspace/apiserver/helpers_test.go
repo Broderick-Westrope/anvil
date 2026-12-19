@@ -1,8 +1,11 @@
 package apiserver_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
+	"sync"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -48,4 +51,33 @@ func attachLive(t *testing.T, h *harness) *remote.Workspace {
 func serve(t *testing.T, f *branchfixture.Fixture) *harness {
 	t.Helper()
 	return serveFixture(t, f, func(s *apiserver.Server) { apiserver.TreatPeersAs(s, false) }, "")
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// captureLogs sends the default logger's records to a buffer until the
+// test ends and returns a reader of what was logged. A test using it can't
+// call t.Parallel.
+func captureLogs(t *testing.T) func() string {
+	t.Helper()
+	var logs syncBuffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return logs.String
 }
