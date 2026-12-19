@@ -57,10 +57,14 @@ func TestARestartedCallsResultKeepsOnlyTheRepliesSinceItStarted(t *testing.T) {
 		Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "a user message"}},
 	})
 	require.NoError(t, err)
+	// A reply in the same instant the call started counts as since it.
+	atStart := reply("as the call started")
+	_, err = env.conn.ExecContext(t.Context(), "UPDATE messages SET created_at = 2 WHERE id = ?", atStart.ID)
+	require.NoError(t, err)
 	reply("calling a tool", message.ToolCall{ID: "c", Name: "view", Input: "{}", Finished: true})
 	reply("since the call")
 
 	replies, err := c.repliesSince(t.Context(), sess.ID, 2)
 	require.NoError(t, err)
-	require.Equal(t, []string{"since the call"}, replies)
+	require.Equal(t, []string{"as the call started", "since the call"}, replies)
 }
