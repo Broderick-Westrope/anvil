@@ -236,10 +236,10 @@ func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAge
 	c.background.setHandle(entry, tc.handle)
 	held.finish(c, tc, child, entry)
 
-	return fantasy.NewTextResponse(fmt.Sprintf(
+	return withDelivery(fantasy.NewTextResponse(fmt.Sprintf(
 		"Started subagent %s in the background. Its result will arrive as a notice on its own; don't poll, sleep or redo its work while waiting.\n\nsubagent_id: %s",
 		tc.handle, tc.handle,
-	)), nil
+	)), TaskDeliveryBackground, child.ID), nil
 }
 
 func newBackgroundCall(tc *taskCall, child childSession, params subAgentParams) *backgroundCall {

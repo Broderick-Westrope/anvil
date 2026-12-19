@@ -322,9 +322,9 @@ func (c *coordinator) acquireOrFollowUp(ctx context.Context, tc *taskCall, child
 				from = SteerFromUserAnswer
 			}
 			if running.followUpAnswer(tc.params.Prompt, tc.params.question, from) == nil {
-				return nil, fantasy.NewTextResponse(fmt.Sprintf(
+				return nil, withDelivery(fantasy.NewTextResponse(fmt.Sprintf(
 					"Subagent %s is still running, so your message was queued for it. It reads the message at its next step, and its result will show what it did with it.\n\nsubagent_id: %s",
-					tc.handle, tc.handle)), nil
+					tc.handle, tc.handle)), TaskDeliveryQueued, childID), nil
 			}
 			if tc.params.question.id != 0 {
 				return nil, fantasy.ToolResponse{}, &resumeRefused{

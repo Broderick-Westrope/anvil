@@ -152,8 +152,28 @@ func (f *backgroundTasksFeature) Observe(msg tea.Msg) tea.Cmd {
 		return f.see(msg.messages)
 	case navigateTreeDoneMsg:
 		return f.see(msg.messages)
+	case util.ToolDrillInMsg:
+		f.showSteerTarget(msg)
 	}
 	return nil
+}
+
+// showSteerTarget records, on a steer about to open its drill-in outside a
+// chief window, whether the subagent it steered runs. A chief window's
+// leads feature records a lead's state instead.
+func (f *backgroundTasksFeature) showSteerTarget(drill util.ToolDrillInMsg) {
+	item, ok := drill.ToolItem.(*chat.AgentToolMessageItem)
+	if !ok || f.ws.ChiefSessionID() != "" {
+		return
+	}
+	target := item.SteerTarget()
+	switch {
+	case target == "":
+	case f.ws.AgentSubagentRunning(target):
+		item.SetTargetState("working")
+	default:
+		item.SetTargetState("stopped")
+	}
 }
 
 // callChanged reloads the row of a followed call that ended. A call's

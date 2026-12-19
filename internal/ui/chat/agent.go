@@ -197,6 +197,9 @@ type AgentToolMessageItem struct {
 	// lead marks a task call the chief made, which starts or resumes a
 	// lead.
 	lead bool
+	// targetState is a steered subagent's state as its drill-in shows it,
+	// recorded when the drill-in opens.
+	targetState string
 }
 
 // backgroundChild is what a background task call's item knows of its child.
@@ -392,18 +395,41 @@ func leadDisplayName(input string, params agent.TaskParams, model string) string
 	return name
 }
 
-// ToolDrillIn shadows baseToolMessageItem — agents use session drill-in, not
-// tool drill-in.
-func (a *AgentToolMessageItem) ToolDrillIn() ToolMessageItem { return nil }
+// AgentDrillIn returns the child session ID to drill into. A steer opens
+// its tool drill-in instead, which links to the session.
+func (a *AgentToolMessageItem) AgentDrillIn() string {
+	if a.steerKind() != notSteer {
+		return ""
+	}
+	return a.childSessionID
+}
 
-// ToolDrillInLabel shadows baseToolMessageItem — agents use session drill-in.
-func (a *AgentToolMessageItem) ToolDrillInLabel() string { return "" }
+// ToolDrillIn shadows baseToolMessageItem: agents use session drill-in,
+// and only a steer has a tool drill-in.
+func (a *AgentToolMessageItem) ToolDrillIn() ToolMessageItem {
+	if a.steerKind() != notSteer {
+		return a
+	}
+	return nil
+}
+
+// ToolDrillInLabel shadows baseToolMessageItem: a steer's title, else "".
+func (a *AgentToolMessageItem) ToolDrillInLabel() string {
+	if a.steerKind() != notSteer {
+		return a.steerTitle()
+	}
+	return ""
+}
 
 // HandleKeyEvent implements [KeyEventHandler]. It handles the →/l keys for
-// drill-in navigation when a child session is available, and delegates other
-// keys to the base handler.
+// drill-in navigation: a steer's tool drill-in, or the child session when
+// one is available. It delegates other keys to the base handler.
 func (a *AgentToolMessageItem) HandleKeyEvent(key tea.KeyMsg) (bool, tea.Cmd) {
-	if k := key.String(); (k == "right" || k == "l") && a.childSessionID != "" {
+	k := key.String()
+	if (k == "right" || k == "l") && a.steerKind() != notSteer {
+		return true, a.steerDrillIn()
+	}
+	if (k == "right" || k == "l") && a.childSessionID != "" {
 		return true, func() tea.Msg {
 			return util.AgentDrillInMsg{
 				SessionID: a.childSessionID,
@@ -421,6 +447,9 @@ type AgentToolRenderContext struct {
 
 // RenderTool implements the [ToolRenderer] interface.
 func (r *AgentToolRenderContext) RenderTool(sty *styles.Styles, width int, opts *ToolRenderOpts) string {
+	if kind := r.agent.steerKind(); kind != notSteer {
+		return r.agent.renderSteer(sty, kind, width, opts)
+	}
 	var params agent.TaskParams
 	_ = json.Unmarshal([]byte(opts.ToolCall.Input), &params)
 

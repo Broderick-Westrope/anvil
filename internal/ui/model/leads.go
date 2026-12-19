@@ -15,6 +15,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/ui/chat"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
@@ -116,8 +117,13 @@ type (
 
 func (f *leadsFeature) chief() string { return f.ws.ChiefSessionID() }
 
-// Observe implements feature: it refreshes on what can change the leads.
+// Observe implements feature: it refreshes on what can change the leads,
+// and gives a steer's drill-in its lead's state.
 func (f *leadsFeature) Observe(msg tea.Msg) tea.Cmd {
+	if drill, ok := msg.(util.ToolDrillInMsg); ok {
+		f.showSteerTarget(drill)
+		return nil
+	}
 	switch msg.(type) {
 	case loadSessionMsg, pubsub.Event[agent.SubagentCallChanged], pubsub.Event[agent.LeadQuestionChanged],
 		pubsub.Event[agent.SessionBusyChanged], pubsub.Event[session.Session], pubsub.Event[message.Message]:
@@ -166,11 +172,29 @@ func (f *leadsFeature) Observe(msg tea.Msg) tea.Cmd {
 
 // lead is the lead row of sessionID as last loaded.
 func (f *leadsFeature) lead(sessionID string) (workspace.ChiefLead, bool) {
+	view, ok := f.view(sessionID)
+	return view.lead, ok
+}
+
+// view is how the lead of sessionID shows, as last loaded.
+func (f *leadsFeature) view(sessionID string) (leadView, bool) {
 	i := slices.IndexFunc(f.views, func(v leadView) bool { return v.lead.SessionID == sessionID })
 	if i < 0 {
-		return workspace.ChiefLead{}, false
+		return leadView{}, false
 	}
-	return f.views[i].lead, true
+	return f.views[i], true
+}
+
+// showSteerTarget records, on a steer about to open its drill-in, the
+// state of the lead it steered, as the Leads panel shows it.
+func (f *leadsFeature) showSteerTarget(drill util.ToolDrillInMsg) {
+	item, ok := drill.ToolItem.(*chat.AgentToolMessageItem)
+	if !ok {
+		return
+	}
+	if view, ok := f.view(item.SteerTarget()); ok {
+		item.SetTargetState(view.state.String())
+	}
 }
 
 func (f *leadsFeature) isLead(sessionID string) bool {
