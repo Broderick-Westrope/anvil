@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -555,3 +556,44 @@ func TestOnlyAResumeRefusedByAnotherHostsClaimSpendsNoAttempt(t *testing.T) {
 }
 
 var errDirCheckFailed = errors.New("directory check failed")
+
+type runOrder struct {
+	mu   sync.Mutex
+	runs []string
+}
+
+func (o *runOrder) add(run string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.runs = append(o.runs, run)
+}
+
+func (o *runOrder) get() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.runs)
+}
+
+func TestAResumeAfterRestartRunsBeforeWorkQueuedDuringTheDrain(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	order := &runOrder{}
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		order.add("resume")
+		return agentResultWithText("ok"), nil
+	}))
+	sess, err := env.sessions.Create(t.Context(), "Drained", t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, c.Drain(t.Context(), time.Minute, DrainOptions{}))
+	_, err = c.admission.submitDetached(t.Context(), sess.ID, submission{wake: true, run: func(context.Context) (*fantasy.AgentResult, error) {
+		order.add("queued")
+		return nil, nil
+	}})
+	require.NoError(t, err)
+	require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: c.restarts.self, SessionID: sess.ID, TurnID: "e1.t1"}))
+
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	require.Eventually(t, func() bool { return len(order.get()) == 2 }, 5*time.Second, time.Millisecond)
+	require.Equal(t, []string{"resume", "queued"}, order.get())
+}

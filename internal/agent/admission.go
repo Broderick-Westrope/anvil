@@ -748,7 +748,11 @@ func (a *admission) enqueue(id string, job submission) string {
 	if job.isUserPrompt() && job.input.Text == "" && len(job.input.Attachments) == 0 && len(job.input.Skills) == 0 {
 		job.input.Text = job.prompt
 	}
-	a.queues[id] = append(a.queues[id], job)
+	if job.resumes != "" {
+		a.queues[id] = slices.Insert(a.queues[id], 0, job)
+	} else {
+		a.queues[id] = append(a.queues[id], job)
+	}
 	a.noteQueue(id)
 	return job.turnID
 }

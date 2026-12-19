@@ -365,16 +365,22 @@ func (c *coordinator) ResumeAfterRestart(ctx context.Context) error {
 	c.drains.reset()
 	keepErr := c.admission.keepAllClaims(ctx)
 	defer c.admission.releaseKept()
-	c.admission.endDrain()
-	if deferrer, ok := c.permissions.(permission.Deferrer); ok {
-		deferrer.ResumePrompts()
-	}
 	if c.restarts == nil {
+		c.endDrain()
 		return keepErr
 	}
 	self := c.restarts.self.InstanceID
 	everywhere := func(string) bool { return true }
-	return errors.Join(keepErr, c.restoreGrants(ctx, self, everywhere), c.restoreSteers(ctx, self, everywhere), c.resumeMarkers(ctx, self, everywhere), c.restorePrompts(ctx, self, everywhere))
+	resumeErr := errors.Join(c.restoreGrants(ctx, self, everywhere), c.restoreSteers(ctx, self, everywhere), c.resumeMarkers(ctx, self, everywhere))
+	c.endDrain()
+	return errors.Join(keepErr, resumeErr, c.restorePrompts(ctx, self, everywhere))
+}
+
+func (c *coordinator) endDrain() {
+	c.admission.endDrain()
+	if deferrer, ok := c.permissions.(permission.Deferrer); ok {
+		deferrer.ResumePrompts()
+	}
 }
 
 func (c *coordinator) restoreGrants(ctx context.Context, instanceID string, here func(sessionID string) bool) error {
