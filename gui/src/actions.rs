@@ -205,19 +205,33 @@ impl Actions {
         Some(self.pending.remove(at))
     }
 
-    /// Sends what is due, drops expired toasts and sent rows the server has moved on from, and
+    /// Sends what is due to the endpoint that holds its target now, dropping it with a message
+    /// when the target no longer waits for an answer; drops expired toasts and sent rows the server has moved on from, and
     /// returns whether anything visible changed and when to look again.
     pub fn tick(&mut self, clock: f64, model: &Model) -> (bool, Option<f64>) {
         let mut changed = false;
         let mut refused = Vec::new();
+        let mut dropped = Vec::new();
         for action in &mut self.pending {
             let Phase::Held { due } = action.phase else { continue };
             if due > clock {
                 continue;
             }
-            action.phase = Phase::InFlight;
             changed = true;
             let id = action.id;
+            let socket = model.awaits_answer(&action.target).then(|| model.socket_for(&action.target)).flatten();
+            let Some(socket) = socket else {
+                let host_left = !model.hosts.values().any(|h| h.endpoint.socket == action.call.socket);
+                let why = if host_left {
+                    format!("{}'s host stopped; nothing was sent", action.handle)
+                } else {
+                    format!("{} was answered elsewhere", action.handle)
+                };
+                dropped.push((id, why));
+                continue;
+            };
+            action.call.socket = socket;
+            action.phase = Phase::InFlight;
             match &mut self.outbox {
                 Outbox::Capture(calls) => calls.push(action.call.clone()),
                 live => {
@@ -227,6 +241,10 @@ impl Actions {
                     }
                 }
             }
+        }
+        for (id, why) in dropped {
+            self.pending.retain(|a| a.id != id);
+            self.say(why, clock);
         }
         for id in refused {
             changed |= self.settle(id, Err("couldn't start the call".into()), clock);
@@ -274,7 +292,11 @@ mod tests {
     use serde_json::json;
 
     fn call(id: &str) -> Call {
-        Call { socket: "/tmp/s.sock".into(), method: "permission.answer".into(), params: json!({"id": id, "decision": "deny"}) }
+        Call {
+            socket: "/tmp/anvil-fixture/chief.sock".into(),
+            method: "permission.answer".into(),
+            params: json!({"id": id, "decision": "deny"}),
+        }
     }
 
     fn held(actions: &mut Actions, id: &str, clock: f64) -> u64 {

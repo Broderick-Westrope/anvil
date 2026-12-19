@@ -583,6 +583,33 @@ mod tests {
     }
 
     #[test]
+    fn a_send_whose_target_was_answered_during_the_hold_is_dropped() {
+        let mut rt = runtime(Some(Target::Permission("perm-1".into())));
+        typed(&mut rt, "y");
+        let (updates, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        let resolved = crate::api::Event { kind: "permission.resolved".into(), key: "permission:perm-1".into(), ..Default::default() };
+        updates.send(Update::Stream("chief".into(), crate::wire::StreamMsg::Event(resolved))).unwrap();
+        hold_ends(&mut rt);
+        assert!(rt.state.actions.captured().is_empty());
+        assert!(rt.state.actions.pending().is_empty());
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("@lgtm-flaky was answered elsewhere"));
+    }
+
+    #[test]
+    fn a_send_whose_host_left_during_the_hold_is_dropped() {
+        let mut rt = runtime(Some(Target::Permission("perm-3".into())));
+        typed(&mut rt, "y");
+        let (updates, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        let chief = rt.state.model.hosts["chief"].endpoint.clone();
+        updates.send(Update::Hosts(vec![chief])).unwrap();
+        hold_ends(&mut rt);
+        assert!(rt.state.actions.captured().is_empty());
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("@cycle-time's host stopped; nothing was sent"));
+    }
+
+    #[test]
     fn a_refused_call_brings_the_row_back_with_the_reason() {
         let mut rt = runtime(Some(Target::Question(41)));
         rt.click("dock-accept");
