@@ -82,6 +82,7 @@ func (f *quitJobs) HandleMsg(msg tea.Msg) (tea.Cmd, bool) {
 	case quitJobsCheckedMsg:
 		if msg.err != nil {
 			slog.Warn("Failed to ask the host about its shell jobs at quit; quitting without asking", "error", msg.err)
+			msg.jobs = nil
 		}
 		if len(msg.jobs) == 0 {
 			f.settled = true

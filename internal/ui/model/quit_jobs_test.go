@@ -2,7 +2,9 @@ package model
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
@@ -14,12 +16,15 @@ import (
 )
 
 type quitJobsHost struct {
-	jobs   []shell.JobInfo
-	kept   [][]string
-	killed [][]string
+	jobs     []shell.JobInfo
+	checkErr error
+	kept     [][]string
+	killed   [][]string
 }
 
-func (h *quitJobsHost) QuitJobs(context.Context) ([]shell.JobInfo, error) { return h.jobs, nil }
+func (h *quitJobsHost) QuitJobs(context.Context) ([]shell.JobInfo, error) {
+	return h.jobs, h.checkErr
+}
 
 func (h *quitJobsHost) KeepJobs(_ context.Context, ids []string) error {
 	h.kept = append(h.kept, ids)
@@ -82,6 +87,24 @@ func TestAWindowThatIsNotTheLastQuitsWithoutAsking(t *testing.T) {
 
 	require.False(t, host.overlay.ContainsDialog(dialog.QuitJobsID))
 	require.Equal(t, 1, host.quits)
+}
+
+func TestAWindowThatCantAskTheHostAboutItsJobsQuitsWithoutAsking(t *testing.T) {
+	t.Parallel()
+	ws := &quitJobsHost{jobs: []shell.JobInfo{{ID: "J1", Command: "npm run dev"}}, checkErr: errors.New("host gone")}
+	f, host := newQuitJobsFixture(t, ws)
+
+	cmd, claimed := f.HandleAction(dialog.ActionQuit{})
+	require.True(t, claimed)
+	run(t, f, cmd)
+
+	require.False(t, host.overlay.ContainsDialog(dialog.QuitJobsID))
+	require.Equal(t, 1, host.quits)
+}
+
+func TestQuitJobsGivesTheHostFiveSecondsToAnswer(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, 5*time.Second, quitJobsTimeout)
 }
 
 func TestKeepingOrStoppingTheJobsThenQuits(t *testing.T) {
