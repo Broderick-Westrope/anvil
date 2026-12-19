@@ -120,14 +120,15 @@ func TestAQueueEditHoldsTheQueueAgainWhenTheStreamReconnects(t *testing.T) {
 	f.result("queue.edit", map[string]any{"input": api.QueuedInput{Text: "draft"}, "hold_id": "h1"})
 	f.result("queue.hold", map[string]any{"hold_id": "h2"})
 	w := attach(t, f)
-	connected(t, stream(t, w))
+	msgs := stream(t, w)
+	connected(t, msgs)
 	_, err := w.AgentEditQueued("s", "q1")
 	require.NoError(t, err)
 
 	f.dropStreams()
 
-	require.Eventually(t, func() bool { return len(f.callsTo("queue.hold")) == 1 }, 5*time.Second, 10*time.Millisecond)
-	require.Equal(t, map[string]any{"session_id": "s"}, f.callsTo("queue.hold")[0])
+	reconnected(t, msgs)
+	require.Equal(t, []map[string]any{{"session_id": "s"}}, f.callsTo("queue.hold"))
 	w.AgentEndQueueEdit("s")
 	require.Equal(t, []map[string]any{{"hold_id": "h2"}}, f.callsTo("queue.release"))
 }
