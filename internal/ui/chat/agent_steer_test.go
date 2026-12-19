@@ -287,7 +287,7 @@ func TestASteersDrillInShowsTheMessageItsDeliveryAndTheLead(t *testing.T) {
 	require.Contains(t, text[1], "Message")
 	require.Equal(t, "Also check the serve contract.\nThen rebase on main.", text[2], "the full message")
 	require.Contains(t, text[3], "Delivery")
-	require.Equal(t, steerDelivery[steerQueued].sentence, text[4])
+	require.Equal(t, "The lead was still running, so the message was queued for it. It reads the message at its next step, and its result will show what it did with it.", text[4])
 	require.Contains(t, text[5], "Lead")
 	require.Equal(t, "GUI v1 single-chief (gui-v1-single-chief) · needs you  → open", text[6])
 	require.Len(t, items, 7)
@@ -312,7 +312,7 @@ func TestAResumedSteersDrillInTakesTheLeadFromItsRow(t *testing.T) {
 	items := BuildToolDetailItems(sty, item, nil)
 
 	text := detailText(items, 200)
-	require.Equal(t, steerDelivery[steerResumed].sentence, text[4])
+	require.Equal(t, "The lead wasn't running, so it was resumed in the background with this message. Its result arrives as a notice.", text[4])
 	require.Equal(t, "GUI v1 single-chief (gui-v1-single-chief) · working  → open", text[6])
 	require.Equal(t, "row-sess", items[6].(AgentDrillInHandler).AgentDrillIn())
 }
@@ -329,7 +329,7 @@ func TestASteersDrillInWithoutTheSessionPointsToTheLeadsPanel(t *testing.T) {
 		"older lead result": {
 			input: steerInput, lead: true, result: &message.ToolResult{ToolCallID: "c1", Content: "queued"},
 			target: "GUI v1 single-chief\nIts session isn't recorded on this call. Open it from the Leads panel (ctrl+x).",
-			sent:   steerDelivery[steerQueued].sentence,
+			sent:   "The lead was still running, so the message was queued for it. It reads the message at its next step, and its result will show what it did with it.",
 		},
 		"refused subagent steer": {
 			input: `{"resume":"fixer-3a2f","prompt":"x","run_in_background":true}`, result: &message.ToolResult{ToolCallID: "c1", Content: " closed \n", IsError: true},

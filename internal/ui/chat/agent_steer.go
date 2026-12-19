@@ -33,11 +33,12 @@ const (
 )
 
 // steerDelivery is how each steerKind's delivery reads: briefly on its
-// chat row, and in full in its drill-in.
+// chat row, and in full in its drill-in, where {target} names what was
+// steered.
 var steerDelivery = map[steerKind]struct{ word, sentence string }{
 	steerSending:   {"sending", "Sending."},
-	steerQueued:    {"queued, read at next step", "It was still running, so the message was queued for it. It reads the message at its next step, and its result will show what it did with it."},
-	steerResumed:   {"resumed in background", "It wasn't running, so it was resumed in the background with this message. Its result arrives as a notice."},
+	steerQueued:    {"queued, read at next step", "{target} was still running, so the message was queued for it. It reads the message at its next step, and its result will show what it did with it."},
+	steerResumed:   {"resumed in background", "{target} wasn't running, so it was resumed in the background with this message. Its result arrives as a notice."},
 	steerRefused:   {"not delivered", "Not delivered: "},
 	steerCancelled: {"cancelled", "Cancelled before it was delivered."},
 }
@@ -239,11 +240,11 @@ func buildSteerDetailItems(sty *styles.Styles, steer *AgentToolMessageItem, kind
 	plain := func(*styles.Styles) lipgloss.Style { return lipgloss.NewStyle() }
 	muted := func(s *styles.Styles) lipgloss.Style { return s.Tool.StatsLine }
 
-	delivery := steerDelivery[kind].sentence
+	noun := steer.targetNoun()
+	delivery := strings.ReplaceAll(steerDelivery[kind].sentence, "{target}", "The "+noun)
 	if kind == steerRefused {
 		delivery += strings.TrimSpace(steer.result.Content)
 	}
-	noun := steer.targetNoun()
 	items := []MessageItem{
 		&toolDetailHeaderItem{
 			Versioned: list.NewVersioned(), toolFile: file, sty: sty,
