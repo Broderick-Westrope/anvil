@@ -78,6 +78,14 @@ func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID s
 	return stored.msg, wokeBy, nil
 }
 
+func (a *sessionAgent) trackJob(ctx context.Context, sessionID, assistantID string, result message.ToolResult, toolMsgID string) {
+	if a.jobEvents == nil || result.IsError {
+		return
+	}
+	a.observeJobResult(result.Name, result.Metadata)
+	a.recordJobStart(ctx, sessionID, assistantID, result, toolMsgID)
+}
+
 // recordJobStart records toolMsgID, the message holding a successful tool
 // result, as where the job its call started began: a background task call,
 // or a bash command left running as a job. A notice then reaches only the

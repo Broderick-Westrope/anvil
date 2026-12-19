@@ -631,10 +631,7 @@ func (t *turn) onToolResult(result fantasy.ToolResultContent) error {
 		return err
 	}
 	t.leaf = toolMsg.ID
-	if t.a.jobEvents != nil && !toolResult.IsError {
-		t.a.observeJobResult(result.ToolName, toolResult.Metadata)
-		t.a.recordJobStart(t.persistCtx, t.assistant.SessionID, t.assistant.ID, toolResult, toolMsg.ID)
-	}
+	t.a.trackJob(t.persistCtx, t.assistant.SessionID, t.assistant.ID, toolResult, toolMsg.ID)
 	return nil
 }
 

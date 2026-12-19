@@ -154,6 +154,7 @@ func (t *turn) runDeferred(ctx context.Context, m restart.Marker) ([]message.Mes
 		if err != nil {
 			return nil, false, fmt.Errorf("write the result of deferred call %s: %w", result.ToolCallID, err)
 		}
+		t.a.trackJob(context.WithoutCancel(ctx), t.call.SessionID, m.AssistantMessageID, toolResult, msg.ID)
 		written = append(written, msg)
 		leaf = msg.ID
 		stopped = stopped || result.StopTurn
