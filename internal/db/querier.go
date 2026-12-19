@@ -125,6 +125,8 @@ type Querier interface {
 	MarkQuestionRead(ctx context.Context, arg MarkQuestionReadParams) error
 	ProposeAnswer(ctx context.Context, arg ProposeAnswerParams) (int64, error)
 	RecordFileRead(ctx context.Context, arg RecordFileReadParams) error
+	RefundRestartCarryAttempt(ctx context.Context, id int64) error
+	RefundResumeMarkerAttempt(ctx context.Context, id int64) error
 	ReleaseBackgroundJobEvent(ctx context.Context, id string) error
 	RenameSession(ctx context.Context, arg RenameSessionParams) error
 	// A returned answer or dismissal didn't settle the question, so its

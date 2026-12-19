@@ -42,6 +42,11 @@ SET attempts = attempts + 1
 WHERE id = ?
 RETURNING attempts;
 
+-- name: RefundResumeMarkerAttempt :exec
+UPDATE resume_markers
+SET attempts = MAX(attempts - 1, 0)
+WHERE id = ?;
+
 -- name: DeleteResumeMarker :exec
 DELETE FROM resume_markers
 WHERE id = ?;
@@ -92,6 +97,11 @@ UPDATE restart_carry
 SET attempts = attempts + 1
 WHERE id = ?
 RETURNING attempts;
+
+-- name: RefundRestartCarryAttempt :exec
+UPDATE restart_carry
+SET attempts = MAX(attempts - 1, 0)
+WHERE id = ?;
 
 -- name: DeleteRestartCarry :exec
 DELETE FROM restart_carry

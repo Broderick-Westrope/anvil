@@ -415,3 +415,25 @@ func (q *Queries) ListSessionResumeMarkers(ctx context.Context, sessionID string
 	}
 	return items, nil
 }
+
+const refundRestartCarryAttempt = `-- name: RefundRestartCarryAttempt :exec
+UPDATE restart_carry
+SET attempts = MAX(attempts - 1, 0)
+WHERE id = ?
+`
+
+func (q *Queries) RefundRestartCarryAttempt(ctx context.Context, id int64) error {
+	_, err := q.exec(ctx, q.refundRestartCarryAttemptStmt, refundRestartCarryAttempt, id)
+	return err
+}
+
+const refundResumeMarkerAttempt = `-- name: RefundResumeMarkerAttempt :exec
+UPDATE resume_markers
+SET attempts = MAX(attempts - 1, 0)
+WHERE id = ?
+`
+
+func (q *Queries) RefundResumeMarkerAttempt(ctx context.Context, id int64) error {
+	_, err := q.exec(ctx, q.refundResumeMarkerAttemptStmt, refundResumeMarkerAttempt, id)
+	return err
+}

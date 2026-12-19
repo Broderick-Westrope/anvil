@@ -441,6 +441,9 @@ func (c *coordinator) restorePrompts(ctx context.Context, instanceID string, her
 		}
 		input := QueuedInput{Text: p.Text, Attachments: p.Attachments, Skills: p.Skills}
 		if _, err := c.submitInput(c.lifetime, p.SessionID, p.Prompt, input, p.Paused); err != nil {
+			if errors.Is(err, ErrWrongHost) {
+				errs = append(errs, c.restarts.store.RefundCarried(ctx, p.ID))
+			}
 			errs = append(errs, fmt.Errorf("restore a prompt carried for session %s: %w", p.SessionID, err))
 			continue
 		}
@@ -508,7 +511,11 @@ func (c *coordinator) resumeMarker(ctx context.Context, m restart.Marker) error 
 		return c.restarts.store.DeleteMarker(ctx, m.ID)
 	}
 	if _, err := c.admission.submitDetached(c.lifetime, m.SessionID, c.resumeSubmission(m)); err != nil {
-		return fmt.Errorf("resume turn %s of session %s: %w", m.TurnID, m.SessionID, err)
+		var refundErr error
+		if errors.Is(err, ErrWrongHost) {
+			refundErr = c.restarts.store.RefundAttempt(ctx, m.ID)
+		}
+		return errors.Join(refundErr, fmt.Errorf("resume turn %s of session %s: %w", m.TurnID, m.SessionID, err))
 	}
 	return nil
 }

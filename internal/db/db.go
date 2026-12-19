@@ -333,6 +333,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.recordFileReadStmt, err = db.PrepareContext(ctx, recordFileRead); err != nil {
 		return nil, fmt.Errorf("error preparing query RecordFileRead: %w", err)
 	}
+	if q.refundRestartCarryAttemptStmt, err = db.PrepareContext(ctx, refundRestartCarryAttempt); err != nil {
+		return nil, fmt.Errorf("error preparing query RefundRestartCarryAttempt: %w", err)
+	}
+	if q.refundResumeMarkerAttemptStmt, err = db.PrepareContext(ctx, refundResumeMarkerAttempt); err != nil {
+		return nil, fmt.Errorf("error preparing query RefundResumeMarkerAttempt: %w", err)
+	}
 	if q.releaseBackgroundJobEventStmt, err = db.PrepareContext(ctx, releaseBackgroundJobEvent); err != nil {
 		return nil, fmt.Errorf("error preparing query ReleaseBackgroundJobEvent: %w", err)
 	}
@@ -913,6 +919,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing recordFileReadStmt: %w", cerr)
 		}
 	}
+	if q.refundRestartCarryAttemptStmt != nil {
+		if cerr := q.refundRestartCarryAttemptStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing refundRestartCarryAttemptStmt: %w", cerr)
+		}
+	}
+	if q.refundResumeMarkerAttemptStmt != nil {
+		if cerr := q.refundResumeMarkerAttemptStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing refundResumeMarkerAttemptStmt: %w", cerr)
+		}
+	}
 	if q.releaseBackgroundJobEventStmt != nil {
 		if cerr := q.releaseBackgroundJobEventStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing releaseBackgroundJobEventStmt: %w", cerr)
@@ -1155,6 +1171,8 @@ type Queries struct {
 	markQuestionReadStmt                        *sql.Stmt
 	proposeAnswerStmt                           *sql.Stmt
 	recordFileReadStmt                          *sql.Stmt
+	refundRestartCarryAttemptStmt               *sql.Stmt
+	refundResumeMarkerAttemptStmt               *sql.Stmt
 	releaseBackgroundJobEventStmt               *sql.Stmt
 	renameSessionStmt                           *sql.Stmt
 	returnAnswerStmt                            *sql.Stmt
@@ -1284,6 +1302,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		markQuestionReadStmt:                        q.markQuestionReadStmt,
 		proposeAnswerStmt:                           q.proposeAnswerStmt,
 		recordFileReadStmt:                          q.recordFileReadStmt,
+		refundRestartCarryAttemptStmt:               q.refundRestartCarryAttemptStmt,
+		refundResumeMarkerAttemptStmt:               q.refundResumeMarkerAttemptStmt,
 		releaseBackgroundJobEventStmt:               q.releaseBackgroundJobEventStmt,
 		renameSessionStmt:                           q.renameSessionStmt,
 		returnAnswerStmt:                            q.returnAnswerStmt,

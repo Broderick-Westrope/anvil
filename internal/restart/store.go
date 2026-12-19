@@ -212,6 +212,13 @@ func (s *Store) Attempt(ctx context.Context, id int64) (int, error) {
 	return int(n), nil
 }
 
+func (s *Store) RefundAttempt(ctx context.Context, id int64) error {
+	if err := s.q.RefundResumeMarkerAttempt(ctx, id); err != nil {
+		return fmt.Errorf("refund resume of marker %d: %w", id, err)
+	}
+	return nil
+}
+
 func (s *Store) DeleteMarker(ctx context.Context, id int64) error {
 	if err := s.q.DeleteResumeMarker(ctx, id); err != nil {
 		return fmt.Errorf("delete resume marker %d: %w", id, err)
@@ -260,6 +267,13 @@ func (s *Store) AttemptCarried(ctx context.Context, id int64) (int, error) {
 		return 0, fmt.Errorf("count restore of carried item %d: %w", id, err)
 	}
 	return int(n), nil
+}
+
+func (s *Store) RefundCarried(ctx context.Context, id int64) error {
+	if err := s.q.RefundRestartCarryAttempt(ctx, id); err != nil {
+		return fmt.Errorf("refund restore of carried item %d: %w", id, err)
+	}
+	return nil
 }
 
 func (s *Store) DeleteCarried(ctx context.Context, id int64) error {

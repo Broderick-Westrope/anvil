@@ -493,3 +493,65 @@ func TestWorkARestartDropsIsReportedInItsSessionsTranscript(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, msgs[0].ID, got.LeafMessageID, "a window opening the session shows it")
 }
+
+func TestOnlyAResumeRefusedByAnotherHostsClaimSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		refuse  func(t *testing.T, c *coordinator, q *db.Queries, sessionID string)
+		wantErr error
+		kept    bool
+	}{
+		"another host's claim": {
+			refuse: func(t *testing.T, _ *coordinator, q *db.Queries, sessionID string) {
+				_, ok, err := jobstore.NewSessionRunners(q, liveOwner()).Claim(t.Context(), sessionID)
+				require.NoError(t, err)
+				require.True(t, ok)
+			},
+			wantErr: ErrWrongHost,
+			kept:    true,
+		},
+		"a failing directory check": {
+			refuse: func(_ *testing.T, c *coordinator, _ *db.Queries, _ string) {
+				c.admission.dirCheck = func() error { return errDirCheckFailed }
+			},
+			wantErr: errDirCheckFailed,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, env, _, store := newRestartCoordinator(t)
+			q := db.New(env.conn)
+			c.admission.runners = jobstore.NewSessionRunners(q, c.restarts.self)
+			c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+				t.Error("a refused session was resumed")
+				return nil, nil
+			}))
+			sess, err := env.sessions.Create(t.Context(), "Refused", t.TempDir())
+			require.NoError(t, err)
+			tc.refuse(t, c, q, sess.ID)
+			require.NoError(t, store.SaveMarker(t.Context(), restart.Marker{Owner: c.restarts.self, SessionID: sess.ID, TurnID: "e1.t1"}))
+			require.NoError(t, store.CarryPrompts(t.Context(), c.restarts.self, []restart.Prompt{{SessionID: sess.ID, Prompt: "next", Text: "next"}}))
+
+			for range maxResumeAttempts {
+				require.ErrorIs(t, c.ResumeAfterRestart(t.Context()), tc.wantErr)
+			}
+			_ = c.ResumeAfterRestart(t.Context())
+
+			markers, err := store.Markers(t.Context(), testInstanceID)
+			require.NoError(t, err)
+			prompts, err := store.Prompts(t.Context(), testInstanceID)
+			require.NoError(t, err)
+			if !tc.kept {
+				require.Empty(t, markers)
+				require.Empty(t, prompts)
+				return
+			}
+			require.Len(t, markers, 1)
+			require.Zero(t, markers[0].Attempts)
+			require.Len(t, prompts, 1)
+		})
+	}
+}
+
+var errDirCheckFailed = errors.New("directory check failed")
