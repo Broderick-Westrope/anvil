@@ -191,3 +191,26 @@ func TestAWindowMidReloadLetsItsReloadFollowTheHost(t *testing.T) {
 	require.False(t, hasQuit(msgs))
 	require.Nil(t, f.u.ReloadRequest())
 }
+
+func TestAHostReloadConfirmsTheAttachmentsOnlyAWindowReexecingLoses(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		clientChanged bool
+		wantConfirm   bool
+	}{
+		"the window re-execs":  {clientChanged: true, wantConfirm: true},
+		"the window stays put": {clientChanged: false, wantConfirm: false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newHostReloadFixture(t)
+			f.u.reloadOps.clientChanged = func(string) bool { return tc.clientChanged }
+			f.u.attachments.Update(message.Attachment{FileName: "notes.txt"})
+
+			f.pump(f.u.startReloadInstance())
+
+			require.Equal(t, tc.wantConfirm, f.u.dialog.ContainsDialog(dialog.ReloadConfirmID))
+		})
+	}
+}

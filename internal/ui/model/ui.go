@@ -5732,10 +5732,10 @@ func (m *UI) quit() tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		sess, err := m.com.Workspace.GetSession(ctx, m.session.ID)
 		cancel()
-		if err != nil {
+		switch {
+		case err != nil:
 			slog.Warn("Failed to read pin state at quit", "error", err)
-		}
-		if err == nil && sess.Pinned {
+		case sess.Pinned:
 			m.dialog.CloseDialog(dialog.CommandsID)
 			m.dialog.CloseDialog(dialog.QuitID)
 			m.dialog.OpenDialog(dialog.NewQuitPinned(m.com, sess, m.queue.QueueLossWarning()))

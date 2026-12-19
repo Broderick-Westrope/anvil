@@ -29,14 +29,15 @@ import (
 type reloadWorkspace struct {
 	workspace.Workspace
 
-	mu      sync.Mutex
-	ready   bool
-	busy    bool
-	jobs    []shell.JobInfo
-	runs    []string
-	runGate chan struct{} // When set, AgentRun blocks until it's closed.
-	prompt  string
-	pinned  bool
+	mu            sync.Mutex
+	ready         bool
+	busy          bool
+	jobs          []shell.JobInfo
+	runs          []string
+	runGate       chan struct{} // When set, AgentRun blocks until it's closed.
+	prompt        string
+	pinned        bool
+	getSessionErr error
 
 	background  []agent.BackgroundTask
 	sessionBusy map[string]struct{}
@@ -133,7 +134,13 @@ func (w *reloadWorkspace) AgentRun(_ context.Context, _ string, prompt string, _
 	return nil
 }
 
-func (w *reloadWorkspace) GetSession(_ context.Context, id string) (session.Session, error) {
+func (w *reloadWorkspace) GetSession(ctx context.Context, id string) (session.Session, error) {
+	if err := ctx.Err(); err != nil {
+		return session.Session{}, err
+	}
+	if w.getSessionErr != nil {
+		return session.Session{}, w.getSessionErr
+	}
 	return session.Session{ID: id, Pinned: w.pinned}, nil
 }
 
@@ -566,6 +573,29 @@ func TestAReloadExecsABinaryReplacedDuringTheDrainOnceItPassesItsCheck(t *testin
 	msgs := f.pump(f.u.startReloadInstance())
 
 	require.True(t, hasQuit(msgs))
+}
+
+func TestAReloadChecksTheBinaryAgainWhenItCantReadItsBuildAfterTheDrain(t *testing.T) {
+	t.Parallel()
+	f := newReloadFixture(t)
+	reads := 0
+	f.u.reloadOps.buildID = func(string) (string, error) {
+		reads++
+		if reads > 1 {
+			return "b1", errors.New("read build ID: busy")
+		}
+		return "b1", nil
+	}
+	checks := 0
+	f.u.reloadOps.preflight = func(context.Context, string, string, string) (string, error) {
+		checks++
+		return "v9.9.9", nil
+	}
+
+	msgs := f.pump(f.u.startReloadInstance())
+
+	require.True(t, hasQuit(msgs), "messages: %v", msgs)
+	require.Equal(t, 2, checks)
 }
 
 func TestReloadHandoffWriteFailureResumes(t *testing.T) {

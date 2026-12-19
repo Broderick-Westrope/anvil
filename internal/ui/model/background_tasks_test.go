@@ -74,6 +74,24 @@ func TestQuitOnAPinnedSessionOpensThePinPrompt(t *testing.T) {
 	require.IsType(t, &dialog.QuitPinned{}, f.u.dialog.Dialog(dialog.QuitID))
 }
 
+func TestQuitWithoutASessionOrItsPinStateQuits(t *testing.T) {
+	t.Parallel()
+	tests := map[string]func(f *reloadFixture){
+		"no session":           func(f *reloadFixture) { f.u.session = nil },
+		"pin state unreadable": func(f *reloadFixture) { f.ws.getSessionErr = errors.New("database is locked") },
+	}
+	for name, setup := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newReloadFixture(t)
+			f.ws.pinned = true
+			setup(f)
+
+			require.True(t, hasQuit(cmdMsgs(f.u.quit())))
+		})
+	}
+}
+
 func TestPaletteQuitWithBackgroundTasksAsksFirst(t *testing.T) {
 	t.Parallel()
 	f := newReloadFixture(t)

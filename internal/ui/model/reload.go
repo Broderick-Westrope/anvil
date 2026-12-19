@@ -274,6 +274,13 @@ func (m *UI) freezeSend(content string, attachments []message.Attachment) tea.Cm
 	return util.ReportWarn(reloadInProgressMsg)
 }
 
+func (m *UI) reloadDataDir() string {
+	if cfg := m.com.Config(); cfg != nil && cfg.Options != nil {
+		return cfg.Options.ProjectDirectory
+	}
+	return ""
+}
+
 func (m *UI) reloadOperations() *reloadOps {
 	if m.reloadOps == nil {
 		return defaultReloadOps()
@@ -334,10 +341,7 @@ func (m *UI) startReloadInstance() tea.Cmd {
 func (m *UI) preflightReload() tea.Cmd {
 	ops := m.reloadOperations()
 	workDir := m.com.Workspace.WorkingDir()
-	var dataDir string
-	if cfg := m.com.Config(); cfg != nil && cfg.Options != nil {
-		dataDir = cfg.Options.ProjectDirectory
-	}
+	dataDir := m.reloadDataDir()
 	return func() tea.Msg {
 		exe, err := ops.executable()
 		if err != nil {
@@ -543,10 +547,7 @@ func (m *UI) drainForReload() tea.Cmd {
 	ops := m.reloadOperations()
 	exe, checked := m.reloadExe, m.reloadBuildID
 	workDir := ws.WorkingDir()
-	var dataDir string
-	if cfg := m.com.Config(); cfg != nil && cfg.Options != nil {
-		dataDir = cfg.Options.ProjectDirectory
-	}
+	dataDir := m.reloadDataDir()
 	return func() tea.Msg {
 		resume, err := ws.AgentDrain(context.Background())
 		if err != nil {
