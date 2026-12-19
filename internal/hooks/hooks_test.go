@@ -810,3 +810,77 @@ func TestRunnerIsolatedEnv(t *testing.T) {
 		})
 	}
 }
+
+func TestParseStdoutSkipped(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		stdout       string
+		wantSkipped  bool
+		wantDecision Decision
+	}{
+		"skipped alone":                {stdout: `{"skipped":true}`, wantSkipped: true},
+		"skipped false":                {stdout: `{"skipped":false}`},
+		"no skipped field":             {stdout: `{}`},
+		"empty output is not a skip":   {stdout: ``},
+		"skipped with deny denies":     {stdout: `{"skipped":true,"decision":"deny"}`, wantDecision: DecisionDeny},
+		"skipped with allow allows":    {stdout: `{"skipped":true,"decision":"allow"}`, wantDecision: DecisionAllow},
+		"skipped with halt acts":       {stdout: `{"skipped":true,"halt":true}`},
+		"skipped with context acts":    {stdout: `{"skipped":true,"context":"note"}`},
+		"skipped with rewrite acts":    {stdout: `{"skipped":true,"updated_input":{"command":"ls"}}`},
+		"skipped beside claude format": {stdout: `{"skipped":true,"hookSpecificOutput":{}}`, wantSkipped: true},
+		"claude format decision wins":  {stdout: `{"skipped":true,"hookSpecificOutput":{"permissionDecision":"deny"}}`, wantDecision: DecisionDeny},
+		"non-bool skipped is ignored":  {stdout: `{"skipped":"yes"}`},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := parseStdout(tc.stdout)
+			require.Equal(t, tc.wantSkipped, got.Skipped)
+			require.Equal(t, tc.wantDecision, got.Decision)
+		})
+	}
+}
+
+func TestRunnerHookInfoRecordsOutcome(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		command     string
+		timeout     int
+		wantSkipped bool
+		wantContext string
+		wantError   string
+	}{
+		"skipped":        {command: `echo '{"skipped":true}'`, wantSkipped: true},
+		"context":        {command: `echo '{"context":"look here"}'`, wantContext: "look here"},
+		"failed exit":    {command: `exit 1`, wantError: "exit 1"},
+		"other failure":  {command: `exit 7`, wantError: "exit 7"},
+		"timed out":      {command: `sleep 10`, timeout: 1, wantError: "timed out after 1s"},
+		"clean and mute": {command: `true`},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hookCfg := config.HookConfig{Command: tc.command, Timeout: tc.timeout}
+			r := NewRunner([]config.HookConfig{hookCfg}, t.TempDir(), t.TempDir())
+			result, err := r.Run(context.Background(), EventPreToolUse, "sess", "sess", "bash", `{}`)
+			require.NoError(t, err)
+			require.Equal(t, DecisionNone, result.Decision)
+			require.Len(t, result.Hooks, 1)
+			require.Equal(t, tc.wantSkipped, result.Hooks[0].Skipped)
+			require.Equal(t, tc.wantContext, result.Hooks[0].Context)
+			require.Equal(t, tc.wantError, result.Hooks[0].Error)
+		})
+	}
+}
+
+func TestRunnerCancelledHookRecordsError(t *testing.T) {
+	t.Parallel()
+	hookCfg := config.HookConfig{Command: `sleep 10`}
+	r := NewRunner([]config.HookConfig{hookCfg}, t.TempDir(), t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	result, err := r.Run(ctx, EventPreToolUse, "sess", "sess", "bash", `{}`)
+	require.NoError(t, err)
+	require.Len(t, result.Hooks, 1)
+	require.Equal(t, "cancelled", result.Hooks[0].Error)
+}

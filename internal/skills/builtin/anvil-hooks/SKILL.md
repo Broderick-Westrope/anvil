@@ -102,7 +102,8 @@ policy violation).
   "halt": false,
   "reason": "...",
   "context": "Extra info for the model",
-  "updated_input": {"command": "rewritten"}
+  "updated_input": {"command": "rewritten"},
+  "skipped": false
 }
 ```
 
@@ -117,6 +118,13 @@ policy violation).
 - **`updated_input`**: **shallow-merge patch** against `tool_input`, not a
   replacement. Keys you include overwrite; keys you don't are preserved.
   Nested objects are replaced wholesale, not deep-merged. Ignored on deny/halt.
+- **`skipped: true`**: the hook didn't apply to this call (a guard that only
+  acts in some mode, say). Anvil treats it as no opinion and shows the run as
+  skipped (a hollow marker on the tool row) rather than executed. Print it
+  alone: with `decision`, `halt`, `context` or `updated_input` also set, those
+  win and the run counts as executed. Empty output is never a skip. Claude
+  Code doesn't define the field, so emit it only from hooks that run under
+  Anvil.
 
 ## Aggregation (Multiple Hooks)
 
@@ -201,8 +209,13 @@ preserved.
 
 ## Debugging
 
-- Timeouts kill the hook silently and the tool call proceeds. Bump `timeout` if needed.
-- Non-zero exit codes other than 2/49 are logged but don't block — check Anvil logs.
+- Each tool row shows a marker per hook outcome: filled for executed, hollow for
+  skipped, error colour for deny or halt, warning colour for a rewrite or a
+  failure. The tool's drill-in lists each hook's name, matcher, outcome,
+  reason and context.
+- Timeouts and non-zero exit codes other than 2/49 don't block; the tool call
+  proceeds and the drill-in shows the hook as failed ("exit 1", "timed out
+  after 30s"). Bump `timeout` if needed.
 - Use `echo "debug info" >&2` for logging without corrupting stdout JSON.
 - `matcher` is a regex against the tool name. Use `^bash$` (not `bash`) if you
   don't also want to match `mcp_something_bash`.

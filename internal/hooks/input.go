@@ -94,9 +94,14 @@ func parseStdout(stdout string) HookResult {
 		return HookResult{Decision: DecisionNone}
 	}
 
+	var skipped bool
+	if rawSkipped, ok := raw["skipped"]; ok {
+		_ = json.Unmarshal(rawSkipped, &skipped)
+	}
+
 	// Claude Code compat: if hookSpecificOutput is present, parse that.
 	if hso, ok := raw["hookSpecificOutput"]; ok {
-		return parseClaudeCodeOutput(hso)
+		return withSkipped(parseClaudeCodeOutput(hso), skipped)
 	}
 
 	var parsed struct {
@@ -125,6 +130,22 @@ func parseStdout(stdout string) HookResult {
 	}
 	result.Decision = parseDecision(parsed.Decision)
 	result.UpdatedInput = rawToString(parsed.UpdatedInput)
+	return withSkipped(result, skipped)
+}
+
+// withSkipped marks result skipped when the hook said so and did nothing
+// else. A hook that says it skipped but also decides, halts, adds context
+// or rewrites input acted, so the action wins: a guard that wrongly says
+// both skip and deny must still deny.
+func withSkipped(result HookResult, skipped bool) HookResult {
+	if !skipped {
+		return result
+	}
+	if result.Decision != DecisionNone || result.Halt || result.Context != "" || result.UpdatedInput != "" {
+		slog.Warn("Hook output set skipped alongside an action; treating it as executed")
+		return result
+	}
+	result.Skipped = true
 	return result
 }
 

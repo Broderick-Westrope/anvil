@@ -6,6 +6,7 @@ import (
 	"context"
 	"log/slog"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -131,6 +132,9 @@ func (r *Runner) Run(ctx context.Context, eventName, sessionID, rootSessionID, t
 			Halt:         results[i].Halt,
 			Reason:       results[i].Reason,
 			InputRewrite: results[i].UpdatedInput != "",
+			Skipped:      results[i].Skipped,
+			Context:      results[i].Context,
+			Error:        results[i].Error,
 		}
 	}
 	slog.Info("Hook completed",
@@ -203,7 +207,7 @@ func (r *Runner) runOne(parentCtx context.Context, hook config.HookConfig, envVa
 			)
 			// The goroutine may still be writing to stdout/stderr; do
 			// not read either buffer below this point.
-			return HookResult{Decision: DecisionNone}
+			return HookResult{Decision: DecisionNone, Error: "abandoned after timeout"}
 		}
 	}
 
@@ -211,10 +215,10 @@ func (r *Runner) runOne(parentCtx context.Context, hook config.HookConfig, envVa
 		// Distinguish timeout from parent cancellation.
 		if parentCtx.Err() != nil {
 			slog.Debug("Hook cancelled by parent context", "command", hook.Command)
-		} else {
-			slog.Warn("Hook timed out", "command", hook.Command, "timeout", timeout)
+			return HookResult{Decision: DecisionNone, Error: "cancelled"}
 		}
-		return HookResult{Decision: DecisionNone}
+		slog.Warn("Hook timed out", "command", hook.Command, "timeout", timeout)
+		return HookResult{Decision: DecisionNone, Error: "timed out after " + timeout.String()}
 	}
 
 	if err != nil {
@@ -249,7 +253,7 @@ func (r *Runner) runOne(parentCtx context.Context, hook config.HookConfig, envVa
 				"stderr", strings.TrimSpace(stderr.String()),
 				"error", err,
 			)
-			return HookResult{Decision: DecisionNone}
+			return HookResult{Decision: DecisionNone, Error: "exit " + strconv.Itoa(exitCode)}
 		}
 	}
 
