@@ -1,6 +1,7 @@
 package jobstore_test
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"testing"
@@ -154,4 +155,67 @@ func TestHeldListsTheSessionsThisInstanceClaims(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, []string{"s1", "s2"}, held)
+}
+
+// racingQueries runs another process's step once, just before Claim's
+// read or takeover, as if that process got there first.
+type racingQueries struct {
+	*db.Queries
+	beforeGet      func()
+	beforeTakeOver func()
+}
+
+func (q *racingQueries) GetSessionRunner(ctx context.Context, sessionID string) (db.SessionRunner, error) {
+	if f := q.beforeGet; f != nil {
+		q.beforeGet = nil
+		f()
+	}
+	return q.Queries.GetSessionRunner(ctx, sessionID)
+}
+
+func (q *racingQueries) TakeOverSessionRunner(ctx context.Context, arg db.TakeOverSessionRunnerParams) (int64, error) {
+	if f := q.beforeTakeOver; f != nil {
+		q.beforeTakeOver = nil
+		f()
+	}
+	return q.Queries.TakeOverSessionRunner(ctx, arg)
+}
+
+func TestClaimRetriesWhenTheHolderReleasesMidClaim(t *testing.T) {
+	t.Parallel()
+	q := newRunnerQueries(t)
+	holder := jobstore.NewSessionRunners(q, liveOther(t))
+	_, ok, err := holder.Claim(t.Context(), "s1")
+	require.NoError(t, err)
+	require.True(t, ok)
+	racing := &racingQueries{Queries: q, beforeGet: func() {
+		require.NoError(t, holder.Release(t.Context(), "s1"))
+	}}
+
+	me := self("me")
+	got, ok, err := jobstore.NewSessionRunners(racing, me).Claim(t.Context(), "s1")
+
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, me, got)
+}
+
+func TestClaimIsRefusedWhenALiveProcessTakesOverFirst(t *testing.T) {
+	t.Parallel()
+	q := newRunnerQueries(t)
+	_, ok, err := jobstore.NewSessionRunners(q, jobstore.Runner{InstanceID: "gone", PID: exitedPID(t)}).Claim(t.Context(), "s1")
+	require.NoError(t, err)
+	require.True(t, ok)
+	rival := liveOther(t)
+	racing := &racingQueries{Queries: q, beforeTakeOver: func() {
+		_, ok, err := jobstore.NewSessionRunners(q, rival).Claim(t.Context(), "s1")
+		require.NoError(t, err)
+		require.True(t, ok)
+	}}
+
+	got, ok, err := jobstore.NewSessionRunners(racing, self("me")).Claim(t.Context(), "s1")
+
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.Equal(t, rival, got)
 }
