@@ -25,3 +25,4 @@ A host counts as alive while it holds its lock (`run/host-<key>.lock`, or `locks
 - The decision dock, the chief pane, topic tabs, search, the cost popover and the light theme from the mockup.
 - Transcripts, session scopes, closed leads (`lead.list {include_closed}`) and the question ledger.
 - Starting hosts (`anvil hosts ensure`); the GUI only watches.
+
