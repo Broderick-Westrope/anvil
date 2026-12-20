@@ -127,6 +127,8 @@ pub struct State {
     pub handled_asked: Option<f64>,
     /// A question changed (or the fold opened) since the last read.
     pub handled_stale: bool,
+    /// Each done lead's selected change and the changes Brodie opened or shut, by lead.
+    pub reviews: BTreeMap<String, crate::review::Review>,
 }
 
 /// An item `c` attached to the composer: its handle, kind word and snippet.
@@ -187,6 +189,7 @@ impl State {
             handled: Vec::new(),
             handled_asked: None,
             handled_stale: false,
+            reviews: BTreeMap::new(),
         }
     }
 
@@ -231,6 +234,10 @@ impl State {
                 Update::Handled(result) => self.handled_arrived(result),
                 Update::Home(result) => self.home_arrived(result),
                 Update::Viewed { activity, ok } => self.viewed_arrived(activity, ok),
+                Update::NotOpened(why) => {
+                    self.actions.say(format!("Couldn't open Revu: {why}"), self.clock);
+                    true
+                }
                 Update::Stream(id, StreamMsg::Event(event)) if event.kind == "lead_question.changed" => {
                     self.handled_stale = true;
                     self.model.apply(Update::Stream(id, StreamMsg::Event(event)));
@@ -435,6 +442,17 @@ pub fn spec() -> AppSpec<State> {
             ("working", |s| scene(s, Some(Target::Lead("lead-gate".into())))),
             ("stopped", |s| scene(s, Some(Target::Lead("lead-prune".into())))),
             ("done", |s| scene(s, Some(Target::Lead("lead-vera".into())))),
+            ("done-multi", |s| {
+                scene(s, None);
+                s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::two_changes())));
+                s.select(Some(Target::Lead("lead-sse".into())));
+                s.toggle_change(1);
+            }),
+            ("done-mermaid", |s| {
+                scene(s, None);
+                s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::diagram_report())));
+                s.select(Some(Target::Lead("lead-vera".into())));
+            }),
             ("chief", |s| {
                 scene(s, Some(Target::Question(41)));
                 s.chief_open = true;
@@ -714,6 +732,8 @@ mod tests {
             ("failed", Target::Lead("lead-decay".into())),
             ("working", Target::Lead("lead-gate".into())),
             ("stopped", Target::Lead("lead-prune".into())),
+            ("done-multi", Target::Lead("lead-sse".into())),
+            ("done-mermaid", Target::Lead("lead-vera".into())),
             ("question-edit", Target::Question(41)),
             ("permission-followup", Target::Permission("perm-1".into())),
         ];
@@ -786,7 +806,7 @@ mod tests {
         assert!(rt.find("focus-lead").is_some());
         assert!(rt.find("dock-close").is_some());
         let texts = texts(&rt);
-        for want in ["Ready to review", "Cost $2.41", "#412 open", "+18", "\u{2212}1"] {
+        for want in ["Ready to review", "Cost $2.41", "PR #412", "Open", "checks passing", "+18", "\u{2212}1"] {
             assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
         }
     }

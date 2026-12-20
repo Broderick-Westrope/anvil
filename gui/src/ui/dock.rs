@@ -99,14 +99,11 @@ fn lead_bar(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
             .child(button("dock-feedback", "Send feedback", "⌘↵", Look::Primary, p, |s, tx| s.send_feedback(tx))),
         "done" => {
             let accept = if leads::all_merged(lead) { "Close" } else { "Accept and record" };
-            out.child(button("dock-request", "Request changes", "r", Look::Plain, p, |s, _| s.request_changes())).child(button(
-                "dock-close",
-                accept,
-                "y",
-                Look::Primary,
-                p,
-                |s, tx| s.close_lead(tx),
-            ))
+            let mut out = out.child(button("dock-request", "Request changes", "r", Look::Plain, p, |s, _| s.request_changes()));
+            if lead.changes.iter().any(|change| !change.worktree.is_empty()) {
+                out = out.child(button("dock-revu", "Review in Revu", "D", Look::Plain, p, |s, tx| s.open_revu(None, tx)));
+            }
+            out.child(button("dock-close", accept, "y", Look::Primary, p, |s, tx| s.close_lead(tx)))
         }
         _ => return None,
     })

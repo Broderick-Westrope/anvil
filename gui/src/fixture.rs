@@ -32,6 +32,25 @@ fn snapshot(global: serde_json::Value) -> StreamMsg {
     StreamMsg::Snapshot(serde_json::from_value(json!({"seq": "e1.10", "scopes": {"global": global}})).expect("fixture snapshot"))
 }
 
+/// The done lead with one change, an open PR whose checks pass, reporting `result`.
+fn vera(result: &str) -> serde_json::Value {
+    let ago = |minutes: i64| NOW - minutes * MIN;
+    json!({
+        "session_id": "lead-vera", "chief_session_id": "chief-topics", "handle": "vera-lint",
+        "label": "Add lint rules for deploy-gate owners", "display_state": "done", "state_since": ago(14), "unseen": true,
+        "result": result,
+        "created_at": ago(61), "cost": 2.41,
+        "changes": [{
+            "repo": "/Users/brodie/dev/agentic-pipeline", "worktree": "/Users/brodie/wt/vera-lint", "branch": "vera-lint-rules",
+            "base": "main", "ahead": 3, "unpushed": 0, "uncommitted": 0,
+            "files": [{"path": "lint/rules/gate-owner.yaml", "added": 13, "deleted": 0}, {"path": "lint/config.go", "added": 5, "deleted": 1}],
+            "pr": {"number": 412, "url": "https://github.com/eucalyptusvc/agentic-pipeline/pull/412", "state": "open", "checks": "success"}
+        }]
+    })
+}
+
+const VERA_REPORT: &str = "**Added `gate-owner` as a warning, promoting to an error on 15 Jan.**\n\n- 11 existing gates fail the rule today; none of them block\n- `Severity()` now defaults to warning while a rule has an unpromoted rollout\n\nThe rule keeps its promotion date in its own file:\n\n```yaml\nseverity: warning\nrollout:\n  # promote to error once the backlog is under 5 gates\n  promote_after: 2027-01-15\n```\n\nReviewer flagged one nit (a test name) and it was fixed. No open concerns.";
+
 pub fn model() -> Model {
     let mut model = Model::default();
     model.apply(Update::Hosts(vec![
@@ -56,18 +75,7 @@ pub fn model() -> Model {
                         "chief": {"verdict": "proposed", "reason": "The retries doc only covers 429, so nothing says how 503 should behave."}
                     }]
                 },
-                {
-                    "session_id": "lead-vera", "chief_session_id": "chief-topics", "handle": "vera-lint",
-                    "label": "Add lint rules for deploy-gate owners", "display_state": "done", "state_since": ago(14), "unseen": true,
-                    "result": "## Gate owners now lint\n\nAdded `gate-owner` as a **warning**, promoting to an error on 15 Jan.\n\n- 11 existing gates fail the rule today; none of them block\n- `Severity()` defaults to warning while a rule has an unpromoted rollout\n\nPR #412 is open and its checks pass.",
-                    "created_at": ago(61), "cost": 2.41,
-                    "changes": [{
-                        "repo": "/Users/brodie/dev/agentic-pipeline", "worktree": "/Users/brodie/wt/vera-lint", "branch": "vera-lint-rules",
-                        "base": "main", "ahead": 3, "unpushed": 0, "uncommitted": 0,
-                        "files": [{"path": "lint/rules/gate-owner.yaml", "added": 13, "deleted": 0}, {"path": "lint/config.go", "added": 5, "deleted": 1}],
-                        "pr": {"number": 412, "url": "https://github.com/eucalyptusvc/agentic-pipeline/pull/412", "state": "open", "checks": "success"}
-                    }]
-                },
+                vera(VERA_REPORT),
                 {
                     "session_id": "lead-sse", "chief_session_id": "chief-topics", "handle": "anvil-serve-sse",
                     "label": "serve: SSE event stream for the GUI", "display_state": "done", "state_since": ago(31), "unseen": false,
@@ -162,6 +170,39 @@ pub fn model() -> Model {
         .expect("fixture usage"),
     ));
     model
+}
+
+/// `lead-sse` with a second change, for the multi-change review: its merged PR in `anvil` and
+/// local work in `wtp`, two commits not pushed.
+pub fn two_changes() -> crate::api::Event {
+    crate::api::Event {
+        kind: "lead.changed".into(),
+        key: "lead:lead-sse".into(),
+        data: json!({
+            "session_id": "lead-sse", "chief_session_id": "chief-topics", "handle": "anvil-serve-sse",
+            "label": "serve: SSE event stream for the GUI", "display_state": "done", "state_since": NOW - 31 * MIN,
+            "created_at": NOW - 95 * MIN, "cost": 3.80,
+            "result": "Streams every scope over SSE with cursor resume; `wtp` learns to list a host's run dir, not yet pushed.",
+            "changes": [{
+                "repo": "/Users/brodie/dev/anvil", "worktree": "/Users/brodie/wt/serve-sse", "branch": "anvil-serve-sse", "base": "main",
+                "ahead": 3, "unpushed": 0, "uncommitted": 0,
+                "files": [{"path": "internal/serve/sse.go", "added": 212, "deleted": 4}, {"path": "internal/serve/sse_test.go", "added": 140, "deleted": 0}],
+                "pr": {"number": 231, "url": "https://github.com/Broderick-Westrope/anvil/pull/231", "state": "merged", "checks": "success"}
+            }, {
+                "repo": "/Users/brodie/dev/wtp", "worktree": "/Users/brodie/wt/wtp-prune", "branch": "wtp-prune-dry", "base": "main",
+                "ahead": 2, "unpushed": 2, "uncommitted": 0, "files": [{"path": "cmd/run_dir.go", "added": 31, "deleted": 2}]
+            }]
+        }),
+        ..Default::default()
+    }
+}
+
+/// `lead-vera` reporting with a Mermaid diagram.
+pub fn diagram_report() -> crate::api::Event {
+    let lead = vera(
+        "**Gate owners now come from CODEOWNERS.**\n\n```mermaid\nflowchart LR\n  co[CODEOWNERS] --> lint[gate-owner rule]\n  cfg[gate config] --> lint\n  lint -->|warning until 15 Jan| ci[CI]\n```\n\nThe rule reads both and warns on a gate with no owner.",
+    );
+    crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-vera".into(), data: lead, ..Default::default() }
 }
 
 /// A `message.list` result for `lead-gate`, in the wire shape: five tool calls, two of them task

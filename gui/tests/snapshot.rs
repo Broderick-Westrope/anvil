@@ -29,6 +29,8 @@ fn every_scene_renders_a_full_window() {
         "working",
         "stopped",
         "done",
+        "done-multi",
+        "done-mermaid",
         "done-feedback",
         "failed-steer",
         "question-edit",

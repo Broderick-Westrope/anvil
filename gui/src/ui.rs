@@ -7,6 +7,7 @@ mod cost;
 mod dock;
 mod home;
 mod lead;
+mod review;
 mod sheet;
 
 use rune::{Color, Cx, El, Icon, ScrollSpec, Span, Tx, col, el, icon, rich, row, text};
@@ -186,6 +187,14 @@ fn row_glyph(item: &Item, p: &Palette) -> (&'static Icon, Color) {
     }
 }
 
+/// A single-change review row's glyph tooltip, as the mock's `rowGlyph` title: `Open #412`.
+fn review_help(s: &State, target: &Target) -> Option<String> {
+    let Target::Lead(id) = target else { return None };
+    let [change] = s.model.lead(id)?.changes.as_slice() else { return None };
+    let word = crate::review::state_word(change);
+    Some(change.pr.as_ref().map_or_else(|| word.to_string(), |pr| format!("{word} #{}", pr.number)))
+}
+
 /// A queue row. The selected one takes the sheet's colour, with inverted corners above and below
 /// where it meets the sheet, so row and sheet read as one shape.
 fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
@@ -225,7 +234,12 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
         shape = shape.child(el().key(part("new")).size(6.0, 6.0).radius(3.0).fill(lit).absolute(2.0, top));
     }
     let shape = shape.on_press(guard(move |s: &mut State, _: &mut Tx| s.select(Some(target.clone()))));
-    let glyph = row().key(part("glyph")).w(20.0).justify_center().child(icon(glyph, 16.0).color(tint).group_color(lit));
+    let pr = item.kind == Kind::Review && item.look != ChangeLook::Several;
+    let glyph = icon(glyph, 16.0).color(tint);
+    let mut glyph = row().key(part("glyph")).w(20.0).justify_center().child(if pr { glyph } else { glyph.group_color(lit) });
+    if let Some(help) = pr.then(|| review_help(s, &item.target)).flatten() {
+        glyph = glyph.help(help);
+    }
 
     if compact {
         let status = item.status.as_str();

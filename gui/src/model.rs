@@ -45,6 +45,8 @@ pub enum Update {
     Viewed { activity: (String, i64), ok: bool },
     /// Today's cost, from `usage.summary`.
     Usage(UsageSummary),
+    /// A link handed to the system didn't open, and why.
+    NotOpened(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -123,7 +125,8 @@ impl Model {
             | Update::Turned { .. }
             | Update::Handled(_)
             | Update::Home(_)
-            | Update::Viewed { .. } => {}
+            | Update::Viewed { .. }
+            | Update::NotOpened(_) => {}
             Update::Usage(summary) => self.usage = Some(summary),
         }
     }
@@ -461,6 +464,11 @@ pub enum ChangeLook {
 impl ChangeLook {
     pub fn of(changes: &[LeadChange]) -> ChangeLook {
         let [change] = changes else { return ChangeLook::Several };
+        ChangeLook::of_change(change)
+    }
+
+    /// One change's PR state: its PR's, or local without one.
+    pub fn of_change(change: &LeadChange) -> ChangeLook {
         match &change.pr {
             Some(pr) if pr.state == "merged" => ChangeLook::Merged,
             Some(pr) if pr.state == "closed" => ChangeLook::Closed,
@@ -723,29 +731,6 @@ pub fn label(lead: &Lead) -> String {
 
 fn first_line(text: &str) -> String {
     text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().to_string()
-}
-
-/// A change in one line, as the mock's change meta reads: repo, branch against base, and what
-/// isn't pushed or committed.
-pub fn change_summary(change: &LeadChange) -> String {
-    let repo = change.repo.rsplit('/').find(|part| !part.is_empty()).unwrap_or(&change.repo);
-    let mut parts = vec![
-        repo.to_string(),
-        if change.base.is_empty() { change.branch.clone() } else { format!("{} against {}", change.branch, change.base) },
-    ];
-    if let Some(ahead) = change.ahead.filter(|n| *n > 0) {
-        parts.push(format!("{ahead} commit{}", if ahead == 1 { "" } else { "s" }));
-    }
-    if let Some(unpushed) = change.unpushed.filter(|n| *n > 0) {
-        parts.push(format!("↑{unpushed}"));
-    }
-    if change.uncommitted > 0 {
-        parts.push(format!("{} uncommitted", change.uncommitted));
-    }
-    if change.on_default_branch {
-        parts.push("default branch".to_string());
-    }
-    parts.join(" · ")
 }
 
 /// How long ago `since` (Unix ms) was, as the mock writes it: `<1m`, `52m`, `1h14`, and
@@ -1233,15 +1218,6 @@ mod tests {
         assert!(!model.settled());
         model.apply_stream("bank", StreamMsg::Refused("speaks protocol 2".into()));
         assert!(model.settled());
-    }
-
-    #[test]
-    fn changes_read_as_one_line() {
-        let change: LeadChange =
-            serde_json::from_value(json!({"repo": "/r/anvil", "branch": "feat/x", "base": "main", "ahead": 3, "unpushed": 1,
-            "uncommitted": 2, "pr": {"number": 231, "state": "open", "draft": true}}))
-            .unwrap();
-        assert_eq!(change_summary(&change), "anvil · feat/x against main · 3 commits · ↑1 · 2 uncommitted");
     }
 
     #[test]

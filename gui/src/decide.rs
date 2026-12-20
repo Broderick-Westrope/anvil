@@ -338,6 +338,8 @@ impl State {
                 _ => return false,
             },
             "f" => self.focus_followup(),
+            "o" if self.reviewing() => self.open_pr(None, tx),
+            "D" if self.reviewing() => self.open_revu(None, tx),
             "z" => self.undo(tx),
             _ => return false,
         }

@@ -74,6 +74,23 @@ impl Outbox {
     }
 }
 
+/// Opens `folder` in VS Code and then `url` (macOS, by absolute path, since a launched app's
+/// `PATH` holds only the system dirs), or `url` with `xdg-open` elsewhere.
+fn launch_now(folder: &str, url: &str) -> Result<(), String> {
+    let run = |program: &str, args: &[&str]| -> Result<(), String> {
+        let status = std::process::Command::new(program).args(args).status().map_err(|err| format!("{program}: {err}"))?;
+        if status.success() { Ok(()) } else { Err(format!("{program} {status}")) }
+    };
+    if cfg!(target_os = "macos") {
+        if !folder.is_empty() {
+            run("/usr/bin/open", &["-b", "com.microsoft.VSCode", folder])?;
+        }
+        run("/usr/bin/open", &[url])
+    } else {
+        run("xdg-open", &[url])
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Phase {
     Held { due: f64 },
@@ -191,11 +208,22 @@ pub struct Actions {
     notice: Option<Toast>,
     /// Targets whose held send went out since the last `take_went_out`.
     went_out: Vec<Target>,
+    /// Links a capturing outbox took instead of handing to the system (`launch`).
+    launched: Vec<String>,
 }
 
 impl Actions {
     pub fn new(outbox: Outbox) -> Actions {
-        Actions { outbox, next_id: 1, pending: Vec::new(), sent: Vec::new(), reads: Vec::new(), notice: None, went_out: Vec::new() }
+        Actions {
+            outbox,
+            next_id: 1,
+            pending: Vec::new(),
+            sent: Vec::new(),
+            reads: Vec::new(),
+            notice: None,
+            went_out: Vec::new(),
+            launched: Vec::new(),
+        }
     }
 
     pub fn set_outbox(&mut self, outbox: Outbox) {
@@ -242,6 +270,33 @@ impl Actions {
             Read::Handled => self.outbox.run::<Vec<Question>>(call, |reply| Some(Update::Handled(reply))),
             Read::Home => self.outbox.run::<Vec<Lead>>(call, |reply| Some(Update::Home(reply))),
         };
+    }
+
+    /// Links a capturing outbox took, oldest first.
+    pub fn launched(&self) -> &[String] {
+        &self.launched
+    }
+
+    /// Hands `url` to the system on its own thread, for links Rune's `open_url` refuses (an
+    /// app's own scheme, such as `vscode:`). On macOS `folder` opens in VS Code first, as
+    /// `revu open` does, since Revu's handler acts only in a window holding that folder. A
+    /// failure comes back as `Update::NotOpened`; false when no thread could start.
+    pub fn launch(&mut self, folder: &str, url: &str) -> bool {
+        let Outbox::Live { updates, waker } = &self.outbox else {
+            self.launched.push(url.to_string());
+            return true;
+        };
+        let (updates, waker, folder, url) = (updates.clone(), waker.clone(), folder.to_string(), url.to_string());
+        std::thread::Builder::new()
+            .name("anvil-gui-launch".into())
+            .spawn(move || {
+                if let Err(why) = launch_now(&folder, &url)
+                    && updates.send(Update::NotOpened(why)).is_ok()
+                {
+                    waker();
+                }
+            })
+            .is_ok()
     }
 
     /// The targets whose held send went out since the last call: Brodie acted on them.
