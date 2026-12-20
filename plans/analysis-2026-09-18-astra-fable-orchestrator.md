@@ -94,15 +94,15 @@ review or a second opinion.
 The strongest Astra examples are not merely many agents doing busywork:
 
 - **tally chart-widget feedback:** review, focused implementation, and follow-up verification
-  resulted in commit `cce40d020`. Tool output shows 36 tests passing, plus typecheck, lint, and
+  resulted in a commit. Tool output shows 36 tests passing, plus typecheck, lint, and
   formatting checks. Your request evolved from reading PR feedback to auditing, then fixing and
   committing it. The five tasks belong to that evolving request, not a one-line request inflated
   into unauthorized implementation.
 - **tally CSV import:** review identified an invisible validation error and stale column-mapping
-  reuse. Fixes landed as `3c1d18458`; transcript output records nine component tests and
+  reuse. Fixes landed in one commit; transcript output records nine component tests and
   499 other tests passing. The final answer acknowledged unrelated cross-package typecheck errors.
 - **tidepool save-file migration:** implementation crossed four repositories, with recorded commits
-  including `f7e34aa` and `c5ebf15` in the save service. Review and race-test results supported the
+  in the save service. Review and race-test results supported the
   core implementation. A follow-up concurrent-save test was canceled and should not be counted
   as completed.
 
@@ -166,8 +166,8 @@ longer explanation can prevent another correction. The task mix and your follow-
 
 | Session | Orchestrator | Observable result | Important limit |
 | --- | --- | --- | --- |
-| tally chart widget | Astra | Commit `cce40d020`, 36 tests plus static checks | Local verification, not proof of deployed behavior |
-| tally CSV import | Astra | Commit `3c1d18458`, 508 tests across two runs/suites | Unrelated broader typecheck errors remained |
+| tally chart widget | Astra | A commit, 36 tests plus static checks | Local verification, not proof of deployed behavior |
+| tally CSV import | Astra | A commit, 508 tests across two runs/suites | Unrelated broader typecheck errors remained |
 | ferry fixture generators | Astra | CLI/client tests and `go vet` passed | Full suite blocked by unavailable local Postgres; disclosed clearly |
 | tidepool save-file migration | Astra | Multi-repository commits and recorded review/race-test evidence | Extra concurrency test canceled; later conversation changed topic |
 | studio-site audit, then Anvil authorization | Astra | Recovered from failed delegation; committed `f549a2ca` | Session changed scope, so one outcome label would be misleading |
@@ -316,7 +316,7 @@ No configuration or repository changes were made for this analysis.
 
 The analysis script is `/tmp/anvil_model_analysis.py`. Local working evidence is in
 `/tmp/anvil_model_analysis/`: cohort summaries, historical Fable metrics, and transcript extracts
-named with full session IDs. The eight-character IDs in this report resolve uniquely there.
+named with full session IDs. The eight-character session IDs left in this report resolve uniquely there.
 
 The source database was queried read-only. Transcript extracts omit reasoning/signature content but
 still contain full conversation text; they should remain local. Tool-result excerpts in the readable
