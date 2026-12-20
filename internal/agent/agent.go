@@ -857,6 +857,12 @@ func (a *sessionAgent) Summarize(ctx context.Context, sessionID string, opts fan
 	return err
 }
 
+// summaryMaxOutputTokens caps a compaction summary's output, thinking
+// included. Summaries were measured at about 70 output tokens a second, so
+// 20k finishes inside compactionCap, the time a restart drain gives a
+// compaction, and is five times the 4,096 every summary used to stop at.
+const summaryMaxOutputTokens = 20_000
+
 func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opts fantasy.ProviderOptions) error {
 	if owner, ok := ctx.Value(ownerKey{}).(*submissionOwner); ok && owner != nil {
 		a.summarizing.Set(sessionID, owner)
@@ -925,7 +931,7 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	streamCall.Headers = sessionHeaders(sessionID)
 	streamCall.ProviderOptions = opts
 	// Some providers (e.g. LM Studio) reject a max of 0.
-	if limit := largeModel.outputLimit(); limit > 0 {
+	if limit := min(largeModel.outputLimit(), summaryMaxOutputTokens); limit > 0 {
 		streamCall.MaxOutputTokens = &limit
 	}
 	run := &summaryRun{a: a, sessionID: sessionID, genCtx: genCtx, persistCtx: persistCtx, msg: &compactionMsg}

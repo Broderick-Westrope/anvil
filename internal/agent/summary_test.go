@@ -146,25 +146,29 @@ func TestSummarizeIgnoresUnsignedReasoning(t *testing.T) {
 	}
 }
 
-// TestSummarizeAsksForTheModelsOutputLimit covers the summary request's
-// max output. Without one, fantasy's Anthropic provider falls back to 4,096
+// TestSummarizeAsksForAnOutputLimit covers the summary request's max
+// output. Without one, fantasy's Anthropic provider falls back to 4,096
 // tokens, thinking included, and every summary stopped at that limit.
-func TestSummarizeAsksForTheModelsOutputLimit(t *testing.T) {
+func TestSummarizeAsksForAnOutputLimit(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
 		model Model
 		want  *int64
 	}{
-		"catwalk default": {
+		"a model limit above the summary cap": {
 			model: Model{CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 128000}},
-			want:  new(int64(128000)),
+			want:  new(int64(summaryMaxOutputTokens)),
 		},
-		"configured max wins": {
+		"the model's own limit at the cap": {
+			model: Model{CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: summaryMaxOutputTokens}},
+			want:  new(int64(summaryMaxOutputTokens)),
+		},
+		"a configured max below the cap": {
 			model: Model{
 				CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 128000},
-				ModelCfg:   config.SelectedModel{MaxTokens: 32000},
+				ModelCfg:   config.SelectedModel{MaxTokens: 8000},
 			},
-			want: new(int64(32000)),
+			want: new(int64(8000)),
 		},
 		"no known limit sends none": {
 			model: Model{CatwalkCfg: catwalk.Model{ContextWindow: 200000}},
