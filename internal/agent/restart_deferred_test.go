@@ -570,3 +570,43 @@ func TestATaskCallDeferredAgainRunsItsHooksOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "ran\n", string(ran))
 }
+
+func TestADrainThatCantSaveAMarkerResumesTheTurnInPlaceWithItsDeferredCalls(t *testing.T) {
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithAgents("fixer"))
+	sessionID := newParent(t, f)
+	input := taskInput("fixer", "fix it")
+	// A build that ran an earlier version of the restart migration left
+	// the table without the columns the marker insert names.
+	_, err := f.Conn.ExecContext(f.Context, "ALTER TABLE resume_markers DROP COLUMN close_lead")
+	require.NoError(t, err)
+	ends := observeTurnEnds(f)
+	started, release := make(chan struct{}), make(chan struct{})
+	f.Provider.Enqueue(branchfixture.Response{ToolName: "task", ToolInput: input, Started: started, Release: release})
+	ticket, err := f.Coordinator.(agent.TurnSubmitter).SubmitInput(f.Context, sessionID, "go", agent.QueuedInput{Text: "go"})
+	require.NoError(t, err)
+	<-started
+
+	drained := startDrain(t, f, sessionID, 2*time.Minute)
+	close(release)
+
+	end := ends.wait(t, ticket.TurnID)
+	require.ErrorIs(t, end.Err, agent.ErrRestarting, "the turn stops for the restart rather than failing")
+	err = <-drained
+	require.ErrorContains(t, err, "couldn't save the resume markers of 1 stopped turns")
+	require.ErrorContains(t, err, "close_lead")
+	require.Empty(t, toolResults(t, f, sessionID), "the deferred call waits for the resume")
+
+	f.Provider.Enqueue(branchfixture.Response{Text: "fixed it"}, branchfixture.Response{Text: "parent done"}, branchfixture.Response{Text: "queued done"})
+	require.Error(t, f.Coordinator.ResumeAfterRestart(f.Context), "listing the table's markers still fails")
+	require.Eventually(t, func() bool {
+		return len(f.Provider.Requests()) >= 4 && !f.Coordinator.IsSessionBusy(sessionID)
+	}, 10*time.Second, 5*time.Millisecond)
+
+	requests := f.Provider.Requests()
+	require.Contains(t, requests[1].Body, "You are fixer.")
+	require.Contains(t, requests[2].Body, "Anvil restarted for an update")
+	results := toolResults(t, f, sessionID)
+	require.Len(t, results, 1)
+	require.Equal(t, "tool_local", results[0].ToolCallID)
+	require.Contains(t, results[0].Content, "fixed it")
+}

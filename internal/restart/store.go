@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
@@ -19,7 +21,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/message"
 )
 
-const CarryFormat = 4
+const CarryFormat = 5
 
 type Marker struct {
 	ID                 int64
@@ -74,6 +76,13 @@ type Steers struct {
 	Client        string   `json:"client"`
 }
 
+// FollowUps are the orchestrator's messages a task call ended without
+// delivering to its child session, SessionID.
+type FollowUps struct {
+	SessionID string   `json:"-"`
+	Texts     []string `json:"texts"`
+}
+
 type Grants struct {
 	SessionID   string
 	AutoApprove bool
@@ -81,22 +90,91 @@ type Grants struct {
 }
 
 const (
-	kindPrompt = "prompt"
-	kindSteers = "steers"
-	kindGrants = "grants"
+	kindPrompt    = "prompt"
+	kindSteers    = "steers"
+	kindGrants    = "grants"
+	kindFollowUps = "follow_ups"
 )
 
 type Store struct {
 	q   db.Querier
 	now func() time.Time
+
+	heldMu sync.Mutex
+	// held are the markers SaveMarker couldn't write, with negative IDs,
+	// kept so a drain that fails can still resume their turns in place.
+	held     []Marker
+	heldErr  error
+	lastHeld int64
 }
+
+// ErrHeld marks a SaveMarker failure whose marker the store kept in
+// memory instead: its turn can resume in this process, not after an exec.
+var ErrHeld = errors.New("kept only in memory")
 
 func NewStore(q db.Querier) *Store {
 	return &Store{q: q, now: time.Now}
 }
 
-// SaveMarker writes m, ignoring its ID, Attempts and CreatedAt.
+// SaveMarker writes m, ignoring its ID, Attempts and CreatedAt. When it
+// can't, it keeps m in memory, where Markers and the rest still find it,
+// and returns an error matching ErrHeld.
 func (s *Store) SaveMarker(ctx context.Context, m Marker) error {
+	if err := s.insertMarker(ctx, m); err != nil {
+		s.hold(m, err)
+		return fmt.Errorf("%w: %w", ErrHeld, err)
+	}
+	return nil
+}
+
+func (s *Store) hold(m Marker, err error) {
+	s.heldMu.Lock()
+	defer s.heldMu.Unlock()
+	s.lastHeld--
+	m.ID, m.Attempts, m.CreatedAt = s.lastHeld, 0, s.now()
+	s.held = append(s.held, m)
+	if s.heldErr == nil {
+		s.heldErr = err
+	}
+}
+
+// Held reports how many markers are kept only in memory, and the first
+// error that kept one there.
+func (s *Store) Held() (int, error) {
+	s.heldMu.Lock()
+	defer s.heldMu.Unlock()
+	return len(s.held), s.heldErr
+}
+
+func (s *Store) heldWhere(keep func(Marker) bool) []Marker {
+	s.heldMu.Lock()
+	defer s.heldMu.Unlock()
+	var out []Marker
+	for _, m := range s.held {
+		if keep(m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// updateHeld runs update on held marker id under the lock, reporting
+// whether there was one.
+func (s *Store) updateHeld(id int64, update func(i int)) bool {
+	s.heldMu.Lock()
+	defer s.heldMu.Unlock()
+	i := slices.IndexFunc(s.held, func(m Marker) bool { return m.ID == id })
+	if i < 0 {
+		return false
+	}
+	update(i)
+	if len(s.held) == 0 {
+		s.heldErr = nil
+	}
+	return true
+}
+
+func (s *Store) insertMarker(ctx context.Context, m Marker) error {
 	deferred, err := json.Marshal(m.DeferredCalls)
 	if err != nil {
 		return fmt.Errorf("encode deferred calls for session %s: %w", m.SessionID, err)
@@ -131,21 +209,23 @@ func (s *Store) SaveMarker(ctx context.Context, m Marker) error {
 	return nil
 }
 
-// Markers lists instanceID's markers, oldest first.
+// Markers lists instanceID's markers, oldest first, then those kept in
+// memory. The ones in memory are listed even when reading the rest fails.
 func (s *Store) Markers(ctx context.Context, instanceID string) ([]Marker, error) {
+	held := s.heldWhere(func(m Marker) bool { return m.Owner.InstanceID == instanceID })
 	rows, err := s.q.ListResumeMarkers(ctx, instanceID)
 	if err != nil {
-		return nil, fmt.Errorf("list resume markers of %s: %w", instanceID, err)
+		return held, fmt.Errorf("list resume markers of %s: %w", instanceID, err)
 	}
-	markers := make([]Marker, 0, len(rows))
+	markers := make([]Marker, 0, len(rows)+len(held))
 	for _, r := range rows {
 		m, err := markerFromRow(r)
 		if err != nil {
-			return nil, err
+			return held, err
 		}
 		markers = append(markers, m)
 	}
-	return markers, nil
+	return append(markers, held...), nil
 }
 
 // DeferredToolCallIDs lists the tool calls a restart deferred in
@@ -155,12 +235,17 @@ func (s *Store) DeferredToolCallIDs(ctx context.Context, sessionID string) ([]st
 	if err != nil {
 		return nil, fmt.Errorf("list resume markers of session %s: %w", sessionID, err)
 	}
-	var ids []string
+	var markers []Marker
 	for _, r := range rows {
 		m, err := markerFromRow(r)
 		if err != nil {
 			return nil, err
 		}
+		markers = append(markers, m)
+	}
+	markers = append(markers, s.heldWhere(func(m Marker) bool { return m.SessionID == sessionID })...)
+	var ids []string
+	for _, m := range markers {
 		for _, call := range m.DeferredCalls {
 			ids = append(ids, call.ToolCallID)
 		}
@@ -169,6 +254,9 @@ func (s *Store) DeferredToolCallIDs(ctx context.Context, sessionID string) ([]st
 }
 
 func (s *Store) CallMarker(ctx context.Context, callID string) (Marker, bool, error) {
+	if held := s.heldWhere(func(m Marker) bool { return m.CallID != "" && m.CallID == callID }); len(held) > 0 {
+		return held[0], true, nil
+	}
 	row, err := s.q.GetCallResumeMarker(ctx, callID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Marker{}, false, nil
@@ -211,6 +299,10 @@ func markerFromRow(r db.ResumeMarker) (Marker, error) {
 }
 
 func (s *Store) Attempt(ctx context.Context, id int64) (int, error) {
+	var attempts int
+	if s.updateHeld(id, func(i int) { s.held[i].Attempts++; attempts = s.held[i].Attempts }) {
+		return attempts, nil
+	}
 	n, err := s.q.AttemptResumeMarker(ctx, id)
 	if err != nil {
 		return 0, fmt.Errorf("count resume of marker %d: %w", id, err)
@@ -219,6 +311,9 @@ func (s *Store) Attempt(ctx context.Context, id int64) (int, error) {
 }
 
 func (s *Store) RefundAttempt(ctx context.Context, id int64) error {
+	if s.updateHeld(id, func(i int) { s.held[i].Attempts = max(0, s.held[i].Attempts-1) }) {
+		return nil
+	}
 	if err := s.q.RefundResumeMarkerAttempt(ctx, id); err != nil {
 		return fmt.Errorf("refund resume of marker %d: %w", id, err)
 	}
@@ -226,6 +321,9 @@ func (s *Store) RefundAttempt(ctx context.Context, id int64) error {
 }
 
 func (s *Store) DeleteMarker(ctx context.Context, id int64) error {
+	if s.updateHeld(id, func(i int) { s.held = slices.Delete(s.held, i, i+1) }) {
+		return nil
+	}
 	if err := s.q.DeleteResumeMarker(ctx, id); err != nil {
 		return fmt.Errorf("delete resume marker %d: %w", id, err)
 	}
@@ -233,6 +331,9 @@ func (s *Store) DeleteMarker(ctx context.Context, id int64) error {
 }
 
 func (s *Store) HasCallMarker(ctx context.Context, callID string) (bool, error) {
+	if len(s.heldWhere(func(m Marker) bool { return m.CallID != "" && m.CallID == callID })) > 0 {
+		return true, nil
+	}
 	n, err := s.q.HasCallResumeMarker(ctx, callID)
 	if err != nil {
 		return false, fmt.Errorf("look up resume marker of call %s: %w", callID, err)
@@ -301,6 +402,20 @@ func (s *Store) CarrySteers(ctx context.Context, owner jobstore.Runner, steers [
 // here reports.
 func (s *Store) TakeSteers(ctx context.Context, instanceID string, here func(sessionID string) bool) ([]Steers, error) {
 	return take(ctx, s, instanceID, kindSteers, here, func(st *Steers, sessionID string) { st.RootSessionID = sessionID })
+}
+
+func (s *Store) CarryFollowUps(ctx context.Context, owner jobstore.Runner, followUps []FollowUps) error {
+	var items []carried
+	for _, f := range followUps {
+		items = append(items, carried{sessionID: f.SessionID, item: f})
+	}
+	return s.carry(ctx, owner, kindFollowUps, items)
+}
+
+// TakeFollowUps takes the follow-ups instanceID carried for the child
+// sessions here reports.
+func (s *Store) TakeFollowUps(ctx context.Context, instanceID string, here func(sessionID string) bool) ([]FollowUps, error) {
+	return take(ctx, s, instanceID, kindFollowUps, here, func(f *FollowUps, sessionID string) { f.SessionID = sessionID })
 }
 
 func (s *Store) CarryGrants(ctx context.Context, owner jobstore.Runner, grants []Grants) error {

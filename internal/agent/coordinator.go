@@ -445,6 +445,10 @@ type coordinator struct {
 	// returned holds steers handed back until the UI takes them.
 	returnedMu sync.Mutex
 	returned   []SubagentSteersReturned
+	// unread holds, by child session, the follow-ups a task call ended
+	// without delivering, for the subagent's next call to read first.
+	unreadMu sync.Mutex
+	unread   map[string][]string
 }
 
 // CoordinatorOption configures a coordinator beyond its required
@@ -1715,16 +1719,16 @@ func (c *coordinator) buildResolvedAgentModels(ctx context.Context, largeModelCf
 	smallModel = newSecretMaskModel(smallModel, c.secrets)
 
 	return Model{
-		Model:      largeModel,
-		CatwalkCfg: *largeCatwalkModel,
-		ModelCfg:   largeModelCfg,
-		FlatRate:   largeProviderCfg.FlatRate,
-	}, Model{
-		Model:      smallModel,
-		CatwalkCfg: *smallCatwalkModel,
-		ModelCfg:   smallModelCfg,
-		FlatRate:   smallProviderCfg.FlatRate,
-	}, nil
+			Model:      largeModel,
+			CatwalkCfg: *largeCatwalkModel,
+			ModelCfg:   largeModelCfg,
+			FlatRate:   largeProviderCfg.FlatRate,
+		}, Model{
+			Model:      smallModel,
+			CatwalkCfg: *smallCatwalkModel,
+			ModelCfg:   smallModelCfg,
+			FlatRate:   smallProviderCfg.FlatRate,
+		}, nil
 }
 
 func isExactoSupported(modelID string) bool {

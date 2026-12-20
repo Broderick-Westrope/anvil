@@ -98,8 +98,37 @@ func TestUndeliveredFollowUpsAreListedInTheResult(t *testing.T) {
 	})
 	resp, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
 	require.NoError(t, err)
-	require.Contains(t, resp.Content, "Follow-ups the subagent never read:\n- too late")
+	require.Contains(t, resp.Content, "Follow-ups the subagent never read (it reads them first when resumed):\n- too late")
 	require.Empty(t, c.TakeReturnedSteers(parent.ID), "follow-ups don't go to the human's composer")
+}
+
+func TestAFailedChildReadsItsUnreadFollowUpsFirstWhenResumed(t *testing.T) {
+	t.Parallel()
+	f := newResumeFixture(t)
+	f.agent.runFunc = func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		require.NoError(t, f.c.leases.get(call.SessionID).followUp("also do X"))
+		return nil, &fantasy.ProviderError{StatusCode: 400, Title: "bad request"}
+	}
+	failed := f.run(t, "call-1", TaskParams{Prompt: "p", SubagentType: "helper"})
+	require.True(t, failed.IsError)
+	handle := handleOf(t, failed.Content)
+	f.agent.runFunc = func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		f.calls <- call
+		return agentResultWithText("ok"), nil
+	}
+
+	resp := f.run(t, "call-2", TaskParams{Prompt: "carry on", Resume: handle})
+
+	require.False(t, resp.IsError, resp.Content)
+	require.Equal(t, "carry on", (<-f.calls).Injections[0].Text)
+	// A real turn reads the lease's follow-ups at its first step; the mock
+	// has no steps, so the call runs again to deliver them.
+	require.Equal(t, []message.InjectionContent{{
+		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, Text: "also do X", CallID: "msg-1$$call-2",
+	}}, (<-f.calls).Injections, "the follow-up the failed call never delivered")
+	f.run(t, "call-3", TaskParams{Prompt: "again", Resume: handle})
+	require.Len(t, (<-f.calls).Injections, 1)
+	require.Empty(t, f.calls, "it's delivered once")
 }
 
 func TestResumeOfAChildAnotherProcessRunsIsRefused(t *testing.T) {

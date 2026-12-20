@@ -237,3 +237,61 @@ func TestAContinuedBackgroundCallKeepsItsMarkerUntilItsTurnContinues(t *testing.
 	close(release)
 	require.Equal(t, callID, queuedResult(t, store, parent.ID).CallID)
 }
+
+func TestALeadsUnreadFollowUpsSurviveARestart(t *testing.T) {
+	t.Parallel()
+	c, env, restarts, store := newBackgroundRestartCoordinator(t)
+	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	callID, childID := stoppedBackgroundCall(t, env, restarts, c.restarts.self, parent.ID)
+	c.keepUnread(childID, []string{"also do X"})
+	require.NoError(t, c.carryFollowUps(t.Context()))
+	require.Empty(t, c.takeUnread(childID), "the drain moved them to the store")
+	var mu sync.Mutex
+	var calls []SessionAgentCall
+	c.agents.Set("helper|2", newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		mu.Lock()
+		calls = append(calls, call)
+		mu.Unlock()
+		return agentResultWithText("Did X."), nil
+	}))
+
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	require.Equal(t, callID, queuedResult(t, store, parent.ID).CallID)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, calls, 2)
+	require.Equal(t, message.InjectionKindRestart, calls[0].Injections[0].Kind)
+	require.Equal(t, []message.InjectionContent{{
+		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, Text: "also do X", CallID: callID,
+	}}, calls[1].Injections)
+}
+
+func TestFollowUpsADrainCantCarryStayForTheResumeInPlace(t *testing.T) {
+	t.Parallel()
+	c, env, _, _ := newBackgroundRestartCoordinator(t)
+	_, err := env.conn.ExecContext(t.Context(), "DROP TABLE restart_carry")
+	require.NoError(t, err)
+	c.keepUnread("child", []string{"also do X"})
+
+	require.Error(t, c.carryFollowUps(t.Context()))
+
+	require.Equal(t, []string{"also do X"}, c.takeUnread("child"))
+}
+
+func TestARestartDropsTheFollowUpsItCarriedWhenAbandoned(t *testing.T) {
+	t.Parallel()
+	c, env, restarts, _ := newBackgroundRestartCoordinator(t)
+	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	_, childID := stoppedBackgroundCall(t, env, restarts, c.restarts.self, parent.ID)
+	c.keepUnread(childID, []string{"also do X"})
+	require.NoError(t, c.carryFollowUps(t.Context()))
+
+	require.NoError(t, c.AbandonRestart(t.Context(), "the new binary failed"))
+
+	left, err := restarts.TakeFollowUps(t.Context(), testInstanceID, func(string) bool { return true })
+	require.NoError(t, err)
+	require.Empty(t, left)
+}

@@ -1,7 +1,9 @@
 package restart_test
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -260,4 +262,139 @@ func TestTakeLeavesWhatItsFilterRefuses(t *testing.T) {
 	steers, err = s.TakeSteers(ctx, "inst", everywhere)
 	require.NoError(t, err)
 	require.Equal(t, []restart.Steers{{RootSessionID: "there"}}, steers)
+}
+
+// brokenMarkers fails every write and list of resume_markers, as a
+// database missing the table's newer columns does.
+type brokenMarkers struct {
+	db.Querier
+}
+
+var errNoColumn = errors.New("table resume_markers has no column named close_lead")
+
+func (brokenMarkers) InsertResumeMarker(context.Context, db.InsertResumeMarkerParams) error {
+	return errNoColumn
+}
+
+func (brokenMarkers) ListResumeMarkers(context.Context, string) ([]db.ResumeMarker, error) {
+	return nil, errNoColumn
+}
+
+func TestAMarkerThatCantBeSavedIsHeldInMemory(t *testing.T) {
+	t.Parallel()
+	_, conn := newStoreConn(t)
+	s := restart.NewStore(brokenMarkers{Querier: db.New(conn)})
+	ctx := t.Context()
+	deferred := []restart.DeferredCall{{ToolCallID: "tc1", ToolName: "task", Input: `{"prompt":"go"}`}}
+	n, heldErr := s.Held()
+	require.Zero(t, n)
+	require.NoError(t, heldErr)
+
+	err := s.SaveMarker(ctx, restart.Marker{Owner: owner("inst-a"), SessionID: "s1", CallID: "m0$$call", DeferredCalls: deferred, CloseLead: true})
+	require.ErrorIs(t, err, restart.ErrHeld)
+	require.ErrorIs(t, err, errNoColumn)
+	require.Error(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst-b"), SessionID: "s2"}))
+
+	n, heldErr = s.Held()
+	require.Equal(t, 2, n)
+	require.ErrorIs(t, heldErr, errNoColumn)
+	got, err := s.Markers(ctx, "inst-a")
+	require.ErrorIs(t, err, errNoColumn, "the table still can't be read")
+	require.Len(t, got, 1, "only inst-a's held marker")
+	m := got[0]
+	require.Negative(t, m.ID)
+	require.Equal(t, "s1", m.SessionID)
+	require.True(t, m.CloseLead)
+	require.Equal(t, deferred, m.DeferredCalls)
+	require.WithinDuration(t, time.Now(), m.CreatedAt, time.Minute)
+
+	byCall, ok, err := s.CallMarker(ctx, "m0$$call")
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, m, byCall)
+	has, err := s.HasCallMarker(ctx, "m0$$call")
+	require.NoError(t, err)
+	require.True(t, has)
+	_, ok, err = s.CallMarker(ctx, "")
+	require.NoError(t, err)
+	require.False(t, ok, "inst-b's held marker has no call, so it's no call's marker")
+	has, err = s.HasCallMarker(ctx, "")
+	require.NoError(t, err)
+	require.False(t, has)
+	ids, err := s.DeferredToolCallIDs(ctx, "s1")
+	require.NoError(t, err)
+	require.Equal(t, []string{"tc1"}, ids)
+
+	attempts, err := s.Attempt(ctx, m.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, attempts)
+	attempts, err = s.Attempt(ctx, m.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2, attempts)
+	require.NoError(t, s.RefundAttempt(ctx, m.ID))
+	got, _ = s.Markers(ctx, "inst-a")
+	require.Equal(t, 1, got[0].Attempts)
+	require.NoError(t, s.RefundAttempt(ctx, m.ID))
+	require.NoError(t, s.RefundAttempt(ctx, m.ID))
+	got, _ = s.Markers(ctx, "inst-a")
+	require.Zero(t, got[0].Attempts, "a refund never goes below zero")
+
+	require.NoError(t, s.DeleteMarker(ctx, m.ID))
+	got, _ = s.Markers(ctx, "inst-a")
+	require.Empty(t, got)
+	n, heldErr = s.Held()
+	require.Equal(t, 1, n)
+	require.ErrorIs(t, heldErr, errNoColumn, "inst-b's marker is still held")
+	others, _ := s.Markers(ctx, "inst-b")
+	require.NoError(t, s.DeleteMarker(ctx, others[0].ID))
+	n, heldErr = s.Held()
+	require.Zero(t, n)
+	require.NoError(t, heldErr, "nothing held, nothing to report")
+}
+
+func TestHeldMarkersFollowThoseInTheTable(t *testing.T) {
+	t.Parallel()
+	s, conn := newStoreConn(t)
+	ctx := t.Context()
+	require.NoError(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst-a"), SessionID: "saved"}))
+	broken := restart.NewStore(failingInsert{Querier: db.New(conn)})
+	require.Error(t, broken.SaveMarker(ctx, restart.Marker{Owner: owner("inst-a"), SessionID: "held"}))
+
+	got, err := broken.Markers(ctx, "inst-a")
+
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Equal(t, "saved", got[0].SessionID)
+	require.Positive(t, got[0].ID)
+	require.Equal(t, "held", got[1].SessionID)
+	require.Equal(t, int64(-1), got[1].ID)
+}
+
+type failingInsert struct {
+	db.Querier
+}
+
+func (failingInsert) InsertResumeMarker(context.Context, db.InsertResumeMarkerParams) error {
+	return errNoColumn
+}
+
+func TestFollowUpsRoundTripPerInstance(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	ctx := t.Context()
+	require.NoError(t, s.CarryFollowUps(ctx, owner("inst-a"), []restart.FollowUps{
+		{SessionID: "child-1", Texts: []string{"also do X", "and Y"}},
+		{SessionID: "child-2", Texts: []string{"stop"}},
+	}))
+	require.NoError(t, s.CarryFollowUps(ctx, owner("inst-b"), []restart.FollowUps{{SessionID: "child-3", Texts: []string{"other"}}}))
+
+	got, err := s.TakeFollowUps(ctx, "inst-a", func(sessionID string) bool { return sessionID == "child-1" })
+	require.NoError(t, err)
+	require.Equal(t, []restart.FollowUps{{SessionID: "child-1", Texts: []string{"also do X", "and Y"}}}, got)
+	rest, err := s.TakeFollowUps(ctx, "inst-a", func(string) bool { return true })
+	require.NoError(t, err)
+	require.Equal(t, []restart.FollowUps{{SessionID: "child-2", Texts: []string{"stop"}}}, rest)
+	none, err := s.TakeFollowUps(ctx, "inst-a", func(string) bool { return true })
+	require.NoError(t, err)
+	require.Empty(t, none)
 }
