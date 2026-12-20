@@ -70,12 +70,16 @@ func (m *Chat) ToggleAllFolds() (open, ok bool) {
 	if len(folds) == 0 {
 		return false, false
 	}
-	open = !m.foldsOnScreenOpen(folds)
+	running, isRunning := chat.RunningTurn(m.items)
+	if !isRunning {
+		running = len(m.items)
+	}
+	open = !m.foldsOnScreenOpen(folds, running)
 	for _, f := range folds {
 		m.fold.userOpen[f.Key] = open
 	}
-	if running, isRunning := chat.RunningTurnKey(m.items); isRunning {
-		m.fold.userOpen[running] = open
+	if isRunning {
+		m.fold.userOpen[m.items[running].ID()] = open
 	}
 	clear(m.fold.autoExpanded)
 	m.applyFold(nil, false)
@@ -84,10 +88,14 @@ func (m *Chat) ToggleAllFolds() (open, ok bool) {
 
 // foldsOnScreenOpen reports whether every turn with a row on screen, its
 // summary line or any item, is open; with none on screen, whether every
-// turn is.
-func (m *Chat) foldsOnScreenOpen(folds []chat.TurnFold) bool {
+// turn is. The running turn, m.items[running:], shows its rows until it
+// folds, so it counts as open.
+func (m *Chat) foldsOnScreenOpen(folds []chat.TurnFold, running int) bool {
 	onScreen := m.itemsOnScreen()
 	seen, allOpen := false, true
+	for _, item := range m.items[running:] {
+		seen = seen || onScreen[item]
+	}
 	for _, f := range folds {
 		s := m.fold.summaries[f.Key]
 		shown := s != nil && onScreen[s]

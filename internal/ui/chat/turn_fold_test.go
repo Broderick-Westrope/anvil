@@ -335,7 +335,7 @@ func TestFoldTurns_ReplyIncludesDiagramSegments(t *testing.T) {
 	require.Equal(t, []int{1, 2}, []int{from, to})
 }
 
-func TestRunningTurnKey(t *testing.T) {
+func TestRunningTurn(t *testing.T) {
 	t.Parallel()
 
 	b := newTurnBuilder()
@@ -353,9 +353,13 @@ func TestRunningTurnKey(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, ok := RunningTurnKey(tc.items)
-			require.Equal(t, tc.want, got)
+			start, ok := RunningTurn(tc.items)
 			require.Equal(t, tc.want != "", ok)
+			if ok {
+				require.Equal(t, tc.want, tc.items[start].ID())
+			} else {
+				require.Zero(t, start)
+			}
 		})
 	}
 }

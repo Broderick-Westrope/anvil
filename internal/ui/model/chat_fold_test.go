@@ -587,6 +587,24 @@ func TestChatToggleAllFoldsCountsATurnWhoseLineAloneIsOnScreen(t *testing.T) {
 	require.True(t, open, "x is closed on screen, so A opens every turn")
 }
 
+func TestChatToggleAllFoldsCountsARunningTurnOnScreenAsOpen(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	var items []chat.MessageItem
+	for _, p := range []string{"a", "b", "c", "d"} {
+		items = append(items, f.finishedTurn(p)...)
+	}
+	items = append(items, f.user("u", "Q"), f.tool("t1", "ok", false), f.tool("t2", "ok", false))
+	c := newFoldChat(f, 100, 4, items...)
+	start, _ := c.list.VisibleItemIndices()
+	require.Greater(t, start, c.indexInList(c.fold.summaries["du"]), "precondition: only the running turn is on screen")
+
+	open, _ := c.ToggleAllFolds()
+
+	require.False(t, open, "the running turn's rows show and nothing on screen is closed, so A folds")
+}
+
 func TestChatTurnsAfterToggleAllFoldsStartFromConfig(t *testing.T) {
 	t.Parallel()
 
