@@ -41,8 +41,9 @@ pub enum Update {
     Handled(Result<Vec<Question>, String>),
     /// `lead.list` with the closed leads home lists came back.
     Home(Result<Vec<Lead>, String>),
-    /// `lead.mark_viewed` for a lead at an activity time came back, or failed.
-    Viewed { activity: (String, i64), ok: bool },
+    /// `lead.mark_viewed` for a lead at an activity time came back; `failed` holds the reason
+    /// when it didn't go through (the contract's `reason`, else the error).
+    Viewed { activity: (String, i64), failed: Option<String> },
     /// Today's cost, from `usage.summary`.
     Usage(UsageSummary),
     /// `lead.list` with closed leads, read to name cost rows nothing else names.

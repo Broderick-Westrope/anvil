@@ -418,14 +418,27 @@ func TestAQuestionCarriesWhyItsWakeWasHeld(t *testing.T) {
 
 func TestALeadsActivitySurvivesTheWire(t *testing.T) {
 	t.Parallel()
+	// A closed lead's latest call is its close, at 30_000; its work ended
+	// at 20_000.
+	closed := func(by session.LeadCloser, asked, viewed int64) session.ChiefLead {
+		return session.ChiefLead{
+			LastCallState: session.SubagentCallCompleted, FinishedAt: 30_000,
+			PrevCallState: session.SubagentCallCompleted, PrevCallFinishedAt: 20_000,
+			ClosedAt: 30_000, ClosedBy: by, LastQuestionAt: asked, ViewedAt: viewed,
+		}
+	}
 	tests := map[string]session.ChiefLead{
 		"none":                    {},
 		"finished":                {LastCallState: session.SubagentCallCompleted, FinishedAt: 20_000, ViewedAt: 20_500},
 		"stopped":                 {LastCallState: session.SubagentCallCancelled, FinishedAt: 20_000},
 		"asked after it finished": {LastCallState: session.SubagentCallCompleted, FinishedAt: 20_000, LastQuestionAt: 25_000, ViewedAt: 24_000},
 		"asked before it ended":   {LastCallState: session.SubagentCallCompleted, FinishedAt: 20_000, LastQuestionAt: 15_000, ViewedAt: 16_000},
-		"closed by the chief":     {LastCallState: session.SubagentCallCompleted, FinishedAt: 20_000, ClosedAt: 30_000, ClosedBy: session.LeadClosedByChief},
-		"closed by the user":      {LastCallState: session.SubagentCallCompleted, FinishedAt: 20_000, ClosedAt: 30_000, ClosedBy: session.LeadClosedByUser, LastQuestionAt: 10_000},
+		"closed by the chief":     closed(session.LeadClosedByChief, 0, 0),
+		"closed, seen in time":    closed(session.LeadClosedByChief, 0, 20_998),
+		"closed, seen after":      closed(session.LeadClosedByChief, 0, 20_999),
+		"closed after a question": closed(session.LeadClosedByChief, 25_000, 24_000),
+		"closed, question seen":   closed(session.LeadClosedByChief, 25_000, 25_000),
+		"closed by the user":      closed(session.LeadClosedByUser, 10_000, 0),
 	}
 	for name, lead := range tests {
 		t.Run(name, func(t *testing.T) {

@@ -29,6 +29,11 @@ type ChiefLead struct {
 	LastCallInstanceID string
 	LastCallPid        int
 	LastCallStartToken int64
+	// PrevCallState and PrevCallFinishedAt are the call before the
+	// latest, "" and 0 when there is none. A close is itself a call, so on
+	// a closed lead this is the last call of its work.
+	PrevCallState      SubagentCallState
+	PrevCallFinishedAt int64
 	// LastCallResult is the notice the latest call stored when it
 	// completed or failed, up to 16 KiB; "" otherwise.
 	LastCallResult string
@@ -62,12 +67,13 @@ func (l ChiefLead) EndSeen() bool {
 }
 
 // LastActivityAt is when the lead last did something the user would want
-// to look at, in Unix milliseconds, 0 when it hasn't: its latest call
-// ending, its latest question, or the chief closing it. The user's own
-// actions don't count, so neither does a call the user stopped or the
-// close call of a lead the user closed.
+// to look at, in Unix milliseconds, 0 when it hasn't: its work ending or
+// its latest question. The user's own actions don't count, so neither
+// does a call the user stopped or any work of a lead the user closed. A
+// close doesn't count either, so a lead seen once its work ended stays
+// seen when the chief closes it.
 func (l ChiefLead) LastActivityAt() int64 {
-	return max(l.endActivity(), l.LastQuestionAt, l.chiefClose())
+	return max(l.endActivity(), l.LastQuestionAt)
 }
 
 // Unseen reports whether the user hasn't viewed the lead since its
@@ -75,23 +81,21 @@ func (l ChiefLead) LastActivityAt() int64 {
 // counts as seen only once viewed after the end of that second.
 func (l ChiefLead) Unseen() bool {
 	end := l.endActivity()
-	return end != 0 && l.ViewedAt < end+999 || l.ViewedAt < max(l.LastQuestionAt, l.chiefClose())
+	return end != 0 && l.ViewedAt < end+999 || l.ViewedAt < l.LastQuestionAt
 }
 
-// endActivity is the latest call's end, unless the user caused it.
+// endActivity is when the lead's work last ended, unless the user caused
+// it: its latest call's end, or on a closed lead, whose latest call is
+// the close, the end of the call before.
 func (l ChiefLead) endActivity() int64 {
-	if l.LastCallState == SubagentCallCancelled || l.ClosedBy == LeadClosedByUser {
+	state, end := l.LastCallState, l.FinishedAt
+	if l.ClosedAt != 0 {
+		state, end = l.PrevCallState, l.PrevCallFinishedAt
+	}
+	if state == SubagentCallCancelled || l.ClosedBy == LeadClosedByUser {
 		return 0
 	}
-	return l.FinishedAt
-}
-
-// chiefClose is when the chief closed the lead, 0 unless it did.
-func (l ChiefLead) chiefClose() int64 {
-	if l.ClosedBy != LeadClosedByChief {
-		return 0
-	}
-	return l.ClosedAt
+	return end
 }
 
 // LeadCloser is who closed a lead.
@@ -196,6 +200,7 @@ func (s *service) chiefLeads(ctx context.Context, chiefID string, params ...db.L
 			Command: row.Command, Arguments: row.Arguments, Interactive: row.Interactive == 1,
 			LastCallID: row.LastCallID, LastCallState: SubagentCallState(row.LastCallState),
 			LastCallInstanceID: row.LastCallInstanceID, LastCallPid: int(row.LastCallPid), LastCallStartToken: row.LastCallStartToken,
+			PrevCallState: SubagentCallState(row.PrevCallState), PrevCallFinishedAt: row.PrevCallFinishedAt,
 			CreatedAt: row.CreatedAt, LastCallStartedAt: row.LastCallStartedAt, FinishedAt: row.FinishedAt,
 			ViewedAt: row.ViewedAt.Int64, ClosedAt: row.ClosedAt.Int64, Cost: row.Cost, LeafMessageID: row.LeafMessageID,
 			LastCallResult: row.LastCallResult, LastQuestionAt: row.LastQuestionAt,

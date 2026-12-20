@@ -17,7 +17,7 @@ use crate::app::Dock;
 use crate::chat;
 use crate::model::{Model, Target, Update};
 use crate::transcript;
-use crate::wire::Client;
+use crate::wire::{Client, WireError};
 
 /// Seconds a send waits on the client before it goes out.
 pub const HOLD: f64 = 5.0;
@@ -58,12 +58,21 @@ impl Outbox {
     /// Runs `call` on its own thread and sends what `finish` makes of the reply, waking the UI;
     /// false when no thread could start.
     fn run<T: DeserializeOwned>(&self, call: Call, finish: impl FnOnce(Result<T, String>) -> Option<Update> + Send + 'static) -> bool {
+        self.run_wire(call, move |reply: Result<T, WireError>| finish(reply.map_err(|err| err.to_string())))
+    }
+
+    /// [`Outbox::run`] with the wire's error, for a caller that reads the contract's reason.
+    fn run_wire<T: DeserializeOwned>(
+        &self,
+        call: Call,
+        finish: impl FnOnce(Result<T, WireError>) -> Option<Update> + Send + 'static,
+    ) -> bool {
         let Outbox::Live { updates, waker } = self else { return true };
         let (updates, waker) = (updates.clone(), waker.clone());
         std::thread::Builder::new()
             .name(format!("anvil-gui-{}", call.method))
             .spawn(move || {
-                let reply = Client::new(&call.socket, client_id()).call::<T>(&call.method, &call.params).map_err(|err| err.to_string());
+                let reply = Client::new(&call.socket, client_id()).call::<T>(&call.method, &call.params);
                 if let Some(update) = finish(reply)
                     && updates.send(update).is_ok()
                 {
@@ -169,7 +178,8 @@ pub enum Read {
     /// `message.list` for a lead's session.
     Messages(String),
     /// `lead.mark_viewed` for a lead at an activity time: the server's `lead.changed` clears the
-    /// dot, and a failure comes back so the mark is tried again.
+    /// dot, and a failure comes back (the contract's reason, such as `forbidden`) so the mark is
+    /// tried again.
     MarkViewed((String, i64)),
     /// `message.branch_path` for the chief's session, ending at `leaf`.
     ChiefMessages {
@@ -277,7 +287,13 @@ impl Actions {
                 let seq = list.as_ref().map(|l| l.seq.clone()).filter(|seq| !seq.is_empty());
                 Some(Update::Messages { lead, seq, messages: list.map(|l| l.messages.iter().map(transcript::slim).collect()) })
             }),
-            Read::MarkViewed(activity) => self.outbox.run::<Value>(call, move |reply| Some(Update::Viewed { activity, ok: reply.is_ok() })),
+            Read::MarkViewed(activity) => self.outbox.run_wire::<Value>(call, move |reply| {
+                let failed = reply.err().map(|err| match err {
+                    WireError::Call { reason, .. } => reason,
+                    other => other.to_string(),
+                });
+                Some(Update::Viewed { activity, failed })
+            }),
             Read::ChiefMessages { chief, leaf } => self.outbox.run::<Messages>(call, move |reply| {
                 let lines = reply.ok().map(|list| {
                     let ids = list.messages.iter().map(|m| m.id.clone()).collect();

@@ -47,10 +47,15 @@ func FromLead(l api.Lead) workspace.ChiefLead {
 		Display: session.LeadState(l.DisplayState), StateSince: l.StateSince, RunsElsewhere: l.RunsElsewhere,
 	}
 	// The wire has no question time, so the latest activity stands in for
-	// it: activity later than the call's end and the chief's close can
-	// only be a question, and a stand-in no later than either moves
-	// neither Unseen nor LastActivityAt.
+	// it: activity later than the work's end can only be a question, and a
+	// stand-in no later than it moves neither Unseen nor LastActivityAt.
+	// Nor has it a closed lead's work end, which is not FinishedAt (its
+	// close call's end), so when the lead is unseen the activity stands in
+	// for that too, which keeps it unseen through the end's second.
 	row.LastQuestionAt = l.LastActivityAt
+	if l.Unseen {
+		row.PrevCallState, row.PrevCallFinishedAt = session.SubagentCallCompleted, l.LastActivityAt
+	}
 	if l.CurrentActivity != nil {
 		row.CurrentTool = l.CurrentActivity.Tool
 	}
