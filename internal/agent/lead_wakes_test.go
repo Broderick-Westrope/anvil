@@ -542,3 +542,59 @@ func TestOnlyTheChiefsWakeNoticeCarriesTheWakeRule(t *testing.T) {
 
 	require.NotContains(t, wakeNoticeText(t, a, env, store), jobevents.ChiefWakeClosing)
 }
+
+// chiefNoticesWithAMidRunNotice runs one turn of a chief whose tool queues
+// a second lead notice, so it joins the run, and returns the turn's
+// notices. With wake, the turn is a wake on a first lead notice; otherwise
+// it's the user's prompt.
+func chiefNoticesWithAMidRunNotice(t *testing.T, wake bool) []string {
+	t.Helper()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	tool := stepTool("work", func(_ context.Context, call int) fantasy.ToolResponse {
+		if call == 0 {
+			leadNotice(store, sess.ID, "lead-b")
+		}
+		return fantasy.NewTextResponse("ok")
+	})
+	m := Model{Model: &scriptedModel{toolName: "work", toolSteps: 1}, CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 10000}}
+	a := NewSessionAgent(SessionAgentOptions{
+		LargeModel: m, SmallModel: m, SystemPrompt: "system", IsYolo: true,
+		Sessions: env.sessions, Messages: env.messages, JobEvents: store, Tools: []fantasy.AgentTool{tool},
+		ShellWakes: func() bool { return false }, LeadWakeBudget: true,
+	})
+	if wake {
+		leadNotice(store, sess.ID, "lead-a")
+		_, err = a.RunWake(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
+	} else {
+		_, err = a.Run(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, Prompt: "start", NonInteractive: true})
+	}
+	require.NoError(t, err)
+	msgs, err := env.messages.ListByType(t.Context(), sess.ID, message.MessageTypeJobEvent)
+	require.NoError(t, err)
+	var texts []string
+	for _, msg := range msgs {
+		texts = append(texts, msg.Content().Text)
+	}
+	return texts
+}
+
+func TestANoticeJoiningAChiefWakeCarriesTheWakeRule(t *testing.T) {
+	t.Parallel()
+	texts := chiefNoticesWithAMidRunNotice(t, true)
+
+	require.Len(t, texts, 2)
+	for _, text := range texts {
+		require.Contains(t, text, jobevents.ChiefWakeClosing)
+	}
+}
+
+func TestANoticeJoiningTheUsersTurnLeavesOutTheWakeRule(t *testing.T) {
+	t.Parallel()
+	texts := chiefNoticesWithAMidRunNotice(t, false)
+
+	require.Len(t, texts, 1)
+	require.NotContains(t, texts[0], jobevents.ChiefWakeClosing)
+}

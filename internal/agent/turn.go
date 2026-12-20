@@ -446,7 +446,13 @@ func (t *turn) prepareStep(callContext context.Context, options fantasy.PrepareS
 		if carried := t.carryMissedResults(callContext); carried != nil {
 			inject(carried)
 		}
-		noticeMsg, _, deliverErr := a.deliverNotices(callContext, t.call.SessionID, t.currentLeaf(), "")
+		// A notice joining a wake gets the wake's closing too, since the
+		// turn is still one no message from the user started.
+		closing := ""
+		if t.call.wake {
+			closing = a.wakeClosing()
+		}
+		noticeMsg, _, deliverErr := a.deliverNotices(callContext, t.call.SessionID, t.currentLeaf(), closing)
 		if deliverErr != nil {
 			return callContext, prepared, deliverErr
 		}
