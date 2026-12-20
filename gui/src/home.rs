@@ -24,24 +24,45 @@ pub const SWALLOW: f64 = 0.3;
 pub const HOME_EVERY: f64 = 60.0;
 const DAY: i64 = 86_400_000;
 
-/// The window's focus and the last input in it, on the window clock (seconds).
+/// The window's focus, the screen lock and the last input in the window, on the window clock
+/// (seconds). On macOS a window often stays key while the screen is locked, so a lock counts as
+/// leaving and an unlock as focusing again.
 #[derive(Clone, Debug)]
 pub struct Presence {
     pub focused: bool,
     pub blurred_at: f64,
     pub input_at: f64,
+    pub locked: bool,
+    pub locked_at: f64,
 }
 
 impl Default for Presence {
     fn default() -> Presence {
-        Presence { focused: true, blurred_at: 0.0, input_at: 0.0 }
+        Presence { focused: true, blurred_at: 0.0, input_at: 0.0, locked: false, locked_at: 0.0 }
     }
 }
 
 impl Presence {
-    /// Focused, with keyboard or mouse input in the last [`IDLE`] seconds.
+    /// Focused and unlocked, with keyboard or mouse input in the last [`IDLE`] seconds.
     pub fn present(&self, clock: f64) -> bool {
-        self.focused && clock - self.input_at < IDLE
+        self.focused && !self.locked && clock - self.input_at < IDLE
+    }
+
+    pub fn lock(&mut self, clock: f64) {
+        if !self.locked {
+            self.locked = true;
+            self.locked_at = clock;
+        }
+    }
+
+    /// The screen unlocked; true when that is coming back to a window that stayed focused
+    /// through a lock of [`AWAY`] or more. Unlocking counts as input.
+    pub fn unlock(&mut self, clock: f64) -> bool {
+        if !std::mem::take(&mut self.locked) || !self.focused {
+            return false;
+        }
+        self.input_at = clock;
+        clock - self.locked_at.max(self.blurred_at) >= AWAY
     }
 
     pub fn blur(&mut self, clock: f64) {
@@ -227,9 +248,31 @@ impl State {
             self.presence.blur(clock);
             return;
         }
-        if !self.presence.focus(clock) {
-            return;
+        if self.presence.focus(clock) {
+            self.came_back(clock, pressing);
         }
+    }
+
+    /// The power hook: a screen lock or sleep ends presence like a blur, and unlocking a window
+    /// that stayed focused can be coming back.
+    pub fn power(&mut self, event: rune::PowerEvent, clock: f64, pressing: bool) {
+        self.clock = self.clock.max(clock);
+        match event {
+            rune::PowerEvent::ScreenLocked | rune::PowerEvent::WillSleep | rune::PowerEvent::SessionInactive => {
+                self.seen.restart();
+                self.presence.lock(clock);
+            }
+            rune::PowerEvent::ScreenUnlocked | rune::PowerEvent::SessionActive => {
+                self.seen.restart();
+                if self.presence.unlock(clock) {
+                    self.came_back(clock, pressing);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn came_back(&mut self, clock: f64, pressing: bool) {
         let now = self.wall();
         self.home.came_back(now);
         if let Some((handle, draft)) = self.lost_draft.take() {
@@ -399,6 +442,14 @@ mod tests {
         assert!(p.focus(1000.0 + AWAY), "three minutes away and back is coming back");
         assert!(!p.focus(2000.0), "focus while focused isn't");
         assert_eq!(p.input_at, 1000.0 + AWAY, "nor is it input");
+
+        p.input(3000.0);
+        p.lock(3000.0);
+        assert!(!p.present(3001.0), "a locked screen is nobody there, though the window stays key");
+        assert!(!p.unlock(3000.0 + AWAY - 1.0), "a short lock isn't coming back");
+        assert!(p.present(3000.0 + AWAY));
+        p.lock(4000.0);
+        assert!(p.unlock(4000.0 + AWAY), "a long one is");
     }
 
     #[test]
@@ -670,6 +721,19 @@ mod headless {
         away(&mut rt, AWAY);
         click(&mut rt, "row-lead-lead-docs");
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-docs".into())), "nothing dropped, nothing swallowed");
+    }
+
+    #[test]
+    fn a_screen_lock_counts_as_away_though_the_window_stays_focused() {
+        let mut rt = runtime(Some(Target::Lead("lead-vera".into())));
+        let clock = rt.state.clock;
+        rt.state.power(rune::PowerEvent::ScreenLocked, clock, false);
+        step(&mut rt, AWAY + 5.0);
+        assert!(marks(&rt).is_empty(), "nothing counts as seen behind a locked screen");
+        let clock = rt.state.clock;
+        rt.state.power(rune::PowerEvent::ScreenUnlocked, clock, false);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, None, "unlocking after three minutes is coming back");
     }
 
     #[test]

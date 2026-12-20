@@ -472,12 +472,15 @@ pub fn spec() -> AppSpec<State> {
     }
 }
 
-/// The window hooks home needs: focus, and every key as input. Tests run them too.
+/// The window hooks home needs: focus, the screen lock, and every key as input. Tests run them
+/// too.
 pub fn hooks(app: App<State>) -> App<State> {
-    app.on_focus(|s: &mut State, focused, tx| s.window_focus(focused, tx.clock(), tx.pressing())).on_key_capture(|s: &mut State, _, tx| {
-        s.presence.input(tx.clock());
-        false
-    })
+    app.on_focus(|s: &mut State, focused, tx| s.window_focus(focused, tx.clock(), tx.pressing()))
+        .on_power(|s: &mut State, event, tx| s.power(event, tx.clock(), tx.pressing()))
+        .on_key_capture(|s: &mut State, _, tx| {
+            s.presence.input(tx.clock());
+            false
+        })
 }
 
 pub fn app() -> App<State> {
