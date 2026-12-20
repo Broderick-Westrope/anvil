@@ -35,8 +35,8 @@ const maxExemptWakes = 3
 // deliverNotices claims up to five pending notices for the session that
 // the branch ending at parentID may receive, background subagent results
 // and lead questions first, persists them as one job_event message after
-// parentID, and marks them delivered, as noticeRouter.store does. A notice
-// that starts a wake ends with closing, if any. It returns nil when nothing
+// parentID, and marks them delivered, as noticeRouter.store does. The
+// notice ends with closing, if any. It returns nil when nothing
 // was delivered, and otherwise the waking notices it delivered.
 func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID, closing string) (*message.Message, []jobevents.ChildResult, error) {
 	if a.jobEvents == nil || !a.jobEvents.HasNotices(sessionID) {
@@ -112,10 +112,11 @@ func (a *sessionAgent) recordJobStart(ctx context.Context, sessionID, assistantI
 	}
 }
 
-// wakeClosing is the line that ends a notice starting a wake: the chief's
-// reminder of its wake rule, or nothing for any other session.
-func (a *sessionAgent) wakeClosing() string {
-	if a.leadWakeBudget {
+// wakeClosing is the line that ends each notice a chief's wake delivers,
+// at its start or joining it mid-run: the reminder of its wake rule. Other
+// turns and sessions get nothing.
+func (t *turn) wakeClosing() string {
+	if t.call.wake && t.a.leadWakeBudget {
 		return jobevents.ChiefWakeClosing
 	}
 	return ""

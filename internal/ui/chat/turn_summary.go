@@ -22,7 +22,8 @@ const (
 )
 
 // TurnSummaryItem is the line a turn's folded actions collapse into, under
-// the turn's reply: what they were and how long the turn took. When the
+// the turn's reply, or in place of a silent wake: what they were and how
+// long the turn took. When the
 // reply's model footer would follow it, it shows the footer too, so a
 // finished turn gains no line.
 //
@@ -235,8 +236,9 @@ func countFolded(items []MessageItem) turnCounts {
 	return c
 }
 
-// countUpdates counts the entries in items' notices, and reports whether
-// any notice was a chief's, whose updates come from leads.
+// countUpdates counts the entries in items' notices, leaving out the
+// riders that echo the user's own answers and messages, and reports
+// whether any notice was a chief's, whose updates come from leads.
 func countUpdates(items []MessageItem) (updates int, leads bool) {
 	for _, item := range items {
 		notice, ok := item.(*JobEventMessageItem)
@@ -245,7 +247,7 @@ func countUpdates(items []MessageItem) (updates int, leads bool) {
 		}
 		leads = leads || notice.leads
 		for _, line := range noticeBody(notice.message.Content().Text) {
-			if strings.HasPrefix(line, "- ") {
+			if strings.HasPrefix(line, "- ") && !strings.HasPrefix(line, "- You ") {
 				updates++
 			}
 		}

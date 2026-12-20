@@ -301,10 +301,30 @@ func TestChatFoldsASilentWakeIntoOneLine(t *testing.T) {
 	require.NotContains(t, line, "via", "a silent wake shows no footer")
 
 	c.toggleTurn(summaryAt(t, c, 3))
-	require.Equal(t, []string{"xu", "xa", "xu:turn-summary", "n1", "qt1", "qa", chat.AssistantInfoID("qa"), "n1:turn-summary"}, listIDs(c), "opening it shows the notice and its rows above the line")
+	require.Equal(t, []string{"xu", "xa", "xu:turn-summary", "n1:turn-summary", "n1", "qt1", "qa", chat.AssistantInfoID("qa")}, listIDs(c), "opening it shows the notice and its rows below the line")
 
-	c.toggleTurn(summaryAt(t, c, 7))
+	c.toggleTurn(summaryAt(t, c, 3))
 	require.Equal(t, []string{"xu", "xa", "xu:turn-summary", "n1:turn-summary"}, listIDs(c))
+}
+
+func TestChatOpeningASilentWakeAtTheTopShowsItsRows(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	items := tallTurns(f)
+	quiet := f.msg("qa", "", message.FinishReasonEndTurn)
+	items = append(items, f.notice("n1"), f.tool("qt1", "ok", false), chat.NewAssistantMessageItem(f.com.Styles, quiet), f.info(quiet))
+	items = append(items, f.finishedTurn("d")...)
+	c := newFoldChat(f, 100, 6, items...)
+	line := c.indexInList(c.fold.summaries["n1"])
+	c.follow = false
+	c.list.SetScrollPosition(line, 0)
+
+	c.toggleTurn(c.fold.summaries["n1"])
+
+	top, _ := c.list.VisibleItemIndices()
+	require.Equal(t, "n1:turn-summary", c.list.ItemAt(top).(chat.MessageItem).ID(), "the line keeps the top row")
+	require.Equal(t, "n1", c.list.ItemAt(top+1).(chat.MessageItem).ID(), "its notice opens right below it")
 }
 
 func TestChatSelectingAFoldedNoticeOpensItsWake(t *testing.T) {

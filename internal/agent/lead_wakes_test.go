@@ -529,7 +529,8 @@ func TestAChiefWakeNoticeEndsWithItsWakeRule(t *testing.T) {
 
 	text := wakeNoticeText(t, a, env, store)
 
-	require.True(t, strings.HasSuffix(text, jobevents.ChiefWakeClosing+"\n</system_reminder>"), text)
+	_, tail, _ := strings.Cut(text, "- update from lead-a\n")
+	require.Equal(t, jobevents.ChiefWakeClosing+"\n</system_reminder>", tail)
 }
 
 func TestOnlyTheChiefsWakeNoticeCarriesTheWakeRule(t *testing.T) {

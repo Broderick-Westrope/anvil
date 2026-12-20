@@ -88,6 +88,19 @@ func TestTurnSummaryOfASilentWake(t *testing.T) {
 			},
 			want: "▸ handled 3 lead updates · 1 tool · 1s",
 		},
+		"the user's own answers and messages aren't updates": {
+			turn: func(b *turnBuilder) []MessageItem {
+				return []MessageItem{notice(b, "n1", "- You answered q1 (lead fix-it):\n  yes\n- You messaged fix-it: go on\n- Subagent fix-it (lead) completed:\n  done", true)}
+			},
+			want: "▸ handled 1 lead update",
+		},
+		"a wake a hook halted shows the block": {
+			turn: func(b *turnBuilder) []MessageItem {
+				denied := hooksMetadata(t, map[string]any{"name": "guard", "decision": "deny"})
+				return []MessageItem{notice(b, "n1", "- Job 019 printed a line matching your watch (ready): up", false), b.tool("t1", "bash", denied, true)}
+			},
+			want: "▸ handled 1 background update · 1 tool · 1 hook · 1 blocked · 1s",
+		},
 		"one background update": {
 			turn: func(b *turnBuilder) []MessageItem {
 				return []MessageItem{notice(b, "n1", "- Job 019 printed a line matching your watch (ready): up", false)}

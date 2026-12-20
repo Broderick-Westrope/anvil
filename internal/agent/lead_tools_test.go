@@ -333,7 +333,7 @@ func TestSessionReadRefusesWhatIsntOneOfYourLeads(t *testing.T) {
 
 func TestTheChiefsPromptCoversTheLeadTools(t *testing.T) {
 	t.Parallel()
-	for _, want := range []string{"`lead_list`", "`session_search`", "`session_read`", "`lead_close`", "After a restart, list interrupted leads and resume those the user confirms."} {
+	for _, want := range []string{"`lead_list`", "`session_search`", "`session_read`", "`lead_close`", "After a restart, ask the user in one line which interrupted leads to resume"} {
 		require.Contains(t, chiefSection, want)
 	}
 }

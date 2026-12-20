@@ -27,7 +27,10 @@ const (
 	CarriedPreamble = "These results reached another branch of this conversation, or arrived while the user was on one; this branch started their jobs."
 	// ChiefWakeClosing ends a notice that wakes the chief, so its wake
 	// rule is in front of it at the point it decides whether to write.
-	ChiefWakeClosing = "No message from the user started this turn: it's a wake. Act with tools and end the turn with no text, unless he needs something his queue can't show him (your wake rule)."
+	ChiefWakeClosing = ChiefWakeClosingPrefix + " it's a wake. Act with tools and end the turn with no text, unless he needs something his queue can't show him (your wake rule)."
+	// ChiefWakeClosingPrefix opens ChiefWakeClosing and stays fixed, so
+	// clients can hide the line in notices stored under older wording.
+	ChiefWakeClosingPrefix = "No message from the user started this turn:"
 )
 
 // SubagentResultHeader is the first line of a background subagent's

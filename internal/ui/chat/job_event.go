@@ -145,7 +145,10 @@ func noticeBody(text string) []string {
 	for line := range strings.SplitSeq(strings.TrimSpace(text), "\n") {
 		switch strings.TrimSpace(line) {
 		case "<system_reminder>", "</system_reminder>", jobevents.JobsTitle, jobevents.ResultsTitle,
-			jobevents.QuestionsTitle, jobevents.UpdatesTitle, jobevents.ChiefWakeClosing, "":
+			jobevents.QuestionsTitle, jobevents.UpdatesTitle, "":
+			continue
+		}
+		if strings.HasPrefix(line, jobevents.ChiefWakeClosingPrefix) {
 			continue
 		}
 		lines = append(lines, line)

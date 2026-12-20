@@ -257,6 +257,13 @@ func TestFoldTurns(t *testing.T) {
 				return []MessageItem{b.notice("n1"), b.bash("t1"), b.steer("s1"), b.bash("t2"), NewAssistantMessageItem(b.sty, done), b.info(done)}
 			},
 		},
+		"a wake that compacted isn't silent": {
+			items: func(b *turnBuilder) []MessageItem {
+				summary := b.assistantMsg("c1", "summary of the session so far", message.FinishReasonEndTurn)
+				summary.MessageType = message.MessageTypeCompaction
+				return []MessageItem{b.notice("n1"), b.bash("t1"), NewAssistantMessageItem(b.sty, summary), b.info(summary)}
+			},
+		},
 		"a person's turn with no text isn't silent": {
 			items: func(b *turnBuilder) []MessageItem {
 				done := b.assistantMsg("a1", "", message.FinishReasonEndTurn)

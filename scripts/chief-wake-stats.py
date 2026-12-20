@@ -22,6 +22,7 @@ import argparse
 import datetime
 import json
 import os
+import pathlib
 import sqlite3
 import sys
 
@@ -35,7 +36,7 @@ def parse_day(text):
     """Local midnight of an ISO date, in Unix seconds, as messages.created_at
     holds despite its column comment."""
     day = datetime.date.fromisoformat(text)
-    return int(datetime.datetime.combine(day, datetime.time()).timestamp() )
+    return int(datetime.datetime.combine(day, datetime.time()).timestamp())
 
 
 def parts_of(raw):
@@ -61,7 +62,8 @@ def is_injection(parts):
 
 
 def turns(rows):
-    """Split rows into turns: (kind, start_ms, [assistant texts], person_joined)."""
+    """Split rows into turns: dicts of kind, start (Unix seconds), assistant
+    texts and whether a person joined the run."""
     out = []
     running = False
     for role, mtype, raw, created in rows:
@@ -92,7 +94,7 @@ def main():
     ap.add_argument("--long", type=int, default=800, help="characters above which a wake counts as long")
     args = ap.parse_args()
 
-    db = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
+    db = sqlite3.connect(pathlib.Path(args.db).resolve().as_uri() + "?mode=ro", uri=True)
     session = args.session
     if not session:
         row = db.execute("SELECT session_id FROM chief_session").fetchone()

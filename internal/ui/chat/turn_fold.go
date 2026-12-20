@@ -113,7 +113,8 @@ func startsTurn(prev, item MessageItem) bool {
 // FoldTurns splits items into turns and returns those with something to
 // fold, in order. A turn's reply is its latest assistant text, never a
 // compaction summary; everything between the turn's first item and the
-// reply folds, and nothing after the reply does.
+// reply folds, and nothing after the reply does. A silent wake, which has
+// no reply, folds whole.
 func FoldTurns(items []MessageItem) []TurnFold {
 	var folds []TurnFold
 	start := 0
@@ -174,9 +175,10 @@ func foldTurn(items []MessageItem, start, end int) (TurnFold, bool) {
 }
 
 // silentWake reports whether turn, which has no reply, is a wake that
-// ended normally: it starts with a notice, holds no message from a person,
-// and ends on its last message's footer, which only a turn that finished
-// without an error or cancel gets.
+// ended on end_turn: it starts with a notice, holds no message from a
+// person and no compaction, and ends on its last message's footer, which an
+// error, cancel or unfinished run doesn't get. A run a hook halted ends on
+// end_turn too; its blocked row still shows in the line's counts.
 func silentWake(turn []MessageItem) bool {
 	if _, ok := turn[0].(*JobEventMessageItem); !ok {
 		return false
@@ -186,6 +188,9 @@ func silentWake(turn []MessageItem) bool {
 	}
 	for _, item := range turn {
 		if _, ok := item.(*UserMessageItem); ok {
+			return false
+		}
+		if msg := assistantMessageOf(item); msg != nil && msg.MessageType == message.MessageTypeCompaction {
 			return false
 		}
 	}
