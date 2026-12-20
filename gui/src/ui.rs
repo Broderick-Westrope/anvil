@@ -71,7 +71,9 @@ fn queue_list(s: &State, p: &Palette) -> El {
     if let Some(handled) = groups.iter().find(|g| g.kind == GroupKind::Handled) {
         list = list.child(chief::fold_header(s, p));
         if handled.items.is_empty() {
-            list = list.child(text("Nothing handled yet.").font(serif(15.0, 400.0).italic().lh(21.0)).color(p.ink3).px(24.0).py(8.0));
+            list = list.child(
+                text("Nothing handled yet.").key("handled-empty").font(serif(15.0, 400.0).italic().lh(21.0)).color(p.ink3).px(24.0).py(8.0),
+            );
         }
         for item in &handled.items {
             list = list.child(chief::fold_row(s, item, p));

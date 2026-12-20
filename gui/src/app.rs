@@ -1073,4 +1073,84 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_selection_change_across_chief_handled_rows_moves_no_text_out_of_its_row() {
+        let mut rt = runtime(Some(Target::Question(41)));
+        rt.click("handled-fold");
+        rt.frame(1.0);
+        rt.click("row-handled-33");
+        rt.frame(1.0);
+        for next in ["row-handled-31", "row-handled-35", "row-handled-33"] {
+            rt.click(next);
+            for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2] {
+                rt.frame(dt);
+                assert_rows_hold_their_text(&rt, next);
+            }
+        }
+    }
+
+    /// Every text of the chief pane stays inside the pane and inside its own message.
+    fn assert_lines_hold_their_text(rt: &rune::Runtime<State>, when: &str) {
+        let elements = rt.elements();
+        let pane = elements.iter().find(|e| e.key.as_deref() == Some("chief-pane")).map(|e| e.rect).expect("chief pane");
+        let lines: Vec<(&str, [f32; 4], &str)> = elements
+            .iter()
+            .filter(|e| !e.exiting)
+            .filter_map(|e| {
+                e.key.as_deref().filter(|k| k.starts_with("chief-line-") && !k.contains('/')).map(|k| (k, e.rect, e.path.as_str()))
+            })
+            .collect();
+        for e in elements.iter().filter(|e| e.text.is_some() && e.path.contains("chief-msgs")) {
+            let [x, y, w, h] = e.rect;
+            let text = e.text.as_deref().unwrap_or_default();
+            assert!(
+                x >= pane[0] - 0.5 && x + w <= pane[0] + pane[2] + 0.5,
+                "{when}: {text:?} at {:?} runs out of the pane {pane:?}",
+                e.rect
+            );
+            let hover_time = e.key.as_deref().is_some_and(|k| k.ends_with("/time"));
+            if let Some((key, line, _)) =
+                lines.iter().find(|(_, _, path)| !hover_time && e.path.starts_with(path) && e.path.len() > path.len())
+            {
+                assert!(
+                    y >= line[1] - 0.5 && y + h <= line[1] + line[3] + 0.5,
+                    "{when}: {text:?} at {:?} sits outside its message {key} at {line:?}",
+                    e.rect
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_chief_message_moves_no_text_out_of_its_line() {
+        use crate::chat::{ChiefNews, Line};
+        let mut rt = runtime(Some(Target::Question(41)));
+        rt.state.set_chief_open(true);
+        rt.frame(0.0);
+        rt.frame(1.0);
+        let (tx, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        let line = |id: &str, you: bool, text: &str| Update::Chief {
+            chief: "chief-topics".into(),
+            news: ChiefNews::Line(Line {
+                id: id.into(),
+                you,
+                parts: vec![(0, text.into())],
+                quote: None,
+                at: fixture::NOW,
+                pending: false,
+            }),
+        };
+        tx.send(line("n1", true, "What else is blocked?")).unwrap();
+        for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2] {
+            rt.frame(dt);
+            assert_lines_hold_their_text(&rt, "after a prompt arrives");
+        }
+        tx.send(line("n2", false, "Only **@triage-intake**, which has no proposal.")).unwrap();
+        for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2] {
+            rt.frame(dt);
+            assert_lines_hold_their_text(&rt, "after a reply arrives");
+        }
+    }
 }

@@ -697,7 +697,11 @@ mod tests {
             .collect();
         feed(&mut rt, lines);
         assert!(rt.find("chief-earlier").is_some());
-        let drawn = rt.elements().into_iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("chief-line-"))).count();
+        let drawn = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("chief-line-") && !k.contains('/')))
+            .count();
         assert_eq!(drawn, 40);
 
         let prompt = Line { id: "y1".into(), you: true, parts: vec![(0, "and?".into())], quote: None, at: 0, pending: false };

@@ -6,7 +6,7 @@
 use std::f32::consts::FRAC_PI_2;
 
 use rune::time::LocalTime;
-use rune::{Cycle, El, Key, KeyEvent, ScrollSpec, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
+use rune::{Color, Cycle, El, Key, KeyEvent, ScrollSpec, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
 
 use super::sheet::{kind_line, kvline, markdown, subtitle, title};
 use crate::api::Question;
@@ -128,14 +128,18 @@ fn messages(s: &State, p: &Palette) -> El {
     col().key("chief-msgs").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::stick_bottom()).child(list)
 }
 
+/// A message, keyed by its ID and its parts from that key, so a new or streaming message never
+/// takes another's place (Rune matches unkeyed children by position).
 fn message(line: &Line, p: &Palette) -> El {
-    let time = text(clock(line.at)).font(sans(11.5, 400.0)).color(p.ink4).group_opacity(0.0, 1.0);
+    let line_key = format!("chief-line-{}", line.id);
+    let part = |name: &str| format!("{line_key}/{name}");
+    let time = text(clock(line.at)).key(part("time")).font(sans(11.5, 400.0)).color(p.ink4).group_opacity(0.0, 1.0);
     if line.you {
-        let mut body = col().w_full().gap(8.0);
+        let mut body = col().key(part("body")).w_full().gap(8.0);
         if let Some(quote) = &line.quote {
             let handle = quote.split_whitespace().next().unwrap_or_default().len();
             body = body.child(
-                row().w_full().pl(12.0).py(2.0).child(el().w(2.0).h_full().fill(p.line).absolute(0.0, 0.0)).child(
+                row().key(part("quote")).w_full().pl(12.0).py(2.0).child(el().w(2.0).h_full().fill(p.line).absolute(0.0, 0.0)).child(
                     rich(quote.clone(), vec![Span::new(0, handle).weight(600.0).color(p.ink2)])
                         .font(sans(13.0, 400.0))
                         .color(p.ink3)
@@ -145,9 +149,9 @@ fn message(line: &Line, p: &Palette) -> El {
                 ),
             );
         }
-        body = body.child(text(line.text()).font(sans(14.5, 400.0).lh(22.5)).color(p.ink).wrap());
+        body = body.child(text(line.text()).key(part("text")).font(sans(14.5, 400.0).lh(22.5)).color(p.ink).wrap());
         return col()
-            .key(format!("chief-line-{}", line.id))
+            .key(line_key.clone())
             .w_full()
             .px(20.0)
             .py(14.0)
@@ -157,12 +161,12 @@ fn message(line: &Line, p: &Palette) -> El {
             .child(body);
     }
     col()
-        .key(format!("chief-line-{}", line.id))
+        .key(line_key.clone())
         .w_full()
         .px(20.0)
         .hover_group()
         .child(time.pin(None, Some(-18.0), Some(20.0), None))
-        .child(markdown(&line.text(), 16.0, 25.9, p))
+        .child(col().key(part("body")).w_full().child(markdown(&line.text(), 16.0, 25.9, p)))
 }
 
 fn composer_keys(_: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -183,7 +187,11 @@ fn composer(s: &State, p: &Palette) -> El {
             let (_, body) = chat::split_quote(&item.text);
             let line = format!("Queued {}", body.lines().next().unwrap_or_default());
             queued = queued.child(
-                rich(line, vec![Span::new(0, "Queued".len()).weight(600.0).color(p.ink2)]).font(sans(13.0, 400.0)).color(p.ink3).truncate(),
+                rich(line, vec![Span::new(0, "Queued".len()).weight(600.0).color(p.ink2)])
+                    .key(format!("chief-queued/{}", item.text))
+                    .font(sans(13.0, 400.0))
+                    .color(p.ink3)
+                    .truncate(),
             );
         }
         out = out.child(queued);
@@ -195,7 +203,7 @@ fn composer(s: &State, p: &Palette) -> El {
         .radius(12.0)
         .fill(p.field)
         .border(if focused { 1.5 } else { 1.0 }, if focused { p.ink3 } else { p.line })
-        .child(text("To the chief").font(sans(12.5, 400.0)).color(p.ink3).pt(12.0).px(16.0).pb(4.0));
+        .child(text("To the chief").key("chief-box/to").font(sans(12.5, 400.0)).color(p.ink3).pt(12.0).px(16.0).pb(4.0));
     if let Some(attach) = &s.attach {
         card = card.child(
             row()
@@ -209,9 +217,17 @@ fn composer(s: &State, p: &Palette) -> El {
                 .items_center()
                 .radius(8.0)
                 .fill(p.wash)
-                .child(text(attach.handle.clone()).font(sans(12.5, 600.0)).color(p.ink))
-                .child(text(attach.kind.clone()).font(sans(12.5, 400.0)).color(p.ink3))
-                .child(text(attach.snippet.clone()).font(serif(14.0, 400.0).italic()).color(p.ink2).truncate().grow(1.0).min_w(0.0))
+                .child(text(attach.handle.clone()).key("chief-chip/handle").font(sans(12.5, 600.0)).color(p.ink))
+                .child(text(attach.kind.clone()).key("chief-chip/kind").font(sans(12.5, 400.0)).color(p.ink3))
+                .child(
+                    text(attach.snippet.clone())
+                        .key("chief-chip/snippet")
+                        .font(serif(14.0, 400.0).italic())
+                        .color(p.ink2)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
                 .child(
                     row()
                         .key("chief-chip-remove")
@@ -227,7 +243,7 @@ fn composer(s: &State, p: &Palette) -> El {
     }
     card = card
         .child(
-            col().w_full().pt(4.0).px(16.0).pb(8.0).child(
+            col().key("chief-box/field").w_full().pt(4.0).px(16.0).pb(8.0).child(
                 text_input(&s.composer, serif(16.0, 400.0).lh(24.8))
                     .key("composer-field")
                     .label("Message the chief")
@@ -245,6 +261,7 @@ fn composer(s: &State, p: &Palette) -> El {
         )
         .child(
             row()
+                .key("chief-box/hint")
                 .w_full()
                 .h(36.0)
                 .pl(16.0)
@@ -290,29 +307,48 @@ pub fn fold_row(s: &State, item: &Item, p: &Palette) -> El {
     let Target::Handled(id) = item.target else { return el() };
     let reason =
         s.handled.iter().find(|q| q.question_id == id).and_then(|q| q.chief.as_ref()).map(|c| c.reason.clone()).unwrap_or_default();
-    let mut shape =
-        row().key(format!("row-handled-{id}")).ml(8.0).pl(48.0).pr(24.0).py(8.0).items_center().hover_group().help(reason).child(
+    // Keyed children and one shape for selected and unselected rows, as queue rows have: Rune
+    // matches unkeyed children by position, so a changing set of siblings makes them fly.
+    let row_key = format!("row-handled-{id}");
+    let part = |name: &str| format!("{row_key}/{name}");
+    let join = if selected { p.page } else { Color::TRANSPARENT };
+    row()
+        .key(row_key.clone())
+        .ml(8.0)
+        .pl(48.0)
+        .pr(24.0)
+        .py(8.0)
+        .items_center()
+        .hover_group()
+        .help(reason)
+        .corners([12.0, 0.0, 0.0, 12.0])
+        .fill(if selected { p.page } else { Color::TRANSPARENT })
+        .child(icon(&theme::JOIN_TOP, 12.0).key(part("join-top")).color(join).pin(None, Some(-12.0), Some(0.0), None).raise())
+        .child(icon(&theme::JOIN_BOTTOM, 12.0).key(part("join-bottom")).color(join).pin(None, None, Some(0.0), Some(-12.0)).raise())
+        .child(
             col()
+                .key(part("body"))
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(text(item.text.clone()).font(sans(13.0, 400.0).lh(17.5)).color(p.ink3).group_color(p.ink2).truncate())
+                .child(
+                    text(item.text.clone())
+                        .key(part("question"))
+                        .font(sans(13.0, 400.0).lh(17.5))
+                        .color(p.ink3)
+                        .group_color(p.ink2)
+                        .truncate(),
+                )
                 .child(
                     row()
+                        .key(part("answer"))
                         .gap(6.0)
                         .items_center()
                         .child(icon(&theme::ARROW, 12.0).color(p.ink4))
                         .child(text(item.status.clone()).font(sans(13.0, 400.0).lh(17.5)).color(p.ink).truncate().grow(1.0).min_w(0.0)),
                 ),
-        );
-    if selected {
-        shape = shape
-            .fill(p.page)
-            .corners([12.0, 0.0, 0.0, 12.0])
-            .child(icon(&theme::JOIN_TOP, 12.0).color(p.page).pin(None, Some(-12.0), Some(0.0), None).raise())
-            .child(icon(&theme::JOIN_BOTTOM, 12.0).color(p.page).pin(None, None, Some(0.0), Some(-12.0)).raise());
-    }
-    shape.on_press(move |s: &mut State| s.select(Some(target.clone())))
+        )
+        .on_press(move |s: &mut State| s.select(Some(target.clone())))
 }
 
 /// The read-only sheet for a question the chief handled (the mock's `viewLedger`).
