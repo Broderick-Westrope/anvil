@@ -59,7 +59,7 @@ func (s *hourCacheServer) post(t *testing.T, cache *hourCache, hour bool) (int, 
 	return resp.StatusCode, string(body)
 }
 
-func ok(string) (int, string) { return http.StatusOK, "fine" }
+func replyOK(string) (int, string) { return http.StatusOK, "fine" }
 
 func rejectTTL(body string) (int, string) {
 	if strings.Contains(body, `"ttl"`) {
@@ -79,11 +79,11 @@ func TestHourCacheTransport(t *testing.T) {
 		wantRejected bool
 	}{
 		"a request that asks for an hour gets it on every marker, never in a string": {
-			hour: true, reply: ok,
+			hour: true, reply: replyOK,
 			wantBodies: []string{hourBody}, wantStatus: http.StatusOK, wantReply: "fine",
 		},
 		"a request that doesn't ask is sent as it is": {
-			reply:      ok,
+			reply:      replyOK,
 			wantBodies: []string{fiveMinuteBody}, wantStatus: http.StatusOK, wantReply: "fine",
 		},
 		"a provider that rejects the ttl gets the request again without it": {
@@ -172,7 +172,7 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { re
 
 func TestHourCacheTransportTurnsOffWithoutAMarkerToRewrite(t *testing.T) {
 	t.Parallel()
-	server := newHourCacheServer(t, ok)
+	server := newHourCacheServer(t, replyOK)
 	cache := &hourCache{}
 	client := &http.Client{Transport: &hourCacheTransport{rt: http.DefaultTransport, cache: cache, providerID: "anthropic"}}
 	const unmarked = `{"system":[{"type":"text","text":"sys","cache_control":{"ttl":"5m","type":"ephemeral"}}]}`
@@ -194,7 +194,7 @@ func TestHourCacheTransportTurnsOffWithoutAMarkerToRewrite(t *testing.T) {
 // header, which is dropped without asking that provider for an hour.
 func TestHourCacheTransportOnlyOnAnthropic(t *testing.T) {
 	t.Parallel()
-	server := newHourCacheServer(t, ok)
+	server := newHourCacheServer(t, replyOK)
 	cache := &hourCache{}
 	client := &http.Client{Transport: &hourCacheTransport{rt: http.DefaultTransport, cache: cache, providerID: "minimax"}}
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL, strings.NewReader(fiveMinuteBody))

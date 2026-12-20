@@ -12,12 +12,12 @@ import (
 	"charm.land/fantasy/providers/anthropic"
 )
 
+const hourCacheTTL = "1h"
+
 // Fantasy can't send a cache TTL yet
 // (https://github.com/charmbracelet/fantasy/pull/487), so a turn that wants
 // the hour says so in hourCacheHeader and hourCacheTransport writes the TTL
 // into the request body. Delete both once a fantasy release takes a TTL.
-const hourCacheTTL = "1h"
-
 const hourCacheHeader = "X-Anvil-Cache-Ttl"
 
 // cacheWrite1hInputMultiple is what Anthropic bills a write to an
@@ -27,7 +27,7 @@ const cacheWrite1hInputMultiple = 2
 
 var (
 	fiveMinuteMarker = []byte(`"cache_control":{"type":"ephemeral"}`)
-	hourMarker       = []byte(`"cache_control":{"type":"ephemeral","ttl":"1h"}`)
+	hourMarker       = []byte(`"cache_control":{"type":"ephemeral","ttl":"` + hourCacheTTL + `"}`)
 )
 
 type hourCache struct {

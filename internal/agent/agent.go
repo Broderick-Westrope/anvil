@@ -850,13 +850,16 @@ func (a *sessionAgent) Summarize(ctx context.Context, sessionID string, opts fan
 	return err
 }
 
-var errEmptySummary = errors.New("the summary came back without text")
-
 // Anthropic wrote compaction summaries at about 70 output tokens a second,
 // counting the wait for the first token.
 const summaryOutputTokensPerSecond = 70
 
-const summaryMaxOutputTokens = int64(compactionCap/time.Second) * summaryOutputTokensPerSecond * 3 / 4
+// summaryDrainSharePercent is how much of compactionCap, the time a restart
+// drain gives a compaction, a summary may take, leaving room for a
+// compaction that starts after the drain does.
+const summaryDrainSharePercent = 75
+
+const summaryMaxOutputTokens = int64(compactionCap/time.Second) * summaryOutputTokensPerSecond * summaryDrainSharePercent / 100
 
 func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opts fantasy.ProviderOptions) error {
 	if owner, ok := ctx.Value(ownerKey{}).(*submissionOwner); ok && owner != nil {
@@ -884,7 +887,7 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	aiMsgs := fitHistory(a.preparePrompt(msgs, largeModel.CatwalkCfg.SupportsImages))
 
 	genCtx := ctx
-	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
 	defer cancel()
 	defer func() {
 		if flushErr := a.messages.FlushAll(persistCtx); flushErr != nil {
