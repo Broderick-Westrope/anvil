@@ -34,22 +34,43 @@ type hostRestart struct {
 }
 
 func (r *hostRestart) start(ctx context.Context) error {
+	_, err := r.begin(ctx)
+	return err
+}
+
+func (r *hostRestart) startAndWait(ctx context.Context) error {
+	outcome, err := r.begin(ctx)
+	if err != nil {
+		return err
+	}
+	select {
+	case err := <-outcome:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+var errHostStopping = &api.Error{Reason: api.ReasonBusy, Message: "the host is stopping"}
+
+func (r *hostRestart) begin(ctx context.Context) (<-chan error, error) {
 	r.mu.Lock()
 	stopped := r.stopped
 	r.mu.Unlock()
 	if stopped {
-		return &api.Error{Reason: api.ReasonBusy, Message: "the host is stopping"}
+		return nil, errHostStopping
 	}
 	if !r.running.CompareAndSwap(false, true) {
-		return &api.Error{Reason: api.ReasonRestarting, Message: "the host is already restarting"}
+		return nil, &api.Error{Reason: api.ReasonRestarting, Message: "the host is already restarting"}
 	}
 	exe, checked, err := r.check(ctx)
 	if err != nil {
 		r.running.Store(false)
-		return err
+		return nil, err
 	}
-	go r.run(exe, checked)
-	return nil
+	outcome := make(chan error, 1)
+	go func() { outcome <- r.run(exe, checked) }()
+	return outcome, nil
 }
 
 func (r *hostRestart) check(ctx context.Context) (exe, checked string, err error) {
@@ -79,9 +100,12 @@ func (r *hostRestart) check(ctx context.Context) (exe, checked string, err error
 	return exe, checked, nil
 }
 
-func (r *hostRestart) run(exe, checked string) {
+func (r *hostRestart) run(exe, checked string) error {
 	r.setState(api.HostRestarting)
 	failed := r.drain(r.ctx)
+	if failed != nil {
+		failed = fmt.Errorf("the restart's drain failed: %w", failed)
+	}
 	if now, err := r.buildID(exe); failed == nil && (err != nil || now != checked) {
 		var rechecked string
 		if _, rechecked, failed = r.check(r.ctx); failed == nil {
@@ -93,6 +117,7 @@ func (r *hostRestart) run(exe, checked string) {
 	switch {
 	case r.stopped:
 		r.running.Store(false)
+		return errHostStopping
 	case failed != nil:
 		slog.Error("The restart can't go ahead; resuming in place", "error", failed)
 		if err := r.resume(r.ctx); err != nil {
@@ -100,8 +125,10 @@ func (r *hostRestart) run(exe, checked string) {
 		}
 		r.setState(api.HostReady)
 		r.running.Store(false)
+		return failed
 	default:
 		r.ready <- restartTarget{exe: exe, buildID: checked}
+		return nil
 	}
 }
 
@@ -152,14 +179,23 @@ func (r *hostRestart) stop() {
 	r.stopped = true
 }
 
-func hostUpdateWatch(exe, running string, restart *hostRestart, busy func() bool, ready func(string), failed func(buildID, reason string), lastInput func() time.Time) hosts.UpdateWatch {
+type hostUpdateDeps struct {
+	busy      func() bool
+	shells    func() bool
+	lastInput func() time.Time
+	ready     func(buildID string, restartAt time.Time)
+	failed    func(buildID, reason string)
+}
+
+func hostUpdateWatch(exe, running string, restart *hostRestart, deps hostUpdateDeps) hosts.UpdateWatch {
 	return hosts.UpdateWatch{
 		Running:   running,
 		Hash:      version.NewFileWatch(exe).BuildID,
-		Busy:      func() bool { return !restart.idle() || busy() },
-		LastInput: lastInput,
-		Restart:   restart.start,
-		Ready:     ready,
-		Failed:    failed,
+		Busy:      deps.busy,
+		Blocked:   func() bool { return !restart.idle() || deps.shells() },
+		LastInput: deps.lastInput,
+		Restart:   restart.startAndWait,
+		Ready:     deps.ready,
+		Failed:    deps.failed,
 	}
 }

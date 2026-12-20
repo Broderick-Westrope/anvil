@@ -43,6 +43,11 @@ func (app *App) RepairSchema(ctx context.Context) error {
 }
 
 func (app *App) ResumeAfterRestart(ctx context.Context) error {
+	return app.resumeAfterRestart(ctx, shell.GetBackgroundShellManager())
+}
+
+func (app *App) resumeAfterRestart(ctx context.Context, mgr *shell.BackgroundShellManager) error {
+	mgr.EndRestart()
 	if app.AgentCoordinator == nil {
 		return nil
 	}

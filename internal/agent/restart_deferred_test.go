@@ -610,3 +610,41 @@ func TestADrainThatCantSaveAMarkerResumesTheTurnInPlaceWithItsDeferredCalls(t *t
 	require.Equal(t, "tool_local", results[0].ToolCallID)
 	require.Contains(t, results[0].Content, "fixed it")
 }
+
+func TestAnyToolCallMadeDuringTheDrainRunsAfterTheResume(t *testing.T) {
+	hookLog := filepath.Join(t.TempDir(), "hook.log")
+	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()), branchfixture.WithOrchestratorTools("write"),
+		branchfixture.WithPreToolUseHook(config.HookConfig{Matcher: "^write$", Command: "echo ran >> " + hookLog}))
+	sessionID := newParent(t, f)
+	input := `{"file_path":"out.txt","content":"hi\n"}`
+
+	drainDuring(t, f, sessionID, branchfixture.Response{ToolName: "write", ToolInput: input})
+
+	got := markers(t, f)
+	require.Len(t, got, 1)
+	require.Equal(t, []restart.DeferredCall{{ToolCallID: "tool_local", ToolName: "write", Input: input}}, got[0].DeferredCalls, "nothing ran, not even its hooks")
+	require.NoFileExists(t, hookLog)
+	require.NoFileExists(t, filepath.Join(f.Config.WorkingDir(), "out.txt"))
+	require.Empty(t, toolResults(t, f, sessionID))
+
+	f.Provider.Enqueue(branchfixture.Response{Text: "written"})
+	require.NoError(t, f.Coordinator.ResumeAfterRestart(f.Context))
+	prompt := waitForPrompt(t, f, "")
+	require.Equal(t, "tool_local", prompt.ToolCallID)
+	require.True(t, f.Permissions.(permission.Answerer).Answer(prompt.ID, "", true, ""))
+	require.Eventually(t, func() bool {
+		return len(f.Provider.Requests()) == 3 && !f.Coordinator.IsSessionBusy(sessionID)
+	}, 10*time.Second, 5*time.Millisecond)
+
+	ran, err := os.ReadFile(hookLog)
+	require.NoError(t, err)
+	require.Equal(t, "ran\n", string(ran), "the hooks run once, after the resume")
+	written, err := os.ReadFile(filepath.Join(f.Config.WorkingDir(), "out.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "hi\n", string(written))
+	results := toolResults(t, f, sessionID)
+	require.Len(t, results, 1)
+	require.Equal(t, "tool_local", results[0].ToolCallID)
+	require.False(t, results[0].IsError, results[0].Content)
+	require.Empty(t, markers(t, f))
+}

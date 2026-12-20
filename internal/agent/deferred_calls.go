@@ -66,7 +66,7 @@ func (t *turn) deferring(agentTools []fantasy.AgentTool) []fantasy.AgentTool {
 }
 
 func (d *deferringTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
-	if call.Name == TaskToolName && d.turn.a.admission.draining.Load() {
+	if d.turn.a.admission.draining.Load() {
 		return d.turn.deferCall(restart.DeferredCall{ToolCallID: call.ID, ToolName: call.Name, Input: call.Input}), nil
 	}
 	resp, err := d.AgentTool.Run(ctx, call)

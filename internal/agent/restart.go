@@ -17,6 +17,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/google/uuid"
 
+	toolsmcp "github.com/Broderick-Westrope/anvil/internal/agent/tools/mcp"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
@@ -681,6 +682,9 @@ func (r *restarts) spend(ctx context.Context, m restart.Marker) {
 func (c *coordinator) resumeOwned(ctx context.Context, m restart.Marker) (*fantasy.AgentResult, error) {
 	goOn := true
 	if m.DueToCompact && len(m.DeferredCalls) > 0 {
+		if err := toolsmcp.WaitForInit(ctx); err != nil {
+			return nil, err
+		}
 		held, answeredGoOn, err := c.answerDeferred(ctx, m)
 		if err != nil || !held {
 			return nil, err

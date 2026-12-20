@@ -76,14 +76,11 @@ func (app *App) chiefHasOpenLeads(ctx context.Context, chief string) bool {
 }
 
 func (app *App) BusyForRestart() bool {
-	return app.busyForRestart(shell.GetBackgroundShellManager())
+	return app.agentWorking()
 }
 
-func (app *App) busyForRestart(mgr *shell.BackgroundShellManager) bool {
-	if app.agentWorking() {
-		return true
-	}
-	return len(mgr.ListRunning()) > 0
+func (app *App) ShellRunning() bool {
+	return shell.GetBackgroundShellManager().AnyRunning()
 }
 
 func (app *App) agentWorking() bool {

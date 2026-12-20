@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
 
@@ -83,26 +84,26 @@ func TestAnUpdateReadyIsPublishedWithTheJobsARestartWouldKill(t *testing.T) {
 	require.NoError(t, err)
 	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
 
-	h.s.SetUpdateReady("new-build")
+	h.s.SetUpdateReady("new-build", time.Time{})
 
 	until(t, events, func(ev api.Event) bool {
 		if ev.Type != api.EventInstanceChanged {
 			return false
 		}
 		ready := instanceOf(t, ev).UpdateReady
-		return ready != nil && ready.BuildID == "new-build" && slices.ContainsFunc(ready.Jobs, func(j api.Job) bool { return j.ID == id })
+		return ready != nil && ready.BuildID == "new-build" && ready.RestartAt == 0 && slices.ContainsFunc(ready.Jobs, func(j api.Job) bool { return j.ID == id })
 	})
 }
 
 func TestAWithdrawnUpdateReadyLeavesTheInstance(t *testing.T) {
 	h := start(t, false)
 	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
-	h.s.SetUpdateReady("new-build")
+	h.s.SetUpdateReady("new-build", time.Time{})
 	until(t, events, func(ev api.Event) bool {
 		return ev.Type == api.EventInstanceChanged && instanceOf(t, ev).UpdateReady != nil
 	})
 
-	h.s.SetUpdateReady("")
+	h.s.SetUpdateReady("", time.Time{})
 
 	until(t, events, func(ev api.Event) bool {
 		return ev.Type == api.EventInstanceChanged && instanceOf(t, ev).UpdateReady == nil
@@ -149,5 +150,21 @@ func TestAFailedUpdateShowsOnTheInstanceUntilWithdrawn(t *testing.T) {
 	h.s.SetUpdateFailed("", "")
 	until(t, events, func(ev api.Event) bool {
 		return ev.Type == api.EventInstanceChanged && instanceOf(t, ev).UpdateFailed == nil
+	})
+}
+
+func TestAnUpdateReadySaysWhenTheBusyHostRestartsByItself(t *testing.T) {
+	h := start(t, false)
+	events := stream(t, h.client("gui"), []string{api.ScopeGlobal}, "")
+	at := time.UnixMilli(time.Now().Add(5 * time.Minute).UnixMilli())
+
+	h.s.SetUpdateReady("new-build", at)
+
+	until(t, events, func(ev api.Event) bool {
+		if ev.Type != api.EventInstanceChanged {
+			return false
+		}
+		ready := instanceOf(t, ev).UpdateReady
+		return ready != nil && ready.BuildID == "new-build" && ready.RestartAt == at.UnixMilli()
 	})
 }
