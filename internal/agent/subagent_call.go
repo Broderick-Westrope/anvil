@@ -299,15 +299,7 @@ func (c *coordinator) acquireOrFollowUp(ctx context.Context, tc *taskCall, child
 					return nil, fantasy.ToolResponse{}, err
 				}
 			}
-			// A close supersedes what the lead was told before it.
-			unread := c.takeUnread(childID)
-			for _, text := range unread {
-				if tc.params.closeLead {
-					break
-				}
-				// A new lease isn't finalising, so this can't fail.
-				_ = lease.followUp(text)
-			}
+			c.requeueUnread(lease, tc.params.closeLead)
 			return lease, fantasy.ToolResponse{}, nil
 		}
 		if tc.params.Resume == nil {
@@ -486,6 +478,20 @@ func (c *coordinator) keepUnread(childID string, texts []string) {
 		c.unread = make(map[string][]string)
 	}
 	c.unread[childID] = append(c.unread[childID], texts...)
+}
+
+// requeueUnread queues the follow-ups the subagent's last call never
+// delivered on its new lease, or drops them for a lead's close, which
+// supersedes them.
+func (c *coordinator) requeueUnread(lease *subagentLease, closeLead bool) {
+	unread := c.takeUnread(lease.childID)
+	if closeLead {
+		return
+	}
+	for _, text := range unread {
+		// A new lease isn't finalising, so this can't fail.
+		_ = lease.followUp(text)
+	}
 }
 
 func (c *coordinator) takeUnread(childID string) []string {

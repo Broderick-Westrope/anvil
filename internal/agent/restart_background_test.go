@@ -306,7 +306,9 @@ func holdMarkers(t *testing.T, env fakeEnv, restarts *restart.Store) {
 	require.NoError(t, err)
 	_, err = env.conn.ExecContext(t.Context(), "ALTER TABLE resume_markers RENAME TO resume_markers_away")
 	require.NoError(t, err)
-	t.Cleanup(func() { _, _ = env.conn.Exec("ALTER TABLE resume_markers_away RENAME TO resume_markers") })
+	t.Cleanup(func() {
+		_, _ = env.conn.ExecContext(context.Background(), "ALTER TABLE resume_markers_away RENAME TO resume_markers")
+	})
 	for _, m := range saved {
 		require.ErrorIs(t, restarts.SaveMarker(t.Context(), m), restart.ErrHeld)
 	}

@@ -72,21 +72,8 @@ func buildReference(ctx context.Context) (schema, error) {
 }
 
 func readSchema(ctx context.Context, q querier) (schema, error) {
-	rows, err := q.QueryContext(ctx, `SELECT name, sql FROM sqlite_master
-		WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'goose_db_version'`)
+	s, err := readTables(ctx, q)
 	if err != nil {
-		return nil, fmt.Errorf("read the schema: %w", err)
-	}
-	s := schema{}
-	for rows.Next() {
-		var name, create string
-		if err := rows.Scan(&name, &create); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("read the schema: %w", err)
-		}
-		s[name] = table{create: create}
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, fmt.Errorf("read the schema: %w", err)
 	}
 	for name, t := range s {
@@ -96,6 +83,24 @@ func readSchema(ctx context.Context, q querier) (schema, error) {
 		s[name] = t
 	}
 	return s, nil
+}
+
+func readTables(ctx context.Context, q querier) (schema, error) {
+	rows, err := q.QueryContext(ctx, `SELECT name, sql FROM sqlite_master
+		WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'goose_db_version'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	s := schema{}
+	for rows.Next() {
+		var name, create string
+		if err := rows.Scan(&name, &create); err != nil {
+			return nil, err
+		}
+		s[name] = table{create: create}
+	}
+	return s, rows.Err()
 }
 
 func readColumns(ctx context.Context, q querier, tableName string) (map[string]column, error) {
