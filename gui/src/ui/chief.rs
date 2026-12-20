@@ -6,7 +6,7 @@
 use std::f32::consts::FRAC_PI_2;
 
 use rune::time::LocalTime;
-use rune::{El, Key, KeyEvent, ScrollSpec, Span, Tx, col, el, icon, rich, row, text, text_input};
+use rune::{Cycle, El, Key, KeyEvent, ScrollSpec, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
 
 use super::sheet::{kind_line, kvline, markdown, subtitle, title};
 use crate::api::Question;
@@ -15,6 +15,11 @@ use crate::chat::{self, Line};
 use crate::chief::handled_answer;
 use crate::model::{Item, Target};
 use crate::theme::{self, Palette, sans, serif};
+
+/// How many messages the pane draws; older ones are in the TUI.
+const SHOWN: usize = 40;
+/// The `.think` dots' 1s pulse, as the mock's `@keyframes pulse { 50% { opacity: .3 } }`.
+const PULSE: &[(f32, f32)] = &[(0.0, 1.0), (0.5, 0.3), (1.0, 1.0)];
 
 fn clock(ms: i64) -> String {
     let at = LocalTime::at(ms);
@@ -89,19 +94,41 @@ fn messages(s: &State, p: &Palette) -> El {
                 ),
         );
     }
-    for (index, line) in lines.iter().enumerate() {
-        list = list.child(message(line, index, p));
+    let shown = lines.len().saturating_sub(SHOWN);
+    if shown > 0 {
+        list = list.child(text("Earlier messages in the TUI").key("chief-earlier").font(sans(12.5, 400.0)).color(p.ink4).px(20.0));
+    }
+    for line in &lines[shown..] {
+        let version = (line.text().len(), line.quote.clone(), line.pending);
+        list = list.child(memo(format!("chief-line-{}", line.id), version, || message(line, p)));
     }
     if s.chat.as_ref().is_some_and(|chat| chat.thinking()) {
-        let dot = || el().size(5.0, 5.0).radius(2.5).fill(p.ink3);
+        let dot = |phase: f32| {
+            el().size(5.0, 5.0).radius(2.5).fill(p.ink3).cycle(Cycle {
+                period: 1.0,
+                phase,
+                stops: PULSE,
+                still: 1.0,
+                fps: Cycle::DISPLAY_RATE,
+            })
+        };
         list = list.child(
-            row().key("chief-think").label("The chief is thinking").px(20.0).py(2.0).gap(4.0).child(dot()).child(dot()).child(dot()),
+            row()
+                .key("chief-think")
+                .label("The chief is thinking")
+                .px(20.0)
+                .py(2.0)
+                .gap(4.0)
+                .child(dot(0.0))
+                .child(dot(0.15))
+                .child(dot(0.3)),
         );
     }
+    list = list.child(el().key("chief-end").h(1.0));
     col().key("chief-msgs").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::stick_bottom()).child(list)
 }
 
-fn message(line: &Line, index: usize, p: &Palette) -> El {
+fn message(line: &Line, p: &Palette) -> El {
     let time = text(clock(line.at)).font(sans(11.5, 400.0)).color(p.ink4).group_opacity(0.0, 1.0);
     if line.you {
         let mut body = col().w_full().gap(8.0);
@@ -120,7 +147,7 @@ fn message(line: &Line, index: usize, p: &Palette) -> El {
         }
         body = body.child(text(line.text()).font(sans(14.5, 400.0).lh(22.5)).color(p.ink).wrap());
         return col()
-            .key(format!("chief-line-{index}"))
+            .key(format!("chief-line-{}", line.id))
             .w_full()
             .px(20.0)
             .py(14.0)
@@ -130,7 +157,7 @@ fn message(line: &Line, index: usize, p: &Palette) -> El {
             .child(body);
     }
     col()
-        .key(format!("chief-line-{index}"))
+        .key(format!("chief-line-{}", line.id))
         .w_full()
         .px(20.0)
         .hover_group()
@@ -279,7 +306,11 @@ pub fn fold_row(s: &State, item: &Item, p: &Palette) -> El {
                 ),
         );
     if selected {
-        shape = shape.fill(p.page).corners([12.0, 0.0, 0.0, 12.0]);
+        shape = shape
+            .fill(p.page)
+            .corners([12.0, 0.0, 0.0, 12.0])
+            .child(icon(&theme::JOIN_TOP, 12.0).color(p.page).pin(None, Some(-12.0), Some(0.0), None).raise())
+            .child(icon(&theme::JOIN_BOTTOM, 12.0).color(p.page).pin(None, None, Some(0.0), Some(-12.0)).raise());
     }
     shape.on_press(move |s: &mut State| s.select(Some(target.clone())))
 }

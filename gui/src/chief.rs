@@ -2,6 +2,9 @@
 //! chief's session while the pane is open or a lead needs its receipts, sending to the chief,
 //! `c` discuss, and the Chief handled fold.
 
+use std::sync::OnceLock;
+use std::sync::mpsc::{self, Sender};
+
 use rune::{TextEdit, Tx};
 use serde_json::json;
 
@@ -50,11 +53,28 @@ pub fn remembered_open() -> bool {
     rune::prefs::Prefs::open(APP_ID).get(CHIEF_OPEN).unwrap_or(true)
 }
 
-/// Remembers the pane's state off the UI thread, which never touches files.
+/// Remembers the pane's state off the UI thread, which never touches files: one writer thread
+/// takes every change and writes only the latest.
 fn remember_open(open: bool) {
-    let _ = std::thread::Builder::new().name("anvil-gui-prefs".into()).spawn(move || {
-        let _ = rune::prefs::Prefs::open(APP_ID).set(CHIEF_OPEN, &open);
+    static WRITER: OnceLock<Option<Sender<bool>>> = OnceLock::new();
+    let writer = WRITER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<bool>();
+        std::thread::Builder::new()
+            .name("anvil-gui-prefs".into())
+            .spawn(move || {
+                while let Ok(mut open) = rx.recv() {
+                    while let Ok(newer) = rx.try_recv() {
+                        open = newer;
+                    }
+                    let _ = rune::prefs::Prefs::open(APP_ID).set(CHIEF_OPEN, &open);
+                }
+            })
+            .ok()
+            .map(|_| tx)
     });
+    if let Some(writer) = writer {
+        let _ = writer.send(open);
+    }
 }
 
 /// The questions the chief answered or dismissed itself today (resolved since local midnight
@@ -230,6 +250,7 @@ impl State {
         self.actions.read(call, Read::Turn { local, prompt });
         self.composer = TextEdit::default();
         self.composer.focused = true;
+        tx.scroll_into_view("chief-end");
     }
 
     /// `turn.submit` came back: a queued prompt moves under the composer; a refusal takes the
@@ -647,6 +668,47 @@ mod tests {
             rt.state.actions.notice().map(|t| t.text()).as_deref(),
             Some("Couldn't read the Chief handled questions: bad_request: limit is required")
         );
+    }
+
+    #[test]
+    fn the_pane_draws_the_last_forty_messages_and_streams_only_while_open() {
+        let mut rt = runtime(Some(Target::Lead("lead-gate".into())));
+        rt.frame(crate::focus::DWELL + 0.1);
+        let reply = Line { id: "r9".into(), you: false, parts: vec![(0, String::new())], quote: None, at: 0, pending: false };
+        feed(&mut rt, vec![Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(reply) }]);
+        let append = crate::api::PartAppend { message_id: "r9".into(), part: 0, offset: 0, text: "Hi".into() };
+        feed(&mut rt, vec![Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Append(append) }]);
+        assert!(!rt.state.stream_dirty, "a closed pane doesn't repaint for streamed text");
+
+        let mut rt = runtime(Some(Target::Question(41)));
+        typed(&mut rt, "\\");
+        let lines: Vec<Update> = (0..60)
+            .map(|n| {
+                let line = Line {
+                    id: format!("x{n}"),
+                    you: n % 2 == 0,
+                    parts: vec![(0, format!("message {n}"))],
+                    quote: None,
+                    at: 0,
+                    pending: false,
+                };
+                Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(line) }
+            })
+            .collect();
+        feed(&mut rt, lines);
+        assert!(rt.find("chief-earlier").is_some());
+        let drawn = rt.elements().into_iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("chief-line-"))).count();
+        assert_eq!(drawn, 40);
+
+        let prompt = Line { id: "y1".into(), you: true, parts: vec![(0, "and?".into())], quote: None, at: 0, pending: false };
+        feed(
+            &mut rt,
+            vec![
+                Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(prompt) },
+                Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Busy(true) },
+            ],
+        );
+        assert!(rt.find("chief-think").is_some(), "dots while the chief works and nothing streams");
     }
 
     #[test]
