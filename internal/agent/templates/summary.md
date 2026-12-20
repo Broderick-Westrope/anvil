@@ -15,6 +15,7 @@ You are summarizing a conversation to preserve context for continuing work later
 
 - Files that were modified (with brief description of changes)
 - Files that were read/analyzed (why they're relevant)
+- Any command file (`COMMAND.md`) being followed, with its path and the step reached
 - Key files not yet touched but will need changes
 - File paths and line numbers for important code locations
 
