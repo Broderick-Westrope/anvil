@@ -104,23 +104,23 @@ func TestUIHostTogglesFoldsInTheChatOnScreen(t *testing.T) {
 func TestASummaryLineShowsItsFoldKeysInHelp(t *testing.T) {
 	t.Parallel()
 
-	u := newTestUI()
-	u.keyMap = DefaultKeyMap()
+	m := newSplitTestUI()
+	m.keyMap = DefaultKeyMap()
+	m.attachments = attachments.New(attachments.NewRenderer(m.com.Styles.Attachments), attachments.Keymap{})
+	m.state = uiChat
+	m.session = &session.Session{ID: "s"}
+	m.focus = uiFocusMain
 	f := newFoldFixture()
-	u.chat.SetSize(100, 40)
-	u.chat.SetMessages(f.finishedTurn("x")...)
-	u.chat.list.SetSelected(u.chat.indexInList(u.chat.fold.summaries["xu"]))
-	require.IsType(t, &chat.TurnSummaryItem{}, u.chat.SelectedItem())
+	m.chat.SetSize(100, 40)
+	m.chat.SetMessages(f.finishedTurn("x")...)
 
-	var keys []string
-	for _, b := range u.selectedItemBindings() {
-		keys = append(keys, b.Help().Key)
-	}
-	require.Equal(t, []string{"space/enter", "A"}, keys)
+	m.chat.list.SetSelected(m.chat.indexInList(m.chat.fold.summaries["xu"]))
+	require.IsType(t, &chat.TurnSummaryItem{}, m.chat.SelectedItem())
+	require.Subset(t, helpTexts(m.ShortHelp()), []string{"space/enter expand/collapse", "A expand/collapse all"})
 
-	u.chat.list.SetSelected(1)
-	require.IsType(t, &chat.AssistantMessageItem{}, u.chat.SelectedItem())
-	require.Empty(t, u.selectedItemBindings(), "a reply has no fold keys")
+	m.chat.list.SetSelected(1)
+	require.IsType(t, &chat.AssistantMessageItem{}, m.chat.SelectedItem())
+	require.NotContains(t, helpTexts(m.ShortHelp()), "A expand/collapse all", "a reply has no fold keys")
 }
 
 func TestFullHelpListsAOnce(t *testing.T) {

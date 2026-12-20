@@ -4057,6 +4057,9 @@ func (m *UI) ShortHelp() []key.Binding {
 			)
 		case uiFocusMain:
 			binds = append(binds, m.selectedItemBindings()...)
+			if _, ok := m.activeChat().SelectedItem().(*chat.TurnSummaryItem); ok {
+				binds = append(binds, k.Chat.ToggleActionDetail)
+			}
 			binds = append(
 				binds,
 				k.Chat.UpDown,
@@ -4101,7 +4104,7 @@ func (m *UI) selectedItemBindings() []key.Binding {
 		return []key.Binding{m.keyMap.Chat.OpenDiagram, m.keyMap.Chat.CopyImage}
 	}
 	if _, ok := selected.(*chat.TurnSummaryItem); ok {
-		return []key.Binding{m.keyMap.Chat.Expand, m.keyMap.Chat.ToggleActionDetail}
+		return []key.Binding{m.keyMap.Chat.Expand}
 	}
 	var binds []key.Binding
 	image := chat.ShowsToolImage(selected)
@@ -4239,9 +4242,7 @@ func (m *UI) FullHelp() [][]key.Binding {
 				append([]key.Binding{
 					k.Chat.Copy,
 					k.Chat.ClearHighlight,
-				}, slices.DeleteFunc(m.selectedItemBindings(), func(b key.Binding) bool {
-					return b.Help().Key == k.Chat.ToggleActionDetail.Help().Key
-				})...),
+				}, m.selectedItemBindings()...),
 			)
 			if m.pillsExpanded && hasIncompleteTodos(m.session.Todos) && m.hasQueuePill() {
 				binds = append(binds, []key.Binding{k.Chat.PillLeft})
