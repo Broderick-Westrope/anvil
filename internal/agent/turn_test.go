@@ -161,6 +161,12 @@ func TestFailureFinish(t *testing.T) {
 			wantTitle:  "Stream Transport Error",
 			wantDetail: "INTERNAL_ERROR",
 		},
+		"login revoked": {
+			err:        &loginRequiredError{cause: &fantasy.ProviderError{StatusCode: 401, Title: "unauthorized", Message: "OAuth access token has been revoked."}, refreshErr: errors.New("invalid_grant")},
+			wantReason: message.FinishReasonError,
+			wantTitle:  "Login revoked",
+			wantDetail: loginRequiredDetail,
+		},
 		"other error": {
 			err:        errors.New("boom"),
 			wantReason: message.FinishReasonError,
@@ -664,7 +670,7 @@ func TestRunSummaryRetriesOnlyAfterFailure(t *testing.T) {
 
 			_, err := a.Run(t.Context(), SessionAgentCall{
 				SessionID: sess.ID, Prompt: "go", NonInteractive: true,
-				retrySummary: func(_ context.Context, err error) error {
+				retrySummary: func(_ context.Context, _ string, err error) error {
 					mu.Lock()
 					defer mu.Unlock()
 					retried = append(retried, err)

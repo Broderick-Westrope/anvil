@@ -18,6 +18,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/oauth"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
@@ -74,6 +75,12 @@ type turn struct {
 	shouldSummarize   bool
 	stoppedForRestart bool
 	dueToCompact      bool
+
+	// sentAuthToken is the OAuth access token of the attempt in flight.
+	sentAuthToken string
+	// loginErr is set when refreshing after a 401 found the login revoked,
+	// so no retry can succeed until the user logs in again.
+	loginErr error
 
 	// uncharged is the usage the provider reported for the current step,
 	// until onStepFinish saves it to the session. A step cut off before
@@ -305,6 +312,58 @@ func (t *turn) carryMissedResults(ctx context.Context) *message.Message {
 	return carried
 }
 
+// authRefresh adapts the call's OnAuthRefresh for fantasy, naming the
+// token the failed attempt sent as the rejected one, and keeps a refresh
+// that found the login gone so the turn's failure can say so. fantasy
+// calls it on the goroutine that ran the attempt, after ModelProvider.
+func (t *turn) authRefresh() fantasy.OnAuthRefreshFunc {
+	if t.call.OnAuthRefresh == nil {
+		return nil
+	}
+	return func(ctx context.Context, providerErr *fantasy.ProviderError) error {
+		err := t.call.OnAuthRefresh(ctx, t.sentAuthToken, providerErr)
+		if oauth.LoginRequired(err) {
+			t.loginErr = err
+		}
+		return err
+	}
+}
+
+// loginRequiredError ends a turn whose 401 couldn't be fixed because the
+// provider refused to refresh the login: retrying can't help until the user
+// logs in again. It unwraps to the refresh failure rather than the 401, so
+// nothing that resumes or refreshes after a 401 tries again.
+type loginRequiredError struct {
+	cause      error
+	refreshErr error
+}
+
+func (e *loginRequiredError) Error() string {
+	return fmt.Sprintf("%v; refreshing the login failed: %v", e.cause, e.refreshErr)
+}
+
+func (e *loginRequiredError) Unwrap() error { return e.refreshErr }
+
+// loginRequiredDetail is what a turn that ended with a loginRequiredError
+// tells the user.
+const loginRequiredDetail = "The provider revoked this login, so retrying can't help. Log in again (re-authenticate the provider from the model picker; for a Claude login shared with Claude Code, `claude /login` works too), then send your message again."
+
+// recordSentAuthToken notes the OAuth access token of the attempt about to
+// be sent, for the turn's own 401 refresh and for the run's after it ends.
+func (t *turn) recordSentAuthToken(token string) {
+	t.sentAuthToken = token
+	t.call.state.sentAuthToken = token
+}
+
+// withLoginFailure marks err as needing a new login when the refresh after
+// its 401 found the login revoked.
+func (t *turn) withLoginFailure(err error) error {
+	if err == nil || t.loginErr == nil {
+		return err
+	}
+	return &loginRequiredError{cause: err, refreshErr: t.loginErr}
+}
+
 func (t *turn) streamCall(history []fantasy.Message, files []fantasy.FilePart) fantasy.AgentStreamCall {
 	call := t.call
 	// Don't send MaxOutputTokens if 0. Some providers (e.g. LM Studio)
@@ -341,13 +400,15 @@ func (t *turn) streamCall(history []fantasy.Message, files []fantasy.FilePart) f
 		OnTextDelta:      t.onTextDelta,
 		OnToolInputStart: t.onToolInputStart,
 		OnRetry:          t.onRetry,
-		OnAuthRefresh:    call.OnAuthRefresh,
+		OnAuthRefresh:    t.authRefresh(),
 		OnStreamFinish:   t.onStreamFinish,
 		// ModelProvider is re-read on each attempt so a stream retried
 		// after OnAuthRefresh picks up the model rebuilt against the
 		// refreshed credentials rather than the stale one.
 		ModelProvider: func() fantasy.LanguageModel {
-			return t.a.largeModel.Get().Model
+			model := t.a.largeModel.Get()
+			t.recordSentAuthToken(model.authToken)
+			return model.Model
 		},
 		OnToolCall:   t.onToolCall,
 		OnToolResult: t.onToolResult,
@@ -840,6 +901,9 @@ func failureFinish(err error) (reason message.FinishReason, title, detail string
 	var timeoutErr *requestTimeoutError
 	if errors.Is(err, context.Canceled) {
 		return message.FinishReasonCanceled, "User canceled request", ""
+	}
+	if _, ok := errors.AsType[*loginRequiredError](err); ok {
+		return message.FinishReasonError, "Login revoked", loginRequiredDetail
 	}
 	// Before the provider branches, so our own deadline is never reported
 	// as a provider error.

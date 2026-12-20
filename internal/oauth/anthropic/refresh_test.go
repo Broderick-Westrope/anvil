@@ -204,3 +204,41 @@ func TestClientID_Default(t *testing.T) {
 	t.Setenv("ANVIL_ANTHROPIC_CLIENT_ID", "")
 	require.Equal(t, DefaultClientID, clientID())
 }
+
+func TestRefreshViaEndpoint_RevokedRefreshTokenNeedsALogin(t *testing.T) {
+	// Not parallel: mutates package-level tokenEndpoint.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"invalid_grant","error_description":"Refresh token not found or invalid"}`, http.StatusBadRequest)
+	}))
+	defer server.Close()
+
+	old := tokenEndpoint
+	tokenEndpoint = server.URL
+	defer func() { tokenEndpoint = old }()
+
+	_, err := refreshViaEndpoint(t.Context(), "revoked")
+
+	require.True(t, oauth.LoginRequired(err))
+}
+
+func TestRefreshToken_KeepsARevokedRefreshTokenRecognisable(t *testing.T) {
+	// Not parallel: mutates package-level tokenEndpoint and the environment.
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+	t.Setenv("USERPROFILE", tmp)
+	t.Setenv("USER", "anvil-test-nonexistent-user-xyz")
+	// No security or claude on PATH: no keychain read, no CLI refresh.
+	t.Setenv("PATH", t.TempDir())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+	}))
+	defer server.Close()
+	old := tokenEndpoint
+	tokenEndpoint = server.URL
+	defer func() { tokenEndpoint = old }()
+
+	_, err := RefreshToken(t.Context(), &oauth.Token{AccessToken: "old", RefreshToken: "revoked"})
+
+	require.ErrorContains(t, err, "claude /login")
+	require.True(t, oauth.LoginRequired(err), "the summary error must keep the endpoint's refusal")
+}

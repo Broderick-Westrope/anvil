@@ -72,7 +72,10 @@ var (
 )
 
 type SessionAgentCall struct {
-	retrySummary     func(context.Context, error) error
+	// retrySummary refreshes credentials after a summary failed with err,
+	// sent with the OAuth access token rejected, and returns nil when the
+	// summary should be tried again.
+	retrySummary     func(ctx context.Context, rejected string, err error) error
 	state            *runState
 	SessionID        string
 	Prompt           string
@@ -117,11 +120,12 @@ type SessionAgentCall struct {
 	restarted *restart.Marker
 
 	// OnAuthRefresh, when non-nil, is called by fantasy when a stream
-	// fails with an authentication error (HTTP 401). The callback should
+	// fails with an authentication error (HTTP 401). rejected is the
+	// OAuth access token the failed attempt sent. The callback should
 	// refresh credentials and return nil on success, in which case
 	// fantasy retries the stream transparently. Returning an error
 	// surfaces the original auth error without retry.
-	OnAuthRefresh func(ctx context.Context, err *fantasy.ProviderError) error
+	OnAuthRefresh func(ctx context.Context, rejected string, err *fantasy.ProviderError) error
 }
 
 type SessionAgent interface {
@@ -158,6 +162,11 @@ type Model struct {
 	CatwalkCfg catwalk.Model
 	ModelCfg   config.SelectedModel
 	FlatRate   bool
+	// authToken is the OAuth access token the model's provider sends on
+	// every request, or "" without an OAuth login. A 401 names it as the
+	// rejected token, and a model whose authToken isn't the live one is
+	// rebuilt before its next call.
+	authToken string
 }
 
 type sessionAgent struct {
@@ -474,6 +483,7 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 	// leaves the last step looking in flight and its calls timing forever.
 	defer t.endStep()
 	result, err := agent.Stream(ctx, t.streamCall(history, files))
+	err = t.withLoginFailure(err)
 	if err == nil {
 		// Fantasy ignores OnStepFinish's error, so a failed step save
 		// surfaces here.
@@ -536,9 +546,10 @@ func (a *sessionAgent) notifyWhenFinished(ctx context.Context, sessionID string,
 // context window was nearly full. If the turn was cut off mid tool use, it
 // queues a new run that picks up from the summary.
 func (a *sessionAgent) summarizeAndResume(ctx context.Context, call SessionAgentCall, interrupted bool) error {
+	sent := a.largeModel.Get().authToken
 	err := a.Summarize(ctx, call.SessionID, call.ProviderOptions)
 	if err != nil && call.retrySummary != nil {
-		if refreshErr := call.retrySummary(ctx, err); refreshErr == nil {
+		if refreshErr := call.retrySummary(ctx, sent, err); refreshErr == nil {
 			err = a.Summarize(ctx, call.SessionID, call.ProviderOptions)
 		}
 	}

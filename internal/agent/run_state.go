@@ -21,6 +21,9 @@ type runState struct {
 	acceptedUserID string
 	assistantIDs   []string
 	firstMessage   bool
+	// sentAuthToken is the OAuth access token the run's latest request
+	// sent, which a 401 after the run names as the rejected one.
+	sentAuthToken string
 }
 
 // missedResultsPath returns the path a turn's first step scans for
