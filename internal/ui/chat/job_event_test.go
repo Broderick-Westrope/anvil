@@ -313,5 +313,7 @@ func TestTheChiefsWakeRuleIsHiddenFromTheNotice(t *testing.T) {
 
 	require.Contains(t, out, "update from lead-a")
 	require.NotContains(t, out, "wake rule")
-	require.NotContains(t, ansi.Strip(renderJobNotice(&sty, "- update\n"+jobevents.ChiefWakeClosingPrefix+" older wording", 300, true, true)), "older wording", "a stored notice keeps its wording")
+	older := ansi.Strip(renderJobNotice(&sty, jobevents.ChiefWakeClosingPrefix+" older wording\n- update after it", 300, true, true))
+	require.NotContains(t, older, "older wording", "a stored notice keeps its wording")
+	require.Contains(t, older, "update after it", "lines after it still show")
 }
