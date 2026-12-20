@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -203,4 +204,21 @@ func TestClientID_Default(t *testing.T) {
 	// Ensure the env var is not set.
 	t.Setenv("ANVIL_ANTHROPIC_CLIENT_ID", "")
 	require.Equal(t, DefaultClientID, clientID())
+}
+
+func TestRefreshViaEndpoint_RevokedRefreshTokenNeedsALogin(t *testing.T) {
+	// Not parallel: mutates package-level tokenEndpoint.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"invalid_grant","error_description":"Refresh token not found or invalid"}`, http.StatusBadRequest)
+	}))
+	defer server.Close()
+
+	old := tokenEndpoint
+	tokenEndpoint = server.URL
+	defer func() { tokenEndpoint = old }()
+
+	_, err := refreshViaEndpoint(t.Context(), "revoked")
+
+	require.True(t, oauth.LoginRequired(err))
+	require.True(t, oauth.LoginRequired(fmt.Errorf("token refresh failed (endpoint: %w, cli: %v)", err, nil)), "RefreshToken's summary keeps the endpoint error")
 }

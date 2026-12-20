@@ -301,3 +301,78 @@ func TestRefreshOAuthToken_IgnoresOlderDiskToken(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "rt1", pc.OAuthToken.RefreshToken)
 }
+
+// TestRefreshRejectedOAuthToken_ExchangesOnlyWhileTheRejectedTokenIsLive
+// replays the 20 Dec failure: two sessions hold the same expired token and
+// get a 401 seconds apart. Each exchange revokes the token before it, so
+// the second session's refresh must adopt the first one's token, not
+// exchange again and revoke it.
+func TestRefreshRejectedOAuthToken_ExchangesOnlyWhileTheRejectedTokenIsLive(t *testing.T) {
+	t.Parallel()
+
+	configPath := filepath.Join(t.TempDir(), "anvil.json")
+	var exchanges atomic.Int64
+	store := newRefreshTestStore(t, configPath, func(ctx context.Context, providerID, refreshToken string) (*oauth.Token, error) {
+		n := exchanges.Add(1)
+		return &oauth.Token{
+			AccessToken:  fmt.Sprintf("at%d", n),
+			RefreshToken: fmt.Sprintf("rt%d", n),
+			ExpiresIn:    3600,
+			ExpiresAt:    time.Now().Add(time.Hour).Unix(),
+		}, nil
+	})
+	live := func() string {
+		pc, ok := store.config.Providers.Get("hyper")
+		require.True(t, ok)
+		return pc.OAuthToken.AccessToken
+	}
+
+	require.NoError(t, store.RefreshRejectedOAuthToken(t.Context(), ScopeGlobal, "hyper", "at0"))
+	require.Equal(t, "at1", live())
+
+	require.NoError(t, store.RefreshRejectedOAuthToken(t.Context(), ScopeGlobal, "hyper", "at0"))
+	require.Equal(t, int64(1), exchanges.Load(), "at0 was already replaced, so a second exchange would only revoke at1")
+	require.Equal(t, "at1", live())
+
+	require.NoError(t, store.RefreshRejectedOAuthToken(t.Context(), ScopeGlobal, "hyper", "at1"))
+	require.Equal(t, int64(2), exchanges.Load(), "a rejected live token is refreshed")
+	require.Equal(t, "at2", live())
+}
+
+// TestRefreshRejectedOAuthToken_ConcurrentRejectionsExchangeOnce checks
+// that sessions rejected with the same token at once share one exchange.
+func TestRefreshRejectedOAuthToken_ConcurrentRejectionsExchangeOnce(t *testing.T) {
+	t.Parallel()
+
+	configPath := filepath.Join(t.TempDir(), "anvil.json")
+	var exchanges atomic.Int64
+	store := newRefreshTestStore(t, configPath, func(ctx context.Context, providerID, refreshToken string) (*oauth.Token, error) {
+		exchanges.Add(1)
+		time.Sleep(20 * time.Millisecond)
+		return &oauth.Token{AccessToken: "at1", RefreshToken: "rt1", ExpiresIn: 3600, ExpiresAt: time.Now().Add(time.Hour).Unix()}, nil
+	})
+
+	var wg sync.WaitGroup
+	for i := range 10 {
+		wg.Go(func() {
+			// Staggered so later calls start after the flight ended.
+			time.Sleep(time.Duration(i) * 5 * time.Millisecond)
+			require.NoError(t, store.RefreshRejectedOAuthToken(context.Background(), ScopeGlobal, "hyper", "at0"))
+		})
+	}
+	wg.Wait()
+
+	require.Equal(t, int64(1), exchanges.Load())
+}
+
+func TestRefreshRejectedOAuthToken_RefreshesWithoutAnOAuthLogin(t *testing.T) {
+	t.Parallel()
+
+	configPath := filepath.Join(t.TempDir(), "anvil.json")
+	store := newRefreshTestStore(t, configPath, nil)
+	store.config.Providers.Set("hyper", ProviderConfig{ID: "hyper"})
+
+	err := store.RefreshRejectedOAuthToken(t.Context(), ScopeGlobal, "hyper", "at0")
+
+	require.ErrorContains(t, err, "does not have an OAuth token", "with no login to compare against, the refresh path reports why it can't")
+}

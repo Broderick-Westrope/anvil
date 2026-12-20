@@ -72,9 +72,10 @@ func refreshViaEndpoint(ctx context.Context, refreshToken string) (*oauth.Token,
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf(
-			"token refresh failed: %s - %s", resp.Status, string(respBody),
-		)
+		return nil, &oauth.TokenExchangeError{
+			StatusCode: resp.StatusCode,
+			Body:       string(respBody),
+		}
 	}
 
 	var result struct {
@@ -238,7 +239,7 @@ func RefreshToken(ctx context.Context, currentToken *oauth.Token) (*oauth.Token,
 	}
 
 	return nil, fmt.Errorf(
-		"token refresh failed (endpoint: %v, cli: %v); run `claude /login` to "+
+		"token refresh failed (endpoint: %w, cli: %v); run `claude /login` to "+
 			"re-authenticate, or set ANTHROPIC_API_KEY",
 		endpointErr, cliErr,
 	)

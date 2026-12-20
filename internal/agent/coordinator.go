@@ -1003,7 +1003,7 @@ func (c *coordinator) runOwned(ctx context.Context, first SessionAgentCall) (*fa
 			if !c.isUnauthorized(err) {
 				return err
 			}
-			return c.retryAfterUnauthorized(ctx, providerCfg)
+			return c.retryAfterUnauthorized(ctx, providerCfg, orch.Model().authToken)
 		},
 		SessionID:        sessionID,
 		MaxOutputTokens:  maxTokens,
@@ -1032,8 +1032,9 @@ func (c *coordinator) runOwned(ctx context.Context, first SessionAgentCall) (*fa
 	result, originalErr := run(first)
 	logTurnSkillUsage(sessionID, first.Prompt, activeSkillsSnap, skillTrackerSnap, beforeLoaded)
 
-	if c.isUnauthorized(originalErr) && !first.state.summaryFailed {
-		if err := c.retryAfterUnauthorized(ctx, providerCfg); err == nil {
+	_, loginGone := errors.AsType[*loginRequiredError](originalErr)
+	if c.isUnauthorized(originalErr) && !first.state.summaryFailed && !loginGone {
+		if err := c.retryAfterUnauthorized(ctx, providerCfg, orch.Model().authToken); err == nil {
 			// The refreshed run resumes after a transient failure too.
 			result, originalErr = run(first)
 		}
@@ -1723,11 +1724,13 @@ func (c *coordinator) buildResolvedAgentModels(ctx context.Context, largeModelCf
 		CatwalkCfg: *largeCatwalkModel,
 		ModelCfg:   largeModelCfg,
 		FlatRate:   largeProviderCfg.FlatRate,
+		authToken:  largeProviderCfg.OAuthAccessToken(),
 	}, Model{
 		Model:      smallModel,
 		CatwalkCfg: *smallCatwalkModel,
 		ModelCfg:   smallModelCfg,
 		FlatRate:   smallProviderCfg.FlatRate,
+		authToken:  smallProviderCfg.OAuthAccessToken(),
 	}, nil
 }
 
@@ -1949,13 +1952,14 @@ func (c *coordinator) summarizeOwned(ctx context.Context, sessionID string) erro
 		slog.Error("Failed to refresh OAuth2 token before summarize. Proceeding with existing token.", "error", err)
 	}
 
+	sent := orch.Model().authToken
 	summarize := func() error {
 		return orch.Summarize(ctx, sessionID, getProviderOptions(orch.Model(), providerCfg))
 	}
 
 	err := summarize()
 	if err != nil && c.isUnauthorized(err) {
-		if retryErr := c.retryAfterUnauthorized(ctx, providerCfg); retryErr == nil {
+		if retryErr := c.retryAfterUnauthorized(ctx, providerCfg, sent); retryErr == nil {
 			return summarize()
 		}
 	}
@@ -2025,16 +2029,17 @@ func (c *coordinator) refreshTokenIfExpired(ctx context.Context, providerCfg con
 		return nil
 	}
 	slog.Debug("Token needs to be refreshed", "provider", providerCfg.ID)
-	return c.refreshOAuth2Token(ctx, providerCfg)
+	return c.refreshOAuth2Token(ctx, providerCfg, providerCfg.OAuthAccessToken())
 }
 
 // retryAfterUnauthorized attempts to refresh credentials after receiving a 401
-// and returns nil if retry should be attempted.
-func (c *coordinator) retryAfterUnauthorized(ctx context.Context, providerCfg config.ProviderConfig) error {
+// for a request sent with the OAuth access token rejected, and returns nil
+// if retry should be attempted.
+func (c *coordinator) retryAfterUnauthorized(ctx context.Context, providerCfg config.ProviderConfig, rejected string) error {
 	switch {
 	case providerCfg.OAuthToken != nil:
 		slog.Debug("Received 401. Refreshing token and retrying", "provider", providerCfg.ID)
-		return c.refreshOAuth2Token(ctx, providerCfg)
+		return c.refreshOAuth2Token(ctx, providerCfg, rejected)
 	case strings.Contains(providerCfg.APIKeyTemplate, "$"):
 		slog.Debug("Received 401. Refreshing API Key template and retrying", "provider", providerCfg.ID)
 		return c.refreshApiKeyTemplate(ctx, providerCfg)
@@ -2055,17 +2060,20 @@ func (c *coordinator) isUnauthorized(err error) bool {
 // Refreshing inside fantasy's retry loop, rather than re-invoking the whole
 // agent run, is what keeps a 401 from producing a duplicate assistant
 // message.
-func (c *coordinator) makeAuthRefreshCallback(providerCfg config.ProviderConfig) func(context.Context, *fantasy.ProviderError) error {
+func (c *coordinator) makeAuthRefreshCallback(providerCfg config.ProviderConfig) func(context.Context, string, *fantasy.ProviderError) error {
 	if providerCfg.OAuthToken == nil && !strings.Contains(providerCfg.APIKeyTemplate, "$") {
 		return nil
 	}
-	return func(ctx context.Context, _ *fantasy.ProviderError) error {
-		return c.retryAfterUnauthorized(ctx, providerCfg)
+	return func(ctx context.Context, rejected string, _ *fantasy.ProviderError) error {
+		return c.retryAfterUnauthorized(ctx, providerCfg, rejected)
 	}
 }
 
-func (c *coordinator) refreshOAuth2Token(ctx context.Context, providerCfg config.ProviderConfig) error {
-	if err := c.cfg.RefreshOAuthToken(ctx, config.ScopeGlobal, providerCfg.ID); err != nil {
+// refreshOAuth2Token refreshes the provider's token after a 401 for a
+// request sent with rejected, then rebuilds the orchestrator's models. When
+// another session already replaced rejected, it only rebuilds.
+func (c *coordinator) refreshOAuth2Token(ctx context.Context, providerCfg config.ProviderConfig, rejected string) error {
+	if err := c.cfg.RefreshRejectedOAuthToken(ctx, config.ScopeGlobal, providerCfg.ID, rejected); err != nil {
 		slog.Error("Failed to refresh OAuth token after 401 error", "provider", providerCfg.ID, "error", err)
 		return err
 	}
@@ -2114,7 +2122,10 @@ func (c *coordinator) subAgentCall(ctx context.Context, agent SessionAgent, sess
 	if !ok {
 		return SessionAgentCall{}, errModelProviderNotConfigured
 	}
-	if updatedProviderCfg.OAuthToken != providerCfg.OAuthToken || updatedProviderCfg.APIKey != providerCfg.APIKey {
+	// A model built before another session refreshed still sends the old
+	// token, which that refresh revoked, so rebuild it.
+	stale := model.authToken != updatedProviderCfg.OAuthAccessToken()
+	if stale || updatedProviderCfg.APIKey != providerCfg.APIKey {
 		if err := c.refreshSubAgentModels(ctx, agent); err != nil {
 			return SessionAgentCall{}, fmt.Errorf("%w: %w", errRefreshSubAgentModels, err)
 		}
@@ -2124,8 +2135,8 @@ func (c *coordinator) subAgentCall(ctx context.Context, agent SessionAgent, sess
 	authRefresh := c.makeAuthRefreshCallback(providerCfg)
 	if authRefresh != nil {
 		refreshCredentials := authRefresh
-		authRefresh = func(ctx context.Context, providerErr *fantasy.ProviderError) error {
-			if err := refreshCredentials(ctx, providerErr); err != nil {
+		authRefresh = func(ctx context.Context, rejected string, providerErr *fantasy.ProviderError) error {
+			if err := refreshCredentials(ctx, rejected, providerErr); err != nil {
 				return err
 			}
 			return c.refreshSubAgentModels(ctx, agent)
@@ -2159,6 +2170,7 @@ func (c *coordinator) refreshSubAgentModels(ctx context.Context, agent SessionAg
 		return err
 	}
 	model.Model = large.Model
+	model.authToken = large.authToken
 	agent.SetModels(model, small)
 	providerCfg, ok := c.cfg.Config().Providers.Get(model.ModelCfg.Provider)
 	if !ok {

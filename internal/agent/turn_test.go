@@ -161,6 +161,12 @@ func TestFailureFinish(t *testing.T) {
 			wantTitle:  "Stream Transport Error",
 			wantDetail: "INTERNAL_ERROR",
 		},
+		"login revoked": {
+			err:        &loginRequiredError{cause: &fantasy.ProviderError{StatusCode: 401, Title: "unauthorized", Message: "OAuth access token has been revoked."}, refreshErr: errors.New("invalid_grant")},
+			wantReason: message.FinishReasonError,
+			wantTitle:  "Login revoked",
+			wantDetail: loginRequiredDetail,
+		},
 		"other error": {
 			err:        errors.New("boom"),
 			wantReason: message.FinishReasonError,

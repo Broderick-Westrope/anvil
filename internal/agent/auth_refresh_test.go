@@ -1,0 +1,135 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"charm.land/fantasy"
+	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/oauth"
+	"github.com/stretchr/testify/require"
+)
+
+// withOAuthLogin gives the test provider an OAuth login holding token.
+// The provider has no OAuth refresh, so an exchange attempt fails, which
+// makes one observable.
+func withOAuthLogin(token string) func(*config.ConfigStore) {
+	return func(cfg *config.ConfigStore) {
+		pc, _ := cfg.Config().Providers.Get(reloadTestProvider)
+		pc.APIKey = token
+		pc.OAuthToken = &oauth.Token{AccessToken: token, RefreshToken: "rt", ExpiresIn: 3600, ExpiresAt: time.Now().Add(time.Hour).Unix()}
+		cfg.Config().Providers.Set(reloadTestProvider, pc)
+	}
+}
+
+func setOAuthLogin(cfg *config.ConfigStore, token string) {
+	withOAuthLogin(token)(cfg)
+}
+
+func TestASubagentBuiltBeforeAnotherSessionRefreshedIsRebuiltOnTheLiveToken(t *testing.T) {
+	t.Parallel()
+	c, _ := newReloadTestCoordinator(t, testEnv(t), withOAuthLogin("at0"))
+	helper, err := c.getOrBuildAgent(t.Context(), "helper", 2, "")
+	require.NoError(t, err)
+	require.Equal(t, "at0", helper.Model().authToken)
+
+	setOAuthLogin(c.cfg, "at1")
+	_, err = c.subAgentCall(t.Context(), helper, "s", "hi")
+
+	require.NoError(t, err)
+	require.Equal(t, "at1", helper.Model().authToken, "the old token was revoked by the refresh that made at1")
+}
+
+func TestA401ForAReplacedTokenRebuildsWithoutExchanging(t *testing.T) {
+	t.Parallel()
+	c, _ := newReloadTestCoordinator(t, testEnv(t), withOAuthLogin("at0"))
+	helper, err := c.getOrBuildAgent(t.Context(), "helper", 2, "")
+	require.NoError(t, err)
+	call, err := c.subAgentCall(t.Context(), helper, "s", "hi")
+	require.NoError(t, err)
+	unauthorized := &fantasy.ProviderError{StatusCode: http.StatusUnauthorized}
+
+	setOAuthLogin(c.cfg, "at1")
+	require.NoError(t, call.OnAuthRefresh(t.Context(), "at0", unauthorized), "another session already replaced at0; exchanging again would revoke at1")
+	require.Equal(t, "at1", helper.Model().authToken)
+
+	require.Error(t, call.OnAuthRefresh(t.Context(), "at1", unauthorized), "the live token was rejected, so it exchanges (which this provider can't)")
+}
+
+func TestATurnNamesTheTokenItsFailedAttemptSent(t *testing.T) {
+	t.Parallel()
+	revoked := fmt.Errorf("refresh: %w", &oauth.TokenExchangeError{StatusCode: 400, Body: "invalid_grant"})
+	tests := map[string]struct {
+		refreshErr error
+		wantLogin  bool
+	}{
+		"refreshed":            {},
+		"a network failure":    {refreshErr: errors.New("dial tcp: i/o timeout")},
+		"the login is revoked": {refreshErr: revoked, wantLogin: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var rejected string
+			tr := &turn{call: SessionAgentCall{OnAuthRefresh: func(_ context.Context, token string, _ *fantasy.ProviderError) error {
+				rejected = token
+				return tc.refreshErr
+			}}}
+			tr.sentAuthToken = "at0"
+
+			err := tr.authRefresh()(t.Context(), &fantasy.ProviderError{StatusCode: http.StatusUnauthorized})
+
+			require.Equal(t, tc.refreshErr, err)
+			require.Equal(t, "at0", rejected)
+			require.Equal(t, tc.wantLogin, tr.loginErr != nil)
+		})
+	}
+}
+
+func TestATurnWithoutAnAuthRefreshGivesFantasyNone(t *testing.T) {
+	t.Parallel()
+	require.Nil(t, (&turn{}).authRefresh())
+}
+
+func TestARevokedLoginIsntResumed(t *testing.T) {
+	t.Parallel()
+	c, _, parent := newSubagentCallCoordinator(t)
+	var runs atomic.Int32
+	agent := newMockAgent(testProvider, 1000, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+		runs.Add(1)
+		return nil, &loginRequiredError{
+			cause:      &fantasy.ProviderError{StatusCode: http.StatusUnauthorized, Title: "unauthorized"},
+			refreshErr: errors.New("invalid_grant"),
+		}
+	})
+
+	resp, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
+
+	require.NoError(t, err)
+	require.True(t, resp.IsError)
+	require.Equal(t, int32(1), runs.Load(), "no retry can work until the user logs in again")
+}
+
+func TestALoginRequiredErrorStillReadsAsA401(t *testing.T) {
+	t.Parallel()
+	c := &coordinator{}
+	err := &loginRequiredError{cause: &fantasy.ProviderError{StatusCode: http.StatusUnauthorized}, refreshErr: errors.New("invalid_grant")}
+
+	require.True(t, c.isUnauthorized(err))
+	require.Contains(t, err.Error(), "invalid_grant")
+}
+
+func TestATurnsFailureSaysToLogInOnlyAfterARevokedRefresh(t *testing.T) {
+	t.Parallel()
+	unauthorized := &fantasy.ProviderError{StatusCode: http.StatusUnauthorized}
+
+	require.NoError(t, (&turn{loginErr: errors.New("invalid_grant")}).withLoginFailure(nil))
+	require.Equal(t, unauthorized, (&turn{}).withLoginFailure(unauthorized))
+	_, ok := errors.AsType[*loginRequiredError]((&turn{loginErr: errors.New("invalid_grant")}).withLoginFailure(unauthorized))
+	require.True(t, ok)
+}

@@ -213,6 +213,9 @@ func (c *coordinator) nextResume(
 			return inj, nil
 		}
 	}
+	if _, ok := errors.AsType[*loginRequiredError](err); ok {
+		return inj, err
+	}
 	limit := maxTransientResumes
 	if c.isUnauthorized(err) || connRefused(err) {
 		limit = shortResumes

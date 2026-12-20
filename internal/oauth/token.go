@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -82,4 +83,12 @@ func (e *TokenExchangeError) Error() string {
 func (e *TokenExchangeError) IsRefreshTokenRevoked() bool {
 	return strings.Contains(e.Body, "revoked") ||
 		strings.Contains(e.Body, "invalid_grant")
+}
+
+// LoginRequired reports whether err comes from a refresh the provider
+// refused because the refresh token was revoked or invalid, so only an
+// interactive login can bring the credential back.
+func LoginRequired(err error) bool {
+	exchangeErr, ok := errors.AsType[*TokenExchangeError](err)
+	return ok && exchangeErr.IsRefreshTokenRevoked()
 }

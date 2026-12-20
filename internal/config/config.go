@@ -251,6 +251,15 @@ func (c *ProviderConfig) ToProvider() catwalk.Provider {
 	return provider
 }
 
+// OAuthAccessToken returns the provider's OAuth access token, or "" when it
+// has no OAuth login.
+func (c ProviderConfig) OAuthAccessToken() string {
+	if c.OAuthToken == nil {
+		return ""
+	}
+	return c.OAuthToken.AccessToken
+}
+
 // SetupAnthropic configures the Bearer API key and OAuth headers for an
 // Anthropic provider authenticated via OAuth. No-op when there is no
 // OAuth token.

@@ -887,6 +887,41 @@ func (s *ConfigStore) RefreshOAuthToken(ctx context.Context, scope Scope, provid
 	return err
 }
 
+// RefreshRejectedOAuthToken refreshes the provider's OAuth token after the
+// provider rejected rejected, the access token a request was sent with. It
+// exchanges only while rejected is still the live token. Every exchange
+// revokes the access token before it, so when another session has already
+// replaced the rejected token, exchanging again would revoke the token
+// that session is now using, and its next request would fail and exchange
+// in turn: one expiry seen by several sessions became a chain of
+// revocations that failed leads on 20 Dec. When the token has moved on,
+// the caller only needs to rebuild its models from the live config.
+func (s *ConfigStore) RefreshRejectedOAuthToken(ctx context.Context, scope Scope, providerID, rejected string) error {
+	if s.oauthTokenReplaced(providerID, rejected) {
+		return nil
+	}
+	key := fmt.Sprintf("%d\x00%s", scope, providerID)
+	_, err, _ := s.refreshSF.Do(key, func() (any, error) {
+		// A flight that ended between the check above and this one may
+		// already have replaced it.
+		if s.oauthTokenReplaced(providerID, rejected) {
+			return nil, nil
+		}
+		return nil, s.refreshOAuthTokenLocked(ctx, scope, providerID)
+	})
+	return err
+}
+
+// oauthTokenReplaced reports whether the provider's live OAuth access token
+// is no longer rejected.
+func (s *ConfigStore) oauthTokenReplaced(providerID, rejected string) bool {
+	pc, ok := s.Config().Providers.Get(providerID)
+	if !ok || pc.OAuthToken == nil {
+		return false
+	}
+	return pc.OAuthToken.AccessToken != rejected
+}
+
 // refreshOAuthTokenLocked performs the cross-process single-flighted
 // refresh. It is invoked through refreshSF, so at most one goroutine per
 // provider runs it at a time within this process.
