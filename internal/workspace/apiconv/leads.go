@@ -46,12 +46,11 @@ func FromLead(l api.Lead) workspace.ChiefLead {
 		},
 		Display: session.LeadState(l.DisplayState), StateSince: l.StateSince, RunsElsewhere: l.RunsElsewhere,
 	}
-	// The wire has no question time, but activity later than the call's
-	// end and the chief's close can only be a question, which is all
-	// Unseen and LastActivityAt need of it.
-	if l.LastActivityAt > row.LastActivityAt() {
-		row.LastQuestionAt = l.LastActivityAt
-	}
+	// The wire has no question time, so the latest activity stands in for
+	// it: activity later than the call's end and the chief's close can
+	// only be a question, and a stand-in no later than either moves
+	// neither Unseen nor LastActivityAt.
+	row.LastQuestionAt = l.LastActivityAt
 	if l.CurrentActivity != nil {
 		row.CurrentTool = l.CurrentActivity.Tool
 	}
