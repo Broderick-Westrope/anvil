@@ -18,6 +18,7 @@ impl State {
         self.selected = target;
         self.chosen_at = self.clock;
         self.seen.restart();
+        self.home.visible.clear();
         self.dock = Dock::default();
     }
 
@@ -46,8 +47,8 @@ impl State {
             Some(target) => rows.contains(target),
         };
         if !keep && let Some(gone) = self.selected.clone() {
-            if !self.presence.focused
-                && let Some(draft) = self.draft()
+            if !self.present()
+                && let Some(draft) = self.draft().filter(|d| !d.is_empty())
             {
                 let handle = self
                     .last_groups

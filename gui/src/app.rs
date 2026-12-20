@@ -96,6 +96,11 @@ pub struct State {
     pub lost_draft: Option<(String, String)>,
     /// The last input time `poll` saw from Rune.
     pub last_input: Option<rune::time::Instant>,
+    /// Whether Brodie was present at the last poll, so a change repaints the selected row's dot.
+    pub was_present: bool,
+    /// Wall ms a fixture's presence clock is ahead of its window clock: sleep, which the window
+    /// clock doesn't see. Tests set it; live presence reads the real wall clock.
+    pub slept: i64,
     /// How far each sheet was scrolled, by its scroll key, so reselecting one (or coming back
     /// to home) finds it where it was. The sheet's scroll observer writes it during layout.
     pub sheet_scroll: Rc<RefCell<BTreeMap<String, f32>>>,
@@ -158,13 +163,15 @@ impl State {
             follower: None,
             sessions: Sessions::Capture { opened: Vec::new(), closed: Vec::new() },
             chosen_at: 0.0,
-            presence: home::Presence::default(),
+            presence: home::Presence { input_at: now, ..home::Presence::default() },
             seen: home::Seen::default(),
             home: home::Home { back_at: now, ..home::Home::default() },
             swallow_until: None,
             swallowed: false,
             lost_draft: None,
             last_input: None,
+            was_present: false,
+            slept: 0,
             sheet_scroll: Rc::default(),
             receipts: Vec::new(),
             chief_open: false,
@@ -223,6 +230,7 @@ impl State {
                 Update::Turned { local, prompt, result } => self.turned(&local, &prompt, result),
                 Update::Handled(result) => self.handled_arrived(result),
                 Update::Home(result) => self.home_arrived(result),
+                Update::Viewed { activity, ok } => self.viewed_arrived(activity, ok),
                 Update::Stream(id, StreamMsg::Event(event)) if event.kind == "lead_question.changed" => {
                     self.handled_stale = true;
                     self.model.apply(Update::Stream(id, StreamMsg::Event(event)));
@@ -288,12 +296,25 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         && s.last_input != Some(at)
     {
         s.last_input = Some(at);
-        let age = rune::time::now().saturating_duration_since(at).as_secs_f64();
-        s.presence.input(clock - age);
+        let age = rune::time::now().saturating_duration_since(at).as_millis() as i64;
+        let now = s.presence_wall();
+        s.presence.input(now - age);
+    }
+    for target in s.actions.take_went_out() {
+        s.acted_on(&target);
     }
     s.mark_viewed();
-    for due in [s.seen.due(), s.presence.idle_at(clock)].into_iter().flatten() {
+    if let Some(due) = s.seen.due(clock) {
         tx.wake_at(due);
+    }
+    let wall = s.presence_wall();
+    if let Some(idle) = s.presence.idle_at(wall) {
+        tx.wake_at(clock + (idle - wall) as f64 / 1000.0);
+    }
+    let present = s.present();
+    if present != s.was_present {
+        s.was_present = present;
+        changed = true;
     }
     s.ask_home(clock);
     if let Some(due) = s.home_due() {
@@ -453,7 +474,7 @@ pub fn spec() -> AppSpec<State> {
             ("home-closed-sheet", |s| scene(s, Some(Target::Closed("lead-muninn".into())))),
             ("away-selected", |s| {
                 scene(s, Some(Target::Lead("lead-vera".into())));
-                s.presence.input_at = -home::IDLE;
+                s.presence.input_at = fixture::NOW - home::IDLE;
             }),
             ("empty", |s| {
                 *s = State::fixture();
@@ -478,7 +499,7 @@ pub fn hooks(app: App<State>) -> App<State> {
     app.on_focus(|s: &mut State, focused, tx| s.window_focus(focused, tx.clock(), tx.pressing()))
         .on_power(|s: &mut State, event, tx| s.power(event, tx.clock(), tx.pressing()))
         .on_key_capture(|s: &mut State, _, tx| {
-            s.presence.input(tx.clock());
+            s.input(tx.clock());
             false
         })
 }
@@ -502,6 +523,7 @@ mod tests {
 
     fn runtime(selected: Option<Target>) -> rune::Runtime<State> {
         let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.window_focus(true);
         rt.state.select(selected);
         rt.frame(0.0);
         rt

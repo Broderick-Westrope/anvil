@@ -166,6 +166,7 @@ mod tests {
     /// A runtime on the fixture with `selected` chosen and held past the dwell.
     fn runtime(selected: &str) -> rune::Runtime<State> {
         let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.window_focus(true);
         rt.state.select(Some(Target::Lead(selected.into())));
         rt.frame(0.0);
         rt.frame(DWELL + 0.05);

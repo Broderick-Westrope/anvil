@@ -23,7 +23,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(p.side)
-        .on_any_press(|s: &mut State, _, _, tx: &mut Tx| s.pointer_down(tx.clock()))
+        .on_any_press(|s: &mut State, _, _, tx: &mut Tx| s.pointer_down(tx.clock(), tx.press_activation()))
         .child(
             col()
                 .key("queue")

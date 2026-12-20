@@ -34,6 +34,7 @@ fn line(s: &State, lead: &Lead, p: &Palette) -> El {
     let key = format!("home-{}", lead.session_id);
     let part = |name: &str| format!("{key}/{name}");
     let target = Target::Closed(lead.session_id.clone());
+    let id = lead.session_id.clone();
     let handle = format!("@{}", lead.handle.trim_start_matches('@'));
     row()
         .key(key.clone())
@@ -71,5 +72,12 @@ fn line(s: &State, lead: &Lead, p: &Palette) -> El {
                 .child(text(model::label(lead)).key(part("brief")).font(serif(15.0, 400.0).lh(21.0)).color(p.ink2).truncate()),
         )
         .child(text(model::age(s.now, closed_time(lead))).key(part("age")).font(sans(12.5, 500.0).lh(20.0)).color(p.ink3))
+        .on_visible(move |s: &mut State, on: bool, _: &mut Tx| {
+            if on {
+                s.home.visible.insert(id.clone());
+            } else {
+                s.home.visible.remove(&id);
+            }
+        })
         .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.select(Some(target.clone()))))
 }

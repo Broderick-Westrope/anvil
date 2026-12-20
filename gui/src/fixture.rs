@@ -305,13 +305,7 @@ pub fn closed_leads() -> Vec<crate::api::Lead> {
             "session_id": "lead-muninn", "chief_session_id": "chief-topics", "handle": "muninn-sync",
             "label": "Fix muninn sync dropping repos on slow fetches", "display_state": "closed", "closed_by": "chief",
             "state_since": ago(18), "closed_at": ago(18), "last_activity_at": ago(18), "unseen": true, "cost": 2.01, "created_at": ago(98),
-            "result": "**Fix muninn sync dropping repos on slow fetches.**\n\n- One PR, tests included\n- Reviewer found nothing blocking\n\nEverything in the brief is covered.",
-            "changes": [{
-                "repo": "/Users/brodie/dev/muninn", "worktree": "/Users/brodie/wt/muninn-sync", "branch": "muninn-sync", "base": "main",
-                "ahead": 2, "unpushed": 0, "uncommitted": 0,
-                "files": [{"path": "internal/serve/events.go", "added": 20, "deleted": 0}, {"path": "internal/serve/server.go", "added": 3, "deleted": 1}, {"path": "docs/serve.md", "added": 2, "deleted": 1}],
-                "pr": {"number": 435, "url": "https://github.com/Broderick-Westrope/muninn/pull/435", "state": "open", "checks": "pending"}
-            }]
+            "result": "**Fix muninn sync dropping repos on slow fetches.**\n\n- One PR, tests included\n- Reviewer found nothing blocking\n\nEverything in the brief is covered."
         },
         {
             "session_id": "lead-hero", "chief_session_id": "chief-topics", "handle": "dad-hero",

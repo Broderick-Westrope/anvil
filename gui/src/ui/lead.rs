@@ -340,7 +340,8 @@ fn done(s: &State, lead: &Lead, p: &Palette) -> El {
 }
 
 /// A lead the chief closed itself, opened from home, read-only (the mock's `viewDone` on a
-/// closed lead): its brief, cost, what it reported and its changes.
+/// closed lead): its brief, cost and what it reported. The server drops a closed lead's
+/// changes, so none show.
 pub fn closed(lead: &Lead, p: &Palette) -> El {
     let word = if lead.closed_by == "chief" { "Closed by the chief" } else { "Closed" };
     let mut out = col().key("focus-closed").w_full().child(kind_line(&theme::DONE, word, 0.0, p)).child(title(model::label(lead), p));
@@ -349,9 +350,6 @@ pub fn closed(lead: &Lead, p: &Palette) -> El {
     }
     if !lead.result.trim().is_empty() {
         out = out.child(col().key("closed-result").w_full().pt(24.0).child(super::sheet::markdown(lead.result.trim(), 17.0, 28.0, p)));
-    }
-    if !lead.changes.is_empty() {
-        out = out.child(changes(&lead.changes, p));
     }
     out
 }

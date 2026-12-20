@@ -41,6 +41,8 @@ pub enum Update {
     Handled(Result<Vec<Question>, String>),
     /// `lead.list` with the closed leads home lists came back.
     Home(Result<Vec<Lead>, String>),
+    /// `lead.mark_viewed` for a lead at an activity time came back, or failed.
+    Viewed { activity: (String, i64), ok: bool },
     /// Today's cost, from `usage.summary`.
     Usage(UsageSummary),
 }
@@ -120,7 +122,8 @@ impl Model {
             | Update::Chief { .. }
             | Update::Turned { .. }
             | Update::Handled(_)
-            | Update::Home(_) => {}
+            | Update::Home(_)
+            | Update::Viewed { .. } => {}
             Update::Usage(summary) => self.usage = Some(summary),
         }
     }

@@ -132,9 +132,9 @@ pub enum Read {
     Usage,
     /// `message.list` for a lead's session.
     Messages(String),
-    /// `lead.mark_viewed`, whose reply nothing waits for: the server's `lead.changed` clears the
-    /// dot.
-    MarkViewed,
+    /// `lead.mark_viewed` for a lead at an activity time: the server's `lead.changed` clears the
+    /// dot, and a failure comes back so the mark is tried again.
+    MarkViewed((String, i64)),
     /// `message.branch_path` for the chief's session, ending at `leaf`.
     ChiefMessages {
         chief: String,
@@ -189,11 +189,13 @@ pub struct Actions {
     reads: Vec<Call>,
     /// A message with no undo (`say`, a refusal), shown below the held send's toast.
     notice: Option<Toast>,
+    /// Targets whose held send went out since the last `take_went_out`.
+    went_out: Vec<Target>,
 }
 
 impl Actions {
     pub fn new(outbox: Outbox) -> Actions {
-        Actions { outbox, next_id: 1, pending: Vec::new(), sent: Vec::new(), reads: Vec::new(), notice: None }
+        Actions { outbox, next_id: 1, pending: Vec::new(), sent: Vec::new(), reads: Vec::new(), notice: None, went_out: Vec::new() }
     }
 
     pub fn set_outbox(&mut self, outbox: Outbox) {
@@ -226,7 +228,7 @@ impl Actions {
                 let seq = list.as_ref().map(|l| l.seq.clone()).filter(|seq| !seq.is_empty());
                 Some(Update::Messages { lead, seq, messages: list.map(|l| l.messages.iter().map(transcript::slim).collect()) })
             }),
-            Read::MarkViewed => self.outbox.run::<Value>(call, |_| None),
+            Read::MarkViewed(activity) => self.outbox.run::<Value>(call, move |reply| Some(Update::Viewed { activity, ok: reply.is_ok() })),
             Read::ChiefMessages { chief, leaf } => self.outbox.run::<Messages>(call, move |reply| {
                 let lines = reply.ok().map(|list| {
                     let ids = list.messages.iter().map(|m| m.id.clone()).collect();
@@ -240,6 +242,11 @@ impl Actions {
             Read::Handled => self.outbox.run::<Vec<Question>>(call, |reply| Some(Update::Handled(reply))),
             Read::Home => self.outbox.run::<Vec<Lead>>(call, |reply| Some(Update::Home(reply))),
         };
+    }
+
+    /// The targets whose held send went out since the last call: Brodie acted on them.
+    pub fn take_went_out(&mut self) -> Vec<Target> {
+        std::mem::take(&mut self.went_out)
     }
 
     pub fn pending(&self) -> &[Action] {
@@ -333,6 +340,7 @@ impl Actions {
             };
             action.call.socket = socket;
             action.phase = Phase::InFlight;
+            self.went_out.push(action.target.clone());
             match &mut self.outbox {
                 Outbox::Capture(calls) => calls.push(action.call.clone()),
                 live => {
