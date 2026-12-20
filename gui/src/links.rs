@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -51,6 +52,10 @@ const RUNS: &[&str] = &[
     "service",
     "dmg",
 ];
+
+/// Places a path link never goes: system folders, whose paths in prose are commands and
+/// devices rather than documents, and network mounts, whose stat can hang the window.
+const SKIPPED: &[&str] = &["/usr/", "/bin/", "/sbin/", "/dev/", "/etc/", "/System/", "/private/etc/", "/Volumes/", "/net/", "/Network/"];
 
 /// How many following words a path may take in across single spaces (`Application Support`).
 const SPACED_WORDS: usize = 4;
@@ -110,15 +115,19 @@ pub fn home() -> PathBuf {
 }
 
 fn expand(path: &str, home: &Path) -> Option<PathBuf> {
-    if let Some(rest) = path.strip_prefix("~/") {
-        return (!home.as_os_str().is_empty()).then(|| home.join(rest));
-    }
-    path.starts_with('/').then(|| PathBuf::from(path))
+    let path = match path.strip_prefix("~/") {
+        Some(_) if home.as_os_str().is_empty() => return None,
+        Some(rest) => home.join(rest),
+        None if path.starts_with('/') => PathBuf::from(path),
+        None => return None,
+    };
+    let shown = path.to_string_lossy();
+    (!SKIPPED.iter().any(|skip| shown.starts_with(skip))).then_some(path)
 }
 
-/// The file `written` names, if it exists: the path itself, or the path before a `:line`,
-/// `:line:col` or `:from-to` suffix.
-fn existing(written: &str, home: &Path) -> Option<PathBuf> {
+/// The file `written` (absolute or `~/`) names, if it exists: the path itself, or the path
+/// before a `:line`, `:line:col` or `:from-to` suffix.
+pub fn existing(written: &str, home: &Path) -> Option<PathBuf> {
     if let Some(path) = expand(written, home).filter(|p| p.exists()) {
         return Some(path);
     }
@@ -153,9 +162,15 @@ fn opens_path(run: &str, at: usize) -> bool {
 }
 
 /// Absolute and `~/` paths in plain text that name something that exists, each linked to
-/// `FILE` and its expanded path. A path may run on across single spaces when the longer one
-/// exists, and a `:line` suffix stays in the link.
+/// `FILE` and its expanded path, as `find_paths` finds them.
 pub fn paths(run: &str, home: &Path) -> Vec<TextLink> {
+    find_paths(run, home).into_iter().map(|(range, path)| TextLink::new(range, path_target(&path))).collect()
+}
+
+/// Where absolute and `~/` paths to something that exists sit in `run`, and what each names.
+/// A path may run on across single spaces when the longer one exists, and a `:line` suffix
+/// stays in its range.
+pub fn find_paths(run: &str, home: &Path) -> Vec<(Range<usize>, PathBuf)> {
     let mut out = Vec::new();
     let mut from = 0;
     while let Some(at) = run[from..].find(['/', '~']).map(|i| from + i) {
@@ -178,7 +193,7 @@ pub fn paths(run: &str, home: &Path) -> Vec<TextLink> {
             existing(written, home).map(|path| (at + written.len(), path))
         });
         if let Some((end, path)) = hit {
-            out.push(TextLink::new(at..end, path_target(&path)));
+            out.push((at..end, path));
             from = end;
         }
     }
@@ -201,19 +216,26 @@ pub enum Opening {
     Reveal,
 }
 
+/// Whether opening `path` (already resolved past symlinks) could run it: a denylisted
+/// extension, or an executable with no extension, which LaunchServices runs in Terminal.
 pub fn how_to_open(path: &Path) -> Opening {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
-    if RUNS.contains(&ext.as_str()) {
-        return Opening::Reveal;
-    }
+    let Some(ext) = path.extension() else {
+        return if executable(path) { Opening::Reveal } else { Opening::Open };
+    };
+    if RUNS.contains(&ext.to_string_lossy().to_ascii_lowercase().as_str()) { Opening::Reveal } else { Opening::Open }
+}
+
+fn executable(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0) {
-            return Opening::Reveal;
-        }
+        std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     }
-    Opening::Open
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -233,10 +255,14 @@ pub fn follow(url: &str, home: &Path) -> Destination {
         return Destination::Web(url.to_string());
     }
     let written = url.strip_prefix(FILE).unwrap_or(url);
-    match expand(written, home).filter(|p| p.exists()) {
+    match existing(written, home) {
         Some(path) => Destination::File(path),
         None => Destination::Refused,
     }
+}
+
+pub fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
 pub type Shared = Rc<Handles>;
@@ -269,30 +295,27 @@ impl State {
             }
             Destination::Lead(id) => self.open_lead(&id),
             Destination::File(path) => self.open_file(&path, tx.clock()),
+            Destination::Refused if url.starts_with(FILE) => {
+                self.actions.say(format!("{} isn't there any more", file_name(Path::new(&url[FILE.len()..]))), self.clock)
+            }
             Destination::Refused => self.actions.say(format!("Can't open {url}"), self.clock),
         }
     }
 
     /// Opens `path` in its default app, or shows it in Finder when opening would run it.
+    /// A symlink is judged and opened by what it points at, so `notes.md` can't stand in for an
+    /// app.
     pub fn open_file(&mut self, path: &Path, clock: f64) {
-        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-        if !path.exists() {
+        let name = file_name(path);
+        let Ok(real) = std::fs::canonicalize(path) else {
             self.actions.say(format!("{name} isn't there any more"), clock);
             return;
-        }
-        let how = how_to_open(path);
-        if !self.actions.open_file(path, how == Opening::Reveal) {
+        };
+        let how = how_to_open(&real);
+        if !self.actions.open_file(&real, how == Opening::Reveal) {
             self.actions.say(format!("Couldn't open {name}"), clock);
         } else if how == Opening::Reveal {
             self.actions.say(format!("Showing {name} in Finder, since opening it would run it"), clock);
-        }
-    }
-
-    /// Opens a path as a lead wrote it (absolute or `~/`), or says it isn't there.
-    pub fn open_written(&mut self, written: &str, clock: f64) {
-        match follow(written, &home()) {
-            Destination::File(path) => self.open_file(&path, clock),
-            _ => self.actions.say(format!("{written} isn't there"), clock),
         }
     }
 
@@ -348,6 +371,8 @@ mod tests {
         assert_eq!(at(&doc.display().to_string()), Destination::File(doc.clone()), "a written link to a path");
         assert_eq!(at("~/plan.md"), Destination::File(doc.clone()));
         assert_eq!(at(&format!("{FILE}{}/gone.md", home.path().display())), Destination::Refused, "a file that isn't there");
+        assert_eq!(at(&format!("{}:12", doc.display())), Destination::File(doc.clone()), "a line suffix");
+        assert_eq!(at("/usr/bin/open"), Destination::Refused, "system folders never link");
         assert_eq!(at("javascript:alert(1)"), Destination::Refused);
         assert_eq!(at("mailto:a@b.c?body=x"), Destination::Refused, "a lead's text never drafts mail");
     }
@@ -406,6 +431,9 @@ mod tests {
         assert_eq!(how_to_open(&home.path().join("notes.md")), Opening::Open);
         assert_eq!(how_to_open(home.path()), Opening::Open, "a folder opens in Finder");
         assert_eq!(how_to_open(&tool), Opening::Reveal);
+        let loose = home.path().join("notes.md");
+        std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(how_to_open(&loose), Opening::Open, "a document with the exec bit still opens by its extension");
         assert_eq!(how_to_open(&home.path().join("run.sh")), Opening::Reveal);
         assert_eq!(how_to_open(&home.path().join("Thing.app")), Opening::Reveal);
     }
@@ -498,7 +526,26 @@ mod headless {
         assert!(!found.iter().any(|k| k.contains("nowhere")), "a missing path stays text: {found:?}");
         click(&mut rt, &doc_link);
         click(&mut rt, &script_link);
-        assert_eq!(rt.state.actions.launched(), [doc.display().to_string(), script.display().to_string()]);
+        let real = |p: &std::path::Path| std::fs::canonicalize(p).unwrap().display().to_string();
+        let want = [format!("/usr/bin/open -- {}", real(&doc)), format!("/usr/bin/open -R -- {}", real(&script))];
+        assert_eq!(rt.state.actions.launched(), want, "the script is shown in Finder, not run");
+        std::fs::remove_file(&doc).unwrap();
+        click(&mut rt, &doc_link);
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("plan.md isn't there any more"));
+        assert_eq!(rt.state.actions.launched().len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_is_judged_by_what_it_points_at() {
+        let dir = tempfile::tempdir().unwrap();
+        let (script, alias) = (dir.path().join("run.sh"), dir.path().join("notes.md"));
+        std::fs::write(&script, "echo").unwrap();
+        std::os::unix::fs::symlink(&script, &alias).unwrap();
+        let mut rt = runtime();
+        rt.state.open_file(&alias, 0.0);
+        let real = std::fs::canonicalize(&script).unwrap();
+        assert_eq!(rt.state.actions.launched(), [format!("/usr/bin/open -R -- {}", real.display())]);
         assert!(rt.take_url_requests().is_empty(), "files don't go through open_url");
     }
 

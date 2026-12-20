@@ -224,7 +224,7 @@ pub fn diagram_report() -> crate::api::Event {
 pub const READ_DIR: &str = "/tmp/anvil-fixture/read";
 
 /// `lead-lint` reporting with a `Read:` line naming two documents, which it writes under
-/// `READ_DIR`, and a third path that isn't there.
+/// `READ_DIR`.
 pub fn read_report() -> crate::api::Event {
     let docs = ["days/2026-12-21.md", "plans/design-2026-12-21-gate-owners.md", "notes.md"];
     for doc in docs {
@@ -235,7 +235,7 @@ pub fn read_report() -> crate::api::Event {
         let _ = std::fs::write(path, "# Fixture\n");
     }
     let lead = lint_lead(&format!(
-        "**Gate owners now come from CODEOWNERS.** The rule warns on a gate with no owner until 15 Jan, then fails.\n\nRecorded: `{READ_DIR}/notes.md`, commit 4f1c2d9\nRead: `{READ_DIR}/{}`, `{READ_DIR}/{}`, `{READ_DIR}/gone/mock.html`",
+        "**Gate owners now come from CODEOWNERS.** The rule warns on a gate with no owner until 15 Jan, then fails.\n\nRecorded: `{READ_DIR}/notes.md`, commit 4f1c2d9\nRead: `{READ_DIR}/{}`, `{READ_DIR}/{}`",
         docs[0], docs[1]
     ));
     crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data: lead, ..Default::default() }

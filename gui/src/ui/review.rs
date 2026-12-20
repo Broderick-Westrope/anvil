@@ -10,7 +10,7 @@ use crate::api::{Lead, LeadChange};
 use crate::app::{Mode, State};
 use crate::links;
 use crate::model::{self, ChangeLook};
-use crate::review::{self, Checks, Reading};
+use crate::review::{self, Checks, Doc, Reading};
 use crate::theme::{self, Palette, mono, sans, serif};
 
 /// The running checks' pulse, as the mock's `@keyframes pulse`.
@@ -22,9 +22,9 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
     if shows_cost(lead.cost) {
         out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
     }
-    let reading = Reading::of(lead.result.trim());
-    if !reading.paths.is_empty() {
-        out = out.child(read_chips(&reading.paths, p));
+    let reading = Reading::of(lead.result.trim(), &links::home());
+    if !reading.docs.is_empty() {
+        out = out.child(read_chips(&reading.docs, p));
     }
     if !reading.report.is_empty() {
         let report = memo(format!("report-{}", lead.session_id), (reading.report.clone(), s.handles().version), || {
@@ -59,29 +59,31 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
 
 /// The documents the lead's `Read:` line names, one chip each that opens the file in its default
 /// app. A path that isn't there shows muted, and its press says so.
-pub(super) fn read_chips(paths: &[String], p: &Palette) -> El {
-    let home = links::home();
+pub(super) fn read_chips(docs: &[Doc], p: &Palette) -> El {
     let mut chips = row().key("read").w_full().flex_wrap().gap(8.0).pt(20.0);
-    for (at, written) in paths.iter().enumerate() {
+    for (at, doc) in docs.iter().enumerate() {
         let key = format!("read-{at}");
         let part = |name: &str| format!("{key}/{name}");
-        let there = matches!(links::follow(written, &home), links::Destination::File(_));
+        let written = doc.written.as_str();
         let trimmed = written.trim_end_matches('/');
-        let (dir, name) = trimmed.rsplit_once('/').map_or(("", trimmed), |(dir, name)| (dir, name));
-        let ink = if there { p.ink } else { p.ink3 };
+        let (dir, name) = trimmed.rsplit_once('/').unwrap_or(("", trimmed));
         let place = if dir.is_empty() { "/" } else { dir };
-        let place = if there { place.to_string() } else { format!("Not found in {place}") };
+        let (place, ink, help) = match doc.path {
+            Some(_) => (place.to_string(), p.ink, format!("Open {written}")),
+            None => (format!("Not found in {place}"), p.ink3, format!("{written} isn't there")),
+        };
         let words = col()
             .key(part("words"))
             .min_w(0.0)
-            .child(text(name.to_string()).key(part("name")).font(sans(14.5, 600.0).lh(18.0)).color(ink))
+            .child(text(name.to_string()).key(part("name")).font(sans(14.5, 600.0).lh(18.0)).color(ink).truncate())
             .child(text(place).key(part("dir")).font(sans(12.0, 400.0).lh(16.0)).color(p.ink3).truncate());
-        let opened = written.clone();
+        let path = doc.path.clone();
+        let missing = written.to_string();
         chips = chips.child(
             row()
                 .key(key.clone())
                 .label(format!("Open {name}"))
-                .help(if there { format!("Open {written}") } else { format!("{written} isn't there") })
+                .help(help)
                 .max_w(420.0)
                 .min_h(48.0)
                 .py(8.0)
@@ -94,7 +96,10 @@ pub(super) fn read_chips(paths: &[String], p: &Palette) -> El {
                 .hover_group()
                 .child(icon(&theme::DOC, 18.0).key(part("glyph")).color(p.ink2).group_color(p.ink))
                 .child(words)
-                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.open_written(&opened, tx.clock()))),
+                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| match &path {
+                    Some(path) => s.open_file(path, tx.clock()),
+                    None => s.actions.say(format!("{missing} isn't there"), tx.clock()),
+                })),
         );
     }
     chips

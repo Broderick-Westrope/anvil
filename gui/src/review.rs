@@ -259,24 +259,43 @@ impl State {
     }
 }
 
-/// The documents a lead's report names for Brodie to read, from its `Read:` line, and the
-/// report without that line, since the card shows them as chips. A report with no line, or a
-/// line naming no absolute or `~/` path, keeps its text as written.
+/// The documents a lead's report names for Brodie to read, from its last `Read:` line outside
+/// code fences. The card shows them as chips, so the line leaves the report when every one is
+/// there; otherwise the line stays, so what the lead wrote is still on the card. A report with
+/// no line, or a line naming no absolute or `~/` path, keeps its text as written.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reading {
-    pub paths: Vec<String>,
+    pub docs: Vec<Doc>,
     pub report: String,
 }
 
+/// A path as the lead wrote it, and the file it names when that exists.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Doc {
+    pub written: String,
+    pub path: Option<std::path::PathBuf>,
+}
+
 impl Reading {
-    pub fn of(report: &str) -> Reading {
+    pub fn of(report: &str, home: &std::path::Path) -> Reading {
         let lines: Vec<&str> = report.lines().collect();
-        let found = lines.iter().enumerate().rev().find_map(|(at, line)| read_line(line).map(|rest| (at, read_paths(rest))));
-        let Some((at, paths)) = found.filter(|(_, paths)| !paths.is_empty()) else {
-            return Reading { paths: Vec::new(), report: report.to_string() };
+        let mut fenced = false;
+        let mut found = None;
+        for (at, line) in lines.iter().enumerate() {
+            if line.trim_start().starts_with("```") {
+                fenced = !fenced;
+            } else if !fenced && let Some(rest) = read_line(line) {
+                found = Some((at, read_docs(rest, home)));
+            }
+        }
+        let Some((at, docs)) = found.filter(|(_, docs)| !docs.is_empty()) else {
+            return Reading { docs: Vec::new(), report: report.to_string() };
         };
+        if docs.iter().any(|d| d.path.is_none()) {
+            return Reading { docs, report: report.to_string() };
+        }
         let kept: Vec<&str> = lines.iter().enumerate().filter(|&(i, _)| i != at).map(|(_, line)| *line).collect();
-        Reading { paths, report: kept.join("\n").trim().to_string() }
+        Reading { docs, report: kept.join("\n").trim().to_string() }
     }
 }
 
@@ -287,24 +306,37 @@ fn read_line(line: &str) -> Option<&str> {
     Some(rest.trim_start_matches(['*', '_']).trim())
 }
 
-fn read_paths(rest: &str) -> Vec<String> {
-    let looks_like = |p: &&str| p.starts_with('/') || p.starts_with("~/");
-    let mut out: Vec<String> = Vec::new();
-    let mut pieces: Vec<&str> = Vec::new();
+/// The paths on a `Read:` line: backticked ones whole, and in the rest the paths that exist
+/// (spaces and all, as `links::find_paths` reads them) plus any other path-shaped word, which
+/// can only be missing.
+fn read_docs(rest: &str, home: &std::path::Path) -> Vec<Doc> {
+    let path_shaped = |p: &str| p.starts_with('/') || p.starts_with("~/");
+    let mut written: Vec<String> = Vec::new();
     for (at, part) in rest.split('`').enumerate() {
         if at % 2 == 1 {
-            pieces.push(part);
-        } else {
-            pieces.extend(part.split([',', ';', ' ', '(', ')', '[', ']']));
+            written.push(part.trim().to_string());
+            continue;
         }
+        let mut gap = 0;
+        for (range, _) in crate::links::find_paths(part, home) {
+            written.extend(words(&part[gap..range.start]));
+            written.push(part[range.clone()].to_string());
+            gap = range.end;
+        }
+        written.extend(words(&part[gap..]));
     }
-    for piece in pieces {
-        let piece = piece.trim().trim_end_matches(['.', ':', '!', '?']);
-        if looks_like(&piece) && !out.iter().any(|p| p == piece) {
-            out.push(piece.to_string());
+    let mut out: Vec<Doc> = Vec::new();
+    for piece in written {
+        let piece = piece.trim_end_matches(['.', ':', '!', '?']);
+        if path_shaped(piece) && !out.iter().any(|d| d.written == piece) {
+            out.push(Doc { written: piece.to_string(), path: crate::links::existing(piece, home) });
         }
     }
     out
+}
+
+fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split([',', ';', ' ', '(', ')', '[', ']']).map(str::to_string)
 }
 
 #[cfg(test)]
@@ -322,27 +354,60 @@ mod tests {
         serde_json::from_value(value).unwrap()
     }
 
+    fn written(read: &Reading) -> Vec<&str> {
+        read.docs.iter().map(|d| d.written.as_str()).collect()
+    }
+
     #[test]
-    fn the_read_line_names_documents_and_leaves_the_report() {
-        let report = "Built it.\n\nRecorded: tooling/notes.md, commit abc\nRead: `/Users/b/days/2026-12-21.md`, ~/topics/plans/design.md, [mock](/Users/b/mock.html).";
-        let read = Reading::of(report);
-        assert_eq!(read.paths, ["/Users/b/days/2026-12-21.md", "~/topics/plans/design.md", "/Users/b/mock.html"]);
+    fn the_read_line_names_documents_and_leaves_the_report_when_all_are_there() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().display().to_string();
+        for doc in ["days/2026-12-21.md", "plans/design.md", "mock.html", "Application Support/wt/plan.md"] {
+            let path = home.path().join(doc);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        let report = format!(
+            "Built it.\n\nRecorded: tooling/notes.md, commit abc\nRead: `{root}/days/2026-12-21.md`, ~/plans/design.md, [mock]({root}/mock.html)."
+        );
+        let read = Reading::of(&report, home.path());
+        assert_eq!(written(&read), [format!("{root}/days/2026-12-21.md"), "~/plans/design.md".into(), format!("{root}/mock.html")]);
+        assert!(read.docs.iter().all(|d| d.path.is_some()));
         assert_eq!(read.report, "Built it.\n\nRecorded: tooling/notes.md, commit abc");
 
-        let bold = Reading::of("Done.\n**Read:** /a/one.md and /a/two.md\n\nThanks");
-        assert_eq!(bold.paths, ["/a/one.md", "/a/two.md"]);
-        assert_eq!(bold.report, "Done.\n\nThanks");
+        let spaced =
+            Reading::of(&format!("Done.\n**Read:** {root}/Application Support/wt/plan.md and ~/plans/design.md\n\nThanks"), home.path());
+        assert_eq!(
+            written(&spaced),
+            [format!("{root}/Application Support/wt/plan.md"), "~/plans/design.md".into()],
+            "an unquoted path keeps its spaces"
+        );
+        assert_eq!(spaced.report, "Done.\n\nThanks");
+    }
+
+    #[test]
+    fn a_missing_document_keeps_the_line_in_the_report() {
+        let home = tempfile::tempdir().unwrap();
+        let report = "Done.\nRead: /nowhere/plan.md";
+        let read = Reading::of(report, home.path());
+        assert_eq!(read.docs, [Doc { written: "/nowhere/plan.md".into(), path: None }]);
+        assert_eq!(read.report, report);
     }
 
     #[test]
     fn no_read_line_or_nothing_to_read_leaves_the_report_alone() {
-        for report in ["Done.\nRecorded: nothing new", "Done.\nRead: none", "Done.\nRead: the notes in tooling", "Ready: yes"] {
-            let read = Reading::of(report);
-            assert!(read.paths.is_empty(), "{report:?}: {:?}", read.paths);
+        let home = tempfile::tempdir().unwrap();
+        for report in [
+            "Done.\nRecorded: nothing new",
+            "Done.\nRead: none",
+            "Done.\nRead: the notes in tooling",
+            "Ready: yes",
+            "Like this:\n```\nRead: /x/y.md\n```",
+        ] {
+            let read = Reading::of(report, home.path());
+            assert!(read.docs.is_empty(), "{report:?}: {:?}", read.docs);
             assert_eq!(read.report, report);
         }
-        let spaced = Reading::of("Read: `/Users/b/Application Support/x.md`");
-        assert_eq!(spaced.paths, ["/Users/b/Application Support/x.md"], "a backticked path keeps its spaces");
     }
 
     #[test]
@@ -559,10 +624,10 @@ mod tests {
         let all = texts(&rt);
         assert!(all.iter().any(|t| t == "design.md") && all.iter().any(|t| t == "plan.md"), "{all:?}");
         assert!(all.iter().any(|t| t == "Not found in /nowhere"), "a missing document says so: {all:?}");
-        assert!(!all.iter().any(|t| t.contains("Read:")), "the line itself isn't drawn: {all:?}");
+        assert!(all.iter().any(|t| t.contains("Read:")), "with a document missing, the line stays in the report: {all:?}");
         assert!(all.iter().any(|t| t.contains("Recorded:")));
         rt.click("read-0");
-        assert_eq!(rt.state.actions.launched(), [doc.display().to_string()]);
+        assert_eq!(rt.state.actions.launched(), [format!("/usr/bin/open -- {}", std::fs::canonicalize(&doc).unwrap().display())]);
         rt.click("read-1");
         assert_eq!(notice(&rt).as_deref(), Some("/nowhere/plan.md isn't there"));
         assert_eq!(rt.state.actions.launched().len(), 1);

@@ -262,7 +262,8 @@ pub struct Actions {
     notice: Option<Toast>,
     /// Targets whose held send went out since the last `take_went_out`.
     went_out: Vec<Target>,
-    /// Links a capturing outbox took instead of handing to the system (`launch`).
+    /// Links and `open` commands a capturing outbox took instead of handing to the system
+    /// (`launch`, `open_file`).
     launched: Vec<String>,
 }
 
@@ -351,8 +352,7 @@ impl Actions {
     /// A failure comes back as `Update::NotOpened`; false when no thread could start.
     pub fn open_file(&mut self, path: &std::path::Path, reveal: bool) -> bool {
         let argv = open_file_command(path, reveal);
-        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-        self.in_background(&path.display().to_string(), name, move || open_file_now(&argv))
+        self.in_background(&argv.join(" "), crate::links::file_name(path), move || open_file_now(&argv))
     }
 
     /// Runs `job` on a thread, or records `what` for a capturing outbox. A failure comes back as
