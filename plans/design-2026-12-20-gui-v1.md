@@ -46,9 +46,9 @@ GUI, as the mock's sheets, with these differences, each because the server has n
 
 ## Slice 3: the chief pane
 
-Server: chief titles reach clients (today `session.get` on a chief can return nothing).
+No server change. Chief titles aren't sent: the mock's header reads "Chief", and the title was only needed by the per-chief lead headers, now gone (future work if per-topic chiefs come).
 
-GUI: a collapsible pane (`\`) holding the chief's conversation only: its messages (`message.list` and the chief's session scope), and a field that sends to it (`turn.submit`). Brodie's messages in sans on a tinted band, the chief's in serif with no name, as the mock.
+GUI, as the mock's chief pane, `\` toggling it against the rail: the chief's branch (`message.branch_path` from its leaf), then a `session:<chief>` stream, showing only Brodie's prompts (sans, on the band) and the chief's replies (serif Markdown, streamed by offset), the last 40 drawn. The composer sends `turn.submit`. Differences from the mock (chief, 20 Dec): Enter sends, and while the chief works the prompt queues server-side and shows as "Queued"; the mock's "Enter steers" needs T60's send-now, out of v1, so ⌥Enter is unbound. `c` attaches the selected item as a quote. The Chief handled fold at the queue's foot lists today's questions the chief answered or dismissed (`question.list`), with a read-only sheet.
 
 ## Slice 4: reviews and PR state
 
