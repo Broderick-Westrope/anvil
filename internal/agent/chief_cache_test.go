@@ -169,7 +169,7 @@ func TestCacheTTLNeedsTheAnthropicProviderAndATopLevelSession(t *testing.T) {
 		}
 	}
 	rejected := &hourCache{}
-	rejected.rejected.Store(true)
+	rejected.off.Store(true)
 	tests := map[string]struct {
 		cache    *hourCache
 		model    Model
@@ -177,7 +177,7 @@ func TestCacheTTLNeedsTheAnthropicProviderAndATopLevelSession(t *testing.T) {
 		disabled bool
 		want     string
 	}{
-		"top-level session on anthropic":         {cache: &hourCache{}, model: anthropicModel("anthropic", "anthropic"), want: longCacheTTL},
+		"top-level session on anthropic":         {cache: &hourCache{}, model: anthropicModel("anthropic", "anthropic"), want: hourCacheTTL},
 		"agent without an hour cache":            {model: anthropicModel("anthropic", "anthropic")},
 		"after the provider rejected the ttl":    {cache: rejected, model: anthropicModel("anthropic", "anthropic")},
 		"child session":                          {cache: &hourCache{}, model: anthropicModel("anthropic", "anthropic"), parent: "chief"},
@@ -233,9 +233,9 @@ func TestPricedForCacheTTL(t *testing.T) {
 		write     float64
 		wantWrite float64
 	}{
-		"an hour doubles the input price":                         {ttl: longCacheTTL, input: 3, write: 3.75, wantWrite: 6},
+		"an hour doubles the input price":                         {ttl: hourCacheTTL, input: 3, write: 3.75, wantWrite: 6},
 		"the default keeps catwalk's write price":                 {ttl: "", input: 3, write: 3.75, wantWrite: 3.75},
-		"an hour with no input price keeps catwalk's write price": {ttl: longCacheTTL, input: 0, write: 3.75, wantWrite: 3.75},
+		"an hour with no input price keeps catwalk's write price": {ttl: hourCacheTTL, input: 0, write: 3.75, wantWrite: 3.75},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

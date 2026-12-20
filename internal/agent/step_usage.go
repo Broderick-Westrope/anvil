@@ -194,7 +194,8 @@ func (a *sessionAgent) newRow(c *stepCapture, usage fantasy.Usage, reason fantas
 // while OpenAI-style providers and Google cache automatically and ignore
 // the markers and the override. markers reports whether the request kind
 // sends cache markers at all; only turns do, so other kinds on
-// Anthropic-style providers record none.
+// Anthropic-style providers record none. ttl is the TTL the markers asked
+// for.
 func cachePolicy(providerType string, markers bool, ttl string) string {
 	if usesAnthropicCacheMarkers(providerType) {
 		if !markers {
@@ -203,7 +204,7 @@ func cachePolicy(providerType string, markers bool, ttl string) string {
 		if anthropicCacheDisabled() {
 			return cachePolicyDisabled
 		}
-		if ttl == longCacheTTL {
+		if ttl == hourCacheTTL {
 			return cachePolicyAnthropicEphemeral1h
 		}
 		return cachePolicyAnthropicEphemeral

@@ -214,7 +214,7 @@ func TestSkillClassifySQL(t *testing.T) {
 		"unpriced-first": {"first_call", "first_call", "0"},
 		// An unknown read price leaves the excess cost unknown.
 		"unpriced-miss": {"tools_changed", "tools", "NULL"},
-		// 1-hour misses cost the 1-hour write price (6) instead of a read.
+		// One-hour misses cost the 1-hour write price (6) instead of a read.
 		"hour-first":  {"first_call", "first_call", "0"},
 		"hour-inside": {"unknown_after_restart", "", "28500"},
 		"hour-after":  {"likely_ttl_expired", "", "28500"},

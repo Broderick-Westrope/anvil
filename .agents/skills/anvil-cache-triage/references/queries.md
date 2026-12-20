@@ -325,7 +325,7 @@ SELECT COUNT(*) AS turns,
   SUM(cache_write_tokens) AS cache_write,
   ROUND(SUM(CASE WHEN price_cache_write > 0
     THEN cache_write_tokens * (price_cache_write - 1.25 * price_input) ELSE 0 END) / 1e6, 2) AS extra_cost,
-  ROUND(SUM(CASE WHEN reuse_gap_ms BETWEEN 300000 AND 3600000
+  ROUND(SUM(CASE WHEN reuse_gap_ms BETWEEN 300000 AND 3600000 AND price_cache_read > 0
     THEN cache_read_tokens * (1.25 * price_input - price_cache_read) ELSE 0 END) / 1e6, 2) AS saved,
   SUM(suspected_cause = 'likely_ttl_expired' AND prev_cache_policy = 'anthropic_ephemeral_1h') AS expired_after_an_hour
 FROM classified

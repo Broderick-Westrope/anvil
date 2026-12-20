@@ -191,13 +191,13 @@ func TestCachePolicy(t *testing.T) {
 	})
 
 	t.Run("hour-long ttl", func(t *testing.T) {
-		require.Equal(t, cachePolicyAnthropicEphemeral1h, cachePolicy(anthropic.Name, true, longCacheTTL))
-		require.Equal(t, cachePolicyNone, cachePolicy(anthropic.Name, false, longCacheTTL))
+		require.Equal(t, cachePolicyAnthropicEphemeral1h, cachePolicy(anthropic.Name, true, hourCacheTTL))
+		require.Equal(t, cachePolicyNone, cachePolicy(anthropic.Name, false, hourCacheTTL))
 	})
 
 	t.Run("env override", func(t *testing.T) {
 		t.Setenv("ANVIL_DISABLE_ANTHROPIC_CACHE", "true")
-		require.Equal(t, cachePolicyDisabled, cachePolicy(anthropic.Name, true, longCacheTTL))
+		require.Equal(t, cachePolicyDisabled, cachePolicy(anthropic.Name, true, hourCacheTTL))
 		require.Equal(t, cachePolicyDisabled, cachePolicy(anthropic.Name, true, ""))
 		require.Equal(t, cachePolicyDisabled, cachePolicy(bedrock.Name, true, ""))
 		require.Equal(t, cachePolicyDisabled, cachePolicy(vercel.Name, true, ""))
