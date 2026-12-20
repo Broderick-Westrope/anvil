@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use crate::actions::{Action, Call, Read, SendKind};
 use crate::api::LeadMessageResult;
 use crate::app::{State, now_ms};
+use crate::live::Stream;
 use crate::model::Target;
 use crate::transcript::{self, Receipt, SessionNews, SlimMessage, Transcript};
 
@@ -68,10 +69,9 @@ impl State {
             t.set_messages(messages);
         }
         if self.follower.is_none() {
-            let scopes = t.scopes();
             let socket = self.model.socket_for(&Target::Lead(lead.to_string()));
             if let Some(socket) = socket {
-                self.follower = Some(self.sessions.open(&socket, scopes, lead.to_string(), seq));
+                self.follower = Some(self.sessions.open(&socket, Stream::Lead(lead.to_string()), seq));
             }
         }
         true

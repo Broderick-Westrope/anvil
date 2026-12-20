@@ -30,6 +30,15 @@ pub enum Update {
     Messages { lead: String, seq: Option<String>, messages: Option<Vec<crate::transcript::SlimMessage>> },
     /// News from the selected lead's session stream, filtered and decoded on its thread.
     Session { lead: String, news: crate::transcript::SessionNews },
+    /// The chief's branch ending at `leaf` came back, filtered on the worker: the lines the pane
+    /// shows and every message ID on it, or none when the read failed.
+    ChiefLines { chief: String, leaf: String, lines: Option<(Vec<crate::chat::Line>, Vec<String>)> },
+    /// News from the chief's session stream, filtered and decoded on its thread.
+    Chief { chief: String, news: crate::chat::ChiefNews },
+    /// `turn.submit` to the chief came back.
+    Turned { local: String, prompt: String, result: Result<crate::api::TurnTicket, String> },
+    /// `question.list` for the Chief handled fold came back.
+    Handled(Result<Vec<Question>, String>),
     /// Today's cost, from `usage.summary`.
     Usage(UsageSummary),
 }
@@ -97,7 +106,13 @@ impl Model {
         match update {
             Update::Hosts(endpoints) => self.set_hosts(endpoints),
             Update::Stream(id, msg) => self.apply_stream(&id, msg),
-            Update::Sent { .. } | Update::Messages { .. } | Update::Session { .. } => {}
+            Update::Sent { .. }
+            | Update::Messages { .. }
+            | Update::Session { .. }
+            | Update::ChiefLines { .. }
+            | Update::Chief { .. }
+            | Update::Turned { .. }
+            | Update::Handled(_) => {}
             Update::Usage(summary) => self.usage = Some(summary),
         }
     }
@@ -296,6 +311,7 @@ impl Model {
                 let chief = &self.lead(id)?.chief_session_id;
                 self.hosts.iter().find(|(_, host)| host.chief_ids().contains(chief)).map(|(id, _)| id.clone())?
             }
+            Target::Handled(_) => return None,
         };
         self.hosts.get(&endpoint_id).map(|host| host.endpoint.socket.clone())
     }
@@ -332,8 +348,18 @@ impl Model {
             Target::Question(id) => {
                 self.question(*id).is_some_and(|q| (q.state == "open" || q.state == "proposed") && q.answer_sent_at == 0)
             }
-            Target::Lead(_) => false,
+            Target::Lead(_) | Target::Handled(_) => false,
         }
+    }
+
+    /// The chief: the first chief session any host lists. Its endpoint is looked up per call.
+    pub fn chief(&self) -> Option<String> {
+        self.hosts.values().flat_map(Host::chief_ids).next()
+    }
+
+    /// The endpoint holding `chief`.
+    pub fn chief_socket(&self, chief: &str) -> Option<String> {
+        self.hosts.values().find(|host| host.chief_ids().iter().any(|id| id == chief)).map(|host| host.endpoint.socket.clone())
     }
 }
 
@@ -351,6 +377,8 @@ pub enum Target {
     Question(i64),
     Permission(String),
     Lead(String),
+    /// A question the chief handled, in the Chief handled fold.
+    Handled(i64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -362,6 +390,7 @@ pub enum Kind {
     Working,
     Idle,
     Stopped,
+    Handled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -370,6 +399,8 @@ pub enum GroupKind {
     ToReview,
     Working,
     Stopped,
+    /// The Chief handled fold's rows, while it is open.
+    Handled,
 }
 
 impl GroupKind {
@@ -379,6 +410,7 @@ impl GroupKind {
             GroupKind::ToReview => "To review",
             GroupKind::Working => "Working",
             GroupKind::Stopped => "Stopped",
+            GroupKind::Handled => "Chief handled",
         }
     }
 }
@@ -428,7 +460,7 @@ pub struct Item {
 }
 
 impl Item {
-    fn new(target: Target, kind: Kind, handle: String, text: String, since: i64) -> Item {
+    pub fn new(target: Target, kind: Kind, handle: String, text: String, since: i64) -> Item {
         Item {
             target,
             kind,

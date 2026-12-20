@@ -1,13 +1,12 @@
 //! The window, laid out after the blend mockup: the top bar and the attention queue on the left,
-//! the focus sheet with its decision dock in the middle, and the collapsed chief rail on the
+//! the focus sheet with its decision dock in the middle, and the chief pane (or its rail) on the
 //! right.
 
+mod chief;
 mod cost;
 mod dock;
 mod lead;
 mod sheet;
-
-use std::f32::consts::FRAC_PI_2;
 
 use rune::{Color, Cx, El, Icon, ScrollSpec, Span, col, el, icon, rich, row, text};
 
@@ -33,7 +32,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .children(hosts_footer(s, &p)),
         )
         .child(sheet::focus_pane(s, &p))
-        .child(chief_rail(&p));
+        .child(if s.chief_open { chief::pane(s, theme::chief_width(width), &p) } else { chief::rail(&p) });
     window.children(cost::popover(s, &p).into_iter().flatten())
 }
 
@@ -57,28 +56,10 @@ fn top_bar(s: &State, inset: f32, p: &Palette) -> El {
         .children(cost::button(s, p))
 }
 
-/// The chief pane, collapsed: a panel glyph over the word "Chief" set vertically. It opens
-/// nothing yet; `\` is kept for it.
-fn chief_rail(p: &Palette) -> El {
-    let word =
-        text("Chief").font(sans(12.5, 500.0).lh(16.0)).color(p.ink3).group_color(p.ink).w(32.0).absolute(-8.0, 9.0).rotate(FRAC_PI_2);
-    col()
-        .key("chief-rail")
-        .label("Chief")
-        .w(theme::RAIL_WIDTH)
-        .h_full()
-        .pt(12.0)
-        .gap(16.0)
-        .items_center()
-        .hover_group()
-        .help("Open chief (\\)")
-        .child(icon(&theme::PANEL, 18.0).color(p.ink3).group_color(p.ink))
-        .child(el().w(16.0).h(34.0).child(word))
-}
-
 fn queue_list(s: &State, p: &Palette) -> El {
     let mut list = col().w_full().pb(16.0);
-    for (index, group) in s.groups().iter().enumerate() {
+    let groups = s.groups();
+    for (index, group) in groups.iter().filter(|g| g.kind != GroupKind::Handled).enumerate() {
         list = list.child(group_header(group, index == 0, p));
         if group.items.is_empty() {
             list = list.child(text("Nothing needs you.").font(serif(15.0, 400.0).italic().lh(21.0)).color(p.ink3).px(24.0).py(8.0));
@@ -87,7 +68,22 @@ fn queue_list(s: &State, p: &Palette) -> El {
             list = list.child(queue_row(s, item, p));
         }
     }
-    col().key("queue-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(list)
+    if let Some(handled) = groups.iter().find(|g| g.kind == GroupKind::Handled) {
+        list = list.child(chief::fold_header(s, p));
+        if handled.items.is_empty() {
+            list = list.child(
+                text("Nothing handled yet.").key("handled-empty").font(serif(15.0, 400.0).italic().lh(21.0)).color(p.ink3).px(24.0).py(8.0),
+            );
+        }
+        for item in &handled.items {
+            list = list.child(chief::fold_row(s, item, p));
+        }
+    }
+    let scroll = col().key("queue-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(list);
+    if s.handled_open {
+        return scroll;
+    }
+    col().w_full().grow(1.0).min_h(0.0).child(scroll).child(chief::fold_header(s, p))
 }
 
 fn group_header(group: &Group, first: bool, p: &Palette) -> El {
@@ -107,11 +103,13 @@ fn group_header(group: &Group, first: bool, p: &Palette) -> El {
         .child(text(group.items.len().to_string()).font(sans(13.0, weight).lh(16.0)).color(count))
 }
 
-fn target_key(target: &Target) -> String {
+/// The key of `target`'s queue row is `row-` and this.
+pub fn target_key(target: &Target) -> String {
     match target {
         Target::Question(id) => format!("question-{id}"),
         Target::Permission(id) => format!("permission-{id}"),
         Target::Lead(id) => format!("lead-{id}"),
+        Target::Handled(id) => format!("handled-{id}"),
     }
 }
 
@@ -140,6 +138,7 @@ fn row_glyph(item: &Item, p: &Palette) -> (&'static Icon, Color) {
         Kind::Working => (&theme::DOT, p.ink4),
         Kind::Idle => (&theme::DASH, p.ink4),
         Kind::Stopped => (&theme::STOP, p.ink4),
+        Kind::Handled => (&theme::ARROW, p.ink4),
     }
 }
 

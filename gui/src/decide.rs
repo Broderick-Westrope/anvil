@@ -28,7 +28,9 @@ impl State {
 
     /// The queue as it shows now: sends held or in flight are left out.
     pub fn groups(&self) -> Vec<model::Group> {
-        model::queue(&self.model, &self.actions.hidden())
+        let mut groups = model::queue(&self.model, &self.actions.hidden());
+        groups.extend(self.handled_group());
+        groups
     }
 
     /// Keeps a row selected, as the mock's `ensureCursor`: the first row when nothing is, and
@@ -296,7 +298,8 @@ impl State {
             "j" => self.select(model::step(&groups, self.selected.as_ref(), true)),
             "k" => self.select(model::step(&groups, self.selected.as_ref(), false)),
             "n" => self.next_needing(&groups, tx),
-            "\\" => {}
+            "\\" => self.toggle_chief(),
+            "c" => self.discuss(),
             "y" => self.accept(tx),
             "e" => self.edit(),
             "a" if self.selected_lead().is_some() => self.open_steer(),

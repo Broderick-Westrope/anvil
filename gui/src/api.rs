@@ -83,6 +83,10 @@ pub struct ScopeSnapshot {
     pub leads: Vec<Lead>,
     pub background_tasks: Vec<BackgroundTask>,
     pub subagent_calls: Vec<SubagentCall>,
+    /// A `session:<id>` scope's session, busy state and prompt queue.
+    pub session: Option<SessionRef>,
+    pub busy_state: Option<SessionBusy>,
+    pub queue: Option<Queue>,
 }
 
 /// The serving process's own state, key `instance`.
@@ -298,6 +302,10 @@ pub struct Message {
     pub id: String,
     pub role: String,
     pub session_id: String,
+    /// `message` (or empty) for a conversation turn; `job_event` for a notice the harness put
+    /// in front of the model, `subagent_injection` for a message injected into a subagent, and
+    /// others for markers.
+    pub message_type: String,
     pub parts: Vec<Part>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -376,4 +384,59 @@ pub struct Messages {
 pub struct LeadMessageResult {
     pub delivered: String,
     pub turn_id: String,
+}
+
+/// Whether a session is running a turn, key `busy:<session_id>` (event `session.busy`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SessionBusy {
+    pub session_id: String,
+    pub busy: bool,
+}
+
+/// A session's queue of prompts waiting for its turn to end, key `queue:<session_id>`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Queue {
+    pub session_id: String,
+    pub items: Vec<QueuedItem>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct QueuedItem {
+    pub id: String,
+    pub input: QueuedInput,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct QueuedInput {
+    pub text: String,
+}
+
+/// The result of `turn.submit`: `started`, or `queued` behind the running turn.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TurnTicket {
+    pub turn_id: String,
+    pub disposition: String,
+}
+
+/// Streamed text for a message's part: `text` goes at byte `offset` of part `part`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PartAppend {
+    pub message_id: String,
+    pub part: usize,
+    pub offset: usize,
+    pub text: String,
+}
+
+/// The part of a session the GUI reads: its leaf, the newest message on the branch it shows.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SessionRef {
+    pub id: String,
+    pub leaf_message_id: String,
 }

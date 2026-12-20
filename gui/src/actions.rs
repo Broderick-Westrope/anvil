@@ -12,8 +12,9 @@ use rune::Waker;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::api::{Messages, UsageSummary};
+use crate::api::{Messages, Question, TurnTicket, UsageSummary};
 use crate::app::Dock;
+use crate::chat;
 use crate::model::{Model, Target, Update};
 use crate::transcript;
 use crate::wire::Client;
@@ -134,6 +135,19 @@ pub enum Read {
     /// `lead.mark_viewed`, whose reply nothing waits for: the server's `lead.changed` clears the
     /// dot.
     MarkViewed,
+    /// `message.branch_path` for the chief's session, ending at `leaf`.
+    ChiefMessages {
+        chief: String,
+        leaf: String,
+    },
+    /// `turn.submit` to the chief: not held, as the mock doesn't hold chief messages. `local`
+    /// names the prompt shown at once, `prompt` what was sent.
+    Turn {
+        local: String,
+        prompt: String,
+    },
+    /// `question.list` for the Chief handled fold.
+    Handled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,6 +225,17 @@ impl Actions {
                 Some(Update::Messages { lead, seq, messages: list.map(|l| l.messages.iter().map(transcript::slim).collect()) })
             }),
             Read::MarkViewed => self.outbox.run::<Value>(call, |_| None),
+            Read::ChiefMessages { chief, leaf } => self.outbox.run::<Messages>(call, move |reply| {
+                let lines = reply.ok().map(|list| {
+                    let ids = list.messages.iter().map(|m| m.id.clone()).collect();
+                    (list.messages.iter().filter_map(chat::line).collect(), ids)
+                });
+                Some(Update::ChiefLines { chief, leaf, lines })
+            }),
+            Read::Turn { local, prompt } => {
+                self.outbox.run::<TurnTicket>(call, move |reply| Some(Update::Turned { local, prompt, result: reply }))
+            }
+            Read::Handled => self.outbox.run::<Vec<Question>>(call, |reply| Some(Update::Handled(reply))),
         };
     }
 

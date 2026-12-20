@@ -48,7 +48,7 @@ pub fn bar(s: &State, p: &Palette) -> Option<El> {
         Some(Target::Question(id)) => s.model.question(*id).filter(|q| q.answer_sent_at == 0).map(|q| question_bar(s, q, p)),
         Some(Target::Permission(id)) => s.model.permission(id).map(|_| permission_bar(s, p)),
         Some(Target::Lead(id)) => s.model.lead(id).and_then(|lead| lead_bar(s, lead, p)),
-        None => None,
+        Some(Target::Handled(_)) | None => None,
     }?;
     Some(
         col()

@@ -10,6 +10,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rune::{App, AppSpec, TextEdit, Titlebar, Tx, Waker};
 
 use crate::actions::{self, Actions, Outbox};
+use crate::api::Question;
+use crate::chat::{self, Chat};
+use crate::chief;
 use crate::discovery;
 use crate::fixture;
 use crate::focus;
@@ -18,6 +21,7 @@ use crate::model::{self, Group, Model, Target, Update};
 use crate::theme;
 use crate::transcript::{Receipt, Transcript};
 use crate::ui;
+use crate::wire::StreamMsg;
 
 const TITLE: &str = "anvil";
 
@@ -81,6 +85,42 @@ pub struct State {
     pub receipts: Vec<Receipt>,
     /// Leads `lead.mark_viewed` was sent for while they show unseen.
     pub viewing: BTreeSet<String>,
+    /// The chief pane is open (else the rail shows).
+    pub chief_open: bool,
+    /// The chief's conversation, its stream, and whether its messages are being read.
+    pub chat: Option<Chat>,
+    pub chief_follower: Option<Follow>,
+    pub chief_sync: chief::ChiefSync,
+    /// The composer, and the item `c` attached to it.
+    pub composer: TextEdit,
+    pub attach: Option<Attach>,
+    /// The chief's reply has streamed text not yet painted, and when the pane last painted.
+    pub stream_dirty: bool,
+    pub painted_at: f64,
+    /// The row last scrolled into view, so a new selection (by key, or the cursor landing) is
+    /// brought into view once.
+    pub revealed: Option<Target>,
+    /// The Chief handled fold: open, its questions, and when they were last read.
+    pub handled_open: bool,
+    pub handled: Vec<Question>,
+    pub handled_asked: Option<f64>,
+    /// A question changed (or the fold opened) since the last read.
+    pub handled_stale: bool,
+}
+
+/// An item `c` attached to the composer: its handle, kind word and snippet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attach {
+    pub handle: String,
+    pub kind: String,
+    pub snippet: String,
+}
+
+impl Attach {
+    /// The quote a prompt about it starts with: `@handle (kind): snippet`.
+    pub fn quote(&self) -> String {
+        format!("{} ({}): {}", self.handle, self.kind, self.snippet)
+    }
 }
 
 impl State {
@@ -100,17 +140,32 @@ impl State {
             usage_asked: None,
             transcript: None,
             follower: None,
-            sessions: Sessions::Capture { opened: Vec::new(), closed: 0 },
+            sessions: Sessions::Capture { opened: Vec::new(), closed: Vec::new() },
             chosen_at: 0.0,
             focused: true,
             receipts: Vec::new(),
             viewing: BTreeSet::new(),
+            chief_open: false,
+            chat: None,
+            chief_follower: None,
+            chief_sync: chief::ChiefSync::default(),
+            composer: TextEdit::default(),
+            attach: None,
+            stream_dirty: false,
+            painted_at: 0.0,
+            revealed: None,
+            handled_open: false,
+            handled: Vec::new(),
+            handled_asked: None,
+            handled_stale: false,
         }
     }
 
     /// Watches the real data dir (`ANVIL_GLOBAL_DATA` honoured).
     pub fn launch() -> State {
-        State::new(Model::default(), now_ms(), Some(discovery::data_dir()))
+        let mut s = State::new(Model::default(), now_ms(), Some(discovery::data_dir()));
+        s.chief_open = chief::remembered_open();
+        s
     }
 
     /// The fixture model at the fixture's clock, with nothing live: calls are captured, not sent.
@@ -119,6 +174,8 @@ impl State {
         let mut s = State::new(fixture::model(), fixture::NOW, None);
         s.transcript = Some(fixture::gate_transcript());
         s.receipts = fixture::gate_receipts();
+        s.chat = Some(fixture::chief_chat());
+        s.handled = chief::handled_only(fixture::handled_questions(), fixture::NOW);
         s
     }
 
@@ -137,6 +194,15 @@ impl State {
                 }
                 Update::Messages { lead, seq, messages } => self.messages_arrived(&lead, seq, messages),
                 Update::Session { lead, news } => self.session_news(&lead, news),
+                Update::ChiefLines { chief, leaf, lines } => self.chief_lines(&chief, &leaf, lines),
+                Update::Chief { chief, news } => self.chief_news(&chief, news),
+                Update::Turned { local, prompt, result } => self.turned(&local, &prompt, result),
+                Update::Handled(result) => self.handled_arrived(result),
+                Update::Stream(id, StreamMsg::Event(event)) if event.kind == "lead_question.changed" => {
+                    self.handled_stale = true;
+                    self.model.apply(Update::Stream(id, StreamMsg::Event(event)));
+                    true
+                }
                 update => {
                     self.model.apply(update);
                     true
@@ -174,8 +240,33 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_at(due);
     }
     s.ensure_cursor();
+    if s.revealed != s.selected {
+        if let Some(target) = &s.selected {
+            tx.scroll_into_view(format!("row-{}", ui::target_key(target)));
+        }
+        s.revealed = s.selected.clone();
+    }
     s.follow_selected();
+    s.follow_chief();
+    if let Some(due) = s.chief_due() {
+        tx.wake_at(due);
+    }
     s.mark_viewed();
+    s.ask_handled(clock);
+    if let Some(due) = s.handled_due() {
+        tx.wake_at(due);
+    }
+    if s.chat.as_mut().is_some_and(|chat| chat.settle_queue()) {
+        changed = true;
+    }
+    if s.stream_dirty {
+        if clock - s.painted_at >= chat::STREAM_FRAME {
+            s.stream_dirty = false;
+            changed = true;
+        } else {
+            tx.wake_at(s.painted_at + chat::STREAM_FRAME);
+        }
+    }
     if !s.dwelt() {
         tx.wake_at(s.chosen_at + focus::DWELL);
     }
@@ -199,7 +290,11 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     if draining {
         tx.wake_at(clock + 1.0 / 30.0);
     }
-    changed || acted || draining
+    let paint = changed || acted || draining;
+    if paint {
+        s.painted_at = clock;
+    }
+    paint
 }
 
 /// Seconds between reads of today's cost.
@@ -272,6 +367,21 @@ pub fn spec() -> AppSpec<State> {
             ("working", |s| scene(s, Some(Target::Lead("lead-gate".into())))),
             ("stopped", |s| scene(s, Some(Target::Lead("lead-prune".into())))),
             ("done", |s| scene(s, Some(Target::Lead("lead-vera".into())))),
+            ("chief", |s| {
+                scene(s, Some(Target::Question(41)));
+                s.chief_open = true;
+            }),
+            ("chief-discuss", |s| {
+                scene(s, Some(Target::Question(41)));
+                s.discuss();
+                s.composer = TextEdit::new("Would 503s ever need more than 5?");
+            }),
+            ("handled", |s| {
+                scene(s, Some(Target::Question(41)));
+                s.handled_open = true;
+                s.select(Some(Target::Handled(33)));
+                s.ensure_cursor();
+            }),
             ("done-feedback", |s| {
                 scene(s, Some(Target::Lead("lead-vera".into())));
                 s.request_changes();
@@ -478,7 +588,10 @@ mod tests {
     #[test]
     fn cost_is_read_from_the_chief_host_and_hidden_until_it_arrives() {
         let mut rt = runtime(None);
-        let reads = rt.state.actions.reads().to_vec();
+        let usage = |rt: &rune::Runtime<State>| {
+            rt.state.actions.reads().iter().filter(|c| c.method == "usage.summary").cloned().collect::<Vec<_>>()
+        };
+        let reads = usage(&rt);
         assert_eq!(reads.len(), 1, "read once the hosts settle");
         assert_eq!(reads[0].socket, "/tmp/anvil-fixture/chief.sock");
         assert_eq!(reads[0].method, "usage.summary");
@@ -486,12 +599,12 @@ mod tests {
         assert_eq!(to, fixture::NOW);
         assert!(to - from < 86_400_000 && to >= from);
         rt.frame(30.0);
-        assert_eq!(rt.state.actions.reads().len(), 1);
+        assert_eq!(usage(&rt).len(), 1);
         rt.frame(31.0);
-        assert_eq!(rt.state.actions.reads().len(), 2, "and again a minute later");
+        assert_eq!(usage(&rt).len(), 2, "and again a minute later");
         rt.click("cost");
         rt.frame(1.0 / 60.0);
-        assert_eq!(rt.state.actions.reads().len(), 3, "and when the popover opens");
+        assert_eq!(usage(&rt).len(), 3, "and when the popover opens");
 
         let mut rt = App::new(spec()).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
         rt.state.model.usage = None;
@@ -958,6 +1071,86 @@ mod tests {
                 rt.frame(dt);
                 assert_sheet_texts_land(&rt, next);
             }
+        }
+    }
+
+    #[test]
+    fn a_selection_change_across_chief_handled_rows_moves_no_text_out_of_its_row() {
+        let mut rt = runtime(Some(Target::Question(41)));
+        rt.click("handled-fold");
+        rt.frame(1.0);
+        rt.click("row-handled-33");
+        rt.frame(1.0);
+        for next in ["row-handled-31", "row-handled-35", "row-handled-33"] {
+            rt.click(next);
+            for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2] {
+                rt.frame(dt);
+                assert_rows_hold_their_text(&rt, next);
+            }
+        }
+    }
+
+    /// Every text of the chief pane stays inside the pane and inside its own message.
+    fn assert_lines_hold_their_text(rt: &rune::Runtime<State>, when: &str) {
+        let elements = rt.elements();
+        let pane = elements.iter().find(|e| e.key.as_deref() == Some("chief-pane")).map(|e| e.rect).expect("chief pane");
+        let lines: Vec<(&str, [f32; 4], &str)> = elements
+            .iter()
+            .filter(|e| !e.exiting)
+            .filter_map(|e| {
+                e.key.as_deref().filter(|k| k.starts_with("chief-line-") && !k.contains('/')).map(|k| (k, e.rect, e.path.as_str()))
+            })
+            .collect();
+        for e in elements.iter().filter(|e| e.text.is_some() && e.path.contains("chief-msgs")) {
+            let [x, y, w, h] = e.rect;
+            let text = e.text.as_deref().unwrap_or_default();
+            assert!(
+                x >= pane[0] - 0.5 && x + w <= pane[0] + pane[2] + 0.5,
+                "{when}: {text:?} at {:?} runs out of the pane {pane:?}",
+                e.rect
+            );
+            let hover_time = e.key.as_deref().is_some_and(|k| k.ends_with("/time"));
+            if let Some((key, line, _)) =
+                lines.iter().find(|(_, _, path)| !hover_time && e.path.starts_with(path) && e.path.len() > path.len())
+            {
+                assert!(
+                    y >= line[1] - 0.5 && y + h <= line[1] + line[3] + 0.5,
+                    "{when}: {text:?} at {:?} sits outside its message {key} at {line:?}",
+                    e.rect
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_chief_message_moves_no_text_out_of_its_line() {
+        use crate::chat::{ChiefNews, Line};
+        let mut rt = runtime(Some(Target::Question(41)));
+        rt.state.set_chief_open(true);
+        rt.frame(0.0);
+        rt.frame(1.0);
+        let (tx, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        let line = |id: &str, you: bool, text: &str| Update::Chief {
+            chief: "chief-topics".into(),
+            news: ChiefNews::Line(Line {
+                id: id.into(),
+                you,
+                parts: vec![(0, text.into())],
+                quote: None,
+                at: fixture::NOW,
+                pending: false,
+            }),
+        };
+        tx.send(line("n1", true, "What else is blocked?")).unwrap();
+        for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2] {
+            rt.frame(dt);
+            assert_lines_hold_their_text(&rt, "after a prompt arrives");
+        }
+        tx.send(line("n2", false, "Only **@triage-intake**, which has no proposal.")).unwrap();
+        for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2] {
+            rt.frame(dt);
+            assert_lines_hold_their_text(&rt, "after a reply arrives");
         }
     }
 }
