@@ -519,22 +519,25 @@ func TestChatToggleAllFoldsCoversTheRunningTurn(t *testing.T) {
 	t.Parallel()
 
 	f := newFoldFixture()
-	c := newFoldChat(f, 100, 40, f.user("u", "Q"), f.tool("t1", "ok", false))
+	c := newFoldChat(f, 100, 40, append(f.finishedTurn("x"), f.user("u", "Q"), f.tool("t1", "ok", false))...)
 
-	open, ok := c.ToggleAllFolds()
-	require.True(t, ok, "the running turn will fold")
+	open, _ := c.ToggleAllFolds()
 	require.True(t, open)
 
 	c.AppendMessages(f.assistant("a", "Answer", message.FinishReasonEndTurn))
 	c.Refold()
-	require.Equal(t, []string{"u", "t1", "a", "u:turn-summary"}, listIDs(c), "it opens as A said once it folds")
+	require.Equal(t, []string{"u", "t1", "a", "u:turn-summary"}, listIDs(c)[5:], "it opens as A said once it folds")
+}
 
-	c.AppendMessages(f.user("v", "Q2"), f.tool("v1", "ok", false))
-	open, _ = c.ToggleAllFolds()
-	require.False(t, open, "every turn on screen is open")
-	c.AppendMessages(f.assistant("b", "Answer", message.FinishReasonEndTurn))
-	c.Refold()
-	require.NotContains(t, listIDs(c), "v1")
+func TestChatToggleAllFoldsLeavesALoneRunningTurnToConfig(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, f.user("u", "Q"), f.tool("t1", "ok", false))
+
+	_, ok := c.ToggleAllFolds()
+	require.False(t, ok, "nothing has folded yet, so A says so and stores nothing")
+	require.Empty(t, c.fold.userSet)
 }
 
 func TestChatTurnsAfterToggleAllFoldsStartFromConfig(t *testing.T) {

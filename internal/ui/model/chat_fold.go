@@ -64,24 +64,19 @@ func newTurnFolds() turnFolds {
 // enter on its line would, then re-lays the chat out at once. Turns that
 // fold later still start as tui.expand_actions says. Closing folds rows
 // even on screen, since the reader asked for it. It reports whether the
-// turns are now open, and ok false when the chat has nothing folded. A
-// running turn counts as every turn does, so it folds as A said once its
-// reply starts.
+// turns are now open, and ok false when the chat has nothing folded,
+// when it changes nothing. A running turn with nothing folded yet gets the
+// same state, so it folds as A said once its reply starts.
 func (m *Chat) ToggleAllFolds() (open, ok bool) {
 	folds := chat.FoldTurns(m.items)
-	running, isRunning := chat.RunningTurnKey(m.items)
-	switch {
-	case len(folds) > 0:
-		open = !m.foldsOnScreenOpen(folds)
-	case isRunning:
-		open = !m.chosenOpen(running)
-	default:
+	if len(folds) == 0 {
 		return false, false
 	}
+	open = !m.foldsOnScreenOpen(folds)
 	for _, f := range folds {
 		m.fold.userSet[f.Key] = open
 	}
-	if isRunning {
+	if running, ok := chat.RunningTurnKey(m.items); ok {
 		m.fold.userSet[running] = open
 	}
 	clear(m.fold.autoExpanded)
