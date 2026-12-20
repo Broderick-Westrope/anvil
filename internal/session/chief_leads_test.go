@@ -33,7 +33,8 @@ func TestChiefLeadsListsEachOpenLeadWithItsStateAndQuestions(t *testing.T) {
 	answered := f.ask(t, "Name?")
 	require.NoError(t, f.store.BeginAnswer(ctx, answered.ID, "x", time.Unix(350, 0)))
 	f.markAnswered(t, answered.ID)
-	require.NoError(t, f.store.HoldQuestionWakes(ctx, []int64{open.ID}, time.Unix(360, 0)))
+	_, err = f.store.HoldQuestionWakes(ctx, []int64{open.ID}, time.Unix(360, 0), session.WakeHeldBudget)
+	require.NoError(t, err)
 
 	closed := newChild(t, svc, f.chief.ID, "msg-3$$call-3")
 	_, err = svc.CreateLeadSubagent(ctx, session.Subagent{

@@ -168,7 +168,7 @@ func (q *Queries) GetLead(ctx context.Context, sessionID string) (Lead, error) {
 const getQuestion = `-- name: GetQuestion :one
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
-    q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.answer_sent_at, q.wake_held_at, q.wake_held_reason, q.created_at, q.resolved_at, q.notified_at,
     q.chief_verdict, q.chief_reason, q.updated_at,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
@@ -192,6 +192,7 @@ type GetQuestionRow struct {
 	Dismissal      int64         `json:"dismissal"`
 	AnswerSentAt   sql.NullInt64 `json:"answer_sent_at"`
 	WakeHeldAt     sql.NullInt64 `json:"wake_held_at"`
+	WakeHeldReason string        `json:"wake_held_reason"`
 	CreatedAt      int64         `json:"created_at"`
 	ResolvedAt     sql.NullInt64 `json:"resolved_at"`
 	NotifiedAt     sql.NullInt64 `json:"notified_at"`
@@ -218,6 +219,7 @@ func (q *Queries) GetQuestion(ctx context.Context, id int64) (GetQuestionRow, er
 		&i.Dismissal,
 		&i.AnswerSentAt,
 		&i.WakeHeldAt,
+		&i.WakeHeldReason,
 		&i.CreatedAt,
 		&i.ResolvedAt,
 		&i.NotifiedAt,
@@ -232,18 +234,27 @@ func (q *Queries) GetQuestion(ctx context.Context, id int64) (GetQuestionRow, er
 	return i, err
 }
 
-const holdQuestionWake = `-- name: HoldQuestionWake :exec
-UPDATE lead_questions SET wake_held_at = ?1 WHERE id = ?2 AND wake_held_at IS NULL
+const holdQuestionWake = `-- name: HoldQuestionWake :execrows
+UPDATE lead_questions SET wake_held_at = COALESCE(wake_held_at, ?1),
+    wake_held_reason = ?2,
+    updated_at = MAX(updated_at + 1, ?1)
+WHERE id = ?3 AND (wake_held_at IS NULL OR wake_held_reason != ?2)
 `
 
 type HoldQuestionWakeParams struct {
-	WakeHeldAt sql.NullInt64 `json:"wake_held_at"`
-	ID         int64         `json:"id"`
+	WakeHeldAt     sql.NullInt64 `json:"wake_held_at"`
+	WakeHeldReason string        `json:"wake_held_reason"`
+	ID             int64         `json:"id"`
 }
 
-func (q *Queries) HoldQuestionWake(ctx context.Context, arg HoldQuestionWakeParams) error {
-	_, err := q.exec(ctx, q.holdQuestionWakeStmt, holdQuestionWake, arg.WakeHeldAt, arg.ID)
-	return err
+// The first hold keeps its time; a later one with another reason replaces
+// the reason, so the question shows what holds it now.
+func (q *Queries) HoldQuestionWake(ctx context.Context, arg HoldQuestionWakeParams) (int64, error) {
+	result, err := q.exec(ctx, q.holdQuestionWakeStmt, holdQuestionWake, arg.WakeHeldAt, arg.WakeHeldReason, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const lastQuestionID = `-- name: LastQuestionID :one
@@ -400,7 +411,7 @@ func (q *Queries) ListCloseBlockers(ctx context.Context, arg ListCloseBlockersPa
 const listInFlightAnswers = `-- name: ListInFlightAnswers :many
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
-    q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.answer_sent_at, q.wake_held_at, q.wake_held_reason, q.created_at, q.resolved_at, q.notified_at,
     q.chief_verdict, q.chief_reason, q.updated_at,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
@@ -425,6 +436,7 @@ type ListInFlightAnswersRow struct {
 	Dismissal      int64         `json:"dismissal"`
 	AnswerSentAt   sql.NullInt64 `json:"answer_sent_at"`
 	WakeHeldAt     sql.NullInt64 `json:"wake_held_at"`
+	WakeHeldReason string        `json:"wake_held_reason"`
 	CreatedAt      int64         `json:"created_at"`
 	ResolvedAt     sql.NullInt64 `json:"resolved_at"`
 	NotifiedAt     sql.NullInt64 `json:"notified_at"`
@@ -457,6 +469,7 @@ func (q *Queries) ListInFlightAnswers(ctx context.Context, chiefSessionID string
 			&i.Dismissal,
 			&i.AnswerSentAt,
 			&i.WakeHeldAt,
+			&i.WakeHeldReason,
 			&i.CreatedAt,
 			&i.ResolvedAt,
 			&i.NotifiedAt,
@@ -484,7 +497,7 @@ func (q *Queries) ListInFlightAnswers(ctx context.Context, chiefSessionID string
 const listOpenQuestions = `-- name: ListOpenQuestions :many
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
-    q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.answer_sent_at, q.wake_held_at, q.wake_held_reason, q.created_at, q.resolved_at, q.notified_at,
     q.chief_verdict, q.chief_reason, q.updated_at,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
@@ -509,6 +522,7 @@ type ListOpenQuestionsRow struct {
 	Dismissal      int64         `json:"dismissal"`
 	AnswerSentAt   sql.NullInt64 `json:"answer_sent_at"`
 	WakeHeldAt     sql.NullInt64 `json:"wake_held_at"`
+	WakeHeldReason string        `json:"wake_held_reason"`
 	CreatedAt      int64         `json:"created_at"`
 	ResolvedAt     sql.NullInt64 `json:"resolved_at"`
 	NotifiedAt     sql.NullInt64 `json:"notified_at"`
@@ -541,6 +555,7 @@ func (q *Queries) ListOpenQuestions(ctx context.Context, chiefSessionID string) 
 			&i.Dismissal,
 			&i.AnswerSentAt,
 			&i.WakeHeldAt,
+			&i.WakeHeldReason,
 			&i.CreatedAt,
 			&i.ResolvedAt,
 			&i.NotifiedAt,
@@ -568,7 +583,7 @@ func (q *Queries) ListOpenQuestions(ctx context.Context, chiefSessionID string) 
 const listQuestions = `-- name: ListQuestions :many
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
-    q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.answer_sent_at, q.wake_held_at, q.wake_held_reason, q.created_at, q.resolved_at, q.notified_at,
     q.chief_verdict, q.chief_reason, q.updated_at,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
@@ -605,6 +620,7 @@ type ListQuestionsRow struct {
 	Dismissal      int64         `json:"dismissal"`
 	AnswerSentAt   sql.NullInt64 `json:"answer_sent_at"`
 	WakeHeldAt     sql.NullInt64 `json:"wake_held_at"`
+	WakeHeldReason string        `json:"wake_held_reason"`
 	CreatedAt      int64         `json:"created_at"`
 	ResolvedAt     sql.NullInt64 `json:"resolved_at"`
 	NotifiedAt     sql.NullInt64 `json:"notified_at"`
@@ -643,6 +659,7 @@ func (q *Queries) ListQuestions(ctx context.Context, arg ListQuestionsParams) ([
 			&i.Dismissal,
 			&i.AnswerSentAt,
 			&i.WakeHeldAt,
+			&i.WakeHeldReason,
 			&i.CreatedAt,
 			&i.ResolvedAt,
 			&i.NotifiedAt,
@@ -670,7 +687,7 @@ func (q *Queries) ListQuestions(ctx context.Context, arg ListQuestionsParams) ([
 const listUndeliveredQuestions = `-- name: ListUndeliveredQuestions :many
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
-    q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.answer_sent_at, q.wake_held_at, q.wake_held_reason, q.created_at, q.resolved_at, q.notified_at,
     q.chief_verdict, q.chief_reason, q.updated_at,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
@@ -695,6 +712,7 @@ type ListUndeliveredQuestionsRow struct {
 	Dismissal      int64         `json:"dismissal"`
 	AnswerSentAt   sql.NullInt64 `json:"answer_sent_at"`
 	WakeHeldAt     sql.NullInt64 `json:"wake_held_at"`
+	WakeHeldReason string        `json:"wake_held_reason"`
 	CreatedAt      int64         `json:"created_at"`
 	ResolvedAt     sql.NullInt64 `json:"resolved_at"`
 	NotifiedAt     sql.NullInt64 `json:"notified_at"`
@@ -727,6 +745,7 @@ func (q *Queries) ListUndeliveredQuestions(ctx context.Context, chiefSessionID s
 			&i.Dismissal,
 			&i.AnswerSentAt,
 			&i.WakeHeldAt,
+			&i.WakeHeldReason,
 			&i.CreatedAt,
 			&i.ResolvedAt,
 			&i.NotifiedAt,

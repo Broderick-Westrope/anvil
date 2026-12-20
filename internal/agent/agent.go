@@ -234,7 +234,7 @@ type sessionAgent struct {
 	// leadWakes counts each lead's wakes of a session since its last user
 	// run.
 	leadWakeBudget bool
-	leadWakes      *csync.Map[string, map[string]int]
+	leadWakes      *csync.Map[string, map[string]leadWakeCount]
 
 	// backgroundJobs tracks fire-and-forget goroutines spawned by Run
 	// (currently only title generation) so tests — and shutdown paths —
@@ -358,7 +358,7 @@ func NewSessionAgent(
 		exemptWakes:          csync.NewMap[string, int](),
 		wakeSuppressed:       csync.NewMap[string, bool](),
 		leadWakeBudget:       opts.LeadWakeBudget,
-		leadWakes:            csync.NewMap[string, map[string]int](),
+		leadWakes:            csync.NewMap[string, map[string]leadWakeCount](),
 	}
 }
 
@@ -631,8 +631,11 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 	})
 	if err != nil {
 		unlock()
-		if errors.Is(err, ErrWakeNotAllowed) {
-			a.holdQuestionWakes(ctx, call.SessionID)
+		// The waker records a draft's holds itself (HoldWake), so only
+		// admission's refusals are recorded here.
+		var refusal wakeRefusal
+		if errors.As(err, &refusal) {
+			a.holdQuestionWakes(ctx, call.SessionID, refusal.reason)
 		}
 		return nil, err
 	}
@@ -687,12 +690,14 @@ func (a *sessionAgent) planWake(sessionID string, deliverable jobevents.Delivera
 	p.childResult = a.jobEvents != nil && a.jobEvents.HasWakingResult(sessionID, deliverable)
 	p.exempt = p.childResult && exemptCount < maxExemptWakes
 	if a.leadWakeBudget {
-		// Past their budgets, leads' notices wait for the user: the chief's
-		// per-lead and session budgets replace free wakes, and only user
-		// input refills them.
-		p.free = false
-		p.exempt = exemptCount < maxChiefWakes && a.leadWakeLeft(sessionID, deliverable)
-		p.spent = p.childResult && !p.exempt
+		// The chief's lead budgets replace free wakes, and only user input
+		// refills them. A question means its lead is blocked, so it wakes
+		// the chief past the result budgets and uses none of them; past
+		// their budgets, leads' notices wait for the user.
+		question, result := a.leadWakesLeft(sessionID, deliverable)
+		p.free = question
+		p.exempt = result && exemptCount < maxChiefWakes
+		p.spent = p.childResult && !p.free && !p.exempt
 		p.childResult = false
 	}
 	return p
@@ -706,13 +711,21 @@ func (a *sessionAgent) admitWake(sessionID string, plan wakePlan) error {
 	}
 	switch {
 	case a.leadWakeBudget && a.admission.pausedLocked(sessionID):
+		return wakeRefusal{session.WakeHeldPaused}
 	case plan.spent:
 		slog.Info("Wake refused with a lead's notice waiting", "session_id", sessionID, "cancelled", plan.suppressed)
 	case plan.childResult:
 		slog.Info("Wake refused with a background result waiting", "session_id", sessionID, "cancelled", plan.suppressed)
 	}
-	return ErrWakeNotAllowed
+	return wakeRefusal{session.WakeHeldBudget}
 }
+
+// wakeRefusal is ErrWakeNotAllowed from admitWake, with the reason a
+// held question shows.
+type wakeRefusal struct{ reason session.WakeHeldReason }
+
+func (wakeRefusal) Error() string { return ErrWakeNotAllowed.Error() }
+func (wakeRefusal) Unwrap() error { return ErrWakeNotAllowed }
 
 func (a *sessionAgent) wakeAllowedLocked(sessionID string, plan wakePlan) bool {
 	if a.leadWakeBudget && a.admission.pausedLocked(sessionID) {

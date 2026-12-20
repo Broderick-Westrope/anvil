@@ -398,3 +398,20 @@ func TestAWrongHostRefusalCarriesTheHoldersPIDOverTheWire(t *testing.T) {
 	require.Equal(t, 4242, wrong.PID)
 	require.Equal(t, refusal.Error(), got.Error())
 }
+
+func TestAQuestionCarriesWhyItsWakeWasHeld(t *testing.T) {
+	t.Parallel()
+	q := session.LeadQuestion{
+		ID: 7, State: session.QuestionOpen, CreatedAt: 100, UpdatedAt: 300,
+		NotifiedAt: 0, WakeHeldAt: 200, WakeHeldReason: session.WakeHeldBudget,
+	}
+
+	wire := apiconv.Question(q)
+
+	require.Equal(t, int64(200), wire.WakeHeldAt)
+	require.Equal(t, "budget", wire.WakeHeldReason)
+	require.Equal(t, q, apiconv.FromQuestion(wire), "a client sees the held question as the chief's process does")
+
+	q.NotifiedAt = 250
+	require.Equal(t, q, apiconv.FromQuestion(apiconv.Question(q)))
+}

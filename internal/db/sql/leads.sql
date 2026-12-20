@@ -75,7 +75,7 @@ SELECT CAST(COALESCE(MAX(id), 0) AS INTEGER) FROM lead_questions WHERE lead_sess
 -- name: GetQuestion :one
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
-    q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.answer_sent_at, q.wake_held_at, q.wake_held_reason, q.created_at, q.resolved_at, q.notified_at,
     q.chief_verdict, q.chief_reason, q.updated_at,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
@@ -90,7 +90,7 @@ WHERE q.id = ?;
 -- name: ListUndeliveredQuestions :many
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
-    q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.answer_sent_at, q.wake_held_at, q.wake_held_reason, q.created_at, q.resolved_at, q.notified_at,
     q.chief_verdict, q.chief_reason, q.updated_at,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
@@ -106,7 +106,7 @@ ORDER BY q.id;
 -- name: ListOpenQuestions :many
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
-    q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.answer_sent_at, q.wake_held_at, q.wake_held_reason, q.created_at, q.resolved_at, q.notified_at,
     q.chief_verdict, q.chief_reason, q.updated_at,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
@@ -122,7 +122,7 @@ ORDER BY q.id;
 -- name: ListInFlightAnswers :many
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
-    q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.answer_sent_at, q.wake_held_at, q.wake_held_reason, q.created_at, q.resolved_at, q.notified_at,
     q.chief_verdict, q.chief_reason, q.updated_at,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
@@ -138,7 +138,7 @@ ORDER BY q.id;
 -- name: ListQuestions :many
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
-    q.answer_sent_at, q.wake_held_at, q.created_at, q.resolved_at, q.notified_at,
+    q.answer_sent_at, q.wake_held_at, q.wake_held_reason, q.created_at, q.resolved_at, q.notified_at,
     q.chief_verdict, q.chief_reason, q.updated_at,
     CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
     CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
@@ -188,5 +188,10 @@ UPDATE lead_questions SET answer = '', dismissal = 0, answer_sent_at = NULL,
     chief_verdict = CASE WHEN chief_verdict IN ('answered', 'dismissed') THEN '' ELSE chief_verdict END
 WHERE id = sqlc.arg(id) AND state IN ('open', 'proposed') AND answer_sent_at = sqlc.arg(answer_sent_at);
 
--- name: HoldQuestionWake :exec
-UPDATE lead_questions SET wake_held_at = sqlc.arg(wake_held_at) WHERE id = sqlc.arg(id) AND wake_held_at IS NULL;
+-- name: HoldQuestionWake :execrows
+-- The first hold keeps its time; a later one with another reason replaces
+-- the reason, so the question shows what holds it now.
+UPDATE lead_questions SET wake_held_at = COALESCE(wake_held_at, sqlc.arg(wake_held_at)),
+    wake_held_reason = sqlc.arg(wake_held_reason),
+    updated_at = MAX(updated_at + 1, sqlc.arg(wake_held_at))
+WHERE id = sqlc.arg(id) AND (wake_held_at IS NULL OR wake_held_reason != sqlc.arg(wake_held_reason));

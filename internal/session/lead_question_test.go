@@ -396,18 +396,32 @@ func TestProposingAndDismissing(t *testing.T) {
 	require.Equal(t, "not needed", got.Answer)
 }
 
-func TestAHeldWakeIsRecordedOnce(t *testing.T) {
+func TestAHeldWakeKeepsItsFirstTimeAndLatestReason(t *testing.T) {
 	t.Parallel()
 	f := newQuestionFixture(t)
 	q := f.ask(t, "Which branch?")
 	ctx := t.Context()
 
-	require.NoError(t, f.store.HoldQuestionWakes(ctx, []int64{q.ID}, time.Unix(500, 0)))
-	require.NoError(t, f.store.HoldQuestionWakes(ctx, []int64{q.ID}, time.Unix(600, 0)))
+	changed, err := f.store.HoldQuestionWakes(ctx, []int64{q.ID}, time.Unix(500, 0), session.WakeHeldDraft)
+	require.NoError(t, err)
+	require.Equal(t, []int64{q.ID}, changed, "a first hold changes the question")
+	held, err := f.store.GetQuestion(ctx, q.ID)
+	require.NoError(t, err)
+
+	changed, err = f.store.HoldQuestionWakes(ctx, []int64{q.ID}, time.Unix(550, 0), session.WakeHeldDraft)
+	require.NoError(t, err)
+	require.Empty(t, changed, "the same reason again changes nothing")
+
+	changed, err = f.store.HoldQuestionWakes(ctx, []int64{q.ID}, time.Unix(600, 0), session.WakeHeldBudget)
+	require.NoError(t, err)
+	require.Equal(t, []int64{q.ID}, changed, "a new reason changes the question")
 
 	got, err := f.store.GetQuestion(ctx, q.ID)
 	require.NoError(t, err)
-	require.Equal(t, int64(500_000), got.WakeHeldAt, "the first refusal is kept")
+	require.Equal(t, int64(500_000), got.WakeHeldAt, "the first refusal's time is kept")
+	require.Equal(t, session.WakeHeldBudget, got.WakeHeldReason, "the latest reason shows")
+	require.Equal(t, session.WakeHeldDraft, held.WakeHeldReason)
+	require.Greater(t, got.UpdatedAt, held.UpdatedAt, "readers see the newer copy")
 }
 
 func TestListInFlightAnswers(t *testing.T) {

@@ -345,6 +345,9 @@ func leadsToast(alerts []leadView) tea.Cmd {
 		if q := firstLine(v.asking[0].Body); q != "" {
 			text += " — " + q
 		}
+		if held := heldNote(v.asking[0]); held != "" {
+			text += " (" + held + ")"
+		}
 		return util.ReportInfo(text)
 	}
 	needs := 0
@@ -577,6 +580,9 @@ func (f *leadsFeature) row(v leadView, now time.Time) dialog.LeadRow {
 		q := v.asking[0]
 		row.Question = q.Body
 		var notes []string
+		if held := heldNote(q); held != "" {
+			notes = append(notes, held)
+		}
 		if q.State == session.QuestionProposed && q.Proposal != "" {
 			notes = append(notes, "chief proposes: "+firstLine(q.Proposal))
 		}
@@ -592,6 +598,26 @@ func (f *leadsFeature) row(v leadView, now time.Time) dialog.LeadRow {
 		row.Tool = "on " + l.CurrentTool
 	}
 	return row
+}
+
+// heldNote says why q waits on the user when a held wake kept it from the
+// chief, such as "held: wake budget", or "" when the chief has had it.
+func heldNote(q session.LeadQuestion) string {
+	if q.NotifiedAt != 0 || q.WakeHeldReason == session.WakeHeldNone {
+		return ""
+	}
+	return "held: " + heldWording(q.WakeHeldReason)
+}
+
+// heldWording words why a wake was held for the user.
+func heldWording(reason session.WakeHeldReason) string {
+	switch reason {
+	case session.WakeHeldBudget:
+		return "wake budget"
+	case session.WakeHeldPaused:
+		return "paused queue"
+	}
+	return string(reason)
 }
 
 func leadAge(d time.Duration) string {

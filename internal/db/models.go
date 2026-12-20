@@ -90,6 +90,7 @@ type LeadQuestion struct {
 	ChiefVerdict   string        `json:"chief_verdict"`
 	ChiefReason    string        `json:"chief_reason"`
 	UpdatedAt      int64         `json:"updated_at"`
+	WakeHeldReason string        `json:"wake_held_reason"`
 }
 
 type McpOauthClient struct {

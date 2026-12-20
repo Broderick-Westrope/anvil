@@ -150,9 +150,10 @@ type Leads interface {
 	// proposed as it was. One the lead read, or a later one, stays. It
 	// reports whether it cleared one.
 	ReturnAnswer(ctx context.Context, id, sentAt int64) (bool, error)
-	// HoldQuestionWakes records that a wake was refused with the
-	// questions ids pending, keeping the first time.
-	HoldQuestionWakes(ctx context.Context, ids []int64, now time.Time) error
+	// HoldQuestionWakes records that a wake was refused for reason with
+	// the questions ids pending, keeping the first time and the latest
+	// reason. It returns the questions newly held or held for a new reason.
+	HoldQuestionWakes(ctx context.Context, ids []int64, now time.Time, reason WakeHeldReason) ([]int64, error)
 }
 
 func (s *service) ChiefSessionID(ctx context.Context) (string, error) {

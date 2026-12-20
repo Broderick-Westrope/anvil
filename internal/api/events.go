@@ -119,6 +119,14 @@ type Question struct {
 	ResolvedAt   int64  `json:"resolved_at,omitempty"`
 	Handle       string `json:"handle,omitempty"`
 	LeadTitle    string `json:"lead_title,omitempty"`
+	// NotifiedAt is when the question reached the chief, and WakeHeldAt
+	// when a wake of the chief was first held with it pending, for the
+	// reason WakeHeldReason (budget, paused, draft or restart; the latest
+	// hold's). A question held and not yet notified waits on the
+	// user while the chief is idle.
+	NotifiedAt     int64  `json:"notified_at,omitempty"`
+	WakeHeldAt     int64  `json:"wake_held_at,omitempty"`
+	WakeHeldReason string `json:"wake_held_reason,omitempty"`
 	// UpdatedAt is when the question last changed, Unix ms. It grows with
 	// every change, so of two copies from different endpoints the one with
 	// the larger value is newer.
