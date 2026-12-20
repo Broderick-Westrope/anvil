@@ -141,12 +141,11 @@ func closeOutcome(handle string, state session.SubagentCallState, closed bool, b
 // left the lead open for a question wakes the chief as any result does.
 func (c *coordinator) endWake(ctx context.Context, end callEnd) jobevents.Wake {
 	wake := stateWake(end.state)
-	if !end.closeLead || end.state != session.SubagentCallCompleted {
-		return wake
-	}
+	// Only a lead_close call that completed closes a lead, and a closed
+	// lead runs nothing else, so a closed lead is the whole test.
 	ctx = context.WithoutCancel(ctx)
-	lead, ok, err := c.sessions.GetLead(ctx, end.childID)
-	if err != nil || !ok || lead.ClosedAt == 0 || c.closeRecorded(ctx, end.childID) {
+	lead, _, err := c.sessions.GetLead(ctx, end.childID)
+	if err != nil || lead.ClosedAt == 0 || c.closeRecorded(ctx, end.childID) {
 		return wake
 	}
 	slog.Info("Lead closed recording nothing; its notice waits for the chief's next turn", "lead", end.handle)
