@@ -45,9 +45,9 @@ func Ancestors(pid int) []int {
 	return out
 }
 
-// Executable returns pid's executable path as the kernel resolved it when
-// the process started, not the path it was started by, so a symlink
-// can't pose as another program. It fails where it can't read one: off
+// Executable returns the path of pid's executable file as it is now,
+// symlinks resolved, not the path it was started by, so a symlink can't
+// pose as another program. It fails where it can't read one: off
 // macOS, and in builds without cgo.
 func Executable(pid int) (string, error) {
 	return executable(pid)

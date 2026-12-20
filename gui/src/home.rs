@@ -26,7 +26,7 @@ pub const SWALLOW: f64 = 0.3;
 /// Seconds before a failed `lead.mark_viewed` is tried again (window clock).
 pub const RETRY: f64 = 30.0;
 /// The toast for the first `forbidden` mark in a run: the host takes this window for an agent.
-pub const FORBIDDEN: &str = "The host refuses this window's writes (forbidden), so nothing is marked seen: it counts as an agent when started from an Anvil shell, or as an app outside ~/Applications or /Applications.";
+pub const FORBIDDEN: &str = "The host refused this window's writes (forbidden), so nothing is marked seen.";
 /// Seconds between reads of the closed leads while home shows.
 pub const HOME_EVERY: f64 = 60.0;
 const DAY: i64 = 86_400_000;

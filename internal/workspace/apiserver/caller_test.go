@@ -71,6 +71,14 @@ func TestClassifyPeer(t *testing.T) {
 	}
 }
 
+func TestClassifyPeerWithNoHomeTrustsOnlyTheSystemGUI(t *testing.T) {
+	t.Parallel()
+	relative := func() (string, error) { return guiBundlePath, nil }
+	system := func() (string, error) { return "/" + guiBundlePath, nil }
+	require.Equal(t, caller{agent: true}, classifyPeer(false, nil, false, relative, ""))
+	require.Equal(t, caller{}, classifyPeer(false, nil, false, system, ""))
+}
+
 func TestClassifyPeerReadsTheExecutableOnlyForALaunchdPeerWithNoTerminal(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {

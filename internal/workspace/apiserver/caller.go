@@ -5,10 +5,11 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"sync"
 
+	"github.com/Broderick-Westrope/anvil/internal/home"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/lineage"
 )
@@ -96,9 +97,8 @@ func (s *Server) classifyConn(c net.Conn) caller {
 		tree = append(tree, a.PID)
 	}
 	underAnvil := jobstore.UnderLiveInstance(s.ctx, s.app.Queries, tree, os.Getpid())
-	home, _ := os.UserHomeDir()
 	executable := func() (string, error) { return lineage.Executable(pid) }
-	peer := classifyPeer(hasTTY, ancestors, underAnvil, executable, home)
+	peer := classifyPeer(hasTTY, ancestors, underAnvil, executable, home.Dir())
 	peer.pid = pid
 	return peer
 }
@@ -112,11 +112,13 @@ func (s *Server) classifyConn(c net.Conn) caller {
 //
 // The installed GUI is the exception: an app LaunchServices starts has no
 // terminal and launchd for its parent, so a peer with no ancestors whose
-// executable, as the kernel resolved it, is the installed GUI's is a
-// person. The path pin means getting past it takes replacing the installed
-// app, and release GUI builds have no scripting or inspect tooling, so
-// they write only on a person's input. executable is read only for such a
-// peer, and an error reading it counts as an agent.
+// executable file, by its current path with symlinks resolved, is the
+// installed GUI's is a person. Getting past the pin takes putting a
+// program at the installed GUI's path, as replacing the app does, and
+// release GUI builds have no scripting or inspect tooling, so they write
+// only on input, which takes synthetic events to fake. executable is read
+// only for such a peer; an error reading it, or no home directory, counts
+// as an agent.
 func classifyPeer(hasTTY bool, ancestors []lineage.Process, underAnvil bool, executable func() (string, error), home string) caller {
 	if underAnvil {
 		return caller{agent: true}
@@ -139,9 +141,9 @@ func classifyPeer(hasTTY bool, ancestors []lineage.Process, underAnvil bool, exe
 const guiBundlePath = "Applications/Anvil.app/Contents/MacOS/anvil-gui"
 
 func isInstalledGUI(executable func() (string, error), home string) bool {
-	path, err := executable()
+	exe, err := executable()
 	if err != nil {
 		return false
 	}
-	return path == filepath.Join("/", guiBundlePath) || path == filepath.Join(home, guiBundlePath)
+	return exe == path.Join("/", guiBundlePath) || home != "" && exe == path.Join(home, guiBundlePath)
 }
