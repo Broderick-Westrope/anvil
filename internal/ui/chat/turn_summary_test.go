@@ -72,7 +72,8 @@ func TestTurnSummaryShowsDurationAndExpandedGlyph(t *testing.T) {
 
 	require.Equal(t, "▸ 1 tool · 1m41s", ansi.Strip(s.RawRender(120)))
 
-	require.True(t, s.ToggleExpanded())
+	s.SetTurn([]MessageItem{tool}, []MessageItem{user, tool, reply}, nil, true)
+	require.True(t, s.Expanded())
 	require.Equal(t, "▾ 1 tool · 1m41s", ansi.Strip(s.RawRender(120)))
 }
 
@@ -106,7 +107,7 @@ func TestTurnSummaryFollowsABackgroundTaskThatEndsLater(t *testing.T) {
 	s := NewTurnSummaryItem(b.sty, "u1")
 	s.SetTurn([]MessageItem{task}, []MessageItem{user, task}, nil, false)
 	before := s.Version()
-	require.Equal(t, "▸ 1 agent", ansi.Strip(s.RawRender(120)))
+	require.Equal(t, "▸ 1 agent · 1 running", ansi.Strip(s.RawRender(120)), "the folded row's spinner shows as running")
 
 	task.SetBackgroundChild(false, session.SubagentCallFailed, time.Unix(b.now+30, 0))
 
@@ -132,4 +133,38 @@ func TestTurnSummarySetTurnBumpsOnlyOnChange(t *testing.T) {
 	require.False(t, s.Finished())
 	require.Equal(t, "u1:turn-summary", s.ID())
 	require.Equal(t, "u1", s.Key())
+}
+
+func TestTurnSummaryCountsRunningRows(t *testing.T) {
+	t.Parallel()
+
+	b := newTurnBuilder()
+	streaming := NewToolMessageItem(b.sty, "m", message.ToolCall{ID: "s", Name: "bash", Input: "{"}, nil, false, ToolItemOptions{})
+	stepping := NewToolMessageItem(b.sty, "m", message.ToolCall{ID: "r", Name: "bash", Input: "{}", Finished: true}, nil, false, ToolItemOptions{})
+	stepping.SetStepRunning(true)
+	orphaned := NewToolMessageItem(b.sty, "m", message.ToolCall{ID: "o", Name: "bash", Input: "{}", Finished: true}, nil, false, ToolItemOptions{})
+	s := NewTurnSummaryItem(b.sty, "u1")
+	s.SetTurn([]MessageItem{streaming, stepping, orphaned, b.bash("done")}, nil, nil, false)
+
+	require.Equal(t, "▸ 4 tools · 2 running", ansi.Strip(s.RawRender(120)), "an orphaned call isn't running")
+
+	v := s.Version()
+	stepping.SetResult(&message.ToolResult{ToolCallID: "r", Content: "ok"})
+	require.Greater(t, s.Version(), v)
+	require.Equal(t, "▸ 4 tools · 1 running", ansi.Strip(s.RawRender(120)))
+}
+
+func TestTurnSummaryIgnoresTheReplyStreaming(t *testing.T) {
+	t.Parallel()
+
+	b := newTurnBuilder()
+	tool := b.bash("t1")
+	reply := NewAssistantMessageItem(b.sty, b.assistantMsg("a1", "Partial", "")).(*AssistantMessageItem)
+	s := NewTurnSummaryItem(b.sty, "u1")
+	s.SetTurn([]MessageItem{tool}, []MessageItem{b.user("u1"), tool, reply}, nil, false)
+	v := s.Version()
+
+	reply.SetMessage(b.assistantMsg("a1", "Partial and more", ""))
+
+	require.Equal(t, v, s.Version(), "the reply streaming doesn't re-render the line")
 }

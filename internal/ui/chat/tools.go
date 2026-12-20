@@ -605,6 +605,12 @@ func (t *baseToolMessageItem) SetStepRunning(running bool) {
 	t.Bump()
 }
 
+// stepInFlight reports whether the call has no result yet while the step
+// that made it is still running it.
+func (t *baseToolMessageItem) stepInFlight() bool {
+	return t.stepRunning && t.computeStatus() == ToolStatusRunning
+}
+
 // TimerCandidate implements [ToolMessageItem]. It runs for every item on
 // every tick, so the cheap checks come before hasOwnTimer's JSON parse.
 func (t *baseToolMessageItem) TimerCandidate() bool {

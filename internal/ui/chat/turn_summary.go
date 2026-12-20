@@ -26,9 +26,8 @@ const (
 // reply's model footer would follow it, it shows the footer too, so a
 // finished turn gains no line.
 //
-// It counts from the items it summarises each time it renders, so its
-// version follows theirs: a background task that finishes after the turn
-// changes the line without the chat refolding.
+// Its counts follow the folded items' versions, so a background task that
+// finishes after the turn changes the line without the chat refolding.
 type TurnSummaryItem struct {
 	*list.Versioned
 	*highlightableMessageItem
@@ -42,11 +41,12 @@ type TurnSummaryItem struct {
 	turn   []MessageItem
 	// footer is the reply's model footer the line shows, or nil.
 	footer *AssistantInfoItem
-	// memberVersions is the sum of turn's versions when last checked.
-	memberVersions uint64
+	// foldedVersions is the sum of folded's versions when counts and
+	// duration were last taken.
+	foldedVersions uint64
+	counts         turnCounts
+	duration       time.Duration
 }
-
-var _ Expandable = (*TurnSummaryItem)(nil)
 
 // NewTurnSummaryItem creates the summary of the turn whose first item has
 // the ID key.
@@ -61,8 +61,17 @@ func NewTurnSummaryItem(sty *styles.Styles, key string) *TurnSummaryItem {
 	}
 }
 
+// turnSummarySuffix ends a summary line's ID, after its turn's key.
+const turnSummarySuffix = ":turn-summary"
+
 // ID implements MessageItem.
-func (s *TurnSummaryItem) ID() string { return s.key + ":turn-summary" }
+func (s *TurnSummaryItem) ID() string { return s.key + turnSummarySuffix }
+
+// TurnKeyOfSummaryID is the turn key in a summary line's ID, or false for
+// any other ID.
+func TurnKeyOfSummaryID(id string) (string, bool) {
+	return strings.CutSuffix(id, turnSummarySuffix)
+}
 
 // Key is the ID of the turn's first item.
 func (s *TurnSummaryItem) Key() string { return s.key }
@@ -70,27 +79,36 @@ func (s *TurnSummaryItem) Key() string { return s.key }
 // Expanded reports whether the turn's folded items are shown.
 func (s *TurnSummaryItem) Expanded() bool { return s.expanded }
 
-// ToggleExpanded implements Expandable. The chat decides what the turn
-// shows; this only flips the glyph.
-func (s *TurnSummaryItem) ToggleExpanded() bool {
-	s.expanded = !s.expanded
-	s.Bump()
-	return s.expanded
-}
-
 // SetTurn sets what the line summarises: the folded items, every item in
 // the turn, the reply's footer to show (nil for none) and whether the turn
 // is expanded.
 func (s *TurnSummaryItem) SetTurn(folded, turn []MessageItem, footer MessageItem, expanded bool) {
 	info, _ := footer.(*AssistantInfoItem)
-	if s.expanded == expanded && s.footer == info && slices.Equal(s.folded, folded) && slices.Equal(s.turn, turn) {
-		return
+	same := s.expanded == expanded && s.footer == info && slices.Equal(s.folded, folded) && slices.Equal(s.turn, turn)
+	s.folded, s.turn, s.footer, s.expanded = folded, turn, info, expanded
+	if s.recount() || !same {
+		s.Bump()
 	}
-	s.folded = folded
-	s.turn = turn
-	s.footer = info
-	s.expanded = expanded
-	s.Bump()
+}
+
+// recount takes the counts and the duration again, and reports whether
+// they changed.
+func (s *TurnSummaryItem) recount() bool {
+	s.foldedVersions = sumVersions(s.folded)
+	counts, duration := countFolded(s.folded), turnDuration(s.turn)
+	if counts == s.counts && duration == s.duration {
+		return false
+	}
+	s.counts, s.duration = counts, duration
+	return true
+}
+
+func sumVersions(items []MessageItem) uint64 {
+	var sum uint64
+	for _, item := range items {
+		sum += item.Version()
+	}
+	return sum
 }
 
 // Footer is the model footer the line shows, or nil.
@@ -101,18 +119,19 @@ func (s *TurnSummaryItem) Footer() MessageItem {
 	return s.footer
 }
 
-// Version implements list.Item. It moves whenever an item in the turn
-// changes, since the counts and the duration come from them.
+// Version implements list.Item. It moves when a folded item changes what
+// the line counts. The duration is taken again then and on each SetTurn,
+// so a running turn's duration moves as its rows finish and as it refolds.
 func (s *TurnSummaryItem) Version() uint64 {
-	var sum uint64
-	for _, item := range s.turn {
-		sum += item.Version()
-	}
-	if sum != s.memberVersions {
-		s.memberVersions = sum
+	s.follow()
+	return s.Versioned.Version()
+}
+
+// follow takes the counts again when a folded item changed.
+func (s *TurnSummaryItem) follow() {
+	if sumVersions(s.folded) != s.foldedVersions && s.recount() {
 		s.Bump()
 	}
-	return s.Versioned.Version()
 }
 
 // Finished implements list.Item. The counts can change after the turn
@@ -142,8 +161,9 @@ func (s *TurnSummaryItem) Render(width int) string {
 // content is the line: the footer and the counts, or the glyph, the counts
 // and the duration.
 func (s *TurnSummaryItem) content(width int) string {
+	s.follow()
 	sep := s.sty.Messages.TurnSummary.Render(" · ")
-	parts := countFolded(s.folded).parts(s.sty)
+	parts := s.counts.parts(s.sty)
 	glyph := s.sty.Messages.TurnSummary.Render(TurnFoldedIcon)
 	if s.expanded {
 		glyph = s.sty.Messages.TurnSummary.Render(TurnExpandedIcon)
@@ -154,20 +174,20 @@ func (s *TurnSummaryItem) content(width int) string {
 			return common.Section(s.sty, ansi.Truncate(line, width, "…"), width)
 		}
 	}
-	if d := turnDuration(s.turn); d > 0 {
-		parts = append(parts, s.sty.Messages.TurnSummary.Render(d.String()))
+	if s.duration > 0 {
+		parts = append(parts, s.sty.Messages.TurnSummary.Render(s.duration.String()))
 	}
 	return ansi.Truncate(glyph+" "+strings.Join(parts, sep), width, "…")
 }
 
 // turnCounts is what a turn's folded items were.
 type turnCounts struct {
-	tools, agents, hooks, failed, blocked, messages int
+	tools, agents, hooks, running, failed, blocked, messages int
 }
 
 // countFolded counts items: tool rows, agent rows (task and agentic_fetch
-// calls), the hooks that executed on them, and how many failed or were
-// blocked by a hook. A blocked call counts only as blocked.
+// calls), the hooks that executed on them, and how many are still running,
+// failed or were blocked by a hook. A blocked call counts only as blocked.
 func countFolded(items []MessageItem) turnCounts {
 	var c turnCounts
 	for _, item := range items {
@@ -188,6 +208,8 @@ func countFolded(items []MessageItem) turnCounts {
 		}
 		c.hooks += hooks.Executed
 		switch {
+		case toolRunning(tool):
+			c.running++
 		case hooks.Blocked:
 			c.blocked++
 		case toolFailed(tool):
@@ -195,6 +217,20 @@ func countFolded(items []MessageItem) turnCounts {
 		}
 	}
 	return c
+}
+
+// toolRunning reports whether tool is still running, so a folded row's
+// spinner isn't lost: a background task call while its child runs, any
+// other call while its input streams or its step runs it.
+func toolRunning(tool ToolMessageItem) bool {
+	if a, ok := tool.(*AgentToolMessageItem); ok && a.backgroundCall() {
+		return a.BackgroundRunning()
+	}
+	if a, ok := tool.(Animatable); ok && a.Spinning() {
+		return true
+	}
+	step, ok := tool.(interface{ stepInFlight() bool })
+	return ok && step.stepInFlight()
 }
 
 // toolFailed reports whether tool failed: a background task call by how
@@ -221,6 +257,7 @@ func (c turnCounts) parts(sty *styles.Styles) []string {
 		{c.tools, "tool", "tools", plain.Render},
 		{c.agents, "agent", "agents", plain.Render},
 		{c.hooks, "hook", "hooks", plain.Render},
+		{c.running, "running", "running", plain.Render},
 		{c.failed, "failed", "failed", failure.Render},
 		{c.blocked, "blocked", "blocked", failure.Render},
 	} {
