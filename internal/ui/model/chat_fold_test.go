@@ -430,3 +430,144 @@ func TestChatSummaryCountsABackgroundTaskThatEndsLater(t *testing.T) {
 
 	require.Contains(t, ansi.Strip(c.list.Render()), "1 agent · 1 failed", "the line re-renders without a refold")
 }
+
+func TestChatMouseSelectionFollowsARefold(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, tallTurns(f)...)
+	c.SetFollow(false)
+	c.ScrollToTop()
+	// Drag from the second turn's message to its summary line.
+	from, to := c.indexInList(c.MessageItem("bu")), c.indexInList(c.fold.summaries["bu"])
+	c.mouseDownItem, c.mouseDownX, c.mouseDownY = from, 0, 0
+	c.mouseDragItem, c.mouseDragX, c.mouseDragY = to, 200, 0
+	c.list.Render()
+	before := c.HighlightContent()
+	require.Contains(t, before, "Question b")
+
+	c.SetSelected(1) // Opens the first turn above, shifting every index.
+	c.list.Render()
+
+	require.Equal(t, before, c.HighlightContent())
+	require.Equal(t, c.indexInList(c.MessageItem("bu")), c.mouseDownItem)
+}
+
+func TestChatMouseSelectionOnAFoldedRowIsCleared(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, f.finishedTurn("x")...)
+	c.SetFollow(false)
+	c.toggleTurn(c.fold.summaries["xu"])
+	c.mouseDownItem, c.mouseDownX, c.mouseDownY = c.indexInList(c.MessageItem("xt1")), 0, 0
+	c.mouseDragItem, c.mouseDragX, c.mouseDragY = c.indexInList(c.MessageItem("xa")), 200, 0
+	require.True(t, c.HasHighlight())
+
+	c.toggleTurn(c.fold.summaries["xu"])
+
+	require.False(t, c.HasHighlight(), "a selection starting on a row now folded is dropped")
+}
+
+func TestChatClicksOnAFoldedLayout(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, tallTurns(f)...)
+	c.SetFollow(false)
+	c.ScrollToTop()
+	c.Focus()
+	s := c.fold.summaries["au"]
+
+	handled, _ := c.HandleMouseDown(4, c.list.ItemRow(c.indexInList(s)))
+	require.True(t, handled)
+	require.Same(t, s, c.SelectedItem())
+	handled, _ = c.HandleDelayedClick(DelayedClickMsg{ClickID: c.pendingClickID})
+	require.True(t, handled)
+	require.True(t, s.Expanded(), "a click on the summary line opens the turn")
+
+	c.lastClickTime = time.Time{}
+	next := c.indexInList(s) + 1
+	handled, _ = c.HandleMouseDown(4, c.list.ItemRow(next))
+	require.True(t, handled)
+	require.Equal(t, "bu", c.SelectedItem().(chat.MessageItem).ID(), "a click on the row after it selects that row")
+}
+
+func TestChatStreamingIntoADrillInFolds(t *testing.T) {
+	t.Parallel()
+
+	m := newSplitTestUI()
+	child := NewChat(m.com)
+	child.SetSize(100, 40)
+	m.drillStack = []drillInEntry{{sessionID: "child", chat: child}}
+	m.appendSessionMessageToChat(child, message.Message{ID: "u", Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "Task"}}})
+	step := message.Message{ID: "s1", Role: message.Assistant, Parts: []message.ContentPart{
+		message.ToolCall{ID: "t1", Name: "bash", Input: `{"command":"ls"}`, Finished: true},
+		message.Finish{Reason: message.FinishReasonToolUse},
+	}}
+	m.appendSessionMessageToChat(child, step)
+	m.updateSessionMessageToChat(child, step)
+	reply := message.Message{ID: "s2", Role: message.Assistant, Parts: []message.ContentPart{message.TextContent{Text: ""}}}
+	m.appendSessionMessageToChat(child, reply)
+	reply.Parts = []message.ContentPart{message.TextContent{Text: "Done"}}
+
+	m.updateSessionMessageToChat(child, reply)
+
+	require.Equal(t, []string{"u", "s2", "u:turn-summary"}, listIDs(child))
+	require.Empty(t, listIDs(m.chat), "the root chat is untouched")
+}
+
+// freshTurns rebuilds tallTurns' items, as a reload does.
+func freshTurns() []chat.MessageItem { return tallTurns(newFoldFixture()) }
+
+func TestChatReloadKeepsAnExpandedTurn(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, tallTurns(f)...)
+	c.toggleTurn(c.fold.summaries["bu"])
+
+	c.SetMessages(freshTurns()...)
+
+	require.Contains(t, listIDs(c), "bt1", "the user's choice outlives the reload")
+	require.NotContains(t, listIDs(c), "at1")
+	require.True(t, c.fold.summaries["bu"].Expanded())
+}
+
+func TestChatRestoresABranchViewportByItem(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 8, tallTurns(f)...)
+	c.SetFollow(false)
+	c.Focus()
+	c.toggleTurn(c.fold.summaries["bu"])
+	c.selectListIndex(c.indexInList(c.fold.summaries["bu"]))
+	c.list.SetScrollPosition(c.indexInList(c.MessageItem("bt1")), 0)
+	c.ScrollBy(1)
+	saved := c.branchViewport()
+	top, line := c.list.ScrollPosition()
+	topID := c.list.ItemAt(top).(chat.MessageItem).ID()
+
+	c.SetMessages(freshTurns()...)
+	c.restoreBranchViewport(saved)
+
+	require.Equal(t, "bu:turn-summary", c.SelectedItem().(chat.MessageItem).ID(), "a summary line is found by its ID")
+	newTop, newLine := c.list.ScrollPosition()
+	require.Equal(t, topID, c.list.ItemAt(newTop).(chat.MessageItem).ID())
+	require.Equal(t, line, newLine)
+	require.False(t, c.Follow())
+}
+
+func TestChatRestoresABranchViewportByOffsetWhenItsItemsAreGone(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 8, tallTurns(f)...)
+	saved := branchViewport{selectedID: "gone", selectedIndex: 0, topID: "gone", offset: 2}
+
+	c.restoreBranchViewport(saved)
+
+	require.Equal(t, 2, c.list.Offset())
+	require.Equal(t, "au", c.SelectedItem().(chat.MessageItem).ID())
+}
