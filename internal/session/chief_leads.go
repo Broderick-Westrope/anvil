@@ -36,8 +36,9 @@ type ChiefLead struct {
 	// latest call's end.
 	CreatedAt, LastCallStartedAt, FinishedAt, ViewedAt, ClosedAt int64
 	Cost                                                         float64
-	// LastQuestionAt is when the lead last asked a question, in any
-	// state, in Unix milliseconds; 0 when it hasn't.
+	// LastQuestionAt is when the lead last asked a question that reached
+	// the user, in any state, in Unix milliseconds; 0 when it hasn't. One
+	// the chief answered or dismissed itself never reached the user.
 	LastQuestionAt int64
 	// ClosedBy is who closed the lead, "" while it's open.
 	ClosedBy LeadCloser
