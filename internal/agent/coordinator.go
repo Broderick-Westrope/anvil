@@ -1224,7 +1224,7 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 		OnIdle:               onIdle,
 		ShellWakes:           shellWakes,
 		LeadWakeBudget:       c.isChief(agentName, depth),
-		HourCache:            chiefCache,
+		hourCache:            chiefCache,
 		BackgroundTasks:      backgroundTasks,
 		StartedOn:            startedOn,
 		OnQuestionsChanged:   c.publishQuestions,

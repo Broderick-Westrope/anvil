@@ -275,6 +275,7 @@ type SessionAgentOptions struct {
 	admission            *admission
 	restarts             *restarts
 	runningSteps         *stepSet
+	hourCache            *hourCache
 	LargeModel           Model
 	SmallModel           Model
 	SystemPromptPrefix   string
@@ -296,7 +297,6 @@ type SessionAgentOptions struct {
 	// LeadWakeBudget budgets the session's wakes per lead, as the chief's
 	// are, instead of by the job wake caps alone.
 	LeadWakeBudget bool
-	HourCache      *hourCache
 	// ShellWakes reports whether shell job events may wake an idle
 	// session; nil means they may. Finished child results wake it either
 	// way.
@@ -373,7 +373,7 @@ func NewSessionAgent(
 		exemptWakes:          csync.NewMap[string, int](),
 		wakeSuppressed:       csync.NewMap[string, bool](),
 		leadWakeBudget:       opts.LeadWakeBudget,
-		hourCache:            opts.HourCache,
+		hourCache:            opts.hourCache,
 		leadWakes:            csync.NewMap[string, map[string]leadWakeCount](),
 	}
 }

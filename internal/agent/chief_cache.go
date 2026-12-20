@@ -12,10 +12,10 @@ import (
 	"charm.land/fantasy/providers/anthropic"
 )
 
-// fantasy can't send a cache TTL yet (charmbracelet/fantasy#487), so a
-// turn that wants the hour says so in hourCacheHeader and
-// hourCacheTransport writes the TTL into the request body. Delete both once
-// a fantasy release takes a TTL.
+// Fantasy can't send a cache TTL yet
+// (https://github.com/charmbracelet/fantasy/pull/487), so a turn that wants
+// the hour says so in hourCacheHeader and hourCacheTransport writes the TTL
+// into the request body. Delete both once a fantasy release takes a TTL.
 const longCacheTTL = "1h"
 
 const hourCacheHeader = "X-Anvil-Cache-Ttl"
@@ -58,7 +58,7 @@ func (t *hourCacheTransport) RoundTrip(req *http.Request) (*http.Response, error
 		return t.rt.RoundTrip(req)
 	}
 	if !t.cache.usable() || req.Body == nil {
-		return t.rt.RoundTrip(outgoing(req, nil))
+		return t.rt.RoundTrip(withoutHourHeader(req, nil))
 	}
 	body, err := io.ReadAll(req.Body)
 	_ = req.Body.Close()
@@ -68,9 +68,9 @@ func (t *hourCacheTransport) RoundTrip(req *http.Request) (*http.Response, error
 	long := bytes.ReplaceAll(body, fiveMinuteMarker, hourMarker)
 	if bytes.Equal(long, body) {
 		t.cache.turnOff("the request had no five-minute cache marker to rewrite")
-		return t.rt.RoundTrip(outgoing(req, body))
+		return t.rt.RoundTrip(withoutHourHeader(req, body))
 	}
-	resp, err := t.rt.RoundTrip(outgoing(req, long))
+	resp, err := t.rt.RoundTrip(withoutHourHeader(req, long))
 	if err != nil || resp.StatusCode != http.StatusBadRequest {
 		return resp, err
 	}
@@ -79,14 +79,14 @@ func (t *hourCacheTransport) RoundTrip(req *http.Request) (*http.Response, error
 	if err != nil {
 		return nil, fmt.Errorf("read rejected hour-cache response: %w", err)
 	}
-	plain, err := t.rt.RoundTrip(outgoing(req, body))
+	plain, err := t.rt.RoundTrip(withoutHourHeader(req, body))
 	if err == nil && plain.StatusCode == http.StatusOK {
 		t.cache.turnOff("the provider refused the ttl but took the request without it: " + string(reply))
 	}
 	return plain, err
 }
 
-func outgoing(req *http.Request, body []byte) *http.Request {
+func withoutHourHeader(req *http.Request, body []byte) *http.Request {
 	clone := req.Clone(req.Context())
 	clone.Header.Del(hourCacheHeader)
 	if body != nil {

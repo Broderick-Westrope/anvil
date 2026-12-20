@@ -45,7 +45,7 @@ func TestTheChiefKeepsItsCacheForAnHour(t *testing.T) {
 		priceInput   = 4.0
 		price5mWrite = 5.0
 	)
-	fiveMinuteMarker := map[string]any{"type": "ephemeral"}
+	fiveMinuteCacheControl := map[string]any{"type": "ephemeral"}
 	fiveMinuteCost := (cacheWrite*price5mWrite + 10*priceInput) / 1e6
 	tests := map[string]struct {
 		providerID      string
@@ -59,7 +59,7 @@ func TestTheChiefKeepsItsCacheForAnHour(t *testing.T) {
 		"ordinary session": {
 			providerID:      "anthropic",
 			target:          "chief",
-			wantMarker:      fiveMinuteMarker,
+			wantMarker:      fiveMinuteCacheControl,
 			wantPolicy:      cachePolicyAnthropicEphemeral,
 			wantWritePrice:  price5mWrite,
 			wantSessionCost: fiveMinuteCost,
@@ -77,7 +77,7 @@ func TestTheChiefKeepsItsCacheForAnHour(t *testing.T) {
 			providerID:      "anthropic",
 			chiefProcess:    true,
 			target:          "lead",
-			wantMarker:      fiveMinuteMarker,
+			wantMarker:      fiveMinuteCacheControl,
 			wantPolicy:      cachePolicyAnthropicEphemeral,
 			wantWritePrice:  price5mWrite,
 			wantSessionCost: fiveMinuteCost,
@@ -86,7 +86,7 @@ func TestTheChiefKeepsItsCacheForAnHour(t *testing.T) {
 			providerID:      "other-anthropic",
 			chiefProcess:    true,
 			target:          "chief",
-			wantMarker:      fiveMinuteMarker,
+			wantMarker:      fiveMinuteCacheControl,
 			wantPolicy:      cachePolicyAnthropicEphemeral,
 			wantWritePrice:  price5mWrite,
 			wantSessionCost: fiveMinuteCost,

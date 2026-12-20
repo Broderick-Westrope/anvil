@@ -373,11 +373,15 @@ func (t *turn) streamCall(history []fantasy.Message, files []fantasy.FilePart) f
 	if call.MaxOutputTokens > 0 {
 		maxOutputTokens = &call.MaxOutputTokens
 	}
+	headers := sessionHeaders(call.SessionID)
+	if t.cacheTTL != "" {
+		headers[hourCacheHeader] = t.cacheTTL
+	}
 	return fantasy.AgentStreamCall{
 		Prompt:           message.PromptWithTextAttachments(call.Prompt, call.Attachments),
 		Files:            files,
 		Messages:         history,
-		Headers:          t.headers(),
+		Headers:          headers,
 		ProviderOptions:  call.ProviderOptions,
 		MaxOutputTokens:  maxOutputTokens,
 		TopP:             call.TopP,
@@ -923,12 +927,4 @@ func failureFinish(err error) (reason message.FinishReason, title, detail string
 		return message.FinishReasonError, stringext.Capitalize(wrapped.Title), wrapped.Message
 	}
 	return message.FinishReasonError, defaultTitle, err.Error()
-}
-
-func (t *turn) headers() map[string]string {
-	headers := sessionHeaders(t.call.SessionID)
-	if t.cacheTTL != "" {
-		headers[hourCacheHeader] = t.cacheTTL
-	}
-	return headers
 }

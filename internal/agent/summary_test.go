@@ -155,11 +155,11 @@ func TestSummarizeAsksForAnOutputLimit(t *testing.T) {
 	}{
 		"a model limit above the summary cap": {
 			model: Model{CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 128000}},
-			want:  new(int64(summaryMaxOutputTokens)),
+			want:  new(int64(15_750)),
 		},
 		"the model's own limit at the cap": {
-			model: Model{CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: summaryMaxOutputTokens}},
-			want:  new(int64(summaryMaxOutputTokens)),
+			model: Model{CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 15_750}},
+			want:  new(int64(15_750)),
 		},
 		"a configured max below the cap": {
 			model: Model{
