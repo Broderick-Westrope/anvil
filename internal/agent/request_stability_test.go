@@ -23,18 +23,32 @@ const (
 )
 
 // recordingAnthropicServer answers every Messages API call with a short
-// text reply and records the bodies of requests for stableLargeModel, so
-// title generation on the small model doesn't count.
+// text reply and records the bodies of requests for one model, so title
+// generation on the small model doesn't count. It refuses a request that
+// carries hourCacheHeader, which must never leave the process.
 type recordingAnthropicServer struct {
 	*httptest.Server
 	mu     sync.Mutex
 	bodies [][]byte
 }
 
+// newRecordingAnthropicServer records requests for stableLargeModel.
 func newRecordingAnthropicServer(t *testing.T) *recordingAnthropicServer {
+	t.Helper()
+	return newRecordingAnthropicServerFor(t, stableLargeModel, nil)
+}
+
+// newRecordingAnthropicServerFor records requests for model. usage, when
+// set, returns the usage JSON object the reply to a recorded request
+// reports.
+func newRecordingAnthropicServerFor(t *testing.T, model string, usage func(body []byte) string) *recordingAnthropicServer {
 	t.Helper()
 	s := &recordingAnthropicServer{}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(hourCacheHeader) != "" {
+			http.Error(w, hourCacheHeader+" left the process", http.StatusBadRequest)
+			return
+		}
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -47,14 +61,18 @@ func newRecordingAnthropicServer(t *testing.T) *recordingAnthropicServer {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if head.Model == stableLargeModel {
+		replyUsage := `{"input_tokens":10,"output_tokens":0}`
+		if head.Model == model {
 			s.mu.Lock()
 			s.bodies = append(s.bodies, body)
 			s.mu.Unlock()
+			if usage != nil {
+				replyUsage = usage(body)
+			}
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, ev := range [][2]string{
-			{"message_start", fmt.Sprintf(`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":%q,"content":[],"stop_reason":null,"usage":{"input_tokens":10,"output_tokens":0}}}`, head.Model)},
+			{"message_start", fmt.Sprintf(`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":%q,"content":[],"stop_reason":null,"usage":%s}}`, head.Model, replyUsage)},
 			{"content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`},
 			{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}`},
 			{"content_block_stop", `{"type":"content_block_stop","index":0}`},

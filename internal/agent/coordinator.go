@@ -319,6 +319,9 @@ type Coordinator interface {
 
 type coordinator struct {
 	admission *admission
+	// hourCache is the chief's hour-long prompt cache, shared by its agent
+	// and every Anthropic provider the coordinator builds.
+	hourCache *hourCache
 	restarts  *restarts
 	drains    drainOnce
 	// carryFailed holds the sessions whose last carry at navigation, or
@@ -512,6 +515,7 @@ func NewCoordinator(
 		lifetime:       ctx,
 		admission:      newAdmission(ctx),
 		runningSteps:   newStepSet(),
+		hourCache:      &hourCache{},
 		cfg:            cfg,
 		sessions:       sessions,
 		messages:       messages,
@@ -1203,6 +1207,10 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 	if agentName == config.AgentLead {
 		startedOn = c.leadStartedOn
 	}
+	var chiefCache *hourCache
+	if c.isChief(agentName, depth) {
+		chiefCache = c.hourCache
+	}
 	result := NewSessionAgent(SessionAgentOptions{
 		admission:            c.admission,
 		restarts:             c.restarts,
@@ -1224,6 +1232,7 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 		OnIdle:               onIdle,
 		ShellWakes:           shellWakes,
 		LeadWakeBudget:       c.isChief(agentName, depth),
+		HourCache:            chiefCache,
 		BackgroundTasks:      backgroundTasks,
 		StartedOn:            startedOn,
 		OnQuestionsChanged:   c.publishQuestions,

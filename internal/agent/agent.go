@@ -250,6 +250,9 @@ type sessionAgent struct {
 	// run.
 	leadWakeBudget bool
 	leadWakes      *csync.Map[string, map[string]leadWakeCount]
+	// hourCache, set only on the chief's agent, keeps its top-level
+	// turns' prompt cache for an hour (see cacheTTL).
+	hourCache *hourCache
 
 	// backgroundJobs tracks fire-and-forget goroutines spawned by Run
 	// (currently only title generation) so tests — and shutdown paths —
@@ -297,6 +300,10 @@ type SessionAgentOptions struct {
 	// LeadWakeBudget budgets the session's wakes per lead, as the chief's
 	// are, instead of by the job wake caps alone.
 	LeadWakeBudget bool
+	// HourCache keeps the session's prompt cache for an hour instead of
+	// five minutes, for a session that sits idle between bursts for longer
+	// than that, as the chief does between its leads' reports.
+	HourCache *hourCache
 	// ShellWakes reports whether shell job events may wake an idle
 	// session; nil means they may. Finished child results wake it either
 	// way.
@@ -373,6 +380,7 @@ func NewSessionAgent(
 		exemptWakes:          csync.NewMap[string, int](),
 		wakeSuppressed:       csync.NewMap[string, bool](),
 		leadWakeBudget:       opts.LeadWakeBudget,
+		hourCache:            opts.HourCache,
 		leadWakes:            csync.NewMap[string, map[string]leadWakeCount](),
 	}
 }
@@ -433,6 +441,8 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 	t.session = currentSession
 	t.leaf = currentSession.LeafMessageID
 	t.parentSessionID = currentSession.ParentSessionID
+	t.cacheTTL = a.cacheTTL(t.largeModel, t.parentSessionID)
+	t.largeModel = pricedForCacheTTL(t.largeModel, t.cacheTTL)
 
 	msgs, raw, err := a.getSessionMessages(ctx, currentSession)
 	if err != nil {

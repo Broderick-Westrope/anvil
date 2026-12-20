@@ -1,0 +1,163 @@
+package agent
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const fiveMinuteBody = `{"system":[{"type":"text","text":"sys","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"say \"cache_control\":{\"type\":\"ephemeral\"}","cache_control":{"type":"ephemeral"}}]}]}`
+
+const hourBody = `{"system":[{"type":"text","text":"sys","cache_control":{"type":"ephemeral","ttl":"1h"}}],"messages":[{"role":"user","content":[{"type":"text","text":"say \"cache_control\":{\"type\":\"ephemeral\"}","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]}`
+
+// hourCacheServer records each request's body and the hour-cache header,
+// and answers with reply.
+type hourCacheServer struct {
+	*httptest.Server
+	mu      sync.Mutex
+	bodies  []string
+	headers []string
+}
+
+func newHourCacheServer(t *testing.T, reply func(body string) (int, string)) *hourCacheServer {
+	t.Helper()
+	s := &hourCacheServer{}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.Equal(t, int64(len(body)), r.ContentLength)
+		s.mu.Lock()
+		s.bodies = append(s.bodies, string(body))
+		s.headers = append(s.headers, r.Header.Get(hourCacheHeader))
+		s.mu.Unlock()
+		status, text := reply(string(body))
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, text)
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func (s *hourCacheServer) post(t *testing.T, cache *hourCache, hour bool) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, s.URL, strings.NewReader(fiveMinuteBody))
+	require.NoError(t, err)
+	if hour {
+		req.Header.Set(hourCacheHeader, longCacheTTL)
+	}
+	client := &http.Client{Transport: &hourCacheTransport{rt: http.DefaultTransport, cache: cache}}
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return resp.StatusCode, string(body)
+}
+
+func ok(string) (int, string) { return http.StatusOK, "fine" }
+
+// rejectTTL answers like an API that doesn't know the ttl field.
+func rejectTTL(body string) (int, string) {
+	if strings.Contains(body, `"ttl"`) {
+		return http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"system.0.cache_control.ttl: Extra inputs are not permitted"}}`
+	}
+	return http.StatusOK, "fine"
+}
+
+func TestHourCacheTransport(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		hour       bool
+		reply      func(string) (int, string)
+		wantBodies []string
+		wantStatus int
+		wantReply  string
+		// wantRejected is whether the transport stops asking for an hour.
+		wantRejected bool
+	}{
+		"a request that asks for an hour gets it on every marker, never in a string": {
+			hour: true, reply: ok,
+			wantBodies: []string{hourBody}, wantStatus: http.StatusOK, wantReply: "fine",
+		},
+		"a request that doesn't ask is sent as it is": {
+			reply:      ok,
+			wantBodies: []string{fiveMinuteBody}, wantStatus: http.StatusOK, wantReply: "fine",
+		},
+		"a provider that rejects the ttl gets the request again without it": {
+			hour: true, reply: rejectTTL,
+			wantBodies:   []string{hourBody, fiveMinuteBody},
+			wantStatus:   http.StatusOK,
+			wantReply:    "fine",
+			wantRejected: true,
+		},
+		"another bad request is returned as it is": {
+			hour: true,
+			reply: func(string) (int, string) {
+				return http.StatusBadRequest, `{"type":"error","error":{"message":"prompt is too long"}}`
+			},
+			wantBodies: []string{hourBody},
+			wantStatus: http.StatusBadRequest,
+			wantReply:  `{"type":"error","error":{"message":"prompt is too long"}}`,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			server := newHourCacheServer(t, tt.reply)
+			cache := &hourCache{}
+
+			status, reply := server.post(t, cache, tt.hour)
+
+			require.Equal(t, tt.wantStatus, status)
+			require.Equal(t, tt.wantReply, reply)
+			require.Equal(t, tt.wantBodies, server.bodies)
+			for _, header := range server.headers {
+				require.Empty(t, header, "the hour-cache header is Anvil's own and never leaves the process")
+			}
+			require.Equal(t, !tt.wantRejected, cache.usable())
+		})
+	}
+}
+
+func TestHourCacheTransportStopsAskingOnceRejected(t *testing.T) {
+	t.Parallel()
+	server := newHourCacheServer(t, rejectTTL)
+	cache := &hourCache{}
+
+	server.post(t, cache, true)
+	server.post(t, cache, true)
+
+	require.Equal(t, []string{hourBody, fiveMinuteBody, fiveMinuteBody}, server.bodies)
+}
+
+func TestHourCacheTransportResendsTheRewrittenBody(t *testing.T) {
+	t.Parallel()
+	var got bytes.Buffer
+	rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		require.NotNil(t, req.GetBody, "SDK retries reset the body through GetBody")
+		body, err := req.GetBody()
+		require.NoError(t, err)
+		_, err = io.Copy(&got, body)
+		require.NoError(t, err)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://anthropic.test", strings.NewReader(fiveMinuteBody))
+	require.NoError(t, err)
+	req.Header.Set(hourCacheHeader, longCacheTTL)
+
+	resp, err := (&hourCacheTransport{rt: rt, cache: &hourCache{}}).RoundTrip(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, hourBody, got.String())
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

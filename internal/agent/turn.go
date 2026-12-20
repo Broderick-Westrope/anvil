@@ -29,9 +29,12 @@ import (
 // leaf it writes to, the assistant message of the current step, and the
 // usage capture. Its methods are the fantasy stream callbacks.
 type turn struct {
-	a            *sessionAgent
-	call         SessionAgentCall
-	largeModel   Model
+	a          *sessionAgent
+	call       SessionAgentCall
+	largeModel Model
+	// cacheTTL is the TTL the turn's cache markers ask for; empty is the
+	// provider's default. largeModel's cache write price matches it.
+	cacheTTL     string
 	providerCfg  config.ProviderConfig
 	promptPrefix string
 	mcpListing   mcpListing
@@ -376,7 +379,7 @@ func (t *turn) streamCall(history []fantasy.Message, files []fantasy.FilePart) f
 		Prompt:           message.PromptWithTextAttachments(call.Prompt, call.Attachments),
 		Files:            files,
 		Messages:         history,
-		Headers:          sessionHeaders(call.SessionID),
+		Headers:          t.headers(),
 		ProviderOptions:  call.ProviderOptions,
 		MaxOutputTokens:  maxOutputTokens,
 		TopP:             call.TopP,
@@ -486,6 +489,7 @@ func (t *turn) prepareStep(callContext context.Context, options fantasy.PrepareS
 	if a.usageRecorder != nil {
 		stepUsage := a.newCapture(usageKindTurn, t.runID, t.call.SessionID, t.parentSessionID, t.largeModel, prepared.Tools, prepared.Messages)
 		stepUsage.stepIndex = options.StepNumber
+		stepUsage.cacheTTL = t.cacheTTL
 		stepUsage.messageID = assistantMsg.ID
 		t.mu.Lock()
 		if t.havePrevTurn {
@@ -921,4 +925,14 @@ func failureFinish(err error) (reason message.FinishReason, title, detail string
 		return message.FinishReasonError, stringext.Capitalize(wrapped.Title), wrapped.Message
 	}
 	return message.FinishReasonError, defaultTitle, err.Error()
+}
+
+// headers returns the HTTP headers of the turn's requests: the session's,
+// and hourCacheHeader when its cache markers ask for an hour.
+func (t *turn) headers() map[string]string {
+	headers := sessionHeaders(t.call.SessionID)
+	if t.cacheTTL != "" {
+		headers[hourCacheHeader] = t.cacheTTL
+	}
+	return headers
 }
