@@ -88,6 +88,8 @@ pub struct State {
     /// closed leads.
     pub presence: home::Presence,
     pub seen: home::Seen,
+    /// A `forbidden` mark has been toasted this run; it never is again.
+    pub told_forbidden: bool,
     pub home: home::Home,
     /// A drop to home swallows a pointer press until then (window clock); `swallowed` marks the
     /// press being swallowed, for its click's handler.
@@ -178,6 +180,7 @@ impl State {
             chosen_at: 0.0,
             presence: home::Presence { input_at: now, ..home::Presence::default() },
             seen: home::Seen::default(),
+            told_forbidden: false,
             home: home::Home { back_at: now, ..home::Home::default() },
             swallow_until: None,
             swallowed: false,
@@ -249,7 +252,7 @@ impl State {
                 Update::Turned { local, prompt, result } => self.turned(&local, &prompt, result),
                 Update::Handled(result) => self.handled_arrived(result),
                 Update::Home(result) => self.home_arrived(result),
-                Update::Viewed { activity, ok } => self.viewed_arrived(activity, ok),
+                Update::Viewed { activity, failed } => self.viewed_arrived(activity, failed),
                 Update::Opened(id) => self.opened(&id),
                 Update::NotOpened(why) => {
                     self.actions.say(format!("Couldn't open Revu: {why}"), self.clock);

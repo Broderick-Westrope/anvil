@@ -25,6 +25,8 @@ pub const SEEN: f64 = 1.0;
 pub const SWALLOW: f64 = 0.3;
 /// Seconds before a failed `lead.mark_viewed` is tried again (window clock).
 pub const RETRY: f64 = 30.0;
+/// The toast for the first `forbidden` mark in a run: the host takes this window for an agent.
+pub const FORBIDDEN: &str = "The host refuses this window's writes (forbidden), so nothing is marked seen: it counts as an agent when started from an Anvil shell, or as an app outside ~/Applications or /Applications.";
 /// Seconds between reads of the closed leads while home shows.
 pub const HOME_EVERY: f64 = 60.0;
 const DAY: i64 = 86_400_000;
@@ -408,20 +410,29 @@ impl State {
     }
 
     /// Sends `lead.mark_viewed` for `id`; a closed lead joins this look, so it stays listed
-    /// until the next coming back.
-    fn send_viewed(&mut self, id: &str, at: i64) {
+    /// until the next coming back. False when it couldn't go (the lead or its chief's host
+    /// is gone).
+    fn send_viewed(&mut self, id: &str, at: i64) -> bool {
         let (lead, closed) = match self.model.lead(id) {
             Some(lead) => (lead, false),
             None => match self.home.lead(id) {
                 Some(lead) => (lead, true),
-                None => return,
+                None => return false,
             },
         };
-        let Some(socket) = self.model.chief_socket(&lead.chief_session_id) else { return };
+        let Some(socket) = self.model.chief_socket(&lead.chief_session_id) else { return false };
         let call = Call { socket, method: "lead.mark_viewed".into(), params: json!({"session_id": id}) };
         self.actions.read(call, Read::MarkViewed((id.to_string(), at)));
         if closed {
             self.home.look.insert(id.to_string());
+        }
+        true
+    }
+
+    /// Sends a mark, or when it can't go, tries it again after [`RETRY`] like a failed one.
+    fn send_or_retry(&mut self, activity: Activity) {
+        if !self.send_viewed(&activity.0, activity.1) {
+            self.seen.failed(&activity, self.clock);
         }
     }
 
@@ -431,8 +442,8 @@ impl State {
         let (model, home) = (&self.model, &self.home);
         self.seen.prune(|id| model.lead(id).is_some() || home.lead(id).is_some());
         let looking = (self.present() && !self.overlay_open()).then(|| self.on_screen());
-        for (id, at) in self.seen.tick(looking, self.clock) {
-            self.send_viewed(&id, at);
+        for activity in self.seen.tick(looking, self.clock) {
+            self.send_or_retry(activity);
         }
     }
 
@@ -442,14 +453,19 @@ impl State {
             return;
         };
         if self.seen.sent(activity.clone()) {
-            self.send_viewed(&activity.0, activity.1);
+            self.send_or_retry(activity);
         }
     }
 
-    /// A `lead.mark_viewed` came back; a failure is tried again later.
-    pub fn viewed_arrived(&mut self, activity: (String, i64), ok: bool) -> bool {
-        if !ok {
-            self.seen.failed(&activity, self.clock);
+    /// A `lead.mark_viewed` came back; a failure is tried again later. The first `forbidden`
+    /// in a run is toasted, since otherwise nothing says why dots never clear.
+    pub fn viewed_arrived(&mut self, activity: (String, i64), failed: Option<String>) -> bool {
+        let Some(reason) = failed else { return false };
+        self.seen.failed(&activity, self.clock);
+        if reason == "forbidden" && !self.told_forbidden {
+            self.told_forbidden = true;
+            self.actions.say(FORBIDDEN, self.clock);
+            return true;
         }
         false
     }
@@ -942,12 +958,54 @@ mod headless {
         step(&mut rt, 0.5);
         step(&mut rt, 0.6);
         assert_eq!(marks(&rt).len(), 1);
-        feed(&mut rt, vec![Update::Viewed { activity: ("lead-vera".into(), 0), ok: false }]);
+        feed(&mut rt, vec![Update::Viewed { activity: ("lead-vera".into(), 0), failed: Some("not_found".into()) }]);
+        assert!(rt.state.actions.notice().is_none(), "an ordinary failure is retried quietly");
         step(&mut rt, 10.0);
         assert_eq!(marks(&rt).len(), 1, "no tight loop");
         step(&mut rt, RETRY);
         step(&mut rt, 1.1);
         assert_eq!(marks(&rt).len(), 2, "tried again");
+    }
+
+    #[test]
+    fn a_mark_that_cant_go_is_tried_again_after_thirty_seconds() {
+        let mut rt = runtime(None);
+        let orphaned: Vec<Lead> = fixture::closed_leads()
+            .into_iter()
+            .map(|mut l| {
+                l.chief_session_id = "chief-gone".into();
+                l
+            })
+            .collect();
+        feed(&mut rt, vec![Update::Home(Ok(orphaned))]);
+        step(&mut rt, 0.5);
+        step(&mut rt, 1.0);
+        assert!(marks(&rt).is_empty(), "no host holds their chief, so nothing went");
+        feed(&mut rt, vec![Update::Home(Ok(fixture::closed_leads()))]);
+        step(&mut rt, 10.0);
+        assert!(marks(&rt).is_empty(), "waits like a failed mark");
+        step(&mut rt, RETRY);
+        step(&mut rt, 1.1);
+        let mut seen = marks(&rt);
+        seen.sort();
+        assert_eq!(seen, ["lead-hero", "lead-muninn"], "then goes, without a relaunch");
+    }
+
+    #[test]
+    fn a_forbidden_mark_is_toasted_once_a_run_and_still_retried() {
+        let mut rt = runtime(Some(Target::Lead("lead-vera".into())));
+        step(&mut rt, 0.5);
+        step(&mut rt, 0.6);
+        assert_eq!(marks(&rt).len(), 1);
+        let forbidden = || Update::Viewed { activity: ("lead-vera".into(), 0), failed: Some("forbidden".into()) };
+        feed(&mut rt, vec![forbidden()]);
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some(FORBIDDEN));
+        step(&mut rt, RETRY);
+        step(&mut rt, 1.1);
+        assert_eq!(marks(&rt).len(), 2, "still tried again");
+        assert!(rt.state.actions.notice().is_none());
+        feed(&mut rt, vec![forbidden()]);
+        assert!(rt.state.actions.notice().is_none(), "never toasted twice in a run");
     }
 
     #[test]
@@ -1107,20 +1165,103 @@ mod headless {
         }
         let mut seen = marks(&rt);
         seen.sort();
-        assert_eq!(seen, ["lead-hero", "lead-muninn"]);
-        let viewed: Vec<Lead> = fixture::closed_leads()
-            .into_iter()
-            .map(|mut l| {
-                l.unseen = false;
-                l.closed_at = fixture::BACK_AT - 1;
-                l
-            })
-            .collect();
+        assert_eq!(seen, ["lead-hero", "lead-muninn"], "one mark for each line");
+        let viewed = viewed_copies();
         feed(&mut rt, vec![Update::Home(Ok(viewed.clone()))]);
         assert_eq!(rt.state.home.lines().len(), 2, "seen this look, still listed");
+        assert!(texts(&rt).iter().any(|t| t == "@muninn-sync"));
         away(&mut rt, AWAY_S);
         feed(&mut rt, vec![Update::Home(Ok(viewed))]);
         assert!(rt.state.home.lines().is_empty(), "gone after the next coming back");
+        assert!(texts(&rt).iter().any(|t| t == "Nothing new"));
+    }
+
+    /// The fixture's closed leads as the server sends them once marked viewed.
+    fn viewed_copies() -> Vec<Lead> {
+        fixture::closed_leads()
+            .into_iter()
+            .map(|mut l| {
+                l.unseen = false;
+                l
+            })
+            .collect()
+    }
+
+    /// A runtime as at launch: home's look empty and its last coming back now.
+    fn launched() -> rune::Runtime<State> {
+        let mut rt = runtime(None);
+        rt.state.home = Home { back_at: rt.state.wall(), ..Home::default() };
+        rt.frame(1.0 / 60.0);
+        rt
+    }
+
+    #[test]
+    fn a_relaunch_does_not_bring_back_what_was_seen() {
+        let mut rt = launched();
+        feed(&mut rt, vec![Update::Home(Ok(viewed_copies()))]);
+        assert!(rt.state.home.lines().is_empty(), "closed before launch and seen");
+        assert!(texts(&rt).iter().any(|t| t == "Nothing new"), "{:?}", texts(&rt));
+
+        let mut rt = runtime(None);
+        for _ in 0..8 {
+            rt.frame(0.25);
+        }
+        assert_eq!(marks(&rt).len(), 2);
+        let answers = viewed_copies()
+            .into_iter()
+            .filter(|l| l.closed_by == "chief")
+            .map(|l| {
+                let key = format!("lead:{}", l.session_id);
+                let data = json!({"session_id": l.session_id, "chief_session_id": l.chief_session_id, "handle": l.handle,
+                    "label": l.label, "display_state": "closed", "closed_by": "chief", "closed_at": l.closed_at,
+                    "last_activity_at": l.last_activity_at, "unseen": false});
+                let event = crate::api::Event { kind: "lead.changed".into(), key, data, ..Default::default() };
+                Update::Stream("chief".into(), crate::wire::StreamMsg::Event(event))
+            })
+            .collect();
+        feed(&mut rt, answers);
+        let list: Vec<Lead> = rt.state.home.leads.clone();
+        assert!(list.iter().all(|l| !l.unseen || l.closed_by != "chief"), "the server's answer replaced the unseen copies");
+
+        let mut rt = launched();
+        feed(&mut rt, vec![Update::Home(Ok(list))]);
+        assert!(rt.state.home.lines().is_empty(), "a new run built from the same list lists nothing");
+        assert!(texts(&rt).iter().any(|t| t == "Nothing new"));
+    }
+
+    #[test]
+    fn looking_at_home_while_away_marks_nothing_and_the_lines_stay() {
+        let shown = |rt: &rune::Runtime<State>| {
+            assert_eq!(rt.state.home.lines().len(), 2);
+            assert!(texts(rt).iter().any(|t| t == "@muninn-sync"), "{:?}", texts(rt));
+        };
+
+        let mut rt = runtime(None);
+        rt.window_focus(false);
+        step(&mut rt, AWAY_S + 5.0);
+        assert!(marks(&rt).is_empty(), "never while unfocused");
+        rt.window_focus(true);
+        rt.frame(1.0 / 60.0);
+        shown(&rt);
+
+        let mut rt = runtime(None);
+        rt.state.home.leads.clear();
+        rt.frame(IDLE_S + 1.0);
+        assert!(!rt.state.present());
+        feed(&mut rt, vec![Update::Home(Ok(fixture::closed_leads()))]);
+        step(&mut rt, 5.0);
+        assert!(marks(&rt).is_empty(), "never while nobody has touched it for ten minutes");
+        shown(&rt);
+
+        let mut rt = runtime(None);
+        let clock = rt.state.clock;
+        rt.state.power(rune::PowerEvent::ScreenLocked, clock, false);
+        step(&mut rt, AWAY_S + 5.0);
+        assert!(marks(&rt).is_empty(), "never behind a locked screen");
+        let clock = rt.state.clock;
+        rt.state.power(rune::PowerEvent::ScreenUnlocked, clock, false);
+        rt.frame(1.0 / 60.0);
+        shown(&rt);
     }
 
     #[test]
