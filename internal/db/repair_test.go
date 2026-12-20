@@ -1,8 +1,10 @@
 package db
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"log/slog"
 	"path/filepath"
 	"testing"
 
@@ -128,9 +130,13 @@ func TestConnect_OpensADatabaseItCantFullyRepair(t *testing.T) {
 		"ALTER TABLE resume_markers DROP COLUMN created_at",
 	)
 
+	logs := captureLogs(t)
+
 	conn, err := Connect(t.Context(), dataDir)
 
 	require.NoError(t, err, "only the queries naming the column fail")
+	require.Contains(t, logs.String(), "Failed to repair the database schema")
+	require.Contains(t, logs.String(), "resume_markers.created_at")
 	t.Cleanup(func() { _ = Release(dataDir) })
 	require.NoError(t, conn.PingContext(t.Context()))
 }
@@ -175,13 +181,16 @@ func TestConnect_LeavesAMatchingSchemaAlone(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 
+	logs := captureLogs(t)
 	_, err = Connect(t.Context(), dataDir)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = Release(dataDir) })
+	require.NotContains(t, logs.String(), "repair")
 
 	conn, err = openDB(filepath.Join(dataDir, "anvil.db"))
 	require.NoError(t, err)
 	defer conn.Close()
+	require.NoError(t, RepairSchema(t.Context(), conn))
 	after, err := readSchema(context.Background(), conn)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
@@ -207,3 +216,14 @@ func TestAddColumn(t *testing.T) {
 }
 
 func nullString(s string) sql.NullString { return sql.NullString{String: s, Valid: true} }
+
+// captureLogs sends the default logger to a buffer for the test, so the
+// test can't run in parallel.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return &buf
+}

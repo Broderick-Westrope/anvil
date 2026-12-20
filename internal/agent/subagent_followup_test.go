@@ -98,6 +98,7 @@ func TestUndeliveredFollowUpsAreListedInTheResult(t *testing.T) {
 	})
 	resp, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
 	require.NoError(t, err)
+	require.Contains(t, resp.Content, "bad request", "the failure stays ahead of the list")
 	require.Contains(t, resp.Content, "Follow-ups the subagent never read (it reads them when resumed):\n- too late")
 	require.Empty(t, c.TakeReturnedSteers(parent.ID), "follow-ups don't go to the human's composer")
 }

@@ -224,7 +224,7 @@ func (s *Store) Markers(ctx context.Context, instanceID string) ([]Marker, error
 	if err != nil {
 		return held, fmt.Errorf("list resume markers of %s: %w", instanceID, err)
 	}
-	markers := make([]Marker, 0, len(rows)+len(held))
+	var markers []Marker
 	for _, r := range rows {
 		m, err := markerFromRow(r)
 		if err != nil {
