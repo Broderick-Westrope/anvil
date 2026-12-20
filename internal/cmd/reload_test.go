@@ -288,7 +288,7 @@ func TestFinishReloadPassesItsInstanceAndTheChiefLeaseOnlyAfterShuttingDown(t *t
 	deps := r.deps()
 	deps.chief = true
 	deps.instanceID = "feedbeef"
-	deps.models = haiku
+	deps.models = chosenLarge
 	deps.keepInstance = func() { r.steps = append(r.steps, "keep instance") }
 	deps.passChief = func() (uintptr, error) {
 		r.steps = append(r.steps, "pass chief")
@@ -299,7 +299,7 @@ func TestFinishReloadPassesItsInstanceAndTheChiefLeaseOnlyAfterShuttingDown(t *t
 	require.NoError(t, finishReload(testReloadRequest(), deps))
 
 	require.Equal(t, []string{"close:clean", "keep instance", "cleanup", "pass chief", "exec"}, r.steps, "a passed lease is never released")
-	require.Subset(t, r.execed.env, reload.PassEnv(reload.Passed{InstanceID: "feedbeef", LockFD: 9, Models: haiku}))
+	require.Subset(t, r.execed.env, reload.PassEnv(reload.Passed{InstanceID: "feedbeef", LockFD: 9, Models: chosenLarge}))
 }
 
 func TestFinishReloadPassesTheChiefLeaseWithoutAnInstance(t *testing.T) {

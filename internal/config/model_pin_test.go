@@ -123,6 +123,8 @@ func TestARestartedInstanceKeepsTheModelItChose(t *testing.T) {
 	after.CaptureStalenessSnapshot([]string{configPath})
 	require.Equal(t, "gpt-4", after.Config().Models[SelectedModelTypeLarge].Model, "without the pins the files win")
 	after.RestorePinnedModels(passed)
+	require.Equal(t, "claude-3", after.Config().Models[SelectedModelTypeLarge].Model, "restored before any reload")
+	require.Equal(t, passed, after.PinnedModels(), "still pinned, so the next restart passes it on")
 	require.NoError(t, after.ReloadFromDisk(context.Background()))
 
 	large := after.Config().Models[SelectedModelTypeLarge]

@@ -235,7 +235,7 @@ func TestAHostRestartPassesItsInstanceAndLockOnlyAfterShuttingDown(t *testing.T)
 	h := hostExec{
 		buildID:    func(string) (string, error) { return "b2", nil },
 		instanceID: "feedbeef",
-		models:     haiku,
+		models:     chosenLarge,
 		args:       []string{"serve", "--cwd", "/work"},
 		keep:       func() { steps = append(steps, "keep instance") },
 		closeServe: func() error { steps = append(steps, "stop serving"); return nil },
@@ -256,11 +256,11 @@ func TestAHostRestartPassesItsInstanceAndLockOnlyAfterShuttingDown(t *testing.T)
 	require.Equal(t, []string{"keep instance", "stop serving", "shut down", "pass lock", "exec"}, steps)
 	require.Equal(t, "/bin/anvil", gotExe)
 	require.Equal(t, []string{"serve", "--cwd", "/work"}, gotArgs)
-	require.Subset(t, gotEnv, reload.PassEnv(reload.Passed{InstanceID: "feedbeef", LockFD: 9, Models: haiku}), "the model chosen with ctrl+l lives only in memory, so it crosses the exec")
+	require.Subset(t, gotEnv, reload.PassEnv(reload.Passed{InstanceID: "feedbeef", LockFD: 9, Models: chosenLarge}), "the model chosen with ctrl+l lives only in memory, so it crosses the exec")
 }
 
-var haiku = map[config.SelectedModelType]config.SelectedModel{
-	config.SelectedModelTypeLarge: {Provider: "anthropic", Model: "claude-haiku-4-5"},
+var chosenLarge = map[config.SelectedModelType]config.SelectedModel{
+	config.SelectedModelTypeLarge: {Provider: "anthropic", Model: "claude-chosenLarge-4-5"},
 }
 
 // Not parallel: it captures the default logger.
