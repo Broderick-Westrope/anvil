@@ -12,5 +12,6 @@ pub mod fixture;
 pub mod live;
 pub mod model;
 pub mod theme;
+pub mod transcript;
 pub mod ui;
 pub mod wire;

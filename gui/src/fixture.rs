@@ -158,3 +158,27 @@ pub fn model() -> Model {
     ));
     model
 }
+
+/// A `message.list` result for `lead-gate`, in the wire shape: five tool calls, two of them task
+/// calls (an explorer that finished, a fixer still running).
+pub fn gate_messages() -> serde_json::Value {
+    let at = |minutes: i64| NOW - minutes * MIN;
+    let secs = |minutes: i64| at(minutes) / 1000;
+    let call = |id: &str, name: &str, input: serde_json::Value, minutes: i64, finished: bool| json!({"type": "tool_call", "data": {"id": id, "name": name, "input": input.to_string(), "finished": finished, "started_at": at(minutes)}});
+    let result = |id: &str, name: &str, content: &str| json!({"type": "tool_result", "data": {"tool_call_id": id, "name": name, "content": content}});
+    let message = |id: &str, role: &str, minutes: i64, parts: Vec<serde_json::Value>| json!({"id": id, "role": role, "session_id": "lead-gate", "parts": parts, "created_at": secs(minutes), "updated_at": secs(minutes), "message_type": "normal"});
+    json!({"seq": "e1.40", "messages": [
+        message("m1", "assistant", 26, vec![call("call-glob", "glob", json!({"pattern": "**/CODEOWNERS"}), 26, true)]),
+        message("m2", "tool", 26, vec![result("call-glob", "glob", "agentic-pipeline/CODEOWNERS")]),
+        message("m3", "assistant", 24, vec![
+            json!({"type": "text", "data": {"text": "Mapping the gates first."}}),
+            call("call-exp", "task", json!({"subagent_type": "explorer", "description": "Find every gate config and its owner", "prompt": "List each gate config and who owns it."}), 24, true),
+        ]),
+        message("m4", "tool", 19, vec![result("call-exp", "task", "Found 14 gates across 3 repos; 2 have no owner.")]),
+        message("m5", "assistant", 15, vec![call("call-view", "view", json!({"file_path": "gates/registry.go"}), 15, true)]),
+        message("m6", "tool", 15, vec![result("call-view", "view", "package gates")]),
+        message("m7", "assistant", 12, vec![call("call-test", "bash", json!({"command": "go test ./gates/... -run TestOwners", "description": "Run the owner tests"}), 12, true)]),
+        message("m8", "tool", 11, vec![result("call-test", "bash", "ok")]),
+        message("m9", "assistant", 9, vec![call("call-fix", "task", json!({"subagent_type": "fixer", "description": "Write owners.yaml from the map", "prompt": "Write owners.yaml."}), 9, false)]),
+    ]})
+}

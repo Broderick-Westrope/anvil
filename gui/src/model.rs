@@ -279,7 +279,7 @@ impl Model {
     }
 
     /// The socket a write about `target` goes to: for a permission the endpoint that published
-    /// it, for a question the endpoint holding its chief.
+    /// it, for a question or a lead the endpoint holding its chief.
     pub fn socket_for(&self, target: &Target) -> Option<String> {
         let endpoint_id = match target {
             Target::Permission(id) => self.entities.get(&format!("permission:{id}")).map(|entry| entry.source.clone())?,
@@ -287,9 +287,21 @@ impl Model {
                 let chief = &self.question(*id)?.chief_id;
                 self.hosts.iter().find(|(_, host)| host.chief_ids().contains(chief)).map(|(id, _)| id.clone())?
             }
-            Target::Lead(_) => return None,
+            Target::Lead(id) => {
+                let chief = &self.lead(id)?.chief_session_id;
+                self.hosts.iter().find(|(_, host)| host.chief_ids().contains(chief)).map(|(id, _)| id.clone())?
+            }
         };
         self.hosts.get(&endpoint_id).map(|host| host.endpoint.socket.clone())
+    }
+
+    /// Whether a send about `target` still makes sense: a question or permission that waits for
+    /// an answer, or a lead that is still open.
+    pub fn still_open(&self, target: &Target) -> bool {
+        match target {
+            Target::Lead(id) => self.lead(id).is_some(),
+            _ => self.awaits_answer(target),
+        }
     }
 
     /// The endpoint to read today's cost from: the chief host when it has a snapshot, else any
