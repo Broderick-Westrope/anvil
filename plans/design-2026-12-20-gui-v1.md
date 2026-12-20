@@ -50,6 +50,20 @@ No server change. Chief titles aren't sent: the mock's header reads "Chief", and
 
 GUI, as the mock's chief pane, `\` toggling it against the rail: the chief's branch (`message.branch_path` from its leaf), then a `session:<chief>` stream, showing only Brodie's prompts (sans, on the band) and the chief's replies (serif Markdown, streamed by offset), the last 40 drawn. The composer sends `turn.submit`. Differences from the mock (chief, 20 Dec): Enter sends, and while the chief works the prompt queues server-side and shows as "Queued"; the mock's "Enter steers" needs T60's send-now, out of v1, so ⌥Enter is unbound. `c` attaches the selected item as a quote. The Chief handled fold at the queue's foot lists today's questions the chief answered or dismissed (`question.list`), with a read-only sheet.
 
+## Home
+
+Brodie's ask (20 Dec): somewhere to rest when he isn't looking at anything, so after time away he can tell what he has seen. The design is the mock's (topics hub, `tooling/mockups/gui-poc-2026-12-16/visual/HOME.md`).
+
+Server (on the same branch): a lead's `unseen` counts every activity after `viewed_at` (its call ending, not a user stop or close; its latest question; a chief close), with `last_activity_at` and `closed_by`; `lead.list` takes `closed_since`; `lead.mark_viewed` works on a closed lead and republishes it.
+
+GUI, as the mock: nothing is selected on launch and the focus pane is home, "Since you last looked", the leads the chief closed itself that are unseen or closed since the last coming back, newest first, with a read-only sheet each; "Nothing new" otherwise. `esc`, the wordmark and empty queue space go home; from home `j`/`k` start at the first and last row. A lead counts as seen after a second on screen while Brodie is present (focused, input in the last 10 minutes), restarting on selection, coming back and new activity, paused under the cost popover; this replaces slice 2's 0.4s dwell, which marked leads seen while he was away. The row dot follows `unseen`, the selected row too while he isn't present. Focusing after 3 minutes away drops the selection to home unless the sheet holds a draft, and swallows the focusing click within 300ms. Differences from the mock, each with its reason:
+- A question's or permission's row takes its lead's dot, and its sheet marks the lead seen: the server now counts a question as activity, and that row stands for the lead.
+- A screen lock (or sleep) counts as away and unlocking as focusing: on macOS a locked screen often leaves the window key, which the mock couldn't simulate.
+- Home's read starts at the later of a day before midnight and the previous coming back, so an unseen close older than that drops off; the mock had no window.
+- A line reads "finished; the chief closed it" and no token count on the closed sheet: the contract has cost but no tokens.
+- No notification click (the GUI posts none yet) and no palette or keys overlay (not built); the cost popover is the only overlay that pauses seen.
+- The swallowed click is a flag every press handler checks (`ui::guard`), set by a window-wide press observer and, when the press came before the focus, by the focus hook. On macOS the window becomes key before AppKit hands it the activating mouse-down (Rune's `press_activation` and winit's `acceptsFirstMouse:` record the click that way), so the observer case is the usual one; both orders are tested headless.
+
 ## Slice 4: reviews and PR state
 
 GUI: a done lead's sheet becomes the mock's review card: one row per change with PR state as icon and word (open, draft, merged, closed, local, `↑N` unpushed), checks, and files with counts; Review in Revu (`D`, `vscode://broderick-westrope.revu/focus?path=<worktree>`), open the PR (`o`). Server gaps are found while building it.
