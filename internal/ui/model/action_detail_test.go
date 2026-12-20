@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/ui/attachments"
 	"github.com/Broderick-Westrope/anvil/internal/ui/chat"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
@@ -119,4 +121,35 @@ func TestASummaryLineShowsItsFoldKeysInHelp(t *testing.T) {
 	u.chat.list.SetSelected(1)
 	require.IsType(t, &chat.AssistantMessageItem{}, u.chat.SelectedItem())
 	require.Empty(t, u.selectedItemBindings(), "a reply has no fold keys")
+}
+
+func TestFullHelpListsAOnce(t *testing.T) {
+	t.Parallel()
+
+	m := newSplitTestUI()
+	m.keyMap = DefaultKeyMap()
+	m.attachments = attachments.New(attachments.NewRenderer(m.com.Styles.Attachments), attachments.Keymap{})
+	m.features.register(newActionDetail(uiHost{m}, m.com))
+	m.state = uiChat
+	m.session = &session.Session{ID: "s"}
+	m.focus = uiFocusMain
+	f := newFoldFixture()
+	m.chat.SetSize(100, 40)
+	m.chat.SetMessages(f.finishedTurn("x")...)
+
+	count := func() int {
+		n := 0
+		for _, group := range m.FullHelp() {
+			for _, text := range helpTexts(group) {
+				if text == "A expand/collapse all" {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	m.chat.list.SetSelected(1)
+	require.Equal(t, 1, count(), "on a reply")
+	m.chat.list.SetSelected(m.chat.indexInList(m.chat.fold.summaries["xu"]))
+	require.Equal(t, 1, count(), "on a summary line")
 }

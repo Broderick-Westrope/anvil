@@ -4239,7 +4239,9 @@ func (m *UI) FullHelp() [][]key.Binding {
 				append([]key.Binding{
 					k.Chat.Copy,
 					k.Chat.ClearHighlight,
-				}, m.selectedItemBindings()...),
+				}, slices.DeleteFunc(m.selectedItemBindings(), func(b key.Binding) bool {
+					return b.Help().Key == k.Chat.ToggleActionDetail.Help().Key
+				})...),
 			)
 			if m.pillsExpanded && hasIncompleteTodos(m.session.Todos) && m.hasQueuePill() {
 				binds = append(binds, []key.Binding{k.Chat.PillLeft})

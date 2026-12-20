@@ -37,6 +37,11 @@ func (a *actionDetail) PaletteEntries() []*dialog.CommandItem {
 	}
 }
 
+// HelpBindings implements helpFeature.
+func (a *actionDetail) HelpBindings() []key.Binding {
+	return []key.Binding{a.host.KeyMap().Chat.ToggleActionDetail}
+}
+
 // HandleAction implements feature.
 func (a *actionDetail) HandleAction(action dialog.Action) (tea.Cmd, bool) {
 	if _, ok := action.(dialog.ActionToggleActionDetail); !ok {
