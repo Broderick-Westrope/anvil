@@ -142,9 +142,10 @@ impl State {
     }
 }
 
-/// Every change's PR is merged, so the dock offers Close rather than Accept and record.
+/// The lead has changes and every one's PR is merged, so the dock offers Close rather than
+/// Accept and record.
 pub fn all_merged(lead: &Lead) -> bool {
-    lead.changes.iter().all(|change| change.pr.as_ref().is_some_and(|pr| pr.state == "merged"))
+    !lead.changes.is_empty() && lead.changes.iter().all(|change| change.pr.as_ref().is_some_and(|pr| pr.state == "merged"))
 }
 
 #[cfg(test)]
@@ -465,6 +466,37 @@ mod tests {
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-gate".into())));
         assert_eq!(lists(&rt), before, "nothing read while moving through");
         assert_eq!(opened(&rt), (1, 1));
+    }
+
+    #[test]
+    fn an_idle_leads_steer_says_it_goes_to_the_chief_and_gets_no_receipt() {
+        let mut rt = runtime("lead-docs");
+        assert!(texts(&rt).iter().any(|t| t == "Sent to the chief, who resumes @serve-docs"));
+        assert!(!texts(&rt).iter().any(|t| t == "Enter steers at the lead's next tool boundary"));
+        typed(&mut rt, "a");
+        typed(&mut rt, "Write the writes section next");
+        press(&mut rt, Key::Enter, Mods::default());
+        hold_ends(&mut rt);
+        reply(&mut rt, Ok(json!({"delivered": "chief"})));
+        assert_eq!(notice(&rt).as_deref(), Some("Sent to the chief about @serve-docs"));
+        assert!(rt.find("receipts").is_none());
+
+        let rt = runtime("lead-gate");
+        assert!(texts(&rt).iter().any(|t| t == "Enter steers at the lead's next tool boundary"));
+        assert!(rt.find("receipts").is_some());
+    }
+
+    #[test]
+    fn close_needs_changes_that_are_all_merged() {
+        let model = crate::fixture::model();
+        let mut lead = model.lead("lead-sse").unwrap().clone();
+        assert!(super::all_merged(&lead));
+        lead.changes.clear();
+        assert!(!super::all_merged(&lead), "no changes: Accept and record");
+        let mut rt = runtime("lead-sse");
+        feed(&mut rt, vec![lead_now("lead-sse", "anvil-serve-sse", "done")]);
+        assert!(texts(&rt).iter().any(|t| t == "Accept and record"));
+        assert!(!texts(&rt).iter().any(|t| t == "Close"));
     }
 
     #[test]

@@ -37,7 +37,7 @@ fn failed(s: &State, lead: &Lead, p: &Palette) -> El {
         out = out.child(section("The failure", p)).child(failure(&lead.result, p));
     }
     if s.dock.mode == Mode::Steer {
-        out = out.child(col().w_full().pt(40.0).child(steer_box(s, "Tell the lead what to do instead…", false, true, p)));
+        out = out.child(col().w_full().pt(40.0).child(steer_box(s, "Tell the lead what to do instead…", NEXT_BOUNDARY, false, true, p)));
     }
     out
 }
@@ -96,9 +96,11 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
     }
     let who = format!("@{}", lead.handle.trim_start_matches('@'));
     let placeholder = if stopped { "Resume the lead to steer it".to_string() } else { format!("Tell {who} something…") };
-    out = out.child(section("Steer", p)).child(steer_box(s, &placeholder, stopped, false, p));
+    let idle = lead.display_state == "idle";
+    let hint = if idle { format!("Sent to the chief, who resumes {who}") } else { NEXT_BOUNDARY.to_string() };
+    out = out.child(section("Steer", p)).child(steer_box(s, &placeholder, &hint, stopped, false, p));
     let receipts = s.receipts_for(&lead.session_id);
-    if !receipts.is_empty() {
+    if !receipts.is_empty() && !idle {
         let mut list = col().key("receipts").w_full().mt(16.0).gap(8.0);
         for receipt in receipts {
             list = list.child(receipt_row(&receipt.text, receipt.state, p));
@@ -211,7 +213,12 @@ fn box_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// The mock's `.steerbox`: a serif field on the wash, the hint and its buttons under it. On a
 /// failed lead it has Cancel; on a running one, Steer now; on a stopped one it is shut.
-fn steer_box(s: &State, placeholder: &str, shut: bool, cancel: bool, p: &Palette) -> El {
+/// The steer box's hint for a lead that runs: the steer waits for its next tool boundary.
+const NEXT_BOUNDARY: &str = "Enter steers at the lead's next tool boundary";
+
+/// An idle lead's steer goes to its chief, which resumes the lead with it, so its hint says so
+/// and it gets no receipt (the toast covers it).
+fn steer_box(s: &State, placeholder: &str, hint: &str, shut: bool, cancel: bool, p: &Palette) -> El {
     let edit = if shut { &TextEdit::default() } else { &s.dock.steer };
     let mut field = text_input(edit, serif(16.5, 400.0).lh(25.6))
         .key("steer-field")
@@ -238,7 +245,7 @@ fn steer_box(s: &State, placeholder: &str, shut: bool, cancel: bool, p: &Palette
         .pr(12.0)
         .pb(12.0)
         .pl(20.0)
-        .child(text("Enter steers at the lead's next tool boundary").font(sans(12.5, 400.0)).color(p.ink3))
+        .child(text(hint.to_string()).key("steer-hint").font(sans(12.5, 400.0)).color(p.ink3))
         .child(el().grow(1.0));
     if cancel {
         foot = foot.child(small("steer-cancel", "Cancel", "esc", false, false, p, |s, tx| s.back(tx)));
