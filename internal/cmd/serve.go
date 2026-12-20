@@ -218,6 +218,7 @@ func newHostRestart(ctx context.Context, claim hostClaim, dataDir string, a *app
 	return &hostRestart{
 		ctx: ctx, workDir: claim.dir, dataDir: dataDir, key: claim.key, instanceID: a.InstanceID(),
 		executable: reload.Executable, buildID: version.FileBuildID, preflight: reload.Preflight, canHost: checkHost,
+		schema: a.RepairSchema,
 		drain: func(ctx context.Context) error {
 			return a.Drain(ctx, agent.DefaultDrainDeadline, agent.DrainOptions{})
 		},

@@ -386,7 +386,7 @@ func TestADrainAfterAResumeDrainsAgain(t *testing.T) {
 	require.Equal(t, 2, starts)
 }
 
-func TestATurnWhoseResumeMarkerCantBeSavedEndsAsAFailure(t *testing.T) {
+func TestATurnWhoseResumeMarkerCantBeSavedResumesInPlace(t *testing.T) {
 	f := branchfixture.New(t, branchfixture.WithRestarts(restartSelf()))
 	sessionID := newParent(t, f)
 	_, err := f.Conn.ExecContext(f.Context, "DROP TABLE resume_markers")
@@ -402,9 +402,16 @@ func TestATurnWhoseResumeMarkerCantBeSavedEndsAsAFailure(t *testing.T) {
 	close(release)
 
 	end := ends.wait(t, ticket.TurnID)
-	require.NotErrorIs(t, end.Err, agent.ErrRestarting, "a lost resume is a failure the user hears about")
-	require.ErrorContains(t, end.Err, "save resume marker")
-	<-drained
+	require.ErrorIs(t, end.Err, agent.ErrRestarting, "the turn stops for the restart rather than failing")
+	require.ErrorContains(t, <-drained, "couldn't save the resume markers of 1 stopped turns")
+	f.Provider.Enqueue(branchfixture.Response{Text: "planned"}, branchfixture.Response{Text: "queued done"})
+	require.Error(t, f.Coordinator.ResumeAfterRestart(f.Context), "the table still can't be read")
+	require.Eventually(t, func() bool {
+		return len(f.Provider.Requests()) >= 3 && !f.Coordinator.IsSessionBusy(sessionID)
+	}, 10*time.Second, 5*time.Millisecond)
+	require.Contains(t, f.Provider.Requests()[1].Body, "Anvil restarted for an update")
+
+	require.NoError(t, f.Coordinator.Drain(f.Context, time.Second, agent.DrainOptions{}), "the resumed turn spent its held marker")
 }
 
 func TestAPausedQueuedPromptComesBackPausedAfterARestart(t *testing.T) {

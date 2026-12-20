@@ -445,6 +445,10 @@ type coordinator struct {
 	// returned holds steers handed back until the UI takes them.
 	returnedMu sync.Mutex
 	returned   []SubagentSteersReturned
+	// unread holds, by child session, the follow-ups a task call ended
+	// without delivering, for the subagent's next call to read.
+	unreadMu sync.Mutex
+	unread   map[string][]string
 }
 
 // CoordinatorOption configures a coordinator beyond its required

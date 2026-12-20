@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
 )
 
@@ -29,6 +30,16 @@ func (app *App) drain(ctx context.Context, mgr *shell.BackgroundShellManager, de
 		mgr.KillForRestart(killCtx)
 	}
 	return app.AgentCoordinator.Drain(ctx, deadline, opts)
+}
+
+// RepairSchema adds what the database lacks of this build's schema, or
+// says why it can't, so a restart refuses before its drain stops a turn
+// whose resume marker couldn't then be written.
+func (app *App) RepairSchema(ctx context.Context) error {
+	if app.conn == nil {
+		return nil
+	}
+	return db.RepairSchema(ctx, app.conn)
 }
 
 func (app *App) ResumeAfterRestart(ctx context.Context) error {

@@ -299,6 +299,7 @@ func (c *coordinator) acquireOrFollowUp(ctx context.Context, tc *taskCall, child
 					return nil, fantasy.ToolResponse{}, err
 				}
 			}
+			c.requeueUnread(lease, tc.params.closeLead)
 			return lease, fantasy.ToolResponse{}, nil
 		}
 		if tc.params.Resume == nil {
@@ -438,10 +439,13 @@ func (c *coordinator) runningElsewhere(ctx context.Context, childID, handle stri
 // delivered go back to the human; follow-ups are listed in its result.
 func (c *coordinator) finaliseLease(ctx context.Context, tc *taskCall, callErr error) {
 	var steers []queuedInjection
-	var toChief []string
+	var toChief, unreadPlain []string
 	unread := []questionDelivery{tc.params.question}
 	for _, q := range tc.lease.finalise() {
 		switch {
+		case q.inj.Kind == message.InjectionKindFollowUp && q.inj.QuestionID == 0:
+			tc.unreadFollowUps = append(tc.unreadFollowUps, q.inj.Text)
+			unreadPlain = append(unreadPlain, q.inj.Text)
 		case q.inj.Kind == message.InjectionKindFollowUp:
 			tc.unreadFollowUps = append(tc.unreadFollowUps, q.inj.Text)
 			unread = append(unread, questionDelivery{id: q.inj.QuestionID, sentAt: q.inj.QuestionSentAt})
@@ -451,6 +455,7 @@ func (c *coordinator) finaliseLease(ctx context.Context, tc *taskCall, callErr e
 			steers = append(steers, q)
 		}
 	}
+	c.keepUnread(tc.lease.childID, unreadPlain)
 	c.returnAnswers(ctx, unread)
 	for _, text := range toChief {
 		c.forwardToChief(ctx, tc.params.SessionID, tc.handle, text)
@@ -459,6 +464,42 @@ func (c *coordinator) finaliseLease(ctx context.Context, tc *taskCall, callErr e
 		root := cmp.Or(tools.GetRootSessionFromContext(ctx), tc.params.SessionID)
 		c.handBackQueued(root, tc.lease.childID, steers, callErr)
 	}
+}
+
+// keepUnread keeps follow-ups a call never delivered to childID for the
+// subagent's next call, which reads them first; a drain carries them.
+func (c *coordinator) keepUnread(childID string, texts []string) {
+	if len(texts) == 0 {
+		return
+	}
+	c.unreadMu.Lock()
+	defer c.unreadMu.Unlock()
+	if c.unread == nil {
+		c.unread = make(map[string][]string)
+	}
+	c.unread[childID] = append(c.unread[childID], texts...)
+}
+
+// requeueUnread queues the follow-ups the subagent's last call never
+// delivered on its new lease, or drops them for a lead's close, which
+// supersedes them.
+func (c *coordinator) requeueUnread(lease *subagentLease, closeLead bool) {
+	unread := c.takeUnread(lease.childID)
+	if closeLead {
+		return
+	}
+	for _, text := range unread {
+		// A new lease isn't finalising, so this can't fail.
+		_ = lease.followUp(text)
+	}
+}
+
+func (c *coordinator) takeUnread(childID string) []string {
+	c.unreadMu.Lock()
+	defer c.unreadMu.Unlock()
+	texts := c.unread[childID]
+	delete(c.unread, childID)
+	return texts
 }
 
 func (c *coordinator) handBackQueued(rootID, childID string, steers []queuedInjection, callErr error) {
@@ -518,7 +559,7 @@ func (tc *taskCall) response(err error, handedOff string) (fantasy.ToolResponse,
 		resp.Content += "\n\n" + summary
 	}
 	if len(tc.unreadFollowUps) > 0 {
-		resp.Content += "\n\nFollow-ups the subagent never read:\n- " + strings.Join(tc.unreadFollowUps, "\n- ")
+		resp.Content += "\n\nFollow-ups the subagent never read (it reads them when resumed):\n- " + strings.Join(tc.unreadFollowUps, "\n- ")
 	}
 	if tc.handle != "" {
 		resp.Content += "\n\nsubagent_id: " + tc.handle

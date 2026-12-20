@@ -36,6 +36,7 @@ func TestTheCarryFormatChangesWithTheCarriedShapes(t *testing.T) {
 	for _, typ := range []reflect.Type{
 		reflect.TypeFor[restart.Marker](), reflect.TypeFor[restart.DeferredCall](),
 		reflect.TypeFor[restart.Prompt](), reflect.TypeFor[restart.Steers](), reflect.TypeFor[restart.Grants](),
+		reflect.TypeFor[restart.FollowUps](),
 	} {
 		shape(typ, &b)
 	}
@@ -43,5 +44,5 @@ func TestTheCarryFormatChangesWithTheCarriedShapes(t *testing.T) {
 
 	got := fmt.Sprintf("%d:%s", restart.CarryFormat, hex.EncodeToString(sum[:8]))
 
-	require.Equal(t, "4:d89b31769c8b92ef", got)
+	require.Equal(t, "5:229ff47adb4ab1ad", got)
 }

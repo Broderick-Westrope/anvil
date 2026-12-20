@@ -288,9 +288,9 @@ What a model sees in place of a credential: `[SECRET:<kind>:<tag>]`, where the t
 
 ## Resume Marker
 
-The row a turn writes when a restart's drain stops it, recording what its resume needs (leaf, model, the tool calls it deferred, whether its last step finished). The process that takes over the instance, or the next host for the session's directory once that instance is dead, resumes the turn from it.
+The row a turn writes when a restart's drain stops it, recording what its resume needs (leaf, model, the tool calls it deferred, whether its last step finished). The process that takes over the instance, or the next host for the session's directory once that instance is dead, resumes the turn from it. A marker the table refuses is held in memory instead; the drain then fails, so the turn resumes in the same process, and the next drain writes it to the table first.
 
-- **Code:** `restart.Marker`, `restart.Store.SaveMarker` (`internal/restart/store.go`), the `resume_markers` table; resumed by `ResumeAfterRestart` and `ResumeStranded`
+- **Code:** `restart.Marker`, `restart.Store.SaveMarker`, `restart.Store.FlushHeld` (`internal/restart/store.go`), the `resume_markers` table; resumed by `ResumeAfterRestart` and `ResumeStranded`
 - **Not:** an interrupted turn, which a crash or a cancel ends with no marker and nothing resumes.
 
 ## Root Session
@@ -378,7 +378,7 @@ One call of the `task` tool: it either starts a new subagent or resumes one. It 
 
 ## Task Call Lease
 
-The exclusive hold a task call has on its subagent's child session. A second task call for the same subagent never runs alongside it: a resume queues its prompt on the lease as a follow-up, delivered at the subagent's next step. It carries the human's pending steers, the orchestrator's follow-ups and the cancels for the call and its current attempt.
+The exclusive hold a task call has on its subagent's child session. A second task call for the same subagent never runs alongside it: a resume queues its prompt on the lease as a follow-up, delivered at the subagent's next step. It carries the human's pending steers, the orchestrator's follow-ups and the cancels for the call and its current attempt. Follow-ups a call ends without delivering are kept for the subagent's next lease (a restart carries them), except a lead close's.
 
 - **Code:** `subagentLease`, `subagentLeases` (`internal/agent/subagent_lease.go`)
 - **Not:** admission ownership, which covers one run and queues competing submissions.

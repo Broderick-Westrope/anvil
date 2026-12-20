@@ -102,6 +102,7 @@ type App struct {
 	jobs               *jobLifecycle
 	coordHooks         coordinatorHooks
 	kept               keptJobs
+	conn               *sql.DB
 }
 
 // New initializes a new application instance.
@@ -150,6 +151,7 @@ func New(ctx context.Context, conn *sql.DB, store *config.ConfigStore) (*App, er
 	}
 
 	app := &App{
+		conn:        conn,
 		Sessions:    sessions,
 		Messages:    messages,
 		Permissions: permission.NewPermissionService(store.WorkingDir(), yoloLevel, configRules, store, permOpts...),

@@ -21,9 +21,15 @@ tasks:
       - task: lint:log
       - task: lint:golangci-version
       - task: lint:gocognit
+      - task: lint:migrations
       - '{{.GOLANGCI_LINT}} run --path-mode=abs --config=".golangci.yml" --timeout=5m'
     env:
       GOEXPERIMENT: null
+
+  lint:migrations:
+    desc: Check that the branch edits no migration already on main
+    cmds:
+      - ./scripts/check_migrations_append_only.sh "$(git merge-base origin/main HEAD)"
 
   lint:log:
     desc: Check that log messages start with capital letters

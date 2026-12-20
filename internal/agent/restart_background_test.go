@@ -237,3 +237,124 @@ func TestAContinuedBackgroundCallKeepsItsMarkerUntilItsTurnContinues(t *testing.
 	close(release)
 	require.Equal(t, callID, queuedResult(t, store, parent.ID).CallID)
 }
+
+func TestALeadsUnreadFollowUpsSurviveARestart(t *testing.T) {
+	t.Parallel()
+	c, env, restarts, store := newBackgroundRestartCoordinator(t)
+	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	callID, childID := stoppedBackgroundCall(t, env, restarts, c.restarts.self, parent.ID)
+	c.keepUnread(childID, []string{"also do X"})
+	require.NoError(t, c.carryFollowUps(t.Context()))
+	require.Empty(t, c.takeUnread(childID), "the drain moved them to the store")
+	var mu sync.Mutex
+	var calls []SessionAgentCall
+	c.agents.Set("helper|2", newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		mu.Lock()
+		calls = append(calls, call)
+		mu.Unlock()
+		return agentResultWithText("Did X."), nil
+	}))
+
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	require.Equal(t, callID, queuedResult(t, store, parent.ID).CallID)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, calls, 2)
+	require.Equal(t, message.InjectionKindRestart, calls[0].Injections[0].Kind)
+	require.Equal(t, []message.InjectionContent{{
+		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, Text: "also do X", CallID: callID,
+	}}, calls[1].Injections)
+}
+
+func TestFollowUpsADrainCantCarryStayForTheResumeInPlace(t *testing.T) {
+	t.Parallel()
+	c, env, _, _ := newBackgroundRestartCoordinator(t)
+	_, err := env.conn.ExecContext(t.Context(), "DROP TABLE restart_carry")
+	require.NoError(t, err)
+	c.keepUnread("child", []string{"also do X"})
+
+	require.Error(t, c.carryFollowUps(t.Context()))
+
+	require.Equal(t, []string{"also do X"}, c.takeUnread("child"))
+}
+
+func TestARestartDropsTheFollowUpsItCarriedWhenAbandoned(t *testing.T) {
+	t.Parallel()
+	c, env, restarts, _ := newBackgroundRestartCoordinator(t)
+	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	_, childID := stoppedBackgroundCall(t, env, restarts, c.restarts.self, parent.ID)
+	c.keepUnread(childID, []string{"also do X"})
+	require.NoError(t, c.carryFollowUps(t.Context()))
+
+	require.NoError(t, c.AbandonRestart(t.Context(), "the new binary failed"))
+
+	left, err := restarts.TakeFollowUps(t.Context(), testInstanceID, func(string) bool { return true })
+	require.NoError(t, err)
+	require.Empty(t, left)
+}
+
+// holdMarkers moves every marker of the instance from the table into the
+// store's memory, as a drain whose writes the table refused leaves them.
+func holdMarkers(t *testing.T, env fakeEnv, restarts *restart.Store) {
+	t.Helper()
+	saved, err := restarts.Markers(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	_, err = env.conn.ExecContext(t.Context(), "DELETE FROM resume_markers")
+	require.NoError(t, err)
+	_, err = env.conn.ExecContext(t.Context(), "ALTER TABLE resume_markers RENAME TO resume_markers_away")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = env.conn.ExecContext(context.Background(), "ALTER TABLE resume_markers_away RENAME TO resume_markers")
+	})
+	for _, m := range saved {
+		require.ErrorIs(t, restarts.SaveMarker(t.Context(), m), restart.ErrHeld)
+	}
+}
+
+func TestABackgroundCallWhoseMarkerIsHeldResumesInPlace(t *testing.T) {
+	t.Parallel()
+	c, env, restarts, store := newBackgroundRestartCoordinator(t)
+	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	callID, childID := stoppedBackgroundCall(t, env, restarts, c.restarts.self, parent.ID)
+	holdMarkers(t, env, restarts)
+	var mu sync.Mutex
+	var resumed []string
+	c.agents.Set("helper|2", newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		mu.Lock()
+		resumed = append(resumed, call.SessionID)
+		mu.Unlock()
+		return agentResultWithText("Fixed it."), nil
+	}))
+
+	require.Error(t, c.ResumeAfterRestart(t.Context()), "the table still can't be read")
+
+	result := queuedResult(t, store, parent.ID)
+	require.Equal(t, callID, result.CallID)
+	require.Contains(t, result.Text, "Fixed it.")
+	mu.Lock()
+	require.Equal(t, []string{childID}, resumed)
+	mu.Unlock()
+}
+
+func TestTheNextDrainWritesAMarkerAnEarlierOneHeld(t *testing.T) {
+	t.Parallel()
+	c, env, restarts, _ := newBackgroundRestartCoordinator(t)
+	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	callID, _ := stoppedBackgroundCall(t, env, restarts, c.restarts.self, parent.ID)
+	holdMarkers(t, env, restarts)
+	require.ErrorContains(t, c.Drain(t.Context(), time.Second, DrainOptions{}), "couldn't save the resume markers of 1 stopped turns")
+	c.drains.reset()
+	_, err = env.conn.ExecContext(t.Context(), "ALTER TABLE resume_markers_away RENAME TO resume_markers")
+	require.NoError(t, err)
+
+	require.NoError(t, c.Drain(t.Context(), time.Second, DrainOptions{}))
+
+	var n int
+	require.NoError(t, env.conn.QueryRowContext(t.Context(), "SELECT count(*) FROM resume_markers WHERE call_id = ?", callID).Scan(&n))
+	require.Equal(t, 1, n, "the held marker is in the table, so it survives the exec")
+}

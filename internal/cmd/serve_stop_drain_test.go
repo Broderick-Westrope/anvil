@@ -49,6 +49,7 @@ func drainingHost(t *testing.T) (loop hostLoop, events *pendingEvents, execs *in
 		buildID:    func(string) (string, error) { return "b2", nil },
 		preflight:  func(context.Context, string, string, string) (string, error) { return "v2", nil },
 		canHost:    func(context.Context, string) error { return nil },
+		schema:     a.RepairSchema,
 		drain: func(ctx context.Context) error {
 			return a.Drain(ctx, 2*time.Minute, agent.DrainOptions{})
 		},

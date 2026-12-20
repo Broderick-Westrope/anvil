@@ -179,6 +179,11 @@ func openPooled(ctx context.Context, dbPath string) (*sql.DB, error) {
 		slog.Error("Failed to apply migrations", "error", err)
 		return nil, fmt.Errorf("failed to apply migrations: %w", err)
 	}
+	// Only the queries naming what's missing fail, so the open goes on; a
+	// host's restart checks again and refuses.
+	if err := RepairSchema(ctx, conn); err != nil {
+		slog.Error("Failed to repair the database schema", "error", err)
+	}
 	return conn, nil
 }
 

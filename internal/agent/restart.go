@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"sync"
@@ -122,9 +123,9 @@ func (a *sessionAgent) stopForRestart(ctx context.Context, t *turn) error {
 		m.Unwatched = owner.unwatched
 		m.ContinuesUserTurn = owner.continuesUserTurn
 	}
-	if err := a.restarts.store.SaveMarker(context.WithoutCancel(ctx), m); err != nil {
-		return fmt.Errorf("keep the turn a restart stopped, so it won't resume: %w", err)
-	}
+	// A marker the table refuses is held in memory, which fails the drain,
+	// so the turn resumes in this process.
+	_ = a.restarts.store.SaveMarker(context.WithoutCancel(ctx), m)
 	if len(m.DeferredCalls) == 0 {
 		return ErrRestarting
 	}
@@ -264,7 +265,21 @@ func (c *coordinator) drain(ctx context.Context, run *drainRun, opts DrainOption
 	if run.takeGrants() {
 		carryErr = errors.Join(carryErr, c.carryGrants(ctx))
 	}
-	return errors.Join(carryErr, c.carryPrompts(ctx, true), c.carrySteers(ctx))
+	return errors.Join(carryErr, c.carryPrompts(ctx, true), c.carrySteers(ctx), c.carryFollowUps(ctx), c.heldMarkers(ctx))
+}
+
+// heldMarkers writes the markers held in memory, from this drain or an
+// earlier one, and fails the drain when any stay there, so the restart
+// resumes their turns in place rather than exec without them.
+func (c *coordinator) heldMarkers(ctx context.Context) error {
+	if c.restarts == nil {
+		return nil
+	}
+	n, err := c.restarts.store.FlushHeld(context.WithoutCancel(ctx))
+	if n == 0 {
+		return nil
+	}
+	return fmt.Errorf("couldn't save the resume markers of %d stopped turns, so they resume in this process: %w", n, err)
 }
 
 func (c *coordinator) waitForTurns(ctx context.Context, run *drainRun) {
@@ -361,6 +376,38 @@ func (c *coordinator) carrySteers(ctx context.Context) error {
 	return nil
 }
 
+func (c *coordinator) carryFollowUps(ctx context.Context) error {
+	if c.restarts == nil {
+		return nil
+	}
+	c.unreadMu.Lock()
+	defer c.unreadMu.Unlock()
+	if len(c.unread) == 0 {
+		return nil
+	}
+	var followUps []restart.FollowUps
+	for _, childID := range slices.Sorted(maps.Keys(c.unread)) {
+		followUps = append(followUps, restart.FollowUps{SessionID: childID, Texts: c.unread[childID]})
+	}
+	if err := c.restarts.store.CarryFollowUps(context.WithoutCancel(ctx), c.restarts.self, followUps); err != nil {
+		return err
+	}
+	clear(c.unread)
+	return nil
+}
+
+func (c *coordinator) restoreFollowUps(ctx context.Context, instanceID string, here func(sessionID string) bool) error {
+	followUps, err := c.restarts.store.TakeFollowUps(ctx, instanceID, func(childID string) bool {
+		return here(session.RootOf(ctx, c.parentOf, childID)) || c.sessionGone(ctx, childID)
+	})
+	for _, f := range followUps {
+		if here(session.RootOf(ctx, c.parentOf, f.SessionID)) {
+			c.keepUnread(f.SessionID, f.Texts)
+		}
+	}
+	return err
+}
+
 type grantCarrier interface {
 	ExportSessionGrants() []permission.SessionGrants
 	ImportSessionGrants(grants []permission.SessionGrants)
@@ -388,7 +435,8 @@ func (c *coordinator) ResumeAfterRestart(ctx context.Context) error {
 	}
 	self := c.restarts.self.InstanceID
 	everywhere := func(string) bool { return true }
-	resumeErr := errors.Join(c.restoreGrants(ctx, self, everywhere), c.restoreSteers(ctx, self, everywhere), c.resumeMarkers(ctx, self, everywhere))
+	resumeErr := errors.Join(c.restoreGrants(ctx, self, everywhere), c.restoreSteers(ctx, self, everywhere),
+		c.restoreFollowUps(ctx, self, everywhere), c.resumeMarkers(ctx, self, everywhere))
 	c.endDrain()
 	return errors.Join(keepErr, resumeErr, c.restorePrompts(ctx, self, everywhere))
 }
@@ -483,11 +531,10 @@ func (c *coordinator) restorePrompts(ctx context.Context, instanceID string, her
 }
 
 func (c *coordinator) resumeMarkers(ctx context.Context, instanceID string, here func(sessionID string) bool) error {
+	// Markers the store holds in memory come back even when reading the
+	// rest fails, and still resume.
 	markers, err := c.restarts.store.Markers(ctx, instanceID)
-	if err != nil {
-		return err
-	}
-	var errs []error
+	errs := []error{err}
 	for _, m := range markers {
 		if _, ok := c.restarts.resumed.Load(m.ID); ok {
 			continue
@@ -701,6 +748,8 @@ func (c *coordinator) AbandonRestart(ctx context.Context, why string) error {
 	errs = append(errs, err)
 	_, err = c.restarts.store.TakeGrants(ctx, self, everywhere)
 	errs = append(errs, err)
+	_, err = c.restarts.store.TakeFollowUps(ctx, self, everywhere)
+	errs = append(errs, err)
 	slices.Sort(dropped)
 	for _, sessionID := range slices.Compact(dropped) {
 		c.reportDropped(ctx, sessionID, fmt.Errorf("%s, so the turn or prompt Anvil stopped won't resume", why))
@@ -824,7 +873,7 @@ func (c *coordinator) recoverStranded(ctx context.Context, dead []string, here f
 	var errs []error
 	for _, instanceID := range dead {
 		errs = append(errs,
-			c.restoreGrants(ctx, instanceID, here), c.restoreSteers(ctx, instanceID, here),
+			c.restoreGrants(ctx, instanceID, here), c.restoreSteers(ctx, instanceID, here), c.restoreFollowUps(ctx, instanceID, here),
 			c.resumeMarkers(ctx, instanceID, here), c.restorePrompts(ctx, instanceID, here))
 	}
 	return errors.Join(errs...)
