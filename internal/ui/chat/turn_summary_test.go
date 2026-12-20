@@ -118,6 +118,9 @@ func TestTurnSummaryCountsUpdatesOnlyWhenTheNoticeFolds(t *testing.T) {
 	s.SetTurn([]MessageItem{mid, tool}, []MessageItem{first, mid, tool}, nil, false)
 
 	require.Equal(t, "▸ 1 tool · 2s", ansi.Strip(s.RawRender(120)), "a turn with a reply keeps today's line")
+
+	s.SetTurn(nil, []MessageItem{first}, nil, false)
+	require.Equal(t, "▸ earlier text", ansi.Strip(s.RawRender(120)), "a line folding nothing isn't a silent wake")
 }
 
 func TestTurnSummaryShowsDurationAndExpandedGlyph(t *testing.T) {
