@@ -82,8 +82,9 @@ type featureHost interface {
 	ChatFocused() bool
 	// ToggleAllFolds opens or closes every turn in the chat on screen, root
 	// or drill-in, as Chat.ToggleAllFolds, and reports whether they are now
-	// open. It doesn't persist anything.
-	ToggleAllFolds() bool
+	// open, and ok false when nothing there folds. It doesn't persist
+	// anything.
+	ToggleAllFolds() (open, ok bool)
 }
 
 // uiHost is UI as a featureHost.
@@ -188,7 +189,7 @@ func (h uiHost) Reloading() bool { return h.m.reloading }
 
 func (h uiHost) ChatFocused() bool { return h.m.focus == uiFocusMain }
 
-func (h uiHost) ToggleAllFolds() bool { return h.m.activeChat().ToggleAllFolds() }
+func (h uiHost) ToggleAllFolds() (open, ok bool) { return h.m.activeChat().ToggleAllFolds() }
 
 func (h uiHost) ComposerHasDraft() bool {
 	return strings.TrimSpace(h.m.textarea.Value()) != "" || h.m.attachments.HasContent()

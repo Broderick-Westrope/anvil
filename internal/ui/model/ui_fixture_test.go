@@ -42,10 +42,12 @@ type fakeHost struct {
 	chatItems []chat.MessageItem
 	quitOpens int
 	// chatFocused is what ChatFocused reports; foldToggles counts
-	// ToggleAllFolds calls, which report foldsOpen, flipped each time.
+	// ToggleAllFolds calls, which report foldsOpen, flipped each time, or
+	// nothing to fold when noFolds.
 	chatFocused bool
 	foldToggles int
 	foldsOpen   bool
+	noFolds     bool
 	quits       int
 	// notified are the desktop notifications a feature sent.
 	notified []notification.Notification
@@ -126,10 +128,13 @@ func (h *fakeHost) ToolItems(callID string) []chat.ToolMessageItem {
 
 func (h *fakeHost) ChatFocused() bool { return h.chatFocused }
 
-func (h *fakeHost) ToggleAllFolds() bool {
+func (h *fakeHost) ToggleAllFolds() (open, ok bool) {
 	h.foldToggles++
+	if h.noFolds {
+		return false, false
+	}
 	h.foldsOpen = !h.foldsOpen
-	return h.foldsOpen
+	return h.foldsOpen, true
 }
 
 func (h *fakeHost) RemoveChatItem(id string) {

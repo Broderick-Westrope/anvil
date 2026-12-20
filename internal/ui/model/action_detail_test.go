@@ -29,7 +29,18 @@ func TestActionDetailKeyTogglesEveryFoldInChatFocus(t *testing.T) {
 	require.Equal(t, util.NewInfoMsg("Folded every turn's actions"), cmd())
 
 	require.Equal(t, 2, host.foldToggles)
-	require.Equal(t, []string{"A"}, f.HelpBindings()[0].Keys())
+}
+
+func TestActionDetailSaysWhenNothingFolds(t *testing.T) {
+	t.Parallel()
+
+	f, host := newActionDetailTest(true)
+	host.noFolds = true
+
+	cmd, ok := f.HandleKey(tea.KeyPressMsg{Code: 'A', Text: "A"})
+
+	require.True(t, ok)
+	require.Equal(t, util.NewInfoMsg("No folded actions here"), cmd())
 }
 
 func TestActionDetailKeyIsALetterInTheEditor(t *testing.T) {
@@ -70,13 +81,18 @@ func TestUIHostTogglesFoldsInTheChatOnScreen(t *testing.T) {
 	t.Parallel()
 
 	u := newTestUI()
-	drill := NewChat(u.com)
+	f := newFoldFixture()
+	u.chat.SetSize(100, 40)
+	u.chat.SetMessages(f.finishedTurn("r")...)
+	drill := newFoldChat(f, 100, 40, f.finishedTurn("d")...)
 	u.drillStack = []drillInEntry{{chat: drill}}
 
-	require.True(t, uiHost{u}.ToggleAllFolds())
+	open, ok := uiHost{u}.ToggleAllFolds()
 
-	require.True(t, drill.foldsOpen)
-	require.False(t, u.chat.foldsOpen, "the root chat under the drill-in is left alone")
+	require.True(t, open)
+	require.True(t, ok)
+	require.Contains(t, listIDs(drill), "dt1")
+	require.NotContains(t, listIDs(u.chat), "rt1", "the root chat under the drill-in is left alone")
 	u.focus = uiFocusMain
 	require.True(t, uiHost{u}.ChatFocused())
 	u.focus = uiFocusEditor

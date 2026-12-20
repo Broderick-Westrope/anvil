@@ -418,14 +418,29 @@ func TestChatToggleAllFoldsOpensThenClosesEveryTurn(t *testing.T) {
 	f := newFoldFixture()
 	c := newFoldChat(f, 100, 40, append(f.finishedTurn("x"), f.finishedTurn("y")...)...)
 
-	require.True(t, c.ToggleAllFolds())
+	open, ok := c.ToggleAllFolds()
+	require.True(t, open)
+	require.True(t, ok)
 	require.Equal(t, []string{
 		"xu", "xt1", "xt2", "xa", "xu:turn-summary",
 		"yu", "yt1", "yt2", "ya", "yu:turn-summary",
 	}, listIDs(c), "every turn opens and keeps its line")
 
-	require.False(t, c.ToggleAllFolds())
+	open, _ = c.ToggleAllFolds()
+	require.False(t, open)
 	require.Equal(t, []string{"xu", "xa", "xu:turn-summary", "yu", "ya", "yu:turn-summary"}, listIDs(c))
+}
+
+func TestChatToggleAllFoldsWithNothingFolded(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, f.user("u", "Q"), f.assistant("a", "Hi", message.FinishReasonEndTurn))
+
+	_, ok := c.ToggleAllFolds()
+
+	require.False(t, ok)
+	require.Empty(t, c.fold.userSet)
 }
 
 func TestChatEnterTogglesOneTurnAfterToggleAllFolds(t *testing.T) {
@@ -439,7 +454,8 @@ func TestChatEnterTogglesOneTurnAfterToggleAllFolds(t *testing.T) {
 	require.Equal(t, []string{"xu", "xa", "xu:turn-summary", "yu", "yt1", "yt2", "ya", "yu:turn-summary"}, listIDs(c),
 		"only the turn under the cursor closes")
 
-	require.True(t, c.ToggleAllFolds(), "a closed turn means the next toggle opens them all")
+	open, _ := c.ToggleAllFolds()
+	require.True(t, open, "a closed turn on screen means the next toggle opens them all")
 	require.Contains(t, listIDs(c), "xt1")
 }
 
@@ -450,8 +466,10 @@ func TestChatToggleAllFoldsReplacesSingleTurnChoices(t *testing.T) {
 	c := newFoldChat(f, 100, 40, append(f.finishedTurn("x"), f.finishedTurn("y")...)...)
 	c.toggleTurn(c.fold.summaries["yu"])
 
-	require.True(t, c.ToggleAllFolds(), "x was still closed")
-	require.False(t, c.ToggleAllFolds())
+	open, _ := c.ToggleAllFolds()
+	require.True(t, open, "x was still closed")
+	open, _ = c.ToggleAllFolds()
+	require.False(t, open)
 
 	require.Equal(t, []string{"xu", "xa", "xu:turn-summary", "yu", "ya", "yu:turn-summary"}, listIDs(c),
 		"y closes with the rest rather than remembering it was opened")
@@ -473,28 +491,31 @@ func TestChatToggleAllFoldsGoesByTurnsOnScreen(t *testing.T) {
 	start, _ := c.list.VisibleItemIndices()
 	require.Greater(t, start, c.indexInList(c.fold.summaries["au"]), "precondition: the closed turn is off screen")
 
-	require.False(t, c.ToggleAllFolds(), "every turn on screen is open, so A closes them")
+	open, _ := c.ToggleAllFolds()
+
+	require.False(t, open, "every turn on screen is open, so A closes them")
 	require.NotContains(t, listIDs(c), "ft1")
 }
 
-func TestChatNewSessionStartsFoldsFromConfig(t *testing.T) {
+func TestChatToggleAllFoldsCountsATurnByItsRowsOnScreen(t *testing.T) {
 	t.Parallel()
 
 	f := newFoldFixture()
-	c := newFoldChat(f, 100, 40, f.finishedTurn("x")...)
-	c.ToggleAllFolds()
+	items := append(f.finishedTurn("x"), f.finishedTurn("y")...)
+	c := newFoldChat(f, 100, 4, items...)
+	c.SetFollow(false)
+	c.toggleTurn(c.fold.summaries["xu"])
+	c.ScrollToTop()
+	start, end := c.list.VisibleItemIndices()
+	line := c.indexInList(c.fold.summaries["xu"])
+	require.False(t, start <= line && line <= end, "precondition: x's line is off screen, its rows aren't")
 
-	c.ClearMessages()
-	c.SetMessages(f.finishedTurn("y")...)
-	require.NotContains(t, listIDs(c), "yt1", "a new session starts folded again")
+	open, _ := c.ToggleAllFolds()
 
-	c.ToggleAllFolds()
-	c.ResetFolds()
-	c.SetMessages(f.finishedTurn("z")...)
-	require.NotContains(t, listIDs(c), "zt1", "so does a loaded one")
+	require.False(t, open, "x is open on screen and y off screen doesn't count")
 }
 
-func TestChatTurnsAfterToggleAllFoldsFollowIt(t *testing.T) {
+func TestChatTurnsAfterToggleAllFoldsStartFromConfig(t *testing.T) {
 	t.Parallel()
 
 	f := newFoldFixture()
@@ -503,7 +524,8 @@ func TestChatTurnsAfterToggleAllFoldsFollowIt(t *testing.T) {
 
 	c.AppendMessages(f.finishedTurn("y")...)
 
-	require.Contains(t, listIDs(c), "yt1")
+	require.Contains(t, listIDs(c), "xt1")
+	require.NotContains(t, listIDs(c), "yt1", "a new turn starts as tui.expand_actions says")
 }
 
 func TestChatCopyAcrossAFoldCopiesOnlyVisibleText(t *testing.T) {
@@ -763,10 +785,8 @@ func TestChatClosingAllFoldsClosesRowsOnScreen(t *testing.T) {
 	t.Parallel()
 
 	f := newFoldFixture()
-	c := NewChat(f.com)
-	c.SetSize(100, 40)
+	c := newFoldChat(f, 100, 40, f.finishedTurn("x")...)
 	c.ToggleAllFolds()
-	c.SetMessages(f.finishedTurn("x")...)
 	c.SetFollow(false)
 	c.ScrollToTop()
 	require.Contains(t, listIDs(c), "xt1")

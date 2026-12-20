@@ -889,7 +889,6 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sidebarOffset = 0
 		cmds = append(cmds, m.startLSPs(msg.lspFilePaths()))
 		msgs := msg.messages
-		m.chat.ResetFolds()
 		m.setSessionMessages(msgs)
 		// The snapshot was read off the event loop; replay what arrived for
 		// this session since, or it would be lost under the snapshot. The

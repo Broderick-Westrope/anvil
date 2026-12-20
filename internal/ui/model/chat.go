@@ -92,7 +92,7 @@ type Chat struct {
 	idInxMap map[string]int // Map of message IDs to their indices in items
 
 	// fold is which turns are folded; foldsOpen is whether a turn the
-	// reader hasn't set on its own line shows open.
+	// reader hasn't set shows open (tui.expand_actions).
 	fold      turnFolds
 	foldsOpen bool
 
@@ -773,7 +773,7 @@ func (m *Chat) ClearMessages() {
 	m.idInxMap = make(map[string]int)
 	clear(m.frozenSpinners)
 	m.items = nil
-	m.ResetFolds()
+	m.fold = newTurnFolds()
 	m.list.SetItems()
 	m.ClearMouse()
 }
