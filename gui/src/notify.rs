@@ -1,0 +1,333 @@
+//! Desktop notifications, as the mock's `notifyLead`: when something newly needs Brodie while he
+//! isn't present, "@handle needs you" with the item's snippet, once per item; a click brings the
+//! window forward and selects the item. Posted through `rune-notify` on macOS, which only posts
+//! from the bundled, signed `.app` (`task install-gui`); a no-op elsewhere. Fixtures and tests
+//! capture what would be posted.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::mpsc::Sender;
+
+use rune::Waker;
+
+use crate::app::State;
+use crate::model::{self, GroupKind, Kind, Target, Update};
+
+/// Seconds after a notification click in which coming back keeps its selection instead of
+/// dropping to home (window clock): the click may reach the app before or after the focus.
+pub const OPENING: f64 = 5.0;
+/// The most characters a notification's body takes.
+const BODY: usize = 100;
+
+/// A notification as posted: its id (the item's row key), title and body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Posted {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+}
+
+/// Where notifications go: the system, or a list fixtures and tests read.
+pub enum Notifier {
+    Live,
+    Capture { posted: Vec<Posted>, fronted: usize },
+}
+
+impl Default for Notifier {
+    fn default() -> Self {
+        Notifier::Capture { posted: Vec::new(), fronted: 0 }
+    }
+}
+
+impl Notifier {
+    fn post(&mut self, n: Posted) {
+        match self {
+            Notifier::Live => post_live(&n),
+            Notifier::Capture { posted, .. } => posted.push(n),
+        }
+    }
+
+    /// Brings the window forward for a click; on the UI thread.
+    fn bring_to_front(&mut self) {
+        match self {
+            Notifier::Live => front_live(),
+            Notifier::Capture { fronted, .. } => *fronted += 1,
+        }
+    }
+
+    /// What was posted, for tests.
+    pub fn posted(&self) -> &[Posted] {
+        match self {
+            Notifier::Live => &[],
+            Notifier::Capture { posted, .. } => posted,
+        }
+    }
+
+    /// How often a click brought the window forward, for tests.
+    pub fn fronted(&self) -> usize {
+        match self {
+            Notifier::Live => 0,
+            Notifier::Capture { fronted, .. } => *fronted,
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn post_live(n: &Posted) {
+    rune_notify::post(&rune_notify::Notification::new(n.id.clone(), n.title.clone()).body(n.body.clone()));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn post_live(_: &Posted) {}
+
+#[cfg(target_os = "macos")]
+fn front_live() {
+    rune_notify::bring_to_front();
+}
+
+#[cfg(not(target_os = "macos"))]
+fn front_live() {}
+
+/// Hands notification clicks to the UI thread as [`Update::Opened`]. Install it at launch.
+#[cfg(target_os = "macos")]
+pub fn listen(updates: Sender<Update>, waker: Waker) {
+    let updates = std::sync::Mutex::new(updates);
+    rune_notify::on_click(move |click| {
+        let sent = updates.lock().map(|u| u.send(Update::Opened(click.id.clone())).is_ok()).unwrap_or(false);
+        if sent {
+            waker();
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn listen(_: Sender<Update>, _: Waker) {}
+
+/// What notifications have seen: the items that needed Brodie at the last look (none before the
+/// hosts first settle, so nothing present at launch notifies), and each item notified, by id.
+#[derive(Clone, Debug, Default)]
+pub struct Alerts {
+    known: Option<BTreeSet<Target>>,
+    pub notified: BTreeMap<String, Target>,
+    /// When a click last opened an item, on the window clock.
+    pub opened_at: Option<f64>,
+}
+
+/// A needs-you row's body: the question, the permission's command, or the failure's headline.
+fn snippet(item: &model::Item) -> String {
+    let text = match item.kind {
+        Kind::Permission if !item.command.is_empty() => format!("wants to run: {}", item.command),
+        _ => item.text.clone(),
+    };
+    if text.chars().count() <= BODY {
+        return text;
+    }
+    let cut: String = text.chars().take(BODY - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
+impl State {
+    /// Notifies each item that newly needs Brodie while he isn't present, once, never for what
+    /// needed him when the hosts first settled. Rows hidden by his own held sends count as still
+    /// there, so an undo or a refusal bringing one back isn't news.
+    pub fn notify_new(&mut self) {
+        if !self.model.settled() {
+            return;
+        }
+        let groups = model::queue(&self.model, &Default::default());
+        let needs: Vec<&model::Item> = groups.iter().filter(|g| g.kind == GroupKind::NeedsYou).flat_map(|g| g.items.iter()).collect();
+        let now: BTreeSet<Target> = needs.iter().map(|item| item.target.clone()).collect();
+        let Some(known) = self.alerts.known.replace(now) else { return };
+        if self.present() {
+            return;
+        }
+        for item in needs.into_iter().filter(|item| !known.contains(&item.target)) {
+            let id = crate::ui::target_key(&item.target);
+            if self.alerts.notified.contains_key(&id) {
+                continue;
+            }
+            self.alerts.notified.insert(id.clone(), item.target.clone());
+            self.notifier.post(Posted { id, title: format!("{} needs you", item.handle), body: snippet(item) });
+        }
+    }
+
+    /// A notification was clicked: the window comes forward and its item is selected, which a
+    /// coming back in the next [`OPENING`] seconds keeps.
+    pub fn opened(&mut self, id: &str) -> bool {
+        self.notifier.bring_to_front();
+        let Some(target) = self.alerts.notified.get(id).cloned() else { return false };
+        self.alerts.opened_at = Some(self.clock);
+        self.swallow_until = None;
+        self.swallowed = false;
+        self.close_overlays();
+        self.select(Some(target));
+        true
+    }
+
+    /// Whether a notification click opened an item in the last [`OPENING`] seconds.
+    pub fn opening(&self) -> bool {
+        self.alerts.opened_at.is_some_and(|at| self.clock - at < OPENING)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{App, Env};
+    use serde_json::json;
+
+    use super::*;
+    use crate::api::Event;
+    use crate::app::spec;
+    use crate::fixture;
+    use crate::wire::StreamMsg;
+
+    fn runtime() -> rune::Runtime<State> {
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.window_focus(true);
+        rt.frame(0.0);
+        rt
+    }
+
+    fn question(id: i64, lead: &str, body: &str) -> Update {
+        let event = Event {
+            kind: "lead_question.changed".into(),
+            key: format!("question:{id}"),
+            data: json!({"question_id": id, "lead_id": lead, "chief_id": "chief-topics", "state": "open", "body": body,
+                "created_at": fixture::NOW, "updated_at": fixture::NOW + id}),
+            ..Default::default()
+        };
+        Update::Stream("chief".into(), StreamMsg::Event(event))
+    }
+
+    fn arrive(rt: &mut rune::Runtime<State>, update: Update) {
+        let (updates, inbox) = std::sync::mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        updates.send(update).unwrap();
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn away(rt: &mut rune::Runtime<State>) {
+        rt.window_focus(false);
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn nothing_present_at_launch_notifies() {
+        let mut rt = runtime();
+        away(&mut rt);
+        rt.frame(1.0);
+        assert!(rt.state.notifier.posted().is_empty(), "{:?}", rt.state.notifier.posted());
+    }
+
+    #[test]
+    fn a_new_question_notifies_once_while_the_window_is_unfocused() {
+        let mut rt = runtime();
+        away(&mut rt);
+        arrive(&mut rt, question(70, "lead-gate", "Which CODEOWNERS file wins for the gate?"));
+        assert_eq!(
+            rt.state.notifier.posted(),
+            &[Posted {
+                id: "question-70".into(),
+                title: "@gate-owners needs you".into(),
+                body: "Which CODEOWNERS file wins for the gate?".into()
+            }]
+        );
+        rt.frame(1.0);
+        arrive(&mut rt, question(70, "lead-gate", "Which CODEOWNERS file wins for the gate, really?"));
+        assert_eq!(rt.state.notifier.posted().len(), 1, "one notification per item");
+    }
+
+    #[test]
+    fn nothing_notifies_while_brodie_is_present() {
+        let mut rt = runtime();
+        arrive(&mut rt, question(70, "lead-gate", "Which file wins?"));
+        assert!(rt.state.notifier.posted().is_empty());
+        away(&mut rt);
+        rt.frame(1.0);
+        assert!(rt.state.notifier.posted().is_empty(), "seen while present: not news later");
+    }
+
+    #[test]
+    fn an_idle_window_notifies() {
+        let mut rt = runtime();
+        rt.state.presence.input_at = fixture::NOW - crate::home::IDLE - 1;
+        arrive(&mut rt, question(70, "lead-gate", "Which file wins?"));
+        assert_eq!(rt.state.notifier.posted().len(), 1, "focused but nobody there");
+    }
+
+    #[test]
+    fn an_undone_send_coming_back_is_not_news() {
+        let mut rt = runtime();
+        rt.state.select(Some(Target::Question(41)));
+        rt.frame(1.0 / 60.0);
+        rt.key(rune::KeyEvent { key: rune::Key::Text("y".into()), mods: rune::Mods::default() });
+        rt.frame(1.0 / 60.0);
+        away(&mut rt);
+        rt.state.undo(&mut rune::Tx::default());
+        rt.frame(1.0);
+        assert!(rt.state.notifier.posted().is_empty(), "{:?}", rt.state.notifier.posted());
+    }
+
+    #[test]
+    fn a_failed_lead_and_a_permission_notify_with_their_snippets() {
+        let mut rt = runtime();
+        away(&mut rt);
+        let failed = Event {
+            kind: "lead.changed".into(),
+            key: "lead:lead-gate".into(),
+            data: json!({"session_id": "lead-gate", "chief_session_id": "chief-topics", "handle": "gate-owners",
+                "label": "Map deploy-gate owners from CODEOWNERS", "display_state": "error", "state_since": fixture::NOW,
+                "result": "CODEOWNERS parse failed at line 12\nmore", "updated_at": i64::MAX}),
+            ..Default::default()
+        };
+        arrive(&mut rt, Update::Stream("chief".into(), StreamMsg::Event(failed)));
+        let posted = rt.state.notifier.posted();
+        assert_eq!(posted.len(), 1);
+        assert_eq!(posted[0].title, "@gate-owners needs you");
+        assert_eq!(posted[0].body, "CODEOWNERS parse failed at line 12");
+    }
+
+    #[test]
+    fn a_click_brings_the_window_forward_and_selects_the_item() {
+        let mut rt = runtime();
+        away(&mut rt);
+        arrive(&mut rt, question(70, "lead-gate", "Which file wins?"));
+        arrive(&mut rt, Update::Opened("question-70".into()));
+        assert_eq!(rt.state.notifier.fronted(), 1);
+        assert_eq!(rt.state.selected, Some(Target::Question(70)));
+    }
+
+    #[test]
+    fn a_click_selects_its_item_after_or_before_a_coming_back() {
+        // The focus first: coming back drops to home, then the click selects.
+        let mut rt = runtime();
+        away(&mut rt);
+        arrive(&mut rt, question(70, "lead-gate", "Which file wins?"));
+        rt.state.slept = crate::home::AWAY + 1000;
+        rt.window_focus(true);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, None, "coming back drops to home");
+        arrive(&mut rt, Update::Opened("question-70".into()));
+        assert_eq!(rt.state.selected, Some(Target::Question(70)));
+
+        // The click first: coming back keeps the selection.
+        let mut rt = runtime();
+        away(&mut rt);
+        arrive(&mut rt, question(70, "lead-gate", "Which file wins?"));
+        rt.state.slept = crate::home::AWAY + 1000;
+        arrive(&mut rt, Update::Opened("question-70".into()));
+        rt.window_focus(true);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, Some(Target::Question(70)), "the click's selection wins over the drop");
+        assert!(rt.state.swallow_until.is_none());
+    }
+
+    #[test]
+    fn a_long_snippet_is_cut() {
+        let mut item = model::Item::new(Target::Question(1), Kind::Question, "@x".into(), "word ".repeat(40), 0);
+        assert_eq!(snippet(&item).chars().count(), BODY);
+        assert!(snippet(&item).ends_with('…'));
+        item.kind = Kind::Permission;
+        item.command = "npm test".into();
+        assert_eq!(snippet(&item), "wants to run: npm test");
+    }
+}

@@ -1,0 +1,715 @@
+//! The ⌘K palette, as the mock's `openPalette`, `palItems`, `palKey` and `palRun`: a plain query
+//! finds open leads (handle and label, fuzzily, closer matches first) and commands, `@handle` lists leads and
+//! `@handle <text>` steers one through the held send, `>` lists commands only. The rules are pure
+//! here; `ui::palette` draws them.
+
+use rune::{Key, KeyEvent, TextEdit, Tx};
+
+use crate::app::{Dock, Mode, State};
+use crate::leads::STEERABLE;
+use crate::model::{self, ChangeLook, GroupKind, Kind, Target};
+
+/// The most leads and commands a plain query lists.
+const LEADS: usize = 8;
+const COMMANDS: usize = 5;
+/// The most characters of a steer the palette's subtitle shows.
+const STEER_PREVIEW: usize = 56;
+
+/// The palette's field and its highlighted entry, while open.
+#[derive(Clone, Debug, Default)]
+pub struct Pal {
+    pub open: bool,
+    pub query: TextEdit,
+    pub sel: usize,
+}
+
+/// What the palette can run: the GUI's own actions, each with its key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Home,
+    NextNeeding,
+    ToggleChief,
+    Discuss,
+    OpenPr,
+    Revu,
+    Cost,
+    Undo,
+    Keys,
+}
+
+impl Command {
+    pub const ALL: [Command; 9] = [
+        Command::NextNeeding,
+        Command::OpenPr,
+        Command::Revu,
+        Command::Discuss,
+        Command::ToggleChief,
+        Command::Home,
+        Command::Cost,
+        Command::Undo,
+        Command::Keys,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Command::Home => "Go home",
+            Command::NextNeeding => "Next that needs you",
+            Command::ToggleChief => "Show or hide the chief",
+            Command::Discuss => "Discuss the selected item with the chief",
+            Command::OpenPr => "Open the PR of the selected lead",
+            Command::Revu => "Review in Revu",
+            Command::Cost => "Open cost today",
+            Command::Undo => "Undo the last send",
+            Command::Keys => "Show keys",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Command::Home => "esc",
+            Command::NextNeeding => "n",
+            Command::ToggleChief => "\\",
+            Command::Discuss => "c",
+            Command::OpenPr => "o",
+            Command::Revu => "D",
+            Command::Cost => "",
+            Command::Undo => "z",
+            Command::Keys => "?",
+        }
+    }
+}
+
+/// An entry's glyph: a lead's row glyph (and its change look, for a review), the steer arrow, or
+/// a command's arrow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Glyph {
+    Row(Kind, ChangeLook),
+    Steer,
+    Command,
+}
+
+/// What Enter (or a click) does with an entry.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pick {
+    /// Selects the lead's row (its question's or permission's while it needs Brodie).
+    Jump(Target),
+    /// Fills the field, as Tab does.
+    Complete(String),
+    /// Steers the lead with the text.
+    Steer {
+        lead: String,
+        text: String,
+    },
+    Run(Command),
+}
+
+/// One line of the palette: glyph, the title (`title` then `handle`, which is set bold), the
+/// subtitle, the key hint and what picking it does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub glyph: Glyph,
+    pub title: String,
+    pub handle: String,
+    pub subtitle: String,
+    pub hint: String,
+    pub pick: Pick,
+}
+
+/// Whether `query`'s characters appear in `hay` in order, ignoring case; an empty query matches.
+pub fn fuzzy(hay: &str, query: &str) -> bool {
+    let mut want = query.chars().flat_map(char::to_lowercase).peekable();
+    for c in hay.chars().flat_map(char::to_lowercase) {
+        if want.peek() == Some(&c) {
+            want.next();
+        }
+    }
+    want.peek().is_none()
+}
+
+/// How well `query` matches a row, best first: inside its handle, inside its handle and label,
+/// or only fuzzily; none when it doesn't match.
+fn rank(handle: &str, hay: &str, query: &str) -> Option<u8> {
+    let q = query.to_lowercase();
+    if handle.to_lowercase().contains(&q) {
+        Some(0)
+    } else if hay.to_lowercase().contains(&q) {
+        Some(1)
+    } else {
+        fuzzy(hay, query).then_some(2)
+    }
+}
+
+/// The word the field leads with for `query`'s mode: "Commands" for `>`, "Steer" for `@`, none
+/// (the search glyph) otherwise.
+pub fn mode_word(query: &str) -> Option<&'static str> {
+    match query.trim_start().chars().next() {
+        Some('>') => Some("Commands"),
+        Some('@') => Some("Steer"),
+        _ => None,
+    }
+}
+
+fn state_word(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Question => "question",
+        Kind::Permission => "permission",
+        Kind::Failed => "failed",
+        Kind::Review => "done",
+        Kind::Working => "working",
+        Kind::Idle => "idle",
+        Kind::Stopped => "stopped",
+        Kind::Handled => "handled",
+    }
+}
+
+fn cut(text: &str, most: usize) -> String {
+    if text.chars().count() <= most {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(most - 1).collect();
+    format!("{}…", head.trim_end())
+}
+
+fn command_entry(command: Command) -> Entry {
+    Entry {
+        glyph: Glyph::Command,
+        title: command.title().to_string(),
+        handle: String::new(),
+        subtitle: String::new(),
+        hint: command.key().to_string(),
+        pick: Pick::Run(command),
+    }
+}
+
+/// A queue row the palette can jump to, with its lead's bare handle and what a query matches.
+struct Row {
+    item: model::Item,
+    /// The lead's handle without `@`, when the row is a lead's.
+    handle: Option<String>,
+    state: Option<String>,
+    hay: String,
+}
+
+impl State {
+    /// The commands that do something now.
+    pub fn commands(&self) -> Vec<Command> {
+        let change = self.done_lead().and_then(|lead| lead.changes.get(self.selected_change(lead)));
+        Command::ALL
+            .into_iter()
+            .filter(|command| match command {
+                Command::Discuss => self.selected.is_some(),
+                Command::OpenPr => change.is_some_and(|c| c.pr.as_ref().is_some_and(|pr| !pr.url.is_empty())),
+                Command::Revu => change.is_some_and(|c| !c.worktree.is_empty()),
+                Command::Cost => model::cost_today(&self.model).is_some(),
+                Command::Undo => self.actions.held_toast().is_some(),
+                Command::Home | Command::NextNeeding | Command::ToggleChief | Command::Keys => true,
+            })
+            .collect()
+    }
+
+    /// Every row of the queue, in its order, but the Chief handled fold's.
+    fn palette_rows(&self) -> Vec<Row> {
+        self.groups()
+            .into_iter()
+            .filter(|g| g.kind != GroupKind::Handled)
+            .flat_map(|g| g.items)
+            .map(|item| {
+                let lead = self.lead_of(&item.target);
+                let handle = lead.map(|l| l.handle.trim_start_matches('@').to_string()).filter(|h| !h.is_empty());
+                let hay = match lead {
+                    Some(lead) => format!("{} {}", item.handle, model::label(lead)),
+                    None => format!("{} {}", item.handle, item.text),
+                };
+                Row { state: lead.map(|l| l.display_state.clone()), item, handle, hay }
+            })
+            .collect()
+    }
+
+    /// What the palette lists for `query`.
+    pub fn palette_entries(&self, query: &str) -> Vec<Entry> {
+        let q = query.trim_start();
+        if let Some(rest) = q.strip_prefix('>') {
+            let rest = rest.trim();
+            return self.commands().into_iter().filter(|c| fuzzy(c.title(), rest)).map(command_entry).collect();
+        }
+        if let Some(rest) = q.strip_prefix('@') {
+            return self.at_entries(rest);
+        }
+        let s = q.trim();
+        let mut rows: Vec<(u8, Row)> =
+            self.palette_rows().into_iter().filter_map(|row| rank(&row.item.handle, &row.hay, s).map(|r| (r, row))).collect();
+        rows.sort_by_key(|(r, _)| *r);
+        let leads = rows.into_iter().map(|(_, row)| row).take(LEADS).map(|row| Entry {
+            glyph: Glyph::Row(row.item.kind, row.item.look),
+            title: String::new(),
+            handle: row.item.handle.clone(),
+            subtitle: state_word(row.item.kind).to_string(),
+            hint: String::new(),
+            pick: Pick::Jump(row.item.target),
+        });
+        let commands = self.commands().into_iter().filter(|c| !s.is_empty() && fuzzy(c.title(), s)).take(COMMANDS).map(command_entry);
+        leads.chain(commands).collect()
+    }
+
+    /// `@handle`: the leads whose handle holds it, each completing to `@handle `; `@handle text`
+    /// with an exact handle: steer that lead, or open it when it isn't running.
+    fn at_entries(&self, rest: &str) -> Vec<Entry> {
+        let (wanted, text) = match rest.find(char::is_whitespace) {
+            Some(at) => (&rest[..at], Some(rest[at..].trim_start())),
+            None => (rest, None),
+        };
+        let rows = self.palette_rows();
+        if let Some(text) = text
+            && let Some(row) = rows.iter().find(|row| row.handle.as_deref() == Some(wanted))
+        {
+            let Some(id) = self.lead_of(&row.item.target).map(|l| l.session_id.clone()) else { return Vec::new() };
+            let state = row.state.clone().unwrap_or_default();
+            if !STEERABLE.contains(&state.as_str()) {
+                return vec![Entry {
+                    glyph: Glyph::Row(row.item.kind, row.item.look),
+                    title: String::new(),
+                    handle: row.item.handle.clone(),
+                    subtitle: format!("{}, nothing to steer: Enter opens it", state_word(row.item.kind)),
+                    hint: String::new(),
+                    pick: Pick::Jump(row.item.target.clone()),
+                }];
+            }
+            let subtitle = if text.trim().is_empty() { "type the steer…".to_string() } else { cut(text.trim(), STEER_PREVIEW) };
+            return vec![Entry {
+                glyph: Glyph::Steer,
+                title: "Steer ".into(),
+                handle: row.item.handle.clone(),
+                subtitle,
+                hint: "↵".into(),
+                pick: Pick::Steer { lead: id, text: text.trim().to_string() },
+            }];
+        }
+        let wanted = wanted.to_lowercase();
+        rows.into_iter()
+            .filter(|row| row.handle.as_ref().is_some_and(|h| h.to_lowercase().contains(&wanted)))
+            .map(|row| Entry {
+                glyph: Glyph::Steer,
+                title: String::new(),
+                handle: row.item.handle.clone(),
+                subtitle: row.state.clone().unwrap_or_default(),
+                hint: String::new(),
+                pick: Pick::Complete(format!("@{} ", row.handle.unwrap_or_default())),
+            })
+            .collect()
+    }
+
+    /// The entries for the palette's field now, and the highlighted one kept in range.
+    pub fn palette_now(&self) -> (Vec<Entry>, usize) {
+        let entries = self.palette_entries(&self.palette.query.text);
+        let sel = self.palette.sel.min(entries.len().saturating_sub(1));
+        (entries, sel)
+    }
+
+    /// ⌘K (or the top bar's search): opens the palette with an empty field, or closes it. Nothing
+    /// counts as seen while it is open.
+    pub fn toggle_palette(&mut self) {
+        if self.palette.open {
+            self.close_palette();
+            return;
+        }
+        self.close_overlays();
+        self.dock.answer.focused = false;
+        self.dock.followup.focused = false;
+        self.dock.steer.focused = false;
+        self.composer.focused = false;
+        self.palette = Pal { open: true, query: TextEdit::new(""), sel: 0 };
+        self.palette.query.focused = true;
+    }
+
+    pub fn close_palette(&mut self) {
+        self.palette = Pal::default();
+    }
+
+    /// Closes the palette, the keys overlay and the cost popover.
+    pub fn close_overlays(&mut self) {
+        self.close_palette();
+        self.keys_open = false;
+        self.cost_open = false;
+    }
+
+    /// The palette field's keys, before the field edits: arrows (and ctrl+n, ctrl+p) move, Tab
+    /// completes, Enter runs, `esc` closes; anything else edits the query and highlights the
+    /// first entry again.
+    pub fn palette_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        let (entries, sel) = self.palette_now();
+        let ctrl = |c: &str| ev.mods.ctrl && matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case(c));
+        match &ev.key {
+            Key::Escape => self.close_palette(),
+            Key::Down => self.palette.sel = (sel + 1).min(entries.len().saturating_sub(1)),
+            _ if ctrl("n") => self.palette.sel = (sel + 1).min(entries.len().saturating_sub(1)),
+            Key::Up => self.palette.sel = sel.saturating_sub(1),
+            _ if ctrl("p") => self.palette.sel = sel.saturating_sub(1),
+            Key::Tab => {
+                if let Some(Pick::Complete(text)) = entries.get(sel).map(|e| &e.pick) {
+                    self.fill_palette(text.clone());
+                }
+            }
+            Key::Enter => self.palette_pick(sel, tx),
+            _ => {
+                self.palette.sel = 0;
+                return false;
+            }
+        }
+        true
+    }
+
+    fn fill_palette(&mut self, text: String) {
+        self.palette.query = TextEdit::new(text);
+        self.palette.query.focused = true;
+        self.palette.sel = 0;
+    }
+
+    /// Runs entry `index`, as Enter on it or a click does.
+    pub fn palette_pick(&mut self, index: usize, tx: &mut Tx) {
+        let (entries, _) = self.palette_now();
+        let Some(entry) = entries.into_iter().nth(index) else { return };
+        match entry.pick {
+            Pick::Complete(text) => self.fill_palette(text),
+            Pick::Steer { text, .. } if text.is_empty() => self.palette.sel = index,
+            Pick::Steer { lead, text } => {
+                self.close_palette();
+                self.steer_lead(&lead, text, tx);
+            }
+            Pick::Jump(target) => {
+                self.close_palette();
+                self.select(Some(target));
+                tx.blur();
+            }
+            Pick::Run(command) => {
+                self.close_palette();
+                tx.blur();
+                self.run_command(command, tx);
+            }
+        }
+    }
+
+    pub fn run_command(&mut self, command: Command, tx: &mut Tx) {
+        match command {
+            Command::Home => self.go_home(),
+            Command::NextNeeding => {
+                let groups = self.groups();
+                self.next_needing(&groups, tx);
+            }
+            Command::ToggleChief => self.toggle_chief(),
+            Command::Discuss => self.discuss(),
+            Command::OpenPr => self.open_pr(None, tx),
+            Command::Revu => self.open_revu(None, tx),
+            Command::Cost => {
+                if !self.cost_open {
+                    self.toggle_cost();
+                }
+            }
+            Command::Undo => self.undo(tx),
+            Command::Keys => self.open_keys(),
+        }
+    }
+
+    /// A steer from the palette: the same held send as the sheet's steer box, whatever is
+    /// selected. Undo puts the text back in the lead's steer box.
+    pub fn steer_lead(&mut self, lead: &str, text: String, tx: &mut Tx) {
+        let failed = self.model.lead(lead).is_some_and(|l| l.display_state == "error");
+        let mut dock = Dock { steer: TextEdit::new(text.clone()), ..Dock::default() };
+        if failed {
+            dock.mode = Mode::Steer;
+        }
+        let keep = std::mem::replace(&mut self.dock, dock);
+        self.steer(lead.to_string(), text, tx);
+        self.dock = keep;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{App, Env, Mods};
+    use serde_json::json;
+
+    use super::*;
+    use crate::actions::{self, Call};
+    use crate::app::spec;
+
+    fn runtime(selected: Option<Target>) -> rune::Runtime<State> {
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.window_focus(true);
+        rt.state.select(selected);
+        rt.frame(0.0);
+        rt
+    }
+
+    fn press(rt: &mut rune::Runtime<State>, key: Key, mods: Mods) {
+        rt.key(KeyEvent { key, mods });
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn typed(rt: &mut rune::Runtime<State>, keys: &str) {
+        press(rt, Key::Text(keys.into()), Mods::default());
+    }
+
+    fn open(rt: &mut rune::Runtime<State>) {
+        press(rt, Key::Text("k".into()), Mods { cmd: true, ..Mods::default() });
+    }
+
+    fn picks(s: &State, query: &str) -> Vec<Pick> {
+        s.palette_entries(query).into_iter().map(|e| e.pick).collect()
+    }
+
+    fn handles(s: &State, query: &str) -> Vec<String> {
+        s.palette_entries(query).into_iter().filter(|e| !e.handle.is_empty()).map(|e| e.handle).collect()
+    }
+
+    #[test]
+    fn fuzzy_matches_characters_in_order_ignoring_case() {
+        assert!(fuzzy("@vera-lint Add lint rules", "vl"));
+        assert!(fuzzy("@vera-lint Add lint rules", "LINT"));
+        assert!(fuzzy("anything", ""));
+        assert!(!fuzzy("@vera-lint", "lv"));
+        assert_eq!(mode_word(">"), Some("Commands"));
+        assert_eq!(mode_word("  @ve"), Some("Steer"));
+        assert_eq!(mode_word("vera"), None);
+    }
+
+    #[test]
+    fn a_plain_query_finds_leads_by_handle_and_label_then_commands() {
+        let s = State::fixture();
+        assert_eq!(handles(&s, "vera")[0], "@vera-lint", "a handle match first");
+        assert!(handles(&s, "vera").contains(&"@anvil-serve-sse".to_string()), "then fuzzy ones");
+        assert_eq!(rank("@vera-lint", "@vera-lint Add lint", "lint"), Some(0));
+        assert_eq!(rank("@vera-lint", "@vera-lint Add lint", "add"), Some(1));
+        assert_eq!(rank("@vera-lint", "@vera-lint Add lint", "vlt"), Some(2));
+        assert_eq!(rank("@vera-lint", "@vera-lint Add lint", "zz"), None);
+        assert_eq!(handles(&s, "CODEOWNERS"), ["@gate-owners"], "matches the label");
+        let empty = s.palette_entries("");
+        assert_eq!(empty.len(), LEADS, "up to eight leads, no commands without a query");
+        assert!(empty.iter().all(|e| matches!(e.pick, Pick::Jump(_))));
+        let retry = picks(&s, "retry");
+        assert_eq!(retry[0], Pick::Jump(Target::Question(41)), "a lead that needs you jumps to its question");
+        assert!(retry.iter().all(|p| matches!(p, Pick::Jump(_))), "no command matches");
+        assert!(picks(&s, "chief").contains(&Pick::Run(Command::ToggleChief)));
+        let next = s.palette_entries("next");
+        let last = next.last().unwrap();
+        assert_eq!((last.title.as_str(), last.hint.as_str()), ("Next that needs you", "n"));
+    }
+
+    #[test]
+    fn commands_only_with_a_chevron_and_only_those_that_apply() {
+        let mut s = State::fixture();
+        let all: Vec<Pick> = picks(&s, ">");
+        assert!(all.iter().all(|p| matches!(p, Pick::Run(_))));
+        assert!(all.contains(&Pick::Run(Command::Home)) && all.contains(&Pick::Run(Command::Keys)));
+        assert!(all.contains(&Pick::Run(Command::Cost)));
+        assert!(!all.contains(&Pick::Run(Command::OpenPr)), "nothing selected: no PR");
+        assert!(!all.contains(&Pick::Run(Command::Discuss)) && !all.contains(&Pick::Run(Command::Undo)));
+        s.select(Some(Target::Lead("lead-vera".into())));
+        let done = picks(&s, "> ");
+        assert!(done.contains(&Pick::Run(Command::OpenPr)) && done.contains(&Pick::Run(Command::Revu)));
+        assert!(done.contains(&Pick::Run(Command::Discuss)));
+        assert_eq!(picks(&s, ">revu"), [Pick::Run(Command::Revu)]);
+    }
+
+    #[test]
+    fn at_lists_leads_and_an_exact_handle_with_text_steers() {
+        let s = State::fixture();
+        assert_eq!(picks(&s, "@gate"), [Pick::Complete("@gate-owners ".into())]);
+        assert!(handles(&s, "@").contains(&"@pipeline-retry".to_string()));
+        let steer = s.palette_entries("@gate-owners  Use the root CODEOWNERS ");
+        assert_eq!(steer.len(), 1);
+        assert_eq!((steer[0].title.as_str(), steer[0].handle.as_str()), ("Steer ", "@gate-owners"));
+        assert_eq!(steer[0].subtitle, "Use the root CODEOWNERS");
+        assert_eq!(steer[0].pick, Pick::Steer { lead: "lead-gate".into(), text: "Use the root CODEOWNERS".into() });
+        assert_eq!(s.palette_entries("@gate-owners ")[0].subtitle, "type the steer…");
+        assert_eq!(
+            picks(&s, "@pipeline-retry go"),
+            [Pick::Steer { lead: "lead-retry".into(), text: "go".into() }],
+            "a lead behind a question steers too"
+        );
+        assert_eq!(picks(&s, "@vera-lint tidy up"), [Pick::Jump(Target::Lead("lead-vera".into()))], "a done lead isn't steered");
+        assert_eq!(picks(&s, "@gate-own text"), [Pick::Complete("@gate-owners ".into())], "not exact: the leads it starts");
+    }
+
+    #[test]
+    fn cmd_k_opens_the_palette_from_anywhere_and_closes_it() {
+        let mut rt = runtime(Some(Target::Question(57)));
+        assert!(rt.state.dock.answer.focused || rt.find("answer-field").is_some());
+        open(&mut rt);
+        assert!(rt.state.palette.open && rt.find("palette").is_some());
+        assert!(rt.state.palette.query.focused && !rt.state.dock.answer.focused);
+        open(&mut rt);
+        assert!(!rt.state.palette.open && rt.find("palette").is_none());
+        open(&mut rt);
+        press(&mut rt, Key::Escape, Mods::default());
+        assert!(!rt.state.palette.open);
+        assert_eq!(rt.state.selected, Some(Target::Question(57)), "esc only closes it");
+        rt.click("search");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.palette.open, "the top bar's search opens it");
+        rt.pointer_down(40.0, 860.0);
+        rt.pointer_up(40.0, 860.0);
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.palette.open, "a click outside closes it");
+    }
+
+    #[test]
+    fn typing_filters_arrows_move_and_enter_jumps() {
+        let mut rt = runtime(None);
+        open(&mut rt);
+        typed(&mut rt, "o");
+        assert_eq!(rt.state.palette.query.text, "o");
+        press(&mut rt, Key::Down, Mods::default());
+        press(&mut rt, Key::Down, Mods::default());
+        assert_eq!(rt.state.palette.sel, 2);
+        press(&mut rt, Key::Up, Mods::default());
+        assert_eq!(rt.state.palette.sel, 1);
+        press(&mut rt, Key::Text("n".into()), Mods { ctrl: true, ..Mods::default() });
+        assert_eq!(rt.state.palette.sel, 2);
+        press(&mut rt, Key::Text("p".into()), Mods { ctrl: true, ..Mods::default() });
+        assert_eq!(rt.state.palette.query.text, "o", "ctrl keys move, they don't type");
+        typed(&mut rt, "wners");
+        assert_eq!(rt.state.palette.sel, 0, "typing highlights the first again");
+        assert!(rt.find("palette-item-0").is_some());
+        press(&mut rt, Key::Enter, Mods::default());
+        assert!(!rt.state.palette.open);
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-gate".into())));
+    }
+
+    #[test]
+    fn a_click_picks_an_entry() {
+        let mut rt = runtime(None);
+        open(&mut rt);
+        typed(&mut rt, "vera");
+        rt.click("palette-item-0");
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.palette.open);
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-vera".into())));
+    }
+
+    #[test]
+    fn tab_completes_a_handle_and_enter_steers_through_the_hold() {
+        let mut rt = runtime(Some(Target::Question(57)));
+        open(&mut rt);
+        typed(&mut rt, "@gate");
+        press(&mut rt, Key::Tab, Mods::default());
+        assert_eq!(rt.state.palette.query.text, "@gate-owners ");
+        assert!(rt.state.palette.open);
+        press(&mut rt, Key::Enter, Mods::default());
+        assert!(rt.state.palette.open, "no steer typed: stays open");
+        typed(&mut rt, "Use the root CODEOWNERS");
+        press(&mut rt, Key::Enter, Mods::default());
+        assert!(!rt.state.palette.open);
+        assert_eq!(rt.state.selected, Some(Target::Question(57)), "the selection stays");
+        assert!(rt.state.actions.captured().is_empty(), "held");
+        assert_eq!(
+            rt.state.actions.held_toast().map(|t| t.text()).as_deref(),
+            Some("Steer sent to @gate-owners · held 5s before the lead reads it")
+        );
+        rt.frame(actions::HOLD + 0.1);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.actions.captured(),
+            &[Call {
+                socket: "/tmp/anvil-fixture/chief.sock".into(),
+                method: "lead.message".into(),
+                params: json!({"session_id": "lead-gate", "text": "Use the root CODEOWNERS", "interrupt": false}),
+            }]
+        );
+    }
+
+    #[test]
+    fn undoing_a_palette_steer_puts_the_text_in_the_leads_box() {
+        let mut rt = runtime(None);
+        open(&mut rt);
+        typed(&mut rt, "@gate-owners Use the root file");
+        press(&mut rt, Key::Enter, Mods::default());
+        typed(&mut rt, "z");
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-gate".into())));
+        assert_eq!(rt.state.dock.steer.text, "Use the root file");
+        rt.frame(actions::HOLD + 0.1);
+        assert!(rt.state.actions.captured().is_empty());
+    }
+
+    #[test]
+    fn commands_run_from_the_palette() {
+        let mut rt = runtime(Some(Target::Question(41)));
+        let run = |rt: &mut rune::Runtime<State>, query: &str| {
+            open(rt);
+            typed(rt, query);
+            press(rt, Key::Enter, Mods::default());
+        };
+        run(&mut rt, ">next");
+        assert_eq!(rt.state.selected, Some(Target::Question(57)));
+        run(&mut rt, ">show or hide");
+        assert!(rt.state.chief_open);
+        run(&mut rt, ">home");
+        assert_eq!(rt.state.selected, None);
+        run(&mut rt, ">cost");
+        assert!(rt.state.cost_open);
+        press(&mut rt, Key::Escape, Mods::default());
+        run(&mut rt, ">keys");
+        assert!(rt.state.keys_open && rt.find("keys").is_some());
+        press(&mut rt, Key::Escape, Mods::default());
+        rt.state.select(Some(Target::Lead("lead-vera".into())));
+        run(&mut rt, ">open the pr");
+        assert_eq!(rt.take_url_requests().len(), 1, "opens the PR");
+        run(&mut rt, ">discuss");
+        assert!(rt.state.attach.is_some() && rt.state.composer.focused);
+    }
+
+    #[test]
+    fn nothing_counts_as_seen_while_the_palette_is_open() {
+        let mut rt = runtime(Some(Target::Lead("lead-vera".into())));
+        open(&mut rt);
+        rt.frame(1.5);
+        rt.frame(1.0);
+        assert!(!rt.state.actions.reads().iter().any(|c| c.method == "lead.mark_viewed"), "covered by the palette");
+        press(&mut rt, Key::Escape, Mods::default());
+        rt.frame(1.5);
+        rt.frame(1.0);
+        assert!(rt.state.actions.reads().iter().any(|c| c.method == "lead.mark_viewed"));
+    }
+
+    /// Every text the palette draws stays inside its card while it opens and while it filters.
+    fn assert_texts_inside(rt: &rune::Runtime<State>, when: &str) {
+        let elements = rt.elements();
+        let Some(card) = elements.iter().find(|e| e.key.as_deref() == Some("palette")) else { panic!("{when}: no palette") };
+        let (area, path) = (card.rect, card.path.as_str());
+        let inside = |r: [f32; 4]| {
+            r[0] >= area[0] - 0.5
+                && r[0] + r[2] <= area[0] + area[2] + 0.5
+                && r[1] >= area[1] - 0.5
+                && r[1] + r[3] <= area[1] + area[3] + 0.5
+        };
+        let mut seen = 0;
+        for e in elements.iter().filter(|e| e.path.starts_with(path) && e.path.len() > path.len() && !e.exiting) {
+            if let Some(text) = &e.text {
+                seen += 1;
+                assert!(inside(e.rect), "{when}: {text:?} at {:?} outside {area:?}", e.rect);
+            }
+        }
+        assert!(seen > 0, "{when}: no text in the palette");
+    }
+
+    #[test]
+    fn opening_and_typing_moves_no_text_out_of_the_palette() {
+        let mut rt = runtime(Some(Target::Question(41)));
+        open(&mut rt);
+        for step in 0..12 {
+            rt.frame(1.0 / 60.0);
+            assert_texts_inside(&rt, &format!("opening, frame {step}"));
+        }
+        for typed_ in ["g", "a", "t", "e"] {
+            rt.key(KeyEvent { key: Key::Text(typed_.into()), mods: Mods::default() });
+            for step in 0..8 {
+                rt.frame(1.0 / 60.0);
+                assert_texts_inside(&rt, &format!("typing {typed_}, frame {step}"));
+            }
+        }
+        rt.key(KeyEvent { key: Key::Text(">".into()), mods: Mods::default() });
+        for step in 0..8 {
+            rt.frame(1.0 / 60.0);
+            assert_texts_inside(&rt, &format!("commands, frame {step}"));
+        }
+    }
+}

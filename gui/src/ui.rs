@@ -7,6 +7,7 @@ mod cost;
 mod dock;
 mod home;
 mod lead;
+mod palette;
 mod review;
 mod sheet;
 
@@ -18,7 +19,7 @@ use crate::theme::{self, Palette, mono, sans, serif};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let p = theme::palette();
-    let (width, _) = cx.window_size();
+    let (width, height) = cx.window_size();
     let inset = cx.chrome_insets().leading;
     let window = row()
         .w_full()
@@ -30,13 +31,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .key("queue")
                 .w(theme::queue_width(width))
                 .h_full()
-                .child(top_bar(s, inset, &p))
+                .child(top_bar(s, inset, theme::queue_width(width), &p))
                 .child(queue_list(s, &p))
                 .children(hosts_footer(s, &p)),
         )
         .child(sheet::focus_pane(s, &p))
         .child(if s.chief_open { chief::pane(s, theme::chief_width(width), &p) } else { chief::rail(&p) });
-    window.children(cost::popover(s, &p).into_iter().flatten())
+    window
+        .children(cost::popover(s, &p).into_iter().flatten())
+        .children(palette::overlay(s, width, height, &p).into_iter().flatten())
+        .children(palette::keys(s, width, height, &p).into_iter().flatten())
 }
 
 /// A press handler that sits out the click a drop to home swallows (`State::take_swallowed`).
@@ -52,10 +56,15 @@ pub(crate) fn guard(f: impl Fn(&mut State, &mut Tx) + 'static) -> impl Fn(&mut S
 /// headers and notes do.
 fn inert(_: &mut State) {}
 
+/// The room right of the wordmark's start that search with its `⌘K`, cost today and the bar's
+/// padding take.
+const SEARCH_HINT_ROOM: f32 = 248.0;
+
 /// The bar over the queue column, which is also the window's titlebar band: the wordmark clears
-/// the macOS traffic lights (`inset`) as a native unified titlebar does. On its right, cost today;
-/// the gap before it is kept for search.
-fn top_bar(s: &State, inset: f32, p: &Palette) -> El {
+/// the macOS traffic lights (`inset`) as a native unified titlebar does. On its right, search
+/// (the palette) and cost today, whose search drops its `⌘K` when the traffic lights leave too
+/// little room for it.
+fn top_bar(s: &State, inset: f32, width: f32, p: &Palette) -> El {
     let left = if inset > 0.0 { inset + 12.0 } else { 20.0 };
     row()
         .key("topbar")
@@ -63,7 +72,6 @@ fn top_bar(s: &State, inset: f32, p: &Palette) -> El {
         .h(theme::TOP_BAR)
         .pl(left)
         .pr(8.0)
-        .gap(8.0)
         .items_center()
         .window_drag()
         .child(
@@ -77,8 +85,8 @@ fn top_bar(s: &State, inset: f32, p: &Palette) -> El {
                 .child(text("anvil").font(serif(19.0, 600.0).tracking(-0.19)).color(p.ink))
                 .on_press(guard(|s: &mut State, _: &mut Tx| s.go_home())),
         )
-        .child(el().grow(1.0))
-        .children(cost::button(s, p))
+        .child(el().grow(1.0).ml(4.0))
+        .child(row().gap(2.0).items_center().child(palette::search(width - left >= SEARCH_HINT_ROOM, p)).children(cost::button(s, p)))
 }
 
 fn queue_list(s: &State, p: &Palette) -> El {
@@ -175,11 +183,16 @@ fn change_glyph(look: ChangeLook, p: &Palette) -> (&'static Icon, Color) {
 }
 
 fn row_glyph(item: &Item, p: &Palette) -> (&'static Icon, Color) {
-    match item.kind {
+    kind_glyph(item.kind, item.look, p)
+}
+
+/// A row's glyph by its kind (and its change look, for a review).
+fn kind_glyph(kind: Kind, look: ChangeLook, p: &Palette) -> (&'static Icon, Color) {
+    match kind {
         Kind::Question => (&theme::HELP, p.accent),
         Kind::Permission => (&theme::SHIELD, p.accent),
         Kind::Failed => (&theme::X_CIRCLE, p.accent),
-        Kind::Review => change_glyph(item.look, p),
+        Kind::Review => change_glyph(look, p),
         Kind::Working => (&theme::DOT, p.ink4),
         Kind::Idle => (&theme::DASH, p.ink4),
         Kind::Stopped => (&theme::STOP, p.ink4),

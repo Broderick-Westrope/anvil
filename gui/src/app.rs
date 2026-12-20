@@ -21,6 +21,8 @@ use crate::focus;
 use crate::home;
 use crate::live::{self, Follow, Sessions};
 use crate::model::{self, Group, Model, Target, Update};
+use crate::notify::{self, Alerts, Notifier};
+use crate::palette::Pal;
 use crate::theme;
 use crate::transcript::{Receipt, Transcript};
 use crate::ui;
@@ -129,6 +131,12 @@ pub struct State {
     pub handled_stale: bool,
     /// Each done lead's selected change and the changes Brodie opened or shut, by lead.
     pub reviews: BTreeMap<String, crate::review::Review>,
+    /// The ⌘K palette, and whether the keys overlay is open.
+    pub palette: Pal,
+    pub keys_open: bool,
+    /// Where desktop notifications go, and what they have seen.
+    pub notifier: Notifier,
+    pub alerts: Alerts,
 }
 
 /// An item `c` attached to the composer: its handle, kind word and snippet.
@@ -190,6 +198,10 @@ impl State {
             handled_asked: None,
             handled_stale: false,
             reviews: BTreeMap::new(),
+            palette: Pal::default(),
+            keys_open: false,
+            notifier: Notifier::default(),
+            alerts: Alerts::default(),
         }
     }
 
@@ -234,6 +246,7 @@ impl State {
                 Update::Handled(result) => self.handled_arrived(result),
                 Update::Home(result) => self.home_arrived(result),
                 Update::Viewed { activity, ok } => self.viewed_arrived(activity, ok),
+                Update::Opened(id) => self.opened(&id),
                 Update::NotOpened(why) => {
                     self.actions.say(format!("Couldn't open Revu: {why}"), self.clock);
                     true
@@ -261,6 +274,8 @@ fn setup(s: &mut State, waker: Waker) {
     if let Some(dir) = s.data_dir.clone() {
         let (updates, inbox) = mpsc::channel();
         live::start(dir, updates.clone(), waker.clone());
+        notify::listen(updates.clone(), waker.clone());
+        s.notifier = Notifier::Live;
         s.sessions = Sessions::Live { updates: updates.clone(), waker: waker.clone() };
         s.actions.set_outbox(Outbox::Live { updates, waker });
         s.inbox = Some(inbox);
@@ -270,6 +285,7 @@ fn setup(s: &mut State, waker: Waker) {
 fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     s.clock = clock;
     let mut changed = s.drain();
+    s.notify_new();
     s.prune_reviews();
     if s.data_dir.is_some() {
         let now = now_ms();
@@ -432,6 +448,14 @@ fn answer_held(s: &mut State) {
     s.accept(&mut Tx::default());
 }
 
+/// The palette open over `selected` with `query` typed.
+fn palette(s: &mut State, selected: Option<Target>, query: &str) {
+    scene(s, selected);
+    s.toggle_palette();
+    s.palette.query = TextEdit::new(query);
+    s.palette.query.focused = true;
+}
+
 /// The app's spec, without the live launch: tests run it headless on the fixture.
 pub fn spec() -> AppSpec<State> {
     AppSpec::<State> {
@@ -490,6 +514,14 @@ pub fn spec() -> AppSpec<State> {
                 scene(s, Some(Target::Question(41)));
                 s.cost_open = true;
             }),
+            ("palette", |s| palette(s, Some(Target::Lead("lead-vera".into())), "re")),
+            ("palette-steer", |s| {
+                palette(s, Some(Target::Question(41)), "@gate-owners Use the root CODEOWNERS file, not the per-team ones")
+            }),
+            ("keys", |s| {
+                scene(s, Some(Target::Question(41)));
+                s.open_keys();
+            }),
             ("home", |s| scene(s, None)),
             ("home-quiet", |s| {
                 scene(s, None);
@@ -522,9 +554,13 @@ pub fn spec() -> AppSpec<State> {
 pub fn hooks(app: App<State>) -> App<State> {
     app.on_focus(|s: &mut State, focused, tx| s.window_focus(focused, tx.clock(), tx.pressing()))
         .on_power(|s: &mut State, event, tx| s.power(event, tx.clock(), tx.pressing()))
-        .on_key_capture(|s: &mut State, _, tx| {
+        .on_key_capture(|s: &mut State, ev, tx| {
             s.input(tx.clock());
-            false
+            let cmd_k = ev.mods.cmd && matches!(&ev.key, rune::Key::Text(t) if t.eq_ignore_ascii_case("k"));
+            if cmd_k && !tx.key_repeat() {
+                s.toggle_palette();
+            }
+            cmd_k
         })
 }
 

@@ -35,6 +35,10 @@ pub struct Palette {
     pub field: Color,
     /// The mock's `--band`: the tint behind Brodie's messages in the chief pane.
     pub band: Color,
+    /// The mock's `--sel`: the palette's highlighted entry and the search button's hover.
+    pub sel: Color,
+    /// The mock's `--scrim`: behind the palette and the keys overlay.
+    pub scrim: Color,
 }
 
 pub fn palette() -> Palette {
@@ -54,6 +58,8 @@ pub fn palette() -> Palette {
         hover: rgb(0xece9e1).alpha(0.055),
         field: rgb(0x1c2024),
         band: rgb(0xece9e1).alpha(0.08),
+        sel: rgb(0xece9e1).alpha(0.10),
+        scrim: rgb(0x050607).alpha(0.72),
     }
 }
 
@@ -178,6 +184,8 @@ stroke_icon!(DOWN, "anvil-down", r#"<path d="M4 6l4 4 4-4"/>"#);
 stroke_icon!(CHECK, "anvil-check", r#"<path d="M3.5 8.5l3 3 6-7"/>"#);
 stroke_icon!(DASH, "anvil-dash", r#"<circle cx="8" cy="8" r="5" stroke-dasharray="2.2 2.6"/>"#);
 stroke_icon!(STOP, "anvil-stop", r#"<rect x="4.5" y="4.5" width="7" height="7" rx="1.6" fill="currentColor" stroke="none"/>"#);
+stroke_icon!(SEARCH, "anvil-search", r#"<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/>"#);
+stroke_icon!(STEER, "anvil-steer", r#"<path d="M2.5 8h8M7.5 4.5L11 8l-3.5 3.5M13.5 3v10"/>"#);
 stroke_icon!(PANEL, "anvil-panel", r#"<rect x="2" y="3" width="12" height="10" rx="2.2"/><path d="M10 3.2v9.6"/>"#);
 
 /// The wordmark's anvil.

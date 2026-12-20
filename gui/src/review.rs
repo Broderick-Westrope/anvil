@@ -154,7 +154,7 @@ pub fn revu_url(worktree: &str) -> String {
 }
 
 impl State {
-    fn done_lead(&self) -> Option<&Lead> {
+    pub(crate) fn done_lead(&self) -> Option<&Lead> {
         self.selected_lead().filter(|lead| lead.display_state == "done" && !lead.changes.is_empty())
     }
 
