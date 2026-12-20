@@ -56,13 +56,16 @@ SELECT
     CAST(COALESCE(c.instance_start_token, 0) AS INTEGER) AS last_call_start_token,
     -- Only a finished or failed call's report is read, capped, since every
     -- lead is listed on each refresh.
-    CAST(CASE WHEN c.state IN ('completed', 'failed') THEN substr(c.result, 1, 16384) ELSE '' END AS TEXT) AS last_call_result
+    CAST(CASE WHEN c.state IN ('completed', 'failed') THEN substr(c.result, 1, 16384) ELSE '' END AS TEXT) AS last_call_result,
+    -- When its latest question was asked, in any state.
+    CAST(COALESCE((SELECT MAX(q.created_at) FROM lead_questions q WHERE q.lead_session_id = l.session_id), 0) AS INTEGER) AS last_question_at
 FROM leads l
 LEFT JOIN subagents sa ON sa.session_id = l.session_id
 LEFT JOIN sessions s ON s.id = l.session_id
 LEFT JOIN subagent_calls c ON c.rowid = (
     SELECT rowid FROM subagent_calls WHERE subagent_calls.session_id = l.session_id ORDER BY created_at DESC, rowid DESC LIMIT 1)
-WHERE l.chief_session_id = sqlc.arg(chief_session_id) AND (CAST(sqlc.arg(include_closed) AS INTEGER) = 1 OR l.closed_at IS NULL)
+WHERE l.chief_session_id = sqlc.arg(chief_session_id)
+    AND (l.closed_at IS NULL OR (CAST(sqlc.arg(include_closed) AS INTEGER) = 1 AND l.closed_at >= CAST(sqlc.arg(closed_since) AS INTEGER)))
 ORDER BY l.created_at, l.rowid;
 
 -- name: CreateQuestion :execresult

@@ -50,7 +50,7 @@ func (c *coordinator) CloseLead(ctx context.Context, leadSessionID string) (stri
 	if err != nil {
 		return "", err
 	}
-	messageID := "user-close-" + uuid.NewString()
+	messageID := session.UserCloseMessagePrefix + uuid.NewString()
 	toolCallID := "close-" + uuid.NewString()
 	ctx = context.WithValue(ctx, tools.SessionIDContextKey, c.chiefID())
 	ctx = context.WithValue(ctx, tools.MessageIDContextKey, messageID)

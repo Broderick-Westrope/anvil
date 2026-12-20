@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/Broderick-Westrope/anvil/internal/db"
 )
@@ -35,6 +36,11 @@ type ChiefLead struct {
 	// latest call's end.
 	CreatedAt, LastCallStartedAt, FinishedAt, ViewedAt, ClosedAt int64
 	Cost                                                         float64
+	// LastQuestionAt is when the lead last asked a question, in any
+	// state, in Unix milliseconds; 0 when it hasn't.
+	LastQuestionAt int64
+	// ClosedBy is who closed the lead, "" while it's open.
+	ClosedBy LeadCloser
 	// LeafMessageID is the lead session's leaf.
 	LeafMessageID string
 	// Questions are the lead's open and proposed questions, oldest first.
@@ -52,6 +58,60 @@ func (l ChiefLead) stateSince() int64 {
 // have ended as late as the end of that second.
 func (l ChiefLead) EndSeen() bool {
 	return l.FinishedAt == 0 || l.ViewedAt >= l.FinishedAt+999
+}
+
+// LastActivityAt is when the lead last did something the user would want
+// to look at, in Unix milliseconds, 0 when it hasn't: its latest call
+// ending, its latest question, or the chief closing it. The user's own
+// actions don't count, so neither does a call the user stopped or the
+// close call of a lead the user closed.
+func (l ChiefLead) LastActivityAt() int64 {
+	return max(l.endActivity(), l.LastQuestionAt, l.chiefClose())
+}
+
+// Unseen reports whether the user hasn't viewed the lead since its
+// LastActivityAt. A call's end comes from seconds, so as in EndSeen it
+// counts as seen only once viewed after the end of that second.
+func (l ChiefLead) Unseen() bool {
+	end := l.endActivity()
+	return end != 0 && l.ViewedAt < end+999 || l.ViewedAt < max(l.LastQuestionAt, l.chiefClose())
+}
+
+// endActivity is the latest call's end, unless the user caused it.
+func (l ChiefLead) endActivity() int64 {
+	if l.LastCallState == SubagentCallCancelled || l.ClosedBy == LeadClosedByUser {
+		return 0
+	}
+	return l.FinishedAt
+}
+
+// chiefClose is when the chief closed the lead, 0 unless it did.
+func (l ChiefLead) chiefClose() int64 {
+	if l.ClosedBy != LeadClosedByChief {
+		return 0
+	}
+	return l.ClosedAt
+}
+
+// LeadCloser is who closed a lead.
+type LeadCloser string
+
+const (
+	LeadClosedByChief LeadCloser = "chief"
+	LeadClosedByUser  LeadCloser = "user"
+)
+
+// UserCloseMessagePrefix starts the message ID of a close the user asked
+// for, so the ID of its call, which is the closed lead's latest since a
+// closed lead can't be resumed, says the user closed it.
+const UserCloseMessagePrefix = "user-close-"
+
+// closer is who closed a lead whose latest call is callID.
+func closer(callID string) LeadCloser {
+	if strings.HasPrefix(callID, UserCloseMessagePrefix) {
+		return LeadClosedByUser
+	}
+	return LeadClosedByChief
 }
 
 // LeadState is where a lead stands, from its latest call.
@@ -96,7 +156,16 @@ func (l ChiefLead) RunningElsewhere(ownedElsewhere func(instanceID string, pid i
 }
 
 func (s *service) ChiefLeads(ctx context.Context, chiefID string, includeClosed bool) ([]ChiefLead, error) {
-	rows, err := s.q.ListChiefLeads(ctx, db.ListChiefLeadsParams{ChiefSessionID: chiefID, IncludeClosed: boolInt(includeClosed)})
+	return s.chiefLeads(ctx, db.ListChiefLeadsParams{ChiefSessionID: chiefID, IncludeClosed: boolInt(includeClosed)})
+}
+
+func (s *service) ChiefLeadsClosedSince(ctx context.Context, chiefID string, closedSince int64) ([]ChiefLead, error) {
+	return s.chiefLeads(ctx, db.ListChiefLeadsParams{ChiefSessionID: chiefID, IncludeClosed: 1, ClosedSince: closedSince})
+}
+
+func (s *service) chiefLeads(ctx context.Context, p db.ListChiefLeadsParams) ([]ChiefLead, error) {
+	chiefID := p.ChiefSessionID
+	rows, err := s.q.ListChiefLeads(ctx, p)
 	if err != nil {
 		return nil, fmt.Errorf("list leads of %s: %w", chiefID, err)
 	}
@@ -110,9 +179,12 @@ func (s *service) ChiefLeads(ctx context.Context, chiefID string, includeClosed 
 			LastCallInstanceID: row.LastCallInstanceID, LastCallPid: int(row.LastCallPid), LastCallStartToken: row.LastCallStartToken,
 			CreatedAt: row.CreatedAt, LastCallStartedAt: row.LastCallStartedAt, FinishedAt: row.FinishedAt,
 			ViewedAt: row.ViewedAt.Int64, ClosedAt: row.ClosedAt.Int64, Cost: row.Cost, LeafMessageID: row.LeafMessageID,
-			LastCallResult: row.LastCallResult,
+			LastCallResult: row.LastCallResult, LastQuestionAt: row.LastQuestionAt,
 		}
 		lead.Running = lead.LastCallState == SubagentCallRunning
+		if lead.ClosedAt != 0 {
+			lead.ClosedBy = closer(lead.LastCallID)
+		}
 		byID[lead.SessionID] = len(leads)
 		leads = append(leads, lead)
 	}
