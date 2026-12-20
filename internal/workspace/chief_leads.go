@@ -62,15 +62,22 @@ type ChiefLead struct {
 // lead whose call this process is running is working before its row says
 // so, and a running row no live process owns is interrupted.
 func (w *AppWorkspace) ChiefLeads(ctx context.Context, chiefSessionID string) ([]ChiefLead, error) {
-	return w.Leads(ctx, chiefSessionID, false)
+	return w.Leads(ctx, chiefSessionID, false, 0)
 }
 
-// Leads is ChiefLeads with closed leads too when includeClosed.
-func (w *AppWorkspace) Leads(ctx context.Context, chiefSessionID string, includeClosed bool) ([]ChiefLead, error) {
+// Leads is ChiefLeads with closed leads too when includeClosed, those
+// closed at or after closedSince (Unix milliseconds).
+func (w *AppWorkspace) Leads(ctx context.Context, chiefSessionID string, includeClosed bool, closedSince int64) ([]ChiefLead, error) {
 	if w.app.AgentCoordinator == nil {
 		return nil, errors.New("agent coordinator not initialized")
 	}
-	leads, err := w.app.Sessions.ChiefLeads(ctx, chiefSessionID, includeClosed)
+	var leads []session.ChiefLead
+	var err error
+	if includeClosed {
+		leads, err = w.app.Sessions.ChiefLeadsClosedSince(ctx, chiefSessionID, closedSince)
+	} else {
+		leads, err = w.app.Sessions.ChiefLeads(ctx, chiefSessionID, false)
+	}
 	if err != nil {
 		return nil, err
 	}

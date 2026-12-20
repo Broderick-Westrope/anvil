@@ -74,6 +74,14 @@ func (d *derived) noteShown(scopes map[string]api.ScopeSnapshot) {
 	}
 }
 
+// noteLead asks the next publish to republish the lead leadID even when
+// it's closed, as if a snapshot had shown it.
+func (d *derived) noteLead(leadID string) {
+	d.mu.Lock()
+	d.shown["lead:"+leadID] = struct{}{}
+	d.mu.Unlock()
+}
+
 // pokeConfig asks for a publish that re-reads config.
 func (d *derived) pokeConfig() {
 	d.mu.Lock()
@@ -313,7 +321,7 @@ func (d *derived) publishLeads(ctx context.Context) {
 	if chief == "" {
 		return
 	}
-	leads, err := d.s.listLeads(ctx, chief, false)
+	leads, err := d.s.listLeads(ctx, chief, false, 0)
 	if err != nil {
 		slog.Warn("Failed to read the chief's leads for the api journal", "error", err)
 		return
@@ -333,7 +341,7 @@ func (d *derived) publishLeads(ctx context.Context) {
 	if len(gone) == 0 {
 		return
 	}
-	all, err := d.s.listLeads(ctx, chief, true)
+	all, err := d.s.listLeads(ctx, chief, true, 0)
 	if err != nil {
 		slog.Warn("Failed to read the chief's closed leads for the api journal", "error", err)
 		return
