@@ -50,6 +50,13 @@ func (c *hourCache) usable() bool {
 	return c != nil && !c.rejected.Load()
 }
 
+// turnOff stops the hour cache for the process, saying why once.
+func (c *hourCache) turnOff(reason string) {
+	if c.rejected.CompareAndSwap(false, true) {
+		slog.Warn("Chief's hour-long prompt cache is off; using the five-minute default", "reason", reason)
+	}
+}
+
 // hourCacheTransport gives a request marked with hourCacheHeader an
 // hour-long TTL on every cache marker. The SDK writes each marker as
 // exactly fiveMinuteMarker, and a quote inside a JSON string is escaped,
@@ -59,9 +66,10 @@ func (c *hourCache) usable() bool {
 // longer TTLs come first.
 //
 // A 400 to the rewritten request is sent again without the TTL. If that
-// one goes through, the provider refused the TTL: the hour cache is off
-// for the process. Steps of a run already under way stay priced at the
-// hour rate, an over-read once per process.
+// one succeeds, the provider refused the TTL, and the hour cache is off
+// for the process. So is a marked request with no marker to rewrite,
+// which means the SDK's format changed. Either way, steps of a run already
+// under way stay priced at the hour rate: an over-read once per process.
 type hourCacheTransport struct {
 	rt    http.RoundTripper
 	cache *hourCache
@@ -80,8 +88,12 @@ func (t *hourCacheTransport) RoundTrip(req *http.Request) (*http.Response, error
 		return nil, fmt.Errorf("read request body for the hour cache: %w", err)
 	}
 	long := bytes.ReplaceAll(body, fiveMinuteMarker, hourMarker)
+	if bytes.Equal(long, body) {
+		t.cache.turnOff("the request had no five-minute cache marker to rewrite")
+		return t.rt.RoundTrip(withBody(req, body))
+	}
 	resp, err := t.rt.RoundTrip(withBody(req, long))
-	if err != nil || resp.StatusCode != http.StatusBadRequest || bytes.Equal(long, body) {
+	if err != nil || resp.StatusCode != http.StatusBadRequest {
 		return resp, err
 	}
 	reply, err := io.ReadAll(resp.Body)
@@ -90,12 +102,10 @@ func (t *hourCacheTransport) RoundTrip(req *http.Request) (*http.Response, error
 		return nil, fmt.Errorf("read rejected hour-cache response: %w", err)
 	}
 	plain, err := t.rt.RoundTrip(withBody(req, body))
-	if err != nil || plain.StatusCode == http.StatusBadRequest {
-		return plain, err
+	if err == nil && plain.StatusCode == http.StatusOK {
+		t.cache.turnOff("the provider refused the ttl but took the request without it: " + string(reply))
 	}
-	t.cache.rejected.Store(true)
-	slog.Warn("Provider refused the chief's hour-long prompt cache but took the request without it; using the five-minute default", "response", string(reply))
-	return plain, nil
+	return plain, err
 }
 
 // withBody returns a copy of req without hourCacheHeader, sending body

@@ -107,6 +107,18 @@ func TestHourCacheTransport(t *testing.T) {
 			wantStatus: http.StatusBadRequest,
 			wantReply:  `{"type":"error","error":{"message":"prompt is too long"}}`,
 		},
+		"a resend that fails for another reason keeps the hour": {
+			hour: true,
+			reply: func(body string) (int, string) {
+				if strings.Contains(body, `"ttl"`) {
+					return http.StatusBadRequest, "bad"
+				}
+				return 529, "overloaded"
+			},
+			wantBodies: []string{hourBody, fiveMinuteBody},
+			wantStatus: 529,
+			wantReply:  "overloaded",
+		},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -162,3 +174,22 @@ func TestHourCacheTransportResendsTheRewrittenBody(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestHourCacheTransportTurnsOffWithoutAMarkerToRewrite(t *testing.T) {
+	t.Parallel()
+	server := newHourCacheServer(t, ok)
+	cache := &hourCache{}
+	client := &http.Client{Transport: &hourCacheTransport{rt: http.DefaultTransport, cache: cache}}
+	const unmarked = `{"system":[{"type":"text","text":"sys","cache_control":{"ttl":"5m","type":"ephemeral"}}]}`
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL, strings.NewReader(unmarked))
+	require.NoError(t, err)
+	req.Header.Set(hourCacheHeader, longCacheTTL)
+
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	require.Equal(t, []string{unmarked}, server.bodies)
+	require.Equal(t, []string{""}, server.headers)
+	require.False(t, cache.usable(), "an SDK that writes markers another way would otherwise be priced at the hour rate")
+}
