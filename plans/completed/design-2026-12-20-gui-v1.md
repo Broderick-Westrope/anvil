@@ -1,6 +1,6 @@
 # GUI v1: acting from the GUI (20 Dec 2026)
 
-The read-only slice in `gui/` (anvil#236) shows the attention queue, the lead list and a focus sheet. v1 lets Brodie act from it, in four slices, one PR each. The design reference is the accepted blend mock (topics hub, `tooling/mockups/gui-poc-2026-12-16/visual/blend.html`); where this doc and the mock differ, this doc says why.
+The read-only slice in `gui/` (anvil#236) shows the attention queue, the lead list and a focus sheet. v1 lets Brodie act from it, in five slices, one PR each. The design reference is the accepted blend mock (topics hub, `tooling/mockups/gui-poc-2026-12-16/visual/blend.html`); where this doc and the mock differ, this doc says why.
 
 ## One chief
 
@@ -78,6 +78,18 @@ Built (20 Dec) as the mock's `viewDone`, `chgHtml` and `barDone`, with no server
 - The diagram has no Rendered/Mermaid source switch or caption, code blocks no language and copy header, and code isn't coloured: `rune-kit` draws neither header, and its `syntax` feature stays off.
 - A `gh` error shows as a muted line under its change, not in error colour: it says why the PR is unknown, not that anything failed.
 - The queue's PR glyphs keep their colour on hover and say their state and number as a tooltip, as the mock's `.gh` and `rowGlyph` do.
+
+## Slice 5: the palette, the keys overlay and notifications
+
+No server change. Built (20 Dec) as the mock's `openPalette`, `palItems`, `palKey`, `palRun`, `openHelp` and `notifyLead`, with these differences, each with its reason:
+- The palette's commands are the mock's `CMDS` the GUI can do, plus Go home, Review in Revu and Show keys, each listed only while it does something (Open the PR and Review in Revu on a done lead with a change, Discuss with something selected, Undo while a send is held, cost once it's known). No "Enable desktop notifications": the first notification asks macOS for permission.
+- No `⌥↵` queue, and the footer says only `↵ run`: steer has no next-turn queue (slice 2). `@handle text` steers only a failed, working or idle lead, as the sheet's steer box does; any other lead's entry opens it instead.
+- A plain query lists handle matches first, then label matches, then fuzzy ones, each in queue order: the mock's unranked subsequence match put `@anvil-serve-sse` above `@vera-lint` for "vera".
+- Undo of a palette steer selects the lead and puts the text back in its steer box, so an undone steer isn't lost.
+- The keys overlay lists the keys the window handles, checked by a test against `State::key`: `f` is only a permission's follow-up (questions have none, slice 1), `x` closes a failed lead (`CLOSE_FAILED`), `r` is request changes or resume.
+- The top bar's search drops its `⌘K` hint (keeping it in the tooltip) when the queue column is under 336pt: with the traffic lights clearing the wordmark, the mock's bar is 13pt wider than the 316pt column at 1440pt.
+- Notifications post through `rune-notify`, which macOS shows only for the bundled, signed app (`task install-gui`, bundle id `io.github.broderick-westrope.anvil`, read from the bundle; nothing to register). One per item, only for items that weren't in Needs you when the hosts first settled, only while Brodie isn't present (home's rule), and a row his own held send hid and an undo brought back isn't new. A click brings the window forward and selects the item; a coming back in the next 5s keeps that selection instead of dropping to home, whichever of the click and the focus arrives first.
+- The palette and the keys overlay pause seen like the cost popover.
 
 ## Checks
 
