@@ -186,6 +186,9 @@ type Lead struct {
 	ClosedAt        int64         `json:"closed_at,omitempty"`
 	// Questions are its open and proposed questions, oldest first.
 	Questions []Question `json:"questions,omitempty"`
+	// Result is what its latest call returned once it ended: its report,
+	// or why it failed or stopped.
+	Result string `json:"result,omitempty"`
 	// Changes are what it changed, one per worktree it wrote to.
 	Changes []LeadChange `json:"changes,omitempty"`
 }

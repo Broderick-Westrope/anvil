@@ -7,6 +7,7 @@ use serde_json::json;
 
 use crate::api::Endpoint;
 use crate::model::{Model, Update};
+use crate::transcript::{Receipt, ReceiptState, Transcript};
 use crate::wire::StreamMsg;
 
 /// The fixture's clock, Unix ms: 15:12 on 20 Dec 2026, UTC.
@@ -58,6 +59,7 @@ pub fn model() -> Model {
                 {
                     "session_id": "lead-vera", "chief_session_id": "chief-topics", "handle": "vera-lint",
                     "label": "Add lint rules for deploy-gate owners", "display_state": "done", "state_since": ago(14), "unseen": true,
+                    "result": "## Gate owners now lint\n\nAdded `gate-owner` as a **warning**, promoting to an error on 15 Jan.\n\n- 11 existing gates fail the rule today; none of them block\n- `Severity()` defaults to warning while a rule has an unpromoted rollout\n\nPR #412 is open and its checks pass.",
                     "created_at": ago(61), "cost": 2.41,
                     "changes": [{
                         "repo": "/Users/brodie/dev/agentic-pipeline", "worktree": "/Users/brodie/wt/vera-lint", "branch": "vera-lint-rules",
@@ -107,7 +109,9 @@ pub fn model() -> Model {
                 },
                 {
                     "session_id": "lead-decay", "chief_session_id": "chief-topics", "handle": "eucoin-decay",
-                    "label": "go test ./bank/decay/... failed to build", "display_state": "error", "state_since": ago(23), "created_at": ago(40)
+                    "label": "Apply the daily eucoin decay", "display_state": "error", "state_since": ago(23), "created_at": ago(40),
+                    "cost": 0.87,
+                    "result": "go test ./bank/decay/... failed to build\n\n$ go test ./bank/decay/...\n# eucoin/bank/decay\ndecay/apply.go:41:2: undefined: ledger.Snapshot\ndecay/apply.go:58:9: cannot use rate (variable of type float32) as float64 value in argument to ledger.Scale\nFAIL\teucoin/bank/decay [build failed]\nexit status 1"
                 },
                 {
                     "session_id": "lead-triage", "chief_session_id": "chief-topics", "handle": "triage-intake",
@@ -157,4 +161,65 @@ pub fn model() -> Model {
         .expect("fixture usage"),
     ));
     model
+}
+
+/// A `message.list` result for `lead-gate`, in the wire shape: five tool calls, two of them task
+/// calls (an explorer that finished, a fixer still running).
+pub fn gate_messages() -> serde_json::Value {
+    let at = |minutes: i64| NOW - minutes * MIN;
+    let secs = |minutes: i64| at(minutes) / 1000;
+    let call = |id: &str, name: &str, input: serde_json::Value, minutes: i64, finished: bool| json!({"type": "tool_call", "data": {"id": id, "name": name, "input": input.to_string(), "finished": finished, "started_at": at(minutes)}});
+    let result = |id: &str, name: &str, content: &str| json!({"type": "tool_result", "data": {"tool_call_id": id, "name": name, "content": content}});
+    let message = |id: &str, role: &str, minutes: i64, parts: Vec<serde_json::Value>| json!({"id": id, "role": role, "session_id": "lead-gate", "parts": parts, "created_at": secs(minutes), "updated_at": secs(minutes), "message_type": "normal"});
+    json!({"seq": "e1.40", "messages": [
+        message("m1", "assistant", 26, vec![call("call-glob", "glob", json!({"pattern": "**/CODEOWNERS"}), 26, true)]),
+        message("m2", "tool", 26, vec![result("call-glob", "glob", "agentic-pipeline/CODEOWNERS")]),
+        message("m3", "assistant", 24, vec![
+            json!({"type": "text", "data": {"text": "Mapping the gates first."}}),
+            call("call-exp", "task", json!({"subagent_type": "explorer", "description": "Find every gate config and its owner", "prompt": "List each gate config and who owns it."}), 24, true),
+        ]),
+        message("m4", "tool", 19, vec![result("call-exp", "task", "Found 14 gates across 3 repos; 2 have no owner.")]),
+        message("m5", "assistant", 15, vec![call("call-view", "view", json!({"file_path": "gates/registry.go"}), 15, true)]),
+        message("m6", "tool", 15, vec![result("call-view", "view", "package gates")]),
+        message("m7", "assistant", 12, vec![call("call-test", "bash", json!({"command": "go test ./gates/... -run TestOwners", "description": "Run the owner tests"}), 12, true)]),
+        message("m8", "tool", 11, vec![result("call-test", "bash", "ok")]),
+        message("m9", "assistant", 9, vec![call("call-fix", "task", json!({"subagent_type": "fixer", "description": "Write owners.yaml from the map", "prompt": "Write owners.yaml."}), 9, false)]),
+    ]})
+}
+
+/// `lead-gate`'s session as the working sheet holds it: its messages, its running fixer, and its
+/// own call with one steer still waiting.
+pub fn gate_transcript() -> Transcript {
+    let mut t = Transcript::new("lead-gate", "chief-topics");
+    let list: crate::api::Messages = serde_json::from_value(gate_messages()).expect("fixture messages");
+    t.set_messages(list.messages.iter().map(crate::transcript::slim).collect());
+    let calls = StreamMsg::Snapshot(
+        serde_json::from_value(json!({"seq": "e1.41", "scopes": {
+            "session:lead-gate": {"subagent_calls": [
+                {"call_id": "call-fix", "session_id": "sub-fix", "parent_id": "lead-gate", "state": "running", "updated_at": NOW - MIN}
+            ]},
+            "session:chief-topics": {"subagent_calls": [
+                {"call_id": "call-gate", "session_id": "lead-gate", "parent_id": "chief-topics", "state": "running", "updated_at": NOW - MIN / 2,
+                    "pending_steers": [{"id": "s2", "text": "Skip the vendored gates", "from": "anvil-gui-1"}]}
+            ]}
+        }}))
+        .expect("fixture calls"),
+    );
+    let mut snapshots = 0;
+    if let Some(news) = crate::transcript::news("lead-gate", calls, &mut snapshots) {
+        t.apply(news);
+    }
+    t
+}
+
+/// Steers sent to `lead-gate`: one delivered, one still waiting for its next tool boundary.
+pub fn gate_receipts() -> Vec<Receipt> {
+    vec![
+        Receipt {
+            state: ReceiptState::Delivered,
+            seen: true,
+            ..Receipt::queued("lead-gate", "Read CODEOWNERS before the wiki", NOW - 20 * MIN)
+        },
+        Receipt { seen: true, ..Receipt::queued("lead-gate", "Skip the vendored gates", NOW - MIN) },
+    ]
 }

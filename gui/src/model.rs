@@ -23,8 +23,13 @@ pub enum Update {
     Hosts(Vec<Endpoint>),
     /// News from one endpoint's stream, by endpoint ID.
     Stream(String, StreamMsg),
-    /// A held send's call came back: the result, or the server's refusal as text.
-    Sent { id: u64, result: Result<(), String> },
+    /// A held send's call came back: its result, or the server's refusal as text.
+    Sent { id: u64, result: Result<Value, String> },
+    /// `message.list` for a lead's session came back, slimmed on the worker: its messages and
+    /// cursor, or none when the read failed.
+    Messages { lead: String, seq: Option<String>, messages: Option<Vec<crate::transcript::SlimMessage>> },
+    /// News from the selected lead's session stream, filtered and decoded on its thread.
+    Session { lead: String, news: crate::transcript::SessionNews },
     /// Today's cost, from `usage.summary`.
     Usage(UsageSummary),
 }
@@ -92,7 +97,7 @@ impl Model {
         match update {
             Update::Hosts(endpoints) => self.set_hosts(endpoints),
             Update::Stream(id, msg) => self.apply_stream(&id, msg),
-            Update::Sent { .. } => {}
+            Update::Sent { .. } | Update::Messages { .. } | Update::Session { .. } => {}
             Update::Usage(summary) => self.usage = Some(summary),
         }
     }
@@ -279,7 +284,7 @@ impl Model {
     }
 
     /// The socket a write about `target` goes to: for a permission the endpoint that published
-    /// it, for a question the endpoint holding its chief.
+    /// it, for a question or a lead the endpoint holding its chief.
     pub fn socket_for(&self, target: &Target) -> Option<String> {
         let endpoint_id = match target {
             Target::Permission(id) => self.entities.get(&format!("permission:{id}")).map(|entry| entry.source.clone())?,
@@ -287,9 +292,21 @@ impl Model {
                 let chief = &self.question(*id)?.chief_id;
                 self.hosts.iter().find(|(_, host)| host.chief_ids().contains(chief)).map(|(id, _)| id.clone())?
             }
-            Target::Lead(_) => return None,
+            Target::Lead(id) => {
+                let chief = &self.lead(id)?.chief_session_id;
+                self.hosts.iter().find(|(_, host)| host.chief_ids().contains(chief)).map(|(id, _)| id.clone())?
+            }
         };
         self.hosts.get(&endpoint_id).map(|host| host.endpoint.socket.clone())
+    }
+
+    /// Whether a send about `target` still makes sense: a question or permission that waits for
+    /// an answer, or a lead that is still open.
+    pub fn still_open(&self, target: &Target) -> bool {
+        match target {
+            Target::Lead(id) => self.lead(id).is_some(),
+            _ => self.awaits_answer(target),
+        }
     }
 
     /// The endpoint to read today's cost from: the chief host when it has a snapshot, else any
@@ -483,7 +500,11 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
             item
         };
         match lead.display_state.as_str() {
-            "error" => needs.push(row(Kind::Failed, lead.state_since)),
+            "error" => {
+                let mut item = row(Kind::Failed, lead.state_since);
+                item.text = headline(lead);
+                needs.push(item);
+            }
             "done" => {
                 let mut item = row(Kind::Review, lead.state_since);
                 item.changes = lead.changes.len();
@@ -605,6 +626,12 @@ pub fn land(before: &[Group], after: &[Group], acted: &Target) -> Option<Target>
         .or_else(|| rows[..at].iter().rev().find(|t| now.contains(t)))
         .cloned()
         .or_else(|| now.first().cloned())
+}
+
+/// A failed lead's headline: the first line of what its last call returned, else its label.
+pub fn headline(lead: &Lead) -> String {
+    let line = first_line(&lead.result);
+    if line.is_empty() { label(lead) } else { line }
 }
 
 pub fn label(lead: &Lead) -> String {

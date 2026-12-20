@@ -1,14 +1,13 @@
 //! The focus sheet: what the selected row is, as the mock's focus views show it, with the dock
 //! at its foot and the toast over it.
 
-use rune::time::LocalTime;
 use rune::{El, Icon, ScrollSpec, Span, col, el, icon, rich, row, text};
 use rune_kit::{Markdown, MarkdownStyle};
 
-use super::{change_glyph, dock};
-use crate::api::{Lead, LeadChange, Permission, Question};
+use super::dock;
+use crate::api::{Permission, Question};
 use crate::app::State;
-use crate::model::{self, ChangeLook, Target};
+use crate::model::{self, Target};
 use crate::theme::{self, Palette, mono, sans, serif};
 
 /// The content column's widest, as the mock's `.fin` measure.
@@ -19,7 +18,7 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
     let body = match &s.selected {
         Some(Target::Question(id)) => s.model.question(*id).map(|q| question_view(s, q, p)),
         Some(Target::Permission(id)) => s.model.permission(id).map(|perm| permission_view(s, perm, p)),
-        Some(Target::Lead(id)) => s.model.lead(id).map(|lead| lead_view(lead, p)),
+        Some(Target::Lead(id)) => s.model.lead(id).map(|lead| super::lead::view(s, lead, p)),
         None => None,
     };
     let mut pane = col().key("focus").grow(1.0).min_w(0.0).h_full().my(8.0).fill(p.page).radius(16.0);
@@ -57,7 +56,7 @@ fn empty(s: &State, p: &Palette) -> El {
 
 /// The kind line over the title: glyph and word in one colour, and on the right what the lead
 /// has cost so far.
-fn kind_line(glyph: &'static Icon, word: &str, cost: f64, p: &Palette) -> El {
+pub(super) fn kind_line(glyph: &'static Icon, word: &str, cost: f64, p: &Palette) -> El {
     let mut line = row()
         .key("focus-kind")
         .w_full()
@@ -77,26 +76,26 @@ fn kind_line(glyph: &'static Icon, word: &str, cost: f64, p: &Palette) -> El {
 }
 
 /// A cost worth showing: one that doesn't round to `$0.00`.
-fn shows_cost(cost: f64) -> bool {
+pub(super) fn shows_cost(cost: f64) -> bool {
     cost >= 0.005
 }
 
-fn title(content: String, p: &Palette) -> El {
+pub(super) fn title(content: String, p: &Palette) -> El {
     text(content).key("focus-title").font(serif(34.0, 450.0).lh(40.0).tracking(-0.41)).color(p.ink).wrap().pb(8.0)
 }
 
-fn subtitle(content: String, p: &Palette) -> El {
+pub(super) fn subtitle(content: String, p: &Palette) -> El {
     text(content).key("focus-subtitle").font(sans(13.0, 400.0)).color(p.ink3).wrap().pb(8.0)
 }
 
 /// The mock's kvline: `name <b>value</b>` pairs under the title.
-fn kvline(name: &str, value: &str, p: &Palette) -> El {
+pub(super) fn kvline(name: &str, value: &str, p: &Palette) -> El {
     let line = format!("{name} {value}");
     let value = Span::new(name.len() + 1, line.len()).bold().color(p.ink2);
     rich(line, vec![value]).key("focus-kvline").font(sans(13.0, 400.0)).color(p.ink3).mt(4.0)
 }
 
-fn section(name: &str, p: &Palette) -> El {
+pub(super) fn section(name: &str, p: &Palette) -> El {
     text(name.to_string()).font(sans(13.0, 600.0).lh(16.0)).color(p.ink2).pt(40.0).pb(12.0)
 }
 
@@ -192,105 +191,4 @@ fn fact(name: &str, value: &str, code: bool, p: &Palette) -> El {
         .items_start()
         .child(text(name.to_string()).font(sans(13.0, 400.0).lh(22.0)).color(p.ink3).w(112.0))
         .child(value.wrap().grow(1.0).min_w(0.0))
-}
-
-fn started(lead: &Lead) -> String {
-    let at = LocalTime::at(lead.created_at);
-    format!("{:02}:{:02}", at.hour, at.minute)
-}
-
-fn lead_view(lead: &Lead, p: &Palette) -> El {
-    let (glyph, word): (&'static Icon, &str) = match lead.display_state.as_str() {
-        "error" => (&theme::X_CIRCLE, "Error"),
-        "done" => (&theme::DONE, "Ready to review"),
-        "idle" => (&theme::DASH, "Idle"),
-        "interrupted" => (&theme::STOP, "Stopped"),
-        _ => (&theme::DOT, "Working"),
-    };
-    let done = lead.display_state == "done";
-    let cost = if done { 0.0 } else { lead.cost };
-    let mut out = col().key("focus-lead").w_full().child(kind_line(glyph, word, cost, p)).child(title(model::label(lead), p));
-    if done {
-        if shows_cost(lead.cost) {
-            out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
-        }
-        if !lead.changes.is_empty() {
-            out = out.child(changes(&lead.changes, p));
-        }
-    } else if lead.created_at > 0 {
-        out = out.child(kvline("Started", &started(lead), p));
-    }
-    out
-}
-
-fn changes(changes: &[LeadChange], p: &Palette) -> El {
-    let added: i64 = changes.iter().flat_map(|c| &c.files).map(|f| f.added).sum();
-    let deleted: i64 = changes.iter().flat_map(|c| &c.files).map(|f| f.deleted).sum();
-    let name = if changes.len() > 1 { format!("Changes · {}", changes.len()) } else { "Change".to_string() };
-    let header = row()
-        .w_full()
-        .items_center()
-        .gap(10.0)
-        .pt(40.0)
-        .pb(12.0)
-        .child(text(name).font(sans(13.0, 600.0).lh(16.0)).color(p.ink2))
-        .child(el().grow(1.0))
-        .child(text(format!("+{added}")).font(sans(13.0, 500.0)).color(p.ok))
-        .child(text(format!("\u{2212}{deleted}")).font(sans(13.0, 500.0)).color(p.bad));
-    let mut out = col().key("changes").w_full().child(header);
-    for (index, change) in changes.iter().enumerate() {
-        out = out.child(change_card(change, index, p));
-    }
-    out
-}
-
-fn pr_state(change: &LeadChange) -> String {
-    match &change.pr {
-        Some(pr) if pr.state == "merged" => format!("#{} merged", pr.number),
-        Some(pr) if pr.state == "closed" => format!("#{} closed", pr.number),
-        Some(pr) if pr.draft => format!("#{} draft", pr.number),
-        Some(pr) => format!("#{} open", pr.number),
-        None if change.unpushed.is_some_and(|n| n > 0) || change.ahead.is_none() => "Local only".into(),
-        None => "Pushed, no PR".into(),
-    }
-}
-
-fn change_card(change: &LeadChange, index: usize, p: &Palette) -> El {
-    let (glyph, tint) = change_glyph(ChangeLook::of(std::slice::from_ref(change)), p);
-    let mut head = row()
-        .w_full()
-        .items_center()
-        .gap(8.0)
-        .child(icon(glyph, 16.0).color(tint))
-        .child(text(pr_state(change)).font(sans(14.5, 600.0)).color(p.ink));
-    if let Some(checks) = change.pr.as_ref().map(|pr| pr.checks.as_str()).filter(|c| !c.is_empty()) {
-        let look = match checks {
-            "success" => p.ok,
-            "failure" => p.bad,
-            _ => p.ink3,
-        };
-        head = head.child(el().grow(1.0)).child(text(format!("checks {checks}")).font(sans(13.0, 400.0)).color(look));
-    }
-    let mut card = col()
-        .key(format!("change-{index}"))
-        .w_full()
-        .py(10.0)
-        .gap(4.0)
-        .child(head)
-        .child(text(model::change_summary(change)).font(sans(13.0, 400.0)).color(p.ink3).wrap().pl(24.0));
-    if !change.pr_error.is_empty() {
-        card = card.child(text(format!("gh: {}", change.pr_error)).font(sans(12.0, 400.0)).color(p.bad).wrap().pl(24.0));
-    }
-    for file in &change.files {
-        card = card.child(
-            row()
-                .w_full()
-                .pl(24.0)
-                .gap(8.0)
-                .child(text(file.path.clone()).font(mono(12.5).lh(19.0)).color(p.ink2).truncate().grow(1.0).min_w(0.0))
-                .child(text(format!("+{}", file.added)).font(mono(12.5)).color(p.ok))
-                .child(text(format!("\u{2212}{}", file.deleted)).font(mono(12.5)).color(p.bad)),
-        );
-    }
-    card
 }

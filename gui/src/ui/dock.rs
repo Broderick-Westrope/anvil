@@ -4,8 +4,9 @@
 use rune::{Color, El, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
 
 use crate::actions::{self, Ink, Toast};
-use crate::api::Question;
+use crate::api::{Lead, Question};
 use crate::app::{Mode, State};
+use crate::leads;
 use crate::model::Target;
 use crate::theme::{self, Palette, sans, serif};
 
@@ -46,7 +47,8 @@ pub fn bar(s: &State, p: &Palette) -> Option<El> {
     let content = match &s.selected {
         Some(Target::Question(id)) => s.model.question(*id).filter(|q| q.answer_sent_at == 0).map(|q| question_bar(s, q, p)),
         Some(Target::Permission(id)) => s.model.permission(id).map(|_| permission_bar(s, p)),
-        _ => None,
+        Some(Target::Lead(id)) => s.model.lead(id).and_then(|lead| lead_bar(s, lead, p)),
+        None => None,
     }?;
     Some(
         col()
@@ -75,6 +77,38 @@ fn question_bar(s: &State, q: &Question, p: &Palette) -> El {
     }
     let send = if mode == Mode::Edit { "Send edited answer" } else { "Send answer" };
     out.child(button("dock-send", send, "⌘↵", Look::Primary, p, |s, tx| s.send_answer(tx)))
+}
+
+/// A lead's bar, as the mock's `barError`, `viewRunning` and `barDone` set it.
+fn lead_bar(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
+    let out = row().child(el().grow(1.0));
+    Some(match lead.display_state.as_str() {
+        "error" => out
+            .child(if leads::CLOSE_FAILED {
+                button("dock-close", "Close", "x", Look::Danger, p, |s, tx| s.close_lead(tx))
+            } else {
+                button("dock-stop", "Stop", "x", Look::Danger, p, |s, tx| s.stop(tx))
+            })
+            .child(button("dock-steer", "Steer", "a", Look::Plain, p, |s, _| s.open_steer()))
+            .child(button("dock-retry", "Retry", "y", Look::Primary, p, |s, tx| s.retry(tx))),
+        "working" => out.child(button("dock-stop", "Stop the lead", "x", Look::Danger, p, |s, tx| s.stop(tx))),
+        "interrupted" => out.child(button("dock-resume", "Resume", "r", Look::Primary, p, |s, tx| s.resume(tx))),
+        "done" if s.dock.mode == Mode::Feedback => out
+            .child(button("dock-cancel", "Cancel", "esc", Look::Plain, p, |s, tx| s.back(tx)))
+            .child(button("dock-feedback", "Send feedback", "⌘↵", Look::Primary, p, |s, tx| s.send_feedback(tx))),
+        "done" => {
+            let accept = if leads::all_merged(lead) { "Close" } else { "Accept and record" };
+            out.child(button("dock-request", "Request changes", "r", Look::Plain, p, |s, _| s.request_changes())).child(button(
+                "dock-close",
+                accept,
+                "y",
+                Look::Primary,
+                p,
+                |s, tx| s.close_lead(tx),
+            ))
+        }
+        _ => return None,
+    })
 }
 
 fn field_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {

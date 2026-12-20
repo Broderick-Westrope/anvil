@@ -82,6 +82,7 @@ pub struct ScopeSnapshot {
     pub pending_permissions: Vec<Permission>,
     pub leads: Vec<Lead>,
     pub background_tasks: Vec<BackgroundTask>,
+    pub subagent_calls: Vec<SubagentCall>,
 }
 
 /// The serving process's own state, key `instance`.
@@ -116,6 +117,8 @@ pub struct Lead {
     pub finished_at: i64,
     pub viewed_at: i64,
     pub closed_at: i64,
+    /// What its latest call returned once it ended: its report, or why it failed or stopped.
+    pub result: String,
     pub questions: Vec<Question>,
     pub changes: Vec<LeadChange>,
 }
@@ -259,4 +262,115 @@ pub struct ChiefUsage {
 pub struct LeadUsage {
     pub session_id: String,
     pub cost: f64,
+}
+
+/// A task call as its parent session's scope carries it, key `call:<call_id>` (the task tool
+/// call's ID). `pending_steers` are messages queued for it while it runs.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SubagentCall {
+    pub call_id: String,
+    pub session_id: String,
+    pub parent_id: String,
+    /// running, or how it ended.
+    pub state: String,
+    pub background: bool,
+    pub pending_steers: Vec<PendingSteer>,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PendingSteer {
+    pub id: String,
+    pub text: String,
+    pub from: String,
+}
+
+/// One stored message, as `message.list` and the `message.*` events carry it. `parts` are
+/// tagged `{type, data}`; times are Unix seconds.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Message {
+    pub id: String,
+    pub role: String,
+    pub session_id: String,
+    pub parts: Vec<Part>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// The parts of a message this client reads; any other type decodes as `Other`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Part {
+    Text(String),
+    ToolCall(ToolCall),
+    ToolResult(ToolResult),
+    Other,
+}
+
+impl<'de> Deserialize<'de> for Part {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Part, D::Error> {
+        #[derive(Deserialize)]
+        struct Tagged {
+            #[serde(rename = "type", default)]
+            kind: String,
+            #[serde(default)]
+            data: Value,
+        }
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct TextData {
+            text: String,
+        }
+        let tagged = Tagged::deserialize(deserializer)?;
+        let decode = |data: Value| -> Option<Part> {
+            match tagged.kind.as_str() {
+                "text" => serde_json::from_value::<TextData>(data).ok().map(|t| Part::Text(t.text)),
+                "tool_call" => serde_json::from_value(data).ok().map(Part::ToolCall),
+                "tool_result" => serde_json::from_value(data).ok().map(Part::ToolResult),
+                _ => None,
+            }
+        };
+        Ok(decode(tagged.data).unwrap_or(Part::Other))
+    }
+}
+
+/// A tool call in an assistant message. `input` is the tool's JSON params as a string;
+/// `started_at` is Unix ms, 0 when unknown.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub input: String,
+    pub finished: bool,
+    pub started_at: i64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ToolResult {
+    pub tool_call_id: String,
+    pub name: String,
+    pub content: String,
+    pub is_error: bool,
+    pub finished_at: i64,
+}
+
+/// The result of `message.list`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Messages {
+    pub messages: Vec<Message>,
+    pub seq: String,
+}
+
+/// The result of `lead.message`: `steer` when the running lead got it, `chief` when its chief
+/// did.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LeadMessageResult {
+    pub delivered: String,
+    pub turn_id: String,
 }

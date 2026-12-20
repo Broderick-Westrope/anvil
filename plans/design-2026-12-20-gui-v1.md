@@ -33,13 +33,16 @@ GUI, as the mock's dock at the foot of the focus sheet:
 
 ## Slice 2: steer, close and mark viewed
 
-Server: a failed lead carries why it failed (its last call's error), shown as the failure in the sheet.
+Server: a lead carries `result`, what its latest call returned once it completed or failed (its report, or why it failed), capped at 16 KiB and without the `subagent_id` line meant for the chief. Slice 4 renders a done lead's report from the same field.
 
-GUI:
-- Working lead: a steer field (`a`); Enter steers now, Option-Enter queues for its next turn (`lead.message {session_id, text, interrupt}`); Stop (`x`) cancels it (`subagent.cancel`).
-- Failed lead: the failure, then Retry (`y`, a steer asking it to retry), Steer (`a`), Stop (`x`).
-- Done or interrupted lead: Close (`y`, `lead.close`) and Request changes (`r`, `lead.message`, which reaches the chief as "About @handle" for a stopped lead).
-- Opening a lead that is unseen marks it viewed (`lead.mark_viewed`), which also refreshes its changes.
+GUI, as the mock's sheets, with these differences, each because the server has no call to match (chief, 20 Dec):
+- Working lead: Specialists (its task calls) and Trace (its last 8 tool calls), read from the lead's own session (`message.list`, then a stream of `session:<lead>` and `session:<chief>` while it's selected, after 0.4s on it). A steer field: Enter steers at the lead's next tool boundary (`lead.message {interrupt: false}`); the mock's Queue button and Option-Enter are dropped, since a running lead's call is one turn with no next-turn queue. Receipts go queued, then delivered once the lead's call stops listing the steer, or returned to the chief if the call ends first. Stop (`x`) cancels it (`subagent.cancel`). No Goal section: the lead would have to report it.
+- Failed lead: the headline and "The failure" from `result`, then Retry (`y`), Steer (`a`) and Close (`x`, `lead.close`). The mock's Stop has nothing to cancel on a lead that isn't running, and "What the lead tried" would have to be reported.
+- Stopped lead: a banner without a reason, and Resume (`r`).
+- Retry and Resume send "Retry" and "Resume" through `lead.message`, which reaches the chief as "About @handle" for a lead that isn't running, and the chief resumes it; the contract has no `lead.resume`.
+- Done lead: Accept and record (`y`, `lead.close`; "Close" when every PR is merged) and Request changes (`r`, `lead.message`). No Discard: it would be `lead.close` under another name.
+- Opening an unseen lead marks it viewed (`lead.mark_viewed`) after 0.4s on it, while the window has focus.
+- A held lead send is dropped at its due time if the lead's state no longer matches what it assumed.
 
 ## Slice 3: the chief pane
 

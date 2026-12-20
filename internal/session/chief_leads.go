@@ -28,6 +28,9 @@ type ChiefLead struct {
 	LastCallInstanceID string
 	LastCallPid        int
 	LastCallStartToken int64
+	// LastCallResult is the notice the latest call stored when it
+	// completed or failed, up to 16 KiB; "" otherwise.
+	LastCallResult string
 	// The times are Unix milliseconds, 0 until set. FinishedAt is the
 	// latest call's end.
 	CreatedAt, LastCallStartedAt, FinishedAt, ViewedAt, ClosedAt int64
@@ -107,6 +110,7 @@ func (s *service) ChiefLeads(ctx context.Context, chiefID string, includeClosed 
 			LastCallInstanceID: row.LastCallInstanceID, LastCallPid: int(row.LastCallPid), LastCallStartToken: row.LastCallStartToken,
 			CreatedAt: row.CreatedAt, LastCallStartedAt: row.LastCallStartedAt, FinishedAt: row.FinishedAt,
 			ViewedAt: row.ViewedAt.Int64, ClosedAt: row.ClosedAt.Int64, Cost: row.Cost, LeafMessageID: row.LeafMessageID,
+			LastCallResult: row.LastCallResult,
 		}
 		lead.Running = lead.LastCallState == SubagentCallRunning
 		byID[lead.SessionID] = len(leads)

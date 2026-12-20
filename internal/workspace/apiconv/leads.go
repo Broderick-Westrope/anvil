@@ -1,7 +1,10 @@
 package apiconv
 
 import (
+	"strings"
+
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
@@ -12,6 +15,7 @@ func Lead(chiefID string, l workspace.ChiefLead) api.Lead {
 		DisplayState: string(l.Display), StateSince: l.StateSince, Unseen: !l.EndSeen(),
 		RunsElsewhere: l.RunsElsewhere, LastCallState: string(l.LastCallState), Cost: l.Cost,
 		CreatedAt: l.CreatedAt, FinishedAt: l.FinishedAt, ViewedAt: l.ViewedAt, ClosedAt: l.ClosedAt,
+		Result: leadResult(l.LastCallResult),
 	}
 	if l.CurrentTool != "" {
 		wire.CurrentActivity = &api.LeadActivity{Tool: l.CurrentTool}
@@ -20,6 +24,16 @@ func Lead(chiefID string, l workspace.ChiefLead) api.Lead {
 		wire.Questions = append(wire.Questions, Question(q))
 	}
 	return wire
+}
+
+// leadResult is a lead call's report from its stored notice, without the
+// subagent_id line the parent needs to resume it.
+func leadResult(notice string) string {
+	body := jobevents.SubagentResultBody(notice)
+	if i := strings.LastIndex(body, "\n\nsubagent_id: "); i >= 0 && !strings.Contains(body[i+2:], "\n") {
+		body = body[:i]
+	}
+	return body
 }
 
 func FromLead(l api.Lead) workspace.ChiefLead {

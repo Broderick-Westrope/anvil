@@ -1,0 +1,511 @@
+//! What a lead's dock and keys do: steer it, stop it, retry or resume it, send a done lead
+//! feedback, or close it. Each is a held send like an answer; those that move the lead on (a
+//! retry, feedback, a close) leave the queue meanwhile, the rest stay on the lead. Each names the
+//! lead states it assumes, and is dropped when the lead has moved on by the time it is due.
+
+use rune::Tx;
+use serde_json::json;
+
+use crate::actions::{Ink, SendKind};
+use crate::api::Lead;
+use crate::app::{Mode, State};
+use crate::model::Target;
+
+/// How a toast names a send that waits: `· held 5s before the lead reads it`.
+const HELD: &str = " · held 5s before the lead reads it";
+
+/// `x` on a failed lead closes it (`lead.close`) rather than stopping it, pending the chief's
+/// confirmation; flip this to go back to Stop.
+pub const CLOSE_FAILED: bool = true;
+
+impl State {
+    pub fn selected_lead(&self) -> Option<&Lead> {
+        match &self.selected {
+            Some(Target::Lead(id)) => self.model.lead(id),
+            _ => None,
+        }
+    }
+
+    fn lead_in(&self, states: &[&str]) -> Option<(String, String)> {
+        let lead = self.selected_lead().filter(|lead| states.contains(&lead.display_state.as_str()))?;
+        let who = self.handle_of(&Target::Lead(lead.session_id.clone()));
+        Some((lead.session_id.clone(), who))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn message_lead(
+        &mut self,
+        id: String,
+        text: String,
+        parts: Vec<(String, Ink)>,
+        hides: bool,
+        steer: bool,
+        expect: &'static [&'static str],
+        tx: &mut Tx,
+    ) {
+        let params = json!({"session_id": id, "text": text, "interrupt": false});
+        let kind = if steer { SendKind::Steer(text) } else { SendKind::Message };
+        self.hold_send(Target::Lead(id), "lead.message", params, parts, hides, kind, expect, tx);
+    }
+
+    /// `y` on a failed lead: ask it to retry.
+    pub fn retry(&mut self, tx: &mut Tx) {
+        let Some((id, who)) = self.lead_in(&["error"]) else { return };
+        let parts = vec![("Retry sent to ".into(), Ink::Plain), (who, Ink::Strong), (HELD.into(), Ink::Quiet)];
+        self.message_lead(id, "Retry".into(), parts, true, false, &["error"], tx);
+    }
+
+    /// `r` on a stopped lead: ask it to resume.
+    pub fn resume(&mut self, tx: &mut Tx) {
+        let Some((id, who)) = self.lead_in(&["interrupted"]) else { return };
+        let parts = vec![("Sent to ".into(), Ink::Plain), (who, Ink::Strong), (HELD.into(), Ink::Quiet)];
+        self.message_lead(id, "Resume".into(), parts, false, false, &["interrupted"], tx);
+    }
+
+    /// `x` on a working lead (or a failed one, unless [`CLOSE_FAILED`]): cancel its call.
+    pub fn stop(&mut self, tx: &mut Tx) {
+        if CLOSE_FAILED && self.lead_in(&["error"]).is_some() {
+            return self.close_lead(tx);
+        }
+        let Some((id, who)) = self.lead_in(&["error", "working"]) else { return };
+        let parts = vec![("Stopped ".into(), Ink::Plain), (who, Ink::Strong), (". Work so far is kept.".into(), Ink::Quiet)];
+        let params = json!({"child_session_id": id});
+        self.hold_send(Target::Lead(id.clone()), "subagent.cancel", params, parts, false, SendKind::Cancel, &["error", "working"], tx);
+    }
+
+    /// `a` on a lead: open a failed lead's steer box, or go to a running lead's.
+    pub fn open_steer(&mut self) {
+        let Some(lead) = self.selected_lead() else { return };
+        match lead.display_state.as_str() {
+            "error" => {
+                self.dock.mode = Mode::Steer;
+                self.dock.steer.focused = true;
+            }
+            "working" | "idle" => self.dock.steer.focused = true,
+            _ => {}
+        }
+    }
+
+    /// Enter in a steer box: the text reaches the lead at its next tool boundary.
+    pub fn send_steer(&mut self, tx: &mut Tx) {
+        let Some((id, who)) = self.lead_in(&["error", "working", "idle"]) else { return };
+        let text = self.dock.steer.text.trim().to_string();
+        if text.is_empty() {
+            self.actions.say("Write a steer first", tx.clock());
+            self.dock.steer.focused = true;
+            return;
+        }
+        let parts = vec![("Steer sent to ".into(), Ink::Plain), (who, Ink::Strong), (HELD.into(), Ink::Quiet)];
+        self.message_lead(id, text, parts, false, true, &["error", "working", "idle"], tx);
+    }
+
+    /// `r` on a done lead: open the feedback box.
+    pub fn request_changes(&mut self) {
+        if self.lead_in(&["done"]).is_some() {
+            self.dock.mode = Mode::Feedback;
+            self.dock.steer.focused = true;
+        }
+    }
+
+    /// `⌘↵` in the feedback box: the lead gets it and works on.
+    pub fn send_feedback(&mut self, tx: &mut Tx) {
+        let Some((id, who)) = self.lead_in(&["done"]) else { return };
+        let text = self.dock.steer.text.trim().to_string();
+        if text.is_empty() {
+            self.actions.say("Write some feedback first", tx.clock());
+            self.dock.steer.focused = true;
+            return;
+        }
+        let parts = vec![("Sent feedback to ".into(), Ink::Plain), (who, Ink::Strong), (HELD.into(), Ink::Quiet)];
+        self.message_lead(id, text, parts, true, false, &["done"], tx);
+    }
+
+    /// `y` on a done lead (or `x` on a failed one, with [`CLOSE_FAILED`]): close it, which
+    /// starts the chief's close pass.
+    pub fn close_lead(&mut self, tx: &mut Tx) {
+        let states: &[&str] = if CLOSE_FAILED { &["done", "error"] } else { &["done"] };
+        let Some((id, who)) = self.lead_in(states) else { return };
+        let expect: &'static [&'static str] = if self.lead_in(&["error"]).is_some() { &["error"] } else { &["done"] };
+        let parts = vec![("Closing ".into(), Ink::Plain), (who, Ink::Strong)];
+        self.hold_send(Target::Lead(id.clone()), "lead.close", json!({"session_id": id}), parts, true, SendKind::Close, expect, tx);
+    }
+
+    /// `esc` in a lead's box: close it, keeping what was typed.
+    pub fn close_box(&mut self) -> bool {
+        if matches!(self.dock.mode, Mode::Steer | Mode::Feedback) {
+            self.dock.mode = Mode::Proposal;
+            self.dock.steer.focused = false;
+            return true;
+        }
+        self.dock.steer.focused = false;
+        false
+    }
+}
+
+/// The lead has changes and every one's PR is merged, so the dock offers Close rather than
+/// Accept and record.
+pub fn all_merged(lead: &Lead) -> bool {
+    !lead.changes.is_empty() && lead.changes.iter().all(|change| change.pr.as_ref().is_some_and(|pr| pr.state == "merged"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use rune::{App, Env, Key, KeyEvent, Mods};
+    use serde_json::{Value, json};
+
+    use crate::actions::{Call, HOLD};
+    use crate::app::{State, spec};
+    use crate::focus::DWELL;
+    use crate::live::Sessions;
+    use crate::model::{Target, Update};
+    use crate::transcript::{ReceiptState, SessionNews, slim};
+    use crate::wire::StreamMsg;
+
+    /// A runtime on the fixture with `selected` chosen and held past the dwell.
+    fn runtime(selected: &str) -> rune::Runtime<State> {
+        let mut rt = App::new(spec()).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.state.select(Some(Target::Lead(selected.into())));
+        rt.frame(0.0);
+        rt.frame(DWELL + 0.05);
+        rt
+    }
+
+    fn press(rt: &mut rune::Runtime<State>, key: Key, mods: Mods) {
+        rt.key(KeyEvent { key, mods });
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn typed(rt: &mut rune::Runtime<State>, keys: &str) {
+        press(rt, Key::Text(keys.into()), Mods::default());
+    }
+
+    fn hold_ends(rt: &mut rune::Runtime<State>) {
+        rt.frame(HOLD + 0.1);
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn call(method: &str, params: Value) -> Call {
+        Call { socket: "/tmp/anvil-fixture/chief.sock".into(), method: method.into(), params }
+    }
+
+    fn steer(lead: &str, text: &str) -> Call {
+        call("lead.message", json!({"session_id": lead, "text": text, "interrupt": false}))
+    }
+
+    fn texts(rt: &rune::Runtime<State>) -> Vec<String> {
+        rt.elements().into_iter().filter_map(|e| e.text).collect()
+    }
+
+    fn notice(rt: &rune::Runtime<State>) -> Option<String> {
+        rt.state.actions.notice().map(|t| t.text())
+    }
+
+    /// Feeds updates through the same channel live threads use.
+    fn feed(rt: &mut rune::Runtime<State>, updates: Vec<Update>) {
+        let (tx, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        for update in updates {
+            tx.send(update).unwrap();
+        }
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn lead_now(id: &str, handle: &str, state: &str) -> Update {
+        let data = json!({"session_id": id, "chief_session_id": "chief-topics", "handle": handle, "display_state": state});
+        Update::Stream(
+            "chief".into(),
+            StreamMsg::Event(crate::api::Event { kind: "lead.changed".into(), key: format!("lead:{id}"), data, ..Default::default() }),
+        )
+    }
+
+    fn reply(rt: &mut rune::Runtime<State>, result: Result<Value, String>) {
+        let id = rt.state.actions.pending()[0].id;
+        feed(rt, vec![Update::Sent { id, result }]);
+    }
+
+    fn opened(rt: &rune::Runtime<State>) -> (usize, usize) {
+        match &rt.state.sessions {
+            Sessions::Capture { opened, closed } => (opened.len(), *closed),
+            Sessions::Live { .. } => unreachable!(),
+        }
+    }
+
+    fn messages_for(lead: &str) -> Update {
+        Update::Messages { lead: lead.into(), seq: Some("e1.40".into()), messages: Some(Vec::new()) }
+    }
+
+    #[test]
+    fn a_failed_lead_shows_its_failure_and_retries_closes_or_steers() {
+        let mut rt = runtime("lead-decay");
+        let shown = texts(&rt);
+        assert!(shown.iter().any(|t| t == "go test ./bank/decay/... failed to build"), "{shown:?}");
+        assert!(shown.iter().any(|t| t == "Apply the daily eucoin decay"));
+        assert!(rt.find("failure").is_some());
+        for key in ["dock-close", "dock-steer", "dock-retry"] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        typed(&mut rt, "y");
+        assert_eq!(
+            rt.state.actions.held_toast().map(|t| t.text()).as_deref(),
+            Some("Retry sent to @eucoin-decay · held 5s before the lead reads it")
+        );
+        assert!(rt.find("row-lead-lead-decay").is_none(), "a retry moves the lead on");
+        hold_ends(&mut rt);
+        assert_eq!(rt.state.actions.captured(), &[steer("lead-decay", "Retry")]);
+        reply(&mut rt, Ok(json!({"delivered": "chief"})));
+        assert_eq!(notice(&rt).as_deref(), Some("Sent to the chief about @eucoin-decay"));
+        rt.frame(120.0);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("row-lead-lead-decay").is_none(), "hidden while its state hasn't changed, past the old 30s cap");
+        feed(&mut rt, vec![lead_now("lead-decay", "eucoin-decay", "working")]);
+        assert!(rt.find("row-lead-lead-decay").is_some(), "back once the chief resumed it");
+
+        let mut rt = runtime("lead-decay");
+        typed(&mut rt, "a");
+        assert!(rt.find("steerbox").is_some() && rt.state.dock.steer.focused);
+        typed(&mut rt, "Pin ledger to v2 and rebuild");
+        press(&mut rt, Key::Enter, Mods::default());
+        typed(&mut rt, "x");
+        assert_eq!(rt.state.actions.held_toast().map(|t| t.text()).as_deref(), Some("Closing @eucoin-decay"));
+        hold_ends(&mut rt);
+        assert_eq!(
+            rt.state.actions.captured(),
+            &[steer("lead-decay", "Pin ledger to v2 and rebuild"), call("lead.close", json!({"session_id": "lead-decay"}))]
+        );
+    }
+
+    #[test]
+    fn a_held_lead_send_is_dropped_when_the_lead_moved_on() {
+        let mut rt = runtime("lead-decay");
+        typed(&mut rt, "y");
+        feed(&mut rt, vec![lead_now("lead-decay", "eucoin-decay", "working")]);
+        hold_ends(&mut rt);
+        assert!(rt.state.actions.captured().is_empty());
+        assert_eq!(notice(&rt).as_deref(), Some("@eucoin-decay changed; nothing was sent"));
+    }
+
+    #[test]
+    fn a_steer_gets_a_receipt_that_turns_delivered_when_it_leaves_pending() {
+        let mut rt = runtime("lead-gate");
+        let shown = texts(&rt);
+        for want in ["Specialists", "explorer", "fixer", "Trace", "latest 5 of 5", "task Write owners.yaml from the map", "Steer"] {
+            assert!(shown.iter().any(|t| t == want), "missing {want}: {shown:?}");
+        }
+        typed(&mut rt, "a");
+        typed(&mut rt, "Use the 2026 CODEOWNERS");
+        press(&mut rt, Key::Enter, Mods::default());
+        hold_ends(&mut rt);
+        assert_eq!(rt.state.actions.captured(), &[steer("lead-gate", "Use the 2026 CODEOWNERS")]);
+        reply(&mut rt, Ok(json!({"delivered": "steer"})));
+        let receipt = rt.state.receipts.last().unwrap().clone();
+        assert_eq!((receipt.text.as_str(), receipt.state), ("Use the 2026 CODEOWNERS", ReceiptState::Queued));
+
+        let copy = |pending: Value, state: &str| {
+            let data = json!({"call_id": "call-gate", "session_id": "lead-gate", "parent_id": "chief-topics", "state": state,
+                "updated_at": receipt.at + 1000, "pending_steers": pending});
+            Update::Session { lead: "lead-gate".into(), news: SessionNews::Call(serde_json::from_value(data).unwrap()) }
+        };
+        feed(&mut rt, vec![copy(json!([{"id": "s9", "text": "Use the 2026 CODEOWNERS"}]), "running")]);
+        assert_eq!(rt.state.receipts.last().unwrap().state, ReceiptState::Queued);
+        feed(&mut rt, vec![copy(json!([]), "running")]);
+        assert_eq!(rt.state.receipts.last().unwrap().state, ReceiptState::Delivered);
+        assert!(texts(&rt).iter().any(|t| t == "delivered at next tool boundary"));
+    }
+
+    #[test]
+    fn a_steer_still_waiting_when_the_lead_stops_shows_it_went_to_the_chief() {
+        let mut rt = runtime("lead-gate");
+        typed(&mut rt, "a");
+        typed(&mut rt, "Skip vendored");
+        press(&mut rt, Key::Enter, Mods::default());
+        hold_ends(&mut rt);
+        reply(&mut rt, Ok(json!({"delivered": "steer"})));
+        let at = rt.state.receipts.last().unwrap().at;
+        let data = json!({"call_id": "call-gate", "session_id": "lead-gate", "parent_id": "chief-topics", "state": "finished",
+            "updated_at": at + 500, "pending_steers": [{"id": "s1", "text": "Skip vendored"}]});
+        feed(&mut rt, vec![Update::Session { lead: "lead-gate".into(), news: SessionNews::Call(serde_json::from_value(data).unwrap()) }]);
+        assert_eq!(rt.state.receipts.last().unwrap().state, ReceiptState::Returned);
+        assert!(texts(&rt).iter().any(|t| t == "returned to the chief"));
+    }
+
+    #[test]
+    fn a_steer_its_chief_took_says_so() {
+        let mut rt = runtime("lead-gate");
+        typed(&mut rt, "a");
+        typed(&mut rt, "Wrap up");
+        press(&mut rt, Key::Enter, Mods::default());
+        hold_ends(&mut rt);
+        let before = rt.state.receipts.len();
+        reply(&mut rt, Ok(json!({"delivered": "chief"})));
+        assert_eq!(notice(&rt).as_deref(), Some("Sent to the chief about @gate-owners"));
+        assert_eq!(rt.state.receipts.len(), before);
+    }
+
+    #[test]
+    fn a_working_lead_stops_and_a_stopped_one_resumes() {
+        let mut rt = runtime("lead-gate");
+        assert!(rt.find("dock-stop").is_some());
+        typed(&mut rt, "x");
+        hold_ends(&mut rt);
+        assert_eq!(rt.state.actions.captured(), &[call("subagent.cancel", json!({"child_session_id": "lead-gate"}))]);
+        reply(&mut rt, Ok(json!({"cancelled": false})));
+        assert_eq!(notice(&rt).as_deref(), Some("@gate-owners isn't running here"));
+
+        let mut rt = runtime("lead-prune");
+        assert!(rt.find("stopped-banner").is_some());
+        assert!(texts(&rt).iter().any(|t| t == "Stopped. Nothing runs until you resume."));
+        typed(&mut rt, "a");
+        assert!(!rt.state.dock.steer.focused, "a stopped lead's steer box is shut");
+        typed(&mut rt, "r");
+        hold_ends(&mut rt);
+        assert_eq!(rt.state.actions.captured(), &[steer("lead-prune", "Resume")]);
+        reply(&mut rt, Ok(json!({"delivered": "chief"})));
+        assert_eq!(notice(&rt).as_deref(), Some("Sent to the chief about @wtp-prune-dry"));
+    }
+
+    #[test]
+    fn a_done_lead_takes_feedback_or_closes() {
+        let mut rt = runtime("lead-vera");
+        assert!(texts(&rt).iter().any(|t| t == "Accept and record"));
+        typed(&mut rt, "r");
+        assert!(rt.find("feedback").is_some() && rt.find("dock-feedback").is_some());
+        typed(&mut rt, "Promote it to an error");
+        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
+        hold_ends(&mut rt);
+        assert_eq!(rt.state.actions.captured(), &[steer("lead-vera", "Promote it to an error")]);
+        reply(&mut rt, Ok(json!({"delivered": "chief"})));
+        assert_eq!(notice(&rt).as_deref(), Some("Sent to the chief about @vera-lint"));
+
+        let mut rt = runtime("lead-vera");
+        typed(&mut rt, "r");
+        press(&mut rt, Key::Escape, Mods::default());
+        assert!(rt.find("feedback").is_none(), "esc closes the box");
+        typed(&mut rt, "y");
+        hold_ends(&mut rt);
+        assert_eq!(rt.state.actions.captured(), &[call("lead.close", json!({"session_id": "lead-vera"}))]);
+        reply(&mut rt, Err("lead_open_questions: the lead has open questions".into()));
+        assert_eq!(notice(&rt).as_deref(), Some("Not sent to @vera-lint: lead_open_questions: the lead has open questions"));
+        assert!(rt.find("row-lead-lead-vera").is_some(), "a refused close brings the lead back");
+
+        let rt = runtime("lead-sse");
+        assert!(texts(&rt).iter().any(|t| t == "Close"), "every PR merged: Close");
+    }
+
+    #[test]
+    fn an_unseen_lead_is_marked_viewed_once_after_a_dwell_with_focus() {
+        let marks = |rt: &rune::Runtime<State>| rt.state.actions.reads().iter().filter(|c| c.method == "lead.mark_viewed").count();
+        let mut rt = App::new(spec()).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.state.select(Some(Target::Lead("lead-vera".into())));
+        rt.frame(0.0);
+        assert_eq!(marks(&rt), 0, "not before the selection holds");
+        rt.frame(DWELL + 0.05);
+        assert_eq!(marks(&rt), 1);
+        assert_eq!(
+            rt.state.actions.reads().iter().find(|c| c.method == "lead.mark_viewed").unwrap().params,
+            json!({"session_id": "lead-vera"})
+        );
+        rt.frame(1.0);
+        rt.frame(30.0);
+        assert_eq!(marks(&rt), 1, "a failed or slow mark isn't retried while the lead stays selected");
+
+        let mut rt = App::new(spec()).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.state.focused = false;
+        rt.state.select(Some(Target::Lead("lead-vera".into())));
+        rt.frame(0.0);
+        rt.frame(1.0);
+        assert_eq!(marks(&rt), 0, "not while the window is in the background");
+    }
+
+    #[test]
+    fn following_opens_after_a_dwell_and_closes_on_moving_away_or_finishing() {
+        let mut rt = runtime("lead-docs");
+        let list = rt.state.actions.reads().iter().find(|c| c.method == "message.list").cloned().expect("message.list");
+        assert_eq!(list.params, json!({"session_id": "lead-docs"}));
+        assert_eq!(opened(&rt), (0, 0), "the stream waits for the messages and their cursor");
+        let listed = crate::api::Messages {
+            messages: serde_json::from_value(json!([{"id": "d1", "role": "assistant", "session_id": "lead-docs", "created_at": 1,
+                "parts": [{"type": "tool_call", "data": {"id": "c1", "name": "view", "input": "{\"file_path\":\"plans/serve.md\"}", "finished": true}}]}]))
+            .unwrap(),
+            seq: "e1.9".into(),
+        };
+        feed(
+            &mut rt,
+            vec![Update::Messages {
+                lead: "lead-docs".into(),
+                seq: Some(listed.seq),
+                messages: Some(listed.messages.iter().map(slim).collect()),
+            }],
+        );
+        assert_eq!(opened(&rt), (1, 0));
+        assert!(texts(&rt).iter().any(|t| t == "view plans/serve.md"));
+
+        typed(&mut rt, "k");
+        assert_eq!(opened(&rt), (1, 1), "moving away closes it at once");
+        assert!(rt.state.transcript.is_none());
+
+        let mut rt = runtime("lead-docs");
+        feed(&mut rt, vec![messages_for("lead-docs")]);
+        feed(&mut rt, vec![lead_now("lead-docs", "serve-docs", "done")]);
+        assert_eq!(opened(&rt), (1, 1), "a lead that finishes stops being followed");
+    }
+
+    #[test]
+    fn holding_j_through_the_queue_follows_nothing() {
+        let mut rt = runtime("lead-docs");
+        feed(&mut rt, vec![messages_for("lead-docs")]);
+        assert_eq!(opened(&rt), (1, 0));
+        let lists = |rt: &rune::Runtime<State>| rt.state.actions.reads().iter().filter(|c| c.method == "message.list").count();
+        let before = lists(&rt);
+        typed(&mut rt, "j");
+        rt.repeat_key(KeyEvent { key: Key::Text("k".into()), mods: Mods::default() });
+        rt.frame(0.1);
+        typed(&mut rt, "j");
+        rt.frame(0.1);
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-gate".into())));
+        assert_eq!(lists(&rt), before, "nothing read while moving through");
+        assert_eq!(opened(&rt), (1, 1));
+    }
+
+    #[test]
+    fn an_idle_leads_steer_says_it_goes_to_the_chief_and_gets_no_receipt() {
+        let mut rt = runtime("lead-docs");
+        assert!(texts(&rt).iter().any(|t| t == "Sent to the chief, who resumes @serve-docs"));
+        assert!(!texts(&rt).iter().any(|t| t == "Enter steers at the lead's next tool boundary"));
+        typed(&mut rt, "a");
+        typed(&mut rt, "Write the writes section next");
+        press(&mut rt, Key::Enter, Mods::default());
+        hold_ends(&mut rt);
+        reply(&mut rt, Ok(json!({"delivered": "chief"})));
+        assert_eq!(notice(&rt).as_deref(), Some("Sent to the chief about @serve-docs"));
+        assert!(rt.find("receipts").is_none());
+
+        let rt = runtime("lead-gate");
+        assert!(texts(&rt).iter().any(|t| t == "Enter steers at the lead's next tool boundary"));
+        assert!(rt.find("receipts").is_some());
+    }
+
+    #[test]
+    fn close_needs_changes_that_are_all_merged() {
+        let model = crate::fixture::model();
+        let mut lead = model.lead("lead-sse").unwrap().clone();
+        assert!(super::all_merged(&lead));
+        lead.changes.clear();
+        assert!(!super::all_merged(&lead), "no changes: Accept and record");
+        let mut rt = runtime("lead-sse");
+        feed(&mut rt, vec![lead_now("lead-sse", "anvil-serve-sse", "done")]);
+        assert!(texts(&rt).iter().any(|t| t == "Accept and record"));
+        assert!(!texts(&rt).iter().any(|t| t == "Close"));
+    }
+
+    #[test]
+    fn a_failed_leads_headline_is_its_results_first_line() {
+        let model = crate::fixture::model();
+        let lead = model.lead("lead-decay").unwrap();
+        assert_eq!(crate::model::headline(lead), "go test ./bank/decay/... failed to build");
+        let mut quiet = lead.clone();
+        quiet.result = "\n  \n".into();
+        assert_eq!(crate::model::headline(&quiet), "Apply the daily eucoin decay");
+    }
+}

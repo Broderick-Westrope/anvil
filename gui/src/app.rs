@@ -2,6 +2,7 @@
 //! model (`setup` starts the threads, `poll` drains their channel on the UI thread and sends
 //! held calls whose time has come).
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -11,9 +12,11 @@ use rune::{App, AppSpec, TextEdit, Titlebar, Tx, Waker};
 use crate::actions::{self, Actions, Outbox};
 use crate::discovery;
 use crate::fixture;
-use crate::live;
+use crate::focus;
+use crate::live::{self, Follow, Sessions};
 use crate::model::{self, Group, Model, Target, Update};
 use crate::theme;
+use crate::transcript::{Receipt, Transcript};
 use crate::ui;
 
 const TITLE: &str = "anvil";
@@ -27,6 +30,10 @@ pub enum Mode {
     Edit,
     /// An empty field for Brodie's own answer.
     Own,
+    /// A failed lead's steer box, open.
+    Steer,
+    /// A done lead's feedback box, open.
+    Feedback,
 }
 
 /// The decision dock's state for the selected row; selecting another row starts a fresh one.
@@ -35,6 +42,10 @@ pub struct Dock {
     pub mode: Mode,
     pub answer: TextEdit,
     pub followup: TextEdit,
+    /// A lead's steer box, or a done lead's feedback.
+    pub steer: TextEdit,
+    /// A running lead's specialists show their Details.
+    pub details: bool,
 }
 
 pub struct State {
@@ -57,6 +68,19 @@ pub struct State {
     pub cost_open: bool,
     /// When `usage.summary` was last asked for, on the window clock; none to ask now.
     pub usage_asked: Option<f64>,
+    /// The selected lead's session, while its sheet shows its specialists and trace.
+    pub transcript: Option<Transcript>,
+    /// The selected lead's session stream, and where such streams come from.
+    pub follower: Option<Follow>,
+    pub sessions: Sessions,
+    /// When the selection last changed, on the window clock.
+    pub chosen_at: f64,
+    /// The window has focus.
+    pub focused: bool,
+    /// Steers sent to running leads, newest last.
+    pub receipts: Vec<Receipt>,
+    /// Leads `lead.mark_viewed` was sent for while they show unseen.
+    pub viewing: BTreeSet<String>,
 }
 
 impl State {
@@ -74,6 +98,13 @@ impl State {
             title: TITLE.to_string(),
             cost_open: false,
             usage_asked: None,
+            transcript: None,
+            follower: None,
+            sessions: Sessions::Capture { opened: Vec::new(), closed: 0 },
+            chosen_at: 0.0,
+            focused: true,
+            receipts: Vec::new(),
+            viewing: BTreeSet::new(),
         }
     }
 
@@ -83,28 +114,40 @@ impl State {
     }
 
     /// The fixture model at the fixture's clock, with nothing live: calls are captured, not sent.
+    /// The working lead's session is already loaded.
     pub fn fixture() -> State {
-        State::new(fixture::model(), fixture::NOW, None)
+        let mut s = State::new(fixture::model(), fixture::NOW, None);
+        s.transcript = Some(fixture::gate_transcript());
+        s.receipts = fixture::gate_receipts();
+        s
     }
 
     /// Applies every update the background threads queued; true when any arrived.
     pub fn drain(&mut self) -> bool {
         let Some(inbox) = &self.inbox else { return false };
+        let updates: Vec<Update> = inbox.try_iter().collect();
         let mut changed = false;
-        while let Ok(update) = inbox.try_recv() {
-            match update {
+        for update in updates {
+            changed |= match update {
                 Update::Sent { id, result } => {
-                    self.actions.settle(id, result, self.clock);
+                    if let Some((action, reply)) = self.actions.settle(id, result, self.clock) {
+                        self.sent(action, reply);
+                    }
+                    true
                 }
-                update => self.model.apply(update),
-            }
-            changed = true;
+                Update::Messages { lead, seq, messages } => self.messages_arrived(&lead, seq, messages),
+                Update::Session { lead, news } => self.session_news(&lead, news),
+                update => {
+                    self.model.apply(update);
+                    true
+                }
+            };
         }
         changed
     }
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or_default()
 }
 
@@ -112,6 +155,7 @@ fn setup(s: &mut State, waker: Waker) {
     if let Some(dir) = s.data_dir.clone() {
         let (updates, inbox) = mpsc::channel();
         live::start(dir, updates.clone(), waker.clone());
+        s.sessions = Sessions::Live { updates: updates.clone(), waker: waker.clone() };
         s.actions.set_outbox(Outbox::Live { updates, waker });
         s.inbox = Some(inbox);
     }
@@ -130,6 +174,16 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_at(due);
     }
     s.ensure_cursor();
+    s.follow_selected();
+    s.mark_viewed();
+    if !s.dwelt() {
+        tx.wake_at(s.chosen_at + focus::DWELL);
+    }
+    let (aged, unseen) = s.age_receipts();
+    if let Some(due) = unseen {
+        tx.wake_at(clock + ((due - s.wall()).max(0) as f64 / 1000.0));
+    }
+    changed |= aged;
     s.ask_usage(clock);
     let needing = model::needs_count(&s.last_groups);
     let title = if needing > 0 { format!("({needing}) {TITLE}") } else { TITLE.to_string() };
@@ -163,7 +217,7 @@ impl State {
         let at = rune::time::LocalTime::at(to);
         let since_midnight = i64::from(at.hour * 3600 + at.minute * 60 + at.second) * 1000 + to.rem_euclid(1000);
         let params = serde_json::json!({"from": to - since_midnight, "to": to});
-        self.actions.read(actions::Call { socket, method: "usage.summary".into(), params });
+        self.actions.read(actions::Call { socket, method: "usage.summary".into(), params }, actions::Read::Usage);
         self.usage_asked = Some(clock);
     }
 
@@ -217,6 +271,16 @@ pub fn spec() -> AppSpec<State> {
             ("failed", |s| scene(s, Some(Target::Lead("lead-decay".into())))),
             ("working", |s| scene(s, Some(Target::Lead("lead-gate".into())))),
             ("stopped", |s| scene(s, Some(Target::Lead("lead-prune".into())))),
+            ("done", |s| scene(s, Some(Target::Lead("lead-vera".into())))),
+            ("done-feedback", |s| {
+                scene(s, Some(Target::Lead("lead-vera".into())));
+                s.request_changes();
+                s.dock.steer = TextEdit::new("Promote gate-owner to an error once the backlog is under five.");
+            }),
+            ("failed-steer", |s| {
+                scene(s, Some(Target::Lead("lead-decay".into())));
+                s.open_steer();
+            }),
             ("question-edit", question_edit),
             ("permission-followup", permission_followup),
             ("answer-held", answer_held),
@@ -244,6 +308,7 @@ pub fn spec() -> AppSpec<State> {
 pub fn app() -> App<State> {
     App::new(spec())
         .titlebar(Titlebar::new(theme::TOP_BAR))
+        .on_focus(|s: &mut State, focused, _| s.focused = focused)
         .init(State::launch)
         .settle_ready(Duration::from_secs(10), |s: &State| s.data_dir.is_none() || s.model.settled())
 }
@@ -503,7 +568,7 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-vera".into())));
         assert!(rt.find("focus-lead").is_some());
-        assert!(rt.find("dock").is_none());
+        assert!(rt.find("dock-close").is_some());
         let texts = texts(&rt);
         for want in ["Ready to review", "Cost $2.41", "#412 open", "+18", "\u{2212}1"] {
             assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
