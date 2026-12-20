@@ -130,6 +130,20 @@ func FoldTurns(items []MessageItem) []TurnFold {
 	return folds
 }
 
+// RunningTurn is where the last turn starts, items[start:], when its run
+// hasn't ended. Its key is items[start].ID().
+func RunningTurn(items []MessageItem) (start int, ok bool) {
+	for i := 1; i < len(items); i++ {
+		if startsTurn(items[i-1], items[i]) {
+			start = i
+		}
+	}
+	if len(items) == 0 || runEnded(items[start:]) {
+		return 0, false
+	}
+	return start, true
+}
+
 // foldTurn is the fold of the turn items[start:end], or false when it has
 // nothing to fold.
 func foldTurn(items []MessageItem, start, end int) (TurnFold, bool) {

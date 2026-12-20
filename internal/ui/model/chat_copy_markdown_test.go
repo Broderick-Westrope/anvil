@@ -241,10 +241,7 @@ func TestChatHighlightContent_DragAfterDoubleClickKeepsMarkdown(t *testing.T) {
 	}
 }
 
-// TestChatHighlightContent_SkipsFinalAnswerMarker selects a final answer from
-// the chat's left edge, over its rule, and checks only the Markdown is
-// copied.
-func TestChatHighlightContent_SkipsFinalAnswerMarker(t *testing.T) {
+func TestChatHighlightContent_CopiesAFinalAnswersMarkdown(t *testing.T) {
 	t.Parallel()
 
 	com := common.DefaultCommon(nil)
@@ -262,7 +259,6 @@ func TestChatHighlightContent_SkipsFinalAnswerMarker(t *testing.T) {
 	c := NewChat(com)
 	c.SetSize(80, 20)
 	c.SetMessages(item)
-	require.Contains(t, item.Render(c.list.Width()), "◆")
 
 	lines := strings.Split(ansi.Strip(item.Render(c.list.Width())), "\n")
 	last := len(lines) - 1
@@ -275,7 +271,5 @@ func TestChatHighlightContent_SkipsFinalAnswerMarker(t *testing.T) {
 		SetHighlight(startLine, startCol, endLine, endCol int)
 	}).SetHighlight(0, 0, last, endCol)
 
-	got := c.HighlightContent()
-	require.NotContains(t, got, "◆")
-	require.Equal(t, text, got)
+	require.Equal(t, text, c.HighlightContent())
 }

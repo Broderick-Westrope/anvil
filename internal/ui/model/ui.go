@@ -521,7 +521,7 @@ func New(com *common.Common, initialSessionID string, continueLast bool) *UI {
 	ui.features.register(newBackgroundTasksFeature(uiHost{ui}, com.Workspace))
 	ui.features.register(newQuitJobs(uiHost{ui}, com, com.Workspace))
 	ui.features.register(newSessionIDCopy(uiHost{ui}, com))
-	ui.features.register(newActionDetail(uiHost{ui}, com, com.Workspace))
+	ui.features.register(newFoldToggle(uiHost{ui}, com))
 	ui.features.register(newAwayNotices(uiHost{ui}))
 	ui.features.register(newRestartWaits(uiHost{ui}, com.Workspace))
 	ui.features.register(newLeadsFeature(uiHost{ui}, com, com.Workspace))
@@ -4057,6 +4057,9 @@ func (m *UI) ShortHelp() []key.Binding {
 			)
 		case uiFocusMain:
 			binds = append(binds, m.selectedItemBindings()...)
+			if _, ok := m.activeChat().SelectedItem().(*chat.TurnSummaryItem); ok {
+				binds = append(binds, k.Chat.ToggleAllFolds)
+			}
 			binds = append(
 				binds,
 				k.Chat.UpDown,
@@ -4099,6 +4102,9 @@ func (m *UI) selectedItemBindings() []key.Binding {
 	selected := m.activeChat().SelectedItem()
 	if diagram, ok := selected.(*chat.DiagramItem); ok && !diagram.Failed() {
 		return []key.Binding{m.keyMap.Chat.OpenDiagram, m.keyMap.Chat.CopyImage}
+	}
+	if _, ok := selected.(*chat.TurnSummaryItem); ok {
+		return []key.Binding{m.keyMap.Chat.Expand}
 	}
 	var binds []key.Binding
 	image := chat.ShowsToolImage(selected)

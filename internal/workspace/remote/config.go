@@ -141,10 +141,6 @@ func (w *Workspace) SetCompactMode(scope config.Scope, enabled bool) error {
 	return w.SetConfigField(scope, "options.tui.compact_mode", enabled)
 }
 
-func (w *Workspace) SetExpandActions(scope config.Scope, enabled bool) error {
-	return w.SetConfigField(scope, "options.tui.expand_actions", enabled)
-}
-
 func (w *Workspace) SetTransparentBackground(scope config.Scope, enabled bool) error {
 	return w.SetConfigField(scope, "options.tui.transparent", enabled)
 }

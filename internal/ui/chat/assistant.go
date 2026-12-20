@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"hash/fnv"
-	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -266,12 +265,7 @@ func (a *AssistantMessageItem) Render(width int) string {
 	prefix := assistantPrefix(a.sty, a.focused)
 	rendered := a.RawRender(width)
 	lines := strings.Split(rendered, "\n")
-	marked, hasMarker := a.finalMarkerLine(lines)
 	for i, line := range lines {
-		if hasMarker && i == marked {
-			lines[i] = a.sty.Messages.AssistantFinalMarker.Render(finalAnswerMarker) + " " + line
-			continue
-		}
 		lines[i] = prefix + line
 	}
 	out := strings.Join(lines, "\n")
@@ -279,35 +273,6 @@ func (a *AssistantMessageItem) Render(width int) string {
 		a.setCachedPrefixedRender(out, width, key)
 	}
 	return out
-}
-
-// isFinalAnswer reports whether msg is the one written for the user at the
-// end of a turn: it finished as end_turn and has text. Narration before
-// tool calls, a message still streaming, a canceled or failed one and a
-// compaction summary are not.
-func isFinalAnswer(msg *message.Message) bool {
-	return msg.FinishReason() == message.FinishReasonEndTurn &&
-		msg.MessageType != message.MessageTypeCompaction &&
-		strings.TrimSpace(msg.Content().Text) != ""
-}
-
-// finalAnswerMarker sits in the left padding of a final answer's first line
-// of text. It is one glyph rather than a rule so it can't be mistaken for
-// the full-height bar on the user's messages or the focus border.
-const finalAnswerMarker = "◆"
-
-// finalMarkerLine returns the index of the line that gets the final-answer
-// marker, and false when no line does: the first line of text after the
-// "Thought for" footer, in the message's first node only, and never while
-// the item is focused.
-func (a *AssistantMessageItem) finalMarkerLine(lines []string) (int, bool) {
-	if a.focused || !isFinalAnswer(a.message) || (a.segment != nil && a.segment.index > 0) {
-		return 0, false
-	}
-	idx := slices.IndexFunc(lines[a.thinkingFooterHeight:], func(line string) bool {
-		return strings.TrimSpace(ansi.Strip(line)) != ""
-	})
-	return a.thinkingFooterHeight + idx, idx >= 0
 }
 
 // assistantPrefix is the left edge of every line of an assistant message's
@@ -327,8 +292,7 @@ func assistantPrefix(sty *styles.Styles, focused bool) string {
 // section-cache miss caused by a width change. The finish reason is
 // folded in too because it controls the composition of
 // renderMessageContent (e.g. appending the constant "Canceled"
-// string) and whether a line gets the final-answer marker — those decisions
-// live outside any section's own hash.
+// string), a decision that lives outside any section's own hash.
 func (a *AssistantMessageItem) prefixCacheKey(cappedWidth int) uint64 {
 	thinkSrc, thinkExtra := a.thinkingKey()
 	contentSrc, contentExtra := a.contentKey()

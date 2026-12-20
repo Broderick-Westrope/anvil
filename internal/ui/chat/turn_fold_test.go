@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -332,4 +333,33 @@ func TestFoldTurns_ReplyIncludesDiagramSegments(t *testing.T) {
 	require.True(t, folds[0].Footer)
 	from, to := folds[0].FoldedRange()
 	require.Equal(t, []int{1, 2}, []int{from, to})
+}
+
+func TestRunningTurn(t *testing.T) {
+	t.Parallel()
+
+	b := newTurnBuilder()
+	done := []MessageItem{b.user("u1"), b.bash("t1"), b.assistant("a1", "Done.", message.FinishReasonEndTurn)}
+	tests := map[string]struct {
+		items []MessageItem
+		want  string
+	}{
+		"empty":              {},
+		"ended":              {items: done},
+		"first turn running": {items: []MessageItem{b.user("u"), b.bash("t")}, want: "u"},
+		"later turn running": {items: append(slices.Clone(done), b.user("u2"), b.bash("t2")), want: "u2"},
+		"between tool steps": {items: append(slices.Clone(done), b.user("u3"), b.assistant("a3", "Next", message.FinishReasonToolUse)), want: "u3"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			start, ok := RunningTurn(tc.items)
+			require.Equal(t, tc.want != "", ok)
+			if ok {
+				require.Equal(t, tc.want, tc.items[start].ID())
+			} else {
+				require.Zero(t, start)
+			}
+		})
+	}
 }

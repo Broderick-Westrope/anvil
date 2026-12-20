@@ -39,13 +39,13 @@ type fakeHost struct {
 	restored     []string
 	relayouts    int
 	// chatItems are the items shown in the root chat, in order.
-	chatItems []chat.MessageItem
-	quitOpens int
-	// chatFocused is what ChatFocused reports; expandActions records each
-	// SetExpandActions call.
-	chatFocused   bool
-	expandActions []bool
-	quits         int
+	chatItems   []chat.MessageItem
+	quitOpens   int
+	chatFocused bool
+	foldToggles int
+	foldsOpen   bool
+	noFolds     bool
+	quits       int
 	// notified are the desktop notifications a feature sent.
 	notified []notification.Notification
 	// mainArea is what MainArea reports; drillInsCleared counts
@@ -125,7 +125,14 @@ func (h *fakeHost) ToolItems(callID string) []chat.ToolMessageItem {
 
 func (h *fakeHost) ChatFocused() bool { return h.chatFocused }
 
-func (h *fakeHost) SetExpandActions(on bool) { h.expandActions = append(h.expandActions, on) }
+func (h *fakeHost) ToggleAllFolds() (open, ok bool) {
+	h.foldToggles++
+	if h.noFolds {
+		return false, false
+	}
+	h.foldsOpen = !h.foldsOpen
+	return h.foldsOpen, true
+}
 
 func (h *fakeHost) RemoveChatItem(id string) {
 	h.chatItems = slices.DeleteFunc(h.chatItems, func(item chat.MessageItem) bool { return item.ID() == id })

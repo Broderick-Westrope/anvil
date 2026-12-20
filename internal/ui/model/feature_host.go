@@ -80,10 +80,9 @@ type featureHost interface {
 	// ChatFocused reports whether the chat on screen, root or drill-in,
 	// has keyboard focus rather than the editor or the sidebar.
 	ChatFocused() bool
-	// SetExpandActions shows every turn expanded (true) or folds them, in
-	// the root chat and every drill-in, re-laying each out at once. It
-	// doesn't persist the setting.
-	SetExpandActions(on bool)
+	// ToggleAllFolds opens or closes every turn in the chat on screen, as
+	// Chat.ToggleAllFolds, re-laying it out at once. It persists nothing.
+	ToggleAllFolds() (open, ok bool)
 }
 
 // uiHost is UI as a featureHost.
@@ -188,12 +187,7 @@ func (h uiHost) Reloading() bool { return h.m.reloading }
 
 func (h uiHost) ChatFocused() bool { return h.m.focus == uiFocusMain }
 
-func (h uiHost) SetExpandActions(on bool) {
-	h.m.chat.SetExpandActions(on)
-	for _, entry := range h.m.drillStack {
-		entry.chat.SetExpandActions(on)
-	}
-}
+func (h uiHost) ToggleAllFolds() (open, ok bool) { return h.m.activeChat().ToggleAllFolds() }
 
 func (h uiHost) ComposerHasDraft() bool {
 	return strings.TrimSpace(h.m.textarea.Value()) != "" || h.m.attachments.HasContent()

@@ -91,9 +91,10 @@ type Chat struct {
 	items    []chat.MessageItem
 	idInxMap map[string]int // Map of message IDs to their indices in items
 
-	// fold is which turns are folded; expandActions turns folding off.
-	fold          turnFolds
-	expandActions bool
+	// fold is which turns are folded; startOpen is how a turn the reader
+	// hasn't set shows, from tui.expand_actions.
+	fold      turnFolds
+	startOpen bool
 
 	// frozenSpinners holds items whose spinner must stay still even though
 	// they report spinning. A session killed mid-turn leaves an assistant
@@ -173,7 +174,7 @@ func NewChat(com *common.Common) *Chat {
 		idInxMap:       make(map[string]int),
 		frozenSpinners: make(map[string]struct{}),
 		fold:           newTurnFolds(),
-		expandActions:  configExpandActions(com),
+		startOpen:      configExpandActions(com),
 	}
 	l := list.NewList()
 	l.SetGap(1)
@@ -429,6 +430,7 @@ func (m *Chat) SetMessages(msgs ...chat.MessageItem) {
 	m.idInxMap = make(map[string]int)
 	clear(m.frozenSpinners)
 	clear(m.fold.autoExpanded)
+	m.startOpen = configExpandActions(m.com)
 	m.items = slices.Clone(msgs)
 	m.reindexFrom(0)
 	m.list.SetItems()
@@ -773,6 +775,7 @@ func (m *Chat) ClearMessages() {
 	clear(m.frozenSpinners)
 	m.items = nil
 	m.fold = newTurnFolds()
+	m.startOpen = configExpandActions(m.com)
 	m.list.SetItems()
 	m.ClearMouse()
 }

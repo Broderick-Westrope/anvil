@@ -274,13 +274,10 @@ type Styles struct {
 		UserFocused      lipgloss.Style
 		AssistantBlurred lipgloss.Style
 		AssistantFocused lipgloss.Style
-		// AssistantFinalMarker colours the glyph on the first line of the
-		// message that ends a turn, so the answer is easy to find.
-		AssistantFinalMarker lipgloss.Style
-		NoContent            lipgloss.Style
-		ErrorTag             lipgloss.Style
-		ErrorTitle           lipgloss.Style
-		ErrorDetails         lipgloss.Style
+		NoContent        lipgloss.Style
+		ErrorTag         lipgloss.Style
+		ErrorTitle       lipgloss.Style
+		ErrorDetails     lipgloss.Style
 		// Workflow* style turns older workflow runs sent to a session.
 		WorkflowBlurred lipgloss.Style
 		WorkflowFocused lipgloss.Style
