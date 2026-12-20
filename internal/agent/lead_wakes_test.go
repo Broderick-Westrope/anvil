@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
@@ -503,4 +505,40 @@ func TestAWakeForAShellEventAloneLogsNoNotices(t *testing.T) {
 
 	require.NoError(t, wake(t, a, sess.ID))
 	require.NotContains(t, logs.String(), "Woke with notices")
+}
+
+// wakeNoticeText wakes a's session on one lead notice and returns the
+// notice the wake stored.
+func wakeNoticeText(t *testing.T, a *sessionAgent, env fakeEnv, store *jobevents.Store) string {
+	t.Helper()
+	sess, err := env.sessions.Create(t.Context(), "Session", t.TempDir())
+	require.NoError(t, err)
+	leadNotice(store, sess.ID, "lead-a")
+	require.NoError(t, wake(t, a, sess.ID))
+	msgs, err := env.messages.ListByType(t.Context(), sess.ID, message.MessageTypeJobEvent)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	return msgs[0].Content().Text
+}
+
+func TestAChiefWakeNoticeEndsWithItsWakeRule(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	store, _ := newJobEventsStore()
+	a := chiefWakeAgent(env, &dispatchModel{}, store)
+
+	text := wakeNoticeText(t, a, env, store)
+
+	require.True(t, strings.HasSuffix(text, jobevents.ChiefWakeClosing+"\n</system_reminder>"), text)
+}
+
+func TestOnlyTheChiefsWakeNoticeCarriesTheWakeRule(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	store, _ := newJobEventsStore()
+	a := chiefWakeAgent(env, &dispatchModel{}, store)
+	a.leadWakeBudget = false
+	a.shellWakes = func() bool { return true }
+
+	require.NotContains(t, wakeNoticeText(t, a, env, store), jobevents.ChiefWakeClosing)
 }

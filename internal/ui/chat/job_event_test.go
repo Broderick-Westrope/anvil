@@ -303,3 +303,14 @@ func TestACarriedNoticeShowsItsPreambleInFull(t *testing.T) {
 	out := strings.Join(strings.Fields(ansi.Strip(item.Render(60))), " ")
 	require.Contains(t, out, jobevents.CarriedPreamble)
 }
+
+func TestTheChiefsWakeRuleIsHiddenFromTheNotice(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+	text := "<system_reminder>\n" + jobevents.UpdatesTitle + "\n- update from lead-a\n" + jobevents.ChiefWakeClosing + "\n</system_reminder>"
+
+	out := ansi.Strip(renderJobNotice(&sty, text, 300, true, true))
+
+	require.Contains(t, out, "update from lead-a")
+	require.NotContains(t, out, "wake rule")
+}

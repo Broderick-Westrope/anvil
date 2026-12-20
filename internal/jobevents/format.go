@@ -25,6 +25,9 @@ const (
 	// CarriedPreamble opens a notice that brings a branch results it
 	// started but doesn't hold.
 	CarriedPreamble = "These results reached another branch of this conversation, or arrived while the user was on one; this branch started their jobs."
+	// ChiefWakeClosing ends a notice that wakes the chief, so its wake
+	// rule is in front of it at the point it decides whether to write.
+	ChiefWakeClosing = "No message from the user started this turn: it's a wake. Act with tools and end the turn with no text, unless he needs something his queue can't show him (your wake rule)."
 )
 
 // SubagentResultHeader is the first line of a background subagent's
@@ -105,6 +108,8 @@ type Notice struct {
 	Jobs    []string
 	// Remaining counts the notices left for a later step.
 	Remaining int
+	// Closing, when set, ends the notice.
+	Closing string
 }
 
 // Format renders the notice as one reminder for the model, results first,
@@ -141,6 +146,9 @@ func (n Notice) Format() string {
 		fmt.Fprintf(&b, "(+%d more pending; they arrive at the next step)\n", n.Remaining)
 	case n.Remaining > 0:
 		fmt.Fprintf(&b, "(+%d more pending; they arrive at the next step, or use job_list)\n", n.Remaining)
+	}
+	if n.Closing != "" {
+		b.WriteString(n.Closing + "\n")
 	}
 	b.WriteString("</system_reminder>")
 	return b.String()

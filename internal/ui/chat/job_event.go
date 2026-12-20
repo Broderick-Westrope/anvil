@@ -138,14 +138,14 @@ func subagentEndStates() string {
 	return strings.Join(states, "|")
 }
 
-// noticeBody returns the notice's lines without the reminder wrapper and
-// the section titles.
+// noticeBody returns the notice's lines without the reminder wrapper, the
+// section titles and the chief's wake reminder.
 func noticeBody(text string) []string {
 	var lines []string
 	for line := range strings.SplitSeq(strings.TrimSpace(text), "\n") {
 		switch strings.TrimSpace(line) {
 		case "<system_reminder>", "</system_reminder>", jobevents.JobsTitle, jobevents.ResultsTitle,
-			jobevents.QuestionsTitle, jobevents.UpdatesTitle, "":
+			jobevents.QuestionsTitle, jobevents.UpdatesTitle, jobevents.ChiefWakeClosing, "":
 			continue
 		}
 		lines = append(lines, line)
