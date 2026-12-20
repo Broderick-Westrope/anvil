@@ -93,7 +93,7 @@ The orchestrator (and every lead) delegates to agents with focused prompts and t
 
 ### A chat you can read
 
-Each finished turn folds its tool calls, agents and narration into one line under the reply, such as `▸ 14 tools · 2 agents · 3 hooks · 1m40s`, so the chat reads as a conversation. With the chat focused (`tab`), `space` opens a turn's actions and `A` shows every turn's actions at once.
+Each finished turn folds its tool calls, agents and narration into one line under the reply, such as `▸ 14 tools · 2 agents · 3 hooks · 1m40s`, so the chat reads as a conversation. With the chat focused (`tab`), `space` opens a turn's actions and `A` expands or folds every turn's actions at once.
 
 ### Permissions that don't nag
 
