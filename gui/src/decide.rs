@@ -4,17 +4,20 @@
 use rune::{Key, KeyEvent, TextEdit, Tx};
 use serde_json::{Value, json};
 
-use crate::actions::{Call, Hold, Ink};
+use crate::actions::{Call, Hold, Ink, SendKind};
 use crate::app::{Dock, Mode, State};
 use crate::model::{self, Target};
 
 impl State {
     /// Selects `target` with a fresh dock; selecting what is already selected keeps its dock.
+    /// The new selection's side effects wait for it to hold (see `focus::DWELL`).
     pub fn select(&mut self, target: Option<Target>) {
         if self.selected == target {
             return;
         }
         self.selected = target;
+        self.chosen_at = self.clock;
+        self.viewing.clear();
         self.dock = Dock::default();
     }
 
@@ -210,11 +213,12 @@ impl State {
     /// An answer: held, its row leaving the queue and the cursor landing on the next thing that
     /// needs Brodie.
     fn dispatch(&mut self, target: Target, method: &str, params: Value, parts: Vec<(String, Ink)>, tx: &mut Tx) {
-        self.hold_send(target, method, params, parts, true, None, tx);
+        self.hold_send(target, method, params, parts, true, SendKind::Answer, &[], tx);
     }
 
     /// Holds a send to the endpoint that holds `target`. When it `hides` its row the cursor lands
-    /// elsewhere; otherwise it stays on the row. `steer` is a steer's text, for its receipt.
+    /// elsewhere; otherwise it stays on the row. A lead send names the states it assumes in
+    /// `expect`, and is dropped when it comes due if the lead has moved on.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn hold_send(
         &mut self,
@@ -223,7 +227,8 @@ impl State {
         params: Value,
         parts: Vec<(String, Ink)>,
         hides: bool,
-        steer: Option<String>,
+        kind: SendKind,
+        expect: &'static [&'static str],
         tx: &mut Tx,
     ) {
         let Some(socket) = self.model.socket_for(&target) else {
@@ -237,7 +242,11 @@ impl State {
         dock.steer.focused = false;
         let call = Call { socket, method: method.into(), params };
         let handle = self.handle_of(&target);
-        self.actions.hold(Hold { target: target.clone(), handle, call, parts, dock, hides, steer }, tx.clock());
+        let state = match &target {
+            Target::Lead(id) => self.model.lead(id).map(|lead| lead.display_state.clone()),
+            _ => None,
+        };
+        self.actions.hold(Hold { target: target.clone(), handle, call, parts, dock, hides, kind, expect, state }, tx.clock());
         if hides {
             let after = model::queue(&self.model, &self.actions.hidden());
             self.select(model::land(&before, &after, &target));

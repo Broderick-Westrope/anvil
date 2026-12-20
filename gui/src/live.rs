@@ -3,11 +3,13 @@
 //! channel to the UI thread, which `AppSpec::poll` drains after the waker fires.
 
 use std::collections::BTreeMap;
+use std::net::Shutdown;
 use std::ops::ControlFlow;
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rune::Waker;
@@ -16,6 +18,7 @@ use crate::actions;
 use crate::api::Endpoint;
 use crate::discovery;
 use crate::model::Update;
+use crate::transcript;
 use crate::wire::{self, Client};
 
 const SCAN_EVERY: Duration = Duration::from_secs(1);
@@ -92,18 +95,68 @@ fn stream(id: String, client: Client, stop: Arc<AtomicBool>, updates: Sender<Upd
     });
 }
 
-/// Follows `scopes` on the endpoint at `socket` for the selected lead's sheet; news comes back
-/// as [`Update::Session`] for `lead`. Setting the returned flag stops it.
-pub fn follow_session(socket: &str, scopes: String, lead: String, updates: Sender<Update>, waker: Waker) -> Arc<AtomicBool> {
-    let stop = Arc::new(AtomicBool::new(false));
-    let client = Client::new(socket, actions::client_id()).with_scopes(scopes);
-    let flag = stop.clone();
-    let _ = std::thread::Builder::new().name("anvil-gui-session".into()).spawn(move || {
-        wire::follow(&client, &flag, &mut |msg| {
-            if !flag.load(Ordering::Relaxed) && updates.send(Update::Session { lead: lead.clone(), msg }).is_ok() {
-                waker();
+/// A followed session stream: stopping it sets its flag and shuts its connection down, so the
+/// thread ends at once rather than at the next event or heartbeat.
+pub struct Follow {
+    stop: Arc<AtomicBool>,
+    conn: Arc<Mutex<Option<UnixStream>>>,
+}
+
+impl Follow {
+    fn new() -> Follow {
+        Follow { stop: Arc::new(AtomicBool::new(false)), conn: Arc::new(Mutex::new(None)) }
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Ok(conn) = self.conn.lock()
+            && let Some(stream) = conn.as_ref()
+        {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+/// Where the selected lead's session stream comes from: a thread live, or a log tests read.
+pub enum Sessions {
+    Live { updates: Sender<Update>, waker: Waker },
+    Capture { opened: Vec<String>, closed: usize },
+}
+
+impl Sessions {
+    /// Follows `scopes` on the endpoint at `socket` from `since`, for `lead`. The thread filters
+    /// and decodes what it reads (see [`transcript::news`]) and sends only that, as
+    /// [`Update::Session`].
+    pub fn open(&mut self, socket: &str, scopes: String, lead: String, since: Option<String>) -> Follow {
+        let follow = Follow::new();
+        match self {
+            Sessions::Capture { opened, .. } => opened.push(lead),
+            Sessions::Live { updates, waker } => {
+                let mut client = Client::new(socket, actions::client_id()).with_scopes(scopes);
+                client.conn = Some(follow.conn.clone());
+                let (updates, waker, stop) = (updates.clone(), waker.clone(), follow.stop.clone());
+                let _ = std::thread::Builder::new().name("anvil-gui-session".into()).spawn(move || {
+                    let mut snapshots = 0;
+                    wire::follow_from(&client, &stop, since, &mut |msg| {
+                        if stop.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        if let Some(news) = transcript::news(&lead, msg, &mut snapshots)
+                            && updates.send(Update::Session { lead: lead.clone(), news }).is_ok()
+                        {
+                            waker();
+                        }
+                    });
+                });
             }
-        });
-    });
-    stop
+        }
+        follow
+    }
+
+    pub fn close(&mut self, follow: Follow) {
+        follow.stop();
+        if let Sessions::Capture { closed, .. } = self {
+            *closed += 1;
+        }
+    }
 }

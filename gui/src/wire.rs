@@ -8,6 +8,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
@@ -47,17 +48,19 @@ impl From<io::Error> for WireError {
 }
 
 /// One endpoint's socket, the client ID this GUI sends on every request, and the scopes its
-/// event stream follows (comma-separated; `global` unless set).
+/// event stream follows (comma-separated; `global` unless set). With `conn` set, each request
+/// leaves a handle to its connection there, so another thread can shut it down at once.
 #[derive(Clone, Debug)]
 pub struct Client {
     pub socket: PathBuf,
     pub client_id: String,
     pub scopes: String,
+    pub conn: Option<Arc<Mutex<Option<UnixStream>>>>,
 }
 
 impl Client {
     pub fn new(socket: impl Into<PathBuf>, client_id: impl Into<String>) -> Client {
-        Client { socket: socket.into(), client_id: client_id.into(), scopes: "global".into() }
+        Client { socket: socket.into(), client_id: client_id.into(), scopes: "global".into(), conn: None }
     }
 
     /// The same client, following `scopes` instead.
@@ -99,6 +102,11 @@ impl Client {
 
     fn request(&self, method: &str, path: &str, body: Option<&[u8]>, timeout: Duration) -> Result<(u16, Body), WireError> {
         let mut stream = UnixStream::connect(&self.socket)?;
+        if let Some(conn) = &self.conn
+            && let (Ok(mut held), Ok(handle)) = (conn.lock(), stream.try_clone())
+        {
+            *held = Some(handle);
+        }
         stream.set_read_timeout(Some(timeout))?;
         stream.set_write_timeout(Some(CALL_TIMEOUT))?;
         let mut head = format!(
@@ -335,7 +343,12 @@ pub enum StreamMsg {
 /// Keeps `client`'s event stream open until `stop` is set, passing every message to `sink`.
 /// After a drop it reconnects with backoff from 250ms to 5s, resuming from the last cursor.
 pub fn follow(client: &Client, stop: &AtomicBool, sink: &mut dyn FnMut(StreamMsg)) {
-    let mut cursor: Option<String> = None;
+    follow_from(client, stop, None, sink);
+}
+
+/// [`follow`], starting after `since` (a cursor such as `message.list`'s `seq`) when given.
+pub fn follow_from(client: &Client, stop: &AtomicBool, since: Option<String>, sink: &mut dyn FnMut(StreamMsg)) {
+    let mut cursor = since;
     let mut wait = FIRST_RETRY;
     while !stop.load(Ordering::Relaxed) {
         match client.info() {

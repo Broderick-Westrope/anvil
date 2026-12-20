@@ -84,10 +84,14 @@ fn lead_bar(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
     let out = row().child(el().grow(1.0));
     Some(match lead.display_state.as_str() {
         "error" => out
-            .child(button("dock-stop", "Stop", "x", Look::Danger, p, |s, tx| s.stop(tx)))
+            .child(if leads::CLOSE_FAILED {
+                button("dock-close", "Close", "x", Look::Danger, p, |s, tx| s.close_lead(tx))
+            } else {
+                button("dock-stop", "Stop", "x", Look::Danger, p, |s, tx| s.stop(tx))
+            })
             .child(button("dock-steer", "Steer", "a", Look::Plain, p, |s, _| s.open_steer()))
             .child(button("dock-retry", "Retry", "y", Look::Primary, p, |s, tx| s.retry(tx))),
-        "working" | "idle" => out.child(button("dock-stop", "Stop the lead", "x", Look::Danger, p, |s, tx| s.stop(tx))),
+        "working" => out.child(button("dock-stop", "Stop the lead", "x", Look::Danger, p, |s, tx| s.stop(tx))),
         "interrupted" => out.child(button("dock-resume", "Resume", "r", Look::Primary, p, |s, tx| s.resume(tx))),
         "done" if s.dock.mode == Mode::Feedback => out
             .child(button("dock-cancel", "Cancel", "esc", Look::Plain, p, |s, tx| s.back(tx)))

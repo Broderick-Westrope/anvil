@@ -4,9 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rune::{App, AppSpec, TextEdit, Titlebar, Tx, Waker};
@@ -14,7 +12,8 @@ use rune::{App, AppSpec, TextEdit, Titlebar, Tx, Waker};
 use crate::actions::{self, Actions, Outbox};
 use crate::discovery;
 use crate::fixture;
-use crate::live;
+use crate::focus;
+use crate::live::{self, Follow, Sessions};
 use crate::model::{self, Group, Model, Target, Update};
 use crate::theme;
 use crate::transcript::{Receipt, Transcript};
@@ -71,10 +70,13 @@ pub struct State {
     pub usage_asked: Option<f64>,
     /// The selected lead's session, while its sheet shows its specialists and trace.
     pub transcript: Option<Transcript>,
-    /// Stops the selected lead's session stream.
-    pub follower: Option<Arc<AtomicBool>>,
-    /// Where live threads send updates; none for a fixture.
-    pub live: Option<(Sender<Update>, Waker)>,
+    /// The selected lead's session stream, and where such streams come from.
+    pub follower: Option<Follow>,
+    pub sessions: Sessions,
+    /// When the selection last changed, on the window clock.
+    pub chosen_at: f64,
+    /// The window has focus.
+    pub focused: bool,
     /// Steers sent to running leads, newest last.
     pub receipts: Vec<Receipt>,
     /// Leads `lead.mark_viewed` was sent for while they show unseen.
@@ -98,7 +100,9 @@ impl State {
             usage_asked: None,
             transcript: None,
             follower: None,
-            live: None,
+            sessions: Sessions::Capture { opened: Vec::new(), closed: 0 },
+            chosen_at: 0.0,
+            focused: true,
             receipts: Vec::new(),
             viewing: BTreeSet::new(),
         }
@@ -122,23 +126,22 @@ impl State {
     pub fn drain(&mut self) -> bool {
         let Some(inbox) = &self.inbox else { return false };
         let updates: Vec<Update> = inbox.try_iter().collect();
-        let changed = !updates.is_empty();
+        let mut changed = false;
         for update in updates {
-            match update {
+            changed |= match update {
                 Update::Sent { id, result } => {
-                    if let Some((action, reply)) = self.actions.settle(id, result, self.clock, &self.model) {
+                    if let Some((action, reply)) = self.actions.settle(id, result, self.clock) {
                         self.sent(action, reply);
                     }
+                    true
                 }
-                Update::Messages { lead, messages } => self.messages_arrived(&lead, messages),
-                Update::Viewed { lead, ok } => {
-                    if !ok {
-                        self.viewing.remove(&lead);
-                    }
+                Update::Messages { lead, seq, messages } => self.messages_arrived(&lead, seq, messages),
+                Update::Session { lead, news } => self.session_news(&lead, news),
+                update => {
+                    self.model.apply(update);
+                    true
                 }
-                Update::Session { lead, msg } => self.session_news(&lead, &msg),
-                update => self.model.apply(update),
-            }
+            };
         }
         changed
     }
@@ -152,7 +155,7 @@ fn setup(s: &mut State, waker: Waker) {
     if let Some(dir) = s.data_dir.clone() {
         let (updates, inbox) = mpsc::channel();
         live::start(dir, updates.clone(), waker.clone());
-        s.live = Some((updates.clone(), waker.clone()));
+        s.sessions = Sessions::Live { updates: updates.clone(), waker: waker.clone() };
         s.actions.set_outbox(Outbox::Live { updates, waker });
         s.inbox = Some(inbox);
     }
@@ -173,6 +176,14 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     s.ensure_cursor();
     s.follow_selected();
     s.mark_viewed();
+    if !s.dwelt() {
+        tx.wake_at(s.chosen_at + focus::DWELL);
+    }
+    let (aged, unseen) = s.age_receipts();
+    if let Some(due) = unseen {
+        tx.wake_at(clock + ((due - s.wall()).max(0) as f64 / 1000.0));
+    }
+    changed |= aged;
     s.ask_usage(clock);
     let needing = model::needs_count(&s.last_groups);
     let title = if needing > 0 { format!("({needing}) {TITLE}") } else { TITLE.to_string() };
@@ -297,6 +308,7 @@ pub fn spec() -> AppSpec<State> {
 pub fn app() -> App<State> {
     App::new(spec())
         .titlebar(Titlebar::new(theme::TOP_BAR))
+        .on_focus(|s: &mut State, focused, _| s.focused = focused)
         .init(State::launch)
         .settle_ready(Duration::from_secs(10), |s: &State| s.data_dir.is_none() || s.model.settled())
 }

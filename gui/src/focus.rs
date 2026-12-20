@@ -1,25 +1,30 @@
-//! The selected lead's live side: following its session (and its chief's, for the lead's own
-//! call) while its sheet shows specialists and trace, steer receipts, and `lead.mark_viewed`.
-
-use std::sync::atomic::Ordering;
+//! The selected lead's live side: once a selection has held for [`DWELL`], read its messages
+//! and follow its session (and its chief's, for the lead's own call) while its sheet shows
+//! specialists and trace; steer receipts; and `lead.mark_viewed` while the window has focus.
 
 use serde_json::{Value, json};
 
-use crate::actions::{Action, Call, Read};
-use crate::api::{LeadMessageResult, Message};
+use crate::actions::{Action, Call, Read, SendKind};
+use crate::api::LeadMessageResult;
 use crate::app::{State, now_ms};
-use crate::live;
 use crate::model::Target;
-use crate::transcript::{self, Receipt, Transcript};
-use crate::wire::StreamMsg;
+use crate::transcript::{self, Receipt, SessionNews, SlimMessage, Transcript};
 
+/// How long a selection holds before it reads, follows or marks anything, seconds: moving
+/// through the queue with `j` touches nothing on the way.
+pub const DWELL: f64 = 0.4;
 /// Receipts kept, across leads.
 const RECEIPTS: usize = 16;
 
 impl State {
     /// The wall clock, Unix ms: the real one live, the fixture's otherwise.
-    fn wall(&self) -> i64 {
+    pub fn wall(&self) -> i64 {
         if self.data_dir.is_some() { now_ms() } else { self.now }
+    }
+
+    /// The selection has held long enough for side effects.
+    pub fn dwelt(&self) -> bool {
+        self.clock - self.chosen_at >= DWELL
     }
 
     /// The selected lead whose sheet shows its session: working, idle or stopped.
@@ -30,65 +35,114 @@ impl State {
             .then(|| (lead.session_id.clone(), lead.chief_session_id.clone()))
     }
 
-    /// Keeps exactly the selected lead's session followed: reads its messages and opens its
-    /// stream when the selection moves to it, and stops the stream when it moves away.
-    pub fn follow_selected(&mut self) {
-        let want = self.followed_lead();
-        if self.transcript.as_ref().map(|t| &t.lead) == want.as_ref().map(|(lead, _)| lead) {
-            return;
-        }
-        if let Some(stop) = self.follower.take() {
-            stop.store(true, Ordering::Relaxed);
+    fn unfollow(&mut self) {
+        if let Some(follow) = self.follower.take() {
+            self.sessions.close(follow);
         }
         self.transcript = None;
+    }
+
+    /// Keeps exactly the selected lead's session followed. Moving away lets it go at once;
+    /// arriving reads its messages once the selection has held, and the stream opens when they
+    /// come back (from their cursor). With no endpoint for the lead it tries again next poll.
+    pub fn follow_selected(&mut self) {
+        let want = self.followed_lead();
+        if self.transcript.as_ref().map(|t| &t.lead) != want.as_ref().map(|(lead, _)| lead) {
+            self.unfollow();
+        }
         let Some((lead, chief)) = want else { return };
-        let transcript = Transcript::new(&lead, &chief);
-        let target = Target::Lead(lead.clone());
-        if let Some(socket) = self.model.socket_for(&target) {
-            let call = Call { socket: socket.clone(), method: "message.list".into(), params: json!({"session_id": lead}) };
-            self.actions.read(call, Read::Messages(lead.clone()));
-            if let Some((updates, waker)) = &self.live {
-                self.follower = Some(live::follow_session(&socket, transcript.scopes(), lead.clone(), updates.clone(), waker.clone()));
-            }
-        }
-        self.transcript = Some(transcript);
-    }
-
-    pub fn messages_arrived(&mut self, lead: &str, messages: Vec<Message>) {
-        if let Some(t) = self.transcript.as_mut().filter(|t| t.lead == lead) {
-            t.set_messages(messages);
-        }
-    }
-
-    pub fn session_news(&mut self, lead: &str, msg: &StreamMsg) {
-        let Some(t) = self.transcript.as_mut().filter(|t| t.lead == lead) else { return };
-        if let Some(call) = t.apply(msg) {
-            transcript::deliver(&mut self.receipts, &call);
-        }
-    }
-
-    /// A held send went through: a steer the lead took gets a receipt; one its chief took instead
-    /// gets a toast.
-    pub fn sent(&mut self, action: Action, reply: Value) {
-        let (Some(text), Target::Lead(lead)) = (action.steer, &action.target) else { return };
-        let result: LeadMessageResult = serde_json::from_value(reply).unwrap_or_default();
-        if result.delivered == "chief" {
-            self.actions.say(format!("Sent to the chief about {}", action.handle), self.clock);
+        if self.transcript.is_some() || !self.dwelt() {
             return;
         }
-        self.receipts.push(Receipt { lead: lead.clone(), text, at: self.wall(), delivered: false });
-        let excess = self.receipts.len().saturating_sub(RECEIPTS);
-        self.receipts.drain(..excess);
-        if let Some(call) = self.transcript.as_ref().filter(|t| &t.lead == lead).and_then(|t| t.lead_call.clone()) {
+        let Some(socket) = self.model.socket_for(&Target::Lead(lead.clone())) else { return };
+        self.actions
+            .read(Call { socket, method: "message.list".into(), params: json!({"session_id": lead}) }, Read::Messages(lead.clone()));
+        self.transcript = Some(Transcript::new(&lead, &chief));
+    }
+
+    /// `message.list` came back: take its messages and, the first time, open the stream from its
+    /// cursor (or from now, when the read failed).
+    pub fn messages_arrived(&mut self, lead: &str, seq: Option<String>, messages: Option<Vec<SlimMessage>>) -> bool {
+        let Some(t) = self.transcript.as_mut().filter(|t| t.lead == lead) else { return false };
+        if let Some(messages) = messages {
+            t.set_messages(messages);
+        }
+        if self.follower.is_none() {
+            let scopes = t.scopes();
+            let socket = self.model.socket_for(&Target::Lead(lead.to_string()));
+            if let Some(socket) = socket {
+                self.follower = Some(self.sessions.open(&socket, scopes, lead.to_string(), seq));
+            }
+        }
+        true
+    }
+
+    /// News from the stream; true when the sheet shows something new.
+    pub fn session_news(&mut self, lead: &str, news: SessionNews) -> bool {
+        let Some(t) = self.transcript.as_mut().filter(|t| t.lead == lead) else { return false };
+        let applied = t.apply(news);
+        let mut visible = applied.visible;
+        if let Some(call) = applied.lead_call {
+            let before = self.receipts.clone();
             transcript::deliver(&mut self.receipts, &call);
+            visible |= before != self.receipts;
+        }
+        if applied.relist
+            && let Some(socket) = self.model.socket_for(&Target::Lead(lead.to_string()))
+        {
+            self.actions.read(
+                Call { socket, method: "message.list".into(), params: json!({"session_id": lead}) },
+                Read::Messages(lead.to_string()),
+            );
+        }
+        visible
+    }
+
+    /// A held send went through. A message its chief took instead of the lead says so; a steer
+    /// the lead took gets a receipt; a stop with nothing to cancel says so.
+    pub fn sent(&mut self, action: Action, reply: Value) {
+        let Target::Lead(lead) = &action.target else { return };
+        match &action.kind {
+            SendKind::Message | SendKind::Steer(_) => {
+                let result: LeadMessageResult = serde_json::from_value(reply).unwrap_or_default();
+                if result.delivered == "chief" {
+                    self.actions.say(format!("Sent to the chief about {}", action.handle), self.clock);
+                } else if let SendKind::Steer(text) = &action.kind {
+                    self.receipts.push(Receipt::queued(lead, text, self.wall()));
+                    let excess = self.receipts.len().saturating_sub(RECEIPTS);
+                    self.receipts.drain(..excess);
+                    if let Some(call) = self.transcript.as_ref().filter(|t| &t.lead == lead).and_then(|t| t.lead_call.clone()) {
+                        transcript::deliver(&mut self.receipts, &call);
+                    }
+                }
+            }
+            SendKind::Cancel => {
+                if reply.get("cancelled").and_then(Value::as_bool) == Some(false) {
+                    self.actions.say(format!("{} isn't running here", action.handle), self.clock);
+                }
+            }
+            SendKind::Answer | SendKind::Close => {}
         }
     }
 
-    /// Marks the selected lead viewed once while it shows unseen; the server's `lead.changed`
-    /// clears its dot.
+    /// Steers no copy of their call listed within a few seconds count as delivered while their
+    /// lead still works; returns whether any moved on, and when to look again (Unix ms).
+    pub fn age_receipts(&mut self) -> (bool, Option<i64>) {
+        let now = self.wall();
+        let model = &self.model;
+        let moved =
+            transcript::deliver_unseen(&mut self.receipts, now, |lead| model.lead(lead).is_some_and(|l| l.display_state == "working"));
+        (moved, transcript::next_unseen(&self.receipts))
+    }
+
+    /// Marks the selected lead viewed once while it shows unseen, after the selection has held
+    /// and while the window has focus. A failure isn't retried until the selection changes.
     pub fn mark_viewed(&mut self) {
         let model = &self.model;
         self.viewing.retain(|id| model.lead(id).is_some_and(|lead| lead.unseen));
+        if !self.focused || !self.dwelt() {
+            return;
+        }
         let Some(Target::Lead(id)) = &self.selected else { return };
         let Some(lead) = self.model.lead(id).filter(|lead| lead.unseen) else { return };
         if self.viewing.contains(id) {
@@ -97,7 +151,7 @@ impl State {
         let Some(socket) = self.model.socket_for(&Target::Lead(id.clone())) else { return };
         let call = Call { socket, method: "lead.mark_viewed".into(), params: json!({"session_id": lead.session_id}) };
         self.viewing.insert(id.clone());
-        self.actions.read(call, Read::MarkViewed(id.clone()));
+        self.actions.read(call, Read::MarkViewed);
     }
 
     /// The selected lead's steer receipts, newest last, at most four.

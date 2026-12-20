@@ -11,7 +11,7 @@ use crate::api::{Lead, LeadChange};
 use crate::app::{Mode, State};
 use crate::model::{self, ChangeLook};
 use crate::theme::{self, Palette, mono, sans, serif};
-use crate::transcript::{self, SpecState, TRACE_LEN};
+use crate::transcript::{self, ReceiptState, SpecState, TRACE_LEN};
 
 fn clock(ms: i64) -> String {
     let at = LocalTime::at(ms);
@@ -86,13 +86,12 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
         );
     }
     if let Some(t) = s.transcript.as_ref().filter(|t| t.lead == lead.session_id) {
-        let specialists = transcript::specialists(t);
-        if !specialists.is_empty() {
-            out = out.child(section("Specialists", p)).child(pills(s, &specialists, p));
+        if !t.specialists.is_empty() {
+            out = out.child(section("Specialists", p)).child(pills(s, &t.specialists, p));
         }
-        let (steps, total) = transcript::trace(t);
-        if total > 0 {
-            out = out.child(section_with("Trace", &format!("latest {} of {total}", steps.len().min(TRACE_LEN)), p)).child(trace(&steps, p));
+        if t.total > 0 {
+            let note = format!("latest {} of {}", t.trace.len().min(TRACE_LEN), t.total);
+            out = out.child(section_with("Trace", &note, p)).child(trace(&t.trace, p));
         }
     }
     let who = format!("@{}", lead.handle.trim_start_matches('@'));
@@ -102,7 +101,7 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
     if !receipts.is_empty() {
         let mut list = col().key("receipts").w_full().mt(16.0).gap(8.0);
         for receipt in receipts {
-            list = list.child(receipt_row(&receipt.text, receipt.delivered, p));
+            list = list.child(receipt_row(&receipt.text, receipt.state, p));
         }
         out = out.child(list);
     }
@@ -272,7 +271,7 @@ fn small(key: &str, label: &str, hint: &str, primary: bool, off: bool, p: &Palet
 }
 
 /// The mock's `.rcpt`: the steer's first line, then its steps.
-fn receipt_row(text_: &str, delivered: bool, p: &Palette) -> El {
+fn receipt_row(text_: &str, state: ReceiptState, p: &Palette) -> El {
     let first = text_.lines().next().unwrap_or_default();
     let line = format!("Steer {first}");
     let step = |label: &str, on: bool| {
@@ -295,13 +294,11 @@ fn receipt_row(text_: &str, delivered: bool, p: &Palette) -> El {
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(
-            row()
-                .gap(14.0)
-                .items_center()
-                .child(step("queued", true))
-                .child(step(if delivered { "delivered at next tool boundary" } else { "delivered" }, delivered)),
-        )
+        .child(row().gap(14.0).items_center().child(step("queued", true)).child(match state {
+            ReceiptState::Queued => step("delivered", false),
+            ReceiptState::Delivered => step("delivered at next tool boundary", true),
+            ReceiptState::Returned => step("returned to the chief", true),
+        }))
 }
 
 fn done(s: &State, lead: &Lead, p: &Palette) -> El {

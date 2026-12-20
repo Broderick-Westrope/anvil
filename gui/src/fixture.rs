@@ -7,7 +7,7 @@ use serde_json::json;
 
 use crate::api::Endpoint;
 use crate::model::{Model, Update};
-use crate::transcript::{Receipt, Transcript};
+use crate::transcript::{Receipt, ReceiptState, Transcript};
 use crate::wire::StreamMsg;
 
 /// The fixture's clock, Unix ms: 15:12 on 20 Dec 2026, UTC.
@@ -59,6 +59,7 @@ pub fn model() -> Model {
                 {
                     "session_id": "lead-vera", "chief_session_id": "chief-topics", "handle": "vera-lint",
                     "label": "Add lint rules for deploy-gate owners", "display_state": "done", "state_since": ago(14), "unseen": true,
+                    "result": "## Gate owners now lint\n\nAdded `gate-owner` as a **warning**, promoting to an error on 15 Jan.\n\n- 11 existing gates fail the rule today; none of them block\n- `Severity()` defaults to warning while a rule has an unpromoted rollout\n\nPR #412 is open and its checks pass.",
                     "created_at": ago(61), "cost": 2.41,
                     "changes": [{
                         "repo": "/Users/brodie/dev/agentic-pipeline", "worktree": "/Users/brodie/wt/vera-lint", "branch": "vera-lint-rules",
@@ -110,7 +111,7 @@ pub fn model() -> Model {
                     "session_id": "lead-decay", "chief_session_id": "chief-topics", "handle": "eucoin-decay",
                     "label": "Apply the daily eucoin decay", "display_state": "error", "state_since": ago(23), "created_at": ago(40),
                     "cost": 0.87,
-                    "result": "go test ./bank/decay/... failed to build\n# eucoin/bank/decay\ndecay/apply.go:41:2: undefined: ledger.Snapshot\ndecay/apply.go:58:9: cannot use rate (variable of type float32) as float64 value in argument to ledger.Scale"
+                    "result": "go test ./bank/decay/... failed to build\n\n$ go test ./bank/decay/...\n# eucoin/bank/decay\ndecay/apply.go:41:2: undefined: ledger.Snapshot\ndecay/apply.go:58:9: cannot use rate (variable of type float32) as float64 value in argument to ledger.Scale\nFAIL\teucoin/bank/decay [build failed]\nexit status 1"
                 },
                 {
                     "session_id": "lead-triage", "chief_session_id": "chief-topics", "handle": "triage-intake",
@@ -191,7 +192,7 @@ pub fn gate_messages() -> serde_json::Value {
 pub fn gate_transcript() -> Transcript {
     let mut t = Transcript::new("lead-gate", "chief-topics");
     let list: crate::api::Messages = serde_json::from_value(gate_messages()).expect("fixture messages");
-    t.set_messages(list.messages);
+    t.set_messages(list.messages.iter().map(crate::transcript::slim).collect());
     let calls = StreamMsg::Snapshot(
         serde_json::from_value(json!({"seq": "e1.41", "scopes": {
             "session:lead-gate": {"subagent_calls": [
@@ -204,14 +205,21 @@ pub fn gate_transcript() -> Transcript {
         }}))
         .expect("fixture calls"),
     );
-    t.apply(&calls);
+    let mut snapshots = 0;
+    if let Some(news) = crate::transcript::news("lead-gate", calls, &mut snapshots) {
+        t.apply(news);
+    }
     t
 }
 
 /// Steers sent to `lead-gate`: one delivered, one still waiting for its next tool boundary.
 pub fn gate_receipts() -> Vec<Receipt> {
     vec![
-        Receipt { lead: "lead-gate".into(), text: "Read CODEOWNERS before the wiki".into(), at: NOW - 20 * MIN, delivered: true },
-        Receipt { lead: "lead-gate".into(), text: "Skip the vendored gates".into(), at: NOW - MIN, delivered: false },
+        Receipt {
+            state: ReceiptState::Delivered,
+            seen: true,
+            ..Receipt::queued("lead-gate", "Read CODEOWNERS before the wiki", NOW - 20 * MIN)
+        },
+        Receipt { seen: true, ..Receipt::queued("lead-gate", "Skip the vendored gates", NOW - MIN) },
     ]
 }
