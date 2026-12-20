@@ -279,7 +279,11 @@ func (r *recorder) recordPrompt(typ string, req api.PermissionRequest) {
 	if typ == api.EventPermissionRequested {
 		class = api.ClassOrdered
 	}
-	r.record(typ, class, api.ScopeGlobal, "permission:"+req.ID, req)
+	r.record(typ, class, api.ScopeGlobal, promptKey(req.ID), req)
+}
+
+func promptKey(id string) string {
+	return "permission:" + id
 }
 
 func (r *recorder) permissionNotification(ev pubsub.Event[permission.PermissionNotification]) {
@@ -309,7 +313,7 @@ func (r *recorder) permissionNotification(ev pubsub.Event[permission.PermissionN
 	}
 	key := ""
 	if n.RequestID != "" {
-		key = "permission:" + n.RequestID
+		key = promptKey(n.RequestID)
 	}
 	r.record(api.EventPermissionResolved, api.ClassOrdered, api.ScopeGlobal, key, resolved)
 	r.promptsChanged()
