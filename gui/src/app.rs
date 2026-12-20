@@ -458,6 +458,45 @@ mod tests {
     }
 
     #[test]
+    fn the_toast_fits_its_message() {
+        let mut rt = runtime(Some(Target::Question(41)));
+        rt.click("dock-accept");
+        rt.frame(1.0 / 60.0);
+        let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).expect(key);
+        let toast = rect("toast");
+        assert!(toast[2] > 400.0, "toast squeezed to {}", toast[2]);
+        let message = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.text.as_deref() == Some("Sent to @pipeline-retry · held 5s before the lead reads it"))
+            .expect("message");
+        let undo = rect("toast-undo");
+        assert!(message.rect[0] + message.rect[2] <= undo[0], "the message runs into Undo");
+        assert!(message.rect[2] > 300.0, "message cut to {}", message.rect[2]);
+    }
+
+    #[test]
+    fn a_lead_with_no_cost_shows_none() {
+        let mut rt = runtime(Some(Target::Lead("lead-docs".into())));
+        assert!(rt.find("focus-lead").is_some());
+        assert!(!texts(&rt).iter().any(|t| (t.starts_with('$') && !t.ends_with("today")) || t.starts_with("Cost")), "{:?}", texts(&rt));
+        let (updates, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        let free = crate::api::Event {
+            kind: "lead.changed".into(),
+            key: "lead:lead-sse".into(),
+            data: json!({"session_id": "lead-sse", "handle": "anvil-serve-sse", "display_state": "done", "cost": 0.001}),
+            ..Default::default()
+        };
+        updates.send(Update::Stream("chief".into(), crate::wire::StreamMsg::Event(free))).unwrap();
+        rt.frame(1.0 / 60.0);
+        rt.click("row-lead-lead-sse");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("focus-lead").is_some());
+        assert!(!texts(&rt).iter().any(|t| t.starts_with("Cost")), "{:?}", texts(&rt));
+    }
+
+    #[test]
     fn a_done_lead_shows_its_changes_and_cost() {
         let mut rt = runtime(None);
         rt.click("row-lead-lead-vera");

@@ -35,8 +35,9 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
     }
     let toasts = s.actions.toasts();
     if !toasts.is_empty() {
-        let stack = col().pin(Some(0.0), Some(60.0), Some(0.0), None).items_center().gap(8.0).px(24.0);
-        pane = pane.child(stack.children(toasts.iter().map(|toast| dock::toast(toast, s.clock, p))));
+        let stack = col().pin(Some(0.0), Some(60.0), Some(0.0), None).gap(8.0).px(24.0);
+        let line = |toast: &crate::actions::Toast| row().w_full().justify_center().child(dock::toast(toast, s.clock, p));
+        pane = pane.child(stack.children(toasts.iter().map(line)));
     }
     pane
 }
@@ -65,7 +66,7 @@ fn kind_line(glyph: &'static Icon, word: &str, cost: f64, p: &Palette) -> El {
         .pb(20.0)
         .child(icon(glyph, 16.0).color(p.ink2))
         .child(text(word.to_string()).font(sans(13.0, 600.0)).color(p.ink2));
-    if cost > 0.0 {
+    if shows_cost(cost) {
         let amount = format!("{cost:.2}");
         let line_text = format!("${amount}");
         line = line
@@ -73,6 +74,11 @@ fn kind_line(glyph: &'static Icon, word: &str, cost: f64, p: &Palette) -> El {
             .child(rich(line_text.clone(), vec![Span::new(1, line_text.len()).color(p.ink).bold()]).font(sans(13.0, 400.0)).color(p.ink3));
     }
     line
+}
+
+/// A cost worth showing: one that doesn't round to `$0.00`.
+fn shows_cost(cost: f64) -> bool {
+    cost >= 0.005
 }
 
 fn title(content: String, p: &Palette) -> El {
@@ -205,7 +211,9 @@ fn lead_view(lead: &Lead, p: &Palette) -> El {
     let cost = if done { 0.0 } else { lead.cost };
     let mut out = col().key("focus-lead").w_full().child(kind_line(glyph, word, cost, p)).child(title(model::label(lead), p));
     if done {
-        out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
+        if shows_cost(lead.cost) {
+            out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
+        }
         if !lead.changes.is_empty() {
             out = out.child(changes(&lead.changes, p));
         }
