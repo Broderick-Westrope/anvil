@@ -1159,6 +1159,7 @@ func TestARecoveredQuestionIsMarkedHeldSoItNeedsTheUser(t *testing.T) {
 	f.c.AdoptBackgroundCalls(t.Context())
 
 	require.NotZero(t, f.question(t, q.ID).WakeHeldAt, "the chief won't be woken for it")
+	require.Equal(t, session.WakeHeldRestart, f.question(t, q.ID).WakeHeldReason)
 	require.Equal(t, q.ID, nextEvent(t, events).Payload.QuestionID)
 }
 

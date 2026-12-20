@@ -631,8 +631,11 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 	})
 	if err != nil {
 		unlock()
-		if errors.Is(err, ErrWakeNotAllowed) {
-			a.holdQuestionWakes(ctx, call.SessionID, heldReason(err))
+		// The waker records a draft's holds itself (HoldWake), so only
+		// admission's refusals are recorded here.
+		var refusal wakeRefusal
+		if errors.As(err, &refusal) {
+			a.holdQuestionWakes(ctx, call.SessionID, refusal.reason)
 		}
 		return nil, err
 	}
@@ -724,16 +727,6 @@ type wakeRefusal struct{ reason session.WakeHeldReason }
 func (wakeRefusal) Error() string { return ErrWakeNotAllowed.Error() }
 func (wakeRefusal) Unwrap() error { return ErrWakeNotAllowed }
 
-// heldReason is why err, an ErrWakeNotAllowed, held a wake: admitWake's
-// reason, or else a client's draft, the one thing the eligibility check
-// refuses for while the chief's session is open.
-func heldReason(err error) session.WakeHeldReason {
-	var refusal wakeRefusal
-	if errors.As(err, &refusal) {
-		return refusal.reason
-	}
-	return session.WakeHeldDraft
-}
 
 func (a *sessionAgent) wakeAllowedLocked(sessionID string, plan wakePlan) bool {
 	if a.leadWakeBudget && a.admission.pausedLocked(sessionID) {

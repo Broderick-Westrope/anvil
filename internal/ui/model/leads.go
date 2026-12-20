@@ -606,7 +606,18 @@ func heldNote(q session.LeadQuestion) string {
 	if q.NotifiedAt != 0 || q.WakeHeldReason == session.WakeHeldNone {
 		return ""
 	}
-	return "held: " + string(q.WakeHeldReason)
+	return "held: " + heldWording(q.WakeHeldReason)
+}
+
+// heldWording words why a wake was held for the user.
+func heldWording(reason session.WakeHeldReason) string {
+	switch reason {
+	case session.WakeHeldBudget:
+		return "wake budget"
+	case session.WakeHeldPaused:
+		return "paused queue"
+	}
+	return string(reason)
 }
 
 func leadAge(d time.Duration) string {

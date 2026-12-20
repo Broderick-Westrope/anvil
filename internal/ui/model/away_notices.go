@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
 	"github.com/Broderick-Westrope/anvil/internal/ui/notification"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
@@ -91,7 +92,7 @@ func (f *awayNotices) handle(n notify.Notification) tea.Cmd {
 		// desktop notification is for someone away from it.
 		return f.host.Notify(notification.Notification{
 			Title:   "Anvil needs you",
-			Message: "A lead's question is waiting" + inSession(n.SessionTitle) + ": the chief's wake was held (" + n.Detail + ").",
+			Message: "A lead's question is waiting" + inSession(n.SessionTitle) + ": the chief's wake was held (" + heldWording(session.WakeHeldReason(n.Detail)) + ").",
 		})
 	case notify.TypeNetworkStuck:
 		subject := "A session"

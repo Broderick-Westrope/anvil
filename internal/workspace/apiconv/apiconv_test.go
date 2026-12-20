@@ -409,7 +409,7 @@ func TestAQuestionCarriesWhyItsWakeWasHeld(t *testing.T) {
 	wire := apiconv.Question(q)
 
 	require.Equal(t, int64(200), wire.WakeHeldAt)
-	require.Equal(t, "wake budget", wire.WakeHeldReason)
+	require.Equal(t, "budget", wire.WakeHeldReason)
 	require.Equal(t, q, apiconv.FromQuestion(wire), "a client sees the held question as the chief's process does")
 
 	q.NotifiedAt = 250

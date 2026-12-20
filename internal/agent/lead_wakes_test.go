@@ -338,49 +338,146 @@ func TestAQuestionWakesTheChiefPastAnEsc(t *testing.T) {
 	require.NotZero(t, f.question(t, id).NotifiedAt)
 }
 
-// Not parallel: it captures the default logger.
-func TestALeadAskingInALoopIsHeldWithItsReasonShown(t *testing.T) {
-	logs := captureLogs(t)
-	f := newLeadQuestionFixture(t)
-	model := &dispatchModel{}
-	a := chiefWakeAgent(f.env, model, f.store)
+// heldNotices subscribes a to a broker and returns its notifications.
+func heldNotices(t *testing.T, a *sessionAgent) <-chan pubsub.Event[notify.Notification] {
+	t.Helper()
 	broker := pubsub.NewBroker[notify.Notification]()
 	t.Cleanup(broker.Shutdown)
-	notices := broker.Subscribe(t.Context())
 	a.notify = broker
-	var changed atomic.Int32
-	a.onQuestionsChanged = func(context.Context, []int64) { changed.Add(1) }
+	return broker.Subscribe(t.Context())
+}
 
-	for i := range maxLeadQuestionWakes {
+// askAndWake asks n questions from f's lead, waking a after each.
+func askAndWake(t *testing.T, f *leadQuestionFixture, a *sessionAgent, n int) {
+	t.Helper()
+	for i := range n {
 		f.ask(t, fmt.Sprintf("Again %d?", i+1))
 		require.NoError(t, wake(t, a, f.chief.ID), "question %d", i+1)
 	}
-	require.Contains(t, logs.String(), "Woke with notices", "a wake is logged")
-	changedBefore := changed.Load()
+}
+
+// Not parallel: it captures the default logger.
+func TestAWakeLogsWhatWokeIt(t *testing.T) {
+	logs := captureLogs(t)
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	a := chiefWakeAgent(env, &dispatchModel{}, store)
+
+	leadNotice(store, sess.ID, "lead-a")
+	leadNotice(store, sess.ID, "lead-a")
+	leadNotice(store, sess.ID, "lead-b")
+	require.NoError(t, wake(t, a, sess.ID))
+
+	require.Contains(t, logs.String(), "msg=\"Woke with notices\" session_id="+sess.ID+" waking=3 from=\"[lead-a lead-b]\"")
+}
+
+func TestALeadAskingInALoopIsHeldPastItsQuestionBudget(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	a := chiefWakeAgent(f.env, &dispatchModel{}, f.store)
+	var changed atomic.Int32
+	a.onQuestionsChanged = func(context.Context, []int64) { changed.Add(1) }
+	askAndWake(t, f, a, maxLeadQuestionWakes)
+	before := changed.Load()
+
 	id := f.ask(t, "Again?")
 	require.ErrorIs(t, wake(t, a, f.chief.ID), ErrWakeNotAllowed, "a lead re-asking in a loop is stopped")
 
 	q := f.question(t, id)
 	require.NotZero(t, q.WakeHeldAt)
 	require.Equal(t, session.WakeHeldBudget, q.WakeHeldReason)
-	require.Greater(t, changed.Load(), changedBefore, "clients hear the held question")
-	require.Contains(t, logs.String(), "Wake refused with a lead's notice waiting")
+	require.Zero(t, q.NotifiedAt)
+	require.Equal(t, before+1, changed.Load(), "clients hear the held question")
+}
 
+func TestAllLeadsQuestionsAreBoundedTogether(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	a := chiefWakeAgent(f.env, &dispatchModel{}, f.store)
+	a.leadWakes.Set(f.chief.ID, map[string]leadWakeCount{"lead-x": {questions: maxChiefQuestionWakes - 1}})
+
+	f.ask(t, "One more?")
+	require.NoError(t, wake(t, a, f.chief.ID), "under the session's question bound")
+	id := f.ask(t, "And another?")
+	require.ErrorIs(t, wake(t, a, f.chief.ID), ErrWakeNotAllowed, "a chief starting a lead per question is stopped")
+	require.Equal(t, session.WakeHeldBudget, f.question(t, id).WakeHeldReason)
+}
+
+// Not parallel: it captures the default logger.
+func TestAHeldWakeNotifiesOnceWhileHeldQuestionsWait(t *testing.T) {
+	logs := captureLogs(t)
+	f := newLeadQuestionFixture(t)
+	a := chiefWakeAgent(f.env, &dispatchModel{}, f.store)
+	notices := heldNotices(t, a)
+	askAndWake(t, f, a, maxLeadQuestionWakes)
+
+	f.ask(t, "Again?")
+	require.ErrorIs(t, wake(t, a, f.chief.ID), ErrWakeNotAllowed)
 	select {
 	case ev := <-notices:
 		require.Equal(t, notify.Notification{
 			SessionID: f.chief.ID, SessionTitle: "Chief", Type: notify.TypeWakeHeld, Detail: string(session.WakeHeldBudget),
 		}, ev.Payload)
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("no notification for the held wake")
 	}
 
+	second := f.ask(t, "And again?")
 	require.ErrorIs(t, wake(t, a, f.chief.ID), ErrWakeNotAllowed)
+	require.Equal(t, session.WakeHeldBudget, f.question(t, second).WakeHeldReason, "the second question is held too")
+	require.NotContains(t, logs.String(), "Failed to record a held wake")
 	select {
 	case ev := <-notices:
-		t.Fatalf("a hold for the same reason notified again: %+v", ev.Payload)
-	case <-time.After(50 * time.Millisecond):
+		t.Fatalf("a second held question notified again: %+v", ev.Payload)
+	default:
 	}
+}
+
+func TestADraftHoldDoesntNotify(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	broker := pubsub.NewBroker[notify.Notification]()
+	t.Cleanup(broker.Shutdown)
+	notices := broker.Subscribe(t.Context())
+	f.c.notify = broker
+	id := f.ask(t, "Which branch?")
+
+	f.c.HoldWake(t.Context(), f.chief.ID)
+
+	require.Equal(t, session.WakeHeldDraft, f.question(t, id).WakeHeldReason)
+	select {
+	case ev := <-notices:
+		t.Fatalf("a draft hold notified: %+v", ev.Payload)
+	default:
+	}
+}
+
+func TestAWakeTheEligibilityCheckRefusesRecordsNoHold(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	id := f.ask(t, "Which branch?")
+	a := chiefWakeAgent(f.env, &dispatchModel{}, f.store)
+
+	_, err := a.RunWake(dispatchCtx(t), SessionAgentCall{SessionID: f.chief.ID, NonInteractive: true}, func() bool { return false })
+
+	require.ErrorIs(t, err, ErrWakeNotAllowed)
+	require.Zero(t, f.question(t, id).WakeHeldAt, "the waker records a draft's hold itself")
+}
+
+func TestAWakeWithAQuestionAndAResultChargesBoth(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	a := chiefWakeAgent(f.env, &dispatchModel{}, f.store)
+	f.ask(t, "One?")
+	f.ask(t, "Two?")
+	leadNotice(f.store, f.chief.ID, f.leadID)
+
+	require.NoError(t, wake(t, a, f.chief.ID))
+
+	counts, _ := a.leadWakes.Get(f.chief.ID)
+	require.Equal(t, map[string]leadWakeCount{f.leadID: {results: 1, questions: 1}}, counts, "each kind charges once per wake")
 }
 
 func TestTheWakeBudgetsAreSizedForRunawayLoopsOnly(t *testing.T) {
@@ -388,4 +485,5 @@ func TestTheWakeBudgetsAreSizedForRunawayLoopsOnly(t *testing.T) {
 	require.Equal(t, 20, maxLeadWakes)
 	require.Equal(t, 60, maxChiefWakes)
 	require.Equal(t, 30, maxLeadQuestionWakes)
+	require.Equal(t, 100, maxChiefQuestionWakes)
 }

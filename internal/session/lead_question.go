@@ -30,16 +30,16 @@ func (s QuestionState) Valid() bool {
 }
 
 // WakeHeldReason is why a wake of the chief was held with a question
-// pending, as the question shows it.
+// pending. Its values are identifiers; clients word them.
 type WakeHeldReason string
 
 const (
 	WakeHeldNone WakeHeldReason = ""
 	// WakeHeldBudget is a lead past its question budget, which only a lead
 	// asking in a loop reaches.
-	WakeHeldBudget WakeHeldReason = "wake budget"
+	WakeHeldBudget WakeHeldReason = "budget"
 	// WakeHeldPaused is the chief's prompt queue being paused.
-	WakeHeldPaused WakeHeldReason = "paused queue"
+	WakeHeldPaused WakeHeldReason = "paused"
 	// WakeHeldDraft is a client composing a draft or navigating branches in
 	// the chief session.
 	WakeHeldDraft WakeHeldReason = "draft"

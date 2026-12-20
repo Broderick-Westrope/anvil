@@ -29,10 +29,12 @@ const (
 	// many turns. Question wakes don't count.
 	maxChiefWakes = 60
 	// maxLeadQuestionWakes bounds how often one lead's questions wake an
-	// idle chief. A question means the lead is blocked, so questions get
-	// past the result budgets above; this only stops a lead re-asking in a
-	// loop.
-	maxLeadQuestionWakes = 30
+	// idle chief, and maxChiefQuestionWakes all leads' questions. A
+	// question means its lead is blocked, so questions get past the result
+	// budgets above; these only stop a lead re-asking in a loop, or a chief
+	// that starts a new lead from each question's wake.
+	maxLeadQuestionWakes  = 30
+	maxChiefQuestionWakes = 100
 )
 
 // leadWakeCount is how often one lead's notices woke the chief since its
@@ -50,10 +52,14 @@ func (a *sessionAgent) leadWakesLeft(sessionID string, deliverable jobevents.Del
 		return false, false
 	}
 	counts, _ := a.leadWakes.Get(sessionID)
+	asked := 0
+	for _, count := range counts {
+		asked += count.questions
+	}
 	for _, r := range a.jobEvents.WakingResults(sessionID, deliverable) {
 		count := counts[r.Source]
 		if r.Kind == jobevents.ResultQuestion {
-			question = question || count.questions < maxLeadQuestionWakes
+			question = question || (count.questions < maxLeadQuestionWakes && asked < maxChiefQuestionWakes)
 		} else {
 			result = result || count.results < maxLeadWakes
 		}
@@ -94,29 +100,23 @@ func (a *sessionAgent) chargeLeadWakes(sessionID string, woke []jobevents.ChildR
 	a.leadWakes.Set(sessionID, counts)
 }
 
-// logWake records at INFO what a wake that delivered notices brought, so
-// the log shows every wake beside the refusals.
+// logWake records at INFO the waking notices a wake delivered, so the log
+// shows every wake beside the refusals.
 func logWake(sessionID string, woke []jobevents.ChildResult) {
-	var questions, results int
-	var leads []string
+	var from []string
 	for _, r := range woke {
-		if r.Kind == jobevents.ResultQuestion {
-			questions++
-		} else {
-			results++
-		}
-		if !slices.Contains(leads, r.Source) {
-			leads = append(leads, r.Source)
+		if !slices.Contains(from, r.Source) {
+			from = append(from, r.Source)
 		}
 	}
-	slog.Info("Woke with notices", "session_id", sessionID, "questions", questions, "results", results, "from", leads)
+	slog.Info("Woke with notices", "session_id", sessionID, "waking", len(woke), "from", from)
 }
 
 // holdQuestionWakes records on each question pending for the chief in
 // sessionID that a wake was refused for reason.
 func (a *sessionAgent) holdQuestionWakes(ctx context.Context, sessionID string, reason session.WakeHeldReason) {
 	if a.leadWakeBudget {
-		holdQuestionWakes(ctx, questionHolds{a.sessions, a.jobEvents, a.notify, a.onQuestionsChanged}, sessionID, reason)
+		holdQuestionWakes(ctx, questionHolds{sessions: a.sessions, events: a.jobEvents, notify: a.notify, onChanged: a.onQuestionsChanged}, sessionID, reason)
 	}
 }
 
@@ -147,9 +147,11 @@ func holdQuestionWakes(ctx context.Context, h questionHolds, sessionID string, r
 }
 
 // recordHeldQuestions records that the questions ids, pending for the
-// chief in sessionID, had a wake held for reason. For questions newly
-// held, or held for a new reason, it tells h.onChanged and notifies the
-// user, since nothing else tells him while he's away.
+// chief in sessionID, had a wake held for reason, and tells h.onChanged of
+// the questions newly held or held for a new reason. A hold that lasts
+// until the user acts notifies him, since nothing else tells him while
+// he's away, but only once while held questions wait: a draft hold ends
+// on its own, and a lead asking in a loop shouldn't notify per question.
 func recordHeldQuestions(ctx context.Context, h questionHolds, sessionID string, ids []int64, reason session.WakeHeldReason) {
 	if len(ids) == 0 {
 		return
@@ -166,6 +168,9 @@ func recordHeldQuestions(ctx context.Context, h questionHolds, sessionID string,
 	if h.onChanged != nil {
 		h.onChanged(ctx, changed)
 	}
+	if reason == session.WakeHeldDraft || alreadyHeld(ctx, h.sessions, sessionID, changed) {
+		return
+	}
 	var title string
 	if sess, err := h.sessions.Get(ctx, sessionID); err == nil {
 		title = sess.Title
@@ -173,6 +178,23 @@ func recordHeldQuestions(ctx context.Context, h questionHolds, sessionID string,
 	publishSure(ctx, h.notify, notify.Notification{
 		SessionID: sessionID, SessionTitle: title, Type: notify.TypeWakeHeld, Detail: string(reason),
 	})
+}
+
+// alreadyHeld reports whether a question of chiefID other than changed
+// still waits undelivered after a lasting hold, so the user was already
+// told. An error counts as told, to err on the quiet side.
+func alreadyHeld(ctx context.Context, sessions session.Service, chiefID string, changed []int64) bool {
+	waiting, err := sessions.ListUndeliveredQuestions(ctx, chiefID)
+	if err != nil {
+		slog.Warn("Failed to list held lead questions", "session_id", chiefID, "error", err)
+		return true
+	}
+	for _, q := range waiting {
+		if !slices.Contains(changed, q.ID) && q.WakeHeldReason != session.WakeHeldNone && q.WakeHeldReason != session.WakeHeldDraft {
+			return true
+		}
+	}
+	return false
 }
 
 // HoldWake implements Coordinator for a wake a client's draft held. Only
@@ -185,5 +207,5 @@ func (c *coordinator) HoldWake(ctx context.Context, sessionID string) {
 }
 
 func (c *coordinator) questionHolds() questionHolds {
-	return questionHolds{c.sessions, c.jobEvents, c.notify, c.publishQuestions}
+	return questionHolds{sessions: c.sessions, events: c.jobEvents, notify: c.notify, onChanged: c.publishQuestions}
 }

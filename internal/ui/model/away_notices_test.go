@@ -72,7 +72,7 @@ func TestAHeldWakeRaisesADesktopNotificationSayingWhy(t *testing.T) {
 	host := &fakeHost{}
 	f := newAwayNotices(host)
 
-	observe(t, f, event(notify.Notification{SessionID: "s", SessionTitle: "Chief", Type: notify.TypeWakeHeld, Detail: "wake budget"}))
+	observe(t, f, event(notify.Notification{SessionID: "s", SessionTitle: "Chief", Type: notify.TypeWakeHeld, Detail: "budget"}))
 
 	require.Equal(t, []notification.Notification{{
 		Title:   "Anvil needs you",

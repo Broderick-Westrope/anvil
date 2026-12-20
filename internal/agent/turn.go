@@ -242,7 +242,9 @@ func (t *turn) start(ctx context.Context, msgs []message.Message) ([]message.Mes
 	if call.wake {
 		noticeMsg, woke, err := a.deliverNotices(ctx, call.SessionID, t.leaf)
 		if noticeMsg != nil {
-			logWake(call.SessionID, woke)
+			if len(woke) > 0 {
+				logWake(call.SessionID, woke)
+			}
 			a.chargeLeadWakes(call.SessionID, woke)
 		}
 		if noticeMsg == nil {

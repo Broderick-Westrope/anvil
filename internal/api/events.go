@@ -121,8 +121,8 @@ type Question struct {
 	LeadTitle    string `json:"lead_title,omitempty"`
 	// NotifiedAt is when the question reached the chief, and WakeHeldAt
 	// when a wake of the chief was first held with it pending, for the
-	// reason WakeHeldReason (wake budget, paused queue, draft or restart;
-	// the latest hold's). A question held and not yet notified waits on the
+	// reason WakeHeldReason (budget, paused, draft or restart; the latest
+	// hold's). A question held and not yet notified waits on the
 	// user while the chief is idle.
 	NotifiedAt     int64  `json:"notified_at,omitempty"`
 	WakeHeldAt     int64  `json:"wake_held_at,omitempty"`
