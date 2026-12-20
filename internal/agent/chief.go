@@ -98,7 +98,7 @@ func (c *coordinator) leadOnChiefModel(lead config.Agent) bool {
 }
 
 // roleSection is the prompt section agentName's role adds at depth, or ""
-// when it adds none. The chief's and a lead's list cmds.
+// when it adds none.
 func (c *coordinator) roleSection(agentName string, depth int, cmds []commands.CustomCommand) string {
 	switch {
 	case c.isChief(agentName, depth):

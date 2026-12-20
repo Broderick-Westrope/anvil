@@ -187,10 +187,7 @@ func (c *coordinator) loadChiefCommands(plugins []*plugin.Plugin) []commands.Cus
 
 // availableCommandsBlock lists, sorted by name, the commands in cmds the
 // chief can start a lead on, or is "" when there are none. Commands the
-// chief follows itself are left out with those it can't start. forLeads
-// lists them for leads, which read commands by path: each line gains its
-// COMMAND.md, and interactive commands are left out, since only a lead
-// started on one has its questions marked for the user.
+// chief follows itself are left out with those it can't start.
 func availableCommandsBlock(cmds []commands.CustomCommand, forLeads bool) string {
 	var lines []string
 	for _, cmd := range cmds {
