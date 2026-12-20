@@ -50,3 +50,9 @@ jobs:
           ./scripts/check_log_capitalization.sh
           ./scripts/check_golangci_version.sh
           ./scripts/check_gocognit_exclusions.sh
+      - if: ${{ inputs.lint && matrix.os == 'ubuntu-latest' && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --depth=1 origin "$BASE_REF"
+          ./scripts/check_migrations_append_only.sh FETCH_HEAD
