@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -883,4 +884,37 @@ func TestRunnerCancelledHookRecordsNoError(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, result.Hooks, 1)
 	require.Empty(t, result.Hooks[0].Error, "a cancelled call isn't a failed hook")
+}
+
+// A hook killed at its deadline can report a plain exit code instead of an
+// interrupt (Windows coreutils do), and one may finish cleanly just after
+// it; only the first is a timeout.
+func TestRunnerDeadlineOutcomeByExitError(t *testing.T) {
+	origRunShell := runShell
+	t.Cleanup(func() { runShell = origRunShell })
+
+	tests := map[string]struct {
+		exitErr      error
+		stdout       string
+		wantDecision Decision
+		wantError    string
+	}{
+		"killed with an exit code": {exitErr: errors.New("exit status 1"), wantError: "timed out after 1s"},
+		"finished cleanly":         {stdout: `{"decision":"allow"}`, wantDecision: DecisionAllow},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			runShell = func(ctx context.Context, opts shell.RunOptions) error {
+				<-ctx.Done()
+				_, _ = io.WriteString(opts.Stdout, tc.stdout)
+				return tc.exitErr
+			}
+			r := NewRunner([]config.HookConfig{{Command: "stubbed", Timeout: 1}}, t.TempDir(), t.TempDir())
+			result, err := r.Run(context.Background(), EventPreToolUse, "sess", "sess", "bash", `{}`)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantDecision, result.Decision)
+			require.Len(t, result.Hooks, 1)
+			require.Equal(t, tc.wantError, result.Hooks[0].Error)
+		})
+	}
 }

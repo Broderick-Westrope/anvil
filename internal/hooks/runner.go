@@ -211,7 +211,7 @@ func (r *Runner) runOne(parentCtx context.Context, hook config.HookConfig, envVa
 		}
 	}
 
-	if shell.IsInterrupt(err) {
+	if err != nil && (shell.IsInterrupt(err) || ctx.Err() != nil) {
 		// Distinguish timeout from parent cancellation, which stopped the
 		// call rather than the hook failing.
 		if parentCtx.Err() != nil {
