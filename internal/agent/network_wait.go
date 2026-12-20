@@ -210,7 +210,13 @@ func failedEndpoint(err error) string {
 // publisher supports that: n ends a state the UI shows, or is the only
 // word the user gets that a run needs them.
 func (c *coordinator) publishSure(ctx context.Context, n notify.Notification) {
-	switch pub := c.notify.(type) {
+	publishSure(ctx, c.notify, n)
+}
+
+// publishSure publishes n on pub as coordinator.publishSure describes; a
+// nil pub drops it.
+func publishSure(ctx context.Context, pub pubsub.Publisher[notify.Notification], n notify.Notification) {
+	switch pub := pub.(type) {
 	case nil:
 	case interface {
 		PublishMustDeliver(context.Context, pubsub.EventType, notify.Notification)

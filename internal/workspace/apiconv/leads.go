@@ -60,6 +60,7 @@ func Question(q session.LeadQuestion) api.Question {
 		Body: q.Body, Proposal: q.Proposal, Answer: q.Answer, Dismissal: q.Dismissal,
 		AnswerSentAt: q.AnswerSentAt, CreatedAt: q.CreatedAt, ResolvedAt: q.ResolvedAt,
 		Handle: q.Handle, LeadTitle: q.LeadTitle, UpdatedAt: q.UpdatedAt,
+		NotifiedAt: q.NotifiedAt, WakeHeldAt: q.WakeHeldAt, WakeHeldReason: string(q.WakeHeldReason),
 	}
 	if q.ChiefVerdict != session.ChiefVerdictNone {
 		wire.Chief = &api.ChiefVerdict{Verdict: string(q.ChiefVerdict), Reason: q.ChiefReason}
@@ -72,7 +73,8 @@ func FromQuestion(q api.Question) session.LeadQuestion {
 		ID: q.QuestionID, LeadSessionID: q.LeadID, ChiefSessionID: q.ChiefID, State: session.QuestionState(q.State),
 		Body: q.Body, Proposal: q.Proposal, Answer: q.Answer, Dismissal: q.Dismissal,
 		AnswerSentAt: q.AnswerSentAt, CreatedAt: q.CreatedAt, ResolvedAt: q.ResolvedAt,
-		Handle: q.Handle, LeadTitle: q.LeadTitle,
+		Handle: q.Handle, LeadTitle: q.LeadTitle, UpdatedAt: q.UpdatedAt,
+		NotifiedAt: q.NotifiedAt, WakeHeldAt: q.WakeHeldAt, WakeHeldReason: session.WakeHeldReason(q.WakeHeldReason),
 	}
 	if q.Chief != nil {
 		lq.ChiefVerdict = session.ChiefVerdict(q.Chief.Verdict)

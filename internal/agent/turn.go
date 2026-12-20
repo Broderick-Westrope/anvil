@@ -240,9 +240,10 @@ func (t *turn) toolStarted(toolCallID string, at time.Time) {
 func (t *turn) start(ctx context.Context, msgs []message.Message) ([]message.Message, bool, error) {
 	a, call, state := t.a, t.call, t.call.state
 	if call.wake {
-		noticeMsg, wokeBy, err := a.deliverNotices(ctx, call.SessionID, t.leaf)
+		noticeMsg, woke, err := a.deliverNotices(ctx, call.SessionID, t.leaf)
 		if noticeMsg != nil {
-			a.chargeLeadWakes(call.SessionID, wokeBy)
+			logWake(call.SessionID, woke)
+			a.chargeLeadWakes(call.SessionID, woke)
 		}
 		if noticeMsg == nil {
 			a.refundWake(call.SessionID, call.wakeBudget)

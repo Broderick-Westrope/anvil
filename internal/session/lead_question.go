@@ -29,6 +29,25 @@ func (s QuestionState) Valid() bool {
 	return false
 }
 
+// WakeHeldReason is why a wake of the chief was held with a question
+// pending, as the question shows it.
+type WakeHeldReason string
+
+const (
+	WakeHeldNone WakeHeldReason = ""
+	// WakeHeldBudget is a lead past its question budget, which only a lead
+	// asking in a loop reaches.
+	WakeHeldBudget WakeHeldReason = "wake budget"
+	// WakeHeldPaused is the chief's prompt queue being paused.
+	WakeHeldPaused WakeHeldReason = "paused queue"
+	// WakeHeldDraft is a client composing a draft or navigating branches in
+	// the chief session.
+	WakeHeldDraft WakeHeldReason = "draft"
+	// WakeHeldRestart is a question recovered after a restart, which waits
+	// for the chief's next turn or wake.
+	WakeHeldRestart WakeHeldReason = "restart"
+)
+
 // ChiefVerdict is the chief's first action on a lead's question, which
 // says whether it settled the question alone. Later actions never change
 // it, a person's answer never sets it, and an answer or dismissal that
@@ -92,6 +111,9 @@ type LeadQuestion struct {
 	// reason it gave; none while it has taken none.
 	ChiefVerdict ChiefVerdict
 	ChiefReason  string
+	// WakeHeldReason is why the question's last held wake was held; none
+	// while no wake was held.
+	WakeHeldReason WakeHeldReason
 
 	// What its notice shows about the lead: its handle, its session's
 	// title, and the command it was started on, if any.
@@ -108,7 +130,8 @@ func fromQuestionRow(row db.GetQuestionRow) LeadQuestion {
 		AnswerSentAt: row.AnswerSentAt.Int64, WakeHeldAt: row.WakeHeldAt.Int64, CreatedAt: row.CreatedAt,
 		ResolvedAt: row.ResolvedAt.Int64, NotifiedAt: row.NotifiedAt.Int64, UpdatedAt: row.UpdatedAt,
 		ChiefVerdict: ChiefVerdict(row.ChiefVerdict), ChiefReason: row.ChiefReason,
-		Handle: row.Handle, LeadTitle: row.LeadTitle, Command: row.Command, Interactive: row.Interactive == 1,
+		WakeHeldReason: WakeHeldReason(row.WakeHeldReason),
+		Handle:         row.Handle, LeadTitle: row.LeadTitle, Command: row.Command, Interactive: row.Interactive == 1,
 	}
 }
 
@@ -309,13 +332,18 @@ func (s *service) ReturnAnswer(ctx context.Context, id, sentAt int64) (bool, err
 	return n == 1, nil
 }
 
-func (s *service) HoldQuestionWakes(ctx context.Context, ids []int64, now time.Time) error {
+func (s *service) HoldQuestionWakes(ctx context.Context, ids []int64, now time.Time, reason WakeHeldReason) ([]int64, error) {
+	var changed []int64
 	for _, id := range ids {
-		if err := s.q.HoldQuestionWake(ctx, db.HoldQuestionWakeParams{WakeHeldAt: millis(now), ID: id}); err != nil {
-			return fmt.Errorf("hold wake for q%d: %w", id, err)
+		n, err := s.q.HoldQuestionWake(ctx, db.HoldQuestionWakeParams{WakeHeldAt: millis(now), WakeHeldReason: string(reason), ID: id})
+		if err != nil {
+			return changed, fmt.Errorf("hold wake for q%d: %w", id, err)
+		}
+		if n == 1 {
+			changed = append(changed, id)
 		}
 	}
-	return nil
+	return changed, nil
 }
 
 // millis is t in Unix milliseconds, as the chief and lead tables store it.

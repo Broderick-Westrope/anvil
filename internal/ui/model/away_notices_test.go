@@ -67,6 +67,19 @@ func TestAFailedRunsNotificationKeepsALongErrorShort(t *testing.T) {
 	require.NotContains(t, host.notified[0].Message, "\n")
 }
 
+func TestAHeldWakeRaisesADesktopNotificationSayingWhy(t *testing.T) {
+	t.Parallel()
+	host := &fakeHost{}
+	f := newAwayNotices(host)
+
+	observe(t, f, event(notify.Notification{SessionID: "s", SessionTitle: "Chief", Type: notify.TypeWakeHeld, Detail: "wake budget"}))
+
+	require.Equal(t, []notification.Notification{{
+		Title:   "Anvil needs you",
+		Message: `A lead's question is waiting in "Chief": the chief's wake was held (wake budget).`,
+	}}, host.notified)
+}
+
 func TestANetworkWaitStaysUpUntilItEnds(t *testing.T) {
 	t.Parallel()
 	f := newAwayNotices(&fakeHost{})

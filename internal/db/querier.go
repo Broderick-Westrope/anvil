@@ -71,7 +71,9 @@ type Querier interface {
 	GetSubagentByHandle(ctx context.Context, arg GetSubagentByHandleParams) (Subagent, error)
 	GetSubagentCall(ctx context.Context, id string) (SubagentCall, error)
 	HasCallResumeMarker(ctx context.Context, callID string) (int64, error)
-	HoldQuestionWake(ctx context.Context, arg HoldQuestionWakeParams) error
+	// The first hold keeps its time; a later one with another reason replaces
+	// the reason, so the question shows what holds it now.
+	HoldQuestionWake(ctx context.Context, arg HoldQuestionWakeParams) (int64, error)
 	InsertPermissionDecision(ctx context.Context, arg InsertPermissionDecisionParams) error
 	// items is a JSON array of {session_id, payload} objects, written in order
 	// by one statement so a batch is carried whole or not at all.

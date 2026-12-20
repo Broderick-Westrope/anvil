@@ -283,6 +283,20 @@ func TestLeadsToastWhenALeadNewlyNeedsTheUser(t *testing.T) {
 	require.Equal(t, []string{"Needs you: Fix the leak — Which branch?"}, got)
 }
 
+func TestLeadsToastWhyAQuestionsWakeWasHeld(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{runningLead("b", "Fix the leak")}
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+
+	held := runningLead("b", "Fix the leak")
+	held.Questions = []session.LeadQuestion{{ID: 1, Body: "Which branch?", State: session.QuestionOpen, WakeHeldAt: 5, WakeHeldReason: session.WakeHeldPaused}}
+	x.ws.leads = []session.ChiefLead{held}
+	got := toasts(x.run(t, x.f.Observe(questionEvent())))
+
+	require.Equal(t, []string{"Needs you: Fix the leak — Which branch? (held: paused queue)"}, got)
+}
+
 func TestLeadsCoalesceToastsInOneRefresh(t *testing.T) {
 	t.Parallel()
 	x := newLeadsFixture(t)
@@ -623,6 +637,14 @@ func TestLeadRows(t *testing.T) {
 		},
 		"a proposal with no text": {
 			lead: asking(session.LeadQuestion{ID: 1, Body: "Which branch?", State: session.QuestionProposed, CreatedAt: ago(time.Second)}),
+			want: dialog.LeadRow{Status: "needs you for 1s", Question: "Which branch?"},
+		},
+		"a question whose wake was held": {
+			lead: asking(session.LeadQuestion{ID: 1, Body: "Which branch?", State: session.QuestionOpen, WakeHeldAt: 5, WakeHeldReason: session.WakeHeldBudget, CreatedAt: ago(time.Second)}),
+			want: dialog.LeadRow{Status: "needs you for 1s", Question: "Which branch?", Note: "held: wake budget"},
+		},
+		"a held question the chief has since had": {
+			lead: asking(session.LeadQuestion{ID: 1, Body: "Which branch?", State: session.QuestionOpen, NotifiedAt: 6, WakeHeldAt: 5, WakeHeldReason: session.WakeHeldDraft, CreatedAt: ago(time.Second)}),
 			want: dialog.LeadRow{Status: "needs you for 1s", Question: "Which branch?"},
 		},
 		"more questions": {

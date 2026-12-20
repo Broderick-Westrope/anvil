@@ -553,17 +553,10 @@ func (o *ownQuestions) forgetSettled(undelivered, inFlight []session.LeadQuestio
 	}
 }
 
-// holdRecoveredWakes marks the questions ids, queued without a wake, as
-// held, so the chief window shows them waiting on the user.
-func (c *coordinator) holdRecoveredWakes(ctx context.Context, ids []int64) {
-	if len(ids) == 0 {
-		return
-	}
-	if err := c.sessions.HoldQuestionWakes(ctx, ids, time.Now()); err != nil {
-		slog.Warn("Failed to record a held wake on recovered lead questions", "error", err)
-		return
-	}
-	c.publishQuestions(ctx, ids)
+// holdRecoveredWakes marks the questions ids of chiefID, queued without a
+// wake, as held, so the chief window shows them waiting on the user.
+func (c *coordinator) holdRecoveredWakes(ctx context.Context, chiefID string, ids []int64) {
+	recordHeldQuestions(ctx, c.questionHolds(), chiefID, ids, session.WakeHeldRestart)
 }
 
 // recoverQuestions, in the chief's process, queues every question of its
@@ -605,7 +598,7 @@ func (c *coordinator) recoverQuestions(ctx context.Context) {
 			held = append(held, q.ID)
 		}
 	}
-	c.holdRecoveredWakes(ctx, held)
+	c.holdRecoveredWakes(ctx, chiefID, held)
 	for _, q := range inFlight {
 		if c.leases.get(q.LeadSessionID) == nil {
 			c.returnAnswers(ctx, []questionDelivery{{id: q.ID, sentAt: q.AnswerSentAt}})

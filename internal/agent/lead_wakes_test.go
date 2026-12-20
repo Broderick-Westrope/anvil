@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"charm.land/catwalk/pkg/catwalk"
 	"charm.land/fantasy"
+	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
+	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
 )
@@ -39,7 +42,7 @@ func wake(t *testing.T, a SessionAgent, sessionID string) error {
 	return err
 }
 
-func TestEachLeadWakesTheChiefThreeTimesPastAnEsc(t *testing.T) {
+func TestEachLeadsResultsWakeTheChiefWithinItsBudgetPastAnEsc(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)
 	sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
@@ -129,7 +132,7 @@ func TestOnlyAWakesFirstDeliveryCharges(t *testing.T) {
 	require.NoError(t, wake(t, a, sess.ID))
 
 	counts, _ := a.leadWakes.Get(sess.ID)
-	require.Equal(t, map[string]int{"lead-a": 1, "lead-b": 1}, counts, "one wake for each lead whose notice it claimed")
+	require.Equal(t, map[string]leadWakeCount{"lead-a": {results: 1}, "lead-b": {results: 1}}, counts, "one wake for each lead whose notice it claimed")
 }
 
 func TestOnlyTheChiefChargesLeadWakes(t *testing.T) {
@@ -168,7 +171,7 @@ func TestAWakeChargesEachLeadOnceAndNeverForANoticeThatDoesntWake(t *testing.T) 
 	require.NoError(t, wake(t, a, sess.ID))
 
 	counts, _ := a.leadWakes.Get(sess.ID)
-	require.Equal(t, map[string]int{"lead-a": 1}, counts)
+	require.Equal(t, map[string]leadWakeCount{"lead-a": {results: 1}}, counts)
 	require.Zero(t, questionsChanged.Load(), "no question was delivered")
 }
 
@@ -216,6 +219,7 @@ func TestARefusedWakeRecordsItsPendingQuestions(t *testing.T) {
 	require.ErrorIs(t, wake(t, a, f.chief.ID), ErrWakeNotAllowed)
 
 	require.NotZero(t, f.question(t, id).WakeHeldAt)
+	require.Equal(t, session.WakeHeldPaused, f.question(t, id).WakeHeldReason)
 	require.Equal(t, session.QuestionOpen, f.question(t, id).State)
 }
 
@@ -256,6 +260,7 @@ func TestAWakeTheWakerHeldRecordsTheChiefsPendingQuestions(t *testing.T) {
 
 	f.c.HoldWake(t.Context(), f.chief.ID)
 	require.NotZero(t, f.question(t, id).WakeHeldAt)
+	require.Equal(t, session.WakeHeldDraft, f.question(t, id).WakeHeldReason)
 	require.Equal(t, session.QuestionOpen, f.question(t, id).State)
 }
 
@@ -285,4 +290,102 @@ func TestAShellEventWakesTheChiefWithNoLeadNoticeWaiting(t *testing.T) {
 
 	require.NoError(t, wake(t, a, sess.ID), "no lead's budget is spent")
 	require.Equal(t, 1, model.promptCount())
+}
+
+// spendResultBudgets uses up the chief's result budgets in sessionID: the
+// session cap through other leads, and lead's own budget.
+func spendResultBudgets(t *testing.T, a *sessionAgent, store *jobevents.Store, sessionID, lead string) {
+	t.Helper()
+	for i := range maxLeadWakes {
+		leadNotice(store, sessionID, lead)
+		require.NoError(t, wake(t, a, sessionID), "result wake %d", i+1)
+	}
+	for i := maxLeadWakes; i < maxChiefWakes; i++ {
+		leadNotice(store, sessionID, fmt.Sprintf("other-%d", i))
+		require.NoError(t, wake(t, a, sessionID), "result wake %d", i+1)
+	}
+	leadNotice(store, sessionID, "lead-new")
+	require.ErrorIs(t, wake(t, a, sessionID), ErrWakeNotAllowed, "the result budgets are spent")
+}
+
+func TestQuestionsWakeTheChiefPastSpentResultBudgets(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	model := &dispatchModel{}
+	a := chiefWakeAgent(f.env, model, f.store)
+	spendResultBudgets(t, a, f.store, f.chief.ID, f.leadID)
+	before := model.promptCount()
+
+	for i := range 4 {
+		id := f.ask(t, fmt.Sprintf("Question %d?", i+1))
+		require.NoError(t, wake(t, a, f.chief.ID), "question %d", i+1)
+		require.NotZero(t, f.question(t, id).NotifiedAt, "question %d reached the chief", i+1)
+		require.Zero(t, f.question(t, id).WakeHeldAt, "question %d wasn't held", i+1)
+	}
+	require.Equal(t, before+4, model.promptCount(), "one wake for each question")
+	count, _ := a.exemptWakes.Get(f.chief.ID)
+	require.Equal(t, maxChiefWakes, count, "question wakes use none of the session cap")
+}
+
+func TestAQuestionWakesTheChiefPastAnEsc(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	a := chiefWakeAgent(f.env, &dispatchModel{}, f.store)
+	a.Cancel(f.chief.ID)
+
+	id := f.ask(t, "Which branch?")
+	require.NoError(t, wake(t, a, f.chief.ID))
+	require.NotZero(t, f.question(t, id).NotifiedAt)
+}
+
+// Not parallel: it captures the default logger.
+func TestALeadAskingInALoopIsHeldWithItsReasonShown(t *testing.T) {
+	logs := captureLogs(t)
+	f := newLeadQuestionFixture(t)
+	model := &dispatchModel{}
+	a := chiefWakeAgent(f.env, model, f.store)
+	broker := pubsub.NewBroker[notify.Notification]()
+	t.Cleanup(broker.Shutdown)
+	notices := broker.Subscribe(t.Context())
+	a.notify = broker
+	var changed atomic.Int32
+	a.onQuestionsChanged = func(context.Context, []int64) { changed.Add(1) }
+
+	for i := range maxLeadQuestionWakes {
+		f.ask(t, fmt.Sprintf("Again %d?", i+1))
+		require.NoError(t, wake(t, a, f.chief.ID), "question %d", i+1)
+	}
+	require.Contains(t, logs.String(), "Woke with notices", "a wake is logged")
+	changedBefore := changed.Load()
+	id := f.ask(t, "Again?")
+	require.ErrorIs(t, wake(t, a, f.chief.ID), ErrWakeNotAllowed, "a lead re-asking in a loop is stopped")
+
+	q := f.question(t, id)
+	require.NotZero(t, q.WakeHeldAt)
+	require.Equal(t, session.WakeHeldBudget, q.WakeHeldReason)
+	require.Greater(t, changed.Load(), changedBefore, "clients hear the held question")
+	require.Contains(t, logs.String(), "Wake refused with a lead's notice waiting")
+
+	select {
+	case ev := <-notices:
+		require.Equal(t, notify.Notification{
+			SessionID: f.chief.ID, SessionTitle: "Chief", Type: notify.TypeWakeHeld, Detail: string(session.WakeHeldBudget),
+		}, ev.Payload)
+	case <-time.After(time.Second):
+		t.Fatal("no notification for the held wake")
+	}
+
+	require.ErrorIs(t, wake(t, a, f.chief.ID), ErrWakeNotAllowed)
+	select {
+	case ev := <-notices:
+		t.Fatalf("a hold for the same reason notified again: %+v", ev.Payload)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestTheWakeBudgetsAreSizedForRunawayLoopsOnly(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, 20, maxLeadWakes)
+	require.Equal(t, 60, maxChiefWakes)
+	require.Equal(t, 30, maxLeadQuestionWakes)
 }

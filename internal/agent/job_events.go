@@ -36,9 +36,9 @@ const maxExemptWakes = 3
 // the branch ending at parentID may receive, background subagent results
 // and lead questions first, persists them as one job_event message after
 // parentID, and marks them delivered, as noticeRouter.store does. It
-// returns nil when nothing was delivered, and otherwise the child sessions
-// whose waking notices it delivered.
-func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID string) (*message.Message, []string, error) {
+// returns nil when nothing was delivered, and otherwise the waking notices
+// it delivered.
+func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID string) (*message.Message, []jobevents.ChildResult, error) {
 	if a.jobEvents == nil || !a.jobEvents.HasNotices(sessionID) {
 		return nil, nil, nil
 	}
@@ -69,13 +69,13 @@ func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID s
 	if len(stored.questions) > 0 && a.onQuestionsChanged != nil {
 		a.onQuestionsChanged(ctx, stored.questions)
 	}
-	var wokeBy []string
+	var woke []jobevents.ChildResult
 	for _, r := range stored.delivered {
-		if r.Wake != jobevents.WakeNever && !slices.Contains(wokeBy, r.Source) {
-			wokeBy = append(wokeBy, r.Source)
+		if r.Wake != jobevents.WakeNever {
+			woke = append(woke, r)
 		}
 	}
-	return stored.msg, wokeBy, nil
+	return stored.msg, woke, nil
 }
 
 func (a *sessionAgent) trackJob(ctx context.Context, sessionID, assistantID string, result message.ToolResult, toolMsgID string) {

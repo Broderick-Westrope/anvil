@@ -25,7 +25,8 @@ const failureNotificationWidth = 200
 const networkWaitTTL = 7 * 24 * time.Hour
 
 // awayNotices tells someone who stepped away what their sessions need: a
-// desktop notification when a run fails or a provider stays unreachable,
+// desktop notification when a run fails, a provider stays unreachable or
+// the chief's wake is held with a lead's question waiting,
 // and the status bar while sessions wait for the network or a retry.
 type awayNotices struct {
 	host featureHost
@@ -85,6 +86,13 @@ func (f *awayNotices) handle(n notify.Notification) tea.Cmd {
 			return util.ReportInfo("The network is back. Resuming.")
 		}
 		return util.CmdHandler(util.ClearStatusMsg{Of: warning})
+	case notify.TypeWakeHeld:
+		// The leads feature already toasts the question in the window; the
+		// desktop notification is for someone away from it.
+		return f.host.Notify(notification.Notification{
+			Title:   "Anvil needs you",
+			Message: "A lead's question is waiting" + inSession(n.SessionTitle) + ": the chief's wake was held (" + n.Detail + ").",
+		})
 	case notify.TypeNetworkStuck:
 		subject := "A session"
 		if n.SessionTitle != "" {
