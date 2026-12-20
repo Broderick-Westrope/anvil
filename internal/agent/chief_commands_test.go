@@ -330,7 +330,7 @@ func TestTheRolePromptsCoverCommands(t *testing.T) {
 	require.Contains(t, chief, "interactive")
 	lead := builtPrompt(t, c, config.AgentLead, chiefDepth-1)
 	require.Contains(t, lead, "Started on")
-	require.Contains(t, lead, "COMMAND.md")
+	require.Contains(t, lead, "load the skills in its frontmatter")
 }
 
 func TestALeadsSummaryNamesItsCommand(t *testing.T) {
