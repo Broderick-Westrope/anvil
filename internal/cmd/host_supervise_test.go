@@ -403,7 +403,7 @@ func TestAnUpdateReadyStaysOnTheStatusLine(t *testing.T) {
 		},
 		"one job": {
 			ready: &api.UpdateReady{BuildID: "new", Jobs: []api.Job{{ID: "J1", Command: "npm run dev"}}},
-			want:  "Anvil update ready; restarts by itself once 1 job finishes (npm run dev), /reload-instance restarts now and kills them",
+			want:  "Anvil update ready; restarts by itself once 1 job finishes (npm run dev), /reload-instance restarts now and kills it",
 		},
 	}
 	for name, tc := range tests {

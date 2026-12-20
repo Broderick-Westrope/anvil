@@ -222,9 +222,9 @@ func updateReadyNotice(r *api.UpdateReady, now time.Time) string {
 	for _, j := range r.Jobs {
 		commands = append(commands, j.Command)
 	}
-	jobs := "jobs finish"
+	jobs, them := "jobs finish", "them"
 	if len(r.Jobs) == 1 {
-		jobs = "job finishes"
+		jobs, them = "job finishes", "it"
 	}
-	return fmt.Sprintf("Anvil update ready; restarts by itself once %d %s (%s), /reload-instance restarts now and kills them", len(r.Jobs), jobs, strings.Join(commands, ", "))
+	return fmt.Sprintf("Anvil update ready; restarts by itself once %d %s (%s), /reload-instance restarts now and kills %s", len(r.Jobs), jobs, strings.Join(commands, ", "), them)
 }
