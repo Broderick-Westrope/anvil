@@ -726,8 +726,16 @@ mod headless {
             .collect()
     }
 
+    /// Home's `lead.list` reads, not the cost popover's, which read from the summary's start.
     fn lists(rt: &rune::Runtime<State>) -> Vec<Call> {
-        rt.state.actions.reads().iter().filter(|c| c.method == "lead.list").cloned().collect()
+        let cost_from = rt.state.model.usage.as_ref().map(|u| u.from);
+        rt.state
+            .actions
+            .reads()
+            .iter()
+            .filter(|c| c.method == "lead.list" && c.params["closed_since"].as_i64() != cost_from)
+            .cloned()
+            .collect()
     }
 
     fn away(rt: &mut rune::Runtime<State>, seconds: f64) {

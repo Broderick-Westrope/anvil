@@ -186,6 +186,8 @@ pub enum Read {
     Handled,
     /// `lead.list` with the closed leads home lists.
     Home,
+    /// `lead.list` with closed leads, to name cost rows.
+    CostNames,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -288,6 +290,7 @@ impl Actions {
             }
             Read::Handled => self.outbox.run::<Vec<Question>>(call, |reply| Some(Update::Handled(reply))),
             Read::Home => self.outbox.run::<Vec<Lead>>(call, |reply| Some(Update::Home(reply))),
+            Read::CostNames => self.outbox.run::<Vec<Lead>>(call, |reply| Some(Update::CostNames(reply))),
         };
     }
 

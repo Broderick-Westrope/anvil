@@ -149,3 +149,43 @@ func TestUsageSummaryNamesEachLeadClosedOrNot(t *testing.T) {
 	require.Equal(t, "closed-lead", byID[closed.ID].Handle, "a closed lead is still named")
 	require.Equal(t, "Fix the leak", byID[closed.ID].Label, "a lead with no label is named by its session's title")
 }
+
+func TestUsageSummaryRollsAClosedLeadsSessionsIntoItsRow(t *testing.T) {
+	t.Parallel()
+	svc, conn := newUsageTestService(t)
+	ctx := t.Context()
+	chief, err := svc.CreateChiefSession(ctx, "chief", "/tmp")
+	require.NoError(t, err)
+	lead := func(callID, handle, label string) session.Session {
+		child, err := svc.CreateTaskSession(ctx, callID, chief.ID, "Fix the leak")
+		require.NoError(t, err)
+		_, err = svc.CreateLeadSubagent(ctx, session.Subagent{
+			SessionID: child.ID, ParentSessionID: chief.ID, Origin: session.SubagentOriginTask, AgentType: "lead", Depth: 3, Handle: handle,
+		}, session.Lead{ChiefSessionID: chief.ID, Label: label}, session.SubagentCall{ID: child.ID + "-start", SessionID: child.ID, Kind: session.SubagentCallNew})
+		require.NoError(t, err)
+		return child
+	}
+	closed := lead("msg-1$$call-a", "closed-lead", "Backfill decay")
+	specialist := newChild(t, svc, closed.ID, "msg-2$$call-s")
+	_, err = svc.CreateSubagent(ctx, session.Subagent{
+		SessionID: specialist.ID, ParentSessionID: closed.ID, Origin: session.SubagentOriginTask, AgentType: "fixer", Depth: 4,
+	})
+	require.NoError(t, err)
+	grandchild := newChild(t, svc, specialist.ID, "msg-3$$call-g")
+	sibling := lead("msg-1$$call-b", "sibling-lead", "Same chief message")
+	closeLead(t, conn, closed.ID, time.Unix(500, 0))
+	recordSteps(t, conn, costs(closed.ID, 1), costs(specialist.ID, 2), costs(grandchild.ID, 4), costs(sibling.ID, 8))
+
+	got, err := svc.UsageSummary(ctx, 1000, 2000, chief.ID)
+
+	require.NoError(t, err)
+	require.Len(t, got.Chiefs, 1)
+	require.InDelta(t, 15, got.Chiefs[0].Cost, 1e-9)
+	require.InDelta(t, 0, got.Chiefs[0].OwnCost, 1e-9)
+	leads := got.Chiefs[0].Leads
+	require.Len(t, leads, 2, "one row per lead: children roll up, and a shared prefix doesn't merge leads")
+	require.Equal(t, session.LeadUsage{SessionID: closed.ID, Cost: leads[0].Cost, Handle: "closed-lead", Label: "Backfill decay"}, leads[0])
+	require.InDelta(t, 7, leads[0].Cost, 1e-9, "the lead, its specialist and the specialist's child")
+	require.Equal(t, session.LeadUsage{SessionID: sibling.ID, Cost: leads[1].Cost, Handle: "sibling-lead", Label: "Same chief message"}, leads[1])
+	require.InDelta(t, 8, leads[1].Cost, 1e-9)
+}

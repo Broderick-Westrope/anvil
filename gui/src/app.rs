@@ -3,7 +3,7 @@
 //! held calls whose time has come).
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
@@ -372,6 +372,9 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     }
     changed |= aged;
     s.ask_usage(clock);
+    if let Some(due) = s.ask_cost_names(clock) {
+        tx.wake_at(due);
+    }
     let needing = model::needs_count(&s.last_groups);
     let title = if needing > 0 { format!("({needing}) {TITLE}") } else { TITLE.to_string() };
     if title != s.title {
@@ -410,6 +413,31 @@ impl State {
         let params = serde_json::json!({"from": to - since_midnight, "to": to});
         self.actions.read(actions::Call { socket, method: "usage.summary".into(), params }, actions::Read::Usage);
         self.usage_asked = Some(clock);
+    }
+
+    /// Reads `lead.list` with closed leads when a cost row has a lead nothing names that no read
+    /// has asked about yet (a host from before `usage.summary` named leads), at most once every
+    /// [`USAGE_EVERY`]; returns when to look again while one waits on that.
+    fn ask_cost_names(&mut self, clock: f64) -> Option<f64> {
+        let unnamed = self.model.unnamed_cost_leads();
+        let names = &self.model.cost_names;
+        if !self.model.settled() || unnamed.iter().all(|(_, id)| names.tried.contains(id)) {
+            return None;
+        }
+        if let Some(at) = names.asked.filter(|at| clock - at < USAGE_EVERY) {
+            return Some(at + USAGE_EVERY);
+        }
+        let from = self.model.usage.as_ref().map_or(0, |u| u.from);
+        let chiefs: BTreeSet<String> = unnamed.iter().map(|(chief, _)| chief.clone()).collect();
+        for chief in chiefs {
+            let Some(socket) = self.model.chief_socket(&chief).or_else(|| self.model.usage_socket()) else { continue };
+            let params = serde_json::json!({"chief_session_id": chief, "include_closed": true, "closed_since": from});
+            self.actions.read(actions::Call { socket, method: "lead.list".into(), params }, actions::Read::CostNames);
+        }
+        let names = &mut self.model.cost_names;
+        names.tried.extend(unnamed.into_iter().map(|(_, id)| id));
+        names.asked = Some(clock);
+        None
     }
 
     /// Opens or closes the cost popover; opening reads the cost again.
@@ -822,6 +850,49 @@ mod tests {
         let undo = rect("toast-undo");
         assert!(message.rect[0] + message.rect[2] <= undo[0], "the message runs into Undo");
         assert!(message.rect[2] > 300.0, "message cut to {}", message.rect[2]);
+    }
+
+    #[test]
+    fn cost_rows_nothing_names_read_lead_list_once_a_minute_at_most() {
+        let lists = |rt: &rune::Runtime<State>| {
+            rt.state
+                .actions
+                .reads()
+                .iter()
+                .filter(|c| c.method == "lead.list" && c.params["closed_since"] == fixture::NOW - 900 * 60_000)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let mut rt = runtime(None);
+        let reads = lists(&rt);
+        assert_eq!(reads.len(), 1, "the fixture's unnamed lead reads lead.list");
+        assert_eq!(reads[0].socket, "/tmp/anvil-fixture/chief.sock");
+        assert_eq!(
+            reads[0].params,
+            json!({"chief_session_id": "chief-topics", "include_closed": true, "closed_since": fixture::NOW - 900 * 60_000})
+        );
+        rt.frame(61.0);
+        assert_eq!(lists(&rt).len(), 1, "not again for the same lead");
+
+        let mut usage = rt.state.model.usage.clone().unwrap();
+        usage.chiefs[0].leads.push(crate::api::LeadUsage { session_id: "m$$call-new".into(), cost: 0.1, ..Default::default() });
+        rt.state.model.apply(Update::Usage(usage.clone()));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(lists(&rt).len(), 2, "a new unnamed lead reads again");
+        usage.chiefs[0].leads.push(crate::api::LeadUsage { session_id: "m$$call-newer".into(), cost: 0.1, ..Default::default() });
+        rt.state.model.apply(Update::Usage(usage));
+        rt.frame(30.0);
+        assert_eq!(lists(&rt).len(), 2, "but not within the minute");
+        rt.frame(31.0);
+        assert_eq!(lists(&rt).len(), 3, "and once the minute is up");
+
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        let usage = rt.state.model.usage.as_mut().unwrap();
+        usage.chiefs[0].leads.retain(|l| !l.session_id.starts_with("abe2ac90"));
+        rt.window_focus(true);
+        rt.frame(0.0);
+        rt.frame(61.0);
+        assert!(lists(&rt).is_empty(), "no read when every row is named");
     }
 
     #[test]
