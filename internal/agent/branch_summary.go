@@ -316,7 +316,7 @@ func summarizerBudget(model Model, overheadChars int, hasTools bool) (int, error
 	if window == 0 {
 		window = defaultSummarizerContextWindow
 	}
-	output := int(cmp.Or(model.ModelCfg.MaxTokens, model.CatwalkCfg.DefaultMaxTokens))
+	output := int(model.outputLimit())
 	overhead := branchsummary.Tokens(overheadChars)
 	budget := window - output - overhead
 	if hasTools {

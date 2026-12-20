@@ -80,7 +80,8 @@ not that the query failed.
    each dominant cause there.
 7. **Side checks**: subagent fan-out (6), cold starts (7), summaries (9),
    providers with no reads (10), reviewer and title volume (11), retries
-   (12).
+   (12), and whether the chief's 1-hour cache pays (13) when there are
+   `anthropic_ephemeral_1h` rows in the window.
 8. **Report.** Each finding with the query used and the numbers, its
    verdict from `interpretation.md` (expected or suspicious), and one
    recommended fix per dominant suspicious cause.

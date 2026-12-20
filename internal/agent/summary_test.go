@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"charm.land/catwalk/pkg/catwalk"
@@ -144,4 +145,114 @@ func TestSummarizeIgnoresUnsignedReasoning(t *testing.T) {
 			}))
 		})
 	}
+}
+
+func TestSummarizeAsksForAnOutputLimit(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		model Model
+		want  *int64
+	}{
+		"a model limit above the summary cap": {
+			model: Model{CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 128000}},
+			want:  new(int64(15_750)),
+		},
+		"the model's own limit at the cap": {
+			model: Model{CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 15_750}},
+			want:  new(int64(15_750)),
+		},
+		"a configured max below the cap": {
+			model: Model{
+				CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 128000},
+				ModelCfg:   config.SelectedModel{MaxTokens: 8000},
+			},
+			want: new(int64(8000)),
+		},
+		"no known limit sends none": {
+			model: Model{CatwalkCfg: catwalk.Model{ContextWindow: 200000}},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := testEnv(t)
+			model := &recordingModel{respond: func(int) ([]fantasy.StreamPart, error) {
+				return []fantasy.StreamPart{
+					{Type: fantasy.StreamPartTypeTextStart, ID: "t"},
+					{Type: fantasy.StreamPartTypeTextDelta, ID: "t", Delta: "Summary."},
+					{Type: fantasy.StreamPartTypeTextEnd, ID: "t"},
+					{Type: fantasy.StreamPartTypeFinish, FinishReason: fantasy.FinishReasonStop},
+				}, nil
+			}}
+			m := tt.model
+			m.Model = model
+			a := sideCallAgent(env, m, m, "", config.ProviderConfig{})
+			sessionID, _ := sessionWithUserMessage(t, env)
+
+			require.NoError(t, a.Summarize(t.Context(), sessionID, nil))
+
+			calls := model.recorded()
+			require.Len(t, calls, 1)
+			require.Equal(t, tt.want, calls[0].MaxOutputTokens)
+		})
+	}
+}
+
+func TestSummarizeWarnsWhenItStopsAtItsLimit(t *testing.T) {
+	tests := map[string]struct {
+		finish fantasy.FinishReason
+		warns  bool
+	}{
+		"stopped at the limit": {finish: fantasy.FinishReasonLength, warns: true},
+		"finished":             {finish: fantasy.FinishReasonStop},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			env := testEnv(t)
+			model := &recordingModel{respond: func(int) ([]fantasy.StreamPart, error) {
+				return []fantasy.StreamPart{
+					{Type: fantasy.StreamPartTypeTextStart, ID: "t"},
+					{Type: fantasy.StreamPartTypeTextDelta, ID: "t", Delta: "Summary."},
+					{Type: fantasy.StreamPartTypeTextEnd, ID: "t"},
+					{Type: fantasy.StreamPartTypeFinish, FinishReason: tt.finish},
+				}, nil
+			}}
+			m := Model{Model: model, CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 1000}}
+			a := sideCallAgent(env, m, m, "", config.ProviderConfig{})
+			sessionID, _ := sessionWithUserMessage(t, env)
+
+			require.NoError(t, a.Summarize(t.Context(), sessionID, nil))
+
+			require.Equal(t, tt.warns, strings.Contains(logs.String(), "Compaction summary stopped at its output limit"), logs.String())
+		})
+	}
+}
+
+// TestSummarizeFailsWithoutSummaryText covers a summary whose thinking used
+// its whole output limit: the session goes back to where it was, so its
+// history stays and a retry can summarize it.
+func TestSummarizeFailsWithoutSummaryText(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	model := &recordingModel{respond: func(int) ([]fantasy.StreamPart, error) {
+		return []fantasy.StreamPart{
+			{Type: fantasy.StreamPartTypeReasoningStart, ID: "r"},
+			{Type: fantasy.StreamPartTypeReasoningDelta, ID: "r", Delta: "Thinking."},
+			{Type: fantasy.StreamPartTypeReasoningEnd, ID: "r"},
+			{Type: fantasy.StreamPartTypeFinish, FinishReason: fantasy.FinishReasonLength},
+		}, nil
+	}}
+	m := Model{Model: model, CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 1000}}
+	a := sideCallAgent(env, m, m, "", config.ProviderConfig{})
+	sessionID, leafID := sessionWithUserMessage(t, env)
+
+	require.ErrorIs(t, a.Summarize(t.Context(), sessionID, nil), errEmptySummary)
+
+	sess, err := env.sessions.Get(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.Equal(t, leafID, sess.LeafMessageID)
+	msgs, err := env.messages.List(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.False(t, slices.ContainsFunc(msgs, func(m message.Message) bool { return m.MessageType == message.MessageTypeCompaction }))
 }

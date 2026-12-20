@@ -37,8 +37,9 @@ func skillQuery(t *testing.T, query string) string {
 
 // insertSkillRows inserts session s1, whose turn rows exercise
 // first_call, tools_changed, a hit and history_shortened, plus summary,
-// title and small rows, a child session and session s3, whose miss has no
-// cache read price. Timestamps are recent so the queries' 7-day filter
+// title and small rows, a child session, session s3, whose miss has no
+// cache read price, session s4, on a 1-hour cache, and session s5, which
+// switches to one. Timestamps are recent so the queries' 7-day filter
 // keeps them.
 func insertSkillRows(t *testing.T, q *db.Queries) {
 	t.Helper()
@@ -78,9 +79,36 @@ func insertSkillRows(t *testing.T, q *db.Queries) {
 		r.SessionID = "s3"
 		r.PriceCacheRead = 0
 	}
+	// Session s4 is a chief on a 1-hour cache: a 20-minute gap shouldn't
+	// have expired it, a 70-minute one should, and a read after a
+	// 10-minute gap is a re-write the hour saved.
+	hourFirst := turn("hour-first", 0, "tools-a", 2, 0, 5000)
+	hourInside := turn("hour-inside", 20*60_000, "tools-a", 4, 0, 5000)
+	hourAfter := turn("hour-after", 90*60_000, "tools-a", 6, 0, 5000)
+	hourHit := turn("hour-hit", 100*60_000, "tools-a", 8, 5000, 500)
+	for _, r := range []*db.InsertStepUsageParams{&hourFirst, &hourInside, &hourAfter, &hourHit} {
+		r.SessionID = "s4"
+		r.CachePolicy = "anthropic_ephemeral_1h"
+		r.PriceCacheWrite = 6
+	}
+	// Session s5 switches to a 1-hour cache 10 minutes after a 5-minute
+	// write, which had expired by then.
+	switchFrom := turn("switch-5m", 0, "tools-a", 2, 0, 5000)
+	switchTo := turn("switch-1h", 10*60_000, "tools-a", 4, 0, 5000)
+	switchTo.CachePolicy = "anthropic_ephemeral_1h"
+	switchTo.PriceCacheWrite = 6
+	for _, r := range []*db.InsertStepUsageParams{&switchFrom, &switchTo} {
+		r.SessionID = "s5"
+	}
 	rows := []db.InsertStepUsageParams{
 		unpricedFirst,
 		unpricedMiss,
+		hourFirst,
+		hourInside,
+		hourAfter,
+		hourHit,
+		switchFrom,
+		switchTo,
 		turn("first", 0, "tools-a", 2, 0, 5000),
 		turn("tools", 10_000, "tools-b", 4, 0, 5000),
 		turn("hit", 20_000, "tools-b", 6, 5000, 500),
@@ -156,7 +184,7 @@ func TestSkillClassifySQL(t *testing.T) {
 	insertSkillRows(t, q)
 
 	rows, err := conn.QueryContext(t.Context(), skillQuery(t,
-		"SELECT id, suspected_cause, changes, excess_cost FROM classified WHERE session_id IN ('s1', 's3') AND kind = 'turn'"))
+		"SELECT id, suspected_cause, changes, excess_cost FROM classified WHERE session_id IN ('s1', 's3', 's4', 's5') AND kind = 'turn'"))
 	require.NoError(t, err)
 	defer rows.Close()
 	// excess is excess_cost in micro-dollars, or "NULL".
@@ -186,7 +214,44 @@ func TestSkillClassifySQL(t *testing.T) {
 		"unpriced-first": {"first_call", "first_call", "0"},
 		// An unknown read price leaves the excess cost unknown.
 		"unpriced-miss": {"tools_changed", "tools", "NULL"},
+		// One-hour misses cost the 1-hour write price (6) instead of a read.
+		"hour-first":  {"first_call", "first_call", "0"},
+		"hour-inside": {"unknown_after_restart", "", "28500"},
+		"hour-after":  {"likely_ttl_expired", "", "28500"},
+		"hour-hit":    {"", "", "0"},
+		"switch-5m":   {"first_call", "first_call", "0"},
+		"switch-1h":   {"likely_ttl_expired", "", "28500"},
 	}, got)
+}
+
+// TestSkillHourCacheQuery checks queries.md section 13 on session s4 and
+// the 1-hour row of s5: four writes of 5000 and one of 500 at 2.25 over
+// the 5-minute write price, one 5000-token read after a 10-minute gap
+// saved at the 5-minute write price minus the read price, and one expiry
+// after an hour (s5's switch expired at 5 minutes).
+func TestSkillHourCacheQuery(t *testing.T) {
+	t.Parallel()
+	q, conn := testDB(t)
+	insertSkillRows(t, q)
+
+	var query string
+	for _, block := range sqlBlock.FindAllStringSubmatch(readSkillFile(t, "queries.md"), -1) {
+		if strings.Contains(block[1], "AS saved") {
+			query = block[1]
+		}
+	}
+	require.NotEmpty(t, query, "queries.md has no section 13 query")
+
+	var turns, cacheWrite int64
+	var extraCost, saved float64
+	var expired int64
+	require.NoError(t, conn.QueryRowContext(t.Context(), skillQuery(t, query)).
+		Scan(&turns, &cacheWrite, &extraCost, &saved, &expired))
+	require.Equal(t, int64(5), turns)
+	require.Equal(t, int64(20500), cacheWrite)
+	require.InDelta(t, 0.05, extraCost, 1e-9)
+	require.InDelta(t, 0.02, saved, 1e-9)
+	require.Equal(t, int64(1), expired)
 }
 
 func TestSkillQueriesRun(t *testing.T) {

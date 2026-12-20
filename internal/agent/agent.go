@@ -169,6 +169,10 @@ type Model struct {
 	authToken string
 }
 
+func (m Model) outputLimit() int64 {
+	return cmp.Or(m.ModelCfg.MaxTokens, m.CatwalkCfg.DefaultMaxTokens)
+}
+
 type sessionAgent struct {
 	largeModel         *csync.Value[Model]
 	smallModel         *csync.Value[Model]
@@ -244,6 +248,7 @@ type sessionAgent struct {
 	// run.
 	leadWakeBudget bool
 	leadWakes      *csync.Map[string, map[string]leadWakeCount]
+	hourCache      *hourCache
 
 	// backgroundJobs tracks fire-and-forget goroutines spawned by Run
 	// (currently only title generation) so tests — and shutdown paths —
@@ -270,6 +275,7 @@ type SessionAgentOptions struct {
 	admission            *admission
 	restarts             *restarts
 	runningSteps         *stepSet
+	hourCache            *hourCache
 	LargeModel           Model
 	SmallModel           Model
 	SystemPromptPrefix   string
@@ -367,6 +373,7 @@ func NewSessionAgent(
 		exemptWakes:          csync.NewMap[string, int](),
 		wakeSuppressed:       csync.NewMap[string, bool](),
 		leadWakeBudget:       opts.LeadWakeBudget,
+		hourCache:            opts.hourCache,
 		leadWakes:            csync.NewMap[string, map[string]leadWakeCount](),
 	}
 }
@@ -427,6 +434,8 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 	t.session = currentSession
 	t.leaf = currentSession.LeafMessageID
 	t.parentSessionID = currentSession.ParentSessionID
+	t.cacheTTL = a.cacheTTL(t.largeModel, t.parentSessionID)
+	t.largeModel = pricedForCacheTTL(t.largeModel, t.cacheTTL)
 
 	msgs, raw, err := a.getSessionMessages(ctx, currentSession)
 	if err != nil {
@@ -841,6 +850,17 @@ func (a *sessionAgent) Summarize(ctx context.Context, sessionID string, opts fan
 	return err
 }
 
+// Anthropic wrote compaction summaries at about 70 output tokens a second,
+// counting the wait for the first token.
+const summaryOutputTokensPerSecond = 70
+
+// summaryDrainSharePercent is how much of compactionCap, the time a restart
+// drain gives a compaction, a summary may take, leaving room for a
+// compaction that starts after the drain does.
+const summaryDrainSharePercent = 75
+
+const summaryMaxOutputTokens = int64(compactionCap/time.Second) * summaryOutputTokensPerSecond * summaryDrainSharePercent / 100
+
 func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opts fantasy.ProviderOptions) error {
 	if owner, ok := ctx.Value(ownerKey{}).(*submissionOwner); ok && owner != nil {
 		a.summarizing.Set(sessionID, owner)
@@ -867,7 +887,7 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	aiMsgs := fitHistory(a.preparePrompt(msgs, largeModel.CatwalkCfg.SupportsImages))
 
 	genCtx := ctx
-	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
 	defer cancel()
 	defer func() {
 		if flushErr := a.messages.FlushAll(persistCtx); flushErr != nil {
@@ -908,6 +928,10 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	streamCall.Messages = aiMsgs
 	streamCall.Headers = sessionHeaders(sessionID)
 	streamCall.ProviderOptions = opts
+	// Some providers (e.g. LM Studio) reject a max of 0.
+	if limit := min(largeModel.outputLimit(), summaryMaxOutputTokens); limit > 0 {
+		streamCall.MaxOutputTokens = &limit
+	}
 	run := &summaryRun{a: a, sessionID: sessionID, genCtx: genCtx, persistCtx: persistCtx, msg: &compactionMsg}
 	streamCall.OnReasoningDelta = run.onReasoningDelta
 	streamCall.OnReasoningEnd = run.onReasoningEnd
@@ -915,6 +939,12 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	resp, err := agent.Stream(genCtx, streamCall)
 	if err != nil {
 		return run.recordFailure(err)
+	}
+	if resp.Response.FinishReason == fantasy.FinishReasonLength {
+		slog.Warn("Compaction summary stopped at its output limit, so it may be cut off", "session_id", sessionID)
+	}
+	if strings.TrimSpace(compactionMsg.Content().Text) == "" {
+		return run.recordFailure(fmt.Errorf("%w (finish reason %s)", errEmptySummary, resp.Response.FinishReason))
 	}
 
 	// Populate the CompactionContent part with the generated summary.

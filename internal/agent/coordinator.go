@@ -319,6 +319,7 @@ type Coordinator interface {
 
 type coordinator struct {
 	admission *admission
+	hourCache *hourCache
 	restarts  *restarts
 	drains    drainOnce
 	// carryFailed holds the sessions whose last carry at navigation, or
@@ -512,6 +513,7 @@ func NewCoordinator(
 		lifetime:       ctx,
 		admission:      newAdmission(ctx),
 		runningSteps:   newStepSet(),
+		hourCache:      &hourCache{},
 		cfg:            cfg,
 		sessions:       sessions,
 		messages:       messages,
@@ -969,10 +971,7 @@ func (c *coordinator) runOwned(ctx context.Context, first SessionAgentCall) (*fa
 
 	orch := c.getOrchestrator()
 	model := orch.Model()
-	maxTokens := model.CatwalkCfg.DefaultMaxTokens
-	if model.ModelCfg.MaxTokens != 0 {
-		maxTokens = model.ModelCfg.MaxTokens
-	}
+	maxTokens := model.outputLimit()
 
 	if !model.CatwalkCfg.SupportsImages && attachments != nil {
 		// filter out image attachments
@@ -1126,10 +1125,7 @@ func (c *coordinator) RunWake(ctx context.Context, sessionID string, eligible fu
 
 	orch := c.getOrchestrator()
 	model := orch.Model()
-	maxTokens := model.CatwalkCfg.DefaultMaxTokens
-	if model.ModelCfg.MaxTokens != 0 {
-		maxTokens = model.ModelCfg.MaxTokens
-	}
+	maxTokens := model.outputLimit()
 	providerCfg, ok := c.cfg.Config().Providers.Get(model.ModelCfg.Provider)
 	if !ok {
 		return nil, errModelProviderNotConfigured
@@ -1203,6 +1199,10 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 	if agentName == config.AgentLead {
 		startedOn = c.leadStartedOn
 	}
+	var chiefCache *hourCache
+	if c.isChief(agentName, depth) {
+		chiefCache = c.hourCache
+	}
 	result := NewSessionAgent(SessionAgentOptions{
 		admission:            c.admission,
 		restarts:             c.restarts,
@@ -1224,6 +1224,7 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 		OnIdle:               onIdle,
 		ShellWakes:           shellWakes,
 		LeadWakeBudget:       c.isChief(agentName, depth),
+		hourCache:            chiefCache,
 		BackgroundTasks:      backgroundTasks,
 		StartedOn:            startedOn,
 		OnQuestionsChanged:   c.publishQuestions,
@@ -2103,10 +2104,7 @@ var errRefreshSubAgentModels = errors.New("refresh sub-agent models")
 // refreshing credentials and the agent's models first when they changed.
 func (c *coordinator) subAgentCall(ctx context.Context, agent SessionAgent, sessionID, prompt string) (SessionAgentCall, error) {
 	model := agent.Model()
-	maxTokens := model.CatwalkCfg.DefaultMaxTokens
-	if model.ModelCfg.MaxTokens != 0 {
-		maxTokens = model.ModelCfg.MaxTokens
-	}
+	maxTokens := model.outputLimit()
 
 	providerCfg, ok := c.cfg.Config().Providers.Get(model.ModelCfg.Provider)
 	if !ok {

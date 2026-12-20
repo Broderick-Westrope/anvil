@@ -32,6 +32,7 @@ type turn struct {
 	a            *sessionAgent
 	call         SessionAgentCall
 	largeModel   Model
+	cacheTTL     string
 	providerCfg  config.ProviderConfig
 	promptPrefix string
 	mcpListing   mcpListing
@@ -372,11 +373,15 @@ func (t *turn) streamCall(history []fantasy.Message, files []fantasy.FilePart) f
 	if call.MaxOutputTokens > 0 {
 		maxOutputTokens = &call.MaxOutputTokens
 	}
+	headers := sessionHeaders(call.SessionID)
+	if t.cacheTTL != "" {
+		headers[hourCacheHeader] = t.cacheTTL
+	}
 	return fantasy.AgentStreamCall{
 		Prompt:           message.PromptWithTextAttachments(call.Prompt, call.Attachments),
 		Files:            files,
 		Messages:         history,
-		Headers:          sessionHeaders(call.SessionID),
+		Headers:          headers,
 		ProviderOptions:  call.ProviderOptions,
 		MaxOutputTokens:  maxOutputTokens,
 		TopP:             call.TopP,
@@ -486,6 +491,7 @@ func (t *turn) prepareStep(callContext context.Context, options fantasy.PrepareS
 	if a.usageRecorder != nil {
 		stepUsage := a.newCapture(usageKindTurn, t.runID, t.call.SessionID, t.parentSessionID, t.largeModel, prepared.Tools, prepared.Messages)
 		stepUsage.stepIndex = options.StepNumber
+		stepUsage.cacheTTL = t.cacheTTL
 		stepUsage.messageID = assistantMsg.ID
 		t.mu.Lock()
 		if t.havePrevTurn {
