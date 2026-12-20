@@ -299,7 +299,6 @@ func TestTheChiefAndLeadsListTheCommands(t *testing.T) {
 	wantLead := "<available_commands>\n" +
 		"- plug:zzsame (" + at(plugin, "zzsame") + ")\n" +
 		"- zzbuild <plan>: Build a plan (" + at(plugin, "zzbuild") + ")\n" +
-		"- zzgrill: Grill a doc (" + at(plugin, "zzgrill") + ")\n" +
 		"- zzsame (" + at(project, "zzsame") + ")\n" +
 		"</available_commands>"
 	require.Contains(t, builtPrompt(t, c, config.AgentLead, chiefDepth-1), wantLead)
