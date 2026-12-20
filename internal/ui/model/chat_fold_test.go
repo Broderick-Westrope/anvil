@@ -515,6 +515,28 @@ func TestChatToggleAllFoldsCountsATurnByItsRowsOnScreen(t *testing.T) {
 	require.False(t, open, "x is open on screen and y off screen doesn't count")
 }
 
+func TestChatToggleAllFoldsCoversTheRunningTurn(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, f.user("u", "Q"), f.tool("t1", "ok", false))
+
+	open, ok := c.ToggleAllFolds()
+	require.True(t, ok, "the running turn will fold")
+	require.True(t, open)
+
+	c.AppendMessages(f.assistant("a", "Answer", message.FinishReasonEndTurn))
+	c.Refold()
+	require.Equal(t, []string{"u", "t1", "a", "u:turn-summary"}, listIDs(c), "it opens as A said once it folds")
+
+	c.AppendMessages(f.user("v", "Q2"), f.tool("v1", "ok", false))
+	open, _ = c.ToggleAllFolds()
+	require.False(t, open, "every turn on screen is open")
+	c.AppendMessages(f.assistant("b", "Answer", message.FinishReasonEndTurn))
+	c.Refold()
+	require.NotContains(t, listIDs(c), "v1")
+}
+
 func TestChatTurnsAfterToggleAllFoldsStartFromConfig(t *testing.T) {
 	t.Parallel()
 

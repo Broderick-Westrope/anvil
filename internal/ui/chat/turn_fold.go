@@ -130,6 +130,21 @@ func FoldTurns(items []MessageItem) []TurnFold {
 	return folds
 }
 
+// RunningTurnKey is the key of the last turn when its run hasn't ended,
+// so a choice made before it folds can apply once it does.
+func RunningTurnKey(items []MessageItem) (string, bool) {
+	start := 0
+	for i := 1; i < len(items); i++ {
+		if startsTurn(items[i-1], items[i]) {
+			start = i
+		}
+	}
+	if len(items) == 0 || runEnded(items[start:]) {
+		return "", false
+	}
+	return items[start].ID(), true
+}
+
 // foldTurn is the fold of the turn items[start:end], or false when it has
 // nothing to fold.
 func foldTurn(items []MessageItem, start, end int) (TurnFold, bool) {
