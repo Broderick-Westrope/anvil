@@ -581,7 +581,7 @@ mod tests {
         typed(&mut rt, "c");
         assert_eq!(
             rt.state.attach.as_ref().map(Attach::quote).as_deref(),
-            Some("@eucoin-decay (error): go test ./bank/decay/... failed to build")
+            Some("@tide-decay (error): go test ./tides/decay/... failed to build")
         );
         rt.click("chief-chip-remove");
         rt.frame(1.0 / 60.0);
@@ -645,7 +645,7 @@ mod tests {
         rt.frame(11.0);
         let before = calls(&rt, "question.list").len();
         let changed = || {
-            let data = json!({"question_id": 57, "lead_id": "lead-triage", "chief_id": "chief-topics", "state": "answered", "updated_at": i64::MAX});
+            let data = json!({"question_id": 57, "lead_id": "lead-alerts", "chief_id": "chief-topics", "state": "answered", "updated_at": i64::MAX});
             Update::Stream(
                 "chief".into(),
                 StreamMsg::Event(crate::api::Event {

@@ -901,7 +901,7 @@ mod tests {
 
     fn two_hosts() -> Model {
         let mut model = Model::default();
-        model.set_hosts(vec![endpoint("chief", "/dev/topics", &["c-topics"]), endpoint("bank", "/dev/topics/bank", &["c-bank"])]);
+        model.set_hosts(vec![endpoint("chief", "/dev/topics", &["c-topics"]), endpoint("tidepool", "/dev/tidepool", &["c-tidepool"])]);
         model
     }
 
@@ -910,7 +910,7 @@ mod tests {
         let mut model = two_hosts();
         let q = |state: &str, at: i64| json!({"question_id": 9, "lead_id": "l1", "chief_id": "c-topics", "state": state, "updated_at": at});
         model.apply_event("chief", event("lead_question.changed", "question:9", q("open", 100)));
-        model.apply_event("bank", event("lead_question.changed", "question:9", q("answered", 300)));
+        model.apply_event("tidepool", event("lead_question.changed", "question:9", q("answered", 300)));
         model.apply_event("chief", event("lead_question.changed", "question:9", q("proposed", 200)));
         assert_eq!(model.question(9).unwrap().state, "answered");
         model.apply_event("chief", event("lead_question.changed", "question:9", q("dismissed", 300)));
@@ -966,8 +966,8 @@ mod tests {
             "chief",
             event(
                 "lead.changed",
-                "lead:lead-triage",
-                json!({"session_id": "lead-triage", "chief_session_id": "chief-topics", "handle": "triage-intake", "display_state": "working", "unseen": true, "last_activity_at": 5}),
+                "lead:lead-alerts",
+                json!({"session_id": "lead-alerts", "chief_session_id": "chief-topics", "handle": "studio-alerts", "display_state": "working", "unseen": true, "last_activity_at": 5}),
             ),
         );
         let groups = queue(&model, &BTreeSet::new());
@@ -984,8 +984,8 @@ mod tests {
             event("lead.changed", "lead:a", json!({"session_id": "a", "chief_session_id": "c-topics", "display_state": "working"})),
         );
         model.apply_event(
-            "bank",
-            event("lead.changed", "lead:b", json!({"session_id": "b", "chief_session_id": "c-bank", "display_state": "working"})),
+            "tidepool",
+            event("lead.changed", "lead:b", json!({"session_id": "b", "chief_session_id": "c-tidepool", "display_state": "working"})),
         );
         model.apply_snapshot(
             "chief",
@@ -1006,10 +1006,10 @@ mod tests {
     #[test]
     fn an_endpoint_that_leaves_takes_its_entities_and_events_for_it_are_ignored() {
         let mut model = two_hosts();
-        model.apply_event("bank", event("lead.changed", "lead:b", json!({"session_id": "b", "chief_session_id": "c-bank"})));
+        model.apply_event("tidepool", event("lead.changed", "lead:b", json!({"session_id": "b", "chief_session_id": "c-tidepool"})));
         model.set_hosts(vec![endpoint("chief", "/dev/topics", &["c-topics"])]);
         assert_eq!(model.leads().count(), 0);
-        model.apply_event("bank", event("lead.changed", "lead:b", json!({"session_id": "b"})));
+        model.apply_event("tidepool", event("lead.changed", "lead:b", json!({"session_id": "b"})));
         assert_eq!(model.leads().count(), 0);
     }
 
@@ -1147,7 +1147,7 @@ mod tests {
             )
         };
         model.apply_event("chief", ask("late", 300));
-        model.apply_event("bank", ask("early", 100));
+        model.apply_event("tidepool", ask("early", 100));
         model.apply_event(
             "chief",
             event(
@@ -1186,9 +1186,9 @@ mod tests {
         let mut model = Model::default();
         let mut chief = endpoint("chief", "/dev/topics", &["c-topics"]);
         chief.socket = "/run/chief.sock".into();
-        let mut bank = endpoint("9f2c1a", "/dev/topics/bank", &[]);
-        bank.socket = "/run/9f2c1a.sock".into();
-        model.set_hosts(vec![chief, bank]);
+        let mut tidepool = endpoint("9f2c1a", "/dev/tidepool", &[]);
+        tidepool.socket = "/run/9f2c1a.sock".into();
+        model.set_hosts(vec![chief, tidepool]);
         model.apply_event("9f2c1a", event("permission.requested", "permission:p", json!({"id": "p", "tool_name": "bash"})));
         model.apply_event(
             "9f2c1a",
@@ -1215,11 +1215,11 @@ mod tests {
         let ask = |id: &str, session: &str, root: &str| {
             event("permission.requested", &format!("permission:{id}"), json!({"id": id, "session_id": session, "root_session_id": root}))
         };
-        model.apply_event("bank", ask("lead", "l", ""));
-        model.apply_event("bank", ask("sub", "sub-1", "l"));
-        model.apply_event("bank", ask("chief", "c-topics", ""));
-        model.apply_event("bank", ask("chief-sub", "sub-2", "c-bank"));
-        model.apply_event("bank", ask("window", "ses-9", "ses-9"));
+        model.apply_event("tidepool", ask("lead", "l", ""));
+        model.apply_event("tidepool", ask("sub", "sub-1", "l"));
+        model.apply_event("tidepool", ask("chief", "c-topics", ""));
+        model.apply_event("tidepool", ask("chief-sub", "sub-2", "c-tidepool"));
+        model.apply_event("tidepool", ask("window", "ses-9", "ses-9"));
         let shown: BTreeSet<Target> = order(&queue(&model, &BTreeSet::new())).into_iter().collect();
         let want: BTreeSet<Target> = ["lead", "sub", "chief", "chief-sub"].into_iter().map(|id| Target::Permission(id.into())).collect();
         assert_eq!(shown, want);
@@ -1242,9 +1242,9 @@ mod tests {
             [
                 ("@anvil-serve-sse", "serve: SSE event stream for the GUI", false, false),
                 ("@decay-backfill", "Backfill decay for November", true, false),
-                ("@vera-lint", "Add lint rules for deploy-gate owners", false, false),
+                ("@tally-lint", "Add lint rules for deploy-gate owners", false, false),
                 ("@pipeline-retry", "Stop flaky e2e tests blocking the deploy gate", false, false),
-                ("@cycle-time", "Chart cycle time per pilot team", false, false),
+                ("@cycle-time", "Chart cycle time per tally repo", false, false),
                 ("unknown lead", "abe2ac90", true, true),
             ],
             "a closed lead is named from the summary; only one nothing names is unknown"
@@ -1325,7 +1325,7 @@ mod tests {
         assert_eq!(next_needing(&groups, None), Some(Target::Question(41)));
         assert_eq!(next_needing(&groups, Some(&Target::Question(57))), Some(Target::Lead("lead-decay".into())));
         assert_eq!(next_needing(&groups, Some(&Target::Permission("perm-3".into()))), Some(Target::Question(41)));
-        assert_eq!(next_needing(&groups, Some(&Target::Lead("lead-vera".into()))), Some(Target::Question(41)));
+        assert_eq!(next_needing(&groups, Some(&Target::Lead("lead-lint".into()))), Some(Target::Question(41)));
     }
 
     #[test]
@@ -1359,10 +1359,10 @@ mod tests {
     fn chiefs_come_from_run_files_info_and_instance() {
         let mut model = two_hosts();
         model.apply_stream(
-            "bank",
+            "tidepool",
             StreamMsg::Connected(
                 serde_json::from_value(
-                    json!({"protocol": 1, "instance": {"working_dir": "/dev/topics/bank", "chief_session_ids": ["c-bank-2"]}}),
+                    json!({"protocol": 1, "instance": {"working_dir": "/dev/tidepool", "chief_session_ids": ["c-tidepool-2"]}}),
                 )
                 .unwrap(),
             ),
@@ -1370,7 +1370,7 @@ mod tests {
         model.apply_event("chief", event("instance.changed", "instance", json!({"chief_session_ids": ["c-topics-2"]})));
         let mut ids: Vec<String> = model.hosts.values().flat_map(Host::chief_ids).collect();
         ids.sort();
-        assert_eq!(ids, ["c-bank", "c-bank-2", "c-topics", "c-topics-2"]);
+        assert_eq!(ids, ["c-tidepool", "c-tidepool-2", "c-topics", "c-topics-2"]);
     }
 
     #[test]
@@ -1380,7 +1380,7 @@ mod tests {
         model = two_hosts();
         model.apply_stream("chief", StreamMsg::Snapshot(snapshot(json!({}))));
         assert!(!model.settled());
-        model.apply_stream("bank", StreamMsg::Refused("speaks protocol 2".into()));
+        model.apply_stream("tidepool", StreamMsg::Refused("speaks protocol 2".into()));
         assert!(model.settled());
     }
 

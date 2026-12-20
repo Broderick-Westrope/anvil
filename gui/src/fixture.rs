@@ -1,5 +1,5 @@
 //! A two-endpoint model for scenes and tests: the chief host in the topics hub, holding every
-//! lead, and a directory host in `bank/` with two prompts, one from a lead's subagent (shown) and
+//! lead, and a directory host in `tidepool/` with two prompts, one from a lead's subagent (shown) and
 //! one from an ordinary session (not), built by feeding snapshots through the same path live data
 //! takes.
 
@@ -33,29 +33,29 @@ fn snapshot(global: serde_json::Value) -> StreamMsg {
 }
 
 /// The done lead with one change, an open PR whose checks pass, reporting `result`.
-fn vera(result: &str) -> serde_json::Value {
+fn lint_lead(result: &str) -> serde_json::Value {
     let ago = |minutes: i64| NOW - minutes * MIN;
     json!({
-        "session_id": "lead-vera", "chief_session_id": "chief-topics", "handle": "vera-lint",
+        "session_id": "lead-lint", "chief_session_id": "chief-topics", "handle": "tally-lint",
         "label": "Add lint rules for deploy-gate owners", "display_state": "done", "state_since": ago(14), "unseen": true,
         "result": result,
         "created_at": ago(61), "cost": 2.41,
         "changes": [{
-            "repo": "/Users/brodie/dev/agentic-pipeline", "worktree": "/Users/brodie/wt/vera-lint", "branch": "vera-lint-rules",
+            "repo": "/Users/brodie/dev/tally", "worktree": "/Users/brodie/wt/tally-lint", "branch": "lint-rules",
             "base": "main", "ahead": 3, "unpushed": 0, "uncommitted": 0,
             "files": [{"path": "lint/rules/gate-owner.yaml", "added": 13, "deleted": 0}, {"path": "lint/config.go", "added": 5, "deleted": 1}],
-            "pr": {"number": 412, "url": "https://github.com/eucalyptusvc/agentic-pipeline/pull/412", "state": "open", "checks": "success"}
+            "pr": {"number": 412, "url": "https://github.com/example/tally/pull/412", "state": "open", "checks": "success"}
         }]
     })
 }
 
-const VERA_REPORT: &str = "**Added `gate-owner` as a warning, promoting to an error on 15 Jan.**\n\n- 11 existing gates fail the rule today; none of them block\n- `Severity()` now defaults to warning while a rule has an unpromoted rollout\n\nThe rule keeps its promotion date in its own file:\n\n```yaml\nseverity: warning\nrollout:\n  # promote to error once the backlog is under 5 gates\n  promote_after: 2027-01-15\n```\n\nReviewer flagged one nit (a test name) and it was fixed. No open concerns.";
+const LINT_REPORT: &str = "**Added `gate-owner` as a warning, promoting to an error on 15 Jan.**\n\n- 11 existing gates fail the rule today; none of them block\n- `Severity()` now defaults to warning while a rule has an unpromoted rollout\n\nThe rule keeps its promotion date in its own file:\n\n```yaml\nseverity: warning\nrollout:\n  # promote to error once the backlog is under 5 gates\n  promote_after: 2027-01-15\n```\n\nReviewer flagged one nit (a test name) and it was fixed. No open concerns.";
 
 pub fn model() -> Model {
     let mut model = Model::default();
     model.apply(Update::Hosts(vec![
         endpoint("chief", "/Users/brodie/dev/topics", &["chief-topics"]),
-        endpoint("9f2c1a", "/Users/brodie/dev/topics/bank", &[]),
+        endpoint("9f2c1a", "/Users/brodie/dev/tidepool", &[]),
     ]));
 
     let ago = |minutes: i64| NOW - minutes * MIN;
@@ -75,7 +75,7 @@ pub fn model() -> Model {
                         "chief": {"verdict": "proposed", "reason": "The retries doc only covers 429, so nothing says how 503 should behave."}
                     }]
                 },
-                vera(VERA_REPORT),
+                lint_lead(LINT_REPORT),
                 {
                     "session_id": "lead-sse", "chief_session_id": "chief-topics", "handle": "anvil-serve-sse",
                     "label": "serve: SSE event stream for the GUI", "display_state": "done", "state_since": ago(31), "unseen": false,
@@ -87,13 +87,13 @@ pub fn model() -> Model {
                     }]
                 },
                 {
-                    "session_id": "lead-flaky", "chief_session_id": "chief-topics", "handle": "lgtm-flaky",
-                    "label": "drafting gate retries for lgtm-buddy", "display_state": "working", "state_since": ago(44),
+                    "session_id": "lead-flaky", "chief_session_id": "chief-topics", "handle": "ferry-flaky",
+                    "label": "drafting gate retries for ferry", "display_state": "working", "state_since": ago(44),
                     "created_at": ago(44), "current_activity": {"tool": "edit"}
                 },
                 {
                     "session_id": "lead-cycle", "chief_session_id": "chief-topics", "handle": "cycle-time",
-                    "label": "Chart cycle time per pilot team", "display_state": "working", "state_since": ago(18),
+                    "label": "Chart cycle time per tally repo", "display_state": "working", "state_since": ago(18),
                     "created_at": ago(38), "current_activity": {"tool": "read"}, "cost": 0.64
                 },
                 {
@@ -116,24 +116,24 @@ pub fn model() -> Model {
                     }]
                 },
                 {
-                    "session_id": "lead-decay", "chief_session_id": "chief-topics", "handle": "eucoin-decay",
-                    "label": "Apply the daily eucoin decay", "display_state": "error", "state_since": ago(23), "created_at": ago(40),
+                    "session_id": "lead-decay", "chief_session_id": "chief-topics", "handle": "tide-decay",
+                    "label": "Apply the daily tide decay", "display_state": "error", "state_since": ago(23), "created_at": ago(40),
                     "cost": 0.87,
-                    "result": "go test ./bank/decay/... failed to build\n\n$ go test ./bank/decay/...\n# eucoin/bank/decay\ndecay/apply.go:41:2: undefined: ledger.Snapshot\ndecay/apply.go:58:9: cannot use rate (variable of type float32) as float64 value in argument to ledger.Scale\nFAIL\teucoin/bank/decay [build failed]\nexit status 1"
+                    "result": "go test ./tides/decay/... failed to build\n\n$ go test ./tides/decay/...\n# tidepool/tides/decay\ndecay/apply.go:41:2: undefined: ledger.Snapshot\ndecay/apply.go:58:9: cannot use rate (variable of type float32) as float64 value in argument to ledger.Scale\nFAIL\ttidepool/tides/decay [build failed]\nexit status 1"
                 },
                 {
-                    "session_id": "lead-triage", "chief_session_id": "chief-topics", "handle": "triage-intake",
-                    "label": "Decide intake escalation", "display_state": "idle", "state_since": ago(31), "created_at": ago(66),
+                    "session_id": "lead-alerts", "chief_session_id": "chief-topics", "handle": "studio-alerts",
+                    "label": "Decide alert escalation", "display_state": "idle", "state_since": ago(31), "created_at": ago(66),
                     "questions": [{
-                        "question_id": 57, "lead_id": "lead-triage", "chief_id": "chief-topics", "state": "open",
-                        "handle": "triage-intake", "created_at": ago(31), "updated_at": ago(31),
+                        "question_id": 57, "lead_id": "lead-alerts", "chief_id": "chief-topics", "state": "open",
+                        "handle": "studio-alerts", "created_at": ago(31), "updated_at": ago(31),
                         "body": "An unacked page: escalate to the secondary after 5 minutes, or 10?"
                     }]
                 }
             ],
             "pending_permissions": [{
                 "id": "perm-1", "session_id": "lead-flaky", "tool_call_id": "call-9", "tool_name": "bash",
-                "description": "Run the e2e suite against staging", "path": "/Users/brodie/wt/lgtm-flaky",
+                "description": "Run the e2e suite against staging", "path": "/Users/brodie/wt/ferry-flaky",
                 "input": "npm run e2e -- --project=staging --repeat-each=5", "created_at": ago(9)
             }]
         })),
@@ -142,12 +142,12 @@ pub fn model() -> Model {
         "9f2c1a".into(),
         snapshot(json!({
             "pending_permissions": [{
-                "id": "perm-2", "session_id": "ses-bank", "tool_call_id": "call-3", "tool_name": "bash",
-                "description": "Run the decay tests", "path": "/Users/brodie/dev/topics/bank",
-                "input": "go test ./bank/decay/... -run TestDecay -count=1", "created_at": ago(4)
+                "id": "perm-2", "session_id": "ses-tidepool", "tool_call_id": "call-3", "tool_name": "bash",
+                "description": "Run the decay tests", "path": "/Users/brodie/dev/tidepool",
+                "input": "go test ./tides/decay/... -run TestDecay -count=1", "created_at": ago(4)
             }, {
                 "id": "perm-3", "session_id": "sub-cycle-1", "root_session_id": "lead-cycle", "tool_call_id": "call-5",
-                "tool_name": "bash", "description": "Read merge times for the pilot teams", "path": "/Users/brodie/dev/agentic-pipeline",
+                "tool_name": "bash", "description": "Read merge times for the tally repos", "path": "/Users/brodie/dev/tally",
                 "input": "gh pr list --state merged --limit 200 --json mergedAt,createdAt,author", "created_at": ago(6)
             }]
         })),
@@ -159,7 +159,7 @@ pub fn model() -> Model {
                 "chief_session_id": "chief-topics", "cost": 14.12, "own_cost": 3.18,
                 "leads": [
                     {"session_id": "lead-retry", "cost": 1.12},
-                    {"session_id": "lead-vera", "cost": 2.41},
+                    {"session_id": "lead-lint", "cost": 2.41},
                     {"session_id": "lead-sse", "cost": 3.80},
                     {"session_id": "lead-cycle", "cost": 0.64},
                     {"session_id": "e7709e60-closed", "cost": 2.62, "handle": "decay-backfill", "label": "Backfill decay for November"},
@@ -197,27 +197,27 @@ pub fn two_changes() -> crate::api::Event {
     }
 }
 
-/// `@triage-intake`'s question as one long paragraph with inline code and no blank line, the
+/// `@studio-alerts`'s question as one long paragraph with inline code and no blank line, the
 /// shape real leads write.
 pub fn long_question() -> crate::api::Event {
     crate::api::Event {
         kind: "lead_question.changed".into(),
         key: "question:57".into(),
         data: json!({
-            "question_id": 57, "lead_id": "lead-triage", "chief_id": "chief-topics", "state": "open", "handle": "triage-intake",
+            "question_id": 57, "lead_id": "lead-alerts", "chief_id": "chief-topics", "state": "open", "handle": "studio-alerts",
             "created_at": NOW - 31 * MIN, "updated_at": i64::MAX,
-            "body": "Should an unacked page escalate to the secondary after 5 minutes or 10? `intake/escalate.go` hard-codes `SecondaryAfter = 10 * time.Minute`, and the last 30 days show 4 pages acked between minute 5 and 10, all by the primary, so 5 would have woken the secondary 4 times for nothing. The on-call doc (`disturbed/oncall.md`) says 5 but was written before the paging change in commit fe8b8e7a6c1394b96c3e3ac2658567ca9d69126c. I can change the constant and the doc together once you pick, or leave both at 10."
+            "body": "Should an unacked page escalate to the secondary after 5 minutes or 10? `alerts/escalate.go` hard-codes `SecondaryAfter = 10 * time.Minute`, and the last 30 days show 4 pages acked between minute 5 and 10, all by the primary, so 5 would have woken the secondary 4 times for nothing. The on-call doc (`docs/oncall.md`) says 5 but was written before the paging change in commit fe8b8e7a6c1394b96c3e3ac2658567ca9d69126c. I can change the constant and the doc together once you pick, or leave both at 10."
         }),
         ..Default::default()
     }
 }
 
-/// `lead-vera` reporting with a Mermaid diagram.
+/// `lead-lint` reporting with a Mermaid diagram.
 pub fn diagram_report() -> crate::api::Event {
-    let lead = vera(
+    let lead = lint_lead(
         "**Gate owners now come from CODEOWNERS.**\n\n```mermaid\nflowchart LR\n  co[CODEOWNERS] --> lint[gate-owner rule]\n  cfg[gate config] --> lint\n  lint -->|warning until 15 Jan| ci[CI]\n```\n\nThe rule reads both and warns on a gate with no owner.",
     );
-    crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-vera".into(), data: lead, ..Default::default() }
+    crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data: lead, ..Default::default() }
 }
 
 /// A `message.list` result for `lead-gate`, in the wire shape: five tool calls, two of them task
@@ -230,7 +230,7 @@ pub fn gate_messages() -> serde_json::Value {
     let message = |id: &str, role: &str, minutes: i64, parts: Vec<serde_json::Value>| json!({"id": id, "role": role, "session_id": "lead-gate", "parts": parts, "created_at": secs(minutes), "updated_at": secs(minutes), "message_type": "normal"});
     json!({"seq": "e1.40", "messages": [
         message("m1", "assistant", 26, vec![call("call-glob", "glob", json!({"pattern": "**/CODEOWNERS"}), 26, true)]),
-        message("m2", "tool", 26, vec![result("call-glob", "glob", "agentic-pipeline/CODEOWNERS")]),
+        message("m2", "tool", 26, vec![result("call-glob", "glob", "tally/CODEOWNERS")]),
         message("m3", "assistant", 24, vec![
             json!({"type": "text", "data": {"text": "Mapping the gates first."}}),
             call("call-exp", "task", json!({"subagent_type": "explorer", "description": "Find every gate config and its owner", "prompt": "List each gate config and who owns it."}), 24, true),
@@ -295,9 +295,9 @@ pub fn chief_messages() -> serde_json::Value {
         message("c1", "user", "message", 70, vec![text("Which of today's leads can wait until after lunch?")]),
         message("c2", "assistant", "message", 69, vec![
             json!({"type": "reasoning", "data": {"thinking": "weigh the blockers"}}),
-            text("Go in order of how much each one blocks:\n\n1. the permission for **@lgtm-flaky** is one keypress and unblocks a lead mid-run\n2. the proposal for **@pipeline-retry** is a read-and-accept\n3. **@triage-intake** has no proposal, so give it a clear half hour\n\nEverything under *To review* can wait until after lunch."),
+            text("Go in order of how much each one blocks:\n\n1. the permission for **@ferry-flaky** is one keypress and unblocks a lead mid-run\n2. the proposal for **@pipeline-retry** is a read-and-accept\n3. **@studio-alerts** has no proposal, so give it a clear half hour\n\nEverything under *To review* can wait until after lunch."),
         ]),
-        message("c3", "user", "job_event", 60, vec![text("@triage-intake asked: An unacked page: escalate after 5 minutes, or 10?")]),
+        message("c3", "user", "job_event", 60, vec![text("@studio-alerts asked: An unacked page: escalate after 5 minutes, or 10?")]),
         message("c4", "user", "message", 41, vec![text("Show me the retry config you'd use.")]),
         message("c5", "assistant", "message", 40, vec![
             text("Something like this:\n\n```yaml\nretries: 5\nbackoff:\n  initial: 2s\n  on: [429, 503]\n```\n\nIt matches the retries doc and covers 503."),
@@ -331,7 +331,7 @@ pub fn handled_questions() -> Vec<crate::api::Question> {
             "lead_title": "serve: SSE event stream for the GUI", "body": "Should the heartbeat be 15s or 30s?", "answer": "15s, under the GUI's 40s read timeout.",
             "created_at": at(140), "resolved_at": at(70), "updated_at": at(70),
             "chief": {"verdict": "answered", "reason": "The serve contract sets 15s."}},
-        {"question_id": 33, "lead_id": "lead-vera", "chief_id": "chief-topics", "state": "answered", "handle": "vera-lint",
+        {"question_id": 33, "lead_id": "lead-lint", "chief_id": "chief-topics", "state": "answered", "handle": "tally-lint",
             "lead_title": "Add lint rules for deploy-gate owners", "body": "Warn or error on a missing gate owner?", "answer": "Warn until 15 Jan, then error.",
             "created_at": at(90), "resolved_at": at(40), "updated_at": at(40),
             "chief": {"verdict": "answered", "reason": "The rollout plan promotes rules after two weeks."}},

@@ -533,7 +533,7 @@ mod tests {
         assert_eq!(folder, ["/usr/bin/open", "-b", "com.microsoft.VSCode", "--", "/Users/b/Application Support/wt"]);
         assert_eq!(link, ["/usr/bin/open", "vscode://x/focus?path=%2F"]);
         assert!(launch_commands("-a Calculator", "vscode://x").is_err(), "a leading dash is relative");
-        assert!(launch_commands("wt/vera", "vscode://x").is_err());
+        assert!(launch_commands("wt/lint", "vscode://x").is_err());
         assert!(launch_commands("", "vscode://x").is_err());
     }
 

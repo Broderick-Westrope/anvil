@@ -496,12 +496,12 @@ pub fn spec() -> AppSpec<State> {
     AppSpec::<State> {
         scenes: &[
             ("queue", |s| scene(s, Some(Target::Question(41)))),
-            ("lead", |s| scene(s, Some(Target::Lead("lead-vera".into())))),
+            ("lead", |s| scene(s, Some(Target::Lead("lead-lint".into())))),
             ("permission", |s| scene(s, Some(Target::Permission("perm-1".into())))),
             ("failed", |s| scene(s, Some(Target::Lead("lead-decay".into())))),
             ("working", |s| scene(s, Some(Target::Lead("lead-gate".into())))),
             ("stopped", |s| scene(s, Some(Target::Lead("lead-prune".into())))),
-            ("done", |s| scene(s, Some(Target::Lead("lead-vera".into())))),
+            ("done", |s| scene(s, Some(Target::Lead("lead-lint".into())))),
             ("done-multi", |s| {
                 scene(s, None);
                 s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::two_changes())));
@@ -511,7 +511,7 @@ pub fn spec() -> AppSpec<State> {
             ("done-mermaid", |s| {
                 scene(s, None);
                 s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::diagram_report())));
-                s.select(Some(Target::Lead("lead-vera".into())));
+                s.select(Some(Target::Lead("lead-lint".into())));
             }),
             ("chief", |s| {
                 scene(s, Some(Target::Question(41)));
@@ -529,7 +529,7 @@ pub fn spec() -> AppSpec<State> {
                 s.ensure_cursor();
             }),
             ("done-feedback", |s| {
-                scene(s, Some(Target::Lead("lead-vera".into())));
+                scene(s, Some(Target::Lead("lead-lint".into())));
                 s.request_changes();
                 s.dock.steer = TextEdit::new("Promote gate-owner to an error once the backlog is under five.");
             }),
@@ -549,7 +549,7 @@ pub fn spec() -> AppSpec<State> {
                 scene(s, Some(Target::Question(41)));
                 s.cost_open = true;
             }),
-            ("palette", |s| palette(s, Some(Target::Lead("lead-vera".into())), "re")),
+            ("palette", |s| palette(s, Some(Target::Lead("lead-lint".into())), "re")),
             ("palette-steer", |s| {
                 palette(s, Some(Target::Question(41)), "@gate-owners Use the root CODEOWNERS file, not the per-team ones")
             }),
@@ -564,7 +564,7 @@ pub fn spec() -> AppSpec<State> {
             }),
             ("home-closed-sheet", |s| scene(s, Some(Target::Closed("lead-muninn".into())))),
             ("away-selected", |s| {
-                scene(s, Some(Target::Lead("lead-vera".into())));
+                scene(s, Some(Target::Lead("lead-lint".into())));
                 s.presence.input_at = fixture::NOW - home::IDLE;
             }),
             ("empty", |s| {
@@ -673,7 +673,7 @@ mod tests {
             "row-permission-perm-1",
             "row-permission-perm-3",
             "row-lead-lead-decay",
-            "row-lead-lead-vera",
+            "row-lead-lead-lint",
             "row-lead-lead-docs",
             "row-lead-lead-prune",
             "chief-rail",
@@ -682,7 +682,7 @@ mod tests {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
         for key in
-            ["row-lead-lead-retry", "row-lead-lead-flaky", "row-lead-lead-triage", "row-lead-lead-cycle", "row-permission-perm-2", "leads"]
+            ["row-lead-lead-retry", "row-lead-lead-flaky", "row-lead-lead-alerts", "row-lead-lead-cycle", "row-permission-perm-2", "leads"]
         {
             assert!(rt.find(key).is_none(), "{key} should not show");
         }
@@ -715,7 +715,7 @@ mod tests {
         let gone = crate::api::Event {
             kind: "lead_question.changed".into(),
             key: "question:57".into(),
-            data: json!({"question_id": 57, "lead_id": "lead-triage", "chief_id": "chief-topics", "state": "answered", "updated_at": i64::MAX}),
+            data: json!({"question_id": 57, "lead_id": "lead-alerts", "chief_id": "chief-topics", "state": "answered", "updated_at": i64::MAX}),
             ..Default::default()
         };
         rt.state.model.apply_event("chief", gone);
@@ -733,7 +733,7 @@ mod tests {
         updates.send(Update::Stream("chief".into(), crate::wire::StreamMsg::Refused("speaks protocol 2".into()))).unwrap();
         rt.frame(1.0 / 60.0);
         let texts = texts(&rt);
-        assert!(texts.iter().any(|t| t == "bank reconnecting: connection refused"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "tidepool reconnecting: connection refused"), "{texts:?}");
         assert!(texts.iter().any(|t| t == "topics: speaks protocol 2"));
 
         updates.send(Update::Hosts(Vec::new())).unwrap();
@@ -805,13 +805,13 @@ mod tests {
     fn each_scene_selects_what_it_is_named_for() {
         let want = [
             ("queue", Target::Question(41)),
-            ("lead", Target::Lead("lead-vera".into())),
+            ("lead", Target::Lead("lead-lint".into())),
             ("permission", Target::Permission("perm-1".into())),
             ("failed", Target::Lead("lead-decay".into())),
             ("working", Target::Lead("lead-gate".into())),
             ("stopped", Target::Lead("lead-prune".into())),
             ("done-multi", Target::Lead("lead-sse".into())),
-            ("done-mermaid", Target::Lead("lead-vera".into())),
+            ("done-mermaid", Target::Lead("lead-lint".into())),
             ("question-long", Target::Question(57)),
             ("question-edit", Target::Question(41)),
             ("permission-followup", Target::Permission("perm-1".into())),
@@ -922,9 +922,9 @@ mod tests {
     #[test]
     fn a_done_lead_shows_its_changes_and_cost() {
         let mut rt = runtime(None);
-        rt.click("row-lead-lead-vera");
+        rt.click("row-lead-lead-lint");
         rt.frame(1.0 / 60.0);
-        assert_eq!(rt.state.selected, Some(Target::Lead("lead-vera".into())));
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())));
         assert!(rt.find("focus-lead").is_some());
         assert!(rt.find("dock-close").is_some());
         let texts = texts(&rt);
@@ -1092,7 +1092,7 @@ mod tests {
         hold_ends(&mut rt);
         assert!(rt.state.actions.captured().is_empty());
         assert!(rt.state.actions.pending().is_empty());
-        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("@lgtm-flaky was answered elsewhere"));
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("@ferry-flaky was answered elsewhere"));
     }
 
     #[test]
@@ -1167,7 +1167,7 @@ mod tests {
         typed(&mut rt, "k");
         press(&mut rt, Key::Up, Mods::default());
         assert_eq!(rt.state.selected, Some(Target::Question(41)));
-        rt.state.select(Some(Target::Lead("lead-vera".into())));
+        rt.state.select(Some(Target::Lead("lead-lint".into())));
         typed(&mut rt, "n");
         assert_eq!(rt.state.selected, Some(Target::Question(41)));
         rt.state.select(Some(Target::Permission("perm-3".into())));
@@ -1310,7 +1310,7 @@ mod tests {
     fn a_sheet_change_moves_no_text_across_the_sheet() {
         let mut rt = runtime(Some(Target::Lead("lead-gate".into())));
         rt.frame(1.0);
-        for next in ["row-lead-lead-docs", "row-lead-lead-vera", "row-question-41", "row-lead-lead-decay"] {
+        for next in ["row-lead-lead-docs", "row-lead-lead-lint", "row-question-41", "row-lead-lead-decay"] {
             rt.click(next);
             for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2, 0.4] {
                 rt.frame(dt);
@@ -1346,7 +1346,7 @@ mod tests {
     fn switching_between_home_and_a_sheet_moves_no_text() {
         let mut rt = runtime(None);
         rt.frame(1.0);
-        for next in ["home-lead-muninn", "wordmark", "row-lead-lead-vera", "wordmark", "home-lead-hero", "row-question-41", "wordmark"] {
+        for next in ["home-lead-muninn", "wordmark", "row-lead-lead-lint", "wordmark", "home-lead-hero", "row-question-41", "wordmark"] {
             rt.click(next);
             for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2, 0.4] {
                 rt.frame(dt);
@@ -1448,7 +1448,7 @@ mod tests {
             rt.frame(dt);
             assert_lines_hold_their_text(&rt, "after a prompt arrives");
         }
-        tx.send(line("n2", false, "Only **@triage-intake**, which has no proposal.")).unwrap();
+        tx.send(line("n2", false, "Only **@studio-alerts**, which has no proposal.")).unwrap();
         for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2] {
             rt.frame(dt);
             assert_lines_hold_their_text(&rt, "after a reply arrives");
@@ -1507,8 +1507,8 @@ mod tests {
         .unwrap();
         let lead = crate::api::Event {
             kind: "lead.changed".into(),
-            key: "lead:lead-vera".into(),
-            data: json!({"session_id": "lead-vera", "chief_session_id": "chief-topics", "handle": "vera-lint", "display_state": "done",
+            key: "lead:lead-lint".into(),
+            data: json!({"session_id": "lead-lint", "chief_session_id": "chief-topics", "handle": "tally-lint", "display_state": "done",
                 "result": reply}),
             ..Default::default()
         };
@@ -1525,7 +1525,7 @@ mod tests {
         rt.frame(0.1);
         assert_token_wraps(&rt, "chief-msgs", "chief-pane");
         assert_token_wraps(&rt, "focus-message", "focus");
-        rt.click("row-lead-lead-vera");
+        rt.click("row-lead-lead-lint");
         rt.frame(0.1);
         assert_token_wraps(&rt, "report", "focus");
     }

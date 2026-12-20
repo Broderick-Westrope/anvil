@@ -367,7 +367,7 @@ mod tests {
         rt.frame(1.0 / 60.0);
     }
 
-    const VERA: &str = "change-Users:brodie:wt:vera-lint";
+    const LINT: &str = "change-Users:brodie:wt:tally-lint";
     const SSE: &str = "change-Users:brodie:wt:serve-sse";
     const WTP: &str = "change-Users:brodie:wt:wtp-prune";
 
@@ -382,11 +382,11 @@ mod tests {
         rt.frame(1.0 / 60.0);
     }
 
-    fn vera_with(changes: Value) -> Update {
+    fn lint_with(changes: Value) -> Update {
         let event = crate::api::Event {
             kind: "lead.changed".into(),
-            key: "lead:lead-vera".into(),
-            data: json!({"session_id": "lead-vera", "chief_session_id": "chief-topics", "handle": "vera-lint", "display_state": "done",
+            key: "lead:lead-lint".into(),
+            data: json!({"session_id": "lead-lint", "chief_session_id": "chief-topics", "handle": "tally-lint", "display_state": "done",
                 "changes": changes}),
             ..Default::default()
         };
@@ -403,19 +403,19 @@ mod tests {
 
     #[test]
     fn o_opens_the_selected_changes_pr_and_d_opens_its_worktree_in_revu() {
-        let mut rt = runtime("lead-vera", false);
+        let mut rt = runtime("lead-lint", false);
         typed(&mut rt, "o");
-        assert_eq!(rt.take_url_requests(), ["https://github.com/eucalyptusvc/agentic-pipeline/pull/412"]);
+        assert_eq!(rt.take_url_requests(), ["https://github.com/example/tally/pull/412"]);
         assert_eq!(notice(&rt), None, "an open that worked says nothing");
         typed(&mut rt, "D");
-        assert_eq!(rt.state.actions.launched(), ["vscode://broderick-westrope.revu/focus?path=%2FUsers%2Fbrodie%2Fwt%2Fvera-lint"]);
-        assert_eq!(notice(&rt).as_deref(), Some("Opening agentic-pipeline/vera-lint-rules in Revu"));
+        assert_eq!(rt.state.actions.launched(), ["vscode://broderick-westrope.revu/focus?path=%2FUsers%2Fbrodie%2Fwt%2Ftally-lint"]);
+        assert_eq!(notice(&rt).as_deref(), Some("Opening tally/lint-rules in Revu"));
         assert!(rt.state.actions.captured().is_empty(), "nothing sent to a host");
 
-        rt.click(&key(VERA, "pr"));
+        rt.click(&key(LINT, "pr"));
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.take_url_requests().len(), 1, "the PR link opens it too");
-        rt.click(&key(VERA, "revu"));
+        rt.click(&key(LINT, "revu"));
         rt.click("dock-revu");
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.actions.launched().len(), 3, "and both Revu buttons");
@@ -428,8 +428,8 @@ mod tests {
         typed(&mut rt, "D");
         assert!(rt.take_url_requests().is_empty() && rt.state.actions.launched().is_empty());
 
-        let mut rt = runtime("lead-vera", false);
-        feed(&mut rt, vera_with(json!([])));
+        let mut rt = runtime("lead-lint", false);
+        feed(&mut rt, lint_with(json!([])));
         typed(&mut rt, "o");
         typed(&mut rt, "D");
         assert!(rt.take_url_requests().is_empty() && rt.state.actions.launched().is_empty(), "no changes, nothing to open");
@@ -438,7 +438,7 @@ mod tests {
 
     #[test]
     fn o_and_d_typed_in_the_feedback_box_open_nothing() {
-        let mut rt = runtime("lead-vera", false);
+        let mut rt = runtime("lead-lint", false);
         typed(&mut rt, "r");
         typed(&mut rt, "o");
         typed(&mut rt, "D");
@@ -449,10 +449,10 @@ mod tests {
     #[test]
     fn a_pr_link_opens_only_over_https() {
         for url in ["file:///etc/passwd", "mailto:x@y", "http://github.com/a/b/pull/1"] {
-            let mut rt = runtime("lead-vera", false);
+            let mut rt = runtime("lead-lint", false);
             feed(
                 &mut rt,
-                vera_with(json!([{"repo": "/src/a", "worktree": "/wt/a", "branch": "b", "files": [],
+                lint_with(json!([{"repo": "/src/a", "worktree": "/wt/a", "branch": "b", "files": [],
                 "pr": {"number": 9, "url": url, "state": "open"}}])),
             );
             typed(&mut rt, "o");
@@ -463,47 +463,47 @@ mod tests {
 
     #[test]
     fn revu_refuses_a_relative_worktree_and_hides_for_none() {
-        let mut rt = runtime("lead-vera", false);
-        feed(&mut rt, vera_with(json!([{"repo": "/src/a", "worktree": "wt/a", "branch": "b", "files": []}])));
+        let mut rt = runtime("lead-lint", false);
+        feed(&mut rt, lint_with(json!([{"repo": "/src/a", "worktree": "wt/a", "branch": "b", "files": []}])));
         typed(&mut rt, "D");
         assert!(rt.state.actions.launched().is_empty());
         assert_eq!(notice(&rt).as_deref(), Some("Can't open wt/a in Revu: not an absolute path"));
 
-        feed(&mut rt, vera_with(json!([{"repo": "/src/a", "worktree": "", "branch": "b", "files": []}])));
+        feed(&mut rt, lint_with(json!([{"repo": "/src/a", "worktree": "", "branch": "b", "files": []}])));
         assert!(rt.find("change-#0").is_some(), "keyed by place without a worktree");
         assert!(rt.find("change-#0/revu").is_none() && rt.find("dock-revu").is_none(), "no worktree, no Revu button");
     }
 
     #[test]
     fn a_launch_that_fails_says_why() {
-        let mut rt = runtime("lead-vera", false);
+        let mut rt = runtime("lead-lint", false);
         feed(&mut rt, Update::NotOpened("The file /wt/gone does not exist.".into()));
         assert_eq!(notice(&rt).as_deref(), Some("Couldn't open Revu: The file /wt/gone does not exist."));
     }
 
     #[test]
     fn reviews_of_leads_that_left_are_forgotten() {
-        let mut rt = runtime("lead-vera", false);
-        rt.click(&key(VERA, "head"));
+        let mut rt = runtime("lead-lint", false);
+        rt.click(&key(LINT, "head"));
         rt.frame(1.0 / 60.0);
-        assert!(rt.state.reviews.contains_key("lead-vera"));
+        assert!(rt.state.reviews.contains_key("lead-lint"));
         rt.state.reviews.insert("lead-gone".into(), Review::default());
         rt.frame(1.0 / 60.0);
-        assert!(!rt.state.reviews.contains_key("lead-gone") && rt.state.reviews.contains_key("lead-vera"));
+        assert!(!rt.state.reviews.contains_key("lead-gone") && rt.state.reviews.contains_key("lead-lint"));
     }
 
     #[test]
     fn a_single_change_starts_open_and_its_header_shuts_it() {
-        let mut rt = runtime("lead-vera", false);
-        assert!(rt.find(&key(VERA, "files")).is_some(), "one change shows its files");
+        let mut rt = runtime("lead-lint", false);
+        assert!(rt.find(&key(LINT, "files")).is_some(), "one change shows its files");
         assert!(texts(&rt).iter().any(|t| t == "lint/rules/gate-owner.yaml"));
-        rt.click(&key(VERA, "head"));
+        rt.click(&key(LINT, "head"));
         rt.frame(1.0 / 60.0);
-        assert!(rt.find(&key(VERA, "files")).is_none());
+        assert!(rt.find(&key(LINT, "files")).is_none());
         assert!(!texts(&rt).iter().any(|t| t == "lint/rules/gate-owner.yaml"));
-        rt.click(&key(VERA, "head"));
+        rt.click(&key(LINT, "head"));
         rt.frame(1.0 / 60.0);
-        assert!(rt.find(&key(VERA, "files")).is_some());
+        assert!(rt.find(&key(LINT, "files")).is_some());
     }
 
     #[test]
@@ -535,7 +535,7 @@ mod tests {
 
     #[test]
     fn the_report_renders_as_markdown_with_its_code() {
-        let rt = runtime("lead-vera", false);
+        let rt = runtime("lead-lint", false);
         assert!(rt.find("report").is_some());
         let all = texts(&rt);
         assert!(all.iter().any(|t| t.contains("as a warning, promoting to an error on 15 Jan.")), "first paragraph: {all:?}");
@@ -546,7 +546,7 @@ mod tests {
 
     #[test]
     fn a_mermaid_report_draws_its_diagram() {
-        let mut rt = runtime("lead-vera", false);
+        let mut rt = runtime("lead-lint", false);
         feed(&mut rt, Update::Stream("chief".into(), StreamMsg::Event(crate::fixture::diagram_report())));
         let report = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("report")).expect("report").path;
         let card = rt.elements().into_iter().find(|e| e.role == "figure" && e.label.as_deref() == Some("Flowchart"));
@@ -556,10 +556,10 @@ mod tests {
 
     #[test]
     fn a_pr_error_shows_muted_under_its_change() {
-        let mut rt = runtime("lead-vera", false);
+        let mut rt = runtime("lead-lint", false);
         feed(
             &mut rt,
-            vera_with(json!([{"repo": "/src/agentic-pipeline", "worktree": "/wt/vera", "branch": "vera-lint-rules", "files": [],
+            lint_with(json!([{"repo": "/src/tally", "worktree": "/wt/lint", "branch": "lint-rules", "files": [],
             "pr_error": "gh: not logged in"}])),
         );
         assert!(texts(&rt).iter().any(|t| t == "gh: not logged in"), "{:?}", texts(&rt));
@@ -603,10 +603,10 @@ mod tests {
                 assert_groups_hold_their_text(&rt, click);
             }
         }
-        let mut rt = runtime("lead-vera", false);
+        let mut rt = runtime("lead-lint", false);
         rt.frame(1.0);
         for _ in 0..2 {
-            let click = key(VERA, "head");
+            let click = key(LINT, "head");
             let click = click.as_str();
             rt.click(click);
             for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2, 0.4] {
