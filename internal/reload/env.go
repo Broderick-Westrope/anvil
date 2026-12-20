@@ -3,11 +3,14 @@
 package reload
 
 import (
+	"encoding/json"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/Broderick-Westrope/anvil/internal/config"
 )
 
 // EnvHandoff names the variable through which a reloading process passes
@@ -17,14 +20,20 @@ const EnvHandoff = "ANVIL_RELOAD_HANDOFF"
 const (
 	EnvInstanceID = "ANVIL_RELOAD_INSTANCE_ID"
 	EnvLockFD     = "ANVIL_RELOAD_LOCK_FD"
+	EnvModels     = "ANVIL_RELOAD_MODELS"
 )
 
 // Passed is what a restart passes across its exec: the instance ID the
-// new process carries on as, and the descriptor of the host lock it
-// keeps holding. LockFD is 0 when no lock was passed.
+// new process carries on as, the descriptor of the host lock it keeps
+// holding, and the models chosen in the instance. LockFD is 0 when no lock
+// was passed. Models are the instance's pinned choices
+// (config.RuntimeOverrides.Models): they live only in memory and outrank
+// the config files, so without passing them a restart would bring back
+// whatever model the files name.
 type Passed struct {
 	InstanceID string
 	LockFD     int
+	Models     map[config.SelectedModelType]config.SelectedModel
 }
 
 func PassEnv(p Passed) []string {
@@ -35,7 +44,26 @@ func PassEnv(p Passed) []string {
 	if p.LockFD != 0 {
 		env = append(env, EnvLockFD+"="+strconv.Itoa(p.LockFD))
 	}
+	if len(p.Models) > 0 {
+		// Map keys marshal sorted, so the value is stable.
+		if models, err := json.Marshal(p.Models); err == nil {
+			env = append(env, EnvModels+"="+string(models))
+		}
+	}
 	return env
+}
+
+// passedModels decodes the models a restart passed, or nil when it passed
+// none or they don't decode.
+func passedModels(value string) map[config.SelectedModelType]config.SelectedModel {
+	if value == "" {
+		return nil
+	}
+	var models map[config.SelectedModelType]config.SelectedModel
+	if err := json.Unmarshal([]byte(value), &models); err != nil {
+		return nil
+	}
+	return models
 }
 
 // StartupPassed returns what a restart passed to this process, captured
@@ -80,7 +108,7 @@ var (
 func CaptureStartup() {
 	env := os.Environ()
 	handoff := os.Getenv(EnvHandoff)
-	passed := Passed{InstanceID: os.Getenv(EnvInstanceID)}
+	passed := Passed{InstanceID: os.Getenv(EnvInstanceID), Models: passedModels(os.Getenv(EnvModels))}
 	passed.LockFD, _ = strconv.Atoi(os.Getenv(EnvLockFD))
 
 	startupMu.Lock()
@@ -97,7 +125,7 @@ func CaptureStartup() {
 	}
 }
 
-var passedVars = []string{EnvHandoff, EnvInstanceID, EnvLockFD}
+var passedVars = []string{EnvHandoff, EnvInstanceID, EnvLockFD, EnvModels}
 
 // StartupEnv returns the environment captured by CaptureStartup, without
 // the variables a reload passes. Before CaptureStartup runs it falls back

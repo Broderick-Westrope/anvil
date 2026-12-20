@@ -31,6 +31,7 @@ type reloadDeps struct {
 	releaseChief   func()
 	passChief      func() (uintptr, error)
 	instanceID     string
+	models         map[config.SelectedModelType]config.SelectedModel
 	keepInstance   func()
 	stayStandalone bool
 	exec           func(exe string, args, env []string) error
@@ -91,7 +92,7 @@ func finishReload(req *ui.ReloadRequest, deps reloadDeps) error {
 	}
 
 	env := append(reload.StartupEnv(), reload.EnvHandoff+"="+req.HandoffPath)
-	env = append(env, reload.PassEnv(reload.Passed{InstanceID: deps.instanceID, LockFD: lockFD})...)
+	env = append(env, reload.PassEnv(reload.Passed{InstanceID: deps.instanceID, LockFD: lockFD, Models: deps.models})...)
 	if err := deps.exec(req.Exe, args, env); err != nil {
 		_, _ = fmt.Fprintf(deps.out, "Reload failed: %v\n", err)
 		return err

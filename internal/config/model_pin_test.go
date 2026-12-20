@@ -94,3 +94,61 @@ func TestModelSelectionYieldsToDiskWhenUnchosen(t *testing.T) {
 	require.Equal(t, "anthropic", large.Provider)
 	require.Equal(t, "claude-3", large.Model)
 }
+
+// TestARestartedInstanceKeepsTheModelItChose: a model picked with ctrl+l is
+// pinned in memory and outranks the config files, which may name another
+// (a hand-written config does). A restart passes the pins to the new
+// process, which must restore them over the files and keep them pinned.
+func TestARestartedInstanceKeepsTheModelItChose(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "anvil.json")
+
+	t.Setenv("ANVIL_GLOBAL_CONFIG", dir)
+	t.Setenv("ANVIL_GLOBAL_DATA", dir)
+	resetProviderState()
+	t.Cleanup(resetProviderState)
+
+	require.NoError(t, os.WriteFile(configPath, []byte(twoProviderConfig("openai", "gpt-4")), 0o600))
+	before, err := Load(dir, dir, false)
+	require.NoError(t, err)
+	before.globalDataPath = configPath
+	require.NoError(t, before.UpdatePreferredModel(ScopeGlobal, SelectedModelTypeLarge, SelectedModel{Provider: "anthropic", Model: "claude-3"}))
+	passed := before.PinnedModels()
+	// The files name GPT-4 again, as a hand-written config would.
+	require.NoError(t, os.WriteFile(configPath, []byte(twoProviderConfig("openai", "gpt-4")), 0o600))
+
+	after, err := Load(dir, dir, false)
+	require.NoError(t, err)
+	after.globalDataPath = configPath
+	after.CaptureStalenessSnapshot([]string{configPath})
+	require.Equal(t, "gpt-4", after.Config().Models[SelectedModelTypeLarge].Model, "without the pins the files win")
+	after.RestorePinnedModels(passed)
+	require.NoError(t, after.ReloadFromDisk(context.Background()))
+
+	large := after.Config().Models[SelectedModelTypeLarge]
+	require.Equal(t, "anthropic", large.Provider)
+	require.Equal(t, "claude-3", large.Model)
+}
+
+func TestRestorePinnedModelsSkipsAModelNoLongerAvailable(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "anvil.json")
+
+	t.Setenv("ANVIL_GLOBAL_CONFIG", dir)
+	t.Setenv("ANVIL_GLOBAL_DATA", dir)
+	resetProviderState()
+	t.Cleanup(resetProviderState)
+
+	require.NoError(t, os.WriteFile(configPath, []byte(twoProviderConfig("openai", "gpt-4")), 0o600))
+	store, err := Load(dir, dir, false)
+	require.NoError(t, err)
+
+	store.RestorePinnedModels(map[SelectedModelType]SelectedModel{
+		SelectedModelTypeLarge: {Provider: "anthropic", Model: "retired"},
+		SelectedModelTypeSmall: {Provider: "anthropic", Model: "claude-3"},
+	})
+
+	require.Equal(t, "gpt-4", store.Config().Models[SelectedModelTypeLarge].Model)
+	require.Equal(t, "claude-3", store.Config().Models[SelectedModelTypeSmall].Model)
+	require.Equal(t, map[SelectedModelType]SelectedModel{SelectedModelTypeSmall: {Provider: "anthropic", Model: "claude-3"}}, store.PinnedModels())
+}

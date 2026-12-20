@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/stretchr/testify/require"
 )
 
@@ -62,15 +63,19 @@ func TestStartupEnvReturnsCopy(t *testing.T) {
 
 func TestCaptureStartupTakesWhatARestartPassed(t *testing.T) {
 	resetStartup(t)
-	for _, kv := range PassEnv(Passed{InstanceID: "feedbeef", LockFD: 7}) {
+	models := map[config.SelectedModelType]config.SelectedModel{
+		config.SelectedModelTypeLarge: {Provider: "anthropic", Model: "claude-haiku-4-5", ReasoningEffort: "low"},
+		config.SelectedModelTypeSmall: {Provider: "openai", Model: "gpt-6-luna"},
+	}
+	for _, kv := range PassEnv(Passed{InstanceID: "feedbeef", LockFD: 7, Models: models}) {
 		k, v, _ := strings.Cut(kv, "=")
 		t.Setenv(k, v)
 	}
 
 	CaptureStartup()
 
-	require.Equal(t, Passed{InstanceID: "feedbeef", LockFD: 7}, StartupPassed())
-	for _, name := range []string{EnvInstanceID, EnvLockFD} {
+	require.Equal(t, Passed{InstanceID: "feedbeef", LockFD: 7, Models: models}, StartupPassed())
+	for _, name := range []string{EnvInstanceID, EnvLockFD, EnvModels} {
 		_, set := os.LookupEnv(name)
 		require.False(t, set, "%s is unset so no child inherits it", name)
 		for _, kv := range StartupEnv() {
@@ -94,6 +99,7 @@ func TestCaptureStartupKeepsAPassedLockWithoutAnInstance(t *testing.T) {
 func TestCaptureStartupWithoutARestartPassesNothing(t *testing.T) {
 	resetStartup(t)
 	t.Setenv(EnvLockFD, "not a number")
+	t.Setenv(EnvModels, "not json")
 
 	CaptureStartup()
 
