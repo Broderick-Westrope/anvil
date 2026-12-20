@@ -14,6 +14,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/ui/chat"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
+	"github.com/Broderick-Westrope/anvil/internal/ui/list"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 )
@@ -570,4 +571,220 @@ func TestChatRestoresABranchViewportByOffsetWhenItsItemsAreGone(t *testing.T) {
 
 	require.Equal(t, 2, c.list.Offset())
 	require.Equal(t, "au", c.SelectedItem().(chat.MessageItem).ID())
+}
+
+func TestChatOpensForARowAtTheBottomOfTheView(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	// Three rows: the message, a gap and the tool row, the view's last.
+	c := newFoldChat(f, 100, 3, f.user("u", "Q"), f.tool("t1", "ok", false))
+	c.SetFollow(false)
+	c.ScrollToTop()
+
+	c.AppendMessages(f.assistant("a", "Answer", ""))
+
+	require.Contains(t, listIDs(c), "t1", "the last row on screen stays")
+}
+
+func TestChatTurnOpenForAReaderClosesOnceEndedAndOffScreen(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	items := []chat.MessageItem{f.user("u", "Q"), f.tool("t1", "ok", false)}
+	c := newFoldChat(f, 100, 4, items...)
+	c.SetFollow(false)
+	c.ScrollToTop()
+	reply := f.assistant("a", strings.Repeat("Answer line.\n\n", 10), "").(*chat.AssistantMessageItem)
+	c.AppendMessages(reply)
+	require.Contains(t, listIDs(c), "t1", "precondition: opened for the reader")
+
+	c.list.SetScrollPosition(c.indexInList(reply), 2)
+	c.Refold()
+	require.Contains(t, listIDs(c), "t1", "still running: it stays open with its rows off screen")
+
+	reply.SetMessage(f.msg("a", strings.Repeat("Answer line.\n\n", 10), message.FinishReasonEndTurn))
+	c.Refold()
+	require.NotContains(t, listIDs(c), "t1", "ended with its rows off screen: it folds")
+	require.False(t, c.Follow())
+}
+
+func TestChatTurnOpenForAReaderStaysWhileItsRowsShow(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 10, f.user("u", "Q"), f.tool("t1", "ok", false))
+	c.SetFollow(false)
+	c.ScrollToTop()
+	c.AppendMessages(f.assistant("a", "Answer", message.FinishReasonEndTurn))
+
+	c.Refold()
+
+	require.Contains(t, listIDs(c), "t1", "ended, but its rows are on screen")
+}
+
+func TestChatTurningFoldingOnFoldsRowsOnScreen(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := NewChat(f.com)
+	c.SetSize(100, 40)
+	c.SetExpandActions(true)
+	c.SetMessages(f.finishedTurn("x")...)
+	c.SetFollow(false)
+	c.ScrollToTop()
+	require.Contains(t, listIDs(c), "xt1")
+
+	c.SetExpandActions(false)
+
+	require.NotContains(t, listIDs(c), "xt1", "the reader asked for folding")
+}
+
+func TestChatMouseSelectionOnARemovedItemIsCleared(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, f.user("u0", "First"), f.user("u1", "Second"))
+	c.mouseDownItem, c.mouseDownX, c.mouseDownY = 0, 0, 0
+	c.mouseDragItem, c.mouseDragX, c.mouseDragY = 1, 200, 0
+	require.True(t, c.HasHighlight())
+
+	c.RemoveMessage("u0")
+
+	require.False(t, c.HasHighlight())
+}
+
+func TestChatSelectionFallsBackToANeighbour(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		selected, removed string
+		want              string
+	}{
+		"the item before":          {selected: "u1", removed: "u1", want: "u0"},
+		"the item after the first": {selected: "u0", removed: "u0", want: "u1"},
+		"its own after a removal":  {selected: "u2", removed: "u0", want: "u2"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFoldFixture()
+			c := newFoldChat(f, 100, 40, f.user("u0", "A"), f.user("u1", "B"), f.user("u2", "C"))
+			c.Focus()
+			c.selectListIndex(c.indexInList(c.MessageItem(tc.selected)))
+
+			c.RemoveMessage(tc.removed)
+
+			require.Equal(t, tc.want, c.SelectedItem().(chat.MessageItem).ID())
+		})
+	}
+}
+
+func TestChatNoSelectionStaysNone(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, f.user("u0", "A"), f.user("u1", "B"))
+	c.list.SetSelected(-1)
+
+	c.AppendMessages(f.user("u2", "C"))
+
+	require.Nil(t, c.SelectedItem())
+}
+
+func TestChatExpandScrollsWhenTheReplyStartsJustBelowTheTop(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		scroll    int
+		wantFirst bool
+	}{
+		// The reply starts on row 1 once expanded: the block ends on the
+		// gap above it, wholly off screen.
+		"block wholly above":    {scroll: 1, wantFirst: true},
+		"block's end on screen": {scroll: 0, wantFirst: false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFoldFixture()
+			reply := f.msg("xa", "Answer line.\n\nAnother line.", message.FinishReasonEndTurn)
+			items := []chat.MessageItem{
+				f.user("xu", "Q"), f.tool("xt1", "one", false),
+				chat.NewAssistantMessageItem(f.com.Styles, reply), f.info(reply),
+			}
+			items = append(items, f.finishedTurn("y")...)
+			items = append(items, f.finishedTurn("z")...)
+			items = append(items, f.finishedTurn("w")...)
+			c := newFoldChat(f, 100, 10, items...)
+			c.SetFollow(false)
+			c.ScrollToTop()
+			c.ScrollBy(tc.scroll)
+			require.False(t, c.Follow(), "precondition: scrolled up")
+			s := c.fold.summaries["xu"]
+
+			c.toggleTurn(s)
+
+			top, line := c.list.ScrollPosition()
+			if tc.wantFirst {
+				require.Equal(t, "xt1", c.list.ItemAt(top).(chat.MessageItem).ID())
+				require.Zero(t, line)
+				return
+			}
+			require.Equal(t, 2, c.list.ItemRow(c.indexInList(c.MessageItem("xa"))), "the line kept its row; the folded row shows above the reply")
+		})
+	}
+}
+
+func TestChatIndexBounds(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, f.finishedTurn("x")...)
+	c.Focus()
+	c.SelectFirst()
+
+	require.Nil(t, c.ItemAt(c.Len()))
+	require.Nil(t, c.ItemAt(-1))
+	require.NotNil(t, c.ItemAt(c.Len()-1))
+	c.SetSelected(c.Len())
+	require.Nil(t, c.SelectedItem(), "past the end selects nothing")
+}
+
+func TestChatReadsExpandActionsFromConfig(t *testing.T) {
+	t.Parallel()
+
+	com := common.DefaultCommon(&testWorkspace{cfg: &config.Config{Options: &config.Options{TUI: &config.TUIOptions{ExpandActions: true}}}})
+	require.True(t, NewChat(com).expandActions)
+	require.False(t, NewChat(common.DefaultCommon(&testWorkspace{cfg: &config.Config{}})).expandActions)
+	require.False(t, NewChat(common.DefaultCommon(nil)).expandActions)
+}
+
+func TestChatListShows(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	a, b := f.user("a", "A"), f.user("b", "B")
+	c := newFoldChat(f, 100, 40, a, b)
+
+	require.True(t, c.listShows([]list.Item{a, b}))
+	require.False(t, c.listShows([]list.Item{a}), "a different length")
+	require.False(t, c.listShows([]list.Item{b, a}), "a different order")
+}
+
+func TestChatRestoresABranchViewportAtTheTop(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 8, tallTurns(f)...)
+	c.Focus()
+
+	c.restoreBranchViewport(branchViewport{selectedID: "au", selectedIndex: 3, topID: "au", topLine: 1, offset: 5})
+
+	require.Equal(t, "au", c.SelectedItem().(chat.MessageItem).ID())
+	top, line := c.list.ScrollPosition()
+	require.Equal(t, []int{0, 1}, []int{top, line})
+
+	c.restoreBranchViewport(branchViewport{selectedID: "zz:turn-summary", selectedIndex: 1, topID: "zz:turn-summary", offset: 0})
+	require.Equal(t, "aa", c.SelectedItem().(chat.MessageItem).ID(), "a summary that's gone falls back to the index")
 }

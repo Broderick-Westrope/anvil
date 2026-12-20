@@ -593,3 +593,21 @@ func TestChatReportsADiagramAtTheBottomOfTheView(t *testing.T) {
 	c.prefetchNearby()
 	require.Equal(t, []string{"last\n"}, diagrams.inView, "the last item on screen counts")
 }
+
+func TestUpdateRebuildsASplitAtTheEndOfTheChat(t *testing.T) {
+	t.Parallel()
+
+	m := newSplitTestUI()
+	textOnly := func(text string) message.Message {
+		return message.Message{ID: "m", Role: message.Assistant, Parts: []message.ContentPart{
+			message.TextContent{Text: text}, message.Finish{Reason: message.FinishReasonToolUse},
+		}}
+	}
+	m.appendSessionMessage(textOnly(twoDiagrams))
+	require.Equal(t, []string{"m", "m#1", "m#2", "m#3"}, chatIDs(m.chat), "its nodes end the chat")
+
+	m.updateSessionMessage(textOnly("Only one\n\n```mermaid\nC\n```\n"))
+
+	require.Equal(t, []string{"m", "m#1"}, chatIDs(m.chat))
+	requireIndexed(t, m.chat)
+}

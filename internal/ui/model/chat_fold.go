@@ -93,11 +93,9 @@ func (m *Chat) applyFold(toggled *chat.TurnSummaryItem, autoOpen bool) {
 // reader that no longer need it.
 func (m *Chat) updateAutoExpanded(folds []chat.TurnFold, autoOpen bool) {
 	onScreen := map[list.Item]bool{}
-	if m.list.Len() > 0 {
-		start, end := m.list.VisibleItemIndices()
-		for i := start; i <= end; i++ {
-			onScreen[m.list.ItemAt(i)] = true
-		}
+	start, end := m.list.VisibleItemIndices()
+	for i := start; i <= end; i++ {
+		onScreen[m.list.ItemAt(i)] = true
 	}
 	open := map[string]bool{}
 	for _, f := range folds {
@@ -134,7 +132,7 @@ func (m *Chat) layoutFolds(folds []chat.TurnFold) []list.Item {
 	clear(m.fold.folded)
 	clear(m.fold.spans)
 	clear(m.fold.wasOpen)
-	visible := make([]list.Item, 0, len(m.items)+len(folds))
+	var visible []list.Item
 	pos := 0
 	for _, f := range folds {
 		for _, item := range m.items[pos:f.Start] {
@@ -161,10 +159,10 @@ func (m *Chat) layoutTurn(visible []list.Item, f chat.TurnFold, s *chat.TurnSumm
 	from, to := f.FoldedRange()
 	var footer chat.MessageItem
 	rest := f.ReplyEnd
-	if f.Footer >= 0 {
-		footer = m.items[f.Footer]
+	if f.Footer {
+		footer = m.items[f.ReplyEnd]
 		m.fold.hiddenBy[footer] = s
-		rest = f.Footer + 1
+		rest++
 	}
 	s.SetTurn(slices.Clone(m.items[from:to]), slices.Clone(m.items[f.Start:f.End]), footer, expanded)
 	m.fold.spans[f.Key] = foldSpan{first: m.items[from], reply: m.items[f.Reply]}
@@ -195,7 +193,8 @@ func (m *Chat) layoutTurn(visible []list.Item, f chat.TurnFold, s *chat.TurnSumm
 // selection stays on its item. An item that is now hidden falls back to
 // the summary line it is behind, or the nearest item still shown.
 func (m *Chat) setVisible(visible []list.Item, toggled *chat.TurnSummaryItem) {
-	if toggled == nil && m.listShows(visible) {
+	// A toggle always changes what shows, so it never stops here.
+	if m.listShows(visible) {
 		return
 	}
 	old := make([]list.Item, m.list.Len())
@@ -205,10 +204,8 @@ func (m *Chat) setVisible(visible []list.Item, toggled *chat.TurnSummaryItem) {
 	selIdx := m.list.Selected()
 	topIdx, topLine := m.list.ScrollPosition()
 	toggledRow := 0
-	if i := slices.Index(old, list.Item(toggled)); toggled != nil && i >= 0 {
-		toggledRow = m.list.ItemRow(i)
-	} else {
-		toggled = nil
+	if toggled != nil {
+		toggledRow = m.list.ItemRow(m.indexInList(toggled))
 	}
 
 	m.list.SetItems(visible...)
@@ -263,38 +260,43 @@ func (m *Chat) listShows(visible []list.Item) bool {
 
 // mapItem finds old[idx] in the new layout: itself, what replaced it, the
 // summary line it is now behind, or the nearest item before (then after)
-// it that is still shown. exact reports it found the item itself.
+// it that is still shown. exact reports it found the item itself. It's -1
+// when idx is out of range or nothing near it is shown.
 func (m *Chat) mapItem(old []list.Item, idx int, index map[list.Item]int) (newIdx int, exact bool) {
-	if idx < 0 || idx >= len(old) {
-		return -1, false
-	}
-	item := old[idx]
-	if i, ok := index[item]; ok {
-		return i, true
-	}
-	if r, ok := m.fold.replaced[item]; ok {
-		if i, ok := index[r]; ok {
-			return i, false
+	if idx >= 0 && idx < len(old) {
+		if i, ok := index[old[idx]]; ok {
+			return i, true
 		}
-	}
-	if mi, ok := item.(chat.MessageItem); ok {
-		if s := m.fold.hiddenBy[mi]; s != nil {
-			if i, ok := index[s]; ok {
-				return i, false
-			}
-		}
-	}
-	for j := idx - 1; j >= 0; j-- {
-		if i, ok := index[old[j]]; ok {
-			return i, false
-		}
-	}
-	for j := idx + 1; j < len(old); j++ {
-		if i, ok := index[old[j]]; ok {
+		if i, ok := m.nearestShown(old, idx, index); ok {
 			return i, false
 		}
 	}
 	return -1, false
+}
+
+// nearestShown is where old[idx], no longer shown itself, went: what
+// replaced it, the summary line it is behind, or the nearest item before
+// (then after) it still shown.
+func (m *Chat) nearestShown(old []list.Item, idx int, index map[list.Item]int) (int, bool) {
+	if i, ok := index[m.fold.replaced[old[idx]]]; ok {
+		return i, true
+	}
+	if mi, ok := old[idx].(chat.MessageItem); ok {
+		if i, ok := index[m.fold.hiddenBy[mi]]; ok {
+			return i, true
+		}
+	}
+	for _, item := range slices.Backward(old[:idx]) {
+		if i, ok := index[item]; ok {
+			return i, true
+		}
+	}
+	for _, item := range old[idx+1:] {
+		if i, ok := index[item]; ok {
+			return i, true
+		}
+	}
+	return 0, false
 }
 
 // keepToggledRow puts the toggled summary line back on row. When that
@@ -347,10 +349,7 @@ func (m *Chat) listIndex(idx int) int {
 // line's included, opening a folded item's turn first, or -1.
 func (m *Chat) listIndexOfID(id string) int {
 	if key, ok := chat.TurnKeyOfSummaryID(id); ok {
-		if s := m.fold.summaries[key]; s != nil {
-			return m.indexInList(s)
-		}
-		return -1
+		return m.indexInList(m.fold.summaries[key])
 	}
 	if i, ok := m.idInxMap[id]; ok {
 		return m.listIndex(i)

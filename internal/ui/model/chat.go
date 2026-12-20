@@ -804,7 +804,7 @@ func (m *Chat) RemoveMessage(id string) {
 // MessageItem returns the message item with the given ID, or nil if not found.
 func (m *Chat) MessageItem(id string) chat.MessageItem {
 	idx, ok := m.idInxMap[id]
-	if !ok || idx >= len(m.items) {
+	if !ok {
 		return nil
 	}
 	return m.items[idx]
