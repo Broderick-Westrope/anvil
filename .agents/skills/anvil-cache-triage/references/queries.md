@@ -292,3 +292,40 @@ WHERE kind = 'turn' AND run_id != ''
 GROUP BY run_id, step_index
 HAVING COUNT(*) > 1
 ```
+
+## 13. Does the chief's 1-hour cache pay
+
+The chief's turns ask for a 1-hour cache (`cache_policy =
+'anthropic_ephemeral_1h'`), whose writes cost 2x input against 1.25x for
+5-minute writes. It pays when `saved` (reads after 5-60 minute gaps, which
+a 5-minute cache would have re-written) is above `extra_cost` (the extra
+on every write). Caveats:
+
+- `extra_cost` assumes the 5-minute write price is 1.25x input, as
+  Anthropic's is.
+- `saved` misses reads after a long response and a gap just under 5
+  minutes, since the gap counts from the previous response but the cache
+  entry ages from the previous request. It would overcount if another
+  session refreshed the same prefix during the gap, which is unlikely: the
+  chief's system prompt and tools are its own.
+- fantasy doesn't report Anthropic's split of cache writes by TTL, so
+  nothing here confirms the API applied the hour. The proof is a read
+  after a gap of more than 5 minutes (`saved` above 0).
+- `expired_after_an_hour` counts 1-hour turns whose cache expired after
+  an hour idle. A turn after a 5-minute write that expired isn't counted.
+- The chief's first wake after the change re-writes its whole context,
+  which a 5-minute cache would have paid for too; `extra_cost` counts only
+  the difference, so leave that day in.
+
+```sql
+SELECT COUNT(*) AS turns,
+  SUM(cache_write_tokens) AS cache_write,
+  ROUND(SUM(CASE WHEN price_cache_write > 0
+    THEN cache_write_tokens * (price_cache_write - 1.25 * price_input) ELSE 0 END) / 1e6, 2) AS extra_cost,
+  ROUND(SUM(CASE WHEN reuse_gap_ms BETWEEN 300000 AND 3600000
+    THEN cache_read_tokens * (1.25 * price_input - price_cache_read) ELSE 0 END) / 1e6, 2) AS saved,
+  SUM(suspected_cause = 'likely_ttl_expired' AND prev_cache_policy = 'anthropic_ephemeral_1h') AS expired_after_an_hour
+FROM classified
+WHERE cache_policy = 'anthropic_ephemeral_1h'
+  AND request_started_at >= (strftime('%s','now') - 7*86400) * 1000
+```

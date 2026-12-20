@@ -92,7 +92,7 @@ Caveats:
 |---|---|
 | `price_input`, `price_output` | Per 1M tokens. |
 | `price_cache_read` | catwalk `CostPer1MOutCached` (read price, despite the name). |
-| `price_cache_write` | catwalk `CostPer1MInCached` (write price). |
+| `price_cache_write` | catwalk `CostPer1MInCached` (write price), except on `anthropic_ephemeral_1h` rows, where it is 2x `price_input`. |
 | `flat_rate` | 1 for subscription/flat-rate models: list cost is notional. |
 
 All prices are 0 when catwalk has none. The `avian` provider's catwalk
@@ -103,7 +103,7 @@ read).
 
 | Column | Meaning |
 |---|---|
-| `cache_policy` | `anthropic_ephemeral` (explicit breakpoints: anthropic, bedrock, vercel), `disabled` (those providers with `ANVIL_DISABLE_ANTHROPIC_CACHE` set), `automatic` (openai, azure, openai-compat, openrouter, google cache prefixes themselves), `none` (other providers, and summary, title and small rows on anthropic, bedrock and vercel, since those requests send no cache markers). |
+| `cache_policy` | `anthropic_ephemeral` (explicit breakpoints: anthropic, bedrock, vercel), `anthropic_ephemeral_1h` (the same with a 1-hour TTL: the chief's turns on the `anthropic` provider, whose `price_cache_write` is then twice `price_input`), `disabled` (those providers with `ANVIL_DISABLE_ANTHROPIC_CACHE` set), `automatic` (openai, azure, openai-compat, openrouter, google cache prefixes themselves), `none` (other providers, and summary, title and small rows on anthropic, bedrock and vercel, since those requests send no cache markers). |
 | `message_count`, `system_count`, `tool_count` | Non-system messages, system messages and tools sent. |
 | `tools_hash` | Hash of tools in the order Anvil passed them (name, description, parameters, required). Empty-list hash for summary, title and small. |
 | `system_hash` | Hash of all system messages, block boundaries included. |
@@ -140,12 +140,12 @@ CTE over `step_usage_report`, only `turn` and `summary` rows with a
 | `model_max_read` | Max `cache_read_tokens` over all classified rows of this provider and model. |
 | `reuse_gap_ms` | `request_started_at - prev_finished_at`: how long the cached prefix sat idle. Negative for a duplicate row of the same step (unexpected; see Known recording gaps). |
 | `after_summary` | 1 if a summary of this session finished in that gap. |
-| `baseline` | Tokens this call should have read. `anthropic_ephemeral`: `prev_cached_prefix`, except `prev_prompt_tokens` for `provider_type = 'vercel'` (see the Vercel caveat). `automatic` and `disabled`: `prev_prompt_tokens`. NULL for summary rows, `none` policy and first rows. |
+| `baseline` | Tokens this call should have read. `anthropic_ephemeral` and `anthropic_ephemeral_1h`: `prev_cached_prefix`, except `prev_prompt_tokens` for `provider_type = 'vercel'` (see the Vercel caveat). `automatic` and `disabled`: `prev_prompt_tokens`. NULL for summary rows, `none` policy and first rows. |
 | `suspected_miss` | NULL (not judged: no baseline, baseline under 1024, or this or the previous row estimated), 0 (read at least half the baseline), 1 (miss). |
 | `changes` | `first_call`, or space-separated differences from the previous row: `model`, `tools`, `system`, `summary`, `history` (prefix match 0), `shortened` (`message_count` lower than the previous row's). |
-| `suspected_cause` | `first_call`; empty if not a miss; else the first match of `cache_disabled`, `no_reads_reported`, `model_changed`, `tools_changed`, `system_changed`, `after_summary`, `history_rewritten`, `history_shortened` (`message_count` dropped with no summary between; `history_prefix_match` is NULL then), `likely_ttl_expired` (gap over 5 min), `unknown_after_restart` (prefix match NULL), `unexplained`. |
+| `suspected_cause` | `first_call`; empty if not a miss; else the first match of `cache_disabled`, `no_reads_reported`, `model_changed`, `tools_changed`, `system_changed`, `after_summary`, `history_rewritten`, `history_shortened` (`message_count` dropped with no summary between; `history_prefix_match` is NULL then), `likely_ttl_expired` (gap over 5 min, or over 1 hour when the previous row was `anthropic_ephemeral_1h`), `unknown_after_restart` (prefix match NULL), `unexplained`. |
 | `tokens_not_reused` | Misses only: `baseline - cache_read`, floored at 0. |
-| `excess_cost` | Misses only: `tokens_not_reused` times (write price for `anthropic_ephemeral`, else input price, minus read price), in USD. NULL on misses whose `price_cache_read` is 0 (unknown), so `SUM(excess_cost)` excludes those rows; count them with `SUM(suspected_miss = 1 AND excess_cost IS NULL)`. 0 on non-misses. |
+| `excess_cost` | Misses only: `tokens_not_reused` times (write price for `anthropic_ephemeral` and `anthropic_ephemeral_1h`, else input price, minus read price), in USD. NULL on misses whose `price_cache_read` is 0 (unknown), so `SUM(excess_cost)` excludes those rows; count them with `SUM(suspected_miss = 1 AND excess_cost IS NULL)`. 0 on non-misses. |
 
 ## Known recording gaps
 

@@ -10,6 +10,7 @@ WITH seq AS (
     LAG(r.model)                 OVER w AS prev_model,
     LAG(r.tools_hash)            OVER w AS prev_tools_hash,
     LAG(r.system_hash)           OVER w AS prev_system_hash,
+    LAG(r.cache_policy)          OVER w AS prev_cache_policy,
     LAG(r.cache_read_tokens + r.cache_write_tokens) OVER w AS prev_cached_prefix,
     LAG(r.prompt_tokens)         OVER w AS prev_prompt_tokens,
     LAG(r.response_finished_at)  OVER w AS prev_finished_at,
@@ -35,14 +36,13 @@ based AS (
     -- Tokens this call could have read from cache. Summary calls carry no
     -- cache markers, tools or prefix check, so they get no baseline.
     CASE WHEN seq.kind = 'turn' THEN
-      CASE seq.cache_policy
+      CASE
         -- fantasy's Vercel usage mapping fills cache reads but never cache
         -- writes, so prev_cached_prefix undercounts; use the whole prompt.
-        WHEN 'anthropic_ephemeral' THEN
+        WHEN seq.cache_policy IN ('anthropic_ephemeral', 'anthropic_ephemeral_1h') THEN
           CASE WHEN seq.provider_type = 'vercel' THEN seq.prev_prompt_tokens
                ELSE seq.prev_cached_prefix END
-        WHEN 'automatic' THEN seq.prev_prompt_tokens
-        WHEN 'disabled' THEN seq.prev_prompt_tokens
+        WHEN seq.cache_policy IN ('automatic', 'disabled') THEN seq.prev_prompt_tokens
       END
     END AS baseline
   FROM seq
@@ -76,7 +76,9 @@ SELECT judged.*,
     WHEN after_summary = 1 THEN 'after_summary'
     WHEN history_prefix_match = 0 THEN 'history_rewritten'
     WHEN message_count < prev_message_count THEN 'history_shortened'
-    WHEN reuse_gap_ms > 300000 THEN 'likely_ttl_expired'
+    -- The entry this call could read was written by the previous call,
+    -- so its TTL is the previous call's.
+    WHEN reuse_gap_ms > CASE WHEN prev_cache_policy = 'anthropic_ephemeral_1h' THEN 3600000 ELSE 300000 END THEN 'likely_ttl_expired'
     WHEN history_prefix_match IS NULL THEN 'unknown_after_restart'
     ELSE 'unexplained'
   END AS suspected_cause,
@@ -87,7 +89,7 @@ SELECT judged.*,
   CASE WHEN suspected_miss = 1 AND price_cache_read = 0 THEN NULL
        WHEN suspected_miss = 1 THEN
     MAX(baseline - cache_read_tokens, 0)
-    * (CASE WHEN cache_policy = 'anthropic_ephemeral' AND price_cache_write > 0
+    * (CASE WHEN cache_policy IN ('anthropic_ephemeral', 'anthropic_ephemeral_1h') AND price_cache_write > 0
             THEN price_cache_write ELSE price_input END
        - price_cache_read) / 1e6
   ELSE 0 END AS excess_cost
