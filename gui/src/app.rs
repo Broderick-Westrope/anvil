@@ -270,6 +270,7 @@ fn setup(s: &mut State, waker: Waker) {
 fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     s.clock = clock;
     let mut changed = s.drain();
+    s.prune_reviews();
     if s.data_dir.is_some() {
         let now = now_ms();
         changed |= now / 60_000 != s.now / 60_000;
@@ -446,7 +447,7 @@ pub fn spec() -> AppSpec<State> {
                 scene(s, None);
                 s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::two_changes())));
                 s.select(Some(Target::Lead("lead-sse".into())));
-                s.toggle_change(1);
+                s.toggle_change("Users:brodie:wt:wtp-prune");
             }),
             ("done-mermaid", |s| {
                 scene(s, None);

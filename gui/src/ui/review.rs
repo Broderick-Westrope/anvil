@@ -1,7 +1,7 @@
 //! A done lead's sheet, the mock's `viewDone`: the lead's report as Markdown, then its changes,
 //! one group each (the mock's `chgHtml`), and the feedback box.
 
-use rune::{Color, Cycle, El, Span, Tx, col, el, icon, rich, row, text, text_input};
+use rune::{Color, Cycle, El, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
 
 use super::change_glyph;
 use super::lead::box_keys;
@@ -22,7 +22,8 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
         out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
     }
     if !lead.result.trim().is_empty() {
-        out = out.child(col().key("report").w_full().pt(24.0).child(markdown(lead.result.trim(), 17.0, 28.0, p)));
+        let report = memo(format!("report-{}", lead.session_id), lead.result.clone(), || markdown(lead.result.trim(), 17.0, 28.0, p));
+        out = out.child(col().key("report").w_full().pt(24.0).child(report));
     }
     if !lead.changes.is_empty() {
         out = out.child(changes(s, lead, p));
@@ -68,7 +69,8 @@ fn changes(s: &State, lead: &Lead, p: &Palette) -> El {
     let selected = s.selected_change(lead);
     let mut list = col().key("changes-list").w_full().gap(4.0);
     for (index, change) in lead.changes.iter().enumerate() {
-        list = list.child(change_group(change, index, s.change_open(lead, index), several && index == selected, p));
+        let id = review::change_id(change, index);
+        list = list.child(change_group(change, id, s.change_open(lead, index), several && index == selected, p));
     }
     col().key("changes").w_full().child(header).child(list)
 }
@@ -85,8 +87,8 @@ fn state_ink(look: ChangeLook, p: &Palette) -> Color {
 /// link or where the work is, the state word, checks and Review in Revu), the meta line, any
 /// `gh` error, and the files while open. Every child is keyed from the group's key, since the
 /// files and the error come and go.
-fn change_group(change: &LeadChange, index: usize, open: bool, selected: bool, p: &Palette) -> El {
-    let key = format!("change-{index}");
+fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: &Palette) -> El {
+    let key = format!("change-{id}");
     let part = |name: &str| format!("{key}/{name}");
     let look = ChangeLook::of_change(change);
     let (glyph, tint) = change_glyph(look, p);
@@ -101,6 +103,7 @@ fn change_group(change: &LeadChange, index: usize, open: bool, selected: bool, p
         .items_center()
         .child(row().key(part("caret")).w(14.0).child(icon(caret, 14.0).color(p.ink3)));
     if let Some(pr) = &change.pr {
+        let at = id.clone();
         name = name.child(
             row()
                 .key(part("pr"))
@@ -112,7 +115,7 @@ fn change_group(change: &LeadChange, index: usize, open: bool, selected: bool, p
                 .hover_group()
                 .child(text(format!("PR #{}", pr.number)).font(sans(14.5, 600.0)).color(p.ink))
                 .child(icon(&theme::EXT, 12.0).color(p.ink3).group_color(p.ink))
-                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.open_pr(Some(index), tx))),
+                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.open_pr(Some(&at), tx))),
         );
         head =
             head.child(name).child(text(review::state_word(change)).key(part("state")).font(sans(13.0, 500.0)).color(state_ink(look, p)));
@@ -135,22 +138,12 @@ fn change_group(change: &LeadChange, index: usize, open: bool, selected: bool, p
             row().key(part("checks")).gap(6.0).items_center().child(mark).child(text(checks.words()).font(sans(13.0, 400.0)).color(p.ink2)),
         );
     }
-    head = head.child(revu_button(part("revu"), index, selected, p));
-    let head = head.on_press(super::guard(move |s: &mut State, _: &mut Tx| s.toggle_change(index)));
-
-    let (line, code) = review::meta(change);
-    let mut spans: Vec<Span> = code.into_iter().map(|(a, b)| Span::new(a, b).mono().size(12.5).color(p.ink2)).collect();
-    if let Some(at) = line.find('↑') {
-        let end = line[at..].find(' ').map_or(line.len(), |n| at + n);
-        spans.push(Span::new(at, end).weight(600.0).color(p.ink2));
+    if !change.worktree.is_empty() {
+        head = head.child(revu_button(part("revu"), id.clone(), selected, p));
     }
-    let mut group = col()
-        .key(key.clone())
-        .w_full()
-        .pt(10.0)
-        .pb(8.0)
-        .child(head)
-        .child(rich(line, spans).key(part("meta")).font(sans(13.0, 400.0)).color(p.ink3).wrap().ml(24.0).mt(2.0));
+    let at = id.clone();
+    let head = head.on_press(super::guard(move |s: &mut State, _: &mut Tx| s.toggle_change(&at)));
+    let mut group = col().key(key.clone()).w_full().pt(10.0).pb(8.0).child(head).child(meta_line(change, &key, p));
     if !change.pr_error.is_empty() {
         group = group.child(text(change.pr_error.clone()).key(part("error")).font(sans(12.5, 400.0)).color(p.ink3).wrap().ml(24.0).mt(4.0));
     }
@@ -177,9 +170,41 @@ fn change_group(change: &LeadChange, index: usize, open: bool, selected: bool, p
     group
 }
 
+/// The mock's `.chm`: where the change is, its commits, the unpushed ones with the up glyph, and
+/// what isn't committed, joined by dots and wrapping as a whole.
+fn meta_line(change: &LeadChange, key: &str, p: &Palette) -> El {
+    let meta = review::meta(change);
+    let part = |name: &str| format!("{key}/meta-{name}");
+    let plain = |name: &str, words: String| text(words).key(part(name)).font(sans(13.0, 400.0)).color(p.ink3);
+    let spans = meta.code.iter().map(|&(a, b)| Span::new(a, b).mono().size(12.5).color(p.ink2)).collect();
+    let mut pieces = vec![rich(meta.place.clone(), spans).key(part("place")).font(sans(13.0, 400.0)).color(p.ink3).wrap().min_w(0.0)];
+    pieces.extend(meta.commits.map(|words| plain("commits", words)));
+    pieces.extend(meta.unpushed.map(|n| {
+        row()
+            .key(part("unpushed"))
+            .label(format!("{n} not pushed"))
+            .gap(1.0)
+            .items_center()
+            .child(icon(&theme::SEND, 12.0).color(p.ink2))
+            .child(text(n.to_string()).font(sans(13.0, 600.0)).color(p.ink2))
+    }));
+    pieces.extend(meta.uncommitted.map(|words| plain("uncommitted", words)));
+    if meta.default_branch {
+        pieces.push(plain("default", "default branch".into()));
+    }
+    let mut line = row().key(format!("{key}/meta")).w_full().flex_wrap().items_center().gap(4.0).ml(24.0).mt(2.0);
+    for (at, piece) in pieces.into_iter().enumerate() {
+        if at > 0 {
+            line = line.child(plain(&format!("dot-{at}"), "·".into()));
+        }
+        line = line.child(piece);
+    }
+    line
+}
+
 /// The mock's `.btn.rvb`: a ghost button that opens the change in Revu. With several changes the
 /// selected one's is tinted, since `D` opens that one.
-fn revu_button(key: String, index: usize, selected: bool, p: &Palette) -> El {
+fn revu_button(key: String, id: String, selected: bool, p: &Palette) -> El {
     row()
         .key(key)
         .label("Review in Revu")
@@ -195,5 +220,5 @@ fn revu_button(key: String, index: usize, selected: bool, p: &Palette) -> El {
         .help_keys(["D"])
         .child(icon(&theme::CODE, 14.0).color(p.ink2).group_color(p.ink))
         .child(text("Review in Revu").font(sans(13.0, 550.0)).color(p.ink2).group_color(p.ink))
-        .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.open_revu(Some(index), tx)))
+        .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.open_revu(Some(&id), tx)))
 }
