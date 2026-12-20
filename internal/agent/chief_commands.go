@@ -27,7 +27,7 @@ type chiefTaskParams struct {
 	Description string   `json:"description" description:"A 3-4 word phrase naming the work; it becomes the lead's name and handle"`
 	Label       string   `json:"label,omitempty" description:"One line telling the user what the lead is doing and why, shown beside it in his list of leads. Required for a new lead"`
 	Command     string   `json:"command,omitempty" description:"A command from <available_commands>, without the slash, to start the lead on after your brief. New leads only"`
-	Arguments   string   `json:"arguments,omitempty" description:"The command's arguments, as the user would type them after its name"`
+	Arguments   string   `json:"arguments,omitempty" description:"The command's arguments, as they'd be typed after its name"`
 	Skills      []string `json:"skills,omitempty" description:"Skills to send with the command, besides the ones it preloads"`
 	Resume      string   `json:"resume,omitempty" description:"The subagent_id of a lead you started earlier. Continues it with its history instead of starting a new one"`
 }
@@ -187,7 +187,9 @@ func (c *coordinator) loadChiefCommands(plugins []*plugin.Plugin) []commands.Cus
 
 // availableCommandsBlock lists, sorted by name, the commands in cmds the
 // chief can start a lead on, or is "" when there are none. Commands the
-// chief follows itself are left out with those it can't start.
+// chief follows itself are left out with those it can't start. forLeads
+// adds each COMMAND.md path and leaves out interactive commands, whose
+// questions reach the user only from a lead started on one.
 func availableCommandsBlock(cmds []commands.CustomCommand, forLeads bool) string {
 	var lines []string
 	for _, cmd := range cmds {
