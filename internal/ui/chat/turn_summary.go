@@ -99,11 +99,20 @@ func (s *TurnSummaryItem) recount() bool {
 		s.foldedVersions = append(s.foldedVersions, item.Version())
 	}
 	counts, duration := countFolded(s.folded), turnDuration(s.turn)
+	if s.silent() {
+		counts.updates, counts.leads = countUpdates(s.folded)
+	}
 	if counts == s.counts && duration == s.duration {
 		return false
 	}
 	s.counts, s.duration = counts, duration
 	return true
+}
+
+// silent reports whether the line folds its whole turn, notice included:
+// a wake that wrote nothing.
+func (s *TurnSummaryItem) silent() bool {
+	return len(s.folded) > 0 && len(s.turn) > 0 && s.folded[0] == s.turn[0]
 }
 
 // foldedChanged reports whether a folded item changed since the counts
@@ -186,9 +195,11 @@ func (s *TurnSummaryItem) content(width int) string {
 	return ansi.Truncate(glyph+" "+strings.Join(parts, sep), width, "…")
 }
 
-// turnCounts is what a turn's folded items were.
+// turnCounts is what a turn's folded items were. updates counts the
+// entries of a silent wake's notices, and leads says they were a chief's.
 type turnCounts struct {
-	tools, agents, hooks, running, failed, blocked int
+	updates, tools, agents, hooks, running, failed, blocked int
+	leads                                                   bool
 }
 
 // countFolded counts items: tool rows, agent rows (task and agentic_fetch
@@ -224,6 +235,24 @@ func countFolded(items []MessageItem) turnCounts {
 	return c
 }
 
+// countUpdates counts the entries in items' notices, and reports whether
+// any notice was a chief's, whose updates come from leads.
+func countUpdates(items []MessageItem) (updates int, leads bool) {
+	for _, item := range items {
+		notice, ok := item.(*JobEventMessageItem)
+		if !ok {
+			continue
+		}
+		leads = leads || notice.leads
+		for _, line := range noticeBody(notice.message.Content().Text) {
+			if strings.HasPrefix(line, "- ") {
+				updates++
+			}
+		}
+	}
+	return updates, leads
+}
+
 // toolRunning reports whether tool is still running, so a folded row's
 // spinner isn't lost: a background task call while its child runs, any
 // other call while its input streams or its step runs it.
@@ -255,6 +284,17 @@ func toolFailed(tool ToolMessageItem) bool {
 func (c turnCounts) parts(sty *styles.Styles) []string {
 	plain, failure := sty.Messages.TurnSummary, sty.Messages.TurnSummaryError
 	var parts []string
+	if c.updates > 0 {
+		kind := "background"
+		if c.leads {
+			kind = "lead"
+		}
+		noun := "updates"
+		if c.updates == 1 {
+			noun = "update"
+		}
+		parts = append(parts, plain.Render(fmt.Sprintf("handled %d %s %s", c.updates, kind, noun)))
+	}
 	for _, p := range []struct {
 		n         int
 		one, many string

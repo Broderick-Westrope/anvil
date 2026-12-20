@@ -285,6 +285,41 @@ func TestChatNoticeMidRunFoldsIntoOneSummary(t *testing.T) {
 	require.Equal(t, []string{"u", "a", "u:turn-summary"}, listIDs(c))
 }
 
+func TestChatFoldsASilentWakeIntoOneLine(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	quiet := f.msg("qa", "", message.FinishReasonEndTurn)
+	items := append(f.finishedTurn("x"),
+		f.notice("n1"), f.tool("qt1", "ok", false), chat.NewAssistantMessageItem(f.com.Styles, quiet), f.info(quiet),
+	)
+	c := newFoldChat(f, 100, 40, items...)
+
+	require.Equal(t, []string{"xu", "xa", "xu:turn-summary", "n1:turn-summary"}, listIDs(c), "the wake shows as one line")
+	line := ansi.Strip(summaryAt(t, c, 3).Render(100))
+	require.Contains(t, line, "handled 1 background update · 1 tool")
+	require.NotContains(t, line, "via", "a silent wake shows no footer")
+
+	c.toggleTurn(summaryAt(t, c, 3))
+	require.Equal(t, []string{"xu", "xa", "xu:turn-summary", "n1", "qt1", "qa", chat.AssistantInfoID("qa"), "n1:turn-summary"}, listIDs(c), "opening it shows the notice and its rows above the line")
+
+	c.toggleTurn(summaryAt(t, c, 7))
+	require.Equal(t, []string{"xu", "xa", "xu:turn-summary", "n1:turn-summary"}, listIDs(c))
+}
+
+func TestChatSelectingAFoldedNoticeOpensItsWake(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	quiet := f.msg("qa", "", message.FinishReasonEndTurn)
+	c := newFoldChat(f, 100, 40, f.notice("n1"), f.tool("qt1", "ok", false), chat.NewAssistantMessageItem(f.com.Styles, quiet), f.info(quiet))
+	require.Equal(t, []string{"n1:turn-summary"}, listIDs(c))
+
+	c.SetSelected(0)
+
+	require.Equal(t, "n1", c.SelectedItem().(chat.MessageItem).ID(), "the notice shows once selected")
+}
+
 func TestChatScrolledUpReaderKeepsRowsUntilFollowing(t *testing.T) {
 	t.Parallel()
 

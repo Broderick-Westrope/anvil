@@ -8,14 +8,16 @@ import (
 )
 
 // TurnFold is one turn of a chat that has actions to fold: the items
-// between the turn's first item and its reply, the latest assistant text.
+// between the turn's first item and its reply, the latest assistant text,
+// or for a silent wake the whole turn.
 type TurnFold struct {
 	// Key identifies the turn across changes: its first item's ID.
 	Key string
 	// Start and End bound the turn's items, items[Start:End].
 	Start, End int
 	// Reply and ReplyEnd bound the reply's nodes, items[Reply:ReplyEnd]:
-	// its text and the diagrams it was split around.
+	// its text and the diagrams it was split around. A silent wake has no
+	// reply, and both are End.
 	Reply, ReplyEnd int
 	// Footer reports that the reply's model footer directly follows it, at
 	// items[ReplyEnd].
@@ -23,10 +25,20 @@ type TurnFold struct {
 	// Ended reports whether the turn's run is over: a later turn started,
 	// or its last assistant message finished on anything but tool use.
 	Ended bool
+	// Silent reports a wake turn that ended without writing anything: it
+	// started from a notice, holds no message from a person, and finished
+	// with no text. The whole turn folds, its notice too, so handled
+	// background updates don't pad the chat.
+	Silent bool
 }
 
 // FoldedRange bounds the items the fold hides, items[from:to].
-func (f TurnFold) FoldedRange() (from, to int) { return f.Start + 1, f.Reply }
+func (f TurnFold) FoldedRange() (from, to int) {
+	if f.Silent {
+		return f.Start, f.End
+	}
+	return f.Start + 1, f.Reply
+}
 
 // turnRole is how an item takes part in deciding where turns start.
 type turnRole int
@@ -128,6 +140,9 @@ func foldTurn(items []MessageItem, start, end int) (TurnFold, bool) {
 	turn := items[start:end]
 	latest := latestReply(turn)
 	if latest == -1 {
+		if silentWake(turn) {
+			return TurnFold{Key: turn[0].ID(), Start: start, End: end, Reply: end, ReplyEnd: end, Ended: true, Silent: true}, true
+		}
 		return TurnFold{}, false
 	}
 	replyID := assistantMessageOf(turn[latest]).ID
@@ -156,6 +171,25 @@ func foldTurn(items []MessageItem, start, end int) (TurnFold, bool) {
 		}
 	}
 	return f, true
+}
+
+// silentWake reports whether turn, which has no reply, is a wake that
+// ended normally: it starts with a notice, holds no message from a person,
+// and ends on its last message's footer, which only a turn that finished
+// without an error or cancel gets.
+func silentWake(turn []MessageItem) bool {
+	if _, ok := turn[0].(*JobEventMessageItem); !ok {
+		return false
+	}
+	if _, ok := turn[len(turn)-1].(*AssistantInfoItem); !ok {
+		return false
+	}
+	for _, item := range turn {
+		if _, ok := item.(*UserMessageItem); ok {
+			return false
+		}
+	}
+	return true
 }
 
 // latestReply is the index of turn's latest node that can be its reply:
