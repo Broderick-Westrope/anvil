@@ -22,16 +22,7 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
     if shows_cost(lead.cost) {
         out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
     }
-    let reading = Reading::of(lead.result.trim(), &links::home());
-    if !reading.docs.is_empty() {
-        out = out.child(read_chips(&reading.docs, p));
-    }
-    if !reading.report.is_empty() {
-        let report = memo(format!("report-{}", lead.session_id), (reading.report.clone(), s.handles().version), || {
-            markdown(s, &reading.report, 17.0, 28.0, p)
-        });
-        out = out.child(col().key("report").w_full().pt(24.0).child(report));
-    }
+    out = out.child(reported(s, lead, "report", p));
     if !lead.changes.is_empty() {
         out = out.child(changes(s, lead, p));
     }
@@ -57,9 +48,26 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
     out
 }
 
+/// What a lead reported: the documents its `Read:` line names as chips, then the report as
+/// Markdown under `key`. Memoised on the report, so its paths are checked once per report
+/// rather than on every frame.
+pub(super) fn reported(s: &State, lead: &Lead, key: &str, p: &Palette) -> El {
+    memo(format!("{key}-{}", lead.session_id), (lead.result.clone(), s.handles().version), || {
+        let reading = Reading::of(lead.result.trim(), &links::home());
+        let mut out = col().key(format!("{key}-all")).w_full();
+        if !reading.docs.is_empty() {
+            out = out.child(read_chips(&reading.docs, p));
+        }
+        if !reading.report.is_empty() {
+            out = out.child(col().key(key).w_full().pt(24.0).child(markdown(s, &reading.report, 17.0, 28.0, p)));
+        }
+        out
+    })
+}
+
 /// The documents the lead's `Read:` line names, one chip each that opens the file in its default
-/// app. A path that isn't there shows muted, and its press says so.
-pub(super) fn read_chips(docs: &[Doc], p: &Palette) -> El {
+/// app. A path that wasn't there shows muted; its press looks again, and says so if it still isn't.
+fn read_chips(docs: &[Doc], p: &Palette) -> El {
     let mut chips = row().key("read").w_full().flex_wrap().gap(8.0).pt(20.0);
     for (at, doc) in docs.iter().enumerate() {
         let key = format!("read-{at}");
@@ -68,17 +76,17 @@ pub(super) fn read_chips(docs: &[Doc], p: &Palette) -> El {
         let trimmed = written.trim_end_matches('/');
         let (dir, name) = trimmed.rsplit_once('/').unwrap_or(("", trimmed));
         let place = if dir.is_empty() { "/" } else { dir };
-        let (place, ink, help) = match doc.path {
-            Some(_) => (place.to_string(), p.ink, format!("Open {written}")),
-            None => (format!("Not found in {place}"), p.ink3, format!("{written} isn't there")),
+        let (place, ink, help) = match (&doc.path, links::linkable(written, &links::home())) {
+            (Some(_), _) => (place.to_string(), p.ink, format!("Open {written}")),
+            (None, true) => (format!("Not found in {place}"), p.ink3, format!("{written} isn't there")),
+            (None, false) => (format!("Not opened from {place}"), p.ink3, format!("{written} is in a place the GUI doesn't open")),
         };
         let words = col()
             .key(part("words"))
             .min_w(0.0)
             .child(text(name.to_string()).key(part("name")).font(sans(14.5, 600.0).lh(18.0)).color(ink).truncate())
             .child(text(place).key(part("dir")).font(sans(12.0, 400.0).lh(16.0)).color(p.ink3).truncate());
-        let path = doc.path.clone();
-        let missing = written.to_string();
+        let again = written.to_string();
         chips = chips.child(
             row()
                 .key(key.clone())
@@ -96,9 +104,9 @@ pub(super) fn read_chips(docs: &[Doc], p: &Palette) -> El {
                 .hover_group()
                 .child(icon(&theme::DOC, 18.0).key(part("glyph")).color(p.ink2).group_color(p.ink))
                 .child(words)
-                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| match &path {
-                    Some(path) => s.open_file(path, tx.clock()),
-                    None => s.actions.say(format!("{missing} isn't there"), tx.clock()),
+                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| match links::existing(&again, &links::home()) {
+                    Some(path) => s.open_file(&path, tx.clock()),
+                    None => s.actions.say(format!("{again} isn't there"), tx.clock()),
                 })),
         );
     }

@@ -316,12 +316,5 @@ pub fn closed(s: &State, lead: &Lead, p: &Palette) -> El {
     if shows_cost(lead.cost) {
         out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
     }
-    let reading = crate::review::Reading::of(lead.result.trim(), &crate::links::home());
-    if !reading.docs.is_empty() {
-        out = out.child(super::review::read_chips(&reading.docs, p));
-    }
-    if !reading.report.is_empty() {
-        out = out.child(col().key("closed-result").w_full().pt(24.0).child(super::sheet::markdown(s, &reading.report, 17.0, 28.0, p)));
-    }
-    out
+    out.child(super::review::reported(s, lead, "closed-result", p))
 }

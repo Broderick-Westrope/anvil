@@ -301,8 +301,8 @@ impl Reading {
 
 /// What follows `Read:` on a line, allowing a list dash and bold or italic around the word.
 fn read_line(line: &str) -> Option<&str> {
-    let line = line.trim().trim_start_matches(['-', '*', ' ']).trim_start_matches('_');
-    let rest = line.strip_prefix("Read:")?;
+    let line = line.trim().trim_start_matches(['-', '*', '_', ' ']);
+    let rest = line.strip_prefix("Read")?.trim_start_matches(['*', '_']).strip_prefix(':')?;
     Some(rest.trim_start_matches(['*', '_']).trim())
 }
 
@@ -335,8 +335,10 @@ fn read_docs(rest: &str, home: &std::path::Path) -> Vec<Doc> {
     out
 }
 
-/// Path-shaped text that isn't there, one per item of a list: from a `/` or `~/` that starts a
-/// word to the item's end (a comma, semicolon or " and "), so a missing path keeps its spaces.
+/// Path-shaped text that isn't there, one per item of a list (split at a comma, semicolon or
+/// " and "): from a `/` or `~/` that starts a word, running on over following words that hold a
+/// `/` (`Application Support/wt/plan.md`), so a missing path keeps its spaces but not the prose
+/// after it.
 fn words(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for item in text.split([',', ';']).flat_map(|item| item.split(" and ")) {
@@ -345,7 +347,12 @@ fn words(text: &str) -> Vec<String> {
             begins && item[..at].chars().next_back().is_none_or(|b| b.is_whitespace() || "([".contains(b))
         });
         if let Some((at, _)) = start {
-            out.push(item[at..].trim().trim_end_matches([')', ']']).to_string());
+            let mut parts = item[at..].split(' ');
+            let mut path = parts.next().unwrap_or_default().to_string();
+            for part in parts.take_while(|part| part.contains('/')) {
+                path = format!("{path} {part}");
+            }
+            out.push(path.trim_end_matches([')', ']']).to_string());
         }
     }
     out
@@ -409,8 +416,13 @@ mod tests {
     #[test]
     fn a_missing_unquoted_path_keeps_its_spaces() {
         let home = tempfile::tempdir().unwrap();
-        let read = Reading::of("Read: ~/Library/Application Support/wt/plan.md, the [mock](/gone/mock.html) and /gone/b.md.", home.path());
+        let read = Reading::of(
+            "Read: ~/Library/Application Support/wt/plan.md, the [mock](/gone/mock.html) and /gone/b.md for the design.",
+            home.path(),
+        );
         assert_eq!(written(&read), ["~/Library/Application Support/wt/plan.md", "/gone/mock.html", "/gone/b.md"]);
+        let bold = Reading::of("**Read**: /gone/c.md", home.path());
+        assert_eq!(written(&bold), ["/gone/c.md"], "bold that stops before the colon");
     }
 
     #[test]
