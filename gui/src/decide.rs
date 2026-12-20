@@ -5,7 +5,7 @@ use rune::{Key, KeyEvent, TextEdit, Tx};
 use serde_json::{Value, json};
 
 use crate::actions::{Call, Hold, Ink, SendKind};
-use crate::app::{Dock, Mode, State};
+use crate::app::{Mode, State};
 use crate::model::{self, Target};
 
 impl State {
@@ -15,11 +15,11 @@ impl State {
         if self.selected == target {
             return;
         }
-        self.selected = target;
+        self.selected = target.clone();
         self.chosen_at = self.clock;
         self.seen.restart();
         self.home.visible.clear();
-        self.dock = Dock::default();
+        self.dock = target.as_ref().and_then(|t| self.parked.remove(t)).unwrap_or_default();
     }
 
     /// The selected question's dock mode: without a proposal the field is always open.
@@ -215,15 +215,20 @@ impl State {
         self.dispatch(target, "permission.answer", json!({"id": id, "decision": "deny", "reason": reason}), parts, tx);
     }
 
-    /// `z`: take back the held send, putting its row, selection and dock back.
+    /// `z`: take back the held send, putting its row, selection and dock back. When another row
+    /// is selected and holds a draft, the selection and draft stay, and the send's dock waits for
+    /// its row to be selected.
     pub fn undo(&mut self, tx: &mut Tx) {
-        if let Some(action) = self.actions.undo(tx.clock()) {
-            self.selected = Some(action.target);
-            self.dock = action.dock;
+        let Some(action) = self.actions.undo(tx.clock()) else { return };
+        if self.selected.as_ref() != Some(&action.target) && self.draft().is_some() {
+            self.parked.insert(action.target, action.dock);
+            return;
         }
+        self.selected = Some(action.target);
+        self.dock = action.dock;
     }
 
-    fn next_needing(&mut self, groups: &[model::Group], tx: &mut Tx) {
+    pub(crate) fn next_needing(&mut self, groups: &[model::Group], tx: &mut Tx) {
         match model::next_needing(groups, self.selected.as_ref()) {
             None => self.actions.say("Nothing needs you", tx.clock()),
             Some(next) if self.selected.as_ref() == Some(&next) => self.actions.say("That is the only one that needs you", tx.clock()),
@@ -281,6 +286,18 @@ impl State {
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if tx.key_repeat() && !repeatable(&ev.key) {
             return false;
+        }
+        if self.palette.open {
+            if ev.key == Key::Escape {
+                self.close_palette();
+            }
+            return true;
+        }
+        if self.keys_open {
+            if ev.key == Key::Escape || ev.key == Key::Text("?".into()) {
+                self.keys_open = false;
+            }
+            return true;
         }
         if ev.key == Key::Escape && self.cost_open {
             self.cost_open = false;
@@ -341,9 +358,41 @@ impl State {
             "o" if self.reviewing() => self.open_pr(None, tx),
             "D" if self.reviewing() => self.open_revu(None, tx),
             "z" => self.undo(tx),
+            "?" => self.open_keys(),
             _ => return false,
         }
         true
+    }
+}
+
+/// The keys overlay's groups, each key with what it does: every key `State::key` handles (a test
+/// checks it), plus `⌘K`, which the window's key capture hears.
+pub const KEYMAP: &[(&str, &[(&str, &str)])] = &[
+    ("Move", &[("j k", "up and down the queue"), ("n", "next that needs you"), ("esc", "home: nothing selected")]),
+    (
+        "Decide",
+        &[
+            ("y", "accept, allow, retry or close"),
+            ("e", "edit the proposal"),
+            ("a", "answer, or steer the lead"),
+            ("f", "follow up on a permission"),
+            ("⌘↵", "send"),
+            ("x", "deny, stop or close"),
+            ("z", "undo, for 5 seconds"),
+        ],
+    ),
+    ("Review", &[("D", "review in Revu"), ("r", "request changes, or resume"), ("o", "open the PR")]),
+    (
+        "Chief and app",
+        &[("c", "discuss this item with the chief"), ("\\", "show or hide the chief"), ("⌘K", "search and commands"), ("?", "this list")],
+    ),
+];
+
+impl State {
+    /// `?`: the keys overlay. Nothing counts as seen while it is open.
+    pub fn open_keys(&mut self) {
+        self.close_overlays();
+        self.keys_open = true;
     }
 }
 
@@ -353,5 +402,100 @@ pub fn repeatable(key: &Key) -> bool {
         Key::Up | Key::Down => true,
         Key::Text(typed) => typed == "j" || typed == "k",
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use rune::{App, Env, Mods};
+
+    use super::*;
+    use crate::app::spec;
+
+    /// Every printable key `State::key` acts on in some state: home and each kind of row.
+    fn handled_keys() -> BTreeSet<String> {
+        let states = [
+            None,
+            Some(Target::Question(41)),
+            Some(Target::Question(57)),
+            Some(Target::Permission("perm-1".into())),
+            Some(Target::Lead("lead-decay".into())),
+            Some(Target::Lead("lead-gate".into())),
+            Some(Target::Lead("lead-docs".into())),
+            Some(Target::Lead("lead-prune".into())),
+            Some(Target::Lead("lead-vera".into())),
+        ];
+        let mut handled = BTreeSet::new();
+        for c in (b'!'..=b'~').map(char::from) {
+            for selected in &states {
+                let mut s = State::fixture();
+                s.select(selected.clone());
+                s.dock.answer.focused = false;
+                let ev = KeyEvent { key: Key::Text(c.to_string()), mods: Mods::default() };
+                if s.key(&ev, &mut Tx::default()) {
+                    handled.insert(c.to_string());
+                }
+            }
+        }
+        handled
+    }
+
+    #[test]
+    fn the_keys_overlay_lists_exactly_the_keys_the_window_handles() {
+        let listed: Vec<&str> = KEYMAP.iter().flat_map(|(_, keys)| keys.iter().flat_map(|(k, _)| k.split(' '))).collect();
+        let printable: BTreeSet<String> = listed.iter().filter(|k| k.chars().count() == 1).map(|k| k.to_string()).collect();
+        assert_eq!(printable, handled_keys());
+        let named: BTreeSet<&str> = listed.iter().copied().filter(|k| k.chars().count() > 1).collect();
+        assert_eq!(named, BTreeSet::from(["esc", "⌘↵", "⌘K"]), "each tested below");
+
+        let mut s = State::fixture();
+        s.select(Some(Target::Question(41)));
+        assert!(s.key(&KeyEvent { key: Key::Escape, mods: Mods::default() }, &mut Tx::default()), "esc goes home");
+        assert_eq!(s.selected, None);
+        s.select(Some(Target::Question(57)));
+        s.dock.answer = TextEdit::new("Ten minutes.");
+        let send = KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ..Mods::default() } };
+        assert!(s.key(&send, &mut Tx::default()), "⌘↵ sends");
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.window_focus(true);
+        rt.frame(0.0);
+        rt.key(KeyEvent { key: Key::Text("k".into()), mods: Mods { cmd: true, ..Mods::default() } });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.palette.open, "⌘K opens the palette");
+    }
+
+    #[test]
+    fn question_mark_opens_the_keys_overlay_and_esc_or_question_mark_closes_it() {
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.window_focus(true);
+        rt.state.select(Some(Target::Lead("lead-vera".into())));
+        rt.frame(0.0);
+        let press = |rt: &mut rune::Runtime<State>, key: Key| {
+            rt.key(KeyEvent { key, mods: Mods::default() });
+            rt.frame(1.0 / 60.0);
+        };
+        press(&mut rt, Key::Text("?".into()));
+        assert!(rt.state.keys_open && rt.find("keys").is_some());
+        let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+        for want in ["Keys", "Move", "Decide", "Review", "Chief and app", "j k", "⌘K", "follow up on a permission"] {
+            assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
+        }
+        press(&mut rt, Key::Text("y".into()));
+        assert!(rt.state.actions.pending().is_empty(), "keys under the overlay don't act");
+        rt.frame(1.5);
+        assert!(!rt.state.actions.reads().iter().any(|c| c.method == "lead.mark_viewed"), "nothing is seen under it");
+        press(&mut rt, Key::Text("?".into()));
+        assert!(!rt.state.keys_open && rt.find("keys").is_none());
+        press(&mut rt, Key::Text("?".into()));
+        press(&mut rt, Key::Escape);
+        assert!(!rt.state.keys_open);
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-vera".into())), "esc only closes it");
+        press(&mut rt, Key::Text("?".into()));
+        rt.pointer_down(40.0, 860.0);
+        rt.pointer_up(40.0, 860.0);
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.keys_open, "a click outside closes it");
     }
 }

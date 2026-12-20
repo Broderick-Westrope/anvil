@@ -1,6 +1,6 @@
 # GUI v1: acting from the GUI (20 Dec 2026)
 
-The read-only slice in `gui/` (anvil#236) shows the attention queue, the lead list and a focus sheet. v1 lets Brodie act from it, in four slices, one PR each. The design reference is the accepted blend mock (topics hub, `tooling/mockups/gui-poc-2026-12-16/visual/blend.html`); where this doc and the mock differ, this doc says why.
+The read-only slice in `gui/` (anvil#236) shows the attention queue, the lead list and a focus sheet. v1 lets Brodie act from it, in five slices, one PR each. The design reference is the accepted blend mock (topics hub, `tooling/mockups/gui-poc-2026-12-16/visual/blend.html`); where this doc and the mock differ, this doc says why.
 
 ## One chief
 
@@ -62,7 +62,7 @@ GUI, as the mock: nothing is selected on launch and the focus pane is home, "Sin
 - Home reads closes from a day before midnight; the mock had no window. Only lines in view count as seen. The closed sheet has no changes: the server drops a closed lead's changes.
 - Brodie's own action on a lead marks it viewed when its held send goes out, so acting within the second never leaves a dot.
 - The closed sheet shows cost but no token count: the contract has no tokens.
-- No notification click (the GUI posts none yet) and no palette or keys overlay (not built); the cost popover is the only overlay that pauses seen.
+- Overlays pause seen: the cost popover here, and the palette and keys overlay since slice 5. A notification click selects its item even through a coming back (slice 5), the home spec's exception.
 - The swallowed click is a flag every press handler checks (`ui::guard`), set by a window-wide press observer and, when the press came before the focus, by the focus hook. The observer goes by Rune's `press_activation` when the platform says whether the press activated the window (so a click after Cmd-Tab isn't swallowed), and by the 300ms timer otherwise. On macOS the window becomes key before AppKit hands it the activating mouse-down (Rune's `press_activation` and winit's `acceptsFirstMouse:` record the click that way), so the observer case is the usual one; both orders are tested headless.
 
 ## Slice 4: reviews and PR state
@@ -78,6 +78,19 @@ Built (20 Dec) as the mock's `viewDone`, `chgHtml` and `barDone`, with no server
 - The diagram has no Rendered/Mermaid source switch or caption, code blocks no language and copy header, and code isn't coloured: `rune-kit` draws neither header, and its `syntax` feature stays off.
 - A `gh` error shows as a muted line under its change, not in error colour: it says why the PR is unknown, not that anything failed.
 - The queue's PR glyphs keep their colour on hover and say their state and number as a tooltip, as the mock's `.gh` and `rowGlyph` do.
+
+## Slice 5: the palette, the keys overlay and notifications
+
+No server change. Built (20 Dec) as the mock's `openPalette`, `palItems`, `palKey`, `palRun`, `openHelp` and `notifyLead`, with these differences, each with its reason:
+- The palette's commands are the mock's `CMDS` the GUI can do, plus Go home, Review in Revu and Show keys, each listed only while it does something (Open the PR and Review in Revu on a done lead with a change, Discuss with something selected, Undo while a send is held, cost once it's known). No "Enable desktop notifications": the first notification asks macOS for permission.
+- No `⌥↵` queue, and the footer says only `↵ run`: steer has no next-turn queue (slice 2). `@handle text` steers only a failed, working or idle lead, as the sheet's steer box does; any other lead's entry opens it instead.
+- A plain query lists handle matches first, then label matches, then fuzzy ones, each in queue order: the mock's unranked subsequence match put `@anvil-serve-sse` above `@vera-lint` for "vera".
+- Undo of a palette steer selects the lead and puts the text back in its steer box, so an undone steer isn't lost.
+- The keys overlay lists the keys the window handles, checked by a test against `State::key`: `f` is only a permission's follow-up (questions have none, slice 1), `x` closes a failed lead (`CLOSE_FAILED`), `r` is request changes or resume.
+- The top bar's search drops its `⌘K` hint (keeping it in the tooltip) when the queue column is under 336pt: with the traffic lights clearing the wordmark, the mock's bar is 13pt wider than the 316pt column at 1440pt.
+- Notifications post through `rune-notify`, which macOS shows only for the bundled, signed app (`task install-gui`, bundle id `io.github.broderick-westrope.anvil`, read from the bundle; nothing to register). One per item each time it begins needing Brodie (a question's or permission's `created_at`, a failure's `state_since`, so a lead that fails again notifies again), from a grow-only set seeded at the first settle (or after 10s, if a host never sends its snapshot), so nothing at launch, a host leaving and coming back, or a snapshot swap notifies; only while Brodie isn't present (home's rule); a row his own held send hid and an undo brought back isn't new. Permission is asked at launch from the bundled app, so macOS asks while he's looking. A notification whose item leaves Needs you is taken back out of Notification Center. A click brings the window forward and selects the item if it still needs him; a coming back in the next 5s keeps that selection instead of dropping to home, whichever of the click and the focus arrives first.
+- An undo while another row is selected and holds a draft keeps that selection and draft; the undone send's dock (a palette steer's text, say) waits for its row to be selected. Before, undo always reselected the send's row with its dock, dropping the other draft.
+- The palette and the keys overlay pause seen like the cost popover.
 
 ## Checks
 

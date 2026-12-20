@@ -47,6 +47,8 @@ pub enum Update {
     Usage(UsageSummary),
     /// A link handed to the system didn't open, and why.
     NotOpened(String),
+    /// A notification was clicked, by its id.
+    Opened(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -126,7 +128,8 @@ impl Model {
             | Update::Handled(_)
             | Update::Home(_)
             | Update::Viewed { .. }
-            | Update::NotOpened(_) => {}
+            | Update::NotOpened(_)
+            | Update::Opened(_) => {}
             Update::Usage(summary) => self.usage = Some(summary),
         }
     }

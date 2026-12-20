@@ -18,6 +18,9 @@ const HELD: &str = " · held 5s before the lead reads it";
 /// confirmation; flip this to go back to Stop.
 pub const CLOSE_FAILED: bool = true;
 
+/// The lead states a steer reaches: failed, working or idle.
+pub const STEERABLE: &[&str] = &["error", "working", "idle"];
+
 impl State {
     pub fn selected_lead(&self) -> Option<&Lead> {
         match &self.selected {
@@ -88,15 +91,21 @@ impl State {
 
     /// Enter in a steer box: the text reaches the lead at its next tool boundary.
     pub fn send_steer(&mut self, tx: &mut Tx) {
-        let Some((id, who)) = self.lead_in(&["error", "working", "idle"]) else { return };
+        let Some((id, _)) = self.lead_in(STEERABLE) else { return };
         let text = self.dock.steer.text.trim().to_string();
         if text.is_empty() {
             self.actions.say("Write a steer first", tx.clock());
             self.dock.steer.focused = true;
             return;
         }
+        self.steer(id, text, tx);
+    }
+
+    /// Holds a steer for lead `id`; undo puts the dock it took from `self.dock` back.
+    pub(crate) fn steer(&mut self, id: String, text: String, tx: &mut Tx) {
+        let who = self.handle_of(&Target::Lead(id.clone()));
         let parts = vec![("Steer sent to ".into(), Ink::Plain), (who, Ink::Strong), (HELD.into(), Ink::Quiet)];
-        self.message_lead(id, text, parts, false, true, &["error", "working", "idle"], tx);
+        self.message_lead(id, text, parts, false, true, STEERABLE, tx);
     }
 
     /// `r` on a done lead: open the feedback box.

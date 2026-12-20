@@ -278,7 +278,7 @@ impl State {
 
     /// Something covers the sheet, so nothing on it counts as seen.
     pub fn overlay_open(&self) -> bool {
-        self.cost_open
+        self.cost_open || self.palette.open || self.keys_open
     }
 
     /// The selected row's sheet doesn't skip its dot unless Brodie is looking at it.
@@ -338,12 +338,13 @@ impl State {
     }
 
     /// Coming back: a new look, a read of what closed meanwhile, and the selection drops to home
-    /// unless the selected sheet holds an unsent draft or an open edit. After a drop the click
-    /// that focused the window is swallowed (one already held, when the press came first, too).
+    /// unless the selected sheet holds an unsent draft or an open edit, or a notification click
+    /// just opened it. After a drop the click that focused the window is swallowed (one already
+    /// held, when the press came first, too).
     fn came_back(&mut self, pressing: bool) {
         let now = self.wall();
         self.home.came_back(now);
-        if self.selected.is_some() && self.draft().is_none() {
+        if self.selected.is_some() && self.draft().is_none() && !self.opening() {
             self.go_home();
             self.swallow_until = Some(self.clock + SWALLOW);
             self.swallowed = pressing;
@@ -379,7 +380,7 @@ impl State {
 
     /// The lead behind `target`: the lead itself, a closed one home holds, or the lead that asked
     /// a question or permission.
-    fn lead_of(&self, target: &Target) -> Option<&Lead> {
+    pub(crate) fn lead_of(&self, target: &Target) -> Option<&Lead> {
         match target {
             Target::Closed(id) => self.home.lead(id),
             Target::Lead(id) => self.model.lead(id),
