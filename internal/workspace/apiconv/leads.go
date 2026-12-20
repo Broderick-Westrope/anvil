@@ -2,6 +2,7 @@ package apiconv
 
 import (
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
@@ -12,6 +13,7 @@ func Lead(chiefID string, l workspace.ChiefLead) api.Lead {
 		DisplayState: string(l.Display), StateSince: l.StateSince, Unseen: !l.EndSeen(),
 		RunsElsewhere: l.RunsElsewhere, LastCallState: string(l.LastCallState), Cost: l.Cost,
 		CreatedAt: l.CreatedAt, FinishedAt: l.FinishedAt, ViewedAt: l.ViewedAt, ClosedAt: l.ClosedAt,
+		Result: jobevents.SubagentResultBody(l.LastCallResult),
 	}
 	if l.CurrentTool != "" {
 		wire.CurrentActivity = &api.LeadActivity{Tool: l.CurrentTool}

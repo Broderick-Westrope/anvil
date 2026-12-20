@@ -181,6 +181,15 @@ func TestLeadCarriesItsCurrentTool(t *testing.T) {
 	}
 }
 
+func TestLeadResultIsItsLatestCallsReport(t *testing.T) {
+	t.Parallel()
+	wire := apiconv.Lead("chief", workspace.ChiefLead{ChiefLead: session.ChiefLead{
+		LastCallResult: "- Subagent fix-1 (lead) failed:\n  go test failed:\n    exit 1",
+	}})
+
+	require.Equal(t, "go test failed:\n  exit 1", wire.Result)
+}
+
 func TestFromLeadIsRunningOnlyWhileWorking(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {

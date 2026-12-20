@@ -356,6 +356,15 @@ func TestChildNoticeHeaders(t *testing.T) {
 	}
 }
 
+func TestSubagentResultBodyUndoesChildNotice(t *testing.T) {
+	t.Parallel()
+	body := "Done.\n\n  indented code\nLast line"
+	notice := childNotice("fixer-1", "fixer", "Fix it", session.SubagentCallFailed, body+"\n")
+
+	require.Equal(t, body, jobevents.SubagentResultBody(notice))
+	require.Empty(t, jobevents.SubagentResultBody("- Subagent fixer-1 completed:"), "a header with no result")
+}
+
 func TestBackgroundTasksSectionWithoutATypeOrDescription(t *testing.T) {
 	t.Parallel()
 	now := time.Now()

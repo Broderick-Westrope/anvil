@@ -34,6 +34,20 @@ func SubagentResultHeader(handle, agentType, description, state string) string {
 	return fmt.Sprintf("- Subagent %s%s %s:", handle, SubagentLabel(agentType, description), state)
 }
 
+// SubagentResultBody is the result a subagent notice carries under its
+// header line, as SubagentResultHeader and its two-space indent wrote it.
+func SubagentResultBody(notice string) string {
+	_, rest, ok := strings.Cut(notice, "\n")
+	if !ok {
+		return ""
+	}
+	lines := strings.Split(rest, "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimPrefix(line, "  ")
+	}
+	return strings.Join(lines, "\n")
+}
+
 // SubagentLabel is " (type, \"description\")" for a subagent, leaving out
 // whichever is unknown, or "" when both are.
 func SubagentLabel(agentType, description string) string {
