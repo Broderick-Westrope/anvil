@@ -370,7 +370,8 @@ func (m *Chat) indexInList(item list.Item) int {
 // refoldForReader lays the chat out again when a turn is open for the
 // reader, since scrolling may have ended the reason it is.
 func (m *Chat) refoldForReader() {
-	if len(m.fold.autoExpanded) > 0 {
-		m.applyFold(nil, false)
+	if len(m.fold.autoExpanded) == 0 {
+		return
 	}
+	m.applyFold(nil, false)
 }

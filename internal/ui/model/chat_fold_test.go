@@ -719,8 +719,8 @@ func TestChatExpandScrollsWhenTheReplyStartsJustBelowTheTop(t *testing.T) {
 			c := newFoldChat(f, 100, 10, items...)
 			c.SetFollow(false)
 			c.ScrollToTop()
-			c.ScrollBy(tc.scroll)
-			require.False(t, c.Follow(), "precondition: scrolled up")
+			// The view starts on the message (0) or on the gap after it (1).
+			c.list.SetScrollPosition(0, tc.scroll)
 			s := c.fold.summaries["xu"]
 
 			c.toggleTurn(s)
@@ -785,6 +785,6 @@ func TestChatRestoresABranchViewportAtTheTop(t *testing.T) {
 	top, line := c.list.ScrollPosition()
 	require.Equal(t, []int{0, 1}, []int{top, line})
 
-	c.restoreBranchViewport(branchViewport{selectedID: "zz:turn-summary", selectedIndex: 1, topID: "zz:turn-summary", offset: 0})
-	require.Equal(t, "aa", c.SelectedItem().(chat.MessageItem).ID(), "a summary that's gone falls back to the index")
+	c.restoreBranchViewport(branchViewport{selectedID: "zz:turn-summary", selectedIndex: 2, topID: "zz:turn-summary", offset: 0})
+	require.Equal(t, "au:turn-summary", c.SelectedItem().(chat.MessageItem).ID(), "a summary that's gone falls back to the index")
 }

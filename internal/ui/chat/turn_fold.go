@@ -127,7 +127,7 @@ func foldTurn(items []MessageItem, start, end int) (TurnFold, bool) {
 	}
 	turn := items[start:end]
 	latest := latestReply(turn)
-	if latest < 0 {
+	if latest == -1 {
 		return TurnFold{}, false
 	}
 	replyID := assistantMessageOf(turn[latest]).ID

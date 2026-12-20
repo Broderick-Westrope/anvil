@@ -260,8 +260,11 @@ func (l *List) SetScrollPosition(idx, line int) {
 	// The view may start in the gap after the item.
 	l.offsetLine = max(0, min(line, l.getItem(idx).height+gap-1))
 	lastIdx, lastLine, _ := l.lastOffsetItem()
-	if l.offsetIdx > lastIdx || (l.offsetIdx == lastIdx && l.offsetLine > lastLine) {
+	switch {
+	case l.offsetIdx > lastIdx:
 		l.offsetIdx, l.offsetLine = lastIdx, lastLine
+	case l.offsetIdx == lastIdx:
+		l.offsetLine = min(l.offsetLine, lastLine)
 	}
 }
 
