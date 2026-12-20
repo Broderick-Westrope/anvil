@@ -224,7 +224,7 @@ The UI also refreshes once on session load and whenever the panel opens.
 - [ ] **No toast for settled questions:**
   - A lead asks a question the chief answers within its turn. No `?` chip or toast appears, and the panel showed it as "with chief" in the meantime.
   - The chief answers a lead that is mid-way through a 60-second Bash call and ends its turn. No chip appears before the lead reads the answer.
-- [ ] **Out of budget:** a lead whose 3 wakes are spent asks a question while the chief is idle. A `?` chip, a toast and a NEEDS YOU row appear.
+- [ ] **Out of budget:** a lead whose question wakes are spent asks a question while the chief is idle (since 20 Dec questions have their own runaway bound of 30 per lead, so this takes a lead asking in a loop). A `?` chip, a toast and a NEEDS YOU row appear.
 - [ ] **No double answer:**
   - After the chief answers q7 to a lead that's mid-Bash, the lead's composer offers no `↩ answer q7`.
   - If the chief answers the question while the user types an answer in the lead, the badge falls back to `→` with the hint.

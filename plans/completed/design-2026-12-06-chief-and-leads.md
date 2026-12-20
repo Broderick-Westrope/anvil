@@ -193,7 +193,7 @@ sequenceDiagram
   - they get past an Esc suppression within the budget below;
   - `HasWakingResult` and `RunWake` count them.
 - **Recovery:** on every jobs heartbeat, the lease holder queues every row in its chief session with null `notified_at` that isn't already queued and returns every answer still in flight, skipping the questions this process asked and the answers it sent, which it holds in memory by question ID, since its own may be between their write and their queue or lease. A timestamp cut-off would miss rows from the old process's last second, as `/reload-instance` execs within milliseconds. Recovered questions arrive at the next turn or wake and don't wake the chief themselves, as in phase 1. Non-chief processes never queue question rows.
-- **Wake budget:**
+- **Wake budget** (revised 20 Dec, T56: a lead's questions were refused for hours once its 3 wakes were spent; now questions always wake the chief within a per-lead bound of 30 and a session bound of 100, results get 20 per lead and 60 in total, all only to stop runaway loops, and a lead_close that recorded nothing doesn't wake the chief at all; `internal/agent/lead_wakes.go`):
   - A new question, and a lead's completed or failed result, may wake an idle chief up to 3 times per lead without user input, so one chatty lead can't use up the others' budget.
   - A session cap of 12 wakes per user input bounds the total, so a chief that starts new leads from its wakes can't run unattended for long. That cap is the job `maxExemptWakes` does today.
   - A wake is exempt when a pending waking notice comes from a lead with budget left. Only a wake's first delivery charges: one wake for each lead whose notice it claimed. Later deliveries in the same turn are free.
