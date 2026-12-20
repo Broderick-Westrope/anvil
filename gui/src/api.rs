@@ -262,6 +262,9 @@ pub struct ChiefUsage {
 pub struct LeadUsage {
     pub session_id: String,
     pub cost: f64,
+    /// Name the lead, closed ones included.
+    pub handle: String,
+    pub label: String,
 }
 
 /// A task call as its parent session's scope carries it, key `call:<call_id>` (the task tool

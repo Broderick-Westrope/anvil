@@ -156,6 +156,10 @@ type ChiefUsage struct {
 type LeadUsage struct {
 	SessionID string  `json:"session_id"`
 	Cost      float64 `json:"cost"`
+	// Handle and Label name the lead, closed ones included, so a client
+	// needn't list closed leads to show whose cost it is.
+	Handle string `json:"handle,omitempty"`
+	Label  string `json:"label,omitempty"`
 }
 
 // EventLeadChanged is the type of a Lead state event.

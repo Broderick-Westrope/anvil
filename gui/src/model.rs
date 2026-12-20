@@ -550,6 +550,10 @@ pub struct CostRow {
     pub name: String,
     pub label: String,
     pub cost: f64,
+    /// The lead isn't open any more (the model doesn't hold it), as the mock's `.cr.closed`.
+    pub closed: bool,
+    /// Nothing names the lead: the row reads "unknown lead" and its short ID.
+    pub unknown: bool,
 }
 
 /// Today's cost as the top bar and its popover show it: the total (every chief's `cost`), the
@@ -567,9 +571,20 @@ pub fn cost_today(model: &Model) -> Option<CostToday> {
         .chiefs
         .iter()
         .flat_map(|chief| &chief.leads)
-        .map(|lead| match model.lead(&lead.session_id) {
-            Some(known) => CostRow { name: handle(&known.handle, &known.session_id), label: label(known), cost: lead.cost },
-            None => CostRow { name: short(&lead.session_id).to_string(), label: String::new(), cost: lead.cost },
+        .map(|lead| {
+            let open = model.lead(&lead.session_id);
+            let name = Some(lead.handle.as_str()).filter(|h| !h.is_empty()).or(open.map(|l| l.handle.as_str())).filter(|h| !h.is_empty());
+            let text = Some(lead.label.clone()).filter(|l| !l.is_empty()).or(open.map(label)).unwrap_or_default();
+            match name {
+                Some(name) => CostRow { name: handle(name, name), label: text, cost: lead.cost, closed: open.is_none(), unknown: false },
+                None => CostRow {
+                    name: "unknown lead".into(),
+                    label: short(&lead.session_id).to_string(),
+                    cost: lead.cost,
+                    closed: open.is_none(),
+                    unknown: true,
+                },
+            }
         })
         .collect();
     leads.sort_by(|a, b| b.cost.total_cmp(&a.cost).then_with(|| a.name.cmp(&b.name)));
@@ -992,16 +1007,19 @@ mod tests {
         let today = cost_today(&model).expect("fixture usage");
         assert!((today.total - 14.12).abs() < 1e-9);
         assert!((today.chief - 3.18).abs() < 1e-9);
-        let rows: Vec<(&str, &str)> = today.leads.iter().map(|r| (r.name.as_str(), r.label.as_str())).collect();
+        let rows: Vec<(&str, &str, bool, bool)> =
+            today.leads.iter().map(|r| (r.name.as_str(), r.label.as_str(), r.closed, r.unknown)).collect();
         assert_eq!(
             rows,
             [
-                ("@anvil-serve-sse", "serve: SSE event stream for the GUI"),
-                ("ses-7f3a", ""),
-                ("@vera-lint", "Add lint rules for deploy-gate owners"),
-                ("@pipeline-retry", "Stop flaky e2e tests blocking the deploy gate"),
-                ("@cycle-time", "Chart cycle time per pilot team"),
-            ]
+                ("@anvil-serve-sse", "serve: SSE event stream for the GUI", false, false),
+                ("@decay-backfill", "Backfill decay for November", true, false),
+                ("@vera-lint", "Add lint rules for deploy-gate owners", false, false),
+                ("@pipeline-retry", "Stop flaky e2e tests blocking the deploy gate", false, false),
+                ("@cycle-time", "Chart cycle time per pilot team", false, false),
+                ("unknown lead", "abe2ac90", true, true),
+            ],
+            "a closed lead is named from the summary; only one nothing names is unknown"
         );
         model.apply(Update::Usage(
             serde_json::from_value(json!({"chiefs": [{"cost": 2.0, "own_cost": 0.5}, {"cost": 1.5, "own_cost": 1.5}]})).unwrap(),

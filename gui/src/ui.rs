@@ -153,14 +153,24 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
     let (glyph, tint) = row_glyph(item, p);
     let lit = if need { p.accent } else { p.ink };
     let age = model::age(s.now, item.since);
-    let mut shape = row().key(format!("row-{}", target_key(&item.target))).ml(8.0).pl(16.0).pr(24.0).gap(12.0).hover_group();
-    if selected {
-        shape = shape
-            .fill(p.page)
-            .corners([12.0, 0.0, 0.0, 12.0])
-            .child(icon(&theme::JOIN_TOP, 12.0).color(p.page).pin(None, Some(-12.0), Some(0.0), None).raise())
-            .child(icon(&theme::JOIN_BOTTOM, 12.0).color(p.page).pin(None, None, Some(0.0), Some(-12.0)).raise());
-    }
+    // Rune matches an unkeyed child by its place among its parent's children and animates it
+    // from the rect of whatever held that place last frame. Every child here is keyed from the
+    // row's key, and selected and unselected rows have the same children (the join corners are
+    // always there, clear when unselected), so a selection change moves nothing but colour.
+    let row_key = format!("row-{}", target_key(&item.target));
+    let part = |name: &str| format!("{row_key}/{name}");
+    let join = if selected { p.page } else { Color::TRANSPARENT };
+    let mut shape = row()
+        .key(row_key.clone())
+        .ml(8.0)
+        .pl(16.0)
+        .pr(24.0)
+        .gap(12.0)
+        .hover_group()
+        .corners([12.0, 0.0, 0.0, 12.0])
+        .fill(if selected { p.page } else { Color::TRANSPARENT })
+        .child(icon(&theme::JOIN_TOP, 12.0).key(part("join-top")).color(join).pin(None, Some(-12.0), Some(0.0), None).raise())
+        .child(icon(&theme::JOIN_BOTTOM, 12.0).key(part("join-bottom")).color(join).pin(None, None, Some(0.0), Some(-12.0)).raise());
     if item.unseen && !selected {
         let top = if compact {
             11.0
@@ -169,10 +179,10 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
         } else {
             18.0
         };
-        shape = shape.child(el().size(6.0, 6.0).radius(3.0).fill(lit).absolute(2.0, top));
+        shape = shape.child(el().key(part("new")).size(6.0, 6.0).radius(3.0).fill(lit).absolute(2.0, top));
     }
     let shape = shape.on_press(move |s: &mut State| s.select(Some(target.clone())));
-    let glyph = row().w(20.0).justify_center().child(icon(glyph, 16.0).color(tint).group_color(lit));
+    let glyph = row().key(part("glyph")).w(20.0).justify_center().child(icon(glyph, 16.0).color(tint).group_color(lit));
 
     if compact {
         let status = item.status.as_str();
@@ -183,9 +193,9 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
             .h(28.0)
             .items_center()
             .child(glyph)
-            .child(text(item.handle.clone()).font(sans(13.0, 500.0)).color(handle_ink))
-            .child(rich(line, spans).font(sans(12.5, 400.0)).color(p.ink3).truncate().grow(1.0).min_w(0.0))
-            .child(text(age).font(sans(12.0, 400.0)).color(p.ink3).group_color(p.ink2));
+            .child(text(item.handle.clone()).key(part("handle")).font(sans(13.0, 500.0)).color(handle_ink))
+            .child(rich(line, spans).key(part("line")).font(sans(12.5, 400.0)).color(p.ink3).truncate().grow(1.0).min_w(0.0))
+            .child(text(age).key(part("age")).font(sans(12.0, 400.0)).color(p.ink3).group_color(p.ink2));
     }
 
     let mut head = row().w_full().items_center().gap(8.0).child(text(item.handle.clone()).font(sans(14.0, 600.0).lh(20.0)).color(p.ink));
@@ -204,7 +214,11 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
         if item.kind == Kind::Review { body.truncate() } else { body.wrap().max_lines(2) }
     };
     let vertical = if item.kind == Kind::Review { 8.0 } else { 12.0 };
-    shape.items_start().py(vertical).child(glyph.pt(2.0)).child(col().grow(1.0).min_w(0.0).child(head).child(body.mt(2.0)))
+    shape
+        .items_start()
+        .py(vertical)
+        .child(glyph.pt(2.0))
+        .child(col().key(part("body")).grow(1.0).min_w(0.0).child(head).child(body.mt(2.0)))
 }
 
 /// A line at the foot of the queue, only when something is wrong: no hosts running, or a host

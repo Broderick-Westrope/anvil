@@ -86,7 +86,7 @@ func UsageSummary(u session.UsageSummary) api.UsageSummary {
 	for _, c := range u.Chiefs {
 		chief := api.ChiefUsage{ChiefSessionID: c.ChiefSessionID, Cost: c.Cost, OwnCost: c.OwnCost, Leads: []api.LeadUsage{}}
 		for _, l := range c.Leads {
-			chief.Leads = append(chief.Leads, api.LeadUsage{SessionID: l.SessionID, Cost: l.Cost})
+			chief.Leads = append(chief.Leads, api.LeadUsage{SessionID: l.SessionID, Cost: l.Cost, Handle: l.Handle, Label: l.Label})
 		}
 		out.Chiefs = append(out.Chiefs, chief)
 	}

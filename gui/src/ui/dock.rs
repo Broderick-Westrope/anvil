@@ -53,6 +53,7 @@ pub fn bar(s: &State, p: &Palette) -> Option<El> {
     Some(
         col()
             .key("dock")
+            .instant_changes()
             .w_full()
             .items_center()
             .child(el().w_full().h(1.0).fill(p.line))

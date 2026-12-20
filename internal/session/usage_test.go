@@ -3,6 +3,7 @@ package session_test
 import (
 	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/db"
 	"github.com/Broderick-Westrope/anvil/internal/session"
@@ -113,4 +114,38 @@ func TestUsageSummaryRefusesAnEmptyRange(t *testing.T) {
 	_, err := svc.UsageSummary(t.Context(), 2000, 2000, "")
 
 	require.ErrorIs(t, err, session.ErrUsageRange)
+}
+
+func TestUsageSummaryNamesEachLeadClosedOrNot(t *testing.T) {
+	t.Parallel()
+	svc, conn := newUsageTestService(t)
+	ctx := t.Context()
+	chief, err := svc.CreateChiefSession(ctx, "chief", "/tmp")
+	require.NoError(t, err)
+	named := func(callID, handle, label string) session.Session {
+		child, err := svc.CreateTaskSession(ctx, callID, chief.ID, "Fix the leak")
+		require.NoError(t, err)
+		_, err = svc.CreateLeadSubagent(ctx, session.Subagent{
+			SessionID: child.ID, ParentSessionID: chief.ID, Origin: session.SubagentOriginTask, AgentType: "lead", Depth: 3, Handle: handle,
+		}, session.Lead{ChiefSessionID: chief.ID, Label: label}, session.SubagentCall{ID: child.ID + "-start", SessionID: child.ID, Kind: session.SubagentCallNew})
+		require.NoError(t, err)
+		return child
+	}
+	open := named("call-1", "open-lead", "Keep going")
+	closed := named("call-2", "closed-lead", "")
+	closeLead(t, conn, closed.ID, time.Unix(500, 0))
+	recordSteps(t, conn, costs(open.ID, 1), costs(closed.ID, 2))
+
+	got, err := svc.UsageSummary(ctx, 1000, 2000, chief.ID)
+
+	require.NoError(t, err)
+	require.Len(t, got.Chiefs, 1)
+	byID := map[string]session.LeadUsage{}
+	for _, l := range got.Chiefs[0].Leads {
+		byID[l.SessionID] = l
+	}
+	require.Equal(t, "open-lead", byID[open.ID].Handle)
+	require.Equal(t, "Keep going", byID[open.ID].Label)
+	require.Equal(t, "closed-lead", byID[closed.ID].Handle, "a closed lead is still named")
+	require.Equal(t, "Fix the leak", byID[closed.ID].Label, "a lead with no label is named by its session's title")
 }

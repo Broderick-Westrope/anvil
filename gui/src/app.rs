@@ -451,7 +451,18 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert!(rt.state.cost_open && rt.find("cost-popover").is_some());
         let texts = texts(&rt);
-        for want in ["Cost today", "Chief", "$3.18", "@anvil-serve-sse", "ses-7f3a", "Total", "$14.12"] {
+        for want in [
+            "Cost today",
+            "Chief",
+            "$3.18",
+            "@anvil-serve-sse",
+            "@decay-backfill",
+            "Backfill decay for November",
+            "unknown lead",
+            "abe2ac90",
+            "Total",
+            "$14.12",
+        ] {
             assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
         }
         press(&mut rt, Key::Escape, Mods::default());
@@ -870,5 +881,83 @@ mod tests {
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-decay".into())));
         typed(&mut rt, "n");
         assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("That is the only one that needs you"));
+    }
+
+    /// Every text of the queue stays inside the queue column and inside its own row at each
+    /// frame of a selection change: nothing flies in from another row's place.
+    fn assert_rows_hold_their_text(rt: &rune::Runtime<State>, when: &str) {
+        let elements = rt.elements();
+        let column = elements.iter().find(|e| e.key.as_deref() == Some("queue")).map(|e| e.rect).expect("queue");
+        let rows: Vec<(&str, [f32; 4], &str)> = elements
+            .iter()
+            .filter(|e| !e.exiting)
+            .filter_map(|e| e.key.as_deref().filter(|k| k.starts_with("row-")).map(|k| (k, e.rect, e.path.as_str())))
+            .collect();
+        for e in elements.iter().filter(|e| e.text.is_some() && e.path.contains("queue-scroll")) {
+            let [x, y, w, h] = e.rect;
+            let text = e.text.as_deref().unwrap_or_default();
+            assert!(
+                x >= column[0] - 0.5 && x + w <= column[0] + column[2] + 0.5,
+                "{when}: {text:?} at {:?} runs out of the queue column {column:?} (exiting: {})",
+                e.rect,
+                e.exiting
+            );
+            if let Some((key, row, _)) = rows.iter().find(|(_, _, path)| e.path.starts_with(path) && e.path.len() > path.len()) {
+                assert!(
+                    y >= row[1] - 0.5 && y + h <= row[1] + row[3] + 0.5 && x >= row[0] - 0.5 && x + w <= row[0] + row[2] + 0.5,
+                    "{when}: {text:?} at {:?} sits outside its row {key} at {row:?}",
+                    e.rect
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_selection_change_moves_no_text_out_of_its_row() {
+        let mut rt = runtime(Some(Target::Question(57)));
+        rt.frame(1.0);
+        rt.click("row-lead-lead-decay");
+        let mut at = 0.0;
+        for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2, 0.4] {
+            rt.frame(dt);
+            at += dt;
+            assert_rows_hold_their_text(&rt, &format!("{:.0}ms after the click", at * 1000.0));
+        }
+        rt.click("row-permission-perm-1");
+        for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2] {
+            rt.frame(dt);
+            assert_rows_hold_their_text(&rt, "selecting the next row");
+        }
+    }
+
+    /// No text of the focus sheet travels while the sheet changes to another row's: each lands
+    /// in its place, as a new page would.
+    fn assert_sheet_texts_land(rt: &rune::Runtime<State>, when: &str) {
+        let elements = rt.elements();
+        let sheet = elements.iter().find(|e| e.key.as_deref() == Some("focus")).map(|e| e.rect).expect("focus");
+        for e in elements.iter().filter(|e| e.text.is_some() && e.path.contains("focus-scroll") && !e.exiting) {
+            let text = e.text.as_deref().unwrap_or_default();
+            let [x, _, w, _] = e.rect;
+            assert!(
+                x >= sheet[0] - 0.5 && x + w <= sheet[0] + sheet[2] + 0.5,
+                "{when}: {text:?} at {:?} outside the sheet {sheet:?}",
+                e.rect
+            );
+            let moved = e.rect.iter().zip(e.target.iter()).any(|(a, b)| (a - b).abs() > 0.5);
+            assert!(!moved, "{when}: {text:?} travels from {:?} to {:?}", e.rect, e.target);
+        }
+    }
+
+    #[test]
+    fn a_sheet_change_moves_no_text_across_the_sheet() {
+        let mut rt = runtime(Some(Target::Lead("lead-gate".into())));
+        rt.frame(1.0);
+        for next in ["row-lead-lead-docs", "row-lead-lead-vera", "row-question-41", "row-lead-lead-decay"] {
+            rt.click(next);
+            for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2, 0.4] {
+                rt.frame(dt);
+                assert_sheet_texts_land(&rt, next);
+            }
+        }
     }
 }

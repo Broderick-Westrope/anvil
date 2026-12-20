@@ -149,17 +149,29 @@ tree AS (
     WHERE NOT EXISTS (SELECT 1 FROM leads WHERE leads.session_id = s.id)
 )
 SELECT
-    t.chief_session_id,
-    CAST(t.lead_session_id AS TEXT) AS lead_session_id,
-    CAST(SUM(CASE WHEN u.flat_rate = 1 OR u.estimated = 1 THEN 0 ELSE
-        (u.input_tokens * u.price_input + u.output_tokens * u.price_output
-         + u.cache_read_tokens * u.price_cache_read + u.cache_write_tokens * u.price_cache_write) / 1e6
-    END) AS REAL) AS cost
-FROM step_usage u
-JOIN tree t ON t.session_id = u.session_id
-WHERE u.response_finished_at >= ?1 AND u.response_finished_at < ?2
-GROUP BY t.chief_session_id, t.lead_session_id
-ORDER BY t.chief_session_id, t.lead_session_id
+    g.chief_session_id,
+    g.lead_session_id,
+    g.cost,
+    -- Named here, closed leads included, so a client needn't list them.
+    CAST(COALESCE(sa.handle, '') AS TEXT) AS lead_handle,
+    CAST(COALESCE(NULLIF(l.label, ''), s.title, '') AS TEXT) AS lead_label
+FROM (
+    SELECT
+        t.chief_session_id,
+        CAST(t.lead_session_id AS TEXT) AS lead_session_id,
+        CAST(SUM(CASE WHEN u.flat_rate = 1 OR u.estimated = 1 THEN 0 ELSE
+            (u.input_tokens * u.price_input + u.output_tokens * u.price_output
+             + u.cache_read_tokens * u.price_cache_read + u.cache_write_tokens * u.price_cache_write) / 1e6
+        END) AS REAL) AS cost
+    FROM step_usage u
+    JOIN tree t ON t.session_id = u.session_id
+    WHERE u.response_finished_at >= ?1 AND u.response_finished_at < ?2
+    GROUP BY t.chief_session_id, t.lead_session_id
+) g
+LEFT JOIN leads l ON l.session_id = g.lead_session_id
+LEFT JOIN subagents sa ON sa.session_id = g.lead_session_id
+LEFT JOIN sessions s ON s.id = g.lead_session_id
+ORDER BY g.chief_session_id, g.lead_session_id
 `
 
 type UsageByChiefAndLeadParams struct {
@@ -172,6 +184,8 @@ type UsageByChiefAndLeadRow struct {
 	ChiefSessionID string  `json:"chief_session_id"`
 	LeadSessionID  string  `json:"lead_session_id"`
 	Cost           float64 `json:"cost"`
+	LeadHandle     string  `json:"lead_handle"`
+	LeadLabel      string  `json:"lead_label"`
 }
 
 // List cost of the steps that finished in [from_ms, to_ms), attributed to
@@ -188,7 +202,13 @@ func (q *Queries) UsageByChiefAndLead(ctx context.Context, arg UsageByChiefAndLe
 	items := []UsageByChiefAndLeadRow{}
 	for rows.Next() {
 		var i UsageByChiefAndLeadRow
-		if err := rows.Scan(&i.ChiefSessionID, &i.LeadSessionID, &i.Cost); err != nil {
+		if err := rows.Scan(
+			&i.ChiefSessionID,
+			&i.LeadSessionID,
+			&i.Cost,
+			&i.LeadHandle,
+			&i.LeadLabel,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
