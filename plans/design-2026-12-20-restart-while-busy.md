@@ -27,10 +27,11 @@ stateDiagram-v2
     Restart --> Failed: preflight or drain fails (update_failed, one retry after 10 min)
 ```
 
-- **Rule.** Each 5-second check, with a build pending: if a restart is under way or any shell is running (published background jobs and foreground bash calls alike), hold. Otherwise, if no client sent input in the last 30 seconds, restart when the host is idle, or when the build has been pending for 5 minutes (`UpdateDelay`) whatever turns, background calls or permission prompts are running. While held, publish `update_ready` with `restart_at`, the time the host restarts by itself if no shell holds it. The delay starts when two polls first agree on the build and resets whenever the executable's build changes, so a lead installing several times restarts the host once.
-- **Failed drains count.** The watcher's restart call waits for the drain's outcome. A drain that fails (and resumes in place) is reported like a failed preflight: `update_failed` with the reason, and one retry of that build after 10 minutes. Without this the watcher would drain every minute while the cause lasts.
-- **Shells.** The busy check counts every running shell, not only published jobs, because the drain kills foreground ones too, at once and with no mention of a restart.
+- **Rule.** Each 5-second check, with a build pending: if a restart is under way or any shell is running (published background jobs and foreground bash calls alike), hold. Otherwise, if no client sent input in the last 30 seconds, restart when the host is idle, or when the build has been pending for 5 minutes (`UpdateDelay`) whatever turns, background calls or permission prompts are running. While held, publish `update_ready` (only when it changes) with `restart_at`: the host restarts by itself no earlier than this, once no shell holds it. It is omitted when the host is idle, and clients show "once jobs finish" instead of a time already past. The delay starts when two polls first agree on the build (about a minute after the install) and resets whenever the executable's build changes, so a lead installing several times restarts the host once, about 6-7 minutes after its last install.
+- **Failed drains count.** The watcher's restart call waits for the drain's outcome, which every exit of the restart reports (ok, failed, or the host stopping), and gives up when the host's context ends. A drain that fails (and resumes in place) is reported like a failed preflight: `update_failed` with a reason naming the drain, and one retry of that build after 10 minutes. Without this the watcher would drain every minute while the cause lasts. A `/reload-instance` during an automatic drain gets today's "already restarting"; a SIGTERM joins the drain with a tighter deadline.
+- **Shells.** The busy check counts every running shell, not only published jobs, so a drain doesn't land on a long foreground `go test`. The drain kills only published jobs at its start; a foreground shell already running is left to finish inside its step, and while the host drains no shell is handed over as a job (neither by the auto-background threshold nor `run_in_background`), so it either finishes or is cancelled with its turn at the deadline as "Interrupted by an Anvil restart". A job handed over in the instant the drain starts is killed as a restart's job. A drain that fails lifts the hold.
 - **Deferral.** While a host drains, every tool call that hasn't started is deferred, as `task` calls are today: no stored result, a record in the resume marker, run first after the restart under its original call ID. A bash call later in the step the drain stopped would otherwise start after the shells were killed, and be cancelled at the deadline or orphaned by the exec.
+- **Known gaps, accepted.** A foreground subagent's turn writes no marker, so its deferred calls are dropped and its parent sees the usual "interrupted, you may retry" result on resume; more common now, harmless. Deferred calls of a turn due to compact run after MCP has started, so a deferred MCP call doesn't come back "tool not found".
 - **Notice.** The TUI notice says the host restarts by itself (at `restart_at`, or once the listed jobs finish) and that `/reload-instance` restarts now.
 
 **Decisions:**
@@ -40,6 +41,8 @@ stateDiagram-v2
 - Keep the 30-second input hold: it sees submissions and presence, not keystrokes, but a draft is client-local and survives (refused sends are resent on `HostRestartedMsg`); it stops a restart landing right after Brodie sends something.
 - Restart with no window attached, as quiet restarts already do. A new build that crashes after starting is restarted by the next client to attach, and each turn has 3 resume attempts. Declined: a supervisor, until a crash after a passed preflight is seen.
 - No cap on restarts per hour: one restart per build plus the delay bound it, and failed drains get the existing single retry.
+- Defer every unstarted call, not only bash: a pre-start deferral leaves `HooksRan` false, so the resume runs the full hooked tool (hooks, permission, tool), the path `task` takes today; nothing has run, so the replay is the first run, and tools with state keep it in the database. It also ends the stopped step sooner. Declined: deferring only bash, a second rule for no gain.
+- A failed marker write must not kill its turn: `stopForRestart` returns the error to the turn, which has ended before the drain hears, so the marker-schema lead keeps the turn alive in place (in-memory marker or carrying on). This change merges only after that.
 - A schema guard before draining is the marker-schema lead's (it must run inside the restart's check, before any turn stops). Declined: a separate marker-write canary here.
 
 **Risks and Tradeoffs:**
@@ -49,10 +52,10 @@ stateDiagram-v2
 
 **Success Criteria:**
 - [ ] A host with a running lead and no shells restarts about 5 minutes after an install, and the lead's turn resumes on the new build.
-- [ ] Installing twice 2 minutes apart restarts the host once, 5 minutes after the second install.
+- [ ] Installing twice 2 minutes apart restarts the host once, about 6-7 minutes after the second install.
 - [ ] A running shell job, or a running foreground bash call, holds the restart; `update_ready` lists the jobs and `restart_at`; the host restarts once the shells end.
 - [ ] A drain that fails resumes in place, publishes `update_failed`, and doesn't drain again for 10 minutes.
-- [ ] A bash call in the step a drain stops is deferred and runs after the restart, not killed.
+- [ ] A bash call in the step a drain stops is deferred and runs after the restart, not killed; a foreground bash already running when the drain starts finishes and returns its output.
 - [ ] An idle host still restarts as soon as two polls agree.
 
 **Context Files:**
