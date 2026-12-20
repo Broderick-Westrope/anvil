@@ -2,7 +2,6 @@
 //! model (`setup` starts the threads, `poll` drains their channel on the UI thread and sends
 //! held calls whose time has come).
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -16,6 +15,7 @@ use crate::chief;
 use crate::discovery;
 use crate::fixture;
 use crate::focus;
+use crate::home;
 use crate::live::{self, Follow, Sessions};
 use crate::model::{self, Group, Model, Target, Update};
 use crate::theme;
@@ -79,12 +79,22 @@ pub struct State {
     pub sessions: Sessions,
     /// When the selection last changed, on the window clock.
     pub chosen_at: f64,
-    /// The window has focus.
-    pub focused: bool,
+    /// Whether the window has focus and when it last had input; what counts as seen; home's
+    /// closed leads.
+    pub presence: home::Presence,
+    pub seen: home::Seen,
+    pub home: home::Home,
+    /// A drop to home swallows a pointer press until then (window clock); `swallowed` marks the
+    /// press being swallowed, for its click's handler.
+    pub swallow_until: Option<f64>,
+    pub swallowed: bool,
+    /// The handle and unsent draft of a selected row that left while the window was in the
+    /// background, toasted when Brodie comes back.
+    pub lost_draft: Option<(String, String)>,
+    /// The last input time `poll` saw from Rune.
+    pub last_input: Option<rune::time::Instant>,
     /// Steers sent to running leads, newest last.
     pub receipts: Vec<Receipt>,
-    /// Leads `lead.mark_viewed` was sent for while they show unseen.
-    pub viewing: BTreeSet<String>,
     /// The chief pane is open (else the rail shows).
     pub chief_open: bool,
     /// The chief's conversation, its stream, and whether its messages are being read.
@@ -142,9 +152,14 @@ impl State {
             follower: None,
             sessions: Sessions::Capture { opened: Vec::new(), closed: Vec::new() },
             chosen_at: 0.0,
-            focused: true,
+            presence: home::Presence::default(),
+            seen: home::Seen::default(),
+            home: home::Home { back_at: now, ..home::Home::default() },
+            swallow_until: None,
+            swallowed: false,
+            lost_draft: None,
+            last_input: None,
             receipts: Vec::new(),
-            viewing: BTreeSet::new(),
             chief_open: false,
             chat: None,
             chief_follower: None,
@@ -176,6 +191,8 @@ impl State {
         s.receipts = fixture::gate_receipts();
         s.chat = Some(fixture::chief_chat());
         s.handled = chief::handled_only(fixture::handled_questions(), fixture::NOW);
+        s.home.leads = fixture::closed_leads();
+        s.home.back_at = fixture::BACK_AT;
         s
     }
 
@@ -198,6 +215,7 @@ impl State {
                 Update::Chief { chief, news } => self.chief_news(&chief, news),
                 Update::Turned { local, prompt, result } => self.turned(&local, &prompt, result),
                 Update::Handled(result) => self.handled_arrived(result),
+                Update::Home(result) => self.home_arrived(result),
                 Update::Stream(id, StreamMsg::Event(event)) if event.kind == "lead_question.changed" => {
                     self.handled_stale = true;
                     self.model.apply(Update::Stream(id, StreamMsg::Event(event)));
@@ -209,7 +227,7 @@ impl State {
                 }
             };
         }
-        changed
+        changed | self.take_closed()
     }
 }
 
@@ -251,7 +269,24 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     if let Some(due) = s.chief_due() {
         tx.wake_at(due);
     }
+    if !tx.pressing() {
+        s.swallowed = false;
+    }
+    if let Some(at) = rune::last_input()
+        && s.last_input != Some(at)
+    {
+        s.last_input = Some(at);
+        let age = rune::time::now().saturating_duration_since(at).as_secs_f64();
+        s.presence.input(clock - age);
+    }
     s.mark_viewed();
+    for due in [s.seen.due(), s.presence.idle_at(clock)].into_iter().flatten() {
+        tx.wake_at(due);
+    }
+    s.ask_home(clock);
+    if let Some(due) = s.home_due() {
+        tx.wake_at(due);
+    }
     s.ask_handled(clock);
     if let Some(due) = s.handled_due() {
         tx.wake_at(due);
@@ -398,6 +433,16 @@ pub fn spec() -> AppSpec<State> {
                 scene(s, Some(Target::Question(41)));
                 s.cost_open = true;
             }),
+            ("home", |s| scene(s, None)),
+            ("home-quiet", |s| {
+                scene(s, None);
+                s.home.leads.clear();
+            }),
+            ("home-closed-sheet", |s| scene(s, Some(Target::Closed("lead-muninn".into())))),
+            ("away-selected", |s| {
+                scene(s, Some(Target::Lead("lead-vera".into())));
+                s.presence.input_at = -home::IDLE;
+            }),
             ("empty", |s| {
                 *s = State::fixture();
                 s.model = Model::default();
@@ -415,10 +460,17 @@ pub fn spec() -> AppSpec<State> {
     }
 }
 
+/// The window hooks home needs: focus, and every key as input. Tests run them too.
+pub fn hooks(app: App<State>) -> App<State> {
+    app.on_focus(|s: &mut State, focused, tx| s.window_focus(focused, tx.clock(), tx.pressing())).on_key_capture(|s: &mut State, _, tx| {
+        s.presence.input(tx.clock());
+        false
+    })
+}
+
 pub fn app() -> App<State> {
-    App::new(spec())
+    hooks(App::new(spec()))
         .titlebar(Titlebar::new(theme::TOP_BAR))
-        .on_focus(|s: &mut State, focused, _| s.focused = focused)
         .init(State::launch)
         .settle_ready(Duration::from_secs(10), |s: &State| s.data_dir.is_none() || s.model.settled())
 }
@@ -434,7 +486,7 @@ mod tests {
         "Cap at 5 attempts with exponential backoff from 2s, and treat 503 like 429. Fail the gate with the last error attached.";
 
     fn runtime(selected: Option<Target>) -> rune::Runtime<State> {
-        let mut rt = App::new(spec()).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
         rt.state.select(selected);
         rt.frame(0.0);
         rt
@@ -512,10 +564,13 @@ mod tests {
     }
 
     #[test]
-    fn the_first_row_is_selected_and_the_title_counts_what_needs_you() {
+    fn launch_lands_on_home_and_the_title_counts_what_needs_you() {
         let mut rt = runtime(None);
-        assert_eq!(rt.state.selected, Some(Target::Question(41)));
+        assert_eq!(rt.state.selected, None, "nothing is selected on launch");
+        assert!(rt.find("home").is_some() && rt.find("dock").is_none());
         assert_eq!(rt.state.title, "(5) anvil");
+        rt.click("row-question-41");
+        rt.frame(1.0 / 60.0);
         rt.click("dock-accept");
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.title, "(4) anvil");
@@ -555,7 +610,7 @@ mod tests {
 
     #[test]
     fn cost_today_opens_and_closes_its_popover() {
-        let mut rt = runtime(None);
+        let mut rt = runtime(Some(Target::Question(41)));
         assert!(texts(&rt).iter().any(|t| t == "$14.12 today"));
         rt.click("cost");
         rt.frame(1.0 / 60.0);
@@ -606,7 +661,7 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert_eq!(usage(&rt).len(), 3, "and when the popover opens");
 
-        let mut rt = App::new(spec()).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
         rt.state.model.usage = None;
         rt.frame(0.0);
         assert!(rt.find("cost").is_none());
@@ -636,7 +691,7 @@ mod tests {
 
     #[test]
     fn an_idle_window_wakes_once_a_minute_and_a_held_toast_drains_smoothly() {
-        let mut rt = runtime(None);
+        let mut rt = runtime(Some(Target::Question(41)));
         rt.frame(1.0);
         let idle = rt.wake_deadline().expect("an idle window still wakes for ages and cost");
         let wait = idle - rt.state.clock;
@@ -925,6 +980,8 @@ mod tests {
     fn j_k_arrows_and_n_move_the_cursor() {
         let mut rt = runtime(None);
         typed(&mut rt, "j");
+        assert_eq!(rt.state.selected, Some(Target::Question(41)), "j from home starts at the first row");
+        typed(&mut rt, "j");
         assert_eq!(rt.state.selected, Some(Target::Question(57)));
         press(&mut rt, Key::Down, Mods::default());
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-decay".into())));
@@ -937,6 +994,14 @@ mod tests {
         rt.state.select(Some(Target::Permission("perm-3".into())));
         typed(&mut rt, "n");
         assert_eq!(rt.state.selected, Some(Target::Question(41)), "n wraps");
+
+        let mut rt = runtime(None);
+        typed(&mut rt, "k");
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-prune".into())), "k from home starts at the last row");
+        press(&mut rt, Key::Escape, Mods::default());
+        assert_eq!(rt.state.selected, None);
+        typed(&mut rt, "n");
+        assert_eq!(rt.state.selected, Some(Target::Question(41)), "n from home is the oldest that needs you");
     }
 
     #[test]
@@ -966,7 +1031,7 @@ mod tests {
         rt.frame(1.0 / 60.0);
         typed(&mut rt, "n");
         assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Nothing needs you"));
-        assert!(rt.find("focus-empty").is_some());
+        assert!(rt.find("home").is_some());
 
         let mut rt = runtime(None);
         for id in ["perm-1", "perm-3"] {
@@ -991,6 +1056,7 @@ mod tests {
             );
         }
         rt.frame(1.0 / 60.0);
+        typed(&mut rt, "n");
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-decay".into())));
         typed(&mut rt, "n");
         assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("That is the only one that needs you"));

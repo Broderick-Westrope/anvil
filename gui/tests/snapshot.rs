@@ -38,6 +38,10 @@ fn every_scene_renders_a_full_window() {
         "chief",
         "chief-discuss",
         "handled",
+        "home",
+        "home-quiet",
+        "home-closed-sheet",
+        "away-selected",
         "empty",
     ] {
         let png = std::fs::read(snap(scene)).unwrap();

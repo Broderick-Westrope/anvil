@@ -43,7 +43,7 @@ pub fn rail(p: &Palette) -> El {
         .help("Open chief (\\)")
         .child(icon(&theme::PANEL, 18.0).color(p.ink3).group_color(p.ink))
         .child(el().w(16.0).h(34.0).child(word))
-        .on_press(|s: &mut State| s.toggle_chief())
+        .on_press(super::guard(|s: &mut State, _: &mut Tx| s.toggle_chief()))
 }
 
 pub fn pane(s: &State, width: f32, p: &Palette) -> El {
@@ -69,7 +69,7 @@ pub fn pane(s: &State, width: f32, p: &Palette) -> El {
                 .hover_group()
                 .help("Close chief (\\)")
                 .child(icon(&theme::PANEL, 16.0).color(p.ink3).group_color(p.ink))
-                .on_press(|s: &mut State| s.toggle_chief()),
+                .on_press(super::guard(|s: &mut State, _: &mut Tx| s.toggle_chief())),
         );
     col().key("chief-pane").w(width).h_full().child(head).child(messages(s, p)).child(composer(s, p))
 }
@@ -237,7 +237,7 @@ fn composer(s: &State, p: &Palette) -> El {
                         .hover_fill(p.hover)
                         .hover_group()
                         .child(icon(&theme::X, 14.0).color(p.ink3).group_color(p.ink))
-                        .on_press(|s: &mut State| s.attach = None),
+                        .on_press(super::guard(|s: &mut State, _: &mut Tx| s.attach = None)),
                 ),
         );
     }
@@ -291,13 +291,13 @@ pub fn fold_header(s: &State, p: &Palette) -> El {
         .child(icon(chevron, 14.0).color(p.ink3).group_color(p.ink))
         .child(text("Chief handled").font(sans(13.0, 500.0).lh(16.0)).color(p.ink3).group_color(p.ink))
         .child(text(s.handled.len().to_string()).font(sans(13.0, 500.0).lh(16.0)).color(p.ink3))
-        .on_press(|s: &mut State, tx: &mut Tx| {
+        .on_press(super::guard(|s: &mut State, tx: &mut Tx| {
             s.toggle_handled();
             if s.handled_open {
                 let last = s.handled.last().map_or("handled-fold".to_string(), |q| format!("row-handled-{}", q.question_id));
                 tx.scroll_into_view(last);
             }
-        })
+        }))
 }
 
 /// A fold row (the mock's `.lrow`): the question, then `→` the chief's answer.
@@ -348,7 +348,7 @@ pub fn fold_row(s: &State, item: &Item, p: &Palette) -> El {
                         .child(text(item.status.clone()).font(sans(13.0, 400.0).lh(17.5)).color(p.ink).truncate().grow(1.0).min_w(0.0)),
                 ),
         )
-        .on_press(move |s: &mut State| s.select(Some(target.clone())))
+        .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.select(Some(target.clone()))))
 }
 
 /// The read-only sheet for a question the chief handled (the mock's `viewLedger`).

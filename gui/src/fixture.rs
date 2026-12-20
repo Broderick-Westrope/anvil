@@ -291,3 +291,42 @@ pub fn handled_questions() -> Vec<crate::api::Question> {
     ]))
     .expect("fixture handled questions")
 }
+
+/// When Brodie last came back in the fixture: two hours before [`NOW`].
+pub const BACK_AT: i64 = NOW - 120 * MIN;
+
+/// The chief's closed leads `lead.list {include_closed}` returns: two it closed itself while
+/// Brodie was away (unseen, so home lists them), one it closed yesterday that he has seen, and
+/// one he closed himself (neither listed).
+pub fn closed_leads() -> Vec<crate::api::Lead> {
+    let ago = |minutes: i64| NOW - minutes * MIN;
+    serde_json::from_value(json!([
+        {
+            "session_id": "lead-muninn", "chief_session_id": "chief-topics", "handle": "muninn-sync",
+            "label": "Fix muninn sync dropping repos on slow fetches", "display_state": "closed", "closed_by": "chief",
+            "state_since": ago(18), "closed_at": ago(18), "last_activity_at": ago(18), "unseen": true, "cost": 2.01, "created_at": ago(98),
+            "result": "**Fix muninn sync dropping repos on slow fetches.**\n\n- One PR, tests included\n- Reviewer found nothing blocking\n\nEverything in the brief is covered.",
+            "changes": [{
+                "repo": "/Users/brodie/dev/muninn", "worktree": "/Users/brodie/wt/muninn-sync", "branch": "muninn-sync", "base": "main",
+                "ahead": 2, "unpushed": 0, "uncommitted": 0,
+                "files": [{"path": "internal/serve/events.go", "added": 20, "deleted": 0}, {"path": "internal/serve/server.go", "added": 3, "deleted": 1}, {"path": "docs/serve.md", "added": 2, "deleted": 1}],
+                "pr": {"number": 435, "url": "https://github.com/Broderick-Westrope/muninn/pull/435", "state": "open", "checks": "pending"}
+            }]
+        },
+        {
+            "session_id": "lead-hero", "chief_session_id": "chief-topics", "handle": "dad-hero",
+            "label": "Hero section draft: headline, CTA and switchboard photo", "display_state": "closed", "closed_by": "chief",
+            "state_since": ago(52), "closed_at": ago(52), "last_activity_at": ago(52), "unseen": true, "cost": 0.84, "created_at": ago(252),
+            "result": "Drafted the hero: a headline, one call to action and the switchboard photo, all in `site/index.html`."
+        },
+        {
+            "session_id": "lead-old", "chief_session_id": "chief-topics", "handle": "old-close", "label": "Closed yesterday and seen",
+            "display_state": "closed", "closed_by": "chief", "closed_at": ago(1500), "last_activity_at": ago(1500), "viewed_at": ago(1400)
+        },
+        {
+            "session_id": "lead-mine", "chief_session_id": "chief-topics", "handle": "my-close", "label": "Closed by Brodie",
+            "display_state": "closed", "closed_by": "user", "closed_at": ago(10), "last_activity_at": ago(10), "unseen": true
+        }
+    ]))
+    .expect("fixture closed leads")
+}

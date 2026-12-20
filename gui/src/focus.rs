@@ -1,6 +1,6 @@
 //! The selected lead's live side: once a selection has held for [`DWELL`], read its messages
 //! and follow its session (and its chief's, for the lead's own call) while its sheet shows
-//! specialists and trace; steer receipts; and `lead.mark_viewed` while the window has focus.
+//! specialists and trace; and steer receipts. Marking viewed is `home`'s, on its own second.
 
 use serde_json::{Value, json};
 
@@ -11,7 +11,7 @@ use crate::live::Stream;
 use crate::model::Target;
 use crate::transcript::{self, Receipt, SessionNews, SlimMessage, Transcript};
 
-/// How long a selection holds before it reads, follows or marks anything, seconds: moving
+/// How long a selection holds before it reads or follows anything, seconds: moving
 /// through the queue with `j` touches nothing on the way.
 pub const DWELL: f64 = 0.4;
 /// Receipts kept, across leads.
@@ -133,25 +133,6 @@ impl State {
         let moved =
             transcript::deliver_unseen(&mut self.receipts, now, |lead| model.lead(lead).is_some_and(|l| l.display_state == "working"));
         (moved, transcript::next_unseen(&self.receipts))
-    }
-
-    /// Marks the selected lead viewed once while it shows unseen, after the selection has held
-    /// and while the window has focus. A failure isn't retried until the selection changes.
-    pub fn mark_viewed(&mut self) {
-        let model = &self.model;
-        self.viewing.retain(|id| model.lead(id).is_some_and(|lead| lead.unseen));
-        if !self.focused || !self.dwelt() {
-            return;
-        }
-        let Some(Target::Lead(id)) = &self.selected else { return };
-        let Some(lead) = self.model.lead(id).filter(|lead| lead.unseen) else { return };
-        if self.viewing.contains(id) {
-            return;
-        }
-        let Some(socket) = self.model.socket_for(&Target::Lead(id.clone())) else { return };
-        let call = Call { socket, method: "lead.mark_viewed".into(), params: json!({"session_id": lead.session_id}) };
-        self.viewing.insert(id.clone());
-        self.actions.read(call, Read::MarkViewed);
     }
 
     /// The selected lead's steer receipts, newest last, at most four.

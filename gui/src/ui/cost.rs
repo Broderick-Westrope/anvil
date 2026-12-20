@@ -38,7 +38,7 @@ pub fn button(s: &State, p: &Palette) -> Option<El> {
         .hover_fill(p.hover)
         .help("Cost today, by chief and lead")
         .child(rich(line, vec![number]).font(sans(13.0, 400.0)).color(p.ink3))
-        .on_press(|s: &mut State| s.toggle_cost());
+        .on_press(super::guard(|s: &mut State, _: &mut rune::Tx| s.toggle_cost()));
     if s.cost_open {
         out = out.fill(p.hover);
     }

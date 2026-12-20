@@ -39,7 +39,7 @@ fn button(key: &str, label: &str, hint: &str, look: Look, p: &Palette, on: impl 
         .help("Key")
         .help_keys([hint.to_string()])
         .help_above()
-        .on_press(on)
+        .on_press(super::guard(on))
 }
 
 /// The bar for the selected row: a question waiting for an answer or a pending permission.
@@ -48,7 +48,7 @@ pub fn bar(s: &State, p: &Palette) -> Option<El> {
         Some(Target::Question(id)) => s.model.question(*id).filter(|q| q.answer_sent_at == 0).map(|q| question_bar(s, q, p)),
         Some(Target::Permission(id)) => s.model.permission(id).map(|_| permission_bar(s, p)),
         Some(Target::Lead(id)) => s.model.lead(id).and_then(|lead| lead_bar(s, lead, p)),
-        Some(Target::Handled(_)) | None => None,
+        Some(Target::Handled(_) | Target::Closed(_)) | None => None,
     }?;
     Some(
         col()
@@ -165,7 +165,7 @@ fn permission_bar(s: &State, p: &Palette) -> El {
                 .fill(p.ink)
                 .hover_fill(p.ink2)
                 .child(icon(&theme::SEND, 16.0).color(p.page))
-                .on_press(|s: &mut State, tx: &mut Tx| s.send_followup(tx)),
+                .on_press(super::guard(|s: &mut State, tx: &mut Tx| s.send_followup(tx))),
         );
     }
     let followup = col()
@@ -272,7 +272,7 @@ pub fn toast(toast: &Toast, clock: f64, p: &Palette) -> El {
                     .hover_fill(theme::rgb(0x808080).alpha(0.28))
                     .child(text("Undo").font(sans(13.5, 600.0)).color(p.page))
                     .child(text("z").font(sans(13.5, 400.0)).color(p.page.alpha(0.6)))
-                    .on_press(|s: &mut State, tx: &mut Tx| s.undo(tx)),
+                    .on_press(super::guard(|s: &mut State, tx: &mut Tx| s.undo(tx))),
             )
             .child(
                 el().key("toast-drain")

@@ -12,7 +12,7 @@ use rune::Waker;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::api::{Messages, Question, TurnTicket, UsageSummary};
+use crate::api::{Lead, Messages, Question, TurnTicket, UsageSummary};
 use crate::app::Dock;
 use crate::chat;
 use crate::model::{Model, Target, Update};
@@ -148,6 +148,8 @@ pub enum Read {
     },
     /// `question.list` for the Chief handled fold.
     Handled,
+    /// `lead.list` with the closed leads home lists.
+    Home,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,6 +238,7 @@ impl Actions {
                 self.outbox.run::<TurnTicket>(call, move |reply| Some(Update::Turned { local, prompt, result: reply }))
             }
             Read::Handled => self.outbox.run::<Vec<Question>>(call, |reply| Some(Update::Handled(reply))),
+            Read::Home => self.outbox.run::<Vec<Lead>>(call, |reply| Some(Update::Home(reply))),
         };
     }
 

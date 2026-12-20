@@ -165,7 +165,7 @@ mod tests {
 
     /// A runtime on the fixture with `selected` chosen and held past the dwell.
     fn runtime(selected: &str) -> rune::Runtime<State> {
-        let mut rt = App::new(spec()).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
         rt.state.select(Some(Target::Lead(selected.into())));
         rt.frame(0.0);
         rt.frame(DWELL + 0.05);
@@ -394,31 +394,6 @@ mod tests {
 
         let rt = runtime("lead-sse");
         assert!(texts(&rt).iter().any(|t| t == "Close"), "every PR merged: Close");
-    }
-
-    #[test]
-    fn an_unseen_lead_is_marked_viewed_once_after_a_dwell_with_focus() {
-        let marks = |rt: &rune::Runtime<State>| rt.state.actions.reads().iter().filter(|c| c.method == "lead.mark_viewed").count();
-        let mut rt = App::new(spec()).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
-        rt.state.select(Some(Target::Lead("lead-vera".into())));
-        rt.frame(0.0);
-        assert_eq!(marks(&rt), 0, "not before the selection holds");
-        rt.frame(DWELL + 0.05);
-        assert_eq!(marks(&rt), 1);
-        assert_eq!(
-            rt.state.actions.reads().iter().find(|c| c.method == "lead.mark_viewed").unwrap().params,
-            json!({"session_id": "lead-vera"})
-        );
-        rt.frame(1.0);
-        rt.frame(30.0);
-        assert_eq!(marks(&rt), 1, "a failed or slow mark isn't retried while the lead stays selected");
-
-        let mut rt = App::new(spec()).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
-        rt.state.focused = false;
-        rt.state.select(Some(Target::Lead("lead-vera".into())));
-        rt.frame(0.0);
-        rt.frame(1.0);
-        assert_eq!(marks(&rt), 0, "not while the window is in the background");
     }
 
     #[test]
