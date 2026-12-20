@@ -169,6 +169,12 @@ type Model struct {
 	authToken string
 }
 
+// outputLimit is the most output a request on m may ask for: the
+// configured max tokens, else catwalk's default for the model.
+func (m Model) outputLimit() int64 {
+	return cmp.Or(m.ModelCfg.MaxTokens, m.CatwalkCfg.DefaultMaxTokens)
+}
+
 type sessionAgent struct {
 	largeModel         *csync.Value[Model]
 	smallModel         *csync.Value[Model]
@@ -908,6 +914,10 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	streamCall.Messages = aiMsgs
 	streamCall.Headers = sessionHeaders(sessionID)
 	streamCall.ProviderOptions = opts
+	// Some providers (e.g. LM Studio) reject a max of 0.
+	if limit := largeModel.outputLimit(); limit > 0 {
+		streamCall.MaxOutputTokens = &limit
+	}
 	run := &summaryRun{a: a, sessionID: sessionID, genCtx: genCtx, persistCtx: persistCtx, msg: &compactionMsg}
 	streamCall.OnReasoningDelta = run.onReasoningDelta
 	streamCall.OnReasoningEnd = run.onReasoningEnd

@@ -145,3 +145,53 @@ func TestSummarizeIgnoresUnsignedReasoning(t *testing.T) {
 		})
 	}
 }
+
+// TestSummarizeAsksForTheModelsOutputLimit covers the summary request's
+// max output. Without one, fantasy's Anthropic provider falls back to 4,096
+// tokens, thinking included, and every summary stopped at that limit.
+func TestSummarizeAsksForTheModelsOutputLimit(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		model Model
+		want  *int64
+	}{
+		"catwalk default": {
+			model: Model{CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 128000}},
+			want:  new(int64(128000)),
+		},
+		"configured max wins": {
+			model: Model{
+				CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 128000},
+				ModelCfg:   config.SelectedModel{MaxTokens: 32000},
+			},
+			want: new(int64(32000)),
+		},
+		"no known limit sends none": {
+			model: Model{CatwalkCfg: catwalk.Model{ContextWindow: 200000}},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := testEnv(t)
+			model := &recordingModel{respond: func(int) ([]fantasy.StreamPart, error) {
+				return []fantasy.StreamPart{
+					{Type: fantasy.StreamPartTypeTextStart, ID: "t"},
+					{Type: fantasy.StreamPartTypeTextDelta, ID: "t", Delta: "Summary."},
+					{Type: fantasy.StreamPartTypeTextEnd, ID: "t"},
+					{Type: fantasy.StreamPartTypeFinish, FinishReason: fantasy.FinishReasonStop},
+				}, nil
+			}}
+			m := tt.model
+			m.Model = model
+			a := sideCallAgent(env, m, m, "", config.ProviderConfig{})
+			sessionID, _ := sessionWithUserMessage(t, env)
+
+			require.NoError(t, a.Summarize(t.Context(), sessionID, nil))
+
+			calls := model.recorded()
+			require.Len(t, calls, 1)
+			require.Equal(t, tt.want, calls[0].MaxOutputTokens)
+		})
+	}
+}
