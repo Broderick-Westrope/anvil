@@ -28,6 +28,7 @@ A Rune GUI over Anvil's serve contract that follows the accepted blend mock (top
 
 - Pinned to rev `abcaf8e87`; every `[patch.crates-io]` line uses the same rev. Toolchain 1.99.1.
 - `Color` is linear-light: convert sRGB hex through `theme::rgb`.
+- Rune matches an unkeyed child to last frame's by its position among its siblings, and springs it from that element's rect. Key the children of anything whose siblings differ between states (a selected row's corners, an unseen dot, a chip, a quote), from the parent's key (`row-<target>/body`), and keep selected and unselected shapes the same (corners always there, transparent when off). Content that is replaced whole (the focus sheet, the dock) uses `instant_changes()`. The `moves_no_text` tests step frames through a change and fail if any text leaves its row, line or pane.
 - `app()` sets `Titlebar::new(48)`: the top bar is the titlebar band and pads by `Cx::chrome_insets().leading` to clear the traffic lights. Tests use `app::spec()`, which has no titlebar.
 - Hover follows the mock with `hover_group` on a row and `group_color` on its text and glyph; group headers use `sticky_top`; the selected row's inverted corners are `JOIN_TOP`/`JOIN_BOTTOM` icons pinned outside it with `raise`.
 - `App::headless_runtime` runs `setup`, so tests build the app from `app::spec()` with `State::fixture` (no data dir), which starts nothing and captures calls instead of sending them.
