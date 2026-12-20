@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"charm.land/catwalk/pkg/catwalk"
@@ -196,6 +197,40 @@ func TestSummarizeAsksForAnOutputLimit(t *testing.T) {
 			calls := model.recorded()
 			require.Len(t, calls, 1)
 			require.Equal(t, tt.want, calls[0].MaxOutputTokens)
+		})
+	}
+}
+
+// TestSummarizeWarnsWhenItStopsAtItsLimit covers the one sign that a
+// summary was cut off. Every summary stopped at 4,096 tokens for two months
+// before anyone noticed.
+func TestSummarizeWarnsWhenItStopsAtItsLimit(t *testing.T) {
+	tests := map[string]struct {
+		finish fantasy.FinishReason
+		warns  bool
+	}{
+		"stopped at the limit": {finish: fantasy.FinishReasonLength, warns: true},
+		"finished":             {finish: fantasy.FinishReasonStop},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			env := testEnv(t)
+			model := &recordingModel{respond: func(int) ([]fantasy.StreamPart, error) {
+				return []fantasy.StreamPart{
+					{Type: fantasy.StreamPartTypeTextStart, ID: "t"},
+					{Type: fantasy.StreamPartTypeTextDelta, ID: "t", Delta: "Summary."},
+					{Type: fantasy.StreamPartTypeTextEnd, ID: "t"},
+					{Type: fantasy.StreamPartTypeFinish, FinishReason: tt.finish},
+				}, nil
+			}}
+			m := Model{Model: model, CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 1000}}
+			a := sideCallAgent(env, m, m, "", config.ProviderConfig{})
+			sessionID, _ := sessionWithUserMessage(t, env)
+
+			require.NoError(t, a.Summarize(t.Context(), sessionID, nil))
+
+			require.Equal(t, tt.warns, strings.Contains(logs.String(), "Compaction summary stopped at its output limit"), logs.String())
 		})
 	}
 }

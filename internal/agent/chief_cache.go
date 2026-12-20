@@ -23,8 +23,8 @@ import (
 const longCacheTTL = "1h"
 
 // hourCacheHeader marks a request whose cache markers should last an hour.
-// It is Anvil's own: hourCacheTransport removes it before the request
-// leaves the process.
+// It is Anvil's own: hourCacheTransport, on every Anthropic provider,
+// removes it before the request leaves the process.
 const hourCacheHeader = "X-Anvil-Cache-Ttl"
 
 // cacheWrite1hInputMultiple is what Anthropic bills a write to an

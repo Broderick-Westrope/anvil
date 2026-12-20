@@ -858,10 +858,11 @@ func (a *sessionAgent) Summarize(ctx context.Context, sessionID string, opts fan
 }
 
 // summaryMaxOutputTokens caps a compaction summary's output, thinking
-// included. Summaries were measured at about 70 output tokens a second, so
-// 20k finishes inside compactionCap, the time a restart drain gives a
-// compaction, and is five times the 4,096 every summary used to stop at.
-const summaryMaxOutputTokens = 20_000
+// included. Summaries took 42-59s for 4,096 tokens, about 70 a second
+// counting the wait for the first token, so 16k finishes inside
+// compactionCap, the time a restart drain gives a compaction. It is four
+// times the 4,096 every summary used to stop at.
+const summaryMaxOutputTokens = 16_000
 
 func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opts fantasy.ProviderOptions) error {
 	if owner, ok := ctx.Value(ownerKey{}).(*submissionOwner); ok && owner != nil {
@@ -941,6 +942,9 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	resp, err := agent.Stream(genCtx, streamCall)
 	if err != nil {
 		return run.recordFailure(err)
+	}
+	if resp.Response.FinishReason == fantasy.FinishReasonLength {
+		slog.Warn("Compaction summary stopped at its output limit, so it may be cut off", "session_id", sessionID)
 	}
 
 	// Populate the CompactionContent part with the generated summary.
