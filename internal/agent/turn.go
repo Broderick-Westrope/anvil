@@ -352,9 +352,7 @@ const loginRequiredDetail = "The provider revoked this login, so retrying can't 
 // be sent, for the turn's own 401 refresh and for the run's after it ends.
 func (t *turn) recordSentAuthToken(token string) {
 	t.sentAuthToken = token
-	if t.call.state != nil {
-		t.call.state.sentAuthToken = token
-	}
+	t.call.state.sentAuthToken = token
 }
 
 // withLoginFailure marks err as needing a new login when the refresh after

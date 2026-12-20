@@ -894,9 +894,8 @@ func (s *ConfigStore) RefreshOAuthToken(ctx context.Context, scope Scope, provid
 // revokes the access token before it, so when another session has already
 // replaced the rejected token, exchanging again would revoke the token
 // that session is now using, and its next request would fail and exchange
-// in turn: one expiry seen by several sessions became a chain of
-// revocations that failed leads on 20 Dec. When the token has moved on,
-// the caller only needs to rebuild its models from the live config.
+// in turn. When the token has moved on, the caller only needs to rebuild
+// its models from the live config.
 func (s *ConfigStore) RefreshRejectedOAuthToken(ctx context.Context, scope Scope, providerID, rejected string) error {
 	if s.oauthTokenReplaced(providerID, rejected) {
 		return nil

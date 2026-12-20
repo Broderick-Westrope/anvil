@@ -145,3 +145,63 @@ func TestATurnsFailureSaysToLogInOnlyAfterARevokedRefresh(t *testing.T) {
 	_, ok := errors.AsType[*loginRequiredError]((&turn{loginErr: errors.New("invalid_grant")}).withLoginFailure(unauthorized))
 	require.True(t, ok)
 }
+
+func TestASummarysRetryNamesTheTokenTheSummarySent(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess := newTestSession(t, env)
+	toolStep := toolCallReply("call_0", "work", fantasy.Usage{InputTokens: 95, OutputTokens: 1})
+	var a *sessionAgent
+	model := &recordingModel{respond: func(call int) ([]fantasy.StreamPart, error) {
+		switch call {
+		case 0:
+			return toolStep, nil
+		case 1:
+			// Another session refreshes while the summary is in flight.
+			m := a.largeModel.Get()
+			m.authToken = "at1"
+			a.largeModel.Set(m)
+			return nil, &fantasy.ProviderError{StatusCode: http.StatusUnauthorized}
+		}
+		return textReply("done", fantasy.FinishReasonStop, fantasy.Usage{InputTokens: 1, OutputTokens: 1}), nil
+	}}
+	a = turnAgent(env, model, "system", 100, okTool("work"))
+	m := a.largeModel.Get()
+	m.authToken = "at0"
+	a.largeModel.Set(m)
+	var rejected []string
+
+	_, _ = a.Run(t.Context(), SessionAgentCall{
+		SessionID: sess.ID, Prompt: "go", NonInteractive: true,
+		retrySummary: func(_ context.Context, token string, _ error) error {
+			rejected = append(rejected, token)
+			return nil
+		},
+	})
+
+	require.Equal(t, []string{"at0"}, rejected)
+}
+
+func TestARunWhoseLoginWasRevokedEndsAsLoginRevoked(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess := newTestSession(t, env)
+	model := &recordingModel{respond: func(int) ([]fantasy.StreamPart, error) {
+		return nil, &fantasy.ProviderError{StatusCode: http.StatusUnauthorized, Title: "unauthorized"}
+	}}
+	a := turnAgent(env, model, "system", 100000)
+	revoked := fmt.Errorf("refresh: %w", &oauth.TokenExchangeError{StatusCode: 400, Body: "invalid_grant"})
+
+	_, err := a.Run(t.Context(), SessionAgentCall{
+		SessionID: sess.ID, Prompt: "go", NonInteractive: true,
+		OnAuthRefresh: func(context.Context, string, *fantasy.ProviderError) error { return revoked },
+	})
+
+	_, ok := errors.AsType[*loginRequiredError](err)
+	require.True(t, ok, "got %v", err)
+	msgs, listErr := env.messages.List(t.Context(), sess.ID)
+	require.NoError(t, listErr)
+	finish := msgs[len(msgs)-1].FinishPart()
+	require.NotNil(t, finish)
+	require.Equal(t, "Login revoked", finish.Message)
+}

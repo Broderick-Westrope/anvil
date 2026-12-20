@@ -238,6 +238,10 @@ func TestRunOAuthOuterRetry(t *testing.T) {
 			require.GreaterOrEqual(t, len(requests), 3)
 			require.Equal(t, "Bearer stale-token", requests[0].Authorization)
 			require.Equal(t, "Bearer fresh-token", requests[1].Authorization)
+			require.Equal(t, "Bearer outer-token", requests[2].Authorization, "the run's retry names fresh-token, the one its last request sent, as rejected")
+			if mode == "rejected" {
+				require.Equal(t, "Bearer last-token", requests[3].Authorization)
+			}
 			for _, request := range requests {
 				require.NotContains(t, request.Body, "EXCLUDED")
 				require.Equal(t, 1, strings.Count(request.Body, "UNIQUE_REQUEST"))

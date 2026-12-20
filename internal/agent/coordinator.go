@@ -1729,7 +1729,6 @@ func (c *coordinator) buildResolvedAgentModels(ctx context.Context, largeModelCf
 		CatwalkCfg: *smallCatwalkModel,
 		ModelCfg:   smallModelCfg,
 		FlatRate:   smallProviderCfg.FlatRate,
-		authToken:  smallProviderCfg.OAuthAccessToken(),
 	}, nil
 }
 

@@ -303,8 +303,7 @@ func TestRefreshOAuthToken_IgnoresOlderDiskToken(t *testing.T) {
 }
 
 // TestRefreshRejectedOAuthToken_ExchangesOnlyWhileTheRejectedTokenIsLive
-// replays the 20 Dec failure: two sessions hold the same expired token and
-// get a 401 seconds apart. Each exchange revokes the token before it, so
+// has two sessions holding the same expired token get a 401 seconds apart. Each exchange revokes the token before it, so
 // the second session's refresh must adopt the first one's token, not
 // exchange again and revoke it.
 func TestRefreshRejectedOAuthToken_ExchangesOnlyWhileTheRejectedTokenIsLive(t *testing.T) {
