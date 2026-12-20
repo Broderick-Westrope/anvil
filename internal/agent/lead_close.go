@@ -3,8 +3,10 @@ package agent
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -12,12 +14,14 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/jobevents"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 )
 
 const LeadCloseToolName = "lead_close"
 
-const leadCloseDescription = "Close a lead whose work is done: it is resumed in the background with a close prompt to record and commit what's worth keeping, and is marked closed if that call completes without asking anything. Returns at once; the result arrives as a notice. Refused while the lead runs or has open or proposed questions. A closed lead drops out of lead_list and can't be resumed."
+const leadCloseDescription = "Close a lead whose work is done: it is resumed in the background with a close prompt to record and commit what's worth keeping, and is marked closed if that call completes without asking anything. Returns at once; the result arrives as a notice, at your next turn when the close recorded nothing. Refused while the lead runs or has open or proposed questions. A closed lead drops out of lead_list and can't be resumed."
 
 type leadCloseParams struct {
 	Handle string `json:"handle" description:"The lead's handle"`
@@ -128,4 +132,72 @@ func closeOutcome(handle string, state session.SubagentCallState, closed bool, b
 		return fmt.Sprintf("Lead %s stays open: the close failed.", handle)
 	}
 	return fmt.Sprintf("Lead %s stays open: the close was %s.", handle, state)
+}
+
+// endWake says whether a background call's notice wakes its idle parent.
+// A lead_close that closed its lead and recorded nothing ends silently:
+// the chief has nothing to act on, so the notice waits for its next turn
+// rather than costing a wake. A close that recorded something, failed, or
+// left the lead open for a question wakes the chief as any result does.
+func (c *coordinator) endWake(ctx context.Context, end callEnd) jobevents.Wake {
+	wake := stateWake(end.state)
+	if !end.closeLead || end.state != session.SubagentCallCompleted {
+		return wake
+	}
+	ctx = context.WithoutCancel(ctx)
+	lead, ok, err := c.sessions.GetLead(ctx, end.childID)
+	if err != nil || !ok || lead.ClosedAt == 0 || c.closeRecorded(ctx, end.childID) {
+		return wake
+	}
+	slog.Info("Lead closed recording nothing; its notice waits for the chief's next turn", "lead", end.handle)
+	return jobevents.WakeNever
+}
+
+// closeRecorded reports whether lead's close turn, its messages from the
+// last close prompt on, edited a file, ran a git commit or delegated, which
+// could have done either. What it can't read counts as recorded, so the
+// chief hears of it.
+func (c *coordinator) closeRecorded(ctx context.Context, lead string) bool {
+	msgs, err := c.messages.List(ctx, lead)
+	if err != nil {
+		slog.Warn("Failed to read a lead's close turn; waking the chief for its notice", "lead", lead, "error", err)
+		return true
+	}
+	prompt := c.cfg.Config().Options.ChiefClosePrompt()
+	start := -1
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == message.User && strings.Contains(msgs[i].Content().Text, prompt) {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		return true
+	}
+	for _, m := range msgs[start+1:] {
+		for _, call := range m.ToolCalls() {
+			if recordsSomething(call) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// recordsSomething reports whether call could have recorded something: a
+// file edit, a git commit or a delegation.
+func recordsSomething(call message.ToolCall) bool {
+	switch call.Name {
+	case tools.EditToolName, tools.MultiEditToolName, tools.WriteToolName, TaskToolName:
+		return true
+	case tools.BashToolName:
+		var input struct {
+			Command string `json:"command"`
+		}
+		if err := json.Unmarshal([]byte(call.Input), &input); err != nil {
+			return true
+		}
+		return strings.Contains(input.Command, "commit")
+	}
+	return false
 }

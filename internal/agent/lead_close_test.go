@@ -14,7 +14,9 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/db"
+	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
@@ -225,16 +227,18 @@ func TestAQuestionAskedDuringTheCloseLeavesTheLeadOpen(t *testing.T) {
 	release()
 
 	var notice string
+	var wake jobevents.Wake
 	require.Eventually(t, func() bool {
 		results, _, _ := f.store.ClaimNotices(f.chief.ID, 5, nil)
 		for _, r := range results {
 			if r.CallID != questionNoticeID(id) {
-				notice = r.Text
+				notice, wake = r.Text, r.Wake
 			}
 		}
 		return notice != ""
 	}, 5*time.Second, time.Millisecond)
 	require.Contains(t, notice, fmt.Sprintf("Lead %s stays open: questions q%d came up during the close", f.handle, id))
+	require.Equal(t, jobevents.WakeFree, wake, "a close that left the lead open wakes the chief")
 	require.Zero(t, f.lead(t).ClosedAt)
 }
 
@@ -370,4 +374,74 @@ func TestALeadCloseARestartStoppedClosesTheLeadOnceItsResumeCompletes(t *testing
 
 	require.Contains(t, queuedResult(t, f.store, f.chief.ID).Text, fmt.Sprintf("Lead %s is closed.", f.handle))
 	require.NotZero(t, f.lead(t).ClosedAt)
+}
+
+func TestALeadCloseThatRecordedNothingEndsSilently(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+
+	f.closeLead(t)
+
+	notice := queuedResult(t, f.store, f.chief.ID)
+	require.Contains(t, notice.Text, fmt.Sprintf("Lead %s is closed.", f.handle))
+	require.Equal(t, jobevents.WakeNever, notice.Wake, "the notice waits for the chief's next turn")
+	require.NotZero(t, f.lead(t).ClosedAt)
+}
+
+func TestWhetherALeadCloseWakesTheChiefDependsOnWhatItRecorded(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		tool, input string
+		want        jobevents.Wake
+	}{
+		"a git commit":        {tool: tools.BashToolName, input: `{"command":"git -C ../tooling commit -m notes"}`, want: jobevents.WakeFree},
+		"an edit":             {tool: tools.EditToolName, input: `{"file_path":"notes.md"}`, want: jobevents.WakeFree},
+		"a multiedit":         {tool: tools.MultiEditToolName, input: `{}`, want: jobevents.WakeFree},
+		"a write":             {tool: tools.WriteToolName, input: `{}`, want: jobevents.WakeFree},
+		"a delegation":        {tool: TaskToolName, input: `{}`, want: jobevents.WakeFree},
+		"unreadable bash":     {tool: tools.BashToolName, input: `{`, want: jobevents.WakeFree},
+		"a read-only command": {tool: tools.BashToolName, input: `{"command":"git status"}`, want: jobevents.WakeNever},
+		"a read":              {tool: tools.ViewToolName, input: `{"file_path":"notes.md"}`, want: jobevents.WakeNever},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newLeadQuestionFixture(t)
+			started, release := f.leadModel.hold()
+			defer release()
+
+			f.closeLead(t)
+			<-started
+			f.addCall(t, tc.tool, tc.input)
+			release()
+
+			notice := queuedResult(t, f.store, f.chief.ID)
+			require.Contains(t, notice.Text, "is closed.")
+			require.Equal(t, tc.want, notice.Wake)
+		})
+	}
+}
+
+func TestALeadCloseWakesTheChiefWhenItsTurnCantBeFound(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	started, release := f.leadModel.hold()
+	defer release()
+
+	f.closeLead(t)
+	<-started
+	f.c.cfg.Config().Options.Chief = &config.ChiefOptions{ClosePrompt: "A prompt the close didn't get."}
+	release()
+
+	require.Equal(t, jobevents.WakeFree, queuedResult(t, f.store, f.chief.ID).Wake, "unsure, so the chief hears of it")
+}
+
+// addCall stores an assistant message calling tool with input in the
+// lead's session.
+func (f *leadQuestionFixture) addCall(t *testing.T, tool, input string) {
+	t.Helper()
+	_, err := f.env.messages.Create(t.Context(), f.leadID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "tc-" + tool, Name: tool, Input: input, Finished: true}},
+	})
+	require.NoError(t, err)
 }

@@ -413,7 +413,7 @@ func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, chil
 		return
 	}
 	c.publishCall(tc.id, child.ID, tc.params.SessionID, state)
-	c.jobEvents.CompleteChildResult(tc.id, child.ID, notice, stateWake(state))
+	c.jobEvents.CompleteChildResult(tc.id, child.ID, notice, c.endWake(ctx, end))
 }
 
 // stateWake says whether a result in state wakes an idle parent: one the
@@ -644,7 +644,7 @@ func (c *coordinator) writeUnwritten(ctx context.Context, callID string, end cal
 	}
 	if won {
 		c.publishCall(callID, end.childID, end.parentID, end.state)
-		c.jobEvents.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: end.parentID, Source: end.childID, Text: notice, Wake: stateWake(end.state)})
+		c.jobEvents.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: end.parentID, Source: end.childID, Text: notice, Wake: c.endWake(ctx, end)})
 	}
 }
 
