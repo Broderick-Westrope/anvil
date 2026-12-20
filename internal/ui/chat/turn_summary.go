@@ -23,9 +23,8 @@ const (
 
 // TurnSummaryItem is the line a turn's folded actions collapse into, under
 // the turn's reply, or in place of a silent wake: what they were and how
-// long the turn took. When the
-// reply's model footer would follow it, it shows the footer too, so a
-// finished turn gains no line.
+// long the turn took. When the reply's model footer would follow it, it
+// shows the footer too, so a finished turn gains no line.
 //
 // Its counts follow the folded items' versions, so a background task that
 // finishes after the turn changes the line without the chat refolding.
