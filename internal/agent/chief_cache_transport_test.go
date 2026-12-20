@@ -63,10 +63,11 @@ func (s *hourCacheServer) post(t *testing.T, cache *hourCache, hour bool) (int, 
 
 func ok(string) (int, string) { return http.StatusOK, "fine" }
 
-// rejectTTL answers like an API that doesn't know the ttl field.
+// rejectTTL answers like a provider that doesn't know the ttl field, in
+// words that don't name it.
 func rejectTTL(body string) (int, string) {
 	if strings.Contains(body, `"ttl"`) {
-		return http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"system.0.cache_control.ttl: Extra inputs are not permitted"}}`
+		return http.StatusBadRequest, `{"error":{"message":"unknown field in cache_control"}}`
 	}
 	return http.StatusOK, "fine"
 }
@@ -97,12 +98,12 @@ func TestHourCacheTransport(t *testing.T) {
 			wantReply:    "fine",
 			wantRejected: true,
 		},
-		"another bad request is returned as it is": {
+		"a bad request that isn't about the ttl returns the plain request's answer": {
 			hour: true,
 			reply: func(string) (int, string) {
 				return http.StatusBadRequest, `{"type":"error","error":{"message":"prompt is too long"}}`
 			},
-			wantBodies: []string{hourBody},
+			wantBodies: []string{hourBody, fiveMinuteBody},
 			wantStatus: http.StatusBadRequest,
 			wantReply:  `{"type":"error","error":{"message":"prompt is too long"}}`,
 		},

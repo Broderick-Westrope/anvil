@@ -6,7 +6,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"sync/atomic"
 
 	"charm.land/catwalk/pkg/catwalk"
@@ -36,9 +35,6 @@ const cacheWrite1hInputMultiple = 2
 var (
 	fiveMinuteMarker = []byte(`"cache_control":{"type":"ephemeral"}`)
 	hourMarker       = []byte(`"cache_control":{"type":"ephemeral","ttl":"1h"}`)
-	// ttlField finds the TTL named in a rejection, as in
-	// "system.0.cache_control.ttl: Extra inputs are not permitted".
-	ttlField = regexp.MustCompile(`\bttl\b`)
 )
 
 // hourCache is the process's hour-long prompt cache for the chief. It is
@@ -57,8 +53,15 @@ func (c *hourCache) usable() bool {
 // hourCacheTransport gives a request marked with hourCacheHeader an
 // hour-long TTL on every cache marker. The SDK writes each marker as
 // exactly fiveMinuteMarker, and a quote inside a JSON string is escaped,
-// so a byte replace can't touch message text. Every marker gets the hour,
-// which also meets Anthropic's rule that longer TTLs come first.
+// so a byte replace can't touch text. It can match a tool call's input,
+// which is sent as a JSON object, but changing a TTL there is harmless.
+// Every marker gets the hour, which also meets Anthropic's rule that
+// longer TTLs come first.
+//
+// A 400 to the rewritten request is sent again without the TTL. If that
+// one goes through, the provider refused the TTL: the hour cache is off
+// for the process. Steps of a run already under way stay priced at the
+// hour rate, an over-read once per process.
 type hourCacheTransport struct {
 	rt    http.RoundTripper
 	cache *hourCache
@@ -86,13 +89,13 @@ func (t *hourCacheTransport) RoundTrip(req *http.Request) (*http.Response, error
 	if err != nil {
 		return nil, fmt.Errorf("read rejected hour-cache response: %w", err)
 	}
-	if !ttlField.Match(reply) {
-		resp.Body = io.NopCloser(bytes.NewReader(reply))
-		return resp, nil
+	plain, err := t.rt.RoundTrip(withBody(req, body))
+	if err != nil || plain.StatusCode == http.StatusBadRequest {
+		return plain, err
 	}
 	t.cache.rejected.Store(true)
-	slog.Warn("Provider rejected the chief's hour-long prompt cache; using the five-minute default", "response", string(reply))
-	return t.rt.RoundTrip(withBody(req, body))
+	slog.Warn("Provider refused the chief's hour-long prompt cache but took the request without it; using the five-minute default", "response", string(reply))
+	return plain, nil
 }
 
 // withBody returns a copy of req without hourCacheHeader, sending body
