@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -74,14 +75,9 @@ func callerOf(r *http.Request) caller {
 }
 
 // classifyConn decides whether the peer of a Unix socket connection is an
-// agent: a process descending from any live Anvil process, or one with no
-// controlling terminal (agent shells start in their own session without
-// one, which also covers orphans reparented to launchd or init). Anything
-// it can't determine counts as an agent, so the check fails closed. It
-// stops an agent accidentally or naively approving itself, not a
-// determined one running as the same user. An agent-looking peer with an
-// editor ancestor and no Anvil one is also marked editor, for the calls an
-// editor extension may make (review.submit).
+// agent, by classifyPeer. Anything it can't determine counts as an agent,
+// so the check fails closed. It stops an agent accidentally or naively
+// approving itself, not a determined one running as the same user.
 func (s *Server) classifyConn(c net.Conn) caller {
 	uc, ok := c.(*net.UnixConn)
 	if !ok {
@@ -96,16 +92,56 @@ func (s *Server) classifyConn(c net.Conn) caller {
 		return caller{agent: true, pid: pid}
 	}
 	tree := []int{pid}
-	editor := false
 	for _, a := range ancestors {
 		tree = append(tree, a.PID)
+	}
+	underAnvil := jobstore.UnderLiveInstance(s.ctx, s.app.Queries, tree, os.Getpid())
+	home, _ := os.UserHomeDir()
+	executable := func() (string, error) { return lineage.Executable(pid) }
+	peer := classifyPeer(hasTTY, ancestors, underAnvil, executable, home)
+	peer.pid = pid
+	return peer
+}
+
+// classifyPeer decides whether a peer process is an agent: one descending
+// from a live Anvil process (underAnvil), or one with no controlling
+// terminal, since agent shells start in their own session without one,
+// which also covers orphans reparented to launchd or init. An agent-looking
+// peer with an editor ancestor is also marked editor, for the calls an
+// editor extension may make (review.submit).
+//
+// The installed GUI is the exception: an app LaunchServices starts has no
+// terminal and launchd for its parent, so a peer with no ancestors whose
+// executable, as the kernel resolved it, is the installed GUI's is a
+// person. The path pin means getting past it takes replacing the installed
+// app, and release GUI builds have no scripting or inspect tooling, so
+// they write only on a person's input. executable is read only for such a
+// peer, and an error reading it counts as an agent.
+func classifyPeer(hasTTY bool, ancestors []lineage.Process, underAnvil bool, executable func() (string, error), home string) caller {
+	if underAnvil {
+		return caller{agent: true}
+	}
+	if hasTTY {
+		return caller{}
+	}
+	if len(ancestors) == 0 && isInstalledGUI(executable, home) {
+		return caller{}
+	}
+	editor := false
+	for _, a := range ancestors {
 		editor = editor || isEditor(a.Name)
 	}
-	if jobstore.UnderLiveInstance(s.ctx, s.app.Queries, tree, os.Getpid()) {
-		return caller{agent: true, pid: pid}
+	return caller{agent: true, editor: editor}
+}
+
+// guiBundlePath is the installed GUI's executable within an Applications
+// folder, the user's or the system's.
+const guiBundlePath = "Applications/Anvil.app/Contents/MacOS/anvil-gui"
+
+func isInstalledGUI(executable func() (string, error), home string) bool {
+	path, err := executable()
+	if err != nil {
+		return false
 	}
-	if !hasTTY {
-		return caller{agent: true, editor: editor, pid: pid}
-	}
-	return caller{pid: pid}
+	return path == filepath.Join("/", guiBundlePath) || path == filepath.Join(home, guiBundlePath)
 }
