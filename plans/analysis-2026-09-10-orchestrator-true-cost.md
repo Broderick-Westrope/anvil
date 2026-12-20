@@ -158,7 +158,9 @@ and interaction problem, not a routing problem.
 
 Source: `~/.local/share/anvil/anvil.db`, 546 root sessions, 90,393
 messages, 5,236 orchestrator turns, 2026-05-17 to 2026-09-10. Scripts in
-`scratch/`.
+`scratch/`: `extract.py` exports per-session turn data from the database
+to `scratch/turns.json`, which the analysis scripts read. That export is
+generated locally and not committed.
 
 **Turn** = one user message plus every assistant and tool message until
 the next user message. Assistant messages are walked by

@@ -53,7 +53,7 @@
 ## Merge gates
 
 - `main` requires `build` and `lint` on Ubuntu, macOS and Windows, `mutation`, `govulncheck` and `gui`. Never bypass a failing check, merge with `--admin`, or change the ruleset to get a PR in.
-- `scripts/ci-code-changed.sh` lets Markdown-only PRs skip the checks, and splits Go from `gui/` so each side's PRs skip the other's jobs; if something starts embedding or testing root, `plans/` or `docs/` Markdown, or Go starts reading `gui/`, narrow it in the same PR.
+- `scripts/ci-code-changed.sh` lets Markdown-only PRs skip the checks (bar Ubuntu `lint`'s `scripts/check_work_terms.sh`, which always runs), and splits Go from `gui/` so each side's PRs skip the other's jobs; if something starts embedding or testing root, `plans/` or `docs/` Markdown, or Go starts reading `gui/`, narrow it in the same PR.
 - Fix a failing `mutation` check by adding or tightening tests until each listed mutant makes a test fail, never by weakening the code or config.
 - Mutants on package-level `const` declarations and `switch` case expressions are judged like any other, so pin those values with a test. CI doesn't mutate files the Linux runner doesn't build (`_darwin.go`, `_windows.go`), so keep platform files down to the system call.
 - A FLAKY mutant means its tests fail even without it, or never reach it when run alone; fix the test, not the code. A disagreement between Chimera's two engines fails the check and is a Chimera bug: tell the user rather than working around it.
@@ -67,6 +67,7 @@
 - JSON field names are snake_case.
 - Isolate `HOME` and `PATH` with `t.Setenv` when the code under test could find real credentials, such as the Claude CLI's.
 - Own-line comments start with a capital letter; wrap comments at 78 columns.
+- Fixtures, examples, prompts and docs use fictional projects (`tally`, `ferry`, `tidepool`, `studio-site`), never the maintainer's employer, its systems, tickets or colleagues: the repo is public. `scripts/check_work_terms.sh` (in `task lint` and on every PR, Markdown-only ones included) checks a few public names; add internal ones locally to the untracked `.git/info/work-terms`.
 
 ## Committing
 

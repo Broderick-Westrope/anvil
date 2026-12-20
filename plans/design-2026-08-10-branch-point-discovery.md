@@ -12,7 +12,7 @@ token-based filter with matched snippets and time/position metadata, and
 (C) a natural-language "take me back to" ask mode where a small model
 ranks candidate messages and returns the top matches with reasons (e.g.
 "the last message where I decided to focus on the dedicated
-cadence-timing.md file rather than editing the TSD directly").
+retry-timing.md file rather than editing the spec directly").
 
 **Scope:**
 

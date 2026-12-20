@@ -23,21 +23,21 @@ func TestViewToolPrepareHookInput(t *testing.T) {
 	t.Parallel()
 
 	workingDir := t.TempDir()
-	path := writeSkillFile(t, workingDir, "euc-go", "d", "body")
-	registry := []*skills.Skill{{Name: "euc-go", Description: "d", SkillFilePath: path}}
+	path := writeSkillFile(t, workingDir, "tally-go", "d", "body")
+	registry := []*skills.Skill{{Name: "tally-go", Description: "d", SkillFilePath: path}}
 
 	t.Run("resolvable skill_name injects file_path and stashes a resolved baseline", func(t *testing.T) {
 		t.Parallel()
 		resolver := newHookTargetResolver(t, registry, workingDir)
-		prepared, ctx, err := resolver.PrepareHookInput(context.Background(), `{"skill_name":"euc-go"}`)
+		prepared, ctx, err := resolver.PrepareHookInput(context.Background(), `{"skill_name":"tally-go"}`)
 		require.NoError(t, err)
 		var params ViewParams
 		require.NoError(t, json.Unmarshal([]byte(prepared), &params))
-		require.Equal(t, ViewParams{SkillName: "euc-go", FilePath: path}, params)
+		require.Equal(t, ViewParams{SkillName: "tally-go", FilePath: path}, params)
 		baseline, ok := GetSkillLoadBaseline(ctx)
 		require.True(t, ok)
 		require.Equal(t, skillLoadModeName, baseline.Mode)
-		require.Equal(t, "euc-go", baseline.Name)
+		require.Equal(t, "tally-go", baseline.Name)
 		require.Equal(t, path, baseline.Location)
 		require.True(t, baseline.Resolved)
 	})
@@ -45,7 +45,7 @@ func TestViewToolPrepareHookInput(t *testing.T) {
 	t.Run("unresolvable skill_name leaves input untouched and marks unresolved", func(t *testing.T) {
 		t.Parallel()
 		resolver := newHookTargetResolver(t, registry, workingDir)
-		input := `{"skill_name":"euc-gogo"}`
+		input := `{"skill_name":"tally-gogo"}`
 		prepared, ctx, err := resolver.PrepareHookInput(context.Background(), input)
 		require.NoError(t, err)
 		require.Equal(t, input, prepared)

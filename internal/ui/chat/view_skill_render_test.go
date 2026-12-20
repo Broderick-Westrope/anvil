@@ -21,7 +21,7 @@ func TestViewSkillPending(t *testing.T) {
 		name, input string
 		wantName    bool
 	}{
-		{"name", `{"skill_name":"euc-go","limit":10,"offset":2}`, true},
+		{"name", `{"skill_name":"tally-go","limit":10,"offset":2}`, true},
 		{"partial", `{"skill_na`, false},
 		{"path", `{"file_path":"main.go"}`, false},
 	} {
@@ -32,7 +32,7 @@ func TestViewSkillPending(t *testing.T) {
 			opts := &ToolRenderOpts{ToolCall: message.ToolCall{Input: tc.input}, Anim: animation}
 			got := (&ViewToolRenderContext{}).RenderTool(&sty, 120, opts)
 			if tc.wantName {
-				require.Contains(t, ansi.Strip(got), "View euc-go")
+				require.Contains(t, ansi.Strip(got), "View tally-go")
 				require.NotContains(t, ansi.Strip(got), "limit")
 				require.NotContains(t, ansi.Strip(got), "offset")
 				require.Contains(t, got, animation.Render())
@@ -47,13 +47,13 @@ func TestViewSkillResolvedLocation(t *testing.T) {
 	t.Parallel()
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
-	disk := filepath.Join(home, "skills", "euc-go", "SKILL.md")
+	disk := filepath.Join(home, "skills", "tally-go", "SKILL.md")
 	diskJSON, err := json.Marshal(disk)
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		name, metadata, location string
 	}{
-		{"disk", `{"resource_type":"skill","resource_name":"euc-go","file_path":` + string(diskJSON) + `}`, fsext.PrettyPath(disk)},
+		{"disk", `{"resource_type":"skill","resource_name":"tally-go","file_path":` + string(diskJSON) + `}`, fsext.PrettyPath(disk)},
 		{"builtin", `{"resource_type":"skill","resource_name":"jq","file_path":"anvil://skills/jq/SKILL.md"}`, "anvil://skills/jq/SKILL.md"},
 		{"empty", "", ""},
 		{"invalid", "{", ""},
@@ -62,12 +62,12 @@ func TestViewSkillResolvedLocation(t *testing.T) {
 			t.Parallel()
 			sty := styles.TokyoNight()
 			opts := &ToolRenderOpts{
-				ToolCall: message.ToolCall{Input: `{"skill_name":"euc-go"}`, Finished: true},
+				ToolCall: message.ToolCall{Input: `{"skill_name":"tally-go"}`, Finished: true},
 				Status:   ToolStatusSuccess,
 				Result:   &message.ToolResult{Metadata: tc.metadata},
 			}
 			got := ansi.Strip((&ViewToolRenderContext{}).RenderTool(&sty, 160, opts))
-			require.Contains(t, got, "View euc-go")
+			require.Contains(t, got, "View tally-go")
 			if tc.location != "" {
 				require.Contains(t, got, "location="+tc.location)
 				require.Contains(t, got, "Loaded Skill")
@@ -82,23 +82,23 @@ func TestViewSkillResolvedLocation(t *testing.T) {
 func TestViewSkillPendingToSuccess(t *testing.T) {
 	t.Parallel()
 	sty := styles.TokyoNight()
-	call := message.ToolCall{ID: "view-skill", Name: tools.ViewToolName, Input: `{"skill_name":"euc-go"}`}
+	call := message.ToolCall{ID: "view-skill", Name: tools.ViewToolName, Input: `{"skill_name":"tally-go"}`}
 	item := NewViewToolMessageItem(&sty, call, nil, false)
 	pending := ansi.Strip(item.Render(160))
-	require.Contains(t, pending, "euc-go")
+	require.Contains(t, pending, "tally-go")
 	require.NotContains(t, pending, "location=")
 	call.Finished = true
 	item.SetToolCall(call)
-	item.SetResult(&message.ToolResult{ToolCallID: call.ID, Metadata: `{"resource_type":"skill","resource_name":"euc-go","file_path":"/skills/euc-go/SKILL.md"}`})
+	item.SetResult(&message.ToolResult{ToolCallID: call.ID, Metadata: `{"resource_type":"skill","resource_name":"tally-go","file_path":"/skills/tally-go/SKILL.md"}`})
 	completed := ansi.Strip(item.Render(160))
-	require.Contains(t, completed, "View euc-go (location=/skills/euc-go/SKILL.md)")
+	require.Contains(t, completed, "View tally-go (location=/skills/tally-go/SKILL.md)")
 	require.Contains(t, completed, "Loaded Skill")
 }
 
 func TestViewSkillCopy(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, input, want string }{
-		{"name", `{"skill_name":"euc-go"}`, "**Skill:** euc-go"},
+		{"name", `{"skill_name":"tally-go"}`, "**Skill:** tally-go"},
 		{"path", `{"file_path":"main.go","limit":10,"offset":2}`, "**File:** main.go\n**Limit:** 10\n**Offset:** 2"},
 		{"neither", `{}`, ""},
 	} {

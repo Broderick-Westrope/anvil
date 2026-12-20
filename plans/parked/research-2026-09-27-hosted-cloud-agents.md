@@ -6,14 +6,13 @@
 
 ## 1. Goal and context
 
-- Take a local, personal coding-agent setup to the cloud, **independent of the company's parallel effort**, to avoid being tied to its timelines or decisions.
+- Take a local, personal coding-agent setup to the cloud.
 - Requirements:
   - serverless / scale-to-zero, because agents aren't always running;
   - highly variable concurrency;
   - the ability to scale different agent types independently.
 - The user already has **their own local agent harness** and enjoys iterating on it. Keeping that harness is a strong preference.
-- Constraint noted: this workspace's admin policy limits hosting recommendations to **GCP and Cloudflare**. Azure was compared on price only, because the user asked about it.
-- Hygiene: keep company repos, credentials and data out of the personal setup.
+- Platforms compared: **Cloudflare**, **Azure** and **GCP**.
 
 ## 2. Vendor pricing comparison
 
@@ -128,7 +127,7 @@ Notes on the "everything else" line:
 
 ## 8. Recommended next steps
 
-1. **Now:** use Claude Code on the web for PR-shaped tasks, for immediate cloud agents independent of the company's timeline.
+1. **Now:** use Claude Code on the web for PR-shaped tasks, for immediate cloud agents.
 2. **In parallel:** scaffold the Cloudflare project (`wrangler.jsonc`, a task agent, one sandbox class) around the existing harness, with Levels 1–2 lifecycle management built in.
 3. Add AI Gateway early for per-agent token cost visibility.
 4. Benchmark the harness against Claude Code on the web on real tasks.

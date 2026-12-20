@@ -10,9 +10,9 @@ import (
 )
 
 const keywordIDDiagram = `sequenceDiagram
-    participant P as Patient
-    participant Off as offerings
-    P->>Off: buys prescription A
+    participant P as Shopper
+    participant Off as offers
+    P->>Off: buys glaze set A
 `
 
 func TestCheckMarkdown(t *testing.T) {
@@ -32,7 +32,7 @@ func TestCheckMarkdown(t *testing.T) {
 
 	text := report.String()
 	require.Contains(t, text, "1 of 2 diagrams don't render")
-	require.Contains(t, text, "Diagram 2, line 14:\n    P->>Off: buys prescription A\n")
+	require.Contains(t, text, "Diagram 2, line 14:\n    P->>Off: buys glaze set A\n")
 	require.NotContains(t, text, "Parse error on line", "one line number per failure, counted in the content")
 	require.Contains(t, text, "Hint: ")
 }
@@ -65,7 +65,7 @@ func TestCheckDiagram(t *testing.T) {
 			wantMsg:  "Expecting",
 		},
 		"lines count front matter and comments": {
-			source:   "---\ntitle: Buying\n---\n%% one\n%% two\nsequenceDiagram\n    participant Off as offerings\n    A->>Off: buys\n",
+			source:   "---\ntitle: Buying\n---\n%% one\n%% two\nsequenceDiagram\n    participant Off as offers\n    A->>Off: buys\n",
 			wantLine: 8,
 			wantMsg:  "got 'off'",
 			wantHint: true,

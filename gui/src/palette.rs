@@ -475,24 +475,24 @@ mod tests {
 
     #[test]
     fn fuzzy_matches_characters_in_order_ignoring_case() {
-        assert!(fuzzy("@vera-lint Add lint rules", "vl"));
-        assert!(fuzzy("@vera-lint Add lint rules", "LINT"));
+        assert!(fuzzy("@tally-lint Add lint rules", "tl"));
+        assert!(fuzzy("@tally-lint Add lint rules", "LINT"));
         assert!(fuzzy("anything", ""));
-        assert!(!fuzzy("@vera-lint", "lv"));
+        assert!(!fuzzy("@tally-lint", "la"));
         assert_eq!(mode_word(">"), Some("Commands"));
-        assert_eq!(mode_word("  @ve"), Some("Steer"));
-        assert_eq!(mode_word("vera"), None);
+        assert_eq!(mode_word("  @ta"), Some("Steer"));
+        assert_eq!(mode_word("tally"), None);
     }
 
     #[test]
     fn a_plain_query_finds_leads_by_handle_and_label_then_commands() {
         let s = State::fixture();
-        assert_eq!(handles(&s, "vera")[0], "@vera-lint", "a handle match first");
-        assert!(handles(&s, "vera").contains(&"@anvil-serve-sse".to_string()), "then fuzzy ones");
-        assert_eq!(rank("@vera-lint", "@vera-lint Add lint", "lint"), Some(0));
-        assert_eq!(rank("@vera-lint", "@vera-lint Add lint", "add"), Some(1));
-        assert_eq!(rank("@vera-lint", "@vera-lint Add lint", "vlt"), Some(2));
-        assert_eq!(rank("@vera-lint", "@vera-lint Add lint", "zz"), None);
+        assert_eq!(handles(&s, "ta")[0], "@tally-lint", "a handle match first");
+        assert!(handles(&s, "ta").contains(&"@anvil-serve-sse".to_string()), "then fuzzy ones");
+        assert_eq!(rank("@tally-lint", "@tally-lint Add lint", "lint"), Some(0));
+        assert_eq!(rank("@tally-lint", "@tally-lint Add lint", "add"), Some(1));
+        assert_eq!(rank("@tally-lint", "@tally-lint Add lint", "tlt"), Some(2));
+        assert_eq!(rank("@tally-lint", "@tally-lint Add lint", "zz"), None);
         assert_eq!(handles(&s, "CODEOWNERS"), ["@gate-owners"], "matches the label");
         let empty = s.palette_entries("");
         assert_eq!(empty.len(), LEADS, "up to eight leads, no commands without a query");
@@ -515,7 +515,7 @@ mod tests {
         assert!(all.contains(&Pick::Run(Command::Cost)));
         assert!(!all.contains(&Pick::Run(Command::OpenPr)), "nothing selected: no PR");
         assert!(!all.contains(&Pick::Run(Command::Discuss)) && !all.contains(&Pick::Run(Command::Undo)));
-        s.select(Some(Target::Lead("lead-vera".into())));
+        s.select(Some(Target::Lead("lead-lint".into())));
         let done = picks(&s, "> ");
         assert!(done.contains(&Pick::Run(Command::OpenPr)) && done.contains(&Pick::Run(Command::Revu)));
         assert!(done.contains(&Pick::Run(Command::Discuss)));
@@ -538,7 +538,7 @@ mod tests {
             [Pick::Steer { lead: "lead-retry".into(), text: "go".into() }],
             "a lead behind a question steers too"
         );
-        assert_eq!(picks(&s, "@vera-lint tidy up"), [Pick::Jump(Target::Lead("lead-vera".into()))], "a done lead isn't steered");
+        assert_eq!(picks(&s, "@tally-lint tidy up"), [Pick::Jump(Target::Lead("lead-lint".into()))], "a done lead isn't steered");
         assert_eq!(
             picks(&s, "@gate-own text"),
             [Pick::Complete("@gate-owners text".into())],
@@ -595,11 +595,11 @@ mod tests {
     fn a_click_picks_an_entry() {
         let mut rt = runtime(None);
         open(&mut rt);
-        typed(&mut rt, "vera");
+        typed(&mut rt, "tally");
         rt.click("palette-item-0");
         rt.frame(1.0 / 60.0);
         assert!(!rt.state.palette.open);
-        assert_eq!(rt.state.selected, Some(Target::Lead("lead-vera".into())));
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())));
     }
 
     #[test]
@@ -650,12 +650,12 @@ mod tests {
     fn a_click_inside_the_card_off_the_field_keeps_the_palette_typing() {
         let mut rt = runtime(None);
         open(&mut rt);
-        typed(&mut rt, "ve");
+        typed(&mut rt, "ta");
         rt.click("palette-foot");
         rt.frame(1.0 / 60.0);
         assert!(rt.state.palette.open && rt.state.palette.query.focused);
-        typed(&mut rt, "ra");
-        assert_eq!(rt.state.palette.query.text, "vera");
+        typed(&mut rt, "lly");
+        assert_eq!(rt.state.palette.query.text, "tally");
         press(&mut rt, Key::Escape, Mods::default());
         assert!(!rt.state.palette.open);
     }
@@ -727,18 +727,18 @@ mod tests {
     fn a_palette_steer_reaches_a_failed_lead_and_undo_reopens_its_steer_box() {
         let mut rt = runtime(None);
         open(&mut rt);
-        typed(&mut rt, "@eucoin-decay Retry with the cache cleared");
+        typed(&mut rt, "@tide-decay Retry with the cache cleared");
         press(&mut rt, Key::Enter, Mods::default());
         assert_eq!(
             rt.state.actions.held_toast().map(|t| t.text()).as_deref(),
-            Some("Steer sent to @eucoin-decay · held 5s before the lead reads it")
+            Some("Steer sent to @tide-decay · held 5s before the lead reads it")
         );
         typed(&mut rt, "z");
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-decay".into())));
         assert_eq!((rt.state.dock.mode, rt.state.dock.steer.text.as_str()), (Mode::Steer, "Retry with the cache cleared"));
         rt.state.go_home();
         open(&mut rt);
-        typed(&mut rt, "@eucoin-decay Retry with the cache cleared");
+        typed(&mut rt, "@tide-decay Retry with the cache cleared");
         press(&mut rt, Key::Enter, Mods::default());
         rt.frame(actions::HOLD + 0.1);
         rt.frame(1.0 / 60.0);
@@ -772,7 +772,7 @@ mod tests {
         run(&mut rt, ">keys");
         assert!(rt.state.keys_open && rt.find("keys").is_some());
         press(&mut rt, Key::Escape, Mods::default());
-        rt.state.select(Some(Target::Lead("lead-vera".into())));
+        rt.state.select(Some(Target::Lead("lead-lint".into())));
         run(&mut rt, ">open the pr");
         assert_eq!(rt.take_url_requests().len(), 1, "opens the PR");
         run(&mut rt, ">discuss");
@@ -781,7 +781,7 @@ mod tests {
 
     #[test]
     fn nothing_counts_as_seen_while_the_palette_is_open() {
-        let mut rt = runtime(Some(Target::Lead("lead-vera".into())));
+        let mut rt = runtime(Some(Target::Lead("lead-lint".into())));
         open(&mut rt);
         rt.frame(1.5);
         rt.frame(1.0);

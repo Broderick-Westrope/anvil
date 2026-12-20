@@ -101,21 +101,21 @@ Instructions here.
 		{
 			name: "metadata with non-string values",
 			content: `---
-name: euc-triage-disturbed
-description: Works the Disturbed queue.
+name: tally-triage-bugs
+description: Works the bug queue.
 metadata:
   type: workflow
   dependencies:
-    - euc-disturbed-sizing
+    - tally-bug-sizing
 ---
 
 # Triage
 `,
-			wantName: "euc-triage-disturbed",
-			wantDesc: "Works the Disturbed queue.",
+			wantName: "tally-triage-bugs",
+			wantDesc: "Works the bug queue.",
 			wantMeta: map[string]any{
 				"type":         "workflow",
-				"dependencies": []any{"euc-disturbed-sizing"},
+				"dependencies": []any{"tally-bug-sizing"},
 			},
 			wantInstr: "# Triage",
 		},

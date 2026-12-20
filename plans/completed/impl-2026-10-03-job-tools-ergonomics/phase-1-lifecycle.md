@@ -397,7 +397,7 @@ go build ./... && go test -race ./internal/shell/ -count=1
 
    ```text
    Running:
-   05A  running  2h03m  last output 2h ago  explicit  kubectl port-forward svc/svc-core-ima 18080:8080  (cwd: /path)
+   05A  running  2h03m  last output 2h ago  explicit  kubectl port-forward svc/tally-api 18080:8080  (cwd: /path)
    Finished:
    019  exit 1   9m14s  auto  Run integration tests  (cwd: /path)
    (5 older finished jobs omitted)
@@ -589,7 +589,7 @@ go build ./... && go test -race ./internal/agent/tools/ -count=1
    ## Background jobs
 
    These background jobs are still running. Use job_output, job_kill, or job_list with their IDs.
-   - 05A kubectl port-forward svc/svc-core-ima 18080:8080 (running 2h03m)
+   - 05A kubectl port-forward svc/tally-api 18080:8080 (running 2h03m)
    ```
 
    Return `summary` unchanged when there are none.

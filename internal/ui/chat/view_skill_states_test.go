@@ -44,7 +44,7 @@ func TestViewSkillStateMatrix(t *testing.T) {
 				t.Run(state.name+"/"+selector+"/"+layout, func(t *testing.T) {
 					t.Parallel()
 					sty := styles.TokyoNight()
-					input := `{"skill_name":"euc-go"}`
+					input := `{"skill_name":"tally-go"}`
 					if selector == "file_path" {
 						input = `{"file_path":"main.go","limit":10,"offset":2}`
 					}
@@ -60,7 +60,7 @@ func TestViewSkillStateMatrix(t *testing.T) {
 					if state.status == ToolStatusSuccess {
 						opts.Result = &message.ToolResult{}
 						if selector == "skill_name" {
-							opts.Result.Metadata = `{"resource_type":"skill","resource_name":"euc-go","resource_description":"Go conventions","file_path":"/skills/euc-go/SKILL.md"}`
+							opts.Result.Metadata = `{"resource_type":"skill","resource_name":"tally-go","resource_description":"Go conventions","file_path":"/skills/tally-go/SKILL.md"}`
 						}
 					}
 					got := (&ViewToolRenderContext{}).RenderTool(&sty, 120, opts)
@@ -75,7 +75,7 @@ func TestViewSkillStateMatrix(t *testing.T) {
 						}
 						require.Equal(t, want, got)
 					} else {
-						require.Contains(t, header, "View euc-go")
+						require.Contains(t, header, "View tally-go")
 						require.NotContains(t, header, "<nil>")
 						require.NotContains(t, header, "  ")
 						require.NotContains(t, header, "()")
@@ -84,7 +84,7 @@ func TestViewSkillStateMatrix(t *testing.T) {
 						require.False(t, strings.HasSuffix(header, ","))
 						require.Equal(t, strings.TrimSpace(header), header)
 						if state.status == ToolStatusSuccess {
-							require.Contains(t, header, "location=/skills/euc-go/SKILL.md")
+							require.Contains(t, header, "location=/skills/tally-go/SKILL.md")
 						} else {
 							require.NotContains(t, header, "location=")
 						}
@@ -101,22 +101,22 @@ func TestViewSkillStateMatrix(t *testing.T) {
 
 func TestViewSkillWidthMatrix(t *testing.T) {
 	t.Parallel()
-	const location = "/opt/organization/shared/skills/development/euc-go/SKILL.md"
+	const location = "/opt/organization/shared/skills/development/tally-go/SKILL.md"
 	for _, width := range []int{20, 40, 120} {
 		for _, layout := range []string{"normal", "compact", "expanded"} {
 			t.Run(fmt.Sprintf("%d/%s", width, layout), func(t *testing.T) {
 				t.Parallel()
 				sty := styles.TokyoNight()
 				opts := &ToolRenderOpts{
-					ToolCall:        message.ToolCall{Input: `{"skill_name":"euc-go"}`, Finished: true},
+					ToolCall:        message.ToolCall{Input: `{"skill_name":"tally-go"}`, Finished: true},
 					Status:          ToolStatusSuccess,
 					Compact:         layout == "compact",
 					ExpandedContent: layout == "expanded",
-					Result:          &message.ToolResult{Metadata: `{"resource_type":"skill","resource_name":"euc-go","resource_description":"Go","file_path":"` + location + `"}`},
+					Result:          &message.ToolResult{Metadata: `{"resource_type":"skill","resource_name":"tally-go","resource_description":"Go","file_path":"` + location + `"}`},
 				}
 				got := ansi.Strip((&ViewToolRenderContext{}).RenderTool(&sty, width, opts))
 				header, _, _ := strings.Cut(got, "\n")
-				require.Contains(t, header, "View euc-go")
+				require.Contains(t, header, "View tally-go")
 				require.LessOrEqual(t, ansi.StringWidth(header), width)
 				if width == 120 {
 					require.Contains(t, header, "location="+location)
@@ -134,9 +134,9 @@ func TestViewSkillMetadataDegradation(t *testing.T) {
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
 	metadata, err := json.Marshal(tools.ViewResponseMetadata{
-		FilePath:     filepath.Join(home, "skills/euc-go/SKILL.md"),
+		FilePath:     filepath.Join(home, "skills/tally-go/SKILL.md"),
 		ResourceType: tools.ViewResourceSkill,
-		ResourceName: "euc-go",
+		ResourceName: "tally-go",
 	})
 	require.NoError(t, err)
 	for _, tc := range []struct {
@@ -147,26 +147,26 @@ func TestViewSkillMetadataDegradation(t *testing.T) {
 		{"missing result", nil, ""},
 		{"empty metadata", &message.ToolResult{}, ""},
 		{"invalid metadata", &message.ToolResult{Metadata: "{"}, ""},
-		{"unset type", &message.ToolResult{Metadata: `{"file_path":"/skills/euc-go/SKILL.md"}`}, ""},
-		{"missing location", &message.ToolResult{Metadata: `{"resource_type":"skill","resource_name":"euc-go"}`}, ""},
+		{"unset type", &message.ToolResult{Metadata: `{"file_path":"/skills/tally-go/SKILL.md"}`}, ""},
+		{"missing location", &message.ToolResult{Metadata: `{"resource_type":"skill","resource_name":"tally-go"}`}, ""},
 		{"builtin", &message.ToolResult{Metadata: `{"resource_type":"skill","resource_name":"jq","file_path":"anvil://skills/jq/SKILL.md"}`}, "anvil://skills/jq/SKILL.md"},
-		{"home", &message.ToolResult{Metadata: string(metadata)}, filepath.Join("~", "skills", "euc-go", "SKILL.md")},
+		{"home", &message.ToolResult{Metadata: string(metadata)}, filepath.Join("~", "skills", "tally-go", "SKILL.md")},
 		{"error with metadata", &message.ToolResult{Metadata: string(metadata), IsError: true}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			sty := styles.TokyoNight()
 			opts := &ToolRenderOpts{
-				ToolCall: message.ToolCall{Input: `{"skill_name":"euc-go"}`, Finished: true},
+				ToolCall: message.ToolCall{Input: `{"skill_name":"tally-go"}`, Finished: true},
 				Status:   ToolStatusSuccess,
 				Result:   tc.result,
 			}
 			got := ansi.Strip((&ViewToolRenderContext{}).RenderTool(&sty, 120, opts))
 			header, _, _ := strings.Cut(got, "\n")
 			if tc.location == "" {
-				require.Equal(t, "✓ View euc-go", header)
+				require.Equal(t, "✓ View tally-go", header)
 			} else {
-				require.Equal(t, "✓ View euc-go (location="+tc.location+")", header)
+				require.Equal(t, "✓ View tally-go (location="+tc.location+")", header)
 			}
 		})
 	}
@@ -176,18 +176,18 @@ func TestViewSkillSuccessBody(t *testing.T) {
 	t.Parallel()
 	sty := styles.TokyoNight()
 	metadata, err := json.Marshal(tools.ViewResponseMetadata{
-		FilePath:            "/skills/euc-go/SKILL.md",
+		FilePath:            "/skills/tally-go/SKILL.md",
 		ResourceType:        tools.ViewResourceSkill,
-		ResourceName:        "euc-go",
+		ResourceName:        "tally-go",
 		ResourceDescription: "Go conventions",
 		Content:             "package sentinel\nfunc hiddenBody() {}",
 	})
 	require.NoError(t, err)
 	opts := &ToolRenderOpts{
-		ToolCall: message.ToolCall{Input: `{"skill_name":"euc-go"}`, Finished: true},
+		ToolCall: message.ToolCall{Input: `{"skill_name":"tally-go"}`, Finished: true},
 		Status:   ToolStatusSuccess,
 		Result:   &message.ToolResult{Metadata: string(metadata), Content: "raw skill body"},
 	}
 	got := ansi.Strip((&ViewToolRenderContext{}).RenderTool(&sty, 120, opts))
-	require.Equal(t, "✓ View euc-go (location=/skills/euc-go/SKILL.md)\n\n  Loaded Skill → euc-go Go conventions", got)
+	require.Equal(t, "✓ View tally-go (location=/skills/tally-go/SKILL.md)\n\n  Loaded Skill → tally-go Go conventions", got)
 }

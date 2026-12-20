@@ -425,7 +425,7 @@ mod tests {
             Some(Target::Lead("lead-gate".into())),
             Some(Target::Lead("lead-docs".into())),
             Some(Target::Lead("lead-prune".into())),
-            Some(Target::Lead("lead-vera".into())),
+            Some(Target::Lead("lead-lint".into())),
         ];
         let mut handled = BTreeSet::new();
         for c in (b'!'..=b'~').map(char::from) {
@@ -470,7 +470,7 @@ mod tests {
     fn question_mark_opens_the_keys_overlay_and_esc_or_question_mark_closes_it() {
         let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
         rt.window_focus(true);
-        rt.state.select(Some(Target::Lead("lead-vera".into())));
+        rt.state.select(Some(Target::Lead("lead-lint".into())));
         rt.frame(0.0);
         let press = |rt: &mut rune::Runtime<State>, key: Key| {
             rt.key(KeyEvent { key, mods: Mods::default() });
@@ -491,7 +491,7 @@ mod tests {
         press(&mut rt, Key::Text("?".into()));
         press(&mut rt, Key::Escape);
         assert!(!rt.state.keys_open);
-        assert_eq!(rt.state.selected, Some(Target::Lead("lead-vera".into())), "esc only closes it");
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())), "esc only closes it");
         press(&mut rt, Key::Text("?".into()));
         rt.pointer_down(40.0, 860.0);
         rt.pointer_up(40.0, 860.0);

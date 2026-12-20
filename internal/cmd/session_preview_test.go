@@ -16,7 +16,7 @@ func TestExtractSkillsFromNameModeMessages(t *testing.T) {
 	for _, tc := range []struct {
 		name, path, description string
 	}{
-		{"euc-go", "/skills/euc-go/SKILL.md", "Go conventions"},
+		{"tally-go", "/skills/tally-go/SKILL.md", "Go conventions"},
 		{"jq", "anvil://skills/jq/SKILL.md", "Query JSON"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

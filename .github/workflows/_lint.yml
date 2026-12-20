@@ -9,7 +9,7 @@ on:
       lint:
         type: boolean
         required: true
-        description: Run golangci-lint. When false, every job passes without linting.
+        description: Run golangci-lint. When false, every job passes without linting, except that Ubuntu still checks for work references.
 
 permissions:
   contents: read
@@ -30,7 +30,7 @@ jobs:
       # which makes formatters report every line as changed.
       - if: ${{ inputs.lint }}
         run: git config --global core.autocrlf input
-      - if: ${{ inputs.lint }}
+      - if: ${{ inputs.lint || matrix.os == 'ubuntu-latest' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A pull request's merge commit and its base parent, for
@@ -41,6 +41,10 @@ jobs:
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+      # Runs on every PR, Markdown-only ones included, since docs are where
+      # work references have leaked before.
+      - if: ${{ matrix.os == 'ubuntu-latest' }}
+        run: ./scripts/check_work_terms.sh
       - if: ${{ inputs.lint }}
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:

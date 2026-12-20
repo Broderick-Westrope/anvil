@@ -253,8 +253,8 @@ mod tests {
     fn a_failed_lead_shows_its_failure_and_retries_closes_or_steers() {
         let mut rt = runtime("lead-decay");
         let shown = texts(&rt);
-        assert!(shown.iter().any(|t| t == "go test ./bank/decay/... failed to build"), "{shown:?}");
-        assert!(shown.iter().any(|t| t == "Apply the daily eucoin decay"));
+        assert!(shown.iter().any(|t| t == "go test ./tides/decay/... failed to build"), "{shown:?}");
+        assert!(shown.iter().any(|t| t == "Apply the daily tide decay"));
         assert!(rt.find("failure").is_some());
         for key in ["dock-close", "dock-steer", "dock-retry"] {
             assert!(rt.find(key).is_some(), "missing {key}");
@@ -262,17 +262,17 @@ mod tests {
         typed(&mut rt, "y");
         assert_eq!(
             rt.state.actions.held_toast().map(|t| t.text()).as_deref(),
-            Some("Retry sent to @eucoin-decay · held 5s before the lead reads it")
+            Some("Retry sent to @tide-decay · held 5s before the lead reads it")
         );
         assert!(rt.find("row-lead-lead-decay").is_none(), "a retry moves the lead on");
         hold_ends(&mut rt);
         assert_eq!(rt.state.actions.captured(), &[steer("lead-decay", "Retry")]);
         reply(&mut rt, Ok(json!({"delivered": "chief"})));
-        assert_eq!(notice(&rt).as_deref(), Some("Sent to the chief about @eucoin-decay"));
+        assert_eq!(notice(&rt).as_deref(), Some("Sent to the chief about @tide-decay"));
         rt.frame(120.0);
         rt.frame(1.0 / 60.0);
         assert!(rt.find("row-lead-lead-decay").is_none(), "hidden while its state hasn't changed, past the old 30s cap");
-        feed(&mut rt, vec![lead_now("lead-decay", "eucoin-decay", "working")]);
+        feed(&mut rt, vec![lead_now("lead-decay", "tide-decay", "working")]);
         assert!(rt.find("row-lead-lead-decay").is_some(), "back once the chief resumed it");
 
         let mut rt = runtime("lead-decay");
@@ -281,7 +281,7 @@ mod tests {
         typed(&mut rt, "Pin ledger to v2 and rebuild");
         press(&mut rt, Key::Enter, Mods::default());
         typed(&mut rt, "x");
-        assert_eq!(rt.state.actions.held_toast().map(|t| t.text()).as_deref(), Some("Closing @eucoin-decay"));
+        assert_eq!(rt.state.actions.held_toast().map(|t| t.text()).as_deref(), Some("Closing @tide-decay"));
         hold_ends(&mut rt);
         assert_eq!(
             rt.state.actions.captured(),
@@ -293,10 +293,10 @@ mod tests {
     fn a_held_lead_send_is_dropped_when_the_lead_moved_on() {
         let mut rt = runtime("lead-decay");
         typed(&mut rt, "y");
-        feed(&mut rt, vec![lead_now("lead-decay", "eucoin-decay", "working")]);
+        feed(&mut rt, vec![lead_now("lead-decay", "tide-decay", "working")]);
         hold_ends(&mut rt);
         assert!(rt.state.actions.captured().is_empty());
-        assert_eq!(notice(&rt).as_deref(), Some("@eucoin-decay changed; nothing was sent"));
+        assert_eq!(notice(&rt).as_deref(), Some("@tide-decay changed; nothing was sent"));
     }
 
     #[test]
@@ -380,27 +380,27 @@ mod tests {
 
     #[test]
     fn a_done_lead_takes_feedback_or_closes() {
-        let mut rt = runtime("lead-vera");
+        let mut rt = runtime("lead-lint");
         assert!(texts(&rt).iter().any(|t| t == "Accept and record"));
         typed(&mut rt, "r");
         assert!(rt.find("feedback").is_some() && rt.find("dock-feedback").is_some());
         typed(&mut rt, "Promote it to an error");
         press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
         hold_ends(&mut rt);
-        assert_eq!(rt.state.actions.captured(), &[steer("lead-vera", "Promote it to an error")]);
+        assert_eq!(rt.state.actions.captured(), &[steer("lead-lint", "Promote it to an error")]);
         reply(&mut rt, Ok(json!({"delivered": "chief"})));
-        assert_eq!(notice(&rt).as_deref(), Some("Sent to the chief about @vera-lint"));
+        assert_eq!(notice(&rt).as_deref(), Some("Sent to the chief about @tally-lint"));
 
-        let mut rt = runtime("lead-vera");
+        let mut rt = runtime("lead-lint");
         typed(&mut rt, "r");
         press(&mut rt, Key::Escape, Mods::default());
         assert!(rt.find("feedback").is_none(), "esc closes the box");
         typed(&mut rt, "y");
         hold_ends(&mut rt);
-        assert_eq!(rt.state.actions.captured(), &[call("lead.close", json!({"session_id": "lead-vera"}))]);
+        assert_eq!(rt.state.actions.captured(), &[call("lead.close", json!({"session_id": "lead-lint"}))]);
         reply(&mut rt, Err("lead_open_questions: the lead has open questions".into()));
-        assert_eq!(notice(&rt).as_deref(), Some("Not sent to @vera-lint: lead_open_questions: the lead has open questions"));
-        assert!(rt.find("row-lead-lead-vera").is_some(), "a refused close brings the lead back");
+        assert_eq!(notice(&rt).as_deref(), Some("Not sent to @tally-lint: lead_open_questions: the lead has open questions"));
+        assert!(rt.find("row-lead-lead-lint").is_some(), "a refused close brings the lead back");
 
         let rt = runtime("lead-sse");
         assert!(texts(&rt).iter().any(|t| t == "Close"), "every PR merged: Close");
@@ -491,9 +491,9 @@ mod tests {
     fn a_failed_leads_headline_is_its_results_first_line() {
         let model = crate::fixture::model();
         let lead = model.lead("lead-decay").unwrap();
-        assert_eq!(crate::model::headline(lead), "go test ./bank/decay/... failed to build");
+        assert_eq!(crate::model::headline(lead), "go test ./tides/decay/... failed to build");
         let mut quiet = lead.clone();
         quiet.result = "\n  \n".into();
-        assert_eq!(crate::model::headline(&quiet), "Apply the daily eucoin decay");
+        assert_eq!(crate::model::headline(&quiet), "Apply the daily tide decay");
     }
 }
