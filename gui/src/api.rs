@@ -323,6 +323,7 @@ pub enum Part {
     Text(String),
     ToolCall(ToolCall),
     ToolResult(ToolResult),
+    Finish(String),
     Other,
 }
 
@@ -340,12 +341,18 @@ impl<'de> Deserialize<'de> for Part {
         struct TextData {
             text: String,
         }
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct FinishData {
+            reason: String,
+        }
         let tagged = Tagged::deserialize(deserializer)?;
         let decode = |data: Value| -> Option<Part> {
             match tagged.kind.as_str() {
                 "text" => serde_json::from_value::<TextData>(data).ok().map(|t| Part::Text(t.text)),
                 "tool_call" => serde_json::from_value(data).ok().map(Part::ToolCall),
                 "tool_result" => serde_json::from_value(data).ok().map(Part::ToolResult),
+                "finish" => serde_json::from_value::<FinishData>(data).ok().map(|f| Part::Finish(f.reason)),
                 _ => None,
             }
         };

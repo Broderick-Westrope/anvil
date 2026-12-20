@@ -110,8 +110,10 @@ pub struct State {
     pub sheet_scroll: Rc<RefCell<BTreeMap<String, f32>>>,
     /// Steers sent to running leads, newest last.
     pub receipts: Vec<Receipt>,
-    /// The chief pane is open (else the rail shows).
+    /// The chief is slid in over a sheet. Never on home, where the conversation is the page.
     pub chief_open: bool,
+    pub unread: crate::unread::Unread,
+    pub handles: crate::links::Shared,
     /// The chief's conversation, its stream, and whether its messages are being read.
     pub chat: Option<Chat>,
     pub chief_follower: Option<Follow>,
@@ -119,7 +121,7 @@ pub struct State {
     /// The composer, and the item `c` attached to it.
     pub composer: TextEdit,
     pub attach: Option<Attach>,
-    /// The chief's reply has streamed text not yet painted, and when the pane last painted.
+    /// The chief's reply has streamed text not yet painted, and when the window last painted.
     pub stream_dirty: bool,
     pub painted_at: f64,
     /// The row last scrolled into view, so a new selection (by key, or the cursor landing) is
@@ -181,7 +183,7 @@ impl State {
             presence: home::Presence { input_at: now, ..home::Presence::default() },
             seen: home::Seen::default(),
             told_forbidden: false,
-            home: home::Home { back_at: now, ..home::Home::default() },
+            home: home::Home { back_at: now, known_stale: true, ..home::Home::default() },
             swallow_until: None,
             swallowed: false,
             lost_draft: None,
@@ -191,6 +193,8 @@ impl State {
             sheet_scroll: Rc::default(),
             receipts: Vec::new(),
             chief_open: false,
+            unread: crate::unread::Unread::default(),
+            handles: crate::links::Shared::default(),
             chat: None,
             chief_follower: None,
             chief_sync: chief::ChiefSync::default(),
@@ -215,7 +219,7 @@ impl State {
     /// Watches the real data dir (`ANVIL_GLOBAL_DATA` honoured).
     pub fn launch() -> State {
         let mut s = State::new(Model::default(), now_ms(), Some(discovery::data_dir()));
-        s.chief_open = chief::remembered_open();
+        s.unread.mark = crate::unread::saved();
         s
     }
 
@@ -229,6 +233,8 @@ impl State {
         s.handled = chief::handled_only(fixture::handled_questions(), fixture::NOW);
         s.home.leads = fixture::closed_leads();
         s.home.back_at = fixture::BACK_AT;
+        s.unread.mark = Some(fixture::chief_read());
+        s.index_handles();
         s
     }
 
@@ -252,6 +258,7 @@ impl State {
                 Update::Turned { local, prompt, result } => self.turned(&local, &prompt, result),
                 Update::Handled(result) => self.handled_arrived(result),
                 Update::Home(result) => self.home_arrived(result),
+                Update::Known(result) => self.known_arrived(result),
                 Update::Viewed { activity, failed } => self.viewed_arrived(activity, failed),
                 Update::Opened(id) => self.opened(&id),
                 Update::NotOpened(why) => {
@@ -292,6 +299,9 @@ fn setup(s: &mut State, waker: Waker) {
 fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     s.clock = clock;
     let mut changed = s.drain();
+    if changed {
+        s.index_handles();
+    }
     s.notify_new();
     s.prune_reviews();
     if s.data_dir.is_some() {
@@ -307,13 +317,13 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     if s.revealed != s.selected {
         if let Some(target) = &s.selected {
             tx.scroll_into_view(format!("row-{}", ui::target_key(target)));
+            let key = ui::sheet_scroll_key(target);
+            let at = s.sheet_scroll.borrow().get(&key).copied().unwrap_or_default();
+            if at > 0.0 {
+                tx.scroll_to_instant(key, 0.0, at);
+            }
         }
         s.revealed = s.selected.clone();
-        let key = ui::sheet_scroll_key(s.selected.as_ref());
-        let at = s.sheet_scroll.borrow().get(&key).copied().unwrap_or_default();
-        if at > 0.0 {
-            tx.scroll_to_instant(key, 0.0, at);
-        }
     }
     s.follow_selected();
     s.follow_chief();
@@ -338,6 +348,14 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     if let Some(due) = s.seen.due(clock) {
         tx.wake_at(due);
     }
+    s.settle_read();
+    s.reveal_divider(tx);
+    let unread = s.unread_count();
+    s.mark_read();
+    changed |= unread != s.unread_count();
+    if let Some(due) = s.unread.seen.due(clock) {
+        tx.wake_at(due);
+    }
     let wall = s.presence_wall();
     if let Some(idle) = s.presence.idle_at(wall) {
         tx.wake_at(clock + (idle - wall) as f64 / 1000.0);
@@ -348,6 +366,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     s.ask_home(clock);
+    s.ask_known();
     if let Some(due) = s.home_due() {
         tx.wake_at(due);
     }
@@ -527,6 +546,12 @@ pub fn spec() -> AppSpec<State> {
                 s.handled_open = true;
                 s.select(Some(Target::Handled(33)));
                 s.ensure_cursor();
+            }),
+            ("handled-long", |s| {
+                scene(s, None);
+                s.handled.insert(0, fixture::long_handled());
+                s.handled_open = true;
+                s.select(Some(Target::Handled(20)));
             }),
             ("done-feedback", |s| {
                 scene(s, Some(Target::Lead("lead-lint".into())));
@@ -1425,7 +1450,7 @@ mod tests {
 
     #[test]
     fn a_new_chief_message_moves_no_text_out_of_its_line() {
-        use crate::chat::{ChiefNews, Line};
+        use crate::chat::{ChiefNews, Line, Role};
         let mut rt = runtime(Some(Target::Question(41)));
         rt.state.set_chief_open(true);
         rt.frame(0.0);
@@ -1436,11 +1461,12 @@ mod tests {
             chief: "chief-topics".into(),
             news: ChiefNews::Line(Line {
                 id: id.into(),
-                you,
+                role: if you { Role::You } else { Role::Chief },
                 parts: vec![(0, text.into())],
                 quote: None,
                 at: fixture::NOW,
                 pending: false,
+                finish: String::new(),
             }),
         };
         tx.send(line("n1", true, "What else is blocked?")).unwrap();
@@ -1486,7 +1512,7 @@ mod tests {
 
     #[test]
     fn a_long_unbroken_token_wraps_inside_the_chief_pane_the_report_and_a_question() {
-        use crate::chat::{ChiefNews, Line};
+        use crate::chat::{ChiefNews, Line, Role};
         let mut rt = runtime(Some(Target::Question(41)));
         rt.state.set_chief_open(true);
         rt.frame(0.0);
@@ -1497,11 +1523,12 @@ mod tests {
             chief: "chief-topics".into(),
             news: ChiefNews::Line(Line {
                 id: "n1".into(),
-                you: false,
+                role: Role::Chief,
                 parts: vec![(0, reply.clone())],
                 quote: None,
                 at: fixture::NOW,
                 pending: false,
+                finish: String::new(),
             }),
         })
         .unwrap();

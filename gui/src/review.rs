@@ -633,4 +633,17 @@ mod tests {
         gone.changes.remove(0);
         assert_eq!(rt.state.selected_change(&gone), 0, "a change that left falls back to the first");
     }
+
+    #[test]
+    fn only_the_selected_change_shows_the_d_that_opens_it_in_revu() {
+        let rt = runtime("lead-lint", false);
+        assert!(rt.find(&key(LINT, "revu/d")).is_none(), "one change: D needs no marker");
+        let mut rt = runtime("lead-sse", true);
+        rt.click(&key(WTP, "revu"));
+        rt.frame(1.0 / 60.0);
+        rt.window_focus(false);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find(&key(WTP, "revu/d")).is_some(), "the clicked change is the one D opens");
+        assert!(rt.find(&key(SSE, "revu/d")).is_none());
+    }
 }

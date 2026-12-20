@@ -22,7 +22,9 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
         out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
     }
     if !lead.result.trim().is_empty() {
-        let report = memo(format!("report-{}", lead.session_id), lead.result.clone(), || markdown(lead.result.trim(), 17.0, 28.0, p));
+        let report = memo(format!("report-{}", lead.session_id), (lead.result.clone(), s.handles().version), || {
+            markdown(s, lead.result.trim(), 17.0, 28.0, p)
+        });
         out = out.child(col().key("report").w_full().pt(24.0).child(report));
     }
     if !lead.changes.is_empty() {
@@ -192,7 +194,7 @@ fn meta_line(change: &LeadChange, key: &str, p: &Palette) -> El {
     if meta.default_branch {
         pieces.push(plain("default", "default branch".into()));
     }
-    let mut line = row().key(format!("{key}/meta")).w_full().flex_wrap().items_center().gap(4.0).ml(24.0).mt(2.0);
+    let mut line = row().key(format!("{key}/meta")).w_full().flex_wrap().items_center().gap(4.0).pl(24.0).mt(2.0);
     for (at, piece) in pieces.into_iter().enumerate() {
         if at > 0 {
             line = line.child(plain(&format!("dot-{at}"), "·".into()));
@@ -202,23 +204,20 @@ fn meta_line(change: &LeadChange, key: &str, p: &Palette) -> El {
     line
 }
 
-/// The mock's `.btn.rvb`: a ghost button that opens the change in Revu. With several changes the
-/// selected one's is tinted, since `D` opens that one.
 fn revu_button(key: String, id: String, selected: bool, p: &Palette) -> El {
-    row()
+    let part = format!("{key}/d");
+    let button = row()
         .key(key)
         .label("Review in Revu")
         .h(30.0)
         .px(10.0)
         .gap(8.0)
         .items_center()
-        .radius(8.0)
-        .fill(if selected { p.hover } else { Color::TRANSPARENT })
-        .hover_fill(p.hover)
         .hover_group()
         .help("Key")
         .help_keys(["D"])
         .child(icon(&theme::CODE, 14.0).color(p.ink2).group_color(p.ink))
         .child(text("Review in Revu").font(sans(13.0, 550.0)).color(p.ink2).group_color(p.ink))
-        .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.open_revu(Some(&id), tx)))
+        .children(selected.then(|| text("D").key(part).font(sans(12.0, 600.0)).color(p.ink3)));
+    button.on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.open_revu(Some(&id), tx)))
 }

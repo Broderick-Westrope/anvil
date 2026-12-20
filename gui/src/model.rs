@@ -30,8 +30,8 @@ pub enum Update {
     Messages { lead: String, seq: Option<String>, messages: Option<Vec<crate::transcript::SlimMessage>> },
     /// News from the selected lead's session stream, filtered and decoded on its thread.
     Session { lead: String, news: crate::transcript::SessionNews },
-    /// The chief's branch ending at `leaf` came back, filtered on the worker: the lines the pane
-    /// shows and every message ID on it, or none when the read failed.
+    /// The chief's branch ending at `leaf` came back, filtered on the worker: the lines the
+    /// conversation keeps and every message ID on it, or none when the read failed.
     ChiefLines { chief: String, leaf: String, lines: Option<(Vec<crate::chat::Line>, Vec<String>)> },
     /// News from the chief's session stream, filtered and decoded on its thread.
     Chief { chief: String, news: crate::chat::ChiefNews },
@@ -41,6 +41,8 @@ pub enum Update {
     Handled(Result<Vec<Question>, String>),
     /// `lead.list` with the closed leads home lists came back.
     Home(Result<Vec<Lead>, String>),
+    /// `lead.list` with the last month's closed leads came back, for mentions to link to.
+    Known(Result<Vec<Lead>, String>),
     /// `lead.mark_viewed` for a lead at an activity time came back; `failed` holds the reason
     /// when it didn't go through (the contract's `reason`, else the error).
     Viewed { activity: (String, i64), failed: Option<String> },
@@ -144,6 +146,7 @@ impl Model {
             | Update::Turned { .. }
             | Update::Handled(_)
             | Update::Home(_)
+            | Update::Known(_)
             | Update::Viewed { .. }
             | Update::NotOpened(_)
             | Update::Opened(_) => {}

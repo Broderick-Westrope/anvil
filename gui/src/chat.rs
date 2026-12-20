@@ -1,8 +1,8 @@
-//! The chief's conversation as its pane shows it: Brodie's own prompts and the chief's replies,
-//! nothing else (no tool calls, notices the harness put in front of the model, injections or
-//! markers). The chief stream's thread decodes and filters (see [`chief_news`]); the UI thread
-//! keeps the last [`MAX_LINES`], applies streamed text by offset, and tracks whether the chief
-//! is busy and which prompts wait in its queue.
+//! The chief's conversation: Brodie's prompts and the chief's replies, which draw, and the
+//! notices, steps and failed tool results that say where a wake turn starts and how it ended
+//! ([`entries`] folds them as the TUI does). The chief stream's thread decodes and filters (see
+//! [`chief_news`]); the UI thread keeps the window ([`MAX_LINES`]), applies streamed text by
+//! offset, and tracks whether the chief is busy and which prompts wait in its queue.
 
 use std::collections::VecDeque;
 
@@ -11,28 +11,51 @@ use serde_json::Value;
 use crate::api::{Message, Part, PartAppend, Queue, SessionBusy, SubagentCall};
 use crate::wire::StreamMsg;
 
-/// How many messages the pane keeps.
+/// How many prompts and replies the conversation keeps.
 pub const MAX_LINES: usize = 200;
+/// How many lines it keeps in all, notices and steps included.
+pub const MAX_HELD: usize = 1_000;
 /// Seconds between repaints while the chief's reply streams in.
 pub const STREAM_FRAME: f64 = 1.0 / 30.0;
 
-/// One message in the pane. A reply's text is kept per part, so streamed text lands by offset;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    You,
+    /// A step of the chief's: reply text, or empty when it only ran tools.
+    Chief,
+    /// A notice in front of the chief, carrying this many lead updates.
+    Notice(usize),
+    Compaction,
+    /// Tool results of the chief's, this many of them failed.
+    Failed(usize),
+}
+
+/// One message in the conversation. A reply's text is kept per part, so streamed text lands by offset;
 /// `quote` is the line a discussed item put above Brodie's prompt.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub id: String,
-    pub you: bool,
+    pub role: Role,
     pub parts: Vec<(usize, String)>,
     pub quote: Option<String>,
     /// Unix ms.
     pub at: i64,
     /// Shown before the server has it: replaced when its `message.created` arrives.
     pub pending: bool,
+    pub finish: String,
 }
 
 impl Line {
     pub fn text(&self) -> String {
         self.parts.iter().map(|(_, text)| text.trim()).filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n\n")
+    }
+
+    pub fn you(&self) -> bool {
+        self.role == Role::You
+    }
+
+    pub fn reply(&self) -> bool {
+        self.role == Role::Chief && !self.text().is_empty()
     }
 }
 
@@ -66,34 +89,171 @@ fn workflow_turn(text: &str) -> bool {
     text.starts_with("<workflow_turn command=\"") && text.ends_with("</workflow_turn>")
 }
 
-/// A message as the pane keeps it, or none when the pane doesn't show it: a user message that
-/// isn't an ordinary prompt (a notice, an injection), a tool result, or anything without text.
-/// An assistant message is kept even while empty, so its streamed text has somewhere to land.
+pub fn updates(notice: &str) -> usize {
+    notice.lines().filter(|line| line.starts_with("- ") && !line.starts_with("- You ")).count()
+}
+
+/// A message as the conversation keeps it, or none: a user message that is neither a prompt
+/// nor a notice (an injection, a workflow's prompt), a tool result that didn't fail, or a
+/// marker. An assistant message is kept even while empty, so streamed text has somewhere to
+/// land and its finish says how the turn ended.
 pub fn line(message: &Message) -> Option<Line> {
     let ordinary = message.message_type.is_empty() || message.message_type == "message";
-    let you = match message.role.as_str() {
-        "user" if ordinary => true,
-        "assistant" if ordinary => false,
+    let role = match (message.role.as_str(), message.message_type.as_str()) {
+        ("user", _) if ordinary => Role::You,
+        ("user", "job_event") => Role::Notice(0),
+        ("assistant", _) if ordinary => Role::Chief,
+        ("assistant", "compaction") => Role::Compaction,
+        ("tool", _) => {
+            let failed = message.parts.iter().filter(|part| matches!(part, Part::ToolResult(r) if r.is_error)).count();
+            if failed == 0 {
+                return None;
+            }
+            Role::Failed(failed)
+        }
         _ => return None,
     };
-    let parts: Vec<(usize, String)> = message
-        .parts
-        .iter()
-        .enumerate()
-        .filter_map(|(at, part)| if let Part::Text(text) = part { Some((at, text.clone())) } else { None })
-        .collect();
-    let at = if message.created_at > 0 { message.created_at * 1000 } else { 0 };
-    let mut line = Line { id: message.id.clone(), you, parts, quote: None, at, pending: false };
-    if you {
-        let text = line.text();
-        if text.is_empty() || workflow_turn(&text) {
-            return None;
+    let mut parts = Vec::new();
+    let mut finish = String::new();
+    for (at, part) in message.parts.iter().enumerate() {
+        match part {
+            Part::Text(text) => parts.push((at, text.clone())),
+            Part::Finish(reason) => finish = reason.clone(),
+            _ => {}
         }
-        let (quote, body) = split_quote(&text);
-        line.quote = quote;
-        line.parts = vec![(0, body)];
+    }
+    let at = if message.created_at > 0 { message.created_at * 1000 } else { 0 };
+    let mut line = Line { id: message.id.clone(), role, parts, quote: None, at, pending: false, finish };
+    match role {
+        Role::You => {
+            let text = line.text();
+            if text.is_empty() || workflow_turn(&text) {
+                return None;
+            }
+            let (quote, body) = split_quote(&text);
+            line.quote = quote;
+            line.parts = vec![(0, body)];
+        }
+        Role::Notice(_) => {
+            line.role = Role::Notice(updates(&line.text()));
+            line.parts.clear();
+        }
+        Role::Compaction | Role::Failed(_) => line.parts.clear(),
+        Role::Chief => {}
     }
     Some(line)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Entry<'a> {
+    Line(&'a Line),
+    Wakes { key: String, last: String, turns: usize, updates: usize, failed: usize },
+    WakeEnded { key: String, last: String, finish: String },
+}
+
+impl Entry<'_> {
+    pub fn id(&self) -> &str {
+        match self {
+            Entry::Line(line) => &line.id,
+            Entry::Wakes { key, .. } | Entry::WakeEnded { key, .. } => key,
+        }
+    }
+
+    pub fn last(&self) -> &str {
+        match self {
+            Entry::Line(line) => &line.id,
+            Entry::Wakes { last, .. } | Entry::WakeEnded { last, .. } => last,
+        }
+    }
+
+    pub fn whole(&self) -> bool {
+        match self {
+            Entry::Line(line) => line.you() || !line.finish.is_empty(),
+            _ => true,
+        }
+    }
+}
+
+/// How many entries the conversation draws; older ones are in the TUI.
+pub const SHOWN: usize = 40;
+
+pub fn entries(lines: &VecDeque<Line>, cut: Option<usize>) -> Vec<Entry<'_>> {
+    let mut turns: Vec<(usize, Vec<&Line>)> = Vec::new();
+    let mut running = false;
+    for (at, line) in lines.iter().enumerate() {
+        let starts = match line.role {
+            Role::You => true,
+            Role::Notice(_) => !running,
+            _ => false,
+        };
+        if starts || turns.is_empty() {
+            turns.push((at, Vec::new()));
+        }
+        match line.role {
+            Role::You | Role::Notice(_) => running = true,
+            Role::Chief => running = line.finish == "tool_use",
+            Role::Compaction | Role::Failed(_) => {}
+        }
+        if let Some((_, turn)) = turns.last_mut() {
+            turn.push(line);
+        }
+    }
+    let mut out: Vec<Entry> = Vec::new();
+    let mut fold_from = 0;
+    for (start, turn) in turns {
+        let newest = turn.last().map(|line| line.id.clone()).unwrap_or_default();
+        if let Some((updates, failed)) = silent_wake(&turn) {
+            let crosses = cut.is_some_and(|cut| fold_from < cut && start >= cut);
+            if let Some(Entry::Wakes { turns, updates: total, failed: failures, last, .. }) = out.last_mut()
+                && !crosses
+            {
+                *turns += 1;
+                *total += updates;
+                *failures += failed;
+                *last = newest;
+            } else {
+                fold_from = start;
+                out.push(Entry::Wakes { key: turn[0].id.clone(), last: newest, turns: 1, updates, failed });
+            }
+            continue;
+        }
+        let shown: Vec<&Line> = turn.iter().copied().filter(|line| line.you() || line.reply()).collect();
+        if shown.is_empty()
+            && let Some(finish) = ended_wake(&turn)
+        {
+            out.push(Entry::WakeEnded { key: turn[0].id.clone(), last: newest, finish });
+            continue;
+        }
+        out.extend(shown.into_iter().map(Entry::Line));
+    }
+    out
+}
+
+fn ended_wake(turn: &[&Line]) -> Option<String> {
+    let Role::Notice(_) = turn.first()?.role else { return None };
+    let last = turn.iter().rev().find(|line| matches!(line.role, Role::Chief | Role::Compaction))?;
+    if last.role == Role::Compaction {
+        return Some("compacted".to_string());
+    }
+    (!last.finish.is_empty() && last.finish != "tool_use").then(|| last.finish.clone())
+}
+
+fn silent_wake(turn: &[&Line]) -> Option<(usize, usize)> {
+    let Role::Notice(_) = turn.first()?.role else { return None };
+    let last = turn.iter().rev().find(|line| !matches!(line.role, Role::Failed(_)))?;
+    if last.role != Role::Chief || last.finish != "end_turn" {
+        return None;
+    }
+    let (mut updates, mut failed) = (0, 0);
+    for line in turn {
+        match line.role {
+            Role::Notice(n) => updates += n,
+            Role::Failed(n) => failed += n,
+            Role::Chief if line.text().is_empty() => {}
+            _ => return None,
+        }
+    }
+    Some((updates, failed))
 }
 
 /// What the chief's session stream says, decoded on its thread.
@@ -109,7 +269,7 @@ pub enum ChiefNews {
         again: bool,
     },
     Line(Line),
-    /// A message of the chief's the pane doesn't show: its ID still says which branch is held.
+    /// A message of the chief's the conversation doesn't keep: its ID still says which branch is held.
     Hidden(String),
     /// The chief session's leaf moved (`session.updated`, or a snapshot's session).
     Leaf(String),
@@ -191,6 +351,8 @@ pub struct Chat {
     pub queued: Vec<Queued>,
     /// The chief session's leaf, as the stream last said.
     pub leaf: Option<String>,
+    /// A snapshot of the chief's scope has arrived, so a missing leaf means no history.
+    pub snapshot: bool,
     /// Every message ID seen on the held branch, shown or not, newest last.
     known: VecDeque<String>,
     next_local: u64,
@@ -203,7 +365,7 @@ impl Chat {
 
     /// The chief's reply is arriving: the newest line is its and has text.
     pub fn streaming(&self) -> bool {
-        self.lines.back().is_some_and(|line| !line.you && !line.text().is_empty())
+        self.lines.back().is_some_and(Line::reply)
     }
 
     /// The `.think` dots show while the chief works and nothing streams.
@@ -218,7 +380,7 @@ impl Chat {
             .lines
             .drain(..)
             .filter(|held| {
-                if held.pending { !list.iter().any(|l| l.you && l.text() == held.text()) } else { !list.iter().any(|l| l.id == held.id) }
+                if held.pending { !list.iter().any(|l| l.you() && l.text() == held.text()) } else { !list.iter().any(|l| l.id == held.id) }
             })
             .collect();
         self.lines = list.into_iter().collect();
@@ -247,7 +409,9 @@ impl Chat {
     pub fn push_pending(&mut self, text: &str, quote: Option<String>, at: i64) -> String {
         self.next_local += 1;
         let id = format!("local-{}", self.next_local);
-        self.lines.push_back(Line { id: id.clone(), you: true, parts: vec![(0, text.to_string())], quote, at, pending: true });
+        let line =
+            Line { id: id.clone(), role: Role::You, parts: vec![(0, text.to_string())], quote, at, pending: true, finish: String::new() };
+        self.lines.push_back(line);
         self.trim();
         id
     }
@@ -264,14 +428,18 @@ impl Chat {
     }
 
     fn put(&mut self, line: Line) {
-        if !line.pending {
-            self.know(&line.id);
-        }
         if let Some(held) = self.lines.iter_mut().find(|held| held.id == line.id) {
             *held = line;
             return;
         }
-        if line.you
+        let dropped = line.role == Role::Chief && line.text().is_empty() && self.known.iter().any(|held| *held == line.id);
+        if !line.pending {
+            self.know(&line.id);
+        }
+        if dropped {
+            return;
+        }
+        if line.you()
             && let Some(at) = self.lines.iter().position(|held| held.pending && held.text() == line.text())
         {
             self.lines.remove(at);
@@ -279,27 +447,37 @@ impl Chat {
         self.lines.push_back(line);
     }
 
-    /// Keeps the last [`MAX_LINES`] lines with text; an empty reply (a step that only ran tools)
-    /// stays only while it is the newest, as streamed text may still land in it.
+    /// Keeps the last [`MAX_LINES`] prompts and replies, with the notices and steps between
+    /// them, and never more than [`MAX_HELD`] lines in all, so a chief that mostly wakes can't
+    /// grow the window without bound. An empty chief step stays only while no other step
+    /// follows it: streamed text may still land in it, and the last step's finish says how its
+    /// run ended.
     fn trim(&mut self) {
-        let last = self.lines.len().saturating_sub(1);
-        let mut at = 0;
-        self.lines.retain(|line| {
-            let keep = line.you || at == last || !line.text().is_empty();
-            at += 1;
-            keep
-        });
-        while self.lines.len() > MAX_LINES {
-            self.lines.pop_front();
+        let mut keep = Vec::with_capacity(self.lines.len());
+        for (at, line) in self.lines.iter().enumerate() {
+            let next_is_step = self.lines.get(at + 1).is_some_and(|next| next.role == Role::Chief);
+            keep.push(!(line.role == Role::Chief && line.text().is_empty() && next_is_step));
+        }
+        let mut flags = keep.into_iter();
+        self.lines.retain(|_| flags.next().unwrap_or(true));
+        let drawn = |line: &Line| line.you() || line.reply();
+        let mut count = self.lines.iter().filter(|line| drawn(line)).count();
+        while count > MAX_LINES || self.lines.len() > MAX_HELD {
+            match self.lines.pop_front() {
+                Some(gone) if drawn(&gone) => count -= 1,
+                Some(_) => {}
+                None => break,
+            }
         }
     }
 
-    /// Applies news; returns whether the pane shows something new, the lead calls that arrived
+    /// Applies news; returns whether the conversation shows something new, the lead calls that arrived
     /// (for steer receipts), and whether the messages need reading again.
     pub fn apply(&mut self, news: ChiefNews) -> (bool, Vec<SubagentCall>, bool) {
         match news {
             ChiefNews::Snapshot { calls, busy, queue, leaf, again } => {
-                let mut changed = false;
+                let mut changed = !self.snapshot;
+                self.snapshot = true;
                 if leaf.is_some() {
                     self.leaf = leaf;
                 }
@@ -345,7 +523,7 @@ impl Chat {
     /// holds. Anything else (reasoning, a tool call's input, a part not yet seen) waits for the
     /// message's next update, which the server sends when parts are added.
     fn append(&mut self, append: PartAppend) -> bool {
-        let Some(line) = self.lines.iter_mut().find(|line| line.id == append.message_id && !line.you) else { return false };
+        let Some(line) = self.lines.iter_mut().find(|line| line.id == append.message_id && line.role == Role::Chief) else { return false };
         match line.parts.iter_mut().find(|(at, _)| *at == append.part) {
             Some((_, text)) if text.len() == append.offset => {
                 text.push_str(&append.text);
@@ -397,13 +575,20 @@ mod tests {
     #[test]
     fn only_brodies_prompts_and_the_chiefs_replies_show() {
         let chat = sample();
-        let shape: Vec<(bool, String)> =
-            chat.lines.iter().map(|l| (l.you, l.text().lines().next().unwrap_or_default().to_string())).collect();
+        let shape: Vec<(bool, String)> = entries(&chat.lines, None)
+            .into_iter()
+            .map(|e| match e {
+                Entry::Line(l) => (l.you(), l.text().lines().next().unwrap_or_default().to_string()),
+                Entry::Wakes { turns, updates, .. } => (false, format!("{turns} wakes, {updates} updates")),
+                Entry::WakeEnded { finish, .. } => (false, format!("wake {finish}")),
+            })
+            .collect();
         assert_eq!(
             shape,
             [
                 (true, "Which of today's leads can wait until after lunch?".to_string()),
                 (false, "Go in order of how much each one blocks:".to_string()),
+                (false, "2 wakes, 3 updates".to_string()),
                 (true, "Show me the retry config you'd use.".to_string()),
                 (false, "Something like this:".to_string()),
                 (true, "Start a lead to map gate owners from CODEOWNERS.".to_string()),
@@ -413,10 +598,15 @@ mod tests {
     }
 
     #[test]
-    fn the_worker_drops_notices_injections_tools_and_other_sessions() {
+    fn the_worker_keeps_notices_and_drops_injections_tools_and_other_sessions() {
         let mut snapshots = 0;
         let notice = json!({"id": "n", "role": "user", "session_id": "c", "message_type": "job_event", "parts": [{"type": "text", "data": {"text": "lead asked"}}]});
-        assert_eq!(chief_news("c", event("message.created", notice), &mut snapshots), Some(ChiefNews::Hidden("n".into())));
+        let Some(ChiefNews::Line(notice)) = chief_news("c", event("message.created", notice), &mut snapshots) else {
+            panic!("a notice is kept")
+        };
+        assert_eq!((notice.role, notice.text()), (Role::Notice(0), String::new()), "kept for where a wake starts, never drawn");
+        let injected = json!({"id": "i", "role": "user", "session_id": "c", "message_type": "subagent_injection", "parts": [{"type": "text", "data": {"text": "x"}}]});
+        assert_eq!(chief_news("c", event("message.created", injected), &mut snapshots), Some(ChiefNews::Hidden("i".into())));
         let other = json!({"id": "o", "role": "user", "session_id": "lead", "message_type": "message", "parts": [{"type": "text", "data": {"text": "hi"}}]});
         assert_eq!(chief_news("c", event("message.created", other), &mut snapshots), None);
         let tool = json!({"id": "t", "role": "tool", "session_id": "c", "parts": [{"type": "tool_result", "data": {"tool_call_id": "x", "content": "ok"}}]});
@@ -428,7 +618,15 @@ mod tests {
     #[test]
     fn streamed_text_lands_by_offset() {
         let mut chat = Chat::new("c");
-        let reply = Line { id: "r".into(), you: false, parts: vec![(1, String::new())], quote: None, at: 0, pending: false };
+        let reply = Line {
+            id: "r".into(),
+            role: Role::Chief,
+            parts: vec![(1, String::new())],
+            quote: None,
+            at: 0,
+            pending: false,
+            finish: String::new(),
+        };
         chat.apply(ChiefNews::Line(reply));
         assert!(!chat.streaming());
         let append =
@@ -475,13 +673,29 @@ mod tests {
     fn a_listed_prompt_drops_its_pending_copy_and_empty_steps_dont_count() {
         let mut chat = Chat::new("c");
         chat.push_pending("hello", None, 1);
-        let listed = Line { id: "m1".into(), you: true, parts: vec![(0, "hello".into())], quote: None, at: 2, pending: false };
+        let listed = Line {
+            id: "m1".into(),
+            role: Role::You,
+            parts: vec![(0, "hello".into())],
+            quote: None,
+            at: 2,
+            pending: false,
+            finish: String::new(),
+        };
         chat.set_lines(vec![listed], vec!["m1".into()]);
         assert_eq!(chat.lines.len(), 1);
         assert!(!chat.lines[0].pending);
         assert!(chat.holds("m1"));
 
-        let step = |n: usize| Line { id: format!("s{n}"), you: false, parts: vec![], quote: None, at: n as i64, pending: false };
+        let step = |n: usize| Line {
+            id: format!("s{n}"),
+            role: Role::Chief,
+            parts: vec![],
+            quote: None,
+            at: n as i64,
+            pending: false,
+            finish: String::new(),
+        };
         chat.apply(ChiefNews::Line(step(1)));
         chat.apply(ChiefNews::Line(step(2)));
         assert_eq!(chat.lines.iter().filter(|l| l.text().is_empty()).count(), 1, "only the newest empty step stays");
@@ -493,8 +707,15 @@ mod tests {
     fn a_pending_prompt_is_replaced_by_its_message_and_a_queued_one_leaves_with_the_queue() {
         let mut chat = Chat::new("c");
         let id = chat.push_pending("Look at the flaky gate", None, 5);
-        let server =
-            Line { id: "m1".into(), you: true, parts: vec![(0, "Look at the flaky gate".into())], quote: None, at: 6, pending: false };
+        let server = Line {
+            id: "m1".into(),
+            role: Role::You,
+            parts: vec![(0, "Look at the flaky gate".into())],
+            quote: None,
+            at: 6,
+            pending: false,
+            finish: String::new(),
+        };
         chat.apply(ChiefNews::Line(server));
         assert_eq!(chat.lines.len(), 1);
         assert!(!chat.lines[0].pending);
@@ -534,14 +755,125 @@ mod tests {
         for n in 0..(MAX_LINES + 20) {
             chat.apply(ChiefNews::Line(Line {
                 id: format!("m{n}"),
-                you: n % 2 == 0,
+                role: if n % 2 == 0 { Role::You } else { Role::Chief },
                 parts: vec![(0, format!("line {n}"))],
                 quote: None,
                 at: n as i64,
                 pending: false,
+                finish: String::new(),
             }));
         }
         assert_eq!(chat.lines.len(), MAX_LINES);
         assert_eq!(chat.lines.back().unwrap().text(), format!("line {}", MAX_LINES + 19));
+    }
+
+    fn step(id: &str, role: Role, text: &str, finish: &str) -> Line {
+        Line { id: id.into(), role, parts: vec![(0, text.into())], quote: None, at: 0, pending: false, finish: finish.into() }
+    }
+
+    fn shape(chat: &Chat) -> Vec<String> {
+        entries(&chat.lines, None)
+            .into_iter()
+            .map(|e| match e {
+                Entry::Line(l) => l.text(),
+                Entry::Wakes { turns, updates, failed, .. } => {
+                    format!("{turns}w{updates}{}", if failed > 0 { format!("f{failed}") } else { String::new() })
+                }
+                Entry::WakeEnded { finish, .. } => format!("!{finish}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn wakes_that_wrote_nothing_fold_and_neighbours_merge() {
+        let mut chat = Chat::new("c");
+        for line in [
+            step("u1", Role::You, "go", ""),
+            step("r1", Role::Chief, "Started it.", "end_turn"),
+            step("n1", Role::Notice(2), "", ""),
+            step("s1", Role::Chief, "", "tool_use"),
+            step("n2", Role::Notice(1), "", ""),
+            step("s2", Role::Chief, "", "end_turn"),
+            step("n3", Role::Notice(1), "", ""),
+            step("s3", Role::Chief, "", "end_turn"),
+        ] {
+            chat.apply(ChiefNews::Line(line));
+        }
+        assert_eq!(shape(&chat), ["go", "Started it.", "2w4"], "a notice mid-run joins its turn; two silent wakes make one line");
+        let Entry::Wakes { key, .. } = &entries(&chat.lines, None)[2] else { panic!() };
+        assert_eq!(key, "n1");
+
+        chat.apply(ChiefNews::Line(step("n4", Role::Notice(1), "", "")));
+        chat.apply(ChiefNews::Line(step("s4", Role::Chief, "Main's CI is red.", "end_turn")));
+        chat.apply(ChiefNews::Line(step("n5", Role::Notice(1), "", "")));
+        chat.apply(ChiefNews::Line(step("s5", Role::Chief, "", "")));
+        assert_eq!(shape(&chat), ["go", "Started it.", "2w4", "Main's CI is red."], "a wake with text shows it; a running one nothing");
+        chat.apply(ChiefNews::Line(step("s5", Role::Chief, "", "error")));
+        assert_eq!(shape(&chat).last().map(String::as_str), Some("!error"), "a failed wake shows, unfolded");
+        chat.apply(ChiefNews::Line(step("n6", Role::Notice(1), "", "")));
+        chat.apply(ChiefNews::Line(step("k6", Role::Compaction, "", "")));
+        chat.apply(ChiefNews::Line(step("s6", Role::Chief, "", "end_turn")));
+        assert_eq!(shape(&chat).last().map(String::as_str), Some("!end_turn"), "so does a compacted one");
+        chat.apply(ChiefNews::Line(step("n7", Role::Notice(3), "", "")));
+        chat.apply(ChiefNews::Line(step("s7", Role::Chief, "", "end_turn")));
+        chat.apply(ChiefNews::Line(step("n8", Role::Notice(1), "", "")));
+        chat.apply(ChiefNews::Line(step("s8", Role::Chief, "", "canceled")));
+        chat.apply(ChiefNews::Line(step("n9", Role::Notice(1), "", "")));
+        chat.apply(ChiefNews::Line(step("s9", Role::Chief, "", "end_turn")));
+        let tail: Vec<String> = shape(&chat).into_iter().rev().take(3).collect();
+        assert_eq!(tail, ["1w1", "!canceled", "1w3"], "a cancelled wake between two silent ones keeps them apart");
+    }
+
+    #[test]
+    fn a_dropped_empty_step_stays_dropped() {
+        let mut chat = Chat::new("c");
+        chat.apply(ChiefNews::Line(step("n1", Role::Notice(1), "", "")));
+        chat.apply(ChiefNews::Line(step("s1", Role::Chief, "", "")));
+        chat.apply(ChiefNews::Line(step("s2", Role::Chief, "", "end_turn")));
+        chat.apply(ChiefNews::Line(step("s1", Role::Chief, "", "tool_use")));
+        assert_eq!(chat.lines.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["n1", "s2"]);
+        assert_eq!(shape(&chat), ["1w1"]);
+    }
+
+    #[test]
+    fn a_notice_counts_its_updates_as_the_tui_does() {
+        let notice = "<system_reminder>\nLead updates\n- @a finished\n  - nested detail\n- You answered q3\n- @b asked\nNo message from the user started this turn: - not one\n</system_reminder>";
+        assert_eq!(updates(notice), 2);
+        let message: Message = serde_json::from_value(json!({"id": "s", "role": "assistant", "session_id": "c",
+            "parts": [{"type": "finish", "data": {"reason": "end_turn", "time": 5}}]}))
+        .unwrap();
+        assert_eq!(line(&message).unwrap().finish, "end_turn");
+    }
+
+    #[test]
+    fn a_silent_wake_whose_tools_failed_says_so_and_the_cap_counts_only_what_draws() {
+        let mut chat = Chat::new("c");
+        chat.apply(ChiefNews::Line(step("n1", Role::Notice(1), "", "")));
+        chat.apply(ChiefNews::Line(step("s1", Role::Chief, "", "tool_use")));
+        let failed: Message = serde_json::from_value(json!({"id": "t1", "role": "tool", "session_id": "c",
+            "parts": [{"type": "tool_result", "data": {"tool_call_id": "x", "content": "boom", "is_error": true}}]}))
+        .unwrap();
+        chat.apply(ChiefNews::Line(line(&failed).unwrap()));
+        chat.apply(ChiefNews::Line(step("s2", Role::Chief, "", "end_turn")));
+        assert_eq!(shape(&chat), ["1w1f1"]);
+        let ok: Message = serde_json::from_value(json!({"id": "t2", "role": "tool", "session_id": "c",
+            "parts": [{"type": "tool_result", "data": {"tool_call_id": "y", "content": "fine"}}]}))
+        .unwrap();
+        assert!(line(&ok).is_none(), "results that worked aren't kept");
+
+        let mut chat = Chat::new("c");
+        chat.apply(ChiefNews::Line(step("u", Role::You, "hello", "")));
+        let wake = |chat: &mut Chat, n: usize| {
+            chat.apply(ChiefNews::Line(step(&format!("w{n}"), Role::Notice(1), "", "")));
+            chat.apply(ChiefNews::Line(step(&format!("e{n}"), Role::Chief, "", "end_turn")));
+        };
+        for n in 0..MAX_LINES {
+            wake(&mut chat, n);
+        }
+        assert!(chat.lines.front().is_some_and(|l| l.id == "u"), "wakes don't count against the prompts and replies kept");
+        for n in MAX_LINES..MAX_HELD {
+            wake(&mut chat, n);
+        }
+        assert_eq!(chat.lines.len(), MAX_HELD, "but all lines are capped");
     }
 }

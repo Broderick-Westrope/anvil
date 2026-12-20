@@ -199,12 +199,12 @@ impl State {
         Command::ALL
             .into_iter()
             .filter(|command| match command {
-                Command::Discuss => self.selected.is_some(),
+                Command::Discuss | Command::ToggleChief => self.selected.is_some(),
                 Command::OpenPr => change.is_some_and(|c| c.pr.as_ref().is_some_and(|pr| !pr.url.is_empty())),
                 Command::Revu => change.is_some_and(|c| !c.worktree.is_empty()),
                 Command::Cost => model::cost_today(&self.model).is_some(),
                 Command::Undo => self.actions.held_toast().is_some(),
-                Command::Home | Command::NextNeeding | Command::ToggleChief | Command::Keys => true,
+                Command::Home | Command::NextNeeding | Command::Keys => true,
             })
             .collect()
     }
@@ -389,7 +389,7 @@ impl State {
             }
             Pick::Jump(target) => {
                 self.close_palette();
-                self.select(Some(target));
+                self.open_row(target);
                 tx.blur();
             }
             Pick::Run(command) => {
@@ -500,7 +500,7 @@ mod tests {
         let retry = picks(&s, "retry");
         assert_eq!(retry[0], Pick::Jump(Target::Question(41)), "a lead that needs you jumps to its question");
         assert!(retry.iter().all(|p| matches!(p, Pick::Jump(_))), "no command matches");
-        assert!(picks(&s, "chief").contains(&Pick::Run(Command::ToggleChief)));
+        assert!(!picks(&s, "chief").contains(&Pick::Run(Command::ToggleChief)), "home is the chief: nothing to show or hide");
         let next = s.palette_entries("next");
         let last = next.last().unwrap();
         assert_eq!((last.title.as_str(), last.hint.as_str()), ("Next that needs you", "n"));

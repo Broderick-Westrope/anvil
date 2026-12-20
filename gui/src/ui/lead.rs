@@ -310,14 +310,14 @@ fn receipt_row(text_: &str, state: ReceiptState, p: &Palette) -> El {
 /// A lead the chief closed itself, opened from home, read-only (the mock's `viewDone` on a
 /// closed lead): its brief, cost and what it reported. The server drops a closed lead's
 /// changes, so none show.
-pub fn closed(lead: &Lead, p: &Palette) -> El {
+pub fn closed(s: &State, lead: &Lead, p: &Palette) -> El {
     let word = if lead.closed_by == "chief" { "Closed by the chief" } else { "Closed" };
     let mut out = col().key("focus-closed").w_full().child(kind_line(&theme::DONE, word, 0.0, p)).child(title(model::label(lead), p));
     if shows_cost(lead.cost) {
         out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
     }
     if !lead.result.trim().is_empty() {
-        out = out.child(col().key("closed-result").w_full().pt(24.0).child(super::sheet::markdown(lead.result.trim(), 17.0, 28.0, p)));
+        out = out.child(col().key("closed-result").w_full().pt(24.0).child(super::sheet::markdown(s, lead.result.trim(), 17.0, 28.0, p)));
     }
     out
 }
