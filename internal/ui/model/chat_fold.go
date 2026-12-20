@@ -58,10 +58,6 @@ func newTurnFolds() turnFolds {
 	}
 }
 
-// ExpandActions reports whether the chat shows every turn expanded, with
-// nothing folded.
-func (m *Chat) ExpandActions() bool { return m.expandActions }
-
 // SetExpandActions turns folding off (true) or on and re-lays the chat out
 // at once. Turning folding on folds every turn, even rows on screen,
 // since the reader asked for it.
@@ -222,6 +218,7 @@ func (m *Chat) setVisible(visible []list.Item, toggled *chat.TurnSummaryItem) {
 	}
 	sel, _ := m.mapItem(old, selIdx, index)
 	m.list.SetSelected(sel)
+	m.remapMouse(old, index)
 	switch {
 	case m.follow:
 		m.list.ScrollToBottom()
@@ -234,6 +231,21 @@ func (m *Chat) setVisible(visible []list.Item, toggled *chat.TurnSummaryItem) {
 		}
 		m.list.SetScrollPosition(max(top, 0), topLine)
 	}
+}
+
+// remapMouse moves a mouse selection's ends to their items' new indices,
+// and drops the selection when either end is no longer shown.
+func (m *Chat) remapMouse(old []list.Item, index map[list.Item]int) {
+	if m.mouseDownItem < 0 {
+		return
+	}
+	down, downShown := m.mapItem(old, m.mouseDownItem, index)
+	drag, dragShown := m.mapItem(old, m.mouseDragItem, index)
+	if !downShown || !dragShown {
+		m.ClearMouse()
+		return
+	}
+	m.mouseDownItem, m.mouseDragItem = down, drag
 }
 
 // listShows reports whether the list already holds exactly visible.
@@ -329,6 +341,21 @@ func (m *Chat) listIndex(idx int) int {
 		m.applyFold(nil, false)
 	}
 	return m.indexInList(item)
+}
+
+// listIndexOfID is the list index showing the item with id, a summary
+// line's included, opening a folded item's turn first, or -1.
+func (m *Chat) listIndexOfID(id string) int {
+	if key, ok := chat.TurnKeyOfSummaryID(id); ok {
+		if s := m.fold.summaries[key]; s != nil {
+			return m.indexInList(s)
+		}
+		return -1
+	}
+	if i, ok := m.idInxMap[id]; ok {
+		return m.listIndex(i)
+	}
+	return -1
 }
 
 // indexInList is item's index in the list, or -1.

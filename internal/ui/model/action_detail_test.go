@@ -105,8 +105,8 @@ func TestUIHostSetsExpandActionsOnEveryChat(t *testing.T) {
 
 	uiHost{u}.SetExpandActions(true)
 
-	require.True(t, u.chat.ExpandActions())
-	require.True(t, drill.ExpandActions())
+	require.True(t, u.chat.expandActions)
+	require.True(t, drill.expandActions)
 	u.focus = uiFocusMain
 	require.True(t, uiHost{u}.ChatFocused())
 	u.focus = uiFocusEditor

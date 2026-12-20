@@ -33,9 +33,15 @@ type branchReturnSnapshot struct {
 	originalViewport branchViewport
 }
 
+// branchViewport is where the chat's view was, by item ID so it survives
+// the chat being rebuilt: the selected item, and the top item with how many
+// of its lines were scrolled off. offset and selectedIndex are fallbacks
+// for when those items are gone.
 type branchViewport struct {
 	selectedID    string
 	selectedIndex int
+	topID         string
+	topLine       int
 	offset        int
 	follow        bool
 }
@@ -45,17 +51,25 @@ func (m *Chat) branchViewport() branchViewport {
 	if item, ok := m.SelectedItem().(chat.MessageItem); ok {
 		s.selectedID = item.ID()
 	}
+	top, line := m.list.ScrollPosition()
+	if item, ok := m.list.ItemAt(top).(chat.MessageItem); ok {
+		s.topID, s.topLine = item.ID(), line
+	}
 	return s
 }
 
 func (m *Chat) restoreBranchViewport(s branchViewport) {
-	if i, ok := m.idInxMap[s.selectedID]; ok {
-		m.SetSelected(i)
+	if i := m.listIndexOfID(s.selectedID); i >= 0 {
+		m.selectListIndex(i)
 	} else {
 		m.selectListIndex(s.selectedIndex)
 	}
-	m.list.ScrollToTop()
-	m.list.ScrollBy(s.offset)
+	if i := m.listIndexOfID(s.topID); i >= 0 {
+		m.list.SetScrollPosition(i, s.topLine)
+	} else {
+		m.list.ScrollToTop()
+		m.list.ScrollBy(s.offset)
+	}
 	m.follow = s.follow
 }
 
