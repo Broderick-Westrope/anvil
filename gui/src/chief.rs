@@ -277,7 +277,7 @@ impl State {
         let target = self.selected.as_ref()?;
         let handle = self.handle_of(target);
         let (kind, snippet) = match target {
-            Target::Question(id) => ("question".to_string(), first_line(&self.model.question(*id)?.body)),
+            Target::Question(id) => ("question".to_string(), crate::model::question_title(&self.model.question(*id)?.body).0),
             Target::Permission(id) => {
                 let p = self.model.permission(id)?;
                 ("permission".to_string(), if p.input.is_empty() { first_line(&p.description) } else { first_line(&p.input) })
@@ -296,7 +296,7 @@ impl State {
                 return Some(Attach {
                     handle,
                     kind: "chief handled".into(),
-                    snippet: format!("{} → {}", first_line(&q.body), handled_answer(q)),
+                    snippet: format!("{} → {}", crate::model::question_title(&q.body).0, handled_answer(q)),
                 });
             }
         };
@@ -372,7 +372,7 @@ impl State {
                         Target::Handled(q.question_id),
                         Kind::Handled,
                         format!("@{}", q.handle.trim_start_matches('@')),
-                        first_line(&q.body),
+                        crate::model::question_title(&q.body).0,
                         q.resolved_at,
                     );
                     item.status = handled_answer(q);

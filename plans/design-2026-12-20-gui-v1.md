@@ -69,6 +69,16 @@ GUI, as the mock: nothing is selected on launch and the focus pane is home, "Sin
 
 GUI: a done lead's sheet becomes the mock's review card: one row per change with PR state as icon and word (open, draft, merged, closed, local, `↑N` unpushed), checks, and files with counts; Review in Revu (`D`, `vscode://broderick-westrope.revu/focus?path=<worktree>`), open the PR (`o`). Server gaps are found while building it.
 
+Built (20 Dec) as the mock's `viewDone`, `chgHtml` and `barDone`, with no server change: the lead's `result` as the report (Markdown through `rune-kit`, Mermaid through its `mermaid` feature), one group per change (open for one, shut for several; a click on a header opens or shuts and selects it), the dock's Request changes, Review in Revu and Accept and record, and the feedback box's Revu placeholder, since Revu's "Send Review to Anvil" exists. Differences from the mock, each with its reason:
+- Checks read "checks passing", "failing" or "running", not `3/4 checks`: the server sends one aggregate. Cheap to add if wanted: `gh pr view --json statusCheckRollup` already returns each check, so the server could count them.
+- No "uncommitted" mark per file: the server counts uncommitted files per change only. Also cheap: the `git status --porcelain` it already runs names them.
+- No gh stack layers, revisions, revision notes or the Revu comment block: the server has no stack grouping or revision count, and Revu's comments go to the lead, not to the GUI.
+- The selected change's Revu button is tinted while there are several: the mock marks the selected change nowhere, so `D` and `o` would act on an invisible choice. The PR link and Revu button also select their change.
+- Opening Revu first opens the worktree in VS Code (`open -b com.microsoft.VSCode -- <worktree>`), waits 1.5s for its window, then opens the link, on a thread, as `revu open` does with `code`: Revu's URI handler drops a link unless a window already holds that folder, `open` returns before the window exists, and Rune's `open_url` takes only `http:`, `https:` and `mailto:` links. It works on macOS only; elsewhere it says so. The PR opens through `open_url_then`, and only over `https`.
+- The diagram has no Rendered/Mermaid source switch or caption, code blocks no language and copy header, and code isn't coloured: `rune-kit` draws neither header, and its `syntax` feature stays off.
+- A `gh` error shows as a muted line under its change, not in error colour: it says why the PR is unknown, not that anything failed.
+- The queue's PR glyphs keep their colour on hover and say their state and number as a tooltip, as the mock's `.gh` and `rowGlyph` do.
+
 ## Checks
 
 Each slice: model tests for every derived view and action, headless runtime tests that click and type through the dock, `--snap` scenes for each new state checked by eye, a `--tree` check, Go tests for each server change, the mutation check, a review pass, a hand test against a sandbox host (`ANVIL_GLOBAL_DATA`), then CI green and a squash merge.

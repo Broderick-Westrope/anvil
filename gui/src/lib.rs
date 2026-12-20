@@ -16,6 +16,7 @@ pub mod home;
 pub mod leads;
 pub mod live;
 pub mod model;
+pub mod review;
 pub mod theme;
 pub mod transcript;
 pub mod ui;

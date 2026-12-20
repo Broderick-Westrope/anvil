@@ -127,10 +127,7 @@ fn lead_label(s: &State, session_id: &str) -> Option<String> {
 }
 
 fn question_view(s: &State, q: &Question, p: &Palette) -> El {
-    let (head, rest) = match q.body.split_once("\n\n") {
-        Some((head, rest)) => (head.trim().to_string(), rest.trim().to_string()),
-        None => (q.body.trim().to_string(), String::new()),
-    };
+    let (head, rest) = model::question_title(&q.body);
     let mut out = col().key("focus-question").w_full().child(kind_line(&theme::HELP, "Question", 0.0, p)).child(title(head, p));
     if let Some(label) = lead_label(s, &q.lead_id) {
         out = out.child(subtitle(label, p));
@@ -161,8 +158,11 @@ pub(super) fn markdown(source: &str, size: f32, line: f32, p: &Palette) -> El {
         .code_block_font(mono(12.5).lh(20.0))
         .body_font(serif(size, 400.0).lh(line))
         .paragraph_margin(0.0, 12.0)
-        .strong_weight(600.0);
-    Markdown::new(source).render(&style)
+        .strong_weight(600.0)
+        .diagram(p.page, p.line, p.ink3)
+        .diagram_surface(p.wash, p.wash, p.hover)
+        .diagram_font(sans(11.5, 500.0).lh(15.0));
+    Markdown::new(source).wrap_anywhere(true).render(&style)
 }
 
 fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {

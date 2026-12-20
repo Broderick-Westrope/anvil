@@ -127,6 +127,8 @@ pub struct State {
     pub handled_asked: Option<f64>,
     /// A question changed (or the fold opened) since the last read.
     pub handled_stale: bool,
+    /// Each done lead's selected change and the changes Brodie opened or shut, by lead.
+    pub reviews: BTreeMap<String, crate::review::Review>,
 }
 
 /// An item `c` attached to the composer: its handle, kind word and snippet.
@@ -187,6 +189,7 @@ impl State {
             handled: Vec::new(),
             handled_asked: None,
             handled_stale: false,
+            reviews: BTreeMap::new(),
         }
     }
 
@@ -231,6 +234,10 @@ impl State {
                 Update::Handled(result) => self.handled_arrived(result),
                 Update::Home(result) => self.home_arrived(result),
                 Update::Viewed { activity, ok } => self.viewed_arrived(activity, ok),
+                Update::NotOpened(why) => {
+                    self.actions.say(format!("Couldn't open Revu: {why}"), self.clock);
+                    true
+                }
                 Update::Stream(id, StreamMsg::Event(event)) if event.kind == "lead_question.changed" => {
                     self.handled_stale = true;
                     self.model.apply(Update::Stream(id, StreamMsg::Event(event)));
@@ -263,6 +270,7 @@ fn setup(s: &mut State, waker: Waker) {
 fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     s.clock = clock;
     let mut changed = s.drain();
+    s.prune_reviews();
     if s.data_dir.is_some() {
         let now = now_ms();
         changed |= now / 60_000 != s.now / 60_000;
@@ -435,6 +443,17 @@ pub fn spec() -> AppSpec<State> {
             ("working", |s| scene(s, Some(Target::Lead("lead-gate".into())))),
             ("stopped", |s| scene(s, Some(Target::Lead("lead-prune".into())))),
             ("done", |s| scene(s, Some(Target::Lead("lead-vera".into())))),
+            ("done-multi", |s| {
+                scene(s, None);
+                s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::two_changes())));
+                s.select(Some(Target::Lead("lead-sse".into())));
+                s.toggle_change("Users:brodie:wt:wtp-prune");
+            }),
+            ("done-mermaid", |s| {
+                scene(s, None);
+                s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::diagram_report())));
+                s.select(Some(Target::Lead("lead-vera".into())));
+            }),
             ("chief", |s| {
                 scene(s, Some(Target::Question(41)));
                 s.chief_open = true;
@@ -458,6 +477,11 @@ pub fn spec() -> AppSpec<State> {
             ("failed-steer", |s| {
                 scene(s, Some(Target::Lead("lead-decay".into())));
                 s.open_steer();
+            }),
+            ("question-long", |s| {
+                scene(s, None);
+                s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::long_question())));
+                s.select(Some(Target::Question(57)));
             }),
             ("question-edit", question_edit),
             ("permission-followup", permission_followup),
@@ -714,6 +738,9 @@ mod tests {
             ("failed", Target::Lead("lead-decay".into())),
             ("working", Target::Lead("lead-gate".into())),
             ("stopped", Target::Lead("lead-prune".into())),
+            ("done-multi", Target::Lead("lead-sse".into())),
+            ("done-mermaid", Target::Lead("lead-vera".into())),
+            ("question-long", Target::Question(57)),
             ("question-edit", Target::Question(41)),
             ("permission-followup", Target::Permission("perm-1".into())),
         ];
@@ -786,7 +813,7 @@ mod tests {
         assert!(rt.find("focus-lead").is_some());
         assert!(rt.find("dock-close").is_some());
         let texts = texts(&rt);
-        for want in ["Ready to review", "Cost $2.41", "#412 open", "+18", "\u{2212}1"] {
+        for want in ["Ready to review", "Cost $2.41", "PR #412", "Open", "checks passing", "+18", "\u{2212}1"] {
             assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
         }
     }
@@ -1311,5 +1338,80 @@ mod tests {
             rt.frame(dt);
             assert_lines_hold_their_text(&rt, "after a reply arrives");
         }
+    }
+
+    /// A 100-character token with no break in it: wider than the sheet's column in mono.
+    const TOKEN: &str = "unbrokentokenunbrokentokenunbrokentokenunbrokentokenunbrokentokenunbrokentokenunbrokentokenunbrokent";
+
+    /// Every text under `scope` holding the token wraps it: no visual line holds the whole token,
+    /// which would run past the column, and no text element runs past `edge`. Lines are found by
+    /// hit-testing each line's left edge for its first byte.
+    fn assert_token_wraps(rt: &rune::Runtime<State>, scope: &str, edge: &str) {
+        let elements = rt.elements();
+        let area = elements.iter().find(|e| e.key.as_deref() == Some(edge)).map(|e| e.rect).expect(edge);
+        let mut seen = false;
+        for e in elements.iter().filter(|e| e.text.is_some() && e.path.contains(scope)) {
+            assert!(e.rect[0] + e.rect[2] <= area[0] + area[2] + 0.5, "{:?} at {:?} runs past {edge} at {area:?}", e.text, e.rect);
+            let text = e.text.as_deref().unwrap_or_default();
+            let Some(at) = text.find(TOKEN) else { continue };
+            seen = true;
+            let line = e.text_style.as_ref().map_or(20.0, |style| style.line_height);
+            let mut starts: Vec<usize> = (0..)
+                .map(|n| e.rect[1] + line * (n as f32 + 0.5))
+                .take_while(|y| *y < e.rect[1] + e.rect[3])
+                .filter_map(|y| rt.text_offset_at(&e.path, e.rect[0] + 0.5, y))
+                .collect();
+            starts.dedup();
+            starts.push(text.len());
+            let whole = starts.windows(2).any(|pair| pair[0] <= at && at + TOKEN.len() <= pair[1]);
+            assert!(!whole, "under {scope}, one line holds the whole token: {text:?} (line starts {starts:?})");
+        }
+        assert!(seen, "the token shows under {scope}");
+    }
+
+    #[test]
+    fn a_long_unbroken_token_wraps_inside_the_chief_pane_the_report_and_a_question() {
+        use crate::chat::{ChiefNews, Line};
+        let mut rt = runtime(Some(Target::Question(41)));
+        rt.state.set_chief_open(true);
+        rt.frame(0.0);
+        let (tx, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        let reply = format!("- **Commit:** `{TOKEN}` (\"Add notes.md\")\n- Bare: {TOKEN}");
+        tx.send(Update::Chief {
+            chief: "chief-topics".into(),
+            news: ChiefNews::Line(Line {
+                id: "n1".into(),
+                you: false,
+                parts: vec![(0, reply.clone())],
+                quote: None,
+                at: fixture::NOW,
+                pending: false,
+            }),
+        })
+        .unwrap();
+        let lead = crate::api::Event {
+            kind: "lead.changed".into(),
+            key: "lead:lead-vera".into(),
+            data: json!({"session_id": "lead-vera", "chief_session_id": "chief-topics", "handle": "vera-lint", "display_state": "done",
+                "result": reply}),
+            ..Default::default()
+        };
+        tx.send(Update::Stream("chief".into(), crate::wire::StreamMsg::Event(lead))).unwrap();
+        let question = crate::api::Event {
+            kind: "lead_question.changed".into(),
+            key: "question:41".into(),
+            data: json!({"question_id": 41, "lead_id": "lead-retry", "chief_id": "chief-topics", "state": "open", "updated_at": i64::MAX,
+                "body": format!("Which commit? I made `{TOKEN}` and {TOKEN} on the branch.")}),
+            ..Default::default()
+        };
+        tx.send(Update::Stream("chief".into(), crate::wire::StreamMsg::Event(question))).unwrap();
+        rt.frame(0.1);
+        rt.frame(0.1);
+        assert_token_wraps(&rt, "chief-msgs", "chief-pane");
+        assert_token_wraps(&rt, "focus-message", "focus");
+        rt.click("row-lead-lead-vera");
+        rt.frame(0.1);
+        assert_token_wraps(&rt, "report", "focus");
     }
 }

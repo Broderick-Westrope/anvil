@@ -74,6 +74,42 @@ impl Outbox {
     }
 }
 
+/// How long the launch waits after opening the folder before the link: Revu's URI handler drops
+/// a link unless a window already holds the folder, and `open` returns before that window
+/// exists. `revu open` does the same two steps with `code`.
+pub const FOLDER_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// The commands that open `folder` in VS Code and then `url`, by absolute path, since a launched
+/// app's `PATH` holds only the system dirs. Refuses a folder that isn't an absolute path.
+pub fn launch_commands(folder: &str, url: &str) -> Result<[Vec<String>; 2], String> {
+    if !std::path::Path::new(folder).is_absolute() {
+        return Err(format!("{folder:?} isn't an absolute path"));
+    }
+    let open = |args: &[&str]| std::iter::once("/usr/bin/open").chain(args.iter().copied()).map(String::from).collect();
+    Ok([open(&["-b", "com.microsoft.VSCode", "--", folder]), open(&[url])])
+}
+
+#[cfg(target_os = "macos")]
+fn launch_now(folder: &str, url: &str) -> Result<(), String> {
+    let [open_folder, open_link] = launch_commands(folder, url)?;
+    let run = |argv: &[String]| -> Result<(), String> {
+        let out = std::process::Command::new(&argv[0]).args(&argv[1..]).output().map_err(|err| format!("{}: {err}", argv[0]))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        Err(stderr.lines().map(str::trim).find(|line| !line.is_empty()).map_or_else(|| format!("open {}", out.status), String::from))
+    };
+    run(&open_folder)?;
+    std::thread::sleep(FOLDER_WAIT);
+    run(&open_link)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn launch_now(_folder: &str, _url: &str) -> Result<(), String> {
+    Err("Review in Revu works on macOS only".into())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Phase {
     Held { due: f64 },
@@ -191,11 +227,22 @@ pub struct Actions {
     notice: Option<Toast>,
     /// Targets whose held send went out since the last `take_went_out`.
     went_out: Vec<Target>,
+    /// Links a capturing outbox took instead of handing to the system (`launch`).
+    launched: Vec<String>,
 }
 
 impl Actions {
     pub fn new(outbox: Outbox) -> Actions {
-        Actions { outbox, next_id: 1, pending: Vec::new(), sent: Vec::new(), reads: Vec::new(), notice: None, went_out: Vec::new() }
+        Actions {
+            outbox,
+            next_id: 1,
+            pending: Vec::new(),
+            sent: Vec::new(),
+            reads: Vec::new(),
+            notice: None,
+            went_out: Vec::new(),
+            launched: Vec::new(),
+        }
     }
 
     pub fn set_outbox(&mut self, outbox: Outbox) {
@@ -242,6 +289,32 @@ impl Actions {
             Read::Handled => self.outbox.run::<Vec<Question>>(call, |reply| Some(Update::Handled(reply))),
             Read::Home => self.outbox.run::<Vec<Lead>>(call, |reply| Some(Update::Home(reply))),
         };
+    }
+
+    /// Links a capturing outbox took, oldest first.
+    pub fn launched(&self) -> &[String] {
+        &self.launched
+    }
+
+    /// Opens `folder` in VS Code and then `url` on a thread of its own (`launch_commands`), for
+    /// links Rune's `open_url` refuses (`vscode:`). A failure comes back as `Update::NotOpened`;
+    /// false when no thread could start.
+    pub fn launch(&mut self, folder: &str, url: &str) -> bool {
+        let Outbox::Live { updates, waker } = &self.outbox else {
+            self.launched.push(url.to_string());
+            return true;
+        };
+        let (updates, waker, folder, url) = (updates.clone(), waker.clone(), folder.to_string(), url.to_string());
+        std::thread::Builder::new()
+            .name("anvil-gui-launch".into())
+            .spawn(move || {
+                if let Err(why) = launch_now(&folder, &url)
+                    && updates.send(Update::NotOpened(why)).is_ok()
+                {
+                    waker();
+                }
+            })
+            .is_ok()
     }
 
     /// The targets whose held send went out since the last call: Brodie acted on them.
@@ -433,6 +506,16 @@ mod tests {
             state: None,
         };
         actions.hold(hold, clock)
+    }
+
+    #[test]
+    fn launch_commands_open_the_folder_then_the_link() {
+        let [folder, link] = launch_commands("/Users/b/Application Support/wt", "vscode://x/focus?path=%2F").unwrap();
+        assert_eq!(folder, ["/usr/bin/open", "-b", "com.microsoft.VSCode", "--", "/Users/b/Application Support/wt"]);
+        assert_eq!(link, ["/usr/bin/open", "vscode://x/focus?path=%2F"]);
+        assert!(launch_commands("-a Calculator", "vscode://x").is_err(), "a leading dash is relative");
+        assert!(launch_commands("wt/vera", "vscode://x").is_err());
+        assert!(launch_commands("", "vscode://x").is_err());
     }
 
     #[test]

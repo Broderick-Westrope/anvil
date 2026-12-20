@@ -1,15 +1,14 @@
-//! A lead's sheet, after the mock's `viewError`, `viewRunning` and `viewDone`: a failed lead's
-//! failure, a running or stopped lead's specialists, trace and steer box with its receipts, and
-//! a done lead's changes with the feedback box.
+//! A lead's sheet, after the mock's `viewError` and `viewRunning`: a failed lead's failure, a
+//! running or stopped lead's specialists, trace and steer box with its receipts. A done lead's
+//! is `ui::review`.
 
 use rune::time::LocalTime;
 use rune::{Color, El, Icon, Key, KeyEvent, Span, TextEdit, Tx, col, el, icon, rich, row, text, text_input};
 
-use super::change_glyph;
 use super::sheet::{kind_line, kvline, section, shows_cost, subtitle, title};
-use crate::api::{Lead, LeadChange};
+use crate::api::Lead;
 use crate::app::{Mode, State};
-use crate::model::{self, ChangeLook};
+use crate::model;
 use crate::theme::{self, Palette, mono, sans, serif};
 use crate::transcript::{self, ReceiptState, SpecState, TRACE_LEN};
 
@@ -21,7 +20,7 @@ fn clock(ms: i64) -> String {
 pub fn view(s: &State, lead: &Lead, p: &Palette) -> El {
     match lead.display_state.as_str() {
         "error" => failed(s, lead, p),
-        "done" => done(s, lead, p),
+        "done" => super::review::done(s, lead, p),
         _ => running(s, lead, p),
     }
 }
@@ -203,7 +202,7 @@ fn trace(steps: &[transcript::Step], p: &Palette) -> El {
     list
 }
 
-fn box_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+pub(super) fn box_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key == Key::Escape {
         s.back(tx);
         return true;
@@ -308,37 +307,6 @@ fn receipt_row(text_: &str, state: ReceiptState, p: &Palette) -> El {
         }))
 }
 
-fn done(s: &State, lead: &Lead, p: &Palette) -> El {
-    let mut out =
-        col().key("focus-lead").w_full().child(kind_line(&theme::DONE, "Ready to review", 0.0, p)).child(title(model::label(lead), p));
-    if shows_cost(lead.cost) {
-        out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
-    }
-    if !lead.changes.is_empty() {
-        out = out.child(changes(&lead.changes, p));
-    }
-    if s.dock.mode == Mode::Feedback {
-        let who = format!("@{}", lead.handle.trim_start_matches('@'));
-        let field = text_input(&s.dock.steer, serif(16.5, 400.0).lh(25.6))
-            .key("feedback-field")
-            .label(format!("Feedback for {who}"))
-            .placeholder("What should change?", p.ink3)
-            .placeholder_font(serif(16.5, 400.0).lh(25.6).italic())
-            .color(p.ink)
-            .caret_color(p.ink)
-            .w_full()
-            .min_h(72.0)
-            .return_inserts_newline(true)
-            .on_edit(|s: &mut State| &mut s.dock.steer)
-            .on_submit(|s: &mut State, tx: &mut Tx| s.send_feedback(tx))
-            .on_input_key(box_keys);
-        out = out
-            .child(section(&format!("Feedback for {who}"), p))
-            .child(col().key("feedback").w_full().pt(16.0).px(20.0).pb(16.0).fill(p.wash).radius(12.0).child(field));
-    }
-    out
-}
-
 /// A lead the chief closed itself, opened from home, read-only (the mock's `viewDone` on a
 /// closed lead): its brief, cost and what it reported. The server drops a closed lead's
 /// changes, so none show.
@@ -352,76 +320,4 @@ pub fn closed(lead: &Lead, p: &Palette) -> El {
         out = out.child(col().key("closed-result").w_full().pt(24.0).child(super::sheet::markdown(lead.result.trim(), 17.0, 28.0, p)));
     }
     out
-}
-
-fn changes(changes: &[LeadChange], p: &Palette) -> El {
-    let added: i64 = changes.iter().flat_map(|c| &c.files).map(|f| f.added).sum();
-    let deleted: i64 = changes.iter().flat_map(|c| &c.files).map(|f| f.deleted).sum();
-    let name = if changes.len() > 1 { format!("Changes · {}", changes.len()) } else { "Change".to_string() };
-    let header = row()
-        .w_full()
-        .items_center()
-        .gap(10.0)
-        .pt(40.0)
-        .pb(12.0)
-        .child(text(name).font(sans(13.0, 600.0).lh(16.0)).color(p.ink2))
-        .child(el().grow(1.0))
-        .child(text(format!("+{added}")).font(sans(13.0, 500.0)).color(p.ok))
-        .child(text(format!("\u{2212}{deleted}")).font(sans(13.0, 500.0)).color(p.bad));
-    let mut out = col().key("changes").w_full().child(header);
-    for (index, change) in changes.iter().enumerate() {
-        out = out.child(change_card(change, index, p));
-    }
-    out
-}
-
-fn pr_state(change: &LeadChange) -> String {
-    match &change.pr {
-        Some(pr) if pr.state == "merged" => format!("#{} merged", pr.number),
-        Some(pr) if pr.state == "closed" => format!("#{} closed", pr.number),
-        Some(pr) if pr.draft => format!("#{} draft", pr.number),
-        Some(pr) => format!("#{} open", pr.number),
-        None if change.unpushed.is_some_and(|n| n > 0) || change.ahead.is_none() => "Local only".into(),
-        None => "Pushed, no PR".into(),
-    }
-}
-
-fn change_card(change: &LeadChange, index: usize, p: &Palette) -> El {
-    let (glyph, tint) = change_glyph(ChangeLook::of(std::slice::from_ref(change)), p);
-    let mut head = row()
-        .w_full()
-        .items_center()
-        .gap(8.0)
-        .child(icon(glyph, 16.0).color(tint))
-        .child(text(pr_state(change)).font(sans(14.5, 600.0)).color(p.ink));
-    if let Some(checks) = change.pr.as_ref().map(|pr| pr.checks.as_str()).filter(|c| !c.is_empty()) {
-        let look = match checks {
-            "success" => p.ok,
-            "failure" => p.bad,
-            _ => p.ink3,
-        };
-        head = head.child(el().grow(1.0)).child(text(format!("checks {checks}")).font(sans(13.0, 400.0)).color(look));
-    }
-    let mut card = col()
-        .key(format!("change-{index}"))
-        .w_full()
-        .py(10.0)
-        .gap(4.0)
-        .child(head)
-        .child(text(model::change_summary(change)).font(sans(13.0, 400.0)).color(p.ink3).wrap().pl(24.0));
-    if !change.pr_error.is_empty() {
-        card = card.child(text(format!("gh: {}", change.pr_error)).font(sans(12.0, 400.0)).color(p.bad).wrap().pl(24.0));
-    }
-    for file in &change.files {
-        card = card.child(
-            row()
-                .w_full()
-                .pl(24.0)
-                .gap(8.0)
-                .child(text(file.path.clone()).font(mono(12.5).lh(19.0)).color(p.ink2).truncate().grow(1.0).min_w(0.0))
-                .child(text(format!("+{}", file.added)).font(mono(12.5)).color(p.ok))
-                .child(text(format!("\u{2212}{}", file.deleted)).font(mono(12.5)).color(p.bad)),
-        );
-    }
-    card
 }

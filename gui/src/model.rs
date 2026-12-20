@@ -45,6 +45,8 @@ pub enum Update {
     Viewed { activity: (String, i64), ok: bool },
     /// Today's cost, from `usage.summary`.
     Usage(UsageSummary),
+    /// A link handed to the system didn't open, and why.
+    NotOpened(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -123,7 +125,8 @@ impl Model {
             | Update::Turned { .. }
             | Update::Handled(_)
             | Update::Home(_)
-            | Update::Viewed { .. } => {}
+            | Update::Viewed { .. }
+            | Update::NotOpened(_) => {}
             Update::Usage(summary) => self.usage = Some(summary),
         }
     }
@@ -461,6 +464,11 @@ pub enum ChangeLook {
 impl ChangeLook {
     pub fn of(changes: &[LeadChange]) -> ChangeLook {
         let [change] = changes else { return ChangeLook::Several };
+        ChangeLook::of_change(change)
+    }
+
+    /// One change's PR state: its PR's, or local without one.
+    pub fn of_change(change: &LeadChange) -> ChangeLook {
         match &change.pr {
             Some(pr) if pr.state == "merged" => ChangeLook::Merged,
             Some(pr) if pr.state == "closed" => ChangeLook::Closed,
@@ -532,8 +540,13 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
     let mut asks: Vec<(String, Item)> = Vec::new();
     for q in model.questions() {
         if (q.state == "open" || q.state == "proposed") && q.answer_sent_at == 0 {
-            let mut item =
-                Item::new(Target::Question(q.question_id), Kind::Question, question_handle(model, q), first_line(&q.body), q.created_at);
+            let mut item = Item::new(
+                Target::Question(q.question_id),
+                Kind::Question,
+                question_handle(model, q),
+                question_title(&q.body).0,
+                q.created_at,
+            );
             item.unseen = model.lead(&q.lead_id).is_some_and(|l| l.unseen);
             asks.push((q.lead_id.clone(), item));
         }
@@ -725,27 +738,65 @@ fn first_line(text: &str) -> String {
     text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().to_string()
 }
 
-/// A change in one line, as the mock's change meta reads: repo, branch against base, and what
-/// isn't pushed or committed.
-pub fn change_summary(change: &LeadChange) -> String {
-    let repo = change.repo.rsplit('/').find(|part| !part.is_empty()).unwrap_or(&change.repo);
-    let mut parts = vec![
-        repo.to_string(),
-        if change.base.is_empty() { change.branch.clone() } else { format!("{} against {}", change.branch, change.base) },
-    ];
-    if let Some(ahead) = change.ahead.filter(|n| *n > 0) {
-        parts.push(format!("{ahead} commit{}", if ahead == 1 { "" } else { "s" }));
+/// The most characters a question's title takes before it is cut at a word with an ellipsis.
+pub const TITLE_MAX: usize = 160;
+
+/// A question as its sheet shows it: a title, and the rest as Markdown. The title is the first
+/// line's question (up to its first `?`), else its first sentence, else the line, whichever is
+/// the first to fit in [`TITLE_MAX`] once its inline Markdown markers are gone; punctuation inside
+/// inline code doesn't count. When none fits, the title is the first sentence cut at a word with
+/// an ellipsis and the rest is the whole body, so nothing is lost.
+pub fn question_title(body: &str) -> (String, String) {
+    let body = body.trim();
+    let (line, after) = match body.split_once('\n') {
+        Some((line, after)) => (line.trim_end(), after),
+        None => (body, ""),
+    };
+    let ends = title_ends(line);
+    let fits = ends.iter().copied().find(|&end| plain_inline(&line[..end]).chars().count() <= TITLE_MAX);
+    let Some(end) = fits else {
+        let shortest = ends.iter().copied().min().unwrap_or(line.len());
+        return (clip_words(&plain_inline(&line[..shortest]), TITLE_MAX), body.to_string());
+    };
+    let tail = line[end..].trim();
+    let rest = match (tail.is_empty(), after.trim().is_empty()) {
+        (true, _) => after.trim().to_string(),
+        (false, true) => tail.to_string(),
+        (false, false) => format!("{tail}\n{}", after.trim_end()),
+    };
+    (plain_inline(&line[..end]), rest)
+}
+
+/// Where a title may end in `line`, in order of preference: after its first `?`, after its first
+/// sentence, and the line's end. Punctuation inside inline code is skipped.
+fn title_ends(line: &str) -> Vec<usize> {
+    let mut code = false;
+    let (mut question, mut sentence) = (None, None);
+    let bytes = line.as_bytes();
+    for (at, ch) in line.char_indices() {
+        match ch {
+            '`' => code = !code,
+            '?' if !code && question.is_none() => question = Some(at + 1),
+            '.' | '!' if !code && sentence.is_none() && bytes.get(at + 1).is_none_or(|b| *b == b' ') => sentence = Some(at + 1),
+            _ => {}
+        }
     }
-    if let Some(unpushed) = change.unpushed.filter(|n| *n > 0) {
-        parts.push(format!("↑{unpushed}"));
+    question.into_iter().chain(sentence).chain([line.len()]).collect()
+}
+
+/// `text` without inline Markdown's markers: code spans' backticks and strong emphasis.
+pub fn plain_inline(text: &str) -> String {
+    text.replace('`', "").replace("**", "").replace("__", "").trim().to_string()
+}
+
+/// `text` cut to at most `max` characters at a word, with an ellipsis.
+fn clip_words(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
     }
-    if change.uncommitted > 0 {
-        parts.push(format!("{} uncommitted", change.uncommitted));
-    }
-    if change.on_default_branch {
-        parts.push("default branch".to_string());
-    }
-    parts.join(" · ")
+    let cut: String = text.chars().take(max.saturating_sub(1)).collect();
+    let cut = cut.rsplit_once(char::is_whitespace).map_or(cut.as_str(), |(head, _)| head);
+    format!("{}…", cut.trim_end_matches(|c: char| c.is_whitespace() || ",;:".contains(c)))
 }
 
 /// How long ago `since` (Unix ms) was, as the mock writes it: `<1m`, `52m`, `1h14`, and
@@ -1236,12 +1287,51 @@ mod tests {
     }
 
     #[test]
-    fn changes_read_as_one_line() {
-        let change: LeadChange =
-            serde_json::from_value(json!({"repo": "/r/anvil", "branch": "feat/x", "base": "main", "ahead": 3, "unpushed": 1,
-            "uncommitted": 2, "pr": {"number": 231, "state": "open", "draft": true}}))
-            .unwrap();
-        assert_eq!(change_summary(&change), "anvil · feat/x against main · 3 commits · ↑1 · 2 uncommitted");
+    fn a_question_title_is_its_first_question_or_sentence() {
+        let long = "I looked at `gates/runner.go` and the retry loop retries any non-zero exit with no cap, which is why 41 runs retried more than 3 times last month. Should the cap be 5 attempts, or a 10-minute time box? Either bounds a stuck gate; the cap bounds cost and the box bounds the wait, and I can write either today once you pick. I'd also like to know whether 503 should count as retryable, since the docs only cover 429 and `ErrRateLimited`.";
+        let (title, rest) = question_title(long);
+        assert_eq!(
+            title,
+            "I looked at gates/runner.go and the retry loop retries any non-zero exit with no cap, which is why 41 runs retried more than 3 times last month."
+        );
+        assert!(
+            rest.starts_with("Should the cap be 5 attempts"),
+            "the question's start fits in no title, so the first sentence leads: {rest}"
+        );
+        assert!(rest.ends_with("`ErrRateLimited`."), "nothing lost");
+
+        let (title, rest) = question_title("Cap retries at 5, or time-box the loop? I read `runner.go` first.\n\n- one\n- two");
+        assert_eq!(title, "Cap retries at 5, or time-box the loop?");
+        assert_eq!(rest, "I read `runner.go` first.\n\n- one\n- two");
+
+        let (title, rest) = question_title("Run `go test ./...?` first. Then pick one");
+        assert_eq!(title, "Run go test ./...? first.", "punctuation inside code doesn't end the title");
+        assert_eq!(rest, "Then pick one");
+
+        let (title, rest) = question_title("Pick a branch name for the notes file\nIt goes under `docs/`.");
+        assert_eq!(title, "Pick a branch name for the notes file", "no ? or sentence: the line");
+        assert_eq!(rest, "It goes under `docs/`.");
+
+        let word = "word ".repeat(60);
+        let (title, rest) = question_title(&word);
+        assert!(title.ends_with('…') && title.chars().count() <= TITLE_MAX, "{title}");
+        assert_eq!(rest, word.trim(), "a cut title keeps the whole body below");
+        assert_eq!(question_title("**Warn** or fail?"), ("Warn or fail?".to_string(), String::new()));
+    }
+
+    #[test]
+    fn the_queue_row_uses_the_question_title() {
+        let mut model = two_hosts();
+        model.apply_stream(
+            "chief",
+            StreamMsg::Snapshot(snapshot(
+                json!({"leads": [{"session_id": "l1", "chief_session_id": "c", "handle": "h", "display_state": "working",
+                "questions": [{"question_id": 7, "lead_id": "l1", "chief_id": "c", "state": "open",
+                    "body": "Should `notes.md` live in docs? I made the branch already."}]}]}),
+            )),
+        );
+        let groups = queue(&model, &BTreeSet::new());
+        assert_eq!(groups[0].items[0].text, "Should notes.md live in docs?");
     }
 
     #[test]
