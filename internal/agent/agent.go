@@ -169,8 +169,6 @@ type Model struct {
 	authToken string
 }
 
-// outputLimit is the most output a request on m may ask for: the
-// configured max tokens, else catwalk's default for the model.
 func (m Model) outputLimit() int64 {
 	return cmp.Or(m.ModelCfg.MaxTokens, m.CatwalkCfg.DefaultMaxTokens)
 }
@@ -250,9 +248,7 @@ type sessionAgent struct {
 	// run.
 	leadWakeBudget bool
 	leadWakes      *csync.Map[string, map[string]leadWakeCount]
-	// hourCache, set only on the chief's agent, keeps its top-level
-	// turns' prompt cache for an hour (see cacheTTL).
-	hourCache *hourCache
+	hourCache      *hourCache
 
 	// backgroundJobs tracks fire-and-forget goroutines spawned by Run
 	// (currently only title generation) so tests — and shutdown paths —
@@ -300,10 +296,7 @@ type SessionAgentOptions struct {
 	// LeadWakeBudget budgets the session's wakes per lead, as the chief's
 	// are, instead of by the job wake caps alone.
 	LeadWakeBudget bool
-	// HourCache keeps the session's prompt cache for an hour instead of
-	// five minutes, for a session that sits idle between bursts for longer
-	// than that, as the chief does between its leads' reports.
-	HourCache *hourCache
+	HourCache      *hourCache
 	// ShellWakes reports whether shell job events may wake an idle
 	// session; nil means they may. Finished child results wake it either
 	// way.
@@ -857,12 +850,11 @@ func (a *sessionAgent) Summarize(ctx context.Context, sessionID string, opts fan
 	return err
 }
 
-// summaryMaxOutputTokens caps a compaction summary's output, thinking
-// included. Summaries took 42-59s for 4,096 tokens, about 70 a second
-// counting the wait for the first token, so 16k finishes inside
-// compactionCap, the time a restart drain gives a compaction. It is four
-// times the 4,096 every summary used to stop at.
-const summaryMaxOutputTokens = 16_000
+// Anthropic wrote compaction summaries at about 70 output tokens a second,
+// counting the wait for the first token.
+const summaryOutputTokensPerSecond = 70
+
+const summaryMaxOutputTokens = int64(compactionCap/time.Second) * summaryOutputTokensPerSecond * 3 / 4
 
 func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opts fantasy.ProviderOptions) error {
 	if owner, ok := ctx.Value(ownerKey{}).(*submissionOwner); ok && owner != nil {

@@ -76,8 +76,6 @@ SELECT judged.*,
     WHEN after_summary = 1 THEN 'after_summary'
     WHEN history_prefix_match = 0 THEN 'history_rewritten'
     WHEN message_count < prev_message_count THEN 'history_shortened'
-    -- The entry this call could read was written by the previous call,
-    -- so its TTL is the previous call's.
     WHEN reuse_gap_ms > CASE WHEN prev_cache_policy = 'anthropic_ephemeral_1h' THEN 3600000 ELSE 300000 END THEN 'likely_ttl_expired'
     WHEN history_prefix_match IS NULL THEN 'unknown_after_restart'
     ELSE 'unexplained'

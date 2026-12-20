@@ -55,13 +55,11 @@ type stepCapture struct {
 	stepIndex int
 	attempt   int
 	model     Model
-	// cacheTTL is the TTL the request's cache markers asked for; empty is
-	// the provider's default.
-	cacheTTL string
-	started  time.Time
-	retries  int
-	fp       cacheusage.Fingerprint
-	prefix   *bool // Nil when unknown.
+	cacheTTL  string
+	started   time.Time
+	retries   int
+	fp        cacheusage.Fingerprint
+	prefix    *bool // Nil when unknown.
 	// messages are the messages sent, kept to estimate input tokens when
 	// the provider reports no usage.
 	messages []fantasy.Message
@@ -196,8 +194,7 @@ func (a *sessionAgent) newRow(c *stepCapture, usage fantasy.Usage, reason fantas
 // while OpenAI-style providers and Google cache automatically and ignore
 // the markers and the override. markers reports whether the request kind
 // sends cache markers at all; only turns do, so other kinds on
-// Anthropic-style providers record none. ttl is the TTL the markers asked
-// for.
+// Anthropic-style providers record none.
 func cachePolicy(providerType string, markers bool, ttl string) string {
 	if usesAnthropicCacheMarkers(providerType) {
 		if !markers {

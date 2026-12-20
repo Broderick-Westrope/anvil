@@ -22,25 +22,17 @@ const (
 	stableSmallModel = "claude-stable-small"
 )
 
-// recordingAnthropicServer answers every Messages API call with a short
-// text reply and records the bodies of requests for one model, so title
-// generation on the small model doesn't count. It refuses a request that
-// carries hourCacheHeader, which must never leave the process.
 type recordingAnthropicServer struct {
 	*httptest.Server
 	mu     sync.Mutex
 	bodies [][]byte
 }
 
-// newRecordingAnthropicServer records requests for stableLargeModel.
 func newRecordingAnthropicServer(t *testing.T) *recordingAnthropicServer {
 	t.Helper()
 	return newRecordingAnthropicServerFor(t, stableLargeModel, nil)
 }
 
-// newRecordingAnthropicServerFor records requests for model. usage, when
-// set, returns the usage JSON object the reply to a recorded request
-// reports.
 func newRecordingAnthropicServerFor(t *testing.T, model string, usage func(body []byte) string) *recordingAnthropicServer {
 	t.Helper()
 	s := &recordingAnthropicServer{}

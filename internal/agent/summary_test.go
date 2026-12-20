@@ -147,9 +147,6 @@ func TestSummarizeIgnoresUnsignedReasoning(t *testing.T) {
 	}
 }
 
-// TestSummarizeAsksForAnOutputLimit covers the summary request's max
-// output. Without one, fantasy's Anthropic provider falls back to 4,096
-// tokens, thinking included, and every summary stopped at that limit.
 func TestSummarizeAsksForAnOutputLimit(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
@@ -201,9 +198,6 @@ func TestSummarizeAsksForAnOutputLimit(t *testing.T) {
 	}
 }
 
-// TestSummarizeWarnsWhenItStopsAtItsLimit covers the one sign that a
-// summary was cut off. Every summary stopped at 4,096 tokens for two months
-// before anyone noticed.
 func TestSummarizeWarnsWhenItStopsAtItsLimit(t *testing.T) {
 	tests := map[string]struct {
 		finish fantasy.FinishReason

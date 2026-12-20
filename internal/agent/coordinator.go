@@ -319,8 +319,6 @@ type Coordinator interface {
 
 type coordinator struct {
 	admission *admission
-	// hourCache is the chief's hour-long prompt cache, shared by its agent
-	// and every Anthropic provider the coordinator builds.
 	hourCache *hourCache
 	restarts  *restarts
 	drains    drainOnce

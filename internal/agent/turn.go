@@ -29,11 +29,9 @@ import (
 // leaf it writes to, the assistant message of the current step, and the
 // usage capture. Its methods are the fantasy stream callbacks.
 type turn struct {
-	a          *sessionAgent
-	call       SessionAgentCall
-	largeModel Model
-	// cacheTTL is the TTL the turn's cache markers ask for; empty is the
-	// provider's default. largeModel's cache write price matches it.
+	a            *sessionAgent
+	call         SessionAgentCall
+	largeModel   Model
 	cacheTTL     string
 	providerCfg  config.ProviderConfig
 	promptPrefix string
@@ -927,8 +925,6 @@ func failureFinish(err error) (reason message.FinishReason, title, detail string
 	return message.FinishReasonError, defaultTitle, err.Error()
 }
 
-// headers returns the HTTP headers of the turn's requests: the session's,
-// and hourCacheHeader when its cache markers ask for an hour.
 func (t *turn) headers() map[string]string {
 	headers := sessionHeaders(t.call.SessionID)
 	if t.cacheTTL != "" {

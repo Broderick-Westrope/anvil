@@ -17,8 +17,6 @@ const fiveMinuteBody = `{"system":[{"type":"text","text":"sys","cache_control":{
 
 const hourBody = `{"system":[{"type":"text","text":"sys","cache_control":{"type":"ephemeral","ttl":"1h"}}],"messages":[{"role":"user","content":[{"type":"text","text":"say \"cache_control\":{\"type\":\"ephemeral\"}","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]}`
 
-// hourCacheServer records each request's body and the hour-cache header,
-// and answers with reply.
 type hourCacheServer struct {
 	*httptest.Server
 	mu      sync.Mutex
@@ -63,8 +61,6 @@ func (s *hourCacheServer) post(t *testing.T, cache *hourCache, hour bool) (int, 
 
 func ok(string) (int, string) { return http.StatusOK, "fine" }
 
-// rejectTTL answers like a provider that doesn't know the ttl field, in
-// words that don't name it.
 func rejectTTL(body string) (int, string) {
 	if strings.Contains(body, `"ttl"`) {
 		return http.StatusBadRequest, `{"error":{"message":"unknown field in cache_control"}}`
@@ -75,12 +71,11 @@ func rejectTTL(body string) (int, string) {
 func TestHourCacheTransport(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
-		hour       bool
-		reply      func(string) (int, string)
-		wantBodies []string
-		wantStatus int
-		wantReply  string
-		// wantRejected is whether the transport stops asking for an hour.
+		hour         bool
+		reply        func(string) (int, string)
+		wantBodies   []string
+		wantStatus   int
+		wantReply    string
 		wantRejected bool
 	}{
 		"a request that asks for an hour gets it on every marker, never in a string": {

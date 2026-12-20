@@ -10,15 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// cacheMarked is any part of a Messages API request that can carry a
-// cache marker.
 type cacheMarked struct {
 	CacheControl map[string]any `json:"cache_control"`
 }
 
-// cacheMarkedRequest holds the parts of a Messages API request where
-// Anvil places cache markers: the system prompt, the last tool and the
-// last messages.
 type cacheMarkedRequest struct {
 	System   []cacheMarked `json:"system"`
 	Tools    []cacheMarked `json:"tools"`
@@ -27,7 +22,6 @@ type cacheMarkedRequest struct {
 	} `json:"messages"`
 }
 
-// markers returns every cache marker in r.
 func (r cacheMarkedRequest) markers() []map[string]any {
 	parts := append(append([]cacheMarked(nil), r.System...), r.Tools...)
 	for _, msg := range r.Messages {
@@ -42,14 +36,6 @@ func (r cacheMarkedRequest) markers() []map[string]any {
 	return out
 }
 
-// TestTheChiefKeepsItsCacheForAnHour runs one turn through a real
-// coordinator and Anthropic provider and checks the cache markers the
-// request carries, the price its cache writes are charged at in the
-// session's cost, and what step_usage records. The chief sits idle between
-// leads' reports for longer than the default five minutes, so its turns on
-// the anthropic provider ask for an hour, and those writes cost twice the
-// input price rather than catwalk's five-minute write price. Other
-// sessions and providers keep the five-minute default.
 func TestTheChiefKeepsItsCacheForAnHour(t *testing.T) {
 	t.Parallel()
 	const (
@@ -62,9 +48,7 @@ func TestTheChiefKeepsItsCacheForAnHour(t *testing.T) {
 	fiveMinuteMarker := map[string]any{"type": "ephemeral"}
 	fiveMinuteCost := (cacheWrite*price5mWrite + 10*priceInput) / 1e6
 	tests := map[string]struct {
-		providerID string
-		// chiefProcess runs the coordinator as the chief, with target
-		// "chief" (its session) or "lead" (a child of it).
+		providerID      string
 		chiefProcess    bool
 		target          string
 		wantMarker      map[string]any
@@ -81,12 +65,11 @@ func TestTheChiefKeepsItsCacheForAnHour(t *testing.T) {
 			wantSessionCost: fiveMinuteCost,
 		},
 		"chief": {
-			providerID:   "anthropic",
-			chiefProcess: true,
-			target:       "chief",
-			wantMarker:   map[string]any{"type": "ephemeral", "ttl": "1h"},
-			wantPolicy:   cachePolicyAnthropicEphemeral1h,
-			// Anthropic bills 1-hour writes at twice the input price.
+			providerID:      "anthropic",
+			chiefProcess:    true,
+			target:          "chief",
+			wantMarker:      map[string]any{"type": "ephemeral", "ttl": "1h"},
+			wantPolicy:      cachePolicyAnthropicEphemeral1h,
 			wantWritePrice:  2 * priceInput,
 			wantSessionCost: (cacheWrite*2*priceInput + 10*priceInput) / 1e6,
 		},
@@ -99,8 +82,6 @@ func TestTheChiefKeepsItsCacheForAnHour(t *testing.T) {
 			wantWritePrice:  price5mWrite,
 			wantSessionCost: fiveMinuteCost,
 		},
-		// Other provider IDs on the Anthropic API, such as MiniMax or a
-		// custom one, may not honour the TTL or bill it at this rate.
 		"chief on another Anthropic-type provider": {
 			providerID:      "other-anthropic",
 			chiefProcess:    true,
@@ -160,7 +141,6 @@ func TestTheChiefKeepsItsCacheForAnHour(t *testing.T) {
 				require.NoError(t, json.Unmarshal(body, &req))
 				markers = append(markers, req.markers()...)
 			}
-			// The system prompt, the last tool and the user message.
 			require.GreaterOrEqual(t, len(markers), 3)
 			for _, marker := range markers {
 				require.Equal(t, tt.wantMarker, marker)
@@ -181,9 +161,6 @@ func TestTheChiefKeepsItsCacheForAnHour(t *testing.T) {
 	}
 }
 
-// TestCacheTTLNeedsTheAnthropicProviderAndATopLevelSession checks the
-// gate on its own, since the coordinator test can only reach a provider
-// whose ID and type agree.
 func TestCacheTTLNeedsTheAnthropicProviderAndATopLevelSession(t *testing.T) {
 	anthropicModel := func(id, providerType string) Model {
 		return Model{
