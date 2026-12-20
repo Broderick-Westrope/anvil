@@ -67,6 +67,7 @@
 - JSON field names are snake_case.
 - Isolate `HOME` and `PATH` with `t.Setenv` when the code under test could find real credentials, such as the Claude CLI's.
 - Own-line comments start with a capital letter; wrap comments at 78 columns.
+- Fixtures, examples, prompts and docs use fictional projects (`tally`, `ferry`, `tidepool`, `studio-site`), never the maintainer's employer, its systems, tickets or colleagues: the repo is public. `scripts/check_work_terms.sh` (in `task lint` and on every PR, Markdown-only ones included) checks a few public names; add internal ones locally to the untracked `.git/info/work-terms`.
 
 ## Committing
 
