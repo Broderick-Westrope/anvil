@@ -457,6 +457,43 @@ func TestChatToggleAllFoldsReplacesSingleTurnChoices(t *testing.T) {
 		"y closes with the rest rather than remembering it was opened")
 }
 
+func TestChatToggleAllFoldsGoesByTurnsOnScreen(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	var items []chat.MessageItem
+	for _, p := range []string{"a", "b", "c", "d", "e", "f"} {
+		items = append(items, f.finishedTurn(p)...)
+	}
+	c := newFoldChat(f, 100, 10, items...)
+	c.ToggleAllFolds()
+	c.ScrollToTop()
+	c.toggleTurn(c.fold.summaries["au"])
+	c.ScrollToBottom()
+	start, _ := c.list.VisibleItemIndices()
+	require.Greater(t, start, c.indexInList(c.fold.summaries["au"]), "precondition: the closed turn is off screen")
+
+	require.False(t, c.ToggleAllFolds(), "every turn on screen is open, so A closes them")
+	require.NotContains(t, listIDs(c), "ft1")
+}
+
+func TestChatNewSessionStartsFoldsFromConfig(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, f.finishedTurn("x")...)
+	c.ToggleAllFolds()
+
+	c.ClearMessages()
+	c.SetMessages(f.finishedTurn("y")...)
+	require.NotContains(t, listIDs(c), "yt1", "a new session starts folded again")
+
+	c.ToggleAllFolds()
+	c.ResetFolds()
+	c.SetMessages(f.finishedTurn("z")...)
+	require.NotContains(t, listIDs(c), "zt1", "so does a loaded one")
+}
+
 func TestChatTurnsAfterToggleAllFoldsFollowIt(t *testing.T) {
 	t.Parallel()
 

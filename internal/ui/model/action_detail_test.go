@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/Broderick-Westrope/anvil/internal/ui/chat"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
@@ -80,4 +81,26 @@ func TestUIHostTogglesFoldsInTheChatOnScreen(t *testing.T) {
 	require.True(t, uiHost{u}.ChatFocused())
 	u.focus = uiFocusEditor
 	require.False(t, uiHost{u}.ChatFocused())
+}
+
+func TestASummaryLineShowsItsFoldKeysInHelp(t *testing.T) {
+	t.Parallel()
+
+	u := newTestUI()
+	u.keyMap = DefaultKeyMap()
+	f := newFoldFixture()
+	u.chat.SetSize(100, 40)
+	u.chat.SetMessages(f.finishedTurn("x")...)
+	u.chat.list.SetSelected(u.chat.indexInList(u.chat.fold.summaries["xu"]))
+	require.IsType(t, &chat.TurnSummaryItem{}, u.chat.SelectedItem())
+
+	var keys []string
+	for _, b := range u.selectedItemBindings() {
+		keys = append(keys, b.Help().Key)
+	}
+	require.Equal(t, []string{"space/enter", "A"}, keys)
+
+	u.chat.list.SetSelected(1)
+	require.IsType(t, &chat.AssistantMessageItem{}, u.chat.SelectedItem())
+	require.Empty(t, u.selectedItemBindings(), "a reply has no fold keys")
 }

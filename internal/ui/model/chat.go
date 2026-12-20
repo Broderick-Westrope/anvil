@@ -773,7 +773,7 @@ func (m *Chat) ClearMessages() {
 	m.idInxMap = make(map[string]int)
 	clear(m.frozenSpinners)
 	m.items = nil
-	m.fold = newTurnFolds()
+	m.ResetFolds()
 	m.list.SetItems()
 	m.ClearMouse()
 }

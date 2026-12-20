@@ -59,31 +59,43 @@ func newTurnFolds() turnFolds {
 	}
 }
 
-// ToggleAllFolds opens every turn when any is closed, and otherwise closes
-// them all, then re-lays the chat out at once. It replaces the choices
-// made on single turns, and turns that fold later start the same way.
-// Closing folds rows even on screen, since the reader asked for it. It
-// reports whether the turns are now open.
+// ResetFolds forgets the fold choices, so turns start as
+// tui.expand_actions says, as in a new chat view. A new session calls it.
+func (m *Chat) ResetFolds() {
+	m.fold = newTurnFolds()
+	m.foldsOpen = configExpandActions(m.com)
+}
+
+// ToggleAllFolds opens every turn when any on screen is closed, and
+// otherwise closes them all, then re-lays the chat out at once. It
+// replaces the choices made on single turns, and turns that fold later
+// start the same way. Closing folds rows even on screen, since the reader
+// asked for it. It reports whether the turns are now open.
 func (m *Chat) ToggleAllFolds() bool {
-	m.foldsOpen = !m.allFoldsOpen()
+	m.foldsOpen = !m.foldsOnScreenOpen()
 	clear(m.fold.userSet)
 	clear(m.fold.autoExpanded)
 	m.applyFold(nil, false)
 	return m.foldsOpen
 }
 
-// allFoldsOpen reports whether every turn the last layout folded shows
-// open, or with no folds, whether new ones start open.
-func (m *Chat) allFoldsOpen() bool {
-	if len(m.fold.summaries) == 0 {
-		return m.foldsOpen
-	}
-	for _, s := range m.fold.summaries {
+// foldsOnScreenOpen reports whether every summary line on screen shows its
+// turn open, or with none on screen, whether turns start open. Lines off
+// screen don't count, so A does what the reader can see it should.
+func (m *Chat) foldsOnScreenOpen() bool {
+	start, end := m.list.VisibleItemIndices()
+	seen := false
+	for i := start; i <= end; i++ {
+		s, ok := m.list.ItemAt(i).(*chat.TurnSummaryItem)
+		if !ok {
+			continue
+		}
 		if !s.Expanded() {
 			return false
 		}
+		seen = true
 	}
-	return true
+	return seen || m.foldsOpen
 }
 
 // chosenOpen reports whether the reader wants the turn with key open: as

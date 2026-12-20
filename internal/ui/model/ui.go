@@ -889,6 +889,7 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sidebarOffset = 0
 		cmds = append(cmds, m.startLSPs(msg.lspFilePaths()))
 		msgs := msg.messages
+		m.chat.ResetFolds()
 		m.setSessionMessages(msgs)
 		// The snapshot was read off the event loop; replay what arrived for
 		// this session since, or it would be lost under the snapshot. The
@@ -4099,6 +4100,9 @@ func (m *UI) selectedItemBindings() []key.Binding {
 	selected := m.activeChat().SelectedItem()
 	if diagram, ok := selected.(*chat.DiagramItem); ok && !diagram.Failed() {
 		return []key.Binding{m.keyMap.Chat.OpenDiagram, m.keyMap.Chat.CopyImage}
+	}
+	if _, ok := selected.(*chat.TurnSummaryItem); ok {
+		return []key.Binding{m.keyMap.Chat.Expand, m.keyMap.Chat.ToggleActionDetail}
 	}
 	var binds []key.Binding
 	image := chat.ShowsToolImage(selected)

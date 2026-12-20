@@ -50,7 +50,7 @@ Clicking the line also expands it.
 | --- | --- |
 | `j` / `k` (or arrows) | Next or previous item |
 | `space` or `enter` | Expand or collapse the item; on a turn's summary line, show or fold that turn's actions |
-| `A` | Expand every turn's actions in this chat, or fold them all when every turn is already expanded. Later turns start the same way; `tui.expand_actions` sets how they start in a new chat view |
+| `A` | Expand every turn's actions in this chat, or fold them all when every turn on screen is already expanded. Later turns in the session start the same way; a new session or drill-in starts as `tui.expand_actions` says |
 | `l` (`right`) | Drill in: a subagent's session, a tool's full detail, or a diagram at full size |
 | `h` (`left`) | Back out one level |
 | `c` or `y` | Copy the item (a diagram copies its source) |
