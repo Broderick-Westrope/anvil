@@ -60,7 +60,7 @@ GUI, as the mock: nothing is selected on launch and the focus pane is home, "Sin
 - A question's or permission's row takes its lead's dot, and its sheet marks the lead seen: the server now counts a question as activity, and that row stands for the lead.
 - A screen lock (or sleep) counts as away and unlocking as focusing: on macOS a locked screen often leaves the window key, which the mock couldn't simulate.
 - Home's read starts at the later of a day before midnight and the previous coming back, so an unseen close older than that drops off; the mock had no window.
-- A line reads "finished; the chief closed it" and no token count on the closed sheet: the contract has cost but no tokens.
+- The closed sheet shows cost but no token count: the contract has no tokens.
 - No notification click (the GUI posts none yet) and no palette or keys overlay (not built); the cost popover is the only overlay that pauses seen.
 - The swallowed click is a flag every press handler checks (`ui::guard`), set by a window-wide press observer and, when the press came before the focus, by the focus hook. On macOS the window becomes key before AppKit hands it the activating mouse-down (Rune's `press_activation` and winit's `acceptsFirstMouse:` record the click that way), so the observer case is the usual one; both orders are tested headless.
 
