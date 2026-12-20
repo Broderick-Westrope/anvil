@@ -501,7 +501,11 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
             item
         };
         match lead.display_state.as_str() {
-            "error" => needs.push(row(Kind::Failed, lead.state_since)),
+            "error" => {
+                let mut item = row(Kind::Failed, lead.state_since);
+                item.text = headline(lead);
+                needs.push(item);
+            }
             "done" => {
                 let mut item = row(Kind::Review, lead.state_since);
                 item.changes = lead.changes.len();
@@ -623,6 +627,12 @@ pub fn land(before: &[Group], after: &[Group], acted: &Target) -> Option<Target>
         .or_else(|| rows[..at].iter().rev().find(|t| now.contains(t)))
         .cloned()
         .or_else(|| now.first().cloned())
+}
+
+/// A failed lead's headline: the first line of what its last call returned, else its label.
+pub fn headline(lead: &Lead) -> String {
+    let line = first_line(&lead.result);
+    if line.is_empty() { label(lead) } else { line }
 }
 
 pub fn label(lead: &Lead) -> String {

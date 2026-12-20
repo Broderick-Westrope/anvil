@@ -108,7 +108,9 @@ pub fn model() -> Model {
                 },
                 {
                     "session_id": "lead-decay", "chief_session_id": "chief-topics", "handle": "eucoin-decay",
-                    "label": "go test ./bank/decay/... failed to build", "display_state": "error", "state_since": ago(23), "created_at": ago(40)
+                    "label": "Apply the daily eucoin decay", "display_state": "error", "state_since": ago(23), "created_at": ago(40),
+                    "cost": 0.87,
+                    "result": "go test ./bank/decay/... failed to build\n# eucoin/bank/decay\ndecay/apply.go:41:2: undefined: ledger.Snapshot\ndecay/apply.go:58:9: cannot use rate (variable of type float32) as float64 value in argument to ledger.Scale"
                 },
                 {
                     "session_id": "lead-triage", "chief_session_id": "chief-topics", "handle": "triage-intake",

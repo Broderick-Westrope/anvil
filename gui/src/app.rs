@@ -45,6 +45,8 @@ pub struct Dock {
     pub followup: TextEdit,
     /// A lead's steer box, or a done lead's feedback.
     pub steer: TextEdit,
+    /// A running lead's specialists show their Details.
+    pub details: bool,
 }
 
 pub struct State {
@@ -258,6 +260,16 @@ pub fn spec() -> AppSpec<State> {
             ("failed", |s| scene(s, Some(Target::Lead("lead-decay".into())))),
             ("working", |s| scene(s, Some(Target::Lead("lead-gate".into())))),
             ("stopped", |s| scene(s, Some(Target::Lead("lead-prune".into())))),
+            ("done", |s| scene(s, Some(Target::Lead("lead-vera".into())))),
+            ("done-feedback", |s| {
+                scene(s, Some(Target::Lead("lead-vera".into())));
+                s.request_changes();
+                s.dock.steer = TextEdit::new("Promote gate-owner to an error once the backlog is under five.");
+            }),
+            ("failed-steer", |s| {
+                scene(s, Some(Target::Lead("lead-decay".into())));
+                s.open_steer();
+            }),
             ("question-edit", question_edit),
             ("permission-followup", permission_followup),
             ("answer-held", answer_held),
@@ -544,7 +556,7 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-vera".into())));
         assert!(rt.find("focus-lead").is_some());
-        assert!(rt.find("dock").is_none());
+        assert!(rt.find("dock-close").is_some());
         let texts = texts(&rt);
         for want in ["Ready to review", "Cost $2.41", "#412 open", "+18", "\u{2212}1"] {
             assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");

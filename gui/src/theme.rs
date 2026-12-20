@@ -152,6 +152,7 @@ stroke_icon!(
     r#"<circle cx="4" cy="3.5" r="1.75"/><circle cx="4" cy="12.5" r="1.75"/><circle cx="12" cy="5.5" r="1.75"/><path d="M4 5.25v5.5M12 7.25C12 10.5 4 8.8 4 10.75"/>"#
 );
 stroke_icon!(SEND, "anvil-send", r#"<path d="M8 13V3.5M4 7l4-4 4 4"/>"#);
+stroke_icon!(CHECK, "anvil-check", r#"<path d="M3.5 8.5l3 3 6-7"/>"#);
 stroke_icon!(DASH, "anvil-dash", r#"<circle cx="8" cy="8" r="5" stroke-dasharray="2.2 2.6"/>"#);
 stroke_icon!(STOP, "anvil-stop", r#"<rect x="4.5" y="4.5" width="7" height="7" rx="1.6" fill="currentColor" stroke="none"/>"#);
 stroke_icon!(PANEL, "anvil-panel", r#"<rect x="2" y="3" width="12" height="10" rx="2.2"/><path d="M10 3.2v9.6"/>"#);

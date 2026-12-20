@@ -4,6 +4,7 @@
 
 mod cost;
 mod dock;
+mod lead;
 mod sheet;
 
 use std::f32::consts::FRAC_PI_2;
