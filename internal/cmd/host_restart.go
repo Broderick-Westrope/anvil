@@ -23,6 +23,7 @@ type hostRestart struct {
 	buildID          func(path string) (string, error)
 	preflight        func(ctx context.Context, exe, workDir, dataDir string) (string, error)
 	canHost          func(ctx context.Context, exe string) error
+	schema           func(ctx context.Context) error
 	drain            func(ctx context.Context) error
 	resume           func(ctx context.Context) error
 	setState         func(api.HostState)
@@ -71,6 +72,9 @@ func (r *hostRestart) check(ctx context.Context) (exe, checked string, err error
 	}
 	if err := r.canHost(ctx, exe); err != nil {
 		return "", "", &api.Error{Reason: api.ReasonPreflightFailed, Message: err.Error()}
+	}
+	if err := r.schema(ctx); err != nil {
+		return "", "", &api.Error{Reason: api.ReasonPreflightFailed, Message: "can't reload: the database can't keep this host's turns: " + err.Error()}
 	}
 	return exe, checked, nil
 }

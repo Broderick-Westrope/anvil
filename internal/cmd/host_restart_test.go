@@ -26,6 +26,7 @@ type fakeRestartHost struct {
 	resumed    bool
 	cantHost   bool
 	drainErr   error
+	schemaErr  error
 	resumeErr  error
 	noInstance bool
 	// exe is the binary the restart would exec, "/bin/anvil" by default,
@@ -74,6 +75,7 @@ func (f *fakeRestartHost) restart() *hostRestart {
 			}
 			return nil
 		},
+		schema:   func(context.Context) error { return f.schemaErr },
 		drain:    func(context.Context) error { f.drained = true; return f.drainErr },
 		resume:   func(context.Context) error { f.resumed = true; return f.resumeErr },
 		setState: func(s api.HostState) { f.states = append(f.states, s) },
@@ -122,6 +124,23 @@ func TestAHostRestartWhoseBinaryFailsPreflightChangesNothing(t *testing.T) {
 	require.Empty(t, r.ready)
 	f.failFrom = 0
 	require.NoError(t, r.start(t.Context()), "a refused restart can be tried again")
+}
+
+func TestAHostRestartOnADatabaseThatCantKeepItsTurnsStopsNothing(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2"}, schemaErr: errors.New(`repair the schema with "ALTER TABLE resume_markers": no`)}
+	r := f.restart()
+
+	err := r.start(t.Context())
+
+	var wire *api.Error
+	require.ErrorAs(t, err, &wire)
+	require.Equal(t, api.ReasonPreflightFailed, wire.Reason)
+	require.Contains(t, wire.Message, "the database can't keep this host's turns")
+	require.Contains(t, wire.Message, "resume_markers")
+	require.False(t, f.drained, "no turn is stopped")
+	require.Empty(t, f.states)
+	require.Empty(t, r.ready)
 }
 
 func TestAHostRestartRechecksABinaryReplacedDuringTheDrain(t *testing.T) {

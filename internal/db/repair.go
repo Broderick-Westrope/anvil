@@ -117,11 +117,13 @@ func readColumns(ctx context.Context, conn *sql.DB, tableName string) (map[strin
 	return columns, rows.Err()
 }
 
-// repairSchema adds the tables, columns and indexes the migrations define
+// RepairSchema adds the tables, columns and indexes the migrations define
 // but conn lacks. goose never reruns a migration it has recorded, so one
 // edited after any build applied it, a branch build included, since every
-// build migrates the same database, would otherwise never reach it.
-func repairSchema(ctx context.Context, conn *sql.DB) error {
+// build migrates the same database, would otherwise never reach it. It
+// runs on every open, and on a host's database before it drains for a
+// restart.
+func RepairSchema(ctx context.Context, conn *sql.DB) error {
 	want, err := referenceSchema(ctx)
 	if err != nil {
 		return err

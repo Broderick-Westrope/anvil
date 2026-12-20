@@ -179,7 +179,7 @@ func openPooled(ctx context.Context, dbPath string) (*sql.DB, error) {
 		slog.Error("Failed to apply migrations", "error", err)
 		return nil, fmt.Errorf("failed to apply migrations: %w", err)
 	}
-	if err := repairSchema(ctx, conn); err != nil {
+	if err := RepairSchema(ctx, conn); err != nil {
 		conn.Close()
 		return nil, err
 	}
