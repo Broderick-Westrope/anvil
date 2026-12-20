@@ -171,6 +171,7 @@ version = "0.0.1"
 dependencies = [
  "rune",
  "rune-kit",
+ "rune-notify",
  "serde",
  "serde_json",
  "tempfile",
@@ -2911,6 +2912,23 @@ dependencies = [
 name = "rune-motion"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=abcaf8e87fd8b8f703e3c46ba3f28167048a97e4#abcaf8e87fd8b8f703e3c46ba3f28167048a97e4"
+
+[[package]]
+name = "rune-notify"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=abcaf8e87fd8b8f703e3c46ba3f28167048a97e4#abcaf8e87fd8b8f703e3c46ba3f28167048a97e4"
+dependencies = [
+ "async-channel",
+ "async-io",
+ "block2 0.6.2",
+ "futures-lite",
+ "jni-sys 0.3.1",
+ "objc2 0.6.5",
+ "windows",
+ "windows-core",
+ "windows-registry",
+ "zbus",
+]
 
 [[package]]
 name = "rune-paint"
