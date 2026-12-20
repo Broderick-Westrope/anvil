@@ -861,7 +861,8 @@ func (l loginCredential) apply(pc *ProviderConfig, providerID string) {
 	}
 }
 
-// RefreshOAuthToken refreshes the OAuth token for the given provider.
+// RefreshOAuthToken refreshes the OAuth token for the given provider
+// unconditionally. After a 401, use RefreshRejectedOAuthToken instead.
 //
 // Some OAuth providers rotate refresh tokens: each exchange consumes the
 // caller's refresh token, issues a new pair, and revokes the old one. If

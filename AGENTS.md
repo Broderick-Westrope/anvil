@@ -27,6 +27,7 @@
 - A restart's drain kills only published shell jobs and holds foreground shells from becoming jobs on the process-wide shell manager until `ResumeAfterRestart` lifts it; a drain that ends in neither exec, exit nor `ResumeAfterRestart` leaves every later job killed on publish (`plans/completed/design-2026-12-20-restart-while-busy.md`).
 - A host stops or restarts only through the restart drain, which leaves resume markers and carried prompts for the next host of its directory, and a restart passes its host lock across the exec; releasing and retaking the lock lets a client start a second host in the gap.
 - When you change the branch-summary prompt or its serialisation, run the live eval: `ANVIL_BRANCH_SUMMARY_EVAL=1 go test ./internal/agent -run TestBranchSummaryEval -v`.
+- Each OAuth exchange revokes the access token before it, and every session in a process shares one login, so a 401 refreshes only through `RefreshRejectedOAuthToken` with the token the failed request sent (`turn.sentAuthToken`, `runState.sentAuthToken`), never a model's current token, which another session may already have replaced.
 - Secret masking stops accidental echoes, not an agent set on leaking (encodings and splits get past it).
 - A secrets detector knows real credentials, so tests pass `newSecretsDetector` a fixed environ, isolate `HOME` and config, and never print a detector.
 - Cache usage metrics are observation only: nothing reads `step_usage` at runtime, and cache-miss classification lives in SQL in the `anvil-cache-triage` skill, not in Go.

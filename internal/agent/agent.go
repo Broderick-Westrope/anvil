@@ -72,7 +72,10 @@ var (
 )
 
 type SessionAgentCall struct {
-	retrySummary     func(context.Context, error) error
+	// retrySummary refreshes credentials after a summary failed with err,
+	// sent with the OAuth access token rejected, and returns nil when the
+	// summary should be tried again.
+	retrySummary     func(ctx context.Context, rejected string, err error) error
 	state            *runState
 	SessionID        string
 	Prompt           string
@@ -543,9 +546,10 @@ func (a *sessionAgent) notifyWhenFinished(ctx context.Context, sessionID string,
 // context window was nearly full. If the turn was cut off mid tool use, it
 // queues a new run that picks up from the summary.
 func (a *sessionAgent) summarizeAndResume(ctx context.Context, call SessionAgentCall, interrupted bool) error {
+	sent := a.largeModel.Get().authToken
 	err := a.Summarize(ctx, call.SessionID, call.ProviderOptions)
 	if err != nil && call.retrySummary != nil {
-		if refreshErr := call.retrySummary(ctx, err); refreshErr == nil {
+		if refreshErr := call.retrySummary(ctx, sent, err); refreshErr == nil {
 			err = a.Summarize(ctx, call.SessionID, call.ProviderOptions)
 		}
 	}

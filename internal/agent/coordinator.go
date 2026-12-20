@@ -999,11 +999,11 @@ func (c *coordinator) runOwned(ctx context.Context, first SessionAgentCall) (*fa
 	}
 
 	base := SessionAgentCall{
-		retrySummary: func(ctx context.Context, err error) error {
+		retrySummary: func(ctx context.Context, rejected string, err error) error {
 			if !c.isUnauthorized(err) {
 				return err
 			}
-			return c.retryAfterUnauthorized(ctx, providerCfg, orch.Model().authToken)
+			return c.retryAfterUnauthorized(ctx, providerCfg, rejected)
 		},
 		SessionID:        sessionID,
 		MaxOutputTokens:  maxTokens,
@@ -1032,9 +1032,8 @@ func (c *coordinator) runOwned(ctx context.Context, first SessionAgentCall) (*fa
 	result, originalErr := run(first)
 	logTurnSkillUsage(sessionID, first.Prompt, activeSkillsSnap, skillTrackerSnap, beforeLoaded)
 
-	_, loginGone := errors.AsType[*loginRequiredError](originalErr)
-	if c.isUnauthorized(originalErr) && !first.state.summaryFailed && !loginGone {
-		if err := c.retryAfterUnauthorized(ctx, providerCfg, orch.Model().authToken); err == nil {
+	if c.isUnauthorized(originalErr) && !first.state.summaryFailed {
+		if err := c.retryAfterUnauthorized(ctx, providerCfg, first.state.sentAuthToken); err == nil {
 			// The refreshed run resumes after a transient failure too.
 			result, originalErr = run(first)
 		}

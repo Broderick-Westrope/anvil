@@ -331,7 +331,8 @@ func (t *turn) authRefresh() fantasy.OnAuthRefreshFunc {
 
 // loginRequiredError ends a turn whose 401 couldn't be fixed because the
 // provider refused to refresh the login: retrying can't help until the user
-// logs in again. It unwraps to the 401.
+// logs in again. It unwraps to the refresh failure rather than the 401, so
+// nothing that resumes or refreshes after a 401 tries again.
 type loginRequiredError struct {
 	cause      error
 	refreshErr error
@@ -341,11 +342,20 @@ func (e *loginRequiredError) Error() string {
 	return fmt.Sprintf("%v; refreshing the login failed: %v", e.cause, e.refreshErr)
 }
 
-func (e *loginRequiredError) Unwrap() error { return e.cause }
+func (e *loginRequiredError) Unwrap() error { return e.refreshErr }
 
 // loginRequiredDetail is what a turn that ended with a loginRequiredError
 // tells the user.
-const loginRequiredDetail = "The provider revoked this login, so retrying can't help. Log in again (for a Claude login, run `claude /login` or re-authenticate the provider from the model picker), then send your message again."
+const loginRequiredDetail = "The provider revoked this login, so retrying can't help. Log in again (re-authenticate the provider from the model picker; for a Claude login shared with Claude Code, `claude /login` works too), then send your message again."
+
+// recordSentAuthToken notes the OAuth access token of the attempt about to
+// be sent, for the turn's own 401 refresh and for the run's after it ends.
+func (t *turn) recordSentAuthToken(token string) {
+	t.sentAuthToken = token
+	if t.call.state != nil {
+		t.call.state.sentAuthToken = token
+	}
+}
 
 // withLoginFailure marks err as needing a new login when the refresh after
 // its 401 found the login revoked.
@@ -399,7 +409,7 @@ func (t *turn) streamCall(history []fantasy.Message, files []fantasy.FilePart) f
 		// refreshed credentials rather than the stale one.
 		ModelProvider: func() fantasy.LanguageModel {
 			model := t.a.largeModel.Get()
-			t.sentAuthToken = model.authToken
+			t.recordSentAuthToken(model.authToken)
 			return model.Model
 		},
 		OnToolCall:   t.onToolCall,

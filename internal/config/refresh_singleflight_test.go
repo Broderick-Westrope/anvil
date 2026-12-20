@@ -352,16 +352,22 @@ func TestRefreshRejectedOAuthToken_ConcurrentRejectionsExchangeOnce(t *testing.T
 		return &oauth.Token{AccessToken: "at1", RefreshToken: "rt1", ExpiresIn: 3600, ExpiresAt: time.Now().Add(time.Hour).Unix()}, nil
 	})
 
+	const calls = 10
 	var wg sync.WaitGroup
-	for i := range 10 {
+	errs := make(chan error, calls)
+	for i := range calls {
 		wg.Go(func() {
 			// Staggered so later calls start after the flight ended.
 			time.Sleep(time.Duration(i) * 5 * time.Millisecond)
-			require.NoError(t, store.RefreshRejectedOAuthToken(context.Background(), ScopeGlobal, "hyper", "at0"))
+			errs <- store.RefreshRejectedOAuthToken(context.Background(), ScopeGlobal, "hyper", "at0")
 		})
 	}
 	wg.Wait()
+	close(errs)
 
+	for err := range errs {
+		require.NoError(t, err)
+	}
 	require.Equal(t, int64(1), exchanges.Load())
 }
 
@@ -375,4 +381,10 @@ func TestRefreshRejectedOAuthToken_RefreshesWithoutAnOAuthLogin(t *testing.T) {
 	err := store.RefreshRejectedOAuthToken(t.Context(), ScopeGlobal, "hyper", "at0")
 
 	require.ErrorContains(t, err, "does not have an OAuth token", "with no login to compare against, the refresh path reports why it can't")
+}
+
+func TestOAuthAccessToken(t *testing.T) {
+	t.Parallel()
+	require.Empty(t, ProviderConfig{}.OAuthAccessToken())
+	require.Equal(t, "at0", ProviderConfig{OAuthToken: &oauth.Token{AccessToken: "at0"}}.OAuthAccessToken())
 }

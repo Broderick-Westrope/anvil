@@ -11,6 +11,7 @@ import (
 
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/csync"
 	"github.com/Broderick-Westrope/anvil/internal/oauth"
 	"github.com/stretchr/testify/require"
 )
@@ -58,7 +59,7 @@ func TestA401ForAReplacedTokenRebuildsWithoutExchanging(t *testing.T) {
 	require.NoError(t, call.OnAuthRefresh(t.Context(), "at0", unauthorized), "another session already replaced at0; exchanging again would revoke at1")
 	require.Equal(t, "at1", helper.Model().authToken)
 
-	require.Error(t, call.OnAuthRefresh(t.Context(), "at1", unauthorized), "the live token was rejected, so it exchanges (which this provider can't)")
+	require.ErrorContains(t, call.OnAuthRefresh(t.Context(), "at1", unauthorized), "not supported", "the live token was rejected, so it exchanges (which this provider can't)")
 }
 
 func TestATurnNamesTheTokenItsFailedAttemptSent(t *testing.T) {
@@ -75,17 +76,25 @@ func TestATurnNamesTheTokenItsFailedAttemptSent(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			var rejected string
-			tr := &turn{call: SessionAgentCall{OnAuthRefresh: func(_ context.Context, token string, _ *fantasy.ProviderError) error {
-				rejected = token
+			var rejected []string
+			state := &runState{}
+			large := csync.NewValue(Model{authToken: "at0"})
+			tr := &turn{a: &sessionAgent{largeModel: large}, call: SessionAgentCall{state: state, OnAuthRefresh: func(_ context.Context, token string, _ *fantasy.ProviderError) error {
+				rejected = append(rejected, token)
 				return tc.refreshErr
 			}}}
-			tr.sentAuthToken = "at0"
+			stream := tr.streamCall(nil, nil)
+			unauthorized := &fantasy.ProviderError{StatusCode: http.StatusUnauthorized}
 
-			err := tr.authRefresh()(t.Context(), &fantasy.ProviderError{StatusCode: http.StatusUnauthorized})
+			stream.ModelProvider()
+			err := stream.OnAuthRefresh(t.Context(), unauthorized)
+			large.Set(Model{authToken: "at1"})
+			stream.ModelProvider()
+			_ = stream.OnAuthRefresh(t.Context(), unauthorized)
 
 			require.Equal(t, tc.refreshErr, err)
-			require.Equal(t, "at0", rejected)
+			require.Equal(t, []string{"at0", "at1"}, rejected, "each attempt names the token it sent")
+			require.Equal(t, "at1", state.sentAuthToken, "the run keeps the latest for a 401 after it ends")
 			require.Equal(t, tc.wantLogin, tr.loginErr != nil)
 		})
 	}
@@ -115,12 +124,15 @@ func TestARevokedLoginIsntResumed(t *testing.T) {
 	require.Equal(t, int32(1), runs.Load(), "no retry can work until the user logs in again")
 }
 
-func TestALoginRequiredErrorStillReadsAsA401(t *testing.T) {
+func TestALoginRequiredErrorIsNotRetriedAsA401(t *testing.T) {
 	t.Parallel()
 	c := &coordinator{}
 	err := &loginRequiredError{cause: &fantasy.ProviderError{StatusCode: http.StatusUnauthorized}, refreshErr: errors.New("invalid_grant")}
 
-	require.True(t, c.isUnauthorized(err))
+	retry, _ := classifyRunFailure(t.Context(), err)
+
+	require.False(t, retry)
+	require.False(t, c.isUnauthorized(err), "a 401 refresh would only fail again")
 	require.Contains(t, err.Error(), "invalid_grant")
 }
 

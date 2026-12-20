@@ -670,7 +670,7 @@ func TestRunSummaryRetriesOnlyAfterFailure(t *testing.T) {
 
 			_, err := a.Run(t.Context(), SessionAgentCall{
 				SessionID: sess.ID, Prompt: "go", NonInteractive: true,
-				retrySummary: func(_ context.Context, err error) error {
+				retrySummary: func(_ context.Context, _ string, err error) error {
 					mu.Lock()
 					defer mu.Unlock()
 					retried = append(retried, err)
