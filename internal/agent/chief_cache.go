@@ -16,7 +16,7 @@ import (
 // (https://github.com/charmbracelet/fantasy/pull/487), so a turn that wants
 // the hour says so in hourCacheHeader and hourCacheTransport writes the TTL
 // into the request body. Delete both once a fantasy release takes a TTL.
-const longCacheTTL = "1h"
+const hourCacheTTL = "1h"
 
 const hourCacheHeader = "X-Anvil-Cache-Ttl"
 
@@ -31,15 +31,15 @@ var (
 )
 
 type hourCache struct {
-	rejected atomic.Bool
+	off atomic.Bool
 }
 
 func (c *hourCache) usable() bool {
-	return c != nil && !c.rejected.Load()
+	return c != nil && !c.off.Load()
 }
 
 func (c *hourCache) turnOff(reason string) {
-	if c.rejected.CompareAndSwap(false, true) {
+	if c.off.CompareAndSwap(false, true) {
 		slog.Warn("Chief's hour-long prompt cache is off; using the five-minute default", "reason", reason)
 	}
 }
@@ -49,15 +49,16 @@ func (c *hourCache) turnOff(reason string) {
 // Anthropic wants longer TTLs before shorter ones, which giving every
 // marker the hour meets.
 type hourCacheTransport struct {
-	rt    http.RoundTripper
-	cache *hourCache
+	rt         http.RoundTripper
+	cache      *hourCache
+	providerID string
 }
 
 func (t *hourCacheTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Header.Get(hourCacheHeader) == "" {
 		return t.rt.RoundTrip(req)
 	}
-	if !t.cache.usable() || req.Body == nil {
+	if !t.cache.usable() || req.Body == nil || t.providerID != string(catwalk.InferenceProviderAnthropic) {
 		return t.rt.RoundTrip(withoutHourHeader(req, nil))
 	}
 	body, err := io.ReadAll(req.Body)
@@ -74,14 +75,11 @@ func (t *hourCacheTransport) RoundTrip(req *http.Request) (*http.Response, error
 	if err != nil || resp.StatusCode != http.StatusBadRequest {
 		return resp, err
 	}
-	reply, err := io.ReadAll(resp.Body)
+	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
-	if err != nil {
-		return nil, fmt.Errorf("read rejected hour-cache response: %w", err)
-	}
 	plain, err := t.rt.RoundTrip(withoutHourHeader(req, body))
 	if err == nil && plain.StatusCode == http.StatusOK {
-		t.cache.turnOff("the provider refused the ttl but took the request without it: " + string(reply))
+		t.cache.turnOff("the provider refused the ttl but took the request without it")
 	}
 	return plain, err
 }
@@ -104,11 +102,11 @@ func (a *sessionAgent) cacheTTL(model Model, parentSessionID string) string {
 	if model.ModelCfg.Provider != string(catwalk.InferenceProviderAnthropic) || model.Model.Provider() != anthropic.Name {
 		return ""
 	}
-	return longCacheTTL
+	return hourCacheTTL
 }
 
 func pricedForCacheTTL(model Model, ttl string) Model {
-	if ttl == longCacheTTL && model.CatwalkCfg.CostPer1MIn > 0 {
+	if ttl == hourCacheTTL && model.CatwalkCfg.CostPer1MIn > 0 {
 		model.CatwalkCfg.CostPer1MInCached = cacheWrite1hInputMultiple * model.CatwalkCfg.CostPer1MIn
 	}
 	return model

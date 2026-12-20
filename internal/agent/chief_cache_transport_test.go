@@ -48,9 +48,9 @@ func (s *hourCacheServer) post(t *testing.T, cache *hourCache, hour bool) (int, 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, s.URL, strings.NewReader(fiveMinuteBody))
 	require.NoError(t, err)
 	if hour {
-		req.Header.Set(hourCacheHeader, longCacheTTL)
+		req.Header.Set(hourCacheHeader, hourCacheTTL)
 	}
-	client := &http.Client{Transport: &hourCacheTransport{rt: http.DefaultTransport, cache: cache}}
+	client := &http.Client{Transport: &hourCacheTransport{rt: http.DefaultTransport, cache: cache, providerID: "anthropic"}}
 	resp, err := client.Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
@@ -158,9 +158,9 @@ func TestHourCacheTransportResendsTheRewrittenBody(t *testing.T) {
 	})
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://anthropic.test", strings.NewReader(fiveMinuteBody))
 	require.NoError(t, err)
-	req.Header.Set(hourCacheHeader, longCacheTTL)
+	req.Header.Set(hourCacheHeader, hourCacheTTL)
 
-	resp, err := (&hourCacheTransport{rt: rt, cache: &hourCache{}}).RoundTrip(req)
+	resp, err := (&hourCacheTransport{rt: rt, cache: &hourCache{}, providerID: "anthropic"}).RoundTrip(req)
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	require.Equal(t, hourBody, got.String())
@@ -174,11 +174,11 @@ func TestHourCacheTransportTurnsOffWithoutAMarkerToRewrite(t *testing.T) {
 	t.Parallel()
 	server := newHourCacheServer(t, ok)
 	cache := &hourCache{}
-	client := &http.Client{Transport: &hourCacheTransport{rt: http.DefaultTransport, cache: cache}}
+	client := &http.Client{Transport: &hourCacheTransport{rt: http.DefaultTransport, cache: cache, providerID: "anthropic"}}
 	const unmarked = `{"system":[{"type":"text","text":"sys","cache_control":{"ttl":"5m","type":"ephemeral"}}]}`
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL, strings.NewReader(unmarked))
 	require.NoError(t, err)
-	req.Header.Set(hourCacheHeader, longCacheTTL)
+	req.Header.Set(hourCacheHeader, hourCacheTTL)
 
 	resp, err := client.Do(req)
 	require.NoError(t, err)
@@ -187,4 +187,25 @@ func TestHourCacheTransportTurnsOffWithoutAMarkerToRewrite(t *testing.T) {
 	require.Equal(t, []string{unmarked}, server.bodies)
 	require.Equal(t, []string{""}, server.headers)
 	require.False(t, cache.usable(), "an SDK that writes markers another way would otherwise be priced at the hour rate")
+}
+
+// TestHourCacheTransportOnlyOnAnthropic covers a chief whose model moved to
+// another Anthropic-type provider mid-run: its requests still carry the
+// header, which is dropped without asking that provider for an hour.
+func TestHourCacheTransportOnlyOnAnthropic(t *testing.T) {
+	t.Parallel()
+	server := newHourCacheServer(t, ok)
+	cache := &hourCache{}
+	client := &http.Client{Transport: &hourCacheTransport{rt: http.DefaultTransport, cache: cache, providerID: "minimax"}}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL, strings.NewReader(fiveMinuteBody))
+	require.NoError(t, err)
+	req.Header.Set(hourCacheHeader, hourCacheTTL)
+
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	require.Equal(t, []string{fiveMinuteBody}, server.bodies)
+	require.Equal(t, []string{""}, server.headers)
+	require.True(t, cache.usable())
 }

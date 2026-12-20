@@ -91,7 +91,7 @@ func (c *coordinator) buildAnthropicProvider(baseURL, apiKey string, headers map
 	if oauthActive {
 		transport = &betaQueryTransport{rt: transport}
 	}
-	transport = &hourCacheTransport{rt: transport, cache: c.hourCache}
+	transport = &hourCacheTransport{rt: transport, cache: c.hourCache, providerID: providerID}
 	opts = append(opts, anthropic.WithHTTPClient(&http.Client{Transport: transport}))
 	return anthropic.New(opts...)
 }
