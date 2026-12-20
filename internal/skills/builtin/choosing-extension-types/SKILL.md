@@ -17,7 +17,7 @@ Anvil has three places to put reusable guidance: skills, commands and agents. Pi
 |---|---|---|---|
 | Skill | The model, from its description. The user from the picker or `/`. A command's `skills:`. Anyone by name. | Its body is added to the current conversation. | Its description, on every turn. |
 | Unlisted skill (`unlisted: true`) | The user from the picker or `/`. A command's `skills:`. Any agent or skill that names it. Never the model on its own. | Same as a skill. | None. |
-| Command (`COMMAND.md`) | The user, as `/name args`. Under `--chief`, also the chief, which starts a lead on it (see Frontmatter). | The current conversation. Skills in its `skills:` are sent with it. | None. |
+| Command (`COMMAND.md`) | The user, as `/name args`. Under `--chief`, also the chief, which starts a lead on it, and leads, which read it by path (see Frontmatter). | The current conversation. Skills in its `skills:` are sent with it. | None. |
 | Agent (agent `.md`) | The orchestrator, through `task`, using `role`, `delegate_when` and `dont_delegate_when`. | Its own context window, model, and tool, skill and MCP allow-lists. Only its result comes back. | One routing entry. |
 
 `skills:` means different things in the two frontmatters:
@@ -42,7 +42,7 @@ Take the first row that fits.
 - **Agents hold a role, not knowledge.** An agent file says who it is, when to use it and what it returns. Procedures it follows belong in skills it names, so other agents and commands can reuse them.
 - **Commands orchestrate. Skills hold the know-how.** If a command contains a procedure the model could want without the user asking, move that procedure into a skill and keep the command thin.
 - **A wrapper command stays thin.** It lists the skill in `skills:`, passes `$ARGUMENTS`, and adds only steps that apply to starting it by hand. Don't restate the skill's steps.
-- **The model never runs a command.** If an agent needs part of a command, that part belongs in a skill (row 2 or 3). The chief starting a lead on one is the exception: the lead gets the command as its first message.
+- **The model never runs a command.** If an agent needs part of a command, that part belongs in a skill (row 2 or 3). Leads are the exception: the chief starts a lead on one as its first message, and a lead reads a listed command by path for a step its work calls for.
 - **A listed description must earn its place.** Every turn pays for it. If a skill should fire only when something asks for it, make it unlisted.
 - **Name unlisted skills where they're used.** Nothing lists them, so the command's `skills:`, the agent body or the calling skill must name them exactly. Unlisted skills that nothing names are dead.
 - **Skills reference each other by bare name** (for example "load the **go-style** skill"), never by file path.
@@ -69,7 +69,7 @@ skills: [refactoring-code]
 ---
 ```
 
-Under `--chief`, the chief of staff starts leads on commands: a command typed in its window, or one it picks from its list, becomes a new lead's first message, so a lead follows it without the user typing it there. Three keys control this. `user_only: true` keeps a command for the user alone, so the chief window refuses it and the chief can't start a lead on it. `chief: follow` marks a command about the chief's own conversation, which the chief window sends expanded for the chief to follow itself. `interactive: true` marks a command whose questions the lead's chief passes to the user unanswered. A command with named `$UPPER_CASE` arguments can't be started by the chief.
+Under `--chief`, the chief of staff starts leads on commands: a command typed in its window, or one it picks from its list, becomes a new lead's first message, so a lead follows it without the user typing it there. Three keys control this. `user_only: true` keeps a command for the user alone, so the chief window refuses it and the chief can't start a lead on it. `chief: follow` marks a command about the chief's own conversation, which the chief window sends expanded for the chief to follow itself. `interactive: true` marks a command whose questions the lead's chief passes to the user unanswered. A command with named `$UPPER_CASE` arguments can't be started by the chief. Leads see the commands the chief can start a lead on, except interactive ones, and read them by path for a step their work calls for.
 
 In a command body, `$ARGUMENTS` is the text typed after `/name`. Every other `$UPPER_CASE` word becomes a required argument that a dialog asks for before the command runs, so name environment variables without the `$` (the `WRAP_HUB` environment variable).
 
