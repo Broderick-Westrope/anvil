@@ -16,8 +16,8 @@ const (
 	// before stopping it, so a slow command can't hold the chief from the
 	// user.
 	ChiefCommandTimeout = 30 * time.Second
-	// ChiefMaxOutputLength caps each stream of a chief command's output,
-	// since every result stays in the chief's long-lived context.
+	// ChiefMaxOutputLength caps a chief command's output, since every
+	// result stays in the chief's long-lived context.
 	ChiefMaxOutputLength = 8000
 )
 
@@ -49,7 +49,7 @@ func chiefBashDescription(timeout time.Duration) string {
 	return fmt.Sprintf(`Run a quick shell command to answer a question, such as gh api, gh pr view, git log or git status in a repo, ls or jq.
 
 - Commands run under the user's permission rules and stop after %d seconds; there is no background mode.
-- Output is capped at %d characters per stream, the rest spilled to a file you can view. Filter at the source (gh --jq, rg, head) rather than reading a lot.
+- Output is capped at %d characters, the rest spilled to a file. Narrow the command (gh --jq, rg, head) rather than reading the spill.
 - Each command runs in a fresh shell: set working_dir or use git -C <dir> rather than cd.
 - Blocked commands (%s) return an error.`,
 		int(timeout.Seconds()), ChiefMaxOutputLength, strings.Join(bannedCommands, ", "))

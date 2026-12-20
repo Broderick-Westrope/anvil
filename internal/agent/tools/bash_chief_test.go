@@ -49,6 +49,7 @@ func TestChiefBashTool_StopsACommandAtTheTimeoutRatherThanBackgroundingIt(t *tes
 	require.Contains(t, resp.Content, "before")
 	require.NotContains(t, resp.Content, "late")
 	require.Contains(t, resp.Content, "stopped after 300ms")
+	require.NotContains(t, resp.Content, "aborted before completion", "one line says it stopped")
 	require.Contains(t, resp.Content, "lead")
 	var meta BashResponseMetadata
 	require.NoError(t, json.Unmarshal([]byte(resp.Metadata), &meta))
@@ -73,7 +74,7 @@ func TestChiefBashTool_CapsOutputAtTheChiefLimit(t *testing.T) {
 	t.Parallel()
 	tool := newChiefBashToolForTest(t, ChiefCommandTimeout)
 
-	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "seq 1 20000"})
+	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "seq 1 20000; seq 1 20000 >&2"})
 
 	require.Contains(t, resp.Content, "lines truncated, full output: ")
 	head, _, _ := strings.Cut(resp.Content, "\n\n...")

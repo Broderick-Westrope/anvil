@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -290,11 +291,14 @@ type bashRunner struct {
 	quickTimeout time.Duration
 }
 
-func (r bashRunner) outputLimit() int {
-	if r.quickTimeout > 0 {
-		return ChiefMaxOutputLength
+// format renders a finished command's output. The chief's output is capped
+// as a whole at ChiefMaxOutputLength, since it all stays in the chief's
+// context; other output is capped per stream.
+func (r bashRunner) format(stdout, stderr string, execErr error) string {
+	if r.quickTimeout == 0 {
+		return formatOutput(stdout, stderr, execErr, r.spillDir, MaxOutputLength)
 	}
-	return MaxOutputLength
+	return truncateOutput(formatOutput(stdout, stderr, execErr, r.spillDir, math.MaxInt), r.spillDir, ChiefMaxOutputLength)
 }
 
 func (r bashRunner) run(ctx context.Context, params BashParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
@@ -359,13 +363,16 @@ func (r bashRunner) run(ctx context.Context, params BashParams, call fantasy.Too
 	}
 	stdout, stderr, done, execErr := bgShell.GetOutput()
 
+	// The chief's shell stops a command at its timeout and reports what it
+	// printed, even when the kill outlasts its grace period.
 	stopped := !done && r.quickTimeout > 0
 	if stopped {
 		_ = bgManager.Kill(bgShell.ID())
-		stdout, stderr, done, execErr = bgShell.GetOutput()
+		stdout, stderr, _, _ = bgShell.GetOutput()
+		execErr = nil
 	}
 
-	if done {
+	if done || stopped {
 		// The command finished while we waited, so return its output
 		// directly. Remove it from the background manager rather than
 		// calling Kill(), which cancels the context and corrupts the
@@ -378,7 +385,7 @@ func (r bashRunner) run(ctx context.Context, params BashParams, call fantasy.Too
 			return fantasy.ToolResponse{}, fmt.Errorf("error executing command: %w", execErr)
 		}
 
-		stdout = formatOutput(stdout, stderr, execErr, r.spillDir, r.outputLimit())
+		stdout = r.format(stdout, stderr, execErr)
 		if stopped {
 			stdout += fmt.Sprintf("\nCommand stopped after %s: the chief's shell is for quick checks, so hand anything slower to a lead.", r.quickTimeout)
 		}
