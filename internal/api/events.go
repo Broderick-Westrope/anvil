@@ -185,10 +185,11 @@ type Lead struct {
 	DisplayState string `json:"display_state"`
 	StateSince   int64  `json:"state_since"`
 	// Unseen is true when the lead's latest activity came after it was
-	// last viewed: its latest call ending (except a call the user stopped,
-	// or the close of a lead the user closed), its latest question that
-	// reached the user (not one the chief answered or dismissed itself),
-	// or the chief closing it.
+	// last viewed: its work ending (its latest call, or on a closed lead
+	// the call before its close; never a call the user stopped or the
+	// work of a lead the user closed) or its latest question that reached
+	// the user (not one the chief answered or dismissed itself). A close
+	// is no activity, so a lead seen before it closed stays seen.
 	Unseen bool `json:"unseen"`
 	// LastActivityAt is the time of that latest activity, 0 when it has
 	// none.

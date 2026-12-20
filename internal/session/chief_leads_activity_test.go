@@ -8,12 +8,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestALeadsActivityIsItsLatestEndQuestionOrChiefClose(t *testing.T) {
+func TestALeadsActivityIsItsWorksEndOrLatestQuestion(t *testing.T) {
 	t.Parallel()
 	ended := func(state session.SubagentCallState, finished int64) session.ChiefLead {
 		return session.ChiefLead{LastCallState: state, FinishedAt: finished}
 	}
+	// A close is a call of its own, so closing moves the lead's latest
+	// call to the call before and makes the close call, ending at, the
+	// latest.
 	closedBy := func(l session.ChiefLead, by session.LeadCloser, at int64) session.ChiefLead {
+		l.PrevCallState, l.PrevCallFinishedAt = l.LastCallState, l.FinishedAt
+		l.LastCallState, l.FinishedAt = session.SubagentCallCompleted, at
 		l.ClosedBy, l.ClosedAt = by, at
 		return l
 	}
@@ -41,11 +46,18 @@ func TestALeadsActivityIsItsLatestEndQuestionOrChiefClose(t *testing.T) {
 		"asked after the user stopped it":      {lead: asked(ended(session.SubagentCallCancelled, 20_000), 25_000), viewed: 21_000, activity: 25_000, unseen: true},
 		"asked after an end seen":              {lead: asked(ended(session.SubagentCallCompleted, 20_000), 25_000), viewed: 21_000, activity: 25_000, unseen: true},
 		"ended after a question seen":          {lead: asked(ended(session.SubagentCallCompleted, 26_000), 25_000), viewed: 25_500, activity: 26_000, unseen: true},
-		"closed by the chief, never viewed":    {lead: closedBy(ended(session.SubagentCallCompleted, 29_000), session.LeadClosedByChief, 30_000), viewed: 29_999, activity: 30_000, unseen: true},
-		"closed by the chief, viewed at it":    {lead: closedBy(ended(session.SubagentCallCompleted, 29_000), session.LeadClosedByChief, 30_000), viewed: 30_000, activity: 30_000, unseen: false},
+		"closed by the chief, never viewed":    {lead: closedBy(ended(session.SubagentCallCompleted, 29_000), session.LeadClosedByChief, 30_000), activity: 29_000, unseen: true},
+		"closed by the chief, viewed in time":  {lead: closedBy(ended(session.SubagentCallCompleted, 29_000), session.LeadClosedByChief, 30_000), viewed: 29_998, activity: 29_000, unseen: true},
+		"closed by the chief after it's seen":  {lead: closedBy(ended(session.SubagentCallCompleted, 29_000), session.LeadClosedByChief, 30_000), viewed: 29_999, activity: 29_000, unseen: false},
+		"closed by the chief, failed work":     {lead: closedBy(ended(session.SubagentCallFailed, 29_000), session.LeadClosedByChief, 30_000), activity: 29_000, unseen: true},
+		"closed by the chief after a stop":     {lead: closedBy(ended(session.SubagentCallCancelled, 29_000), session.LeadClosedByChief, 30_000), activity: 0, unseen: false},
+		"closed by the chief with no work":     {lead: closedBy(session.ChiefLead{}, session.LeadClosedByChief, 30_000), activity: 0, unseen: false},
+		"closed by the chief after a question": {lead: asked(closedBy(ended(session.SubagentCallCompleted, 29_000), session.LeadClosedByChief, 30_000), 29_500), viewed: 29_999, activity: 29_500, unseen: false},
 		"closed by the user":                   {lead: closedBy(ended(session.SubagentCallCompleted, 29_000), session.LeadClosedByUser, 30_000), activity: 0, unseen: false},
 		"closed by the user after a question":  {lead: asked(closedBy(ended(session.SubagentCallCompleted, 29_000), session.LeadClosedByUser, 30_000), 25_000), activity: 25_000, unseen: true},
 		"closed with no closer":                {lead: closedBy(session.ChiefLead{}, "", 30_000), activity: 0, unseen: false},
+		"open, with an earlier call stopped":   {lead: session.ChiefLead{LastCallState: session.SubagentCallCompleted, FinishedAt: 20_000, PrevCallState: session.SubagentCallCancelled, PrevCallFinishedAt: 10_000}, activity: 20_000, unseen: true},
+		"open, ignoring an earlier call":       {lead: session.ChiefLead{LastCallState: session.SubagentCallCompleted, FinishedAt: 20_000, PrevCallState: session.SubagentCallCompleted, PrevCallFinishedAt: 30_000}, viewed: 21_000, activity: 20_000, unseen: false},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -174,22 +186,63 @@ func TestOnlyAQuestionThatReachedTheUserIsActivity(t *testing.T) {
 	}
 }
 
-func TestAChiefsCloseIsActivity(t *testing.T) {
-	t.Parallel()
-	f := newQuestionFixture(t)
+// chiefClose closes the fixture's lead by a chief's close call, at
+// closedAt.
+func (f questionFixture) chiefClose(t *testing.T, closedAt time.Time) {
+	t.Helper()
 	last := f.startCloseCall(t, "chief-msg$$close-call")
-	closedAt := time.Now().Add(time.Hour)
 	_, err := f.store.EndLeadCloseCall(t.Context(), "chief-msg$$close-call", "i1", session.SubagentCallCompleted, last,
 		func(bool, []int64) string { return "closed" }, closedAt)
 	require.NoError(t, err)
+}
+
+func TestAChiefsCloseKeepsALeadSeenOnceItsWorkEnded(t *testing.T) {
+	t.Parallel()
+	f := newQuestionFixture(t)
+	f.endCall(t, "msg-2$$call-2", session.SubagentCallCompleted)
+	worked := f.onlyLead(t)
+	f.view(t, worked.FinishedAt+999)
+	f.chiefClose(t, time.Now().Add(time.Hour))
 
 	lead := f.onlyLead(t)
 	require.Equal(t, session.LeadClosedByChief, lead.ClosedBy)
-	require.Equal(t, closedAt.UnixMilli(), lead.LastActivityAt())
+	require.Equal(t, "chief-msg$$close-call", lead.LastCallID)
+	require.Equal(t, session.SubagentCallCompleted, lead.PrevCallState)
+	require.Equal(t, worked.FinishedAt, lead.PrevCallFinishedAt, "the work's end")
+	require.Equal(t, worked.FinishedAt, lead.LastActivityAt())
+	require.False(t, lead.Unseen())
+}
+
+func TestAChiefsCloseLeavesUnseenWorkUnseen(t *testing.T) {
+	t.Parallel()
+	f := newQuestionFixture(t)
+	f.endCall(t, "msg-2$$call-2", session.SubagentCallCompleted)
+	worked := f.onlyLead(t)
+	closedAt := time.Now().Add(time.Hour)
+	f.chiefClose(t, closedAt)
+
+	lead := f.onlyLead(t)
+	require.Equal(t, closedAt.UnixMilli(), lead.ClosedAt)
+	require.Equal(t, worked.FinishedAt, lead.LastActivityAt(), "the work's end, not the close")
 	require.True(t, lead.Unseen())
 
-	f.view(t, closedAt.UnixMilli())
+	f.view(t, worked.FinishedAt+998)
+	require.True(t, f.onlyLead(t).Unseen(), "within the second the work ended in")
+	f.view(t, worked.FinishedAt+999)
 	require.False(t, f.onlyLead(t).Unseen())
+}
+
+func TestAChiefsCloseAfterTheUserStoppedTheLeadIsNoActivity(t *testing.T) {
+	t.Parallel()
+	f := newQuestionFixture(t)
+	f.endCall(t, "msg-2$$call-2", session.SubagentCallCancelled)
+	f.chiefClose(t, time.Now())
+
+	lead := f.onlyLead(t)
+	require.Equal(t, session.SubagentCallCancelled, lead.PrevCallState)
+	require.NotZero(t, lead.PrevCallFinishedAt)
+	require.Zero(t, lead.LastActivityAt())
+	require.False(t, lead.Unseen())
 }
 
 func TestAUsersCloseIsNoActivity(t *testing.T) {

@@ -11,13 +11,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// closedLead adds a lead to the chief, closed at closedAt by the close
-// call callID.
+// closedLead adds a lead to the chief whose work ended a minute before
+// closedAt, closed at closedAt by the close call callID.
 func closedLead(t *testing.T, h *harness, title, callID string, closedAt time.Time) string {
 	t.Helper()
 	leadID := openLead(t, h, title)
+	finishWork(t, h, leadID, closedAt.Add(-time.Minute))
 	closeWith(t, h, leadID, callID, closedAt)
 	return leadID
+}
+
+// finishWork ends leadID's start call, completed in at's second.
+func finishWork(t *testing.T, h *harness, leadID string, at time.Time) {
+	t.Helper()
+	_, err := h.f.Conn.ExecContext(h.f.Context, "UPDATE subagent_calls SET state = ?, finished_at = ? WHERE id = ?",
+		session.SubagentCallCompleted, at.Unix(), leadID+"-start")
+	require.NoError(t, err)
 }
 
 func openLead(t *testing.T, h *harness, title string) string {
@@ -102,7 +111,7 @@ func TestLeadListSaysWhoClosedALead(t *testing.T) {
 	require.Equal(t, "chief", got[byChief]["closed_by"])
 	require.Equal(t, "user", got[byUser]["closed_by"])
 	require.Equal(t, true, got[byChief]["unseen"])
-	require.InDelta(t, float64(closedAt.UnixMilli()), got[byChief]["last_activity_at"], 0)
+	require.InDelta(t, float64(closedAt.Add(-time.Minute).Unix()*1000), got[byChief]["last_activity_at"], 0, "the work's end")
 	require.Equal(t, false, got[byUser]["unseen"], "the user's own close")
 	require.InDelta(t, 0, got[byUser]["last_activity_at"], 0, "present when 0")
 }
@@ -147,6 +156,7 @@ func TestMarkingAClosedLeadViewedRepublishesIt(t *testing.T) {
 	leadID := openLead(t, h, "chief")
 	h.s.Poke()
 	leadChanged(t, events, leadID, func(api.Lead) bool { return true })
+	finishWork(t, h, leadID, time.Now().Add(-2*time.Minute))
 	closeWith(t, h, leadID, "msg-chief$$close-chief", time.Now().Add(-time.Minute))
 	h.s.Poke()
 	closed := leadChanged(t, events, leadID, func(l api.Lead) bool { return l.ClosedAt != 0 })

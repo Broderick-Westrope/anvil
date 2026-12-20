@@ -290,6 +290,10 @@ SELECT
     CAST(COALESCE(c.instance_id, '') AS TEXT) AS last_call_instance_id,
     CAST(COALESCE(c.pid, 0) AS INTEGER) AS last_call_pid,
     CAST(COALESCE(c.instance_start_token, 0) AS INTEGER) AS last_call_start_token,
+    -- The call before the latest, which on a closed lead is the last of
+    -- its work, since the latest is its close.
+    CAST(COALESCE(p.state, '') AS TEXT) AS prev_call_state,
+    CAST(COALESCE(p.finished_at, 0) * 1000 AS INTEGER) AS prev_call_finished_at,
     -- Only a finished or failed call's report is read, capped, since every
     -- lead is listed on each refresh.
     CAST(CASE WHEN c.state IN ('completed', 'failed') THEN substr(c.result, 1, 16384) ELSE '' END AS TEXT) AS last_call_result,
@@ -302,6 +306,8 @@ LEFT JOIN subagents sa ON sa.session_id = l.session_id
 LEFT JOIN sessions s ON s.id = l.session_id
 LEFT JOIN subagent_calls c ON c.rowid = (
     SELECT rowid FROM subagent_calls WHERE subagent_calls.session_id = l.session_id ORDER BY created_at DESC, rowid DESC LIMIT 1)
+LEFT JOIN subagent_calls p ON p.rowid = (
+    SELECT rowid FROM subagent_calls WHERE subagent_calls.session_id = l.session_id ORDER BY created_at DESC, rowid DESC LIMIT 1 OFFSET 1)
 WHERE l.chief_session_id = ?1
     AND (l.closed_at IS NULL OR (CAST(?2 AS INTEGER) = 1 AND l.closed_at >= CAST(?3 AS INTEGER)))
     AND (CAST(?4 AS TEXT) = '' OR l.session_id = ?4)
@@ -335,6 +341,8 @@ type ListChiefLeadsRow struct {
 	LastCallInstanceID string        `json:"last_call_instance_id"`
 	LastCallPid        int64         `json:"last_call_pid"`
 	LastCallStartToken int64         `json:"last_call_start_token"`
+	PrevCallState      string        `json:"prev_call_state"`
+	PrevCallFinishedAt int64         `json:"prev_call_finished_at"`
 	LastCallResult     string        `json:"last_call_result"`
 	LastQuestionAt     int64         `json:"last_question_at"`
 }
@@ -373,6 +381,8 @@ func (q *Queries) ListChiefLeads(ctx context.Context, arg ListChiefLeadsParams) 
 			&i.LastCallInstanceID,
 			&i.LastCallPid,
 			&i.LastCallStartToken,
+			&i.PrevCallState,
+			&i.PrevCallFinishedAt,
 			&i.LastCallResult,
 			&i.LastQuestionAt,
 		); err != nil {
