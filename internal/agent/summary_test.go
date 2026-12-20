@@ -230,8 +230,8 @@ func TestSummarizeWarnsWhenItStopsAtItsLimit(t *testing.T) {
 }
 
 // TestSummarizeFailsWithoutSummaryText covers a summary whose thinking used
-// its whole output limit: storing it would replace the history with
-// nothing.
+// its whole output limit: the session goes back to where it was, so its
+// history stays and a retry can summarize it.
 func TestSummarizeFailsWithoutSummaryText(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)
@@ -245,13 +245,14 @@ func TestSummarizeFailsWithoutSummaryText(t *testing.T) {
 	}}
 	m := Model{Model: model, CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 1000}}
 	a := sideCallAgent(env, m, m, "", config.ProviderConfig{})
-	sessionID, _ := sessionWithUserMessage(t, env)
+	sessionID, leafID := sessionWithUserMessage(t, env)
 
 	require.ErrorIs(t, a.Summarize(t.Context(), sessionID, nil), errEmptySummary)
 
+	sess, err := env.sessions.Get(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.Equal(t, leafID, sess.LeafMessageID)
 	msgs, err := env.messages.List(t.Context(), sessionID)
 	require.NoError(t, err)
-	idx := slices.IndexFunc(msgs, func(m message.Message) bool { return m.MessageType == message.MessageTypeCompaction })
-	require.GreaterOrEqual(t, idx, 0)
-	require.Equal(t, message.FinishReasonError, msgs[idx].FinishPart().Reason)
+	require.False(t, slices.ContainsFunc(msgs, func(m message.Message) bool { return m.MessageType == message.MessageTypeCompaction }))
 }

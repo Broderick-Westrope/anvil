@@ -941,7 +941,7 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 		slog.Warn("Compaction summary stopped at its output limit, so it may be cut off", "session_id", sessionID)
 	}
 	if strings.TrimSpace(compactionMsg.Content().Text) == "" {
-		return run.recordFailure(errEmptySummary)
+		return run.recordFailure(fmt.Errorf("%w (finish reason %s)", errEmptySummary, resp.Response.FinishReason))
 	}
 
 	// Populate the CompactionContent part with the generated summary.

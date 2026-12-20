@@ -52,7 +52,7 @@ func (s *summaryRun) onTextDelta(_, text string) error {
 // the placeholder. It returns err, or the error that stopped the cleanup.
 func (s *summaryRun) recordFailure(err error) error {
 	var providerErr *fantasy.ProviderError
-	if errors.Is(err, context.Canceled) || s.genCtx.Err() != nil ||
+	if errors.Is(err, context.Canceled) || errors.Is(err, errEmptySummary) || s.genCtx.Err() != nil ||
 		(errors.As(err, &providerErr) && providerErr.StatusCode == http.StatusUnauthorized) {
 		if moveErr := s.a.sessions.MoveLeaf(s.persistCtx, s.sessionID, s.msg.ParentMessageID); moveErr != nil {
 			return fmt.Errorf("restoring summary parent: %w", moveErr)
