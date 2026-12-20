@@ -228,3 +228,30 @@ func TestSummarizeWarnsWhenItStopsAtItsLimit(t *testing.T) {
 		})
 	}
 }
+
+// TestSummarizeFailsWithoutSummaryText covers a summary whose thinking used
+// its whole output limit: storing it would replace the history with
+// nothing.
+func TestSummarizeFailsWithoutSummaryText(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	model := &recordingModel{respond: func(int) ([]fantasy.StreamPart, error) {
+		return []fantasy.StreamPart{
+			{Type: fantasy.StreamPartTypeReasoningStart, ID: "r"},
+			{Type: fantasy.StreamPartTypeReasoningDelta, ID: "r", Delta: "Thinking."},
+			{Type: fantasy.StreamPartTypeReasoningEnd, ID: "r"},
+			{Type: fantasy.StreamPartTypeFinish, FinishReason: fantasy.FinishReasonLength},
+		}, nil
+	}}
+	m := Model{Model: model, CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 1000}}
+	a := sideCallAgent(env, m, m, "", config.ProviderConfig{})
+	sessionID, _ := sessionWithUserMessage(t, env)
+
+	require.ErrorIs(t, a.Summarize(t.Context(), sessionID, nil), errEmptySummary)
+
+	msgs, err := env.messages.List(t.Context(), sessionID)
+	require.NoError(t, err)
+	idx := slices.IndexFunc(msgs, func(m message.Message) bool { return m.MessageType == message.MessageTypeCompaction })
+	require.GreaterOrEqual(t, idx, 0)
+	require.Equal(t, message.FinishReasonError, msgs[idx].FinishPart().Reason)
+}

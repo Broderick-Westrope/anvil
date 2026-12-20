@@ -850,6 +850,8 @@ func (a *sessionAgent) Summarize(ctx context.Context, sessionID string, opts fan
 	return err
 }
 
+var errEmptySummary = errors.New("the summary came back without text")
+
 // Anthropic wrote compaction summaries at about 70 output tokens a second,
 // counting the wait for the first token.
 const summaryOutputTokensPerSecond = 70
@@ -937,6 +939,9 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	}
 	if resp.Response.FinishReason == fantasy.FinishReasonLength {
 		slog.Warn("Compaction summary stopped at its output limit, so it may be cut off", "session_id", sessionID)
+	}
+	if strings.TrimSpace(compactionMsg.Content().Text) == "" {
+		return run.recordFailure(errEmptySummary)
 	}
 
 	// Populate the CompactionContent part with the generated summary.
