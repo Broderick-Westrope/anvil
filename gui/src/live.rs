@@ -7,31 +7,23 @@ use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
 use rune::Waker;
-use serde_json::json;
 
-use crate::api::{Endpoint, Session};
+use crate::actions;
+use crate::api::Endpoint;
 use crate::discovery;
 use crate::model::Update;
-use crate::wire::{self, Client, StreamMsg};
+use crate::wire::{self, Client};
 
 const SCAN_EVERY: Duration = Duration::from_secs(1);
 
-/// Starts discovery and streaming for `data_dir`; updates arrive on the returned channel.
-pub fn start(data_dir: PathBuf, waker: Waker) -> Receiver<Update> {
-    let (updates, rx) = mpsc::channel();
+/// Starts discovery and streaming for `data_dir`; updates go to `updates`.
+pub fn start(data_dir: PathBuf, updates: Sender<Update>, waker: Waker) {
     let (scans, scan_rx) = mpsc::channel::<()>();
-    let mut supervisor = Supervisor {
-        data_dir,
-        updates,
-        waker,
-        client_id: format!("anvil-gui-{}", std::process::id()),
-        streams: BTreeMap::new(),
-        last: None,
-    };
+    let mut supervisor = Supervisor { data_dir, updates, waker, client_id: actions::client_id(), streams: BTreeMap::new(), last: None };
     let served = rune::task::serve("anvil-gui-hosts", scan_rx, move |()| {
         supervisor.scan();
         ControlFlow::Continue(())
@@ -43,7 +35,6 @@ pub fn start(data_dir: PathBuf, waker: Waker) -> Receiver<Update> {
             }
         });
     }
-    rx
 }
 
 struct Stream {
@@ -94,13 +85,6 @@ impl Supervisor {
 
 fn stream(id: String, client: Client, stop: Arc<AtomicBool>, updates: Sender<Update>, waker: Waker) {
     wire::follow(&client, &stop, &mut |msg| {
-        if let StreamMsg::Connected(info) = &msg {
-            for chief in &info.instance.chief_session_ids {
-                if let Ok(session) = client.call::<Session>("session.get", &json!({ "id": chief })) {
-                    let _ = updates.send(Update::ChiefTitle { session_id: chief.clone(), title: session.title });
-                }
-            }
-        }
         if !stop.load(Ordering::Relaxed) {
             let _ = updates.send(Update::Stream(id.clone(), msg));
             waker();

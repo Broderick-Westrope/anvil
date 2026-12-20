@@ -48,6 +48,8 @@ type PermissionRequest struct {
 	// prompt's slot, and Audience the clients it is addressed to.
 	RootSessionID string   `json:"root_session_id,omitempty"`
 	Audience      Audience `json:"audience,omitzero"`
+	// CreatedAt is when the prompt was shown, Unix ms.
+	CreatedAt int64 `json:"created_at,omitempty"`
 }
 
 // PermissionResolved reports how a prompt for a tool call ended.

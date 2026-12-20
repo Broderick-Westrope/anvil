@@ -206,10 +206,12 @@ pub struct Permission {
     pub path: String,
     pub input: String,
     pub root_session_id: String,
+    /// When the prompt was shown, Unix ms.
+    pub created_at: i64,
 }
 
-/// How a permission prompt ended. The event has no key, so it names the prompt by request and
-/// tool call.
+/// How a permission prompt ended. A person's prompt ends with the key `permission:<id>`; older
+/// servers send no key, so the event also names the prompt by request and tool call.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct PermissionResolved {
@@ -230,11 +232,31 @@ pub struct BackgroundTask {
     pub removed: bool,
 }
 
-/// The part of a `session.get` result the GUI shows: a chief's title.
+/// The result of `usage.summary {from, to}`: what each chief and its leads cost between two
+/// instants (Unix ms).
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
-pub struct Session {
-    pub id: String,
-    pub title: String,
-    pub working_dir: String,
+pub struct UsageSummary {
+    pub from: i64,
+    pub to: i64,
+    pub chiefs: Vec<ChiefUsage>,
+}
+
+/// One chief's cost: `cost` is everything under it, `own_cost` its own session and the
+/// subagents that aren't leads.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ChiefUsage {
+    pub chief_session_id: String,
+    pub cost: f64,
+    pub own_cost: f64,
+    pub leads: Vec<LeadUsage>,
+}
+
+/// One lead's cost, its subagents' included.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LeadUsage {
+    pub session_id: String,
+    pub cost: f64,
 }

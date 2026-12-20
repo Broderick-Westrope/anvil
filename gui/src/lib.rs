@@ -1,9 +1,12 @@
-//! Anvil GUI: a read-only native view of every running Anvil host's leads and questions.
+//! Anvil GUI: a native view of every running Anvil host's leads and questions, and the dock that
+//! answers them.
 
 #![forbid(unsafe_code)]
 
+pub mod actions;
 pub mod api;
 pub mod app;
+pub mod decide;
 pub mod discovery;
 pub mod fixture;
 pub mod live;

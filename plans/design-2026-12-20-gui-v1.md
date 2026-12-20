@@ -1,0 +1,56 @@
+# GUI v1: acting from the GUI (20 Dec 2026)
+
+The read-only slice in `gui/` (anvil#236) shows the attention queue, the lead list and a focus sheet. v1 lets Brodie act from it, in four slices, one PR each. The design reference is the accepted blend mock (topics hub, `tooling/mockups/gui-poc-2026-12-16/visual/blend.html`); where this doc and the mock differ, this doc says why.
+
+## One chief
+
+v1 is built around one chief, which is how Anvil works today (Brodie, 20 Dec). Nothing in v1 builds per-topic chief structure, and nothing walls it off:
+
+- Entities still merge by key across every endpoint (contract v1 §12), since a single chief still means several hosts: the chief host plus one per directory.
+- Lead and question writes go to the endpoint whose `chief_session_ids` holds the lead's `chief_session_id`, found per call, not to a remembered "the chief" endpoint.
+- What only existed for several chiefs goes: the lead list's chief headers, the topic (the chief's directory) on queue rows and "under <chief>" in the lead sheet. With one chief they repeat the same word on every row.
+- Future work, not v1: the global snapshot and lead publisher read `ws.ChiefSessionID()`, so a host holding several chiefs sends only the first's leads.
+
+## Writes
+
+- Every write is a `POST /v1/call/{method}` to one endpoint, made on a worker thread; its result comes back down the update channel with the waker, like stream news. The UI thread never blocks on a socket.
+- A send that the lead will act on is held 5 seconds on the client before the call goes out, with a toast and Undo (`z`), as the mock's undo (the 17 Dec comparison moved undo client-side). While held or in flight the item leaves the queue; Undo or a refusal puts it back, and a refusal's reason shows in the toast (`already_resolved: another client answered first`).
+- After an action the cursor moves to the next item that needs Brodie, else the row after it.
+- The GUI must not run as an agent caller: launched from an Anvil shell it is refused writes (`forbidden`), as designed. Hand tests start it from a terminal that Anvil didn't spawn.
+
+## Slice 1: the decision dock
+
+Server:
+- A permission prompt carries `created_at`, Unix ms when it was shown, so its row has an age and sorts with the rest of Needs you.
+- `permission.resolved` carries the key `permission:<request_id>` when a person's prompt ended, so clients drop it by key like any other entity.
+- No question list in the global snapshot: open and proposed questions, answers sent but not yet read included, come nested in each lead, every change is a `lead_question.changed` with key `question:<id>`, and `question.list` covers the chief-handled ledger. A second list would repeat them (the chief and Brodie agreed, 20 Dec).
+
+GUI, as the mock's dock at the foot of the focus sheet:
+- Question with a proposal: Accept (`y`) sends the proposal, Edit (`e`) opens it in a field, Write my own (`a`) opens an empty one, `⌘↵` sends the field, `esc` goes back. Without a proposal the field is open. Calls `question.answer {id, text}`.
+- Permission: Allow once (`y`), Deny (`x`), and a follow-up field (`f`) that denies with the text as the reason, so the lead answers and asks again. Calls `permission.answer {id, decision}` on the endpoint that published the prompt.
+- Keys: `j`/`k` move through the queue, `n` jumps to the next item that needs Brodie.
+- Not in v1: the follow-up field on questions and the follow-up thread. Without the thread a question's follow-up is the same call as Write my own, so it would be a duplicate; it comes back with a thread view if one is wanted.
+
+## Slice 2: steer, close and mark viewed
+
+Server: a failed lead carries why it failed (its last call's error), shown as the failure in the sheet.
+
+GUI:
+- Working lead: a steer field (`a`); Enter steers now, Option-Enter queues for its next turn (`lead.message {session_id, text, interrupt}`); Stop (`x`) cancels it (`subagent.cancel`).
+- Failed lead: the failure, then Retry (`y`, a steer asking it to retry), Steer (`a`), Stop (`x`).
+- Done or interrupted lead: Close (`y`, `lead.close`) and Request changes (`r`, `lead.message`, which reaches the chief as "About @handle" for a stopped lead).
+- Opening a lead that is unseen marks it viewed (`lead.mark_viewed`), which also refreshes its changes.
+
+## Slice 3: the chief pane
+
+Server: chief titles reach clients (today `session.get` on a chief can return nothing).
+
+GUI: a collapsible pane (`\`) holding the chief's conversation only: its messages (`message.list` and the chief's session scope), and a field that sends to it (`turn.submit`). Brodie's messages in sans on a tinted band, the chief's in serif with no name, as the mock.
+
+## Slice 4: reviews and PR state
+
+GUI: a done lead's sheet becomes the mock's review card: one row per change with PR state as icon and word (open, draft, merged, closed, local, `↑N` unpushed), checks, and files with counts; Review in Revu (`D`, `vscode://broderick-westrope.revu/focus?path=<worktree>`), open the PR (`o`). Server gaps are found while building it.
+
+## Checks
+
+Each slice: model tests for every derived view and action, headless runtime tests that click and type through the dock, `--snap` scenes for each new state checked by eye, a `--tree` check, Go tests for each server change, the mutation check, a review pass, a hand test against a sandbox host (`ANVIL_GLOBAL_DATA`), then CI green and a squash merge.

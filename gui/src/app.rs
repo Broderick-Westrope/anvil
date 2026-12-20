@@ -1,17 +1,41 @@
 //! The app: its state, the scenes `--scene` renders, and how background updates reach the
-//! model (`setup` starts the threads, `poll` drains their channel on the UI thread).
+//! model (`setup` starts the threads, `poll` drains their channel on the UI thread and sends
+//! held calls whose time has come).
 
 use std::path::PathBuf;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rune::{App, AppSpec, Tx, Waker};
+use rune::{App, AppSpec, TextEdit, Titlebar, Tx, Waker};
 
+use crate::actions::{self, Actions, Outbox};
 use crate::discovery;
 use crate::fixture;
 use crate::live;
-use crate::model::{Model, Target, Update};
+use crate::model::{self, Group, Model, Target, Update};
+use crate::theme;
 use crate::ui;
+
+const TITLE: &str = "anvil";
+
+/// What the decision dock shows for a question: the proposal, or a field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Proposal,
+    /// The proposal, open in the field.
+    Edit,
+    /// An empty field for Brodie's own answer.
+    Own,
+}
+
+/// The decision dock's state for the selected row; selecting another row starts a fresh one.
+#[derive(Clone, Debug, Default)]
+pub struct Dock {
+    pub mode: Mode,
+    pub answer: TextEdit,
+    pub followup: TextEdit,
+}
 
 pub struct State {
     pub model: Model,
@@ -21,17 +45,46 @@ pub struct State {
     /// The Anvil data dir to watch; none for a fixture.
     pub data_dir: Option<PathBuf>,
     pub inbox: Option<Receiver<Update>>,
+    pub dock: Dock,
+    pub actions: Actions,
+    /// The window's clock at the last poll, seconds; holds and toasts run on it.
+    pub clock: f64,
+    /// The queue as the last poll saw it, for where the cursor lands when its row leaves.
+    pub last_groups: Vec<Group>,
+    /// The window title last set: `(N) anvil` while N items need Brodie.
+    pub title: String,
+    /// The cost popover is open.
+    pub cost_open: bool,
+    /// When `usage.summary` was last asked for, on the window clock; none to ask now.
+    pub usage_asked: Option<f64>,
 }
 
 impl State {
-    /// Watches the real data dir (`ANVIL_GLOBAL_DATA` honoured).
-    pub fn launch() -> State {
-        State { model: Model::default(), selected: None, now: now_ms(), data_dir: Some(discovery::data_dir()), inbox: None }
+    fn new(model: Model, now: i64, data_dir: Option<PathBuf>) -> State {
+        State {
+            model,
+            selected: None,
+            now,
+            data_dir,
+            inbox: None,
+            dock: Dock::default(),
+            actions: Actions::new(Outbox::Capture(Vec::new())),
+            clock: 0.0,
+            last_groups: Vec::new(),
+            title: TITLE.to_string(),
+            cost_open: false,
+            usage_asked: None,
+        }
     }
 
-    /// The fixture model at the fixture's clock, with nothing live.
+    /// Watches the real data dir (`ANVIL_GLOBAL_DATA` honoured).
+    pub fn launch() -> State {
+        State::new(Model::default(), now_ms(), Some(discovery::data_dir()))
+    }
+
+    /// The fixture model at the fixture's clock, with nothing live: calls are captured, not sent.
     pub fn fixture() -> State {
-        State { model: fixture::model(), selected: None, now: fixture::NOW, data_dir: None, inbox: None }
+        State::new(fixture::model(), fixture::NOW, None)
     }
 
     /// Applies every update the background threads queued; true when any arrived.
@@ -39,7 +92,12 @@ impl State {
         let Some(inbox) = &self.inbox else { return false };
         let mut changed = false;
         while let Ok(update) = inbox.try_recv() {
-            self.model.apply(update);
+            match update {
+                Update::Sent { id, result } => {
+                    self.actions.settle(id, result, self.clock);
+                }
+                update => self.model.apply(update),
+            }
             changed = true;
         }
         changed
@@ -52,58 +110,157 @@ fn now_ms() -> i64 {
 
 fn setup(s: &mut State, waker: Waker) {
     if let Some(dir) = s.data_dir.clone() {
-        s.inbox = Some(live::start(dir, waker));
+        let (updates, inbox) = mpsc::channel();
+        live::start(dir, updates.clone(), waker.clone());
+        s.actions.set_outbox(Outbox::Live { updates, waker });
+        s.inbox = Some(inbox);
     }
 }
 
-fn poll(s: &mut State, _clock: f64, _tx: &mut Tx) -> bool {
-    if s.data_dir.is_none() {
-        return false;
+fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
+    s.clock = clock;
+    let mut changed = s.drain();
+    if s.data_dir.is_some() {
+        let now = now_ms();
+        changed |= now / 60_000 != s.now / 60_000;
+        s.now = now;
     }
-    let changed = s.drain();
-    let now = now_ms();
-    let ticked = now / 60_000 != s.now / 60_000;
-    s.now = now;
-    changed || ticked
+    let (acted, wake) = s.actions.tick(clock, &s.model);
+    if let Some(due) = wake {
+        tx.wake_at(due);
+    }
+    s.ensure_cursor();
+    s.ask_usage(clock);
+    let needing = model::needs_count(&s.last_groups);
+    let title = if needing > 0 { format!("({needing}) {TITLE}") } else { TITLE.to_string() };
+    if title != s.title {
+        tx.set_title(title.clone());
+        s.title = title;
+    }
+    if let Some(asked) = s.usage_asked {
+        tx.wake_at(asked + USAGE_EVERY);
+    }
+    tx.wake_at(clock + (60_000 - s.now.rem_euclid(60_000)) as f64 / 1000.0);
+    let draining = s.actions.held_toast().is_some();
+    if draining {
+        tx.wake_at(clock + 1.0 / 30.0);
+    }
+    changed || acted || draining
+}
+
+/// Seconds between reads of today's cost.
+const USAGE_EVERY: f64 = 60.0;
+
+impl State {
+    /// Reads today's cost once every host has answered, then every minute, and when the
+    /// popover opens (which clears `usage_asked`).
+    fn ask_usage(&mut self, clock: f64) {
+        if !self.model.settled() || self.usage_asked.is_some_and(|at| clock - at < USAGE_EVERY) {
+            return;
+        }
+        let Some(socket) = self.model.usage_socket() else { return };
+        let to = self.now;
+        let at = rune::time::LocalTime::at(to);
+        let since_midnight = i64::from(at.hour * 3600 + at.minute * 60 + at.second) * 1000 + to.rem_euclid(1000);
+        let params = serde_json::json!({"from": to - since_midnight, "to": to});
+        self.actions.read(actions::Call { socket, method: "usage.summary".into(), params });
+        self.usage_asked = Some(clock);
+    }
+
+    /// Opens or closes the cost popover; opening reads the cost again.
+    pub fn toggle_cost(&mut self) {
+        self.cost_open = !self.cost_open;
+        if self.cost_open {
+            self.usage_asked = None;
+        }
+    }
+}
+
+fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    s.key(ev, tx)
 }
 
 /// Replaces whatever state the app started with by the fixture, so a scene never shows or
 /// starts live data.
 fn scene(s: &mut State, selected: Option<Target>) {
     *s = State::fixture();
-    s.selected = selected;
+    s.select(selected);
+    s.ensure_cursor();
 }
 
-pub fn app() -> App<State> {
-    let spec = AppSpec::<State> {
+/// The proposal open in the field.
+fn question_edit(s: &mut State) {
+    scene(s, Some(Target::Question(41)));
+    s.edit();
+}
+
+/// A follow-up typed under a permission.
+fn permission_followup(s: &mut State) {
+    scene(s, Some(Target::Permission("perm-1".into())));
+    s.dock.followup = TextEdit::new("Why staging and not the local stack?");
+    s.dock.followup.focused = true;
+}
+
+/// The proposal accepted, held with its undo toast; the cursor has moved on.
+fn answer_held(s: &mut State) {
+    scene(s, Some(Target::Question(41)));
+    s.accept(&mut Tx::default());
+}
+
+/// The app's spec, without the live launch: tests run it headless on the fixture.
+pub fn spec() -> AppSpec<State> {
+    AppSpec::<State> {
         scenes: &[
             ("queue", |s| scene(s, Some(Target::Question(41)))),
             ("lead", |s| scene(s, Some(Target::Lead("lead-vera".into())))),
             ("permission", |s| scene(s, Some(Target::Permission("perm-1".into())))),
             ("failed", |s| scene(s, Some(Target::Lead("lead-decay".into())))),
+            ("working", |s| scene(s, Some(Target::Lead("lead-gate".into())))),
+            ("stopped", |s| scene(s, Some(Target::Lead("lead-prune".into())))),
+            ("question-edit", question_edit),
+            ("permission-followup", permission_followup),
+            ("answer-held", answer_held),
+            ("cost", |s| {
+                scene(s, Some(Target::Question(41)));
+                s.cost_open = true;
+            }),
             ("empty", |s| {
                 *s = State::fixture();
                 s.model = Model::default();
                 s.model.scanned = true;
+                s.ensure_cursor();
                 s.data_dir = Some(PathBuf::from("~/.local/share/anvil"));
             }),
         ],
         setup: Some(setup),
         poll: Some(poll),
+        on_key: Some(on_key),
+        fonts: theme::FONTS,
+        families: theme::FAMILIES,
         ..AppSpec::new("Anvil", (1440.0, 900.0), State::fixture, ui::view)
-    };
-    App::new(spec).init(State::launch).settle_ready(Duration::from_secs(10), |s: &State| s.data_dir.is_none() || s.model.settled())
+    }
+}
+
+pub fn app() -> App<State> {
+    App::new(spec())
+        .titlebar(Titlebar::new(theme::TOP_BAR))
+        .init(State::launch)
+        .settle_ready(Duration::from_secs(10), |s: &State| s.data_dir.is_none() || s.model.settled())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::Env;
+    use crate::actions::Call;
+    use rune::{Env, Key, KeyEvent, Mods};
+    use serde_json::json;
+
+    const PROPOSAL: &str =
+        "Cap at 5 attempts with exponential backoff from 2s, and treat 503 like 429. Fail the gate with the last error attached.";
 
     fn runtime(selected: Option<Target>) -> rune::Runtime<State> {
-        let mut rt = App::new(AppSpec::new("Anvil", (1440.0, 900.0), State::fixture, ui::view))
-            .headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
-        rt.state.selected = selected;
+        let mut rt = App::new(spec()).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.state.select(selected);
         rt.frame(0.0);
         rt
     }
@@ -112,37 +269,541 @@ mod tests {
         rt.elements().into_iter().filter_map(|e| e.text).collect()
     }
 
+    fn texts_of(rt: &rune::Runtime<State>, key: &str) -> Vec<String> {
+        let Some(area) = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect) else { return Vec::new() };
+        rt.elements()
+            .into_iter()
+            .filter(|e| e.rect[1] >= area[1] && e.rect[1] < area[1] + area[3] && e.rect[0] >= area[0] && e.rect[0] < area[0] + area[2])
+            .filter_map(|e| e.text)
+            .collect()
+    }
+
+    fn press(rt: &mut rune::Runtime<State>, key: Key, mods: Mods) {
+        rt.key(KeyEvent { key, mods });
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn typed(rt: &mut rune::Runtime<State>, keys: &str) {
+        press(rt, Key::Text(keys.into()), Mods::default());
+    }
+
+    fn command_enter(rt: &mut rune::Runtime<State>) {
+        press(rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
+    }
+
+    /// Lets the 5s hold run out.
+    fn hold_ends(rt: &mut rune::Runtime<State>) {
+        rt.frame(actions::HOLD + 0.1);
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn call(socket: &str, method: &str, params: serde_json::Value) -> Call {
+        Call { socket: format!("/tmp/anvil-fixture/{socket}.sock"), method: method.into(), params }
+    }
+
     #[test]
-    fn the_queue_renders_its_groups_in_order_from_the_fixture() {
+    fn the_queue_renders_the_mocks_sections_in_order_from_the_fixture() {
         let rt = runtime(Some(Target::Question(41)));
         let order: Vec<f32> =
-            ["group-Needs you", "group-To review", "group-Working"].iter().map(|key| rt.find(key).expect(key).1).collect();
+            ["group-Needs you", "group-To review", "group-Working", "group-Stopped"].iter().map(|key| rt.find(key).expect(key).1).collect();
         assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "groups out of order: {order:?}");
         for key in [
             "row-question-41",
             "row-question-57",
             "row-permission-perm-1",
+            "row-permission-perm-3",
             "row-lead-lead-decay",
             "row-lead-lead-vera",
-            "row-lead-lead-flaky",
+            "row-lead-lead-docs",
+            "row-lead-lead-prune",
+            "chief-rail",
+            "topbar",
         ] {
             assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        for key in
+            ["row-lead-lead-retry", "row-lead-lead-flaky", "row-lead-lead-triage", "row-lead-lead-cycle", "row-permission-perm-2", "leads"]
+        {
+            assert!(rt.find(key).is_none(), "{key} should not show");
         }
         assert!(rt.find("focus-question").is_some());
         let texts = texts(&rt);
         assert!(texts.iter().any(|t| t == "Cap retries at 5, or time-box the retry loop to 10 minutes?"));
-        assert!(texts.iter().any(|t| t == "The chief proposes"));
-        assert!(texts.iter().any(|t| t == "Topics chief"), "chief groups: {texts:?}");
-        assert!(texts.iter().any(|t| t == "bank"));
+        assert!(texts.iter().any(|t| t == "Wants to run npm run e2e -- --project=staging --repeat-each=5"));
+        assert!(!texts.iter().any(|t| t == "Leads" || t == "read-only"), "no lead list: {texts:?}");
+        for key in ["dock-edit", "dock-own", "dock-accept"] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
     }
 
     #[test]
-    fn clicking_a_lead_shows_its_changes() {
+    fn the_first_row_is_selected_and_the_title_counts_what_needs_you() {
         let mut rt = runtime(None);
-        rt.click("leadrow-lead-vera");
+        assert_eq!(rt.state.selected, Some(Target::Question(41)));
+        assert_eq!(rt.state.title, "(5) anvil");
+        rt.click("dock-accept");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.title, "(4) anvil");
+    }
+
+    #[test]
+    fn a_selected_row_that_leaves_lands_the_cursor_on_the_next_that_needs_you() {
+        let mut rt = runtime(Some(Target::Question(57)));
+        let gone = crate::api::Event {
+            kind: "lead_question.changed".into(),
+            key: "question:57".into(),
+            data: json!({"question_id": 57, "lead_id": "lead-triage", "chief_id": "chief-topics", "state": "answered", "updated_at": i64::MAX}),
+            ..Default::default()
+        };
+        rt.state.model.apply_event("chief", gone);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-decay".into())));
+    }
+
+    #[test]
+    fn the_foot_of_the_queue_speaks_only_when_a_host_is_wrong() {
+        let mut rt = runtime(None);
+        assert!(rt.find("hosts").is_none(), "all well: nothing");
+        let (updates, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        updates.send(Update::Stream("9f2c1a".into(), crate::wire::StreamMsg::Lost("connection refused".into()))).unwrap();
+        updates.send(Update::Stream("chief".into(), crate::wire::StreamMsg::Refused("speaks protocol 2".into()))).unwrap();
+        rt.frame(1.0 / 60.0);
+        let texts = texts(&rt);
+        assert!(texts.iter().any(|t| t == "bank reconnecting: connection refused"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "topics: speaks protocol 2"));
+
+        updates.send(Update::Hosts(Vec::new())).unwrap();
+        rt.frame(1.0 / 60.0);
+        assert!(texts_of(&rt, "hosts").contains(&"No Anvil hosts running".to_string()));
+    }
+
+    #[test]
+    fn cost_today_opens_and_closes_its_popover() {
+        let mut rt = runtime(None);
+        assert!(texts(&rt).iter().any(|t| t == "$14.12 today"));
+        rt.click("cost");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.cost_open && rt.find("cost-popover").is_some());
+        let texts = texts(&rt);
+        for want in ["Cost today", "Chief", "$3.18", "@anvil-serve-sse", "ses-7f3a", "Total", "$14.12"] {
+            assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
+        }
+        press(&mut rt, Key::Escape, Mods::default());
+        assert!(!rt.state.cost_open && rt.find("cost-popover").is_none());
+        rt.click("cost");
+        rt.frame(1.0 / 60.0);
+        rt.click("row-lead-lead-docs");
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.cost_open, "a click outside closes it");
+        assert_eq!(rt.state.selected, Some(Target::Question(41)), "the click outside only closes it");
+    }
+
+    #[test]
+    fn cost_is_read_from_the_chief_host_and_hidden_until_it_arrives() {
+        let mut rt = runtime(None);
+        let reads = rt.state.actions.reads().to_vec();
+        assert_eq!(reads.len(), 1, "read once the hosts settle");
+        assert_eq!(reads[0].socket, "/tmp/anvil-fixture/chief.sock");
+        assert_eq!(reads[0].method, "usage.summary");
+        let (from, to) = (reads[0].params["from"].as_i64().unwrap(), reads[0].params["to"].as_i64().unwrap());
+        assert_eq!(to, fixture::NOW);
+        assert!(to - from < 86_400_000 && to >= from);
+        rt.frame(30.0);
+        assert_eq!(rt.state.actions.reads().len(), 1);
+        rt.frame(31.0);
+        assert_eq!(rt.state.actions.reads().len(), 2, "and again a minute later");
+        rt.click("cost");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.actions.reads().len(), 3, "and when the popover opens");
+
+        let mut rt = App::new(spec()).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.state.model.usage = None;
+        rt.frame(0.0);
+        assert!(rt.find("cost").is_none());
+        assert!(rt.find("topbar").is_some());
+    }
+
+    #[test]
+    fn each_scene_selects_what_it_is_named_for() {
+        let want = [
+            ("queue", Target::Question(41)),
+            ("lead", Target::Lead("lead-vera".into())),
+            ("permission", Target::Permission("perm-1".into())),
+            ("failed", Target::Lead("lead-decay".into())),
+            ("working", Target::Lead("lead-gate".into())),
+            ("stopped", Target::Lead("lead-prune".into())),
+            ("question-edit", Target::Question(41)),
+            ("permission-followup", Target::Permission("perm-1".into())),
+        ];
+        let spec = spec();
+        for (name, target) in want {
+            let (_, setup) = spec.scenes.iter().find(|(scene, _)| *scene == name).expect(name);
+            let mut s = State::fixture();
+            setup(&mut s);
+            assert_eq!(s.selected, Some(target), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_idle_window_wakes_once_a_minute_and_a_held_toast_drains_smoothly() {
+        let mut rt = runtime(None);
+        rt.frame(1.0);
+        let idle = rt.wake_deadline().expect("an idle window still wakes for ages and cost");
+        let wait = idle - rt.state.clock;
+        assert!((58.0..=60.5).contains(&wait), "idle wake in {wait}s");
+        typed(&mut rt, "y");
+        let wait = rt.wake_deadline().unwrap() - rt.state.clock;
+        assert!(wait <= 1.0 / 30.0 + 1e-6, "toast wake in {wait}s");
+    }
+
+    #[test]
+    fn the_toast_fits_its_message() {
+        let mut rt = runtime(Some(Target::Question(41)));
+        rt.click("dock-accept");
+        rt.frame(1.0 / 60.0);
+        let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).expect(key);
+        let toast = rect("toast");
+        assert!(toast[2] > 400.0, "toast squeezed to {}", toast[2]);
+        let message = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.text.as_deref() == Some("Sent to @pipeline-retry · held 5s before the lead reads it"))
+            .expect("message");
+        let undo = rect("toast-undo");
+        assert!(message.rect[0] + message.rect[2] <= undo[0], "the message runs into Undo");
+        assert!(message.rect[2] > 300.0, "message cut to {}", message.rect[2]);
+    }
+
+    #[test]
+    fn a_lead_with_no_cost_shows_none() {
+        let mut rt = runtime(Some(Target::Lead("lead-docs".into())));
+        assert!(rt.find("focus-lead").is_some());
+        assert!(!texts(&rt).iter().any(|t| (t.starts_with('$') && !t.ends_with("today")) || t.starts_with("Cost")), "{:?}", texts(&rt));
+        let (updates, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        let free = crate::api::Event {
+            kind: "lead.changed".into(),
+            key: "lead:lead-sse".into(),
+            data: json!({"session_id": "lead-sse", "handle": "anvil-serve-sse", "display_state": "done", "cost": 0.001}),
+            ..Default::default()
+        };
+        updates.send(Update::Stream("chief".into(), crate::wire::StreamMsg::Event(free))).unwrap();
+        rt.frame(1.0 / 60.0);
+        rt.click("row-lead-lead-sse");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("focus-lead").is_some());
+        assert!(!texts(&rt).iter().any(|t| t.starts_with("Cost")), "{:?}", texts(&rt));
+    }
+
+    #[test]
+    fn a_done_lead_shows_its_changes_and_cost() {
+        let mut rt = runtime(None);
+        rt.click("row-lead-lead-vera");
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-vera".into())));
         assert!(rt.find("focus-lead").is_some());
-        assert!(texts(&rt).iter().any(|t| t == "#412 open"));
+        assert!(rt.find("dock").is_none());
+        let texts = texts(&rt);
+        for want in ["Ready to review", "Cost $2.41", "#412 open", "+18", "\u{2212}1"] {
+            assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
+        }
+    }
+
+    #[test]
+    fn accepting_a_proposal_sends_it_once_the_hold_ends() {
+        let mut rt = runtime(Some(Target::Question(41)));
+        rt.click("dock-accept");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.actions.captured().is_empty(), "held, not sent");
+        assert!(rt.find("row-question-41").is_none(), "hidden while held");
+        assert_eq!(rt.state.selected, Some(Target::Question(57)), "the cursor moves to the next item that needs you");
+        assert_eq!(
+            rt.state.actions.held_toast().map(|t| t.text()).as_deref(),
+            Some("Sent to @pipeline-retry · held 5s before the lead reads it")
+        );
+        assert!(rt.find("toast-undo").is_some());
+        hold_ends(&mut rt);
+        assert_eq!(rt.state.actions.captured(), &[call("chief", "question.answer", json!({"id": 41, "text": PROPOSAL}))]);
+        assert!(rt.find("toast").is_none());
+        assert!(rt.find("row-question-41").is_none(), "hidden until the server drops it");
+    }
+
+    #[test]
+    fn an_edited_proposal_sends_the_edit() {
+        let mut rt = runtime(Some(Target::Question(41)));
+        typed(&mut rt, "e");
+        assert!(rt.state.dock.answer.focused);
+        assert!(rt.find("dock-send").is_some() && rt.find("dock-back").is_some());
+        typed(&mut rt, " Retry 502 too.");
+        command_enter(&mut rt);
+        hold_ends(&mut rt);
+        let text = format!("{PROPOSAL} Retry 502 too.");
+        assert_eq!(rt.state.actions.captured(), &[call("chief", "question.answer", json!({"id": 41, "text": text}))]);
+    }
+
+    #[test]
+    fn an_empty_answer_of_your_own_sends_nothing() {
+        let mut rt = runtime(Some(Target::Question(41)));
+        rt.click("dock-own");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("answer-field").is_some());
+        rt.click("dock-send");
+        hold_ends(&mut rt);
+        assert!(rt.state.actions.captured().is_empty());
+        assert!(rt.find("row-question-41").is_some());
+        press(&mut rt, Key::Escape, Mods::default());
+        assert!(rt.find("dock-accept").is_some(), "esc goes back to the proposal");
+    }
+
+    #[test]
+    fn a_question_without_a_proposal_opens_the_field() {
+        let mut rt = runtime(Some(Target::Question(57)));
+        assert!(rt.find("answer-field").is_some());
+        assert!(texts(&rt).iter().any(|t| t == "The chief has no proposal"));
+        assert!(rt.find("dock-back").is_none());
+        typed(&mut rt, "a");
+        typed(&mut rt, "Ten minutes.");
+        rt.click("dock-send");
+        hold_ends(&mut rt);
+        assert_eq!(rt.state.actions.captured(), &[call("chief", "question.answer", json!({"id": 57, "text": "Ten minutes."}))]);
+    }
+
+    #[test]
+    fn command_enter_sends_only_from_an_open_field_and_y_types_there() {
+        let mut rt = runtime(Some(Target::Question(41)));
+        command_enter(&mut rt);
+        assert!(rt.state.actions.pending().is_empty(), "no field open: nothing sent");
+        typed(&mut rt, "e");
+        typed(&mut rt, " y");
+        typed(&mut rt, "y");
+        assert!(rt.state.actions.pending().is_empty(), "y typed into the field doesn't accept");
+        assert!(rt.state.dock.answer.text.ends_with(" yy"));
+        command_enter(&mut rt);
+        assert_eq!(rt.state.actions.pending().len(), 1);
+    }
+
+    #[test]
+    fn clicking_the_selected_row_keeps_its_draft() {
+        let mut rt = runtime(Some(Target::Question(57)));
+        typed(&mut rt, "a");
+        typed(&mut rt, "Ten minutes.");
+        rt.click("row-question-57");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.dock.answer.text, "Ten minutes.");
+    }
+
+    #[test]
+    fn a_draft_survives_esc_and_a() {
+        let mut rt = runtime(Some(Target::Question(57)));
+        typed(&mut rt, "a");
+        typed(&mut rt, "Ten minutes.");
+        press(&mut rt, Key::Escape, Mods::default());
+        typed(&mut rt, "a");
+        assert_eq!(rt.state.dock.answer.text, "Ten minutes.");
+        assert!(rt.state.dock.answer.focused);
+    }
+
+    #[test]
+    fn undo_within_the_hold_sends_nothing() {
+        let mut rt = runtime(Some(Target::Question(41)));
+        typed(&mut rt, "y");
+        assert!(rt.find("row-question-41").is_none());
+        rt.frame(2.0);
+        typed(&mut rt, "z");
+        hold_ends(&mut rt);
+        assert!(rt.state.actions.captured().is_empty());
+        assert!(rt.find("row-question-41").is_some());
+        assert_eq!(rt.state.selected, Some(Target::Question(41)));
+    }
+
+    #[test]
+    fn undo_takes_back_the_newest_held_send_then_the_one_before() {
+        let mut rt = runtime(Some(Target::Permission("perm-1".into())));
+        typed(&mut rt, "y");
+        assert_eq!(rt.state.selected, Some(Target::Permission("perm-3".into())));
+        typed(&mut rt, "x");
+        assert_eq!(rt.state.actions.pending().len(), 2);
+        assert_eq!(
+            rt.state.actions.held_toast().map(|t| t.text()).as_deref(),
+            Some("Denied. @cycle-time will pick another route · held 5s")
+        );
+        typed(&mut rt, "z");
+        assert_eq!(rt.state.selected, Some(Target::Permission("perm-3".into())));
+        assert!(rt.find("toast-undo").is_some(), "the older send is still held");
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Undone"));
+        typed(&mut rt, "z");
+        assert_eq!(rt.state.selected, Some(Target::Permission("perm-1".into())));
+        assert!(rt.state.actions.pending().is_empty());
+        hold_ends(&mut rt);
+        assert!(rt.state.actions.captured().is_empty());
+    }
+
+    #[test]
+    fn a_refusal_while_another_send_is_held_keeps_undo() {
+        let mut rt = runtime(Some(Target::Permission("perm-1".into())));
+        typed(&mut rt, "y");
+        hold_ends(&mut rt);
+        let refused = rt.state.actions.pending()[0].id;
+        rt.state.select(Some(Target::Permission("perm-3".into())));
+        typed(&mut rt, "x");
+        let (updates, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        updates.send(Update::Sent { id: refused, result: Err("already_resolved: another client answered first".into()) }).unwrap();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("toast-notice").is_some() && rt.find("toast-undo").is_some(), "both show");
+        typed(&mut rt, "z");
+        assert_eq!(rt.state.selected, Some(Target::Permission("perm-3".into())));
+        hold_ends(&mut rt);
+        assert_eq!(rt.state.actions.captured().len(), 1, "only the first, refused, call went out");
+    }
+
+    #[test]
+    fn a_send_whose_target_was_answered_during_the_hold_is_dropped() {
+        let mut rt = runtime(Some(Target::Permission("perm-1".into())));
+        typed(&mut rt, "y");
+        let (updates, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        let resolved = crate::api::Event { kind: "permission.resolved".into(), key: "permission:perm-1".into(), ..Default::default() };
+        updates.send(Update::Stream("chief".into(), crate::wire::StreamMsg::Event(resolved))).unwrap();
+        hold_ends(&mut rt);
+        assert!(rt.state.actions.captured().is_empty());
+        assert!(rt.state.actions.pending().is_empty());
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("@lgtm-flaky was answered elsewhere"));
+    }
+
+    #[test]
+    fn a_send_whose_host_left_during_the_hold_is_dropped() {
+        let mut rt = runtime(Some(Target::Permission("perm-3".into())));
+        typed(&mut rt, "y");
+        let (updates, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        let chief = rt.state.model.hosts["chief"].endpoint.clone();
+        updates.send(Update::Hosts(vec![chief])).unwrap();
+        hold_ends(&mut rt);
+        assert!(rt.state.actions.captured().is_empty());
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("@cycle-time's host stopped; nothing was sent"));
+    }
+
+    #[test]
+    fn a_refused_call_brings_the_row_back_with_the_reason() {
+        let mut rt = runtime(Some(Target::Question(41)));
+        rt.click("dock-accept");
+        hold_ends(&mut rt);
+        let id = rt.state.actions.pending()[0].id;
+        let (updates, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        updates.send(Update::Sent { id, result: Err("already_resolved: another client answered first".into()) }).unwrap();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("row-question-41").is_some());
+        assert!(texts(&rt).iter().any(|t| t == "Not sent to @pipeline-retry: already_resolved: another client answered first"));
+    }
+
+    #[test]
+    fn a_permission_is_allowed_or_denied_on_the_endpoint_that_asked() {
+        let mut rt = runtime(Some(Target::Permission("perm-1".into())));
+        assert!(texts(&rt).iter().any(|t| t == "$ npm run e2e -- --project=staging --repeat-each=5"));
+        typed(&mut rt, "y");
+        assert_eq!(rt.state.selected, Some(Target::Permission("perm-3".into())));
+        rt.click("dock-deny");
+        hold_ends(&mut rt);
+        assert_eq!(
+            rt.state.actions.captured(),
+            &[
+                call("chief", "permission.answer", json!({"id": "perm-1", "decision": "allow_once"})),
+                call("9f2c1a", "permission.answer", json!({"id": "perm-3", "decision": "deny"})),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_follow_up_denies_with_the_question_as_the_reason() {
+        let mut rt = runtime(Some(Target::Permission("perm-1".into())));
+        typed(&mut rt, "f");
+        assert!(rt.state.dock.followup.focused);
+        typed(&mut rt, "Why staging?");
+        assert_eq!(rt.state.selected, Some(Target::Permission("perm-1".into())), "keys type into the field");
+        assert!(rt.find("followup-send").is_some());
+        press(&mut rt, Key::Enter, Mods::default());
+        hold_ends(&mut rt);
+        assert_eq!(
+            rt.state.actions.captured(),
+            &[call("chief", "permission.answer", json!({"id": "perm-1", "decision": "deny", "reason": "Why staging?"}))]
+        );
+    }
+
+    #[test]
+    fn j_k_arrows_and_n_move_the_cursor() {
+        let mut rt = runtime(None);
+        typed(&mut rt, "j");
+        assert_eq!(rt.state.selected, Some(Target::Question(57)));
+        press(&mut rt, Key::Down, Mods::default());
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-decay".into())));
+        typed(&mut rt, "k");
+        press(&mut rt, Key::Up, Mods::default());
+        assert_eq!(rt.state.selected, Some(Target::Question(41)));
+        rt.state.select(Some(Target::Lead("lead-vera".into())));
+        typed(&mut rt, "n");
+        assert_eq!(rt.state.selected, Some(Target::Question(41)));
+        rt.state.select(Some(Target::Permission("perm-3".into())));
+        typed(&mut rt, "n");
+        assert_eq!(rt.state.selected, Some(Target::Question(41)), "n wraps");
+    }
+
+    #[test]
+    fn a_held_key_repeats_only_to_move_the_cursor() {
+        let mut rt = runtime(Some(Target::Permission("perm-1".into())));
+        rt.key(KeyEvent { key: Key::Text("y".into()), mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+        for _ in 0..3 {
+            rt.repeat_key(KeyEvent { key: Key::Text("y".into()), mods: Mods::default() });
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.actions.pending().len(), 1, "one answer, not one per row");
+        assert_eq!(rt.state.selected, Some(Target::Permission("perm-3".into())));
+        rt.repeat_key(KeyEvent { key: Key::Text("k".into()), mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-decay".into())), "k repeats");
+        assert!(crate::decide::repeatable(&Key::Down) && crate::decide::repeatable(&Key::Text("k".into())));
+        for key in [Key::Text("y".into()), Key::Text("x".into()), Key::Text("z".into()), Key::Text("n".into()), Key::Escape, Key::Enter] {
+            assert!(!crate::decide::repeatable(&key), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn n_says_when_nothing_else_needs_you() {
+        let mut rt = runtime(None);
+        rt.state.model = Model::default();
+        rt.frame(1.0 / 60.0);
+        typed(&mut rt, "n");
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Nothing needs you"));
+        assert!(rt.find("focus-empty").is_some());
+
+        let mut rt = runtime(None);
+        for id in ["perm-1", "perm-3"] {
+            rt.state.model.apply_event(
+                "chief",
+                crate::api::Event { kind: "permission.resolved".into(), key: format!("permission:{id}"), ..Default::default() },
+            );
+        }
+        rt.state.model.apply_event(
+            "9f2c1a",
+            crate::api::Event { kind: "permission.resolved".into(), key: "permission:perm-3".into(), ..Default::default() },
+        );
+        for id in [41, 57] {
+            rt.state.model.apply_event(
+                "chief",
+                crate::api::Event {
+                    kind: "lead_question.changed".into(),
+                    key: format!("question:{id}"),
+                    data: json!({"question_id": id, "chief_id": "chief-topics", "state": "answered", "updated_at": i64::MAX}),
+                    ..Default::default()
+                },
+            );
+        }
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-decay".into())));
+        typed(&mut rt, "n");
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("That is the only one that needs you"));
     }
 }

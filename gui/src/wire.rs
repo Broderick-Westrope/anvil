@@ -479,8 +479,8 @@ mod tests {
             format!("HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\n\r\n{refused}", refused.len()),
         ]);
         let client = Client::new(&socket, "gui-test");
-        let session: crate::api::Session = client.call("session.get", &serde_json::json!({"id": "c1"})).unwrap();
-        assert_eq!(session.title, "Chief");
+        let session: Value = client.call("session.get", &serde_json::json!({"id": "c1"})).unwrap();
+        assert_eq!(session["title"], "Chief");
         assert_eq!(requests.recv().unwrap(), "POST /v1/call/session.get HTTP/1.1");
         match client.call::<Value>("session.get", &serde_json::json!({"id": "x"})) {
             Err(WireError::Call { reason, .. }) => assert_eq!(reason, "not_found"),
