@@ -973,10 +973,7 @@ func (c *coordinator) runOwned(ctx context.Context, first SessionAgentCall) (*fa
 
 	orch := c.getOrchestrator()
 	model := orch.Model()
-	maxTokens := model.CatwalkCfg.DefaultMaxTokens
-	if model.ModelCfg.MaxTokens != 0 {
-		maxTokens = model.ModelCfg.MaxTokens
-	}
+	maxTokens := model.outputLimit()
 
 	if !model.CatwalkCfg.SupportsImages && attachments != nil {
 		// filter out image attachments
@@ -1130,10 +1127,7 @@ func (c *coordinator) RunWake(ctx context.Context, sessionID string, eligible fu
 
 	orch := c.getOrchestrator()
 	model := orch.Model()
-	maxTokens := model.CatwalkCfg.DefaultMaxTokens
-	if model.ModelCfg.MaxTokens != 0 {
-		maxTokens = model.ModelCfg.MaxTokens
-	}
+	maxTokens := model.outputLimit()
 	providerCfg, ok := c.cfg.Config().Providers.Get(model.ModelCfg.Provider)
 	if !ok {
 		return nil, errModelProviderNotConfigured
@@ -2112,10 +2106,7 @@ var errRefreshSubAgentModels = errors.New("refresh sub-agent models")
 // refreshing credentials and the agent's models first when they changed.
 func (c *coordinator) subAgentCall(ctx context.Context, agent SessionAgent, sessionID, prompt string) (SessionAgentCall, error) {
 	model := agent.Model()
-	maxTokens := model.CatwalkCfg.DefaultMaxTokens
-	if model.ModelCfg.MaxTokens != 0 {
-		maxTokens = model.ModelCfg.MaxTokens
-	}
+	maxTokens := model.outputLimit()
 
 	providerCfg, ok := c.cfg.Config().Providers.Get(model.ModelCfg.Provider)
 	if !ok {
