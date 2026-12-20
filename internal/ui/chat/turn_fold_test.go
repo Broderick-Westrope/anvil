@@ -41,6 +41,16 @@ func (b *turnBuilder) steer(id string) MessageItem {
 	return NewUserMessageItem(b.sty, msg, attachments.NewRenderer(b.sty.Attachments))
 }
 
+// retry is a harness retry carried in a plain message with injection
+// parts, as older sessions stored them.
+func (b *turnBuilder) retry(id string) MessageItem {
+	msg := &message.Message{
+		ID: id, Role: message.User, CreatedAt: b.tick(),
+		Parts: message.InjectionParts([]message.InjectionContent{{Source: message.InjectionSourceHarness, Kind: message.InjectionKindRetry, Attempt: 1, MaxAttempts: 3, Reason: "overloaded"}}),
+	}
+	return NewUserMessageItem(b.sty, msg, attachments.NewRenderer(b.sty.Attachments))
+}
+
 func (b *turnBuilder) notice(id string) MessageItem {
 	msg := &message.Message{ID: id, Role: message.User, MessageType: message.MessageTypeJobEvent, CreatedAt: b.tick(), Parts: []message.ContentPart{message.TextContent{Text: "- Job 019 printed a line matching your watch (ready): up"}}}
 	return NewJobEventMessageItem(b.sty, msg)
@@ -86,7 +96,7 @@ func TestFoldTurns(t *testing.T) {
 	type want struct {
 		key                     string
 		start, end, reply, rEnd int
-		footer                  int
+		footer                  bool
 		ended                   bool
 	}
 	tests := map[string]struct {
@@ -101,19 +111,19 @@ func TestFoldTurns(t *testing.T) {
 					NewAssistantMessageItem(b.sty, done), b.info(done),
 				}
 			},
-			want: []want{{key: "u1", start: 0, end: 6, reply: 4, rEnd: 5, footer: 5, ended: true}},
+			want: []want{{key: "u1", start: 0, end: 6, reply: 4, rEnd: 5, footer: true, ended: true}},
 		},
 		"streaming text folds the tools before it": {
 			items: func(b *turnBuilder) []MessageItem {
 				return []MessageItem{b.user("u1"), b.bash("t1"), b.assistant("a1", "So far", "")}
 			},
-			want: []want{{key: "u1", start: 0, end: 3, reply: 2, rEnd: 3, footer: -1}},
+			want: []want{{key: "u1", start: 0, end: 3, reply: 2, rEnd: 3, footer: false}},
 		},
 		"tools the reply called stay after it": {
 			items: func(b *turnBuilder) []MessageItem {
 				return []MessageItem{b.user("u1"), b.bash("t1"), b.assistant("a1", "Next", message.FinishReasonToolUse), b.bash("t2")}
 			},
-			want: []want{{key: "u1", start: 0, end: 4, reply: 2, rEnd: 3, footer: -1}},
+			want: []want{{key: "u1", start: 0, end: 4, reply: 2, rEnd: 3, footer: false}},
 		},
 		"no text yet folds nothing": {
 			items: func(b *turnBuilder) []MessageItem {
@@ -129,19 +139,25 @@ func TestFoldTurns(t *testing.T) {
 			items: func(b *turnBuilder) []MessageItem {
 				return []MessageItem{b.user("u1"), b.bash("t1"), b.notice("n1"), b.bash("t2"), b.assistant("a1", "Done", message.FinishReasonEndTurn)}
 			},
-			want: []want{{key: "u1", start: 0, end: 5, reply: 4, rEnd: 5, footer: -1, ended: true}},
+			want: []want{{key: "u1", start: 0, end: 5, reply: 4, rEnd: 5, footer: false, ended: true}},
 		},
 		"a notice on the first step joins the run": {
 			items: func(b *turnBuilder) []MessageItem {
 				return []MessageItem{b.user("u1"), b.notice("n1"), b.bash("t1"), b.assistant("a1", "Done", message.FinishReasonEndTurn)}
 			},
-			want: []want{{key: "u1", start: 0, end: 4, reply: 3, rEnd: 4, footer: -1, ended: true}},
+			want: []want{{key: "u1", start: 0, end: 4, reply: 3, rEnd: 4, footer: false, ended: true}},
 		},
 		"a steer after tool-use narration joins the run": {
 			items: func(b *turnBuilder) []MessageItem {
 				return []MessageItem{b.user("u1"), b.assistant("a1", "Looking", message.FinishReasonToolUse), b.steer("s1"), b.bash("t1"), b.assistant("a2", "Done", message.FinishReasonEndTurn)}
 			},
-			want: []want{{key: "u1", start: 0, end: 5, reply: 4, rEnd: 5, footer: -1, ended: true}},
+			want: []want{{key: "u1", start: 0, end: 5, reply: 4, rEnd: 5, footer: false, ended: true}},
+		},
+		"an injection in a plain message joins the run": {
+			items: func(b *turnBuilder) []MessageItem {
+				return []MessageItem{b.user("u1"), b.bash("t1"), b.retry("r1"), b.bash("t2"), b.assistant("a1", "Done", message.FinishReasonEndTurn)}
+			},
+			want: []want{{key: "u1", start: 0, end: 5, reply: 4, rEnd: 5, footer: false, ended: true}},
 		},
 		"a notice after the footer starts a run": {
 			items: func(b *turnBuilder) []MessageItem {
@@ -152,8 +168,8 @@ func TestFoldTurns(t *testing.T) {
 				}
 			},
 			want: []want{
-				{key: "u1", start: 0, end: 4, reply: 2, rEnd: 3, footer: 3, ended: true},
-				{key: "n1", start: 4, end: 7, reply: 6, rEnd: 7, footer: -1, ended: true},
+				{key: "u1", start: 0, end: 4, reply: 2, rEnd: 3, footer: true, ended: true},
+				{key: "n1", start: 4, end: 7, reply: 6, rEnd: 7, footer: false, ended: true},
 			},
 		},
 		"a notice after an unfinished message starts a run": {
@@ -164,8 +180,8 @@ func TestFoldTurns(t *testing.T) {
 				}
 			},
 			want: []want{
-				{key: "u1", start: 0, end: 3, reply: 2, rEnd: 3, footer: -1, ended: true},
-				{key: "n1", start: 3, end: 6, reply: 5, rEnd: 6, footer: -1, ended: true},
+				{key: "u1", start: 0, end: 3, reply: 2, rEnd: 3, footer: false, ended: true},
+				{key: "n1", start: 3, end: 6, reply: 5, rEnd: 6, footer: false, ended: true},
 			},
 		},
 		"a human message after a tool-use stop starts a turn": {
@@ -176,8 +192,8 @@ func TestFoldTurns(t *testing.T) {
 				}
 			},
 			want: []want{
-				{key: "u1", start: 0, end: 4, reply: 2, rEnd: 3, footer: -1, ended: true},
-				{key: "u2", start: 4, end: 7, reply: 6, rEnd: 7, footer: -1},
+				{key: "u1", start: 0, end: 4, reply: 2, rEnd: 3, footer: false, ended: true},
+				{key: "u2", start: 4, end: 7, reply: 6, rEnd: 7, footer: false},
 			},
 		},
 		"items before the first message don't fold": {
@@ -194,14 +210,14 @@ func TestFoldTurns(t *testing.T) {
 			items: func(b *turnBuilder) []MessageItem {
 				return []MessageItem{b.user("u1"), b.bash("t1"), b.assistant("a1", "Real", message.FinishReasonToolUse), b.compaction("c1")}
 			},
-			want: []want{{key: "u1", start: 0, end: 4, reply: 2, rEnd: 3, footer: -1, ended: true}},
+			want: []want{{key: "u1", start: 0, end: 4, reply: 2, rEnd: 3, footer: false, ended: true}},
 		},
 		"a footer for another message isn't the reply's": {
 			items: func(b *turnBuilder) []MessageItem {
 				halted := b.assistantMsg("a2", "", message.FinishReasonEndTurn)
 				return []MessageItem{b.user("u1"), b.bash("t1"), b.assistant("a1", "Next", message.FinishReasonToolUse), b.bash("t2"), b.info(halted)}
 			},
-			want: []want{{key: "u1", start: 0, end: 5, reply: 2, rEnd: 3, footer: -1}},
+			want: []want{{key: "u1", start: 0, end: 5, reply: 2, rEnd: 3, footer: false}},
 		},
 		"a branch summary starts a turn": {
 			items: func(b *turnBuilder) []MessageItem {
@@ -212,8 +228,8 @@ func TestFoldTurns(t *testing.T) {
 				}
 			},
 			want: []want{
-				{key: "u1", start: 0, end: 4, reply: 2, rEnd: 3, footer: -1, ended: true},
-				{key: "bs1", start: 4, end: 7, reply: 6, rEnd: 7, footer: -1},
+				{key: "u1", start: 0, end: 4, reply: 2, rEnd: 3, footer: false, ended: true},
+				{key: "bs1", start: 4, end: 7, reply: 6, rEnd: 7, footer: false},
 			},
 		},
 	}
@@ -247,7 +263,7 @@ func TestFoldTurns_ReplyIncludesDiagramSegments(t *testing.T) {
 	require.Len(t, folds, 1)
 	require.Equal(t, 2, folds[0].Reply)
 	require.Equal(t, 5, folds[0].ReplyEnd)
-	require.Equal(t, 5, folds[0].Footer)
+	require.True(t, folds[0].Footer)
 	from, to := folds[0].FoldedRange()
 	require.Equal(t, []int{1, 2}, []int{from, to})
 }

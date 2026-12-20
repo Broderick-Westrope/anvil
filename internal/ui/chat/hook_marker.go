@@ -92,9 +92,8 @@ func withHookMarker(content, marker string, width int) string {
 		return content
 	}
 	first, rest, hasRest := strings.Cut(content, "\n")
-	room := width - lipgloss.Width(marker) - 1
-	if width > 0 && lipgloss.Width(first) > room {
-		first = ansi.Truncate(first, max(0, room), "…")
+	if width > 0 {
+		first = ansi.Truncate(first, max(0, width-lipgloss.Width(marker)-1), "…")
 	}
 	first += " " + marker
 	if !hasRest {

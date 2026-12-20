@@ -24,3 +24,14 @@ func TestExpandActionsEnabled(t *testing.T) {
 		})
 	}
 }
+
+func TestSetExpandActionsReportsAFailedWrite(t *testing.T) {
+	isolateGlobalConfig(t)
+
+	store, _ := loadConfiguredStore(t, "")
+	store.workspacePath = ""
+
+	require.ErrorIs(t, store.SetExpandActions(ScopeWorkspace, true), ErrNoWorkspaceConfig)
+	require.NoError(t, store.SetExpandActions(ScopeGlobal, true))
+	require.True(t, store.Config().Options.TUI.ExpandActionsEnabled())
+}

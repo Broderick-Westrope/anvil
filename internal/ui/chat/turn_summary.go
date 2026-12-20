@@ -41,9 +41,9 @@ type TurnSummaryItem struct {
 	turn   []MessageItem
 	// footer is the reply's model footer the line shows, or nil.
 	footer *AssistantInfoItem
-	// foldedVersions is the sum of folded's versions when counts and
-	// duration were last taken.
-	foldedVersions uint64
+	// foldedVersions are folded's versions when counts and duration were
+	// last taken.
+	foldedVersions []uint64
 	counts         turnCounts
 	duration       time.Duration
 }
@@ -94,7 +94,10 @@ func (s *TurnSummaryItem) SetTurn(folded, turn []MessageItem, footer MessageItem
 // recount takes the counts and the duration again, and reports whether
 // they changed.
 func (s *TurnSummaryItem) recount() bool {
-	s.foldedVersions = sumVersions(s.folded)
+	s.foldedVersions = s.foldedVersions[:0]
+	for _, item := range s.folded {
+		s.foldedVersions = append(s.foldedVersions, item.Version())
+	}
 	counts, duration := countFolded(s.folded), turnDuration(s.turn)
 	if counts == s.counts && duration == s.duration {
 		return false
@@ -103,12 +106,15 @@ func (s *TurnSummaryItem) recount() bool {
 	return true
 }
 
-func sumVersions(items []MessageItem) uint64 {
-	var sum uint64
-	for _, item := range items {
-		sum += item.Version()
+// foldedChanged reports whether a folded item changed since the counts
+// were taken.
+func (s *TurnSummaryItem) foldedChanged() bool {
+	for i, item := range s.folded {
+		if item.Version() != s.foldedVersions[i] {
+			return true
+		}
 	}
-	return sum
+	return false
 }
 
 // Footer is the model footer the line shows, or nil.
@@ -129,7 +135,7 @@ func (s *TurnSummaryItem) Version() uint64 {
 
 // follow takes the counts again when a folded item changed.
 func (s *TurnSummaryItem) follow() {
-	if sumVersions(s.folded) != s.foldedVersions && s.recount() {
+	if s.foldedChanged() && s.recount() {
 		s.Bump()
 	}
 }
@@ -182,7 +188,7 @@ func (s *TurnSummaryItem) content(width int) string {
 
 // turnCounts is what a turn's folded items were.
 type turnCounts struct {
-	tools, agents, hooks, running, failed, blocked, messages int
+	tools, agents, hooks, running, failed, blocked int
 }
 
 // countFolded counts items: tool rows, agent rows (task and agentic_fetch
@@ -193,7 +199,6 @@ func countFolded(items []MessageItem) turnCounts {
 	for _, item := range items {
 		tool, ok := item.(ToolMessageItem)
 		if !ok {
-			c.messages++
 			continue
 		}
 		switch tool.ToolCall().Name {
@@ -244,8 +249,9 @@ func toolFailed(tool ToolMessageItem) bool {
 	return tool.Status() == ToolStatusError
 }
 
-// parts are the line's counts, leaving out the zero ones. A fold of only
-// earlier text says so, so the line never shows a bare glyph.
+// parts are the line's counts, leaving out the zero ones. A fold with no
+// rows to count holds only earlier text, and says so, so the line never
+// shows a bare glyph.
 func (c turnCounts) parts(sty *styles.Styles) []string {
 	plain, failure := sty.Messages.TurnSummary, sty.Messages.TurnSummaryError
 	var parts []string
@@ -261,14 +267,16 @@ func (c turnCounts) parts(sty *styles.Styles) []string {
 		{c.failed, "failed", "failed", failure.Render},
 		{c.blocked, "blocked", "blocked", failure.Render},
 	} {
-		switch {
-		case p.n == 1:
-			parts = append(parts, p.style("1 "+p.one))
-		case p.n > 1:
-			parts = append(parts, p.style(fmt.Sprintf("%d %s", p.n, p.many)))
+		if p.n == 0 {
+			continue
 		}
+		label := p.many
+		if p.n == 1 {
+			label = p.one
+		}
+		parts = append(parts, p.style(fmt.Sprintf("%d %s", p.n, label)))
 	}
-	if len(parts) == 0 && c.messages > 0 {
+	if len(parts) == 0 {
 		parts = append(parts, plain.Render("earlier text"))
 	}
 	return parts
@@ -311,7 +319,9 @@ func itemTimes(item MessageItem) (begun, finished time.Time) {
 	case *AgentToolMessageItem:
 		return time.Time{}, item.finishedAt
 	case ToolMessageItem:
-		if r, ok := item.(interface{ Result() *message.ToolResult }); ok && r.Result() != nil && r.Result().FinishedAt != 0 {
+		// A result without a finish time reads as 1970, which is never the
+		// latest finish.
+		if r, ok := item.(interface{ Result() *message.ToolResult }); ok && r.Result() != nil {
 			return time.Time{}, time.UnixMilli(r.Result().FinishedAt)
 		}
 	}

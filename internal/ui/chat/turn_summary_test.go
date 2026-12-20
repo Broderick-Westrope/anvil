@@ -41,6 +41,12 @@ func TestTurnSummaryCounts(t *testing.T) {
 			},
 			want: "▸ 3 tools · 1 hook · 2 failed · 1 blocked",
 		},
+		"text before the tools": {
+			folded: func(t *testing.T, b *turnBuilder) []MessageItem {
+				return []MessageItem{b.assistant("a0", "Looking", message.FinishReasonToolUse), b.bash("t1"), b.bash("t2")}
+			},
+			want: "▸ 2 tools",
+		},
 		"only earlier text": {
 			folded: func(t *testing.T, b *turnBuilder) []MessageItem {
 				return []MessageItem{b.assistant("a0", "Thinking out loud", message.FinishReasonToolUse)}
@@ -167,4 +173,56 @@ func TestTurnSummaryIgnoresTheReplyStreaming(t *testing.T) {
 	reply.SetMessage(b.assistantMsg("a1", "Partial and more", ""))
 
 	require.Equal(t, v, s.Version(), "the reply streaming doesn't re-render the line")
+}
+
+func TestTurnSummaryNarrowAndSelectedText(t *testing.T) {
+	t.Parallel()
+
+	b := newTurnBuilder()
+	s := NewTurnSummaryItem(b.sty, "u1")
+	s.SetTurn([]MessageItem{b.bash("t1"), b.bash("t2"), b.bash("t3")}, nil, nil, false)
+
+	require.Equal(t, "▸ 3 tools", s.SelectionSource())
+	require.Equal(t, "▸ 3 t…", ansi.Strip(s.RawRender(8)), "the line fits the width less the item's padding")
+}
+
+func TestTurnSummaryDurationNeedsAStartAndALaterFinish(t *testing.T) {
+	t.Parallel()
+
+	b := newTurnBuilder()
+	early := b.bash("t1") // Finishes before the message below.
+	user := b.user("u1")
+	pending := NewToolMessageItem(b.sty, "m", message.ToolCall{ID: "p", Name: "bash", Input: "{}", Finished: true}, nil, false, ToolItemOptions{})
+	tests := map[string]struct {
+		turn []MessageItem
+		want string
+	}{
+		"no start":           {turn: []MessageItem{early}, want: "▸ 1 tool"},
+		"no finish after it": {turn: []MessageItem{user, early, pending}, want: "▸ 1 tool"},
+		"a later finish":     {turn: []MessageItem{user, b.bash("t2")}, want: "▸ 1 tool · 1s"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := NewTurnSummaryItem(b.sty, "u1")
+			s.SetTurn([]MessageItem{early}, tc.turn, nil, false)
+			require.Equal(t, tc.want, ansi.Strip(s.RawRender(120)))
+		})
+	}
+}
+
+func TestTurnSummaryWithAnUnfinishedFooterKeepsItsOwnLine(t *testing.T) {
+	t.Parallel()
+
+	b := newTurnBuilder()
+	tool := b.bash("t1")
+	unfinished := b.info(b.assistantMsg("a1", "Going", ""))
+	finished := b.info(b.assistantMsg("a2", "Done", message.FinishReasonEndTurn))
+	require.Empty(t, unfinished.RawRender(80), "a footer has nothing to show before its message finishes")
+	require.Contains(t, ansi.Strip(finished.RawRender(80)), "via")
+
+	s := NewTurnSummaryItem(b.sty, "u1")
+	s.SetTurn([]MessageItem{tool}, []MessageItem{tool}, unfinished, false)
+
+	require.Equal(t, "▸ 1 tool", ansi.Strip(s.RawRender(120)))
 }

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/Broderick-Westrope/anvil/internal/message"
@@ -16,9 +17,9 @@ type TurnFold struct {
 	// Reply and ReplyEnd bound the reply's nodes, items[Reply:ReplyEnd]:
 	// its text and the diagrams it was split around.
 	Reply, ReplyEnd int
-	// Footer is the index of the reply's model footer when it directly
-	// follows the reply, or -1.
-	Footer int
+	// Footer reports that the reply's model footer directly follows it, at
+	// items[ReplyEnd].
+	Footer bool
 	// Ended reports whether the turn's run is over: a later turn started,
 	// or its last assistant message finished on anything but tool use.
 	Ended bool
@@ -124,51 +125,57 @@ func foldTurn(items []MessageItem, start, end int) (TurnFold, bool) {
 	if role := roleOf(items[start]); role != turnRoleHuman && role != turnRoleInjected {
 		return TurnFold{}, false
 	}
-	reply := -1
-	var replyID string
-	for j := end - 1; j > start+1; j-- {
-		msg := assistantMessageOf(items[j])
-		if msg == nil || msg.MessageType == message.MessageTypeCompaction || strings.TrimSpace(msg.Content().Text) == "" {
-			continue
-		}
-		reply, replyID = j, msg.ID
-		break
-	}
-	if reply < 0 {
+	turn := items[start:end]
+	latest := latestReply(turn)
+	if latest < 0 {
 		return TurnFold{}, false
 	}
-	nodeOfReply := func(k int) bool {
-		msg := assistantMessageOf(items[k])
+	replyID := assistantMessageOf(turn[latest]).ID
+	nodeOfReply := func(item MessageItem) bool {
+		msg := assistantMessageOf(item)
 		return msg != nil && msg.ID == replyID
 	}
-	for reply > start && nodeOfReply(reply-1) {
-		reply--
-	}
-	if reply <= start+1 {
+	// The reply's nodes sit together; its head is the first. Nothing folds
+	// unless something sits between the turn's first item and the head.
+	reply := slices.IndexFunc(turn, nodeOfReply)
+	if reply < 2 {
 		return TurnFold{}, false
 	}
 	replyEnd := reply + 1
-	for replyEnd < end && nodeOfReply(replyEnd) {
+	for replyEnd < len(turn) && nodeOfReply(turn[replyEnd]) {
 		replyEnd++
 	}
 	f := TurnFold{
-		Key: items[start].ID(), Start: start, End: end,
-		Reply: reply, ReplyEnd: replyEnd, Footer: -1,
-		Ended: end < len(items) || runEnded(items[start:end]),
+		Key: turn[0].ID(), Start: start, End: end,
+		Reply: start + reply, ReplyEnd: start + replyEnd,
+		Ended: end < len(items) || runEnded(turn),
 	}
-	if replyEnd < end {
-		if info, ok := items[replyEnd].(*AssistantInfoItem); ok && info.message.ID == replyID {
-			f.Footer = replyEnd
+	if replyEnd < len(turn) {
+		if info, ok := turn[replyEnd].(*AssistantInfoItem); ok && info.message.ID == replyID {
+			f.Footer = true
 		}
 	}
 	return f, true
 }
 
+// latestReply is the index of turn's latest node that can be its reply:
+// an assistant message with text, never a compaction summary. It's -1 when
+// there's none.
+func latestReply(turn []MessageItem) int {
+	for i, item := range slices.Backward(turn) {
+		msg := assistantMessageOf(item)
+		if msg != nil && msg.MessageType != message.MessageTypeCompaction && strings.TrimSpace(msg.Content().Text) != "" {
+			return i
+		}
+	}
+	return -1
+}
+
 // runEnded reports whether the last assistant message in items finished
 // on anything but tool use.
 func runEnded(items []MessageItem) bool {
-	for i := len(items) - 1; i >= 0; i-- {
-		if msg := assistantMessageOf(items[i]); msg != nil {
+	for _, item := range slices.Backward(items) {
+		if msg := assistantMessageOf(item); msg != nil {
 			reason := msg.FinishReason()
 			return reason != "" && reason != message.FinishReasonToolUse
 		}

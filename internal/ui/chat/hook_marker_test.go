@@ -185,6 +185,11 @@ func TestHookDrillInOutcomes(t *testing.T) {
 			}
 		})
 	}
+	long := strings.Repeat("remember to run gofmt before committing ", 4)
+	wrapped := ansi.Strip(toolOutputHookIndicator(&sty, hooksMetadata(t, map[string]any{"name": "g", "context": long}), 40, true))
+	for line := range strings.SplitSeq(wrapped, "\n") {
+		require.LessOrEqual(t, ansi.StringWidth(line), 40, "context wraps inside the drill-in: %q", line)
+	}
 	halted := ansi.Strip(toolOutputHookIndicator(&sty, hooksMetadata(t, map[string]any{"name": "g", "halt": true}), 80, true))
 	require.NotContains(t, halted, "OK", "a halt never reads as OK")
 	chatLine := ansi.Strip(toolOutputHookIndicator(&sty, hooksMetadata(t, map[string]any{"name": "g", "decision": "none", "context": "remember gofmt"}), 80, false))
