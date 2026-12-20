@@ -288,6 +288,14 @@ impl State {
         }
     }
 
+    /// Opens a path as a lead wrote it (absolute or `~/`), or says it isn't there.
+    pub fn open_written(&mut self, written: &str, clock: f64) {
+        match follow(written, &home()) {
+            Destination::File(path) => self.open_file(&path, clock),
+            _ => self.actions.say(format!("{written} isn't there"), clock),
+        }
+    }
+
     pub fn open_lead(&mut self, id: &str) {
         let row = self
             .groups()

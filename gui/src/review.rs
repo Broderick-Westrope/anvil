@@ -259,6 +259,54 @@ impl State {
     }
 }
 
+/// The documents a lead's report names for Brodie to read, from its `Read:` line, and the
+/// report without that line, since the card shows them as chips. A report with no line, or a
+/// line naming no absolute or `~/` path, keeps its text as written.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reading {
+    pub paths: Vec<String>,
+    pub report: String,
+}
+
+impl Reading {
+    pub fn of(report: &str) -> Reading {
+        let lines: Vec<&str> = report.lines().collect();
+        let found = lines.iter().enumerate().rev().find_map(|(at, line)| read_line(line).map(|rest| (at, read_paths(rest))));
+        let Some((at, paths)) = found.filter(|(_, paths)| !paths.is_empty()) else {
+            return Reading { paths: Vec::new(), report: report.to_string() };
+        };
+        let kept: Vec<&str> = lines.iter().enumerate().filter(|&(i, _)| i != at).map(|(_, line)| *line).collect();
+        Reading { paths, report: kept.join("\n").trim().to_string() }
+    }
+}
+
+/// What follows `Read:` on a line, allowing a list dash and bold or italic around the word.
+fn read_line(line: &str) -> Option<&str> {
+    let line = line.trim().trim_start_matches(['-', '*', ' ']).trim_start_matches('_');
+    let rest = line.strip_prefix("Read:")?;
+    Some(rest.trim_start_matches(['*', '_']).trim())
+}
+
+fn read_paths(rest: &str) -> Vec<String> {
+    let looks_like = |p: &&str| p.starts_with('/') || p.starts_with("~/");
+    let mut out: Vec<String> = Vec::new();
+    let mut pieces: Vec<&str> = Vec::new();
+    for (at, part) in rest.split('`').enumerate() {
+        if at % 2 == 1 {
+            pieces.push(part);
+        } else {
+            pieces.extend(part.split([',', ';', ' ', '(', ')', '[', ']']));
+        }
+    }
+    for piece in pieces {
+        let piece = piece.trim().trim_end_matches(['.', ':', '!', '?']);
+        if looks_like(&piece) && !out.iter().any(|p| p == piece) {
+            out.push(piece.to_string());
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use rune::{App, Env, Key, KeyEvent, Mods};
@@ -272,6 +320,29 @@ mod tests {
 
     fn change(value: Value) -> LeadChange {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn the_read_line_names_documents_and_leaves_the_report() {
+        let report = "Built it.\n\nRecorded: tooling/notes.md, commit abc\nRead: `/Users/b/days/2026-12-21.md`, ~/topics/plans/design.md, [mock](/Users/b/mock.html).";
+        let read = Reading::of(report);
+        assert_eq!(read.paths, ["/Users/b/days/2026-12-21.md", "~/topics/plans/design.md", "/Users/b/mock.html"]);
+        assert_eq!(read.report, "Built it.\n\nRecorded: tooling/notes.md, commit abc");
+
+        let bold = Reading::of("Done.\n**Read:** /a/one.md and /a/two.md\n\nThanks");
+        assert_eq!(bold.paths, ["/a/one.md", "/a/two.md"]);
+        assert_eq!(bold.report, "Done.\n\nThanks");
+    }
+
+    #[test]
+    fn no_read_line_or_nothing_to_read_leaves_the_report_alone() {
+        for report in ["Done.\nRecorded: nothing new", "Done.\nRead: none", "Done.\nRead: the notes in tooling", "Ready: yes"] {
+            let read = Reading::of(report);
+            assert!(read.paths.is_empty(), "{report:?}: {:?}", read.paths);
+            assert_eq!(read.report, report);
+        }
+        let spaced = Reading::of("Read: `/Users/b/Application Support/x.md`");
+        assert_eq!(spaced.paths, ["/Users/b/Application Support/x.md"], "a backticked path keeps its spaces");
     }
 
     #[test]
@@ -472,6 +543,36 @@ mod tests {
         feed(&mut rt, lint_with(json!([{"repo": "/src/a", "worktree": "", "branch": "b", "files": []}])));
         assert!(rt.find("change-#0").is_some(), "keyed by place without a worktree");
         assert!(rt.find("change-#0/revu").is_none() && rt.find("dock-revu").is_none(), "no worktree, no Revu button");
+    }
+
+    #[test]
+    fn read_chips_open_the_documents_and_the_report_drops_the_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("design.md");
+        std::fs::write(&doc, "# Design").unwrap();
+        let mut rt = runtime("lead-lint", false);
+        let report = format!("Built the rule.\n\nRecorded: tooling/notes.md\nRead: `{}`, /nowhere/plan.md", doc.display());
+        let lead = json!({"session_id": "lead-lint", "chief_session_id": "chief-topics", "handle": "tally-lint", "display_state": "done", "result": report});
+        let event = crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data: lead, ..Default::default() };
+        feed(&mut rt, Update::Stream("chief".into(), StreamMsg::Event(event)));
+        rt.frame(1.0 / 60.0);
+        let all = texts(&rt);
+        assert!(all.iter().any(|t| t == "design.md") && all.iter().any(|t| t == "plan.md"), "{all:?}");
+        assert!(all.iter().any(|t| t == "Not found in /nowhere"), "a missing document says so: {all:?}");
+        assert!(!all.iter().any(|t| t.contains("Read:")), "the line itself isn't drawn: {all:?}");
+        assert!(all.iter().any(|t| t.contains("Recorded:")));
+        rt.click("read-0");
+        assert_eq!(rt.state.actions.launched(), [doc.display().to_string()]);
+        rt.click("read-1");
+        assert_eq!(notice(&rt).as_deref(), Some("/nowhere/plan.md isn't there"));
+        assert_eq!(rt.state.actions.launched().len(), 1);
+    }
+
+    #[test]
+    fn a_report_without_a_read_line_shows_no_chips() {
+        let rt = runtime("lead-lint", false);
+        assert!(rt.find("read").is_none() && rt.find("read-0").is_none());
+        assert!(rt.find("report").is_some());
     }
 
     #[test]

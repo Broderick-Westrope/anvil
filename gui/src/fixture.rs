@@ -220,6 +220,27 @@ pub fn diagram_report() -> crate::api::Event {
     crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data: lead, ..Default::default() }
 }
 
+/// Where `read_report`'s documents are written, so their chips show as there.
+pub const READ_DIR: &str = "/tmp/anvil-fixture/read";
+
+/// `lead-lint` reporting with a `Read:` line naming two documents, which it writes under
+/// `READ_DIR`, and a third path that isn't there.
+pub fn read_report() -> crate::api::Event {
+    let docs = ["days/2026-12-21.md", "plans/design-2026-12-21-gate-owners.md", "notes.md"];
+    for doc in docs {
+        let path = std::path::Path::new(READ_DIR).join(doc);
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, "# Fixture\n");
+    }
+    let lead = lint_lead(&format!(
+        "**Gate owners now come from CODEOWNERS.** The rule warns on a gate with no owner until 15 Jan, then fails.\n\nRecorded: `{READ_DIR}/notes.md`, commit 4f1c2d9\nRead: `{READ_DIR}/{}`, `{READ_DIR}/{}`, `{READ_DIR}/gone/mock.html`",
+        docs[0], docs[1]
+    ));
+    crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data: lead, ..Default::default() }
+}
+
 /// A `message.list` result for `lead-gate`, in the wire shape: five tool calls, two of them task
 /// calls (an explorer that finished, a fixer still running).
 pub fn gate_messages() -> serde_json::Value {

@@ -532,6 +532,11 @@ pub fn spec() -> AppSpec<State> {
                 s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::diagram_report())));
                 s.select(Some(Target::Lead("lead-lint".into())));
             }),
+            ("done-read", |s| {
+                scene(s, None);
+                s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::read_report())));
+                s.select(Some(Target::Lead("lead-lint".into())));
+            }),
             ("chief", |s| {
                 scene(s, Some(Target::Question(41)));
                 s.chief_open = true;

@@ -8,8 +8,9 @@ use super::lead::box_keys;
 use super::sheet::{kind_line, kvline, markdown, shows_cost, title};
 use crate::api::{Lead, LeadChange};
 use crate::app::{Mode, State};
+use crate::links;
 use crate::model::{self, ChangeLook};
-use crate::review::{self, Checks};
+use crate::review::{self, Checks, Reading};
 use crate::theme::{self, Palette, mono, sans, serif};
 
 /// The running checks' pulse, as the mock's `@keyframes pulse`.
@@ -21,9 +22,13 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
     if shows_cost(lead.cost) {
         out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
     }
-    if !lead.result.trim().is_empty() {
-        let report = memo(format!("report-{}", lead.session_id), (lead.result.clone(), s.handles().version), || {
-            markdown(s, lead.result.trim(), 17.0, 28.0, p)
+    let reading = Reading::of(lead.result.trim());
+    if !reading.paths.is_empty() {
+        out = out.child(read_chips(&reading.paths, p));
+    }
+    if !reading.report.is_empty() {
+        let report = memo(format!("report-{}", lead.session_id), (reading.report.clone(), s.handles().version), || {
+            markdown(s, &reading.report, 17.0, 28.0, p)
         });
         out = out.child(col().key("report").w_full().pt(24.0).child(report));
     }
@@ -50,6 +55,49 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
             .child(col().key("feedback").w_full().pt(16.0).px(20.0).pb(16.0).fill(p.wash).radius(12.0).child(field));
     }
     out
+}
+
+/// The documents the lead's `Read:` line names, one chip each that opens the file in its default
+/// app. A path that isn't there shows muted, and its press says so.
+pub(super) fn read_chips(paths: &[String], p: &Palette) -> El {
+    let home = links::home();
+    let mut chips = row().key("read").w_full().flex_wrap().gap(8.0).pt(20.0);
+    for (at, written) in paths.iter().enumerate() {
+        let key = format!("read-{at}");
+        let part = |name: &str| format!("{key}/{name}");
+        let there = matches!(links::follow(written, &home), links::Destination::File(_));
+        let trimmed = written.trim_end_matches('/');
+        let (dir, name) = trimmed.rsplit_once('/').map_or(("", trimmed), |(dir, name)| (dir, name));
+        let ink = if there { p.ink } else { p.ink3 };
+        let place = if dir.is_empty() { "/" } else { dir };
+        let place = if there { place.to_string() } else { format!("Not found in {place}") };
+        let words = col()
+            .key(part("words"))
+            .min_w(0.0)
+            .child(text(name.to_string()).key(part("name")).font(sans(14.5, 600.0).lh(18.0)).color(ink))
+            .child(text(place).key(part("dir")).font(sans(12.0, 400.0).lh(16.0)).color(p.ink3).truncate());
+        let opened = written.clone();
+        chips = chips.child(
+            row()
+                .key(key.clone())
+                .label(format!("Open {name}"))
+                .help(if there { format!("Open {written}") } else { format!("{written} isn't there") })
+                .max_w(420.0)
+                .min_h(48.0)
+                .py(8.0)
+                .pl(12.0)
+                .pr(16.0)
+                .gap(10.0)
+                .items_center()
+                .fill(p.wash)
+                .radius(10.0)
+                .hover_group()
+                .child(icon(&theme::DOC, 18.0).key(part("glyph")).color(p.ink2).group_color(p.ink))
+                .child(words)
+                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.open_written(&opened, tx.clock()))),
+        );
+    }
+    chips
 }
 
 /// The mock's Changes section: its label with the lead's totals, then one group per change.
