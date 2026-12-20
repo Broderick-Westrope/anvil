@@ -164,17 +164,16 @@ func (c *coordinator) closeRecorded(ctx context.Context, lead string) bool {
 		return true
 	}
 	prompt := c.cfg.Config().Options.ChiefClosePrompt()
-	start := -1
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == message.User && strings.Contains(msgs[i].Content().Text, prompt) {
-			start = i
-			break
+	var turn []message.Message
+	for i, m := range msgs {
+		if m.Role == message.User && strings.Contains(m.Content().Text, prompt) {
+			turn = msgs[i:]
 		}
 	}
-	if start < 0 {
+	if turn == nil {
 		return true
 	}
-	for _, m := range msgs[start+1:] {
+	for _, m := range turn {
 		for _, call := range m.ToolCalls() {
 			if recordsSomething(call) {
 				return true

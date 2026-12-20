@@ -487,3 +487,20 @@ func TestTheWakeBudgetsAreSizedForRunawayLoopsOnly(t *testing.T) {
 	require.Equal(t, 30, maxLeadQuestionWakes)
 	require.Equal(t, 100, maxChiefQuestionWakes)
 }
+
+// Not parallel: it captures the default logger.
+func TestAWakeForAShellEventAloneLogsNoNotices(t *testing.T) {
+	logs := captureLogs(t)
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
+	require.NoError(t, err)
+	store, owners := newJobEventsStore()
+	owners.set("J01", sess.ID)
+	a := chiefWakeAgent(env, &dispatchModel{}, store)
+	a.shellWakes = func() bool { return true }
+
+	store.JobCompleted(completedJob("J01", sess.ID), "tail")
+
+	require.NoError(t, wake(t, a, sess.ID))
+	require.NotContains(t, logs.String(), "Woke with notices")
+}
