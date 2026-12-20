@@ -3,49 +3,37 @@ package model
 import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
-	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	"github.com/Broderick-Westrope/anvil/internal/ui/dialog"
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 )
 
-// actionDetailWorkspace is what actionDetail needs of the workspace.
-type actionDetailWorkspace interface {
-	SetExpandActions(scope config.Scope, enabled bool) error
-}
-
-// actionDetail toggles tui.expand_actions: with it on, no turn folds its
-// actions under the reply. A in chat focus and a palette entry flip it,
-// every chat re-lays out at once, and the choice persists.
+// actionDetail opens or closes every turn's folded actions in the chat on
+// screen at once: A in chat focus and a palette entry. Each turn keeps
+// its own state, so space or enter on one line still toggles just that
+// turn. tui.expand_actions only sets how turns start.
 type actionDetail struct {
 	host featureHost
 	com  *common.Common
-	ws   actionDetailWorkspace
-	on   bool
 }
 
-func newActionDetail(host featureHost, com *common.Common, ws actionDetailWorkspace) *actionDetail {
-	return &actionDetail{host: host, com: com, ws: ws, on: configExpandActions(com)}
+func newActionDetail(host featureHost, com *common.Common) *actionDetail {
+	return &actionDetail{host: host, com: com}
 }
 
-// toggle flips the setting in every chat and persists it.
+// toggle opens or closes every turn.
 func (a *actionDetail) toggle() tea.Cmd {
-	a.on = !a.on
-	a.host.SetExpandActions(a.on)
-	if err := a.ws.SetExpandActions(config.ScopeGlobal, a.on); err != nil {
-		return util.ReportError(err)
+	if a.host.ToggleAllFolds() {
+		return util.ReportInfo("Expanded every turn's actions")
 	}
-	if a.on {
-		return util.ReportInfo("Showing every turn's actions")
-	}
-	return util.ReportInfo("Folding each turn's actions under its reply")
+	return util.ReportInfo("Folded every turn's actions")
 }
 
 // PaletteEntries implements paletteFeature.
 func (a *actionDetail) PaletteEntries() []*dialog.CommandItem {
 	shortcut := a.host.KeyMap().Chat.ToggleActionDetail.Help().Key
 	return []*dialog.CommandItem{
-		dialog.NewCommandItem(a.com.Styles, "toggle_action_detail", "Toggle action detail", shortcut, dialog.ActionToggleActionDetail{}),
+		dialog.NewCommandItem(a.com.Styles, "toggle_action_detail", "Expand/collapse all actions", shortcut, dialog.ActionToggleActionDetail{}),
 	}
 }
 

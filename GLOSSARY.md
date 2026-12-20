@@ -406,7 +406,7 @@ One run of the agent loop for a prompt: the steps between the user's message (or
 
 ## Turn Fold
 
-How the chat hides a turn's actions: everything in the turn before its latest assistant text (tool rows, agent rows, injected notices, earlier narration) collapses into one summary line under that text, which space, enter or a click expands in place. Notices and steers injected mid-run stay in the turn they arrive in. A silent wake (a turn started by a notice that ended with no text and no message from a person) folds whole, notice included, into a line such as "handled 3 lead updates", which opens below it. `tui.expand_actions` turns it off.
+How the chat hides a turn's actions: everything in the turn before its latest assistant text (tool rows, agent rows, injected notices, earlier narration) collapses into one summary line under that text, which space, enter or a click expands in place. Notices and steers injected mid-run stay in the turn they arrive in. A silent wake (a turn started by a notice that ended with no text and no message from a person) folds whole, notice included, into a line such as "handled 3 lead updates", which opens below it. `A` expands or folds every turn at once, and `tui.expand_actions` starts turns expanded.
 
 - **Code:** `chat.FoldTurns` (`internal/ui/chat/turn_fold.go`), `chat.TurnSummaryItem` (`internal/ui/chat/turn_summary.go`), applied by `Chat` (`internal/ui/model/chat_fold.go`), toggled by `actionDetail` (`internal/ui/model/action_detail.go`)
 - **Not:** compaction, which rewrites history; the item-level expand of a tool row's output.

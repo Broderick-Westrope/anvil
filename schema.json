@@ -1128,7 +1128,7 @@
         },
         "expand_actions": {
           "type": "boolean",
-          "description": "Show every turn's actions expanded instead of folding them under the reply",
+          "description": "Start each turn's actions expanded instead of folded under the reply",
           "default": false
         }
       },

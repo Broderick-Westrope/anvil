@@ -412,17 +412,61 @@ func TestChatKeepsAFooterForAnotherMessage(t *testing.T) {
 	require.NotContains(t, line, "via", "the footer stays on its own line")
 }
 
-func TestChatExpandActionsShowsEverything(t *testing.T) {
+func TestChatToggleAllFoldsOpensThenClosesEveryTurn(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, append(f.finishedTurn("x"), f.finishedTurn("y")...)...)
+
+	require.True(t, c.ToggleAllFolds())
+	require.Equal(t, []string{
+		"xu", "xt1", "xt2", "xa", "xu:turn-summary",
+		"yu", "yt1", "yt2", "ya", "yu:turn-summary",
+	}, listIDs(c), "every turn opens and keeps its line")
+
+	require.False(t, c.ToggleAllFolds())
+	require.Equal(t, []string{"xu", "xa", "xu:turn-summary", "yu", "ya", "yu:turn-summary"}, listIDs(c))
+}
+
+func TestChatEnterTogglesOneTurnAfterToggleAllFolds(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, append(f.finishedTurn("x"), f.finishedTurn("y")...)...)
+	c.ToggleAllFolds()
+
+	c.toggleTurn(c.fold.summaries["xu"])
+	require.Equal(t, []string{"xu", "xa", "xu:turn-summary", "yu", "yt1", "yt2", "ya", "yu:turn-summary"}, listIDs(c),
+		"only the turn under the cursor closes")
+
+	require.True(t, c.ToggleAllFolds(), "a closed turn means the next toggle opens them all")
+	require.Contains(t, listIDs(c), "xt1")
+}
+
+func TestChatToggleAllFoldsReplacesSingleTurnChoices(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, append(f.finishedTurn("x"), f.finishedTurn("y")...)...)
+	c.toggleTurn(c.fold.summaries["yu"])
+
+	require.True(t, c.ToggleAllFolds(), "x was still closed")
+	require.False(t, c.ToggleAllFolds())
+
+	require.Equal(t, []string{"xu", "xa", "xu:turn-summary", "yu", "ya", "yu:turn-summary"}, listIDs(c),
+		"y closes with the rest rather than remembering it was opened")
+}
+
+func TestChatTurnsAfterToggleAllFoldsFollowIt(t *testing.T) {
 	t.Parallel()
 
 	f := newFoldFixture()
 	c := newFoldChat(f, 100, 40, f.finishedTurn("x")...)
+	c.ToggleAllFolds()
 
-	c.SetExpandActions(true)
-	require.Equal(t, []string{"xu", "xt1", "xt2", "xa", chat.AssistantInfoID("xa")}, listIDs(c))
+	c.AppendMessages(f.finishedTurn("y")...)
 
-	c.SetExpandActions(false)
-	require.Equal(t, []string{"xu", "xa", "xu:turn-summary"}, listIDs(c))
+	require.Contains(t, listIDs(c), "yt1")
 }
 
 func TestChatCopyAcrossAFoldCopiesOnlyVisibleText(t *testing.T) {
@@ -678,19 +722,19 @@ func TestChatTurnOpenForAReaderStaysWhileItsRowsShow(t *testing.T) {
 	require.Contains(t, listIDs(c), "t1", "ended, but its rows are on screen")
 }
 
-func TestChatTurningFoldingOnFoldsRowsOnScreen(t *testing.T) {
+func TestChatClosingAllFoldsClosesRowsOnScreen(t *testing.T) {
 	t.Parallel()
 
 	f := newFoldFixture()
 	c := NewChat(f.com)
 	c.SetSize(100, 40)
-	c.SetExpandActions(true)
+	c.ToggleAllFolds()
 	c.SetMessages(f.finishedTurn("x")...)
 	c.SetFollow(false)
 	c.ScrollToTop()
 	require.Contains(t, listIDs(c), "xt1")
 
-	c.SetExpandActions(false)
+	c.ToggleAllFolds()
 
 	require.NotContains(t, listIDs(c), "xt1", "the reader asked for folding")
 }
@@ -810,9 +854,25 @@ func TestChatReadsExpandActionsFromConfig(t *testing.T) {
 	t.Parallel()
 
 	com := common.DefaultCommon(&testWorkspace{cfg: &config.Config{Options: &config.Options{TUI: &config.TUIOptions{ExpandActions: true}}}})
-	require.True(t, NewChat(com).expandActions)
-	require.False(t, NewChat(common.DefaultCommon(&testWorkspace{cfg: &config.Config{}})).expandActions)
-	require.False(t, NewChat(common.DefaultCommon(nil)).expandActions)
+	require.True(t, NewChat(com).foldsOpen)
+	require.False(t, NewChat(common.DefaultCommon(&testWorkspace{cfg: &config.Config{}})).foldsOpen)
+	require.False(t, NewChat(common.DefaultCommon(nil)).foldsOpen)
+}
+
+func TestChatExpandActionsStartsTurnsOpenAndEnterClosesOne(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	f.com = common.DefaultCommon(&testWorkspace{cfg: &config.Config{Options: &config.Options{TUI: &config.TUIOptions{ExpandActions: true}}}})
+	c := newFoldChat(f, 100, 40, append(f.finishedTurn("x"), f.finishedTurn("y")...)...)
+	require.Equal(t, []string{
+		"xu", "xt1", "xt2", "xa", "xu:turn-summary",
+		"yu", "yt1", "yt2", "ya", "yu:turn-summary",
+	}, listIDs(c))
+
+	c.toggleTurn(c.fold.summaries["xu"])
+
+	require.Equal(t, []string{"xu", "xa", "xu:turn-summary", "yu", "yt1", "yt2", "ya", "yu:turn-summary"}, listIDs(c))
 }
 
 func TestChatListShows(t *testing.T) {

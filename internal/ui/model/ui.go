@@ -521,7 +521,7 @@ func New(com *common.Common, initialSessionID string, continueLast bool) *UI {
 	ui.features.register(newBackgroundTasksFeature(uiHost{ui}, com.Workspace))
 	ui.features.register(newQuitJobs(uiHost{ui}, com, com.Workspace))
 	ui.features.register(newSessionIDCopy(uiHost{ui}, com))
-	ui.features.register(newActionDetail(uiHost{ui}, com, com.Workspace))
+	ui.features.register(newActionDetail(uiHost{ui}, com))
 	ui.features.register(newAwayNotices(uiHost{ui}))
 	ui.features.register(newRestartWaits(uiHost{ui}, com.Workspace))
 	ui.features.register(newLeadsFeature(uiHost{ui}, com, com.Workspace))

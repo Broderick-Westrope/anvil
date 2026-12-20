@@ -11,9 +11,10 @@ import (
 // last layout hid. The chat keeps every item; the list only gets the
 // visible ones (see Chat.applyFold).
 type turnFolds struct {
-	// userExpanded holds, by turn key, the turns the user opened. It lasts
-	// for the life of the chat view.
-	userExpanded map[string]bool
+	// userSet holds, by turn key, whether the user opened (true) or closed
+	// a turn on its own line. A turn not in it follows Chat.foldsOpen. It
+	// lasts until ToggleAllFolds sets every turn at once.
+	userSet map[string]bool
 	// autoExpanded holds the turns opened for the reader rather than by
 	// them: so folding doesn't take rows from under a reader scrolled up,
 	// or to show an item navigation selected. They fold again once the
@@ -47,7 +48,7 @@ type foldSpan struct {
 
 func newTurnFolds() turnFolds {
 	return turnFolds{
-		userExpanded: map[string]bool{},
+		userSet:      map[string]bool{},
 		autoExpanded: map[string]bool{},
 		summaries:    map[string]*chat.TurnSummaryItem{},
 		hiddenBy:     map[chat.MessageItem]*chat.TurnSummaryItem{},
@@ -58,16 +59,40 @@ func newTurnFolds() turnFolds {
 	}
 }
 
-// SetExpandActions turns folding off (true) or on and re-lays the chat out
-// at once. Turning folding on folds every turn, even rows on screen,
-// since the reader asked for it.
-func (m *Chat) SetExpandActions(on bool) {
-	if m.expandActions == on {
-		return
-	}
-	m.expandActions = on
+// ToggleAllFolds opens every turn when any is closed, and otherwise closes
+// them all, then re-lays the chat out at once. It replaces the choices
+// made on single turns, and turns that fold later start the same way.
+// Closing folds rows even on screen, since the reader asked for it. It
+// reports whether the turns are now open.
+func (m *Chat) ToggleAllFolds() bool {
+	m.foldsOpen = !m.allFoldsOpen()
+	clear(m.fold.userSet)
 	clear(m.fold.autoExpanded)
 	m.applyFold(nil, false)
+	return m.foldsOpen
+}
+
+// allFoldsOpen reports whether every turn the last layout folded shows
+// open, or with no folds, whether new ones start open.
+func (m *Chat) allFoldsOpen() bool {
+	if len(m.fold.summaries) == 0 {
+		return m.foldsOpen
+	}
+	for _, s := range m.fold.summaries {
+		if !s.Expanded() {
+			return false
+		}
+	}
+	return true
+}
+
+// chosenOpen reports whether the reader wants the turn with key open: as
+// they set it on its line, or else as the chat's turns start.
+func (m *Chat) chosenOpen(key string) bool {
+	if open, ok := m.fold.userSet[key]; ok {
+		return open
+	}
+	return m.foldsOpen
 }
 
 // Refold recomputes the turns' folds after their items changed in place,
@@ -79,10 +104,7 @@ func (m *Chat) Refold() { m.applyFold(nil, true) }
 // the summary line the user just toggled, which keeps its row; autoOpen
 // lets turns open for a reader scrolled up.
 func (m *Chat) applyFold(toggled *chat.TurnSummaryItem, autoOpen bool) {
-	var folds []chat.TurnFold
-	if !m.expandActions {
-		folds = chat.FoldTurns(m.items)
-	}
+	folds := chat.FoldTurns(m.items)
 	m.updateAutoExpanded(folds, autoOpen)
 	m.setVisible(m.layoutFolds(folds), toggled)
 	clear(m.fold.replaced)
@@ -110,7 +132,7 @@ func (m *Chat) updateAutoExpanded(folds []chat.TurnFold, autoOpen bool) {
 		switch {
 		case m.fold.autoExpanded[f.Key]:
 			open[f.Key] = !m.fold.wasOpen[f.Key] || (!m.follow && (!f.Ended || shown))
-		case autoOpen && !m.follow && newlyFolding && !m.fold.userExpanded[f.Key]:
+		case autoOpen && !m.follow && newlyFolding && !m.chosenOpen(f.Key):
 			open[f.Key] = true
 		}
 	}
@@ -157,7 +179,7 @@ func (m *Chat) layoutFolds(folds []chat.TurnFold) []list.Item {
 // silent wake shows only the line, which heads its items when open, so
 // they open below it.
 func (m *Chat) layoutTurn(visible []list.Item, f chat.TurnFold, s *chat.TurnSummaryItem) []list.Item {
-	expanded := m.fold.userExpanded[f.Key] || m.fold.autoExpanded[f.Key]
+	expanded := m.chosenOpen(f.Key) || m.fold.autoExpanded[f.Key]
 	from, to := f.FoldedRange()
 	var footer chat.MessageItem
 	rest := f.ReplyEnd
@@ -330,11 +352,7 @@ func (m *Chat) keepToggledRow(s *chat.TurnSummaryItem, row int, index map[list.I
 func (m *Chat) toggleTurn(s *chat.TurnSummaryItem) {
 	key := s.Key()
 	delete(m.fold.autoExpanded, key)
-	if s.Expanded() {
-		delete(m.fold.userExpanded, key)
-	} else {
-		m.fold.userExpanded[key] = true
-	}
+	m.fold.userSet[key] = !s.Expanded()
 	m.applyFold(s, false)
 }
 

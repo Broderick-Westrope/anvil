@@ -61,7 +61,7 @@ type KeyMap struct {
 		Copy           key.Binding
 		ClearHighlight key.Binding
 		Expand         key.Binding
-		// ToggleActionDetail shows every turn's actions or folds them.
+		// ToggleActionDetail opens or closes every turn's folded actions.
 		ToggleActionDetail key.Binding
 		FocusSidebar       key.Binding
 		FocusChat          key.Binding
@@ -346,7 +346,7 @@ func DefaultKeyMap() KeyMap {
 	)
 	km.Chat.ToggleActionDetail = key.NewBinding(
 		key.WithKeys("A"),
-		key.WithHelp("A", "toggle action detail"),
+		key.WithHelp("A", "expand/collapse all"),
 	)
 	km.Chat.FocusSidebar = key.NewBinding(
 		key.WithKeys("L", "shift+right"),

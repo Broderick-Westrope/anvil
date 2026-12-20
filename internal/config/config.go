@@ -392,9 +392,9 @@ type TUIOptions struct {
 	Mouse       *bool       `json:"mouse,omitempty" jsonschema:"description=Enable terminal mouse capture for selection\\, clicks\\, and scrolling in the TUI. Disable to let the terminal emulator or tmux handle text selection and copy/paste,default=true"`
 	Diagrams    *bool       `json:"diagrams,omitempty" jsonschema:"description=Render Mermaid diagrams in assistant messages as images where the terminal supports it,default=true"`
 	DiagramFix  *bool       `json:"diagram_fix,omitempty" jsonschema:"description=When a reply's Mermaid diagrams don't render\\, ask the model for one more turn to fix them. Needs diagrams on,default=true"`
-	// ExpandActions shows every turn's tool calls, agents and narration
-	// instead of folding them into a summary line under the reply.
-	ExpandActions bool `json:"expand_actions,omitempty" jsonschema:"description=Show every turn's actions expanded instead of folding them under the reply,default=false"`
+	// ExpandActions starts each turn's tool calls, agents and narration
+	// open under its summary line rather than folded.
+	ExpandActions bool `json:"expand_actions,omitempty" jsonschema:"description=Start each turn's actions expanded instead of folded under the reply,default=false"`
 }
 
 // DiagramsEnabled reports whether Mermaid fences render as diagrams. Unset
@@ -409,7 +409,7 @@ func (o *TUIOptions) DiagramFixEnabled() bool {
 	return o == nil || o.DiagramFix == nil || *o.DiagramFix
 }
 
-// ExpandActionsEnabled reports whether every turn shows its actions
+// ExpandActionsEnabled reports whether turns start with their actions
 // expanded. Unset means folded.
 func (o *TUIOptions) ExpandActionsEnabled() bool {
 	return o != nil && o.ExpandActions

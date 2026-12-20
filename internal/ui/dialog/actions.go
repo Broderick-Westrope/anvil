@@ -57,8 +57,8 @@ type (
 	ActionNewSession        struct{}
 	ActionToggleHelp        struct{}
 	ActionToggleCompactMode struct{}
-	// ActionToggleActionDetail shows every turn's actions expanded, or
-	// folds them under each reply again, and persists the choice.
+	// ActionToggleActionDetail opens every turn's folded actions, or
+	// closes them all when every turn is open.
 	ActionToggleActionDetail          struct{}
 	ActionToggleMouseSupport          struct{}
 	ActionToggleThinking              struct{}

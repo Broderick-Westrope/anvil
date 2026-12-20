@@ -37,8 +37,7 @@ import (
 //     read live, so they are not compared. The in-app toggles apply
 //     compact_mode and transparent live and record that in the startup
 //     snapshot, as Docker MCP enablement does for mcp. expand_actions is
-//     read when a chat view opens and set live by its toggle, so it isn't
-//     compared either.
+//     read when a chat view opens, so it isn't compared either.
 func RestartRequired(startup, cur *Config, startupB, curB *TrustedBouncer, startupRaw, curRaw string) []string {
 	if startup == nil || cur == nil {
 		return nil
