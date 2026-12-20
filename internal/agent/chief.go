@@ -98,13 +98,13 @@ func (c *coordinator) leadOnChiefModel(lead config.Agent) bool {
 }
 
 // roleSection is the prompt section agentName's role adds at depth, or ""
-// when it adds none. The chief's lists cmds.
+// when it adds none. The chief's and a lead's list cmds.
 func (c *coordinator) roleSection(agentName string, depth int, cmds []commands.CustomCommand) string {
 	switch {
 	case c.isChief(agentName, depth):
-		return joinSections(chiefSection, availableCommandsBlock(cmds))
+		return joinSections(chiefSection, availableCommandsBlock(cmds, false))
 	case agentName == config.AgentLead:
-		return leadSection
+		return joinSections(leadSection, availableCommandsBlock(cmds, true))
 	}
 	return ""
 }

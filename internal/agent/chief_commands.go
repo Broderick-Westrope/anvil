@@ -187,8 +187,9 @@ func (c *coordinator) loadChiefCommands(plugins []*plugin.Plugin) []commands.Cus
 
 // availableCommandsBlock lists, sorted by name, the commands in cmds the
 // chief can start a lead on, or is "" when there are none. Commands the
-// chief follows itself are left out with those it can't start.
-func availableCommandsBlock(cmds []commands.CustomCommand) string {
+// chief follows itself are left out with those it can't start. withPaths
+// adds each command's COMMAND.md, for leads, which read commands by path.
+func availableCommandsBlock(cmds []commands.CustomCommand, withPaths bool) string {
 	var lines []string
 	for _, cmd := range cmds {
 		if startable(cmd) != "" {
@@ -200,6 +201,9 @@ func availableCommandsBlock(cmds []commands.CustomCommand) string {
 		}
 		if cmd.Description != "" {
 			line += ": " + cmd.Description
+		}
+		if withPaths {
+			line += " (" + cmd.Location + ")"
 		}
 		lines = append(lines, line)
 	}

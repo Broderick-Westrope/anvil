@@ -281,7 +281,7 @@ func runChiefTask(t *testing.T, task fantasy.AgentTool, parentID string, params 
 	return resp
 }
 
-func TestOnlyTheChiefListsTheCommands(t *testing.T) {
+func TestTheChiefAndLeadsListTheCommands(t *testing.T) {
 	t.Parallel()
 	c, _, _ := newChiefCommandCoordinator(t)
 	want := "<available_commands>\n" +
@@ -293,7 +293,16 @@ func TestOnlyTheChiefListsTheCommands(t *testing.T) {
 
 	chief := builtPrompt(t, c, config.AgentOrchestrator, chiefDepth)
 	require.Contains(t, chief, want)
-	require.NotContains(t, builtPrompt(t, c, config.AgentLead, chiefDepth-1), "<available_commands>")
+
+	plugin, project := pluginCommandsDir(c.cfg), projectCommandsDir(c.cfg)
+	at := func(dir, name string) string { return filepath.Join(dir, name, commands.CommandFileName) }
+	wantLead := "<available_commands>\n" +
+		"- plug:zzsame (" + at(plugin, "zzsame") + ")\n" +
+		"- zzbuild <plan>: Build a plan (" + at(plugin, "zzbuild") + ")\n" +
+		"- zzgrill: Grill a doc (" + at(plugin, "zzgrill") + ")\n" +
+		"- zzsame (" + at(project, "zzsame") + ")\n" +
+		"</available_commands>"
+	require.Contains(t, builtPrompt(t, c, config.AgentLead, chiefDepth-1), wantLead)
 
 	ordinary, _ := newReloadTestCoordinator(t, testEnv(t), withCommandDir(t, pluginCommandsDir, chiefTestCommands))
 	require.NotContains(t, builtPrompt(t, ordinary, config.AgentOrchestrator, orchestratorDepth), "<available_commands>")
