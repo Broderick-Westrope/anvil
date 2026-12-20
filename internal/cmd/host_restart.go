@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/reload"
 	"github.com/Broderick-Westrope/anvil/internal/version"
@@ -146,6 +147,7 @@ type restartTarget struct {
 type hostExec struct {
 	buildID    func(path string) (string, error)
 	instanceID string
+	models     map[config.SelectedModelType]config.SelectedModel
 	args       []string
 	keep       func()
 	closeServe func() error
@@ -169,7 +171,7 @@ func (h hostExec) run(target restartTarget) error {
 	if err != nil {
 		return err
 	}
-	env := append(reload.StartupEnv(), reload.PassEnv(reload.Passed{InstanceID: h.instanceID, LockFD: int(fd)})...)
+	env := append(reload.StartupEnv(), reload.PassEnv(reload.Passed{InstanceID: h.instanceID, LockFD: int(fd), Models: h.models})...)
 	if err := h.exec(exe, h.args, env); err != nil {
 		return fmt.Errorf("exec %s for the restart: %w", exe, err)
 	}

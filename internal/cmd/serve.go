@@ -163,6 +163,7 @@ chief session's directory.`,
 				return hostExec{
 					buildID:    version.FileBuildID,
 					instanceID: a.InstanceID(),
+					models:     a.Store().PinnedModels(),
 					args:       append(hostRestartArgs(cmd, claim, modes.yolo, modes.bouncer), modes.windowArgs()...),
 					keep:       a.KeepInstance,
 					closeServe: l.StopServing,

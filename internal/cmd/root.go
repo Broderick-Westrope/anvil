@@ -228,6 +228,7 @@ anvil --chief --cwd /path/to/dir
 				releaseChief:   releaseChief,
 				passChief:      passChief,
 				instanceID:     ws.App().InstanceID(),
+				models:         ws.App().Store().PinnedModels(),
 				keepInstance:   ws.App().KeepInstance,
 				stayStandalone: hostsEnabled(false, exe),
 				exec:           execAnvil,
@@ -389,6 +390,7 @@ func setupLocalWorkspace(cmd *cobra.Command, setup localSetup) (*workspace.AppWo
 
 	logFile := filepath.Join(cfg.Options.ProjectDirectory, "logs", "anvil.log")
 	anvillog.Setup(logFile, debug)
+	store.RestorePinnedModels(reload.StartupPassed().Models)
 
 	appInstance, err := app.New(ctx, conn, store)
 	if err != nil {

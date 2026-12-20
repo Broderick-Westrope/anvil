@@ -587,6 +587,27 @@ func (s *ConfigStore) OverridePreferredModel(modelType SelectedModelType, model 
 	})
 }
 
+// RestorePinnedModels pins the model choices a restarted instance made
+// before its restart, in memory only, as OverridePreferredModel does. A
+// model the provider catalogs no longer list is left to the config files.
+func (s *ConfigStore) RestorePinnedModels(models map[SelectedModelType]SelectedModel) {
+	for _, modelType := range slices.Sorted(maps.Keys(models)) {
+		model := models[modelType]
+		if s.Config().GetModel(model.Provider, model.Model) == nil {
+			slog.Warn("Not restoring a model chosen before the restart: it's no longer available", "type", modelType, "provider", model.Provider, "model", model.Model)
+			continue
+		}
+		s.OverridePreferredModel(modelType, model)
+	}
+}
+
+// PinnedModels returns a copy of the model choices made in this instance.
+func (s *ConfigStore) PinnedModels() map[SelectedModelType]SelectedModel {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return maps.Clone(s.overrides.Models)
+}
+
 // pinPreferredModelLocked records a model choice made in this instance so
 // that a later config reload cannot replace it with a choice made
 // somewhere else. Several Anvil instances share one global config file, so
