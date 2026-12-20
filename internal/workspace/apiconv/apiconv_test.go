@@ -415,3 +415,26 @@ func TestAQuestionCarriesWhyItsWakeWasHeld(t *testing.T) {
 	q.NotifiedAt = 250
 	require.Equal(t, q, apiconv.FromQuestion(apiconv.Question(q)))
 }
+
+func TestALeadsActivitySurvivesTheWire(t *testing.T) {
+	t.Parallel()
+	tests := map[string]session.ChiefLead{
+		"none":                    {},
+		"finished":                {LastCallState: session.SubagentCallCompleted, FinishedAt: 20_000, ViewedAt: 20_500},
+		"stopped":                 {LastCallState: session.SubagentCallCancelled, FinishedAt: 20_000},
+		"asked after it finished": {LastCallState: session.SubagentCallCompleted, FinishedAt: 20_000, LastQuestionAt: 25_000, ViewedAt: 24_000},
+		"asked before it ended":   {LastCallState: session.SubagentCallCompleted, FinishedAt: 20_000, LastQuestionAt: 15_000, ViewedAt: 16_000},
+		"closed by the chief":     {LastCallState: session.SubagentCallCompleted, FinishedAt: 20_000, ClosedAt: 30_000, ClosedBy: session.LeadClosedByChief},
+		"closed by the user":      {LastCallState: session.SubagentCallCompleted, FinishedAt: 20_000, ClosedAt: 30_000, ClosedBy: session.LeadClosedByUser, LastQuestionAt: 10_000},
+	}
+	for name, lead := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			wire := apiconv.Lead("chief", workspace.ChiefLead{ChiefLead: lead})
+			got := apiconv.FromLead(wire)
+			require.Equal(t, lead.Unseen(), got.Unseen())
+			require.Equal(t, lead.LastActivityAt(), got.LastActivityAt())
+			require.Equal(t, lead.ClosedBy, got.ClosedBy)
+		})
+	}
+}
