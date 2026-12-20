@@ -181,7 +181,7 @@ An MCP server with `lazy_description` set. It doesn't connect at startup, goes t
 
 ## Lead
 
-A background child of the chief that owns one piece of work, from its start until it's closed. It runs the orchestrator's prompt and tools plus a lead section and `ask_chief`, delegates to every specialist, and is named by a handle drawn from its task description (`herdr-env-leak`). The chief starts it on a brief or a command and steers it by resuming it; the user can open it and talk to it directly.
+A background child of the chief that owns one piece of work, from its start until it's closed. It runs the orchestrator's prompt and tools plus a lead section, the commands it can follow by path, and `ask_chief`, delegates to every specialist, and is named by a handle drawn from its task description (`herdr-env-leak`). The chief starts it on a brief or a command and steers it by resuming it; the user can open it and talk to it directly.
 
 The chief gives it a free-text label when it starts it, which clients show; leads from before labels show their session's title.
 
