@@ -54,11 +54,9 @@ type ActionSelectModel struct {
 
 // Messages for commands.
 type (
-	ActionNewSession        struct{}
-	ActionToggleHelp        struct{}
-	ActionToggleCompactMode struct{}
-	// ActionToggleActionDetail opens every turn's folded actions, or
-	// closes them all when every turn is open.
+	ActionNewSession                  struct{}
+	ActionToggleHelp                  struct{}
+	ActionToggleCompactMode           struct{}
 	ActionToggleActionDetail          struct{}
 	ActionToggleMouseSupport          struct{}
 	ActionToggleThinking              struct{}

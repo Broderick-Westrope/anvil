@@ -80,10 +80,8 @@ type featureHost interface {
 	// ChatFocused reports whether the chat on screen, root or drill-in,
 	// has keyboard focus rather than the editor or the sidebar.
 	ChatFocused() bool
-	// ToggleAllFolds opens or closes every turn in the chat on screen, root
-	// or drill-in, as Chat.ToggleAllFolds, and reports whether they are now
-	// open, and ok false when nothing there folds. It doesn't persist
-	// anything.
+	// ToggleAllFolds opens or closes every turn in the chat on screen, as
+	// Chat.ToggleAllFolds, re-laying it out at once. It persists nothing.
 	ToggleAllFolds() (open, ok bool)
 }
 

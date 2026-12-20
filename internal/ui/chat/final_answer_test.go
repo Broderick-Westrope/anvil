@@ -21,9 +21,6 @@ func finish(reason message.FinishReason) *message.Finish {
 	return &message.Finish{Reason: reason}
 }
 
-// TestFinalAnswerRendersLikeNarration pins that the reply ending a turn
-// carries no marker of its own: the turn fold already sets it apart, so it
-// renders exactly as narration before a tool call does.
 func TestFinalAnswerRendersLikeNarration(t *testing.T) {
 	t.Parallel()
 

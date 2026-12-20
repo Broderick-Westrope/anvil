@@ -91,8 +91,6 @@ type Chat struct {
 	items    []chat.MessageItem
 	idInxMap map[string]int // Map of message IDs to their indices in items
 
-	// fold is which turns are folded; foldsOpen is whether a turn the
-	// reader hasn't set shows open (tui.expand_actions).
 	fold      turnFolds
 	foldsOpen bool
 

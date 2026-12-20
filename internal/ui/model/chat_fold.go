@@ -11,9 +11,6 @@ import (
 // last layout hid. The chat keeps every item; the list only gets the
 // visible ones (see Chat.applyFold).
 type turnFolds struct {
-	// userSet holds, by turn key, whether the user opened (true) or closed
-	// a turn, on its line or with ToggleAllFolds. A turn not in it follows
-	// Chat.foldsOpen. It lasts for the life of the chat view.
 	userSet map[string]bool
 	// autoExpanded holds the turns opened for the reader rather than by
 	// them: so folding doesn't take rows from under a reader scrolled up,
@@ -84,10 +81,6 @@ func (m *Chat) ToggleAllFolds() (open, ok bool) {
 	return open, true
 }
 
-// foldsOnScreenOpen reports whether every turn with a row on screen, its
-// summary line or any of its items, shows open; with none on screen,
-// whether every turn does. Turns off screen don't count, so A does what
-// the reader can see it should.
 func (m *Chat) foldsOnScreenOpen(folds []chat.TurnFold) bool {
 	onScreen := m.itemsOnScreen()
 	seen, allOpen := false, true
@@ -111,7 +104,6 @@ func (m *Chat) foldsOnScreenOpen(folds []chat.TurnFold) bool {
 	return seen || allOpen
 }
 
-// itemsOnScreen is the set of list items with a row on screen.
 func (m *Chat) itemsOnScreen() map[list.Item]bool {
 	onScreen := map[list.Item]bool{}
 	start, end := m.list.VisibleItemIndices()
@@ -121,8 +113,6 @@ func (m *Chat) itemsOnScreen() map[list.Item]bool {
 	return onScreen
 }
 
-// chosenOpen reports whether the reader wants the turn with key open: as
-// they set it, or else as tui.expand_actions starts turns.
 func (m *Chat) chosenOpen(key string) bool {
 	if open, ok := m.fold.userSet[key]; ok {
 		return open

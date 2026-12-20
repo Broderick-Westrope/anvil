@@ -8,12 +8,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 )
 
-// actionDetail opens or closes every turn's folded actions in the chat on
-// screen at once: A in chat focus and a palette entry. Each turn keeps
-// its own state, so space or enter on one line still toggles just that
-// turn. tui.expand_actions only sets how turns start. Its help shows with
-// a selected summary line (UI.selectedItemBindings), not in the full
-// help's main column, since A does nothing in the editor.
 type actionDetail struct {
 	host featureHost
 	com  *common.Common
@@ -23,7 +17,6 @@ func newActionDetail(host featureHost, com *common.Common) *actionDetail {
 	return &actionDetail{host: host, com: com}
 }
 
-// toggle opens or closes every turn.
 func (a *actionDetail) toggle() tea.Cmd {
 	open, ok := a.host.ToggleAllFolds()
 	switch {

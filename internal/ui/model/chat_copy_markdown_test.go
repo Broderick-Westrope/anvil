@@ -241,9 +241,6 @@ func TestChatHighlightContent_DragAfterDoubleClickKeepsMarkdown(t *testing.T) {
 	}
 }
 
-// TestChatHighlightContent_CopiesAFinalAnswersMarkdown selects a final
-// answer from the chat's left edge, over its padding, and checks only the
-// Markdown is copied.
 func TestChatHighlightContent_CopiesAFinalAnswersMarkdown(t *testing.T) {
 	t.Parallel()
 

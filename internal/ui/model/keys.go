@@ -36,32 +36,31 @@ type KeyMap struct {
 	}
 
 	Chat struct {
-		NewSession     key.Binding
-		AddAttachment  key.Binding
-		Cancel         key.Binding
-		Tab            key.Binding
-		Details        key.Binding
-		TogglePills    key.Binding
-		ToggleSidebar  key.Binding
-		EndFollow      key.Binding
-		PillLeft       key.Binding
-		PillRight      key.Binding
-		Down           key.Binding
-		Up             key.Binding
-		UpDown         key.Binding
-		DownOneItem    key.Binding
-		UpOneItem      key.Binding
-		UpDownOneItem  key.Binding
-		PageDown       key.Binding
-		PageUp         key.Binding
-		HalfPageDown   key.Binding
-		HalfPageUp     key.Binding
-		Home           key.Binding
-		End            key.Binding
-		Copy           key.Binding
-		ClearHighlight key.Binding
-		Expand         key.Binding
-		// ToggleActionDetail opens or closes every turn's folded actions.
+		NewSession         key.Binding
+		AddAttachment      key.Binding
+		Cancel             key.Binding
+		Tab                key.Binding
+		Details            key.Binding
+		TogglePills        key.Binding
+		ToggleSidebar      key.Binding
+		EndFollow          key.Binding
+		PillLeft           key.Binding
+		PillRight          key.Binding
+		Down               key.Binding
+		Up                 key.Binding
+		UpDown             key.Binding
+		DownOneItem        key.Binding
+		UpOneItem          key.Binding
+		UpDownOneItem      key.Binding
+		PageDown           key.Binding
+		PageUp             key.Binding
+		HalfPageDown       key.Binding
+		HalfPageUp         key.Binding
+		Home               key.Binding
+		End                key.Binding
+		Copy               key.Binding
+		ClearHighlight     key.Binding
+		Expand             key.Binding
 		ToggleActionDetail key.Binding
 		FocusSidebar       key.Binding
 		FocusChat          key.Binding

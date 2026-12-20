@@ -387,14 +387,12 @@ type TUIOptions struct {
 	// Here we can add themes later or any TUI related options
 	//
 
-	Completions Completions `json:"completions,omitzero" jsonschema:"description=Completions UI options"`
-	Transparent *bool       `json:"transparent,omitempty" jsonschema:"description=Enable transparent background for the TUI interface,default=false"`
-	Mouse       *bool       `json:"mouse,omitempty" jsonschema:"description=Enable terminal mouse capture for selection\\, clicks\\, and scrolling in the TUI. Disable to let the terminal emulator or tmux handle text selection and copy/paste,default=true"`
-	Diagrams    *bool       `json:"diagrams,omitempty" jsonschema:"description=Render Mermaid diagrams in assistant messages as images where the terminal supports it,default=true"`
-	DiagramFix  *bool       `json:"diagram_fix,omitempty" jsonschema:"description=When a reply's Mermaid diagrams don't render\\, ask the model for one more turn to fix them. Needs diagrams on,default=true"`
-	// ExpandActions starts each turn's tool calls, agents and narration
-	// open under its summary line rather than folded.
-	ExpandActions bool `json:"expand_actions,omitempty" jsonschema:"description=Start each turn's actions expanded instead of folded under the reply,default=false"`
+	Completions   Completions `json:"completions,omitzero" jsonschema:"description=Completions UI options"`
+	Transparent   *bool       `json:"transparent,omitempty" jsonschema:"description=Enable transparent background for the TUI interface,default=false"`
+	Mouse         *bool       `json:"mouse,omitempty" jsonschema:"description=Enable terminal mouse capture for selection\\, clicks\\, and scrolling in the TUI. Disable to let the terminal emulator or tmux handle text selection and copy/paste,default=true"`
+	Diagrams      *bool       `json:"diagrams,omitempty" jsonschema:"description=Render Mermaid diagrams in assistant messages as images where the terminal supports it,default=true"`
+	DiagramFix    *bool       `json:"diagram_fix,omitempty" jsonschema:"description=When a reply's Mermaid diagrams don't render\\, ask the model for one more turn to fix them. Needs diagrams on,default=true"`
+	ExpandActions bool        `json:"expand_actions,omitempty" jsonschema:"description=Start each turn's actions expanded instead of folded under the reply,default=false"`
 }
 
 // DiagramsEnabled reports whether Mermaid fences render as diagrams. Unset

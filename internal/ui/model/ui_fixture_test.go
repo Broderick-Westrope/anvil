@@ -39,11 +39,8 @@ type fakeHost struct {
 	restored     []string
 	relayouts    int
 	// chatItems are the items shown in the root chat, in order.
-	chatItems []chat.MessageItem
-	quitOpens int
-	// chatFocused is what ChatFocused reports; foldToggles counts
-	// ToggleAllFolds calls, which report foldsOpen, flipped each time, or
-	// nothing to fold when noFolds.
+	chatItems   []chat.MessageItem
+	quitOpens   int
 	chatFocused bool
 	foldToggles int
 	foldsOpen   bool
