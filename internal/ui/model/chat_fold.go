@@ -90,14 +90,11 @@ func (m *Chat) foldsOnScreenOpen(folds []chat.TurnFold) bool {
 	seen, allOpen := false, true
 	for _, f := range folds {
 		s := m.fold.summaries[f.Key]
-		if s == nil {
-			continue
-		}
-		shown := onScreen[s]
+		shown := s != nil && onScreen[s]
 		for _, item := range m.items[f.Start:f.End] {
 			shown = shown || onScreen[item]
 		}
-		if !s.Expanded() {
+		if s == nil || !s.Expanded() {
 			if shown {
 				return false
 			}
@@ -116,6 +113,12 @@ func (m *Chat) itemsOnScreen() map[list.Item]bool {
 		onScreen[m.list.ItemAt(i)] = true
 	}
 	return onScreen
+}
+
+// readerSet reports whether the reader opened or closed the turn with key.
+func (m *Chat) readerSet(key string) bool {
+	_, ok := m.fold.userOpen[key]
+	return ok
 }
 
 // chosenOpen reports whether the turn with key shows open: as the reader
@@ -160,7 +163,7 @@ func (m *Chat) updateAutoExpanded(folds []chat.TurnFold, autoOpen bool) {
 		switch {
 		case m.fold.autoExpanded[f.Key]:
 			open[f.Key] = !m.fold.wasOpen[f.Key] || (!m.follow && (!f.Ended || shown))
-		case autoOpen && !m.follow && newlyFolding && !m.chosenOpen(f.Key):
+		case autoOpen && !m.follow && newlyFolding && !m.readerSet(f.Key):
 			open[f.Key] = true
 		}
 	}

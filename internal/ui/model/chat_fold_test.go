@@ -540,6 +540,36 @@ func TestChatToggleAllFoldsLeavesALoneRunningTurnToConfig(t *testing.T) {
 	require.Empty(t, c.fold.userOpen)
 }
 
+func TestChatARunningTurnClosedWithAStaysClosedForAScrolledUpReader(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 40, append(f.finishedTurn("x"), f.user("u", "Q"), f.tool("t1", "ok", false))...)
+	c.SetFollow(false)
+	c.ToggleAllFolds()
+	open, _ := c.ToggleAllFolds()
+	require.False(t, open)
+
+	c.AppendMessages(f.assistant("a", "Answer", message.FinishReasonEndTurn))
+
+	require.NotContains(t, listIDs(c), "t1", "the reader closed it, so it doesn't open for them")
+}
+
+func TestChatATurnThatFoldsDuringAnotherTurnsToggleStaysFolded(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	reply := f.assistant("a", "", message.FinishReasonToolUse)
+	c := newFoldChat(f, 100, 40, append(f.finishedTurn("x"), f.user("u", "Q"), f.tool("t1", "ok", false), reply)...)
+	c.SetFollow(false)
+	require.Contains(t, listIDs(c), "t1", "precondition: no reply yet, nothing folds")
+
+	reply.(*chat.AssistantMessageItem).SetMessage(f.msg("a", "Answer", message.FinishReasonEndTurn))
+	c.toggleTurn(c.fold.summaries["xu"])
+
+	require.NotContains(t, listIDs(c), "t1", "only a refold opens a newly folding turn for the reader")
+}
+
 func TestChatTurnsAfterToggleAllFoldsStartFromConfig(t *testing.T) {
 	t.Parallel()
 
