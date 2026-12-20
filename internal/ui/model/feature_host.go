@@ -77,6 +77,13 @@ type featureHost interface {
 	// focuses it.
 	ClearDrillIns()
 	ToolItems(callID string) []chat.ToolMessageItem
+	// ChatFocused reports whether the chat on screen, root or drill-in,
+	// has keyboard focus rather than the editor or the sidebar.
+	ChatFocused() bool
+	// SetExpandActions shows every turn expanded (true) or folds them, in
+	// the root chat and every drill-in, re-laying each out at once. It
+	// doesn't persist the setting.
+	SetExpandActions(on bool)
 }
 
 // uiHost is UI as a featureHost.
@@ -178,6 +185,15 @@ func (h uiHost) RestoreToComposer(text string) {
 }
 
 func (h uiHost) Reloading() bool { return h.m.reloading }
+
+func (h uiHost) ChatFocused() bool { return h.m.focus == uiFocusMain }
+
+func (h uiHost) SetExpandActions(on bool) {
+	h.m.chat.SetExpandActions(on)
+	for _, entry := range h.m.drillStack {
+		entry.chat.SetExpandActions(on)
+	}
+}
 
 func (h uiHost) ComposerHasDraft() bool {
 	return strings.TrimSpace(h.m.textarea.Value()) != "" || h.m.attachments.HasContent()

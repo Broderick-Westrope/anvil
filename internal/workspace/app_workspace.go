@@ -609,6 +609,10 @@ func (w *AppWorkspace) SetCompactMode(scope config.Scope, enabled bool) error {
 	return w.store.SetCompactMode(scope, enabled)
 }
 
+func (w *AppWorkspace) SetExpandActions(scope config.Scope, enabled bool) error {
+	return w.store.SetExpandActions(scope, enabled)
+}
+
 func (w *AppWorkspace) SetTransparentBackground(scope config.Scope, enabled bool) error {
 	return w.store.SetTransparentBackground(scope, enabled)
 }

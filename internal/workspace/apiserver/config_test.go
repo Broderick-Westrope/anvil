@@ -208,12 +208,14 @@ func TestAttachedConfigWritesReachTheServer(t *testing.T) {
 
 	require.NoError(t, w.SetCompactMode(config.ScopeGlobal, true))
 	require.NoError(t, w.SetTransparentBackground(config.ScopeGlobal, true))
+	require.NoError(t, w.SetExpandActions(config.ScopeGlobal, true))
 	require.NoError(t, w.SetConfigField(config.ScopeGlobal, "options.disable_notifications", true))
 	require.NoError(t, w.SetConfigField(config.ScopeGlobal, "recent_models.large", recent))
 
 	for _, cfg := range []*config.Config{w.Config(), h.f.Config.Config()} {
 		require.True(t, cfg.Options.TUI.CompactMode)
 		require.True(t, *cfg.Options.TUI.Transparent)
+		require.True(t, cfg.Options.TUI.ExpandActions)
 		require.True(t, cfg.Options.DisableNotifications)
 		require.Equal(t, recent, cfg.RecentModels[config.SelectedModelTypeLarge])
 	}

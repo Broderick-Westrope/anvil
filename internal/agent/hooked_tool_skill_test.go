@@ -682,7 +682,7 @@ func TestHookedTool_SkillName_SecondGate(t *testing.T) {
 			require.Equal(t, 2, metadata.Hook.HookCount)
 			require.True(t, metadata.Hook.Retarget)
 			require.True(t, metadata.Hook.InputRewrite)
-			require.Len(t, metadata.Hook.Hooks, 2)
+			require.Len(t, metadata.Hook.Hooks, 1, "the hook both passes ran is listed once")
 			require.Contains(t, resp.Content, "first context\nsecond context")
 			if tc.wantError != "" {
 				require.True(t, resp.IsError)

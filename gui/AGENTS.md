@@ -31,3 +31,11 @@ A Rune GUI over Anvil's serve contract that follows the accepted blend mock (top
 - `App::headless_runtime` runs `setup`, so tests build the app from `app::spec()` with `State::fixture` (no data dir), which starts nothing and captures calls instead of sending them.
 - Holds and toasts run on the window's clock (`Tx::clock`, the `poll` clock), which headless frames step virtually: `rt.frame(5.1)` ends a hold. `poll` asks for a wake at the next deadline with `Tx::wake_at`.
 - Keys: `AppSpec::on_key` hears every key while nothing has focus and keys a focused field passes up; fields take `esc` through `on_input_key`, and the answer field submits on `⌘↵` with `return_inserts_newline(true)`. Headless tests send keys with `rt.key(KeyEvent { key: Key::Text(..), .. })`, which also types into a focused field.
+
+## Showing a transcript
+
+When the GUI shows a session's messages, follow the TUI's turn fold (`../GLOSSARY.md` § Turn Fold; design in `../plans/completed/design-2026-12-20-collapse-agent-actions.md`) so both clients read the same:
+
+- A turn is one agent run; notices and steers injected mid-run stay in it. Everything before the turn's latest assistant text folds into one summary line under that text (tool, agent and executed-hook counts, the run's duration, failures and hook-blocked calls as their own error-coloured parts, running rows counted). Anything after the latest text stays visible. While a turn runs, rows stream until text starts, then fold. Expanding shows the rows in place without moving the line.
+- Hooks get no row of their own: a marker on the tool row, a different shape for executed and skipped (`HookInfo.skipped` in the tool result's `hook` metadata), error colour for deny or halt, warning colour for a rewrite or `HookInfo.error`. The tool detail lists each hook's name, matcher, outcome, reason and context.
+- An expand-all setting mirrors `tui.expand_actions`.

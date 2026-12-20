@@ -42,10 +42,15 @@
 
 Press `tab` to focus the chat first.
 
+Each turn's tool calls, agents and earlier narration fold into one line
+under its reply, such as `▸ 14 tools · 2 agents · 3 hooks · 1m40s`.
+Clicking the line also expands it.
+
 | Keys | Action |
 | --- | --- |
 | `j` / `k` (or arrows) | Next or previous item |
-| `space` | Expand or collapse the item |
+| `space` or `enter` | Expand or collapse the item; on a turn's summary line, show or fold its actions |
+| `A` | Toggle action detail: show every turn's actions, or fold them under each reply (saved as `tui.expand_actions`) |
 | `l` (`right`) | Drill in: a subagent's session, a tool's full detail, or a diagram at full size |
 | `h` (`left`) | Back out one level |
 | `c` or `y` | Copy the item (a diagram copies its source) |

@@ -521,6 +521,7 @@ func New(com *common.Common, initialSessionID string, continueLast bool) *UI {
 	ui.features.register(newBackgroundTasksFeature(uiHost{ui}, com.Workspace))
 	ui.features.register(newQuitJobs(uiHost{ui}, com, com.Workspace))
 	ui.features.register(newSessionIDCopy(uiHost{ui}, com))
+	ui.features.register(newActionDetail(uiHost{ui}, com, com.Workspace))
 	ui.features.register(newAwayNotices(uiHost{ui}))
 	ui.features.register(newRestartWaits(uiHost{ui}, com.Workspace))
 	ui.features.register(newLeadsFeature(uiHost{ui}, com, com.Workspace))
@@ -2064,7 +2065,13 @@ func (m *UI) updateSessionMessageToChat(c *Chat, msg message.Message) tea.Cmd {
 		}
 	}
 
-	c.AppendMessages(items...)
+	// Appending lays the chat out again. With nothing to append, the
+	// message's text or finish may still have moved its turn's fold.
+	if len(items) > 0 {
+		c.AppendMessages(items...)
+	} else {
+		c.Refold()
+	}
 	// Only auto-scroll if this chat is currently visible.
 	if c == m.activeChat() && c.Follow() {
 		c.ScrollToBottomAndSelectLast()

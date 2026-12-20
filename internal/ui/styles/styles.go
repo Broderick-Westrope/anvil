@@ -299,6 +299,10 @@ type Styles struct {
 		AssistantInfoProvider  lipgloss.Style
 		AssistantInfoDuration  lipgloss.Style
 		AssistantCanceled      lipgloss.Style // Italic "Canceled" footer
+		// TurnSummary styles the line a turn's folded actions collapse
+		// into, and TurnSummaryError its failed and blocked counts.
+		TurnSummary      lipgloss.Style
+		TurnSummaryError lipgloss.Style
 	}
 
 	// Tool - styles for tool call rendering
@@ -399,6 +403,9 @@ type Styles struct {
 		HookDeniedLabel  lipgloss.Style // "Hook" label when denied
 		HookDeniedReason lipgloss.Style // Denied reason text
 		HookRewrote      lipgloss.Style // "Rewrote Input" indicator
+		HookExecuted     lipgloss.Style // Tool row marker for a hook that ran
+		HookSkipped      lipgloss.Style // Tool row marker for a hook that skipped
+		HookWarn         lipgloss.Style // Marker and detail for a rewrite or a failure
 
 		// Action verb colors for tool-call headers.
 		ActionCreate  lipgloss.Style // Constructive actions (e.g. "Add", "Create")

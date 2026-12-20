@@ -375,6 +375,7 @@ the input, or still deny/halt with a reason:
   "reason": "LGTM", // Shown when denying or halting.
   "context": "Scrubbed secrets", // String or array of strings. Appended to what the model sees.
   "updated_input": { "command": "…" }, // Shallow-merged into the tool's input before execution.
+  "skipped": false, // If true (and nothing else is set), the hook didn't apply to this call.
 }
 ```
 
@@ -404,6 +405,25 @@ reason.
 for a single observation; use the array form when a hook produces multiple
 distinct notes and you'd rather not concatenate them by hand. Empty strings and
 empty array entries are dropped.
+
+`skipped: true` says the hook didn't apply to this call, such as a guard that
+only acts in one mode and exits early otherwise. Anvil treats it as no opinion,
+exactly like silence, but the UI shows the run as skipped instead of executed,
+so you can tell a guard that bowed out from one that checked the call and let
+it through. Print it on its own: if `decision`, `halt`, `context` or
+`updated_input` is also set, those win and the run counts as executed (a guard
+that says both skip and deny still denies). Empty output is never read as a
+skip. Claude Code doesn't define `skipped`, so emit it only from hooks that run
+under Anvil.
+
+```bash
+#!/usr/bin/env bash
+# Act only during unattended runs; otherwise say so.
+if [ -z "$MY_GUARD_MODE" ]; then
+  echo '{"skipped": true}'
+  exit 0
+fi
+```
 
 Here's a full shell script that produces this JSON:
 
@@ -443,10 +463,25 @@ When multiple hooks match the same tool call:
   tool input. Later hooks override earlier ones on colliding keys. If denied or
   halted, `updated_input` patches are ignored.
 
+### Seeing what hooks did
+
+Hooks have no line of their own in the chat. A tool row whose call ran hooks
+ends with a marker per outcome: `▣` for a hook that executed and `□` for one
+that skipped, each with a count when more than one hook had that outcome. An
+executed marker is in the error colour when a hook denied or halted, and the
+warning colour when a hook rewrote the input or failed. Hooks whose matcher
+didn't match the tool leave no marker. The tool's drill-in lists each hook with
+its name, matcher and outcome, followed by its reason and context. The
+outcome is one of `OK` (with `Rewrote input` when it patched the input),
+`Denied`, `Halted`, `Skipped`, or `Failed` with why: `exit 1`, `timed out
+after 30s` or `abandoned after timeout`. A call cancelled while its hooks
+ran isn't a failure, so its hooks show `OK`.
+
 ### Timeouts
 
 If a hook exceeds its timeout, Anvil cancels its context and treats the
-result as a non-blocking error so the tool call proceeds. The default
+result as a non-blocking error so the tool call proceeds; the drill-in shows
+the hook as `Failed timed out after 30s`. The default
 timeout is 30 seconds. Shebang-dispatched subprocesses are killed through
 `exec.CommandContext`; in-process hooks get a short grace period to yield
 and are then abandoned (the agent moves on regardless). Long-running work
@@ -629,6 +664,9 @@ One intentional divergence: Anvil treats `updated_input` as a shallow-merge
 patch against the original `tool_input` rather than a full replacement. Keys
 you omit are preserved. See [Output](#output) for details.
 
+Anvil reads a top-level `skipped` beside `hookSpecificOutput` too. Claude Code
+doesn't define it, so keep it to hooks that run under Anvil.
+
 ---
 
 ## Reference
@@ -724,6 +762,10 @@ event:
   // string | string[]. Appended to what the model sees. Empty entries are
   // dropped.
   "context": "Rewrote with RTK",
+
+  // boolean. If true and no other field acts, the hook didn't apply to this
+  // call: no opinion, shown as skipped rather than executed.
+  "skipped": false,
 }
 ```
 

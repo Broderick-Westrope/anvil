@@ -247,7 +247,8 @@ Note: because the daemon is shared, a gopls crash affects all connected sessions
       "transparent": false,
       "mouse": true,
       "diagrams": true,
-      "diagram_fix": true
+      "diagram_fix": true,
+      "expand_actions": false
     },
     "auto_lsp": true,
     "debug": false,

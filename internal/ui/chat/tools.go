@@ -487,13 +487,11 @@ func (t *baseToolMessageItem) renderContent(width int) (string, int, int) {
 			Duration:         t.timerDuration(now),
 		})
 
-		// Prepend hook indicator if hooks ran for this tool call. A
-		// caller that drops the header's line (the drill-in) draws them
-		// itself, since they'd sit above the header here.
+		// End the header with a marker if hooks ran for this tool call.
+		// The drill-in (one-line header) lists the hooks in full instead.
 		if t.result != nil && !t.oneLineHeader {
-			if hookLine := toolOutputHookIndicator(t.sty, t.result.Metadata, toolItemWidth, false); hookLine != "" {
-				content = hookLine + "\n\n" + content
-			}
+			marker := renderHookMarker(t.sty, HookOutcomesOf(t.result.Metadata))
+			content = withHookMarker(content, marker, toolItemWidth)
 		}
 
 		height = lipgloss.Height(content)
@@ -605,6 +603,12 @@ func (t *baseToolMessageItem) SetStepRunning(running bool) {
 	t.stepRunning = running
 	t.clearCache()
 	t.Bump()
+}
+
+// stepInFlight reports whether the call has no result yet while the step
+// that made it is still running it.
+func (t *baseToolMessageItem) stepInFlight() bool {
+	return t.stepRunning && t.computeStatus() == ToolStatusRunning
 }
 
 // TimerCandidate implements [ToolMessageItem]. It runs for every item on
@@ -1126,6 +1130,7 @@ func toolOutputHookIndicator(sty *styles.Styles, metadata string, width int, noT
 	if len(h.Hooks) == 0 {
 		return ""
 	}
+	h.Hooks = hookInfos(metadata)
 
 	// Sanitize names (replace newlines with ¶) and matchers, and compute
 	// max widths for the name, matcher, and detail columns so they align.
@@ -1166,6 +1171,9 @@ func toolOutputHookIndicator(sty *styles.Styles, metadata string, width int, noT
 		}
 		line := renderHookLine(sty, hi, name, matchers[i], details[i], maxNameWidth, maxMatcherWidth)
 		lines = append(lines, fitHookLine(line, details[i], width, noTruncate))
+		if noTruncate && hi.Context != "" {
+			lines = append(lines, indentLines(lipgloss.Wrap(sty.Tool.HookDetail.Render(hi.Context), max(1, width-stackIndent), ""), stackIndent, stackIndent))
+		}
 	}
 	return strings.Join(lines, "\n")
 }
@@ -1262,6 +1270,10 @@ func renderHookLine(sty *styles.Styles, hi hooks.HookInfo, rawName, rawMatcher, 
 
 	labelStyle := sty.Tool.HookLabel
 	arrowStyle := sty.Tool.HookArrow
+	if hi.Skipped {
+		labelStyle = sty.Tool.HookSkipped
+		arrowStyle = sty.Tool.HookSkipped
+	}
 	if hi.Decision == "deny" {
 		labelStyle = sty.Tool.HookDeniedLabel
 		arrowStyle = sty.Tool.HookDeniedLabel
@@ -1278,32 +1290,30 @@ func renderHookLine(sty *styles.Styles, hi hooks.HookInfo, rawName, rawMatcher, 
 	)
 }
 
-// hookDetail returns the styled detail text for a single hook result.
+// hookDetail returns the styled detail text for a single hook result: its
+// outcome, then its reason when it gave one.
 func hookDetail(sty *styles.Styles, hi hooks.HookInfo) string {
-	const (
-		okMessage      = "OK"
-		denialMessage  = "Denied"
-		rewroteMessage = "Rewrote Output"
-	)
-	switch hi.Decision {
-	case "deny":
-		if hi.Reason != "" {
-			return sty.Tool.HookDenied.Render(denialMessage) + " " + sty.Tool.HookDeniedReason.Render(oneLineSpace.Replace(hi.Reason))
-		}
-		return sty.Tool.HookDenied.Render(denialMessage)
-	case "allow":
-		result := sty.Tool.HookOK.Render(okMessage)
-		if hi.InputRewrite {
-			result += " " + sty.Tool.HookRewrote.Render(rewroteMessage)
-		}
-		return result
+	reasonStyle := sty.Tool.HookDetail
+	var outcome string
+	switch {
+	case hi.Skipped:
+		outcome = sty.Tool.HookSkipped.Render("Skipped")
+	case hi.Error != "":
+		outcome = sty.Tool.HookWarn.Render("Failed") + " " + sty.Tool.HookDetail.Render(oneLineSpace.Replace(hi.Error))
+	case hi.Halt:
+		outcome, reasonStyle = sty.Tool.HookDenied.Render("Halted"), sty.Tool.HookDeniedReason
+	case hi.Decision == hooks.DecisionDeny.String():
+		outcome, reasonStyle = sty.Tool.HookDenied.Render("Denied"), sty.Tool.HookDeniedReason
 	default:
-		result := sty.Tool.HookOK.Render(okMessage)
+		outcome = sty.Tool.HookOK.Render("OK")
 		if hi.InputRewrite {
-			result += " " + sty.Tool.HookRewrote.Render(rewroteMessage)
+			outcome += " " + sty.Tool.HookRewrote.Render("Rewrote input")
 		}
-		return result
 	}
+	if hi.Reason == "" {
+		return outcome
+	}
+	return outcome + " " + reasonStyle.Render(oneLineSpace.Replace(hi.Reason))
 }
 
 // getDigits returns the number of digits in a number.

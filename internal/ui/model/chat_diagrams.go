@@ -1,9 +1,10 @@
 package model
 
 import (
+	"slices"
+
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/ui/chat"
-	"github.com/Broderick-Westrope/anvil/internal/ui/list"
 	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
 )
 
@@ -22,7 +23,7 @@ func (m *Chat) SyncAssistantSegments(sty *styles.Styles, msg *message.Message, d
 	}
 	// The head is the message's first node: text, or a diagram when the
 	// message opens with one.
-	head, ok := m.list.ItemAt(idx).(chat.SegmentKeyed)
+	head, ok := m.items[idx].(chat.SegmentKeyed)
 	if !ok {
 		return
 	}
@@ -31,38 +32,31 @@ func (m *Chat) SyncAssistantSegments(sty *styles.Styles, msg *message.Message, d
 		return
 	}
 	n := 1
-	for {
-		item, ok := m.list.ItemAt(idx + n).(chat.MessageItem)
-		if !ok || !chat.IsSegmentOf(item.ID(), msg.ID) {
-			break
-		}
+	for idx+n < len(m.items) && chat.IsSegmentOf(m.items[idx+n].ID(), msg.ID) {
 		n++
 	}
 
 	want := chat.NewAssistantMessageItems(sty, msg, diagrams)
-	if sameSegments(m.list, idx, n, want) {
+	if sameSegments(m.items[idx:idx+n], want) {
 		return
 	}
-	items := make([]list.Item, len(want))
-	for i, item := range want {
-		items[i] = item
+	// A selection or view on a replaced node moves to the new head.
+	for _, item := range m.items[idx : idx+n] {
+		delete(m.idInxMap, item.ID())
+		m.fold.replaced[item] = want[0]
 	}
-	for i := range n {
-		if item, ok := m.list.ItemAt(idx + i).(chat.MessageItem); ok {
-			delete(m.idInxMap, item.ID())
-		}
-	}
-	m.list.SpliceItems(idx, n, items...)
+	m.items = slices.Replace(m.items, idx, idx+n, want...)
 	m.reindexFrom(idx)
+	m.applyFold(nil, true)
 }
 
-// sameSegments reports whether the n items at idx show what want would.
-func sameSegments(l *list.List, idx, n int, want []chat.MessageItem) bool {
-	if n != len(want) {
+// sameSegments reports whether items show what want would.
+func sameSegments(items, want []chat.MessageItem) bool {
+	if len(items) != len(want) {
 		return false
 	}
 	for i, w := range want {
-		have, ok := l.ItemAt(idx + i).(chat.SegmentKeyed)
+		have, ok := items[i].(chat.SegmentKeyed)
 		wantKeyed, ok2 := w.(chat.SegmentKeyed)
 		if !ok || !ok2 || have.SegmentKey() != wantKeyed.SegmentKey() {
 			return false
@@ -74,12 +68,8 @@ func sameSegments(l *list.List, idx, n int, want []chat.MessageItem) bool {
 // reindexFrom rebuilds the ID index for every item from idx on, including
 // nested tool IDs, as SetMessages does.
 func (m *Chat) reindexFrom(idx int) {
-	// ItemAt returns nil past the end, which stops the loop.
-	for i := idx; m.list.ItemAt(i) != nil; i++ {
-		item, ok := m.list.ItemAt(i).(chat.MessageItem)
-		if !ok {
-			continue
-		}
+	for i := idx; i < len(m.items); i++ {
+		item := m.items[i]
 		m.idInxMap[item.ID()] = i
 		if container, ok := item.(chat.NestedToolContainer); ok {
 			for _, nested := range container.NestedTools() {

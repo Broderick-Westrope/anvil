@@ -1094,8 +1094,10 @@ func TestRestartRequired_InAppTogglesNotReported(t *testing.T) {
 
 	require.NoError(t, store.SetCompactMode(ScopeGlobal, true))
 	require.NoError(t, store.SetTransparentBackground(ScopeGlobal, true))
+	require.NoError(t, store.SetExpandActions(ScopeGlobal, true))
 	require.NoError(t, store.ReloadFromDisk(context.Background()))
 	require.True(t, store.Config().Options.TUI.CompactMode)
+	require.True(t, store.Config().Options.TUI.ExpandActions)
 	require.Empty(t, restartRequiredNow(store))
 
 	require.NoError(t, store.PersistDockerMCPConfig(DockerMCPConfig()))

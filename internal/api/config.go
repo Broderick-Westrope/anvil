@@ -117,6 +117,7 @@ type ConfigTUI struct {
 	Diagrams            *bool  `json:"diagrams,omitempty"`
 	CompletionsMaxDepth *int   `json:"completions_max_depth,omitempty"`
 	CompletionsMaxItems *int   `json:"completions_max_items,omitempty"`
+	ExpandActions       bool   `json:"expand_actions,omitempty"`
 }
 
 // ConfigWriteResult is the result of a config write: the projection after

@@ -90,6 +90,9 @@ var fixedSettings = map[string]configSetting{
 	"options.tui.compact_mode": boolSetting(func(ws *workspace.AppWorkspace, scope config.Scope, _ string, v bool) error {
 		return ws.SetCompactMode(scope, v)
 	}),
+	"options.tui.expand_actions": boolSetting(func(ws *workspace.AppWorkspace, scope config.Scope, _ string, v bool) error {
+		return ws.SetExpandActions(scope, v)
+	}),
 	"options.tui.transparent": boolSetting(func(ws *workspace.AppWorkspace, scope config.Scope, _ string, v bool) error {
 		return ws.SetTransparentBackground(scope, v)
 	}),

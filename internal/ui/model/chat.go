@@ -1,6 +1,7 @@
 package model
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -83,9 +84,16 @@ func sidebarScrollbarHideCmd(seq int) tea.Cmd {
 // Chat represents the chat UI model that handles chat interactions and
 // messages.
 type Chat struct {
-	com      *common.Common
-	list     *list.List
-	idInxMap map[string]int // Map of message IDs to their indices in the list
+	com  *common.Common
+	list *list.List
+	// items is every message item in order, including those a turn's fold
+	// hides; the list holds only the visible ones (see applyFold).
+	items    []chat.MessageItem
+	idInxMap map[string]int // Map of message IDs to their indices in items
+
+	// fold is which turns are folded; expandActions turns folding off.
+	fold          turnFolds
+	expandActions bool
 
 	// frozenSpinners holds items whose spinner must stay still even though
 	// they report spinning. A session killed mid-turn leaves an assistant
@@ -164,6 +172,8 @@ func NewChat(com *common.Common) *Chat {
 		com:            com,
 		idInxMap:       make(map[string]int),
 		frozenSpinners: make(map[string]struct{}),
+		fold:           newTurnFolds(),
+		expandActions:  configExpandActions(com),
 	}
 	l := list.NewList()
 	l.SetGap(1)
@@ -173,6 +183,16 @@ func NewChat(com *common.Common) *Chat {
 	c.mouseDownItem = -1
 	c.mouseDragItem = -1
 	return c
+}
+
+// configExpandActions reads tui.expand_actions, treating a missing
+// workspace or config as unset.
+func configExpandActions(com *common.Common) bool {
+	if com == nil || com.Workspace == nil {
+		return false
+	}
+	cfg := com.Workspace.Config()
+	return cfg != nil && cfg.Options != nil && cfg.Options.TUI.ExpandActionsEnabled()
 }
 
 // Height returns the height of the chat view port.
@@ -352,20 +372,29 @@ func (m *Chat) SetSize(width, height int) {
 	}
 }
 
-// Len returns the number of items in the chat list.
+// Len returns the number of message items in the chat, including those a
+// fold hides.
 func (m *Chat) Len() int {
-	return m.list.Len()
+	return len(m.items)
 }
 
-// ItemAt returns the list item at the given index, or nil if out of bounds.
+// ItemAt returns the message item at the given index, counting those a
+// fold hides, or nil if out of bounds.
 func (m *Chat) ItemAt(i int) list.Item {
-	return m.list.ItemAt(i)
+	if i < 0 || i >= len(m.items) {
+		return nil
+	}
+	return m.items[i]
 }
 
 // InvalidateRenderCaches drops cached rendered output on every message
-// item so the next draw re-renders with the current styles.
+// item and summary line so the next draw re-renders with the current
+// styles.
 func (m *Chat) InvalidateRenderCaches() {
-	chat.ClearItemCaches(m.MessageItems())
+	chat.ClearItemCaches(m.items)
+	for _, s := range m.fold.summaries {
+		s.Bump()
+	}
 }
 
 // InvalidateDiagrams re-renders the items that show diagrams, after an
@@ -389,52 +418,33 @@ func (m *Chat) InvalidateDiagrams() {
 	m.list.ClampOffset()
 }
 
-// MessageItems returns the chat's message items in order.
+// MessageItems returns the chat's message items in order, including those
+// a fold hides.
 func (m *Chat) MessageItems() []chat.MessageItem {
-	items := make([]chat.MessageItem, 0, m.list.Len())
-	for i := range m.list.Len() {
-		if item, ok := m.list.ItemAt(i).(chat.MessageItem); ok {
-			items = append(items, item)
-		}
-	}
-	return items
+	return slices.Clone(m.items)
 }
 
 // SetMessages sets the chat messages to the provided list of message items.
 func (m *Chat) SetMessages(msgs ...chat.MessageItem) {
 	m.idInxMap = make(map[string]int)
 	clear(m.frozenSpinners)
-
-	items := make([]list.Item, len(msgs))
-	for i, msg := range msgs {
-		m.idInxMap[msg.ID()] = i
-		// Register nested tool IDs for tools that contain nested tools.
-		if container, ok := msg.(chat.NestedToolContainer); ok {
-			for _, nested := range container.NestedTools() {
-				m.idInxMap[nested.ID()] = i
-			}
-		}
-		items[i] = msg
-	}
-	m.list.SetItems(items...)
+	clear(m.fold.autoExpanded)
+	m.items = slices.Clone(msgs)
+	m.reindexFrom(0)
+	m.list.SetItems()
+	m.applyFold(nil, false)
 	m.ScrollToBottom()
 }
 
 // AppendMessages appends a new message item to the chat list.
 func (m *Chat) AppendMessages(msgs ...chat.MessageItem) {
-	items := make([]list.Item, len(msgs))
-	indexOffset := m.list.Len()
-	for i, msg := range msgs {
-		m.idInxMap[msg.ID()] = indexOffset + i
-		// Register nested tool IDs for tools that contain nested tools.
-		if container, ok := msg.(chat.NestedToolContainer); ok {
-			for _, nested := range container.NestedTools() {
-				m.idInxMap[nested.ID()] = indexOffset + i
-			}
-		}
-		items[i] = msg
+	if len(msgs) == 0 {
+		return
 	}
-	m.list.AppendItems(items...)
+	from := len(m.items)
+	m.items = append(m.items, msgs...)
+	m.reindexFrom(from)
+	m.applyFold(nil, true)
 }
 
 // UpdateNestedToolIDs updates the ID map for nested tools within a container.
@@ -446,12 +456,7 @@ func (m *Chat) UpdateNestedToolIDs(containerID string) {
 		return
 	}
 
-	item, ok := m.list.ItemAt(idx).(chat.MessageItem)
-	if !ok {
-		return
-	}
-
-	container, ok := item.(chat.NestedToolContainer)
+	container, ok := m.items[idx].(chat.NestedToolContainer)
 	if !ok {
 		return
 	}
@@ -512,8 +517,7 @@ func (m *Chat) AdvanceVisible() bool {
 // FreezeSpinners stops every item that currently reports spinning from
 // animating until [Chat.UnfreezeSpinners] names it.
 func (m *Chat) FreezeSpinners() {
-	for idx := range m.list.Len() {
-		item := m.list.ItemAt(idx)
+	for _, item := range m.items {
 		animatable, ok := item.(chat.Animatable)
 		if !ok || !animatable.Spinning() {
 			continue
@@ -565,6 +569,7 @@ func (m *Chat) SetFollow(v bool) {
 func (m *Chat) ScrollToBottom() {
 	m.list.ScrollToBottom()
 	m.follow = true // Enable follow mode when user scrolls to bottom
+	m.refoldForReader()
 }
 
 // ScrollToTop scrolls the chat view to the top.
@@ -583,6 +588,7 @@ func (m *Chat) ScrollBy(lines int) {
 		// Scrolling down re-enables follow when we reach the bottom.
 		m.follow = true
 	}
+	m.refoldForReader()
 }
 
 // ScrollToSelected scrolls the chat view to the selected item.
@@ -591,9 +597,10 @@ func (m *Chat) ScrollToSelected() {
 	m.follow = m.AtBottom() // Disable follow mode if user scrolls up
 }
 
-// ScrollToIndex scrolls the chat view to the item at the given index.
+// ScrollToIndex scrolls the chat view to the message item at the given
+// index, opening its turn when a fold hides it.
 func (m *Chat) ScrollToIndex(index int) {
-	m.list.ScrollToIndex(index)
+	m.list.ScrollToIndex(m.listIndex(index))
 	m.follow = m.AtBottom() // Disable follow mode if user scrolls up
 }
 
@@ -611,8 +618,15 @@ func (m *Chat) isSelectable(index int) bool {
 	return ok
 }
 
-// SetSelected sets the selected message index in the chat list.
+// SetSelected selects the message item at the given index, opening its
+// turn when a fold hides it, or the nearest selectable item.
 func (m *Chat) SetSelected(index int) {
+	m.selectListIndex(m.listIndex(index))
+}
+
+// selectListIndex selects the list's item at index, or the nearest
+// selectable item.
+func (m *Chat) selectListIndex(index int) {
 	m.list.SetSelected(index)
 	if index < 0 || index >= m.list.Len() {
 		return
@@ -757,6 +771,8 @@ func (m *Chat) SelectNearestInView(scrolledUp bool) {
 func (m *Chat) ClearMessages() {
 	m.idInxMap = make(map[string]int)
 	clear(m.frozenSpinners)
+	m.items = nil
+	m.fold = newTurnFolds()
 	m.list.SetItems()
 	m.ClearMouse()
 }
@@ -768,27 +784,21 @@ func (m *Chat) RemoveMessage(id string) {
 		return
 	}
 
-	// Remove from list
-	m.list.RemoveItem(idx)
-
-	// Remove from index map
-	delete(m.idInxMap, id)
-
-	// Remove the nodes a split message shows after its head. ItemAt is nil
-	// past the end.
-	for {
-		item, ok := m.list.ItemAt(idx).(chat.MessageItem)
-		if !ok || !chat.IsSegmentOf(item.ID(), id) {
-			break
-		}
-		m.list.RemoveItem(idx)
+	// Remove the item with the nodes a split message shows after its head.
+	end := idx + 1
+	for end < len(m.items) && chat.IsSegmentOf(m.items[end].ID(), id) {
+		end++
+	}
+	for _, item := range m.items[idx:end] {
 		delete(m.idInxMap, item.ID())
 	}
+	m.items = slices.Delete(m.items, idx, end)
 
 	// Rebuild index map for all items after the removed one
 	m.reindexFrom(idx)
 
 	delete(m.frozenSpinners, id)
+	m.applyFold(nil, true)
 }
 
 // MessageItem returns the message item with the given ID, or nil if not found.
@@ -797,11 +807,7 @@ func (m *Chat) MessageItem(id string) chat.MessageItem {
 	if !ok {
 		return nil
 	}
-	item, ok := m.list.ItemAt(idx).(chat.MessageItem)
-	if !ok {
-		return nil
-	}
-	return item
+	return m.items[idx]
 }
 
 // SelectedItem returns the currently selected list item, or nil if none.
@@ -809,8 +815,13 @@ func (m *Chat) SelectedItem() list.Item {
 	return m.list.SelectedItem()
 }
 
-// ToggleExpandedSelectedItem expands the selected message item if it is expandable.
+// ToggleExpandedSelectedItem expands the selected message item if it is
+// expandable. On a turn's summary line it opens or closes the turn.
 func (m *Chat) ToggleExpandedSelectedItem() {
+	if s, ok := m.list.SelectedItem().(*chat.TurnSummaryItem); ok {
+		m.toggleTurn(s)
+		return
+	}
 	if expandable, ok := m.list.SelectedItem().(chat.Expandable); ok {
 		m.toggleExpanded(expandable)
 	}
@@ -823,7 +834,8 @@ func (m *Chat) toggleExpanded(expandable chat.Expandable) {
 	wasFollowing := m.follow
 	selected := m.list.Selected()
 	if !expandable.ToggleExpanded() && m.list.ItemTopAboveView(selected) {
-		m.ScrollToIndex(selected)
+		m.list.ScrollToIndex(selected)
+		m.follow = m.AtBottom()
 	}
 	if wasFollowing {
 		m.ScrollToBottom()
@@ -929,6 +941,12 @@ func (m *Chat) HandleDelayedClick(msg DelayedClickMsg) (bool, tea.Cmd) {
 
 	// Execute the click action (e.g., expansion or drill-in).
 	selectedItem := m.list.SelectedItem()
+
+	// A turn's summary line opens or closes the turn.
+	if s, ok := selectedItem.(*chat.TurnSummaryItem); ok {
+		m.toggleTurn(s)
+		return true, nil
+	}
 
 	// Check for agent drill-in before Expandable — it takes priority.
 	if driller, ok := selectedItem.(chat.AgentDrillInHandler); ok {

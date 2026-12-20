@@ -656,6 +656,9 @@ func quickStyle(o quickStyleOpts) Styles {
 	s.Tool.HookDeniedLabel = base.Foreground(o.destructive)
 	s.Tool.HookDeniedReason = base.Foreground(o.bgMostVisible)
 	s.Tool.HookRewrote = base.Foreground(o.bgMostVisible)
+	s.Tool.HookExecuted = base.Foreground(o.successMoreSubtle)
+	s.Tool.HookSkipped = base.Foreground(o.fgMoreSubtle)
+	s.Tool.HookWarn = base.Foreground(o.warningSubtle)
 
 	// Tool-call action verbs and result-list styling.
 	s.Tool.ActionCreate = lipgloss.NewStyle().Foreground(o.successMoreSubtle)
@@ -827,6 +830,8 @@ func quickStyle(o quickStyleOpts) Styles {
 	s.Messages.AssistantInfoProvider = subtle
 	s.Messages.AssistantInfoDuration = subtle
 	s.Messages.AssistantCanceled = lipgloss.NewStyle().Foreground(o.fgSubtle).Italic(true)
+	s.Messages.TurnSummary = subtle
+	s.Messages.TurnSummaryError = base.Foreground(o.error)
 
 	// Thinking section styles
 	s.Messages.ThinkingFooterTitle = muted

@@ -6,6 +6,7 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/csync"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/ui/attachments"
@@ -21,7 +22,7 @@ import (
 // config from, and diagrams turned on.
 func newSplitTestUI() *UI {
 	m := newTestUI()
-	m.com.Workspace = &testWorkspace{cfg: &config.Config{}}
+	m.com.Workspace = &testWorkspace{cfg: &config.Config{Providers: csync.NewMap[string, config.ProviderConfig]()}}
 	m.diagrams = newGraphicsFeature(uiHost{m}, &m.caps, m.com)
 	return m
 }
@@ -530,31 +531,11 @@ func TestUpdateReplacesANodeThatIsntASegment(t *testing.T) {
 	m := newSplitTestUI()
 	finished := assistantWithTool(twoDiagrams, message.FinishReasonToolUse)
 	m.appendSessionMessage(finished)
-	m.chat.list.SpliceItems(1, 1, unkeyedItem{Versioned: list.NewVersioned(), id: "m#1"})
+	m.chat.items[1] = unkeyedItem{Versioned: list.NewVersioned(), id: "m#1"}
 
 	m.updateSessionMessage(finished)
 	_, ok := m.chat.MessageItem("m#1").(*chat.DiagramItem)
 	require.True(t, ok)
-}
-
-// plainItem is a list item that isn't a message.
-type plainItem struct{ *list.Versioned }
-
-func (plainItem) Render(int) string { return "" }
-func (plainItem) Finished() bool    { return true }
-
-func TestReindexSkipsItemsThatArentMessages(t *testing.T) {
-	t.Parallel()
-
-	com := common.DefaultCommon(nil)
-	c := NewChat(com)
-	c.SetMessages(
-		chat.NewAssistantMessageItem(com.Styles, finishedText("a", "A")),
-		chat.NewAssistantMessageItem(com.Styles, finishedText("b", "B")),
-	)
-	c.list.SpliceItems(1, 0, plainItem{list.NewVersioned()})
-	c.reindexFrom(0)
-	require.Equal(t, 2, c.idInxMap["b"])
 }
 
 func TestUIHostInvalidatesDiagramsInEveryChat(t *testing.T) {
@@ -611,4 +592,22 @@ func TestChatReportsADiagramAtTheBottomOfTheView(t *testing.T) {
 	c.ScrollToBottom()
 	c.prefetchNearby()
 	require.Equal(t, []string{"last\n"}, diagrams.inView, "the last item on screen counts")
+}
+
+func TestUpdateRebuildsASplitAtTheEndOfTheChat(t *testing.T) {
+	t.Parallel()
+
+	m := newSplitTestUI()
+	textOnly := func(text string) message.Message {
+		return message.Message{ID: "m", Role: message.Assistant, Parts: []message.ContentPart{
+			message.TextContent{Text: text}, message.Finish{Reason: message.FinishReasonToolUse},
+		}}
+	}
+	m.appendSessionMessage(textOnly(twoDiagrams))
+	require.Equal(t, []string{"m", "m#1", "m#2", "m#3"}, chatIDs(m.chat), "its nodes end the chat")
+
+	m.updateSessionMessage(textOnly("Only one\n\n```mermaid\nC\n```\n"))
+
+	require.Equal(t, []string{"m", "m#1"}, chatIDs(m.chat))
+	requireIndexed(t, m.chat)
 }

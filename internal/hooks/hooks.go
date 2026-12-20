@@ -42,6 +42,13 @@ type HookInfo struct {
 	Halt         bool   `json:"halt,omitempty"`
 	Reason       string `json:"reason,omitempty"`
 	InputRewrite bool   `json:"input_rewrite,omitempty"`
+	// Skipped means the hook reported it didn't apply to this call.
+	Skipped bool `json:"skipped,omitempty"`
+	// Context is the context this hook alone returned.
+	Context string `json:"context,omitempty"`
+	// Error says why the hook failed (an exit code, a timeout), which
+	// Anvil otherwise treats as no opinion.
+	Error string `json:"error,omitempty"`
 }
 
 // Decision represents the outcome of a single hook execution.
@@ -74,6 +81,8 @@ type HookResult struct {
 	Reason       string // Deny or halt reason (same field, different audience).
 	Context      string
 	UpdatedInput string // Shallow-merge patch against tool_input (opaque JSON).
+	Skipped      bool   // The hook said it didn't apply to this call.
+	Error        string // Why the hook failed; empty when it ran cleanly.
 }
 
 // AggregateResult holds the combined outcome of all hooks for an event.

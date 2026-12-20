@@ -14,6 +14,7 @@
 
 - `UI` (`model/ui.go`) is the sole Bubble Tea model. New components expose imperative methods (returning a `tea.Cmd` when there are side effects) that `UI.Update` decides when to call, not `Update(tea.Msg)`.
 - Chat items in `chat/` are simple renderers that cache their output and invalidate it when their data changes (see `cachedMessageItem` in `chat/messages.go`).
+- `Chat` owns every item and `idInxMap` indexes its own slice; `list.List` holds only the items the turn fold leaves visible (`model/chat_fold.go`). `Chat.SetSelected`, `ScrollToIndex`, `Len` and `ItemAt` take indices into Chat's slice; only code inside `Chat` touches list indices, and every change to the visible set goes through `setVisible`, which keeps the view and selection by item identity.
 
 ## Feature routing
 

@@ -76,8 +76,9 @@ func TestConfigRoundTripKeepsModelListsAndOptions(t *testing.T) {
 			Progress:       new(true),
 			DisabledSkills: []string{"x"},
 			TUI: &config.TUIOptions{
-				CompactMode: true,
-				Completions: config.Completions{MaxDepth: new(3)},
+				CompactMode:   true,
+				ExpandActions: true,
+				Completions:   config.Completions{MaxDepth: new(3)},
 			},
 		},
 	}
@@ -90,6 +91,7 @@ func TestConfigRoundTripKeepsModelListsAndOptions(t *testing.T) {
 	require.Equal(t, new(true), wire.Options.Progress)
 	require.Equal(t, []string{"x"}, wire.Options.DisabledSkills)
 	require.True(t, wire.Options.TUI.CompactMode)
+	require.True(t, wire.Options.TUI.ExpandActions)
 	require.Equal(t, new(3), wire.Options.TUI.CompletionsMaxDepth)
 
 	back := apiconv.FromConfig(wire)
@@ -99,6 +101,7 @@ func TestConfigRoundTripKeepsModelListsAndOptions(t *testing.T) {
 	require.Nil(t, p.Models)
 	require.Equal(t, models, p.ChatGPTModels)
 	require.True(t, back.Options.TUI.CompactMode)
+	require.True(t, back.Options.TUI.ExpandActions)
 	require.Equal(t, new(true), back.Options.Progress)
 }
 
