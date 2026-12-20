@@ -451,7 +451,18 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert!(rt.state.cost_open && rt.find("cost-popover").is_some());
         let texts = texts(&rt);
-        for want in ["Cost today", "Chief", "$3.18", "@anvil-serve-sse", "ses-7f3a", "Total", "$14.12"] {
+        for want in [
+            "Cost today",
+            "Chief",
+            "$3.18",
+            "@anvil-serve-sse",
+            "@decay-backfill",
+            "Backfill decay for November",
+            "unknown lead",
+            "abe2ac90",
+            "Total",
+            "$14.12",
+        ] {
             assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
         }
         press(&mut rt, Key::Escape, Mods::default());

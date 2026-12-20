@@ -53,7 +53,14 @@ fn day(now: i64) -> String {
     format!("{weekday} {} {}", at.day, MONTHS[(at.month as usize).saturating_sub(1).min(11)])
 }
 
-fn cost_row(name: &str, label: &str, cost: f64, p: &Palette) -> El {
+/// A popover row: name, label, cost. A lead that has closed has its name lighter, as the mock's
+/// `.cr.closed`; one nothing names lighter still.
+fn cost_row(name: &str, label: &str, cost: f64, look: (bool, bool), p: &Palette) -> El {
+    let (weight, ink) = match look {
+        (_, true) => (500.0, p.ink3),
+        (true, false) => (500.0, p.ink2),
+        (false, false) => (600.0, p.ink),
+    };
     row()
         .w_full()
         .gap(12.0)
@@ -62,7 +69,7 @@ fn cost_row(name: &str, label: &str, cost: f64, p: &Palette) -> El {
         .items_center()
         .radius(6.0)
         .hover_fill(p.hover)
-        .child(text(name.to_string()).font(sans(13.0, 600.0)).color(p.ink).truncate().min_w(0.0))
+        .child(text(name.to_string()).font(sans(13.0, weight)).color(ink).truncate().min_w(0.0))
         .child(text(label.to_string()).font(sans(12.5, 400.0)).color(p.ink3).truncate().grow(1.0).min_w(0.0))
         .child(text(usd(cost)).font(sans(13.0, 400.0)).color(p.ink).min_w(48.0))
 }
@@ -81,9 +88,9 @@ pub fn popover(s: &State, p: &Palette) -> Option<[El; 2]> {
         .pb(12.0)
         .child(text("Cost today").font(sans(14.0, 600.0)).color(p.ink))
         .child(text(format!("{}, from 00:00 local", day(s.now))).font(sans(12.5, 400.0)).color(p.ink3));
-    let mut rows = col().w_full().child(cost_row("Chief", "", today.chief, p));
-    for CostRow { name, label, cost } in &today.leads {
-        rows = rows.child(cost_row(name, label, *cost, p));
+    let mut rows = col().w_full().child(cost_row("Chief", "", today.chief, (false, false), p));
+    for CostRow { name, label, cost, closed, unknown } in &today.leads {
+        rows = rows.child(cost_row(name, label, *cost, (*closed, *unknown), p));
     }
     let total = row()
         .justify_between()

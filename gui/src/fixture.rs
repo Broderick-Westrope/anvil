@@ -154,7 +154,8 @@ pub fn model() -> Model {
                     {"session_id": "lead-vera", "cost": 2.41},
                     {"session_id": "lead-sse", "cost": 3.80},
                     {"session_id": "lead-cycle", "cost": 0.64},
-                    {"session_id": "ses-7f3a2c19e0", "cost": 2.97}
+                    {"session_id": "e7709e60-closed", "cost": 2.62, "handle": "decay-backfill", "label": "Backfill decay for November"},
+                    {"session_id": "abe2ac90-unnamed", "cost": 0.35}
                 ]
             }]
         }))
