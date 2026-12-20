@@ -33,7 +33,7 @@ func openLead(t *testing.T, h *harness, title string) string {
 }
 
 // closeWith closes leadID at closedAt with the close call callID, as a
-// lead_close call that completed would.
+// lead_close call that completed would, its end in closedAt's second.
 func closeWith(t *testing.T, h *harness, leadID, callID string, closedAt time.Time) {
 	t.Helper()
 	f := h.f
@@ -43,6 +43,8 @@ func closeWith(t *testing.T, h *harness, leadID, callID string, closedAt time.Ti
 	}))
 	_, err := f.Sessions.EndLeadCloseCall(f.Context, callID, "i1", session.SubagentCallCompleted, 0,
 		func(bool, []int64) string { return "closed" }, closedAt)
+	require.NoError(t, err)
+	_, err = f.Conn.ExecContext(f.Context, "UPDATE subagent_calls SET finished_at = ? WHERE id = ?", closedAt.Unix(), callID)
 	require.NoError(t, err)
 }
 
@@ -145,7 +147,7 @@ func TestMarkingAClosedLeadViewedRepublishesIt(t *testing.T) {
 	leadID := openLead(t, h, "chief")
 	h.s.Poke()
 	leadChanged(t, events, leadID, func(api.Lead) bool { return true })
-	closeWith(t, h, leadID, "msg-chief$$close-chief", time.Now())
+	closeWith(t, h, leadID, "msg-chief$$close-chief", time.Now().Add(-time.Minute))
 	h.s.Poke()
 	closed := leadChanged(t, events, leadID, func(l api.Lead) bool { return l.ClosedAt != 0 })
 	require.Equal(t, "chief", closed.ClosedBy)
