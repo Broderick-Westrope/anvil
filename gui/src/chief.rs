@@ -34,8 +34,16 @@ pub struct ChiefSync {
     pub force: bool,
 }
 
-/// Seconds between reads of the Chief handled fold while it is open.
+/// Seconds between reads of the Chief handled fold while it is open, or while closed after a
+/// question changes.
 pub const HANDLED_EVERY: f64 = 60.0;
+/// The soonest the open fold reads again after a question changes, seconds.
+const HANDLED_SOON: f64 = 10.0;
+/// How many questions a fold read asks for.
+const HANDLED_LIMIT: i64 = 200;
+/// How far before midnight the read asks from, ms: `since` filters on when a question was
+/// asked, and one asked yesterday may have been handled today.
+const ASKED_BEFORE: i64 = 48 * 3_600_000;
 
 /// Whether the chief pane was open when the app last quit; open the first time.
 pub fn remembered_open() -> bool {
@@ -49,10 +57,14 @@ fn remember_open(open: bool) {
     });
 }
 
-/// The questions the chief answered or dismissed itself, newest first.
-pub fn handled_only(list: Vec<Question>) -> Vec<Question> {
-    let mut out: Vec<Question> =
-        list.into_iter().filter(|q| q.chief.as_ref().is_some_and(|c| c.verdict == "answered" || c.verdict == "dismissed")).collect();
+/// The questions the chief answered or dismissed itself today (resolved since local midnight
+/// before `now`), newest first.
+pub fn handled_only(list: Vec<Question>, now: i64) -> Vec<Question> {
+    let today = midnight(now);
+    let mut out: Vec<Question> = list
+        .into_iter()
+        .filter(|q| q.chief.as_ref().is_some_and(|c| c.verdict == "answered" || c.verdict == "dismissed") && q.resolved_at >= today)
+        .collect();
     out.sort_by(|a, b| b.resolved_at.cmp(&a.resolved_at).then_with(|| b.question_id.cmp(&a.question_id)));
     out
 }
@@ -276,12 +288,14 @@ impl State {
         self.composer.focused = true;
     }
 
-    /// Reads the fold's questions once the hosts have answered, again whenever a question
-    /// changes, and every minute while the fold is open.
+    /// Reads the fold's questions once the hosts have answered, then again after a question
+    /// changes (or the fold opens) at most every 10s while open and every minute while closed
+    /// (its count shows), and every minute while open regardless.
     pub fn ask_handled(&mut self, clock: f64) {
         let due = match self.handled_asked {
             None => true,
-            Some(at) => self.handled_open && clock - at >= HANDLED_EVERY,
+            Some(at) if self.handled_open => (self.handled_stale && clock - at >= HANDLED_SOON) || clock - at >= HANDLED_EVERY,
+            Some(at) => self.handled_stale && clock - at >= HANDLED_EVERY,
         };
         if !due || !self.model.settled() {
             return;
@@ -290,17 +304,37 @@ impl State {
         else {
             return;
         };
-        let since = midnight(self.now);
-        let call = Call { socket, method: "question.list".into(), params: json!({"chief_session_id": chief, "since": since}) };
-        self.actions.read(call, Read::Handled);
+        let since = midnight(self.now) - ASKED_BEFORE;
+        let params = json!({"chief_session_id": chief, "since": since, "limit": HANDLED_LIMIT});
+        self.actions.read(Call { socket, method: "question.list".into(), params }, Read::Handled);
         self.handled_asked = Some(clock);
+        self.handled_stale = false;
     }
 
-    /// Opens or closes the fold; opening reads it again.
+    /// When the fold next needs a read, if one is waiting.
+    pub fn handled_due(&self) -> Option<f64> {
+        let at = self.handled_asked?;
+        if self.handled_open {
+            Some(if self.handled_stale { at + HANDLED_SOON } else { at + HANDLED_EVERY })
+        } else {
+            self.handled_stale.then_some(at + HANDLED_EVERY)
+        }
+    }
+
+    /// `question.list` came back; a refusal says why in the notice slot.
+    pub fn handled_arrived(&mut self, result: Result<Vec<Question>, String>) -> bool {
+        match result {
+            Ok(list) => self.handled = handled_only(list, self.now),
+            Err(why) => self.actions.say(format!("Couldn't read the Chief handled questions: {why}"), self.clock),
+        }
+        true
+    }
+
+    /// Opens or closes the fold; opening reads it again (at most every 10s).
     pub fn toggle_handled(&mut self) {
         self.handled_open = !self.handled_open;
         if self.handled_open {
-            self.handled_asked = None;
+            self.handled_stale = true;
         }
     }
 
@@ -570,9 +604,9 @@ mod tests {
         assert!(rt.find("row-handled-41").is_none(), "a proposal isn't handled");
         assert!(texts(&rt).iter().any(|t| t == "dismissed"));
         let reads = calls(&rt, "question.list");
-        let last = reads.last().expect("read on open");
-        assert_eq!(last.params["chief_session_id"], "chief-topics");
-        assert!(last.params["since"].as_i64().unwrap() <= crate::fixture::NOW);
+        let last = reads.last().expect("read once the hosts answer");
+        let since = midnight(crate::fixture::NOW) - 48 * 3_600_000;
+        assert_eq!(last.params, json!({"chief_session_id": "chief-topics", "since": since, "limit": 200}));
         rt.click("row-handled-33");
         rt.frame(1.0 / 60.0);
         assert!(rt.find("focus-handled").is_some());
@@ -583,22 +617,43 @@ mod tests {
         typed(&mut rt, "j");
         assert_eq!(rt.state.selected, Some(Target::Handled(31)), "j moves through the fold's rows");
 
+        rt.frame(11.0);
+        assert!(calls(&rt, "question.list").len() >= 2, "opening the fold read it again");
+        rt.frame(11.0);
         let before = calls(&rt, "question.list").len();
-        let changed = crate::api::Event {
-            kind: "lead_question.changed".into(),
-            key: "question:57".into(),
-            data: json!({"question_id": 57, "lead_id": "lead-triage", "chief_id": "chief-topics", "state": "answered", "updated_at": i64::MAX}),
-            ..Default::default()
+        let changed = || {
+            let data = json!({"question_id": 57, "lead_id": "lead-triage", "chief_id": "chief-topics", "state": "answered", "updated_at": i64::MAX});
+            Update::Stream(
+                "chief".into(),
+                StreamMsg::Event(crate::api::Event {
+                    kind: "lead_question.changed".into(),
+                    key: "question:57".into(),
+                    data,
+                    ..Default::default()
+                }),
+            )
         };
-        feed(&mut rt, vec![Update::Stream("chief".into(), StreamMsg::Event(changed))]);
-        assert_eq!(calls(&rt, "question.list").len(), before + 1, "a question changing reads the fold again");
+        feed(&mut rt, vec![changed()]);
+        assert_eq!(calls(&rt, "question.list").len(), before + 1, "a question changing reads the open fold again");
+        feed(&mut rt, vec![changed()]);
+        rt.frame(5.0);
+        assert_eq!(calls(&rt, "question.list").len(), before + 1, "but at most every 10s");
+        rt.frame(5.1);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(calls(&rt, "question.list").len(), before + 2);
+
+        feed(&mut rt, vec![Update::Handled(Err("bad_request: limit is required".into()))]);
+        assert_eq!(
+            rt.state.actions.notice().map(|t| t.text()).as_deref(),
+            Some("Couldn't read the Chief handled questions: bad_request: limit is required")
+        );
     }
 
     #[test]
     fn the_fold_keeps_only_what_the_chief_answered_or_dismissed_newest_first() {
-        let handled = handled_only(crate::fixture::handled_questions());
+        let handled = handled_only(crate::fixture::handled_questions(), crate::fixture::NOW);
         let ids: Vec<i64> = handled.iter().map(|q| q.question_id).collect();
-        assert_eq!(ids, [35, 33, 31]);
+        assert_eq!(ids, [35, 33, 31], "not the proposal, nor the one handled yesterday");
         assert_eq!(handled_answer(&handled[0]), "dismissed");
         assert_eq!(handled_answer(&handled[1]), "Warn until 15 Jan, then error.");
         let now = crate::fixture::NOW;

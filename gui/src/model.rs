@@ -38,7 +38,7 @@ pub enum Update {
     /// `turn.submit` to the chief came back.
     Turned { local: String, prompt: String, result: Result<crate::api::TurnTicket, String> },
     /// `question.list` for the Chief handled fold came back.
-    Handled(Vec<Question>),
+    Handled(Result<Vec<Question>, String>),
     /// Today's cost, from `usage.summary`.
     Usage(UsageSummary),
 }

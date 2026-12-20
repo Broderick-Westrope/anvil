@@ -235,7 +235,7 @@ impl Actions {
             Read::Turn { local, prompt } => {
                 self.outbox.run::<TurnTicket>(call, move |reply| Some(Update::Turned { local, prompt, result: reply }))
             }
-            Read::Handled => self.outbox.run::<Vec<Question>>(call, |reply| reply.ok().map(Update::Handled)),
+            Read::Handled => self.outbox.run::<Vec<Question>>(call, |reply| Some(Update::Handled(reply))),
         };
     }
 

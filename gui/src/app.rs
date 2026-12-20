@@ -104,6 +104,8 @@ pub struct State {
     pub handled_open: bool,
     pub handled: Vec<Question>,
     pub handled_asked: Option<f64>,
+    /// A question changed (or the fold opened) since the last read.
+    pub handled_stale: bool,
 }
 
 /// An item `c` attached to the composer: its handle, kind word and snippet.
@@ -155,6 +157,7 @@ impl State {
             handled_open: false,
             handled: Vec::new(),
             handled_asked: None,
+            handled_stale: false,
         }
     }
 
@@ -172,7 +175,7 @@ impl State {
         s.transcript = Some(fixture::gate_transcript());
         s.receipts = fixture::gate_receipts();
         s.chat = Some(fixture::chief_chat());
-        s.handled = chief::handled_only(fixture::handled_questions());
+        s.handled = chief::handled_only(fixture::handled_questions(), fixture::NOW);
         s
     }
 
@@ -194,12 +197,9 @@ impl State {
                 Update::ChiefLines { chief, leaf, lines } => self.chief_lines(&chief, &leaf, lines),
                 Update::Chief { chief, news } => self.chief_news(&chief, news),
                 Update::Turned { local, prompt, result } => self.turned(&local, &prompt, result),
-                Update::Handled(list) => {
-                    self.handled = chief::handled_only(list);
-                    true
-                }
+                Update::Handled(result) => self.handled_arrived(result),
                 Update::Stream(id, StreamMsg::Event(event)) if event.kind == "lead_question.changed" => {
-                    self.handled_asked = None;
+                    self.handled_stale = true;
                     self.model.apply(Update::Stream(id, StreamMsg::Event(event)));
                     true
                 }
@@ -253,8 +253,8 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     }
     s.mark_viewed();
     s.ask_handled(clock);
-    if let Some(asked) = s.handled_asked.filter(|_| s.handled_open) {
-        tx.wake_at(asked + chief::HANDLED_EVERY);
+    if let Some(due) = s.handled_due() {
+        tx.wake_at(due);
     }
     if s.chat.as_mut().is_some_and(|chat| chat.settle_queue()) {
         changed = true;

@@ -273,16 +273,19 @@ pub fn handled_questions() -> Vec<crate::api::Question> {
     serde_json::from_value(json!([
         {"question_id": 31, "lead_id": "lead-sse", "chief_id": "chief-topics", "state": "answered", "handle": "anvil-serve-sse",
             "lead_title": "serve: SSE event stream for the GUI", "body": "Should the heartbeat be 15s or 30s?", "answer": "15s, under the GUI's 40s read timeout.",
-            "created_at": at(140), "resolved_at": at(138), "updated_at": at(138),
+            "created_at": at(140), "resolved_at": at(70), "updated_at": at(70),
             "chief": {"verdict": "answered", "reason": "The serve contract sets 15s."}},
         {"question_id": 33, "lead_id": "lead-vera", "chief_id": "chief-topics", "state": "answered", "handle": "vera-lint",
             "lead_title": "Add lint rules for deploy-gate owners", "body": "Warn or error on a missing gate owner?", "answer": "Warn until 15 Jan, then error.",
-            "created_at": at(90), "resolved_at": at(89), "updated_at": at(89),
+            "created_at": at(90), "resolved_at": at(40), "updated_at": at(40),
             "chief": {"verdict": "answered", "reason": "The rollout plan promotes rules after two weeks."}},
         {"question_id": 35, "lead_id": "lead-prune", "chief_id": "chief-topics", "state": "dismissed", "handle": "wtp-prune-dry",
             "lead_title": "wtp prune: list what would be removed", "body": "Should prune also delete remote branches?", "dismissal": true,
-            "created_at": at(50), "resolved_at": at(49), "updated_at": at(49),
+            "created_at": at(50), "resolved_at": at(20), "updated_at": at(20),
             "chief": {"verdict": "dismissed", "reason": "Out of scope: the brief is a dry run."}},
+        {"question_id": 29, "lead_id": "lead-sse", "chief_id": "chief-topics", "state": "answered", "handle": "anvil-serve-sse",
+            "body": "Keep the SSE cursor format?", "answer": "Yes.", "created_at": at(2000), "resolved_at": at(1990), "updated_at": at(1990),
+            "chief": {"verdict": "answered", "reason": "Yesterday's call."}},
         {"question_id": 41, "lead_id": "lead-retry", "chief_id": "chief-topics", "state": "proposed", "handle": "pipeline-retry",
             "body": "Cap retries at 5?", "created_at": at(52), "updated_at": at(50), "chief": {"verdict": "proposed", "reason": "unsure"}}
     ]))
