@@ -134,16 +134,40 @@ func TestAQuestionAskedMidRunIsActivity(t *testing.T) {
 	require.False(t, f.onlyLead(t).Unseen(), "a question's time is milliseconds")
 }
 
-func TestAnAnsweredQuestionStillCountsAsActivity(t *testing.T) {
+func TestOnlyAQuestionThatReachedTheUserIsActivity(t *testing.T) {
 	t.Parallel()
-	f := newQuestionFixture(t)
-	q := f.ask(t, "Which branch?")
-	f.dismiss(t, q.ID)
+	tests := map[string]struct {
+		settle func(t *testing.T, f questionFixture, id int64)
+		counts bool
+	}{
+		"open":               {settle: func(*testing.T, questionFixture, int64) {}, counts: true},
+		"proposed by chief":  {settle: func(t *testing.T, f questionFixture, id int64) { require.NoError(t, f.store.ProposeAnswer(t.Context(), id, "main", "")) }, counts: true},
+		"answered by a user": {settle: func(t *testing.T, f questionFixture, id int64) { require.NoError(t, f.store.BeginAnswer(t.Context(), id, "main", time.Unix(150, 0))) }, counts: true},
+		"answered by chief": {settle: func(t *testing.T, f questionFixture, id int64) {
+			require.NoError(t, f.store.BeginChiefAnswer(t.Context(), id, "main", "obvious", time.Unix(150, 0)))
+		}, counts: false},
+		"dismissed by chief": {settle: func(t *testing.T, f questionFixture, id int64) {
+			require.NoError(t, f.store.BeginDismissal(t.Context(), id, "not needed", time.Unix(150, 0)))
+		}, counts: false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newQuestionFixture(t)
+			q := f.ask(t, "Which branch?")
+			tt.settle(t, f, q.ID)
+			f.markAnswered(t, q.ID)
 
-	lead := f.onlyLead(t)
-	require.Empty(t, lead.Questions)
-	require.Equal(t, int64(100_000), lead.LastQuestionAt)
-	require.True(t, lead.Unseen())
+			lead := f.onlyLead(t)
+			if !tt.counts {
+				require.Zero(t, lead.LastQuestionAt)
+				require.False(t, lead.Unseen())
+				return
+			}
+			require.Equal(t, int64(100_000), lead.LastQuestionAt)
+			require.True(t, lead.Unseen())
+		})
+	}
 }
 
 func TestAChiefsCloseIsActivity(t *testing.T) {
@@ -213,4 +237,44 @@ func TestChiefLeadsClosedSinceLeavesOutLeadsClosedBefore(t *testing.T) {
 	require.Equal(t, []string{f.lead.ID, closed.ID}, ids(50_000), "closed at it")
 	require.Equal(t, []string{f.lead.ID}, ids(50_001), "open leads always")
 	require.Equal(t, []string{f.lead.ID, closed.ID}, ids(0))
+}
+
+func TestChiefLeadsInReadsOnlyTheNamedLeads(t *testing.T) {
+	t.Parallel()
+	f := newQuestionFixture(t)
+	ctx := t.Context()
+	var closed []string
+	for _, id := range []string{"msg-3$$call-3", "msg-4$$call-4"} {
+		child := newChild(t, f.store, f.chief.ID, id)
+		_, err := f.store.CreateLeadSubagent(ctx, session.Subagent{
+			SessionID: child.ID, ParentSessionID: f.chief.ID, Origin: session.SubagentOriginTask, AgentType: "lead", Depth: 3,
+		}, session.Lead{ChiefSessionID: f.chief.ID}, session.SubagentCall{ID: child.ID + "-start", SessionID: child.ID, Kind: session.SubagentCallNew})
+		require.NoError(t, err)
+		closeLead(t, f.conn, child.ID, time.UnixMilli(50_000))
+		closed = append(closed, child.ID)
+	}
+	q := f.ask(t, "Which branch?")
+
+	ids := func(sessionIDs ...string) []string {
+		got, err := f.store.ChiefLeadsIn(ctx, f.chief.ID, sessionIDs)
+		require.NoError(t, err)
+		var out []string
+		for _, l := range got {
+			out = append(out, l.SessionID)
+		}
+		return out
+	}
+	require.Equal(t, []string{closed[1]}, ids(closed[1]), "a closed lead, alone")
+	require.Equal(t, []string{closed[1], f.lead.ID}, ids(closed[1], f.lead.ID), "in the order asked")
+	require.Empty(t, ids(), "nothing named reads nothing")
+	require.Empty(t, ids(""), "an empty ID isn't every lead")
+	require.Empty(t, ids("nobody"))
+
+	got, err := f.store.ChiefLeadsIn(ctx, f.chief.ID, []string{f.lead.ID})
+	require.NoError(t, err)
+	require.Len(t, got[0].Questions, 1)
+	require.Equal(t, q.ID, got[0].Questions[0].ID)
+	other, err := f.store.ChiefLeadsIn(ctx, "another-chief", []string{f.lead.ID})
+	require.NoError(t, err)
+	require.Empty(t, other, "only the chief's own")
 }

@@ -81,6 +81,23 @@ func (w *AppWorkspace) Leads(ctx context.Context, chiefSessionID string, include
 	if err != nil {
 		return nil, err
 	}
+	return w.withState(ctx, leads), nil
+}
+
+// LeadsIn is Leads for only the leads among sessionIDs, open or closed.
+func (w *AppWorkspace) LeadsIn(ctx context.Context, chiefSessionID string, sessionIDs []string) ([]ChiefLead, error) {
+	if w.app.AgentCoordinator == nil {
+		return nil, errors.New("agent coordinator not initialized")
+	}
+	leads, err := w.app.Sessions.ChiefLeadsIn(ctx, chiefSessionID, sessionIDs)
+	if err != nil {
+		return nil, err
+	}
+	return w.withState(ctx, leads), nil
+}
+
+// withState is leads with the state each shows in this process.
+func (w *AppWorkspace) withState(ctx context.Context, leads []session.ChiefLead) []ChiefLead {
 	c := w.app.AgentCoordinator
 	rows := make([]ChiefLead, 0, len(leads))
 	for _, l := range leads {
@@ -95,7 +112,7 @@ func (w *AppWorkspace) Leads(ctx context.Context, chiefSessionID string, include
 		}
 		rows = append(rows, row)
 	}
-	return rows, nil
+	return rows
 }
 
 func (w *AppWorkspace) AgentCallRunning(call session.SubagentCall) bool {

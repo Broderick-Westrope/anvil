@@ -89,6 +89,9 @@ type Leads interface {
 	// ChiefLeadsClosedSince is ChiefLeads with the closed leads closed at
 	// or after closedSince, in Unix milliseconds.
 	ChiefLeadsClosedSince(ctx context.Context, chiefID string, closedSince int64) ([]ChiefLead, error)
+	// ChiefLeadsIn returns chiefID's leads among sessionIDs, open or
+	// closed, in sessionIDs' order, reading only those leads.
+	ChiefLeadsIn(ctx context.Context, chiefID string, sessionIDs []string) ([]ChiefLead, error)
 	// EndLeadCloseCall ends the background call id, which resumed a lead
 	// to close it, as EndBackgroundSubagentCall does. In the same
 	// transaction it marks the lead closed at now when state is completed

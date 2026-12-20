@@ -156,18 +156,36 @@ func (l ChiefLead) RunningElsewhere(ownedElsewhere func(instanceID string, pid i
 }
 
 func (s *service) ChiefLeads(ctx context.Context, chiefID string, includeClosed bool) ([]ChiefLead, error) {
-	return s.chiefLeads(ctx, db.ListChiefLeadsParams{ChiefSessionID: chiefID, IncludeClosed: boolInt(includeClosed)})
+	return s.chiefLeads(ctx, chiefID, db.ListChiefLeadsParams{ChiefSessionID: chiefID, IncludeClosed: boolInt(includeClosed)})
 }
 
 func (s *service) ChiefLeadsClosedSince(ctx context.Context, chiefID string, closedSince int64) ([]ChiefLead, error) {
-	return s.chiefLeads(ctx, db.ListChiefLeadsParams{ChiefSessionID: chiefID, IncludeClosed: 1, ClosedSince: closedSince})
+	return s.chiefLeads(ctx, chiefID, db.ListChiefLeadsParams{ChiefSessionID: chiefID, IncludeClosed: 1, ClosedSince: closedSince})
 }
 
-func (s *service) chiefLeads(ctx context.Context, p db.ListChiefLeadsParams) ([]ChiefLead, error) {
-	chiefID := p.ChiefSessionID
-	rows, err := s.q.ListChiefLeads(ctx, p)
-	if err != nil {
-		return nil, fmt.Errorf("list leads of %s: %w", chiefID, err)
+func (s *service) ChiefLeadsIn(ctx context.Context, chiefID string, sessionIDs []string) ([]ChiefLead, error) {
+	var params []db.ListChiefLeadsParams
+	for _, id := range sessionIDs {
+		if id != "" {
+			params = append(params, db.ListChiefLeadsParams{ChiefSessionID: chiefID, IncludeClosed: 1, SessionID: id})
+		}
+	}
+	if len(params) == 0 {
+		return nil, nil
+	}
+	return s.chiefLeads(ctx, chiefID, params...)
+}
+
+// chiefLeads lists chiefID's leads by each of params in turn, with their
+// open questions.
+func (s *service) chiefLeads(ctx context.Context, chiefID string, params ...db.ListChiefLeadsParams) ([]ChiefLead, error) {
+	var rows []db.ListChiefLeadsRow
+	for _, p := range params {
+		got, err := s.q.ListChiefLeads(ctx, p)
+		if err != nil {
+			return nil, fmt.Errorf("list leads of %s: %w", chiefID, err)
+		}
+		rows = append(rows, got...)
 	}
 	var leads []ChiefLead
 	byID := map[string]int{}

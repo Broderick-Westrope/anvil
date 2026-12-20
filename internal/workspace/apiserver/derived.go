@@ -341,7 +341,8 @@ func (d *derived) publishLeads(ctx context.Context) {
 	if len(gone) == 0 {
 		return
 	}
-	all, err := d.s.listLeads(ctx, chief, true, 0)
+	slices.Sort(gone)
+	all, err := d.s.listLeadsIn(ctx, chief, gone)
 	if err != nil {
 		slog.Warn("Failed to read the chief's closed leads for the api journal", "error", err)
 		return

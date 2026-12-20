@@ -8,6 +8,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
 
@@ -16,13 +17,26 @@ func (s *Server) listLeads(ctx context.Context, chiefID string, includeClosed bo
 	if err != nil {
 		return nil, err
 	}
+	return s.wireLeads(chiefID, rows), nil
+}
+
+// listLeadsIn is listLeads for only the leads among ids, open or closed.
+func (s *Server) listLeadsIn(ctx context.Context, chiefID string, ids []string) ([]api.Lead, error) {
+	rows, err := s.ws.LeadsIn(ctx, chiefID, ids)
+	if err != nil {
+		return nil, err
+	}
+	return s.wireLeads(chiefID, rows), nil
+}
+
+func (s *Server) wireLeads(chiefID string, rows []workspace.ChiefLead) []api.Lead {
 	out := []api.Lead{}
 	for _, row := range rows {
 		l := apiconv.Lead(chiefID, row)
 		s.changes.attach(&l)
 		out = append(out, l)
 	}
-	return out, nil
+	return out
 }
 
 type (
