@@ -84,7 +84,7 @@ func TestWaitOutRestartReturnsAtOnceWithNoDrain(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = m.Kill(bs.ID()) })
 
-	require.NoError(t, m.WaitOutRestart(t.Context(), bs))
+	require.NoError(t, m.WaitOutRestart(bounded(t), bs))
 }
 
 func TestWaitOutRestartWaitsForTheShellWhileADrainRuns(t *testing.T) {
@@ -94,7 +94,7 @@ func TestWaitOutRestartWaitsForTheShellWhileADrainRuns(t *testing.T) {
 	require.NoError(t, err)
 	m.KillForRestart(t.Context())
 
-	require.NoError(t, m.WaitOutRestart(t.Context(), bs))
+	require.NoError(t, m.WaitOutRestart(bounded(t), bs))
 
 	require.True(t, bs.IsDone())
 }
@@ -166,4 +166,11 @@ func TestKillForRestartDropsTheAliasesOfTheJobsItKills(t *testing.T) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	require.Empty(t, m.aliases)
+}
+
+func bounded(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	t.Cleanup(cancel)
+	return ctx
 }

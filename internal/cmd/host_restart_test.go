@@ -612,7 +612,7 @@ func TestAWaitedRestartStoppedMidDrainReturns(t *testing.T) {
 
 	select {
 	case err := <-done:
-		require.ErrorIs(t, err, errHostStopping)
+		require.ErrorIs(t, err, context.Canceled)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the waited restart never returned after a stop")
 	}

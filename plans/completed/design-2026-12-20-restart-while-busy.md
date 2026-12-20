@@ -48,6 +48,8 @@ stateDiagram-v2
 **Risks and Tradeoffs:**
 - Every restart misses the prompt cache for every active session (the system prompt carries the date and git status): roughly $3 per restart with five leads, about $15 a day at today's merge rate. Resumed turns also all start at once against a cold cache.
 - A turn mid-step waits up to 2 minutes (5 for compaction) and is then cancelled; a long foreground tool other than bash (an MCP call) is cut off and rerun by the model.
+- A manual `/reload-instance`, a stop or a SIGTERM share the drain, so they too let a running foreground command finish its step (up to the deadline: 2 minutes, 10 seconds for SIGTERM) instead of killing it at once. An explicit `run_in_background` call that straddles the drain's start is handed over and killed as a restart's job rather than held.
+- A retry after a failed drain comes 10 minutes after the check that started it, and a busy host then waits its 5-minute delay again, so about 10-15 minutes after the failure.
 - The rule rests on the drain's safety. If resumes go missing or a lead misreads "Anvil restarted for an update; continue where you left off.", the delay should go back to "quiet only" until fixed.
 
 **Success Criteria:**

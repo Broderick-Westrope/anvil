@@ -418,6 +418,15 @@ func TestAnUpdateReadyStaysOnTheStatusLine(t *testing.T) {
 	}
 }
 
+func TestAnUpdateDueNowIsRestartingInAMoment(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 20, 14, 0, 0, 0, time.UTC)
+
+	got := updateReadyNotice(&api.UpdateReady{BuildID: "new", RestartAt: now.UnixMilli()}, now)
+
+	require.Equal(t, "Anvil update ready; restarting in a moment, /reload-instance restarts now", got)
+}
+
 func TestAWithdrawnUpdateReadyLeavesTheStatusLine(t *testing.T) {
 	t.Parallel()
 	var got []tea.Msg

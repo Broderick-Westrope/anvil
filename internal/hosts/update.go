@@ -2,6 +2,7 @@ package hosts
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 )
@@ -89,6 +90,9 @@ func (u *updater) try(ctx context.Context, now time.Time) {
 		return
 	}
 	if err := u.w.Restart(ctx); err != nil {
+		if errors.Is(err, context.Canceled) {
+			return
+		}
 		slog.Warn("The new build can't restart the host; keeping this one", "build", u.pending, "error", err)
 		u.retried = u.failed == u.pending
 		u.failed, u.failedAt = u.pending, now
@@ -100,16 +104,14 @@ func (u *updater) try(ctx context.Context, now time.Time) {
 
 func (u *updater) hold(now time.Time) (heldUpdate, bool) {
 	restartAt := u.pendingSince.Add(UpdateDelay)
-	if u.w.Blocked() {
-		return heldUpdate{buildID: u.pending, restartAt: restartAt}, true
-	}
+	blocked := u.w.Blocked()
 	busy := u.w.Busy()
 	waiting := heldUpdate{buildID: u.pending}
 	if busy {
 		waiting.restartAt = restartAt
 	}
 	switch {
-	case now.Sub(u.w.LastInput()) < InputQuiet:
+	case blocked, now.Sub(u.w.LastInput()) < InputQuiet:
 		return waiting, true
 	case busy && now.Before(restartAt):
 		return waiting, true

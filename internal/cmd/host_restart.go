@@ -51,7 +51,10 @@ func (r *hostRestart) startAndWait(ctx context.Context) error {
 	}
 }
 
-var errHostStopping = &api.Error{Reason: api.ReasonBusy, Message: "the host is stopping"}
+var (
+	errHostStopping      = &api.Error{Reason: api.ReasonBusy, Message: "the host is stopping"}
+	errStoppedMidRestart = fmt.Errorf("the host stopped during its restart: %w", context.Canceled)
+)
 
 func (r *hostRestart) begin(ctx context.Context) (<-chan error, error) {
 	r.mu.Lock()
@@ -117,7 +120,7 @@ func (r *hostRestart) run(exe, checked string) error {
 	switch {
 	case r.stopped:
 		r.running.Store(false)
-		return errHostStopping
+		return errStoppedMidRestart
 	case failed != nil:
 		slog.Error("The restart can't go ahead; resuming in place", "error", failed)
 		if err := r.resume(r.ctx); err != nil {

@@ -420,6 +420,9 @@ func (l bashLaunch) waitToHandOver(ctx context.Context, mgr *shell.BackgroundShe
 	if err := l.wait(ctx, bgShell); err != nil {
 		return err
 	}
+	if l.origin == shell.OriginExplicit {
+		return nil
+	}
 	return mgr.WaitOutRestart(ctx, bgShell)
 }
 

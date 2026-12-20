@@ -3,6 +3,7 @@ package hosts_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -340,6 +341,17 @@ func TestAShellHoldsAnIdleHostToo(t *testing.T) {
 	updating(t, h, poll(0), poll(time.Minute), check(time.Minute+hosts.UpdateDelay))
 
 	require.Zero(t, h.restarts)
+	require.Equal(t, []time.Time{{}}, h.at, "an idle host restarts as soon as the shell ends, so it names no time")
+}
+
+func TestAHostStoppingMidRestartReportsNoFailure(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"new"}, failWith: fmt.Errorf("the host stopped during its restart: %w", context.Canceled)}
+
+	updating(t, h, poll(0), poll(time.Minute))
+
+	require.Equal(t, 1, h.restarts)
+	require.Empty(t, h.failures)
 }
 
 func TestRecentInputHoldsABusyHostPastTheDelay(t *testing.T) {
