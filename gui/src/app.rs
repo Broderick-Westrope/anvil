@@ -1339,4 +1339,79 @@ mod tests {
             assert_lines_hold_their_text(&rt, "after a reply arrives");
         }
     }
+
+    /// A 100-character token with no break in it: wider than the sheet's column in mono.
+    const TOKEN: &str = "unbrokentokenunbrokentokenunbrokentokenunbrokentokenunbrokentokenunbrokentokenunbrokentokenunbrokent";
+
+    /// Every text under `scope` holding the token wraps it: no visual line holds the whole token,
+    /// which would run past the column, and no text element runs past `edge`. Lines are found by
+    /// hit-testing each line's left edge for its first byte.
+    fn assert_token_wraps(rt: &rune::Runtime<State>, scope: &str, edge: &str) {
+        let elements = rt.elements();
+        let area = elements.iter().find(|e| e.key.as_deref() == Some(edge)).map(|e| e.rect).expect(edge);
+        let mut seen = false;
+        for e in elements.iter().filter(|e| e.text.is_some() && e.path.contains(scope)) {
+            assert!(e.rect[0] + e.rect[2] <= area[0] + area[2] + 0.5, "{:?} at {:?} runs past {edge} at {area:?}", e.text, e.rect);
+            let text = e.text.as_deref().unwrap_or_default();
+            let Some(at) = text.find(TOKEN) else { continue };
+            seen = true;
+            let line = e.text_style.as_ref().map_or(20.0, |style| style.line_height);
+            let mut starts: Vec<usize> = (0..)
+                .map(|n| e.rect[1] + line * (n as f32 + 0.5))
+                .take_while(|y| *y < e.rect[1] + e.rect[3])
+                .filter_map(|y| rt.text_offset_at(&e.path, e.rect[0] + 0.5, y))
+                .collect();
+            starts.dedup();
+            starts.push(text.len());
+            let whole = starts.windows(2).any(|pair| pair[0] <= at && at + TOKEN.len() <= pair[1]);
+            assert!(!whole, "under {scope}, one line holds the whole token: {text:?} (line starts {starts:?})");
+        }
+        assert!(seen, "the token shows under {scope}");
+    }
+
+    #[test]
+    fn a_long_unbroken_token_wraps_inside_the_chief_pane_the_report_and_a_question() {
+        use crate::chat::{ChiefNews, Line};
+        let mut rt = runtime(Some(Target::Question(41)));
+        rt.state.set_chief_open(true);
+        rt.frame(0.0);
+        let (tx, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        let reply = format!("- **Commit:** `{TOKEN}` (\"Add notes.md\")\n- Bare: {TOKEN}");
+        tx.send(Update::Chief {
+            chief: "chief-topics".into(),
+            news: ChiefNews::Line(Line {
+                id: "n1".into(),
+                you: false,
+                parts: vec![(0, reply.clone())],
+                quote: None,
+                at: fixture::NOW,
+                pending: false,
+            }),
+        })
+        .unwrap();
+        let lead = crate::api::Event {
+            kind: "lead.changed".into(),
+            key: "lead:lead-vera".into(),
+            data: json!({"session_id": "lead-vera", "chief_session_id": "chief-topics", "handle": "vera-lint", "display_state": "done",
+                "result": reply}),
+            ..Default::default()
+        };
+        tx.send(Update::Stream("chief".into(), crate::wire::StreamMsg::Event(lead))).unwrap();
+        let question = crate::api::Event {
+            kind: "lead_question.changed".into(),
+            key: "question:41".into(),
+            data: json!({"question_id": 41, "lead_id": "lead-retry", "chief_id": "chief-topics", "state": "open", "updated_at": i64::MAX,
+                "body": format!("Which commit? I made `{TOKEN}` and {TOKEN} on the branch.")}),
+            ..Default::default()
+        };
+        tx.send(Update::Stream("chief".into(), crate::wire::StreamMsg::Event(question))).unwrap();
+        rt.frame(0.1);
+        rt.frame(0.1);
+        assert_token_wraps(&rt, "chief-msgs", "chief-pane");
+        assert_token_wraps(&rt, "focus-message", "focus");
+        rt.click("row-lead-lead-vera");
+        rt.frame(0.1);
+        assert_token_wraps(&rt, "report", "focus");
+    }
 }

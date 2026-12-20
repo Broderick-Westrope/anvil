@@ -162,7 +162,7 @@ pub(super) fn markdown(source: &str, size: f32, line: f32, p: &Palette) -> El {
         .diagram(p.page, p.line, p.ink3)
         .diagram_surface(p.wash, p.wash, p.hover)
         .diagram_font(sans(11.5, 500.0).lh(15.0));
-    Markdown::new(source).render(&style)
+    Markdown::new(source).wrap_anywhere(true).render(&style)
 }
 
 fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {
