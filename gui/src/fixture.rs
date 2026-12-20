@@ -224,3 +224,65 @@ pub fn gate_receipts() -> Vec<Receipt> {
         Receipt { seen: true, ..Receipt::queued("lead-gate", "Skip the vendored gates", NOW - MIN) },
     ]
 }
+
+/// A `message.list` result for the chief, in the wire shape: three turns (one reply with a list,
+/// one with a code block), plus messages the pane must hide: a notice the harness put in front
+/// of the model, a tool call and its result.
+pub fn chief_messages() -> serde_json::Value {
+    let secs = |minutes: i64| (NOW - minutes * MIN) / 1000;
+    let text = |t: &str| json!({"type": "text", "data": {"text": t}});
+    let message = |id: &str, role: &str, kind: &str, minutes: i64, parts: Vec<serde_json::Value>| {
+        json!({"id": id, "role": role, "session_id": "chief-topics", "message_type": kind, "parts": parts,
+            "created_at": secs(minutes), "updated_at": secs(minutes)})
+    };
+    json!({"seq": "e1.60", "messages": [
+        message("c1", "user", "message", 70, vec![text("Which of today's leads can wait until after lunch?")]),
+        message("c2", "assistant", "message", 69, vec![
+            json!({"type": "reasoning", "data": {"thinking": "weigh the blockers"}}),
+            text("Go in order of how much each one blocks:\n\n1. the permission for **@lgtm-flaky** is one keypress and unblocks a lead mid-run\n2. the proposal for **@pipeline-retry** is a read-and-accept\n3. **@triage-intake** has no proposal, so give it a clear half hour\n\nEverything under *To review* can wait until after lunch."),
+        ]),
+        message("c3", "user", "job_event", 60, vec![text("@triage-intake asked: An unacked page: escalate after 5 minutes, or 10?")]),
+        message("c4", "user", "message", 41, vec![text("Show me the retry config you'd use.")]),
+        message("c5", "assistant", "message", 40, vec![
+            text("Something like this:\n\n```yaml\nretries: 5\nbackoff:\n  initial: 2s\n  on: [429, 503]\n```\n\nIt matches the retries doc and covers 503."),
+            json!({"type": "tool_call", "data": {"id": "t1", "name": "view", "input": "{\"file_path\":\"gates/retries.md\"}", "finished": true}}),
+        ]),
+        message("c6", "tool", "message", 40, vec![json!({"type": "tool_result", "data": {"tool_call_id": "t1", "name": "view", "content": "# Retries"}})]),
+        message("c7", "user", "message", 28, vec![text("Start a lead to map gate owners from CODEOWNERS.")]),
+        message("c8", "assistant", "message", 27, vec![text("Started **@gate-owners**. It's in the queue under Working.")]),
+    ]})
+}
+
+/// The chief's conversation as the pane holds it: the turns above, the chief at work on a
+/// reply, and one prompt waiting in its queue.
+pub fn chief_chat() -> crate::chat::Chat {
+    let mut chat = crate::chat::Chat::new("chief-topics");
+    let list: crate::api::Messages = serde_json::from_value(chief_messages()).expect("fixture chief messages");
+    chat.set_lines(list.messages.iter().filter_map(crate::chat::line).collect());
+    let id = chat.push_pending("Push the decay fix too when it builds", None, NOW - MIN);
+    chat.queue_pending(&id, "Push the decay fix too when it builds");
+    chat
+}
+
+/// `question.list` for today: three questions the chief handled (two answered, one dismissed),
+/// and one it proposed on, which the fold leaves out.
+pub fn handled_questions() -> Vec<crate::api::Question> {
+    let at = |minutes: i64| NOW - minutes * MIN;
+    serde_json::from_value(json!([
+        {"question_id": 31, "lead_id": "lead-sse", "chief_id": "chief-topics", "state": "answered", "handle": "anvil-serve-sse",
+            "lead_title": "serve: SSE event stream for the GUI", "body": "Should the heartbeat be 15s or 30s?", "answer": "15s, under the GUI's 40s read timeout.",
+            "created_at": at(140), "resolved_at": at(138), "updated_at": at(138),
+            "chief": {"verdict": "answered", "reason": "The serve contract sets 15s."}},
+        {"question_id": 33, "lead_id": "lead-vera", "chief_id": "chief-topics", "state": "answered", "handle": "vera-lint",
+            "lead_title": "Add lint rules for deploy-gate owners", "body": "Warn or error on a missing gate owner?", "answer": "Warn until 15 Jan, then error.",
+            "created_at": at(90), "resolved_at": at(89), "updated_at": at(89),
+            "chief": {"verdict": "answered", "reason": "The rollout plan promotes rules after two weeks."}},
+        {"question_id": 35, "lead_id": "lead-prune", "chief_id": "chief-topics", "state": "dismissed", "handle": "wtp-prune-dry",
+            "lead_title": "wtp prune: list what would be removed", "body": "Should prune also delete remote branches?", "dismissal": true,
+            "created_at": at(50), "resolved_at": at(49), "updated_at": at(49),
+            "chief": {"verdict": "dismissed", "reason": "Out of scope: the brief is a dry run."}},
+        {"question_id": 41, "lead_id": "lead-retry", "chief_id": "chief-topics", "state": "proposed", "handle": "pipeline-retry",
+            "body": "Cap retries at 5?", "created_at": at(52), "updated_at": at(50), "chief": {"verdict": "proposed", "reason": "unsure"}}
+    ]))
+    .expect("fixture handled questions")
+}
