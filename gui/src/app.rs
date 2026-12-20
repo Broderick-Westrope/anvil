@@ -478,6 +478,11 @@ pub fn spec() -> AppSpec<State> {
                 scene(s, Some(Target::Lead("lead-decay".into())));
                 s.open_steer();
             }),
+            ("question-long", |s| {
+                scene(s, None);
+                s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::long_question())));
+                s.select(Some(Target::Question(57)));
+            }),
             ("question-edit", question_edit),
             ("permission-followup", permission_followup),
             ("answer-held", answer_held),
@@ -735,6 +740,7 @@ mod tests {
             ("stopped", Target::Lead("lead-prune".into())),
             ("done-multi", Target::Lead("lead-sse".into())),
             ("done-mermaid", Target::Lead("lead-vera".into())),
+            ("question-long", Target::Question(57)),
             ("question-edit", Target::Question(41)),
             ("permission-followup", Target::Permission("perm-1".into())),
         ];

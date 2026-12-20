@@ -197,6 +197,21 @@ pub fn two_changes() -> crate::api::Event {
     }
 }
 
+/// `@triage-intake`'s question as one long paragraph with inline code and no blank line, the
+/// shape real leads write.
+pub fn long_question() -> crate::api::Event {
+    crate::api::Event {
+        kind: "lead_question.changed".into(),
+        key: "question:57".into(),
+        data: json!({
+            "question_id": 57, "lead_id": "lead-triage", "chief_id": "chief-topics", "state": "open", "handle": "triage-intake",
+            "created_at": NOW - 31 * MIN, "updated_at": i64::MAX,
+            "body": "Should an unacked page escalate to the secondary after 5 minutes or 10? `intake/escalate.go` hard-codes `SecondaryAfter = 10 * time.Minute`, and the last 30 days show 4 pages acked between minute 5 and 10, all by the primary, so 5 would have woken the secondary 4 times for nothing. The on-call doc (`disturbed/oncall.md`) says 5 but was written before the paging change in commit fe8b8e7a6c1394b96c3e3ac2658567ca9d69126c. I can change the constant and the doc together once you pick, or leave both at 10."
+        }),
+        ..Default::default()
+    }
+}
+
 /// `lead-vera` reporting with a Mermaid diagram.
 pub fn diagram_report() -> crate::api::Event {
     let lead = vera(

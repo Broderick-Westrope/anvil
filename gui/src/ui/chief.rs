@@ -372,7 +372,7 @@ pub fn handled_view(s: &State, q: &Question, p: &Palette) -> El {
         .key("focus-handled")
         .w_full()
         .child(kind_line(&theme::DONE, "Handled by the chief", 0.0, p))
-        .child(title(q.body.lines().next().unwrap_or_default().trim().to_string(), p))
+        .child(title(crate::model::question_title(&q.body).0, p))
         .child(subtitle(about, p));
     if q.resolved_at > 0 {
         out = out.child(kvline(if dismissed { "Dismissed" } else { "Answered" }, &clock(q.resolved_at), p));

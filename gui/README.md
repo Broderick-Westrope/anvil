@@ -37,7 +37,7 @@ It is built around one chief, as Anvil runs today, but assumes nothing about whe
 cargo run                                   # watches ~/.local/share/anvil (or $XDG_DATA_HOME/anvil)
 ANVIL_GLOBAL_DATA=/path/to/data cargo run   # another data dir, such as a sandbox
 cargo run -- --scene queue --snap out.png   # a fixture scene, headless (scenes: queue, lead, permission, failed, failed-steer, working, stopped, done, done-multi, done-mermaid, done-feedback, cost, chief, chief-discuss, handled,
-                                            # question-edit, permission-followup, answer-held, home, home-quiet, home-closed-sheet,
+                                            # question-long, question-edit, permission-followup, answer-held, home, home-quiet, home-closed-sheet,
                                             # away-selected, empty)
 ANVIL_GLOBAL_DATA=... cargo run -- --settle --snap live.png   # live hosts, headless, once every host has sent a snapshot
 ```

@@ -127,10 +127,7 @@ fn lead_label(s: &State, session_id: &str) -> Option<String> {
 }
 
 fn question_view(s: &State, q: &Question, p: &Palette) -> El {
-    let (head, rest) = match q.body.split_once("\n\n") {
-        Some((head, rest)) => (head.trim().to_string(), rest.trim().to_string()),
-        None => (q.body.trim().to_string(), String::new()),
-    };
+    let (head, rest) = model::question_title(&q.body);
     let mut out = col().key("focus-question").w_full().child(kind_line(&theme::HELP, "Question", 0.0, p)).child(title(head, p));
     if let Some(label) = lead_label(s, &q.lead_id) {
         out = out.child(subtitle(label, p));

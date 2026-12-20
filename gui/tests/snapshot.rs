@@ -33,6 +33,7 @@ fn every_scene_renders_a_full_window() {
         "done-mermaid",
         "done-feedback",
         "failed-steer",
+        "question-long",
         "question-edit",
         "permission-followup",
         "answer-held",
