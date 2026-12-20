@@ -60,3 +60,6 @@ scripts/oauth-debug/capture.json
 
 # Python bytecode caches
 __pycache__/
+
+# Local session export read by the scratch/ analysis scripts
+scratch/turns.json
