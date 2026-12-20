@@ -247,7 +247,7 @@ func (t *turn) toolStarted(toolCallID string, at time.Time) {
 func (t *turn) start(ctx context.Context, msgs []message.Message) ([]message.Message, bool, error) {
 	a, call, state := t.a, t.call, t.call.state
 	if call.wake {
-		noticeMsg, woke, err := a.deliverNotices(ctx, call.SessionID, t.leaf)
+		noticeMsg, woke, err := a.deliverNotices(ctx, call.SessionID, t.leaf, t.wakeClosing())
 		if noticeMsg != nil {
 			if len(woke) > 0 {
 				logWake(call.SessionID, woke)
@@ -446,7 +446,7 @@ func (t *turn) prepareStep(callContext context.Context, options fantasy.PrepareS
 		if carried := t.carryMissedResults(callContext); carried != nil {
 			inject(carried)
 		}
-		noticeMsg, _, deliverErr := a.deliverNotices(callContext, t.call.SessionID, t.currentLeaf())
+		noticeMsg, _, deliverErr := a.deliverNotices(callContext, t.call.SessionID, t.currentLeaf(), t.wakeClosing())
 		if deliverErr != nil {
 			return callContext, prepared, deliverErr
 		}

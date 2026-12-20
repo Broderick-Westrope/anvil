@@ -98,6 +98,7 @@ func TestFoldTurns(t *testing.T) {
 		start, end, reply, rEnd int
 		footer                  bool
 		ended                   bool
+		silent                  bool
 	}
 	tests := map[string]struct {
 		items func(b *turnBuilder) []MessageItem
@@ -219,6 +220,56 @@ func TestFoldTurns(t *testing.T) {
 			},
 			want: []want{{key: "u1", start: 0, end: 5, reply: 2, rEnd: 3, footer: false}},
 		},
+		"a wake that wrote nothing folds whole": {
+			items: func(b *turnBuilder) []MessageItem {
+				done := b.assistantMsg("a1", "", message.FinishReasonEndTurn)
+				return []MessageItem{b.notice("n1"), b.bash("t1"), NewAssistantMessageItem(b.sty, done), b.info(done)}
+			},
+			want: []want{{key: "n1", start: 0, end: 4, reply: 4, rEnd: 4, ended: true, silent: true}},
+		},
+		"a silent wake after a finished turn folds on its own": {
+			items: func(b *turnBuilder) []MessageItem {
+				reply := b.assistantMsg("a1", "Done", message.FinishReasonEndTurn)
+				quiet := b.assistantMsg("a2", "", message.FinishReasonEndTurn)
+				return []MessageItem{
+					b.user("u1"), b.bash("t1"), NewAssistantMessageItem(b.sty, reply), b.info(reply),
+					b.notice("n1"), b.notice("n2"), NewAssistantMessageItem(b.sty, quiet), b.info(quiet),
+				}
+			},
+			want: []want{
+				{key: "u1", start: 0, end: 4, reply: 2, rEnd: 3, footer: true, ended: true},
+				{key: "n1", start: 4, end: 8, reply: 8, rEnd: 8, ended: true, silent: true},
+			},
+		},
+		"a wake still running folds nothing": {
+			items: func(b *turnBuilder) []MessageItem {
+				return []MessageItem{b.notice("n1"), b.bash("t1")}
+			},
+		},
+		"a wake that ended in an error folds nothing": {
+			items: func(b *turnBuilder) []MessageItem {
+				return []MessageItem{b.notice("n1"), b.bash("t1"), b.assistant("a1", "", message.FinishReasonError)}
+			},
+		},
+		"a wake a person steered isn't silent": {
+			items: func(b *turnBuilder) []MessageItem {
+				done := b.assistantMsg("a1", "", message.FinishReasonEndTurn)
+				return []MessageItem{b.notice("n1"), b.bash("t1"), b.steer("s1"), b.bash("t2"), NewAssistantMessageItem(b.sty, done), b.info(done)}
+			},
+		},
+		"a wake that compacted isn't silent": {
+			items: func(b *turnBuilder) []MessageItem {
+				summary := b.assistantMsg("c1", "summary of the session so far", message.FinishReasonEndTurn)
+				summary.MessageType = message.MessageTypeCompaction
+				return []MessageItem{b.notice("n1"), b.bash("t1"), NewAssistantMessageItem(b.sty, summary), b.info(summary)}
+			},
+		},
+		"a person's turn with no text isn't silent": {
+			items: func(b *turnBuilder) []MessageItem {
+				done := b.assistantMsg("a1", "", message.FinishReasonEndTurn)
+				return []MessageItem{b.user("u1"), b.bash("t1"), NewAssistantMessageItem(b.sty, done), b.info(done)}
+			},
+		},
 		"a branch summary starts a turn": {
 			items: func(b *turnBuilder) []MessageItem {
 				summary := "earlier"
@@ -239,11 +290,26 @@ func TestFoldTurns(t *testing.T) {
 			folds := FoldTurns(tc.items(newTurnBuilder()))
 			var got []want
 			for _, f := range folds {
-				got = append(got, want{key: f.Key, start: f.Start, end: f.End, reply: f.Reply, rEnd: f.ReplyEnd, footer: f.Footer, ended: f.Ended})
+				got = append(got, want{key: f.Key, start: f.Start, end: f.End, reply: f.Reply, rEnd: f.ReplyEnd, footer: f.Footer, ended: f.Ended, silent: f.Silent})
 			}
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func TestFoldTurns_SilentWakeFoldsItsNotice(t *testing.T) {
+	t.Parallel()
+
+	b := newTurnBuilder()
+	done := b.assistantMsg("a1", "", message.FinishReasonEndTurn)
+	hi := b.assistantMsg("a0", "Hi", message.FinishReasonEndTurn)
+	items := []MessageItem{b.user("u0"), NewAssistantMessageItem(b.sty, hi), b.info(hi), b.notice("n1"), b.bash("t1"), NewAssistantMessageItem(b.sty, done), b.info(done)}
+
+	folds := FoldTurns(items)
+
+	require.Len(t, folds, 1)
+	from, to := folds[0].FoldedRange()
+	require.Equal(t, []int{3, 7}, []int{from, to})
 }
 
 func TestFoldTurns_ReplyIncludesDiagramSegments(t *testing.T) {

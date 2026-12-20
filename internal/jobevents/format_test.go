@@ -242,3 +242,13 @@ func TestEventEntryIsTheEventsLinesWithoutATrailingNewline(t *testing.T) {
 	e := Event{JobID: "001", Kind: KindCompleted, Tail: "ok", Info: shell.JobInfo{ID: "001", Command: "make", StartedAt: now, CompletedAt: now.Add(time.Second), Done: true}}
 	require.Equal(t, "- Job 001 completed, exit 0 (1s): make. Last lines:\n  ok", EventEntry(e, now))
 }
+
+func TestANoticeWithAClosingEndsWithIt(t *testing.T) {
+	t.Parallel()
+	got := Notice{
+		Results:   []ChildResult{{Kind: ResultUpdate, Text: "- update"}},
+		Remaining: 2,
+		Closing:   ChiefWakeClosing,
+	}.Format()
+	require.Equal(t, "<system_reminder>\n"+UpdatesTitle+"\n- update\n(+2 more pending; they arrive at the next step)\n"+ChiefWakeClosing+"\n</system_reminder>", got)
+}

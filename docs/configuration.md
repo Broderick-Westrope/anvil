@@ -503,7 +503,7 @@ Options under `options.tui`:
 | `diagrams` | `true` | Render Mermaid diagrams as images. Needs a terminal with Kitty graphics; elsewhere the code block shows. |
 | `mouse` | `true` | Capture the mouse for clicks and scrolling. Turn it off to let your terminal or tmux handle selection. |
 | `compact_mode` | `false` | A denser layout |
-| `expand_actions` | `false` | Show every turn's tool calls, agents and narration instead of folding them into a summary line under the reply. `A` in the chat and **Toggle action detail** in the palette flip it. |
+| `expand_actions` | `false` | Show every turn's tool calls, agents and narration instead of folding them into a summary line under the reply (or, for a wake that wrote nothing, a "handled N lead updates" line). `A` in the chat and **Toggle action detail** in the palette flip it. |
 | `diff_mode` | Automatic | `unified` or `split` diffs in permission prompts. Unset picks split on windows 140 columns or wider. |
 | `transparent` | `false` | Don't paint a background. On by default in Apple Terminal. |
 | `completions.max_depth`, `completions.max_items` | Unlimited | Limit how far `@` file completion walks |

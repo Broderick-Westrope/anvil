@@ -65,6 +65,77 @@ func TestTurnSummaryCounts(t *testing.T) {
 	}
 }
 
+func TestTurnSummaryOfASilentWake(t *testing.T) {
+	t.Parallel()
+
+	notice := func(b *turnBuilder, id, text string, leads bool) MessageItem {
+		msg := &message.Message{ID: id, Role: message.User, MessageType: message.MessageTypeJobEvent, CreatedAt: b.tick(), Parts: []message.ContentPart{message.TextContent{Text: text}}}
+		item := NewJobEventMessageItem(b.sty, msg).(*JobEventMessageItem)
+		item.leads = leads
+		return item
+	}
+	tests := map[string]struct {
+		turn func(b *turnBuilder) []MessageItem
+		want string
+	}{
+		"a chief's notices count as lead updates": {
+			turn: func(b *turnBuilder) []MessageItem {
+				return []MessageItem{
+					notice(b, "n1", "<system_reminder>\n- Lead fix-it asks, question q1:\n  which way?\n- Subagent tidy (lead) completed:\n  done\n</system_reminder>", true),
+					b.tool("t1", "question_answer", "", false),
+					notice(b, "n2", "- Subagent docs (lead) failed:\n  boom", false),
+				}
+			},
+			want: "▸ handled 3 lead updates · 1 tool · 1s",
+		},
+		"the user's own answers and messages aren't updates": {
+			turn: func(b *turnBuilder) []MessageItem {
+				return []MessageItem{notice(b, "n1", "- You answered q1 (lead fix-it):\n  yes\n- You messaged fix-it: go on\n- Subagent fix-it (lead) completed:\n  done", true)}
+			},
+			want: "▸ handled 1 lead update",
+		},
+		"a wake a hook halted shows the block": {
+			turn: func(b *turnBuilder) []MessageItem {
+				denied := hooksMetadata(t, map[string]any{"name": "guard", "decision": "deny"})
+				return []MessageItem{notice(b, "n1", "- Job 019 printed a line matching your watch (ready): up", false), b.tool("t1", "bash", denied, true)}
+			},
+			want: "▸ handled 1 background update · 1 tool · 1 hook · 1 blocked · 1s",
+		},
+		"one background update": {
+			turn: func(b *turnBuilder) []MessageItem {
+				return []MessageItem{notice(b, "n1", "- Job 019 printed a line matching your watch (ready): up", false)}
+			},
+			want: "▸ handled 1 background update",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newTurnBuilder()
+			turn := tc.turn(b)
+			s := NewTurnSummaryItem(b.sty, "n1")
+			s.SetTurn(turn, turn, nil, false)
+			require.Equal(t, tc.want, ansi.Strip(s.RawRender(120)))
+		})
+	}
+}
+
+func TestTurnSummaryCountsUpdatesOnlyWhenTheNoticeFolds(t *testing.T) {
+	t.Parallel()
+
+	b := newTurnBuilder()
+	first := b.notice("n1")
+	mid := b.notice("n2")
+	tool := b.bash("t1")
+	s := NewTurnSummaryItem(b.sty, "n1")
+	s.SetTurn([]MessageItem{mid, tool}, []MessageItem{first, mid, tool}, nil, false)
+
+	require.Equal(t, "▸ 1 tool · 2s", ansi.Strip(s.RawRender(120)), "a turn with a reply keeps today's line")
+
+	s.SetTurn(nil, []MessageItem{first}, nil, false)
+	require.Equal(t, "▸ earlier text", ansi.Strip(s.RawRender(120)), "a line folding nothing isn't a silent wake")
+}
+
 func TestTurnSummaryShowsDurationAndExpandedGlyph(t *testing.T) {
 	t.Parallel()
 

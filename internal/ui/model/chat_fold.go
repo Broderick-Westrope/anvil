@@ -153,7 +153,9 @@ func (m *Chat) layoutFolds(folds []chat.TurnFold) []list.Item {
 	return visible
 }
 
-// layoutTurn appends turn f's visible items, with s as its summary line.
+// layoutTurn appends turn f's visible items, with s as its summary line. A
+// silent wake shows only the line, which heads its items when open, so
+// they open below it.
 func (m *Chat) layoutTurn(visible []list.Item, f chat.TurnFold, s *chat.TurnSummaryItem) []list.Item {
 	expanded := m.fold.userExpanded[f.Key] || m.fold.autoExpanded[f.Key]
 	from, to := f.FoldedRange()
@@ -165,10 +167,16 @@ func (m *Chat) layoutTurn(visible []list.Item, f chat.TurnFold, s *chat.TurnSumm
 		rest++
 	}
 	s.SetTurn(slices.Clone(m.items[from:to]), slices.Clone(m.items[f.Start:f.End]), footer, expanded)
-	m.fold.spans[f.Key] = foldSpan{first: m.items[from], reply: m.items[f.Reply]}
+	span := foldSpan{first: m.items[from]}
+	if f.Silent {
+		visible = append(visible, s)
+	} else {
+		span.reply = m.items[f.Reply]
+		visible = append(visible, m.items[f.Start])
+	}
+	m.fold.spans[f.Key] = span
 	m.fold.wasOpen[f.Key] = expanded
 
-	visible = append(visible, m.items[f.Start])
 	for _, item := range m.items[from:to] {
 		m.fold.folded[item] = true
 		if expanded {
@@ -176,6 +184,9 @@ func (m *Chat) layoutTurn(visible []list.Item, f chat.TurnFold, s *chat.TurnSumm
 		} else {
 			m.fold.hiddenBy[item] = s
 		}
+	}
+	if f.Silent {
+		return visible
 	}
 	for _, item := range m.items[f.Reply:f.ReplyEnd] {
 		visible = append(visible, item)

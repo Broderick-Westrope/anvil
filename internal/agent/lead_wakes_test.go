@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/agent/notify"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
@@ -503,4 +505,97 @@ func TestAWakeForAShellEventAloneLogsNoNotices(t *testing.T) {
 
 	require.NoError(t, wake(t, a, sess.ID))
 	require.NotContains(t, logs.String(), "Woke with notices")
+}
+
+// wakeNoticeText wakes a's session on one lead notice and returns the
+// notice the wake stored.
+func wakeNoticeText(t *testing.T, a *sessionAgent, env fakeEnv, store *jobevents.Store) string {
+	t.Helper()
+	sess, err := env.sessions.Create(t.Context(), "Session", t.TempDir())
+	require.NoError(t, err)
+	leadNotice(store, sess.ID, "lead-a")
+	require.NoError(t, wake(t, a, sess.ID))
+	msgs, err := env.messages.ListByType(t.Context(), sess.ID, message.MessageTypeJobEvent)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	return msgs[0].Content().Text
+}
+
+func TestAChiefWakeNoticeEndsWithItsWakeRule(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	store, _ := newJobEventsStore()
+	a := chiefWakeAgent(env, &dispatchModel{}, store)
+
+	text := wakeNoticeText(t, a, env, store)
+
+	_, tail, _ := strings.Cut(text, "- update from lead-a\n")
+	require.Equal(t, jobevents.ChiefWakeClosing+"\n</system_reminder>", tail)
+}
+
+func TestOnlyTheChiefsWakeNoticeCarriesTheWakeRule(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	store, _ := newJobEventsStore()
+	a := chiefWakeAgent(env, &dispatchModel{}, store)
+	a.leadWakeBudget = false
+	a.shellWakes = func() bool { return true }
+
+	require.NotContains(t, wakeNoticeText(t, a, env, store), jobevents.ChiefWakeClosing)
+}
+
+// chiefNoticesWithAMidRunNotice runs one turn of a chief whose tool queues
+// a second lead notice, so it joins the run, and returns the turn's
+// notices. With wake, the turn is a wake on a first lead notice; otherwise
+// it's the user's prompt.
+func chiefNoticesWithAMidRunNotice(t *testing.T, wake bool) []string {
+	t.Helper()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	tool := stepTool("work", func(_ context.Context, call int) fantasy.ToolResponse {
+		if call == 0 {
+			leadNotice(store, sess.ID, "lead-b")
+		}
+		return fantasy.NewTextResponse("ok")
+	})
+	m := Model{Model: &scriptedModel{toolName: "work", toolSteps: 1}, CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 10000}}
+	a := NewSessionAgent(SessionAgentOptions{
+		LargeModel: m, SmallModel: m, SystemPrompt: "system", IsYolo: true,
+		Sessions: env.sessions, Messages: env.messages, JobEvents: store, Tools: []fantasy.AgentTool{tool},
+		ShellWakes: func() bool { return false }, LeadWakeBudget: true,
+	})
+	if wake {
+		leadNotice(store, sess.ID, "lead-a")
+		_, err = a.RunWake(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
+	} else {
+		_, err = a.Run(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, Prompt: "start", NonInteractive: true})
+	}
+	require.NoError(t, err)
+	msgs, err := env.messages.ListByType(t.Context(), sess.ID, message.MessageTypeJobEvent)
+	require.NoError(t, err)
+	var texts []string
+	for _, msg := range msgs {
+		texts = append(texts, msg.Content().Text)
+	}
+	return texts
+}
+
+func TestANoticeJoiningAChiefWakeCarriesTheWakeRule(t *testing.T) {
+	t.Parallel()
+	texts := chiefNoticesWithAMidRunNotice(t, true)
+
+	require.Len(t, texts, 2)
+	for _, text := range texts {
+		require.Contains(t, text, jobevents.ChiefWakeClosing)
+	}
+}
+
+func TestANoticeJoiningTheUsersTurnLeavesOutTheWakeRule(t *testing.T) {
+	t.Parallel()
+	texts := chiefNoticesWithAMidRunNotice(t, false)
+
+	require.Len(t, texts, 1)
+	require.NotContains(t, texts[0], jobevents.ChiefWakeClosing)
 }

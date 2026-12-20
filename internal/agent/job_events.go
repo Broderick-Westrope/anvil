@@ -35,10 +35,10 @@ const maxExemptWakes = 3
 // deliverNotices claims up to five pending notices for the session that
 // the branch ending at parentID may receive, background subagent results
 // and lead questions first, persists them as one job_event message after
-// parentID, and marks them delivered, as noticeRouter.store does. It
-// returns nil when nothing was delivered, and otherwise the waking notices
-// it delivered.
-func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID string) (*message.Message, []jobevents.ChildResult, error) {
+// parentID, and marks them delivered, as noticeRouter.store does. The
+// notice ends with closing, if any. It returns nil when nothing
+// was delivered, and otherwise the waking notices it delivered.
+func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID, closing string) (*message.Message, []jobevents.ChildResult, error) {
 	if a.jobEvents == nil || !a.jobEvents.HasNotices(sessionID) {
 		return nil, nil, nil
 	}
@@ -55,7 +55,7 @@ func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID s
 		if len(delivered) == 0 && len(events) == 0 {
 			return nil
 		}
-		return noticeParts(jobevents.Notice{Remaining: remaining}, nil, delivered, events, branch.start, time.Now())
+		return noticeParts(jobevents.Notice{Remaining: remaining, Closing: closing}, nil, delivered, events, branch.start, time.Now())
 	})
 	if err != nil {
 		return nil, nil, err
@@ -110,6 +110,16 @@ func (a *sessionAgent) recordJobStart(ctx context.Context, sessionID, assistantI
 	if err != nil {
 		slog.Warn("Failed to record where a background job started; its notice goes to the current branch", "error", err)
 	}
+}
+
+// wakeClosing is the line that ends each notice a chief's wake delivers,
+// at its start or joining it mid-run: the reminder of its wake rule. Other
+// turns and sessions get nothing.
+func (t *turn) wakeClosing() string {
+	if t.call.wake && t.a.leadWakeBudget {
+		return jobevents.ChiefWakeClosing
+	}
+	return ""
 }
 
 // refillWakes resets the session's wake budgets after a completed child
