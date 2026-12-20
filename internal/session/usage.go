@@ -38,6 +38,8 @@ type ChiefUsage struct {
 type LeadUsage struct {
 	SessionID string
 	Cost      float64
+	// Handle and Label name the lead, closed or not.
+	Handle, Label string
 }
 
 func (s *service) UsageSummary(ctx context.Context, fromMs, toMs int64, chiefSessionID string) (UsageSummary, error) {
@@ -59,7 +61,7 @@ func (s *service) UsageSummary(ctx context.Context, fromMs, toMs int64, chiefSes
 			chief.OwnCost = row.Cost
 			continue
 		}
-		chief.Leads = append(chief.Leads, LeadUsage{SessionID: row.LeadSessionID, Cost: row.Cost})
+		chief.Leads = append(chief.Leads, LeadUsage{SessionID: row.LeadSessionID, Cost: row.Cost, Handle: row.LeadHandle, Label: row.LeadLabel})
 	}
 	return summary, nil
 }
