@@ -99,13 +99,15 @@ fn stream(id: String, client: Client, stop: Arc<AtomicBool>, updates: Sender<Upd
 /// A followed session stream: stopping it sets its flag and shuts its connection down, so the
 /// thread ends at once rather than at the next event or heartbeat.
 pub struct Follow {
+    /// The scope it follows.
+    pub scope: String,
     stop: Arc<AtomicBool>,
     conn: Arc<Mutex<Option<UnixStream>>>,
 }
 
 impl Follow {
-    fn new() -> Follow {
-        Follow { stop: Arc::new(AtomicBool::new(false)), conn: Arc::new(Mutex::new(None)) }
+    fn new(scope: String) -> Follow {
+        Follow { scope, stop: Arc::new(AtomicBool::new(false)), conn: Arc::new(Mutex::new(None)) }
     }
 
     pub fn stop(&self) {
@@ -137,7 +139,7 @@ impl Stream {
 /// Where the selected lead's session stream comes from: a thread live, or a log tests read.
 pub enum Sessions {
     Live { updates: Sender<Update>, waker: Waker },
-    Capture { opened: Vec<String>, closed: usize },
+    Capture { opened: Vec<String>, closed: Vec<String> },
 }
 
 impl Sessions {
@@ -145,7 +147,7 @@ impl Sessions {
     /// filters and decodes what it reads (see [`transcript::news`] and [`chat::chief_news`]) and
     /// sends only that, as [`Update::Session`] or [`Update::Chief`].
     pub fn open(&mut self, socket: &str, stream: Stream, since: Option<String>) -> Follow {
-        let follow = Follow::new();
+        let follow = Follow::new(stream.scope());
         match self {
             Sessions::Capture { opened, .. } => opened.push(stream.scope()),
             Sessions::Live { updates, waker } => {
@@ -181,7 +183,7 @@ impl Sessions {
     pub fn close(&mut self, follow: Follow) {
         follow.stop();
         if let Sessions::Capture { closed, .. } = self {
-            *closed += 1;
+            closed.push(follow.scope.clone());
         }
     }
 }

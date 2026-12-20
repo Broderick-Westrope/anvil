@@ -90,7 +90,7 @@ pub struct State {
     /// The chief's conversation, its stream, and whether its messages are being read.
     pub chat: Option<Chat>,
     pub chief_follower: Option<Follow>,
-    pub chief_listing: bool,
+    pub chief_sync: chief::ChiefSync,
     /// The composer, and the item `c` attached to it.
     pub composer: TextEdit,
     pub attach: Option<Attach>,
@@ -138,7 +138,7 @@ impl State {
             usage_asked: None,
             transcript: None,
             follower: None,
-            sessions: Sessions::Capture { opened: Vec::new(), closed: 0 },
+            sessions: Sessions::Capture { opened: Vec::new(), closed: Vec::new() },
             chosen_at: 0.0,
             focused: true,
             receipts: Vec::new(),
@@ -146,7 +146,7 @@ impl State {
             chief_open: false,
             chat: None,
             chief_follower: None,
-            chief_listing: false,
+            chief_sync: chief::ChiefSync::default(),
             composer: TextEdit::default(),
             attach: None,
             stream_dirty: false,
@@ -191,7 +191,7 @@ impl State {
                 }
                 Update::Messages { lead, seq, messages } => self.messages_arrived(&lead, seq, messages),
                 Update::Session { lead, news } => self.session_news(&lead, news),
-                Update::ChiefLines { chief, seq, lines } => self.chief_lines(&chief, seq, lines),
+                Update::ChiefLines { chief, leaf, lines } => self.chief_lines(&chief, &leaf, lines),
                 Update::Chief { chief, news } => self.chief_news(&chief, news),
                 Update::Turned { local, prompt, result } => self.turned(&local, &prompt, result),
                 Update::Handled(list) => {
@@ -248,6 +248,9 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     }
     s.follow_selected();
     s.follow_chief();
+    if let Some(due) = s.chief_due() {
+        tx.wake_at(due);
+    }
     s.mark_viewed();
     s.ask_handled(clock);
     if let Some(asked) = s.handled_asked.filter(|_| s.handled_open) {

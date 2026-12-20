@@ -30,8 +30,9 @@ pub enum Update {
     Messages { lead: String, seq: Option<String>, messages: Option<Vec<crate::transcript::SlimMessage>> },
     /// News from the selected lead's session stream, filtered and decoded on its thread.
     Session { lead: String, news: crate::transcript::SessionNews },
-    /// `message.list` for the chief came back, filtered on the worker, or none when it failed.
-    ChiefLines { chief: String, seq: Option<String>, lines: Option<Vec<crate::chat::Line>> },
+    /// The chief's branch ending at `leaf` came back, filtered on the worker: the lines the pane
+    /// shows and every message ID on it, or none when the read failed.
+    ChiefLines { chief: String, leaf: String, lines: Option<(Vec<crate::chat::Line>, Vec<String>)> },
     /// News from the chief's session stream, filtered and decoded on its thread.
     Chief { chief: String, news: crate::chat::ChiefNews },
     /// `turn.submit` to the chief came back.

@@ -83,7 +83,8 @@ pub struct ScopeSnapshot {
     pub leads: Vec<Lead>,
     pub background_tasks: Vec<BackgroundTask>,
     pub subagent_calls: Vec<SubagentCall>,
-    /// A `session:<id>` scope's busy state and prompt queue.
+    /// A `session:<id>` scope's session, busy state and prompt queue.
+    pub session: Option<SessionRef>,
     pub busy_state: Option<SessionBusy>,
     pub queue: Option<Queue>,
 }
@@ -430,4 +431,12 @@ pub struct PartAppend {
     pub part: usize,
     pub offset: usize,
     pub text: String,
+}
+
+/// The part of a session the GUI reads: its leaf, the newest message on the branch it shows.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SessionRef {
+    pub id: String,
+    pub leaf_message_id: String,
 }

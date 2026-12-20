@@ -16,6 +16,24 @@ use crate::transcript::{self, SessionNews};
 /// The app's ID, for its preferences file.
 const APP_ID: &str = "io.github.broderick-westrope.anvil";
 const CHIEF_OPEN: &str = "chief_open";
+/// Seconds a leaf the pane hasn't seen may wait for its message before the branch is read
+/// again: the leaf usually moves just before its `message.created` arrives.
+const LEAF_SETTLE: f64 = 1.0;
+/// How long to wait before reading the branch again after each failed read, seconds.
+const LIST_BACKOFF: [f64; 4] = [2.0, 5.0, 15.0, 60.0];
+
+/// Where reading the chief's branch stands: the leaf last read, a read in flight, failures and
+/// when to try again, a leaf not yet seen (and since when), and a resync that forces a read.
+#[derive(Clone, Debug, Default)]
+pub struct ChiefSync {
+    pub listed: Option<String>,
+    pub listing: bool,
+    pub failures: usize,
+    pub retry_at: f64,
+    pub unseen: Option<(String, f64)>,
+    pub force: bool,
+}
+
 /// Seconds between reads of the Chief handled fold while it is open.
 pub const HANDLED_EVERY: f64 = 60.0;
 
@@ -68,9 +86,11 @@ impl State {
         }
     }
 
-    /// Follows the chief's session while the pane is open or a lead's sheet needs its receipts:
-    /// reads its messages, then opens its stream from their cursor. Closing the pane stops the
-    /// stream and keeps the conversation.
+    /// Follows the chief's session while the pane is open or a lead's sheet needs the lead calls
+    /// its scope carries (for steer receipts), keeping the stream while either need remains. Only
+    /// the open pane reads messages: the branch its leaf ends, once the stream has said where
+    /// that is, and again when the leaf moves to a message the pane hasn't seen (a branch switch)
+    /// or the stream resyncs. Closing the pane keeps the conversation.
     pub fn follow_chief(&mut self) {
         let chief = self.model.chief();
         if let (Some(chief), Some(chat)) = (&chief, &self.chat)
@@ -78,46 +98,76 @@ impl State {
         {
             self.unfollow_chief();
             self.chat = None;
+            self.chief_sync = ChiefSync::default();
         }
         let wanted = self.chief_open || self.transcript.is_some();
         let Some(chief) = chief.filter(|_| wanted) else {
             self.unfollow_chief();
             return;
         };
-        if self.chat.is_none() {
-            self.chat = Some(Chat::new(&chief));
+        let chat = self.chat.get_or_insert_with(|| Chat::new(&chief));
+        if self.chief_follower.is_none()
+            && let Some(socket) = self.model.chief_socket(&chief)
+        {
+            self.chief_follower = Some(self.sessions.open(&socket, Stream::Chief(chief.clone()), None));
         }
-        if self.chief_follower.is_some() || self.chief_listing {
+        let sync = &mut self.chief_sync;
+        let Some(leaf) = chat.leaf.clone().filter(|_| self.chief_open && !sync.listing && self.clock >= sync.retry_at) else { return };
+        if sync.listed.as_ref() == Some(&leaf) && !sync.force {
             return;
         }
+        if !sync.force && !chat.lines.is_empty() && chat.holds(&leaf) {
+            sync.listed = Some(leaf);
+            return;
+        }
+        if !sync.force && !chat.lines.is_empty() {
+            match &sync.unseen {
+                Some((held, at)) if *held == leaf && self.clock - at >= LEAF_SETTLE => {}
+                Some((held, _)) if *held == leaf => return,
+                _ => {
+                    sync.unseen = Some((leaf, self.clock));
+                    return;
+                }
+            }
+        }
         let Some(socket) = self.model.chief_socket(&chief) else { return };
-        let call = Call { socket, method: "message.list".into(), params: json!({"session_id": chief}) };
-        self.actions.read(call, Read::ChiefMessages(chief));
-        self.chief_listing = true;
+        let call = Call { socket, method: "message.branch_path".into(), params: json!({"session_id": chief, "leaf_id": leaf}) };
+        self.actions.read(call, Read::ChiefMessages { chief, leaf });
+        sync.listing = true;
     }
 
     fn unfollow_chief(&mut self) {
         if let Some(follow) = self.chief_follower.take() {
             self.sessions.close(follow);
         }
-        self.chief_listing = false;
+        self.chief_sync.listing = false;
     }
 
-    /// The chief's messages came back: take them and open its stream from their cursor.
-    pub fn chief_lines(&mut self, chief: &str, seq: Option<String>, lines: Option<Vec<Line>>) -> bool {
-        self.chief_listing = false;
+    /// The branch came back: take it; a failed read tries again after 2s, 5s, 15s, then every
+    /// minute.
+    pub fn chief_lines(&mut self, chief: &str, leaf: &str, lines: Option<(Vec<Line>, Vec<String>)>) -> bool {
+        let sync = &mut self.chief_sync;
+        sync.listing = false;
         let Some(chat) = self.chat.as_mut().filter(|chat| chat.chief == chief) else { return false };
-        if let Some(lines) = lines {
-            chat.set_lines(lines);
+        let Some((lines, ids)) = lines else {
+            sync.retry_at = self.clock + LIST_BACKOFF[sync.failures.min(LIST_BACKOFF.len() - 1)];
+            sync.failures += 1;
+            return false;
+        };
+        chat.set_lines(lines, ids);
+        *sync = ChiefSync { listed: Some(leaf.to_string()), ..ChiefSync::default() };
+        self.chief_open
+    }
+
+    /// When the chief side next needs a look: a read's retry, or an unseen leaf settling.
+    pub fn chief_due(&self) -> Option<f64> {
+        if !self.chief_open {
+            return None;
         }
-        let wanted = self.chief_open || self.transcript.is_some();
-        if wanted
-            && self.chief_follower.is_none()
-            && let Some(socket) = self.model.chief_socket(chief)
-        {
-            self.chief_follower = Some(self.sessions.open(&socket, Stream::Chief(chief.to_string()), seq));
-        }
-        true
+        let sync = &self.chief_sync;
+        let retry = (sync.retry_at > self.clock).then_some(sync.retry_at);
+        let leaf = sync.unseen.as_ref().map(|(_, at)| at + LEAF_SETTLE);
+        retry.into_iter().chain(leaf).min_by(f64::total_cmp)
     }
 
     /// News from the chief's stream. Streamed text waits for the next paint (at most thirty a
@@ -126,8 +176,8 @@ impl State {
         let Some(chat) = self.chat.as_mut().filter(|chat| chat.chief == chief) else { return false };
         let streamed = matches!(news, ChiefNews::Append(_));
         let (changed, calls, relist) = chat.apply(news);
-        let mut visible = changed && !streamed;
-        if streamed && changed {
+        let mut visible = changed && !streamed && self.chief_open;
+        if streamed && changed && self.chief_open {
             self.stream_dirty = true;
         }
         for call in calls {
@@ -139,11 +189,8 @@ impl State {
                 visible |= before != self.receipts;
             }
         }
-        if relist && let Some(socket) = self.model.chief_socket(chief) {
-            self.actions.read(
-                Call { socket, method: "message.list".into(), params: json!({"session_id": chief}) },
-                Read::ChiefMessages(chief.to_string()),
-            );
+        if relist {
+            self.chief_sync.force = true;
         }
         visible
     }
@@ -335,7 +382,7 @@ mod tests {
 
     fn streams(rt: &rune::Runtime<State>) -> (Vec<String>, usize) {
         match &rt.state.sessions {
-            Sessions::Capture { opened, closed } => (opened.clone(), *closed),
+            Sessions::Capture { opened, closed } => (opened.clone(), closed.len()),
             Sessions::Live { .. } => unreachable!(),
         }
     }
@@ -355,22 +402,72 @@ mod tests {
         assert!(rt.state.chief_open);
     }
 
+    fn chief(news: ChiefNews) -> Update {
+        Update::Chief { chief: "chief-topics".into(), news }
+    }
+
+    fn snapshot(leaf: &str) -> ChiefNews {
+        ChiefNews::Snapshot { calls: vec![], busy: None, queue: None, leaf: Some(leaf.into()), again: false }
+    }
+
     #[test]
-    fn the_pane_reads_the_chiefs_messages_then_follows_its_session_until_it_closes() {
+    fn the_pane_follows_the_chief_and_reads_the_branch_its_leaf_ends() {
         let mut rt = runtime(Some(Target::Question(41)));
-        assert!(calls(&rt, "message.list").is_empty(), "closed, with no lead selected: nothing followed");
+        assert_eq!(streams(&rt), (vec![], 0), "closed, with no lead selected: nothing followed");
         typed(&mut rt, "\\");
-        let list = calls(&rt, "message.list");
-        assert_eq!(list.len(), 1);
-        assert_eq!(
-            (list[0].socket.as_str(), list[0].params.clone()),
-            ("/tmp/anvil-fixture/chief.sock", json!({"session_id": "chief-topics"}))
+        assert_eq!(streams(&rt), (vec!["session:chief-topics".to_string()], 0), "the stream opens at once");
+        assert!(calls(&rt, "message.branch_path").is_empty(), "the leaf isn't known yet");
+
+        feed(&mut rt, vec![chief(snapshot("c9"))]);
+        assert!(calls(&rt, "message.branch_path").is_empty(), "a leaf not yet seen gets a moment for its message");
+        rt.frame(1.1);
+        rt.frame(1.0 / 60.0);
+        let reads = calls(&rt, "message.branch_path");
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].params, json!({"session_id": "chief-topics", "leaf_id": "c9"}));
+
+        feed(&mut rt, vec![Update::ChiefLines { chief: "chief-topics".into(), leaf: "c9".into(), lines: None }]);
+        rt.frame(1.0);
+        assert_eq!(calls(&rt, "message.branch_path").len(), 1, "a failed read waits 2s");
+        rt.frame(1.1);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(calls(&rt, "message.branch_path").len(), 2);
+        feed(&mut rt, vec![Update::ChiefLines { chief: "chief-topics".into(), leaf: "c9".into(), lines: None }]);
+        rt.frame(4.0);
+        assert_eq!(calls(&rt, "message.branch_path").len(), 2, "then 5s");
+        rt.frame(1.1);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(calls(&rt, "message.branch_path").len(), 3);
+
+        let line = Line { id: "c9".into(), you: false, parts: vec![(0, "Done.".into())], quote: None, at: 0, pending: false };
+        feed(
+            &mut rt,
+            vec![Update::ChiefLines {
+                chief: "chief-topics".into(),
+                leaf: "c9".into(),
+                lines: Some((vec![line], vec!["c8".into(), "c9".into()])),
+            }],
         );
-        feed(&mut rt, vec![Update::ChiefLines { chief: "chief-topics".into(), seq: Some("e1.60".into()), lines: None }]);
-        assert_eq!(streams(&rt), (vec!["session:chief-topics".to_string()], 0));
+        feed(&mut rt, vec![chief(ChiefNews::Leaf("c8".into()))]);
+        rt.frame(2.0);
+        assert_eq!(calls(&rt, "message.branch_path").len(), 3, "a leaf the pane holds needs no read");
+
         typed(&mut rt, "\\");
         assert_eq!(streams(&rt).1, 1, "closing the pane stops the stream");
         assert!(rt.state.chat.is_some(), "and keeps the conversation");
+    }
+
+    #[test]
+    fn a_working_lead_needs_the_chiefs_stream_but_not_its_messages() {
+        let mut rt = runtime(Some(Target::Lead("lead-gate".into())));
+        rt.frame(crate::focus::DWELL + 0.1);
+        assert_eq!(streams(&rt).0, vec!["session:chief-topics".to_string()]);
+        feed(&mut rt, vec![chief(snapshot("c9"))]);
+        rt.frame(2.0);
+        assert!(calls(&rt, "message.branch_path").is_empty(), "the pane is closed: no messages read");
+        typed(&mut rt, "\\");
+        typed(&mut rt, "\\");
+        assert_eq!(streams(&rt), (vec!["session:chief-topics".to_string()], 0), "toggling the pane keeps the stream the lead needs");
     }
 
     #[test]
@@ -438,7 +535,7 @@ mod tests {
     fn streamed_text_repaints_at_most_thirty_times_a_second() {
         let mut rt = runtime(Some(Target::Question(41)));
         typed(&mut rt, "\\");
-        let reply = Line { id: "r9".into(), you: false, parts: vec![], quote: None, at: 0, pending: false };
+        let reply = Line { id: "r9".into(), you: false, parts: vec![(0, String::new())], quote: None, at: 0, pending: false };
         feed(&mut rt, vec![Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(reply) }]);
         rt.frame(0.1);
         let append = |offset: usize, text: &str| Update::Chief {
