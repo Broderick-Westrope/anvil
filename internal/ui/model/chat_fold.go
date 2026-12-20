@@ -70,15 +70,11 @@ func (m *Chat) ToggleAllFolds() (open, ok bool) {
 	if len(folds) == 0 {
 		return false, false
 	}
-	running, isRunning := chat.RunningTurn(m.items)
-	if !isRunning {
-		running = len(m.items)
-	}
-	open = !m.foldsOnScreenOpen(folds, running)
+	open = !m.foldsOnScreenOpen(folds)
 	for _, f := range folds {
 		m.fold.userOpen[f.Key] = open
 	}
-	if isRunning {
+	if running, isRunning := chat.RunningTurn(m.items); isRunning {
 		m.fold.userOpen[m.items[running].ID()] = open
 	}
 	clear(m.fold.autoExpanded)
@@ -86,21 +82,20 @@ func (m *Chat) ToggleAllFolds() (open, ok bool) {
 	return open, true
 }
 
-// foldsOnScreenOpen reports whether every turn with a row on screen, its
-// summary line or any item, is open; with none on screen, whether every
-// turn is. The running turn, m.items[running:], shows its rows until it
-// folds, so it counts as open.
-func (m *Chat) foldsOnScreenOpen(folds []chat.TurnFold, running int) bool {
+// foldsOnScreenOpen reports whether every folded turn with a row on
+// screen, its summary line or any item, is open; with none on screen,
+// whether every folded turn is, so repeated presses alternate.
+func (m *Chat) foldsOnScreenOpen(folds []chat.TurnFold) bool {
 	onScreen := m.itemsOnScreen()
-	seen, allOpen := false, true
-	for _, item := range m.items[running:] {
-		seen = seen || onScreen[item]
-	}
+	seen := false
+	allOpen := true
 	for _, f := range folds {
 		s := m.fold.summaries[f.Key]
-		shown := s != nil && onScreen[s]
+		_, shown := onScreen[s]
+		shown = shown && s != nil
 		for _, item := range m.items[f.Start:f.End] {
-			shown = shown || onScreen[item]
+			_, itemShown := onScreen[item]
+			shown = shown || itemShown
 		}
 		if s == nil || !s.Expanded() {
 			if shown {
@@ -114,22 +109,13 @@ func (m *Chat) foldsOnScreenOpen(folds []chat.TurnFold, running int) bool {
 }
 
 // itemsOnScreen is the set of list items with a row on screen.
-func (m *Chat) itemsOnScreen() map[list.Item]bool {
-	onScreen := map[list.Item]bool{}
+func (m *Chat) itemsOnScreen() map[list.Item]struct{} {
+	onScreen := map[list.Item]struct{}{}
 	start, end := m.list.VisibleItemIndices()
 	for i := start; i <= end; i++ {
-		onScreen[m.list.ItemAt(i)] = true
+		onScreen[m.list.ItemAt(i)] = struct{}{}
 	}
 	return onScreen
-}
-
-// chosenOpen reports whether the turn with key shows open: as the reader
-// set it, or else as turns start.
-func (m *Chat) chosenOpen(key string) bool {
-	if open, ok := m.fold.userOpen[key]; ok {
-		return open
-	}
-	return m.startOpen
 }
 
 // Refold recomputes the turns' folds after their items changed in place,
@@ -157,7 +143,7 @@ func (m *Chat) updateAutoExpanded(folds []chat.TurnFold, autoOpen bool) {
 		from, to := f.FoldedRange()
 		shown, newlyFolding := false, false
 		for _, item := range m.items[from:to] {
-			if onScreen[item] {
+			if _, ok := onScreen[item]; ok {
 				shown = true
 				newlyFolding = newlyFolding || !m.fold.folded[item]
 			}
@@ -213,7 +199,11 @@ func (m *Chat) layoutFolds(folds []chat.TurnFold) []list.Item {
 // silent wake shows only the line, which heads its items when open, so
 // they open below it.
 func (m *Chat) layoutTurn(visible []list.Item, f chat.TurnFold, s *chat.TurnSummaryItem) []list.Item {
-	expanded := m.chosenOpen(f.Key) || m.fold.autoExpanded[f.Key]
+	open, set := m.fold.userOpen[f.Key]
+	if !set {
+		open = m.startOpen
+	}
+	expanded := open || m.fold.autoExpanded[f.Key]
 	from, to := f.FoldedRange()
 	var footer chat.MessageItem
 	rest := f.ReplyEnd

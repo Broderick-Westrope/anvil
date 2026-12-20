@@ -61,7 +61,7 @@ type KeyMap struct {
 		Copy           key.Binding
 		ClearHighlight key.Binding
 		Expand         key.Binding
-		// ToggleAllFolds expands or folds every turn\'s actions.
+		// ToggleAllFolds expands or folds every turn's actions.
 		ToggleAllFolds key.Binding
 		FocusSidebar   key.Binding
 		FocusChat      key.Binding

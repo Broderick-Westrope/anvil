@@ -52,7 +52,7 @@ later follow `tui.expand_actions`.
 | --- | --- |
 | `j` / `k` (or arrows) | Next or previous item |
 | `space` or `enter` | Expand or collapse the item; on a turn's summary line, show or fold that turn's actions |
-| `A` | Expand every turn's actions, or fold them all when every turn on screen is already expanded. Does nothing until a turn has folded |
+| `A` | Expand every turn's actions, or fold them all when every turn on screen is already expanded. Shows a notice and changes nothing until a turn has folded |
 | `l` (`right`) | Drill in: a subagent's session, a tool's full detail, or a diagram at full size |
 | `h` (`left`) | Back out one level |
 | `c` or `y` | Copy the item (a diagram copies its source) |

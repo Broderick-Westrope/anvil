@@ -579,15 +579,16 @@ func TestChatToggleAllFoldsCountsATurnWhoseLineAloneIsOnScreen(t *testing.T) {
 	c.toggleTurn(c.fold.summaries["yu"])
 	c.list.SetScrollPosition(c.indexInList(c.fold.summaries["xu"]), 0)
 	onScreen := c.itemsOnScreen()
-	require.True(t, onScreen[c.fold.summaries["xu"]], "precondition: x's line is on screen")
-	require.False(t, onScreen[c.items[0]] || onScreen[c.items[3]], "precondition: x's other rows aren't")
+	require.Contains(t, onScreen, list.Item(c.fold.summaries["xu"]), "precondition: x's line is on screen")
+	require.NotContains(t, onScreen, list.Item(c.items[0]), "precondition: x's other rows aren't")
+	require.NotContains(t, onScreen, list.Item(c.items[3]))
 
 	open, _ := c.ToggleAllFolds()
 
 	require.True(t, open, "x is closed on screen, so A opens every turn")
 }
 
-func TestChatToggleAllFoldsCountsARunningTurnOnScreenAsOpen(t *testing.T) {
+func TestChatToggleAllFoldsAlternatesWhenOnlyARunningTurnIsOnScreen(t *testing.T) {
 	t.Parallel()
 
 	f := newFoldFixture()
@@ -601,8 +602,9 @@ func TestChatToggleAllFoldsCountsARunningTurnOnScreenAsOpen(t *testing.T) {
 	require.Greater(t, start, c.indexInList(c.fold.summaries["du"]), "precondition: only the running turn is on screen")
 
 	open, _ := c.ToggleAllFolds()
-
-	require.False(t, open, "the running turn's rows show and nothing on screen is closed, so A folds")
+	require.True(t, open, "no folded turn on screen and one is closed, so A opens them")
+	open, _ = c.ToggleAllFolds()
+	require.False(t, open, "and the next press folds them again")
 }
 
 func TestChatTurnsAfterToggleAllFoldsStartFromConfig(t *testing.T) {
