@@ -440,7 +440,7 @@ func TestChatToggleAllFoldsWithNothingFolded(t *testing.T) {
 	_, ok := c.ToggleAllFolds()
 
 	require.False(t, ok)
-	require.Empty(t, c.fold.userSet)
+	require.Empty(t, c.fold.userOpen)
 }
 
 func TestChatEnterTogglesOneTurnAfterToggleAllFolds(t *testing.T) {
@@ -537,7 +537,7 @@ func TestChatToggleAllFoldsLeavesALoneRunningTurnToConfig(t *testing.T) {
 
 	_, ok := c.ToggleAllFolds()
 	require.False(t, ok, "nothing has folded yet, so A says so and stores nothing")
-	require.Empty(t, c.fold.userSet)
+	require.Empty(t, c.fold.userOpen)
 }
 
 func TestChatTurnsAfterToggleAllFoldsStartFromConfig(t *testing.T) {
@@ -936,9 +936,9 @@ func TestChatReadsExpandActionsFromConfig(t *testing.T) {
 	t.Parallel()
 
 	com := common.DefaultCommon(&testWorkspace{cfg: &config.Config{Options: &config.Options{TUI: &config.TUIOptions{ExpandActions: true}}}})
-	require.True(t, NewChat(com).foldsOpen)
-	require.False(t, NewChat(common.DefaultCommon(&testWorkspace{cfg: &config.Config{}})).foldsOpen)
-	require.False(t, NewChat(common.DefaultCommon(nil)).foldsOpen)
+	require.True(t, NewChat(com).startOpen)
+	require.False(t, NewChat(common.DefaultCommon(&testWorkspace{cfg: &config.Config{}})).startOpen)
+	require.False(t, NewChat(common.DefaultCommon(nil)).startOpen)
 }
 
 func TestChatExpandActionsStartsTurnsOpenAndEnterClosesOne(t *testing.T) {
