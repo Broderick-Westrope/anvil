@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use rune::Tx;
@@ -19,38 +19,15 @@ pub const LEAD: &str = "lead:";
 /// A path link's destination: the expanded absolute path after it, not percent-encoded.
 pub const FILE: &str = "file://";
 
-/// Extensions that run something or install something when opened, which a link reveals in
-/// Finder instead of opening.
-const RUNS: &[&str] = &[
-    "app",
-    "command",
-    "tool",
-    "terminal",
-    "workflow",
-    "action",
-    "scpt",
-    "scptd",
-    "applescript",
-    "pkg",
-    "mpkg",
-    "mobileconfig",
-    "prefpane",
-    "webloc",
-    "inetloc",
-    "fileloc",
-    "jar",
-    "sh",
-    "bash",
-    "zsh",
-    "fish",
-    "py",
-    "rb",
-    "pl",
-    "kext",
-    "plugin",
-    "bundle",
-    "service",
-    "dmg",
+/// Extensions a link opens in their default app: documents, data, images, mockups and source
+/// files, whose apps show them rather than run, install or import them. Anything else is shown
+/// in Finder, since what "open" does there depends on whatever app claims the type.
+#[rustfmt::skip]
+const OPENS: &[&str] = &[
+    "md", "markdown", "mdx", "txt", "text", "rst", "adoc", "org", "pdf", "rtf",
+    "json", "jsonl", "yaml", "yml", "toml", "csv", "tsv", "log", "xml", "diff", "patch", "mmd", "mermaid",
+    "png", "jpg", "jpeg", "gif", "webp", "heic", "svg", "html", "htm",
+    "go", "rs", "ts", "tsx", "js", "jsx", "css", "sql", "proto", "swift", "c", "h", "cc", "cpp", "java", "kt",
 ];
 
 /// Places a path link never goes: system folders, whose paths in prose are commands and
@@ -114,15 +91,37 @@ pub fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
 
+/// The absolute path `path` names (absolute or `~/`), when a link may go there: not a system
+/// folder or network mount, and not a bare top-level folder like `/tmp` or `~/` itself.
 fn expand(path: &str, home: &Path) -> Option<PathBuf> {
+    let written_home = path.starts_with("~/");
     let path = match path.strip_prefix("~/") {
         Some(_) if home.as_os_str().is_empty() => return None,
         Some(rest) => home.join(rest),
         None if path.starts_with('/') => PathBuf::from(path),
         None => return None,
     };
+    let path = lexical(&path);
     let shown = path.to_string_lossy();
-    (!SKIPPED.iter().any(|skip| shown.starts_with(skip))).then_some(path)
+    let normal = |p: &Path| p.components().filter(|c| matches!(c, Component::Normal(_))).count();
+    let deep_enough = if written_home { normal(&path) > normal(home) } else { normal(&path) >= 2 };
+    (deep_enough && !SKIPPED.iter().any(|skip| shown.starts_with(skip))).then_some(path)
+}
+
+/// `path` with `.` and `..` resolved by name alone, so a skipped folder can't be reached
+/// through `..` without the filesystem being asked.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// The file `written` (absolute or `~/`) names, if it exists: the path itself, or the path
@@ -216,25 +215,14 @@ pub enum Opening {
     Reveal,
 }
 
-/// Whether opening `path` (already resolved past symlinks) could run it: a denylisted
-/// extension, or an executable with no extension, which LaunchServices runs in Terminal.
+/// How a link opens `path` (already resolved past symlinks): a folder without an extension
+/// (not a bundle) or a file whose extension is in `OPENS` opens; anything else is shown in
+/// Finder.
 pub fn how_to_open(path: &Path) -> Opening {
-    let Some(ext) = path.extension() else {
-        return if executable(path) { Opening::Reveal } else { Opening::Open };
-    };
-    if RUNS.contains(&ext.to_string_lossy().to_ascii_lowercase().as_str()) { Opening::Reveal } else { Opening::Open }
-}
-
-fn executable(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        false
+    match path.extension() {
+        None if path.is_dir() => Opening::Open,
+        Some(ext) if path.is_file() && OPENS.contains(&ext.to_string_lossy().to_ascii_lowercase().as_str()) => Opening::Open,
+        _ => Opening::Reveal,
     }
 }
 
@@ -373,6 +361,9 @@ mod tests {
         assert_eq!(at(&format!("{FILE}{}/gone.md", home.path().display())), Destination::Refused, "a file that isn't there");
         assert_eq!(at(&format!("{}:12", doc.display())), Destination::File(doc.clone()), "a line suffix");
         assert_eq!(at("/usr/bin/open"), Destination::Refused, "system folders never link");
+        assert_eq!(at("/Users/../usr/bin/open"), Destination::Refused, "nor through ..");
+        assert_eq!(at("/tmp"), Destination::Refused, "a bare top-level folder isn't a document");
+        assert_eq!(at("~/"), Destination::Refused);
         assert_eq!(at("javascript:alert(1)"), Destination::Refused);
         assert_eq!(at("mailto:a@b.c?body=x"), Destination::Refused, "a lead's text never drafts mail");
     }
@@ -422,9 +413,9 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn programs_and_bundles_are_revealed_not_opened() {
+    fn only_documents_and_folders_open_and_the_rest_is_revealed() {
         use std::os::unix::fs::PermissionsExt;
-        let home = home_with(&["run.sh", "notes.md", "tool"]);
+        let home = home_with(&["run.sh", "notes.md", "tool", "cert.p12", "x.code-workspace"]);
         let tool = home.path().join("tool");
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::create_dir_all(home.path().join("Thing.app")).unwrap();
@@ -436,6 +427,8 @@ mod tests {
         assert_eq!(how_to_open(&loose), Opening::Open, "a document with the exec bit still opens by its extension");
         assert_eq!(how_to_open(&home.path().join("run.sh")), Opening::Reveal);
         assert_eq!(how_to_open(&home.path().join("Thing.app")), Opening::Reveal);
+        assert_eq!(how_to_open(&home.path().join("cert.p12")), Opening::Reveal, "an unknown type is never opened");
+        assert_eq!(how_to_open(&home.path().join("x.code-workspace")), Opening::Reveal);
     }
 }
 

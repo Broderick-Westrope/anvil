@@ -335,8 +335,20 @@ fn read_docs(rest: &str, home: &std::path::Path) -> Vec<Doc> {
     out
 }
 
-fn words(text: &str) -> impl Iterator<Item = String> + '_ {
-    text.split([',', ';', ' ', '(', ')', '[', ']']).map(str::to_string)
+/// Path-shaped text that isn't there, one per item of a list: from a `/` or `~/` that starts a
+/// word to the item's end (a comma, semicolon or " and "), so a missing path keeps its spaces.
+fn words(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in text.split([',', ';']).flat_map(|item| item.split(" and ")) {
+        let start = item.char_indices().find(|&(at, c)| {
+            let begins = c == '/' || item[at..].starts_with("~/");
+            begins && item[..at].chars().next_back().is_none_or(|b| b.is_whitespace() || "([".contains(b))
+        });
+        if let Some((at, _)) = start {
+            out.push(item[at..].trim().trim_end_matches([')', ']']).to_string());
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -392,6 +404,13 @@ mod tests {
         let read = Reading::of(report, home.path());
         assert_eq!(read.docs, [Doc { written: "/nowhere/plan.md".into(), path: None }]);
         assert_eq!(read.report, report);
+    }
+
+    #[test]
+    fn a_missing_unquoted_path_keeps_its_spaces() {
+        let home = tempfile::tempdir().unwrap();
+        let read = Reading::of("Read: ~/Library/Application Support/wt/plan.md, the [mock](/gone/mock.html) and /gone/b.md.", home.path());
+        assert_eq!(written(&read), ["~/Library/Application Support/wt/plan.md", "/gone/mock.html", "/gone/b.md"]);
     }
 
     #[test]
