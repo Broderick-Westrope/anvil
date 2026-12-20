@@ -134,12 +134,12 @@ func TestAppendBackgroundJobsSection(t *testing.T) {
 	t.Run("running job appends section", func(t *testing.T) {
 		t.Parallel()
 		jobs := []shell.JobInfo{
-			{ID: "05A", Command: "kubectl port-forward svc/svc-core-ima 18080:8080", StartedAt: now.Add(-(2*time.Hour + 3*time.Minute))},
+			{ID: "05A", Command: "kubectl port-forward svc/tally-api 18080:8080", StartedAt: now.Add(-(2*time.Hour + 3*time.Minute))},
 			{ID: "05B", Command: "make", Done: true, StartedAt: now.Add(-time.Minute), CompletedAt: now},
 		}
 		want := "summary\n\n## Background jobs\n\n" +
 			"These background jobs are still running. Use job_output, job_kill, or job_list with their IDs.\n" +
-			"- 05A kubectl port-forward svc/svc-core-ima 18080:8080 (running 2h03m)"
+			"- 05A kubectl port-forward svc/tally-api 18080:8080 (running 2h03m)"
 		require.Equal(t, want, appendBackgroundJobsSection("summary", jobs, now))
 	})
 }

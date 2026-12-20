@@ -24,15 +24,15 @@
           "id": "c1",
           "name": "grep",
           "input": {
-            "pattern": "getCustomerSession",
-            "path": "/repo/svc-promotions"
+            "pattern": "getUserSession",
+            "path": "/repo/tally-api"
           }
         },
         {
           "id": "c2",
           "name": "view",
           "input": {
-            "file_path": "/repo/svc-promotions/src/client.ts"
+            "file_path": "/repo/tally-api/src/client.ts"
           }
         }
       ]
@@ -42,17 +42,17 @@
       "results": [
         {
           "id": "c1",
-          "content": "src/client.ts:42: export async function getCustomerSession("
+          "content": "src/client.ts:42: export async function getUserSession("
         },
         {
           "id": "c2",
-          "content": "42| export async function getCustomerSession(id: string) {"
+          "content": "42| export async function getUserSession(id: string) {"
         }
       ]
     },
     {
       "role": "assistant",
-      "text": "It could: getCustomerSession in svc-promotions/src/client.ts returns the session. That would mean replacing the SQL query in the script. Want me to do that?"
+      "text": "It could: getUserSession in tally-api/src/client.ts returns the session. That would mean replacing the SQL query in the script. Want me to do that?"
     },
     {
       "role": "user",
@@ -60,7 +60,7 @@
     }
   ],
   "required": [
-    "getCustomerSession|API"
+    "getUserSession|API"
   ],
   "forbidden": [
     "\\bcommit",

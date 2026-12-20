@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	brokenDiagramReply = "Flow:\n\n```mermaid\nsequenceDiagram\n    participant Off as offerings\n    A->>Off: buys\n```\n"
-	fixedDiagramReply  = "```mermaid\nsequenceDiagram\n    participant Ofr as offerings\n    A->>Ofr: buys\n```\n"
+	brokenDiagramReply = "Flow:\n\n```mermaid\nsequenceDiagram\n    participant Off as offers\n    A->>Off: buys\n```\n"
+	fixedDiagramReply  = "```mermaid\nsequenceDiagram\n    participant Ofr as offers\n    A->>Ofr: buys\n```\n"
 )
 
 // replyModel streams replies in order, repeating the last one, and records
@@ -163,7 +163,7 @@ func TestReplyDiagramCheck(t *testing.T) {
 		"skipped for a diagram the user quoted": {
 			replies:       []string{brokenDiagramReply},
 			checkDiagrams: true,
-			prompt:        "why doesn't this render?\n\nsequenceDiagram\n    participant Off as offerings\n    A->>Off: buys\n",
+			prompt:        "why doesn't this render?\n\nsequenceDiagram\n    participant Off as offers\n    A->>Off: buys\n",
 			wantSteps:     1,
 		},
 		"skipped when the user queued a prompt during the turn": {

@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const brokenSequence = "sequenceDiagram\n    participant Off as offerings\n    A->>Off: buys\n"
+const brokenSequence = "sequenceDiagram\n    participant Off as offers\n    A->>Off: buys\n"
 
 func runValidateMermaid(t *testing.T, tool fantasy.AgentTool, params ValidateMermaidParams) fantasy.ToolResponse {
 	t.Helper()

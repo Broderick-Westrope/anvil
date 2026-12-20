@@ -93,8 +93,8 @@ func TestFormatExpansionXML_RecordsLocation(t *testing.T) {
 func TestCollapseExpansionXML_WithLocation(t *testing.T) {
 	t.Parallel()
 
-	wrapped := FormatExpansionXML("/wtp-pruning eucalyptusvc", "/cmds/wtp-pruning/COMMAND.md", "body")
-	require.Equal(t, "/wtp-pruning eucalyptusvc", CollapseExpansionXML(wrapped))
+	wrapped := FormatExpansionXML("/wtp-pruning tally", "/cmds/wtp-pruning/COMMAND.md", "body")
+	require.Equal(t, "/wtp-pruning tally", CollapseExpansionXML(wrapped))
 }
 
 func TestParseWorkflowTurnXML(t *testing.T) {

@@ -252,7 +252,7 @@ func TestChatHighlightContent_URLCopiesWithoutEscapes(t *testing.T) {
 func TestChatDraw_BareURLLeavesTrailingPunctuationOut(t *testing.T) {
 	t.Parallel()
 
-	const pr = "https://github.com/eucalyptusvc/agent.engineer/pull/306"
+	const pr = "https://github.com/example/tally/pull/306"
 	const wiki = "https://en.wikipedia.org/wiki/Go_(language)"
 	tests := map[string]struct {
 		text string

@@ -13,9 +13,9 @@ func TestViewSkillCopyStates(t *testing.T) {
 	for _, tc := range []struct {
 		name, input, want string
 	}{
-		{"hook prepared", `{"skill_name":"euc-go","file_path":"/resolved/euc-go/SKILL.md"}`, "**Skill:** euc-go"},
-		{"invalid JSON", `{"skill_name":"euc-go"`, ""},
-		{"rejected pagination", `{"skill_name":"euc-go","limit":10,"offset":2}`, "**Skill:** euc-go"},
+		{"hook prepared", `{"skill_name":"tally-go","file_path":"/resolved/tally-go/SKILL.md"}`, "**Skill:** tally-go"},
+		{"invalid JSON", `{"skill_name":"tally-go"`, ""},
+		{"rejected pagination", `{"skill_name":"tally-go","limit":10,"offset":2}`, "**Skill:** tally-go"},
 		{"neither selector", `{}`, ""},
 		{"neither selector with pagination", `{"limit":10,"offset":2}`, ""},
 		{"path pagination", `{"file_path":"main.go","limit":10,"offset":2}`, "**File:** main.go\n**Limit:** 10\n**Offset:** 2"},

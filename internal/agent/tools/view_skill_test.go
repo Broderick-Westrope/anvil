@@ -81,8 +81,8 @@ func TestViewToolSelectorValidation(t *testing.T) {
 	t.Parallel()
 
 	workingDir := t.TempDir()
-	writeSkillFile(t, workingDir, "euc-go", "d", "body")
-	registry := []*skills.Skill{{Name: "euc-go", Description: "d", SkillFilePath: filepath.Join(workingDir, "euc-go", "SKILL.md")}}
+	writeSkillFile(t, workingDir, "tally-go", "d", "body")
+	registry := []*skills.Skill{{Name: "tally-go", Description: "d", SkillFilePath: filepath.Join(workingDir, "tally-go", "SKILL.md")}}
 
 	t.Run("no selector", func(t *testing.T) {
 		t.Parallel()
@@ -105,7 +105,7 @@ func TestViewToolSelectorValidation(t *testing.T) {
 	t.Run("both selectors with no baseline in context", func(t *testing.T) {
 		t.Parallel()
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
-		resp := runViewTool(t, sessionCtx(), tool, ViewParams{FilePath: "x", SkillName: "euc-go"})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{FilePath: "x", SkillName: "tally-go"})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "pass exactly one of file_path or skill_name")
 	})
@@ -113,7 +113,7 @@ func TestViewToolSelectorValidation(t *testing.T) {
 	t.Run("both selectors with prepared none baseline", func(t *testing.T) {
 		t.Parallel()
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
-		input := `{"file_path":"DO_NOT_READ","skill_name":"euc-go"}`
+		input := `{"file_path":"DO_NOT_READ","skill_name":"tally-go"}`
 		prepared, ctx, err := tool.(HookTargetResolver).PrepareHookInput(sessionCtx(), input)
 		require.NoError(t, err)
 		require.Equal(t, input, prepared)
@@ -130,7 +130,7 @@ func TestViewToolSelectorValidation(t *testing.T) {
 		t.Parallel()
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
 		ctx := WithSkillLoadBaseline(sessionCtx(), SkillLoadBaseline{Mode: skillLoadModePath})
-		resp := runViewTool(t, ctx, tool, ViewParams{SkillName: "euc-go"})
+		resp := runViewTool(t, ctx, tool, ViewParams{SkillName: "tally-go"})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, ErrPathToNameRewrite.Error())
 	})
@@ -139,7 +139,7 @@ func TestViewToolSelectorValidation(t *testing.T) {
 		t.Parallel()
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
 		ctx := WithSkillLoadBaseline(sessionCtx(), SkillLoadBaseline{Mode: skillLoadModeNone})
-		resp := runViewTool(t, ctx, tool, ViewParams{SkillName: "euc-go"})
+		resp := runViewTool(t, ctx, tool, ViewParams{SkillName: "tally-go"})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, ErrPathToNameRewrite.Error())
 	})
@@ -147,7 +147,7 @@ func TestViewToolSelectorValidation(t *testing.T) {
 	t.Run("offset rejected with skill_name", func(t *testing.T) {
 		t.Parallel()
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
-		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "euc-go", Offset: 3})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "tally-go", Offset: 3})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "offset and limit are not supported with skill_name")
 	})
@@ -155,7 +155,7 @@ func TestViewToolSelectorValidation(t *testing.T) {
 	t.Run("limit rejected with skill_name", func(t *testing.T) {
 		t.Parallel()
 		tool := newViewToolWithRegistryForTest(registry, workingDir)
-		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "euc-go", Limit: 10})
+		resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "tally-go", Limit: 10})
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "offset and limit are not supported with skill_name")
 	})
@@ -237,15 +237,15 @@ func TestViewToolSkillNameMiss(t *testing.T) {
 	t.Parallel()
 
 	workingDir := t.TempDir()
-	writeSkillFile(t, workingDir, "euc-go-old", "decoy", "body")
+	writeSkillFile(t, workingDir, "tally-go-old", "decoy", "body")
 	registry := []*skills.Skill{}
 
 	tool := newViewToolWithRegistryForTest(registry, workingDir)
-	resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "euc-go"})
+	resp := runViewTool(t, sessionCtx(), tool, ViewParams{SkillName: "tally-go"})
 
 	require.True(t, resp.IsError)
 	require.Contains(t, resp.Content, "registry snapshot")
-	require.NotContains(t, resp.Content, "euc-go-old")
+	require.NotContains(t, resp.Content, "tally-go-old")
 }
 
 func TestViewToolSkillNameInvalidSources(t *testing.T) {

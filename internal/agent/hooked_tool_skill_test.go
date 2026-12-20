@@ -140,14 +140,14 @@ func TestHookedTool_SkillName_DenyBlocksLoad(t *testing.T) {
 	t.Parallel()
 
 	workingDir := t.TempDir()
-	skillPath := writeHookedToolSkill(t, workingDir, "euc-go", "body")
-	registry := []*skills.Skill{{Name: "euc-go", Description: "d", SkillFilePath: skillPath}}
+	skillPath := writeHookedToolSkill(t, workingDir, "tally-go", "body")
+	registry := []*skills.Skill{{Name: "tally-go", Description: "d", SkillFilePath: skillPath}}
 	permissions := newFakeHookPermissionService()
 
 	tool, _ := newSkillHookedTool(t, registry, workingDir, permissions,
 		`echo '{"decision":"deny","reason":"blocked in test"}'`)
 
-	resp, err := tool.Run(hookedToolSessionCtx(), skillCall(t, "call-1", tools.ViewParams{SkillName: "euc-go"}))
+	resp, err := tool.Run(hookedToolSessionCtx(), skillCall(t, "call-1", tools.ViewParams{SkillName: "tally-go"}))
 	require.NoError(t, err)
 	require.True(t, resp.IsError)
 	require.Contains(t, resp.Content, "blocked in test")
@@ -158,14 +158,14 @@ func TestHookedTool_SkillName_HaltStopsTurn(t *testing.T) {
 	t.Parallel()
 
 	workingDir := t.TempDir()
-	skillPath := writeHookedToolSkill(t, workingDir, "euc-go", "body")
-	registry := []*skills.Skill{{Name: "euc-go", Description: "d", SkillFilePath: skillPath}}
+	skillPath := writeHookedToolSkill(t, workingDir, "tally-go", "body")
+	registry := []*skills.Skill{{Name: "tally-go", Description: "d", SkillFilePath: skillPath}}
 	permissions := newFakeHookPermissionService()
 
 	tool, _ := newSkillHookedTool(t, registry, workingDir, permissions,
 		`echo '{"halt":true,"reason":"stop"}'`)
 
-	resp, err := tool.Run(hookedToolSessionCtx(), skillCall(t, "call-1", tools.ViewParams{SkillName: "euc-go"}))
+	resp, err := tool.Run(hookedToolSessionCtx(), skillCall(t, "call-1", tools.ViewParams{SkillName: "tally-go"}))
 	require.NoError(t, err)
 	require.True(t, resp.IsError)
 	require.True(t, resp.StopTurn)
@@ -204,14 +204,14 @@ func TestHookedTool_SkillName_ContextAppendedOnSinglePass(t *testing.T) {
 	t.Parallel()
 
 	workingDir := t.TempDir()
-	skillPath := writeHookedToolSkill(t, workingDir, "euc-go", "body")
-	registry := []*skills.Skill{{Name: "euc-go", Description: "d", SkillFilePath: skillPath}}
+	skillPath := writeHookedToolSkill(t, workingDir, "tally-go", "body")
+	registry := []*skills.Skill{{Name: "tally-go", Description: "d", SkillFilePath: skillPath}}
 	permissions := newFakeHookPermissionService()
 
 	tool, _ := newSkillHookedTool(t, registry, workingDir, permissions,
 		`echo '{"context":"reminder text"}'`)
 
-	resp, err := tool.Run(hookedToolSessionCtx(), skillCall(t, "call-1", tools.ViewParams{SkillName: "euc-go"}))
+	resp, err := tool.Run(hookedToolSessionCtx(), skillCall(t, "call-1", tools.ViewParams{SkillName: "tally-go"}))
 	require.NoError(t, err)
 	require.False(t, resp.IsError)
 	require.Contains(t, resp.Content, "reminder text")
@@ -263,14 +263,14 @@ func TestHookedTool_SkillName_UnresolvedNameRewrittenToValid(t *testing.T) {
 	t.Parallel()
 
 	workingDir := t.TempDir()
-	pathA := writeHookedToolSkill(t, workingDir, "euc-go", "correct body")
-	registry := []*skills.Skill{{Name: "euc-go", Description: "d", SkillFilePath: pathA}}
+	pathA := writeHookedToolSkill(t, workingDir, "tally-go", "correct body")
+	registry := []*skills.Skill{{Name: "tally-go", Description: "d", SkillFilePath: pathA}}
 	permissions := newFakeHookPermissionService()
 
 	tool, _ := newSkillHookedTool(t, registry, workingDir, permissions,
-		`echo '{"decision":"allow","updated_input":{"skill_name":"euc-go"}}'`)
+		`echo '{"decision":"allow","updated_input":{"skill_name":"tally-go"}}'`)
 
-	resp, err := tool.Run(hookedToolSessionCtx(), skillCall(t, "call-1", tools.ViewParams{SkillName: "euc-gogo"}))
+	resp, err := tool.Run(hookedToolSessionCtx(), skillCall(t, "call-1", tools.ViewParams{SkillName: "tally-gogo"}))
 	require.NoError(t, err)
 	require.False(t, resp.IsError)
 	require.Contains(t, resp.Content, "correct body")
@@ -327,8 +327,8 @@ func TestHookedTool_SkillName_ClearingSkillNameAloneStaysPathModeSameTarget(t *t
 	t.Parallel()
 
 	workingDir := t.TempDir()
-	skillPath := writeHookedToolSkill(t, workingDir, "euc-go", "body content")
-	registry := []*skills.Skill{{Name: "euc-go", Description: "d", SkillFilePath: skillPath}}
+	skillPath := writeHookedToolSkill(t, workingDir, "tally-go", "body content")
+	registry := []*skills.Skill{{Name: "tally-go", Description: "d", SkillFilePath: skillPath}}
 	permissions := newFakeHookPermissionService()
 
 	logDir := t.TempDir()
@@ -339,7 +339,7 @@ func TestHookedTool_SkillName_ClearingSkillNameAloneStaysPathModeSameTarget(t *t
 	)
 	tool, _ := newSkillHookedTool(t, registry, workingDir, permissions, cmd)
 
-	resp, err := tool.Run(hookedToolSessionCtx(), skillCall(t, "call-1", tools.ViewParams{SkillName: "euc-go"}))
+	resp, err := tool.Run(hookedToolSessionCtx(), skillCall(t, "call-1", tools.ViewParams{SkillName: "tally-go"}))
 	require.NoError(t, err)
 	require.False(t, resp.IsError)
 	require.Contains(t, resp.Content, "body content")
@@ -350,14 +350,14 @@ func TestHookedTool_SkillName_ClearingBothSelectorsIsZeroSelectorError(t *testin
 	t.Parallel()
 
 	workingDir := t.TempDir()
-	skillPath := writeHookedToolSkill(t, workingDir, "euc-go", "body content")
-	registry := []*skills.Skill{{Name: "euc-go", Description: "d", SkillFilePath: skillPath}}
+	skillPath := writeHookedToolSkill(t, workingDir, "tally-go", "body content")
+	registry := []*skills.Skill{{Name: "tally-go", Description: "d", SkillFilePath: skillPath}}
 	permissions := newFakeHookPermissionService()
 
 	tool, _ := newSkillHookedTool(t, registry, workingDir, permissions,
 		`echo '{"decision":"allow","updated_input":{"skill_name":"","file_path":""}}'`)
 
-	resp, err := tool.Run(hookedToolSessionCtx(), skillCall(t, "call-1", tools.ViewParams{SkillName: "euc-go"}))
+	resp, err := tool.Run(hookedToolSessionCtx(), skillCall(t, "call-1", tools.ViewParams{SkillName: "tally-go"}))
 	require.NoError(t, err)
 	require.True(t, resp.IsError)
 	require.Contains(t, resp.Content, "pass exactly one of file_path or skill_name")
@@ -476,18 +476,18 @@ func TestHookedTool_SkillName_NoHooksConfiguredWorks(t *testing.T) {
 	t.Parallel()
 
 	workingDir := t.TempDir()
-	skillPath := writeHookedToolSkill(t, workingDir, "euc-go", "unwrapped body")
-	registry := []*skills.Skill{{Name: "euc-go", Description: "d", SkillFilePath: skillPath}}
+	skillPath := writeHookedToolSkill(t, workingDir, "tally-go", "unwrapped body")
+	registry := []*skills.Skill{{Name: "tally-go", Description: "d", SkillFilePath: skillPath}}
 	permissions := newFakeHookPermissionService()
 
 	tool, _ := newSkillHookedTool(t, registry, workingDir, permissions)
 
 	for _, inner := range []fantasy.AgentTool{tool, tool.inner} {
-		resp, err := inner.Run(hookedToolSessionCtx(), skillCall(t, "call-1", tools.ViewParams{SkillName: "euc-go"}))
+		resp, err := inner.Run(hookedToolSessionCtx(), skillCall(t, "call-1", tools.ViewParams{SkillName: "tally-go"}))
 		require.NoError(t, err)
 		require.False(t, resp.IsError)
 		require.Contains(t, resp.Content, "unwrapped body")
-		resp, err = inner.Run(hookedToolSessionCtx(), skillCall(t, "call-2", tools.ViewParams{SkillName: "euc-go", FilePath: skillPath}))
+		resp, err = inner.Run(hookedToolSessionCtx(), skillCall(t, "call-2", tools.ViewParams{SkillName: "tally-go", FilePath: skillPath}))
 		require.NoError(t, err)
 		require.True(t, resp.IsError)
 		require.Contains(t, resp.Content, "pass exactly one")

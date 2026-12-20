@@ -51,7 +51,7 @@ These are explicitly out of scope for all three phases:
 
 ## Success Criteria (whole plan)
 
-- [x] `view(skill_name="euc-go")` returns the complete skill body with no line truncation and no pagination notice, plus the canonical location in model-visible text.
+- [x] `view(skill_name="tally-go")` returns the complete skill body with no line truncation and no pagination notice, plus the canonical location in model-visible text.
 - [x] `view(file_path=...)` behaves exactly as before for code, images, builtin `anvil://` paths, oversized files, and long lines.
 - [x] Exactly one public selector is enforced, `offset`/`limit` are rejected in name mode, and the two-key payload is legal only for hook-prepared calls.
 - [x] A skill enabled globally but hidden from the calling agent's catalog loads by exact name; a globally disabled or unknown name returns a bounded error that mentions the registry snapshot and triggers no discovery.

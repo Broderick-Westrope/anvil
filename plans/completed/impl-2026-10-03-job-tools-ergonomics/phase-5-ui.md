@@ -96,7 +96,7 @@ read internal/shell/jobformat.go          # FormatRuntime, JobLabel (Phase 1)
    ```
 
    One line per running job, truncated to `width`:
-   `05A port-forward ima  2h03m  quiet 2h` where the label is
+   `05A port-forward api  2h03m  quiet 2h` where the label is
    `shell.JobLabel(info, 24)` and the last part is `quiet <age>` (or
    `no output` if it never printed; omit when output was under 60s ago).
    Render stale jobs with the warning style used elsewhere in the

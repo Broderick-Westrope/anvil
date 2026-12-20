@@ -104,7 +104,7 @@ depends on a later phase.
    reminder. Running jobs owned by S are listed:
    - in every background response (explicit start or auto-background):
      `Other running jobs in this session: 05A kubectl port-forward
-     svc/svc-core-ima 18080:8080 (2h03m); ...` (max 10, oldest first,
+     svc/tally-api 18080:8080 (2h03m); ...` (max 10, oldest first,
      with an omitted count). This arrives after the new job starts, so a
      duplicate costs at most one extra job, which the agent can kill
      immediately;
