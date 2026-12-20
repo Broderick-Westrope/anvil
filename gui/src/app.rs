@@ -2,7 +2,10 @@
 //! model (`setup` starts the threads, `poll` drains their channel on the UI thread and sends
 //! held calls whose time has come).
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -93,6 +96,9 @@ pub struct State {
     pub lost_draft: Option<(String, String)>,
     /// The last input time `poll` saw from Rune.
     pub last_input: Option<rune::time::Instant>,
+    /// How far each sheet was scrolled, by its scroll key, so reselecting one (or coming back
+    /// to home) finds it where it was. The sheet's scroll observer writes it during layout.
+    pub sheet_scroll: Rc<RefCell<BTreeMap<String, f32>>>,
     /// Steers sent to running leads, newest last.
     pub receipts: Vec<Receipt>,
     /// The chief pane is open (else the rail shows).
@@ -159,6 +165,7 @@ impl State {
             swallowed: false,
             lost_draft: None,
             last_input: None,
+            sheet_scroll: Rc::default(),
             receipts: Vec::new(),
             chief_open: false,
             chat: None,
@@ -263,6 +270,11 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
             tx.scroll_into_view(format!("row-{}", ui::target_key(target)));
         }
         s.revealed = s.selected.clone();
+        let key = ui::sheet_scroll_key(s.selected.as_ref());
+        let at = s.sheet_scroll.borrow().get(&key).copied().unwrap_or_default();
+        if at > 0.0 {
+            tx.scroll_to_instant(key, 0.0, at);
+        }
     }
     s.follow_selected();
     s.follow_chief();
@@ -1138,6 +1150,62 @@ mod tests {
                 assert_sheet_texts_land(&rt, next);
             }
         }
+    }
+
+    /// Every text of a home line stays inside its line.
+    fn assert_home_lines_hold_their_text(rt: &rune::Runtime<State>, when: &str) {
+        let elements = rt.elements();
+        let lines: Vec<(&str, [f32; 4], &str)> = elements
+            .iter()
+            .filter(|e| !e.exiting)
+            .filter_map(|e| {
+                e.key.as_deref().filter(|k| k.starts_with("home-lead-") && !k.contains('/')).map(|k| (k, e.rect, e.path.as_str()))
+            })
+            .collect();
+        for e in elements.iter().filter(|e| e.text.is_some() && !e.exiting) {
+            if let Some((key, line, _)) = lines.iter().find(|(_, _, path)| e.path.starts_with(path) && e.path.len() > path.len()) {
+                let [x, y, w, h] = e.rect;
+                assert!(
+                    y >= line[1] - 0.5 && y + h <= line[1] + line[3] + 0.5 && x >= line[0] - 0.5 && x + w <= line[0] + line[2] + 0.5,
+                    "{when}: {:?} at {:?} sits outside its line {key} at {line:?}",
+                    e.text,
+                    e.rect
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn switching_between_home_and_a_sheet_moves_no_text() {
+        let mut rt = runtime(None);
+        rt.frame(1.0);
+        for next in ["home-lead-muninn", "wordmark", "row-lead-lead-vera", "wordmark", "home-lead-hero", "row-question-41", "wordmark"] {
+            rt.click(next);
+            for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2, 0.4] {
+                rt.frame(dt);
+                assert_sheet_texts_land(&rt, next);
+                assert_home_lines_hold_their_text(&rt, next);
+                assert_rows_hold_their_text(&rt, next);
+            }
+        }
+        let closed = crate::api::Event {
+            kind: "lead.changed".into(),
+            key: "lead:lead-sse".into(),
+            data: json!({"session_id": "lead-sse", "chief_session_id": "chief-topics", "handle": "anvil-serve-sse",
+                "label": "serve: SSE event stream for the GUI", "display_state": "closed", "closed_by": "chief",
+                "closed_at": fixture::NOW, "last_activity_at": fixture::NOW, "unseen": true}),
+            ..Default::default()
+        };
+        let (updates, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        updates.send(Update::Stream("chief".into(), crate::wire::StreamMsg::Event(closed))).unwrap();
+        for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2, 0.4] {
+            rt.frame(dt);
+            assert_sheet_texts_land(&rt, "a new line at the top");
+            assert_home_lines_hold_their_text(&rt, "a new line at the top");
+            assert_rows_hold_their_text(&rt, "its row leaving the queue");
+        }
+        assert!(rt.find("home-lead-sse").is_some());
     }
 
     #[test]

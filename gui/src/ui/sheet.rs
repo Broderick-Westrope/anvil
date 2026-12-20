@@ -29,7 +29,21 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
             // A sheet's unkeyed contents would otherwise be matched by position to the last
             // sheet's and spring from their places; a new sheet lands whole, as the mock's does.
             let page = col().w_full().max_w(MEASURE + 2.0 * GUTTER).px(GUTTER).pt(40.0).pb(56.0).instant_changes().child(body);
-            pane.child(col().key("focus-scroll").w_full().grow(1.0).min_h(0.0).items_center().scroll(ScrollSpec::default()).child(page))
+            let key = super::sheet_scroll_key(s.selected.as_ref());
+            let (saved, at) = (s.sheet_scroll.clone(), key.clone());
+            pane.child(
+                col()
+                    .key(key)
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .items_center()
+                    .scroll(ScrollSpec::default())
+                    .on_scroll_offset(move |pos: rune::ScrollPos| {
+                        saved.borrow_mut().insert(at.clone(), pos.offset[1]);
+                    })
+                    .child(page),
+            )
         }
         None => pane.child(empty(s, p)),
     };

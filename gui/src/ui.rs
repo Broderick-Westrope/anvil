@@ -137,6 +137,15 @@ fn group_header(group: &Group, first: bool, p: &Palette) -> El {
         .on_press(inert)
 }
 
+/// The focus pane's scroll viewport for `selected`'s sheet, or home's: one per sheet, so each
+/// keeps its own place.
+pub fn sheet_scroll_key(selected: Option<&Target>) -> String {
+    match selected {
+        Some(target) => format!("focus-scroll-{}", target_key(target)),
+        None => "focus-scroll-home".to_string(),
+    }
+}
+
 /// The key of `target`'s queue row is `row-` and this.
 pub fn target_key(target: &Target) -> String {
     match target {

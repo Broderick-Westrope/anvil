@@ -466,3 +466,366 @@ mod tests {
         assert_eq!(window_start(now, Some(now - 60_000)), now - 60_000);
     }
 }
+
+/// The window driven headless: focus and blur through the same hook a real window calls, the
+/// clock stepped by frames, keys and clicks as input.
+#[cfg(test)]
+mod headless {
+    use std::sync::mpsc;
+
+    use rune::{App, Env, Key, KeyEvent, Mods};
+    use serde_json::json;
+
+    use super::*;
+    use crate::actions::Call;
+    use crate::app::spec;
+    use crate::fixture;
+    use crate::model::Update;
+
+    fn runtime(selected: Option<Target>) -> rune::Runtime<State> {
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.state.select(selected);
+        rt.frame(0.0);
+        rt
+    }
+
+    fn step(rt: &mut rune::Runtime<State>, dt: f64) {
+        rt.frame(dt);
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn typed(rt: &mut rune::Runtime<State>, keys: &str) {
+        rt.key(KeyEvent { key: Key::Text(keys.into()), mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn click(rt: &mut rune::Runtime<State>, key: &str) {
+        rt.click(key);
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn feed(rt: &mut rune::Runtime<State>, updates: Vec<Update>) {
+        let (tx, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        for update in updates {
+            tx.send(update).unwrap();
+        }
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn marks(rt: &rune::Runtime<State>) -> Vec<String> {
+        rt.state
+            .actions
+            .reads()
+            .iter()
+            .filter(|c| c.method == "lead.mark_viewed")
+            .map(|c| c.params["session_id"].as_str().unwrap_or_default().to_string())
+            .collect()
+    }
+
+    fn lists(rt: &rune::Runtime<State>) -> Vec<Call> {
+        rt.state.actions.reads().iter().filter(|c| c.method == "lead.list").cloned().collect()
+    }
+
+    fn away(rt: &mut rune::Runtime<State>, seconds: f64) {
+        rt.window_focus(false);
+        step(rt, seconds);
+        rt.window_focus(true);
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn texts(rt: &rune::Runtime<State>) -> Vec<String> {
+        rt.elements().into_iter().filter_map(|e| e.text).collect()
+    }
+
+    #[test]
+    fn esc_the_wordmark_and_empty_queue_space_go_home() {
+        let mut rt = runtime(Some(Target::Question(41)));
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, None, "esc with nothing open goes home");
+        assert!(rt.find("home").is_some());
+
+        rt.state.select(Some(Target::Lead("lead-vera".into())));
+        rt.frame(1.0 / 60.0);
+        click(&mut rt, "wordmark");
+        assert_eq!(rt.state.selected, None, "the wordmark goes home");
+
+        rt.state.select(Some(Target::Lead("lead-vera".into())));
+        rt.frame(1.0 / 60.0);
+        let (x, y) = rt.find("group-Needs you").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-vera".into())), "a group header isn't empty space");
+        let scroll = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("queue-scroll")).unwrap().rect;
+        let (x, y) = (scroll[0] + 100.0, scroll[1] + scroll[3] - 4.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, None, "empty queue space goes home");
+
+        rt.state.select(Some(Target::Lead("lead-vera".into())));
+        rt.state.request_changes();
+        rt.frame(1.0 / 60.0);
+        rt.state.dock.steer.focused = false;
+        let mut tx = rune::Tx::default();
+        rt.state.key(&KeyEvent { key: Key::Escape, mods: Mods::default() }, &mut tx);
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-vera".into())), "esc closes an open box first");
+        rt.state.key(&KeyEvent { key: Key::Escape, mods: Mods::default() }, &mut tx);
+        assert_eq!(rt.state.selected, None, "then goes home");
+    }
+
+    #[test]
+    fn a_lead_is_marked_viewed_after_a_second_while_present_never_unfocused_or_idle() {
+        let mut rt = runtime(Some(Target::Lead("lead-vera".into())));
+        step(&mut rt, 0.5);
+        assert!(marks(&rt).is_empty(), "not within the second");
+        step(&mut rt, 0.6);
+        assert_eq!(marks(&rt), ["lead-vera"]);
+        let call = rt.state.actions.reads().iter().find(|c| c.method == "lead.mark_viewed").cloned().unwrap();
+        assert_eq!(call.socket, "/tmp/anvil-fixture/chief.sock");
+        step(&mut rt, 30.0);
+        assert_eq!(marks(&rt), ["lead-vera"], "once per activity time");
+
+        let mut rt = runtime(Some(Target::Lead("lead-prune".into())));
+        rt.window_focus(false);
+        step(&mut rt, 5.0);
+        assert!(marks(&rt).is_empty(), "never while the window is in the background");
+        rt.state.go_home();
+        rt.window_focus(true);
+        step(&mut rt, IDLE + 1.0);
+        let at_home = marks(&rt).len();
+        rt.state.select(Some(Target::Lead("lead-prune".into())));
+        step(&mut rt, 5.0);
+        assert_eq!(marks(&rt).len(), at_home, "nor while nobody has touched it for ten minutes");
+        typed(&mut rt, "q");
+        step(&mut rt, 0.5);
+        assert_eq!(marks(&rt).len(), at_home, "input starts the second");
+        step(&mut rt, 1.0);
+        assert_eq!(marks(&rt).last().map(String::as_str), Some("lead-prune"));
+
+        let mut rt = runtime(Some(Target::Lead("lead-vera".into())));
+        rt.state.cost_open = true;
+        step(&mut rt, 3.0);
+        assert!(marks(&rt).is_empty(), "nothing counts while an overlay covers the sheet");
+        rt.state.cost_open = false;
+        rt.frame(1.0 / 60.0);
+        step(&mut rt, 0.9);
+        assert!(marks(&rt).is_empty(), "the second starts again once it closes");
+        step(&mut rt, 0.2);
+        assert_eq!(marks(&rt), ["lead-vera"]);
+    }
+
+    #[test]
+    fn a_question_on_screen_marks_its_lead_viewed_and_the_selected_row_keeps_its_dot_until_seen() {
+        let mut rt = runtime(None);
+        let triage = json!({"session_id": "lead-triage", "chief_session_id": "chief-topics", "handle": "triage-intake",
+            "display_state": "idle", "unseen": true, "last_activity_at": fixture::NOW});
+        let event = crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-triage".into(), data: triage, ..Default::default() };
+        feed(&mut rt, vec![Update::Stream("chief".into(), crate::wire::StreamMsg::Event(event))]);
+        assert!(rt.find("row-question-57/new").is_some(), "a question asked is its lead's activity");
+        click(&mut rt, "row-question-57");
+        assert!(rt.find("row-question-57/new").is_none(), "the selected row skips its dot while present");
+        rt.window_focus(false);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("row-question-57/new").is_some(), "and shows it while away");
+        rt.window_focus(true);
+        rt.frame(1.0 / 60.0);
+        step(&mut rt, 1.1);
+        assert_eq!(marks(&rt), ["lead-triage"]);
+    }
+
+    #[test]
+    fn coming_back_after_three_minutes_lands_on_home_and_swallows_the_focusing_click() {
+        let mut rt = runtime(Some(Target::Lead("lead-vera".into())));
+        away(&mut rt, 120.0);
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-vera".into())), "two minutes away isn't coming back");
+
+        let before = lists(&rt).len();
+        rt.window_focus(false);
+        step(&mut rt, 120.0);
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-vera".into())), "idle or away never drops while away");
+        step(&mut rt, 61.0);
+        rt.window_focus(true);
+        rt.frame(0.05);
+        assert_eq!(rt.state.selected, None, "coming back lands on home");
+        assert_eq!(lists(&rt).len(), before + 1, "and reads what closed meanwhile");
+        click(&mut rt, "row-lead-lead-docs");
+        assert_eq!(rt.state.selected, None, "the focusing click is swallowed");
+        click(&mut rt, "row-lead-lead-docs");
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-docs".into())), "the next click isn't");
+
+        away(&mut rt, AWAY);
+        assert_eq!(rt.state.selected, None);
+        step(&mut rt, 0.35);
+        click(&mut rt, "row-lead-lead-docs");
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-docs".into())), "a click after 300ms isn't swallowed");
+
+        away(&mut rt, AWAY);
+        typed(&mut rt, "j");
+        assert_eq!(rt.state.selected, Some(Target::Question(41)), "keys are never swallowed");
+
+        let mut rt = runtime(None);
+        away(&mut rt, AWAY);
+        click(&mut rt, "row-lead-lead-docs");
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-docs".into())), "nothing dropped, nothing swallowed");
+    }
+
+    #[test]
+    fn a_press_before_the_focus_that_drops_is_swallowed_too() {
+        let mut rt = runtime(Some(Target::Lead("lead-vera".into())));
+        rt.window_focus(false);
+        step(&mut rt, AWAY + 1.0);
+        let (x, y) = rt.find("row-lead-lead-docs").unwrap();
+        rt.pointer_down(x, y);
+        rt.window_focus(true);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, None);
+    }
+
+    #[test]
+    fn coming_back_keeps_a_draft_and_toasts_one_whose_lead_closed() {
+        let mut rt = runtime(Some(Target::Question(57)));
+        typed(&mut rt, "a");
+        typed(&mut rt, "Ten minutes.");
+        away(&mut rt, AWAY + 10.0);
+        assert_eq!(rt.state.selected, Some(Target::Question(57)), "an unsent draft keeps its sheet");
+        assert_eq!(rt.state.dock.answer.text, "Ten minutes.");
+
+        let mut rt = runtime(Some(Target::Question(41)));
+        typed(&mut rt, "e");
+        rt.window_focus(false);
+        step(&mut rt, AWAY);
+        rt.window_focus(true);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, Some(Target::Question(41)), "so does an open edit");
+
+        let mut rt = runtime(Some(Target::Lead("lead-decay".into())));
+        typed(&mut rt, "a");
+        typed(&mut rt, "Pin the toolchain and retry.");
+        rt.window_focus(false);
+        let closed = json!({"session_id": "lead-decay", "chief_session_id": "chief-topics", "handle": "eucoin-decay",
+            "display_state": "closed", "closed_by": "chief", "closed_at": fixture::NOW});
+        let event = crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-decay".into(), data: closed, ..Default::default() };
+        feed(&mut rt, vec![Update::Stream("chief".into(), crate::wire::StreamMsg::Event(event))]);
+        step(&mut rt, AWAY);
+        rt.window_focus(true);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, None, "a draft whose lead closed can't keep it");
+        assert_eq!(
+            rt.state.actions.notice().map(|t| t.text()).as_deref(),
+            Some("@eucoin-decay closed while you were away; your unsent draft went with it: Pin the toolchain and retry.")
+        );
+    }
+
+    #[test]
+    fn home_reads_the_chiefs_closed_leads_on_launch_each_minute_on_home_and_when_one_closes() {
+        let mut rt = runtime(None);
+        let reads = lists(&rt);
+        assert_eq!(reads.len(), 1, "read once the hosts settle");
+        assert_eq!(reads[0].socket, "/tmp/anvil-fixture/chief.sock");
+        let since = crate::chief::midnight(fixture::NOW) - DAY;
+        assert_eq!(reads[0].params, json!({"chief_session_id": "chief-topics", "include_closed": true, "closed_since": since}));
+        step(&mut rt, HOME_EVERY + 1.0);
+        assert_eq!(lists(&rt).len(), 2, "every minute while home shows");
+        click(&mut rt, "row-lead-lead-docs");
+        step(&mut rt, HOME_EVERY + 1.0);
+        assert_eq!(lists(&rt).len(), 2, "not while a sheet shows");
+        let closed = json!({"session_id": "lead-sse", "chief_session_id": "chief-topics", "handle": "anvil-serve-sse",
+            "label": "serve: SSE event stream for the GUI", "display_state": "closed", "closed_by": "chief",
+            "closed_at": fixture::NOW, "last_activity_at": fixture::NOW, "unseen": true});
+        let event = crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-sse".into(), data: closed, ..Default::default() };
+        feed(&mut rt, vec![Update::Stream("chief".into(), crate::wire::StreamMsg::Event(event))]);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(lists(&rt).len(), 3, "when a lead closes");
+        let order: Vec<String> = rt.state.home.lines().iter().map(|l| l.handle.clone()).collect();
+        assert_eq!(order, ["anvil-serve-sse", "muninn-sync", "dad-hero"], "new lines at the top");
+
+        away(&mut rt, AWAY);
+        let last = lists(&rt).pop().unwrap();
+        assert_eq!(last.params["closed_since"], json!(fixture::BACK_AT), "from the previous coming back after one");
+        feed(&mut rt, vec![Update::Home(Ok(vec![]))]);
+        assert!(rt.state.home.lines().is_empty());
+        assert!(texts(&rt).iter().any(|t| t == "Nothing new"));
+    }
+
+    #[test]
+    fn home_lines_count_as_seen_after_a_second_and_stay_until_the_next_coming_back() {
+        let mut rt = runtime(None);
+        assert!(texts(&rt).iter().any(|t| t == "Since you last looked"));
+        for want in ["@muninn-sync", "finished; the chief closed it", "Fix muninn sync dropping repos on slow fetches", "18m", "@dad-hero"]
+        {
+            assert!(texts(&rt).iter().any(|t| t == want), "missing {want}: {:?}", texts(&rt));
+        }
+        assert!(!texts(&rt).iter().any(|t| t == "@my-close" || t == "@old-close"), "only the chief's, and only what's new");
+        step(&mut rt, 1.1);
+        let mut seen = marks(&rt);
+        seen.sort();
+        assert_eq!(seen, ["lead-hero", "lead-muninn"]);
+        let viewed: Vec<Lead> = fixture::closed_leads()
+            .into_iter()
+            .map(|mut l| {
+                l.unseen = false;
+                l.closed_at = fixture::BACK_AT - 1;
+                l
+            })
+            .collect();
+        feed(&mut rt, vec![Update::Home(Ok(viewed.clone()))]);
+        assert_eq!(rt.state.home.lines().len(), 2, "seen this look, still listed");
+        away(&mut rt, AWAY);
+        feed(&mut rt, vec![Update::Home(Ok(viewed))]);
+        assert!(rt.state.home.lines().is_empty(), "gone after the next coming back");
+    }
+
+    #[test]
+    fn a_home_line_opens_its_leads_result_read_only() {
+        let mut rt = runtime(None);
+        click(&mut rt, "home-lead-muninn");
+        assert_eq!(rt.state.selected, Some(Target::Closed("lead-muninn".into())));
+        assert!(rt.find("focus-closed").is_some());
+        assert!(rt.find("dock").is_none(), "no dock actions on a closed lead");
+        for want in [
+            "Closed by the chief",
+            "Fix muninn sync dropping repos on slow fetches",
+            "Cost $2.01",
+            "#435 open",
+            "Everything in the brief is covered.",
+        ] {
+            assert!(texts(&rt).iter().any(|t| t == want), "missing {want}: {:?}", texts(&rt));
+        }
+        typed(&mut rt, "y");
+        typed(&mut rt, "x");
+        assert!(rt.state.actions.pending().is_empty(), "keys send nothing from it");
+        step(&mut rt, 1.1);
+        assert_eq!(marks(&rt), ["lead-muninn"]);
+        assert!(rt.state.home.look.contains("lead-muninn"));
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, None);
+    }
+
+    #[test]
+    fn each_sheet_keeps_its_scroll() {
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 420.0), Env::new(true, 2.0));
+        rt.state.select(Some(Target::Closed("lead-muninn".into())));
+        rt.frame(0.0);
+        rt.frame(0.1);
+        let key = "focus-scroll-closed-lead-muninn";
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_move(x, y);
+        rt.wheel(x, y, -200.0);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let scrolled = rt.scroll_offset_f64(key).unwrap().1;
+        assert!(scrolled > 50.0, "scrolled {scrolled}");
+        click(&mut rt, "wordmark");
+        rt.frame(0.1);
+        click(&mut rt, "home-lead-muninn");
+        rt.frame(0.1);
+        let back = rt.scroll_offset_f64(key).unwrap().1;
+        assert!((back - scrolled).abs() < 1.0, "back at {back}, left at {scrolled}");
+    }
+}
