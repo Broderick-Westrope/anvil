@@ -73,6 +73,9 @@ type leadsFeature struct {
 	prev   map[string]leadState
 	// viewing is the lead session on screen, or "".
 	viewing string
+	// blurred is set while the terminal reports the window unfocused, so
+	// a lead on screen isn't being looked at.
+	blurred bool
 
 	// scheduled is set while a load waits on its timer, loading while one
 	// runs, and dirty when a trigger came during either.
@@ -121,11 +124,19 @@ type (
 func (f *leadsFeature) chief() string { return f.ws.ChiefSessionID() }
 
 // Observe implements feature: it refreshes on what can change the leads,
-// and gives a steer's drill-in its lead's state.
+// and gives a steer's drill-in its lead's state. A lead on screen is
+// recorded viewed only while the window has focus, and on regaining it.
 func (f *leadsFeature) Observe(msg tea.Msg) tea.Cmd {
-	if drill, ok := msg.(util.ToolDrillInMsg); ok {
-		f.showSteerTarget(drill)
+	switch m := msg.(type) {
+	case util.ToolDrillInMsg:
+		f.showSteerTarget(m)
 		return nil
+	case tea.BlurMsg:
+		f.blurred = true
+		return nil
+	case tea.FocusMsg:
+		f.blurred = false
+		return f.markViewedIfUnseen()
 	}
 	switch msg.(type) {
 	case loadSessionMsg, pubsub.Event[agent.SubagentCallChanged], pubsub.Event[agent.LeadQuestionChanged],
@@ -147,7 +158,7 @@ func (f *leadsFeature) Observe(msg tea.Msg) tea.Cmd {
 			return nil
 		}
 		var viewed tea.Cmd
-		if msg.Payload.SessionID == f.viewing && msg.Payload.State != session.SubagentCallRunning {
+		if msg.Payload.SessionID == f.viewing && !f.blurred && msg.Payload.State != session.SubagentCallRunning {
 			viewed = f.markViewed(f.viewing)
 		}
 		return tea.Batch(viewed, f.trigger())
@@ -416,6 +427,17 @@ func (f *leadsFeature) markViewed(id string) tea.Cmd {
 	return func() tea.Msg {
 		return leadViewedMsg{err: f.ws.MarkLeadViewed(context.Background(), id)}
 	}
+}
+
+// markViewedIfUnseen records the lead on screen as viewed when it has
+// activity the user hasn't seen, as when the window regains focus.
+func (f *leadsFeature) markViewedIfUnseen() tea.Cmd {
+	for _, l := range f.leads {
+		if l.SessionID == f.viewing && l.Unseen() {
+			return f.markViewed(l.SessionID)
+		}
+	}
+	return nil
 }
 
 // DrillInChanged implements drillInFeature: opening and leaving a lead
