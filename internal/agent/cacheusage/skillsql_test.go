@@ -35,6 +35,12 @@ func skillQuery(t *testing.T, query string) string {
 		"), classified AS (" + readSkillFile(t, "classify.sql") + ") " + query
 }
 
+// insertSkillRows inserts session s1, whose turn rows exercise
+// first_call, tools_changed, a hit and history_shortened, plus summary,
+// title and small rows, a child session, session s3, whose miss has no
+// cache read price, session s4, on a 1-hour cache, and session s5, which
+// switches to one. Timestamps are recent so the queries' 7-day filter
+// keeps them.
 func insertSkillRows(t *testing.T, q *db.Queries) {
 	t.Helper()
 	base := time.Now().Add(-time.Hour).UnixMilli()
@@ -73,6 +79,9 @@ func insertSkillRows(t *testing.T, q *db.Queries) {
 		r.SessionID = "s3"
 		r.PriceCacheRead = 0
 	}
+	// Session s4 is a chief on a 1-hour cache: a 20-minute gap shouldn't
+	// have expired it, a 70-minute one should, and a read after a
+	// 10-minute gap is a re-write the hour saved.
 	hourFirst := turn("hour-first", 0, "tools-a", 2, 0, 5000)
 	hourInside := turn("hour-inside", 20*60_000, "tools-a", 4, 0, 5000)
 	hourAfter := turn("hour-after", 90*60_000, "tools-a", 6, 0, 5000)
@@ -82,6 +91,8 @@ func insertSkillRows(t *testing.T, q *db.Queries) {
 		r.CachePolicy = "anthropic_ephemeral_1h"
 		r.PriceCacheWrite = 6
 	}
+	// Session s5 switches to a 1-hour cache 10 minutes after a 5-minute
+	// write, which had expired by then.
 	switchFrom := turn("switch-5m", 0, "tools-a", 2, 0, 5000)
 	switchTo := turn("switch-1h", 10*60_000, "tools-a", 4, 0, 5000)
 	switchTo.CachePolicy = "anthropic_ephemeral_1h"
@@ -203,15 +214,21 @@ func TestSkillClassifySQL(t *testing.T) {
 		"unpriced-first": {"first_call", "first_call", "0"},
 		// An unknown read price leaves the excess cost unknown.
 		"unpriced-miss": {"tools_changed", "tools", "NULL"},
-		"hour-first":    {"first_call", "first_call", "0"},
-		"hour-inside":   {"unknown_after_restart", "", "28500"},
-		"hour-after":    {"likely_ttl_expired", "", "28500"},
-		"hour-hit":      {"", "", "0"},
-		"switch-5m":     {"first_call", "first_call", "0"},
-		"switch-1h":     {"likely_ttl_expired", "", "28500"},
+		// 1-hour misses cost the 1-hour write price (6) instead of a read.
+		"hour-first":  {"first_call", "first_call", "0"},
+		"hour-inside": {"unknown_after_restart", "", "28500"},
+		"hour-after":  {"likely_ttl_expired", "", "28500"},
+		"hour-hit":    {"", "", "0"},
+		"switch-5m":   {"first_call", "first_call", "0"},
+		"switch-1h":   {"likely_ttl_expired", "", "28500"},
 	}, got)
 }
 
+// TestSkillHourCacheQuery checks queries.md section 13 on session s4 and
+// the 1-hour row of s5: four writes of 5000 and one of 500 at 2.25 over
+// the 5-minute write price, one 5000-token read after a 10-minute gap
+// saved at the 5-minute write price minus the read price, and one expiry
+// after an hour (s5's switch expired at 5 minutes).
 func TestSkillHourCacheQuery(t *testing.T) {
 	t.Parallel()
 	q, conn := testDB(t)
