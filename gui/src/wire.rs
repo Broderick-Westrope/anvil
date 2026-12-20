@@ -472,9 +472,15 @@ mod tests {
                 let mut first = String::new();
                 reader.read_line(&mut first).unwrap();
                 let mut line = String::new();
+                let mut length = 0;
                 while reader.read_line(&mut line).unwrap() > 2 {
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
                     line.clear();
                 }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
                 tx.send(first.trim().to_string()).unwrap();
                 (&stream).write_all(response.as_bytes()).unwrap();
             }
