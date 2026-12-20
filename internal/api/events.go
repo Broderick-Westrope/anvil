@@ -448,10 +448,13 @@ type UpdateAvailable struct {
 }
 
 // UpdateReady is an installed binary newer than the running one: its
-// build and the shell jobs a restart onto it would kill.
+// build and the shell jobs a restart onto it would kill. RestartAt, in
+// Unix milliseconds, is the earliest the busy host restarts onto it by
+// itself once no shell runs; absent while the host is idle.
 type UpdateReady struct {
-	BuildID string `json:"build_id"`
-	Jobs    []Job  `json:"jobs"`
+	BuildID   string `json:"build_id"`
+	Jobs      []Job  `json:"jobs"`
+	RestartAt int64  `json:"restart_at,omitempty"`
 }
 
 // EventTurnStarted is the type of a TurnStarted event.

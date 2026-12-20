@@ -380,21 +380,30 @@ func TestAConnectionNoticeStaysUntilTheNextOne(t *testing.T) {
 
 func TestAnUpdateReadyStaysOnTheStatusLine(t *testing.T) {
 	t.Parallel()
+	later := time.Now().Add(time.Hour)
 	tests := map[string]struct {
 		ready *api.UpdateReady
 		want  string
 	}{
-		"no jobs": {
+		"idle": {
 			ready: &api.UpdateReady{BuildID: "new"},
-			want:  "Anvil update ready; /reload-instance restarts it",
+			want:  "Anvil update ready; restarting in a moment, /reload-instance restarts now",
+		},
+		"busy until later": {
+			ready: &api.UpdateReady{BuildID: "new", RestartAt: later.UnixMilli()},
+			want:  "Anvil update ready; restarting by itself at " + later.Local().Format("15:04") + ", /reload-instance restarts now",
+		},
+		"busy past its time": {
+			ready: &api.UpdateReady{BuildID: "new", RestartAt: time.Now().Add(-time.Minute).UnixMilli()},
+			want:  "Anvil update ready; restarting in a moment, /reload-instance restarts now",
 		},
 		"jobs": {
-			ready: &api.UpdateReady{BuildID: "new", Jobs: []api.Job{{ID: "J1", Command: "npm run dev"}, {ID: "J2", Command: "go test ./..."}}},
-			want:  "Anvil update ready; /reload-instance restarts it (kills 2 jobs: npm run dev, go test ./...)",
+			ready: &api.UpdateReady{BuildID: "new", RestartAt: later.UnixMilli(), Jobs: []api.Job{{ID: "J1", Command: "npm run dev"}, {ID: "J2", Command: "go test ./..."}}},
+			want:  "Anvil update ready; restarts by itself once 2 jobs finish (npm run dev, go test ./...), /reload-instance restarts now and kills them",
 		},
 		"one job": {
 			ready: &api.UpdateReady{BuildID: "new", Jobs: []api.Job{{ID: "J1", Command: "npm run dev"}}},
-			want:  "Anvil update ready; /reload-instance restarts it (kills 1 job: npm run dev)",
+			want:  "Anvil update ready; restarts by itself once 1 job finishes (npm run dev), /reload-instance restarts now and kills it",
 		},
 	}
 	for name, tc := range tests {
@@ -409,6 +418,15 @@ func TestAnUpdateReadyStaysOnTheStatusLine(t *testing.T) {
 	}
 }
 
+func TestAnUpdateDueNowIsRestartingInAMoment(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 20, 14, 0, 0, 0, time.UTC)
+
+	got := updateReadyNotice(&api.UpdateReady{BuildID: "new", RestartAt: now.UnixMilli()}, now)
+
+	require.Equal(t, "Anvil update ready; restarting in a moment, /reload-instance restarts now", got)
+}
+
 func TestAWithdrawnUpdateReadyLeavesTheStatusLine(t *testing.T) {
 	t.Parallel()
 	var got []tea.Msg
@@ -417,7 +435,7 @@ func TestAWithdrawnUpdateReadyLeavesTheStatusLine(t *testing.T) {
 
 	notices(remote.HostUpdateReady{})
 
-	shown := util.InfoMsg{Type: util.InfoTypeUpdate, Msg: "Anvil update ready; /reload-instance restarts it", TTL: connectionNoticeTTL}
+	shown := util.InfoMsg{Type: util.InfoTypeUpdate, Msg: "Anvil update ready; restarting in a moment, /reload-instance restarts now", TTL: connectionNoticeTTL}
 	require.Equal(t, []tea.Msg{shown, util.ClearStatusMsg{Of: shown}}, got)
 }
 

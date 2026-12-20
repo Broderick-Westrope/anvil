@@ -17,6 +17,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/hosts"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/restart"
+	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 )
@@ -56,6 +57,7 @@ func drainingHost(t *testing.T) (loop hostLoop, events *pendingEvents, execs *in
 		resume: a.ResumeAfterRestart,
 		ready:  make(chan restartTarget, 1),
 	}
+	t.Cleanup(shell.GetBackgroundShellManager().EndRestart)
 	l, err := srv.ListenHost(dataDir, apiserver.HostOptions{Key: "k1", Reload: r.start})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = l.StopServing() })

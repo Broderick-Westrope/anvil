@@ -328,7 +328,7 @@ func newBashTool(permissions permission.Service, workingDir, spillDir string, he
 				return fantasy.ToolResponse{}, fmt.Errorf("%s: %w", launch.startErr, err)
 			}
 
-			err = launch.wait(ctx, bgShell)
+			err = launch.waitToHandOver(ctx, bgManager, bgShell)
 			if err != nil {
 				// The incoming context was cancelled before the command moved
 				// to the background, so kill the shell and return the error.
@@ -414,6 +414,16 @@ type bashLaunch struct {
 	// handover renders the response for a command still running after
 	// wait, which is now the job jobID.
 	handover func(jobID string, elapsed time.Duration, stdout, stderr string) string
+}
+
+func (l bashLaunch) waitToHandOver(ctx context.Context, mgr *shell.BackgroundShellManager, bgShell *shell.BackgroundShell) error {
+	if err := l.wait(ctx, bgShell); err != nil {
+		return err
+	}
+	if l.origin == shell.OriginExplicit {
+		return nil
+	}
+	return mgr.WaitOutRestart(ctx, bgShell)
 }
 
 func newBashLaunch(params BashParams, spillDir string) bashLaunch {

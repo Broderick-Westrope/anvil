@@ -540,6 +540,7 @@ type BackgroundShellManager struct {
 
 	// shuttingDown refuses new publications; guarded by mu.
 	shuttingDown bool
+	restartHold  chan struct{}
 	// eventsClosed stops completion events from jobs that finish after
 	// shutdown began.
 	eventsClosed atomic.Bool
@@ -821,12 +822,17 @@ func (m *BackgroundShellManager) install(key string, bs *BackgroundShell, newID 
 	if m.shuttingDown && (!tracked || !bs.IsDone()) {
 		bs.setEndReason("", EndAnvilExit)
 	}
+	killForRestart := m.restartHold != nil && tracked && !bs.IsDone()
 	if persist != nil {
 		m.recMu.Lock()
 		m.unfinalized[persist] = bs
 		m.recMu.Unlock()
 	}
 	m.mu.Unlock()
+	if killForRestart {
+		bs.setEndReason("", EndRestart)
+		bs.cancel()
+	}
 
 	if tracked && m.sink.Load() != nil {
 		go func() {
@@ -1166,11 +1172,68 @@ func (m *BackgroundShellManager) KillAll(ctx context.Context) (exited, abandoned
 	return m.killAll(ctx, EndAnvilExit)
 }
 
-// KillForRestart is KillAll for a restart's drain: published jobs end
-// with reason restart, and, since events still flow, each job's session
-// hears that it ended.
+// KillForRestart kills the published jobs for a restart's drain: they
+// end with reason restart, and, since events still flow, each job's
+// session hears that it ended. Foreground shells keep running inside
+// their turn's step, and until EndRestart none of them becomes a job: a
+// shell published meanwhile is killed like the rest.
 func (m *BackgroundShellManager) KillForRestart(ctx context.Context) (exited, abandoned []string) {
-	return m.killAll(ctx, EndRestart)
+	m.CleanupCompleted()
+	m.mu.Lock()
+	if m.restartHold == nil {
+		m.restartHold = make(chan struct{})
+	}
+	var shells []*BackgroundShell
+	for key, bs := range m.shells.Seq2() {
+		if bs.isPublished() {
+			shells = append(shells, bs)
+			m.shells.Del(key)
+		}
+	}
+	for alias, id := range m.aliases {
+		if _, ok := m.shells.Get(id); !ok {
+			delete(m.aliases, alias)
+		}
+	}
+	m.mu.Unlock()
+	return m.kill(ctx, EndRestart, shells)
+}
+
+func (m *BackgroundShellManager) EndRestart() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.restartHold != nil {
+		close(m.restartHold)
+		m.restartHold = nil
+	}
+}
+
+func (m *BackgroundShellManager) WaitOutRestart(ctx context.Context, bs *BackgroundShell) error {
+	m.mu.Lock()
+	hold := m.restartHold
+	m.mu.Unlock()
+	if hold == nil {
+		return nil
+	}
+	select {
+	case <-bs.done:
+	case <-hold:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return nil
+}
+
+func (m *BackgroundShellManager) AnyRunning() bool {
+	m.mu.Lock()
+	shells := slices.Collect(m.shells.Seq())
+	m.mu.Unlock()
+	for _, bs := range shells {
+		if !bs.IsDone() {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *BackgroundShellManager) killAll(ctx context.Context, reason string) (exited, abandoned []string) {
@@ -1180,7 +1243,10 @@ func (m *BackgroundShellManager) killAll(ctx context.Context, reason string) (ex
 	m.shells.Reset(map[string]*BackgroundShell{})
 	clear(m.aliases)
 	m.mu.Unlock()
+	return m.kill(ctx, reason, shells)
+}
 
+func (m *BackgroundShellManager) kill(ctx context.Context, reason string, shells []*BackgroundShell) (exited, abandoned []string) {
 	var (
 		wg      sync.WaitGroup
 		resMu   sync.Mutex

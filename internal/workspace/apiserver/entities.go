@@ -261,18 +261,28 @@ func (s *Server) jobKill(_ context.Context, _ *callContext, p jobIDsParams) (emp
 }
 
 // SetUpdateReady publishes buildID as an installed binary waiting for the
-// host to restart onto it, or withdraws it when buildID is "".
-func (s *Server) SetUpdateReady(buildID string) {
-	s.updateReady.Store(&buildID)
+// host to restart onto it, and the earliest it restarts by itself (zero
+// when idle), or withdraws it when buildID is "".
+func (s *Server) SetUpdateReady(buildID string, restartAt time.Time) {
+	var ready *api.UpdateReady
+	if buildID != "" {
+		ready = &api.UpdateReady{BuildID: buildID}
+		if !restartAt.IsZero() {
+			ready.RestartAt = restartAt.UnixMilli()
+		}
+	}
+	s.updateReady.Store(ready)
 	s.derived.poke(0)
 }
 
 func (s *Server) updateReadyState() *api.UpdateReady {
-	id := s.updateReady.Load()
-	if id == nil || *id == "" {
+	held := s.updateReady.Load()
+	if held == nil {
 		return nil
 	}
-	return &api.UpdateReady{BuildID: *id, Jobs: apiconv.Jobs(s.ws.RunningJobs())}
+	ready := *held
+	ready.Jobs = apiconv.Jobs(s.ws.RunningJobs())
+	return &ready
 }
 
 // SetUpdateFailed publishes buildID as an installed binary the host

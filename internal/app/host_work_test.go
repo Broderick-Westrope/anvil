@@ -169,10 +169,10 @@ func TestAQuietHostIsNotBusyForARestart(t *testing.T) {
 	t.Parallel()
 	app, _ := quietHost(t)
 
-	require.False(t, app.busyForRestart(shell.NewBackgroundShellManager()))
+	require.False(t, app.BusyForRestart())
 }
 
-func TestEachKindOfWorkHoldsAnAutomaticRestart(t *testing.T) {
+func TestEachKindOfWorkMakesAHostBusyForARestart(t *testing.T) {
 	t.Parallel()
 	tests := map[string]func(t *testing.T, app *App, mgr *shell.BackgroundShellManager){
 		"a running turn": func(_ *testing.T, app *App, _ *shell.BackgroundShellManager) {
@@ -197,9 +197,6 @@ func TestEachKindOfWorkHoldsAnAutomaticRestart(t *testing.T) {
 				return ok
 			}, 5*time.Second, 5*time.Millisecond)
 		},
-		"a shell job nobody kept": func(t *testing.T, _ *App, mgr *shell.BackgroundShellManager) {
-			runningJob(t, mgr)
-		},
 	}
 	for name, setup := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -208,7 +205,7 @@ func TestEachKindOfWorkHoldsAnAutomaticRestart(t *testing.T) {
 			mgr := shell.NewBackgroundShellManager()
 			setup(t, app, mgr)
 
-			require.True(t, app.busyForRestart(mgr))
+			require.True(t, app.BusyForRestart())
 		})
 	}
 }

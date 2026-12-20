@@ -91,7 +91,7 @@ in the next host for its directory.
 | `anvil hosts` | List the running hosts: key, pid, state, build, whether busy, queued prompts, shell jobs, directory |
 | `anvil hosts ensure` | Print the endpoint JSON of the host for the current directory (or `--cwd`), the host running `--session <id>`, or the chief host (`--chief`), starting it when the caller has a terminal |
 | `anvil hosts stop <key\|dir>` | Stop a host as an idle one stops, listing the shell jobs it will kill and asking first. `--yes` skips the question |
-| `anvil hosts restart <key\|dir>` | Restart a host in place as `/reload-instance` does, after checking the new binary, listing the shell jobs it will kill and asking first. `--yes` skips the question. A host also restarts by itself for a new install once it's quiet |
+| `anvil hosts restart <key\|dir>` | Restart a host in place as `/reload-instance` does, after checking the new binary, listing the shell jobs it will kill and asking first. `--yes` skips the question. A host also restarts by itself for a new install: at once when idle, or 5 minutes after the install while turns run, waiting for running shell jobs |
 
 Stopping a host with windows still attached drains it, and the windows then
 start a fresh host for their directory.

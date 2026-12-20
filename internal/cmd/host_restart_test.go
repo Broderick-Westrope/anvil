@@ -444,7 +444,7 @@ func TestAQuietHostRestartsOntoABuildInstalledOverItsExecutable(t *testing.T) {
 	r := f.restart()
 
 	pollTwice(t, func(ctx context.Context, polls <-chan time.Time) {
-		w := hostUpdateWatch(exe, running, r, func() bool { return false }, func(string) {}, func(string, string) {}, func() time.Time { return time.Time{} })
+		w := hostUpdateWatch(exe, running, r, idleUpdateDeps())
 		w.Polls = polls
 		w.Run(ctx)
 	})
@@ -462,11 +462,13 @@ func TestAHostAlreadyRestartingOnlySaysTheUpdateIsReady(t *testing.T) {
 	var readies []string
 
 	pollTwice(t, func(ctx context.Context, polls <-chan time.Time) {
-		w := hostUpdateWatch(exe, running, r, func() bool { return false }, func(id string) {
+		deps := idleUpdateDeps()
+		deps.ready = func(id string, _ time.Time) {
 			mu.Lock()
 			defer mu.Unlock()
 			readies = append(readies, id)
-		}, func(string, string) {}, func() time.Time { return time.Time{} })
+		}
+		w := hostUpdateWatch(exe, running, r, deps)
 		w.Polls = polls
 		w.Run(ctx)
 	})
@@ -477,7 +479,17 @@ func TestAHostAlreadyRestartingOnlySaysTheUpdateIsReady(t *testing.T) {
 	require.Zero(t, f.preflights)
 }
 
-func TestAHostWithWorkOnlySaysTheUpdateIsReady(t *testing.T) {
+func idleUpdateDeps() hostUpdateDeps {
+	return hostUpdateDeps{
+		busy:      func() bool { return false },
+		shells:    func() bool { return false },
+		lastInput: func() time.Time { return time.Time{} },
+		ready:     func(string, time.Time) {},
+		failed:    func(string, string) {},
+	}
+}
+
+func TestAHostWithARunningShellOnlySaysTheUpdateIsReady(t *testing.T) {
 	t.Parallel()
 	exe, running := installedOver(t)
 	f := &fakeRestartHost{builds: []string{"b2"}}
@@ -485,7 +497,10 @@ func TestAHostWithWorkOnlySaysTheUpdateIsReady(t *testing.T) {
 	var readies int
 
 	pollTwice(t, func(ctx context.Context, polls <-chan time.Time) {
-		w := hostUpdateWatch(exe, running, r, func() bool { return true }, func(string) { readies++ }, func(string, string) {}, func() time.Time { return time.Time{} })
+		deps := idleUpdateDeps()
+		deps.shells = func() bool { return true }
+		deps.ready = func(string, time.Time) { readies++ }
+		w := hostUpdateWatch(exe, running, r, deps)
 		w.Polls = polls
 		w.Run(ctx)
 	})
@@ -546,4 +561,108 @@ func TestAHostRestartOntoABinaryThatNowResolvesElsewhereIsRefused(t *testing.T) 
 			require.False(t, f.drained)
 		})
 	}
+}
+
+func TestAWaitedRestartReturnsOnceTheExecIsUnderWay(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2"}}
+	r := f.restart()
+
+	require.NoError(t, r.startAndWait(t.Context()))
+
+	require.Equal(t, "/bin/anvil", waitReady(t, r))
+}
+
+func TestAWaitedRestartWhoseDrainFailsSaysTheDrainFailed(t *testing.T) {
+	t.Parallel()
+	carry := errors.New("carry prompts: disk full")
+	f := &fakeRestartHost{builds: []string{"b2"}, drainErr: carry}
+	r := f.restart()
+
+	err := r.startAndWait(t.Context())
+
+	require.ErrorIs(t, err, carry)
+	require.ErrorContains(t, err, "the restart's drain failed")
+	require.True(t, f.resumed)
+	require.True(t, r.idle())
+}
+
+func TestAWaitedRestartWhoseBinaryFailsAfterTheDrainSaysWhy(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2", "b3"}, failFrom: 2}
+	r := f.restart()
+
+	err := r.startAndWait(t.Context())
+
+	require.ErrorContains(t, err, "new binary failed its check")
+	require.True(t, f.resumed)
+}
+
+func TestAWaitedRestartStoppedMidDrainReturns(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2"}}
+	r := f.restart()
+	draining, release := blockDrain(r)
+	done := make(chan error, 1)
+	go func() { done <- r.startAndWait(t.Context()) }()
+	<-draining
+
+	r.stop()
+	release()
+
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waited restart never returned after a stop")
+	}
+}
+
+func TestAWaitedRestartGivesUpWhenItsContextEnds(t *testing.T) {
+	t.Parallel()
+	f := &fakeRestartHost{builds: []string{"b2"}}
+	r := f.restart()
+	draining, release := blockDrain(r)
+	t.Cleanup(release)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- r.startAndWait(ctx) }()
+	<-draining
+
+	cancel()
+
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waited restart never returned after its context ended")
+	}
+}
+
+func TestABusyHostWithNoShellRestartsOnceTheUpdateHasWaited(t *testing.T) {
+	t.Parallel()
+	exe, running := installedOver(t)
+	f := &fakeRestartHost{builds: []string{"b2"}, exe: exe}
+	r := f.restart()
+	deps := idleUpdateDeps()
+	deps.busy = func() bool { return true }
+	polls := make(chan time.Time)
+	checks := make(chan time.Time)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	w := hostUpdateWatch(exe, running, r, deps)
+	w.Polls = polls
+	w.Checks = checks
+	go func() {
+		w.Run(ctx)
+		close(done)
+	}()
+	start := time.Now()
+	polls <- start
+	polls <- start.Add(time.Minute)
+	checks <- start.Add(time.Minute + hosts.UpdateDelay)
+
+	require.Equal(t, exe, waitReady(t, r))
+	cancel()
+	<-done
 }

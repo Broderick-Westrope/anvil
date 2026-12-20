@@ -57,7 +57,7 @@ type Server struct {
 	prompts         *prompts
 	liveChanged     chan struct{}
 	onReload        func(ctx context.Context) error
-	updateReady     atomic.Pointer[string]
+	updateReady     atomic.Pointer[api.UpdateReady]
 	updateFailed    atomic.Pointer[api.UpdateFailed]
 	updateAvailable atomic.Pointer[func() (app.UpdateAvailableMsg, bool)]
 	lastInput       atomic.Int64

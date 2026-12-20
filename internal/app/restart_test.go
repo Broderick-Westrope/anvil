@@ -70,6 +70,9 @@ func TestDrainKillsShellJobsForTheRestartOnceAdmissionStops(t *testing.T) {
 	_, err = mgr.Publish(t.Context(), bs.ID(), shell.PublishOptions{SessionID: "sess", Origin: shell.OriginExplicit})
 	require.NoError(t, err)
 	require.Len(t, mgr.ListRunning(), 1, "the restart lists the job it will kill")
+	fg, err := mgr.Start(context.Background(), t.TempDir(), nil, "sleep 30", "")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = mgr.Kill(fg.ID()) })
 	coord := &drainRecorder{}
 	app := &App{AgentCoordinator: coord}
 
@@ -84,9 +87,13 @@ func TestDrainKillsShellJobsForTheRestartOnceAdmissionStops(t *testing.T) {
 		t.Fatal("the job's session never heard it ended")
 	}
 	require.Empty(t, mgr.ListRunning())
+	require.False(t, fg.IsDone(), "a foreground shell finishes inside its step")
 
-	require.NoError(t, app.ResumeAfterRestart(t.Context()))
+	require.NoError(t, app.resumeAfterRestart(t.Context(), mgr))
 	require.True(t, coord.resumed)
+	held, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	require.NoError(t, mgr.WaitOutRestart(held, fg), "resuming in place lets shells become jobs again")
 }
 
 func TestAnAppCarriesOnAsTheInstanceARestartPassedIt(t *testing.T) {

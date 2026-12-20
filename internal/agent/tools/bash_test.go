@@ -1085,3 +1085,48 @@ func TestTruncateOutputShortContentDoesNotSpill(t *testing.T) {
 
 	require.NoDirExists(t, shell.SpillDir(dataDir))
 }
+
+// Not parallel: a restart's drain holds the process-wide shell manager.
+func TestBashTool_ACommandRunningThroughARestartDrainIsNotMovedToTheBackground(t *testing.T) {
+	bgManager := shell.GetBackgroundShellManager()
+	bgManager.KillForRestart(t.Context())
+	t.Cleanup(bgManager.EndRestart)
+	tool := newBashToolForTest(t.TempDir())
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+
+	resp := runBashTool(t, ctx, tool, BashParams{
+		Description:         "outlasts its threshold",
+		Command:             "sleep 1.5 && echo done",
+		AutoBackgroundAfter: 1,
+	})
+
+	require.False(t, resp.IsError)
+	var meta BashResponseMetadata
+	require.NoError(t, json.Unmarshal([]byte(resp.Metadata), &meta))
+	require.False(t, meta.Background)
+	require.Empty(t, meta.ShellID)
+	require.Contains(t, meta.Output, "done")
+}
+
+// Not parallel: a restart's drain holds the process-wide shell manager.
+func TestBashTool_AnExplicitBackgroundCommandStartedInADrainEndsForTheRestart(t *testing.T) {
+	bgManager := shell.GetBackgroundShellManager()
+	bgManager.KillForRestart(t.Context())
+	t.Cleanup(bgManager.EndRestart)
+	tool := newBashToolForTest(t.TempDir())
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+
+	resp := runBashTool(t, ctx, tool, BashParams{
+		Description:     "a server",
+		Command:         "sleep 30",
+		RunInBackground: true,
+	})
+
+	var meta BashResponseMetadata
+	require.NoError(t, json.Unmarshal([]byte(resp.Metadata), &meta))
+	require.NotEmpty(t, meta.ShellID, "it doesn't hold the drain until its deadline")
+	require.Eventually(t, func() bool {
+		bs, ok := bgManager.Get(meta.ShellID)
+		return ok && bs.IsDone()
+	}, 5*time.Second, 10*time.Millisecond)
+}

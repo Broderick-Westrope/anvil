@@ -202,7 +202,7 @@ func hostNotices(send func(tea.Msg)) func(tea.Msg) {
 				send(util.ClearStatusMsg{Of: ready})
 				return
 			}
-			ready = util.InfoMsg{Type: util.InfoTypeUpdate, Msg: updateReadyNotice(m.Ready), TTL: connectionNoticeTTL}
+			ready = util.InfoMsg{Type: util.InfoTypeUpdate, Msg: updateReadyNotice(m.Ready, time.Now()), TTL: connectionNoticeTTL}
 			send(ready)
 		default:
 			send(msg)
@@ -210,18 +210,21 @@ func hostNotices(send func(tea.Msg)) func(tea.Msg) {
 	}
 }
 
-func updateReadyNotice(r *api.UpdateReady) string {
-	text := "Anvil update ready; /reload-instance restarts it"
+func updateReadyNotice(r *api.UpdateReady, now time.Time) string {
 	if len(r.Jobs) == 0 {
-		return text
+		if r.RestartAt == 0 || r.RestartAt <= now.UnixMilli() {
+			return "Anvil update ready; restarting in a moment, /reload-instance restarts now"
+		}
+		at := time.UnixMilli(r.RestartAt).Local().Format("15:04")
+		return "Anvil update ready; restarting by itself at " + at + ", /reload-instance restarts now"
 	}
 	var commands []string
 	for _, j := range r.Jobs {
 		commands = append(commands, j.Command)
 	}
-	noun := "jobs"
+	jobs, them := "jobs finish", "them"
 	if len(r.Jobs) == 1 {
-		noun = "job"
+		jobs, them = "job finishes", "it"
 	}
-	return fmt.Sprintf("%s (kills %d %s: %s)", text, len(r.Jobs), noun, strings.Join(commands, ", "))
+	return fmt.Sprintf("Anvil update ready; restarts by itself once %d %s (%s), /reload-instance restarts now and kills %s", len(r.Jobs), jobs, strings.Join(commands, ", "), them)
 }

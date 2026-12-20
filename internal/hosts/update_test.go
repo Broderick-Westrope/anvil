@@ -3,6 +3,7 @@ package hosts_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -28,10 +29,12 @@ type updateHost struct {
 	mu       sync.Mutex
 	hashes   []string
 	busy     []bool
+	blocked  []bool
 	input    time.Time
 	failWith error
 	restarts int
 	readies  []string
+	at       []time.Time
 	failures []string
 }
 
@@ -50,18 +53,8 @@ func (h *updateHost) watch() hosts.UpdateWatch {
 			}
 			return next, nil
 		},
-		Busy: func() bool {
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			if len(h.busy) == 0 {
-				return false
-			}
-			next := h.busy[0]
-			if len(h.busy) > 1 {
-				h.busy = h.busy[1:]
-			}
-			return next
-		},
+		Busy:      func() bool { return h.next(&h.busy) },
+		Blocked:   func() bool { return h.next(&h.blocked) },
 		LastInput: func() time.Time { return h.input },
 		Restart: func(context.Context) error {
 			h.mu.Lock()
@@ -69,10 +62,11 @@ func (h *updateHost) watch() hosts.UpdateWatch {
 			h.restarts++
 			return h.failWith
 		},
-		Ready: func(buildID string) {
+		Ready: func(buildID string, restartAt time.Time) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			h.readies = append(h.readies, buildID)
+			h.at = append(h.at, restartAt)
 		},
 		Failed: func(buildID, reason string) {
 			h.mu.Lock()
@@ -80,6 +74,19 @@ func (h *updateHost) watch() hosts.UpdateWatch {
 			h.failures = append(h.failures, buildID+": "+reason)
 		},
 	}
+}
+
+func (h *updateHost) next(answers *[]bool) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(*answers) == 0 {
+		return false
+	}
+	next := (*answers)[0]
+	if len(*answers) > 1 {
+		*answers = (*answers)[1:]
+	}
+	return next
 }
 
 func updating(t *testing.T, h *updateHost, ticks ...tick) {
@@ -280,4 +287,108 @@ func TestANewBuildClearsTheLastOnesFailure(t *testing.T) {
 	updating(t, h, poll(0), poll(time.Minute), poll(2*time.Minute), poll(3*time.Minute))
 
 	require.Equal(t, []string{"bad: new binary failed its check", ": "}, h.failures)
+}
+
+func TestABusyHostRestartsOnceTheUpdateHasWaitedItsDelay(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"new"}, busy: []bool{true}}
+	agreed := time.Minute
+
+	updating(t, h, poll(0), poll(agreed), check(agreed+hosts.UpdateDelay-time.Second), check(agreed+hosts.UpdateDelay))
+
+	require.Equal(t, 1, h.restarts)
+}
+
+func TestABusyHostSaysWhenItWillRestartByItself(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"new"}, busy: []bool{true}}
+
+	updating(t, h, poll(0), poll(time.Minute), check(time.Minute+5*time.Second))
+
+	require.Zero(t, h.restarts)
+	require.Equal(t, []string{"new"}, h.readies, "a held update is published once, not every check")
+	require.Equal(t, []time.Time{updateStart.Add(time.Minute + hosts.UpdateDelay)}, h.at)
+}
+
+func TestAnIdleHostHeldByInputSaysNoTime(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"new"}, input: updateStart.Add(time.Minute)}
+
+	updating(t, h, poll(0), poll(time.Minute))
+
+	require.Equal(t, []string{"new"}, h.readies)
+	require.Equal(t, []time.Time{{}}, h.at)
+}
+
+func TestARunningShellHoldsARestartPastTheDelay(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"new"}, busy: []bool{true}, blocked: []bool{true, true, false}}
+	agreed := time.Minute
+
+	updating(t, h, poll(0), poll(agreed), check(agreed+hosts.UpdateDelay+time.Minute))
+	require.Zero(t, h.restarts)
+	require.Equal(t, []time.Time{updateStart.Add(agreed + hosts.UpdateDelay)}, h.at, "a shell shows the time already passed")
+
+	h2 := &updateHost{hashes: []string{"new"}, busy: []bool{true}, blocked: []bool{true, true, false}}
+	updating(t, h2, poll(0), poll(agreed), check(agreed+hosts.UpdateDelay+time.Minute), check(agreed+hosts.UpdateDelay+time.Minute+5*time.Second))
+	require.Equal(t, 1, h2.restarts, "the host restarts once the shell ends")
+}
+
+func TestAShellHoldsAnIdleHostToo(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"new"}, blocked: []bool{true}}
+
+	updating(t, h, poll(0), poll(time.Minute), check(time.Minute+hosts.UpdateDelay))
+
+	require.Zero(t, h.restarts)
+	require.Equal(t, []time.Time{{}}, h.at, "an idle host restarts as soon as the shell ends, so it names no time")
+}
+
+func TestAHostStoppingMidRestartReportsNoFailure(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"new"}, failWith: fmt.Errorf("the host stopped during its restart: %w", context.Canceled)}
+
+	updating(t, h, poll(0), poll(time.Minute))
+
+	require.Equal(t, 1, h.restarts)
+	require.Empty(t, h.failures)
+}
+
+func TestRecentInputHoldsABusyHostPastTheDelay(t *testing.T) {
+	t.Parallel()
+	agreed := time.Minute
+	h := &updateHost{hashes: []string{"new"}, busy: []bool{true}, input: updateStart.Add(agreed + hosts.UpdateDelay - time.Second)}
+
+	updating(t, h, poll(0), poll(agreed), check(agreed+hosts.UpdateDelay))
+
+	require.Zero(t, h.restarts)
+}
+
+func TestAnotherInstallRestartsTheDelay(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"new", "new", "newer"}, busy: []bool{true}}
+
+	updating(t, h,
+		poll(0), poll(time.Minute), poll(2*time.Minute), poll(3*time.Minute),
+		check(time.Minute+hosts.UpdateDelay), check(3*time.Minute+hosts.UpdateDelay-time.Second))
+	require.Zero(t, h.restarts, "the delay counts from when polls agreed on the newer build")
+
+	h2 := &updateHost{hashes: []string{"new", "new", "newer"}, busy: []bool{true}}
+	updating(t, h2, poll(0), poll(time.Minute), poll(2*time.Minute), poll(3*time.Minute), check(3*time.Minute+hosts.UpdateDelay))
+	require.Equal(t, 1, h2.restarts)
+}
+
+func TestAFailedDrainIsNotTriedAgainUntilTheRetryWait(t *testing.T) {
+	t.Parallel()
+	h := &updateHost{hashes: []string{"new"}, failWith: errors.New("the restart's drain failed: save marker")}
+
+	updating(t, h, poll(0), poll(time.Minute), check(time.Minute+5*time.Second), poll(2*time.Minute), check(2*time.Minute+5*time.Second))
+
+	require.Equal(t, 1, h.restarts)
+	require.Equal(t, []string{"new: the restart's drain failed: save marker"}, h.failures)
+}
+
+func TestAnUpdateWaitsFiveMinutesForABusyHost(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, 5*time.Minute, hosts.UpdateDelay)
 }

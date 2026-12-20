@@ -14,7 +14,8 @@ const restartKillWait = 5 * time.Second
 
 // Drain readies the app for a restart: once the coordinator stops
 // admitting work it kills every shell job, each job's session hearing it
-// ended for the restart, then waits for turns to stop as
+// ended for the restart, and holds foreground shells from becoming jobs
+// until ResumeAfterRestart, then waits for turns to stop as
 // agent.Coordinator.Drain does.
 func (app *App) Drain(ctx context.Context, deadline time.Duration, opts agent.DrainOptions) error {
 	return app.drain(ctx, shell.GetBackgroundShellManager(), deadline, opts)
@@ -43,6 +44,11 @@ func (app *App) RepairSchema(ctx context.Context) error {
 }
 
 func (app *App) ResumeAfterRestart(ctx context.Context) error {
+	return app.resumeAfterRestart(ctx, shell.GetBackgroundShellManager())
+}
+
+func (app *App) resumeAfterRestart(ctx context.Context, mgr *shell.BackgroundShellManager) error {
+	mgr.EndRestart()
 	if app.AgentCoordinator == nil {
 		return nil
 	}
