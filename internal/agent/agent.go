@@ -727,7 +727,6 @@ type wakeRefusal struct{ reason session.WakeHeldReason }
 func (wakeRefusal) Error() string { return ErrWakeNotAllowed.Error() }
 func (wakeRefusal) Unwrap() error { return ErrWakeNotAllowed }
 
-
 func (a *sessionAgent) wakeAllowedLocked(sessionID string, plan wakePlan) bool {
 	if a.leadWakeBudget && a.admission.pausedLocked(sessionID) {
 		return false
