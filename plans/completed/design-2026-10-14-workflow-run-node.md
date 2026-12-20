@@ -223,7 +223,7 @@ new method.
 workflow tag colour, a different icon):
 
 ```
-▣ Workflow /build  "track HIP downloads"
+▣ Workflow /build  "add export button"
   review · pass 1/3 · running · 6m12s
 ```
 
@@ -243,7 +243,7 @@ A new drill-in level, beside the session, tool and thinking levels:
 `drillInEntry` gains a `runView` field.
 
 ```
-/build  "track HIP downloads"  ·  running 6m12s                p pause  x abort
+/build  "add export button"  ·  running 6m12s                  p pause  x abort
 
   ● build · approach 1/3
       ◆ /build approach 1                                     orchestrator
@@ -255,7 +255,7 @@ A new drill-in level, beside the session, tool and thinking levels:
   ● rebuild · approach 1 was judged wrong
   ● build · approach 2/3
       ◆ /build approach 2                                     orchestrator
-      ? Which repo owns the HIP button?  →  customer-frontend
+      ? Which repo owns the export button?  →  tally-app
   ● devils-advocate · approach 2, round 1/5
       ◇ devils-advocate  gpt-6                                ⟳ running
 ```

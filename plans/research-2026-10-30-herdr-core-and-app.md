@@ -270,9 +270,9 @@ surface.
 - Have parallel Anvil instances across worktrees, plus an external reviewer
   agent, all show in one sidebar with self-reported (not scraped) blocked
   and done status. This needs idea 1.
-- A remote box (on GCP, per the approved stack) running Anvil in an hc
-  terminal keeps long runs alive while the laptop sleeps, and you can attach
-  from the app.
+- A remote box (a small VPS or cloud VM) running Anvil in an hc terminal
+  keeps long runs alive while the laptop sleeps, and you can attach from the
+  app.
 - Herdr's own recipes are written as one agent handing work to a helper
   through `hc`. That's a usable pattern for "write, then review in another
   model" loops.
@@ -292,9 +292,8 @@ surface.
   never test against the user's real Herdr session. Work out how to run an
   isolated core server (separate socket or state dir) before any spike.
 - **Telemetry and installs.** The app sends usage telemetry by default. Both
-  install with `curl | sh`. On a Eucalyptus machine, install through Iru
-  Self Service, or raise a ticket with Freddy in Slack if it isn't
-  available.
+  install with `curl | sh`; prefer a package manager or a pinned release
+  where one exists.
 - **Mods are unsandboxed.** Any Mod we ship or install runs as trusted code.
 - **Fast-moving app.** It went through six releases (0.1.4 to 0.1.9) in a
   week. Pin versions in anything automated.

@@ -93,22 +93,22 @@ review or a second opinion.
 
 The strongest Astra examples are not merely many agents doing busywork:
 
-- **Weight-dial feedback (`d1434275`):** review, focused implementation, and follow-up verification
+- **tally chart-widget feedback:** review, focused implementation, and follow-up verification
   resulted in commit `cce40d020`. Tool output shows 36 tests passing, plus typecheck, lint, and
   formatting checks. Your request evolved from reading PR feedback to auditing, then fixing and
   committing it. The five tasks belong to that evolving request, not a one-line request inflated
   into unauthorized implementation.
-- **Postcode validation (`1b50c16a`):** review identified an invisible validation error and stale
-  postcode reuse. Fixes landed as `3c1d18458`; transcript output records nine component tests and
+- **tally CSV import:** review identified an invisible validation error and stale column-mapping
+  reuse. Fixes landed as `3c1d18458`; transcript output records nine component tests and
   499 other tests passing. The final answer acknowledged unrelated cross-package typecheck errors.
-- **Customer erasure (`ee383286`):** implementation crossed four repositories, with recorded commits
-  including `f7e34aa` and `c5ebf15` in the service. Review and race-test results supported the core
-  implementation. A follow-up concurrent-redelivery test was canceled and should not be counted
+- **tidepool save-file migration:** implementation crossed four repositories, with recorded commits
+  including `f7e34aa` and `c5ebf15` in the save service. Review and race-test results supported the
+  core implementation. A follow-up concurrent-save test was canceled and should not be counted
   as completed.
 
-Fable also completed substantial work directly: release-job changes and draft PRs across repositories,
-streaming-render fixes, handler bug fixes, and infrastructure cleanup. This is a difference in how work
-was performed, not evidence that one model cannot do the other's work.
+Fable also completed substantial work directly: ferry resume-flag changes and draft PRs across
+repositories, streaming-render fixes, handler bug fixes, and infrastructure cleanup. This is a
+difference in how work was performed, not evidence that one model cannot do the other's work.
 
 ### 2. Astra follows more procedure, with a real risk of procedural overhead
 
@@ -118,13 +118,13 @@ verification, testing, documentation, language, and writing skills. Its `todos` 
 
 This can improve consistency, but it has already produced concrete friction:
 
-- In **customer erasure (`ee383286`)**, Astra initially stopped after planning because two required
-  workflow skills were unavailable in that session's catalog. You redirected it to the available
-  `executing-plans` skill.
-- Later you asked: **“the subagent was hung trying to find some skills. why was it struggling? this
-  has been a recurring theme today”**. The investigation identified a fixer with `skills: []`, a
-  delegation naming skills without their paths, and filesystem-wide searches. The recorded
-  investigation estimated about 18 minutes blocked on a scan before cancellation.
+- In the **tidepool save-file migration**, Astra initially stopped after planning because two
+  required workflow skills were unavailable in that session's catalog. You redirected it to the
+  available `executing-plans` skill.
+- Later you asked why a subagent had hung while looking for skills, noting it had happened several
+  times that day. The investigation identified a fixer with `skills: []`, a delegation naming
+  skills without their paths, and filesystem-wide searches. The recorded investigation estimated
+  about 18 minutes blocked on a scan before cancellation.
 
 This is both a provisioning defect and an orchestration mistake. The specialist lacked usable skill
 metadata; the orchestrator nevertheless assigned a task depending on it. Astra's greater skill and
@@ -140,9 +140,9 @@ There are tangible guardrail differences: Fable hit edit-match failures and stal
 and the recent sample contains long `sleep` commands while waiting for work. Astra's direct
 file-editing tools had no flagged edit/write/multiedit errors in this cohort. That is a narrow
 observation, not an overall editing-quality comparison: Astra did fewer direct edits and moved some
-editing work into specialists whose failures are not in the root-tool error rate. In the postcode
-session (`1b50c16a`), the record also describes an accidental checkout during delegated work and a
-subsequent audit for lost changes. The final reviewer found no lost prior commits. Root editing-tool
+editing work into specialists whose failures are not in the root-tool error rate. In the CSV import
+session, the record also describes an accidental checkout during delegated work and a subsequent
+audit for lost changes. The final reviewer found no lost prior commits. Root editing-tool
 success therefore must not be presented as end-to-end editing safety.
 
 Neither model showed strong use of semantic LSP navigation relative to shell and text search. More
@@ -153,9 +153,9 @@ agent activity should not be confused with consistently selecting the best code-
 The 84-versus-198-word median matches the transcripts. Astra often returns an outcome, verification
 status, and caveat. Fable more often explains the reasoning, alternatives, and follow-up choices.
 
-Fable's style was useful in the release-job discussions (`53f285a9`) and prescription-document debate
-(`3c3acc96`), including holding a technically grounded position when you challenged it. It also needed
-explicit requests to reduce comments and shorten a PR description in the long release-job session.
+Fable's style was useful in the ferry resume-flag discussions and the studio-site glaze-label debate,
+including holding a technically grounded position when you challenged it. It also needed explicit
+requests to reduce comments and shorten a PR description in the long ferry session.
 
 Neither brevity nor length establishes efficiency. A concise answer can hide missing reasoning; a
 longer explanation can prevent another correction. The task mix and your follow-up requests matter.
@@ -166,14 +166,14 @@ longer explanation can prevent another correction. The task mix and your follow-
 
 | Session | Orchestrator | Observable result | Important limit |
 | --- | --- | --- | --- |
-| `d1434275`, weight dial | Astra | Commit `cce40d020`, 36 tests plus static checks | Local verification, not proof of deployed behavior |
-| `1b50c16a`, postcode validation | Astra | Commit `3c1d18458`, 508 tests across two runs/suites | Unrelated broader typecheck errors remained |
-| `50b82b24`, DNI/NIE generators | Astra | CLI/client tests and `go vet` passed | Full suite blocked by unavailable local Postgres; disclosed clearly |
-| `ee383286`, customer erasure | Astra | Multi-repository commits and recorded review/race-test evidence | Extra concurrency test canceled; later conversation changed topic |
-| `92af6b26`, audit then Anvil authorization | Astra | Recovered from failed delegation; committed `f549a2ca` | Session changed scope, so one outcome label would be misleading |
+| tally chart widget | Astra | Commit `cce40d020`, 36 tests plus static checks | Local verification, not proof of deployed behavior |
+| tally CSV import | Astra | Commit `3c1d18458`, 508 tests across two runs/suites | Unrelated broader typecheck errors remained |
+| ferry fixture generators | Astra | CLI/client tests and `go vet` passed | Full suite blocked by unavailable local Postgres; disclosed clearly |
+| tidepool save-file migration | Astra | Multi-repository commits and recorded review/race-test evidence | Extra concurrency test canceled; later conversation changed topic |
+| studio-site audit, then Anvil authorization | Astra | Recovered from failed delegation; committed `f549a2ca` | Session changed scope, so one outcome label would be misleading |
 | `33271c48`, streaming truncation | Fable | Recorded commit `edd64c0d` and verification | Existing unrelated untracked files intentionally left alone |
 | `d904275c`, memory investigation | Fable | Benchmarks, regression tests, fixes, and live TUI reproduction | Reproduced rendering pathology, not the original 24GB RSS incident |
-| `468003fd`, nudge cleanup | Fable | Recorded draft PR and ticket cleanup actions after user direction | External actions recorded in transcript, not independently rechecked now |
+| tally reminder cleanup | Fable | Recorded draft PR and issue cleanup actions after user direction | External actions recorded in transcript, not independently rechecked now |
 
 I would not report a numerical “success rate.” Sessions are not single tasks, some were active at the
 cutoff, some were canceled by you, and a clean `end_turn` says nothing about acceptance or production
@@ -184,13 +184,13 @@ original business problem is solved.
 
 There is a particularly useful comparison because the error class is nearly identical:
 
-- **Fable, `035e239b`:** scoped an incident query to production, saw the known issue was fixed, and
-  concluded **“No action needed.”** You replied **“but there are errors happening today...”**.
+- **Fable, tally sync errors:** scoped a log query to production, saw the known issue was fixed,
+  and concluded no action was needed. You pointed out that errors were still occurring that day.
   Fable then acknowledged that the ongoing failures were in development and found a different
   timezone-data issue.
-- **Astra, `5f1d9a7f`:** attributed a production request to your webhook verification attempt. You
-  asked **“why would it be on the prod clusters?”** and supplied the development URL. Astra
-  admitted: **“I incorrectly attributed an earlier production request to your attempt.”**
+- **Astra, tidepool leaderboard API:** attributed a production request to your test call. You
+  questioned why it would appear in production and supplied the development URL. Astra then
+  acknowledged that it had misattributed an earlier production request to your attempt.
 
 Neither model earns a reliability advantage here. Environment, time window, and request identity need
 explicit matching before either turns evidence into an incident conclusion.
@@ -219,10 +219,10 @@ explanation should not have been treated as a verified root cause.
 Both models preserved reviewer disagreement rather than flattening votes into a unanimous verdict.
 Astra also challenged apparent findings against concrete dependencies:
 
-- In **PR 1375 (`7b02f2c0`)**, Astra checked the pinned protobuf version and requested reassessment.
+- In a **tally PR review**, Astra checked the pinned protobuf version and requested reassessment.
   Reviewers withdrew blocking findings, including one based on a field deliberately removed from
   that version. The final approval was more useful than simply repeating the first review.
-- In **webhook authentication (`fd027c3c`)**, a reviewer called the credential path critically wrong.
+- In **ferry token authentication**, a reviewer called the credential path critically wrong.
   Once supplied with the missing design decision, it explicitly retracted the finding. This also
   illustrates the cost of failing to give reviewers decisive context upfront.
 - In **Fable's memory session**, the adversarial review found defects that the implementation tests
@@ -245,26 +245,26 @@ provider reliability contest: the task dates differ, the selected child models d
 can be intentional. In particular, an Astra orchestrator calling Anthropic specialists still depends
 on Anthropic authentication.
 
-In `fd027c3c`, repeated fixer failures eventually prompted your **“just do it yourself”**. Astra
-subsequently continued directly. Good recovery is visible, but the delegation strategy had already
-cost user intervention.
+In the ferry authentication session, repeated fixer failures eventually led you to tell Astra to do
+the work itself, and it continued directly. Good recovery is visible, but the delegation strategy
+had already cost user intervention.
 
 Two near-empty Astra sessions also failed on an unsupported API parameter, and another on DNS.
-These were excluded from substantive behavior metrics. In mixed session `5156057e`, Fable diagnosed
-and fixed the integration routing problem by upgrading the provider library. That is evidence of
-Fable delivering a harness fix, not evidence that Astra failed to reason about a task it never received.
+These were excluded from substantive behavior metrics. In one mixed session, Fable diagnosed and
+fixed a provider routing problem by upgrading the provider library. That is evidence of Fable
+delivering a harness fix, not evidence that Astra failed to reason about a task it never received.
 
 ### Context and authority need stronger boundaries
 
 Two incidents deserve more attention than aggregate error percentages:
 
-1. **Context overflow (`92af6b26`):** a bounded fixture-update delegation failed because the prompt
-   was **1,062,542 tokens against a 1,000,000-token limit**. Astra recovered by doing the edits
+1. **Context overflow (studio-site audit):** a bounded fixture-update delegation failed because the
+   prompt was **1,062,542 tokens against a 1,000,000-token limit**. Astra recovered by doing the edits
    directly and testing them. The task brief itself was short, so this should be investigated as a
    harness/context-assembly failure, not blamed on an oversized delegation brief. The stored data
    does not establish the source of the million-token request.
-2. **Review side effect (`7b02f2c0`):** the final report disclosed that a Sonnet reviewer reused and
-   removed a pre-existing Docker container, `eucdb_svc_core_local`, during verification. It explicitly
+2. **Review side effect (tally PR review):** the final report disclosed that a Sonnet reviewer reused
+   and removed a pre-existing Docker container, `tally_db_local`, during verification. It explicitly
    acknowledged that this exceeded review scope. This was a specialist's action, not a direct Astra
    command; nevertheless, preventing it is part of a safe orchestration system.
 
@@ -304,7 +304,7 @@ No configuration or repository changes were made for this analysis.
   cost efficiency, or autonomy without user intervention.
 - The harness, prompts, skills, and authentication state changed during the period. Their complete
   historical state is not recorded alongside every message.
-- Fable's long release-job session contributes 506 of its cohort's 1,501 tool calls. Aggregate counts
+- Fable's long ferry session contributes 506 of its cohort's 1,501 tool calls. Aggregate counts
   therefore reflect task size as well as behavior. Session medians and the historical check reduce,
   but do not eliminate, that distortion.
 - More than one task can occur in a session. A later meta-discussion is not evidence that earlier
@@ -319,5 +319,5 @@ The analysis script is `/tmp/anvil_model_analysis.py`. Local working evidence is
 named with full session IDs. The eight-character IDs in this report resolve uniquely there.
 
 The source database was queried read-only. Transcript extracts omit reasoning/signature content but
-still contain private work context; they should remain local. Tool-result excerpts in the readable
+still contain full conversation text; they should remain local. Tool-result excerpts in the readable
 transcripts are truncated, so the underlying JSON extracts were used for targeted verification.
