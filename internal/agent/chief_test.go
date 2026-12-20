@@ -102,7 +102,7 @@ func TestRebuildsKeepTheChiefsDepth(t *testing.T) {
 			resp := runTaskTool(t, taskToolOf(t, chief), parent.ID, TaskParams{Prompt: "p", SubagentType: config.AgentLead, Description: "d"})
 
 			require.True(t, strings.HasSuffix(withoutSubagentID(resp.Content), "ran at depth 3"), resp.Content)
-			require.NotContains(t, toolNames(chief), tools.BashToolName, "the chief's tool set")
+			require.True(t, hasQuickShell(chief.(*sessionAgent).tools.Copy()), "the chief keeps its quick shell")
 		})
 	}
 }
@@ -325,10 +325,21 @@ func toolNames(agent SessionAgent) []string {
 	return names
 }
 
+// hasQuickShell reports whether built has the chief's bash, which offers
+// no background options.
+func hasQuickShell(built []fantasy.AgentTool) bool {
+	i := slices.IndexFunc(built, func(tool fantasy.AgentTool) bool { return tool.Info().Name == tools.BashToolName })
+	if i < 0 {
+		return false
+	}
+	_, background := built[i].Info().Parameters["run_in_background"]
+	return !background
+}
+
 func TestTheChiefCantDoTheWorkItself(t *testing.T) {
 	t.Parallel()
-	removed := []string{tools.BashToolName, tools.EditToolName, tools.MultiEditToolName, tools.WriteToolName, tools.DownloadToolName, tools.RenameToolName}
-	kept := []string{TaskToolName, tools.ViewToolName, tools.GrepToolName, tools.TodosToolName, tools.JobOutputToolName, tools.JobKillToolName, tools.JobListToolName}
+	removed := []string{tools.EditToolName, tools.MultiEditToolName, tools.WriteToolName, tools.DownloadToolName, tools.RenameToolName}
+	kept := []string{TaskToolName, tools.BashToolName, tools.ViewToolName, tools.GrepToolName, tools.TodosToolName, tools.JobOutputToolName, tools.JobKillToolName, tools.JobListToolName}
 	tests := map[string]struct {
 		chief       bool
 		agent       string
@@ -364,6 +375,7 @@ func TestTheChiefCantDoTheWorkItself(t *testing.T) {
 			for _, name := range kept {
 				require.Contains(t, names, name)
 			}
+			require.Equal(t, tt.wantRemoved, hasQuickShell(built), "the chief's bash is the quick shell")
 		})
 	}
 }
