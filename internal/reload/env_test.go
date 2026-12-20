@@ -105,3 +105,8 @@ func TestCaptureStartupWithoutARestartPassesNothing(t *testing.T) {
 
 	require.Equal(t, Passed{}, StartupPassed())
 }
+
+func TestPassEnvLeavesOutWhatWasntChosen(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, []string{EnvInstanceID + "=feedbeef"}, PassEnv(Passed{InstanceID: "feedbeef", Models: map[config.SelectedModelType]config.SelectedModel{}}))
+}
