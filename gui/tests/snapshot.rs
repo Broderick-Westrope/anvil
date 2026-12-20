@@ -35,6 +35,9 @@ fn every_scene_renders_a_full_window() {
         "permission-followup",
         "answer-held",
         "cost",
+        "chief",
+        "chief-discuss",
+        "handled",
         "empty",
     ] {
         let png = std::fs::read(snap(scene)).unwrap();

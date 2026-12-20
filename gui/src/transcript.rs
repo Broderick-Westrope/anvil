@@ -204,10 +204,9 @@ impl Transcript {
         Transcript { lead: lead.to_string(), chief: chief.to_string(), ..Transcript::default() }
     }
 
-    /// The scopes its event stream follows: the lead's session, and its chief's for the lead's
-    /// own call.
-    pub fn scopes(&self) -> String {
-        format!("session:{},session:{}", self.lead, self.chief)
+    /// The scope its event stream follows; the lead's own call comes from the chief's stream.
+    pub fn scope(&self) -> String {
+        format!("session:{}", self.lead)
     }
 
     /// Takes `message.list`'s messages in their order, keeping any the stream brought that the
@@ -542,6 +541,6 @@ mod tests {
         assert!(t.apply(copy(10)).lead_call.is_some());
         assert!(t.apply(copy(5)).lead_call.is_none());
         assert_eq!(t.lead_call.as_ref().unwrap().updated_at, 10);
-        assert_eq!(t.scopes(), "session:l,session:c");
+        assert_eq!(t.scope(), "session:l");
     }
 }

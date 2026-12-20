@@ -31,6 +31,10 @@ pub struct Palette {
     pub merged: Color,
     /// The mock's `--hover`: a faint ink wash.
     pub hover: Color,
+    /// The mock's `--field`: the composer's ground.
+    pub field: Color,
+    /// The mock's `--band`: the tint behind Brodie's messages in the chief pane.
+    pub band: Color,
 }
 
 pub fn palette() -> Palette {
@@ -48,6 +52,8 @@ pub fn palette() -> Palette {
         bad: rgb(0xe58b80),
         merged: rgb(0xa99ad8),
         hover: rgb(0xece9e1).alpha(0.055),
+        field: rgb(0x1c2024),
+        band: rgb(0xece9e1).alpha(0.08),
     }
 }
 
@@ -59,6 +65,17 @@ pub fn queue_width(width: f32) -> f32 {
         288.0
     } else {
         316.0
+    }
+}
+
+/// The chief pane's width for a window `width` wide, as the mock's breakpoints set it.
+pub fn chief_width(width: f32) -> f32 {
+    if width >= 1800.0 {
+        420.0
+    } else if width < 1360.0 {
+        340.0
+    } else {
+        380.0
     }
 }
 
@@ -152,6 +169,10 @@ stroke_icon!(
     r#"<circle cx="4" cy="3.5" r="1.75"/><circle cx="4" cy="12.5" r="1.75"/><circle cx="12" cy="5.5" r="1.75"/><path d="M4 5.25v5.5M12 7.25C12 10.5 4 8.8 4 10.75"/>"#
 );
 stroke_icon!(SEND, "anvil-send", r#"<path d="M8 13V3.5M4 7l4-4 4 4"/>"#);
+stroke_icon!(ARROW, "anvil-arrow", r#"<path d="M3 8h10M9 4l4 4-4 4"/>"#);
+stroke_icon!(X, "anvil-x", r#"<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>"#);
+stroke_icon!(RIGHT, "anvil-right", r#"<path d="M6 4l4 4-4 4"/>"#);
+stroke_icon!(DOWN, "anvil-down", r#"<path d="M4 6l4 4 4-4"/>"#);
 stroke_icon!(CHECK, "anvil-check", r#"<path d="M3.5 8.5l3 3 6-7"/>"#);
 stroke_icon!(DASH, "anvil-dash", r#"<circle cx="8" cy="8" r="5" stroke-dasharray="2.2 2.6"/>"#);
 stroke_icon!(STOP, "anvil-stop", r#"<rect x="4.5" y="4.5" width="7" height="7" rx="1.6" fill="currentColor" stroke="none"/>"#);

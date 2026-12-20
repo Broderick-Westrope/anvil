@@ -10,6 +10,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rune::{App, AppSpec, TextEdit, Titlebar, Tx, Waker};
 
 use crate::actions::{self, Actions, Outbox};
+use crate::api::Question;
+use crate::chat::{self, Chat};
+use crate::chief;
 use crate::discovery;
 use crate::fixture;
 use crate::focus;
@@ -18,6 +21,7 @@ use crate::model::{self, Group, Model, Target, Update};
 use crate::theme;
 use crate::transcript::{Receipt, Transcript};
 use crate::ui;
+use crate::wire::StreamMsg;
 
 const TITLE: &str = "anvil";
 
@@ -81,6 +85,40 @@ pub struct State {
     pub receipts: Vec<Receipt>,
     /// Leads `lead.mark_viewed` was sent for while they show unseen.
     pub viewing: BTreeSet<String>,
+    /// The chief pane is open (else the rail shows).
+    pub chief_open: bool,
+    /// The chief's conversation, its stream, and whether its messages are being read.
+    pub chat: Option<Chat>,
+    pub chief_follower: Option<Follow>,
+    pub chief_listing: bool,
+    /// The composer, and the item `c` attached to it.
+    pub composer: TextEdit,
+    pub attach: Option<Attach>,
+    /// The chief's reply has streamed text not yet painted, and when the pane last painted.
+    pub stream_dirty: bool,
+    pub painted_at: f64,
+    /// The row last scrolled into view, so a new selection (by key, or the cursor landing) is
+    /// brought into view once.
+    pub revealed: Option<Target>,
+    /// The Chief handled fold: open, its questions, and when they were last read.
+    pub handled_open: bool,
+    pub handled: Vec<Question>,
+    pub handled_asked: Option<f64>,
+}
+
+/// An item `c` attached to the composer: its handle, kind word and snippet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attach {
+    pub handle: String,
+    pub kind: String,
+    pub snippet: String,
+}
+
+impl Attach {
+    /// The quote a prompt about it starts with: `@handle (kind): snippet`.
+    pub fn quote(&self) -> String {
+        format!("{} ({}): {}", self.handle, self.kind, self.snippet)
+    }
 }
 
 impl State {
@@ -105,12 +143,26 @@ impl State {
             focused: true,
             receipts: Vec::new(),
             viewing: BTreeSet::new(),
+            chief_open: false,
+            chat: None,
+            chief_follower: None,
+            chief_listing: false,
+            composer: TextEdit::default(),
+            attach: None,
+            stream_dirty: false,
+            painted_at: 0.0,
+            revealed: None,
+            handled_open: false,
+            handled: Vec::new(),
+            handled_asked: None,
         }
     }
 
     /// Watches the real data dir (`ANVIL_GLOBAL_DATA` honoured).
     pub fn launch() -> State {
-        State::new(Model::default(), now_ms(), Some(discovery::data_dir()))
+        let mut s = State::new(Model::default(), now_ms(), Some(discovery::data_dir()));
+        s.chief_open = chief::remembered_open();
+        s
     }
 
     /// The fixture model at the fixture's clock, with nothing live: calls are captured, not sent.
@@ -119,6 +171,8 @@ impl State {
         let mut s = State::new(fixture::model(), fixture::NOW, None);
         s.transcript = Some(fixture::gate_transcript());
         s.receipts = fixture::gate_receipts();
+        s.chat = Some(fixture::chief_chat());
+        s.handled = chief::handled_only(fixture::handled_questions());
         s
     }
 
@@ -137,6 +191,18 @@ impl State {
                 }
                 Update::Messages { lead, seq, messages } => self.messages_arrived(&lead, seq, messages),
                 Update::Session { lead, news } => self.session_news(&lead, news),
+                Update::ChiefLines { chief, seq, lines } => self.chief_lines(&chief, seq, lines),
+                Update::Chief { chief, news } => self.chief_news(&chief, news),
+                Update::Turned { local, prompt, result } => self.turned(&local, &prompt, result),
+                Update::Handled(list) => {
+                    self.handled = chief::handled_only(list);
+                    true
+                }
+                Update::Stream(id, StreamMsg::Event(event)) if event.kind == "lead_question.changed" => {
+                    self.handled_asked = None;
+                    self.model.apply(Update::Stream(id, StreamMsg::Event(event)));
+                    true
+                }
                 update => {
                     self.model.apply(update);
                     true
@@ -174,8 +240,30 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_at(due);
     }
     s.ensure_cursor();
+    if s.revealed != s.selected {
+        if let Some(target) = &s.selected {
+            tx.scroll_into_view(format!("row-{}", ui::target_key(target)));
+        }
+        s.revealed = s.selected.clone();
+    }
     s.follow_selected();
+    s.follow_chief();
     s.mark_viewed();
+    s.ask_handled(clock);
+    if let Some(asked) = s.handled_asked.filter(|_| s.handled_open) {
+        tx.wake_at(asked + chief::HANDLED_EVERY);
+    }
+    if s.chat.as_mut().is_some_and(|chat| chat.settle_queue()) {
+        changed = true;
+    }
+    if s.stream_dirty {
+        if clock - s.painted_at >= chat::STREAM_FRAME {
+            s.stream_dirty = false;
+            changed = true;
+        } else {
+            tx.wake_at(s.painted_at + chat::STREAM_FRAME);
+        }
+    }
     if !s.dwelt() {
         tx.wake_at(s.chosen_at + focus::DWELL);
     }
@@ -199,7 +287,11 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     if draining {
         tx.wake_at(clock + 1.0 / 30.0);
     }
-    changed || acted || draining
+    let paint = changed || acted || draining;
+    if paint {
+        s.painted_at = clock;
+    }
+    paint
 }
 
 /// Seconds between reads of today's cost.
@@ -272,6 +364,21 @@ pub fn spec() -> AppSpec<State> {
             ("working", |s| scene(s, Some(Target::Lead("lead-gate".into())))),
             ("stopped", |s| scene(s, Some(Target::Lead("lead-prune".into())))),
             ("done", |s| scene(s, Some(Target::Lead("lead-vera".into())))),
+            ("chief", |s| {
+                scene(s, Some(Target::Question(41)));
+                s.chief_open = true;
+            }),
+            ("chief-discuss", |s| {
+                scene(s, Some(Target::Question(41)));
+                s.discuss();
+                s.composer = TextEdit::new("Would 503s ever need more than 5?");
+            }),
+            ("handled", |s| {
+                scene(s, Some(Target::Question(41)));
+                s.handled_open = true;
+                s.select(Some(Target::Handled(33)));
+                s.ensure_cursor();
+            }),
             ("done-feedback", |s| {
                 scene(s, Some(Target::Lead("lead-vera".into())));
                 s.request_changes();
@@ -478,7 +585,10 @@ mod tests {
     #[test]
     fn cost_is_read_from_the_chief_host_and_hidden_until_it_arrives() {
         let mut rt = runtime(None);
-        let reads = rt.state.actions.reads().to_vec();
+        let usage = |rt: &rune::Runtime<State>| {
+            rt.state.actions.reads().iter().filter(|c| c.method == "usage.summary").cloned().collect::<Vec<_>>()
+        };
+        let reads = usage(&rt);
         assert_eq!(reads.len(), 1, "read once the hosts settle");
         assert_eq!(reads[0].socket, "/tmp/anvil-fixture/chief.sock");
         assert_eq!(reads[0].method, "usage.summary");
@@ -486,12 +596,12 @@ mod tests {
         assert_eq!(to, fixture::NOW);
         assert!(to - from < 86_400_000 && to >= from);
         rt.frame(30.0);
-        assert_eq!(rt.state.actions.reads().len(), 1);
+        assert_eq!(usage(&rt).len(), 1);
         rt.frame(31.0);
-        assert_eq!(rt.state.actions.reads().len(), 2, "and again a minute later");
+        assert_eq!(usage(&rt).len(), 2, "and again a minute later");
         rt.click("cost");
         rt.frame(1.0 / 60.0);
-        assert_eq!(rt.state.actions.reads().len(), 3, "and when the popover opens");
+        assert_eq!(usage(&rt).len(), 3, "and when the popover opens");
 
         let mut rt = App::new(spec()).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
         rt.state.model.usage = None;

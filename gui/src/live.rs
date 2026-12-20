@@ -16,6 +16,7 @@ use rune::Waker;
 
 use crate::actions;
 use crate::api::Endpoint;
+use crate::chat;
 use crate::discovery;
 use crate::model::Update;
 use crate::transcript;
@@ -40,7 +41,7 @@ pub fn start(data_dir: PathBuf, updates: Sender<Update>, waker: Waker) {
     }
 }
 
-struct Stream {
+struct HostStream {
     socket: String,
     stop: Arc<AtomicBool>,
 }
@@ -50,7 +51,7 @@ struct Supervisor {
     updates: Sender<Update>,
     waker: Waker,
     client_id: String,
-    streams: BTreeMap<String, Stream>,
+    streams: BTreeMap<String, HostStream>,
     last: Option<Vec<Endpoint>>,
 }
 
@@ -76,7 +77,7 @@ impl Supervisor {
                 continue;
             }
             let stop = Arc::new(AtomicBool::new(false));
-            self.streams.insert(id.clone(), Stream { socket: endpoint.socket.clone(), stop: stop.clone() });
+            self.streams.insert(id.clone(), HostStream { socket: endpoint.socket.clone(), stop: stop.clone() });
             let client = Client::new(&endpoint.socket, &self.client_id);
             let (updates, waker) = (self.updates.clone(), self.waker.clone());
             let _ =
@@ -117,6 +118,22 @@ impl Follow {
     }
 }
 
+/// A session stream the GUI follows: the selected lead's, or the chief's (for its pane, and for
+/// the lead calls steer receipts read).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Stream {
+    Lead(String),
+    Chief(String),
+}
+
+impl Stream {
+    pub fn scope(&self) -> String {
+        match self {
+            Stream::Lead(id) | Stream::Chief(id) => format!("session:{id}"),
+        }
+    }
+}
+
 /// Where the selected lead's session stream comes from: a thread live, or a log tests read.
 pub enum Sessions {
     Live { updates: Sender<Update>, waker: Waker },
@@ -124,15 +141,15 @@ pub enum Sessions {
 }
 
 impl Sessions {
-    /// Follows `scopes` on the endpoint at `socket` from `since`, for `lead`. The thread filters
-    /// and decodes what it reads (see [`transcript::news`]) and sends only that, as
-    /// [`Update::Session`].
-    pub fn open(&mut self, socket: &str, scopes: String, lead: String, since: Option<String>) -> Follow {
+    /// Follows `stream`'s session scope on the endpoint at `socket` from `since`. The thread
+    /// filters and decodes what it reads (see [`transcript::news`] and [`chat::chief_news`]) and
+    /// sends only that, as [`Update::Session`] or [`Update::Chief`].
+    pub fn open(&mut self, socket: &str, stream: Stream, since: Option<String>) -> Follow {
         let follow = Follow::new();
         match self {
-            Sessions::Capture { opened, .. } => opened.push(lead),
+            Sessions::Capture { opened, .. } => opened.push(stream.scope()),
             Sessions::Live { updates, waker } => {
-                let mut client = Client::new(socket, actions::client_id()).with_scopes(scopes);
+                let mut client = Client::new(socket, actions::client_id()).with_scopes(stream.scope());
                 client.conn = Some(follow.conn.clone());
                 let (updates, waker, stop) = (updates.clone(), waker.clone(), follow.stop.clone());
                 let _ = std::thread::Builder::new().name("anvil-gui-session".into()).spawn(move || {
@@ -141,8 +158,16 @@ impl Sessions {
                         if stop.load(Ordering::Relaxed) {
                             return;
                         }
-                        if let Some(news) = transcript::news(&lead, msg, &mut snapshots)
-                            && updates.send(Update::Session { lead: lead.clone(), news }).is_ok()
+                        let update = match &stream {
+                            Stream::Lead(lead) => {
+                                transcript::news(lead, msg, &mut snapshots).map(|news| Update::Session { lead: lead.clone(), news })
+                            }
+                            Stream::Chief(chief) => {
+                                chat::chief_news(chief, msg, &mut snapshots).map(|news| Update::Chief { chief: chief.clone(), news })
+                            }
+                        };
+                        if let Some(update) = update
+                            && updates.send(update).is_ok()
                         {
                             waker();
                         }

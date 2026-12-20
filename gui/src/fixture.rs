@@ -261,6 +261,8 @@ pub fn chief_chat() -> crate::chat::Chat {
     chat.set_lines(list.messages.iter().filter_map(crate::chat::line).collect());
     let id = chat.push_pending("Push the decay fix too when it builds", None, NOW - MIN);
     chat.queue_pending(&id, "Push the decay fix too when it builds");
+    chat.apply(crate::chat::ChiefNews::Busy(true));
+    chat.apply(crate::chat::ChiefNews::Queue(vec!["Push the decay fix too when it builds".into()]));
     chat
 }
 

@@ -19,6 +19,7 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
         Some(Target::Question(id)) => s.model.question(*id).map(|q| question_view(s, q, p)),
         Some(Target::Permission(id)) => s.model.permission(id).map(|perm| permission_view(s, perm, p)),
         Some(Target::Lead(id)) => s.model.lead(id).map(|lead| super::lead::view(s, lead, p)),
+        Some(Target::Handled(id)) => s.handled.iter().find(|q| q.question_id == *id).map(|q| super::chief::handled_view(s, q, p)),
         None => None,
     };
     let mut pane = col().key("focus").grow(1.0).min_w(0.0).h_full().my(8.0).fill(p.page).radius(16.0);
@@ -122,6 +123,11 @@ fn question_view(s: &State, q: &Question, p: &Palette) -> El {
 
 /// The lead's message, rendered as the Markdown it wrote.
 fn message(source: &str, p: &Palette) -> El {
+    col().key("focus-message").w_full().child(markdown(source, 17.0, 28.0, p))
+}
+
+/// Markdown in the mock's `.md`: serif at `size` on `line` leading, ink text, faint inline code.
+pub(super) fn markdown(source: &str, size: f32, line: f32, p: &Palette) -> El {
     let style = MarkdownStyle::neutral(true)
         .text(p.ink)
         .muted(p.ink2)
@@ -132,10 +138,11 @@ fn message(source: &str, p: &Palette) -> El {
         .inline_code_bg(p.hover)
         .inline_code_text(p.ink)
         .code_block(p.wash, p.wash)
-        .body_font(serif(17.0, 400.0).lh(28.0))
+        .code_block_font(mono(12.5).lh(20.0))
+        .body_font(serif(size, 400.0).lh(line))
         .paragraph_margin(0.0, 12.0)
         .strong_weight(600.0);
-    col().key("focus-message").w_full().child(Markdown::new(source).render(&style))
+    Markdown::new(source).render(&style)
 }
 
 fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {

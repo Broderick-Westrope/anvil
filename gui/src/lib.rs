@@ -7,6 +7,7 @@ pub mod actions;
 pub mod api;
 pub mod app;
 pub mod chat;
+pub mod chief;
 pub mod decide;
 pub mod discovery;
 pub mod fixture;
