@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::api::{
-    BackgroundTask, Endpoint, Event, Info, InstanceState, Lead, LeadChange, Permission, PermissionResolved, Question, Snapshot,
+    BackgroundTask, Endpoint, Event, Info, InstanceState, Lead, LeadChange, LeadUsage, Permission, PermissionResolved, Question, Snapshot,
     UsageSummary,
 };
 use crate::wire::StreamMsg;
@@ -45,6 +45,8 @@ pub enum Update {
     Viewed { activity: (String, i64), ok: bool },
     /// Today's cost, from `usage.summary`.
     Usage(UsageSummary),
+    /// `lead.list` with closed leads, read to name cost rows nothing else names.
+    CostNames(Result<Vec<Lead>, String>),
     /// A link handed to the system didn't open, and why.
     NotOpened(String),
     /// A notification was clicked, by its id.
@@ -112,6 +114,20 @@ pub struct Model {
     pub closes: u64,
     /// Closed leads `lead.changed` has brought since home last took them.
     pub closed_news: Vec<Lead>,
+    /// Names for cost rows the summary and the open leads don't name.
+    pub cost_names: CostNames,
+}
+
+/// Lead names read from `lead.list` for the cost popover, by session ID, and when they were
+/// last asked for.
+#[derive(Clone, Debug, Default)]
+pub struct CostNames {
+    /// Handle and label by lead session ID.
+    pub names: BTreeMap<String, (String, String)>,
+    /// The unnamed IDs every read so far asked about: only a new one reads again.
+    pub tried: BTreeSet<String>,
+    /// When the last read was asked, on the window clock.
+    pub asked: Option<f64>,
 }
 
 impl Model {
@@ -131,6 +147,13 @@ impl Model {
             | Update::NotOpened(_)
             | Update::Opened(_) => {}
             Update::Usage(summary) => self.usage = Some(summary),
+            Update::CostNames(Ok(leads)) => {
+                for lead in leads.into_iter().filter(|l| !l.handle.is_empty()) {
+                    let text = [&lead.label, &lead.title].into_iter().find(|t| !t.is_empty()).cloned().unwrap_or_default();
+                    self.cost_names.names.insert(lead.session_id, (lead.handle, text));
+                }
+            }
+            Update::CostNames(Err(_)) => {}
         }
     }
 
@@ -392,6 +415,19 @@ impl Model {
         self.hosts.values().flat_map(Host::chief_ids).next()
     }
 
+    /// The summary's leads nothing names yet, as (chief, lead session ID): no handle in the
+    /// summary, not open, and not read from `lead.list`.
+    pub fn unnamed_cost_leads(&self) -> Vec<(String, String)> {
+        let Some(usage) = &self.usage else { return Vec::new() };
+        usage
+            .chiefs
+            .iter()
+            .flat_map(|chief| chief.leads.iter().map(move |lead| (chief, lead)))
+            .filter(|(_, lead)| cost_name(self, lead).is_none())
+            .map(|(chief, lead)| (chief.chief_session_id.clone(), lead.session_id.clone()))
+            .collect()
+    }
+
     /// The endpoint holding `chief`.
     pub fn chief_socket(&self, chief: &str) -> Option<String> {
         self.hosts.values().find(|host| host.chief_ids().iter().any(|id| id == chief)).map(|host| host.endpoint.socket.clone())
@@ -646,6 +682,32 @@ pub struct CostToday {
     pub leads: Vec<CostRow>,
 }
 
+/// A cost row's handle and label: the summary's, else the open lead's, else what `lead.list`
+/// said; none when nothing names it.
+fn cost_name(model: &Model, lead: &LeadUsage) -> Option<(String, String)> {
+    let open = model.lead(&lead.session_id);
+    let read = model.cost_names.names.get(&lead.session_id);
+    let name = [Some(lead.handle.as_str()), open.map(|l| l.handle.as_str()), read.map(|(h, _)| h.as_str())]
+        .into_iter()
+        .flatten()
+        .find(|h| !h.is_empty())?;
+    let text = [Some(lead.label.as_str()), open.map(|l| l.label.as_str()), open.map(|l| l.title.as_str()), read.map(|(_, l)| l.as_str())]
+        .into_iter()
+        .flatten()
+        .find(|l| !l.is_empty())
+        .unwrap_or_default();
+    Some((handle(name, name), text.to_string()))
+}
+
+/// What tells apart a lead nothing names: a lead's session ID is `<chief message>$$<tool call>`,
+/// and leads started from one chief message share the first part, so the end of the tool call's.
+fn distinct_id(id: &str) -> &str {
+    match id.split_once("$$") {
+        Some((_, call)) => call.char_indices().rev().nth(7).map_or(call, |(at, _)| &call[at..]),
+        None => short(id),
+    }
+}
+
 pub fn cost_today(model: &Model) -> Option<CostToday> {
     let usage = model.usage.as_ref()?;
     let mut leads: Vec<CostRow> = usage
@@ -653,16 +715,14 @@ pub fn cost_today(model: &Model) -> Option<CostToday> {
         .iter()
         .flat_map(|chief| &chief.leads)
         .map(|lead| {
-            let open = model.lead(&lead.session_id);
-            let name = Some(lead.handle.as_str()).filter(|h| !h.is_empty()).or(open.map(|l| l.handle.as_str())).filter(|h| !h.is_empty());
-            let text = Some(lead.label.clone()).filter(|l| !l.is_empty()).or(open.map(label)).unwrap_or_default();
-            match name {
-                Some(name) => CostRow { name: handle(name, name), label: text, cost: lead.cost, closed: open.is_none(), unknown: false },
+            let closed = model.lead(&lead.session_id).is_none();
+            match cost_name(model, lead) {
+                Some((name, label)) => CostRow { name, label, cost: lead.cost, closed, unknown: false },
                 None => CostRow {
                     name: "unknown lead".into(),
-                    label: short(&lead.session_id).to_string(),
+                    label: distinct_id(&lead.session_id).to_string(),
                     cost: lead.cost,
-                    closed: open.is_none(),
+                    closed,
                     unknown: true,
                 },
             }
@@ -1194,6 +1254,40 @@ mod tests {
         let today = cost_today(&model).unwrap();
         assert_eq!((today.total, today.chief, today.leads.len()), (3.5, 2.0, 0));
         assert!(cost_today(&Model::default()).is_none());
+    }
+
+    #[test]
+    fn leads_nothing_names_read_apart_and_lead_list_names_closed_ones() {
+        let mut model = Model::default();
+        model.apply(Update::Usage(
+            serde_json::from_value(json!({"from": 1, "to": 2, "chiefs": [{"chief_session_id": "chief", "cost": 3.0, "leads": [
+                {"session_id": "ae6e32a9-chief-msg$$toolu_01Kq7wXyZabcdefg", "cost": 2.0},
+                {"session_id": "ae6e32a9-chief-msg$$toolu_01Kq7wXyZhijklmn", "cost": 1.0},
+                {"session_id": "short$$abc", "cost": 0.5}
+            ]}]}))
+            .unwrap(),
+        ));
+        let rows = |model: &Model| cost_today(model).unwrap().leads.into_iter().map(|r| (r.name, r.label, r.unknown)).collect::<Vec<_>>();
+        let unknown = |label: &str| ("unknown lead".to_string(), label.to_string(), true);
+        assert_eq!(rows(&model), [unknown("Zabcdefg"), unknown("Zhijklmn"), unknown("abc")], "the tool call's end, not the shared prefix");
+        assert_eq!(model.unnamed_cost_leads().len(), 3);
+
+        model.apply(Update::CostNames(Ok(serde_json::from_value(json!([
+            {"session_id": "ae6e32a9-chief-msg$$toolu_01Kq7wXyZhijklmn", "handle": "decay-backfill", "title": "Backfill decay", "display_state": "closed"},
+            {"session_id": "ae6e32a9-chief-msg$$toolu_01Kq7wXyZabcdefg", "handle": "", "label": "no handle"}
+        ]))
+        .unwrap())));
+        assert_eq!(
+            rows(&model),
+            [unknown("Zabcdefg"), ("@decay-backfill".into(), "Backfill decay".into(), false), unknown("abc")],
+            "a closed lead lead.list names reads by its handle and title"
+        );
+        assert_eq!(
+            model.unnamed_cost_leads(),
+            [("chief".to_string(), "ae6e32a9-chief-msg$$toolu_01Kq7wXyZabcdefg".to_string()), ("chief".into(), "short$$abc".into())]
+        );
+        model.apply(Update::CostNames(Err("refused".into())));
+        assert_eq!(rows(&model)[1].0, "@decay-backfill", "a failed read forgets nothing");
     }
 
     #[test]
