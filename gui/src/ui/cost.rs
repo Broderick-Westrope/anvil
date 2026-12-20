@@ -11,14 +11,20 @@ use crate::theme::{self, Palette, sans};
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
+/// An amount to two places, never `-0.00`: anything that rounds to zero is `0.00`.
+fn amount(cost: f64) -> String {
+    let cost = if cost.abs() < 0.005 { 0.0 } else { cost };
+    format!("{cost:.2}")
+}
+
 fn usd(cost: f64) -> String {
-    format!("${cost:.2}")
+    format!("${}", amount(cost))
 }
 
 /// `$14.12 today`; hidden until a summary has come back.
 pub fn button(s: &State, p: &Palette) -> Option<El> {
     let today = model::cost_today(&s.model)?;
-    let amount = format!("{:.2}", today.total);
+    let amount = amount(today.total);
     let line = format!("${amount} today");
     let number = Span::new(1, 1 + amount.len()).bold().color(p.ink);
     let mut out = row()
@@ -107,4 +113,18 @@ pub fn popover(s: &State, p: &Palette) -> Option<[El; 2]> {
         .child(total);
     let scrim = el().key("cost-scrim").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_press(|s: &mut State| s.cost_open = false);
     Some([scrim, card])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_never_reads_negative() {
+        assert_eq!(usd(-0.0), "$0.00");
+        assert_eq!(usd(-0.004), "$0.00");
+        assert_eq!(usd(0.004), "$0.00");
+        assert_eq!(usd(14.12), "$14.12");
+        assert_eq!(usd(-1.5), "$-1.50");
+    }
 }
