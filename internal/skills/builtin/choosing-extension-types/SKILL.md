@@ -17,7 +17,7 @@ Anvil has three places to put reusable guidance: skills, commands and agents. Pi
 |---|---|---|---|
 | Skill | The model, from its description. The user from the picker or `/`. A command's `skills:`. Anyone by name. | Its body is added to the current conversation. | Its description, on every turn. |
 | Unlisted skill (`unlisted: true`) | The user from the picker or `/`. A command's `skills:`. Any agent or skill that names it. Never the model on its own. | Same as a skill. | None. |
-| Command (`COMMAND.md`) | The user, as `/name args`. Under `--chief`, also the chief, which starts a lead on it (see Frontmatter). | The current conversation. Skills in its `skills:` are sent with it. | None. |
+| Command (`COMMAND.md`) | The user, as `/name args`. Under `--chief`, also the chief, which starts a lead on it, and leads, which read it by path (see Frontmatter). | The current conversation. Skills in its `skills:` are sent with it. | None. |
 | Agent (agent `.md`) | The orchestrator, through `task`, using `role`, `delegate_when` and `dont_delegate_when`. | Its own context window, model, and tool, skill and MCP allow-lists. Only its result comes back. | One routing entry. |
 
 `skills:` means different things in the two frontmatters:

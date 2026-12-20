@@ -398,8 +398,8 @@ type coordinator struct {
 	// plugins holds the discovered plugins so their skills paths can be
 	// included in the View tool's auto-approval list. Protected by orchestratorMu.
 	plugins []*plugin.Plugin
-	// commands are the commands the chief starts leads on, loaded only in
-	// chief mode. Protected by orchestratorMu.
+	// commands are the commands the chief starts leads on and leads follow
+	// by path, loaded only in chief mode. Protected by orchestratorMu.
 	commands []commands.CustomCommand
 
 	// leases holds the child sessions task calls are running in.

@@ -81,7 +81,7 @@ A session linked to the session that started it: the session a subagent runs in 
 
 ## Command
 
-A user-started prompt defined in a `COMMAND.md` file and run as `/name args`. It can send skills with it.
+A prompt defined in a `COMMAND.md` file and run as `/name args`. It can send skills with it. Under `--chief`, the chief also starts leads on commands, and a lead reads a listed one by path for a step its work calls for.
 
 - **Code:** `commands.CustomCommand` (`internal/commands`)
 - **Not:** slash command palette entry for built-in actions, MCP prompt.
