@@ -98,11 +98,11 @@ func TestUndeliveredFollowUpsAreListedInTheResult(t *testing.T) {
 	})
 	resp, err := c.runSubAgent(t.Context(), fixerParams(parent.ID, "call-1", agent))
 	require.NoError(t, err)
-	require.Contains(t, resp.Content, "Follow-ups the subagent never read (it reads them first when resumed):\n- too late")
+	require.Contains(t, resp.Content, "Follow-ups the subagent never read (it reads them when resumed):\n- too late")
 	require.Empty(t, c.TakeReturnedSteers(parent.ID), "follow-ups don't go to the human's composer")
 }
 
-func TestAFailedChildReadsItsUnreadFollowUpsFirstWhenResumed(t *testing.T) {
+func TestAFailedChildReadsItsUnreadFollowUpsWhenResumed(t *testing.T) {
 	t.Parallel()
 	f := newResumeFixture(t)
 	f.agent.runFunc = func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {

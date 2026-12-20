@@ -87,36 +87,83 @@ func TestConnect_AddsColumnsAnEditedMigrationNeverApplied(t *testing.T) {
 	require.Contains(t, columnNames(t, dataDir, "restart_carry"), "attempts")
 }
 
-func TestConnect_RestoresTablesAndIndexesAnEditedMigrationNeverApplied(t *testing.T) {
+func TestConnect_RestoresATableAnEditedMigrationNeverApplied(t *testing.T) {
 	t.Cleanup(ResetPool)
-	dataDir := staleDataDir(t,
-		"DROP TABLE session_runners",
-		"DROP INDEX idx_resume_markers_call",
-	)
+	dataDir := staleDataDir(t, "DROP TABLE session_runners")
 
 	conn, err := Connect(t.Context(), dataDir)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = Release(dataDir) })
 
-	var n int
-	require.NoError(t, conn.QueryRowContext(t.Context(),
-		"SELECT count(*) FROM sqlite_master WHERE name IN ('session_runners', 'idx_resume_markers_call')").Scan(&n))
-	require.Equal(t, 2, n)
+	_, err = conn.ExecContext(t.Context(), "INSERT INTO session_runners (session_id, instance_id, pid, claimed_at) VALUES ('s', 'i', 1, 1)")
+	require.NoError(t, err)
 }
 
-func TestConnect_RefusesASchemaItCannotRepair(t *testing.T) {
+func TestRepairSchema_AddsWhatItCanAndNamesWhatItCant(t *testing.T) {
 	t.Cleanup(ResetPool)
-	// A NOT NULL column without a default can't be added to a table that
-	// has rows.
+	dataDir := staleDataDir(t,
+		"INSERT INTO resume_markers (instance_id, pid, session_id, created_at) VALUES ('i', 1, 's', 1)",
+		// NOT NULL without a default can't be added to a table with rows.
+		"ALTER TABLE resume_markers DROP COLUMN created_at",
+		"ALTER TABLE resume_markers DROP COLUMN close_lead",
+	)
+	conn, err := openDB(filepath.Join(dataDir, "anvil.db"))
+	require.NoError(t, err)
+	defer conn.Close()
+
+	err = RepairSchema(t.Context(), conn)
+
+	require.ErrorContains(t, err, "resume_markers.created_at")
+	require.NotContains(t, err.Error(), "close_lead")
+	columns, err := readColumns(t.Context(), conn, "resume_markers")
+	require.NoError(t, err)
+	require.Contains(t, columns, "close_lead", "the column it could add is added")
+	require.NotContains(t, columns, "created_at")
+}
+
+func TestConnect_OpensADatabaseItCantFullyRepair(t *testing.T) {
+	t.Cleanup(ResetPool)
 	dataDir := staleDataDir(t,
 		"INSERT INTO resume_markers (instance_id, pid, session_id, created_at) VALUES ('i', 1, 's', 1)",
 		"ALTER TABLE resume_markers DROP COLUMN created_at",
 	)
 
-	_, err := Connect(t.Context(), dataDir)
+	conn, err := Connect(t.Context(), dataDir)
 
-	require.ErrorContains(t, err, "resume_markers")
-	require.ErrorContains(t, err, "created_at")
+	require.NoError(t, err, "only the queries naming the column fail")
+	t.Cleanup(func() { _ = Release(dataDir) })
+	require.NoError(t, conn.PingContext(t.Context()))
+}
+
+func TestPlan_SkipsColumnsAddColumnRefuses(t *testing.T) {
+	t.Parallel()
+	want := schema{"t": {columns: map[string]column{
+		"ok":      {name: "ok", typ: "INTEGER", notNull: true, dflt: nullString("0")},
+		"expr":    {name: "expr", typ: "INTEGER", notNull: true, dflt: nullString("strftime('%s','now')")},
+		"nodflt":  {name: "nodflt", typ: "TEXT", notNull: true},
+		"null":    {name: "null", typ: "TEXT"},
+		"present": {name: "present", typ: "TEXT"},
+	}}, "new": {create: "CREATE TABLE new (id INTEGER)"}}
+	have := schema{"t": {columns: map[string]column{"present": {name: "present", typ: "TEXT"}}}}
+
+	repairs, unrepairable := plan(want, have)
+
+	require.Equal(t, []string{
+		"CREATE TABLE new (id INTEGER)",
+		`ALTER TABLE "t" ADD COLUMN "null" TEXT`,
+		`ALTER TABLE "t" ADD COLUMN "ok" INTEGER NOT NULL DEFAULT 0`,
+	}, repairs)
+	require.Equal(t, []string{"t.expr", "t.nodflt"}, unrepairable)
+}
+
+func TestLiteralDefaults(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]bool{
+		"0": true, "-1": true, "+2.5": true, "'[]'": true, "'it''s'": true, "''": true, "NULL": true, "true": true, "FALSE": true,
+		"strftime('%s','now')": false, "CURRENT_TIMESTAMP": false, "'a' || 'b'": false, "1 + 1": false, "'a'b'": false, "": false,
+	} {
+		require.Equal(t, want, literal.MatchString(value), value)
+	}
 }
 
 func TestConnect_LeavesAMatchingSchemaAlone(t *testing.T) {

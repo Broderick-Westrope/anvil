@@ -6,11 +6,13 @@
 package restart
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -104,7 +106,6 @@ type Store struct {
 	// held are the markers SaveMarker couldn't write, with negative IDs,
 	// kept so a drain that fails can still resume their turns in place.
 	held     []Marker
-	heldErr  error
 	lastHeld int64
 }
 
@@ -133,17 +134,26 @@ func (s *Store) hold(m Marker, err error) {
 	s.lastHeld--
 	m.ID, m.Attempts, m.CreatedAt = s.lastHeld, 0, s.now()
 	s.held = append(s.held, m)
-	if s.heldErr == nil {
-		s.heldErr = err
-	}
+	slog.Warn("Kept a resume marker the database refused in memory", "session", m.SessionID, "error", err)
 }
 
-// Held reports how many markers are kept only in memory, and the first
-// error that kept one there.
-func (s *Store) Held() (int, error) {
+// FlushHeld writes the markers held in memory to the table, keeping those
+// it still can't, and reports how many stay held and the first error that
+// kept one. Call it once the turns they belong to have stopped: a turn
+// that later spends a flushed marker by its held ID leaves the row.
+func (s *Store) FlushHeld(ctx context.Context) (int, error) {
 	s.heldMu.Lock()
 	defer s.heldMu.Unlock()
-	return len(s.held), s.heldErr
+	var kept []Marker
+	var firstErr error
+	for _, m := range s.held {
+		if err := s.insertMarker(ctx, m); err != nil {
+			kept = append(kept, m)
+			firstErr = cmp.Or(firstErr, err)
+		}
+	}
+	s.held = kept
+	return len(kept), firstErr
 }
 
 func (s *Store) heldWhere(keep func(Marker) bool) []Marker {
@@ -168,9 +178,6 @@ func (s *Store) updateHeld(id int64, update func(i int)) bool {
 		return false
 	}
 	update(i)
-	if len(s.held) == 0 {
-		s.heldErr = nil
-	}
 	return true
 }
 
@@ -255,7 +262,7 @@ func (s *Store) DeferredToolCallIDs(ctx context.Context, sessionID string) ([]st
 
 func (s *Store) CallMarker(ctx context.Context, callID string) (Marker, bool, error) {
 	if held := s.heldWhere(func(m Marker) bool { return m.CallID != "" && m.CallID == callID }); len(held) > 0 {
-		return held[0], true, nil
+		return held[len(held)-1], true, nil
 	}
 	row, err := s.q.GetCallResumeMarker(ctx, callID)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -15,11 +16,8 @@ import (
 )
 
 // schema is what the migrations leave in a database: each table's
-// columns, and the CREATE statements of its tables and indexes.
-type schema struct {
-	tables  map[string]table
-	indexes map[string]string
-}
+// columns and CREATE statement, by name.
+type schema map[string]table
 
 type table struct {
 	create  string
@@ -30,6 +28,10 @@ type column struct {
 	name, typ string
 	notNull   bool
 	dflt      sql.NullString
+}
+
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
 var (
@@ -50,58 +52,54 @@ func referenceSchema(ctx context.Context) (schema, error) {
 func buildReference(ctx context.Context) (schema, error) {
 	conn, err := openDB(":memory:")
 	if err != nil {
-		return schema{}, err
+		return nil, err
 	}
 	defer conn.Close()
 	// One connection, so every query sees the same in-memory database.
 	conn.SetMaxOpenConns(1)
 	migrations, err := fs.Sub(FS, "migrations")
 	if err != nil {
-		return schema{}, err
+		return nil, err
 	}
 	provider, err := goose.NewProvider(goose.DialectSQLite3, conn, migrations, goose.WithAllowOutofOrder(true))
 	if err != nil {
-		return schema{}, fmt.Errorf("prepare the reference migrations: %w", err)
+		return nil, fmt.Errorf("prepare the reference migrations: %w", err)
 	}
 	if _, err := provider.Up(ctx); err != nil {
-		return schema{}, fmt.Errorf("migrate the reference database: %w", err)
+		return nil, fmt.Errorf("migrate the reference database: %w", err)
 	}
 	return readSchema(ctx, conn)
 }
 
-func readSchema(ctx context.Context, conn *sql.DB) (schema, error) {
-	rows, err := conn.QueryContext(ctx, `SELECT type, name, ifnull(sql, '') FROM sqlite_master
-		WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%' AND name != 'goose_db_version'`)
+func readSchema(ctx context.Context, q querier) (schema, error) {
+	rows, err := q.QueryContext(ctx, `SELECT name, sql FROM sqlite_master
+		WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'goose_db_version'`)
 	if err != nil {
-		return schema{}, fmt.Errorf("read the schema: %w", err)
+		return nil, fmt.Errorf("read the schema: %w", err)
 	}
-	s := schema{tables: map[string]table{}, indexes: map[string]string{}}
+	s := schema{}
 	for rows.Next() {
-		var kind, name, create string
-		if err := rows.Scan(&kind, &name, &create); err != nil {
+		var name, create string
+		if err := rows.Scan(&name, &create); err != nil {
 			rows.Close()
-			return schema{}, fmt.Errorf("read the schema: %w", err)
+			return nil, fmt.Errorf("read the schema: %w", err)
 		}
-		if kind == "table" {
-			s.tables[name] = table{create: create}
-		} else if create != "" {
-			s.indexes[name] = create
-		}
+		s[name] = table{create: create}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return schema{}, fmt.Errorf("read the schema: %w", err)
+		return nil, fmt.Errorf("read the schema: %w", err)
 	}
-	for name, t := range s.tables {
-		if t.columns, err = readColumns(ctx, conn, name); err != nil {
-			return schema{}, err
+	for name, t := range s {
+		if t.columns, err = readColumns(ctx, q, name); err != nil {
+			return nil, err
 		}
-		s.tables[name] = t
+		s[name] = t
 	}
 	return s, nil
 }
 
-func readColumns(ctx context.Context, conn *sql.DB, tableName string) (map[string]column, error) {
-	rows, err := conn.QueryContext(ctx, `SELECT name, type, "notnull", dflt_value FROM pragma_table_info(?)`, tableName)
+func readColumns(ctx context.Context, q querier, tableName string) (map[string]column, error) {
+	rows, err := q.QueryContext(ctx, `SELECT name, type, "notnull", dflt_value FROM pragma_table_info(?)`, tableName)
 	if err != nil {
 		return nil, fmt.Errorf("read the columns of %s: %w", tableName, err)
 	}
@@ -117,47 +115,84 @@ func readColumns(ctx context.Context, conn *sql.DB, tableName string) (map[strin
 	return columns, rows.Err()
 }
 
-// RepairSchema adds the tables, columns and indexes the migrations define
-// but conn lacks. goose never reruns a migration it has recorded, so one
-// edited after any build applied it, a branch build included, since every
-// build migrates the same database, would otherwise never reach it. It
-// runs on every open, and on a host's database before it drains for a
-// restart.
+// RepairSchema adds the tables and columns the migrations define but conn
+// lacks. goose never reruns a migration it has recorded, so one edited
+// after any build applied it, a branch build included, since every build
+// migrates the same database, would otherwise never reach it.
+//
+// It runs in one transaction, so a process opening the database meanwhile
+// can't add the same column between the read and the repair. It adds what
+// it can and then fails naming the columns it can't add: a NOT NULL one
+// without a default, or one with an expression default. Indexes are left
+// alone: a missing one only slows queries, and building it on a large
+// table would hold the database.
 func RepairSchema(ctx context.Context, conn *sql.DB) error {
 	want, err := referenceSchema(ctx)
 	if err != nil {
 		return err
 	}
-	have, err := readSchema(ctx, conn)
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("repair the schema: %w", err)
 	}
-	var repairs []string
-	for _, name := range sortedKeys(want.tables) {
-		wantTable := want.tables[name]
-		haveTable, ok := have.tables[name]
+	have, err := readSchema(ctx, tx)
+	if err != nil {
+		return errors.Join(err, tx.Rollback())
+	}
+	repairs, unrepairable := plan(want, have)
+	for _, stmt := range repairs {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return errors.Join(fmt.Errorf("repair the schema with %q: %w", stmt, err), tx.Rollback())
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("repair the schema: %w", err)
+	}
+	for _, stmt := range repairs {
+		slog.Warn("Repaired the database schema an edited migration left behind", "statement", stmt)
+	}
+	if len(unrepairable) > 0 {
+		return fmt.Errorf("the database lacks columns Anvil can't add: %s", strings.Join(unrepairable, ", "))
+	}
+	return nil
+}
+
+// plan lists the statements that add what have lacks of want, and the
+// columns it lacks that can't be added.
+func plan(want, have schema) (repairs, unrepairable []string) {
+	for _, name := range sortedKeys(want) {
+		wantTable := want[name]
+		haveTable, ok := have[name]
 		if !ok {
 			repairs = append(repairs, wantTable.create)
 			continue
 		}
 		for _, col := range sortedKeys(wantTable.columns) {
-			if _, ok := haveTable.columns[col]; !ok {
-				repairs = append(repairs, addColumn(name, wantTable.columns[col]))
+			if _, ok := haveTable.columns[col]; ok {
+				continue
+			}
+			c := wantTable.columns[col]
+			if addable(c) {
+				repairs = append(repairs, addColumn(name, c))
+			} else {
+				unrepairable = append(unrepairable, name+"."+col)
 			}
 		}
 	}
-	for _, name := range sortedKeys(want.indexes) {
-		if _, ok := have.indexes[name]; !ok {
-			repairs = append(repairs, want.indexes[name])
-		}
+	return repairs, unrepairable
+}
+
+// literal matches a default ADD COLUMN takes as written: a number, a
+// string or NULL. pragma_table_info gives an expression default without
+// its parentheses, and ADD COLUMN refuses a non-constant one anyway.
+var literal = regexp.MustCompile(`^(?i:[+-]?[0-9]+(\.[0-9]+)?|'([^']|'')*'|NULL|TRUE|FALSE)$`)
+
+// addable reports whether ADD COLUMN can add c to a table with rows.
+func addable(c column) bool {
+	if !c.dflt.Valid {
+		return !c.notNull
 	}
-	for _, stmt := range repairs {
-		if _, err := conn.ExecContext(ctx, stmt); err != nil {
-			return fmt.Errorf("repair the schema with %q: %w", stmt, err)
-		}
-		slog.Warn("Repaired the database schema an edited migration left behind", "statement", stmt)
-	}
-	return nil
+	return literal.MatchString(c.dflt.String)
 }
 
 func addColumn(tableName string, c column) string {

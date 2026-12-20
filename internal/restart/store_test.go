@@ -286,7 +286,7 @@ func TestAMarkerThatCantBeSavedIsHeldInMemory(t *testing.T) {
 	s := restart.NewStore(brokenMarkers{Querier: db.New(conn)})
 	ctx := t.Context()
 	deferred := []restart.DeferredCall{{ToolCallID: "tc1", ToolName: "task", Input: `{"prompt":"go"}`}}
-	n, heldErr := s.Held()
+	n, heldErr := s.FlushHeld(ctx)
 	require.Zero(t, n)
 	require.NoError(t, heldErr)
 
@@ -295,7 +295,7 @@ func TestAMarkerThatCantBeSavedIsHeldInMemory(t *testing.T) {
 	require.ErrorIs(t, err, errNoColumn)
 	require.Error(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst-b"), SessionID: "s2"}))
 
-	n, heldErr = s.Held()
+	n, heldErr = s.FlushHeld(ctx)
 	require.Equal(t, 2, n)
 	require.ErrorIs(t, heldErr, errNoColumn)
 	got, err := s.Markers(ctx, "inst-a")
@@ -342,12 +342,12 @@ func TestAMarkerThatCantBeSavedIsHeldInMemory(t *testing.T) {
 	require.NoError(t, s.DeleteMarker(ctx, m.ID))
 	got, _ = s.Markers(ctx, "inst-a")
 	require.Empty(t, got)
-	n, heldErr = s.Held()
+	n, heldErr = s.FlushHeld(ctx)
 	require.Equal(t, 1, n)
 	require.ErrorIs(t, heldErr, errNoColumn, "inst-b's marker is still held")
 	others, _ := s.Markers(ctx, "inst-b")
 	require.NoError(t, s.DeleteMarker(ctx, others[0].ID))
-	n, heldErr = s.Held()
+	n, heldErr = s.FlushHeld(ctx)
 	require.Zero(t, n)
 	require.NoError(t, heldErr, "nothing held, nothing to report")
 }
@@ -397,4 +397,51 @@ func TestFollowUpsRoundTripPerInstance(t *testing.T) {
 	none, err := s.TakeFollowUps(ctx, "inst-a", func(string) bool { return true })
 	require.NoError(t, err)
 	require.Empty(t, none)
+}
+
+func TestTheNewestHeldMarkerOfACallWins(t *testing.T) {
+	t.Parallel()
+	_, conn := newStoreConn(t)
+	s := restart.NewStore(brokenMarkers{Querier: db.New(conn)})
+	ctx := t.Context()
+	require.Error(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst-a"), SessionID: "child", CallID: "m0$$call", LeafMessageID: "old"}))
+	require.Error(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst-a"), SessionID: "child", CallID: "m0$$call", LeafMessageID: "new"}))
+
+	got, ok, err := s.CallMarker(ctx, "m0$$call")
+
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "new", got.LeafMessageID)
+}
+
+func TestFlushingWritesHeldMarkersTheTableNowTakes(t *testing.T) {
+	t.Parallel()
+	_, conn := newStoreConn(t)
+	q := &switchable{Querier: db.New(conn), broken: true}
+	s := restart.NewStore(q)
+	ctx := t.Context()
+	require.Error(t, s.SaveMarker(ctx, restart.Marker{Owner: owner("inst-a"), SessionID: "s1", Wake: true}))
+	q.broken = false
+
+	n, err := s.FlushHeld(ctx)
+
+	require.NoError(t, err)
+	require.Zero(t, n)
+	got, err := s.Markers(ctx, "inst-a")
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Positive(t, got[0].ID, "the marker is a row now")
+	require.True(t, got[0].Wake)
+}
+
+type switchable struct {
+	db.Querier
+	broken bool
+}
+
+func (q *switchable) InsertResumeMarker(ctx context.Context, arg db.InsertResumeMarkerParams) error {
+	if q.broken {
+		return errNoColumn
+	}
+	return q.Querier.InsertResumeMarker(ctx, arg)
 }

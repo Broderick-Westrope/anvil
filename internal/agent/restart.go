@@ -123,11 +123,9 @@ func (a *sessionAgent) stopForRestart(ctx context.Context, t *turn) error {
 		m.Unwatched = owner.unwatched
 		m.ContinuesUserTurn = owner.continuesUserTurn
 	}
-	if err := a.restarts.store.SaveMarker(context.WithoutCancel(ctx), m); err != nil {
-		// The store holds the marker in memory, so the drain fails and the
-		// turn resumes in place.
-		slog.Warn("Kept the resume marker of a turn a restart stopped in memory; the restart won't go ahead", "session", m.SessionID, "error", err)
-	}
+	// A marker the table refuses is held in memory, which fails the drain,
+	// so the turn resumes in this process.
+	_ = a.restarts.store.SaveMarker(context.WithoutCancel(ctx), m)
 	if len(m.DeferredCalls) == 0 {
 		return ErrRestarting
 	}
@@ -267,16 +265,17 @@ func (c *coordinator) drain(ctx context.Context, run *drainRun, opts DrainOption
 	if run.takeGrants() {
 		carryErr = errors.Join(carryErr, c.carryGrants(ctx))
 	}
-	return errors.Join(carryErr, c.carryPrompts(ctx, true), c.carrySteers(ctx), c.carryFollowUps(ctx), c.heldMarkers())
+	return errors.Join(carryErr, c.carryPrompts(ctx, true), c.carrySteers(ctx), c.carryFollowUps(ctx), c.heldMarkers(ctx))
 }
 
-// heldMarkers fails a drain that stopped turns whose markers live only in
-// memory, so the restart resumes them in place rather than exec.
-func (c *coordinator) heldMarkers() error {
+// heldMarkers writes the markers held in memory, from this drain or an
+// earlier one, and fails the drain when any stay there, so the restart
+// resumes their turns in place rather than exec without them.
+func (c *coordinator) heldMarkers(ctx context.Context) error {
 	if c.restarts == nil {
 		return nil
 	}
-	n, err := c.restarts.store.Held()
+	n, err := c.restarts.store.FlushHeld(context.WithoutCancel(ctx))
 	if n == 0 {
 		return nil
 	}

@@ -295,3 +295,64 @@ func TestARestartDropsTheFollowUpsItCarriedWhenAbandoned(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, left)
 }
+
+// holdMarkers moves every marker of the instance from the table into the
+// store's memory, as a drain whose writes the table refused leaves them.
+func holdMarkers(t *testing.T, env fakeEnv, restarts *restart.Store) {
+	t.Helper()
+	saved, err := restarts.Markers(t.Context(), testInstanceID)
+	require.NoError(t, err)
+	_, err = env.conn.ExecContext(t.Context(), "DELETE FROM resume_markers")
+	require.NoError(t, err)
+	_, err = env.conn.ExecContext(t.Context(), "ALTER TABLE resume_markers RENAME TO resume_markers_away")
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = env.conn.Exec("ALTER TABLE resume_markers_away RENAME TO resume_markers") })
+	for _, m := range saved {
+		require.ErrorIs(t, restarts.SaveMarker(t.Context(), m), restart.ErrHeld)
+	}
+}
+
+func TestABackgroundCallWhoseMarkerIsHeldResumesInPlace(t *testing.T) {
+	t.Parallel()
+	c, env, restarts, store := newBackgroundRestartCoordinator(t)
+	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	callID, childID := stoppedBackgroundCall(t, env, restarts, c.restarts.self, parent.ID)
+	holdMarkers(t, env, restarts)
+	var mu sync.Mutex
+	var resumed []string
+	c.agents.Set("helper|2", newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		mu.Lock()
+		resumed = append(resumed, call.SessionID)
+		mu.Unlock()
+		return agentResultWithText("Fixed it."), nil
+	}))
+
+	require.Error(t, c.ResumeAfterRestart(t.Context()), "the table still can't be read")
+
+	result := queuedResult(t, store, parent.ID)
+	require.Equal(t, callID, result.CallID)
+	require.Contains(t, result.Text, "Fixed it.")
+	mu.Lock()
+	require.Equal(t, []string{childID}, resumed)
+	mu.Unlock()
+}
+
+func TestTheNextDrainWritesAMarkerAnEarlierOneHeld(t *testing.T) {
+	t.Parallel()
+	c, env, restarts, _ := newBackgroundRestartCoordinator(t)
+	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	callID, _ := stoppedBackgroundCall(t, env, restarts, c.restarts.self, parent.ID)
+	holdMarkers(t, env, restarts)
+	require.ErrorContains(t, c.Drain(t.Context(), time.Second, DrainOptions{}), "couldn't save the resume markers of 1 stopped turns")
+	c.drains.reset()
+	_, err = env.conn.ExecContext(t.Context(), "ALTER TABLE resume_markers_away RENAME TO resume_markers")
+	require.NoError(t, err)
+
+	require.NoError(t, c.Drain(t.Context(), time.Second, DrainOptions{}))
+
+	var n int
+	require.NoError(t, env.conn.QueryRowContext(t.Context(), "SELECT count(*) FROM resume_markers WHERE call_id = ?", callID).Scan(&n))
+	require.Equal(t, 1, n, "the held marker is in the table, so it survives the exec")
+}

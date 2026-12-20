@@ -178,9 +178,8 @@ func (a *sessionAgent) deferAgain(ctx context.Context, m restart.Marker, leaf st
 	}
 	next := m
 	next.Owner, next.LeafMessageID, next.DeferredCalls = a.restarts.self, leaf, calls
-	if err := a.restarts.store.SaveMarker(context.WithoutCancel(ctx), next); err != nil {
-		return fmt.Errorf("keep the calls a restart deferred again, so they won't resume: %w", err)
-	}
+	// A marker the table refuses is held in memory, like stopForRestart's.
+	_ = a.restarts.store.SaveMarker(context.WithoutCancel(ctx), next)
 	a.restarts.spend(ctx, m)
 	stop := &deferringStop{}
 	for _, call := range calls {

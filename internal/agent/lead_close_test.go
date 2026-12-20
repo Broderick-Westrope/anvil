@@ -54,6 +54,18 @@ func TestLeadCloseClosesAStoppedLead(t *testing.T) {
 	require.Equal(t, "No open leads.", f.leadTool(t, LeadListToolName, map[string]any{}))
 }
 
+func TestLeadCloseDropsFollowUpsTheLeadNeverRead(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	f.c.keepUnread(f.leadID, []string{"also do X"})
+
+	f.closeLead(t)
+
+	queuedResult(t, f.store, f.chief.ID)
+	require.NotContains(t, f.leadModel.lastPrompt(), "also do X")
+	require.Empty(t, f.c.takeUnread(f.leadID), "the close took them")
+}
+
 func TestLeadCloseUsesTheConfiguredPrompt(t *testing.T) {
 	t.Parallel()
 	f := newLeadQuestionFixture(t)
