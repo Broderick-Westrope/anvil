@@ -8,27 +8,45 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
 
-func (s *Server) listLeads(ctx context.Context, chiefID string, includeClosed bool) ([]api.Lead, error) {
-	rows, err := s.ws.Leads(ctx, chiefID, includeClosed)
+func (s *Server) listLeads(ctx context.Context, chiefID string, includeClosed bool, closedSince int64) ([]api.Lead, error) {
+	rows, err := s.ws.Leads(ctx, chiefID, includeClosed, closedSince)
 	if err != nil {
 		return nil, err
 	}
+	return s.wireLeads(chiefID, rows), nil
+}
+
+// listLeadsIn is listLeads for only the leads among ids, open or closed.
+func (s *Server) listLeadsIn(ctx context.Context, chiefID string, ids []string) ([]api.Lead, error) {
+	rows, err := s.ws.LeadsIn(ctx, chiefID, ids)
+	if err != nil {
+		return nil, err
+	}
+	return s.wireLeads(chiefID, rows), nil
+}
+
+func (s *Server) wireLeads(chiefID string, rows []workspace.ChiefLead) []api.Lead {
 	out := []api.Lead{}
 	for _, row := range rows {
 		l := apiconv.Lead(chiefID, row)
 		s.changes.attach(&l)
 		out = append(out, l)
 	}
-	return out, nil
+	return out
 }
 
 type (
 	leadListParams struct {
 		ChiefSessionID string `json:"chief_session_id"`
 		IncludeClosed  bool   `json:"include_closed"`
+		// ClosedSince limits the closed leads to those closed at or
+		// after it, in Unix milliseconds, and alone implies
+		// IncludeClosed.
+		ClosedSince int64 `json:"closed_since"`
 	}
 	leadMessageParams struct {
 		SessionID string `json:"session_id"`
@@ -92,7 +110,7 @@ func (s *Server) leadList(ctx context.Context, _ *callContext, p leadListParams)
 	if err != nil {
 		return nil, err
 	}
-	return s.listLeads(ctx, chief, p.IncludeClosed)
+	return s.listLeads(ctx, chief, p.IncludeClosed || p.ClosedSince > 0, p.ClosedSince)
 }
 
 func (s *Server) leadMarkViewed(ctx context.Context, _ *callContext, p sessionRef) (empty, error) {
@@ -103,6 +121,7 @@ func (s *Server) leadMarkViewed(ctx context.Context, _ *callContext, p sessionRe
 		return empty{}, err
 	}
 	s.changes.want(p.SessionID)
+	s.derived.noteLead(p.SessionID)
 	return empty{}, s.derived.flush(ctx)
 }
 

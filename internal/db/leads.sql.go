@@ -292,19 +292,27 @@ SELECT
     CAST(COALESCE(c.instance_start_token, 0) AS INTEGER) AS last_call_start_token,
     -- Only a finished or failed call's report is read, capped, since every
     -- lead is listed on each refresh.
-    CAST(CASE WHEN c.state IN ('completed', 'failed') THEN substr(c.result, 1, 16384) ELSE '' END AS TEXT) AS last_call_result
+    CAST(CASE WHEN c.state IN ('completed', 'failed') THEN substr(c.result, 1, 16384) ELSE '' END AS TEXT) AS last_call_result,
+    -- When its latest question that reached the user was asked, in any
+    -- state: one the chief answered or dismissed itself never did.
+    CAST(COALESCE((SELECT MAX(q.created_at) FROM lead_questions q
+        WHERE q.lead_session_id = l.session_id AND q.chief_verdict NOT IN ('answered', 'dismissed')), 0) AS INTEGER) AS last_question_at
 FROM leads l
 LEFT JOIN subagents sa ON sa.session_id = l.session_id
 LEFT JOIN sessions s ON s.id = l.session_id
 LEFT JOIN subagent_calls c ON c.rowid = (
     SELECT rowid FROM subagent_calls WHERE subagent_calls.session_id = l.session_id ORDER BY created_at DESC, rowid DESC LIMIT 1)
-WHERE l.chief_session_id = ?1 AND (CAST(?2 AS INTEGER) = 1 OR l.closed_at IS NULL)
+WHERE l.chief_session_id = ?1
+    AND (l.closed_at IS NULL OR (CAST(?2 AS INTEGER) = 1 AND l.closed_at >= CAST(?3 AS INTEGER)))
+    AND (CAST(?4 AS TEXT) = '' OR l.session_id = ?4)
 ORDER BY l.created_at, l.rowid
 `
 
 type ListChiefLeadsParams struct {
 	ChiefSessionID string `json:"chief_session_id"`
 	IncludeClosed  int64  `json:"include_closed"`
+	ClosedSince    int64  `json:"closed_since"`
+	SessionID      string `json:"session_id"`
 }
 
 type ListChiefLeadsRow struct {
@@ -328,10 +336,16 @@ type ListChiefLeadsRow struct {
 	LastCallPid        int64         `json:"last_call_pid"`
 	LastCallStartToken int64         `json:"last_call_start_token"`
 	LastCallResult     string        `json:"last_call_result"`
+	LastQuestionAt     int64         `json:"last_question_at"`
 }
 
 func (q *Queries) ListChiefLeads(ctx context.Context, arg ListChiefLeadsParams) ([]ListChiefLeadsRow, error) {
-	rows, err := q.query(ctx, q.listChiefLeadsStmt, listChiefLeads, arg.ChiefSessionID, arg.IncludeClosed)
+	rows, err := q.query(ctx, q.listChiefLeadsStmt, listChiefLeads,
+		arg.ChiefSessionID,
+		arg.IncludeClosed,
+		arg.ClosedSince,
+		arg.SessionID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -360,6 +374,7 @@ func (q *Queries) ListChiefLeads(ctx context.Context, arg ListChiefLeadsParams) 
 			&i.LastCallPid,
 			&i.LastCallStartToken,
 			&i.LastCallResult,
+			&i.LastQuestionAt,
 		); err != nil {
 			return nil, err
 		}

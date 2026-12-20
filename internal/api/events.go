@@ -184,9 +184,15 @@ type Lead struct {
 	// DisplayState is working, error, done, interrupted, idle or closed.
 	DisplayState string `json:"display_state"`
 	StateSince   int64  `json:"state_since"`
-	// Unseen is true when the lead's latest call ended after it was last
-	// viewed.
+	// Unseen is true when the lead's latest activity came after it was
+	// last viewed: its latest call ending (except a call the user stopped,
+	// or the close of a lead the user closed), its latest question that
+	// reached the user (not one the chief answered or dismissed itself),
+	// or the chief closing it.
 	Unseen bool `json:"unseen"`
+	// LastActivityAt is the time of that latest activity, 0 when it has
+	// none.
+	LastActivityAt int64 `json:"last_activity_at"`
 	// RunsElsewhere is true when another live process runs its call.
 	RunsElsewhere   bool          `json:"runs_elsewhere"`
 	CurrentActivity *LeadActivity `json:"current_activity,omitempty"`
@@ -196,6 +202,8 @@ type Lead struct {
 	FinishedAt      int64         `json:"finished_at,omitempty"`
 	ViewedAt        int64         `json:"viewed_at,omitempty"`
 	ClosedAt        int64         `json:"closed_at,omitempty"`
+	// ClosedBy is chief or user on a closed lead.
+	ClosedBy string `json:"closed_by,omitempty"`
 	// Questions are its open and proposed questions, oldest first.
 	Questions []Question `json:"questions,omitempty"`
 	// Result is what its latest call returned once it ended: its report,

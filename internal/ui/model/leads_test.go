@@ -398,6 +398,37 @@ func TestLeadsRecordViewsInTheChiefWindow(t *testing.T) {
 	require.Len(t, x.ws.viewed, 3, "a session that isn't a lead isn't recorded")
 }
 
+func TestALeadOnScreenIsViewedOnlyWhileTheWindowHasFocus(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.leads = []session.ChiefLead{runningLead("a", "Fix the leak")}
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+	x.host.viewedChild = "a"
+	x.run(t, x.f.DrillInChanged(nil))
+	require.Equal(t, []string{"a"}, x.ws.viewed)
+
+	x.run(t, x.f.Observe(tea.BlurMsg{}))
+	x.ws.leads = []session.ChiefLead{{SessionID: "a", Title: "Fix the leak", LastCallState: session.SubagentCallCompleted, FinishedAt: 900_000, ViewedAt: 800_000}}
+	x.run(t, x.f.Observe(callEvent("a", session.SubagentCallCompleted)))
+	require.Equal(t, []string{"a"}, x.ws.viewed, "nobody is looking while the window is unfocused")
+
+	x.run(t, x.f.Observe(tea.FocusMsg{}))
+	require.Equal(t, []string{"a", "a"}, x.ws.viewed, "its end is seen once the window has focus again")
+
+	x.ws.leads[0].ViewedAt = 901_000
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+	x.run(t, x.f.Observe(tea.BlurMsg{}))
+	x.run(t, x.f.Observe(tea.FocusMsg{}))
+	require.Len(t, x.ws.viewed, 2, "nothing new to see")
+
+	x.ws.leads[0].ViewedAt = 800_000
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+	x.host.viewedChild = ""
+	x.run(t, x.f.DrillInChanged(nil))
+	x.run(t, x.f.Observe(tea.FocusMsg{}))
+	require.Len(t, x.ws.viewed, 3, "only leaving it records it, not focus with no lead on screen")
+}
+
 func TestASpecialistUnderALeadKeepsTheLeadViewed(t *testing.T) {
 	t.Parallel()
 	x := newLeadsFixture(t)

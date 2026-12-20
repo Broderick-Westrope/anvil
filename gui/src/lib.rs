@@ -12,6 +12,7 @@ pub mod decide;
 pub mod discovery;
 pub mod fixture;
 pub mod focus;
+pub mod home;
 pub mod leads;
 pub mod live;
 pub mod model;

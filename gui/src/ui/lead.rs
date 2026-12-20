@@ -144,7 +144,7 @@ fn pills(s: &State, specialists: &[transcript::Specialist], p: &Palette) -> El {
                 .help(spec.step.clone())
                 .child(icon(glyph, 14.0).color(if run { p.ink } else { p.ink3 }))
                 .child(text(spec.name.clone()).font(sans(13.0, 500.0)).color(if run { p.ink } else { p.ink2 }))
-                .on_press(|s: &mut State| s.dock.details = !s.dock.details),
+                .on_press(super::guard(|s: &mut State, _: &mut Tx| s.dock.details = !s.dock.details)),
         );
     }
     let toggle = if s.dock.details { "Hide details" } else { "Details" };
@@ -157,7 +157,7 @@ fn pills(s: &State, specialists: &[transcript::Specialist], p: &Palette) -> El {
             .radius(8.0)
             .hover_fill(p.hover)
             .child(text(toggle).font(sans(13.0, 400.0)).color(p.ink3))
-            .on_press(|s: &mut State| s.dock.details = !s.dock.details),
+            .on_press(super::guard(|s: &mut State, _: &mut Tx| s.dock.details = !s.dock.details)),
     );
     let mut out = col().w_full().child(line);
     if s.dock.details {
@@ -272,7 +272,7 @@ fn small(key: &str, label: &str, hint: &str, primary: bool, off: bool, p: &Palet
     if off {
         out = out.opacity(0.4);
     } else {
-        out = out.hover_fill(hover).on_press(on);
+        out = out.hover_fill(hover).on_press(super::guard(on));
     }
     out
 }
@@ -335,6 +335,21 @@ fn done(s: &State, lead: &Lead, p: &Palette) -> El {
         out = out
             .child(section(&format!("Feedback for {who}"), p))
             .child(col().key("feedback").w_full().pt(16.0).px(20.0).pb(16.0).fill(p.wash).radius(12.0).child(field));
+    }
+    out
+}
+
+/// A lead the chief closed itself, opened from home, read-only (the mock's `viewDone` on a
+/// closed lead): its brief, cost and what it reported. The server drops a closed lead's
+/// changes, so none show.
+pub fn closed(lead: &Lead, p: &Palette) -> El {
+    let word = if lead.closed_by == "chief" { "Closed by the chief" } else { "Closed" };
+    let mut out = col().key("focus-closed").w_full().child(kind_line(&theme::DONE, word, 0.0, p)).child(title(model::label(lead), p));
+    if shows_cost(lead.cost) {
+        out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
+    }
+    if !lead.result.trim().is_empty() {
+        out = out.child(col().key("closed-result").w_full().pt(24.0).child(super::sheet::markdown(lead.result.trim(), 17.0, 28.0, p)));
     }
     out
 }

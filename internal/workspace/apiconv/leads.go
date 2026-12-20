@@ -12,10 +12,10 @@ import (
 func Lead(chiefID string, l workspace.ChiefLead) api.Lead {
 	wire := api.Lead{
 		SessionID: l.SessionID, ChiefSessionID: chiefID, Handle: l.Handle, Title: l.Title, Label: l.Label,
-		DisplayState: string(l.Display), StateSince: l.StateSince, Unseen: !l.EndSeen(),
+		DisplayState: string(l.Display), StateSince: l.StateSince, Unseen: l.Unseen(), LastActivityAt: l.LastActivityAt(),
 		RunsElsewhere: l.RunsElsewhere, LastCallState: string(l.LastCallState), Cost: l.Cost,
 		CreatedAt: l.CreatedAt, FinishedAt: l.FinishedAt, ViewedAt: l.ViewedAt, ClosedAt: l.ClosedAt,
-		Result: leadResult(l.LastCallResult),
+		ClosedBy: string(l.ClosedBy), Result: leadResult(l.LastCallResult),
 	}
 	if l.CurrentTool != "" {
 		wire.CurrentActivity = &api.LeadActivity{Tool: l.CurrentTool}
@@ -42,9 +42,15 @@ func FromLead(l api.Lead) workspace.ChiefLead {
 			SessionID: l.SessionID, Handle: l.Handle, Title: l.Title, Label: l.Label,
 			LastCallState: session.SubagentCallState(l.LastCallState), Running: l.DisplayState == string(session.LeadWorking),
 			CreatedAt: l.CreatedAt, FinishedAt: l.FinishedAt, ViewedAt: l.ViewedAt, ClosedAt: l.ClosedAt, Cost: l.Cost,
+			ClosedBy: session.LeadCloser(l.ClosedBy),
 		},
 		Display: session.LeadState(l.DisplayState), StateSince: l.StateSince, RunsElsewhere: l.RunsElsewhere,
 	}
+	// The wire has no question time, so the latest activity stands in for
+	// it: activity later than the call's end and the chief's close can
+	// only be a question, and a stand-in no later than either moves
+	// neither Unseen nor LastActivityAt.
+	row.LastQuestionAt = l.LastActivityAt
 	if l.CurrentActivity != nil {
 		row.CurrentTool = l.CurrentActivity.Tool
 	}

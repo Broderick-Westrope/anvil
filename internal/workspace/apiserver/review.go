@@ -84,7 +84,7 @@ func (s *Server) reviewOwner(ctx context.Context, chief, worktree, branch string
 	if err != nil {
 		return "", false, fmt.Errorf("find the review's owner: %w", err)
 	}
-	leads, err := s.listLeads(ctx, chief, false)
+	leads, err := s.listLeads(ctx, chief, false, 0)
 	if err != nil {
 		return "", false, err
 	}

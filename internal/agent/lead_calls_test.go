@@ -21,6 +21,7 @@ func TestCloseLeadClosesAStoppedLeadWithoutAToolCall(t *testing.T) {
 	require.Equal(t, callID, notice.CallID)
 	require.Contains(t, notice.Text, fmt.Sprintf("Lead %s is closed.", f.handle))
 	require.NotZero(t, f.lead(t).ClosedAt)
+	require.Equal(t, session.LeadClosedByUser, f.closedBy(t))
 	require.Contains(t, f.leadModel.lastPrompt(), config.DefaultChiefClosePrompt)
 }
 

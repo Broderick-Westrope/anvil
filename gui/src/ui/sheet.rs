@@ -20,7 +20,8 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
         Some(Target::Permission(id)) => s.model.permission(id).map(|perm| permission_view(s, perm, p)),
         Some(Target::Lead(id)) => s.model.lead(id).map(|lead| super::lead::view(s, lead, p)),
         Some(Target::Handled(id)) => s.handled.iter().find(|q| q.question_id == *id).map(|q| super::chief::handled_view(s, q, p)),
-        None => None,
+        Some(Target::Closed(id)) => s.home.lead(id).map(|lead| super::lead::closed(lead, p)),
+        None => super::home::view(s, p),
     };
     let mut pane = col().key("focus").grow(1.0).min_w(0.0).h_full().my(8.0).fill(p.page).radius(16.0);
     pane = match body {
@@ -28,7 +29,21 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
             // A sheet's unkeyed contents would otherwise be matched by position to the last
             // sheet's and spring from their places; a new sheet lands whole, as the mock's does.
             let page = col().w_full().max_w(MEASURE + 2.0 * GUTTER).px(GUTTER).pt(40.0).pb(56.0).instant_changes().child(body);
-            pane.child(col().key("focus-scroll").w_full().grow(1.0).min_h(0.0).items_center().scroll(ScrollSpec::default()).child(page))
+            let key = super::sheet_scroll_key(s.selected.as_ref());
+            let (saved, at) = (s.sheet_scroll.clone(), key.clone());
+            pane.child(
+                col()
+                    .key(key)
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .items_center()
+                    .scroll(ScrollSpec::default())
+                    .on_scroll_offset(move |pos: rune::ScrollPos| {
+                        saved.borrow_mut().insert(at.clone(), pos.offset[1]);
+                    })
+                    .child(page),
+            )
         }
         None => pane.child(empty(s, p)),
     };
@@ -44,17 +59,22 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
     pane
 }
 
+/// Home with nothing new, or nothing selected that still shows: "Nothing new" while a lead is
+/// open, else "Nothing running".
 fn empty(s: &State, p: &Palette) -> El {
-    let headline = if s.model.leads().next().is_some() { "Nothing in this view" } else { "Nothing running" };
-    col()
+    let running = s.model.leads().next().is_some();
+    let out = col()
         .key("focus-empty")
         .w_full()
         .grow(1.0)
         .items_center()
         .justify_center()
         .gap(8.0)
-        .child(text(headline).font(serif(26.0, 450.0).lh(31.0)).color(p.ink2))
-        .child(text("Ask the chief to start a lead.").font(sans(13.0, 400.0)).color(p.ink3))
+        .child(text(if running { "Nothing new" } else { "Nothing running" }).font(serif(26.0, 450.0).lh(31.0)).color(p.ink2));
+    if running {
+        return out;
+    }
+    out.child(text("Ask the chief to start a lead.").font(sans(13.0, 400.0)).color(p.ink3))
 }
 
 /// The kind line over the title: glyph and word in one colour, and on the right what the lead

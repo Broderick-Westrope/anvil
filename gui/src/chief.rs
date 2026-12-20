@@ -289,6 +289,7 @@ impl State {
                     state => (state.to_string(), model::label(lead)),
                 }
             }
+            Target::Closed(id) => ("closed".to_string(), model::label(self.home.lead(id)?)),
             Target::Handled(id) => {
                 let q = self.handled.iter().find(|q| q.question_id == *id)?;
                 let handle = format!("@{}", q.handle.trim_start_matches('@'));
@@ -403,7 +404,8 @@ mod tests {
     use crate::wire::StreamMsg;
 
     fn runtime(selected: Option<Target>) -> rune::Runtime<State> {
-        let mut rt = App::new(spec()).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.window_focus(true);
         rt.state.select(selected);
         rt.frame(0.0);
         rt

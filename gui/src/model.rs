@@ -39,6 +39,10 @@ pub enum Update {
     Turned { local: String, prompt: String, result: Result<crate::api::TurnTicket, String> },
     /// `question.list` for the Chief handled fold came back.
     Handled(Result<Vec<Question>, String>),
+    /// `lead.list` with the closed leads home lists came back.
+    Home(Result<Vec<Lead>, String>),
+    /// `lead.mark_viewed` for a lead at an activity time came back, or failed.
+    Viewed { activity: (String, i64), ok: bool },
     /// Today's cost, from `usage.summary`.
     Usage(UsageSummary),
 }
@@ -99,6 +103,11 @@ pub struct Model {
     entities: BTreeMap<String, Entry>,
     /// Today's cost, once a `usage.summary` has come back.
     pub usage: Option<UsageSummary>,
+    /// How many times an open lead has left as closed (a `lead.changed` saying so, or a snapshot
+    /// without it), so home knows to read its closed leads again.
+    pub closes: u64,
+    /// Closed leads `lead.changed` has brought since home last took them.
+    pub closed_news: Vec<Lead>,
 }
 
 impl Model {
@@ -112,7 +121,9 @@ impl Model {
             | Update::ChiefLines { .. }
             | Update::Chief { .. }
             | Update::Turned { .. }
-            | Update::Handled(_) => {}
+            | Update::Handled(_)
+            | Update::Home(_)
+            | Update::Viewed { .. } => {}
             Update::Usage(summary) => self.usage = Some(summary),
         }
     }
@@ -153,8 +164,19 @@ impl Model {
 
     /// A snapshot replaces everything this endpoint said before.
     pub fn apply_snapshot(&mut self, id: &str, snapshot: Snapshot) {
+        let held: Vec<String> = self
+            .entities
+            .iter()
+            .filter(|(_, entry)| entry.source == id && matches!(entry.entity, Entity::Lead(_)))
+            .map(|(key, _)| key.clone())
+            .collect();
         self.entities.retain(|_, entry| entry.source != id);
         let Some(global) = snapshot.scopes.get("global") else { return };
+        let open: BTreeSet<String> =
+            global.leads.iter().filter(|l| l.display_state != "closed").map(|l| format!("lead:{}", l.session_id)).collect();
+        if held.iter().any(|key| !open.contains(key)) {
+            self.closes += 1;
+        }
         if let Some(host) = self.hosts.get_mut(id) {
             if let Some(info) = &global.info {
                 host.info = Some(info.clone());
@@ -189,6 +211,12 @@ impl Model {
         match event.kind.as_str() {
             "lead.changed" => {
                 if let Some(lead) = decode::<Lead>(&event.data) {
+                    if lead.display_state == "closed" {
+                        if self.lead(&lead.session_id).is_some() {
+                            self.closes += 1;
+                        }
+                        self.closed_news.push(lead.clone());
+                    }
                     self.put_lead(id, lead);
                 }
             }
@@ -311,7 +339,7 @@ impl Model {
                 let chief = &self.lead(id)?.chief_session_id;
                 self.hosts.iter().find(|(_, host)| host.chief_ids().contains(chief)).map(|(id, _)| id.clone())?
             }
-            Target::Handled(_) => return None,
+            Target::Handled(_) | Target::Closed(_) => return None,
         };
         self.hosts.get(&endpoint_id).map(|host| host.endpoint.socket.clone())
     }
@@ -321,6 +349,7 @@ impl Model {
     pub fn still_open(&self, target: &Target) -> bool {
         match target {
             Target::Lead(id) => self.lead(id).is_some(),
+            Target::Closed(_) => false,
             _ => self.awaits_answer(target),
         }
     }
@@ -348,7 +377,7 @@ impl Model {
             Target::Question(id) => {
                 self.question(*id).is_some_and(|q| (q.state == "open" || q.state == "proposed") && q.answer_sent_at == 0)
             }
-            Target::Lead(_) | Target::Handled(_) => false,
+            Target::Lead(_) | Target::Handled(_) | Target::Closed(_) => false,
         }
     }
 
@@ -379,6 +408,8 @@ pub enum Target {
     Lead(String),
     /// A question the chief handled, in the Chief handled fold.
     Handled(i64),
+    /// A lead the chief closed itself, opened from home.
+    Closed(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -501,8 +532,9 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
     let mut asks: Vec<(String, Item)> = Vec::new();
     for q in model.questions() {
         if (q.state == "open" || q.state == "proposed") && q.answer_sent_at == 0 {
-            let item =
+            let mut item =
                 Item::new(Target::Question(q.question_id), Kind::Question, question_handle(model, q), first_line(&q.body), q.created_at);
+            item.unseen = model.lead(&q.lead_id).is_some_and(|l| l.unseen);
             asks.push((q.lead_id.clone(), item));
         }
     }
@@ -512,6 +544,7 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
         let who = lead.map_or_else(|| "Chief".to_string(), |l| handle(&l.handle, &l.session_id));
         let mut item = Item::new(Target::Permission(p.id.clone()), Kind::Permission, who, text, p.created_at);
         item.command = first_line(&p.input);
+        item.unseen = lead.is_some_and(|l| l.unseen);
         asks.push((lead.map(|l| l.session_id.clone()).unwrap_or_default(), item));
     }
     asks.retain(|(_, item)| !hidden.contains(&item.target));
@@ -637,10 +670,13 @@ fn needing(groups: &[Group]) -> Vec<Target> {
     groups.iter().filter(|g| g.kind == GroupKind::NeedsYou).flat_map(|g| g.items.iter().map(|item| item.target.clone())).collect()
 }
 
-/// The row after (or before) `selected`; the first row when nothing in the queue is selected.
+/// The row after (or before) `selected`; from home (nothing in the queue selected) `j` starts at
+/// the first row and `k` at the last.
 pub fn step(groups: &[Group], selected: Option<&Target>, forward: bool) -> Option<Target> {
     let rows = order(groups);
-    let Some(at) = selected.and_then(|t| rows.iter().position(|row| row == t)) else { return rows.first().cloned() };
+    let Some(at) = selected.and_then(|t| rows.iter().position(|row| row == t)) else {
+        return if forward { rows.first().cloned() } else { rows.last().cloned() };
+    };
     let next = if forward { (at + 1).min(rows.len() - 1) } else { at.saturating_sub(1) };
     rows.get(next).cloned()
 }
@@ -778,6 +814,51 @@ mod tests {
         model.apply_event("chief", event("lead.changed", "lead:l1", json!({"session_id": "l1", "display_state": "closed"})));
         assert_eq!(model.background_tasks().count(), 0);
         assert!(model.lead("l1").is_none());
+    }
+
+    #[test]
+    fn a_lead_leaving_as_closed_counts_a_close_and_keeps_its_closed_copy() {
+        let mut model = two_hosts();
+        let lead =
+            |id: &str, state: &str| json!({"session_id": id, "chief_session_id": "c-topics", "display_state": state, "closed_by": "chief"});
+        model.apply_event("chief", event("lead.changed", "lead:l1", lead("l1", "done")));
+        assert_eq!(model.closes, 0);
+        model.apply_event("chief", event("lead.changed", "lead:l1", lead("l1", "closed")));
+        assert_eq!(model.closes, 1);
+        assert_eq!(model.closed_news.iter().map(|l| (l.session_id.as_str(), l.closed_by.as_str())).collect::<Vec<_>>(), [("l1", "chief")]);
+        model.apply_event("chief", event("lead.changed", "lead:l1", lead("l1", "closed")));
+        assert_eq!(model.closes, 1, "a closed lead republished (marked viewed) isn't another close");
+        assert_eq!(model.closed_news.len(), 2, "but its new copy still reaches home");
+
+        model.apply_event("chief", event("lead.changed", "lead:l2", lead("l2", "working")));
+        model.apply_snapshot(
+            "chief",
+            snapshot(json!({"leads": [{"session_id": "l3", "chief_session_id": "c-topics", "display_state": "working"}]})),
+        );
+        assert_eq!(model.closes, 2, "a snapshot without an open lead counts as a close");
+        model.apply_snapshot(
+            "chief",
+            snapshot(json!({"leads": [{"session_id": "l3", "chief_session_id": "c-topics", "display_state": "working"}]})),
+        );
+        assert_eq!(model.closes, 2);
+    }
+
+    #[test]
+    fn an_ask_row_carries_its_leads_unseen() {
+        let model = crate::fixture::model();
+        let mut model = model;
+        model.apply_event(
+            "chief",
+            event(
+                "lead.changed",
+                "lead:lead-triage",
+                json!({"session_id": "lead-triage", "chief_session_id": "chief-topics", "handle": "triage-intake", "display_state": "working", "unseen": true, "last_activity_at": 5}),
+            ),
+        );
+        let groups = queue(&model, &BTreeSet::new());
+        let row = |t: Target| groups.iter().flat_map(|g| &g.items).find(|i| i.target == t).cloned().unwrap();
+        assert!(row(Target::Question(57)).unseen, "a question asked counts as its lead's activity");
+        assert!(!row(Target::Question(41)).unseen);
     }
 
     #[test]
@@ -1088,6 +1169,7 @@ mod tests {
         );
         let rows = order(&groups);
         assert_eq!(step(&groups, None, true), Some(rows[0].clone()));
+        assert_eq!(step(&groups, None, false), rows.last().cloned(), "k from home starts at the last row");
         assert_eq!(step(&groups, Some(&rows[0]), true), Some(rows[1].clone()));
         assert_eq!(step(&groups, Some(&rows[0]), false), Some(rows[0].clone()));
         assert_eq!(step(&groups, rows.last(), true), rows.last().cloned());

@@ -113,7 +113,7 @@ func TestMarkingALeadViewedAsksForItsChanges(t *testing.T) {
 	}, session.Lead{ChiefSessionID: chief.ID}, session.SubagentCall{ID: lead.ID + "-start", SessionID: lead.ID, Kind: session.SubagentCallNew})
 	require.NoError(t, err)
 	s := New(f.Context, f.Workspace, "test-build")
-	leads, err := s.listLeads(t.Context(), chief.ID, false)
+	leads, err := s.listLeads(t.Context(), chief.ID, false, 0)
 	require.NoError(t, err)
 	require.Len(t, leads, 1)
 	s.changes.seed(lead.ID, changesEntry{finishedAt: leads[0].FinishedAt, readAt: time.Now()})

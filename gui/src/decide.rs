@@ -17,7 +17,8 @@ impl State {
         }
         self.selected = target;
         self.chosen_at = self.clock;
-        self.viewing.clear();
+        self.seen.restart();
+        self.home.visible.clear();
         self.dock = Dock::default();
     }
 
@@ -33,16 +34,34 @@ impl State {
         groups
     }
 
-    /// Keeps a row selected, as the mock's `ensureCursor`: the first row when nothing is, and
-    /// where `land` puts the cursor when the selected row leaves the queue.
+    /// Keeps the selection on something that still shows. Nothing selected is home, which
+    /// stays; a closed lead opened from home stays while home holds it; a row that leaves the
+    /// queue lands the cursor where `land` puts it. A row that leaves while the window is in the
+    /// background takes any unsent draft with it, which is toasted when Brodie comes back.
     pub fn ensure_cursor(&mut self) {
         let groups = self.groups();
         let rows = model::order(&groups);
-        let keep = self.selected.as_ref().is_some_and(|t| rows.contains(t));
-        if !keep {
-            let next = match &self.selected {
-                Some(gone) => model::land(&self.last_groups, &groups, gone),
-                None => rows.first().cloned(),
+        let keep = match &self.selected {
+            None => true,
+            Some(Target::Closed(id)) => self.home.lead(id).is_some(),
+            Some(target) => rows.contains(target),
+        };
+        if !keep && let Some(gone) = self.selected.clone() {
+            if !self.present()
+                && let Some(draft) = self.draft().filter(|d| !d.is_empty())
+            {
+                let handle = self
+                    .last_groups
+                    .iter()
+                    .flat_map(|g| g.items.iter())
+                    .find(|item| item.target == gone)
+                    .map(|item| item.handle.clone())
+                    .unwrap_or_else(|| self.handle_of(&gone));
+                self.lost_draft = Some((handle, draft));
+            }
+            let next = match gone {
+                Target::Closed(_) => None,
+                gone => model::land(&self.last_groups, &groups, &gone),
             };
             self.select(next);
         }
@@ -268,7 +287,14 @@ impl State {
             return true;
         }
         if ev.key == Key::Escape {
-            self.back(tx);
+            if self.dock.mode != Mode::Proposal {
+                self.back(tx);
+            } else if self.selected.is_some() {
+                self.go_home();
+                tx.blur();
+            } else {
+                return false;
+            }
             return true;
         }
         if ev.key == Key::Enter && ev.mods.cmd {

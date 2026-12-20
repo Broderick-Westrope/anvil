@@ -5,10 +5,11 @@
 mod chief;
 mod cost;
 mod dock;
+mod home;
 mod lead;
 mod sheet;
 
-use rune::{Color, Cx, El, Icon, ScrollSpec, Span, col, el, icon, rich, row, text};
+use rune::{Color, Cx, El, Icon, ScrollSpec, Span, Tx, col, el, icon, rich, row, text};
 
 use crate::app::State;
 use crate::model::{self, ChangeLook, Conn, Group, GroupKind, Item, Kind, Target};
@@ -22,6 +23,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(p.side)
+        .on_any_press(|s: &mut State, _, _, tx: &mut Tx| s.pointer_down(tx.clock(), tx.press_activation()))
         .child(
             col()
                 .key("queue")
@@ -35,6 +37,19 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(if s.chief_open { chief::pane(s, theme::chief_width(width), &p) } else { chief::rail(&p) });
     window.children(cost::popover(s, &p).into_iter().flatten())
 }
+
+/// A press handler that sits out the click a drop to home swallows (`State::take_swallowed`).
+pub(crate) fn guard(f: impl Fn(&mut State, &mut Tx) + 'static) -> impl Fn(&mut State, &mut Tx) + 'static {
+    move |s: &mut State, tx: &mut Tx| {
+        if !s.take_swallowed() {
+            f(s, tx);
+        }
+    }
+}
+
+/// Swallows a press so it doesn't fall through to the queue's empty space, as the mock's group
+/// headers and notes do.
+fn inert(_: &mut State) {}
 
 /// The bar over the queue column, which is also the window's titlebar band: the wordmark clears
 /// the macOS traffic lights (`inset`) as a native unified titlebar does. On its right, cost today;
@@ -50,8 +65,17 @@ fn top_bar(s: &State, inset: f32, p: &Palette) -> El {
         .gap(8.0)
         .items_center()
         .window_drag()
-        .child(icon(&theme::ANVIL, 18.0).color(p.ink))
-        .child(text("anvil").font(serif(19.0, 600.0).tracking(-0.19)).color(p.ink))
+        .child(
+            row()
+                .key("wordmark")
+                .label("Home")
+                .help("Home (esc)")
+                .gap(8.0)
+                .items_center()
+                .child(icon(&theme::ANVIL, 18.0).color(p.ink))
+                .child(text("anvil").font(serif(19.0, 600.0).tracking(-0.19)).color(p.ink))
+                .on_press(guard(|s: &mut State, _: &mut Tx| s.go_home())),
+        )
         .child(el().grow(1.0))
         .children(cost::button(s, p))
 }
@@ -62,7 +86,9 @@ fn queue_list(s: &State, p: &Palette) -> El {
     for (index, group) in groups.iter().filter(|g| g.kind != GroupKind::Handled).enumerate() {
         list = list.child(group_header(group, index == 0, p));
         if group.items.is_empty() {
-            list = list.child(text("Nothing needs you.").font(serif(15.0, 400.0).italic().lh(21.0)).color(p.ink3).px(24.0).py(8.0));
+            list = list.child(
+                text("Nothing needs you.").font(serif(15.0, 400.0).italic().lh(21.0)).color(p.ink3).px(24.0).py(8.0).on_press(inert),
+            );
         }
         for item in &group.items {
             list = list.child(queue_row(s, item, p));
@@ -79,7 +105,14 @@ fn queue_list(s: &State, p: &Palette) -> El {
             list = list.child(chief::fold_row(s, item, p));
         }
     }
-    let scroll = col().key("queue-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(list);
+    let scroll = col()
+        .key("queue-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .on_press(guard(|s: &mut State, _: &mut Tx| s.go_home()))
+        .child(list);
     if s.handled_open {
         return scroll;
     }
@@ -101,6 +134,16 @@ fn group_header(group: &Group, first: bool, p: &Palette) -> El {
         .sticky_top(0.0)
         .child(text(group.kind.title()).font(sans(13.0, 600.0).lh(16.0)).color(p.ink2))
         .child(text(group.items.len().to_string()).font(sans(13.0, weight).lh(16.0)).color(count))
+        .on_press(inert)
+}
+
+/// The focus pane's scroll viewport for `selected`'s sheet, or home's: one per sheet, so each
+/// keeps its own place.
+pub fn sheet_scroll_key(selected: Option<&Target>) -> String {
+    match selected {
+        Some(target) => format!("focus-scroll-{}", target_key(target)),
+        None => "focus-scroll-home".to_string(),
+    }
 }
 
 /// The key of `target`'s queue row is `row-` and this.
@@ -110,6 +153,7 @@ pub fn target_key(target: &Target) -> String {
         Target::Permission(id) => format!("permission-{id}"),
         Target::Lead(id) => format!("lead-{id}"),
         Target::Handled(id) => format!("handled-{id}"),
+        Target::Closed(id) => format!("closed-{id}"),
     }
 }
 
@@ -170,7 +214,7 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
         .fill(if selected { p.page } else { Color::TRANSPARENT })
         .child(icon(&theme::JOIN_TOP, 12.0).key(part("join-top")).color(join).pin(None, Some(-12.0), Some(0.0), None).raise())
         .child(icon(&theme::JOIN_BOTTOM, 12.0).key(part("join-bottom")).color(join).pin(None, None, Some(0.0), Some(-12.0)).raise());
-    if item.unseen && !selected {
+    if s.shows_dot(&item.target, item.unseen) {
         let top = if compact {
             11.0
         } else if item.kind == Kind::Review {
@@ -180,7 +224,7 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
         };
         shape = shape.child(el().key(part("new")).size(6.0, 6.0).radius(3.0).fill(lit).absolute(2.0, top));
     }
-    let shape = shape.on_press(move |s: &mut State| s.select(Some(target.clone())));
+    let shape = shape.on_press(guard(move |s: &mut State, _: &mut Tx| s.select(Some(target.clone()))));
     let glyph = row().key(part("glyph")).w(20.0).justify_center().child(icon(glyph, 16.0).color(tint).group_color(lit));
 
     if compact {

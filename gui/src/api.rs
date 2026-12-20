@@ -112,7 +112,11 @@ pub struct Lead {
     /// working, error, done, interrupted, idle or closed.
     pub display_state: String,
     pub state_since: i64,
+    /// Its latest activity came after it was last viewed: its call ending (not one Brodie
+    /// stopped or closed), its latest question, or the chief closing it.
     pub unseen: bool,
+    /// When that latest activity was, Unix ms; 0 when it has none.
+    pub last_activity_at: i64,
     pub runs_elsewhere: bool,
     pub current_activity: Option<LeadActivity>,
     pub last_call_state: String,
@@ -121,6 +125,8 @@ pub struct Lead {
     pub finished_at: i64,
     pub viewed_at: i64,
     pub closed_at: i64,
+    /// `chief` or `user` on a closed lead.
+    pub closed_by: String,
     /// What its latest call returned once it ended: its report, or why it failed or stopped.
     pub result: String,
     pub questions: Vec<Question>,

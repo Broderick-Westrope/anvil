@@ -2,6 +2,7 @@ package workspace_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -251,4 +252,34 @@ func TestChiefLeadsReadsAToolOnlyFromAnAssistantLeaf(t *testing.T) {
 			require.Empty(t, got[0].CurrentTool)
 		})
 	}
+}
+
+// failingLeads fails every lead list read.
+type failingLeads struct{ session.Service }
+
+func (failingLeads) ChiefLeadsIn(context.Context, string, []string) ([]session.ChiefLead, error) {
+	return nil, errors.New("disk gone")
+}
+
+func TestLeadsInReadsTheNamedLeadsWithTheirState(t *testing.T) {
+	f := branchfixture.New(t)
+	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
+	require.NoError(t, err)
+	lead, err := f.Sessions.CreateTaskSession(f.Context, "msg-1$$call-1", chief.ID, "Fix the leak")
+	require.NoError(t, err)
+	_, err = f.Sessions.CreateLeadSubagent(f.Context, session.Subagent{
+		SessionID: lead.ID, ParentSessionID: chief.ID, Origin: session.SubagentOriginTask, AgentType: "lead", Depth: 3,
+	}, session.Lead{ChiefSessionID: chief.ID}, session.SubagentCall{ID: lead.ID + "-start", SessionID: lead.ID, Kind: session.SubagentCallNew})
+	require.NoError(t, err)
+	coord := &leadsCoordinator{running: map[string]bool{lead.ID: true}}
+
+	got, err := workspace.NewAppWorkspace(&app.App{Sessions: f.Sessions, AgentCoordinator: coord}, f.Config).LeadsIn(f.Context, chief.ID, []string{lead.ID})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, session.LeadWorking, got[0].Display)
+
+	_, err = workspace.NewAppWorkspace(&app.App{Sessions: failingLeads{f.Sessions}, AgentCoordinator: coord}, f.Config).LeadsIn(f.Context, chief.ID, []string{lead.ID})
+	require.EqualError(t, err, "disk gone")
+	_, err = workspace.NewAppWorkspace(&app.App{Sessions: f.Sessions}, f.Config).LeadsIn(f.Context, chief.ID, []string{lead.ID})
+	require.EqualError(t, err, "agent coordinator not initialized")
 }

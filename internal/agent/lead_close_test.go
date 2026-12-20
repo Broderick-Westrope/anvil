@@ -30,6 +30,20 @@ func (f *leadQuestionFixture) lead(t *testing.T) session.Lead {
 	return lead
 }
 
+// closedBy is who closed the fixture's lead, by the chief's lead list.
+func (f *leadQuestionFixture) closedBy(t *testing.T) session.LeadCloser {
+	t.Helper()
+	leads, err := f.env.sessions.ChiefLeads(t.Context(), f.chief.ID, true)
+	require.NoError(t, err)
+	for _, l := range leads {
+		if l.SessionID == f.leadID {
+			return l.ClosedBy
+		}
+	}
+	t.Fatalf("no lead %s", f.leadID)
+	return ""
+}
+
 func (f *leadQuestionFixture) closeLead(t *testing.T) string {
 	t.Helper()
 	got := f.leadTool(t, LeadCloseToolName, map[string]string{"handle": f.handle})
@@ -46,6 +60,7 @@ func TestLeadCloseClosesAStoppedLead(t *testing.T) {
 	notice := queuedResult(t, f.store, f.chief.ID)
 	require.Contains(t, notice.Text, fmt.Sprintf("Lead %s is closed.", f.handle))
 	require.NotZero(t, f.lead(t).ClosedAt)
+	require.Equal(t, session.LeadClosedByChief, f.closedBy(t))
 	require.Contains(t, f.leadModel.lastPrompt(), config.DefaultChiefClosePrompt)
 	call, err := f.env.sessions.GetSubagentCall(t.Context(), notice.CallID)
 	require.NoError(t, err)
@@ -356,6 +371,29 @@ func TestACloseWhoseEndWriteKeepsFailingClosesTheLeadOnAdoption(t *testing.T) {
 
 func TestALeadCloseARestartStoppedClosesTheLeadOnceItsResumeCompletes(t *testing.T) {
 	t.Parallel()
+	tests := map[string]struct {
+		close func(t *testing.T, f *leadQuestionFixture)
+		want  session.LeadCloser
+	}{
+		"the chief's": {close: func(t *testing.T, f *leadQuestionFixture) { f.closeLead(t) }, want: session.LeadClosedByChief},
+		"the user's": {close: func(t *testing.T, f *leadQuestionFixture) {
+			_, err := f.c.CloseLead(t.Context(), f.leadID)
+			require.NoError(t, err)
+		}, want: session.LeadClosedByUser},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := closeAcrossARestart(t, tt.close)
+			require.Equal(t, tt.want, f.closedBy(t), "the restarted call keeps its ID")
+		})
+	}
+}
+
+// closeAcrossARestart closes a lead with closeIt, restarts while the close
+// runs, and checks the resumed close closes the lead.
+func closeAcrossARestart(t *testing.T, closeIt func(t *testing.T, f *leadQuestionFixture)) *leadQuestionFixture {
+	t.Helper()
 	f := newLeadQuestionFixture(t)
 	store := restart.NewStore(db.New(f.env.conn))
 	WithRestarts(store, jobstore.Runner{InstanceID: testInstanceID, PID: os.Getpid(), StartToken: jobstore.SelfStartToken})(f.c)
@@ -374,7 +412,7 @@ func TestALeadCloseARestartStoppedClosesTheLeadOnceItsResumeCompletes(t *testing
 	_, err := f.env.conn.ExecContext(t.Context(), `UPDATE lead_questions SET state = 'answered' WHERE id = ?`, settled)
 	require.NoError(t, err)
 	started, release := f.leadModel.hold()
-	f.closeLead(t)
+	closeIt(t, f)
 	<-started
 
 	require.NoError(t, f.c.Drain(t.Context(), time.Millisecond, DrainOptions{}))
@@ -386,6 +424,7 @@ func TestALeadCloseARestartStoppedClosesTheLeadOnceItsResumeCompletes(t *testing
 
 	require.Contains(t, queuedResult(t, f.store, f.chief.ID).Text, fmt.Sprintf("Lead %s is closed.", f.handle))
 	require.NotZero(t, f.lead(t).ClosedAt)
+	return f
 }
 
 func TestALeadCloseThatRecordedNothingEndsSilently(t *testing.T) {

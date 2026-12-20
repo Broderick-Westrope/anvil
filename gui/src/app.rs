@@ -2,8 +2,10 @@
 //! model (`setup` starts the threads, `poll` drains their channel on the UI thread and sends
 //! held calls whose time has come).
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -16,6 +18,7 @@ use crate::chief;
 use crate::discovery;
 use crate::fixture;
 use crate::focus;
+use crate::home;
 use crate::live::{self, Follow, Sessions};
 use crate::model::{self, Group, Model, Target, Update};
 use crate::theme;
@@ -79,12 +82,30 @@ pub struct State {
     pub sessions: Sessions,
     /// When the selection last changed, on the window clock.
     pub chosen_at: f64,
-    /// The window has focus.
-    pub focused: bool,
+    /// Whether the window has focus and when it last had input; what counts as seen; home's
+    /// closed leads.
+    pub presence: home::Presence,
+    pub seen: home::Seen,
+    pub home: home::Home,
+    /// A drop to home swallows a pointer press until then (window clock); `swallowed` marks the
+    /// press being swallowed, for its click's handler.
+    pub swallow_until: Option<f64>,
+    pub swallowed: bool,
+    /// The handle and unsent draft of a selected row that left while the window was in the
+    /// background, toasted when Brodie comes back.
+    pub lost_draft: Option<(String, String)>,
+    /// The last input time `poll` saw from Rune.
+    pub last_input: Option<rune::time::Instant>,
+    /// Whether Brodie was present at the last poll, so a change repaints the selected row's dot.
+    pub was_present: bool,
+    /// Wall ms a fixture's presence clock is ahead of its window clock: sleep, which the window
+    /// clock doesn't see. Tests set it; live presence reads the real wall clock.
+    pub slept: i64,
+    /// How far each sheet was scrolled, by its scroll key, so reselecting one (or coming back
+    /// to home) finds it where it was. The sheet's scroll observer writes it during layout.
+    pub sheet_scroll: Rc<RefCell<BTreeMap<String, f32>>>,
     /// Steers sent to running leads, newest last.
     pub receipts: Vec<Receipt>,
-    /// Leads `lead.mark_viewed` was sent for while they show unseen.
-    pub viewing: BTreeSet<String>,
     /// The chief pane is open (else the rail shows).
     pub chief_open: bool,
     /// The chief's conversation, its stream, and whether its messages are being read.
@@ -142,9 +163,17 @@ impl State {
             follower: None,
             sessions: Sessions::Capture { opened: Vec::new(), closed: Vec::new() },
             chosen_at: 0.0,
-            focused: true,
+            presence: home::Presence { input_at: now, ..home::Presence::default() },
+            seen: home::Seen::default(),
+            home: home::Home { back_at: now, ..home::Home::default() },
+            swallow_until: None,
+            swallowed: false,
+            lost_draft: None,
+            last_input: None,
+            was_present: false,
+            slept: 0,
+            sheet_scroll: Rc::default(),
             receipts: Vec::new(),
-            viewing: BTreeSet::new(),
             chief_open: false,
             chat: None,
             chief_follower: None,
@@ -176,6 +205,8 @@ impl State {
         s.receipts = fixture::gate_receipts();
         s.chat = Some(fixture::chief_chat());
         s.handled = chief::handled_only(fixture::handled_questions(), fixture::NOW);
+        s.home.leads = fixture::closed_leads();
+        s.home.back_at = fixture::BACK_AT;
         s
     }
 
@@ -198,6 +229,8 @@ impl State {
                 Update::Chief { chief, news } => self.chief_news(&chief, news),
                 Update::Turned { local, prompt, result } => self.turned(&local, &prompt, result),
                 Update::Handled(result) => self.handled_arrived(result),
+                Update::Home(result) => self.home_arrived(result),
+                Update::Viewed { activity, ok } => self.viewed_arrived(activity, ok),
                 Update::Stream(id, StreamMsg::Event(event)) if event.kind == "lead_question.changed" => {
                     self.handled_stale = true;
                     self.model.apply(Update::Stream(id, StreamMsg::Event(event)));
@@ -209,7 +242,7 @@ impl State {
                 }
             };
         }
-        changed
+        changed | self.take_closed()
     }
 }
 
@@ -245,13 +278,48 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
             tx.scroll_into_view(format!("row-{}", ui::target_key(target)));
         }
         s.revealed = s.selected.clone();
+        let key = ui::sheet_scroll_key(s.selected.as_ref());
+        let at = s.sheet_scroll.borrow().get(&key).copied().unwrap_or_default();
+        if at > 0.0 {
+            tx.scroll_to_instant(key, 0.0, at);
+        }
     }
     s.follow_selected();
     s.follow_chief();
     if let Some(due) = s.chief_due() {
         tx.wake_at(due);
     }
+    if !tx.pressing() {
+        s.swallowed = false;
+    }
+    if let Some(at) = rune::last_input()
+        && s.last_input != Some(at)
+    {
+        s.last_input = Some(at);
+        let age = rune::time::now().saturating_duration_since(at).as_millis() as i64;
+        let now = s.presence_wall();
+        s.presence.input(now - age);
+    }
+    for target in s.actions.take_went_out() {
+        s.acted_on(&target);
+    }
     s.mark_viewed();
+    if let Some(due) = s.seen.due(clock) {
+        tx.wake_at(due);
+    }
+    let wall = s.presence_wall();
+    if let Some(idle) = s.presence.idle_at(wall) {
+        tx.wake_at(clock + (idle - wall) as f64 / 1000.0);
+    }
+    let present = s.present();
+    if present != s.was_present {
+        s.was_present = present;
+        changed = true;
+    }
+    s.ask_home(clock);
+    if let Some(due) = s.home_due() {
+        tx.wake_at(due);
+    }
     s.ask_handled(clock);
     if let Some(due) = s.handled_due() {
         tx.wake_at(due);
@@ -398,6 +466,16 @@ pub fn spec() -> AppSpec<State> {
                 scene(s, Some(Target::Question(41)));
                 s.cost_open = true;
             }),
+            ("home", |s| scene(s, None)),
+            ("home-quiet", |s| {
+                scene(s, None);
+                s.home.leads.clear();
+            }),
+            ("home-closed-sheet", |s| scene(s, Some(Target::Closed("lead-muninn".into())))),
+            ("away-selected", |s| {
+                scene(s, Some(Target::Lead("lead-vera".into())));
+                s.presence.input_at = fixture::NOW - home::IDLE;
+            }),
             ("empty", |s| {
                 *s = State::fixture();
                 s.model = Model::default();
@@ -415,10 +493,20 @@ pub fn spec() -> AppSpec<State> {
     }
 }
 
+/// The window hooks home needs: focus, the screen lock, and every key as input. Tests run them
+/// too.
+pub fn hooks(app: App<State>) -> App<State> {
+    app.on_focus(|s: &mut State, focused, tx| s.window_focus(focused, tx.clock(), tx.pressing()))
+        .on_power(|s: &mut State, event, tx| s.power(event, tx.clock(), tx.pressing()))
+        .on_key_capture(|s: &mut State, _, tx| {
+            s.input(tx.clock());
+            false
+        })
+}
+
 pub fn app() -> App<State> {
-    App::new(spec())
+    hooks(App::new(spec()))
         .titlebar(Titlebar::new(theme::TOP_BAR))
-        .on_focus(|s: &mut State, focused, _| s.focused = focused)
         .init(State::launch)
         .settle_ready(Duration::from_secs(10), |s: &State| s.data_dir.is_none() || s.model.settled())
 }
@@ -434,7 +522,8 @@ mod tests {
         "Cap at 5 attempts with exponential backoff from 2s, and treat 503 like 429. Fail the gate with the last error attached.";
 
     fn runtime(selected: Option<Target>) -> rune::Runtime<State> {
-        let mut rt = App::new(spec()).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.window_focus(true);
         rt.state.select(selected);
         rt.frame(0.0);
         rt
@@ -512,10 +601,13 @@ mod tests {
     }
 
     #[test]
-    fn the_first_row_is_selected_and_the_title_counts_what_needs_you() {
+    fn launch_lands_on_home_and_the_title_counts_what_needs_you() {
         let mut rt = runtime(None);
-        assert_eq!(rt.state.selected, Some(Target::Question(41)));
+        assert_eq!(rt.state.selected, None, "nothing is selected on launch");
+        assert!(rt.find("home").is_some() && rt.find("dock").is_none());
         assert_eq!(rt.state.title, "(5) anvil");
+        rt.click("row-question-41");
+        rt.frame(1.0 / 60.0);
         rt.click("dock-accept");
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.title, "(4) anvil");
@@ -555,7 +647,7 @@ mod tests {
 
     #[test]
     fn cost_today_opens_and_closes_its_popover() {
-        let mut rt = runtime(None);
+        let mut rt = runtime(Some(Target::Question(41)));
         assert!(texts(&rt).iter().any(|t| t == "$14.12 today"));
         rt.click("cost");
         rt.frame(1.0 / 60.0);
@@ -606,7 +698,7 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert_eq!(usage(&rt).len(), 3, "and when the popover opens");
 
-        let mut rt = App::new(spec()).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
         rt.state.model.usage = None;
         rt.frame(0.0);
         assert!(rt.find("cost").is_none());
@@ -636,7 +728,7 @@ mod tests {
 
     #[test]
     fn an_idle_window_wakes_once_a_minute_and_a_held_toast_drains_smoothly() {
-        let mut rt = runtime(None);
+        let mut rt = runtime(Some(Target::Question(41)));
         rt.frame(1.0);
         let idle = rt.wake_deadline().expect("an idle window still wakes for ages and cost");
         let wait = idle - rt.state.clock;
@@ -925,6 +1017,8 @@ mod tests {
     fn j_k_arrows_and_n_move_the_cursor() {
         let mut rt = runtime(None);
         typed(&mut rt, "j");
+        assert_eq!(rt.state.selected, Some(Target::Question(41)), "j from home starts at the first row");
+        typed(&mut rt, "j");
         assert_eq!(rt.state.selected, Some(Target::Question(57)));
         press(&mut rt, Key::Down, Mods::default());
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-decay".into())));
@@ -937,6 +1031,14 @@ mod tests {
         rt.state.select(Some(Target::Permission("perm-3".into())));
         typed(&mut rt, "n");
         assert_eq!(rt.state.selected, Some(Target::Question(41)), "n wraps");
+
+        let mut rt = runtime(None);
+        typed(&mut rt, "k");
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-prune".into())), "k from home starts at the last row");
+        press(&mut rt, Key::Escape, Mods::default());
+        assert_eq!(rt.state.selected, None);
+        typed(&mut rt, "n");
+        assert_eq!(rt.state.selected, Some(Target::Question(41)), "n from home is the oldest that needs you");
     }
 
     #[test]
@@ -966,7 +1068,7 @@ mod tests {
         rt.frame(1.0 / 60.0);
         typed(&mut rt, "n");
         assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Nothing needs you"));
-        assert!(rt.find("focus-empty").is_some());
+        assert!(rt.find("home").is_some());
 
         let mut rt = runtime(None);
         for id in ["perm-1", "perm-3"] {
@@ -991,6 +1093,7 @@ mod tests {
             );
         }
         rt.frame(1.0 / 60.0);
+        typed(&mut rt, "n");
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-decay".into())));
         typed(&mut rt, "n");
         assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("That is the only one that needs you"));
@@ -1072,6 +1175,62 @@ mod tests {
                 assert_sheet_texts_land(&rt, next);
             }
         }
+    }
+
+    /// Every text of a home line stays inside its line.
+    fn assert_home_lines_hold_their_text(rt: &rune::Runtime<State>, when: &str) {
+        let elements = rt.elements();
+        let lines: Vec<(&str, [f32; 4], &str)> = elements
+            .iter()
+            .filter(|e| !e.exiting)
+            .filter_map(|e| {
+                e.key.as_deref().filter(|k| k.starts_with("home-lead-") && !k.contains('/')).map(|k| (k, e.rect, e.path.as_str()))
+            })
+            .collect();
+        for e in elements.iter().filter(|e| e.text.is_some() && !e.exiting) {
+            if let Some((key, line, _)) = lines.iter().find(|(_, _, path)| e.path.starts_with(path) && e.path.len() > path.len()) {
+                let [x, y, w, h] = e.rect;
+                assert!(
+                    y >= line[1] - 0.5 && y + h <= line[1] + line[3] + 0.5 && x >= line[0] - 0.5 && x + w <= line[0] + line[2] + 0.5,
+                    "{when}: {:?} at {:?} sits outside its line {key} at {line:?}",
+                    e.text,
+                    e.rect
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn switching_between_home_and_a_sheet_moves_no_text() {
+        let mut rt = runtime(None);
+        rt.frame(1.0);
+        for next in ["home-lead-muninn", "wordmark", "row-lead-lead-vera", "wordmark", "home-lead-hero", "row-question-41", "wordmark"] {
+            rt.click(next);
+            for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2, 0.4] {
+                rt.frame(dt);
+                assert_sheet_texts_land(&rt, next);
+                assert_home_lines_hold_their_text(&rt, next);
+                assert_rows_hold_their_text(&rt, next);
+            }
+        }
+        let closed = crate::api::Event {
+            kind: "lead.changed".into(),
+            key: "lead:lead-sse".into(),
+            data: json!({"session_id": "lead-sse", "chief_session_id": "chief-topics", "handle": "anvil-serve-sse",
+                "label": "serve: SSE event stream for the GUI", "display_state": "closed", "closed_by": "chief",
+                "closed_at": fixture::NOW, "last_activity_at": fixture::NOW, "unseen": true}),
+            ..Default::default()
+        };
+        let (updates, inbox) = mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        updates.send(Update::Stream("chief".into(), crate::wire::StreamMsg::Event(closed))).unwrap();
+        for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2, 0.4] {
+            rt.frame(dt);
+            assert_sheet_texts_land(&rt, "a new line at the top");
+            assert_home_lines_hold_their_text(&rt, "a new line at the top");
+            assert_rows_hold_their_text(&rt, "its row leaving the queue");
+        }
+        assert!(rt.find("home-lead-sse").is_some());
     }
 
     #[test]

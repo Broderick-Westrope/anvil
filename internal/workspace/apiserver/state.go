@@ -56,7 +56,7 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 				snap.PendingPermissions = waiting
 			}
 			if chief := s.ws.ChiefSessionID(); chief != "" {
-				leads, err := s.listLeads(s.ctx, chief, false)
+				leads, err := s.listLeads(s.ctx, chief, false, 0)
 				if err != nil {
 					slog.Warn("Failed to read the chief's leads for a snapshot", "error", err)
 				} else {
