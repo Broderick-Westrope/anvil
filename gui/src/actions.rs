@@ -74,21 +74,40 @@ impl Outbox {
     }
 }
 
-/// Opens `folder` in VS Code and then `url` (macOS, by absolute path, since a launched app's
-/// `PATH` holds only the system dirs), or `url` with `xdg-open` elsewhere.
-fn launch_now(folder: &str, url: &str) -> Result<(), String> {
-    let run = |program: &str, args: &[&str]| -> Result<(), String> {
-        let status = std::process::Command::new(program).args(args).status().map_err(|err| format!("{program}: {err}"))?;
-        if status.success() { Ok(()) } else { Err(format!("{program} {status}")) }
-    };
-    if cfg!(target_os = "macos") {
-        if !folder.is_empty() {
-            run("/usr/bin/open", &["-b", "com.microsoft.VSCode", folder])?;
-        }
-        run("/usr/bin/open", &[url])
-    } else {
-        run("xdg-open", &[url])
+/// How long the launch waits after opening the folder before the link: Revu's URI handler drops
+/// a link unless a window already holds the folder, and `open` returns before that window
+/// exists. `revu open` does the same two steps with `code`.
+pub const FOLDER_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// The commands that open `folder` in VS Code and then `url`, by absolute path, since a launched
+/// app's `PATH` holds only the system dirs. Refuses a folder that isn't an absolute path.
+pub fn launch_commands(folder: &str, url: &str) -> Result<[Vec<String>; 2], String> {
+    if !std::path::Path::new(folder).is_absolute() {
+        return Err(format!("{folder:?} isn't an absolute path"));
     }
+    let open = |args: &[&str]| std::iter::once("/usr/bin/open").chain(args.iter().copied()).map(String::from).collect();
+    Ok([open(&["-b", "com.microsoft.VSCode", "--", folder]), open(&[url])])
+}
+
+#[cfg(target_os = "macos")]
+fn launch_now(folder: &str, url: &str) -> Result<(), String> {
+    let [open_folder, open_link] = launch_commands(folder, url)?;
+    let run = |argv: &[String]| -> Result<(), String> {
+        let out = std::process::Command::new(&argv[0]).args(&argv[1..]).output().map_err(|err| format!("{}: {err}", argv[0]))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        Err(stderr.lines().map(str::trim).find(|line| !line.is_empty()).map_or_else(|| format!("open {}", out.status), String::from))
+    };
+    run(&open_folder)?;
+    std::thread::sleep(FOLDER_WAIT);
+    run(&open_link)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn launch_now(_folder: &str, _url: &str) -> Result<(), String> {
+    Err("Review in Revu works on macOS only".into())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -277,10 +296,9 @@ impl Actions {
         &self.launched
     }
 
-    /// Hands `url` to the system on its own thread, for links Rune's `open_url` refuses (an
-    /// app's own scheme, such as `vscode:`). On macOS `folder` opens in VS Code first, as
-    /// `revu open` does, since Revu's handler acts only in a window holding that folder. A
-    /// failure comes back as `Update::NotOpened`; false when no thread could start.
+    /// Opens `folder` in VS Code and then `url` on a thread of its own (`launch_commands`), for
+    /// links Rune's `open_url` refuses (`vscode:`). A failure comes back as `Update::NotOpened`;
+    /// false when no thread could start.
     pub fn launch(&mut self, folder: &str, url: &str) -> bool {
         let Outbox::Live { updates, waker } = &self.outbox else {
             self.launched.push(url.to_string());
@@ -488,6 +506,16 @@ mod tests {
             state: None,
         };
         actions.hold(hold, clock)
+    }
+
+    #[test]
+    fn launch_commands_open_the_folder_then_the_link() {
+        let [folder, link] = launch_commands("/Users/b/Application Support/wt", "vscode://x/focus?path=%2F").unwrap();
+        assert_eq!(folder, ["/usr/bin/open", "-b", "com.microsoft.VSCode", "--", "/Users/b/Application Support/wt"]);
+        assert_eq!(link, ["/usr/bin/open", "vscode://x/focus?path=%2F"]);
+        assert!(launch_commands("-a Calculator", "vscode://x").is_err(), "a leading dash is relative");
+        assert!(launch_commands("wt/vera", "vscode://x").is_err());
+        assert!(launch_commands("", "vscode://x").is_err());
     }
 
     #[test]
