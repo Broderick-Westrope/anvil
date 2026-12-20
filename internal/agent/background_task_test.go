@@ -363,6 +363,11 @@ func TestSubagentResultBodyUndoesChildNotice(t *testing.T) {
 
 	require.Equal(t, body, jobevents.SubagentResultBody(notice))
 	require.Empty(t, jobevents.SubagentResultBody("- Subagent fixer-1 completed:"), "a header with no result")
+	require.Equal(t, "boom", jobevents.SubagentResultBody("boom"), "text with no header is the result")
+	require.Equal(t, interruptedText("fixer-1"), jobevents.SubagentResultBody(interruptedNotice("fixer-1", "fixer", "Fix it")))
+
+	closed := notice + "\n\n  " + closeOutcome("fixer-1", session.SubagentCallCompleted, true, nil)
+	require.Equal(t, body+"\n\nLead fixer-1 is closed.", jobevents.SubagentResultBody(closed), "a lead_close notice keeps its outcome line")
 }
 
 func TestBackgroundTasksSectionWithoutATypeOrDescription(t *testing.T) {

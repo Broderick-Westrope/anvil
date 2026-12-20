@@ -279,7 +279,9 @@ SELECT
     CAST(COALESCE(c.instance_id, '') AS TEXT) AS last_call_instance_id,
     CAST(COALESCE(c.pid, 0) AS INTEGER) AS last_call_pid,
     CAST(COALESCE(c.instance_start_token, 0) AS INTEGER) AS last_call_start_token,
-    CAST(COALESCE(c.result, '') AS TEXT) AS last_call_result
+    -- Only a finished or failed call's report is read, capped, since every
+    -- lead is listed on each refresh.
+    CAST(CASE WHEN c.state IN ('completed', 'failed') THEN substr(c.result, 1, 16384) ELSE '' END AS TEXT) AS last_call_result
 FROM leads l
 LEFT JOIN subagents sa ON sa.session_id = l.session_id
 LEFT JOIN sessions s ON s.id = l.session_id

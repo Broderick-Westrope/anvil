@@ -37,6 +37,9 @@ func SubagentResultHeader(handle, agentType, description, state string) string {
 // SubagentResultBody is the result a subagent notice carries under its
 // header line, as SubagentResultHeader and its two-space indent wrote it.
 func SubagentResultBody(notice string) string {
+	if !strings.HasPrefix(notice, "- Subagent ") {
+		return notice
+	}
 	_, rest, ok := strings.Cut(notice, "\n")
 	if !ok {
 		return ""

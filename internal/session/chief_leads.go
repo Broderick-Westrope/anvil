@@ -28,8 +28,8 @@ type ChiefLead struct {
 	LastCallInstanceID string
 	LastCallPid        int
 	LastCallStartToken int64
-	// LastCallResult is the notice the latest call stored when it ended,
-	// "" while it runs.
+	// LastCallResult is the notice the latest call stored when it
+	// completed or failed, up to 16 KiB; "" otherwise.
 	LastCallResult string
 	// The times are Unix milliseconds, 0 until set. FinishedAt is the
 	// latest call's end.

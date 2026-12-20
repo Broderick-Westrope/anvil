@@ -1,6 +1,7 @@
 package session_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -53,7 +54,7 @@ func TestChiefLeadsListsEachOpenLeadWithItsStateAndQuestions(t *testing.T) {
 	require.True(t, lead.Interactive)
 	require.Equal(t, "msg-2$$call-2", lead.LastCallID, "the latest call")
 	require.Equal(t, session.SubagentCallRunning, lead.LastCallState)
-	require.Empty(t, lead.LastCallResult, "a running call has no result yet")
+	require.Empty(t, lead.LastCallResult, "a running call's result isn't read")
 	require.True(t, lead.Running)
 	require.Greater(t, lead.LastCallStartedAt, time.Now().Add(-time.Minute).UnixMilli(), "Unix milliseconds")
 	require.Zero(t, lead.FinishedAt)
@@ -197,6 +198,38 @@ func TestALeadsEndIsSeenOnlyWhenViewedAfterItsSecond(t *testing.T) {
 			t.Parallel()
 			lead := session.ChiefLead{FinishedAt: tt.finished, ViewedAt: tt.viewed}
 			require.Equal(t, tt.want, lead.EndSeen())
+		})
+	}
+}
+
+func TestChiefLeadsReadsOnlyAFinishedOrFailedCallsResultCapped(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		state  session.SubagentCallState
+		result string
+		want   int
+	}{
+		"completed, capped": {state: session.SubagentCallCompleted, result: strings.Repeat("r", 20_000), want: 16_384},
+		"failed":            {state: session.SubagentCallFailed, result: "boom", want: 4},
+		"interrupted":       {state: session.SubagentCallInterrupted, result: "resume it", want: 0},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newQuestionFixture(t)
+			ctx := t.Context()
+			require.NoError(t, f.store.CreateSubagentCall(ctx, session.SubagentCall{
+				ID: "msg-1$$call-1", SessionID: f.lead.ID, Kind: session.SubagentCallNew,
+				Background: true, State: session.SubagentCallRunning, InstanceID: "me",
+			}))
+			_, err := f.store.EndBackgroundSubagentCall(ctx, "msg-1$$call-1", "me", tc.state, tc.result)
+			require.NoError(t, err)
+
+			got, err := f.store.ChiefLeads(ctx, f.chief.ID, false)
+
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			require.Len(t, got[0].LastCallResult, tc.want)
 		})
 	}
 }

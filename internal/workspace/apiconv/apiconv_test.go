@@ -188,6 +188,16 @@ func TestLeadResultIsItsLatestCallsReport(t *testing.T) {
 	}})
 
 	require.Equal(t, "go test failed:\n  exit 1", wire.Result)
+
+	withID := apiconv.Lead("chief", workspace.ChiefLead{ChiefLead: session.ChiefLead{
+		LastCallResult: "- Subagent fix-1 (lead) completed:\n  Done.\n\n  subagent_id: fix-1",
+	}})
+	require.Equal(t, "Done.", withID.Result, "the resume handle is for the chief, not the report")
+
+	mention := apiconv.Lead("chief", workspace.ChiefLead{ChiefLead: session.ChiefLead{
+		LastCallResult: "- Subagent fix-1 (lead) completed:\n  See\n\n  subagent_id: fix-1\n  then more",
+	}})
+	require.Equal(t, "See\n\nsubagent_id: fix-1\nthen more", mention.Result, "only a last line is the trailer")
 }
 
 func TestFromLeadIsRunningOnlyWhileWorking(t *testing.T) {
