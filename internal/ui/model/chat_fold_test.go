@@ -570,6 +570,23 @@ func TestChatATurnThatFoldsDuringAnotherTurnsToggleStaysFolded(t *testing.T) {
 	require.NotContains(t, listIDs(c), "t1", "only a refold opens a newly folding turn for the reader")
 }
 
+func TestChatToggleAllFoldsCountsATurnWhoseLineAloneIsOnScreen(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	c := newFoldChat(f, 100, 6, append(f.finishedTurn("x"), f.finishedTurn("y")...)...)
+	c.SetFollow(false)
+	c.toggleTurn(c.fold.summaries["yu"])
+	c.list.SetScrollPosition(c.indexInList(c.fold.summaries["xu"]), 0)
+	onScreen := c.itemsOnScreen()
+	require.True(t, onScreen[c.fold.summaries["xu"]], "precondition: x's line is on screen")
+	require.False(t, onScreen[c.items[0]] || onScreen[c.items[3]], "precondition: x's other rows aren't")
+
+	open, _ := c.ToggleAllFolds()
+
+	require.True(t, open, "x is closed on screen, so A opens every turn")
+}
+
 func TestChatTurnsAfterToggleAllFoldsStartFromConfig(t *testing.T) {
 	t.Parallel()
 
