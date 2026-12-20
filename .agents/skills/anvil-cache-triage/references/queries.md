@@ -311,6 +311,9 @@ on every write). Caveats:
 - fantasy doesn't report Anthropic's split of cache writes by TTL, so
   nothing here confirms the API applied the hour. The proof is a read
   after a gap of more than 5 minutes (`saved` above 0).
+- When the provider refuses the TTL, the hour turns off for the process,
+  but the steps of the run under way stay recorded as 1-hour writes; a
+  small overcount in `extra_cost`, once per process.
 - `expired_after_an_hour` counts 1-hour turns whose cache expired after
   an hour idle. A turn after a 5-minute write that expired isn't counted.
 - The chief's first wake after the change re-writes its whole context,
