@@ -971,6 +971,25 @@ func TestChatReadsExpandActionsFromConfig(t *testing.T) {
 	require.False(t, NewChat(common.DefaultCommon(nil)).startOpen)
 }
 
+func TestChatReadsExpandActionsAgainForEachSession(t *testing.T) {
+	t.Parallel()
+
+	f := newFoldFixture()
+	cfg := &config.Config{Options: &config.Options{TUI: &config.TUIOptions{}}}
+	f.com = common.DefaultCommon(&testWorkspace{cfg: cfg})
+	c := newFoldChat(f, 100, 40, f.finishedTurn("x")...)
+	require.NotContains(t, listIDs(c), "xt1")
+
+	cfg.Options.TUI.ExpandActions = true
+	c.SetMessages(f.finishedTurn("y")...)
+	require.Contains(t, listIDs(c), "yt1", "a loaded session starts as the config now says")
+
+	cfg.Options.TUI.ExpandActions = false
+	c.ClearMessages()
+	c.AppendMessages(f.finishedTurn("z")...)
+	require.NotContains(t, listIDs(c), "zt1", "so does a new one")
+}
+
 func TestChatExpandActionsStartsTurnsOpenAndEnterClosesOne(t *testing.T) {
 	t.Parallel()
 

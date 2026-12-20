@@ -430,6 +430,7 @@ func (m *Chat) SetMessages(msgs ...chat.MessageItem) {
 	m.idInxMap = make(map[string]int)
 	clear(m.frozenSpinners)
 	clear(m.fold.autoExpanded)
+	m.startOpen = configExpandActions(m.com)
 	m.items = slices.Clone(msgs)
 	m.reindexFrom(0)
 	m.list.SetItems()
@@ -774,6 +775,7 @@ func (m *Chat) ClearMessages() {
 	clear(m.frozenSpinners)
 	m.items = nil
 	m.fold = newTurnFolds()
+	m.startOpen = configExpandActions(m.com)
 	m.list.SetItems()
 	m.ClearMouse()
 }

@@ -707,8 +707,8 @@ func (s *ConfigStore) SetLastPermissionTriage(t time.Time) error {
 }
 
 // SetExpandActions sets whether turns start with their actions expanded
-// and persists it. Chat views read it when they open, so it never asks for
-// a restart and is recorded as applied.
+// and persists it. A chat reads it whenever it loads a session, so it
+// never asks for a restart and is recorded as applied.
 func (s *ConfigStore) SetExpandActions(scope Scope, enabled bool) error {
 	if err := s.update(scope, func(c *Config) map[string]any {
 		c.ensureTUI().ExpandActions = enabled
