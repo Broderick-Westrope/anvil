@@ -140,9 +140,13 @@ func TestOnlyAQuestionThatReachedTheUserIsActivity(t *testing.T) {
 		settle func(t *testing.T, f questionFixture, id int64)
 		counts bool
 	}{
-		"open":               {settle: func(*testing.T, questionFixture, int64) {}, counts: true},
-		"proposed by chief":  {settle: func(t *testing.T, f questionFixture, id int64) { require.NoError(t, f.store.ProposeAnswer(t.Context(), id, "main", "")) }, counts: true},
-		"answered by a user": {settle: func(t *testing.T, f questionFixture, id int64) { require.NoError(t, f.store.BeginAnswer(t.Context(), id, "main", time.Unix(150, 0))) }, counts: true},
+		"open": {settle: func(*testing.T, questionFixture, int64) {}, counts: true},
+		"proposed by chief": {settle: func(t *testing.T, f questionFixture, id int64) {
+			require.NoError(t, f.store.ProposeAnswer(t.Context(), id, "main", ""))
+		}, counts: true},
+		"answered by a user": {settle: func(t *testing.T, f questionFixture, id int64) {
+			require.NoError(t, f.store.BeginAnswer(t.Context(), id, "main", time.Unix(150, 0)))
+		}, counts: true},
 		"answered by chief": {settle: func(t *testing.T, f questionFixture, id int64) {
 			require.NoError(t, f.store.BeginChiefAnswer(t.Context(), id, "main", "obvious", time.Unix(150, 0)))
 		}, counts: false},
