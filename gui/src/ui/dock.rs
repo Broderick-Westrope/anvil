@@ -13,6 +13,9 @@ use crate::theme::{self, Palette, sans, serif};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Look {
     Plain,
+    /// Opens another app: its text lights on hover, never a fill, since the click hands focus
+    /// away and the hover outlives the pointer.
+    Launch,
     Danger,
     Primary,
 }
@@ -22,6 +25,7 @@ fn button(key: &str, label: &str, hint: &str, look: Look, p: &Palette, on: impl 
     let (fill, ink, hover) = match look {
         Look::Primary => (p.ink, p.page, p.ink2),
         Look::Plain => (Color::TRANSPARENT, p.ink, p.hover),
+        Look::Launch => (Color::TRANSPARENT, p.ink2, Color::TRANSPARENT),
         Look::Danger => (Color::TRANSPARENT, p.ink2, p.bad.alpha(0.11)),
     };
     row()
@@ -35,7 +39,11 @@ fn button(key: &str, label: &str, hint: &str, look: Look, p: &Palette, on: impl 
         .fill(fill)
         .hover_fill(hover)
         .hover_group()
-        .child(text(label.to_string()).font(sans(13.5, 550.0)).color(ink).group_color(if look == Look::Danger { p.bad } else { ink }))
+        .child(text(label.to_string()).font(sans(13.5, 550.0)).color(ink).group_color(match look {
+            Look::Danger => p.bad,
+            Look::Launch => p.ink,
+            _ => ink,
+        }))
         .help("Key")
         .help_keys([hint.to_string()])
         .help_above()
@@ -101,7 +109,7 @@ fn lead_bar(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
             let accept = if leads::all_merged(lead) { "Close" } else { "Accept and record" };
             let mut out = out.child(button("dock-request", "Request changes", "r", Look::Plain, p, |s, _| s.request_changes()));
             if lead.changes.iter().any(|change| !change.worktree.is_empty()) {
-                out = out.child(button("dock-revu", "Review in Revu", "D", Look::Plain, p, |s, tx| s.open_revu(None, tx)));
+                out = out.child(button("dock-revu", "Review in Revu", "D", Look::Launch, p, |s, tx| s.open_revu(None, tx)));
             }
             out.child(button("dock-close", accept, "y", Look::Primary, p, |s, tx| s.close_lead(tx)))
         }

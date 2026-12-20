@@ -1,23 +1,24 @@
-//! The chief pane, after the mock's `#chief`: the header with its collapse button, the
-//! conversation (Brodie's prompts on a tinted band, the chief's replies as serif Markdown), the
-//! `.think` dots, and the composer with its queued prompts and `c` chip; the rail it collapses
-//! to; and the Chief handled fold with its read-only sheet.
+//! The chief's conversation: full width as home, or slid over a sheet from its rail. It draws
+//! the "New since" divider with "Since you last looked" under it, Brodie's prompts on a band in
+//! sans and the chief's replies in serif, silent wakes folded into one line, the composer, and
+//! the Chief handled fold with its read-only sheet.
 
 use std::f32::consts::FRAC_PI_2;
 
 use rune::time::LocalTime;
-use rune::{Color, Cycle, El, Key, KeyEvent, ScrollSpec, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
+use rune::{
+    Color, Cycle, El, IntersectionEntry, IntersectionSpec, Key, KeyEvent, ScrollSpec, Span, Transition, Tx, col, el, icon, memo, rich, row,
+    text, text_input,
+};
 
-use super::sheet::{kind_line, kvline, markdown, subtitle, title};
+use super::sheet::{kind_line, kvline, markdown, rendered, subtitle, title};
 use crate::api::Question;
 use crate::app::State;
-use crate::chat::{self, Line};
+use crate::chat::{self, Entry, Line};
 use crate::chief::handled_answer;
 use crate::model::{Item, Target};
 use crate::theme::{self, Palette, sans, serif};
 
-/// How many messages the pane draws; older ones are in the TUI.
-const SHOWN: usize = 40;
 /// The `.think` dots' 1s pulse, as the mock's `@keyframes pulse { 50% { opacity: .3 } }`.
 const PULSE: &[(f32, f32)] = &[(0.0, 1.0), (0.5, 0.3), (1.0, 1.0)];
 
@@ -26,8 +27,8 @@ fn clock(ms: i64) -> String {
     format!("{:02}:{:02}", at.hour, at.minute)
 }
 
-/// The chief pane, collapsed: a panel glyph over the word "Chief" set vertically. A click or
-/// `\` opens it.
+const MEASURE: f32 = 760.0;
+
 pub fn rail(p: &Palette) -> El {
     let word =
         text("Chief").font(sans(12.5, 500.0).lh(16.0)).color(p.ink3).group_color(p.ink).w(32.0).absolute(-8.0, 9.0).rotate(FRAC_PI_2);
@@ -46,7 +47,10 @@ pub fn rail(p: &Palette) -> El {
         .on_press(super::guard(|s: &mut State, _: &mut Tx| s.toggle_chief()))
 }
 
-pub fn pane(s: &State, width: f32, p: &Palette) -> El {
+pub fn overlay(s: &State, width: f32, p: &Palette) -> Option<El> {
+    if !s.chief_open {
+        return None;
+    }
     let head = row()
         .key("chief-head")
         .w_full()
@@ -67,23 +71,59 @@ pub fn pane(s: &State, width: f32, p: &Palette) -> El {
                 .radius(6.0)
                 .hover_fill(p.hover)
                 .hover_group()
-                .help("Close chief (\\)")
+                .help("Close chief (\\ or esc)")
                 .child(icon(&theme::PANEL, 16.0).color(p.ink3).group_color(p.ink))
                 .on_press(super::guard(|s: &mut State, _: &mut Tx| s.toggle_chief())),
         );
-    col().key("chief-pane").w(width).h_full().child(head).child(messages(s, p)).child(composer(s, p))
+    Some(
+        col()
+            .key("chief-pane")
+            .w(width)
+            .h_full()
+            .pin(None, Some(0.0), Some(0.0), Some(0.0))
+            .fill(p.side)
+            .border(1.0, p.line)
+            .shadow(0.0, 40.0, theme::rgb(0x000000).alpha(0.45))
+            .transition(Transition::offset(width, 0.0))
+            .raise()
+            .on_press(|_: &mut State| {})
+            .child(head)
+            .child(thread(s, false, p))
+            .child(col().key("chief-compose").w_full().px(12.0).pb(12.0).child(composer(s, p))),
+    )
 }
 
-fn messages(s: &State, p: &Palette) -> El {
-    let mut list = col().w_full().pt(12.0).pb(24.0).gap(40.0);
-    let lines: Vec<&Line> = s.chat.iter().flat_map(|chat| chat.lines.iter()).filter(|line| line.you || !line.text().is_empty()).collect();
-    if lines.is_empty() {
+pub fn home(s: &State, p: &Palette) -> El {
+    col().key("chief-home").w_full().grow(1.0).min_h(0.0).child(thread(s, true, p)).child(
+        row().key("chief-compose").w_full().px(24.0).pb(16.0).justify_center().child(col().w_full().max_w(MEASURE).child(composer(s, p))),
+    )
+}
+
+fn thread(s: &State, wide: bool, p: &Palette) -> El {
+    let pad = if wide { 0.0 } else { 20.0 };
+    let mut list = col().key("chief-list").w_full().pt(if wide { 40.0 } else { 12.0 }).pb(24.0).gap(if wide { 32.0 } else { 40.0 });
+    if wide {
+        list = list.max_w(MEASURE);
+    }
+    let held = s.entries();
+    let mut since = super::home::since(s, p).map(|block| col().key("home-wrap").w_full().px(pad).child(block));
+    let loading = s.data_dir.is_some() && s.chief_sync.listed.is_none() && s.chat.is_some();
+    if held.is_empty() && since.is_none() && s.model.scanned && s.model.chief().is_none() {
+        list = list.child(
+            text("No chief is running")
+                .key("chief-none")
+                .font(serif(21.0, 450.0).lh(26.0))
+                .color(p.ink2)
+                .px(if wide { 0.0 } else { 24.0 })
+                .py(8.0),
+        );
+    } else if held.is_empty() && since.is_none() && !loading {
         let tell = "Think a problem through here. Tell it start … and a lead appears in the queue.";
         let start = tell.find("start …").unwrap_or(0);
         list = list.child(
             col()
                 .key("chief-empty")
-                .px(24.0)
+                .px(if wide { 0.0 } else { 24.0 })
                 .py(8.0)
                 .child(text("No conversation yet").font(serif(21.0, 450.0).lh(26.0)).color(p.ink).pb(8.0))
                 .child(
@@ -94,14 +134,29 @@ fn messages(s: &State, p: &Palette) -> El {
                 ),
         );
     }
-    let shown = lines.len().saturating_sub(SHOWN);
-    if shown > 0 {
-        list = list.child(text("Earlier messages in the TUI").key("chief-earlier").font(sans(12.5, 400.0)).color(p.ink4).px(20.0));
+    let hidden = held.len().saturating_sub(chat::SHOWN);
+    if hidden > 0 {
+        list = list.child(text("Earlier messages in the TUI").key("chief-earlier").font(sans(12.5, 400.0)).color(p.ink4).px(pad));
     }
-    for line in &lines[shown..] {
-        let version = (line.text().len(), line.quote.clone(), line.pending);
-        list = list.child(memo(format!("chief-line-{}", line.id), version, || message(line, p)));
+    let divider = s.divider();
+    let handles = s.handles().version;
+    for entry in &held[hidden..] {
+        let id = entry.id();
+        if let Some((_, read_at)) = divider.as_ref().filter(|(at, _)| at == id) {
+            list = list.child(new_since(*read_at, s.wall(), p));
+            list = list.children(since.take());
+        }
+        let drawn = match entry {
+            Entry::Line(line) => {
+                let version = (line.text().len(), line.quote.clone(), line.pending, handles, wide);
+                memo(format!("chief-line-{}", line.id), version, || message(s, line, pad, p))
+            }
+            Entry::Wakes { key, turns, updates, failed, .. } => wakes(key, *turns, *updates, *failed, pad, p),
+            Entry::WakeEnded { key, finish, .. } => wake_ended(key, finish, pad, p),
+        };
+        list = list.child(watched(drawn, id.to_string()));
     }
+    list = list.children(since);
     if s.chat.as_ref().is_some_and(|chat| chat.thinking()) {
         let dot = |phase: f32| {
             el().size(5.0, 5.0).radius(2.5).fill(p.ink3).cycle(Cycle {
@@ -116,7 +171,7 @@ fn messages(s: &State, p: &Palette) -> El {
             row()
                 .key("chief-think")
                 .label("The chief is thinking")
-                .px(20.0)
+                .px(pad)
                 .py(2.0)
                 .gap(4.0)
                 .child(dot(0.0))
@@ -125,16 +180,87 @@ fn messages(s: &State, p: &Palette) -> El {
         );
     }
     list = list.child(el().key("chief-end").h(1.0));
-    col().key("chief-msgs").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::stick_bottom()).child(list)
+    let scroll = col().key("chief-msgs").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::stick_bottom());
+    if wide {
+        return scroll.items_center().px(24.0).child(list);
+    }
+    scroll.child(list)
+}
+
+const IN_VIEW: f32 = 60.0;
+const THRESHOLDS: [f32; 14] = [0.0, 0.01, 0.02, 0.03, 0.05, 0.08, 0.1, 0.15, 0.2, 0.3, 0.5, 0.7, 0.9, 1.0];
+
+fn watched(entry: El, id: String) -> El {
+    let spec = IntersectionSpec::new().thresholds(&THRESHOLDS);
+    entry.on_intersection(spec, move |s: &mut State, seen: IntersectionEntry, _: &mut Tx| {
+        let shown = seen.intersection_rect[3];
+        if seen.is_intersecting && shown >= IN_VIEW.min(seen.target_rect[3] - 1.0) {
+            s.unread.visible.insert(id.clone());
+        } else {
+            s.unread.visible.remove(&id);
+        }
+    })
+}
+
+fn since_words(read_at: i64, now: i64) -> String {
+    if crate::chief::midnight(read_at) >= crate::chief::midnight(now) {
+        return clock(read_at);
+    }
+    let days = (crate::chief::midnight(now) - crate::chief::midnight(read_at) + 43_200_000) / 86_400_000;
+    let day = if days == 1 { "yesterday".to_string() } else { format!("{days} days ago") };
+    format!("{day} {}", clock(read_at))
+}
+
+fn new_since(read_at: i64, now: i64, p: &Palette) -> El {
+    let rule = || el().h(1.0).grow(1.0).fill(p.accent).opacity(0.5);
+    row()
+        .key("chief-divider")
+        .w_full()
+        .gap(12.0)
+        .items_center()
+        .child(rule())
+        .child(text(format!("New since {}", since_words(read_at, now))).font(sans(12.5, 600.0)).color(p.accent))
+        .child(rule())
+}
+
+fn wakes(key: &str, turns: usize, updates: usize, failed: usize, pad: f32, p: &Palette) -> El {
+    let noun = if turns == 1 { "wake turn" } else { "wake turns" };
+    let mut help = match updates {
+        0 => "The chief acted without writing".to_string(),
+        1 => "Handled 1 lead update".to_string(),
+        n => format!("Handled {n} lead updates"),
+    };
+    let head = format!("{turns} {noun}, nothing written here");
+    let mut spans = Vec::new();
+    let mut line = head.clone();
+    if failed > 0 {
+        let part = if failed == 1 { " · 1 tool call failed".to_string() } else { format!(" · {failed} tool calls failed") };
+        spans.push(Span::new(line.len() + 3, line.len() + part.len()).color(p.bad));
+        line.push_str(&part);
+        help.push_str(&part);
+    }
+    rich(line, spans).key(format!("chief-wakes-{key}")).label(help.clone()).help(help).font(sans(13.0, 400.0)).color(p.ink3).px(pad)
+}
+
+fn wake_ended(key: &str, finish: &str, pad: f32, p: &Palette) -> El {
+    let (words, ink) = match finish {
+        "error" => ("A wake turn failed".to_string(), p.bad),
+        "canceled" => ("A wake turn was cancelled".to_string(), p.ink3),
+        "end_turn" | "compacted" => ("A wake turn was compacted, nothing written here".to_string(), p.ink3),
+        "max_tokens" => ("A wake turn hit its token limit".to_string(), p.bad),
+        "content_filter" => ("A wake turn was refused".to_string(), p.bad),
+        other => (format!("A wake turn ended: {other}"), p.ink3),
+    };
+    text(words).key(format!("chief-wake-ended-{key}")).font(sans(13.0, 400.0)).color(ink).px(pad)
 }
 
 /// A message, keyed by its ID and its parts from that key, so a new or streaming message never
 /// takes another's place (Rune matches unkeyed children by position).
-fn message(line: &Line, p: &Palette) -> El {
+fn message(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
     let line_key = format!("chief-line-{}", line.id);
     let part = |name: &str| format!("{line_key}/{name}");
     let time = text(clock(line.at)).key(part("time")).font(sans(11.5, 400.0)).color(p.ink4).group_opacity(0.0, 1.0);
-    if line.you {
+    if line.you() {
         let mut body = col().key(part("body")).w_full().gap(8.0);
         if let Some(quote) = &line.quote {
             let handle = quote.split_whitespace().next().unwrap_or_default().len();
@@ -149,24 +275,18 @@ fn message(line: &Line, p: &Palette) -> El {
                 ),
             );
         }
-        body = body.child(text(line.text()).key(part("text")).font(sans(14.5, 400.0).lh(22.5)).color(p.ink).wrap());
-        return col()
-            .key(line_key.clone())
-            .w_full()
-            .px(20.0)
-            .py(14.0)
-            .fill(p.band)
-            .hover_group()
-            .child(time.pin(None, Some(-20.0), Some(20.0), None))
-            .child(body);
+        body = body.child(col().key(part("text")).w_full().child(rendered(s, &line.text(), sans(14.5, 400.0).lh(22.5), true, p)));
+        let band = col().key(line_key.clone()).w_full().px(20.0).py(14.0).fill(p.band).hover_group();
+        let band = if pad == 0.0 { band.radius(12.0) } else { band };
+        return band.child(time.pin(None, Some(-20.0), Some(20.0), None)).child(body);
     }
     col()
         .key(line_key.clone())
         .w_full()
-        .px(20.0)
+        .px(pad)
         .hover_group()
-        .child(time.pin(None, Some(-18.0), Some(20.0), None))
-        .child(col().key(part("body")).w_full().child(markdown(&line.text(), 16.0, 25.9, p)))
+        .child(time.pin(None, Some(-18.0), Some(pad.max(8.0)), None))
+        .child(col().key(part("body")).w_full().child(markdown(s, &line.text(), 16.0, 25.9, p)))
 }
 
 fn composer_keys(_: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -178,7 +298,7 @@ fn composer_keys(_: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn composer(s: &State, p: &Palette) -> El {
-    let mut out = col().key("composer").w_full().px(12.0).pb(12.0);
+    let mut out = col().key("composer").w_full();
     if let Some(chat) = &s.chat
         && !chat.queued.is_empty()
     {
@@ -203,7 +323,7 @@ fn composer(s: &State, p: &Palette) -> El {
         .radius(12.0)
         .fill(p.field)
         .border(if focused { 1.5 } else { 1.0 }, if focused { p.ink3 } else { p.line })
-        .child(text("To the chief").key("chief-box/to").font(sans(12.5, 400.0)).color(p.ink3).pt(12.0).px(16.0).pb(4.0));
+        .pt(8.0);
     if let Some(attach) = &s.attach {
         card = card.child(
             row()
@@ -247,7 +367,7 @@ fn composer(s: &State, p: &Palette) -> El {
                 text_input(&s.composer, serif(16.0, 400.0).lh(24.8))
                     .key("composer-field")
                     .label("Message the chief")
-                    .placeholder("Think it through with the chief…", p.ink3)
+                    .placeholder("Message the chief…", p.ink3)
                     .placeholder_font(serif(16.0, 400.0).lh(24.8).italic())
                     .color(p.ink)
                     .caret_color(p.ink)
@@ -348,7 +468,7 @@ pub fn fold_row(s: &State, item: &Item, p: &Palette) -> El {
                         .child(text(item.status.clone()).font(sans(13.0, 400.0).lh(17.5)).color(p.ink).truncate().grow(1.0).min_w(0.0)),
                 ),
         )
-        .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.select(Some(target.clone()))))
+        .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.open_row(target.clone())))
 }
 
 /// The read-only sheet for a question the chief handled (the mock's `viewLedger`).
@@ -357,25 +477,59 @@ pub fn handled_view(s: &State, q: &Question, p: &Palette) -> El {
     let label = s.model.lead(&q.lead_id).map(crate::model::label).filter(|l| !l.is_empty()).unwrap_or_else(|| q.lead_title.clone());
     let about = if label.is_empty() { handle } else { format!("{handle} · {label}") };
     let dismissed = handled_answer(q) == "dismissed";
-    let reason = q.chief.as_ref().map(|c| c.reason.clone()).unwrap_or_default();
-    let mut head = row().w_full().flex_wrap().gap(12.0).items_start().pb(12.0).child(
-        text(if dismissed { "The chief dismissed it" } else { "The chief answered" }).font(sans(13.0, 600.0).lh(18.0)).color(p.ink2),
-    );
-    if !reason.is_empty() {
-        head = head.child(text(format!("because {reason}")).font(sans(13.0, 400.0).lh(18.2)).color(p.ink3).wrap().min_w(0.0));
-    }
-    let mut card = col().key("handled-answer").w_full().mt(40.0).pt(24.0).px(28.0).pb(20.0).fill(p.wash).radius(12.0).child(head);
+    let reason = q.chief.as_ref().map(|c| c.reason.trim().to_string()).unwrap_or_default();
+    let (head, rest) = crate::model::question_title(&q.body);
+    let word = if dismissed { "The chief dismissed it" } else { "The chief answered" };
+    let mut card = col()
+        .key("handled-answer")
+        .w_full()
+        .mt(40.0)
+        .pt(24.0)
+        .px(28.0)
+        .pb(20.0)
+        .gap(12.0)
+        .fill(p.wash)
+        .radius(12.0)
+        .child(text(word).key("handled-answer/word").font(sans(13.0, 600.0).lh(18.0)).color(p.ink2));
     if !dismissed {
-        card = card.child(text(q.answer.clone()).font(serif(20.0, 400.0).lh(30.0)).color(p.ink).wrap());
+        card = card.child(col().key("handled-answer/text").w_full().child(markdown(s, &q.answer, 20.0, 30.0, p)));
+    }
+    if !reason.is_empty() {
+        card = card.child(
+            col()
+                .key("handled-why")
+                .w_full()
+                .pt(4.0)
+                .gap(4.0)
+                .child(text("Why the chief settled it").font(sans(12.5, 600.0).lh(17.0)).color(p.ink3))
+                .child(col().key("handled-why/text").w_full().child(rendered(s, &reason, sans(13.5, 400.0).lh(20.0), false, p))),
+        );
     }
     let mut out = col()
         .key("focus-handled")
         .w_full()
         .child(kind_line(&theme::DONE, "Handled by the chief", 0.0, p))
-        .child(title(crate::model::question_title(&q.body).0, p))
+        .child(title(head, p))
         .child(subtitle(about, p));
     if q.resolved_at > 0 {
         out = out.child(kvline(if dismissed { "Dismissed" } else { "Answered" }, &clock(q.resolved_at), p));
     }
+    if !rest.trim().is_empty() {
+        out = out.child(col().key("handled-question").w_full().mt(28.0).child(markdown(s, &rest, 17.0, 28.0, p)));
+    }
     out.child(card)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::since_words;
+
+    #[test]
+    fn the_divider_names_the_day_when_it_isnt_today() {
+        let now = crate::fixture::NOW;
+        let midnight = crate::chief::midnight(now);
+        assert!(!since_words(midnight + 60_000, now).contains("yesterday"));
+        assert!(since_words(midnight - 3_600_000, now).starts_with("yesterday "));
+        assert!(since_words(midnight - 3 * 86_400_000 + 1, now).starts_with("3 days ago "));
+    }
 }

@@ -15,11 +15,27 @@ impl State {
         if self.selected == target {
             return;
         }
+        let home = target.is_none();
+        let remounts = home != self.selected.is_none();
         self.selected = target.clone();
         self.chosen_at = self.clock;
         self.seen.restart();
-        self.home.visible.clear();
+        if remounts {
+            self.home.visible.clear();
+            self.unread.visible.clear();
+        }
+        if home {
+            self.set_chief_open(false);
+            self.new_look();
+        }
         self.dock = target.as_ref().and_then(|t| self.parked.remove(t)).unwrap_or_default();
+    }
+
+    /// Opens `target`'s sheet from a click or a jump: the chief slides out so the sheet shows.
+    /// (`j`, `k` and `n` move under the chief and leave it in.)
+    pub fn open_row(&mut self, target: Target) {
+        self.set_chief_open(false);
+        self.select(Some(target));
     }
 
     /// The selected question's dock mode: without a proposal the field is always open.
@@ -303,6 +319,10 @@ impl State {
             self.cost_open = false;
             return true;
         }
+        if ev.key == Key::Escape && self.chief_open {
+            self.set_chief_open(false);
+            return true;
+        }
         if ev.key == Key::Escape {
             if self.dock.mode != Mode::Proposal {
                 self.back(tx);
@@ -314,7 +334,7 @@ impl State {
             }
             return true;
         }
-        if ev.key == Key::Enter && ev.mods.cmd {
+        if ev.key == Key::Enter && ev.mods.cmd && !self.chief_open {
             let field_open = self.selected_question().is_some_and(|(_, proposal)| self.question_mode(&proposal) != Mode::Proposal);
             let feedback_open = self.dock.mode == Mode::Feedback;
             let steer_typed = !self.dock.steer.text.trim().is_empty();
@@ -337,11 +357,14 @@ impl State {
             Key::Text(typed) => typed.as_str(),
             _ => return false,
         };
+        if self.chief_open && !acts_over_the_chief(typed) {
+            return false;
+        }
         match typed {
             "j" => self.select(model::step(&groups, self.selected.as_ref(), true)),
             "k" => self.select(model::step(&groups, self.selected.as_ref(), false)),
             "n" => self.next_needing(&groups, tx),
-            "\\" => self.toggle_chief(),
+            "\\" if self.selected.is_some() => self.toggle_chief(),
             "c" => self.discuss(),
             "y" => self.accept(tx),
             "e" => self.edit(),
@@ -368,7 +391,7 @@ impl State {
 /// The keys overlay's groups, each key with what it does: every key `State::key` handles (a test
 /// checks it), plus `⌘K`, which the window's key capture hears.
 pub const KEYMAP: &[(&str, &[(&str, &str)])] = &[
-    ("Move", &[("j k", "up and down the queue"), ("n", "next that needs you"), ("esc", "home: nothing selected")]),
+    ("Move", &[("j k", "up and down the queue"), ("n", "next that needs you"), ("esc", "slide the chief out, or go home")]),
     (
         "Decide",
         &[
@@ -394,6 +417,10 @@ impl State {
         self.close_overlays();
         self.keys_open = true;
     }
+}
+
+fn acts_over_the_chief(typed: &str) -> bool {
+    matches!(typed, "j" | "k" | "n" | "\\" | "c" | "z" | "?")
 }
 
 /// Whether a key acts again while held: only cursor moves do.

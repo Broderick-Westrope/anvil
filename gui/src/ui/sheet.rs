@@ -1,7 +1,7 @@
 //! The focus sheet: what the selected row is, as the mock's focus views show it, with the dock
 //! at its foot and the toast over it.
 
-use rune::{El, Icon, ScrollSpec, Span, col, el, icon, rich, row, text};
+use rune::{El, Icon, ScrollSpec, Span, Tx, col, el, icon, rich, row, text};
 use rune_kit::{Markdown, MarkdownStyle};
 
 use super::dock;
@@ -20,16 +20,19 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
         Some(Target::Permission(id)) => s.model.permission(id).map(|perm| permission_view(s, perm, p)),
         Some(Target::Lead(id)) => s.model.lead(id).map(|lead| super::lead::view(s, lead, p)),
         Some(Target::Handled(id)) => s.handled.iter().find(|q| q.question_id == *id).map(|q| super::chief::handled_view(s, q, p)),
-        Some(Target::Closed(id)) => s.home.lead(id).map(|lead| super::lead::closed(lead, p)),
-        None => super::home::view(s, p),
+        Some(Target::Closed(id)) => s.home.lead(id).map(|lead| super::lead::closed(s, lead, p)),
+        None => None,
     };
     let mut pane = col().key("focus").grow(1.0).min_w(0.0).h_full().my(8.0).fill(p.page).radius(16.0);
+    if s.selected.is_none() {
+        pane = pane.mr(8.0).child(super::chief::home(s, p));
+    }
     pane = match body {
         Some(body) => {
             // A sheet's unkeyed contents would otherwise be matched by position to the last
             // sheet's and spring from their places; a new sheet lands whole, as the mock's does.
             let page = col().w_full().max_w(MEASURE + 2.0 * GUTTER).px(GUTTER).pt(40.0).pb(56.0).instant_changes().child(body);
-            let key = super::sheet_scroll_key(s.selected.as_ref());
+            let key = s.selected.as_ref().map(super::sheet_scroll_key).unwrap_or_default();
             let (saved, at) = (s.sheet_scroll.clone(), key.clone());
             pane.child(
                 col()
@@ -45,7 +48,8 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
                     .child(page),
             )
         }
-        None => pane.child(empty(s, p)),
+        None if s.selected.is_some() => pane.child(empty(s, p)),
+        None => pane,
     };
     if let Some(bar) = dock::bar(s, p) {
         pane = pane.child(bar);
@@ -59,8 +63,6 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
     pane
 }
 
-/// Home with nothing new, or nothing selected that still shows: "Nothing new" while a lead is
-/// open, else "Nothing running".
 fn empty(s: &State, p: &Palette) -> El {
     let running = s.model.leads().next().is_some();
     let out = col()
@@ -133,18 +135,22 @@ fn question_view(s: &State, q: &Question, p: &Palette) -> El {
         out = out.child(subtitle(label, p));
     }
     if !rest.is_empty() {
-        out = out.child(message(&rest, p).mt(28.0));
+        out = out.child(message(s, &rest, p).mt(28.0));
     }
     out.child(dock::proposal_card(s, q, q.answer_sent_at == 0, p))
 }
 
 /// The lead's message, rendered as the Markdown it wrote.
-fn message(source: &str, p: &Palette) -> El {
-    col().key("focus-message").w_full().child(markdown(source, 17.0, 28.0, p))
+fn message(s: &State, source: &str, p: &Palette) -> El {
+    col().key("focus-message").w_full().child(markdown(s, source, 17.0, 28.0, p))
 }
 
 /// Markdown in the mock's `.md`: serif at `size` on `line` leading, ink text, faint inline code.
-pub(super) fn markdown(source: &str, size: f32, line: f32, p: &Palette) -> El {
+pub(super) fn markdown(s: &State, source: &str, size: f32, line: f32, p: &Palette) -> El {
+    rendered(s, source, serif(size, 400.0).lh(line), false, p)
+}
+
+pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bool, p: &Palette) -> El {
     let style = MarkdownStyle::neutral(true)
         .text(p.ink)
         .muted(p.ink2)
@@ -156,13 +162,28 @@ pub(super) fn markdown(source: &str, size: f32, line: f32, p: &Palette) -> El {
         .inline_code_text(p.ink)
         .code_block(p.wash, p.wash)
         .code_block_font(mono(12.5).lh(20.0))
-        .body_font(serif(size, 400.0).lh(line))
+        .body_font(body)
         .paragraph_margin(0.0, 12.0)
         .strong_weight(600.0)
         .diagram(p.page, p.line, p.ink3)
         .diagram_surface(p.wash, p.wash, p.hover)
         .diagram_font(sans(11.5, 500.0).lh(15.0));
-    Markdown::new(source).wrap_anywhere(true).render(&style)
+    let handles = s.handles();
+    let (mention, code) = (handles.clone(), handles.clone());
+    Markdown::new(source)
+        .wrap_anywhere(true)
+        .html_as_text(true)
+        .hard_breaks(typed)
+        .text_links(handles.version, move |run: &str| crate::links::mentions(run, &mention))
+        .code_link(p.ink, move |text: &str| crate::links::code(text, &code))
+        .link_targets(|url| !matches!(crate::links::follow(url), crate::links::Destination::Refused))
+        .link_help(|url| Some(if url.starts_with(crate::links::LEAD) { "Open this lead".to_string() } else { url.to_string() }))
+        .on_link_tx(|s: &mut State, url: &str, tx: &mut Tx| {
+            if !s.take_swallowed() {
+                s.follow_link(url, tx);
+            }
+        })
+        .render(&style)
 }
 
 fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {

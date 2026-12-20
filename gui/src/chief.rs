@@ -1,9 +1,6 @@
-//! The chief pane's live side: whether it is open (remembered across launches), following the
-//! chief's session while the pane is open or a lead needs its receipts, sending to the chief,
-//! `c` discuss, and the Chief handled fold.
-
-use std::sync::OnceLock;
-use std::sync::mpsc::{self, Sender};
+//! The chief's live side: following its session whenever a chief runs (home draws its
+//! conversation, the wordmark counts unread replies, a lead's sheet reads steer receipts from
+//! its scope), sliding it over a sheet, sending to it, `c` discuss, and the Chief handled fold.
 
 use rune::{TextEdit, Tx};
 use serde_json::json;
@@ -16,10 +13,7 @@ use crate::live::Stream;
 use crate::model::{self, Group, GroupKind, Item, Kind, Target};
 use crate::transcript::{self, SessionNews};
 
-/// The app's ID, for its preferences file.
-const APP_ID: &str = "io.github.broderick-westrope.anvil";
-const CHIEF_OPEN: &str = "chief_open";
-/// Seconds a leaf the pane hasn't seen may wait for its message before the branch is read
+/// Seconds a leaf not yet seen may wait for its message before the branch is read
 /// again: the leaf usually moves just before its `message.created` arrives.
 const LEAF_SETTLE: f64 = 1.0;
 /// How long to wait before reading the branch again after each failed read, seconds.
@@ -48,35 +42,6 @@ const HANDLED_LIMIT: i64 = 200;
 /// asked, and one asked yesterday may have been handled today.
 const ASKED_BEFORE: i64 = 48 * 3_600_000;
 
-/// Whether the chief pane was open when the app last quit; open the first time.
-pub fn remembered_open() -> bool {
-    rune::prefs::Prefs::open(APP_ID).get(CHIEF_OPEN).unwrap_or(true)
-}
-
-/// Remembers the pane's state off the UI thread, which never touches files: one writer thread
-/// takes every change and writes only the latest.
-fn remember_open(open: bool) {
-    static WRITER: OnceLock<Option<Sender<bool>>> = OnceLock::new();
-    let writer = WRITER.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<bool>();
-        std::thread::Builder::new()
-            .name("anvil-gui-prefs".into())
-            .spawn(move || {
-                while let Ok(mut open) = rx.recv() {
-                    while let Ok(newer) = rx.try_recv() {
-                        open = newer;
-                    }
-                    let _ = rune::prefs::Prefs::open(APP_ID).set(CHIEF_OPEN, &open);
-                }
-            })
-            .ok()
-            .map(|_| tx)
-    });
-    if let Some(writer) = writer {
-        let _ = writer.send(open);
-    }
-}
-
 /// The questions the chief answered or dismissed itself today (resolved since local midnight
 /// before `now`), newest first.
 pub fn handled_only(list: Vec<Question>, now: i64) -> Vec<Question> {
@@ -103,26 +68,24 @@ pub fn handled_answer(q: &Question) -> String {
 }
 
 impl State {
-    /// Opens or closes the chief pane (`\`).
     pub fn toggle_chief(&mut self) {
         self.set_chief_open(!self.chief_open);
     }
 
     pub fn set_chief_open(&mut self, open: bool) {
+        let open = open && self.selected.is_some();
         if self.chief_open == open {
             return;
         }
         self.chief_open = open;
-        if self.data_dir.is_some() {
-            remember_open(open);
+        self.seen.restart();
+        self.unread.visible.clear();
+        self.home.visible.clear();
+        if open {
+            self.new_look();
         }
     }
 
-    /// Follows the chief's session while the pane is open or a lead's sheet needs the lead calls
-    /// its scope carries (for steer receipts), keeping the stream while either need remains. Only
-    /// the open pane reads messages: the branch its leaf ends, once the stream has said where
-    /// that is, and again when the leaf moves to a message the pane hasn't seen (a branch switch)
-    /// or the stream resyncs. Closing the pane keeps the conversation.
     pub fn follow_chief(&mut self) {
         let chief = self.model.chief();
         if let (Some(chief), Some(chat)) = (&chief, &self.chat)
@@ -132,8 +95,7 @@ impl State {
             self.chat = None;
             self.chief_sync = ChiefSync::default();
         }
-        let wanted = self.chief_open || self.transcript.is_some();
-        let Some(chief) = chief.filter(|_| wanted) else {
+        let Some(chief) = chief else {
             self.unfollow_chief();
             return;
         };
@@ -144,7 +106,7 @@ impl State {
             self.chief_follower = Some(self.sessions.open(&socket, Stream::Chief(chief.clone()), None));
         }
         let sync = &mut self.chief_sync;
-        let Some(leaf) = chat.leaf.clone().filter(|_| self.chief_open && !sync.listing && self.clock >= sync.retry_at) else { return };
+        let Some(leaf) = chat.leaf.clone().filter(|_| !sync.listing && self.clock >= sync.retry_at) else { return };
         if sync.listed.as_ref() == Some(&leaf) && !sync.force {
             return;
         }
@@ -188,14 +150,11 @@ impl State {
         };
         chat.set_lines(lines, ids);
         *sync = ChiefSync { listed: Some(leaf.to_string()), ..ChiefSync::default() };
-        self.chief_open
+        true
     }
 
     /// When the chief side next needs a look: a read's retry, or an unseen leaf settling.
     pub fn chief_due(&self) -> Option<f64> {
-        if !self.chief_open {
-            return None;
-        }
         let sync = &self.chief_sync;
         let retry = (sync.retry_at > self.clock).then_some(sync.retry_at);
         let leaf = sync.unseen.as_ref().map(|(_, at)| at + LEAF_SETTLE);
@@ -207,9 +166,10 @@ impl State {
     pub fn chief_news(&mut self, chief: &str, news: ChiefNews) -> bool {
         let Some(chat) = self.chat.as_mut().filter(|chat| chat.chief == chief) else { return false };
         let streamed = matches!(news, ChiefNews::Append(_));
+        let was_streaming = chat.streaming();
         let (changed, calls, relist) = chat.apply(news);
-        let mut visible = changed && !streamed && self.chief_open;
-        if streamed && changed && self.chief_open {
+        let mut visible = (changed && !streamed) || (streamed && !was_streaming && chat.streaming());
+        if streamed && changed && self.chief_shown() {
             self.stream_dirty = true;
         }
         for call in calls {
@@ -244,6 +204,7 @@ impl State {
             None => text.clone(),
         };
         let at = self.wall();
+        self.read_all();
         let chat = self.chat.get_or_insert_with(|| Chat::new(&chief));
         let local = chat.push_pending(&text, quote, at);
         let call = Call { socket, method: "turn.submit".into(), params: json!({"session_id": chief, "prompt": prompt}) };
@@ -303,7 +264,6 @@ impl State {
         Some(Attach { handle, kind, snippet })
     }
 
-    /// `c`: opens the pane, attaches the selected item and puts the cursor in the composer.
     pub fn discuss(&mut self) {
         self.set_chief_open(true);
         self.attach = self.attachment();
@@ -375,7 +335,7 @@ impl State {
                         crate::model::question_title(&q.body).0,
                         q.resolved_at,
                     );
-                    item.status = handled_answer(q);
+                    item.status = crate::model::plain_inline(&handled_answer(q));
                     item
                 })
                 .collect(),
@@ -398,7 +358,7 @@ mod tests {
 
     use super::*;
     use crate::app::spec;
-    use crate::chat::ChiefNews;
+    use crate::chat::{ChiefNews, Role};
     use crate::live::Sessions;
     use crate::model::Update;
     use crate::wire::StreamMsg;
@@ -445,11 +405,13 @@ mod tests {
     }
 
     #[test]
-    fn backslash_the_rail_and_the_close_button_toggle_the_pane() {
+    fn backslash_the_rail_and_the_close_button_slide_the_chief_over_a_sheet() {
         let mut rt = runtime(Some(Target::Question(41)));
         assert!(rt.find("chief-rail").is_some() && rt.find("chief-pane").is_none());
+        assert!(!texts(&rt).iter().any(|t| t.contains("in the queue under Working")), "the sheet holds the main area");
         typed(&mut rt, "\\");
-        assert!(rt.find("chief-pane").is_some() && rt.find("chief-rail").is_none());
+        assert!(rt.find("chief-pane").is_some(), "slid in over the sheet");
+        assert!(rt.find("focus-title").is_some(), "the sheet stays under it");
         assert!(texts(&rt).iter().any(|t| t.contains("in the queue under Working")), "{:?}", texts(&rt));
         rt.click("chief-close");
         rt.frame(1.0 / 60.0);
@@ -457,6 +419,16 @@ mod tests {
         rt.click("chief-rail");
         rt.frame(1.0 / 60.0);
         assert!(rt.state.chief_open);
+        press(&mut rt, Key::Escape, Mods::default());
+        assert!(!rt.state.chief_open, "esc slides it out");
+        assert!(rt.state.selected.is_some(), "and keeps the sheet");
+        typed(&mut rt, "\\");
+        rt.state.go_home();
+        rt.frame(1.0);
+        assert!(!rt.state.chief_open && rt.find("chief-pane").is_none() && rt.find("chief-rail").is_none(), "home is the conversation");
+        assert!(rt.find("chief-home").is_some());
+        typed(&mut rt, "\\");
+        assert!(!rt.state.chief_open, "nothing slides in on home");
     }
 
     fn chief(news: ChiefNews) -> Update {
@@ -470,9 +442,7 @@ mod tests {
     #[test]
     fn the_pane_follows_the_chief_and_reads_the_branch_its_leaf_ends() {
         let mut rt = runtime(Some(Target::Question(41)));
-        assert_eq!(streams(&rt), (vec![], 0), "closed, with no lead selected: nothing followed");
-        typed(&mut rt, "\\");
-        assert_eq!(streams(&rt), (vec!["session:chief-topics".to_string()], 0), "the stream opens at once");
+        assert_eq!(streams(&rt), (vec!["session:chief-topics".to_string()], 0), "followed whatever is selected: the rail counts");
         assert!(calls(&rt, "message.branch_path").is_empty(), "the leaf isn't known yet");
 
         feed(&mut rt, vec![chief(snapshot("c9"))]);
@@ -496,7 +466,15 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert_eq!(calls(&rt, "message.branch_path").len(), 3);
 
-        let line = Line { id: "c9".into(), you: false, parts: vec![(0, "Done.".into())], quote: None, at: 0, pending: false };
+        let line = Line {
+            id: "c9".into(),
+            role: Role::Chief,
+            parts: vec![(0, "Done.".into())],
+            quote: None,
+            at: 0,
+            pending: false,
+            finish: String::new(),
+        };
         feed(
             &mut rt,
             vec![Update::ChiefLines {
@@ -510,18 +488,20 @@ mod tests {
         assert_eq!(calls(&rt, "message.branch_path").len(), 3, "a leaf the pane holds needs no read");
 
         typed(&mut rt, "\\");
-        assert_eq!(streams(&rt).1, 1, "closing the pane stops the stream");
-        assert!(rt.state.chat.is_some(), "and keeps the conversation");
+        typed(&mut rt, "\\");
+        assert_eq!(streams(&rt).1, 0, "sliding the chief in and out keeps the stream");
+        assert!(rt.state.chat.is_some());
     }
 
     #[test]
-    fn a_working_lead_needs_the_chiefs_stream_but_not_its_messages() {
+    fn the_chiefs_messages_are_read_while_a_sheet_shows() {
         let mut rt = runtime(Some(Target::Lead("lead-gate".into())));
         rt.frame(crate::focus::DWELL + 0.1);
         assert_eq!(streams(&rt).0, vec!["session:chief-topics".to_string()]);
         feed(&mut rt, vec![chief(snapshot("c9"))]);
-        rt.frame(2.0);
-        assert!(calls(&rt, "message.branch_path").is_empty(), "the pane is closed: no messages read");
+        rt.frame(1.1);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(calls(&rt, "message.branch_path").len(), 1, "read for the rail's unread count");
         typed(&mut rt, "\\");
         typed(&mut rt, "\\");
         assert_eq!(streams(&rt), (vec!["session:chief-topics".to_string()], 0), "toggling the pane keeps the stream the lead needs");
@@ -592,7 +572,15 @@ mod tests {
     fn streamed_text_repaints_at_most_thirty_times_a_second() {
         let mut rt = runtime(Some(Target::Question(41)));
         typed(&mut rt, "\\");
-        let reply = Line { id: "r9".into(), you: false, parts: vec![(0, String::new())], quote: None, at: 0, pending: false };
+        let reply = Line {
+            id: "r9".into(),
+            role: Role::Chief,
+            parts: vec![(0, String::new())],
+            quote: None,
+            at: 0,
+            pending: false,
+            finish: String::new(),
+        };
         feed(&mut rt, vec![Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(reply) }]);
         rt.frame(0.1);
         let append = |offset: usize, text: &str| Update::Chief {
@@ -673,14 +661,22 @@ mod tests {
     }
 
     #[test]
-    fn the_pane_draws_the_last_forty_messages_and_streams_only_while_open() {
+    fn the_conversation_draws_the_last_forty_entries_and_streams_only_while_shown() {
         let mut rt = runtime(Some(Target::Lead("lead-gate".into())));
         rt.frame(crate::focus::DWELL + 0.1);
-        let reply = Line { id: "r9".into(), you: false, parts: vec![(0, String::new())], quote: None, at: 0, pending: false };
+        let reply = Line {
+            id: "r9".into(),
+            role: Role::Chief,
+            parts: vec![(0, String::new())],
+            quote: None,
+            at: 0,
+            pending: false,
+            finish: String::new(),
+        };
         feed(&mut rt, vec![Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(reply) }]);
         let append = crate::api::PartAppend { message_id: "r9".into(), part: 0, offset: 0, text: "Hi".into() };
         feed(&mut rt, vec![Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Append(append) }]);
-        assert!(!rt.state.stream_dirty, "a closed pane doesn't repaint for streamed text");
+        assert!(!rt.state.stream_dirty, "a sheet without the chief over it doesn't repaint for streamed text");
 
         let mut rt = runtime(Some(Target::Question(41)));
         typed(&mut rt, "\\");
@@ -688,11 +684,12 @@ mod tests {
             .map(|n| {
                 let line = Line {
                     id: format!("x{n}"),
-                    you: n % 2 == 0,
+                    role: if n % 2 == 0 { Role::You } else { Role::Chief },
                     parts: vec![(0, format!("message {n}"))],
                     quote: None,
                     at: 0,
                     pending: false,
+                    finish: String::new(),
                 };
                 Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(line) }
             })
@@ -706,7 +703,15 @@ mod tests {
             .count();
         assert_eq!(drawn, 40);
 
-        let prompt = Line { id: "y1".into(), you: true, parts: vec![(0, "and?".into())], quote: None, at: 0, pending: false };
+        let prompt = Line {
+            id: "y1".into(),
+            role: Role::You,
+            parts: vec![(0, "and?".into())],
+            quote: None,
+            at: 0,
+            pending: false,
+            finish: String::new(),
+        };
         feed(
             &mut rt,
             vec![
@@ -726,5 +731,31 @@ mod tests {
         assert_eq!(handled_answer(&handled[1]), "Warn until 15 Jan, then error.");
         let now = crate::fixture::NOW;
         assert!(midnight(now) <= now && now - midnight(now) < 86_400_000);
+    }
+
+    #[test]
+    fn a_long_handled_question_shows_whole_with_its_reason_wrapped_and_its_answer_rendered() {
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.update(|s: &mut State, _: &mut Tx| {
+            s.handled.insert(0, crate::fixture::long_handled());
+            s.handled_open = true;
+            s.select(Some(Target::Handled(20)));
+        });
+        rt.frame(0.0);
+        rt.frame(0.1);
+        let all = texts(&rt).join("\n");
+        assert!(all.contains("Should the lead list only the commands"), "{all}");
+        assert!(all.contains("which means the GUI's copy goes stale whenever a command is added?"), "the whole question shows: {all}");
+        assert!(all.contains("Option A keeps one list in the host"));
+        assert!(all.contains("Why the chief settled it"));
+        assert!(!all.contains("`TestOnly"), "inline code renders, on the sheet and the fold row: {all}");
+        assert!(rt.find("handled-why/text").is_some());
+        let clipped: Vec<_> = rt
+            .overflow_warnings()
+            .into_iter()
+            .map(|w| format!("{w:?}"))
+            .filter(|w| w.contains("handled") || w.contains("focus-title"))
+            .collect();
+        assert!(clipped.is_empty(), "{clipped:?}");
     }
 }

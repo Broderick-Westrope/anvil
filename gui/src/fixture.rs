@@ -282,8 +282,8 @@ pub fn gate_receipts() -> Vec<Receipt> {
 }
 
 /// A `message.list` result for the chief, in the wire shape: three turns (one reply with a list,
-/// one with a code block), plus messages the pane must hide: a notice the harness put in front
-/// of the model, a tool call and its result.
+/// one with a code block), plus two wake turns that wrote nothing (notices, tool steps and
+/// their finishes), which fold into one line, and a tool call and its result.
 pub fn chief_messages() -> serde_json::Value {
     let secs = |minutes: i64| (NOW - minutes * MIN) / 1000;
     let text = |t: &str| json!({"type": "text", "data": {"text": t}});
@@ -296,20 +296,33 @@ pub fn chief_messages() -> serde_json::Value {
         message("c2", "assistant", "message", 69, vec![
             json!({"type": "reasoning", "data": {"thinking": "weigh the blockers"}}),
             text("Go in order of how much each one blocks:\n\n1. the permission for **@ferry-flaky** is one keypress and unblocks a lead mid-run\n2. the proposal for **@pipeline-retry** is a read-and-accept\n3. **@studio-alerts** has no proposal, so give it a clear half hour\n\nEverything under *To review* can wait until after lunch."),
+            json!({"type": "finish", "data": {"reason": "end_turn"}}),
         ]),
-        message("c3", "user", "job_event", 60, vec![text("@studio-alerts asked: An unacked page: escalate after 5 minutes, or 10?")]),
+        message("c3", "user", "job_event", 60, vec![text("<system_reminder>\n- @studio-alerts asked: An unacked page: escalate after 5 minutes, or 10?\n- You answered q7\nNo message from the user started this turn: it's a wake.\n</system_reminder>")]),
+        message("c3a", "assistant", "message", 60, vec![
+            json!({"type": "tool_call", "data": {"id": "t0", "name": "lead_answer", "input": "{}", "finished": true}}),
+            json!({"type": "finish", "data": {"reason": "tool_use"}}),
+        ]),
+        message("c3b", "tool", "message", 60, vec![json!({"type": "tool_result", "data": {"tool_call_id": "t0", "name": "lead_answer", "content": "sent"}})]),
+        message("c3c", "assistant", "message", 59, vec![json!({"type": "finish", "data": {"reason": "end_turn"}})]),
+        message("c3d", "user", "job_event", 50, vec![text("- @gate-owners finished\n- @tally-lint finished")]),
+        message("c3e", "assistant", "message", 50, vec![json!({"type": "finish", "data": {"reason": "end_turn"}})]),
         message("c4", "user", "message", 41, vec![text("Show me the retry config you'd use.")]),
         message("c5", "assistant", "message", 40, vec![
             text("Something like this:\n\n```yaml\nretries: 5\nbackoff:\n  initial: 2s\n  on: [429, 503]\n```\n\nIt matches the retries doc and covers 503."),
             json!({"type": "tool_call", "data": {"id": "t1", "name": "view", "input": "{\"file_path\":\"gates/retries.md\"}", "finished": true}}),
+            json!({"type": "finish", "data": {"reason": "tool_use"}}),
         ]),
         message("c6", "tool", "message", 40, vec![json!({"type": "tool_result", "data": {"tool_call_id": "t1", "name": "view", "content": "# Retries"}})]),
         message("c7", "user", "message", 28, vec![text("Start a lead to map gate owners from CODEOWNERS.")]),
-        message("c8", "assistant", "message", 27, vec![text("Started **@gate-owners**. It's in the queue under Working.")]),
+        message("c8", "assistant", "message", 27, vec![
+            text("Started **@gate-owners**. It's in the queue under Working."),
+            json!({"type": "finish", "data": {"reason": "end_turn"}}),
+        ]),
     ]})
 }
 
-/// The chief's conversation as the pane holds it: the turns above, the chief at work on a
+/// The chief's conversation as the GUI holds it: the turns above, the chief at work on a
 /// reply, and one prompt waiting in its queue.
 pub fn chief_chat() -> crate::chat::Chat {
     let mut chat = crate::chat::Chat::new("chief-topics");
@@ -320,6 +333,20 @@ pub fn chief_chat() -> crate::chat::Chat {
     chat.apply(crate::chat::ChiefNews::Busy(true));
     chat.apply(crate::chat::ChiefNews::Queue(vec!["Push the decay fix too when it builds".into()]));
     chat
+}
+
+pub fn chief_read() -> crate::unread::Mark {
+    crate::unread::Mark { chief: "chief-topics".into(), id: "c2".into(), at: NOW - 69 * MIN, read_at: NOW - 65 * MIN }
+}
+
+pub fn long_handled() -> crate::api::Question {
+    serde_json::from_value(json!({"question_id": 20, "lead_id": "lead-sse", "chief_id": "chief-topics", "state": "answered",
+        "handle": "prefer-commands-for-leads", "lead_title": "Prefer commands over skills for leads",
+        "body": "Should the lead list only the commands the chief can run, so a lead asked to land its PR never reaches for a skill the chief has no tool for, and the TUI's palette and the GUI's palette both read the same list from one place in the host, or should each client keep its own copy as it does today, which means the GUI's copy goes stale whenever a command is added?\n\nOption A keeps one list in the host; option B keeps a copy per client.",
+        "answer": "Option A: one list in the host, read by both palettes. `TestOnlyTheChiefListsTheCommands` covers it.",
+        "created_at": NOW - 30 * MIN, "resolved_at": NOW - 20 * MIN, "updated_at": NOW - 20 * MIN,
+        "chief": {"verdict": "answered", "reason": "Option A is what makes Brodie's approved change work. B can't work, because the GUI's copy would go stale the first time a command is added, and nothing would tell either client that its list was out of date, so a lead would keep offering a command that no longer exists."}}))
+    .expect("fixture long handled question")
 }
 
 /// `question.list` for today: three questions the chief handled (two answered, one dismissed),

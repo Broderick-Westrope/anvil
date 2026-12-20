@@ -1,7 +1,7 @@
-//! Home, the focus pane while nothing is selected (the mock's `viewHome`): "Since you last
-//! looked", one line per lead the chief closed itself, newest first.
+//! "Since you last looked": a compact block the conversation places under its divider, one
+//! line per lead the chief closed itself, newest first; hidden when there are none.
 
-use rune::{El, Tx, col, icon, row, text};
+use rune::{El, Tx, col, el, icon, row, text};
 
 use crate::api::Lead;
 use crate::app::State;
@@ -9,13 +9,12 @@ use crate::home::closed_time;
 use crate::model::{self, Target};
 use crate::theme::{self, Palette, sans, serif};
 
-/// The lines, or none when nothing is new (the pane then reads "Nothing new").
-pub fn view(s: &State, p: &Palette) -> Option<El> {
+pub fn since(s: &State, p: &Palette) -> Option<El> {
     let lines = s.home.lines();
     if lines.is_empty() {
         return None;
     }
-    let mut list = col().key("home-lines").w_full().mt(24.0).mx(-12.0).gap(2.0);
+    let mut list = col().key("home-lines").w_full().gap(2.0);
     for lead in lines {
         list = list.child(line(s, lead, p));
     }
@@ -23,8 +22,10 @@ pub fn view(s: &State, p: &Palette) -> Option<El> {
         col()
             .key("home")
             .w_full()
-            .child(text("Since you last looked").key("home-title").font(serif(34.0, 450.0).lh(40.0).tracking(-0.41)).color(p.ink).pb(8.0))
-            .child(list),
+            .gap(8.0)
+            .child(text("Since you last looked").key("home-title").font(sans(14.0, 600.0).lh(20.0)).color(p.ink))
+            .child(list)
+            .child(el().key("home-rule").w_full().h(1.0).mt(4.0).fill(p.line)),
     )
 }
 
@@ -41,7 +42,7 @@ fn line(s: &State, lead: &Lead, p: &Palette) -> El {
         .label(handle.clone())
         .w_full()
         .px(12.0)
-        .py(10.0)
+        .py(6.0)
         .gap(12.0)
         .items_start()
         .radius(8.0)
@@ -79,5 +80,5 @@ fn line(s: &State, lead: &Lead, p: &Palette) -> El {
                 s.home.visible.remove(&id);
             }
         })
-        .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.select(Some(target.clone()))))
+        .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.open_row(target.clone())))
 }

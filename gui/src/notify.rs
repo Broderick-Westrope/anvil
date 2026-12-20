@@ -207,7 +207,7 @@ impl State {
         self.swallow_until = None;
         self.swallowed = false;
         self.close_overlays();
-        self.select(Some(target));
+        self.open_row(target);
         true
     }
 

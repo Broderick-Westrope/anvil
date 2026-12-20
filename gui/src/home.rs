@@ -27,6 +27,8 @@ pub const SWALLOW: f64 = 0.3;
 pub const RETRY: f64 = 30.0;
 /// The toast for the first `forbidden` mark in a run: the host takes this window for an agent.
 pub const FORBIDDEN: &str = "The host refused this window's writes (forbidden), so nothing is marked seen.";
+/// How far back the closed-lead catalogue for mentions reaches, ms.
+const KNOWN_FOR: i64 = 30 * 86_400_000;
 /// Seconds between reads of the closed leads while home shows.
 pub const HOME_EVERY: f64 = 60.0;
 const DAY: i64 = 86_400_000;
@@ -209,6 +211,9 @@ pub struct Home {
     pub stale: bool,
     /// The model's `closes` home has read since.
     pub closes: u64,
+    pub known: Vec<Lead>,
+    pub known_stale: bool,
+    pub known_retry_at: f64,
 }
 
 impl Home {
@@ -217,6 +222,7 @@ impl Home {
         self.back_at = now;
         self.look.clear();
         self.stale = true;
+        self.known_stale = true;
     }
 
     /// Takes a closed lead's newer copy (from `lead.list` or a `lead.changed`).
@@ -228,7 +234,7 @@ impl Home {
     }
 
     pub fn lead(&self, id: &str) -> Option<&Lead> {
-        self.leads.iter().find(|l| l.session_id == id)
+        self.leads.iter().chain(&self.known).find(|l| l.session_id == id)
     }
 
     pub fn lines(&self) -> Vec<&Lead> {
@@ -346,6 +352,7 @@ impl State {
     fn came_back(&mut self, pressing: bool) {
         let now = self.wall();
         self.home.came_back(now);
+        self.new_look();
         if self.selected.is_some() && self.draft().is_none() && !self.opening() {
             self.go_home();
             self.swallow_until = Some(self.clock + SWALLOW);
@@ -394,17 +401,20 @@ impl State {
         }
     }
 
-    /// What is on screen and unseen: the selected sheet's lead, or home's unseen lines showing in
-    /// its viewport.
+    /// What is on screen and unseen: the selected sheet's lead, or, while the conversation shows
+    /// (home, or the chief over a sheet), its unseen "Since you last looked" lines in view.
     fn on_screen(&self) -> Vec<Activity> {
-        let Some(target) = &self.selected else {
-            return self
-                .home
-                .lines()
-                .into_iter()
-                .filter(|l| l.unseen && self.home.visible.contains(&l.session_id))
-                .map(|l| (l.session_id.clone(), activity_at(l)))
-                .collect();
+        let target = match &self.selected {
+            Some(target) if !self.chief_open => target,
+            _ => {
+                return self
+                    .home
+                    .lines()
+                    .into_iter()
+                    .filter(|l| l.unseen && self.home.visible.contains(&l.session_id))
+                    .map(|l| (l.session_id.clone(), activity_at(l)))
+                    .collect();
+            }
         };
         self.lead_of(target).filter(|l| l.unseen).map(|l| vec![(l.session_id.clone(), activity_at(l))]).unwrap_or_default()
     }
@@ -505,6 +515,32 @@ impl State {
             Ok(list) => self.home.leads = list.into_iter().filter(|l| l.display_state == "closed").collect(),
             Err(why) => self.actions.say(format!("Couldn't read the closed leads: {why}"), self.clock),
         }
+        true
+    }
+
+    /// Reads the chief's leads closed in the last month once the hosts settle and on coming
+    /// back, so a mention of one links to it.
+    pub fn ask_known(&mut self) {
+        if !self.home.known_stale || !self.model.settled() || self.clock < self.home.known_retry_at {
+            return;
+        }
+        let Some((chief, socket)) = self.model.chief().and_then(|chief| self.model.chief_socket(&chief).map(|socket| (chief, socket)))
+        else {
+            return;
+        };
+        let params = json!({"chief_session_id": chief, "include_closed": true, "closed_since": self.wall() - KNOWN_FOR});
+        self.actions.read(Call { socket, method: "lead.list".into(), params }, Read::Known);
+        self.home.known_stale = false;
+    }
+
+    /// The catalogue came back; a failed read is tried again after a minute.
+    pub fn known_arrived(&mut self, result: Result<Vec<Lead>, String>) -> bool {
+        let Ok(list) = result else {
+            self.home.known_stale = true;
+            self.home.known_retry_at = self.clock + 60.0;
+            return false;
+        };
+        self.home.known = list.into_iter().filter(|l| l.display_state == "closed").collect();
         true
     }
 
@@ -750,6 +786,7 @@ mod headless {
             .reads()
             .iter()
             .filter(|c| c.method == "lead.list" && c.params["closed_since"].as_i64() != cost_from)
+            .filter(|c| c.params["closed_since"].as_i64().is_some_and(|at| at >= window_start(rt.state.wall()) - 1))
             .cloned()
             .collect()
     }
@@ -1032,7 +1069,7 @@ mod headless {
         let seen = marks(&rt);
         assert!(seen.contains(&"lead-00".to_string()), "{seen:?}");
         assert!(!seen.contains(&"lead-29".to_string()), "a line below the fold isn't seen: {seen:?}");
-        let (x, y) = rt.find("focus-scroll-home").unwrap();
+        let (x, y) = rt.find("chief-msgs").unwrap();
         rt.pointer_move(x, y);
         rt.wheel(x, y, -5000.0);
         for _ in 0..12 {
@@ -1146,7 +1183,7 @@ mod headless {
         assert_eq!(last.params["closed_since"], json!(since), "always from a day before midnight");
         feed(&mut rt, vec![Update::Home(Ok(vec![]))]);
         assert!(rt.state.home.lines().is_empty());
-        assert!(texts(&rt).iter().any(|t| t == "Nothing new"));
+        assert!(rt.find("home").is_none(), "the block hides when nothing is new");
     }
 
     #[test]
@@ -1173,7 +1210,7 @@ mod headless {
         away(&mut rt, AWAY_S);
         feed(&mut rt, vec![Update::Home(Ok(viewed))]);
         assert!(rt.state.home.lines().is_empty(), "gone after the next coming back");
-        assert!(texts(&rt).iter().any(|t| t == "Nothing new"));
+        assert!(rt.find("home").is_none(), "the block hides when nothing is new");
     }
 
     /// The fixture's closed leads as the server sends them once marked viewed.
@@ -1200,7 +1237,7 @@ mod headless {
         let mut rt = launched();
         feed(&mut rt, vec![Update::Home(Ok(viewed_copies()))]);
         assert!(rt.state.home.lines().is_empty(), "closed before launch and seen");
-        assert!(texts(&rt).iter().any(|t| t == "Nothing new"), "{:?}", texts(&rt));
+        assert!(rt.find("home").is_none(), "{:?}", texts(&rt));
 
         let mut rt = runtime(None);
         for _ in 0..8 {
@@ -1226,7 +1263,7 @@ mod headless {
         let mut rt = launched();
         feed(&mut rt, vec![Update::Home(Ok(list))]);
         assert!(rt.state.home.lines().is_empty(), "a new run built from the same list lists nothing");
-        assert!(texts(&rt).iter().any(|t| t == "Nothing new"));
+        assert!(rt.find("home").is_none(), "the block hides when nothing is new");
     }
 
     #[test]
@@ -1304,7 +1341,9 @@ mod headless {
         assert!(scrolled > 50.0, "scrolled {scrolled}");
         click(&mut rt, "wordmark");
         rt.frame(0.1);
-        click(&mut rt, "home-lead-muninn");
+        assert!(rt.find("chief-home").is_some());
+        rt.update(|s: &mut State, _: &mut rune::Tx| s.select(Some(Target::Closed("lead-muninn".into()))));
+        rt.frame(0.1);
         rt.frame(0.1);
         let back = rt.scroll_offset_f64(key).unwrap().1;
         assert!((back - scrolled).abs() < 1.0, "back at {back}, left at {scrolled}");

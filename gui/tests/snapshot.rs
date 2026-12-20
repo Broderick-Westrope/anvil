@@ -44,6 +44,7 @@ fn every_scene_renders_a_full_window() {
         "chief",
         "chief-discuss",
         "handled",
+        "handled-long",
         "home",
         "home-quiet",
         "home-closed-sheet",

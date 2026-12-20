@@ -1,6 +1,6 @@
-//! The window, laid out after the blend mockup: the top bar and the attention queue on the left,
-//! the focus sheet with its decision dock in the middle, and the chief pane (or its rail) on the
-//! right.
+//! The window, after the blend mock and the briefing mock's B+D home: the top bar and the
+//! attention queue on the left; the main area is the chief's conversation on home, or the
+//! selected row's sheet with the chief's rail beside it, which slides the chief in over it.
 
 mod chief;
 mod cost;
@@ -36,8 +36,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .children(hosts_footer(s, &p)),
         )
         .child(sheet::focus_pane(s, &p))
-        .child(if s.chief_open { chief::pane(s, theme::chief_width(width), &p) } else { chief::rail(&p) });
+        .children(s.selected.is_some().then(|| chief::rail(&p)));
     window
+        .children(chief::overlay(s, theme::chief_width(width), &p))
         .children(cost::popover(s, &p).into_iter().flatten())
         .children(palette::overlay(s, width, height, &p).into_iter().flatten())
         .children(palette::keys(s, width, height, &p).into_iter().flatten())
@@ -66,6 +67,7 @@ const SEARCH_HINT_ROOM: f32 = 248.0;
 /// little room for it.
 fn top_bar(s: &State, inset: f32, width: f32, p: &Palette) -> El {
     let left = if inset > 0.0 { inset + 12.0 } else { 20.0 };
+    let unread = if s.selected.is_some() { s.unread_count() } else { 0 };
     row()
         .key("topbar")
         .w_full()
@@ -77,12 +79,13 @@ fn top_bar(s: &State, inset: f32, width: f32, p: &Palette) -> El {
         .child(
             row()
                 .key("wordmark")
-                .label("Home")
+                .label(if unread > 0 { format!("Home, {unread} unread from the chief") } else { "Home".to_string() })
                 .help("Home (esc)")
                 .gap(8.0)
                 .items_center()
                 .child(icon(&theme::ANVIL, 18.0).color(p.ink))
                 .child(text("anvil").font(serif(19.0, 600.0).tracking(-0.19)).color(p.ink))
+                .children((unread > 0).then(|| text(unread.to_string()).key("wordmark/unread").font(sans(13.0, 600.0)).color(p.accent)))
                 .on_press(guard(|s: &mut State, _: &mut Tx| s.go_home())),
         )
         .child(el().grow(1.0).ml(4.0))
@@ -146,13 +149,10 @@ fn group_header(group: &Group, first: bool, p: &Palette) -> El {
         .on_press(inert)
 }
 
-/// The focus pane's scroll viewport for `selected`'s sheet, or home's: one per sheet, so each
-/// keeps its own place.
-pub fn sheet_scroll_key(selected: Option<&Target>) -> String {
-    match selected {
-        Some(target) => format!("focus-scroll-{}", target_key(target)),
-        None => "focus-scroll-home".to_string(),
-    }
+/// The focus pane's scroll viewport for `target`'s sheet: one per sheet, so each keeps its own
+/// place.
+pub fn sheet_scroll_key(target: &Target) -> String {
+    format!("focus-scroll-{}", target_key(target))
 }
 
 /// The key of `target`'s queue row is `row-` and this.
@@ -246,7 +246,7 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
         };
         shape = shape.child(el().key(part("new")).size(6.0, 6.0).radius(3.0).fill(lit).absolute(2.0, top));
     }
-    let shape = shape.on_press(guard(move |s: &mut State, _: &mut Tx| s.select(Some(target.clone()))));
+    let shape = shape.on_press(guard(move |s: &mut State, _: &mut Tx| s.open_row(target.clone())));
     let pr = item.kind == Kind::Review && item.look != ChangeLook::Several;
     let glyph = icon(glyph, 16.0).color(tint);
     let mut glyph = row().key(part("glyph")).w(20.0).justify_center().child(if pr { glyph } else { glyph.group_color(lit) });
