@@ -7,6 +7,7 @@ use serde_json::json;
 
 use crate::api::Endpoint;
 use crate::model::{Model, Update};
+use crate::transcript::{Receipt, Transcript};
 use crate::wire::StreamMsg;
 
 /// The fixture's clock, Unix ms: 15:12 on 20 Dec 2026, UTC.
@@ -181,4 +182,34 @@ pub fn gate_messages() -> serde_json::Value {
         message("m8", "tool", 11, vec![result("call-test", "bash", "ok")]),
         message("m9", "assistant", 9, vec![call("call-fix", "task", json!({"subagent_type": "fixer", "description": "Write owners.yaml from the map", "prompt": "Write owners.yaml."}), 9, false)]),
     ]})
+}
+
+/// `lead-gate`'s session as the working sheet holds it: its messages, its running fixer, and its
+/// own call with one steer still waiting.
+pub fn gate_transcript() -> Transcript {
+    let mut t = Transcript::new("lead-gate", "chief-topics");
+    let list: crate::api::Messages = serde_json::from_value(gate_messages()).expect("fixture messages");
+    t.set_messages(list.messages);
+    let calls = StreamMsg::Snapshot(
+        serde_json::from_value(json!({"seq": "e1.41", "scopes": {
+            "session:lead-gate": {"subagent_calls": [
+                {"call_id": "call-fix", "session_id": "sub-fix", "parent_id": "lead-gate", "state": "running", "updated_at": NOW - MIN}
+            ]},
+            "session:chief-topics": {"subagent_calls": [
+                {"call_id": "call-gate", "session_id": "lead-gate", "parent_id": "chief-topics", "state": "running", "updated_at": NOW - MIN / 2,
+                    "pending_steers": [{"id": "s2", "text": "Skip the vendored gates", "from": "anvil-gui-1"}]}
+            ]}
+        }}))
+        .expect("fixture calls"),
+    );
+    t.apply(&calls);
+    t
+}
+
+/// Steers sent to `lead-gate`: one delivered, one still waiting for its next tool boundary.
+pub fn gate_receipts() -> Vec<Receipt> {
+    vec![
+        Receipt { lead: "lead-gate".into(), text: "Read CODEOWNERS before the wiki".into(), at: NOW - 20 * MIN, delivered: true },
+        Receipt { lead: "lead-gate".into(), text: "Skip the vendored gates".into(), at: NOW - MIN, delivered: false },
+    ]
 }

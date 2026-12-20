@@ -12,7 +12,7 @@ use rune::Waker;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::api::UsageSummary;
+use crate::api::{Messages, UsageSummary};
 use crate::app::Dock;
 use crate::model::{Model, Target, Update};
 use crate::wire::Client;
@@ -20,7 +20,7 @@ use crate::wire::Client;
 /// Seconds a send waits on the client before it goes out.
 pub const HOLD: f64 = 5.0;
 /// Seconds a toast without undo stays up.
-const TOAST_FOR: f64 = 3.2;
+pub const TOAST_FOR: f64 = 3.2;
 /// Seconds a refusal's toast stays up.
 const REFUSAL_FOR: f64 = 6.0;
 /// Seconds a sent row stays hidden when the server never says it changed.
@@ -71,8 +71,20 @@ pub enum Phase {
     InFlight,
 }
 
-/// A send that hasn't been answered yet. `dock` is the dock as it was, for undo to put back;
-/// `parts` is what its toast says while it is held.
+/// What a send is before it is held: its call, who it's about, what its toast says, the dock as
+/// it was (for undo to put back), whether its row leaves the queue meanwhile (an answer does; a
+/// steer or a stop stays on its lead), and a steer's text for its receipt.
+pub struct Hold {
+    pub target: Target,
+    pub handle: String,
+    pub call: Call,
+    pub parts: Vec<(String, Ink)>,
+    pub dock: Dock,
+    pub hides: bool,
+    pub steer: Option<String>,
+}
+
+/// A send that hasn't been answered yet.
 pub struct Action {
     pub id: u64,
     pub target: Target,
@@ -80,7 +92,19 @@ pub struct Action {
     pub call: Call,
     pub phase: Phase,
     pub dock: Dock,
+    pub hides: bool,
+    pub steer: Option<String>,
     parts: Vec<(String, Ink)>,
+}
+
+/// A read that needs no hold, and what its reply becomes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Read {
+    Usage,
+    /// `message.list` for a lead's session.
+    Messages(String),
+    /// `lead.mark_viewed` for a lead.
+    MarkViewed(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +131,8 @@ impl Toast {
 struct Sent {
     target: Target,
     at: f64,
+    /// A lead's state when it was sent: its row comes back once that changes.
+    state: Option<String>,
 }
 
 pub struct Actions {
@@ -142,31 +168,36 @@ impl Actions {
         &self.reads
     }
 
-    /// A read that needs no hold, such as `usage.summary`: sent straight away.
-    pub fn read(&mut self, call: Call) {
-        match &self.outbox {
-            Outbox::Live { .. } => {
-                self.outbox.run::<UsageSummary>(call, |reply| reply.ok().map(Update::Usage));
-            }
-            Outbox::Capture(_) => self.reads.push(call),
+    /// A read that needs no hold: sent straight away, its reply coming back as an update.
+    pub fn read(&mut self, call: Call, read: Read) {
+        if let Outbox::Capture(_) = self.outbox {
+            self.reads.push(call);
+            return;
         }
+        match read {
+            Read::Usage => self.outbox.run::<UsageSummary>(call, |reply| reply.ok().map(Update::Usage)),
+            Read::Messages(lead) => {
+                self.outbox.run::<Messages>(call, move |reply| reply.ok().map(|list| Update::Messages { lead, messages: list.messages }))
+            }
+            Read::MarkViewed(lead) => self.outbox.run::<Value>(call, move |reply| Some(Update::Viewed { lead, ok: reply.is_ok() })),
+        };
     }
 
     pub fn pending(&self) -> &[Action] {
         &self.pending
     }
 
-    /// Rows the queue leaves out: sends held, in flight, or sent and not yet dropped.
+    /// Rows the queue leaves out: answers held, in flight, or sent and not yet dropped.
     pub fn hidden(&self) -> BTreeSet<Target> {
-        self.pending.iter().map(|a| a.target.clone()).chain(self.sent.iter().map(|s| s.target.clone())).collect()
+        self.pending.iter().filter(|a| a.hides).map(|a| a.target.clone()).chain(self.sent.iter().map(|s| s.target.clone())).collect()
     }
 
-    /// Holds `call` until `clock + HOLD`, showing `parts` with Undo.
-    pub fn hold(&mut self, target: Target, handle: String, call: Call, parts: Vec<(String, Ink)>, dock: Dock, clock: f64) -> u64 {
+    /// Holds `send` until `clock + HOLD`, showing its toast with Undo.
+    pub fn hold(&mut self, send: Hold, clock: f64) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
-        let due = clock + HOLD;
-        self.pending.push(Action { id, target, handle, call, phase: Phase::Held { due }, dock, parts });
+        let Hold { target, handle, call, parts, dock, hides, steer } = send;
+        self.pending.push(Action { id, target, handle, call, phase: Phase::Held { due: clock + HOLD }, dock, hides, steer, parts });
         id
     }
 
@@ -219,13 +250,13 @@ impl Actions {
             }
             changed = true;
             let id = action.id;
-            let socket = model.awaits_answer(&action.target).then(|| model.socket_for(&action.target)).flatten();
+            let socket = model.still_open(&action.target).then(|| model.socket_for(&action.target)).flatten();
             let Some(socket) = socket else {
                 let host_left = !model.hosts.values().any(|h| h.endpoint.socket == action.call.socket);
-                let why = if host_left {
-                    format!("{}'s host stopped; nothing was sent", action.handle)
-                } else {
-                    format!("{} was answered elsewhere", action.handle)
+                let why = match (&action.target, host_left) {
+                    (_, true) => format!("{}'s host stopped; nothing was sent", action.handle),
+                    (Target::Lead(_), false) => format!("{} has closed; nothing was sent", action.handle),
+                    _ => format!("{} was answered elsewhere", action.handle),
                 };
                 dropped.push((id, why));
                 continue;
@@ -235,7 +266,7 @@ impl Actions {
             match &mut self.outbox {
                 Outbox::Capture(calls) => calls.push(action.call.clone()),
                 live => {
-                    let started = live.run::<Value>(action.call.clone(), move |reply| Some(Update::Sent { id, result: reply.map(|_| ()) }));
+                    let started = live.run::<Value>(action.call.clone(), move |reply| Some(Update::Sent { id, result: reply }));
                     if !started {
                         refused.push(id);
                     }
@@ -247,14 +278,20 @@ impl Actions {
             self.say(why, clock);
         }
         for id in refused {
-            changed |= self.settle(id, Err("couldn't start the call".into()), clock);
+            self.settle(id, Err("couldn't start the call".into()), clock, model);
         }
         if self.notice.as_ref().is_some_and(|t| t.until <= clock) {
             self.notice = None;
             changed = true;
         }
         let before = self.sent.len();
-        self.sent.retain(|sent| model.awaits_answer(&sent.target) && clock - sent.at < SENT_FOR);
+        self.sent.retain(|sent| {
+            let current = match &sent.target {
+                Target::Lead(id) => model.lead(id).is_some_and(|lead| Some(&lead.display_state) == sent.state.as_ref()),
+                target => model.awaits_answer(target),
+            };
+            current && clock - sent.at < SENT_FOR
+        });
         changed |= self.sent.len() != before;
 
         let wake = self
@@ -267,13 +304,23 @@ impl Actions {
         (changed, wake)
     }
 
-    /// A call's result. A success keeps the row hidden until the server drops it; a refusal
-    /// brings it back with the reason in the toast.
-    pub fn settle(&mut self, id: u64, result: Result<(), String>, clock: f64) -> bool {
-        let Some(at) = self.pending.iter().position(|a| a.id == id) else { return false };
+    /// A call's result. A success keeps a hidden row hidden until the server moves it on, and
+    /// hands the action and the reply back; a refusal brings the row back with the reason in a
+    /// toast.
+    pub fn settle(&mut self, id: u64, result: Result<Value, String>, clock: f64, model: &Model) -> Option<(Action, Value)> {
+        let at = self.pending.iter().position(|a| a.id == id)?;
         let action = self.pending.remove(at);
         match result {
-            Ok(()) => self.sent.push(Sent { target: action.target, at: clock }),
+            Ok(reply) => {
+                if action.hides {
+                    let state = match &action.target {
+                        Target::Lead(id) => model.lead(id).map(|lead| lead.display_state.clone()),
+                        _ => None,
+                    };
+                    self.sent.push(Sent { target: action.target.clone(), at: clock, state });
+                }
+                return Some((action, reply));
+            }
             Err(why) => {
                 self.notice = Some(Toast {
                     parts: vec![("Not sent to ".into(), Ink::Plain), (action.handle, Ink::Strong), (format!(": {why}"), Ink::Plain)],
@@ -282,7 +329,7 @@ impl Actions {
                 });
             }
         }
-        true
+        None
     }
 }
 
@@ -300,7 +347,16 @@ mod tests {
     }
 
     fn held(actions: &mut Actions, id: &str, clock: f64) -> u64 {
-        actions.hold(Target::Permission(id.into()), "@a".into(), call(id), vec![("Denied".into(), Ink::Plain)], Dock::default(), clock)
+        let hold = Hold {
+            target: Target::Permission(id.into()),
+            handle: "@a".into(),
+            call: call(id),
+            parts: vec![("Denied".into(), Ink::Plain)],
+            dock: Dock::default(),
+            hides: true,
+            steer: None,
+        };
+        actions.hold(hold, clock)
     }
 
     #[test]
@@ -337,7 +393,7 @@ mod tests {
         let mut actions = Actions::new(Outbox::Capture(Vec::new()));
         let id = held(&mut actions, "perm-1", 0.0);
         actions.tick(5.0, &model);
-        assert!(actions.settle(id, Err("already_resolved: another client answered first".into()), 6.0));
+        assert!(actions.settle(id, Err("already_resolved: another client answered first".into()), 6.0, &model).is_none());
         assert!(actions.hidden().is_empty());
         assert_eq!(actions.notice().unwrap().text(), "Not sent to @a: already_resolved: another client answered first");
     }
@@ -349,8 +405,8 @@ mod tests {
         let first = held(&mut actions, "perm-1", 0.0);
         let second = held(&mut actions, "perm-2", 0.0);
         actions.tick(5.0, &model);
-        actions.settle(first, Ok(()), 5.5);
-        actions.settle(second, Ok(()), 5.5);
+        actions.settle(first, Ok(Value::Null), 5.5, &model);
+        actions.settle(second, Ok(Value::Null), 5.5, &model);
         assert_eq!(actions.hidden().len(), 2);
 
         let resolved = crate::api::Event {

@@ -2,8 +2,11 @@
 //! model (`setup` starts the threads, `poll` drains their channel on the UI thread and sends
 //! held calls whose time has come).
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rune::{App, AppSpec, TextEdit, Titlebar, Tx, Waker};
@@ -14,6 +17,7 @@ use crate::fixture;
 use crate::live;
 use crate::model::{self, Group, Model, Target, Update};
 use crate::theme;
+use crate::transcript::{Receipt, Transcript};
 use crate::ui;
 
 const TITLE: &str = "anvil";
@@ -27,6 +31,10 @@ pub enum Mode {
     Edit,
     /// An empty field for Brodie's own answer.
     Own,
+    /// A failed lead's steer box, open.
+    Steer,
+    /// A done lead's feedback box, open.
+    Feedback,
 }
 
 /// The decision dock's state for the selected row; selecting another row starts a fresh one.
@@ -35,6 +43,8 @@ pub struct Dock {
     pub mode: Mode,
     pub answer: TextEdit,
     pub followup: TextEdit,
+    /// A lead's steer box, or a done lead's feedback.
+    pub steer: TextEdit,
 }
 
 pub struct State {
@@ -57,6 +67,16 @@ pub struct State {
     pub cost_open: bool,
     /// When `usage.summary` was last asked for, on the window clock; none to ask now.
     pub usage_asked: Option<f64>,
+    /// The selected lead's session, while its sheet shows its specialists and trace.
+    pub transcript: Option<Transcript>,
+    /// Stops the selected lead's session stream.
+    pub follower: Option<Arc<AtomicBool>>,
+    /// Where live threads send updates; none for a fixture.
+    pub live: Option<(Sender<Update>, Waker)>,
+    /// Steers sent to running leads, newest last.
+    pub receipts: Vec<Receipt>,
+    /// Leads `lead.mark_viewed` was sent for while they show unseen.
+    pub viewing: BTreeSet<String>,
 }
 
 impl State {
@@ -74,6 +94,11 @@ impl State {
             title: TITLE.to_string(),
             cost_open: false,
             usage_asked: None,
+            transcript: None,
+            follower: None,
+            live: None,
+            receipts: Vec::new(),
+            viewing: BTreeSet::new(),
         }
     }
 
@@ -83,28 +108,41 @@ impl State {
     }
 
     /// The fixture model at the fixture's clock, with nothing live: calls are captured, not sent.
+    /// The working lead's session is already loaded.
     pub fn fixture() -> State {
-        State::new(fixture::model(), fixture::NOW, None)
+        let mut s = State::new(fixture::model(), fixture::NOW, None);
+        s.transcript = Some(fixture::gate_transcript());
+        s.receipts = fixture::gate_receipts();
+        s
     }
 
     /// Applies every update the background threads queued; true when any arrived.
     pub fn drain(&mut self) -> bool {
         let Some(inbox) = &self.inbox else { return false };
-        let mut changed = false;
-        while let Ok(update) = inbox.try_recv() {
+        let updates: Vec<Update> = inbox.try_iter().collect();
+        let changed = !updates.is_empty();
+        for update in updates {
             match update {
                 Update::Sent { id, result } => {
-                    self.actions.settle(id, result, self.clock);
+                    if let Some((action, reply)) = self.actions.settle(id, result, self.clock, &self.model) {
+                        self.sent(action, reply);
+                    }
                 }
+                Update::Messages { lead, messages } => self.messages_arrived(&lead, messages),
+                Update::Viewed { lead, ok } => {
+                    if !ok {
+                        self.viewing.remove(&lead);
+                    }
+                }
+                Update::Session { lead, msg } => self.session_news(&lead, &msg),
                 update => self.model.apply(update),
             }
-            changed = true;
         }
         changed
     }
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or_default()
 }
 
@@ -112,6 +150,7 @@ fn setup(s: &mut State, waker: Waker) {
     if let Some(dir) = s.data_dir.clone() {
         let (updates, inbox) = mpsc::channel();
         live::start(dir, updates.clone(), waker.clone());
+        s.live = Some((updates.clone(), waker.clone()));
         s.actions.set_outbox(Outbox::Live { updates, waker });
         s.inbox = Some(inbox);
     }
@@ -130,6 +169,8 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_at(due);
     }
     s.ensure_cursor();
+    s.follow_selected();
+    s.mark_viewed();
     s.ask_usage(clock);
     let needing = model::needs_count(&s.last_groups);
     let title = if needing > 0 { format!("({needing}) {TITLE}") } else { TITLE.to_string() };
@@ -163,7 +204,7 @@ impl State {
         let at = rune::time::LocalTime::at(to);
         let since_midnight = i64::from(at.hour * 3600 + at.minute * 60 + at.second) * 1000 + to.rem_euclid(1000);
         let params = serde_json::json!({"from": to - since_midnight, "to": to});
-        self.actions.read(actions::Call { socket, method: "usage.summary".into(), params });
+        self.actions.read(actions::Call { socket, method: "usage.summary".into(), params }, actions::Read::Usage);
         self.usage_asked = Some(clock);
     }
 

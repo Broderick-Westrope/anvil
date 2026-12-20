@@ -4,7 +4,7 @@
 use rune::{Key, KeyEvent, TextEdit, Tx};
 use serde_json::{Value, json};
 
-use crate::actions::{Call, Ink};
+use crate::actions::{Call, Hold, Ink};
 use crate::app::{Dock, Mode, State};
 use crate::model::{self, Target};
 
@@ -51,6 +51,10 @@ impl State {
             .flat_map(|g| g.items.iter())
             .find(|item| &item.target == target)
             .map(|item| item.handle.clone())
+            .or_else(|| match target {
+                Target::Lead(id) => self.model.lead(id).map(|lead| format!("@{}", lead.handle.trim_start_matches('@'))),
+                _ => None,
+            })
             .unwrap_or_default()
     }
 
@@ -70,7 +74,8 @@ impl State {
         }
     }
 
-    /// `y`: accept the proposal, or allow a permission once.
+    /// `y`: accept the proposal, allow a permission once, retry a failed lead, or close a done
+    /// one.
     pub fn accept(&mut self, tx: &mut Tx) {
         if let Some((_, proposal)) = self.selected_question() {
             if self.question_mode(&proposal) == Mode::Proposal {
@@ -78,6 +83,12 @@ impl State {
             }
         } else if self.selected_permission().is_some() {
             self.allow(tx);
+        } else if let Some(state) = self.selected_lead().map(|lead| lead.display_state.clone()) {
+            match state.as_str() {
+                "error" => self.retry(tx),
+                "done" => self.close_lead(tx),
+                _ => {}
+            }
         }
     }
 
@@ -101,8 +112,9 @@ impl State {
         }
     }
 
-    /// `esc`: back to the proposal, or out of the follow-up field.
+    /// `esc`: back to the proposal, out of a lead's box, or out of the follow-up field.
     pub fn back(&mut self, tx: &mut Tx) {
+        self.close_box();
         if let Some((_, proposal)) = self.selected_question()
             && !proposal.is_empty()
         {
@@ -118,7 +130,7 @@ impl State {
         let mode = self.question_mode(&proposal);
         let text = match mode {
             Mode::Proposal => proposal.clone(),
-            Mode::Edit | Mode::Own => self.dock.answer.text.trim().to_string(),
+            _ => self.dock.answer.text.trim().to_string(),
         };
         if text.is_empty() {
             self.actions.say("Write an answer first", tx.clock());
@@ -195,7 +207,25 @@ impl State {
         }
     }
 
+    /// An answer: held, its row leaving the queue and the cursor landing on the next thing that
+    /// needs Brodie.
     fn dispatch(&mut self, target: Target, method: &str, params: Value, parts: Vec<(String, Ink)>, tx: &mut Tx) {
+        self.hold_send(target, method, params, parts, true, None, tx);
+    }
+
+    /// Holds a send to the endpoint that holds `target`. When it `hides` its row the cursor lands
+    /// elsewhere; otherwise it stays on the row. `steer` is a steer's text, for its receipt.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn hold_send(
+        &mut self,
+        target: Target,
+        method: &str,
+        params: Value,
+        parts: Vec<(String, Ink)>,
+        hides: bool,
+        steer: Option<String>,
+        tx: &mut Tx,
+    ) {
         let Some(socket) = self.model.socket_for(&target) else {
             self.actions.say("No running host holds this any more", tx.clock());
             return;
@@ -204,11 +234,14 @@ impl State {
         let mut dock = std::mem::take(&mut self.dock);
         dock.answer.focused = false;
         dock.followup.focused = false;
+        dock.steer.focused = false;
         let call = Call { socket, method: method.into(), params };
         let handle = self.handle_of(&target);
-        self.actions.hold(target.clone(), handle, call, parts, dock, tx.clock());
-        let after = model::queue(&self.model, &self.actions.hidden());
-        self.select(model::land(&before, &after, &target));
+        self.actions.hold(Hold { target: target.clone(), handle, call, parts, dock, hides, steer }, tx.clock());
+        if hides {
+            let after = model::queue(&self.model, &self.actions.hidden());
+            self.select(model::land(&before, &after, &target));
+        }
         tx.blur();
     }
 
@@ -229,8 +262,12 @@ impl State {
         }
         if ev.key == Key::Enter && ev.mods.cmd {
             let field_open = self.selected_question().is_some_and(|(_, proposal)| self.question_mode(&proposal) != Mode::Proposal);
+            let feedback_open = self.dock.mode == Mode::Feedback;
+            let steer_typed = !self.dock.steer.text.trim().is_empty();
             match &self.selected {
                 Some(Target::Question(_)) if field_open => self.send_answer(tx),
+                Some(Target::Lead(_)) if feedback_open => self.send_feedback(tx),
+                Some(Target::Lead(_)) if steer_typed => self.send_steer(tx),
                 Some(Target::Permission(_)) if !self.dock.followup.text.trim().is_empty() => self.send_followup(tx),
                 _ => return false,
             }
@@ -253,8 +290,15 @@ impl State {
             "\\" => {}
             "y" => self.accept(tx),
             "e" => self.edit(),
+            "a" if self.selected_lead().is_some() => self.open_steer(),
             "a" => self.write_own(),
+            "x" if self.selected_lead().is_some() => self.stop(tx),
             "x" => self.deny(tx),
+            "r" => match self.selected_lead().map(|lead| lead.display_state.clone()).as_deref() {
+                Some("interrupted") => self.resume(tx),
+                Some("done") => self.request_changes(),
+                _ => return false,
+            },
             "f" => self.focus_followup(),
             "z" => self.undo(tx),
             _ => return false,

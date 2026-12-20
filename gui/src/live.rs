@@ -91,3 +91,19 @@ fn stream(id: String, client: Client, stop: Arc<AtomicBool>, updates: Sender<Upd
         }
     });
 }
+
+/// Follows `scopes` on the endpoint at `socket` for the selected lead's sheet; news comes back
+/// as [`Update::Session`] for `lead`. Setting the returned flag stops it.
+pub fn follow_session(socket: &str, scopes: String, lead: String, updates: Sender<Update>, waker: Waker) -> Arc<AtomicBool> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let client = Client::new(socket, actions::client_id()).with_scopes(scopes);
+    let flag = stop.clone();
+    let _ = std::thread::Builder::new().name("anvil-gui-session".into()).spawn(move || {
+        wire::follow(&client, &flag, &mut |msg| {
+            if !flag.load(Ordering::Relaxed) && updates.send(Update::Session { lead: lead.clone(), msg }).is_ok() {
+                waker();
+            }
+        });
+    });
+    stop
+}

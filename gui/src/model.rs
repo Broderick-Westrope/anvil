@@ -23,8 +23,14 @@ pub enum Update {
     Hosts(Vec<Endpoint>),
     /// News from one endpoint's stream, by endpoint ID.
     Stream(String, StreamMsg),
-    /// A held send's call came back: the result, or the server's refusal as text.
-    Sent { id: u64, result: Result<(), String> },
+    /// A held send's call came back: its result, or the server's refusal as text.
+    Sent { id: u64, result: Result<Value, String> },
+    /// `message.list` for a lead's session came back.
+    Messages { lead: String, messages: Vec<crate::api::Message> },
+    /// `lead.mark_viewed` for a lead came back.
+    Viewed { lead: String, ok: bool },
+    /// News from the selected lead's session stream.
+    Session { lead: String, msg: StreamMsg },
     /// Today's cost, from `usage.summary`.
     Usage(UsageSummary),
 }
@@ -92,7 +98,7 @@ impl Model {
         match update {
             Update::Hosts(endpoints) => self.set_hosts(endpoints),
             Update::Stream(id, msg) => self.apply_stream(&id, msg),
-            Update::Sent { .. } => {}
+            Update::Sent { .. } | Update::Messages { .. } | Update::Viewed { .. } | Update::Session { .. } => {}
             Update::Usage(summary) => self.usage = Some(summary),
         }
     }

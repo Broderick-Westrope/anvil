@@ -46,16 +46,24 @@ impl From<io::Error> for WireError {
     }
 }
 
-/// One endpoint's socket, and the client ID this GUI sends on every request.
+/// One endpoint's socket, the client ID this GUI sends on every request, and the scopes its
+/// event stream follows (comma-separated; `global` unless set).
 #[derive(Clone, Debug)]
 pub struct Client {
     pub socket: PathBuf,
     pub client_id: String,
+    pub scopes: String,
 }
 
 impl Client {
     pub fn new(socket: impl Into<PathBuf>, client_id: impl Into<String>) -> Client {
-        Client { socket: socket.into(), client_id: client_id.into() }
+        Client { socket: socket.into(), client_id: client_id.into(), scopes: "global".into() }
+    }
+
+    /// The same client, following `scopes` instead.
+    pub fn with_scopes(mut self, scopes: impl Into<String>) -> Client {
+        self.scopes = scopes.into();
+        self
     }
 
     pub fn info(&self) -> Result<Info, WireError> {
@@ -78,9 +86,9 @@ impl Client {
         serde_json::from_value(reply.get("result").cloned().unwrap_or(Value::Null)).map_err(|err| WireError::Decode(err.to_string()))
     }
 
-    /// Opens the event stream for the `global` scope, resuming after `since` when given.
+    /// Opens the event stream for the client's scopes, resuming after `since` when given.
     pub fn events(&self, since: Option<&str>) -> Result<Events, WireError> {
-        let mut path = format!("/v1/events?client={}&scopes=global", encode(&self.client_id));
+        let mut path = format!("/v1/events?client={}&scopes={}", encode(&self.client_id), encode(&self.scopes));
         if let Some(cursor) = since {
             path.push_str("&since=");
             path.push_str(&encode(cursor));
