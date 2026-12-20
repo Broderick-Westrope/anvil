@@ -13,15 +13,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func newActionDetailTest(focused bool) (*actionDetail, *fakeHost) {
+func newFoldToggleTest(focused bool) (*foldToggle, *fakeHost) {
 	host := &fakeHost{overlay: dialog.NewOverlay(), keyMap: DefaultKeyMap(), chatFocused: focused}
-	return newActionDetail(host, common.DefaultCommon(nil)), host
+	return newFoldToggle(host, common.DefaultCommon(nil)), host
 }
 
-func TestActionDetailKeyTogglesEveryFoldInChatFocus(t *testing.T) {
+func TestFoldToggleKeyTogglesEveryFoldInChatFocus(t *testing.T) {
 	t.Parallel()
 
-	f, host := newActionDetailTest(true)
+	f, host := newFoldToggleTest(true)
 
 	cmd, ok := f.HandleKey(tea.KeyPressMsg{Code: 'A', Text: "A"})
 	require.True(t, ok)
@@ -33,10 +33,10 @@ func TestActionDetailKeyTogglesEveryFoldInChatFocus(t *testing.T) {
 	require.Equal(t, 2, host.foldToggles)
 }
 
-func TestActionDetailSaysWhenNothingFolds(t *testing.T) {
+func TestFoldToggleSaysWhenNothingFolds(t *testing.T) {
 	t.Parallel()
 
-	f, host := newActionDetailTest(true)
+	f, host := newFoldToggleTest(true)
 	host.noFolds = true
 
 	cmd, ok := f.HandleKey(tea.KeyPressMsg{Code: 'A', Text: "A"})
@@ -45,10 +45,10 @@ func TestActionDetailSaysWhenNothingFolds(t *testing.T) {
 	require.Equal(t, util.NewInfoMsg("No folded actions here"), cmd())
 }
 
-func TestActionDetailKeyIsALetterInTheEditor(t *testing.T) {
+func TestFoldToggleKeyIsALetterInTheEditor(t *testing.T) {
 	t.Parallel()
 
-	f, host := newActionDetailTest(false)
+	f, host := newFoldToggleTest(false)
 
 	_, ok := f.HandleKey(tea.KeyPressMsg{Code: 'A', Text: "A"})
 	require.False(t, ok)
@@ -60,14 +60,14 @@ func TestActionDetailKeyIsALetterInTheEditor(t *testing.T) {
 	require.Zero(t, host.foldToggles)
 }
 
-func TestActionDetailPaletteEntryToggles(t *testing.T) {
+func TestFoldTogglePaletteEntryToggles(t *testing.T) {
 	t.Parallel()
 
-	f, host := newActionDetailTest(false)
+	f, host := newFoldToggleTest(false)
 	host.overlay.OpenDialog(&stubDialog{id: dialog.CommandsID})
 	entries := f.PaletteEntries()
 	require.Len(t, entries, 1)
-	require.Equal(t, "toggle_action_detail", entries[0].ID())
+	require.Equal(t, "toggle_all_folds", entries[0].ID())
 
 	cmd, ok := f.HandleAction(entries[0].Action())
 
@@ -129,7 +129,7 @@ func TestFullHelpListsAOnce(t *testing.T) {
 	m := newSplitTestUI()
 	m.keyMap = DefaultKeyMap()
 	m.attachments = attachments.New(attachments.NewRenderer(m.com.Styles.Attachments), attachments.Keymap{})
-	m.features.register(newActionDetail(uiHost{m}, m.com))
+	m.features.register(newFoldToggle(uiHost{m}, m.com))
 	m.state = uiChat
 	m.session = &session.Session{ID: "s"}
 	m.focus = uiFocusMain

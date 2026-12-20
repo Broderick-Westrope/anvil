@@ -57,7 +57,7 @@ type (
 	ActionNewSession                  struct{}
 	ActionToggleHelp                  struct{}
 	ActionToggleCompactMode           struct{}
-	ActionToggleActionDetail          struct{}
+	ActionToggleAllFolds              struct{}
 	ActionToggleMouseSupport          struct{}
 	ActionToggleThinking              struct{}
 	ActionTogglePills                 struct{}

@@ -8,16 +8,16 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/ui/util"
 )
 
-type actionDetail struct {
+type foldToggle struct {
 	host featureHost
 	com  *common.Common
 }
 
-func newActionDetail(host featureHost, com *common.Common) *actionDetail {
-	return &actionDetail{host: host, com: com}
+func newFoldToggle(host featureHost, com *common.Common) *foldToggle {
+	return &foldToggle{host: host, com: com}
 }
 
-func (a *actionDetail) toggle() tea.Cmd {
+func (a *foldToggle) toggle() tea.Cmd {
 	open, ok := a.host.ToggleAllFolds()
 	switch {
 	case !ok:
@@ -30,21 +30,21 @@ func (a *actionDetail) toggle() tea.Cmd {
 }
 
 // PaletteEntries implements paletteFeature.
-func (a *actionDetail) PaletteEntries() []*dialog.CommandItem {
-	shortcut := a.host.KeyMap().Chat.ToggleActionDetail.Help().Key
+func (a *foldToggle) PaletteEntries() []*dialog.CommandItem {
+	shortcut := a.host.KeyMap().Chat.ToggleAllFolds.Help().Key
 	return []*dialog.CommandItem{
-		dialog.NewCommandItem(a.com.Styles, "toggle_action_detail", "Expand/collapse all actions", shortcut, dialog.ActionToggleActionDetail{}),
+		dialog.NewCommandItem(a.com.Styles, "toggle_all_folds", "Expand/collapse all actions", shortcut, dialog.ActionToggleAllFolds{}),
 	}
 }
 
 // HelpBindings implements helpFeature.
-func (a *actionDetail) HelpBindings() []key.Binding {
-	return []key.Binding{a.host.KeyMap().Chat.ToggleActionDetail}
+func (a *foldToggle) HelpBindings() []key.Binding {
+	return []key.Binding{a.host.KeyMap().Chat.ToggleAllFolds}
 }
 
 // HandleAction implements feature.
-func (a *actionDetail) HandleAction(action dialog.Action) (tea.Cmd, bool) {
-	if _, ok := action.(dialog.ActionToggleActionDetail); !ok {
+func (a *foldToggle) HandleAction(action dialog.Action) (tea.Cmd, bool) {
+	if _, ok := action.(dialog.ActionToggleAllFolds); !ok {
 		return nil, false
 	}
 	a.host.Dialogs().CloseDialog(dialog.CommandsID)
@@ -53,15 +53,15 @@ func (a *actionDetail) HandleAction(action dialog.Action) (tea.Cmd, bool) {
 
 // HandleKey implements feature. A only toggles in chat focus, since in the
 // editor it is a letter.
-func (a *actionDetail) HandleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
-	if !a.host.ChatFocused() || !key.Matches(msg, a.host.KeyMap().Chat.ToggleActionDetail) {
+func (a *foldToggle) HandleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	if !a.host.ChatFocused() || !key.Matches(msg, a.host.KeyMap().Chat.ToggleAllFolds) {
 		return nil, false
 	}
 	return a.toggle(), true
 }
 
 // Observe implements feature.
-func (*actionDetail) Observe(tea.Msg) tea.Cmd { return nil }
+func (*foldToggle) Observe(tea.Msg) tea.Cmd { return nil }
 
 // HandleMsg implements feature.
-func (*actionDetail) HandleMsg(tea.Msg) (tea.Cmd, bool) { return nil, false }
+func (*foldToggle) HandleMsg(tea.Msg) (tea.Cmd, bool) { return nil, false }
