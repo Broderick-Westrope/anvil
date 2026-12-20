@@ -477,7 +477,7 @@ mod tests {
     #[test]
     fn a_launch_that_fails_says_why() {
         let mut rt = runtime("lead-lint", false);
-        feed(&mut rt, Update::NotOpened("The file /wt/gone does not exist.".into()));
+        feed(&mut rt, Update::NotOpened("Couldn't open Revu: The file /wt/gone does not exist.".into()));
         assert_eq!(notice(&rt).as_deref(), Some("Couldn't open Revu: The file /wt/gone does not exist."));
     }
 

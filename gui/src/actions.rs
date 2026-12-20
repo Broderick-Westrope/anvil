@@ -98,25 +98,47 @@ pub fn launch_commands(folder: &str, url: &str) -> Result<[Vec<String>; 2], Stri
     Ok([open(&["-b", "com.microsoft.VSCode", "--", folder]), open(&[url])])
 }
 
+/// Runs `argv` and returns the first line of its error output when it fails.
+fn run_command(argv: &[String]) -> Result<(), String> {
+    let out = std::process::Command::new(&argv[0]).args(&argv[1..]).output().map_err(|err| format!("{}: {err}", argv[0]))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    Err(stderr.lines().map(str::trim).find(|line| !line.is_empty()).map_or_else(|| format!("open {}", out.status), String::from))
+}
+
 #[cfg(target_os = "macos")]
 fn launch_now(folder: &str, url: &str) -> Result<(), String> {
     let [open_folder, open_link] = launch_commands(folder, url)?;
-    let run = |argv: &[String]| -> Result<(), String> {
-        let out = std::process::Command::new(&argv[0]).args(&argv[1..]).output().map_err(|err| format!("{}: {err}", argv[0]))?;
-        if out.status.success() {
-            return Ok(());
-        }
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        Err(stderr.lines().map(str::trim).find(|line| !line.is_empty()).map_or_else(|| format!("open {}", out.status), String::from))
-    };
-    run(&open_folder)?;
+    run_command(&open_folder)?;
     std::thread::sleep(FOLDER_WAIT);
-    run(&open_link)
+    run_command(&open_link)
 }
 
 #[cfg(not(target_os = "macos"))]
 fn launch_now(_folder: &str, _url: &str) -> Result<(), String> {
     Err("Review in Revu works on macOS only".into())
+}
+
+/// The command that opens `path` in its default app, or shows it in Finder (`reveal`).
+pub fn open_file_command(path: &std::path::Path, reveal: bool) -> Vec<String> {
+    let mut argv = vec!["/usr/bin/open".to_string()];
+    if reveal {
+        argv.push("-R".into());
+    }
+    argv.extend(["--".to_string(), path.display().to_string()]);
+    argv
+}
+
+#[cfg(target_os = "macos")]
+fn open_file_now(argv: &[String]) -> Result<(), String> {
+    run_command(argv)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_file_now(_argv: &[String]) -> Result<(), String> {
+    Err("opening files works on macOS only".into())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -321,16 +343,31 @@ impl Actions {
     /// links Rune's `open_url` refuses (`vscode:`). A failure comes back as `Update::NotOpened`;
     /// false when no thread could start.
     pub fn launch(&mut self, folder: &str, url: &str) -> bool {
+        let (folder, url_owned) = (folder.to_string(), url.to_string());
+        self.in_background(url, "Revu".into(), move || launch_now(&folder, &url_owned))
+    }
+
+    /// Opens `path` in its default app, or shows it in Finder (`reveal`), on a thread of its own.
+    /// A failure comes back as `Update::NotOpened`; false when no thread could start.
+    pub fn open_file(&mut self, path: &std::path::Path, reveal: bool) -> bool {
+        let argv = open_file_command(path, reveal);
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        self.in_background(&path.display().to_string(), name, move || open_file_now(&argv))
+    }
+
+    /// Runs `job` on a thread, or records `what` for a capturing outbox. A failure comes back as
+    /// `Update::NotOpened` naming `name`.
+    fn in_background(&mut self, what: &str, name: String, job: impl FnOnce() -> Result<(), String> + Send + 'static) -> bool {
         let Outbox::Live { updates, waker } = &self.outbox else {
-            self.launched.push(url.to_string());
+            self.launched.push(what.to_string());
             return true;
         };
-        let (updates, waker, folder, url) = (updates.clone(), waker.clone(), folder.to_string(), url.to_string());
+        let (updates, waker) = (updates.clone(), waker.clone());
         std::thread::Builder::new()
             .name("anvil-gui-launch".into())
             .spawn(move || {
-                if let Err(why) = launch_now(&folder, &url)
-                    && updates.send(Update::NotOpened(why)).is_ok()
+                if let Err(why) = job()
+                    && updates.send(Update::NotOpened(format!("Couldn't open {name}: {why}"))).is_ok()
                 {
                     waker();
                 }

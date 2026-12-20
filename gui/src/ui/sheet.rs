@@ -5,8 +5,11 @@ use rune::{El, Icon, ScrollSpec, Span, Tx, col, el, icon, rich, row, text};
 use rune_kit::{Markdown, MarkdownStyle};
 
 use super::dock;
+use std::rc::Rc;
+
 use crate::api::{Permission, Question};
 use crate::app::State;
+use crate::links;
 use crate::model::{self, Target};
 use crate::theme::{self, Palette, mono, sans, serif};
 
@@ -170,14 +173,28 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
         .diagram_font(sans(11.5, 500.0).lh(15.0));
     let handles = s.handles();
     let (mention, code) = (handles.clone(), handles.clone());
+    let home = Rc::new(links::home());
+    let (in_text, in_code, in_targets) = (home.clone(), home.clone(), home);
     Markdown::new(source)
         .wrap_anywhere(true)
         .html_as_text(true)
         .hard_breaks(typed)
-        .text_links(handles.version, move |run: &str| crate::links::mentions(run, &mention))
-        .code_link(p.ink, move |text: &str| crate::links::code(text, &code))
-        .link_targets(|url| !matches!(crate::links::follow(url), crate::links::Destination::Refused))
-        .link_help(|url| Some(if url.starts_with(crate::links::LEAD) { "Open this lead".to_string() } else { url.to_string() }))
+        .text_links(handles.version, move |run: &str| {
+            let mut found = links::mentions(run, &mention);
+            found.extend(links::paths(run, &in_text));
+            found
+        })
+        .code_link(p.ink, move |text: &str| links::code(text, &code).or_else(|| links::code_path(text, &in_code)))
+        .link_targets(move |url| !matches!(links::follow(url, &in_targets), links::Destination::Refused))
+        .link_help(|url| {
+            Some(if url.starts_with(links::LEAD) {
+                "Open this lead".to_string()
+            } else if let Some(path) = url.strip_prefix(links::FILE) {
+                format!("Open {path}")
+            } else {
+                url.to_string()
+            })
+        })
         .on_link_tx(|s: &mut State, url: &str, tx: &mut Tx| {
             if !s.take_swallowed() {
                 s.follow_link(url, tx);

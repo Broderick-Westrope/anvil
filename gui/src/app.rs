@@ -262,7 +262,7 @@ impl State {
                 Update::Viewed { activity, failed } => self.viewed_arrived(activity, failed),
                 Update::Opened(id) => self.opened(&id),
                 Update::NotOpened(why) => {
-                    self.actions.say(format!("Couldn't open Revu: {why}"), self.clock);
+                    self.actions.say(why, self.clock);
                     true
                 }
                 Update::Stream(id, StreamMsg::Event(event)) if event.kind == "lead_question.changed" => {

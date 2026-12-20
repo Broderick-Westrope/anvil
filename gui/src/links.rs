@@ -1,9 +1,11 @@
-//! Links in rendered Markdown: web links open in the browser, and a known lead's handle
-//! (`@handle`, or the handle as inline code) opens that lead's sheet, closed leads included.
-//! Unknown handles stay text.
+//! Links in rendered Markdown: web links open in the browser, a known lead's handle (`@handle`,
+//! or the handle as inline code) opens that lead's sheet, closed leads included, and an absolute
+//! or `~/` path to something that exists opens in its default app (Brodie's Markdown editor for
+//! `.md`), since the GUI isn't a document reader. Unknown handles and missing paths stay text.
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use rune::Tx;
@@ -13,6 +15,45 @@ use crate::app::State;
 use crate::model::Target;
 
 pub const LEAD: &str = "lead:";
+/// A path link's destination: the expanded absolute path after it, not percent-encoded.
+pub const FILE: &str = "file://";
+
+/// Extensions that run something or install something when opened, which a link reveals in
+/// Finder instead of opening.
+const RUNS: &[&str] = &[
+    "app",
+    "command",
+    "tool",
+    "terminal",
+    "workflow",
+    "action",
+    "scpt",
+    "scptd",
+    "applescript",
+    "pkg",
+    "mpkg",
+    "mobileconfig",
+    "prefpane",
+    "webloc",
+    "inetloc",
+    "fileloc",
+    "jar",
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "py",
+    "rb",
+    "pl",
+    "kext",
+    "plugin",
+    "bundle",
+    "service",
+    "dmg",
+];
+
+/// How many following words a path may take in across single spaces (`Application Support`).
+const SPACED_WORDS: usize = 4;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Handles {
@@ -63,14 +104,127 @@ pub fn code(code: &str, handles: &Handles) -> Option<String> {
     handles.target(code.trim().trim_start_matches('@'))
 }
 
+/// The home folder `~/` stands for: `HOME`, which launchd sets for the installed app too.
+pub fn home() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+}
+
+fn expand(path: &str, home: &Path) -> Option<PathBuf> {
+    if let Some(rest) = path.strip_prefix("~/") {
+        return (!home.as_os_str().is_empty()).then(|| home.join(rest));
+    }
+    path.starts_with('/').then(|| PathBuf::from(path))
+}
+
+/// The file `written` names, if it exists: the path itself, or the path before a `:line`,
+/// `:line:col` or `:from-to` suffix.
+fn existing(written: &str, home: &Path) -> Option<PathBuf> {
+    if let Some(path) = expand(written, home).filter(|p| p.exists()) {
+        return Some(path);
+    }
+    let (before, suffix) = written.rsplit_once(':')?;
+    let (before, suffix) = match before.rsplit_once(':') {
+        Some((path, line)) if line.bytes().all(|b| b.is_ascii_digit()) && !line.is_empty() => (path, suffix),
+        _ => (before, suffix),
+    };
+    let numbers = suffix.split('-').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    if !numbers {
+        return None;
+    }
+    expand(before, home).filter(|p| p.exists())
+}
+
+fn path_target(path: &Path) -> String {
+    format!("{FILE}{}", path.display())
+}
+
+fn breaks_path(c: char) -> bool {
+    c.is_whitespace() || "\"'`<>()[]{}|,".contains(c)
+}
+
+fn opens_path(run: &str, at: usize) -> bool {
+    let rest = &run[at..];
+    let starts = if rest.starts_with("~/") {
+        true
+    } else {
+        rest.starts_with('/') && rest[1..].chars().next().is_some_and(|c| c != '/' && !breaks_path(c))
+    };
+    starts && run[..at].chars().next_back().is_none_or(|c| c.is_whitespace() || "([{<\"'*_".contains(c))
+}
+
+/// Absolute and `~/` paths in plain text that name something that exists, each linked to
+/// `FILE` and its expanded path. A path may run on across single spaces when the longer one
+/// exists, and a `:line` suffix stays in the link.
+pub fn paths(run: &str, home: &Path) -> Vec<TextLink> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = run[from..].find(['/', '~']).map(|i| from + i) {
+        from = at + 1;
+        if !opens_path(run, at) {
+            continue;
+        }
+        let word_end = |start: usize| run[start..].find(breaks_path).map_or(run.len(), |i| start + i);
+        let mut ends = vec![word_end(at)];
+        while ends.len() <= SPACED_WORDS {
+            let end = *ends.last().unwrap_or(&at);
+            let next = &run[end..];
+            if !next.starts_with(' ') || next[1..].chars().next().is_none_or(breaks_path) {
+                break;
+            }
+            ends.push(word_end(end + 1));
+        }
+        let hit = ends.iter().rev().find_map(|&end| {
+            let written = run[at..end].trim_end_matches(['.', ':', ';', '!', '?', '*', '_']);
+            existing(written, home).map(|path| (at + written.len(), path))
+        });
+        if let Some((end, path)) = hit {
+            out.push(TextLink::new(at..end, path_target(&path)));
+            from = end;
+        }
+    }
+    out
+}
+
+/// Inline code that is a whole path to something that exists, as `paths` links it.
+pub fn code_path(code: &str, home: &Path) -> Option<String> {
+    let code = code.trim();
+    if !(code.starts_with('/') || code.starts_with("~/")) {
+        return None;
+    }
+    existing(code, home).map(|path| path_target(&path))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Opening {
+    Open,
+    /// Shown in Finder, not opened: a program, script, installer or app bundle.
+    Reveal,
+}
+
+pub fn how_to_open(path: &Path) -> Opening {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    if RUNS.contains(&ext.as_str()) {
+        return Opening::Reveal;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0) {
+            return Opening::Reveal;
+        }
+    }
+    Opening::Open
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Destination {
     Web(String),
     Lead(String),
+    File(PathBuf),
     Refused,
 }
 
-pub fn follow(url: &str) -> Destination {
+pub fn follow(url: &str, home: &Path) -> Destination {
     if let Some(id) = url.strip_prefix(LEAD) {
         return Destination::Lead(id.to_string());
     }
@@ -78,7 +232,11 @@ pub fn follow(url: &str) -> Destination {
     if lower.starts_with("https://") || lower.starts_with("http://") {
         return Destination::Web(url.to_string());
     }
-    Destination::Refused
+    let written = url.strip_prefix(FILE).unwrap_or(url);
+    match expand(written, home).filter(|p| p.exists()) {
+        Some(path) => Destination::File(path),
+        None => Destination::Refused,
+    }
 }
 
 pub type Shared = Rc<Handles>;
@@ -98,7 +256,7 @@ impl State {
     }
 
     pub fn follow_link(&mut self, url: &str, tx: &mut Tx) {
-        match follow(url) {
+        match follow(url, &home()) {
             Destination::Web(url) => {
                 let opened = tx.open_url_then(&url, |s: &mut State, result, tx: &mut Tx| {
                     if let Err(why) = result {
@@ -110,7 +268,23 @@ impl State {
                 }
             }
             Destination::Lead(id) => self.open_lead(&id),
+            Destination::File(path) => self.open_file(&path, tx.clock()),
             Destination::Refused => self.actions.say(format!("Can't open {url}"), self.clock),
+        }
+    }
+
+    /// Opens `path` in its default app, or shows it in Finder when opening would run it.
+    pub fn open_file(&mut self, path: &Path, clock: f64) {
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        if !path.exists() {
+            self.actions.say(format!("{name} isn't there any more"), clock);
+            return;
+        }
+        let how = how_to_open(path);
+        if !self.actions.open_file(path, how == Opening::Reveal) {
+            self.actions.say(format!("Couldn't open {name}"), clock);
+        } else if how == Opening::Reveal {
+            self.actions.say(format!("Showing {name} in Finder, since opening it would run it"), clock);
         }
     }
 
@@ -154,12 +328,78 @@ mod tests {
     }
 
     #[test]
-    fn links_open_the_web_or_a_lead_and_nothing_else() {
-        assert_eq!(follow("https://github.com/x/y/pull/1"), Destination::Web("https://github.com/x/y/pull/1".into()));
-        assert_eq!(follow("lead:s1"), Destination::Lead("s1".into()));
-        assert_eq!(follow("file:///etc/hosts"), Destination::Refused);
-        assert_eq!(follow("javascript:alert(1)"), Destination::Refused);
-        assert_eq!(follow("mailto:a@b.c?body=x"), Destination::Refused, "a lead's text never drafts mail");
+    fn links_open_the_web_a_lead_or_a_file_and_nothing_else() {
+        let home = tempfile::tempdir().unwrap();
+        let doc = home.path().join("plan.md");
+        std::fs::write(&doc, "# Plan").unwrap();
+        let at = |url: &str| follow(url, home.path());
+        assert_eq!(at("https://github.com/x/y/pull/1"), Destination::Web("https://github.com/x/y/pull/1".into()));
+        assert_eq!(at("lead:s1"), Destination::Lead("s1".into()));
+        let file = format!("{FILE}{}", doc.display());
+        assert_eq!(at(&file), Destination::File(doc.clone()));
+        assert_eq!(at(&doc.display().to_string()), Destination::File(doc.clone()), "a written link to a path");
+        assert_eq!(at("~/plan.md"), Destination::File(doc.clone()));
+        assert_eq!(at(&format!("{FILE}{}/gone.md", home.path().display())), Destination::Refused, "a file that isn't there");
+        assert_eq!(at("javascript:alert(1)"), Destination::Refused);
+        assert_eq!(at("mailto:a@b.c?body=x"), Destination::Refused, "a lead's text never drafts mail");
+    }
+
+    fn home_with(files: &[&str]) -> tempfile::TempDir {
+        let home = tempfile::tempdir().unwrap();
+        for file in files {
+            let path = home.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        home
+    }
+
+    fn link(run: &str, written: &str, target: String) -> TextLink {
+        let at = run.find(written).unwrap();
+        TextLink::new(at..at + written.len(), target)
+    }
+
+    #[test]
+    fn absolute_and_home_paths_that_exist_link_to_the_file() {
+        let home = home_with(&["days/2026-12-21.md", "plans/design.md", "Application Support/wt/notes.md"]);
+        let root = home.path().display().to_string();
+        let run = format!(
+            "Plan at {root}/days/2026-12-21.md, design (~/plans/design.md). Missing: {root}/gone.md and ~/nope. Route /v1/call/x, url https://a.b/c, a/b/c.md."
+        );
+        let want = [
+            link(&run, &format!("{root}/days/2026-12-21.md"), format!("{FILE}{root}/days/2026-12-21.md")),
+            link(&run, "~/plans/design.md", format!("{FILE}{root}/plans/design.md")),
+        ];
+        assert_eq!(paths(&run, home.path()), want);
+    }
+
+    #[test]
+    fn a_path_keeps_its_spaces_and_line_suffix_when_the_file_is_there() {
+        let home = home_with(&["Application Support/wt/notes.md"]);
+        let root = home.path().display().to_string();
+        let run = format!("See {root}/Application Support/wt/notes.md:12 now");
+        let want =
+            link(&run, &format!("{root}/Application Support/wt/notes.md:12"), format!("{FILE}{root}/Application Support/wt/notes.md"));
+        assert_eq!(paths(&run, home.path()), [want]);
+        let code = format!("{root}/Application Support/wt/notes.md");
+        assert_eq!(code_path(&code, home.path()), Some(format!("{FILE}{code}")));
+        assert_eq!(code_path("cargo test", home.path()), None);
+        assert_eq!(code_path("/v1/call/{method}", home.path()), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn programs_and_bundles_are_revealed_not_opened() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = home_with(&["run.sh", "notes.md", "tool"]);
+        let tool = home.path().join("tool");
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir_all(home.path().join("Thing.app")).unwrap();
+        assert_eq!(how_to_open(&home.path().join("notes.md")), Opening::Open);
+        assert_eq!(how_to_open(home.path()), Opening::Open, "a folder opens in Finder");
+        assert_eq!(how_to_open(&tool), Opening::Reveal);
+        assert_eq!(how_to_open(&home.path().join("run.sh")), Opening::Reveal);
+        assert_eq!(how_to_open(&home.path().join("Thing.app")), Opening::Reveal);
     }
 }
 
@@ -233,6 +473,25 @@ mod headless {
         assert_eq!(rt.take_url_requests(), ["https://github.com/o/r/pull/9"]);
         click(&mut rt, "lead:lead-lint");
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())));
+    }
+
+    #[test]
+    fn a_path_that_exists_opens_in_its_app_and_a_program_is_shown_in_finder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (doc, script) = (dir.path().join("plan.md"), dir.path().join("run.sh"));
+        std::fs::write(&doc, "# Plan").unwrap();
+        std::fs::write(&script, "echo").unwrap();
+        let mut rt = runtime();
+        let text = format!("Plan at {}, script `{}`, and /nowhere/at/all.md.", doc.display(), script.display());
+        say(&mut rt, "x3", Role::Chief, &text);
+        let (doc_link, script_link) = (format!("{}{}", super::FILE, doc.display()), format!("{}{}", super::FILE, script.display()));
+        let found = links(&rt);
+        assert!(found.contains(&doc_link) && found.contains(&script_link), "{found:?}");
+        assert!(!found.iter().any(|k| k.contains("nowhere")), "a missing path stays text: {found:?}");
+        click(&mut rt, &doc_link);
+        click(&mut rt, &script_link);
+        assert_eq!(rt.state.actions.launched(), [doc.display().to_string(), script.display().to_string()]);
+        assert!(rt.take_url_requests().is_empty(), "files don't go through open_url");
     }
 
     #[test]
