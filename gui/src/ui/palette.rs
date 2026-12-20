@@ -41,7 +41,6 @@ fn modal(key: &str, label: &str, w: f32, x: f32, y: f32, p: &Palette) -> El {
         .radius(16.0)
         .border(1.0, theme::rgb(0xffffff).alpha(0.07))
         .shadow(16.0, 40.0, theme::rgb(0x000000).alpha(0.55))
-        .on_press(|_: &mut State| {})
 }
 
 fn scrim(key: &str, p: &Palette, close: fn(&mut State)) -> El {
@@ -136,6 +135,7 @@ pub fn overlay(s: &State, width: f32, height: f32, p: &Palette) -> Option<[El; 2
         .child(el().grow(1.0))
         .child(hint("palette-foot/run", "↵", " run"));
     let card = modal("palette", "Command palette", w, (width - w) / 2.0, height * 0.12, p)
+        .on_press(|s: &mut State| s.palette.query.focused = true)
         .instant_changes()
         .child(input)
         .child(list.instant_changes())
@@ -199,6 +199,12 @@ pub fn keys(s: &State, width: f32, height: f32, p: &Palette) -> Option<[El; 2]> 
         }
         body = body.child(line);
     }
-    let card = modal("keys", "Keys", w, (width - w) / 2.0, height * 0.12, p).pt(28.0).px(32.0).pb(32.0).child(head).child(body);
+    let card = modal("keys", "Keys", w, (width - w) / 2.0, height * 0.12, p)
+        .on_press(|_: &mut State| {})
+        .pt(28.0)
+        .px(32.0)
+        .pb(32.0)
+        .child(head)
+        .child(body);
     Some([scrim("keys-scrim", p, |s: &mut State| s.keys_open = false), card])
 }

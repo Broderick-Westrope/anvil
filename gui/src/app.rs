@@ -137,6 +137,9 @@ pub struct State {
     /// Where desktop notifications go, and what they have seen.
     pub notifier: Notifier,
     pub alerts: Alerts,
+    /// Docks an undo gave back to a row other than the selected one, which held a draft: each
+    /// returns when its row is selected.
+    pub parked: BTreeMap<Target, Dock>,
 }
 
 /// An item `c` attached to the composer: its handle, kind word and snippet.
@@ -202,6 +205,7 @@ impl State {
             keys_open: false,
             notifier: Notifier::default(),
             alerts: Alerts::default(),
+            parked: BTreeMap::new(),
         }
     }
 
@@ -556,7 +560,8 @@ pub fn hooks(app: App<State>) -> App<State> {
         .on_power(|s: &mut State, event, tx| s.power(event, tx.clock(), tx.pressing()))
         .on_key_capture(|s: &mut State, ev, tx| {
             s.input(tx.clock());
-            let cmd_k = ev.mods.cmd && matches!(&ev.key, rune::Key::Text(t) if t.eq_ignore_ascii_case("k"));
+            let only_cmd = ev.mods.cmd && !ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl;
+            let cmd_k = only_cmd && matches!(&ev.key, rune::Key::Text(t) if t.eq_ignore_ascii_case("k"));
             if cmd_k && !tx.key_repeat() {
                 s.toggle_palette();
             }

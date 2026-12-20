@@ -5,7 +5,7 @@ use rune::{Key, KeyEvent, TextEdit, Tx};
 use serde_json::{Value, json};
 
 use crate::actions::{Call, Hold, Ink, SendKind};
-use crate::app::{Dock, Mode, State};
+use crate::app::{Mode, State};
 use crate::model::{self, Target};
 
 impl State {
@@ -15,11 +15,11 @@ impl State {
         if self.selected == target {
             return;
         }
-        self.selected = target;
+        self.selected = target.clone();
         self.chosen_at = self.clock;
         self.seen.restart();
         self.home.visible.clear();
-        self.dock = Dock::default();
+        self.dock = target.as_ref().and_then(|t| self.parked.remove(t)).unwrap_or_default();
     }
 
     /// The selected question's dock mode: without a proposal the field is always open.
@@ -215,12 +215,17 @@ impl State {
         self.dispatch(target, "permission.answer", json!({"id": id, "decision": "deny", "reason": reason}), parts, tx);
     }
 
-    /// `z`: take back the held send, putting its row, selection and dock back.
+    /// `z`: take back the held send, putting its row, selection and dock back. When another row
+    /// is selected and holds a draft, the selection and draft stay, and the send's dock waits for
+    /// its row to be selected.
     pub fn undo(&mut self, tx: &mut Tx) {
-        if let Some(action) = self.actions.undo(tx.clock()) {
-            self.selected = Some(action.target);
-            self.dock = action.dock;
+        let Some(action) = self.actions.undo(tx.clock()) else { return };
+        if self.selected.as_ref() != Some(&action.target) && self.draft().is_some() {
+            self.parked.insert(action.target, action.dock);
+            return;
         }
+        self.selected = Some(action.target);
+        self.dock = action.dock;
     }
 
     pub(crate) fn next_needing(&mut self, groups: &[model::Group], tx: &mut Tx) {

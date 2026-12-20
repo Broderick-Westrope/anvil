@@ -21,6 +21,8 @@ pub struct Pal {
     pub open: bool,
     pub query: TextEdit,
     pub sel: usize,
+    /// The query `sel` was chosen in; an edit since highlights the first entry again.
+    pub typed: String,
 }
 
 /// What the palette can run: the GUI's own actions, each with its key.
@@ -293,7 +295,7 @@ impl State {
                 handle: row.item.handle.clone(),
                 subtitle: row.state.clone().unwrap_or_default(),
                 hint: String::new(),
-                pick: Pick::Complete(format!("@{} ", row.handle.unwrap_or_default())),
+                pick: Pick::Complete(format!("@{} {}", row.handle.unwrap_or_default(), text.unwrap_or_default())),
             })
             .collect()
     }
@@ -301,7 +303,8 @@ impl State {
     /// The entries for the palette's field now, and the highlighted one kept in range.
     pub fn palette_now(&self) -> (Vec<Entry>, usize) {
         let entries = self.palette_entries(&self.palette.query.text);
-        let sel = self.palette.sel.min(entries.len().saturating_sub(1));
+        let sel = if self.palette.query.text == self.palette.typed { self.palette.sel } else { 0 };
+        let sel = sel.min(entries.len().saturating_sub(1));
         (entries, sel)
     }
 
@@ -317,7 +320,7 @@ impl State {
         self.dock.followup.focused = false;
         self.dock.steer.focused = false;
         self.composer.focused = false;
-        self.palette = Pal { open: true, query: TextEdit::new(""), sel: 0 };
+        self.palette = Pal { open: true, query: TextEdit::new(""), ..Pal::default() };
         self.palette.query.focused = true;
     }
 
@@ -332,36 +335,45 @@ impl State {
         self.cost_open = false;
     }
 
-    /// The palette field's keys, before the field edits: arrows (and ctrl+n, ctrl+p) move, Tab
-    /// completes, Enter runs, `esc` closes; anything else edits the query and highlights the
-    /// first entry again.
+    /// The palette field's keys, before the field edits: arrows (and ctrl+n, ctrl+p) move and
+    /// bring the highlighted entry into view, Tab completes, Enter runs, `esc` closes; anything
+    /// else goes to the field.
     pub fn palette_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let (entries, sel) = self.palette_now();
+        let last = entries.len().saturating_sub(1);
         let ctrl = |c: &str| ev.mods.ctrl && matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case(c));
-        match &ev.key {
-            Key::Escape => self.close_palette(),
-            Key::Down => self.palette.sel = (sel + 1).min(entries.len().saturating_sub(1)),
-            _ if ctrl("n") => self.palette.sel = (sel + 1).min(entries.len().saturating_sub(1)),
-            Key::Up => self.palette.sel = sel.saturating_sub(1),
-            _ if ctrl("p") => self.palette.sel = sel.saturating_sub(1),
+        let to = match &ev.key {
+            Key::Escape => {
+                self.close_palette();
+                return true;
+            }
+            Key::Down => (sel + 1).min(last),
+            _ if ctrl("n") => (sel + 1).min(last),
+            Key::Up => sel.saturating_sub(1),
+            _ if ctrl("p") => sel.saturating_sub(1),
             Key::Tab => {
                 if let Some(Pick::Complete(text)) = entries.get(sel).map(|e| &e.pick) {
                     self.fill_palette(text.clone());
                 }
+                return true;
             }
-            Key::Enter => self.palette_pick(sel, tx),
-            _ => {
-                self.palette.sel = 0;
-                return false;
+            Key::Enter => {
+                self.palette_pick(sel, tx);
+                return true;
             }
-        }
+            _ => return false,
+        };
+        self.palette.sel = to;
+        self.palette.typed = self.palette.query.text.clone();
+        tx.scroll_into_view(format!("palette-item-{to}"));
         true
     }
 
     fn fill_palette(&mut self, text: String) {
-        self.palette.query = TextEdit::new(text);
+        self.palette.query = TextEdit::new(text.clone());
         self.palette.query.focused = true;
         self.palette.sel = 0;
+        self.palette.typed = text;
     }
 
     /// Runs entry `index`, as Enter on it or a click does.
@@ -370,7 +382,7 @@ impl State {
         let Some(entry) = entries.into_iter().nth(index) else { return };
         match entry.pick {
             Pick::Complete(text) => self.fill_palette(text),
-            Pick::Steer { text, .. } if text.is_empty() => self.palette.sel = index,
+            Pick::Steer { text, .. } if text.is_empty() => {}
             Pick::Steer { lead, text } => {
                 self.close_palette();
                 self.steer_lead(&lead, text, tx);
@@ -527,7 +539,11 @@ mod tests {
             "a lead behind a question steers too"
         );
         assert_eq!(picks(&s, "@vera-lint tidy up"), [Pick::Jump(Target::Lead("lead-vera".into()))], "a done lead isn't steered");
-        assert_eq!(picks(&s, "@gate-own text"), [Pick::Complete("@gate-owners ".into())], "not exact: the leads it starts");
+        assert_eq!(
+            picks(&s, "@gate-own text"),
+            [Pick::Complete("@gate-owners text".into())],
+            "not exact: the leads it starts, keeping the text"
+        );
     }
 
     #[test]
@@ -568,7 +584,7 @@ mod tests {
         press(&mut rt, Key::Text("p".into()), Mods { ctrl: true, ..Mods::default() });
         assert_eq!(rt.state.palette.query.text, "o", "ctrl keys move, they don't type");
         typed(&mut rt, "wners");
-        assert_eq!(rt.state.palette.sel, 0, "typing highlights the first again");
+        assert_eq!(rt.state.palette_now().1, 0, "typing highlights the first again");
         assert!(rt.find("palette-item-0").is_some());
         press(&mut rt, Key::Enter, Mods::default());
         assert!(!rt.state.palette.open);
@@ -628,6 +644,112 @@ mod tests {
         assert_eq!(rt.state.dock.steer.text, "Use the root file");
         rt.frame(actions::HOLD + 0.1);
         assert!(rt.state.actions.captured().is_empty());
+    }
+
+    #[test]
+    fn a_click_inside_the_card_off_the_field_keeps_the_palette_typing() {
+        let mut rt = runtime(None);
+        open(&mut rt);
+        typed(&mut rt, "ve");
+        rt.click("palette-foot");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.palette.open && rt.state.palette.query.focused);
+        typed(&mut rt, "ra");
+        assert_eq!(rt.state.palette.query.text, "vera");
+        press(&mut rt, Key::Escape, Mods::default());
+        assert!(!rt.state.palette.open);
+    }
+
+    #[test]
+    fn the_highlighted_entry_scrolls_into_view() {
+        let mut rt = runtime(None);
+        open(&mut rt);
+        typed(&mut rt, "e");
+        assert!(rt.state.palette_now().0.len() > 10, "more entries than the list shows");
+        for _ in 0..13 {
+            press(&mut rt, Key::Down, Mods::default());
+        }
+        rt.frame(0.5);
+        let (_, sel) = rt.state.palette_now();
+        let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).expect(key);
+        let (list, item) = (rect("palette-list"), rect(&format!("palette-item-{sel}")));
+        assert!(item[1] >= list[1] - 0.5 && item[1] + item[3] <= list[1] + list[3] + 0.5, "{item:?} outside {list:?}");
+    }
+
+    #[test]
+    fn only_an_edit_highlights_the_first_entry_again() {
+        let mut rt = runtime(None);
+        open(&mut rt);
+        press(&mut rt, Key::Down, Mods::default());
+        press(&mut rt, Key::Down, Mods::default());
+        press(&mut rt, Key::Left, Mods::default());
+        assert_eq!(rt.state.palette_now().1, 2, "a caret move keeps it");
+        typed(&mut rt, "e");
+        assert_eq!(rt.state.palette_now().1, 0);
+    }
+
+    #[test]
+    fn completing_a_partial_handle_keeps_the_typed_steer() {
+        let mut rt = runtime(None);
+        open(&mut rt);
+        typed(&mut rt, "@gate Use the root file");
+        press(&mut rt, Key::Tab, Mods::default());
+        assert_eq!(rt.state.palette.query.text, "@gate-owners Use the root file");
+        assert_eq!(rt.state.palette_now().0[0].pick, Pick::Steer { lead: "lead-gate".into(), text: "Use the root file".into() });
+    }
+
+    #[test]
+    fn cmd_k_with_another_modifier_does_nothing() {
+        let mut rt = runtime(None);
+        press(&mut rt, Key::Text("k".into()), Mods { cmd: true, shift: true, ..Mods::default() });
+        press(&mut rt, Key::Text("k".into()), Mods { cmd: true, alt: true, ..Mods::default() });
+        assert!(!rt.state.palette.open);
+    }
+
+    #[test]
+    fn undoing_a_palette_steer_keeps_another_sheets_draft() {
+        let mut rt = runtime(Some(Target::Question(57)));
+        typed(&mut rt, "a");
+        typed(&mut rt, "Ten minutes.");
+        assert_eq!(rt.state.dock.answer.text, "Ten minutes.");
+        open(&mut rt);
+        typed(&mut rt, "@gate-owners Use the root file");
+        press(&mut rt, Key::Enter, Mods::default());
+        typed(&mut rt, "z");
+        assert!(rt.state.actions.pending().is_empty(), "undone");
+        assert_eq!(rt.state.selected, Some(Target::Question(57)), "the selection stays");
+        assert_eq!(rt.state.dock.answer.text, "Ten minutes.", "and its draft");
+        rt.state.select(Some(Target::Lead("lead-gate".into())));
+        assert_eq!(rt.state.dock.steer.text, "Use the root file", "the steer waits in the lead's box");
+    }
+
+    #[test]
+    fn a_palette_steer_reaches_a_failed_lead_and_undo_reopens_its_steer_box() {
+        let mut rt = runtime(None);
+        open(&mut rt);
+        typed(&mut rt, "@eucoin-decay Retry with the cache cleared");
+        press(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(
+            rt.state.actions.held_toast().map(|t| t.text()).as_deref(),
+            Some("Steer sent to @eucoin-decay · held 5s before the lead reads it")
+        );
+        typed(&mut rt, "z");
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-decay".into())));
+        assert_eq!((rt.state.dock.mode, rt.state.dock.steer.text.as_str()), (Mode::Steer, "Retry with the cache cleared"));
+        rt.state.go_home();
+        open(&mut rt);
+        typed(&mut rt, "@eucoin-decay Retry with the cache cleared");
+        press(&mut rt, Key::Enter, Mods::default());
+        rt.frame(actions::HOLD + 0.1);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.actions.captured(),
+            &[Call {
+                socket: "/tmp/anvil-fixture/chief.sock".into(),
+                method: "lead.message".into(),
+                params: json!({"session_id": "lead-decay", "text": "Retry with the cache cleared", "interrupt": false}),
+            }]
+        );
     }
 
     #[test]
