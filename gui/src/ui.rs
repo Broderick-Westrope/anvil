@@ -212,7 +212,7 @@ fn review_help(s: &State, target: &Target) -> Option<String> {
     Some(change.pr.as_ref().map_or_else(|| word.to_string(), |pr| format!("{word} #{}", pr.number)))
 }
 
-pub(crate) fn row_copies(s: &State, item: &Item) -> Vec<CopyItem> {
+fn row_copies(s: &State, item: &Item) -> Vec<CopyItem> {
     let mut copies = Vec::new();
     if !item.handle.is_empty() {
         copies.push(CopyItem::new("handle", copy::at_handle(&item.handle)));

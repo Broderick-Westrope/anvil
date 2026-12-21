@@ -70,7 +70,10 @@ pub fn code(code: &str, handles: &Linking) -> Option<String> {
     handles.target(code.trim().trim_start_matches('@'))
 }
 
-const NOT_TICKETS: &[&str] = &["SHA", "ISO", "RFC", "AES", "RSA", "IEEE", "ECMA", "PEP", "COVID", "FY", "CVE", "UTF", "CRC", "TLS", "GPT"];
+const NOT_TICKETS: &[&str] = &[
+    "SHA", "ISO", "RFC", "AES", "RSA", "IEEE", "ECMA", "PEP", "COVID", "FY", "CVE", "UTF", "CRC", "TLS", "GPT", "UTC", "GMT", "EST", "EDT",
+    "CST", "CDT", "MST", "MDT", "PST", "PDT",
+];
 
 pub fn is_ticket(word: &str) -> bool {
     let Some((key, number)) = word.split_once('-') else { return false };

@@ -26,8 +26,11 @@ pub fn of_link(url: &str, linking: &Linking) -> CopyItem {
             None => CopyItem::new("lead ID", id),
         },
         Destination::File(path) => CopyItem::new("path", path.display().to_string()),
-        Destination::Refused if path_of(url).is_some() => CopyItem::new("path", path_of(url).unwrap_or_default()),
-        Destination::Web(_) | Destination::Refused => CopyItem::new("link", url),
+        Destination::Refused => match path_of(url) {
+            Some(path) => CopyItem::new("path", path),
+            None => CopyItem::new("link", url),
+        },
+        Destination::Web(_) => CopyItem::new("link", url),
     }
 }
 
@@ -84,7 +87,11 @@ pub fn on_right_click(el: El, copies: Vec<CopyItem>) -> El {
     if copies.is_empty() {
         return el;
     }
-    el.on_secondary_press(move |_: &mut State, at: PointerPress, tx: &mut Tx| menu(copies.clone(), None, at, tx))
+    el.on_secondary_press(move |s: &mut State, at: PointerPress, tx: &mut Tx| {
+        if !s.take_swallowed() {
+            menu(copies.clone(), None, at, tx);
+        }
+    })
 }
 
 #[cfg(test)]
@@ -116,6 +123,15 @@ mod tests {
         assert_eq!(titles(&items(&[ticket], false)), ["Copy ticket key"]);
         let ids = [CopyItem::new("handle", "@a"), CopyItem::new("question ID", "q3")];
         assert_eq!(titles(&items(&ids, false)), ["Copy handle", "Copy question ID"]);
+    }
+
+    #[test]
+    fn a_written_home_link_copies_the_resolved_path() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("plan.md"), "x").unwrap();
+        let linking = Linking::new([], home.path().to_path_buf(), 0);
+        let item = of_link("~/plan.md", &linking);
+        assert_eq!(item, CopyItem::new("path", home.path().join("plan.md").display().to_string()));
     }
 }
 
@@ -196,7 +212,7 @@ mod headless {
         assert_eq!(copied.as_deref(), Some("First bold paragraph.\n\nSecond paragraph with code."));
     }
 
-    pub(crate) fn right_click(rt: &mut rune::Runtime<State>, key: &str, id: &str) {
+    fn right_click(rt: &mut rune::Runtime<State>, key: &str, id: &str) {
         let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element {key}"));
         rt.pointer_move(x, y);
         rt.frame(1.0 / 60.0);
@@ -294,19 +310,17 @@ mod headless {
     }
 
     #[test]
-    fn a_written_home_link_copies_the_resolved_path() {
-        let home = tempfile::tempdir().unwrap();
-        std::fs::write(home.path().join("plan.md"), "x").unwrap();
-        let linking = crate::links::Linking::new([], home.path().to_path_buf(), 0);
-        let item = super::of_link("~/plan.md", &linking);
-        assert_eq!(item, super::CopyItem::new("path", home.path().join("plan.md").display().to_string()));
-    }
-
-    #[test]
     fn the_copied_toast_shortens_long_and_many_line_values() {
-        assert_eq!(super::shown("q41"), "q41");
-        assert_eq!(super::shown(&"a".repeat(80)).chars().count(), 60);
-        assert_eq!(super::shown("one\ntwo\nthree"), "3 lines");
+        let (mut rt, _) = runtime();
+        let toast = |rt: &mut rune::Runtime<State>, value: String| {
+            rt.update(move |s: &mut State, tx: &mut rune::Tx| s.copy(&value, tx));
+            rt.frame(1.0 / 60.0);
+            rt.frame(1.0 / 60.0);
+            rt.state.actions.notice().map(|t| t.text()).unwrap_or_default()
+        };
+        assert_eq!(toast(&mut rt, "q41".into()), "Copied q41");
+        assert_eq!(toast(&mut rt, "a".repeat(80)), format!("Copied {}…", "a".repeat(59)));
+        assert_eq!(toast(&mut rt, "one\ntwo\nthree".into()), "Copied 3 lines");
     }
 
     #[test]
@@ -355,6 +369,26 @@ mod headless {
     }
 
     #[test]
+    fn esc_closes_the_chief_overlay_before_it_drops_a_selection() {
+        let (mut rt, _) = runtime();
+        let lint = crate::model::Target::Lead("lead-lint".into());
+        rt.update(move |s: &mut State, _: &mut rune::Tx| s.select(Some(lint)));
+        rt.frame(1.0);
+        let title = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("focus-title")).expect("a title").rect;
+        drag(&mut rt, (title[0] + 1.0, title[1] + title[3] / 2.0), (title[0] + 120.0, title[1] + title[3] / 2.0));
+        rt.update(|s: &mut State, _: &mut rune::Tx| s.set_chief_open(true));
+        rt.frame(1.0);
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.chief_open);
+        assert!(rt.selected_text().is_some_and(|t| !t.is_empty()), "the selection outlives closing the overlay");
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.selected_text().filter(|t| !t.is_empty()), None);
+        assert!(rt.state.selected.is_some());
+    }
+
+    #[test]
     fn ticket_keys_in_prose_copy_from_their_menu_and_a_click_leaves_the_clipboard() {
         let (mut rt, board) = runtime();
         say(&mut rt, "c4", "Filed TLY-1432 for it; the next is `TLY-1433`.");
@@ -378,7 +412,7 @@ mod headless {
         say(&mut rt, "c6", "Read https://github.com/o/r/pull/9 today.");
         let line = rect(&rt, "chief-line-c6/", "Read");
         drag(&mut rt, (line[0] + 1.0, line[1] + line[3] / 2.0), (line[0] + line[2] - 1.0, line[1] + line[3] / 2.0));
-        right_click(&mut rt, "https://github.com/o/r/pull/9", "0");
+        right_click(&mut rt, "https://github.com/o/r/pull/9", "1");
         assert_eq!(copied(&board).as_deref(), Some("Read https://github.com/o/r/pull/9 today."));
     }
 

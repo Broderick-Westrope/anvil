@@ -207,13 +207,25 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
             }
         })
         .on_link_secondary(move |s: &mut State, url: &str, at, tx: &mut Tx| {
-            let mut copies: Vec<_> = tx.text_selection().map(|sel| copy::CopyItem::new("selection", sel.text())).into_iter().collect();
-            copies.push(copy::of_link(url, &s.linking()));
+            if s.take_swallowed() {
+                return;
+            }
+            let mut copies = vec![copy::of_link(url, &s.linking())];
+            copies.extend(tx.text_selection().map(|sel| copy::CopyItem::new("selection", sel.text())));
             let open = (!url.starts_with(links::COPY_ONLY)).then(|| url.to_string());
             copy::menu(copies, open, at, tx);
         })
         .code_frame_key(format!("{look:?}"))
-        .code_frame(move |card, code| copy_frame(card, format!("copy-code-{}", code.index), "Copy code", code.source, code.open, look))
+        .code_frame(move |card, code| {
+            copy_frame(
+                card,
+                format!("copy-code-{}", code.index),
+                "Copy code",
+                code.source.strip_suffix('\n').unwrap_or(code.source),
+                code.open,
+                look,
+            )
+        })
         .diff_frame(move |card, diff| copy_frame(card, format!("copy-diff-{}", diff.index), "Copy diff", diff.source, diff.open, look))
         .render(&style)
 }
@@ -230,7 +242,7 @@ fn copy_frame(card: El, key: String, label: &'static str, source: &str, streamin
     if streaming {
         return frame;
     }
-    let source = source.strip_suffix('\n').unwrap_or(source).to_string();
+    let source = source.to_string();
     let button = text("Copy")
         .key(key)
         .label(label)
