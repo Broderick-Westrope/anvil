@@ -78,10 +78,10 @@ func TestACompactionThatFailedShowsItsError(t *testing.T) {
 	b := newTurnBuilder()
 	msg := &message.Message{
 		ID: "c1", Role: message.Assistant, MessageType: message.MessageTypeCompaction,
-		Parts: []message.ContentPart{message.TextContent{Text: "Half"}, message.Finish{Reason: message.FinishReasonError, Message: "Summarization Error", Details: "overloaded"}},
+		Parts: []message.ContentPart{message.TextContent{Text: "Half"}, message.Finish{Reason: message.FinishReasonError, Message: "Summary failed, so nothing was compacted", Details: "overloaded"}},
 	}
 
-	require.Contains(t, ansi.Strip(newCompactionItem(b.sty, msg).RawRender(100)), "Summarization Error")
+	require.Contains(t, ansi.Strip(newCompactionItem(b.sty, msg).RawRender(100)), "Summary failed, so nothing was compacted")
 }
 
 func TestOnlyAnAssistantMessageThatEndedItsTurnGetsTheInfoFooter(t *testing.T) {

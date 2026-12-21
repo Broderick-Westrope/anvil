@@ -154,7 +154,7 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
                 memo(format!("chief-line-{}", line.id), version, || message(s, line, pad, p))
             }
             Entry::Compaction(line) => {
-                let size = line.compacted.as_ref().map(|c| (c.summary.len(), c.tokens_before, c.tokens_after));
+                let size = line.compacted.as_ref().map(|c| (c.summary.len(), c.tokens_before, c.tokens_after)).ok_or(line.finish.clone());
                 let version = (s.compactions_open.contains(&line.id), size, links, wide, crate::chief::midnight(s.wall()));
                 memo(format!("chief-compaction-{}", line.id), version, || compaction(s, line, pad, p))
             }
@@ -268,6 +268,8 @@ fn compact_tokens(n: u64) -> String {
     }
 }
 
+const FAILED_COMPACTION: &str = "Compaction failed, so the context was kept as it was";
+
 fn compaction_words(before: u64, after: u64, at: i64, now: i64) -> String {
     let size = if after > 0 { format!("{} → {}", compact_tokens(before), compact_tokens(after)) } else { compact_tokens(before) };
     let when = if crate::chief::midnight(at) >= crate::chief::midnight(now) {
@@ -280,8 +282,10 @@ fn compaction_words(before: u64, after: u64, at: i64, now: i64) -> String {
 }
 
 fn compaction(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
-    let Some(done) = &line.compacted else { return el() };
     let key = format!("chief-compaction-{}", line.id);
+    let Some(done) = &line.compacted else {
+        return text(FAILED_COMPACTION).key(format!("{key}/failed")).font(sans(13.0, 400.0)).color(p.bad).px(pad);
+    };
     let part = |name: &str| format!("{key}/{name}");
     let open = s.compactions_open.contains(&line.id);
     let id = line.id.clone();

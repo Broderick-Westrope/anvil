@@ -357,7 +357,7 @@ func TestSummaryProviderErrorPersists(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, message.MessageTypeCompaction, leaf.MessageType)
 			require.Equal(t, message.FinishReasonError, leaf.FinishReason())
-			require.Equal(t, "Summarization Error", leaf.FinishPart().Message)
+			require.Equal(t, "Summary failed, so nothing was compacted", leaf.FinishPart().Message)
 			require.Contains(t, leaf.FinishPart().Details, "scripted provider failure")
 			parent, err := persisted.Get(f.Context, leaf.ParentMessageID)
 			require.NoError(t, err)

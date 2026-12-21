@@ -95,7 +95,7 @@ func TestSummarizeFailure(t *testing.T) {
 			finish := placeholder.FinishPart()
 			require.NotNil(t, finish)
 			require.Equal(t, message.FinishReasonError, finish.Reason)
-			require.Equal(t, "Summarization Error", finish.Message)
+			require.Equal(t, "Summary failed, so nothing was compacted", finish.Message)
 			require.Equal(t, tt.wantErr.Error(), finish.Details)
 		})
 	}

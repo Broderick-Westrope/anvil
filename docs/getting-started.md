@@ -86,7 +86,10 @@ When the context window gets close to full, Anvil summarizes the older
 part of the conversation with the large model and carries on. For windows
 of 200k tokens or more that happens with 20k tokens left; for smaller ones
 at 20% left. Run **Summarize Session** from the palette to do it early, or
-set `options.disable_auto_summarize` to `true` to turn it off.
+set `options.disable_auto_summarize` to `true` to turn it off. A summary
+that fails, such as when the provider is overloaded, leaves the
+conversation as it was and shows the error in the chat; run **Summarize
+Session** again to retry.
 
 The chief of staff compacts much earlier: once its context reaches 120k
 tokens and it has sat idle for 5 minutes, it keeps your last few exchanges

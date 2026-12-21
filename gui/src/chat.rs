@@ -230,7 +230,7 @@ pub fn entries(lines: &VecDeque<Line>, cut: Option<usize>) -> Vec<Entry<'_>> {
             .iter()
             .copied()
             .filter_map(|line| match line.role {
-                Role::Compaction => line.compacted.is_some().then_some(Entry::Compaction(line)),
+                Role::Compaction => (line.compacted.is_some() || line.finish == "error").then_some(Entry::Compaction(line)),
                 _ => (line.you() || line.reply()).then_some(Entry::Line(line)),
             })
             .collect();
@@ -984,6 +984,16 @@ mod tests {
         let older = message(json!({"id": "k", "role": "assistant", "session_id": "c", "message_type": "compaction",
             "parts": [{"type": "compaction", "data": {"summary": "s", "tokens_before": 9_000}}]}));
         assert_eq!(super::line(&older).unwrap().compacted.map(|c| c.tokens_after), Some(0), "older compactions have no size after");
+    }
+
+    #[test]
+    fn a_failed_compaction_shows_and_a_running_one_does_not() {
+        let mut chat = Chat::new("c");
+        chat.apply(ChiefNews::Line(step("u1", Role::You, "go", "")));
+        chat.apply(ChiefNews::Line(step("k1", Role::Compaction, "", "")));
+        assert_eq!(shape(&chat), ["go"], "a compaction still being written shows nothing");
+        chat.apply(ChiefNews::Line(step("k1", Role::Compaction, "", "error")));
+        assert_eq!(shape(&chat), ["go", "#k1"], "a failed one shows on its own");
     }
 
     #[test]
