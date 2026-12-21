@@ -1341,7 +1341,7 @@ func (c *coordinator) buildPromptWithState(
 
 	cfg := c.cfg.Config()
 	// buildTools reports an invalid AllowedTools filter.
-	access, _ := newToolAccess(agentCfg, c.cfg.Config().Options)
+	access, _ := newToolAccess(agentCfg, cfg.Options)
 	opts = append(opts,
 		prompt.WithViewToolAvailable(access.allowsTool(tools.ViewToolName)),
 		prompt.WithValidateMermaidAvailable(access.allowsTool(tools.ValidateMermaidToolName)),

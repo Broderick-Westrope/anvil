@@ -132,18 +132,3 @@ func TestRequestOverhead_CountsMCPInstructions(t *testing.T) {
 	require.Equal(t, bare+len(strings.Repeat("i", 300)+"\n\n"), NewSessionAgent(SessionAgentOptions{SystemPrompt: prompt}).RequestOverhead(),
 		"a connected server's instructions are sent with every request")
 }
-
-func TestTheChiefsPromptKeepsEveryServersInstructions(t *testing.T) {
-	cfg := connectMCPServers(t, map[string]string{
-		"test-instr-chief-terminal": "Drive terminals.",
-		"test-instr-chief-kept":     "Use kept.",
-	})
-	asChief(cfg)
-	c := &coordinator{cfg: cfg}
-	access, err := newToolAccess(config.Agent{ID: config.AgentOrchestrator}, cfg.Config().Options)
-	require.NoError(t, err)
-
-	_, listing := c.newAgentMCPTools(access, nil).listed()
-
-	require.Equal(t, "Use kept.\n\nDrive terminals.\n\n", mcpInstructions(listing))
-}

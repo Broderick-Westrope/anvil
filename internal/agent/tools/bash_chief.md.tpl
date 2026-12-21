@@ -1,4 +1,4 @@
-Run a quick shell command to answer a question, such as gh pr view, a read-only gh api call, or git log or git status in a repo. Commands that change anything (an edit, push, merge, checkout, comment or post) go to a lead; the one exception is committing the topic docs you edited.
+Run a quick shell command to answer a question, such as gh pr view, a read-only gh api call, or git log or git status in a repo. Commands that change anything (a shell edit, push, merge, checkout, comment or post) go to a lead; the one exception is staging and committing the topic docs you edited.
 
 - Commands run under the user's permission rules and stop after {{ .TimeoutSeconds }} seconds. There is no background mode: a command that backgrounds with & is refused.
 - Output is capped at about {{ .MaxOutput }} characters, the rest spilled to a file. Narrow the command (gh --jq, head) rather than reading the spill.

@@ -115,10 +115,10 @@ sequenceDiagram
   | Read tools | `view`, `glob`, `grep`, `ls`, `fetch`, `agentic_fetch`, `sourcegraph`, LSP read tools, `anvil_info`, `anvil_logs` |
   | Work | `task` (limited to `lead`), `todos`, skills, `job_output`, `job_kill`, `job_list` |
   | Quick shell (added 21 Dec) | `bash` from `tools.NewChiefBashTool`: stops a command after 30 seconds, refuses `&`, no background options, output capped at 8,000 characters, the user's permission rules |
-  | MCP | All servers except `terminal`, which is a shell |
+  | MCP | All servers except `terminal`, which is a shell (all servers since 22 Dec) |
   | Lead tools | `lead_list(include_closed?)`, `session_search(pattern, handle?, regex?, kind?, include_tool_results?, include_closed?)`, `session_read(handle, message_id?, before?, after?, full?)`, `question_answer(id, text)`, `question_propose(id, text)`, `question_dismiss(id, reason)`, `lead_close(handle)` |
 
-  - Removed: `edit`, `multiedit`, `write`, `download`, `lsp_rename` (and `bash` until 21 Dec, when the quick shell replaced it).
+  - Removed: `edit`, `multiedit`, `write`, `download`, `lsp_rename` (and `bash` until 21 Dec, when the quick shell replaced it). **Amended 22 Dec, later:** none are removed; the chief has every tool a session has, and its prompt keeps code with leads.
   - The job tools stay, because a lead's running jobs are handed to its parent when its call ends, and reading or stopping a job isn't doing the work.
   - `task` accepts only `lead`. A foreground specialist would block the chief and has no handle, no `Recorded:` line and no close, and the chief has its own read tools.
   - Write-capable MCP tools (Linear, Slack) are trusted to the prompt.
@@ -218,7 +218,7 @@ sequenceDiagram
 - **Marking closed:** `closed_at` is set in that call's end-of-call write, only when the call completes and the lead has no questions opened during the close. A failed or interrupted close leaves the lead open and reports why.
 - **Environment under the chief:** in every session under the chief (leads and their specialists), the variables tools see leave out `HERDR_*` and set `ANVIL_ROOT_SESSION_ID` to the lead's session. That covers foreground and background shells, which filter `HERDR_*` out of `os.Environ()`, and hook input. Scripts that act on "the current tab" or "the root session" then can't reach the chief's.
   - Only the environment builders change. The root-session context key stays the chief, because handing steers back relies on it.
-  - MCP servers are started once per process and keep the process environment. The chief doesn't get the `terminal` server, and leads use it at their own risk.
+  - MCP servers are started once per process and keep the process environment. Leads use the `terminal` server at their own risk, and since 22 Dec so does the chief.
 - Closed leads drop out of `lead_list` unless asked for, and can't be resumed. "Close" is the only lifecycle term; there is no archive.
 - **After a restart:** phase 1 leaves an "interrupted, resume with" notice for each interrupted lead. The chief lists them, and resumes those the user confirms.
 
