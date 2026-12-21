@@ -193,7 +193,7 @@ func TestBuildStateEdit(t *testing.T) {
 
 	t.Run("no diff or content", func(t *testing.T) {
 		t.Parallel()
-		for _, tool := range []string{"edit", "multiedit", "write"} {
+		for _, tool := range []string{"edit", "multiedit", "write", "note_edit"} {
 			state, skip := BuildState(permission.AssessInput{ToolName: tool, Input: filepath.Join(wd, "a.go"), WorkingDir: wd}, false)
 			require.Equal(t, skipNoEditContents, skip, tool)
 			require.Nil(t, state)

@@ -374,6 +374,7 @@ func TestTheChiefCantDoTheWorkItself(t *testing.T) {
 				require.Contains(t, names, name)
 			}
 			require.Equal(t, tt.wantChief, hasQuickShell(built), "the chief's bash is the quick shell")
+			require.Equal(t, tt.wantChief, slices.Contains(names, tools.NoteEditToolName), "only the chief records with note_edit")
 		})
 	}
 }
@@ -933,5 +934,23 @@ func TestALeadCallFailsWhenItsParentCantBeLoaded(t *testing.T) {
 
 			require.ErrorContains(t, err, "database is locked")
 		})
+	}
+}
+
+func TestDisabledToolsHideTheChiefsNoteEdit(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.Init(t.TempDir(), t.TempDir(), false)
+	require.NoError(t, err)
+	asChief(cfg)
+	cfg.Config().MCP = nil
+	cfg.Config().Options.DisabledTools = []string{tools.NoteEditToolName}
+	c := &coordinator{cfg: cfg}
+
+	built, _, err := c.buildToolsWithState(t.Context(), config.Agent{ID: config.AgentOrchestrator}, chiefDepth, nil, nil, nil, nil, nil)
+	require.NoError(t, err)
+
+	require.NotEmpty(t, built)
+	for _, tool := range built {
+		require.NotEqual(t, tools.NoteEditToolName, tool.Info().Name)
 	}
 }

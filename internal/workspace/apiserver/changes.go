@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/gitsafe"
 )
 
 const changeCommandTimeout = 10 * time.Second
@@ -28,11 +29,8 @@ type changeReader struct {
 
 func newChangeReader() changeReader { return changeReader{git: runGit, gh: runGH} }
 
-// runGit runs git with the repo's command-running config switched off:
-// the files it reads were written by an agent, and a lead's edit could set
-// core.fsmonitor or an external diff to run in the chief's process.
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	return run(ctx, dir, "git", append([]string{"-c", "core.fsmonitor=false", "-c", "diff.external=", "-c", "log.showSignature=false"}, args...)...)
+	return run(ctx, dir, "git", append(slices.Clone(gitsafe.Config), args...)...)
 }
 
 func runGH(ctx context.Context, dir string, args ...string) (string, error) {
@@ -44,9 +42,7 @@ func run(ctx context.Context, dir, name string, args ...string) (string, error) 
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
-	// A lead may be running git in the same worktree; optional locks
-	// would make its index.lock writes fail against ours.
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = append(os.Environ(), gitsafe.ReadEnv)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

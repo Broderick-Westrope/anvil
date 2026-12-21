@@ -744,3 +744,15 @@ func TestPermissions_HeaderNamesABackgroundRequester(t *testing.T) {
 	require.Contains(t, ansi.Strip(p.renderHeader(100)), "Permission Required · fixer-3a2f")
 	require.NotContains(t, ansi.Strip(newTestPermissions(t).renderHeader(100)), "·")
 }
+
+func TestPermissions_NoteEditShowsItsDiff(t *testing.T) {
+	t.Parallel()
+	p := newTestPermissions(t)
+	p.permission.ToolName = tools.NoteEditToolName
+	p.permission.Params = tools.EditPermissionsParams{FilePath: "/notes/a.md", OldContent: "# Notes\n", NewContent: "# Notes\n- decided\n"}
+
+	p.viewportDirty = true
+
+	require.True(t, p.hasDiffView())
+	require.Contains(t, ansi.Strip(p.renderContent(80)), "- decided")
+}

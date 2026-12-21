@@ -33,6 +33,7 @@ var permissionParams = map[string]func(json.RawMessage) any{
 	agenttools.BashToolName:         decodeParams[agenttools.BashPermissionsParams],
 	agenttools.DownloadToolName:     decodeParams[agenttools.DownloadPermissionsParams],
 	agenttools.EditToolName:         decodeParams[agenttools.EditPermissionsParams],
+	agenttools.NoteEditToolName:     decodeParams[agenttools.EditPermissionsParams],
 	agenttools.WriteToolName:        decodeParams[agenttools.WritePermissionsParams],
 	agenttools.MultiEditToolName:    decodeParams[agenttools.MultiEditPermissionsParams],
 	agenttools.ViewToolName:         decodeParams[agenttools.ViewPermissionsParams],

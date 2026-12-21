@@ -1563,6 +1563,10 @@ func (c *coordinator) buildToolsWithState(
 		tools.NewWriteTool(c.lspManager, c.permissions, c.filetracker, c.cfg.WorkingDir(), fileOpts...),
 	)
 
+	if c.isChief(agent.ID, depth) {
+		candidateTools = append(candidateTools, tools.NewNoteEditTool(c.permissions, func() []string { return c.cfg.Config().ResolvedNotesRoots() }))
+	}
+
 	// Add LSP tools if user has configured LSPs or auto_lsp is enabled (nil or true).
 	if len(c.cfg.Config().LSP) > 0 || c.cfg.Config().Options.AutoLSP == nil || *c.cfg.Config().Options.AutoLSP {
 		candidateTools = append(
