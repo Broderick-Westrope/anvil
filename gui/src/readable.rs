@@ -115,22 +115,22 @@ pub fn label(name: &str, input: &Map<String, Value>) -> Label {
     }
 }
 
-fn split_top(command: &str) -> Option<(&str, &str)> {
+/// Splits a command at its first top-level `;`, `&&`, `|` or `||`: the part before, the
+/// separator and the rest.
+fn split_top(command: &str) -> Option<(&str, &str, &str)> {
     let (mut depth, mut quote) = (0usize, None::<char>);
     let bytes = command.as_bytes();
     for (at, c) in command.char_indices() {
+        let split = |width: usize| Some((&command[..at], &command[at..at + width], &command[at + width..]));
         match (quote, c) {
             (Some(open), _) if c == open => quote = None,
             (Some(_), _) => {}
             (None, '"' | '\'') => quote = Some(c),
             (None, '(') => depth += 1,
             (None, ')') => depth = depth.saturating_sub(1),
-            (None, ';') if depth == 0 => return Some((&command[..at], &command[at + 1..])),
-            (None, '&') if depth == 0 && bytes.get(at + 1) == Some(&b'&') => return Some((&command[..at], &command[at + 2..])),
-            (None, '|') if depth == 0 => {
-                let width = if bytes.get(at + 1) == Some(&b'|') { 2 } else { 1 };
-                return Some((&command[..at], &command[at + width..]));
-            }
+            (None, ';') if depth == 0 => return split(1),
+            (None, '&') if depth == 0 && bytes.get(at + 1) == Some(&b'&') => return split(2),
+            (None, '|') if depth == 0 => return split(if bytes.get(at + 1) == Some(&b'|') { 2 } else { 1 }),
             _ => {}
         }
     }
@@ -140,7 +140,7 @@ fn split_top(command: &str) -> Option<(&str, &str)> {
 pub fn program(command: &str) -> String {
     let line = first_line(command);
     let mut rest = line.as_str();
-    while let Some((head, tail)) = split_top(rest) {
+    while let Some((head, _, tail)) = split_top(rest) {
         let head = head.trim();
         let assignment =
             head.split_once('=').is_some_and(|(name, _)| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
@@ -229,14 +229,23 @@ pub fn exit_code(metadata: &str) -> Option<i64> {
     serde_json::from_str::<Exit>(metadata).ok().and_then(|exit| exit.exit_code)
 }
 
+/// Whether a bash call failed: a search or comparison that ends the command exits 1 when it
+/// found nothing or a difference, unless `&&` or `||` joins it, where the 1 may be the part
+/// before.
 pub fn command_failed(command: &str, code: i64) -> bool {
+    if code == 0 {
+        return false;
+    }
     let mut last = command.lines().last().unwrap_or_default();
-    while let Some((_, tail)) = split_top(last) {
+    let mut joined = None;
+    while let Some((_, separator, tail)) = split_top(last) {
+        joined = Some(separator);
         last = tail;
     }
     let program = program(last);
-    let search = ["rg", "grep", "egrep", "git grep"].iter().any(|name| program == *name || program.starts_with(&format!("{name} ")));
-    code != 0 && !(search && code == 1)
+    let search =
+        ["rg", "grep", "egrep", "git grep", "diff", "cmp"].iter().any(|name| program == *name || program.starts_with(&format!("{name} ")));
+    !(search && code == 1 && matches!(joined, None | Some(";" | "|")))
 }
 
 pub fn is_receipt(result: &str) -> bool {
@@ -524,6 +533,11 @@ mod tests {
         assert!(!command_failed("cd x && git status; grep -n \"foo\" notes.md", 1));
         assert!(!command_failed("cargo test 2>&1 | rg FAIL", 1));
         assert!(command_failed("rg foo | wc -l; false", 1));
+        assert!(command_failed("cargo test && grep PASS log", 1), "the 1 may be cargo's");
+        assert!(command_failed("make || grep -q x log", 1));
+        assert!(!command_failed("make; diff -u want got", 1));
+        assert!(!command_failed("cmp a b", 1));
+        assert!(!command_failed("cargo test && grep PASS log", 0));
         let quoted = of("bash", json!({"command": "W=\"/Users/b/Library/Application Support/wtp\"; cd \"$W\" && git log --oneline"}));
         assert_eq!(quoted.object, "git log");
     }
@@ -573,7 +587,8 @@ mod tests {
         assert_eq!(exit_code(r#"{"exit_code":1,"output":"x"}"#), Some(1));
         assert_eq!(exit_code(""), None);
         assert!(command_failed("cargo test", 101));
-        assert!(!command_failed("cd x && rg -n foo src", 1), "a search that found nothing");
+        assert!(!command_failed("rg -n foo src", 1), "a search that found nothing");
+        assert!(command_failed("cd x && rg -n foo src", 1), "or a cd that failed");
         assert!(command_failed("rg -n foo src", 2));
     }
 }
