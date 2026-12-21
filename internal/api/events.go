@@ -473,6 +473,18 @@ type InstanceState struct {
 	UpdateReady     *UpdateReady     `json:"update_ready,omitempty"`
 	// UpdateFailed is an installed binary the host couldn't restart onto.
 	UpdateFailed *UpdateFailed `json:"update_failed,omitempty"`
+	// Links is options.links, where the GUI points compact references
+	// such as repo#12 and Linear issue keys.
+	Links *Links `json:"links,omitempty"`
+}
+
+// Links is the configured fallback for compact references: GitHub owners
+// for a bare repo#12, in order, and the Linear workspace URL that the
+// listed teams' issue keys link into.
+type Links struct {
+	GitHubOwners    []string `json:"github_owners,omitempty"`
+	LinearWorkspace string   `json:"linear_workspace,omitempty"`
+	LinearTeams     []string `json:"linear_teams,omitempty"`
 }
 
 // UpdateFailed is an installed binary whose restart failed: its build and

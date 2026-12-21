@@ -373,6 +373,7 @@ func (s *Server) instance() api.InstanceState {
 		UpdateReady:     s.updateReadyState(),
 		UpdateFailed:    s.updateFailed.Load(),
 		Draining:        s.draining.Load(),
+		Links:           apiconv.Links(s.ws.Config()),
 	}
 	if inst.Ready {
 		inst.Model = apiconv.AgentModel(s.ws.AgentModel())

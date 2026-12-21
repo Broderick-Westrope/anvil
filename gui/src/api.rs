@@ -98,6 +98,18 @@ pub struct InstanceState {
     pub busy: bool,
     pub draining: bool,
     pub build_id: String,
+    /// The host's `options.links`, where compact references point.
+    pub links: Links,
+}
+
+/// Where compact references point when the links seen don't say: owners for a bare `repo#12`,
+/// in order, and the Linear workspace URL the listed teams' issue keys link into.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Links {
+    pub github_owners: Vec<String>,
+    pub linear_workspace: String,
+    pub linear_teams: Vec<String>,
 }
 
 /// One of a chief's leads, key `lead:<session_id>`. Times are Unix ms.

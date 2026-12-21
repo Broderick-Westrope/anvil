@@ -186,6 +186,7 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
         .text_links(linking.version, move |run: &str| {
             let mut found = links::mentions(run, &mention);
             found.extend(paths::paths(run, &mention.home_dir));
+            found.extend(mention.refs.find(run));
             found.extend(links::ticket_keys(run));
             found
         })
@@ -194,7 +195,7 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
         })
         .link_style(move |url| Some(link_look(url, accent)))
         .link_targets(move |url| !matches!(links::follow(url, &targets.home_dir), links::Destination::Refused))
-        .link_help(|url| {
+        .link_help(move |url| {
             Some(if url.starts_with(links::LEAD) {
                 "Open this lead".to_string()
             } else if let Some(path) = paths::path_of(url) {
@@ -202,7 +203,7 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
             } else if let Some(id) = url.strip_prefix(links::COPY_ONLY) {
                 format!("Right-click or press Return to copy {id}")
             } else {
-                url.to_string()
+                linking.help(url)
             })
         })
         .on_link_tx(|s: &mut State, url: &str, tx: &mut Tx| {

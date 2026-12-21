@@ -467,3 +467,15 @@ func TestALeadsActivitySurvivesTheWire(t *testing.T) {
 		})
 	}
 }
+
+func TestLinksIsNilUntilOptionsLinksIsSet(t *testing.T) {
+	t.Parallel()
+
+	require.Nil(t, apiconv.Links(nil))
+	require.Nil(t, apiconv.Links(&config.Config{}))
+	require.Nil(t, apiconv.Links(&config.Config{Options: &config.Options{}}))
+	links := &config.LinksOptions{GitHubOwners: []string{"tally"}, LinearWorkspace: "https://linear.app/tally", LinearTeams: []string{"QA"}}
+	require.Equal(t,
+		&api.Links{GitHubOwners: []string{"tally"}, LinearWorkspace: "https://linear.app/tally", LinearTeams: []string{"QA"}},
+		apiconv.Links(&config.Config{Options: &config.Options{Links: links}}))
+}

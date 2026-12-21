@@ -453,6 +453,16 @@ type Options struct {
 	BranchSummary *BranchSummaryOptions `json:"branch_summary,omitempty" jsonschema:"description=Summaries of the conversation branch left behind when rewinding"`
 
 	Chief *ChiefOptions `json:"chief,omitempty" jsonschema:"description=The chief of staff and its leads"`
+
+	Links *LinksOptions `json:"links,omitempty" jsonschema:"description=How the GUI links compact references such as repo#12 and Linear issue keys"`
+}
+
+// LinksOptions tells the GUI where compact references point when the
+// links it has seen don't say.
+type LinksOptions struct {
+	GitHubOwners    []string `json:"github_owners,omitempty" jsonschema:"description=GitHub owners for a bare repo#12\\, in order: one never seen in a GitHub link gets the first\\, one seen under several owners the first of those listed here,example=acme"`
+	LinearWorkspace string   `json:"linear_workspace,omitempty" jsonschema:"description=Linear workspace URL that the keys of linear_teams link into,example=https://linear.app/acme"`
+	LinearTeams     []string `json:"linear_teams,omitempty" jsonschema:"description=Linear team keys whose issue keys (ENG-123) link into linear_workspace. Teams seen in Linear issue links link without being listed,example=ENG"`
 }
 
 // ChiefOptions configures the chief of staff.
