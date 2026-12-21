@@ -25,16 +25,22 @@ func chiefBashContext() context.Context {
 	return context.WithValue(context.Background(), SessionIDContextKey, "chief-session")
 }
 
+func chiefMeta(t *testing.T, resp fantasy.ToolResponse) BashResponseMetadata {
+	t.Helper()
+	var meta BashResponseMetadata
+	require.NoError(t, json.Unmarshal([]byte(resp.Metadata), &meta))
+	return meta
+}
+
 func TestChiefBashTool_ReturnsAQuickCommandsOutput(t *testing.T) {
 	t.Parallel()
-	tool := newChiefBashToolForTest(t, ChiefCommandTimeout)
+	tool := newChiefBashToolForTest(t, chiefCommandTimeout)
 
 	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "echo done"})
 
 	require.False(t, resp.IsError)
 	require.Contains(t, resp.Content, "done")
-	var meta BashResponseMetadata
-	require.NoError(t, json.Unmarshal([]byte(resp.Metadata), &meta))
+	meta := chiefMeta(t, resp)
 	require.False(t, meta.Background)
 	require.Empty(t, meta.ShellID)
 }
@@ -49,11 +55,9 @@ func TestChiefBashTool_StopsACommandAtTheTimeoutRatherThanBackgroundingIt(t *tes
 	require.Less(t, time.Since(started), 4*time.Second, "the command is stopped, not waited out")
 	require.Contains(t, resp.Content, "before")
 	require.NotContains(t, resp.Content, "late")
-	require.Contains(t, resp.Content, "stopped after 300ms")
+	require.Contains(t, resp.Content, "Command stopped after 300ms: the chief's shell is for quick checks, so hand anything slower to a lead.")
 	require.NotContains(t, resp.Content, "aborted before completion", "one line says it stopped")
-	require.Contains(t, resp.Content, "lead")
-	var meta BashResponseMetadata
-	require.NoError(t, json.Unmarshal([]byte(resp.Metadata), &meta))
+	meta := chiefMeta(t, resp)
 	require.False(t, meta.Background)
 	require.Empty(t, meta.ShellID)
 	require.True(t, meta.Interrupted)
@@ -61,7 +65,7 @@ func TestChiefBashTool_StopsACommandAtTheTimeoutRatherThanBackgroundingIt(t *tes
 
 func TestChiefBashTool_ACancelledCallStopsItsCommand(t *testing.T) {
 	t.Parallel()
-	tool := newChiefBashToolForTest(t, ChiefCommandTimeout)
+	tool := newChiefBashToolForTest(t, chiefCommandTimeout)
 	ctx, cancel := context.WithTimeout(chiefBashContext(), 200*time.Millisecond)
 	defer cancel()
 	input, err := json.Marshal(BashParams{Command: "sleep 5"})
@@ -74,42 +78,121 @@ func TestChiefBashTool_ACancelledCallStopsItsCommand(t *testing.T) {
 	require.Less(t, time.Since(started), 4*time.Second)
 }
 
-func TestChiefOutputCapKeepsOutputAtTheLimit(t *testing.T) {
+func TestChiefBashTool_RefusesCommandsThatBackgroundThemselves(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	atLimit := strings.Repeat("a", ChiefMaxOutputLength)
+	tests := map[string]string{
+		"trailing ampersand":     "sleep 37 & echo started",
+		"background in a group":  "{ sleep 37 & }; echo started",
+		"background in subshell": "(sleep 37 &)",
+		"coprocess":              "coproc sleep 37",
+	}
+	for name, command := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tool := newChiefBashToolForTest(t, chiefCommandTimeout)
 
-	require.Equal(t, atLimit, truncateOutput(atLimit, dir, ChiefMaxOutputLength))
-	require.Contains(t, truncateOutput(atLimit+"a", dir, ChiefMaxOutputLength), "lines truncated")
+			resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: command})
+
+			require.True(t, resp.IsError)
+			require.Contains(t, resp.Content, "the chief's shell has no background mode")
+		})
+	}
+}
+
+func TestChiefBashTool_RunsAndChainsAreNotBackgrounding(t *testing.T) {
+	t.Parallel()
+	tool := newChiefBashToolForTest(t, chiefCommandTimeout)
+
+	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "echo a && echo b 2>&1 | cat"})
+
+	require.False(t, resp.IsError)
+	require.Contains(t, resp.Content, "a\nb")
+}
+
+func TestChiefBashTool_AsksPermissionAsBashDoes(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		command      string
+		wantRequests int
+		wantDenied   bool
+	}{
+		"a command bash asks about is denied": {command: "touch made.txt", wantRequests: 1, wantDenied: true},
+		"a safe read asks nothing":            {command: "pwd", wantRequests: 0},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			perms := &recordingPermissionService{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
+			tool := newChiefBashTool(perms, dir, dir, nil, chiefCommandTimeout)
+
+			resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: tc.command})
+
+			require.Equal(t, tc.wantRequests, perms.requestCount)
+			require.Equal(t, tc.wantDenied, strings.Contains(resp.Content, "Permission denied"), resp.Content)
+			if tc.wantDenied {
+				require.NoFileExists(t, dir+"/made.txt")
+			}
+		})
+	}
 }
 
 func TestChiefBashTool_IgnoresBackgroundRequests(t *testing.T) {
 	t.Parallel()
-	tool := newChiefBashToolForTest(t, ChiefCommandTimeout)
+	tool := newChiefBashToolForTest(t, chiefCommandTimeout)
 
 	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "echo now", RunInBackground: true, AutoBackgroundAfter: 1})
 
 	require.Contains(t, resp.Content, "now")
-	var meta BashResponseMetadata
-	require.NoError(t, json.Unmarshal([]byte(resp.Metadata), &meta))
-	require.False(t, meta.Background)
+	require.False(t, chiefMeta(t, resp).Background)
 }
 
-func TestChiefBashTool_CapsOutputAtTheChiefLimit(t *testing.T) {
+func TestChiefBashTool_CapsOutputAcrossStreams(t *testing.T) {
 	t.Parallel()
-	tool := newChiefBashToolForTest(t, ChiefCommandTimeout)
+	tool := newChiefBashToolForTest(t, chiefCommandTimeout)
 
 	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "seq 1 20000; seq 1 20000 >&2"})
 
 	require.Contains(t, resp.Content, "lines truncated, full output: ")
 	head, _, _ := strings.Cut(resp.Content, "\n\n...")
-	require.LessOrEqual(t, len(strings.ReplaceAll(head, "\n", "")), ChiefMaxOutputLength/2)
-	require.Less(t, len(strings.ReplaceAll(resp.Content, "\n", "")), ChiefMaxOutputLength+1000)
+	require.Len(t, []rune(head), chiefMaxOutputLength/2)
+	require.Less(t, len([]rune(resp.Content)), chiefMaxOutputLength+1000)
+}
+
+func TestChiefBashTool_CountsNewlinesTowardTheCap(t *testing.T) {
+	t.Parallel()
+	tool := newChiefBashToolForTest(t, chiefCommandTimeout)
+
+	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "yes '' | head -n 20000"})
+
+	require.Contains(t, resp.Content, "lines truncated")
+	require.Less(t, strings.Count(resp.Content, "\n"), chiefMaxOutputLength+20)
+}
+
+func TestChiefBashTool_KeepsOutputAtTheCap(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		width     string
+		truncated bool
+	}{
+		"at the cap":   {width: "8000"},
+		"one past it": {width: "8001", truncated: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tool := newChiefBashToolForTest(t, chiefCommandTimeout)
+
+			resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "printf '%0" + tc.width + "d' 0"})
+
+			require.Equal(t, tc.truncated, strings.Contains(resp.Content, "lines truncated"))
+		})
+	}
 }
 
 func TestChiefBashTool_StillBlocksBannedCommands(t *testing.T) {
 	t.Parallel()
-	tool := newChiefBashToolForTest(t, ChiefCommandTimeout)
+	tool := newChiefBashToolForTest(t, chiefCommandTimeout)
 
 	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "curl https://example.com"})
 
@@ -119,7 +202,7 @@ func TestChiefBashTool_StillBlocksBannedCommands(t *testing.T) {
 
 func TestChiefBashTool_SchemaOffersNoBackgroundOptions(t *testing.T) {
 	t.Parallel()
-	info := newChiefBashToolForTest(t, ChiefCommandTimeout).Info()
+	info := newChiefBashToolForTest(t, chiefCommandTimeout).Info()
 
 	require.Equal(t, BashToolName, info.Name)
 	require.True(t, info.Parallel, "several checks in one step share one timeout")
@@ -127,14 +210,15 @@ func TestChiefBashTool_SchemaOffersNoBackgroundOptions(t *testing.T) {
 	require.Contains(t, info.Parameters, "working_dir")
 	require.NotContains(t, info.Parameters, "run_in_background")
 	require.NotContains(t, info.Parameters, "auto_background_after")
-	require.Contains(t, info.Description, "30 seconds")
+	require.Contains(t, info.Description, "stop after 30 seconds")
+	require.Contains(t, info.Description, "about 8000 characters")
 	require.NotContains(t, info.Description, "run_in_background")
 }
 
-func TestChiefLimits(t *testing.T) {
+func TestChiefBashTool_Limits(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, 30*time.Second, ChiefCommandTimeout)
-	require.Equal(t, 8000, ChiefMaxOutputLength)
+	require.Equal(t, 30*time.Second, chiefCommandTimeout)
+	require.Equal(t, 8000, chiefMaxOutputLength)
 }
 
 // Not parallel: a restart's drain holds the process-wide shell manager.

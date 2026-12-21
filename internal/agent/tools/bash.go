@@ -276,23 +276,21 @@ func shellEnv(ctx context.Context, herdrTab func(rootSessionID string) string) [
 }
 
 func newBashTool(permissions permission.Service, workingDir, spillDir string, herdrTab func(rootSessionID string) string) fantasy.AgentTool {
-	runner := bashRunner{permissions: permissions, workingDir: workingDir, spillDir: spillDir, herdrTab: herdrTab}
+	runner := bashRunner{
+		permissions: permissions, workingDir: workingDir, spillDir: spillDir, herdrTab: herdrTab,
+		launch: func(params BashParams) bashLaunch { return newBashLaunch(params, spillDir) },
+	}
 	return fantasy.NewAgentTool(BashToolName, bashDescription(false), runner.run)
 }
 
+// bashRunner runs a bash tool's commands; launch decides how each call
+// waits on its command and what it does with one still running.
 type bashRunner struct {
-	permissions  permission.Service
-	workingDir   string
-	spillDir     string
-	herdrTab     func(rootSessionID string) string
-	chiefTimeout time.Duration
-}
-
-func (r bashRunner) format(stdout, stderr string, execErr error) string {
-	if r.chiefTimeout == 0 {
-		return formatOutput(stdout, stderr, execErr, r.spillDir, MaxOutputLength)
-	}
-	return truncateOutput(formatOutput(stdout, stderr, execErr, r.spillDir, math.MaxInt), r.spillDir, ChiefMaxOutputLength)
+	permissions permission.Service
+	workingDir  string
+	spillDir    string
+	herdrTab    func(rootSessionID string) string
+	launch      func(params BashParams) bashLaunch
 }
 
 func (r bashRunner) run(ctx context.Context, params BashParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
@@ -334,10 +332,7 @@ func (r bashRunner) run(ctx context.Context, params BashParams, call fantasy.Too
 		}
 	}
 
-	launch := newBashLaunch(params, r.spillDir)
-	if r.chiefTimeout > 0 {
-		launch = newChiefLaunch(r.chiefTimeout)
-	}
+	launch := r.launch(params)
 	startTime := time.Now()
 
 	// Start with detached context so it can survive if moved to background
@@ -357,20 +352,20 @@ func (r bashRunner) run(ctx context.Context, params BashParams, call fantasy.Too
 	}
 	stdout, stderr, done, execErr := bgShell.GetOutput()
 
-	stopped := !done && r.chiefTimeout > 0
+	stopped := !done && launch.stopAfter > 0
 	var stopNote string
 	if stopped {
-		stopNote = fmt.Sprintf("\nCommand stopped after %s: the chief's shell is for quick checks, so hand anything slower to a lead.", r.chiefTimeout)
+		stopNote = fmt.Sprintf("\nCommand stopped after %s: the chief's shell is for quick checks, so hand anything slower to a lead.", launch.stopAfter)
 		if errors.Is(bgManager.Kill(bgShell.ID()), shell.ErrKillTimeout) {
-			stopNote = fmt.Sprintf("\nCommand ran past %s and could not be stopped, so it may still be running. Hand anything slower to a lead.", r.chiefTimeout)
+			stopNote = fmt.Sprintf("\nCommand ran past %s and could not be stopped, so it may still be running. Hand anything slower to a lead.", launch.stopAfter)
 		}
 		stdout, stderr, _, _ = bgShell.GetOutput()
 		execErr = nil
 	}
 
 	if done || stopped {
-		// The command finished while we waited, so return its output
-		// directly. Remove it from the background manager rather than
+		// The command finished or was stopped while we waited, so return
+		// its output directly. Remove it from the background manager rather than
 		// calling Kill(), which cancels the context and corrupts the
 		// exit code.
 		bgManager.Remove(bgShell.ID())
@@ -381,7 +376,7 @@ func (r bashRunner) run(ctx context.Context, params BashParams, call fantasy.Too
 			return fantasy.ToolResponse{}, fmt.Errorf("error executing command: %w", execErr)
 		}
 
-		stdout = r.format(stdout, stderr, execErr)
+		stdout = launch.format(stdout, stderr, execErr, r.spillDir)
 		stdout += stopNote
 
 		metadata := BashResponseMetadata{
@@ -444,15 +439,28 @@ type bashLaunch struct {
 	wait func(ctx context.Context, bgShell *shell.BackgroundShell) error
 	// handover renders the response for a command still running after
 	// wait, which is now the job jobID.
-	handover       func(jobID string, elapsed time.Duration, stdout, stderr string) string
-	neverPublishes bool
+	handover func(jobID string, elapsed time.Duration, stdout, stderr string) string
+	// stopAfter, when set, stops a command still running after it rather
+	// than making it a job, so the call never publishes one or waits out a
+	// restart.
+	stopAfter time.Duration
+	// capOutput, when set, caps a finished command's whole output in place
+	// of the per-stream cap.
+	capOutput func(output, spillDir string) string
+}
+
+func (l bashLaunch) format(stdout, stderr string, execErr error, spillDir string) string {
+	if l.capOutput == nil {
+		return formatOutput(stdout, stderr, execErr, spillDir, MaxOutputLength)
+	}
+	return l.capOutput(formatOutput(stdout, stderr, execErr, spillDir, math.MaxInt), spillDir)
 }
 
 func (l bashLaunch) waitToHandOver(ctx context.Context, mgr *shell.BackgroundShellManager, bgShell *shell.BackgroundShell) error {
 	if err := l.wait(ctx, bgShell); err != nil {
 		return err
 	}
-	if l.origin == shell.OriginExplicit || l.neverPublishes {
+	if l.origin == shell.OriginExplicit || l.stopAfter > 0 {
 		return nil
 	}
 	return mgr.WaitOutRestart(ctx, bgShell)
