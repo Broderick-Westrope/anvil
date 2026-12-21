@@ -5,6 +5,7 @@
 //! Linear project keys (`P-ENG-12`, whose URLs carry a name slug, not the key) stay text.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
 use rune_kit::TextLink;
@@ -14,20 +15,51 @@ use crate::api::Links;
 const GITHUB: &str = "github.com/";
 const LINEAR: &str = "linear.app/";
 /// Words that sit before `#12` in prose without naming a repo.
-const NOT_REPOS: [&str; 6] = ["pr", "prs", "pull", "issue", "issues", "mr"];
+const NOT_REPOS: [&str; 28] = [
+    "pr", "prs", "pull", "issue", "issues", "mr", "build", "job", "run", "sprint", "phase", "step", "ticket", "bug", "task", "incident",
+    "case", "no", "number", "item", "fig", "section", "line", "test", "release", "version", "c", "f",
+];
+/// Endings that make `name.md#3` a file and its anchor, not a repo.
+const FILE_ENDINGS: [&str; 12] = [".md", ".go", ".rs", ".ts", ".tsx", ".js", ".json", ".yaml", ".yml", ".html", ".txt", ".toml"];
+/// First path segments of GitHub pages that aren't an owner's.
+const NOT_OWNERS: [&str; 14] = [
+    "orgs",
+    "repos",
+    "settings",
+    "users",
+    "apps",
+    "marketplace",
+    "sponsors",
+    "topics",
+    "collections",
+    "features",
+    "enterprise",
+    "login",
+    "notifications",
+    "search",
+];
 const MAX_TEAM_KEY: usize = 7;
 
 /// Where compact references point, learned from links and configuration.
-#[derive(Clone, Debug, Default, Hash, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Refs {
-    /// Each repo name, lower-cased, with the owners it was seen under.
-    repos: BTreeMap<String, BTreeSet<String>>,
+    /// Each repo name, lower-cased, with the owners it was seen under: lower-cased, then as first
+    /// written, since GitHub owners are case-insensitive.
+    repos: BTreeMap<String, BTreeMap<String, String>>,
     /// The configured owners for a bare repo, in order.
     owners: Vec<String>,
     /// Each Linear team key with the workspace URLs its issues were seen in.
     teams: BTreeMap<String, BTreeSet<String>>,
     /// A pull request's state, by its URL, for its links' hover text.
     pr_states: BTreeMap<String, String>,
+}
+
+/// Leaves out `pr_states`: hover text is read at each draw, so a PR's checks flipping needn't
+/// move `Linking::version` and relink every cached block.
+impl Hash for Refs {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (&self.repos, &self.owners, &self.teams).hash(state);
+    }
 }
 
 impl Refs {
@@ -54,15 +86,23 @@ impl Refs {
     /// Learns repos and Linear workspaces from the GitHub and Linear links in `text`.
     pub fn learn(&mut self, text: &str) {
         for (at, _) in text.match_indices(GITHUB) {
+            if !starts_link(text, at) {
+                continue;
+            }
             let mut parts = text[at + GITHUB.len()..].split('/');
             let (Some(owner), Some(repo)) = (parts.next(), parts.next()) else { continue };
             let repo = repo.split(|c: char| !repo_char(c)).next().unwrap_or_default().trim_end_matches('.');
             let repo = repo.strip_suffix(".git").unwrap_or(repo);
-            if is_owner(owner) && !repo.is_empty() && parts.next().is_some() {
-                self.repos.entry(repo.to_ascii_lowercase()).or_default().insert(owner.to_string());
+            let page = NOT_OWNERS.contains(&owner.to_ascii_lowercase().as_str());
+            if is_owner(owner) && !page && is_repo(repo) {
+                let owners = self.repos.entry(repo.to_ascii_lowercase()).or_default();
+                owners.entry(owner.to_ascii_lowercase()).or_insert_with(|| owner.to_string());
             }
         }
         for (at, _) in text.match_indices(LINEAR) {
+            if !starts_link(text, at) {
+                continue;
+            }
             let rest = &text[at + LINEAR.len()..];
             let Some((workspace, rest)) = rest.split_once('/') else { continue };
             let Some(key) = rest.strip_prefix("issue/") else { continue };
@@ -71,17 +111,18 @@ impl Refs {
             let number = number.split('-').next().unwrap_or_default();
             let slug_ok = !workspace.is_empty() && workspace.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
             if slug_ok && is_team_key(team) && !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) {
-                let base = format!("https://linear.app/{workspace}");
+                let base = format!("https://linear.app/{}", workspace.to_ascii_lowercase());
                 self.teams.entry(team.to_string()).or_default().insert(base);
             }
         }
     }
 
-    /// Learns a lead's pull request: its repo, and its state for hover text.
+    /// Learns a lead's pull request: its repo, and its state for hover text. The first state
+    /// learned for a URL stays, so an open lead's beats a closed lead's older copy.
     pub fn learn_pr(&mut self, url: &str, state: String) {
         self.learn(url);
         if !state.is_empty() {
-            self.pr_states.insert(url.trim_end_matches('/').to_ascii_lowercase(), state);
+            self.pr_states.entry(url.trim_end_matches('/').to_ascii_lowercase()).or_insert(state);
         }
     }
 
@@ -91,10 +132,9 @@ impl Refs {
     }
 
     fn owner_of(&self, repo: &str) -> Option<&str> {
-        let seen = self.repos.get(&repo.to_ascii_lowercase());
-        match seen {
-            Some(owners) if owners.len() == 1 => owners.first().map(String::as_str),
-            Some(owners) => self.owners.iter().find(|owner| owners.iter().any(|seen| seen.eq_ignore_ascii_case(owner))).map(String::as_str),
+        match self.repos.get(&repo.to_ascii_lowercase()) {
+            Some(owners) if owners.len() == 1 => owners.values().next().map(String::as_str),
+            Some(owners) => self.owners.iter().find(|owner| owners.contains_key(&owner.to_ascii_lowercase())).map(String::as_str),
             None => self.owners.first().map(String::as_str),
         }
     }
@@ -111,7 +151,7 @@ impl Refs {
         self.find_refs(run).into_iter().map(|(range, url)| TextLink::new(range, url)).collect()
     }
 
-    pub fn find_refs(&self, run: &str) -> Vec<(Range<usize>, String)> {
+    fn find_refs(&self, run: &str) -> Vec<(Range<usize>, String)> {
         let mut out = self.github_refs(run);
         out.extend(self.linear_keys(run));
         out
@@ -124,16 +164,15 @@ impl Refs {
             if digits == hash + 1 || run[digits..].chars().next().is_some_and(word_char) {
                 continue;
             }
-            let repo_start = run[..hash].rfind(|c: char| !repo_char(c)).map_or(0, |i| i + 1);
-            let repo = run[repo_start..hash].trim_start_matches('.');
+            let repo = run[start_of(run, hash, repo_char)..hash].trim_start_matches('.');
             let repo_start = hash - repo.len();
-            if repo.is_empty() || !repo.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+            if !is_repo(repo) {
                 continue;
             }
             let number = &run[hash + 1..digits];
             let (start, url) = if run[..repo_start].ends_with('/') {
                 let slash = repo_start - 1;
-                let owner_start = run[..slash].rfind(|c: char| !owner_char(c)).map_or(0, |i| i + 1);
+                let owner_start = start_of(run, slash, owner_char);
                 let owner = &run[owner_start..slash];
                 if !is_owner(owner) || before_breaks(run, owner_start) {
                     continue;
@@ -154,7 +193,7 @@ impl Refs {
     fn linear_keys(&self, run: &str) -> Vec<(Range<usize>, String)> {
         let mut out = Vec::new();
         for (dash, _) in run.match_indices('-') {
-            let team_start = run[..dash].rfind(|c: char| !c.is_ascii_alphanumeric()).map_or(0, |i| i + 1);
+            let team_start = start_of(run, dash, |c| c.is_ascii_alphanumeric());
             let team = &run[team_start..dash];
             let digits = run[dash + 1..].find(|c: char| !c.is_ascii_digit()).map_or(run.len(), |i| dash + 1 + i);
             if !is_team_key(team) || digits == dash + 1 {
@@ -173,6 +212,27 @@ impl Refs {
         }
         out
     }
+}
+
+/// Where the run of `keep` chars that ends at byte `end` begins.
+fn start_of(run: &str, end: usize, keep: impl Fn(char) -> bool) -> usize {
+    run[..end].char_indices().rev().find(|&(_, c)| !keep(c)).map_or(0, |(at, c)| at + c.len_utf8())
+}
+
+/// A host name starts at `at` as a URL's, not inside a longer one (`api.github.com`).
+fn starts_link(text: &str, at: usize) -> bool {
+    let before = &text[..at];
+    before.ends_with("://") || before.ends_with("://www.")
+}
+
+/// A repo name: starts with a letter or digit, holds a letter, and isn't a file name.
+fn is_repo(repo: &str) -> bool {
+    let lower = repo.to_ascii_lowercase();
+    let version = lower.strip_prefix('v').is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit() || c == '.'));
+    !version
+        && repo.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && repo.chars().any(|c| c.is_ascii_alphabetic())
+        && !FILE_ENDINGS.iter().any(|ending| lower.ends_with(ending))
 }
 
 fn word_char(c: char) -> bool {
@@ -257,11 +317,70 @@ mod tests {
     }
 
     #[test]
-    fn bare_numbers_prose_words_and_glued_text_stay_text() {
-        let refs = refs();
-        for run in ["#12", "PR#12", "issue#4", "anvil#12a", "x/anvil#", "https://x.io/anvil#12", "a.anvil#3", "@anvil#3"] {
-            assert!(found(&refs, run).is_empty(), "{run}");
+    fn bare_numbers_prose_words_files_versions_and_glued_text_stay_text() {
+        let mut refs = refs();
+        refs.configure(&Links { github_owners: vec!["acme".into()], ..Links::default() });
+        let runs = [
+            "#12",
+            "PR#12",
+            "issue#4",
+            "Phase#2",
+            "C#12",
+            "Build#1234",
+            "12#34",
+            "1.2#3",
+            "v1.2.3#4",
+            "README.md#3",
+            "docs/guide.md#3",
+            "anvil#12a",
+            "x/anvil#",
+            "https://x.io/anvil#12",
+            "@anvil#3",
+        ];
+        for run in runs {
+            assert!(found(&refs, run).is_empty(), "{run}: {:?}", found(&refs, run));
         }
+    }
+
+    #[test]
+    fn text_with_multibyte_characters_scans_without_panicking() {
+        let refs = refs();
+        for run in ["naïve-approach", "café-style", "this—well-known", "“quoted-word”", "—anvil#12", "日本語#1", "ünï/repo#3"]
+        {
+            found(&refs, run);
+        }
+        assert_eq!(found(&refs, "“ENG-12”"), [pair("ENG-12", "https://linear.app/acme/issue/ENG-12")]);
+        assert_eq!(found(&refs, "“studio.site#306”"), [pair("studio.site#306", "https://github.com/acme/studio.site/pull/306")]);
+    }
+
+    #[test]
+    fn learning_takes_whole_github_urls_only_and_owners_ignore_case() {
+        let mut refs = Refs::default();
+        refs.learn("Pushed to https://github.com/acme/ferry.");
+        refs.learn("Clone https://github.com/acme/tidepool.git");
+        refs.learn("https://api.github.com/repos/acme/tally/pulls/3 and https://github.com/orgs/acme/projects/1");
+        refs.learn("https://github.com/Acme/ferry/pull/1 and https://github.com/acme/ferry/pull/2");
+        assert_eq!(found(&refs, "ferry#3"), [pair("ferry#3", "https://github.com/acme/ferry/pull/3")], "one owner, either case");
+        assert_eq!(found(&refs, "tidepool#3"), [pair("tidepool#3", "https://github.com/acme/tidepool/pull/3")]);
+        assert!(found(&refs, "acme#5").is_empty(), "API and org pages teach nothing");
+        assert!(found(&refs, "tally#5").is_empty());
+    }
+
+    #[test]
+    fn a_pull_requests_state_moves_no_hash() {
+        use std::collections::hash_map::DefaultHasher;
+        let hash = |refs: &Refs| {
+            let mut hasher = DefaultHasher::new();
+            refs.hash(&mut hasher);
+            hasher.finish()
+        };
+        let mut open = Refs::default();
+        open.learn_pr("https://github.com/acme/ferry/pull/3", "Open".into());
+        let mut merged = Refs::default();
+        merged.learn_pr("https://github.com/acme/ferry/pull/3", "Merged".into());
+        assert_eq!(hash(&open), hash(&merged));
+        merged.learn("https://github.com/acme/tally/pull/1");
+        assert_ne!(hash(&open), hash(&merged), "a new repo relinks");
     }
 
     #[test]
@@ -303,6 +422,7 @@ mod tests {
     fn a_pull_requests_state_is_kept_for_its_hover() {
         let mut refs = Refs::default();
         refs.learn_pr("https://github.com/acme/ferry/pull/3", "merged".into());
+        refs.learn_pr("https://github.com/acme/ferry/pull/3", "open".into());
         assert_eq!(refs.state_of("https://github.com/acme/ferry/pull/3/"), Some("merged"));
         assert_eq!(found(&refs, "ferry#3"), [pair("ferry#3", "https://github.com/acme/ferry/pull/3")]);
     }
