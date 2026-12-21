@@ -863,23 +863,26 @@ fn waiting_status(waiting_on: &str) -> String {
 /// The most characters of a report's first line a done row shows before it uses the PR's state.
 pub const REPORT_MAX: usize = 48;
 
-/// A done lead's row status: its last PR's state once every PR is decided (merged, closed, or
-/// approved with checks passing), else its report's first line when it fits in [`REPORT_MAX`],
-/// else the state of its first PR still open, else "Done".
+/// A done lead's row status. Once every PR is decided (merged, closed, or approved with checks
+/// passing), the first one approved and owed a merge, else the last; a PR whose lookup failed is
+/// never decided. Otherwise its report's first line when it fits in [`REPORT_MAX`], else the
+/// state of its first undecided PR, else "Done".
 pub fn done_status(lead: &Lead) -> String {
     let prs: Vec<&crate::api::PullRequest> = lead.changes.iter().filter_map(|change| change.pr.as_ref()).collect();
-    let decided: Vec<String> = prs.iter().map_while(|pr| decided_pr(pr)).collect();
-    if decided.len() == prs.len()
-        && let Some(last) = decided.into_iter().next_back()
-    {
-        return last;
+    let looked_up = lead.changes.iter().all(|change| change.pr_error.is_empty());
+    let mut decided: Vec<(&crate::api::PullRequest, String)> = prs.iter().map_while(|pr| decided_pr(pr).map(|s| (*pr, s))).collect();
+    if looked_up && decided.len() == prs.len() {
+        let owed = decided.iter().position(|(pr, _)| ChangeLook::of_pr(pr) == ChangeLook::Open);
+        if let Some((_, status)) = owed.or(decided.len().checked_sub(1)).map(|at| decided.swap_remove(at)) {
+            return status;
+        }
     }
     let line = report_line(&first_line(&lead.result));
     if !line.is_empty() && line.chars().count() <= REPORT_MAX {
         return line;
     }
-    let open = prs.into_iter().find(|pr| !matches!(ChangeLook::of_pr(pr), ChangeLook::Merged | ChangeLook::Closed));
-    open.map_or_else(|| "Done".to_string(), pr_status)
+    let undecided = prs.into_iter().find(|pr| decided_pr(pr).is_none());
+    undecided.map_or_else(|| "Done".to_string(), pr_status)
 }
 
 /// A PR's state when nothing is left but merging it, or it's over.
@@ -1385,6 +1388,35 @@ mod tests {
         )
         .unwrap();
         assert_eq!(failed_status(&lead), "Failed: Push of main rejected, see https://ci.io/1");
+    }
+
+    #[test]
+    fn a_decided_lead_owing_a_merge_says_so_over_a_later_merged_pr() {
+        let approved = json!({"number": 409, "state": "open", "review_decision": "approved", "checks": "success"});
+        let merged = json!({"number": 410, "state": "merged"});
+        assert_eq!(done_status(&done_lead("Short report", &[approved, merged])), "PR #409 approved · merge");
+    }
+
+    #[test]
+    fn an_undecided_pr_after_an_approved_one_is_the_fallback() {
+        let approved = json!({"number": 409, "state": "open", "review_decision": "approved", "checks": "success"});
+        let waiting = json!({"number": 410, "state": "open", "review_decision": "review_required"});
+        let long = "x".repeat(REPORT_MAX + 1);
+        assert_eq!(done_status(&done_lead(&long, &[approved.clone(), waiting.clone()])), "PR #410 · review required");
+        assert_eq!(done_status(&done_lead("Short report", &[approved, waiting])), "Short report");
+    }
+
+    #[test]
+    fn a_failed_pr_lookup_keeps_a_lead_from_reading_as_decided() {
+        let lead = |result: &str| -> Lead {
+            serde_json::from_value(json!({"session_id": "d", "display_state": "done", "result": result, "changes": [
+                {"repo": "r", "branch": "a", "pr": {"number": 409, "state": "merged"}},
+                {"repo": "r", "branch": "b", "pr_error": "gh: not logged in"}
+            ]}))
+            .unwrap()
+        };
+        assert_eq!(done_status(&lead("Short report")), "Short report");
+        assert_eq!(done_status(&lead(&"x".repeat(REPORT_MAX + 1))), "Done");
     }
 
     fn done_lead(result: &str, prs: &[Value]) -> Lead {
