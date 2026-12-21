@@ -52,18 +52,14 @@ var errEmptySummary = errors.New("the summary came back without text")
 
 const summaryFailedTitle = "Summary failed, so nothing was compacted"
 
-// summaryTooLargeHint is what helps when the summary request itself is over
-// the model's window: running it again sends the same history.
 const summaryTooLargeHint = "The conversation is too long for this model to summarize. Switch to a model with a larger context window, or rewind to an earlier message (both in the TUI)"
 
 // recordFailure ends a summary that failed with err. A summary nobody
 // asked for (work that yields, like the chief's idle compaction), a
 // canceled or unauthorized request, or one that came back without text
 // drops the placeholder and moves the leaf back to its parent, as if no
-// summary was asked for. Any other error is shown on the placeholder, which
-// isn't a compaction boundary without its CompactionContent, so the context
-// stays as it was and Summarize can be run again. It returns err, or the
-// error that stopped the cleanup.
+// summary was asked for. Any other error is shown on the placeholder. It
+// returns err, or the error that stopped the cleanup.
 func (s *summaryRun) recordFailure(err error) error {
 	var providerErr *fantasy.ProviderError
 	owner, _ := s.genCtx.Value(ownerKey{}).(*submissionOwner)

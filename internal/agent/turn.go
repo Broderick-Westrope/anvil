@@ -905,12 +905,10 @@ func (t *turn) recordFailure(err error) error {
 	return nil
 }
 
-// failureFinish returns the finish reason, title and detail to show for a
-// stream that ended with err.
-// contextTooLargeHint is what helps when a turn's request is over the
-// model's window, as after a failed summary that kept the whole context.
 const contextTooLargeHint = "The conversation is too long for this model. Switch to a model with a larger context window or rewind to an earlier message; Summarize Session may also help, since a summary sends less (all three are in the TUI)."
 
+// failureFinish returns the finish reason, title and detail to show for a
+// stream that ended with err.
 func failureFinish(err error) (reason message.FinishReason, title, detail string) {
 	const defaultTitle = "Provider Error"
 	var fantasyErr *fantasy.Error

@@ -7,9 +7,6 @@ import "slices"
 // compaction boundaries, branch summaries, and filters out metadata
 // entries.
 func FilterBranchPathForContext(path []Message) []Message {
-	// The boundary is the most recent compaction that holds its summary.
-	// A summary writes its CompactionContent only once it has succeeded,
-	// so a placeholder left by a failed or interrupted summary isn't one.
 	compactionIdx := -1
 	var compaction CompactionContent
 	for i := len(path) - 1; i >= 0 && compactionIdx < 0; i-- {

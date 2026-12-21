@@ -371,7 +371,6 @@ pub enum Part {
     Text(String),
     ToolCall(ToolCall),
     ToolResult(ToolResult),
-    /// How a message ended, and the error's details when it failed.
     Finish {
         reason: String,
         details: String,
