@@ -165,6 +165,8 @@ type uiTestWorkspace struct {
 	// each returns.
 	inputs     []agent.QueuedInput
 	runErr     error
+	// summarizeErr is what AgentSummarize returns.
+	summarizeErr error
 	cancelled  []string
 	historyFor []string
 	// commands and commandsErr are what CustomCommands returns, and
@@ -303,6 +305,8 @@ func (w *uiTestWorkspace) AgentEditQueued(id, itemID string) (agent.QueuedInput,
 	}
 	return agent.QueuedInput{}, agent.ErrNotQueued
 }
+
+func (w *uiTestWorkspace) AgentSummarize(context.Context, string) error { return w.summarizeErr }
 
 func (w *uiTestWorkspace) AgentSetQueueDialogOpen(id string, open bool) { w.dialogOpen[id] = open }
 func (w *uiTestWorkspace) AgentClearQueue(id string)                    { w.clearedQueues = append(w.clearedQueues, id) }
