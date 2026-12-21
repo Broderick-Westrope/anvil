@@ -54,7 +54,7 @@ func processGroupExecHandler(killTimeout time.Duration) interp.ExecHandlerFunc {
 		cmd := exec.Cmd{
 			Path:   path,
 			Args:   args,
-			Env:    execEnvList(hc.Env),
+			Env:    append(execEnvList(hc.Env), extraEnv(ctx)...),
 			Dir:    hc.Dir,
 			Stdin:  hc.Stdin,
 			Stdout: hc.Stdout,
@@ -111,4 +111,11 @@ func exitStatusFromError(ctx context.Context, stderr io.Writer, err error) error
 		return interp.ExitStatus(127)
 	}
 	return err
+}
+
+// extraEnv is the environment a handler adds to the command it passes on;
+// only this exec handler applies it, so Windows shells aren't tagged.
+func extraEnv(ctx context.Context) []string {
+	env, _ := ctx.Value(extraEnvKey{}).([]string)
+	return env
 }

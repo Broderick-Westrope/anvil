@@ -286,6 +286,13 @@ What a model sees in place of a credential: `[SECRET:<kind>:<tag>]`, where the t
 - **Code:** `secrets.Detector` (`internal/secrets`), applied by `secretMaskModel` (`internal/agent/secret_mask.go`); the guard is `secretGuardTool` (`internal/agent/secret_guard.go`)
 - **Not:** `[REDACTED]`, which `bouncer.Redact` writes before System One calls and which carries no tag.
 
+## Reflog Tag
+
+The marker an Anvil shell puts on the HEAD reflog entries of git commands that make commits: `GIT_REFLOG_ACTION=<command> anvil[<root session id>]`. A lead's shells and its specialists' have the lead as their root, so the server reads a lead's own commits from the entries its tag marks, across every worktree of the repo.
+
+- **Code:** `shell.ReflogTag`, `reflogTagHandler` (`internal/shell/reflog_tag.go`), `changeReader.commitsIn` (`internal/workspace/apiserver/own_commits.go`)
+- **Not:** git's own reflog action, which checkouts and resets keep; or the lead's branch against a base, which is what a lead's changes were before.
+
 ## Resume Marker
 
 The row a turn writes when a restart's drain stops it, recording what its resume needs (leaf, model, the tool calls it deferred, whether its last step finished). The process that takes over the instance, or the next host for the session's directory once that instance is dead, resumes the turn from it. A marker the table refuses is held in memory instead; the drain then fails, so the turn resumes in the same process, and the next drain writes it to the table first.

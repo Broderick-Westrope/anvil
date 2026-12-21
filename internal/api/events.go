@@ -221,20 +221,42 @@ type LeadChange struct {
 	Branch   string `json:"branch"`
 	// Base is the pull request's base, else the remote's default branch;
 	// it, Ahead and Unpushed are absent when the repo has neither.
-	Base            string        `json:"base,omitempty"`
-	Ahead           *int          `json:"ahead,omitempty"`
-	Unpushed        *int          `json:"unpushed,omitempty"`
-	Uncommitted     int           `json:"uncommitted"`
-	OnDefaultBranch bool          `json:"on_default_branch"`
-	Files           []ChangedFile `json:"files"`
-	PR              *PullRequest  `json:"pr,omitempty"`
+	Base            string `json:"base,omitempty"`
+	Ahead           *int   `json:"ahead,omitempty"`
+	Unpushed        *int   `json:"unpushed,omitempty"`
+	Uncommitted     int    `json:"uncommitted"`
+	OnDefaultBranch bool   `json:"on_default_branch"`
+	// Files are the files the lead changed: the lines its Commits changed,
+	// plus the uncommitted lines of files it wrote with the file tools.
+	Files []ChangedFile `json:"files"`
+	// Commits are the commits the git commands in the lead's and its
+	// specialists' shells made in this worktree that HEAD or a local branch
+	// still reaches, oldest first. On a branch other leads share, theirs
+	// can fall between them.
+	Commits []LeadCommit `json:"commits,omitempty"`
+	// CommitsBase is the first parent of the oldest of Commits and
+	// CommitsHead the newest. Both are absent when the oldest is a root
+	// commit, when any of Commits is a merge, or unless the range between
+	// them holds every one of Commits (it may also hold others' commits).
+	CommitsBase string       `json:"commits_base,omitempty"`
+	CommitsHead string       `json:"commits_head,omitempty"`
+	PR          *PullRequest `json:"pr,omitempty"`
 	// PRError says why gh couldn't tell whether the branch has a pull
 	// request; PR is then absent though one may exist.
 	PRError string `json:"pr_error,omitempty"`
 }
 
-// ChangedFile is one file a lead wrote, with its lines changed since the
-// change's base.
+// LeadCommit is one commit a lead made.
+type LeadCommit struct {
+	SHA     string `json:"sha"`
+	Subject string `json:"subject"`
+	// CommittedAt is the commit's committer time, Unix ms.
+	CommittedAt int64 `json:"committed_at"`
+	// Pushed is true once a remote-tracking branch reaches the commit.
+	Pushed bool `json:"pushed"`
+}
+
+// ChangedFile is one file a lead changed, with the lines it changed.
 type ChangedFile struct {
 	Path    string `json:"path"`
 	Added   int    `json:"added"`

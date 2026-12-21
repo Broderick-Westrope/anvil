@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,7 +32,7 @@ func newChangeReader() changeReader { return changeReader{git: runGit, gh: runGH
 // the files it reads were written by an agent, and a lead's edit could set
 // core.fsmonitor or an external diff to run in the chief's process.
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	return run(ctx, dir, "git", append([]string{"-c", "core.fsmonitor=false", "-c", "diff.external="}, args...)...)
+	return run(ctx, dir, "git", append([]string{"-c", "core.fsmonitor=false", "-c", "diff.external=", "-c", "log.showSignature=false"}, args...)...)
 }
 
 func runGH(ctx context.Context, dir string, args ...string) (string, error) {
@@ -55,21 +56,65 @@ func run(ctx context.Context, dir, name string, args ...string) (string, error) 
 	return strings.TrimSpace(string(out)), nil
 }
 
-// read is best effort: a file git couldn't place is left out.
-func (r changeReader) read(ctx context.Context, files []string) []api.LeadChange {
+// read is best effort: a file, directory or reflog git couldn't read is
+// left out, and the error joins why.
+func (r changeReader) read(ctx context.Context, files, dirs []string, tag string) ([]api.LeadChange, error) {
 	byWorktree, _ := r.worktrees(ctx, files)
-	var worktrees []string
-	for top := range byWorktree {
-		worktrees = append(worktrees, top)
+	reached := slices.Collect(maps.Keys(byWorktree))
+	var errs []error
+	for _, dir := range dirs {
+		top, err := r.toplevel(ctx, dir)
+		errs = append(errs, err)
+		if top != "" {
+			reached = append(reached, top)
+		}
 	}
-	slices.Sort(worktrees)
+	worktrees := r.withSiblingWorktrees(ctx, reached)
 	out := []api.LeadChange{}
+	logs := repoLogs{}
 	for _, top := range worktrees {
 		paths := byWorktree[top]
 		slices.Sort(paths)
-		out = append(out, r.change(ctx, top, paths))
+		commits, err := r.commitsIn(ctx, top, tag, logs)
+		errs = append(errs, err)
+		if len(paths) == 0 && len(commits.list) == 0 {
+			continue
+		}
+		out = append(out, r.change(ctx, top, paths, commits))
 	}
-	return out
+	return out, errors.Join(errs...)
+}
+
+// withSiblingWorktrees adds every other worktree of each one's repo, sorted,
+// since a lead may have reached a worktree by a path no tool call names.
+func (r changeReader) withSiblingWorktrees(ctx context.Context, worktrees []string) []string {
+	all := map[string]bool{}
+	repos := map[string]bool{}
+	for _, top := range worktrees {
+		all[top] = true
+		repo := r.commonDir(ctx, top)
+		if repos[repo] {
+			continue
+		}
+		repos[repo] = true
+		for _, linked := range r.linkedWorktrees(ctx, top) {
+			all[linked] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(all))
+}
+
+// commonDir is the git dir top's worktrees share, else top.
+func (r changeReader) commonDir(ctx context.Context, top string) string {
+	common, err := r.git(ctx, top, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return top
+	}
+	resolved, err := filepath.EvalSymlinks(common)
+	if err != nil {
+		return top
+	}
+	return resolved
 }
 
 // worktrees groups files by the git worktree each lies in, as paths
@@ -150,12 +195,10 @@ func resolvedPath(path string) string {
 	}
 }
 
-func (r changeReader) change(ctx context.Context, top string, paths []string) api.LeadChange {
-	c := api.LeadChange{Worktree: top, Repo: top}
-	if common, err := r.git(ctx, top, "rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil {
-		if resolved, err := filepath.EvalSymlinks(filepath.Dir(common)); err == nil {
-			c.Repo = resolved
-		}
+func (r changeReader) change(ctx context.Context, top string, paths []string, commits ownCommits) api.LeadChange {
+	c := api.LeadChange{Worktree: top, Repo: top, Commits: commits.list, CommitsBase: commits.base, CommitsHead: commits.head}
+	if common := r.commonDir(ctx, top); common != top {
+		c.Repo = filepath.Dir(common)
 	}
 	c.Branch, _ = r.git(ctx, top, "symbolic-ref", "--short", "HEAD")
 	remoteDefault, localDefault := r.defaultBranch(ctx, top)
@@ -169,10 +212,8 @@ func (r changeReader) change(ctx context.Context, top string, paths []string) ap
 	if c.PR != nil && c.PR.Base != "" {
 		c.Base = c.PR.Base
 	}
-	compare := "HEAD"
 	if c.Base != "" {
 		if mb, err := r.git(ctx, top, "merge-base", "HEAD", "origin/"+c.Base); err == nil {
-			compare = mb
 			c.Ahead = countOf(r.git(ctx, top, "rev-list", "--count", mb+"..HEAD"))
 			c.Unpushed = countOf(r.git(ctx, top, "rev-list", "--count", "HEAD", "--not", "--remotes"))
 		}
@@ -180,7 +221,7 @@ func (r changeReader) change(ctx context.Context, top string, paths []string) ap
 	if status, err := r.git(ctx, top, "status", "--porcelain"); err == nil && status != "" {
 		c.Uncommitted = len(strings.Split(status, "\n"))
 	}
-	c.Files = r.files(ctx, top, compare, paths)
+	c.Files = r.files(ctx, top, paths, commits)
 	return c
 }
 
@@ -229,28 +270,49 @@ func countOf(out string, err error) *int {
 	return &n
 }
 
-func (r changeReader) files(ctx context.Context, top, compare string, paths []string) []api.ChangedFile {
+func (r changeReader) files(ctx context.Context, top string, paths []string, commits ownCommits) []api.ChangedFile {
 	counted := map[string]api.ChangedFile{}
-	args := append([]string{"diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", compare, "--"}, paths...)
-	if out, err := r.git(ctx, top, args...); err == nil {
-		for line := range strings.SplitSeq(out, "\x00") {
-			fields := strings.SplitN(line, "\t", 3)
+	add := func(numstat string) {
+		for line := range strings.SplitSeq(numstat, "\x00") {
+			fields := strings.SplitN(strings.TrimLeft(line, "\n"), "\t", 3)
 			if len(fields) != 3 {
 				continue
 			}
 			added, _ := strconv.Atoi(fields[0])
 			deleted, _ := strconv.Atoi(fields[1])
-			counted[fields[2]] = api.ChangedFile{Path: fields[2], Added: added, Deleted: deleted}
+			f := counted[fields[2]]
+			counted[fields[2]] = api.ChangedFile{Path: fields[2], Added: f.Added + added, Deleted: f.Deleted + deleted}
 		}
 	}
-	untrackedArgs := append([]string{"ls-files", "-z", "--others", "--exclude-standard", "--"}, paths...)
-	if out, err := r.git(ctx, top, untrackedArgs...); err == nil {
-		for path := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
-			lines, err := countLines(filepath.Join(top, path))
-			if err != nil {
-				continue
+	switch {
+	case commits.onlyLeads:
+		if out, err := r.git(ctx, top, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", commits.base, commits.head); err == nil {
+			add(out)
+		}
+	case len(commits.list) > 0:
+		args := []string{"log", "--no-walk=unsorted", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", "--format="}
+		for _, c := range commits.list {
+			args = append(args, c.SHA)
+		}
+		if out, err := r.git(ctx, top, args...); err == nil {
+			add(out)
+		}
+	}
+	if len(paths) > 0 {
+		args := append([]string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", "HEAD", "--"}, paths...)
+		if out, err := r.git(ctx, top, args...); err == nil {
+			add(out)
+		}
+		untrackedArgs := append([]string{"ls-files", "-z", "--others", "--exclude-standard", "--"}, paths...)
+		if out, err := r.git(ctx, top, untrackedArgs...); err == nil {
+			for path := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
+				lines, err := countLines(filepath.Join(top, path))
+				if err != nil {
+					continue
+				}
+				f := counted[path]
+				counted[path] = api.ChangedFile{Path: path, Added: f.Added + lines, Deleted: f.Deleted}
 			}
-			counted[path] = api.ChangedFile{Path: path, Added: lines}
 		}
 	}
 	out := []api.ChangedFile{}

@@ -3,9 +3,9 @@ package apiserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -13,6 +13,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/shell"
 )
 
 const changesInterval = 30 * time.Second
@@ -90,11 +91,12 @@ func (c *leadChanges) want(leadID string) {
 
 func (c *leadChanges) read(leadID string, finishedAt int64) {
 	c.reads <- struct{}{}
-	files, err := c.s.writtenFiles(c.s.ctx, leadID)
+	work, err := c.s.leadWork(c.s.ctx, leadID)
+	changes, readErr := c.reader.read(c.s.ctx, work.files, work.dirs, shell.ReflogTag(leadID))
+	err = errors.Join(err, readErr)
 	if err != nil {
 		slog.Warn("Failed to read every file a lead wrote; its changes may be short", "lead", leadID, "error", err)
 	}
-	changes := c.reader.read(c.s.ctx, files)
 	<-c.reads
 	c.mu.Lock()
 	if e := c.entries[leadID]; e != nil {
@@ -109,32 +111,38 @@ func (c *leadChanges) read(leadID string, finishedAt int64) {
 
 var fileTools = map[string]bool{tools.EditToolName: true, tools.MultiEditToolName: true, tools.WriteToolName: true}
 
-// writtenFiles lists the files sessionID's tree wrote. On an error it
-// returns what it read before it.
-func (s *Server) writtenFiles(ctx context.Context, sessionID string) ([]string, error) {
-	w := writtenWalk{s: s, written: map[string]bool{}, seen: map[string]bool{}, queue: []string{sessionID}}
+type leadWork struct {
+	files []string
+	dirs  []string
+}
+
+// leadWork reads sessionID's tree; on an error it returns what it read
+// before it.
+func (s *Server) leadWork(ctx context.Context, sessionID string) (leadWork, error) {
+	w := workWalk{s: s, written: map[string]bool{}, dirs: map[string]bool{}, seen: map[string]bool{}, queue: []string{sessionID}}
 	for len(w.queue) > 0 {
 		id := w.queue[0]
 		w.queue = w.queue[1:]
 		if !w.seen[id] {
 			w.seen[id] = true
 			if err := w.session(ctx, id); err != nil {
-				return w.files, err
+				return w.work, err
 			}
 		}
 	}
-	return w.files, nil
+	return w.work, nil
 }
 
-type writtenWalk struct {
+type workWalk struct {
 	s       *Server
-	files   []string
+	work    leadWork
 	written map[string]bool
+	dirs    map[string]bool
 	seen    map[string]bool
 	queue   []string
 }
 
-func (w *writtenWalk) session(ctx context.Context, id string) error {
+func (w *workWalk) session(ctx context.Context, id string) error {
 	msgs, err := w.s.app.Messages.List(ctx, id)
 	if err != nil {
 		return fmt.Errorf("read the messages of %s: %w", id, err)
@@ -153,21 +161,36 @@ func (w *writtenWalk) session(ctx context.Context, id string) error {
 	}
 	for _, msg := range msgs {
 		for _, call := range msg.ToolCalls() {
-			// A failed task call may still have a child that wrote, and a
-			// later resume writes in that same child.
-			if call.Name == agent.TaskToolName || !failed[call.ID] {
-				w.call(msg.ID, call, dir)
+			switch {
+			case call.Name == tools.BashToolName:
+				w.shell(call, dir)
+			case call.Name == agent.TaskToolName:
+				// A failed task call may still have a child that wrote, and a
+				// later resume writes in that same child.
+				w.queue = append(w.queue, w.s.ws.CreateAgentToolSessionID(msg.ID, call.ID))
+			case !failed[call.ID]:
+				w.write(call, dir)
 			}
 		}
 	}
 	return nil
 }
 
-func (w *writtenWalk) call(messageID string, call message.ToolCall, dir string) {
-	if call.Name == agent.TaskToolName {
-		w.queue = append(w.queue, w.s.ws.CreateAgentToolSessionID(messageID, call.ID))
+func (w *workWalk) shell(call message.ToolCall, dir string) {
+	var in tools.BashParams
+	if json.Unmarshal([]byte(call.Input), &in) != nil {
 		return
 	}
+	ranIn := resolveDir(dir, in.WorkingDir)
+	for _, d := range append([]string{ranIn}, commandDirs(ranIn, in.Command)...) {
+		if !w.dirs[d] {
+			w.dirs[d] = true
+			w.work.dirs = append(w.work.dirs, d)
+		}
+	}
+}
+
+func (w *workWalk) write(call message.ToolCall, dir string) {
 	if !fileTools[call.Name] {
 		return
 	}
@@ -177,12 +200,9 @@ func (w *writtenWalk) call(messageID string, call message.ToolCall, dir string) 
 	if json.Unmarshal([]byte(call.Input), &in) != nil || in.FilePath == "" {
 		return
 	}
-	path := in.FilePath
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(dir, path)
-	}
+	path := resolveDir(dir, in.FilePath)
 	if !w.written[path] {
 		w.written[path] = true
-		w.files = append(w.files, path)
+		w.work.files = append(w.work.files, path)
 	}
 }

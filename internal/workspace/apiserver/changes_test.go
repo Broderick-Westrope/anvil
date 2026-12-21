@@ -45,13 +45,12 @@ func clonedRepo(t *testing.T) string {
 func TestChangesOfABranchCountOnlyTheLeadsFiles(t *testing.T) {
 	t.Parallel()
 	clone := clonedRepo(t)
-	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package a\n\nfunc A() {}\n"), 0o644))
-	gitIn(t, clone, "commit", "-q", "-am", "add A")
+	commitAs(t, clone, leadTag, 3000, "a.go", "package a\n\nfunc A() {}\n")
 	require.NoError(t, os.WriteFile(filepath.Join(clone, "b.go"), []byte("package a\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(clone, "other.go"), []byte("package a\n"), 0o644))
 	r := changeReader{git: runGit, gh: func(context.Context, string, ...string) (string, error) { return "", errNoPR }}
 
-	got := r.read(t.Context(), []string{filepath.Join(clone, "a.go"), filepath.Join(clone, "b.go")})
+	got := r.changes(t.Context(), []string{filepath.Join(clone, "b.go")}, nil, leadTag)
 
 	require.Len(t, got, 1)
 	c := got[0]
@@ -77,7 +76,7 @@ func TestChangesOnTheDefaultBranchAreFlagged(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package b\n"), 0o644))
 	r := changeReader{git: runGit, gh: func(context.Context, string, ...string) (string, error) { return "", errNoPR }}
 
-	got := r.read(t.Context(), []string{filepath.Join(clone, "a.go")})
+	got := r.changes(t.Context(), []string{filepath.Join(clone, "a.go")}, nil, leadTag)
 
 	require.Len(t, got, 1)
 	require.True(t, got[0].OnDefaultBranch)
@@ -92,7 +91,7 @@ func TestChangesReadAPullRequest(t *testing.T) {
 	}
 	r := changeReader{git: runGit, gh: gh}
 
-	got := r.read(t.Context(), []string{filepath.Join(clone, "a.go")})
+	got := r.changes(t.Context(), []string{filepath.Join(clone, "a.go")}, nil, leadTag)
 
 	require.NotNil(t, got[0].PR)
 	require.Equal(t, 231, got[0].PR.Number)
@@ -106,7 +105,7 @@ func TestChangesSkipPathsOutsideARepo(t *testing.T) {
 	t.Parallel()
 	r := changeReader{git: runGit, gh: func(context.Context, string, ...string) (string, error) { return "", errNoPR }}
 
-	require.Empty(t, r.read(t.Context(), []string{filepath.Join(t.TempDir(), "x.go")}))
+	require.Empty(t, r.changes(t.Context(), []string{filepath.Join(t.TempDir(), "x.go")}, nil, leadTag))
 }
 
 func TestChangesOnAnUnpushedRepoDefaultBranchAreFlagged(t *testing.T) {
@@ -119,7 +118,7 @@ func TestChangesOnAnUnpushedRepoDefaultBranchAreFlagged(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "notes.md"), []byte("y\n"), 0o644))
 	r := changeReader{git: runGit, gh: func(context.Context, string, ...string) (string, error) { return "", errNoPR }}
 
-	got := r.read(t.Context(), []string{filepath.Join(repo, "notes.md")})
+	got := r.changes(t.Context(), []string{filepath.Join(repo, "notes.md")}, nil, leadTag)
 
 	require.Len(t, got, 1)
 	require.True(t, got[0].OnDefaultBranch, "a hub topic repo on master is never a review owner")
@@ -196,13 +195,13 @@ func TestAGhFailureIsAPRErrorNotNoPR(t *testing.T) {
 		return "", errors.New("gh pr: exit status 4: gh auth login required")
 	}}
 
-	got := r.read(t.Context(), []string{filepath.Join(clone, "a.go")})
+	got := r.changes(t.Context(), []string{filepath.Join(clone, "a.go")}, nil, leadTag)
 
 	require.Nil(t, got[0].PR)
 	require.Contains(t, got[0].PRError, "auth login")
 
 	r.gh = func(context.Context, string, ...string) (string, error) { return "", errNoPR }
-	require.Empty(t, r.read(t.Context(), []string{filepath.Join(clone, "a.go")})[0].PRError, "no PR isn't an error")
+	require.Empty(t, r.changes(t.Context(), []string{filepath.Join(clone, "a.go")}, nil, leadTag)[0].PRError, "no PR isn't an error")
 }
 
 func noPR(context.Context, string, ...string) (string, error) { return "", errNoPR }
@@ -214,7 +213,7 @@ func TestChangesInALinkedWorktreeNameTheMainRepo(t *testing.T) {
 	gitIn(t, clone, "worktree", "add", "-q", "-b", "feat/linked", linked)
 	require.NoError(t, os.WriteFile(filepath.Join(linked, "a.go"), []byte("package l\n"), 0o644))
 
-	got := changeReader{git: runGit, gh: noPR}.read(t.Context(), []string{filepath.Join(linked, "a.go")})
+	got := changeReader{git: runGit, gh: noPR}.changes(t.Context(), []string{filepath.Join(linked, "a.go")}, nil, leadTag)
 
 	require.Len(t, got, 1)
 	wantRepo, err := filepath.EvalSymlinks(clone)
@@ -244,7 +243,7 @@ func TestChangesCompareAgainstThePullRequestsBase(t *testing.T) {
 				return `{"number":7,"url":"u","state":"OPEN","baseRefName":"` + tc.base + `"}`, nil
 			}
 
-			got := changeReader{git: runGit, gh: gh}.read(t.Context(), []string{filepath.Join(clone, "a.go")})
+			got := changeReader{git: runGit, gh: gh}.changes(t.Context(), []string{filepath.Join(clone, "a.go")}, nil, leadTag)
 
 			require.Equal(t, tc.want, got[0].Base)
 		})
@@ -257,7 +256,7 @@ func TestChangesOnACleanWorktreeHaveNothingUncommitted(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package g\n"), 0o644))
 	gitIn(t, clone, "commit", "-q", "-am", "change a")
 
-	got := changeReader{git: runGit, gh: noPR}.read(t.Context(), []string{filepath.Join(clone, "a.go")})
+	got := changeReader{git: runGit, gh: noPR}.changes(t.Context(), []string{filepath.Join(clone, "a.go")}, nil, leadTag)
 
 	require.Zero(t, got[0].Uncommitted)
 	require.Equal(t, 1, *got[0].Ahead)
@@ -306,11 +305,11 @@ func TestChangesKeepReadingPastFilesOutsideTheWorktree(t *testing.T) {
 	}
 	r := changeReader{git: git, gh: noPR}
 
-	got := r.read(t.Context(), []string{
+	got := r.changes(t.Context(), []string{
 		filepath.Join(t.TempDir(), "no-repo.go"),
 		filepath.Join(elsewhere, "outside.go"),
 		filepath.Join(clone, "a.go"),
-	})
+	}, nil, leadTag)
 
 	require.Len(t, got, 1)
 	require.Equal(t, resolved, got[0].Worktree)
@@ -332,7 +331,7 @@ func TestChangedFilesSkipLinesAndFilesTheyCantRead(t *testing.T) {
 		return "", errors.New("unexpected git " + args[0])
 	}
 
-	got := changeReader{git: git}.files(t.Context(), top, "HEAD", []string{"kept.go", "gone.go", "new.go"})
+	got := changeReader{git: git}.files(t.Context(), top, []string{"kept.go", "gone.go", "new.go"}, ownCommits{})
 
 	require.Equal(t, []api.ChangedFile{{Path: "kept.go", Added: 1, Deleted: 2}, {Path: "new.go", Added: 2}}, got)
 }
@@ -347,7 +346,7 @@ func TestChangeReadsNeverRunTheReposFsmonitor(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package f\n"), 0o644))
 	r := changeReader{git: runGit, gh: func(context.Context, string, ...string) (string, error) { return "", errNoPR }}
 
-	r.read(t.Context(), []string{filepath.Join(clone, "a.go")})
+	r.changes(t.Context(), []string{filepath.Join(clone, "a.go")}, nil, leadTag)
 
 	require.NoFileExists(t, marker, "a lead could set core.fsmonitor; the chief must not run it")
 }
@@ -361,7 +360,7 @@ func TestChangesKeepNonASCIIPaths(t *testing.T) {
 	require.NoError(t, os.WriteFile(untracked, []byte("one\ntwo\n"), 0o644))
 	r := changeReader{git: runGit, gh: func(context.Context, string, ...string) (string, error) { return "", errNoPR }}
 
-	got := r.read(t.Context(), []string{tracked, untracked})
+	got := r.changes(t.Context(), []string{tracked, untracked}, nil, leadTag)
 
 	require.Len(t, got, 1)
 	require.Equal(t, []api.ChangedFile{{Path: "a.go", Added: 3, Deleted: 1}, {Path: "café.md", Added: 2}}, got[0].Files)
@@ -377,7 +376,7 @@ func TestARepoWithoutARemoteHasNoPRAndNoPRError(t *testing.T) {
 		return "", errors.New("no git remotes found")
 	}}
 
-	got := r.read(t.Context(), []string{filepath.Join(repo, "z.go")})
+	got := r.changes(t.Context(), []string{filepath.Join(repo, "z.go")}, nil, leadTag)
 
 	require.Empty(t, got[0].PRError)
 	require.Nil(t, got[0].PR)
@@ -395,7 +394,7 @@ func TestUntrackedFilesThatArentRegularAreNotRead(t *testing.T) {
 	require.NoError(t, os.WriteFile(kept, []byte("a\n"), 0o644))
 	r := changeReader{git: runGit, gh: func(context.Context, string, ...string) (string, error) { return "", errNoPR }}
 
-	got := r.read(t.Context(), []string{link, kept})
+	got := r.changes(t.Context(), []string{link, kept}, nil, leadTag)
 
 	require.Equal(t, []api.ChangedFile{{Path: "kept.txt", Added: 1}}, got[0].Files)
 }
@@ -433,4 +432,10 @@ func TestWorktreesReportDirectoriesGitCouldntPlace(t *testing.T) {
 			}
 		})
 	}
+}
+
+// changes is read without its error, for tests about what it finds.
+func (r changeReader) changes(ctx context.Context, files, dirs []string, tag string) []api.LeadChange {
+	got, _ := r.read(ctx, files, dirs, tag)
+	return got
 }

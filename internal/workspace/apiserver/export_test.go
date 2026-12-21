@@ -37,8 +37,8 @@ func HoldCount(s *Server) int {
 }
 
 func WrittenFiles(ctx context.Context, s *Server, sessionID string) []string {
-	files, _ := s.writtenFiles(ctx, sessionID)
-	return files
+	work, _ := s.leadWork(ctx, sessionID)
+	return work.files
 }
 
 // TreatPeersAsEditor makes the server classify every peer as an editor
