@@ -210,23 +210,17 @@ impl State {
             self.actions.say("No chief is running", tx.clock());
             return;
         };
-        let quote = self.attach.as_ref().map(Attach::quote);
+        let quote = self.attach.take().map(|attach| attach.quote());
         let prompt = match &quote {
             Some(quote) => format!("{ABOUT}{quote}\n\n{text}"),
             None => text.clone(),
         };
-        let files = self.tray.files();
+        let files = self.tray.take();
         let mut params = json!({"session_id": chief, "prompt": prompt});
         if !files.is_empty() {
             let wire: Vec<_> = files.iter().map(Attachment::wire).collect();
             params["input"] = json!({"text": prompt, "attachments": wire});
-            if params.to_string().len() > attachments::MAX_CALL {
-                self.actions.say("Too much to send at once: remove an attachment", tx.clock());
-                return;
-            }
         }
-        self.tray.take();
-        self.attach = None;
         let at = self.wall();
         self.read_all();
         let chat = self.chat.get_or_insert_with(|| Chat::new(&chief));
@@ -739,12 +733,15 @@ mod tests {
         rt.drop_files(vec![binary.clone(), notes.clone()], Some((x, y)));
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.tray.items.len(), 2, "the binary is refused, the text file taken");
-        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Can't attach app.bin: only images and text files attach"));
+        assert_eq!(
+            rt.state.actions.notice().map(|t| t.text()).as_deref(),
+            Some("Can't attach app.bin: only images, PDFs and text files attach")
+        );
         rt.drop_files(vec![binary.clone(), dir.path().join("gone.md")], Some((x, y)));
         rt.frame(1.0 / 60.0);
         assert_eq!(
             rt.state.actions.notice().map(|t| t.text()).as_deref(),
-            Some("Can't attach app.bin: only images and text files attach (and 1 more)")
+            Some("Can't attach app.bin: only images, PDFs and text files attach (and 1 more)")
         );
 
         rt.click("chief-tray/1/remove");
