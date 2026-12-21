@@ -181,10 +181,11 @@ func fromOptions(o api.ConfigOptions) *config.Options {
 	}
 }
 
-// Links is options.links as the GUI reads it, or nil when unset.
-func Links(o *config.LinksOptions) *api.Links {
-	if o == nil {
+// Links is cfg's options.links as the GUI reads it, or nil when unset.
+func Links(cfg *config.Config) *api.Links {
+	if cfg == nil || cfg.Options == nil || cfg.Options.Links == nil {
 		return nil
 	}
+	o := cfg.Options.Links
 	return &api.Links{GitHubOwners: o.GitHubOwners, LinearWorkspace: o.LinearWorkspace, LinearTeams: o.LinearTeams}
 }

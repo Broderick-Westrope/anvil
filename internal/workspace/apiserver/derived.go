@@ -373,12 +373,10 @@ func (s *Server) instance() api.InstanceState {
 		UpdateReady:     s.updateReadyState(),
 		UpdateFailed:    s.updateFailed.Load(),
 		Draining:        s.draining.Load(),
+		Links:           apiconv.Links(s.ws.Config()),
 	}
 	if inst.Ready {
 		inst.Model = apiconv.AgentModel(s.ws.AgentModel())
-	}
-	if cfg := s.ws.Config(); cfg != nil && cfg.Options != nil {
-		inst.Links = apiconv.Links(cfg.Options.Links)
 	}
 	if release, ok := (*s.updateAvailable.Load())(); ok {
 		inst.UpdateAvailable = &api.UpdateAvailable{Version: release.LatestVersion}
