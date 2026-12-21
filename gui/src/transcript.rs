@@ -38,7 +38,7 @@ pub struct SlimResult {
     pub id: String,
     pub error: bool,
     pub exit_code: Option<i64>,
-    pub outcome: Option<String>,
+    pub outcome: Option<readable::Outcome>,
     pub subagent_id: Option<String>,
     pub receipt: bool,
 }
@@ -158,7 +158,7 @@ pub struct SpecCall {
     pub at: i64,
     pub description: String,
     pub state: SpecState,
-    pub outcome: Option<String>,
+    pub outcome: Option<readable::Outcome>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -183,29 +183,62 @@ impl Role {
         self.calls.last().map_or(SpecState::Idle, |call| call.state)
     }
 
-    pub fn summary(&self) -> String {
+    pub fn summary(&self) -> Summary {
         if let Some(call) = self.calls.iter().rev().find(|call| call.state == SpecState::Running) {
-            return if call.description.is_empty() { "Running".to_string() } else { format!("Running: {}", call.description) };
+            let detail = if call.description.is_empty() { "Running".to_string() } else { format!("Running: {}", call.description) };
+            return Summary::said("", detail);
         }
-        let Some(call) = self.calls.last() else { return String::new() };
+        let Some(call) = self.calls.last() else { return Summary::said("", String::new()) };
         match self.calls.iter().rev().find_map(|call| call.outcome.as_ref()) {
-            Some(earlier) if call.state == SpecState::Idle => format!("Last report: {earlier}"),
-            _ if self.calls.len() > 1 => format!("Latest: {}", call.summary()),
+            Some(earlier) if call.state == SpecState::Idle => Summary::of("Last report: ", earlier),
+            _ if self.calls.len() > 1 => {
+                let summary = call.summary();
+                let prefix = if summary.prefix.is_empty() { "Latest: " } else { "Latest: Failed: " };
+                Summary { prefix, ..summary }
+            }
             _ => call.summary(),
         }
     }
 }
 
+/// A specialist's or call's line: a muted prefix, then a verdict and detail as in
+/// [`readable::Outcome`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Summary {
+    pub prefix: &'static str,
+    pub verdict: String,
+    pub detail: String,
+}
+
+impl Summary {
+    fn said(prefix: &'static str, detail: impl Into<String>) -> Summary {
+        Summary { prefix, verdict: String::new(), detail: detail.into() }
+    }
+
+    fn of(prefix: &'static str, outcome: &readable::Outcome) -> Summary {
+        Summary { prefix, verdict: outcome.verdict.clone(), detail: outcome.detail.clone() }
+    }
+}
+
+impl std::fmt::Display for Summary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let outcome = readable::Outcome { verdict: self.verdict.clone(), detail: self.detail.clone() };
+        write!(f, "{}{outcome}", self.prefix)
+    }
+}
+
 impl SpecCall {
-    pub fn summary(&self) -> String {
+    pub fn summary(&self) -> Summary {
         match (self.state, &self.outcome) {
-            (SpecState::Running, _) => "Running".to_string(),
-            (SpecState::Done, Some(outcome)) => outcome.clone(),
-            (SpecState::Done, None) => "Finished".to_string(),
-            (SpecState::Failed, Some(outcome)) if outcome.starts_with("Failed") => outcome.clone(),
-            (SpecState::Failed, Some(outcome)) => format!("Failed: {outcome}"),
-            (SpecState::Failed, None) => "Failed".to_string(),
-            (SpecState::Idle, _) => "Stopped before it reported".to_string(),
+            (SpecState::Running, _) => Summary::said("", "Running"),
+            (SpecState::Done, Some(outcome)) => Summary::of("", outcome),
+            (SpecState::Done, None) => Summary::said("", "Finished"),
+            (SpecState::Failed, Some(outcome)) if outcome.verdict.is_empty() && outcome.detail.starts_with("Failed") => {
+                Summary::of("", outcome)
+            }
+            (SpecState::Failed, Some(outcome)) => Summary::of("Failed: ", outcome),
+            (SpecState::Failed, None) => Summary::said("", "Failed"),
+            (SpecState::Idle, _) => Summary::said("", "Stopped before it reported"),
         }
     }
 }
@@ -593,10 +626,14 @@ mod tests {
                 ("Fixer".to_string(), 1, SpecState::Running)
             ]
         );
-        assert_eq!(t.specialists[0].summary(), "Found 14 gates across 3 repos; 2 have no owner.");
-        assert_eq!(t.specialists[1].calls[0].summary(), "Request changes · 2 important, 1 suggestion");
-        assert_eq!(t.specialists[1].summary(), "Latest: Approve · no findings", "a resumed call keeps its role and the latest wins");
-        assert_eq!(t.specialists[2].summary(), "Running: Write owners.yaml from the map");
+        assert_eq!(t.specialists[0].summary().to_string(), "Found 14 gates across 3 repos; 2 have no owner.");
+        assert_eq!(t.specialists[1].calls[0].summary().to_string(), "Request changes · 2 important, 1 suggestion");
+        assert_eq!(
+            t.specialists[1].summary().to_string(),
+            "Latest: Approve · no findings",
+            "a resumed call keeps its role and the latest wins"
+        );
+        assert_eq!(t.specialists[2].summary().to_string(), "Running: Write owners.yaml from the map");
 
         let mut snapshots = 1;
         let ended = json!({"call_id": "call-fix", "session_id": "sub-fix", "parent_id": "lead-gate", "state": "finished", "updated_at": 9});
@@ -607,7 +644,7 @@ mod tests {
         let applied = t.apply(news("lead-gate", event("message.created", finished), &mut snapshots).unwrap());
         assert!(applied.visible);
         assert_eq!(t.specialists[2].state(), SpecState::Done);
-        assert_eq!(t.specialists[2].summary(), "Wrote owners.yaml.");
+        assert_eq!(t.specialists[2].summary().to_string(), "Wrote owners.yaml.");
     }
 
     #[test]
@@ -631,27 +668,29 @@ mod tests {
         t.apply(state("running"));
         assert_eq!(t.specialists[0].state(), SpecState::Running);
         t.apply(state("finished"));
-        assert_eq!(t.specialists[0].summary(), "Finished");
+        assert_eq!(t.specialists[0].summary().to_string(), "Finished");
 
         let notice = json!({"id": "n1", "role": "user", "session_id": "l", "message_type": "job_event",
             "parts": [{"type": "text", "data": {"text": "Background subagent results:\n- Subagent rev-1 (reviewer, \"Review\") completed:\n  ## Critical\n\n  - one\n"}}]});
         let mut snapshots = 1;
         let applied = t.apply(news("l", event("message.created", notice), &mut snapshots).unwrap());
         assert!(applied.visible);
-        assert_eq!(t.specialists[0].summary(), "1 critical", "the notice's report is the call's outcome");
+        assert_eq!(t.specialists[0].summary().to_string(), "1 critical", "the notice's report is the call's outcome");
     }
 
     #[test]
     fn a_running_call_matches_its_task_call_by_the_tool_call_part_of_its_id() {
         let mut t = sample();
         let mut snapshots = 1;
-        let ended = json!({"call_id": "m9$$call-fix", "session_id": "sub-fix", "parent_id": "lead-gate", "state": "finished", "updated_at": 9});
+        let ended =
+            json!({"call_id": "m9$$call-fix", "session_id": "sub-fix", "parent_id": "lead-gate", "state": "finished", "updated_at": 9});
         t.apply(news("lead-gate", event("subagent_call.changed", ended), &mut snapshots).unwrap());
         let finished = json!({"id": "m-fix-done", "role": "tool", "session_id": "lead-gate",
             "parts": [{"type": "tool_result", "data": {"tool_call_id": "call-fix", "name": "task", "content": "Started subagent fixer-1 in the background.\n\nsubagent_id: fixer-1"}}]});
         t.apply(news("lead-gate", event("message.created", finished), &mut snapshots).unwrap());
         assert_eq!(t.specialists[2].state(), SpecState::Done);
-        let running = json!({"call_id": "m9$$call-fix", "session_id": "sub-fix", "parent_id": "lead-gate", "state": "running", "updated_at": 10});
+        let running =
+            json!({"call_id": "m9$$call-fix", "session_id": "sub-fix", "parent_id": "lead-gate", "state": "running", "updated_at": 10});
         let applied = t.apply(news("lead-gate", event("subagent_call.changed", running), &mut snapshots).unwrap());
         assert!(applied.visible);
         assert_eq!(t.specialists[2].state(), SpecState::Running);
@@ -659,17 +698,25 @@ mod tests {
 
     #[test]
     fn a_role_whose_latest_call_stopped_keeps_the_last_outcome() {
-        let call = |state: SpecState, outcome: Option<&str>| SpecCall {
+        let call = |state: SpecState, outcome: Option<(&str, &str)>| SpecCall {
             at: 0,
             description: String::new(),
             state,
-            outcome: outcome.map(str::to_string),
+            outcome: outcome.map(|(verdict, detail)| readable::Outcome { verdict: verdict.into(), detail: detail.into() }),
         };
         let role = Role {
             kind: "reviewer".into(),
-            calls: vec![call(SpecState::Done, Some("Approve · no findings")), call(SpecState::Idle, None)],
+            calls: vec![call(SpecState::Done, Some(("Approve", "no findings"))), call(SpecState::Idle, None)],
         };
-        assert_eq!((role.state(), role.summary().as_str()), (SpecState::Idle, "Last report: Approve · no findings"));
+        assert_eq!((role.state(), role.summary().to_string().as_str()), (SpecState::Idle, "Last report: Approve · no findings"));
+        let summary = role.summary();
+        assert_eq!((summary.prefix, summary.verdict.as_str(), summary.detail.as_str()), ("Last report: ", "Approve", "no findings"));
+        let failed = Role { calls: vec![call(SpecState::Failed, Some(("", "provider error")))], ..role.clone() };
+        assert_eq!(failed.summary().to_string(), "Failed: provider error");
+        let said_so = Role { calls: vec![call(SpecState::Failed, Some(("", "Failed to build.")))], ..role.clone() };
+        assert_eq!(said_so.summary().to_string(), "Failed to build.");
+        let latest = Role { calls: vec![call(SpecState::Done, None), call(SpecState::Failed, Some(("", "provider error")))], ..role };
+        assert_eq!(latest.summary().to_string(), "Latest: Failed: provider error");
     }
 
     #[test]

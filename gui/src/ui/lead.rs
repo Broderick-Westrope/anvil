@@ -10,7 +10,7 @@ use crate::api::Lead;
 use crate::app::{Mode, State};
 use crate::model;
 use crate::theme::{self, Palette, mono, sans, serif};
-use crate::transcript::{self, ReceiptState, Role, SpecState, TRACE_LEN};
+use crate::transcript::{self, ReceiptState, Role, SpecState, Summary, TRACE_LEN};
 
 fn clock(ms: i64) -> String {
     let at = LocalTime::at(ms);
@@ -160,22 +160,27 @@ fn spec_glyph(state: SpecState, size: f32, p: &Palette) -> El {
     }
 }
 
-const PREFIXES: [&str; 2] = ["Latest: ", "Last report: "];
-
 const PULSE: &[(f32, f32)] = &[(0.0, 1.0), (0.5, 0.3), (1.0, 1.0)];
 
-fn outcome_text(summary: String, size: f32, p: &Palette) -> El {
-    let start = PREFIXES.iter().find(|prefix| summary.starts_with(**prefix)).map_or(0, |prefix| prefix.len());
-    let verdict = summary.find(" · ").unwrap_or(summary.len());
+fn outcome_text(summary: Summary, size: f32, p: &Palette) -> El {
+    let mut line = summary.prefix.to_string();
     let mut spans = Vec::new();
-    if start > 0 {
-        spans.push(Span::new(0, start).color(p.ink3));
+    if !line.is_empty() {
+        spans.push(Span::new(0, line.len()).color(p.ink3));
     }
-    if verdict < summary.len() {
-        spans.push(Span::new(start, verdict).weight(500.0).color(p.ink));
-        spans.push(Span::new(verdict, summary.len()).color(p.ink3));
+    if summary.verdict.is_empty() {
+        line.push_str(&summary.detail);
+    } else {
+        let start = line.len();
+        line.push_str(&summary.verdict);
+        spans.push(Span::new(start, line.len()).weight(500.0).color(p.ink));
+        if !summary.detail.is_empty() {
+            let start = line.len();
+            line.push_str(&format!(" · {}", summary.detail));
+            spans.push(Span::new(start, line.len()).color(p.ink3));
+        }
     }
-    rich(summary, spans).selectable(true).font(sans(size, 400.0).lh(20.0)).color(p.ink2).wrap().w_full()
+    rich(line, spans).selectable(true).font(sans(size, 400.0).lh(20.0)).color(p.ink2).wrap().w_full()
 }
 
 fn specialists(s: &State, roles: &[Role], p: &Palette) -> El {

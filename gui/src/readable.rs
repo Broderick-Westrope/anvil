@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde_json::{Map, Value};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -178,7 +180,25 @@ pub fn role_of_handle(handle: &str) -> String {
 pub struct Report {
     pub handle: String,
     pub state: String,
-    pub outcome: Option<String>,
+    pub outcome: Option<Outcome>,
+}
+
+/// What a specialist's report concluded: its verdict, if it gave one, and the rest (finding
+/// counts or its first sentence).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Outcome {
+    pub verdict: String,
+    pub detail: String,
+}
+
+impl fmt::Display for Outcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.verdict.is_empty(), self.detail.is_empty()) {
+            (false, false) => write!(f, "{} · {}", self.verdict, self.detail),
+            (false, true) => f.write_str(&self.verdict),
+            (true, _) => f.write_str(&self.detail),
+        }
+    }
 }
 
 pub fn reports(notice: &str) -> Vec<Report> {
@@ -345,7 +365,7 @@ fn is_pass(verdict: &str) -> bool {
     !conditional && ["approve", "looks solid", "lgtm", "ready", "holds", "ship"].iter().any(|word| lower.starts_with(word))
 }
 
-pub fn outcome(result: &str) -> Option<String> {
+pub fn outcome(result: &str) -> Option<Outcome> {
     if is_receipt(result) {
         return None;
     }
@@ -361,16 +381,20 @@ pub fn outcome(result: &str) -> Option<String> {
             .collect();
         let tally = if shown.is_empty() { "no findings".to_string() } else { shown.join(", ") };
         return Some(match verdict {
-            Some(verdict) => format!("{verdict} · {tally}"),
-            None => capitalize(&tally),
+            Some(verdict) => Outcome { verdict, detail: tally },
+            None => Outcome { verdict: String::new(), detail: capitalize(&tally) },
         });
     }
-    if verdict.is_some() {
-        return verdict;
+    if let Some(verdict) = verdict {
+        return Some(Outcome { verdict, detail: String::new() });
     }
+    prose(&lines).map(|detail| Outcome { verdict: String::new(), detail })
+}
+
+fn prose(lines: &[&str]) -> Option<String> {
     let mut fenced = false;
     let mut short: Option<String> = None;
-    for line in &lines {
+    for line in lines {
         let trimmed = line.trim();
         if trimmed.starts_with("```") {
             fenced = !fenced;
@@ -397,6 +421,10 @@ mod tests {
 
     fn of(name: &str, input: Value) -> Label {
         label(name, input.as_object().unwrap())
+    }
+
+    fn said(report: &str) -> Option<String> {
+        outcome(report).map(|outcome| outcome.to_string())
     }
 
     #[test]
@@ -436,43 +464,45 @@ mod tests {
     #[test]
     fn a_review_reads_as_its_verdict_and_finding_counts() {
         let review = "# Code Review\n\n**Verdict: REQUEST CHANGES** — copy fidelity needs fixes.\n\n## Critical\n\n- `a.rs:29` — links open wrong\n\n## Important\n\nNone.\n\n## Suggestions\n\n1. rename x\n2. trim y\n\nsubagent_id: r1";
-        assert_eq!(outcome(review).as_deref(), Some("Request changes · 1 critical, 2 suggestions"));
+        assert_eq!(said(review).as_deref(), Some("Request changes · 1 critical, 2 suggestions"));
+        let parts = outcome(review).unwrap();
+        assert_eq!((parts.verdict.as_str(), parts.detail.as_str()), ("Request changes", "1 critical, 2 suggestions"));
         let clean = "# Code Review\n\nOutcome: **APPROVE**. I found no Critical or Important issues.\n\n## Critical\n\nNone.\n\n## Important\n\nNone.";
-        assert_eq!(outcome(clean).as_deref(), Some("Approve · no findings"));
+        assert_eq!(said(clean).as_deref(), Some("Approve · no findings"));
         let bare = "## Critical\n\n- one\n- two\n\n## Important\n\n- three";
-        assert_eq!(outcome(bare).as_deref(), Some("2 critical, 1 important"));
+        assert_eq!(said(bare).as_deref(), Some("2 critical, 1 important"));
     }
 
     #[test]
     fn a_critique_reads_as_its_closing_verdict_and_its_issues() {
         let critique = "## Summary\nThe approach is right. Refine it.\n\n## Critical Issues\n\n### 1. Reports read wrong\nbody\n\n### 2. Failures never fire\nbody\n\n## Concerns\n- **one:** x\n- **two:** y\n\n## Verdict\nCONCERNS FOUND: refine it. Fix the parsing.\n\nsubagent_id: devils-advocate-5e66";
-        assert_eq!(outcome(critique).as_deref(), Some("Concerns found · 2 critical, 2 concerns"));
+        assert_eq!(said(critique).as_deref(), Some("Concerns found · 2 critical, 2 concerns"));
         let bulleted =
             "## Critical Issues\n\n### 1. One\n- evidence a\n- evidence b\n\n### 2. Two\n- x\n\n## Minor\n\n- n1\n\n## Minor\n\n- n2";
-        assert_eq!(outcome(bulleted).as_deref(), Some("2 critical, 2 minor"), "issues count once however many bullets they hold");
+        assert_eq!(said(bulleted).as_deref(), Some("2 critical, 2 minor"), "issues count once however many bullets they hold");
         let solid = "## Summary\nIt holds.\n\n## Verdict\n\nLOOKS SOLID";
-        assert_eq!(outcome(solid).as_deref(), Some("Looks solid"));
+        assert_eq!(said(solid).as_deref(), Some("Looks solid"));
     }
 
     #[test]
     fn a_persona_opener_gives_way_to_the_first_real_sentence() {
         let sicko = "Yes... Ha ha ha... Yes!\n\n**Touched, uncommitted:** 25 files under `internal/`. I removed 217 comment lines.";
-        assert_eq!(outcome(sicko).as_deref(), Some("Touched, uncommitted: 25 files under `internal/`."));
-        assert_eq!(outcome("Ate them all.\n\nDeleted 40 comments in three files.").as_deref(), Some("Deleted 40 comments in three files."));
+        assert_eq!(said(sicko).as_deref(), Some("Touched, uncommitted: 25 files under `internal/`."));
+        assert_eq!(said("Ate them all.\n\nDeleted 40 comments in three files.").as_deref(), Some("Deleted 40 comments in three files."));
     }
 
     #[test]
     fn a_conditional_pass_keeps_its_issue_counts() {
         let critique =
             "## Critical Issues\n\n### 1. Divider sticks\n- a\n\n## Verdict\nReady with fixes: fix Issue 1 (the sticking divider) first.";
-        assert_eq!(outcome(critique).as_deref(), Some("Ready with fixes · 1 critical"));
+        assert_eq!(said(critique).as_deref(), Some("Ready with fixes · 1 critical"));
     }
 
     #[test]
     fn a_passing_review_shows_no_critical_or_important_counts() {
         let pass = "Outcome: **APPROVE**.\n\n## Critical\n\n- A create with P0 is unchanged.\n\n## Important\n\n- checked x\n\n## Suggestions\n\n- rename y";
-        assert_eq!(outcome(pass).as_deref(), Some("Approve · 1 suggestion"));
-        assert_eq!(outcome("## Verdict\nNot ready. Two gaps.").as_deref(), Some("Not ready"));
+        assert_eq!(said(pass).as_deref(), Some("Approve · 1 suggestion"));
+        assert_eq!(said("## Verdict\nNot ready. Two gaps.").as_deref(), Some("Not ready"));
     }
 
     #[test]
@@ -504,9 +534,9 @@ mod tests {
     #[test]
     fn other_reports_read_as_their_first_sentence_of_prose() {
         let critique = "## Summary\nThe premise and approach fit the request. I found no blocker.\n\nsubagent_id: d1";
-        assert_eq!(outcome(critique).as_deref(), Some("The premise and approach fit the request."));
+        assert_eq!(said(critique).as_deref(), Some("The premise and approach fit the request."));
         let bold = "**Recommendation: all links use the accent colour, mentions get a bolder weight.** I didn't edit code.";
-        assert_eq!(outcome(bold).as_deref(), Some("All links use the accent colour, mentions get a bolder weight"));
+        assert_eq!(said(bold).as_deref(), Some("All links use the accent colour, mentions get a bolder weight"));
         assert_eq!(outcome("Started subagent x in the background. Its result will arrive.\n\nsubagent_id: x"), None);
         assert_eq!(subagent_id("Done.\n\nsubagent_id: fixer-3\n").as_deref(), Some("fixer-3"));
     }
@@ -517,7 +547,7 @@ mod tests {
         let got = reports(notice);
         assert_eq!(got.len(), 2);
         assert_eq!(
-            (got[0].handle.as_str(), got[0].state.as_str(), got[0].outcome.as_deref()),
+            (got[0].handle.as_str(), got[0].state.as_str(), got[0].outcome.as_ref().map(ToString::to_string).as_deref()),
             ("fixer-3", "completed", Some("Wrote owners.yaml."))
         );
         assert_eq!((got[1].handle.as_str(), got[1].state.as_str()), ("rev-1", "failed"));
