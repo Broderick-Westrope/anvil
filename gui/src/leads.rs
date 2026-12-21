@@ -350,10 +350,58 @@ mod tests {
     }
 
     #[test]
+    fn a_role_lists_its_calls_when_pressed_and_the_trace_shows_all_on_asking() {
+        let mut rt = runtime("lead-gate");
+        assert!(!texts(&rt).iter().any(|t| t == "Request changes · 2 important, 1 suggestion"));
+        rt.click("spec-reviewer");
+        rt.frame(0.5);
+        let shown = texts(&rt);
+        for want in ["Review the owners map", "Request changes · 2 important, 1 suggestion", "Recheck the owners map"] {
+            assert!(shown.iter().any(|t| t == want), "missing {want}: {shown:?}");
+        }
+        rt.click("spec-reviewer");
+        rt.frame(0.5);
+        assert!(!texts(&rt).iter().any(|t| t == "Request changes · 2 important, 1 suggestion"), "pressing it again folds the list");
+        assert!(texts(&rt).iter().any(|t| t == "Show all 8"));
+
+        let more: Vec<serde_json::Value> = (0..3)
+            .map(|n| json!({"id": format!("x{n}"), "role": "assistant", "session_id": "lead-gate", "created_at": 1,
+                "parts": [{"type": "tool_call", "data": {"id": format!("xc{n}"), "name": "bash", "input": json!({"command": "true", "description": format!("Extra step {n}")}).to_string(), "finished": true}}]}))
+            .collect();
+        let news = more
+            .into_iter()
+            .map(|m| Update::Session { lead: "lead-gate".into(), news: SessionNews::Message(slim(&serde_json::from_value(m).unwrap())) });
+        feed(&mut rt, news.collect());
+        assert!(!texts(&rt).iter().any(|t| t == "Find **/CODEOWNERS"), "the oldest line is past the latest five");
+        assert!(texts(&rt).iter().any(|t| t == "Show all 11"));
+        rt.click("trace-all");
+        rt.frame(0.5);
+        assert!(texts(&rt).iter().any(|t| t == "Find **/CODEOWNERS"));
+        assert!(texts(&rt).iter().any(|t| t == "Show latest"));
+        let clipped: Vec<String> = rt
+            .overflow_warnings()
+            .into_iter()
+            .map(|w| format!("{w:?}"))
+            .filter(|w| w.contains("specialists") || w.contains("trace") || w.contains("step-"))
+            .collect();
+        assert!(clipped.is_empty(), "{clipped:?}");
+    }
+
+    #[test]
     fn a_steer_gets_a_receipt_that_turns_delivered_when_it_leaves_pending() {
         let mut rt = runtime("lead-gate");
         let shown = texts(&rt);
-        for want in ["Specialists", "explorer", "fixer", "Trace", "latest 5 of 5", "task Write owners.yaml from the map", "Steer"] {
+        for want in [
+            "Specialists",
+            "Explorer",
+            "Reviewer",
+            "×2",
+            "Latest: Approve · no findings",
+            "Fixer",
+            "Trace",
+            "Write owners.yaml from the map",
+            "Steer",
+        ] {
             assert!(shown.iter().any(|t| t == want), "missing {want}: {shown:?}");
         }
         typed(&mut rt, "a");
@@ -421,6 +469,7 @@ mod tests {
         assert!(texts(&rt).iter().any(|t| t == "Stopped. Nothing runs until you resume."));
         typed(&mut rt, "a");
         assert!(!rt.state.dock.steer.focused, "a stopped lead's steer box is shut");
+        assert!(rt.find("steerbox").is_none(), "a stopped lead has no steer box: the dock resumes it");
         typed(&mut rt, "r");
         hold_ends(&mut rt);
         assert_eq!(rt.state.actions.captured(), &[steer("lead-prune", "Resume")]);
@@ -477,7 +526,7 @@ mod tests {
             }],
         );
         assert_eq!(opened(&rt), (1, 0));
-        assert!(texts(&rt).iter().any(|t| t == "view plans/serve.md"));
+        assert!(texts(&rt).iter().any(|t| t == "Read plans/serve.md"));
 
         typed(&mut rt, "k");
         assert_eq!(opened(&rt), (1, 1), "moving away closes it at once");

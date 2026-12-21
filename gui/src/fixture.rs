@@ -268,27 +268,38 @@ pub fn attached_notes() -> std::path::PathBuf {
     path
 }
 
-/// A `message.list` result for `lead-gate`, in the wire shape: five tool calls, two of them task
-/// calls (an explorer that finished, a fixer still running).
 pub fn gate_messages() -> serde_json::Value {
     let at = |minutes: i64| NOW - minutes * MIN;
     let secs = |minutes: i64| at(minutes) / 1000;
     let call = |id: &str, name: &str, input: serde_json::Value, minutes: i64, finished: bool| json!({"type": "tool_call", "data": {"id": id, "name": name, "input": input.to_string(), "finished": finished, "started_at": at(minutes)}});
     let result = |id: &str, name: &str, content: &str| json!({"type": "tool_result", "data": {"tool_call_id": id, "name": name, "content": content}});
+    let failed = |id: &str, name: &str, content: &str| json!({"type": "tool_result", "data": {"tool_call_id": id, "name": name, "content": content, "metadata": json!({"exit_code": 1, "output": content}).to_string()}});
     let message = |id: &str, role: &str, minutes: i64, parts: Vec<serde_json::Value>| json!({"id": id, "role": role, "session_id": "lead-gate", "parts": parts, "created_at": secs(minutes), "updated_at": secs(minutes), "message_type": "normal"});
+    let review_one = "# Code Review\n\n**Verdict: REQUEST CHANGES** — two owners are guessed.\n\n## Critical\n\nNone.\n\n## Important\n\n- `owners.yaml:12` — tally's owner comes from the wiki\n- `owners.yaml:30` — ferry has two owners\n\n## Suggestions\n\n1. sort the file\n\nsubagent_id: reviewer-1";
+    let review_two = "# Code Review\n\nOutcome: **APPROVE**. Both owners now come from CODEOWNERS.\n\n## Critical\n\nNone.\n\n## Important\n\nNone.\n\nsubagent_id: reviewer-2";
+    let worktree = "/Users/brodie/Library/Application Support/wtp/worktrees/tally/feat/gate-owners";
     json!({"seq": "e1.40", "messages": [
-        message("m1", "assistant", 26, vec![call("call-glob", "glob", json!({"pattern": "**/CODEOWNERS"}), 26, true)]),
-        message("m2", "tool", 26, vec![result("call-glob", "glob", "tally/CODEOWNERS")]),
-        message("m3", "assistant", 24, vec![
+        message("m1", "assistant", 40, vec![call("call-glob", "glob", json!({"pattern": "**/CODEOWNERS"}), 40, true)]),
+        message("m2", "tool", 40, vec![result("call-glob", "glob", "tally/CODEOWNERS")]),
+        message("m3", "assistant", 38, vec![
             json!({"type": "text", "data": {"text": "Mapping the gates first."}}),
-            call("call-exp", "task", json!({"subagent_type": "explorer", "description": "Find every gate config and its owner", "prompt": "List each gate config and who owns it."}), 24, true),
+            call("call-exp", "task", json!({"subagent_type": "explorer", "description": "Find every gate config and its owner", "prompt": "List each gate config and who owns it."}), 38, true),
         ]),
-        message("m4", "tool", 19, vec![result("call-exp", "task", "Found 14 gates across 3 repos; 2 have no owner.")]),
-        message("m5", "assistant", 15, vec![call("call-view", "view", json!({"file_path": "gates/registry.go"}), 15, true)]),
-        message("m6", "tool", 15, vec![result("call-view", "view", "package gates")]),
-        message("m7", "assistant", 12, vec![call("call-test", "bash", json!({"command": "go test ./gates/... -run TestOwners", "description": "Run the owner tests"}), 12, true)]),
-        message("m8", "tool", 11, vec![result("call-test", "bash", "ok")]),
-        message("m9", "assistant", 9, vec![call("call-fix", "task", json!({"subagent_type": "fixer", "description": "Write owners.yaml from the map", "prompt": "Write owners.yaml."}), 9, false)]),
+        message("m4", "tool", 33, vec![result("call-exp", "task", "Found 14 gates across 3 repos; 2 have no owner.\n\nsubagent_id: explorer-1")]),
+        message("m5", "assistant", 32, vec![
+            call("call-view", "view", json!({"file_path": format!("{worktree}/gates/registry.go")}), 32, true),
+            call("call-view2", "view", json!({"file_path": format!("{worktree}/gates/owners.go")}), 32, true),
+        ]),
+        message("m6", "tool", 32, vec![result("call-view", "view", "package gates"), result("call-view2", "view", "package gates")]),
+        message("m7", "assistant", 30, vec![call("call-test", "bash", json!({"command": format!("cd \"{worktree}\" && go test ./gates/... -run TestOwners -count=1 2>&1 | tail -40"), "description": "Run the owner tests"}), 30, true)]),
+        message("m8", "tool", 29, vec![failed("call-test", "bash", "FAIL gates/owners_test.go:41")]),
+        message("m9", "assistant", 27, vec![call("call-rev1", "task", json!({"subagent_type": "reviewer", "description": "Review the owners map", "prompt": "Review."}), 27, true)]),
+        message("m10", "tool", 22, vec![result("call-rev1", "task", review_one)]),
+        message("m11", "assistant", 20, vec![call("call-test2", "bash", json!({"command": format!("cd \"{worktree}\" && go test ./gates/... -count=1"), "description": "Run the gate tests"}), 20, true)]),
+        message("m12", "tool", 19, vec![result("call-test2", "bash", "ok")]),
+        message("m13", "assistant", 18, vec![call("call-rev2", "task", json!({"resume": "reviewer-1", "description": "Recheck the owners map", "prompt": "Recheck."}), 18, true)]),
+        message("m14", "tool", 14, vec![result("call-rev2", "task", review_two)]),
+        message("m15", "assistant", 9, vec![call("call-fix", "task", json!({"subagent_type": "fixer", "description": "Write owners.yaml from the map", "prompt": "Write owners.yaml."}), 9, false)]),
     ]})
 }
 

@@ -152,6 +152,26 @@ pub struct Lead {
 #[serde(default)]
 pub struct LeadActivity {
     pub tool: String,
+    pub description: String,
+}
+
+impl LeadActivity {
+    pub fn words(&self) -> String {
+        if !self.description.is_empty() {
+            return self.description.clone();
+        }
+        let doing = match self.tool.as_str() {
+            "view" | "read" | "ls" => "Reading",
+            "edit" | "multiedit" | "write" => "Editing",
+            "grep" | "glob" | "sourcegraph" => "Searching",
+            "bash" => "Running a command",
+            "task" | "agent" => "Running a specialist",
+            "fetch" | "web_fetch" | "agentic_fetch" | "download" | "web_search" => "Reading the web",
+            "" => "",
+            _ => "Working",
+        };
+        doing.to_string()
+    }
 }
 
 /// What a lead changed in one worktree.
@@ -424,6 +444,7 @@ pub struct ToolResult {
     pub tool_call_id: String,
     pub name: String,
     pub content: String,
+    pub metadata: String,
     pub is_error: bool,
     pub finished_at: i64,
 }

@@ -9,35 +9,46 @@ use std::collections::{BTreeMap, VecDeque};
 use serde_json::Value;
 
 use crate::api::{Message, Part, SubagentCall, ToolCall};
+use crate::readable::{self, Label, clip};
 use crate::wire::StreamMsg;
 
-/// How many tool calls the trace shows.
-pub const TRACE_LEN: usize = 8;
+pub const TRACE_LEN: usize = 5;
+pub const DETAIL_LINES: usize = 8;
+pub const DETAIL_CHARS: usize = 600;
 /// How many tool calls a transcript keeps.
 pub const MAX_CALLS: usize = 200;
 /// How long a queued steer may go without a copy of its call listing it before it counts as
 /// delivered, ms: the server republishes `pending_steers` only on a one-second poll.
 pub const UNSEEN_STEER: i64 = 3_000;
 
-/// A tool call, as much of it as the sheet shows. `task` is a task call's specialist.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SlimCall {
     pub id: String,
     pub name: String,
-    pub summary: String,
+    pub label: Label,
     pub at: i64,
     pub finished: bool,
     pub task: Option<String>,
+    pub resume: String,
     pub description: String,
 }
 
-/// A message, as much of it as the sheet shows: its tool calls, and the first line of any task
-/// call's result it carries.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SlimResult {
+    pub id: String,
+    pub error: bool,
+    pub exit_code: Option<i64>,
+    pub outcome: Option<String>,
+    pub subagent_id: Option<String>,
+    pub receipt: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SlimMessage {
     pub id: String,
     pub calls: Vec<SlimCall>,
-    pub results: Vec<(String, String)>,
+    pub results: Vec<SlimResult>,
+    pub reports: Vec<readable::Report>,
 }
 
 fn input(call: &ToolCall) -> serde_json::Map<String, Value> {
@@ -48,60 +59,41 @@ fn field(input: &serde_json::Map<String, Value>, names: &[&str]) -> String {
     names.iter().find_map(|name| input.get(*name).and_then(Value::as_str)).unwrap_or_default().to_string()
 }
 
-fn first_line(text: &str) -> String {
-    text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().to_string()
-}
-
-fn clip(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let cut: String = text.chars().take(max.saturating_sub(1)).collect();
-    format!("{}…", cut.trim_end())
-}
-
 fn is_task(name: &str) -> bool {
     name == "task" || name == "agent"
 }
 
-/// What a tool call did, in a few words: the bash command, the file it touched, the pattern.
-fn summary(call: &ToolCall, input: &serde_json::Map<String, Value>) -> String {
-    let detail = match call.name.as_str() {
-        "bash" => field(input, &["command"]),
-        "view" | "read" | "edit" | "multiedit" | "write" => field(input, &["file_path", "path"]),
-        "grep" | "glob" => field(input, &["pattern"]),
-        "fetch" | "agentic_fetch" | "download" => field(input, &["url"]),
-        "task" | "agent" => field(input, &["description", "prompt"]),
-        _ => input.values().find_map(Value::as_str).unwrap_or_default().to_string(),
-    };
-    let detail = first_line(&detail);
-    if detail.is_empty() { call.name.clone() } else { clip(&format!("{} {detail}", call.name), 96) }
-}
-
 /// Decodes a message into its slim shape; runs on a worker thread.
 pub fn slim(message: &Message) -> SlimMessage {
-    let mut out = SlimMessage { id: message.id.clone(), calls: Vec::new(), results: Vec::new() };
+    let mut out = SlimMessage { id: message.id.clone(), calls: Vec::new(), results: Vec::new(), reports: Vec::new() };
     for part in &message.parts {
         match part {
             Part::ToolCall(call) => {
                 let input = input(call);
-                let task = is_task(&call.name).then(|| {
-                    let name = field(&input, &["subagent_type", "handle", "description"]);
-                    if name.is_empty() { "task".to_string() } else { name }
-                });
+                let task = is_task(&call.name).then(|| field(&input, &["subagent_type", "handle"]));
                 out.calls.push(SlimCall {
                     id: call.id.clone(),
                     name: call.name.clone(),
-                    summary: summary(call, &input),
+                    label: readable::label(&call.name, &input),
                     at: if call.started_at > 0 { call.started_at } else { message.created_at * 1000 },
                     finished: call.finished,
                     task,
-                    description: clip(&first_line(&field(&input, &["description", "prompt"])), 90),
+                    resume: field(&input, &["resume"]),
+                    description: clip(field(&input, &["description"]).lines().next().unwrap_or_default().trim(), 90),
                 });
             }
-            Part::ToolResult(result) if is_task(&result.name) => {
-                out.results.push((result.tool_call_id.clone(), clip(&first_line(&result.content), 90)));
+            Part::ToolResult(result) => {
+                let task = is_task(&result.name);
+                out.results.push(SlimResult {
+                    id: result.tool_call_id.clone(),
+                    error: result.is_error,
+                    exit_code: (result.name == "bash").then(|| readable::exit_code(&result.metadata)).flatten(),
+                    outcome: task.then(|| readable::outcome(&result.content)).flatten(),
+                    subagent_id: task.then(|| readable::subagent_id(&result.content)).flatten(),
+                    receipt: task && readable::is_receipt(&result.content),
+                });
             }
+            Part::Text(text) if message.message_type == "job_event" => out.reports.extend(readable::reports(text)),
             _ => {}
         }
     }
@@ -153,24 +145,126 @@ pub enum SpecState {
     Done,
     Running,
     Idle,
+    Failed,
 }
 
-/// One task call the lead made, as a pill and a Details line.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Specialist {
-    pub name: String,
+pub struct SpecCall {
+    pub at: i64,
+    pub description: String,
     pub state: SpecState,
-    /// Its latest step, as the mock's Details reads: `Running: …`, `Finished: …`, `Idle · …`.
-    pub step: String,
+    pub outcome: Option<String>,
 }
 
-/// One trace line: when the tool call started, who made it (`lead`, or the specialist a task
-/// call ran) and the tool with a short summary of its input.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Role {
+    pub kind: String,
+    pub calls: Vec<SpecCall>,
+}
+
+impl Role {
+    pub fn name(&self) -> String {
+        readable::role_name(&self.kind)
+    }
+
+    pub fn running(&self) -> usize {
+        self.calls.iter().filter(|call| call.state == SpecState::Running).count()
+    }
+
+    pub fn state(&self) -> SpecState {
+        if self.running() > 0 {
+            return SpecState::Running;
+        }
+        self.calls.last().map_or(SpecState::Idle, |call| call.state)
+    }
+
+    pub fn summary(&self) -> String {
+        if let Some(call) = self.calls.iter().rev().find(|call| call.state == SpecState::Running) {
+            return if call.description.is_empty() { "Running".to_string() } else { format!("Running: {}", call.description) };
+        }
+        let Some(call) = self.calls.last() else { return String::new() };
+        match self.calls.iter().rev().find_map(|call| call.outcome.as_ref()) {
+            Some(earlier) if call.state == SpecState::Idle => format!("Last report: {earlier}"),
+            _ if self.calls.len() > 1 => format!("Latest: {}", call.summary()),
+            _ => call.summary(),
+        }
+    }
+}
+
+impl SpecCall {
+    pub fn summary(&self) -> String {
+        match (self.state, &self.outcome) {
+            (SpecState::Running, _) => "Running".to_string(),
+            (SpecState::Done, Some(outcome)) => outcome.clone(),
+            (SpecState::Done, None) => "Finished".to_string(),
+            (SpecState::Failed, Some(outcome)) if outcome.starts_with("Failed") => outcome.clone(),
+            (SpecState::Failed, Some(outcome)) => format!("Failed: {outcome}"),
+            (SpecState::Failed, None) => "Failed".to_string(),
+            (SpecState::Idle, _) => "Stopped before it reported".to_string(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     pub at: i64,
     pub source: String,
-    pub text: String,
+    pub tool: String,
+    pub verb: String,
+    pub objects: Vec<String>,
+    pub details: Vec<String>,
+    pub failed: bool,
+}
+
+impl Step {
+    pub fn count(&self) -> usize {
+        self.objects.len()
+    }
+
+    pub fn repeats(&self) -> bool {
+        self.objects.windows(2).all(|pair| pair[0] == pair[1])
+    }
+
+    pub fn text(&self) -> String {
+        let object = if self.repeats() {
+            self.objects.first().cloned().unwrap_or_default()
+        } else {
+            let mut seen: Vec<&str> = Vec::new();
+            for object in &self.objects {
+                if !seen.contains(&object.as_str()) {
+                    seen.push(object);
+                }
+            }
+            match seen.as_slice() {
+                [only] => only.to_string(),
+                [first, second] => format!("{first} and {second}"),
+                [first, second, third] => format!("{first}, {second} and {third}"),
+                [first, second, rest @ ..] => format!("{first}, {second} and {} more", rest.len()),
+                [] => String::new(),
+            }
+        };
+        if object.is_empty() { self.verb.clone() } else { format!("{} {object}", self.verb) }
+    }
+
+    pub fn detail(&self) -> String {
+        let mut lines: Vec<&str> = Vec::new();
+        for detail in &self.details {
+            if !detail.is_empty() && lines.last() != Some(&detail.as_str()) {
+                lines.extend(detail.lines());
+            }
+        }
+        let cut = lines.len() > DETAIL_LINES;
+        let text = lines.into_iter().take(DETAIL_LINES).collect::<Vec<_>>().join("\n");
+        let clipped = clip(&text, DETAIL_CHARS);
+        if cut && !clipped.ends_with('…') { format!("{clipped}\n…") } else { clipped }
+    }
+
+    fn absorbs(&self, next: &Step) -> bool {
+        if self.source != next.source || self.failed || next.failed || self.tool != next.tool {
+            return false;
+        }
+        readable::is_lookup(&self.tool) || (self.verb == next.verb && self.repeats() && self.objects.first() == next.objects.first())
+    }
 }
 
 /// What applying news changed: whether the sheet shows something new, the lead's own call when
@@ -188,14 +282,15 @@ pub struct Transcript {
     pub chief: String,
     order: VecDeque<String>,
     messages: BTreeMap<String, Vec<SlimCall>>,
-    results: BTreeMap<String, String>,
+    results: BTreeMap<String, SlimResult>,
+    old_tasks: Vec<SlimCall>,
+    reports: BTreeMap<String, readable::Report>,
     /// The lead's task calls, by call ID.
     calls: BTreeMap<String, SubagentCall>,
     /// The lead's own call, as its chief's scope carries it.
     pub lead_call: Option<SubagentCall>,
-    pub specialists: Vec<Specialist>,
-    /// The last [`TRACE_LEN`] tool calls, oldest first, and how many are held in all.
-    pub trace: Vec<Step>,
+    pub specialists: Vec<Role>,
+    pub steps: Vec<Step>,
     pub total: usize,
 }
 
@@ -224,9 +319,13 @@ impl Transcript {
 
     fn put(&mut self, message: SlimMessage, append: bool) -> bool {
         let mut changed = false;
-        for (id, line) in message.results {
-            changed |= self.results.get(&id) != Some(&line);
-            self.results.insert(id, line);
+        for result in message.results {
+            changed |= self.results.get(&result.id) != Some(&result);
+            self.results.insert(result.id.clone(), result);
+        }
+        for report in message.reports {
+            changed |= self.reports.get(&report.handle) != Some(&report);
+            self.reports.insert(report.handle.clone(), report);
         }
         if message.calls.is_empty() {
             return changed;
@@ -243,10 +342,16 @@ impl Transcript {
         let mut held: usize = self.messages.values().map(Vec::len).sum();
         while held > MAX_CALLS {
             let Some(id) = self.order.pop_front() else { break };
-            held -= self.messages.remove(&id).map_or(0, |calls| calls.len());
+            let calls = self.messages.remove(&id).unwrap_or_default();
+            held -= calls.len();
+            for call in calls.into_iter().filter(|call| call.task.is_some()) {
+                if !self.old_tasks.iter().any(|old| old.id == call.id) {
+                    self.old_tasks.push(call);
+                }
+            }
         }
-        let tasks: Vec<String> = self.messages.values().flatten().filter(|c| c.task.is_some()).map(|c| c.id.clone()).collect();
-        self.results.retain(|id, _| tasks.contains(id));
+        let held: std::collections::BTreeSet<&String> = self.messages.values().flatten().chain(&self.old_tasks).map(|c| &c.id).collect();
+        self.results.retain(|id, _| held.contains(id));
         let messages = &self.messages;
         self.order.retain(|id| messages.contains_key(id));
     }
@@ -298,27 +403,70 @@ impl Transcript {
 
     /// Works out the specialists and trace again.
     fn refresh(&mut self) {
-        let specialists = self
-            .all_calls()
-            .filter_map(|call| {
-                let name = call.task.clone()?;
-                let running = self.calls.get(&call.id).is_some_and(|c| c.state == "running");
-                let (state, step) = match self.results.get(&call.id) {
-                    Some(result) => (SpecState::Done, format!("Finished: {result}")),
-                    None if running || !call.finished => (SpecState::Running, format!("Running: {}", call.description)),
-                    None => (SpecState::Idle, format!("Idle · {}", call.description)),
+        let mut specialists: Vec<Role> = Vec::new();
+        let mut roles_by_id: BTreeMap<String, String> = BTreeMap::new();
+        let mut steps: Vec<Step> = Vec::new();
+        let mut total = 0;
+        let held = self.all_calls().map(|call| (call, true));
+        for (call, in_window) in self.old_tasks.iter().map(|call| (call, false)).chain(held) {
+            total += usize::from(in_window);
+            let result = self.results.get(&call.id);
+            let role = call.task.as_ref().map(|kind| {
+                let kind = if kind.is_empty() {
+                    roles_by_id.get(&call.resume).cloned().unwrap_or_else(|| readable::role_of_handle(&call.resume))
+                } else {
+                    kind.clone()
                 };
-                Some(Specialist { name, state, step })
-            })
-            .collect();
-        let calls: Vec<&SlimCall> = self.all_calls().collect();
-        let total = calls.len();
-        let trace = calls[total.saturating_sub(TRACE_LEN)..]
-            .iter()
-            .map(|call| Step { at: call.at, source: call.task.clone().unwrap_or_else(|| "lead".to_string()), text: call.summary.clone() })
-            .collect();
+                if let Some(id) = result.and_then(|r| r.subagent_id.clone()) {
+                    roles_by_id.insert(id, kind.clone());
+                }
+                kind
+            });
+            if let Some(kind) = &role {
+                let running = self.calls.get(&call.id).is_some_and(|c| c.state == "running");
+                let report = result.filter(|r| r.receipt).and_then(|r| r.subagent_id.as_ref()).and_then(|id| self.reports.get(id));
+                let state = match (result, report) {
+                    (_, Some(report)) => match report.state.as_str() {
+                        "completed" => SpecState::Done,
+                        "failed" => SpecState::Failed,
+                        _ => SpecState::Idle,
+                    },
+                    (Some(r), _) if r.error => SpecState::Failed,
+                    (Some(r), _) if r.receipt && running => SpecState::Running,
+                    (Some(_), _) => SpecState::Done,
+                    (None, _) if running || !call.finished => SpecState::Running,
+                    (None, _) => SpecState::Idle,
+                };
+                let outcome = report.map_or_else(|| result.and_then(|r| r.outcome.clone()), |report| report.outcome.clone());
+                let spec = SpecCall { at: call.at, description: call.description.clone(), state, outcome };
+                match specialists.iter_mut().find(|r| &r.kind == kind) {
+                    Some(group) => group.calls.push(spec),
+                    None => specialists.push(Role { kind: kind.clone(), calls: vec![spec] }),
+                }
+            }
+            if !in_window {
+                continue;
+            }
+            let step = Step {
+                at: call.at,
+                source: role.as_deref().map_or_else(|| "lead".to_string(), readable::role_name),
+                tool: call.name.clone(),
+                verb: call.label.verb.clone(),
+                objects: vec![call.label.object.clone()],
+                details: vec![call.label.detail.clone()],
+                failed: result
+                    .is_some_and(|r| r.error || r.exit_code.is_some_and(|code| readable::command_failed(&call.label.detail, code))),
+            };
+            match steps.last_mut() {
+                Some(last) if last.absorbs(&step) => {
+                    last.objects.extend(step.objects);
+                    last.details.extend(step.details);
+                }
+                _ => steps.push(step),
+            }
+        }
         self.specialists = specialists;
-        self.trace = trace;
+        self.steps = steps;
         self.total = total;
     }
 }
@@ -410,7 +558,7 @@ mod tests {
         assert_eq!(message.parts[0], Part::Text("hi".into()));
         assert_eq!(message.parts[1], Part::Other);
         let slim = slim(&message);
-        assert_eq!((slim.calls[0].summary.as_str(), slim.calls[0].at), ("bash ls -la", 5000));
+        assert_eq!((slim.calls[0].label.verb.as_str(), slim.calls[0].label.object.as_str(), slim.calls[0].at), ("Run", "ls", 5000));
     }
 
     #[test]
@@ -428,39 +576,129 @@ mod tests {
     }
 
     #[test]
-    fn specialists_come_from_task_calls_with_their_state() {
+    fn specialists_group_by_role_with_what_each_concluded() {
         let mut t = sample();
-        let shape: Vec<(String, SpecState)> = t.specialists.iter().map(|s| (s.name.clone(), s.state)).collect();
-        assert_eq!(shape, [("explorer".to_string(), SpecState::Done), ("fixer".to_string(), SpecState::Running)]);
-        assert!(t.specialists[0].step.starts_with("Finished: Found 14 gates"));
+        let shape: Vec<(String, usize, SpecState)> = t.specialists.iter().map(|r| (r.name(), r.calls.len(), r.state())).collect();
+        assert_eq!(
+            shape,
+            [
+                ("Explorer".to_string(), 1, SpecState::Done),
+                ("Reviewer".to_string(), 2, SpecState::Done),
+                ("Fixer".to_string(), 1, SpecState::Running)
+            ]
+        );
+        assert_eq!(t.specialists[0].summary(), "Found 14 gates across 3 repos; 2 have no owner.");
+        assert_eq!(t.specialists[1].calls[0].summary(), "Request changes · 2 important, 1 suggestion");
+        assert_eq!(t.specialists[1].summary(), "Latest: Approve · no findings", "a resumed call keeps its role and the latest wins");
+        assert_eq!(t.specialists[2].summary(), "Running: Write owners.yaml from the map");
 
         let mut snapshots = 1;
         let ended = json!({"call_id": "call-fix", "session_id": "sub-fix", "parent_id": "lead-gate", "state": "finished", "updated_at": 9});
         let applied = t.apply(news("lead-gate", event("subagent_call.changed", ended), &mut snapshots).unwrap());
         assert!(applied.visible);
         let finished = json!({"id": "m-fix-done", "role": "tool", "session_id": "lead-gate",
-            "parts": [{"type": "tool_result", "data": {"tool_call_id": "call-fix", "name": "task", "content": "Wrote owners.yaml\nmore"}}]});
+            "parts": [{"type": "tool_result", "data": {"tool_call_id": "call-fix", "name": "task", "content": "Wrote owners.yaml. Tests pass.\nmore"}}]});
         let applied = t.apply(news("lead-gate", event("message.created", finished), &mut snapshots).unwrap());
         assert!(applied.visible);
-        assert_eq!(t.specialists[1].state, SpecState::Done);
-        assert_eq!(t.specialists[1].step, "Finished: Wrote owners.yaml");
-        assert_eq!(t.total, 5, "a result adds no trace line");
+        assert_eq!(t.specialists[2].state(), SpecState::Done);
+        assert_eq!(t.specialists[2].summary(), "Wrote owners.yaml.");
     }
 
     #[test]
-    fn the_trace_is_the_last_tool_calls_with_their_source() {
+    fn a_background_start_runs_until_its_call_ends() {
+        let mut t = Transcript::new("l", "c");
+        let call = SlimCall {
+            id: "t1".into(),
+            name: "task".into(),
+            label: Label::default(),
+            at: 1,
+            finished: true,
+            task: Some("reviewer".into()),
+            resume: String::new(),
+            description: "Review".into(),
+        };
+        let receipt = SlimResult { id: "t1".into(), receipt: true, subagent_id: Some("rev-1".into()), ..SlimResult::default() };
+        t.apply(SessionNews::Message(SlimMessage { id: "m".into(), calls: vec![call], results: vec![receipt], reports: vec![] }));
+        let state = |state: &str| {
+            SessionNews::Call(SubagentCall { call_id: "t1".into(), parent_id: "l".into(), state: state.into(), ..SubagentCall::default() })
+        };
+        t.apply(state("running"));
+        assert_eq!(t.specialists[0].state(), SpecState::Running);
+        t.apply(state("finished"));
+        assert_eq!(t.specialists[0].summary(), "Finished");
+
+        let notice = json!({"id": "n1", "role": "user", "session_id": "l", "message_type": "job_event",
+            "parts": [{"type": "text", "data": {"text": "Background subagent results:\n- Subagent rev-1 (reviewer, \"Review\") completed:\n  ## Critical\n\n  - one\n"}}]});
+        let mut snapshots = 1;
+        let applied = t.apply(news("l", event("message.created", notice), &mut snapshots).unwrap());
+        assert!(applied.visible);
+        assert_eq!(t.specialists[0].summary(), "1 critical", "the notice's report is the call's outcome");
+    }
+
+    #[test]
+    fn a_role_whose_latest_call_stopped_keeps_the_last_outcome() {
+        let call = |state: SpecState, outcome: Option<&str>| SpecCall {
+            at: 0,
+            description: String::new(),
+            state,
+            outcome: outcome.map(str::to_string),
+        };
+        let role = Role {
+            kind: "reviewer".into(),
+            calls: vec![call(SpecState::Done, Some("Approve · no findings")), call(SpecState::Idle, None)],
+        };
+        assert_eq!((role.state(), role.summary().as_str()), (SpecState::Idle, "Last report: Approve · no findings"));
+    }
+
+    #[test]
+    fn the_trace_reads_as_steps_with_lookups_folded_and_failures_marked() {
         let t = sample();
-        assert_eq!(t.total, 5);
-        let shape: Vec<(&str, &str)> = t.trace.iter().map(|s| (s.source.as_str(), s.text.as_str())).collect();
+        assert_eq!(t.total, 9);
+        let shape: Vec<(&str, String, bool)> = t.steps.iter().map(|s| (s.source.as_str(), s.text(), s.failed)).collect();
         assert_eq!(
             shape,
             [
-                ("lead", "glob **/CODEOWNERS"),
-                ("explorer", "task Find every gate config and its owner"),
-                ("lead", "view gates/registry.go"),
-                ("lead", "bash go test ./gates/... -run TestOwners"),
-                ("fixer", "task Write owners.yaml from the map"),
+                ("lead", "Find **/CODEOWNERS".to_string(), false),
+                ("Explorer", "Find every gate config and its owner".to_string(), false),
+                ("lead", "Read gates/registry.go and gates/owners.go".to_string(), false),
+                ("lead", "Run the owner tests".to_string(), true),
+                ("Reviewer", "Review the owners map".to_string(), false),
+                ("lead", "Run the gate tests".to_string(), false),
+                ("Reviewer", "Recheck the owners map".to_string(), false),
+                ("Fixer", "Write owners.yaml from the map".to_string(), false),
             ]
+        );
+        assert!(
+            t.steps[3]
+                .detail()
+                .starts_with("cd \"/Users/brodie/Library/Application Support/wtp/worktrees/tally/feat/gate-owners\" && go test")
+        );
+        assert_eq!(t.steps[2].detail().lines().count(), 2, "each folded read keeps its full path");
+        let long = Step { details: vec!["x\n".repeat(30)], ..t.steps[0].clone() };
+        assert_eq!(long.detail().lines().count(), DETAIL_LINES + 1, "a long input is cut with an ellipsis line");
+    }
+
+    #[test]
+    fn repeats_of_a_step_fold_into_one_line_with_a_count() {
+        let mut t = Transcript::new("l", "c");
+        for n in 0..3 {
+            let call = SlimCall {
+                id: format!("c{n}"),
+                name: "bash".into(),
+                label: Label { verb: "Wait for CI".into(), object: String::new(), detail: "gh pr checks 7".into() },
+                at: n,
+                finished: true,
+                task: None,
+                resume: String::new(),
+                description: "Wait for CI".into(),
+            };
+            t.apply(SessionNews::Message(SlimMessage { id: format!("m{n}"), calls: vec![call], results: vec![], reports: vec![] }));
+        }
+        assert_eq!(t.steps.len(), 1);
+        assert!(t.steps[0].repeats());
+        assert_eq!(
+            (t.steps[0].text(), t.steps[0].count(), t.steps[0].detail()),
+            ("Wait for CI".to_string(), 3, "gh pr checks 7".to_string())
         );
     }
 
@@ -470,18 +708,37 @@ mod tests {
         let call = |n: usize| SlimCall {
             id: format!("c{n}"),
             name: "bash".into(),
-            summary: format!("bash step {n}"),
+            label: Label { verb: format!("Step {n}"), ..Label::default() },
             at: n as i64,
             finished: true,
             task: None,
+            resume: String::new(),
             description: String::new(),
         };
         for n in 0..(MAX_CALLS + 50) {
-            t.apply(SessionNews::Message(SlimMessage { id: format!("m{n}"), calls: vec![call(n)], results: vec![] }));
+            t.apply(SessionNews::Message(SlimMessage { id: format!("m{n}"), calls: vec![call(n)], results: vec![], reports: vec![] }));
         }
         assert_eq!(t.total, MAX_CALLS);
-        assert_eq!(t.trace.last().unwrap().text, format!("bash step {}", MAX_CALLS + 49));
-        assert_eq!(t.trace.len(), TRACE_LEN);
+        assert_eq!(t.steps.last().unwrap().text(), format!("Step {}", MAX_CALLS + 49));
+        let mut t = Transcript::new("l", "c");
+        let task = SlimCall { task: Some("reviewer".into()), ..call(0) };
+        t.apply(SessionNews::Message(SlimMessage { id: "first".into(), calls: vec![task], results: vec![], reports: vec![] }));
+        for n in 1..(MAX_CALLS + 5) {
+            t.apply(SessionNews::Message(SlimMessage { id: format!("m{n}"), calls: vec![call(n)], results: vec![], reports: vec![] }));
+        }
+        assert_eq!(t.total, MAX_CALLS);
+        assert_eq!(t.specialists.len(), 1, "a task call past the window still counts");
+        let relisted: Vec<SlimMessage> = std::iter::once(SlimMessage {
+            id: "first".into(),
+            calls: vec![SlimCall { task: Some("reviewer".into()), ..call(0) }],
+            results: vec![],
+            reports: vec![],
+        })
+        .chain((1..(MAX_CALLS + 5)).map(|n| SlimMessage { id: format!("m{n}"), calls: vec![call(n)], results: vec![], reports: vec![] }))
+        .collect();
+        t.set_messages(relisted);
+        assert_eq!(t.specialists[0].calls.len(), 1, "reading the messages again doesn't count it twice");
+        assert_eq!(t.steps.len(), MAX_CALLS);
     }
 
     fn call(at: i64, state: &str, pending: &[&str]) -> SubagentCall {

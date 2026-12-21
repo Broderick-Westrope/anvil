@@ -2,7 +2,9 @@ package workspace
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
@@ -53,7 +55,8 @@ type ChiefLead struct {
 	// StateSince is when the lead entered Display, in Unix milliseconds.
 	StateSince int64
 	// CurrentTool is the tool a working lead is on, read from its leaf.
-	CurrentTool string
+	CurrentTool            string
+	CurrentToolDescription string
 	// RunsElsewhere is whether another live process runs its call.
 	RunsElsewhere bool
 }
@@ -112,7 +115,7 @@ func (w *AppWorkspace) withState(ctx context.Context, leads []session.ChiefLead)
 			RunsElsewhere: !runningHere && l.RunningElsewhere(c.CallOwnedElsewhere),
 		}
 		if state == session.LeadWorking {
-			row.CurrentTool = w.currentTool(ctx, l.LeafMessageID)
+			row.CurrentTool, row.CurrentToolDescription = w.currentTool(ctx, l.LeafMessageID)
 		}
 		rows = append(rows, row)
 	}
@@ -129,20 +132,27 @@ func (w *AppWorkspace) AgentCallRunning(call session.SubagentCall) bool {
 
 // currentTool is the tool a running session with leaf is on: the last tool
 // call of its leaf, while that's an assistant message, since tool results
-// arrive as the next message. It's "" when none can be read.
-func (w *AppWorkspace) currentTool(ctx context.Context, leaf string) string {
+// arrive as the next message.
+func (w *AppWorkspace) currentTool(ctx context.Context, leaf string) (name, description string) {
 	if leaf == "" || w.app.Messages == nil {
-		return ""
+		return "", ""
 	}
 	msg, err := w.app.Messages.Get(ctx, leaf)
 	if err != nil || msg.Role != message.Assistant {
-		return ""
+		return "", ""
 	}
 	calls := msg.ToolCalls()
 	if len(calls) == 0 {
-		return ""
+		return "", ""
 	}
-	return calls[len(calls)-1].Name
+	call := calls[len(calls)-1]
+	var input struct {
+		Description string `json:"description"`
+	}
+	if json.Unmarshal([]byte(call.Input), &input) != nil {
+		return call.Name, ""
+	}
+	return call.Name, strings.TrimSpace(input.Description)
 }
 
 // MarkLeadViewed records that the user viewed the lead in sessionID now.

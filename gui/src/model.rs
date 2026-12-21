@@ -643,7 +643,7 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
             }
             "working" => {
                 let mut item = row(Kind::Working, lead.created_at);
-                item.status = lead.current_activity.as_ref().map(|a| a.tool.clone()).unwrap_or_default();
+                item.status = lead.current_activity.as_ref().map(crate::api::LeadActivity::words).unwrap_or_default();
                 working.push(item);
             }
             "waiting" => {
@@ -1112,11 +1112,12 @@ mod tests {
         assert_eq!(groups, vec![Group { kind: GroupKind::NeedsYou, items: Vec::new() }]);
 
         let lead = |id: &str, state: &str, created: i64| {
+            let activity = if id == "late" { json!({"tool": "bash", "description": "Build GUI binary"}) } else { json!({"tool": "bash"}) };
             event(
                 "lead.changed",
                 &format!("lead:{id}"),
                 json!({"session_id": id, "handle": id, "display_state": state, "created_at": created, "state_since": 900,
-                    "current_activity": {"tool": "bash"}}),
+                    "current_activity": activity}),
             )
         };
         model.apply_event("chief", lead("late", "working", 300));
@@ -1142,10 +1143,10 @@ mod tests {
         assert_eq!(
             working,
             [
-                ("@early".into(), Kind::Working, 100, "bash".into()),
+                ("@early".into(), Kind::Working, 100, "Running a command".into()),
                 ("@resting".into(), Kind::Idle, 200, "idle".into()),
                 ("@watching".into(), Kind::Waiting, 250, "waiting on job: Watch #409/#410".into()),
-                ("@late".into(), Kind::Working, 300, "bash".into())
+                ("@late".into(), Kind::Working, 300, "Build GUI binary".into())
             ]
         );
         assert_eq!(groups[0].items[0].command, "make test");

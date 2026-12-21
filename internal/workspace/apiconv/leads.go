@@ -18,7 +18,7 @@ func Lead(chiefID string, l workspace.ChiefLead) api.Lead {
 		ClosedBy: string(l.ClosedBy), Result: leadResult(l.LastCallResult), WaitingOn: l.WaitingOn,
 	}
 	if l.CurrentTool != "" {
-		wire.CurrentActivity = &api.LeadActivity{Tool: l.CurrentTool}
+		wire.CurrentActivity = &api.LeadActivity{Tool: l.CurrentTool, Description: l.CurrentToolDescription}
 	}
 	for _, q := range l.Questions {
 		wire.Questions = append(wire.Questions, Question(q))
@@ -58,7 +58,7 @@ func FromLead(l api.Lead) workspace.ChiefLead {
 		row.PrevCallState, row.PrevCallFinishedAt = session.SubagentCallCompleted, l.LastActivityAt
 	}
 	if l.CurrentActivity != nil {
-		row.CurrentTool = l.CurrentActivity.Tool
+		row.CurrentTool, row.CurrentToolDescription = l.CurrentActivity.Tool, l.CurrentActivity.Description
 	}
 	for _, q := range l.Questions {
 		row.Questions = append(row.Questions, FromQuestion(q))

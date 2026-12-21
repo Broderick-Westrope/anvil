@@ -163,7 +163,7 @@ func TestChiefLeadsNamesTheToolARunningLeadIsOn(t *testing.T) {
 			Role: message.Assistant,
 			Parts: []message.ContentPart{
 				message.ToolCall{ID: "t1", Name: "view", Finished: true},
-				message.ToolCall{ID: "t2", Name: "bash", Finished: true},
+				message.ToolCall{ID: "t2", Name: "bash", Input: `{"command":"go build ./...","description":" Build the binary "}`, Finished: true},
 			},
 		})
 		require.NoError(t, err)
@@ -176,7 +176,9 @@ func TestChiefLeadsNamesTheToolARunningLeadIsOn(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	require.Equal(t, "bash", got[0].CurrentTool, "its latest message's last tool call")
+	require.Equal(t, "Build the binary", got[0].CurrentToolDescription)
 	require.Empty(t, got[1].CurrentTool, "a stopped lead is on no tool")
+	require.Empty(t, got[1].CurrentToolDescription)
 }
 
 func TestMarkLeadViewedRecordsTheView(t *testing.T) {

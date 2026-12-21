@@ -284,9 +284,11 @@ type PullRequest struct {
 	ReviewDecision string `json:"review_decision,omitempty"`
 }
 
-// LeadActivity is what a working lead is doing.
+// LeadActivity is what a working lead is doing: the tool it is on, and the
+// description that call gave, such as a bash call's "Build GUI binary".
 type LeadActivity struct {
-	Tool string `json:"tool"`
+	Tool        string `json:"tool"`
+	Description string `json:"description,omitempty"`
 }
 
 // LeadMessageResult is lead.message's result.

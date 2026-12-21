@@ -1,0 +1,530 @@
+use serde_json::{Map, Value};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Label {
+    pub verb: String,
+    pub object: String,
+    pub detail: String,
+}
+
+pub fn is_lookup(name: &str) -> bool {
+    matches!(name, "view" | "read" | "ls" | "grep" | "glob")
+}
+
+fn field(input: &Map<String, Value>, names: &[&str]) -> String {
+    names.iter().find_map(|name| input.get(*name).and_then(Value::as_str)).unwrap_or_default().to_string()
+}
+
+fn first_line(text: &str) -> String {
+    text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().to_string()
+}
+
+pub fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", cut.trim_end())
+}
+
+pub fn short_path(path: &str) -> String {
+    let parts: Vec<&str> = path.trim_end_matches('/').rsplit('/').take(2).collect();
+    parts.into_iter().rev().collect::<Vec<_>>().join("/")
+}
+
+fn host(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split('/').next().unwrap_or(rest).to_string()
+}
+
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+fn humanize(name: &str) -> String {
+    capitalize(name.strip_prefix("mcp_").unwrap_or(name).replace(['_', '-'], " ").trim())
+}
+
+pub fn role_name(kind: &str) -> String {
+    let name = humanize(kind);
+    match name.strip_prefix("Devils ") {
+        Some(rest) => format!("Devil's {rest}"),
+        None => name,
+    }
+}
+
+pub fn label(name: &str, input: &Map<String, Value>) -> Label {
+    let described = first_line(&field(input, &["description"]));
+    let plain = |verb: &str, detail: String| Label { verb: verb.to_string(), object: clip(&first_line(&detail), 80), detail };
+    let on_path = |verb: &str| {
+        let path = field(input, &["file_path", "path"]);
+        Label { verb: verb.to_string(), object: short_path(&path), detail: path }
+    };
+    match name {
+        "bash" => {
+            let command = field(input, &["command"]);
+            if described.is_empty() {
+                Label { verb: "Run".to_string(), object: program(&command), detail: command }
+            } else {
+                Label { verb: described, object: String::new(), detail: command }
+            }
+        }
+        "task" | "agent" => {
+            let prompt = field(input, &["prompt"]);
+            let verb = if described.is_empty() { clip(&first_line(&prompt), 80) } else { described };
+            Label { verb, object: String::new(), detail: prompt }
+        }
+        "view" | "read" => on_path("Read"),
+        "ls" => on_path("List"),
+        "edit" | "multiedit" => on_path("Edit"),
+        "write" => on_path("Write"),
+        "grep" => plain("Search for", field(input, &["pattern"])),
+        "glob" => plain("Find", field(input, &["pattern"])),
+        "web_search" => plain("Search the web for", field(input, &["query"])),
+        "call_mcp_tool" => {
+            let what = format!("{} {}", field(input, &["server"]), field(input, &["tool"]));
+            Label {
+                verb: capitalize(what.trim()),
+                object: String::new(),
+                detail: input.get("arguments").map(Value::to_string).unwrap_or_default(),
+            }
+        }
+        "fetch" | "web_fetch" | "agentic_fetch" | "download" => {
+            let url = field(input, &["url"]);
+            let verb = if name == "download" { "Download" } else { "Fetch" };
+            Label { verb: verb.to_string(), object: host(&url), detail: url }
+        }
+        "ask_chief" => plain("Ask the chief", field(input, &["question"])),
+        "job_output" if described.is_empty() => {
+            Label { verb: "Wait for a job".to_string(), object: String::new(), detail: field(input, &["shell_id"]) }
+        }
+        "todos" => Label { verb: "Update the todo list".to_string(), ..Label::default() },
+        _ if !described.is_empty() => Label { verb: described, object: String::new(), detail: humanize(name) },
+        _ if input.contains_key("file_path") || input.contains_key("path") => on_path(&humanize(name)),
+        _ => {
+            let main = ["query", "pattern", "symbol", "url", "name"].iter().find_map(|key| input.get(*key).and_then(Value::as_str));
+            let detail = main.or_else(|| input.values().find_map(Value::as_str)).unwrap_or_default().to_string();
+            plain(&humanize(name), detail)
+        }
+    }
+}
+
+fn split_top(command: &str) -> Option<(&str, &str)> {
+    let (mut depth, mut quote) = (0usize, None::<char>);
+    let bytes = command.as_bytes();
+    for (at, c) in command.char_indices() {
+        match (quote, c) {
+            (Some(open), _) if c == open => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '(') => depth += 1,
+            (None, ')') => depth = depth.saturating_sub(1),
+            (None, ';') if depth == 0 => return Some((&command[..at], &command[at + 1..])),
+            (None, '&') if depth == 0 && bytes.get(at + 1) == Some(&b'&') => return Some((&command[..at], &command[at + 2..])),
+            (None, '|') if depth == 0 => {
+                let width = if bytes.get(at + 1) == Some(&b'|') { 2 } else { 1 };
+                return Some((&command[..at], &command[at + width..]));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+pub fn program(command: &str) -> String {
+    let line = first_line(command);
+    let mut rest = line.as_str();
+    while let Some((head, tail)) = split_top(rest) {
+        let head = head.trim();
+        let assignment =
+            head.split_once('=').is_some_and(|(name, _)| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+        let setup = head.starts_with("cd ") || head.starts_with("export ") || assignment;
+        if !setup {
+            break;
+        }
+        rest = tail;
+    }
+    let mut words = rest.split_whitespace().skip_while(|word| word.contains('=') && !word.starts_with('-'));
+    let Some(first) = words.next() else { return clip(&line, 80) };
+    let mut out = vec![first.rsplit('/').next().unwrap_or(first)];
+    for word in words.take(2) {
+        if !word.starts_with(|c: char| c.is_ascii_alphabetic()) || !word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            break;
+        }
+        out.push(word);
+    }
+    out.join(" ")
+}
+
+pub fn subagent_id(result: &str) -> Option<String> {
+    let last = result.trim_end().lines().last()?;
+    last.strip_prefix("subagent_id: ").map(|id| id.trim().to_string())
+}
+
+pub fn role_of_handle(handle: &str) -> String {
+    match handle.rsplit_once('-') {
+        Some((role, suffix)) if !role.is_empty() && suffix.chars().all(|c| c.is_ascii_hexdigit()) => role.to_string(),
+        _ if handle.is_empty() => "specialist".to_string(),
+        _ => handle.to_string(),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Report {
+    pub handle: String,
+    pub state: String,
+    pub outcome: Option<String>,
+}
+
+pub fn reports(notice: &str) -> Vec<Report> {
+    let mut out = Vec::new();
+    let mut lines = notice.lines().peekable();
+    while let Some(line) = lines.next() {
+        let Some(header) = line.strip_prefix("- Subagent ").and_then(|rest| rest.strip_suffix(':')) else { continue };
+        let handle = header.split_whitespace().next().unwrap_or_default().to_string();
+        let state = header.rsplit(' ').next().unwrap_or_default().to_string();
+        let mut body = Vec::new();
+        while let Some(next) = lines.peek() {
+            if !next.is_empty() && !next.starts_with("  ") {
+                break;
+            }
+            body.push(next.strip_prefix("  ").unwrap_or(next));
+            lines.next();
+        }
+        out.push(Report { handle, state, outcome: outcome(&body.join("\n")) });
+    }
+    out
+}
+
+pub fn exit_code(metadata: &str) -> Option<i64> {
+    #[derive(serde::Deserialize)]
+    struct Exit {
+        exit_code: Option<i64>,
+    }
+    serde_json::from_str::<Exit>(metadata).ok().and_then(|exit| exit.exit_code)
+}
+
+pub fn command_failed(command: &str, code: i64) -> bool {
+    let mut last = command.lines().last().unwrap_or_default();
+    while let Some((_, tail)) = split_top(last) {
+        last = tail;
+    }
+    let program = program(last);
+    let search = ["rg", "grep", "egrep", "git grep"].iter().any(|name| program == *name || program.starts_with(&format!("{name} ")));
+    code != 0 && !(search && code == 1)
+}
+
+pub fn is_receipt(result: &str) -> bool {
+    let first = first_line(result);
+    first.starts_with("Started subagent ") || (first.starts_with("Subagent ") && first.contains(" is still running"))
+}
+
+fn strip_markdown(line: &str) -> String {
+    let line = line.trim().trim_start_matches(['#', '>', ' ']);
+    let line = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")).unwrap_or(line);
+    line.replace("**", "").replace("__", "").trim().to_string()
+}
+
+fn sentences(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text.trim();
+    while !rest.is_empty() {
+        let sentence = first_sentence_raw(rest);
+        rest = rest[sentence.len()..].trim_start();
+        out.push(sentence.to_string());
+    }
+    out
+}
+
+fn first_sentence_raw(text: &str) -> &str {
+    let end = text
+        .char_indices()
+        .find(|&(at, c)| matches!(c, '.' | '!' | '?') && text[at + 1..].starts_with(' ') && !text[at + 1..].starts_with(". "))
+        .map(|(at, _)| at + 1);
+    let mut end = end.unwrap_or(text.len());
+    while text[end..].starts_with(['.', '!', '?']) {
+        end += 1;
+    }
+    &text[..end]
+}
+
+fn first_sentence(text: &str) -> String {
+    let end = text.char_indices().find(|&(at, c)| matches!(c, '.' | '!' | '?') && text[at + 1..].starts_with(' ')).map(|(at, _)| at + 1);
+    clip(&text[..end.unwrap_or(text.len())], 140)
+}
+
+fn findings(lines: &[&str]) -> Vec<(String, usize, bool)> {
+    let mut sections: Vec<(String, usize, usize)> = Vec::new();
+    let mut current: Option<usize> = None;
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed.starts_with("###") {
+            if let Some(at) = current {
+                sections[at].1 += 1;
+            }
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            let heading = strip_markdown(trimmed).to_lowercase();
+            current = ["critical", "important", "suggestion", "concern", "minor", "nit"]
+                .iter()
+                .find(|word| heading.starts_with(*word))
+                .map(|word| {
+                    let name = match *word {
+                        "suggestion" => "suggestions",
+                        "concern" => "concerns",
+                        "nit" => "nits",
+                        other => other,
+                    };
+                    sections.iter().position(|(held, ..)| held == name).unwrap_or_else(|| {
+                        sections.push((name.to_string(), 0, 0));
+                        sections.len() - 1
+                    })
+                });
+            continue;
+        }
+        let item = line.starts_with("- ")
+            || line.starts_with("* ")
+            || line.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+        if let (Some(at), true) = (current, item) {
+            sections[at].2 += 1;
+        }
+    }
+    sections
+        .into_iter()
+        .map(|(name, headings, bullets)| if headings > 0 { (name, headings, true) } else { (name, bullets, false) })
+        .collect()
+}
+
+fn verdict(lines: &[&str]) -> Option<String> {
+    let under_heading = lines
+        .iter()
+        .position(|line| line.trim_start().starts_with('#') && strip_markdown(line).eq_ignore_ascii_case("verdict"))
+        .and_then(|at| lines[at + 1..].iter().map(|line| strip_markdown(line)).find(|line| !line.is_empty()));
+    let inline = || {
+        lines.iter().take(12).find_map(|line| {
+            let plain = strip_markdown(line);
+            let lower = plain.to_lowercase();
+            let word = ["verdict:", "outcome:", "recommendation:"].into_iter().find(|word| lower.starts_with(word))?;
+            Some(plain[word.len()..].trim().to_string())
+        })
+    };
+    let rest = under_heading.or_else(inline)?;
+    Some(verdict_words(&rest))
+}
+
+fn verdict_words(rest: &str) -> String {
+    let mut shouted = Vec::new();
+    for raw in rest.split_whitespace() {
+        let word = raw.trim_matches(|c: char| !c.is_alphabetic());
+        if word.chars().count() < 2 || !word.chars().all(char::is_uppercase) {
+            break;
+        }
+        shouted.push(word.to_lowercase());
+        if raw.ends_with(['.', ':']) {
+            break;
+        }
+    }
+    let text = if shouted.is_empty() {
+        let sentence = first_sentence(rest);
+        sentence.split([':', '—']).next().unwrap_or_default().trim().trim_end_matches('.').to_string()
+    } else {
+        shouted.join(" ")
+    };
+    capitalize(&text)
+}
+
+fn is_pass(verdict: &str) -> bool {
+    let lower = verdict.to_lowercase();
+    let conditional = ["with fixes", " but", "not "].iter().any(|word| lower.contains(word));
+    !conditional && ["approve", "looks solid", "lgtm", "ready", "holds", "ship"].iter().any(|word| lower.starts_with(word))
+}
+
+pub fn outcome(result: &str) -> Option<String> {
+    if is_receipt(result) {
+        return None;
+    }
+    let lines: Vec<&str> = result.lines().filter(|line| !line.starts_with("subagent_id: ")).collect();
+    let counts = findings(&lines);
+    let verdict = verdict(&lines);
+    if !counts.is_empty() {
+        let passed = verdict.as_deref().is_some_and(is_pass);
+        let shown: Vec<String> = counts
+            .iter()
+            .filter(|(name, n, headings)| *n > 0 && !(passed && !headings && (name == "critical" || name == "important")))
+            .map(|(name, n, _)| format!("{n} {}", if *n == 1 { name.trim_end_matches('s') } else { name }))
+            .collect();
+        let tally = if shown.is_empty() { "no findings".to_string() } else { shown.join(", ") };
+        return Some(match verdict {
+            Some(verdict) => format!("{verdict} · {tally}"),
+            None => capitalize(&tally),
+        });
+    }
+    if verdict.is_some() {
+        return verdict;
+    }
+    let mut fenced = false;
+    let mut short: Option<String> = None;
+    for line in &lines {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced || trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('|') {
+            continue;
+        }
+        let found = sentences(&strip_markdown(trimmed));
+        if let Some(sentence) = found.iter().find(|s| s.split_whitespace().count() >= 4) {
+            return Some(clip(sentence, 140));
+        }
+        if short.is_none() {
+            short = found.into_iter().next().map(|s| clip(&s, 140));
+        }
+    }
+    short
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn of(name: &str, input: Value) -> Label {
+        label(name, input.as_object().unwrap())
+    }
+
+    #[test]
+    fn a_bash_call_reads_as_its_description_with_the_command_behind_it() {
+        let call = of("bash", json!({"command": "cd \"$(wtp cd feat/x)/gui\" && cargo build", "description": "Build GUI binary"}));
+        assert_eq!((call.verb.as_str(), call.object.as_str()), ("Build GUI binary", ""));
+        assert_eq!(call.detail, "cd \"$(wtp cd feat/x)/gui\" && cargo build");
+        let bare = of("bash", json!({"command": "ls -la\nmore"}));
+        assert_eq!((bare.verb.as_str(), bare.object.as_str(), bare.detail.as_str()), ("Run", "ls", "ls -la\nmore"));
+    }
+
+    #[test]
+    fn files_show_their_last_two_parts_and_keep_the_full_path() {
+        let path = "/Users/b/Library/Application Support/wtp/worktrees/anvil/feat/x/gui/src/ui/lead.rs";
+        let call = of("view", json!({"file_path": path}));
+        assert_eq!((call.verb.as_str(), call.object.as_str(), call.detail.as_str()), ("Read", "ui/lead.rs", path));
+        assert_eq!(of("edit", json!({"file_path": "main.rs"})).object, "main.rs");
+    }
+
+    #[test]
+    fn other_tools_read_as_a_verb_and_their_main_input() {
+        assert_eq!(of("grep", json!({"pattern": "fn label"})).verb, "Search for");
+        assert_eq!(of("fetch", json!({"url": "https://docs.rs/serde/latest"})).object, "docs.rs");
+        assert_eq!(of("task", json!({"subagent_type": "reviewer", "description": "Review the branch"})).verb, "Review the branch");
+        assert_eq!(of("job_output", json!({"shell_id": "7", "description": "Wait for tests"})).verb, "Wait for tests");
+        let mcp = of("mcp_Muninn_grep", json!({"pattern": "LeadActivity"}));
+        assert_eq!((mcp.verb.as_str(), mcp.object.as_str()), ("Muninn grep", "LeadActivity"));
+    }
+
+    #[test]
+    fn roles_read_as_people_write_them() {
+        assert_eq!(role_name("devils-advocate"), "Devil's advocate");
+        assert_eq!(role_name("convention-reviewer"), "Convention reviewer");
+        assert_eq!(role_name("reviewer"), "Reviewer");
+    }
+
+    #[test]
+    fn a_review_reads_as_its_verdict_and_finding_counts() {
+        let review = "# Code Review\n\n**Verdict: REQUEST CHANGES** — copy fidelity needs fixes.\n\n## Critical\n\n- `a.rs:29` — links open wrong\n\n## Important\n\nNone.\n\n## Suggestions\n\n1. rename x\n2. trim y\n\nsubagent_id: r1";
+        assert_eq!(outcome(review).as_deref(), Some("Request changes · 1 critical, 2 suggestions"));
+        let clean = "# Code Review\n\nOutcome: **APPROVE**. I found no Critical or Important issues.\n\n## Critical\n\nNone.\n\n## Important\n\nNone.";
+        assert_eq!(outcome(clean).as_deref(), Some("Approve · no findings"));
+        let bare = "## Critical\n\n- one\n- two\n\n## Important\n\n- three";
+        assert_eq!(outcome(bare).as_deref(), Some("2 critical, 1 important"));
+    }
+
+    #[test]
+    fn a_critique_reads_as_its_closing_verdict_and_its_issues() {
+        let critique = "## Summary\nThe approach is right. Refine it.\n\n## Critical Issues\n\n### 1. Reports read wrong\nbody\n\n### 2. Failures never fire\nbody\n\n## Concerns\n- **one:** x\n- **two:** y\n\n## Verdict\nCONCERNS FOUND: refine it. Fix the parsing.\n\nsubagent_id: devils-advocate-5e66";
+        assert_eq!(outcome(critique).as_deref(), Some("Concerns found · 2 critical, 2 concerns"));
+        let bulleted =
+            "## Critical Issues\n\n### 1. One\n- evidence a\n- evidence b\n\n### 2. Two\n- x\n\n## Minor\n\n- n1\n\n## Minor\n\n- n2";
+        assert_eq!(outcome(bulleted).as_deref(), Some("2 critical, 2 minor"), "issues count once however many bullets they hold");
+        let solid = "## Summary\nIt holds.\n\n## Verdict\n\nLOOKS SOLID";
+        assert_eq!(outcome(solid).as_deref(), Some("Looks solid"));
+    }
+
+    #[test]
+    fn a_persona_opener_gives_way_to_the_first_real_sentence() {
+        let sicko = "Yes... Ha ha ha... Yes!\n\n**Touched, uncommitted:** 25 files under `internal/`. I removed 217 comment lines.";
+        assert_eq!(outcome(sicko).as_deref(), Some("Touched, uncommitted: 25 files under `internal/`."));
+        assert_eq!(outcome("Ate them all.\n\nDeleted 40 comments in three files.").as_deref(), Some("Deleted 40 comments in three files."));
+    }
+
+    #[test]
+    fn a_conditional_pass_keeps_its_issue_counts() {
+        let critique =
+            "## Critical Issues\n\n### 1. Divider sticks\n- a\n\n## Verdict\nReady with fixes: fix Issue 1 (the sticking divider) first.";
+        assert_eq!(outcome(critique).as_deref(), Some("Ready with fixes · 1 critical"));
+    }
+
+    #[test]
+    fn a_passing_review_shows_no_critical_or_important_counts() {
+        let pass = "Outcome: **APPROVE**.\n\n## Critical\n\n- A create with P0 is unchanged.\n\n## Important\n\n- checked x\n\n## Suggestions\n\n- rename y";
+        assert_eq!(outcome(pass).as_deref(), Some("Approve · 1 suggestion"));
+        assert_eq!(outcome("## Verdict\nNot ready. Two gaps.").as_deref(), Some("Not ready"));
+    }
+
+    #[test]
+    fn a_search_that_found_nothing_last_is_no_failure() {
+        assert!(!command_failed("cd x && git status; grep -n \"foo\" notes.md", 1));
+        assert!(!command_failed("cargo test 2>&1 | rg FAIL", 1));
+        assert!(command_failed("rg foo | wc -l; false", 1));
+        let quoted = of("bash", json!({"command": "W=\"/Users/b/Library/Application Support/wtp\"; cd \"$W\" && git log --oneline"}));
+        assert_eq!(quoted.object, "git log");
+    }
+
+    #[test]
+    fn a_command_with_no_description_reads_as_the_program_it_runs() {
+        let call = of("bash", json!({"command": "cd \"$(cd ~/dev/helse/anvil && wtp cd feat/x)/gui\" && python3 -c 'print(1)'"}));
+        assert_eq!((call.verb.as_str(), call.object.as_str()), ("Run", "python3"));
+        assert_eq!(of("bash", json!({"command": "FOO=1 cargo test -q --lib"})).object, "cargo test");
+        assert_eq!(of("bash", json!({"command": "gh pr checks 276 --watch"})).object, "gh pr checks");
+        assert_eq!(of("bash", json!({"command": "/bin/kill 4242"})).object, "kill");
+    }
+
+    #[test]
+    fn web_and_mcp_tools_read_by_their_main_input() {
+        assert_eq!(of("web_fetch", json!({"url": "https://example.com/a", "prompt": "summarise"})).object, "example.com");
+        assert_eq!(of("web_search", json!({"query": "rune flex"})).verb, "Search the web for");
+        assert_eq!(of("call_mcp_tool", json!({"server": "linear", "tool": "get_issue", "arguments": {}})).verb, "Linear get_issue");
+        assert_eq!(of("mcp_Muninn_read_file", json!({"path": "a/b/c/d.go", "repo": "x/y"})).object, "c/d.go");
+    }
+
+    #[test]
+    fn other_reports_read_as_their_first_sentence_of_prose() {
+        let critique = "## Summary\nThe premise and approach fit the request. I found no blocker.\n\nsubagent_id: d1";
+        assert_eq!(outcome(critique).as_deref(), Some("The premise and approach fit the request."));
+        let bold = "**Recommendation: all links use the accent colour, mentions get a bolder weight.** I didn't edit code.";
+        assert_eq!(outcome(bold).as_deref(), Some("All links use the accent colour, mentions get a bolder weight"));
+        assert_eq!(outcome("Started subagent x in the background. Its result will arrive.\n\nsubagent_id: x"), None);
+        assert_eq!(subagent_id("Done.\n\nsubagent_id: fixer-3\n").as_deref(), Some("fixer-3"));
+    }
+
+    #[test]
+    fn a_notice_carries_background_reports_and_metadata_an_exit_code() {
+        let notice = "<system_reminder>\nBackground subagent results (data):\n- Subagent fixer-3 (fixer, \"Write owners\") completed:\n  Wrote owners.yaml. Tests pass.\n\n  More detail.\n- Subagent rev-1 (reviewer) failed:\n  provider error\n</system_reminder>";
+        let got = reports(notice);
+        assert_eq!(got.len(), 2);
+        assert_eq!(
+            (got[0].handle.as_str(), got[0].state.as_str(), got[0].outcome.as_deref()),
+            ("fixer-3", "completed", Some("Wrote owners.yaml."))
+        );
+        assert_eq!((got[1].handle.as_str(), got[1].state.as_str()), ("rev-1", "failed"));
+        assert_eq!(exit_code(r#"{"exit_code":1,"output":"x"}"#), Some(1));
+        assert_eq!(exit_code(""), None);
+        assert!(command_failed("cargo test", 101));
+        assert!(!command_failed("cd x && rg -n foo src", 1), "a search that found nothing");
+        assert!(command_failed("rg -n foo src", 2));
+    }
+}
