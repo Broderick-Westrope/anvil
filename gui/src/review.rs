@@ -248,6 +248,16 @@ fn decided_pr(pr: &PullRequest) -> Option<String> {
     }
 }
 
+/// A PR's review decision in words.
+pub fn decision_word(pr: &PullRequest) -> Option<&'static str> {
+    match pr.review_decision.as_str() {
+        "approved" => Some("approved"),
+        "changes_requested" => Some("changes requested"),
+        "review_required" => Some("review required"),
+        _ => None,
+    }
+}
+
 /// An undecided PR's state: draft, its review decision and its checks.
 fn pr_status(pr: &PullRequest) -> String {
     let decision = match pr.review_decision.as_str() {
@@ -546,6 +556,15 @@ mod tests {
         assert_eq!(done_status(&lead_with_prs("Short report", &[merged.clone(), open])), "Short report");
         let closed = json!({"number": 411, "state": "closed"});
         assert_eq!(done_status(&lead_with_prs("Short report", &[merged, closed])), "PR #411 closed");
+    }
+
+    #[test]
+    fn a_review_decision_has_words_for_each_state_github_sends() {
+        let pr = |decision: &str| serde_json::from_value::<PullRequest>(json!({"review_decision": decision})).unwrap();
+        assert_eq!(decision_word(&pr("approved")), Some("approved"));
+        assert_eq!(decision_word(&pr("changes_requested")), Some("changes requested"));
+        assert_eq!(decision_word(&pr("review_required")), Some("review required"));
+        assert_eq!(decision_word(&pr("")), None);
     }
 
     #[test]
