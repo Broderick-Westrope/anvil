@@ -221,27 +221,38 @@ func (n noteEditor) commit(ctx context.Context, e noteEdit, message string) (str
 		return "", fmt.Errorf("write %s: %w", e.path, err)
 	}
 	_, commitErr := n.git(ctx, e.repo, "commit", "--quiet", "--only", "--message", message, "--", e.path)
-	settle := context.WithoutCancel(ctx)
-	after, headErr := n.lastCommit(settle, e)
+	afterCancel := context.WithoutCancel(ctx)
+	sha, landed, err := n.landed(afterCancel, e, before, commitErr)
+	if landed || err != nil {
+		return sha, err
+	}
+	return "", putBack(e, commitErr)
+}
+
+func (n noteEditor) landed(ctx context.Context, e noteEdit, before string, commitErr error) (string, bool, error) {
+	after, headErr := n.lastCommit(ctx, e)
 	if commitErr == nil {
-		return after, nil
+		return after, true, nil
 	}
 	if headErr != nil {
-		return "", fmt.Errorf("commit %s: %w; whether it landed is unknown, so the file is left as it is: %w", e.path, commitErr, headErr)
+		return "", false, fmt.Errorf("commit %s: %w; whether it landed is unknown, so the file is left as it is: %w", e.path, commitErr, headErr)
 	}
-	if after != before {
-		if _, err := n.git(settle, e.repo, "diff", "--quiet", "HEAD", "--", e.path); err == nil {
-			return after, nil
-		}
+	if after == before {
+		return "", false, nil
 	}
+	_, dirty := n.git(ctx, e.repo, "diff", "--quiet", "HEAD", "--", e.path)
+	return after, dirty == nil, nil
+}
+
+func putBack(e noteEdit, commitErr error) error {
 	current, err := os.ReadFile(e.path)
 	if err != nil || string(current) != e.new {
-		return "", fmt.Errorf("commit %s: %w; the file changed meanwhile, so it was left as it is", e.path, commitErr)
+		return fmt.Errorf("commit %s: %w; the file changed meanwhile, so it was left as it is", e.path, commitErr)
 	}
 	if err := os.WriteFile(e.path, []byte(e.old), e.mode.Perm()); err != nil {
-		return "", fmt.Errorf("commit %s: %w; restoring the file also failed, so it is left edited: %w", e.path, commitErr, err)
+		return fmt.Errorf("commit %s: %w; restoring the file also failed, so it is left edited: %w", e.path, commitErr, err)
 	}
-	return "", fmt.Errorf("commit %s, so the file was put back: %w", e.path, commitErr)
+	return fmt.Errorf("commit %s, so the file was put back: %w", e.path, commitErr)
 }
 
 func (n noteEditor) lastCommit(ctx context.Context, e noteEdit) (string, error) {
