@@ -20,7 +20,6 @@ pub const MAX_TEXT_BYTES: usize = 256 * 1024;
 pub const MAX_TOTAL: usize = 20 * 1024 * 1024;
 
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
-/// Images the server can't fit, refused with the formats that do attach.
 const OTHER_IMAGES: [&str; 6] = ["heic", "heif", "tif", "tiff", "bmp", "avif"];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,7 +103,6 @@ pub fn image_paths(text: &str) -> Vec<PathBuf> {
     paths
 }
 
-/// The MIME type of an image the server can fit, or of UTF-8 text; none for anything else.
 fn sniff(content: &[u8]) -> Option<&'static str> {
     let image = [
         (&b"\x89PNG\r\n\x1a\n"[..], "image/png"),

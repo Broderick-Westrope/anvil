@@ -408,7 +408,6 @@ fn composer(s: &State, p: &Palette) -> El {
     out.child(card)
 }
 
-/// The images and files going with the next prompt: a thumbnail or a name each, with a remove.
 fn tray(s: &State, p: &Palette) -> El {
     let mut chips = row().key("chief-tray").w_full().px(12.0).pt(4.0).gap(8.0).flex_wrap();
     for held in &s.tray.items {

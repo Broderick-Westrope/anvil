@@ -16,7 +16,6 @@ use crate::live::Stream;
 use crate::model::{self, Group, GroupKind, Item, Kind, Target};
 use crate::transcript::{self, SessionNews};
 
-/// The names of a prompt's attachments, for its line in the conversation.
 fn attachment_names(files: &[Attachment]) -> Vec<String> {
     files.iter().map(|file| file.name.clone()).collect()
 }
@@ -310,13 +309,10 @@ impl State {
         self.composer.focused = true;
     }
 
-    /// The composer is on screen and nothing covers it: home, or the chief over a sheet, with
-    /// neither the palette nor the keys overlay open.
     fn composer_shown(&self) -> bool {
         (self.selected.is_none() || self.chief_open) && !self.palette.open && !self.keys_open
     }
 
-    /// Puts each file in the tray, toasting the first refusal and how many more there were.
     fn attach_paths(&mut self, paths: &[PathBuf], tx: &mut Tx) {
         let mut refused = Vec::new();
         for path in paths {
