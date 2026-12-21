@@ -107,15 +107,9 @@ func newNoteEditTool(n noteEditor) fantasy.AgentTool {
 		})
 }
 
-// noteEditDescriptionLen caps the record's text in the prompt's
-// description, which the GUI shows as one line.
-const noteEditDescriptionLen = 80
-
+// recordPreview is the record's first line, for the prompt's description.
 func recordPreview(s string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-	if utf8.RuneCountInString(line) > noteEditDescriptionLen {
-		return string([]rune(line)[:noteEditDescriptionLen]) + "..."
-	}
 	return line
 }
 

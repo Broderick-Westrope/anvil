@@ -364,9 +364,11 @@ func TestNoteEditPutsTheFileBackAndFreesTheRepoWhenGitTimesOut(t *testing.T) {
 	r := newNotesRepo(t)
 	withHook(t, r, "pre-commit", "sleep 10")
 	tool := newNoteEditTool(noteEditor{permissions: &recordingPermissions{}, roots: func() []string { return []string{r.root} }, timeout: time.Second})
+	start := time.Now()
 
 	resp := runNoteEditTool(t, tool, NoteEditParams{FilePath: r.note, NewString: "- added", Message: "Add a line"})
 
+	require.Less(t, time.Since(start), 8*time.Second, "the hook's sleep holding git's pipes mustn't hold the chief")
 	require.True(t, resp.IsError, resp.Content)
 	require.Contains(t, resp.Content, "put back")
 	require.NoFileExists(t, filepath.Join(r.repo, ".git", "index.lock"))
