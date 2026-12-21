@@ -172,14 +172,17 @@ func (c *coordinator) beginAnswer(id int64, begin func(sentAt time.Time) error, 
 }
 
 // roleTools are the tools agentName's role adds at depth: ask_chief for a
-// lead, the question tools for the chief.
+// lead, the question tools and note_edit for the chief.
 func (c *coordinator) roleTools(agentName string, depth int) []fantasy.AgentTool {
 	if !c.chiefMode() {
 		return nil
 	}
 	switch {
 	case c.isChief(agentName, depth):
-		return []fantasy.AgentTool{c.questionAskTool(), c.questionAnswerTool(), c.questionProposeTool(), c.questionDismissTool()}
+		return []fantasy.AgentTool{
+			c.questionAskTool(), c.questionAnswerTool(), c.questionProposeTool(), c.questionDismissTool(),
+			tools.NewNoteEditTool(c.permissions, func() []string { return c.cfg.Config().ResolvedNotesRoots() }),
+		}
 	case agentName == config.AgentLead:
 		return []fantasy.AgentTool{c.askChiefTool()}
 	}

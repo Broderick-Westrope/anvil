@@ -374,6 +374,7 @@ func TestTheChiefCantDoTheWorkItself(t *testing.T) {
 				require.Contains(t, names, name)
 			}
 			require.Equal(t, tt.wantChief, hasQuickShell(built), "the chief's bash is the quick shell")
+			require.Equal(t, tt.wantChief, slices.Contains(names, tools.NoteEditToolName), "only the chief records with note_edit")
 		})
 	}
 }
