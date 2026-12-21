@@ -103,7 +103,7 @@ sequenceDiagram
     - Hooks, the todo reminder and diagram checks key on role: the orchestrator, the chief and leads get them, and specialists don't. Leads do the real work, so they keep the user's hooks.
   - Agents stay cached by name and depth.
 - **Prompt:** the orchestrator prompt plus a chief section with these rules, settled by the spike and its triage eval (`tooling/evals/chief-triage/`):
-  - Delegate everything beyond a quick read.
+  - Delegate everything beyond a quick read (**amended 21 Dec:** a quick check, run with the quick shell).
   - Before escalating, look for a standing answer in the topic entry file, the hub and the repo's `AGENTS.md`.
   - A question the docs record as open, or waiting on someone, is the user's call.
   - Check each lead's `Recorded:` line, and send a lead back if it recorded nothing.
@@ -114,10 +114,11 @@ sequenceDiagram
   |---|---|
   | Read tools | `view`, `glob`, `grep`, `ls`, `fetch`, `agentic_fetch`, `sourcegraph`, LSP read tools, `anvil_info`, `anvil_logs` |
   | Work | `task` (limited to `lead`), `todos`, skills, `job_output`, `job_kill`, `job_list` |
+  | Quick shell (added 21 Dec) | `bash` from `tools.NewChiefBashTool`: stops a command after 30 seconds, refuses `&`, no background options, output capped at 8,000 characters, the user's permission rules |
   | MCP | All servers except `terminal`, which is a shell |
   | Lead tools | `lead_list(include_closed?)`, `session_search(pattern, handle?, regex?, kind?, include_tool_results?, include_closed?)`, `session_read(handle, message_id?, before?, after?, full?)`, `question_answer(id, text)`, `question_propose(id, text)`, `question_dismiss(id, reason)`, `lead_close(handle)` |
 
-  - Removed: `bash`, `edit`, `multiedit`, `write`, `download`, `lsp_rename`.
+  - Removed: `edit`, `multiedit`, `write`, `download`, `lsp_rename` (and `bash` until 21 Dec, when the quick shell replaced it).
   - The job tools stay, because a lead's running jobs are handed to its parent when its call ends, and reading or stopping a job isn't doing the work.
   - `task` accepts only `lead`. A foreground specialist would block the chief and has no handle, no `Recorded:` line and no close, and the chief has its own read tools.
   - Write-capable MCP tools (Linear, Slack) are trusted to the prompt.
@@ -235,7 +236,7 @@ sequenceDiagram
 - **The chief window holds only the chief (user's call, 6 Dec):** the orchestrator agent is process-wide. A window serving both the chief and ordinary sessions would need two orchestrator agents per process. Declined for now: chief tools chosen per session, which is that refactor. It stays a possible follow-up if the user finds he wants to switch sessions inside the chief window. Nothing here makes it harder later: the chief marker and lease carry over, and only the refusals and the process-wide chief check would become per-session.
 - **Leads share the chief's working directory:** the user already works only from `~/dev/topics`, reaching repos through absolute paths and worktrees (the spike's T5 lead opened https://github.com/Broderick-Westrope/anvil/pull/200 that way). Declined for now: a working directory per lead, with tools, LSP, prompt and permissions built per lead.
 - **Chief at depth 4:** leads keep the full delegation depth an orchestrator has today. Declined: leads at depth 2, which silently removes the specialists' own delegation.
-- **Delegation enforced by tools:** in the spike, the base prompt's "handle small tasks directly" beat the chief section until the shell and edit tools were removed. The `terminal` MCP is a shell, so it goes too. **Amended 21 Dec:** the shell is back as the quick shell above. Edit and write stay removed; sandbox runs on Haiku and Opus sent every write to a lead and used the shell only for reads.
+- **Delegation enforced by tools:** in the spike, the base prompt's "handle small tasks directly" beat the chief section until the shell and edit tools were removed. The `terminal` MCP is a shell, so it goes too. **Amended 21 Dec:** the shell is back as the quick shell above. Edit and write stay removed; in hand-run sandbox chiefs on Haiku and Opus (21 Dec) every write went to a lead and the shell was used only for reads.
 - **Triage by prompt rules, no score:** two prompt lines took needless escalations from 7/44 to 0/14 on the risky subset, with no bad sends at the end. Declined: Jev as the router, because without the docs it flags questions the rules already settle as the user's call.
 - **Dedicated question tools and table:**
   - Answers need the question ID, and `task` has no field for it.
