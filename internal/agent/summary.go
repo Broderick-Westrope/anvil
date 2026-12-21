@@ -50,12 +50,17 @@ func (s *summaryRun) onTextDelta(_, text string) error {
 
 var errEmptySummary = errors.New("the summary came back without text")
 
+const summaryFailedTitle = "Summary failed, so nothing was compacted"
+
+const summaryTooLargeHint = "The conversation is too long for this model to summarize. Switch to a model with a larger context window, or rewind to an earlier message (both in the TUI)"
+
 // recordFailure ends a summary that failed with err. A summary nobody
 // asked for (work that yields, like the chief's idle compaction), a
 // canceled or unauthorized request, or one that came back without text
 // drops the placeholder and moves the leaf back to its parent, as if no
-// summary was asked for. Any other error is shown on the placeholder. It
-// returns err, or the error that stopped the cleanup.
+// summary was asked for, and returns err. Any other error is shown on the
+// placeholder, and err comes back wrapped with what the user should read.
+// A failure of the cleanup itself is returned instead.
 func (s *summaryRun) recordFailure(err error) error {
 	var providerErr *fantasy.ProviderError
 	owner, _ := s.genCtx.Value(ownerKey{}).(*submissionOwner)
@@ -70,11 +75,17 @@ func (s *summaryRun) recordFailure(err error) error {
 		}
 		return err
 	}
-	s.msg.AddFinish(message.FinishReasonError, "Summarization Error", err.Error())
+	failure := fmt.Errorf("%s: %w", summaryFailedTitle, err)
+	details := err.Error()
+	if errors.As(err, &providerErr) && providerErr.IsContextTooLarge() {
+		failure = fmt.Errorf("%s. %s: %w", summaryFailedTitle, summaryTooLargeHint, err)
+		details = summaryTooLargeHint + ".\n\n" + details
+	}
+	s.msg.AddFinish(message.FinishReasonError, summaryFailedTitle, details)
 	if updateErr := s.a.messages.Update(s.persistCtx, *s.msg); updateErr != nil {
 		return updateErr
 	}
-	return err
+	return failure
 }
 
 type compactionCut struct {
@@ -84,7 +95,11 @@ type compactionCut struct {
 }
 
 func (a *sessionAgent) cutForCompaction(sess session.Session, msgs, rawPath []message.Message) compactionCut {
-	cut := compactionCut{firstKeptEntryID: message.ComputeFirstKeptEntryID(rawPath, 20000)}
+	sent := slices.DeleteFunc(slices.Clone(rawPath), func(m message.Message) bool {
+		_, landed := m.LandedCompaction()
+		return m.MessageType == message.MessageTypeCompaction && !landed
+	})
+	cut := compactionCut{firstKeptEntryID: message.ComputeFirstKeptEntryID(sent, 20000)}
 	if a.chiefSummary {
 		stored := slices.DeleteFunc(slices.Clone(msgs), func(m message.Message) bool { return m.ID == "" })
 		cut.firstKeptEntryID = message.KeepLastExchanges(stored, chiefKeptExchanges, chiefKeptTokens)

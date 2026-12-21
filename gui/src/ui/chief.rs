@@ -268,6 +268,8 @@ fn compact_tokens(n: u64) -> String {
     }
 }
 
+const FAILED_COMPACTION: &str = "Summary failed, so nothing was compacted";
+
 fn compaction_words(before: u64, after: u64, at: i64, now: i64) -> String {
     let size = if after > 0 { format!("{} → {}", compact_tokens(before), compact_tokens(after)) } else { compact_tokens(before) };
     let when = if crate::chief::midnight(at) >= crate::chief::midnight(now) {
@@ -280,9 +282,21 @@ fn compaction_words(before: u64, after: u64, at: i64, now: i64) -> String {
 }
 
 fn compaction(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
-    let Some(done) = &line.compacted else { return el() };
     let key = format!("chief-compaction-{}", line.id);
     let part = |name: &str| format!("{key}/{name}");
+    let Some(done) = &line.compacted else {
+        let mut failed = col()
+            .key(key.clone())
+            .w_full()
+            .px(pad)
+            .gap(4.0)
+            .child(text(FAILED_COMPACTION).key(part("failed")).font(sans(13.0, 400.0)).color(p.bad).wrap());
+        let details = line.text();
+        if !details.is_empty() {
+            failed = failed.child(text(details).key(part("details")).font(sans(12.5, 400.0)).color(p.ink3).wrap());
+        }
+        return failed;
+    };
     let open = s.compactions_open.contains(&line.id);
     let id = line.id.clone();
     let head = row()

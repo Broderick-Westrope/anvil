@@ -995,9 +995,8 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	compactionMsg.AddFinish(message.FinishReasonEndTurn, "", "")
 	// Use parent ctx (not genCtx) so the CompactionContent update
 	// survives even if the user cancels between LLM completion and
-	// this write. Without this, the compaction message would retain
-	// its streaming TextContent instead of the final CompactionContent,
-	// silently losing all compacted history.
+	// this write. Without it the compaction never lands, and the
+	// finished, billed summary is lost.
 	err = a.messages.Update(persistCtx, compactionMsg)
 	if err != nil {
 		return localPersistence(persistCtx, err)

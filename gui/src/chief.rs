@@ -903,6 +903,26 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_compaction_says_nothing_was_compacted_and_why() {
+        let mut rt = runtime(None);
+        let failed = crate::chat::line(
+            &serde_json::from_value(json!({"id": "k9", "role": "assistant", "session_id": "chief-topics", "message_type": "compaction",
+                "parts": [{"type": "text", "data": {"text": "Half a summary"}}, {"type": "finish", "data": {"reason": "error", "message": "Summary failed, so nothing was compacted", "details": "overloaded_error: Overloaded"}}]}))
+            .unwrap(),
+        )
+        .unwrap();
+        feed(&mut rt, vec![Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(failed) }]);
+        let (x, y) = rt.find("chief-msgs").unwrap();
+        rt.pointer_move(x, y);
+        rt.wheel(x, y, 5000.0);
+        rt.frame(1.0 / 60.0);
+        let shown = texts(&rt);
+        assert!(shown.iter().any(|t| t == "Summary failed, so nothing was compacted"), "{shown:?}");
+        assert!(shown.iter().any(|t| t == "overloaded_error: Overloaded"), "the reason shows under it");
+        assert!(!shown.iter().any(|t| t.contains("Half a summary")), "what streamed before the failure isn't shown");
+    }
+
+    #[test]
     fn a_compaction_shows_one_line_that_opens_to_its_summary() {
         let mut rt = runtime(None);
         let (x, y) = rt.find("chief-msgs").unwrap();

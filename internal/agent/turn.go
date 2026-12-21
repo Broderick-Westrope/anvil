@@ -905,6 +905,8 @@ func (t *turn) recordFailure(err error) error {
 	return nil
 }
 
+const contextTooLargeHint = "The conversation is too long for this model. Switch to a model with a larger context window or rewind to an earlier message; Summarize Session may also help, since a summary sends less (all three are in the TUI)."
+
 // failureFinish returns the finish reason, title and detail to show for a
 // stream that ended with err.
 func failureFinish(err error) (reason message.FinishReason, title, detail string) {
@@ -924,7 +926,11 @@ func failureFinish(err error) (reason message.FinishReason, title, detail string
 		return message.FinishReasonError, "Request timed out", timeoutErr.userMessage()
 	}
 	if errors.As(err, &providerErr) {
-		return message.FinishReasonError, cmp.Or(stringext.Capitalize(providerErr.Title), defaultTitle), providerErr.Message
+		detail = providerErr.Message
+		if providerErr.IsContextTooLarge() {
+			detail += "\n\n" + contextTooLargeHint
+		}
+		return message.FinishReasonError, cmp.Or(stringext.Capitalize(providerErr.Title), defaultTitle), detail
 	}
 	if errors.As(err, &fantasyErr) {
 		return message.FinishReasonError, cmp.Or(stringext.Capitalize(fantasyErr.Title), defaultTitle), fantasyErr.Message

@@ -14,6 +14,7 @@ import (
 	"charm.land/fantasy/providers/anthropic"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
 )
 
@@ -82,10 +83,12 @@ func TestSummarizeFailure(t *testing.T) {
 			require.NoError(t, listErr)
 			idx := slices.IndexFunc(msgs, func(m message.Message) bool { return m.MessageType == message.MessageTypeCompaction })
 			if tt.abandons {
+				require.ErrorIs(t, err, context.Canceled)
 				require.Equal(t, -1, idx)
 				require.Equal(t, leafID, sess.LeafMessageID)
 				return
 			}
+			require.ErrorContains(t, err, summaryFailedTitle)
 			require.GreaterOrEqual(t, idx, 0)
 			placeholder := msgs[idx]
 			require.Equal(t, placeholder.ID, sess.LeafMessageID)
@@ -95,10 +98,51 @@ func TestSummarizeFailure(t *testing.T) {
 			finish := placeholder.FinishPart()
 			require.NotNil(t, finish)
 			require.Equal(t, message.FinishReasonError, finish.Reason)
-			require.Equal(t, "Summarization Error", finish.Message)
+			require.Equal(t, "Summary failed, so nothing was compacted", finish.Message)
 			require.Equal(t, tt.wantErr.Error(), finish.Details)
 		})
 	}
+}
+
+func TestASummaryTooLargeForTheModelSaysWhatHelps(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	tooLarge := &fantasy.ProviderError{Title: "bad request", Message: "prompt is too long", StatusCode: http.StatusBadRequest, ContextTooLargeErr: true}
+	model := &recordingModel{respond: func(int) ([]fantasy.StreamPart, error) {
+		return []fantasy.StreamPart{{Type: fantasy.StreamPartTypeError, Error: tooLarge}}, nil
+	}}
+	m := Model{Model: model, CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 1000}}
+	a := sideCallAgent(env, m, m, "", config.ProviderConfig{})
+	sessionID, _ := sessionWithUserMessage(t, env)
+
+	err := a.summarizeOwned(t.Context(), sessionID, nil)
+	require.ErrorIs(t, err, tooLarge)
+	require.ErrorContains(t, err, summaryTooLargeHint)
+
+	sess, err := env.sessions.Get(t.Context(), sessionID)
+	require.NoError(t, err)
+	leaf, err := env.messages.Get(t.Context(), sess.LeafMessageID)
+	require.NoError(t, err)
+	require.Equal(t, message.MessageTypeCompaction, leaf.MessageType)
+	require.Equal(t, summaryFailedTitle, leaf.FinishPart().Message)
+	require.Contains(t, leaf.FinishPart().Details, summaryTooLargeHint)
+	require.Contains(t, leaf.FinishPart().Details, tooLarge.Error())
+}
+
+func TestAFailedSummarysTextDoesntShortenTheNextCut(t *testing.T) {
+	t.Parallel()
+	text := func(id string, role message.MessageRole, tokens int) message.Message {
+		return message.Message{ID: id, Role: role, Parts: []message.ContentPart{message.TextContent{Text: strings.Repeat("x", tokens*4)}}}
+	}
+	failed := text("failed", message.Assistant, 30000)
+	failed.MessageType = message.MessageTypeCompaction
+	path := []message.Message{text("u1", message.User, 100), text("a1", message.Assistant, 100), text("u2", message.User, 100), failed, text("u3", message.User, 100)}
+	m := Model{Model: &recordingModel{}, CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 1000}}
+	a := sideCallAgent(testEnv(t), m, m, "", config.ProviderConfig{})
+
+	cut := a.cutForCompaction(session.Session{PromptTokens: 1}, path, path)
+
+	require.Equal(t, "u1", cut.firstKeptEntryID)
 }
 
 // TestSummarizeIgnoresUnsignedReasoning covers reasoning that ends without

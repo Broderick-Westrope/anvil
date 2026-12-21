@@ -163,10 +163,11 @@ type uiTestWorkspace struct {
 	clearedQueues []string
 	// inputs records the raw input of each AgentRun, and runErr is what
 	// each returns.
-	inputs     []agent.QueuedInput
-	runErr     error
-	cancelled  []string
-	historyFor []string
+	inputs       []agent.QueuedInput
+	runErr       error
+	summarizeErr error
+	cancelled    []string
+	historyFor   []string
 	// commands and commandsErr are what CustomCommands returns, and
 	// prompts what MCPPromptCommands returns.
 	commands    []commands.CustomCommand
@@ -303,6 +304,8 @@ func (w *uiTestWorkspace) AgentEditQueued(id, itemID string) (agent.QueuedInput,
 	}
 	return agent.QueuedInput{}, agent.ErrNotQueued
 }
+
+func (w *uiTestWorkspace) AgentSummarize(context.Context, string) error { return w.summarizeErr }
 
 func (w *uiTestWorkspace) AgentSetQueueDialogOpen(id string, open bool) { w.dialogOpen[id] = open }
 func (w *uiTestWorkspace) AgentClearQueue(id string)                    { w.clearedQueues = append(w.clearedQueues, id) }

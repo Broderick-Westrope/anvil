@@ -371,7 +371,10 @@ pub enum Part {
     Text(String),
     ToolCall(ToolCall),
     ToolResult(ToolResult),
-    Finish(String),
+    Finish {
+        reason: String,
+        details: String,
+    },
     /// A file or image sent with a prompt: its path, or its name when pasted.
     Binary(String),
     Compaction(Compaction),
@@ -410,6 +413,7 @@ impl<'de> Deserialize<'de> for Part {
         #[serde(default)]
         struct FinishData {
             reason: String,
+            details: String,
         }
         let tagged = Tagged::deserialize(deserializer)?;
         let decode = |data: Value| -> Option<Part> {
@@ -418,7 +422,7 @@ impl<'de> Deserialize<'de> for Part {
                 "tool_call" => serde_json::from_value(data).ok().map(Part::ToolCall),
                 "tool_result" => serde_json::from_value(data).ok().map(Part::ToolResult),
                 "binary" => serde_json::from_value::<BinaryData>(data).ok().map(|b| Part::Binary(b.path)),
-                "finish" => serde_json::from_value::<FinishData>(data).ok().map(|f| Part::Finish(f.reason)),
+                "finish" => serde_json::from_value::<FinishData>(data).ok().map(|f| Part::Finish { reason: f.reason, details: f.details }),
                 "compaction" => serde_json::from_value(data).ok().map(Part::Compaction),
                 _ => None,
             }

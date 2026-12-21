@@ -137,6 +137,12 @@ func TestFailureFinish(t *testing.T) {
 			wantTitle:  "Overloaded",
 			wantDetail: "try again later",
 		},
+		"context too large says what helps": {
+			err:        &fantasy.ProviderError{Title: "bad request", Message: "prompt is too long", ContextTooLargeErr: true},
+			wantReason: message.FinishReasonError,
+			wantTitle:  "Bad Request",
+			wantDetail: "prompt is too long\n\n" + contextTooLargeHint,
+		},
 		"provider error without title": {
 			err:        &fantasy.ProviderError{Message: "no title"},
 			wantReason: message.FinishReasonError,

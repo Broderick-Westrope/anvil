@@ -7,11 +7,11 @@ import "slices"
 // compaction boundaries, branch summaries, and filters out metadata
 // entries.
 func FilterBranchPathForContext(path []Message) []Message {
-	// Find the most recent compaction message (nearest to leaf = last
-	// occurrence in root→leaf order).
 	compactionIdx := -1
+	var compaction CompactionContent
 	for i := len(path) - 1; i >= 0; i-- {
-		if path[i].MessageType == MessageTypeCompaction {
+		if landed, ok := path[i].LandedCompaction(); ok {
+			compaction = landed
 			compactionIdx = i
 			break
 		}
@@ -26,13 +26,6 @@ func FilterBranchPathForContext(path []Message) []Message {
 	// entries themselves.
 	start := 0
 	if compactionIdx >= 0 {
-		var compaction CompactionContent
-		for _, part := range path[compactionIdx].Parts {
-			if cc, ok := part.(CompactionContent); ok {
-				compaction = cc
-				break
-			}
-		}
 		// Emit the compaction summary as a synthetic user message.
 		if compaction.Summary != "" {
 			result = append(result, Message{
@@ -77,8 +70,8 @@ func FilterMetadataMessage(msg Message) *Message {
 	case MessageTypeJobEvent:
 		return &msg
 	case MessageTypeCompaction:
-		// Older compactions on the path are skipped — only the most
-		// recent one is processed by the caller.
+		// Compactions are never sent: the caller applies the most
+		// recent landed one.
 		return nil
 	case MessageTypeBranchSummary:
 		var summaryText string
