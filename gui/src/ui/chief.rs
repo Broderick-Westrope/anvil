@@ -492,7 +492,8 @@ pub fn handled_view(s: &State, q: &Question, p: &Palette) -> El {
         .radius(12.0)
         .child(text(word).key("handled-answer/word").font(sans(13.0, 600.0).lh(18.0)).color(p.ink2));
     if !dismissed {
-        card = card.child(col().key("handled-answer/text").w_full().child(markdown(s, &q.answer, 20.0, 30.0, p)));
+        let answer = memo("handled-answer-md", (q.answer.clone(), s.handles().version), || markdown(s, &q.answer, 20.0, 30.0, p));
+        card = card.child(col().key("handled-answer/text").w_full().child(answer));
     }
     if !reason.is_empty() {
         card = card.child(
@@ -502,7 +503,9 @@ pub fn handled_view(s: &State, q: &Question, p: &Palette) -> El {
                 .pt(4.0)
                 .gap(4.0)
                 .child(text("Why the chief settled it").font(sans(12.5, 600.0).lh(17.0)).color(p.ink3))
-                .child(col().key("handled-why/text").w_full().child(rendered(s, &reason, sans(13.5, 400.0).lh(20.0), false, p))),
+                .child(col().key("handled-why/text").w_full().child(memo("handled-why-md", (reason.clone(), s.handles().version), || {
+                    rendered(s, &reason, sans(13.5, 400.0).lh(20.0), false, p)
+                }))),
         );
     }
     let mut out = col()
@@ -515,7 +518,8 @@ pub fn handled_view(s: &State, q: &Question, p: &Palette) -> El {
         out = out.child(kvline(if dismissed { "Dismissed" } else { "Answered" }, &clock(q.resolved_at), p));
     }
     if !rest.trim().is_empty() {
-        out = out.child(col().key("handled-question").w_full().mt(28.0).child(markdown(s, &rest, 17.0, 28.0, p)));
+        let question = memo("handled-question-md", (rest.clone(), s.handles().version), || markdown(s, &rest, 17.0, 28.0, p));
+        out = out.child(col().key("handled-question").w_full().mt(28.0).child(question));
     }
     out.child(card)
 }

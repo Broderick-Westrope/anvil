@@ -145,7 +145,8 @@ fn question_view(s: &State, q: &Question, p: &Palette) -> El {
 
 /// The lead's message, rendered as the Markdown it wrote.
 fn message(s: &State, source: &str, p: &Palette) -> El {
-    col().key("focus-message").w_full().child(markdown(s, source, 17.0, 28.0, p))
+    let body = rune::memo("focus-message-body", (source.to_string(), s.handles().version), || markdown(s, source, 17.0, 28.0, p));
+    col().key("focus-message").w_full().child(body)
 }
 
 /// Markdown in the mock's `.md`: serif at `size` on `line` leading, ink text, faint inline code.
@@ -175,7 +176,7 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
     let (mention, code) = (handles.clone(), handles.clone());
     let home = Rc::new(links::home());
     let (in_text, in_code, in_targets) = (home.clone(), home.clone(), home);
-    Markdown::new(source)
+    Markdown::new(links::escape_home_tildes(source))
         .wrap_anywhere(true)
         .html_as_text(true)
         .hard_breaks(typed)

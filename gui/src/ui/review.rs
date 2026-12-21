@@ -104,9 +104,13 @@ fn read_chips(docs: &[Doc], p: &Palette) -> El {
                 .hover_group()
                 .child(icon(&theme::DOC, 18.0).key(part("glyph")).color(p.ink2).group_color(p.ink))
                 .child(words)
-                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| match links::existing(&again, &links::home()) {
-                    Some(path) => s.open_file(&path, tx.clock()),
-                    None => s.actions.say(format!("{again} isn't there"), tx.clock()),
+                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| {
+                    let home = links::home();
+                    match links::existing(&again, &home) {
+                        Some(path) => s.open_file(&path, tx.clock()),
+                        None if links::linkable(&again, &home) => s.actions.say(format!("{again} isn't there"), tx.clock()),
+                        None => s.actions.say(format!("The GUI doesn't open files from {again}"), tx.clock()),
+                    }
                 })),
         );
     }

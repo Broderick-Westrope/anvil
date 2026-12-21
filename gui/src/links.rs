@@ -26,9 +26,17 @@ pub const FILE: &str = "file://";
 const OPENS: &[&str] = &[
     "md", "markdown", "mdx", "txt", "text", "rst", "adoc", "org", "pdf", "rtf",
     "json", "jsonl", "yaml", "yml", "toml", "csv", "tsv", "log", "xml", "diff", "patch", "mmd", "mermaid",
-    "docx", "xlsx", "pptx", "pages", "numbers", "key", "ipynb",
+    "docx", "xlsx", "pptx", "pages", "numbers", "ipynb",
     "png", "jpg", "jpeg", "gif", "webp", "heic", "svg", "html", "htm",
     "go", "rs", "ts", "tsx", "js", "css", "sql", "proto", "swift", "c", "h", "cc", "cpp", "java", "kt",
+];
+
+/// Folder extensions macOS treats as one item (apps, installers, plug-ins), revealed rather
+/// than opened; a folder with `Contents/` counts too.
+#[rustfmt::skip]
+const PACKAGES: &[&str] = &[
+    "app", "pkg", "mpkg", "bundle", "framework", "plugin", "kext", "appex", "xpc", "saver", "qlgenerator", "mdimporter",
+    "prefpane", "wdgt", "osax", "scptd", "workflow", "action", "photoslibrary",
 ];
 
 /// Places a path link never goes: system folders, whose paths in prose are commands and
@@ -88,6 +96,54 @@ pub fn mentions(run: &str, handles: &Handles) -> Vec<TextLink> {
 
 pub fn code(code: &str, handles: &Handles) -> Option<String> {
     handles.target(code.trim().trim_start_matches('@'))
+}
+
+/// `source` with each `~/` that starts a word escaped as `\~/`, outside code fences and inline
+/// code: the Markdown parser strikes text through between two single `~`, which would eat the
+/// tilde of `(~/a.md) and (~/b.md)` before `paths` sees it.
+pub fn escape_home_tildes(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut fence: Option<&str> = None;
+    for line in source.split_inclusive('\n') {
+        let opener = line.trim_start();
+        let marker = ["```", "~~~"].into_iter().find(|m| opener.starts_with(m));
+        match (fence, marker) {
+            (None, Some(m)) => fence = Some(m),
+            (Some(open), Some(m)) if open == m => fence = None,
+            _ => {}
+        }
+        if fence.is_some() || marker.is_some() {
+            out.push_str(line);
+            continue;
+        }
+        let mut code: Option<usize> = None;
+        let mut prev: Option<char> = None;
+        let mut chars = line.char_indices().peekable();
+        while let Some((at, c)) = chars.next() {
+            if c == '`' {
+                let mut run = 1;
+                while chars.peek().is_some_and(|&(_, n)| n == '`') {
+                    chars.next();
+                    run += 1;
+                }
+                code = match code {
+                    None => Some(run),
+                    Some(open) if open == run => None,
+                    other => other,
+                };
+                out.push_str(&"`".repeat(run));
+                prev = Some('`');
+                continue;
+            }
+            let starts_word = prev.is_none_or(|p| !(p.is_alphanumeric() || p == '\\' || p == '~'));
+            if c == '~' && code.is_none() && starts_word && line[at..].starts_with("~/") {
+                out.push('\\');
+            }
+            out.push(c);
+            prev = Some(c);
+        }
+    }
+    out
 }
 
 /// The home folder `~/` stands for: `HOME`, which launchd sets for the installed app too.
@@ -230,8 +286,12 @@ pub enum Opening {
 /// (not a bundle) or a file whose extension is in `OPENS` opens; anything else is shown in
 /// Finder.
 pub fn how_to_open(path: &Path) -> Opening {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
+    if path.is_dir() {
+        let package = ext.as_deref().is_some_and(|e| PACKAGES.contains(&e)) || path.join("Contents").is_dir();
+        return if package { Opening::Reveal } else { Opening::Open };
+    }
     match path.extension() {
-        None if path.is_dir() => Opening::Open,
         Some(ext) if path.is_file() && OPENS.contains(&ext.to_string_lossy().to_ascii_lowercase().as_str()) => Opening::Open,
         _ => Opening::Reveal,
     }
@@ -253,11 +313,36 @@ pub fn follow(url: &str, home: &Path) -> Destination {
     if lower.starts_with("https://") || lower.starts_with("http://") {
         return Destination::Web(url.to_string());
     }
-    let written = url.strip_prefix(FILE).unwrap_or(url);
-    match existing(written, home) {
+    let written = match url.strip_prefix(FILE) {
+        Some(rest) => percent_decoded(rest),
+        None => url.to_string(),
+    };
+    match existing(&written, home) {
         Some(path) => Destination::File(path),
         None => Destination::Refused,
     }
+}
+
+/// `%XX` escapes decoded, as a written `file://` link may carry them; anything malformed is
+/// kept as written.
+fn percent_decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let hex = bytes.get(at + 1..at + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (bytes[at], hex) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                at += 3;
+            }
+            (byte, _) => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_string())
 }
 
 pub fn file_name(path: &Path) -> String {
@@ -369,6 +454,11 @@ mod tests {
         assert_eq!(at(&file), Destination::File(doc.clone()));
         assert_eq!(at(&doc.display().to_string()), Destination::File(doc.clone()), "a written link to a path");
         assert_eq!(at("~/plan.md"), Destination::File(doc.clone()));
+        let spaced = home.path().join("My Docs/plan.md");
+        std::fs::create_dir_all(spaced.parent().unwrap()).unwrap();
+        std::fs::write(&spaced, "x").unwrap();
+        let encoded = format!("{FILE}{}", spaced.display()).replace(' ', "%20");
+        assert_eq!(at(&encoded), Destination::File(spaced), "a written file:// link may be percent-encoded");
         assert_eq!(at(&format!("{FILE}{}/gone.md", home.path().display())), Destination::Refused, "a file that isn't there");
         assert_eq!(at(&format!("{}:12", doc.display())), Destination::File(doc.clone()), "a line suffix");
         assert_eq!(at("/usr/bin/open"), Destination::Refused, "system folders never link");
@@ -423,6 +513,13 @@ mod tests {
         assert_eq!(code_path("/v1/call/{method}", home.path()), None);
     }
 
+    #[test]
+    fn home_tildes_are_escaped_outside_code() {
+        assert_eq!(escape_home_tildes("a (~/x.md) and (~/y.md)"), "a (\\~/x.md) and (\\~/y.md)");
+        assert_eq!(escape_home_tildes("`~/x.md` and ~~gone~~ and a~/b"), "`~/x.md` and ~~gone~~ and a~/b");
+        assert_eq!(escape_home_tildes("```\n~/x.md\n```\n~/y.md"), "```\n~/x.md\n```\n\\~/y.md");
+    }
+
     #[cfg(unix)]
     #[test]
     fn only_documents_and_folders_open_and_the_rest_is_revealed() {
@@ -439,6 +536,10 @@ mod tests {
         assert_eq!(how_to_open(&loose), Opening::Open, "a document with the exec bit still opens by its extension");
         assert_eq!(how_to_open(&home.path().join("run.sh")), Opening::Reveal);
         assert_eq!(how_to_open(&home.path().join("Thing.app")), Opening::Reveal);
+        std::fs::create_dir_all(home.path().join("me.github.io")).unwrap();
+        assert_eq!(how_to_open(&home.path().join("me.github.io")), Opening::Open, "a dotted folder isn't a package");
+        std::fs::create_dir_all(home.path().join("Odd.thing/Contents")).unwrap();
+        assert_eq!(how_to_open(&home.path().join("Odd.thing")), Opening::Reveal, "a folder with Contents/ is");
         assert_eq!(how_to_open(&home.path().join("cert.p12")), Opening::Reveal, "an unknown type is never opened");
         assert_eq!(how_to_open(&home.path().join("x.code-workspace")), Opening::Reveal);
     }
@@ -538,6 +639,22 @@ mod headless {
         click(&mut rt, &doc_link);
         assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("plan.md isn't there any more"));
         assert_eq!(rt.state.actions.launched().len(), 2);
+    }
+
+    #[test]
+    fn home_paths_in_parentheses_link_rather_than_strike_through() {
+        let dir = tempfile::tempdir_in(super::home()).unwrap();
+        let name = dir.path().file_name().unwrap().to_string_lossy().into_owned();
+        for doc in ["a.md", "b.md"] {
+            std::fs::write(dir.path().join(doc), "x").unwrap();
+        }
+        let mut rt = runtime();
+        say(&mut rt, "x4", Role::Chief, &format!("Design (~/{name}/a.md) and notes (~/{name}/b.md)."));
+        let found = links(&rt);
+        for doc in ["a.md", "b.md"] {
+            let want = format!("{}{}", super::FILE, dir.path().join(doc).display());
+            assert!(found.contains(&want), "missing {want}: {found:?}");
+        }
     }
 
     #[cfg(unix)]

@@ -131,9 +131,18 @@ pub fn open_file_command(path: &std::path::Path, reveal: bool) -> Vec<String> {
     argv
 }
 
+/// Runs the open command; when no app takes an allowed type, shows the file in Finder instead
+/// and says so.
 #[cfg(target_os = "macos")]
 fn open_file_now(argv: &[String]) -> Result<(), String> {
-    run_command(argv)
+    let Err(why) = run_command(argv) else { return Ok(()) };
+    if argv.iter().any(|arg| arg == "-R") {
+        return Err(why);
+    }
+    let mut reveal = argv.to_vec();
+    reveal.insert(1, "-R".into());
+    run_command(&reveal)?;
+    Err("no app opens it, so it's shown in Finder".into())
 }
 
 #[cfg(not(target_os = "macos"))]

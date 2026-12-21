@@ -285,10 +285,13 @@ impl Reading {
             if line.trim_start().starts_with("```") {
                 fenced = !fenced;
             } else if !fenced && let Some(rest) = read_line(line) {
-                found = Some((at, read_docs(rest, home)));
+                let docs = read_docs(rest, home);
+                if !docs.is_empty() {
+                    found = Some((at, docs));
+                }
             }
         }
-        let Some((at, docs)) = found.filter(|(_, docs)| !docs.is_empty()) else {
+        let Some((at, docs)) = found else {
             return Reading { docs: Vec::new(), report: report.to_string() };
         };
         if docs.iter().any(|d| d.path.is_none()) {
