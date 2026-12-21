@@ -290,7 +290,7 @@ fn compaction(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
             .w_full()
             .px(pad)
             .gap(4.0)
-            .child(text(FAILED_COMPACTION).key(part("failed")).font(sans(13.0, 400.0)).color(p.bad));
+            .child(text(FAILED_COMPACTION).key(part("failed")).font(sans(13.0, 400.0)).color(p.bad).wrap());
         let details = line.text();
         if !details.is_empty() {
             failed = failed.child(text(details).key(part("details")).font(sans(12.5, 400.0)).color(p.ink3).wrap());

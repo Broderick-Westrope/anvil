@@ -40,10 +40,6 @@ func HasInfoFooter(msg *message.Message) bool {
 	return finish != nil && finish.Reason == message.FinishReasonEndTurn && msg.MessageType != message.MessageTypeCompaction
 }
 
-func (c *CompactionItem) compaction() (message.CompactionContent, bool) {
-	return c.message.LandedCompaction()
-}
-
 // HandleMouseClick implements MouseClickable: a click on a finished
 // compaction opens or closes it. It reports false, since the inherited
 // thinking drill-in would otherwise take the click.
@@ -60,7 +56,7 @@ func (c *CompactionItem) SetMessage(msg *message.Message) {
 }
 
 func (c *CompactionItem) ToggleExpanded() bool {
-	if _, ok := c.compaction(); !ok {
+	if _, ok := c.message.LandedCompaction(); !ok {
 		return false
 	}
 	c.expanded = !c.expanded
@@ -69,7 +65,7 @@ func (c *CompactionItem) ToggleExpanded() bool {
 }
 
 func (c *CompactionItem) HandleKeyEvent(key tea.KeyMsg) (bool, tea.Cmd) {
-	content, ok := c.compaction()
+	content, ok := c.message.LandedCompaction()
 	if k := key.String(); ok && (k == "c" || k == "y") {
 		return true, common.CopyToClipboard(content.Summary, "Summary copied to clipboard")
 	}
@@ -77,14 +73,14 @@ func (c *CompactionItem) HandleKeyEvent(key tea.KeyMsg) (bool, tea.Cmd) {
 }
 
 func (c *CompactionItem) SelectionSource() string {
-	if content, ok := c.compaction(); ok {
+	if content, ok := c.message.LandedCompaction(); ok {
 		return strings.TrimSpace(content.Summary)
 	}
 	return c.AssistantMessageItem.SelectionSource()
 }
 
 func (c *CompactionItem) RawRender(width int) string {
-	content, ok := c.compaction()
+	content, ok := c.message.LandedCompaction()
 	if !ok && c.message.IsFinished() {
 		return c.AssistantMessageItem.RawRender(width)
 	}
@@ -101,7 +97,7 @@ func (c *CompactionItem) RawRender(width int) string {
 }
 
 func (c *CompactionItem) Render(width int) string {
-	if _, ok := c.compaction(); !ok && c.message.IsFinished() {
+	if _, ok := c.message.LandedCompaction(); !ok && c.message.IsFinished() {
 		return c.AssistantMessageItem.Render(width)
 	}
 	prefix := assistantPrefix(c.sty, c.focused)
