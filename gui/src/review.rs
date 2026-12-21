@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rune::Tx;
 
-use crate::api::{Lead, LeadChange};
+use crate::api::{Lead, LeadChange, PullRequest};
 use crate::app::State;
 use crate::model::ChangeLook;
 
@@ -210,6 +210,95 @@ fn full_hash(sha: &str) -> bool {
     matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// The most characters of a report's first line a done row shows before it uses the PR's state.
+pub const REPORT_MAX: usize = 48;
+
+/// A done lead's row status. Once every PR is decided (merged, closed, or approved with checks
+/// passing), the first one approved and owed a merge, else the last; a PR whose lookup failed is
+/// never decided. Otherwise its report's first line when it fits in [`REPORT_MAX`], else the
+/// state of its first undecided PR, else "Done".
+pub fn done_status(lead: &Lead) -> String {
+    let prs: Vec<&PullRequest> = lead.changes.iter().filter_map(|change| change.pr.as_ref()).collect();
+    let looked_up = lead.changes.iter().all(|change| change.pr_error.is_empty());
+    let mut decided: Vec<(&PullRequest, String)> = prs.iter().map_while(|pr| decided_pr(pr).map(|s| (*pr, s))).collect();
+    if looked_up && decided.len() == prs.len() {
+        let owed = decided.iter().position(|(pr, _)| ChangeLook::of_pr(pr) == ChangeLook::Open);
+        if let Some((_, status)) = owed.or(decided.len().checked_sub(1)).map(|at| decided.swap_remove(at)) {
+            return status;
+        }
+    }
+    let line = report_line(&crate::model::first_line(&lead.result));
+    if !line.is_empty() && line.chars().count() <= REPORT_MAX {
+        return line;
+    }
+    let undecided = prs.into_iter().find(|pr| decided_pr(pr).is_none());
+    undecided.map_or_else(|| "Done".to_string(), pr_status)
+}
+
+/// A PR's state when nothing is left but merging it, or it's over.
+fn decided_pr(pr: &PullRequest) -> Option<String> {
+    let n = pr.number;
+    match ChangeLook::of_pr(pr) {
+        ChangeLook::Merged => Some(format!("PR #{n} merged")),
+        ChangeLook::Closed => Some(format!("PR #{n} closed")),
+        ChangeLook::Open if pr.review_decision == "approved" && Checks::of_pr(pr) == Some(Checks::Passing) => {
+            Some(format!("PR #{n} approved · merge"))
+        }
+        _ => None,
+    }
+}
+
+/// An undecided PR's state: draft, its review decision and its checks.
+fn pr_status(pr: &PullRequest) -> String {
+    let decision = match pr.review_decision.as_str() {
+        "review_required" => Some("review required"),
+        "changes_requested" => Some("changes requested"),
+        "approved" => Some("approved"),
+        _ => None,
+    };
+    let words: Vec<&str> = pr.draft.then_some("draft").into_iter().chain(decision).chain(Checks::of_pr(pr).map(|c| c.words())).collect();
+    if words.is_empty() { format!("PR #{} open", pr.number) } else { format!("PR #{} · {}", pr.number, words.join(" · ")) }
+}
+
+/// A report's first line as a row reads it: link and image text kept, bare and `<…>` URLs
+/// dropped, code spans' backticks, emphasis and heading marks gone, spaces collapsed. Emphasis
+/// touching a word character outside its markers (`__init__.py`, `a*b*`) stays as written.
+fn report_line(text: &str) -> String {
+    use rune_markdown::{Event, LinkType, Options, Parser, Tag};
+    let mut out = String::new();
+    let mut skip = 0usize;
+    for (event, range) in Parser::new_ext(text, Options::ENABLE_AUTOLINKS).into_offset_iter() {
+        if skip > 0 {
+            match event {
+                Event::Start(_) => skip += 1,
+                Event::End(_) => skip -= 1,
+                _ => {}
+            }
+            continue;
+        }
+        match event {
+            Event::Start(Tag::Link { link_type: LinkType::Autolink | LinkType::Email, .. }) => skip = 1,
+            Event::Start(Tag::Emphasis | Tag::Strong) if in_a_word(text, range.clone()) => {
+                out.push_str(&text[range]);
+                skip = 1;
+            }
+            Event::Text(t) | Event::Code(t) => out.push_str(&t),
+            Event::SoftBreak | Event::HardBreak => out.push(' '),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether the text at `range` touches a letter or digit just outside it, or a `.` before one.
+fn in_a_word(text: &str, range: std::ops::Range<usize>) -> bool {
+    let before = text[..range.start].chars().next_back();
+    let mut after = text[range.end..].chars();
+    let next = after.next();
+    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    word(before) || word(next) || (next == Some('.') && word(after.next()))
+}
+
 impl State {
     pub(crate) fn done_lead(&self) -> Option<&Lead> {
         self.selected_lead().filter(|lead| lead.display_state == "done" && !lead.changes.is_empty())
@@ -344,6 +433,119 @@ mod tests {
 
     fn change(value: Value) -> LeadChange {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn a_decided_lead_owing_a_merge_says_so_over_a_later_merged_pr() {
+        let approved = json!({"number": 409, "state": "open", "review_decision": "approved", "checks": "success"});
+        let merged = json!({"number": 410, "state": "merged"});
+        assert_eq!(done_status(&lead_with_prs("Short report", &[approved, merged])), "PR #409 approved · merge");
+    }
+
+    #[test]
+    fn an_undecided_pr_after_an_approved_one_is_the_fallback() {
+        let approved = json!({"number": 409, "state": "open", "review_decision": "approved", "checks": "success"});
+        let waiting = json!({"number": 410, "state": "open", "review_decision": "review_required"});
+        let long = "x".repeat(REPORT_MAX + 1);
+        assert_eq!(done_status(&lead_with_prs(&long, &[approved.clone(), waiting.clone()])), "PR #410 · review required");
+        assert_eq!(done_status(&lead_with_prs("Short report", &[approved, waiting])), "Short report");
+    }
+
+    #[test]
+    fn a_failed_pr_lookup_keeps_a_lead_from_reading_as_decided() {
+        let lead = |result: &str| -> Lead {
+            serde_json::from_value(json!({"session_id": "d", "display_state": "done", "result": result, "changes": [
+                {"repo": "r", "branch": "a", "pr": {"number": 409, "state": "merged"}},
+                {"repo": "r", "branch": "b", "pr_error": "gh: not logged in"}
+            ]}))
+            .unwrap()
+        };
+        assert_eq!(done_status(&lead("Short report")), "Short report");
+        assert_eq!(done_status(&lead(&"x".repeat(REPORT_MAX + 1))), "Done");
+    }
+
+    fn lead_with_prs(result: &str, prs: &[Value]) -> Lead {
+        let changes: Vec<Value> = prs.iter().map(|pr| json!({"repo": "r", "branch": "b", "pr": pr})).collect();
+        serde_json::from_value(json!({"session_id": "d", "display_state": "done", "result": result, "changes": changes})).unwrap()
+    }
+
+    #[test]
+    fn a_done_lead_whose_pr_merged_says_so_over_its_report() {
+        let lead = lead_with_prs("Short report", &[json!({"number": 409, "state": "merged"})]);
+        assert_eq!(done_status(&lead), "PR #409 merged");
+        let lead = lead_with_prs("Short report", &[json!({"number": 409, "state": "closed"})]);
+        assert_eq!(done_status(&lead), "PR #409 closed");
+    }
+
+    #[test]
+    fn a_done_lead_whose_pr_is_approved_and_green_asks_for_the_merge() {
+        let pr = json!({"number": 409, "state": "open", "review_decision": "approved", "checks": "success"});
+        assert_eq!(done_status(&lead_with_prs("Short report", &[pr])), "PR #409 approved · merge");
+    }
+
+    #[test]
+    fn a_done_lead_shows_its_reports_first_line_when_short() {
+        let pr = json!({"number": 409, "state": "open", "review_decision": "review_required"});
+        assert_eq!(done_status(&lead_with_prs("\nNeeds your **merge** OK\n\nDetail.", &[pr])), "Needs your merge OK");
+    }
+
+    #[test]
+    fn a_reports_first_line_loses_links_urls_emphasis_and_heading_marks_before_the_count() {
+        let report = "Opened [PR #412](https://github.com/o/r/pull/412), needs your merge";
+        assert_eq!(done_status(&lead_with_prs(report, &[])), "Opened PR #412, needs your merge");
+        assert_eq!(report_line("## Fixed *the* _retry_ loop, see https://x.io/a/b"), "Fixed the retry loop, see");
+        assert_eq!(report_line("Opened <https://x.io/a> for **you**"), "Opened for you");
+        assert_eq!(report_line("Kept `*.go` and snake_case and 5 * 3"), "Kept *.go and snake_case and 5 * 3");
+        assert_eq!(report_line("#409 merged"), "#409 merged");
+    }
+
+    #[test]
+    fn a_reports_first_line_keeps_identifiers_globs_alt_text_and_link_text() {
+        assert_eq!(report_line("Fixed __init__.py and *.go files"), "Fixed __init__.py and *.go files");
+        assert_eq!(report_line("Kept *.go and a*b and 5 * 3"), "Kept *.go and a*b and 5 * 3");
+        assert_eq!(report_line("See ![the chart](x.png) now"), "See the chart now");
+        assert_eq!(report_line("Read [Foo](https://en.wiki/Foo_(bar)) first"), "Read Foo first");
+    }
+
+    #[test]
+    fn the_report_cutoff_counts_characters_not_bytes() {
+        let fits = "é".repeat(REPORT_MAX);
+        assert_eq!(done_status(&lead_with_prs(&fits, &[])), fits);
+        assert_eq!(done_status(&lead_with_prs(&"é".repeat(REPORT_MAX + 1), &[])), "Done");
+    }
+
+    #[test]
+    fn a_done_lead_with_a_long_report_shows_its_first_prs_state() {
+        let long = "x".repeat(REPORT_MAX + 1);
+        let pr = |extra: Value| {
+            let mut pr = json!({"number": 409, "state": "open"});
+            pr.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            pr
+        };
+        let status = |prs: &[Value]| done_status(&lead_with_prs(&long, prs));
+        assert_eq!(
+            status(&[pr(json!({"review_decision": "review_required"})), json!({"number": 410, "state": "merged"})]),
+            "PR #409 · review required"
+        );
+        assert_eq!(
+            status(&[pr(json!({"review_decision": "changes_requested", "checks": "failure"}))]),
+            "PR #409 · changes requested · checks failing"
+        );
+        assert_eq!(status(&[pr(json!({"draft": true}))]), "PR #409 · draft");
+        assert_eq!(status(&[pr(json!({}))]), "PR #409 open");
+        assert_eq!(status(&[]), "Done");
+        assert_eq!(done_status(&lead_with_prs("", &[])), "Done");
+    }
+
+    #[test]
+    fn a_decided_pr_wins_only_when_every_pr_is_decided() {
+        let merged = json!({"number": 409, "state": "merged"});
+        let open = json!({"number": 410, "state": "open", "review_decision": "review_required"});
+        let long = "x".repeat(REPORT_MAX + 1);
+        assert_eq!(done_status(&lead_with_prs(&long, &[merged.clone(), open.clone()])), "PR #410 · review required");
+        assert_eq!(done_status(&lead_with_prs("Short report", &[merged.clone(), open])), "Short report");
+        let closed = json!({"number": 411, "state": "closed"});
+        assert_eq!(done_status(&lead_with_prs("Short report", &[merged, closed])), "PR #411 closed");
     }
 
     #[test]
