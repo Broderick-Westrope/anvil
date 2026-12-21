@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rune_kit::TextLink;
 
-use crate::api::{Lead, Todo};
+use crate::api::{Lead, PullRequest, Todo};
 use crate::model::{Group, Item, Model, Target};
 
 /// A link to a question's queue row, `question:<id>`.
@@ -65,8 +65,58 @@ fn mentions(text: &str, item: &Item, model: &Model) -> bool {
         return true;
     }
     let prs = row_lead(&item.target, model).into_iter().flat_map(|lead| &lead.changes).filter_map(|change| change.pr.as_ref());
-    let numbers: Vec<i64> = pr_numbers(text).map(|(_, number, _)| number).collect();
-    prs.into_iter().any(|pr| numbers.contains(&pr.number) || names_url(text, &pr.url))
+    prs.into_iter().any(|pr| names_url(text, &pr.url) || names_pr(text, pr, model))
+}
+
+/// Whether `text` names `pr` by number: as `repo#N` or `owner/repo#N` naming its repo, or as a
+/// bare `#N` that no other open lead's PR shares.
+fn names_pr(text: &str, pr: &PullRequest, model: &Model) -> bool {
+    pr_numbers(text).filter(|(_, number, _)| *number == pr.number).any(|(range, _, bare)| {
+        if bare {
+            return sole_pr(model, pr.number).is_some_and(|url| url == pr.url);
+        }
+        let Some((owner, repo)) = url_repo(&pr.url) else { return false };
+        match compact_repo(text, range.start) {
+            Some((named_owner, named_repo)) => {
+                named_repo.eq_ignore_ascii_case(repo) && named_owner.is_none_or(|named| named.eq_ignore_ascii_case(owner))
+            }
+            None => false,
+        }
+    })
+}
+
+/// The URL of the one open lead's PR numbered `number`, when exactly one has it.
+fn sole_pr(model: &Model, number: i64) -> Option<&str> {
+    let urls: BTreeSet<&str> = model
+        .leads()
+        .flat_map(|lead| &lead.changes)
+        .filter_map(|change| change.pr.as_ref())
+        .filter(|pr| pr.number == number && !pr.url.is_empty())
+        .map(|pr| pr.url.as_str())
+        .collect();
+    if urls.len() == 1 { urls.into_iter().next() } else { None }
+}
+
+/// The owner and repo of a GitHub PR URL, `https://github.com/<owner>/<repo>/pull/N`.
+fn url_repo(url: &str) -> Option<(&str, &str)> {
+    let path = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let mut parts = path.split('/').skip(1);
+    let (owner, repo) = (parts.next()?, parts.next()?);
+    (!owner.is_empty() && !repo.is_empty()).then_some((owner, repo))
+}
+
+/// The `repo` or `owner/repo` written right before the `#` at byte `hash`.
+fn compact_repo(text: &str, hash: usize) -> Option<(Option<&str>, &str)> {
+    let before = &text[..hash];
+    let start =
+        before.rfind(|c: char| !(handle_char(c) || c == '/')).map_or(0, |at| at + before[at..].chars().next().map_or(1, char::len_utf8));
+    let name = &before[start..];
+    let (owner, repo) = match name.split_once('/') {
+        Some((owner, repo)) if !owner.is_empty() && !repo.contains('/') => (Some(owner), repo),
+        Some(_) => return None,
+        None => (None, name),
+    };
+    (!repo.is_empty()).then_some((owner, repo))
 }
 
 /// The lead a row stands for: a lead's own, a question's asker, a permission's session.
@@ -233,6 +283,29 @@ mod tests {
         let (model, groups) = queue();
         let todos = [todo("Merge https://github.com/example/tally/pull/412", "pending", ""), todo("Ask @chief and q4", "pending", "")];
         assert_eq!(badges(&todos, &groups, &model), BTreeMap::from([(Target::Lead("lead-lint".into()), 1)]));
+    }
+
+    #[test]
+    fn a_compact_pr_reference_badges_only_the_lead_whose_pr_is_in_that_repo() {
+        let (model, groups) = queue();
+        let lint = BTreeMap::from([(Target::Lead("lead-lint".into()), 1)]);
+        assert_eq!(badges(&[todo("Merge tally#412", "pending", "")], &groups, &model), lint);
+        assert_eq!(badges(&[todo("Merge example/tally#412", "pending", "")], &groups, &model), lint);
+        assert_eq!(badges(&[todo("Merge ferry#412", "pending", "")], &groups, &model), BTreeMap::new(), "another repo's #412");
+    }
+
+    #[test]
+    fn a_bare_pr_number_two_open_leads_share_badges_neither() {
+        let (mut model, groups) = queue();
+        let mut event = crate::fixture::diagram_report();
+        let data = event.data.to_string().replace("lead-lint", "lead-twin").replace("/tally/", "/ferry/");
+        event.key = "lead:lead-twin".into();
+        event.data = serde_json::from_str(&data).expect("a lead decodes");
+        model.apply(model::Update::Stream("chief".into(), crate::wire::StreamMsg::Event(event)));
+        assert!(model.lead("lead-twin").is_some());
+        assert_eq!(badges(&[todo("Get #412 merged", "pending", "")], &groups, &model), BTreeMap::new());
+        let lint = BTreeMap::from([(Target::Lead("lead-lint".into()), 1)]);
+        assert_eq!(badges(&[todo("Get tally#412 merged", "pending", "")], &groups, &model), lint, "the repo picks one");
     }
 
     #[test]
