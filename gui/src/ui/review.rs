@@ -66,32 +66,31 @@ pub(super) fn reported(s: &State, lead: &Lead, key: &str, p: &Palette) -> El {
 }
 
 /// The documents the lead's `Read:` line names, one chip each that opens the file in its default
-/// app. A path that wasn't there shows muted; its press looks again, and says so if it still isn't.
+/// app.
 fn read_chips(docs: &[Doc], p: &Palette) -> El {
     let mut chips = row().key("read").w_full().flex_wrap().gap(8.0).pt(20.0);
     for (at, doc) in docs.iter().enumerate() {
         let key = format!("read-{at}");
         let part = |name: &str| format!("{key}/{name}");
-        let written = doc.written.as_str();
-        let trimmed = written.trim_end_matches('/');
-        let (dir, name) = trimmed.rsplit_once('/').unwrap_or(("", trimmed));
-        let place = if dir.is_empty() { "/" } else { dir };
-        let (place, ink, help) = match (&doc.path, links::linkable(written, &links::home())) {
-            (Some(_), _) => (place.to_string(), p.ink, format!("Open {written}")),
-            (None, true) => (format!("Not found in {place}"), p.ink3, format!("{written} isn't there")),
-            (None, false) => (format!("Not opened from {place}"), p.ink3, format!("{written} is in a place the GUI doesn't open")),
-        };
+        let written = doc.written.trim_end_matches('/');
+        let (dir, name) = written.rsplit_once('/').unwrap_or(("", written));
         let words = col()
             .key(part("words"))
             .min_w(0.0)
-            .child(text(name.to_string()).key(part("name")).font(sans(14.5, 600.0).lh(18.0)).color(ink).truncate())
-            .child(text(place).key(part("dir")).font(sans(12.0, 400.0).lh(16.0)).color(p.ink3).truncate());
-        let again = written.to_string();
+            .child(text(name.to_string()).key(part("name")).font(sans(14.5, 600.0).lh(18.0)).color(p.ink).truncate())
+            .child(
+                text(if dir.is_empty() { "/" } else { dir }.to_string())
+                    .key(part("dir"))
+                    .font(sans(12.0, 400.0).lh(16.0))
+                    .color(p.ink3)
+                    .truncate(),
+            );
+        let path = doc.path.clone();
         chips = chips.child(
             row()
                 .key(key.clone())
                 .label(format!("Open {name}"))
-                .help(help)
+                .help(format!("Open {}", doc.written))
                 .max_w(420.0)
                 .min_h(48.0)
                 .py(8.0)
@@ -104,14 +103,7 @@ fn read_chips(docs: &[Doc], p: &Palette) -> El {
                 .hover_group()
                 .child(icon(&theme::DOC, 18.0).key(part("glyph")).color(p.ink2).group_color(p.ink))
                 .child(words)
-                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| {
-                    let home = links::home();
-                    match links::existing(&again, &home) {
-                        Some(path) => s.open_file(&path, tx.clock()),
-                        None if links::linkable(&again, &home) => s.actions.say(format!("{again} isn't there"), tx.clock()),
-                        None => s.actions.say(format!("The GUI doesn't open files from {again}"), tx.clock()),
-                    }
-                })),
+                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.open_file(&path, tx.clock()))),
         );
     }
     chips

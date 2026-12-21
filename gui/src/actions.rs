@@ -131,23 +131,24 @@ pub fn open_file_command(path: &std::path::Path, reveal: bool) -> Vec<String> {
     argv
 }
 
-/// Runs the open command; when no app takes an allowed type, shows the file in Finder instead
-/// and says so.
+/// Runs the open command for the file `name`; when no app takes an allowed type, shows it in
+/// Finder instead and says so. The error is the whole message to show.
 #[cfg(target_os = "macos")]
-fn open_file_now(argv: &[String]) -> Result<(), String> {
+fn open_file_now(argv: &[String], name: &str) -> Result<(), String> {
     let Err(why) = run_command(argv) else { return Ok(()) };
+    let couldnt = |why: String| format!("Couldn't open {name}: {why}");
     if argv.iter().any(|arg| arg == "-R") {
-        return Err(why);
+        return Err(couldnt(why));
     }
     let mut reveal = argv.to_vec();
     reveal.insert(1, "-R".into());
-    run_command(&reveal)?;
-    Err("no app opens it, so it's shown in Finder".into())
+    run_command(&reveal).map_err(couldnt)?;
+    Err(format!("No app opens {name}, so it's shown in Finder"))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn open_file_now(_argv: &[String]) -> Result<(), String> {
-    Err("opening files works on macOS only".into())
+fn open_file_now(_argv: &[String], name: &str) -> Result<(), String> {
+    Err(format!("Couldn't open {name}: opening files works on macOS only"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -354,19 +355,20 @@ impl Actions {
     /// false when no thread could start.
     pub fn launch(&mut self, folder: &str, url: &str) -> bool {
         let (folder, url_owned) = (folder.to_string(), url.to_string());
-        self.in_background(url, "Revu".into(), move || launch_now(&folder, &url_owned))
+        self.in_background(url, move || launch_now(&folder, &url_owned).map_err(|why| format!("Couldn't open Revu: {why}")))
     }
 
     /// Opens `path` in its default app, or shows it in Finder (`reveal`), on a thread of its own.
     /// A failure comes back as `Update::NotOpened`; false when no thread could start.
     pub fn open_file(&mut self, path: &std::path::Path, reveal: bool) -> bool {
         let argv = open_file_command(path, reveal);
-        self.in_background(&argv.join(" "), crate::links::file_name(path), move || open_file_now(&argv))
+        let name = crate::links::file_name(path);
+        self.in_background(&argv.join(" "), move || open_file_now(&argv, &name))
     }
 
-    /// Runs `job` on a thread, or records `what` for a capturing outbox. A failure comes back as
-    /// `Update::NotOpened` naming `name`.
-    fn in_background(&mut self, what: &str, name: String, job: impl FnOnce() -> Result<(), String> + Send + 'static) -> bool {
+    /// Runs `job` on a thread, or records `what` for a capturing outbox. A failure's message
+    /// comes back as `Update::NotOpened`.
+    fn in_background(&mut self, what: &str, job: impl FnOnce() -> Result<(), String> + Send + 'static) -> bool {
         let Outbox::Live { updates, waker } = &self.outbox else {
             self.launched.push(what.to_string());
             return true;
@@ -376,7 +378,7 @@ impl Actions {
             .name("anvil-gui-launch".into())
             .spawn(move || {
                 if let Err(why) = job()
-                    && updates.send(Update::NotOpened(format!("Couldn't open {name}: {why}"))).is_ok()
+                    && updates.send(Update::NotOpened(why)).is_ok()
                 {
                     waker();
                 }

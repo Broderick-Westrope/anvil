@@ -28,7 +28,7 @@ const OPENS: &[&str] = &[
     "json", "jsonl", "yaml", "yml", "toml", "csv", "tsv", "log", "xml", "diff", "patch", "mmd", "mermaid",
     "docx", "xlsx", "pptx", "pages", "numbers", "ipynb",
     "png", "jpg", "jpeg", "gif", "webp", "heic", "svg", "html", "htm",
-    "go", "rs", "ts", "tsx", "js", "css", "sql", "proto", "swift", "c", "h", "cc", "cpp", "java", "kt",
+    "go", "rs", "tsx", "js", "css", "sql", "proto", "swift", "c", "h", "cc", "cpp", "java", "kt",
 ];
 
 /// Folder extensions macOS treats as one item (apps, installers, plug-ins), revealed rather
@@ -36,15 +36,17 @@ const OPENS: &[&str] = &[
 #[rustfmt::skip]
 const PACKAGES: &[&str] = &[
     "app", "pkg", "mpkg", "bundle", "framework", "plugin", "kext", "appex", "xpc", "saver", "qlgenerator", "mdimporter",
-    "prefpane", "wdgt", "osax", "scptd", "workflow", "action", "photoslibrary",
+    "prefpane", "wdgt", "osax", "scptd", "workflow", "action", "photoslibrary", "sparsebundle", "xcodeproj", "xcworkspace",
+    "playground", "xcarchive",
 ];
 
 /// Places a path link never goes: system folders, whose paths in prose are commands and
 /// devices rather than documents, and network mounts, whose stat can hang the window.
 const SKIPPED: &[&str] = &["/usr/", "/bin/", "/sbin/", "/dev/", "/etc/", "/system/", "/private/etc/", "/volumes/", "/net/", "/network/"];
 
-/// Under home, cloud folders, whose not-yet-downloaded files can stall a stat on the provider.
-const SKIPPED_HOME: &str = "Library/CloudStorage/";
+/// Under home, cloud folders (File Provider and iCloud Drive), whose not-yet-downloaded files
+/// can stall a stat on the provider.
+const SKIPPED_HOME: &[&str] = &["Library/CloudStorage/", "Library/Mobile Documents/"];
 
 /// How many following words a path may take in across single spaces (`Application Support`).
 const SPACED_WORDS: usize = 4;
@@ -126,8 +128,15 @@ pub fn escape_home_tildes(source: &str) -> String {
                     chars.next();
                     run += 1;
                 }
+                let closes_later = || {
+                    let fence = "`".repeat(run);
+                    line[at + run..].match_indices(&fence).any(|(i, _)| {
+                        let after = at + run + i + run;
+                        !line[after..].starts_with('`') && !line[..at + run + i].ends_with('`')
+                    })
+                };
                 code = match code {
-                    None => Some(run),
+                    None if closes_later() => Some(run),
                     Some(open) if open == run => None,
                     other => other,
                 };
@@ -163,10 +172,10 @@ fn expand(path: &str, home: &Path) -> Option<PathBuf> {
     };
     let path = lexical(&path);
     let shown = path.to_string_lossy().to_lowercase();
-    let cloud = home.join(SKIPPED_HOME).to_string_lossy().to_lowercase();
+    let cloud = SKIPPED_HOME.iter().any(|dir| shown.starts_with(&home.join(dir).to_string_lossy().to_lowercase()));
     let normal = |p: &Path| p.components().filter(|c| matches!(c, Component::Normal(_))).count();
     let deep_enough = if written_home { normal(&path) > normal(home) } else { normal(&path) >= 2 };
-    let skipped = shown.starts_with(&cloud) || SKIPPED.iter().any(|skip| shown.starts_with(skip));
+    let skipped = cloud || SKIPPED.iter().any(|skip| shown.starts_with(skip));
     (deep_enough && !skipped).then_some(path)
 }
 
@@ -184,11 +193,6 @@ fn lexical(path: &Path) -> PathBuf {
         }
     }
     out
-}
-
-/// Whether a link may go where `written` points, whether or not anything is there.
-pub fn linkable(written: &str, home: &Path) -> bool {
-    expand(written, home).is_some()
 }
 
 /// The file `written` (absolute or `~/`) names, if it exists: the path itself, or the path
@@ -462,7 +466,11 @@ mod tests {
         assert_eq!(at(&format!("{FILE}{}/gone.md", home.path().display())), Destination::Refused, "a file that isn't there");
         assert_eq!(at(&format!("{}:12", doc.display())), Destination::File(doc.clone()), "a line suffix");
         assert_eq!(at("/usr/bin/open"), Destination::Refused, "system folders never link");
-        assert!(!linkable("/volumes/nas/x.md", home.path()) && !linkable("~/Library/CloudStorage/GoogleDrive/x.md", home.path()));
+        for skipped in
+            ["/volumes/nas/x.md", "~/Library/CloudStorage/GoogleDrive/x.md", "~/Library/Mobile Documents/com~apple~CloudDocs/x.md"]
+        {
+            assert_eq!(expand(skipped, home.path()), None, "{skipped}");
+        }
         assert_eq!(at("/Users/../usr/bin/open"), Destination::Refused, "nor through ..");
         assert_eq!(at("/tmp"), Destination::Refused, "a bare top-level folder isn't a document");
         assert_eq!(at("~/"), Destination::Refused);
@@ -518,6 +526,7 @@ mod tests {
         assert_eq!(escape_home_tildes("a (~/x.md) and (~/y.md)"), "a (\\~/x.md) and (\\~/y.md)");
         assert_eq!(escape_home_tildes("`~/x.md` and ~~gone~~ and a~/b"), "`~/x.md` and ~~gone~~ and a~/b");
         assert_eq!(escape_home_tildes("```\n~/x.md\n```\n~/y.md"), "```\n~/x.md\n```\n\\~/y.md");
+        assert_eq!(escape_home_tildes("a stray ` then (~/x.md)"), "a stray ` then (\\~/x.md)", "an unclosed backtick is literal");
     }
 
     #[cfg(unix)]
