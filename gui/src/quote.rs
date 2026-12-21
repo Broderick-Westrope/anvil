@@ -335,6 +335,33 @@ mod tests {
             assert!(quote_button(&rt).is_some());
         }
 
+        #[test]
+        fn quote_stays_inside_the_messages_when_the_selection_fills_them() {
+            let mut rt = runtime(None);
+            let long: Vec<String> = (1..=60).map(|n| format!("Paragraph number {n} of a long reply.")).collect();
+            say(&mut rt, "c1", Role::Chief, &long.join("\n\n"));
+            let key =
+                |rt: &rune::Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap().rect;
+            let (view, reply) = (key(&rt, "chief-msgs"), key(&rt, "chief-line-c1"));
+            let (top, bottom) = (view[1], view[1] + view[3]);
+            let (from, to) = ((reply[0] + 2.0, top + 3.0), (reply[0] + 200.0, bottom - 3.0));
+            rt.pointer_move(from.0, from.1);
+            tick(&mut rt);
+            rt.pointer_down(from.0, from.1);
+            tick(&mut rt);
+            rt.pointer_move(to.0, (from.1 + to.1) / 2.0);
+            tick(&mut rt);
+            rt.pointer_move(to.0, to.1);
+            tick(&mut rt);
+            rt.pointer_up(to.0, to.1);
+            tick(&mut rt);
+            tick(&mut rt);
+            assert!(rt.selected_text().is_some_and(|t| t.contains("Paragraph")));
+            let button = quote_button(&rt).expect("Quote over the selection");
+            assert!(button[1] >= top && button[1] + button[3] <= bottom, "inside the messages {view:?}: {button:?}");
+            assert!(button[1] - top < 10.0, "pinned at the top when it fits neither above nor below: {button:?}");
+        }
+
         fn backslash(rt: &mut rune::Runtime<State>) {
             rt.key(KeyEvent { key: Key::Text("\\".into()), mods: Mods::default() });
             for _ in 0..30 {
