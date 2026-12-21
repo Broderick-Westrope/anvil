@@ -1557,7 +1557,7 @@ func (c *coordinator) buildToolsWithState(
 		tools.NewGrepTool(c.cfg.WorkingDir(), c.cfg.Config().Tools.Grep),
 		tools.NewLsTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Ls),
 		tools.NewSourcegraphTool(nil),
-		tools.NewTodosTool(c.sessions),
+		c.todosTool(agent.ID, depth),
 		tools.NewValidateMermaidTool(c.permissions, c.cfg.WorkingDir(), []string{shell.SpillDir(spillDataDir)}, trustedReadPaths(c.cfg.Config(), plugins)...),
 		tools.NewViewTool(c.lspManager, c.permissions, c.filetracker, skillTracker, activeSkills, []string{shell.SpillDir(spillDataDir)}, c.cfg.WorkingDir(), trustedReadPaths(c.cfg.Config(), plugins)...),
 		tools.NewWriteTool(c.lspManager, c.permissions, c.filetracker, c.cfg.WorkingDir(), fileOpts...),
@@ -2528,4 +2528,12 @@ type modelSelectionKey struct{}
 type modelSelection struct {
 	large config.SelectedModel
 	small config.SelectedModel
+}
+
+// todosTool is the todos tool, whose list is the user's Today for the chief.
+func (c *coordinator) todosTool(agentName string, depth int) fantasy.AgentTool {
+	if c.isChief(agentName, depth) {
+		return tools.NewTodosTool(c.sessions, tools.TodosForToday)
+	}
+	return tools.NewTodosTool(c.sessions)
 }

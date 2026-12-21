@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	_ "embed"
+	"fmt"
+	"strings"
 	"time"
 
 	"charm.land/fantasy"
@@ -71,7 +73,7 @@ func (a *sessionAgent) chiefSummaryCall(call *sideCall, sess session.Session, hi
 		fantasy.WithTools(tools...),
 		fantasy.WithUserAgent(userAgent),
 	)
-	streamCall := call.streamCall(chiefSummaryPrompt + todoSection(sess.Todos))
+	streamCall := call.streamCall(chiefSummaryPrompt + todaySection(sess.Todos))
 	streamCall.Messages = history
 	streamCall.Headers = headers
 	streamCall.StopWhen = []fantasy.StopCondition{fantasy.StepCountIs(1)}
@@ -105,4 +107,19 @@ type refusingTool struct {
 
 func (*refusingTool) Run(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
 	return fantasy.NewTextErrorResponse("Tools don't run while the conversation is being compacted; write the summary instead."), nil
+}
+
+// todaySection is the chief's todo list as its compaction sees it: the
+// user's Today, which stays on the session, so the summary needn't carry it.
+func todaySection(todos []session.Todo) string {
+	if len(todos) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("\n\n## His Today list\n\n")
+	for _, t := range todos {
+		fmt.Fprintf(&sb, "- [%s] %s\n", t.Status, t.Content)
+	}
+	sb.WriteString("\nIt stays on the session after the compaction; don't restate it in the summary.")
+	return sb.String()
 }

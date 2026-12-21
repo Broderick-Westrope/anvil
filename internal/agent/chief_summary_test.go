@@ -341,7 +341,7 @@ func TestAColdSummaryThatCallsAToolFailsWithoutAskingAgain(t *testing.T) {
 	require.Len(t, model.recorded(), 1)
 }
 
-func TestTheChiefsSummaryCarriesItsTodoList(t *testing.T) {
+func TestTheChiefsSummarySeesHisTodayList(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)
 	model := &recordingModel{respond: summaryReply}
@@ -360,7 +360,7 @@ func TestTheChiefsSummaryCarriesItsTodoList(t *testing.T) {
 
 	call := model.recorded()[0]
 	request := textOf(call.Prompt[len(call.Prompt)-1])
-	require.Contains(t, request, "## Current Todo List")
+	require.Contains(t, request, "## His Today list")
 	require.Contains(t, request, "Name the ferry release")
 }
 

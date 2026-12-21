@@ -1092,7 +1092,7 @@ func (a *sessionAgent) createUserMessage(ctx context.Context, call SessionAgentC
 
 func (a *sessionAgent) preparePrompt(msgs []message.Message, supportsImages bool) []fantasy.Message {
 	var history []fantasy.Message
-	if !a.isSubAgent {
+	if !a.isSubAgent && !a.chiefSummary {
 		history = append(history, fantasy.NewUserMessage(
 			fmt.Sprintf("<system_reminder>%s</system_reminder>",
 				`This is a reminder that your todo list is currently empty. DO NOT mention this to the user explicitly because they are already aware.

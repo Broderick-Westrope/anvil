@@ -34,7 +34,17 @@ type TodosResponseMetadata struct {
 	Total         int            `json:"total"`
 }
 
-func NewTodosTool(sessions session.Service) fantasy.AgentTool {
+// TodosForToday makes the todos tool the chief's: the list is the user's
+// Today, so its result says so rather than urging the model to work it.
+func TodosForToday(o *todosOptions) { o.today = true }
+
+type todosOptions struct{ today bool }
+
+func NewTodosTool(sessions session.Service, opts ...func(*todosOptions)) fantasy.AgentTool {
+	var o todosOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	return fantasy.NewAgentTool(
 		TodosToolName,
 		todosDescription,
@@ -102,7 +112,11 @@ func NewTodosTool(sessions session.Service) fantasy.AgentTool {
 			response += fmt.Sprintf("Status: %d pending, %d in progress, %d completed\n",
 				pendingCount, inProgressCount, completedCount)
 
-			response += "Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable."
+			if o.today {
+				response += "The user's Today list is updated."
+			} else {
+				response += "Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable."
+			}
 
 			metadata := TodosResponseMetadata{
 				IsNew:         isNew,
