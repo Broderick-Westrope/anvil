@@ -349,10 +349,11 @@ fn message(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
     if line.you() {
         let mut body = col().key(part("body")).w_full().gap(8.0);
         if let Some(quote) = &line.quote {
+            let quote = quote.strip_suffix(':').unwrap_or(quote);
             let handle = quote.split_whitespace().next().unwrap_or_default().len();
             body = body.child(
                 row().key(part("quote")).w_full().pl(12.0).py(2.0).child(el().w(2.0).h_full().fill(p.line).absolute(0.0, 0.0)).child(
-                    rich(quote.clone(), vec![Span::new(0, handle).weight(600.0).color(p.ink2)])
+                    rich(quote.to_string(), vec![Span::new(0, handle).weight(600.0).color(p.ink2)])
                         .selectable(true)
                         .font(sans(13.0, 400.0))
                         .color(p.ink3)
