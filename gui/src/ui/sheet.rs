@@ -175,6 +175,8 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
     let (mention, code, targets) = (linking.clone(), linking.clone(), linking.clone());
     Markdown::new(paths::escape_home_tildes(source))
         .wrap_anywhere(true)
+        .selectable(true)
+        .copy_html(false)
         .html_as_text(true)
         .hard_breaks(typed)
         .text_links(linking.version, move |run: &str| {

@@ -9,6 +9,7 @@ pub mod app;
 pub mod attachments;
 pub mod chat;
 pub mod chief;
+pub mod copy;
 pub mod decide;
 pub mod discovery;
 pub mod fixture;
