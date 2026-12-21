@@ -917,7 +917,7 @@ mod tests {
         rt.wheel(x, y, 5000.0);
         rt.frame(1.0 / 60.0);
         let shown = texts(&rt);
-        assert!(shown.iter().any(|t| t == "Compaction failed, so the context was kept as it was"), "{shown:?}");
+        assert!(shown.iter().any(|t| t == "Summary failed, so nothing was compacted"), "{shown:?}");
         assert!(shown.iter().any(|t| t == "overloaded_error: Overloaded"), "the reason shows under it");
         assert!(!shown.iter().any(|t| t.contains("Half a summary")), "what streamed before the failure isn't shown");
     }

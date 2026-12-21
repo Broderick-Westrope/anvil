@@ -272,7 +272,7 @@ fn compact_tokens(n: u64) -> String {
     }
 }
 
-const FAILED_COMPACTION: &str = "Compaction failed, so the context was kept as it was";
+const FAILED_COMPACTION: &str = "Summary failed, so nothing was compacted";
 
 fn compaction_words(before: u64, after: u64, at: i64, now: i64) -> String {
     let size = if after > 0 { format!("{} → {}", compact_tokens(before), compact_tokens(after)) } else { compact_tokens(before) };
