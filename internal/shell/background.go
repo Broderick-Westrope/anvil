@@ -23,8 +23,12 @@ import (
 )
 
 const (
-	// MaxBackgroundJobs is the maximum number of concurrent background jobs allowed.
-	MaxBackgroundJobs = 50
+	// MaxBackgroundJobs caps how many shells may run at once across
+	// every session in the process. Completed shells kept for
+	// job_output don't count. One host can run a dozen or more
+	// sessions, each with watchers and servers alongside its
+	// foreground commands.
+	MaxBackgroundJobs = 100
 	// CompletedJobRetentionMinutes is how long to keep completed jobs
 	// before auto-cleanup (30 minutes).
 	CompletedJobRetentionMinutes = 30
@@ -639,11 +643,6 @@ func (m *BackgroundShellManager) Start(ctx context.Context, workingDir string, b
 
 // StartWithEnv is Start with env as the shell's whole environment.
 func (m *BackgroundShellManager) StartWithEnv(ctx context.Context, workingDir string, blockFuncs []BlockFunc, command string, description string, env []string) (*BackgroundShell, error) {
-	// Check job limit
-	if m.shells.Len() >= MaxBackgroundJobs {
-		return nil, fmt.Errorf("maximum number of background jobs (%d) reached. Please terminate or wait for some jobs to complete", MaxBackgroundJobs)
-	}
-
 	key := fmt.Sprintf("run-%d", runCounter.Add(1))
 
 	shell := NewShell(&Options{
@@ -670,6 +669,11 @@ func (m *BackgroundShellManager) StartWithEnv(ctx context.Context, workingDir st
 	bgShell.stderr = &syncBuffer{onWrite: onWrite}
 
 	m.mu.Lock()
+	if m.runningLocked() >= MaxBackgroundJobs {
+		m.mu.Unlock()
+		cancel()
+		return nil, fmt.Errorf("maximum number of running shells (%d) reached. Please terminate or wait for some jobs to complete", MaxBackgroundJobs)
+	}
 	m.shells.Set(key, bgShell)
 	m.mu.Unlock()
 
@@ -993,6 +997,16 @@ func (m *BackgroundShellManager) Kill(id string) error {
 		}
 		return ErrKillTimeout
 	}
+}
+
+func (m *BackgroundShellManager) runningLocked() int {
+	running := 0
+	for bs := range m.shells.Seq() {
+		if !bs.IsDone() {
+			running++
+		}
+	}
+	return running
 }
 
 // List returns all background shell keys, published or not.

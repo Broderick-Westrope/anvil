@@ -541,6 +541,35 @@ func jobIDs(jobs []JobInfo) []string {
 	return ids
 }
 
+func TestBackgroundShellManager_StartIgnoresCompletedForLimit(t *testing.T) {
+	t.Parallel()
+
+	manager := newBackgroundShellManager()
+	release := make(chan struct{})
+	close(release)
+	for range MaxBackgroundJobs + 10 {
+		registerBlockingShell(t, manager, release).Wait()
+	}
+
+	bs := startShell(t, manager, "true")
+	require.NotEmpty(t, bs.ID())
+}
+
+func TestBackgroundShellManager_StartRefusesPastRunningLimit(t *testing.T) {
+	t.Parallel()
+
+	manager := newBackgroundShellManager()
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	for range MaxBackgroundJobs {
+		registerBlockingShell(t, manager, release)
+	}
+
+	_, err := manager.Start(t.Context(), t.TempDir(), nil, "true", "")
+	require.ErrorContains(t, err, "maximum number of running shells")
+	require.Len(t, manager.List(), MaxBackgroundJobs)
+}
+
 func TestBackgroundShellManager_StartWithoutPublish(t *testing.T) {
 	t.Parallel()
 
