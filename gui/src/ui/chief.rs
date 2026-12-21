@@ -7,7 +7,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use rune::time::LocalTime;
 use rune::{
-    Color, Cycle, El, IntersectionEntry, IntersectionSpec, Key, KeyEvent, ScrollSpec, Span, SurfaceFit, Transition, Tx, col, el, icon,
+    Color, Cx, Cycle, El, IntersectionEntry, IntersectionSpec, Key, KeyEvent, ScrollSpec, Span, SurfaceFit, Transition, Tx, col, el, icon,
     memo, rich, row, text, text_input,
 };
 
@@ -363,13 +363,72 @@ fn message(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
         let band = if pad == 0.0 { band.radius(12.0) } else { band };
         return band.child(time.pin(None, Some(-20.0), Some(20.0), None)).child(body);
     }
+    let id = line.id.clone();
     col()
         .key(line_key.clone())
         .w_full()
         .px(pad)
         .hover_group()
+        .on_selection_change(move |s: &mut State, change, _: &mut Tx| s.selection_in(&id, change))
         .child(time.pin(None, Some(-18.0), Some(pad.max(8.0)), None))
         .child(col().key(part("body")).w_full().child(markdown(s, &line.text(), 16.0, 25.9, p)))
+}
+
+const QUOTE_H: f32 = 28.0;
+const QUOTE_W: f32 = 64.0;
+const QUOTE_GAP: f32 = 6.0;
+
+/// The Quote button over a settled selection in one of the chief's replies, at its first line
+/// still in view, under its last when there's no room above, and pinned to the top of the
+/// messages when there's no room below either, so it never covers the composer. It shows only
+/// over boxes inside the reply the offer came from, so a selection made elsewhere never shows it,
+/// and reads them only while an offer waits, since a view reading them re-runs on every drag move.
+/// It hides while an overlay is open, keeping the offer for when it closes.
+pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> Option<El> {
+    let offer = s.quote_offer.as_ref().filter(|_| !s.overlay_open())?;
+    let view = cx.layout("chief-msgs")?;
+    let reply = cx.window_layout(&format!("chief-line-{}", offer.line))?;
+    let (top, bottom) = (view[1], view[1] + view[3]);
+    let rects = cx.selection_rects();
+    let inside = |r: &&[f32; 4]| {
+        r[0] >= reply[0] - 0.5
+            && r[0] + r[2] <= reply[0] + reply[2] + 0.5
+            && r[1] >= reply[1] - 0.5
+            && r[1] + r[3] <= reply[1] + reply[3] + 0.5
+    };
+    let shown: Vec<_> = rects.iter().filter(inside).filter(|r| r[1] + r[3] > top && r[1] < bottom).collect();
+    let (first, last) = (shown.first()?, shown.last()?);
+    let above = first[1] - QUOTE_GAP - QUOTE_H;
+    let below = (last[1] + last[3] + QUOTE_GAP).min(bottom - QUOTE_H - QUOTE_GAP);
+    let y = if above >= top {
+        above
+    } else if below > last[1] + last[3] {
+        below
+    } else {
+        top + QUOTE_GAP
+    };
+    let x = first[0].clamp(8.0, (width - QUOTE_W - 8.0).max(8.0));
+    Some(
+        row()
+            .key("chief-quote")
+            .role("button")
+            .label("Quote in your reply")
+            .help("Quote in your reply")
+            .absolute(x, y)
+            .w(QUOTE_W)
+            .h(QUOTE_H)
+            .justify_center()
+            .items_center()
+            .fill(p.wash)
+            .radius(8.0)
+            .border(1.0, theme::rgb(0xffffff).alpha(0.07))
+            .shadow(4.0, 16.0, theme::rgb(0x000000).alpha(0.45))
+            .hover_group()
+            .raise()
+            .keeps_text_selection()
+            .child(text("Quote").font(sans(12.5, 500.0)).color(p.ink2).group_color(p.ink))
+            .on_press(super::guard(|s: &mut State, tx: &mut Tx| s.quote_selection(tx))),
+    )
 }
 
 fn composer_keys(_: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
