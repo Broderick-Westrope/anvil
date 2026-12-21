@@ -77,7 +77,7 @@ func newNoteEditTool(n noteEditor) fantasy.AgentTool {
 				ToolCallID:  call.ID,
 				ToolName:    NoteEditToolName,
 				Action:      "write",
-				Description: fmt.Sprintf("Record %q in %s", recordPreview(params.NewString), edit.path),
+				Description: describeRecord(params, edit.path),
 				Params:      EditPermissionsParams{FilePath: edit.path, OldContent: edit.old, NewContent: edit.new},
 				Input:       edit.path,
 				Content:     params.NewString,
@@ -107,8 +107,16 @@ func newNoteEditTool(n noteEditor) fantasy.AgentTool {
 		})
 }
 
-// recordPreview is the record's first line, for the prompt's description.
-func recordPreview(s string) string {
+// describeRecord is the prompt's description, which the GUI shows alone:
+// the first lines of what's added and, for a replace, what's removed.
+func describeRecord(params NoteEditParams, path string) string {
+	if params.OldString == "" {
+		return fmt.Sprintf("Record %q in %s", firstLineOf(params.NewString), path)
+	}
+	return fmt.Sprintf("Replace %q with %q in %s", firstLineOf(params.OldString), firstLineOf(params.NewString), path)
+}
+
+func firstLineOf(s string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
 	return line
 }
@@ -210,28 +218,33 @@ func applyNoteEdit(content, old, new string) (string, error) {
 }
 
 // commit writes the edit and commits only its path, ignoring anything else
-// staged. The commit counts by whether HEAD moved, since git can fail or
-// time out after the commit lands (a post-commit hook). When it didn't land,
-// the file is put back unless something else has written it since. The sha
-// is "" when the commit landed but couldn't be read back.
+// staged. It counts the commit as landed when git says so, or when the
+// path's last commit changed and the file matches HEAD, since git can fail,
+// time out or be cancelled after the commit lands (a post-commit hook).
+// Those checks and any restore run even if ctx is cancelled. When it didn't
+// land, the file is put back unless something else has written it since.
+// The sha is "" when the commit landed but couldn't be read back.
 func (n noteEditor) commit(ctx context.Context, e noteEdit, message string) (string, error) {
-	before, err := n.git(ctx, e.repo, "rev-parse", "HEAD")
+	before, err := n.lastCommit(ctx, e)
 	if err != nil {
-		return "", fmt.Errorf("read HEAD in %s: %w", e.repo, err)
+		return "", err
 	}
 	if err := os.WriteFile(e.path, []byte(e.new), e.mode.Perm()); err != nil {
 		return "", fmt.Errorf("write %s: %w", e.path, err)
 	}
 	_, commitErr := n.git(ctx, e.repo, "commit", "--quiet", "--only", "--message", message, "--", e.path)
-	after, headErr := n.git(ctx, e.repo, "rev-parse", "HEAD")
-	if headErr == nil && after != before {
-		if short, err := n.git(ctx, e.repo, "rev-parse", "--short", after); err == nil {
-			return short, nil
-		}
+	settle := context.WithoutCancel(ctx)
+	after, headErr := n.lastCommit(settle, e)
+	if commitErr == nil {
 		return after, nil
 	}
-	if commitErr == nil {
-		return "", nil
+	if headErr != nil {
+		return "", fmt.Errorf("commit %s: %w; whether it landed is unknown, so the file is left as it is: %w", e.path, commitErr, headErr)
+	}
+	if after != before {
+		if _, err := n.git(settle, e.repo, "diff", "--quiet", "HEAD", "--", e.path); err == nil {
+			return after, nil
+		}
 	}
 	current, err := os.ReadFile(e.path)
 	if err != nil || string(current) != e.new {
@@ -241,6 +254,16 @@ func (n noteEditor) commit(ctx context.Context, e noteEdit, message string) (str
 		return "", fmt.Errorf("commit %s: %w; restoring the file also failed, so it is left edited: %w", e.path, commitErr, err)
 	}
 	return "", fmt.Errorf("commit %s, so the file was put back: %w", e.path, commitErr)
+}
+
+// lastCommit is the short sha of the last commit to touch e's path, so
+// another writer's commit elsewhere in the repo doesn't count as e's.
+func (n noteEditor) lastCommit(ctx context.Context, e noteEdit) (string, error) {
+	sha, err := n.git(ctx, e.repo, "log", "-1", "--format=%h", "--", e.path)
+	if err != nil {
+		return "", fmt.Errorf("read the last commit to %s: %w", e.path, err)
+	}
+	return sha, nil
 }
 
 // git runs git in dir under n's timeout. A timed-out git gets SIGTERM, so it

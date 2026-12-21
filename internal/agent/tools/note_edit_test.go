@@ -74,9 +74,14 @@ func runNoteEdit(t *testing.T, perms permission.Service, roots []string, params 
 
 func runNoteEditTool(t *testing.T, tool fantasy.AgentTool, params NoteEditParams) fantasy.ToolResponse {
 	t.Helper()
+	return runNoteEditToolIn(t, t.Context(), tool, params)
+}
+
+func runNoteEditToolIn(t *testing.T, ctx context.Context, tool fantasy.AgentTool, params NoteEditParams) fantasy.ToolResponse {
+	t.Helper()
 	input, err := json.Marshal(params)
 	require.NoError(t, err)
-	ctx := context.WithValue(t.Context(), SessionIDContextKey, "chief")
+	ctx = context.WithValue(ctx, SessionIDContextKey, "chief")
 	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "call", Name: NoteEditToolName, Input: string(input)})
 	require.NoError(t, err)
 	return resp
@@ -106,7 +111,7 @@ func TestNoteEditReplacesAndCommitsOnlyThatFile(t *testing.T) {
 	require.Equal(t, NoteEditToolName, perms.requests[0].ToolName)
 	require.Equal(t, r.note, perms.requests[0].Input)
 	require.Contains(t, perms.requests[0].Diff, "+- first, decided")
-	require.Equal(t, `Record "- first, decided" in `+r.note, perms.requests[0].Description)
+	require.Equal(t, `Replace "- first" with "- first, decided" in `+r.note, perms.requests[0].Description)
 }
 
 func TestNoteEditAppendsOnItsOwnLine(t *testing.T) {
@@ -115,8 +120,8 @@ func TestNoteEditAppendsOnItsOwnLine(t *testing.T) {
 		start string
 		want  string
 	}{
-		"ends with a newline":    {start: "# Notes\n", want: "# Notes\n- added\n"},
-		"ends without a newline": {start: "# Notes", want: "# Notes\n- added\n"},
+		"ends with a newline":    {start: "# Notes\n", want: "# Notes\n- added\nmore\n"},
+		"ends without a newline": {start: "# Notes", want: "# Notes\n- added\nmore\n"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -125,11 +130,14 @@ func TestNoteEditAppendsOnItsOwnLine(t *testing.T) {
 			require.NoError(t, os.WriteFile(r.note, []byte(tc.start), 0o644))
 			gitIn(t, r.repo, "commit", "-q", "-am", "reset")
 
-			resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{
-				FilePath: r.note, NewString: "- added", Message: "Add a line",
+			perms := &recordingPermissions{}
+
+			resp := runNoteEdit(t, perms, []string{r.root}, NoteEditParams{
+				FilePath: r.note, NewString: "- added\nmore", Message: "Add a line",
 			})
 
 			require.False(t, resp.IsError, resp.Content)
+			require.Equal(t, `Record "- added" in `+r.note, perms.requests[0].Description)
 			content, err := os.ReadFile(r.note)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, string(content))
@@ -441,4 +449,29 @@ func TestNoteEditRefusesWhenTheFileChangesWhileItWaits(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, lead, string(content))
 	require.Equal(t, "lead", gitIn(t, r.repo, "log", "-1", "--format=%s"))
+}
+
+func TestNoteEditKeepsACommitThatLandedBeforeTheTurnWasCancelled(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	landed := filepath.Join(r.root, "landed")
+	withHook(t, r, "post-commit", "touch "+landed+"; sleep 10")
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		for {
+			if _, err := os.Stat(landed); err == nil {
+				cancel()
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+
+	resp := runNoteEditToolIn(t, ctx, NewNoteEditTool(&recordingPermissions{}, func() []string { return []string{r.root} }), NoteEditParams{
+		FilePath: r.note, NewString: "- added", Message: "Add a line",
+	})
+
+	require.False(t, resp.IsError, resp.Content)
+	require.Equal(t, "Add a line", gitIn(t, r.repo, "log", "-1", "--format=%s"))
+	require.Empty(t, gitIn(t, r.repo, "status", "--porcelain"))
 }
