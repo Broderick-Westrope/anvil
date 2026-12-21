@@ -79,6 +79,13 @@ The one session the user talks to across his Anvil windows, run in the chief hos
 - **Code:** `coordinator.chiefMode`, `isChief`, `chiefDepth` (`internal/agent/chief.go`), `templates/chief.md`, the quick shell `tools.NewChiefBashTool` (`internal/agent/tools/bash_chief.go`), `tools.NewNoteEditTool` (`internal/agent/tools/note_edit.go`); created by `session.Leads.CreateChiefSession`
 - **Not:** orchestrator. The chief is the orchestrator agent in a chief process, with its own prompt section and tools. "The chief" always means this.
 
+## Chief Watch
+
+A command in `options.chief.watches` that the chief host runs when it starts and then every `every_minutes` (default 60), from the home directory, stopped after two minutes. Whatever a run prints reaches the chief as an update, framed as other people's words to weigh as data, and wakes it; the chief files what needs the user as an ask or a Today item and drops the rest. A run that prints nothing tells it nothing; a failed run's output is discarded and logged, and the third failure in a row tells the chief once. The command owns the rest: it prints only what's new since its last run, keeps its own state and decides its hours. `scripts/chief-watch-github.py` is one for GitHub. Runs happen only while the chief host is up, which without an open window, lead or ask is until it idles out; an update queued when the host stops is lost, though the command has already counted it as shown. Its wakes count against the chief's wake budgets like a lead's updates (per watch, until the user next writes).
+
+- **Code:** `config.ChiefWatch`, `Options.ChiefWatches`, `App.WatchForChief`, `chiefWatch`, `App.notifyChief` (`internal/app/chief_watches.go`)
+- **Not:** a job's watch (`job_output`'s pattern), and not a background job: a run belongs to no session and leaves no job to read.
+
 ## Child Session
 
 A session linked to the session that started it: the session a subagent runs in (a task session), the one used to generate a title, or the one a branch summarizer runs in. Child sessions stay out of the session list. A session is **conversational** when it has no parent: the user talks to it directly, and what they type there is the intent for it and its subagents. Old databases may also hold child sessions made by workflow runs, which nothing in the TUI reaches any more.

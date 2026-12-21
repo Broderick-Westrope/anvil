@@ -126,6 +126,7 @@ chief session's directory.`,
 		close(listened)
 		slog.Info("Serving as the host", "dir", claim.dir, "key", claim.key, "socket", l.Endpoint.Socket)
 		releaseIdleMemory(ctx)
+		a.WatchForChief(ctx)
 		go func() {
 			polls := time.NewTicker(hosts.UpdatePoll)
 			defer polls.Stop()

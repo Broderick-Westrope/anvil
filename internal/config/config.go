@@ -469,7 +469,48 @@ type LinksOptions struct {
 
 // ChiefOptions configures the chief of staff.
 type ChiefOptions struct {
-	ClosePrompt string `json:"close_prompt,omitempty" jsonschema:"description=The message lead_close resumes a lead with before marking it closed,example=Follow the wrap procedure in hub/wrap.md\\, then report what you recorded."`
+	ClosePrompt string       `json:"close_prompt,omitempty" jsonschema:"description=The message lead_close resumes a lead with before marking it closed,example=Follow the wrap procedure in hub/wrap.md\\, then report what you recorded."`
+	Watches     []ChiefWatch `json:"watches,omitempty" jsonschema:"description=Commands the chief host runs on a schedule; whatever one prints wakes the chief as an update"`
+}
+
+// ChiefWatch is a command the chief host runs every Interval, whose
+// output, when there is any, wakes the chief.
+type ChiefWatch struct {
+	Name         string `json:"name" jsonschema:"description=What the watch looks at\\, shown to the chief with its output,example=github"`
+	Command      string `json:"command" jsonschema:"description=Shell command to run from the home directory. It should print only what is new since its last run\\, and nothing when nothing is,example=~/bin/inbound --since-last-run"`
+	EveryMinutes int    `json:"every_minutes,omitempty" jsonschema:"description=Minutes between runs\\, counted from when the chief host starts\\, which also runs it once,default=60,minimum=1,maximum=10080"`
+}
+
+// DefaultChiefWatchInterval is how often a watch without every_minutes
+// runs.
+const DefaultChiefWatchInterval = time.Hour
+
+// maxChiefWatchMinutes caps every_minutes at a week, well short of
+// overflowing a time.Duration.
+const maxChiefWatchMinutes = 7 * 24 * 60
+
+// Interval returns how often the watch runs: every_minutes up to a week,
+// or DefaultChiefWatchInterval when it is unset or below one.
+func (w ChiefWatch) Interval() time.Duration {
+	if w.EveryMinutes < 1 {
+		return DefaultChiefWatchInterval
+	}
+	return time.Duration(min(w.EveryMinutes, maxChiefWatchMinutes)) * time.Minute
+}
+
+// ChiefWatches returns options.chief.watches without entries that have
+// no name or no command.
+func (o *Options) ChiefWatches() []ChiefWatch {
+	if o == nil || o.Chief == nil {
+		return nil
+	}
+	var watches []ChiefWatch
+	for _, w := range o.Chief.Watches {
+		if strings.TrimSpace(w.Name) != "" && strings.TrimSpace(w.Command) != "" {
+			watches = append(watches, w)
+		}
+	}
+	return watches
 }
 
 // DefaultChiefClosePrompt is the close prompt when
