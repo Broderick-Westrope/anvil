@@ -845,9 +845,10 @@ pub fn headline(lead: &Lead) -> String {
     if line.is_empty() { label(lead) } else { line }
 }
 
-/// A failed row's status: "Failed: " and the first line of what its last call returned.
+/// A failed row's status: "Failed: " and the first line of what its last call returned, without
+/// inline Markdown.
 fn failed_status(lead: &Lead) -> String {
-    let line = first_line(&lead.result);
+    let line = plain_inline(&first_line(&lead.result));
     if line.is_empty() { "Failed".into() } else { format!("Failed: {line}") }
 }
 
@@ -1397,6 +1398,15 @@ mod tests {
         assert_eq!(waiting_status("job: #409 review"), "Waiting on #409 review");
         assert_eq!(waiting_status("jobs: #409 review; e2e run"), "Waiting on #409 review; e2e run");
         assert_eq!(waiting_status("  "), "");
+    }
+
+    #[test]
+    fn a_failed_status_drops_inline_markdown() {
+        let lead: Lead = serde_json::from_value(
+            json!({"session_id": "f", "display_state": "error", "result": "**Push** of `main` rejected, see [log](https://ci.io/1)\nmore"}),
+        )
+        .unwrap();
+        assert_eq!(failed_status(&lead), "Failed: Push of main rejected, see log");
     }
 
     fn done_lead(result: &str, prs: &[Value]) -> Lead {
