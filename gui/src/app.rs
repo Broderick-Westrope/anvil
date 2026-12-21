@@ -130,6 +130,8 @@ pub struct State {
     pub attach: Option<Attach>,
     /// A settled selection in one of the chief's replies, which the Quote button over it offers.
     pub quote_offer: Option<crate::quote::Offer>,
+    /// Text a scene selects (key and byte range) at the next poll, since a scene has no `Tx`.
+    pub scene_selection: Option<(String, std::ops::Range<usize>)>,
     /// Images and files pasted or dropped on the composer, sent with the next prompt.
     pub tray: crate::attachments::Tray,
     /// Files are being dragged over the window.
@@ -220,6 +222,7 @@ impl State {
             composer: TextEdit::default(),
             attach: None,
             quote_offer: None,
+            scene_selection: None,
             tray: crate::attachments::Tray::default(),
             drop_over: false,
             stream_dirty: false,
@@ -330,6 +333,9 @@ fn setup(s: &mut State, waker: Waker) {
     }
 }
 
+/// When a scene's selection is made, on the window clock: once its text is drawn.
+const SCENE_SELECTS_AT: f64 = 0.1;
+
 fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     s.clock = clock;
     let mut changed = s.drain();
@@ -362,6 +368,13 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     }
     s.follow_selected();
     s.follow_chief();
+    if s.scene_selection.is_some() {
+        if clock < SCENE_SELECTS_AT {
+            tx.wake_at(SCENE_SELECTS_AT);
+        } else if let Some((key, range)) = s.scene_selection.take() {
+            tx.select_text(key, range);
+        }
+    }
     if let Some(due) = s.chief_due() {
         tx.wake_at(due);
     }
@@ -659,6 +672,13 @@ pub fn spec() -> AppSpec<State> {
                 scene(s, None);
                 s.composer = TextEdit::new(fixture::MARKDOWN_DRAFT);
                 s.composer.focused = true;
+            }),
+            ("home-quote", |s| {
+                scene(s, None);
+                let paragraph = "It matches the retries doc and covers 503.";
+                let from = paragraph.find("the retries doc").unwrap_or(0);
+                let text = "#0/focus/chief-home/chief-msgs/chief-list/chief-line-c5/#!chief-line-c5%2Fbody/#0/b2";
+                s.scene_selection = Some((text.into(), from..paragraph.len()));
             }),
             ("home-quiet", |s| {
                 scene(s, None);

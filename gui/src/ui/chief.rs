@@ -402,7 +402,7 @@ pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> O
             .h(QUOTE_H)
             .justify_center()
             .items_center()
-            .fill(p.page)
+            .fill(p.wash)
             .radius(8.0)
             .border(1.0, theme::rgb(0xffffff).alpha(0.07))
             .shadow(4.0, 16.0, theme::rgb(0x000000).alpha(0.45))

@@ -252,6 +252,18 @@ mod tests {
         }
 
         #[test]
+        fn the_quote_scene_shows_quote_over_its_selection() {
+            let mut rt = runtime(None);
+            let (_, scene) = spec().scenes.iter().find(|(name, _)| *name == "home-quote").copied().expect("the scene");
+            rt.update(move |s: &mut State, _: &mut rune::Tx| scene(s));
+            for _ in 0..30 {
+                tick(&mut rt);
+            }
+            assert_eq!(rt.selected_text().as_deref(), Some("the retries doc and covers 503."));
+            assert!(quote_button(&rt).is_some());
+        }
+
+        #[test]
         fn a_selection_outside_the_chiefs_replies_offers_no_quote() {
             let mut rt = runtime(None);
             say(&mut rt, "y1", Role::You, "My own words here.");
