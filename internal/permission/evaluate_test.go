@@ -221,6 +221,7 @@ func TestEvaluateFromSession(t *testing.T) {
 		{name: "session only", session: true, want: true},
 		{name: "session overrides ask", configAction: config.PermissionAsk, session: true, want: true},
 		{name: "config deny wins", configAction: config.PermissionDeny, session: true},
+		{name: "config confirm wins", configAction: config.PermissionConfirm, session: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -389,4 +390,106 @@ func TestEvaluateAll(t *testing.T) {
 		require.Equal(t, config.PermissionDeny, result.Action)
 		require.Equal(t, "bash:rm *", result.MatchedRule)
 	})
+}
+
+func TestEvaluateAllConfirmRanksBetweenDenyAndAsk(t *testing.T) {
+	t.Parallel()
+	rules := []config.PermissionRule{{ToolPattern: "bash", SubRules: []config.PermissionSubRule{
+		{InputPattern: "git *", Action: config.PermissionAllow},
+		{InputPattern: "gh pr comment *", Action: config.PermissionConfirm},
+		{InputPattern: "rm *", Action: config.PermissionDeny},
+	}}}
+	for _, tt := range []struct {
+		name   string
+		inputs []string
+		want   config.PermissionAction
+		rule   string
+	}{
+		{name: "confirm over allow", inputs: []string{"git status", "gh pr comment 1"}, want: config.PermissionConfirm, rule: "bash:gh pr comment *"},
+		{name: "confirm over ask", inputs: []string{"make", "gh pr comment 1"}, want: config.PermissionConfirm, rule: "bash:gh pr comment *"},
+		{name: "deny over confirm", inputs: []string{"gh pr comment 1", "rm -rf x"}, want: config.PermissionDeny, rule: "bash:rm *"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			result := EvaluateAll("bash", tt.inputs, rules, nil)
+			require.Equal(t, tt.want, result.Action)
+			require.Equal(t, tt.rule, result.MatchedRule)
+		})
+	}
+}
+
+func TestEvaluateConfirmIsNotLiftedByALaterAllow(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name  string
+		rules []config.PermissionRule
+		want  config.PermissionAction
+		rule  string
+	}{
+		{
+			name: "a later allow sub-rule, as a forever grant appends",
+			rules: []config.PermissionRule{{ToolPattern: "bash", SubRules: []config.PermissionSubRule{
+				{InputPattern: "gh *pr comment *", Action: config.PermissionConfirm},
+				{InputPattern: "gh pr *", Action: config.PermissionAllow},
+			}}},
+			want: config.PermissionConfirm, rule: "bash:gh *pr comment *",
+		},
+		{
+			name: "a later tool-level allow, as a project config adds",
+			rules: []config.PermissionRule{
+				{ToolPattern: "bash", SubRules: []config.PermissionSubRule{{InputPattern: "gh *pr comment *", Action: config.PermissionConfirm}}},
+				{ToolPattern: "*", Action: config.PermissionAllow},
+			},
+			want: config.PermissionConfirm, rule: "bash:gh *pr comment *",
+		},
+		{
+			name: "a tool-level confirm under a later ask",
+			rules: []config.PermissionRule{
+				{ToolPattern: "bash", Action: config.PermissionConfirm},
+				{ToolPattern: "b*", Action: config.PermissionAsk},
+			},
+			want: config.PermissionConfirm, rule: "bash",
+		},
+		{
+			name: "a later deny still wins",
+			rules: []config.PermissionRule{{ToolPattern: "bash", SubRules: []config.PermissionSubRule{
+				{InputPattern: "gh *pr comment *", Action: config.PermissionConfirm},
+				{InputPattern: "gh pr comment 7*", Action: config.PermissionDeny},
+			}}},
+			want: config.PermissionDeny, rule: "bash:gh pr comment 7*",
+		},
+		{
+			name: "a confirm for another input stays out",
+			rules: []config.PermissionRule{{ToolPattern: "bash", SubRules: []config.PermissionSubRule{
+				{InputPattern: "git *push *", Action: config.PermissionConfirm},
+				{InputPattern: "gh pr *", Action: config.PermissionAllow},
+			}}},
+			want: config.PermissionAllow, rule: "bash:gh pr *",
+		},
+		{
+			name: "a confirm after another tool's rule and a tool-level allow",
+			rules: []config.PermissionRule{
+				{ToolPattern: "edit", Action: config.PermissionAllow},
+				{ToolPattern: "bash", Action: config.PermissionAllow},
+				{ToolPattern: "b*", SubRules: []config.PermissionSubRule{{InputPattern: "gh *pr comment *", Action: config.PermissionConfirm}}},
+				{ToolPattern: "*", Action: config.PermissionAsk},
+			},
+			want: config.PermissionConfirm, rule: "b*:gh *pr comment *",
+		},
+		{
+			name: "a confirm for another tool stays out",
+			rules: []config.PermissionRule{
+				{ToolPattern: "edit", Action: config.PermissionConfirm},
+				{ToolPattern: "bash", Action: config.PermissionAllow},
+			},
+			want: config.PermissionAllow, rule: "bash",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			result := Evaluate("bash", "gh pr comment 7 --body hi", tt.rules, nil)
+			require.Equal(t, tt.want, result.Action)
+			require.Equal(t, tt.rule, result.MatchedRule)
+		})
+	}
 }

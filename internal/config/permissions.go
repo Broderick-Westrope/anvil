@@ -20,19 +20,31 @@ const (
 	PermissionAsk PermissionAction = "ask"
 	// PermissionDeny blocks the tool invocation entirely.
 	PermissionDeny PermissionAction = "deny"
+	// PermissionConfirm prompts the user like ask, but yolo-standard
+	// never promotes it, the bouncer never answers it, and session
+	// grants never override it. Sessions that approve everything
+	// (non-interactive runs) get a deny instead, since nobody can answer.
+	PermissionConfirm PermissionAction = "confirm"
 )
+
+// Protected reports whether a is deny or confirm, which a session grant
+// can't override and a proposed allow rule must never cover.
+func (a PermissionAction) Protected() bool {
+	return a == PermissionDeny || a == PermissionConfirm
+}
 
 // validActions is the set of recognised permission actions.
 var validActions = map[PermissionAction]struct{}{
-	PermissionAllow: {},
-	PermissionAsk:   {},
-	PermissionDeny:  {},
+	PermissionAllow:   {},
+	PermissionAsk:     {},
+	PermissionDeny:    {},
+	PermissionConfirm: {},
 }
 
 // validateAction returns an error if a is not a recognised action.
 func validateAction(a PermissionAction) error {
 	if _, ok := validActions[a]; !ok {
-		return fmt.Errorf("unknown permission action %q (valid: allow, ask, deny)", a)
+		return fmt.Errorf("unknown permission action %q (valid: allow, ask, confirm, deny)", a)
 	}
 	return nil
 }
@@ -66,13 +78,13 @@ type Permissions struct {
 func (Permissions) JSONSchema() *jsonschema.Schema {
 	action := &jsonschema.Schema{
 		Type:        "string",
-		Enum:        []any{"allow", "ask", "deny"},
-		Description: "Action to take: allow silently, ask the user, or deny outright",
+		Enum:        []any{"allow", "ask", "confirm", "deny"},
+		Description: "Action to take: allow silently, ask the user (yolo approves it), confirm with the user even under yolo, or deny outright",
 	}
 
 	subRules := &jsonschema.Schema{
 		Type:                 "object",
-		Description:          "Per-input rules keyed by a glob matching the tool input (bash command, file path, URL). Evaluated in order; last match wins.",
+		Description:          "Per-input rules keyed by a glob matching the tool input (bash command, file path, URL). Evaluated in order; last match wins, except that a later allow or ask never lifts a matching confirm.",
 		AdditionalProperties: action,
 	}
 
@@ -85,7 +97,8 @@ func (Permissions) JSONSchema() *jsonschema.Schema {
 		Type: "object",
 		Description: "Permission rules keyed by a glob matching tool names " +
 			"(e.g. \"bash\", \"mcp_linear_*\", \"{edit,write}\"). Rules are " +
-			"evaluated in order and the last match wins. The deprecated " +
+			"evaluated in order and the last match wins, except that a " +
+			"later allow or ask never lifts a matching confirm. The deprecated " +
 			"allowed_tools list is still accepted but cannot be combined " +
 			"with rules.",
 		Properties: func() *orderedmap.OrderedMap[string, *jsonschema.Schema] {

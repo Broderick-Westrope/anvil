@@ -246,8 +246,12 @@ func (s *Server) permissionAnswer(_ context.Context, call *callContext, p permis
 	if i < 0 {
 		return api.PermissionAnswerResult{}, &api.Error{Reason: api.ReasonAlreadyResolved, Message: "the prompt is no longer pending"}
 	}
+	grant := s.ruleGrant(waiting[i].SessionID, p)
+	if grant != nil && waiting[i].ConfirmRule != "" {
+		return api.PermissionAnswerResult{}, &api.Error{Reason: api.ReasonBadRequest, Message: "a confirm prompt takes only allow_once or deny"}
+	}
 	var res api.PermissionAnswerResult
-	if grant := s.ruleGrant(waiting[i].SessionID, p); grant != nil {
+	if grant != nil {
 		var ruleErr error
 		for _, pattern := range inputPatterns(p) {
 			if err := grant(pattern); err != nil && ruleErr == nil {

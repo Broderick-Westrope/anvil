@@ -325,3 +325,26 @@ func TestAnalyzeIgnoresMCPToolPatterns(t *testing.T) {
 	require.Empty(t, a)
 	require.Empty(t, d)
 }
+
+func TestAnalyzeNeverProposesAllowOverConfirm(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		confirm string
+	}{
+		{name: "an example", confirm: "git status --porcelain=v0"},
+		{name: "evidence outside the group", confirm: "git status --porcelain=v9"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			records := repeated("git status", "allow")
+			for i := range records {
+				records[i].Input = fmt.Sprintf("git status --porcelain=v%d", i)
+			}
+			records = append(records, Record{ToolName: "bash", Input: "git status --porcelain=v9", DecidedBy: "yolo", Verdict: "allow"})
+			rules := config.UpsertPermissionRule(nil, "bash", tt.confirm, config.PermissionConfirm)
+			a, _ := Analyze(records, rules, Options{})
+			require.Empty(t, a)
+		})
+	}
+}

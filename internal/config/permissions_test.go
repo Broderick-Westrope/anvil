@@ -21,12 +21,12 @@ func TestPermissions_UnmarshalJSON_LegacyFormat(t *testing.T) {
 func TestPermissions_UnmarshalJSON_StringActions(t *testing.T) {
 	t.Parallel()
 
-	input := `{"bash": "allow", "edit": "ask", "rm": "deny"}`
+	input := `{"bash": "allow", "edit": "ask", "rm": "deny", "mcp_*_send_message": "confirm"}`
 	var p Permissions
 	err := json.Unmarshal([]byte(input), &p)
 	require.NoError(t, err)
 	require.Empty(t, p.AllowedTools)
-	require.Len(t, p.Rules, 3)
+	require.Len(t, p.Rules, 4)
 
 	require.Equal(t, "bash", p.Rules[0].ToolPattern)
 	require.Equal(t, PermissionAllow, p.Rules[0].Action)
@@ -36,6 +36,8 @@ func TestPermissions_UnmarshalJSON_StringActions(t *testing.T) {
 
 	require.Equal(t, "rm", p.Rules[2].ToolPattern)
 	require.Equal(t, PermissionDeny, p.Rules[2].Action)
+
+	require.Equal(t, PermissionConfirm, p.Rules[3].Action)
 }
 
 func TestPermissions_UnmarshalJSON_ObjectSubRules(t *testing.T) {
@@ -242,4 +244,76 @@ func TestPermissions_UnmarshalJSON_GlobPatterns(t *testing.T) {
 	require.Len(t, p.Rules, 2)
 	require.Equal(t, "{bash,edit}", p.Rules[0].ToolPattern)
 	require.Equal(t, "mcp__*", p.Rules[1].ToolPattern)
+}
+
+func TestUpsertPermissionRuleKeepsConfirm(t *testing.T) {
+	t.Parallel()
+	subRules := func() []PermissionRule {
+		return []PermissionRule{{ToolPattern: "bash", SubRules: []PermissionSubRule{
+			{InputPattern: "*", Action: PermissionAsk},
+			{InputPattern: "gh *pr comment *", Action: PermissionConfirm},
+		}}}
+	}
+	for _, tt := range []struct {
+		name    string
+		rules   []PermissionRule
+		tool    string
+		pattern string
+		action  PermissionAction
+		want    []PermissionRule
+	}{
+		{name: "same sub-rule pattern", rules: subRules(), tool: "bash", pattern: "gh *pr comment *", action: PermissionAllow, want: subRules()},
+		{name: "tool-level replace of a rule holding confirm", rules: subRules(), tool: "bash", pattern: "", action: PermissionAllow, want: subRules()},
+		{
+			name: "tool-level confirm", tool: "mcp_*_send_message", pattern: "", action: PermissionAllow,
+			rules: []PermissionRule{{ToolPattern: "mcp_*_send_message", Action: PermissionConfirm}},
+			want:  []PermissionRule{{ToolPattern: "mcp_*_send_message", Action: PermissionConfirm}},
+		},
+		{
+			name: "other sub-rules still update", rules: subRules(), tool: "bash", pattern: "*", action: PermissionAllow,
+			want: []PermissionRule{{ToolPattern: "bash", SubRules: []PermissionSubRule{
+				{InputPattern: "*", Action: PermissionAllow},
+				{InputPattern: "gh *pr comment *", Action: PermissionConfirm},
+			}}},
+		},
+		{
+			name: "deny may replace confirm", rules: subRules(), tool: "bash", pattern: "gh *pr comment *", action: PermissionDeny,
+			want: []PermissionRule{{ToolPattern: "bash", SubRules: []PermissionSubRule{
+				{InputPattern: "*", Action: PermissionAsk},
+				{InputPattern: "gh *pr comment *", Action: PermissionDeny},
+			}}},
+		},
+		{
+			name: "confirm may replace confirm", rules: subRules(), tool: "bash", pattern: "", action: PermissionConfirm,
+			want: []PermissionRule{{ToolPattern: "bash", Action: PermissionConfirm}},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, UpsertPermissionRule(tt.rules, tt.tool, tt.pattern, tt.action))
+		})
+	}
+}
+
+func TestPermissionActionProtected(t *testing.T) {
+	t.Parallel()
+	for action, want := range map[PermissionAction]bool{
+		PermissionAllow: false, PermissionAsk: false, PermissionDeny: true, PermissionConfirm: true,
+	} {
+		require.Equal(t, want, action.Protected(), action)
+	}
+}
+
+func TestLiftsConfirm(t *testing.T) {
+	t.Parallel()
+	rules := []PermissionRule{
+		{ToolPattern: "edit", Action: PermissionAllow},
+		{ToolPattern: "bash", SubRules: []PermissionSubRule{{InputPattern: "gh *pr comment *", Action: PermissionConfirm}}},
+	}
+	require.True(t, LiftsConfirm(rules, "bash", "gh *pr comment *", PermissionAllow))
+	require.True(t, LiftsConfirm(rules, "bash", "", PermissionAllow))
+	require.False(t, LiftsConfirm(rules, "bash", "gh pr view *", PermissionAllow))
+	require.False(t, LiftsConfirm(rules, "edit", "", PermissionAllow))
+	require.False(t, LiftsConfirm(rules, "bash", "gh *pr comment *", PermissionConfirm))
+	require.False(t, LiftsConfirm(rules, "bash", "gh *pr comment *", PermissionDeny))
 }

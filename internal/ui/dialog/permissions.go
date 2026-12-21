@@ -276,8 +276,9 @@ func NewPermissions(com *common.Common, perm permission.PermissionRequest, opts 
 		help:           h,
 		keyMap:         km,
 	}
-	// A deny prompt starts on Deny so a reflexive Enter keeps the block.
-	if p.bouncerDenied() {
+	// A deny or confirm prompt starts on Deny so a reflexive Enter keeps
+	// the block.
+	if p.bouncerDenied() || perm.ConfirmRule != "" {
 		p.selectedOption = p.optionIndex(optionDeny)
 	}
 
@@ -383,9 +384,12 @@ func (p *Permissions) handleDefaultMsg(msg tea.KeyPressMsg) Action {
 	case key.Matches(msg, p.keyMap.Allow):
 		return p.respond(PermissionAllow)
 	case key.Matches(msg, p.keyMap.AllowSession):
+		if !p.offers(optionSession) {
+			break
+		}
 		return p.respond(PermissionAllowForSession)
 	case key.Matches(msg, p.keyMap.AllowForever):
-		if p.bouncerDenied() {
+		if !p.offers(optionForever) {
 			break
 		}
 		p.foreverExpanded = true
@@ -393,7 +397,7 @@ func (p *Permissions) handleDefaultMsg(msg tea.KeyPressMsg) Action {
 	case key.Matches(msg, p.keyMap.Deny):
 		p.denyReasonVisible = true
 		p.denyReasonInput = ""
-	case msg.Text == "e" || msg.Text == "E":
+	case (msg.Text == "e" || msg.Text == "E") && p.editsPattern():
 		p.patternFocused = true
 		p.patternInput.Focus()
 		p.patternInput.CursorEnd()
@@ -538,12 +542,24 @@ func (p *Permissions) bouncerDenied() bool {
 
 // options returns the buttons shown in the default state. A deny prompt
 // drops Forever: a permanent rule should not be one keypress away from a
-// call the bouncer judged dangerous.
+// call the bouncer judged dangerous. A confirm prompt offers only Allow
+// and Deny, since no grant can lift its rule.
 func (p *Permissions) options() []permissionOption {
+	if p.permission.ConfirmRule != "" {
+		return []permissionOption{optionAllow, optionDeny}
+	}
 	if p.bouncerDenied() {
 		return []permissionOption{optionAllow, optionSession, optionDeny}
 	}
 	return []permissionOption{optionAllow, optionSession, optionForever, optionDeny}
+}
+
+func (p *Permissions) editsPattern() bool {
+	return p.permission.Input != "" && p.offers(optionSession)
+}
+
+func (p *Permissions) offers(o permissionOption) bool {
+	return slices.Contains(p.options(), o)
 }
 
 func (p *Permissions) optionIndex(o permissionOption) int {
@@ -759,6 +775,9 @@ func (p *Permissions) renderHeader(contentWidth int) string {
 	pathLine := p.renderKeyValue("Path", fsext.PrettyPath(p.permission.Path), contentWidth)
 
 	lines := []string{title, "", toolLine, pathLine}
+	if p.permission.ConfirmRule != "" {
+		lines = append(lines, p.renderKeyValue("Rule", p.permission.ConfirmRule+" (confirm)", contentWidth))
+	}
 
 	// Add tool-specific header info.
 	switch p.permission.ToolName {
@@ -1066,8 +1085,7 @@ func (p *Permissions) renderContentPanel(content string, width int) string {
 
 // renderPatternInput renders the editable pattern field.
 func (p *Permissions) renderPatternInput(width int) string {
-	// Only show pattern field if there's an input to edit.
-	if p.permission.Input == "" {
+	if !p.editsPattern() {
 		return ""
 	}
 	t := p.com.Styles
@@ -1172,7 +1190,7 @@ func (p *Permissions) ShortHelp() []key.Binding {
 		bindings = append(bindings, p.keyMap.ToggleFullscreen)
 	}
 
-	if p.permission.Input != "" {
+	if p.editsPattern() {
 		bindings = append(bindings, p.keyMap.EditPattern)
 	}
 
