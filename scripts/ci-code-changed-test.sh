@@ -69,6 +69,7 @@ check true "gui: the open rule it mirrors" "$mod\tinternal/ui/model/file_open.go
 check true "gui: the report text it reads" "$mod\tinternal/jobevents/format.go\n" gui
 check true "gui: the start receipt it reads" "$mod\tinternal/agent/subagent_background.go\n" gui
 check true "gui: the receipts it reads" "$mod\tinternal/agent/subagent_call.go\n" gui
+check true "gui: the message type it reads" "$mod\tinternal/message/content.go\n" gui
 check true "gui: renamed out of gui" ":100644 100644 aaaaaaa bbbbbbb R100\tgui/a.rs\tdocs/a.rs\n" gui
 check false "gui: go only" "$mod\tinternal/x.go\n$mod\tgo.mod\n" gui
 check false "gui: prose only" "$mod\tAGENTS.md\n" gui

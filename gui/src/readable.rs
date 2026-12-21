@@ -696,6 +696,10 @@ mod tests {
                     r#""\n\nsubagent_id: ""#,
                 ],
             ),
+            (
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/message/content.go"),
+                vec![r#"MessageTypeJobEvent MessageType = "job_event""#],
+            ),
         ];
         for (path, wants) in sources {
             let go = std::fs::read_to_string(path).unwrap();
