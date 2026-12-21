@@ -173,7 +173,7 @@ impl State {
         let mode = self.question_mode(&proposal);
         let text = match mode {
             Mode::Proposal => proposal.clone(),
-            _ => self.dock.answer.text.trim().to_string(),
+            _ => crate::compose::sendable(&self.dock.answer.text),
         };
         if text.is_empty() {
             self.actions.say("Write an answer first", tx.clock());
@@ -414,6 +414,15 @@ pub const KEYMAP: &[(&str, &[(&str, &str)])] = &[
             ("z", "undo, for 5 seconds"),
         ],
     ),
+    (
+        "Writing",
+        &[
+            ("Enter", "next list item, or send"),
+            ("Tab ⇧Tab", "nest or un-nest a list item"),
+            ("⌘B ⌘I ⌘E", "bold, italic, code"),
+            ("⌘K", "link the selection"),
+        ],
+    ),
     ("Review", &[("D", "review in Revu"), ("r", "request changes, or resume"), ("o", "open the PR")]),
     (
         "Chief and app",
@@ -485,7 +494,8 @@ mod tests {
         let printable: BTreeSet<String> = listed.iter().filter(|k| k.chars().count() == 1).map(|k| k.to_string()).collect();
         assert_eq!(printable, handled_keys());
         let named: BTreeSet<&str> = listed.iter().copied().filter(|k| k.chars().count() > 1).collect();
-        assert_eq!(named, BTreeSet::from(["esc", "⌘↵", "⌘K"]), "each tested below");
+        let writing = ["Enter", "Tab", "⇧Tab", "⌘B", "⌘I", "⌘E"];
+        assert_eq!(named, BTreeSet::from_iter(["esc", "⌘↵", "⌘K"].into_iter().chain(writing)), "each tested below or in compose");
 
         let mut s = State::fixture();
         s.select(Some(Target::Question(41)));
@@ -498,7 +508,7 @@ mod tests {
         let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
         rt.window_focus(true);
         rt.frame(0.0);
-        rt.key(KeyEvent { key: Key::Text("k".into()), mods: Mods { cmd: true, ..Mods::default() } });
+        rt.key(KeyEvent { key: Key::Command('k'), mods: Mods { cmd: true, ..Mods::default() } });
         rt.frame(1.0 / 60.0);
         assert!(rt.state.palette.open, "⌘K opens the palette");
     }

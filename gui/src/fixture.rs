@@ -452,3 +452,13 @@ pub fn closed_leads() -> Vec<crate::api::Lead> {
     ]))
     .expect("fixture closed leads")
 }
+
+pub const MARKDOWN_DRAFT: &str = "## Before the gate lands\n\
+Make **503s** retry like 429s, but *only* in `gates/runner.go`:\n\
+- [ ] cap at 5 attempts\n\
+- check [the runbook](https://example.com/runbook)\n  \
+  1. escalate after https://example.com/page\n\
+> the last three incidents were acked late\n\
+```go\n\
+if code == 503 { retry() }\n\
+```";

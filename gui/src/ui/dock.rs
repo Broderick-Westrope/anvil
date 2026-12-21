@@ -229,18 +229,25 @@ pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
     };
     let border = if edit.focused { (1.5, p.accent) } else { (1.0, p.line) };
     card.child(
-        col().w_full().min_h(96.0).py(12.0).px(14.0).radius(8.0).fill(p.page).border(border.0, border.1).child(
-            text_input(edit, serif(18.0, 400.0).lh(27.0))
-                .key("answer-field")
-                .label(label)
-                .placeholder(placeholder, p.ink3)
-                .color(p.ink)
-                .caret_color(p.ink)
-                .w_full()
-                .return_inserts_newline(true)
-                .on_edit(|s: &mut State| &mut s.dock.answer)
-                .on_submit(|s: &mut State, tx: &mut Tx| s.send_answer(tx))
-                .on_input_key(field_keys),
+        col().w_full().min_h(96.0).py(12.0).px(14.0 - super::field::OUTSET).radius(8.0).fill(p.page).border(border.0, border.1).child(
+            super::field::markdown_field(
+                text_input(edit, serif(18.0, 400.0).lh(27.0))
+                    .key("answer-field")
+                    .label(label)
+                    .placeholder(placeholder, p.ink3)
+                    .color(p.ink)
+                    .caret_color(p.ink)
+                    .w_full()
+                    .return_inserts_newline(true)
+                    .on_edit(|s: &mut State| &mut s.dock.answer)
+                    .on_submit(|s: &mut State, tx: &mut Tx| s.send_answer(tx))
+                    .on_input_key(field_keys),
+                edit,
+                |s| &mut s.dock.answer,
+                14.0,
+                (2, 7),
+                p,
+            ),
         ),
     )
 }
