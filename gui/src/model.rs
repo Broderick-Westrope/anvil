@@ -861,19 +861,23 @@ fn waiting_status(waiting_on: &str) -> String {
 /// The most characters of a report's first line a done row shows before it uses the PR's state.
 pub const REPORT_MAX: usize = 48;
 
-/// A done lead's row status: its first PR's state once that is decided (merged, closed, or
+/// A done lead's row status: its last PR's state once every PR is decided (merged, closed, or
 /// approved with checks passing), else its report's first line when it fits in [`REPORT_MAX`],
-/// else its first PR's state, else "Done".
+/// else the state of its first PR still open, else "Done".
 pub fn done_status(lead: &Lead) -> String {
-    let pr = lead.changes.iter().find_map(|change| change.pr.as_ref());
-    if let Some(decided) = pr.and_then(decided_pr) {
-        return decided;
+    let prs: Vec<&crate::api::PullRequest> = lead.changes.iter().filter_map(|change| change.pr.as_ref()).collect();
+    let decided: Vec<String> = prs.iter().map_while(|pr| decided_pr(pr)).collect();
+    if decided.len() == prs.len()
+        && let Some(last) = decided.into_iter().next_back()
+    {
+        return last;
     }
     let line = plain_inline(&first_line(&lead.result));
     if !line.is_empty() && line.chars().count() <= REPORT_MAX {
         return line;
     }
-    pr.map_or_else(|| "Done".to_string(), pr_status)
+    let open = prs.into_iter().find(|pr| !matches!(ChangeLook::of_pr(pr), ChangeLook::Merged | ChangeLook::Closed));
+    open.map_or_else(|| "Done".to_string(), pr_status)
 }
 
 /// A PR's state when nothing is left but merging it, or it's over.
@@ -1379,6 +1383,17 @@ mod tests {
         assert_eq!(status(&[pr(json!({}))]), "PR #409 open");
         assert_eq!(status(&[]), "Done");
         assert_eq!(done_status(&done_lead("", &[])), "Done");
+    }
+
+    #[test]
+    fn a_decided_pr_wins_only_when_every_pr_is_decided() {
+        let merged = json!({"number": 409, "state": "merged"});
+        let open = json!({"number": 410, "state": "open", "review_decision": "review_required"});
+        let long = "x".repeat(REPORT_MAX + 1);
+        assert_eq!(done_status(&done_lead(&long, &[merged.clone(), open.clone()])), "PR #410 · review required");
+        assert_eq!(done_status(&done_lead("Short report", &[merged.clone(), open])), "Short report");
+        let closed = json!({"number": 411, "state": "closed"});
+        assert_eq!(done_status(&done_lead("Short report", &[merged, closed])), "PR #411 closed");
     }
 
     #[test]
