@@ -14,8 +14,10 @@ owner given:
 Each item prints once: the keys of items printed are kept in the state
 file, and nothing created before an owner was first watched, or more than
 --window-days ago, is ever printed. The first run for an owner only seeds
-the state with what it finds there and prints nothing for it. A run prints at most 25 items and about 6,000
-bytes, oldest first; the rest wait for the next run. A failed run prints
+the state with what it finds there and prints nothing for it; an owner
+is its whole --owner value, so changing the account re-seeds it. A run
+prints at most 25 items and about 6,000 bytes, oldest first; the rest
+wait for the next run. A failed run prints
 to stderr, exits non-zero and leaves the state alone, and a run that finds
 another still holding the state file's lock prints nothing.
 
@@ -33,7 +35,8 @@ Usage:
       [--window-days 14] [--dry-run]
 
 --hours and --weekdays make runs outside those times print nothing and
-change nothing. --dry-run prints what a run would print, and for an owner
+change nothing. --dry-run ignores them and prints what a run would, and
+for an owner
 not yet seeded what came in over the last day, and leaves the state as it
 was. Needs Python 3.9 or later on macOS or Linux (it locks with fcntl).
 """
@@ -238,8 +241,8 @@ def hours_range(value):
 
 
 def positive_int(value):
-    if not value.isdigit() or int(value) < 1:
-        raise argparse.ArgumentTypeError("expected a whole number of days, at least 1")
+    if not value.isdigit() or not 1 <= int(value) <= 365:
+        raise argparse.ArgumentTypeError("expected a whole number of days from 1 to 365")
     return int(value)
 
 
@@ -303,7 +306,11 @@ def main():
 
 
 def watch(args, now):
-    state = load_state(args.state) or {}
+    try:
+        state = load_state(args.state) or {}
+    except (OSError, ValueError) as err:
+        print("chief-watch-github: reading %s: %s: %s" % (args.state, type(err).__name__, err), file=sys.stderr)
+        return 1
     owners = state.setdefault("owners", {})
     seen = state.setdefault("seen", {})
     window = now - datetime.timedelta(days=args.window_days)
@@ -328,7 +335,7 @@ def watch(args, now):
             for item in found:
                 if item["key"] in seen or item["key"] in new or item["key"] in seeded:
                     continue
-                if seeding and not args.dry_run:
+                if seeding and not args.dry_run and parse_time(item["created"]) <= now:
                     seeded[item["key"]] = item
                 elif parse_time(item["created"]) > floor:
                     new[item["key"]] = item
@@ -356,7 +363,11 @@ def watch(args, now):
     state["seen"] = {k: v for k, v in seen.items() if parse_time(v) > window}
     state["seen"].update({k: i["created"] for k, i in list(seeded.items()) + list(shown.items())})
     state["pruned_before"] = max(window, pruned).isoformat()
-    save_state(args.state, state)
+    try:
+        save_state(args.state, state)
+    except OSError as err:
+        print("chief-watch-github: saving %s: %s: %s" % (args.state, type(err).__name__, err), file=sys.stderr)
+        return 1
     return 0
 
 
