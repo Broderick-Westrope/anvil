@@ -61,17 +61,43 @@ pub(crate) fn guard(f: impl Fn(&mut State, &mut Tx) + 'static) -> impl Fn(&mut S
 /// headers and notes do.
 fn inert(_: &mut State) {}
 
-/// The room right of the wordmark's start that search with its `⌘K`, cost today and the bar's
-/// padding take.
-const SEARCH_HINT_ROOM: f32 = 248.0;
+/// The width of a queue row's age, right-aligned, so every row's age lines up in one column at
+/// the row's right edge and never clips: the longest `model::age` writes is `99h59`.
+const AGE_WIDTH: f32 = 44.0;
+
+/// The top bar's widths right of the wordmark's start, measured from `--chrome --tree` (measure
+/// again when search, cost or the wordmark change): the wordmark,
+/// the spacer, search's glyph, the gaps, cost's padding and margin, and the bar's right padding.
+const BAR_FIXED: f32 = 129.0;
+/// Each character of cost's `$` and amount, and of the wordmark's unread count with its gap.
+const BAR_CHAR: f32 = 7.5;
+/// Cost's ` today`.
+const BAR_WORD: f32 = 35.0;
+/// Search's `⌘K` hint.
+const BAR_HINT: f32 = 33.0;
+
+/// What the top bar shows in `room` (its width right of the wordmark's start) beside an unread
+/// count and cost's `amount`: `(hint, word)`, search's `⌘K` and cost's "today", the hint dropping
+/// first, so the bar never runs past the queue column where the traffic lights take the most
+/// room.
+fn bar_fit(room: f32, amount: Option<&str>, unread: usize) -> (bool, bool) {
+    let count = if unread > 0 { unread.to_string().len() + 1 } else { 0 };
+    let cost = amount.map_or(0, |amount| amount.len() + 1);
+    let base = BAR_FIXED + BAR_CHAR * (cost + count) as f32;
+    let word = amount.is_some() && room >= base + BAR_WORD;
+    let hint = room >= base + if amount.is_some() { BAR_WORD } else { 0.0 } + BAR_HINT;
+    (hint, word)
+}
 
 /// The bar over the queue column, which is also the window's titlebar band: the wordmark clears
 /// the macOS traffic lights (`inset`) as a native unified titlebar does. On its right, search
-/// (the palette) and cost today, whose search drops its `⌘K` when the traffic lights leave too
-/// little room for it.
+/// (the palette) and cost today, which drop search's `⌘K` and then cost's "today" when the
+/// traffic lights leave too little room for them (`bar_fit`).
 fn top_bar(s: &State, inset: f32, width: f32, p: &Palette) -> El {
     let left = if inset > 0.0 { inset + 12.0 } else { 20.0 };
     let unread = if s.selected.is_some() { s.unread_count() } else { 0 };
+    let amount = model::cost_today(&s.model).map(|today| cost::amount(today.total));
+    let (hint, word) = bar_fit(width - left, amount.as_deref(), unread);
     row()
         .key("topbar")
         .w_full()
@@ -93,7 +119,7 @@ fn top_bar(s: &State, inset: f32, width: f32, p: &Palette) -> El {
                 .on_press(guard(|s: &mut State, _: &mut Tx| s.go_home())),
         )
         .child(el().grow(1.0).ml(4.0))
-        .child(row().gap(2.0).items_center().child(palette::search(width - left >= SEARCH_HINT_ROOM, p)).children(cost::button(s, p)))
+        .child(row().gap(2.0).items_center().child(palette::search(hint, p)).children(cost::button(s, amount, word, p)))
 }
 
 fn queue_list(s: &State, p: &Palette) -> El {
@@ -284,24 +310,34 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
     }
 
     if compact {
-        let status = item.status.as_str();
-        let line = if status.is_empty() { item.text.clone() } else { format!("{status} {}", item.text) };
-        let spans = if status.is_empty() { Vec::new() } else { vec![Span::new(0, status.len()).color(p.ink4)] };
+        let tip = [item.handle.as_str(), item.status.as_str(), item.text.as_str()]
+            .into_iter()
+            .filter(|piece| !piece.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
         let handle_ink = if item.kind == Kind::Stopped { p.ink3 } else { p.ink2 };
         return shape
             .h(28.0)
             .items_center()
+            .help(tip)
             .child(glyph)
-            .child(text(item.handle.clone()).key(part("handle")).font(sans(13.0, 500.0)).color(handle_ink))
-            .child(rich(line, spans).key(part("line")).font(sans(12.5, 400.0)).color(p.ink3).truncate().grow(1.0).min_w(0.0))
-            .child(text(age).key(part("age")).font(sans(12.0, 400.0)).color(p.ink3).group_color(p.ink2));
+            .child(text(item.handle.clone()).key(part("handle")).font(sans(13.0, 500.0)).color(handle_ink).truncate().min_w(0.0))
+            .child(el().key(part("gap")).grow(1.0))
+            .child(age_cell(age, sans(12.0, 400.0), p).key(part("age")));
     }
 
-    let mut head = row().w_full().items_center().gap(8.0).child(text(item.handle.clone()).font(sans(14.0, 600.0).lh(20.0)).color(p.ink));
+    let mut head = row()
+        .key(part("head"))
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .child(text(item.handle.clone()).key(part("handle")).font(sans(14.0, 600.0).lh(20.0)).color(p.ink).truncate().min_w(0.0));
     if item.changes > 1 {
-        head = head.child(text(format!("{} changes", item.changes)).font(sans(12.5, 400.0)).color(p.ink3).group_color(p.ink2));
+        head = head.child(
+            text(format!("{} changes", item.changes)).key(part("changes")).font(sans(12.5, 400.0)).color(p.ink3).group_color(p.ink2),
+        );
     }
-    head = head.child(el().grow(1.0)).child(text(age).font(sans(12.5, 500.0)).color(p.ink3).group_color(p.ink2));
+    let head = head.child(el().key(part("gap")).grow(1.0)).child(age_cell(age, sans(12.5, 500.0), p).key(part("age")));
     let ink = if selected { p.ink } else { p.ink2 };
     let body = if item.kind == Kind::Permission && !item.command.is_empty() {
         let lead_in = "Wants to run ";
@@ -314,10 +350,16 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
     };
     let vertical = if item.kind == Kind::Review { 8.0 } else { 12.0 };
     shape
+        .help(item.handle.clone())
         .items_start()
         .py(vertical)
         .child(glyph.pt(2.0))
-        .child(col().key(part("body")).grow(1.0).min_w(0.0).child(head).child(body.mt(2.0)))
+        .child(col().key(part("body")).grow(1.0).min_w(0.0).child(head).child(body.key(part("line")).mt(2.0)))
+}
+
+/// A row's age in the queue's age column (`AGE_WIDTH`), right-aligned.
+fn age_cell(age: String, font: rune::TextStyle, p: &Palette) -> El {
+    text(age).font(font).color(p.ink3).group_color(p.ink2).align(rune::Align::End).w(AGE_WIDTH).min_w(AGE_WIDTH)
 }
 
 /// A line at the foot of the queue, only when something is wrong: no hosts running, or a host
@@ -355,4 +397,29 @@ fn hosts_footer(s: &State, p: &Palette) -> Option<El> {
         wrong = true;
     }
     wrong.then_some(footer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bar_fit;
+    use crate::theme;
+
+    /// The bar's room beside the traffic lights, as `top_bar` works it out for an installed app.
+    fn beside_traffic_lights(window: f32) -> f32 {
+        theme::queue_width(window) - (76.0 + 12.0)
+    }
+
+    #[test]
+    fn the_top_bar_drops_the_hint_then_the_word_as_its_room_runs_out() {
+        let (wide, usual, narrow) = (beside_traffic_lights(2300.0), beside_traffic_lights(1600.0), beside_traffic_lights(1280.0));
+        assert_eq!(bar_fit(wide, Some("14.12"), 0), (true, true), "home in a wide window shows both, as measured");
+        assert_eq!(bar_fit(wide, Some("14.12"), 1), (false, true), "an unread count drops the hint first");
+        assert_eq!(bar_fit(wide, Some("499.99"), 12), (false, true));
+        assert_eq!(bar_fit(wide, Some("1499.99"), 120), (false, false));
+        assert_eq!(bar_fit(usual, Some("14.12"), 2), (false, true), "the usual bar keeps \"today\"");
+        assert_eq!(bar_fit(usual, Some("123.45"), 12), (false, false));
+        assert_eq!(bar_fit(narrow, Some("0.00"), 0), (false, false));
+        assert_eq!(bar_fit(narrow, None, 0), (true, false), "with no cost yet the hint has room");
+        assert_eq!(bar_fit(theme::queue_width(1280.0) - 20.0, Some("499.99"), 120), (false, true), "without traffic lights it fits");
+    }
 }

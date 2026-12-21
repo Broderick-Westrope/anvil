@@ -1,7 +1,7 @@
 //! The focus sheet: what the selected row is, as the mock's focus views show it, with the dock
 //! at its foot and the toast over it.
 
-use rune::{El, Icon, ScrollSpec, Span, Tx, col, el, icon, memo, rich, row, text};
+use rune::{El, Icon, LinkPaint, ScrollSpec, Span, Tx, col, el, icon, memo, rich, row, text};
 use rune_kit::{Markdown, MarkdownStyle};
 
 use super::dock;
@@ -12,10 +12,6 @@ use crate::links;
 use crate::model::{self, Target};
 use crate::paths;
 use crate::theme::{self, Palette, mono, sans, serif};
-
-/// The content column's widest, as the mock's `.fin` measure.
-const MEASURE: f32 = 720.0;
-const GUTTER: f32 = 56.0;
 
 pub fn focus_pane(s: &State, p: &Palette) -> El {
     let body = match &s.selected {
@@ -34,7 +30,14 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
         Some(body) => {
             // A sheet's unkeyed contents would otherwise be matched by position to the last
             // sheet's and spring from their places; a new sheet lands whole, as the mock's does.
-            let page = col().w_full().max_w(MEASURE + 2.0 * GUTTER).px(GUTTER).pt(40.0).pb(56.0).instant_changes().child(body);
+            let page = col()
+                .w_full()
+                .max_w(theme::SHEET_MEASURE + 2.0 * theme::SHEET_GUTTER)
+                .px(theme::SHEET_GUTTER)
+                .pt(40.0)
+                .pb(56.0)
+                .instant_changes()
+                .child(body);
             let key = s.selected.as_ref().map(super::sheet_scroll_key).unwrap_or_default();
             let (saved, at) = (s.sheet_scroll.clone(), key.clone());
             pane.child(
@@ -158,8 +161,7 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
     let style = MarkdownStyle::neutral(true)
         .text(p.ink)
         .muted(p.ink2)
-        .link(p.ink)
-        .link_underline(p.ink4)
+        .link(p.accent)
         .rule(p.line)
         .quote_rule(p.line)
         .inline_code_bg(p.hover)
@@ -173,6 +175,7 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
         .diagram_surface(p.wash, p.wash, p.hover)
         .diagram_font(sans(11.5, 500.0).lh(15.0));
     let look = CopyLook { rest: p.ink3, lit: p.ink, fill: p.wash };
+    let accent = p.accent;
     let linking = s.linking();
     let (mention, code, targets) = (linking.clone(), linking.clone(), linking.clone());
     Markdown::new(paths::escape_home_tildes(source))
@@ -186,9 +189,10 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
             found.extend(links::ticket_keys(run));
             found
         })
-        .code_link(p.ink, move |text: &str| {
+        .code_link(p.accent, move |text: &str| {
             links::code(text, &code).or_else(|| paths::code_path(text, &code.home_dir)).or_else(|| links::code_ticket_key(text))
         })
+        .link_style(move |url| Some(link_look(url, accent)))
         .link_targets(move |url| !matches!(links::follow(url, &targets.home_dir), links::Destination::Refused))
         .link_help(|url| {
             Some(if url.starts_with(links::LEAD) {
@@ -255,6 +259,19 @@ fn copy_frame(card: El, key: String, label: &'static str, source: String, stream
         .pin(None, Some(4.0), Some(4.0), None)
         .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.copy(&source, tx)));
     frame.child(button)
+}
+
+/// A link in text: the accent, the one colour that means "you can act on this", underlined at
+/// 40%, the underline solid on hover. A lead mention is also weight 500, so a handle reads as a
+/// name, and takes the accent wash on hover; other links open another app, where a hover fill
+/// would outlive the pointer. Inline code links are drawn by `code_link`, in the accent only.
+fn link_look(url: &str, accent: rune::Color) -> (Span, LinkPaint) {
+    let resting = Span::new(0, 0).color(accent).underline(accent.alpha(0.4));
+    let hover = LinkPaint::new().underline(accent);
+    if url.starts_with(links::LEAD) {
+        return (resting.weight(500.0), hover.bg(accent.alpha(0.12)));
+    }
+    (resting, hover)
 }
 
 fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {

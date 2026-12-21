@@ -667,11 +667,7 @@ mod tests {
         "Cap at 5 attempts with exponential backoff from 2s, and treat 503 like 429. Fail the gate with the last error attached.";
 
     fn runtime(selected: Option<Target>) -> rune::Runtime<State> {
-        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
-        rt.window_focus(true);
-        rt.state.select(selected);
-        rt.frame(0.0);
-        rt
+        runtime_at((1440.0, 900.0), selected)
     }
 
     fn texts(rt: &rune::Runtime<State>) -> Vec<String> {
@@ -1581,5 +1577,97 @@ mod tests {
         rt.click("row-lead-lead-lint");
         rt.frame(0.1);
         assert_token_wraps(&rt, "report", "focus");
+    }
+
+    fn runtime_at(size: (f32, f32), selected: Option<Target>) -> rune::Runtime<State> {
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
+        rt.window_focus(true);
+        rt.state.select(selected);
+        rt.frame(0.0);
+        rt
+    }
+
+    fn rect_of(rt: &rune::Runtime<State>, key: &str) -> [f32; 4] {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).unwrap_or_else(|| panic!("no {key}"))
+    }
+
+    /// Adds the rows that stretch a queue row's line: a long handle, the widest age (`99h59`) and a
+    /// change count.
+    fn add_widest_rows(rt: &mut rune::Runtime<State>) {
+        let lead = json!({"session_id": "lead-long", "chief_session_id": "chief-topics", "handle": "stop-leads-opening-apps-on-the-desktop",
+            "label": "Stop leads opening apps", "display_state": "done", "state_since": crate::fixture::NOW - 3 * 60_000,
+            "created_at": crate::fixture::NOW - 9 * 60_000});
+        let event = crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-long".into(), data: lead, ..Default::default() };
+        rt.state.model.apply(Update::Stream("chief".into(), StreamMsg::Event(event)));
+        let oldest = json!({"session_id": "lead-old", "chief_session_id": "chief-topics", "handle": "weekend-soak-test-runner",
+            "label": "Soak test", "display_state": "working", "created_at": crate::fixture::NOW - (99 * 60 + 59) * 60_000 - 1});
+        let event = crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-old".into(), data: oldest, ..Default::default() };
+        rt.state.model.apply(Update::Stream("chief".into(), StreamMsg::Event(event)));
+        rt.state.model.apply(Update::Stream("chief".into(), StreamMsg::Event(crate::fixture::two_changes())));
+        rt.frame(0.0);
+    }
+
+    #[test]
+    fn queue_ages_share_one_right_edge_inside_the_column_and_working_rows_show_no_snippet() {
+        for width in [1280.0, 1600.0, 2300.0] {
+            let mut rt = runtime_at((width, 900.0), None);
+            add_widest_rows(&mut rt);
+            let queue = rect_of(&rt, "queue");
+            let elements = rt.elements();
+            let ages: Vec<_> = elements
+                .iter()
+                .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("row-") && k.ends_with("/age") && k.matches('/').count() == 1))
+                .collect();
+            assert!(ages.len() >= 8, "{width}: every row has an age, found {}", ages.len());
+            assert!(ages.iter().any(|e| e.text.as_deref() == Some("99h59")), "{width}: the widest age shows");
+            let edge = ages[0].rect[0] + ages[0].rect[2];
+            for age in &ages {
+                let right = age.rect[0] + age.rect[2];
+                assert!((right - edge).abs() < 0.5, "{width}: {:?} ends at {right}, not {edge}", age.key);
+                let row = age.key.as_deref().unwrap().trim_end_matches("/age");
+                let handle = rect_of(&rt, &format!("{row}/handle"));
+                assert!(handle[0] + handle[2] <= age.rect[0] + 0.5, "{width}: {row}'s handle runs into its age");
+                if let Some(changes) = elements.iter().find(|e| e.key.as_deref() == Some(format!("{row}/changes").as_str())) {
+                    assert!(changes.rect[0] + changes.rect[2] <= age.rect[0] + 0.5, "{width}: {row}'s change count runs into its age");
+                }
+            }
+            assert!(edge <= queue[0] + queue[2] - 23.5, "{width}: ages end at {edge}, past the row's padding in {queue:?}");
+            for row in ["row-lead-lead-gate", "row-lead-lead-docs"] {
+                assert!(rt.find(&format!("{row}/line")).is_none(), "{width}: {row} shows a snippet");
+            }
+            let gate = elements.iter().find(|e| e.key.as_deref() == Some("row-lead-lead-gate")).and_then(|e| e.help.clone());
+            assert_eq!(
+                gate.as_deref(),
+                Some("@gate-owners · grep · Map deploy-gate owners from CODEOWNERS"),
+                "{width}: the snippet moves to the tooltip"
+            );
+            let home: Vec<_> = elements
+                .iter()
+                .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("home-") && k.ends_with("/age")))
+                .map(|e| (e.key.clone().unwrap(), e.rect))
+                .collect();
+            assert!(home.len() >= 2, "{width}: home lists its closed leads");
+            for (key, rect) in &home {
+                assert!((rect[0] + rect[2] - (home[0].1[0] + home[0].1[2])).abs() < 0.5, "{width}: {key} leaves home's age column");
+                let handle = rect_of(&rt, &key.replace("/age", "/handle"));
+                assert!(handle[0] + handle[2] <= rect[0] + 0.5, "{width}: {key}'s handle runs into its age");
+            }
+            let clipped: Vec<_> = rt.overflow_warnings().into_iter().map(|w| format!("{w:?}")).filter(|w| w.contains("queue")).collect();
+            assert!(clipped.is_empty(), "{width}: {clipped:?}");
+        }
+    }
+
+    #[test]
+    fn a_sheet_column_and_its_dock_share_the_pane_centre_at_every_width() {
+        for width in [1280.0, 1600.0, 2300.0] {
+            let rt = runtime_at((width, 900.0), Some(Target::Lead("lead-lint".into())));
+            let pane = rect_of(&rt, "focus");
+            let column = rect_of(&rt, "focus-lead");
+            let centre = |r: [f32; 4]| r[0] + r[2] / 2.0;
+            assert!((centre(pane) - centre(column)).abs() < 0.5, "{width}: column {column:?} off the centre of {pane:?}");
+            assert!((column[2] - theme::SHEET_MEASURE).abs() < 0.5, "{width}: column is {} wide", column[2]);
+            let accept = rect_of(&rt, "dock-close");
+            assert!((accept[0] + accept[2] - (column[0] + column[2])).abs() < 0.5, "{width}: the dock ends where the column does");
+        }
     }
 }

@@ -59,13 +59,17 @@ pub fn bar(s: &State, p: &Palette) -> Option<El> {
         Some(Target::Handled(_) | Target::Closed(_)) | None => None,
     }?;
     Some(
-        col()
-            .key("dock")
-            .instant_changes()
-            .w_full()
-            .items_center()
-            .child(el().w_full().h(1.0).fill(p.line))
-            .child(content.w_full().max_w(720.0 + 112.0).px(56.0).pt(14.0).pb(16.0).min_h(68.0).items_center().gap(4.0)),
+        col().key("dock").instant_changes().w_full().items_center().child(el().w_full().h(1.0).fill(p.line)).child(
+            content
+                .w_full()
+                .max_w(theme::SHEET_MEASURE + 2.0 * theme::SHEET_GUTTER)
+                .px(theme::SHEET_GUTTER)
+                .pt(14.0)
+                .pb(16.0)
+                .min_h(68.0)
+                .items_center()
+                .gap(4.0),
+        ),
     )
 }
 
