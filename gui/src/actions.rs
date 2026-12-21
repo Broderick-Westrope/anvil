@@ -234,6 +234,8 @@ pub enum Read {
     Known,
     /// `lead.list` with closed leads, to name cost rows.
     CostNames,
+    /// `client.presence` for the chief; its reply, failed or not, comes back.
+    ChiefPresence,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -338,10 +340,11 @@ impl Actions {
     }
 
     /// A read that needs no hold: sent straight away, its reply coming back as an update.
-    pub fn read(&mut self, call: Call, read: Read) {
+    /// True when that reply will come (false when captured).
+    pub fn read(&mut self, call: Call, read: Read) -> bool {
         if let Outbox::Capture(_) = self.outbox {
             self.reads.push(call);
-            return;
+            return false;
         }
         match read {
             Read::Usage => self.outbox.run::<UsageSummary>(call, |reply| reply.ok().map(Update::Usage)),
@@ -371,7 +374,13 @@ impl Actions {
             Read::Home => self.outbox.run::<Vec<Lead>>(call, |reply| Some(Update::Home(reply))),
             Read::Known => self.outbox.run::<Vec<Lead>>(call, |reply| Some(Update::Known(reply))),
             Read::CostNames => self.outbox.run::<Vec<Lead>>(call, |reply| Some(Update::CostNames(reply))),
-        };
+            Read::ChiefPresence => self.outbox.run_wire::<Value>(call, |reply| {
+                Some(Update::ChiefPresence(reply.err().map(|err| match err {
+                    WireError::Call { reason, .. } => reason,
+                    other => other.to_string(),
+                })))
+            }),
+        }
     }
 
     /// What a capturing outbox, or a run that keeps apps shut, took instead of handing to the

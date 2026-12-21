@@ -46,6 +46,8 @@ pub enum Update {
     /// `lead.mark_viewed` for a lead at an activity time came back; `failed` holds the reason
     /// when it didn't go through (the contract's `reason`, else the error).
     Viewed { activity: (String, i64), failed: Option<String> },
+    /// A `client.presence` report came back, with the reason when it failed.
+    ChiefPresence(Option<String>),
     /// Today's cost, from `usage.summary`.
     Usage(UsageSummary),
     /// `lead.list` with closed leads, read to name cost rows nothing else names.
@@ -148,6 +150,7 @@ impl Model {
             | Update::Home(_)
             | Update::Known(_)
             | Update::Viewed { .. }
+            | Update::ChiefPresence(_)
             | Update::NotOpened(_)
             | Update::Opened(_) => {}
             Update::Usage(summary) => self.usage = Some(summary),
