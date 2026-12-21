@@ -379,14 +379,22 @@ const QUOTE_W: f32 = 64.0;
 const QUOTE_GAP: f32 = 6.0;
 
 /// The Quote button over a settled selection in one of the chief's replies, at its first line
-/// still in view (under its last when there's no room above). It reads the selection's boxes
+/// still in view (under its last when there's no room above), and only over boxes inside the
+/// reply the offer came from, so a selection made elsewhere never shows it. It reads the selection's boxes
 /// only while an offer waits, since a view reading them re-runs on every drag move.
 pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> Option<El> {
-    s.quote_offer.as_ref()?;
+    let offer = s.quote_offer.as_ref()?;
     let view = cx.layout("chief-msgs")?;
+    let reply = cx.window_layout(&format!("chief-line-{}", offer.line))?;
     let (top, bottom) = (view[1], view[1] + view[3]);
     let rects = cx.selection_rects();
-    let shown: Vec<_> = rects.iter().filter(|r| r[1] + r[3] > top && r[1] < bottom).collect();
+    let inside = |r: &&[f32; 4]| {
+        r[0] >= reply[0] - 0.5
+            && r[0] + r[2] <= reply[0] + reply[2] + 0.5
+            && r[1] >= reply[1] - 0.5
+            && r[1] + r[3] <= reply[1] + reply[3] + 0.5
+    };
+    let shown: Vec<_> = rects.iter().filter(inside).filter(|r| r[1] + r[3] > top && r[1] < bottom).collect();
     let (first, last) = (shown.first()?, shown.last()?);
     let above = first[1] - QUOTE_GAP - QUOTE_H;
     let y = if above >= top { above } else { last[1] + last[3] + QUOTE_GAP };

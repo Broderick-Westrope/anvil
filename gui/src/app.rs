@@ -368,6 +368,9 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     }
     s.follow_selected();
     s.follow_chief();
+    if !s.chief_shown() {
+        s.quote_offer = None;
+    }
     if s.scene_selection.is_some() {
         if clock < SCENE_SELECTS_AT {
             tx.wake_at(SCENE_SELECTS_AT);

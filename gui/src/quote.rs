@@ -121,7 +121,7 @@ mod tests {
     mod headless {
         use std::sync::mpsc;
 
-        use rune::{App, Env};
+        use rune::{App, Env, Key, KeyEvent, Mods};
 
         use crate::app::{State, spec};
         use crate::chat::{ChiefNews, Line, Role};
@@ -261,6 +261,42 @@ mod tests {
             }
             assert_eq!(rt.selected_text().as_deref(), Some("the retries doc and covers 503."));
             assert!(quote_button(&rt).is_some());
+        }
+
+        fn backslash(rt: &mut rune::Runtime<State>) {
+            rt.key(KeyEvent { key: Key::Text("\\".into()), mods: Mods::default() });
+            for _ in 0..30 {
+                tick(rt);
+            }
+        }
+
+        #[test]
+        fn quote_works_in_the_overlay_over_a_sheet() {
+            let mut rt = runtime(Some(Target::Question(41)));
+            backslash(&mut rt);
+            assert!(rt.state.chief_open);
+            say(&mut rt, "c1", Role::Chief, "Cap retries at five.");
+            select(&mut rt, "chief-line-c1/", "Cap", "Cap");
+            press_quote(&mut rt);
+            assert_eq!(rt.state.composer.text, "> Cap retries at five.\n\n");
+        }
+
+        #[test]
+        fn an_offer_from_a_closed_overlay_never_shows_over_a_sheet_selection() {
+            let mut rt = runtime(Some(Target::Question(41)));
+            backslash(&mut rt);
+            say(&mut rt, "c1", Role::Chief, "Cap retries at five.");
+            select(&mut rt, "chief-line-c1/", "Cap", "Cap");
+            assert!(quote_button(&rt).is_some());
+            backslash(&mut rt);
+            assert!(!rt.state.chief_open);
+            select(&mut rt, "focus-title", "Cap retries", "Cap retries");
+            assert!(rt.selected_text().is_some(), "the sheet's title is selected");
+            backslash(&mut rt);
+            assert!(rt.state.chief_open);
+            assert!(quote_button(&rt).is_none(), "no Quote over the sheet's selection");
+            assert_eq!(rt.state.quote_offer, None, "the offer went with the overlay");
+            assert_eq!(rt.state.composer.text, "");
         }
 
         #[test]
