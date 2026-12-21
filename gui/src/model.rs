@@ -512,12 +512,15 @@ impl ChangeLook {
 
     /// One change's PR state: its PR's, or local without one.
     pub fn of_change(change: &LeadChange) -> ChangeLook {
-        match &change.pr {
-            Some(pr) if pr.state == "merged" => ChangeLook::Merged,
-            Some(pr) if pr.state == "closed" => ChangeLook::Closed,
-            Some(pr) if pr.draft => ChangeLook::Draft,
-            Some(_) => ChangeLook::Open,
-            None => ChangeLook::Local,
+        change.pr.as_ref().map_or(ChangeLook::Local, ChangeLook::of_pr)
+    }
+
+    pub fn of_pr(pr: &crate::api::PullRequest) -> ChangeLook {
+        match pr.state.as_str() {
+            "merged" => ChangeLook::Merged,
+            "closed" => ChangeLook::Closed,
+            _ if pr.draft => ChangeLook::Draft,
+            _ => ChangeLook::Open,
         }
     }
 }

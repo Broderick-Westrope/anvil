@@ -113,7 +113,10 @@ pub struct State {
     /// The chief is slid in over a sheet. Never on home, where the conversation is the page.
     pub chief_open: bool,
     pub unread: crate::unread::Unread,
-    pub handles: crate::links::Shared,
+    pub linking: crate::links::Shared,
+    /// What `~/` expands to in links: `HOME`, or a fixture's folder.
+    pub home_dir: PathBuf,
+    pub files_epoch: u64,
     /// The chief's conversation, its stream, and whether its messages are being read.
     pub chat: Option<Chat>,
     pub chief_follower: Option<Follow>,
@@ -194,7 +197,9 @@ impl State {
             receipts: Vec::new(),
             chief_open: false,
             unread: crate::unread::Unread::default(),
-            handles: crate::links::Shared::default(),
+            linking: crate::links::Shared::default(),
+            home_dir: crate::paths::home(),
+            files_epoch: 0,
             chat: None,
             chief_follower: None,
             chief_sync: chief::ChiefSync::default(),
@@ -234,7 +239,7 @@ impl State {
         s.home.leads = fixture::closed_leads();
         s.home.back_at = fixture::BACK_AT;
         s.unread.mark = Some(fixture::chief_read());
-        s.index_handles();
+        s.index_links();
         s
     }
 
@@ -262,7 +267,7 @@ impl State {
                 Update::Viewed { activity, failed } => self.viewed_arrived(activity, failed),
                 Update::Opened(id) => self.opened(&id),
                 Update::NotOpened(why) => {
-                    self.actions.say(format!("Couldn't open Revu: {why}"), self.clock);
+                    self.actions.say(why, self.clock);
                     true
                 }
                 Update::Stream(id, StreamMsg::Event(event)) if event.kind == "lead_question.changed" => {
@@ -300,7 +305,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     s.clock = clock;
     let mut changed = s.drain();
     if changed {
-        s.index_handles();
+        s.index_links();
     }
     s.notify_new();
     s.prune_reviews();
@@ -530,6 +535,11 @@ pub fn spec() -> AppSpec<State> {
             ("done-mermaid", |s| {
                 scene(s, None);
                 s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::diagram_report())));
+                s.select(Some(Target::Lead("lead-lint".into())));
+            }),
+            ("done-read", |s| {
+                scene(s, None);
+                s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::read_report())));
                 s.select(Some(Target::Lead("lead-lint".into())));
             }),
             ("chief", |s| {

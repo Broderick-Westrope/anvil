@@ -175,6 +175,9 @@ pub struct PullRequest {
     pub base: String,
     /// success, failure or pending, or empty with no checks.
     pub checks: String,
+    /// GitHub's review decision: approved, changes_requested or review_required, or empty when
+    /// none is asked for.
+    pub review_decision: String,
 }
 
 /// A question a lead asked its chief, key `question:<question_id>`. Times are Unix ms.

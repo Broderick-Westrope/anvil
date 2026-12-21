@@ -310,6 +310,7 @@ impl State {
         let back = self.presence.focus(focused, self.presence_wall());
         if focused {
             self.toast_lost_draft();
+            self.look_at_files_again();
         }
         if back {
             self.came_back(pressing);

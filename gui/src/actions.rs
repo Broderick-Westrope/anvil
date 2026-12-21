@@ -99,24 +99,58 @@ pub fn launch_commands(folder: &str, url: &str) -> Result<[Vec<String>; 2], Stri
 }
 
 #[cfg(target_os = "macos")]
+fn run_command(argv: &[String]) -> Result<(), String> {
+    let out = std::process::Command::new(&argv[0]).args(&argv[1..]).output().map_err(|err| format!("{}: {err}", argv[0]))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    Err(stderr.lines().map(str::trim).find(|line| !line.is_empty()).map_or_else(|| format!("open {}", out.status), String::from))
+}
+
+#[cfg(target_os = "macos")]
 fn launch_now(folder: &str, url: &str) -> Result<(), String> {
     let [open_folder, open_link] = launch_commands(folder, url)?;
-    let run = |argv: &[String]| -> Result<(), String> {
-        let out = std::process::Command::new(&argv[0]).args(&argv[1..]).output().map_err(|err| format!("{}: {err}", argv[0]))?;
-        if out.status.success() {
-            return Ok(());
-        }
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        Err(stderr.lines().map(str::trim).find(|line| !line.is_empty()).map_or_else(|| format!("open {}", out.status), String::from))
-    };
-    run(&open_folder)?;
+    run_command(&open_folder)?;
     std::thread::sleep(FOLDER_WAIT);
-    run(&open_link)
+    run_command(&open_link)
 }
 
 #[cfg(not(target_os = "macos"))]
 fn launch_now(_folder: &str, _url: &str) -> Result<(), String> {
     Err("Review in Revu works on macOS only".into())
+}
+
+pub fn open_file_command(path: &std::path::Path, reveal: bool) -> Vec<String> {
+    let mut argv = vec!["/usr/bin/open".to_string()];
+    if reveal {
+        argv.push("-R".into());
+    }
+    argv.extend(["--".to_string(), path.display().to_string()]);
+    argv
+}
+
+/// Opens `path` with `run`, or shows it in Finder when `reveal`; when no app takes it, shows it
+/// in Finder instead. The error is the whole message to show.
+pub fn open_or_reveal(path: &std::path::Path, reveal: bool, mut run: impl FnMut(&[String]) -> Result<(), String>) -> Result<(), String> {
+    let name = crate::paths::file_name(path);
+    let couldnt = |why: String| format!("Couldn't open {name}: {why}");
+    let Err(why) = run(&open_file_command(path, reveal)) else { return Ok(()) };
+    if reveal {
+        return Err(couldnt(why));
+    }
+    run(&open_file_command(path, true)).map_err(couldnt)?;
+    Err(format!("No app opened {name}, so it's shown in Finder"))
+}
+
+#[cfg(target_os = "macos")]
+fn open_file_now(path: &std::path::Path, reveal: bool) -> Result<(), String> {
+    open_or_reveal(path, reveal, run_command)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_file_now(path: &std::path::Path, _reveal: bool) -> Result<(), String> {
+    Err(format!("Couldn't open {}: opening files works on macOS only", crate::paths::file_name(path)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -240,7 +274,6 @@ pub struct Actions {
     notice: Option<Toast>,
     /// Targets whose held send went out since the last `take_went_out`.
     went_out: Vec<Target>,
-    /// Links a capturing outbox took instead of handing to the system (`launch`).
     launched: Vec<String>,
 }
 
@@ -312,7 +345,8 @@ impl Actions {
         };
     }
 
-    /// Links a capturing outbox took, oldest first.
+    /// What a capturing outbox took instead of handing to the system, oldest first: Revu links
+    /// from `launch` and `open` command lines from `open_file`.
     pub fn launched(&self) -> &[String] {
         &self.launched
     }
@@ -321,15 +355,28 @@ impl Actions {
     /// links Rune's `open_url` refuses (`vscode:`). A failure comes back as `Update::NotOpened`;
     /// false when no thread could start.
     pub fn launch(&mut self, folder: &str, url: &str) -> bool {
+        let (folder, url_owned) = (folder.to_string(), url.to_string());
+        self.in_background(url, move || launch_now(&folder, &url_owned).map_err(|why| format!("Couldn't open Revu: {why}")))
+    }
+
+    /// Opens `path` in its default app, or shows it in Finder (`reveal`), on a thread of its own.
+    /// A failure comes back as `Update::NotOpened`; false when no thread could start.
+    pub fn open_file(&mut self, path: &std::path::Path, reveal: bool) -> bool {
+        let shown = open_file_command(path, reveal).join(" ");
+        let path = path.to_path_buf();
+        self.in_background(&shown, move || open_file_now(&path, reveal))
+    }
+
+    fn in_background(&mut self, what: &str, job: impl FnOnce() -> Result<(), String> + Send + 'static) -> bool {
         let Outbox::Live { updates, waker } = &self.outbox else {
-            self.launched.push(url.to_string());
+            self.launched.push(what.to_string());
             return true;
         };
-        let (updates, waker, folder, url) = (updates.clone(), waker.clone(), folder.to_string(), url.to_string());
+        let (updates, waker) = (updates.clone(), waker.clone());
         std::thread::Builder::new()
             .name("anvil-gui-launch".into())
             .spawn(move || {
-                if let Err(why) = launch_now(&folder, &url)
+                if let Err(why) = job()
                     && updates.send(Update::NotOpened(why)).is_ok()
                 {
                     waker();
@@ -527,6 +574,21 @@ mod tests {
             state: None,
         };
         actions.hold(hold, clock)
+    }
+
+    #[test]
+    fn a_file_no_app_opens_is_shown_in_finder_instead() {
+        let path = std::path::Path::new("/w/plan.mmd");
+        let mut ran = Vec::new();
+        let result = open_or_reveal(path, false, |argv| {
+            ran.push(argv.join(" "));
+            if argv.iter().any(|a| a == "-R") { Ok(()) } else { Err("no application".into()) }
+        });
+        assert_eq!(ran, ["/usr/bin/open -- /w/plan.mmd", "/usr/bin/open -R -- /w/plan.mmd"]);
+        assert_eq!(result, Err("No app opened plan.mmd, so it's shown in Finder".into()));
+        let failed = open_or_reveal(path, true, |_| Err("gone".into()));
+        assert_eq!(failed, Err("Couldn't open plan.mmd: gone".into()));
+        assert_eq!(open_or_reveal(path, false, |_| Ok(())), Ok(()));
     }
 
     #[test]

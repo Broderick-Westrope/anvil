@@ -175,6 +175,7 @@ stroke_icon!(
     r#"<circle cx="4" cy="3.5" r="1.75"/><circle cx="4" cy="12.5" r="1.75"/><circle cx="12" cy="5.5" r="1.75"/><path d="M4 5.25v5.5M12 7.25C12 10.5 4 8.8 4 10.75"/>"#
 );
 stroke_icon!(CODE, "anvil-code", r#"<path d="M5.5 4L1.5 8l4 4M10.5 4l4 4-4 4"/>"#);
+stroke_icon!(DOC, "anvil-doc", r#"<path d="M4 1.75h5l3 3v9.5H4z"/><path d="M9 1.75v3h3M6.25 8.5h3.5M6.25 11h3.5"/>"#);
 stroke_icon!(EXT, "anvil-ext", r#"<path d="M6.5 3.5H4.5a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-2M9.5 3h3.5v3.5M13 3L7.5 8.5"/>"#);
 stroke_icon!(SEND, "anvil-send", r#"<path d="M8 13V3.5M4 7l4-4 4 4"/>"#);
 stroke_icon!(ARROW, "anvil-arrow", r#"<path d="M3 8h10M9 4l4 4-4 4"/>"#);

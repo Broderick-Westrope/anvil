@@ -1,9 +1,10 @@
-//! Links in rendered Markdown: web links open in the browser, and a known lead's handle
-//! (`@handle`, or the handle as inline code) opens that lead's sheet, closed leads included.
-//! Unknown handles stay text.
+//! Links in rendered Markdown: web links open in the browser, a known lead's handle (`@handle`,
+//! or the handle as inline code) opens that lead's sheet, closed leads included, and a path to
+//! something that exists opens in its default app. Unknown handles and missing paths stay text.
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use rune::Tx;
@@ -11,17 +12,22 @@ use rune_kit::TextLink;
 
 use crate::app::State;
 use crate::model::Target;
+use crate::paths::{FILE, Opening, existing, file_name, how_to_open, path_of};
 
 pub const LEAD: &str = "lead:";
 
+/// What links resolve against: known handles, and the home folder `~/` paths expand to.
+/// `version` changes when either does or when `State::files_epoch` moves, so caches keyed on it
+/// relink paths to files made since.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Handles {
+pub struct Linking {
     pub by_handle: BTreeMap<String, String>,
+    pub home_dir: PathBuf,
     pub version: u64,
 }
 
-impl Handles {
-    pub fn new(pairs: impl IntoIterator<Item = (String, String)>) -> Handles {
+impl Linking {
+    pub fn new(pairs: impl IntoIterator<Item = (String, String)>, home_dir: PathBuf, files_epoch: u64) -> Linking {
         let mut by_handle = BTreeMap::new();
         for (handle, id) in pairs {
             let handle = handle.trim_start_matches('@').to_string();
@@ -30,8 +36,8 @@ impl Handles {
             }
         }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        by_handle.hash(&mut hasher);
-        Handles { by_handle, version: hasher.finish() }
+        (&by_handle, &home_dir, files_epoch).hash(&mut hasher);
+        Linking { by_handle, home_dir, version: hasher.finish() }
     }
 
     fn target(&self, handle: &str) -> Option<String> {
@@ -43,7 +49,7 @@ fn handle_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.'
 }
 
-pub fn mentions(run: &str, handles: &Handles) -> Vec<TextLink> {
+pub fn mentions(run: &str, handles: &Linking) -> Vec<TextLink> {
     let mut out = Vec::new();
     for (at, _) in run.match_indices('@') {
         if run[..at].chars().next_back().is_some_and(handle_char) {
@@ -59,7 +65,7 @@ pub fn mentions(run: &str, handles: &Handles) -> Vec<TextLink> {
     out
 }
 
-pub fn code(code: &str, handles: &Handles) -> Option<String> {
+pub fn code(code: &str, handles: &Linking) -> Option<String> {
     handles.target(code.trim().trim_start_matches('@'))
 }
 
@@ -67,10 +73,11 @@ pub fn code(code: &str, handles: &Handles) -> Option<String> {
 pub enum Destination {
     Web(String),
     Lead(String),
+    File(PathBuf),
     Refused,
 }
 
-pub fn follow(url: &str) -> Destination {
+pub fn follow(url: &str, home: &Path) -> Destination {
     if let Some(id) = url.strip_prefix(LEAD) {
         return Destination::Lead(id.to_string());
     }
@@ -78,27 +85,37 @@ pub fn follow(url: &str) -> Destination {
     if lower.starts_with("https://") || lower.starts_with("http://") {
         return Destination::Web(url.to_string());
     }
-    Destination::Refused
+    let written = path_of(url).unwrap_or_else(|| url.to_string());
+    match existing(&written, home) {
+        Some(path) => Destination::File(path),
+        None => Destination::Refused,
+    }
 }
 
-pub type Shared = Rc<Handles>;
+pub type Shared = Rc<Linking>;
 
 impl State {
-    pub fn handles(&self) -> Shared {
-        self.handles.clone()
+    pub fn linking(&self) -> Shared {
+        self.linking.clone()
     }
 
-    pub fn index_handles(&mut self) {
+    pub fn index_links(&mut self) {
         let open = self.model.leads().map(|l| (l.handle.clone(), l.session_id.clone()));
         let closed = self.home.leads.iter().chain(&self.home.known).map(|l| (l.handle.clone(), l.session_id.clone()));
-        let fresh = Handles::new(open.chain(closed).collect::<Vec<_>>());
-        if fresh != *self.handles {
-            self.handles = Rc::new(fresh);
+        let fresh = Linking::new(open.chain(closed).collect::<Vec<_>>(), self.home_dir.clone(), self.files_epoch);
+        if fresh != *self.linking {
+            self.linking = Rc::new(fresh);
         }
     }
 
+    /// Relinks paths on the next draw, for files made while Brodie was elsewhere.
+    pub fn look_at_files_again(&mut self) {
+        self.files_epoch += 1;
+        self.index_links();
+    }
+
     pub fn follow_link(&mut self, url: &str, tx: &mut Tx) {
-        match follow(url) {
+        match follow(url, &self.linking.home_dir) {
             Destination::Web(url) => {
                 let opened = tx.open_url_then(&url, |s: &mut State, result, tx: &mut Tx| {
                     if let Err(why) = result {
@@ -110,7 +127,30 @@ impl State {
                 }
             }
             Destination::Lead(id) => self.open_lead(&id),
+            Destination::File(path) => self.open_file(&path, tx.clock()),
+            Destination::Refused if url.starts_with(FILE) => {
+                let path = path_of(url).unwrap_or_default();
+                self.actions.say(format!("{} isn't there any more", file_name(Path::new(&path))), self.clock)
+            }
             Destination::Refused => self.actions.say(format!("Can't open {url}"), self.clock),
+        }
+    }
+
+    pub fn open_file(&mut self, path: &Path, clock: f64) {
+        let name = file_name(path);
+        let Ok(real) = std::fs::canonicalize(path) else {
+            self.actions.say(format!("{name} isn't there any more"), clock);
+            return;
+        };
+        if existing(&real.display().to_string(), &self.linking.home_dir).is_none() {
+            self.actions.say(format!("{name} leads somewhere the GUI doesn't open files from"), clock);
+            return;
+        }
+        let how = how_to_open(&real);
+        if !self.actions.open_file(&real, how == Opening::Reveal) {
+            self.actions.say(format!("Couldn't open {name}"), clock);
+        } else if how == Opening::Reveal {
+            self.actions.say(format!("Showing {name} in Finder, since only text, source and images open from a link"), clock);
         }
     }
 
@@ -138,8 +178,12 @@ impl State {
 mod tests {
     use super::*;
 
-    fn handles() -> Handles {
-        Handles::new([("gui-v1-single-chief".to_string(), "s1".to_string()), ("@tally-lint".to_string(), "s2".to_string())])
+    fn handles() -> Linking {
+        Linking::new(
+            [("gui-v1-single-chief".to_string(), "s1".to_string()), ("@tally-lint".to_string(), "s2".to_string())],
+            PathBuf::new(),
+            0,
+        )
     }
 
     #[test]
@@ -154,12 +198,26 @@ mod tests {
     }
 
     #[test]
-    fn links_open_the_web_or_a_lead_and_nothing_else() {
-        assert_eq!(follow("https://github.com/x/y/pull/1"), Destination::Web("https://github.com/x/y/pull/1".into()));
-        assert_eq!(follow("lead:s1"), Destination::Lead("s1".into()));
-        assert_eq!(follow("file:///etc/hosts"), Destination::Refused);
-        assert_eq!(follow("javascript:alert(1)"), Destination::Refused);
-        assert_eq!(follow("mailto:a@b.c?body=x"), Destination::Refused, "a lead's text never drafts mail");
+    fn links_open_the_web_a_lead_or_a_file_and_nothing_else() {
+        let home = tempfile::tempdir().unwrap();
+        let doc = home.path().join("plan.md");
+        std::fs::write(&doc, "# Plan").unwrap();
+        let at = |url: &str| follow(url, home.path());
+        assert_eq!(at("https://github.com/x/y/pull/1"), Destination::Web("https://github.com/x/y/pull/1".into()));
+        assert_eq!(at("lead:s1"), Destination::Lead("s1".into()));
+        let file = format!("{FILE}{}", doc.display());
+        assert_eq!(at(&file), Destination::File(doc.clone()));
+        assert_eq!(at(&doc.display().to_string()), Destination::File(doc.clone()), "a written link to a path");
+        assert_eq!(at("~/plan.md"), Destination::File(doc.clone()));
+        let spaced = home.path().join("My Docs/plan.md");
+        std::fs::create_dir_all(spaced.parent().unwrap()).unwrap();
+        std::fs::write(&spaced, "x").unwrap();
+        let encoded = format!("{FILE}{}", spaced.display()).replace(' ', "%20");
+        assert_eq!(at(&encoded), Destination::File(spaced), "a written file:// link may be percent-encoded");
+        assert_eq!(at(&format!("{FILE}{}/gone.md", home.path().display())), Destination::Refused, "a file that isn't there");
+        assert_eq!(at(&format!("{}:12", doc.display())), Destination::File(doc.clone()), "a line suffix");
+        assert_eq!(at("javascript:alert(1)"), Destination::Refused);
+        assert_eq!(at("mailto:a@b.c?body=x"), Destination::Refused, "a lead's text never drafts mail");
     }
 }
 
@@ -233,6 +291,63 @@ mod headless {
         assert_eq!(rt.take_url_requests(), ["https://github.com/o/r/pull/9"]);
         click(&mut rt, "lead:lead-lint");
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())));
+    }
+
+    #[test]
+    fn a_path_that_exists_opens_in_its_app_and_a_program_is_shown_in_finder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (doc, script) = (dir.path().join("plan.md"), dir.path().join("run.sh"));
+        std::fs::write(&doc, "# Plan").unwrap();
+        std::fs::write(&script, "echo").unwrap();
+        let mut rt = runtime();
+        let text = format!("Plan at {}, script `{}`, and /nowhere/at/all.md.", doc.display(), script.display());
+        say(&mut rt, "x3", Role::Chief, &text);
+        let (doc_link, script_link) = (format!("{}{}", super::FILE, doc.display()), format!("{}{}", super::FILE, script.display()));
+        let found = links(&rt);
+        assert!(found.contains(&doc_link) && found.contains(&script_link), "{found:?}");
+        assert!(!found.iter().any(|k| k.contains("nowhere")), "a missing path stays text: {found:?}");
+        click(&mut rt, &doc_link);
+        click(&mut rt, &script_link);
+        let real = |p: &std::path::Path| std::fs::canonicalize(p).unwrap().display().to_string();
+        let want = [format!("/usr/bin/open -- {}", real(&doc)), format!("/usr/bin/open -R -- {}", real(&script))];
+        assert_eq!(rt.state.actions.launched(), want, "the script is shown in Finder, not run");
+        std::fs::remove_file(&doc).unwrap();
+        click(&mut rt, &doc_link);
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("plan.md isn't there any more"));
+        assert_eq!(rt.state.actions.launched().len(), 2);
+    }
+
+    #[test]
+    fn home_paths_in_parentheses_link_rather_than_strike_through() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("plans");
+        std::fs::create_dir_all(&dir).unwrap();
+        for doc in ["a.md", "b.md"] {
+            std::fs::write(dir.join(doc), "x").unwrap();
+        }
+        let mut rt = runtime();
+        rt.state.home_dir = home.path().to_path_buf();
+        rt.state.index_links();
+        say(&mut rt, "x4", Role::Chief, "Design (~/plans/a.md) and notes (~/plans/b.md).");
+        let found = links(&rt);
+        for doc in ["a.md", "b.md"] {
+            let want = format!("{}{}", super::FILE, dir.join(doc).display());
+            assert!(found.contains(&want), "missing {want}: {found:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_is_judged_by_what_it_points_at() {
+        let dir = tempfile::tempdir().unwrap();
+        let (script, alias) = (dir.path().join("run.sh"), dir.path().join("notes.md"));
+        std::fs::write(&script, "echo").unwrap();
+        std::os::unix::fs::symlink(&script, &alias).unwrap();
+        let mut rt = runtime();
+        rt.state.open_file(&alias, 0.0);
+        let real = std::fs::canonicalize(&script).unwrap();
+        assert_eq!(rt.state.actions.launched(), [format!("/usr/bin/open -R -- {}", real.display())]);
+        assert!(rt.take_url_requests().is_empty(), "files don't go through open_url");
     }
 
     #[test]

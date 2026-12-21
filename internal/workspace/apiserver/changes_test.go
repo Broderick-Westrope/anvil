@@ -88,7 +88,7 @@ func TestChangesReadAPullRequest(t *testing.T) {
 	clone := clonedRepo(t)
 	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package c\n"), 0o644))
 	gh := func(context.Context, string, ...string) (string, error) {
-		return `{"number":231,"url":"https://github.com/o/r/pull/231","state":"OPEN","isDraft":true,"baseRefName":"main","statusCheckRollup":[{"conclusion":"SUCCESS","status":"COMPLETED"},{"conclusion":"","status":"IN_PROGRESS"}]}`, nil
+		return `{"number":231,"url":"https://github.com/o/r/pull/231","state":"OPEN","isDraft":true,"baseRefName":"main","reviewDecision":"APPROVED","statusCheckRollup":[{"conclusion":"SUCCESS","status":"COMPLETED"},{"conclusion":"","status":"IN_PROGRESS"}]}`, nil
 	}
 	r := changeReader{git: runGit, gh: gh}
 
@@ -99,6 +99,7 @@ func TestChangesReadAPullRequest(t *testing.T) {
 	require.Equal(t, "open", got[0].PR.State)
 	require.True(t, got[0].PR.Draft)
 	require.Equal(t, "pending", got[0].PR.Checks)
+	require.Equal(t, "approved", got[0].PR.ReviewDecision)
 }
 
 func TestChangesSkipPathsOutsideARepo(t *testing.T) {

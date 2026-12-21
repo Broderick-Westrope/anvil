@@ -6,8 +6,8 @@
 # that nothing compiles, embeds or tests, or a regular file under gui/,
 # which is the Rust GUI with its own Cargo workspace and no Go.
 #
-# gui prints "true" when any change touches gui/, the GUI's workflow or
-# this classifier, and "false" otherwise, so Go-only changes skip the
+# gui prints "true" when any change touches gui/, the GUI's workflow,
+# this classifier or the TUI's open rule the GUI mirrors, and "false" otherwise, so Go-only changes skip the
 # Rust job.
 #
 # Only Markdown at the repo root or under plans/ or docs/ is safe for every
@@ -69,7 +69,7 @@ is_gui_file() {
 # git quotes unusual paths, which this can't read, so a quoted path counts.
 touches_gui() {
     case "$1" in
-    \"* | gui/* | .github/workflows/gui.yml | .github/workflows/_changes.yml | scripts/ci-code-changed.sh) return 0 ;;
+    \"* | gui/* | .github/workflows/gui.yml | .github/workflows/_changes.yml | scripts/ci-code-changed.sh | internal/ui/model/file_open.go) return 0 ;;
     esac
     return 1
 }

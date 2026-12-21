@@ -1,5 +1,6 @@
-//! A done lead's sheet, the mock's `viewDone`: the lead's report as Markdown, then its changes,
-//! one group each (the mock's `chgHtml`), and the feedback box.
+//! A done lead's sheet, the mock's `viewDone`: what to review first (the report's `Read:`
+//! documents and PRs as chips), the lead's report as Markdown, then its changes, one group each
+//! (the mock's `chgHtml`), and the feedback box.
 
 use rune::{Color, Cycle, El, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
 
@@ -9,6 +10,8 @@ use super::sheet::{kind_line, kvline, markdown, shows_cost, title};
 use crate::api::{Lead, LeadChange};
 use crate::app::{Mode, State};
 use crate::model::{self, ChangeLook};
+use crate::paths;
+use crate::reading::{self, ReadItem, Reading};
 use crate::review::{self, Checks};
 use crate::theme::{self, Palette, mono, sans, serif};
 
@@ -16,17 +19,8 @@ use crate::theme::{self, Palette, mono, sans, serif};
 const PULSE: &[(f32, f32)] = &[(0.0, 1.0), (0.5, 0.3), (1.0, 1.0)];
 
 pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
-    let mut out =
-        col().key("focus-lead").w_full().child(kind_line(&theme::DONE, "Ready to review", 0.0, p)).child(title(model::label(lead), p));
-    if shows_cost(lead.cost) {
-        out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
-    }
-    if !lead.result.trim().is_empty() {
-        let report = memo(format!("report-{}", lead.session_id), (lead.result.clone(), s.handles().version), || {
-            markdown(s, lead.result.trim(), 17.0, 28.0, p)
-        });
-        out = out.child(col().key("report").w_full().pt(24.0).child(report));
-    }
+    let unnamed = if lead.changes.is_empty() { "Done" } else { "Ready to review" };
+    let mut out = col().key("focus-lead").w_full().child(reported(s, lead, "report", "Ready to review", unnamed, p));
     if !lead.changes.is_empty() {
         out = out.child(changes(s, lead, p));
     }
@@ -50,6 +44,125 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
             .child(col().key("feedback").w_full().pt(16.0).px(20.0).pb(16.0).fill(p.wash).radius(12.0).child(field));
     }
     out
+}
+
+/// The top of a finished lead's sheet: the kind line (`named` when the report names something
+/// to review, else `unnamed`), the title, the cost, what to review as chips, then the report.
+/// Memoised on what it shows, so a report's paths are checked once rather than every frame.
+pub(super) fn reported(s: &State, lead: &Lead, key: &str, named: &'static str, unnamed: &'static str, p: &Palette) -> El {
+    let label = model::label(lead);
+    let prs: Vec<_> = lead
+        .changes
+        .iter()
+        .filter_map(|c| c.pr.as_ref())
+        .map(|pr| (&pr.url, &pr.state, pr.draft, &pr.checks, &pr.review_decision))
+        .collect();
+    let deps = (lead.result.clone(), s.linking().version, label.clone(), format!("{:.2}", lead.cost), named, unnamed, format!("{prs:?}"));
+    memo(format!("{key}-{}", lead.session_id), deps, || {
+        let home = &s.linking().home_dir;
+        let reading = Reading::of(lead.result.trim(), home);
+        let word = if reading.named || !reading.items.is_empty() { named } else { unnamed };
+        let mut out = col().w_full().child(kind_line(&theme::DONE, word, 0.0, p)).child(title(label, p));
+        if shows_cost(lead.cost) {
+            out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
+        }
+        if !reading.items.is_empty() {
+            out = out.child(read_chips(&reading.items, &lead.changes, home, p));
+        }
+        if !reading.report.is_empty() {
+            out = out.child(col().key(key).w_full().pt(24.0).child(markdown(s, &reading.report, 17.0, 28.0, p)));
+        }
+        out
+    })
+}
+
+/// `path`'s folder with home written `~`.
+fn folder(path: &std::path::Path, home: &std::path::Path) -> String {
+    let dir = path.parent().unwrap_or(path);
+    match dir.strip_prefix(home) {
+        Ok(rest) if !home.as_os_str().is_empty() && rest.as_os_str().is_empty() => "~".to_string(),
+        Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", rest.display()),
+        _ => dir.display().to_string(),
+    }
+}
+
+struct Chip {
+    glyph: &'static rune::Icon,
+    tint: Color,
+    name: String,
+    under: String,
+    label: String,
+    press: Press,
+}
+
+enum Press {
+    File(std::path::PathBuf),
+    Web(String),
+}
+
+fn chip(item: &ReadItem, changes: &[LeadChange], home: &std::path::Path, p: &Palette) -> Chip {
+    match item {
+        ReadItem::File(path) => Chip {
+            glyph: &theme::DOC,
+            tint: p.ink2,
+            name: paths::file_name(path),
+            under: folder(path, home),
+            label: format!("Open {}", path.display()),
+            press: Press::File(path.clone()),
+        },
+        ReadItem::Pr(link) => {
+            let pr = reading::pr_of(changes, link);
+            let (glyph, tint) = pr.map_or((&theme::PR, p.ink2), |pr| change_glyph(ChangeLook::of_pr(pr), p));
+            let mut under = vec![link.repo.as_str()];
+            under.extend(pr.map(reading::pr_words).unwrap_or_default());
+            Chip {
+                glyph,
+                tint,
+                name: format!("PR #{}", link.number),
+                under: under.join(" · "),
+                label: format!("Open {}", link.url),
+                press: Press::Web(link.url.clone()),
+            }
+        }
+    }
+}
+
+fn read_chips(items: &[ReadItem], changes: &[LeadChange], home: &std::path::Path, p: &Palette) -> El {
+    let mut chips = row().key("read").w_full().flex_wrap().gap(8.0).pt(20.0);
+    for (at, item) in items.iter().enumerate() {
+        let key = format!("read-{at}");
+        let part = |name: &str| format!("{key}/{name}");
+        let Chip { glyph, tint, name, under, label, press } = chip(item, changes, home, p);
+        let words = col()
+            .key(part("words"))
+            .grow(1.0)
+            .min_w(0.0)
+            .child(text(name).key(part("name")).font(sans(14.5, 600.0).lh(18.0)).color(p.ink).truncate())
+            .child(text(under).key(part("under")).font(sans(12.0, 400.0).lh(16.0)).color(p.ink3).truncate());
+        chips = chips.child(
+            row()
+                .key(key.clone())
+                .label(label.clone())
+                .help(label)
+                .max_w(420.0)
+                .min_h(48.0)
+                .py(8.0)
+                .pl(12.0)
+                .pr(16.0)
+                .gap(10.0)
+                .items_center()
+                .fill(p.wash)
+                .radius(10.0)
+                .hover_group()
+                .child(icon(glyph, 18.0).key(part("glyph")).color(tint).group_color(if tint == p.ink2 { p.ink } else { tint }))
+                .child(words)
+                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| match &press {
+                    Press::File(path) => s.open_file(path, tx.clock()),
+                    Press::Web(url) => s.follow_link(url, tx),
+                })),
+        );
+    }
+    chips
 }
 
 /// The mock's Changes section: its label with the lead's totals, then one group per change.

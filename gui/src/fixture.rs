@@ -220,6 +220,24 @@ pub fn diagram_report() -> crate::api::Event {
     crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data: lead, ..Default::default() }
 }
 
+/// `lead-lint` with a `Read:` line naming its PR and two documents, written to the user's own temp folder so
+/// the `done-read` scene's chips show as there.
+pub fn read_report() -> crate::api::Event {
+    let dir = std::env::temp_dir().join("anvil-fixture-read");
+    let docs = ["days/2026-12-21.md", "plans/design-2026-12-21-gate-owners.md", "notes.md"];
+    for doc in docs {
+        let path = dir.join(doc);
+        std::fs::create_dir_all(path.parent().expect("fixture document folder")).expect("fixture document folder");
+        std::fs::write(path, "# Fixture\n").expect("fixture document");
+    }
+    let dir = dir.display();
+    let lead = lint_lead(&format!(
+        "**Gate owners now come from CODEOWNERS.** The rule warns on a gate with no owner until 15 Jan, then fails.\n\nRecorded: `{dir}/notes.md`, commit 4f1c2d9\nRead: https://github.com/example/tally/pull/412, `{dir}/{}`, `{dir}/{}`",
+        docs[0], docs[1]
+    ));
+    crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data: lead, ..Default::default() }
+}
+
 /// A `message.list` result for `lead-gate`, in the wire shape: five tool calls, two of them task
 /// calls (an explorer that finished, a fixer still running).
 pub fn gate_messages() -> serde_json::Value {

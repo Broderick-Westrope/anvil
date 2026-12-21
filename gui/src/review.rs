@@ -32,13 +32,21 @@ fn position(lead: &Lead, id: &str) -> Option<usize> {
 /// A change's PR state as the mock's `PRS` words it. Without a PR: "Pushed, no PR" once every
 /// commit is on a remote, else "Local only".
 pub fn state_word(change: &LeadChange) -> &'static str {
-    match ChangeLook::of_change(change) {
-        ChangeLook::Open => "Open",
-        ChangeLook::Draft => "Draft",
-        ChangeLook::Merged => "Merged",
-        ChangeLook::Closed => "Closed",
-        _ if pushed(change) => "Pushed, no PR",
-        _ => "Local only",
+    match look_word(ChangeLook::of_change(change)) {
+        Some(word) => word,
+        None if pushed(change) => "Pushed, no PR",
+        None => "Local only",
+    }
+}
+
+/// A PR's state word, for the looks a PR has.
+pub fn look_word(look: ChangeLook) -> Option<&'static str> {
+    match look {
+        ChangeLook::Open => Some("Open"),
+        ChangeLook::Draft => Some("Draft"),
+        ChangeLook::Merged => Some("Merged"),
+        ChangeLook::Closed => Some("Closed"),
+        ChangeLook::Local | ChangeLook::Several => None,
     }
 }
 
@@ -56,7 +64,11 @@ pub enum Checks {
 
 impl Checks {
     pub fn of(change: &LeadChange) -> Option<Checks> {
-        match change.pr.as_ref()?.checks.as_str() {
+        Checks::of_pr(change.pr.as_ref()?)
+    }
+
+    pub fn of_pr(pr: &crate::api::PullRequest) -> Option<Checks> {
+        match pr.checks.as_str() {
             "success" => Some(Checks::Passing),
             "failure" => Some(Checks::Failing),
             "pending" => Some(Checks::Running),
@@ -475,9 +487,115 @@ mod tests {
     }
 
     #[test]
+    fn read_chips_open_the_documents_and_the_report_drops_the_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("design.md");
+        std::fs::write(&doc, "# Design").unwrap();
+        let mut rt = runtime("lead-lint", false);
+        let report = format!("Built the rule.\n\nRecorded: tooling/notes.md\nRead: `{}`, /nowhere/plan.md", doc.display());
+        let lead = json!({"session_id": "lead-lint", "chief_session_id": "chief-topics", "handle": "tally-lint", "display_state": "done", "result": report});
+        let event = crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data: lead, ..Default::default() };
+        feed(&mut rt, Update::Stream("chief".into(), StreamMsg::Event(event)));
+        rt.frame(1.0 / 60.0);
+        let all = texts(&rt);
+        assert!(all.iter().any(|t| t == "design.md"), "{all:?}");
+        let folder = std::fs::canonicalize(dir.path()).unwrap_or(dir.path().to_path_buf());
+        assert!(all.iter().any(|t| *t == folder.display().to_string() || *t == dir.path().display().to_string()), "its folder: {all:?}");
+        assert!(rt.find("read-1").is_none(), "a missing document gets no chip");
+        assert!(all.iter().any(|t| t.contains("Read:")), "with a document missing, the line stays in the report: {all:?}");
+        assert!(all.iter().any(|t| t.contains("Recorded:")));
+        rt.click("read-0");
+        assert_eq!(rt.state.actions.launched(), [format!("/usr/bin/open -- {}", std::fs::canonicalize(&doc).unwrap().display())]);
+    }
+
+    fn done_lead(report: &str, changes: Value) -> Update {
+        let lead = json!({"session_id": "lead-lint", "chief_session_id": "chief-topics", "handle": "tally-lint", "display_state": "done",
+            "result": report, "changes": changes});
+        Update::Stream(
+            "chief".into(),
+            StreamMsg::Event(crate::api::Event {
+                kind: "lead.changed".into(),
+                key: "lead:lead-lint".into(),
+                data: lead,
+                ..Default::default()
+            }),
+        )
+    }
+
+    #[test]
+    fn a_pr_chip_shows_its_state_and_opens_in_the_browser() {
+        let mut rt = runtime("lead-lint", false);
+        let pr = json!([{"repo": "/r", "worktree": "/wt", "branch": "b", "files": [],
+            "pr": {"number": 412, "url": "https://github.com/example/tally/pull/412", "state": "open", "checks": "success", "review_decision": "approved"}}]);
+        feed(&mut rt, done_lead("Opened the PR.\nRead: https://github.com/example/tally/pull/412", pr));
+        rt.frame(1.0 / 60.0);
+        let all = texts(&rt);
+        assert!(all.iter().any(|t| t == "PR #412"), "{all:?}");
+        assert!(all.iter().any(|t| t == "example/tally · Open · approved · checks passing"), "{all:?}");
+        assert!(all.iter().any(|t| t == "Ready to review"));
+        rt.click("read-0");
+        assert_eq!(rt.take_url_requests(), ["https://github.com/example/tally/pull/412"]);
+    }
+
+    #[test]
+    fn an_older_report_without_a_read_line_shows_its_pr_links() {
+        let mut rt = runtime("lead-lint", false);
+        feed(&mut rt, done_lead("Landed in https://github.com/o/r/pull/9 after review.", json!([])));
+        rt.frame(1.0 / 60.0);
+        let all = texts(&rt);
+        assert!(all.iter().any(|t| t == "PR #9") && all.iter().any(|t| t == "o/r"), "{all:?}");
+        assert!(all.iter().any(|t| t == "Ready to review"), "a PR to look at is something to review: {all:?}");
+    }
+
+    #[test]
+    fn a_lead_with_nothing_to_review_is_done() {
+        let mut rt = runtime("lead-lint", false);
+        feed(&mut rt, done_lead("Answered the question; nothing changed.", json!([])));
+        rt.frame(1.0 / 60.0);
+        let all = texts(&rt);
+        assert!(all.iter().any(|t| t == "Done") && !all.iter().any(|t| t == "Ready to review"), "{all:?}");
+        assert!(rt.find("read-0").is_none() && rt.find("report").is_some());
+    }
+
+    #[test]
+    fn a_closed_lead_shows_its_chips_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("design.md");
+        std::fs::write(&doc, "# Design").unwrap();
+        let mut rt = runtime("lead-lint", false);
+        let mut closed = crate::fixture::closed_leads();
+        closed[0].result = format!("Done.\nRead: `{}`", doc.display());
+        let id = closed[0].session_id.clone();
+        rt.update(move |s: &mut State, _: &mut rune::Tx| {
+            s.home.leads = closed;
+            s.open_row(Target::Closed(id));
+        });
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        let all = texts(&rt);
+        assert!(all.iter().any(|t| t == "Closed by the chief"), "the closed sheet shows: {all:?}");
+        assert!(all.iter().any(|t| t == "design.md") && !all.iter().any(|t| t.contains("Read:")), "{all:?}");
+    }
+
+    #[test]
+    fn a_document_written_later_gets_its_chip_when_the_window_comes_forward() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("later.md");
+        let mut rt = runtime("lead-lint", false);
+        feed(&mut rt, done_lead(&format!("Writing it.\nRead: `{}`", doc.display()), json!([])));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("read-0").is_none());
+        std::fs::write(&doc, "# Later").unwrap();
+        rt.window_focus(false);
+        rt.window_focus(true);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("read-0").is_some(), "relinked on coming forward");
+    }
+
+    #[test]
     fn a_launch_that_fails_says_why() {
         let mut rt = runtime("lead-lint", false);
-        feed(&mut rt, Update::NotOpened("The file /wt/gone does not exist.".into()));
+        feed(&mut rt, Update::NotOpened("Couldn't open Revu: The file /wt/gone does not exist.".into()));
         assert_eq!(notice(&rt).as_deref(), Some("Couldn't open Revu: The file /wt/gone does not exist."));
     }
 
