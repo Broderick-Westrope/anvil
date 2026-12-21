@@ -733,15 +733,12 @@ mod tests {
         rt.drop_files(vec![binary.clone(), notes.clone()], Some((x, y)));
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.tray.items.len(), 2, "the binary is refused, the text file taken");
-        assert_eq!(
-            rt.state.actions.notice().map(|t| t.text()).as_deref(),
-            Some("Can't attach app.bin: only images, PDFs and text files attach")
-        );
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Can't attach app.bin: only images and text files attach"));
         rt.drop_files(vec![binary.clone(), dir.path().join("gone.md")], Some((x, y)));
         rt.frame(1.0 / 60.0);
         assert_eq!(
             rt.state.actions.notice().map(|t| t.text()).as_deref(),
-            Some("Can't attach app.bin: only images, PDFs and text files attach (and 1 more)")
+            Some("Can't attach app.bin: only images and text files attach (and 1 more)")
         );
 
         rt.click("chief-tray/1/remove");

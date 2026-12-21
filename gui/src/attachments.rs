@@ -11,6 +11,10 @@ use serde_json::{Value, json};
 
 /// The TUI's `common.MaxAttachmentSize`.
 pub const MAX_BYTES: usize = 5 * 1024 * 1024;
+/// A text file goes inline into the prompt, which is stored before the provider sees it and
+/// sent again every turn: one larger than the model's window would fail every later turn of the
+/// chief's session. The TUI attaches text only by `@` completion; here it's one drop away.
+pub const MAX_TEXT_BYTES: usize = 256 * 1024;
 /// All of a prompt's attachments together: base64 grows them by a third, and the server reads
 /// at most 32 MiB of a call.
 pub const MAX_TOTAL: usize = 20 * 1024 * 1024;
@@ -47,7 +51,7 @@ impl Attachment {
 /// already held, in the `room` they leave.
 pub fn pasted_image(png: &[u8], held: &[Attachment], room: usize) -> Result<Attachment, String> {
     if png.len() > MAX_BYTES {
-        return Err("The image is over 5 MB: paste a smaller screenshot (an area, not the full screen)".into());
+        return Err("The image is over 5 MB: paste a smaller one, such as an area screenshot".into());
     }
     if png.len() > room {
         return Err("Can't attach the image: attachments would pass 20 MB in all".into());
@@ -77,8 +81,11 @@ pub fn from_file(path: &Path, room: usize) -> Result<Attachment, String> {
         if image {
             return Err(format!("Can't attach {name}: images attach as PNG, JPEG, GIF or WebP"));
         }
-        return Err(format!("Can't attach {name}: only images, PDFs and text files attach"));
+        return Err(format!("Can't attach {name}: only images and text files attach"));
     };
+    if mime.starts_with("text/") && content.len() > MAX_TEXT_BYTES {
+        return Err(format!("Can't attach {name}: text files attach up to 256 KB"));
+    }
     Ok(Attachment { path: path.display().to_string(), name, mime: mime.into(), content: content.into() })
 }
 
@@ -97,8 +104,7 @@ pub fn image_paths(text: &str) -> Vec<PathBuf> {
     paths
 }
 
-/// The MIME type of an image the server can fit, a PDF (which Anthropic models read), or UTF-8
-/// text; none for anything else.
+/// The MIME type of an image the server can fit, or of UTF-8 text; none for anything else.
 fn sniff(content: &[u8]) -> Option<&'static str> {
     let image = [
         (&b"\x89PNG\r\n\x1a\n"[..], "image/png"),
@@ -111,9 +117,6 @@ fn sniff(content: &[u8]) -> Option<&'static str> {
     }
     if content.len() >= 12 && &content[..4] == b"RIFF" && &content[8..12] == b"WEBP" {
         return Some("image/webp");
-    }
-    if content.starts_with(b"%PDF-") {
-        return Some("application/pdf");
     }
     if !content.contains(&0) && std::str::from_utf8(content).is_ok() {
         return Some("text/plain; charset=utf-8");
@@ -237,7 +240,9 @@ mod tests {
         let big = dir.path().join("big.txt");
         std::fs::write(&big, vec![b'a'; MAX_BYTES + 1]).unwrap();
         let pdf = dir.path().join("spec.pdf");
-        std::fs::write(&pdf, b"%PDF-1.7\n").unwrap();
+        std::fs::write(&pdf, b"%PDF-1.7\n\xe2\xe3").unwrap();
+        let log = dir.path().join("run.log");
+        std::fs::write(&log, vec![b'a'; MAX_TEXT_BYTES + 1]).unwrap();
         let heic = dir.path().join("photo.HEIC");
         std::fs::write(&heic, [0u8, 0, 0, 24, b'f', b't', b'y', b'p']).unwrap();
 
@@ -245,9 +250,10 @@ mod tests {
         assert_eq!((image.name.as_str(), image.mime.as_str()), ("shot.png", "image/png"));
         assert_eq!(image.path, shot.display().to_string());
         assert!(from_file(&notes, MAX_TOTAL).unwrap().is_text());
-        assert!(from_file(&binary, MAX_TOTAL).unwrap_err().contains("only images, PDFs and text files"));
+        assert!(from_file(&binary, MAX_TOTAL).unwrap_err().contains("only images and text files"));
         assert!(from_file(&big, MAX_TOTAL).unwrap_err().contains("over 5 MB"));
-        assert_eq!(from_file(&pdf, MAX_TOTAL).unwrap().mime, "application/pdf");
+        assert!(from_file(&pdf, MAX_TOTAL).unwrap_err().contains("only images and text files"));
+        assert!(from_file(&log, MAX_TOTAL).unwrap_err().contains("up to 256 KB"));
         assert!(from_file(&heic, MAX_TOTAL).unwrap_err().contains("PNG, JPEG, GIF or WebP"));
         assert!(from_file(&shot, 4).unwrap_err().contains("20 MB in all"), "refused before reading");
         assert!(from_file(dir.path(), MAX_TOTAL).unwrap_err().contains("folder"));
