@@ -450,7 +450,8 @@ func TestNoteEditLeavesAFileSomeoneElseWroteWhenTheCommitFails(t *testing.T) {
 func TestNoteEditSaysWhenItCantPutTheFileBack(t *testing.T) {
 	t.Parallel()
 	r := newNotesRepo(t)
-	withHook(t, r, "pre-commit", "chmod 444 notes.md; exit 1")
+	t.Cleanup(func() { _ = os.Chmod(r.repo, 0o755) })
+	withHook(t, r, "pre-commit", "chmod 555 .; exit 1")
 
 	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{
 		FilePath: r.note, NewString: "- added", Message: "Add a line",
@@ -617,9 +618,8 @@ func TestNoteEditLeavesTheFileWhenAHookReplacesTheCommit(t *testing.T) {
 	t.Parallel()
 	r := newNotesRepo(t)
 	withHook(t, r, "post-commit", "echo '- other' > notes.md; git -c core.hooksPath=/dev/null commit -q --amend -am other; exit 1")
-	tool := newNoteEditTool(noteEditor{permissions: &recordingPermissions{}, roots: func() []string { return []string{r.root} }, timeout: 3 * time.Second})
 
-	resp := runNoteEditTool(t, tool, NoteEditParams{FilePath: r.note, NewString: "- added", Message: "Add a line"})
+	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{FilePath: r.note, NewString: "- added", Message: "Add a line"})
 
 	require.True(t, resp.IsError, resp.Content)
 	require.Contains(t, resp.Content, "HEAD no longer holds the edit")
@@ -651,4 +651,68 @@ func TestNoteEditRecordsWithoutAShaWhenHEADCantBeReadBack(t *testing.T) {
 
 	require.False(t, resp.IsError, resp.Content)
 	require.Equal(t, "Recorded: "+r.note+" (Add a line)", resp.Content)
+}
+
+func TestNoteEditLeavesAHardLinkElsewhereAlone(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	outside := filepath.Join(t.TempDir(), "linked.md")
+	require.NoError(t, os.Link(r.note, outside))
+
+	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{
+		FilePath: r.note, NewString: "- added", Message: "Add a line",
+	})
+
+	require.False(t, resp.IsError, resp.Content)
+	content, err := os.ReadFile(outside)
+	require.NoError(t, err)
+	require.Equal(t, "# Notes\n\n- first\n", string(content))
+}
+
+func TestNoteEditRefusesWhenTheBranchChangesWhileItWaits(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	perms := &recordingPermissions{meanwhile: func() { gitIn(t, r.repo, "checkout", "-q", "-b", "elsewhere") }}
+
+	resp := runNoteEdit(t, perms, []string{r.root}, NoteEditParams{FilePath: r.note, NewString: "- added", Message: "Add a line"})
+
+	require.True(t, resp.IsError, resp.Content)
+	require.Contains(t, resp.Content, "changed while waiting")
+}
+
+func TestNoteEditRefusesAnUncommittedModeChange(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no executable bit")
+	}
+	r := newNotesRepo(t)
+	require.NoError(t, os.Chmod(r.note, 0o755))
+
+	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{FilePath: r.note, NewString: "- added", Message: "Add a line"})
+
+	require.True(t, resp.IsError, resp.Content)
+	require.Contains(t, resp.Content, "uncommitted changes")
+}
+
+func TestNoteEditSaysWhenACommitDidntStick(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	withHook(t, r, "post-commit", "git reset -q --hard HEAD~1")
+
+	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{FilePath: r.note, NewString: "- added", Message: "Add a line"})
+
+	require.True(t, resp.IsError, resp.Content)
+	require.Contains(t, resp.Content, "HEAD no longer holds the edit")
+	require.NotContains(t, resp.Content, "%!")
+}
+
+func TestNoteEditCapsAFailingHooksOutput(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	withHook(t, r, "pre-commit", "head -c 100000 /dev/zero | tr '\\0' x >&2; exit 1")
+
+	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{FilePath: r.note, NewString: "- added", Message: "Add a line"})
+
+	require.True(t, resp.IsError, resp.Content)
+	require.Less(t, len(resp.Content), noteEditMaxStderr+1000)
 }

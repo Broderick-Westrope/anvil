@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -30,6 +31,9 @@ const noteEditGitTimeout = 60 * time.Second
 const noteEditGitWaitDelay = 2 * time.Second
 
 const noteEditMaxChars = 500
+
+// noteEditMaxStderr caps the git output a failure reports.
+const noteEditMaxStderr = 2000
 
 const noteEditMaxMessageChars = 120
 
@@ -116,6 +120,7 @@ func firstLineOf(s string) string {
 
 type noteEdit struct {
 	message string
+	branch  string
 	path    string
 	rel     string
 	repo    string
@@ -177,11 +182,17 @@ func (n noteEditor) plan(ctx context.Context, params NoteEditParams) (noteEdit, 
 	if err != nil {
 		return noteEdit{}, fmt.Errorf("place %s in %s: %w", path, repo, err)
 	}
+	branch, err := n.git(ctx, repo, "symbolic-ref", "--quiet", "HEAD")
+	if gitAnswered(err, 1) {
+		return noteEdit{}, refuse("%s's repo has a detached HEAD (a rebase or a checkout under way), so a commit would land off its branch; hand it to a lead", path)
+	}
+	if err != nil {
+		return noteEdit{}, err
+	}
 	checks := []struct {
 		args    []string
 		refusal string
 	}{
-		{[]string{"symbolic-ref", "--quiet", "HEAD"}, "%s's repo has a detached HEAD (a rebase or a checkout under way), so a commit would land off its branch; hand it to a lead"},
 		{[]string{"ls-files", "--error-unmatch", "--", literal(path)}, "%s isn't tracked in its repo, so there's no commit to record on; hand it to a lead"},
 		{[]string{"diff", "--cached", "--quiet", "--", literal(path)}, "%s has staged changes; hand it to a lead"},
 	}
@@ -202,7 +213,12 @@ func (n noteEditor) plan(ctx context.Context, params NoteEditParams) (noteEdit, 
 	if err != nil {
 		return noteEdit{}, err
 	}
-	if string(committed) != old {
+	staged, err := n.git(ctx, repo, "ls-files", "--stage", "--", literal(path))
+	if err != nil {
+		return noteEdit{}, err
+	}
+	modeChanged := runtime.GOOS != "windows" && strings.HasPrefix(staged, "100755") != (info.Mode().Perm()&0o111 != 0)
+	if string(committed) != old || modeChanged {
 		return noteEdit{}, refuse("%s has uncommitted changes; hand it to a lead", path)
 	}
 	updated, err := applyNoteEdit(old, params.OldString, params.NewString)
@@ -212,7 +228,7 @@ func (n noteEditor) plan(ctx context.Context, params NoteEditParams) (noteEdit, 
 	if updated == old {
 		return noteEdit{}, refuse("the edit changes nothing")
 	}
-	return noteEdit{message: message, path: path, rel: filepath.ToSlash(rel), repo: repo, mode: info.Mode(), old: old, new: updated}, nil
+	return noteEdit{message: message, branch: branch, path: path, rel: filepath.ToSlash(rel), repo: repo, mode: info.Mode(), old: old, new: updated}, nil
 }
 
 func applyNoteEdit(content, oldText, newText string) (string, error) {
@@ -247,7 +263,7 @@ func (n noteEditor) commit(ctx context.Context, e noteEdit) (string, error) {
 	if string(current) != e.old {
 		return "", fmt.Errorf("%s changed while waiting for permission; read it again and retry", e.path)
 	}
-	if err := os.WriteFile(e.path, []byte(e.new), e.mode.Perm()); err != nil {
+	if err := replaceFile(e.path, e.new, e.mode); err != nil {
 		return "", fmt.Errorf("write %s: %w", e.path, err)
 	}
 	_, commitErr := n.git(ctx, e.repo, "commit", "--quiet", "--only", "--message", e.message, "--", literal(e.path))
@@ -265,22 +281,36 @@ func (n noteEditor) commit(ctx context.Context, e noteEdit) (string, error) {
 func (n noteEditor) landed(ctx context.Context, e noteEdit, before string, commitErr error) (string, bool, error) {
 	after, headErr := n.lastCommit(ctx, e)
 	if headErr != nil {
+		// Git said the commit succeeded and HEAD can't be read to check it.
 		if commitErr == nil {
 			return "", true, nil
 		}
 		return "", false, fmt.Errorf("commit %s: %w; whether it landed is unknown, so the file is left as it is: %w", e.path, commitErr, headErr)
 	}
-	if after == before {
-		return "", false, nil
-	}
 	committed, err := n.gitBytes(ctx, e.repo, "cat-file", "blob", "HEAD:"+e.rel)
-	if err == nil && string(committed) == e.new {
+	if after != before && err == nil && string(committed) == e.new {
 		return after, true, nil
 	}
 	if commitErr == nil {
-		return "", false, fmt.Errorf("committed %s, but HEAD no longer holds the edit (a hook replaced the commit), so the file is left as it is", e.path)
+		return "", false, fmt.Errorf("committed %s, but HEAD no longer holds the edit (a hook replaced or reset the commit), so the file is left as it is", e.path)
 	}
 	return "", false, nil
+}
+
+// replaceFile swaps path for a new file holding content, so a failed write
+// leaves the old file whole and a hard link elsewhere keeps its content.
+func replaceFile(path, content string, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".note-edit-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.WriteString(content)
+	closeErr := tmp.Close()
+	if err := errors.Join(writeErr, closeErr, os.Chmod(tmp.Name(), mode.Perm())); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 func putBack(e noteEdit, commitErr error) error {
@@ -288,7 +318,7 @@ func putBack(e noteEdit, commitErr error) error {
 	if err != nil || string(current) != e.new {
 		return fmt.Errorf("commit %s: %w; the file changed meanwhile, so it was left as it is", e.path, commitErr)
 	}
-	if err := os.WriteFile(e.path, []byte(e.old), e.mode.Perm()); err != nil {
+	if err := replaceFile(e.path, e.old, e.mode); err != nil {
 		return fmt.Errorf("commit %s: %w; restoring the file also failed, so it is left edited: %w", e.path, commitErr, err)
 	}
 	return fmt.Errorf("commit %s, so the file was put back: %w", e.path, commitErr)
@@ -324,8 +354,11 @@ func (n noteEditor) gitBytes(ctx context.Context, dir string, args ...string) ([
 	cmd.WaitDelay = noteEditGitWaitDelay
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("timed out after %s: %w", n.timeout, err)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, tail(strings.TrimSpace(stderr.String()), noteEditMaxStderr))
 	}
 	return out, nil
 }
@@ -335,6 +368,16 @@ func (n noteEditor) gitBytes(ctx context.Context, dir string, args ...string) ([
 // GIT_LITERAL_PATHSPECS, which the commit's hooks would inherit.
 func literal(path string) string {
 	return ":(literal)" + path
+}
+
+// tail is the last max runes of s, so a noisy hook can't flood the chief's
+// context.
+func tail(s string, maxRunes int) string {
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return "..." + string(runes[len(runes)-maxRunes:])
 }
 
 func gitAnswered(err error, code int) bool {
