@@ -58,7 +58,8 @@ func FromLead(l api.Lead) workspace.ChiefLead {
 		row.PrevCallState, row.PrevCallFinishedAt = session.SubagentCallCompleted, l.LastActivityAt
 	}
 	if l.CurrentActivity != nil {
-		row.CurrentTool, row.CurrentToolDescription = l.CurrentActivity.Tool, l.CurrentActivity.Description
+		row.CurrentTool = l.CurrentActivity.Tool
+		row.CurrentToolDescription = l.CurrentActivity.Description
 	}
 	for _, q := range l.Questions {
 		row.Questions = append(row.Questions, FromQuestion(q))
