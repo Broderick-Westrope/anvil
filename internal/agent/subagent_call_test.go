@@ -658,16 +658,18 @@ func TestSubagentOfAnAutoApprovedSessionIsAutoApproved(t *testing.T) {
 
 	tests := map[string]struct {
 		autoApproveParent bool
+		rules             []config.PermissionRule
 		wantGranted       bool
 	}{
-		"auto-approved parent": {autoApproveParent: true, wantGranted: true},
-		"interactive parent":   {autoApproveParent: false, wantGranted: false},
+		"auto-approved parent":           {autoApproveParent: true, wantGranted: true},
+		"interactive parent":             {autoApproveParent: false, wantGranted: false},
+		"auto-approved parent keeps deny": {autoApproveParent: true, rules: []config.PermissionRule{{ToolPattern: "ls", Action: config.PermissionDeny}}, wantGranted: false},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, _, parent := newSubagentCallCoordinator(t)
-			c.permissions = permission.NewPermissionService(t.TempDir(), config.YoloOff, nil, nil)
+			c.permissions = permission.NewPermissionService(t.TempDir(), config.YoloOff, tc.rules, nil)
 			if tc.autoApproveParent {
 				c.permissions.AutoApproveSession(parent.ID)
 			}

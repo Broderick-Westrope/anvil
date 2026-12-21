@@ -35,6 +35,7 @@ func TestDecisionRequest(t *testing.T) {
 		name          string
 		level         config.YoloLevel
 		rule          config.PermissionAction
+		rulePattern   string
 		session       config.PermissionAction
 		hook, auto    bool
 		prompt        string
@@ -48,6 +49,8 @@ func TestDecisionRequest(t *testing.T) {
 		{name: "auto session", auto: true, source: DecisionSourceAutoSession, verdict: VerdictAllow, notifications: 2},
 		{name: "auto session ask", auto: true, rule: config.PermissionAsk, source: DecisionSourceAutoSession, verdict: VerdictAllow, notifications: 2},
 		{name: "auto session keeps deny", auto: true, rule: config.PermissionDeny, source: DecisionSourceRule, verdict: VerdictDeny, matched: "bash", notifications: 2},
+		{name: "auto session keeps a deny on one segment", auto: true, rule: config.PermissionDeny, rulePattern: "git log*", source: DecisionSourceRule, verdict: VerdictDeny, matched: "bash:git log*", notifications: 2},
+		{name: "auto session over an allow rule", auto: true, rule: config.PermissionAllow, source: DecisionSourceAutoSession, verdict: VerdictAllow, notifications: 2},
 		{name: "auto session keeps session deny", auto: true, session: config.PermissionDeny, source: DecisionSourceSessionRule, verdict: VerdictDeny, matched: "bash:git *", notifications: 2},
 		{name: "config allow", rule: config.PermissionAllow, source: DecisionSourceRule, verdict: VerdictAllow, matched: "bash", notifications: 2},
 		{name: "config deny", rule: config.PermissionDeny, source: DecisionSourceRule, verdict: VerdictDeny, matched: "bash", notifications: 2},
@@ -73,6 +76,9 @@ func TestDecisionRequest(t *testing.T) {
 				var rules []config.PermissionRule
 				if tt.rule != "" {
 					rules = []config.PermissionRule{{ToolPattern: "bash", Action: tt.rule}}
+					if tt.rulePattern != "" {
+						rules = []config.PermissionRule{{ToolPattern: "bash", SubRules: []config.PermissionSubRule{{InputPattern: tt.rulePattern, Action: tt.rule}}}}
+					}
 				}
 				svc := NewPermissionService(dir, tt.level, rules, nil, WithDecisionRecorder(r)).(*permissionService)
 				if tt.session != "" {
