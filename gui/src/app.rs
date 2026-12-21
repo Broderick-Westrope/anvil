@@ -1731,7 +1731,8 @@ mod tests {
             assert_eq!(element.text.as_deref(), Some(status), "row-{row}");
             assert!(element.rect[3] <= 21.0, "row-{row}'s status is one line, {:?}", element.rect);
         }
-        assert!(rt.find("row-lead-lead-gate/line").is_none(), "a working row has no status line");
+        let working = line("lead-lead-gate");
+        assert!(working.text.as_deref().is_none_or(str::is_empty), "a working row shows no status text: {:?}", working.text);
     }
 
     #[test]
