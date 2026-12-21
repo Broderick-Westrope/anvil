@@ -82,10 +82,12 @@ func TestSummarizeFailure(t *testing.T) {
 			require.NoError(t, listErr)
 			idx := slices.IndexFunc(msgs, func(m message.Message) bool { return m.MessageType == message.MessageTypeCompaction })
 			if tt.abandons {
+				require.ErrorIs(t, err, context.Canceled)
 				require.Equal(t, -1, idx)
 				require.Equal(t, leafID, sess.LeafMessageID)
 				return
 			}
+			require.ErrorContains(t, err, summaryFailedTitle)
 			require.GreaterOrEqual(t, idx, 0)
 			placeholder := msgs[idx]
 			require.Equal(t, placeholder.ID, sess.LeafMessageID)
@@ -101,7 +103,7 @@ func TestSummarizeFailure(t *testing.T) {
 	}
 }
 
-func TestASummaryTooLargeForTheModelSaysRetryingWontHelp(t *testing.T) {
+func TestASummaryTooLargeForTheModelSaysWhatHelps(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)
 	tooLarge := &fantasy.ProviderError{Title: "bad request", Message: "prompt is too long", StatusCode: http.StatusBadRequest, ContextTooLargeErr: true}
