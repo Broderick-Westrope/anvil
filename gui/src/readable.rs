@@ -288,13 +288,22 @@ fn first_sentence(text: &str) -> String {
     clip(&text[..end.unwrap_or(text.len())], 140)
 }
 
+/// A finding that says there are none, such as `- None.` or `### N/A`.
+fn says_nothing(line: &str) -> bool {
+    let plain = strip_markdown(line);
+    let numbered = plain.split_once(". ").filter(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    let text = numbered.map_or(plain.as_str(), |(_, rest)| rest);
+    let word = text.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    matches!(word.as_str(), "none" | "n/a" | "nothing" | "none found")
+}
+
 fn findings(lines: &[&str]) -> Vec<(String, usize, bool)> {
     let mut sections: Vec<(String, usize, usize)> = Vec::new();
     let mut current: Option<usize> = None;
     for line in lines {
         let trimmed = line.trim();
         if trimmed.starts_with("###") {
-            if let Some(at) = current {
+            if let Some(at) = current.filter(|_| !says_nothing(trimmed)) {
                 sections[at].1 += 1;
             }
             continue;
@@ -321,7 +330,7 @@ fn findings(lines: &[&str]) -> Vec<(String, usize, bool)> {
         let item = line.starts_with("- ")
             || line.starts_with("* ")
             || line.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
-        if let (Some(at), true) = (current, item) {
+        if let (Some(at), true) = (current, item && !says_nothing(line)) {
             sections[at].2 += 1;
         }
     }
@@ -481,6 +490,8 @@ mod tests {
         assert_eq!(said(clean).as_deref(), Some("Approve · no findings"));
         let bare = "## Critical\n\n- one\n- two\n\n## Important\n\n- three";
         assert_eq!(said(bare).as_deref(), Some("2 critical, 1 important"));
+        assert_eq!(said("## Critical Issues\n\n- None\n\n## Important\n\n- a").as_deref(), Some("1 important"));
+        assert_eq!(said("## Critical\n\n### N/A.\n\n## Minor\n\n1. **Nothing**\n- none found\n- b").as_deref(), Some("1 minor"));
     }
 
     #[test]
