@@ -259,7 +259,25 @@ impl State {
 
     /// What `c` attaches for the selected row: its handle, kind word and snippet.
     pub fn attachment(&self) -> Option<Attach> {
-        let target = self.selected.as_ref()?;
+        self.attachment_for(self.selected.as_ref()?)
+    }
+
+    /// The line a quote from `target`'s sheet is headed with, `About @handle (kind):`: its `c`
+    /// handle and kind, a finished or closed lead's quote being from its report and a question's
+    /// naming its ID.
+    pub fn quote_heading(&self, target: &Target) -> Option<String> {
+        let attach = self.attachment_for(target)?;
+        let kind = match target {
+            Target::Lead(_) if attach.kind == "done" => "report".to_string(),
+            Target::Closed(_) => "report".to_string(),
+            Target::Question(id) if self.ask(target).is_none() => format!("question q{id}"),
+            Target::Handled(id) => format!("chief handled q{id}"),
+            _ => attach.kind,
+        };
+        Some(format!("{ABOUT}{} ({kind}):", attach.handle))
+    }
+
+    fn attachment_for(&self, target: &Target) -> Option<Attach> {
         let handle = self.handle_of(target);
         if let Some(q) = self.ask(target) {
             let snippet = crate::model::question_title(&q.body).0;

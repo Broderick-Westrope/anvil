@@ -128,7 +128,7 @@ pub struct State {
     /// The composer, and the item `c` attached to it.
     pub composer: TextEdit,
     pub attach: Option<Attach>,
-    /// A settled selection in one of the chief's replies, which the Quote button over it offers.
+    /// A settled selection in one of the chief's replies or on a sheet, which the Quote button over it offers.
     pub quote_offer: Option<crate::quote::Offer>,
     /// Text a scene selects (key and byte range) at the next poll, since a scene has no `Tx`.
     pub scene_selection: Option<(String, std::ops::Range<usize>)>,
@@ -368,9 +368,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     }
     s.follow_selected();
     s.follow_chief();
-    if !s.chief_shown() {
-        s.quote_offer = None;
-    }
+    s.drop_stale_offer();
     if s.scene_selection.is_some() {
         if clock < SCENE_SELECTS_AT {
             tx.wake_at(SCENE_SELECTS_AT);

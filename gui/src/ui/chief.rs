@@ -18,6 +18,7 @@ use crate::attachments;
 use crate::chat::{self, Entry, Line};
 use crate::chief::handled_answer;
 use crate::model::{Item, Target};
+use crate::quote::Source;
 use crate::theme::{self, Palette, sans, serif};
 
 fn clock(ms: i64) -> String {
@@ -383,7 +384,7 @@ fn message(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
         .w_full()
         .px(pad)
         .hover_group()
-        .on_selection_change(move |s: &mut State, change, _: &mut Tx| s.selection_in(&id, change))
+        .on_selection_change(move |s: &mut State, change, _: &mut Tx| s.selection_in(Source::Reply(id.clone()), change))
         .child(time.pin(None, Some(-18.0), Some(pad.max(8.0)), None))
         .child(col().key(part("body")).w_full().child(markdown(s, &line.text(), 16.0, 25.9, p)))
 }
@@ -392,23 +393,31 @@ const QUOTE_H: f32 = 28.0;
 const QUOTE_W: f32 = 64.0;
 const QUOTE_GAP: f32 = 6.0;
 
-/// The Quote button over a settled selection in one of the chief's replies, at its first line
-/// still in view, under its last when there's no room above, and pinned to the top of the
-/// messages when there's no room below either, so it never covers the composer. It shows only
-/// over boxes inside the reply the offer came from, so a selection made elsewhere never shows it,
-/// and reads them only while an offer waits, since a view reading them re-runs on every drag move.
-/// It hides while an overlay is open, keeping the offer for when it closes.
+/// The Quote button over a settled selection in one of the chief's replies or on a sheet, at its
+/// first line still in view, under its last when there's no room above, and pinned to the top of
+/// the scrolled area when there's no room below either, so it never covers the composer or the
+/// dock. It shows only over boxes inside the reply or sheet the offer came from, so a selection
+/// made elsewhere never shows it, and on a sheet only over boxes the chief's overlay leaves
+/// uncovered. It reads them only while an offer waits, since a view reading them re-runs on every
+/// drag move. It hides while an overlay is open, keeping the offer for when it closes.
 pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> Option<El> {
     let offer = s.quote_offer.as_ref().filter(|_| !s.overlay_open())?;
-    let view = cx.layout("chief-msgs")?;
-    let reply = cx.window_layout(&format!("chief-line-{}", offer.line))?;
+    let (view, area, right) = match &offer.source {
+        Source::Reply(line) => (cx.layout("chief-msgs")?, cx.window_layout(&format!("chief-line-{line}"))?, width),
+        Source::Sheet(target) => {
+            let key = super::sheet_scroll_key(target);
+            let view = cx.layout(&key)?;
+            (view, view, if s.chief_open { width - theme::chief_width(width) } else { width })
+        }
+    };
     let (top, bottom) = (view[1], view[1] + view[3]);
     let rects = cx.selection_rects();
     let inside = |r: &&[f32; 4]| {
-        r[0] >= reply[0] - 0.5
-            && r[0] + r[2] <= reply[0] + reply[2] + 0.5
-            && r[1] >= reply[1] - 0.5
-            && r[1] + r[3] <= reply[1] + reply[3] + 0.5
+        r[0] >= area[0] - 0.5
+            && r[0] + r[2] <= area[0] + area[2] + 0.5
+            && r[1] >= area[1] - 0.5
+            && r[1] + r[3] <= area[1] + area[3] + 0.5
+            && r[0] < right
     };
     let shown: Vec<_> = rects.iter().filter(inside).filter(|r| r[1] + r[3] > top && r[1] < bottom).collect();
     let (first, last) = (shown.first()?, shown.last()?);
@@ -421,13 +430,17 @@ pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> O
     } else {
         top + QUOTE_GAP
     };
-    let x = first[0].clamp(8.0, (width - QUOTE_W - 8.0).max(8.0));
+    let x = first[0].clamp(8.0, (right - QUOTE_W - 8.0).max(8.0));
+    let label = match &offer.source {
+        Source::Reply(_) => "Quote in your reply",
+        Source::Sheet(_) => "Quote to the chief",
+    };
     Some(
         row()
             .key("chief-quote")
             .role("button")
-            .label("Quote in your reply")
-            .help("Quote in your reply")
+            .label(label)
+            .help(label)
             .absolute(x, y)
             .w(QUOTE_W)
             .h(QUOTE_H)

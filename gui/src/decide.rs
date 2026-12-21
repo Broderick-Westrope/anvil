@@ -107,6 +107,7 @@ impl State {
             .map(|item| item.handle.clone())
             .or_else(|| match target {
                 Target::Lead(id) => self.model.lead(id).map(|lead| format!("@{}", lead.handle.trim_start_matches('@'))),
+                Target::Closed(id) => self.home.lead(id).map(|lead| format!("@{}", lead.handle.trim_start_matches('@'))),
                 _ => None,
             })
             .unwrap_or_default()
