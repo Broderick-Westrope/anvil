@@ -69,8 +69,8 @@ func FilterMetadataMessage(msg Message) *Message {
 	case MessageTypeJobEvent:
 		return &msg
 	case MessageTypeCompaction:
-		// Older compactions on the path are skipped — only the most
-		// recent one is processed by the caller.
+		// Compactions are never sent: the caller applies the most
+		// recent landed one.
 		return nil
 	case MessageTypeBranchSummary:
 		var summaryText string

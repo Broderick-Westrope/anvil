@@ -58,9 +58,9 @@ const summaryTooLargeHint = "The conversation is too long for this model to summ
 // asked for (work that yields, like the chief's idle compaction), a
 // canceled or unauthorized request, or one that came back without text
 // drops the placeholder and moves the leaf back to its parent, as if no
-// summary was asked for, and returns err. Any other error is shown on the placeholder, and
-// err comes back wrapped with what the user should read. A failure of the
-// cleanup itself is returned instead.
+// summary was asked for, and returns err. Any other error is shown on the
+// placeholder, and err comes back wrapped with what the user should read.
+// A failure of the cleanup itself is returned instead.
 func (s *summaryRun) recordFailure(err error) error {
 	var providerErr *fantasy.ProviderError
 	owner, _ := s.genCtx.Value(ownerKey{}).(*submissionOwner)

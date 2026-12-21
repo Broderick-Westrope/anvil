@@ -12,7 +12,7 @@ import (
 
 func TestSummarizeReportsAFailureButNotACancel(t *testing.T) {
 	t.Parallel()
-	failed := errors.New("Summary failed, so nothing was compacted: overloaded")
+	failed := errors.New("overloaded")
 	tests := map[string]struct {
 		err  error
 		want []util.InfoMsg
