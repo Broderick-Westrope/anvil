@@ -48,9 +48,6 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
     out
 }
 
-/// What a lead reported: the documents its `Read:` line names as chips, then the report as
-/// Markdown under `key`. Memoised on the report, so its paths are checked once per report
-/// rather than on every frame.
 pub(super) fn reported(s: &State, lead: &Lead, key: &str, p: &Palette) -> El {
     memo(format!("{key}-{}", lead.session_id), (lead.result.clone(), s.handles().version), || {
         let reading = Reading::of(lead.result.trim(), &paths::home());
@@ -65,8 +62,6 @@ pub(super) fn reported(s: &State, lead: &Lead, key: &str, p: &Palette) -> El {
     })
 }
 
-/// The documents the lead's `Read:` line names, one chip each that opens the file in its default
-/// app.
 fn read_chips(docs: &[Doc], p: &Palette) -> El {
     let mut chips = row().key("read").w_full().flex_wrap().gap(8.0).pt(20.0);
     for (at, doc) in docs.iter().enumerate() {

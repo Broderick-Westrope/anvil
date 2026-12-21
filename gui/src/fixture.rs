@@ -220,11 +220,8 @@ pub fn diagram_report() -> crate::api::Event {
     crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data: lead, ..Default::default() }
 }
 
-/// Where `read_report`'s documents are written, so their chips show as there.
 pub const READ_DIR: &str = "/tmp/anvil-fixture/read";
 
-/// `lead-lint` reporting with a `Read:` line naming two documents, which it writes under
-/// `READ_DIR`.
 pub fn read_report() -> crate::api::Event {
     let docs = ["days/2026-12-21.md", "plans/design-2026-12-21-gate-owners.md", "notes.md"];
     for doc in docs {

@@ -1,7 +1,6 @@
 //! Links in rendered Markdown: web links open in the browser, a known lead's handle (`@handle`,
 //! or the handle as inline code) opens that lead's sheet, closed leads included, and a path to
-//! something that exists (`paths`) opens in its default app. Unknown handles and missing paths
-//! stay text.
+//! something that exists opens in its default app. Unknown handles and missing paths stay text.
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -129,9 +128,6 @@ impl State {
         }
     }
 
-    /// Opens `path` in its default app, or shows it in Finder when opening would run it.
-    /// A symlink is judged and opened by what it points at, so `notes.md` can't stand in for an
-    /// app.
     pub fn open_file(&mut self, path: &Path, clock: f64) {
         let name = file_name(path);
         let Ok(real) = std::fs::canonicalize(path) else {

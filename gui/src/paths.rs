@@ -1,7 +1,5 @@
-//! Paths in text an agent wrote: finding absolute and `~/` paths to things that exist
-//! (`find_paths`, `code_path`), where a link may never go (`SKIPPED`), and how one opens
-//! (`how_to_open`: documents open in their default app, the rest is shown in Finder). The GUI
-//! isn't a document reader, so a `.md` opens in Brodie's Markdown editor.
+//! Paths in text an agent wrote: which ones link (absolute and `~/` paths to things that
+//! exist, outside system folders and mounts) and how a link opens them.
 
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
@@ -11,9 +9,6 @@ use rune_kit::TextLink;
 /// A path link's destination: the expanded absolute path after it, not percent-encoded.
 pub const FILE: &str = "file://";
 
-/// Extensions a link opens in their default app: documents, data, images, mockups and source
-/// files, whose apps show them rather than run, install or import them. Anything else is shown
-/// in Finder, since what "open" does there depends on whatever app claims the type.
 #[rustfmt::skip]
 const OPENS: &[&str] = &[
     "md", "markdown", "mdx", "txt", "text", "rst", "adoc", "org", "pdf", "rtf",
@@ -23,8 +18,6 @@ const OPENS: &[&str] = &[
     "go", "rs", "tsx", "js", "css", "sql", "proto", "swift", "c", "h", "cc", "cpp", "java", "kt",
 ];
 
-/// Folder extensions macOS treats as one item (apps, installers, plug-ins), revealed rather
-/// than opened; a folder with `Contents/` counts too.
 #[rustfmt::skip]
 const PACKAGES: &[&str] = &[
     "app", "pkg", "mpkg", "bundle", "framework", "plugin", "kext", "appex", "xpc", "saver", "qlgenerator", "mdimporter",
@@ -32,15 +25,10 @@ const PACKAGES: &[&str] = &[
     "playground", "xcarchive",
 ];
 
-/// Places a path link never goes: system folders, whose paths in prose are commands and
-/// devices rather than documents, and network mounts, whose stat can hang the window.
 const SKIPPED: &[&str] = &["/usr/", "/bin/", "/sbin/", "/dev/", "/etc/", "/system/", "/private/etc/", "/volumes/", "/net/", "/network/"];
 
-/// Under home, cloud folders (File Provider and iCloud Drive), whose not-yet-downloaded files
-/// can stall a stat on the provider.
 const SKIPPED_HOME: &[&str] = &["Library/CloudStorage/", "Library/Mobile Documents/"];
 
-/// How many following words a path may take in across single spaces (`Application Support`).
 const SPACED_WORDS: usize = 4;
 
 /// `source` with each `~/` that starts a word escaped as `\~/`, outside code fences and inline
@@ -98,13 +86,10 @@ pub fn escape_home_tildes(source: &str) -> String {
     out
 }
 
-/// The home folder `~/` stands for: `HOME`, which launchd sets for the installed app too.
 pub fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
 
-/// The absolute path `path` names (absolute or `~/`), when a link may go there: not a system
-/// folder or network mount, and not a bare top-level folder like `/tmp` or `~/` itself.
 fn expand(path: &str, home: &Path) -> Option<PathBuf> {
     let written_home = path.starts_with("~/");
     let path = match path.strip_prefix("~/") {
@@ -122,8 +107,6 @@ fn expand(path: &str, home: &Path) -> Option<PathBuf> {
     (deep_enough && !skipped).then_some(path)
 }
 
-/// `path` with `.` and `..` resolved by name alone, so a skipped folder can't be reached
-/// through `..` without the filesystem being asked.
 fn lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
@@ -174,8 +157,6 @@ fn opens_path(run: &str, at: usize) -> bool {
     starts && run[..at].chars().next_back().is_none_or(|c| c.is_whitespace() || "([{<\"'*_".contains(c))
 }
 
-/// Absolute and `~/` paths in plain text that name something that exists, each linked to
-/// `FILE` and its expanded path, as `find_paths` finds them.
 pub fn paths(run: &str, home: &Path) -> Vec<TextLink> {
     find_paths(run, home).into_iter().map(|(range, path)| TextLink::new(range, path_target(&path))).collect()
 }
@@ -213,7 +194,6 @@ pub fn find_paths(run: &str, home: &Path) -> Vec<(Range<usize>, PathBuf)> {
     out
 }
 
-/// Inline code that is a whole path to something that exists, as `paths` links it.
 pub fn code_path(code: &str, home: &Path) -> Option<String> {
     let code = code.trim();
     if !(code.starts_with('/') || code.starts_with("~/")) {
@@ -225,7 +205,6 @@ pub fn code_path(code: &str, home: &Path) -> Option<String> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Opening {
     Open,
-    /// Shown in Finder, not opened: a program, script, installer or app bundle.
     Reveal,
 }
 
@@ -241,8 +220,6 @@ pub fn how_to_open(path: &Path) -> Opening {
     if opens { Opening::Open } else { Opening::Reveal }
 }
 
-/// `%XX` escapes decoded, as a written `file://` link may carry them; anything malformed is
-/// kept as written.
 pub fn percent_decoded(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());

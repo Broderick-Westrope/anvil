@@ -269,7 +269,6 @@ pub struct Reading {
     pub report: String,
 }
 
-/// A path as the lead wrote it, and the file it names.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Doc {
     pub written: String,
@@ -303,16 +302,12 @@ impl Reading {
     }
 }
 
-/// What follows `Read:` on a line, allowing a list dash and bold or italic around the word.
 fn read_line(line: &str) -> Option<&str> {
     let line = line.trim().trim_start_matches(['-', '*', '_', ' ']);
     let rest = line.strip_prefix("Read")?.trim_start_matches(['*', '_']).strip_prefix(':')?;
     Some(rest.trim_start_matches(['*', '_']).trim())
 }
 
-/// The files a `Read:` line names that exist: backticked paths whole, and in the rest the paths
-/// `paths::find_paths` finds (spaces and all). False with them when anything else on the line
-/// looks like a path, since it named something that isn't there.
 fn read_docs(rest: &str, home: &std::path::Path) -> (Vec<Doc>, bool) {
     let path_shaped = |p: &str| p.starts_with('/') || p.starts_with("~/");
     let unfound = |text: &str| text.split(|c: char| c.is_whitespace() || "([".contains(c)).any(path_shaped);

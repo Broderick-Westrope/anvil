@@ -98,7 +98,6 @@ pub fn launch_commands(folder: &str, url: &str) -> Result<[Vec<String>; 2], Stri
     Ok([open(&["-b", "com.microsoft.VSCode", "--", folder]), open(&[url])])
 }
 
-/// Runs `argv` and returns the first line of its error output when it fails.
 fn run_command(argv: &[String]) -> Result<(), String> {
     let out = std::process::Command::new(&argv[0]).args(&argv[1..]).output().map_err(|err| format!("{}: {err}", argv[0]))?;
     if out.status.success() {
@@ -121,7 +120,6 @@ fn launch_now(_folder: &str, _url: &str) -> Result<(), String> {
     Err("Review in Revu works on macOS only".into())
 }
 
-/// The command that opens `path` in its default app, or shows it in Finder (`reveal`).
 pub fn open_file_command(path: &std::path::Path, reveal: bool) -> Vec<String> {
     let mut argv = vec!["/usr/bin/open".to_string()];
     if reveal {
@@ -131,8 +129,6 @@ pub fn open_file_command(path: &std::path::Path, reveal: bool) -> Vec<String> {
     argv
 }
 
-/// Runs the open command for the file `name`; when no app takes an allowed type, shows it in
-/// Finder instead and says so. The error is the whole message to show.
 #[cfg(target_os = "macos")]
 fn open_file_now(argv: &[String], name: &str) -> Result<(), String> {
     let Err(why) = run_command(argv) else { return Ok(()) };
@@ -272,8 +268,6 @@ pub struct Actions {
     notice: Option<Toast>,
     /// Targets whose held send went out since the last `take_went_out`.
     went_out: Vec<Target>,
-    /// Links and `open` commands a capturing outbox took instead of handing to the system
-    /// (`launch`, `open_file`).
     launched: Vec<String>,
 }
 
@@ -366,8 +360,6 @@ impl Actions {
         self.in_background(&argv.join(" "), move || open_file_now(&argv, &name))
     }
 
-    /// Runs `job` on a thread, or records `what` for a capturing outbox. A failure's message
-    /// comes back as `Update::NotOpened`.
     fn in_background(&mut self, what: &str, job: impl FnOnce() -> Result<(), String> + Send + 'static) -> bool {
         let Outbox::Live { updates, waker } = &self.outbox else {
             self.launched.push(what.to_string());
