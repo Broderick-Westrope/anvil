@@ -162,12 +162,41 @@ fn split_top(command: &str) -> Option<(&str, &str, &str)> {
     None
 }
 
-/// A `cd`, `export` or `NAME=value` that sets up the command after it.
+fn words(segment: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut start, mut quote) = (None::<usize>, None::<char>);
+    for (at, c) in segment.char_indices() {
+        match (quote, c) {
+            (Some(open), _) if c == open => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                start.get_or_insert(at);
+            }
+            (None, c) if c.is_whitespace() => {
+                if let Some(from) = start.take() {
+                    out.push(&segment[from..at]);
+                }
+            }
+            _ => {
+                start.get_or_insert(at);
+            }
+        }
+    }
+    out.extend(start.map(|from| &segment[from..]));
+    out
+}
+
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
 fn is_setup(segment: &str) -> bool {
     let segment = segment.trim();
-    let assignment =
-        segment.split_once('=').is_some_and(|(name, _)| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
-    segment.starts_with("cd ") || segment.starts_with("export ") || assignment
+    let words = words(segment);
+    segment.starts_with("cd ") || segment.starts_with("export ") || (!words.is_empty() && words.into_iter().all(is_assignment))
 }
 
 pub fn program(command: &str) -> String {
@@ -179,7 +208,7 @@ pub fn program(command: &str) -> String {
         }
         rest = tail;
     }
-    let mut words = rest.split_whitespace().skip_while(|word| word.contains('=') && !word.starts_with('-'));
+    let mut words = words(rest).into_iter().skip_while(|word| is_assignment(word));
     let Some(first) = words.next() else { return clip(&line, 80) };
     let mut out = vec![first.rsplit('/').next().unwrap_or(first)];
     for word in words.take(2) {
@@ -678,5 +707,8 @@ mod tests {
         assert!(!command_failed("cd \"$W\" && export A=1 && B=2 && rg foo", 1));
         assert!(command_failed("cd x && cargo test && grep PASS log", 1), "the 1 may be cargo's");
         assert!(command_failed("rg -n foo src", 2));
+        assert!(command_failed("FOO=1 go test ./... && rg x", 1), "an assignment before a command is no setup");
+        assert_eq!(program("FOO=1 go test ; go vet"), "go test");
+        assert_eq!(program("W=\"a b\" X=1; rg x"), "rg x");
     }
 }
