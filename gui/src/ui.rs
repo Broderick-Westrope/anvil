@@ -14,7 +14,7 @@ mod sheet;
 use rune::{Color, Cx, El, Icon, ScrollSpec, Span, Tx, col, el, icon, rich, row, text};
 
 use crate::app::State;
-use crate::copy::{self, Copy};
+use crate::copy::{self, CopyItem};
 use crate::model::{self, ChangeLook, Conn, Group, GroupKind, Item, Kind, Target};
 use crate::theme::{self, Palette, mono, sans, serif};
 
@@ -212,23 +212,23 @@ fn review_help(s: &State, target: &Target) -> Option<String> {
     Some(change.pr.as_ref().map_or_else(|| word.to_string(), |pr| format!("{word} #{}", pr.number)))
 }
 
-pub(crate) fn row_copies(s: &State, item: &Item) -> Vec<Copy> {
+pub(crate) fn row_copies(s: &State, item: &Item) -> Vec<CopyItem> {
     let mut copies = Vec::new();
     if !item.handle.is_empty() {
-        copies.push(Copy::new("handle", copy::at_handle(&item.handle)));
+        copies.push(CopyItem::new("handle", copy::at_handle(&item.handle)));
     }
     match &item.target {
-        Target::Question(id) | Target::Handled(id) => copies.push(Copy::new("question ID", format!("q{id}"))),
+        Target::Question(id) | Target::Handled(id) => copies.push(CopyItem::new("question ID", format!("q{id}"))),
         Target::Permission(id) => {
             if let Some(perm) = s.model.permission(id).filter(|perm| !perm.input.trim().is_empty()) {
-                copies.push(Copy::new(if perm.tool_name == "bash" { "command" } else { "input" }, perm.input.clone()));
+                copies.push(CopyItem::new(if perm.tool_name == "bash" { "command" } else { "input" }, perm.input.clone()));
             }
         }
         Target::Lead(id) => {
             if let Some([change]) = s.model.lead(id).map(|lead| lead.changes.as_slice())
                 && let Some(pr) = &change.pr
             {
-                copies.push(Copy::new("PR link", pr.url.clone()));
+                copies.push(CopyItem::new("PR link", pr.url.clone()));
             }
         }
         _ => {}

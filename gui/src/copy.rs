@@ -1,34 +1,33 @@
 use rune::{El, PointerPress, PopupItem, PopupMenu, Tx};
 
 use crate::app::State;
-use crate::links::{COPY_ONLY, LEAD, Linking};
+use crate::links::{Destination, Linking, follow};
 use crate::paths::path_of;
 
 const SHOWN: usize = 60;
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Copy {
+pub struct CopyItem {
     pub what: &'static str,
     pub value: String,
 }
 
-impl Copy {
-    pub fn new(what: &'static str, value: impl Into<String>) -> Copy {
-        Copy { what, value: value.into() }
+impl CopyItem {
+    pub fn new(what: &'static str, value: impl Into<String>) -> CopyItem {
+        CopyItem { what, value: value.into() }
     }
 }
 
-pub fn of_link(url: &str, linking: &Linking) -> Copy {
-    if let Some(id) = url.strip_prefix(COPY_ONLY) {
-        return Copy::new("ticket key", id);
-    }
-    if let Some(id) = url.strip_prefix(LEAD) {
-        let handle = linking.by_handle.iter().find(|(_, lead)| *lead == id).map(|(handle, _)| handle.as_str());
-        return Copy::new("handle", handle.map_or_else(|| id.to_string(), |handle| format!("@{handle}")));
-    }
-    match path_of(url) {
-        Some(path) => Copy::new("path", path),
-        None => Copy::new("link", url),
+pub fn of_link(url: &str, linking: &Linking) -> CopyItem {
+    match follow(url, &linking.home_dir) {
+        Destination::Copy(id) => CopyItem::new("ticket key", id),
+        Destination::Lead(id) => match linking.by_handle.iter().find(|(_, lead)| **lead == id) {
+            Some((handle, _)) => CopyItem::new("handle", at_handle(handle)),
+            None => CopyItem::new("lead ID", id),
+        },
+        Destination::File(path) => CopyItem::new("path", path.display().to_string()),
+        Destination::Refused if path_of(url).is_some() => CopyItem::new("path", path_of(url).unwrap_or_default()),
+        Destination::Web(_) | Destination::Refused => CopyItem::new("link", url),
     }
 }
 
@@ -38,17 +37,23 @@ pub fn at_handle(handle: &str) -> String {
 
 impl State {
     pub fn copy(&mut self, value: &str, tx: &mut Tx) {
-        tx.copy(value.to_string());
-        let shown = match value.lines().count() {
-            0 | 1 if value.chars().count() <= SHOWN => value.to_string(),
-            0 | 1 => format!("{}…", value.chars().take(SHOWN - 1).collect::<String>()),
-            lines => format!("{lines} lines"),
-        };
-        self.actions.say(format!("Copied {shown}"), tx.clock());
+        let shown = shown(value);
+        tx.copy_then(value.to_string(), move |s: &mut State, result, tx: &mut Tx| match result {
+            Ok(()) => s.actions.say(format!("Copied {shown}"), tx.clock()),
+            Err(why) => s.actions.say(format!("Couldn't copy: {why}"), tx.clock()),
+        });
     }
 }
 
-pub fn menu(copies: Vec<Copy>, open: Option<String>, at: PointerPress, tx: &mut Tx) {
+fn shown(value: &str) -> String {
+    match value.lines().count() {
+        0 | 1 if value.chars().count() <= SHOWN => value.to_string(),
+        0 | 1 => format!("{}…", value.chars().take(SHOWN - 1).collect::<String>()),
+        lines => format!("{lines} lines"),
+    }
+}
+
+pub fn menu(copies: Vec<CopyItem>, open: Option<String>, at: PointerPress, tx: &mut Tx) {
     tx.popup_menu(items(&copies, open.is_some()), at, move |s: &mut State, picked, tx| match picked {
         Some("open") => {
             if let Some(url) = &open {
@@ -64,7 +69,7 @@ pub fn menu(copies: Vec<Copy>, open: Option<String>, at: PointerPress, tx: &mut 
     });
 }
 
-fn items(copies: &[Copy], open: bool) -> PopupMenu {
+fn items(copies: &[CopyItem], open: bool) -> PopupMenu {
     let mut menu = PopupMenu::new();
     if open {
         menu = menu.item(PopupItem::new("open", "Open")).separator();
@@ -75,7 +80,7 @@ fn items(copies: &[Copy], open: bool) -> PopupMenu {
     menu
 }
 
-pub fn on_right_click(el: El, copies: Vec<Copy>) -> El {
+pub fn on_right_click(el: El, copies: Vec<CopyItem>) -> El {
     if copies.is_empty() {
         return el;
     }
@@ -84,7 +89,7 @@ pub fn on_right_click(el: El, copies: Vec<Copy>) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::{Copy, items, of_link};
+    use super::{CopyItem, items, of_link};
     use crate::links::Linking;
 
     fn titles(menu: &rune::PopupMenu) -> Vec<&str> {
@@ -101,15 +106,15 @@ mod tests {
     fn a_links_menu_opens_it_then_copies_its_exact_value() {
         let linking = Linking::new([("@tally-lint".to_string(), "lead-lint".to_string())], "/home/b".into(), 0);
         let web = of_link("https://github.com/o/r/pull/9", &linking);
-        assert_eq!(web, Copy::new("link", "https://github.com/o/r/pull/9"));
+        assert_eq!(web, CopyItem::new("link", "https://github.com/o/r/pull/9"));
         assert_eq!(titles(&items(&[web], true)), ["Open", "Copy link"]);
-        assert_eq!(of_link("lead:lead-lint", &linking), Copy::new("handle", "@tally-lint"));
-        assert_eq!(of_link("lead:lead-gone", &linking), Copy::new("handle", "lead-gone"));
-        assert_eq!(of_link("file:///tmp/a%25b.md", &linking), Copy::new("path", "/tmp/a%b.md"));
-        let ticket = of_link("copy:EN-14654", &linking);
-        assert_eq!(ticket, Copy::new("ticket key", "EN-14654"));
+        assert_eq!(of_link("lead:lead-lint", &linking), CopyItem::new("handle", "@tally-lint"));
+        assert_eq!(of_link("lead:lead-gone", &linking), CopyItem::new("lead ID", "lead-gone"));
+        assert_eq!(of_link("file:///tmp/a%25b.md", &linking), CopyItem::new("path", "/tmp/a%b.md"));
+        let ticket = of_link("copy:TLY-1432", &linking);
+        assert_eq!(ticket, CopyItem::new("ticket key", "TLY-1432"));
         assert_eq!(titles(&items(&[ticket], false)), ["Copy ticket key"]);
-        let ids = [Copy::new("handle", "@a"), Copy::new("question ID", "q3")];
+        let ids = [CopyItem::new("handle", "@a"), CopyItem::new("question ID", "q3")];
         assert_eq!(titles(&items(&ids, false)), ["Copy handle", "Copy question ID"]);
     }
 }
@@ -258,6 +263,66 @@ mod headless {
     }
 
     #[test]
+    fn handled_rows_home_lines_and_read_chips_copy_their_values() {
+        let (mut rt, board) = runtime();
+        rt.update(|s: &mut State, _: &mut rune::Tx| s.toggle_handled());
+        rt.frame(1.0);
+        rt.update(|_: &mut State, tx: &mut rune::Tx| tx.scroll_into_view("row-handled-31"));
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        right_click(&mut rt, "row-handled-31", "1");
+        assert_eq!(copied(&board).as_deref(), Some("q31"));
+        right_click(&mut rt, "home-lead-muninn", "0");
+        assert_eq!(copied(&board).as_deref(), Some("@muninn-sync"));
+        rt.update(|s: &mut State, _: &mut rune::Tx| {
+            s.model.apply(crate::model::Update::Stream("chief".into(), crate::wire::StreamMsg::Event(crate::fixture::read_report())));
+            s.select(Some(crate::model::Target::Lead("lead-lint".into())));
+        });
+        rt.frame(1.0);
+        let mut values = Vec::new();
+        for at in 0.. {
+            let key = format!("read-{at}");
+            if rt.find(&key).is_none() {
+                break;
+            }
+            right_click(&mut rt, &key, "0");
+            values.extend(copied(&board));
+        }
+        assert!(values.iter().any(|v| v == "https://github.com/example/tally/pull/412"), "{values:?}");
+        assert!(values.iter().any(|v| v.ends_with("anvil-fixture-read/days/2026-12-21.md")), "{values:?}");
+    }
+
+    #[test]
+    fn a_written_home_link_copies_the_resolved_path() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("plan.md"), "x").unwrap();
+        let linking = crate::links::Linking::new([], home.path().to_path_buf(), 0);
+        let item = super::of_link("~/plan.md", &linking);
+        assert_eq!(item, super::CopyItem::new("path", home.path().join("plan.md").display().to_string()));
+    }
+
+    #[test]
+    fn the_copied_toast_shortens_long_and_many_line_values() {
+        assert_eq!(super::shown("q41"), "q41");
+        assert_eq!(super::shown(&"a".repeat(80)).chars().count(), 60);
+        assert_eq!(super::shown("one\ntwo\nthree"), "3 lines");
+    }
+
+    #[test]
+    fn a_path_with_a_ticket_key_in_it_stays_one_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("My Docs/TLY-1432 notes.md");
+        std::fs::create_dir_all(doc.parent().unwrap()).unwrap();
+        std::fs::write(&doc, "x").unwrap();
+        let (mut rt, _) = runtime();
+        say(&mut rt, "c7", &format!("See {} today.", doc.display()));
+        let keys: Vec<String> =
+            rt.elements().into_iter().filter(|e| e.role == "link" && e.path.contains("chief-line-c7/")).filter_map(|e| e.key).collect();
+        assert_eq!(keys, [format!("{}{}", crate::paths::FILE, doc.display())]);
+    }
+
+    #[test]
     fn a_permissions_command_copies_without_its_prompt() {
         let (mut rt, board) = runtime();
         right_click(&mut rt, "row-permission-perm-1", "1");
@@ -292,8 +357,8 @@ mod headless {
     #[test]
     fn ticket_keys_in_prose_copy_from_their_menu_and_a_click_leaves_the_clipboard() {
         let (mut rt, board) = runtime();
-        say(&mut rt, "c4", "Filed EN-14654 for it; the next is `EN-14655`.");
-        let (x, y) = rt.find("copy:EN-14654").expect("the ticket key links");
+        say(&mut rt, "c4", "Filed TLY-1432 for it; the next is `TLY-1433`.");
+        let (x, y) = rt.find("copy:TLY-1432").expect("the ticket key links");
         rt.pointer_move(x, y);
         rt.frame(1.0 / 60.0);
         rt.pointer_down(x, y);
@@ -301,10 +366,10 @@ mod headless {
         rt.frame(1.0 / 60.0);
         assert_eq!(copied(&board), None, "a click doesn't overwrite the clipboard");
         assert!(rt.take_url_requests().is_empty());
-        right_click(&mut rt, "copy:EN-14654", "0");
-        assert_eq!(copied(&board).as_deref(), Some("EN-14654"));
-        right_click(&mut rt, "copy:EN-14655", "0");
-        assert_eq!(copied(&board).as_deref(), Some("EN-14655"));
+        right_click(&mut rt, "copy:TLY-1432", "0");
+        assert_eq!(copied(&board).as_deref(), Some("TLY-1432"));
+        right_click(&mut rt, "copy:TLY-1433", "0");
+        assert_eq!(copied(&board).as_deref(), Some("TLY-1433"));
     }
 
     #[test]

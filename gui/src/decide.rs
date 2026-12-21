@@ -398,7 +398,7 @@ impl State {
 /// The keys overlay's groups, each key with what it does: every key `State::key` handles (a test
 /// checks it), plus `⌘K`, which the window's key capture hears.
 pub const KEYMAP: &[(&str, &[(&str, &str)])] = &[
-    ("Move", &[("j k", "up and down the queue"), ("n", "next that needs you"), ("esc", "slide the chief out, or go home")]),
+    ("Move", &[("j k", "up and down the queue"), ("n", "next that needs you"), ("esc", "drop a selection, slide the chief out, or go home")]),
     (
         "Decide",
         &[

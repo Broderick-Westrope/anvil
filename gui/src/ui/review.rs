@@ -9,7 +9,7 @@ use super::lead::box_keys;
 use super::sheet::{kind_line, kvline, markdown, shows_cost, title};
 use crate::api::{Lead, LeadChange};
 use crate::app::{Mode, State};
-use crate::copy::{self, Copy};
+use crate::copy::{self, CopyItem};
 use crate::model::{self, ChangeLook};
 use crate::paths;
 use crate::reading::{self, ReadItem, Reading};
@@ -94,7 +94,7 @@ struct Chip {
     under: String,
     label: String,
     press: Press,
-    copy: Copy,
+    copy: CopyItem,
 }
 
 enum Press {
@@ -111,7 +111,7 @@ fn chip(item: &ReadItem, changes: &[LeadChange], home: &std::path::Path, p: &Pal
             under: folder(path, home),
             label: format!("Open {}", path.display()),
             press: Press::File(path.clone()),
-            copy: Copy::new("path", path.display().to_string()),
+            copy: CopyItem::new("path", path.display().to_string()),
         },
         ReadItem::Pr(link) => {
             let pr = reading::pr_of(changes, link);
@@ -125,7 +125,7 @@ fn chip(item: &ReadItem, changes: &[LeadChange], home: &std::path::Path, p: &Pal
                 under: under.join(" · "),
                 label: format!("Open {}", link.url),
                 press: Press::Web(link.url.clone()),
-                copy: Copy::new("link", link.url.clone()),
+                copy: CopyItem::new("link", link.url.clone()),
             }
         }
     }
@@ -229,7 +229,7 @@ fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: 
         .child(row().key(part("caret")).w(14.0).child(icon(caret, 14.0).color(p.ink3)));
     if let Some(pr) = &change.pr {
         let at = id.clone();
-        let link = vec![Copy::new("PR link", pr.url.clone())];
+        let link = vec![CopyItem::new("PR link", pr.url.clone())];
         name = name.child(copy::on_right_click(
             row()
                 .key(part("pr"))
@@ -319,7 +319,7 @@ fn commit_list(change: &LeadChange, key: &str, p: &Palette) -> El {
             .items_center()
             .child(copy::on_right_click(
                 text(short).key(part(&format!("commit-{at}/sha"))).selectable(true).font(mono(12.5).lh(18.75)).color(p.ink3),
-                vec![Copy::new("commit hash", commit.sha.clone())],
+                vec![CopyItem::new("commit hash", commit.sha.clone())],
             ))
             .child(
                 text(commit.subject.clone())

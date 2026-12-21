@@ -182,14 +182,12 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
         .hard_breaks(typed)
         .text_links(linking.version, move |run: &str| {
             let mut found = links::mentions(run, &mention);
-            let paths = paths::find_paths(run, &mention.home_dir);
-            let taken: Vec<_> = paths.iter().map(|(range, _)| range.clone()).collect();
-            found.extend(paths.into_iter().map(|(range, path)| rune_kit::TextLink::new(range, paths::path_target(&path))));
-            found.extend(links::ids(run, &taken));
+            found.extend(paths::paths(run, &mention.home_dir));
+            found.extend(links::ticket_keys(run));
             found
         })
         .code_link(p.ink, move |text: &str| {
-            links::code(text, &code).or_else(|| paths::code_path(text, &code.home_dir)).or_else(|| links::code_id(text))
+            links::code(text, &code).or_else(|| paths::code_path(text, &code.home_dir)).or_else(|| links::code_ticket_key(text))
         })
         .link_targets(move |url| !matches!(links::follow(url, &targets.home_dir), links::Destination::Refused))
         .link_help(|url| {
@@ -209,14 +207,14 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
             }
         })
         .on_link_secondary(move |s: &mut State, url: &str, at, tx: &mut Tx| {
-            let mut copies: Vec<_> = tx.text_selection().map(|sel| copy::Copy::new("selection", sel.text())).into_iter().collect();
+            let mut copies: Vec<_> = tx.text_selection().map(|sel| copy::CopyItem::new("selection", sel.text())).into_iter().collect();
             copies.push(copy::of_link(url, &s.linking()));
             let open = (!url.starts_with(links::COPY_ONLY)).then(|| url.to_string());
             copy::menu(copies, open, at, tx);
         })
         .code_frame_key(format!("{look:?}"))
-        .code_frame(move |card, code| copy_frame(card, format!("copy-code-{}", code.index), code.source, code.open, look))
-        .diff_frame(move |card, diff| copy_frame(card, format!("copy-diff-{}", diff.index), diff.source, diff.open, look))
+        .code_frame(move |card, code| copy_frame(card, format!("copy-code-{}", code.index), "Copy code", code.source, code.open, look))
+        .diff_frame(move |card, diff| copy_frame(card, format!("copy-diff-{}", diff.index), "Copy diff", diff.source, diff.open, look))
         .render(&style)
 }
 
@@ -227,18 +225,19 @@ struct CopyLook {
     fill: rune::Color,
 }
 
-fn copy_frame(card: El, key: String, source: &str, streaming: bool, look: CopyLook) -> El {
+fn copy_frame(card: El, key: String, label: &'static str, source: &str, streaming: bool, look: CopyLook) -> El {
     let frame = col().key(format!("{key}/frame")).w_full().hover_group().child(card);
     if streaming {
         return frame;
     }
-    let source = source.trim_end_matches('\n').to_string();
+    let source = source.strip_suffix('\n').unwrap_or(source).to_string();
     let button = text("Copy")
         .key(key)
-        .label("Copy code")
+        .label(label)
         .font(sans(12.0, 500.0))
         .color(look.rest)
         .group_color(look.lit)
+        .group_opacity(0.0, 1.0)
         .fill(look.fill)
         .radius(6.0)
         .px(10.0)
