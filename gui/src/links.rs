@@ -1,6 +1,8 @@
 //! Links in rendered Markdown: web links open in the browser, a known lead's handle (`@handle`,
-//! or the handle as inline code) opens that lead's sheet, closed leads included, and a path to
-//! something that exists opens in its default app. Unknown handles and missing paths stay text.
+//! or the handle as inline code) opens that lead's sheet, closed leads included, a path to
+//! something that exists opens in its default app, and compact references (`repo#12`, `ENG-123`)
+//! open on GitHub or Linear (`crate::refs`). Unknown handles, missing paths and references
+//! nothing resolves stay text.
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -13,17 +15,19 @@ use rune_kit::TextLink;
 use crate::app::State;
 use crate::model::Target;
 use crate::paths::{FILE, Opening, existing, file_name, how_to_open, path_of};
+use crate::refs::Refs;
 
 pub const LEAD: &str = "lead:";
 pub const COPY_ONLY: &str = "copy:";
 
-/// What links resolve against: known handles, and the home folder `~/` paths expand to.
-/// `version` changes when either does or when `State::files_epoch` moves, so caches keyed on it
-/// relink paths to files made since.
+/// What links resolve against: known handles, the home folder `~/` paths expand to, and where
+/// compact references point. `version` changes when any does or when `State::files_epoch`
+/// moves, so caches keyed on it relink paths to files made since.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Linking {
     pub by_handle: BTreeMap<String, String>,
     pub home_dir: PathBuf,
+    pub refs: Refs,
     pub version: u64,
 }
 
@@ -38,7 +42,23 @@ impl Linking {
         }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (&by_handle, &home_dir, files_epoch).hash(&mut hasher);
-        Linking { by_handle, home_dir, version: hasher.finish() }
+        Linking { by_handle, home_dir, refs: Refs::default(), version: hasher.finish() }
+    }
+
+    pub fn with_refs(mut self, refs: Refs) -> Linking {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (self.version, &refs).hash(&mut hasher);
+        self.refs = refs;
+        self.version = hasher.finish();
+        self
+    }
+
+    /// A web link's hover text: its URL, and a lead's pull request's state after it.
+    pub fn help(&self, url: &str) -> String {
+        match self.refs.state_of(url) {
+            Some(state) => format!("{url} · {state}"),
+            None => url.to_string(),
+        }
     }
 
     fn target(&self, handle: &str) -> Option<String> {
@@ -153,10 +173,43 @@ impl State {
     pub fn index_links(&mut self) {
         let open = self.model.leads().map(|l| (l.handle.clone(), l.session_id.clone()));
         let closed = self.home.leads.iter().chain(&self.home.known).map(|l| (l.handle.clone(), l.session_id.clone()));
-        let fresh = Linking::new(open.chain(closed).collect::<Vec<_>>(), self.home_dir.clone(), self.files_epoch);
+        let fresh = Linking::new(open.chain(closed).collect::<Vec<_>>(), self.home_dir.clone(), self.files_epoch).with_refs(self.refs());
         if fresh != *self.linking {
             self.linking = Rc::new(fresh);
         }
+    }
+
+    /// Where compact references point: each host's `options.links`, then every GitHub and Linear
+    /// link in the chief's conversation, the leads' reports and questions, and the leads' PRs.
+    fn refs(&self) -> Refs {
+        let mut refs = Refs::default();
+        for host in self.model.hosts.values() {
+            if let Some(links) = host.instance.as_ref().map(|inst| &inst.links) {
+                refs.configure(links);
+            }
+        }
+        let leads = self.model.leads().chain(&self.home.leads).chain(&self.home.known);
+        for lead in leads {
+            refs.learn(&lead.result);
+            for change in &lead.changes {
+                if let Some(pr) = &change.pr {
+                    refs.learn_pr(&pr.url, crate::reading::pr_words(pr).join(", "));
+                }
+            }
+            for question in &lead.questions {
+                refs.learn(&question.body);
+            }
+        }
+        for question in self.model.questions().chain(&self.handled) {
+            refs.learn(&question.body);
+            refs.learn(&question.answer);
+        }
+        for line in self.chat.iter().flat_map(|chat| &chat.lines) {
+            for (_, text) in &line.parts {
+                refs.learn(text);
+            }
+        }
+        refs
     }
 
     /// Relinks paths on the next draw, for files made while Brodie was elsewhere.
@@ -369,6 +422,55 @@ mod headless {
         assert_eq!(rt.take_url_requests(), ["https://github.com/o/r/pull/9"]);
         click(&mut rt, "lead:lead-lint");
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())));
+    }
+
+    #[test]
+    fn compact_references_link_to_github_and_linear_and_code_stays_text() {
+        let mut rt = runtime();
+        say(&mut rt, "r1", Role::Chief, "Opened https://github.com/acme/studio.site/pull/300 and https://linear.app/acme/issue/ENG-14654.");
+        say(&mut rt, "r2", Role::Chief, "Merged studio.site#306, tally#413 and ENG-14655. `anvil#5`, #12, UTF-8 and P-ENG-12 stay text.");
+        let found: Vec<String> =
+            rt.elements().into_iter().filter(|e| e.role == "link" && e.path.contains("chief-line-r2/")).filter_map(|e| e.key).collect();
+        assert_eq!(
+            found,
+            [
+                "https://github.com/acme/studio.site/pull/306",
+                "https://github.com/example/tally/pull/413",
+                "https://linear.app/acme/issue/ENG-14655"
+            ],
+            "tally is known from a lead's PR; code, bare numbers and project keys stay text"
+        );
+        click(&mut rt, "https://github.com/acme/studio.site/pull/306");
+        assert_eq!(rt.take_url_requests(), ["https://github.com/acme/studio.site/pull/306"]);
+    }
+
+    #[test]
+    fn a_hosts_link_options_resolve_what_no_link_has_shown() {
+        let mut rt = runtime();
+        let links = json!({"github_owners": ["tidepool"], "linear_workspace": "https://linear.app/tidepool", "linear_teams": ["QA"]});
+        let event = crate::api::Event {
+            kind: "instance.changed".into(),
+            scope: "global".into(),
+            data: json!({"ready": true, "links": links}),
+            ..Default::default()
+        };
+        rt.state.model.apply_event("chief", event);
+        rt.state.index_links();
+        say(&mut rt, "r3", Role::Chief, "Landed ferry#7 and QA-3.");
+        let found: Vec<String> =
+            rt.elements().into_iter().filter(|e| e.role == "link" && e.path.contains("chief-line-r3/")).filter_map(|e| e.key).collect();
+        assert_eq!(found, ["https://github.com/tidepool/ferry/pull/7", "https://linear.app/tidepool/issue/QA-3"]);
+    }
+
+    #[test]
+    fn a_leads_pull_request_shows_its_state_on_hover() {
+        let rt = runtime();
+        let linking = rt.state.linking();
+        assert_eq!(
+            linking.help("https://github.com/example/tally/pull/412"),
+            "https://github.com/example/tally/pull/412 · Open, checks passing"
+        );
+        assert_eq!(linking.help("https://github.com/example/tally/pull/9"), "https://github.com/example/tally/pull/9");
     }
 
     #[test]

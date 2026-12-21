@@ -56,6 +56,19 @@ func instanceOf(t *testing.T, ev api.Event) api.InstanceState {
 	return inst
 }
 
+func TestTheInstanceCarriesTheLinkOptions(t *testing.T) {
+	h := start(t, false)
+	h.f.Config.Config().Options.Links = &config.LinksOptions{
+		GitHubOwners: []string{"acme", "tally"}, LinearWorkspace: "https://linear.app/acme", LinearTeams: []string{"ENG"},
+	}
+
+	var inst api.InstanceState
+	_, err := h.client("gui").Call(t.Context(), "instance.get", nil, &inst)
+	require.NoError(t, err)
+
+	require.Equal(t, &api.Links{GitHubOwners: []string{"acme", "tally"}, LinearWorkspace: "https://linear.app/acme", LinearTeams: []string{"ENG"}}, inst.Links)
+}
+
 func TestTheInstanceModelCarriesNoProviderOptions(t *testing.T) {
 	h := start(t, false)
 	large := h.f.Config.Config().Models[config.SelectedModelTypeLarge]

@@ -180,3 +180,11 @@ func fromOptions(o api.ConfigOptions) *config.Options {
 		DisableProviderAutoUpdate: o.DisableProviderAutoUpdate, DisableDefaultProviders: o.DisableDefaultProviders,
 	}
 }
+
+// Links is options.links as the GUI reads it, or nil when unset.
+func Links(o *config.LinksOptions) *api.Links {
+	if o == nil {
+		return nil
+	}
+	return &api.Links{GitHubOwners: o.GitHubOwners, LinearWorkspace: o.LinearWorkspace, LinearTeams: o.LinearTeams}
+}

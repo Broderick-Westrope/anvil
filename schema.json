@@ -444,6 +444,39 @@
       },
       "type": "object"
     },
+    "LinksOptions": {
+      "properties": {
+        "github_owners": {
+          "items": {
+            "type": "string",
+            "examples": [
+              "acme"
+            ]
+          },
+          "type": "array",
+          "description": "GitHub owners for a bare repo#12, in order: one never seen in a GitHub link gets the first, one seen under several owners the first of those listed here"
+        },
+        "linear_workspace": {
+          "type": "string",
+          "description": "Linear workspace URL that the keys of linear_teams link into",
+          "examples": [
+            "https://linear.app/acme"
+          ]
+        },
+        "linear_teams": {
+          "items": {
+            "type": "string",
+            "examples": [
+              "ENG"
+            ]
+          },
+          "type": "array",
+          "description": "Linear team keys whose issue keys (ENG-123) link into linear_workspace. Teams seen in Linear issue links link without being listed"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "MCPConfig": {
       "properties": {
         "command": {
@@ -820,6 +853,10 @@
         "chief": {
           "$ref": "#/$defs/ChiefOptions",
           "description": "The chief of staff and its leads"
+        },
+        "links": {
+          "$ref": "#/$defs/LinksOptions",
+          "description": "How the GUI links compact references such as repo#12 and Linear issue keys"
         }
       },
       "additionalProperties": false,

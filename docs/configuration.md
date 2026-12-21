@@ -540,6 +540,9 @@ them in `options.expanded_tools` (globs work, such as `"mcp_*"`).
 | `options.project_directory` | `.anvil` at the git root | Where project state (logs, workspace config) lives |
 | `options.disable_default_providers` | `false` | Ignore the built-in provider list and use only the providers you configure |
 | `options.chief.close_prompt` | "You are being closed. Make sure everything worth keeping from this conversation is recorded in the topic files and committed, then report what you recorded." | The message `lead_close` resumes a lead with before marking it closed (`anvil --chief`; see the [CLI reference](./cli.md)). A blank value uses the default |
+| `options.links.github_owners` | none | GitHub owners for a bare `repo#12` in the GUI, in order. A repo seen under one owner in a GitHub link (a lead's PR, a URL in the chief's or a lead's text) links there; one seen under several links to the first of them listed here; one never seen links to the first owner listed. With none listed, such a reference stays text. `owner/repo#12` always links |
+| `options.links.linear_workspace` | none | Linear workspace URL, such as `https://linear.app/acme`, that the issue keys of `options.links.linear_teams` link into in the GUI |
+| `options.links.linear_teams` | none | Linear team keys, such as `ENG`, whose issue keys (`ENG-123`) link into `options.links.linear_workspace`. A team seen in a Linear issue link links to that link's workspace without being listed; other keys, and project keys like `P-ENG-12`, stay text |
 
 ## Secret Masking
 
