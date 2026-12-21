@@ -1,0 +1,310 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"charm.land/fantasy"
+	"github.com/Broderick-Westrope/anvil/internal/permission"
+	"github.com/stretchr/testify/require"
+)
+
+// notesRepo is a git repo under a notes root holding notes.md, committed.
+type notesRepo struct {
+	root string
+	repo string
+	note string
+}
+
+func newNotesRepo(t *testing.T) notesRepo {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	repo := filepath.Join(root, "topic")
+	require.NoError(t, os.Mkdir(repo, 0o755))
+	hooks := filepath.Join(root, "no-hooks")
+	require.NoError(t, os.Mkdir(hooks, 0o755))
+	gitIn(t, repo, "init", "-q")
+	gitIn(t, repo, "config", "user.name", "Test")
+	gitIn(t, repo, "config", "user.email", "test@example.com")
+	gitIn(t, repo, "config", "commit.gpgsign", "false")
+	gitIn(t, repo, "config", "core.hooksPath", hooks)
+	note := filepath.Join(repo, "notes.md")
+	require.NoError(t, os.WriteFile(note, []byte("# Notes\n\n- first\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "other.md"), []byte("other\n"), 0o644))
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-q", "-m", "start")
+	return notesRepo{root: root, repo: repo, note: note}
+}
+
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	require.NoError(t, err, string(out))
+	return strings.TrimSpace(string(out))
+}
+
+type recordingPermissions struct {
+	mockPermissionService
+	requests []permission.CreatePermissionRequest
+	deny     bool
+}
+
+func (p *recordingPermissions) Request(_ context.Context, req permission.CreatePermissionRequest) (permission.RequestResult, error) {
+	p.requests = append(p.requests, req)
+	return permission.RequestResult{Granted: !p.deny}, nil
+}
+
+func runNoteEdit(t *testing.T, perms permission.Service, roots []string, params NoteEditParams) fantasy.ToolResponse {
+	t.Helper()
+	tool := NewNoteEditTool(perms, func() []string { return roots })
+	input, err := json.Marshal(params)
+	require.NoError(t, err)
+	ctx := context.WithValue(t.Context(), SessionIDContextKey, "chief")
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "call", Name: NoteEditToolName, Input: string(input)})
+	require.NoError(t, err)
+	return resp
+}
+
+func TestNoteEditReplacesAndCommitsOnlyThatFile(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(r.repo, "other.md"), []byte("staged\n"), 0o644))
+	gitIn(t, r.repo, "add", "other.md")
+	perms := &recordingPermissions{}
+
+	resp := runNoteEdit(t, perms, []string{r.root}, NoteEditParams{
+		FilePath: r.note, OldString: "- first", NewString: "- first, decided", Message: "Record the decision",
+	})
+
+	require.False(t, resp.IsError, resp.Content)
+	head := gitIn(t, r.repo, "rev-parse", "--short", "HEAD")
+	require.Equal(t, "Recorded: "+r.note+" ("+head+": Record the decision)", resp.Content)
+	content, err := os.ReadFile(r.note)
+	require.NoError(t, err)
+	require.Equal(t, "# Notes\n\n- first, decided\n", string(content))
+	require.Equal(t, "notes.md", gitIn(t, r.repo, "show", "--name-only", "--format=", "HEAD"))
+	require.Equal(t, "Record the decision", gitIn(t, r.repo, "log", "-1", "--format=%s"))
+	require.Equal(t, "M  other.md", gitIn(t, r.repo, "status", "--porcelain"))
+	require.Len(t, perms.requests, 1)
+	require.Equal(t, NoteEditToolName, perms.requests[0].ToolName)
+	require.Equal(t, r.note, perms.requests[0].Input)
+	require.Contains(t, perms.requests[0].Diff, "+- first, decided")
+}
+
+func TestNoteEditAppendsOnItsOwnLine(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		start string
+		want  string
+	}{
+		"ends with a newline":    {start: "# Notes\n", want: "# Notes\n- added\n"},
+		"ends without a newline": {start: "# Notes", want: "# Notes\n- added\n"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newNotesRepo(t)
+			require.NoError(t, os.WriteFile(r.note, []byte(tc.start), 0o644))
+			gitIn(t, r.repo, "commit", "-q", "-am", "reset")
+
+			resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{
+				FilePath: r.note, NewString: "- added", Message: "Add a line",
+			})
+
+			require.False(t, resp.IsError, resp.Content)
+			content, err := os.ReadFile(r.note)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, string(content))
+			require.Empty(t, gitIn(t, r.repo, "status", "--porcelain"))
+		})
+	}
+}
+
+func TestNoteEditRefuses(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("x", noteEditMaxChars+1)
+	tests := map[string]struct {
+		setup   func(t *testing.T, r notesRepo) (roots []string, params NoteEditParams)
+		denied  bool
+		symlink bool
+		want    string
+	}{
+		"no notes roots": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				return nil, NoteEditParams{FilePath: r.note, NewString: "x", Message: "m"}
+			},
+			want: "no options.notes_roots",
+		},
+		"a relative path": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				return []string{r.root}, NoteEditParams{FilePath: "topic/notes.md", NewString: "x", Message: "m"}
+			},
+			want: "absolute",
+		},
+		"a file outside the roots": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				return []string{filepath.Join(r.root, "elsewhere")}, NoteEditParams{FilePath: r.note, NewString: "x", Message: "m"}
+			},
+			want: "outside options.notes_roots",
+		},
+		"a symlink in a root to a file outside it": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				outside, err := filepath.EvalSymlinks(t.TempDir())
+				require.NoError(t, err)
+				target := filepath.Join(outside, "secret.md")
+				require.NoError(t, os.WriteFile(target, []byte("x\n"), 0o644))
+				link := filepath.Join(r.repo, "link.md")
+				require.NoError(t, os.Symlink(target, link))
+				return []string{r.root}, NoteEditParams{FilePath: link, NewString: "x", Message: "m"}
+			},
+			symlink: true,
+			want:    "outside options.notes_roots",
+		},
+		"a file in .git": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				path := filepath.Join(r.repo, ".git", "notes.md")
+				require.NoError(t, os.WriteFile(path, []byte("x\n"), 0o644))
+				return []string{r.root}, NoteEditParams{FilePath: path, NewString: "x", Message: "m"}
+			},
+			want: ".git",
+		},
+		"a file that isn't Markdown": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				path := filepath.Join(r.repo, "config.json")
+				require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o644))
+				gitIn(t, r.repo, "add", "config.json")
+				gitIn(t, r.repo, "commit", "-q", "-m", "json")
+				return []string{r.root}, NoteEditParams{FilePath: path, NewString: "x", Message: "m"}
+			},
+			want: "Markdown",
+		},
+		"a file that doesn't exist": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				return []string{r.root}, NoteEditParams{FilePath: filepath.Join(r.repo, "new.md"), NewString: "x", Message: "m"}
+			},
+			want: "existing file",
+		},
+		"a file with uncommitted changes": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				require.NoError(t, os.WriteFile(r.note, []byte("# Notes\n\n- first\n- someone else's\n"), 0o644))
+				return []string{r.root}, NoteEditParams{FilePath: r.note, NewString: "x", Message: "m"}
+			},
+			want: "uncommitted changes",
+		},
+		"an untracked file": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				path := filepath.Join(r.repo, "draft.md")
+				require.NoError(t, os.WriteFile(path, []byte("x\n"), 0o644))
+				return []string{r.root}, NoteEditParams{FilePath: path, NewString: "x", Message: "m"}
+			},
+			want: "uncommitted changes",
+		},
+		"a file outside any git repo": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				path := filepath.Join(r.root, "loose.md")
+				require.NoError(t, os.WriteFile(path, []byte("x\n"), 0o644))
+				return []string{r.root}, NoteEditParams{FilePath: path, NewString: "x", Message: "m"}
+			},
+			want: "git repo",
+		},
+		"new text over the cap": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				return []string{r.root}, NoteEditParams{FilePath: r.note, NewString: long, Message: "m"}
+			},
+			want: "a lead",
+		},
+		"old text over the cap": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				return []string{r.root}, NoteEditParams{FilePath: r.note, OldString: long, NewString: "x", Message: "m"}
+			},
+			want: "a lead",
+		},
+		"old text not in the file": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				return []string{r.root}, NoteEditParams{FilePath: r.note, OldString: "- missing", NewString: "x", Message: "m"}
+			},
+			want: "not found",
+		},
+		"old text more than once": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				return []string{r.root}, NoteEditParams{FilePath: r.note, OldString: "s", NewString: "x", Message: "m"}
+			},
+			want: "more than once",
+		},
+		"no new text": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				return []string{r.root}, NoteEditParams{FilePath: r.note, Message: "m"}
+			},
+			want: "new_string",
+		},
+		"a message over one line": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				return []string{r.root}, NoteEditParams{FilePath: r.note, NewString: "x", Message: "one\ntwo"}
+			},
+			want: "one line",
+		},
+		"no message": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				return []string{r.root}, NoteEditParams{FilePath: r.note, NewString: "x"}
+			},
+			want: "one line",
+		},
+		"permission denied": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				return []string{r.root}, NoteEditParams{FilePath: r.note, NewString: "x", Message: "m"}
+			},
+			denied: true,
+			want:   "denied",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if tc.symlink && runtime.GOOS == "windows" {
+				t.Skip("symlinks need privileges on Windows")
+			}
+			r := newNotesRepo(t)
+			roots, params := tc.setup(t, r)
+			before := gitIn(t, r.repo, "rev-parse", "HEAD")
+			content, err := os.ReadFile(r.note)
+			require.NoError(t, err)
+
+			resp := runNoteEdit(t, &recordingPermissions{deny: tc.denied}, roots, params)
+
+			require.True(t, resp.IsError, resp.Content)
+			require.Contains(t, resp.Content, tc.want)
+			require.Equal(t, before, gitIn(t, r.repo, "rev-parse", "HEAD"))
+			after, err := os.ReadFile(r.note)
+			require.NoError(t, err)
+			require.Equal(t, string(content), string(after))
+		})
+	}
+}
+
+func TestNoteEditPutsTheFileBackWhenTheCommitFails(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the failing hook is a shell script")
+	}
+	r := newNotesRepo(t)
+	hook := filepath.Join(r.root, "no-hooks", "pre-commit")
+	require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\necho hook says no >&2\nexit 1\n"), 0o755))
+
+	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{
+		FilePath: r.note, NewString: "- added", Message: "Add a line",
+	})
+
+	require.True(t, resp.IsError, resp.Content)
+	require.Contains(t, resp.Content, "hook says no")
+	content, err := os.ReadFile(r.note)
+	require.NoError(t, err)
+	require.Equal(t, "# Notes\n\n- first\n", string(content))
+	require.Empty(t, gitIn(t, r.repo, "status", "--porcelain"))
+}
