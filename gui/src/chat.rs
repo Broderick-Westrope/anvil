@@ -585,6 +585,18 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_from_the_server_names_its_attachments() {
+        let message: Message = serde_json::from_value(json!({"id": "m1", "role": "user", "session_id": "c", "parts": [
+            {"type": "text", "data": {"text": "look"}},
+            {"type": "binary", "data": {"Path": "/Users/x/notes.md", "MIMEType": "text/plain; charset=utf-8", "Data": "IyBQbGFu"}},
+            {"type": "binary", "data": {"Path": "paste_1.png", "MIMEType": "image/png", "Data": "iVBORw0K"}}]}))
+        .unwrap();
+        let line = line(&message).unwrap();
+        assert_eq!(line.text(), "look");
+        assert_eq!(line.files, ["notes.md", "paste_1.png"]);
+    }
+
+    #[test]
     fn only_brodies_prompts_and_the_chiefs_replies_show() {
         let chat = sample();
         let shape: Vec<(bool, String)> = entries(&chat.lines, None)

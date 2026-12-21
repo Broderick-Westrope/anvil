@@ -16,10 +16,6 @@ use crate::live::Stream;
 use crate::model::{self, Group, GroupKind, Item, Kind, Target};
 use crate::transcript::{self, SessionNews};
 
-fn attachment_names(files: &[Attachment]) -> Vec<String> {
-    files.iter().map(|file| file.name.clone()).collect()
-}
-
 /// Seconds a leaf not yet seen may wait for its message before the branch is read
 /// again: the leaf usually moves just before its `message.created` arrives.
 const LEAF_SETTLE: f64 = 1.0;
@@ -223,7 +219,7 @@ impl State {
         let at = self.wall();
         self.read_all();
         let chat = self.chat.get_or_insert_with(|| Chat::new(&chief));
-        let local = chat.push_pending(&text, quote, attachment_names(&files), at);
+        let local = chat.push_pending(&text, quote, files.iter().map(|file| file.name.clone()).collect(), at);
         let call = Call { socket, method: "turn.submit".into(), params };
         self.actions.read(call, Read::Turn { local, prompt, files });
         self.composer = TextEdit::default();
@@ -245,9 +241,7 @@ impl State {
                 let mut said = format!("Not sent to the chief: {why}");
                 if restore {
                     self.composer = TextEdit::new(text);
-                    for file in files {
-                        self.tray.add(file);
-                    }
+                    self.tray.restore(files);
                 } else {
                     said.push_str(" (not put back: the composer holds a new draft)");
                 }
@@ -273,9 +267,8 @@ impl State {
         if let Some(image) = content.image()
             && (text.is_empty() || !rich || only_url)
         {
-            match attachments::pasted_image(image.png(), &self.tray.files(), self.tray.room()) {
-                Ok(file) => self.tray.add(file),
-                Err(why) => self.actions.say(why, tx.clock()),
+            if let Err(why) = self.tray.paste(image.png()) {
+                self.actions.say(why, tx.clock());
             }
             return true;
         }
@@ -303,6 +296,7 @@ impl State {
     /// Files dropped anywhere on the window from Finder, while the composer shows.
     pub fn drop_files(&mut self, paths: &[PathBuf], tx: &mut Tx) {
         if !self.composer_shown() {
+            self.actions.say("Open the chief (\\) to attach files", tx.clock());
             return;
         }
         self.attach_paths(paths, tx);
@@ -310,15 +304,14 @@ impl State {
     }
 
     fn composer_shown(&self) -> bool {
-        (self.selected.is_none() || self.chief_open) && !self.palette.open && !self.keys_open
+        self.chief_shown() && !self.overlay_open()
     }
 
     fn attach_paths(&mut self, paths: &[PathBuf], tx: &mut Tx) {
         let mut refused = Vec::new();
         for path in paths {
-            match attachments::from_file(path, self.tray.room()) {
-                Ok(file) => self.tray.add(file),
-                Err(why) => refused.push(why),
+            if let Err(why) = self.tray.attach(path) {
+                refused.push(why);
             }
         }
         if let Some(first) = refused.first() {
@@ -659,7 +652,8 @@ mod tests {
         press(&mut rt, Key::Enter, Mods::default());
         let sent = calls(&rt, "turn.submit");
         let png = rune::ClipboardImage::from_rgba(1, 1, &[255, 0, 0, 255]).unwrap();
-        let attachment = attachments::pasted_image(png.png(), &[], attachments::MAX_TOTAL).unwrap();
+        let attachment =
+            Attachment { path: "paste_1.png".into(), name: "paste_1.png".into(), mime: "image/png".into(), content: png.png().into() };
         assert_eq!(
             sent[0].params,
             json!({"session_id": "chief-topics", "prompt": "what is this",
@@ -672,15 +666,18 @@ mod tests {
         assert!(texts(&rt).iter().any(|t| t == "Attached paste_1.png"));
 
         let local = line.id.clone();
-        feed(&mut rt, vec![Update::Turned { local, prompt: "what is this".into(), files: vec![attachment], result: Err("busy".into()) }]);
+        feed(
+            &mut rt,
+            vec![Update::Turned { local, prompt: "what is this".into(), files: vec![attachment.clone()], result: Err("busy".into()) }],
+        );
         assert_eq!(rt.state.composer.text, "what is this");
-        assert_eq!(rt.state.tray.files().len(), 1, "a refused prompt gets its attachments back");
+        assert_eq!(rt.state.tray.items.len(), 1, "a refused prompt gets its attachments back");
 
         composing(&mut rt);
         typed(&mut rt, " again");
         press(&mut rt, Key::Enter, Mods::default());
         let local = rt.state.chat.as_ref().unwrap().lines.back().unwrap().id.clone();
-        let files = vec![attachments::pasted_image(png.png(), &[], attachments::MAX_TOTAL).unwrap()];
+        let files = vec![attachment.clone()];
         typed(&mut rt, "a new draft");
         feed(&mut rt, vec![Update::Turned { local, prompt: "what is this again".into(), files, result: Err("busy".into()) }]);
         assert_eq!(rt.state.composer.text, "a new draft");
@@ -775,15 +772,32 @@ mod tests {
         rt.paste_content(screenshot());
         rt.frame(1.0 / 60.0);
         assert!(rt.state.tray.items.is_empty(), "a sheet with the chief closed shows no composer");
-        rt.drop_files(vec![std::path::PathBuf::from("/etc/hosts")], Some((700.0, 400.0)));
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("notes.md");
+        std::fs::write(&notes, "# Notes").unwrap();
+        rt.drop_files(vec![notes], Some((700.0, 400.0)));
         rt.frame(1.0 / 60.0);
         assert!(rt.state.tray.items.is_empty(), "nor takes a drop");
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Open the chief (\\) to attach files"));
         typed(&mut rt, "\\");
         rt.state.composer.focused = false;
         rt.frame(1.0 / 60.0);
         rt.paste_content(screenshot());
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.tray.items.len(), 1, "the overlay's composer takes it");
+    }
+
+    #[test]
+    fn a_pasted_image_path_attaches_the_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let shot = dir.path().join("Screen Shot.png");
+        std::fs::write(&shot, crate::fixture::screenshot()).unwrap();
+        let mut rt = runtime(None);
+        composing(&mut rt);
+        rt.paste_content(ClipboardContent::new(shot.display().to_string().replace(' ', "\\ ")));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.tray.items.iter().map(|held| held.file.name.as_str()).collect::<Vec<_>>(), ["Screen Shot.png"]);
+        assert_eq!(rt.state.composer.text, "");
     }
 
     #[test]

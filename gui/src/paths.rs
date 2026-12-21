@@ -66,7 +66,7 @@ const NOT_PLAIN_TAGS: &[&str] = &[
 /// What it reads as some other type from the first byte: documents, images, audio, fonts and
 /// archives.
 #[rustfmt::skip]
-const NOT_PLAIN_MAGIC: &[&[u8]] = &[
+pub(crate) const NOT_PLAIN_MAGIC: &[&[u8]] = &[
     b"%PDF-", b"%!PS-Adobe-", b"GIF87a", b"GIF89a", b"\x89PNG\r\n\x1a\n", b"\xFF\xD8\xFF", b"BM", b"ID3", b"OggS\x00",
     b"MThd\x00\x00\x00\x06", b"wOFF", b"wOF2", b"OTTO", b"ttcf", b"\x00\x01\x00\x00", b"\x00\x00\x01\x00", b"PK\x03\x04",
     b"\x1f\x8b", b"Rar!", b"7z\xBC\xAF",

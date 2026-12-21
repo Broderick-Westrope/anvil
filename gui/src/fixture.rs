@@ -249,6 +249,25 @@ pub fn read_report() -> crate::api::Event {
     crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data: lead, ..Default::default() }
 }
 
+/// A small PNG, as Rune hands over a pasted screenshot.
+pub fn screenshot() -> Vec<u8> {
+    let mut pixels = Vec::new();
+    for y in 0..60u32 {
+        for x in 0..96u32 {
+            pixels.extend_from_slice(&[(x * 2) as u8, (y * 3) as u8, 160, 255]);
+        }
+    }
+    rune::ClipboardImage::from_rgba(96, 60, &pixels).expect("a test image").png().to_vec()
+}
+
+/// A text file to attach, under the temp folder's `anvil-fixture-attach`.
+pub fn attached_notes() -> std::path::PathBuf {
+    let path = std::env::temp_dir().join("anvil-fixture-attach").join("decay-plan.md");
+    std::fs::create_dir_all(path.parent().expect("fixture folder")).expect("fixture folder");
+    std::fs::write(&path, "# Decay plan\n").expect("fixture file");
+    path
+}
+
 /// A `message.list` result for `lead-gate`, in the wire shape: five tool calls, two of them task
 /// calls (an explorer that finished, a fixer still running).
 pub fn gate_messages() -> serde_json::Value {

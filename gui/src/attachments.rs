@@ -1,8 +1,8 @@
-//! Images and files going to the chief with a prompt, as the TUI sends them: each an
-//! `api.Attachment` on `turn.submit`'s `input`, content base64 as Go encodes `[]byte`. Text files
-//! go inline in the prompt and images as image parts (the server's doing); the TUI's limit of
-//! 5 MB a file holds here too.
+//! Images and files going to the chief with a prompt: each an `api.Attachment` on
+//! `turn.submit`'s `input`, content base64 as Go encodes `[]byte`. The server inlines text
+//! attachments in the prompt and sends images as image parts.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -11,13 +11,18 @@ use serde_json::{Value, json};
 
 /// The TUI's `common.MaxAttachmentSize`.
 pub const MAX_BYTES: usize = 5 * 1024 * 1024;
-/// A text file goes inline into the prompt, which is stored before the provider sees it and
-/// sent again every turn: one larger than the model's window would fail every later turn of the
-/// chief's session. The TUI attaches text only by `@` completion; here it's one drop away.
+/// Text attachments together. They are stored with the prompt before the provider sees it and
+/// sent again every turn, so text past the model's window would fail every later turn of the
+/// chief's session.
 pub const MAX_TEXT_BYTES: usize = 256 * 1024;
-/// All of a prompt's attachments together: base64 grows them by a third, and the server reads
-/// at most 32 MiB of a call.
-pub const MAX_TOTAL: usize = 20 * 1024 * 1024;
+/// All of a prompt's attachments together. The stored prompt reaches every attached client as
+/// one event, base64 a third larger, and a host-client TUI drops its stream on an event over
+/// 16 MiB (`apiclient.maxEvent`).
+pub const MAX_TOTAL: usize = 10 * 1024 * 1024;
+/// Chips beyond this would push the composer off the window.
+pub const MAX_ITEMS: usize = 10;
+/// A chip's thumbnail side, in points.
+pub const THUMB: f32 = 40.0;
 
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 const OTHER_IMAGES: [&str; 6] = ["heic", "heif", "tif", "tiff", "bmp", "avif"];
@@ -36,56 +41,124 @@ impl Attachment {
         self.mime.starts_with("image/")
     }
 
-    pub fn is_text(&self) -> bool {
-        self.mime.starts_with("text/")
-    }
-
     /// The attachment as `turn.submit` takes it.
     pub fn wire(&self) -> Value {
         json!({"file_path": self.path, "file_name": self.name, "mime_type": self.mime, "content": base64(&self.content)})
     }
 }
 
-/// An image on the clipboard, which Rune hands over as PNG, named after the pasted images
-/// already held, in the `room` they leave.
-pub fn pasted_image(png: &[u8], held: &[Attachment], room: usize) -> Result<Attachment, String> {
-    if png.len() > MAX_BYTES {
-        return Err("The image is over 5 MB: paste a smaller one, such as an area screenshot".into());
-    }
-    if png.len() > room {
-        return Err("Can't attach the image: attachments would pass 20 MB in all".into());
-    }
-    let next = held.iter().filter_map(|a| paste_index(&a.name)).max().unwrap_or(0) + 1;
-    let name = format!("paste_{next}.png");
-    Ok(Attachment { path: name.clone(), name, mime: "image/png".into(), content: png.into() })
+/// What the composer holds to send with the next prompt, each with an ID for its chip's key
+/// and, for an image, a thumbnail. It owns the limits: `paste` and `attach` refuse with the
+/// reason to show.
+#[derive(Default)]
+pub struct Tray {
+    pub items: Vec<Held>,
+    next: u64,
+    images: Option<ImageCache>,
 }
 
-/// A file from Finder or a pasted path: an image or a text file, under the size limits and
-/// in the `room` the held attachments leave. Sizes are checked before reading.
-pub fn from_file(path: &Path, room: usize) -> Result<Attachment, String> {
-    let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-    let meta = std::fs::metadata(path).map_err(|err| format!("Can't attach {name}: {err}"))?;
-    if meta.is_dir() {
-        return Err(format!("Can't attach {name}: it's a folder"));
+pub struct Held {
+    pub id: u64,
+    pub file: Attachment,
+    pub thumb: Option<Image>,
+}
+
+impl Tray {
+    /// Thumbnails decode off the UI thread and wake the window when ready.
+    pub fn set_waker(&mut self, waker: Waker) {
+        self.images = Some(ImageCache::new(waker));
     }
-    if meta.len() > MAX_BYTES as u64 {
-        return Err(format!("Can't attach {name}: it's over 5 MB"));
-    }
-    if meta.len() > room as u64 {
-        return Err(format!("Can't attach {name}: attachments would pass 20 MB in all"));
-    }
-    let content = std::fs::read(path).map_err(|err| format!("Can't attach {name}: {err}"))?;
-    let Some(mime) = sniff(&content) else {
-        let image = path.extension().is_some_and(|ext| OTHER_IMAGES.contains(&ext.to_string_lossy().to_lowercase().as_str()));
-        if image {
-            return Err(format!("Can't attach {name}: images attach as PNG, JPEG, GIF or WebP"));
+
+    /// An image on the clipboard, which Rune hands over as PNG, named after the pasted images
+    /// held.
+    pub fn paste(&mut self, png: &[u8]) -> Result<(), String> {
+        if png.len() > MAX_BYTES {
+            return Err("The image is over 5 MB: paste a smaller one, or copy its file in Finder".into());
         }
-        return Err(format!("Can't attach {name}: only images and text files attach"));
-    };
-    if mime.starts_with("text/") && content.len() > MAX_TEXT_BYTES {
-        return Err(format!("Can't attach {name}: text files attach up to 256 KB"));
+        self.has_room("the image", png.len(), 0)?;
+        let next = self.items.iter().filter_map(|held| paste_index(&held.file.name)).max().unwrap_or(0) + 1;
+        let name = format!("paste_{next}.png");
+        self.add(Attachment { path: name.clone(), name, mime: "image/png".into(), content: png.into() });
+        Ok(())
     }
-    Ok(Attachment { path: path.display().to_string(), name, mime: mime.into(), content: content.into() })
+
+    /// A file from Finder or a pasted path: an image or a UTF-8 text file within the limits,
+    /// sized before it's read.
+    pub fn attach(&mut self, path: &Path) -> Result<(), String> {
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let refuse = |why: &str| Err(format!("Can't attach {name}: {why}"));
+        let meta = match std::fs::metadata(path) {
+            Ok(meta) => meta,
+            Err(err) => return refuse(&err.to_string()),
+        };
+        if meta.is_dir() {
+            return refuse("it's a folder");
+        }
+        if !meta.is_file() {
+            return refuse("it isn't a regular file");
+        }
+        let size = usize::try_from(meta.len()).unwrap_or(usize::MAX);
+        if size > MAX_BYTES {
+            return refuse("it's over 5 MB");
+        }
+        self.has_room(&name, size, 0)?;
+        let mut content = Vec::with_capacity(size);
+        let read = std::fs::File::open(path).and_then(|file| file.take(MAX_BYTES as u64 + 1).read_to_end(&mut content));
+        if let Err(err) = read {
+            return refuse(&err.to_string());
+        }
+        if content.len() > MAX_BYTES {
+            return refuse("it's over 5 MB");
+        }
+        let Some(mime) = sniff(&content) else {
+            let image = path.extension().is_some_and(|ext| OTHER_IMAGES.contains(&ext.to_string_lossy().to_lowercase().as_str()));
+            return refuse(if image { "images attach as PNG, JPEG, GIF or WebP" } else { "only images and text files attach" });
+        };
+        let text = if mime.starts_with("text/") { content.len() } else { 0 };
+        self.has_room(&name, content.len(), text)?;
+        self.add(Attachment { path: path.display().to_string(), name, mime: mime.into(), content: content.into() });
+        Ok(())
+    }
+
+    /// Puts a refused send's attachments back, into an empty tray.
+    pub fn restore(&mut self, files: Vec<Attachment>) {
+        for file in files {
+            self.add(file);
+        }
+    }
+
+    pub fn remove(&mut self, id: u64) {
+        self.items.retain(|held| held.id != id);
+    }
+
+    pub fn take(&mut self) -> Vec<Attachment> {
+        self.items.drain(..).map(|held| held.file).collect()
+    }
+
+    fn has_room(&self, what: &str, bytes: usize, text: usize) -> Result<(), String> {
+        let held = |text_only: bool| -> usize {
+            self.items.iter().filter(|held| !text_only || held.file.mime.starts_with("text/")).map(|held| held.file.content.len()).sum()
+        };
+        if self.items.len() >= MAX_ITEMS {
+            return Err(format!("Can't attach {what}: a message takes {MAX_ITEMS} attachments at most"));
+        }
+        if held(false) + bytes > MAX_TOTAL {
+            return Err(format!("Can't attach {what}: attachments would pass 10 MB in all"));
+        }
+        if text > 0 && held(true) + text > MAX_TEXT_BYTES {
+            return Err(format!("Can't attach {what}: text attachments would pass 256 KB in all"));
+        }
+        Ok(())
+    }
+
+    fn add(&mut self, file: Attachment) {
+        let thumb = file.is_image().then(|| {
+            let images = self.images.get_or_insert_with(|| ImageCache::new(Arc::new(|| {})));
+            images.load_scaled(file.content.clone(), THUMB, 2.0)
+        });
+        self.next += 1;
+        self.items.push(Held { id: self.next, file, thumb });
+    }
 }
 
 /// Pasted text that is only paths to images that exist, one per line, as the TUI attaches
@@ -116,62 +189,14 @@ fn sniff(content: &[u8]) -> Option<&'static str> {
     if content.len() >= 12 && &content[..4] == b"RIFF" && &content[8..12] == b"WEBP" {
         return Some("image/webp");
     }
+    if crate::paths::NOT_PLAIN_MAGIC.iter().any(|magic| content.starts_with(magic)) {
+        return None;
+    }
     if !content.contains(&0) && std::str::from_utf8(content).is_ok() {
         return Some("text/plain; charset=utf-8");
     }
     None
 }
-
-/// What the composer holds to send with the next prompt, each with an ID for its chip's key
-/// and, for an image, a thumbnail.
-#[derive(Default)]
-pub struct Tray {
-    pub items: Vec<Held>,
-    next: u64,
-    images: Option<ImageCache>,
-}
-
-pub struct Held {
-    pub id: u64,
-    pub file: Attachment,
-    pub thumb: Option<Image>,
-}
-
-impl Tray {
-    /// Thumbnails decode off the UI thread and wake the window when ready.
-    pub fn set_waker(&mut self, waker: Waker) {
-        self.images = Some(ImageCache::new(waker));
-    }
-
-    pub fn files(&self) -> Vec<Attachment> {
-        self.items.iter().map(|held| held.file.clone()).collect()
-    }
-
-    pub fn add(&mut self, file: Attachment) {
-        let thumb = file.is_image().then(|| {
-            let images = self.images.get_or_insert_with(|| ImageCache::new(Arc::new(|| {})));
-            images.load_scaled(file.content.clone(), THUMB, 2.0)
-        });
-        self.next += 1;
-        self.items.push(Held { id: self.next, file, thumb });
-    }
-
-    /// How many bytes more can go before the attachments pass `MAX_TOTAL`.
-    pub fn room(&self) -> usize {
-        MAX_TOTAL.saturating_sub(self.items.iter().map(|held| held.file.content.len()).sum())
-    }
-
-    pub fn remove(&mut self, id: u64) {
-        self.items.retain(|held| held.id != id);
-    }
-
-    pub fn take(&mut self) -> Vec<Attachment> {
-        self.items.drain(..).map(|held| held.file).collect()
-    }
-}
-
-/// A chip's thumbnail side, in points.
-pub const THUMB: f32 = 40.0;
 
 fn paste_index(name: &str) -> Option<usize> {
     name.strip_prefix("paste_")?.strip_suffix(".png")?.parse().ok()
@@ -199,31 +224,41 @@ mod tests {
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 
+    fn names(tray: &Tray) -> Vec<&str> {
+        tray.items.iter().map(|held| held.file.name.as_str()).collect()
+    }
+
+    fn text_file(dir: &Path, name: &str, bytes: usize) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, vec![b'a'; bytes]).unwrap();
+        path
+    }
+
     #[test]
-    fn base64_matches_go_encoding_of_bytes() {
-        assert_eq!(base64(b""), "");
-        assert_eq!(base64(b"f"), "Zg==");
-        assert_eq!(base64(b"fo"), "Zm8=");
-        assert_eq!(base64(b"foo"), "Zm9v");
-        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
-        assert_eq!(base64(&[0xff, 0xfe, 0xfd]), "//79");
+    fn the_wire_form_is_go_s_attachment_with_base64_content() {
+        let encoded = |bytes: &[u8]| {
+            let file = Attachment { path: "p".into(), name: "n".into(), mime: "text/plain".into(), content: bytes.into() };
+            file.wire()["content"].as_str().unwrap().to_string()
+        };
+        let file = Attachment { path: "/a/b.md".into(), name: "b.md".into(), mime: "text/plain".into(), content: b"foo".as_slice().into() };
+        assert_eq!(file.wire(), json!({"file_path": "/a/b.md", "file_name": "b.md", "mime_type": "text/plain", "content": "Zm9v"}));
+        assert_eq!(
+            [encoded(b""), encoded(b"f"), encoded(b"fo"), encoded(b"foobar"), encoded(&[0xff, 0xfe, 0xfd])],
+            ["", "Zg==", "Zm8=", "Zm9vYmFy", "//79"]
+        );
     }
 
     #[test]
     fn pasted_images_are_numbered_after_the_held_ones() {
-        let first = pasted_image(PNG, &[], MAX_TOTAL).unwrap();
-        assert_eq!((first.name.as_str(), first.path.as_str(), first.mime.as_str()), ("paste_1.png", "paste_1.png", "image/png"));
-        let second = pasted_image(PNG, std::slice::from_ref(&first), MAX_TOTAL).unwrap();
-        assert_eq!(second.name, "paste_2.png");
-        let after_removal = pasted_image(PNG, &[second], MAX_TOTAL).unwrap();
-        assert_eq!(after_removal.name, "paste_3.png");
-    }
-
-    #[test]
-    fn an_image_over_five_megabytes_is_refused() {
-        let big = vec![0u8; MAX_BYTES + 1];
-        assert!(pasted_image(&big, &[], MAX_TOTAL).unwrap_err().contains("over 5 MB"));
-        assert!(pasted_image(PNG, &[], 4).unwrap_err().contains("20 MB in all"));
+        let mut tray = Tray::default();
+        tray.paste(PNG).unwrap();
+        tray.paste(PNG).unwrap();
+        assert_eq!(names(&tray), ["paste_1.png", "paste_2.png"]);
+        assert_eq!((tray.items[0].file.path.as_str(), tray.items[0].file.mime.as_str()), ("paste_1.png", "image/png"));
+        tray.remove(tray.items[0].id);
+        tray.paste(PNG).unwrap();
+        assert_eq!(names(&tray), ["paste_2.png", "paste_3.png"]);
+        assert!(tray.paste(&vec![0u8; MAX_BYTES + 1]).unwrap_err().contains("over 5 MB"));
     }
 
     #[test]
@@ -231,31 +266,57 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let shot = dir.path().join("shot.png");
         std::fs::write(&shot, PNG).unwrap();
-        let notes = dir.path().join("notes.md");
-        std::fs::write(&notes, "# Notes\n").unwrap();
+        let notes = text_file(dir.path(), "notes.md", 8);
         let binary = dir.path().join("app.bin");
         std::fs::write(&binary, [0u8, 1, 2, 3]).unwrap();
-        let big = dir.path().join("big.txt");
-        std::fs::write(&big, vec![b'a'; MAX_BYTES + 1]).unwrap();
         let pdf = dir.path().join("spec.pdf");
-        std::fs::write(&pdf, b"%PDF-1.7\n\xe2\xe3").unwrap();
-        let log = dir.path().join("run.log");
-        std::fs::write(&log, vec![b'a'; MAX_TEXT_BYTES + 1]).unwrap();
+        std::fs::write(&pdf, b"%PDF-1.4\n1 0 obj << >> endobj\n").unwrap();
         let heic = dir.path().join("photo.HEIC");
         std::fs::write(&heic, [0u8, 0, 0, 24, b'f', b't', b'y', b'p']).unwrap();
 
-        let image = from_file(&shot, MAX_TOTAL).unwrap();
-        assert_eq!((image.name.as_str(), image.mime.as_str()), ("shot.png", "image/png"));
-        assert_eq!(image.path, shot.display().to_string());
-        assert!(from_file(&notes, MAX_TOTAL).unwrap().is_text());
-        assert!(from_file(&binary, MAX_TOTAL).unwrap_err().contains("only images and text files"));
-        assert!(from_file(&big, MAX_TOTAL).unwrap_err().contains("over 5 MB"));
-        assert!(from_file(&pdf, MAX_TOTAL).unwrap_err().contains("only images and text files"));
-        assert!(from_file(&log, MAX_TOTAL).unwrap_err().contains("up to 256 KB"));
-        assert!(from_file(&heic, MAX_TOTAL).unwrap_err().contains("PNG, JPEG, GIF or WebP"));
-        assert!(from_file(&shot, 4).unwrap_err().contains("20 MB in all"), "refused before reading");
-        assert!(from_file(dir.path(), MAX_TOTAL).unwrap_err().contains("folder"));
-        assert!(from_file(&dir.path().join("gone.png"), MAX_TOTAL).unwrap_err().starts_with("Can't attach gone.png"));
+        let mut tray = Tray::default();
+        tray.attach(&shot).unwrap();
+        tray.attach(&notes).unwrap();
+        assert_eq!(names(&tray), ["shot.png", "notes.md"]);
+        assert_eq!(tray.items[0].file.path, shot.display().to_string());
+        assert_eq!(tray.items[1].file.mime, "text/plain; charset=utf-8");
+        assert!(tray.attach(&binary).unwrap_err().contains("only images and text files"));
+        assert!(tray.attach(&pdf).unwrap_err().contains("only images and text files"), "an ASCII PDF isn't text");
+        assert!(tray.attach(&heic).unwrap_err().contains("PNG, JPEG, GIF or WebP"));
+        assert!(tray.attach(&text_file(dir.path(), "big.txt", MAX_BYTES + 1)).unwrap_err().contains("over 5 MB"));
+        assert!(tray.attach(dir.path()).unwrap_err().contains("folder"));
+        assert!(tray.attach(&dir.path().join("gone.png")).unwrap_err().starts_with("Can't attach gone.png"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_named_pipe_is_refused_without_reading_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("pipe");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        assert!(Tray::default().attach(&fifo).unwrap_err().contains("isn't a regular file"));
+    }
+
+    #[test]
+    fn the_tray_holds_the_totals_and_frees_room_when_a_chip_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut tray = Tray::default();
+        tray.attach(&text_file(dir.path(), "a.log", MAX_TEXT_BYTES - 10)).unwrap();
+        assert!(tray.attach(&text_file(dir.path(), "b.log", 20)).unwrap_err().contains("256 KB in all"));
+        tray.remove(tray.items[0].id);
+
+        let mut png = PNG.to_vec();
+        png.resize(MAX_BYTES, 0);
+        tray.paste(&png).unwrap();
+        tray.paste(&png).unwrap();
+        assert!(tray.paste(PNG).unwrap_err().contains("10 MB in all"));
+        assert!(tray.attach(&text_file(dir.path(), "c.md", 1)).unwrap_err().contains("10 MB in all"), "refused before reading");
+        tray.remove(tray.items[1].id);
+        tray.paste(PNG).unwrap();
+        for _ in 2..MAX_ITEMS {
+            tray.paste(PNG).unwrap();
+        }
+        assert!(tray.paste(PNG).unwrap_err().contains("10 attachments at most"));
     }
 
     #[test]
@@ -263,8 +324,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let spaced = dir.path().join("Screen Shot.png");
         std::fs::write(&spaced, PNG).unwrap();
-        let notes = dir.path().join("notes.md");
-        std::fs::write(&notes, "x").unwrap();
+        let notes = text_file(dir.path(), "notes.md", 1);
         let escaped = spaced.display().to_string().replace(' ', "\\ ");
 
         assert_eq!(image_paths(&format!("{escaped}\n")), vec![spaced.clone()]);

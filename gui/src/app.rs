@@ -602,21 +602,8 @@ pub fn spec() -> AppSpec<State> {
             ("home", |s| scene(s, None)),
             ("home-attachments", |s| {
                 scene(s, None);
-                let mut pixels = Vec::new();
-                for y in 0..60u32 {
-                    for x in 0..96u32 {
-                        pixels.extend_from_slice(&[(x * 2) as u8, (y * 3) as u8, 160, 255]);
-                    }
-                }
-                let png = rune::ClipboardImage::from_rgba(96, 60, &pixels).expect("a test image");
-                let shot = crate::attachments::pasted_image(png.png(), &[], crate::attachments::MAX_TOTAL).expect("under the limit");
-                s.tray.add(shot);
-                s.tray.add(crate::attachments::Attachment {
-                    path: "/Users/brodie/notes/decay-plan.md".into(),
-                    name: "decay-plan.md".into(),
-                    mime: "text/plain; charset=utf-8".into(),
-                    content: b"# Plan".as_slice().into(),
-                });
+                s.tray.paste(&fixture::screenshot()).expect("under the limit");
+                s.tray.attach(&fixture::attached_notes()).expect("a text file");
                 s.composer = TextEdit::new("Is this the error the decay job hit?");
                 s.composer.focused = true;
             }),
