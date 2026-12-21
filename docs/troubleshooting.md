@@ -92,8 +92,8 @@ Anything you did on the newer build is lost, but nothing else is.
 When a file holds a credential, the model sees it as a placeholder like
 `[SECRET:stripe_key:3f9a01c2d4e5f6]` (see
 [Secret Masking](./configuration.md#secret-masking)). Writing that text
-back would replace the real value, so `write`, `edit`, `multiedit` and
-`bash` refuse input that holds one. Ask the agent to edit around the line,
+back would replace the real value, so `write`, `edit`, `multiedit`,
+`note_edit` and `bash` refuse input that holds one. Ask the agent to edit around the line,
 to read the value from the environment, or make that change yourself.
 
 The same goes for a key you paste into a prompt and ask the agent to use in

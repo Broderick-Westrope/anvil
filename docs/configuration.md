@@ -562,7 +562,7 @@ OpenAI, Anthropic and others) or assigned to a secret-looking name.
 Identifiers such as `cus_` and publishable `pk_` keys are left alone.
 
 The agent can't write a placeholder into a file or a command: `write`,
-`edit`, `multiedit` and `bash` refuse it and suggest an environment
+`edit`, `multiedit`, `note_edit` and `bash` refuse it and suggest an environment
 reference instead. To put a real key in a file, do it yourself.
 
 ```json
