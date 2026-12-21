@@ -410,13 +410,9 @@ impl State {
         let target = match &self.selected {
             Some(target) if !self.chief_open => target,
             _ => {
-                return self
-                    .home
-                    .lines()
-                    .into_iter()
-                    .filter(|l| l.unseen && self.home.visible.contains(&l.session_id))
-                    .map(|l| (l.session_id.clone(), activity_at(l)))
-                    .collect();
+                let shown = self.home.lines().into_iter().filter(|l| self.home.visible.contains(&l.session_id));
+                let settled = self.home.leads.iter().filter(|l| self.home.settled.get(&l.session_id) == Some(&activity_at(l)));
+                return shown.chain(settled).filter(|l| l.unseen).map(|l| (l.session_id.clone(), activity_at(l))).collect();
             }
         };
         self.lead_of(target).filter(|l| l.unseen).map(|l| vec![(l.session_id.clone(), activity_at(l))]).unwrap_or_default()
@@ -474,11 +470,11 @@ impl State {
     /// something newer, and is marked viewed if it wasn't. Opening it, or Mark seen, does this.
     pub fn settle(&mut self, id: &str) {
         let Some((id, at, unseen)) = self.home.lead(id).map(|l| (l.session_id.clone(), activity_at(l), l.unseen)) else { return };
-        self.home.look.remove(&id);
         self.home.settled.insert(id.clone(), at);
         if unseen && self.seen.sent((id.clone(), at)) {
-            self.send_or_retry((id, at));
+            self.send_or_retry((id.clone(), at));
         }
+        self.home.look.remove(&id);
     }
 
     /// Mark all seen: settles every line home lists now.
@@ -1374,6 +1370,19 @@ mod headless {
         assert_eq!(marks(&rt).len(), 2, "nothing marked twice");
         feed(&mut rt, vec![Update::Home(Ok(viewed_copies()))]);
         assert!(rt.state.home.lines().is_empty(), "the server's seen copies stay settled");
+    }
+
+    #[test]
+    fn a_settles_failed_mark_is_tried_again_though_the_line_is_gone() {
+        let mut rt = runtime(None);
+        click(&mut rt, "home-lead-muninn/settle");
+        assert_eq!(marks(&rt), ["lead-muninn"]);
+        rt.state
+            .viewed_arrived(("lead-muninn".into(), activity_at(rt.state.home.lead("lead-muninn").unwrap())), Some("unavailable".into()));
+        step(&mut rt, RETRY + 1.0);
+        step(&mut rt, SEEN + 0.1);
+        assert_eq!(marks(&rt).iter().filter(|m| *m == "lead-muninn").count(), 2, "sent again after the retry wait");
+        assert!(rt.find("home-lead-muninn").is_none(), "still off the list");
     }
 
     #[test]
