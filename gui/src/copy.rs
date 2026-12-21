@@ -1,5 +1,3 @@
-//! Copying from the window: rendered Markdown is selectable text, and IDs and links copy their
-//! exact value from a right-click menu.
 
 use rune::{El, PointerPress, PopupItem, PopupMenu, Tx};
 
@@ -7,10 +5,8 @@ use crate::app::State;
 use crate::links::{COPY, LEAD, Linking};
 use crate::paths::path_of;
 
-/// The longest value a "Copied …" toast shows whole.
 const SHOWN: usize = 60;
 
-/// One value a menu can copy: its item reads "Copy {what}".
 #[derive(Clone, Debug, PartialEq)]
 pub struct Copy {
     pub what: &'static str,
@@ -23,7 +19,6 @@ impl Copy {
     }
 }
 
-/// What a link in Markdown copies: a web link's URL, a lead's `@handle`, a file's path.
 pub fn of_link(url: &str, linking: &Linking) -> Copy {
     if let Some(id) = url.strip_prefix(COPY) {
         return Copy::new("ticket key", id);
@@ -38,13 +33,11 @@ pub fn of_link(url: &str, linking: &Linking) -> Copy {
     }
 }
 
-/// A lead's handle as the chief writes it.
 pub fn handle(handle: &str) -> String {
     format!("@{}", handle.trim_start_matches('@'))
 }
 
 impl State {
-    /// Puts `value` on the clipboard and says so. ⌘C and Rune's own Copy menu copy without a toast.
     pub fn copy(&mut self, value: &str, tx: &mut Tx) {
         tx.copy(value.to_string());
         let shown = match value.lines().count() {
@@ -56,8 +49,6 @@ impl State {
     }
 }
 
-/// Opens the copy menu at `at`: "Open" first when `open` is a link to follow, then one item per
-/// value.
 pub fn menu(copies: Vec<Copy>, open: Option<String>, at: PointerPress, tx: &mut Tx) {
     tx.popup_menu(items(&copies, open.is_some()), at, move |s: &mut State, picked, tx| match picked {
         Some("open") => {
@@ -85,7 +76,6 @@ fn items(copies: &[Copy], open: bool) -> PopupMenu {
     menu
 }
 
-/// `el` with a right-click menu copying `copies`.
 pub fn on_right_click(el: El, copies: Vec<Copy>) -> El {
     if copies.is_empty() {
         return el;
@@ -202,7 +192,6 @@ mod headless {
         assert_eq!(copied.as_deref(), Some("First bold paragraph.\n\nSecond paragraph with code."));
     }
 
-    /// Right-clicks the element keyed `key`, then picks `id` from the menu it opened.
     pub(crate) fn right_click(rt: &mut rune::Runtime<State>, key: &str, id: &str) {
         let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element {key}"));
         rt.pointer_move(x, y);

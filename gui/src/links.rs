@@ -15,7 +15,6 @@ use crate::model::Target;
 use crate::paths::{FILE, Opening, existing, file_name, how_to_open, path_of};
 
 pub const LEAD: &str = "lead:";
-/// A ticket key in a lead's text: its right-click menu copies it; a click does nothing.
 pub const COPY: &str = "copy:";
 
 /// What links resolve against: known handles, and the home folder `~/` paths expand to.
@@ -71,12 +70,8 @@ pub fn code(code: &str, handles: &Linking) -> Option<String> {
     handles.target(code.trim().trim_start_matches('@'))
 }
 
-/// Standards that are written like ticket keys (`SHA-256`, `ISO-8601`), never linked.
 const NOT_TICKETS: &[&str] = &["SHA", "ISO", "RFC", "AES", "RSA", "IEEE", "ECMA", "PEP", "COVID", "FY", "CVE"];
 
-/// Whether `word` is a ticket key (`EN-14654`): 2 to 10 capitals, a hyphen, then two or more
-/// digits. A commit hash isn't linked, since a double-click
-/// already selects one whole.
 pub fn is_ticket(word: &str) -> bool {
     let Some((key, number)) = word.split_once('-') else { return false };
     (2..=10).contains(&key.len())
@@ -86,8 +81,6 @@ pub fn is_ticket(word: &str) -> bool {
         && number.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Ticket keys in a plain text run, linked to copy themselves. Words inside a path or URL (a
-/// token with a `/`) or overlapping a `taken` range (another link) are left to those.
 pub fn ids(run: &str, taken: &[std::ops::Range<usize>]) -> Vec<TextLink> {
     let mut out = Vec::new();
     let word_char = |c: char| c.is_ascii_alphanumeric() || c == '-';
@@ -116,7 +109,6 @@ pub fn ids(run: &str, taken: &[std::ops::Range<usize>]) -> Vec<TextLink> {
     out
 }
 
-/// Inline code that is a ticket key, linked to copy itself.
 pub fn code_id(code: &str) -> Option<String> {
     let code = code.trim();
     is_ticket(code).then(|| format!("{COPY}{code}"))

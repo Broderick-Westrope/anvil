@@ -212,8 +212,6 @@ fn review_help(s: &State, target: &Target) -> Option<String> {
     Some(change.pr.as_ref().map_or_else(|| word.to_string(), |pr| format!("{word} #{}", pr.number)))
 }
 
-/// What a queue row's right-click menu copies: the lead's handle, then a question's ID, a
-/// permission's command or a single change's PR link.
 pub(crate) fn row_copies(s: &State, item: &Item) -> Vec<Copy> {
     let mut copies = Vec::new();
     if !item.handle.is_empty() {

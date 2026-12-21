@@ -227,8 +227,6 @@ struct CopyLook {
     fill: rune::Color,
 }
 
-/// A code or diff block with a Copy button in its top-right corner, once the block has all
-/// arrived. The button is filled so long first lines don't show through it.
 fn copy_frame(card: El, key: String, source: &str, open: bool, look: CopyLook) -> El {
     let frame = col().key(format!("{key}/frame")).w_full().hover_group().child(card);
     if open {
