@@ -4,7 +4,7 @@
 use rune::{El, PointerPress, PopupItem, PopupMenu, Tx};
 
 use crate::app::State;
-use crate::links::{COPY, LEAD, Linking, id_kind};
+use crate::links::{COPY, LEAD, Linking};
 use crate::paths::path_of;
 
 /// The longest value a "Copied …" toast shows whole.
@@ -26,7 +26,7 @@ impl Copy {
 /// What a link in Markdown copies: a web link's URL, a lead's `@handle`, a file's path.
 pub fn of_link(url: &str, linking: &Linking) -> Copy {
     if let Some(id) = url.strip_prefix(COPY) {
-        return Copy::new(id_kind(id).unwrap_or("ID"), id);
+        return Copy::new("ticket key", id);
     }
     if let Some(id) = url.strip_prefix(LEAD) {
         let handle = linking.by_handle.iter().find(|(_, lead)| *lead == id).map(|(handle, _)| handle.as_str());
@@ -287,9 +287,9 @@ mod headless {
     }
 
     #[test]
-    fn ticket_keys_and_hashes_in_prose_copy_on_a_click_or_from_their_menu() {
+    fn ticket_keys_in_prose_copy_on_a_click_or_from_their_menu() {
         let (mut rt, board) = runtime();
-        say(&mut rt, "c4", "Filed EN-14654 for it; the fix is `4be1c0d`.");
+        say(&mut rt, "c4", "Filed EN-14654 for it; the next is `EN-14655`.");
         let (x, y) = rt.find("copy:EN-14654").expect("the ticket key links");
         rt.pointer_move(x, y);
         rt.frame(1.0 / 60.0);
@@ -298,8 +298,8 @@ mod headless {
         rt.frame(1.0 / 60.0);
         assert_eq!(copied(&board).as_deref(), Some("EN-14654"));
         assert!(rt.take_url_requests().is_empty());
-        right_click(&mut rt, "copy:4be1c0d", "0");
-        assert_eq!(copied(&board).as_deref(), Some("4be1c0d"));
+        right_click(&mut rt, "copy:EN-14655", "0");
+        assert_eq!(copied(&board).as_deref(), Some("EN-14655"));
     }
 
     #[test]
