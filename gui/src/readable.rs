@@ -346,8 +346,18 @@ fn sentences(text: &str) -> Vec<&str> {
     out
 }
 
+fn closes_abbreviation(before: &str) -> bool {
+    let lower = before.to_lowercase();
+    ["e.g", "i.e", "etc", "vs"]
+        .iter()
+        .any(|short| lower.strip_suffix(short).is_some_and(|rest| !rest.ends_with(|c: char| c.is_alphanumeric() || c == '.')))
+}
+
 fn first_sentence(text: &str) -> &str {
-    let end = text.char_indices().find(|&(at, c)| matches!(c, '.' | '!' | '?') && text[at + 1..].starts_with(' ')).map(|(at, _)| at + 1);
+    let end = text
+        .char_indices()
+        .find(|&(at, c)| matches!(c, '.' | '!' | '?') && text[at + 1..].starts_with(' ') && !(c == '.' && closes_abbreviation(&text[..at])))
+        .map(|(at, _)| at + 1);
     &text[..end.unwrap_or(text.len())]
 }
 
@@ -601,6 +611,11 @@ mod tests {
         assert_eq!(said("Ate them all!\n\nDeleted 40 comments in three files.").as_deref(), Some("Deleted 40 comments in three files."));
         assert_eq!(said("Tests failed. No changes were made.").as_deref(), Some("Tests failed."));
         assert_eq!(said("Done.\n\nWrote it.").as_deref(), Some("Wrote it."));
+        assert_eq!(
+            said("Kept the cache, e.g. for reads, i.e. the hot path, logs etc. and tests vs. mocks. Then stopped.").as_deref(),
+            Some("Kept the cache, e.g. for reads, i.e. the hot path, logs etc. and tests vs. mocks.")
+        );
+        assert_eq!(said("Asked the devs. They agreed.").as_deref(), Some("Asked the devs."), "a word that only ends in vs still ends one");
         assert_eq!(said("Yes!").as_deref(), Some("Yes!"), "with nothing better the first sentence stands");
     }
 
