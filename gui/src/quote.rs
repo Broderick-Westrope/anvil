@@ -53,17 +53,21 @@ impl State {
     }
 
     /// Quote: the offered selection goes into the composer, which takes focus (sliding the chief
-    /// in over a sheet), and the selection clears. Nothing happens while an overlay covers it.
+    /// in over a sheet), and the selection clears. Nothing happens while an overlay covers it, and
+    /// a sheet's quote is refused once its row has gone, since unheaded it wouldn't say whose.
     pub fn quote_selection(&mut self, tx: &mut Tx) {
         if self.overlay_open() {
             return;
         }
         let Some(offer) = self.quote_offer.take() else { return };
         let quote = match &offer.source {
-            Source::Sheet(target) => match self.quote_heading(target) {
-                Some(heading) => format!("{heading}\n\n{}", offer.text),
-                None => offer.text,
-            },
+            Source::Sheet(target) => {
+                let Some(heading) = self.quote_heading(target) else {
+                    self.actions.say("Quote needs the lead this sheet was about, which has gone", tx.clock());
+                    return;
+                };
+                format!("{heading}\n\n{}", offer.text)
+            }
             Source::Reply(_) => offer.text,
         };
         self.set_chief_open(true);
@@ -671,6 +675,36 @@ mod tests {
             let chat = rt.state.chat.as_ref().expect("the chat");
             assert!(chat.lines.iter().all(|line| !line.pending), "the stored prompt replaced the pending one");
             assert_eq!(chat.lines.iter().filter(|line| line.text().contains("Which nit?")).count(), 1);
+        }
+
+        #[test]
+        fn after_quote_typing_goes_to_the_composer_not_the_dock() {
+            let mut rt = runtime(None);
+            rt.update(|s: &mut State, _: &mut rune::Tx| {
+                s.select(Some(Target::Question(41)));
+                s.dock.answer.focused = true;
+            });
+            settle(&mut rt);
+            select(&mut rt, "focus-scroll-question-41/", "Cap retries", "Cap retries");
+            press_quote(&mut rt);
+            settle(&mut rt);
+            rt.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+            tick(&mut rt);
+            assert!(rt.state.composer.text.ends_with('x'), "{:?}", rt.state.composer.text);
+            assert!(!rt.state.dock.answer.text.contains('x'), "{:?}", rt.state.dock.answer.text);
+        }
+
+        #[test]
+        fn a_sheet_quote_without_its_lead_is_refused_rather_than_sent_unheaded() {
+            let mut rt = runtime(Some(Target::Lead("lead-lint".into())));
+            settle(&mut rt);
+            select(&mut rt, "focus-scroll-lead-lead-lint/", "Reviewer flagged", "Reviewer flagged");
+            rt.update(|s: &mut State, tx: &mut rune::Tx| {
+                s.quote_offer.as_mut().expect("an offer").source = super::super::Source::Sheet(Target::Lead("gone".into()));
+                s.quote_selection(tx);
+            });
+            assert_eq!(rt.state.composer.text, "");
+            assert!(rt.state.actions.notice().is_some_and(|t| t.text().contains("Quote")), "it says why");
         }
 
         #[test]
