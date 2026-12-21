@@ -716,3 +716,27 @@ func TestNoteEditCapsAFailingHooksOutput(t *testing.T) {
 	require.True(t, resp.IsError, resp.Content)
 	require.Less(t, len(resp.Content), noteEditMaxStderr+1000)
 }
+
+func TestNoteEditSaysWhenAHookRemovesTheEmptiedNote(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	withHook(t, r, "post-commit", "git rm -q notes.md && git -c core.hooksPath=/dev/null commit -q --amend -m gone")
+
+	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{
+		FilePath: r.note, OldString: "# Notes\n\n- first\n", Message: "Empty it",
+	})
+
+	require.True(t, resp.IsError, resp.Content)
+	require.Contains(t, resp.Content, "HEAD no longer holds the edit")
+}
+
+func TestNoteEditKeepsHookOutputUpToTheCap(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	withHook(t, r, "pre-commit", "head -c 2000 /dev/zero | tr '\\0' x >&2; exit 1")
+
+	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{FilePath: r.note, NewString: "- added", Message: "Add a line"})
+
+	require.True(t, resp.IsError, resp.Content)
+	require.Contains(t, resp.Content, ": "+strings.Repeat("x", noteEditMaxStderr))
+}
