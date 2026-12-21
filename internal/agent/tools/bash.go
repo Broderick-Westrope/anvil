@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
-	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -444,16 +443,17 @@ type bashLaunch struct {
 	// than making it a job, so the call never publishes one or waits out a
 	// restart.
 	stopAfter time.Duration
-	// capOutput, when set, caps a finished command's whole output in place
-	// of the per-stream cap.
+	// capOutput, when set, caps a finished command's whole output after
+	// the per-stream cap.
 	capOutput func(output, spillDir string) string
 }
 
 func (l bashLaunch) format(stdout, stderr string, execErr error, spillDir string) string {
+	output := formatOutput(stdout, stderr, execErr, spillDir)
 	if l.capOutput == nil {
-		return formatOutput(stdout, stderr, execErr, spillDir, MaxOutputLength)
+		return output
 	}
-	return l.capOutput(formatOutput(stdout, stderr, execErr, spillDir, math.MaxInt), spillDir)
+	return l.capOutput(output, spillDir)
 }
 
 func (l bashLaunch) waitToHandOver(ctx context.Context, mgr *shell.BackgroundShellManager, bgShell *shell.BackgroundShell) error {
@@ -539,12 +539,12 @@ func otherRunningJobsNote(bgManager *shell.BackgroundShellManager, sessionID, jo
 }
 
 // formatOutput formats the output of a completed command with error handling.
-func formatOutput(stdout, stderr string, execErr error, spillDir string, limit int) string {
+func formatOutput(stdout, stderr string, execErr error, spillDir string) string {
 	interrupted := shell.IsInterrupt(execErr)
 	exitCode := shell.ExitCode(execErr)
 
-	stdout = truncateOutput(stdout, spillDir, limit)
-	stderr = truncateOutput(stderr, spillDir, limit)
+	stdout = TruncateOutput(stdout, spillDir)
+	stderr = TruncateOutput(stderr, spillDir)
 
 	errorMessage := stderr
 	if errorMessage == "" && execErr != nil {
@@ -581,15 +581,11 @@ func formatOutput(stdout, stderr string, execErr error, spillDir string, limit i
 // [shell.SpillOutput]) and the truncation marker names it, so the agent can
 // read back the omitted middle rather than losing it for good.
 func TruncateOutput(content, spillDir string) string {
-	return truncateOutput(content, spillDir, MaxOutputLength)
-}
-
-func truncateOutput(content, spillDir string, limit int) string {
-	if ansi.StringWidth(content) <= limit {
+	if ansi.StringWidth(content) <= MaxOutputLength {
 		return content
 	}
 
-	halfLength := limit / 2
+	halfLength := MaxOutputLength / 2
 	start := ansi.Truncate(content, halfLength, "")
 	end := ansi.TruncateLeft(content, ansi.StringWidth(content)-halfLength, "")
 
