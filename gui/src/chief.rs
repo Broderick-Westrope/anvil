@@ -242,11 +242,11 @@ impl State {
             Err(why) => {
                 let text = chat.lines.iter().find(|line| line.id == local).map(Line::text).unwrap_or_default();
                 chat.drop_pending(local);
-                if self.composer.text.trim().is_empty() && self.tray.items.is_empty() {
+                if self.composer.text.trim().is_empty() {
                     self.composer = TextEdit::new(text);
-                    for file in files {
-                        self.tray.add(file);
-                    }
+                }
+                for file in files {
+                    self.tray.add(file);
                 }
                 self.actions.say(format!("Not sent to the chief: {why}"), self.clock);
             }
@@ -277,6 +277,20 @@ impl State {
         }
         self.attach_paths(&paths, tx);
         true
+    }
+
+    /// ⌘V with no field focused while the composer shows (home, or the chief over a sheet): it
+    /// goes to the composer as if that had focus, so a screenshot pastes straight after
+    /// switching to the app.
+    pub fn paste_unfocused(&mut self, content: &ClipboardContent, tx: &mut Tx) {
+        let shown = self.selected.is_none() || self.chief_open;
+        if !shown || self.palette.open || self.keys_open {
+            return;
+        }
+        self.composer.focused = true;
+        if !self.paste_composer(content, tx) {
+            self.composer.insert(content.text());
+        }
     }
 
     /// Files dropped on the composer from Finder.
@@ -692,6 +706,32 @@ mod tests {
         rt.click("chief-tray/1/remove");
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.tray.items.iter().map(|held| held.id).collect::<Vec<_>>(), vec![2]);
+    }
+
+    #[test]
+    fn a_paste_with_nothing_focused_goes_to_the_composer_where_it_shows() {
+        let mut rt = runtime(None);
+        assert!(!rt.state.composer.focused);
+        rt.paste_content(screenshot());
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.tray.items.len(), 1, "home's composer takes it");
+        assert!(rt.state.composer.focused);
+        rt.state.composer.focused = false;
+        rt.frame(1.0 / 60.0);
+        rt.paste_content(ClipboardContent::new("and this"));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.composer.text, "and this");
+
+        let mut rt = runtime(Some(Target::Question(41)));
+        rt.paste_content(screenshot());
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.tray.items.is_empty(), "a sheet with the chief closed shows no composer");
+        typed(&mut rt, "\\");
+        rt.state.composer.focused = false;
+        rt.frame(1.0 / 60.0);
+        rt.paste_content(screenshot());
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.tray.items.len(), 1, "the overlay's composer takes it");
     }
 
     #[test]
