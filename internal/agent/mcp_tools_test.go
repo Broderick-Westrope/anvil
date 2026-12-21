@@ -212,6 +212,9 @@ func TestTheChiefGetsEveryToolAndInstructionAnOrchestratorGets(t *testing.T) {
 	chiefTools, chiefPrompt := build(chiefDepth)
 
 	require.Contains(t, orchestratorTools, "mcp_"+server+"_ping")
+	for _, name := range []string{tools.EditToolName, tools.MultiEditToolName, tools.WriteToolName, tools.DownloadToolName, tools.RenameToolName} {
+		require.Contains(t, chiefTools, name)
+	}
 	require.Subset(t, chiefTools, orchestratorTools)
 	require.Contains(t, orchestratorPrompt, "Drive terminals.")
 	require.Equal(t, orchestratorPrompt, chiefPrompt)

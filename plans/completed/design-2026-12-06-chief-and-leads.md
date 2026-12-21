@@ -115,7 +115,7 @@ sequenceDiagram
   | Read tools | `view`, `glob`, `grep`, `ls`, `fetch`, `agentic_fetch`, `sourcegraph`, LSP read tools, `anvil_info`, `anvil_logs` |
   | Work | `task` (limited to `lead`), `todos`, skills, `job_output`, `job_kill`, `job_list` |
   | Quick shell (added 21 Dec) | `bash` from `tools.NewChiefBashTool`: stops a command after 30 seconds, refuses `&`, no background options, output capped at 8,000 characters, the user's permission rules |
-  | MCP | All servers except `terminal`, which is a shell (all servers since 22 Dec) |
+  | MCP | All servers (until 22 Dec, all but `terminal`, which is a shell) |
   | Lead tools | `lead_list(include_closed?)`, `session_search(pattern, handle?, regex?, kind?, include_tool_results?, include_closed?)`, `session_read(handle, message_id?, before?, after?, full?)`, `question_answer(id, text)`, `question_propose(id, text)`, `question_dismiss(id, reason)`, `lead_close(handle)` |
 
   - Removed: `edit`, `multiedit`, `write`, `download`, `lsp_rename` (and `bash` until 21 Dec, when the quick shell replaced it). **Amended 22 Dec, later:** none are removed; the chief has every tool a session has, and its prompt keeps code with leads.
