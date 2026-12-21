@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
@@ -68,7 +69,11 @@ func (p *recordingPermissions) Request(_ context.Context, req permission.CreateP
 
 func runNoteEdit(t *testing.T, perms permission.Service, roots []string, params NoteEditParams) fantasy.ToolResponse {
 	t.Helper()
-	tool := NewNoteEditTool(perms, func() []string { return roots })
+	return runNoteEditTool(t, NewNoteEditTool(perms, func() []string { return roots }), params)
+}
+
+func runNoteEditTool(t *testing.T, tool fantasy.AgentTool, params NoteEditParams) fantasy.ToolResponse {
+	t.Helper()
 	input, err := json.Marshal(params)
 	require.NoError(t, err)
 	ctx := context.WithValue(t.Context(), SessionIDContextKey, "chief")
@@ -101,6 +106,7 @@ func TestNoteEditReplacesAndCommitsOnlyThatFile(t *testing.T) {
 	require.Equal(t, NoteEditToolName, perms.requests[0].ToolName)
 	require.Equal(t, r.note, perms.requests[0].Input)
 	require.Contains(t, perms.requests[0].Diff, "+- first, decided")
+	require.Equal(t, `Record "- first, decided" in `+r.note, perms.requests[0].Description)
 }
 
 func TestNoteEditAppendsOnItsOwnLine(t *testing.T) {
@@ -189,6 +195,14 @@ func TestNoteEditRefuses(t *testing.T) {
 				return []string{r.root}, NoteEditParams{FilePath: path, NewString: "x", Message: "m"}
 			},
 			want: "Markdown",
+		},
+		"a directory named like Markdown": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				path := filepath.Join(r.repo, "dir.md")
+				require.NoError(t, os.Mkdir(path, 0o755))
+				return []string{r.root}, NoteEditParams{FilePath: path, NewString: "x", Message: "m"}
+			},
+			want: "existing file",
 		},
 		"a file that doesn't exist": {
 			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
@@ -304,14 +318,95 @@ func TestNoteEditRefuses(t *testing.T) {
 	}
 }
 
+func TestNoteEditTakesTextAtTheCap(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	old := strings.Repeat("x", noteEditMaxChars)
+	require.NoError(t, os.WriteFile(r.note, []byte(old+"\n"), 0o644))
+	gitIn(t, r.repo, "commit", "-q", "-am", "long")
+	updated := strings.Repeat("y", noteEditMaxChars)
+
+	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{
+		FilePath: r.note, OldString: old, NewString: updated, Message: "Replace",
+	})
+
+	require.False(t, resp.IsError, resp.Content)
+	content, err := os.ReadFile(r.note)
+	require.NoError(t, err)
+	require.Equal(t, updated+"\n", string(content))
+}
+
+// withHook installs script as r's git hook name.
+func withHook(t *testing.T, r notesRepo, name, script string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the hook is a shell script")
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(r.root, "no-hooks", name), []byte("#!/bin/sh\n"+script+"\n"), 0o755))
+}
+
+func TestNoteEditCountsACommitThatLandedBeforeGitTimedOut(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	withHook(t, r, "post-commit", "sleep 10")
+	tool := newNoteEditTool(noteEditor{permissions: &recordingPermissions{}, roots: func() []string { return []string{r.root} }, timeout: time.Second})
+
+	resp := runNoteEditTool(t, tool, NoteEditParams{FilePath: r.note, NewString: "- added", Message: "Add a line"})
+
+	require.False(t, resp.IsError, resp.Content)
+	head := gitIn(t, r.repo, "rev-parse", "--short", "HEAD")
+	require.Equal(t, "Recorded: "+r.note+" ("+head+": Add a line)", resp.Content)
+	require.Empty(t, gitIn(t, r.repo, "status", "--porcelain"))
+}
+
+func TestNoteEditPutsTheFileBackAndFreesTheRepoWhenGitTimesOut(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	withHook(t, r, "pre-commit", "sleep 10")
+	tool := newNoteEditTool(noteEditor{permissions: &recordingPermissions{}, roots: func() []string { return []string{r.root} }, timeout: time.Second})
+
+	resp := runNoteEditTool(t, tool, NoteEditParams{FilePath: r.note, NewString: "- added", Message: "Add a line"})
+
+	require.True(t, resp.IsError, resp.Content)
+	require.Contains(t, resp.Content, "put back")
+	require.NoFileExists(t, filepath.Join(r.repo, ".git", "index.lock"))
+	require.Equal(t, "start", gitIn(t, r.repo, "log", "-1", "--format=%s"))
+	require.Empty(t, gitIn(t, r.repo, "status", "--porcelain"))
+}
+
+func TestNoteEditLeavesAFileSomeoneElseWroteWhenTheCommitFails(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	withHook(t, r, "pre-commit", "echo '- a lead line' >> notes.md; exit 1")
+
+	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{
+		FilePath: r.note, NewString: "- added", Message: "Add a line",
+	})
+
+	require.True(t, resp.IsError, resp.Content)
+	require.Contains(t, resp.Content, "left as it is")
+	content, err := os.ReadFile(r.note)
+	require.NoError(t, err)
+	require.Equal(t, "# Notes\n\n- first\n- added\n- a lead line\n", string(content))
+}
+
+func TestNoteEditSaysWhenItCantPutTheFileBack(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	withHook(t, r, "pre-commit", "chmod 444 notes.md; exit 1")
+
+	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{
+		FilePath: r.note, NewString: "- added", Message: "Add a line",
+	})
+
+	require.True(t, resp.IsError, resp.Content)
+	require.Contains(t, resp.Content, "left edited")
+}
+
 func TestNoteEditPutsTheFileBackWhenTheCommitFails(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("the failing hook is a shell script")
-	}
 	r := newNotesRepo(t)
-	hook := filepath.Join(r.root, "no-hooks", "pre-commit")
-	require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\necho hook says no >&2\nexit 1\n"), 0o755))
+	withHook(t, r, "pre-commit", "echo hook says no >&2; exit 1")
 
 	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{
 		FilePath: r.note, NewString: "- added", Message: "Add a line",

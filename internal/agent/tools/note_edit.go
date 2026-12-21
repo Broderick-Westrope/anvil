@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -21,9 +22,13 @@ import (
 
 const NoteEditToolName = "note_edit"
 
-// noteEditGitTimeout stops a git command that hangs, such as a signing
-// prompt or a slow hook, matching the chief's quick shell.
-const noteEditGitTimeout = 30 * time.Second
+// noteEditGitTimeout stops a git command that hangs, such as a signer
+// waiting on the user or a slow hook, so the chief isn't held.
+const noteEditGitTimeout = 60 * time.Second
+
+// noteEditGitWaitDelay is how long a timed-out git gets to exit after
+// SIGTERM, which lets it remove its lock files, before it is killed.
+const noteEditGitWaitDelay = 2 * time.Second
 
 // noteEditMaxChars caps old_string and new_string in characters, so the
 // tool stays a way to record a line and anything larger goes to a lead.
@@ -46,9 +51,19 @@ var errNoteRefused = errors.New("refused")
 // append in one committed Markdown file under roots, committed alone in its
 // repo and never pushed. roots returns options.notes_roots resolved.
 func NewNoteEditTool(permissions permission.Service, roots func() []string) fantasy.AgentTool {
+	return newNoteEditTool(noteEditor{permissions: permissions, roots: roots, timeout: noteEditGitTimeout})
+}
+
+type noteEditor struct {
+	permissions permission.Service
+	roots       func() []string
+	timeout     time.Duration
+}
+
+func newNoteEditTool(n noteEditor) fantasy.AgentTool {
 	return fantasy.NewAgentTool(NoteEditToolName, noteEditDescription,
 		func(ctx context.Context, params NoteEditParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
-			edit, err := planNoteEdit(ctx, params, roots())
+			edit, err := n.plan(ctx, params)
 			if errors.Is(err, errNoteRefused) {
 				return fantasy.NewTextErrorResponse(err.Error()), nil
 			}
@@ -56,13 +71,13 @@ func NewNoteEditTool(permissions permission.Service, roots func() []string) fant
 				return fantasy.ToolResponse{}, err
 			}
 			diffText, _, _ := diff.GenerateDiff(edit.old, edit.new, edit.path)
-			resp, granted, err := requestPermission(ctx, permissions, permission.CreatePermissionRequest{
+			resp, granted, err := requestPermission(ctx, n.permissions, permission.CreatePermissionRequest{
 				SessionID:   GetSessionFromContext(ctx),
 				Path:        filepath.Dir(edit.path),
 				ToolCallID:  call.ID,
 				ToolName:    NoteEditToolName,
 				Action:      "write",
-				Description: fmt.Sprintf("Record in %s and commit: %s", edit.path, params.Message),
+				Description: fmt.Sprintf("Record %q in %s", recordPreview(params.NewString), edit.path),
 				Params:      EditPermissionsParams{FilePath: edit.path, OldContent: edit.old, NewContent: edit.new},
 				Input:       edit.path,
 				Content:     params.NewString,
@@ -71,7 +86,7 @@ func NewNoteEditTool(permissions permission.Service, roots func() []string) fant
 			if !granted {
 				return resp, err
 			}
-			again, err := planNoteEdit(ctx, params, roots())
+			again, err := n.plan(ctx, params)
 			if errors.Is(err, errNoteRefused) {
 				return fantasy.NewTextErrorResponse(err.Error()), nil
 			}
@@ -81,7 +96,7 @@ func NewNoteEditTool(permissions permission.Service, roots func() []string) fant
 			if again.old != edit.old {
 				return fantasy.NewTextErrorResponse(edit.path + " changed while waiting for permission; read it again and retry"), nil
 			}
-			sha, err := edit.commit(ctx, params.Message)
+			sha, err := n.commit(ctx, edit, strings.TrimSpace(params.Message))
 			if err != nil {
 				return fantasy.NewTextErrorResponse(err.Error()), nil
 			}
@@ -90,6 +105,18 @@ func NewNoteEditTool(permissions permission.Service, roots func() []string) fant
 			}
 			return fantasy.NewTextResponse(fmt.Sprintf("Recorded: %s (%s: %s)", edit.path, sha, params.Message)), nil
 		})
+}
+
+// noteEditDescriptionLen caps the record's text in the prompt's
+// description, which the GUI shows as one line.
+const noteEditDescriptionLen = 80
+
+func recordPreview(s string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	if utf8.RuneCountInString(line) > noteEditDescriptionLen {
+		return string([]rune(line)[:noteEditDescriptionLen]) + "..."
+	}
+	return line
 }
 
 type noteEdit struct {
@@ -104,9 +131,10 @@ func refuse(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{errNoteRefused}, args...)...)
 }
 
-// planNoteEdit checks params against every rule and returns the edit to
-// make, without touching the file.
-func planNoteEdit(ctx context.Context, params NoteEditParams, roots []string) (noteEdit, error) {
+// plan checks params against every rule and returns the edit to make,
+// without touching the file.
+func (n noteEditor) plan(ctx context.Context, params NoteEditParams) (noteEdit, error) {
+	roots := n.roots()
 	if msg := strings.TrimSpace(params.Message); msg == "" || strings.ContainsAny(msg, "\r\n") {
 		return noteEdit{}, refuse("message must be one line")
 	}
@@ -139,14 +167,14 @@ func planNoteEdit(ctx context.Context, params NoteEditParams, roots []string) (n
 	if err != nil || !info.Mode().IsRegular() {
 		return noteEdit{}, refuse("note_edit only edits an existing file")
 	}
-	repo, err := git(ctx, filepath.Dir(path), "rev-parse", "--show-toplevel")
+	repo, err := n.git(ctx, filepath.Dir(path), "rev-parse", "--show-toplevel")
 	if err != nil {
 		return noteEdit{}, refuse("%s isn't in a git repo", path)
 	}
-	if _, err := git(ctx, repo, "ls-files", "--error-unmatch", "--", path); err != nil {
+	if _, err := n.git(ctx, repo, "ls-files", "--error-unmatch", "--", path); err != nil {
 		return noteEdit{}, refuse("%s isn't tracked in its repo, so there's no commit to record on; hand it to a lead", path)
 	}
-	status, err := git(ctx, repo, "status", "--porcelain", "--", path)
+	status, err := n.git(ctx, repo, "status", "--porcelain", "--", path)
 	if err != nil {
 		return noteEdit{}, fmt.Errorf("git status %s: %w", path, err)
 	}
@@ -188,32 +216,54 @@ func applyNoteEdit(content, old, new string) (string, error) {
 }
 
 // commit writes the edit and commits only its path, ignoring anything else
-// staged. On a failed commit it puts the file back, so a refusal never
-// leaves the file changed. The sha is "" when the commit landed but
-// couldn't be read back, which still counts as recorded.
-func (e noteEdit) commit(ctx context.Context, message string) (string, error) {
+// staged. The commit counts by whether HEAD moved, since git can fail or
+// time out after the commit lands (a post-commit hook). When it didn't land,
+// the file is put back unless something else has written it since. The sha
+// is "" when the commit landed but couldn't be read back.
+func (n noteEditor) commit(ctx context.Context, e noteEdit, message string) (string, error) {
+	before, err := n.git(ctx, e.repo, "rev-parse", "HEAD")
+	if err != nil {
+		return "", fmt.Errorf("read HEAD in %s: %w", e.repo, err)
+	}
 	if err := os.WriteFile(e.path, []byte(e.new), e.mode.Perm()); err != nil {
 		return "", fmt.Errorf("write %s: %w", e.path, err)
 	}
-	_, err := git(ctx, e.repo, "commit", "--quiet", "--only", "--message", strings.TrimSpace(message), "--", e.path)
-	if err != nil {
-		if restoreErr := os.WriteFile(e.path, []byte(e.old), e.mode.Perm()); restoreErr != nil {
-			return "", fmt.Errorf("commit %s: %w; restoring the file also failed, so it is left edited: %w", e.path, err, restoreErr)
+	_, commitErr := n.git(ctx, e.repo, "commit", "--quiet", "--only", "--message", message, "--", e.path)
+	after, headErr := n.git(ctx, e.repo, "rev-parse", "HEAD")
+	if headErr == nil && after != before {
+		if short, err := n.git(ctx, e.repo, "rev-parse", "--short", after); err == nil {
+			return short, nil
 		}
-		return "", fmt.Errorf("commit %s, so the file was put back: %w", e.path, err)
+		return after, nil
 	}
-	sha, err := git(ctx, e.repo, "rev-parse", "--short", "HEAD")
-	if err != nil {
+	if commitErr == nil {
 		return "", nil
 	}
-	return sha, nil
+	current, err := os.ReadFile(e.path)
+	if err != nil || string(current) != e.new {
+		return "", fmt.Errorf("commit %s: %w; the file changed meanwhile, so it was left as it is", e.path, commitErr)
+	}
+	if err := os.WriteFile(e.path, []byte(e.old), e.mode.Perm()); err != nil {
+		return "", fmt.Errorf("commit %s: %w; restoring the file also failed, so it is left edited: %w", e.path, commitErr, err)
+	}
+	return "", fmt.Errorf("commit %s, so the file was put back: %w", e.path, commitErr)
 }
 
-func git(ctx context.Context, dir string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, noteEditGitTimeout)
+// git runs git in dir under n's timeout. A timed-out git gets SIGTERM, so it
+// removes its lock files, and is killed only if it hasn't exited after
+// noteEditGitWaitDelay.
+func (n noteEditor) git(ctx context.Context, dir string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, n.timeout)
 	defer cancel()
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.Cancel = func() error {
+		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
+	cmd.WaitDelay = noteEditGitWaitDelay
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
@@ -225,5 +275,5 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 // within reports whether path is root or under it.
 func within(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return err == nil && filepath.IsLocal(rel)
 }
