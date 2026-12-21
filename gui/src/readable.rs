@@ -295,7 +295,7 @@ pub fn is_queued(result: &str) -> bool {
     first.starts_with("Subagent ") && first.contains(" is still running, so your message was queued")
 }
 
-fn is_finishing(result: &str) -> bool {
+pub fn is_finishing(result: &str) -> bool {
     let first = first_line(result);
     first.starts_with("Subagent ") && first.contains(" is finishing; resume it after its result arrives")
 }

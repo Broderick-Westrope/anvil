@@ -42,6 +42,7 @@ pub struct SlimResult {
     pub subagent_id: Option<String>,
     pub receipt: bool,
     pub queued: bool,
+    pub refused: bool,
     pub finished_at: i64,
 }
 
@@ -98,6 +99,7 @@ pub fn slim(message: &Message) -> SlimMessage {
                     subagent_id: task.then(|| readable::subagent_id(&result.content)).flatten(),
                     receipt: task && readable::is_receipt(&result.content),
                     queued: task && readable::is_queued(&result.content),
+                    refused: task && readable::is_finishing(&result.content),
                     finished_at: result.finished_at,
                 });
             }
@@ -487,7 +489,7 @@ impl Transcript {
                 }
                 kind
             });
-            if let Some(kind) = role.as_ref().filter(|_| !result.is_some_and(|r| r.queued)) {
+            if let Some(kind) = role.as_ref().filter(|_| !result.is_some_and(|r| r.queued || r.refused)) {
                 let running = self.calls.get(&call.id).is_some_and(|c| c.state == "running");
                 let report = result.filter(|r| r.receipt).and_then(|r| r.subagent_id.as_ref()).and_then(|id| {
                     let nth = receipts.entry(id.clone()).or_default();
@@ -779,6 +781,23 @@ mod tests {
         assert_eq!(summaries(&t), ["1 critical", "Approve"], "nor does its report overwrite the earlier one");
         t.apply(notice("n1", 5_000, "## Critical\n\n- one"));
         assert_eq!(t.specialists[0].summary().to_string(), "Latest: Approve", "a notice read again counts once");
+    }
+
+    #[test]
+    fn a_refused_resume_is_no_call_of_its_own() {
+        let mut t = sample();
+        let before: Vec<usize> = t.specialists.iter().map(|s| s.calls.len()).collect();
+        let steps = t.steps.iter().map(Step::count).sum::<usize>();
+        let mut snapshots = 1;
+        let resume = json!({"id": "m-resume", "role": "assistant", "session_id": "lead-gate", "parts": [{"type": "tool_call", "data": {
+            "id": "call-resume", "name": "task", "input": "{\"resume\":\"fixer-1\",\"prompt\":\"Also x\"}", "finished": true}}]});
+        t.apply(news("lead-gate", event("message.created", resume), &mut snapshots).unwrap());
+        let refused = json!({"id": "m-refused", "role": "tool", "session_id": "lead-gate", "parts": [{"type": "tool_result", "data": {
+            "tool_call_id": "call-resume", "name": "task", "is_error": true,
+            "content": "Subagent fixer-1 is finishing; resume it after its result arrives.\n\nsubagent_id: fixer-1"}}]});
+        t.apply(news("lead-gate", event("message.created", refused), &mut snapshots).unwrap());
+        assert_eq!(t.specialists.iter().map(|s| s.calls.len()).collect::<Vec<_>>(), before);
+        assert_eq!(t.steps.iter().map(Step::count).sum::<usize>(), steps + 1, "but stays in the trace");
     }
 
     #[test]
