@@ -550,8 +550,12 @@ pub struct Item {
     pub kind: Kind,
     pub handle: String,
     pub meta: String,
-    /// The question's first line, a permission's description, or the lead's label.
+    /// The row's status line: the question's title, a permission's description, a failure, what a
+    /// waiting lead waits on, a done lead's [`done_status`], or "idle"; empty for a working or
+    /// stopped lead, or a waiting one that doesn't say on what.
     pub text: String,
+    /// The asking or listed lead's label, for the row's tooltip; the sheet shows it as its title.
+    pub label: String,
     /// A permission's command, shown after "Wants to run".
     pub command: String,
     /// A working, idle or stopped lead's tool or state, shown before its label in the row's tooltip;
@@ -572,6 +576,7 @@ impl Item {
             handle,
             meta: String::new(),
             text,
+            label: String::new(),
             command: String::new(),
             status: String::new(),
             changes: 0,
@@ -622,6 +627,7 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
                 q.created_at,
             );
             item.unseen = model.lead(&q.lead_id).is_some_and(|l| l.unseen);
+            item.label = model.lead(&q.lead_id).map(label).unwrap_or_default();
             asks.push((q.lead_id.clone(), item));
         }
     }
@@ -632,6 +638,7 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
         let mut item = Item::new(Target::Permission(p.id.clone()), Kind::Permission, who, text, p.created_at);
         item.command = first_line(&p.input);
         item.unseen = lead.is_some_and(|l| l.unseen);
+        item.label = lead.map(label).unwrap_or_default();
         asks.push((lead.map(|l| l.session_id.clone()).unwrap_or_default(), item));
     }
     asks.retain(|(_, item)| !hidden.contains(&item.target));
@@ -647,18 +654,20 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
         }
         let row = |kind: Kind, since: i64| {
             let mut item =
-                Item::new(Target::Lead(lead.session_id.clone()), kind, handle(&lead.handle, &lead.session_id), label(lead), since);
+                Item::new(Target::Lead(lead.session_id.clone()), kind, handle(&lead.handle, &lead.session_id), String::new(), since);
+            item.label = label(lead);
             item.unseen = lead.unseen;
             item
         };
         match lead.display_state.as_str() {
             "error" => {
                 let mut item = row(Kind::Failed, lead.state_since);
-                item.text = headline(lead);
+                item.text = failed_status(lead);
                 needs.push(item);
             }
             "done" => {
                 let mut item = row(Kind::Review, lead.state_since);
+                item.text = done_status(lead);
                 item.changes = lead.changes.len();
                 item.look = ChangeLook::of(&lead.changes);
                 review.push(item);
@@ -671,11 +680,13 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
             }
             "waiting" => {
                 let mut item = row(Kind::Waiting, lead.created_at);
+                item.text = waiting_status(&lead.waiting_on);
                 item.status = if lead.waiting_on.is_empty() { "waiting".into() } else { format!("waiting on {}", lead.waiting_on) };
                 working.push(item);
             }
             "idle" => {
                 let mut item = row(Kind::Idle, lead.created_at);
+                item.text = "idle".into();
                 item.status = "idle".into();
                 working.push(item);
             }
@@ -832,6 +843,65 @@ pub fn land(before: &[Group], after: &[Group], acted: &Target) -> Option<Target>
 pub fn headline(lead: &Lead) -> String {
     let line = first_line(&lead.result);
     if line.is_empty() { label(lead) } else { line }
+}
+
+/// A failed row's status: "Failed: " and the first line of what its last call returned.
+fn failed_status(lead: &Lead) -> String {
+    let line = first_line(&lead.result);
+    if line.is_empty() { "Failed".into() } else { format!("Failed: {line}") }
+}
+
+/// A waiting row's status: what it waits on, without the `job: ` prefix; empty when it doesn't say.
+fn waiting_status(waiting_on: &str) -> String {
+    let on = waiting_on.trim();
+    let on = on.strip_prefix("job:").map_or(on, str::trim_start);
+    if on.is_empty() { String::new() } else { format!("Waiting on {on}") }
+}
+
+/// The most characters of a report's first line a done row shows before it uses the PR's state.
+pub const REPORT_MAX: usize = 48;
+
+/// A done lead's row status: its first PR's state once that is decided (merged, closed, or
+/// approved with checks passing), else its report's first line when it fits in [`REPORT_MAX`],
+/// else its first PR's state, else "Done".
+pub fn done_status(lead: &Lead) -> String {
+    let pr = lead.changes.iter().find_map(|change| change.pr.as_ref());
+    if let Some(decided) = pr.and_then(decided_pr) {
+        return decided;
+    }
+    let line = plain_inline(&first_line(&lead.result));
+    if !line.is_empty() && line.chars().count() <= REPORT_MAX {
+        return line;
+    }
+    pr.map_or_else(|| "Done".to_string(), pr_status)
+}
+
+/// A PR's state when nothing is left but merging it, or it's over.
+fn decided_pr(pr: &crate::api::PullRequest) -> Option<String> {
+    let n = pr.number;
+    match ChangeLook::of_pr(pr) {
+        ChangeLook::Merged => Some(format!("PR #{n} merged")),
+        ChangeLook::Closed => Some(format!("PR #{n} closed")),
+        ChangeLook::Open
+            if pr.review_decision == "approved" && crate::review::Checks::of_pr(pr) == Some(crate::review::Checks::Passing) =>
+        {
+            Some(format!("PR #{n} approved · merge"))
+        }
+        _ => None,
+    }
+}
+
+/// An undecided PR's state: draft, its review decision and its checks.
+fn pr_status(pr: &crate::api::PullRequest) -> String {
+    let decision = match pr.review_decision.as_str() {
+        "review_required" => Some("review required"),
+        "changes_requested" => Some("changes requested"),
+        "approved" => Some("approved"),
+        _ => None,
+    };
+    let words: Vec<&str> =
+        pr.draft.then_some("draft").into_iter().chain(decision).chain(crate::review::Checks::of_pr(pr).map(|c| c.words())).collect();
+    if words.is_empty() { format!("PR #{} open", pr.number) } else { format!("PR #{} · {}", pr.number, words.join(" · ")) }
 }
 
 pub fn label(lead: &Lead) -> String {
@@ -1207,6 +1277,103 @@ mod tests {
 
         let held = queue(&model, &BTreeSet::from([Target::Permission("p".into())]));
         assert!(order(&held).contains(&Target::Lead("asking".into())), "while its permission is held the lead shows as working");
+    }
+
+    #[test]
+    fn each_row_shows_one_status_line_and_keeps_its_label() {
+        let mut model = two_hosts();
+        let lead = |id: &str, extra: Value| {
+            let mut data = json!({"session_id": id, "handle": id, "label": format!("{id} label"), "chief_session_id": "c-topics"});
+            data.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            event("lead.changed", &format!("lead:{id}"), data)
+        };
+        for e in [
+            lead("broke", json!({"display_state": "error", "result": "\npush rejected\nmore"})),
+            lead("silent", json!({"display_state": "error"})),
+            lead("finished", json!({"display_state": "done", "result": "Needs your merge OK"})),
+            lead("watching", json!({"display_state": "waiting", "waiting_on": "job: #409 review"})),
+            lead("waits", json!({"display_state": "waiting"})),
+            lead("quiet", json!({"display_state": "idle"})),
+            lead("busy", json!({"display_state": "working", "current_activity": {"tool": "bash"}})),
+            lead("asker", json!({"display_state": "working"})),
+        ] {
+            model.apply_event("chief", e);
+        }
+        model.apply_event(
+            "chief",
+            event(
+                "lead_question.changed",
+                "question:1",
+                json!({"question_id": 1, "lead_id": "asker", "chief_id": "c-topics", "state": "open",
+                    "body": "Close EN-14291 yourself? It duplicates EN-14290.", "updated_at": 1}),
+            ),
+        );
+        let rows: BTreeMap<String, (String, String)> =
+            queue(&model, &BTreeSet::new()).into_iter().flat_map(|g| g.items).map(|item| (item.handle, (item.text, item.label))).collect();
+        let row = |handle: &str| rows[handle].clone();
+        assert_eq!(row("@asker"), ("Close EN-14291 yourself?".into(), "asker label".into()));
+        assert_eq!(row("@broke"), ("Failed: push rejected".into(), "broke label".into()));
+        assert_eq!(row("@silent").0, "Failed");
+        assert_eq!(row("@finished"), ("Needs your merge OK".into(), "finished label".into()));
+        assert_eq!(row("@watching").0, "Waiting on #409 review");
+        assert_eq!(row("@waits").0, "");
+        assert_eq!(row("@quiet").0, "idle");
+        assert_eq!(row("@busy"), (String::new(), "busy label".into()));
+    }
+
+    fn done_lead(result: &str, prs: &[Value]) -> Lead {
+        let changes: Vec<Value> = prs.iter().map(|pr| json!({"repo": "r", "branch": "b", "pr": pr})).collect();
+        serde_json::from_value(json!({"session_id": "d", "display_state": "done", "result": result, "changes": changes})).unwrap()
+    }
+
+    #[test]
+    fn a_done_lead_whose_pr_merged_says_so_over_its_report() {
+        let lead = done_lead("Short report", &[json!({"number": 409, "state": "merged"})]);
+        assert_eq!(done_status(&lead), "PR #409 merged");
+        let lead = done_lead("Short report", &[json!({"number": 409, "state": "closed"})]);
+        assert_eq!(done_status(&lead), "PR #409 closed");
+    }
+
+    #[test]
+    fn a_done_lead_whose_pr_is_approved_and_green_asks_for_the_merge() {
+        let pr = json!({"number": 409, "state": "open", "review_decision": "approved", "checks": "success"});
+        assert_eq!(done_status(&done_lead("Short report", &[pr])), "PR #409 approved · merge");
+    }
+
+    #[test]
+    fn a_done_lead_shows_its_reports_first_line_when_short() {
+        let pr = json!({"number": 409, "state": "open", "review_decision": "review_required"});
+        assert_eq!(done_status(&done_lead("\nNeeds your **merge** OK\n\nDetail.", &[pr])), "Needs your merge OK");
+    }
+
+    #[test]
+    fn the_report_cutoff_counts_characters_not_bytes() {
+        let fits = "é".repeat(REPORT_MAX);
+        assert_eq!(done_status(&done_lead(&fits, &[])), fits);
+        assert_eq!(done_status(&done_lead(&"é".repeat(REPORT_MAX + 1), &[])), "Done");
+    }
+
+    #[test]
+    fn a_done_lead_with_a_long_report_shows_its_first_prs_state() {
+        let long = "x".repeat(REPORT_MAX + 1);
+        let pr = |extra: Value| {
+            let mut pr = json!({"number": 409, "state": "open"});
+            pr.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            pr
+        };
+        let status = |prs: &[Value]| done_status(&done_lead(&long, prs));
+        assert_eq!(
+            status(&[pr(json!({"review_decision": "review_required"})), json!({"number": 410, "state": "merged"})]),
+            "PR #409 · review required"
+        );
+        assert_eq!(
+            status(&[pr(json!({"review_decision": "changes_requested", "checks": "failure"}))]),
+            "PR #409 · changes requested · checks failing"
+        );
+        assert_eq!(status(&[pr(json!({"draft": true}))]), "PR #409 · draft");
+        assert_eq!(status(&[pr(json!({}))]), "PR #409 open");
+        assert_eq!(status(&[]), "Done");
+        assert_eq!(done_status(&done_lead("", &[])), "Done");
     }
 
     #[test]

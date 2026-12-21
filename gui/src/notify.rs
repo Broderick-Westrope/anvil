@@ -148,7 +148,7 @@ pub struct Alerts {
     pub opened_at: Option<f64>,
 }
 
-/// A needs-you row's body: the question, the permission's command, or the failure's headline.
+/// A needs-you row's body: the question, the permission's command, or its status line.
 fn snippet(item: &model::Item) -> String {
     let text = match item.kind {
         Kind::Permission if !item.command.is_empty() => format!("wants to run: {}", item.command),
@@ -339,7 +339,7 @@ mod tests {
         let posted = rt.state.notifier.posted();
         assert_eq!(posted.len(), 1);
         assert_eq!(posted[0].title, "@gate-owners needs you");
-        assert_eq!(posted[0].body, "CODEOWNERS parse failed at line 12");
+        assert_eq!(posted[0].body, "Failed: CODEOWNERS parse failed at line 12");
     }
 
     #[test]
