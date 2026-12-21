@@ -402,13 +402,24 @@ func TestFilterBranchPathForContext_CompactionBoundaries(t *testing.T) {
 			},
 			want: []message.Message{text("b", "after")},
 		},
-		"compaction without compaction content emits only later messages": {
+		"compaction without compaction content is not a boundary": {
 			path: []message.Message{
 				text("a", "first"),
-				compaction("c", message.TextContent{Text: "not a compaction part"}),
+				compaction("c", message.TextContent{Text: "partial summary"}, message.Finish{Reason: message.FinishReasonError, Message: "Summarization Error"}),
 				text("b", "after"),
 			},
-			want: []message.Message{text("b", "after")},
+			want: []message.Message{text("a", "first"), text("b", "after")},
+		},
+		"failed summary after a compaction keeps that compaction's context": {
+			path: []message.Message{
+				text("a", "first"),
+				text("k", "kept"),
+				compaction("old", message.CompactionContent{Summary: "sum", FirstKeptEntryID: "k"}),
+				text("b", "after"),
+				compaction("failed"),
+				text("d", "later"),
+			},
+			want: []message.Message{summary("sum"), text("k", "kept"), text("b", "after"), text("d", "later")},
 		},
 		"first compaction content part wins": {
 			path: []message.Message{

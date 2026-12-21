@@ -7,13 +7,20 @@ import "slices"
 // compaction boundaries, branch summaries, and filters out metadata
 // entries.
 func FilterBranchPathForContext(path []Message) []Message {
-	// Find the most recent compaction message (nearest to leaf = last
-	// occurrence in root→leaf order).
+	// The boundary is the most recent compaction that holds its summary.
+	// A summary writes its CompactionContent only once it has succeeded,
+	// so a placeholder left by a failed or interrupted summary isn't one.
 	compactionIdx := -1
-	for i := len(path) - 1; i >= 0; i-- {
-		if path[i].MessageType == MessageTypeCompaction {
-			compactionIdx = i
-			break
+	var compaction CompactionContent
+	for i := len(path) - 1; i >= 0 && compactionIdx < 0; i-- {
+		if path[i].MessageType != MessageTypeCompaction {
+			continue
+		}
+		for _, part := range path[i].Parts {
+			if cc, ok := part.(CompactionContent); ok {
+				compaction, compactionIdx = cc, i
+				break
+			}
 		}
 	}
 
@@ -26,13 +33,6 @@ func FilterBranchPathForContext(path []Message) []Message {
 	// entries themselves.
 	start := 0
 	if compactionIdx >= 0 {
-		var compaction CompactionContent
-		for _, part := range path[compactionIdx].Parts {
-			if cc, ok := part.(CompactionContent); ok {
-				compaction = cc
-				break
-			}
-		}
 		// Emit the compaction summary as a synthetic user message.
 		if compaction.Summary != "" {
 			result = append(result, Message{
