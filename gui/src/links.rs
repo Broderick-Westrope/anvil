@@ -115,7 +115,7 @@ impl State {
     }
 
     pub fn follow_link(&mut self, url: &str, tx: &mut Tx) {
-        match follow(url, &self.home_dir) {
+        match follow(url, &self.linking.home_dir) {
             Destination::Web(url) => {
                 let opened = tx.open_url_then(&url, |s: &mut State, result, tx: &mut Tx| {
                     if let Err(why) = result {
@@ -142,6 +142,10 @@ impl State {
             self.actions.say(format!("{name} isn't there any more"), clock);
             return;
         };
+        if existing(&real.display().to_string(), &self.linking.home_dir).is_none() {
+            self.actions.say(format!("{name} leads somewhere the GUI doesn't open files from"), clock);
+            return;
+        }
         let how = how_to_open(&real);
         if !self.actions.open_file(&real, how == Opening::Reveal) {
             self.actions.say(format!("Couldn't open {name}"), clock);

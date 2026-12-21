@@ -296,7 +296,7 @@ func (r changeReader) pullRequest(ctx context.Context, top, branch string) (*api
 		State       string `json:"state"`
 		IsDraft     bool   `json:"isDraft"`
 		BaseRefName string `json:"baseRefName"`
-		Review      string `json:"reviewDecision"`
+		Decision    string `json:"reviewDecision"`
 		// Checks mixes check runs (status, conclusion) and commit
 		// statuses (state).
 		Checks []struct {
@@ -325,7 +325,7 @@ func (r changeReader) pullRequest(ctx context.Context, top, branch string) (*api
 	}
 	return &api.PullRequest{
 		Number: pr.Number, URL: pr.URL, State: strings.ToLower(pr.State), Draft: pr.IsDraft, Base: pr.BaseRefName, Checks: checks,
-		Review: strings.ToLower(pr.Review),
+		ReviewDecision: strings.ToLower(pr.Decision),
 	}, nil
 }
 

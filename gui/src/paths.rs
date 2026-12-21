@@ -65,49 +65,56 @@ const NOT_PLAIN_TAGS: &[&str] = &[
 
 /// What it reads as some other type from the first byte: documents, images, audio, fonts and
 /// archives.
+#[rustfmt::skip]
 const NOT_PLAIN_MAGIC: &[&[u8]] = &[
-    b"%PDF-",
-    b"%!PS-Adobe-",
-    b"GIF8",
-    b"\x89PNG",
-    b"\xFF\xD8\xFF",
-    b"BM",
-    b"RIFF",
-    b"FORM",
-    b"ID3",
-    b"OggS",
-    b"MThd",
-    b"wOFF",
-    b"wOF2",
-    b"OTTO",
-    b"\x00\x01\x00\x00",
-    b"\x00\x00\x01\x00",
-    b"PK\x03\x04",
-    b"\x1f\x8b",
-    b"Rar!",
-    b"7z\xBC\xAF",
+    b"%PDF-", b"%!PS-Adobe-", b"GIF87a", b"GIF89a", b"\x89PNG\r\n\x1a\n", b"\xFF\xD8\xFF", b"BM", b"ID3", b"OggS\x00",
+    b"MThd\x00\x00\x00\x06", b"wOFF", b"wOF2", b"OTTO", b"ttcf", b"\x00\x01\x00\x00", b"\x00\x00\x01\x00", b"PK\x03\x04",
+    b"\x1f\x8b", b"Rar!", b"7z\xBC\xAF",
 ];
 
 pub fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
 
-/// The code fence marker `line` starts with, if any.
-pub fn fence_marker(line: &str) -> Option<&'static str> {
-    let opener = line.trim_start();
-    ["```", "~~~"].into_iter().find(|m| opener.starts_with(m))
-}
-
-fn looks_like_path(text: &str) -> bool {
-    text.starts_with('/') || text.starts_with("~/")
+/// Which lines of `source` are code: inside or on a fenced block's fences (closed only by the
+/// same character, at least as many), or an indented block after a blank line. A list item's
+/// indented continuation stays prose.
+pub fn code_lines(source: &str) -> Vec<bool> {
+    let mut out = Vec::new();
+    let mut fence: Option<(char, usize)> = None;
+    let mut indented = false;
+    let mut after_blank = true;
+    for line in source.lines() {
+        let opener = line.trim_start();
+        let run = |c: char| opener.chars().take_while(|&x| x == c).count();
+        let marker = ['`', '~'].into_iter().map(|c| (c, run(c))).find(|&(_, n)| n >= 3);
+        let blank = line.trim().is_empty();
+        let code = match (fence, marker) {
+            (None, Some(m)) => {
+                fence = Some(m);
+                true
+            }
+            (Some((c, n)), Some((mc, mn))) if c == mc && mn >= n && opener[mn..].trim().is_empty() => {
+                fence = None;
+                true
+            }
+            (Some(_), _) => true,
+            (None, None) => {
+                let deep = line.starts_with("    ") || line.starts_with('\t');
+                indented = deep && !blank && (indented || after_blank);
+                indented
+            }
+        };
+        after_blank = blank;
+        out.push(code);
+    }
+    out
 }
 
 fn breaks_path(c: char) -> bool {
     c.is_whitespace() || "\"`<>()[]{}|,".contains(c)
 }
 
-/// Whether a path starts at byte `at` of `text`: `~/`, or `/` and a path character, after the
-/// start of the text, a space or opening punctuation.
 fn starts_path(text: &str, at: usize) -> bool {
     let rest = &text[at..];
     let shaped = rest.starts_with("~/") || (rest.starts_with('/') && rest[1..].chars().next().is_some_and(|c| c != '/' && !breaks_path(c)));
@@ -118,26 +125,14 @@ fn starts_path(text: &str, at: usize) -> bool {
 /// parser strikes text through between two single `~`, which would eat the tilde of
 /// `(~/a.md) and (~/b.md)` before `paths` sees it.
 pub fn escape_home_tildes(source: &str) -> String {
+    let in_code = code_lines(source);
     let mut out = String::with_capacity(source.len());
-    let mut fence: Option<&str> = None;
-    let mut indented_code = false;
-    let mut after_blank = true;
-    for line in source.split_inclusive('\n') {
-        let marker = fence_marker(line);
-        match (fence, marker) {
-            (None, Some(m)) => fence = Some(m),
-            (Some(open), Some(m)) if open == m => fence = None,
-            _ => {}
-        }
-        let blank = line.trim().is_empty();
-        let indented = line.starts_with("    ") || line.starts_with('\t');
-        indented_code = indented && !blank && (indented_code || after_blank);
-        after_blank = blank;
-        if fence.is_some() || marker.is_some() || indented_code {
+    for (at, line) in source.split_inclusive('\n').enumerate() {
+        if in_code.get(at).copied().unwrap_or(false) {
             out.push_str(line);
-            continue;
+        } else {
+            out.push_str(&escape_line(line));
         }
-        out.push_str(&escape_line(line));
     }
     out
 }
@@ -227,8 +222,6 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// The file `written` names if it exists, read past a `:line`, `:line:col` or `:from-to`
-/// suffix.
 pub fn existing(written: &str, home: &Path) -> Option<PathBuf> {
     if let Some(path) = linkable_path(written, home).filter(|p| p.exists()) {
         return Some(path);
@@ -249,7 +242,6 @@ pub fn path_target(path: &Path) -> String {
     format!("{FILE}{}", path.display().to_string().replace('%', "%25"))
 }
 
-/// The path a `FILE` link names, percent-decoded.
 pub fn path_of(url: &str) -> Option<String> {
     url.strip_prefix(FILE).map(percent_decoded)
 }
@@ -278,8 +270,6 @@ pub fn paths(run: &str, home: &Path) -> Vec<TextLink> {
     find_paths(run, home).into_iter().map(|(range, path)| TextLink::new(range, path_target(&path))).collect()
 }
 
-/// Where paths to something that exists sit in `run`. A path may run on across single spaces
-/// when the longer one exists.
 pub fn find_paths(run: &str, home: &Path) -> Vec<(Range<usize>, PathBuf)> {
     let mut out = Vec::new();
     let mut from = 0;
@@ -313,7 +303,7 @@ pub fn find_paths(run: &str, home: &Path) -> Vec<(Range<usize>, PathBuf)> {
 
 pub fn code_path(code: &str, home: &Path) -> Option<String> {
     let code = code.trim();
-    if !looks_like_path(code) {
+    if !starts_path(code, 0) {
         return None;
     }
     existing(code, home).map(|path| path_target(&path))
@@ -368,7 +358,10 @@ fn plain_text(head: &[u8]) -> bool {
     if head.starts_with(b"\xFE\xFF") || head.starts_with(b"\xFF\xFE") {
         return true;
     }
-    if NOT_PLAIN_MAGIC.iter().any(|magic| head.starts_with(magic)) {
+    let riff = |kind: &[u8]| head.get(8..8 + kind.len()) == Some(kind);
+    let container =
+        (head.starts_with(b"RIFF") && (riff(b"WEBPVP") || riff(b"WAVE") || riff(b"AVI "))) || (head.starts_with(b"FORM") && riff(b"AIFF"));
+    if container || NOT_PLAIN_MAGIC.iter().any(|magic| head.starts_with(magic)) {
         return false;
     }
     let binary = |b: &u8| matches!(b, 0x00..=0x08 | 0x0B | 0x0E..=0x1A | 0x1C..=0x1F);
@@ -403,13 +396,37 @@ mod tests {
         let home = home_with(&["Library/CloudStorage/GoogleDrive/x.md", "Library/Mobile Documents/com~apple~CloudDocs/x.md", "ok/x.md"]);
         let at = |written: &str| existing(written, home.path());
         assert!(at("/usr/bin/env").is_none(), "system folders");
-        assert!(at("/Users/../usr/bin/env").is_none(), "nor through ..");
+        let climb = format!("{}/ok/{}usr/bin/env", home.path().display(), "../".repeat(30));
+        assert!(Path::new(&climb).exists() && at(&climb).is_none(), "nor through ..");
         assert!(at("~/Library/CloudStorage/GoogleDrive/x.md").is_none());
         assert!(at("~/Library/CloudStorage").is_none(), "the cloud folder itself");
         assert!(at("~/Library/Mobile Documents/com~apple~CloudDocs/x.md").is_none());
         assert!(at("/tmp").is_none() && at("~/").is_none(), "bare folders");
         assert!(at(&home.path().display().to_string()).is_none(), "home written in full is bare too");
         assert!(at("~/ok/x.md").is_some());
+    }
+
+    #[test]
+    fn the_open_types_match_the_tuis() {
+        let go = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/ui/model/file_open.go")).unwrap();
+        let map = &go[go.find("var openTypes = map[string]string{").unwrap()..];
+        let map = &map[map.find('{').unwrap() + 1..map.find("\n}").unwrap()];
+        let mut tui: Vec<(String, String)> = Vec::new();
+        for pair in map.split(',').filter_map(|p| p.split_once(':')) {
+            let unquote = |t: &str| t.trim().trim_matches('"').to_string();
+            tui.push((unquote(pair.0).trim_start_matches('.').to_string(), unquote(pair.1)));
+        }
+        let mime = |sniff: Sniff| match sniff {
+            Sniff::Text => "text/plain",
+            Sniff::Png => "image/png",
+            Sniff::Jpeg => "image/jpeg",
+            Sniff::Gif => "image/gif",
+            Sniff::Webp => "image/webp",
+        };
+        let mut gui: Vec<(String, String)> = OPEN_TYPES.iter().map(|&(ext, sniff)| (ext.to_string(), mime(sniff).to_string())).collect();
+        tui.sort();
+        gui.sort();
+        assert_eq!(gui, tui, "OPEN_TYPES mirrors openTypes in internal/ui/model/file_open.go");
     }
 
     #[test]
@@ -474,6 +491,11 @@ mod tests {
         assert_eq!(escape_home_tildes("```\n~/x.md\n```\n~/y.md"), "```\n~/x.md\n```\n\\~/y.md");
         assert_eq!(escape_home_tildes("a stray ` then (~/x.md)"), "a stray ` then (\\~/x.md)", "an unclosed backtick is literal");
         assert_eq!(escape_home_tildes("Run:\n\n    cat ~/x.md\n"), "Run:\n\n    cat ~/x.md\n", "an indented code block");
+        assert_eq!(
+            escape_home_tildes("````\n```\n~/x.md\n```\n````\n(~/y.md)"),
+            "````\n```\n~/x.md\n```\n````\n(\\~/y.md)",
+            "a longer fence"
+        );
         assert_eq!(escape_home_tildes("see https://host/~/x"), "see https://host/~/x", "inside a URL");
     }
 

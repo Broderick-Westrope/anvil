@@ -4,14 +4,12 @@
 //! Revu (`D`).
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
 use rune::Tx;
 
 use crate::api::{Lead, LeadChange};
 use crate::app::State;
 use crate::model::ChangeLook;
-use crate::paths;
 
 /// Which of a lead's changes is selected and which Brodie opened or shut, by `change_id`, so a
 /// change keeps its place when the server reorders them.
@@ -34,13 +32,21 @@ fn position(lead: &Lead, id: &str) -> Option<usize> {
 /// A change's PR state as the mock's `PRS` words it. Without a PR: "Pushed, no PR" once every
 /// commit is on a remote, else "Local only".
 pub fn state_word(change: &LeadChange) -> &'static str {
-    match ChangeLook::of_change(change) {
-        ChangeLook::Open => "Open",
-        ChangeLook::Draft => "Draft",
-        ChangeLook::Merged => "Merged",
-        ChangeLook::Closed => "Closed",
-        _ if pushed(change) => "Pushed, no PR",
-        _ => "Local only",
+    match look_word(ChangeLook::of_change(change)) {
+        Some(word) => word,
+        None if pushed(change) => "Pushed, no PR",
+        None => "Local only",
+    }
+}
+
+/// A PR's state word, for the looks a PR has.
+pub fn look_word(look: ChangeLook) -> Option<&'static str> {
+    match look {
+        ChangeLook::Open => Some("Open"),
+        ChangeLook::Draft => Some("Draft"),
+        ChangeLook::Merged => Some("Merged"),
+        ChangeLook::Closed => Some("Closed"),
+        ChangeLook::Local | ChangeLook::Several => None,
     }
 }
 
@@ -58,7 +64,11 @@ pub enum Checks {
 
 impl Checks {
     pub fn of(change: &LeadChange) -> Option<Checks> {
-        match change.pr.as_ref()?.checks.as_str() {
+        Checks::of_pr(change.pr.as_ref()?)
+    }
+
+    pub fn of_pr(pr: &crate::api::PullRequest) -> Option<Checks> {
+        match pr.checks.as_str() {
             "success" => Some(Checks::Passing),
             "failure" => Some(Checks::Failing),
             "pending" => Some(Checks::Running),
@@ -261,177 +271,6 @@ impl State {
     }
 }
 
-/// What a lead's report names for Brodie to review: the files that exist and the GitHub PRs on
-/// its last `Read:` line outside code fences, or with no such line, the PRs its report links. The
-/// line leaves the report only when it holds nothing but those, so prose or a path that isn't
-/// there stays on the card.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Reading {
-    pub items: Vec<ReadItem>,
-    pub report: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum ReadItem {
-    File { written: String, path: PathBuf },
-    Pr(PrLink),
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct PrLink {
-    pub url: String,
-    pub repo: String,
-    pub number: i64,
-}
-
-const GITHUB: &str = "https://github.com/";
-
-/// The GitHub PR links in `text`, where each sits and what it names.
-pub fn pr_links(text: &str) -> Vec<(std::ops::Range<usize>, PrLink)> {
-    let mut out = Vec::new();
-    for (at, _) in text.match_indices(GITHUB) {
-        let rest = &text[at + GITHUB.len()..];
-        let mut parts = rest.splitn(4, '/');
-        let (Some(owner), Some(name), Some("pull"), Some(tail)) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
-            continue;
-        };
-        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
-        let Ok(number) = tail[..digits].parse::<i64>() else { continue };
-        let end = at + GITHUB.len() + owner.len() + name.len() + "//pull/".len() + digits;
-        let repo = format!("{owner}/{name}");
-        out.push((at..end, PrLink { url: format!("{GITHUB}{repo}/pull/{number}"), repo, number }));
-    }
-    out
-}
-
-/// The PR among a lead's changes that `link` names, for its state and checks.
-pub fn pr_of<'a>(changes: &'a [LeadChange], link: &PrLink) -> Option<&'a crate::api::PullRequest> {
-    changes.iter().filter_map(|c| c.pr.as_ref()).find(|pr| pr.url.trim_end_matches('/') == link.url)
-}
-
-/// A PR's state as the chip reads it: its state word, then the review and the checks while open.
-pub fn pr_words(pr: &crate::api::PullRequest) -> Vec<&'static str> {
-    let state = match (pr.state.as_str(), pr.draft) {
-        ("merged", _) => "Merged",
-        ("closed", _) => "Closed",
-        (_, true) => "Draft",
-        _ => "Open",
-    };
-    let mut words = vec![state];
-    if state == "Open" || state == "Draft" {
-        words.extend(match pr.review.as_str() {
-            "approved" => Some("approved"),
-            "changes_requested" => Some("changes requested"),
-            _ => None,
-        });
-        words.extend(match pr.checks.as_str() {
-            "success" => Some("checks passing"),
-            "failure" => Some("checks failing"),
-            "pending" => Some("checks running"),
-            _ => None,
-        });
-    }
-    words
-}
-
-impl Reading {
-    pub fn of(report: &str, home: &Path) -> Reading {
-        let lines: Vec<&str> = report.lines().collect();
-        let mut fence: Option<&str> = None;
-        let mut found = None;
-        let mut linked: Vec<ReadItem> = Vec::new();
-        for (at, line) in lines.iter().enumerate() {
-            if let Some(marker) = paths::fence_marker(line) {
-                fence = match fence {
-                    None => Some(marker),
-                    Some(open) if open == marker => None,
-                    open => open,
-                };
-                continue;
-            }
-            if fence.is_some() || line.starts_with("    ") || line.starts_with('\t') {
-                continue;
-            }
-            if let Some(rest) = after_read_label(line) {
-                let items = read_items(rest, home);
-                if !items.items.is_empty() || !items.only_items {
-                    found = Some((at, items));
-                }
-                continue;
-            }
-            for (_, link) in pr_links(line) {
-                if !linked.iter().any(|item| *item == ReadItem::Pr(link.clone())) {
-                    linked.push(ReadItem::Pr(link));
-                }
-            }
-        }
-        match found {
-            Some((at, ReadItems { items, only_items: true })) => {
-                let kept: Vec<&str> = lines.iter().enumerate().filter(|&(i, _)| i != at).map(|(_, line)| *line).collect();
-                Reading { items, report: kept.join("\n").trim().to_string() }
-            }
-            Some((_, ReadItems { items, only_items: false })) => Reading { items, report: report.to_string() },
-            None => Reading { items: linked, report: report.to_string() },
-        }
-    }
-}
-
-fn after_read_label(line: &str) -> Option<&str> {
-    let line = line.trim().trim_start_matches(['-', '*', '_', ' ']);
-    let rest = line.strip_prefix("Read")?.trim_start_matches(['*', '_']).strip_prefix(':')?;
-    Some(rest.trim_start_matches(['*', '_']).trim())
-}
-
-struct ReadItems {
-    items: Vec<ReadItem>,
-    only_items: bool,
-}
-
-fn read_items(rest: &str, home: &Path) -> ReadItems {
-    let mut items: Vec<ReadItem> = Vec::new();
-    let mut leftover = String::new();
-    let mut add = |item: ReadItem| {
-        if !items.contains(&item) {
-            items.push(item);
-        }
-    };
-    for (at, part) in rest.split('`').enumerate() {
-        if at % 2 == 1 {
-            let written = part.trim();
-            if let Some((_, link)) = pr_links(written).into_iter().next() {
-                add(ReadItem::Pr(link));
-            } else if let Some(path) = paths::existing(written, home) {
-                add(ReadItem::File { written: written.to_string(), path });
-            } else {
-                leftover.push_str(written);
-            }
-            continue;
-        }
-        let mut found: Vec<(std::ops::Range<usize>, ReadItem)> =
-            pr_links(part).into_iter().map(|(r, link)| (r, ReadItem::Pr(link))).collect();
-        let mut masked = part.to_string();
-        for (range, _) in &found {
-            masked.replace_range(range.clone(), &" ".repeat(range.len()));
-        }
-        for (range, path) in paths::find_paths(&masked, home) {
-            found.push((range.clone(), ReadItem::File { written: part[range].to_string(), path }));
-        }
-        found.sort_by_key(|(range, _)| range.start);
-        let mut gap = 0;
-        for (range, item) in found {
-            leftover.push_str(&part[gap..range.start]);
-            leftover.push(' ');
-            add(item);
-            gap = range.end;
-        }
-        leftover.push_str(&part[gap..]);
-        leftover.push(' ');
-    }
-    let separator = |c: char| c.is_whitespace() || ",;.()[]*_<>".contains(c);
-    let only_items = leftover.split(separator).all(|word| word.is_empty() || word == "and" || word == "&");
-    ReadItems { items, only_items }
-}
-
 #[cfg(test)]
 mod tests {
     use rune::{App, Env, Key, KeyEvent, Mods};
@@ -445,128 +284,6 @@ mod tests {
 
     fn change(value: Value) -> LeadChange {
         serde_json::from_value(value).unwrap()
-    }
-
-    fn written(read: &Reading) -> Vec<&str> {
-        read.items
-            .iter()
-            .map(|item| match item {
-                ReadItem::File { written, .. } => written.as_str(),
-                ReadItem::Pr(link) => link.url.as_str(),
-            })
-            .collect()
-    }
-
-    #[test]
-    fn the_read_line_names_documents_and_leaves_the_report_when_all_are_there() {
-        let home = tempfile::tempdir().unwrap();
-        let root = home.path().display().to_string();
-        for doc in ["days/2026-12-21.md", "plans/design.md", "mock.html", "Application Support/wt/plan.md"] {
-            let path = home.path().join(doc);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, "x").unwrap();
-        }
-        let report = format!("Built it.\n\nRecorded: tooling/notes.md, commit abc\nRead: `{root}/days/2026-12-21.md`, ~/plans/design.md.");
-        let read = Reading::of(&report, home.path());
-        assert_eq!(written(&read), [format!("{root}/days/2026-12-21.md"), "~/plans/design.md".into()]);
-        assert_eq!(read.report, "Built it.\n\nRecorded: tooling/notes.md, commit abc");
-
-        for kept in [format!("Read: [mock]({root}/mock.html)"), "Read: ~/plans/design.md (sections 3 and 4 only)".to_string()] {
-            let read = Reading::of(&kept, home.path());
-            assert_eq!(read.items.len(), 1, "{kept}");
-            assert_eq!(read.report, kept, "words beside the paths keep the line");
-        }
-
-        let spaced =
-            Reading::of(&format!("Done.\n**Read:** {root}/Application Support/wt/plan.md and ~/plans/design.md\n\nThanks"), home.path());
-        assert_eq!(
-            written(&spaced),
-            [format!("{root}/Application Support/wt/plan.md"), "~/plans/design.md".into()],
-            "an unquoted path keeps its spaces"
-        );
-        assert_eq!(spaced.report, "Done.\n\nThanks");
-    }
-
-    #[test]
-    fn a_read_line_names_prs_beside_documents() {
-        let home = tempfile::tempdir().unwrap();
-        let doc = home.path().join("plan.md");
-        std::fs::write(&doc, "x").unwrap();
-        let report = format!("Done.\nRead: https://github.com/o/r/pull/12, `{}` and <https://github.com/o/r/pull/13>.", doc.display());
-        let read = Reading::of(&report, home.path());
-        assert_eq!(written(&read), ["https://github.com/o/r/pull/12", &doc.display().to_string(), "https://github.com/o/r/pull/13"]);
-        assert_eq!(read.report, "Done.");
-    }
-
-    #[test]
-    fn without_a_read_line_the_reports_pr_links_stand_in() {
-        let home = tempfile::tempdir().unwrap();
-        let report =
-            "Opened https://github.com/o/r/pull/7 and [the stack](https://github.com/o/r/pull/8/files); see https://github.com/o/r/pull/7.";
-        let read = Reading::of(report, home.path());
-        assert_eq!(written(&read), ["https://github.com/o/r/pull/7", "https://github.com/o/r/pull/8"]);
-        assert_eq!(read.report, report, "the report stays as written");
-        assert!(Reading::of("See https://github.com/o/r/issues/7", home.path()).items.is_empty());
-        let indented = Reading::of("Like so:\n\n    Read: /x/y.md\n", home.path());
-        assert!(indented.items.is_empty() && indented.report.contains("Read:"), "an indented code line isn't a Read: line");
-    }
-
-    #[test]
-    fn a_pr_chip_reads_its_state_review_and_checks() {
-        let pr = |v: Value| serde_json::from_value::<crate::api::PullRequest>(v).unwrap();
-        assert_eq!(
-            pr_words(&pr(json!({"state": "open", "review": "approved", "checks": "success"}))),
-            ["Open", "approved", "checks passing"]
-        );
-        assert_eq!(pr_words(&pr(json!({"state": "open", "draft": true, "checks": "pending"}))), ["Draft", "checks running"]);
-        assert_eq!(pr_words(&pr(json!({"state": "merged", "review": "approved", "checks": "success"}))), ["Merged"]);
-        let changes = [change(json!({"pr": {"number": 12, "url": "https://github.com/o/r/pull/12", "state": "open"}}))];
-        let link = |n: i64| PrLink { url: format!("https://github.com/o/r/pull/{n}"), repo: "o/r".into(), number: n };
-        assert_eq!(pr_of(&changes, &link(12)).map(|p| p.number), Some(12));
-        assert!(pr_of(&changes, &link(13)).is_none());
-    }
-
-    #[test]
-    fn a_missing_document_gets_no_chip_and_keeps_the_line_in_the_report() {
-        let home = tempfile::tempdir().unwrap();
-        let doc = home.path().join("plan.md");
-        std::fs::write(&doc, "x").unwrap();
-        for report in
-            [format!("Done.\nRead: /nowhere/plan.md, {}", doc.display()), format!("Done.\nRead: `/nowhere/a b.md`, `{}`", doc.display())]
-        {
-            let read = Reading::of(&report, home.path());
-            assert_eq!(read.items, [ReadItem::File { written: doc.display().to_string(), path: doc.clone() }], "{report}");
-            assert_eq!(read.report, report);
-        }
-        let none = Reading::of("Done.\nRead: ~/gone.md\nRead: none", home.path());
-        assert!(none.items.is_empty());
-        assert_eq!(none.report, "Done.\nRead: ~/gone.md\nRead: none", "a later line with no path doesn't count");
-    }
-
-    #[test]
-    fn bold_that_stops_before_the_colon_still_counts() {
-        let home = tempfile::tempdir().unwrap();
-        let doc = home.path().join("c.md");
-        std::fs::write(&doc, "x").unwrap();
-        let read = Reading::of(&format!("**Read**: {}", doc.display()), home.path());
-        assert_eq!(written(&read), [doc.display().to_string()]);
-    }
-
-    #[test]
-    fn no_read_line_or_nothing_to_read_leaves_the_report_alone() {
-        let home = tempfile::tempdir().unwrap();
-        for report in [
-            "Done.\nRecorded: nothing new",
-            "Done.\nRead: none",
-            "Done.\nRead: the notes in tooling",
-            "Ready: yes",
-            "Like this:\n```\nRead: /x/y.md\n```",
-            "~~~\nRead: /x/y.md\n~~~",
-        ] {
-            let read = Reading::of(report, home.path());
-            assert!(read.items.is_empty(), "{report:?}: {:?}", read.items);
-            assert_eq!(read.report, report);
-        }
     }
 
     #[test]
@@ -782,6 +499,8 @@ mod tests {
         rt.frame(1.0 / 60.0);
         let all = texts(&rt);
         assert!(all.iter().any(|t| t == "design.md"), "{all:?}");
+        let folder = std::fs::canonicalize(dir.path()).unwrap_or(dir.path().to_path_buf());
+        assert!(all.iter().any(|t| *t == folder.display().to_string() || *t == dir.path().display().to_string()), "its folder: {all:?}");
         assert!(rt.find("read-1").is_none(), "a missing document gets no chip");
         assert!(all.iter().any(|t| t.contains("Read:")), "with a document missing, the line stays in the report: {all:?}");
         assert!(all.iter().any(|t| t.contains("Recorded:")));
@@ -807,7 +526,7 @@ mod tests {
     fn a_pr_chip_shows_its_state_and_opens_in_the_browser() {
         let mut rt = runtime("lead-lint", false);
         let pr = json!([{"repo": "/r", "worktree": "/wt", "branch": "b", "files": [],
-            "pr": {"number": 412, "url": "https://github.com/example/tally/pull/412", "state": "open", "checks": "success", "review": "approved"}}]);
+            "pr": {"number": 412, "url": "https://github.com/example/tally/pull/412", "state": "open", "checks": "success", "review_decision": "approved"}}]);
         feed(&mut rt, done_lead("Opened the PR.\nRead: https://github.com/example/tally/pull/412", pr));
         rt.frame(1.0 / 60.0);
         let all = texts(&rt);
@@ -825,6 +544,7 @@ mod tests {
         rt.frame(1.0 / 60.0);
         let all = texts(&rt);
         assert!(all.iter().any(|t| t == "PR #9") && all.iter().any(|t| t == "o/r"), "{all:?}");
+        assert!(all.iter().any(|t| t == "Ready to review"), "a PR to look at is something to review: {all:?}");
     }
 
     #[test]

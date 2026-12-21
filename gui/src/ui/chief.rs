@@ -139,7 +139,7 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
         list = list.child(text("Earlier messages in the TUI").key("chief-earlier").font(sans(12.5, 400.0)).color(p.ink4).px(pad));
     }
     let divider = s.divider();
-    let handles = s.linking().version;
+    let links = s.linking().version;
     for entry in &held[hidden..] {
         let id = entry.id();
         if let Some((_, read_at)) = divider.as_ref().filter(|(at, _)| at == id) {
@@ -148,7 +148,7 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
         }
         let drawn = match entry {
             Entry::Line(line) => {
-                let version = (line.text().len(), line.quote.clone(), line.pending, handles, wide);
+                let version = (line.text().len(), line.quote.clone(), line.pending, links, wide);
                 memo(format!("chief-line-{}", line.id), version, || message(s, line, pad, p))
             }
             Entry::Wakes { key, turns, updates, failed, .. } => wakes(key, *turns, *updates, *failed, pad, p),

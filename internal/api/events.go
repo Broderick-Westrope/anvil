@@ -251,9 +251,10 @@ type PullRequest struct {
 	Base  string `json:"base,omitempty"`
 	// Checks is success, failure or pending, or empty with no checks.
 	Checks string `json:"checks,omitempty"`
-	// Review is approved, changes_requested or review_required, or empty
-	// when the repo asks for no review.
-	Review string `json:"review,omitempty"`
+	// ReviewDecision is GitHub's review decision: approved,
+	// changes_requested or review_required, or empty when the repo asks
+	// for no review.
+	ReviewDecision string `json:"review_decision,omitempty"`
 }
 
 // LeadActivity is what a working lead is doing.

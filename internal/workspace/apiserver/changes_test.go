@@ -99,7 +99,7 @@ func TestChangesReadAPullRequest(t *testing.T) {
 	require.Equal(t, "open", got[0].PR.State)
 	require.True(t, got[0].PR.Draft)
 	require.Equal(t, "pending", got[0].PR.Checks)
-	require.Equal(t, "approved", got[0].PR.Review)
+	require.Equal(t, "approved", got[0].PR.ReviewDecision)
 }
 
 func TestChangesSkipPathsOutsideARepo(t *testing.T) {

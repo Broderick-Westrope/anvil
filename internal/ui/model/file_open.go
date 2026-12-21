@@ -145,7 +145,8 @@ func (f *fileOpenFeature) resolve(path string) (string, error) {
 // default on Windows, runs a PDF's scripts. The sniff catches a
 // passive name on active content, since some openers (xdg-open) go by
 // content. Everything else, and anything executable, is left to e, which
-// opens it as text.
+// opens it as text. The GUI mirrors this list and the sniff in
+// gui/src/paths.rs, whose test reads this map.
 var openTypes = map[string]string{
 	".txt": "text/plain", ".md": "text/plain", ".markdown": "text/plain",
 	".log": "text/plain", ".json": "text/plain", ".jsonl": "text/plain",

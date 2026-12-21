@@ -262,10 +262,10 @@ A change in `lead.changes[]`:
 {"repo": "/abs/repo", "worktree": "/abs/worktree", "branch": "feat/x", "base": "main",
  "ahead": 3, "unpushed": 1, "uncommitted": 2,
  "files": [{"path": "internal/a.go", "added": 10, "deleted": 2}],
- "pr": {"number": 231, "url": "https://github.com/...", "state": "open", "draft": false, "checks": "pending", "review": "approved"}, "pr_error": ""}
+ "pr": {"number": 231, "url": "https://github.com/...", "state": "open", "draft": false, "checks": "pending", "review_decision": "approved"}, "pr_error": ""}
 ```
 
-`pr.state` is `open`, `merged` or `closed`, and `draft` is separate. `review` is GitHub's review decision lowercased (`approved`, `changes_requested`, `review_required`), absent when the repo asks for none. With no PR, the field is absent, and the client shows a local branch. `base` is the PR's base when a PR exists, else the remote's default branch. A gh stack is one change per layer, and the client groups layers by matching `base` to another change's `branch`.
+`pr.state` is `open`, `merged` or `closed`, and `draft` is separate. `review_decision` is GitHub's review decision lowercased (`approved`, `changes_requested`, `review_required`), absent when the repo asks for none. With no PR, the field is absent, and the client shows a local branch. `base` is the PR's base when a PR exists, else the remote's default branch. A gh stack is one change per layer, and the client groups layers by matching `base` to another change's `branch`.
 
 **Merging across endpoints** (v1 design §12):
 - `session`, `message`, `lead`, `question`, `subagent_call`, `background_task` and `permission` merge by key.
