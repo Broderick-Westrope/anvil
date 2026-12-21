@@ -10,7 +10,7 @@ use crate::api::Lead;
 use crate::app::{Mode, State};
 use crate::model;
 use crate::theme::{self, Palette, mono, sans, serif};
-use crate::transcript::{self, ReceiptState, SpecState, Specialist, Summary, TRACE_LEN};
+use crate::transcript::{self, HISTORY_LEN, ReceiptState, SpecState, Specialist, Summary, TRACE_LEN};
 
 fn clock(ms: i64) -> String {
     let at = LocalTime::at(ms);
@@ -120,8 +120,6 @@ fn banner(key: &str, glyph: &'static Icon, line: String, p: &Palette) -> El {
         .child(icon(glyph, 16.0).color(p.ink2))
         .child(text(line).font(sans(14.0, 400.0)).color(p.ink2).wrap().grow(1.0))
 }
-
-const HISTORY_LEN: usize = 3;
 
 fn trace_head(s: &State, steps: usize, latest: usize, p: &Palette) -> El {
     let mut head = row()

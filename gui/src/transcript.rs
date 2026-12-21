@@ -13,6 +13,7 @@ use crate::readable::{self, Label, clip, field};
 use crate::wire::StreamMsg;
 
 pub const TRACE_LEN: usize = 5;
+pub const HISTORY_LEN: usize = 3;
 pub const DETAIL_LINES: usize = 8;
 pub const DETAIL_CHARS: usize = 600;
 /// How many tool calls a transcript keeps.
