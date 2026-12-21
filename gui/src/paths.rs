@@ -10,7 +10,7 @@ use rune_kit::TextLink;
 pub const FILE: &str = "file://";
 
 #[rustfmt::skip]
-const OPENS: &[&str] = &[
+const SAFE_TO_OPEN: &[&str] = &[
     "md", "markdown", "mdx", "txt", "text", "rst", "adoc", "org", "pdf", "rtf",
     "json", "jsonl", "yaml", "yml", "toml", "csv", "tsv", "log", "xml", "diff", "patch", "mmd", "mermaid",
     "docx", "xlsx", "pptx", "pages", "numbers", "ipynb",
@@ -25,11 +25,12 @@ const PACKAGES: &[&str] = &[
     "playground", "xcarchive",
 ];
 
-const SKIPPED: &[&str] = &["/usr/", "/bin/", "/sbin/", "/dev/", "/etc/", "/system/", "/private/etc/", "/volumes/", "/net/", "/network/"];
+const NEVER_LINKED_PREFIXES: &[&str] =
+    &["/usr/", "/bin/", "/sbin/", "/dev/", "/etc/", "/system/", "/private/etc/", "/volumes/", "/net/", "/network/"];
 
-const SKIPPED_HOME: &[&str] = &["Library/CloudStorage/", "Library/Mobile Documents/"];
+const CLOUD_SYNCED_HOME_DIRS: &[&str] = &["Library/CloudStorage/", "Library/Mobile Documents/"];
 
-const SPACED_WORDS: usize = 4;
+const MAX_WORDS_ACROSS_SPACES: usize = 4;
 
 /// `source` with each `~/` that starts a word escaped as `\~/`, outside code fences and inline
 /// code: the Markdown parser strikes text through between two single `~`, which would eat the
@@ -90,7 +91,7 @@ pub fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
 
-fn expand(path: &str, home: &Path) -> Option<PathBuf> {
+fn linkable_path(path: &str, home: &Path) -> Option<PathBuf> {
     let written_home = path.starts_with("~/");
     let path = match path.strip_prefix("~/") {
         Some(_) if home.as_os_str().is_empty() => return None,
@@ -100,11 +101,14 @@ fn expand(path: &str, home: &Path) -> Option<PathBuf> {
     };
     let path = lexical(&path);
     let shown = path.to_string_lossy().to_lowercase();
-    let cloud = SKIPPED_HOME.iter().any(|dir| shown.starts_with(&home.join(dir).to_string_lossy().to_lowercase()));
-    let normal = |p: &Path| p.components().filter(|c| matches!(c, Component::Normal(_))).count();
-    let deep_enough = if written_home { normal(&path) > normal(home) } else { normal(&path) >= 2 };
-    let skipped = cloud || SKIPPED.iter().any(|skip| shown.starts_with(skip));
-    (deep_enough && !skipped).then_some(path)
+    let cloud = CLOUD_SYNCED_HOME_DIRS.iter().any(|dir| shown.starts_with(&home.join(dir).to_string_lossy().to_lowercase()));
+    let skipped = cloud || NEVER_LINKED_PREFIXES.iter().any(|skip| shown.starts_with(skip));
+    (!is_bare_folder(&path, home, written_home) && !skipped).then_some(path)
+}
+
+fn is_bare_folder(path: &Path, home: &Path, written_home: bool) -> bool {
+    let depth = |p: &Path| p.components().filter(|c| matches!(c, Component::Normal(_))).count();
+    if written_home { depth(path) <= depth(home) } else { depth(path) < 2 }
 }
 
 fn lexical(path: &Path) -> PathBuf {
@@ -124,7 +128,7 @@ fn lexical(path: &Path) -> PathBuf {
 /// The file `written` (absolute or `~/`) names, if it exists: the path itself, or the path
 /// before a `:line`, `:line:col` or `:from-to` suffix.
 pub fn existing(written: &str, home: &Path) -> Option<PathBuf> {
-    if let Some(path) = expand(written, home).filter(|p| p.exists()) {
+    if let Some(path) = linkable_path(written, home).filter(|p| p.exists()) {
         return Some(path);
     }
     let (before, suffix) = written.rsplit_once(':')?;
@@ -136,7 +140,7 @@ pub fn existing(written: &str, home: &Path) -> Option<PathBuf> {
     if !numbers {
         return None;
     }
-    expand(before, home).filter(|p| p.exists())
+    linkable_path(before, home).filter(|p| p.exists())
 }
 
 fn path_target(path: &Path) -> String {
@@ -174,7 +178,7 @@ pub fn find_paths(run: &str, home: &Path) -> Vec<(Range<usize>, PathBuf)> {
         }
         let word_end = |start: usize| run[start..].find(breaks_path).map_or(run.len(), |i| start + i);
         let mut ends = vec![word_end(at)];
-        while ends.len() <= SPACED_WORDS {
+        while ends.len() <= MAX_WORDS_ACROSS_SPACES {
             let end = *ends.last().unwrap_or(&at);
             let next = &run[end..];
             if !next.starts_with(' ') || next[1..].chars().next().is_none_or(breaks_path) {
@@ -209,13 +213,13 @@ pub enum Opening {
 }
 
 /// How a link opens `path` (already resolved past symlinks): a folder that isn't a package, or a
-/// file whose extension is in `OPENS`, opens; anything else is shown in Finder.
+/// file whose extension is in `SAFE_TO_OPEN`, opens; anything else is shown in Finder.
 pub fn how_to_open(path: &Path) -> Opening {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let opens = if path.is_dir() {
         !PACKAGES.contains(&ext.as_str()) && !path.join("Contents").is_dir()
     } else {
-        path.is_file() && OPENS.contains(&ext.as_str())
+        path.is_file() && SAFE_TO_OPEN.contains(&ext.as_str())
     };
     if opens { Opening::Open } else { Opening::Reveal }
 }
@@ -270,7 +274,7 @@ mod tests {
             "/tmp",
             "~/",
         ] {
-            assert_eq!(expand(skipped, home.path()), None, "{skipped}");
+            assert_eq!(linkable_path(skipped, home.path()), None, "{skipped}");
         }
     }
 

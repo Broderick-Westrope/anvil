@@ -285,18 +285,18 @@ impl Reading {
             if opener.starts_with("```") || opener.starts_with("~~~") {
                 fenced = !fenced;
             } else if !fenced && let Some(rest) = read_line(line) {
-                let (docs, complete) = read_docs(rest, home);
-                if !docs.is_empty() || !complete {
-                    found = Some((at, docs, complete));
+                let line = read_docs(rest, home);
+                if !line.docs.is_empty() || !line.all_found {
+                    found = Some((at, line));
                 }
             }
         }
         match found {
-            Some((at, docs, true)) => {
+            Some((at, ReadLine { docs, all_found: true })) => {
                 let kept: Vec<&str> = lines.iter().enumerate().filter(|&(i, _)| i != at).map(|(_, line)| *line).collect();
                 Reading { docs, report: kept.join("\n").trim().to_string() }
             }
-            Some((_, docs, false)) => Reading { docs, report: report.to_string() },
+            Some((_, ReadLine { docs, all_found: false })) => Reading { docs, report: report.to_string() },
             None => Reading { docs: Vec::new(), report: report.to_string() },
         }
     }
@@ -308,11 +308,16 @@ fn read_line(line: &str) -> Option<&str> {
     Some(rest.trim_start_matches(['*', '_']).trim())
 }
 
-fn read_docs(rest: &str, home: &std::path::Path) -> (Vec<Doc>, bool) {
+struct ReadLine {
+    docs: Vec<Doc>,
+    all_found: bool,
+}
+
+fn read_docs(rest: &str, home: &std::path::Path) -> ReadLine {
     let path_shaped = |p: &str| p.starts_with('/') || p.starts_with("~/");
     let unfound = |text: &str| text.split(|c: char| c.is_whitespace() || "([".contains(c)).any(path_shaped);
     let mut docs: Vec<Doc> = Vec::new();
-    let mut complete = true;
+    let mut all_found = true;
     let mut add = |written: &str, path: std::path::PathBuf| {
         if !docs.iter().any(|d| d.path == path) {
             docs.push(Doc { written: written.to_string(), path });
@@ -323,20 +328,20 @@ fn read_docs(rest: &str, home: &std::path::Path) -> (Vec<Doc>, bool) {
             let written = part.trim();
             match crate::paths::existing(written, home) {
                 Some(path) => add(written, path),
-                None if path_shaped(written) => complete = false,
+                None if path_shaped(written) => all_found = false,
                 None => {}
             }
             continue;
         }
         let mut gap = 0;
         for (range, path) in crate::paths::find_paths(part, home) {
-            complete &= !unfound(&part[gap..range.start]);
+            all_found &= !unfound(&part[gap..range.start]);
             add(&part[range.clone()], path);
             gap = range.end;
         }
-        complete &= !unfound(&part[gap..]);
+        all_found &= !unfound(&part[gap..]);
     }
-    (docs, complete)
+    ReadLine { docs, all_found }
 }
 
 #[cfg(test)]
