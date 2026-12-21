@@ -55,7 +55,9 @@ type ChiefLead struct {
 	// StateSince is when the lead entered Display, in Unix milliseconds.
 	StateSince int64
 	// CurrentTool is the tool a working lead is on, read from its leaf.
-	CurrentTool            string
+	CurrentTool string
+	// CurrentToolDescription is the description the current call gave, such
+	// as a bash call's "Build GUI binary".
 	CurrentToolDescription string
 	// RunsElsewhere is whether another live process runs its call.
 	RunsElsewhere bool
@@ -132,7 +134,8 @@ func (w *AppWorkspace) AgentCallRunning(call session.SubagentCall) bool {
 
 // currentTool is the tool a running session with leaf is on: the last tool
 // call of its leaf, while that's an assistant message, since tool results
-// arrive as the next message.
+// arrive as the next message. Its description is the first non-empty line,
+// clipped to maxToolDescription runes.
 func (w *AppWorkspace) currentTool(ctx context.Context, leaf string) (name, description string) {
 	if leaf == "" || w.app.Messages == nil {
 		return "", ""
@@ -152,7 +155,23 @@ func (w *AppWorkspace) currentTool(ctx context.Context, leaf string) (name, desc
 	if json.Unmarshal([]byte(call.Input), &input) != nil {
 		return call.Name, ""
 	}
-	return call.Name, strings.TrimSpace(input.Description)
+	return call.Name, firstLine(input.Description, maxToolDescription)
+}
+
+const maxToolDescription = 120
+
+func firstLine(text string, limit int) string {
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if runes := []rune(line); len(runes) > limit {
+			return string(runes[:limit])
+		}
+		return line
+	}
+	return ""
 }
 
 // MarkLeadViewed records that the user viewed the lead in sessionID now.
