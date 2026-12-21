@@ -41,6 +41,7 @@ pub struct SlimResult {
     pub outcome: Option<readable::Outcome>,
     pub subagent_id: Option<String>,
     pub receipt: bool,
+    pub queued: bool,
     pub finished_at: i64,
 }
 
@@ -100,6 +101,7 @@ pub fn slim(message: &Message) -> SlimMessage {
                     outcome: task.then(|| readable::outcome(&result.content)).flatten(),
                     subagent_id: task.then(|| readable::subagent_id(&result.content)).flatten(),
                     receipt: task && readable::is_receipt(&result.content),
+                    queued: task && readable::is_queued(&result.content),
                     finished_at: result.finished_at,
                 });
             }
@@ -492,7 +494,7 @@ impl Transcript {
                 }
                 kind
             });
-            if let Some(kind) = &role {
+            if let Some(kind) = role.as_ref().filter(|_| !result.is_some_and(|r| r.queued)) {
                 let running = self.calls.get(&call.id).is_some_and(|c| c.state == "running");
                 let report = result.filter(|r| r.receipt).and_then(|r| r.subagent_id.as_ref()).and_then(|id| {
                     let nth = receipts.entry(id.clone()).or_default();
@@ -768,6 +770,17 @@ mod tests {
         t.apply(running("t2", "running"));
         assert_eq!(summaries(&t), ["1 critical", "Running"], "the resumed call doesn't reuse the earlier report");
         assert_eq!(t.specialists[0].state(), SpecState::Running);
+
+        let queued = SlimResult { id: "t3".into(), queued: true, subagent_id: Some("rev-1".into()), ..SlimResult::default() };
+        t.apply(SessionNews::Message(SlimMessage {
+            id: "m3".into(),
+            calls: vec![call("t3", 7_000, "", "rev-1")],
+            results: vec![queued],
+            reports: vec![],
+            at: 7_000,
+        }));
+        assert_eq!(summaries(&t), ["1 critical", "Running"], "a message queued for it is no call of its own");
+        assert_eq!(t.steps.iter().map(Step::count).sum::<usize>(), 3, "but stays in the trace");
 
         t.apply(notice("n2", 9_000, "Verdict: APPROVE"));
         t.apply(running("t2", "completed"));

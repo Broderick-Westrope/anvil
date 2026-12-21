@@ -240,8 +240,18 @@ pub fn command_failed(command: &str, code: i64) -> bool {
 }
 
 pub fn is_receipt(result: &str) -> bool {
+    first_line(result).starts_with("Started subagent ")
+}
+
+/// A task call that only queued a message for a specialist still running.
+pub fn is_queued(result: &str) -> bool {
     let first = first_line(result);
-    first.starts_with("Started subagent ") || (first.starts_with("Subagent ") && first.contains(" is still running"))
+    first.starts_with("Subagent ") && first.contains(" is still running, so your message was queued")
+}
+
+fn is_finishing(result: &str) -> bool {
+    let first = first_line(result);
+    first.starts_with("Subagent ") && first.contains(" is finishing; resume it after its result arrives")
 }
 
 fn strip_markdown(line: &str) -> String {
@@ -366,7 +376,7 @@ fn is_pass(verdict: &str) -> bool {
 }
 
 pub fn outcome(result: &str) -> Option<Outcome> {
-    if is_receipt(result) {
+    if is_receipt(result) || is_queued(result) || is_finishing(result) {
         return None;
     }
     let lines: Vec<&str> = result.lines().filter(|line| !line.starts_with("subagent_id: ")).collect();
@@ -538,6 +548,11 @@ mod tests {
         let bold = "**Recommendation: all links use the accent colour, mentions get a bolder weight.** I didn't edit code.";
         assert_eq!(said(bold).as_deref(), Some("All links use the accent colour, mentions get a bolder weight"));
         assert_eq!(outcome("Started subagent x in the background. Its result will arrive.\n\nsubagent_id: x"), None);
+        let queued =
+            "Subagent x is still running, so your message was queued for it. It reads the message at its next step.\n\nsubagent_id: x";
+        assert!(is_queued(queued) && !is_receipt(queued));
+        assert_eq!(outcome(queued), None);
+        assert_eq!(outcome("Subagent x is finishing; resume it after its result arrives.\n\nsubagent_id: x"), None);
         assert_eq!(subagent_id("Done.\n\nsubagent_id: fixer-3\n").as_deref(), Some("fixer-3"));
     }
 
