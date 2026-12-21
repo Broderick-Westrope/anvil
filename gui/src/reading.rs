@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::api::{LeadChange, PullRequest};
 use crate::model::ChangeLook;
 use crate::paths;
-use crate::review::{Checks, look_word};
+use crate::review::{Checks, decision_word, look_word};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reading {
@@ -58,16 +58,13 @@ pub fn pr_of<'a>(changes: &'a [LeadChange], link: &PrLink) -> Option<&'a PullReq
     changes.iter().filter_map(|c| c.pr.as_ref()).find(|pr| pr.url.trim_end_matches('/').eq_ignore_ascii_case(&link.url))
 }
 
-/// A PR chip's state: the state word, then while it's open the review decision and the checks.
+/// A PR chip's state: the state word, then while it's open the review decision (unless it only
+/// says a review is owed) and the checks.
 pub fn pr_words(pr: &PullRequest) -> Vec<&'static str> {
     let look = ChangeLook::of_pr(pr);
     let mut words: Vec<&'static str> = look_word(look).into_iter().collect();
     if matches!(look, ChangeLook::Open | ChangeLook::Draft) {
-        words.extend(match pr.review_decision.as_str() {
-            "approved" => Some("approved"),
-            "changes_requested" => Some("changes requested"),
-            _ => None,
-        });
+        words.extend(decision_word(pr).filter(|_| pr.review_decision != "review_required"));
         words.extend(Checks::of_pr(pr).map(Checks::words));
     }
     words
@@ -269,6 +266,12 @@ mod tests {
             ["Open", "approved", "checks passing"]
         );
         assert_eq!(pr_words(&pr(json!({"state": "open", "draft": true, "checks": "pending"}))), ["Draft", "checks running"]);
+        assert_eq!(pr_words(&pr(json!({"state": "open", "review_decision": "changes_requested"}))), ["Open", "changes requested"]);
+        assert_eq!(
+            pr_words(&pr(json!({"state": "open", "review_decision": "review_required", "checks": "success"}))),
+            ["Open", "checks passing"],
+            "the card is where Brodie reviews, so it doesn't say a review is owed"
+        );
         assert_eq!(pr_words(&pr(json!({"state": "merged", "review_decision": "approved", "checks": "success"}))), ["Merged"]);
         let changes: Vec<LeadChange> =
             serde_json::from_value(json!([{"pr": {"number": 12, "url": "https://github.com/O/R/pull/12", "state": "open"}}])).unwrap();

@@ -50,7 +50,7 @@ fn lint_lead(result: &str) -> serde_json::Value {
                 {"sha": "e07f3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f61", "subject": "Rename the rollout test", "committed_at": ago(20), "pushed": true}
             ],
             "commits_base": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", "commits_head": "e07f3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f61",
-            "pr": {"number": 412, "url": "https://github.com/example/tally/pull/412", "state": "open", "checks": "success"}
+            "pr": {"number": 412, "url": "https://github.com/example/tally/pull/412", "state": "open", "checks": "success", "review_decision": "review_required"}
         }],
         "recorded": [{
             "repo": "/Users/brodie/notes/tally", "worktree": "/Users/brodie/notes/tally", "branch": "main", "on_default_branch": true,
@@ -211,6 +211,50 @@ pub fn two_changes() -> crate::api::Event {
         }),
         ..Default::default()
     }
+}
+
+/// The row kinds the main fixture lacks, for the `kinds` scene: a done lead whose PR is approved
+/// and green, one whose report's first line is short, one with neither (a long report and no PR),
+/// and a lead waiting on its own job.
+pub fn row_kinds() -> Vec<crate::api::Event> {
+    let ago = |minutes: i64| NOW - minutes * MIN;
+    let leads = json!([
+        {
+            "session_id": "lead-ferry", "chief_session_id": "chief-topics", "handle": "ferry-sync",
+            "label": "Get the ferry sync job (#318) merged", "display_state": "done", "state_since": ago(40), "created_at": ago(180),
+            "result": "#318 is approved and its checks are green, so it only needs your merge.\n\nThe lead can't merge its own PR.",
+            "changes": [{
+                "repo": "/Users/brodie/dev/tally", "worktree": "/Users/brodie/wt/ferry-sync", "branch": "ferry-sync", "base": "main",
+                "ahead": 4, "unpushed": 0, "uncommitted": 0, "files": [],
+                "pr": {"number": 318, "url": "https://github.com/example/tally/pull/318", "state": "open", "checks": "success", "review_decision": "approved"}
+            }]
+        },
+        {
+            "session_id": "lead-disk", "chief_session_id": "chief-topics", "handle": "disk-cleanup",
+            "label": "Free disk space: clear regenerable caches", "display_state": "done", "state_since": ago(12), "created_at": ago(35),
+            "result": "Disk picks for you\n\nCleared 41 GB of caches that rebuild themselves. Another 60 GB is yours to choose from: old worktrees, simulator runtimes and model downloads."
+        },
+        {
+            "session_id": "lead-bare", "chief_session_id": "chief-topics", "handle": "notes-tidy",
+            "label": "Tidy the topic notes", "display_state": "done", "state_since": ago(8), "created_at": ago(20),
+            "result": "Merged the three duplicate notes into one file and dropped the stale links, so every topic points at it."
+        },
+        {
+            "session_id": "lead-tidepool", "chief_session_id": "chief-topics", "handle": "tidepool-charts",
+            "label": "Land the tidepool charts for tomorrow's milestone", "display_state": "waiting", "state_since": ago(15), "created_at": ago(120),
+            "waiting_on": "job: #427 review"
+        }
+    ]);
+    let serde_json::Value::Array(leads) = leads else { unreachable!("a JSON array") };
+    leads
+        .into_iter()
+        .map(|lead| crate::api::Event {
+            kind: "lead.changed".into(),
+            key: format!("lead:{}", lead["session_id"].as_str().expect("fixture session ID")),
+            data: lead,
+            ..Default::default()
+        })
+        .collect()
 }
 
 /// `@studio-alerts`'s question as one long paragraph with inline code and no blank line, the

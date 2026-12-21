@@ -5,7 +5,7 @@
 use rune::time::LocalTime;
 use rune::{Color, Cycle, El, Icon, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
 
-use super::sheet::{kind_line, kvline, section, subtitle, title};
+use super::sheet::{kind_line, kvline, section, title};
 use crate::api::Lead;
 use crate::app::{Mode, State};
 use crate::model;
@@ -26,12 +26,11 @@ pub fn view(s: &State, lead: &Lead, p: &Palette) -> El {
 }
 
 fn failed(s: &State, lead: &Lead, p: &Palette) -> El {
-    let headline = model::headline(lead);
-    let mut out = col().key("focus-lead").w_full().child(kind_line(&theme::X_CIRCLE, "Error", 0.0, p)).child(title(headline.clone(), p));
-    let label = model::label(lead);
-    if label != headline {
-        out = out.child(subtitle(label, p));
-    }
+    let mut out = col()
+        .key("focus-lead")
+        .w_full()
+        .child(kind_line(&theme::X_CIRCLE, "Error", &model::lead_handle(lead), 0.0, p))
+        .child(title(model::label(lead), p));
     if !lead.result.trim().is_empty() {
         out = out.child(section("The failure", p)).child(failure(&lead.result, p));
     }
@@ -66,7 +65,11 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
         _ => (&theme::DOT, "Working"),
     };
     let stopped = lead.display_state == "interrupted";
-    let mut out = col().key("focus-lead").w_full().child(kind_line(glyph, word, lead.cost, p)).child(title(model::label(lead), p));
+    let mut out = col()
+        .key("focus-lead")
+        .w_full()
+        .child(kind_line(glyph, word, &model::lead_handle(lead), lead.cost, p))
+        .child(title(model::label(lead), p));
     if lead.created_at > 0 {
         out = out.child(kvline("Started", &clock(lead.created_at), p));
     }

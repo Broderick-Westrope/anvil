@@ -527,6 +527,16 @@ fn asks(s: &mut State, selected: Option<Target>) {
     s.ensure_cursor();
 }
 
+/// The main fixture plus the row kinds it lacks, so the queue shows every status line.
+fn kinds(s: &mut State, selected: Option<Target>) {
+    scene(s, None);
+    for lead in fixture::row_kinds() {
+        s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(lead)));
+    }
+    s.select(selected);
+    s.ensure_cursor();
+}
+
 /// The proposal open in the field.
 fn question_edit(s: &mut State) {
     scene(s, Some(Target::Question(41)));
@@ -565,6 +575,7 @@ pub fn spec() -> AppSpec<State> {
             ("working", |s| scene(s, Some(Target::Lead("lead-gate".into())))),
             ("stopped", |s| scene(s, Some(Target::Lead("lead-prune".into())))),
             ("done", |s| scene(s, Some(Target::Lead("lead-lint".into())))),
+            ("kinds", |s| kinds(s, Some(Target::Lead("lead-ferry".into())))),
             ("done-multi", |s| {
                 scene(s, None);
                 s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::two_changes())));
@@ -918,6 +929,7 @@ mod tests {
             ("stopped", Target::Lead("lead-prune".into())),
             ("done-multi", Target::Lead("lead-sse".into())),
             ("done-mermaid", Target::Lead("lead-lint".into())),
+            ("kinds", Target::Lead("lead-ferry".into())),
             ("question-long", Target::Question(57)),
             ("question-edit", Target::Question(41)),
             ("ask", Target::Question(61)),
@@ -1670,6 +1682,57 @@ mod tests {
         rt.state.model.apply(Update::Stream("chief".into(), StreamMsg::Event(event)));
         rt.state.model.apply(Update::Stream("chief".into(), StreamMsg::Event(crate::fixture::two_changes())));
         rt.frame(0.0);
+    }
+
+    #[test]
+    fn a_lead_sheet_is_titled_by_its_label_and_names_its_handle() {
+        let text_of = |rt: &rune::Runtime<State>, key: &str| {
+            rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.text).unwrap_or_else(|| panic!("no {key}"))
+        };
+        for (target, label, handle) in [
+            (Target::Lead("lead-decay".into()), "Apply the daily tide decay", "@tide-decay"),
+            (Target::Lead("lead-lint".into()), "Add lint rules for deploy-gate owners", "@tally-lint"),
+            (Target::Lead("lead-gate".into()), "Map deploy-gate owners from CODEOWNERS", "@gate-owners"),
+        ] {
+            let rt = runtime(Some(target.clone()));
+            assert_eq!(text_of(&rt, "focus-title"), label, "{target:?}");
+            assert_eq!(text_of(&rt, "focus-handle"), format!("· {handle}"), "{target:?}");
+        }
+        let rt = runtime(Some(Target::Question(41)));
+        assert_eq!(text_of(&rt, "focus-subtitle"), "Stop flaky e2e tests blocking the deploy gate", "a question keeps its title");
+        assert_eq!(text_of(&rt, "focus-handle"), "· @pipeline-retry");
+    }
+
+    #[test]
+    fn every_row_kind_shows_one_status_line_under_its_handle() {
+        let mut rt = runtime_at((1440.0, 1400.0), None);
+        kinds(&mut rt.state, Some(Target::Question(41)));
+        rt.frame(0.0);
+        let line = |row: &str| {
+            let element = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(&format!("row-{row}/line")) || e.key.as_deref() == Some(&format!("row-{row}/status")));
+            element.unwrap_or_else(|| panic!("row-{row} has no status line"))
+        };
+        for (row, status) in [
+            ("question-41", "Cap retries at 5, or time-box the retry loop to 10 minutes?"),
+            ("permission-perm-1", "Wants to run npm run e2e -- --project=staging --repeat-each=5"),
+            ("lead-lead-decay", "Failed: go test ./tides/decay/... failed to build"),
+            ("lead-lead-lint", "PR #412 · review required · checks passing"),
+            ("lead-lead-sse", "PR #231 merged"),
+            ("lead-lead-ferry", "PR #318 approved · merge"),
+            ("lead-lead-disk", "Disk picks for you"),
+            ("lead-lead-bare", "Done"),
+            ("lead-lead-tidepool", "Waiting on #427 review"),
+            ("lead-lead-docs", "idle"),
+        ] {
+            let element = line(row);
+            assert_eq!(element.text.as_deref(), Some(status), "row-{row}");
+            assert!(element.rect[3] <= 21.0, "row-{row}'s status is one line, {:?}", element.rect);
+        }
+        let working = line("lead-lead-gate");
+        assert!(working.text.as_deref().is_none_or(str::is_empty), "a working row shows no status text: {:?}", working.text);
     }
 
     #[test]

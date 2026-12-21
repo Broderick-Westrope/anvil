@@ -660,7 +660,7 @@ pub fn handled_view(s: &State, q: &Question, p: &Palette) -> El {
     let mut out = col()
         .key("focus-handled")
         .w_full()
-        .child(kind_line(&theme::DONE, "Handled by the chief", 0.0, p))
+        .child(kind_line(&theme::DONE, "Handled by the chief", "", 0.0, p))
         .child(title(head, p))
         .child(subtitle(about, p));
     if q.resolved_at > 0 {

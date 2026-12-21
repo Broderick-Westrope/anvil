@@ -197,7 +197,7 @@ An MCP server with `lazy_description` set. It doesn't connect at startup, goes t
 
 A background child of the chief that owns one piece of work, from its start until it's closed. It runs the orchestrator's prompt and tools plus a lead section, the commands it can follow by path, and `ask_chief`, delegates to every specialist, and is named by a handle drawn from its task description (`herdr-env-leak`). The chief starts it on a brief or a command and steers it by resuming it; the user can open it and talk to it directly.
 
-The chief gives it a free-text label when it starts it, which clients show; leads from before labels show their session's title.
+The chief gives it a label of at most 8 words when it starts it, which clients show as the lead's sheet title (queue rows show a status line instead); leads from before labels show their session's title.
 
 A lead whose call completed keeps its own background jobs, unlike other subagents, whose jobs go to their parent: it is **waiting** while any still runs, and a job's end or watch match wakes the lead, not the chief, which hears only the lead's next report. After any other end, or a close, its jobs go to the chief or are killed.
 

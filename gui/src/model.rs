@@ -550,11 +550,15 @@ pub struct Item {
     pub kind: Kind,
     pub handle: String,
     pub meta: String,
-    /// The question's first line, a permission's description, or the lead's label.
+    /// The row's status line: the question's title, a permission's description, a failure, what a
+    /// waiting lead waits on, a done lead's [`crate::review::done_status`], or "idle"; empty for a working or
+    /// stopped lead, or a waiting one that doesn't say on what.
     pub text: String,
+    /// The asking or listed lead's label, for the row's tooltip; the sheet shows it as its title.
+    pub label: String,
     /// A permission's command, shown after "Wants to run".
     pub command: String,
-    /// A working, idle or stopped lead's tool or state, shown before its label in the row's tooltip;
+    /// A working or stopped lead's tool or state, shown before its label in the row's tooltip;
     /// a handled question's answer.
     pub status: String,
     /// A done lead's change count and glyph.
@@ -572,6 +576,7 @@ impl Item {
             handle,
             meta: String::new(),
             text,
+            label: String::new(),
             command: String::new(),
             status: String::new(),
             changes: 0,
@@ -622,6 +627,7 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
                 q.created_at,
             );
             item.unseen = model.lead(&q.lead_id).is_some_and(|l| l.unseen);
+            item.label = model.lead(&q.lead_id).map(label).unwrap_or_default();
             asks.push((q.lead_id.clone(), item));
         }
     }
@@ -632,6 +638,7 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
         let mut item = Item::new(Target::Permission(p.id.clone()), Kind::Permission, who, text, p.created_at);
         item.command = first_line(&p.input);
         item.unseen = lead.is_some_and(|l| l.unseen);
+        item.label = lead.map(label).unwrap_or_default();
         asks.push((lead.map(|l| l.session_id.clone()).unwrap_or_default(), item));
     }
     asks.retain(|(_, item)| !hidden.contains(&item.target));
@@ -647,18 +654,20 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
         }
         let row = |kind: Kind, since: i64| {
             let mut item =
-                Item::new(Target::Lead(lead.session_id.clone()), kind, handle(&lead.handle, &lead.session_id), label(lead), since);
+                Item::new(Target::Lead(lead.session_id.clone()), kind, handle(&lead.handle, &lead.session_id), String::new(), since);
+            item.label = label(lead);
             item.unseen = lead.unseen;
             item
         };
         match lead.display_state.as_str() {
             "error" => {
                 let mut item = row(Kind::Failed, lead.state_since);
-                item.text = headline(lead);
+                item.text = failed_status(lead);
                 needs.push(item);
             }
             "done" => {
                 let mut item = row(Kind::Review, lead.state_since);
+                item.text = crate::review::done_status(lead).text;
                 item.changes = lead.changes.len();
                 item.look = ChangeLook::of(&lead.changes);
                 review.push(item);
@@ -671,12 +680,12 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
             }
             "waiting" => {
                 let mut item = row(Kind::Waiting, lead.created_at);
-                item.status = if lead.waiting_on.is_empty() { "waiting".into() } else { format!("waiting on {}", lead.waiting_on) };
+                item.text = waiting_status(&lead.waiting_on);
                 working.push(item);
             }
             "idle" => {
                 let mut item = row(Kind::Idle, lead.created_at);
-                item.status = "idle".into();
+                item.text = "idle".into();
                 working.push(item);
             }
             "interrupted" => {
@@ -834,11 +843,31 @@ pub fn headline(lead: &Lead) -> String {
     if line.is_empty() { label(lead) } else { line }
 }
 
+/// A failed row's status: "Failed: " and the first line of what its last call returned, without
+/// inline Markdown.
+fn failed_status(lead: &Lead) -> String {
+    let line = plain_inline(&first_line(&lead.result));
+    if line.is_empty() { "Failed".into() } else { format!("Failed: {line}") }
+}
+
+/// A waiting row's status: what it waits on, without the `job: ` or `jobs: ` prefix; empty when
+/// it doesn't say.
+fn waiting_status(waiting_on: &str) -> String {
+    let on = waiting_on.trim();
+    let on = on.strip_prefix("jobs:").or_else(|| on.strip_prefix("job:")).map_or(on, str::trim_start);
+    if on.is_empty() { String::new() } else { format!("Waiting on {on}") }
+}
+
+/// A lead's `@handle`, as its row shows it.
+pub fn lead_handle(lead: &Lead) -> String {
+    handle(&lead.handle, &lead.session_id)
+}
+
 pub fn label(lead: &Lead) -> String {
     [&lead.label, &lead.title].into_iter().find(|text| !text.is_empty()).cloned().unwrap_or_else(|| short(&lead.session_id).to_string())
 }
 
-fn first_line(text: &str) -> String {
+pub(crate) fn first_line(text: &str) -> String {
     text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().to_string()
 }
 
@@ -1198,8 +1227,8 @@ mod tests {
             working,
             [
                 ("@early".into(), Kind::Working, 100, "Running a command".into()),
-                ("@resting".into(), Kind::Idle, 200, "idle".into()),
-                ("@watching".into(), Kind::Waiting, 250, "waiting on job: Watch #409/#410".into()),
+                ("@resting".into(), Kind::Idle, 200, String::new()),
+                ("@watching".into(), Kind::Waiting, 250, String::new()),
                 ("@late".into(), Kind::Working, 300, "Build GUI binary".into())
             ]
         );
@@ -1207,6 +1236,70 @@ mod tests {
 
         let held = queue(&model, &BTreeSet::from([Target::Permission("p".into())]));
         assert!(order(&held).contains(&Target::Lead("asking".into())), "while its permission is held the lead shows as working");
+    }
+
+    #[test]
+    fn each_row_shows_one_status_line_and_keeps_its_label() {
+        let mut model = two_hosts();
+        let lead = |id: &str, extra: Value| {
+            let mut data = json!({"session_id": id, "handle": id, "label": format!("{id} label"), "chief_session_id": "c-topics"});
+            data.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            event("lead.changed", &format!("lead:{id}"), data)
+        };
+        for e in [
+            lead("broke", json!({"display_state": "error", "result": "\npush rejected\nmore"})),
+            lead("silent", json!({"display_state": "error"})),
+            lead("finished", json!({"display_state": "done", "result": "Needs your merge OK"})),
+            lead("watching", json!({"display_state": "waiting", "waiting_on": "job: #427 review"})),
+            lead("waits", json!({"display_state": "waiting"})),
+            lead("quiet", json!({"display_state": "idle"})),
+            lead("busy", json!({"display_state": "working", "current_activity": {"tool": "bash"}})),
+            lead("asker", json!({"display_state": "working"})),
+        ] {
+            model.apply_event("chief", e);
+        }
+        model.apply_event(
+            "chief",
+            event(
+                "lead_question.changed",
+                "question:1",
+                json!({"question_id": 1, "lead_id": "asker", "chief_id": "c-topics", "state": "open",
+                    "body": "Close TLY-1432 yourself? It duplicates TLY-1431.", "updated_at": 1}),
+            ),
+        );
+        let rows: BTreeMap<String, (String, String)> =
+            queue(&model, &BTreeSet::new()).into_iter().flat_map(|g| g.items).map(|item| (item.handle, (item.text, item.label))).collect();
+        let row = |handle: &str| rows[handle].clone();
+        assert_eq!(row("@asker"), ("Close TLY-1432 yourself?".into(), "asker label".into()));
+        assert_eq!(row("@broke"), ("Failed: push rejected".into(), "broke label".into()));
+        assert_eq!(row("@silent").0, "Failed");
+        assert_eq!(row("@finished"), ("Needs your merge OK".into(), "finished label".into()));
+        assert_eq!(row("@watching").0, "Waiting on #427 review");
+        assert_eq!(row("@waits").0, "");
+        assert_eq!(row("@quiet").0, "idle");
+        assert_eq!(row("@busy"), (String::new(), "busy label".into()));
+    }
+
+    #[test]
+    fn a_waiting_status_drops_the_job_or_jobs_prefix() {
+        assert_eq!(waiting_status("job: #427 review"), "Waiting on #427 review");
+        assert_eq!(waiting_status("jobs: #427 review; e2e run"), "Waiting on #427 review; e2e run");
+        assert_eq!(waiting_status("  "), "");
+    }
+
+    #[test]
+    fn a_failed_status_drops_inline_markdown() {
+        let lead: Lead = serde_json::from_value(
+            json!({"session_id": "f", "display_state": "error", "result": "**Push** of `main` rejected, see https://ci.io/1\nmore"}),
+        )
+        .unwrap();
+        assert_eq!(failed_status(&lead), "Failed: Push of main rejected, see https://ci.io/1");
+    }
+
+    #[test]
+    fn a_question_title_and_other_status_lines_keep_urls() {
+        assert_eq!(question_title("Is https://x.io/a_b up? It 502s."), ("Is https://x.io/a_b up?".to_string(), "It 502s.".to_string()));
+        assert_eq!(plain_inline("See **https://x.io/a_b**"), "See https://x.io/a_b");
     }
 
     #[test]

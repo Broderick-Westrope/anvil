@@ -51,19 +51,28 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
 /// to review, else `unnamed`), the title, the cost, what to review as chips, then the report.
 /// Memoised on what it shows, so a report's paths are checked once rather than every frame.
 pub(super) fn reported(s: &State, lead: &Lead, key: &str, named: &'static str, unnamed: &'static str, p: &Palette) -> El {
-    let label = model::label(lead);
+    let (label, handle) = (model::label(lead), model::lead_handle(lead));
     let prs: Vec<_> = lead
         .changes
         .iter()
         .filter_map(|c| c.pr.as_ref())
         .map(|pr| (&pr.url, &pr.state, pr.draft, &pr.checks, &pr.review_decision))
         .collect();
-    let deps = (lead.result.clone(), s.linking().version, label.clone(), format!("{:.2}", lead.cost), named, unnamed, format!("{prs:?}"));
+    let deps = (
+        lead.result.clone(),
+        s.linking().version,
+        label.clone(),
+        handle.clone(),
+        format!("{:.2}", lead.cost),
+        named,
+        unnamed,
+        format!("{prs:?}"),
+    );
     memo(format!("{key}-{}", lead.session_id), deps, || {
         let home = &s.linking().home_dir;
         let reading = Reading::of(lead.result.trim(), home);
         let word = if reading.named || !reading.items.is_empty() { named } else { unnamed };
-        let mut out = col().w_full().child(kind_line(&theme::DONE, word, 0.0, p)).child(title(label, p));
+        let mut out = col().w_full().child(kind_line(&theme::DONE, word, &handle, 0.0, p)).child(title(label, p));
         if shows_cost(lead.cost) {
             out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
         }

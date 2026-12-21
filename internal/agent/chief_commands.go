@@ -24,8 +24,8 @@ var chiefTaskToolDescription string
 // or run_in_background; it can start a lead on a command instead.
 type chiefTaskParams struct {
 	Prompt      string   `json:"prompt" description:"The lead's brief. When resuming, the follow-up message for it"`
-	Description string   `json:"description" description:"A 3-4 word phrase naming the work; it becomes the lead's name and handle"`
-	Label       string   `json:"label,omitempty" description:"One line telling the user what the lead is doing and why, shown beside it in his list of leads. Required for a new lead"`
+	Description string   `json:"description" description:"2-4 words starting with the topic plus a word telling it apart, such as ferry-sync; it becomes the lead's name and handle"`
+	Label       string   `json:"label,omitempty" description:"At most 8 words telling the user what the lead is doing, the title of its sheet in his queue. Required for a new lead"`
 	Command     string   `json:"command,omitempty" description:"A command from <available_commands>, without the slash, to start the lead on after your brief. New leads only"`
 	Arguments   string   `json:"arguments,omitempty" description:"The command's arguments, as they'd be typed after its name"`
 	Skills      []string `json:"skills,omitempty" description:"Skills to send with the command, besides the ones it preloads"`

@@ -271,7 +271,8 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
     let selected = s.selected.as_ref() == Some(&item.target);
     let target = item.target.clone();
     let need = needs_you(item.kind);
-    let compact = matches!(item.kind, Kind::Working | Kind::Waiting | Kind::Idle | Kind::Stopped);
+    let compact = matches!(item.kind, Kind::Working | Kind::Idle | Kind::Stopped) || (item.kind == Kind::Waiting && item.text.is_empty());
+    let tight = matches!(item.kind, Kind::Review | Kind::Waiting);
     let (glyph, tint) = row_glyph(item, p);
     let lit = if need { p.accent } else { p.ink };
     let age = model::age(s.now, item.since);
@@ -296,7 +297,7 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
     if s.shows_dot(&item.target, item.unseen) {
         let top = if compact {
             11.0
-        } else if item.kind == Kind::Review {
+        } else if tight {
             26.0
         } else {
             18.0
@@ -313,18 +314,15 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
     }
 
     if compact {
-        let tip = [item.handle.as_str(), item.status.as_str(), item.text.as_str()]
-            .into_iter()
-            .filter(|piece| !piece.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ");
         let handle_ink = if item.kind == Kind::Stopped { p.ink3 } else { p.ink2 };
+        let status = text(item.text.clone()).key(part("status")).font(sans(12.5, 400.0)).color(p.ink4).truncate().min_w(0.0);
         return shape
             .h(28.0)
             .items_center()
-            .help(tip)
+            .help(tip(&[&item.handle, &item.status, &item.label]))
             .child(glyph)
             .child(text(item.handle.clone()).key(part("handle")).font(sans(13.0, 500.0)).color(handle_ink).truncate().min_w(0.0))
+            .child(if item.text.is_empty() { el().key(part("status")) } else { status })
             .child(el().key(part("gap")).grow(1.0))
             .child(age_cell(age, sans(12.0, 400.0), p).key(part("age")));
     }
@@ -358,16 +356,26 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
         let command = Span::new(lead_in.len(), line.len()).mono().size(12.5).color(p.ink2);
         rich(line, vec![command]).font(serif(14.0, 400.0).lh(20.0)).color(ink).group_color(p.ink).truncate()
     } else {
-        let body = text(item.text.clone()).font(serif(15.0, 400.0).lh(20.25)).color(ink).group_color(p.ink);
-        if item.kind == Kind::Review { body.truncate() } else { body.wrap().max_lines(2) }
+        let spans = if item.kind == Kind::Failed {
+            let lead_in = item.text.find(':').map_or(item.text.len(), |at| at + 1);
+            vec![Span::new(0, lead_in).color(p.bad).weight(500.0)]
+        } else {
+            Vec::new()
+        };
+        rich(item.text.clone(), spans).font(serif(15.0, 400.0).lh(20.25)).color(ink).group_color(p.ink).truncate()
     };
-    let vertical = if item.kind == Kind::Review { 8.0 } else { 12.0 };
+    let vertical = if tight { 8.0 } else { 12.0 };
     shape
-        .help(item.handle.clone())
+        .help(tip(&[&item.handle, &item.label]))
         .items_start()
         .py(vertical)
         .child(glyph.pt(2.0))
         .child(col().key(part("body")).grow(1.0).min_w(0.0).child(head).child(body.key(part("line")).mt(2.0)))
+}
+
+/// A row's tooltip: its non-empty pieces joined by middle dots.
+fn tip(pieces: &[&str]) -> String {
+    pieces.iter().filter(|piece| !piece.is_empty()).copied().collect::<Vec<_>>().join(" · ")
 }
 
 /// A row's age in the queue's age column (`AGE_WIDTH`), right-aligned.
