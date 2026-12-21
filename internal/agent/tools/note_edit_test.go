@@ -304,7 +304,24 @@ func TestNoteEditRefuses(t *testing.T) {
 				require.NoError(t, os.WriteFile(r.note, []byte("# Notes\n\n- first\n- private\n"), 0o644))
 				return []string{r.root}, NoteEditParams{FilePath: r.note, NewString: "x", Message: "m"}
 			},
-			want: "doesn't match its last commit",
+			want: "uncommitted changes",
+		},
+		"a file with staged changes": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				require.NoError(t, os.WriteFile(r.note, []byte("# Notes\n\n- staged\n"), 0o644))
+				gitIn(t, r.repo, "add", "notes.md")
+				require.NoError(t, os.WriteFile(r.note, []byte("# Notes\n\n- first\n"), 0o644))
+				return []string{r.root}, NoteEditParams{FilePath: r.note, NewString: "x", Message: "m"}
+			},
+			want: "staged changes",
+		},
+		"overlapping matches": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				require.NoError(t, os.WriteFile(r.note, []byte("ababa\n"), 0o644))
+				gitIn(t, r.repo, "commit", "-q", "-am", "overlap")
+				return []string{r.root}, NoteEditParams{FilePath: r.note, OldString: "aba", NewString: "x", Message: "m"}
+			},
+			want: "more than once",
 		},
 		"a detached HEAD": {
 			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
@@ -566,4 +583,32 @@ func TestNoteEditRefusesWhenThePathPointsElsewhereAfterThePrompt(t *testing.T) {
 	content, err := os.ReadFile(twin)
 	require.NoError(t, err)
 	require.Equal(t, "# Notes\n\n- first\n", string(content))
+}
+
+func TestNoteEditHooksSeeGlobPathspecsAsGlobs(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	seen := filepath.Join(r.root, "seen")
+	withHook(t, r, "pre-commit", "git diff --cached --name-only -- '*.md' > "+seen)
+
+	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{
+		FilePath: r.note, NewString: "- added", Message: "Add a line",
+	})
+
+	require.False(t, resp.IsError, resp.Content)
+	got, err := os.ReadFile(seen)
+	require.NoError(t, err)
+	require.Equal(t, "notes.md\n", string(got))
+}
+
+func TestNoteEditCountsALandedCommitAHookEditedAfter(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	withHook(t, r, "post-commit", "echo '- hook' >> notes.md; exit 1")
+	tool := newNoteEditTool(noteEditor{permissions: &recordingPermissions{}, roots: func() []string { return []string{r.root} }, timeout: 3 * time.Second})
+
+	resp := runNoteEditTool(t, tool, NoteEditParams{FilePath: r.note, NewString: "- added", Message: "Add a line"})
+
+	require.False(t, resp.IsError, resp.Content)
+	require.Equal(t, "Add a line", gitIn(t, r.repo, "log", "-1", "--format=%s"))
 }

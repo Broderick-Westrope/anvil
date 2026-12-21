@@ -949,6 +949,7 @@ func TestDisabledToolsHideTheChiefsNoteEdit(t *testing.T) {
 	built, _, err := c.buildToolsWithState(t.Context(), config.Agent{ID: config.AgentOrchestrator}, chiefDepth, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
 
+	require.NotEmpty(t, built)
 	for _, tool := range built {
 		require.NotEqual(t, tools.NoteEditToolName, tool.Info().Name)
 	}

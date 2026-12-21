@@ -19,6 +19,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/diff"
 	"github.com/Broderick-Westrope/anvil/internal/fsext"
+	"github.com/Broderick-Westrope/anvil/internal/gitsafe"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 )
 
@@ -68,13 +69,17 @@ func newNoteEditTool(n noteEditor) fantasy.AgentTool {
 				return fantasy.ToolResponse{}, err
 			}
 			diffText, _, _ := diff.GenerateDiff(edit.old, edit.new, edit.path)
+			description := fmt.Sprintf("Record %q in %s", firstLineOf(params.NewString), edit.path)
+			if params.OldString != "" {
+				description = fmt.Sprintf("Replace %q with %q in %s", firstLineOf(params.OldString), firstLineOf(params.NewString), edit.path)
+			}
 			resp, granted, err := requestPermission(ctx, n.permissions, permission.CreatePermissionRequest{
 				SessionID:   GetSessionFromContext(ctx),
 				Path:        filepath.Dir(edit.path),
 				ToolCallID:  call.ID,
 				ToolName:    NoteEditToolName,
 				Action:      "write",
-				Description: describeRecord(params, edit.path),
+				Description: description,
 				Params:      EditPermissionsParams{FilePath: edit.path, OldContent: edit.old, NewContent: edit.new},
 				Input:       edit.path,
 				Content:     params.NewString,
@@ -104,13 +109,6 @@ func newNoteEditTool(n noteEditor) fantasy.AgentTool {
 		})
 }
 
-func describeRecord(params NoteEditParams, path string) string {
-	if params.OldString == "" {
-		return fmt.Sprintf("Record %q in %s", firstLineOf(params.NewString), path)
-	}
-	return fmt.Sprintf("Replace %q with %q in %s", firstLineOf(params.OldString), firstLineOf(params.NewString), path)
-}
-
 func firstLineOf(s string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
 	return line
@@ -119,6 +117,7 @@ func firstLineOf(s string) string {
 type noteEdit struct {
 	message string
 	path    string
+	rel     string
 	repo    string
 	mode    os.FileMode
 	old     string
@@ -171,31 +170,37 @@ func (n noteEditor) plan(ctx context.Context, params NoteEditParams) (noteEdit, 
 	if err != nil {
 		return noteEdit{}, refuse("%s isn't in a git repo", path)
 	}
-	if _, err := n.git(ctx, repo, "symbolic-ref", "--quiet", "HEAD"); err != nil {
-		return noteEdit{}, refuse("%s's repo has a detached HEAD (a rebase or a checkout under way), so a commit would land off its branch; hand it to a lead", path)
-	}
-	if _, err := n.git(ctx, repo, "ls-files", "--error-unmatch", "--", path); err != nil {
-		return noteEdit{}, refuse("%s isn't tracked in its repo, so there's no commit to record on; hand it to a lead", path)
-	}
-	status, err := n.git(ctx, repo, "status", "--porcelain", "--", path)
+	rel, err := filepath.Rel(repo, path)
 	if err != nil {
-		return noteEdit{}, fmt.Errorf("git status %s: %w", path, err)
+		return noteEdit{}, fmt.Errorf("place %s in %s: %w", path, repo, err)
 	}
-	if status != "" {
-		return noteEdit{}, refuse("%s has uncommitted changes; hand it to a lead", path)
+	checks := []struct {
+		args    []string
+		refusal string
+	}{
+		{[]string{"symbolic-ref", "--quiet", "HEAD"}, "%s's repo has a detached HEAD (a rebase or a checkout under way), so a commit would land off its branch; hand it to a lead"},
+		{[]string{"ls-files", "--error-unmatch", "--", literal(path)}, "%s isn't tracked in its repo, so there's no commit to record on; hand it to a lead"},
+		{[]string{"diff", "--cached", "--quiet", "--", literal(path)}, "%s has staged changes; hand it to a lead"},
+	}
+	for _, check := range checks {
+		if _, err := n.git(ctx, repo, check.args...); err != nil {
+			if exitCode(err) == 1 {
+				return noteEdit{}, refuse(check.refusal, path)
+			}
+			return noteEdit{}, err
+		}
 	}
 	content, err := os.ReadFile(path)
 	if err != nil {
 		return noteEdit{}, fmt.Errorf("read %s: %w", path, err)
 	}
 	old := string(content)
-	rel, err := filepath.Rel(repo, path)
+	committed, err := n.gitBytes(ctx, repo, "cat-file", "blob", "HEAD:"+filepath.ToSlash(rel))
 	if err != nil {
-		return noteEdit{}, fmt.Errorf("place %s in %s: %w", path, repo, err)
+		return noteEdit{}, err
 	}
-	committed, err := n.gitBytes(ctx, repo, "show", "HEAD:"+filepath.ToSlash(rel))
-	if err != nil || string(committed) != old {
-		return noteEdit{}, refuse("%s doesn't match its last commit; hand it to a lead", path)
+	if string(committed) != old {
+		return noteEdit{}, refuse("%s has uncommitted changes; hand it to a lead", path)
 	}
 	updated, err := applyNoteEdit(old, params.OldString, params.NewString)
 	if err != nil {
@@ -204,27 +209,27 @@ func (n noteEditor) plan(ctx context.Context, params NoteEditParams) (noteEdit, 
 	if updated == old {
 		return noteEdit{}, refuse("the edit changes nothing")
 	}
-	return noteEdit{message: message, path: path, repo: repo, mode: info.Mode(), old: old, new: updated}, nil
+	return noteEdit{message: message, path: path, rel: filepath.ToSlash(rel), repo: repo, mode: info.Mode(), old: old, new: updated}, nil
 }
 
-func applyNoteEdit(content, old, new string) (string, error) {
-	if old == "" {
+func applyNoteEdit(content, oldText, newText string) (string, error) {
+	if oldText == "" {
 		if content != "" && !strings.HasSuffix(content, "\n") {
 			content += "\n"
 		}
-		if !strings.HasSuffix(new, "\n") {
-			new += "\n"
+		if !strings.HasSuffix(newText, "\n") {
+			newText += "\n"
 		}
-		return content + new, nil
+		return content + newText, nil
 	}
-	switch strings.Count(content, old) {
-	case 0:
+	index := strings.Index(content, oldText)
+	switch {
+	case index < 0:
 		return "", refuse("old_string not found in the file; it must match exactly")
-	case 1:
-		return strings.Replace(content, old, new, 1), nil
-	default:
+	case index != strings.LastIndex(content, oldText):
 		return "", refuse("old_string appears more than once; include more context")
 	}
+	return content[:index] + newText + content[index+len(oldText):], nil
 }
 
 func (n noteEditor) commit(ctx context.Context, e noteEdit) (string, error) {
@@ -232,10 +237,17 @@ func (n noteEditor) commit(ctx context.Context, e noteEdit) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	current, err := os.ReadFile(e.path)
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", e.path, err)
+	}
+	if string(current) != e.old {
+		return "", fmt.Errorf("%s changed while waiting for permission; read it again and retry", e.path)
+	}
 	if err := os.WriteFile(e.path, []byte(e.new), e.mode.Perm()); err != nil {
 		return "", fmt.Errorf("write %s: %w", e.path, err)
 	}
-	_, commitErr := n.git(ctx, e.repo, "commit", "--quiet", "--only", "--message", e.message, "--", e.path)
+	_, commitErr := n.git(ctx, e.repo, "commit", "--quiet", "--only", "--message", e.message, "--", literal(e.path))
 	afterCancel := context.WithoutCancel(ctx)
 	sha, landed, err := n.landed(afterCancel, e, before, commitErr)
 	if landed || err != nil {
@@ -246,7 +258,7 @@ func (n noteEditor) commit(ctx context.Context, e noteEdit) (string, error) {
 
 // landed reports whether e's commit is in HEAD. Git can fail, time out or be
 // cancelled after the commit lands (a post-commit hook), so its exit status
-// alone doesn't say; the path's last commit and HEAD's copy of the file do.
+// alone doesn't say; the path's last commit and HEAD's copy of it do.
 func (n noteEditor) landed(ctx context.Context, e noteEdit, before string, commitErr error) (string, bool, error) {
 	after, headErr := n.lastCommit(ctx, e)
 	if commitErr == nil {
@@ -258,8 +270,8 @@ func (n noteEditor) landed(ctx context.Context, e noteEdit, before string, commi
 	if after == before {
 		return "", false, nil
 	}
-	_, dirty := n.git(ctx, e.repo, "diff", "--quiet", "HEAD", "--", e.path)
-	return after, dirty == nil, nil
+	committed, err := n.gitBytes(ctx, e.repo, "cat-file", "blob", "HEAD:"+e.rel)
+	return after, err == nil && string(committed) == e.new, nil
 }
 
 func putBack(e noteEdit, commitErr error) error {
@@ -274,36 +286,31 @@ func putBack(e noteEdit, commitErr error) error {
 }
 
 func (n noteEditor) lastCommit(ctx context.Context, e noteEdit) (string, error) {
-	sha, err := n.git(ctx, e.repo, "log", "-1", "--format=%h", "--", e.path)
+	sha, err := n.git(ctx, e.repo, "log", "-1", "--format=%h", "--", literal(e.path))
 	if err != nil {
 		return "", fmt.Errorf("read the last commit to %s: %w", e.path, err)
 	}
 	return sha, nil
 }
 
-// noteEditGitConfig keeps a notes repo's own config from running commands in
-// the chief's process, as the change reader does, and log.showSignature from
-// adding signature text to a sha.
-var noteEditGitConfig = []string{"-c", "core.fsmonitor=false", "-c", "diff.external=", "-c", "log.showSignature=false"}
-
 func (n noteEditor) git(ctx context.Context, dir string, args ...string) (string, error) {
 	out, err := n.gitBytes(ctx, dir, args...)
 	return strings.TrimSpace(string(out)), err
 }
 
-// gitBytes runs git in dir under n's timeout. Pathspecs are literal, so a
-// file named with glob characters can't sweep in its siblings, and optional
-// locks are off, so a read never blocks a lead's git in the same repo. A
-// timed-out git gets SIGTERM, so it removes its lock files, and exec kills
-// it if it hasn't exited noteEditGitWaitDelay later, which is all Windows
-// gets.
+// gitBytes runs git in dir under n's timeout, with gitsafe's config, and its
+// read environment for anything but the commit. A timed-out git gets
+// SIGTERM, so it removes its lock files, and exec kills it if it hasn't
+// exited noteEditGitWaitDelay later, which is all Windows gets.
 func (n noteEditor) gitBytes(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, n.timeout)
 	defer cancel()
 	var stderr bytes.Buffer
-	argv := append(append([]string{"-C", dir}, noteEditGitConfig...), args...)
+	argv := append(append([]string{"-C", dir}, gitsafe.Config...), args...)
 	cmd := exec.CommandContext(ctx, "git", argv...)
-	cmd.Env = append(os.Environ(), "GIT_LITERAL_PATHSPECS=1", "GIT_OPTIONAL_LOCKS=0")
+	if args[0] != "commit" {
+		cmd.Env = append(os.Environ(), gitsafe.ReadEnv)
+	}
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = noteEditGitWaitDelay
 	cmd.Stderr = &stderr
@@ -312,4 +319,19 @@ func (n noteEditor) gitBytes(ctx context.Context, dir string, args ...string) ([
 		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
+}
+
+// literal is path as a pathspec git matches exactly, so a file named with
+// glob characters can't sweep in its siblings. It's per path rather than
+// GIT_LITERAL_PATHSPECS, which the commit's hooks would inherit.
+func literal(path string) string {
+	return ":(literal)" + path
+}
+
+func exitCode(err error) int {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode()
+	}
+	return -1
 }
