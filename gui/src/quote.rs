@@ -56,18 +56,37 @@ pub fn blockquote<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
     blocks.join("\n>\n")
 }
 
-/// Puts `quote` and a blank line at the start of the caret's line, as a paragraph of its own,
-/// with the caret after it.
+/// Puts `quote` in `edit` as a paragraph of its own, with the caret on the line after the blank
+/// line that follows it: after the caret's line when the caret ends a line with text on it (so a
+/// reply typed under one quote stays under it), else at the start of the caret's line.
 pub fn insert(edit: &mut TextEdit, quote: &str) {
     let caret = edit.focus.min(edit.text.len());
-    let start = edit.text[..caret].rfind('\n').map_or(0, |at| at + 1);
-    let before = &edit.text[..start];
-    let lead = if before.is_empty() || before.ends_with("\n\n") { "" } else { "\n" };
-    let inserted = format!("{lead}{quote}\n\n");
+    let line_start = edit.text[..caret].rfind('\n').map_or(0, |at| at + 1);
+    let after = &edit.text[caret..];
+    let ends_line = after.is_empty() || after.starts_with('\n');
+    let at = if ends_line && !edit.text[line_start..caret].trim().is_empty() { caret } else { line_start };
+    let before = &edit.text[..at];
+    let lead = if before.is_empty() || before.ends_with("\n\n") {
+        ""
+    } else if before.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    let rest = &edit.text[at..];
+    let follow = if rest.is_empty() || !rest.starts_with('\n') {
+        "\n\n"
+    } else if rest.starts_with("\n\n") {
+        ""
+    } else {
+        "\n"
+    };
+    let inserted = format!("{lead}{quote}{follow}");
+    let caret = at + lead.len() + quote.len() + 2;
     edit.undo_group(|edit| {
-        edit.set_selection(start, start);
+        edit.set_selection(at, at);
         edit.insert(&inserted);
-        edit.set_caret(start + inserted.len());
+        edit.set_caret(caret);
     });
 }
 
@@ -105,7 +124,7 @@ mod tests {
         insert(&mut e, "> b");
         assert_eq!((e.text.as_str(), e.focus), ("> a\n\n> b\n\n", 10));
 
-        let mut e = edit("> a\n\nmy reply", 13);
+        let mut e = edit("> a\n\nmy reply", 7);
         insert(&mut e, "> b");
         assert_eq!((e.text.as_str(), e.focus), ("> a\n\n> b\n\nmy reply", 10));
 
@@ -116,6 +135,22 @@ mod tests {
         let mut e = edit("draft", 2);
         insert(&mut e, "> q");
         assert_eq!((e.text.as_str(), e.focus), ("> q\n\ndraft", 5));
+    }
+
+    #[test]
+    fn a_quote_with_the_caret_at_the_end_of_a_line_goes_after_it_so_replies_stay_under_their_quote() {
+        let text = "> A\n\nreply to alpha";
+        let mut e = edit(text, text.len());
+        insert(&mut e, "> B");
+        assert_eq!((e.text.as_str(), e.focus), ("> A\n\nreply to alpha\n\n> B\n\n", 26));
+
+        let mut e = edit("one\ntwo", 3);
+        insert(&mut e, "> q");
+        assert_eq!((e.text.as_str(), e.focus), ("one\n\n> q\n\ntwo", 10));
+
+        let mut e = edit("one\n\ntwo", 3);
+        insert(&mut e, "> q");
+        assert_eq!((e.text.as_str(), e.focus), ("one\n\n> q\n\ntwo", 10));
     }
 
     mod headless {
