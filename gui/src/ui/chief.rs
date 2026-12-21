@@ -268,6 +268,7 @@ fn message(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
             body = body.child(
                 row().key(part("quote")).w_full().pl(12.0).py(2.0).child(el().w(2.0).h_full().fill(p.line).absolute(0.0, 0.0)).child(
                     rich(quote.clone(), vec![Span::new(0, handle).weight(600.0).color(p.ink2)])
+                        .selectable(true)
                         .font(sans(13.0, 400.0))
                         .color(p.ink3)
                         .truncate()
@@ -282,6 +283,7 @@ fn message(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
             body = body.child(
                 rich(files, vec![Span::new(0, "Attached".len()).weight(600.0).color(p.ink2)])
                     .key(part("files"))
+                    .selectable(true)
                     .font(sans(13.0, 400.0))
                     .color(p.ink3)
                     .truncate(),
@@ -496,7 +498,8 @@ pub fn fold_row(s: &State, item: &Item, p: &Palette) -> El {
     let row_key = format!("row-handled-{id}");
     let part = |name: &str| format!("{row_key}/{name}");
     let join = if selected { p.page } else { Color::TRANSPARENT };
-    row()
+    let copies = super::row_copies(s, item);
+    let shape = row()
         .key(row_key.clone())
         .ml(8.0)
         .pl(48.0)
@@ -532,7 +535,8 @@ pub fn fold_row(s: &State, item: &Item, p: &Palette) -> El {
                         .child(text(item.status.clone()).font(sans(13.0, 400.0).lh(17.5)).color(p.ink).truncate().grow(1.0).min_w(0.0)),
                 ),
         )
-        .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.open_row(target.clone())))
+        .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.open_row(target.clone())));
+    crate::copy::on_right_click(shape, copies)
 }
 
 /// The read-only sheet for a question the chief handled (the mock's `viewLedger`).

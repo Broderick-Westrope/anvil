@@ -214,7 +214,7 @@ fn review_help(s: &State, target: &Target) -> Option<String> {
 
 /// What a queue row's right-click menu copies: the lead's handle, then a question's ID, a
 /// permission's command or a single change's PR link.
-fn row_copies(s: &State, item: &Item) -> Vec<Copy> {
+pub(crate) fn row_copies(s: &State, item: &Item) -> Vec<Copy> {
     let mut copies = Vec::new();
     if !item.handle.is_empty() {
         copies.push(Copy::new("handle", copy::handle(&item.handle)));
@@ -223,7 +223,7 @@ fn row_copies(s: &State, item: &Item) -> Vec<Copy> {
         Target::Question(id) | Target::Handled(id) => copies.push(Copy::new("question ID", format!("q{id}"))),
         Target::Permission(id) => {
             if let Some(perm) = s.model.permission(id).filter(|perm| !perm.input.trim().is_empty()) {
-                copies.push(Copy::new("command", perm.input.clone()));
+                copies.push(Copy::new(if perm.tool_name == "bash" { "command" } else { "input" }, perm.input.clone()));
             }
         }
         Target::Lead(id) => {

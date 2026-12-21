@@ -44,7 +44,7 @@ pub fn handle(handle: &str) -> String {
 }
 
 impl State {
-    /// Puts `value` on the clipboard and says so.
+    /// Puts `value` on the clipboard and says so. ⌘C and Rune's own Copy menu copy without a toast.
     pub fn copy(&mut self, value: &str, tx: &mut Tx) {
         tx.copy(value.to_string());
         let shown = match value.lines().count() {
@@ -302,7 +302,7 @@ mod headless {
     }
 
     #[test]
-    fn ticket_keys_in_prose_copy_on_a_click_or_from_their_menu() {
+    fn ticket_keys_in_prose_copy_from_their_menu_and_a_click_leaves_the_clipboard() {
         let (mut rt, board) = runtime();
         say(&mut rt, "c4", "Filed EN-14654 for it; the next is `EN-14655`.");
         let (x, y) = rt.find("copy:EN-14654").expect("the ticket key links");
@@ -311,10 +311,22 @@ mod headless {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
-        assert_eq!(copied(&board).as_deref(), Some("EN-14654"));
+        assert_eq!(copied(&board), None, "a click doesn't overwrite the clipboard");
         assert!(rt.take_url_requests().is_empty());
+        right_click(&mut rt, "copy:EN-14654", "0");
+        assert_eq!(copied(&board).as_deref(), Some("EN-14654"));
         right_click(&mut rt, "copy:EN-14655", "0");
         assert_eq!(copied(&board).as_deref(), Some("EN-14655"));
+    }
+
+    #[test]
+    fn a_links_menu_also_copies_a_selection_held_around_it() {
+        let (mut rt, board) = runtime();
+        say(&mut rt, "c6", "Read https://github.com/o/r/pull/9 today.");
+        let line = rect(&rt, "chief-line-c6/", "Read");
+        drag(&mut rt, (line[0] + 1.0, line[1] + line[3] / 2.0), (line[0] + line[2] - 1.0, line[1] + line[3] / 2.0));
+        right_click(&mut rt, "https://github.com/o/r/pull/9", "0");
+        assert_eq!(copied(&board).as_deref(), Some("Read https://github.com/o/r/pull/9 today."));
     }
 
     #[test]

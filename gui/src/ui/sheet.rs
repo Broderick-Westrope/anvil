@@ -198,7 +198,7 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
             } else if let Some(path) = paths::path_of(url) {
                 format!("Open {path}")
             } else if let Some(id) = url.strip_prefix(links::COPY) {
-                format!("Copy {id}")
+                format!("Right-click to copy {id}")
             } else {
                 url.to_string()
             })
@@ -209,9 +209,10 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
             }
         })
         .on_link_secondary(move |s: &mut State, url: &str, at, tx: &mut Tx| {
-            let copy = copy::of_link(url, &s.linking());
+            let mut copies: Vec<_> = tx.text_selection().map(|sel| copy::Copy::new("selection", sel.text())).into_iter().collect();
+            copies.push(copy::of_link(url, &s.linking()));
             let open = (!url.starts_with(links::COPY)).then(|| url.to_string());
-            copy::menu(vec![copy], open, at, tx);
+            copy::menu(copies, open, at, tx);
         })
         .code_frame_key(format!("{look:?}"))
         .code_frame(move |card, code| copy_frame(card, format!("copy-code-{}", code.index), code.source, code.open, look))

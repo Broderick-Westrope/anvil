@@ -15,7 +15,7 @@ use crate::model::Target;
 use crate::paths::{FILE, Opening, existing, file_name, how_to_open, path_of};
 
 pub const LEAD: &str = "lead:";
-/// A ticket key in a lead's text: a click or its menu copies it.
+/// A ticket key in a lead's text: its right-click menu copies it; a click does nothing.
 pub const COPY: &str = "copy:";
 
 /// What links resolve against: known handles, and the home folder `~/` paths expand to.
@@ -72,16 +72,15 @@ pub fn code(code: &str, handles: &Linking) -> Option<String> {
 }
 
 /// Standards that are written like ticket keys (`SHA-256`, `ISO-8601`), never linked.
-const NOT_TICKETS: &[&str] = &["SHA", "ISO", "RFC", "UTF", "MP3", "IEEE", "ECMA", "PEP"];
+const NOT_TICKETS: &[&str] = &["SHA", "ISO", "RFC", "AES", "RSA", "IEEE", "ECMA", "PEP", "COVID", "FY", "CVE"];
 
-/// Whether `word` is a ticket key (`EN-14654`): 2 to 10 capitals and digits starting with a
-/// capital, a hyphen, then two or more digits. A commit hash isn't linked, since a double-click
+/// Whether `word` is a ticket key (`EN-14654`): 2 to 10 capitals, a hyphen, then two or more
+/// digits. A commit hash isn't linked, since a double-click
 /// already selects one whole.
 pub fn is_ticket(word: &str) -> bool {
     let Some((key, number)) = word.split_once('-') else { return false };
     (2..=10).contains(&key.len())
-        && key.starts_with(|c: char| c.is_ascii_uppercase())
-        && key.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        && key.bytes().all(|b| b.is_ascii_uppercase())
         && !NOT_TICKETS.contains(&key)
         && number.len() >= 2
         && number.bytes().all(|b| b.is_ascii_digit())
@@ -188,7 +187,7 @@ impl State {
                 }
             }
             Destination::Lead(id) => self.open_lead(&id),
-            Destination::Copy(id) => self.copy(&id, tx),
+            Destination::Copy(_) => {}
             Destination::File(path) => self.open_file(&path, tx.clock()),
             Destination::Refused if url.starts_with(FILE) => {
                 let path = path_of(url).unwrap_or_default();
@@ -261,12 +260,13 @@ mod tests {
 
     #[test]
     fn ticket_keys_link_to_copy_themselves() {
-        let run = "Fixed EN-14654 in 4be1c0d (and AB12-99), not UTF-8, SHA-256, ISO-8601, 2026-12-21, X-11 or en-12.";
+        let run =
+            "Fixed EN-14654 in 4be1c0d (and ENG-99), not UTF-8, SHA-256, AES-256, Q4-2026, FY-27, ISO-8601, 2026-12-21, X-11 or en-12.";
         let want = |word: &str| {
             let at = run.find(word).unwrap();
             TextLink::new(at..at + word.len(), format!("{COPY}{word}"))
         };
-        assert_eq!(ids(run, &[]), [want("EN-14654"), want("AB12-99")]);
+        assert_eq!(ids(run, &[]), [want("EN-14654"), want("ENG-99")]);
         assert_eq!(ids("EN-14654.", &[]), [TextLink::new(0..8, "copy:EN-14654")]);
         let quoted = "\u{201c}EN-14654\u{201d} and fix\u{2014}EN-15";
         let words: Vec<_> = ["EN-14654", "EN-15"].iter().map(|w| (quoted.find(w).unwrap(), w.len())).collect();
