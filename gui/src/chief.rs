@@ -277,7 +277,7 @@ impl State {
             Target::Handled(id) => format!("chief handled q{id}"),
             _ => attach.kind,
         };
-        Some(format!("{ABOUT}{} ({kind}):", attach.handle))
+        Some(chat::sheet_heading(&attach.handle, &kind))
     }
 
     fn attachment_for(&self, target: &Target) -> Option<Attach> {

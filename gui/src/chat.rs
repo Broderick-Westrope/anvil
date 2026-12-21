@@ -63,12 +63,23 @@ impl Line {
 }
 
 /// The prefix a discussed item puts on a prompt: `About @handle (kind): snippet`, then a blank
-/// line.
+/// line; or a sheet quote's heading, `About @handle (kind):`, then a blank line and the quote.
 pub const ABOUT: &str = "About ";
 
+/// The line a quote from a sheet is headed with: `About @handle (kind):`.
+pub fn sheet_heading(handle: &str, kind: &str) -> String {
+    format!("{ABOUT}{handle} ({kind}):")
+}
+
+/// Whether `line` is a sheet quote's heading, as `sheet_heading` writes it.
+pub fn is_sheet_heading(line: &str) -> bool {
+    line.strip_prefix(ABOUT).is_some_and(|rest| rest.starts_with('@') && rest.ends_with("):"))
+}
+
 /// Splits a prompt about an item into its quote and its text: the GUI's own
-/// `About @handle (kind): snippet` then a blank line, or the server's forward of a message
-/// about a lead, `About handle: text` (its handle shown as `@handle`).
+/// `About @handle (kind): snippet` or sheet heading `About @handle (kind):`, then a blank line,
+/// or the server's forward of a message about a lead, `About handle: text` (its handle shown as
+/// `@handle`).
 pub fn split_quote(text: &str) -> (Option<String>, String) {
     let Some(rest) = text.strip_prefix(ABOUT) else { return (None, text.to_string()) };
     if let Some((quote, body)) = rest.split_once("\n\n")
@@ -877,6 +888,17 @@ mod tests {
         let (quote, body) = split_quote("About @pipeline-retry (question): Cap retries at 5?\n\nCap it.");
         assert_eq!(quote.as_deref(), Some("@pipeline-retry (question): Cap retries at 5?"));
         assert_eq!(body, "Cap it.");
+        let heading = sheet_heading("@tally-lint", "report");
+        assert!(is_sheet_heading(&heading));
+        assert_eq!(
+            split_quote(&format!("{heading}\n\n> Fixed.\n\nWhich?")),
+            (Some("@tally-lint (report):".into()), "> Fixed.\n\nWhich?".into())
+        );
+        for line in
+            ["About tally-lint (report):", "About @tally-lint (done): label", "  About @tally-lint (report):", "About @x (report): "]
+        {
+            assert!(!is_sheet_heading(line), "{line:?}");
+        }
         assert_eq!(split_quote("About time\n\nyes"), (None, "About time\n\nyes".to_string()));
         assert_eq!(split_quote("About a third of them: yes"), (None, "About a third of them: yes".to_string()));
     }

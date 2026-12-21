@@ -5,6 +5,7 @@
 use rune::{SelectionChange, TextEdit, Tx};
 
 use crate::app::State;
+use crate::chat;
 use crate::model::Target;
 
 /// Where a selection was made: one of the chief's replies (`Line::id`) or the sheet of a row.
@@ -55,7 +56,8 @@ impl State {
     /// Quote: the offered selection goes into the composer, which takes focus (sliding the chief
     /// in over a sheet), and the selection clears. Nothing happens while an overlay covers it, and
     /// a sheet's quote is refused once its row has gone, since unheaded it wouldn't say whose. A
-    /// reply's quote is headed `You wrote:` once a sheet's quote is in the message.
+    /// reply's quote is headed `You wrote:` once the message is about an item (a `c` quote or a
+    /// sheet's quote), so the chief's words aren't read as that item's.
     pub fn quote_selection(&mut self, tx: &mut Tx) {
         if self.overlay_open() {
             return;
@@ -69,7 +71,9 @@ impl State {
                 };
                 format!("{heading}\n\n{}", offer.text)
             }
-            Source::Reply(_) if holds_heading(&self.composer.text) => format!("{CHIEF_WROTE}\n\n{}", offer.text),
+            Source::Reply(_) if self.attach.is_some() || self.composer.text.lines().any(chat::is_sheet_heading) => {
+                format!("{CHIEF_WROTE}\n\n{}", offer.text)
+            }
             Source::Reply(_) => offer.text,
         };
         self.set_chief_open(true);
@@ -80,11 +84,6 @@ impl State {
 }
 
 const CHIEF_WROTE: &str = "You wrote:";
-
-fn holds_heading(text: &str) -> bool {
-    text.lines()
-        .any(|line| line.starts_with(crate::chat::ABOUT) && line[crate::chat::ABOUT.len()..].starts_with('@') && line.ends_with("):"))
-}
 
 /// The selection as copied (blocks apart by a blank line, list markers, table rows a line each
 /// with tabs between cells) as one blockquote: each line quoted with its indentation, a blank
@@ -325,6 +324,7 @@ mod tests {
 
         use rune::{App, Env, Key, KeyEvent, Mods};
 
+        use super::super::Source;
         use crate::app::{State, spec};
         use crate::chat::{ChiefNews, Line, Role};
         use crate::model::{Target, Update};
@@ -428,7 +428,7 @@ mod tests {
         }
 
         #[test]
-        fn quotes_from_two_messages_are_two_blockquotes_and_the_chip_stays_its_own_line() {
+        fn quotes_from_two_messages_under_a_chip_are_two_blockquotes_headed_as_the_chiefs() {
             let mut rt = runtime(Some(Target::Question(41)));
             rt.update(|s: &mut State, _: &mut rune::Tx| s.discuss());
             tick(&mut rt);
@@ -438,7 +438,10 @@ mod tests {
             press_quote(&mut rt);
             select(&mut rt, "chief-line-c2/", "Or time", "Or time");
             press_quote(&mut rt);
-            assert_eq!(rt.state.composer.text, "> Cap retries at five.\n\n> Or time-box the loop.\n\n");
+            assert_eq!(
+                rt.state.composer.text, "You wrote:\n\n> Cap retries at five.\n\nYou wrote:\n\n> Or time-box the loop.\n\n",
+                "under a `c` quote the chief's words aren't read as the item's"
+            );
             rt.update(|s: &mut State, _: &mut rune::Tx| s.composer.insert("Five."));
             rt.update(|s: &mut State, tx: &mut rune::Tx| s.send_chief(tx));
             tick(&mut rt);
@@ -446,7 +449,7 @@ mod tests {
             assert_eq!(
                 sent.and_then(|p| p.as_str().map(str::to_string)).as_deref(),
                 Some(
-                    "About @pipeline-retry (question): Cap retries at 5, or time-box the retry loop to 10 minutes?\n\n> Cap retries at five.\n\n> Or time-box the loop.\n\nFive."
+                    "About @pipeline-retry (question): Cap retries at 5, or time-box the retry loop to 10 minutes?\n\nYou wrote:\n\n> Cap retries at five.\n\nYou wrote:\n\n> Or time-box the loop.\n\nFive."
                 )
             );
         }
@@ -743,7 +746,7 @@ mod tests {
             settle(&mut rt);
             select(&mut rt, "focus-scroll-lead-lead-lint/", "Reviewer flagged", "Reviewer flagged");
             rt.update(|s: &mut State, tx: &mut rune::Tx| {
-                s.quote_offer.as_mut().expect("an offer").source = super::super::Source::Sheet(Target::Lead("gone".into()));
+                s.quote_offer.as_mut().expect("an offer").source = Source::Sheet(Target::Lead("gone".into()));
                 s.quote_selection(tx);
             });
             assert_eq!(rt.state.composer.text, "");
