@@ -208,10 +208,47 @@
           "examples": [
             "Follow the wrap procedure in hub/wrap.md, then report what you recorded."
           ]
+        },
+        "watches": {
+          "items": {
+            "$ref": "#/$defs/ChiefWatch"
+          },
+          "type": "array",
+          "description": "Commands the chief host runs on a schedule; whatever one prints wakes the chief as an update"
         }
       },
       "additionalProperties": false,
       "type": "object"
+    },
+    "ChiefWatch": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "What the watch looks at, shown to the chief with its output",
+          "examples": [
+            "github"
+          ]
+        },
+        "command": {
+          "type": "string",
+          "description": "Shell command to run from the home directory. It should print only what is new since its last run, and nothing when nothing is",
+          "examples": [
+            "~/bin/inbound --since-last-run"
+          ]
+        },
+        "every_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Minutes between runs, counted from when the chief host starts, which also runs it once",
+          "default": 60
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "command"
+      ]
     },
     "Completions": {
       "properties": {

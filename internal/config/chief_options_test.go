@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/stretchr/testify/require"
@@ -30,4 +31,40 @@ func TestOptionsChiefClosePrompt(t *testing.T) {
 func TestDefaultChiefClosePrompt(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, "You are being closed. Make sure everything worth keeping from this conversation is recorded in the topic files and committed, then report what you recorded.", config.DefaultChiefClosePrompt)
+}
+
+func TestOptionsChiefWatchesDropsEntriesWithoutACommand(t *testing.T) {
+	t.Parallel()
+	var none *config.Options
+	require.Nil(t, none.ChiefWatches())
+	require.Nil(t, (&config.Options{}).ChiefWatches())
+
+	opts := &config.Options{Chief: &config.ChiefOptions{Watches: []config.ChiefWatch{
+		{Name: "github", Command: "inbound"},
+		{Name: "blank", Command: " \t"},
+		{Name: "tickets", Command: "tickets --new", EveryMinutes: 15},
+	}}}
+	require.Equal(t, []config.ChiefWatch{
+		{Name: "github", Command: "inbound"},
+		{Name: "tickets", Command: "tickets --new", EveryMinutes: 15},
+	}, opts.ChiefWatches())
+}
+
+func TestChiefWatchInterval(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		minutes int
+		want    time.Duration
+	}{
+		"unset":    {minutes: 0, want: time.Hour},
+		"negative": {minutes: -5, want: time.Hour},
+		"one":      {minutes: 1, want: time.Minute},
+		"set":      {minutes: 15, want: 15 * time.Minute},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, config.ChiefWatch{EveryMinutes: tt.minutes}.Interval())
+		})
+	}
 }
