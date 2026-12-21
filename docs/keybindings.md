@@ -57,7 +57,7 @@ later follow `tui.expand_actions`.
 | `h` (`left`) | Back out one level |
 | `c` or `y` | Copy the item (a diagram copies its source) |
 | `Y` | Copy a diagram, or the image in a tool's detail, as a PNG |
-| `o` | Open a diagram in the browser. On a tool's row or in its detail, open the image it returned in your image viewer, or otherwise the file it names in its default app (text, source and images only) |
+| `o` | Open a diagram in the browser. On a tool's row or in its detail, open the image it returned in your image viewer, or otherwise the file it names in its default app (text, source, images and HTML only) |
 | `e` | On a tool's row or in its detail, open the file it names in `$EDITOR`, at the line `view` read from |
 | `r` | On a tool's row or in its detail, show the file it names in Finder, Explorer or your file manager |
 | `B` | Branch from the selected message |

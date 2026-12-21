@@ -137,16 +137,19 @@ func (f *fileOpenFeature) resolve(path string) (string, error) {
 // openTypes are the file types o opens in the OS default app, by
 // extension, with the type their first bytes must sniff as. The model chose
 // the path and may have written the file, and the OS runs, installs,
-// mounts or follows many types rather than showing them (scripts, HTML and
-// SVG in a browser, disk images, remote-session files), so like imageExts
-// this allows known passive types rather than refusing known active ones.
-// Some that look passive aren't: .jsx is ExtendScript to Adobe apps, a
-// spreadsheet app evaluates formulas in .csv, and Acrobat, a common
-// default on Windows, runs a PDF's scripts. The sniff catches a
-// passive name on active content, since some openers (xdg-open) go by
-// content. Everything else, and anything executable, is left to e, which
-// opens it as text. The GUI mirrors this list and the sniff in
-// gui/src/paths.rs, whose test reads this map.
+// mounts or follows many types rather than showing them (scripts, SVG,
+// disk images, remote-session files), so like imageExts this allows known
+// passive types rather than refusing known active ones. Some that look
+// passive aren't: .jsx is ExtendScript to Adobe apps, a spreadsheet app
+// evaluates formulas in .csv, and Acrobat, a common default on Windows,
+// runs a PDF's scripts. HTML is the one active type allowed, because
+// agents write HTML mocks and explainers to be looked at in a browser,
+// which sandboxes a file:// page's scripts. The sniff catches a passive
+// name on active content, since some openers (xdg-open) go by content, and
+// keeps .html to content that starts like HTML. Everything else, and
+// anything executable, is left to e, which opens it as text. The GUI
+// mirrors this list and the sniff in gui/src/paths.rs, whose test reads
+// this map.
 var openTypes = map[string]string{
 	".txt": "text/plain", ".md": "text/plain", ".markdown": "text/plain",
 	".log": "text/plain", ".json": "text/plain", ".jsonl": "text/plain",
@@ -160,6 +163,7 @@ var openTypes = map[string]string{
 	".diff": "text/plain", ".patch": "text/plain", ".tf": "text/plain",
 	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 	".gif": "image/gif", ".webp": "image/webp",
+	".html": "text/html", ".htm": "text/html",
 }
 
 // open opens path in the OS default app when it's a passive type (see
@@ -176,7 +180,7 @@ func (f *fileOpenFeature) open(path string) tea.Cmd {
 		// A colon names an alternate data stream on Windows, whose own
 		// name the extension check would see instead of the file's.
 		if !ok || strings.Contains(name, ":") || info.Mode().Perm()&0o111 != 0 {
-			return util.NewWarnMsg("Won't open " + name + " in its default app, since only text, source and images open; press e to open it in $EDITOR")
+			return util.NewWarnMsg("Won't open " + name + " in its default app, since only text, source, images and HTML open; press e to open it in $EDITOR")
 		}
 		got, err := sniff(realPath)
 		if err != nil {

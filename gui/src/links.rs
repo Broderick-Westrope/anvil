@@ -153,7 +153,7 @@ impl State {
         if !self.actions.open_file(&real, how == Opening::Reveal) {
             self.actions.say(format!("Couldn't open {name}"), clock);
         } else if how == Opening::Reveal {
-            self.actions.say(format!("Showing {name} in Finder, since only text, source and images open from a link"), clock);
+            self.actions.say(format!("Showing {name} in Finder, since only text, source, images and HTML open from a link"), clock);
         }
     }
 
@@ -319,6 +319,20 @@ mod headless {
         click(&mut rt, &doc_link);
         assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("plan.md isn't there any more"));
         assert_eq!(rt.state.actions.launched().len(), 2);
+    }
+
+    #[test]
+    fn an_html_mock_opens_in_its_default_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let mock = dir.path().join("mock.html");
+        std::fs::write(&mock, "<!DOCTYPE html>\n<html><body>mock</body></html>").unwrap();
+        let mut rt = runtime();
+        say(&mut rt, "x4", Role::Chief, &format!("Mock at {}.", mock.display()));
+        let link = format!("{}{}", super::FILE, mock.display());
+        assert!(links(&rt).contains(&link));
+        click(&mut rt, &link);
+        let real = std::fs::canonicalize(&mock).unwrap();
+        assert_eq!(rt.state.actions.launched(), [format!("/usr/bin/open -- {}", real.display())]);
     }
 
     #[test]
