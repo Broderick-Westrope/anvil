@@ -439,41 +439,7 @@ func TestALeadCloseThatRecordedNothingEndsSilently(t *testing.T) {
 	require.NotZero(t, f.lead(t).ClosedAt)
 }
 
-func TestWhetherALeadCloseWakesTheChiefDependsOnWhatItRecorded(t *testing.T) {
-	t.Parallel()
-	tests := map[string]struct {
-		tool, input string
-		want        jobevents.Wake
-	}{
-		"a git commit":        {tool: tools.BashToolName, input: `{"command":"git -C ../tooling commit -m notes"}`, want: jobevents.WakeFree},
-		"an edit":             {tool: tools.EditToolName, input: `{"file_path":"notes.md"}`, want: jobevents.WakeFree},
-		"a multiedit":         {tool: tools.MultiEditToolName, input: `{}`, want: jobevents.WakeFree},
-		"a write":             {tool: tools.WriteToolName, input: `{}`, want: jobevents.WakeFree},
-		"a delegation":        {tool: TaskToolName, input: `{}`, want: jobevents.WakeFree},
-		"unreadable bash":     {tool: tools.BashToolName, input: `{`, want: jobevents.WakeFree},
-		"a read-only command": {tool: tools.BashToolName, input: `{"command":"git status"}`, want: jobevents.WakeNever},
-		"a read":              {tool: tools.ViewToolName, input: `{"file_path":"notes.md"}`, want: jobevents.WakeNever},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			f := newLeadQuestionFixture(t)
-			started, release := f.leadModel.hold()
-			defer release()
-
-			f.closeLead(t)
-			<-started
-			f.addCall(t, tc.tool, tc.input)
-			release()
-
-			notice := queuedResult(t, f.store, f.chief.ID)
-			require.Contains(t, notice.Text, "is closed.")
-			require.Equal(t, tc.want, notice.Wake)
-		})
-	}
-}
-
-func TestALeadCloseWakesTheChiefWhenItsTurnCantBeFound(t *testing.T) {
+func TestALeadCloseThatCommittedEndsSilently(t *testing.T) {
 	t.Parallel()
 	f := newLeadQuestionFixture(t)
 	started, release := f.leadModel.hold()
@@ -481,10 +447,13 @@ func TestALeadCloseWakesTheChiefWhenItsTurnCantBeFound(t *testing.T) {
 
 	f.closeLead(t)
 	<-started
-	f.c.cfg.Config().Options.Chief = &config.ChiefOptions{ClosePrompt: "A prompt the close didn't get."}
+	f.addCall(t, tools.BashToolName, `{"command":"git -C ../tooling commit -m notes"}`)
+	f.addCall(t, tools.EditToolName, `{"file_path":"notes.md"}`)
 	release()
 
-	require.Equal(t, jobevents.WakeFree, queuedResult(t, f.store, f.chief.ID).Wake, "unsure, so the chief hears of it")
+	notice := queuedResult(t, f.store, f.chief.ID)
+	require.Contains(t, notice.Text, fmt.Sprintf("Lead %s is closed.", f.handle))
+	require.Equal(t, jobevents.WakeNever, notice.Wake, "a close that recorded something still waits for the chief's next turn")
 }
 
 // addCall stores an assistant message calling tool with input in the
