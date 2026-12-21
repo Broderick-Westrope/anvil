@@ -31,8 +31,11 @@ impl State {
     }
 
     /// Quote: the offered selection goes into the composer, which takes focus, and the selection
-    /// clears.
+    /// clears. Nothing happens while an overlay covers the composer.
     pub fn quote_selection(&mut self, tx: &mut Tx) {
+        if self.overlay_open() {
+            return;
+        }
         let Some(offer) = self.quote_offer.take() else { return };
         insert(&mut self.composer, &offer.text);
         self.composer.focused = true;
@@ -440,6 +443,41 @@ mod tests {
             assert!(quote_button(&rt).is_none(), "no Quote over the sheet's selection");
             assert_eq!(rt.state.quote_offer, None, "the offer went with the overlay");
             assert_eq!(rt.state.composer.text, "");
+        }
+
+        fn covered(rt: &mut rune::Runtime<State>, open: impl FnOnce(&mut State) + 'static) {
+            rt.update(move |s: &mut State, _: &mut rune::Tx| open(s));
+            for _ in 0..30 {
+                tick(rt);
+            }
+            assert!(rt.state.overlay_open());
+            assert!(quote_button(rt).is_none(), "no Quote over an overlay");
+            assert!(rt.state.quote_offer.is_some(), "the offer waits");
+            rt.update(|s: &mut State, tx: &mut rune::Tx| s.quote_selection(tx));
+            assert_eq!(rt.state.composer.text, "", "nothing goes in behind it");
+        }
+
+        fn escape(rt: &mut rune::Runtime<State>) {
+            rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+            for _ in 0..3 {
+                tick(rt);
+            }
+            assert!(!rt.state.overlay_open());
+        }
+
+        #[test]
+        fn quote_hides_under_an_overlay_and_comes_back_after() {
+            let mut rt = runtime(None);
+            say(&mut rt, "c1", Role::Chief, "Cap retries at five.");
+            select(&mut rt, "chief-line-c1/", "Cap", "Cap");
+            assert!(quote_button(&rt).is_some());
+            let opens: [fn(&mut State); 2] = [|s| s.keys_open = true, |s| s.cost_open = true];
+            for open in opens {
+                covered(&mut rt, open);
+                escape(&mut rt);
+                assert!(quote_button(&rt).is_some(), "back once it closes");
+            }
+            covered(&mut rt, State::toggle_palette);
         }
 
         #[test]

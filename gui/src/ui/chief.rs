@@ -383,8 +383,9 @@ const QUOTE_GAP: f32 = 6.0;
 /// messages when there's no room below either, so it never covers the composer. It shows only
 /// over boxes inside the reply the offer came from, so a selection made elsewhere never shows it,
 /// and reads them only while an offer waits, since a view reading them re-runs on every drag move.
+/// It hides while an overlay is open, keeping the offer for when it closes.
 pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> Option<El> {
-    let offer = s.quote_offer.as_ref()?;
+    let offer = s.quote_offer.as_ref().filter(|_| !s.overlay_open())?;
     let view = cx.layout("chief-msgs")?;
     let reply = cx.window_layout(&format!("chief-line-{}", offer.line))?;
     let (top, bottom) = (view[1], view[1] + view[3]);
