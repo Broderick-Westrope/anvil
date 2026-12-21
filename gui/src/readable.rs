@@ -13,11 +13,11 @@ pub fn is_lookup(name: &str) -> bool {
     matches!(name, "view" | "read" | "ls" | "grep" | "glob")
 }
 
-fn field(input: &Map<String, Value>, names: &[&str]) -> String {
+pub fn field(input: &Map<String, Value>, names: &[&str]) -> String {
     names.iter().find_map(|name| input.get(*name).and_then(Value::as_str)).unwrap_or_default().to_string()
 }
 
-fn first_line(text: &str) -> String {
+pub fn first_line(text: &str) -> String {
     text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().to_string()
 }
 

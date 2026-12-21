@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, VecDeque};
 use serde_json::Value;
 
 use crate::api::{Message, Part, SubagentCall, ToolCall};
-use crate::readable::{self, Label, clip};
+use crate::readable::{self, Label, clip, field};
 use crate::wire::StreamMsg;
 
 pub const TRACE_LEN: usize = 5;
@@ -59,10 +59,6 @@ fn input(call: &ToolCall) -> serde_json::Map<String, Value> {
     serde_json::from_str::<Value>(&call.input).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default()
 }
 
-fn field(input: &serde_json::Map<String, Value>, names: &[&str]) -> String {
-    names.iter().find_map(|name| input.get(*name).and_then(Value::as_str)).unwrap_or_default().to_string()
-}
-
 /// The tool call part of a call's ID, which the server forms as `messageID$$toolCallID`.
 fn tool_call_id(call_id: &str) -> &str {
     call_id.rsplit_once("$$").map_or(call_id, |(_, id)| id)
@@ -89,7 +85,7 @@ pub fn slim(message: &Message) -> SlimMessage {
                     finished: call.finished,
                     task,
                     resume: field(&input, &["resume"]),
-                    description: clip(field(&input, &["description"]).lines().next().unwrap_or_default().trim(), 90),
+                    description: clip(&readable::first_line(&field(&input, &["description"])), 90),
                 });
             }
             Part::ToolResult(result) => {
@@ -352,7 +348,6 @@ pub struct Transcript {
     pub lead_call: Option<SubagentCall>,
     pub specialists: Vec<Specialist>,
     pub steps: Vec<Step>,
-    pub total: usize,
 }
 
 impl Transcript {
@@ -470,7 +465,6 @@ impl Transcript {
         let mut specialists: Vec<Specialist> = Vec::new();
         let mut roles_by_id: BTreeMap<String, String> = BTreeMap::new();
         let mut steps: Vec<Step> = Vec::new();
-        let mut total = 0;
         let mut reports: BTreeMap<&str, Vec<(i64, &readable::Report)>> = BTreeMap::new();
         for (at, report) in self.reports.values() {
             reports.entry(report.handle.as_str()).or_default().push((*at, report));
@@ -481,7 +475,6 @@ impl Transcript {
         let mut receipts: BTreeMap<String, usize> = BTreeMap::new();
         let held = self.all_calls().map(|call| (call, true));
         for (call, in_window) in self.old_tasks.iter().map(|call| (call, false)).chain(held) {
-            total += usize::from(in_window);
             let result = self.results.get(&call.id);
             let role = call.task.as_ref().map(|kind| {
                 let kind = if kind.is_empty() {
@@ -552,7 +545,6 @@ impl Transcript {
         }
         self.specialists = specialists;
         self.steps = steps;
-        self.total = total;
     }
 }
 
@@ -863,7 +855,6 @@ mod tests {
     #[test]
     fn the_trace_reads_as_steps_with_lookups_folded_and_failures_marked() {
         let t = sample();
-        assert_eq!(t.total, 9);
         let shape: Vec<(&str, String, bool)> = t.steps.iter().map(|s| (s.source.as_str(), s.text(), s.failed)).collect();
         assert_eq!(
             shape,
@@ -934,7 +925,7 @@ mod tests {
                 at: 0,
             }));
         }
-        assert_eq!(t.total, MAX_CALLS);
+        assert_eq!(t.steps.len(), MAX_CALLS);
         assert_eq!(t.steps.last().unwrap().text(), format!("Step {}", MAX_CALLS + 49));
         let mut t = Transcript::new("l", "c");
         let task = SlimCall { task: Some("reviewer".into()), ..call(0) };
@@ -948,7 +939,6 @@ mod tests {
                 at: 0,
             }));
         }
-        assert_eq!(t.total, MAX_CALLS);
         assert_eq!(t.specialists.len(), 1, "a task call past the window still counts");
         let relisted: Vec<SlimMessage> = std::iter::once(SlimMessage {
             id: "first".into(),
