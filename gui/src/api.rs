@@ -346,6 +346,8 @@ pub enum Part {
     ToolCall(ToolCall),
     ToolResult(ToolResult),
     Finish(String),
+    /// A file or image sent with a prompt: its path, or its name when pasted.
+    Binary(String),
     Other,
 }
 
@@ -365,6 +367,12 @@ impl<'de> Deserialize<'de> for Part {
         }
         #[derive(Deserialize, Default)]
         #[serde(default)]
+        struct BinaryData {
+            #[serde(rename = "Path")]
+            path: String,
+        }
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
         struct FinishData {
             reason: String,
         }
@@ -374,6 +382,7 @@ impl<'de> Deserialize<'de> for Part {
                 "text" => serde_json::from_value::<TextData>(data).ok().map(|t| Part::Text(t.text)),
                 "tool_call" => serde_json::from_value(data).ok().map(Part::ToolCall),
                 "tool_result" => serde_json::from_value(data).ok().map(Part::ToolResult),
+                "binary" => serde_json::from_value::<BinaryData>(data).ok().map(|b| Part::Binary(b.path)),
                 "finish" => serde_json::from_value::<FinishData>(data).ok().map(|f| Part::Finish(f.reason)),
                 _ => None,
             }

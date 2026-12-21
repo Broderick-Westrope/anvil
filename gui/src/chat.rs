@@ -43,6 +43,8 @@ pub struct Line {
     /// Shown before the server has it: replaced when its `message.created` arrives.
     pub pending: bool,
     pub finish: String,
+    /// The names of files and images sent with a prompt.
+    pub files: Vec<String>,
 }
 
 impl Line {
@@ -115,15 +117,17 @@ pub fn line(message: &Message) -> Option<Line> {
     };
     let mut parts = Vec::new();
     let mut finish = String::new();
+    let mut files = Vec::new();
     for (at, part) in message.parts.iter().enumerate() {
         match part {
             Part::Text(text) => parts.push((at, text.clone())),
             Part::Finish(reason) => finish = reason.clone(),
+            Part::Binary(path) => files.push(path.rsplit('/').next().unwrap_or(path).to_string()),
             _ => {}
         }
     }
     let at = if message.created_at > 0 { message.created_at * 1000 } else { 0 };
-    let mut line = Line { id: message.id.clone(), role, parts, quote: None, at, pending: false, finish };
+    let mut line = Line { id: message.id.clone(), role, parts, quote: None, at, pending: false, finish, files };
     match role {
         Role::You => {
             let text = line.text();
@@ -406,11 +410,19 @@ impl Chat {
     }
 
     /// Shows a prompt at once; its `message.created` replaces it. Returns its local ID.
-    pub fn push_pending(&mut self, text: &str, quote: Option<String>, at: i64) -> String {
+    pub fn push_pending(&mut self, text: &str, quote: Option<String>, files: Vec<String>, at: i64) -> String {
         self.next_local += 1;
         let id = format!("local-{}", self.next_local);
-        let line =
-            Line { id: id.clone(), role: Role::You, parts: vec![(0, text.to_string())], quote, at, pending: true, finish: String::new() };
+        let line = Line {
+            id: id.clone(),
+            role: Role::You,
+            parts: vec![(0, text.to_string())],
+            quote,
+            at,
+            pending: true,
+            finish: String::new(),
+            files,
+        };
         self.lines.push_back(line);
         self.trim();
         id
@@ -626,6 +638,7 @@ mod tests {
             at: 0,
             pending: false,
             finish: String::new(),
+            files: Vec::new(),
         };
         chat.apply(ChiefNews::Line(reply));
         assert!(!chat.streaming());
@@ -672,7 +685,7 @@ mod tests {
     #[test]
     fn a_listed_prompt_drops_its_pending_copy_and_empty_steps_dont_count() {
         let mut chat = Chat::new("c");
-        chat.push_pending("hello", None, 1);
+        chat.push_pending("hello", None, Vec::new(), 1);
         let listed = Line {
             id: "m1".into(),
             role: Role::You,
@@ -681,6 +694,7 @@ mod tests {
             at: 2,
             pending: false,
             finish: String::new(),
+            files: Vec::new(),
         };
         chat.set_lines(vec![listed], vec!["m1".into()]);
         assert_eq!(chat.lines.len(), 1);
@@ -695,6 +709,7 @@ mod tests {
             at: n as i64,
             pending: false,
             finish: String::new(),
+            files: Vec::new(),
         };
         chat.apply(ChiefNews::Line(step(1)));
         chat.apply(ChiefNews::Line(step(2)));
@@ -706,7 +721,7 @@ mod tests {
     #[test]
     fn a_pending_prompt_is_replaced_by_its_message_and_a_queued_one_leaves_with_the_queue() {
         let mut chat = Chat::new("c");
-        let id = chat.push_pending("Look at the flaky gate", None, 5);
+        let id = chat.push_pending("Look at the flaky gate", None, Vec::new(), 5);
         let server = Line {
             id: "m1".into(),
             role: Role::You,
@@ -715,6 +730,7 @@ mod tests {
             at: 6,
             pending: false,
             finish: String::new(),
+            files: Vec::new(),
         };
         chat.apply(ChiefNews::Line(server));
         assert_eq!(chat.lines.len(), 1);
@@ -722,7 +738,7 @@ mod tests {
         assert!(id.starts_with("local-"));
 
         chat.busy = true;
-        let id = chat.push_pending("Then the decay job", None, 7);
+        let id = chat.push_pending("Then the decay job", None, Vec::new(), 7);
         chat.queue_pending(&id, "Then the decay job");
         assert_eq!(chat.lines.len(), 1);
         assert_eq!(chat.queued.len(), 1);
@@ -731,7 +747,7 @@ mod tests {
         chat.apply(ChiefNews::Queue(vec![]));
         assert!(chat.queued.is_empty(), "the turn took it");
 
-        let id = chat.push_pending("Unseen", None, 8);
+        let id = chat.push_pending("Unseen", None, Vec::new(), 8);
         chat.queue_pending(&id, "Unseen");
         chat.apply(ChiefNews::Queue(vec![]));
         assert_eq!(chat.queued.len(), 1, "never listed yet: wait");
@@ -761,6 +777,7 @@ mod tests {
                 at: n as i64,
                 pending: false,
                 finish: String::new(),
+                files: Vec::new(),
             }));
         }
         assert_eq!(chat.lines.len(), MAX_LINES);
@@ -768,7 +785,16 @@ mod tests {
     }
 
     fn step(id: &str, role: Role, text: &str, finish: &str) -> Line {
-        Line { id: id.into(), role, parts: vec![(0, text.into())], quote: None, at: 0, pending: false, finish: finish.into() }
+        Line {
+            id: id.into(),
+            role,
+            parts: vec![(0, text.into())],
+            quote: None,
+            at: 0,
+            pending: false,
+            finish: finish.into(),
+            files: Vec::new(),
+        }
     }
 
     fn shape(chat: &Chat) -> Vec<String> {

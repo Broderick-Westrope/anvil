@@ -2,16 +2,24 @@
 //! conversation, the wordmark counts unread replies, a lead's sheet reads steer receipts from
 //! its scope), sliding it over a sheet, sending to it, `c` discuss, and the Chief handled fold.
 
-use rune::{TextEdit, Tx};
+use std::path::PathBuf;
+
+use rune::{ClipboardContent, TextEdit, Tx};
 use serde_json::json;
 
 use crate::actions::{Call, Read};
 use crate::api::{Question, TurnTicket};
 use crate::app::{Attach, State};
+use crate::attachments::{self, Attachment};
 use crate::chat::{ABOUT, Chat, ChiefNews, Line};
 use crate::live::Stream;
 use crate::model::{self, Group, GroupKind, Item, Kind, Target};
 use crate::transcript::{self, SessionNews};
+
+/// The names of a prompt's attachments, for its line in the conversation.
+fn attachment_names(files: &[Attachment]) -> Vec<String> {
+    files.iter().map(|file| file.name.clone()).collect()
+}
 
 /// Seconds a leaf not yet seen may wait for its message before the branch is read
 /// again: the leaf usually moves just before its `message.created` arrives.
@@ -187,10 +195,14 @@ impl State {
         visible
     }
 
-    /// Enter in the composer: sends to the chief at once (no hold), showing the prompt now.
+    /// Enter in the composer: sends to the chief at once (no hold), with what the tray holds,
+    /// showing the prompt now.
     pub fn send_chief(&mut self, tx: &mut Tx) {
         let text = self.composer.text.trim().to_string();
         if text.is_empty() {
+            if !self.tray.items.is_empty() {
+                self.actions.say("Write a message to go with the attachments", tx.clock());
+            }
             return;
         }
         let Some((chief, socket)) = self.model.chief().and_then(|chief| self.model.chief_socket(&chief).map(|socket| (chief, socket)))
@@ -206,17 +218,23 @@ impl State {
         let at = self.wall();
         self.read_all();
         let chat = self.chat.get_or_insert_with(|| Chat::new(&chief));
-        let local = chat.push_pending(&text, quote, at);
-        let call = Call { socket, method: "turn.submit".into(), params: json!({"session_id": chief, "prompt": prompt}) };
-        self.actions.read(call, Read::Turn { local, prompt });
+        let files = self.tray.take();
+        let local = chat.push_pending(&text, quote, attachment_names(&files), at);
+        let mut params = json!({"session_id": chief, "prompt": prompt});
+        if !files.is_empty() {
+            let wire: Vec<_> = files.iter().map(Attachment::wire).collect();
+            params["input"] = json!({"text": prompt, "attachments": wire});
+        }
+        let call = Call { socket, method: "turn.submit".into(), params };
+        self.actions.read(call, Read::Turn { local, prompt, files });
         self.composer = TextEdit::default();
         self.composer.focused = true;
         tx.scroll_into_view("chief-end");
     }
 
     /// `turn.submit` came back: a queued prompt moves under the composer; a refusal takes the
-    /// prompt back into the composer and says why.
-    pub fn turned(&mut self, local: &str, prompt: &str, result: Result<TurnTicket, String>) -> bool {
+    /// prompt and its attachments back into the composer and says why.
+    pub fn turned(&mut self, local: &str, prompt: &str, files: Vec<Attachment>, result: Result<TurnTicket, String>) -> bool {
         let Some(chat) = self.chat.as_mut() else { return false };
         match result {
             Ok(ticket) if ticket.disposition == "queued" => chat.queue_pending(local, prompt),
@@ -224,13 +242,68 @@ impl State {
             Err(why) => {
                 let text = chat.lines.iter().find(|line| line.id == local).map(Line::text).unwrap_or_default();
                 chat.drop_pending(local);
-                if self.composer.text.trim().is_empty() {
+                if self.composer.text.trim().is_empty() && self.tray.items.is_empty() {
                     self.composer = TextEdit::new(text);
+                    for file in files {
+                        self.tray.add(file);
+                    }
                 }
                 self.actions.say(format!("Not sent to the chief: {why}"), self.clock);
             }
         }
         true
+    }
+
+    /// ⌘V in the composer: files copied in Finder, an image (a screenshot), or text that is
+    /// only paths to images go in the tray; anything else pastes as text. Rich text keeps
+    /// pasting as text even when its source offered a picture of it too.
+    pub fn paste_composer(&mut self, content: &ClipboardContent, tx: &mut Tx) -> bool {
+        if !content.files().is_empty() {
+            self.attach_paths(content.files(), tx);
+            return true;
+        }
+        let rich = content.html().is_some() || content.rtf().is_some();
+        if let Some(image) = content.image()
+            && (content.text().trim().is_empty() || !rich)
+        {
+            let held = self.tray.files();
+            let file = attachments::pasted_image(image.png(), &held);
+            self.attach(file, tx);
+            return true;
+        }
+        let paths = attachments::image_paths(content.text());
+        if paths.is_empty() {
+            return false;
+        }
+        self.attach_paths(&paths, tx);
+        true
+    }
+
+    /// Files dropped on the composer from Finder.
+    pub fn drop_files(&mut self, paths: &[PathBuf], tx: &mut Tx) {
+        self.attach_paths(paths, tx);
+        self.composer.focused = true;
+    }
+
+    fn attach_paths(&mut self, paths: &[PathBuf], tx: &mut Tx) {
+        for path in paths {
+            self.attach(attachments::from_file(path), tx);
+        }
+    }
+
+    /// Puts a file in the tray, or toasts why it can't go.
+    fn attach(&mut self, file: Result<Attachment, String>, tx: &mut Tx) {
+        let file = file.and_then(|file| {
+            if attachments::fits(&self.tray.files(), file.content.len()) {
+                Ok(file)
+            } else {
+                Err(format!("Can't attach {}: attachments would pass 20 MB in all", file.name))
+            }
+        });
+        match file {
+            Ok(file) => self.tray.add(file),
+            Err(why) => self.actions.say(why, tx.clock()),
+        }
     }
 
     /// What `c` attaches for the selected row: its handle, kind word and snippet.
@@ -474,6 +547,7 @@ mod tests {
             at: 0,
             pending: false,
             finish: String::new(),
+            files: Vec::new(),
         };
         feed(
             &mut rt,
@@ -524,15 +598,112 @@ mod tests {
         assert!(texts(&rt).iter().any(|t| t == "just a thought"), "shown at once");
         let local = rt.state.chat.as_ref().unwrap().lines.back().unwrap().id.clone();
         let ticket = TurnTicket { turn_id: "t9".into(), disposition: "queued".into() };
-        feed(&mut rt, vec![Update::Turned { local: local.clone(), prompt: "just a thought".into(), result: Ok(ticket) }]);
+        feed(
+            &mut rt,
+            vec![Update::Turned { local: local.clone(), prompt: "just a thought".into(), files: Vec::new(), result: Ok(ticket) }],
+        );
         assert!(texts(&rt).iter().any(|t| t == "Queued just a thought"));
 
         typed(&mut rt, "again");
         press(&mut rt, Key::Enter, Mods::default());
         let local = rt.state.chat.as_ref().unwrap().lines.back().unwrap().id.clone();
-        feed(&mut rt, vec![Update::Turned { local, prompt: "again".into(), result: Err("busy: try later".into()) }]);
+        feed(&mut rt, vec![Update::Turned { local, prompt: "again".into(), files: Vec::new(), result: Err("busy: try later".into()) }]);
         assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Not sent to the chief: busy: try later"));
         assert_eq!(rt.state.composer.text, "again", "the prompt comes back to the composer");
+    }
+
+    fn screenshot() -> ClipboardContent {
+        ClipboardContent::new("").with_image(rune::ClipboardImage::from_rgba(1, 1, &[255, 0, 0, 255]).unwrap())
+    }
+
+    fn composing(rt: &mut rune::Runtime<State>) {
+        rt.click("composer-field");
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn a_pasted_screenshot_goes_with_the_prompt_as_the_tui_sends_it() {
+        let mut rt = runtime(None);
+        composing(&mut rt);
+        rt.paste_content(screenshot());
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.tray.items.len(), 1);
+        assert!(rt.find("chief-tray/1/thumb").is_some(), "an image shows as a thumbnail");
+        assert_eq!(rt.state.composer.text, "", "the image isn't pasted as text");
+
+        typed(&mut rt, "what is this");
+        press(&mut rt, Key::Enter, Mods::default());
+        let sent = calls(&rt, "turn.submit");
+        let png = rune::ClipboardImage::from_rgba(1, 1, &[255, 0, 0, 255]).unwrap();
+        let attachment = attachments::pasted_image(png.png(), &[]).unwrap();
+        assert_eq!(
+            sent[0].params,
+            json!({"session_id": "chief-topics", "prompt": "what is this",
+                "input": {"text": "what is this", "attachments": [attachment.wire()]}})
+        );
+        assert_eq!(sent[0].params["input"]["attachments"][0]["file_name"], "paste_1.png");
+        assert!(rt.state.tray.items.is_empty() && rt.find("chief-tray").is_none());
+        let line = rt.state.chat.as_ref().unwrap().lines.back().unwrap().clone();
+        assert_eq!(line.files, vec!["paste_1.png".to_string()]);
+        assert!(texts(&rt).iter().any(|t| t == "Attached paste_1.png"));
+
+        let local = line.id.clone();
+        feed(&mut rt, vec![Update::Turned { local, prompt: "what is this".into(), files: vec![attachment], result: Err("busy".into()) }]);
+        assert_eq!(rt.state.composer.text, "what is this");
+        assert_eq!(rt.state.tray.files().len(), 1, "a refused prompt gets its attachments back");
+    }
+
+    #[test]
+    fn plain_text_still_pastes_as_text_and_rich_text_wins_over_its_picture() {
+        let mut rt = runtime(None);
+        composing(&mut rt);
+        rt.paste_content(ClipboardContent::new("hello"));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.composer.text, "hello");
+        let rich = ClipboardContent::new(" there")
+            .with_html("<b>there</b>")
+            .with_image(rune::ClipboardImage::from_rgba(1, 1, &[0, 0, 0, 255]).unwrap());
+        rt.paste_content(rich);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.tray.items.is_empty());
+        assert_eq!(rt.state.composer.text, "hello there");
+    }
+
+    #[test]
+    fn files_copied_or_dropped_attach_and_the_cross_removes_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("notes.md");
+        std::fs::write(&notes, "# Notes").unwrap();
+        let binary = dir.path().join("app.bin");
+        std::fs::write(&binary, [0u8, 1]).unwrap();
+        let mut rt = runtime(None);
+        composing(&mut rt);
+        rt.paste_content(ClipboardContent::new("notes.md").with_files([notes.clone()]));
+        rt.frame(1.0 / 60.0);
+        assert!(texts(&rt).iter().any(|t| t == "notes.md"), "a file shows by name");
+        assert_eq!(rt.state.composer.text, "");
+
+        let (x, y) = rt.find("chief-box").unwrap();
+        rt.drop_files(vec![binary.clone(), notes.clone()], Some((x, y)));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.tray.items.len(), 2, "the binary is refused, the text file taken");
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Can't attach app.bin: only images and text files attach"));
+
+        rt.click("chief-tray/1/remove");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.tray.items.iter().map(|held| held.id).collect::<Vec<_>>(), vec![2]);
+    }
+
+    #[test]
+    fn attachments_alone_dont_send() {
+        let mut rt = runtime(None);
+        composing(&mut rt);
+        rt.paste_content(screenshot());
+        rt.frame(1.0 / 60.0);
+        press(&mut rt, Key::Enter, Mods::default());
+        assert!(calls(&rt, "turn.submit").is_empty());
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Write a message to go with the attachments"));
+        assert_eq!(rt.state.tray.items.len(), 1);
     }
 
     #[test]
@@ -580,6 +751,7 @@ mod tests {
             at: 0,
             pending: false,
             finish: String::new(),
+            files: Vec::new(),
         };
         feed(&mut rt, vec![Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(reply) }]);
         rt.frame(0.1);
@@ -672,6 +844,7 @@ mod tests {
             at: 0,
             pending: false,
             finish: String::new(),
+            files: Vec::new(),
         };
         feed(&mut rt, vec![Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(reply) }]);
         let append = crate::api::PartAppend { message_id: "r9".into(), part: 0, offset: 0, text: "Hi".into() };
@@ -690,6 +863,7 @@ mod tests {
                     at: 0,
                     pending: false,
                     finish: String::new(),
+                    files: Vec::new(),
                 };
                 Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(line) }
             })
@@ -711,6 +885,7 @@ mod tests {
             at: 0,
             pending: false,
             finish: String::new(),
+            files: Vec::new(),
         };
         feed(
             &mut rt,

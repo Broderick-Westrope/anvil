@@ -36,7 +36,7 @@ pub enum Update {
     /// News from the chief's session stream, filtered and decoded on its thread.
     Chief { chief: String, news: crate::chat::ChiefNews },
     /// `turn.submit` to the chief came back.
-    Turned { local: String, prompt: String, result: Result<crate::api::TurnTicket, String> },
+    Turned { local: String, prompt: String, files: Vec<crate::attachments::Attachment>, result: Result<crate::api::TurnTicket, String> },
     /// `question.list` for the Chief handled fold came back.
     Handled(Result<Vec<Question>, String>),
     /// `lead.list` with the closed leads home lists came back.

@@ -357,7 +357,7 @@ pub fn chief_chat() -> crate::chat::Chat {
     let mut chat = crate::chat::Chat::new("chief-topics");
     let list: crate::api::Messages = serde_json::from_value(chief_messages()).expect("fixture chief messages");
     chat.set_lines(list.messages.iter().filter_map(crate::chat::line).collect(), list.messages.iter().map(|m| m.id.clone()).collect());
-    let id = chat.push_pending("Push the decay fix too when it builds", None, NOW - MIN);
+    let id = chat.push_pending("Push the decay fix too when it builds", None, Vec::new(), NOW - MIN);
     chat.queue_pending(&id, "Push the decay fix too when it builds");
     chat.apply(crate::chat::ChiefNews::Busy(true));
     chat.apply(crate::chat::ChiefNews::Queue(vec!["Push the decay fix too when it builds".into()]));
