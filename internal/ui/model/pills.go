@@ -74,8 +74,9 @@ func queuePill(queue int, paused bool, parked int, t *styles.Styles) string {
 	return t.Pills.Focused.Render(content)
 }
 
-// todoPill renders the todo progress pill with optional spinner and task name.
-func todoPill(todos []session.Todo, spinnerView string, panelFocused bool, t *styles.Styles) string {
+// todoPill renders the todo progress pill under name, with the task name
+// and, unless spinnerView is empty, a spinner before them.
+func todoPill(todos []session.Todo, name, spinnerView string, panelFocused bool, t *styles.Styles) string {
 	if !hasIncompleteTodos(todos) {
 		return ""
 	}
@@ -95,7 +96,7 @@ func todoPill(todos []session.Todo, spinnerView string, panelFocused bool, t *st
 
 	total := len(todos)
 
-	label := t.Pills.TodoLabel.Render("To-Do")
+	label := t.Pills.TodoLabel.Render(name)
 	progress := t.Pills.TodoProgress.Render(fmt.Sprintf("%d/%d", completed, total))
 
 	var content string
@@ -110,7 +111,10 @@ func todoPill(todos []session.Todo, spinnerView string, panelFocused bool, t *st
 			taskText = ansi.Truncate(taskText, maxTaskDisplayLength-1, "…")
 		}
 		task := t.Pills.TodoCurrentTask.Render(taskText)
-		content = fmt.Sprintf("%s %s %s  %s", spinnerView, label, progress, task)
+		content = fmt.Sprintf("%s %s  %s", label, progress, task)
+		if spinnerView != "" {
+			content = spinnerView + " " + content
+		}
 	} else {
 		content = fmt.Sprintf("%s %s", label, progress)
 	}
@@ -187,12 +191,17 @@ func (m *UI) hasQueuePill() bool {
 }
 
 func (m *UI) chiefAsks() []session.LeadQuestion {
-	leads := m.features.leads
-	ps := m.pillsSession()
-	if leads == nil || ps == nil || ps.ID != leads.chief() {
+	if !m.pillsAreChiefs() {
 		return nil
 	}
-	return leads.asks
+	return m.features.leads.asks
+}
+
+// pillsAreChiefs reports whether the pills session is this window's chief.
+func (m *UI) pillsAreChiefs() bool {
+	leads := m.features.leads
+	ps := m.pillsSession()
+	return leads != nil && ps != nil && ps.ID == leads.chief()
 }
 
 func (m *UI) pillSections() []pillSection {
@@ -318,9 +327,15 @@ func (m *UI) renderPills() {
 		inProgressIcon = m.todoSpinner.View()
 	}
 
+	// The chief's todo list is the user's Today, which it keeps between
+	// turns, so its pill doesn't spin while the chief works.
+	todoName, todoSpinner := "To-Do", inProgressIcon
+	if m.pillsAreChiefs() {
+		todoName, todoSpinner = "Today", ""
+	}
 	var pills []string
 	if hasIncomplete {
-		pills = append(pills, todoPill(m.pillsSession().Todos, inProgressIcon, m.pillsExpanded, t))
+		pills = append(pills, todoPill(m.pillsSession().Todos, todoName, todoSpinner, m.pillsExpanded, t))
 	}
 	if len(asks) > 0 {
 		pills = append(pills, asksPill(asks, m.pillsExpanded, t))
