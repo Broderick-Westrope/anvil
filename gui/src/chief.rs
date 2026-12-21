@@ -269,7 +269,8 @@ impl State {
         }
         let text = content.text().trim();
         let rich = content.html().is_some() || content.rtf().is_some();
-        let only_url = text.starts_with("http") && !text.contains(char::is_whitespace);
+        let copied_image = content.html().is_some_and(|html| html.contains("<img"));
+        let only_url = copied_image && text.starts_with("http") && !text.contains(char::is_whitespace);
         if let Some(image) = content.image()
             && (text.is_empty() || !rich || only_url)
         {
@@ -291,8 +292,7 @@ impl State {
     /// goes to the composer as if that had focus, so a screenshot pastes straight after
     /// switching to the app.
     pub fn paste_unfocused(&mut self, content: &ClipboardContent, tx: &mut Tx) {
-        let shown = self.selected.is_none() || self.chief_open;
-        if !shown || self.palette.open || self.keys_open {
+        if !self.composer_shown() {
             return;
         }
         self.composer.focused = true;
@@ -301,10 +301,19 @@ impl State {
         }
     }
 
-    /// Files dropped on the composer from Finder.
+    /// Files dropped anywhere on the window from Finder, while the composer shows.
     pub fn drop_files(&mut self, paths: &[PathBuf], tx: &mut Tx) {
+        if !self.composer_shown() {
+            return;
+        }
         self.attach_paths(paths, tx);
         self.composer.focused = true;
+    }
+
+    /// The composer is on screen and nothing covers it: home, or the chief over a sheet, with
+    /// neither the palette nor the keys overlay open.
+    fn composer_shown(&self) -> bool {
+        (self.selected.is_none() || self.chief_open) && !self.palette.open && !self.keys_open
     }
 
     /// Puts each file in the tray, toasting the first refusal and how many more there were.
@@ -713,6 +722,12 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert!(rt.state.tray.items.is_empty());
         assert_eq!(rt.state.composer.text, "hello there");
+        let cell = ClipboardContent::new(" https://example.com")
+            .with_html("<table><tr><td>https://example.com</td></tr></table>")
+            .with_image(rune::ClipboardImage::from_rgba(1, 1, &[0, 0, 0, 255]).unwrap());
+        rt.paste_content(cell);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.tray.items.is_empty(), "a copied cell holding a link pastes the link");
     }
 
     #[test]
@@ -729,7 +744,7 @@ mod tests {
         assert!(texts(&rt).iter().any(|t| t == "notes.md"), "a file shows by name");
         assert_eq!(rt.state.composer.text, "");
 
-        let (x, y) = rt.find("chief-box").unwrap();
+        let (x, y) = rt.find("chief-msgs").unwrap();
         rt.drop_files(vec![binary.clone(), notes.clone()], Some((x, y)));
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.tray.items.len(), 2, "the binary is refused, the text file taken");
@@ -764,6 +779,9 @@ mod tests {
         rt.paste_content(screenshot());
         rt.frame(1.0 / 60.0);
         assert!(rt.state.tray.items.is_empty(), "a sheet with the chief closed shows no composer");
+        rt.drop_files(vec![std::path::PathBuf::from("/etc/hosts")], Some((700.0, 400.0)));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.tray.items.is_empty(), "nor takes a drop");
         typed(&mut rt, "\\");
         rt.state.composer.focused = false;
         rt.frame(1.0 / 60.0);

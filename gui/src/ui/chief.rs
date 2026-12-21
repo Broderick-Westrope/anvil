@@ -404,9 +404,7 @@ fn composer(s: &State, p: &Palette) -> El {
                 .pb(8.0)
                 .items_center()
                 .child(text("Enter sends · queues while the chief works").font(sans(11.5, 400.0)).color(p.ink4).truncate()),
-        )
-        .on_drop_files(|s: &mut State, files, tx| s.drop_files(files, tx))
-        .on_drop_hover(|s: &mut State, over, _| s.drop_over = over);
+        );
     out.child(card)
 }
 
