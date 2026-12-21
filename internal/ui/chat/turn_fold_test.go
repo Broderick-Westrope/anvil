@@ -74,7 +74,7 @@ func (b *turnBuilder) assistant(id, text string, reason message.FinishReason) Me
 func (b *turnBuilder) compaction(id string) MessageItem {
 	msg := b.assistantMsg(id, "summary of the session so far", message.FinishReasonEndTurn)
 	msg.MessageType = message.MessageTypeCompaction
-	return NewAssistantMessageItem(b.sty, msg)
+	return newCompactionItem(b.sty, msg)
 }
 
 // tool is a finished tool call named name, with result metadata (which
@@ -212,7 +212,21 @@ func TestFoldTurns(t *testing.T) {
 			items: func(b *turnBuilder) []MessageItem {
 				return []MessageItem{b.user("u1"), b.bash("t1"), b.assistant("a1", "Real", message.FinishReasonToolUse), b.compaction("c1")}
 			},
-			want: []want{{key: "u1", start: 0, end: 4, reply: 2, rEnd: 3, footer: false, ended: true}},
+			want: []want{{key: "u1", start: 0, end: 3, reply: 2, rEnd: 3, footer: false, ended: true}},
+		},
+		"a compaction after a silent wake leaves it folded": {
+			items: func(b *turnBuilder) []MessageItem {
+				done := b.assistantMsg("a1", "", message.FinishReasonEndTurn)
+				return []MessageItem{b.notice("n1"), b.bash("t1"), NewAssistantMessageItem(b.sty, done), b.info(done), b.compaction("c1")}
+			},
+			want: []want{{key: "n1", start: 0, end: 4, reply: 4, rEnd: 4, ended: true, silent: true}},
+		},
+		"a wake after a compaction is a turn of its own": {
+			items: func(b *turnBuilder) []MessageItem {
+				done := b.assistantMsg("a1", "", message.FinishReasonEndTurn)
+				return []MessageItem{b.compaction("c1"), b.notice("n1"), b.bash("t1"), NewAssistantMessageItem(b.sty, done), b.info(done)}
+			},
+			want: []want{{key: "n1", start: 1, end: 5, reply: 5, rEnd: 5, ended: true, silent: true}},
 		},
 		"a footer for another message isn't the reply's": {
 			items: func(b *turnBuilder) []MessageItem {

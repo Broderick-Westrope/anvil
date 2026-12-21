@@ -133,6 +133,48 @@ func ComputeFirstKeptEntryID(msgs []Message, keepTokens int) string {
 	return msgs[boundaryIdx].ID
 }
 
+// KeepLastExchanges returns the ID of the first message to keep verbatim
+// so the kept tail holds the person's last `exchanges` messages and what
+// followed them, within capTokens estimated tokens. When fewer exchanges
+// fit, it cuts at the oldest user-role message that fits, or at the newest
+// one that doesn't when none fits. It's "" when msgs holds no user-role
+// message.
+func KeepLastExchanges(msgs []Message, exchanges, capTokens int) string {
+	start := len(msgs)
+	for total := 0; start > 0; start-- {
+		total += EstimateMessageTokens(msgs[start-1])
+		if total > capTokens {
+			break
+		}
+	}
+	seen := 0
+	for _, msg := range slices.Backward(msgs[start:]) {
+		if msg.fromPerson() {
+			seen++
+			if seen == exchanges {
+				return msg.ID
+			}
+		}
+	}
+	isUser := func(m Message) bool { return m.Role == User }
+	if i := slices.IndexFunc(msgs[start:], isUser); i >= 0 {
+		return msgs[start+i].ID
+	}
+	for i := start - 1; i >= 0; i-- {
+		if isUser(msgs[i]) {
+			return msgs[i].ID
+		}
+	}
+	return ""
+}
+
+func (msg Message) fromPerson() bool {
+	if msg.Role != User || len(msg.Injections()) > 0 {
+		return false
+	}
+	return msg.MessageType == "" || msg.MessageType == MessageTypeMessage
+}
+
 // EstimateMessageTokens provides a rough token estimate for a message.
 // It uses ceil(chars/4) as a simple heuristic.
 func EstimateMessageTokens(msg Message) int {

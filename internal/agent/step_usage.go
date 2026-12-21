@@ -56,6 +56,7 @@ type stepCapture struct {
 	attempt   int
 	model     Model
 	cacheTTL  string
+	markers   bool
 	started   time.Time
 	retries   int
 	fp        cacheusage.Fingerprint
@@ -177,7 +178,7 @@ func (a *sessionAgent) newRow(c *stepCapture, usage fantasy.Usage, reason fantas
 		PriceCacheRead:     cw.CostPer1MOutCached,
 		PriceCacheWrite:    cw.CostPer1MInCached,
 		FlatRate:           flatRate,
-		CachePolicy:        cachePolicy(providerType, c.kind == usageKindTurn, c.cacheTTL),
+		CachePolicy:        cachePolicy(providerType, c.kind == usageKindTurn || c.markers, c.cacheTTL),
 		MessageCount:       int64(c.fp.MessageCount),
 		SystemCount:        int64(c.fp.SystemCount),
 		ToolCount:          int64(c.fp.ToolCount),

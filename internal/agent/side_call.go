@@ -28,9 +28,12 @@ type sideCall struct {
 	messageID string
 	// model and attempt name the model making the request. A call that
 	// falls back to another model sets them before each attempt.
-	model   Model
-	attempt int
-	capture *stepCapture
+	model    Model
+	attempt  int
+	capture  *stepCapture
+	tools    []fantasy.AgentTool
+	markers  bool
+	cacheTTL string
 }
 
 // newSideCall starts a side call of kind for sessionID, which is empty for
@@ -66,7 +69,9 @@ func (s *sideCall) streamCall(prompt string) fantasy.AgentStreamCall {
 func (s *sideCall) prepareStep(ctx context.Context, options fantasy.PrepareStepFunctionOptions) (context.Context, fantasy.PrepareStepResult, error) {
 	messages := frameMessages(s.prefix, s.providerCfg, options.Messages)
 	if s.a.usageRecorder != nil {
-		s.capture = s.a.newCapture(s.kind, s.runID, s.sessionID, s.parentID, s.model, nil, messages)
+		s.capture = s.a.newCapture(s.kind, s.runID, s.sessionID, s.parentID, s.model, s.tools, messages)
+		s.capture.markers = s.markers
+		s.capture.cacheTTL = s.cacheTTL
 		s.capture.agent = s.agentName
 		s.capture.messageID = s.messageID
 		s.capture.attempt = s.attempt

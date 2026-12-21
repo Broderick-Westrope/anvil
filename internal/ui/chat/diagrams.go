@@ -108,6 +108,8 @@ func diagramCopyImageCmd(source string) tea.Cmd {
 // message: the message itself, or the head of its split around diagrams.
 func IsAssistantHead(item list.Item) bool {
 	switch item := item.(type) {
+	case *CompactionItem:
+		return true
 	case *AssistantMessageItem:
 		return item.segment == nil || item.segment.index == 0
 	case *DiagramItem:
@@ -146,6 +148,9 @@ func MaySplit(msg *message.Message) bool {
 // holding the "Thought for" line and any text before the first diagram,
 // unless it would be empty, in which case the first diagram is the head.
 func NewAssistantMessageItems(sty *styles.Styles, msg *message.Message, diagrams DiagramRenderer) []MessageItem {
+	if msg.MessageType == message.MessageTypeCompaction {
+		return []MessageItem{newCompactionItem(sty, msg)}
+	}
 	head := NewAssistantMessageItem(sty, msg).(*AssistantMessageItem)
 	if diagrams == nil || !MaySplit(msg) {
 		return []MessageItem{head}

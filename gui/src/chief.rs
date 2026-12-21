@@ -498,6 +498,7 @@ mod tests {
             pending: false,
             finish: String::new(),
             files: Vec::new(),
+            compacted: None,
         };
         feed(
             &mut rt,
@@ -873,6 +874,7 @@ mod tests {
             pending: false,
             finish: String::new(),
             files: Vec::new(),
+            compacted: None,
         };
         feed(&mut rt, vec![Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(reply) }]);
         rt.frame(0.1);
@@ -893,6 +895,30 @@ mod tests {
         rt.frame(crate::chat::STREAM_FRAME);
         assert!(!rt.state.stream_dirty);
         assert!(texts(&rt).iter().any(|t| t == "Hello there"));
+    }
+
+    #[test]
+    fn a_compaction_shows_one_line_that_opens_to_its_summary() {
+        let mut rt = runtime(None);
+        let (x, y) = rt.find("chief-msgs").unwrap();
+        rt.pointer_move(x, y);
+        rt.wheel(x, y, 5000.0);
+        rt.frame(1.0 / 60.0);
+        let shown = texts(&rt);
+        assert!(shown.iter().any(|t| t.starts_with("Context compacted: 631k → 58k, ")), "{shown:?}");
+        assert!(rt.find("chief-compaction-c0/summary").is_none(), "closed until pressed");
+        let head = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("chief-compaction-c0/head")).unwrap();
+        let (x, y) = (head.rect[0] + head.rect[2] / 2.0, head.rect[1] + head.rect[3] / 2.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.compactions_open.contains("c0"));
+        assert!(rt.find("chief-compaction-c0/summary").is_some());
+        assert!(texts(&rt).iter().any(|t| t.contains("started the day with six leads open")), "the summary renders as Markdown");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("chief-compaction-c0/summary").is_none(), "pressed again: closed");
     }
 
     #[test]
@@ -966,6 +992,7 @@ mod tests {
             pending: false,
             finish: String::new(),
             files: Vec::new(),
+            compacted: None,
         };
         feed(&mut rt, vec![Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(reply) }]);
         let append = crate::api::PartAppend { message_id: "r9".into(), part: 0, offset: 0, text: "Hi".into() };
@@ -985,6 +1012,7 @@ mod tests {
                     pending: false,
                     finish: String::new(),
                     files: Vec::new(),
+                    compacted: None,
                 };
                 Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(line) }
             })
@@ -1007,6 +1035,7 @@ mod tests {
             pending: false,
             finish: String::new(),
             files: Vec::new(),
+            compacted: None,
         };
         feed(
             &mut rt,

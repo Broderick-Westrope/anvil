@@ -143,6 +143,7 @@ pub struct State {
     pub handled_stale: bool,
     /// Each done lead's selected change and the changes Brodie opened or shut, by lead.
     pub reviews: BTreeMap<String, crate::review::Review>,
+    pub compactions_open: BTreeSet<String>,
     /// The ⌘K palette, and whether the keys overlay is open.
     pub palette: Pal,
     pub keys_open: bool,
@@ -221,6 +222,7 @@ impl State {
             handled_asked: None,
             handled_stale: false,
             reviews: BTreeMap::new(),
+            compactions_open: BTreeSet::new(),
             palette: Pal::default(),
             keys_open: false,
             notifier: Notifier::default(),
@@ -629,6 +631,13 @@ pub fn spec() -> AppSpec<State> {
             ("home-quiet", |s| {
                 scene(s, None);
                 s.home.leads.clear();
+            }),
+            ("home-compaction", |s| {
+                scene(s, None);
+                s.home.leads.clear();
+                let before = fixture::NOW - 80 * 60_000;
+                s.unread.mark =
+                    Some(crate::unread::Mark { chief: "chief-topics".into(), id: "before".into(), at: before, read_at: before });
             }),
             ("home-closed-sheet", |s| scene(s, Some(Target::Closed("lead-muninn".into())))),
             ("away-selected", |s| {
@@ -1522,6 +1531,7 @@ mod tests {
                 pending: false,
                 finish: String::new(),
                 files: Vec::new(),
+                compacted: None,
             }),
         };
         tx.send(line("n1", true, "What else is blocked?")).unwrap();
@@ -1585,6 +1595,7 @@ mod tests {
                 pending: false,
                 finish: String::new(),
                 files: Vec::new(),
+                compacted: None,
             }),
         })
         .unwrap();

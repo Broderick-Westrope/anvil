@@ -340,6 +340,11 @@ pub fn chief_messages() -> serde_json::Value {
             "created_at": secs(minutes), "updated_at": secs(minutes)})
     };
     json!({"seq": "e1.60", "messages": [
+        message("c0", "assistant", "compaction", 75, vec![
+            json!({"type": "compaction", "data": {"summary": "## Thread\n\nBrodie started the day with six leads open.\n\n- **@ferry-flaky** is chasing a flaky upload test\n- **@pipeline-retry** is drafting a retry policy\n- **@tally-lint** is queued",
+                "first_kept_entry_id": "c1", "tokens_before": 631_226, "tokens_after": 58_400}}),
+            json!({"type": "finish", "data": {"reason": "end_turn", "time": 0}}),
+        ]),
         message("c1", "user", "message", 70, vec![text("Which of today's leads can wait until after lunch?")]),
         message("c2", "assistant", "message", 69, vec![
             json!({"type": "reasoning", "data": {"thinking": "weigh the blockers"}}),

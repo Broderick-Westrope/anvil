@@ -381,6 +381,7 @@ mod headless {
             pending: false,
             finish: "end_turn".into(),
             files: Vec::new(),
+            compacted: None,
         };
         tx.send(Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(line) }).unwrap();
         rt.frame(1.0 / 60.0);

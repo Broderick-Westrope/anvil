@@ -142,6 +142,13 @@ The flock a host takes on `run/host-<key>.lock` as its first act and holds for l
 - **Code:** `hosts.Claim`, `hosts.Running`, `lockPath` (`internal/hosts/hosts.go`)
 - **Not:** `run/start-<key>.lock`, which a client holds only while it starts a host, so two clients never start the same one.
 
+## Idle Compaction
+
+The chief's own compaction, run while it sits idle: once its last prompt reaches 120k tokens and 5 minutes pass with no message and no draft, the job waker asks for it, and it keeps only the user's last few exchanges and a short summary, since the chief re-reads its state from `lead_list` and topic files. It yields: a prompt, an admitted wake, a hold, a drain or the user starting to type cancels it and leaves no trace. A manual Summarize Session in the chief writes the same small summary.
+
+- **Code:** `coordinator.CompactWhenIdle` (`internal/agent/chief_compaction.go`), `sessionAgent.chiefSummaryCall` (`internal/agent/chief_summary.go`), `jobWaker.offerCompaction` (`internal/app/idle_compaction.go`), `submission.yields` (`internal/agent/admission.go`)
+- **Not:** the auto-compaction near the context window (`turn.contextNearlyFull`), which stops a running turn and resumes it after summarising.
+
 ## Image Fit
 
 Downscaling an image to a 2576px long edge where it enters a session: a user's attachment, a tool image, and any unfitted image left in stored history. Past 20 images in a request the API rejects any side over 3000px, and every retry resends the history, so one oversized image would fail every later request. The session stores the fitted image. One that can't be fitted goes out as `[Image omitted: <reason>]` instead.
@@ -318,7 +325,7 @@ A conversation between the user and an agent, stored with its message tree, usag
 
 ## Side Call
 
-A model request made beside a session's turns: a summary, a session title, or a one-shot small-model completion such as a bouncer review. Its request is framed like a turn's, through the same `frameMessages`, and its step usage is recorded, but it has no tools.
+A model request made beside a session's turns: a summary, a session title, or a one-shot small-model completion such as a bouncer review. Its request is framed like a turn's, through the same `frameMessages`, and its step usage is recorded, but it has no tools, except the chief's warm summary, which sends the chief's tools (refusing to run) so it matches the cached prefix.
 
 - **Code:** `sideCall` (`internal/agent/side_call.go`); request framing in `frameMessages` (`internal/agent/anthropic_oauth.go`)
 - **Not:** turn, subagent. A subagent runs full turns in a child session.
@@ -418,7 +425,7 @@ One run of the agent loop for a prompt: the steps between the user's message (or
 How the chat hides a turn's actions: everything in the turn before its latest assistant text (tool rows, agent rows, injected notices, earlier narration) collapses into one summary line under that text, which space, enter or a click expands in place. Notices and steers injected mid-run stay in the turn they arrive in. A silent wake (a turn started by a notice that ended with no text and no message from a person) folds whole, notice included, into a line such as "handled 3 lead updates", which opens below it. An expanded turn keeps its line directly under the reply, which is what sets the reply apart from the rows above it. `A` expands or folds every turn at once, and `tui.expand_actions` starts turns expanded.
 
 - **Code:** `chat.FoldTurns` (`internal/ui/chat/turn_fold.go`), `chat.TurnSummaryItem` (`internal/ui/chat/turn_summary.go`), applied and toggled by `Chat` (`internal/ui/model/chat_fold.go`: `toggleTurn` for one turn, `ToggleAllFolds` for `A` through `foldToggle` in `internal/ui/model/fold_toggle.go`)
-- **Not:** compaction, which rewrites history; the item-level expand of a tool row's output.
+- **Not:** compaction, which rewrites history (a compaction is a fold of its own, `chat.CompactionItem`, and always starts a turn); the item-level expand of a tool row's output.
 
 ## Workspace
 

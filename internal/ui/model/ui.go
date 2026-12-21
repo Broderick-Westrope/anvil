@@ -1750,7 +1750,7 @@ func (m *UI) setSessionMessages(msgs []message.Message) {
 			items = append(items, chat.ExtractMessageItems(m.com.Styles, msg, toolResultMap, m.toolItemOptions(), m.diagrams)...)
 		case message.Assistant:
 			items = append(items, chat.ExtractMessageItems(m.com.Styles, msg, toolResultMap, m.toolItemOptions(), m.diagrams)...)
-			if msg.FinishPart() != nil && msg.FinishPart().Reason == message.FinishReasonEndTurn {
+			if chat.HasInfoFooter(msg) {
 				infoItem := chat.NewAssistantInfoItem(m.com.Styles, msg, m.com.Config(), time.Unix(m.lastUserMessageTime, 0))
 				items = append(items, infoItem)
 			}
@@ -1916,7 +1916,7 @@ func (m *UI) appendSessionMessageToChat(c *Chat, msg message.Message) tea.Cmd {
 		if c == m.activeChat() && c.Follow() {
 			c.ScrollToBottom()
 		}
-		if msg.FinishPart() != nil && msg.FinishPart().Reason == message.FinishReasonEndTurn {
+		if chat.HasInfoFooter(&msg) {
 			infoItem := chat.NewAssistantInfoItem(m.com.Styles, &msg, m.com.Config(), time.Unix(m.lastUserMessageTime, 0))
 			c.AppendMessages(infoItem)
 			if c == m.activeChat() && c.Follow() {
@@ -2016,8 +2016,11 @@ func (m *UI) updateSessionMessageToChat(c *Chat, msg message.Message) tea.Cmd {
 	}
 
 	if existingItem != nil {
-		if assistantItem, ok := existingItem.(*chat.AssistantMessageItem); ok {
-			assistantItem.SetMessage(&msg)
+		switch item := existingItem.(type) {
+		case *chat.AssistantMessageItem:
+			item.SetMessage(&msg)
+		case *chat.CompactionItem:
+			item.SetMessage(&msg)
 		}
 		// A message that just finished with diagrams becomes several
 		// nodes; see chat.NewAssistantMessageItems.
@@ -2039,7 +2042,7 @@ func (m *UI) updateSessionMessageToChat(c *Chat, msg message.Message) tea.Cmd {
 		}
 	}
 
-	if isEndTurn {
+	if chat.HasInfoFooter(&msg) {
 		if infoItem := c.MessageItem(chat.AssistantInfoID(msg.ID)); infoItem == nil {
 			newInfoItem := chat.NewAssistantInfoItem(m.com.Styles, &msg, m.com.Config(), time.Unix(m.lastUserMessageTime, 0))
 			c.AppendMessages(newInfoItem)
@@ -2380,7 +2383,7 @@ func (m *UI) messagesToChatItems(msgs []message.Message) []chat.MessageItem {
 			items = append(items, chat.ExtractMessageItems(m.com.Styles, msg, toolResultMap, m.toolItemOptions(), m.diagrams)...)
 		case message.Assistant:
 			items = append(items, chat.ExtractMessageItems(m.com.Styles, msg, toolResultMap, m.toolItemOptions(), m.diagrams)...)
-			if msg.FinishPart() != nil && msg.FinishPart().Reason == message.FinishReasonEndTurn {
+			if chat.HasInfoFooter(msg) {
 				infoItem := chat.NewAssistantInfoItem(
 					m.com.Styles, msg, m.com.Config(),
 					time.Unix(lastUserMessageTime, 0),

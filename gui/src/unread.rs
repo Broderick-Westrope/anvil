@@ -208,6 +208,7 @@ impl State {
                         pending: false,
                         finish: String::new(),
                         files: Vec::new(),
+                        compacted: None,
                     };
                     self.set_mark(&start, chief);
                 }
@@ -270,6 +271,7 @@ mod tests {
             pending: false,
             finish: String::new(),
             files: Vec::new(),
+            compacted: None,
         }
     }
 
@@ -337,6 +339,7 @@ mod headless {
             pending: false,
             finish: "end_turn".into(),
             files: Vec::new(),
+            compacted: None,
         };
         tx.send(Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(line) }).unwrap();
         rt.frame(1.0 / 60.0);
@@ -384,6 +387,7 @@ mod headless {
                 pending: false,
                 finish: "end_turn".into(),
                 files: Vec::new(),
+                compacted: None,
             };
             tx.send(Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(line) }).unwrap();
         }
@@ -454,6 +458,7 @@ mod headless {
             pending: false,
             finish: String::new(),
             files: Vec::new(),
+            compacted: None,
         };
         tx.send(Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(notice) }).unwrap();
         rt.frame(0.05);
@@ -505,6 +510,7 @@ mod headless {
             pending: false,
             finish: finish.into(),
             files: Vec::new(),
+            compacted: None,
         };
         send(&tx, mk("n20", Role::Notice(2), "", ""));
         send(&tx, mk("s20", Role::Chief, "", "end_turn"));
@@ -554,6 +560,7 @@ mod headless {
             pending: false,
             finish: String::new(),
             files: Vec::new(),
+            compacted: None,
         };
         tx.send(Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(line) }).unwrap();
         rt.frame(0.05);
@@ -633,6 +640,7 @@ mod headless {
             pending: false,
             finish: "end_turn".into(),
             files: Vec::new(),
+            compacted: None,
         };
         let (tx, inbox) = mpsc::channel();
         rt.state.inbox = Some(inbox);

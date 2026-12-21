@@ -156,6 +156,11 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
                 let version = (line.text().len(), line.quote.clone(), line.pending, line.files.len(), links, wide);
                 memo(format!("chief-line-{}", line.id), version, || message(s, line, pad, p))
             }
+            Entry::Compaction(line) => {
+                let size = line.compacted.as_ref().map(|c| (c.summary.len(), c.tokens_before, c.tokens_after));
+                let version = (s.compactions_open.contains(&line.id), size, links, wide, crate::chief::midnight(s.wall()));
+                memo(format!("chief-compaction-{}", line.id), version, || compaction(s, line, pad, p))
+            }
             Entry::Wakes { key, turns, updates, failed, .. } => wakes(key, *turns, *updates, *failed, pad, p),
             Entry::WakeEnded { key, finish, .. } => wake_ended(key, finish, pad, p),
         };
@@ -251,12 +256,76 @@ fn wake_ended(key: &str, finish: &str, pad: f32, p: &Palette) -> El {
     let (words, ink) = match finish {
         "error" => ("A wake turn failed".to_string(), p.bad),
         "canceled" => ("A wake turn was cancelled".to_string(), p.ink3),
-        "end_turn" | "compacted" => ("A wake turn was compacted, nothing written here".to_string(), p.ink3),
         "max_tokens" => ("A wake turn hit its token limit".to_string(), p.bad),
         "content_filter" => ("A wake turn was refused".to_string(), p.bad),
         other => (format!("A wake turn ended: {other}"), p.ink3),
     };
     text(words).key(format!("chief-wake-ended-{key}")).font(sans(13.0, 400.0)).color(ink).px(pad)
+}
+
+fn compact_tokens(n: u64) -> String {
+    match n {
+        1_000_000.. => format!("{:.1}M", n as f64 / 1_000_000.0),
+        1000.. => format!("{}k", (n + 500) / 1000),
+        _ => n.to_string(),
+    }
+}
+
+fn compaction_words(before: u64, after: u64, at: i64, now: i64) -> String {
+    let size = if after > 0 { format!("{} → {}", compact_tokens(before), compact_tokens(after)) } else { compact_tokens(before) };
+    let when = if crate::chief::midnight(at) >= crate::chief::midnight(now) {
+        clock(at)
+    } else {
+        let day = LocalTime::at(at);
+        format!("{} {} {}", day.day, super::cost::MONTHS[(day.month as usize).clamp(1, 12) - 1], clock(at))
+    };
+    format!("Context compacted: {size}, {when}")
+}
+
+fn compaction(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
+    let Some(done) = &line.compacted else { return el() };
+    let key = format!("chief-compaction-{}", line.id);
+    let part = |name: &str| format!("{key}/{name}");
+    let open = s.compactions_open.contains(&line.id);
+    let id = line.id.clone();
+    let head = row()
+        .key(part("head"))
+        .label("Context compacted")
+        .help(if open { "Hide the summary" } else { "Show the summary" })
+        .items_center()
+        .hover_group()
+        .child(
+            icon(if open { &theme::DOWN } else { &theme::RIGHT }, 12.0)
+                .key(part("chevron"))
+                .color(p.ink3)
+                .group_color(p.ink)
+                .absolute(-18.0, 3.0),
+        )
+        .child(
+            text(compaction_words(done.tokens_before, done.tokens_after, line.at, s.wall()))
+                .key(part("words"))
+                .font(sans(13.0, 400.0))
+                .color(p.ink3)
+                .group_color(p.ink)
+                .truncate(),
+        )
+        .on_press(super::guard(move |s: &mut State, _: &mut Tx| {
+            if !s.compactions_open.remove(&id) {
+                s.compactions_open.insert(id.clone());
+            }
+        }));
+    let mut out = col().key(key.clone()).w_full().px(pad).gap(12.0).child(head);
+    if open {
+        out = out.child(
+            col()
+                .key(part("summary"))
+                .w_full()
+                .pl(12.0)
+                .child(el().key(part("rule")).w(2.0).h_full().fill(p.line).absolute(0.0, 0.0))
+                .child(markdown(s, &done.summary, 16.0, 25.9, p)),
+        );
+    }
+    out
 }
 
 /// A message, keyed by its ID and its parts from that key, so a new or streaming message never
@@ -609,7 +678,7 @@ pub fn handled_view(s: &State, q: &Question, p: &Palette) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::since_words;
+    use super::{compaction_words, since_words};
 
     #[test]
     fn the_divider_names_the_day_when_it_isnt_today() {
@@ -618,5 +687,19 @@ mod tests {
         assert!(!since_words(midnight + 60_000, now).contains("yesterday"));
         assert!(since_words(midnight - 3_600_000, now).starts_with("yesterday "));
         assert!(since_words(midnight - 3 * 86_400_000 + 1, now).starts_with("3 days ago "));
+    }
+
+    #[test]
+    fn a_compaction_line_rounds_its_sizes_and_names_the_day_when_it_isnt_today() {
+        let now = crate::fixture::NOW;
+        let midnight = crate::chief::midnight(now);
+        let today = midnight + 14 * 3_600_000 + 32 * 60_000;
+        assert_eq!(compaction_words(631_226, 58_400, today, now), "Context compacted: 631k → 58k, 14:32");
+        assert_eq!(compaction_words(999, 0, today, now), "Context compacted: 999, 14:32", "no size after on an older compaction");
+        assert_eq!(compaction_words(1_049_000, 58_400, today, now), "Context compacted: 1.0M → 58k, 14:32");
+        let earlier = rune::time::LocalTime::at(midnight - 3_600_000);
+        let words = compaction_words(1_500, 600, midnight - 3_600_000, now);
+        assert!(words.starts_with(&format!("Context compacted: 2k → 600, {} ", earlier.day)), "{words}");
+        assert!(words.ends_with(" 23:00"), "{words}");
     }
 }

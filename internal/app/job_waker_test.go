@@ -35,6 +35,9 @@ type fakeWakeAgent struct {
 	refuse    bool
 	leads     map[string]struct{}
 	leadWakes []string
+	compact   func(ctx context.Context, sessionID string) (time.Time, error)
+	compacted []string
+	activeAt  []time.Time
 }
 
 func (f *fakeWakeAgent) WakeLead(_ context.Context, sessionID string) bool {
@@ -51,6 +54,24 @@ func (f *fakeWakeAgent) leadWakeCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.leadWakes)
+}
+
+func (f *fakeWakeAgent) CompactWhenIdle(ctx context.Context, sessionID string, activeAt time.Time) (time.Time, error) {
+	f.mu.Lock()
+	f.compacted = append(f.compacted, sessionID)
+	f.activeAt = append(f.activeAt, activeAt)
+	compact := f.compact
+	f.mu.Unlock()
+	if compact == nil {
+		return time.Time{}, nil
+	}
+	return compact(ctx, sessionID)
+}
+
+func (f *fakeWakeAgent) compactions() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.compacted
 }
 
 func (f *fakeWakeAgent) WakeAllowed(string, jobevents.Deliverable) bool {
@@ -447,6 +468,10 @@ func (p *pausedWakeAgent) RunWake(ctx context.Context, _ string, _ func() bool) 
 func (*pausedWakeAgent) HoldWake(context.Context, string) {}
 
 func (*pausedWakeAgent) WakeLead(context.Context, string) bool { return false }
+
+func (*pausedWakeAgent) CompactWhenIdle(context.Context, string, time.Time) (time.Time, error) {
+	return time.Time{}, nil
+}
 
 func (*pausedWakeAgent) DeliverableNotices(context.Context, string) (jobevents.Deliverable, error) {
 	return nil, nil
