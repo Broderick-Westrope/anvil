@@ -14,6 +14,7 @@ import (
 	"charm.land/fantasy/providers/anthropic"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/stretchr/testify/require"
 )
 
@@ -126,6 +127,22 @@ func TestASummaryTooLargeForTheModelSaysWhatHelps(t *testing.T) {
 	require.Equal(t, summaryFailedTitle, leaf.FinishPart().Message)
 	require.Contains(t, leaf.FinishPart().Details, summaryTooLargeHint)
 	require.Contains(t, leaf.FinishPart().Details, tooLarge.Error())
+}
+
+func TestAFailedSummarysTextDoesntShortenTheNextCut(t *testing.T) {
+	t.Parallel()
+	text := func(id string, role message.MessageRole, tokens int) message.Message {
+		return message.Message{ID: id, Role: role, Parts: []message.ContentPart{message.TextContent{Text: strings.Repeat("x", tokens*4)}}}
+	}
+	failed := text("failed", message.Assistant, 30000)
+	failed.MessageType = message.MessageTypeCompaction
+	path := []message.Message{text("u1", message.User, 100), text("a1", message.Assistant, 100), text("u2", message.User, 100), failed, text("u3", message.User, 100)}
+	m := Model{Model: &recordingModel{}, CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 1000}}
+	a := sideCallAgent(testEnv(t), m, m, "", config.ProviderConfig{})
+
+	cut := a.cutForCompaction(session.Session{PromptTokens: 1}, path, path)
+
+	require.Equal(t, "u1", cut.firstKeptEntryID)
 }
 
 // TestSummarizeIgnoresUnsignedReasoning covers reasoning that ends without

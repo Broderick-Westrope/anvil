@@ -95,7 +95,11 @@ type compactionCut struct {
 }
 
 func (a *sessionAgent) cutForCompaction(sess session.Session, msgs, rawPath []message.Message) compactionCut {
-	cut := compactionCut{firstKeptEntryID: message.ComputeFirstKeptEntryID(rawPath, 20000)}
+	sent := slices.DeleteFunc(slices.Clone(rawPath), func(m message.Message) bool {
+		_, landed := m.LandedCompaction()
+		return m.MessageType == message.MessageTypeCompaction && !landed
+	})
+	cut := compactionCut{firstKeptEntryID: message.ComputeFirstKeptEntryID(sent, 20000)}
 	if a.chiefSummary {
 		stored := slices.DeleteFunc(slices.Clone(msgs), func(m message.Message) bool { return m.ID == "" })
 		cut.firstKeptEntryID = message.KeepLastExchanges(stored, chiefKeptExchanges, chiefKeptTokens)
