@@ -54,7 +54,7 @@ const summaryFailedTitle = "Summary failed, so nothing was compacted"
 
 // summaryTooLargeHint is what helps when the summary request itself is over
 // the model's window: running it again sends the same history.
-const summaryTooLargeHint = "The conversation is too long for this model to summarize. Switch to a model with a larger context window, or rewind to an earlier message"
+const summaryTooLargeHint = "The conversation is too long for this model to summarize. Switch to a model with a larger context window, or rewind to an earlier message (both in the TUI)"
 
 // recordFailure ends a summary that failed with err. A summary nobody
 // asked for (work that yields, like the chief's idle compaction), a

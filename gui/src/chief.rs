@@ -903,7 +903,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_compaction_says_the_context_was_kept() {
+    fn a_failed_compaction_says_nothing_was_compacted_and_why() {
         let mut rt = runtime(None);
         let failed = crate::chat::line(
             &serde_json::from_value(json!({"id": "k9", "role": "assistant", "session_id": "chief-topics", "message_type": "compaction",
