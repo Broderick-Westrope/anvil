@@ -21,7 +21,7 @@ import (
 var guardedFields = map[string][]string{
 	tools.WriteToolName:     {"content"},
 	tools.EditToolName:      {"old_string", "new_string"},
-	tools.NoteEditToolName:  {"old_string", "new_string"},
+	tools.NoteEditToolName:  {"old_string", "new_string", "message"},
 	tools.MultiEditToolName: {"edits"},
 	tools.BashToolName:      {"command"},
 }

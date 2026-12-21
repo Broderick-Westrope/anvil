@@ -31,6 +31,7 @@ func TestGuardSecretPlaceholders(t *testing.T) {
 		"edit new string":       {tool: "edit", input: input(map[string]any{"old_string": "a", "new_string": issued}), refused: true},
 		"edit old string":       {tool: "edit", input: input(map[string]any{"old_string": "KEY=" + issued, "new_string": "KEY=$KEY"}), refused: true},
 		"note_edit new string":  {tool: "note_edit", input: input(map[string]any{"new_string": "- key " + issued}), refused: true},
+		"note_edit message":     {tool: "note_edit", input: input(map[string]any{"new_string": "- key", "message": "Record " + issued}), refused: true},
 		"multiedit entry":       {tool: "multiedit", input: input(map[string]any{"edits": []any{map[string]any{"old_string": "x", "new_string": issued}}}), refused: true},
 		"bash command":          {tool: "bash", input: input(map[string]any{"command": "echo " + issued + " > .env"}), refused: true},
 		"write without one":     {tool: "write", input: input(map[string]any{"file_path": "a.go", "content": "package a"})},
