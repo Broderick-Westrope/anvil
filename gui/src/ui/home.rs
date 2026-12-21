@@ -7,6 +7,7 @@ use rune::{Color, El, Tx, col, el, icon, row, text};
 
 use crate::api::Lead;
 use crate::app::State;
+use crate::copy::{self, CopyItem};
 use crate::home::closed_time;
 use crate::model::{self, Target};
 use crate::theme::{self, Palette, sans, serif};
@@ -56,8 +57,9 @@ fn line(s: &State, lead: &Lead, p: &Palette) -> El {
     let part = |name: &str| format!("{key}/{name}");
     let target = Target::Closed(lead.session_id.clone());
     let id = lead.session_id.clone();
-    let handle = format!("@{}", lead.handle.trim_start_matches('@'));
-    row()
+    let handle = copy::at_handle(&lead.handle);
+    let copies = if lead.handle.is_empty() { Vec::new() } else { vec![CopyItem::new("handle", handle.clone())] };
+    let line = row()
         .key(key.clone())
         .label(handle.clone())
         .w_full()
@@ -102,7 +104,8 @@ fn line(s: &State, lead: &Lead, p: &Palette) -> El {
                 s.home.visible.remove(&id);
             }
         })
-        .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.open_row(target.clone())))
+        .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.open_row(target.clone())));
+    copy::on_right_click(line, copies)
 }
 
 /// A line's Mark seen: a check that shows while the line is hovered.

@@ -9,6 +9,7 @@ use super::lead::box_keys;
 use super::sheet::{kind_line, kvline, markdown, shows_cost, title};
 use crate::api::{Lead, LeadChange};
 use crate::app::{Mode, State};
+use crate::copy::{self, CopyItem};
 use crate::model::{self, ChangeLook};
 use crate::paths;
 use crate::reading::{self, ReadItem, Reading};
@@ -93,6 +94,7 @@ struct Chip {
     under: String,
     label: String,
     press: Press,
+    copy: CopyItem,
 }
 
 enum Press {
@@ -109,6 +111,7 @@ fn chip(item: &ReadItem, changes: &[LeadChange], home: &std::path::Path, p: &Pal
             under: folder(path, home),
             label: format!("Open {}", path.display()),
             press: Press::File(path.clone()),
+            copy: CopyItem::new("path", path.display().to_string()),
         },
         ReadItem::Pr(link) => {
             let pr = reading::pr_of(changes, link);
@@ -122,6 +125,7 @@ fn chip(item: &ReadItem, changes: &[LeadChange], home: &std::path::Path, p: &Pal
                 under: under.join(" · "),
                 label: format!("Open {}", link.url),
                 press: Press::Web(link.url.clone()),
+                copy: CopyItem::new("link", link.url.clone()),
             }
         }
     }
@@ -132,14 +136,14 @@ fn read_chips(items: &[ReadItem], changes: &[LeadChange], home: &std::path::Path
     for (at, item) in items.iter().enumerate() {
         let key = format!("read-{at}");
         let part = |name: &str| format!("{key}/{name}");
-        let Chip { glyph, tint, name, under, label, press } = chip(item, changes, home, p);
+        let Chip { glyph, tint, name, under, label, press, copy } = chip(item, changes, home, p);
         let words = col()
             .key(part("words"))
             .grow(1.0)
             .min_w(0.0)
             .child(text(name).key(part("name")).font(sans(14.5, 600.0).lh(18.0)).color(p.ink).truncate())
             .child(text(under).key(part("under")).font(sans(12.0, 400.0).lh(16.0)).color(p.ink3).truncate());
-        chips = chips.child(
+        chips = chips.child(copy::on_right_click(
             row()
                 .key(key.clone())
                 .label(label.clone())
@@ -160,7 +164,8 @@ fn read_chips(items: &[ReadItem], changes: &[LeadChange], home: &std::path::Path
                     Press::File(path) => s.open_file(path, tx.clock()),
                     Press::Web(url) => s.follow_link(url, tx),
                 })),
-        );
+            vec![copy],
+        ));
     }
     chips
 }
@@ -224,7 +229,8 @@ fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: 
         .child(row().key(part("caret")).w(14.0).child(icon(caret, 14.0).color(p.ink3)));
     if let Some(pr) = &change.pr {
         let at = id.clone();
-        name = name.child(
+        let link = vec![CopyItem::new("PR link", pr.url.clone())];
+        name = name.child(copy::on_right_click(
             row()
                 .key(part("pr"))
                 .label(format!("Open PR #{}", pr.number))
@@ -236,7 +242,8 @@ fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: 
                 .child(text(format!("PR #{}", pr.number)).font(sans(14.5, 600.0)).color(p.ink))
                 .child(icon(&theme::EXT, 12.0).color(p.ink3).group_color(p.ink))
                 .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.open_pr(Some(&at), tx))),
-        );
+            link,
+        ));
         head =
             head.child(name).child(text(review::state_word(change)).key(part("state")).font(sans(13.0, 500.0)).color(state_ink(look, p)));
     } else {
@@ -265,7 +272,9 @@ fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: 
     let head = head.on_press(super::guard(move |s: &mut State, _: &mut Tx| s.toggle_change(&at)));
     let mut group = col().key(key.clone()).w_full().pt(10.0).pb(8.0).child(head).child(meta_line(change, &key, p));
     if !change.pr_error.is_empty() {
-        group = group.child(text(change.pr_error.clone()).key(part("error")).font(sans(12.5, 400.0)).color(p.ink3).wrap().ml(24.0).mt(4.0));
+        group = group.child(
+            text(change.pr_error.clone()).key(part("error")).selectable(true).font(sans(12.5, 400.0)).color(p.ink3).wrap().ml(24.0).mt(4.0),
+        );
     }
     if open && !change.commits.is_empty() {
         group = group.child(commit_list(change, &key, p));
@@ -279,7 +288,9 @@ fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: 
                     .w_full()
                     .py(4.0)
                     .gap(16.0)
-                    .child(text(file.path.clone()).font(mono(12.5).lh(18.75)).color(p.ink2).truncate().grow(1.0).min_w(0.0))
+                    .child(
+                        text(file.path.clone()).selectable(true).font(mono(12.5).lh(18.75)).color(p.ink2).truncate().grow(1.0).min_w(0.0),
+                    )
                     .child(
                         row()
                             .gap(8.0)
@@ -306,8 +317,19 @@ fn commit_list(change: &LeadChange, key: &str, p: &Palette) -> El {
             .py(3.0)
             .gap(12.0)
             .items_center()
-            .child(text(short).font(mono(12.5).lh(18.75)).color(p.ink3))
-            .child(text(commit.subject.clone()).font(sans(13.5, 400.0).lh(18.75)).color(p.ink2).truncate().grow(1.0).min_w(0.0));
+            .child(copy::on_right_click(
+                text(short).key(part(&format!("commit-{at}/sha"))).selectable(true).font(mono(12.5).lh(18.75)).color(p.ink3),
+                vec![CopyItem::new("commit hash", commit.sha.clone())],
+            ))
+            .child(
+                text(commit.subject.clone())
+                    .selectable(true)
+                    .font(sans(13.5, 400.0).lh(18.75))
+                    .color(p.ink2)
+                    .truncate()
+                    .grow(1.0)
+                    .min_w(0.0),
+            );
         if !commit.pushed {
             line =
                 line.child(row().key(part(&format!("commit-{at}/up"))).label("Not pushed").child(icon(&theme::SEND, 12.0).color(p.ink2)));
@@ -324,7 +346,8 @@ fn meta_line(change: &LeadChange, key: &str, p: &Palette) -> El {
     let part = |name: &str| format!("{key}/meta-{name}");
     let plain = |name: &str, words: String| text(words).key(part(name)).font(sans(13.0, 400.0)).color(p.ink3);
     let spans = meta.code.iter().map(|&(a, b)| Span::new(a, b).mono().size(12.5).color(p.ink2)).collect();
-    let mut pieces = vec![rich(meta.place.clone(), spans).key(part("place")).font(sans(13.0, 400.0)).color(p.ink3).wrap().min_w(0.0)];
+    let mut pieces =
+        vec![rich(meta.place.clone(), spans).key(part("place")).selectable(true).font(sans(13.0, 400.0)).color(p.ink3).wrap().min_w(0.0)];
     pieces.extend(meta.commits.map(|words| plain("commits", words)));
     pieces.extend(meta.unpushed.map(|n| {
         row()

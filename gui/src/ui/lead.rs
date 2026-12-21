@@ -47,6 +47,7 @@ fn failure(result: &str, p: &Palette) -> El {
     let first = body.lines().next().unwrap_or_default().len();
     rich(body.to_string(), vec![Span::new(0, first).weight(500.0).color(p.bad)])
         .key("failure")
+        .selectable(true)
         .font(mono(12.5).lh(21.25))
         .color(p.ink2)
         .wrap()
@@ -168,7 +169,7 @@ fn pills(s: &State, specialists: &[transcript::Specialist], p: &Palette) -> El {
                     .gap(12.0)
                     .items_start()
                     .child(text(spec.name.clone()).font(sans(14.0, 600.0)).color(p.ink).w(112.0).truncate())
-                    .child(text(spec.step.clone()).font(sans(14.0, 400.0)).color(p.ink2).wrap().grow(1.0).min_w(0.0)),
+                    .child(text(spec.step.clone()).selectable(true).font(sans(14.0, 400.0)).color(p.ink2).wrap().grow(1.0).min_w(0.0)),
             );
         }
         out = out.child(list);
@@ -191,6 +192,7 @@ fn trace(steps: &[transcript::Step], p: &Palette) -> El {
                 .child(text(step.source.clone()).font(sans(13.0, 500.0)).color(if latest { p.ink2 } else { p.ink3 }).w(84.0).truncate())
                 .child(
                     text(step.text.clone())
+                        .selectable(true)
                         .font(sans(14.0, 400.0))
                         .color(if latest { p.ink } else { p.ink2 })
                         .truncate()
