@@ -51,6 +51,11 @@ fn lint_lead(result: &str) -> serde_json::Value {
             ],
             "commits_base": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", "commits_head": "e07f3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f61",
             "pr": {"number": 412, "url": "https://github.com/example/tally/pull/412", "state": "open", "checks": "success"}
+        }],
+        "recorded": [{
+            "repo": "/Users/brodie/notes/tally", "worktree": "/Users/brodie/notes/tally", "branch": "main", "on_default_branch": true,
+            "files": [{"path": "open.md", "added": 1, "deleted": 1}, {"path": "notes.md", "added": 9, "deleted": 0}],
+            "commits": [{"sha": "5d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e", "subject": "Record the gate-owner rollout", "committed_at": ago(15), "pushed": false}]
         }]
     })
 }

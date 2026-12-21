@@ -22,6 +22,9 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
     if !lead.changes.is_empty() {
         out = out.child(changes(s, lead, p));
     }
+    if !lead.recorded.is_empty() {
+        out = out.child(recorded(s, lead, p));
+    }
     if s.dock.mode == Mode::Feedback {
         let who = format!("@{}", lead.handle.trim_start_matches('@'));
         let field = text_input(&s.dock.steer, serif(16.5, 400.0).lh(25.6))
@@ -76,7 +79,11 @@ pub(super) fn reported(s: &State, lead: &Lead, key: &str, named: &'static str, u
 
 /// `path`'s folder with home written `~`.
 fn folder(path: &std::path::Path, home: &std::path::Path) -> String {
-    let dir = path.parent().unwrap_or(path);
+    tilde(path.parent().unwrap_or(path), home)
+}
+
+/// `dir` with home written `~`.
+fn tilde(dir: &std::path::Path, home: &std::path::Path) -> String {
     match dir.strip_prefix(home) {
         Ok(rest) if !home.as_os_str().is_empty() && rest.as_os_str().is_empty() => "~".to_string(),
         Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", rest.display()),
@@ -190,6 +197,53 @@ fn changes(s: &State, lead: &Lead, p: &Palette) -> El {
         list = list.child(change_group(change, id, s.change_open(lead, index), several && index == selected, p));
     }
     col().key("changes").w_full().child(header).child(list)
+}
+
+/// The lead's commits in notes repos as one quiet line under its changes, which opens to each
+/// repo and the files recorded there.
+fn recorded(s: &State, lead: &Lead, p: &Palette) -> El {
+    let open = s.recorded_open(lead);
+    let caret = if open { &theme::DOWN } else { &theme::RIGHT };
+    let head = row()
+        .key("recorded-head")
+        .label(if open { "Hide recorded files" } else { "Show recorded files" })
+        .w_full()
+        .min_h(28.0)
+        .gap(10.0)
+        .items_center()
+        .child(row().w(14.0).child(icon(caret, 12.0).color(p.ink3)))
+        .child(text(review::recorded_words(&lead.recorded)).key("recorded-words").font(sans(13.0, 400.0)).color(p.ink3))
+        .on_press(super::guard(|s: &mut State, _: &mut Tx| s.toggle_recorded()));
+    let out = col().key("recorded").w_full().pt(if lead.changes.is_empty() { 32.0 } else { 20.0 }).child(head);
+    if !open {
+        return out;
+    }
+    let home = &s.linking().home_dir;
+    let mut list = col().key("recorded-list").w_full().pl(24.0).mt(4.0);
+    for (at, change) in lead.recorded.iter().enumerate() {
+        let part = |name: &str| format!("recorded-{at}/{name}");
+        let place = if change.worktree.is_empty() { &change.repo } else { &change.worktree };
+        list = list.child(
+            text(tilde(std::path::Path::new(place), home))
+                .key(part("repo"))
+                .selectable(true)
+                .font(sans(12.5, 500.0).lh(18.75))
+                .color(p.ink3)
+                .mt(4.0),
+        );
+        for (index, file) in change.files.iter().enumerate() {
+            list = list.child(
+                text(file.path.clone())
+                    .key(part(&format!("file-{index}")))
+                    .selectable(true)
+                    .font(mono(12.5).lh(18.75))
+                    .color(p.ink3)
+                    .truncate()
+                    .pl(12.0),
+            );
+        }
+    }
+    out.child(list)
 }
 
 fn state_ink(look: ChangeLook, p: &Palette) -> Color {
