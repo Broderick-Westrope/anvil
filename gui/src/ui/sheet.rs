@@ -1,12 +1,10 @@
 //! The focus sheet: what the selected row is, as the mock's focus views show it, with the dock
 //! at its foot and the toast over it.
 
-use rune::{El, Icon, ScrollSpec, Span, Tx, col, el, icon, rich, row, text};
+use rune::{El, Icon, ScrollSpec, Span, Tx, col, el, icon, memo, rich, row, text};
 use rune_kit::{Markdown, MarkdownStyle};
 
 use super::dock;
-use std::rc::Rc;
-
 use crate::api::{Permission, Question};
 use crate::app::State;
 use crate::links;
@@ -146,7 +144,7 @@ fn question_view(s: &State, q: &Question, p: &Palette) -> El {
 
 /// The lead's message, rendered as the Markdown it wrote.
 fn message(s: &State, source: &str, p: &Palette) -> El {
-    let body = rune::memo("focus-message-body", (source.to_string(), s.handles().version), || markdown(s, source, 17.0, 28.0, p));
+    let body = memo("focus-message-body", (source.to_string(), s.linking().version), || markdown(s, source, 17.0, 28.0, p));
     col().key("focus-message").w_full().child(body)
 }
 
@@ -173,25 +171,23 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
         .diagram(p.page, p.line, p.ink3)
         .diagram_surface(p.wash, p.wash, p.hover)
         .diagram_font(sans(11.5, 500.0).lh(15.0));
-    let handles = s.handles();
-    let (mention, code) = (handles.clone(), handles.clone());
-    let home = Rc::new(paths::home());
-    let (in_text, in_code, in_targets) = (home.clone(), home.clone(), home);
+    let linking = s.linking();
+    let (mention, code, targets) = (linking.clone(), linking.clone(), linking.clone());
     Markdown::new(paths::escape_home_tildes(source))
         .wrap_anywhere(true)
         .html_as_text(true)
         .hard_breaks(typed)
-        .text_links(handles.version, move |run: &str| {
+        .text_links(linking.version, move |run: &str| {
             let mut found = links::mentions(run, &mention);
-            found.extend(paths::paths(run, &in_text));
+            found.extend(paths::paths(run, &mention.home_dir));
             found
         })
-        .code_link(p.ink, move |text: &str| links::code(text, &code).or_else(|| paths::code_path(text, &in_code)))
-        .link_targets(move |url| !matches!(links::follow(url, &in_targets), links::Destination::Refused))
+        .code_link(p.ink, move |text: &str| links::code(text, &code).or_else(|| paths::code_path(text, &code.home_dir)))
+        .link_targets(move |url| !matches!(links::follow(url, &targets.home_dir), links::Destination::Refused))
         .link_help(|url| {
             Some(if url.starts_with(links::LEAD) {
                 "Open this lead".to_string()
-            } else if let Some(path) = url.strip_prefix(paths::FILE) {
+            } else if let Some(path) = paths::path_of(url) {
                 format!("Open {path}")
             } else {
                 url.to_string()

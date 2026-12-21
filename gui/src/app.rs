@@ -113,7 +113,10 @@ pub struct State {
     /// The chief is slid in over a sheet. Never on home, where the conversation is the page.
     pub chief_open: bool,
     pub unread: crate::unread::Unread,
-    pub handles: crate::links::Shared,
+    pub linking: crate::links::Shared,
+    /// What `~/` expands to in links: `HOME`, or a fixture's folder.
+    pub home_dir: PathBuf,
+    pub files_epoch: u64,
     /// The chief's conversation, its stream, and whether its messages are being read.
     pub chat: Option<Chat>,
     pub chief_follower: Option<Follow>,
@@ -194,7 +197,9 @@ impl State {
             receipts: Vec::new(),
             chief_open: false,
             unread: crate::unread::Unread::default(),
-            handles: crate::links::Shared::default(),
+            linking: crate::links::Shared::default(),
+            home_dir: crate::paths::home(),
+            files_epoch: 0,
             chat: None,
             chief_follower: None,
             chief_sync: chief::ChiefSync::default(),
@@ -234,7 +239,7 @@ impl State {
         s.home.leads = fixture::closed_leads();
         s.home.back_at = fixture::BACK_AT;
         s.unread.mark = Some(fixture::chief_read());
-        s.index_handles();
+        s.index_links();
         s
     }
 
@@ -300,7 +305,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     s.clock = clock;
     let mut changed = s.drain();
     if changed {
-        s.index_handles();
+        s.index_links();
     }
     s.notify_new();
     s.prune_reviews();

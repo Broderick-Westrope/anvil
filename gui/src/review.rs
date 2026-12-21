@@ -4,12 +4,14 @@
 //! Revu (`D`).
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use rune::Tx;
 
 use crate::api::{Lead, LeadChange};
 use crate::app::State;
 use crate::model::ChangeLook;
+use crate::paths;
 
 /// Which of a lead's changes is selected and which Brodie opened or shut, by `change_id`, so a
 /// change keeps its place when the server reorders them.
@@ -260,88 +262,93 @@ impl State {
 }
 
 /// The documents a lead's report names for Brodie to read: the files that exist among the paths
-/// on its last `Read:` line outside code fences. The card shows them as chips, so the line leaves
-/// the report when every path on it was found; otherwise it stays, so what the lead wrote is
-/// still on the card. A report with no such line keeps its text as written.
+/// on its last `Read:` line outside code fences. The line leaves the report only when it holds
+/// nothing but those paths, so prose or a path that isn't there stays on the card.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reading {
-    pub docs: Vec<Doc>,
+    pub docs: Vec<ReadDoc>,
     pub report: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Doc {
+pub struct ReadDoc {
     pub written: String,
-    pub path: std::path::PathBuf,
+    pub path: PathBuf,
 }
 
 impl Reading {
-    pub fn of(report: &str, home: &std::path::Path) -> Reading {
+    pub fn of(report: &str, home: &Path) -> Reading {
         let lines: Vec<&str> = report.lines().collect();
-        let mut fenced = false;
+        let mut fence: Option<&str> = None;
         let mut found = None;
         for (at, line) in lines.iter().enumerate() {
-            let opener = line.trim_start();
-            if opener.starts_with("```") || opener.starts_with("~~~") {
-                fenced = !fenced;
-            } else if !fenced && let Some(rest) = read_line(line) {
-                let line = read_docs(rest, home);
-                if !line.docs.is_empty() || !line.all_found {
-                    found = Some((at, line));
+            if let Some(marker) = paths::fence_marker(line) {
+                fence = match fence {
+                    None => Some(marker),
+                    Some(open) if open == marker => None,
+                    open => open,
+                };
+            } else if fence.is_none()
+                && let Some(rest) = after_read_label(line)
+            {
+                let docs = read_docs(rest, home);
+                if !docs.docs.is_empty() || !docs.only_paths {
+                    found = Some((at, docs));
                 }
             }
         }
         match found {
-            Some((at, ReadLine { docs, all_found: true })) => {
+            Some((at, ReadDocs { docs, only_paths: true })) => {
                 let kept: Vec<&str> = lines.iter().enumerate().filter(|&(i, _)| i != at).map(|(_, line)| *line).collect();
                 Reading { docs, report: kept.join("\n").trim().to_string() }
             }
-            Some((_, ReadLine { docs, all_found: false })) => Reading { docs, report: report.to_string() },
+            Some((_, ReadDocs { docs, only_paths: false })) => Reading { docs, report: report.to_string() },
             None => Reading { docs: Vec::new(), report: report.to_string() },
         }
     }
 }
 
-fn read_line(line: &str) -> Option<&str> {
+fn after_read_label(line: &str) -> Option<&str> {
     let line = line.trim().trim_start_matches(['-', '*', '_', ' ']);
     let rest = line.strip_prefix("Read")?.trim_start_matches(['*', '_']).strip_prefix(':')?;
     Some(rest.trim_start_matches(['*', '_']).trim())
 }
 
-struct ReadLine {
-    docs: Vec<Doc>,
-    all_found: bool,
+struct ReadDocs {
+    docs: Vec<ReadDoc>,
+    only_paths: bool,
 }
 
-fn read_docs(rest: &str, home: &std::path::Path) -> ReadLine {
-    let path_shaped = |p: &str| p.starts_with('/') || p.starts_with("~/");
-    let unfound = |text: &str| text.split(|c: char| c.is_whitespace() || "([".contains(c)).any(path_shaped);
-    let mut docs: Vec<Doc> = Vec::new();
-    let mut all_found = true;
-    let mut add = |written: &str, path: std::path::PathBuf| {
+fn read_docs(rest: &str, home: &Path) -> ReadDocs {
+    let mut docs: Vec<ReadDoc> = Vec::new();
+    let mut leftover = String::new();
+    let mut add = |written: &str, path: PathBuf| {
         if !docs.iter().any(|d| d.path == path) {
-            docs.push(Doc { written: written.to_string(), path });
+            docs.push(ReadDoc { written: written.to_string(), path });
         }
     };
     for (at, part) in rest.split('`').enumerate() {
         if at % 2 == 1 {
             let written = part.trim();
-            match crate::paths::existing(written, home) {
+            match paths::existing(written, home) {
                 Some(path) => add(written, path),
-                None if path_shaped(written) => all_found = false,
-                None => {}
+                None => leftover.push_str(written),
             }
             continue;
         }
         let mut gap = 0;
-        for (range, path) in crate::paths::find_paths(part, home) {
-            all_found &= !unfound(&part[gap..range.start]);
+        for (range, path) in paths::find_paths(part, home) {
+            leftover.push_str(&part[gap..range.start]);
+            leftover.push(' ');
             add(&part[range.clone()], path);
             gap = range.end;
         }
-        all_found &= !unfound(&part[gap..]);
+        leftover.push_str(&part[gap..]);
+        leftover.push(' ');
     }
-    ReadLine { docs, all_found }
+    let separator = |c: char| c.is_whitespace() || ",;.()[]*_".contains(c);
+    let only_paths = leftover.split(separator).all(|word| word.is_empty() || word == "and" || word == "&");
+    ReadDocs { docs, only_paths }
 }
 
 #[cfg(test)]
@@ -372,12 +379,16 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, "x").unwrap();
         }
-        let report = format!(
-            "Built it.\n\nRecorded: tooling/notes.md, commit abc\nRead: `{root}/days/2026-12-21.md`, ~/plans/design.md, [mock]({root}/mock.html)."
-        );
+        let report = format!("Built it.\n\nRecorded: tooling/notes.md, commit abc\nRead: `{root}/days/2026-12-21.md`, ~/plans/design.md.");
         let read = Reading::of(&report, home.path());
-        assert_eq!(written(&read), [format!("{root}/days/2026-12-21.md"), "~/plans/design.md".into(), format!("{root}/mock.html")]);
+        assert_eq!(written(&read), [format!("{root}/days/2026-12-21.md"), "~/plans/design.md".into()]);
         assert_eq!(read.report, "Built it.\n\nRecorded: tooling/notes.md, commit abc");
+
+        for kept in [format!("Read: [mock]({root}/mock.html)"), "Read: ~/plans/design.md (sections 3 and 4 only)".to_string()] {
+            let read = Reading::of(&kept, home.path());
+            assert_eq!(read.docs.len(), 1, "{kept}");
+            assert_eq!(read.report, kept, "words beside the paths keep the line");
+        }
 
         let spaced =
             Reading::of(&format!("Done.\n**Read:** {root}/Application Support/wt/plan.md and ~/plans/design.md\n\nThanks"), home.path());
@@ -398,7 +409,7 @@ mod tests {
             [format!("Done.\nRead: /nowhere/plan.md, {}", doc.display()), format!("Done.\nRead: `/nowhere/a b.md`, `{}`", doc.display())]
         {
             let read = Reading::of(&report, home.path());
-            assert_eq!(read.docs, [Doc { written: doc.display().to_string(), path: doc.clone() }], "{report}");
+            assert_eq!(read.docs, [ReadDoc { written: doc.display().to_string(), path: doc.clone() }], "{report}");
             assert_eq!(read.report, report);
         }
         let none = Reading::of("Done.\nRead: ~/gone.md\nRead: none", home.path());

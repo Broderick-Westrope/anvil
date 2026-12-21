@@ -9,8 +9,7 @@ use super::sheet::{kind_line, kvline, markdown, shows_cost, title};
 use crate::api::{Lead, LeadChange};
 use crate::app::{Mode, State};
 use crate::model::{self, ChangeLook};
-use crate::paths;
-use crate::review::{self, Checks, Doc, Reading};
+use crate::review::{self, Checks, ReadDoc, Reading};
 use crate::theme::{self, Palette, mono, sans, serif};
 
 /// The running checks' pulse, as the mock's `@keyframes pulse`.
@@ -49,9 +48,9 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
 }
 
 pub(super) fn reported(s: &State, lead: &Lead, key: &str, p: &Palette) -> El {
-    memo(format!("{key}-{}", lead.session_id), (lead.result.clone(), s.handles().version), || {
-        let reading = Reading::of(lead.result.trim(), &paths::home());
-        let mut out = col().key(format!("{key}-all")).w_full();
+    memo(format!("{key}-{}", lead.session_id), (lead.result.clone(), s.linking().version), || {
+        let reading = Reading::of(lead.result.trim(), &s.home_dir);
+        let mut out = col().w_full();
         if !reading.docs.is_empty() {
             out = out.child(read_chips(&reading.docs, p));
         }
@@ -62,7 +61,7 @@ pub(super) fn reported(s: &State, lead: &Lead, key: &str, p: &Palette) -> El {
     })
 }
 
-fn read_chips(docs: &[Doc], p: &Palette) -> El {
+fn read_chips(docs: &[ReadDoc], p: &Palette) -> El {
     let mut chips = row().key("read").w_full().flex_wrap().gap(8.0).pt(20.0);
     for (at, doc) in docs.iter().enumerate() {
         let key = format!("read-{at}");

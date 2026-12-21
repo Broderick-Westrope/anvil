@@ -220,19 +220,19 @@ pub fn diagram_report() -> crate::api::Event {
     crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data: lead, ..Default::default() }
 }
 
-pub const READ_DIR: &str = "/tmp/anvil-fixture/read";
-
+/// `lead-lint` with a `Read:` line naming two documents, written to the user's own temp folder so
+/// the `done-read` scene's chips show as there.
 pub fn read_report() -> crate::api::Event {
+    let dir = std::env::temp_dir().join("anvil-fixture-read");
     let docs = ["days/2026-12-21.md", "plans/design-2026-12-21-gate-owners.md", "notes.md"];
     for doc in docs {
-        let path = std::path::Path::new(READ_DIR).join(doc);
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(path, "# Fixture\n");
+        let path = dir.join(doc);
+        std::fs::create_dir_all(path.parent().expect("fixture document folder")).expect("fixture document folder");
+        std::fs::write(path, "# Fixture\n").expect("fixture document");
     }
+    let dir = dir.display();
     let lead = lint_lead(&format!(
-        "**Gate owners now come from CODEOWNERS.** The rule warns on a gate with no owner until 15 Jan, then fails.\n\nRecorded: `{READ_DIR}/notes.md`, commit 4f1c2d9\nRead: `{READ_DIR}/{}`, `{READ_DIR}/{}`",
+        "**Gate owners now come from CODEOWNERS.** The rule warns on a gate with no owner until 15 Jan, then fails.\n\nRecorded: `{dir}/notes.md`, commit 4f1c2d9\nRead: `{dir}/{}`, `{dir}/{}`",
         docs[0], docs[1]
     ));
     crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data: lead, ..Default::default() }

@@ -1,21 +1,37 @@
 //! Paths in text an agent wrote: which ones link (absolute and `~/` paths to things that
-//! exist, outside system folders and mounts) and how a link opens them.
+//! exist, outside system folders and mounts) and how a link opens them, by the TUI's rule for
+//! `o` (`openTypes` in `internal/ui/model/file_open.go`).
 
+use std::io::Read;
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
 use rune_kit::TextLink;
 
-/// A path link's destination: the expanded absolute path after it, not percent-encoded.
+/// A path link's destination: the expanded absolute path after it, with `%` written `%25` so
+/// `path_of` can decode a written `file://` link and a generated one alike.
 pub const FILE: &str = "file://";
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Sniff {
+    Text,
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+}
+
 #[rustfmt::skip]
-const SAFE_TO_OPEN: &[&str] = &[
-    "md", "markdown", "mdx", "txt", "text", "rst", "adoc", "org", "pdf", "rtf",
-    "json", "jsonl", "yaml", "yml", "toml", "csv", "tsv", "log", "xml", "diff", "patch", "mmd", "mermaid",
-    "docx", "xlsx", "pptx", "pages", "numbers", "ipynb",
-    "png", "jpg", "jpeg", "gif", "webp", "heic", "svg", "html", "htm",
-    "go", "rs", "tsx", "js", "css", "sql", "proto", "swift", "c", "h", "cc", "cpp", "java", "kt",
+const OPEN_TYPES: &[(&str, Sniff)] = &[
+    ("txt", Sniff::Text), ("md", Sniff::Text), ("markdown", Sniff::Text), ("log", Sniff::Text),
+    ("json", Sniff::Text), ("jsonl", Sniff::Text), ("yaml", Sniff::Text), ("yml", Sniff::Text),
+    ("toml", Sniff::Text), ("go", Sniff::Text), ("mod", Sniff::Text), ("sum", Sniff::Text),
+    ("rs", Sniff::Text), ("c", Sniff::Text), ("h", Sniff::Text), ("cc", Sniff::Text),
+    ("cpp", Sniff::Text), ("hpp", Sniff::Text), ("java", Sniff::Text), ("kt", Sniff::Text),
+    ("swift", Sniff::Text), ("ts", Sniff::Text), ("tsx", Sniff::Text), ("css", Sniff::Text),
+    ("scss", Sniff::Text), ("sql", Sniff::Text), ("proto", Sniff::Text), ("diff", Sniff::Text),
+    ("patch", Sniff::Text), ("tf", Sniff::Text),
+    ("png", Sniff::Png), ("jpg", Sniff::Jpeg), ("jpeg", Sniff::Jpeg), ("gif", Sniff::Gif), ("webp", Sniff::Webp),
 ];
 
 #[rustfmt::skip]
@@ -25,90 +41,160 @@ const PACKAGES: &[&str] = &[
     "playground", "xcarchive",
 ];
 
-const NEVER_LINKED_PREFIXES: &[&str] =
-    &["/usr/", "/bin/", "/sbin/", "/dev/", "/etc/", "/system/", "/private/etc/", "/volumes/", "/net/", "/network/"];
+const NEVER_LINKED: &[&str] = &["/usr", "/bin", "/sbin", "/dev", "/etc", "/system", "/private/etc", "/volumes", "/net", "/network"];
 
-const CLOUD_SYNCED_HOME_DIRS: &[&str] = &["Library/CloudStorage/", "Library/Mobile Documents/"];
+const CLOUD_SYNCED_HOME_DIRS: &[&str] = &["Library/CloudStorage", "Library/Mobile Documents"];
 
-const MAX_WORDS_ACROSS_SPACES: usize = 4;
+const MAX_WORDS_ACROSS_SPACES: usize = 8;
 
-/// `source` with each `~/` that starts a word escaped as `\~/`, outside code fences and inline
-/// code: the Markdown parser strikes text through between two single `~`, which would eat the
-/// tilde of `(~/a.md) and (~/b.md)` before `paths` sees it.
-pub fn escape_home_tildes(source: &str) -> String {
-    let mut out = String::with_capacity(source.len());
-    let mut fence: Option<&str> = None;
-    for line in source.split_inclusive('\n') {
-        let opener = line.trim_start();
-        let marker = ["```", "~~~"].into_iter().find(|m| opener.starts_with(m));
-        match (fence, marker) {
-            (None, Some(m)) => fence = Some(m),
-            (Some(open), Some(m)) if open == m => fence = None,
-            _ => {}
-        }
-        if fence.is_some() || marker.is_some() {
-            out.push_str(line);
-            continue;
-        }
-        let mut code: Option<usize> = None;
-        let mut prev: Option<char> = None;
-        let mut chars = line.char_indices().peekable();
-        while let Some((at, c)) = chars.next() {
-            if c == '`' {
-                let mut run = 1;
-                while chars.peek().is_some_and(|&(_, n)| n == '`') {
-                    chars.next();
-                    run += 1;
-                }
-                let closes_later = || {
-                    let fence = "`".repeat(run);
-                    line[at + run..].match_indices(&fence).any(|(i, _)| {
-                        let after = at + run + i + run;
-                        !line[after..].starts_with('`') && !line[..at + run + i].ends_with('`')
-                    })
-                };
-                code = match code {
-                    None if closes_later() => Some(run),
-                    Some(open) if open == run => None,
-                    other => other,
-                };
-                out.push_str(&"`".repeat(run));
-                prev = Some('`');
-                continue;
-            }
-            let starts_word = prev.is_none_or(|p| !(p.is_alphanumeric() || p == '\\' || p == '~'));
-            if c == '~' && code.is_none() && starts_word && line[at..].starts_with("~/") {
-                out.push('\\');
-            }
-            out.push(c);
-            prev = Some(c);
-        }
-    }
-    out
-}
+/// What Go's `http.DetectContentType` reads as HTML or another non-plain type at the start of
+/// a file, which the TUI's sniff turns away.
+const NOT_PLAIN: &[&str] = &[
+    "<!doctype html",
+    "<html",
+    "<head",
+    "<script",
+    "<iframe",
+    "<h1",
+    "<div",
+    "<font",
+    "<table",
+    "<a",
+    "<style",
+    "<title",
+    "<b",
+    "<body",
+    "<br",
+    "<p",
+    "<!--",
+    "<?xml",
+    "%pdf-",
+    "%!ps-adobe-",
+];
 
 pub fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
 
-fn linkable_path(path: &str, home: &Path) -> Option<PathBuf> {
-    let written_home = path.starts_with("~/");
-    let path = match path.strip_prefix("~/") {
-        Some(_) if home.as_os_str().is_empty() => return None,
-        Some(rest) => home.join(rest),
-        None if path.starts_with('/') => PathBuf::from(path),
-        None => return None,
-    };
-    let path = lexical(&path);
-    let shown = path.to_string_lossy().to_lowercase();
-    let cloud = CLOUD_SYNCED_HOME_DIRS.iter().any(|dir| shown.starts_with(&home.join(dir).to_string_lossy().to_lowercase()));
-    let skipped = cloud || NEVER_LINKED_PREFIXES.iter().any(|skip| shown.starts_with(skip));
-    (!is_bare_folder(&path, home, written_home) && !skipped).then_some(path)
+/// The code fence marker `line` starts with, if any.
+pub fn fence_marker(line: &str) -> Option<&'static str> {
+    let opener = line.trim_start();
+    ["```", "~~~"].into_iter().find(|m| opener.starts_with(m))
 }
 
-fn is_bare_folder(path: &Path, home: &Path, written_home: bool) -> bool {
-    let depth = |p: &Path| p.components().filter(|c| matches!(c, Component::Normal(_))).count();
-    if written_home { depth(path) <= depth(home) } else { depth(path) < 2 }
+pub fn looks_like_path(text: &str) -> bool {
+    text.starts_with('/') || text.starts_with("~/")
+}
+
+fn breaks_path(c: char) -> bool {
+    c.is_whitespace() || "\"`<>()[]{}|,".contains(c)
+}
+
+/// Whether a path starts at byte `at` of `text`: `~/`, or `/` and a path character, after the
+/// start of the text, a space or opening punctuation.
+pub fn starts_path(text: &str, at: usize) -> bool {
+    let rest = &text[at..];
+    let shaped = rest.starts_with("~/") || (rest.starts_with('/') && rest[1..].chars().next().is_some_and(|c| c != '/' && !breaks_path(c)));
+    shaped && text[..at].chars().next_back().is_none_or(|c| c.is_whitespace() || "([{<\"'*_".contains(c))
+}
+
+/// `source` with each `~/` that starts a path escaped as `\~/`, outside code: the Markdown
+/// parser strikes text through between two single `~`, which would eat the tilde of
+/// `(~/a.md) and (~/b.md)` before `paths` sees it.
+pub fn escape_home_tildes(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut fence: Option<&str> = None;
+    let mut indented_code = false;
+    let mut after_blank = true;
+    for line in source.split_inclusive('\n') {
+        let marker = fence_marker(line);
+        match (fence, marker) {
+            (None, Some(m)) => fence = Some(m),
+            (Some(open), Some(m)) if open == m => fence = None,
+            _ => {}
+        }
+        let blank = line.trim().is_empty();
+        let indented = line.starts_with("    ") || line.starts_with('\t');
+        indented_code = indented && !blank && (indented_code || after_blank);
+        after_blank = blank;
+        if fence.is_some() || marker.is_some() || indented_code {
+            out.push_str(line);
+            continue;
+        }
+        out.push_str(&escape_line(line));
+    }
+    out
+}
+
+fn escape_line(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut code: Option<usize> = None;
+    let mut chars = line.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        if c == '`' {
+            let mut run = 1;
+            while chars.peek().is_some_and(|&(_, n)| n == '`') {
+                chars.next();
+                run += 1;
+            }
+            code = match code {
+                None if closes_later(line, at + run, run) => Some(run),
+                Some(open) if open == run => None,
+                other => other,
+            };
+            out.push_str(&"`".repeat(run));
+            continue;
+        }
+        if c == '~' && code.is_none() && line[at..].starts_with("~/") && starts_path(line, at) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Whether a run of exactly `run` backticks follows `from` on `line`, closing an inline code
+/// span; without one, the opening run is literal text.
+fn closes_later(line: &str, from: usize, run: usize) -> bool {
+    let bytes = line.as_bytes();
+    let mut at = from;
+    while at < bytes.len() {
+        if bytes[at] != b'`' {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while at < bytes.len() && bytes[at] == b'`' {
+            at += 1;
+        }
+        if at - start == run {
+            return true;
+        }
+    }
+    false
+}
+
+fn under(path: &str, dir: &str) -> bool {
+    path == dir || path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The absolute path `written` names (absolute or `~/`), kept as written for the filesystem to
+/// resolve, when a link may go there. The checks read it with `.` and `..` resolved by name, so
+/// `..` can't reach a skipped folder.
+fn linkable_path(written: &str, home: &Path) -> Option<PathBuf> {
+    let path = match written.strip_prefix("~/") {
+        Some(_) if home.as_os_str().is_empty() => return None,
+        Some(rest) => home.join(rest),
+        None if written.starts_with('/') => PathBuf::from(written),
+        None => return None,
+    };
+    let named = lexical(&path);
+    let shown = named.to_string_lossy().to_lowercase();
+    let home_shown = home.to_string_lossy().to_lowercase();
+    let cloud = CLOUD_SYNCED_HOME_DIRS.iter().any(|dir| under(&shown, &format!("{home_shown}/{}", dir.to_lowercase())));
+    let system = NEVER_LINKED.iter().any(|dir| under(&shown, dir));
+    let bare = home.starts_with(&named) || named.components().filter(|c| matches!(c, Component::Normal(_))).count() < 2;
+    (!cloud && !system && !bare).then_some(path)
 }
 
 fn lexical(path: &Path) -> PathBuf {
@@ -125,106 +211,34 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// The file `written` (absolute or `~/`) names, if it exists: the path itself, or the path
-/// before a `:line`, `:line:col` or `:from-to` suffix.
+/// The file `written` names if it exists, read past a `:line`, `:line:col` or `:from-to`
+/// suffix.
 pub fn existing(written: &str, home: &Path) -> Option<PathBuf> {
     if let Some(path) = linkable_path(written, home).filter(|p| p.exists()) {
         return Some(path);
     }
     let (before, suffix) = written.rsplit_once(':')?;
-    let (before, suffix) = match before.rsplit_once(':') {
-        Some((path, line)) if line.bytes().all(|b| b.is_ascii_digit()) && !line.is_empty() => (path, suffix),
-        _ => (before, suffix),
+    let digits = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let before = match before.rsplit_once(':') {
+        Some((path, line)) if digits(line) => path,
+        _ => before,
     };
-    let numbers = suffix.split('-').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-    if !numbers {
+    if !suffix.split('-').all(digits) {
         return None;
     }
     linkable_path(before, home).filter(|p| p.exists())
 }
 
-fn path_target(path: &Path) -> String {
-    format!("{FILE}{}", path.display())
+pub fn path_target(path: &Path) -> String {
+    format!("{FILE}{}", path.display().to_string().replace('%', "%25"))
 }
 
-fn breaks_path(c: char) -> bool {
-    c.is_whitespace() || "\"'`<>()[]{}|,".contains(c)
+/// The path a `FILE` link names, percent-decoded.
+pub fn path_of(url: &str) -> Option<String> {
+    url.strip_prefix(FILE).map(percent_decoded)
 }
 
-fn opens_path(run: &str, at: usize) -> bool {
-    let rest = &run[at..];
-    let starts = if rest.starts_with("~/") {
-        true
-    } else {
-        rest.starts_with('/') && rest[1..].chars().next().is_some_and(|c| c != '/' && !breaks_path(c))
-    };
-    starts && run[..at].chars().next_back().is_none_or(|c| c.is_whitespace() || "([{<\"'*_".contains(c))
-}
-
-pub fn paths(run: &str, home: &Path) -> Vec<TextLink> {
-    find_paths(run, home).into_iter().map(|(range, path)| TextLink::new(range, path_target(&path))).collect()
-}
-
-/// Where absolute and `~/` paths to something that exists sit in `run`, and what each names.
-/// A path may run on across single spaces when the longer one exists, and a `:line` suffix
-/// stays in its range.
-pub fn find_paths(run: &str, home: &Path) -> Vec<(Range<usize>, PathBuf)> {
-    let mut out = Vec::new();
-    let mut from = 0;
-    while let Some(at) = run[from..].find(['/', '~']).map(|i| from + i) {
-        from = at + 1;
-        if !opens_path(run, at) {
-            continue;
-        }
-        let word_end = |start: usize| run[start..].find(breaks_path).map_or(run.len(), |i| start + i);
-        let mut ends = vec![word_end(at)];
-        while ends.len() <= MAX_WORDS_ACROSS_SPACES {
-            let end = *ends.last().unwrap_or(&at);
-            let next = &run[end..];
-            if !next.starts_with(' ') || next[1..].chars().next().is_none_or(breaks_path) {
-                break;
-            }
-            ends.push(word_end(end + 1));
-        }
-        let hit = ends.iter().rev().find_map(|&end| {
-            let written = run[at..end].trim_end_matches(['.', ':', ';', '!', '?', '*', '_']);
-            existing(written, home).map(|path| (at + written.len(), path))
-        });
-        if let Some((end, path)) = hit {
-            out.push((at..end, path));
-            from = end;
-        }
-    }
-    out
-}
-
-pub fn code_path(code: &str, home: &Path) -> Option<String> {
-    let code = code.trim();
-    if !(code.starts_with('/') || code.starts_with("~/")) {
-        return None;
-    }
-    existing(code, home).map(|path| path_target(&path))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Opening {
-    Open,
-    Reveal,
-}
-
-/// How a link opens `path` (already resolved past symlinks): a folder that isn't a package, or a
-/// file whose extension is in `SAFE_TO_OPEN`, opens; anything else is shown in Finder.
-pub fn how_to_open(path: &Path) -> Opening {
-    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    let opens = if path.is_dir() {
-        !PACKAGES.contains(&ext.as_str()) && !path.join("Contents").is_dir()
-    } else {
-        path.is_file() && SAFE_TO_OPEN.contains(&ext.as_str())
-    };
-    if opens { Opening::Open } else { Opening::Reveal }
-}
-
-pub fn percent_decoded(text: &str) -> String {
+fn percent_decoded(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
@@ -242,6 +256,108 @@ pub fn percent_decoded(text: &str) -> String {
         }
     }
     String::from_utf8(out).unwrap_or_else(|_| text.to_string())
+}
+
+pub fn paths(run: &str, home: &Path) -> Vec<TextLink> {
+    find_paths(run, home).into_iter().map(|(range, path)| TextLink::new(range, path_target(&path))).collect()
+}
+
+/// Where paths to something that exists sit in `run`. A path may run on across single spaces
+/// when the longer one exists.
+pub fn find_paths(run: &str, home: &Path) -> Vec<(Range<usize>, PathBuf)> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = run[from..].find(['/', '~']).map(|i| from + i) {
+        from = at + 1;
+        if !starts_path(run, at) {
+            continue;
+        }
+        let word_end = |start: usize| run[start..].find(breaks_path).map_or(run.len(), |i| start + i);
+        let mut ends = vec![word_end(at)];
+        while ends.len() <= MAX_WORDS_ACROSS_SPACES {
+            let end = *ends.last().unwrap_or(&at);
+            let next = &run[end..];
+            if !next.starts_with(' ') || next[1..].chars().next().is_none_or(breaks_path) {
+                break;
+            }
+            ends.push(word_end(end + 1));
+        }
+        let hit = ends.iter().rev().find_map(|&end| {
+            let written = run[at..end].trim_end_matches(['.', ':', ';', '!', '?', '*', '_', '\'']);
+            existing(written, home).map(|path| (at + written.len(), path))
+        });
+        if let Some((end, path)) = hit {
+            out.push((at..end, path));
+            from = end;
+        }
+    }
+    out
+}
+
+pub fn code_path(code: &str, home: &Path) -> Option<String> {
+    let code = code.trim();
+    if !looks_like_path(code) {
+        return None;
+    }
+    existing(code, home).map(|path| path_target(&path))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Opening {
+    Open,
+    Reveal,
+}
+
+pub fn how_to_open(real: &Path) -> Opening {
+    let ext = real.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if real.is_dir() {
+        let package = PACKAGES.contains(&ext.as_str()) || real.join("Contents").is_dir();
+        return if package { Opening::Reveal } else { Opening::Open };
+    }
+    let Some(&(_, want)) = OPEN_TYPES.iter().find(|(e, _)| *e == ext) else {
+        return Opening::Reveal;
+    };
+    if executable(real) || !sniffs_as(real, want) { Opening::Reveal } else { Opening::Open }
+}
+
+fn executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+fn sniffs_as(path: &Path, want: Sniff) -> bool {
+    let mut head = Vec::with_capacity(512);
+    let Ok(file) = std::fs::File::open(path) else { return false };
+    if file.take(512).read_to_end(&mut head).is_err() {
+        return false;
+    }
+    match want {
+        Sniff::Png => head.starts_with(b"\x89PNG\r\n\x1a\n"),
+        Sniff::Jpeg => head.starts_with(b"\xFF\xD8\xFF"),
+        Sniff::Gif => head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a"),
+        Sniff::Webp => head.len() >= 14 && head.starts_with(b"RIFF") && &head[8..14] == b"WEBPVP",
+        Sniff::Text => plain_text(&head),
+    }
+}
+
+fn plain_text(head: &[u8]) -> bool {
+    let binary = |b: &u8| matches!(b, 0x00..=0x08 | 0x0B | 0x0E..=0x1A | 0x1C..=0x1F);
+    if head.iter().any(binary) {
+        return false;
+    }
+    let start = head.iter().position(|b| !b" \t\n\x0c\r".contains(b)).unwrap_or(head.len());
+    let lead = String::from_utf8_lossy(&head[start..]).to_lowercase();
+    !NOT_PLAIN
+        .iter()
+        .any(|sig| lead.strip_prefix(sig).is_some_and(|rest| sig.starts_with('%') || sig.starts_with("<?") || rest.starts_with([' ', '>'])))
 }
 
 pub fn file_name(path: &Path) -> String {
@@ -264,18 +380,37 @@ mod tests {
 
     #[test]
     fn links_never_go_to_system_folders_mounts_cloud_folders_or_bare_folders() {
-        let home = tempfile::tempdir().unwrap();
-        for skipped in [
-            "/usr/bin/open",
-            "/Users/../usr/bin/open",
-            "/volumes/nas/x.md",
-            "~/Library/CloudStorage/GoogleDrive/x.md",
-            "~/Library/Mobile Documents/com~apple~CloudDocs/x.md",
-            "/tmp",
-            "~/",
-        ] {
-            assert_eq!(linkable_path(skipped, home.path()), None, "{skipped}");
+        let home = home_with(&["Library/CloudStorage/GoogleDrive/x.md", "Library/Mobile Documents/com~apple~CloudDocs/x.md", "ok/x.md"]);
+        let at = |written: &str| existing(written, home.path());
+        assert!(at("/usr/bin/env").is_none(), "system folders");
+        assert!(at("/Users/../usr/bin/env").is_none(), "nor through ..");
+        assert!(at("~/Library/CloudStorage/GoogleDrive/x.md").is_none());
+        assert!(at("~/Library/CloudStorage").is_none(), "the cloud folder itself");
+        assert!(at("~/Library/Mobile Documents/com~apple~CloudDocs/x.md").is_none());
+        assert!(at("/tmp").is_none() && at("~/").is_none(), "bare folders");
+        assert!(at(&home.path().display().to_string()).is_none(), "home written in full is bare too");
+        assert!(at("~/ok/x.md").is_some());
+    }
+
+    #[test]
+    fn a_line_suffix_is_read_past_only_when_it_is_numbers() {
+        let home = home_with(&["a.md", "b:c/d.md"]);
+        let root = home.path().display().to_string();
+        let doc = home.path().join("a.md");
+        for suffix in [":12", ":12:5", ":12-20"] {
+            assert_eq!(existing(&format!("{root}/a.md{suffix}"), home.path()), Some(doc.clone()), "{suffix}");
         }
+        for suffix in [":12:abc", ":", ":x"] {
+            assert_eq!(existing(&format!("{root}/a.md{suffix}"), home.path()), None, "{suffix}");
+        }
+        assert_eq!(existing(&format!("{root}/b:c/d.md"), home.path()), Some(home.path().join("b:c/d.md")));
+    }
+
+    #[test]
+    fn a_link_target_round_trips_a_percent_in_a_file_name() {
+        let path = Path::new("/x/50%20off.md");
+        assert_eq!(path_of(&path_target(path)).as_deref(), Some("/x/50%20off.md"));
+        assert_eq!(path_of("file:///x/My%20Docs/a.md").as_deref(), Some("/x/My Docs/a.md"), "a written link");
     }
 
     fn link(run: &str, written: &str, target: String) -> TextLink {
@@ -285,14 +420,15 @@ mod tests {
 
     #[test]
     fn absolute_and_home_paths_that_exist_link_to_the_file() {
-        let home = home_with(&["days/2026-12-21.md", "plans/design.md", "Application Support/wt/notes.md"]);
+        let home = home_with(&["days/2026-12-21.md", "plans/design.md", "Bob's Notes.md"]);
         let root = home.path().display().to_string();
         let run = format!(
-            "Plan at {root}/days/2026-12-21.md, design (~/plans/design.md). Missing: {root}/gone.md and ~/nope. Route /v1/call/x, url https://a.b/c, a/b/c.md."
+            "Plan at {root}/days/2026-12-21.md, design (~/plans/design.md), '~/Bob's Notes.md'. Missing: {root}/gone.md and ~/nope. Route /v1/call/x, url https://a.b/c, a/b/c.md."
         );
         let want = [
             link(&run, &format!("{root}/days/2026-12-21.md"), format!("{FILE}{root}/days/2026-12-21.md")),
             link(&run, "~/plans/design.md", format!("{FILE}{root}/plans/design.md")),
+            link(&run, "~/Bob's Notes.md", format!("{FILE}{root}/Bob's Notes.md")),
         ];
         assert_eq!(paths(&run, home.path()), want);
     }
@@ -317,29 +453,33 @@ mod tests {
         assert_eq!(escape_home_tildes("`~/x.md` and ~~gone~~ and a~/b"), "`~/x.md` and ~~gone~~ and a~/b");
         assert_eq!(escape_home_tildes("```\n~/x.md\n```\n~/y.md"), "```\n~/x.md\n```\n\\~/y.md");
         assert_eq!(escape_home_tildes("a stray ` then (~/x.md)"), "a stray ` then (\\~/x.md)", "an unclosed backtick is literal");
+        assert_eq!(escape_home_tildes("Run:\n\n    cat ~/x.md\n"), "Run:\n\n    cat ~/x.md\n", "an indented code block");
+        assert_eq!(escape_home_tildes("see https://host/~/x"), "see https://host/~/x", "inside a URL");
     }
 
     #[cfg(unix)]
     #[test]
-    fn only_documents_and_folders_open_and_the_rest_is_revealed() {
+    fn only_text_source_images_and_folders_open_and_the_rest_is_revealed() {
         use std::os::unix::fs::PermissionsExt;
-        let home = home_with(&["run.sh", "notes.md", "tool", "cert.p12", "x.code-workspace"]);
-        let tool = home.path().join("tool");
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::create_dir_all(home.path().join("Thing.app")).unwrap();
-        assert_eq!(how_to_open(&home.path().join("notes.md")), Opening::Open);
+        let home = home_with(&["run.sh", "notes.md", "tool", "cert.p12", "mock.html", "x.code-workspace"]);
+        let file = |name: &str| home.path().join(name);
+        std::fs::write(file("page.md"), "<html><script>x</script></html>").unwrap();
+        std::fs::write(file("pic.png"), b"\x89PNG\r\n\x1a\n....").unwrap();
+        std::fs::write(file("fake.png"), "not an image").unwrap();
+        std::fs::write(file("exec.md"), "# x").unwrap();
+        std::fs::set_permissions(file("exec.md"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(file("tool"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        for dir in ["Thing.app", "me.github.io", "Odd.thing/Contents"] {
+            std::fs::create_dir_all(file(dir)).unwrap();
+        }
+        for name in ["notes.md", "pic.png", "me.github.io"] {
+            assert_eq!(how_to_open(&file(name)), Opening::Open, "{name}");
+        }
         assert_eq!(how_to_open(home.path()), Opening::Open, "a folder opens in Finder");
-        assert_eq!(how_to_open(&tool), Opening::Reveal);
-        let loose = home.path().join("notes.md");
-        std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(how_to_open(&loose), Opening::Open, "a document with the exec bit still opens by its extension");
-        assert_eq!(how_to_open(&home.path().join("run.sh")), Opening::Reveal);
-        assert_eq!(how_to_open(&home.path().join("Thing.app")), Opening::Reveal);
-        std::fs::create_dir_all(home.path().join("me.github.io")).unwrap();
-        assert_eq!(how_to_open(&home.path().join("me.github.io")), Opening::Open, "a dotted folder isn't a package");
-        std::fs::create_dir_all(home.path().join("Odd.thing/Contents")).unwrap();
-        assert_eq!(how_to_open(&home.path().join("Odd.thing")), Opening::Reveal, "a folder with Contents/ is");
-        assert_eq!(how_to_open(&home.path().join("cert.p12")), Opening::Reveal, "an unknown type is never opened");
-        assert_eq!(how_to_open(&home.path().join("x.code-workspace")), Opening::Reveal);
+        for name in
+            ["run.sh", "tool", "cert.p12", "mock.html", "x.code-workspace", "page.md", "fake.png", "exec.md", "Thing.app", "Odd.thing"]
+        {
+            assert_eq!(how_to_open(&file(name)), Opening::Reveal, "{name}");
+        }
     }
 }

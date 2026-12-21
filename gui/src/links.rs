@@ -12,18 +12,22 @@ use rune_kit::TextLink;
 
 use crate::app::State;
 use crate::model::Target;
-use crate::paths::{FILE, Opening, existing, file_name, home, how_to_open, percent_decoded};
+use crate::paths::{FILE, Opening, existing, file_name, how_to_open, path_of};
 
 pub const LEAD: &str = "lead:";
 
+/// What links resolve against: known handles, and the home folder `~/` paths expand to.
+/// `version` changes when either does or when `State::files_epoch` moves, so caches keyed on it
+/// relink paths to files made since.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Handles {
+pub struct Linking {
     pub by_handle: BTreeMap<String, String>,
+    pub home_dir: PathBuf,
     pub version: u64,
 }
 
-impl Handles {
-    pub fn new(pairs: impl IntoIterator<Item = (String, String)>) -> Handles {
+impl Linking {
+    pub fn new(pairs: impl IntoIterator<Item = (String, String)>, home_dir: PathBuf, files_epoch: u64) -> Linking {
         let mut by_handle = BTreeMap::new();
         for (handle, id) in pairs {
             let handle = handle.trim_start_matches('@').to_string();
@@ -32,8 +36,8 @@ impl Handles {
             }
         }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        by_handle.hash(&mut hasher);
-        Handles { by_handle, version: hasher.finish() }
+        (&by_handle, &home_dir, files_epoch).hash(&mut hasher);
+        Linking { by_handle, home_dir, version: hasher.finish() }
     }
 
     fn target(&self, handle: &str) -> Option<String> {
@@ -45,7 +49,7 @@ fn handle_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.'
 }
 
-pub fn mentions(run: &str, handles: &Handles) -> Vec<TextLink> {
+pub fn mentions(run: &str, handles: &Linking) -> Vec<TextLink> {
     let mut out = Vec::new();
     for (at, _) in run.match_indices('@') {
         if run[..at].chars().next_back().is_some_and(handle_char) {
@@ -61,7 +65,7 @@ pub fn mentions(run: &str, handles: &Handles) -> Vec<TextLink> {
     out
 }
 
-pub fn code(code: &str, handles: &Handles) -> Option<String> {
+pub fn code(code: &str, handles: &Linking) -> Option<String> {
     handles.target(code.trim().trim_start_matches('@'))
 }
 
@@ -81,34 +85,37 @@ pub fn follow(url: &str, home: &Path) -> Destination {
     if lower.starts_with("https://") || lower.starts_with("http://") {
         return Destination::Web(url.to_string());
     }
-    let written = match url.strip_prefix(FILE) {
-        Some(rest) => percent_decoded(rest),
-        None => url.to_string(),
-    };
+    let written = path_of(url).unwrap_or_else(|| url.to_string());
     match existing(&written, home) {
         Some(path) => Destination::File(path),
         None => Destination::Refused,
     }
 }
 
-pub type Shared = Rc<Handles>;
+pub type Shared = Rc<Linking>;
 
 impl State {
-    pub fn handles(&self) -> Shared {
-        self.handles.clone()
+    pub fn linking(&self) -> Shared {
+        self.linking.clone()
     }
 
-    pub fn index_handles(&mut self) {
+    pub fn index_links(&mut self) {
         let open = self.model.leads().map(|l| (l.handle.clone(), l.session_id.clone()));
         let closed = self.home.leads.iter().chain(&self.home.known).map(|l| (l.handle.clone(), l.session_id.clone()));
-        let fresh = Handles::new(open.chain(closed).collect::<Vec<_>>());
-        if fresh != *self.handles {
-            self.handles = Rc::new(fresh);
+        let fresh = Linking::new(open.chain(closed).collect::<Vec<_>>(), self.home_dir.clone(), self.files_epoch);
+        if fresh != *self.linking {
+            self.linking = Rc::new(fresh);
         }
     }
 
+    /// Relinks paths on the next draw, for files made while Brodie was elsewhere.
+    pub fn look_at_files_again(&mut self) {
+        self.files_epoch += 1;
+        self.index_links();
+    }
+
     pub fn follow_link(&mut self, url: &str, tx: &mut Tx) {
-        match follow(url, &home()) {
+        match follow(url, &self.home_dir) {
             Destination::Web(url) => {
                 let opened = tx.open_url_then(&url, |s: &mut State, result, tx: &mut Tx| {
                     if let Err(why) = result {
@@ -122,7 +129,8 @@ impl State {
             Destination::Lead(id) => self.open_lead(&id),
             Destination::File(path) => self.open_file(&path, tx.clock()),
             Destination::Refused if url.starts_with(FILE) => {
-                self.actions.say(format!("{} isn't there any more", file_name(Path::new(&url[FILE.len()..]))), self.clock)
+                let path = path_of(url).unwrap_or_default();
+                self.actions.say(format!("{} isn't there any more", file_name(Path::new(&path))), self.clock)
             }
             Destination::Refused => self.actions.say(format!("Can't open {url}"), self.clock),
         }
@@ -138,7 +146,7 @@ impl State {
         if !self.actions.open_file(&real, how == Opening::Reveal) {
             self.actions.say(format!("Couldn't open {name}"), clock);
         } else if how == Opening::Reveal {
-            self.actions.say(format!("Showing {name} in Finder rather than opening it"), clock);
+            self.actions.say(format!("Showing {name} in Finder, since only text, source and images open from a link"), clock);
         }
     }
 
@@ -166,8 +174,12 @@ impl State {
 mod tests {
     use super::*;
 
-    fn handles() -> Handles {
-        Handles::new([("gui-v1-single-chief".to_string(), "s1".to_string()), ("@tally-lint".to_string(), "s2".to_string())])
+    fn handles() -> Linking {
+        Linking::new(
+            [("gui-v1-single-chief".to_string(), "s1".to_string()), ("@tally-lint".to_string(), "s2".to_string())],
+            PathBuf::new(),
+            0,
+        )
     }
 
     #[test]
@@ -303,16 +315,19 @@ mod headless {
 
     #[test]
     fn home_paths_in_parentheses_link_rather_than_strike_through() {
-        let dir = tempfile::tempdir_in(super::home()).unwrap();
-        let name = dir.path().file_name().unwrap().to_string_lossy().into_owned();
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("plans");
+        std::fs::create_dir_all(&dir).unwrap();
         for doc in ["a.md", "b.md"] {
-            std::fs::write(dir.path().join(doc), "x").unwrap();
+            std::fs::write(dir.join(doc), "x").unwrap();
         }
         let mut rt = runtime();
-        say(&mut rt, "x4", Role::Chief, &format!("Design (~/{name}/a.md) and notes (~/{name}/b.md)."));
+        rt.state.home_dir = home.path().to_path_buf();
+        rt.state.index_links();
+        say(&mut rt, "x4", Role::Chief, "Design (~/plans/a.md) and notes (~/plans/b.md).");
         let found = links(&rt);
         for doc in ["a.md", "b.md"] {
-            let want = format!("{}{}", super::FILE, dir.path().join(doc).display());
+            let want = format!("{}{}", super::FILE, dir.join(doc).display());
             assert!(found.contains(&want), "missing {want}: {found:?}");
         }
     }
