@@ -652,6 +652,40 @@ mod tests {
                     "> Reviewer flagged one nit (a test name) and it was fixed. No open concerns.\n\nWhich nit?".to_string()
                 )
             );
+            let (quote, body) = crate::chat::split_quote(&prompt);
+            let (tx, inbox) = mpsc::channel();
+            rt.state.inbox = Some(inbox);
+            let stored = Line {
+                id: "m1".into(),
+                role: Role::You,
+                parts: vec![(0, body)],
+                quote,
+                at: crate::fixture::NOW,
+                pending: false,
+                finish: String::new(),
+                files: Vec::new(),
+                compacted: None,
+            };
+            tx.send(Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(stored) }).unwrap();
+            tick(&mut rt);
+            let chat = rt.state.chat.as_ref().expect("the chat");
+            assert!(chat.lines.iter().all(|line| !line.pending), "the stored prompt replaced the pending one");
+            assert_eq!(chat.lines.iter().filter(|line| line.text().contains("Which nit?")).count(), 1);
+        }
+
+        #[test]
+        fn a_refused_sheet_quote_comes_back_with_its_heading() {
+            let mut rt = quote_from_sheet(Target::Lead("lead-lint".into()), "Reviewer flagged");
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.composer.insert("Which nit?"));
+            let typed = rt.state.composer.text.clone();
+            rt.update(|s: &mut State, tx: &mut rune::Tx| s.send_chief(tx));
+            tick(&mut rt);
+            let local = rt.state.chat.as_ref().and_then(|chat| chat.lines.back()).map(|line| line.id.clone()).expect("pending");
+            let prompt = typed.trim().to_string();
+            rt.update(move |s: &mut State, _: &mut rune::Tx| {
+                s.turned(&local, &prompt, Vec::new(), Err("busy".into()));
+            });
+            assert_eq!(rt.state.composer.text, typed.trim());
         }
 
         #[test]
