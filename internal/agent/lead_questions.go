@@ -39,7 +39,7 @@ const (
 )
 
 type askChiefParams struct {
-	Question string `json:"question" description:"The self-contained question with its context and options and your recommendation"`
+	Question string `json:"question" description:"The question in under about 10 words on its first line, then its context, options and your recommendation, self-contained"`
 }
 
 type questionAnswerParams struct {
