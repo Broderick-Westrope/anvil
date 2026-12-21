@@ -10,6 +10,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/permission"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
+	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/stretchr/testify/require"
 )
 
@@ -134,4 +135,18 @@ func TestChiefLimits(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, 30*time.Second, ChiefCommandTimeout)
 	require.Equal(t, 8000, ChiefMaxOutputLength)
+}
+
+// Not parallel: a restart's drain holds the process-wide shell manager.
+func TestChiefBashTool_StopsACommandAtTheTimeoutEvenInARestartDrain(t *testing.T) {
+	bgManager := shell.GetBackgroundShellManager()
+	bgManager.KillForRestart(t.Context())
+	t.Cleanup(bgManager.EndRestart)
+	tool := newChiefBashToolForTest(t, 300*time.Millisecond)
+
+	started := time.Now()
+	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "sleep 5"})
+
+	require.Less(t, time.Since(started), 4*time.Second, "the drain doesn't hold the chief past its timeout")
+	require.Contains(t, resp.Content, "stopped after 300ms")
 }

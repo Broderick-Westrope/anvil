@@ -58,12 +58,11 @@ func chiefBashDescription(timeout time.Duration) string {
 }
 
 // newQuickLaunch is the chief's launch: it waits up to timeout for the
-// command to finish, and never hands it over as a job. Its explicit origin
-// skips the restart hold, which only guards commands that may become jobs.
+// command to finish, and never hands it over as a job.
 func newQuickLaunch(timeout time.Duration) bashLaunch {
 	return bashLaunch{
-		origin:   shell.OriginExplicit,
-		startErr: "error starting shell",
+		neverPublishes: true,
+		startErr:       "error starting shell",
 		wait: func(ctx context.Context, bgShell *shell.BackgroundShell) error {
 			waitCtx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()

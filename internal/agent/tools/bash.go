@@ -454,13 +454,16 @@ type bashLaunch struct {
 	// handover renders the response for a command still running after
 	// wait, which is now the job jobID.
 	handover func(jobID string, elapsed time.Duration, stdout, stderr string) string
+	// neverPublishes marks a launch whose command is stopped rather than
+	// made a job, so it needs no restart hold.
+	neverPublishes bool
 }
 
 func (l bashLaunch) waitToHandOver(ctx context.Context, mgr *shell.BackgroundShellManager, bgShell *shell.BackgroundShell) error {
 	if err := l.wait(ctx, bgShell); err != nil {
 		return err
 	}
-	if l.origin == shell.OriginExplicit {
+	if l.origin == shell.OriginExplicit || l.neverPublishes {
 		return nil
 	}
 	return mgr.WaitOutRestart(ctx, bgShell)
