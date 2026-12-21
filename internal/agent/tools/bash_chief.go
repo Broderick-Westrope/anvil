@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -31,6 +32,11 @@ const (
 var chiefBashDescriptionTmpl string
 
 var chiefBashDescriptionTpl = template.Must(template.New("chiefBashDescription").Parse(chiefBashDescriptionTmpl))
+
+type chiefBashDescriptionData struct {
+	TimeoutSeconds int
+	MaxOutput      int
+}
 
 type chiefBashParams struct {
 	Description string `json:"description,omitempty" description:"A brief description of what the command does, under 30 characters"`
@@ -62,9 +68,9 @@ func newChiefBashTool(permissions permission.Service, workingDir, spillDir strin
 
 func chiefBashDescription(timeout time.Duration) string {
 	var out bytes.Buffer
-	err := chiefBashDescriptionTpl.Execute(&out, map[string]int{
-		"TimeoutSeconds": int(timeout.Seconds()),
-		"MaxOutput":      chiefMaxOutputLength,
+	err := chiefBashDescriptionTpl.Execute(&out, chiefBashDescriptionData{
+		TimeoutSeconds: int(timeout.Seconds()),
+		MaxOutput:      chiefMaxOutputLength,
 	})
 	if err != nil {
 		panic("execute chief bash description template: " + err.Error())
@@ -72,9 +78,11 @@ func chiefBashDescription(timeout time.Duration) string {
 	return out.String()
 }
 
-// backgrounds reports whether command starts anything in the background
-// (& or coproc), which would outlive the chief's timeout untracked. A
-// command that doesn't parse is left for the shell to reject.
+// backgrounds reports whether command backgrounds anything with &, which
+// would outlive the chief's timeout untracked. It reads the syntax only, so
+// eval, bash -c and nohup get past it; it catches the habit, not a
+// determined command. A command that doesn't parse is left for the shell
+// to reject.
 func backgrounds(command string) bool {
 	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
 	if err != nil {
@@ -82,10 +90,7 @@ func backgrounds(command string) bool {
 	}
 	found := false
 	syntax.Walk(file, func(node syntax.Node) bool {
-		switch n := node.(type) {
-		case *syntax.Stmt:
-			found = found || n.Background || n.Coprocess
-		case *syntax.CoprocClause:
+		if stmt, ok := node.(*syntax.Stmt); ok && stmt.Background {
 			found = true
 		}
 		return !found
@@ -96,6 +101,7 @@ func backgrounds(command string) bool {
 func newChiefLaunch(timeout time.Duration) bashLaunch {
 	return bashLaunch{
 		stopAfter: timeout,
+		stopNote:  func(killErr error) string { return chiefStopNote(timeout, killErr) },
 		capOutput: capChiefOutput,
 		startErr:  "error starting shell",
 		wait: func(ctx context.Context, bgShell *shell.BackgroundShell) error {
@@ -109,8 +115,8 @@ func newChiefLaunch(timeout time.Duration) bashLaunch {
 
 // capChiefOutput keeps the head and tail of output past
 // chiefMaxOutputLength characters, newlines included, and drops ANSI
-// styling, which only costs the chief context. The full output is spilled
-// as [TruncateOutput] does.
+// styling, which only costs the chief context. The whole output is spilled
+// to a file the marker names, as [TruncateOutput] does.
 func capChiefOutput(output, spillDir string) string {
 	plain := []rune(ansi.Strip(output))
 	if len(plain) <= chiefMaxOutputLength {
@@ -121,10 +127,18 @@ func capChiefOutput(output, spillDir string) string {
 	tail := string(plain[len(plain)-half:])
 	omitted := strings.Count(string(plain[half:len(plain)-half]), "\n")
 	marker := fmt.Sprintf("... [%d lines truncated] ...", omitted)
-	if path, err := shell.SpillOutput(string(plain), spillDir); err == nil {
+	path, err := shell.SpillOutput(string(plain), spillDir)
+	if err == nil {
 		marker = fmt.Sprintf("... [%d lines truncated, full output: %s] ...", omitted, path)
 	} else {
 		slog.Debug("Could not spill tool output", "dir", spillDir, "error", err)
 	}
 	return fmt.Sprintf("%s\n\n%s\n\n%s", head, marker, tail)
+}
+
+func chiefStopNote(timeout time.Duration, killErr error) string {
+	if errors.Is(killErr, shell.ErrKillTimeout) {
+		return fmt.Sprintf("\nCommand ran past %s and could not be stopped, so it may still be running. Hand anything slower to a lead.", timeout)
+	}
+	return fmt.Sprintf("\nCommand stopped after %s: the chief's shell is for quick checks, so hand anything slower to a lead.", timeout)
 }

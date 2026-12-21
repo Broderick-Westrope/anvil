@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	_ "embed"
-	"errors"
 	"fmt"
 	"html/template"
 	"log/slog"
@@ -354,21 +353,18 @@ func (r bashRunner) run(ctx context.Context, params BashParams, call fantasy.Too
 	stopped := !done && launch.stopAfter > 0
 	var stopNote string
 	if stopped {
-		stopNote = fmt.Sprintf("\nCommand stopped after %s: the chief's shell is for quick checks, so hand anything slower to a lead.", launch.stopAfter)
-		if errors.Is(bgManager.Kill(bgShell.ID()), shell.ErrKillTimeout) {
-			stopNote = fmt.Sprintf("\nCommand ran past %s and could not be stopped, so it may still be running. Hand anything slower to a lead.", launch.stopAfter)
-		}
+		stopNote = launch.stopNote(bgManager.Kill(bgShell.ID()))
 		stdout, stderr, _, _ = bgShell.GetOutput()
 		execErr = nil
-	}
-
-	if done || stopped {
-		// The command finished or was stopped while we waited, so return
-		// its output directly. Remove it from the background manager rather than
+	} else if done {
+		// The command finished while we waited, so return its output
+		// directly. Remove it from the background manager rather than
 		// calling Kill(), which cancels the context and corrupts the
 		// exit code.
 		bgManager.Remove(bgShell.ID())
+	}
 
+	if done || stopped {
 		interrupted := shell.IsInterrupt(execErr) || stopped
 		exitCode := shell.ExitCode(execErr)
 		if exitCode == 0 && !interrupted && execErr != nil {
@@ -392,7 +388,9 @@ func (r bashRunner) run(ctx context.Context, params BashParams, call fantasy.Too
 			return fantasy.WithResponseMetadata(fantasy.NewTextResponse(BashNoOutput), metadata), nil
 		}
 		stdout += fmt.Sprintf("\n\n<cwd>%s</cwd>", normalizeWorkingDir(bgShell.WorkingDir))
-		return fantasy.WithResponseMetadata(fantasy.NewTextResponse(stdout), metadata), nil
+		response := fantasy.NewTextResponse(stdout)
+		response.IsError = stopped
+		return fantasy.WithResponseMetadata(response, metadata), nil
 	}
 
 	// Still running - keep as background job
@@ -441,19 +439,19 @@ type bashLaunch struct {
 	handover func(jobID string, elapsed time.Duration, stdout, stderr string) string
 	// stopAfter, when set, stops a command still running after it rather
 	// than making it a job, so the call never publishes one or waits out a
-	// restart.
+	// restart. stopNote then says so, given the error from the kill.
 	stopAfter time.Duration
-	// capOutput, when set, caps a finished command's whole output after
+	stopNote  func(killErr error) string
+	// capOutput, when set, caps a finished command's raw output in place of
 	// the per-stream cap.
 	capOutput func(output, spillDir string) string
 }
 
 func (l bashLaunch) format(stdout, stderr string, execErr error, spillDir string) string {
-	output := formatOutput(stdout, stderr, execErr, spillDir)
 	if l.capOutput == nil {
-		return output
+		return formatOutput(stdout, stderr, execErr, spillDir)
 	}
-	return l.capOutput(output, spillDir)
+	return l.capOutput(composeOutput(stdout, stderr, execErr), spillDir)
 }
 
 func (l bashLaunch) waitToHandOver(ctx context.Context, mgr *shell.BackgroundShellManager, bgShell *shell.BackgroundShell) error {
@@ -540,11 +538,14 @@ func otherRunningJobsNote(bgManager *shell.BackgroundShellManager, sessionID, jo
 
 // formatOutput formats the output of a completed command with error handling.
 func formatOutput(stdout, stderr string, execErr error, spillDir string) string {
+	return composeOutput(TruncateOutput(stdout, spillDir), TruncateOutput(stderr, spillDir), execErr)
+}
+
+// composeOutput joins a completed command's output streams with its error
+// or exit code.
+func composeOutput(stdout, stderr string, execErr error) string {
 	interrupted := shell.IsInterrupt(execErr)
 	exitCode := shell.ExitCode(execErr)
-
-	stdout = TruncateOutput(stdout, spillDir)
-	stderr = TruncateOutput(stderr, spillDir)
 
 	errorMessage := stderr
 	if errorMessage == "" && execErr != nil {

@@ -339,13 +339,13 @@ func TestTheChiefCantDoTheWorkItself(t *testing.T) {
 	removed := []string{tools.EditToolName, tools.MultiEditToolName, tools.WriteToolName, tools.DownloadToolName, tools.RenameToolName}
 	kept := []string{TaskToolName, tools.BashToolName, tools.ViewToolName, tools.GrepToolName, tools.TodosToolName, tools.JobOutputToolName, tools.JobKillToolName, tools.JobListToolName}
 	tests := map[string]struct {
-		chief       bool
-		agent       string
-		depth       int
-		wantRemoved bool
+		chief     bool
+		agent     string
+		depth     int
+		wantChief bool
 	}{
 		"orchestrator":            {agent: config.AgentOrchestrator, depth: 3},
-		"chief":                   {chief: true, agent: config.AgentOrchestrator, depth: 4, wantRemoved: true},
+		"chief":                   {chief: true, agent: config.AgentOrchestrator, depth: 4, wantChief: true},
 		"lead":                    {chief: true, agent: config.AgentLead, depth: 3},
 		"orchestrator in a chief": {chief: true, agent: config.AgentOrchestrator, depth: 2},
 	}
@@ -368,12 +368,12 @@ func TestTheChiefCantDoTheWorkItself(t *testing.T) {
 				names = append(names, tool.Info().Name)
 			}
 			for _, name := range removed {
-				require.Equal(t, !tt.wantRemoved, slices.Contains(names, name), name)
+				require.Equal(t, !tt.wantChief, slices.Contains(names, name), name)
 			}
 			for _, name := range kept {
 				require.Contains(t, names, name)
 			}
-			require.Equal(t, tt.wantRemoved, hasQuickShell(built), "the chief's bash is the quick shell")
+			require.Equal(t, tt.wantChief, hasQuickShell(built), "the chief's bash is the quick shell")
 		})
 	}
 }

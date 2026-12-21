@@ -3,6 +3,8 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -57,10 +59,29 @@ func TestChiefBashTool_StopsACommandAtTheTimeoutRatherThanBackgroundingIt(t *tes
 	require.NotContains(t, resp.Content, "late")
 	require.Contains(t, resp.Content, "Command stopped after 300ms: the chief's shell is for quick checks, so hand anything slower to a lead.")
 	require.NotContains(t, resp.Content, "aborted before completion", "one line says it stopped")
+	require.True(t, resp.IsError, "a stopped command isn't a success")
 	meta := chiefMeta(t, resp)
 	require.False(t, meta.Background)
 	require.Empty(t, meta.ShellID)
 	require.True(t, meta.Interrupted)
+}
+
+func TestChiefStopNote(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		killErr error
+		want    string
+	}{
+		"stopped":          {want: "\nCommand stopped after 30s: the chief's shell is for quick checks, so hand anything slower to a lead."},
+		"could not stop":   {killErr: shell.ErrKillTimeout, want: "\nCommand ran past 30s and could not be stopped, so it may still be running. Hand anything slower to a lead."},
+		"other kill error": {killErr: errors.New("not found"), want: "\nCommand stopped after 30s: the chief's shell is for quick checks, so hand anything slower to a lead."},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, newChiefLaunch(chiefCommandTimeout).stopNote(tc.killErr))
+		})
+	}
 }
 
 func TestChiefBashTool_ACancelledCallStopsItsCommand(t *testing.T) {
@@ -84,7 +105,6 @@ func TestChiefBashTool_RefusesCommandsThatBackgroundThemselves(t *testing.T) {
 		"trailing ampersand":     "sleep 37 & echo started",
 		"background in a group":  "{ sleep 37 & }; echo started",
 		"background in subshell": "(sleep 37 &)",
-		"coprocess":              "coproc sleep 37",
 	}
 	for name, command := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -153,10 +173,46 @@ func TestChiefBashTool_CapsOutputAcrossStreams(t *testing.T) {
 
 	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "seq 1 20000; seq 1 20000 >&2"})
 
-	require.Contains(t, resp.Content, "lines truncated, full output: ")
-	head, _, _ := strings.Cut(resp.Content, "\n\n...")
+	head, rest, ok := strings.Cut(resp.Content, "\n\n... [")
+	require.True(t, ok)
 	require.Len(t, []rune(head), chiefMaxOutputLength/2)
-	require.Less(t, len([]rune(resp.Content)), chiefMaxOutputLength+1000)
+	require.True(t, strings.HasPrefix(head, "1\n2\n"))
+	require.True(t, strings.Contains(resp.Content, "\n19999\n20000\n"), "the tail is kept")
+	require.Less(t, len([]rune(resp.Content)), chiefMaxOutputLength+400)
+	_, rest, ok = strings.Cut(rest, "full output: ")
+	require.True(t, ok)
+	path, _, ok := strings.Cut(rest, "] ...")
+	require.True(t, ok)
+	spilled, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(spilled), "\n10000\n", "the spill holds the middle, not a capped copy")
+	require.Equal(t, 2, strings.Count(string(spilled), "\n19999\n"), "both streams in full")
+}
+
+func TestCapChiefOutput(t *testing.T) {
+	t.Parallel()
+	blank := strings.Repeat("\n", 20000)
+	tests := map[string]struct {
+		output   string
+		spillDir string
+		want     func(t *testing.T, got string)
+	}{
+		"counts the lines it drops": {output: blank, spillDir: t.TempDir(), want: func(t *testing.T, got string) {
+			require.Contains(t, got, "[12000 lines truncated, full output: ")
+		}},
+		"strips ANSI styling": {output: "\x1b[31mred\x1b[0m", spillDir: t.TempDir(), want: func(t *testing.T, got string) {
+			require.Equal(t, "red", got)
+		}},
+		"names no file when the spill fails": {output: blank, spillDir: "/dev/null/spill", want: func(t *testing.T, got string) {
+			require.Contains(t, got, "\n... [12000 lines truncated] ...\n")
+		}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tc.want(t, capChiefOutput(tc.output, tc.spillDir))
+		})
+	}
 }
 
 func TestChiefBashTool_CountsNewlinesTowardTheCap(t *testing.T) {
@@ -166,7 +222,7 @@ func TestChiefBashTool_CountsNewlinesTowardTheCap(t *testing.T) {
 	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "yes '' | head -n 20000"})
 
 	require.Contains(t, resp.Content, "lines truncated")
-	require.Less(t, strings.Count(resp.Content, "\n"), chiefMaxOutputLength+20)
+	require.Less(t, strings.Count(resp.Content, "\n"), chiefMaxOutputLength+10)
 }
 
 func TestChiefBashTool_KeepsOutputAtTheCap(t *testing.T) {
@@ -175,7 +231,7 @@ func TestChiefBashTool_KeepsOutputAtTheCap(t *testing.T) {
 		width     string
 		truncated bool
 	}{
-		"at the cap":   {width: "8000"},
+		"at the cap":  {width: "8000"},
 		"one past it": {width: "8001", truncated: true},
 	}
 	for name, tc := range tests {
@@ -212,6 +268,7 @@ func TestChiefBashTool_SchemaOffersNoBackgroundOptions(t *testing.T) {
 	require.NotContains(t, info.Parameters, "auto_background_after")
 	require.Contains(t, info.Description, "stop after 30 seconds")
 	require.Contains(t, info.Description, "about 8000 characters")
+	require.Contains(t, info.Description, "Commands that change anything go to a lead.")
 	require.NotContains(t, info.Description, "run_in_background")
 }
 
