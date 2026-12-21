@@ -97,6 +97,7 @@ func TestChiefBashTool_SchemaOffersNoBackgroundOptions(t *testing.T) {
 	info := newChiefBashToolForTest(t, ChiefCommandTimeout).Info()
 
 	require.Equal(t, BashToolName, info.Name)
+	require.True(t, info.Parallel, "several checks in one step share one timeout")
 	require.Contains(t, info.Parameters, "command")
 	require.Contains(t, info.Parameters, "working_dir")
 	require.NotContains(t, info.Parameters, "run_in_background")

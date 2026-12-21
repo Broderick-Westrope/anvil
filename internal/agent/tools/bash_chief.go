@@ -39,24 +39,27 @@ func NewChiefBashTool(permissions permission.Service, workingDir, spillDir strin
 
 func newChiefBashTool(permissions permission.Service, workingDir, spillDir string, herdrTab func(rootSessionID string) string, timeout time.Duration) fantasy.AgentTool {
 	runner := bashRunner{permissions: permissions, workingDir: workingDir, spillDir: spillDir, herdrTab: herdrTab, quickTimeout: timeout}
-	return fantasy.NewAgentTool(BashToolName, chiefBashDescription(timeout),
+	// Parallel, so several checks in one step take one timeout, not one
+	// each: every command runs in a shell of its own.
+	return fantasy.NewParallelAgentTool(BashToolName, chiefBashDescription(timeout),
 		func(ctx context.Context, params ChiefBashParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			return runner.run(ctx, BashParams{Description: params.Description, Command: params.Command, WorkingDir: params.WorkingDir}, call)
 		})
 }
 
 func chiefBashDescription(timeout time.Duration) string {
-	return fmt.Sprintf(`Run a quick shell command to answer a question, such as gh api, gh pr view, git log or git status in a repo, ls or jq.
+	return fmt.Sprintf(`Run a quick shell command to answer a question, such as gh pr view, a gh api GET, git log or git status in a repo, ls or jq.
 
 - Commands run under the user's permission rules and stop after %d seconds; there is no background mode.
 - Output is capped at %d characters, the rest spilled to a file. Narrow the command (gh --jq, rg, head) rather than reading the spill.
-- Each command runs in a fresh shell: set working_dir or use git -C <dir> rather than cd.
+- Each command runs in a fresh shell: set working_dir to run it in another directory, rather than cd or git -C.
 - Blocked commands (%s) return an error.`,
 		int(timeout.Seconds()), ChiefMaxOutputLength, strings.Join(bannedCommands, ", "))
 }
 
 // newQuickLaunch is the chief's launch: it waits up to timeout for the
-// command to finish, and never hands it over as a job.
+// command to finish, and never hands it over as a job. Its explicit origin
+// skips the restart hold, which only guards commands that may become jobs.
 func newQuickLaunch(timeout time.Duration) bashLaunch {
 	return bashLaunch{
 		origin:   shell.OriginExplicit,
