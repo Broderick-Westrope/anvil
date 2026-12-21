@@ -318,6 +318,10 @@ impl State {
             }
             return true;
         }
+        if ev.key == Key::Escape && tx.text_selection().is_some() {
+            tx.clear_text_selection();
+            return true;
+        }
         if ev.key == Key::Escape && self.cost_open {
             self.cost_open = false;
             return true;

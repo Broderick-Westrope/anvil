@@ -269,6 +269,24 @@ mod headless {
     }
 
     #[test]
+    fn esc_clears_a_selection_before_it_leaves_the_sheet() {
+        let (mut rt, _) = runtime();
+        let lint = crate::model::Target::Lead("lead-lint".into());
+        rt.state.select(Some(lint.clone()));
+        rt.frame(1.0);
+        let title = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("focus-title")).expect("a title").rect;
+        drag(&mut rt, (title[0] + 1.0, title[1] + title[3] / 2.0), (title[0] + 120.0, title[1] + title[3] / 2.0));
+        assert!(rt.selected_text().is_some_and(|t| !t.is_empty()));
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.selected_text().filter(|t| !t.is_empty()), None);
+        assert_eq!(rt.state.selected, Some(lint));
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, None);
+    }
+
+    #[test]
     fn ticket_keys_and_hashes_in_prose_copy_on_a_click_or_from_their_menu() {
         let (mut rt, board) = runtime();
         say(&mut rt, "c4", "Filed EN-14654 for it; the fix is `4be1c0d`.");
