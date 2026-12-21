@@ -211,7 +211,12 @@ fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: 
     let mut name = row().key(part("name")).gap(8.0).items_center().child(icon(glyph, 16.0).key(part("glyph")).color(tint));
     let mut head = row()
         .key(part("head"))
-        .label(if open { "Hide files" } else { "Show files" })
+        .label(match (open, change.commits.is_empty()) {
+            (true, true) => "Hide files",
+            (false, true) => "Show files",
+            (true, false) => "Hide commits and files",
+            (false, false) => "Show commits and files",
+        })
         .w_full()
         .min_h(32.0)
         .gap(10.0)
@@ -262,6 +267,9 @@ fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: 
     if !change.pr_error.is_empty() {
         group = group.child(text(change.pr_error.clone()).key(part("error")).font(sans(12.5, 400.0)).color(p.ink3).wrap().ml(24.0).mt(4.0));
     }
+    if open && !change.commits.is_empty() {
+        group = group.child(commit_list(change, &key, p));
+    }
     if open && !change.files.is_empty() {
         let mut files = col().key(part("files")).w_full().pl(24.0).mt(8.0).mb(4.0);
         for (at, file) in change.files.iter().enumerate() {
@@ -283,6 +291,30 @@ fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: 
         group = group.child(files);
     }
     group
+}
+
+/// The commits the lead made here, oldest first: the short hash, the subject, and the up glyph on
+/// one not pushed. Under the change's header, so they sit under its PR when it has one.
+fn commit_list(change: &LeadChange, key: &str, p: &Palette) -> El {
+    let part = |name: &str| format!("{key}/{name}");
+    let mut list = col().key(part("commits")).w_full().pl(24.0).mt(8.0);
+    for (at, commit) in change.commits.iter().enumerate() {
+        let short: String = commit.sha.chars().take(7).collect();
+        let mut line = row()
+            .key(part(&format!("commit-{at}")))
+            .w_full()
+            .py(3.0)
+            .gap(12.0)
+            .items_center()
+            .child(text(short).font(mono(12.5).lh(18.75)).color(p.ink3))
+            .child(text(commit.subject.clone()).font(sans(13.5, 400.0).lh(18.75)).color(p.ink2).truncate().grow(1.0).min_w(0.0));
+        if !commit.pushed {
+            line =
+                line.child(row().key(part(&format!("commit-{at}/up"))).label("Not pushed").child(icon(&theme::SEND, 12.0).color(p.ink2)));
+        }
+        list = list.child(line);
+    }
+    list
 }
 
 /// The mock's `.chm`: where the change is, its commits, the unpushed ones with the up glyph, and

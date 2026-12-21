@@ -50,8 +50,25 @@ pub fn look_word(look: ChangeLook) -> Option<&'static str> {
     }
 }
 
+/// Whether there are commits and every one is on a remote, as `commit_counts` counts them.
 fn pushed(change: &LeadChange) -> bool {
-    change.ahead.is_some_and(|n| n > 0) && change.unpushed == Some(0)
+    let (commits, unpushed) = commit_counts(change);
+    commits > 0 && unpushed == 0
+}
+
+/// The change's commit count and how many aren't pushed. The lead's own commits when the host
+/// sends them; else, from a host older than anvil#267 or a lead that committed before it, the
+/// branch's commits ahead of its base, except on the default branch, where that counts every
+/// commit since the remote's and says nothing about the lead.
+fn commit_counts(change: &LeadChange) -> (i64, i64) {
+    if !change.commits.is_empty() {
+        let unpushed = change.commits.iter().filter(|commit| !commit.pushed).count();
+        return (change.commits.len() as i64, unpushed as i64);
+    }
+    if change.on_default_branch {
+        return (0, 0);
+    }
+    (change.ahead.unwrap_or(0), change.unpushed.unwrap_or(0))
 }
 
 /// A PR's checks as one aggregate: the server sends no per-check counts.
@@ -136,33 +153,46 @@ pub fn meta(change: &LeadChange) -> Meta {
         place.push_str(" · ");
         code.push((place.len(), place.len() + change.branch.len()));
         place.push_str(&change.branch);
-        if !change.base.is_empty() {
+        if !change.base.is_empty() && !change.on_default_branch {
             place.push_str(" against ");
             code.push((place.len(), place.len() + change.base.len()));
             place.push_str(&change.base);
         }
     }
+    let (commits, unpushed) = commit_counts(change);
     Meta {
         place,
         code,
-        commits: change.ahead.filter(|n| *n > 0).map(|n| format!("{n} commit{}", if n == 1 { "" } else { "s" })),
-        unpushed: change.unpushed.filter(|n| *n > 0),
+        commits: (commits > 0).then(|| format!("{commits} commit{}", if commits == 1 { "" } else { "s" })),
+        unpushed: (unpushed > 0).then_some(unpushed),
         uncommitted: (change.uncommitted > 0).then(|| format!("{} uncommitted", change.uncommitted)),
         default_branch: change.on_default_branch,
     }
 }
 
-/// What Revu opens for a worktree, as `revu open` builds it: the path fully percent-encoded.
-pub fn revu_url(worktree: &str) -> String {
+/// What Revu opens for a change, as `revu open` builds it: the worktree fully percent-encoded,
+/// and the lead's own range as `base` and `head` when the host sends both as full hashes, which
+/// Revu needs (it ignores short ones). Never `base` alone: that diffs to the working tree, others'
+/// edits included.
+pub fn revu_url(change: &LeadChange) -> String {
     let mut path = String::new();
-    for byte in worktree.bytes() {
+    for byte in change.worktree.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
             path.push(byte as char);
         } else {
             path.push_str(&format!("%{byte:02X}"));
         }
     }
-    format!("vscode://broderick-westrope.revu/focus?path={path}")
+    let mut url = format!("vscode://broderick-westrope.revu/focus?path={path}");
+    if full_hash(&change.commits_base) && full_hash(&change.commits_head) {
+        url.push_str(&format!("&base={}&head={}", change.commits_base, change.commits_head));
+    }
+    url
+}
+
+/// A whole SHA-1 or SHA-256 object name.
+fn full_hash(sha: &str) -> bool {
+    matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 impl State {
@@ -258,7 +288,7 @@ impl State {
             return;
         }
         let name = change_name(&change);
-        if self.actions.launch(&change.worktree, &revu_url(&change.worktree)) {
+        if self.actions.launch(&change.worktree, &revu_url(&change)) {
             self.actions.say(format!("Opening {name} in Revu"), tx.clock());
         } else {
             self.actions.say(format!("Couldn't open {name} in Revu"), tx.clock());
@@ -327,9 +357,44 @@ mod tests {
         assert_eq!(full.text(), "anvil · feat/x against main · 3 commits · ↑1 · 2 uncommitted");
         assert_eq!(full.code.iter().map(|&(a, b)| &full.place[a..b]).collect::<Vec<_>>(), ["feat/x", "main"]);
         assert_eq!(full.unpushed, Some(1));
-        let short = meta(&change(json!({"repo": "/src/wtp", "branch": "main", "ahead": 1, "on_default_branch": true})));
-        assert_eq!(short.text(), "wtp · main · 1 commit · default branch");
+        let short = meta(&change(json!({"repo": "/src/wtp", "branch": "main", "base": "main", "ahead": 1, "on_default_branch": true,
+            "commits": [{"sha": "a1", "subject": "x", "pushed": true}]})));
+        assert_eq!(short.text(), "wtp · main · 1 commit · default branch", "no base against itself");
         assert_eq!(short.code.len(), 1);
+    }
+
+    #[test]
+    fn the_meta_counts_the_leads_own_commits_not_the_branchs() {
+        let commit = |pushed: bool| json!({"sha": "a1", "subject": "x", "pushed": pushed});
+        let own = meta(&change(json!({"repo": "/src/hub", "branch": "master", "base": "master", "ahead": 931, "unpushed": 931,
+            "on_default_branch": true, "commits": [commit(true), commit(false)]})));
+        assert_eq!(own.text(), "hub · master · 2 commits · ↑1 · default branch");
+        let feature = meta(&change(json!({"repo": "/src/a", "branch": "feat/x", "base": "main", "ahead": 9, "unpushed": 9,
+            "commits": [commit(true)]})));
+        assert_eq!(feature.text(), "a · feat/x against main · 1 commit", "ahead and unpushed are the branch's, not the lead's");
+    }
+
+    #[test]
+    fn without_commits_the_meta_falls_back_to_the_branch_off_the_default_branch() {
+        let older = meta(&change(json!({"repo": "/src/hub", "branch": "master", "base": "master", "ahead": 931, "unpushed": 931,
+            "on_default_branch": true, "uncommitted": 1})));
+        assert_eq!(older.text(), "hub · master · 1 uncommitted · default branch", "931 commits since the remote's say nothing");
+        let feature = meta(&change(json!({"repo": "/src/a", "branch": "feat/x", "base": "main", "ahead": 3, "unpushed": 1})));
+        assert_eq!(feature.text(), "a · feat/x against main · 3 commits · ↑1");
+    }
+
+    #[test]
+    fn pushed_reads_the_leads_own_commits_when_there_are_some() {
+        let commit = |pushed: bool| json!({"sha": "a1", "subject": "x", "pushed": pushed});
+        let word = |extra: Value| {
+            let mut value = json!({"ahead": 5, "unpushed": 0});
+            value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            state_word(&change(value))
+        };
+        assert_eq!(word(json!({"commits": [commit(true), commit(true)]})), "Pushed, no PR");
+        assert_eq!(word(json!({"commits": [commit(true), commit(false)]})), "Local only", "the branch is pushed, the lead's last isn't");
+        assert_eq!(word(json!({})), "Pushed, no PR", "an older host's branch counts");
+        assert_eq!(word(json!({"on_default_branch": true})), "Local only", "but not on the default branch");
     }
 
     #[test]
@@ -351,13 +416,29 @@ mod tests {
     #[test]
     fn the_revu_link_encodes_the_whole_path() {
         let focus = "vscode://broderick-westrope.revu/focus?path=";
+        let url = |worktree: &str| revu_url(&change(json!({"worktree": worktree})));
         assert_eq!(
-            revu_url("/Users/b/Library/Application Support/wt/feat x"),
+            url("/Users/b/Library/Application Support/wt/feat x"),
             format!("{focus}%2FUsers%2Fb%2FLibrary%2FApplication%20Support%2Fwt%2Ffeat%20x")
         );
-        assert_eq!(revu_url("/a&b#c%d?e=f"), format!("{focus}%2Fa%26b%23c%25d%3Fe%3Df"));
-        assert_eq!(revu_url("/wt/café"), format!("{focus}%2Fwt%2Fcaf%C3%A9"));
-        assert_eq!(revu_url("-x/y"), format!("{focus}-x%2Fy"));
+        assert_eq!(url("/a&b#c%d?e=f"), format!("{focus}%2Fa%26b%23c%25d%3Fe%3Df"));
+        assert_eq!(url("/wt/café"), format!("{focus}%2Fwt%2Fcaf%C3%A9"));
+        assert_eq!(url("-x/y"), format!("{focus}-x%2Fy"));
+    }
+
+    #[test]
+    fn the_revu_link_focuses_the_leads_range_only_with_both_full_hashes() {
+        let base = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+        let head = "e07f3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f61";
+        let url = |b: &str, h: &str| revu_url(&change(json!({"worktree": "/wt/x", "commits_base": b, "commits_head": h})));
+        assert_eq!(url(base, head), format!("vscode://broderick-westrope.revu/focus?path=%2Fwt%2Fx&base={base}&head={head}"));
+        let plain = "vscode://broderick-westrope.revu/focus?path=%2Fwt%2Fx";
+        assert_eq!(url(base, ""), plain, "never base alone: that diffs to the working tree");
+        assert_eq!(url("", head), plain);
+        assert_eq!(url("1a2b3c4", head), plain, "Revu ignores short hashes");
+        assert_eq!(url(&format!("{}&x=y", &base[..36]), head), plain, "only hex reaches the link");
+        let sha256 = "ab".repeat(32);
+        assert!(url(&sha256, &sha256).ends_with(&format!("&base={sha256}&head={sha256}")));
     }
 
     /// A runtime on the fixture with `selected` chosen and, for the multi-change scene, a second
@@ -420,7 +501,13 @@ mod tests {
         assert_eq!(rt.take_url_requests(), ["https://github.com/example/tally/pull/412"]);
         assert_eq!(notice(&rt), None, "an open that worked says nothing");
         typed(&mut rt, "D");
-        assert_eq!(rt.state.actions.launched(), ["vscode://broderick-westrope.revu/focus?path=%2FUsers%2Fbrodie%2Fwt%2Ftally-lint"]);
+        assert_eq!(
+            rt.state.actions.launched(),
+            [
+                "vscode://broderick-westrope.revu/focus?path=%2FUsers%2Fbrodie%2Fwt%2Ftally-lint&base=1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d&head=e07f3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f61"
+            ],
+            "the lead's own range"
+        );
         assert_eq!(notice(&rt).as_deref(), Some("Opening tally/lint-rules in Revu"));
         assert!(rt.state.actions.captured().is_empty(), "nothing sent to a host");
 
@@ -611,6 +698,28 @@ mod tests {
     }
 
     #[test]
+    fn an_open_change_lists_the_leads_own_commits() {
+        let mut rt = runtime("lead-lint", false);
+        let all = texts(&rt);
+        for want in ["4be1c0d", "Add the gate-owner lint rule as a warning", "e07f3d2", "Rename the rollout test", "3 commits"] {
+            assert!(all.iter().any(|t| t == want), "missing {want}: {all:?}");
+        }
+        assert!(rt.find(&key(LINT, "commit-0/up")).is_none(), "pushed commits carry no up glyph");
+        rt.click(&key(LINT, "head"));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find(&key(LINT, "commits")).is_none(), "shut with the files");
+
+        feed(
+            &mut rt,
+            lint_with(json!([{"repo": "/src/hub", "worktree": "/wt/hub", "branch": "master", "base": "master",
+            "ahead": 931, "unpushed": 931, "on_default_branch": true, "files": []}])),
+        );
+        let all = texts(&rt);
+        assert!(!all.iter().any(|t| t.contains("931")), "an older host's count on the default branch hides: {all:?}");
+        assert!(rt.find("change-wt:hub/commits").is_none());
+    }
+
+    #[test]
     fn a_single_change_starts_open_and_its_header_shuts_it() {
         let mut rt = runtime("lead-lint", false);
         assert!(rt.find(&key(LINT, "files")).is_some(), "one change shows its files");
@@ -632,6 +741,7 @@ mod tests {
             assert!(all.iter().any(|t| t == want), "missing {want}: {all:?}");
         }
         assert!(rt.find(&key(WTP, "meta-unpushed")).is_some(), "↑2 with the up glyph");
+        assert!(all.iter().any(|t| t == "3 commits"), "the older host's change falls back to the branch: {all:?}");
         assert!(rt.find(&key(SSE, "files")).is_none() && rt.find(&key(WTP, "files")).is_none(), "several start shut");
         typed(&mut rt, "o");
         assert_eq!(rt.take_url_requests(), ["https://github.com/Broderick-Westrope/anvil/pull/231"], "the first is selected");
@@ -639,6 +749,7 @@ mod tests {
         rt.click(&key(WTP, "head"));
         rt.frame(1.0 / 60.0);
         assert!(rt.find(&key(WTP, "files")).is_some() && rt.find(&key(SSE, "files")).is_none());
+        assert!(rt.find(&key(WTP, "commit-0/up")).is_some() && rt.find(&key(SSE, "commits")).is_none(), "the lead's commits, unpushed");
         typed(&mut rt, "o");
         assert!(rt.take_url_requests().is_empty());
         assert_eq!(notice(&rt).as_deref(), Some("No PR yet: this change is local"));

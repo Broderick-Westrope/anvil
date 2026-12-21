@@ -44,6 +44,12 @@ fn lint_lead(result: &str) -> serde_json::Value {
             "repo": "/Users/brodie/dev/tally", "worktree": "/Users/brodie/wt/tally-lint", "branch": "lint-rules",
             "base": "main", "ahead": 3, "unpushed": 0, "uncommitted": 0,
             "files": [{"path": "lint/rules/gate-owner.yaml", "added": 13, "deleted": 0}, {"path": "lint/config.go", "added": 5, "deleted": 1}],
+            "commits": [
+                {"sha": "4be1c0d9a2f37e6b8c5d0a1f2e3b4c5d6e7f8091", "subject": "Add the gate-owner lint rule as a warning", "committed_at": ago(40), "pushed": true},
+                {"sha": "9c2e7a1b3d4f5e6a7b8c9d0e1f2a3b4c5d6e7f80", "subject": "Default Severity() to warning during a rollout", "committed_at": ago(30), "pushed": true},
+                {"sha": "e07f3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f61", "subject": "Rename the rollout test", "committed_at": ago(20), "pushed": true}
+            ],
+            "commits_base": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", "commits_head": "e07f3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f61",
             "pr": {"number": 412, "url": "https://github.com/example/tally/pull/412", "state": "open", "checks": "success"}
         }]
     })
@@ -172,8 +178,9 @@ pub fn model() -> Model {
     model
 }
 
-/// `lead-sse` with a second change, for the multi-change review: its merged PR in `anvil` and
-/// local work in `wtp`, two commits not pushed.
+/// `lead-sse` with a second change, for the multi-change review: its merged PR in `anvil`, from
+/// a host that sends no `commits`, and local work in `wtp`, the lead's two commits not pushed
+/// and no range for Revu.
 pub fn two_changes() -> crate::api::Event {
     crate::api::Event {
         kind: "lead.changed".into(),
@@ -190,7 +197,11 @@ pub fn two_changes() -> crate::api::Event {
                 "pr": {"number": 231, "url": "https://github.com/Broderick-Westrope/anvil/pull/231", "state": "merged", "checks": "success"}
             }, {
                 "repo": "/Users/brodie/dev/wtp", "worktree": "/Users/brodie/wt/wtp-prune", "branch": "wtp-prune-dry", "base": "main",
-                "ahead": 2, "unpushed": 2, "uncommitted": 0, "files": [{"path": "cmd/run_dir.go", "added": 31, "deleted": 2}]
+                "ahead": 2, "unpushed": 2, "uncommitted": 0, "files": [{"path": "cmd/run_dir.go", "added": 31, "deleted": 2}],
+                "commits": [
+                    {"sha": "5d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e", "subject": "List a host's run dir", "committed_at": NOW - 50 * MIN, "pushed": false},
+                    {"sha": "6e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f", "subject": "Test the run dir listing", "committed_at": NOW - 40 * MIN, "pushed": false}
+                ]
             }]
         }),
         ..Default::default()

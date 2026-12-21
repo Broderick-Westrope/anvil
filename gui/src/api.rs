@@ -152,8 +152,27 @@ pub struct LeadChange {
     pub uncommitted: i64,
     pub on_default_branch: bool,
     pub files: Vec<ChangedFile>,
+    /// The commits the lead and its specialists made in this worktree, oldest first. Empty from
+    /// hosts older than anvil#267 and for leads that committed before it, which carry no tag.
+    pub commits: Vec<LeadCommit>,
+    /// The first parent of the oldest commit and the newest, set only when that range holds
+    /// every one of `commits`.
+    pub commits_base: String,
+    pub commits_head: String,
     pub pr: Option<PullRequest>,
     pub pr_error: String,
+}
+
+/// One commit a lead made.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LeadCommit {
+    pub sha: String,
+    pub subject: String,
+    /// Committer time, Unix ms.
+    pub committed_at: i64,
+    /// Whether a remote-tracking branch reaches it.
+    pub pushed: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
