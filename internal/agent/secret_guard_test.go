@@ -56,7 +56,7 @@ func TestGuardSecretPlaceholders(t *testing.T) {
 				require.Contains(t, resp.Content, issued)
 				require.Contains(t, resp.Content, "environment")
 				require.NotContains(t, resp.Content, "sed -i '", "BSD sed needs a suffix after -i")
-				require.Equal(t, tc.tool == "edit" || tc.tool == "multiedit" || tc.tool == "note_edit", strings.Contains(resp.Content, "old_string"))
+				require.Equal(t, tc.tool == "edit" || tc.tool == "multiedit", strings.Contains(resp.Content, "old_string"))
 				return
 			}
 			require.Equal(t, "ran", resp.Content)

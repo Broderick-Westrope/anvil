@@ -97,7 +97,10 @@ func refusal(tool string, placeholders []string) string {
 	case tools.BashToolName:
 		why = "In a command it would be passed on literally, not as the value."
 		ways = "Read the value from the environment instead (such as $STRIPE_KEY, or a .env the program loads), or ask the user to run the command."
-	case tools.EditToolName, tools.MultiEditToolName, tools.NoteEditToolName:
+	case tools.NoteEditToolName:
+		why = "Recorded in a note or its commit message it would replace the real value."
+		ways = "Record around the secret, or leave it out and tell the user where it belongs."
+	case tools.EditToolName, tools.MultiEditToolName:
 		why = "Written to a file it would replace the real value, and in an old_string it can't match the file."
 		ways = "Edit around the secret, read it from the environment (such as $STRIPE_KEY, or a .env the program loads), replace the whole line by its number with a line editor the system has, or ask the user to make the change."
 	default:
