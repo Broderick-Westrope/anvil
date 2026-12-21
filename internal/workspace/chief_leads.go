@@ -155,24 +155,16 @@ func (w *AppWorkspace) currentTool(ctx context.Context, leaf string) (name, desc
 	if json.Unmarshal([]byte(call.Input), &input) != nil {
 		return call.Name, ""
 	}
-	return call.Name, firstLine(input.Description, maxToolDescription)
+	for line := range strings.Lines(input.Description) {
+		if line = strings.TrimSpace(line); line != "" {
+			runes := []rune(line)
+			return call.Name, string(runes[:min(len(runes), maxToolDescription)])
+		}
+	}
+	return call.Name, ""
 }
 
 const maxToolDescription = 120
-
-func firstLine(text string, limit int) string {
-	for line := range strings.Lines(text) {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if runes := []rune(line); len(runes) > limit {
-			return string(runes[:limit])
-		}
-		return line
-	}
-	return ""
-}
 
 // MarkLeadViewed records that the user viewed the lead in sessionID now.
 func (w *AppWorkspace) MarkLeadViewed(ctx context.Context, sessionID string) error {
