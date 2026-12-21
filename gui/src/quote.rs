@@ -133,6 +133,7 @@ pub fn insert(edit: &mut TextEdit, quote: &str) {
     } else {
         line_start
     };
+    let at = heading_above(&edit.text, at).unwrap_or(at);
     let before = &edit.text[..at];
     let lead = if before.is_empty() || before.ends_with("\n\n") {
         ""
@@ -156,6 +157,15 @@ pub fn insert(edit: &mut TextEdit, quote: &str) {
         edit.insert(&inserted);
         edit.set_caret(caret);
     });
+}
+
+/// Where the heading line (`About @handle (kind):` or `You wrote:`) starts when it's the last
+/// line with text before `at`, so a quote never lands between a heading and what it heads.
+fn heading_above(text: &str, at: usize) -> Option<usize> {
+    let before = text[..at].trim_end();
+    let start = before.rfind('\n').map_or(0, |at| at + 1);
+    let line = &before[start..];
+    (chat::is_sheet_heading(line) || line == CHIEF_WROTE).then_some(start)
 }
 
 /// Where the fenced code block holding the line at `line_start` opens, when it's in one (its
@@ -288,6 +298,18 @@ mod tests {
     }
 
     #[test]
+    fn a_quote_never_lands_between_a_heading_and_what_it_heads() {
+        let text = "About @tally-lint (report):\n\n> Fixed.\n\n";
+        let mut e = edit(text, "About @tally-lint (report):".len());
+        insert(&mut e, "About @ferry-sync (report):\n\n> Synced.");
+        assert_eq!(e.text, "About @ferry-sync (report):\n\n> Synced.\n\nAbout @tally-lint (report):\n\n> Fixed.\n\n");
+        let text = "You wrote:\n\n> Five.";
+        let mut e = edit(text, "You wrote:".len() + 1);
+        insert(&mut e, "> q");
+        assert_eq!(e.text, "> q\n\nYou wrote:\n\n> Five.");
+    }
+
+    #[test]
     fn a_caret_inside_a_fence_puts_the_quote_before_the_fence() {
         let text = "intro\n\n```rust\nlet a = 1;\n```\n";
         let mut e = edit(text, text.find("a =").unwrap());
@@ -340,6 +362,10 @@ mod tests {
         assert_eq!(heading(&s, Target::Permission("perm-chief".into())).as_deref(), Some("About @chief (permission):"));
         assert_eq!(s.attachment().map(|a| a.handle), None, "nothing selected");
         s.model.apply_event("chief", permission("perm-gone", "lead-gone"));
+        let mut under = permission("perm-under", "sub-gone");
+        under.data["root_session_id"] = serde_json::json!("chief-topics");
+        s.model.apply_event("chief", under);
+        assert_eq!(heading(&s, Target::Permission("perm-under".into())), None, "a specialist's prompt isn't the chief's own");
         assert_eq!(heading(&s, Target::Permission("perm-gone".into())), None, "a lead that has gone isn't named the chief");
         let ask = crate::api::Event {
             kind: "lead_question.changed".into(),
