@@ -757,15 +757,42 @@ mod tests {
         fn a_refused_sheet_quote_comes_back_with_its_heading() {
             let mut rt = quote_from_sheet(Target::Lead("lead-lint".into()), "Reviewer flagged");
             rt.update(|s: &mut State, _: &mut rune::Tx| s.composer.insert("Which nit?"));
-            let typed = rt.state.composer.text.clone();
+            let typed = rt.state.composer.text.trim().to_string();
+            refuse(&mut rt);
+            assert_eq!(rt.state.composer.text, typed);
+        }
+
+        #[test]
+        fn a_refused_c_quote_comes_back_as_its_text() {
+            let mut rt = runtime(Some(Target::Question(41)));
+            rt.update(|s: &mut State, _: &mut rune::Tx| {
+                s.discuss();
+                s.composer.insert("Five?");
+            });
+            refuse(&mut rt);
+            assert_eq!(
+                rt.state.composer.text,
+                "About @pipeline-retry (question): Cap retries at 5, or time-box the retry loop to 10 minutes?\n\nFive?"
+            );
+            assert_eq!(rt.state.attach, None);
+        }
+
+        /// Sends the composer and has the chief refuse the prompt `turn.submit` was given.
+        fn refuse(rt: &mut rune::Runtime<State>) {
             rt.update(|s: &mut State, tx: &mut rune::Tx| s.send_chief(tx));
-            tick(&mut rt);
+            tick(rt);
+            let prompt = rt
+                .state
+                .actions
+                .reads()
+                .iter()
+                .find(|c| c.method == "turn.submit")
+                .and_then(|c| c.params["prompt"].as_str().map(str::to_string))
+                .expect("a prompt");
             let local = rt.state.chat.as_ref().and_then(|chat| chat.lines.back()).map(|line| line.id.clone()).expect("pending");
-            let prompt = typed.trim().to_string();
             rt.update(move |s: &mut State, _: &mut rune::Tx| {
                 s.turned(&local, &prompt, Vec::new(), Err("busy".into()));
             });
-            assert_eq!(rt.state.composer.text, typed.trim());
         }
 
         #[test]
