@@ -220,13 +220,13 @@ pub fn row_kinds() -> Vec<crate::api::Event> {
     let ago = |minutes: i64| NOW - minutes * MIN;
     let leads = json!([
         {
-            "session_id": "lead-triage", "chief_session_id": "chief-topics", "handle": "triage-306",
-            "label": "Get the triage agent (#306) merged", "display_state": "done", "state_since": ago(40), "created_at": ago(180),
-            "result": "Keegan approved #306 and its checks are green, so it only needs your merge.\n\nThe lead can't merge its own PR.",
+            "session_id": "lead-ferry", "chief_session_id": "chief-topics", "handle": "ferry-sync",
+            "label": "Get the ferry sync job (#318) merged", "display_state": "done", "state_since": ago(40), "created_at": ago(180),
+            "result": "#318 is approved and its checks are green, so it only needs your merge.\n\nThe lead can't merge its own PR.",
             "changes": [{
-                "repo": "/Users/brodie/dev/disturbed", "worktree": "/Users/brodie/wt/triage-306", "branch": "triage-agent", "base": "main",
+                "repo": "/Users/brodie/dev/tally", "worktree": "/Users/brodie/wt/ferry-sync", "branch": "ferry-sync", "base": "main",
                 "ahead": 4, "unpushed": 0, "uncommitted": 0, "files": [],
-                "pr": {"number": 306, "url": "https://github.com/example/disturbed/pull/306", "state": "open", "checks": "success", "review_decision": "approved"}
+                "pr": {"number": 318, "url": "https://github.com/example/tally/pull/318", "state": "open", "checks": "success", "review_decision": "approved"}
             }]
         },
         {
@@ -240,9 +240,9 @@ pub fn row_kinds() -> Vec<crate::api::Event> {
             "result": "Merged the three duplicate notes into one file and dropped the stale links, so every topic points at it."
         },
         {
-            "session_id": "lead-decompose", "chief_session_id": "chief-topics", "handle": "decompose",
-            "label": "Land decompose for tomorrow's milestone", "display_state": "waiting", "state_since": ago(15), "created_at": ago(120),
-            "waiting_on": "job: #409 review"
+            "session_id": "lead-tidepool", "chief_session_id": "chief-topics", "handle": "tidepool-charts",
+            "label": "Land the tidepool charts for tomorrow's milestone", "display_state": "waiting", "state_since": ago(15), "created_at": ago(120),
+            "waiting_on": "job: #427 review"
         }
     ]);
     let serde_json::Value::Array(leads) = leads else { unreachable!("a JSON array") };

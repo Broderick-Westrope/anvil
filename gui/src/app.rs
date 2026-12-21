@@ -575,7 +575,7 @@ pub fn spec() -> AppSpec<State> {
             ("working", |s| scene(s, Some(Target::Lead("lead-gate".into())))),
             ("stopped", |s| scene(s, Some(Target::Lead("lead-prune".into())))),
             ("done", |s| scene(s, Some(Target::Lead("lead-lint".into())))),
-            ("kinds", |s| kinds(s, Some(Target::Lead("lead-triage".into())))),
+            ("kinds", |s| kinds(s, Some(Target::Lead("lead-ferry".into())))),
             ("done-multi", |s| {
                 scene(s, None);
                 s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::two_changes())));
@@ -929,7 +929,7 @@ mod tests {
             ("stopped", Target::Lead("lead-prune".into())),
             ("done-multi", Target::Lead("lead-sse".into())),
             ("done-mermaid", Target::Lead("lead-lint".into())),
-            ("kinds", Target::Lead("lead-triage".into())),
+            ("kinds", Target::Lead("lead-ferry".into())),
             ("question-long", Target::Question(57)),
             ("question-edit", Target::Question(41)),
             ("ask", Target::Question(61)),
@@ -1721,10 +1721,10 @@ mod tests {
             ("lead-lead-decay", "Failed: go test ./tides/decay/... failed to build"),
             ("lead-lead-lint", "PR #412 · review required · checks passing"),
             ("lead-lead-sse", "PR #231 merged"),
-            ("lead-lead-triage", "PR #306 approved · merge"),
+            ("lead-lead-ferry", "PR #318 approved · merge"),
             ("lead-lead-disk", "Disk picks for you"),
             ("lead-lead-bare", "Done"),
-            ("lead-lead-decompose", "Waiting on #409 review"),
+            ("lead-lead-tidepool", "Waiting on #427 review"),
             ("lead-lead-docs", "idle"),
         ] {
             let element = line(row);

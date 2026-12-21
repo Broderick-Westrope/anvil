@@ -1363,7 +1363,7 @@ mod tests {
             lead("broke", json!({"display_state": "error", "result": "\npush rejected\nmore"})),
             lead("silent", json!({"display_state": "error"})),
             lead("finished", json!({"display_state": "done", "result": "Needs your merge OK"})),
-            lead("watching", json!({"display_state": "waiting", "waiting_on": "job: #409 review"})),
+            lead("watching", json!({"display_state": "waiting", "waiting_on": "job: #427 review"})),
             lead("waits", json!({"display_state": "waiting"})),
             lead("quiet", json!({"display_state": "idle"})),
             lead("busy", json!({"display_state": "working", "current_activity": {"tool": "bash"}})),
@@ -1377,17 +1377,17 @@ mod tests {
                 "lead_question.changed",
                 "question:1",
                 json!({"question_id": 1, "lead_id": "asker", "chief_id": "c-topics", "state": "open",
-                    "body": "Close EN-14291 yourself? It duplicates EN-14290.", "updated_at": 1}),
+                    "body": "Close TLY-1432 yourself? It duplicates TLY-1431.", "updated_at": 1}),
             ),
         );
         let rows: BTreeMap<String, (String, String)> =
             queue(&model, &BTreeSet::new()).into_iter().flat_map(|g| g.items).map(|item| (item.handle, (item.text, item.label))).collect();
         let row = |handle: &str| rows[handle].clone();
-        assert_eq!(row("@asker"), ("Close EN-14291 yourself?".into(), "asker label".into()));
+        assert_eq!(row("@asker"), ("Close TLY-1432 yourself?".into(), "asker label".into()));
         assert_eq!(row("@broke"), ("Failed: push rejected".into(), "broke label".into()));
         assert_eq!(row("@silent").0, "Failed");
         assert_eq!(row("@finished"), ("Needs your merge OK".into(), "finished label".into()));
-        assert_eq!(row("@watching").0, "Waiting on #409 review");
+        assert_eq!(row("@watching").0, "Waiting on #427 review");
         assert_eq!(row("@waits").0, "");
         assert_eq!(row("@quiet").0, "idle");
         assert_eq!(row("@busy"), (String::new(), "busy label".into()));
@@ -1395,8 +1395,8 @@ mod tests {
 
     #[test]
     fn a_waiting_status_drops_the_job_or_jobs_prefix() {
-        assert_eq!(waiting_status("job: #409 review"), "Waiting on #409 review");
-        assert_eq!(waiting_status("jobs: #409 review; e2e run"), "Waiting on #409 review; e2e run");
+        assert_eq!(waiting_status("job: #427 review"), "Waiting on #427 review");
+        assert_eq!(waiting_status("jobs: #427 review; e2e run"), "Waiting on #427 review; e2e run");
         assert_eq!(waiting_status("  "), "");
     }
 
