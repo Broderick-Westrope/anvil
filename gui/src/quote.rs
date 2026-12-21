@@ -74,13 +74,20 @@ fn escape(line: &str) -> String {
 
 /// Puts `quote` in `edit` as a paragraph of its own, with the caret on the line after the blank
 /// line that follows it: after the caret's line when the caret ends a line with text on it (so a
-/// reply typed under one quote stays under it), else at the start of the caret's line.
+/// reply typed under one quote stays under it), else at the start of the caret's line; before a
+/// fenced code block the caret is in.
 pub fn insert(edit: &mut TextEdit, quote: &str) {
     let caret = edit.focus.min(edit.text.len());
     let line_start = edit.text[..caret].rfind('\n').map_or(0, |at| at + 1);
     let after = &edit.text[caret..];
     let ends_line = after.is_empty() || after.starts_with('\n');
-    let at = if ends_line && !edit.text[line_start..caret].trim().is_empty() { caret } else { line_start };
+    let at = if let Some(fence) = fence_around(&edit.text, line_start) {
+        fence
+    } else if ends_line && !edit.text[line_start..caret].trim().is_empty() {
+        caret
+    } else {
+        line_start
+    };
     let before = &edit.text[..at];
     let lead = if before.is_empty() || before.ends_with("\n\n") {
         ""
@@ -104,6 +111,33 @@ pub fn insert(edit: &mut TextEdit, quote: &str) {
         edit.insert(&inserted);
         edit.set_caret(caret);
     });
+}
+
+/// Where the fenced code block holding the line at `line_start` opens, when it's in one (its
+/// fences included). A fence closes only with its own character, at least as many.
+fn fence_around(text: &str, line_start: usize) -> Option<usize> {
+    let mut open: Option<(char, usize, usize)> = None;
+    let mut start = 0;
+    for line in text.split('\n') {
+        let fence = line.trim_start();
+        let run = |c: char| fence.chars().take_while(|&x| x == c).count();
+        let marker = ['`', '~'].into_iter().map(|c| (c, run(c))).find(|&(_, n)| n >= 3);
+        match (open, marker) {
+            (None, Some((c, n))) => open = Some((c, n, start)),
+            (Some((c, n, from)), Some((mc, mn))) if c == mc && mn >= n && fence[mn..].trim().is_empty() => {
+                if start == line_start {
+                    return Some(from);
+                }
+                open = None;
+            }
+            _ => {}
+        }
+        if start == line_start {
+            return open.map(|(_, _, from)| from);
+        }
+        start += line.len() + 1;
+    }
+    None
 }
 
 #[cfg(test)]
@@ -206,6 +240,28 @@ mod tests {
         let mut e = edit("one\n\ntwo", 3);
         insert(&mut e, "> q");
         assert_eq!((e.text.as_str(), e.focus), ("one\n\n> q\n\ntwo", 10));
+    }
+
+    #[test]
+    fn a_caret_inside_a_fence_puts_the_quote_before_the_fence() {
+        let text = "intro\n\n```rust\nlet a = 1;\n```\n";
+        let mut e = edit(text, text.find("a =").unwrap());
+        insert(&mut e, "> q");
+        assert_eq!((e.text.as_str(), e.focus), ("intro\n\n> q\n\n```rust\nlet a = 1;\n```\n", 12));
+
+        let mut e = edit(text, text.find("rust").unwrap() + 4);
+        insert(&mut e, "> q");
+        assert_eq!(e.text, "intro\n\n> q\n\n```rust\nlet a = 1;\n```\n", "the caret ending the opening line");
+
+        let text = "~~~~\none\n```\ntwo";
+        let mut e = edit(text, text.len());
+        insert(&mut e, "> q");
+        assert_eq!(e.text, "> q\n\n~~~~\none\n```\ntwo", "an unclosed fence, closed only by its own marker");
+
+        let text = "```\ncode\n```\nafter";
+        let mut e = edit(text, text.len());
+        insert(&mut e, "> q");
+        assert_eq!(e.text, "```\ncode\n```\nafter\n\n> q\n\n", "past the fence it doesn't count");
     }
 
     mod headless {
