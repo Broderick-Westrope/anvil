@@ -1,6 +1,6 @@
 //! Highlight-to-quote: text selected in one of the chief's replies or on a sheet offers a Quote
 //! button over it, which puts the selection in the composer as a `>` blockquote. A sheet's quote
-//! is headed `About @handle (kind):`, so the chief knows whose words they are.
+//! is headed `About @handle (kind):`, so the chief knows what it's about.
 
 use rune::{SelectionChange, TextEdit, Tx};
 
@@ -292,6 +292,19 @@ mod tests {
         let mut e = edit(text, text.len());
         insert(&mut e, "> q");
         assert_eq!(e.text, "```\ncode\n```\nafter\n\n> q\n\n", "past the fence it doesn't count");
+    }
+
+    #[test]
+    fn a_question_sheet_still_names_its_lead_once_the_answer_is_sent() {
+        let mut s = crate::app::State::fixture();
+        let target = crate::model::Target::Question(41);
+        assert_eq!(s.quote_heading(&target).as_deref(), Some("About @pipeline-retry (question q41):"));
+        let q = serde_json::json!({"question_id": 41, "lead_id": "lead-retry", "chief_id": "chief-topics", "state": "proposed",
+            "handle": "pipeline-retry", "body": "Cap retries at 5?", "updated_at": crate::fixture::NOW, "answer_sent_at": crate::fixture::NOW});
+        let event = crate::api::Event { kind: "lead_question.changed".into(), key: "question:41".into(), data: q, ..Default::default() };
+        s.model.apply_event("chief", event);
+        assert_ne!(s.model.question(41).map(|q| q.answer_sent_at), Some(0), "the answer was sent");
+        assert_eq!(s.quote_heading(&target).as_deref(), Some("About @pipeline-retry (question q41):"));
     }
 
     mod headless {
