@@ -121,6 +121,10 @@ type LeadQuestion struct {
 	Interactive                bool
 }
 
+func (q LeadQuestion) IsChiefAsk() bool {
+	return q.LeadSessionID != "" && q.LeadSessionID == q.ChiefSessionID
+}
+
 // fromQuestionRow is a question as its queries return it; the list
 // queries' rows convert to GetQuestionRow, having the same fields.
 func fromQuestionRow(row db.GetQuestionRow) LeadQuestion {
@@ -152,6 +156,51 @@ func (s *service) CreateQuestion(ctx context.Context, leadSessionID, body string
 		return LeadQuestion{}, fmt.Errorf("create question from %s: %w", leadSessionID, err)
 	}
 	return s.GetQuestion(ctx, id)
+}
+
+func (s *service) CreateChiefAsk(ctx context.Context, chiefID, body, proposal string, now time.Time) (LeadQuestion, error) {
+	res, err := s.q.CreateChiefAsk(ctx, db.CreateChiefAskParams{Body: body, Proposal: proposal, CreatedAt: now.UnixMilli(), ChiefSessionID: chiefID})
+	if err != nil {
+		return LeadQuestion{}, fmt.Errorf("create an ask from %s: %w", chiefID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return LeadQuestion{}, fmt.Errorf("create an ask from %s: %w", chiefID, err)
+	}
+	if n == 0 {
+		return LeadQuestion{}, fmt.Errorf("create an ask from %s: %w", chiefID, sql.ErrNoRows)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return LeadQuestion{}, fmt.Errorf("create an ask from %s: %w", chiefID, err)
+	}
+	return s.GetQuestion(ctx, id)
+}
+
+func (s *service) ResolveChiefAsk(ctx context.Context, id int64, dismiss bool, text string, now time.Time) (bool, error) {
+	params := db.ResolveChiefAskParams{State: string(QuestionAnswered), Answer: text, ResolvedAt: millis(now), ID: id}
+	if dismiss {
+		params.State, params.Dismissal = string(QuestionDismissed), 1
+	}
+	n, err := s.q.ResolveChiefAsk(ctx, params)
+	if err != nil {
+		return false, fmt.Errorf("resolve ask q%d: %w", id, err)
+	}
+	return n == 1, nil
+}
+
+func (s *service) ListChiefAsks(ctx context.Context, chiefID string) ([]LeadQuestion, error) {
+	open, err := s.ListOpenQuestions(ctx, chiefID)
+	if err != nil {
+		return nil, err
+	}
+	var asks []LeadQuestion
+	for _, q := range open {
+		if q.IsChiefAsk() {
+			asks = append(asks, q)
+		}
+	}
+	return asks, nil
 }
 
 func (s *service) LastQuestionID(ctx context.Context, leadSessionID string) (int64, error) {

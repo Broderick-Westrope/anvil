@@ -51,6 +51,13 @@ A queued prompt a restart's drain took out of its session's queue and wrote to t
 - **Code:** `restart.Prompt`, `restart.Store` (`internal/restart`); carried by `Coordinator.Drain` (`internal/agent/admission_drain.go`), restored by `ResumeAfterRestart` and `ResumeStranded`
 - **Not:** parked prompt, which the user holds back on purpose; carried notice, which is a background result copied to a branch.
 
+## Chief Ask
+
+Something the chief needs from the user, a decision or an action only he can take, filed with `question_ask` as a row in his queue. It is a lead question whose lead session is the chief's own, so it shares the q-id sequence and the dock, and it is notified when created, so it never comes back to the chief as a notice, is never recovered and never holds a wake. It is never edited: the chief dismisses one and files another. His answer from the queue reaches the chief as a turn starting `About @chief (answer to ask qN)`, and the ask closes when that turn starts; an answer he gives in chat is recorded by the chief with `question_answer`. Open asks keep the chief host up, so his queue keeps showing them; they never get a chief verdict. A replaced chief's open asks stay open in the table but drop out of every listing, which goes by chief.
+
+- **Code:** `session.LeadQuestion.IsChiefAsk`, `CreateChiefAsk`, `ResolveChiefAsk`, `ListChiefAsks`, `coordinator.questionAskTool`, `AnswerChiefAsk`, `DismissChiefAsk` (`internal/agent/lead_questions.go`), `question.dismiss`, the snapshot's `asks`
+- **Not:** a note. News with no action stays in the chief's chat.
+
 ## Chief Host
 
 The host that runs the chief session and its leads, whatever directory or executable started it. Its key is `chief` and its host lock is the chief lease, so it excludes an older standalone `anvil --chief`. Every `anvil --chief`, and any `--session` naming the chief's or a lead's session, attaches to it.

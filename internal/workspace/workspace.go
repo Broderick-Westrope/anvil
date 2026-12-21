@@ -237,6 +237,9 @@ type Workspace interface {
 	// ChiefLeads returns the chief's unclosed leads with their state and
 	// open and proposed questions.
 	ChiefLeads(ctx context.Context, chiefSessionID string) ([]ChiefLead, error)
+	// ChiefAsks returns the chief's open and proposed asks, its own
+	// questions to the user, oldest first.
+	ChiefAsks(ctx context.Context, chiefSessionID string) ([]session.LeadQuestion, error)
 	// MarkLeadViewed records that the user viewed the lead in sessionID
 	// now. Only the chief window calls it.
 	MarkLeadViewed(ctx context.Context, sessionID string) error

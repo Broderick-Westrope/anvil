@@ -26,6 +26,7 @@ type Querier interface {
 	CountUnresolvedPermissionDecisionsSince(ctx context.Context, createdAt int64) (int64, error)
 	CreateBackgroundJob(ctx context.Context, arg CreateBackgroundJobParams) (int64, error)
 	CreateBackgroundJobEvent(ctx context.Context, arg CreateBackgroundJobEventParams) error
+	CreateChiefAsk(ctx context.Context, arg CreateChiefAskParams) (sql.Result, error)
 	CreateLead(ctx context.Context, arg CreateLeadParams) error
 	CreateMessage(ctx context.Context, arg CreateMessageParams) (Message, error)
 	CreateQuestion(ctx context.Context, arg CreateQuestionParams) (sql.Result, error)
@@ -131,6 +132,7 @@ type Querier interface {
 	RefundResumeMarkerAttempt(ctx context.Context, id int64) error
 	ReleaseBackgroundJobEvent(ctx context.Context, id string) error
 	RenameSession(ctx context.Context, arg RenameSessionParams) error
+	ResolveChiefAsk(ctx context.Context, arg ResolveChiefAskParams) (int64, error)
 	// A returned answer or dismissal didn't settle the question, so its
 	// verdict goes with it; a proposal stays the chief's first action.
 	ReturnAnswer(ctx context.Context, arg ReturnAnswerParams) (int64, error)

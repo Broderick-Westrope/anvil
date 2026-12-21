@@ -89,6 +89,7 @@ func TestLeadCallsAtAnEndpointWithoutTheChief(t *testing.T) {
 		"lead.close":       {"session_id": "lead"},
 		"lead.message":     {"session_id": "lead", "text": "x"},
 		"question.answer":  {"id": 1, "text": "x"},
+		"question.dismiss": {"id": 1},
 		"lead.mark_viewed": {"session_id": "lead"},
 	}
 	for method, params := range calls {
@@ -120,7 +121,7 @@ func TestLeadMessageForwardsAStoppedLeadsTextToTheChief(t *testing.T) {
 
 func TestLeadsAreRefusedToAgents(t *testing.T) {
 	h := start(t, true)
-	for _, method := range []string{"lead.close", "lead.message", "lead.mark_viewed", "question.answer"} {
+	for _, method := range []string{"lead.close", "lead.message", "lead.mark_viewed", "question.answer", "question.dismiss"} {
 		t.Run(method, func(t *testing.T) {
 			_, err := h.client("agent").Call(t.Context(), method, map[string]any{}, nil)
 

@@ -214,6 +214,17 @@ func TestChiefLeadsReportAFailedCall(t *testing.T) {
 	require.ErrorContains(t, err, "not the chief")
 }
 
+func TestChiefAsksReportAFailedCall(t *testing.T) {
+	t.Parallel()
+	f := newFakeServer(t)
+	f.fail("question.list", "not the chief")
+
+	asks, err := attach(t, f).ChiefAsks(t.Context(), "chief")
+
+	require.ErrorContains(t, err, "not the chief")
+	require.Nil(t, asks)
+}
+
 func TestAnswerLeadQuestionReturnsWhenTheAnswerWasSent(t *testing.T) {
 	t.Parallel()
 	f := newFakeServer(t)

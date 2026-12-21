@@ -35,6 +35,18 @@ fn sent_for(target: &Target) -> f64 {
     if matches!(target, Target::Lead(_)) { LEAD_SENT_FOR } else { SENT_FOR }
 }
 
+pub fn queued_answers(prompts: &[String]) -> BTreeSet<Target> {
+    let ask = format!("@{} (answer to ask q", crate::model::CHIEF_HANDLE);
+    prompts
+        .iter()
+        .filter_map(|prompt| {
+            let quote = chat::split_quote(prompt).0?;
+            let (id, _) = quote.strip_prefix(&ask)?.split_once(')')?;
+            id.parse().ok().map(Target::Question)
+        })
+        .collect()
+}
+
 /// The client ID every request from this process carries.
 pub fn client_id() -> String {
     format!("anvil-gui-{}", std::process::id())
@@ -188,6 +200,7 @@ pub struct Hold {
     pub kind: SendKind,
     pub expect: &'static [&'static str],
     pub state: Option<String>,
+    pub ask: bool,
 }
 
 /// A send that hasn't been answered yet.
@@ -203,6 +216,7 @@ pub struct Action {
     expect: &'static [&'static str],
     state: Option<String>,
     parts: Vec<(String, Ink)>,
+    ask: bool,
 }
 
 /// A read that needs no hold, and what its reply becomes.
@@ -445,9 +459,9 @@ impl Actions {
     pub fn hold(&mut self, send: Hold, clock: f64) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
-        let Hold { target, handle, call, parts, dock, hides, kind, expect, state } = send;
+        let Hold { target, handle, call, parts, dock, hides, kind, expect, state, ask } = send;
         let phase = Phase::Held { due: clock + HOLD };
-        self.pending.push(Action { id, target, handle, call, phase, dock, hides, kind, expect, state, parts });
+        self.pending.push(Action { id, target, handle, call, phase, dock, hides, kind, expect, state, parts, ask });
         id
     }
 
@@ -510,7 +524,13 @@ impl Actions {
                 dropped.push((id, format!("{} changed; nothing was sent", action.handle)));
                 continue;
             }
-            let socket = model.still_open(&action.target).then(|| model.socket_for(&action.target)).flatten();
+            let answers_an_ask = action.ask && action.call.method == "question.answer";
+            let open = model.still_open(&action.target) || answers_an_ask;
+            let held_host = || {
+                let socket = &action.call.socket;
+                (answers_an_ask && model.hosts.values().any(|h| &h.endpoint.socket == socket)).then(|| socket.clone())
+            };
+            let socket = open.then(|| model.socket_for(&action.target).or_else(held_host)).flatten();
             let Some(socket) = socket else {
                 let host_left = !model.hosts.values().any(|h| h.endpoint.socket == action.call.socket);
                 let why = match (&action.target, host_left) {
@@ -614,8 +634,23 @@ mod tests {
             kind: SendKind::Answer,
             expect: &[],
             state: None,
+            ask: false,
         };
         actions.hold(hold, clock)
+    }
+
+    #[test]
+    fn an_ask_stays_hidden_while_its_answer_waits_in_the_chiefs_queue() {
+        let prompts = [
+            "About @chief (answer to ask q61): Point ferry at v0.1.1?\n\nYes.".to_string(),
+            "About @chief (ask q63): Quoted to discuss it\n\nWhat's the risk?".to_string(),
+            "About @pipeline-retry (question): Cap retries at 5?\n\nCap it.".to_string(),
+            "About @chief (answer to ask qx): not an id\n\nNo.".to_string(),
+            "Then the decay job".to_string(),
+            "About @chief (answer to ask q62): Start a lead on TLY-88?\n\nNot yet.".to_string(),
+        ];
+        assert_eq!(queued_answers(&prompts), BTreeSet::from([Target::Question(61), Target::Question(62)]));
+        assert!(queued_answers(&[]).is_empty());
     }
 
     #[test]

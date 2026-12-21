@@ -154,6 +154,7 @@ pub fn mode_word(query: &str) -> Option<&'static str> {
 fn state_word(kind: Kind) -> &'static str {
     match kind {
         Kind::Question => "question",
+        Kind::Ask => "ask",
         Kind::Permission => "permission",
         Kind::Failed => "failed",
         Kind::Review => "done",

@@ -3,7 +3,7 @@
 //! itself once the message leaves the window. A look freezes a copy of it that the "New since"
 //! divider sits under until the next look. Reading follows `home::Seen`'s presence rule.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 use std::sync::mpsc::{self, Sender};
 
@@ -15,6 +15,8 @@ use crate::home::Seen;
 
 const APP_ID: &str = "io.github.broderick-westrope.anvil";
 const READ_KEY: &str = "chief_read";
+const ASKS_SEEN_KEY: &str = "asks_seen";
+const ASKS_MET_KEY: &str = "asks_met";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Mark {
@@ -97,25 +99,60 @@ pub fn saved() -> Option<Mark> {
     serde_json::from_str(&raw).ok()
 }
 
+pub fn saved_asks_seen() -> BTreeSet<i64> {
+    saved_ids(ASKS_SEEN_KEY)
+}
+
+pub fn saved_asks_met() -> BTreeSet<i64> {
+    saved_ids(ASKS_MET_KEY)
+}
+
+fn saved_ids(key: &str) -> BTreeSet<i64> {
+    let raw: Option<String> = rune::prefs::Prefs::open(APP_ID).get(key);
+    raw.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default()
+}
+
 fn save(mark: &Mark) {
-    static WRITER: OnceLock<Option<Sender<String>>> = OnceLock::new();
+    if let Ok(raw) = serde_json::to_string(mark) {
+        write_pref(READ_KEY, raw);
+    }
+}
+
+pub fn save_asks_seen(ids: &BTreeSet<i64>) {
+    save_ids(ASKS_SEEN_KEY, ids);
+}
+
+pub fn save_asks_met(ids: &BTreeSet<i64>) {
+    save_ids(ASKS_MET_KEY, ids);
+}
+
+fn save_ids(key: &'static str, ids: &BTreeSet<i64>) {
+    if let Ok(raw) = serde_json::to_string(ids) {
+        write_pref(key, raw);
+    }
+}
+
+fn write_pref(key: &'static str, raw: String) {
+    static WRITER: OnceLock<Option<Sender<(&'static str, String)>>> = OnceLock::new();
     let writer = WRITER.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<String>();
+        let (tx, rx) = mpsc::channel::<(&'static str, String)>();
         std::thread::Builder::new()
             .name("anvil-gui-prefs".into())
             .spawn(move || {
-                while let Ok(mut raw) = rx.recv() {
-                    while let Ok(newer) = rx.try_recv() {
-                        raw = newer;
+                while let Ok(first) = rx.recv() {
+                    let mut due = BTreeMap::from([first]);
+                    due.extend(rx.try_iter());
+                    let mut prefs = rune::prefs::Prefs::open(APP_ID);
+                    for (key, raw) in due {
+                        let _ = prefs.set(key, &raw);
                     }
-                    let _ = rune::prefs::Prefs::open(APP_ID).set(READ_KEY, &raw);
                 }
             })
             .ok()
             .map(|_| tx)
     });
-    if let (Some(writer), Ok(raw)) = (writer, serde_json::to_string(mark)) {
-        let _ = writer.send(raw);
+    if let Some(writer) = writer {
+        let _ = writer.send((key, raw));
     }
 }
 

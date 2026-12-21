@@ -116,8 +116,8 @@ type features struct {
 	footerLines int
 	// calls is the task call tracker, which UI asks directly.
 	calls *subagentCalls
-	// leads is the chief window's leads, which the host reads for the
-	// composer.
+	// leads is the chief window's leads and asks, which the host reads for
+	// the composer and the pills.
 	leads   *leadsFeature
 	cancels []cancelFeature
 	guards  []navigationGuard

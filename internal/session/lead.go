@@ -108,6 +108,18 @@ type Leads interface {
 	// leadSessionID to its chief. It fails with ErrNotALead when that
 	// session isn't a lead.
 	CreateQuestion(ctx context.Context, leadSessionID, body string, now time.Time) (LeadQuestion, error)
+	// CreateChiefAsk stores the chief's own question to the user, open, or
+	// proposed when proposal isn't empty, and notified from the start, so
+	// it never comes back to the chief as a question notice. It fails with
+	// sql.ErrNoRows when there's no session chiefID.
+	CreateChiefAsk(ctx context.Context, chiefID, body, proposal string, now time.Time) (LeadQuestion, error)
+	// ResolveChiefAsk marks the chief ask id answered with text, or
+	// dismissed with text as the reason, while it's open or proposed. It
+	// reports whether it changed it: false for a resolved ask or a lead's
+	// question.
+	ResolveChiefAsk(ctx context.Context, id int64, dismiss bool, text string, now time.Time) (bool, error)
+	// ListChiefAsks returns chiefID's open and proposed asks, oldest first.
+	ListChiefAsks(ctx context.Context, chiefID string) ([]LeadQuestion, error)
 	// LastQuestionID returns the ID of the newest question the lead in
 	// leadSessionID asked, or 0 when it has asked none.
 	LastQuestionID(ctx context.Context, leadSessionID string) (int64, error)

@@ -4071,7 +4071,7 @@ func (m *UI) ShortHelp() []key.Binding {
 				k.Chat.PageDown,
 				k.Chat.Copy,
 			)
-			if m.pillsExpanded && hasIncompleteTodos(m.session.Todos) && m.hasQueuePill() {
+			if m.pillsExpanded && len(m.pillSections()) > 1 {
 				binds = append(binds, k.Chat.PillLeft)
 			}
 		}
@@ -4247,7 +4247,7 @@ func (m *UI) FullHelp() [][]key.Binding {
 					k.Chat.ClearHighlight,
 				}, m.selectedItemBindings()...),
 			)
-			if m.pillsExpanded && hasIncompleteTodos(m.session.Todos) && m.hasQueuePill() {
+			if m.pillsExpanded && len(m.pillSections()) > 1 {
 				binds = append(binds, []key.Binding{k.Chat.PillLeft})
 			}
 		}

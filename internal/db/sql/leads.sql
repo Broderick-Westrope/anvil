@@ -207,3 +207,15 @@ UPDATE lead_questions SET wake_held_at = COALESCE(wake_held_at, sqlc.arg(wake_he
     wake_held_reason = sqlc.arg(wake_held_reason),
     updated_at = MAX(updated_at + 1, sqlc.arg(wake_held_at))
 WHERE id = sqlc.arg(id) AND (wake_held_at IS NULL OR wake_held_reason != sqlc.arg(wake_held_reason));
+
+-- name: CreateChiefAsk :execresult
+INSERT INTO lead_questions (lead_session_id, chief_session_id, body, state, proposal, created_at, updated_at, notified_at)
+SELECT sessions.id, sessions.id, sqlc.arg(body),
+    CASE WHEN sqlc.arg(proposal) = '' THEN 'open' ELSE 'proposed' END, sqlc.arg(proposal),
+    sqlc.arg(created_at), sqlc.arg(created_at), sqlc.arg(created_at)
+FROM sessions WHERE sessions.id = sqlc.arg(chief_session_id);
+
+-- name: ResolveChiefAsk :execrows
+UPDATE lead_questions SET state = sqlc.arg(state), answer = sqlc.arg(answer), dismissal = sqlc.arg(dismissal),
+    resolved_at = sqlc.arg(resolved_at), updated_at = MAX(updated_at + 1, sqlc.arg(resolved_at))
+WHERE id = sqlc.arg(id) AND lead_session_id = chief_session_id AND state IN ('open', 'proposed');

@@ -62,6 +62,7 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 				} else {
 					snap.Leads = leads
 				}
+				snap.Asks = s.chiefAsks(chief)
 			}
 			out[scope] = snap
 		case scope == api.ScopeProject:
@@ -103,6 +104,19 @@ func (s *Server) snapshot(scopes scopeSet) map[string]api.ScopeSnapshot {
 		}
 	}
 	s.derived.noteShown(out)
+	return out
+}
+
+func (s *Server) chiefAsks(chief string) []api.Question {
+	asks, err := s.app.Sessions.ListChiefAsks(s.ctx, chief)
+	if err != nil {
+		slog.Warn("Failed to read the chief's asks for a snapshot", "error", err)
+		return nil
+	}
+	var out []api.Question
+	for _, q := range asks {
+		out = append(out, apiconv.Question(q))
+	}
 	return out
 }
 

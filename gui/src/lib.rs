@@ -6,6 +6,7 @@
 pub mod actions;
 pub mod api;
 pub mod app;
+pub mod asks;
 pub mod attachments;
 pub mod chat;
 pub mod chief;

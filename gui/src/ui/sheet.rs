@@ -135,6 +135,9 @@ fn lead_label(s: &State, session_id: &str) -> Option<String> {
 }
 
 fn question_view(s: &State, q: &Question, p: &Palette) -> El {
+    if q.is_ask() {
+        return ask_view(s, q, p);
+    }
     let (head, rest) = model::question_title(&q.body);
     let mut out = col().key("focus-question").w_full().child(kind_line(&theme::HELP, "Question", 0.0, p)).child(title(head, p));
     if let Some(label) = lead_label(s, &q.lead_id) {
@@ -144,6 +147,28 @@ fn question_view(s: &State, q: &Question, p: &Palette) -> El {
         out = out.child(message(s, &rest, p).mt(28.0));
     }
     out.child(dock::proposal_card(s, q, q.answer_sent_at == 0, p))
+}
+
+fn ask_view(s: &State, q: &Question, p: &Palette) -> El {
+    let (head, rest) = model::question_title(&q.body);
+    let meta = format!(" · q{}", q.question_id);
+    let kind = row()
+        .key("focus-kind")
+        .w_full()
+        .items_center()
+        .gap(6.0)
+        .pb(20.0)
+        .child(icon(&theme::CHAT, 16.0).color(p.ink2))
+        .child(text("Chief asks").font(sans(13.0, 600.0)).color(p.ink2))
+        .child(rich(meta.clone(), vec![Span::new(0, " ·".len()).color(p.ink4)]).font(sans(13.0, 500.0)).color(p.ink3));
+    let mut out = col().key("focus-ask").w_full().child(kind).child(title(head, p));
+    if !rest.is_empty() {
+        out = out.child(message(s, &rest, p).mt(20.0));
+    }
+    if !q.proposal.is_empty() {
+        out = out.child(dock::proposal_card(s, q, true, p));
+    }
+    out
 }
 
 /// The lead's message, rendered as the Markdown it wrote.

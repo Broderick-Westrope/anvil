@@ -33,6 +33,16 @@ type leadsFake struct {
 	errs []error
 	// running are the subagent sessions running.
 	running map[string]bool
+	asks    []session.LeadQuestion
+	// asksErr fails every asks load.
+	asksErr error
+}
+
+func (w *leadsFake) ChiefAsks(context.Context, string) ([]session.LeadQuestion, error) {
+	if w.asksErr != nil {
+		return nil, w.asksErr
+	}
+	return w.asks, nil
 }
 
 func (w *leadsFake) AgentSubagentRunning(id string) bool { return w.running[id] }
@@ -709,4 +719,74 @@ func TestLeadRows(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func chiefAsk(id int64, body string) session.LeadQuestion {
+	return session.LeadQuestion{ID: id, LeadSessionID: "chief", ChiefSessionID: "chief", Body: body, State: session.QuestionOpen}
+}
+
+func TestAChiefWindowReloadsItsAsksWhenAQuestionChanges(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.asks = []session.LeadQuestion{chiefAsk(41, "Point ferry at v0.1.1?")}
+	x.run(t, x.f.Observe(loadSessionMsg{}))
+	require.Equal(t, x.ws.asks, x.f.asks)
+
+	x.ws.asks = append(x.ws.asks, chiefAsk(42, "Tag v0.1.1?"))
+	relayouts := x.host.relayouts
+	x.run(t, x.f.Observe(pubsub.Event[agent.LeadQuestionChanged]{Payload: agent.LeadQuestionChanged{QuestionID: 42, LeadID: "chief", ChiefID: "chief"}}))
+
+	require.Equal(t, []int64{41, 42}, []int64{x.f.asks[0].ID, x.f.asks[1].ID})
+	require.Greater(t, x.host.relayouts, relayouts, "the pills make room for the new ask")
+}
+
+func TestAChiefWindowRelaysOutOnlyWhenItsAsksChange(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		next     []session.LeadQuestion
+		asksErr  error
+		want     []session.LeadQuestion
+		relayout bool
+	}{
+		"the same asks": {
+			next: []session.LeadQuestion{chiefAsk(41, "Point ferry at v0.1.1?")},
+			want: []session.LeadQuestion{chiefAsk(41, "Point ferry at v0.1.1?")},
+		},
+		"another ask with the same body": {
+			next:     []session.LeadQuestion{chiefAsk(42, "Point ferry at v0.1.1?")},
+			want:     []session.LeadQuestion{chiefAsk(42, "Point ferry at v0.1.1?")},
+			relayout: true,
+		},
+		"asks that fail to load": {
+			asksErr: errors.New("TLY-88 is down"),
+			want:    []session.LeadQuestion{chiefAsk(41, "Point ferry at v0.1.1?")},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			x := newLeadsFixture(t)
+			x.ws.asks = []session.LeadQuestion{chiefAsk(41, "Point ferry at v0.1.1?")}
+			x.run(t, x.f.Observe(loadSessionMsg{}))
+			relayouts := x.host.relayouts
+
+			x.ws.asks = tc.next
+			x.ws.asksErr = tc.asksErr
+			x.run(t, x.f.Observe(questionEvent()))
+
+			require.Equal(t, tc.want, x.f.asks)
+			require.Equal(t, tc.relayout, x.host.relayouts > relayouts)
+		})
+	}
+}
+
+func TestAWindowWithoutTheChiefLoadsNoAsks(t *testing.T) {
+	t.Parallel()
+	x := newLeadsFixture(t)
+	x.ws.chief = ""
+	x.ws.asks = []session.LeadQuestion{chiefAsk(41, "Point ferry at v0.1.1?")}
+
+	x.run(t, x.f.Observe(questionEvent()))
+
+	require.Empty(t, x.f.asks)
 }

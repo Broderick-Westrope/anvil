@@ -38,6 +38,7 @@ var leadsKey = DefaultKeyMap().Leads
 type leadsWorkspace interface {
 	ChiefSessionID() string
 	ChiefLeads(ctx context.Context, chiefSessionID string) ([]workspace.ChiefLead, error)
+	ChiefAsks(ctx context.Context, chiefSessionID string) ([]session.LeadQuestion, error)
 	MarkLeadViewed(ctx context.Context, sessionID string) error
 	AgentIsSessionBusy(sessionID string) bool
 	AgentSubagentRunning(childSessionID string) bool
@@ -65,6 +66,7 @@ type leadsFeature struct {
 	// own turn ran then.
 	leads     []workspace.ChiefLead
 	chiefBusy bool
+	asks      []session.LeadQuestion
 	// views are leads as shown, in panel order.
 	views []leadView
 	// primed is set by the first load, so only later changes toast; prev
@@ -101,10 +103,13 @@ func tickAfter(d time.Duration, msg tea.Msg) tea.Cmd {
 type (
 	// leadsRefreshMsg starts a scheduled load.
 	leadsRefreshMsg struct{}
-	// leadsLoadedMsg carries the chief's leads, or the error loading them.
+	// leadsLoadedMsg carries the chief's leads and asks, or the error loading
+	// them.
 	leadsLoadedMsg struct {
 		chief     string
 		leads     []workspace.ChiefLead
+		asks      []session.LeadQuestion
+		keepAsks  bool
 		chiefBusy bool
 		err       error
 	}
@@ -150,7 +155,7 @@ func (f *leadsFeature) Observe(msg tea.Msg) tea.Cmd {
 	}
 	switch msg := msg.(type) {
 	case loadSessionMsg:
-		f.leads, f.views, f.primed = nil, nil, false
+		f.leads, f.views, f.asks, f.primed = nil, nil, nil, false
 		clear(f.prev)
 		return f.refreshNow()
 	case pubsub.Event[agent.SubagentCallChanged]:
@@ -254,8 +259,18 @@ func (f *leadsFeature) load() tea.Cmd {
 	f.scheduled, f.loading, f.dirty = false, true, false
 	f.lastLoad = f.now()
 	return func() tea.Msg {
-		leads, err := f.ws.ChiefLeads(context.Background(), chief)
-		return leadsLoadedMsg{chief: chief, leads: leads, chiefBusy: f.ws.AgentIsSessionBusy(chief), err: err}
+		ctx := context.Background()
+		leads, err := f.ws.ChiefLeads(ctx, chief)
+		if err != nil {
+			return leadsLoadedMsg{chief: chief, err: err}
+		}
+		msg := leadsLoadedMsg{chief: chief, leads: leads, chiefBusy: f.ws.AgentIsSessionBusy(chief)}
+		msg.asks, err = f.ws.ChiefAsks(ctx, chief)
+		if err != nil {
+			slog.Warn("Failed to load the chief's asks; keeping the last ones", "error", err)
+			msg.keepAsks = true
+		}
+		return msg
 	}
 }
 
@@ -315,6 +330,10 @@ func (f *leadsFeature) loaded(msg leadsLoadedMsg) tea.Cmd {
 	f.leads, f.chiefBusy = msg.leads, msg.chiefBusy
 	toast := f.rederive()
 	f.refreshPanel()
+	if !msg.keepAsks && !slices.EqualFunc(f.asks, msg.asks, func(a, b session.LeadQuestion) bool { return a.ID == b.ID }) {
+		f.asks = msg.asks
+		f.host.Relayout()
+	}
 	changed := func() tea.Msg { return leadsChangedMsg{} }
 	return tea.Batch(next, toast, changed, f.startTick(), f.startResync())
 }

@@ -32,6 +32,10 @@ func (w chiefUIWorkspace) ChiefLeads(ctx context.Context, id string) ([]workspac
 	return w.leads.ChiefLeads(ctx, id)
 }
 
+func (w chiefUIWorkspace) ChiefAsks(ctx context.Context, id string) ([]session.LeadQuestion, error) {
+	return w.leads.ChiefAsks(ctx, id)
+}
+
 func (w chiefUIWorkspace) MarkLeadViewed(ctx context.Context, id string) error {
 	return w.leads.MarkLeadViewed(ctx, id)
 }

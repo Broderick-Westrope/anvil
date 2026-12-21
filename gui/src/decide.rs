@@ -1,10 +1,12 @@
 //! What the decision dock's buttons and keys do: each answer becomes a held send (see
 //! `actions`), the row leaves the queue and the cursor lands on the next thing that needs Brodie.
 
+use std::collections::BTreeSet;
+
 use rune::{Key, KeyEvent, TextEdit, Tx};
 use serde_json::{Value, json};
 
-use crate::actions::{Call, Hold, Ink, SendKind};
+use crate::actions::{self, Call, Hold, Ink, SendKind};
 use crate::app::{Mode, State};
 use crate::model::{self, Target};
 
@@ -46,9 +48,18 @@ impl State {
         if proposal.is_empty() { Mode::Own } else { self.dock.mode }
     }
 
+    pub fn hidden(&self) -> BTreeSet<Target> {
+        let mut hidden = self.actions.hidden();
+        if let Some(chat) = &self.chat {
+            hidden.extend(actions::queued_answers(&chat.waiting()));
+        }
+        hidden
+    }
+
     /// The queue as it shows now: sends held or in flight are left out.
     pub fn groups(&self) -> Vec<model::Group> {
-        let mut groups = model::queue(&self.model, &self.actions.hidden());
+        let mut groups = model::queue(&self.model, &self.hidden());
+        self.mark_unseen_asks(&mut groups);
         groups.extend(self.handled_group());
         groups
     }
@@ -181,9 +192,12 @@ impl State {
             return;
         }
         let target = Target::Question(id);
-        let who = self.handle_of(&target);
+        let (who, reader) = match self.ask(&target) {
+            Some(_) => ("the chief".to_string(), "the chief"),
+            None => (self.handle_of(&target), "the lead"),
+        };
         let mut parts =
-            vec![("Sent to ".into(), Ink::Plain), (who, Ink::Strong), (" · held 5s before the lead reads it".into(), Ink::Quiet)];
+            vec![("Sent to ".into(), Ink::Plain), (who, Ink::Strong), (format!(" · held 5s before {reader} reads it"), Ink::Quiet)];
         match mode {
             Mode::Edit if text != proposal.trim() => parts.push((" · edited".into(), Ink::Quiet)),
             Mode::Own => parts.push((" · own".into(), Ink::Quiet)),
@@ -280,7 +294,7 @@ impl State {
             self.actions.say("No running host holds this any more", tx.clock());
             return;
         };
-        let before = model::queue(&self.model, &self.actions.hidden());
+        let before = model::queue(&self.model, &self.hidden());
         let mut dock = std::mem::take(&mut self.dock);
         self.dock.open_specialists = dock.open_specialists.clone();
         self.dock.trace_all = dock.trace_all;
@@ -293,9 +307,10 @@ impl State {
             Target::Lead(id) => self.model.lead(id).map(|lead| lead.display_state.clone()),
             _ => None,
         };
-        self.actions.hold(Hold { target: target.clone(), handle, call, parts, dock, hides, kind, expect, state }, tx.clock());
+        let ask = self.model.is_ask(&target);
+        self.actions.hold(Hold { target: target.clone(), handle, call, parts, dock, hides, kind, expect, state, ask }, tx.clock());
         if hides {
-            let after = model::queue(&self.model, &self.actions.hidden());
+            let after = model::queue(&self.model, &self.hidden());
             self.select(model::land(&before, &after, &target));
         }
         tx.blur();
@@ -380,6 +395,7 @@ impl State {
             "a" if self.selected_lead().is_some() => self.open_steer(),
             "a" => self.write_own(),
             "x" if self.selected_lead().is_some() => self.stop(tx),
+            "x" if self.selected_ask().is_some() => self.dismiss_ask(tx),
             "x" => self.deny(tx),
             "r" => match self.selected_lead().map(|lead| lead.display_state.clone()).as_deref() {
                 Some("interrupted") => self.resume(tx),
@@ -412,7 +428,7 @@ pub const KEYMAP: &[(&str, &[(&str, &str)])] = &[
             ("a", "answer, or steer the lead"),
             ("f", "follow up on a permission"),
             ("⌘↵", "send"),
-            ("x", "deny, stop or close"),
+            ("x", "deny, dismiss, stop or close"),
             ("z", "undo, for 5 seconds"),
         ],
     ),

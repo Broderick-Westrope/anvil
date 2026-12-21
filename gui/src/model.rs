@@ -224,6 +224,9 @@ impl Model {
         for lead in &global.leads {
             self.put_lead(id, lead.clone());
         }
+        for ask in &global.asks {
+            self.put_question(id, ask.clone());
+        }
         let mut permissions = global.pending_permissions.clone();
         permissions.extend(global.pending_permission.clone());
         for permission in permissions {
@@ -390,6 +393,15 @@ impl Model {
         }
     }
 
+    #[cfg(test)]
+    pub fn forget_question(&mut self, id: i64) {
+        self.entities.remove(&format!("question:{id}"));
+    }
+
+    pub fn is_ask(&self, target: &Target) -> bool {
+        matches!(target, Target::Question(id) if self.question(*id).is_some_and(Question::is_ask))
+    }
+
     /// The endpoint to read today's cost from: the chief host when it has a snapshot, else any
     /// host that has one.
     pub fn usage_socket(&self) -> Option<String> {
@@ -464,6 +476,7 @@ pub enum Target {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Question,
+    Ask,
     Permission,
     Failed,
     Review,
@@ -536,6 +549,7 @@ pub struct Item {
     pub target: Target,
     pub kind: Kind,
     pub handle: String,
+    pub meta: String,
     /// The question's first line, a permission's description, or the lead's label.
     pub text: String,
     /// A permission's command, shown after "Wants to run".
@@ -556,6 +570,7 @@ impl Item {
             target,
             kind,
             handle,
+            meta: String::new(),
             text,
             command: String::new(),
             status: String::new(),
@@ -582,6 +597,8 @@ fn question_handle(model: &Model, q: &Question) -> String {
     handle(&q.handle, model.lead(&q.lead_id).map_or(q.lead_id.as_str(), |l| l.handle.as_str()))
 }
 
+pub const CHIEF_HANDLE: &str = "chief";
+
 /// The attention queue, in the mock's sections: open and proposed questions, pending
 /// permissions and failed leads need Brodie (an answered question leaves, and its lead shows as
 /// any other); done leads wait for review; working, waiting and idle leads, then stopped ones,
@@ -591,7 +608,12 @@ fn question_handle(model: &Model, q: &Question) -> String {
 pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
     let mut asks: Vec<(String, Item)> = Vec::new();
     for q in model.questions() {
-        if (q.state == "open" || q.state == "proposed") && q.answer_sent_at == 0 {
+        if q.is_ask() && (q.state == "open" || q.state == "proposed") {
+            let mut item =
+                Item::new(Target::Question(q.question_id), Kind::Ask, CHIEF_HANDLE.into(), question_title(&q.body).0, q.created_at);
+            item.meta = format!("q{}", q.question_id);
+            asks.push((String::new(), item));
+        } else if (q.state == "open" || q.state == "proposed") && q.answer_sent_at == 0 {
             let mut item = Item::new(
                 Target::Question(q.question_id),
                 Kind::Question,
@@ -995,6 +1017,37 @@ mod tests {
         let row = |t: Target| groups.iter().flat_map(|g| &g.items).find(|i| i.target == t).cloned().unwrap();
         assert!(row(Target::Question(57)).unseen, "a question asked counts as its lead's activity");
         assert!(!row(Target::Question(41)).unseen);
+    }
+
+    #[test]
+    fn chief_asks_show_in_needs_you_as_the_chief_and_leave_once_resolved() {
+        let mut model = two_hosts();
+        let ask = |id: i64, state: &str, body: &str, at: i64| {
+            json!({"question_id": id, "lead_id": "c-topics", "chief_id": "c-topics", "state": state, "body": body,
+                "created_at": at, "notified_at": at, "updated_at": at})
+        };
+        model.apply_snapshot(
+            "chief",
+            snapshot(
+                json!({"leads": [], "asks": [ask(61, "proposed", "Point ferry at v0.1.1?\n\nThe workflow cut it this morning.", 10)]}),
+            ),
+        );
+        model.apply_event("chief", event("lead_question.changed", "question:62", ask(62, "open", "Start a lead on TLY-88?", 20)));
+        let needs = |model: &Model| queue(model, &BTreeSet::new()).into_iter().find(|g| g.kind == GroupKind::NeedsYou).unwrap().items;
+        let rows = needs(&model);
+        assert_eq!(
+            rows.iter().map(|i| (i.kind, i.handle.as_str(), i.meta.as_str(), i.text.as_str())).collect::<Vec<_>>(),
+            [(Kind::Ask, "chief", "q61", "Point ferry at v0.1.1?"), (Kind::Ask, "chief", "q62", "Start a lead on TLY-88?")]
+        );
+        assert_eq!(model.socket_for(&Target::Question(61)), model.chief_socket("c-topics"), "writes go to the chief's host");
+
+        model.apply_event("chief", event("lead_question.changed", "question:61", ask(61, "dismissed", "Point ferry at v0.1.1?", 30)));
+        model.apply_event("chief", event("lead_question.changed", "question:62", ask(62, "answered", "Start a lead on TLY-88?", 40)));
+        assert!(needs(&model).is_empty(), "an ask leaving open or proposed leaves the queue");
+
+        let mut older = two_hosts();
+        older.apply_snapshot("chief", snapshot(json!({"leads": []})));
+        assert!(needs(&older).is_empty(), "an older host sends no asks");
     }
 
     #[test]

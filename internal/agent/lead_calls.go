@@ -17,6 +17,13 @@ import (
 type LeadCaller interface {
 	CloseLead(ctx context.Context, leadSessionID string) (callID string, err error)
 	MessageLead(ctx context.Context, leadSessionID, text string, interrupt bool) (LeadMessage, error)
+	// AnswerChiefAsk sends text, the user's answer to the chief's ask id,
+	// to the chief as a turn, marking the ask answered if it's still open,
+	// and returns the turn's ID.
+	AnswerChiefAsk(ctx context.Context, id int64, text string) (turnID string, err error)
+	// DismissChiefAsk marks the chief's ask id dismissed, telling the
+	// chief without waking it.
+	DismissChiefAsk(ctx context.Context, id int64) error
 }
 
 // ClientSteerer steers a running subagent for an anvil serve client, which
