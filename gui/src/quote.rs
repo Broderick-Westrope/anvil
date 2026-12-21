@@ -79,11 +79,8 @@ impl State {
     }
 }
 
-/// What heads a quote of the chief's own words once the message holds a sheet's quote, so they
-/// aren't read as that lead's.
 const CHIEF_WROTE: &str = "You wrote:";
 
-/// Whether `text` holds a sheet quote's heading line, `About @handle (kind):`.
 fn holds_heading(text: &str) -> bool {
     text.lines()
         .any(|line| line.starts_with(crate::chat::ABOUT) && line[crate::chat::ABOUT.len()..].starts_with('@') && line.ends_with("):"))
@@ -375,8 +372,6 @@ mod tests {
                 .rect
         }
 
-        /// Drags from the top left of the text holding `from` to the bottom right of the one
-        /// holding `to`, both under `path_part`, so wrapped texts are selected whole.
         fn select(rt: &mut rune::Runtime<State>, path_part: &str, from: &str, to: &str) {
             let (a, b) = (rect(rt, path_part, from), rect(rt, path_part, to));
             let (start, end) = ((a[0] + 1.0, a[1] + 3.0), (b[0] + b[2] - 1.0, b[1] + b[3] - 3.0));
@@ -612,7 +607,6 @@ mod tests {
             }
         }
 
-        /// Selects `text` on the sheet of `target`, presses Quote, and returns the composer.
         fn quote_from_sheet(target: Target, text: &str) -> rune::Runtime<State> {
             let mut rt = runtime(None);
             let selected = target.clone();
