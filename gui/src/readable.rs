@@ -162,15 +162,19 @@ fn split_top(command: &str) -> Option<(&str, &str, &str)> {
     None
 }
 
+/// A `cd`, `export` or `NAME=value` that sets up the command after it.
+fn is_setup(segment: &str) -> bool {
+    let segment = segment.trim();
+    let assignment =
+        segment.split_once('=').is_some_and(|(name, _)| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+    segment.starts_with("cd ") || segment.starts_with("export ") || assignment
+}
+
 pub fn program(command: &str) -> String {
     let line = first_line(command);
     let mut rest = line.as_str();
     while let Some((head, _, tail)) = split_top(rest) {
-        let head = head.trim();
-        let assignment =
-            head.split_once('=').is_some_and(|(name, _)| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
-        let setup = head.starts_with("cd ") || head.starts_with("export ") || assignment;
-        if !setup {
+        if !is_setup(head) {
             break;
         }
         rest = tail;
@@ -255,22 +259,30 @@ pub fn exit_code(metadata: &str) -> Option<i64> {
 }
 
 /// Whether a bash call failed: a search or comparison that ends the command exits 1 when it
-/// found nothing or a difference, unless `&&` or `||` joins it, where the 1 may be the part
-/// before.
+/// found nothing or a difference, unless `||` or an `&&` after something other than setup joins
+/// it, where the 1 may be the part before.
 pub fn command_failed(command: &str, code: i64) -> bool {
     if code == 0 {
         return false;
     }
-    let mut last = command.lines().last().unwrap_or_default();
-    let mut joined = None;
-    while let Some((_, separator, tail)) = split_top(last) {
-        joined = Some(separator);
-        last = tail;
+    let mut segments = vec![(None, command.lines().last().unwrap_or_default())];
+    while let Some((head, separator, tail)) = segments.last().and_then(|(_, rest)| split_top(rest)) {
+        let at = segments.len() - 1;
+        segments[at].1 = head;
+        segments.push((Some(separator), tail));
     }
-    let program = program(last);
+    let mut at = segments.len() - 1;
+    let alone = loop {
+        match segments[at].0 {
+            None | Some(";" | "|") => break true,
+            Some("&&") if is_setup(segments[at - 1].1) => at -= 1,
+            _ => break false,
+        }
+    };
+    let program = program(segments[segments.len() - 1].1);
     let search =
         ["rg", "grep", "egrep", "git grep", "diff", "cmp"].iter().any(|name| program == *name || program.starts_with(&format!("{name} ")));
-    !(search && code == 1 && matches!(joined, None | Some(";" | "|")))
+    !(search && code == 1 && alone)
 }
 
 pub fn is_receipt(result: &str) -> bool {
@@ -653,7 +665,9 @@ mod tests {
         assert_eq!(exit_code(""), None);
         assert!(command_failed("cargo test", 101));
         assert!(!command_failed("rg -n foo src", 1), "a search that found nothing");
-        assert!(command_failed("cd x && rg -n foo src", 1), "or a cd that failed");
+        assert!(!command_failed("cd x && rg -n foo src", 1), "setup before it can't exit 1");
+        assert!(!command_failed("cd \"$W\" && export A=1 && B=2 && rg foo", 1));
+        assert!(command_failed("cd x && cargo test && grep PASS log", 1), "the 1 may be cargo's");
         assert!(command_failed("rg -n foo src", 2));
     }
 }
