@@ -210,6 +210,10 @@ impl Targets {
 /// Links in a plain run of a Today item: `q<id>` to a question showing in the queue, and a bare
 /// `#N` to the one open lead's PR with that number.
 pub fn links(run: &str, targets: &Targets) -> Vec<TextLink> {
+    references(run, targets).into_iter().map(|(range, target)| TextLink::new(range, target)).collect()
+}
+
+fn references(run: &str, targets: &Targets) -> Vec<(std::ops::Range<usize>, String)> {
     let questions = q_refs(run).filter(|(_, id)| targets.questions.contains(id)).map(|(range, id)| (range, format!("{QUESTION}{id}")));
     let prs = pr_numbers(run).filter(|(_, _, bare)| *bare).filter_map(|(range, number, _)| match targets.prs.get(&number) {
         Some(urls) if urls.len() == 1 => urls.first().map(|url| (range, url.clone())),
@@ -217,7 +221,16 @@ pub fn links(run: &str, targets: &Targets) -> Vec<TextLink> {
     });
     let mut found: Vec<_> = questions.chain(prs).collect();
     found.sort_by_key(|(range, _)| range.start);
-    found.into_iter().map(|(range, target)| TextLink::new(range, target)).collect()
+    found
+}
+
+/// Inline code that is only a `q<id>` or a bare `#N`, linked as [`links`] would link it in prose.
+pub fn code_link(code: &str, targets: &Targets) -> Option<String> {
+    let code = code.trim();
+    match references(code, targets).as_slice() {
+        [(range, target)] if *range == (0..code.len()) => Some(target.clone()),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -320,6 +333,17 @@ mod tests {
         twice.prs.entry(412).or_default().insert("https://github.com/example/ferry/pull/412".into());
         assert_eq!(links("#412", &twice), vec![], "a number two leads' PRs share stays text");
     }
+
+    #[test]
+    fn inline_code_that_is_only_a_q_ref_or_a_bare_pr_number_links_as_prose_does() {
+        let (model, groups) = queue();
+        let targets = Targets::new(&groups, &model);
+        assert_eq!(code_link(" q41 ", &targets).as_deref(), Some("question:41"));
+        assert_eq!(code_link("#412", &targets).as_deref(), Some("https://github.com/example/tally/pull/412"));
+        for text in ["q99", "q41b", "see q41", "#7", "tally#412", "#412 and #413", ""] {
+            assert_eq!(code_link(text, &targets), None, "{text:?}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -414,6 +438,26 @@ mod headless {
             assert!(found.iter().any(|k| k == want), "missing {want}: {found:?}");
         }
         assert!(!found.iter().any(|k| k.contains("/pull/318")), "a done item's links are text: {found:?}");
+        click(&mut rt, "question:41");
+        assert_eq!(rt.state.selected, Some(Target::Question(41)));
+        click(&mut rt, "https://github.com/example/tally/pull/412");
+        assert_eq!(rt.take_url_requests(), ["https://github.com/example/tally/pull/412"]);
+        click(&mut rt, "lead:lead-lint");
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())));
+    }
+
+    #[test]
+    fn references_in_inline_code_link_and_open_as_in_prose() {
+        let mut rt = runtime(false, None);
+        rt.state.chat.as_mut().expect("the fixture's chief").todos = serde_json::from_value(serde_json::json!([
+            {"content": "Answer `q41`, then merge `#412`", "status": "in_progress", "active_form": "Ask `@tally-lint` first"}
+        ]))
+        .unwrap();
+        rt.frame(1.0 / 60.0);
+        let found = links(&rt);
+        for want in ["question:41", "https://github.com/example/tally/pull/412", "lead:lead-lint"] {
+            assert!(found.iter().any(|k| k == want), "missing {want}: {found:?}");
+        }
         click(&mut rt, "question:41");
         assert_eq!(rt.state.selected, Some(Target::Question(41)));
         click(&mut rt, "https://github.com/example/tally/pull/412");

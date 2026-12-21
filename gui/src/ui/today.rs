@@ -80,7 +80,8 @@ fn item(s: &State, index: usize, line: &Line, targets: &Rc<Targets>, version: u6
 }
 
 /// A Today item's text as Markdown, linking `@handle`s to their leads, q-refs to their rows,
-/// bare `#N` to an open lead's PR, and full URLs, nothing else.
+/// bare `#N` to an open lead's PR, and full URLs, nothing else; inline code that is only a
+/// handle, a q-ref or a bare `#N` links the same way.
 fn linked(s: &State, source: &str, body: rune::TextStyle, ink: rune::Color, targets: Rc<Targets>, version: u64, p: &Palette) -> El {
     let style = MarkdownStyle::neutral(true)
         .text(ink)
@@ -92,7 +93,8 @@ fn linked(s: &State, source: &str, body: rune::TextStyle, ink: rune::Color, targ
         .paragraph_margin(0.0, 0.0)
         .strong_weight(600.0);
     let linking = s.linking();
-    let (mention, help) = (linking.clone(), linking.clone());
+    let (mention, code, help) = (linking.clone(), linking.clone(), linking.clone());
+    let code_targets = targets.clone();
     let (accent, handle_ink, rule) = (p.accent, p.ink2, p.ink4);
     Markdown::new(source)
         .wrap_anywhere(true)
@@ -102,6 +104,7 @@ fn linked(s: &State, source: &str, body: rune::TextStyle, ink: rune::Color, targ
             found.extend(today::links(run, &targets));
             found
         })
+        .code_link(accent, move |text: &str| links::code(text, &code).or_else(|| today::code_link(text, &code_targets)))
         .link_style(move |url| Some(look(url, accent, handle_ink, rule)))
         .link_targets(move |url| !matches!(links::follow(url, &linking.home_dir), links::Destination::Refused))
         .link_help(move |url| {
