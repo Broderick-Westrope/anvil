@@ -147,7 +147,8 @@ In a chained command, `confirm` ranks between `deny` and `ask`.
 session that approves everything, such as `anvil run`'s or an
 `agentic_fetch` subagent's, has nobody to ask, so `confirm` denies there.
 A few calls never consult rules at all: read-only shell commands such as
-`git status` and `ls`, and whitelisted Docker MCP tools.
+`git status` and `ls`, `view` and `ls` inside the working directory, `grep`
+and `glob`, and whitelisted Docker MCP tools.
 
 MCP tool names keep the server's name as configured or, under some
 providers, capitalised (`mcp_Slack_slack_send_message`), so put a wildcard
@@ -254,9 +255,9 @@ prompt that starts on **Deny** and has no "allow forever" option. Allow it
 if the bouncer got it wrong, or deny it, with an optional reason for the
 agent. Your answer is logged next to the bouncer's verdict, so
 `anvil permissions stats` shows how often its denials were wrong. In yolo
-mode, denies and `confirm` rules are the only prompts you'll see. Setting `escalate_at`
-applies one value to every axis; `escalate_at_axes` overrides individual
-ones:
+mode, denies and `confirm` rules are the only prompts you'll see. Setting
+`escalate_at` applies one value to every axis; `escalate_at_axes` overrides
+individual ones:
 
 ```json
 {
@@ -331,8 +332,8 @@ which to write to your config:
   pick them one at a time.
 - Destructive, exec, network, and mutating commands are never proposed.
 - Every proposal is checked against all logged decisions it would match
-  and simulated before it's written, and none covers an input a `deny` or
-  `confirm` rule already decides.
+  and simulated before it's written, and no allow proposal covers an input
+  a `deny` or `confirm` rule already decides.
 - Deny rules are only proposed from denials you made yourself, so the
   bouncer's false positives never become permanent rules.
 

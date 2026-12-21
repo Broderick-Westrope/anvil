@@ -86,8 +86,8 @@ anvil --debug --cwd /path/to/project
 # rules and bouncer denials)
 anvil --yolo
 
-# Run in full yolo mode (bypass all permissions, including deny rules and
-# the bouncer; use with care)
+# Run in full yolo mode (bypass all permissions, including deny and confirm
+# rules and the bouncer; use with care)
 anvil --yolo=full
 
 # Run with custom data directory

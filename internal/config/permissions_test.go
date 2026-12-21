@@ -277,6 +277,13 @@ func TestUpsertPermissionRuleKeepsConfirm(t *testing.T) {
 			}}},
 		},
 		{
+			name: "deny may replace confirm", rules: subRules(), tool: "bash", pattern: "gh *pr comment *", action: PermissionDeny,
+			want: []PermissionRule{{ToolPattern: "bash", SubRules: []PermissionSubRule{
+				{InputPattern: "*", Action: PermissionAsk},
+				{InputPattern: "gh *pr comment *", Action: PermissionDeny},
+			}}},
+		},
+		{
 			name: "confirm may replace confirm", rules: subRules(), tool: "bash", pattern: "", action: PermissionConfirm,
 			want: []PermissionRule{{ToolPattern: "bash", Action: PermissionConfirm}},
 		},

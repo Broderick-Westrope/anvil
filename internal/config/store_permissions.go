@@ -197,7 +197,7 @@ func LiftsConfirm(rules []PermissionRule, toolPattern, inputPattern string, acti
 }
 
 func liftsConfirm(rule PermissionRule, inputPattern string, action PermissionAction) bool {
-	if action == PermissionConfirm {
+	if action.Protected() {
 		return false
 	}
 	if rule.Action == PermissionConfirm {

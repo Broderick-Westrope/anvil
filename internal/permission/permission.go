@@ -192,7 +192,8 @@ type Service interface {
 
 	// GrantSession adds an ephemeral permission rule for this session.
 	// The patterns are matched as globs against tool names and inputs.
-	// Cannot override config-level deny rules (enforced at evaluation time).
+	// Cannot override config-level deny or confirm rules (enforced at
+	// evaluation time).
 	// Returns an error if a pattern is invalid.
 	GrantSession(sessionID, toolPattern, inputPattern string, action config.PermissionAction) error
 
@@ -787,7 +788,8 @@ func (s *permissionService) YoloLevel() config.YoloLevel {
 
 // GrantSession adds an ephemeral permission rule for this session. The
 // patterns are matched as globs against tool names and inputs. Cannot
-// override config-level deny rules (enforced at evaluation time).
+// override config-level deny or confirm rules (enforced at evaluation
+// time).
 // Invalid patterns are rejected with an error; they would never match
 // and would give a false sense of having been granted.
 func (s *permissionService) GrantSession(sessionID, toolPattern, inputPattern string, action config.PermissionAction) error {
