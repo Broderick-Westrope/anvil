@@ -54,10 +54,15 @@ type recordingPermissions struct {
 	mockPermissionService
 	requests []permission.CreatePermissionRequest
 	deny     bool
+	// meanwhile runs while the prompt is open, as another writer would.
+	meanwhile func()
 }
 
 func (p *recordingPermissions) Request(_ context.Context, req permission.CreatePermissionRequest) (permission.RequestResult, error) {
 	p.requests = append(p.requests, req)
+	if p.meanwhile != nil {
+		p.meanwhile()
+	}
 	return permission.RequestResult{Granted: !p.deny}, nil
 }
 
@@ -307,4 +312,25 @@ func TestNoteEditPutsTheFileBackWhenTheCommitFails(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "# Notes\n\n- first\n", string(content))
 	require.Empty(t, gitIn(t, r.repo, "status", "--porcelain"))
+}
+
+func TestNoteEditRefusesWhenTheFileChangesWhileItWaits(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	lead := "# Notes\n\n- first\n- a lead's line\n"
+	perms := &recordingPermissions{meanwhile: func() {
+		require.NoError(t, os.WriteFile(r.note, []byte(lead), 0o644))
+		gitIn(t, r.repo, "commit", "-q", "-am", "lead")
+	}}
+
+	resp := runNoteEdit(t, perms, []string{r.root}, NoteEditParams{
+		FilePath: r.note, NewString: "- added", Message: "Add a line",
+	})
+
+	require.True(t, resp.IsError, resp.Content)
+	require.Contains(t, resp.Content, "changed while waiting")
+	content, err := os.ReadFile(r.note)
+	require.NoError(t, err)
+	require.Equal(t, lead, string(content))
+	require.Equal(t, "lead", gitIn(t, r.repo, "log", "-1", "--format=%s"))
 }

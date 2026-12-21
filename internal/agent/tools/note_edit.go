@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"charm.land/fantasy"
@@ -19,6 +20,10 @@ import (
 )
 
 const NoteEditToolName = "note_edit"
+
+// noteEditGitTimeout stops a git command that hangs, such as a signing
+// prompt or a slow hook, matching the chief's quick shell.
+const noteEditGitTimeout = 30 * time.Second
 
 // noteEditMaxChars caps old_string and new_string in characters, so the
 // tool stays a way to record a line and anything larger goes to a lead.
@@ -66,9 +71,22 @@ func NewNoteEditTool(permissions permission.Service, roots func() []string) fant
 			if !granted {
 				return resp, err
 			}
+			again, err := planNoteEdit(ctx, params, roots())
+			if errors.Is(err, errNoteRefused) {
+				return fantasy.NewTextErrorResponse(err.Error()), nil
+			}
+			if err != nil {
+				return fantasy.ToolResponse{}, err
+			}
+			if again.old != edit.old {
+				return fantasy.NewTextErrorResponse(edit.path + " changed while waiting for permission; read it again and retry"), nil
+			}
 			sha, err := edit.commit(ctx, params.Message)
 			if err != nil {
 				return fantasy.NewTextErrorResponse(err.Error()), nil
+			}
+			if sha == "" {
+				return fantasy.NewTextResponse(fmt.Sprintf("Recorded: %s (%s)", edit.path, params.Message)), nil
 			}
 			return fantasy.NewTextResponse(fmt.Sprintf("Recorded: %s (%s: %s)", edit.path, sha, params.Message)), nil
 		})
@@ -168,7 +186,8 @@ func applyNoteEdit(content, old, new string) (string, error) {
 
 // commit writes the edit and commits only its path, ignoring anything else
 // staged. On a failed commit it puts the file back, so a refusal never
-// leaves the file changed.
+// leaves the file changed. The sha is "" when the commit landed but
+// couldn't be read back, which still counts as recorded.
 func (e noteEdit) commit(ctx context.Context, message string) (string, error) {
 	if err := os.WriteFile(e.path, []byte(e.new), e.mode.Perm()); err != nil {
 		return "", fmt.Errorf("write %s: %w", e.path, err)
@@ -182,12 +201,14 @@ func (e noteEdit) commit(ctx context.Context, message string) (string, error) {
 	}
 	sha, err := git(ctx, e.repo, "rev-parse", "--short", "HEAD")
 	if err != nil {
-		return "", fmt.Errorf("read the commit for %s: %w", e.path, err)
+		return "", nil
 	}
 	return sha, nil
 }
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, noteEditGitTimeout)
+	defer cancel()
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	cmd.Stderr = &stderr
