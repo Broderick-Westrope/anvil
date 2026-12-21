@@ -907,7 +907,7 @@ mod tests {
         let mut rt = runtime(None);
         let failed = crate::chat::line(
             &serde_json::from_value(json!({"id": "k9", "role": "assistant", "session_id": "chief-topics", "message_type": "compaction",
-                "parts": [{"type": "text", "data": {"text": "Half a summary"}}, {"type": "finish", "data": {"reason": "error"}}]}))
+                "parts": [{"type": "text", "data": {"text": "Half a summary"}}, {"type": "finish", "data": {"reason": "error", "message": "Summary failed, so nothing was compacted", "details": "overloaded_error: Overloaded"}}]}))
             .unwrap(),
         )
         .unwrap();
@@ -918,6 +918,7 @@ mod tests {
         rt.frame(1.0 / 60.0);
         let shown = texts(&rt);
         assert!(shown.iter().any(|t| t == "Compaction failed, so the context was kept as it was"), "{shown:?}");
+        assert!(shown.iter().any(|t| t == "overloaded_error: Overloaded"), "the reason shows under it");
         assert!(!shown.iter().any(|t| t.contains("Half a summary")), "what streamed before the failure isn't shown");
     }
 

@@ -154,7 +154,11 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
                 memo(format!("chief-line-{}", line.id), version, || message(s, line, pad, p))
             }
             Entry::Compaction(line) => {
-                let size = line.compacted.as_ref().map(|c| (c.summary.len(), c.tokens_before, c.tokens_after)).ok_or(line.finish.clone());
+                let size = line
+                    .compacted
+                    .as_ref()
+                    .map(|c| (c.summary.len(), c.tokens_before, c.tokens_after))
+                    .ok_or((line.finish.clone(), line.text().len()));
                 let version = (s.compactions_open.contains(&line.id), size, links, wide, crate::chief::midnight(s.wall()));
                 memo(format!("chief-compaction-{}", line.id), version, || compaction(s, line, pad, p))
             }
@@ -283,10 +287,20 @@ fn compaction_words(before: u64, after: u64, at: i64, now: i64) -> String {
 
 fn compaction(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
     let key = format!("chief-compaction-{}", line.id);
-    let Some(done) = &line.compacted else {
-        return text(FAILED_COMPACTION).key(format!("{key}/failed")).font(sans(13.0, 400.0)).color(p.bad).px(pad);
-    };
     let part = |name: &str| format!("{key}/{name}");
+    let Some(done) = &line.compacted else {
+        let mut failed = col()
+            .key(key.clone())
+            .w_full()
+            .px(pad)
+            .gap(4.0)
+            .child(text(FAILED_COMPACTION).key(part("failed")).font(sans(13.0, 400.0)).color(p.bad));
+        let details = line.text();
+        if !details.is_empty() {
+            failed = failed.child(text(details).key(part("details")).font(sans(12.5, 400.0)).color(p.ink3).wrap());
+        }
+        return failed;
+    };
     let open = s.compactions_open.contains(&line.id);
     let id = line.id.clone();
     let head = row()

@@ -120,10 +120,16 @@ pub fn line(message: &Message) -> Option<Line> {
     let mut finish = String::new();
     let mut files = Vec::new();
     let mut compacted = None;
+    let mut failure = String::new();
     for (at, part) in message.parts.iter().enumerate() {
         match part {
             Part::Text(text) => parts.push((at, text.clone())),
-            Part::Finish(reason) => finish = reason.clone(),
+            Part::Finish { reason, details } => {
+                finish = reason.clone();
+                if role == Role::Compaction && reason == "error" {
+                    failure = details.trim().to_string();
+                }
+            }
             Part::Binary(path) => files.extend(std::path::Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned())),
             Part::Compaction(compaction) if role == Role::Compaction => compacted = Some(compaction.clone()),
             _ => {}
@@ -145,7 +151,8 @@ pub fn line(message: &Message) -> Option<Line> {
             line.role = Role::Notice(updates(&line.text()));
             line.parts.clear();
         }
-        Role::Compaction | Role::Failed(_) => line.parts.clear(),
+        Role::Compaction => line.parts = if failure.is_empty() { Vec::new() } else { vec![(0, failure)] },
+        Role::Failed(_) => line.parts.clear(),
         Role::Chief => {}
     }
     Some(line)
