@@ -967,9 +967,70 @@ fn title_ends(line: &str) -> Vec<usize> {
     question.into_iter().chain(sentence).chain([line.len()]).collect()
 }
 
-/// `text` without inline Markdown's markers: code spans' backticks and strong emphasis.
+/// `text` without inline Markdown's markers: links as their text, bare web URLs dropped, code
+/// spans' backticks, emphasis outside code and a leading heading mark gone, spaces collapsed.
 pub fn plain_inline(text: &str) -> String {
-    text.replace('`', "").replace("**", "").replace("__", "").trim().to_string()
+    let chars: Vec<char> = unlink(text).chars().collect();
+    let mut out = String::new();
+    let (mut at, mut code) = (0, false);
+    while at < chars.len() {
+        let ch = chars[at];
+        let token_start = at == 0 || chars[at - 1].is_whitespace();
+        if ch == '`' {
+            code = !code;
+            at += 1;
+        } else if code {
+            out.push(ch);
+            at += 1;
+        } else if token_start && starts_url(&chars[at..]) {
+            while at < chars.len() && !chars[at].is_whitespace() {
+                at += 1;
+            }
+        } else if ch == '*' || ch == '_' {
+            let end = chars[at..].iter().position(|&c| c != ch).map_or(chars.len(), |n| at + n);
+            let (before, after) = (at.checked_sub(1).map(|i| chars[i]), chars.get(end).copied());
+            let spaced = |c: Option<char>| c.is_none_or(char::is_whitespace);
+            let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+            let keep = (spaced(before) && spaced(after)) || (ch == '_' && word(before) && word(after));
+            if keep {
+                out.extend(&chars[at..end]);
+            }
+            at = end;
+        } else {
+            out.push(ch);
+            at += 1;
+        }
+    }
+    let line = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    let unheaded = line.trim_start_matches('#');
+    if unheaded.len() < line.len() && unheaded.starts_with(' ') { unheaded.trim_start().to_string() } else { line }
+}
+
+fn starts_url(chars: &[char]) -> bool {
+    let head: String = chars.iter().take(8).collect();
+    head.starts_with("http://") || head.starts_with("https://")
+}
+
+/// `text` with each `[label](url)` link replaced by its label.
+fn unlink(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find("](") else { break };
+        let Some(end) = after[close + 2..].find(')') else { break };
+        let (label, url) = (&after[..close], &after[close + 2..close + 2 + end]);
+        if label.contains('[') || url.contains(char::is_whitespace) {
+            out.push_str(&rest[..=open]);
+            rest = after;
+            continue;
+        }
+        out.push_str(&rest[..open]);
+        out.push_str(label);
+        rest = &after[close + 3 + end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `text` cut to at most `max` characters at a word, with an ellipsis.
@@ -1353,6 +1414,15 @@ mod tests {
     fn a_done_lead_shows_its_reports_first_line_when_short() {
         let pr = json!({"number": 409, "state": "open", "review_decision": "review_required"});
         assert_eq!(done_status(&done_lead("\nNeeds your **merge** OK\n\nDetail.", &[pr])), "Needs your merge OK");
+    }
+
+    #[test]
+    fn a_reports_first_line_loses_links_urls_emphasis_and_heading_marks_before_the_count() {
+        let report = "Opened [PR #412](https://github.com/o/r/pull/412), needs your merge";
+        assert_eq!(done_status(&done_lead(report, &[])), "Opened PR #412, needs your merge");
+        assert_eq!(plain_inline("## Fixed *the* _retry_ loop, see https://x.io/a/b"), "Fixed the retry loop, see");
+        assert_eq!(plain_inline("Kept `*.go` and snake_case and 5 * 3"), "Kept *.go and snake_case and 5 * 3");
+        assert_eq!(plain_inline("#409 merged"), "#409 merged");
     }
 
     #[test]
