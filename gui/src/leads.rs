@@ -92,7 +92,7 @@ impl State {
     /// Enter in a steer box: the text reaches the lead at its next tool boundary.
     pub fn send_steer(&mut self, tx: &mut Tx) {
         let Some((id, _)) = self.lead_in(STEERABLE) else { return };
-        let text = self.dock.steer.text.trim().to_string();
+        let text = crate::compose::sendable(&self.dock.steer.text);
         if text.is_empty() {
             self.actions.say("Write a steer first", tx.clock());
             self.dock.steer.focused = true;
@@ -119,7 +119,7 @@ impl State {
     /// `⌘↵` in the feedback box: the lead gets it and works on.
     pub fn send_feedback(&mut self, tx: &mut Tx) {
         let Some((id, who)) = self.lead_in(&["done"]) else { return };
-        let text = self.dock.steer.text.trim().to_string();
+        let text = crate::compose::sendable(&self.dock.steer.text);
         if text.is_empty() {
             self.actions.say("Write some feedback first", tx.clock());
             self.dock.steer.focused = true;
@@ -202,6 +202,21 @@ mod tests {
 
     fn steer(lead: &str, text: &str) -> Call {
         call("lead.message", json!({"session_id": lead, "text": text, "interrupt": false}))
+    }
+
+    #[test]
+    fn the_steer_box_is_a_markdown_field() {
+        let mut rt = runtime("lead-gate");
+        rt.click("steer-field");
+        rt.frame(1.0 / 60.0);
+        typed(&mut rt, "- use the root file");
+        press(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(rt.state.dock.steer.text, "- use the root file\n- ");
+        assert!(texts(&rt).iter().any(|t| t == "Enter adds a line · ⌘Enter steers"));
+        rt.state.dock.steer.set_selection(6, 9);
+        press(&mut rt, Key::Command('k'), Mods { cmd: true, ..Mods::default() });
+        assert_eq!(rt.state.dock.steer.text, "- use [the]() root file\n- ");
+        assert!(!rt.state.palette.open);
     }
 
     fn texts(rt: &rune::Runtime<State>) -> Vec<String> {

@@ -462,7 +462,7 @@ mod tests {
     }
 
     fn open(rt: &mut rune::Runtime<State>) {
-        press(rt, Key::Text("k".into()), Mods { cmd: true, ..Mods::default() });
+        press(rt, Key::Command('k'), Mods { cmd: true, ..Mods::default() });
     }
 
     fn picks(s: &State, query: &str) -> Vec<Pick> {
@@ -701,8 +701,8 @@ mod tests {
     #[test]
     fn cmd_k_with_another_modifier_does_nothing() {
         let mut rt = runtime(None);
-        press(&mut rt, Key::Text("k".into()), Mods { cmd: true, shift: true, ..Mods::default() });
-        press(&mut rt, Key::Text("k".into()), Mods { cmd: true, alt: true, ..Mods::default() });
+        press(&mut rt, Key::Command('k'), Mods { cmd: true, shift: true, ..Mods::default() });
+        press(&mut rt, Key::Command('k'), Mods { cmd: true, alt: true, ..Mods::default() });
         assert!(!rt.state.palette.open);
     }
 

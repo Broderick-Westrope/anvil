@@ -228,8 +228,7 @@ fn steer_box(s: &State, placeholder: &str, hint: &str, shut: bool, cancel: bool,
         .placeholder_font(serif(16.5, 400.0).lh(25.6).italic())
         .color(p.ink)
         .caret_color(p.ink)
-        .w_full()
-        .min_h(48.0);
+        .w_full();
     if shut {
         field = field.disabled(true);
     } else {
@@ -238,6 +237,8 @@ fn steer_box(s: &State, placeholder: &str, hint: &str, shut: bool, cancel: bool,
             .on_submit(|s: &mut State, tx: &mut Tx| s.send_steer(tx))
             .on_input_key(box_keys);
     }
+    let field = super::field::markdown_field(field, edit, |s| &mut s.dock.steer, 13.0, (2, 6), p);
+    let adds_line = crate::compose::enter_adds_line(edit);
     let mut foot = row()
         .w_full()
         .items_center()
@@ -246,14 +247,26 @@ fn steer_box(s: &State, placeholder: &str, hint: &str, shut: bool, cancel: bool,
         .pr(12.0)
         .pb(12.0)
         .pl(20.0)
-        .child(text(hint.to_string()).key("steer-hint").font(sans(12.5, 400.0)).color(p.ink3))
+        .child(
+            text(if adds_line { "Enter adds a line · ⌘Enter steers" } else { hint }.to_string())
+                .key("steer-hint")
+                .font(sans(12.5, 400.0))
+                .color(p.ink3),
+        )
         .child(el().grow(1.0));
     if cancel {
         foot = foot.child(small("steer-cancel", "Cancel", "esc", false, false, p, |s, tx| s.back(tx)));
     } else {
-        foot = foot.child(small("steer-now", "Steer now", "↵", true, shut, p, |s, tx| s.send_steer(tx)));
+        foot =
+            foot.child(small("steer-now", "Steer now", if adds_line { "⌘↵" } else { "↵" }, true, shut, p, |s, tx| s.send_steer(tx)));
     }
-    col().key("steerbox").w_full().fill(p.wash).radius(12.0).child(col().w_full().pt(16.0).px(20.0).pb(8.0).child(field)).child(foot)
+    col()
+        .key("steerbox")
+        .w_full()
+        .fill(p.wash)
+        .radius(12.0)
+        .child(col().w_full().pt(16.0).px(20.0 - super::field::OUTSET).pb(8.0).child(field))
+        .child(foot)
 }
 
 /// The mock's small button, `.btn.sm`, with its key on hover.

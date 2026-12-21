@@ -191,7 +191,7 @@ impl State {
     /// Enter in the composer: sends to the chief at once (no hold), with what the tray holds,
     /// showing the prompt now.
     pub fn send_chief(&mut self, tx: &mut Tx) {
-        let text = self.composer.text.trim().to_string();
+        let text = crate::compose::sendable(&self.composer.text);
         if text.is_empty() {
             if !self.tray.items.is_empty() {
                 self.actions.say("Write a message to go with the attachments", tx.clock());
@@ -560,6 +560,52 @@ mod tests {
         feed(&mut rt, vec![Update::Turned { local, prompt: "again".into(), files: Vec::new(), result: Err("busy: try later".into()) }]);
         assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Not sent to the chief: busy: try later"));
         assert_eq!(rt.state.composer.text, "again", "the prompt comes back to the composer");
+    }
+
+    #[test]
+    fn the_composer_continues_a_list_on_enter_and_cmd_enter_sends_from_inside_it() {
+        let mut rt = runtime(None);
+        rt.click("composer-field");
+        rt.frame(1.0 / 60.0);
+        typed(&mut rt, "Two things:");
+        press(&mut rt, Key::Enter, Mods { shift: true, ..Mods::default() });
+        typed(&mut rt, "- one");
+        press(&mut rt, Key::Enter, Mods::default());
+        typed(&mut rt, "two");
+        press(&mut rt, Key::Enter, Mods::default());
+        assert!(calls(&rt, "turn.submit").is_empty(), "Enter in a list makes the next item");
+        assert_eq!(rt.state.composer.text, "Two things:\n- one\n- two\n- ");
+        assert!(texts(&rt).iter().any(|t| t == "Enter adds a line · ⌘Enter sends"), "the hint says Enter won't send here");
+        press(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(rt.state.composer.text, "Two things:\n- one\n- two\n", "Enter on the empty item ends the list");
+        typed(&mut rt, "- three");
+        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
+        assert_eq!(calls(&rt, "turn.submit").len(), 1, "⌘Enter sends from inside a list");
+        let sent = calls(&rt, "turn.submit");
+        assert_eq!(sent[0].params["prompt"], "Two things:\n- one\n- two\n- three");
+    }
+
+    #[test]
+    fn the_whole_empty_composer_takes_a_click() {
+        let rt = runtime(None);
+        let field = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("composer-field")).expect("the composer");
+        assert!(field.rect[3] >= 2.0 * 24.8 - 0.5, "the field fills its two-line box: {:?}", field.rect);
+    }
+
+    #[test]
+    fn format_keys_wrap_the_selection_and_cmd_k_links_it_rather_than_open_the_palette() {
+        let mut rt = runtime(None);
+        rt.click("composer-field");
+        rt.frame(1.0 / 60.0);
+        typed(&mut rt, "see docs");
+        rt.state.composer.set_selection(4, 8);
+        press(&mut rt, Key::Command('b'), Mods { cmd: true, ..Mods::default() });
+        assert_eq!(rt.state.composer.text, "see **docs**");
+        press(&mut rt, Key::Command('k'), Mods { cmd: true, ..Mods::default() });
+        assert_eq!(rt.state.composer.text, "see **[docs]()**");
+        assert!(!rt.state.palette.open, "a selection takes ⌘K");
+        press(&mut rt, Key::Command('k'), Mods { cmd: true, ..Mods::default() });
+        assert!(rt.state.palette.open, "with nothing selected ⌘K is the palette");
     }
 
     fn screenshot() -> ClipboardContent {

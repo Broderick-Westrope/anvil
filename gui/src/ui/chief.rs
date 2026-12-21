@@ -383,7 +383,7 @@ fn composer(s: &State, p: &Palette) -> El {
     }
     card = card
         .child(
-            col().key("chief-box/field").w_full().pt(4.0).px(16.0).pb(8.0).child(
+            col().key("chief-box/field").w_full().pt(4.0).px(16.0 - super::field::OUTSET).pb(8.0).child(super::field::markdown_field(
                 text_input(&s.composer, serif(16.0, 400.0).lh(24.8))
                     .key("composer-field")
                     .label("Message the chief")
@@ -392,13 +392,16 @@ fn composer(s: &State, p: &Palette) -> El {
                     .color(p.ink)
                     .caret_color(p.ink)
                     .w_full()
-                    .min_h(48.0)
-                    .max_h(180.0)
                     .on_edit(|s: &mut State| &mut s.composer)
                     .on_submit(|s: &mut State, tx: &mut Tx| s.send_chief(tx))
                     .on_input_paste(|s: &mut State, content, tx| s.paste_composer(content, tx))
                     .on_input_key(composer_keys),
-            ),
+                &s.composer,
+                |s| &mut s.composer,
+                13.0,
+                (2, 7),
+                p,
+            )),
         )
         .child(
             row()
@@ -409,9 +412,17 @@ fn composer(s: &State, p: &Palette) -> El {
                 .pr(8.0)
                 .pb(8.0)
                 .items_center()
-                .child(text("Enter sends · queues while the chief works").font(sans(11.5, 400.0)).color(p.ink4).truncate()),
+                .child(text(composer_hint(&s.composer)).font(sans(11.5, 400.0)).color(p.ink4).truncate()),
         );
     out.child(card)
+}
+
+fn composer_hint(edit: &rune::TextEdit) -> &'static str {
+    if crate::compose::enter_adds_line(edit) {
+        "Enter adds a line · ⌘Enter sends"
+    } else {
+        "Enter sends · queues while the chief works"
+    }
 }
 
 fn tray(s: &State, p: &Palette) -> El {

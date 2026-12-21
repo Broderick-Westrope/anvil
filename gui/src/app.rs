@@ -607,6 +607,11 @@ pub fn spec() -> AppSpec<State> {
                 s.composer = TextEdit::new("Is this the error the decay job hit?");
                 s.composer.focused = true;
             }),
+            ("home-markdown", |s| {
+                scene(s, None);
+                s.composer = TextEdit::new(fixture::MARKDOWN_DRAFT);
+                s.composer.focused = true;
+            }),
             ("home-quiet", |s| {
                 scene(s, None);
                 s.home.leads.clear();
@@ -641,12 +646,27 @@ pub fn hooks(app: App<State>) -> App<State> {
         .on_key_capture(|s: &mut State, ev, tx| {
             s.input(tx.clock());
             let only_cmd = ev.mods.cmd && !ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl;
-            let cmd_k = only_cmd && matches!(&ev.key, rune::Key::Text(t) if t.eq_ignore_ascii_case("k"));
+            let cmd_k = only_cmd && ev.is_command('k');
+            if cmd_k && s.link_in_field(tx.focused()) {
+                return true;
+            }
             if cmd_k && !tx.key_repeat() {
                 s.toggle_palette();
             }
             cmd_k
         })
+}
+
+impl State {
+    fn link_in_field(&mut self, focused: Option<&str>) -> bool {
+        let edit = match focused {
+            Some("composer-field") => &mut self.composer,
+            Some("steer-field" | "feedback-field") => &mut self.dock.steer,
+            Some("answer-field") => &mut self.dock.answer,
+            _ => return false,
+        };
+        crate::compose::link(edit)
+    }
 }
 
 pub fn app() -> App<State> {
