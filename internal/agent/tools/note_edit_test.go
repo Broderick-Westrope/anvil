@@ -589,7 +589,7 @@ func TestNoteEditHooksSeeGlobPathspecsAsGlobs(t *testing.T) {
 	t.Parallel()
 	r := newNotesRepo(t)
 	seen := filepath.Join(r.root, "seen")
-	withHook(t, r, "pre-commit", "git diff --cached --name-only -- '*.md' > "+seen)
+	withHook(t, r, "pre-commit", "git diff --cached --name-only -- '*.md' > "+seen+"; echo \"locks=$GIT_OPTIONAL_LOCKS\" >> "+seen)
 
 	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{
 		FilePath: r.note, NewString: "- added", Message: "Add a line",
@@ -598,7 +598,7 @@ func TestNoteEditHooksSeeGlobPathspecsAsGlobs(t *testing.T) {
 	require.False(t, resp.IsError, resp.Content)
 	got, err := os.ReadFile(seen)
 	require.NoError(t, err)
-	require.Equal(t, "notes.md\n", string(got))
+	require.Equal(t, "notes.md\nlocks=\n", string(got), "the commit's hooks get git's usual pathspecs and locks")
 }
 
 func TestNoteEditCountsALandedCommitAHookEditedAfter(t *testing.T) {
@@ -611,4 +611,29 @@ func TestNoteEditCountsALandedCommitAHookEditedAfter(t *testing.T) {
 
 	require.False(t, resp.IsError, resp.Content)
 	require.Equal(t, "Add a line", gitIn(t, r.repo, "log", "-1", "--format=%s"))
+}
+
+func TestNoteEditLeavesTheFileWhenAHookReplacesTheCommit(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	withHook(t, r, "post-commit", "echo '- other' > notes.md; git -c core.hooksPath=/dev/null commit -q --amend -am other; exit 1")
+	tool := newNoteEditTool(noteEditor{permissions: &recordingPermissions{}, roots: func() []string { return []string{r.root} }, timeout: 3 * time.Second})
+
+	resp := runNoteEditTool(t, tool, NoteEditParams{FilePath: r.note, NewString: "- added", Message: "Add a line"})
+
+	require.True(t, resp.IsError, resp.Content)
+	require.Contains(t, resp.Content, "HEAD no longer holds the edit")
+	require.Equal(t, "other", gitIn(t, r.repo, "log", "-1", "--format=%s"))
+}
+
+func TestNoteEditReportsGitFailingAsAnErrorNotARefusal(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	tool := newNoteEditTool(noteEditor{permissions: &recordingPermissions{}, roots: func() []string { return []string{r.root} }, timeout: time.Nanosecond})
+	input, err := json.Marshal(NoteEditParams{FilePath: r.note, NewString: "- added", Message: "Add a line"})
+	require.NoError(t, err)
+
+	_, err = tool.Run(context.WithValue(t.Context(), SessionIDContextKey, "chief"), fantasy.ToolCall{ID: "call", Name: NoteEditToolName, Input: string(input)})
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }

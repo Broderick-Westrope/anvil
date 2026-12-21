@@ -167,8 +167,11 @@ func (n noteEditor) plan(ctx context.Context, params NoteEditParams) (noteEdit, 
 		return noteEdit{}, refuse("note_edit only edits an existing file")
 	}
 	repo, err := n.git(ctx, filepath.Dir(path), "rev-parse", "--show-toplevel")
-	if err != nil {
+	if exitCode(err) == 128 {
 		return noteEdit{}, refuse("%s isn't in a git repo", path)
+	}
+	if err != nil {
+		return noteEdit{}, err
 	}
 	rel, err := filepath.Rel(repo, path)
 	if err != nil {
@@ -261,17 +264,23 @@ func (n noteEditor) commit(ctx context.Context, e noteEdit) (string, error) {
 // alone doesn't say; the path's last commit and HEAD's copy of it do.
 func (n noteEditor) landed(ctx context.Context, e noteEdit, before string, commitErr error) (string, bool, error) {
 	after, headErr := n.lastCommit(ctx, e)
-	if commitErr == nil {
-		return after, true, nil
-	}
 	if headErr != nil {
+		if commitErr == nil {
+			return "", true, nil
+		}
 		return "", false, fmt.Errorf("commit %s: %w; whether it landed is unknown, so the file is left as it is: %w", e.path, commitErr, headErr)
 	}
 	if after == before {
 		return "", false, nil
 	}
 	committed, err := n.gitBytes(ctx, e.repo, "cat-file", "blob", "HEAD:"+e.rel)
-	return after, err == nil && string(committed) == e.new, nil
+	if err == nil && string(committed) == e.new {
+		return after, true, nil
+	}
+	if commitErr == nil {
+		return "", false, fmt.Errorf("committed %s, but HEAD no longer holds the edit (a hook replaced the commit), so the file is left as it is", e.path)
+	}
+	return "", false, nil
 }
 
 func putBack(e noteEdit, commitErr error) error {
