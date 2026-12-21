@@ -866,7 +866,7 @@
             ]
           },
           "type": "array",
-          "description": "Folders whose git repos hold notes rather than code. A lead's commits in a repo at or under one of them are listed as recorded notes on its review card instead of as changes to review. They are also where the chief may edit and commit tracked Markdown files with note_edit"
+          "description": "Folders whose git repos hold notes rather than code. A lead's commits in a repo at or under one of them are listed as recorded notes on its review card instead of as changes to review"
         }
       },
       "additionalProperties": false,

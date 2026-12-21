@@ -318,7 +318,7 @@ func TestChiefBashTool_SchemaOffersNoBackgroundOptions(t *testing.T) {
 	require.NotContains(t, info.Parameters, "auto_background_after")
 	require.Contains(t, info.Description, "stop after 30 seconds")
 	require.Contains(t, info.Description, "about 8000 characters")
-	require.Contains(t, info.Description, "Commands that change anything (an edit, commit, push, merge, checkout, comment or post) go to a lead.")
+	require.Contains(t, info.Description, "Commands that change anything (an edit, push, merge, checkout, comment or post) go to a lead; the one exception is committing the topic docs you edited.")
 	require.NotContains(t, info.Description, "run_in_background")
 }
 

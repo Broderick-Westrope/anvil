@@ -23,7 +23,7 @@ A plain `anvil` session talks to the orchestrator, which, like each lead, hands 
 
 ## One chief, many leads
 
-`anvil --chief` opens the chief of staff: one chief session that every `anvil --chief` window shares, run by a single background host. The chief has no file-editing tools, only `note_edit` for recording (one capped change to a committed Markdown file under `options.notes_roots`, committed alone) and a quick shell for checks (commands stop after 30 seconds; your permission rules decide what both may do, and its prompt keeps the shell to reads), so anything beyond a quick check goes to a lead, a background agent named after its task (`ferry-stale-sync-lock`) that owns the work until it's closed and delegates to the specialists.
+`anvil --chief` opens the chief of staff: one chief session that every `anvil --chief` window shares, run by a single background host. The chief has the same tools as any session, under your permission rules, except that its shell is a quick one (commands stop after 30 seconds). Its prompt, not its tools, steers what it does with them: it edits and commits topic notes itself, and anything beyond that or a quick check goes to a lead, a background agent named after its task (`ferry-stale-sync-lock`) that owns the work until it's closed and delegates to the specialists.
 
 When a lead is stuck, it asks the chief. Before bringing the question to you, the chief looks for a standing answer in your notes and the `AGENTS.md` files it reads. When a rule or a decision you recorded settles it, the chief answers and cites where it says so; when nothing does, the question waits for you, usually with the chief's proposal: one key accepts it in the app, or you answer from the lead's composer in the terminal.
 

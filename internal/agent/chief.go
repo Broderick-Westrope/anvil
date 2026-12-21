@@ -110,28 +110,6 @@ func (c *coordinator) roleSection(agentName string, depth int, cmds []commands.C
 	return ""
 }
 
-// chiefDeniedTools are the built-in tools the chief goes without, so it
-// hands work to leads instead of doing it itself.
-var chiefDeniedTools = []string{
-	tools.EditToolName, tools.MultiEditToolName, tools.WriteToolName,
-	tools.DownloadToolName, tools.RenameToolName,
-}
-
-// terminalMCPServer is the MCP server that drives terminals: a shell with
-// no timeout or output cap, so the chief doesn't get it.
-const terminalMCPServer = "terminal"
-
-// toolAccess returns the access rules for agent at depth: its config's,
-// less what its role withholds.
-func (c *coordinator) toolAccess(agent config.Agent, depth int) (toolAccess, error) {
-	access, err := newToolAccess(agent, c.cfg.Config().Options)
-	if c.isChief(agent.ID, depth) {
-		access.deniedTools = chiefDeniedTools
-		access.deniedMCPServers = []string{terminalMCPServer}
-	}
-	return access, err
-}
-
 func (c *coordinator) bashTool(agentID string, depth int, spillDir string) fantasy.AgentTool {
 	if c.isChief(agentID, depth) {
 		return tools.NewChiefBashTool(c.permissions, c.cfg.WorkingDir(), spillDir, c.herdrTab)

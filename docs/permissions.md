@@ -29,7 +29,7 @@ narrow exceptions after.
 ```
 
 The input a rule matches against depends on the tool: the full command for
-`bash`, the file path for `edit`/`write`/`note_edit`/`view`/`ls`, the URL for
+`bash`, the file path for `edit`/`write`/`view`/`ls`, the URL for
 `fetch`/`download`. MCP tools match on tool name only.
 
 Patterns support `*` (any characters, including `/`), `?` (one character),
