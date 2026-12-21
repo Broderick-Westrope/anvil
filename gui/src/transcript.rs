@@ -41,6 +41,7 @@ pub struct SlimResult {
     pub outcome: Option<readable::Outcome>,
     pub subagent_id: Option<String>,
     pub receipt: bool,
+    pub finished_at: i64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -96,6 +97,7 @@ pub fn slim(message: &Message) -> SlimMessage {
                     outcome: task.then(|| readable::outcome(&result.content)).flatten(),
                     subagent_id: task.then(|| readable::subagent_id(&result.content)).flatten(),
                     receipt: task && readable::is_receipt(&result.content),
+                    finished_at: result.finished_at,
                 });
             }
             Part::Text(text) if message.message_type == "job_event" => out.reports.extend(readable::reports(text)),
@@ -156,6 +158,8 @@ pub enum SpecState {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpecCall {
     pub at: i64,
+    /// When it ended, Unix ms; 0 while it runs or when unknown.
+    pub ended_at: i64,
     pub description: String,
     pub state: SpecState,
     pub outcome: Option<readable::Outcome>,
@@ -180,7 +184,18 @@ impl Role {
         if self.running() > 0 {
             return SpecState::Running;
         }
-        self.calls.last().map_or(SpecState::Idle, |call| call.state)
+        self.latest().map_or(SpecState::Idle, |call| call.state)
+    }
+
+    /// Its calls in the order they ended, those with no end time at their start.
+    fn by_end(&self) -> Vec<&SpecCall> {
+        let mut calls: Vec<&SpecCall> = self.calls.iter().collect();
+        calls.sort_by_key(|call| if call.ended_at > 0 { call.ended_at } else { call.at });
+        calls
+    }
+
+    fn latest(&self) -> Option<&SpecCall> {
+        self.by_end().last().copied()
     }
 
     pub fn summary(&self) -> Summary {
@@ -188,8 +203,9 @@ impl Role {
             let detail = if call.description.is_empty() { "Running".to_string() } else { format!("Running: {}", call.description) };
             return Summary::said("", detail);
         }
-        let Some(call) = self.calls.last() else { return Summary::said("", String::new()) };
-        match self.calls.iter().rev().find_map(|call| call.outcome.as_ref()) {
+        let ended = self.by_end();
+        let Some(call) = ended.last() else { return Summary::said("", String::new()) };
+        match ended.iter().rev().find_map(|call| call.outcome.as_ref()) {
             Some(earlier) if call.state == SpecState::Idle => Summary::of("Last report: ", earlier),
             _ if self.calls.len() > 1 => {
                 let summary = call.summary();
@@ -477,7 +493,8 @@ impl Transcript {
                     (None, _) => SpecState::Idle,
                 };
                 let outcome = report.map_or_else(|| result.and_then(|r| r.outcome.clone()), |report| report.outcome.clone());
-                let spec = SpecCall { at: call.at, description: call.description.clone(), state, outcome };
+                let ended_at = if report.is_some() || state == SpecState::Running { 0 } else { result.map_or(0, |r| r.finished_at) };
+                let spec = SpecCall { at: call.at, ended_at, description: call.description.clone(), state, outcome };
                 match specialists.iter_mut().find(|r| &r.kind == kind) {
                     Some(group) => group.calls.push(spec),
                     None => specialists.push(Role { kind: kind.clone(), calls: vec![spec] }),
@@ -697,9 +714,38 @@ mod tests {
     }
 
     #[test]
+    fn a_roles_latest_outcome_is_the_call_that_ended_last() {
+        let mut t = Transcript::new("l", "c");
+        let call = |id: &str, at: i64| SlimCall {
+            id: id.into(),
+            name: "task".into(),
+            label: Label::default(),
+            at,
+            finished: true,
+            task: Some("reviewer".into()),
+            resume: String::new(),
+            description: String::new(),
+        };
+        let result = |id: &str, verdict: &str, finished_at: i64| SlimResult {
+            id: id.into(),
+            outcome: Some(readable::Outcome { verdict: verdict.into(), detail: String::new() }),
+            finished_at,
+            ..SlimResult::default()
+        };
+        t.apply(SessionNews::Message(SlimMessage {
+            id: "m".into(),
+            calls: vec![call("r1", 1_000), call("r2", 2_000)],
+            results: vec![result("r1", "Request changes", 9_000), result("r2", "Approve", 5_000)],
+            reports: vec![],
+        }));
+        assert_eq!(t.specialists[0].summary().to_string(), "Latest: Request changes");
+    }
+
+    #[test]
     fn a_role_whose_latest_call_stopped_keeps_the_last_outcome() {
         let call = |state: SpecState, outcome: Option<(&str, &str)>| SpecCall {
             at: 0,
+            ended_at: 0,
             description: String::new(),
             state,
             outcome: outcome.map(|(verdict, detail)| readable::Outcome { verdict: verdict.into(), detail: detail.into() }),
