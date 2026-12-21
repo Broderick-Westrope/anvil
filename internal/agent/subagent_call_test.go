@@ -661,8 +661,8 @@ func TestSubagentOfAnAutoApprovedSessionIsAutoApproved(t *testing.T) {
 		rules             []config.PermissionRule
 		wantGranted       bool
 	}{
-		"auto-approved parent":           {autoApproveParent: true, wantGranted: true},
-		"interactive parent":             {autoApproveParent: false, wantGranted: false},
+		"auto-approved parent":            {autoApproveParent: true, wantGranted: true},
+		"interactive parent":              {autoApproveParent: false, wantGranted: false},
 		"auto-approved parent keeps deny": {autoApproveParent: true, rules: []config.PermissionRule{{ToolPattern: "ls", Action: config.PermissionDeny}}, wantGranted: false},
 	}
 	for name, tc := range tests {
