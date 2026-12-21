@@ -65,7 +65,7 @@ pub fn blockquote<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
 fn escape(line: &str) -> String {
     let indent = line.len() - line.trim_start().len();
     let digits = line[indent..].bytes().take_while(u8::is_ascii_digit).count();
-    let marker = match line[indent..].as_bytes() {
+    let marker = match &line.as_bytes()[indent..] {
         [b'#' | b'-' | b'+', ..] => Some(indent),
         rest if digits > 0 && matches!(rest.get(digits), Some(b'.' | b')')) => Some(indent + digits),
         _ => None,
