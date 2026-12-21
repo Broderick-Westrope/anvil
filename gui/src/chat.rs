@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 
 use serde_json::Value;
 
-use crate::api::{Compaction, Message, Part, PartAppend, Queue, SessionBusy, SubagentCall};
+use crate::api::{Compaction, Message, Part, PartAppend, Queue, SessionBusy, SubagentCall, Todo};
 use crate::wire::StreamMsg;
 
 /// How many prompts and replies the conversation keeps.
@@ -279,13 +279,19 @@ pub enum ChiefNews {
         busy: Option<bool>,
         queue: Option<Vec<String>>,
         leaf: Option<String>,
+        /// The chief's todo list, when the snapshot holds its session.
+        todos: Option<Vec<Todo>>,
         again: bool,
     },
     Line(Line),
     /// A message of the chief's the conversation doesn't keep: its ID still says which branch is held.
     Hidden(String),
-    /// The chief session's leaf moved (`session.updated`, or a snapshot's session).
-    Leaf(String),
+    /// The chief session changed (`session.updated`): its leaf, when it has one, and its todo
+    /// list, Brodie's Today.
+    Session {
+        leaf: Option<String>,
+        todos: Vec<Todo>,
+    },
     Deleted(String),
     Append(PartAppend),
     Busy(bool),
@@ -304,14 +310,17 @@ pub fn chief_news(chief: &str, msg: StreamMsg, snapshots: &mut usize) -> Option<
         StreamMsg::Snapshot(snapshot) => {
             *snapshots += 1;
             let mut calls = Vec::new();
-            let (mut busy, mut queue, mut leaf) = (None, None, None);
+            let (mut busy, mut queue, mut leaf, mut todos) = (None, None, None, None);
             for scope in snapshot.scopes.into_values() {
                 calls.extend(scope.subagent_calls);
-                leaf = scope.session.filter(|s| s.id == chief && !s.leaf_message_id.is_empty()).map(|s| s.leaf_message_id).or(leaf);
+                if let Some(session) = scope.session.filter(|s| s.id == chief) {
+                    leaf = Some(session.leaf_message_id).filter(|leaf| !leaf.is_empty()).or(leaf);
+                    todos = Some(session.todos);
+                }
                 busy = scope.busy_state.filter(|b| b.session_id == chief || b.session_id.is_empty()).map(|b| b.busy).or(busy);
                 queue = scope.queue.map(queue_texts).or(queue);
             }
-            Some(ChiefNews::Snapshot { calls, busy, queue, leaf, again: *snapshots > 1 })
+            Some(ChiefNews::Snapshot { calls, busy, queue, leaf, todos, again: *snapshots > 1 })
         }
         StreamMsg::Event(event) => {
             let data = event.data;
@@ -325,7 +334,8 @@ pub fn chief_news(chief: &str, msg: StreamMsg, snapshots: &mut usize) -> Option<
                 }
                 "session.updated" => {
                     let session: crate::api::SessionRef = serde_json::from_value(data).ok()?;
-                    (session.id == chief && !session.leaf_message_id.is_empty()).then_some(ChiefNews::Leaf(session.leaf_message_id))
+                    let leaf = Some(session.leaf_message_id).filter(|leaf| !leaf.is_empty());
+                    (session.id == chief).then_some(ChiefNews::Session { leaf, todos: session.todos })
                 }
                 "message.deleted" => data.get("id").and_then(Value::as_str).map(|id| ChiefNews::Deleted(id.to_string())),
                 "message.append" => serde_json::from_value(data).ok().map(ChiefNews::Append),
@@ -369,6 +379,8 @@ pub struct Chat {
     pub leaf: Option<String>,
     /// A snapshot of the chief's scope has arrived, so a missing leaf means no history.
     pub snapshot: bool,
+    /// The chief's todo list, which is Brodie's Today.
+    pub todos: Vec<Todo>,
     /// Every message ID seen on the held branch, shown or not, newest last.
     known: VecDeque<String>,
     next_local: u64,
@@ -500,11 +512,14 @@ impl Chat {
     /// (for steer receipts), and whether the messages need reading again.
     pub fn apply(&mut self, news: ChiefNews) -> (bool, Vec<SubagentCall>, bool) {
         match news {
-            ChiefNews::Snapshot { calls, busy, queue, leaf, again } => {
+            ChiefNews::Snapshot { calls, busy, queue, leaf, todos, again } => {
                 let mut changed = !self.snapshot;
                 self.snapshot = true;
                 if leaf.is_some() {
                     self.leaf = leaf;
+                }
+                if let Some(todos) = todos {
+                    changed |= self.take_todos(todos);
                 }
                 if let Some(busy) = busy {
                     changed |= self.busy != busy;
@@ -524,9 +539,11 @@ impl Chat {
                 self.know(&id);
                 (false, Vec::new(), false)
             }
-            ChiefNews::Leaf(leaf) => {
-                self.leaf = Some(leaf);
-                (false, Vec::new(), false)
+            ChiefNews::Session { leaf, todos } => {
+                if leaf.is_some() {
+                    self.leaf = leaf;
+                }
+                (self.take_todos(todos), Vec::new(), false)
             }
             ChiefNews::Deleted(id) => {
                 let before = self.lines.len();
@@ -556,6 +573,12 @@ impl Chat {
             }
             _ => false,
         }
+    }
+
+    fn take_todos(&mut self, todos: Vec<Todo>) -> bool {
+        let changed = self.todos != todos;
+        self.todos = todos;
+        changed
     }
 
     /// A queued prompt leaves once a copy of the queue no longer lists it, after one listed it.
@@ -592,6 +615,8 @@ impl Chat {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::api::Event;
     use serde_json::json;
@@ -662,6 +687,49 @@ mod tests {
         assert_eq!(chief_news("c", event("message.created", tool), &mut snapshots), Some(ChiefNews::Hidden("t".into())));
         let busy = json!({"session_id": "c", "busy": true});
         assert_eq!(chief_news("c", event("session.busy", busy), &mut snapshots), Some(ChiefNews::Busy(true)));
+    }
+
+    #[test]
+    fn the_chiefs_todos_arrive_with_its_session_and_clear_when_a_host_sends_none() {
+        let mut snapshots = 0;
+        let mut chat = Chat::new("c");
+        let todo =
+            |content: &str, status: &str| Todo { content: content.into(), status: status.into(), active_form: format!("Next: {content}") };
+        let session = json!({"id": "c", "leaf_message_id": "m9", "todos": [
+            {"content": "Land @tally-lint", "status": "in_progress", "active_form": "Next: Land @tally-lint"},
+            {"content": "Answer q41", "status": "pending", "active_form": "Next: Answer q41"}]});
+        let news = chief_news("c", event("session.updated", session), &mut snapshots).expect("the chief's session");
+        assert_eq!(
+            news,
+            ChiefNews::Session {
+                leaf: Some("m9".into()),
+                todos: vec![todo("Land @tally-lint", "in_progress"), todo("Answer q41", "pending")]
+            }
+        );
+        let (changed, _, _) = chat.apply(news);
+        assert!(changed, "a new list draws");
+        assert_eq!((chat.leaf.as_deref(), chat.todos.len()), (Some("m9"), 2));
+
+        let older = json!({"id": "c", "leaf_message_id": "m9"});
+        let news = chief_news("c", event("session.updated", older), &mut snapshots).unwrap();
+        assert!(chat.apply(news).0, "a list emptied draws too");
+        assert!(chat.todos.is_empty(), "the server leaves an empty list out, as an older host sends none");
+
+        let unchanged = json!({"id": "c"});
+        let news = chief_news("c", event("session.updated", unchanged), &mut snapshots).unwrap();
+        assert!(!chat.apply(news).0);
+        assert_eq!(chat.leaf.as_deref(), Some("m9"), "a session with no leaf keeps the one held");
+        assert_eq!(chief_news("c", event("session.updated", json!({"id": "other", "todos": [{"content": "x"}]})), &mut snapshots), None);
+
+        let mut scopes = BTreeMap::new();
+        scopes.insert(
+            "session:c".to_string(),
+            serde_json::from_value(json!({"session": {"id": "c", "todos": [{"content": "Merge #412", "status": "completed"}]}})).unwrap(),
+        );
+        let snapshot = StreamMsg::Snapshot(crate::api::Snapshot { seq: "1".into(), scopes });
+        let news = chief_news("c", snapshot, &mut snapshots).unwrap();
+        assert!(chat.apply(news).0);
+        assert_eq!(chat.todos, [Todo { content: "Merge #412".into(), status: "completed".into(), active_form: String::new() }]);
     }
 
     #[test]

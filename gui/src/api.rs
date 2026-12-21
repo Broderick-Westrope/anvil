@@ -514,10 +514,22 @@ pub struct PartAppend {
     pub text: String,
 }
 
-/// The part of a session the GUI reads: its leaf, the newest message on the branch it shows.
+/// The part of a session the GUI reads: its leaf, the newest message on the branch it shows,
+/// and its todo list, which on the chief's session is Brodie's Today. The server leaves an empty
+/// list out.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct SessionRef {
     pub id: String,
     pub leaf_message_id: String,
+    pub todos: Vec<Todo>,
+}
+
+/// One item of a session's todo list. `status` is pending, in_progress or completed.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Todo {
+    pub content: String,
+    pub status: String,
+    pub active_form: String,
 }

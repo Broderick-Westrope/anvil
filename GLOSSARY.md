@@ -406,6 +406,13 @@ The exclusive hold a task call has on its subagent's child session. A second tas
 - **Code:** `subagentLease`, `subagentLeases` (`internal/agent/subagent_lease.go`)
 - **Not:** admission ownership, which covers one run and queues competing submissions.
 
+## Today
+
+The user's focuses for the day, in priority order: the chief's own `todos` list, which it seeds from each `/today` brief or replan and updates as leads finish. Each item's content names the leads, questions and PRs it concerns and its active form is the next step. The GUI pins it above the queue and badges each row an open item mentions; the TUI's chief window calls its todo pill Today. The chief's harness drops the generic todo nudges, and its compaction appends the list to the summary so the chief can keep editing it.
+
+- **Code:** `tools.WithToday`, `coordinator.todosTool` (`internal/agent/chief.go`), `todaySection`, `todayAfterCompaction` (`internal/agent/chief_summary.go`), `gui/src/today.rs`
+- **Not:** the day file (`days/<date>.md`), the plan as written; Today is the live one.
+
 ## Tool Access
 
 Which tools an agent may use: built-in tools by its `allowed_tools` filter and the global `disabled_tools` list, MCP tools and the MCP catalogue by its `allowed_mcp` map. The job tools come with bash. A positive `allowed_tools` list naming only built-ins keeps the catalogue; `disabled_tools` or a `!name` entry in a negative list removes it.

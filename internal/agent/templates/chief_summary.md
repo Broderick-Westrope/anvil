@@ -10,7 +10,7 @@ What the user and you were in the middle of discussing, in a few sentences: his 
 Decisions he made and instructions he gave in this conversation that no topic file or lead holds yet, each in his words where they matter, with the topic it belongs to. Leave this out when everything is recorded.
 
 ## Waiting on the user
-Asks you made that he hasn't answered, and proposals you put to him.
+Your open asks are in `lead_list`, so don't list them. Note only what you put to him in prose that no ask or proposal holds.
 
 ## Leads and questions
 One line per open lead or pending question you were tracking: its handle or question id and anything about it that `lead_list` can't show, such as what you told the lead or what you promised the user about it. No restated briefs or reports.

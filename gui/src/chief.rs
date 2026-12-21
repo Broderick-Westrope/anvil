@@ -464,7 +464,7 @@ mod tests {
     }
 
     fn snapshot(leaf: &str) -> ChiefNews {
-        ChiefNews::Snapshot { calls: vec![], busy: None, queue: None, leaf: Some(leaf.into()), again: false }
+        ChiefNews::Snapshot { calls: vec![], busy: None, queue: None, leaf: Some(leaf.into()), todos: None, again: false }
     }
 
     #[test]
@@ -513,7 +513,7 @@ mod tests {
                 lines: Some((vec![line], vec!["c8".into(), "c9".into()])),
             }],
         );
-        feed(&mut rt, vec![chief(ChiefNews::Leaf("c8".into()))]);
+        feed(&mut rt, vec![chief(ChiefNews::Session { leaf: Some("c8".into()), todos: Vec::new() })]);
         rt.frame(2.0);
         assert_eq!(calls(&rt, "message.branch_path").len(), 3, "a leaf the pane holds needs no read");
 

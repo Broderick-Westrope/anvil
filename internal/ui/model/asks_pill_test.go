@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/ui/styles"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 )
@@ -147,13 +148,13 @@ func TestTheAsksPillSitsBesideTheTodoPill(t *testing.T) {
 
 	var row string
 	for line := range strings.SplitSeq(pillsText(u), "\n") {
-		if strings.Contains(line, "To-Do") {
+		if strings.Contains(line, "Today") {
 			row = line
 		}
 	}
 
 	require.Contains(t, row, "1 ask · q41")
-	require.Less(t, strings.Index(row, "To-Do"), strings.Index(row, "1 ask"))
+	require.Less(t, strings.Index(row, "Today"), strings.Index(row, "1 ask"))
 }
 
 func TestAnExpandedPillsPanelOffersSectionSwitchingWithAsks(t *testing.T) {
@@ -164,4 +165,69 @@ func TestAnExpandedPillsPanelOffersSectionSwitchingWithAsks(t *testing.T) {
 	u.Update(ctrlT)
 
 	require.Contains(t, helpDescs(u.FullHelp()...), "switch section")
+}
+
+func TestTheChiefWindowsTodoPillReadsTodayWithNoSpinner(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		chief       string
+		wantLabel   string
+		wantSpinner bool
+	}{
+		"the chief's window": {chief: "sess-1", wantLabel: "Today 0/1"},
+		"another window":     {chief: "chief-elsewhere", wantLabel: "To-Do 0/1", wantSpinner: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			u := newAskingChiefUI(t, tc.chief)
+			u.session.Todos = []session.Todo{{Content: "Land tally#412", Status: session.TodoStatusInProgress, ActiveForm: "Review tally#412"}}
+			u.updateLayoutAndSize()
+			u.todoIsSpinning = true
+			spinner := ansi.Strip(u.todoSpinner.View())
+
+			var row string
+			for line := range strings.SplitSeq(pillsText(u), "\n") {
+				if strings.Contains(line, "0/1") {
+					row = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "│"))
+				}
+			}
+
+			require.Contains(t, row, tc.wantLabel+"  Review tally#412")
+			require.Equal(t, tc.wantSpinner, strings.HasPrefix(row, spinner+" "), row)
+		})
+	}
+}
+
+func TestTheChiefWindowsExpandedTodayListHasNoSpinner(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		chief       string
+		wantSpinner bool
+	}{
+		"the chief's window": {chief: "sess-1"},
+		"another window":     {chief: "chief-elsewhere", wantSpinner: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			u := newAskingChiefUI(t, tc.chief)
+			u.session.Todos = []session.Todo{{Content: "Land tally#412", Status: session.TodoStatusInProgress, ActiveForm: "Review tally#412"}}
+			u.focus = uiFocusMain
+			u.Update(ctrlT)
+			u.todoIsSpinning = true
+			spinner := ansi.Strip(u.todoSpinner.View())
+
+			var item string
+			for line := range strings.SplitSeq(pillsText(u), "\n") {
+				if strings.Contains(line, "Review tally#412") && !strings.Contains(line, "0/1") {
+					item = strings.TrimSpace(strings.Trim(strings.TrimSpace(line), "│"))
+				}
+			}
+
+			require.NotEmpty(t, item)
+			require.Equal(t, tc.wantSpinner, strings.HasPrefix(item, spinner+" "), item)
+			require.Equal(t, !tc.wantSpinner, strings.HasPrefix(item, styles.SpinnerIcon+" "), item)
+		})
+	}
 }

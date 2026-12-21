@@ -31,6 +31,7 @@ pub mod reading;
 pub mod refs;
 pub mod review;
 pub mod theme;
+pub mod today;
 pub mod transcript;
 pub mod ui;
 pub mod unread;

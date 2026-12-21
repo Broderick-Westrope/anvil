@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"charm.land/fantasy"
@@ -11,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func newTodosToolForTest(t *testing.T, existing []session.Todo) (fantasy.AgentTool, session.Service, context.Context) {
+func newTodosToolForTest(t *testing.T, existing []session.Todo, opts ...TodosOption) (fantasy.AgentTool, session.Service, context.Context) {
 	t.Helper()
 	conn, err := db.Connect(t.Context(), t.TempDir())
 	require.NoError(t, err)
@@ -25,7 +26,7 @@ func newTodosToolForTest(t *testing.T, existing []session.Todo) (fantasy.AgentTo
 		require.NoError(t, err)
 	}
 	ctx := context.WithValue(t.Context(), SessionIDContextKey, sess.ID)
-	return NewTodosTool(sessions), sessions, ctx
+	return NewTodosTool(sessions, opts...), sessions, ctx
 }
 
 func runTodosTool(t *testing.T, ctx context.Context, tool fantasy.AgentTool, todos ...TodoItem) (fantasy.ToolResponse, error) {
@@ -197,4 +198,19 @@ func TestTodosTool_ReportsTransitions(t *testing.T) {
 			require.Equal(t, tc.wantJustStarted, meta.JustStarted)
 		})
 	}
+}
+
+func TestTodosTool_TheChiefsListIsTheUsersToday(t *testing.T) {
+	t.Parallel()
+	today, _, todayCtx := newTodosToolForTest(t, nil, WithToday())
+	plain, _, plainCtx := newTodosToolForTest(t, nil)
+	item := TodoItem{Content: "Land ferry-sync", Status: "in_progress", ActiveForm: "Merge PR #12"}
+
+	chief, err := runTodosTool(t, todayCtx, today, item)
+	require.NoError(t, err)
+	other, err := runTodosTool(t, plainCtx, plain, item)
+	require.NoError(t, err)
+
+	require.True(t, strings.HasSuffix(chief.Content, "Status: 0 pending, 1 in progress, 0 completed\nThe user's Today list is updated."), chief.Content)
+	require.Contains(t, other.Content, "continue to use the todo list")
 }

@@ -58,6 +58,8 @@ fn every_scene_renders_a_full_window() {
         "home-compaction",
         "home-quiet",
         "home-closed-sheet",
+        "today",
+        "today-sheet",
         "away-selected",
         "empty",
     ] {

@@ -25,6 +25,7 @@ pub fn of_link(url: &str, linking: &Linking) -> CopyItem {
             Some((handle, _)) => CopyItem::new("handle", at_handle(handle)),
             None => CopyItem::new("lead ID", id),
         },
+        Destination::Question(id) => CopyItem::new("question ID", format!("q{id}")),
         Destination::File(path) => CopyItem::new("path", path.display().to_string()),
         Destination::Refused => match path_of(url) {
             Some(path) => CopyItem::new("path", path),

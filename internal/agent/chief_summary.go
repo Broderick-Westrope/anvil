@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	_ "embed"
+	"fmt"
+	"strings"
 	"time"
 
 	"charm.land/fantasy"
@@ -71,7 +73,7 @@ func (a *sessionAgent) chiefSummaryCall(call *sideCall, sess session.Session, hi
 		fantasy.WithTools(tools...),
 		fantasy.WithUserAgent(userAgent),
 	)
-	streamCall := call.streamCall(chiefSummaryPrompt + todoSection(sess.Todos))
+	streamCall := call.streamCall(chiefSummaryPrompt + todaySection(sess.Todos))
 	streamCall.Messages = history
 	streamCall.Headers = headers
 	streamCall.StopWhen = []fantasy.StopCondition{fantasy.StepCountIs(1)}
@@ -105,4 +107,41 @@ type refusingTool struct {
 
 func (*refusingTool) Run(context.Context, fantasy.ToolCall) (fantasy.ToolResponse, error) {
 	return fantasy.NewTextErrorResponse("Tools don't run while the conversation is being compacted; write the summary instead."), nil
+}
+
+// todaySection is the chief's todo list as its compaction sees it: the
+// user's Today, which the harness appends to the summary itself.
+func todaySection(todos []session.Todo) string {
+	if len(todos) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("\n\n## His Today list\n\n")
+	for _, t := range todos {
+		fmt.Fprintf(&sb, "- [%s] %s\n", t.Status, todayItem(t))
+	}
+	sb.WriteString("\nIt follows your summary word for word, so don't restate it.")
+	return sb.String()
+}
+
+// todayAfterCompaction is the user's Today as the chief reads it after a
+// compaction, so it can update the list rather than rebuild it.
+func todayAfterCompaction(todos []session.Todo) string {
+	if len(todos) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("\n\n## His Today list (your todos)\n\n")
+	for _, t := range todos {
+		fmt.Fprintf(&sb, "- [%s] %s\n", t.Status, todayItem(t))
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+// todayItem is a Today item's focus, with its next step while it's open.
+func todayItem(t session.Todo) string {
+	if t.ActiveForm == "" || t.Status == session.TodoStatusCompleted {
+		return t.Content
+	}
+	return fmt.Sprintf("%s (next: %s)", t.Content, t.ActiveForm)
 }

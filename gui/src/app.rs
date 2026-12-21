@@ -556,6 +556,16 @@ fn kinds(s: &mut State, selected: Option<Target>) {
     s.ensure_cursor();
 }
 
+/// The chief's todo list as Brodie's Today over the main fixture.
+fn today(s: &mut State, selected: Option<Target>) {
+    scene(s, None);
+    if let Some(chat) = s.chat.as_mut() {
+        chat.todos = fixture::today();
+    }
+    s.select(selected);
+    s.ensure_cursor();
+}
+
 /// The proposal open in the field.
 fn question_edit(s: &mut State) {
     scene(s, Some(Target::Question(41)));
@@ -664,6 +674,8 @@ pub fn spec() -> AppSpec<State> {
                 s.open_keys();
             }),
             ("home", |s| scene(s, None)),
+            ("today", |s| today(s, None)),
+            ("today-sheet", |s| today(s, Some(Target::Lead("lead-lint".into())))),
             ("home-attachments", |s| {
                 scene(s, None);
                 s.tray.paste(&fixture::screenshot()).expect("under the limit");
@@ -961,6 +973,7 @@ mod tests {
             ("ask", Target::Question(61)),
             ("ask-plain", Target::Question(62)),
             ("permission-followup", Target::Permission("perm-1".into())),
+            ("today-sheet", Target::Lead("lead-lint".into())),
         ];
         let spec = spec();
         for (name, target) in want {

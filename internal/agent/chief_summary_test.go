@@ -341,7 +341,7 @@ func TestAColdSummaryThatCallsAToolFailsWithoutAskingAgain(t *testing.T) {
 	require.Len(t, model.recorded(), 1)
 }
 
-func TestTheChiefsSummaryCarriesItsTodoList(t *testing.T) {
+func TestTheChiefsSummarySeesHisTodayList(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)
 	model := &recordingModel{respond: summaryReply}
@@ -352,7 +352,7 @@ func TestTheChiefsSummaryCarriesItsTodoList(t *testing.T) {
 	chiefConversation(t, env, sess.ID, 2)
 	sess, err := env.sessions.Get(t.Context(), sess.ID)
 	require.NoError(t, err)
-	sess.Todos = []session.Todo{{Content: "Name the ferry release", Status: session.TodoStatusInProgress}}
+	sess.Todos = []session.Todo{{Content: "Name the ferry release", Status: session.TodoStatusInProgress, ActiveForm: "Ask for names"}, {Content: "Ship tally#9", Status: session.TodoStatusCompleted, ActiveForm: "Merged"}}
 	_, err = env.sessions.Save(t.Context(), sess)
 	require.NoError(t, err)
 
@@ -360,8 +360,25 @@ func TestTheChiefsSummaryCarriesItsTodoList(t *testing.T) {
 
 	call := model.recorded()[0]
 	request := textOf(call.Prompt[len(call.Prompt)-1])
-	require.Contains(t, request, "## Current Todo List")
+	require.Contains(t, request, "## His Today list")
 	require.Contains(t, request, "Name the ferry release")
+	compacted, err := env.sessions.Get(t.Context(), sess.ID)
+	require.NoError(t, err)
+	msgs, err := env.messages.List(t.Context(), sess.ID)
+	require.NoError(t, err)
+	var summary string
+	for _, m := range msgs {
+		if m.ID == compacted.LeafMessageID {
+			for _, part := range m.Parts {
+				if c, ok := part.(message.CompactionContent); ok {
+					summary = c.Summary
+				}
+			}
+		}
+	}
+	require.True(t, strings.HasPrefix(summary, "## Thread\nNaming things."), "the model's summary comes first")
+	require.Contains(t, summary, "## His Today list (your todos)\n\n- [in_progress] Name the ferry release (next: Ask for names)\n- [completed] Ship tally#9", "the chief reads Today again after compacting")
+	require.NotContains(t, summary, "(next: Merged)")
 }
 
 type anthropicRecordingModel struct{ *recordingModel }
