@@ -98,6 +98,7 @@ pub fn launch_commands(folder: &str, url: &str) -> Result<[Vec<String>; 2], Stri
     Ok([open(&["-b", "com.microsoft.VSCode", "--", folder]), open(&[url])])
 }
 
+#[cfg(target_os = "macos")]
 fn run_command(argv: &[String]) -> Result<(), String> {
     let out = std::process::Command::new(&argv[0]).args(&argv[1..]).output().map_err(|err| format!("{}: {err}", argv[0]))?;
     if out.status.success() {
@@ -129,22 +130,27 @@ pub fn open_file_command(path: &std::path::Path, reveal: bool) -> Vec<String> {
     argv
 }
 
-#[cfg(target_os = "macos")]
-fn open_file_now(argv: &[String], name: &str) -> Result<(), String> {
-    let Err(why) = run_command(argv) else { return Ok(()) };
+/// Opens `path` with `run`, or shows it in Finder when `reveal`; when no app takes it, shows it
+/// in Finder instead. The error is the whole message to show.
+pub fn open_or_reveal(path: &std::path::Path, reveal: bool, mut run: impl FnMut(&[String]) -> Result<(), String>) -> Result<(), String> {
+    let name = crate::paths::file_name(path);
     let couldnt = |why: String| format!("Couldn't open {name}: {why}");
-    if argv.iter().any(|arg| arg == "-R") {
+    let Err(why) = run(&open_file_command(path, reveal)) else { return Ok(()) };
+    if reveal {
         return Err(couldnt(why));
     }
-    let mut reveal = argv.to_vec();
-    reveal.insert(1, "-R".into());
-    run_command(&reveal).map_err(couldnt)?;
-    Err(format!("No app opens {name}, so it's shown in Finder"))
+    run(&open_file_command(path, true)).map_err(couldnt)?;
+    Err(format!("No app opened {name}, so it's shown in Finder"))
+}
+
+#[cfg(target_os = "macos")]
+fn open_file_now(path: &std::path::Path, reveal: bool) -> Result<(), String> {
+    open_or_reveal(path, reveal, run_command)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn open_file_now(_argv: &[String], name: &str) -> Result<(), String> {
-    Err(format!("Couldn't open {name}: opening files works on macOS only"))
+fn open_file_now(path: &std::path::Path, _reveal: bool) -> Result<(), String> {
+    Err(format!("Couldn't open {}: opening files works on macOS only", crate::paths::file_name(path)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -339,7 +345,8 @@ impl Actions {
         };
     }
 
-    /// Links a capturing outbox took, oldest first.
+    /// What a capturing outbox took instead of handing to the system, oldest first: Revu links
+    /// from `launch` and `open` command lines from `open_file`.
     pub fn launched(&self) -> &[String] {
         &self.launched
     }
@@ -355,9 +362,9 @@ impl Actions {
     /// Opens `path` in its default app, or shows it in Finder (`reveal`), on a thread of its own.
     /// A failure comes back as `Update::NotOpened`; false when no thread could start.
     pub fn open_file(&mut self, path: &std::path::Path, reveal: bool) -> bool {
-        let argv = open_file_command(path, reveal);
-        let name = crate::paths::file_name(path);
-        self.in_background(&argv.join(" "), move || open_file_now(&argv, &name))
+        let shown = open_file_command(path, reveal).join(" ");
+        let path = path.to_path_buf();
+        self.in_background(&shown, move || open_file_now(&path, reveal))
     }
 
     fn in_background(&mut self, what: &str, job: impl FnOnce() -> Result<(), String> + Send + 'static) -> bool {
@@ -567,6 +574,21 @@ mod tests {
             state: None,
         };
         actions.hold(hold, clock)
+    }
+
+    #[test]
+    fn a_file_no_app_opens_is_shown_in_finder_instead() {
+        let path = std::path::Path::new("/w/plan.mmd");
+        let mut ran = Vec::new();
+        let result = open_or_reveal(path, false, |argv| {
+            ran.push(argv.join(" "));
+            if argv.iter().any(|a| a == "-R") { Ok(()) } else { Err("no application".into()) }
+        });
+        assert_eq!(ran, ["/usr/bin/open -- /w/plan.mmd", "/usr/bin/open -R -- /w/plan.mmd"]);
+        assert_eq!(result, Err("No app opened plan.mmd, so it's shown in Finder".into()));
+        let failed = open_or_reveal(path, true, |_| Err("gone".into()));
+        assert_eq!(failed, Err("Couldn't open plan.mmd: gone".into()));
+        assert_eq!(open_or_reveal(path, false, |_| Ok(())), Ok(()));
     }
 
     #[test]
