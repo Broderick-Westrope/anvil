@@ -425,10 +425,11 @@ fn verdict(lines: &[&str]) -> Option<String> {
         .position(|line| line.trim_start().starts_with('#') && strip_markdown(line).eq_ignore_ascii_case("verdict"))
         .and_then(|at| lines[at + 1..].iter().map(|line| strip_markdown(line)).find(|line| !line.is_empty()));
     let inline = || {
-        lines.iter().take(12).find_map(|line| {
+        lines.iter().enumerate().find_map(|(at, line)| {
             let plain = strip_markdown(line);
             let lower = plain.to_lowercase();
-            let word = ["verdict:", "outcome:", "recommendation:"].into_iter().find(|word| lower.starts_with(word))?;
+            let words: &[&str] = if at < 12 { &["verdict:", "outcome:", "recommendation:"] } else { &["verdict:"] };
+            let word = words.iter().find(|word| lower.starts_with(*word))?;
             Some(plain[word.len()..].trim().to_string())
         })
     };
@@ -580,6 +581,10 @@ mod tests {
     fn a_review_reads_as_its_verdict_and_finding_counts() {
         let review = "# Code Review\n\n**Verdict: REQUEST CHANGES** — copy fidelity needs fixes.\n\n## Critical\n\n- `a.rs:29` — links open wrong\n\n## Important\n\nNone.\n\n## Suggestions\n\n1. rename x\n2. trim y\n\nsubagent_id: r1";
         assert_eq!(said(review).as_deref(), Some("Request changes · 1 critical, 2 suggestions"));
+        let long = format!("# Code Review\n\n{}\n**Verdict: REQUEST CHANGES**\n\n## Important\n\n- a", "Context line.\n".repeat(15));
+        assert_eq!(said(&long).as_deref(), Some("Request changes · 1 important"));
+        let late_outcome = format!("{}Outcome: APPROVE", "Context line.\n".repeat(15));
+        assert_eq!(said(&late_outcome).as_deref(), Some("Context line."), "only a verdict counts past the opening lines");
         let parts = outcome(review).unwrap();
         assert_eq!((parts.verdict.as_str(), parts.detail.as_str()), ("Request changes", "1 critical, 2 suggestions"));
         let clean = "# Code Review\n\nOutcome: **APPROVE**. I found no Critical or Important issues.\n\n## Critical\n\nNone.\n\n## Important\n\nNone.";
