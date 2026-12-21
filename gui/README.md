@@ -65,7 +65,7 @@ The bundle comes from Rune's own installer, `scripts/mac-app` in the pinned Rune
 
 An app opened from the Dock, Spotlight or Raycast doesn't see your shell's environment, only launchd's (`HOME`, `USER`, `PATH=/usr/bin:/bin:/usr/sbin:/sbin`). The default data dir works from that; if you point Anvil elsewhere with `ANVIL_GLOBAL_DATA` or `XDG_DATA_HOME` in a shell rc, the app won't see it unless you also `launchctl setenv` it.
 
-The icon is the mockup's anvil mark: `gui/macos/make-icon.sh` draws it (`icon.swift`) and rewrites `gui/macos/icon.icns`.
+The icon is the anvil mark drawn in `gui/macos/icon.swift`, which the top bar's wordmark (`theme::ANVIL`) draws too: `gui/macos/make-icon.sh` runs it and rewrites `gui/macos/icon.icns`.
 
 ## Not in v1
 
