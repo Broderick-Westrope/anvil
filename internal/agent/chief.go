@@ -226,3 +226,11 @@ func (c *coordinator) refuseLeadRun(ctx context.Context, sessionID string) error
 	}
 	return nil
 }
+
+// todosTool is the todos tool, whose list is the user's Today for the chief.
+func (c *coordinator) todosTool(agentName string, depth int) fantasy.AgentTool {
+	if c.isChief(agentName, depth) {
+		return tools.NewTodosTool(c.sessions, tools.WithToday())
+	}
+	return tools.NewTodosTool(c.sessions)
+}

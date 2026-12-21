@@ -34,13 +34,18 @@ type TodosResponseMetadata struct {
 	Total         int            `json:"total"`
 }
 
-// TodosForToday makes the todos tool the chief's: the list is the user's
-// Today, so its result says so rather than urging the model to work it.
-func TodosForToday(o *todosOptions) { o.today = true }
+// TodosOption configures the todos tool.
+type TodosOption func(*todosOptions)
 
 type todosOptions struct{ today bool }
 
-func NewTodosTool(sessions session.Service, opts ...func(*todosOptions)) fantasy.AgentTool {
+// WithToday makes the todos tool the chief's: the list is the user's Today,
+// so its result says so rather than urging the model to work it.
+func WithToday() TodosOption {
+	return func(o *todosOptions) { o.today = true }
+}
+
+func NewTodosTool(sessions session.Service, opts ...TodosOption) fantasy.AgentTool {
 	var o todosOptions
 	for _, opt := range opts {
 		opt(&o)

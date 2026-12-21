@@ -2529,11 +2529,3 @@ type modelSelection struct {
 	large config.SelectedModel
 	small config.SelectedModel
 }
-
-// todosTool is the todos tool, whose list is the user's Today for the chief.
-func (c *coordinator) todosTool(agentName string, depth int) fantasy.AgentTool {
-	if c.isChief(agentName, depth) {
-		return tools.NewTodosTool(c.sessions, tools.TodosForToday)
-	}
-	return tools.NewTodosTool(c.sessions)
-}
