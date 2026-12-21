@@ -226,7 +226,7 @@ pub fn subagent_id(result: &str) -> Option<String> {
 
 pub fn kind_of_handle(handle: &str) -> String {
     match handle.rsplit_once('-') {
-        Some((role, suffix)) if !role.is_empty() && suffix.chars().all(|c| c.is_ascii_hexdigit()) => role.to_string(),
+        Some((kind, suffix)) if !kind.is_empty() && suffix.chars().all(|c| c.is_ascii_hexdigit()) => kind.to_string(),
         _ if handle.is_empty() => "specialist".to_string(),
         _ => handle.to_string(),
     }
@@ -385,8 +385,16 @@ fn severity(heading: &str) -> Option<&'static str> {
 fn findings(lines: &[&str]) -> Vec<(String, usize, bool)> {
     let mut sections: Vec<(String, usize, usize)> = Vec::new();
     let mut current: Option<usize> = None;
+    let mut fenced = false;
     for line in lines {
         let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
         if trimmed.starts_with("###") {
             if let Some(at) = current.filter(|_| !says_nothing(trimmed)) {
                 sections[at].1 += 1;
@@ -415,7 +423,7 @@ fn findings(lines: &[&str]) -> Vec<(String, usize, bool)> {
         .collect()
 }
 
-fn verdict(lines: &[&str]) -> Option<String> {
+fn verdict(lines: &[&str]) -> Option<(String, String)> {
     let under_heading = lines
         .iter()
         .position(|line| line.trim_start().starts_with('#') && strip_markdown(line).eq_ignore_ascii_case("verdict"))
@@ -429,8 +437,8 @@ fn verdict(lines: &[&str]) -> Option<String> {
             Some(plain[word.len()..].trim().to_string())
         })
     };
-    let rest = under_heading.or_else(inline)?;
-    Some(verdict_words(&rest))
+    let rest = under_heading.filter(|line| !line.starts_with("```")).or_else(inline)?;
+    Some((verdict_words(&rest), rest))
 }
 
 fn verdict_words(rest: &str) -> String {
@@ -456,7 +464,9 @@ fn verdict_words(rest: &str) -> String {
 
 fn is_pass(verdict: &str) -> bool {
     let lower = verdict.to_lowercase();
-    let conditional = ["with fixes", " but", "not "].iter().any(|word| lower.contains(word));
+    let conditional = ["with fixes", " but", "not ", " once", " after", " if ", " until", "pending", "unless", "fix"]
+        .iter()
+        .any(|word| lower.contains(word));
     !conditional && ["approve", "looks solid", "lgtm", "ready", "holds", "ship"].iter().any(|word| lower.starts_with(word))
 }
 
@@ -466,9 +476,9 @@ pub fn outcome(result: &str) -> Option<Outcome> {
     }
     let lines: Vec<&str> = result.lines().filter(|line| !line.starts_with("subagent_id: ")).collect();
     let counts = findings(&lines);
-    let verdict = verdict(&lines);
+    let (verdict, verdict_line) = verdict(&lines).unzip();
     if !counts.is_empty() {
-        let passed = verdict.as_deref().is_some_and(is_pass);
+        let passed = verdict_line.as_deref().is_some_and(is_pass);
         let shown: Vec<String> = counts
             .iter()
             .filter(|(name, n, headings)| *n > 0 && !(passed && !headings && (name == "critical" || name == "important")))
@@ -618,6 +628,16 @@ mod tests {
         );
         assert_eq!(said("Asked the devs. They agreed.").as_deref(), Some("Asked the devs."), "a word that only ends in vs still ends one");
         assert_eq!(said("Yes!").as_deref(), Some("Yes!"), "with nothing better the first sentence stands");
+    }
+
+    #[test]
+    fn fenced_lines_and_conditional_approvals_keep_counts_honest() {
+        let diff = "## Critical\n\n- one\n\n```diff\n- old\n+ new\n```\n\n```sh\n# run it\n```\n- two";
+        assert_eq!(outcome(diff).map(|o| o.to_string()), Some("2 critical".to_string()));
+        let shout = "**Verdict: APPROVE with fixes**\n\n## Critical\n\n- null deref";
+        assert!(outcome(shout).unwrap().to_string().ends_with("1 critical"));
+        let once = "Outcome: Ready once the two critical issues are fixed.\n\n## Critical\n\n- a\n- b";
+        assert!(outcome(once).unwrap().to_string().ends_with("2 critical"));
     }
 
     #[test]

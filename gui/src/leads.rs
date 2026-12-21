@@ -350,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn a_role_lists_its_calls_when_pressed_and_the_trace_shows_all_on_asking() {
+    fn a_specialist_lists_its_calls_when_pressed_and_the_trace_shows_all_on_asking() {
         let mut rt = runtime("lead-gate");
         assert!(!texts(&rt).iter().any(|t| t == "Request changes · 2 important, 1 suggestion"));
         rt.click("spec-reviewer");
