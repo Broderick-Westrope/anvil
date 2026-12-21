@@ -402,6 +402,12 @@ mod headless {
         assert!(rt.take_url_requests().is_empty());
         right_click(&mut rt, "copy:TLY-1432", "0");
         assert_eq!(copied(&board).as_deref(), Some("TLY-1432"));
+        board.set_text("");
+        rt.update(|_: &mut State, tx: &mut rune::Tx| tx.focus("copy:TLY-1433", true));
+        rt.frame(1.0 / 60.0);
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(copied(&board).as_deref(), Some("TLY-1433"), "Return on a focused key copies it");
         right_click(&mut rt, "copy:TLY-1433", "0");
         assert_eq!(copied(&board).as_deref(), Some("TLY-1433"));
     }
@@ -428,7 +434,7 @@ mod headless {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
-        assert_eq!(copied(&board).as_deref(), Some("-old\n+new"));
+        assert_eq!(copied(&board).as_deref(), Some("-old\n+new\n"), "a copied patch keeps its final newline for git apply");
     }
 
     #[test]

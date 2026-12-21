@@ -75,7 +75,7 @@ const NOT_TICKETS: &[&str] = &[
     "CST", "CDT", "MST", "MDT", "PST", "PDT",
 ];
 
-pub fn is_ticket(word: &str) -> bool {
+fn is_ticket(word: &str) -> bool {
     let Some((key, number)) = word.split_once('-') else { return false };
     (2..=10).contains(&key.len())
         && key.bytes().all(|b| b.is_ascii_uppercase())
@@ -181,6 +181,7 @@ impl State {
                 }
             }
             Destination::Lead(id) => self.open_lead(&id),
+            Destination::Copy(id) if tx.by_keys() => self.copy(&id, tx),
             Destination::Copy(_) => {}
             Destination::File(path) => self.open_file(&path, tx.clock()),
             Destination::Refused if url.starts_with(FILE) => {

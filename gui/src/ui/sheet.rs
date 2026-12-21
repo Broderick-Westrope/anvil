@@ -196,7 +196,7 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
             } else if let Some(path) = paths::path_of(url) {
                 format!("Open {path}")
             } else if let Some(id) = url.strip_prefix(links::COPY_ONLY) {
-                format!("Right-click to copy {id}")
+                format!("Right-click or press Return to copy {id}")
             } else {
                 url.to_string()
             })
@@ -217,16 +217,11 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
         })
         .code_frame_key(format!("{look:?}"))
         .code_frame(move |card, code| {
-            copy_frame(
-                card,
-                format!("copy-code-{}", code.index),
-                "Copy code",
-                code.source.strip_suffix('\n').unwrap_or(code.source),
-                code.open,
-                look,
-            )
+            copy_frame(card, format!("copy-code-{}", code.index), "Copy code", code.source.to_string(), code.open, look)
         })
-        .diff_frame(move |card, diff| copy_frame(card, format!("copy-diff-{}", diff.index), "Copy diff", diff.source, diff.open, look))
+        .diff_frame(move |card, diff| {
+            copy_frame(card, format!("copy-diff-{}", diff.index), "Copy diff", with_final_newline(diff.source), diff.open, look)
+        })
         .render(&style)
 }
 
@@ -237,12 +232,15 @@ struct CopyLook {
     fill: rune::Color,
 }
 
-fn copy_frame(card: El, key: String, label: &'static str, source: &str, streaming: bool, look: CopyLook) -> El {
+fn with_final_newline(source: &str) -> String {
+    if source.is_empty() || source.ends_with('\n') { source.to_string() } else { format!("{source}\n") }
+}
+
+fn copy_frame(card: El, key: String, label: &'static str, source: String, streaming: bool, look: CopyLook) -> El {
     let frame = col().key(format!("{key}/frame")).w_full().hover_group().child(card);
-    if streaming {
+    if streaming || source.is_empty() {
         return frame;
     }
-    let source = source.to_string();
     let button = text("Copy")
         .key(key)
         .label(label)
