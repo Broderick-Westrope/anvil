@@ -19,6 +19,7 @@ enum Sniff {
     Jpeg,
     Gif,
     Webp,
+    Html,
 }
 
 #[rustfmt::skip]
@@ -32,6 +33,7 @@ const OPEN_TYPES: &[(&str, Sniff)] = &[
     ("scss", Sniff::Text), ("sql", Sniff::Text), ("proto", Sniff::Text), ("diff", Sniff::Text),
     ("patch", Sniff::Text), ("tf", Sniff::Text),
     ("png", Sniff::Png), ("jpg", Sniff::Jpeg), ("jpeg", Sniff::Jpeg), ("gif", Sniff::Gif), ("webp", Sniff::Webp),
+    ("html", Sniff::Html), ("htm", Sniff::Html),
 ];
 
 const NEVER_LINKED: &[&str] = &["/usr", "/bin", "/sbin", "/dev", "/etc", "/system", "/private/etc", "/volumes", "/net", "/network"];
@@ -41,7 +43,7 @@ const CLOUD_SYNCED_HOME_DIRS: &[&str] = &["Library/CloudStorage", "Library/Mobil
 const MAX_WORDS_ACROSS_SPACES: usize = 8;
 
 /// What Go's `http.DetectContentType` reads as HTML or XML after leading whitespace, which the
-/// TUI's sniff turns away from a text type.
+/// TUI's sniff turns away from a text type. All but `<?xml` read as HTML, which `.html` needs.
 const NOT_PLAIN_TAGS: &[&str] = &[
     "<!doctype html",
     "<html",
@@ -351,6 +353,7 @@ fn sniffs_as(path: &Path, want: Sniff) -> bool {
         Sniff::Gif => head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a"),
         Sniff::Webp => head.len() >= 14 && head.starts_with(b"RIFF") && &head[8..14] == b"WEBPVP",
         Sniff::Text => plain_text(&head),
+        Sniff::Html => leading_tag(&head).is_some_and(|tag| tag != "<?xml"),
     }
 }
 
@@ -368,9 +371,17 @@ fn plain_text(head: &[u8]) -> bool {
     if head.iter().any(binary) {
         return false;
     }
+    leading_tag(head).is_none()
+}
+
+/// The `NOT_PLAIN_TAGS` entry `head` starts with after whitespace, as Go's sniff matches it.
+fn leading_tag(head: &[u8]) -> Option<&'static str> {
     let start = head.iter().position(|b| !b" \t\n\x0c\r".contains(b)).unwrap_or(head.len());
     let lead = String::from_utf8_lossy(&head[start..]).to_lowercase();
-    !NOT_PLAIN_TAGS.iter().any(|tag| lead.strip_prefix(tag).is_some_and(|rest| tag.starts_with("<?") || rest.starts_with([' ', '>'])))
+    NOT_PLAIN_TAGS
+        .iter()
+        .copied()
+        .find(|tag| lead.strip_prefix(tag).is_some_and(|rest| tag.starts_with("<?") || rest.starts_with([' ', '>'])))
 }
 
 pub fn file_name(path: &Path) -> String {
@@ -422,6 +433,7 @@ mod tests {
             Sniff::Jpeg => "image/jpeg",
             Sniff::Gif => "image/gif",
             Sniff::Webp => "image/webp",
+            Sniff::Html => "text/html",
         };
         let mut gui: Vec<(String, String)> = OPEN_TYPES.iter().map(|&(ext, sniff)| (ext.to_string(), mime(sniff).to_string())).collect();
         tui.sort();
@@ -501,9 +513,9 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn only_text_source_and_images_open_and_the_rest_is_revealed() {
+    fn only_text_source_images_and_html_open_and_the_rest_is_revealed() {
         use std::os::unix::fs::PermissionsExt;
-        let home = home_with(&["run.sh", "notes.md", "tool", "cert.p12", "mock.html", "x.code-workspace"]);
+        let home = home_with(&["run.sh", "notes.md", "tool", "cert.p12", "x.code-workspace", "doc.pdf", "pic.svg"]);
         let file = |name: &str| home.path().join(name);
         std::fs::write(file("page.md"), "<html><script>x</script></html>").unwrap();
         std::fs::write(file("pic.png"), b"\x89PNG\r\n\x1a\n....").unwrap();
@@ -515,10 +527,21 @@ mod tests {
             std::fs::write(file(name), head).unwrap();
         }
         std::fs::write(file("utf16.txt"), b"\xFF\xFEh\x00i\x00").unwrap();
+        std::fs::write(file("mock.html"), "<!DOCTYPE html>\n<html><script>x</script></html>").unwrap();
+        std::fs::write(file("page.HTM"), "  <html lang=\"en\"></html>").unwrap();
+        std::fs::write(file("script.html"), "#!/bin/sh\nrm -rf ~\n").unwrap();
+        std::fs::write(file("xml.html"), "<?xml version=\"1.0\"?><svg/>").unwrap();
+        std::fs::write(file("exec.html"), "<html></html>").unwrap();
+        std::fs::set_permissions(file("exec.html"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink(file("run.sh"), file("link.html")).unwrap();
+        std::os::unix::fs::symlink(file("mock.html"), file("to-mock.md")).unwrap();
         std::fs::create_dir_all(file("Thing.app")).unwrap();
-        for name in ["notes.md", "pic.png", "utf16.txt"] {
+        for name in ["notes.md", "pic.png", "utf16.txt", "mock.html", "page.HTM"] {
             assert_eq!(how_to_open(&file(name)), Opening::Open, "{name}");
         }
+        let real = |name: &str| std::fs::canonicalize(file(name)).unwrap();
+        assert_eq!(how_to_open(&real("link.html")), Opening::Reveal, "a symlink is judged by the script it points at");
+        assert_eq!(how_to_open(&real("to-mock.md")), Opening::Open, "and by the HTML it points at");
         let fifo = file("pipe.md");
         assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
         assert_eq!(how_to_open(&fifo), Opening::Reveal, "a pipe is never opened, so the sniff can't block on it");
@@ -527,8 +550,12 @@ mod tests {
             "run.sh",
             "tool",
             "cert.p12",
-            "mock.html",
             "x.code-workspace",
+            "doc.pdf",
+            "pic.svg",
+            "script.html",
+            "xml.html",
+            "exec.html",
             "page.md",
             "fake.png",
             "exec.md",

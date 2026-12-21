@@ -135,6 +135,8 @@ func TestFileOpenFeatureOpensPassiveTypes(t *testing.T) {
 		"a PNG":                      {name: "a.png", content: "\x89PNG\r\n\x1a\nthe bytes"},
 		"a JPEG named .jpeg":         {name: "a.jpeg", content: "\xff\xd8\xffthe bytes"},
 		"text longer than the sniff": {name: "long.log", content: strings.Repeat("line\n", 200)},
+		"an HTML mock":               {name: "mock.html", content: "<!DOCTYPE html>\n<html><script>x</script></html>"},
+		"HTML named .htm":            {name: "page.HTM", content: "  <html lang=\"en\"><body></body></html>"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -158,10 +160,9 @@ func TestFileOpenFeatureWontOpenWhatTheOSWouldRun(t *testing.T) {
 		"a Windows program, whatever its case": {
 			setup: func(t *testing.T, ft *fileOpenTest) string { return ft.write(t, "setup.EXE", 0o644) },
 		},
-		"HTML, which runs in a browser": {setup: func(t *testing.T, ft *fileOpenTest) string { return ft.write(t, "a.html", 0o644) }},
-		"SVG, which runs in a browser":  {setup: func(t *testing.T, ft *fileOpenTest) string { return ft.write(t, "a.svg", 0o644) }},
-		"a remote desktop file":         {setup: func(t *testing.T, ft *fileOpenTest) string { return ft.write(t, "a.rdp", 0o644) }},
-		"no extension":                  {setup: func(t *testing.T, ft *fileOpenTest) string { return ft.write(t, "Makefile", 0o644) }},
+		"SVG, which runs in a browser": {setup: func(t *testing.T, ft *fileOpenTest) string { return ft.write(t, "a.svg", 0o644) }},
+		"a remote desktop file":        {setup: func(t *testing.T, ft *fileOpenTest) string { return ft.write(t, "a.rdp", 0o644) }},
+		"no extension":                 {setup: func(t *testing.T, ft *fileOpenTest) string { return ft.write(t, "Makefile", 0o644) }},
 		"a trailing dot": {setup: func(t *testing.T, ft *fileOpenTest) string {
 			if runtime.GOOS == "windows" {
 				t.Skip("Windows drops the dot")
@@ -232,14 +233,17 @@ func TestFileOpenFeatureSaysWhyItWontOpen(t *testing.T) {
 		content string
 		why     string
 	}{
-		"ExtendScript":                      {name: "a.jsx", content: "alert(1)", why: "since only text, source and images open"},
-		"a PDF, whose scripts Acrobat runs": {name: "a.pdf", content: "%PDF-1.7\n", why: "since only text, source and images open"},
-		"a spreadsheet's formula":           {name: "a.csv", content: "=1+1", why: "since only text, source and images open"},
+		"ExtendScript":                      {name: "a.jsx", content: "alert(1)", why: "since only text, source, images and HTML open"},
+		"a PDF, whose scripts Acrobat runs": {name: "a.pdf", content: "%PDF-1.7\n", why: "since only text, source, images and HTML open"},
+		"a spreadsheet's formula":           {name: "a.csv", content: "=1+1", why: "since only text, source, images and HTML open"},
 		"a README that opens with HTML": {
 			name: "README.md", content: `<p align="center"><img src="logo.png"></p>`,
 			why: "since its contents don't look like .md",
 		},
-		"an empty image": {name: "a.png", content: "", why: "since its contents don't look like .png"},
+		"an empty image":               {name: "a.png", content: "", why: "since its contents don't look like .png"},
+		"a script named as HTML":       {name: "a.html", content: "#!/bin/sh\nrm -rf ~\n", why: "since its contents don't look like .html"},
+		"XML named as HTML":            {name: "a.html", content: "<?xml version=\"1.0\"?><svg/>", why: "since its contents don't look like .html"},
+		"SVG, which runs in a browser": {name: "a.svg", content: "<svg></svg>", why: "since only text, source, images and HTML open"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
