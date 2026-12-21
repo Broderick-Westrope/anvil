@@ -264,6 +264,9 @@ impl State {
             self.actions.say("PR link isn't https", tx.clock());
             return;
         }
+        if self.actions.withheld(&pr.url) {
+            return;
+        }
         let number = pr.number;
         let opened = tx.open_url_then(&pr.url, move |s: &mut State, result, tx: &mut Tx| {
             if let Err(why) = result {

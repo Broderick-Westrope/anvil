@@ -276,6 +276,18 @@ pub struct Actions {
     /// Targets whose held send went out since the last `take_went_out`.
     went_out: Vec<Target>,
     launched: Vec<String>,
+    /// `keeps_apps_shut`: opens and launches are logged and recorded in `launched`, never run.
+    no_open: bool,
+}
+
+/// Whether the GUI should keep other apps shut: `ANVIL_GUI_NO_OPEN` (`1` on, `0` off), else on
+/// when an agent's shell started it (`ANVIL=1`), since anything it opens lands on Brodie's desktop.
+pub fn keeps_apps_shut(var: impl Fn(&str) -> Option<String>) -> bool {
+    match var("ANVIL_GUI_NO_OPEN").as_deref().map(str::trim) {
+        Some("1" | "true") => true,
+        Some("0" | "false") => false,
+        _ => var("ANVIL").as_deref() == Some("1"),
+    }
 }
 
 impl Actions {
@@ -289,7 +301,23 @@ impl Actions {
             notice: None,
             went_out: Vec::new(),
             launched: Vec::new(),
+            no_open: false,
         }
+    }
+
+    pub fn set_no_open(&mut self, no_open: bool) {
+        self.no_open = no_open;
+    }
+
+    /// True when apps are kept shut (`keeps_apps_shut`): logs "would open `what`" and records it
+    /// in `launched` instead, so the caller opens nothing.
+    pub fn withheld(&mut self, what: &str) -> bool {
+        if !self.no_open {
+            return false;
+        }
+        eprintln!("anvil-gui: would open {what}");
+        self.launched.push(what.to_string());
+        true
     }
 
     pub fn set_outbox(&mut self, outbox: Outbox) {
@@ -346,8 +374,9 @@ impl Actions {
         };
     }
 
-    /// What a capturing outbox took instead of handing to the system, oldest first: Revu links
-    /// from `launch` and `open` command lines from `open_file`.
+    /// What a capturing outbox, or a run that keeps apps shut, took instead of handing to the
+    /// system, oldest first: Revu links from `launch`, `open` command lines from `open_file`, and
+    /// web links `withheld` refused.
     pub fn launched(&self) -> &[String] {
         &self.launched
     }
@@ -369,6 +398,9 @@ impl Actions {
     }
 
     fn in_background(&mut self, what: &str, job: impl FnOnce() -> Result<(), String> + Send + 'static) -> bool {
+        if self.withheld(what) {
+            return true;
+        }
         let Outbox::Live { updates, waker } = &self.outbox else {
             self.launched.push(what.to_string());
             return true;
@@ -590,6 +622,30 @@ mod tests {
         let failed = open_or_reveal(path, true, |_| Err("gone".into()));
         assert_eq!(failed, Err("Couldn't open plan.mmd: gone".into()));
         assert_eq!(open_or_reveal(path, false, |_| Ok(())), Ok(()));
+    }
+
+    #[test]
+    fn apps_stay_shut_under_an_agent_or_when_asked() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string())
+        };
+        assert!(!keeps_apps_shut(env(&[])));
+        assert!(keeps_apps_shut(env(&[("ANVIL", "1")])));
+        assert!(keeps_apps_shut(env(&[("ANVIL_GUI_NO_OPEN", "1")])));
+        assert!(keeps_apps_shut(env(&[("ANVIL_GUI_NO_OPEN", "true")])));
+        assert!(!keeps_apps_shut(env(&[("ANVIL", "1"), ("ANVIL_GUI_NO_OPEN", "0")])));
+    }
+
+    #[test]
+    fn a_live_run_that_keeps_apps_shut_records_what_it_would_open_and_runs_nothing() {
+        let (updates, inbox) = std::sync::mpsc::channel();
+        let mut actions = Actions::new(Outbox::Live { updates, waker: std::sync::Arc::new(|| {}) });
+        actions.set_no_open(true);
+        assert!(actions.open_file(std::path::Path::new("/w/plan.md"), false));
+        assert!(actions.launch("/w", "vscode://x/focus?path=%2Fw"));
+        assert!(actions.withheld("https://github.com/o/r/pull/1"));
+        assert_eq!(actions.launched(), ["/usr/bin/open -- /w/plan.md", "vscode://x/focus?path=%2Fw", "https://github.com/o/r/pull/1"]);
+        assert!(inbox.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "no launch thread ran");
     }
 
     #[test]
