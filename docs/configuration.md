@@ -544,7 +544,7 @@ them in `options.expanded_tools` (globs work, such as `"mcp_*"`).
 | `options.links.github_owners` | none | GitHub owners for a bare `repo#12` in the GUI, in order. A repo seen under one owner in a GitHub link (a lead's PR, a URL in the chief's or a lead's text) links there; one seen under several links to the first of them listed here; one never seen links to the first owner listed. With none listed, such a reference stays text. `owner/repo#12` always links. A project config's owners come after the global config's, since lists from both are joined |
 | `options.links.linear_workspace` | none | Linear workspace URL, such as `https://linear.app/acme`, that the issue keys of `options.links.linear_teams` link into in the GUI |
 | `options.links.linear_teams` | none | Linear team keys, such as `ENG`, whose issue keys (`ENG-123`) link into `options.links.linear_workspace`. A team seen in a Linear issue link links to that link's workspace without being listed. A team tied to two workspaces (listed here and seen elsewhere, or seen in both) stays text, as do other keys and project keys like `P-ENG-12` |
-| `options.notes_roots` | none | Folders whose git repos hold notes rather than code, such as `["~/notes"]`. A lead's commits in a repo at or under one of them leave its review card's changes, so they don't count towards it being ready to review, and show as one "Recorded" line the GUI can expand to the files. They are also the only place the chief's `note_edit` tool can edit and commit: one tracked, clean Markdown file per call, under your permission rules (`"note_edit": {"*": "allow"}` stops it asking; keep it asking for the files that steer agents by listing `"*/AGENTS.md": "ask"` and `"*/CLAUDE.md": "ask"` after it (the last matching rule wins), or `deny` to fence them off; with an enforcing bouncer that answers explicit asks, only `deny` holds). Lists from the global and project configs are joined, so a project config can widen where `note_edit` writes too |
+| `options.notes_roots` | none | Folders whose git repos hold notes rather than code, such as `["~/notes"]`. A lead's commits in a repo at or under one of them leave its review card's changes, so they don't count towards it being ready to review, and show as one "Recorded" line the GUI can expand to the files. Lists from the global and project configs are joined |
 
 ## Secret Masking
 
@@ -563,9 +563,8 @@ OpenAI, Anthropic and others) or assigned to a secret-looking name.
 Identifiers such as `cus_` and publishable `pk_` keys are left alone.
 
 The agent can't write a placeholder into a file or a command: `write`,
-`edit`, `multiedit`, `note_edit` and `bash` refuse it and suggest an
-environment reference instead. To put a real key in a file, do it
-yourself.
+`edit`, `multiedit` and `bash` refuse it and suggest an environment
+reference instead. To put a real key in a file, do it yourself.
 
 ```json
 {

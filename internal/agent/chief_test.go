@@ -334,10 +334,8 @@ func hasQuickShell(built []fantasy.AgentTool) bool {
 	return !background
 }
 
-func TestTheChiefCantDoTheWorkItself(t *testing.T) {
+func TestTheChiefsBashIsTheQuickShell(t *testing.T) {
 	t.Parallel()
-	removed := []string{tools.EditToolName, tools.MultiEditToolName, tools.WriteToolName, tools.DownloadToolName, tools.RenameToolName}
-	kept := []string{TaskToolName, tools.BashToolName, tools.ViewToolName, tools.GrepToolName, tools.TodosToolName, tools.JobOutputToolName, tools.JobKillToolName, tools.JobListToolName}
 	tests := map[string]struct {
 		chief     bool
 		agent     string
@@ -363,51 +361,7 @@ func TestTheChiefCantDoTheWorkItself(t *testing.T) {
 			built, _, err := c.buildToolsWithState(t.Context(), config.Agent{ID: tt.agent}, tt.depth, nil, nil, nil, nil, nil)
 			require.NoError(t, err)
 
-			var names []string
-			for _, tool := range built {
-				names = append(names, tool.Info().Name)
-			}
-			for _, name := range removed {
-				require.Equal(t, !tt.wantChief, slices.Contains(names, name), name)
-			}
-			for _, name := range kept {
-				require.Contains(t, names, name)
-			}
 			require.Equal(t, tt.wantChief, hasQuickShell(built), "the chief's bash is the quick shell")
-			require.Equal(t, tt.wantChief, slices.Contains(names, tools.NoteEditToolName), "only the chief records with note_edit")
-		})
-	}
-}
-
-func TestTheChiefHasNoTerminal(t *testing.T) {
-	t.Parallel()
-	tests := map[string]struct {
-		chief bool
-		agent string
-		depth int
-		want  bool
-	}{
-		"orchestrator": {agent: config.AgentOrchestrator, depth: 3, want: true},
-		"chief":        {chief: true, agent: config.AgentOrchestrator, depth: 4},
-		"lead":         {chief: true, agent: config.AgentLead, depth: 3, want: true},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			cfg, err := config.Init(t.TempDir(), t.TempDir(), false)
-			require.NoError(t, err)
-			if tt.chief {
-				asChief(cfg)
-			}
-			c := &coordinator{cfg: cfg}
-
-			access, err := c.toolAccess(config.Agent{ID: tt.agent}, tt.depth)
-			require.NoError(t, err)
-
-			require.Equal(t, tt.want, access.allowsMCPServer(terminalMCPServer))
-			require.Equal(t, tt.want, access.allowsMCPTool(terminalMCPServer, "spawn"))
-			require.True(t, access.allowsMCPServer("linear"))
-			require.True(t, access.allowsMCPTool("linear", "list_issues"))
 		})
 	}
 }
@@ -934,23 +888,5 @@ func TestALeadCallFailsWhenItsParentCantBeLoaded(t *testing.T) {
 
 			require.ErrorContains(t, err, "database is locked")
 		})
-	}
-}
-
-func TestDisabledToolsHideTheChiefsNoteEdit(t *testing.T) {
-	t.Parallel()
-	cfg, err := config.Init(t.TempDir(), t.TempDir(), false)
-	require.NoError(t, err)
-	asChief(cfg)
-	cfg.Config().MCP = nil
-	cfg.Config().Options.DisabledTools = []string{tools.NoteEditToolName}
-	c := &coordinator{cfg: cfg}
-
-	built, _, err := c.buildToolsWithState(t.Context(), config.Agent{ID: config.AgentOrchestrator}, chiefDepth, nil, nil, nil, nil, nil)
-	require.NoError(t, err)
-
-	require.NotEmpty(t, built)
-	for _, tool := range built {
-		require.NotEqual(t, tools.NoteEditToolName, tool.Info().Name)
 	}
 }

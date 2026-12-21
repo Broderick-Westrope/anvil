@@ -456,7 +456,7 @@ type Options struct {
 
 	Links *LinksOptions `json:"links,omitempty" jsonschema:"description=How the GUI links compact references such as repo#12 and Linear issue keys"`
 
-	NotesRoots []string `json:"notes_roots,omitempty" jsonschema:"description=Folders whose git repos hold notes rather than code. A lead's commits in a repo at or under one of them are listed as recorded notes on its review card instead of as changes to review. They are also where the chief may edit and commit tracked Markdown files with note_edit,example=~/notes"`
+	NotesRoots []string `json:"notes_roots,omitempty" jsonschema:"description=Folders whose git repos hold notes rather than code. A lead's commits in a repo at or under one of them are listed as recorded notes on its review card instead of as changes to review,example=~/notes"`
 }
 
 // LinksOptions tells the GUI where compact references point when the

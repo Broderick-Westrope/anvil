@@ -62,7 +62,7 @@ func BuildState(in permission.AssessInput, sendUserMessages bool) (map[string]an
 	switch {
 	case in.ToolName == "bash":
 		skip = bashState(state, in)
-	case in.ToolName == "edit" || in.ToolName == "multiedit" || in.ToolName == "write" || in.ToolName == "note_edit":
+	case in.ToolName == "edit" || in.ToolName == "multiedit" || in.ToolName == "write":
 		skip = editState(state, in)
 	case in.ToolName == "view" || in.ToolName == "ls":
 		skip = readState(state, in)

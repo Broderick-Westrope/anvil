@@ -187,3 +187,35 @@ func TestTheCatalogueResolvesOnlyTheToolsAllowedMCPNames(t *testing.T) {
 		})
 	}
 }
+
+func TestTheChiefGetsEveryToolAndInstructionAnOrchestratorGets(t *testing.T) {
+	const server = "terminal"
+	renamed := toolsmcp.OAuthRenameEnabled()
+	toolsmcp.SetOAuthRename(false)
+	t.Cleanup(func() { toolsmcp.SetOAuthRename(renamed) })
+	cfg := connectMCPServers(t, map[string]string{server: "Drive terminals."})
+	m := cfg.Config().MCP[server]
+	m.Route = config.MCPRouteDirect
+	cfg.Config().MCP[server] = m
+	build := func(depth int) ([]string, string) {
+		built, listing, err := (&coordinator{cfg: cfg}).buildToolsWithState(t.Context(), config.Agent{ID: config.AgentOrchestrator}, depth, nil, nil, nil, nil, nil)
+		require.NoError(t, err)
+		var names []string
+		for _, tool := range built {
+			names = append(names, tool.Info().Name)
+		}
+		return names, mcpInstructions(listing)
+	}
+
+	orchestratorTools, orchestratorPrompt := build(orchestratorDepth)
+	asChief(cfg)
+	chiefTools, chiefPrompt := build(chiefDepth)
+
+	require.Contains(t, orchestratorTools, "mcp_"+server+"_ping")
+	for _, name := range []string{tools.EditToolName, tools.MultiEditToolName, tools.WriteToolName, tools.DownloadToolName, tools.RenameToolName} {
+		require.Contains(t, chiefTools, name)
+	}
+	require.Subset(t, chiefTools, orchestratorTools)
+	require.Contains(t, orchestratorPrompt, "Drive terminals.")
+	require.Equal(t, orchestratorPrompt, chiefPrompt)
+}

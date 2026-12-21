@@ -74,9 +74,9 @@ The exclusive lock on `locks/chief.lock` in the global data dir that the chief h
 
 ## Chief of Staff
 
-The one session the user talks to across his Anvil windows, run in the chief host and opened with `anvil --chief`. It has no edit tools but `note_edit` (one capped change to a committed Markdown file under `options.notes_roots`, committed alone and never pushed) and a quick shell (commands stop after 30 seconds, output capped), both under the user's permission rules; its prompt, not its tools, keeps that shell to checks that answer a question, and it holds every discussion with him itself (goals, priorities, ideas, decisions), hands all real work to leads, answers their questions where a standing rule settles them, and brings the user only what needs him. It runs at depth 4, so its leads keep an orchestrator's delegation depth.
+The one session the user talks to across his Anvil windows, run in the chief host and opened with `anvil --chief`. It has the tools any session has, under the user's permission rules, except that its shell is a quick one (commands stop after 30 seconds, output capped) and its `task` starts only leads; its prompt, not its tools, steers it: it edits and commits topic docs itself, keeps the shell to checks that answer a question, holds every discussion with him itself (goals, priorities, ideas, decisions), hands all real work to leads, answers their questions where a standing rule settles them, and brings the user only what needs him. It runs at depth 4, so its leads keep an orchestrator's delegation depth.
 
-- **Code:** `coordinator.chiefMode`, `isChief`, `chiefDepth` (`internal/agent/chief.go`), `templates/chief.md`, the quick shell `tools.NewChiefBashTool` (`internal/agent/tools/bash_chief.go`), `tools.NewNoteEditTool` (`internal/agent/tools/note_edit.go`); created by `session.Leads.CreateChiefSession`
+- **Code:** `coordinator.chiefMode`, `isChief`, `chiefDepth` (`internal/agent/chief.go`), `templates/chief.md`, the quick shell `tools.NewChiefBashTool` (`internal/agent/tools/bash_chief.go`); created by `session.Leads.CreateChiefSession`
 - **Not:** orchestrator. The chief is the orchestrator agent in a chief process, with its own prompt section and tools. "The chief" always means this.
 
 ## Chief Watch
