@@ -28,8 +28,6 @@ fn clock(ms: i64) -> String {
     format!("{:02}:{:02}", at.hour, at.minute)
 }
 
-const MEASURE: f32 = 760.0;
-
 pub fn rail(p: &Palette) -> El {
     let word =
         text("Chief").font(sans(12.5, 500.0).lh(16.0)).color(p.ink3).group_color(p.ink).w(32.0).absolute(-8.0, 9.0).rotate(FRAC_PI_2);
@@ -96,7 +94,13 @@ pub fn overlay(s: &State, width: f32, p: &Palette) -> Option<El> {
 
 pub fn home(s: &State, p: &Palette) -> El {
     col().key("chief-home").w_full().grow(1.0).min_h(0.0).child(thread(s, true, p)).child(
-        row().key("chief-compose").w_full().px(24.0).pb(16.0).justify_center().child(col().w_full().max_w(MEASURE).child(composer(s, p))),
+        row()
+            .key("chief-compose")
+            .w_full()
+            .px(24.0)
+            .pb(16.0)
+            .justify_center()
+            .child(col().w_full().max_w(theme::HOME_MEASURE).child(composer(s, p))),
     )
 }
 
@@ -104,7 +108,7 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
     let pad = if wide { 0.0 } else { 20.0 };
     let mut list = col().key("chief-list").w_full().pt(if wide { 40.0 } else { 12.0 }).pb(24.0).gap(if wide { 32.0 } else { 40.0 });
     if wide {
-        list = list.max_w(MEASURE);
+        list = list.max_w(theme::HOME_MEASURE);
     }
     let held = s.entries();
     let mut since = super::home::since(s, p).map(|block| col().key("home-wrap").w_full().px(pad).child(block));

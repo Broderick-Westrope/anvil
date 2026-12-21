@@ -62,6 +62,7 @@ fn line(s: &State, lead: &Lead, p: &Palette) -> El {
     let line = row()
         .key(key.clone())
         .label(handle.clone())
+        .help(handle.clone())
         .w_full()
         .px(12.0)
         .py(6.0)
@@ -95,7 +96,7 @@ fn line(s: &State, lead: &Lead, p: &Palette) -> El {
                 )
                 .child(text(model::label(lead)).key(part("brief")).font(serif(15.0, 400.0).lh(21.0)).color(p.ink2).truncate()),
         )
-        .child(text(model::age(s.now, closed_time(lead))).key(part("age")).font(sans(12.5, 500.0).lh(20.0)).color(p.ink3))
+        .child(super::age_cell(model::age(s.now, closed_time(lead)), sans(12.5, 500.0).lh(20.0), p).key(part("age")))
         .child(settle_button(part("settle"), lead.session_id.clone(), p))
         .on_visible(move |s: &mut State, on: bool, _: &mut Tx| {
             if on {

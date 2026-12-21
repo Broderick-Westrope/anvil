@@ -85,6 +85,14 @@ pub fn chief_width(width: f32) -> f32 {
     }
 }
 
+/// A sheet's reading column at its widest, shared with its dock so the buttons end where the
+/// text does: the mock's `.fin` and `.fbar .in` measure.
+pub const SHEET_MEASURE: f32 = 720.0;
+/// Home's conversation column at its widest, the mock's `.dhome` measure.
+pub const HOME_MEASURE: f32 = 760.0;
+/// A sheet's and its dock's side padding around the column, as the mock's `.fscroll`.
+pub const SHEET_GUTTER: f32 = 56.0;
+
 /// The collapsed chief rail's width.
 pub const RAIL_WIDTH: f32 = 44.0;
 /// The top bar's height, which is also the window's titlebar band.

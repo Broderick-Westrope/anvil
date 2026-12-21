@@ -12,7 +12,7 @@ const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /// An amount to two places, never `-0.00`: anything that rounds to zero is `0.00`.
-fn amount(cost: f64) -> String {
+pub(super) fn amount(cost: f64) -> String {
     let cost = if cost.abs() < 0.005 { 0.0 } else { cost };
     format!("{cost:.2}")
 }
@@ -21,11 +21,11 @@ fn usd(cost: f64) -> String {
     format!("${}", amount(cost))
 }
 
-/// `$14.12 today`; hidden until a summary has come back.
-pub fn button(s: &State, p: &Palette) -> Option<El> {
-    let today = model::cost_today(&s.model)?;
-    let amount = amount(today.total);
-    let line = format!("${amount} today");
+/// `$14.12 today`, or `$14.12` without `word`: `amount` is today's total as `amount` writes it,
+/// none until a summary has come back, when the button hides.
+pub fn button(s: &State, amount: Option<String>, word: bool, p: &Palette) -> Option<El> {
+    let amount = amount?;
+    let line = if word { format!("${amount} today") } else { format!("${amount}") };
     let number = Span::new(1, 1 + amount.len()).bold().color(p.ink);
     let mut out = row()
         .key("cost")

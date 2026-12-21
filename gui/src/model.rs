@@ -535,7 +535,8 @@ pub struct Item {
     pub text: String,
     /// A permission's command, shown after "Wants to run".
     pub command: String,
-    /// The word before a working, idle or stopped lead's label: its tool, or its state.
+    /// A working, idle or stopped lead's tool or state, shown before its label in the row's tooltip;
+    /// a handled question's answer.
     pub status: String,
     /// A done lead's change count and glyph.
     pub changes: usize,
@@ -870,7 +871,8 @@ fn clip_words(text: &str, max: usize) -> String {
 }
 
 /// How long ago `since` (Unix ms) was, as the mock writes it: `<1m`, `52m`, `1h14`, and
-/// hours past a day (`26h03`).
+/// hours past a day (`26h03`), then days from 100 hours (`4d`, `99d+` past 99 days) so the queue's
+/// age column always holds it.
 pub fn age(now: i64, since: i64) -> String {
     if since <= 0 {
         return String::new();
@@ -879,7 +881,9 @@ pub fn age(now: i64, since: i64) -> String {
     match minutes {
         0 => "<1m".to_string(),
         1..=59 => format!("{minutes}m"),
-        _ => format!("{}h{:02}", minutes / 60, minutes % 60),
+        60..6000 => format!("{}h{:02}", minutes / 60, minutes % 60),
+        _ if minutes / 1440 > 99 => "99d+".to_string(),
+        _ => format!("{}d", minutes / 1440),
     }
 }
 
@@ -1447,5 +1451,9 @@ mod tests {
         assert_eq!(age(52 * min + 1, 1), "52m");
         assert_eq!(age(74 * min + 1, 1), "1h14");
         assert_eq!(age((26 * 60 + 3) * min + 1, 1), "26h03");
+        assert_eq!(age((99 * 60 + 59) * min + 1, 1), "99h59");
+        assert_eq!(age(100 * 60 * min + 1, 1), "4d");
+        assert_eq!(age(99 * 24 * 60 * min + 1, 1), "99d");
+        assert_eq!(age(400 * 24 * 60 * min + 1, 1), "99d+");
     }
 }
