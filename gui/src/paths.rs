@@ -34,22 +34,15 @@ const OPEN_TYPES: &[(&str, Sniff)] = &[
     ("png", Sniff::Png), ("jpg", Sniff::Jpeg), ("jpeg", Sniff::Jpeg), ("gif", Sniff::Gif), ("webp", Sniff::Webp),
 ];
 
-#[rustfmt::skip]
-const PACKAGES: &[&str] = &[
-    "app", "pkg", "mpkg", "bundle", "framework", "plugin", "kext", "appex", "xpc", "saver", "qlgenerator", "mdimporter",
-    "prefpane", "wdgt", "osax", "scptd", "workflow", "action", "photoslibrary", "sparsebundle", "xcodeproj", "xcworkspace",
-    "playground", "xcarchive",
-];
-
 const NEVER_LINKED: &[&str] = &["/usr", "/bin", "/sbin", "/dev", "/etc", "/system", "/private/etc", "/volumes", "/net", "/network"];
 
 const CLOUD_SYNCED_HOME_DIRS: &[&str] = &["Library/CloudStorage", "Library/Mobile Documents"];
 
 const MAX_WORDS_ACROSS_SPACES: usize = 8;
 
-/// What Go's `http.DetectContentType` reads as HTML or another non-plain type at the start of
-/// a file, which the TUI's sniff turns away.
-const NOT_PLAIN: &[&str] = &[
+/// What Go's `http.DetectContentType` reads as HTML or XML after leading whitespace, which the
+/// TUI's sniff turns away from a text type.
+const NOT_PLAIN_TAGS: &[&str] = &[
     "<!doctype html",
     "<html",
     "<head",
@@ -68,8 +61,31 @@ const NOT_PLAIN: &[&str] = &[
     "<p",
     "<!--",
     "<?xml",
-    "%pdf-",
-    "%!ps-adobe-",
+];
+
+/// What it reads as some other type from the first byte: documents, images, audio, fonts and
+/// archives.
+const NOT_PLAIN_MAGIC: &[&[u8]] = &[
+    b"%PDF-",
+    b"%!PS-Adobe-",
+    b"GIF8",
+    b"\x89PNG",
+    b"\xFF\xD8\xFF",
+    b"BM",
+    b"RIFF",
+    b"FORM",
+    b"ID3",
+    b"OggS",
+    b"MThd",
+    b"wOFF",
+    b"wOF2",
+    b"OTTO",
+    b"\x00\x01\x00\x00",
+    b"\x00\x00\x01\x00",
+    b"PK\x03\x04",
+    b"\x1f\x8b",
+    b"Rar!",
+    b"7z\xBC\xAF",
 ];
 
 pub fn home() -> PathBuf {
@@ -82,7 +98,7 @@ pub fn fence_marker(line: &str) -> Option<&'static str> {
     ["```", "~~~"].into_iter().find(|m| opener.starts_with(m))
 }
 
-pub fn looks_like_path(text: &str) -> bool {
+fn looks_like_path(text: &str) -> bool {
     text.starts_with('/') || text.starts_with("~/")
 }
 
@@ -92,7 +108,7 @@ fn breaks_path(c: char) -> bool {
 
 /// Whether a path starts at byte `at` of `text`: `~/`, or `/` and a path character, after the
 /// start of the text, a space or opening punctuation.
-pub fn starts_path(text: &str, at: usize) -> bool {
+fn starts_path(text: &str, at: usize) -> bool {
     let rest = &text[at..];
     let shaped = rest.starts_with("~/") || (rest.starts_with('/') && rest[1..].chars().next().is_some_and(|c| c != '/' && !breaks_path(c)));
     shaped && text[..at].chars().next_back().is_none_or(|c| c.is_whitespace() || "([{<\"'*_".contains(c))
@@ -283,8 +299,9 @@ pub fn find_paths(run: &str, home: &Path) -> Vec<(Range<usize>, PathBuf)> {
             ends.push(word_end(end + 1));
         }
         let hit = ends.iter().rev().find_map(|&end| {
-            let written = run[at..end].trim_end_matches(['.', ':', ';', '!', '?', '*', '_', '\'']);
-            existing(written, home).map(|path| (at + written.len(), path))
+            let whole = &run[at..end];
+            let trimmed = whole.trim_end_matches(['.', ':', ';', '!', '?', '*', '_', '\'']);
+            [whole, trimmed].into_iter().find_map(|written| existing(written, home).map(|path| (at + written.len(), path)))
         });
         if let Some((end, path)) = hit {
             out.push((at..end, path));
@@ -309,11 +326,10 @@ pub enum Opening {
 }
 
 pub fn how_to_open(real: &Path) -> Opening {
-    let ext = real.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    if real.is_dir() {
-        let package = PACKAGES.contains(&ext.as_str()) || real.join("Contents").is_dir();
-        return if package { Opening::Reveal } else { Opening::Open };
+    if !real.is_file() {
+        return Opening::Reveal;
     }
+    let ext = real.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let Some(&(_, want)) = OPEN_TYPES.iter().find(|(e, _)| *e == ext) else {
         return Opening::Reveal;
     };
@@ -349,15 +365,19 @@ fn sniffs_as(path: &Path, want: Sniff) -> bool {
 }
 
 fn plain_text(head: &[u8]) -> bool {
+    if head.starts_with(b"\xFE\xFF") || head.starts_with(b"\xFF\xFE") {
+        return true;
+    }
+    if NOT_PLAIN_MAGIC.iter().any(|magic| head.starts_with(magic)) {
+        return false;
+    }
     let binary = |b: &u8| matches!(b, 0x00..=0x08 | 0x0B | 0x0E..=0x1A | 0x1C..=0x1F);
     if head.iter().any(binary) {
         return false;
     }
     let start = head.iter().position(|b| !b" \t\n\x0c\r".contains(b)).unwrap_or(head.len());
     let lead = String::from_utf8_lossy(&head[start..]).to_lowercase();
-    !NOT_PLAIN
-        .iter()
-        .any(|sig| lead.strip_prefix(sig).is_some_and(|rest| sig.starts_with('%') || sig.starts_with("<?") || rest.starts_with([' ', '>'])))
+    !NOT_PLAIN_TAGS.iter().any(|tag| lead.strip_prefix(tag).is_some_and(|rest| tag.starts_with("<?") || rest.starts_with([' ', '>'])))
 }
 
 pub fn file_name(path: &Path) -> String {
@@ -459,7 +479,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn only_text_source_images_and_folders_open_and_the_rest_is_revealed() {
+    fn only_text_source_and_images_open_and_the_rest_is_revealed() {
         use std::os::unix::fs::PermissionsExt;
         let home = home_with(&["run.sh", "notes.md", "tool", "cert.p12", "mock.html", "x.code-workspace"]);
         let file = |name: &str| home.path().join(name);
@@ -469,16 +489,33 @@ mod tests {
         std::fs::write(file("exec.md"), "# x").unwrap();
         std::fs::set_permissions(file("exec.md"), std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::set_permissions(file("tool"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        for dir in ["Thing.app", "me.github.io", "Odd.thing/Contents"] {
-            std::fs::create_dir_all(file(dir)).unwrap();
+        for (name, head) in [("bmp.md", &b"BM25 notes"[..]), ("id3.txt", b"ID3 tag"), ("gif.md", b"GIF89a is a format")] {
+            std::fs::write(file(name), head).unwrap();
         }
-        for name in ["notes.md", "pic.png", "me.github.io"] {
+        std::fs::write(file("utf16.txt"), b"\xFF\xFEh\x00i\x00").unwrap();
+        std::fs::create_dir_all(file("Thing.app")).unwrap();
+        for name in ["notes.md", "pic.png", "utf16.txt"] {
             assert_eq!(how_to_open(&file(name)), Opening::Open, "{name}");
         }
-        assert_eq!(how_to_open(home.path()), Opening::Open, "a folder opens in Finder");
-        for name in
-            ["run.sh", "tool", "cert.p12", "mock.html", "x.code-workspace", "page.md", "fake.png", "exec.md", "Thing.app", "Odd.thing"]
-        {
+        let fifo = file("pipe.md");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        assert_eq!(how_to_open(&fifo), Opening::Reveal, "a pipe is never opened, so the sniff can't block on it");
+        assert_eq!(how_to_open(home.path()), Opening::Reveal, "a folder is shown in Finder");
+        let revealed = [
+            "run.sh",
+            "tool",
+            "cert.p12",
+            "mock.html",
+            "x.code-workspace",
+            "page.md",
+            "fake.png",
+            "exec.md",
+            "Thing.app",
+            "bmp.md",
+            "id3.txt",
+            "gif.md",
+        ];
+        for name in revealed {
             assert_eq!(how_to_open(&file(name)), Opening::Reveal, "{name}");
         }
     }

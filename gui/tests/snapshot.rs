@@ -31,6 +31,7 @@ fn every_scene_renders_a_full_window() {
         "done",
         "done-multi",
         "done-mermaid",
+        "done-read",
         "done-feedback",
         "failed-steer",
         "question-long",

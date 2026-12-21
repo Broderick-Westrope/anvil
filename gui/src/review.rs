@@ -261,19 +261,77 @@ impl State {
     }
 }
 
-/// The documents a lead's report names for Brodie to read: the files that exist among the paths
-/// on its last `Read:` line outside code fences. The line leaves the report only when it holds
-/// nothing but those paths, so prose or a path that isn't there stays on the card.
+/// What a lead's report names for Brodie to review: the files that exist and the GitHub PRs on
+/// its last `Read:` line outside code fences, or with no such line, the PRs its report links. The
+/// line leaves the report only when it holds nothing but those, so prose or a path that isn't
+/// there stays on the card.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reading {
-    pub docs: Vec<ReadDoc>,
+    pub items: Vec<ReadItem>,
     pub report: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ReadDoc {
-    pub written: String,
-    pub path: PathBuf,
+pub enum ReadItem {
+    File { written: String, path: PathBuf },
+    Pr(PrLink),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PrLink {
+    pub url: String,
+    pub repo: String,
+    pub number: i64,
+}
+
+const GITHUB: &str = "https://github.com/";
+
+/// The GitHub PR links in `text`, where each sits and what it names.
+pub fn pr_links(text: &str) -> Vec<(std::ops::Range<usize>, PrLink)> {
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices(GITHUB) {
+        let rest = &text[at + GITHUB.len()..];
+        let mut parts = rest.splitn(4, '/');
+        let (Some(owner), Some(name), Some("pull"), Some(tail)) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+        let Ok(number) = tail[..digits].parse::<i64>() else { continue };
+        let end = at + GITHUB.len() + owner.len() + name.len() + "//pull/".len() + digits;
+        let repo = format!("{owner}/{name}");
+        out.push((at..end, PrLink { url: format!("{GITHUB}{repo}/pull/{number}"), repo, number }));
+    }
+    out
+}
+
+/// The PR among a lead's changes that `link` names, for its state and checks.
+pub fn pr_of<'a>(changes: &'a [LeadChange], link: &PrLink) -> Option<&'a crate::api::PullRequest> {
+    changes.iter().filter_map(|c| c.pr.as_ref()).find(|pr| pr.url.trim_end_matches('/') == link.url)
+}
+
+/// A PR's state as the chip reads it: its state word, then the review and the checks while open.
+pub fn pr_words(pr: &crate::api::PullRequest) -> Vec<&'static str> {
+    let state = match (pr.state.as_str(), pr.draft) {
+        ("merged", _) => "Merged",
+        ("closed", _) => "Closed",
+        (_, true) => "Draft",
+        _ => "Open",
+    };
+    let mut words = vec![state];
+    if state == "Open" || state == "Draft" {
+        words.extend(match pr.review.as_str() {
+            "approved" => Some("approved"),
+            "changes_requested" => Some("changes requested"),
+            _ => None,
+        });
+        words.extend(match pr.checks.as_str() {
+            "success" => Some("checks passing"),
+            "failure" => Some("checks failing"),
+            "pending" => Some("checks running"),
+            _ => None,
+        });
+    }
+    words
 }
 
 impl Reading {
@@ -281,6 +339,7 @@ impl Reading {
         let lines: Vec<&str> = report.lines().collect();
         let mut fence: Option<&str> = None;
         let mut found = None;
+        let mut linked: Vec<ReadItem> = Vec::new();
         for (at, line) in lines.iter().enumerate() {
             if let Some(marker) = paths::fence_marker(line) {
                 fence = match fence {
@@ -288,22 +347,31 @@ impl Reading {
                     Some(open) if open == marker => None,
                     open => open,
                 };
-            } else if fence.is_none()
-                && let Some(rest) = after_read_label(line)
-            {
-                let docs = read_docs(rest, home);
-                if !docs.docs.is_empty() || !docs.only_paths {
-                    found = Some((at, docs));
+                continue;
+            }
+            if fence.is_some() || line.starts_with("    ") || line.starts_with('\t') {
+                continue;
+            }
+            if let Some(rest) = after_read_label(line) {
+                let items = read_items(rest, home);
+                if !items.items.is_empty() || !items.only_items {
+                    found = Some((at, items));
+                }
+                continue;
+            }
+            for (_, link) in pr_links(line) {
+                if !linked.iter().any(|item| *item == ReadItem::Pr(link.clone())) {
+                    linked.push(ReadItem::Pr(link));
                 }
             }
         }
         match found {
-            Some((at, ReadDocs { docs, only_paths: true })) => {
+            Some((at, ReadItems { items, only_items: true })) => {
                 let kept: Vec<&str> = lines.iter().enumerate().filter(|&(i, _)| i != at).map(|(_, line)| *line).collect();
-                Reading { docs, report: kept.join("\n").trim().to_string() }
+                Reading { items, report: kept.join("\n").trim().to_string() }
             }
-            Some((_, ReadDocs { docs, only_paths: false })) => Reading { docs, report: report.to_string() },
-            None => Reading { docs: Vec::new(), report: report.to_string() },
+            Some((_, ReadItems { items, only_items: false })) => Reading { items, report: report.to_string() },
+            None => Reading { items: linked, report: report.to_string() },
         }
     }
 }
@@ -314,41 +382,54 @@ fn after_read_label(line: &str) -> Option<&str> {
     Some(rest.trim_start_matches(['*', '_']).trim())
 }
 
-struct ReadDocs {
-    docs: Vec<ReadDoc>,
-    only_paths: bool,
+struct ReadItems {
+    items: Vec<ReadItem>,
+    only_items: bool,
 }
 
-fn read_docs(rest: &str, home: &Path) -> ReadDocs {
-    let mut docs: Vec<ReadDoc> = Vec::new();
+fn read_items(rest: &str, home: &Path) -> ReadItems {
+    let mut items: Vec<ReadItem> = Vec::new();
     let mut leftover = String::new();
-    let mut add = |written: &str, path: PathBuf| {
-        if !docs.iter().any(|d| d.path == path) {
-            docs.push(ReadDoc { written: written.to_string(), path });
+    let mut add = |item: ReadItem| {
+        if !items.contains(&item) {
+            items.push(item);
         }
     };
     for (at, part) in rest.split('`').enumerate() {
         if at % 2 == 1 {
             let written = part.trim();
-            match paths::existing(written, home) {
-                Some(path) => add(written, path),
-                None => leftover.push_str(written),
+            if let Some((_, link)) = pr_links(written).into_iter().next() {
+                add(ReadItem::Pr(link));
+            } else if let Some(path) = paths::existing(written, home) {
+                add(ReadItem::File { written: written.to_string(), path });
+            } else {
+                leftover.push_str(written);
             }
             continue;
         }
+        let mut found: Vec<(std::ops::Range<usize>, ReadItem)> =
+            pr_links(part).into_iter().map(|(r, link)| (r, ReadItem::Pr(link))).collect();
+        let mut masked = part.to_string();
+        for (range, _) in &found {
+            masked.replace_range(range.clone(), &" ".repeat(range.len()));
+        }
+        for (range, path) in paths::find_paths(&masked, home) {
+            found.push((range.clone(), ReadItem::File { written: part[range].to_string(), path }));
+        }
+        found.sort_by_key(|(range, _)| range.start);
         let mut gap = 0;
-        for (range, path) in paths::find_paths(part, home) {
+        for (range, item) in found {
             leftover.push_str(&part[gap..range.start]);
             leftover.push(' ');
-            add(&part[range.clone()], path);
+            add(item);
             gap = range.end;
         }
         leftover.push_str(&part[gap..]);
         leftover.push(' ');
     }
-    let separator = |c: char| c.is_whitespace() || ",;.()[]*_".contains(c);
-    let only_paths = leftover.split(separator).all(|word| word.is_empty() || word == "and" || word == "&");
-    ReadDocs { docs, only_paths }
+    let separator = |c: char| c.is_whitespace() || ",;.()[]*_<>".contains(c);
+    let only_items = leftover.split(separator).all(|word| word.is_empty() || word == "and" || word == "&");
+    ReadItems { items, only_items }
 }
 
 #[cfg(test)]
@@ -367,7 +448,13 @@ mod tests {
     }
 
     fn written(read: &Reading) -> Vec<&str> {
-        read.docs.iter().map(|d| d.written.as_str()).collect()
+        read.items
+            .iter()
+            .map(|item| match item {
+                ReadItem::File { written, .. } => written.as_str(),
+                ReadItem::Pr(link) => link.url.as_str(),
+            })
+            .collect()
     }
 
     #[test]
@@ -386,7 +473,7 @@ mod tests {
 
         for kept in [format!("Read: [mock]({root}/mock.html)"), "Read: ~/plans/design.md (sections 3 and 4 only)".to_string()] {
             let read = Reading::of(&kept, home.path());
-            assert_eq!(read.docs.len(), 1, "{kept}");
+            assert_eq!(read.items.len(), 1, "{kept}");
             assert_eq!(read.report, kept, "words beside the paths keep the line");
         }
 
@@ -401,6 +488,45 @@ mod tests {
     }
 
     #[test]
+    fn a_read_line_names_prs_beside_documents() {
+        let home = tempfile::tempdir().unwrap();
+        let doc = home.path().join("plan.md");
+        std::fs::write(&doc, "x").unwrap();
+        let report = format!("Done.\nRead: https://github.com/o/r/pull/12, `{}` and <https://github.com/o/r/pull/13>.", doc.display());
+        let read = Reading::of(&report, home.path());
+        assert_eq!(written(&read), ["https://github.com/o/r/pull/12", &doc.display().to_string(), "https://github.com/o/r/pull/13"]);
+        assert_eq!(read.report, "Done.");
+    }
+
+    #[test]
+    fn without_a_read_line_the_reports_pr_links_stand_in() {
+        let home = tempfile::tempdir().unwrap();
+        let report =
+            "Opened https://github.com/o/r/pull/7 and [the stack](https://github.com/o/r/pull/8/files); see https://github.com/o/r/pull/7.";
+        let read = Reading::of(report, home.path());
+        assert_eq!(written(&read), ["https://github.com/o/r/pull/7", "https://github.com/o/r/pull/8"]);
+        assert_eq!(read.report, report, "the report stays as written");
+        assert!(Reading::of("See https://github.com/o/r/issues/7", home.path()).items.is_empty());
+        let indented = Reading::of("Like so:\n\n    Read: /x/y.md\n", home.path());
+        assert!(indented.items.is_empty() && indented.report.contains("Read:"), "an indented code line isn't a Read: line");
+    }
+
+    #[test]
+    fn a_pr_chip_reads_its_state_review_and_checks() {
+        let pr = |v: Value| serde_json::from_value::<crate::api::PullRequest>(v).unwrap();
+        assert_eq!(
+            pr_words(&pr(json!({"state": "open", "review": "approved", "checks": "success"}))),
+            ["Open", "approved", "checks passing"]
+        );
+        assert_eq!(pr_words(&pr(json!({"state": "open", "draft": true, "checks": "pending"}))), ["Draft", "checks running"]);
+        assert_eq!(pr_words(&pr(json!({"state": "merged", "review": "approved", "checks": "success"}))), ["Merged"]);
+        let changes = [change(json!({"pr": {"number": 12, "url": "https://github.com/o/r/pull/12", "state": "open"}}))];
+        let link = |n: i64| PrLink { url: format!("https://github.com/o/r/pull/{n}"), repo: "o/r".into(), number: n };
+        assert_eq!(pr_of(&changes, &link(12)).map(|p| p.number), Some(12));
+        assert!(pr_of(&changes, &link(13)).is_none());
+    }
+
+    #[test]
     fn a_missing_document_gets_no_chip_and_keeps_the_line_in_the_report() {
         let home = tempfile::tempdir().unwrap();
         let doc = home.path().join("plan.md");
@@ -409,11 +535,11 @@ mod tests {
             [format!("Done.\nRead: /nowhere/plan.md, {}", doc.display()), format!("Done.\nRead: `/nowhere/a b.md`, `{}`", doc.display())]
         {
             let read = Reading::of(&report, home.path());
-            assert_eq!(read.docs, [ReadDoc { written: doc.display().to_string(), path: doc.clone() }], "{report}");
+            assert_eq!(read.items, [ReadItem::File { written: doc.display().to_string(), path: doc.clone() }], "{report}");
             assert_eq!(read.report, report);
         }
         let none = Reading::of("Done.\nRead: ~/gone.md\nRead: none", home.path());
-        assert!(none.docs.is_empty());
+        assert!(none.items.is_empty());
         assert_eq!(none.report, "Done.\nRead: ~/gone.md\nRead: none", "a later line with no path doesn't count");
     }
 
@@ -438,7 +564,7 @@ mod tests {
             "~~~\nRead: /x/y.md\n~~~",
         ] {
             let read = Reading::of(report, home.path());
-            assert!(read.docs.is_empty(), "{report:?}: {:?}", read.docs);
+            assert!(read.items.is_empty(), "{report:?}: {:?}", read.items);
             assert_eq!(read.report, report);
         }
     }
@@ -663,11 +789,87 @@ mod tests {
         assert_eq!(rt.state.actions.launched(), [format!("/usr/bin/open -- {}", std::fs::canonicalize(&doc).unwrap().display())]);
     }
 
+    fn done_lead(report: &str, changes: Value) -> Update {
+        let lead = json!({"session_id": "lead-lint", "chief_session_id": "chief-topics", "handle": "tally-lint", "display_state": "done",
+            "result": report, "changes": changes});
+        Update::Stream(
+            "chief".into(),
+            StreamMsg::Event(crate::api::Event {
+                kind: "lead.changed".into(),
+                key: "lead:lead-lint".into(),
+                data: lead,
+                ..Default::default()
+            }),
+        )
+    }
+
     #[test]
-    fn a_report_without_a_read_line_shows_no_chips() {
-        let rt = runtime("lead-lint", false);
-        assert!(rt.find("read").is_none() && rt.find("read-0").is_none());
-        assert!(rt.find("report").is_some());
+    fn a_pr_chip_shows_its_state_and_opens_in_the_browser() {
+        let mut rt = runtime("lead-lint", false);
+        let pr = json!([{"repo": "/r", "worktree": "/wt", "branch": "b", "files": [],
+            "pr": {"number": 412, "url": "https://github.com/example/tally/pull/412", "state": "open", "checks": "success", "review": "approved"}}]);
+        feed(&mut rt, done_lead("Opened the PR.\nRead: https://github.com/example/tally/pull/412", pr));
+        rt.frame(1.0 / 60.0);
+        let all = texts(&rt);
+        assert!(all.iter().any(|t| t == "PR #412"), "{all:?}");
+        assert!(all.iter().any(|t| t == "example/tally · Open · approved · checks passing"), "{all:?}");
+        assert!(all.iter().any(|t| t == "Ready to review"));
+        rt.click("read-0");
+        assert_eq!(rt.take_url_requests(), ["https://github.com/example/tally/pull/412"]);
+    }
+
+    #[test]
+    fn an_older_report_without_a_read_line_shows_its_pr_links() {
+        let mut rt = runtime("lead-lint", false);
+        feed(&mut rt, done_lead("Landed in https://github.com/o/r/pull/9 after review.", json!([])));
+        rt.frame(1.0 / 60.0);
+        let all = texts(&rt);
+        assert!(all.iter().any(|t| t == "PR #9") && all.iter().any(|t| t == "o/r"), "{all:?}");
+    }
+
+    #[test]
+    fn a_lead_with_nothing_to_review_is_done() {
+        let mut rt = runtime("lead-lint", false);
+        feed(&mut rt, done_lead("Answered the question; nothing changed.", json!([])));
+        rt.frame(1.0 / 60.0);
+        let all = texts(&rt);
+        assert!(all.iter().any(|t| t == "Done") && !all.iter().any(|t| t == "Ready to review"), "{all:?}");
+        assert!(rt.find("read-0").is_none() && rt.find("report").is_some());
+    }
+
+    #[test]
+    fn a_closed_lead_shows_its_chips_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("design.md");
+        std::fs::write(&doc, "# Design").unwrap();
+        let mut rt = runtime("lead-lint", false);
+        let mut closed = crate::fixture::closed_leads();
+        closed[0].result = format!("Done.\nRead: `{}`", doc.display());
+        let id = closed[0].session_id.clone();
+        rt.update(move |s: &mut State, _: &mut rune::Tx| {
+            s.home.leads = closed;
+            s.open_row(Target::Closed(id));
+        });
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        let all = texts(&rt);
+        assert!(all.iter().any(|t| t == "Closed by the chief"), "the closed sheet shows: {all:?}");
+        assert!(all.iter().any(|t| t == "design.md") && !all.iter().any(|t| t.contains("Read:")), "{all:?}");
+    }
+
+    #[test]
+    fn a_document_written_later_gets_its_chip_when_the_window_comes_forward() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("later.md");
+        let mut rt = runtime("lead-lint", false);
+        feed(&mut rt, done_lead(&format!("Writing it.\nRead: `{}`", doc.display()), json!([])));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("read-0").is_none());
+        std::fs::write(&doc, "# Later").unwrap();
+        rt.window_focus(false);
+        rt.window_focus(true);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("read-0").is_some(), "relinked on coming forward");
     }
 
     #[test]

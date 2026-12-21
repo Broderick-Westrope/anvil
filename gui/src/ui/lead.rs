@@ -5,7 +5,7 @@
 use rune::time::LocalTime;
 use rune::{Color, El, Icon, Key, KeyEvent, Span, TextEdit, Tx, col, el, icon, rich, row, text, text_input};
 
-use super::sheet::{kind_line, kvline, section, shows_cost, subtitle, title};
+use super::sheet::{kind_line, kvline, section, subtitle, title};
 use crate::api::Lead;
 use crate::app::{Mode, State};
 use crate::model;
@@ -312,9 +312,5 @@ fn receipt_row(text_: &str, state: ReceiptState, p: &Palette) -> El {
 /// changes, so none show.
 pub fn closed(s: &State, lead: &Lead, p: &Palette) -> El {
     let word = if lead.closed_by == "chief" { "Closed by the chief" } else { "Closed" };
-    let mut out = col().key("focus-closed").w_full().child(kind_line(&theme::DONE, word, 0.0, p)).child(title(model::label(lead), p));
-    if shows_cost(lead.cost) {
-        out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
-    }
-    out.child(super::review::reported(s, lead, "closed-result", p))
+    col().key("focus-closed").w_full().child(super::review::reported(s, lead, "closed-result", move |_| word, p))
 }

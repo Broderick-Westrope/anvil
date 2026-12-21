@@ -220,7 +220,7 @@ pub fn diagram_report() -> crate::api::Event {
     crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data: lead, ..Default::default() }
 }
 
-/// `lead-lint` with a `Read:` line naming two documents, written to the user's own temp folder so
+/// `lead-lint` with a `Read:` line naming its PR and two documents, written to the user's own temp folder so
 /// the `done-read` scene's chips show as there.
 pub fn read_report() -> crate::api::Event {
     let dir = std::env::temp_dir().join("anvil-fixture-read");
@@ -232,7 +232,7 @@ pub fn read_report() -> crate::api::Event {
     }
     let dir = dir.display();
     let lead = lint_lead(&format!(
-        "**Gate owners now come from CODEOWNERS.** The rule warns on a gate with no owner until 15 Jan, then fails.\n\nRecorded: `{dir}/notes.md`, commit 4f1c2d9\nRead: `{dir}/{}`, `{dir}/{}`",
+        "**Gate owners now come from CODEOWNERS.** The rule warns on a gate with no owner until 15 Jan, then fails.\n\nRecorded: `{dir}/notes.md`, commit 4f1c2d9\nRead: https://github.com/example/tally/pull/412, `{dir}/{}`, `{dir}/{}`",
         docs[0], docs[1]
     ));
     crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data: lead, ..Default::default() }

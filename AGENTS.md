@@ -42,7 +42,7 @@
 - A drain that can't save a stopped turn's resume marker keeps it in memory (`restart.Store` held markers) and fails, so the restart resumes the turn in place rather than exec without it; the next drain writes held markers to the table first.
 - A session runs in one process: admission claims its `session_runners` row before admitting top-level work (`admission.claimRunner`) and releases it once the session has no run and nothing queued; awaited submissions (task calls' child sessions, `RunInSession`) never claim, and work in a session another live process holds fails with `agent.WrongHostError` (wire reason `wrong_host`).
 - Judge whether another Anvil process is alive with `jobstore.InstanceDead` (pid, start token, and a stale heartbeat only when there's no token), never by heartbeat alone: after a laptop sleep every heartbeat is stale.
-- On a tool row or in its drill-in, `o` opens only passive types whose bytes sniff as that type (`openTypes`), because the model chose the path and may have written the file.
+- On a tool row or in its drill-in, `o` opens only passive types whose bytes sniff as that type (`openTypes`), because the model chose the path and may have written the file. The GUI mirrors this rule in `gui/src/paths.rs` (`OPEN_TYPES`, `plain_text`); change both together.
 
 ## Build and test
 
