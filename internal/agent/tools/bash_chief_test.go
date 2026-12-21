@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,22 @@ func newChiefBashToolForTest(t *testing.T, timeout time.Duration) fantasy.AgentT
 	permissions := &mockBashPermissionService{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
 	dir := t.TempDir()
 	return newChiefBashTool(permissions, dir, dir, nil, timeout)
+}
+
+func newChiefBashToolIn(t *testing.T, dir, spillDir string, timeout time.Duration) fantasy.AgentTool {
+	t.Helper()
+	permissions := &mockBashPermissionService{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
+	return newChiefBashTool(permissions, dir, spillDir, nil, timeout)
+}
+
+// requireNeverRuns fails if the file a stopped command would have made by
+// now appears, so a stop that leaves the command running is caught.
+func requireNeverRuns(t *testing.T, path string) {
+	t.Helper()
+	require.Never(t, func() bool {
+		_, err := os.Stat(path)
+		return err == nil
+	}, 1500*time.Millisecond, 50*time.Millisecond)
 }
 
 func chiefBashContext() context.Context {
@@ -49,10 +66,12 @@ func TestChiefBashTool_ReturnsAQuickCommandsOutput(t *testing.T) {
 
 func TestChiefBashTool_StopsACommandAtTheTimeoutRatherThanBackgroundingIt(t *testing.T) {
 	t.Parallel()
-	tool := newChiefBashToolForTest(t, 300*time.Millisecond)
+	dir := t.TempDir()
+	tool := newChiefBashToolIn(t, dir, dir, 300*time.Millisecond)
 
 	started := time.Now()
-	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "echo before; sleep 5; echo late"})
+	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "echo before; sleep 1; echo late; touch late.txt"})
+	requireNeverRuns(t, filepath.Join(dir, "late.txt"))
 
 	require.Less(t, time.Since(started), 4*time.Second, "the command is stopped, not waited out")
 	require.Contains(t, resp.Content, "before")
@@ -86,10 +105,11 @@ func TestChiefStopNote(t *testing.T) {
 
 func TestChiefBashTool_ACancelledCallStopsItsCommand(t *testing.T) {
 	t.Parallel()
-	tool := newChiefBashToolForTest(t, chiefCommandTimeout)
+	dir := t.TempDir()
+	tool := newChiefBashToolIn(t, dir, dir, chiefCommandTimeout)
 	ctx, cancel := context.WithTimeout(chiefBashContext(), 200*time.Millisecond)
 	defer cancel()
-	input, err := json.Marshal(BashParams{Command: "sleep 5"})
+	input, err := json.Marshal(BashParams{Command: "sleep 1; touch late.txt"})
 	require.NoError(t, err)
 
 	started := time.Now()
@@ -97,6 +117,7 @@ func TestChiefBashTool_ACancelledCallStopsItsCommand(t *testing.T) {
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Less(t, time.Since(started), 4*time.Second)
+	requireNeverRuns(t, filepath.Join(dir, "late.txt"))
 }
 
 func TestChiefBashTool_RefusesCommandsThatBackgroundThemselves(t *testing.T) {
@@ -119,14 +140,27 @@ func TestChiefBashTool_RefusesCommandsThatBackgroundThemselves(t *testing.T) {
 	}
 }
 
-func TestChiefBashTool_RunsAndChainsAreNotBackgrounding(t *testing.T) {
+func TestChiefBashTool_RunsCommandsThatDontBackground(t *testing.T) {
 	t.Parallel()
-	tool := newChiefBashToolForTest(t, chiefCommandTimeout)
+	tests := map[string]struct {
+		command string
+		want    string
+	}{
+		"chain and pipe":     {command: "echo a && echo b 2>&1 | cat", want: "a\nb"},
+		"quoted ampersand":   {command: `echo "a & b"`, want: "a & b"},
+		"unparsable command": {command: `echo "unterminated`, want: "could not parse"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tool := newChiefBashToolForTest(t, chiefCommandTimeout)
 
-	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "echo a && echo b 2>&1 | cat"})
+			resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: tc.command})
 
-	require.False(t, resp.IsError)
-	require.Contains(t, resp.Content, "a\nb")
+			require.NotContains(t, resp.Content, "no background mode")
+			require.Contains(t, resp.Content, tc.want)
+		})
+	}
 }
 
 func TestChiefBashTool_AsksPermissionAsBashDoes(t *testing.T) {
@@ -189,28 +223,44 @@ func TestChiefBashTool_CapsOutputAcrossStreams(t *testing.T) {
 	require.Equal(t, 2, strings.Count(string(spilled), "\n19999\n"), "both streams in full")
 }
 
-func TestCapChiefOutput(t *testing.T) {
+func TestChiefBashTool_StripsANSIStyling(t *testing.T) {
 	t.Parallel()
-	blank := strings.Repeat("\n", 20000)
+	tool := newChiefBashToolForTest(t, chiefCommandTimeout)
+
+	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: `printf '\033[31mred\033[0m'`})
+
+	require.True(t, strings.HasPrefix(resp.Content, "red\n"), resp.Content)
+}
+
+func TestChiefBashTool_SaysWhenTheFullOutputCouldNotBeSaved(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "file")
+	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
+	tool := newChiefBashToolIn(t, dir, filepath.Join(blocker, "spill"), chiefCommandTimeout)
+
+	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "printf '%09000d' 0"})
+
+	require.Contains(t, resp.Content, "\n... [1000 characters truncated; the full output could not be saved] ...\n")
+}
+
+func TestChiefBashTool_CountsCharactersNotBytes(t *testing.T) {
+	t.Parallel()
 	tests := map[string]struct {
-		output   string
-		spillDir string
-		want     func(t *testing.T, got string)
+		count     int
+		truncated bool
 	}{
-		"counts the lines it drops": {output: blank, spillDir: t.TempDir(), want: func(t *testing.T, got string) {
-			require.Contains(t, got, "[12000 lines truncated, full output: ")
-		}},
-		"strips ANSI styling": {output: "\x1b[31mred\x1b[0m", spillDir: t.TempDir(), want: func(t *testing.T, got string) {
-			require.Equal(t, "red", got)
-		}},
-		"names no file when the spill fails": {output: blank, spillDir: "/dev/null/spill", want: func(t *testing.T, got string) {
-			require.Contains(t, got, "\n... [12000 lines truncated] ...\n")
-		}},
+		"at the cap":  {count: chiefMaxOutputLength},
+		"one past it": {count: chiefMaxOutputLength + 1, truncated: true},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			tc.want(t, capChiefOutput(tc.output, tc.spillDir))
+			tool := newChiefBashToolForTest(t, chiefCommandTimeout)
+
+			resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "printf '%s' '" + strings.Repeat("界", tc.count) + "'"})
+
+			require.Equal(t, tc.truncated, strings.Contains(resp.Content, "characters truncated"))
 		})
 	}
 }
@@ -221,7 +271,7 @@ func TestChiefBashTool_CountsNewlinesTowardTheCap(t *testing.T) {
 
 	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "yes '' | head -n 20000"})
 
-	require.Contains(t, resp.Content, "lines truncated")
+	require.Contains(t, resp.Content, "[12000 characters truncated, full output: ")
 	require.Less(t, strings.Count(resp.Content, "\n"), chiefMaxOutputLength+10)
 }
 
@@ -241,7 +291,7 @@ func TestChiefBashTool_KeepsOutputAtTheCap(t *testing.T) {
 
 			resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "printf '%0" + tc.width + "d' 0"})
 
-			require.Equal(t, tc.truncated, strings.Contains(resp.Content, "lines truncated"))
+			require.Equal(t, tc.truncated, strings.Contains(resp.Content, "characters truncated"))
 		})
 	}
 }
@@ -268,7 +318,7 @@ func TestChiefBashTool_SchemaOffersNoBackgroundOptions(t *testing.T) {
 	require.NotContains(t, info.Parameters, "auto_background_after")
 	require.Contains(t, info.Description, "stop after 30 seconds")
 	require.Contains(t, info.Description, "about 8000 characters")
-	require.Contains(t, info.Description, "Commands that change anything go to a lead.")
+	require.Contains(t, info.Description, "Commands that change anything (an edit, commit, push, merge, checkout, comment or post) go to a lead.")
 	require.NotContains(t, info.Description, "run_in_background")
 }
 
@@ -283,11 +333,13 @@ func TestChiefBashTool_StopsACommandAtTheTimeoutEvenInARestartDrain(t *testing.T
 	bgManager := shell.GetBackgroundShellManager()
 	bgManager.KillForRestart(t.Context())
 	t.Cleanup(bgManager.EndRestart)
-	tool := newChiefBashToolForTest(t, 300*time.Millisecond)
+	dir := t.TempDir()
+	tool := newChiefBashToolIn(t, dir, dir, 300*time.Millisecond)
 
 	started := time.Now()
-	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "sleep 5"})
+	resp := runBashTool(t, chiefBashContext(), tool, BashParams{Command: "sleep 1; touch late.txt"})
 
 	require.Less(t, time.Since(started), 4*time.Second, "the drain doesn't hold the chief past its timeout")
 	require.Contains(t, resp.Content, "stopped after 300ms")
+	requireNeverRuns(t, filepath.Join(dir, "late.txt"))
 }

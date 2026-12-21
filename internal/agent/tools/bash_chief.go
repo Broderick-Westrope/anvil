@@ -57,33 +57,29 @@ func newChiefBashTool(permissions permission.Service, workingDir, spillDir strin
 		permissions: permissions, workingDir: workingDir, spillDir: spillDir, herdrTab: herdrTab,
 		launch: func(BashParams) bashLaunch { return newChiefLaunch(timeout) },
 	}
-	return fantasy.NewParallelAgentTool(BashToolName, chiefBashDescription(timeout),
-		func(ctx context.Context, params chiefBashParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
-			if backgrounds(params.Command) {
-				return fantasy.NewTextErrorResponse("command refused: the chief's shell has no background mode, so drop the & or hand long-running work to a lead"), nil
-			}
-			return runner.run(ctx, BashParams{Description: params.Description, Command: params.Command, WorkingDir: params.WorkingDir}, call)
-		})
-}
-
-func chiefBashDescription(timeout time.Duration) string {
-	var out bytes.Buffer
-	err := chiefBashDescriptionTpl.Execute(&out, chiefBashDescriptionData{
+	var description bytes.Buffer
+	err := chiefBashDescriptionTpl.Execute(&description, chiefBashDescriptionData{
 		TimeoutSeconds: int(timeout.Seconds()),
 		MaxOutput:      chiefMaxOutputLength,
 	})
 	if err != nil {
 		panic("execute chief bash description template: " + err.Error())
 	}
-	return out.String()
+	return fantasy.NewParallelAgentTool(BashToolName, description.String(),
+		func(ctx context.Context, params chiefBashParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			if usesBackgroundOperator(params.Command) {
+				return fantasy.NewTextErrorResponse("command refused: the chief's shell has no background mode, so drop the & or hand long-running work to a lead"), nil
+			}
+			return runner.run(ctx, BashParams{Description: params.Description, Command: params.Command, WorkingDir: params.WorkingDir}, call)
+		})
 }
 
-// backgrounds reports whether command backgrounds anything with &, which
+// usesBackgroundOperator reports whether command backgrounds anything with &, which
 // would outlive the chief's timeout untracked. It reads the syntax only, so
 // eval, bash -c and nohup get past it; it catches the habit, not a
 // determined command. A command that doesn't parse is left for the shell
 // to reject.
-func backgrounds(command string) bool {
+func usesBackgroundOperator(command string) bool {
 	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
 	if err != nil {
 		return false
@@ -101,7 +97,12 @@ func backgrounds(command string) bool {
 func newChiefLaunch(timeout time.Duration) bashLaunch {
 	return bashLaunch{
 		stopAfter: timeout,
-		stopNote:  func(killErr error) string { return chiefStopNote(timeout, killErr) },
+		stopNote: func(killErr error) string {
+			if errors.Is(killErr, shell.ErrKillTimeout) {
+				return fmt.Sprintf("\nCommand ran past %s and could not be stopped, so it may still be running. Hand anything slower to a lead.", timeout)
+			}
+			return fmt.Sprintf("\nCommand stopped after %s: the chief's shell is for quick checks, so hand anything slower to a lead.", timeout)
+		},
 		capOutput: capChiefOutput,
 		startErr:  "error starting shell",
 		wait: func(ctx context.Context, bgShell *shell.BackgroundShell) error {
@@ -123,22 +124,13 @@ func capChiefOutput(output, spillDir string) string {
 		return string(plain)
 	}
 	half := chiefMaxOutputLength / 2
-	head := string(plain[:half])
-	tail := string(plain[len(plain)-half:])
-	omitted := strings.Count(string(plain[half:len(plain)-half]), "\n")
-	marker := fmt.Sprintf("... [%d lines truncated] ...", omitted)
+	omitted := len(plain) - 2*half
+	marker := fmt.Sprintf("... [%d characters truncated; the full output could not be saved] ...", omitted)
 	path, err := shell.SpillOutput(string(plain), spillDir)
 	if err == nil {
-		marker = fmt.Sprintf("... [%d lines truncated, full output: %s] ...", omitted, path)
+		marker = fmt.Sprintf("... [%d characters truncated, full output: %s] ...", omitted, path)
 	} else {
 		slog.Debug("Could not spill tool output", "dir", spillDir, "error", err)
 	}
-	return fmt.Sprintf("%s\n\n%s\n\n%s", head, marker, tail)
-}
-
-func chiefStopNote(timeout time.Duration, killErr error) string {
-	if errors.Is(killErr, shell.ErrKillTimeout) {
-		return fmt.Sprintf("\nCommand ran past %s and could not be stopped, so it may still be running. Hand anything slower to a lead.", timeout)
-	}
-	return fmt.Sprintf("\nCommand stopped after %s: the chief's shell is for quick checks, so hand anything slower to a lead.", timeout)
+	return fmt.Sprintf("%s\n\n%s\n\n%s", string(plain[:half]), marker, string(plain[len(plain)-half:]))
 }

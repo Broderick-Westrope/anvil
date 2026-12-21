@@ -281,8 +281,6 @@ func newBashTool(permissions permission.Service, workingDir, spillDir string, he
 	return fantasy.NewAgentTool(BashToolName, bashDescription(false), runner.run)
 }
 
-// bashRunner runs a bash tool's commands; launch decides how each call
-// waits on its command and what it does with one still running.
 type bashRunner struct {
 	permissions permission.Service
 	workingDir  string
@@ -355,7 +353,6 @@ func (r bashRunner) run(ctx context.Context, params BashParams, call fantasy.Too
 	if stopped {
 		stopNote = launch.stopNote(bgManager.Kill(bgShell.ID()))
 		stdout, stderr, _, _ = bgShell.GetOutput()
-		execErr = nil
 	} else if done {
 		// The command finished while we waited, so return its output
 		// directly. Remove it from the background manager rather than
@@ -427,7 +424,8 @@ func isSafeReadOnly(command, goos string) bool {
 // bashLaunch is how a bash call waits on its command before handing it
 // over as a job. An explicit background request waits briefly to catch
 // fast failures; a foreground command waits up to its auto-background
-// threshold. Both return the output directly if the command finished.
+// threshold. Both return the output directly if the command finished. The
+// chief's launch waits up to its stopAfter, then stops the command.
 type bashLaunch struct {
 	origin   shell.JobOrigin
 	startErr string
@@ -541,8 +539,6 @@ func formatOutput(stdout, stderr string, execErr error, spillDir string) string 
 	return composeOutput(TruncateOutput(stdout, spillDir), TruncateOutput(stderr, spillDir), execErr)
 }
 
-// composeOutput joins a completed command's output streams with its error
-// or exit code.
 func composeOutput(stdout, stderr string, execErr error) string {
 	interrupted := shell.IsInterrupt(execErr)
 	exitCode := shell.ExitCode(execErr)
