@@ -88,8 +88,8 @@ pub fn is_ticket(word: &str) -> bool {
 }
 
 /// Ticket keys in a plain text run, linked to copy themselves. Words inside a path or URL (a
-/// token with a `/`) are left to those.
-pub fn ids(run: &str) -> Vec<TextLink> {
+/// token with a `/`) or overlapping a `taken` range (another link) are left to those.
+pub fn ids(run: &str, taken: &[std::ops::Range<usize>]) -> Vec<TextLink> {
     let mut out = Vec::new();
     let word_char = |c: char| c.is_ascii_alphanumeric() || c == '-';
     let mut token = 0;
@@ -106,8 +106,9 @@ pub fn ids(run: &str) -> Vec<TextLink> {
                     chars.next();
                 }
                 let word = part[start..end].trim_end_matches('-');
-                if is_ticket(word) {
-                    out.push(TextLink::new(token + start..token + start + word.len(), format!("{COPY}{word}")));
+                let range = token + start..token + start + word.len();
+                if is_ticket(word) && !taken.iter().any(|t| t.start < range.end && range.start < t.end) {
+                    out.push(TextLink::new(range, format!("{COPY}{word}")));
                 }
             }
         }
@@ -265,14 +266,15 @@ mod tests {
             let at = run.find(word).unwrap();
             TextLink::new(at..at + word.len(), format!("{COPY}{word}"))
         };
-        assert_eq!(ids(run), [want("EN-14654"), want("AB12-99")]);
-        assert_eq!(ids("EN-14654."), [TextLink::new(0..8, "copy:EN-14654")]);
+        assert_eq!(ids(run, &[]), [want("EN-14654"), want("AB12-99")]);
+        assert_eq!(ids("EN-14654.", &[]), [TextLink::new(0..8, "copy:EN-14654")]);
         let quoted = "\u{201c}EN-14654\u{201d} and fix\u{2014}EN-15";
         let words: Vec<_> = ["EN-14654", "EN-15"].iter().map(|w| (quoted.find(w).unwrap(), w.len())).collect();
         let links: Vec<_> =
             words.iter().map(|&(at, len)| TextLink::new(at..at + len, format!("{COPY}{}", &quoted[at..at + len]))).collect();
-        assert_eq!(ids(quoted), links, "offsets are bytes, past multibyte punctuation");
-        assert!(ids("https://linear.app/t/issue/EN-14654 and /tmp/EN-14654.md").is_empty(), "URLs and paths keep their own links");
+        assert_eq!(ids(quoted, &[]), links, "offsets are bytes, past multibyte punctuation");
+        assert!(ids("https://linear.app/t/issue/EN-14654 and /tmp/EN-14654.md", &[]).is_empty(), "URLs and paths keep their own links");
+        assert!(ids("see Plan EN-1234 notes.md", std::slice::from_ref(&(4..25))).is_empty(), "a link already there wins");
         assert_eq!(code_id(" EN-14654 "), Some("copy:EN-14654".to_string()));
         assert_eq!(code_id("4be1c0d"), None);
         assert_eq!(follow("copy:EN-14654", Path::new("/")), Destination::Copy("EN-14654".into()));

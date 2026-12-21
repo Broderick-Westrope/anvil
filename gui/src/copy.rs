@@ -269,6 +269,20 @@ mod headless {
     }
 
     #[test]
+    fn a_permissions_command_copies_without_its_prompt() {
+        let (mut rt, board) = runtime();
+        right_click(&mut rt, "row-permission-perm-1", "1");
+        assert_eq!(copied(&board).as_deref(), Some("npm run e2e -- --project=staging --repeat-each=5"));
+        rt.update(|s: &mut State, _: &mut rune::Tx| s.select(Some(crate::model::Target::Permission("perm-1".into()))));
+        rt.frame(1.0);
+        let input = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("permission-input")).expect("the command").rect;
+        drag(&mut rt, (input[0] + 30.0, input[1] + input[3] / 2.0), (input[0] + 90.0, input[1] + input[3] / 2.0));
+        cmd(&mut rt, "a");
+        cmd(&mut rt, "c");
+        assert_eq!(copied(&board).as_deref(), Some("npm run e2e -- --project=staging --repeat-each=5"));
+    }
+
+    #[test]
     fn esc_clears_a_selection_before_it_leaves_the_sheet() {
         let (mut rt, _) = runtime();
         let lint = crate::model::Target::Lead("lead-lint".into());

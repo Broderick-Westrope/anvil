@@ -178,13 +178,14 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
     Markdown::new(paths::escape_home_tildes(source))
         .wrap_anywhere(true)
         .selectable(true)
-        .copy_html(false)
         .html_as_text(true)
         .hard_breaks(typed)
         .text_links(linking.version, move |run: &str| {
             let mut found = links::mentions(run, &mention);
-            found.extend(paths::paths(run, &mention.home_dir));
-            found.extend(links::ids(run));
+            let paths = paths::find_paths(run, &mention.home_dir);
+            let taken: Vec<_> = paths.iter().map(|(range, _)| range.clone()).collect();
+            found.extend(paths.into_iter().map(|(range, path)| rune_kit::TextLink::new(range, paths::path_target(&path))));
+            found.extend(links::ids(run, &taken));
             found
         })
         .code_link(p.ink, move |text: &str| {
@@ -270,6 +271,7 @@ fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {
             rich(line, spans)
                 .key("permission-input")
                 .selectable(true)
+                .uncopied(0..prompt.len())
                 .font(mono(13.5).lh(21.6))
                 .color(p.ink)
                 .wrap()

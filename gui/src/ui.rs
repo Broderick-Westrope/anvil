@@ -221,7 +221,11 @@ fn row_copies(s: &State, item: &Item) -> Vec<Copy> {
     }
     match &item.target {
         Target::Question(id) | Target::Handled(id) => copies.push(Copy::new("question ID", format!("q{id}"))),
-        Target::Permission(_) if !item.command.is_empty() => copies.push(Copy::new("command", item.command.clone())),
+        Target::Permission(id) => {
+            if let Some(perm) = s.model.permission(id).filter(|perm| !perm.input.trim().is_empty()) {
+                copies.push(Copy::new("command", perm.input.clone()));
+            }
+        }
         Target::Lead(id) => {
             if let Some([change]) = s.model.lead(id).map(|lead| lead.changes.as_slice())
                 && let Some(pr) = &change.pr
