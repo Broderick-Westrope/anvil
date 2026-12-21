@@ -146,6 +146,9 @@ pub struct Lead {
     pub result: String,
     pub questions: Vec<Question>,
     pub changes: Vec<LeadChange>,
+    /// Its changes in notes repos (the host's `options.notes_roots`), which the host keeps out
+    /// of `changes`: bookkeeping, not something to review.
+    pub recorded: Vec<LeadChange>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

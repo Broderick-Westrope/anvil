@@ -3,7 +3,7 @@
 //! are open, and the two ways out of the GUI, the PR in the browser (`o`) and the worktree in
 //! Revu (`D`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rune::Tx;
 
@@ -17,6 +17,8 @@ use crate::model::ChangeLook;
 pub struct Review {
     pub selected: Option<String>,
     pub open: BTreeMap<String, bool>,
+    /// Whether the Recorded line shows its files.
+    pub recorded_open: bool,
 }
 
 /// A change's ID among its lead's: its worktree, without slashes so it can sit in an element
@@ -100,6 +102,19 @@ impl Checks {
             Checks::Running => "checks running",
         }
     }
+}
+
+/// The Recorded line's words for a lead's changes in notes repos: its files and repos, each
+/// counted once across worktrees, or its commits when they touched no file.
+pub fn recorded_words(recorded: &[LeadChange]) -> String {
+    let repos: BTreeSet<&str> = recorded.iter().map(|c| c.repo.as_str()).collect();
+    let files: BTreeSet<(&str, &str)> = recorded.iter().flat_map(|c| c.files.iter().map(|f| (c.repo.as_str(), f.path.as_str()))).collect();
+    let (count, noun) = if files.is_empty() { (recorded.iter().map(|c| c.commits.len()).sum(), "commit") } else { (files.len(), "file") };
+    format!("Recorded {} in {}", plural(count, noun), plural(repos.len(), "repo"))
+}
+
+fn plural(n: usize, noun: &str) -> String {
+    if n == 1 { format!("1 {noun}") } else { format!("{n} {noun}s") }
 }
 
 /// Lines added and deleted across every change's files.
@@ -230,6 +245,18 @@ impl State {
         let lead = lead.session_id.clone();
         self.reviews.entry(lead).or_default().open.insert(id.to_string(), open);
         self.select_change(id);
+    }
+
+    /// Whether the selected lead's Recorded line shows its files; shut until Brodie opens it.
+    pub fn recorded_open(&self, lead: &Lead) -> bool {
+        self.reviews.get(&lead.session_id).is_some_and(|review| review.recorded_open)
+    }
+
+    /// A click on the Recorded line: opens or shuts its files.
+    pub fn toggle_recorded(&mut self) {
+        let Some(lead) = self.selected_lead().filter(|lead| lead.display_state == "done" && !lead.recorded.is_empty()) else { return };
+        let review = self.reviews.entry(lead.session_id.clone()).or_default();
+        review.recorded_open = !review.recorded_open;
     }
 
     /// Forgets the review state of leads the model no longer holds.
@@ -646,6 +673,75 @@ mod tests {
         let all = texts(&rt);
         assert!(all.iter().any(|t| t == "Done") && !all.iter().any(|t| t == "Ready to review"), "{all:?}");
         assert!(rt.find("read-0").is_none() && rt.find("report").is_some());
+    }
+
+    fn notes(repo: &str, worktree: &str, files: &[&str], commits: usize) -> Value {
+        let files: Vec<Value> = files.iter().map(|path| json!({"path": path, "added": 1, "deleted": 0})).collect();
+        let commits: Vec<Value> = (0..commits).map(|at| json!({"sha": format!("{at:040x}"), "subject": "Record it"})).collect();
+        json!({"repo": repo, "worktree": worktree, "branch": "main", "on_default_branch": true, "files": files, "commits": commits})
+    }
+
+    #[test]
+    fn recorded_words_count_each_file_and_repo_once() {
+        let words = |changes: Vec<Value>| recorded_words(&serde_json::from_value::<Vec<LeadChange>>(json!(changes)).unwrap());
+        assert_eq!(words(vec![notes("/n/a", "/n/a", &["open.md"], 1)]), "Recorded 1 file in 1 repo");
+        assert_eq!(
+            words(vec![
+                notes("/n/a", "/n/a", &["open.md", "notes.md"], 1),
+                notes("/n/a", "/wt/a", &["open.md"], 1),
+                notes("/n/b", "/n/b", &["open.md"], 1)
+            ]),
+            "Recorded 3 files in 2 repos",
+            "a file in two worktrees of one repo is one file, and the same name in another repo is another"
+        );
+        assert_eq!(words(vec![notes("/n/a", "/n/a", &[], 2)]), "Recorded 2 commits in 1 repo", "commits that touched no file");
+    }
+
+    fn done_with_recorded(report: &str, changes: Value, recorded: Value) -> Update {
+        let Update::Stream(id, StreamMsg::Event(mut event)) = done_lead(report, changes) else { unreachable!() };
+        event.data["recorded"] = recorded;
+        Update::Stream(id, StreamMsg::Event(event))
+    }
+
+    #[test]
+    fn a_lead_that_only_recorded_notes_is_done_with_one_quiet_line() {
+        let mut rt = runtime("lead-lint", false);
+        feed(
+            &mut rt,
+            done_with_recorded(
+                "Recorded the finding.\nRecorded: open.md",
+                json!([]),
+                json!([notes("/n/tally", "/n/tally", &["open.md", "notes.md"], 1)]),
+            ),
+        );
+        rt.frame(1.0 / 60.0);
+        let all = texts(&rt);
+        assert!(all.iter().any(|t| t == "Done") && !all.iter().any(|t| t == "Ready to review"), "{all:?}");
+        assert!(all.iter().any(|t| t == "Recorded 2 files in 1 repo"), "{all:?}");
+        assert!(rt.find("changes").is_none(), "no Changes section");
+        assert!(!all.iter().any(|t| t == "notes.md"), "the files start shut: {all:?}");
+        rt.click("recorded-head");
+        rt.frame(1.0 / 60.0);
+        let all = texts(&rt);
+        assert!(all.iter().any(|t| t == "/n/tally") && all.iter().any(|t| t == "notes.md"), "{all:?}");
+        rt.click("recorded-head");
+        rt.frame(1.0 / 60.0);
+        assert!(!texts(&rt).iter().any(|t| t == "notes.md"), "a second click shuts them");
+    }
+
+    #[test]
+    fn recorded_notes_leave_a_code_changes_count_alone() {
+        let mut rt = runtime("lead-lint", false);
+        let code = json!([{"repo": "/r", "worktree": "/wt", "branch": "b", "files": [{"path": "a.go", "added": 3, "deleted": 0}]}]);
+        feed(
+            &mut rt,
+            done_with_recorded("Fixed it.", code, json!([notes("/n/a", "/n/a", &["open.md"], 1), notes("/n/b", "/n/b", &["open.md"], 1)])),
+        );
+        rt.frame(1.0 / 60.0);
+        let all = texts(&rt);
+        assert!(all.iter().any(|t| t == "Ready to review") && all.iter().any(|t| t == "Change"), "one change, not three: {all:?}");
+        assert!(all.iter().any(|t| t == "+3") && all.iter().any(|t| t == "Recorded 2 files in 2 repos"), "{all:?}");
+        assert_eq!(rt.state.model.lead("lead-lint").map(|l| l.changes.len()), Some(1));
     }
 
     #[test]
