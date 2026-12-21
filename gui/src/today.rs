@@ -248,3 +248,113 @@ mod tests {
         assert_eq!(links("#412", &twice), vec![], "a number two leads' PRs share stays text");
     }
 }
+
+#[cfg(test)]
+mod headless {
+    use rune::{App, Env, Key, KeyEvent, Mods};
+
+    use crate::app::State;
+    use crate::model::{self, Target};
+
+    fn runtime(todos: bool, selected: Option<Target>) -> rune::Runtime<State> {
+        let mut rt = crate::app::hooks(App::new(crate::app::spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.window_focus(true);
+        if todos {
+            rt.state.chat.as_mut().expect("the fixture's chief").todos = crate::fixture::today();
+        }
+        rt.state.select(selected);
+        rt.frame(0.0);
+        rt
+    }
+
+    fn text_of(rt: &rune::Runtime<State>, key: &str) -> Option<String> {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.text)
+    }
+
+    fn text_within(rt: &rune::Runtime<State>, key: &str) -> String {
+        let key = format!("!{}/", key.replace('/', "%2F"));
+        rt.elements().into_iter().filter(|e| e.path.contains(&key)).filter_map(|e| e.text).collect()
+    }
+
+    fn links(rt: &rune::Runtime<State>) -> Vec<String> {
+        rt.elements().into_iter().filter(|e| e.role == "link" && e.path.contains("today/")).filter_map(|e| e.key).collect()
+    }
+
+    fn click(rt: &mut rune::Runtime<State>, key: &str) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}: {:?}", links(rt)));
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn today_sits_above_the_queue_on_home_and_over_a_sheet_and_hides_when_empty() {
+        let rt = runtime(false, None);
+        assert!(rt.find("today").is_none(), "no list, no group");
+        for selected in [None, Some(Target::Lead("lead-lint".into()))] {
+            let rt = runtime(true, selected);
+            let today = rt.find("today").expect("Today");
+            let needs = rt.find("group-Needs you").expect("Needs you");
+            assert!(today.1 < needs.1, "Today comes first");
+            let numbers: Vec<Option<String>> = (0..4).map(|i| text_of(&rt, &format!("today-line-{i}/number"))).collect();
+            assert_eq!(numbers, [Some("1".into()), Some("2".into()), Some("3".into()), None], "the done item sinks, with a check");
+            assert!(rt.find("today-line-3/check").is_some());
+            assert_eq!(text_of(&rt, "today-line-3/title").as_deref(), Some("Ship the ferry sync fix"));
+            assert!(rt.find("today-line-3/next").is_none(), "a done item has no next step");
+            assert_eq!(text_within(&rt, "today-line-0/next"), "Accept the 5-attempt cap, or write your own");
+            assert!(
+                rt.find("today-line-0/current").is_some() && rt.find("today-line-1/current").is_none(),
+                "the in-progress item is current"
+            );
+        }
+    }
+
+    #[test]
+    fn rows_an_open_item_mentions_carry_its_number_before_the_age() {
+        let rt = runtime(true, None);
+        assert_eq!(text_of(&rt, "row-question-41/today").as_deref(), Some("1"));
+        assert_eq!(text_of(&rt, "row-lead-lead-lint/today").as_deref(), Some("2"));
+        assert_eq!(text_of(&rt, "row-question-57/today").as_deref(), Some("3"));
+        assert!(rt.find("row-permission-perm-1/today").is_none() && rt.find("row-lead-lead-sse/today").is_none());
+        let (badge, age) = (rt.find("row-question-41/today").unwrap(), rt.find("row-question-41/age").unwrap());
+        assert!(badge.0 < age.0, "before the age");
+    }
+
+    #[test]
+    fn j_and_k_skip_today_and_a_press_on_it_selects_nothing() {
+        let mut rt = runtime(true, None);
+        let first = model::order(&rt.state.groups()).first().cloned();
+        click(&mut rt, "today-line-1/number");
+        assert_eq!(rt.state.selected, None);
+        rt.key(KeyEvent { key: Key::Text("j".into()), mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, first, "j lands on the queue's first row");
+    }
+
+    #[test]
+    fn references_link_a_q_ref_to_its_row_a_handle_to_its_lead_and_a_pr_number_to_the_pr() {
+        let mut rt = runtime(true, None);
+        let found = links(&rt);
+        for want in ["question:41", "lead:lead-retry", "https://github.com/example/tally/pull/412", "lead:lead-lint", "question:57"] {
+            assert!(found.iter().any(|k| k == want), "missing {want}: {found:?}");
+        }
+        assert!(!found.iter().any(|k| k.contains("/pull/318")), "a done item's links are text: {found:?}");
+        click(&mut rt, "question:41");
+        assert_eq!(rt.state.selected, Some(Target::Question(41)));
+        click(&mut rt, "https://github.com/example/tally/pull/412");
+        assert_eq!(rt.take_url_requests(), ["https://github.com/example/tally/pull/412"]);
+        click(&mut rt, "lead:lead-lint");
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())));
+    }
+
+    #[test]
+    fn a_q_ref_is_text_once_its_question_leaves_the_queue() {
+        let mut rt = runtime(true, Some(Target::Question(41)));
+        assert!(links(&rt).iter().any(|k| k == "question:41"));
+        rt.state.accept(&mut rune::Tx::default());
+        rt.frame(1.0 / 60.0);
+        assert!(!links(&rt).iter().any(|k| k == "question:41"));
+    }
+}

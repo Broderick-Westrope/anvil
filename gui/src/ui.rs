@@ -11,6 +11,7 @@ mod lead;
 mod palette;
 mod review;
 mod sheet;
+mod today;
 
 use rune::{Color, Cx, El, Icon, ScrollSpec, Span, Tx, col, el, icon, rich, row, text};
 
@@ -127,15 +128,19 @@ fn top_bar(s: &State, inset: f32, width: f32, p: &Palette) -> El {
 fn queue_list(s: &State, p: &Palette) -> El {
     let mut list = col().w_full().pb(16.0);
     let groups = s.groups();
+    let today = today::group(s, &groups, p);
+    let first = today.is_none();
+    list = list.children(today);
+    let badges = s.chat.as_ref().map(|chat| crate::today::badges(&chat.todos, &groups, &s.model)).unwrap_or_default();
     for (index, group) in groups.iter().filter(|g| g.kind != GroupKind::Handled).enumerate() {
-        list = list.child(group_header(group, index == 0, p));
+        list = list.child(group_header(group, first && index == 0, p));
         if group.items.is_empty() {
             list = list.child(
                 text("Nothing needs you.").font(serif(15.0, 400.0).italic().lh(21.0)).color(p.ink3).px(24.0).py(8.0).on_press(inert),
             );
         }
         for item in &group.items {
-            list = list.child(queue_row(s, item, p));
+            list = list.child(queue_row(s, item, badges.get(&item.target).copied(), p));
         }
     }
     if let Some(handled) = groups.iter().find(|g| g.kind == GroupKind::Handled) {
@@ -268,7 +273,7 @@ fn row_copies(s: &State, item: &Item) -> Vec<CopyItem> {
 
 /// A queue row. The selected one takes the sheet's colour, with inverted corners above and below
 /// where it meets the sheet, so row and sheet read as one shape.
-fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
+fn queue_row(s: &State, item: &Item, badge: Option<usize>, p: &Palette) -> El {
     let selected = s.selected.as_ref() == Some(&item.target);
     let target = item.target.clone();
     let need = needs_you(item.kind);
@@ -325,6 +330,7 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
             .child(text(item.handle.clone()).key(part("handle")).font(sans(13.0, 500.0)).color(handle_ink).truncate().min_w(0.0))
             .child(if item.text.is_empty() { el().key(part("status")) } else { status })
             .child(el().key(part("gap")).grow(1.0))
+            .children(badge.map(|number| today::badge(part("today"), number, p)))
             .child(age_cell(age, sans(12.0, 400.0), p).key(part("age")));
     }
 
@@ -349,7 +355,10 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
             text(format!("{} changes", item.changes)).key(part("changes")).font(sans(12.5, 400.0)).color(p.ink3).group_color(p.ink2),
         );
     }
-    let head = head.child(el().key(part("gap")).grow(1.0)).child(age_cell(age, sans(12.5, 500.0), p).key(part("age")));
+    let head = head
+        .child(el().key(part("gap")).grow(1.0))
+        .children(badge.map(|number| today::badge(part("today"), number, p)))
+        .child(age_cell(age, sans(12.5, 500.0), p).key(part("age")));
     let ink = if selected { p.ink } else { p.ink2 };
     let body = if item.kind == Kind::Permission && !item.command.is_empty() {
         let lead_in = "Wants to run ";

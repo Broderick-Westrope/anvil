@@ -13,7 +13,7 @@ use rune::Tx;
 use rune_kit::TextLink;
 
 use crate::app::State;
-use crate::model::Target;
+use crate::model::{self, Target};
 use crate::paths::{FILE, Opening, existing, file_name, how_to_open, path_of};
 use crate::refs::Refs;
 
@@ -142,12 +142,17 @@ pub enum Destination {
     Lead(String),
     File(PathBuf),
     Copy(String),
+    /// A question's queue row, from a q-ref in Today.
+    Question(i64),
     Refused,
 }
 
 pub fn follow(url: &str, home: &Path) -> Destination {
     if let Some(id) = url.strip_prefix(LEAD) {
         return Destination::Lead(id.to_string());
+    }
+    if let Some(id) = url.strip_prefix(crate::today::QUESTION) {
+        return id.parse().map_or(Destination::Refused, Destination::Question);
     }
     if let Some(id) = url.strip_prefix(COPY_ONLY) {
         return if is_ticket(id) { Destination::Copy(id.to_string()) } else { Destination::Refused };
@@ -234,6 +239,12 @@ impl State {
                 }
             }
             Destination::Lead(id) => self.open_lead(&id),
+            Destination::Question(id) => {
+                let target = Target::Question(id);
+                if model::order(&self.groups()).contains(&target) {
+                    self.open_row(target);
+                }
+            }
             Destination::Copy(id) if tx.by_keys() => self.copy(&id, tx),
             Destination::Copy(_) => {}
             Destination::File(path) => self.open_file(&path, tx.clock()),

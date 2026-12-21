@@ -475,6 +475,19 @@ pub fn chief_chat() -> crate::chat::Chat {
     chat
 }
 
+/// The chief's todo list for the `today` scenes, Brodie's Today: the current focus, a PR to
+/// review, a done item listed before the last open one (it sinks to the foot), and an item
+/// mentioning a question.
+pub fn today() -> Vec<crate::api::Todo> {
+    serde_json::from_value(json!([
+        {"content": "Unblock @pipeline-retry: answer q41", "status": "in_progress", "active_form": "Accept the 5-attempt cap, or write your own"},
+        {"content": "Get the lint rule merged (#412)", "status": "pending", "active_form": "Review @tally-lint's change, then merge"},
+        {"content": "Ship the ferry sync fix", "status": "completed", "active_form": "Merge https://github.com/example/tally/pull/318"},
+        {"content": "Decide the tidepool alert window", "status": "pending", "active_form": "Answer q57 for @studio-alerts"}
+    ]))
+    .expect("fixture today")
+}
+
 pub fn chief_read() -> crate::unread::Mark {
     crate::unread::Mark { chief: "chief-topics".into(), id: "c2".into(), at: NOW - 69 * MIN, read_at: NOW - 65 * MIN }
 }
