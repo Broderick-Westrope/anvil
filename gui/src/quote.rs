@@ -26,7 +26,7 @@ impl State {
             self.quote_offer = None;
             return;
         }
-        let text = blockquote(selection.texts().iter().filter(|t| t.is_selected()).map(|t| t.text()));
+        let text = blockquote(selection.text());
         self.quote_offer = (!text.is_empty()).then(|| Offer { line: line.to_string(), text });
     }
 
@@ -40,39 +40,28 @@ impl State {
     }
 }
 
-/// The selected texts as one blockquote: a `>` block per text, a `>` line between them so two
-/// paragraphs stay two, and nothing for texts with nothing in them. The texts are as drawn, so
-/// they're escaped to read back the same.
-pub fn blockquote<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
-    let blocks: Vec<String> = texts
-        .into_iter()
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map(|text| {
-            let lines: Vec<String> = text
-                .lines()
-                .map(str::trim_end)
-                .map(|line| if line.is_empty() { ">".to_string() } else { format!("> {}", escape(line)) })
-                .collect();
-            lines.join("\n")
-        })
+/// The selection as copied (blocks apart by a blank line, list markers, table rows a line each
+/// with tabs between cells) as one blockquote: each line quoted with its indentation, a blank
+/// line as `>`. The text is as drawn, so it's escaped to read back the same.
+pub fn blockquote(text: &str) -> String {
+    let lines: Vec<String> = text
+        .trim_end()
+        .lines()
+        .map(str::trim_end)
+        .skip_while(|line| line.is_empty())
+        .map(|line| if line.is_empty() { ">".to_string() } else { format!("> {}", escape(line)) })
         .collect();
-    blocks.join("\n>\n")
+    lines.join("\n")
 }
 
-/// `line` with what Markdown would read as markup backslash-escaped: inline markers anywhere,
-/// and a heading, list or ordered-list marker at its start.
+/// `line` with what Markdown would read as markup backslash-escaped: inline markers and `&`
+/// anywhere, and a heading marker at its start. List markers stay, since copying adds them.
 fn escape(line: &str) -> String {
     let indent = line.len() - line.trim_start().len();
-    let digits = line[indent..].bytes().take_while(u8::is_ascii_digit).count();
-    let marker = match &line.as_bytes()[indent..] {
-        [b'#' | b'-' | b'+', ..] => Some(indent),
-        rest if digits > 0 && matches!(rest.get(digits), Some(b'.' | b')')) => Some(indent + digits),
-        _ => None,
-    };
+    let heading = line[indent..].starts_with('#').then_some(indent);
     let mut out = String::with_capacity(line.len() + 8);
     for (at, c) in line.char_indices() {
-        if Some(at) == marker || matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '~') {
+        if Some(at) == heading || matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '~' | '&') {
             out.push('\\');
         }
         out.push(c);
@@ -121,25 +110,51 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_text_is_its_own_block_and_lines_inside_one_keep_their_marker() {
-        assert_eq!(blockquote(["Only this."]), "> Only this.");
-        assert_eq!(blockquote(["First.", "Second,\nwith a break."]), "> First.\n>\n> Second,\n> with a break.");
-        assert_eq!(blockquote([" padded \n", "", "  "]), "> padded");
-        assert_eq!(blockquote(["a\n\nb"]), "> a\n>\n> b");
-        assert_eq!(blockquote(["", " "]), "");
+    fn every_line_is_quoted_and_blank_lines_keep_blocks_apart() {
+        assert_eq!(blockquote("Only this."), "> Only this.");
+        assert_eq!(blockquote("First.\n\nSecond,\nwith a break."), "> First.\n>\n> Second,\n> with a break.");
+        assert_eq!(blockquote("\n padded \n\n  "), ">  padded");
+        assert_eq!(blockquote("a\n \nb"), "> a\n>\n> b");
+        assert_eq!(blockquote("\n "), "");
+    }
+
+    #[test]
+    fn indentation_is_kept() {
+        assert_eq!(blockquote("- outer\n  - inner\n    deeper"), "> - outer\n>   - inner\n>     deeper");
     }
 
     #[test]
     fn drawn_text_is_escaped_so_the_quote_reads_as_it_was_drawn() {
         assert_eq!(
-            blockquote(["Run gui/**/*.rs on Vec<String> and <details> now."]),
+            blockquote("Run gui/**/*.rs on Vec<String> and <details> now."),
             r"> Run gui/\*\*/\*.rs on Vec\<String\> and \<details\> now."
         );
-        assert_eq!(blockquote([r"a \ b `c` _d_ [e] ~f~"]), r"> a \\ b \`c\` \_d\_ \[e\] \~f\~");
+        assert_eq!(blockquote(r"a \ b `c` _d_ [e] ~f~ & g"), r"> a \\ b \`c\` \_d\_ \[e\] \~f\~ \& g");
+        assert_eq!(blockquote("# Not a heading\n  ## nor this\nmid # line"), "> \\# Not a heading\n>   \\## nor this\n> mid # line");
+    }
+
+    #[test]
+    fn list_markers_and_table_rows_are_kept_as_copied() {
         assert_eq!(
-            blockquote(["1986. A year.\n# Not a heading\n- not a list\n+ nor this\n12) fine\nmid 3. line"]),
-            "> 1986\\. A year.\n> \\# Not a heading\n> \\- not a list\n> \\+ nor this\n> 12\\) fine\n> mid 3. line"
+            blockquote("- one\n+ two\n1. first\n12) twelfth\n\na\tb\nc\td"),
+            "> - one\n> + two\n> 1. first\n> 12) twelfth\n>\n> a\tb\n> c\td"
         );
+    }
+
+    fn drawn(markdown: &str) -> String {
+        use rune_markdown::{Event, Parser};
+        Parser::new(markdown)
+            .filter_map(|event| match event {
+                Event::Text(text) | Event::Code(text) => Some(text.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_entity_drawn_literally_reads_back_literally() {
+        let quote = blockquote("Write &amp; for &, and &lt;b&gt;.");
+        assert_eq!(drawn(&quote), "Write &amp; for &, and &lt;b&gt;.");
     }
 
     fn edit(text: &str, caret: usize) -> TextEdit {
@@ -333,6 +348,35 @@ mod tests {
             }
             assert_eq!(rt.selected_text().as_deref(), Some("the retries doc and covers 503."));
             assert!(quote_button(&rt).is_some());
+        }
+
+        #[test]
+        fn lists_and_tables_keep_their_markers_and_rows() {
+            let mut rt = runtime(None);
+            say(
+                &mut rt,
+                "c1",
+                Role::Chief,
+                "Start here.\n\n- alpha\n- beta\n\n1. first\n2. second\n\n| Name | Count |\n|---|---|\n| apples | 3 |\n| pears | 5 |\n\nEnd here.",
+            );
+            select(&mut rt, "chief-line-c1/", "Start", "End here");
+            press_quote(&mut rt);
+            let text = rt.state.composer.text.clone();
+            let lines: Vec<&str> = text.lines().collect();
+            for want in [
+                "> Start here.",
+                "> - alpha",
+                "> - beta",
+                "> 1. first",
+                "> 2. second",
+                "> Name\tCount",
+                "> apples\t3",
+                "> pears\t5",
+                "> End here.",
+            ] {
+                assert!(lines.contains(&want), "{want:?} in {text:?}");
+            }
+            assert!(!lines.contains(&"> alpha"), "no bare item in {text:?}");
         }
 
         #[test]
