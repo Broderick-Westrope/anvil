@@ -323,15 +323,15 @@ func (m *UI) renderPills() {
 	todosFocused := m.pillsExpanded && effective == pillSectionTodos
 
 	inProgressIcon := t.Tool.TodoInProgressIcon.Render(styles.SpinnerIcon)
-	if m.todoIsSpinning {
-		inProgressIcon = m.todoSpinner.View()
-	}
 
 	// The chief's todo list is the user's Today, which it keeps between
-	// turns, so its pill doesn't spin while the chief works.
+	// turns, so neither its pill nor its list spins while the chief works.
 	todoName, todoSpinner := "To-Do", inProgressIcon
 	if m.pillsAreChiefs() {
 		todoName, todoSpinner = "Today", ""
+	} else if m.todoIsSpinning {
+		inProgressIcon = m.todoSpinner.View()
+		todoSpinner = inProgressIcon
 	}
 	var pills []string
 	if hasIncomplete {
