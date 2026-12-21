@@ -109,18 +109,18 @@ pub(super) fn shows_cost(cost: f64) -> bool {
 }
 
 pub(super) fn title(content: String, p: &Palette) -> El {
-    text(content).key("focus-title").font(serif(34.0, 450.0).lh(40.0).tracking(-0.41)).color(p.ink).wrap().pb(8.0)
+    text(content).key("focus-title").selectable(true).font(serif(34.0, 450.0).lh(40.0).tracking(-0.41)).color(p.ink).wrap().pb(8.0)
 }
 
 pub(super) fn subtitle(content: String, p: &Palette) -> El {
-    text(content).key("focus-subtitle").font(sans(13.0, 400.0)).color(p.ink3).wrap().pb(8.0)
+    text(content).key("focus-subtitle").selectable(true).font(sans(13.0, 400.0)).color(p.ink3).wrap().pb(8.0)
 }
 
 /// The mock's kvline: `name <b>value</b>` pairs under the title.
 pub(super) fn kvline(name: &str, value: &str, p: &Palette) -> El {
     let line = format!("{name} {value}");
     let value = Span::new(name.len() + 1, line.len()).bold().color(p.ink2);
-    rich(line, vec![value]).key("focus-kvline").font(sans(13.0, 400.0)).color(p.ink3).mt(4.0)
+    rich(line, vec![value]).key("focus-kvline").selectable(true).font(sans(13.0, 400.0)).color(p.ink3).mt(4.0)
 }
 
 pub(super) fn section(name: &str, p: &Palette) -> El {
@@ -248,6 +248,7 @@ fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {
         out = out.child(section(if command { "The exact command" } else { "Input" }, p)).child(
             rich(line, spans)
                 .key("permission-input")
+                .selectable(true)
                 .font(mono(13.5).lh(21.6))
                 .color(p.ink)
                 .wrap()
@@ -281,5 +282,5 @@ fn fact(name: &str, value: &str, code: bool, p: &Palette) -> El {
         .gap(16.0)
         .items_start()
         .child(text(name.to_string()).font(sans(13.0, 400.0).lh(22.0)).color(p.ink3).w(112.0))
-        .child(value.wrap().grow(1.0).min_w(0.0))
+        .child(value.selectable(true).wrap().grow(1.0).min_w(0.0))
 }

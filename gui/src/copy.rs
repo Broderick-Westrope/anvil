@@ -235,6 +235,34 @@ mod headless {
     }
 
     #[test]
+    fn queue_rows_copy_a_handle_and_a_question_id_or_pr_link() {
+        let (mut rt, board) = runtime();
+        right_click(&mut rt, "row-question-41", "0");
+        assert_eq!(copied(&board).as_deref(), Some("@pipeline-retry"));
+        right_click(&mut rt, "row-question-41", "1");
+        assert_eq!(copied(&board).as_deref(), Some("q41"));
+        right_click(&mut rt, "row-lead-lead-lint", "1");
+        assert_eq!(copied(&board).as_deref(), Some("https://github.com/example/tally/pull/412"));
+        assert_eq!(rt.state.selected, None, "a right-click doesn't open the row");
+    }
+
+    #[test]
+    fn a_review_cards_pr_and_commits_copy_the_full_link_and_hash() {
+        let (mut rt, board) = runtime();
+        rt.state.select(Some(crate::model::Target::Lead("lead-lint".into())));
+        rt.frame(1.0);
+        let group = "change-Users:brodie:wt:tally-lint";
+        right_click(&mut rt, &format!("{group}/pr"), "0");
+        assert_eq!(copied(&board).as_deref(), Some("https://github.com/example/tally/pull/412"));
+        if rt.find(&format!("{group}/commit-0/sha")).is_none() {
+            rt.click(&format!("{group}/head"));
+            rt.frame(1.0);
+        }
+        right_click(&mut rt, &format!("{group}/commit-0/sha"), "0");
+        assert_eq!(copied(&board).as_deref(), Some("4be1c0d9a2f37e6b8c5d0a1f2e3b4c5d6e7f8091"));
+    }
+
+    #[test]
     fn a_code_block_has_a_copy_button_that_copies_its_source() {
         let (mut rt, board) = runtime();
         say(&mut rt, "c3", "Run this:\n\n```sh\ngo test ./...\ntask install-gui\n```\n");

@@ -14,6 +14,7 @@ mod sheet;
 use rune::{Color, Cx, El, Icon, ScrollSpec, Span, Tx, col, el, icon, rich, row, text};
 
 use crate::app::State;
+use crate::copy::{self, Copy};
 use crate::model::{self, ChangeLook, Conn, Group, GroupKind, Item, Kind, Target};
 use crate::theme::{self, Palette, mono, sans, serif};
 
@@ -211,6 +212,28 @@ fn review_help(s: &State, target: &Target) -> Option<String> {
     Some(change.pr.as_ref().map_or_else(|| word.to_string(), |pr| format!("{word} #{}", pr.number)))
 }
 
+/// What a queue row's right-click menu copies: the lead's handle, then a question's ID, a
+/// permission's command or a single change's PR link.
+fn row_copies(s: &State, item: &Item) -> Vec<Copy> {
+    let mut copies = Vec::new();
+    if !item.handle.is_empty() {
+        copies.push(Copy::new("handle", copy::handle(&item.handle)));
+    }
+    match &item.target {
+        Target::Question(id) | Target::Handled(id) => copies.push(Copy::new("question ID", format!("q{id}"))),
+        Target::Permission(_) if !item.command.is_empty() => copies.push(Copy::new("command", item.command.clone())),
+        Target::Lead(id) => {
+            if let Some([change]) = s.model.lead(id).map(|lead| lead.changes.as_slice())
+                && let Some(pr) = &change.pr
+            {
+                copies.push(Copy::new("PR link", pr.url.clone()));
+            }
+        }
+        _ => {}
+    }
+    copies
+}
+
 /// A queue row. The selected one takes the sheet's colour, with inverted corners above and below
 /// where it meets the sheet, so row and sheet read as one shape.
 fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
@@ -250,6 +273,7 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
         shape = shape.child(el().key(part("new")).size(6.0, 6.0).radius(3.0).fill(lit).absolute(2.0, top));
     }
     let shape = shape.on_press(guard(move |s: &mut State, _: &mut Tx| s.open_row(target.clone())));
+    let shape = copy::on_right_click(shape, row_copies(s, item));
     let pr = item.kind == Kind::Review && item.look != ChangeLook::Several;
     let glyph = icon(glyph, 16.0).color(tint);
     let mut glyph = row().key(part("glyph")).w(20.0).justify_center().child(if pr { glyph } else { glyph.group_color(lit) });

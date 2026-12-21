@@ -201,14 +201,22 @@ pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
         if let Some(chief) = q.chief.as_ref().filter(|chief| !chief.reason.is_empty()) {
             let line = format!("Unsure: {}", chief.reason);
             let lead_in = Span::new(0, "Unsure:".len()).bold().color(p.ink2);
-            head = head
-                .child(rich(line, vec![lead_in]).key("proposal-unsure").font(sans(13.0, 400.0).lh(18.2)).color(p.ink3).wrap().min_w(0.0));
+            head = head.child(
+                rich(line, vec![lead_in])
+                    .key("proposal-unsure")
+                    .selectable(true)
+                    .font(sans(13.0, 400.0).lh(18.2))
+                    .color(p.ink3)
+                    .wrap()
+                    .min_w(0.0),
+            );
         }
     }
     let card = col().key("proposal").w_full().mt(40.0).pt(24.0).px(28.0).pb(20.0).fill(p.wash).radius(12.0).child(head);
     let mode = if live { s.question_mode(&q.proposal) } else { Mode::Proposal };
     if mode == Mode::Proposal {
-        return card.child(text(q.proposal.clone()).font(serif(20.0, 400.0).lh(30.0)).color(p.ink).wrap());
+        return card
+            .child(text(q.proposal.clone()).key("proposal-text").selectable(true).font(serif(20.0, 400.0).lh(30.0)).color(p.ink).wrap());
     }
     let edit = &s.dock.answer;
     let (label, placeholder) = match mode {

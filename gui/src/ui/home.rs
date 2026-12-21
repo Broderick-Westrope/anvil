@@ -56,8 +56,9 @@ fn line(s: &State, lead: &Lead, p: &Palette) -> El {
     let part = |name: &str| format!("{key}/{name}");
     let target = Target::Closed(lead.session_id.clone());
     let id = lead.session_id.clone();
-    let handle = format!("@{}", lead.handle.trim_start_matches('@'));
-    row()
+    let handle = crate::copy::handle(&lead.handle);
+    let copies = vec![crate::copy::Copy::new("handle", handle.clone())];
+    let line = row()
         .key(key.clone())
         .label(handle.clone())
         .w_full()
@@ -102,7 +103,8 @@ fn line(s: &State, lead: &Lead, p: &Palette) -> El {
                 s.home.visible.remove(&id);
             }
         })
-        .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.open_row(target.clone())))
+        .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.open_row(target.clone())));
+    crate::copy::on_right_click(line, copies)
 }
 
 /// A line's Mark seen: a check that shows while the line is hovered.
