@@ -196,15 +196,17 @@ impl Seen {
 }
 
 /// Home's data: the chief's closed leads, what this look has seen, which lines show in the
-/// viewport, and when Brodie last came back (wall clock, Unix ms).
+/// viewport, and what Brodie settled.
 #[derive(Clone, Debug, Default)]
 pub struct Home {
     pub leads: Vec<Lead>,
     /// Leads marked seen since the last coming back: they stay listed until the next one.
     pub look: BTreeSet<String>,
+    /// Leads Brodie settled (opened, or marked seen from home), at the activity time he
+    /// settled: they leave the list until they do something newer.
+    pub settled: BTreeMap<String, i64>,
     /// Lines on screen in home's viewport now; only they count as seen.
     pub visible: BTreeSet<String>,
-    pub back_at: i64,
     /// When `lead.list` was last asked, on the window clock; none to ask once the hosts settle.
     pub asked: Option<f64>,
     /// A read is wanted now: coming back, or a lead closed.
@@ -217,9 +219,8 @@ pub struct Home {
 }
 
 impl Home {
-    /// Coming back at `now`: a new look, and a read of what closed meanwhile.
-    pub fn came_back(&mut self, now: i64) {
-        self.back_at = now;
+    /// Coming back: a new look, and a read of what closed meanwhile.
+    pub fn came_back(&mut self) {
         self.look.clear();
         self.stale = true;
         self.known_stale = true;
@@ -238,17 +239,19 @@ impl Home {
     }
 
     pub fn lines(&self) -> Vec<&Lead> {
-        lines(&self.leads, &self.look, self.back_at)
+        lines(&self.leads, &self.look, &self.settled)
     }
 }
 
-/// "Since you last looked": leads the chief closed itself that are unseen, closed since the
-/// last coming back (`back_at`), or seen this look, newest first.
-pub fn lines<'a>(leads: &'a [Lead], look: &BTreeSet<String>, back_at: i64) -> Vec<&'a Lead> {
+/// "Since you last looked": leads the chief closed itself that are unseen or were seen this
+/// look, and that Brodie hasn't settled since their latest activity, newest first. A lead he
+/// saw before the chief closed it isn't new, however recently it closed.
+pub fn lines<'a>(leads: &'a [Lead], look: &BTreeSet<String>, settled: &BTreeMap<String, i64>) -> Vec<&'a Lead> {
     let mut out: Vec<&Lead> = leads
         .iter()
         .filter(|l| l.display_state == "closed" && l.closed_by == "chief")
-        .filter(|l| l.unseen || l.closed_at >= back_at || look.contains(&l.session_id))
+        .filter(|l| l.unseen || look.contains(&l.session_id))
+        .filter(|l| settled.get(&l.session_id).is_none_or(|at| activity_at(l) > *at))
         .collect();
     out.sort_by(|a, b| closed_time(b).cmp(&closed_time(a)).then_with(|| a.session_id.cmp(&b.session_id)));
     out
@@ -351,8 +354,7 @@ impl State {
     /// just opened it. After a drop the click that focused the window is swallowed (one already
     /// held, when the press came first, too).
     fn came_back(&mut self, pressing: bool) {
-        let now = self.wall();
-        self.home.came_back(now);
+        self.home.came_back();
         self.new_look();
         if self.selected.is_some() && self.draft().is_none() && !self.opening() {
             self.go_home();
@@ -408,13 +410,9 @@ impl State {
         let target = match &self.selected {
             Some(target) if !self.chief_open => target,
             _ => {
-                return self
-                    .home
-                    .lines()
-                    .into_iter()
-                    .filter(|l| l.unseen && self.home.visible.contains(&l.session_id))
-                    .map(|l| (l.session_id.clone(), activity_at(l)))
-                    .collect();
+                let shown = self.home.lines().into_iter().filter(|l| self.home.visible.contains(&l.session_id));
+                let settled = self.home.leads.iter().filter(|l| self.home.settled.get(&l.session_id) == Some(&activity_at(l)));
+                return shown.chain(settled).filter(|l| l.unseen).map(|l| (l.session_id.clone(), activity_at(l))).collect();
             }
         };
         self.lead_of(target).filter(|l| l.unseen).map(|l| vec![(l.session_id.clone(), activity_at(l))]).unwrap_or_default()
@@ -468,6 +466,25 @@ impl State {
         }
     }
 
+    /// Settles a closed lead home holds: it leaves "Since you last looked" until it does
+    /// something newer, and is marked viewed if it wasn't. Opening it, or Mark seen, does this.
+    pub fn settle(&mut self, id: &str) {
+        let Some((id, at, unseen)) = self.home.lead(id).map(|l| (l.session_id.clone(), activity_at(l), l.unseen)) else { return };
+        self.home.settled.insert(id.clone(), at);
+        if unseen && self.seen.sent((id.clone(), at)) {
+            self.send_or_retry((id.clone(), at));
+        }
+        self.home.look.remove(&id);
+    }
+
+    /// Mark all seen: settles every line home lists now.
+    pub fn settle_all(&mut self) {
+        let ids: Vec<String> = self.home.lines().iter().map(|l| l.session_id.clone()).collect();
+        for id in ids {
+            self.settle(&id);
+        }
+    }
+
     /// A `lead.mark_viewed` came back; a failure is tried again later. The first `forbidden`
     /// in a run is toasted, since otherwise nothing says why dots never clear.
     pub fn viewed_arrived(&mut self, activity: (String, i64), failed: Option<String>) -> bool {
@@ -513,7 +530,11 @@ impl State {
     /// `lead.list` came back: its closed leads replace home's.
     pub fn home_arrived(&mut self, result: Result<Vec<Lead>, String>) -> bool {
         match result {
-            Ok(list) => self.home.leads = list.into_iter().filter(|l| l.display_state == "closed").collect(),
+            Ok(list) => {
+                self.home.leads = list.into_iter().filter(|l| l.display_state == "closed").collect();
+                let leads = &self.home.leads;
+                self.home.settled.retain(|id, _| leads.iter().any(|l| &l.session_id == id));
+            }
             Err(why) => self.actions.say(format!("Couldn't read the closed leads: {why}"), self.clock),
         }
         true
@@ -681,31 +702,38 @@ mod tests {
     }
 
     #[test]
-    fn home_lists_only_leads_the_chief_closed_unseen_or_closed_since_coming_back_newest_first() {
-        let leads = vec![
+    fn home_lists_only_leads_the_chief_closed_unseen_or_seen_this_look_newest_first() {
+        let mut leads = vec![
             closed("old-seen", "chief", 100, false),
             closed("old-unseen", "chief", 200, true),
             closed("yours", "user", 900, true),
-            closed("new-seen", "chief", 1_100, false),
+            closed("seen-then-closed", "chief", 1_100, false),
             closed("newest", "chief", 1_200, true),
             Lead { session_id: "open".into(), display_state: "done".into(), unseen: true, ..Lead::default() },
         ];
         let mut look = BTreeSet::new();
-        let ids = |look: &BTreeSet<String>| lines(&leads, look, 1_000).iter().map(|l| l.session_id.clone()).collect::<Vec<_>>();
-        assert_eq!(ids(&look), ["newest", "new-seen", "old-unseen"]);
+        let mut settled = BTreeMap::new();
+        let ids = |leads: &[Lead], look: &BTreeSet<String>, settled: &BTreeMap<String, i64>| {
+            lines(leads, look, settled).iter().map(|l| l.session_id.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&leads, &look, &settled), ["newest", "old-unseen"], "a lead seen before its close isn't new, however recent");
         look.insert("old-seen".to_string());
-        assert_eq!(ids(&look), ["newest", "new-seen", "old-unseen", "old-seen"], "seen this look stays until the next coming back");
+        assert_eq!(ids(&leads, &look, &settled), ["newest", "old-unseen", "old-seen"], "seen this look stays until the next coming back");
+        settled.insert("newest".to_string(), 1_200);
+        settled.insert("old-seen".to_string(), 100);
+        assert_eq!(ids(&leads, &look, &settled), ["old-unseen"], "settled leaves the list, unseen or not");
+        leads[4] = Lead { last_activity_at: 1_300, ..closed("newest", "chief", 1_200, true) };
+        assert_eq!(ids(&leads, &look, &settled), ["newest", "old-unseen"], "until it does something newer");
     }
 
     #[test]
     fn coming_back_clears_the_look_and_wants_a_read() {
-        let mut home = Home { back_at: 50, ..Home::default() };
+        let mut home = Home::default();
         home.put(closed("a", "chief", 10, false));
         home.look.insert("a".into());
         assert_eq!(home.lines().len(), 1);
-        home.came_back(500);
+        home.came_back();
         assert!(home.stale && home.look.is_empty());
-        assert_eq!(home.back_at, 500);
         assert!(home.lines().is_empty());
         home.put(Lead { unseen: true, ..closed("a", "chief", 10, true) });
         assert_eq!(home.leads.len(), 1, "a newer copy replaces the held one");
@@ -1228,7 +1256,7 @@ mod headless {
     /// A runtime as at launch: home's look empty and its last coming back now.
     fn launched() -> rune::Runtime<State> {
         let mut rt = runtime(None);
-        rt.state.home = Home { back_at: rt.state.wall(), ..Home::default() };
+        rt.state.home = Home::default();
         rt.frame(1.0 / 60.0);
         rt
     }
@@ -1317,12 +1345,77 @@ mod headless {
         typed(&mut rt, "y");
         typed(&mut rt, "x");
         assert!(rt.state.actions.pending().is_empty(), "keys send nothing from it");
+        assert_eq!(marks(&rt), ["lead-muninn"], "opening it marks it seen at once");
         step(&mut rt, 1.1);
-        assert_eq!(marks(&rt), ["lead-muninn"]);
-        assert!(rt.state.home.look.contains("lead-muninn"));
+        assert_eq!(marks(&rt), ["lead-muninn"], "once");
         rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.selected, None);
+        let left: Vec<&str> = rt.state.home.lines().iter().map(|l| l.handle.as_str()).collect();
+        assert_eq!(left, ["dad-hero"], "the opened line is settled, the other stays");
+    }
+
+    #[test]
+    fn mark_seen_settles_one_line_and_mark_all_seen_the_rest() {
+        let mut rt = runtime(None);
+        click(&mut rt, "home-lead-muninn/settle");
+        assert_eq!(rt.state.selected, None, "the check doesn't open the line");
+        assert_eq!(marks(&rt), ["lead-muninn"]);
+        assert!(rt.find("home-lead-muninn").is_none());
+        assert!(rt.find("home-lead-hero").is_some());
+        click(&mut rt, "home-settle-all");
+        assert_eq!(marks(&rt), ["lead-muninn", "lead-hero"]);
+        assert!(rt.find("home").is_none(), "the block hides when nothing is new");
+        step(&mut rt, 2.0);
+        assert_eq!(marks(&rt).len(), 2, "nothing marked twice");
+        feed(&mut rt, vec![Update::Home(Ok(viewed_copies()))]);
+        assert!(rt.state.home.lines().is_empty(), "the server's seen copies stay settled");
+    }
+
+    #[test]
+    fn a_settles_failed_mark_is_tried_again_though_the_line_is_gone() {
+        let mut rt = runtime(None);
+        click(&mut rt, "home-lead-muninn/settle");
+        assert_eq!(marks(&rt), ["lead-muninn"]);
+        rt.state
+            .viewed_arrived(("lead-muninn".into(), activity_at(rt.state.home.lead("lead-muninn").unwrap())), Some("unavailable".into()));
+        step(&mut rt, RETRY + 1.0);
+        step(&mut rt, SEEN + 0.1);
+        assert_eq!(marks(&rt).iter().filter(|m| *m == "lead-muninn").count(), 2, "sent again after the retry wait");
+        assert!(rt.find("home-lead-muninn").is_none(), "still off the list");
+    }
+
+    #[test]
+    fn mark_seen_clears_a_line_already_seen_this_look_without_another_mark() {
+        let mut rt = runtime(None);
+        for _ in 0..8 {
+            rt.frame(0.25);
+        }
+        assert_eq!(marks(&rt).len(), 2);
+        feed(&mut rt, vec![Update::Home(Ok(viewed_copies()))]);
+        assert_eq!(rt.state.home.lines().len(), 2, "seen this look, still listed");
+        click(&mut rt, "home-settle-all");
+        assert_eq!(marks(&rt).len(), 2, "already seen: no new mark");
+        assert!(rt.state.home.lines().is_empty());
+    }
+
+    #[test]
+    fn a_lead_seen_before_the_chief_closed_it_never_lists_and_a_settled_one_lists_again_on_new_activity() {
+        let mut rt = runtime(None);
+        let mut leads = viewed_copies();
+        let now = rt.state.wall();
+        for lead in &mut leads {
+            lead.closed_at = now;
+        }
+        feed(&mut rt, vec![Update::Home(Ok(leads.clone()))]);
+        assert!(rt.state.home.lines().is_empty(), "closed while Brodie is here, but seen before: not new");
+
+        let mut rt = runtime(None);
+        click(&mut rt, "home-lead-muninn/settle");
+        let mut later = fixture::closed_leads();
+        later[0].last_activity_at = now;
+        feed(&mut rt, vec![Update::Home(Ok(later))]);
+        assert!(rt.find("home-lead-muninn").is_some(), "new activity after the settle lists it again");
     }
 
     #[test]

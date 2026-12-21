@@ -423,9 +423,6 @@ pub fn handled_questions() -> Vec<crate::api::Question> {
     .expect("fixture handled questions")
 }
 
-/// When Brodie last came back in the fixture: two hours before [`NOW`].
-pub const BACK_AT: i64 = NOW - 120 * MIN;
-
 /// The chief's closed leads `lead.list {include_closed}` returns: two it closed itself while
 /// Brodie was away (unseen, so home lists them), one it closed yesterday that he has seen, and
 /// one he closed himself (neither listed).

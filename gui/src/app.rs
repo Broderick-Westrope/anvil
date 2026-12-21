@@ -190,7 +190,7 @@ impl State {
             presence: home::Presence { input_at: now, ..home::Presence::default() },
             seen: home::Seen::default(),
             told_forbidden: false,
-            home: home::Home { back_at: now, known_stale: true, ..home::Home::default() },
+            home: home::Home { known_stale: true, ..home::Home::default() },
             swallow_until: None,
             swallowed: false,
             lost_draft: None,
@@ -243,7 +243,6 @@ impl State {
         s.chat = Some(fixture::chief_chat());
         s.handled = chief::handled_only(fixture::handled_questions(), fixture::NOW);
         s.home.leads = fixture::closed_leads();
-        s.home.back_at = fixture::BACK_AT;
         s.unread.mark = Some(fixture::chief_read());
         s.index_links();
         s

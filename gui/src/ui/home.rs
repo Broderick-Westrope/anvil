@@ -1,7 +1,9 @@
 //! "Since you last looked": a compact block the conversation places under its divider, one
-//! line per lead the chief closed itself, newest first; hidden when there are none.
+//! line per lead the chief closed itself, newest first; hidden when there are none. Each line
+//! has a Mark seen check on hover and the title a Mark all seen, which settle lines (as opening
+//! one does) so they leave the list.
 
-use rune::{El, Tx, col, el, icon, row, text};
+use rune::{Color, El, Tx, col, el, icon, row, text};
 
 use crate::api::Lead;
 use crate::app::State;
@@ -23,7 +25,25 @@ pub fn since(s: &State, p: &Palette) -> Option<El> {
             .key("home")
             .w_full()
             .gap(8.0)
-            .child(text("Since you last looked").key("home-title").font(sans(14.0, 600.0).lh(20.0)).color(p.ink))
+            .child(
+                row()
+                    .key("home-head")
+                    .w_full()
+                    .items_center()
+                    .child(text("Since you last looked").key("home-title").font(sans(14.0, 600.0).lh(20.0)).color(p.ink))
+                    .child(el().grow(1.0))
+                    .child(
+                        row()
+                            .key("home-settle-all")
+                            .label("Mark all seen")
+                            .px(8.0)
+                            .radius(6.0)
+                            .hover_fill(p.hover)
+                            .hover_group()
+                            .child(text("Mark all seen").font(sans(12.5, 500.0).lh(20.0)).color(p.ink3).group_color(p.ink))
+                            .on_press(super::guard(|s: &mut State, _: &mut Tx| s.settle_all())),
+                    ),
+            )
             .child(list)
             .child(el().key("home-rule").w_full().h(1.0).mt(4.0).fill(p.line)),
     )
@@ -47,6 +67,7 @@ fn line(s: &State, lead: &Lead, p: &Palette) -> El {
         .items_start()
         .radius(8.0)
         .hover_fill(p.hover)
+        .hover_group()
         .child(row().key(part("glyph")).w(20.0).pt(2.0).justify_center().child(icon(&theme::DONE, 16.0).color(p.ink3)))
         .child(
             col()
@@ -73,6 +94,7 @@ fn line(s: &State, lead: &Lead, p: &Palette) -> El {
                 .child(text(model::label(lead)).key(part("brief")).font(serif(15.0, 400.0).lh(21.0)).color(p.ink2).truncate()),
         )
         .child(text(model::age(s.now, closed_time(lead))).key(part("age")).font(sans(12.5, 500.0).lh(20.0)).color(p.ink3))
+        .child(settle_button(part("settle"), lead.session_id.clone(), p))
         .on_visible(move |s: &mut State, on: bool, _: &mut Tx| {
             if on {
                 s.home.visible.insert(id.clone());
@@ -81,4 +103,19 @@ fn line(s: &State, lead: &Lead, p: &Palette) -> El {
             }
         })
         .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.open_row(target.clone())))
+}
+
+/// A line's Mark seen: a check that shows while the line is hovered.
+fn settle_button(key: String, id: String, p: &Palette) -> El {
+    row()
+        .key(key)
+        .label("Mark seen")
+        .help("Mark seen")
+        .size(20.0, 20.0)
+        .justify_center()
+        .items_center()
+        .radius(5.0)
+        .hover_fill(p.line)
+        .child(icon(&theme::CHECK, 14.0).color(Color::TRANSPARENT).group_color(p.ink2))
+        .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.settle(&id)))
 }
