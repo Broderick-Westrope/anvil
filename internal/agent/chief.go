@@ -117,8 +117,8 @@ var chiefDeniedTools = []string{
 	tools.DownloadToolName, tools.RenameToolName,
 }
 
-// terminalMCPServer is the MCP server that drives terminals, which is a
-// shell, so the chief doesn't get it.
+// terminalMCPServer is the MCP server that drives terminals: a shell with
+// no timeout or output cap, so the chief doesn't get it.
 const terminalMCPServer = "terminal"
 
 // toolAccess returns the access rules for agent at depth: its config's,

@@ -23,7 +23,7 @@ A plain `anvil` session talks to the orchestrator, which, like each lead, hands 
 
 ## One chief, many leads
 
-`anvil --chief` opens the chief of staff: one chief session that every `anvil --chief` window shares, run by a single background host. The chief has no file-editing tools and only a quick shell for checks (commands stop after 30 seconds), so anything beyond a quick check goes to a lead, a background agent named after its task (`ferry-stale-sync-lock`) that owns the work until it's closed and delegates to the specialists.
+`anvil --chief` opens the chief of staff: one chief session that every `anvil --chief` window shares, run by a single background host. The chief has no file-editing tools and only a quick shell for checks (commands stop after 30 seconds; your permission rules decide what it may run, and its prompt keeps it to reads), so anything beyond a quick check goes to a lead, a background agent named after its task (`ferry-stale-sync-lock`) that owns the work until it's closed and delegates to the specialists.
 
 When a lead is stuck, it asks the chief. Before bringing the question to you, the chief looks for a standing answer in your notes and the `AGENTS.md` files it reads. When a rule or a decision you recorded settles it, the chief answers and cites where it says so; when nothing does, the question waits for you, usually with the chief's proposal: one key accepts it in the app, or you answer from the lead's composer in the terminal.
 
