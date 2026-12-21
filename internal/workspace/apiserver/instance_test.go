@@ -11,6 +11,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/app"
 	"github.com/Broderick-Westrope/anvil/internal/shell"
+	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/stretchr/testify/require"
 )
@@ -57,10 +58,11 @@ func instanceOf(t *testing.T, ev api.Event) api.InstanceState {
 }
 
 func TestTheInstanceCarriesTheLinkOptions(t *testing.T) {
-	h := start(t, false)
-	h.f.Config.Config().Options.Links = &config.LinksOptions{
+	f := branchfixture.New(t)
+	f.Config.Config().Options.Links = &config.LinksOptions{
 		GitHubOwners: []string{"acme", "tally"}, LinearWorkspace: "https://linear.app/acme", LinearTeams: []string{"ENG"},
 	}
+	h := serveFixture(t, f, func(s *apiserver.Server) { apiserver.TreatPeersAs(s, false) }, "")
 
 	var inst api.InstanceState
 	_, err := h.client("gui").Call(t.Context(), "instance.get", nil, &inst)
