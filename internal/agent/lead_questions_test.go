@@ -305,7 +305,7 @@ func TestQuestionToolsBelongToTheirRoles(t *testing.T) {
 		depth int
 		want  []string
 	}{
-		"the chief":             {c: chief, agent: config.AgentOrchestrator, depth: chiefDepth, want: []string{QuestionAskToolName, QuestionAnswerToolName, QuestionProposeToolName, QuestionDismissToolName, tools.NoteEditToolName}},
+		"the chief":             {c: chief, agent: config.AgentOrchestrator, depth: chiefDepth, want: []string{QuestionAskToolName, QuestionAnswerToolName, QuestionProposeToolName, QuestionDismissToolName}},
 		"a lead":                {c: chief, agent: config.AgentLead, depth: chiefDepth - 1, want: []string{AskChiefToolName}},
 		"a specialist":          {c: chief, agent: "fixer", depth: 2},
 		"an ordinary top level": {c: ordinary, agent: config.AgentOrchestrator, depth: orchestratorDepth},

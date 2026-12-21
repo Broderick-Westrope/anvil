@@ -936,3 +936,20 @@ func TestALeadCallFailsWhenItsParentCantBeLoaded(t *testing.T) {
 		})
 	}
 }
+
+func TestDisabledToolsHideTheChiefsNoteEdit(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.Init(t.TempDir(), t.TempDir(), false)
+	require.NoError(t, err)
+	asChief(cfg)
+	cfg.Config().MCP = nil
+	cfg.Config().Options.DisabledTools = []string{tools.NoteEditToolName}
+	c := &coordinator{cfg: cfg}
+
+	built, _, err := c.buildToolsWithState(t.Context(), config.Agent{ID: config.AgentOrchestrator}, chiefDepth, nil, nil, nil, nil, nil)
+	require.NoError(t, err)
+
+	for _, tool := range built {
+		require.NotEqual(t, tools.NoteEditToolName, tool.Info().Name)
+	}
+}
