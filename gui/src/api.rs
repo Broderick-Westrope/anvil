@@ -364,7 +364,16 @@ pub enum Part {
     Finish(String),
     /// A file or image sent with a prompt: its path, or its name when pasted.
     Binary(String),
+    Compaction(Compaction),
     Other,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Compaction {
+    pub summary: String,
+    pub tokens_before: u64,
+    pub tokens_after: u64,
 }
 
 impl<'de> Deserialize<'de> for Part {
@@ -400,6 +409,7 @@ impl<'de> Deserialize<'de> for Part {
                 "tool_result" => serde_json::from_value(data).ok().map(Part::ToolResult),
                 "binary" => serde_json::from_value::<BinaryData>(data).ok().map(|b| Part::Binary(b.path)),
                 "finish" => serde_json::from_value::<FinishData>(data).ok().map(|f| Part::Finish(f.reason)),
+                "compaction" => serde_json::from_value(data).ok().map(Part::Compaction),
                 _ => None,
             }
         };

@@ -88,6 +88,12 @@ of 200k tokens or more that happens with 20k tokens left; for smaller ones
 at 20% left. Run **Summarize Session** from the palette to do it early, or
 set `options.disable_auto_summarize` to `true` to turn it off.
 
+The chief of staff compacts much earlier: once its context reaches 120k
+tokens and it has sat idle for 5 minutes, it keeps your last few exchanges
+and a short summary, and re-reads its leads and topic files when it next
+replies. Typing or sending a message stops it. Each compaction shows as one
+line in the chat that opens to its summary.
+
 ## Without the TUI
 
 `anvil run` sends one prompt and prints the answer to stdout, which makes

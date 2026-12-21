@@ -49,6 +49,7 @@ fn every_scene_renders_a_full_window() {
         "home",
         "home-attachments",
         "home-markdown",
+        "home-compaction",
         "home-quiet",
         "home-closed-sheet",
         "away-selected",

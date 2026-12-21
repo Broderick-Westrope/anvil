@@ -284,6 +284,7 @@ func (c *coordinator) heldMarkers(ctx context.Context) error {
 }
 
 func (c *coordinator) waitForTurns(ctx context.Context, run *drainRun) {
+	c.admission.cancelRuns(errRestartCancelled, func(o *submissionOwner) bool { return o.yields })
 	if c.waitIdleUntil(ctx, run, func() (time.Time, bool) {
 		deadline, _, _ := run.state()
 		return deadline, false

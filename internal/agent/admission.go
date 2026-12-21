@@ -49,11 +49,13 @@ type submissionOwner struct {
 	continuesUserTurn bool
 	cancelCause       context.CancelCauseFunc
 	compacting        atomic.Bool
+	yields            bool
 }
 
 type submission struct {
 	prompt    string
 	exclusive bool
+	yields    bool
 	run       func(context.Context) (*fantasy.AgentResult, error)
 	// done is set for awaited submissions, which receive their own result
 	// here rather than whatever ran last in the session.
@@ -701,6 +703,7 @@ func (a *admission) admitLocked(ctx context.Context, id string, job submission) 
 			a.mu.Unlock()
 			return admitted{}, fmt.Errorf("admitting submission: %w", ErrSessionBusy)
 		}
+		a.yieldLocked(id)
 		if job.isUserPrompt() && a.sentPastPause(id) {
 			job.pastPause = true
 		}
@@ -735,8 +738,17 @@ func (a *admission) admitLocked(ctx context.Context, id string, job submission) 
 	// a paused queue: they pressed enter on a session doing nothing.
 	job.turnID = a.newTurnID()
 	adm := admitted{turnID: job.turnID, next: job, owner: a.claim(ctx, id)}
+	adm.owner.yields = job.yields
 	unlock()
 	return adm, nil
+}
+
+// yieldLocked cancels the work running on id if it yields. The caller
+// holds a.mu.
+func (a *admission) yieldLocked(id string) {
+	if owner := a.owners[id]; owner != nil && owner.yields {
+		owner.cancel()
+	}
 }
 
 // enqueue appends job to id's queue, giving it an ID and a turn ID, which
@@ -833,6 +845,9 @@ func (a *admission) hold(ctx context.Context, ids []string) (release func(), err
 	release = a.reserve(ids)
 	for {
 		a.mu.Lock()
+		for _, id := range ids {
+			a.yieldLocked(id)
+		}
 		busy := slices.ContainsFunc(ids, func(id string) bool { return a.owners[id] != nil })
 		if !busy {
 			a.mu.Unlock()
@@ -901,6 +916,13 @@ func (a *admission) claimIdle(ctx context.Context, id string, check func() error
 		return nil, err
 	}
 	if a.owners[id] != nil || a.held[id] > 0 || a.draining.Load() {
+		if owner := a.owners[id]; owner != nil && owner.yields && a.held[id] == 0 && !a.draining.Load() {
+			err := check()
+			if err != nil {
+				return nil, err
+			}
+			owner.cancel()
+		}
 		return nil, ErrSessionBusy
 	}
 	if err := check(); err != nil {
@@ -1030,6 +1052,15 @@ func (a *admission) busy(id string) bool {
 		return len(a.owners) > 0
 	}
 	return a.owners[id] != nil
+}
+
+// busyWithWork reports whether id runs work that doesn't yield, which a
+// wake must wait for; work that yields is the wake's to cancel.
+func (a *admission) busyWithWork(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	owner := a.owners[id]
+	return owner != nil && !owner.yields
 }
 
 // cancelAwaited tells the submitters of dropped awaited jobs that their

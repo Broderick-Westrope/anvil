@@ -37,15 +37,16 @@ type jobWaker struct {
 	// sends, so triggers are coalesced but never lost.
 	signal chan struct{}
 
-	mu        sync.Mutex
-	agent     wakeAgent
-	presence  presenceSet
-	host      *hostScope
-	lapses    map[string]*lapseTimer // Re-checks for when a session's unfocused drafts stop blocking.
-	triggered map[string]bool
-	inflight  map[string]bool // Sessions with a RunWake call in progress.
-	recheck   map[string]bool // Triggered while in flight; re-checked when it returns.
-	wg        sync.WaitGroup
+	mu          sync.Mutex
+	agent       wakeAgent
+	presence    presenceSet
+	host        *hostScope
+	lapses      map[string]*lapseTimer // Re-checks for when a session's unfocused drafts stop blocking.
+	triggered   map[string]bool
+	inflight    map[string]bool // Sessions with a RunWake call in progress.
+	recheck     map[string]bool // Triggered while in flight; re-checked when it returns.
+	compactions map[string]*idleCompaction
+	wg          sync.WaitGroup
 
 	now       func() time.Time
 	afterFunc func(d time.Duration, f func()) timerStopper
@@ -61,6 +62,9 @@ type wakeAgent interface {
 	// WakeLead wakes a chief's lead for its own job's notice, and reports
 	// whether sessionID is a lead's, whose job notices only it handles.
 	WakeLead(ctx context.Context, sessionID string) bool
+	// CompactWhenIdle compacts the idle chief once it is due and returns
+	// when to offer again. See agent.Coordinator.
+	CompactWhenIdle(ctx context.Context, sessionID string, activeAt time.Time) (time.Time, error)
 }
 
 type sessionGetter interface {
@@ -70,18 +74,19 @@ type sessionGetter interface {
 func newJobWaker(store *jobevents.Store, sessions sessionGetter) *jobWaker {
 	lifetime, stop := context.WithCancel(context.Background())
 	return &jobWaker{
-		store:     store,
-		sessions:  sessions,
-		lifetime:  lifetime,
-		stop:      stop,
-		signal:    make(chan struct{}, 1),
-		presence:  newPresenceSet(),
-		lapses:    make(map[string]*lapseTimer),
-		triggered: make(map[string]bool),
-		inflight:  make(map[string]bool),
-		recheck:   make(map[string]bool),
-		now:       time.Now,
-		afterFunc: func(d time.Duration, f func()) timerStopper { return time.AfterFunc(d, f) },
+		store:       store,
+		sessions:    sessions,
+		lifetime:    lifetime,
+		stop:        stop,
+		signal:      make(chan struct{}, 1),
+		presence:    newPresenceSet(),
+		lapses:      make(map[string]*lapseTimer),
+		triggered:   make(map[string]bool),
+		inflight:    make(map[string]bool),
+		recheck:     make(map[string]bool),
+		compactions: make(map[string]*idleCompaction),
+		now:         time.Now,
+		afterFunc:   func(d time.Duration, f func()) timerStopper { return time.AfterFunc(d, f) },
 	}
 }
 
@@ -119,6 +124,7 @@ func (w *jobWaker) close() {
 	w.closed.Store(true)
 	w.stop()
 	w.stopLapses()
+	w.stopCompactionTimers()
 }
 
 // wait blocks until in-flight RunWake calls return or ctx is done, and
@@ -216,11 +222,14 @@ func (w *jobWaker) checkAll(ctx context.Context) {
 	for id := range w.presence.views {
 		ids[id] = true
 	}
-	host := w.host != nil
+	host := w.host
 	w.mu.Unlock()
-	if host {
+	if host != nil {
 		for _, id := range w.store.OwnNoticeSessions() {
 			ids[id] = true
+		}
+		if chief := host.chief(); chief != "" {
+			ids[chief] = true
 		}
 	}
 	for id := range ids {
@@ -259,13 +268,6 @@ func (w *jobWaker) wakeableLocked(st sessionPresence) bool {
 		return !st.blocked
 	}
 	return w.host != nil && !st.left
-}
-
-// hasWakingNotice reports whether the session has a pending notice that
-// may wake it and that its current branch may receive.
-func (w *jobWaker) hasWakingNotice(ctx context.Context, runner wakeAgent, sessionID string, own bool) bool {
-	_, ok := w.wakingNotice(ctx, runner, sessionID, own)
-	return ok
 }
 
 func (w *jobWaker) wakingNotice(ctx context.Context, runner wakeAgent, sessionID string, own bool) (jobevents.Deliverable, bool) {
@@ -337,7 +339,14 @@ func (w *jobWaker) check(ctx context.Context, sessionID string) {
 	unviewed := len(w.presence.views[sessionID]) == 0
 	host := w.host
 	w.mu.Unlock()
-	if (unviewed && (host == nil || !host.runs(sess))) || !w.hasWakingNotice(ctx, wakeAgent, sessionID, unviewed) {
+	if unviewed && (host == nil || !host.runs(sess)) {
+		return
+	}
+	deliverable, waking := w.wakingNotice(ctx, wakeAgent, sessionID, unviewed)
+	if !waking || !wakeAgent.WakeAllowed(sessionID, deliverable) {
+		w.offerCompaction(ctx, wakeAgent, sessionID)
+	}
+	if !waking {
 		return
 	}
 

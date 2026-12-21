@@ -145,15 +145,19 @@ func (t *turn) sessionTitle() string {
 // newAgent builds the model agent for this turn, with the listed MCP
 // servers' instructions in its system prompt.
 func (t *turn) newAgent(agentTools []fantasy.AgentTool, systemPrompt string) fantasy.Agent {
-	if s := mcpInstructions(t.mcpListing); s != "" {
-		systemPrompt += "\n\n<mcp-instructions>\n" + s + "\n</mcp-instructions>"
-	}
 	return fantasy.NewAgent(
 		t.largeModel.Model,
-		fantasy.WithSystemPrompt(systemPrompt),
+		fantasy.WithSystemPrompt(withMCPInstructions(systemPrompt, t.mcpListing)),
 		fantasy.WithTools(t.stepTools(agentTools)...),
 		fantasy.WithUserAgent(userAgent),
 	)
+}
+
+func withMCPInstructions(systemPrompt string, listing mcpListing) string {
+	if s := mcpInstructions(listing); s != "" {
+		systemPrompt += "\n\n<mcp-instructions>\n" + s + "\n</mcp-instructions>"
+	}
+	return systemPrompt
 }
 
 // stepTools returns the tools a step of this turn runs. Every tool reports
@@ -464,7 +468,7 @@ func (t *turn) prepareStep(callContext context.Context, options fantasy.PrepareS
 	}
 
 	prepared.Messages = a.workaroundProviderMediaLimitations(prepared.Messages, t.largeModel)
-	t.addCacheControl(prepared.Messages)
+	addCacheControl(prepared.Messages, a.getCacheControlOptions())
 	prepared.Messages = frameMessages(t.promptPrefix, t.providerCfg, prepared.Messages)
 
 	t.mu.Lock()
@@ -533,19 +537,19 @@ func (t *turn) deliverSteers(ctx context.Context, stepMessages []fantasy.Message
 }
 
 // addCacheControl marks the last system message and the last two messages
-// for prompt caching.
-func (t *turn) addCacheControl(msgs []fantasy.Message) {
+// for prompt caching with opts.
+func addCacheControl(msgs []fantasy.Message, opts fantasy.ProviderOptions) {
 	lastSystemRoleInx := 0
 	systemMessageUpdated := false
 	for i, msg := range msgs {
 		if msg.Role == fantasy.MessageRoleSystem {
 			lastSystemRoleInx = i
 		} else if !systemMessageUpdated {
-			msgs[lastSystemRoleInx].ProviderOptions = t.a.getCacheControlOptions()
+			msgs[lastSystemRoleInx].ProviderOptions = opts
 			systemMessageUpdated = true
 		}
 		if i > len(msgs)-3 {
-			msgs[i].ProviderOptions = t.a.getCacheControlOptions()
+			msgs[i].ProviderOptions = opts
 		}
 	}
 }
@@ -622,6 +626,9 @@ func (t *turn) onRetry(err *fantasy.ProviderError, delay time.Duration) {
 // and is recorded once. The triage skill still checks for duplicates
 // defensively.
 func (t *turn) onStreamFinish(usage fantasy.Usage, reason fantasy.FinishReason, meta fantasy.ProviderMetadata) error {
+	if t.a.chiefSummary {
+		t.a.lastCacheWrite.Set(t.call.SessionID, t.a.cacheWriteNow(t.largeModel))
+	}
 	finished := time.Now()
 	t.mu.Lock()
 	t.uncharged = &stepCharge{usage: usage, meta: meta}

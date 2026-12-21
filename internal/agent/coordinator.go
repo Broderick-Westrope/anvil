@@ -117,6 +117,9 @@ type Coordinator interface {
 	// RunWake starts a turn for an idle session to deliver its pending
 	// job events. See SessionAgent.RunWake.
 	RunWake(ctx context.Context, sessionID string, eligible func() bool) (*fantasy.AgentResult, error)
+	// CompactWhenIdle compacts the idle chief once it is due and returns
+	// when to offer again. See coordinator.CompactWhenIdle.
+	CompactWhenIdle(ctx context.Context, sessionID string, activeAt time.Time) (time.Time, error)
 	// HoldWake records that a wake of sessionID was held before RunWake,
 	// such as by a draft, so the chief's pending questions show as held.
 	HoldWake(ctx context.Context, sessionID string)
@@ -321,10 +324,13 @@ type Coordinator interface {
 }
 
 type coordinator struct {
-	admission *admission
-	hourCache *hourCache
-	restarts  *restarts
-	drains    drainOnce
+	admission       *admission
+	hourCache       *hourCache
+	now             func() time.Time
+	compactHold     *csync.Map[string, time.Time]
+	compactFailures *csync.Map[string, int]
+	restarts        *restarts
+	drains          drainOnce
 	// carryFailed holds the sessions whose last carry at navigation, or
 	// the backstop after it, failed, until a turn gets through: the results
 	// it found are deliverable at the new leaf and would otherwise wake the
@@ -514,28 +520,31 @@ func NewCoordinator(
 	skillTracker := skills.NewTracker(activeSkills)
 
 	c := &coordinator{
-		lifetime:       ctx,
-		admission:      newAdmission(ctx),
-		runningSteps:   newStepSet(),
-		hourCache:      &hourCache{},
-		cfg:            cfg,
-		sessions:       sessions,
-		messages:       messages,
-		permissions:    permissions,
-		filetracker:    filetracker,
-		lspManager:     lspManager,
-		notify:         notify,
-		jobEvents:      jobEvents,
-		jobArchive:     jobArchive,
-		onIdle:         onIdle,
-		jobWakeEnabled: jobWakeEnabled,
-		usageRecorder:  usageRecorder,
-		allSkills:      allSkills,
-		activeSkills:   activeSkills,
-		skillStates:    skillStates,
-		skillTracker:   skillTracker,
-		plugins:        plugins,
-		agents:         csync.NewMap[string, SessionAgent](),
+		lifetime:        ctx,
+		admission:       newAdmission(ctx),
+		runningSteps:    newStepSet(),
+		hourCache:       &hourCache{},
+		now:             time.Now,
+		compactHold:     csync.NewMap[string, time.Time](),
+		compactFailures: csync.NewMap[string, int](),
+		cfg:             cfg,
+		sessions:        sessions,
+		messages:        messages,
+		permissions:     permissions,
+		filetracker:     filetracker,
+		lspManager:      lspManager,
+		notify:          notify,
+		jobEvents:       jobEvents,
+		jobArchive:      jobArchive,
+		onIdle:          onIdle,
+		jobWakeEnabled:  jobWakeEnabled,
+		usageRecorder:   usageRecorder,
+		allSkills:       allSkills,
+		activeSkills:    activeSkills,
+		skillStates:     skillStates,
+		skillTracker:    skillTracker,
+		plugins:         plugins,
+		agents:          csync.NewMap[string, SessionAgent](),
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -1117,7 +1126,7 @@ func (c *coordinator) RunWake(ctx context.Context, sessionID string, eligible fu
 
 	// Cheap pre-check; the session agent re-checks under its dispatch
 	// lock.
-	if c.getOrchestrator().IsSessionBusy(sessionID) {
+	if c.admission.busyWithWork(sessionID) {
 		return nil, ErrSessionBusy
 	}
 	if err := toolsmcp.WaitForInit(ctx); err != nil {
@@ -1229,6 +1238,7 @@ func (c *coordinator) buildAgent(ctx context.Context, agentName string, agentCfg
 		ShellWakes:           shellWakes,
 		LeadWakeBudget:       c.isChief(agentName, depth),
 		hourCache:            chiefCache,
+		ChiefSummary:         c.isChief(agentName, depth),
 		BackgroundTasks:      backgroundTasks,
 		StartedOn:            startedOn,
 		OnQuestionsChanged:   c.publishQuestions,

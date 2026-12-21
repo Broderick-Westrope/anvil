@@ -179,6 +179,7 @@ type CompactionContent struct {
 	Summary          string `json:"summary"`
 	FirstKeptEntryID string `json:"first_kept_entry_id"`
 	TokensBefore     int    `json:"tokens_before"`
+	TokensAfter      int    `json:"tokens_after,omitempty"`
 }
 
 func (CompactionContent) isPart() {}

@@ -597,3 +597,26 @@ func TestAResumeAfterRestartRunsBeforeWorkQueuedDuringTheDrain(t *testing.T) {
 	require.Eventually(t, func() bool { return len(order.get()) == 2 }, 5*time.Second, time.Millisecond)
 	require.Equal(t, []string{"resume", "queued"}, order.get())
 }
+
+func TestADrainStopsWorkThatYieldsAtOnce(t *testing.T) {
+	t.Parallel()
+	c, _, _, _ := newRestartCoordinator(t)
+	entered := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.admission.submit(t.Context(), "s", submission{exclusive: true, yields: true, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
+			ctx.Value(ownerKey{}).(*submissionOwner).compacting.Store(true)
+			close(entered)
+			<-ctx.Done()
+			return nil, context.Cause(ctx)
+		}})
+		done <- err
+	}()
+	<-entered
+
+	started := time.Now()
+	require.NoError(t, c.Drain(t.Context(), time.Minute, DrainOptions{}))
+
+	require.ErrorIs(t, <-done, errRestartCancelled)
+	require.Less(t, time.Since(started), 10*time.Second, "an idle compaction doesn't get a compaction's drain extension")
+}

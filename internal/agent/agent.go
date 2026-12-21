@@ -226,6 +226,9 @@ type sessionAgent struct {
 	// Top-level entries stay for the life of the process; they are small
 	// and bounded by the sessions used in it.
 	lastTurn *csync.Map[string, turnPrefix]
+	// lastCacheWrite is when the chief's last turn in this process wrote or
+	// read its prompt cache, and the prefix it sent.
+	lastCacheWrite *csync.Map[string, cacheWrite]
 
 	// dispatchLocks serialise, per session, the decisions that start,
 	// queue, or finish a run, so concurrent prompts, wakes, and
@@ -249,6 +252,8 @@ type sessionAgent struct {
 	leadWakeBudget bool
 	leadWakes      *csync.Map[string, map[string]leadWakeCount]
 	hourCache      *hourCache
+	chiefSummary   bool
+	now            func() time.Time
 
 	// backgroundJobs tracks fire-and-forget goroutines spawned by Run
 	// (currently only title generation) so tests — and shutdown paths —
@@ -276,6 +281,7 @@ type SessionAgentOptions struct {
 	restarts             *restarts
 	runningSteps         *stepSet
 	hourCache            *hourCache
+	ChiefSummary         bool
 	LargeModel           Model
 	SmallModel           Model
 	SystemPromptPrefix   string
@@ -367,6 +373,7 @@ func NewSessionAgent(
 		agentName:            opts.AgentName,
 		workingDir:           opts.WorkingDir,
 		lastTurn:             csync.NewMap[string, turnPrefix](),
+		lastCacheWrite:       csync.NewMap[string, cacheWrite](),
 		dispatchLocks:        make(map[string]*dispatchLock),
 		summarizing:          csync.NewMap[string, *submissionOwner](),
 		wakeCounts:           csync.NewMap[string, int](),
@@ -374,6 +381,8 @@ func NewSessionAgent(
 		wakeSuppressed:       csync.NewMap[string, bool](),
 		leadWakeBudget:       opts.LeadWakeBudget,
 		hourCache:            opts.hourCache,
+		chiefSummary:         opts.ChiefSummary,
+		now:                  time.Now,
 		leadWakes:            csync.NewMap[string, map[string]leadWakeCount](),
 	}
 }
@@ -895,20 +904,7 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 		}
 	}()
 
-	agent := fantasy.NewAgent(largeModel.Model,
-		fantasy.WithSystemPrompt(string(summaryPrompt)),
-		fantasy.WithUserAgent(userAgent),
-	)
-
-	// Determine the firstKeptEntryId using the raw branch path (which
-	// has real message IDs, not synthetic entries from context filtering).
-	firstKeptEntryID := message.ComputeFirstKeptEntryID(rawPath, 20000)
-
-	// Estimate total tokens before compaction using the raw path.
-	totalTokensBefore := 0
-	for _, m := range rawPath {
-		totalTokensBefore += message.EstimateMessageTokens(m)
-	}
+	cut := a.cutForCompaction(currentSession, msgs, rawPath)
 
 	// Create a compaction message as a placeholder (MessageType =
 	// compaction), parented to the current leaf.
@@ -924,19 +920,42 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	}
 
 	call.messageID = compactionMsg.ID
-	streamCall := call.streamCall(buildSummaryPrompt(currentSession.Todos))
-	streamCall.Messages = aiMsgs
-	streamCall.Headers = sessionHeaders(sessionID)
-	streamCall.ProviderOptions = opts
-	// Some providers (e.g. LM Studio) reject a max of 0.
-	if limit := min(largeModel.outputLimit(), summaryMaxOutputTokens); limit > 0 {
-		streamCall.MaxOutputTokens = &limit
-	}
 	run := &summaryRun{a: a, sessionID: sessionID, genCtx: genCtx, persistCtx: persistCtx, msg: &compactionMsg}
-	streamCall.OnReasoningDelta = run.onReasoningDelta
-	streamCall.OnReasoningEnd = run.onReasoningEnd
-	streamCall.OnTextDelta = run.onTextDelta
-	resp, err := agent.Stream(genCtx, streamCall)
+	summarize := func(allowWarm bool) (*fantasy.AgentResult, error) {
+		var agent fantasy.Agent
+		var streamCall fantasy.AgentStreamCall
+		if a.chiefSummary {
+			agent, streamCall = a.chiefSummaryCall(call, currentSession, aiMsgs, largeModel, allowWarm)
+		} else {
+			agent = fantasy.NewAgent(largeModel.Model,
+				fantasy.WithSystemPrompt(string(summaryPrompt)),
+				fantasy.WithUserAgent(userAgent),
+			)
+			streamCall = call.streamCall(buildSummaryPrompt(currentSession.Todos))
+			streamCall.Messages = aiMsgs
+			streamCall.Headers = sessionHeaders(sessionID)
+		}
+		streamCall.ProviderOptions = opts
+		// Some providers (e.g. LM Studio) reject a max of 0.
+		if limit := min(largeModel.outputLimit(), summaryMaxOutputTokens); limit > 0 {
+			streamCall.MaxOutputTokens = &limit
+		}
+		streamCall.OnReasoningDelta = run.onReasoningDelta
+		streamCall.OnReasoningEnd = run.onReasoningEnd
+		streamCall.OnTextDelta = run.onTextDelta
+		return agent.Stream(genCtx, streamCall)
+	}
+	resp, err := summarize(true)
+	var warmCost float64
+	if err == nil && call.markers && len(resp.Response.Content.ToolCalls()) > 0 {
+		warmCost = usageCost(call.model, resp.TotalUsage, a.openrouterRunCost(resp.Steps), false)
+		compactionMsg.Parts = []message.ContentPart{}
+		updateErr := a.messages.Update(genCtx, compactionMsg)
+		if updateErr != nil {
+			return run.recordFailure(updateErr)
+		}
+		resp, err = summarize(false)
+	}
 	if err != nil {
 		return run.recordFailure(err)
 	}
@@ -945,6 +964,9 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	}
 	if strings.TrimSpace(compactionMsg.Content().Text) == "" {
 		return run.recordFailure(fmt.Errorf("%w (finish reason %s)", errEmptySummary, resp.Response.FinishReason))
+	}
+	if len(resp.Response.Content.ToolCalls()) > 0 {
+		return run.recordFailure(fmt.Errorf("%w: it called a tool instead", errEmptySummary))
 	}
 
 	// Populate the CompactionContent part with the generated summary.
@@ -962,8 +984,9 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	compactionMsg.Parts = []message.ContentPart{
 		message.CompactionContent{
 			Summary:          summaryText,
-			FirstKeptEntryID: firstKeptEntryID,
-			TokensBefore:     totalTokensBefore,
+			FirstKeptEntryID: cut.firstKeptEntryID,
+			TokensBefore:     cut.tokensBefore,
+			TokensAfter:      cut.keptTokens + message.EstimateMessageTokens(message.Message{Parts: []message.ContentPart{message.TextContent{Text: summaryText}}}),
 		},
 	}
 	compactionMsg.AddFinish(message.FinishReasonEndTurn, "", "")
@@ -989,7 +1012,7 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	if err != nil {
 		return localPersistence(persistCtx, err)
 	}
-	cost := usageCost(largeModel, resp.TotalUsage, a.openrouterRunCost(resp.Steps), false)
+	cost := warmCost + usageCost(call.model, resp.TotalUsage, a.openrouterRunCost(resp.Steps), false)
 	err = a.sessions.AddCost(persistCtx, sessionID, cost)
 	if err != nil {
 		return localPersistence(persistCtx, err)
@@ -1734,16 +1757,20 @@ func (a *sessionAgent) workaroundProviderMediaLimitations(messages []fantasy.Mes
 
 // buildSummaryPrompt constructs the prompt text for session summarization.
 func buildSummaryPrompt(todos []session.Todo) string {
-	var sb strings.Builder
-	sb.WriteString("Provide a detailed summary of our conversation above.")
-	if len(todos) > 0 {
-		sb.WriteString("\n\n## Current Todo List\n\n")
-		for _, t := range todos {
-			fmt.Fprintf(&sb, "- [%s] %s\n", t.Status, t.Content)
-		}
-		sb.WriteString("\nInclude these tasks and their statuses in your summary. ")
-		sb.WriteString("Instruct the resuming assistant to use the `todos` tool to continue tracking progress on these tasks.")
+	return "Provide a detailed summary of our conversation above." + todoSection(todos)
+}
+
+func todoSection(todos []session.Todo) string {
+	if len(todos) == 0 {
+		return ""
 	}
+	var sb strings.Builder
+	sb.WriteString("\n\n## Current Todo List\n\n")
+	for _, t := range todos {
+		fmt.Fprintf(&sb, "- [%s] %s\n", t.Status, t.Content)
+	}
+	sb.WriteString("\nInclude these tasks and their statuses in your summary. ")
+	sb.WriteString("Instruct the resuming assistant to use the `todos` tool to continue tracking progress on these tasks.")
 	return sb.String()
 }
 

@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 
 use serde_json::Value;
 
-use crate::api::{Message, Part, PartAppend, Queue, SessionBusy, SubagentCall};
+use crate::api::{Compaction, Message, Part, PartAppend, Queue, SessionBusy, SubagentCall};
 use crate::wire::StreamMsg;
 
 /// How many prompts and replies the conversation keeps.
@@ -45,6 +45,7 @@ pub struct Line {
     pub finish: String,
     /// The names of files and images sent with a prompt.
     pub files: Vec<String>,
+    pub compacted: Option<Compaction>,
 }
 
 impl Line {
@@ -118,16 +119,18 @@ pub fn line(message: &Message) -> Option<Line> {
     let mut parts = Vec::new();
     let mut finish = String::new();
     let mut files = Vec::new();
+    let mut compacted = None;
     for (at, part) in message.parts.iter().enumerate() {
         match part {
             Part::Text(text) => parts.push((at, text.clone())),
             Part::Finish(reason) => finish = reason.clone(),
             Part::Binary(path) => files.extend(std::path::Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned())),
+            Part::Compaction(compaction) if role == Role::Compaction => compacted = Some(compaction.clone()),
             _ => {}
         }
     }
     let at = if message.created_at > 0 { message.created_at * 1000 } else { 0 };
-    let mut line = Line { id: message.id.clone(), role, parts, quote: None, at, pending: false, finish, files };
+    let mut line = Line { id: message.id.clone(), role, parts, quote: None, at, pending: false, finish, files, compacted };
     match role {
         Role::You => {
             let text = line.text();
@@ -151,6 +154,7 @@ pub fn line(message: &Message) -> Option<Line> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Entry<'a> {
     Line(&'a Line),
+    Compaction(&'a Line),
     Wakes { key: String, last: String, turns: usize, updates: usize, failed: usize },
     WakeEnded { key: String, last: String, finish: String },
 }
@@ -158,14 +162,14 @@ pub enum Entry<'a> {
 impl Entry<'_> {
     pub fn id(&self) -> &str {
         match self {
-            Entry::Line(line) => &line.id,
+            Entry::Line(line) | Entry::Compaction(line) => &line.id,
             Entry::Wakes { key, .. } | Entry::WakeEnded { key, .. } => key,
         }
     }
 
     pub fn last(&self) -> &str {
         match self {
-            Entry::Line(line) => &line.id,
+            Entry::Line(line) | Entry::Compaction(line) => &line.id,
             Entry::Wakes { last, .. } | Entry::WakeEnded { last, .. } => last,
         }
     }
@@ -186,7 +190,7 @@ pub fn entries(lines: &VecDeque<Line>, cut: Option<usize>) -> Vec<Entry<'_>> {
     let mut running = false;
     for (at, line) in lines.iter().enumerate() {
         let starts = match line.role {
-            Role::You => true,
+            Role::You | Role::Compaction => true,
             Role::Notice(_) => !running,
             _ => false,
         };
@@ -196,7 +200,8 @@ pub fn entries(lines: &VecDeque<Line>, cut: Option<usize>) -> Vec<Entry<'_>> {
         match line.role {
             Role::You | Role::Notice(_) => running = true,
             Role::Chief => running = line.finish == "tool_use",
-            Role::Compaction | Role::Failed(_) => {}
+            Role::Compaction => running = false,
+            Role::Failed(_) => {}
         }
         if let Some((_, turn)) = turns.last_mut() {
             turn.push(line);
@@ -221,24 +226,28 @@ pub fn entries(lines: &VecDeque<Line>, cut: Option<usize>) -> Vec<Entry<'_>> {
             }
             continue;
         }
-        let shown: Vec<&Line> = turn.iter().copied().filter(|line| line.you() || line.reply()).collect();
+        let shown: Vec<Entry> = turn
+            .iter()
+            .copied()
+            .filter_map(|line| match line.role {
+                Role::Compaction => line.compacted.is_some().then_some(Entry::Compaction(line)),
+                _ => (line.you() || line.reply()).then_some(Entry::Line(line)),
+            })
+            .collect();
         if shown.is_empty()
             && let Some(finish) = ended_wake(&turn)
         {
             out.push(Entry::WakeEnded { key: turn[0].id.clone(), last: newest, finish });
             continue;
         }
-        out.extend(shown.into_iter().map(Entry::Line));
+        out.extend(shown);
     }
     out
 }
 
 fn ended_wake(turn: &[&Line]) -> Option<String> {
     let Role::Notice(_) = turn.first()?.role else { return None };
-    let last = turn.iter().rev().find(|line| matches!(line.role, Role::Chief | Role::Compaction))?;
-    if last.role == Role::Compaction {
-        return Some("compacted".to_string());
-    }
+    let last = turn.iter().rev().find(|line| line.role == Role::Chief)?;
     (!last.finish.is_empty() && last.finish != "tool_use").then(|| last.finish.clone())
 }
 
@@ -424,6 +433,7 @@ impl Chat {
             pending: true,
             finish: String::new(),
             files,
+            compacted: None,
         };
         self.lines.push_back(line);
         self.trim();
@@ -607,11 +617,13 @@ mod tests {
                 Entry::Line(l) => (l.you(), l.text().lines().next().unwrap_or_default().to_string()),
                 Entry::Wakes { turns, updates, .. } => (false, format!("{turns} wakes, {updates} updates")),
                 Entry::WakeEnded { finish, .. } => (false, format!("wake {finish}")),
+                Entry::Compaction(l) => (false, format!("compacted {}", l.id)),
             })
             .collect();
         assert_eq!(
             shape,
             [
+                (false, "compacted c0".to_string()),
                 (true, "Which of today's leads can wait until after lunch?".to_string()),
                 (false, "Go in order of how much each one blocks:".to_string()),
                 (false, "2 wakes, 3 updates".to_string()),
@@ -653,6 +665,7 @@ mod tests {
             pending: false,
             finish: String::new(),
             files: Vec::new(),
+            compacted: None,
         };
         chat.apply(ChiefNews::Line(reply));
         assert!(!chat.streaming());
@@ -709,6 +722,7 @@ mod tests {
             pending: false,
             finish: String::new(),
             files: Vec::new(),
+            compacted: None,
         };
         chat.set_lines(vec![listed], vec!["m1".into()]);
         assert_eq!(chat.lines.len(), 1);
@@ -724,6 +738,7 @@ mod tests {
             pending: false,
             finish: String::new(),
             files: Vec::new(),
+            compacted: None,
         };
         chat.apply(ChiefNews::Line(step(1)));
         chat.apply(ChiefNews::Line(step(2)));
@@ -745,6 +760,7 @@ mod tests {
             pending: false,
             finish: String::new(),
             files: Vec::new(),
+            compacted: None,
         };
         chat.apply(ChiefNews::Line(server));
         assert_eq!(chat.lines.len(), 1);
@@ -792,6 +808,7 @@ mod tests {
                 pending: false,
                 finish: String::new(),
                 files: Vec::new(),
+                compacted: None,
             }));
         }
         assert_eq!(chat.lines.len(), MAX_LINES);
@@ -808,6 +825,7 @@ mod tests {
             pending: false,
             finish: finish.into(),
             files: Vec::new(),
+            compacted: None,
         }
     }
 
@@ -820,6 +838,7 @@ mod tests {
                     format!("{turns}w{updates}{}", if failed > 0 { format!("f{failed}") } else { String::new() })
                 }
                 Entry::WakeEnded { finish, .. } => format!("!{finish}"),
+                Entry::Compaction(l) => format!("#{}", l.id),
             })
             .collect()
     }
@@ -851,9 +870,9 @@ mod tests {
         chat.apply(ChiefNews::Line(step("s5", Role::Chief, "", "error")));
         assert_eq!(shape(&chat).last().map(String::as_str), Some("!error"), "a failed wake shows, unfolded");
         chat.apply(ChiefNews::Line(step("n6", Role::Notice(1), "", "")));
-        chat.apply(ChiefNews::Line(step("k6", Role::Compaction, "", "")));
+        chat.apply(ChiefNews::Line(compacted("k6")));
         chat.apply(ChiefNews::Line(step("s6", Role::Chief, "", "end_turn")));
-        assert_eq!(shape(&chat).last().map(String::as_str), Some("!end_turn"), "so does a compacted one");
+        assert_eq!(shape(&chat).last().map(String::as_str), Some("#k6"), "a compaction mid-wake shows on its own");
         chat.apply(ChiefNews::Line(step("n7", Role::Notice(3), "", "")));
         chat.apply(ChiefNews::Line(step("s7", Role::Chief, "", "end_turn")));
         chat.apply(ChiefNews::Line(step("n8", Role::Notice(1), "", "")));
@@ -862,6 +881,69 @@ mod tests {
         chat.apply(ChiefNews::Line(step("s9", Role::Chief, "", "end_turn")));
         let tail: Vec<String> = shape(&chat).into_iter().rev().take(3).collect();
         assert_eq!(tail, ["1w1", "!canceled", "1w3"], "a cancelled wake between two silent ones keeps them apart");
+    }
+
+    fn compacted(id: &str) -> Line {
+        let summary =
+            Compaction { summary: "## Thread\nThe chief is watching @tally-lint.".into(), tokens_before: 631_226, tokens_after: 58_400 };
+        Line { compacted: Some(summary), ..step(id, Role::Compaction, "", "end_turn") }
+    }
+
+    fn message(value: Value) -> Message {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn a_finished_compaction_keeps_its_summary_and_sizes() {
+        let finished = message(json!({"id": "k", "role": "assistant", "session_id": "c", "message_type": "compaction", "created_at": 60,
+            "parts": [{"type": "compaction", "data": {"summary": "## Thread\nOn it.", "first_kept_entry_id": "e1", "tokens_before": 631_226, "tokens_after": 58_400}},
+                {"type": "finish", "data": {"reason": "end_turn", "time": 0}}]}));
+        let line = line(&finished).unwrap();
+        assert_eq!(line.role, Role::Compaction);
+        assert_eq!(line.compacted, Some(Compaction { summary: "## Thread\nOn it.".into(), tokens_before: 631_226, tokens_after: 58_400 }));
+        assert_eq!((line.at, line.text()), (60_000, String::new()));
+        let older = message(json!({"id": "k", "role": "assistant", "session_id": "c", "message_type": "compaction",
+            "parts": [{"type": "compaction", "data": {"summary": "s", "tokens_before": 9_000}}]}));
+        assert_eq!(super::line(&older).unwrap().compacted.map(|c| c.tokens_after), Some(0), "older compactions have no size after");
+    }
+
+    #[test]
+    fn a_compaction_between_two_silent_wakes_leaves_both_folded() {
+        let mut chat = Chat::new("c");
+        for line in [
+            step("u1", Role::You, "go", ""),
+            step("r1", Role::Chief, "Started it.", "end_turn"),
+            step("n1", Role::Notice(2), "", ""),
+            step("s1", Role::Chief, "", "end_turn"),
+            compacted("k1"),
+            step("n2", Role::Notice(1), "", ""),
+            step("s2", Role::Chief, "", "end_turn"),
+        ] {
+            chat.apply(ChiefNews::Line(line));
+        }
+        assert_eq!(shape(&chat), ["go", "Started it.", "1w2", "#k1", "1w1"], "the compaction is its own turn and its own entry");
+        let held = entries(&chat.lines, None);
+        assert!(held[3].whole() && held[3].id() == "k1" && held[3].last() == "k1");
+    }
+
+    #[test]
+    fn a_compaction_shows_once_its_summary_is_written() {
+        let mut chat = Chat::new("c");
+        chat.apply(ChiefNews::Line(step("u1", Role::You, "go", "")));
+        chat.apply(ChiefNews::Line(step("r1", Role::Chief, "Started it.", "end_turn")));
+        let writing = json!({"id": "k", "role": "assistant", "session_id": "c", "message_type": "compaction",
+            "parts": [{"type": "reasoning", "data": {"thinking": "what matters"}}, {"type": "text", "data": {"text": "## Thr"}}]});
+        let Some(ChiefNews::Line(writing)) = chief_news("c", event("message.created", writing), &mut 0) else {
+            panic!("a compaction is kept while it streams")
+        };
+        assert!(writing.compacted.is_none());
+        chat.apply(ChiefNews::Line(writing));
+        assert!(!chat.apply(ChiefNews::Append(PartAppend { message_id: "k".into(), part: 1, offset: 6, text: "ead".into() })).0);
+        assert_eq!(shape(&chat), ["go", "Started it."], "nothing shows while the summary is written");
+        assert!(!chat.streaming(), "so the thinking dots show");
+        chat.apply(ChiefNews::Line(compacted("k")));
+        assert_eq!(shape(&chat), ["go", "Started it.", "#k"]);
+        assert_eq!(chat.lines.len(), 3, "the finished message replaces the streaming one");
     }
 
     #[test]

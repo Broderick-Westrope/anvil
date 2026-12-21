@@ -110,11 +110,12 @@ func (a *admission) hasUserPrompts(id string) bool {
 // sentPastPause reports whether the user's prompt submitted to id now is
 // a send on an idle session that has to queue anyway (behind a hold, or
 // behind work left queued there), or a send while a run they cancelled
-// is still unwinding. Either way it runs past the pause once it can, as
-// an idle send does. The caller holds a.mu.
+// is still unwinding, or one that yields (an idle compaction) is. Either
+// way it runs past the pause once it can, as an idle send does. The
+// caller holds a.mu.
 func (a *admission) sentPastPause(id string) bool {
 	owner := a.owners[id]
-	return owner == nil || owner.cancelled
+	return owner == nil || owner.cancelled || owner.yields
 }
 
 // queuedItems lists the user's prompts queued on id, in the order they

@@ -52,6 +52,7 @@ const (
 	turnRoleInjected
 	turnRoleAssistant
 	turnRoleTool
+	turnRoleCompaction
 )
 
 // roleOf is item's turn role.
@@ -66,6 +67,8 @@ func roleOf(item MessageItem) turnRole {
 		return turnRoleHuman
 	case *JobEventMessageItem:
 		return turnRoleInjected
+	case *CompactionItem:
+		return turnRoleCompaction
 	case *AssistantMessageItem, *DiagramItem:
 		return turnRoleAssistant
 	case ToolMessageItem:
@@ -77,6 +80,8 @@ func roleOf(item MessageItem) turnRole {
 // assistantMessageOf is the message an assistant node shows, or nil.
 func assistantMessageOf(item MessageItem) *message.Message {
 	switch item := item.(type) {
+	case *CompactionItem:
+		return item.message
 	case *AssistantMessageItem:
 		return item.message
 	case *DiagramItem:
@@ -102,7 +107,7 @@ func continuesRun(prev MessageItem) bool {
 // startsTurn reports whether item, after prev, starts a turn.
 func startsTurn(prev, item MessageItem) bool {
 	switch roleOf(item) {
-	case turnRoleHuman:
+	case turnRoleHuman, turnRoleCompaction:
 		return true
 	case turnRoleInjected:
 		return !continuesRun(prev)

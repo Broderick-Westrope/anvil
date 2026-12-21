@@ -256,6 +256,11 @@ func (w *jobWaker) changePresence(clientID, sessionID string, change func(now ti
 	for _, id := range affected {
 		after := w.presence.state(id, now)
 		w.scheduleLapse(id, after, now)
+		if after.blocked {
+			w.stopCompactionLocked(id)
+		} else if before[id].blocked {
+			w.composedLocked(id, now)
+		}
 		if after.becameIdle(before[id]) || (!w.wakeableLocked(before[id]) && w.wakeableLocked(after)) {
 			idle = append(idle, id)
 		}

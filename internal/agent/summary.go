@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"charm.land/fantasy"
 	"charm.land/fantasy/providers/anthropic"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 )
 
 // summaryRun holds the state of one summarize run: the compaction
@@ -48,14 +50,17 @@ func (s *summaryRun) onTextDelta(_, text string) error {
 
 var errEmptySummary = errors.New("the summary came back without text")
 
-// recordFailure ends a summary that failed with err. A canceled or
-// unauthorized request, or a summary that came back without text, drops
-// the placeholder and moves the leaf back to its parent, as if no summary
-// was asked for. Any other error is shown on the placeholder. It returns
-// err, or the error that stopped the cleanup.
+// recordFailure ends a summary that failed with err. A summary nobody
+// asked for (work that yields, like the chief's idle compaction), a
+// canceled or unauthorized request, or one that came back without text
+// drops the placeholder and moves the leaf back to its parent, as if no
+// summary was asked for. Any other error is shown on the placeholder. It
+// returns err, or the error that stopped the cleanup.
 func (s *summaryRun) recordFailure(err error) error {
 	var providerErr *fantasy.ProviderError
-	if errors.Is(err, context.Canceled) || errors.Is(err, errEmptySummary) || s.genCtx.Err() != nil ||
+	owner, _ := s.genCtx.Value(ownerKey{}).(*submissionOwner)
+	unasked := owner != nil && owner.yields
+	if unasked || errors.Is(err, context.Canceled) || errors.Is(err, errEmptySummary) || s.genCtx.Err() != nil ||
 		(errors.As(err, &providerErr) && providerErr.StatusCode == http.StatusUnauthorized) {
 		if moveErr := s.a.sessions.MoveLeaf(s.persistCtx, s.sessionID, s.msg.ParentMessageID); moveErr != nil {
 			return fmt.Errorf("restoring summary parent: %w", moveErr)
@@ -70,4 +75,36 @@ func (s *summaryRun) recordFailure(err error) error {
 		return updateErr
 	}
 	return err
+}
+
+type compactionCut struct {
+	firstKeptEntryID string
+	tokensBefore     int
+	keptTokens       int
+}
+
+func (a *sessionAgent) cutForCompaction(sess session.Session, msgs, rawPath []message.Message) compactionCut {
+	cut := compactionCut{firstKeptEntryID: message.ComputeFirstKeptEntryID(rawPath, 20000)}
+	if a.chiefSummary {
+		stored := slices.DeleteFunc(slices.Clone(msgs), func(m message.Message) bool { return m.ID == "" })
+		cut.firstKeptEntryID = message.KeepLastExchanges(stored, chiefKeptExchanges, chiefKeptTokens)
+	}
+	overhead := (a.RequestOverhead() + 3) / 4
+	cut.tokensBefore = int(sess.PromptTokens)
+	if cut.tokensBefore == 0 {
+		cut.tokensBefore = overhead + estimateTokens(msgs)
+	}
+	cut.keptTokens = overhead
+	if kept := slices.IndexFunc(rawPath, func(m message.Message) bool { return m.ID == cut.firstKeptEntryID }); kept >= 0 {
+		cut.keptTokens += estimateTokens(message.FilterBranchPathForContext(rawPath[kept:]))
+	}
+	return cut
+}
+
+func estimateTokens(msgs []message.Message) int {
+	total := 0
+	for _, m := range msgs {
+		total += message.EstimateMessageTokens(m)
+	}
+	return total
 }
