@@ -176,7 +176,7 @@ pub struct Specialist {
 
 impl Specialist {
     pub fn name(&self) -> String {
-        readable::role_name(&self.kind)
+        readable::specialist_name(&self.kind)
     }
 
     pub fn running(&self) -> usize {
@@ -467,7 +467,7 @@ impl Transcript {
     /// Works out the specialists and trace again.
     fn refresh(&mut self) {
         let mut specialists: Vec<Specialist> = Vec::new();
-        let mut roles_by_id: BTreeMap<String, String> = BTreeMap::new();
+        let mut kinds_by_id: BTreeMap<String, String> = BTreeMap::new();
         let mut steps: Vec<Step> = Vec::new();
         let mut reports: BTreeMap<&str, Vec<(i64, &readable::Report)>> = BTreeMap::new();
         for (at, report) in self.reports.values() {
@@ -483,18 +483,18 @@ impl Transcript {
         let lead_running = self.lead_call.as_ref().is_some_and(|call| call.state == "running");
         for (index, (call, in_window)) in calls.into_iter().enumerate() {
             let result = self.results.get(&call.id);
-            let role = call.task.as_ref().map(|kind| {
+            let kind = call.task.as_ref().map(|kind| {
                 let kind = if kind.is_empty() {
-                    roles_by_id.get(&call.resume).cloned().unwrap_or_else(|| readable::role_of_handle(&call.resume))
+                    kinds_by_id.get(&call.resume).cloned().unwrap_or_else(|| readable::kind_of_handle(&call.resume))
                 } else {
                     kind.clone()
                 };
                 if let Some(id) = result.and_then(|r| r.subagent_id.clone()) {
-                    roles_by_id.insert(id, kind.clone());
+                    kinds_by_id.insert(id, kind.clone());
                 }
                 kind
             });
-            if let Some(kind) = role.as_ref().filter(|_| !result.is_some_and(|r| r.queued || r.refused)) {
+            if let Some(kind) = kind.as_ref().filter(|_| !result.is_some_and(|r| r.queued || r.refused)) {
                 let tracked = self.calls.get(&call.id);
                 let running = tracked.is_some_and(|c| c.state == "running");
                 let in_flight = tracked.is_none() && lead_running && last_result.is_none_or(|last| index > last);
@@ -536,7 +536,7 @@ impl Transcript {
             }
             let step = Step {
                 at: call.at,
-                source: role.as_deref().map_or_else(|| "lead".to_string(), readable::role_name),
+                source: kind.as_deref().map_or_else(|| "lead".to_string(), readable::specialist_name),
                 tool: call.name.clone(),
                 verb: call.label.verb.clone(),
                 objects: vec![call.label.object.clone()],
@@ -662,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn specialists_group_by_role_with_what_each_concluded() {
+    fn specialists_group_by_kind_with_what_each_concluded() {
         let mut t = sample();
         let shape: Vec<(String, usize, SpecState)> = t.specialists.iter().map(|r| (r.name(), r.calls.len(), r.state())).collect();
         assert_eq!(
@@ -678,7 +678,7 @@ mod tests {
         assert_eq!(
             t.specialists[1].summary().to_string(),
             "Latest: Approve · no findings",
-            "a resumed call keeps its role and the latest wins"
+            "a resumed call keeps its kind and the latest wins"
         );
         assert_eq!(t.specialists[2].summary().to_string(), "Running: Write owners.yaml from the map");
 
@@ -862,7 +862,7 @@ mod tests {
     }
 
     #[test]
-    fn a_roles_latest_outcome_is_the_call_that_ended_last() {
+    fn a_specialists_latest_outcome_is_the_call_that_ended_last() {
         let mut t = Transcript::new("l", "c");
         let call = |id: &str, at: i64| SlimCall {
             id: id.into(),
@@ -891,7 +891,7 @@ mod tests {
     }
 
     #[test]
-    fn a_role_whose_latest_call_stopped_keeps_the_last_outcome() {
+    fn a_specialist_whose_latest_call_stopped_keeps_the_last_outcome() {
         let call = |state: SpecState, outcome: Option<(&str, &str)>| SpecCall {
             at: 0,
             ended_at: 0,
@@ -899,18 +899,22 @@ mod tests {
             state,
             outcome: outcome.map(|(verdict, detail)| readable::Outcome { verdict: verdict.into(), detail: detail.into() }),
         };
-        let role = Specialist {
+        let specialist = Specialist {
             kind: "reviewer".into(),
             calls: vec![call(SpecState::Done, Some(("Approve", "no findings"))), call(SpecState::Idle, None)],
         };
-        assert_eq!((role.state(), role.summary().to_string().as_str()), (SpecState::Idle, "Last report: Approve · no findings"));
-        let summary = role.summary();
+        assert_eq!(
+            (specialist.state(), specialist.summary().to_string().as_str()),
+            (SpecState::Idle, "Last report: Approve · no findings")
+        );
+        let summary = specialist.summary();
         assert_eq!((summary.prefix, summary.verdict.as_str(), summary.detail.as_str()), ("Last report: ", "Approve", "no findings"));
-        let failed = Specialist { calls: vec![call(SpecState::Failed, Some(("", "provider error")))], ..role.clone() };
+        let failed = Specialist { calls: vec![call(SpecState::Failed, Some(("", "provider error")))], ..specialist.clone() };
         assert_eq!(failed.summary().to_string(), "Failed: provider error");
-        let said_so = Specialist { calls: vec![call(SpecState::Failed, Some(("", "Failed to build.")))], ..role.clone() };
+        let said_so = Specialist { calls: vec![call(SpecState::Failed, Some(("", "Failed to build.")))], ..specialist.clone() };
         assert_eq!(said_so.summary().to_string(), "Failed to build.");
-        let latest = Specialist { calls: vec![call(SpecState::Done, None), call(SpecState::Failed, Some(("", "provider error")))], ..role };
+        let latest =
+            Specialist { calls: vec![call(SpecState::Done, None), call(SpecState::Failed, Some(("", "provider error")))], ..specialist };
         assert_eq!(latest.summary().to_string(), "Latest: Failed: provider error");
     }
 

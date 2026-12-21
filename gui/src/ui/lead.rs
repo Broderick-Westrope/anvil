@@ -180,16 +180,17 @@ fn outcome_text(summary: Summary, size: f32, p: &Palette) -> El {
     rich(line, spans).selectable(true).font(sans(size, 400.0).lh(20.0)).color(p.ink2).wrap().w_full()
 }
 
-fn specialists(s: &State, roles: &[Specialist], p: &Palette) -> El {
+fn specialists(s: &State, all: &[Specialist], p: &Palette) -> El {
     let mut list = col().key("specialists").w_full();
-    for role in roles {
-        let key = format!("spec-{}", role.kind);
-        let many = role.calls.len() > 1;
-        let open = many && s.dock.open_roles.contains(&role.kind);
-        let running = role.running();
-        let mut name = row().h(20.0).gap(8.0).items_center().child(text(role.name()).font(sans(14.0, 600.0)).color(p.ink));
+    for specialist in all {
+        let key = format!("spec-{}", specialist.kind);
+        let many = specialist.calls.len() > 1;
+        let open = many && s.dock.open_specialists.contains(&specialist.kind);
+        let running = specialist.running();
+        let mut name = row().h(20.0).gap(8.0).items_center().child(text(specialist.name()).font(sans(14.0, 600.0)).color(p.ink));
         if many {
-            name = name.child(text(format!("×{}", role.calls.len())).key(format!("{key}/count")).font(sans(13.0, 400.0)).color(p.ink3));
+            name =
+                name.child(text(format!("×{}", specialist.calls.len())).key(format!("{key}/count")).font(sans(13.0, 400.0)).color(p.ink3));
             if running > 0 {
                 name = name.child(text(format!("{running} running")).key(format!("{key}/running")).font(sans(13.0, 400.0)).color(p.ink2));
             }
@@ -198,36 +199,36 @@ fn specialists(s: &State, roles: &[Specialist], p: &Palette) -> El {
         }
         let mut body = col().grow(1.0).min_w(0.0).gap(4.0).child(name);
         if !open {
-            body = body.child(outcome_text(role.summary(), 14.0, p));
+            body = body.child(outcome_text(specialist.summary(), 14.0, p));
         }
         let mut head = row()
             .key(key.clone())
-            .label(format!("{}: {}", role.name(), role.summary()))
+            .label(format!("{}: {}", specialist.name(), specialist.summary()))
             .w_full()
             .py(8.0)
             .gap(12.0)
             .items_start()
-            .child(col().h(20.0).justify_center().child(spec_glyph(role.state(), 14.0, p)))
+            .child(col().h(20.0).justify_center().child(spec_glyph(specialist.state(), 14.0, p)))
             .child(body);
         if many {
-            let kind = role.kind.clone();
+            let kind = specialist.kind.clone();
             head = head.hover_group().on_press(super::guard(move |s: &mut State, _: &mut Tx| {
-                let roles = &mut s.dock.open_roles;
-                match roles.iter().position(|open| *open == kind) {
+                let open = &mut s.dock.open_specialists;
+                match open.iter().position(|held| *held == kind) {
                     Some(at) => {
-                        roles.remove(at);
+                        open.remove(at);
                     }
-                    None => roles.push(kind.clone()),
+                    None => open.push(kind.clone()),
                 }
             }));
-        } else if let Some(asked) = role.calls.first().map(|call| call.description.clone()).filter(|d| !d.is_empty()) {
+        } else if let Some(asked) = specialist.calls.first().map(|call| call.description.clone()).filter(|d| !d.is_empty()) {
             head = head.help(asked);
         }
         list = list.child(head);
         if open {
             let mut calls = col().key(format!("{key}/calls")).w_full().pl(26.0).pb(8.0).gap(12.0);
-            for call in &role.calls {
-                let what = if call.description.is_empty() { role.name() } else { call.description.clone() };
+            for call in &specialist.calls {
+                let what = if call.description.is_empty() { specialist.name() } else { call.description.clone() };
                 calls = calls.child(
                     row()
                         .w_full()

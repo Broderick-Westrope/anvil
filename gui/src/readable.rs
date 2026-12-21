@@ -51,7 +51,7 @@ fn humanize(name: &str) -> String {
     capitalize(name.strip_prefix("mcp_").unwrap_or(name).replace(['_', '-'], " ").trim())
 }
 
-pub fn role_name(kind: &str) -> String {
+pub fn specialist_name(kind: &str) -> String {
     let name = humanize(kind);
     match name.strip_prefix("Devils ") {
         Some(rest) => format!("Devil's {rest}"),
@@ -224,7 +224,7 @@ pub fn subagent_id(result: &str) -> Option<String> {
     last.strip_prefix("subagent_id: ").map(|id| id.trim().to_string())
 }
 
-pub fn role_of_handle(handle: &str) -> String {
+pub fn kind_of_handle(handle: &str) -> String {
     match handle.rsplit_once('-') {
         Some((role, suffix)) if !role.is_empty() && suffix.chars().all(|c| c.is_ascii_hexdigit()) => role.to_string(),
         _ if handle.is_empty() => "specialist".to_string(),
@@ -567,10 +567,10 @@ mod tests {
     }
 
     #[test]
-    fn roles_read_as_people_write_them() {
-        assert_eq!(role_name("devils-advocate"), "Devil's advocate");
-        assert_eq!(role_name("convention-reviewer"), "Convention reviewer");
-        assert_eq!(role_name("reviewer"), "Reviewer");
+    fn specialists_read_as_people_write_them() {
+        assert_eq!(specialist_name("devils-advocate"), "Devil's advocate");
+        assert_eq!(specialist_name("convention-reviewer"), "Convention reviewer");
+        assert_eq!(specialist_name("reviewer"), "Reviewer");
     }
 
     #[test]

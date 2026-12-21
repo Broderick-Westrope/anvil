@@ -53,7 +53,7 @@ pub struct Dock {
     pub followup: TextEdit,
     /// A lead's steer box, or a done lead's feedback.
     pub steer: TextEdit,
-    pub open_roles: Vec<String>,
+    pub open_specialists: Vec<String>,
     pub trace_all: bool,
 }
 

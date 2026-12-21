@@ -282,7 +282,7 @@ impl State {
         };
         let before = model::queue(&self.model, &self.actions.hidden());
         let mut dock = std::mem::take(&mut self.dock);
-        self.dock.open_roles = dock.open_roles.clone();
+        self.dock.open_specialists = dock.open_specialists.clone();
         self.dock.trace_all = dock.trace_all;
         dock.answer.focused = false;
         dock.followup.focused = false;
