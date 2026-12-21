@@ -24,7 +24,7 @@ func TestTheChiefsTodosAreHisToday(t *testing.T) {
 	chief := runTool(t, f.c.todosTool(config.AgentOrchestrator, chiefDepth), f.chief.ID, input)
 	lead := runTool(t, f.c.todosTool(config.AgentLead, chiefDepth-1), f.leadID, input)
 
-	require.Contains(t, chief.Content, "The user's Today list is updated.")
+	require.Contains(t, chief.Content, "Status: 0 pending, 1 in progress, 0 completed\nThe user's Today list is updated.")
 	require.NotContains(t, chief.Content, "continue to use the todo list")
 	require.Contains(t, lead.Content, "continue to use the todo list")
 }
