@@ -47,7 +47,7 @@ cargo run                                   # watches ~/.local/share/anvil (or $
 ANVIL_GLOBAL_DATA=/path/to/data cargo run   # another data dir, such as a sandbox
 cargo run -- --scene queue --snap out.png   # a fixture scene, headless (scenes: queue, lead, permission, failed, failed-steer, working, stopped, done, kinds, done-multi, done-mermaid, done-read, done-feedback, cost, palette, palette-steer, keys, chief, chief-discuss, handled,
                                             # question-long, question-edit, ask, ask-plain, permission-followup, answer-held, home, home-quiet, home-closed-sheet, today, today-sheet,
-                                            # home-attachments, home-markdown, home-quote (with --at 0.5), home-compaction, away-selected, empty)
+                                            # home-attachments, home-markdown, home-quote and lead-quote (with --at 0.5), home-compaction, away-selected, empty)
 ANVIL_GLOBAL_DATA=... cargo run -- --settle --snap live.png   # live hosts, headless, once every host has sent a snapshot
 ```
 

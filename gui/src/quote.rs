@@ -464,6 +464,18 @@ mod tests {
         }
 
         #[test]
+        fn the_lead_quote_scene_shows_quote_over_the_reports_selection() {
+            let mut rt = runtime(None);
+            let (_, scene) = spec().scenes.iter().find(|(name, _)| *name == "lead-quote").copied().expect("the scene");
+            rt.update(move |s: &mut State, _: &mut rune::Tx| scene(s));
+            for _ in 0..30 {
+                tick(&mut rt);
+            }
+            assert_eq!(rt.selected_text().as_deref(), Some("Reviewer flagged one nit (a test name) and it was fixed."));
+            assert!(quote_button(&rt).is_some());
+        }
+
+        #[test]
         fn lists_and_tables_keep_their_markers_and_rows() {
             let mut rt = runtime(None);
             say(

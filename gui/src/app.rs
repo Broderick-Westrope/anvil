@@ -694,6 +694,12 @@ pub fn spec() -> AppSpec<State> {
                 let text = "#0/focus/chief-home/chief-msgs/chief-list/chief-line-c5/#!chief-line-c5%2Fbody/#0/b2";
                 s.scene_selection = Some((text.into(), from..paragraph.len()));
             }),
+            ("lead-quote", |s| {
+                scene(s, Some(Target::Lead("lead-lint".into())));
+                let paragraph = "Reviewer flagged one nit (a test name) and it was fixed. No open concerns.";
+                let text = "#0/focus/focus-scroll-lead-lead-lint/#0/focus-lead/report-lead-lint/report/#0/b4";
+                s.scene_selection = Some((text.into(), 0..paragraph.find(" No open").unwrap_or(paragraph.len())));
+            }),
             ("home-quiet", |s| {
                 scene(s, None);
                 s.home.leads.clear();
