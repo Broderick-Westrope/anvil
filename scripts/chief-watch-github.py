@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Print what's new on GitHub for you, once per item, for a chief watch.
 
-Made to run as an `options.chief_watches` command: the chief host runs it
+Made to run as an `options.chief.watches` command: the chief host runs it
 on a schedule and wakes the chief with whatever it prints. It reads only
 (`gh api` GET and GraphQL queries, never a mutation) and lists, for each
 owner given:
@@ -14,8 +14,14 @@ owner given:
 Each item prints once: the keys of items printed are kept in the state
 file, and nothing created before the state file was first written, or more
 than --window-days ago, is ever printed. The first run only seeds the
-state and prints nothing. A failed run prints to stderr, exits non-zero
-and leaves the state alone.
+state and prints nothing. A run prints at most 25 items and about 6,000
+bytes, oldest first; the rest wait for the next run. A failed run prints
+to stderr, exits non-zero and leaves the state alone, and a run that finds
+another still holding the state file's lock prints nothing.
+
+Searches read the 50 most recently updated pull requests (30 for
+mentions) and the latest 30 comments and 20 reviews on each, so a burst
+past those can be missed.
 
 An owner may name the gh account to read it as (`owner=account`), for when
 your pull requests there are opened from another logged-in account; its
@@ -33,6 +39,7 @@ and writes nothing.
 
 import argparse
 import datetime
+import fcntl
 import json
 import os
 import pathlib
@@ -43,6 +50,7 @@ import tempfile
 import zoneinfo
 
 MAX_ITEMS = 25
+MAX_BYTES = 6000
 SNIPPET = 160
 
 PR_FIELDS = """
@@ -83,7 +91,7 @@ query($q: String!) {
         reviews(last: 20) {
           nodes {
             id url state submittedAt bodyText author { __typename login }
-            comments(first: 1) { totalCount }
+            comments(first: 1) { totalCount nodes { bodyText } }
           }
         }
       }
@@ -157,7 +165,7 @@ def is_person(author, me):
 
 def review_requests(gh, owner):
     items = []
-    q = "is:pr is:open archived:false user-review-requested:@me owner:%s" % owner
+    q = "is:pr is:open archived:false user-review-requested:@me owner:%s sort:updated-desc" % owner
     for pr in gh.search(REQUESTS_QUERY, q):
         for event in pr["timelineItems"]["nodes"]:
             reviewer = event.get("requestedReviewer") or {}
@@ -167,16 +175,16 @@ def review_requests(gh, owner):
             items.append({
                 "key": "request:" + event["id"],
                 "created": event["createdAt"],
-                "line": '- Review requested by %s: %s "%s" %s' % (who, ref(pr), pr["title"], pr["url"]),
+                "line": '- Review requested by %s: %s "%s" %s' % (who, ref(pr), snippet(pr["title"]), pr["url"]),
             })
     return items
 
 
 def own_pr_activity(gh, owner):
     items = []
-    q = "is:pr is:open archived:false author:@me owner:%s" % owner
+    q = "is:pr is:open archived:false author:@me owner:%s sort:updated-desc" % owner
     for pr in gh.search(OWN_PRS_QUERY, q):
-        where = '%s "%s"' % (ref(pr), pr["title"])
+        where = '%s "%s"' % (ref(pr), snippet(pr["title"]))
         for c in pr["comments"]["nodes"]:
             if is_person(c["author"], gh.login):
                 items.append({
@@ -189,7 +197,7 @@ def own_pr_activity(gh, owner):
                 continue
             inline = r["comments"]["totalCount"]
             extra = " (%d inline)" % inline if inline else ""
-            body = snippet(r["bodyText"])
+            body = snippet(r["bodyText"] or "".join(c["bodyText"] for c in r["comments"]["nodes"]))
             items.append({
                 "key": "review:" + r["id"],
                 "created": r["submittedAt"],
@@ -202,9 +210,9 @@ def own_pr_activity(gh, owner):
 def mentions(gh, owner, since):
     items = []
     pattern = re.compile(r"(?<![\w-])@%s(?![\w-])" % re.escape(gh.login), re.IGNORECASE)
-    q = "mentions:@me owner:%s updated:>=%s" % (owner, since.date().isoformat())
+    q = "mentions:@me owner:%s updated:>=%s sort:updated-desc" % (owner, since.date().isoformat())
     for node in gh.search(MENTIONS_QUERY, q):
-        where = '%s "%s"' % (ref(node), node["title"])
+        where = '%s "%s"' % (ref(node), snippet(node["title"]))
         if is_person(node["author"], gh.login) and pattern.search(node["bodyText"] or ""):
             items.append({
                 "key": "mention:" + node["id"],
@@ -221,12 +229,25 @@ def mentions(gh, owner, since):
     return items
 
 
+def hours_range(value):
+    match = re.fullmatch(r"(\d{1,2})-(\d{1,2})", value)
+    if not match or not 0 <= int(match[1]) < int(match[2]) <= 24:
+        raise argparse.ArgumentTypeError("--hours takes START-END within a day, such as 8-18")
+    return int(match[1]), int(match[2])
+
+
+def time_zone(value):
+    try:
+        return zoneinfo.ZoneInfo(value)
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+        raise argparse.ArgumentTypeError("unknown time zone %r" % value)
+
+
 def in_hours(now, hours, weekdays):
     if weekdays and now.weekday() >= 5:
         return False
     if hours:
-        start, end = (int(h) for h in hours.split("-"))
-        return start <= now.hour < end
+        return hours[0] <= now.hour < hours[1]
     return True
 
 
@@ -238,7 +259,6 @@ def load_state(path):
 
 
 def save_state(path, state):
-    path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".chief-watch-")
     with os.fdopen(fd, "w") as f:
         json.dump(state, f, indent=1, sort_keys=True)
@@ -254,23 +274,41 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--owner", action="append", required=True, help="owner to watch, optionally owner=gh-account")
     parser.add_argument("--state", type=pathlib.Path, default=default_state())
-    parser.add_argument("--hours", help="local hours to run in, such as 8-18")
+    parser.add_argument("--hours", type=hours_range, help="local hours to run in, such as 8-18")
     parser.add_argument("--weekdays", action="store_true", help="run on weekdays only")
-    parser.add_argument("--tz", default=None, help="time zone for --hours and --weekdays (default: local)")
+    parser.add_argument("--tz", type=time_zone, default=None, help="time zone for --hours and --weekdays (default: local)")
     parser.add_argument("--window-days", type=int, default=14)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
     now = datetime.datetime.now(datetime.timezone.utc)
-    local = now.astimezone(zoneinfo.ZoneInfo(args.tz)) if args.tz else now.astimezone()
+    local = now.astimezone(args.tz) if args.tz else now.astimezone()
     if not args.dry_run and not in_hours(local, args.hours, args.weekdays):
         return 0
 
+    args.state.parent.mkdir(parents=True, exist_ok=True)
+    with open(args.state.with_suffix(".lock"), "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        return watch(args, now)
+
+
+def watch(args, now):
     state = load_state(args.state)
     seeding = state is None
     if seeding:
-        state = {"seeded_at": now.isoformat(), "seen": {}}
-    floor = max(parse_time(state["seeded_at"]), now - datetime.timedelta(days=args.window_days))
+        # GitHub times have whole seconds, so the floor does too, a second
+        # early: an item from the seeding run's own second is then either
+        # found by it, and seen, or printed by the next run.
+        seeded = now.replace(microsecond=0) - datetime.timedelta(seconds=1)
+        state = {"seeded_at": seeded.isoformat(), "seen": {}}
+    floor = max(
+        parse_time(state["seeded_at"]),
+        parse_time(state.get("pruned_before", state["seeded_at"])),
+        now - datetime.timedelta(days=args.window_days),
+    )
     if seeding and args.dry_run:
         floor = now - datetime.timedelta(days=1)
 
@@ -281,7 +319,7 @@ def main():
             owner, _, account = spec.partition("=")
             gh = accounts.get(account) or accounts.setdefault(account, GH(account or None))
             found += review_requests(gh, owner) + own_pr_activity(gh, owner) + mentions(gh, owner, floor)
-    except (RuntimeError, subprocess.TimeoutExpired, KeyError, ValueError) as err:
+    except (RuntimeError, subprocess.TimeoutExpired, KeyError, ValueError, TypeError) as err:
         print("chief-watch-github: %s" % err, file=sys.stderr)
         return 1
 
@@ -294,18 +332,26 @@ def main():
             continue
         new[item["key"]] = item
 
-    if not (seeding and not args.dry_run):
-        lines = [i["line"] for i in new.values()]
-        for line in lines[:MAX_ITEMS]:
-            print(line)
-        if len(lines) > MAX_ITEMS:
-            print("- and %d more since the last check" % (len(lines) - MAX_ITEMS))
+    shown = {}
+    if seeding and not args.dry_run:
+        shown = new
+    else:
+        size = 0
+        for key, item in new.items():
+            size += len(item["line"].encode()) + 1
+            if len(shown) == MAX_ITEMS or size > MAX_BYTES:
+                break
+            shown[key] = item
+            print(item["line"])
+        if len(new) > len(shown):
+            print("- %d more wait for the next run" % (len(new) - len(shown)))
 
     if args.dry_run:
         return 0
     cutoff = now - datetime.timedelta(days=args.window_days)
     state["seen"] = {k: v for k, v in seen.items() if parse_time(v) > cutoff}
-    state["seen"].update({k: i["created"] for k, i in new.items()})
+    state["seen"].update({k: i["created"] for k, i in shown.items()})
+    state["pruned_before"] = max(cutoff, parse_time(state.get("pruned_before", state["seeded_at"]))).isoformat()
     state["last_run"] = now.isoformat()
     save_state(args.state, state)
     return 0
