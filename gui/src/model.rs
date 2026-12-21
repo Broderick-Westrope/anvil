@@ -904,6 +904,11 @@ fn pr_status(pr: &crate::api::PullRequest) -> String {
     if words.is_empty() { format!("PR #{} open", pr.number) } else { format!("PR #{} · {}", pr.number, words.join(" · ")) }
 }
 
+/// A lead's `@handle`, as its row shows it.
+pub fn lead_handle(lead: &Lead) -> String {
+    handle(&lead.handle, &lead.session_id)
+}
+
 pub fn label(lead: &Lead) -> String {
     [&lead.label, &lead.title].into_iter().find(|text| !text.is_empty()).cloned().unwrap_or_else(|| short(&lead.session_id).to_string())
 }

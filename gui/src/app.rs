@@ -1685,6 +1685,25 @@ mod tests {
     }
 
     #[test]
+    fn a_lead_sheet_is_titled_by_its_label_and_names_its_handle() {
+        let text_of = |rt: &rune::Runtime<State>, key: &str| {
+            rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.text).unwrap_or_else(|| panic!("no {key}"))
+        };
+        for (target, label, handle) in [
+            (Target::Lead("lead-decay".into()), "Apply the daily tide decay", "@tide-decay"),
+            (Target::Lead("lead-lint".into()), "Add lint rules for deploy-gate owners", "@tally-lint"),
+            (Target::Lead("lead-gate".into()), "Map deploy-gate owners from CODEOWNERS", "@gate-owners"),
+        ] {
+            let rt = runtime(Some(target.clone()));
+            assert_eq!(text_of(&rt, "focus-title"), label, "{target:?}");
+            assert_eq!(text_of(&rt, "focus-handle"), format!("· {handle}"), "{target:?}");
+        }
+        let rt = runtime(Some(Target::Question(41)));
+        assert_eq!(text_of(&rt, "focus-subtitle"), "Stop flaky e2e tests blocking the deploy gate", "a question keeps its title");
+        assert_eq!(text_of(&rt, "focus-handle"), "· @pipeline-retry");
+    }
+
+    #[test]
     fn every_row_kind_shows_one_status_line_under_its_handle() {
         let mut rt = runtime_at((1440.0, 1400.0), None);
         kinds(&mut rt.state, Some(Target::Question(41)));

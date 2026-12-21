@@ -273,8 +273,8 @@ mod tests {
     fn a_failed_lead_shows_its_failure_and_retries_closes_or_steers() {
         let mut rt = runtime("lead-decay");
         let shown = texts(&rt);
-        assert!(shown.iter().any(|t| t == "go test ./tides/decay/... failed to build"), "{shown:?}");
-        assert!(shown.iter().any(|t| t == "Apply the daily tide decay"));
+        assert!(shown.iter().any(|t| t.starts_with("go test ./tides/decay/... failed to build\n")), "{shown:?}");
+        assert!(shown.iter().any(|t| t == "Apply the daily tide decay"), "the label is the title");
         assert!(rt.find("failure").is_some());
         for key in ["dock-close", "dock-steer", "dock-retry"] {
             assert!(rt.find(key).is_some(), "missing {key}");

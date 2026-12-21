@@ -85,9 +85,9 @@ fn empty(s: &State, p: &Palette) -> El {
     out.child(text("Ask the chief to start a lead.").font(sans(13.0, 400.0)).color(p.ink3))
 }
 
-/// The kind line over the title: glyph and word in one colour, and on the right what the lead
-/// has cost so far.
-pub(super) fn kind_line(glyph: &'static Icon, word: &str, cost: f64, p: &Palette) -> El {
+/// The kind line over the title: glyph and word in one colour, the lead's handle, and on the
+/// right what the lead has cost so far.
+pub(super) fn kind_line(glyph: &'static Icon, word: &str, handle: &str, cost: f64, p: &Palette) -> El {
     let mut line = row()
         .key("focus-kind")
         .w_full()
@@ -96,6 +96,16 @@ pub(super) fn kind_line(glyph: &'static Icon, word: &str, cost: f64, p: &Palette
         .pb(20.0)
         .child(icon(glyph, 16.0).color(p.ink2))
         .child(text(word.to_string()).font(sans(13.0, 600.0)).color(p.ink2));
+    if !handle.is_empty() {
+        let named = format!("· {handle}");
+        line = line.child(
+            rich(named, vec![Span::new(0, "·".len()).color(p.ink4)])
+                .key("focus-handle")
+                .selectable(true)
+                .font(sans(13.0, 500.0))
+                .color(p.ink3),
+        );
+    }
     if shows_cost(cost) {
         let amount = format!("{cost:.2}");
         let line_text = format!("${amount}");
@@ -139,7 +149,11 @@ fn question_view(s: &State, q: &Question, p: &Palette) -> El {
         return ask_view(s, q, p);
     }
     let (head, rest) = model::question_title(&q.body);
-    let mut out = col().key("focus-question").w_full().child(kind_line(&theme::HELP, "Question", 0.0, p)).child(title(head, p));
+    let mut out = col()
+        .key("focus-question")
+        .w_full()
+        .child(kind_line(&theme::HELP, "Question", &s.handle_of(&Target::Question(q.question_id)), 0.0, p))
+        .child(title(head, p));
     if let Some(label) = lead_label(s, &q.lead_id) {
         out = out.child(subtitle(label, p));
     }
@@ -309,8 +323,12 @@ fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {
         _ if !perm.description.is_empty() => perm.description.clone(),
         _ => format!("{} wants permission", perm.tool_name),
     };
-    let mut out =
-        col().key("focus-permission").w_full().child(kind_line(&theme::SHIELD, "Permission request", 0.0, p)).child(title(headline, p));
+    let named = if lead.is_some() { who.as_str() } else { "" };
+    let mut out = col()
+        .key("focus-permission")
+        .w_full()
+        .child(kind_line(&theme::SHIELD, "Permission request", named, 0.0, p))
+        .child(title(headline, p));
     if let Some(lead) = lead {
         out = out.child(subtitle(model::label(lead), p));
     }
