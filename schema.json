@@ -238,6 +238,7 @@
         },
         "every_minutes": {
           "type": "integer",
+          "maximum": 10080,
           "minimum": 1,
           "description": "Minutes between runs, counted from when the chief host starts, which also runs it once",
           "default": 60

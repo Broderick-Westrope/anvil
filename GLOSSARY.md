@@ -72,19 +72,19 @@ The exclusive lock on `locks/chief.lock` in the global data dir that the chief h
 - **Code:** `takeChiefLease`, `chiefHolder` (`internal/cmd/chief.go`); the holder sets `config.Overrides.ChiefSessionID`; the mark is read by `session.Leads.ChiefSessionID` and guarded by `session.RefuseChiefWrite`
 - **Not:** task call lease, which holds one subagent's child session for one call.
 
-## Chief Watch
-
-A command in `options.chief.watches` that the chief host runs when it starts and then every `every_minutes` (default 60), from the home directory, stopped after two minutes. Whatever a run prints reaches the chief as an update that wakes it, and the chief files what needs the user as an ask or a Today item and drops the rest; a run that prints nothing, or fails, tells it nothing (a failure is logged). The command owns the rest: it prints only what's new since its last run, keeps its own state and decides its hours. `scripts/chief-watch-github.py` is one for GitHub. Runs happen only while the chief host is up, and an update queued when the host stops is lost, though the command has already counted it as shown.
-
-- **Code:** `config.ChiefWatch`, `Options.ChiefWatches`, `App.WatchForChief`, `chiefWatch`, `App.notifyChief` (`internal/app/chief_watches.go`)
-- **Not:** a background job. A watch's run belongs to no session and leaves no job to read.
-
 ## Chief of Staff
 
 The one session the user talks to across his Anvil windows, run in the chief host and opened with `anvil --chief`. It has no edit tools but `note_edit` (one capped change to a committed Markdown file under `options.notes_roots`, committed alone and never pushed) and a quick shell (commands stop after 30 seconds, output capped), both under the user's permission rules; its prompt, not its tools, keeps that shell to checks that answer a question, and it holds every discussion with him itself (goals, priorities, ideas, decisions), hands all real work to leads, answers their questions where a standing rule settles them, and brings the user only what needs him. It runs at depth 4, so its leads keep an orchestrator's delegation depth.
 
 - **Code:** `coordinator.chiefMode`, `isChief`, `chiefDepth` (`internal/agent/chief.go`), `templates/chief.md`, the quick shell `tools.NewChiefBashTool` (`internal/agent/tools/bash_chief.go`), `tools.NewNoteEditTool` (`internal/agent/tools/note_edit.go`); created by `session.Leads.CreateChiefSession`
 - **Not:** orchestrator. The chief is the orchestrator agent in a chief process, with its own prompt section and tools. "The chief" always means this.
+
+## Chief Watch
+
+A command in `options.chief.watches` that the chief host runs when it starts and then every `every_minutes` (default 60), from the home directory, stopped after two minutes. Whatever a run prints reaches the chief as an update, framed as other people's words to weigh as data, and wakes it; the chief files what needs the user as an ask or a Today item and drops the rest. A run that prints nothing tells it nothing; a failure is logged, and the third failure in a row tells the chief once. The command owns the rest: it prints only what's new since its last run, keeps its own state and decides its hours. `scripts/chief-watch-github.py` is one for GitHub. Runs happen only while the chief host is up, which without an open window or lead is until it idles out; an update queued when the host stops is lost, though the command has already counted it as shown. Its wakes count against the chief's wake budgets like a lead's updates (per watch, until the user next writes).
+
+- **Code:** `config.ChiefWatch`, `Options.ChiefWatches`, `App.WatchForChief`, `chiefWatch`, `App.notifyChief` (`internal/app/chief_watches.go`)
+- **Not:** a job's watch (`job_output`'s pattern), and not a background job: a run belongs to no session and leaves no job to read.
 
 ## Child Session
 

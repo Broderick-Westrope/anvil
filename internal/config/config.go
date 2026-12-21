@@ -478,20 +478,24 @@ type ChiefOptions struct {
 type ChiefWatch struct {
 	Name         string `json:"name" jsonschema:"description=What the watch looks at\\, shown to the chief with its output,example=github"`
 	Command      string `json:"command" jsonschema:"description=Shell command to run from the home directory. It should print only what is new since its last run\\, and nothing when nothing is,example=~/bin/inbound --since-last-run"`
-	EveryMinutes int    `json:"every_minutes,omitempty" jsonschema:"description=Minutes between runs\\, counted from when the chief host starts\\, which also runs it once,default=60,minimum=1"`
+	EveryMinutes int    `json:"every_minutes,omitempty" jsonschema:"description=Minutes between runs\\, counted from when the chief host starts\\, which also runs it once,default=60,minimum=1,maximum=10080"`
 }
 
 // DefaultChiefWatchInterval is how often a watch without every_minutes
 // runs.
 const DefaultChiefWatchInterval = time.Hour
 
-// Interval returns how often the watch runs: every_minutes, or
-// DefaultChiefWatchInterval when it is unset or below one.
+// maxChiefWatchMinutes caps every_minutes at a week, well short of
+// overflowing a time.Duration.
+const maxChiefWatchMinutes = 7 * 24 * 60
+
+// Interval returns how often the watch runs: every_minutes up to a week,
+// or DefaultChiefWatchInterval when it is unset or below one.
 func (w ChiefWatch) Interval() time.Duration {
 	if w.EveryMinutes < 1 {
 		return DefaultChiefWatchInterval
 	}
-	return time.Duration(w.EveryMinutes) * time.Minute
+	return time.Duration(min(w.EveryMinutes, maxChiefWatchMinutes)) * time.Minute
 }
 
 // ChiefWatches returns options.chief.watches without entries that have

@@ -60,6 +60,8 @@ func TestChiefWatchInterval(t *testing.T) {
 		"negative": {minutes: -5, want: time.Hour},
 		"one":      {minutes: 1, want: time.Minute},
 		"set":      {minutes: 15, want: 15 * time.Minute},
+		"a week":   {minutes: 10080, want: 7 * 24 * time.Hour},
+		"too long": {minutes: 1 << 62, want: 7 * 24 * time.Hour},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
