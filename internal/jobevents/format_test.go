@@ -252,3 +252,42 @@ func TestANoticeWithAClosingEndsWithIt(t *testing.T) {
 	}.Format()
 	require.Equal(t, "<system_reminder>\n"+UpdatesTitle+"\n- update\n(+2 more pending; they arrive at the next step)\n"+ChiefWakeClosing+"\n</system_reminder>", got)
 }
+
+func TestTidyJobsBlocks(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		text, want string
+	}{
+		"a hand-off and kills": {
+			text: "Merged.\n\n<background_jobs>\nHanded to you: 019 gh pr checks --watch (running, 4m02s)\nKilled: 020 (exited)\n</background_jobs>\n\nsubagent_id: tide-1",
+			want: "Merged.\n\nBackground jobs: handed on 019 gh pr checks --watch (running, 4m02s) · killed 020 (exited)\n\nsubagent_id: tide-1",
+		},
+		"indented in a notice": {
+			text: "- Subagent tide-1 (lead) completed:\n  Merged.\n  <background_jobs>\n  Handed to you: 019 e2e (running, 1s)\n  </background_jobs>",
+			want: "- Subagent tide-1 (lead) completed:\n  Merged.\n  Background jobs: handed on 019 e2e (running, 1s)",
+		},
+		"a lead waiting on its jobs": {
+			text: "Watching.\n\n<background_jobs>\nKilled: 020 (exited)\nWaiting on: 019 (gh pr checks --watch); the lead reports once one ends or matches a watch it set, which wakes it.\n</background_jobs>",
+			want: "Watching.\n\nBackground jobs: killed 020 (exited) · waiting on 019 (gh pr checks --watch); the lead reports once one ends or matches a watch it set, which wakes it.",
+		},
+		"a stray close before a block": {
+			text: "Done.\n</background_jobs>\n<background_jobs>\nKilled: 020 (exited)\n</background_jobs>",
+			want: "Done.\n</background_jobs>\nBackground jobs: killed 020 (exited)",
+		},
+		"an empty block goes": {
+			text: "Done.\n<background_jobs>\n</background_jobs>",
+			want: "Done.",
+		},
+		"an unclosed block stays as it is": {
+			text: "Done.\n<background_jobs>\nHanded to you: 019",
+			want: "Done.\n<background_jobs>\nHanded to you: 019",
+		},
+		"no block": {text: "Done.", want: "Done."},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, TidyJobsBlocks(tc.text))
+		})
+	}
+}

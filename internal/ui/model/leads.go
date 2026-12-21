@@ -400,10 +400,12 @@ func (f *leadsFeature) working() bool {
 }
 
 // wantsResync reports whether a change may come with no event here: a
-// lead works, which another process may end, or has a question, whose
-// state hangs on the chief's busy events. A failed load is retried too.
+// lead works, which another process may end, waits on a job, whose end
+// isn't a lead event, or has a question, whose state hangs on the chief's
+// busy events. A failed load is retried too.
 func (f *leadsFeature) wantsResync() bool {
-	return f.loadFailed || f.working() || slices.ContainsFunc(f.leads, func(l workspace.ChiefLead) bool { return len(l.Questions) > 0 })
+	return f.loadFailed || f.working() || slices.ContainsFunc(f.views, func(v leadView) bool { return v.state == leadWaiting }) ||
+		slices.ContainsFunc(f.leads, func(l workspace.ChiefLead) bool { return len(l.Questions) > 0 })
 }
 
 func (f *leadsFeature) startResync() tea.Cmd {
@@ -539,7 +541,7 @@ func (f *leadsFeature) counts() [leadStateCount]int {
 
 // chipOrder is the header chips' order, which is also the order they're
 // kept in as the header narrows: the last goes first.
-var chipOrder = []leadState{leadNeedsYou, leadError, leadDone, leadWorking, leadInterrupted}
+var chipOrder = []leadState{leadNeedsYou, leadError, leadDone, leadWorking, leadWaiting, leadInterrupted}
 
 // HeaderChips implements headerChipsFeature: a chip per state with leads,
 // idle aside, in chipOrder, with ? and × pinned. Outside a chief window
@@ -618,6 +620,9 @@ func (f *leadsFeature) row(v leadView, now time.Time) dialog.LeadRow {
 	}
 	if v.state == leadWorking && l.CurrentTool != "" {
 		row.Tool = "on " + l.CurrentTool
+	}
+	if l.WaitingOn != "" {
+		row.Tool = "on " + l.WaitingOn
 	}
 	return row
 }

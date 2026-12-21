@@ -12,7 +12,7 @@ type Wake int
 
 const (
 	// WakeNever waits for the parent's next turn: a call a human cancelled
-	// or Anvil interrupted.
+	// or Anvil interrupted, or a lead's that waits on its own jobs.
 	WakeNever Wake = iota
 	// WakeCapped wakes the parent a limited number of times, even past the
 	// shell wake cap and a cancel: a failed call, which a parent could keep

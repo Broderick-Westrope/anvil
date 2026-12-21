@@ -225,6 +225,7 @@ fn kind_glyph(kind: Kind, look: ChangeLook, p: &Palette) -> (&'static Icon, Colo
         Kind::Failed => (&theme::X_CIRCLE, p.accent),
         Kind::Review => change_glyph(look, p),
         Kind::Working => (&theme::DOT, p.ink4),
+        Kind::Waiting => (&theme::CLOCK, p.ink4),
         Kind::Idle => (&theme::DASH, p.ink4),
         Kind::Stopped => (&theme::STOP, p.ink4),
         Kind::Handled => (&theme::ARROW, p.ink4),
@@ -269,7 +270,7 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
     let selected = s.selected.as_ref() == Some(&item.target);
     let target = item.target.clone();
     let need = needs_you(item.kind);
-    let compact = matches!(item.kind, Kind::Working | Kind::Idle | Kind::Stopped);
+    let compact = matches!(item.kind, Kind::Working | Kind::Waiting | Kind::Idle | Kind::Stopped);
     let (glyph, tint) = row_glyph(item, p);
     let lit = if need { p.accent } else { p.ink };
     let age = model::age(s.now, item.since);

@@ -181,6 +181,17 @@ func TestLeadCarriesItsCurrentTool(t *testing.T) {
 	}
 }
 
+func TestAWaitingLeadSaysWhatItWaitsOn(t *testing.T) {
+	t.Parallel()
+	row := workspace.ChiefLead{ChiefLead: session.ChiefLead{WaitingOn: "job: gh pr checks --watch"}, Display: session.LeadWaiting}
+
+	wire := apiconv.Lead("chief", row)
+
+	require.Equal(t, "waiting", wire.DisplayState)
+	require.Equal(t, "job: gh pr checks --watch", wire.WaitingOn)
+	require.Equal(t, row.WaitingOn, apiconv.FromLead(wire).WaitingOn)
+}
+
 func TestLeadResultIsItsLatestCallsReport(t *testing.T) {
 	t.Parallel()
 	wire := apiconv.Lead("chief", workspace.ChiefLead{ChiefLead: session.ChiefLead{
@@ -203,6 +214,11 @@ func TestLeadResultIsItsLatestCallsReport(t *testing.T) {
 		LastCallResult: "- Subagent fix-1 (lead) completed:\n\n\n  subagent_id: fix-1",
 	}})
 	require.Empty(t, onlyID.Result, "a report that is only the trailer is empty")
+
+	handedOn := apiconv.Lead("chief", workspace.ChiefLead{ChiefLead: session.ChiefLead{
+		LastCallResult: "- Subagent fix-1 (lead) completed:\n  Done.\n\n  <background_jobs>\n  Handed to you: 019 e2e (running, 3s)\n  </background_jobs>\n\n  subagent_id: fix-1",
+	}})
+	require.Equal(t, "Done.\n\nBackground jobs: handed on 019 e2e (running, 3s)", handedOn.Result, "the jobs block is for the chief's model")
 }
 
 func TestFromLeadIsRunningOnlyWhileWorking(t *testing.T) {

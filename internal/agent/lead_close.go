@@ -15,11 +15,12 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/shell"
 )
 
 const LeadCloseToolName = "lead_close"
 
-const leadCloseDescription = "Close a lead whose work is done: it is resumed in the background with a close prompt to record and commit what's worth keeping, and is marked closed if that call completes without asking anything. Returns at once; when the lead closes, the result arrives as a notice at your next turn without waking you, and a close that fails or stays open for a question wakes you. Refused while the lead runs or has open or proposed questions. A closed lead drops out of lead_list and can't be resumed."
+const leadCloseDescription = "Close a lead whose work is done: it is resumed in the background with a close prompt to record and commit what's worth keeping, and is marked closed if that call completes without asking anything; any background jobs it still runs are killed as the close starts. Returns at once; when the lead closes, the result arrives as a notice at your next turn without waking you, and a close that fails or stays open for a question wakes you. Refused while the lead runs or has open or proposed questions. A closed lead drops out of lead_list and can't be resumed."
 
 type leadCloseParams struct {
 	Handle string `json:"handle" description:"The lead's handle"`
@@ -50,9 +51,15 @@ func (c *coordinator) startLeadClose(ctx context.Context, sub session.Subagent, 
 	if err != nil {
 		return fantasy.ToolResponse{}, err
 	}
-	return c.resumeSubagent(ctx, config.AgentOrchestrator, chiefDepth, TaskParams{
+	resp, err := c.resumeSubagent(ctx, config.AgentOrchestrator, chiefDepth, TaskParams{
 		Prompt: c.cfg.Config().Options.ChiefClosePrompt(), Resume: sub.Handle, Description: sess.Title, RunInBackground: true,
 	}, resumeOptions{closeLead: true, lastQuestion: last}, fantasy.ToolCall{ID: toolCallID})
+	if err == nil && !resp.IsError {
+		if killed := killLeadJobs(shell.GetBackgroundShellManager(), c.jobEvents, sub.SessionID); killed != "" {
+			resp.Content = killed + "\n\n" + resp.Content
+		}
+	}
+	return resp, err
 }
 
 // closableLead looks up the chief's lead handle, or refuses with a
@@ -137,7 +144,12 @@ func closeOutcome(handle string, state session.SubagentCallState, closed bool, b
 // the chief has nothing to act on, so the notice waits for its next turn
 // rather than costing a wake. A close that failed or left the lead open
 // for a question wakes the chief as any result does.
+// A lead waiting on its own jobs hasn't reported yet: its jobs wake it,
+// and the chief hears its next report.
 func (c *coordinator) endWake(ctx context.Context, end callEnd) jobevents.Wake {
+	if end.waiting {
+		return jobevents.WakeNever
+	}
 	wake := stateWake(end.state)
 	// Only a lead_close call that completed closes a lead, and a closed
 	// lead runs nothing else, so a closed lead is the whole test.

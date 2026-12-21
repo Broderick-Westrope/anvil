@@ -11,6 +11,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/app"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 )
@@ -282,4 +283,46 @@ func TestLeadsInReadsTheNamedLeadsWithTheirState(t *testing.T) {
 	require.EqualError(t, err, "disk gone")
 	_, err = workspace.NewAppWorkspace(&app.App{Sessions: f.Sessions}, f.Config).LeadsIn(f.Context, chief.ID, []string{lead.ID})
 	require.EqualError(t, err, "agent coordinator not initialized")
+}
+
+func TestChiefLeadsSaysWhatOnlyAWaitingLeadWaitsOn(t *testing.T) {
+	tests := map[string]struct {
+		runningHere bool
+		want        session.LeadState
+		waitingOn   string
+	}{
+		"done with its job running": {want: session.LeadWaiting, waitingOn: "job: watch the PR"},
+		"woken by its job":          {runningHere: true, want: session.LeadWorking},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := branchfixture.New(t)
+			chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
+			require.NoError(t, err)
+			lead, err := f.Sessions.CreateTaskSession(f.Context, "msg-1$$call-1", chief.ID, "Merge on approval")
+			require.NoError(t, err)
+			_, err = f.Sessions.CreateLeadSubagent(f.Context, session.Subagent{
+				SessionID: lead.ID, ParentSessionID: chief.ID, Origin: session.SubagentOriginTask, AgentType: "lead", Depth: 3,
+			}, session.Lead{ChiefSessionID: chief.ID}, session.SubagentCall{ID: lead.ID + "-start", SessionID: lead.ID, Kind: session.SubagentCallNew})
+			require.NoError(t, err)
+			require.NoError(t, f.Sessions.CreateSubagentCall(f.Context, session.SubagentCall{
+				ID: "msg-2$$call-2", SessionID: lead.ID, Kind: session.SubagentCallResume, Background: true, State: session.SubagentCallCompleted,
+			}))
+			mgr := shell.GetBackgroundShellManager()
+			bs, err := mgr.Start(context.Background(), t.TempDir(), nil, "sleep 30", "watch the PR")
+			require.NoError(t, err)
+			id, err := mgr.Publish(t.Context(), bs.ID(), shell.PublishOptions{SessionID: lead.ID, Origin: shell.OriginExplicit})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = mgr.Kill(id) })
+			coord := &leadsCoordinator{running: map[string]bool{lead.ID: tt.runningHere}}
+			w := workspace.NewAppWorkspace(&app.App{Sessions: f.Sessions, Messages: f.Messages, AgentCoordinator: coord}, f.Config)
+
+			got, err := w.ChiefLeads(f.Context, chief.ID)
+
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			require.Equal(t, tt.want, got[0].Display)
+			require.Equal(t, tt.waitingOn, got[0].WaitingOn)
+		})
+	}
 }

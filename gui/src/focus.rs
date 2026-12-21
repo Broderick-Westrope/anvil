@@ -28,11 +28,11 @@ impl State {
         self.clock - self.chosen_at >= DWELL
     }
 
-    /// The selected lead whose sheet shows its session: working, idle or stopped.
+    /// The selected lead whose sheet shows its session: working, waiting, idle or stopped.
     fn followed_lead(&self) -> Option<(String, String)> {
         let Some(Target::Lead(id)) = &self.selected else { return None };
         let lead = self.model.lead(id)?;
-        matches!(lead.display_state.as_str(), "working" | "idle" | "interrupted")
+        matches!(lead.display_state.as_str(), "working" | "waiting" | "idle" | "interrupted")
             .then(|| (lead.session_id.clone(), lead.chief_session_id.clone()))
     }
 

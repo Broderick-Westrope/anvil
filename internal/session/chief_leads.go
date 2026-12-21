@@ -51,6 +51,11 @@ type ChiefLead struct {
 	LeafMessageID string
 	// Questions are the lead's open and proposed questions, oldest first.
 	Questions []LeadQuestion
+	// WaitingOn says which of the lead's own jobs still run, such as "job:
+	// gh pr checks --watch", or "" when none does. Jobs live in the process
+	// that runs the lead, so it's never stored: whoever lists the leads
+	// fills it in.
+	WaitingOn string
 }
 
 // stateSince is when the lead entered its current state, in Unix
@@ -85,12 +90,15 @@ func (l ChiefLead) Unseen() bool {
 }
 
 // endActivity is when the lead's work last ended, unless the user caused
-// it: its latest call's end, or on a closed lead, whose latest call is
-// the close, the end of the call before.
+// it or it hasn't ended: its latest call's end, or on a closed lead, whose
+// latest call is the close, the end of the call before. A lead waiting on
+// its own jobs hasn't reported yet, so its call's end isn't activity.
 func (l ChiefLead) endActivity() int64 {
 	state, end := l.LastCallState, l.FinishedAt
 	if l.ClosedAt != 0 {
 		state, end = l.PrevCallState, l.PrevCallFinishedAt
+	} else if l.WaitingOn != "" && state == SubagentCallCompleted {
+		return 0
 	}
 	if state == SubagentCallCancelled || l.ClosedBy == LeadClosedByUser {
 		return 0
@@ -123,9 +131,12 @@ func closer(callID string) LeadCloser {
 type LeadState string
 
 const (
-	LeadWorking     LeadState = "working"
-	LeadError       LeadState = "error"
-	LeadDone        LeadState = "done"
+	LeadWorking LeadState = "working"
+	LeadError   LeadState = "error"
+	LeadDone    LeadState = "done"
+	// LeadWaiting is a lead whose latest call completed with its own jobs
+	// still running, which wake it when they end.
+	LeadWaiting     LeadState = "waiting"
 	LeadInterrupted LeadState = "interrupted"
 	LeadIdle        LeadState = "idle"
 	LeadClosed      LeadState = "closed"
@@ -146,6 +157,8 @@ func (l ChiefLead) State(runningHere bool, ownedElsewhere func(instanceID string
 		return LeadWorking, l.LastCallStartedAt
 	case l.Running, l.LastCallState == SubagentCallInterrupted:
 		return LeadInterrupted, l.stateSince()
+	case l.LastCallState == SubagentCallCompleted && l.WaitingOn != "":
+		return LeadWaiting, l.stateSince()
 	case l.LastCallState == SubagentCallCompleted:
 		return LeadDone, l.stateSince()
 	case l.LastCallState == SubagentCallFailed:

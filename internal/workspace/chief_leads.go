@@ -101,8 +101,12 @@ func (w *AppWorkspace) withState(ctx context.Context, leads []session.ChiefLead)
 	c := w.app.AgentCoordinator
 	rows := make([]ChiefLead, 0, len(leads))
 	for _, l := range leads {
+		l.WaitingOn = agent.LeadWaitingOn(l.SessionID)
 		runningHere := c.SubagentRunning(l.SessionID)
 		state, since := l.State(runningHere, c.CallOwnedElsewhere)
+		if state != session.LeadWaiting {
+			l.WaitingOn = ""
+		}
 		row := ChiefLead{
 			ChiefLead: l, Display: state, StateSince: since,
 			RunsElsewhere: !runningHere && l.RunningElsewhere(c.CallOwnedElsewhere),

@@ -147,6 +147,10 @@ func TestLeadState(t *testing.T) {
 	}
 	unfinished := last(session.SubagentCallRunning)
 	unfinished.FinishedAt = 0
+	waiting := func(lead session.ChiefLead) session.ChiefLead {
+		lead.WaitingOn = "job: gh pr checks --watch"
+		return lead
+	}
 	tests := map[string]struct {
 		lead           session.ChiefLead
 		runningHere    bool
@@ -154,17 +158,22 @@ func TestLeadState(t *testing.T) {
 		want           session.LeadState
 		since          int64
 	}{
-		"no call yet":          {lead: session.ChiefLead{CreatedAt: 5}, want: session.LeadIdle, since: 5},
-		"running here":         {lead: unfinished, runningHere: true, want: session.LeadWorking, since: 10_000},
-		"running here, no row": {lead: session.ChiefLead{CreatedAt: 5}, runningHere: true, want: session.LeadWorking},
-		"running elsewhere":    {lead: unfinished, ownedElsewhere: true, want: session.LeadWorking, since: 10_000},
-		"its owner died":       {lead: unfinished, want: session.LeadInterrupted, since: 10_000},
-		"completed":            {lead: last(session.SubagentCallCompleted), want: session.LeadDone, since: 20_000},
-		"failed":               {lead: last(session.SubagentCallFailed), want: session.LeadError, since: 20_000},
-		"interrupted":          {lead: last(session.SubagentCallInterrupted), want: session.LeadInterrupted, since: 20_000},
-		"cancelled":            {lead: last(session.SubagentCallCancelled), want: session.LeadIdle, since: 20_000},
-		"closed":               {lead: closed(last(session.SubagentCallCompleted)), want: session.LeadClosed, since: 30},
-		"closed but running":   {lead: closed(unfinished), runningHere: true, want: session.LeadWorking, since: 10_000},
+		"no call yet":                          {lead: session.ChiefLead{CreatedAt: 5}, want: session.LeadIdle, since: 5},
+		"running here":                         {lead: unfinished, runningHere: true, want: session.LeadWorking, since: 10_000},
+		"running here, no row":                 {lead: session.ChiefLead{CreatedAt: 5}, runningHere: true, want: session.LeadWorking},
+		"running elsewhere":                    {lead: unfinished, ownedElsewhere: true, want: session.LeadWorking, since: 10_000},
+		"its owner died":                       {lead: unfinished, want: session.LeadInterrupted, since: 10_000},
+		"completed":                            {lead: last(session.SubagentCallCompleted), want: session.LeadDone, since: 20_000},
+		"failed":                               {lead: last(session.SubagentCallFailed), want: session.LeadError, since: 20_000},
+		"interrupted":                          {lead: last(session.SubagentCallInterrupted), want: session.LeadInterrupted, since: 20_000},
+		"cancelled":                            {lead: last(session.SubagentCallCancelled), want: session.LeadIdle, since: 20_000},
+		"closed":                               {lead: closed(last(session.SubagentCallCompleted)), want: session.LeadClosed, since: 30},
+		"closed but running":                   {lead: closed(unfinished), runningHere: true, want: session.LeadWorking, since: 10_000},
+		"completed with its own job running":   {lead: waiting(last(session.SubagentCallCompleted)), want: session.LeadWaiting, since: 20_000},
+		"woken by its job":                     {lead: waiting(unfinished), runningHere: true, want: session.LeadWorking, since: 10_000},
+		"failed with its own job running":      {lead: waiting(last(session.SubagentCallFailed)), want: session.LeadError, since: 20_000},
+		"stopped with its own job running":     {lead: waiting(last(session.SubagentCallCancelled)), want: session.LeadIdle, since: 20_000},
+		"closed with its own job still ending": {lead: waiting(closed(last(session.SubagentCallCompleted))), want: session.LeadClosed, since: 30},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

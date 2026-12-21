@@ -58,6 +58,9 @@ type wakeAgent interface {
 	// branch may receive.
 	DeliverableNotices(ctx context.Context, sessionID string) (jobevents.Deliverable, error)
 	WakeAllowed(sessionID string, deliverable jobevents.Deliverable) bool
+	// WakeLead wakes a chief's lead for its own job's notice, and reports
+	// whether sessionID is a lead's, whose job notices only it handles.
+	WakeLead(ctx context.Context, sessionID string) bool
 }
 
 type sessionGetter interface {
@@ -223,6 +226,21 @@ func (w *jobWaker) checkAll(ctx context.Context) {
 	for id := range ids {
 		w.check(ctx, id)
 	}
+	for _, id := range w.store.PendingEventSessions() {
+		if !ids[id] {
+			w.handledAsLead(ctx, id)
+		}
+	}
+}
+
+func (w *jobWaker) handledAsLead(ctx context.Context, sessionID string) bool {
+	if !w.enabled.Load() || w.closed.Load() || !w.store.HasPending(sessionID, nil) {
+		return false
+	}
+	w.mu.Lock()
+	wakeAgent := w.agent
+	w.mu.Unlock()
+	return wakeAgent != nil && wakeAgent.WakeLead(ctx, sessionID)
 }
 
 // eligible reports whether the session may be woken right now, from the
@@ -287,6 +305,9 @@ func (w *jobWaker) heldByComposer(ctx context.Context, sessionID string) {
 }
 
 func (w *jobWaker) check(ctx context.Context, sessionID string) {
+	if w.handledAsLead(ctx, sessionID) {
+		return
+	}
 	if !w.eligible(sessionID) {
 		w.heldByComposer(ctx, sessionID)
 		return

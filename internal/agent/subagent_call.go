@@ -103,6 +103,7 @@ type resumeOptions struct {
 	// newest when the close started, or one still open keeps it open.
 	closeLead    bool
 	lastQuestion int64
+	jobWake      bool
 }
 
 // childSession describes the session a subagent runs in.
@@ -115,13 +116,16 @@ type childSession struct {
 	CallID string
 	// OnCreate, when set, is called once the session exists.
 	OnCreate func(sessionID string)
+	Jobs     childJobs
 }
 
 // inChildSession runs fn in a child session of s.ParentID, creating it
 // unless it exists, then rolls the child's new cost up to the parent and
-// hands its surviving background jobs to the parent. It returns the
-// hand-off inventory, empty when there were no jobs. Every subagent run,
-// from the task tool or a branch summary, goes through here.
+// deals with its surviving background jobs as s.Jobs says. It returns the
+// hand-off inventory, the line saying what a lead's close killed, or ""
+// when there's nothing to say; a lead that keeps its jobs is settled by
+// the caller. Every subagent run, from the task tool or a branch summary,
+// goes through here.
 func (c *coordinator) inChildSession(ctx context.Context, s childSession, fn func(ctx context.Context, sessionID string) error) (handedOff string, err error) {
 	// Detach from any submission owner ctx carries: the child's turns are
 	// admitted as their own submissions, not run in place as, or rejected
@@ -137,7 +141,14 @@ func (c *coordinator) inChildSession(ctx context.Context, s childSession, fn fun
 		sessionID = created.ID
 	}
 	defer func() {
-		handedOff = handOffSubagentJobs(shell.GetBackgroundShellManager(), c.jobEvents, sessionID, s.ParentID)
+		mgr := shell.GetBackgroundShellManager()
+		switch s.Jobs {
+		case keepJobs:
+		case killJobs:
+			handedOff = killLeadJobs(mgr, c.jobEvents, sessionID)
+		default:
+			handedOff = handOffSubagentJobs(mgr, c.jobEvents, sessionID, s.ParentID)
+		}
 	}()
 	c.permissions.InheritAutoApproveSession(s.ParentID, sessionID)
 	defer c.permissions.RevokeAutoApproveSession(sessionID)
@@ -206,6 +217,9 @@ type taskCall struct {
 // same child automatically; every response ends with the subagent's
 // handle so the caller can resume it.
 func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (fantasy.ToolResponse, error) {
+	if params.Resume != nil && params.AgentType == config.AgentLead && !params.jobWake {
+		c.leadJobWakes.reset(params.Resume.SessionID)
+	}
 	ignoredBackground := false
 	if params.Background {
 		available, err := c.backgroundAvailable(ctx, params.SessionID)
@@ -265,7 +279,12 @@ func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (f
 // runs in.
 func (c *coordinator) newTaskCall(params subAgentParams) (*taskCall, childSession, session.SubagentCallKind) {
 	callID := c.sessions.CreateAgentToolSessionID(params.AgentMessageID, params.ToolCallID)
-	child := childSession{ID: callID, ParentID: params.SessionID, Title: params.SessionTitle, OnCreate: params.OnSession}
+	child := childSession{
+		ID: callID, ParentID: params.SessionID, Title: params.SessionTitle, OnCreate: params.OnSession,
+	}
+	if params.closeLead {
+		child.Jobs = killJobs
+	}
 	kind := session.SubagentCallNew
 	tc := &taskCall{id: callID, params: params}
 	if params.Resume != nil {
@@ -310,9 +329,10 @@ func (c *coordinator) acquireOrFollowUp(ctx context.Context, tc *taskCall, child
 		// A lease released since the acquire leaves nothing to wait for, so
 		// the next acquire takes the child.
 		running := c.leases.get(childID)
-		if running != nil && tc.params.closeLead {
+		if running != nil && (tc.params.closeLead || tc.params.jobWake) {
 			// A lead that started since lead_close checked it would read
-			// the close prompt as a follow-up and stay open.
+			// the close prompt as a follow-up and stay open; a running lead
+			// reads its job's notice at its next step without a wake.
 			return nil, fantasy.ToolResponse{}, &resumeRefused{
 				err: ErrLeadRunning, text: fmt.Sprintf("Lead %s is running; retry once its result arrives.", tc.handle), handle: tc.handle,
 			}

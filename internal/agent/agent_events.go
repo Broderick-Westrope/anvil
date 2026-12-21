@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 )
@@ -112,8 +113,12 @@ func (c *coordinator) publishCall(callID, sessionID, parentID string, state sess
 // callReleased publishes the release of tc's lease, when tc has a row. It
 // carries the state the call ended in, even if writing it failed.
 func (c *coordinator) callReleased(tc *taskCall) {
-	if tc.childID != "" {
-		c.publishCall(tc.id, tc.childID, tc.params.SessionID, tc.endState)
+	if tc.childID == "" {
+		return
+	}
+	c.publishCall(tc.id, tc.childID, tc.params.SessionID, tc.endState)
+	if tc.params.AgentType == config.AgentLead && c.onIdle != nil {
+		c.onIdle(tc.childID)
 	}
 }
 

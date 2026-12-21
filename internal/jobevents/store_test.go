@@ -294,4 +294,5 @@ func TestOwnNoticeSessionsListOnlyWhatStillWaits(t *testing.T) {
 	s.AddChildResult(ChildResult{CallID: "call-ready", SessionID: "ready"})
 
 	require.Equal(t, []string{"ready", "waiting"}, s.OwnNoticeSessions())
+	require.Equal(t, []string{"waiting"}, s.PendingEventSessions(), "only job events, from any instance")
 }

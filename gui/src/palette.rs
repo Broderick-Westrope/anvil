@@ -158,6 +158,7 @@ fn state_word(kind: Kind) -> &'static str {
         Kind::Failed => "failed",
         Kind::Review => "done",
         Kind::Working => "working",
+        Kind::Waiting => "waiting",
         Kind::Idle => "idle",
         Kind::Stopped => "stopped",
         Kind::Handled => "handled",

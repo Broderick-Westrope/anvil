@@ -317,3 +317,15 @@ func TestTheChiefsWakeRuleIsHiddenFromTheNotice(t *testing.T) {
 	require.NotContains(t, older, "older wording", "a stored notice keeps its wording")
 	require.Contains(t, older, "update after it", "lines after it still show")
 }
+
+func TestALeadsJobsBlockShowsAsOneLine(t *testing.T) {
+	t.Parallel()
+	sty := styles.TokyoNight()
+	text := "<system_reminder>\n" + jobevents.ResultsTitle + "\n- Subagent tide-1 (lead, \"Fix decay\") completed:\n  Merged.\n  <background_jobs>\n  Handed to you: 019 e2e (running, 3s)\n  </background_jobs>\n</system_reminder>"
+
+	out := ansi.Strip(renderJobNotice(&sty, text, 300, true, true))
+
+	require.NotContains(t, out, "<background_jobs>")
+	require.NotContains(t, out, "</background_jobs>")
+	require.Contains(t, out, "Background jobs: handed on 019 e2e (running, 3s)")
+}
