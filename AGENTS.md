@@ -13,6 +13,7 @@
 
 - Config is read and written through a `*config.ConfigStore` the caller passes in, never global state.
 - Hooks run before permission checks.
+- Only a landed compaction (`Message.LandedCompaction`, one holding its `CompactionContent`) cuts the context; a failed or unfinished summary leaves a `compaction`-typed placeholder that must not, so never test `MessageType` alone.
 - Nothing tracks per-branch MCP enable state; old sessions' `mcp_toggle` messages still decode but nothing reads them.
 - `repairToolCall` must stay on the `AgentStreamCall` in `internal/agent/turn.go`: fantasy's `Stream` ignores an agent-level repair function.
 - The MCP route map is fixed once per process; never let a connect, renewal or reload change it (`docs/adr/0007-mcp-tool-catalogue.md`).
