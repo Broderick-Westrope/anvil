@@ -558,7 +558,7 @@ pub struct Item {
     pub label: String,
     /// A permission's command, shown after "Wants to run".
     pub command: String,
-    /// A working, idle or stopped lead's tool or state, shown before its label in the row's tooltip;
+    /// A working or stopped lead's tool or state, shown before its label in the row's tooltip;
     /// a handled question's answer.
     pub status: String,
     /// A done lead's change count and glyph.
@@ -681,13 +681,11 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
             "waiting" => {
                 let mut item = row(Kind::Waiting, lead.created_at);
                 item.text = waiting_status(&lead.waiting_on);
-                item.status = if lead.waiting_on.is_empty() { "waiting".into() } else { format!("waiting on {}", lead.waiting_on) };
                 working.push(item);
             }
             "idle" => {
                 let mut item = row(Kind::Idle, lead.created_at);
                 item.text = "idle".into();
-                item.status = "idle".into();
                 working.push(item);
             }
             "interrupted" => {
@@ -1321,8 +1319,8 @@ mod tests {
             working,
             [
                 ("@early".into(), Kind::Working, 100, "Running a command".into()),
-                ("@resting".into(), Kind::Idle, 200, "idle".into()),
-                ("@watching".into(), Kind::Waiting, 250, "waiting on job: Watch #409/#410".into()),
+                ("@resting".into(), Kind::Idle, 200, String::new()),
+                ("@watching".into(), Kind::Waiting, 250, String::new()),
                 ("@late".into(), Kind::Working, 300, "Build GUI binary".into())
             ]
         );
