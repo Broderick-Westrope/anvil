@@ -857,6 +857,16 @@
         "links": {
           "$ref": "#/$defs/LinksOptions",
           "description": "How the GUI links compact references such as repo#12 and Linear issue keys"
+        },
+        "notes_roots": {
+          "items": {
+            "type": "string",
+            "examples": [
+              "~/notes"
+            ]
+          },
+          "type": "array",
+          "description": "Folders whose git repos hold notes rather than code. A lead's commits in a repo at or under one of them are listed as recorded notes on its review card instead of as changes to review"
         }
       },
       "additionalProperties": false,

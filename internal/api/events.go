@@ -215,8 +215,11 @@ type Lead struct {
 	// Result is what its latest call returned once it ended: its report,
 	// or why it failed or stopped.
 	Result string `json:"result,omitempty"`
-	// Changes are what it changed, one per worktree it wrote to.
+	// Changes are what it changed, one per worktree it wrote to, leaving
+	// out repos at or under the config's options.notes_roots.
 	Changes []LeadChange `json:"changes,omitempty"`
+	// Recorded are its changes in those notes repos, one per worktree.
+	Recorded []LeadChange `json:"recorded,omitempty"`
 }
 
 // LeadChange is what a lead changed in one worktree.

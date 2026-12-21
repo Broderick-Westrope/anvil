@@ -57,7 +57,7 @@ func (c *leadChanges) attach(l *api.Lead) {
 		e = &changesEntry{finishedAt: -1}
 		c.entries[l.SessionID] = e
 	}
-	l.Changes = e.changes
+	l.Changes, l.Recorded = splitRecorded(e.changes, notesRoots(c.s.ws.Config()))
 	finished := e.finishedAt != l.FinishedAt
 	if !finished && !e.wanted || e.reading {
 		return
