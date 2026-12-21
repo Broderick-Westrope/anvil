@@ -304,6 +304,7 @@ fn setup(s: &mut State, waker: Waker) {
         s.sessions = Sessions::Live { updates: updates.clone(), waker: waker.clone() };
         s.tray.set_waker(waker.clone());
         s.actions.set_outbox(Outbox::Live { updates, waker });
+        s.actions.set_no_open(actions::keeps_apps_shut(|name| std::env::var(name).ok()));
         s.inbox = Some(inbox);
     }
 }

@@ -117,6 +117,9 @@ impl State {
     pub fn follow_link(&mut self, url: &str, tx: &mut Tx) {
         match follow(url, &self.linking.home_dir) {
             Destination::Web(url) => {
+                if self.actions.withheld(&url) {
+                    return;
+                }
                 let opened = tx.open_url_then(&url, |s: &mut State, result, tx: &mut Tx| {
                     if let Err(why) = result {
                         s.actions.say(format!("Couldn't open the link: {why}"), tx.clock());
