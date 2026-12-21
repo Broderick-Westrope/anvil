@@ -213,15 +213,21 @@ fn full_hash(sha: &str) -> bool {
 /// The most characters of a report's first line a done row shows before it uses the PR's state.
 pub const REPORT_MAX: usize = 48;
 
-/// A done lead's row status. Once every PR is decided (merged, closed, or approved with checks
-/// passing), the first one approved and owed a merge, else the last; a PR whose lookup failed is
-/// never decided. Otherwise its report's first line when it fits in [`REPORT_MAX`], else the
+/// A done lead's row status. Once every change has a decided PR (merged, closed, or approved with
+/// checks passing) and no unpushed commits, the first PR approved and owed a merge, else the last;
+/// a PR whose lookup failed is never decided. Otherwise its report's first line when it fits in [`REPORT_MAX`], else the
 /// state of its first undecided PR, else "Done".
 pub fn done_status(lead: &Lead) -> String {
     let prs: Vec<&PullRequest> = lead.changes.iter().filter_map(|change| change.pr.as_ref()).collect();
-    let looked_up = lead.changes.iter().all(|change| change.pr_error.is_empty());
-    let mut decided: Vec<(&PullRequest, String)> = prs.iter().map_while(|pr| decided_pr(pr).map(|s| (*pr, s))).collect();
-    if looked_up && decided.len() == prs.len() {
+    let decided: Option<Vec<(&PullRequest, String)>> = lead
+        .changes
+        .iter()
+        .map(|change| {
+            let pr = change.pr.as_ref().filter(|_| change.pr_error.is_empty() && commit_counts(change).1 == 0)?;
+            decided_pr(pr).map(|status| (pr, status))
+        })
+        .collect();
+    if let Some(mut decided) = decided {
         let owed = decided.iter().position(|(pr, _)| ChangeLook::of_pr(pr) == ChangeLook::Open);
         if let Some((_, status)) = owed.or(decided.len().checked_sub(1)).map(|at| decided.swap_remove(at)) {
             return status;
@@ -472,6 +478,25 @@ mod tests {
         };
         assert_eq!(done_status(&lead("Short report")), "Short report");
         assert_eq!(done_status(&lead(&"x".repeat(REPORT_MAX + 1))), "Done");
+    }
+
+    #[test]
+    fn local_work_keeps_a_merged_pr_from_reading_as_decided() {
+        let lead = |result: &str, local: Value| -> Lead {
+            serde_json::from_value(json!({"session_id": "d", "display_state": "done", "result": result, "changes": [
+                {"repo": "r", "branch": "a", "pr": {"number": 409, "state": "merged"}},
+                local
+            ]}))
+            .unwrap()
+        };
+        let unpushed = json!({"repo": "r", "branch": "b", "pr": {"number": 410, "state": "merged"},
+            "commits": [{"sha": "a1", "subject": "x", "pushed": true}, {"sha": "b2", "subject": "y", "pushed": false}]});
+        assert_eq!(done_status(&lead("Short report", unpushed.clone())), "Short report");
+        assert_eq!(done_status(&lead(&"x".repeat(REPORT_MAX + 1), unpushed)), "Done");
+        let no_pr = json!({"repo": "r", "branch": "c", "commits": [{"sha": "c3", "subject": "z", "pushed": true}]});
+        assert_eq!(done_status(&lead("Short report", no_pr)), "Short report");
+        let open = json!({"repo": "r", "branch": "d", "ahead": 1, "unpushed": 1, "pr": {"number": 411, "state": "open"}});
+        assert_eq!(done_status(&lead(&"x".repeat(REPORT_MAX + 1), open)), "PR #411 open", "the open PR is still the fallback");
     }
 
     fn lead_with_prs(result: &str, prs: &[Value]) -> Lead {
