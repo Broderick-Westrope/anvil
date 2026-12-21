@@ -426,7 +426,11 @@ impl Chat {
             .lines
             .drain(..)
             .filter(|held| {
-                if held.pending { !list.iter().any(|l| l.you() && l.text() == held.text()) } else { !list.iter().any(|l| l.id == held.id) }
+                if held.pending {
+                    !list.iter().any(|l| l.you() && l.text() == held.text() && l.quote == held.quote)
+                } else {
+                    !list.iter().any(|l| l.id == held.id)
+                }
             })
             .collect();
         self.lines = list.into_iter().collect();
@@ -495,7 +499,7 @@ impl Chat {
             return;
         }
         if line.you()
-            && let Some(at) = self.lines.iter().position(|held| held.pending && held.text() == line.text())
+            && let Some(at) = self.lines.iter().position(|held| held.pending && held.text() == line.text() && held.quote == line.quote)
         {
             self.lines.remove(at);
         }
@@ -881,6 +885,27 @@ mod tests {
         chat.busy = false;
         assert!(chat.settle_queue());
         assert!(chat.queued.is_empty());
+    }
+
+    #[test]
+    fn a_stored_prompt_replaces_the_pending_one_with_its_quote() {
+        let mut chat = Chat::new("c");
+        chat.push_pending("Why?", Some("@tally-lint (report):".into()), Vec::new(), 1);
+        chat.push_pending("Why?", Some("@ferry-sync (report):".into()), Vec::new(), 2);
+        let stored = Line {
+            id: "m1".into(),
+            role: Role::You,
+            parts: vec![(0, "Why?".into())],
+            quote: Some("@ferry-sync (report):".into()),
+            at: 3,
+            pending: false,
+            finish: String::new(),
+            files: Vec::new(),
+            compacted: None,
+        };
+        chat.apply(ChiefNews::Line(stored));
+        let pending: Vec<_> = chat.lines.iter().filter(|l| l.pending).map(|l| l.quote.clone()).collect();
+        assert_eq!(pending, vec![Some("@tally-lint (report):".to_string())]);
     }
 
     #[test]

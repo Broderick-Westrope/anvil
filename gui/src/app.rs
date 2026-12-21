@@ -696,9 +696,9 @@ pub fn spec() -> AppSpec<State> {
             }),
             ("lead-quote", |s| {
                 scene(s, Some(Target::Lead("lead-lint".into())));
-                let paragraph = "Reviewer flagged one nit (a test name) and it was fixed. No open concerns.";
+                let sentence = "Reviewer flagged one nit (a test name) and it was fixed.";
                 let text = "#0/focus/focus-scroll-lead-lead-lint/#0/focus-lead/report-lead-lint/report/#0/b4";
-                s.scene_selection = Some((text.into(), 0..paragraph.find(" No open").unwrap_or(paragraph.len())));
+                s.scene_selection = Some((text.into(), 0..sentence.len()));
             }),
             ("home-quiet", |s| {
                 scene(s, None);

@@ -264,20 +264,21 @@ impl State {
 
     /// The line a quote from `target`'s sheet is headed with, `About @handle (kind):`: its `c`
     /// handle and kind, a finished or closed lead's quote being from its report and a question's
-    /// naming its ID (and whether its answer went, since the chief can't answer it again).
+    /// naming its ID (and whether it's closed, since the chief can't answer it then). The chief's own
+    /// permission, shown as `Chief`, is headed `@chief`.
     pub fn quote_heading(&self, target: &Target) -> Option<String> {
         let attach = self.attachment_for(target)?;
         let kind = match target {
             Target::Lead(_) if attach.kind == "done" => "report".to_string(),
             Target::Closed(_) => "report".to_string(),
             Target::Question(id) if self.ask(target).is_none() => {
-                let sent = self.model.question(*id).is_some_and(|q| q.answer_sent_at != 0);
-                format!("{}question q{id}", if sent { "answered " } else { "" })
+                format!("{}question q{id}", if self.model.awaits_answer(target) { "" } else { "closed " })
             }
             Target::Handled(id) => format!("chief handled q{id}"),
             _ => attach.kind,
         };
-        Some(chat::sheet_heading(&attach.handle, &kind))
+        let handle = if attach.handle.starts_with('@') { attach.handle } else { format!("@{}", model::CHIEF_HANDLE) };
+        Some(chat::sheet_heading(&handle, &kind))
     }
 
     fn attachment_for(&self, target: &Target) -> Option<Attach> {

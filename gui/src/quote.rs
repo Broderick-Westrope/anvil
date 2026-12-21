@@ -71,7 +71,7 @@ impl State {
                 };
                 format!("{heading}\n\n{}", offer.text)
             }
-            Source::Reply(_) if self.attach.is_some() || self.composer.text.lines().any(chat::is_sheet_heading) => {
+            Source::Reply(_) if self.attach.is_some() || about_an_item(&self.composer.text) => {
                 format!("{CHIEF_WROTE}\n\n{}", offer.text)
             }
             Source::Reply(_) => offer.text,
@@ -84,6 +84,10 @@ impl State {
 }
 
 const CHIEF_WROTE: &str = "You wrote:";
+
+fn about_an_item(text: &str) -> bool {
+    text.lines().any(chat::is_sheet_heading) || chat::split_quote(text).0.is_some()
+}
 
 /// The selection as copied (blocks apart by a blank line, list markers, table rows a line each
 /// with tabs between cells) as one blockquote: each line quoted with its indentation, a blank
@@ -307,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn a_question_sheet_still_names_its_lead_and_says_so_once_the_answer_is_sent() {
+    fn a_question_sheet_still_names_its_lead_and_says_so_once_it_closes() {
         let mut s = crate::app::State::fixture();
         let target = crate::model::Target::Question(41);
         assert_eq!(s.quote_heading(&target).as_deref(), Some("About @pipeline-retry (question q41):"));
@@ -316,7 +320,7 @@ mod tests {
         let event = crate::api::Event { kind: "lead_question.changed".into(), key: "question:41".into(), data: q, ..Default::default() };
         s.model.apply_event("chief", event);
         assert_ne!(s.model.question(41).map(|q| q.answer_sent_at), Some(0), "the answer was sent");
-        assert_eq!(s.quote_heading(&target).as_deref(), Some("About @pipeline-retry (answered question q41):"));
+        assert_eq!(s.quote_heading(&target).as_deref(), Some("About @pipeline-retry (closed question q41):"));
     }
 
     mod headless {
@@ -775,6 +779,10 @@ mod tests {
                 "About @pipeline-retry (question): Cap retries at 5, or time-box the retry loop to 10 minutes?\n\nFive?"
             );
             assert_eq!(rt.state.attach, None);
+            say(&mut rt, "c1", Role::Chief, "Cap retries at five.");
+            select(&mut rt, "chief-line-c1/", "Cap", "Cap");
+            press_quote(&mut rt);
+            assert!(rt.state.composer.text.contains("You wrote:\n\n> Cap retries at five."), "{:?}", rt.state.composer.text);
         }
 
         /// Sends the composer and has the chief refuse the prompt `turn.submit` was given.
