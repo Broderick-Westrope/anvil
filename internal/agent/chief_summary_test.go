@@ -352,7 +352,7 @@ func TestTheChiefsSummarySeesHisTodayList(t *testing.T) {
 	chiefConversation(t, env, sess.ID, 2)
 	sess, err := env.sessions.Get(t.Context(), sess.ID)
 	require.NoError(t, err)
-	sess.Todos = []session.Todo{{Content: "Name the ferry release", Status: session.TodoStatusInProgress, ActiveForm: "Ask for names"}}
+	sess.Todos = []session.Todo{{Content: "Name the ferry release", Status: session.TodoStatusInProgress, ActiveForm: "Ask for names"}, {Content: "Ship tally#9", Status: session.TodoStatusCompleted, ActiveForm: "Merged"}}
 	_, err = env.sessions.Save(t.Context(), sess)
 	require.NoError(t, err)
 
@@ -376,7 +376,9 @@ func TestTheChiefsSummarySeesHisTodayList(t *testing.T) {
 			}
 		}
 	}
-	require.Contains(t, summary, "## His Today list (your todos)\n\n- [in_progress] Name the ferry release (next: Ask for names)", "the chief reads Today again after compacting")
+	require.True(t, strings.HasPrefix(summary, "## Thread\nNaming things."), "the model's summary comes first")
+	require.Contains(t, summary, "## His Today list (your todos)\n\n- [in_progress] Name the ferry release (next: Ask for names)\n- [completed] Ship tally#9", "the chief reads Today again after compacting")
+	require.NotContains(t, summary, "(next: Merged)")
 }
 
 type anthropicRecordingModel struct{ *recordingModel }

@@ -118,7 +118,7 @@ func todaySection(todos []session.Todo) string {
 	var sb strings.Builder
 	sb.WriteString("\n\n## His Today list\n\n")
 	for _, t := range todos {
-		fmt.Fprintf(&sb, "- [%s] %s\n", t.Status, t.Content)
+		fmt.Fprintf(&sb, "- [%s] %s\n", t.Status, todayItem(t))
 	}
 	sb.WriteString("\nIt follows your summary word for word, so don't restate it.")
 	return sb.String()
@@ -133,11 +133,15 @@ func todayAfterCompaction(todos []session.Todo) string {
 	var sb strings.Builder
 	sb.WriteString("\n\n## His Today list (your todos)\n\n")
 	for _, t := range todos {
-		fmt.Fprintf(&sb, "- [%s] %s", t.Status, t.Content)
-		if t.ActiveForm != "" && t.Status != session.TodoStatusCompleted {
-			fmt.Fprintf(&sb, " (next: %s)", t.ActiveForm)
-		}
-		sb.WriteString("\n")
+		fmt.Fprintf(&sb, "- [%s] %s\n", t.Status, todayItem(t))
 	}
 	return strings.TrimRight(sb.String(), "\n")
+}
+
+// todayItem is a Today item's focus, with its next step while it's open.
+func todayItem(t session.Todo) string {
+	if t.ActiveForm == "" || t.Status == session.TodoStatusCompleted {
+		return t.Content
+	}
+	return fmt.Sprintf("%s (next: %s)", t.Content, t.ActiveForm)
 }
