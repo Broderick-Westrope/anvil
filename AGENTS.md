@@ -31,6 +31,7 @@
 - When you change the branch-summary prompt or its serialisation, run the live eval: `ANVIL_BRANCH_SUMMARY_EVAL=1 go test ./internal/agent -run TestBranchSummaryEval -v`.
 - Each OAuth exchange revokes the access token before it, and every session in a process shares one login, so a 401 refreshes only through `RefreshRejectedOAuthToken` with the token the failed request sent (`turn.sentAuthToken`, `runState.sentAuthToken`), never a model's current token, which another session may already have replaced.
 - A serve-socket peer with no terminal is an agent unless launchd is its parent and `lineage.Executable` (libproc, so cgo builds only) is the installed GUI's exact path (`apiserver.classifyPeer`); a GUI run any other way, or talking to a host built without cgo, is an agent.
+- Git that Anvil runs itself on a repo agents write takes `gitsafe.Config` before its subcommand, and `gitsafe.ReadEnv` for reads, so the repo's config can't run commands in Anvil's process and a read never takes a lock a lead's git needs.
 - Secret masking stops accidental echoes, not an agent set on leaking (encodings and splits get past it).
 - A secrets detector knows real credentials, so tests pass `newSecretsDetector` a fixed environ, isolate `HOME` and config, and never print a detector.
 - Cache usage metrics are observation only: nothing reads `step_usage` at runtime, and cache-miss classification lives in SQL in the `anvil-cache-triage` skill, not in Go.
