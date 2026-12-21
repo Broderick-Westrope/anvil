@@ -874,7 +874,7 @@ pub fn done_status(lead: &Lead) -> String {
     {
         return last;
     }
-    let line = plain_inline(&first_line(&lead.result));
+    let line = report_line(&first_line(&lead.result));
     if !line.is_empty() && line.chars().count() <= REPORT_MAX {
         return line;
     }
@@ -969,70 +969,48 @@ fn title_ends(line: &str) -> Vec<usize> {
     question.into_iter().chain(sentence).chain([line.len()]).collect()
 }
 
-/// `text` without inline Markdown's markers: links as their text, bare web URLs dropped, code
-/// spans' backticks, emphasis outside code and a leading heading mark gone, spaces collapsed.
+/// `text` without inline Markdown's markers: code spans' backticks and strong emphasis.
 pub fn plain_inline(text: &str) -> String {
-    let chars: Vec<char> = unlink(text).chars().collect();
-    let mut out = String::new();
-    let (mut at, mut code) = (0, false);
-    while at < chars.len() {
-        let ch = chars[at];
-        let token_start = at == 0 || chars[at - 1].is_whitespace();
-        if ch == '`' {
-            code = !code;
-            at += 1;
-        } else if code {
-            out.push(ch);
-            at += 1;
-        } else if token_start && starts_url(&chars[at..]) {
-            while at < chars.len() && !chars[at].is_whitespace() {
-                at += 1;
-            }
-        } else if ch == '*' || ch == '_' {
-            let end = chars[at..].iter().position(|&c| c != ch).map_or(chars.len(), |n| at + n);
-            let (before, after) = (at.checked_sub(1).map(|i| chars[i]), chars.get(end).copied());
-            let spaced = |c: Option<char>| c.is_none_or(char::is_whitespace);
-            let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
-            let keep = (spaced(before) && spaced(after)) || (ch == '_' && word(before) && word(after));
-            if keep {
-                out.extend(&chars[at..end]);
-            }
-            at = end;
-        } else {
-            out.push(ch);
-            at += 1;
-        }
-    }
-    let line = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    let unheaded = line.trim_start_matches('#');
-    if unheaded.len() < line.len() && unheaded.starts_with(' ') { unheaded.trim_start().to_string() } else { line }
+    text.replace('`', "").replace("**", "").replace("__", "").trim().to_string()
 }
 
-fn starts_url(chars: &[char]) -> bool {
-    let head: String = chars.iter().take(8).collect();
-    head.starts_with("http://") || head.starts_with("https://")
-}
-
-/// `text` with each `[label](url)` link replaced by its label.
-fn unlink(text: &str) -> String {
+/// A report's first line as a row reads it: link and image text kept, bare and `<…>` URLs
+/// dropped, code spans' backticks, emphasis and heading marks gone, spaces collapsed. Emphasis
+/// touching a word character outside its markers (`__init__.py`, `a*b*`) stays as written.
+fn report_line(text: &str) -> String {
+    use rune_markdown::{Event, LinkType, Options, Parser, Tag};
     let mut out = String::new();
-    let mut rest = text;
-    while let Some(open) = rest.find('[') {
-        let after = &rest[open + 1..];
-        let Some(close) = after.find("](") else { break };
-        let Some(end) = after[close + 2..].find(')') else { break };
-        let (label, url) = (&after[..close], &after[close + 2..close + 2 + end]);
-        if label.contains('[') || url.contains(char::is_whitespace) {
-            out.push_str(&rest[..=open]);
-            rest = after;
+    let mut skip = 0usize;
+    for (event, range) in Parser::new_ext(text, Options::ENABLE_AUTOLINKS).into_offset_iter() {
+        if skip > 0 {
+            match event {
+                Event::Start(_) => skip += 1,
+                Event::End(_) => skip -= 1,
+                _ => {}
+            }
             continue;
         }
-        out.push_str(&rest[..open]);
-        out.push_str(label);
-        rest = &after[close + 3 + end..];
+        match event {
+            Event::Start(Tag::Link { link_type: LinkType::Autolink | LinkType::Email, .. }) => skip = 1,
+            Event::Start(Tag::Emphasis | Tag::Strong) if in_a_word(text, range.clone()) => {
+                out.push_str(&text[range]);
+                skip = 1;
+            }
+            Event::Text(t) | Event::Code(t) => out.push_str(&t),
+            Event::SoftBreak | Event::HardBreak => out.push(' '),
+            _ => {}
+        }
     }
-    out.push_str(rest);
-    out
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether the text at `range` touches a letter or digit just outside it, or a `.` before one.
+fn in_a_word(text: &str, range: std::ops::Range<usize>) -> bool {
+    let before = text[..range.start].chars().next_back();
+    let mut after = text[range.end..].chars();
+    let next = after.next();
+    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    word(before) || word(next) || (next == Some('.') && word(after.next()))
 }
 
 /// `text` cut to at most `max` characters at a word, with an ellipsis.
@@ -1403,10 +1381,10 @@ mod tests {
     #[test]
     fn a_failed_status_drops_inline_markdown() {
         let lead: Lead = serde_json::from_value(
-            json!({"session_id": "f", "display_state": "error", "result": "**Push** of `main` rejected, see [log](https://ci.io/1)\nmore"}),
+            json!({"session_id": "f", "display_state": "error", "result": "**Push** of `main` rejected, see https://ci.io/1\nmore"}),
         )
         .unwrap();
-        assert_eq!(failed_status(&lead), "Failed: Push of main rejected, see log");
+        assert_eq!(failed_status(&lead), "Failed: Push of main rejected, see https://ci.io/1");
     }
 
     fn done_lead(result: &str, prs: &[Value]) -> Lead {
@@ -1438,9 +1416,24 @@ mod tests {
     fn a_reports_first_line_loses_links_urls_emphasis_and_heading_marks_before_the_count() {
         let report = "Opened [PR #412](https://github.com/o/r/pull/412), needs your merge";
         assert_eq!(done_status(&done_lead(report, &[])), "Opened PR #412, needs your merge");
-        assert_eq!(plain_inline("## Fixed *the* _retry_ loop, see https://x.io/a/b"), "Fixed the retry loop, see");
-        assert_eq!(plain_inline("Kept `*.go` and snake_case and 5 * 3"), "Kept *.go and snake_case and 5 * 3");
-        assert_eq!(plain_inline("#409 merged"), "#409 merged");
+        assert_eq!(report_line("## Fixed *the* _retry_ loop, see https://x.io/a/b"), "Fixed the retry loop, see");
+        assert_eq!(report_line("Opened <https://x.io/a> for **you**"), "Opened for you");
+        assert_eq!(report_line("Kept `*.go` and snake_case and 5 * 3"), "Kept *.go and snake_case and 5 * 3");
+        assert_eq!(report_line("#409 merged"), "#409 merged");
+    }
+
+    #[test]
+    fn a_reports_first_line_keeps_identifiers_globs_alt_text_and_link_text() {
+        assert_eq!(report_line("Fixed __init__.py and *.go files"), "Fixed __init__.py and *.go files");
+        assert_eq!(report_line("Kept *.go and a*b and 5 * 3"), "Kept *.go and a*b and 5 * 3");
+        assert_eq!(report_line("See ![the chart](x.png) now"), "See the chart now");
+        assert_eq!(report_line("Read [Foo](https://en.wiki/Foo_(bar)) first"), "Read Foo first");
+    }
+
+    #[test]
+    fn a_question_title_and_other_status_lines_keep_urls() {
+        assert_eq!(question_title("Is https://x.io/a_b up? It 502s."), ("Is https://x.io/a_b up?".to_string(), "It 502s.".to_string()));
+        assert_eq!(plain_inline("See **https://x.io/a_b**"), "See https://x.io/a_b");
     }
 
     #[test]
