@@ -50,6 +50,8 @@ pub struct SlimMessage {
     pub calls: Vec<SlimCall>,
     pub results: Vec<SlimResult>,
     pub reports: Vec<readable::Report>,
+    /// When it was created, Unix ms.
+    pub at: i64,
 }
 
 fn input(call: &ToolCall) -> serde_json::Map<String, Value> {
@@ -71,7 +73,8 @@ fn is_task(name: &str) -> bool {
 
 /// Decodes a message into its slim shape; runs on a worker thread.
 pub fn slim(message: &Message) -> SlimMessage {
-    let mut out = SlimMessage { id: message.id.clone(), calls: Vec::new(), results: Vec::new(), reports: Vec::new() };
+    let mut out =
+        SlimMessage { id: message.id.clone(), calls: Vec::new(), results: Vec::new(), reports: Vec::new(), at: message.created_at * 1000 };
     for part in &message.parts {
         match part {
             Part::ToolCall(call) => {
@@ -338,7 +341,9 @@ pub struct Transcript {
     messages: BTreeMap<String, Vec<SlimCall>>,
     results: BTreeMap<String, SlimResult>,
     old_tasks: Vec<SlimCall>,
-    reports: BTreeMap<String, readable::Report>,
+    /// Background specialists' reports with their notice's time, by the notice's ID and the
+    /// report's place in it.
+    reports: BTreeMap<(String, usize), (i64, readable::Report)>,
     /// The lead's task calls, by tool call ID.
     calls: BTreeMap<String, SubagentCall>,
     /// The lead's own call, as its chief's scope carries it.
@@ -377,9 +382,11 @@ impl Transcript {
             changed |= self.results.get(&result.id) != Some(&result);
             self.results.insert(result.id.clone(), result);
         }
-        for report in message.reports {
-            changed |= self.reports.get(&report.handle) != Some(&report);
-            self.reports.insert(report.handle.clone(), report);
+        for (index, report) in message.reports.into_iter().enumerate() {
+            let key = (message.id.clone(), index);
+            let held = (message.at, report);
+            changed |= self.reports.get(&key) != Some(&held);
+            self.reports.insert(key, held);
         }
         if message.calls.is_empty() {
             return changed;
@@ -462,6 +469,14 @@ impl Transcript {
         let mut roles_by_id: BTreeMap<String, String> = BTreeMap::new();
         let mut steps: Vec<Step> = Vec::new();
         let mut total = 0;
+        let mut reports: BTreeMap<&str, Vec<(i64, &readable::Report)>> = BTreeMap::new();
+        for (at, report) in self.reports.values() {
+            reports.entry(report.handle.as_str()).or_default().push((*at, report));
+        }
+        for list in reports.values_mut() {
+            list.sort_by_key(|(at, _)| *at);
+        }
+        let mut receipts: BTreeMap<String, usize> = BTreeMap::new();
         let held = self.all_calls().map(|call| (call, true));
         for (call, in_window) in self.old_tasks.iter().map(|call| (call, false)).chain(held) {
             total += usize::from(in_window);
@@ -479,21 +494,33 @@ impl Transcript {
             });
             if let Some(kind) = &role {
                 let running = self.calls.get(&call.id).is_some_and(|c| c.state == "running");
-                let report = result.filter(|r| r.receipt).and_then(|r| r.subagent_id.as_ref()).and_then(|id| self.reports.get(id));
+                let report = result.filter(|r| r.receipt).and_then(|r| r.subagent_id.as_ref()).and_then(|id| {
+                    let nth = receipts.entry(id.clone()).or_default();
+                    let found = reports.get(id.as_str()).and_then(|list| list.get(*nth)).copied();
+                    *nth += 1;
+                    found
+                });
                 let state = match (result, report) {
-                    (_, Some(report)) => match report.state.as_str() {
+                    (Some(r), _) if r.receipt && running => SpecState::Running,
+                    (_, Some((_, report))) => match report.state.as_str() {
                         "completed" => SpecState::Done,
                         "failed" => SpecState::Failed,
                         _ => SpecState::Idle,
                     },
                     (Some(r), _) if r.error => SpecState::Failed,
-                    (Some(r), _) if r.receipt && running => SpecState::Running,
                     (Some(_), _) => SpecState::Done,
                     (None, _) if running || !call.finished => SpecState::Running,
                     (None, _) => SpecState::Idle,
                 };
-                let outcome = report.map_or_else(|| result.and_then(|r| r.outcome.clone()), |report| report.outcome.clone());
-                let ended_at = if report.is_some() || state == SpecState::Running { 0 } else { result.map_or(0, |r| r.finished_at) };
+                let outcome = match report {
+                    Some((_, report)) => report.outcome.clone(),
+                    None => result.and_then(|r| r.outcome.clone()),
+                };
+                let ended_at = match (state, report) {
+                    (SpecState::Running, _) => 0,
+                    (_, Some((at, _))) => at,
+                    _ => result.map_or(0, |r| r.finished_at),
+                };
                 let spec = SpecCall { at: call.at, ended_at, description: call.description.clone(), state, outcome };
                 match specialists.iter_mut().find(|r| &r.kind == kind) {
                     Some(group) => group.calls.push(spec),
@@ -678,7 +705,7 @@ mod tests {
             description: "Review".into(),
         };
         let receipt = SlimResult { id: "t1".into(), receipt: true, subagent_id: Some("rev-1".into()), ..SlimResult::default() };
-        t.apply(SessionNews::Message(SlimMessage { id: "m".into(), calls: vec![call], results: vec![receipt], reports: vec![] }));
+        t.apply(SessionNews::Message(SlimMessage { id: "m".into(), calls: vec![call], results: vec![receipt], reports: vec![], at: 0 }));
         let state = |state: &str| {
             SessionNews::Call(SubagentCall { call_id: "t1".into(), parent_id: "l".into(), state: state.into(), ..SubagentCall::default() })
         };
@@ -693,6 +720,60 @@ mod tests {
         let applied = t.apply(news("l", event("message.created", notice), &mut snapshots).unwrap());
         assert!(applied.visible);
         assert_eq!(t.specialists[0].summary().to_string(), "1 critical", "the notice's report is the call's outcome");
+    }
+
+    #[test]
+    fn a_resumed_background_specialist_keeps_each_calls_report() {
+        let mut t = Transcript::new("l", "c");
+        let call = |id: &str, at: i64, kind: &str, resume: &str| SlimCall {
+            id: id.into(),
+            name: "task".into(),
+            label: Label::default(),
+            at,
+            finished: true,
+            task: Some(kind.into()),
+            resume: resume.into(),
+            description: String::new(),
+        };
+        let receipt = |id: &str| SlimResult { id: id.into(), receipt: true, subagent_id: Some("rev-1".into()), ..SlimResult::default() };
+        let notice = |id: &str, at: i64, body: &str| {
+            let report = readable::Report { handle: "rev-1".into(), state: "completed".into(), outcome: readable::outcome(body) };
+            SessionNews::Message(SlimMessage { id: id.into(), calls: vec![], results: vec![], reports: vec![report], at })
+        };
+        let running = |id: &str, state: &str| {
+            SessionNews::Call(SubagentCall {
+                call_id: format!("m$${id}"),
+                parent_id: "l".into(),
+                state: state.into(),
+                ..SubagentCall::default()
+            })
+        };
+        let summaries = |t: &Transcript| t.specialists[0].calls.iter().map(|c| c.summary().to_string()).collect::<Vec<_>>();
+
+        t.apply(SessionNews::Message(SlimMessage {
+            id: "m1".into(),
+            calls: vec![call("t1", 1_000, "reviewer", "")],
+            results: vec![receipt("t1")],
+            reports: vec![],
+            at: 1_000,
+        }));
+        t.apply(notice("n1", 5_000, "## Critical\n\n- one"));
+        t.apply(SessionNews::Message(SlimMessage {
+            id: "m2".into(),
+            calls: vec![call("t2", 6_000, "", "rev-1")],
+            results: vec![receipt("t2")],
+            reports: vec![],
+            at: 6_000,
+        }));
+        t.apply(running("t2", "running"));
+        assert_eq!(summaries(&t), ["1 critical", "Running"], "the resumed call doesn't reuse the earlier report");
+        assert_eq!(t.specialists[0].state(), SpecState::Running);
+
+        t.apply(notice("n2", 9_000, "Verdict: APPROVE"));
+        t.apply(running("t2", "completed"));
+        assert_eq!(summaries(&t), ["1 critical", "Approve"], "nor does its report overwrite the earlier one");
+        t.apply(notice("n1", 5_000, "## Critical\n\n- one"));
+        assert_eq!(t.specialists[0].summary().to_string(), "Latest: Approve", "a notice read again counts once");
     }
 
     #[test]
@@ -737,6 +818,7 @@ mod tests {
             calls: vec![call("r1", 1_000), call("r2", 2_000)],
             results: vec![result("r1", "Request changes", 9_000), result("r2", "Approve", 5_000)],
             reports: vec![],
+            at: 0,
         }));
         assert_eq!(t.specialists[0].summary().to_string(), "Latest: Request changes");
     }
@@ -807,7 +889,7 @@ mod tests {
                 resume: String::new(),
                 description: "Wait for CI".into(),
             };
-            t.apply(SessionNews::Message(SlimMessage { id: format!("m{n}"), calls: vec![call], results: vec![], reports: vec![] }));
+            t.apply(SessionNews::Message(SlimMessage { id: format!("m{n}"), calls: vec![call], results: vec![], reports: vec![], at: 0 }));
         }
         assert_eq!(t.steps.len(), 1);
         assert!(t.steps[0].repeats());
@@ -831,15 +913,27 @@ mod tests {
             description: String::new(),
         };
         for n in 0..(MAX_CALLS + 50) {
-            t.apply(SessionNews::Message(SlimMessage { id: format!("m{n}"), calls: vec![call(n)], results: vec![], reports: vec![] }));
+            t.apply(SessionNews::Message(SlimMessage {
+                id: format!("m{n}"),
+                calls: vec![call(n)],
+                results: vec![],
+                reports: vec![],
+                at: 0,
+            }));
         }
         assert_eq!(t.total, MAX_CALLS);
         assert_eq!(t.steps.last().unwrap().text(), format!("Step {}", MAX_CALLS + 49));
         let mut t = Transcript::new("l", "c");
         let task = SlimCall { task: Some("reviewer".into()), ..call(0) };
-        t.apply(SessionNews::Message(SlimMessage { id: "first".into(), calls: vec![task], results: vec![], reports: vec![] }));
+        t.apply(SessionNews::Message(SlimMessage { id: "first".into(), calls: vec![task], results: vec![], reports: vec![], at: 0 }));
         for n in 1..(MAX_CALLS + 5) {
-            t.apply(SessionNews::Message(SlimMessage { id: format!("m{n}"), calls: vec![call(n)], results: vec![], reports: vec![] }));
+            t.apply(SessionNews::Message(SlimMessage {
+                id: format!("m{n}"),
+                calls: vec![call(n)],
+                results: vec![],
+                reports: vec![],
+                at: 0,
+            }));
         }
         assert_eq!(t.total, MAX_CALLS);
         assert_eq!(t.specialists.len(), 1, "a task call past the window still counts");
@@ -848,8 +942,15 @@ mod tests {
             calls: vec![SlimCall { task: Some("reviewer".into()), ..call(0) }],
             results: vec![],
             reports: vec![],
+            at: 0,
         })
-        .chain((1..(MAX_CALLS + 5)).map(|n| SlimMessage { id: format!("m{n}"), calls: vec![call(n)], results: vec![], reports: vec![] }))
+        .chain((1..(MAX_CALLS + 5)).map(|n| SlimMessage {
+            id: format!("m{n}"),
+            calls: vec![call(n)],
+            results: vec![],
+            reports: vec![],
+            at: 0,
+        }))
         .collect();
         t.set_messages(relisted);
         assert_eq!(t.specialists[0].calls.len(), 1, "reading the messages again doesn't count it twice");
