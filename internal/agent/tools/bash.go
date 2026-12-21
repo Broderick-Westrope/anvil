@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"html/template"
 	"log/slog"
@@ -366,8 +367,12 @@ func (r bashRunner) run(ctx context.Context, params BashParams, call fantasy.Too
 	// The chief's shell stops a command at its timeout and reports what it
 	// printed, even when the kill outlasts its grace period.
 	stopped := !done && r.quickTimeout > 0
+	var stopNote string
 	if stopped {
-		_ = bgManager.Kill(bgShell.ID())
+		stopNote = fmt.Sprintf("\nCommand stopped after %s: the chief's shell is for quick checks, so hand anything slower to a lead.", r.quickTimeout)
+		if errors.Is(bgManager.Kill(bgShell.ID()), shell.ErrKillTimeout) {
+			stopNote = fmt.Sprintf("\nCommand ran past %s and could not be stopped, so it may still be running. Hand anything slower to a lead.", r.quickTimeout)
+		}
 		stdout, stderr, _, _ = bgShell.GetOutput()
 		execErr = nil
 	}
@@ -386,9 +391,7 @@ func (r bashRunner) run(ctx context.Context, params BashParams, call fantasy.Too
 		}
 
 		stdout = r.format(stdout, stderr, execErr)
-		if stopped {
-			stdout += fmt.Sprintf("\nCommand stopped after %s: the chief's shell is for quick checks, so hand anything slower to a lead.", r.quickTimeout)
-		}
+		stdout += stopNote
 
 		metadata := BashResponseMetadata{
 			StartTime:        startTime.UnixMilli(),
