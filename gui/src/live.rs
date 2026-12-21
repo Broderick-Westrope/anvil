@@ -134,6 +134,15 @@ impl Stream {
             Stream::Lead(id) | Stream::Chief(id) => format!("session:{id}"),
         }
     }
+
+    /// The scopes its stream subscribes to. The chief's adds `project`, where the server records
+    /// `session.updated`, which carries its todo list (Brodie's Today).
+    pub fn scopes(&self) -> String {
+        match self {
+            Stream::Lead(_) => self.scope(),
+            Stream::Chief(_) => format!("{},project", self.scope()),
+        }
+    }
 }
 
 /// Where the selected lead's session stream comes from: a thread live, or a log tests read.
@@ -143,7 +152,7 @@ pub enum Sessions {
 }
 
 impl Sessions {
-    /// Follows `stream`'s session scope on the endpoint at `socket` from `since`. The thread
+    /// Follows `stream`'s [`Stream::scopes`] on the endpoint at `socket` from `since`. The thread
     /// filters and decodes what it reads (see [`transcript::news`] and [`chat::chief_news`]) and
     /// sends only that, as [`Update::Session`] or [`Update::Chief`].
     pub fn open(&mut self, socket: &str, stream: Stream, since: Option<String>) -> Follow {
@@ -151,7 +160,7 @@ impl Sessions {
         match self {
             Sessions::Capture { opened, .. } => opened.push(stream.scope()),
             Sessions::Live { updates, waker } => {
-                let mut client = Client::new(socket, actions::client_id()).with_scopes(stream.scope());
+                let mut client = Client::new(socket, actions::client_id()).with_scopes(stream.scopes());
                 client.conn = Some(follow.conn.clone());
                 let (updates, waker, stop) = (updates.clone(), waker.clone(), follow.stop.clone());
                 let _ = std::thread::Builder::new().name("anvil-gui-session".into()).spawn(move || {
@@ -185,5 +194,52 @@ impl Sessions {
         if let Sessions::Capture { closed, .. } = self {
             closed.push(follow.scope.clone());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::ChiefNews;
+    use crate::wire::fake::{events_response, fake_server, info_response};
+
+    fn frame(seq: &str, kind: &str, scope: &str, data: &str) -> String {
+        format!(
+            "id: {seq}\nevent: {kind}\ndata: {{\"seq\":\"{seq}\",\"type\":\"{kind}\",\"class\":\"state\",\"scope\":\"{scope}\",\"data\":{data}}}\n\n"
+        )
+    }
+
+    #[test]
+    fn the_chief_stream_hears_its_todos_change_in_the_project_scope() {
+        let body = [
+            frame("e1.5", "snapshot", "", r#"{"seq":"e1.5","scopes":{"session:c1":{"session":{"id":"c1","todos":[]}},"project":{}}}"#),
+            frame("e1.6", "session.updated", "project", r#"{"id":"other","todos":[{"content":"Not ours","status":"pending"}]}"#),
+            frame("e1.7", "session.updated", "project", r#"{"id":"c1","todos":[{"content":"Review #412","status":"in_progress"}]}"#),
+        ]
+        .concat();
+        let (_dir, socket, requests) = fake_server(vec![info_response(), events_response(&body)]);
+        let (tx, rx) = mpsc::channel();
+        let mut sessions = Sessions::Live { updates: tx, waker: Arc::new(|| {}) };
+        let follow = sessions.open(socket.to_str().unwrap(), Stream::Chief("c1".into()), None);
+
+        let mut todos = None;
+        while todos.is_none() {
+            if let Update::Chief { news: ChiefNews::Session { todos: got, .. }, .. } =
+                rx.recv_timeout(Duration::from_secs(5)).expect("the chief's stream stalled")
+            {
+                todos = Some(got);
+            }
+        }
+        sessions.close(follow);
+
+        let todos = todos.unwrap();
+        assert_eq!(todos.len(), 1);
+        assert_eq!(todos[0].content, "Review #412", "only the chief's session updates its Today");
+        let lines: Vec<String> = requests.try_iter().collect();
+        assert!(
+            lines[1].ends_with("&scopes=session%3Ac1%2Cproject HTTP/1.1"),
+            "the server records session.updated in the project scope: {}",
+            lines[1]
+        );
     }
 }

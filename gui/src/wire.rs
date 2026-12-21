@@ -420,9 +420,61 @@ fn pause(stop: &AtomicBool, wait: Duration) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+pub(crate) mod fake {
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::os::unix::net::UnixListener;
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+
+    fn chunked(body: &str) -> String {
+        // Two chunks, to cover a frame split across chunk boundaries.
+        let (a, b) = body.split_at(body.len() / 2);
+        format!("{:x}\r\n{a}\r\n{:x}\r\n{b}\r\n0\r\n\r\n", a.len(), b.len())
+    }
+
+    /// Serves one scripted response per connection and reports each request line.
+    pub fn fake_server(responses: Vec<String>) -> (tempfile::TempDir, PathBuf, mpsc::Receiver<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("anvil.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for response in responses {
+                let Ok((stream, _)) = listener.accept() else { return };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                let mut line = String::new();
+                let mut length = 0;
+                while reader.read_line(&mut line).unwrap() > 2 {
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                    line.clear();
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                tx.send(first.trim().to_string()).unwrap();
+                (&stream).write_all(response.as_bytes()).unwrap();
+            }
+        });
+        (dir, socket, rx)
+    }
+
+    pub fn info_response() -> String {
+        let body = r#"{"protocol":1,"build_id":"b","version":"v","pid":7,"epoch":"e1","head":"e1.0","instance":{"working_dir":"/w","chief_session_ids":["c1"]}}"#;
+        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len())
+    }
+
+    pub fn events_response(body: &str) -> String {
+        format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n{}", chunked(body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fake::*;
+    use super::*;
     use std::sync::Arc;
     use std::sync::mpsc;
 
@@ -451,50 +503,6 @@ mod tests {
     fn sse(event: &str, seq: &str, data: &str) -> String {
         let envelope = format!(r#"{{"seq":"{seq}","type":"{event}","class":"ordered","scope":"global","data":{data}}}"#);
         format!("id: {seq}\nevent: {event}\ndata: {envelope}\n\n")
-    }
-
-    fn chunked(body: &str) -> String {
-        // Two chunks, to cover a frame split across chunk boundaries.
-        let (a, b) = body.split_at(body.len() / 2);
-        format!("{:x}\r\n{a}\r\n{:x}\r\n{b}\r\n0\r\n\r\n", a.len(), b.len())
-    }
-
-    /// Serves one scripted response per connection and reports each request line.
-    fn fake_server(responses: Vec<String>) -> (tempfile::TempDir, PathBuf, mpsc::Receiver<String>) {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("anvil.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for response in responses {
-                let Ok((stream, _)) = listener.accept() else { return };
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut first = String::new();
-                reader.read_line(&mut first).unwrap();
-                let mut line = String::new();
-                let mut length = 0;
-                while reader.read_line(&mut line).unwrap() > 2 {
-                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        length = value.trim().parse().unwrap_or(0);
-                    }
-                    line.clear();
-                }
-                let mut body = vec![0; length];
-                reader.read_exact(&mut body).unwrap();
-                tx.send(first.trim().to_string()).unwrap();
-                (&stream).write_all(response.as_bytes()).unwrap();
-            }
-        });
-        (dir, socket, rx)
-    }
-
-    fn info_response() -> String {
-        let body = r#"{"protocol":1,"build_id":"b","version":"v","pid":7,"epoch":"e1","head":"e1.0","instance":{"working_dir":"/w","chief_session_ids":["c1"]}}"#;
-        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len())
-    }
-
-    fn events_response(body: &str) -> String {
-        format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n{}", chunked(body))
     }
 
     #[test]
