@@ -171,8 +171,6 @@ func (c *coordinator) beginAnswer(id int64, begin func(sentAt time.Time) error, 
 	return questionDelivery{id: id, sentAt: sentAt}, nil
 }
 
-// roleTools are the tools agentName's role adds at depth: ask_chief for a
-// lead, the question tools and note_edit for the chief.
 func (c *coordinator) roleTools(agentName string, depth int) []fantasy.AgentTool {
 	if !c.chiefMode() {
 		return nil

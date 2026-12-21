@@ -22,20 +22,12 @@ import (
 
 const NoteEditToolName = "note_edit"
 
-// noteEditGitTimeout stops a git command that hangs, such as a signer
-// waiting on the user or a slow hook, so the chief isn't held.
 const noteEditGitTimeout = 60 * time.Second
 
-// noteEditGitWaitDelay is how long a timed-out git gets to exit after
-// SIGTERM, which lets it remove its lock files, before it is killed.
 const noteEditGitWaitDelay = 2 * time.Second
 
-// noteEditMaxChars caps old_string and new_string in characters, so the
-// tool stays a way to record a line and anything larger goes to a lead.
 const noteEditMaxChars = 500
 
-// noteEditMaxMessageChars caps the commit message, so a record can't move
-// into it past noteEditMaxChars.
 const noteEditMaxMessageChars = 120
 
 //go:embed note_edit.md
@@ -48,7 +40,6 @@ type NoteEditParams struct {
 	Message   string `json:"message" description:"One-line commit message"`
 }
 
-// errNoteRefused is a refusal the chief can act on, as opposed to a failure.
 var errNoteRefused = errors.New("refused")
 
 // NewNoteEditTool builds the chief's note_edit tool: one exact replace or
@@ -111,8 +102,6 @@ func newNoteEditTool(n noteEditor) fantasy.AgentTool {
 		})
 }
 
-// describeRecord is the prompt's description, which the GUI shows alone:
-// the first lines of what's added and, for a replace, what's removed.
 func describeRecord(params NoteEditParams, path string) string {
 	if params.OldString == "" {
 		return fmt.Sprintf("Record %q in %s", firstLineOf(params.NewString), path)
@@ -137,8 +126,6 @@ func refuse(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{errNoteRefused}, args...)...)
 }
 
-// plan checks params against every rule and returns the edit to make,
-// without touching the file.
 func (n noteEditor) plan(ctx context.Context, params NoteEditParams) (noteEdit, error) {
 	roots := n.roots()
 	if msg := strings.TrimSpace(params.Message); msg == "" || strings.ContainsAny(msg, "\r\n") {
@@ -205,8 +192,6 @@ func (n noteEditor) plan(ctx context.Context, params NoteEditParams) (noteEdit, 
 	return noteEdit{path: path, repo: repo, mode: info.Mode(), old: old, new: updated}, nil
 }
 
-// applyNoteEdit replaces the one occurrence of old in content with new, or
-// appends new as a line of its own when old is empty.
 func applyNoteEdit(content, old, new string) (string, error) {
 	if old == "" {
 		if content != "" && !strings.HasSuffix(content, "\n") {
@@ -227,13 +212,6 @@ func applyNoteEdit(content, old, new string) (string, error) {
 	}
 }
 
-// commit writes the edit and commits only its path, ignoring anything else
-// staged. It counts the commit as landed when git says so, or when the
-// path's last commit changed and the file matches HEAD, since git can fail,
-// time out or be cancelled after the commit lands (a post-commit hook).
-// Those checks and any restore run even if ctx is cancelled. When it didn't
-// land, the file is put back unless something else has written it since.
-// The sha is "" when the commit landed but couldn't be read back.
 func (n noteEditor) commit(ctx context.Context, e noteEdit, message string) (string, error) {
 	before, err := n.lastCommit(ctx, e)
 	if err != nil {
@@ -266,8 +244,6 @@ func (n noteEditor) commit(ctx context.Context, e noteEdit, message string) (str
 	return "", fmt.Errorf("commit %s, so the file was put back: %w", e.path, commitErr)
 }
 
-// lastCommit is the short sha of the last commit to touch e's path, so
-// another writer's commit elsewhere in the repo doesn't count as e's.
 func (n noteEditor) lastCommit(ctx context.Context, e noteEdit) (string, error) {
 	sha, err := n.git(ctx, e.repo, "log", "-1", "--format=%h", "--", e.path)
 	if err != nil {
@@ -278,7 +254,6 @@ func (n noteEditor) lastCommit(ctx context.Context, e noteEdit) (string, error) 
 
 // git runs git in dir under n's timeout. A timed-out git gets SIGTERM, so it
 // removes its lock files, and exec kills it if it hasn't exited after
-// noteEditGitWaitDelay, as it does on Windows, which has no SIGTERM.
 func (n noteEditor) git(ctx context.Context, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, n.timeout)
 	defer cancel()
@@ -294,7 +269,6 @@ func (n noteEditor) git(ctx context.Context, dir string, args ...string) (string
 	return strings.TrimSpace(string(out)), nil
 }
 
-// within reports whether path is root or under it.
 func within(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && filepath.IsLocal(rel)

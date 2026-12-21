@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// notesRepo is a git repo under a notes root holding notes.md, committed.
 type notesRepo struct {
 	root string
 	repo string
@@ -53,9 +52,8 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 
 type recordingPermissions struct {
 	mockPermissionService
-	requests []permission.CreatePermissionRequest
-	deny     bool
-	// meanwhile runs while the prompt is open, as another writer would.
+	requests  []permission.CreatePermissionRequest
+	deny      bool
 	meanwhile func()
 }
 
@@ -357,7 +355,6 @@ func TestNoteEditTakesTextAtTheCap(t *testing.T) {
 	require.Equal(t, updated+"\n", string(content))
 }
 
-// withHook installs script as r's git hook name.
 func withHook(t *testing.T, r notesRepo, name, script string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
