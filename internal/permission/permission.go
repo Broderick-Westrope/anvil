@@ -580,17 +580,13 @@ type policyResult struct {
 	yolo bool
 }
 
-// evaluatePolicy applies session auto-approval, config and session rules,
+// evaluatePolicy applies config and session rules, session auto-approval
 // and yolo-standard promotion. It reads fresh snapshots on every call so it
 // can be re-run at each commit boundary.
 func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyResult {
 	s.autoApproveSessionsMu.RLock()
 	autoApprove := s.autoApproveSessions[opts.SessionID]
 	s.autoApproveSessionsMu.RUnlock()
-
-	if autoApprove {
-		return policyResult{resolved: true, source: DecisionSourceAutoSession, verdict: VerdictAllow}
-	}
 
 	// Evaluate rules. Clone the slices so a concurrent GrantForever or
 	// GrantSession upsert (which mutates elements in place) cannot race
@@ -617,6 +613,10 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 		"matched_rule", result.MatchedRule,
 		"is_default", result.IsDefault,
 	)
+
+	if autoApprove && result.Action != config.PermissionDeny {
+		return policyResult{resolved: true, source: DecisionSourceAutoSession, verdict: VerdictAllow}
+	}
 
 	// Apply yolo level: standard promotes ask → allow. When the bouncer
 	// would see this request, the promotion is deferred so the bouncer
