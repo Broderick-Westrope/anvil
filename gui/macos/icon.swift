@@ -30,6 +30,7 @@ ctx.setStrokeColor(srgb(0x2c3036))
 ctx.setLineWidth(6)
 ctx.strokePath()
 
+// theme::ANVIL in src/theme.rs draws this same path as an SVG.
 let mark = CGMutablePath()
 mark.move(to: CGPoint(x: 0.5, y: 3))
 mark.addLine(to: CGPoint(x: 14, y: 3))

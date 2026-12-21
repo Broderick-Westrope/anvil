@@ -205,10 +205,10 @@ stroke_icon!(SEARCH, "anvil-search", r#"<circle cx="7" cy="7" r="4.5"/><path d="
 stroke_icon!(STEER, "anvil-steer", r#"<path d="M2.5 8h8M7.5 4.5L11 8l-3.5 3.5M13.5 3v10"/>"#);
 stroke_icon!(PANEL, "anvil-panel", r#"<rect x="2" y="3" width="12" height="10" rx="2.2"/><path d="M10 3.2v9.6"/>"#);
 
-/// The wordmark's anvil.
+/// The wordmark's anvil: the app icon's mark (`macos/icon.swift`), so change both together.
 pub static ANVIL: Icon = Icon::svg(
     "anvil-mark",
-    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1 3h11a3 3 0 0 1-3 3H8v2h2l1 3h2v2H3v-2h2l1-3h1V6H4a3 3 0 0 1-3-3z" fill="currentColor"/></svg>"#,
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0.25 1.25 14 14"><path d="M0.5 3H14V6H11.5Q10.5 6 10.5 7.5V9.5L12.5 11.5H13.5V13.5H3.5V11.5H4.5L6.5 9.5V7.5Q6.5 6.5 5 6.5Q2 6.5 0.5 3Z" fill="currentColor"/></svg>"#,
 );
 
 /// The inverted corners where the selected queue row meets the sheet, above and below it.
