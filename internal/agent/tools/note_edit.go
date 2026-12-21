@@ -134,43 +134,80 @@ func refuse(format string, args ...any) error {
 }
 
 func (n noteEditor) plan(ctx context.Context, params NoteEditParams) (noteEdit, error) {
-	roots := n.roots()
+	message, err := checkRecord(params)
+	if err != nil {
+		return noteEdit{}, err
+	}
+	path, info, err := notePath(n.roots(), params.FilePath)
+	if err != nil {
+		return noteEdit{}, err
+	}
+	edit, err := n.committedNote(ctx, path, info)
+	if err != nil {
+		return noteEdit{}, err
+	}
+	updated, err := applyNoteEdit(edit.old, params.OldString, params.NewString)
+	if err != nil {
+		return noteEdit{}, err
+	}
+	if updated == edit.old {
+		return noteEdit{}, refuse("the edit changes nothing")
+	}
+	edit.message = message
+	edit.new = updated
+	return edit, nil
+}
+
+// checkRecord holds a record to its caps and returns its commit message.
+func checkRecord(params NoteEditParams) (string, error) {
 	message := strings.TrimSpace(params.Message)
 	if message == "" || strings.ContainsFunc(message, unicode.IsControl) {
-		return noteEdit{}, refuse("message must be one line of plain text")
+		return "", refuse("message must be one line of plain text")
 	}
 	if utf8.RuneCountInString(message) > noteEditMaxMessageChars {
-		return noteEdit{}, refuse("message is capped at %d characters", noteEditMaxMessageChars)
+		return "", refuse("message is capped at %d characters", noteEditMaxMessageChars)
 	}
 	if params.OldString == "" && params.NewString == "" {
-		return noteEdit{}, refuse("new_string is required to append")
+		return "", refuse("new_string is required to append")
 	}
 	if utf8.RuneCountInString(params.OldString) > noteEditMaxChars || utf8.RuneCountInString(params.NewString) > noteEditMaxChars {
-		return noteEdit{}, refuse("old_string and new_string are capped at %d characters each; hand larger changes to a lead", noteEditMaxChars)
+		return "", refuse("old_string and new_string are capped at %d characters each; hand larger changes to a lead", noteEditMaxChars)
 	}
+	return message, nil
+}
+
+// notePath resolves filePath and holds it to the notes roots: an existing
+// Markdown file outside .git.
+func notePath(roots []string, filePath string) (string, os.FileInfo, error) {
 	if len(roots) == 0 {
-		return noteEdit{}, refuse("no options.notes_roots are configured, so there is nowhere to record")
+		return "", nil, refuse("no options.notes_roots are configured, so there is nowhere to record")
 	}
-	if !filepath.IsAbs(params.FilePath) {
-		return noteEdit{}, refuse("file_path must be absolute")
+	if !filepath.IsAbs(filePath) {
+		return "", nil, refuse("file_path must be absolute")
 	}
-	path, err := filepath.EvalSymlinks(params.FilePath)
+	path, err := filepath.EvalSymlinks(filePath)
 	if err != nil {
-		return noteEdit{}, refuse("note_edit only edits an existing file: %v", err)
+		return "", nil, refuse("note_edit only edits an existing file: %v", err)
 	}
 	if !slices.ContainsFunc(roots, func(root string) bool { return fsext.HasPrefix(path, root) }) {
-		return noteEdit{}, refuse("%s is outside options.notes_roots", path)
+		return "", nil, refuse("%s is outside options.notes_roots", path)
 	}
 	if slices.Contains(strings.Split(path, string(filepath.Separator)), ".git") {
-		return noteEdit{}, refuse("%s is inside .git", path)
+		return "", nil, refuse("%s is inside .git", path)
 	}
 	if ext := strings.ToLower(filepath.Ext(path)); ext != ".md" && ext != ".markdown" {
-		return noteEdit{}, refuse("%s isn't a Markdown file", path)
+		return "", nil, refuse("%s isn't a Markdown file", path)
 	}
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return noteEdit{}, refuse("note_edit only edits an existing file")
+		return "", nil, refuse("note_edit only edits an existing file")
 	}
+	return path, info, nil
+}
+
+// committedNote reads the note at path, refusing unless it's tracked on a
+// branch and identical to HEAD, so a commit of it holds only the edit.
+func (n noteEditor) committedNote(ctx context.Context, path string, info os.FileInfo) (noteEdit, error) {
 	repo, err := n.git(ctx, filepath.Dir(path), "rev-parse", "--show-toplevel")
 	if gitAnswered(err, 128) {
 		return noteEdit{}, refuse("%s isn't in a git repo", path)
@@ -221,14 +258,7 @@ func (n noteEditor) plan(ctx context.Context, params NoteEditParams) (noteEdit, 
 	if string(committed) != old || modeChanged {
 		return noteEdit{}, refuse("%s has uncommitted changes; hand it to a lead", path)
 	}
-	updated, err := applyNoteEdit(old, params.OldString, params.NewString)
-	if err != nil {
-		return noteEdit{}, err
-	}
-	if updated == old {
-		return noteEdit{}, refuse("the edit changes nothing")
-	}
-	return noteEdit{message: message, branch: branch, path: path, rel: filepath.ToSlash(rel), repo: repo, mode: info.Mode(), old: old, new: updated}, nil
+	return noteEdit{branch: branch, path: path, rel: filepath.ToSlash(rel), repo: repo, mode: info.Mode(), old: old}, nil
 }
 
 func applyNoteEdit(content, oldText, newText string) (string, error) {
