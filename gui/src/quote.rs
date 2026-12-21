@@ -41,19 +41,43 @@ impl State {
 }
 
 /// The selected texts as one blockquote: a `>` block per text, a `>` line between them so two
-/// paragraphs stay two, and nothing for texts with nothing in them.
+/// paragraphs stay two, and nothing for texts with nothing in them. The texts are as drawn, so
+/// they're escaped to read back the same.
 pub fn blockquote<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
     let blocks: Vec<String> = texts
         .into_iter()
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(|text| {
-            let lines: Vec<String> =
-                text.lines().map(str::trim_end).map(|line| if line.is_empty() { ">".to_string() } else { format!("> {line}") }).collect();
+            let lines: Vec<String> = text
+                .lines()
+                .map(str::trim_end)
+                .map(|line| if line.is_empty() { ">".to_string() } else { format!("> {}", escape(line)) })
+                .collect();
             lines.join("\n")
         })
         .collect();
     blocks.join("\n>\n")
+}
+
+/// `line` with what Markdown would read as markup backslash-escaped: inline markers anywhere,
+/// and a heading, list or ordered-list marker at its start.
+fn escape(line: &str) -> String {
+    let indent = line.len() - line.trim_start().len();
+    let digits = line[indent..].bytes().take_while(u8::is_ascii_digit).count();
+    let marker = match line[indent..].as_bytes() {
+        [b'#' | b'-' | b'+', ..] => Some(indent),
+        rest if digits > 0 && matches!(rest.get(digits), Some(b'.' | b')')) => Some(indent + digits),
+        _ => None,
+    };
+    let mut out = String::with_capacity(line.len() + 8);
+    for (at, c) in line.char_indices() {
+        if Some(at) == marker || matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '~') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Puts `quote` in `edit` as a paragraph of its own, with the caret on the line after the blank
@@ -103,6 +127,19 @@ mod tests {
         assert_eq!(blockquote([" padded \n", "", "  "]), "> padded");
         assert_eq!(blockquote(["a\n\nb"]), "> a\n>\n> b");
         assert_eq!(blockquote(["", " "]), "");
+    }
+
+    #[test]
+    fn drawn_text_is_escaped_so_the_quote_reads_as_it_was_drawn() {
+        assert_eq!(
+            blockquote(["Run gui/**/*.rs on Vec<String> and <details> now."]),
+            r"> Run gui/\*\*/\*.rs on Vec\<String\> and \<details\> now."
+        );
+        assert_eq!(blockquote([r"a \ b `c` _d_ [e] ~f~"]), r"> a \\ b \`c\` \_d\_ \[e\] \~f\~");
+        assert_eq!(
+            blockquote(["1986. A year.\n# Not a heading\n- not a list\n+ nor this\n12) fine\nmid 3. line"]),
+            "> 1986\\. A year.\n> \\# Not a heading\n> \\- not a list\n> \\+ nor this\n> 12\\) fine\n> mid 3. line"
+        );
     }
 
     fn edit(text: &str, caret: usize) -> TextEdit {
