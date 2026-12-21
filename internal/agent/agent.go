@@ -976,6 +976,9 @@ func (a *sessionAgent) summarizeOwned(ctx context.Context, sessionID string, opt
 	if a.backgroundTasks != nil {
 		summaryText = appendBackgroundTasksSection(summaryText, a.backgroundTasks(sessionID), time.Now())
 	}
+	if a.chiefSummary {
+		summaryText += todayAfterCompaction(currentSession.Todos)
+	}
 	if a.startedOn != nil {
 		if line := a.startedOn(ctx, sessionID); line != "" {
 			summaryText += "\n\n" + line

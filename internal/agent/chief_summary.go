@@ -110,7 +110,7 @@ func (*refusingTool) Run(context.Context, fantasy.ToolCall) (fantasy.ToolRespons
 }
 
 // todaySection is the chief's todo list as its compaction sees it: the
-// user's Today, which stays on the session, so the summary needn't carry it.
+// user's Today, which the harness appends to the summary itself.
 func todaySection(todos []session.Todo) string {
 	if len(todos) == 0 {
 		return ""
@@ -120,6 +120,24 @@ func todaySection(todos []session.Todo) string {
 	for _, t := range todos {
 		fmt.Fprintf(&sb, "- [%s] %s\n", t.Status, t.Content)
 	}
-	sb.WriteString("\nIt stays on the session after the compaction; don't restate it in the summary.")
+	sb.WriteString("\nIt follows your summary word for word, so don't restate it.")
 	return sb.String()
+}
+
+// todayAfterCompaction is the user's Today as the chief reads it after a
+// compaction, so it can update the list rather than rebuild it.
+func todayAfterCompaction(todos []session.Todo) string {
+	if len(todos) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("\n\n## His Today list (your todos)\n\n")
+	for _, t := range todos {
+		fmt.Fprintf(&sb, "- [%s] %s", t.Status, t.Content)
+		if t.ActiveForm != "" && t.Status != session.TodoStatusCompleted {
+			fmt.Fprintf(&sb, " (next: %s)", t.ActiveForm)
+		}
+		sb.WriteString("\n")
+	}
+	return strings.TrimRight(sb.String(), "\n")
 }

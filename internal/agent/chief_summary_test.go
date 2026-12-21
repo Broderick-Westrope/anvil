@@ -352,7 +352,7 @@ func TestTheChiefsSummarySeesHisTodayList(t *testing.T) {
 	chiefConversation(t, env, sess.ID, 2)
 	sess, err := env.sessions.Get(t.Context(), sess.ID)
 	require.NoError(t, err)
-	sess.Todos = []session.Todo{{Content: "Name the ferry release", Status: session.TodoStatusInProgress}}
+	sess.Todos = []session.Todo{{Content: "Name the ferry release", Status: session.TodoStatusInProgress, ActiveForm: "Ask for names"}}
 	_, err = env.sessions.Save(t.Context(), sess)
 	require.NoError(t, err)
 
@@ -362,6 +362,21 @@ func TestTheChiefsSummarySeesHisTodayList(t *testing.T) {
 	request := textOf(call.Prompt[len(call.Prompt)-1])
 	require.Contains(t, request, "## His Today list")
 	require.Contains(t, request, "Name the ferry release")
+	compacted, err := env.sessions.Get(t.Context(), sess.ID)
+	require.NoError(t, err)
+	msgs, err := env.messages.List(t.Context(), sess.ID)
+	require.NoError(t, err)
+	var summary string
+	for _, m := range msgs {
+		if m.ID == compacted.LeafMessageID {
+			for _, part := range m.Parts {
+				if c, ok := part.(message.CompactionContent); ok {
+					summary = c.Summary
+				}
+			}
+		}
+	}
+	require.Contains(t, summary, "## His Today list (your todos)\n\n- [in_progress] Name the ferry release (next: Ask for names)", "the chief reads Today again after compacting")
 }
 
 type anthropicRecordingModel struct{ *recordingModel }
