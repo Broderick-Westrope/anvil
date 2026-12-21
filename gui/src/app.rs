@@ -128,7 +128,8 @@ pub struct State {
     /// The composer, and the item `c` attached to it.
     pub composer: TextEdit,
     pub attach: Option<Attach>,
-    /// A settled selection in one of the chief's replies or on a sheet, which the Quote button over it offers.
+    /// A settled selection in one of the chief's replies or on a sheet, which the Quote button
+    /// over it offers.
     pub quote_offer: Option<crate::quote::Offer>,
     /// Text a scene selects (key and byte range) at the next poll, since a scene has no `Tx`.
     pub scene_selection: Option<(String, std::ops::Range<usize>)>,

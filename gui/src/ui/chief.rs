@@ -403,24 +403,19 @@ const QUOTE_GAP: f32 = 6.0;
 /// drag move. It hides while an overlay is open, keeping the offer for when it closes.
 pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> Option<El> {
     let offer = s.quote_offer.as_ref().filter(|_| !s.overlay_open())?;
-    let (view, area, right) = match &offer.source {
-        Source::Reply(line) => (cx.layout("chief-msgs")?, cx.window_layout(&format!("chief-line-{line}"))?, width),
+    let (view, reply, right) = match &offer.source {
+        Source::Reply(line) => (cx.layout("chief-msgs")?, Some(cx.window_layout(&format!("chief-line-{line}"))?), width),
         Source::Sheet(target) => {
-            let key = super::sheet_scroll_key(target);
-            let view = cx.layout(&key)?;
-            let area = [view[0], f32::MIN / 2.0, view[2], f32::MAX];
-            (view, area, if s.chief_open { width - theme::chief_width(width) } else { width })
+            let right = if s.chief_open { width - theme::chief_width(width) } else { width };
+            (cx.layout(&super::sheet_scroll_key(target))?, None, right)
         }
     };
     let (top, bottom) = (view[1], view[1] + view[3]);
     let rects = cx.selection_rects();
-    let inside = |r: &&[f32; 4]| {
-        r[0] >= area[0] - 0.5
-            && r[0] + r[2] <= area[0] + area[2] + 0.5
-            && r[1] >= area[1] - 0.5
-            && r[1] + r[3] <= area[1] + area[3] + 0.5
-            && r[0] < right
+    let in_reply = |r: &[f32; 4], a: [f32; 4]| {
+        r[0] >= a[0] - 0.5 && r[0] + r[2] <= a[0] + a[2] + 0.5 && r[1] >= a[1] - 0.5 && r[1] + r[3] <= a[1] + a[3] + 0.5
     };
+    let inside = |r: &&[f32; 4]| reply.is_none_or(|a| in_reply(r, a)) && r[0] < right;
     let shown: Vec<_> = rects.iter().filter(inside).filter(|r| r[1] + r[3] > top && r[1] < bottom).collect();
     let (first, last) = (shown.first()?, shown.last()?);
     let above = first[1] - QUOTE_GAP - QUOTE_H;
