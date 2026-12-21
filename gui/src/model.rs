@@ -643,7 +643,8 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
             }
             "working" => {
                 let mut item = row(Kind::Working, lead.created_at);
-                item.status = lead.current_activity.as_ref().map(crate::api::LeadActivity::words).unwrap_or_default();
+                item.status =
+                    lead.current_activity.as_ref().map(|a| crate::readable::activity(&a.tool, &a.description)).unwrap_or_default();
                 working.push(item);
             }
             "waiting" => {

@@ -86,6 +86,7 @@ pub fn label(name: &str, input: &Map<String, Value>) -> Label {
         "write" => on_path("Write"),
         "grep" => plain("Search for", field(input, &["pattern"])),
         "glob" => plain("Find", field(input, &["pattern"])),
+        "sourcegraph" => plain("Search code for", field(input, &["query"])),
         "web_search" => plain("Search the web for", field(input, &["query"])),
         "call_mcp_tool" => {
             let what = format!("{} {}", field(input, &["server"]), field(input, &["tool"]));
@@ -113,6 +114,30 @@ pub fn label(name: &str, input: &Map<String, Value>) -> Label {
             plain(&humanize(name), detail)
         }
     }
+}
+
+/// What a working lead is doing, for its queue row: the current call's description, or a verb
+/// for its tool.
+pub fn activity(tool: &str, description: &str) -> String {
+    let described = first_line(description);
+    if !described.is_empty() {
+        return clip(&described, 120);
+    }
+    let doing = match tool {
+        "view" | "read" | "ls" => "Reading",
+        "edit" | "multiedit" | "write" => "Editing",
+        "grep" | "glob" | "sourcegraph" => "Searching",
+        "web_search" => "Searching the web",
+        "fetch" | "web_fetch" | "agentic_fetch" | "download" => "Reading the web",
+        "bash" => "Running a command",
+        "task" | "agent" => "Running a specialist",
+        "job_output" => "Waiting for a job",
+        "ask_chief" => "Asking the chief",
+        "todos" => "Updating the todo list",
+        "" => "",
+        _ => "Working",
+    };
+    doing.to_string()
 }
 
 /// Splits a command at its first top-level `;`, `&&`, `|` or `||`: the part before, the
@@ -470,6 +495,21 @@ mod tests {
         assert_eq!(of("job_output", json!({"shell_id": "7", "description": "Wait for tests"})).verb, "Wait for tests");
         let mcp = of("mcp_Muninn_grep", json!({"pattern": "LeadActivity"}));
         assert_eq!((mcp.verb.as_str(), mcp.object.as_str()), ("Muninn grep", "LeadActivity"));
+    }
+
+    #[test]
+    fn a_working_lead_reads_as_its_calls_description_or_a_verb_for_its_tool() {
+        assert_eq!(activity("bash", "Build GUI binary\nmore"), "Build GUI binary");
+        assert_eq!(activity("bash", &"x".repeat(200)).chars().count(), 120);
+        assert_eq!(activity("bash", ""), "Running a command");
+        assert_eq!(activity("sourcegraph", ""), "Searching");
+        assert_eq!(activity("download", ""), "Reading the web");
+        assert_eq!(activity("web_search", ""), "Searching the web");
+        assert_eq!(activity("task", ""), "Running a specialist");
+        assert_eq!(activity("job_output", ""), "Waiting for a job");
+        assert_eq!(activity("mcp_Muninn_grep", ""), "Working");
+        assert_eq!(activity("", ""), "");
+        assert_eq!(of("sourcegraph", json!({"query": "repo:rune flex_wrap"})).verb, "Search code for");
     }
 
     #[test]
