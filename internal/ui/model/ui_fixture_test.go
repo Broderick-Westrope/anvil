@@ -163,12 +163,12 @@ type uiTestWorkspace struct {
 	clearedQueues []string
 	// inputs records the raw input of each AgentRun, and runErr is what
 	// each returns.
-	inputs     []agent.QueuedInput
-	runErr     error
+	inputs []agent.QueuedInput
+	runErr error
 	// summarizeErr is what AgentSummarize returns.
 	summarizeErr error
-	cancelled  []string
-	historyFor []string
+	cancelled    []string
+	historyFor   []string
 	// commands and commandsErr are what CustomCommands returns, and
 	// prompts what MCPPromptCommands returns.
 	commands    []commands.CustomCommand
