@@ -283,7 +283,7 @@ func (r changeReader) pullRequest(ctx context.Context, top, branch string) (*api
 	if remotes, err := r.git(ctx, top, "remote"); err == nil && remotes == "" {
 		return nil, nil
 	}
-	out, err := r.gh(ctx, top, "pr", "view", branch, "--json", "number,url,state,isDraft,baseRefName,statusCheckRollup")
+	out, err := r.gh(ctx, top, "pr", "view", branch, "--json", "number,url,state,isDraft,baseRefName,reviewDecision,statusCheckRollup")
 	if err != nil {
 		if noPullRequest(err) {
 			return nil, nil
@@ -296,6 +296,7 @@ func (r changeReader) pullRequest(ctx context.Context, top, branch string) (*api
 		State       string `json:"state"`
 		IsDraft     bool   `json:"isDraft"`
 		BaseRefName string `json:"baseRefName"`
+		Review      string `json:"reviewDecision"`
 		// Checks mixes check runs (status, conclusion) and commit
 		// statuses (state).
 		Checks []struct {
@@ -324,6 +325,7 @@ func (r changeReader) pullRequest(ctx context.Context, top, branch string) (*api
 	}
 	return &api.PullRequest{
 		Number: pr.Number, URL: pr.URL, State: strings.ToLower(pr.State), Draft: pr.IsDraft, Base: pr.BaseRefName, Checks: checks,
+		Review: strings.ToLower(pr.Review),
 	}, nil
 }
 
