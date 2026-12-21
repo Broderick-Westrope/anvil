@@ -172,7 +172,7 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
         .diagram(p.page, p.line, p.ink3)
         .diagram_surface(p.wash, p.wash, p.hover)
         .diagram_font(sans(11.5, 500.0).lh(15.0));
-    let ink = (p.ink3, p.ink);
+    let look = CopyLook { rest: p.ink3, lit: p.ink, fill: p.wash };
     let linking = s.linking();
     let (mention, code, targets) = (linking.clone(), linking.clone(), linking.clone());
     Markdown::new(paths::escape_home_tildes(source))
@@ -184,15 +184,20 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
         .text_links(linking.version, move |run: &str| {
             let mut found = links::mentions(run, &mention);
             found.extend(paths::paths(run, &mention.home_dir));
+            found.extend(links::ids(run));
             found
         })
-        .code_link(p.ink, move |text: &str| links::code(text, &code).or_else(|| paths::code_path(text, &code.home_dir)))
+        .code_link(p.ink, move |text: &str| {
+            links::code(text, &code).or_else(|| paths::code_path(text, &code.home_dir)).or_else(|| links::code_id(text))
+        })
         .link_targets(move |url| !matches!(links::follow(url, &targets.home_dir), links::Destination::Refused))
         .link_help(|url| {
             Some(if url.starts_with(links::LEAD) {
                 "Open this lead".to_string()
             } else if let Some(path) = paths::path_of(url) {
                 format!("Open {path}")
+            } else if let Some(id) = url.strip_prefix(links::COPY) {
+                format!("Copy {id}")
             } else {
                 url.to_string()
             })
@@ -204,27 +209,43 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
         })
         .on_link_secondary(move |s: &mut State, url: &str, at, tx: &mut Tx| {
             let copy = copy::of_link(url, &s.linking());
-            copy::menu(vec![copy], Some(url.to_string()), at, tx);
+            let open = (!url.starts_with(links::COPY)).then(|| url.to_string());
+            copy::menu(vec![copy], open, at, tx);
         })
-        .code_frame_key(format!("{:?}", (p.ink3, p.ink)))
-        .code_frame(move |card, code| code_frame(card, code.index, code.source, ink))
+        .code_frame_key(format!("{look:?}"))
+        .code_frame(move |card, code| copy_frame(card, format!("copy-code-{}", code.index), code.source, code.open, look))
+        .diff_frame(move |card, diff| copy_frame(card, format!("copy-diff-{}", diff.index), diff.source, diff.open, look))
         .render(&style)
 }
 
-/// A code block with a Copy button in its top-right corner.
-fn code_frame(card: El, index: usize, source: &str, (rest, lit): (rune::Color, rune::Color)) -> El {
+#[derive(Clone, Copy, Debug)]
+struct CopyLook {
+    rest: rune::Color,
+    lit: rune::Color,
+    fill: rune::Color,
+}
+
+/// A code or diff block with a Copy button in its top-right corner, once the block has all
+/// arrived. The button is filled so long first lines don't show through it.
+fn copy_frame(card: El, key: String, source: &str, open: bool, look: CopyLook) -> El {
+    let frame = col().key(format!("{key}/frame")).w_full().hover_group().child(card);
+    if open {
+        return frame;
+    }
     let source = source.trim_end_matches('\n').to_string();
     let button = text("Copy")
-        .key(format!("copy-code-{index}"))
+        .key(key)
         .label("Copy code")
         .font(sans(12.0, 500.0))
-        .color(rest)
-        .group_color(lit)
+        .color(look.rest)
+        .group_color(look.lit)
+        .fill(look.fill)
+        .radius(6.0)
         .px(10.0)
         .py(6.0)
         .pin(None, Some(4.0), Some(4.0), None)
-        .on_press(move |s: &mut State, tx: &mut Tx| s.copy(&source, tx));
-    col().key(format!("code-{index}")).w_full().hover_group().child(card).child(button)
+        .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.copy(&source, tx)));
+    frame.child(button)
 }
 
 fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {

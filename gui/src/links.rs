@@ -15,6 +15,8 @@ use crate::model::Target;
 use crate::paths::{FILE, Opening, existing, file_name, how_to_open, path_of};
 
 pub const LEAD: &str = "lead:";
+/// An ID in a lead's text (a ticket key, a commit hash): a click or its menu copies it.
+pub const COPY: &str = "copy:";
 
 /// What links resolve against: known handles, and the home folder `~/` paths expand to.
 /// `version` changes when either does or when `State::files_epoch` moves, so caches keyed on it
@@ -69,17 +71,63 @@ pub fn code(code: &str, handles: &Linking) -> Option<String> {
     handles.target(code.trim().trim_start_matches('@'))
 }
 
+/// What an ID is, if `word` is one: a ticket key (`EN-14654`: capitals, a hyphen, two or more
+/// digits) or a commit hash (7 to 40 lowercase hex characters with a digit and a letter).
+pub fn id_kind(word: &str) -> Option<&'static str> {
+    if let Some((key, number)) = word.split_once('-') {
+        let key_ok = (2..=10).contains(&key.len())
+            && key.starts_with(|c: char| c.is_ascii_uppercase())
+            && key.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+        let number_ok = number.len() >= 2 && number.bytes().all(|b| b.is_ascii_digit());
+        return (key_ok && number_ok).then_some("ticket key");
+    }
+    let hex = (7..=40).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    let mixed = word.bytes().any(|b| b.is_ascii_digit()) && word.bytes().any(|b| b.is_ascii_alphabetic());
+    (hex && mixed).then_some("commit hash")
+}
+
+/// Ticket keys and commit hashes in a plain text run, linked to copy themselves. Words inside a
+/// path or URL (a token with a `/`) are left to those.
+pub fn ids(run: &str) -> Vec<TextLink> {
+    let mut out = Vec::new();
+    let mut token = 0;
+    for part in run.split_inclusive(char::is_whitespace) {
+        if !part.contains('/') {
+            let mut at = token;
+            for word in part.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) {
+                let trimmed = word.trim_end_matches('-');
+                if id_kind(trimmed).is_some() {
+                    out.push(TextLink::new(at..at + trimmed.len(), format!("{COPY}{trimmed}")));
+                }
+                at += word.len() + 1;
+            }
+        }
+        token += part.len();
+    }
+    out
+}
+
+/// Inline code that is an ID, linked to copy itself.
+pub fn code_id(code: &str) -> Option<String> {
+    let code = code.trim();
+    id_kind(code).map(|_| format!("{COPY}{code}"))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Destination {
     Web(String),
     Lead(String),
     File(PathBuf),
+    Copy(String),
     Refused,
 }
 
 pub fn follow(url: &str, home: &Path) -> Destination {
     if let Some(id) = url.strip_prefix(LEAD) {
         return Destination::Lead(id.to_string());
+    }
+    if let Some(id) = url.strip_prefix(COPY) {
+        return Destination::Copy(id.to_string());
     }
     let lower = url.to_ascii_lowercase();
     if lower.starts_with("https://") || lower.starts_with("http://") {
@@ -130,6 +178,7 @@ impl State {
                 }
             }
             Destination::Lead(id) => self.open_lead(&id),
+            Destination::Copy(id) => self.copy(&id, tx),
             Destination::File(path) => self.open_file(&path, tx.clock()),
             Destination::Refused if url.starts_with(FILE) => {
                 let path = path_of(url).unwrap_or_default();
@@ -198,6 +247,21 @@ mod tests {
         assert_eq!(code("tally-lint", &h).as_deref(), Some("lead:s2"));
         assert_eq!(code("@gui-v1-single-chief", &h).as_deref(), Some("lead:s1"));
         assert_eq!(code("cargo test", &h), None);
+    }
+
+    #[test]
+    fn ticket_keys_and_commit_hashes_link_to_copy_themselves() {
+        let run = "Fixed EN-14654 in 4be1c0d (see a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f80912), not UTF-8, deadbeef, 2026-12-21 or ab12.";
+        let want = |word: &str| {
+            let at = run.find(word).unwrap();
+            TextLink::new(at..at + word.len(), format!("{COPY}{word}"))
+        };
+        assert_eq!(ids(run), [want("EN-14654"), want("4be1c0d"), want("a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f80912")]);
+        assert_eq!(ids("EN-14654."), [TextLink::new(0..8, "copy:EN-14654")]);
+        assert!(ids("https://github.com/o/r/commit/4be1c0d and /tmp/4be1c0d9/x.md").is_empty(), "URLs and paths keep their own links");
+        assert_eq!(code_id(" 4be1c0d "), Some("copy:4be1c0d".to_string()));
+        assert_eq!(code_id("cargo"), None);
+        assert_eq!(follow("copy:EN-14654", Path::new("/")), Destination::Copy("EN-14654".into()));
     }
 
     #[test]

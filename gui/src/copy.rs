@@ -4,7 +4,7 @@
 use rune::{El, PointerPress, PopupItem, PopupMenu, Tx};
 
 use crate::app::State;
-use crate::links::{LEAD, Linking};
+use crate::links::{COPY, LEAD, Linking, id_kind};
 use crate::paths::path_of;
 
 /// The longest value a "Copied …" toast shows whole.
@@ -25,6 +25,9 @@ impl Copy {
 
 /// What a link in Markdown copies: a web link's URL, a lead's `@handle`, a file's path.
 pub fn of_link(url: &str, linking: &Linking) -> Copy {
+    if let Some(id) = url.strip_prefix(COPY) {
+        return Copy::new(id_kind(id).unwrap_or("ID"), id);
+    }
     if let Some(id) = url.strip_prefix(LEAD) {
         let handle = linking.by_handle.iter().find(|(_, lead)| *lead == id).map(|(handle, _)| handle.as_str());
         return Copy::new("handle", handle.map_or_else(|| id.to_string(), |handle| format!("@{handle}")));
@@ -114,6 +117,9 @@ mod tests {
         assert_eq!(of_link("lead:lead-lint", &linking), Copy::new("handle", "@tally-lint"));
         assert_eq!(of_link("lead:lead-gone", &linking), Copy::new("handle", "lead-gone"));
         assert_eq!(of_link("file:///tmp/a%25b.md", &linking), Copy::new("path", "/tmp/a%b.md"));
+        let ticket = of_link("copy:EN-14654", &linking);
+        assert_eq!(ticket, Copy::new("ticket key", "EN-14654"));
+        assert_eq!(titles(&items(&[ticket], false)), ["Copy ticket key"]);
         let ids = [Copy::new("handle", "@a"), Copy::new("question ID", "q3")];
         assert_eq!(titles(&items(&ids, false)), ["Copy handle", "Copy question ID"]);
     }
@@ -260,6 +266,37 @@ mod headless {
         }
         right_click(&mut rt, &format!("{group}/commit-0/sha"), "0");
         assert_eq!(copied(&board).as_deref(), Some("4be1c0d9a2f37e6b8c5d0a1f2e3b4c5d6e7f8091"));
+    }
+
+    #[test]
+    fn ticket_keys_and_hashes_in_prose_copy_on_a_click_or_from_their_menu() {
+        let (mut rt, board) = runtime();
+        say(&mut rt, "c4", "Filed EN-14654 for it; the fix is `4be1c0d`.");
+        let (x, y) = rt.find("copy:EN-14654").expect("the ticket key links");
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(copied(&board).as_deref(), Some("EN-14654"));
+        assert!(rt.take_url_requests().is_empty());
+        right_click(&mut rt, "copy:4be1c0d", "0");
+        assert_eq!(copied(&board).as_deref(), Some("4be1c0d"));
+    }
+
+    #[test]
+    fn a_diff_block_has_a_copy_button_too() {
+        let (mut rt, board) = runtime();
+        say(&mut rt, "c5", "```diff\n-old\n+new\n```\n");
+        let button = rt.elements().into_iter().find(|e| e.path.contains("chief-line-c5/") && e.key.as_deref() == Some("copy-diff-0"));
+        let button = button.expect("a copy button on the diff");
+        let (x, y) = (button.rect[0] + button.rect[2] / 2.0, button.rect[1] + button.rect[3] / 2.0);
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(copied(&board).as_deref(), Some("-old\n+new"));
     }
 
     #[test]
