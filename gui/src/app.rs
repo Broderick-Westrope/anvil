@@ -609,7 +609,7 @@ pub fn spec() -> AppSpec<State> {
                     }
                 }
                 let png = rune::ClipboardImage::from_rgba(96, 60, &pixels).expect("a test image");
-                let shot = crate::attachments::pasted_image(png.png(), &[]).expect("under the limit");
+                let shot = crate::attachments::pasted_image(png.png(), &[], crate::attachments::MAX_TOTAL).expect("under the limit");
                 s.tray.add(shot);
                 s.tray.add(crate::attachments::Attachment {
                     path: "/Users/brodie/notes/decay-plan.md".into(),

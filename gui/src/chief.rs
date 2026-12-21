@@ -210,21 +210,27 @@ impl State {
             self.actions.say("No chief is running", tx.clock());
             return;
         };
-        let quote = self.attach.take().map(|attach| attach.quote());
+        let quote = self.attach.as_ref().map(Attach::quote);
         let prompt = match &quote {
             Some(quote) => format!("{ABOUT}{quote}\n\n{text}"),
             None => text.clone(),
         };
-        let at = self.wall();
-        self.read_all();
-        let chat = self.chat.get_or_insert_with(|| Chat::new(&chief));
-        let files = self.tray.take();
-        let local = chat.push_pending(&text, quote, attachment_names(&files), at);
+        let files = self.tray.files();
         let mut params = json!({"session_id": chief, "prompt": prompt});
         if !files.is_empty() {
             let wire: Vec<_> = files.iter().map(Attachment::wire).collect();
             params["input"] = json!({"text": prompt, "attachments": wire});
+            if params.to_string().len() > attachments::MAX_CALL {
+                self.actions.say("Too much to send at once: remove an attachment", tx.clock());
+                return;
+            }
         }
+        self.tray.take();
+        self.attach = None;
+        let at = self.wall();
+        self.read_all();
+        let chat = self.chat.get_or_insert_with(|| Chat::new(&chief));
+        let local = chat.push_pending(&text, quote, attachment_names(&files), at);
         let call = Call { socket, method: "turn.submit".into(), params };
         self.actions.read(call, Read::Turn { local, prompt, files });
         self.composer = TextEdit::default();
@@ -242,13 +248,17 @@ impl State {
             Err(why) => {
                 let text = chat.lines.iter().find(|line| line.id == local).map(Line::text).unwrap_or_default();
                 chat.drop_pending(local);
-                if self.composer.text.trim().is_empty() {
+                let restore = self.composer.text.trim().is_empty() && self.tray.items.is_empty();
+                let mut said = format!("Not sent to the chief: {why}");
+                if restore {
                     self.composer = TextEdit::new(text);
+                    for file in files {
+                        self.tray.add(file);
+                    }
+                } else {
+                    said.push_str(" (not put back: the composer holds a new draft)");
                 }
-                for file in files {
-                    self.tray.add(file);
-                }
-                self.actions.say(format!("Not sent to the chief: {why}"), self.clock);
+                self.actions.say(said, self.clock);
             }
         }
         true
@@ -256,19 +266,23 @@ impl State {
 
     /// ⌘V in the composer: files copied in Finder, an image (a screenshot), or text that is
     /// only paths to images go in the tray; anything else pastes as text. Rich text keeps
-    /// pasting as text even when its source offered a picture of it too.
+    /// pasting as text even when its source offered a picture of it too, unless the text is
+    /// only the image's URL (a browser's Copy Image).
     pub fn paste_composer(&mut self, content: &ClipboardContent, tx: &mut Tx) -> bool {
         if !content.files().is_empty() {
             self.attach_paths(content.files(), tx);
             return true;
         }
+        let text = content.text().trim();
         let rich = content.html().is_some() || content.rtf().is_some();
+        let only_url = text.starts_with("http") && !text.contains(char::is_whitespace);
         if let Some(image) = content.image()
-            && (content.text().trim().is_empty() || !rich)
+            && (text.is_empty() || !rich || only_url)
         {
-            let held = self.tray.files();
-            let file = attachments::pasted_image(image.png(), &held);
-            self.attach(file, tx);
+            match attachments::pasted_image(image.png(), &self.tray.files(), self.tray.room()) {
+                Ok(file) => self.tray.add(file),
+                Err(why) => self.actions.say(why, tx.clock()),
+            }
             return true;
         }
         let paths = attachments::image_paths(content.text());
@@ -299,24 +313,21 @@ impl State {
         self.composer.focused = true;
     }
 
+    /// Puts each file in the tray, toasting the first refusal and how many more there were.
     fn attach_paths(&mut self, paths: &[PathBuf], tx: &mut Tx) {
+        let mut refused = Vec::new();
         for path in paths {
-            self.attach(attachments::from_file(path), tx);
-        }
-    }
-
-    /// Puts a file in the tray, or toasts why it can't go.
-    fn attach(&mut self, file: Result<Attachment, String>, tx: &mut Tx) {
-        let file = file.and_then(|file| {
-            if attachments::fits(&self.tray.files(), file.content.len()) {
-                Ok(file)
-            } else {
-                Err(format!("Can't attach {}: attachments would pass 20 MB in all", file.name))
+            match attachments::from_file(path, self.tray.room()) {
+                Ok(file) => self.tray.add(file),
+                Err(why) => refused.push(why),
             }
-        });
-        match file {
-            Ok(file) => self.tray.add(file),
-            Err(why) => self.actions.say(why, tx.clock()),
+        }
+        if let Some(first) = refused.first() {
+            let said = match refused.len() - 1 {
+                0 => first.clone(),
+                more => format!("{first} (and {more} more)"),
+            };
+            self.actions.say(said, tx.clock());
         }
     }
 
@@ -649,7 +660,7 @@ mod tests {
         press(&mut rt, Key::Enter, Mods::default());
         let sent = calls(&rt, "turn.submit");
         let png = rune::ClipboardImage::from_rgba(1, 1, &[255, 0, 0, 255]).unwrap();
-        let attachment = attachments::pasted_image(png.png(), &[]).unwrap();
+        let attachment = attachments::pasted_image(png.png(), &[], attachments::MAX_TOTAL).unwrap();
         assert_eq!(
             sent[0].params,
             json!({"session_id": "chief-topics", "prompt": "what is this",
@@ -665,6 +676,33 @@ mod tests {
         feed(&mut rt, vec![Update::Turned { local, prompt: "what is this".into(), files: vec![attachment], result: Err("busy".into()) }]);
         assert_eq!(rt.state.composer.text, "what is this");
         assert_eq!(rt.state.tray.files().len(), 1, "a refused prompt gets its attachments back");
+
+        composing(&mut rt);
+        typed(&mut rt, " again");
+        press(&mut rt, Key::Enter, Mods::default());
+        let local = rt.state.chat.as_ref().unwrap().lines.back().unwrap().id.clone();
+        let files = vec![attachments::pasted_image(png.png(), &[], attachments::MAX_TOTAL).unwrap()];
+        typed(&mut rt, "a new draft");
+        feed(&mut rt, vec![Update::Turned { local, prompt: "what is this again".into(), files, result: Err("busy".into()) }]);
+        assert_eq!(rt.state.composer.text, "a new draft");
+        assert!(rt.state.tray.items.is_empty(), "a refused prompt's attachments never join a new draft");
+        assert_eq!(
+            rt.state.actions.notice().map(|t| t.text()).as_deref(),
+            Some("Not sent to the chief: busy (not put back: the composer holds a new draft)")
+        );
+    }
+
+    #[test]
+    fn a_browsers_copy_image_attaches_the_image_not_its_url() {
+        let mut rt = runtime(None);
+        composing(&mut rt);
+        let copied = ClipboardContent::new("https://example.com/a.png")
+            .with_html("<img src=\"https://example.com/a.png\">")
+            .with_image(rune::ClipboardImage::from_rgba(1, 1, &[0, 0, 0, 255]).unwrap());
+        rt.paste_content(copied);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.tray.items.len(), 1);
+        assert_eq!(rt.state.composer.text, "");
     }
 
     #[test]
@@ -702,6 +740,12 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.tray.items.len(), 2, "the binary is refused, the text file taken");
         assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Can't attach app.bin: only images and text files attach"));
+        rt.drop_files(vec![binary.clone(), dir.path().join("gone.md")], Some((x, y)));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.actions.notice().map(|t| t.text()).as_deref(),
+            Some("Can't attach app.bin: only images and text files attach (and 1 more)")
+        );
 
         rt.click("chief-tray/1/remove");
         rt.frame(1.0 / 60.0);

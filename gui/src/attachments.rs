@@ -11,9 +11,14 @@ use serde_json::{Value, json};
 
 /// The TUI's `common.MaxAttachmentSize`.
 pub const MAX_BYTES: usize = 5 * 1024 * 1024;
+/// A text file goes inline into the prompt and stays in every later turn's context, so a log
+/// or dump far smaller than `MAX_BYTES` would crowd out the chief's window.
+pub const MAX_TEXT_BYTES: usize = 256 * 1024;
 /// All of a prompt's attachments together: base64 grows them by a third, and the server reads
 /// at most 32 MiB of a call.
 pub const MAX_TOTAL: usize = 20 * 1024 * 1024;
+/// The largest `turn.submit` body sent, under the server's 32 MiB.
+pub const MAX_CALL: usize = 31 * 1024 * 1024;
 
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
@@ -42,18 +47,22 @@ impl Attachment {
 }
 
 /// An image on the clipboard, which Rune hands over as PNG, named after the pasted images
-/// already held.
-pub fn pasted_image(png: &[u8], held: &[Attachment]) -> Result<Attachment, String> {
+/// already held, in the `room` they leave.
+pub fn pasted_image(png: &[u8], held: &[Attachment], room: usize) -> Result<Attachment, String> {
     if png.len() > MAX_BYTES {
         return Err("The image is too big to attach (over 5 MB)".into());
+    }
+    if png.len() > room {
+        return Err("Can't attach the image: attachments would pass 20 MB in all".into());
     }
     let next = held.iter().filter_map(|a| paste_index(&a.name)).max().unwrap_or(0) + 1;
     let name = format!("paste_{next}.png");
     Ok(Attachment { path: name.clone(), name, mime: "image/png".into(), content: png.into() })
 }
 
-/// A file from Finder or a pasted path: an image or a text file, under the size limit.
-pub fn from_file(path: &Path) -> Result<Attachment, String> {
+/// A file from Finder or a pasted path: an image or a text file, under the size limits and
+/// in the `room` the held attachments leave. Sizes are checked before reading.
+pub fn from_file(path: &Path, room: usize) -> Result<Attachment, String> {
     let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
     let meta = std::fs::metadata(path).map_err(|err| format!("Can't attach {name}: {err}"))?;
     if meta.is_dir() {
@@ -62,16 +71,17 @@ pub fn from_file(path: &Path) -> Result<Attachment, String> {
     if meta.len() > MAX_BYTES as u64 {
         return Err(format!("Can't attach {name}: it's over 5 MB"));
     }
+    if meta.len() > room as u64 {
+        return Err(format!("Can't attach {name}: attachments would pass 20 MB in all"));
+    }
     let content = std::fs::read(path).map_err(|err| format!("Can't attach {name}: {err}"))?;
     let Some(mime) = sniff(&content) else {
         return Err(format!("Can't attach {name}: only images and text files attach"));
     };
+    if mime.starts_with("text/") && content.len() > MAX_TEXT_BYTES {
+        return Err(format!("Can't attach {name}: text files attach up to 256 KB"));
+    }
     Ok(Attachment { path: path.display().to_string(), name, mime: mime.into(), content: content.into() })
-}
-
-/// Whether adding `adding` bytes keeps the held attachments under `MAX_TOTAL`.
-pub fn fits(held: &[Attachment], adding: usize) -> bool {
-    held.iter().map(|a| a.content.len()).sum::<usize>() + adding <= MAX_TOTAL
 }
 
 /// Pasted text that is only paths to images that exist, one per line, as the TUI attaches
@@ -143,6 +153,11 @@ impl Tray {
         self.items.push(Held { id: self.next, file, thumb });
     }
 
+    /// How many bytes more can go before the attachments pass `MAX_TOTAL`.
+    pub fn room(&self) -> usize {
+        MAX_TOTAL.saturating_sub(self.items.iter().map(|held| held.file.content.len()).sum())
+    }
+
     pub fn remove(&mut self, id: u64) {
         self.items.retain(|held| held.id != id);
     }
@@ -193,18 +208,19 @@ mod tests {
 
     #[test]
     fn pasted_images_are_numbered_after_the_held_ones() {
-        let first = pasted_image(PNG, &[]).unwrap();
+        let first = pasted_image(PNG, &[], MAX_TOTAL).unwrap();
         assert_eq!((first.name.as_str(), first.path.as_str(), first.mime.as_str()), ("paste_1.png", "paste_1.png", "image/png"));
-        let second = pasted_image(PNG, std::slice::from_ref(&first)).unwrap();
+        let second = pasted_image(PNG, std::slice::from_ref(&first), MAX_TOTAL).unwrap();
         assert_eq!(second.name, "paste_2.png");
-        let after_removal = pasted_image(PNG, &[second]).unwrap();
+        let after_removal = pasted_image(PNG, &[second], MAX_TOTAL).unwrap();
         assert_eq!(after_removal.name, "paste_3.png");
     }
 
     #[test]
     fn an_image_over_five_megabytes_is_refused() {
         let big = vec![0u8; MAX_BYTES + 1];
-        assert!(pasted_image(&big, &[]).unwrap_err().contains("over 5 MB"));
+        assert!(pasted_image(&big, &[], MAX_TOTAL).unwrap_err().contains("over 5 MB"));
+        assert!(pasted_image(PNG, &[], 4).unwrap_err().contains("20 MB in all"));
     }
 
     #[test]
@@ -218,15 +234,19 @@ mod tests {
         std::fs::write(&binary, [0u8, 1, 2, 3]).unwrap();
         let big = dir.path().join("big.txt");
         std::fs::write(&big, vec![b'a'; MAX_BYTES + 1]).unwrap();
+        let log = dir.path().join("run.log");
+        std::fs::write(&log, vec![b'a'; MAX_TEXT_BYTES + 1]).unwrap();
 
-        let image = from_file(&shot).unwrap();
+        let image = from_file(&shot, MAX_TOTAL).unwrap();
         assert_eq!((image.name.as_str(), image.mime.as_str()), ("shot.png", "image/png"));
         assert_eq!(image.path, shot.display().to_string());
-        assert!(from_file(&notes).unwrap().is_text());
-        assert!(from_file(&binary).unwrap_err().contains("only images and text files"));
-        assert!(from_file(&big).unwrap_err().contains("over 5 MB"));
-        assert!(from_file(dir.path()).unwrap_err().contains("folder"));
-        assert!(from_file(&dir.path().join("gone.png")).unwrap_err().starts_with("Can't attach gone.png"));
+        assert!(from_file(&notes, MAX_TOTAL).unwrap().is_text());
+        assert!(from_file(&binary, MAX_TOTAL).unwrap_err().contains("only images and text files"));
+        assert!(from_file(&big, MAX_TOTAL).unwrap_err().contains("over 5 MB"));
+        assert!(from_file(&log, MAX_TOTAL).unwrap_err().contains("up to 256 KB"));
+        assert!(from_file(&shot, 4).unwrap_err().contains("20 MB in all"), "refused before reading");
+        assert!(from_file(dir.path(), MAX_TOTAL).unwrap_err().contains("folder"));
+        assert!(from_file(&dir.path().join("gone.png"), MAX_TOTAL).unwrap_err().starts_with("Can't attach gone.png"));
     }
 
     #[test]
@@ -243,12 +263,5 @@ mod tests {
         assert!(image_paths("look at this").is_empty());
         assert!(image_paths("shot.png").is_empty());
         assert!(image_paths(&dir.path().join("gone.png").display().to_string()).is_empty());
-    }
-
-    #[test]
-    fn the_total_stays_under_the_call_limit() {
-        let held = vec![pasted_image(&vec![0u8; MAX_BYTES], &[]).unwrap(); 3];
-        assert!(fits(&held, MAX_BYTES));
-        assert!(!fits(&held, MAX_BYTES + 1));
     }
 }
