@@ -171,12 +171,12 @@ pub struct SpecCall {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Role {
+pub struct Specialist {
     pub kind: String,
     pub calls: Vec<SpecCall>,
 }
 
-impl Role {
+impl Specialist {
     pub fn name(&self) -> String {
         readable::role_name(&self.kind)
     }
@@ -350,7 +350,7 @@ pub struct Transcript {
     calls: BTreeMap<String, SubagentCall>,
     /// The lead's own call, as its chief's scope carries it.
     pub lead_call: Option<SubagentCall>,
-    pub specialists: Vec<Role>,
+    pub specialists: Vec<Specialist>,
     pub steps: Vec<Step>,
     pub total: usize,
 }
@@ -467,7 +467,7 @@ impl Transcript {
 
     /// Works out the specialists and trace again.
     fn refresh(&mut self) {
-        let mut specialists: Vec<Role> = Vec::new();
+        let mut specialists: Vec<Specialist> = Vec::new();
         let mut roles_by_id: BTreeMap<String, String> = BTreeMap::new();
         let mut steps: Vec<Step> = Vec::new();
         let mut total = 0;
@@ -526,7 +526,7 @@ impl Transcript {
                 let spec = SpecCall { at: call.at, ended_at, description: call.description.clone(), state, outcome };
                 match specialists.iter_mut().find(|r| &r.kind == kind) {
                     Some(group) => group.calls.push(spec),
-                    None => specialists.push(Role { kind: kind.clone(), calls: vec![spec] }),
+                    None => specialists.push(Specialist { kind: kind.clone(), calls: vec![spec] }),
                 }
             }
             if !in_window {
@@ -845,18 +845,18 @@ mod tests {
             state,
             outcome: outcome.map(|(verdict, detail)| readable::Outcome { verdict: verdict.into(), detail: detail.into() }),
         };
-        let role = Role {
+        let role = Specialist {
             kind: "reviewer".into(),
             calls: vec![call(SpecState::Done, Some(("Approve", "no findings"))), call(SpecState::Idle, None)],
         };
         assert_eq!((role.state(), role.summary().to_string().as_str()), (SpecState::Idle, "Last report: Approve · no findings"));
         let summary = role.summary();
         assert_eq!((summary.prefix, summary.verdict.as_str(), summary.detail.as_str()), ("Last report: ", "Approve", "no findings"));
-        let failed = Role { calls: vec![call(SpecState::Failed, Some(("", "provider error")))], ..role.clone() };
+        let failed = Specialist { calls: vec![call(SpecState::Failed, Some(("", "provider error")))], ..role.clone() };
         assert_eq!(failed.summary().to_string(), "Failed: provider error");
-        let said_so = Role { calls: vec![call(SpecState::Failed, Some(("", "Failed to build.")))], ..role.clone() };
+        let said_so = Specialist { calls: vec![call(SpecState::Failed, Some(("", "Failed to build.")))], ..role.clone() };
         assert_eq!(said_so.summary().to_string(), "Failed to build.");
-        let latest = Role { calls: vec![call(SpecState::Done, None), call(SpecState::Failed, Some(("", "provider error")))], ..role };
+        let latest = Specialist { calls: vec![call(SpecState::Done, None), call(SpecState::Failed, Some(("", "provider error")))], ..role };
         assert_eq!(latest.summary().to_string(), "Latest: Failed: provider error");
     }
 

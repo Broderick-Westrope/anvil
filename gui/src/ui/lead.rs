@@ -10,7 +10,7 @@ use crate::api::Lead;
 use crate::app::{Mode, State};
 use crate::model;
 use crate::theme::{self, Palette, mono, sans, serif};
-use crate::transcript::{self, ReceiptState, Role, SpecState, Summary, TRACE_LEN};
+use crate::transcript::{self, ReceiptState, SpecState, Specialist, Summary, TRACE_LEN};
 
 fn clock(ms: i64) -> String {
     let at = LocalTime::at(ms);
@@ -180,7 +180,7 @@ fn outcome_text(summary: Summary, size: f32, p: &Palette) -> El {
     rich(line, spans).selectable(true).font(sans(size, 400.0).lh(20.0)).color(p.ink2).wrap().w_full()
 }
 
-fn specialists(s: &State, roles: &[Role], p: &Palette) -> El {
+fn specialists(s: &State, roles: &[Specialist], p: &Palette) -> El {
     let mut list = col().key("specialists").w_full();
     for role in roles {
         let key = format!("spec-{}", role.kind);
