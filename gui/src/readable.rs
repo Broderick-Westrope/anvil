@@ -260,32 +260,20 @@ fn strip_markdown(line: &str) -> String {
     line.replace("**", "").replace("__", "").trim().to_string()
 }
 
-fn sentences(text: &str) -> Vec<String> {
+fn sentences(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut rest = text.trim();
     while !rest.is_empty() {
-        let sentence = first_sentence_raw(rest);
+        let sentence = first_sentence(rest);
         rest = rest[sentence.len()..].trim_start();
-        out.push(sentence.to_string());
+        out.push(sentence);
     }
     out
 }
 
-fn first_sentence_raw(text: &str) -> &str {
-    let end = text
-        .char_indices()
-        .find(|&(at, c)| matches!(c, '.' | '!' | '?') && text[at + 1..].starts_with(' ') && !text[at + 1..].starts_with(". "))
-        .map(|(at, _)| at + 1);
-    let mut end = end.unwrap_or(text.len());
-    while text[end..].starts_with(['.', '!', '?']) {
-        end += 1;
-    }
-    &text[..end]
-}
-
-fn first_sentence(text: &str) -> String {
+fn first_sentence(text: &str) -> &str {
     let end = text.char_indices().find(|&(at, c)| matches!(c, '.' | '!' | '?') && text[at + 1..].starts_with(' ')).map(|(at, _)| at + 1);
-    clip(&text[..end.unwrap_or(text.len())], 140)
+    &text[..end.unwrap_or(text.len())]
 }
 
 /// A finding that says there are none, such as `- None.` or `### N/A`.
@@ -370,7 +358,7 @@ fn verdict_words(rest: &str) -> String {
         }
     }
     let text = if shouted.is_empty() {
-        let sentence = first_sentence(rest);
+        let sentence = clip(first_sentence(rest), 140);
         sentence.split([':', '—']).next().unwrap_or_default().trim().trim_end_matches('.').to_string()
     } else {
         shouted.join(" ")
@@ -422,12 +410,14 @@ fn prose(lines: &[&str]) -> Option<String> {
         if fenced || trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('|') {
             continue;
         }
-        let found = sentences(&strip_markdown(trimmed));
-        if let Some(sentence) = found.iter().find(|s| s.split_whitespace().count() >= 4) {
+        let plain = strip_markdown(trimmed);
+        let found = sentences(&plain);
+        let real = |s: &&str| !s.ends_with("...") && !s.ends_with(['!', '…']) && s.split_whitespace().count() >= 2;
+        if let Some(sentence) = found.iter().copied().find(real) {
             return Some(clip(sentence, 140));
         }
         if short.is_none() {
-            short = found.into_iter().next().map(|s| clip(&s, 140));
+            short = found.first().map(|s| clip(s, 140));
         }
     }
     short
@@ -509,7 +499,10 @@ mod tests {
     fn a_persona_opener_gives_way_to_the_first_real_sentence() {
         let sicko = "Yes... Ha ha ha... Yes!\n\n**Touched, uncommitted:** 25 files under `internal/`. I removed 217 comment lines.";
         assert_eq!(said(sicko).as_deref(), Some("Touched, uncommitted: 25 files under `internal/`."));
-        assert_eq!(said("Ate them all.\n\nDeleted 40 comments in three files.").as_deref(), Some("Deleted 40 comments in three files."));
+        assert_eq!(said("Ate them all!\n\nDeleted 40 comments in three files.").as_deref(), Some("Deleted 40 comments in three files."));
+        assert_eq!(said("Tests failed. No changes were made.").as_deref(), Some("Tests failed."));
+        assert_eq!(said("Done.\n\nWrote it.").as_deref(), Some("Wrote it."));
+        assert_eq!(said("Yes!").as_deref(), Some("Yes!"), "with nothing better the first sentence stands");
     }
 
     #[test]
