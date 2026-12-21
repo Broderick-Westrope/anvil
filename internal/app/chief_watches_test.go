@@ -225,3 +225,38 @@ func TestChiefWatches_RunOnlyInTheChiefsProcess(t *testing.T) {
 	require.NotNil(t, watches[0].run)
 	require.NotNil(t, watches[0].notify)
 }
+
+func TestChiefWatch_ARunStoppedByShutdownIsNotAFailure(t *testing.T) {
+	t.Parallel()
+	notes := &watchNotes{}
+	ctx, cancel := context.WithCancel(t.Context())
+	watch := &chiefWatch{
+		watch: config.ChiefWatch{Name: "github", Command: "inbound"},
+		run: func(context.Context, string) (string, error) {
+			cancel()
+			return "", context.Canceled
+		},
+		notify: notes.notify,
+	}
+	for range chiefWatchFailures {
+		watch.once(ctx)
+	}
+	require.Zero(t, watch.failed)
+	require.Zero(t, notes.count())
+}
+
+func TestChiefWatch_AFailureNoticeQuotesAtMost500BytesOfTheError(t *testing.T) {
+	t.Parallel()
+	notes := &watchNotes{}
+	long := strings.Repeat("e", maxChiefWatchError+1)
+	watch := &chiefWatch{
+		watch:  config.ChiefWatch{Name: "github", Command: "inbound"},
+		run:    func(context.Context, string) (string, error) { return "", errors.New(long) },
+		notify: notes.notify,
+	}
+	for range chiefWatchFailures {
+		watch.once(t.Context())
+	}
+	require.Equal(t, []string{"- Watch \"github\" has failed its last 3 runs, so it may be missing things. The latest error: " + long[:500] + "\n[output cut]"}, notes.texts)
+	require.Equal(t, 500, maxChiefWatchError)
+}

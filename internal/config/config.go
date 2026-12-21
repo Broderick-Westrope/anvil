@@ -499,14 +499,14 @@ func (w ChiefWatch) Interval() time.Duration {
 }
 
 // ChiefWatches returns options.chief.watches without entries that have
-// no command.
+// no name or no command.
 func (o *Options) ChiefWatches() []ChiefWatch {
 	if o == nil || o.Chief == nil {
 		return nil
 	}
 	var watches []ChiefWatch
 	for _, w := range o.Chief.Watches {
-		if strings.TrimSpace(w.Command) != "" {
+		if strings.TrimSpace(w.Name) != "" && strings.TrimSpace(w.Command) != "" {
 			watches = append(watches, w)
 		}
 	}

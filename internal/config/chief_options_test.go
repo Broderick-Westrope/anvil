@@ -33,7 +33,7 @@ func TestDefaultChiefClosePrompt(t *testing.T) {
 	require.Equal(t, "You are being closed. Make sure everything worth keeping from this conversation is recorded in the topic files and committed, then report what you recorded.", config.DefaultChiefClosePrompt)
 }
 
-func TestOptionsChiefWatchesDropsEntriesWithoutACommand(t *testing.T) {
+func TestOptionsChiefWatchesDropsEntriesWithoutANameOrCommand(t *testing.T) {
 	t.Parallel()
 	var none *config.Options
 	require.Nil(t, none.ChiefWatches())
@@ -42,6 +42,7 @@ func TestOptionsChiefWatchesDropsEntriesWithoutACommand(t *testing.T) {
 	opts := &config.Options{Chief: &config.ChiefOptions{Watches: []config.ChiefWatch{
 		{Name: "github", Command: "inbound"},
 		{Name: "blank", Command: " \t"},
+		{Name: " ", Command: "unnamed"},
 		{Name: "tickets", Command: "tickets --new", EveryMinutes: 15},
 	}}}
 	require.Equal(t, []config.ChiefWatch{
