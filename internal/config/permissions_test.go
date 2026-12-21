@@ -315,4 +315,5 @@ func TestLiftsConfirm(t *testing.T) {
 	require.False(t, LiftsConfirm(rules, "bash", "gh pr view *", PermissionAllow))
 	require.False(t, LiftsConfirm(rules, "edit", "", PermissionAllow))
 	require.False(t, LiftsConfirm(rules, "bash", "gh *pr comment *", PermissionConfirm))
+	require.False(t, LiftsConfirm(rules, "bash", "gh *pr comment *", PermissionDeny))
 }

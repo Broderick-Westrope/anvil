@@ -135,11 +135,11 @@ reflexive Allow. Code that posts from a script Anvil can't read
 Unlike other actions, a matching `confirm` isn't lifted by a later `allow`
 or `ask`, so a Forever grant from another prompt or a project config's
 broader rule can't remove it; only a later `deny` outranks it, and a
-Forever grant never overwrites it. To stop confirming something, edit or
+Forever allow never overwrites it. To stop confirming something, edit or
 delete the rule. Configs merge key by key, so a project's
 `.anvil/anvil.json` that gives the same tool pattern (or the same input
 pattern inside it) another action replaces the rule; check that file in
-repositories you don't trust. A Forever grant that would do the same is
+repositories you don't trust. A Forever allow that would do the same is
 refused.
 
 In a chained command, `confirm` ranks between `deny` and `ask`.
