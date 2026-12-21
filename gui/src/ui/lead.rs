@@ -191,11 +191,12 @@ fn specialists(s: &State, roles: &[Role], p: &Palette) -> El {
         let running = role.running();
         let mut name = row().h(20.0).gap(8.0).items_center().child(text(role.name()).font(sans(14.0, 600.0)).color(p.ink));
         if many {
-            name = name.child(text(format!("×{}", role.calls.len())).font(sans(13.0, 400.0)).color(p.ink3));
+            name = name.child(text(format!("×{}", role.calls.len())).key(format!("{key}/count")).font(sans(13.0, 400.0)).color(p.ink3));
             if running > 0 {
-                name = name.child(text(format!("{running} running")).font(sans(13.0, 400.0)).color(p.ink2));
+                name = name.child(text(format!("{running} running")).key(format!("{key}/running")).font(sans(13.0, 400.0)).color(p.ink2));
             }
-            name = name.child(icon(if open { &theme::DOWN } else { &theme::RIGHT }, 14.0).color(p.ink4).group_color(p.ink2));
+            let chevron = icon(if open { &theme::DOWN } else { &theme::RIGHT }, 14.0).key(format!("{key}/chevron"));
+            name = name.child(chevron.color(p.ink4).group_color(p.ink2));
         }
         let mut body = col().grow(1.0).min_w(0.0).gap(4.0).child(name);
         if !open {
