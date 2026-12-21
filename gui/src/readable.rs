@@ -331,6 +331,22 @@ fn says_nothing(line: &str) -> bool {
     matches!(word.as_str(), "none" | "n/a" | "nothing" | "none found")
 }
 
+fn severity(heading: &str) -> Option<&'static str> {
+    let heading = strip_markdown(heading).to_lowercase();
+    let heading = heading.trim_end_matches(':');
+    let word = [" issues", " findings", " items"].iter().find_map(|tail| heading.strip_suffix(tail)).unwrap_or(heading);
+    let word = word.strip_suffix('s').unwrap_or(word);
+    match word {
+        "critical" => Some("critical"),
+        "important" => Some("important"),
+        "minor" => Some("minor"),
+        "suggestion" => Some("suggestions"),
+        "concern" => Some("concerns"),
+        "nit" => Some("nits"),
+        _ => None,
+    }
+}
+
 fn findings(lines: &[&str]) -> Vec<(String, usize, bool)> {
     let mut sections: Vec<(String, usize, usize)> = Vec::new();
     let mut current: Option<usize> = None;
@@ -343,22 +359,12 @@ fn findings(lines: &[&str]) -> Vec<(String, usize, bool)> {
             continue;
         }
         if trimmed.starts_with('#') {
-            let heading = strip_markdown(trimmed).to_lowercase();
-            current = ["critical", "important", "suggestion", "concern", "minor", "nit"]
-                .iter()
-                .find(|word| heading.starts_with(*word))
-                .map(|word| {
-                    let name = match *word {
-                        "suggestion" => "suggestions",
-                        "concern" => "concerns",
-                        "nit" => "nits",
-                        other => other,
-                    };
-                    sections.iter().position(|(held, ..)| held == name).unwrap_or_else(|| {
-                        sections.push((name.to_string(), 0, 0));
-                        sections.len() - 1
-                    })
-                });
+            current = severity(trimmed).map(|name| {
+                sections.iter().position(|(held, ..)| held == name).unwrap_or_else(|| {
+                    sections.push((name.to_string(), 0, 0));
+                    sections.len() - 1
+                })
+            });
             continue;
         }
         let item = line.starts_with("- ")
@@ -542,6 +548,9 @@ mod tests {
         let bare = "## Critical\n\n- one\n- two\n\n## Important\n\n- three";
         assert_eq!(said(bare).as_deref(), Some("2 critical, 1 important"));
         assert_eq!(said("## Critical Issues\n\n- None\n\n## Important\n\n- a").as_deref(), Some("1 important"));
+        assert_eq!(said("## Nits\n\n- a\n\n## Minor issues\n\n- b\n- c").as_deref(), Some("1 nit, 2 minor"));
+        let explorer = "## Critical files\n\n- a.rs\n- b.rs\n\n## Important context\n\n- the cache is per window";
+        assert_eq!(said(explorer).as_deref(), Some("the cache is per window"), "a heading that only starts with a severity word");
         assert_eq!(said("## Critical\n\n### N/A.\n\n## Minor\n\n1. **Nothing**\n- none found\n- b").as_deref(), Some("1 minor"));
     }
 
