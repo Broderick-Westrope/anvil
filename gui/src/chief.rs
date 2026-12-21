@@ -242,13 +242,13 @@ impl State {
             Err(why) => {
                 let text = chat.lines.iter().find(|line| line.id == local).map(Line::text).unwrap_or_default();
                 chat.drop_pending(local);
-                let restore = self.composer.text.trim().is_empty() && self.tray.items.is_empty();
+                let restore = self.composer.text.trim().is_empty() && self.tray.items.is_empty() && self.attach.is_none();
                 let mut said = format!("Not sent to the chief: {why}");
                 if restore {
                     self.composer = TextEdit::new(text);
                     self.tray.restore(files);
                 } else {
-                    said.push_str(" (not put back: the composer holds a new draft)");
+                    said.push_str(" (not put back: the composer holds a new draft or attachments)");
                 }
                 self.actions.say(said, self.clock);
             }
@@ -617,7 +617,7 @@ mod tests {
         assert!(rt.state.tray.items.is_empty(), "a refused prompt's attachments never join a new draft");
         assert_eq!(
             rt.state.actions.notice().map(|t| t.text()).as_deref(),
-            Some("Not sent to the chief: busy (not put back: the composer holds a new draft)")
+            Some("Not sent to the chief: busy (not put back: the composer holds a new draft or attachments)")
         );
     }
 
@@ -738,14 +738,30 @@ mod tests {
         let mut rt = runtime(None);
         let mut big = crate::fixture::screenshot();
         big.resize(attachments::MAX_BYTES, 0);
-        let chat = rt.state.chat.get_or_insert_with(|| Chat::new("chief-topics"));
-        chat.queue_pending("local-9", "first", attachments::MAX_BYTES);
-        chat.queue_pending("local-10", "second", attachments::MAX_BYTES);
+        for prompt in ["first", "second"] {
+            composing(&mut rt);
+            rt.state.tray.paste(&big).unwrap();
+            typed(&mut rt, prompt);
+            press(&mut rt, Key::Enter, Mods::default());
+            let local = rt.state.chat.as_ref().unwrap().lines.back().unwrap().id.clone();
+            let files = vec![Attachment {
+                path: "paste_1.png".into(),
+                name: "paste_1.png".into(),
+                mime: "image/png".into(),
+                content: big.clone().into(),
+            }];
+            let ticket = TurnTicket { turn_id: "t".into(), disposition: "queued".into() };
+            feed(&mut rt, vec![Update::Turned { local, prompt: prompt.into(), files, result: Ok(ticket) }]);
+        }
+        assert_eq!(
+            rt.state.chat.as_ref().unwrap().queued.iter().map(|q| q.bytes).filter(|bytes| *bytes > 0).collect::<Vec<_>>(),
+            [big.len(), big.len()]
+        );
         composing(&mut rt);
-        rt.state.tray.paste(&big).unwrap();
+        rt.state.tray.paste(&big[..16]).unwrap();
         typed(&mut rt, "third");
         press(&mut rt, Key::Enter, Mods::default());
-        assert!(calls(&rt, "turn.submit").is_empty(), "every copy of the queue would carry all three");
+        assert_eq!(calls(&rt, "turn.submit").len(), 2, "every copy of the queue would carry all three");
         assert_eq!(
             rt.state.actions.notice().map(|t| t.text()).as_deref(),
             Some("Queued prompts already hold attachments: send this once they start")

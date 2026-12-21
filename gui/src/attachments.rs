@@ -21,7 +21,7 @@ pub const MAX_TEXT_BYTES: usize = 256 * 1024;
 /// one event, base64 a third larger, and a host-client TUI drops its stream on an event over
 /// 16 MiB (`apiclient.maxEvent`).
 pub const MAX_TOTAL: usize = 10 * 1024 * 1024;
-/// Chips beyond this would push the composer off the window.
+/// More would be a folder's worth of files, too many to check before sending.
 pub const MAX_ITEMS: usize = 10;
 /// A chip's thumbnail side, in points.
 pub const THUMB: f32 = 40.0;
@@ -29,13 +29,19 @@ pub const THUMB: f32 = 40.0;
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 const OTHER_IMAGES: [&str; 6] = ["heic", "heif", "tif", "tiff", "bmp", "avif"];
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Attachment {
     /// The file's path, or its name for a pasted image (the TUI's `paste_N.png`).
     pub path: String,
     pub name: String,
     pub mime: String,
     pub content: Arc<[u8]>,
+}
+
+impl std::fmt::Debug for Attachment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Attachment").field("path", &self.path).field("mime", &self.mime).field("bytes", &self.content.len()).finish()
+    }
 }
 
 impl Attachment {
@@ -77,7 +83,7 @@ impl Tray {
         if png.len() > MAX_BYTES {
             return Err("The image is over 5 MB: paste a smaller one, or copy its file in Finder".into());
         }
-        self.has_room("the image", png.len(), 0)?;
+        self.has_room("the image", png.len(), false)?;
         let next = self.items.iter().filter_map(|held| paste_index(&held.file.name)).max().unwrap_or(0) + 1;
         let name = format!("paste_{next}.png");
         self.add(Attachment { path: name.clone(), name, mime: "image/png".into(), content: png.into() });
@@ -103,7 +109,7 @@ impl Tray {
         if size > MAX_BYTES {
             return refuse("it's over 5 MB");
         }
-        self.has_room(&name, size, 0)?;
+        self.has_room(&name, size, false)?;
         let mut content = Vec::with_capacity(size);
         let read = std::fs::File::open(path).and_then(|file| file.take(MAX_BYTES as u64 + 1).read_to_end(&mut content));
         if let Err(err) = read {
@@ -112,19 +118,14 @@ impl Tray {
         if content.len() > MAX_BYTES {
             return refuse("it's over 5 MB");
         }
-        let Some(mime) = sniff(&content) else {
-            let image = path.extension().is_some_and(|ext| OTHER_IMAGES.contains(&ext.to_string_lossy().to_lowercase().as_str()));
-            let why = if image {
-                "images attach as PNG, JPEG, GIF or WebP"
-            } else if looks_like_text(&content) && !content.starts_with(b"%!PS-Adobe-") {
-                "it isn't UTF-8 text"
-            } else {
-                "only images and text files attach"
-            };
-            return refuse(why);
+        let image = path.extension().is_some_and(|ext| OTHER_IMAGES.contains(&ext.to_string_lossy().to_lowercase().as_str()));
+        let mime = match sniff(&content) {
+            Ok(_) | Err(_) if image => return refuse("images attach as PNG, JPEG, GIF or WebP"),
+            Ok(mime) => mime,
+            Err(why) => return refuse(why),
         };
-        let text = if mime.starts_with("text/") { content.len() } else { 0 };
-        if text > MAX_TEXT_BYTES {
+        let text = mime.starts_with("text/");
+        if text && content.len() > MAX_TEXT_BYTES {
             return refuse("it's over 256 KB of text");
         }
         self.has_room(&name, content.len(), text)?;
@@ -151,17 +152,16 @@ impl Tray {
         self.items.drain(..).map(|held| held.file).collect()
     }
 
-    fn has_room(&self, what: &str, bytes: usize, text: usize) -> Result<(), String> {
-        let held = |text_only: bool| -> usize {
-            self.items.iter().filter(|held| !text_only || held.file.mime.starts_with("text/")).map(|held| held.file.content.len()).sum()
-        };
+    fn has_room(&self, what: &str, bytes: usize, text: bool) -> Result<(), String> {
+        let held_text: usize =
+            self.items.iter().filter(|held| held.file.mime.starts_with("text/")).map(|held| held.file.content.len()).sum();
         if self.items.len() >= MAX_ITEMS {
             return Err(format!("Can't attach {what}: a message takes {MAX_ITEMS} attachments at most"));
         }
-        if held(false) + bytes > MAX_TOTAL {
+        if self.bytes() + bytes > MAX_TOTAL {
             return Err(format!("Can't attach {what}: attachments would pass 10 MB in all"));
         }
-        if text > 0 && held(true) + text > MAX_TEXT_BYTES {
+        if text && held_text + bytes > MAX_TEXT_BYTES {
             return Err(format!("Can't attach {what}: text attachments would pass 256 KB in all"));
         }
         Ok(())
@@ -269,7 +269,8 @@ pub fn image_paths(text: &str) -> Vec<PathBuf> {
     paths
 }
 
-fn sniff(content: &[u8]) -> Option<&'static str> {
+/// The MIME type an attachment goes as, or why it can't go.
+fn sniff(content: &[u8]) -> Result<&'static str, &'static str> {
     let image = [
         (&b"\x89PNG\r\n\x1a\n"[..], "image/png"),
         (&b"\xff\xd8\xff"[..], "image/jpeg"),
@@ -277,22 +278,19 @@ fn sniff(content: &[u8]) -> Option<&'static str> {
         (&b"GIF89a"[..], "image/gif"),
     ];
     if let Some((_, mime)) = image.iter().find(|(magic, _)| content.starts_with(magic)) {
-        return Some(mime);
+        return Ok(mime);
     }
     if content.len() >= 12 && &content[..4] == b"RIFF" && &content[8..12] == b"WEBP" {
-        return Some("image/webp");
+        return Ok("image/webp");
     }
-    if [&b"%PDF-"[..], b"%!PS-Adobe-"].iter().any(|magic| content.starts_with(magic)) {
-        return None;
+    let document = [&b"%PDF-"[..], b"%!PS-Adobe-"].iter().any(|magic| content.starts_with(magic));
+    if document || content.contains(&0) {
+        return Err("only images and text files attach");
     }
-    if !content.contains(&0) && std::str::from_utf8(content).is_ok() {
-        return Some("text/plain; charset=utf-8");
+    if std::str::from_utf8(content).is_err() {
+        return Err("it isn't UTF-8 text");
     }
-    None
-}
-
-fn looks_like_text(content: &[u8]) -> bool {
-    !content.contains(&0) && !content.starts_with(b"%PDF-")
+    Ok("text/plain; charset=utf-8")
 }
 
 fn paste_index(name: &str) -> Option<usize> {

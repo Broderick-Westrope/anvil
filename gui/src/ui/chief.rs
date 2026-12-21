@@ -423,7 +423,7 @@ fn tray(s: &State, p: &Palette) -> El {
             .items_center()
             .radius(8.0)
             .fill(p.wash);
-        chip = match &held.thumb {
+        chip = match held.thumb.as_ref().filter(|thumb| thumb.error().is_none()) {
             Some(thumb) => chip.child(
                 el().key(format!("{key}/thumb"))
                     .size(attachments::THUMB, attachments::THUMB)
