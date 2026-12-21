@@ -2496,7 +2496,7 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		}
 		cmds = append(cmds, func() tea.Msg {
 			err := m.com.Workspace.AgentSummarize(context.Background(), msg.SessionID)
-			if err != nil {
+			if err != nil && !errors.Is(err, context.Canceled) {
 				return util.ReportError(err)()
 			}
 			return nil
