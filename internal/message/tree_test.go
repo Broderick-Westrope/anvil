@@ -405,7 +405,7 @@ func TestFilterBranchPathForContext_CompactionBoundaries(t *testing.T) {
 		"compaction without compaction content is not a boundary": {
 			path: []message.Message{
 				text("a", "first"),
-				compaction("c", message.TextContent{Text: "partial summary"}, message.Finish{Reason: message.FinishReasonError, Message: "Summarization Error"}),
+				compaction("c", message.TextContent{Text: "partial summary"}, message.Finish{Reason: message.FinishReasonError, Message: "Summary failed, so nothing was compacted"}),
 				text("b", "after"),
 			},
 			want: []message.Message{text("a", "first"), text("b", "after")},
