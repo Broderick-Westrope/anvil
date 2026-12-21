@@ -362,7 +362,7 @@ impl Actions {
     /// A failure comes back as `Update::NotOpened`; false when no thread could start.
     pub fn open_file(&mut self, path: &std::path::Path, reveal: bool) -> bool {
         let argv = open_file_command(path, reveal);
-        let name = crate::links::file_name(path);
+        let name = crate::paths::file_name(path);
         self.in_background(&argv.join(" "), move || open_file_now(&argv, &name))
     }
 

@@ -311,7 +311,7 @@ fn read_line(line: &str) -> Option<&str> {
 }
 
 /// The files a `Read:` line names that exist: backticked paths whole, and in the rest the paths
-/// `links::find_paths` finds (spaces and all). False with them when anything else on the line
+/// `paths::find_paths` finds (spaces and all). False with them when anything else on the line
 /// looks like a path, since it named something that isn't there.
 fn read_docs(rest: &str, home: &std::path::Path) -> (Vec<Doc>, bool) {
     let path_shaped = |p: &str| p.starts_with('/') || p.starts_with("~/");
@@ -326,7 +326,7 @@ fn read_docs(rest: &str, home: &std::path::Path) -> (Vec<Doc>, bool) {
     for (at, part) in rest.split('`').enumerate() {
         if at % 2 == 1 {
             let written = part.trim();
-            match crate::links::existing(written, home) {
+            match crate::paths::existing(written, home) {
                 Some(path) => add(written, path),
                 None if path_shaped(written) => complete = false,
                 None => {}
@@ -334,7 +334,7 @@ fn read_docs(rest: &str, home: &std::path::Path) -> (Vec<Doc>, bool) {
             continue;
         }
         let mut gap = 0;
-        for (range, path) in crate::links::find_paths(part, home) {
+        for (range, path) in crate::paths::find_paths(part, home) {
             complete &= !unfound(&part[gap..range.start]);
             add(&part[range.clone()], path);
             gap = range.end;

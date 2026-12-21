@@ -8,8 +8,8 @@ use super::lead::box_keys;
 use super::sheet::{kind_line, kvline, markdown, shows_cost, title};
 use crate::api::{Lead, LeadChange};
 use crate::app::{Mode, State};
-use crate::links;
 use crate::model::{self, ChangeLook};
+use crate::paths;
 use crate::review::{self, Checks, Doc, Reading};
 use crate::theme::{self, Palette, mono, sans, serif};
 
@@ -53,7 +53,7 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
 /// rather than on every frame.
 pub(super) fn reported(s: &State, lead: &Lead, key: &str, p: &Palette) -> El {
     memo(format!("{key}-{}", lead.session_id), (lead.result.clone(), s.handles().version), || {
-        let reading = Reading::of(lead.result.trim(), &links::home());
+        let reading = Reading::of(lead.result.trim(), &paths::home());
         let mut out = col().key(format!("{key}-all")).w_full();
         if !reading.docs.is_empty() {
             out = out.child(read_chips(&reading.docs, p));

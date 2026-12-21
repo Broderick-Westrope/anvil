@@ -19,6 +19,7 @@ pub mod live;
 pub mod model;
 pub mod notify;
 pub mod palette;
+pub mod paths;
 pub mod review;
 pub mod theme;
 pub mod transcript;

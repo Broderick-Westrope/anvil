@@ -11,6 +11,7 @@ use crate::api::{Permission, Question};
 use crate::app::State;
 use crate::links;
 use crate::model::{self, Target};
+use crate::paths;
 use crate::theme::{self, Palette, mono, sans, serif};
 
 /// The content column's widest, as the mock's `.fin` measure.
@@ -174,23 +175,23 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
         .diagram_font(sans(11.5, 500.0).lh(15.0));
     let handles = s.handles();
     let (mention, code) = (handles.clone(), handles.clone());
-    let home = Rc::new(links::home());
+    let home = Rc::new(paths::home());
     let (in_text, in_code, in_targets) = (home.clone(), home.clone(), home);
-    Markdown::new(links::escape_home_tildes(source))
+    Markdown::new(paths::escape_home_tildes(source))
         .wrap_anywhere(true)
         .html_as_text(true)
         .hard_breaks(typed)
         .text_links(handles.version, move |run: &str| {
             let mut found = links::mentions(run, &mention);
-            found.extend(links::paths(run, &in_text));
+            found.extend(paths::paths(run, &in_text));
             found
         })
-        .code_link(p.ink, move |text: &str| links::code(text, &code).or_else(|| links::code_path(text, &in_code)))
+        .code_link(p.ink, move |text: &str| links::code(text, &code).or_else(|| paths::code_path(text, &in_code)))
         .link_targets(move |url| !matches!(links::follow(url, &in_targets), links::Destination::Refused))
         .link_help(|url| {
             Some(if url.starts_with(links::LEAD) {
                 "Open this lead".to_string()
-            } else if let Some(path) = url.strip_prefix(links::FILE) {
+            } else if let Some(path) = url.strip_prefix(paths::FILE) {
                 format!("Open {path}")
             } else {
                 url.to_string()
