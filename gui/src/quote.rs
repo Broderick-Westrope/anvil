@@ -15,7 +15,6 @@ pub enum Source {
     Sheet(Target),
 }
 
-/// What Quote would insert, and where it was selected.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offer {
     pub source: Source,
@@ -321,6 +320,36 @@ mod tests {
         s.model.apply_event("chief", event);
         assert_ne!(s.model.question(41).map(|q| q.answer_sent_at), Some(0), "the answer was sent");
         assert_eq!(s.quote_heading(&target).as_deref(), Some("About @pipeline-retry (closed question q41):"));
+    }
+
+    #[test]
+    fn permissions_failures_and_asks_are_headed_by_whose_they_are() {
+        use crate::model::Target;
+        let mut s = crate::app::State::fixture();
+        let heading = |s: &crate::app::State, t: Target| s.quote_heading(&t);
+        assert_eq!(heading(&s, Target::Permission("perm-1".into())).as_deref(), Some("About @ferry-flaky (permission):"));
+        assert_eq!(heading(&s, Target::Lead("lead-decay".into())).as_deref(), Some("About @tide-decay (error):"));
+        let permission = |id: &str, session: &str| crate::api::Event {
+            kind: "permission.requested".into(),
+            key: format!("permission:{id}"),
+            data: serde_json::json!({"id": id, "session_id": session, "tool_call_id": "call-1", "tool_name": "bash",
+                "description": "Read the notes", "input": "ls", "created_at": crate::fixture::NOW}),
+            ..Default::default()
+        };
+        s.model.apply_event("chief", permission("perm-chief", "chief-topics"));
+        assert_eq!(heading(&s, Target::Permission("perm-chief".into())).as_deref(), Some("About @chief (permission):"));
+        assert_eq!(s.attachment().map(|a| a.handle), None, "nothing selected");
+        s.model.apply_event("chief", permission("perm-gone", "lead-gone"));
+        assert_eq!(heading(&s, Target::Permission("perm-gone".into())), None, "a lead that has gone isn't named the chief");
+        let ask = crate::api::Event {
+            kind: "lead_question.changed".into(),
+            key: "question:61".into(),
+            data: serde_json::json!({"question_id": 61, "lead_id": "chief-topics", "chief_id": "chief-topics", "state": "open",
+                "body": "Point ferry at v0.1.1?", "created_at": crate::fixture::NOW, "updated_at": crate::fixture::NOW}),
+            ..Default::default()
+        };
+        s.model.apply_event("chief", ask);
+        assert_eq!(heading(&s, Target::Question(61)).as_deref(), Some("About @chief (ask q61):"));
     }
 
     mod headless {
@@ -785,7 +814,6 @@ mod tests {
             assert!(rt.state.composer.text.contains("You wrote:\n\n> Cap retries at five."), "{:?}", rt.state.composer.text);
         }
 
-        /// Sends the composer and has the chief refuse the prompt `turn.submit` was given.
         fn refuse(rt: &mut rune::Runtime<State>) {
             rt.update(|s: &mut State, tx: &mut rune::Tx| s.send_chief(tx));
             tick(rt);

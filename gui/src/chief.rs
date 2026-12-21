@@ -264,8 +264,8 @@ impl State {
 
     /// The line a quote from `target`'s sheet is headed with, `About @handle (kind):`: its `c`
     /// handle and kind, a finished or closed lead's quote being from its report and a question's
-    /// naming its ID (and whether it's closed, since the chief can't answer it then). The chief's own
-    /// permission, shown as `Chief`, is headed `@chief`.
+    /// naming its ID (and whether it's closed, since the chief can't answer it then). None when the
+    /// item has no `@handle` to name, such as a permission whose lead has gone.
     pub fn quote_heading(&self, target: &Target) -> Option<String> {
         let attach = self.attachment_for(target)?;
         let kind = match target {
@@ -277,8 +277,7 @@ impl State {
             Target::Handled(id) => format!("chief handled q{id}"),
             _ => attach.kind,
         };
-        let handle = if attach.handle.starts_with('@') { attach.handle } else { format!("@{}", model::CHIEF_HANDLE) };
-        Some(chat::sheet_heading(&handle, &kind))
+        attach.handle.starts_with('@').then(|| chat::sheet_heading(&attach.handle, &kind))
     }
 
     fn attachment_for(&self, target: &Target) -> Option<Attach> {
@@ -291,7 +290,10 @@ impl State {
             Target::Question(id) => ("question".to_string(), crate::model::question_title(&self.model.question(*id)?.body).0),
             Target::Permission(id) => {
                 let p = self.model.permission(id)?;
-                ("permission".to_string(), if p.input.is_empty() { first_line(&p.description) } else { first_line(&p.input) })
+                let chiefs = self.model.chief().is_some_and(|chief| p.session_id == chief || p.root_session_id == chief);
+                let handle = if chiefs && !handle.starts_with('@') { format!("@{}", model::CHIEF_HANDLE) } else { handle };
+                let snippet = if p.input.is_empty() { first_line(&p.description) } else { first_line(&p.input) };
+                return Some(Attach { handle, kind: "permission".into(), snippet });
             }
             Target::Lead(id) => {
                 let lead = self.model.lead(id)?;

@@ -66,12 +66,10 @@ impl Line {
 /// line; or a sheet quote's heading, `About @handle (kind):`, then a blank line and the quote.
 pub const ABOUT: &str = "About ";
 
-/// The line a quote from a sheet is headed with: `About @handle (kind):`.
 pub fn sheet_heading(handle: &str, kind: &str) -> String {
     format!("{ABOUT}{handle} ({kind}):")
 }
 
-/// Whether `line` is a sheet quote's heading, as `sheet_heading` writes it.
 pub fn is_sheet_heading(line: &str) -> bool {
     line.strip_prefix(ABOUT).is_some_and(|rest| rest.starts_with('@') && rest.ends_with("):"))
 }
@@ -825,10 +823,19 @@ mod tests {
             files: Vec::new(),
             compacted: None,
         };
-        chat.set_lines(vec![listed], vec!["m1".into()]);
+        chat.set_lines(vec![listed.clone()], vec!["m1".into()]);
         assert_eq!(chat.lines.len(), 1);
         assert!(!chat.lines[0].pending);
         assert!(chat.holds("m1"));
+
+        chat.push_pending("why?", Some("@tally-lint (report):".into()), Vec::new(), 3);
+        chat.push_pending("why?", Some("@ferry-sync (report):".into()), Vec::new(), 4);
+        let quoted =
+            Line { id: "m2".into(), parts: vec![(0, "why?".into())], quote: Some("@ferry-sync (report):".into()), ..listed.clone() };
+        chat.set_lines(vec![listed.clone(), quoted], vec!["m1".into(), "m2".into()]);
+        let pending: Vec<_> = chat.lines.iter().filter(|l| l.pending).map(|l| l.quote.clone()).collect();
+        assert_eq!(pending, vec![Some("@tally-lint (report):".to_string())], "a listed prompt drops only the pending copy with its quote");
+        chat.set_lines(vec![listed], vec!["m1".into()]);
 
         let step = |n: usize| Line {
             id: format!("s{n}"),
