@@ -133,6 +133,7 @@ pub fn insert(edit: &mut TextEdit, quote: &str) {
     } else {
         line_start
     };
+    let at = quote_start(&edit.text, at);
     let at = heading_above(&edit.text, at).unwrap_or(at);
     let before = &edit.text[..at];
     let lead = if before.is_empty() || before.ends_with("\n\n") {
@@ -157,6 +158,28 @@ pub fn insert(edit: &mut TextEdit, quote: &str) {
         edit.insert(&inserted);
         edit.set_caret(caret);
     });
+}
+
+/// Where the `>` block that `at` falls inside starts, so a quote never splits another; `at`
+/// itself when it falls between blocks.
+fn quote_start(text: &str, at: usize) -> usize {
+    let quoted = |line: &str| line.trim_start().starts_with('>');
+    let rest = &text[at..];
+    let next = rest.strip_prefix('\n').unwrap_or(rest).lines().next().unwrap_or("");
+    let mut start = text[..at].trim_end_matches('\n').len();
+    if start + 1 < at || !quoted(next) {
+        return at;
+    }
+    loop {
+        let line_start = text[..start].rfind('\n').map_or(0, |at| at + 1);
+        if !quoted(&text[line_start..start]) {
+            return if line_start == 0 && start == 0 { at } else { start + 1 };
+        }
+        if line_start == 0 {
+            return 0;
+        }
+        start = line_start - 1;
+    }
 }
 
 /// Where the heading line (`About @handle (kind):` or `You wrote:`) starts when it's the last
@@ -310,6 +333,18 @@ mod tests {
     }
 
     #[test]
+    fn a_quote_never_splits_another() {
+        let text = "About @alpha (report):\n\n> first\n> second\n\nmine";
+        let mut e = edit(text, text.find("> second").unwrap() + 3);
+        insert(&mut e, "About @beta (report):\n\n> b");
+        assert_eq!(e.text, "About @beta (report):\n\n> b\n\nAbout @alpha (report):\n\n> first\n> second\n\nmine");
+        let text = "> one\n>\n> two";
+        let mut e = edit(text, "> one".len());
+        insert(&mut e, "> q");
+        assert_eq!(e.text, "> q\n\n> one\n>\n> two");
+    }
+
+    #[test]
     fn a_caret_inside_a_fence_puts_the_quote_before_the_fence() {
         let text = "intro\n\n```rust\nlet a = 1;\n```\n";
         let mut e = edit(text, text.find("a =").unwrap());
@@ -376,6 +411,8 @@ mod tests {
         };
         s.model.apply_event("chief", ask);
         assert_eq!(heading(&s, Target::Question(61)).as_deref(), Some("About @chief (ask q61):"));
+        s.handled.iter_mut().for_each(|q| q.handle.clear());
+        assert_eq!(heading(&s, Target::Handled(33)), None, "a bare @ names nobody");
     }
 
     mod headless {

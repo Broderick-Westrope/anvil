@@ -277,7 +277,7 @@ impl State {
             Target::Handled(id) => format!("chief handled q{id}"),
             _ => attach.kind,
         };
-        attach.handle.starts_with('@').then(|| chat::sheet_heading(&attach.handle, &kind))
+        (attach.handle.starts_with('@') && attach.handle.len() > 1).then(|| chat::sheet_heading(&attach.handle, &kind))
     }
 
     fn attachment_for(&self, target: &Target) -> Option<Attach> {
