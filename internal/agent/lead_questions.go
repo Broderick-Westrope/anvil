@@ -31,7 +31,7 @@ const (
 )
 
 const (
-	askChiefDescription        = "Ask the chief of staff a question: a decision or information you can't find yourself. Make it self-contained: the context, the options and your recommendation. It returns the question's ID at once; the answer arrives as a message at a later step, so keep working on anything that doesn't depend on it."
+	askChiefDescription        = "Ask the chief of staff a question: a decision or information you can't find yourself. Its first line is the question in under about 10 words, since the user's queue shows only that line. Make the rest self-contained: the context, the options and your recommendation. It returns the question's ID at once; the answer arrives as a message at a later step, so keep working on anything that doesn't depend on it."
 	questionAnswerDescription  = "Send the answer to a lead's question (id as in its notice, such as q3). A running lead reads it at its next step; a stopped one is resumed in the background with it. Use `task` with resume for messages that aren't answers. On one of your own asks, it records the answer the user gave in chat and sends nothing."
 	questionProposeDescription = "Store your proposed answer to a lead's question while the user decides. The proposal shows in his queue beside the question, so don't restate either; send what he approves or corrects with question_answer."
 	questionDismissDescription = "Dismiss a lead's question that needs no answer, telling the lead why, or drop one of your own asks that is moot."
