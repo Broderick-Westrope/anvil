@@ -15,7 +15,7 @@ use crate::model::Target;
 use crate::paths::{FILE, Opening, existing, file_name, how_to_open, path_of};
 
 pub const LEAD: &str = "lead:";
-pub const COPY: &str = "copy:";
+pub const COPY_ONLY: &str = "copy:";
 
 /// What links resolve against: known handles, and the home folder `~/` paths expand to.
 /// `version` changes when either does or when `State::files_epoch` moves, so caches keyed on it
@@ -100,7 +100,7 @@ pub fn ids(run: &str, taken: &[std::ops::Range<usize>]) -> Vec<TextLink> {
                 let word = part[start..end].trim_end_matches('-');
                 let range = token + start..token + start + word.len();
                 if is_ticket(word) && !taken.iter().any(|t| t.start < range.end && range.start < t.end) {
-                    out.push(TextLink::new(range, format!("{COPY}{word}")));
+                    out.push(TextLink::new(range, format!("{COPY_ONLY}{word}")));
                 }
             }
         }
@@ -111,7 +111,7 @@ pub fn ids(run: &str, taken: &[std::ops::Range<usize>]) -> Vec<TextLink> {
 
 pub fn code_id(code: &str) -> Option<String> {
     let code = code.trim();
-    is_ticket(code).then(|| format!("{COPY}{code}"))
+    is_ticket(code).then(|| format!("{COPY_ONLY}{code}"))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -127,7 +127,7 @@ pub fn follow(url: &str, home: &Path) -> Destination {
     if let Some(id) = url.strip_prefix(LEAD) {
         return Destination::Lead(id.to_string());
     }
-    if let Some(id) = url.strip_prefix(COPY) {
+    if let Some(id) = url.strip_prefix(COPY_ONLY) {
         return Destination::Copy(id.to_string());
     }
     let lower = url.to_ascii_lowercase();
@@ -256,14 +256,14 @@ mod tests {
             "Fixed EN-14654 in 4be1c0d (and ENG-99), not UTF-8, SHA-256, AES-256, Q4-2026, FY-27, ISO-8601, 2026-12-21, X-11 or en-12.";
         let want = |word: &str| {
             let at = run.find(word).unwrap();
-            TextLink::new(at..at + word.len(), format!("{COPY}{word}"))
+            TextLink::new(at..at + word.len(), format!("{COPY_ONLY}{word}"))
         };
         assert_eq!(ids(run, &[]), [want("EN-14654"), want("ENG-99")]);
         assert_eq!(ids("EN-14654.", &[]), [TextLink::new(0..8, "copy:EN-14654")]);
         let quoted = "\u{201c}EN-14654\u{201d} and fix\u{2014}EN-15";
         let words: Vec<_> = ["EN-14654", "EN-15"].iter().map(|w| (quoted.find(w).unwrap(), w.len())).collect();
         let links: Vec<_> =
-            words.iter().map(|&(at, len)| TextLink::new(at..at + len, format!("{COPY}{}", &quoted[at..at + len]))).collect();
+            words.iter().map(|&(at, len)| TextLink::new(at..at + len, format!("{COPY_ONLY}{}", &quoted[at..at + len]))).collect();
         assert_eq!(ids(quoted, &[]), links, "offsets are bytes, past multibyte punctuation");
         assert!(ids("https://linear.app/t/issue/EN-14654 and /tmp/EN-14654.md", &[]).is_empty(), "URLs and paths keep their own links");
         assert!(ids("see Plan EN-1234 notes.md", std::slice::from_ref(&(4..25))).is_empty(), "a link already there wins");

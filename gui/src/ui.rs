@@ -215,7 +215,7 @@ fn review_help(s: &State, target: &Target) -> Option<String> {
 pub(crate) fn row_copies(s: &State, item: &Item) -> Vec<Copy> {
     let mut copies = Vec::new();
     if !item.handle.is_empty() {
-        copies.push(Copy::new("handle", copy::handle(&item.handle)));
+        copies.push(Copy::new("handle", copy::at_handle(&item.handle)));
     }
     match &item.target {
         Target::Question(id) | Target::Handled(id) => copies.push(Copy::new("question ID", format!("q{id}"))),

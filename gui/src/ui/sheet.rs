@@ -197,7 +197,7 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
                 "Open this lead".to_string()
             } else if let Some(path) = paths::path_of(url) {
                 format!("Open {path}")
-            } else if let Some(id) = url.strip_prefix(links::COPY) {
+            } else if let Some(id) = url.strip_prefix(links::COPY_ONLY) {
                 format!("Right-click to copy {id}")
             } else {
                 url.to_string()
@@ -211,7 +211,7 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
         .on_link_secondary(move |s: &mut State, url: &str, at, tx: &mut Tx| {
             let mut copies: Vec<_> = tx.text_selection().map(|sel| copy::Copy::new("selection", sel.text())).into_iter().collect();
             copies.push(copy::of_link(url, &s.linking()));
-            let open = (!url.starts_with(links::COPY)).then(|| url.to_string());
+            let open = (!url.starts_with(links::COPY_ONLY)).then(|| url.to_string());
             copy::menu(copies, open, at, tx);
         })
         .code_frame_key(format!("{look:?}"))
@@ -227,9 +227,9 @@ struct CopyLook {
     fill: rune::Color,
 }
 
-fn copy_frame(card: El, key: String, source: &str, open: bool, look: CopyLook) -> El {
+fn copy_frame(card: El, key: String, source: &str, streaming: bool, look: CopyLook) -> El {
     let frame = col().key(format!("{key}/frame")).w_full().hover_group().child(card);
-    if open {
+    if streaming {
         return frame;
     }
     let source = source.trim_end_matches('\n').to_string();

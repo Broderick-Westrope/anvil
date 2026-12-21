@@ -1,8 +1,7 @@
-
 use rune::{El, PointerPress, PopupItem, PopupMenu, Tx};
 
 use crate::app::State;
-use crate::links::{COPY, LEAD, Linking};
+use crate::links::{COPY_ONLY, LEAD, Linking};
 use crate::paths::path_of;
 
 const SHOWN: usize = 60;
@@ -20,7 +19,7 @@ impl Copy {
 }
 
 pub fn of_link(url: &str, linking: &Linking) -> Copy {
-    if let Some(id) = url.strip_prefix(COPY) {
+    if let Some(id) = url.strip_prefix(COPY_ONLY) {
         return Copy::new("ticket key", id);
     }
     if let Some(id) = url.strip_prefix(LEAD) {
@@ -33,7 +32,7 @@ pub fn of_link(url: &str, linking: &Linking) -> Copy {
     }
 }
 
-pub fn handle(handle: &str) -> String {
+pub fn at_handle(handle: &str) -> String {
     format!("@{}", handle.trim_start_matches('@'))
 }
 
