@@ -41,12 +41,7 @@ func HasInfoFooter(msg *message.Message) bool {
 }
 
 func (c *CompactionItem) compaction() (message.CompactionContent, bool) {
-	for _, part := range c.message.Parts {
-		if content, ok := part.(message.CompactionContent); ok {
-			return content, true
-		}
-	}
-	return message.CompactionContent{}, false
+	return c.message.LandedCompaction()
 }
 
 // HandleMouseClick implements MouseClickable: a click on a finished

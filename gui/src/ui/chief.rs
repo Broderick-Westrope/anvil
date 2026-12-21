@@ -154,11 +154,7 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
                 memo(format!("chief-line-{}", line.id), version, || message(s, line, pad, p))
             }
             Entry::Compaction(line) => {
-                let size = line
-                    .compacted
-                    .as_ref()
-                    .map(|c| (c.summary.len(), c.tokens_before, c.tokens_after))
-                    .ok_or((line.finish.clone(), line.text().len()));
+                let size = line.compacted.as_ref().map(|c| (c.summary.len(), c.tokens_before, c.tokens_after));
                 let version = (s.compactions_open.contains(&line.id), size, links, wide, crate::chief::midnight(s.wall()));
                 memo(format!("chief-compaction-{}", line.id), version, || compaction(s, line, pad, p))
             }
