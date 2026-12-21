@@ -153,13 +153,11 @@ fn spec_glyph(state: SpecState, size: f32, p: &Palette) -> El {
     };
     let mark = icon(glyph, size).color(ink);
     if state == SpecState::Running {
-        mark.cycle(Cycle { period: 1.4, phase: 0.0, stops: PULSE, still: 1.0, fps: Cycle::DISPLAY_RATE })
+        mark.cycle(Cycle { period: 1.4, phase: 0.0, stops: theme::PULSE, still: 1.0, fps: Cycle::DISPLAY_RATE })
     } else {
         mark
     }
 }
-
-const PULSE: &[(f32, f32)] = &[(0.0, 1.0), (0.5, 0.3), (1.0, 1.0)];
 
 fn outcome_text(summary: Summary, size: f32, p: &Palette) -> El {
     let mut line = summary.prefix.to_string();
