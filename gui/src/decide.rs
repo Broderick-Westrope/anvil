@@ -29,6 +29,9 @@ impl State {
             self.new_look();
         }
         self.dock = target.as_ref().and_then(|t| self.parked.remove(t)).unwrap_or_default();
+        if let Some(Target::Closed(id)) = &target {
+            self.settle(id);
+        }
     }
 
     /// Opens `target`'s sheet from a click or a jump: the chief slides out so the sheet shows.
