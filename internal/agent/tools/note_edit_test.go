@@ -276,11 +276,24 @@ func TestNoteEditRefuses(t *testing.T) {
 			},
 			want: "more than once",
 		},
-		"no new text": {
+		"an append with no text": {
 			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
 				return []string{r.root}, NoteEditParams{FilePath: r.note, Message: "m"}
 			},
 			want: "new_string",
+		},
+		"a message over the cap": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				return []string{r.root}, NoteEditParams{FilePath: r.note, NewString: "x", Message: strings.Repeat("m", noteEditMaxMessageChars+1)}
+			},
+			want: "message is capped",
+		},
+		"a detached HEAD": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				gitIn(t, r.repo, "checkout", "-q", "--detach")
+				return []string{r.root}, NoteEditParams{FilePath: r.note, NewString: "x", Message: "m"}
+			},
+			want: "detached HEAD",
 		},
 		"a message over one line": {
 			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
@@ -335,7 +348,7 @@ func TestNoteEditTakesTextAtTheCap(t *testing.T) {
 	updated := strings.Repeat("y", noteEditMaxChars)
 
 	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{
-		FilePath: r.note, OldString: old, NewString: updated, Message: "Replace",
+		FilePath: r.note, OldString: old, NewString: updated, Message: strings.Repeat("m", noteEditMaxMessageChars),
 	})
 
 	require.False(t, resp.IsError, resp.Content)
@@ -473,5 +486,20 @@ func TestNoteEditKeepsACommitThatLandedBeforeTheTurnWasCancelled(t *testing.T) {
 
 	require.False(t, resp.IsError, resp.Content)
 	require.Equal(t, "Add a line", gitIn(t, r.repo, "log", "-1", "--format=%s"))
+	require.Empty(t, gitIn(t, r.repo, "status", "--porcelain"))
+}
+
+func TestNoteEditDeletesAStaleLine(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+
+	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{
+		FilePath: r.note, OldString: "- first\n", Message: "Drop a stale line",
+	})
+
+	require.False(t, resp.IsError, resp.Content)
+	content, err := os.ReadFile(r.note)
+	require.NoError(t, err)
+	require.Equal(t, "# Notes\n\n", string(content))
 	require.Empty(t, gitIn(t, r.repo, "status", "--porcelain"))
 }

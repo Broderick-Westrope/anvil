@@ -34,13 +34,17 @@ const noteEditGitWaitDelay = 2 * time.Second
 // tool stays a way to record a line and anything larger goes to a lead.
 const noteEditMaxChars = 500
 
+// noteEditMaxMessageChars caps the commit message, so a record can't move
+// into it past noteEditMaxChars.
+const noteEditMaxMessageChars = 120
+
 //go:embed note_edit.md
 var noteEditDescription string
 
 type NoteEditParams struct {
 	FilePath  string `json:"file_path" description:"Absolute path to an existing, committed Markdown file under options.notes_roots"`
 	OldString string `json:"old_string,omitempty" description:"Exact text to replace, found once in the file; leave empty to append new_string as a new line at the end"`
-	NewString string `json:"new_string" description:"The replacement text, or the line to append"`
+	NewString string `json:"new_string" description:"The replacement text (empty deletes old_string), or the line to append"`
 	Message   string `json:"message" description:"One-line commit message"`
 }
 
@@ -140,8 +144,11 @@ func (n noteEditor) plan(ctx context.Context, params NoteEditParams) (noteEdit, 
 	if msg := strings.TrimSpace(params.Message); msg == "" || strings.ContainsAny(msg, "\r\n") {
 		return noteEdit{}, refuse("message must be one line")
 	}
-	if params.NewString == "" {
-		return noteEdit{}, refuse("new_string is required")
+	if utf8.RuneCountInString(params.Message) > noteEditMaxMessageChars {
+		return noteEdit{}, refuse("message is capped at %d characters", noteEditMaxMessageChars)
+	}
+	if params.OldString == "" && params.NewString == "" {
+		return noteEdit{}, refuse("new_string is required to append")
 	}
 	if utf8.RuneCountInString(params.OldString) > noteEditMaxChars || utf8.RuneCountInString(params.NewString) > noteEditMaxChars {
 		return noteEdit{}, refuse("old_string and new_string are capped at %d characters each; hand larger changes to a lead", noteEditMaxChars)
@@ -172,6 +179,9 @@ func (n noteEditor) plan(ctx context.Context, params NoteEditParams) (noteEdit, 
 	repo, err := n.git(ctx, filepath.Dir(path), "rev-parse", "--show-toplevel")
 	if err != nil {
 		return noteEdit{}, refuse("%s isn't in a git repo", path)
+	}
+	if _, err := n.git(ctx, repo, "symbolic-ref", "--quiet", "HEAD"); err != nil {
+		return noteEdit{}, refuse("%s's repo has a detached HEAD (a rebase or a checkout under way), so a commit would land off its branch; hand it to a lead", path)
 	}
 	if _, err := n.git(ctx, repo, "ls-files", "--error-unmatch", "--", path); err != nil {
 		return noteEdit{}, refuse("%s isn't tracked in its repo, so there's no commit to record on; hand it to a lead", path)
