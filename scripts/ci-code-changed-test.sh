@@ -67,6 +67,7 @@ check true "gui: its workflow" "$mod\t.github/workflows/gui.yml\n" gui
 check true "gui: the classifier" "$mod\tscripts/ci-code-changed.sh\n" gui
 check true "gui: the open rule it mirrors" "$mod\tinternal/ui/model/file_open.go\n" gui
 check true "gui: the report text it reads" "$mod\tinternal/jobevents/format.go\n" gui
+check true "gui: the start receipt it reads" "$mod\tinternal/agent/subagent_background.go\n" gui
 check true "gui: the receipts it reads" "$mod\tinternal/agent/subagent_call.go\n" gui
 check true "gui: renamed out of gui" ":100644 100644 aaaaaaa bbbbbbb R100\tgui/a.rs\tdocs/a.rs\n" gui
 check false "gui: go only" "$mod\tinternal/x.go\n$mod\tgo.mod\n" gui
