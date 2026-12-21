@@ -334,9 +334,8 @@ func hasQuickShell(built []fantasy.AgentTool) bool {
 	return !background
 }
 
-func TestTheChiefHasEveryToolASessionHas(t *testing.T) {
+func TestTheChiefsBashIsTheQuickShell(t *testing.T) {
 	t.Parallel()
-	shared := []string{tools.EditToolName, tools.MultiEditToolName, tools.WriteToolName, tools.DownloadToolName, tools.RenameToolName, tools.BashToolName, tools.ViewToolName, tools.GrepToolName, tools.TodosToolName, tools.JobOutputToolName, tools.JobKillToolName, tools.JobListToolName, TaskToolName}
 	tests := map[string]struct {
 		chief     bool
 		agent     string
@@ -362,13 +361,6 @@ func TestTheChiefHasEveryToolASessionHas(t *testing.T) {
 			built, _, err := c.buildToolsWithState(t.Context(), config.Agent{ID: tt.agent}, tt.depth, nil, nil, nil, nil, nil)
 			require.NoError(t, err)
 
-			var names []string
-			for _, tool := range built {
-				names = append(names, tool.Info().Name)
-			}
-			for _, name := range shared {
-				require.Contains(t, names, name)
-			}
 			require.Equal(t, tt.wantChief, hasQuickShell(built), "the chief's bash is the quick shell")
 		})
 	}

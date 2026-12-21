@@ -189,7 +189,7 @@ func TestTheCatalogueResolvesOnlyTheToolsAllowedMCPNames(t *testing.T) {
 }
 
 func TestTheChiefGetsEveryToolAndInstructionAnOrchestratorGets(t *testing.T) {
-	const server = "test-chief-terminal"
+	const server = "terminal"
 	renamed := toolsmcp.OAuthRenameEnabled()
 	toolsmcp.SetOAuthRename(false)
 	t.Cleanup(func() { toolsmcp.SetOAuthRename(renamed) })
