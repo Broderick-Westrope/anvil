@@ -451,6 +451,7 @@ impl Transcript {
             if self.lead_call.as_ref().is_some_and(|held| held.updated_at > call.updated_at) {
                 return;
             }
+            out.visible |= self.lead_call.as_ref().map(|held| &held.state) != Some(&call.state);
             self.lead_call = Some(call.clone());
             out.lead_call = Some(call);
             return;
@@ -480,7 +481,10 @@ impl Transcript {
         }
         let mut receipts: BTreeMap<String, usize> = BTreeMap::new();
         let held = self.all_calls().map(|call| (call, true));
-        for (call, in_window) in self.old_tasks.iter().map(|call| (call, false)).chain(held) {
+        let calls: Vec<(&SlimCall, bool)> = self.old_tasks.iter().map(|call| (call, false)).chain(held).collect();
+        let last_result = calls.iter().rposition(|(call, _)| self.results.contains_key(&call.id));
+        let lead_running = self.lead_call.as_ref().is_some_and(|call| call.state == "running");
+        for (index, (call, in_window)) in calls.into_iter().enumerate() {
             let result = self.results.get(&call.id);
             let role = call.task.as_ref().map(|kind| {
                 let kind = if kind.is_empty() {
@@ -494,7 +498,9 @@ impl Transcript {
                 kind
             });
             if let Some(kind) = role.as_ref().filter(|_| !result.is_some_and(|r| r.queued || r.refused)) {
-                let running = self.calls.get(&call.id).is_some_and(|c| c.state == "running");
+                let tracked = self.calls.get(&call.id);
+                let running = tracked.is_some_and(|c| c.state == "running");
+                let in_flight = tracked.is_none() && lead_running && last_result.is_none_or(|last| index > last);
                 let report = result.filter(|r| r.receipt).and_then(|r| r.subagent_id.as_ref()).and_then(|id| {
                     let nth = receipts.entry(id.clone()).or_default();
                     let found = reports.get(id.as_str()).and_then(|list| list.get(*nth)).copied();
@@ -510,7 +516,7 @@ impl Transcript {
                     },
                     (Some(r), _) if r.error => SpecState::Failed,
                     (Some(_), _) => SpecState::Done,
-                    (None, _) if running || !call.finished => SpecState::Running,
+                    (None, _) if running || in_flight || !call.finished => SpecState::Running,
                     (None, _) => SpecState::Idle,
                 };
                 let outcome = match report {
@@ -802,6 +808,42 @@ mod tests {
         t.apply(news("lead-gate", event("message.created", refused), &mut snapshots).unwrap());
         assert_eq!(t.specialists.iter().map(|s| s.calls.len()).collect::<Vec<_>>(), before);
         assert_eq!(t.steps.iter().map(Step::count).sum::<usize>(), steps + 1, "but stays in the trace");
+    }
+
+    #[test]
+    fn a_foreground_call_with_no_result_runs_while_the_lead_does() {
+        let mut t = Transcript::new("l", "c");
+        let call = |id: &str, name: &str, task: Option<&str>| SlimCall {
+            id: id.into(),
+            name: name.into(),
+            label: Label::default(),
+            at: 1,
+            finished: true,
+            task: task.map(Into::into),
+            resume: String::new(),
+            description: String::new(),
+        };
+        let lead = |state: &str, at: i64| {
+            SessionNews::Call(SubagentCall { session_id: "l".into(), state: state.into(), updated_at: at, ..SubagentCall::default() })
+        };
+        t.apply(SessionNews::Message(SlimMessage {
+            id: "m1".into(),
+            calls: vec![call("b1", "bash", None), call("t1", "task", Some("explorer"))],
+            results: vec![SlimResult { id: "b1".into(), ..SlimResult::default() }],
+            reports: vec![],
+            at: 0,
+        }));
+        assert_eq!(t.specialists[0].state(), SpecState::Idle, "not while the lead isn't running");
+        assert!(t.apply(lead("running", 1)).visible);
+        assert_eq!(t.specialists[0].state(), SpecState::Running);
+        t.apply(SessionNews::Message(SlimMessage {
+            id: "m2".into(),
+            calls: vec![call("b2", "bash", None)],
+            results: vec![SlimResult { id: "b2".into(), ..SlimResult::default() }],
+            reports: vec![],
+            at: 0,
+        }));
+        assert_eq!(t.specialists[0].state(), SpecState::Idle, "a later call's result means it stopped");
     }
 
     #[test]
