@@ -244,19 +244,14 @@ func (n noteEditor) commit(ctx context.Context, e noteEdit, message string) (str
 }
 
 // git runs git in dir under n's timeout. A timed-out git gets SIGTERM, so it
-// removes its lock files, and is killed only if it hasn't exited after
-// noteEditGitWaitDelay.
+// removes its lock files, and exec kills it if it hasn't exited after
+// noteEditGitWaitDelay (at once on Windows, which has no SIGTERM).
 func (n noteEditor) git(ctx context.Context, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, n.timeout)
 	defer cancel()
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Cancel = func() error {
-		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-			return cmd.Process.Kill()
-		}
-		return nil
-	}
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = noteEditGitWaitDelay
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
