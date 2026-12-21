@@ -81,6 +81,7 @@ pub struct ScopeSnapshot {
     pub pending_permission: Option<Permission>,
     pub pending_permissions: Vec<Permission>,
     pub leads: Vec<Lead>,
+    pub asks: Vec<Question>,
     pub background_tasks: Vec<BackgroundTask>,
     pub subagent_calls: Vec<SubagentCall>,
     /// A `session:<id>` scope's session, busy state and prompt queue.
@@ -235,6 +236,12 @@ pub struct Question {
     pub lead_title: String,
     pub updated_at: i64,
     pub chief: Option<ChiefVerdict>,
+}
+
+impl Question {
+    pub fn is_ask(&self) -> bool {
+        !self.chief_id.is_empty() && self.lead_id == self.chief_id
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

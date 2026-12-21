@@ -88,7 +88,7 @@ Each method has one fate:
 | `AgentSubagentQueuedMessages` | entity | `subagent_call.pending_steers` | read |
 | `AgentRemoveSubagentSteer` | call | `subagent.steer_remove {child_session_id, id}` | human |
 | `AgentTakeBackSubagentSteer` | call | `subagent.steer_take_back {child_session_id, id}` → `{text}` | human |
-| `AnswerLeadQuestion` | call | `question.answer {id, text}` → `{answer_sent_at}`. Lead's chief endpoint only, else `wrong_endpoint` | human |
+| `AnswerLeadQuestion` | call | `question.answer {id, text}` → `{answer_sent_at}`. Lead's chief endpoint only, else `wrong_endpoint`. Since 21 Dec, on a chief ask (a question whose `lead_id` is its `chief_id`) it submits a chief turn `About @chief (answer to ask q<id>): <first line>` then the text, and returns `{turn_id}` instead (`answer_sent_at` is omitted); the ask closes when that turn starts, and an answer to an ask already resolved is still submitted. Empty text on an ask is `bad_request` | human |
 | `ChiefLeads` | call + entity | `lead.list {chief_session_id?, include_closed?, closed_since?}`; `lead` entities. Open leads are always listed; `include_closed` adds every closed lead, and `closed_since` (Unix ms) only those closed at or after it (it implies `include_closed`) | read |
 | `MarkLeadViewed` | call | `lead.mark_viewed {session_id}`, open or closed lead; publishes the lead, closed ones included; also refreshes the lead's changes | human |
 | `AgentRegenerateTitle` | call | `session.regenerate_title {id}` | human |
@@ -215,7 +215,8 @@ Model selection goes through `model.set_preferred`, and MCP enable flags through
 | `queue.get`, `modes.get`, `permission.get` | Point reads of state the stream also carries **spike**; kept for `anvil api` | read |
 | `lead.message {session_id, text, interrupt?}` | A running lead gets a steer and the chief a "You messaged" notice. A stopped lead's text is queued to its chief as "About @handle: <text>" (v1 design §4). → `{delivered: steer \| chief, turn_id?}`. A lead running in another process counts as stopped. Refusals: `not_found`, `lead_closed`, `wrong_endpoint` | human |
 | `lead.close {session_id}` | As the `lead_close` tool. → `{call_id}`. Refusals: `not_found`, `lead_closed`, `lead_running`, `lead_open_questions`, `running_elsewhere`, `wrong_endpoint` | human |
-| `question.list {chief_session_id?, state?, chief_verdict?, since?, limit}` | The GUI's ledger of what the chief settled alone (`chief_verdict: answered \| dismissed`). Reads the shared DB | read |
+| `question.list {chief_session_id?, state?, chief_verdict?, since?, limit}` | The GUI's ledger of what the chief settled alone (`chief_verdict: answered \| dismissed`). Reads the shared DB. It includes chief asks, which never carry a `chief_verdict` | read |
+| `question.dismiss {id}` | Since 21 Dec: Brodie drops one of the chief's own asks; the chief hears of it at its next turn without being woken. → `{}`. Refusals: `not_found` (no such question, or a lead's question, which only the chief dismisses), `wrong_endpoint` | human |
 | `usage.summary {from, to, chief_session_id?}` | Cost from `step_usage` grouped by chief session and by lead, for the GUI's cost breakdown. Each lead row carries its `handle` and `label`, closed leads included. Times are Unix ms; the client picks its local day. Reads the shared DB, so call one endpoint. It prices rows at list cost (flat-rate and estimated rows count 0, OpenRouter's billed cost isn't stored), so it can differ from `lead.cost`, which is the session's billed cost: show one per view, not both side by side | read |
 | `review.submit {worktree, branch, comments[{path, line, end_line?, body}], owner_only}` | Revu's send-back. `path` is relative to the worktree root; lines are in the working-tree file. Routing is in v1 design §6: while `worktree` is on `branch` and that isn't the default branch, the owner is the lead with the greatest `state_since`, ties going to the later-listed, among leads whose session tree wrote a file in that exact worktree, matched by git toplevel (so a file in a linked worktree or submodule nested inside it doesn't count). A worktree or transcript that can't be read is an error, never `not_owner`, so a client never moves on to another chief. → `{delivered: steer \| chief, session_id}` or `not_owner` | revu |
 | `steers.ack {root_session_id, ids[]}` | Take the returned steers a client showed a person, by ID; others see them go | human |
@@ -302,7 +303,7 @@ Each type is listed once, with its class. Unknown types are skipped by clients.
 | `subagent_call.changed` | state | session (parent) | spike, now the full `subagent_call` entity |
 | `background_task.changed` | state | global | new, one entity per key |
 | `lead.changed` | state | global | new |
-| `lead_question.changed` | state | global | spike; carries the full `question` entity |
+| `lead_question.changed` | state | global | spike; carries the full `question` entity, chief asks included (`lead_id == chief_id`). Since 21 Dec the `global` snapshot also carries the chief's open asks as `asks`, since they nest in no lead |
 | `returned_steers.changed` | state | session (root) | new, one entity per root; the `steers.returned` nudge stays for the TUI |
 | `branch_summary.changed` | state | session | spike |
 | `job.changed` | state | project | new, one entity per key |

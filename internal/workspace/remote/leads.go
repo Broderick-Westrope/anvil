@@ -1,9 +1,12 @@
 package remote
 
 import (
+	"cmp"
 	"context"
+	"slices"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
@@ -18,6 +21,26 @@ func (w *Workspace) ChiefLeads(ctx context.Context, chiefSessionID string) ([]wo
 		out = append(out, apiconv.FromLead(l))
 	}
 	return out, nil
+}
+
+func (w *Workspace) ChiefAsks(ctx context.Context, chiefSessionID string) ([]session.LeadQuestion, error) {
+	var asks []session.LeadQuestion
+	for _, state := range []session.QuestionState{session.QuestionOpen, session.QuestionProposed} {
+		var qs []api.Question
+		params := map[string]any{"chief_session_id": chiefSessionID, "state": state, "limit": session.MaxQuestionListLimit}
+		if _, err := w.c.Call(ctx, "question.list", params, &qs); err != nil {
+			return nil, err
+		}
+		for _, q := range qs {
+			if ask := apiconv.FromQuestion(q); ask.IsChiefAsk() {
+				asks = append(asks, ask)
+			}
+		}
+	}
+	slices.SortFunc(asks, func(a, b session.LeadQuestion) int {
+		return cmp.Or(cmp.Compare(a.CreatedAt, b.CreatedAt), cmp.Compare(a.ID, b.ID))
+	})
+	return asks, nil
 }
 
 func (w *Workspace) MarkLeadViewed(ctx context.Context, sessionID string) error {

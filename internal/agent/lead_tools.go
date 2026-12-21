@@ -18,7 +18,7 @@ const (
 )
 
 const (
-	leadListDescription = "List your leads without interrupting them: each one's handle, title, the command it was started on, its state (working, error, done, waiting on its own background jobs, which wake it when they end, interrupted or idle) and how long it has been in it, and its open or proposed questions. Closed leads are left out unless include_closed is set."
+	leadListDescription = "List your leads without interrupting them: each one's handle, title, the command it was started on, its state (working, error, done, waiting on its own background jobs, which wake it when they end, interrupted or idle) and how long it has been in it, and its open or proposed questions, and your own open asks. Closed leads are left out unless include_closed is set."
 )
 
 type leadListParams struct {
@@ -42,11 +42,27 @@ func (c *coordinator) leadListTool() fantasy.AgentTool {
 			if err != nil {
 				return fantasy.ToolResponse{}, err
 			}
-			if len(leads) == 0 {
-				return fantasy.NewTextResponse("No open leads."), nil
+			asks, err := c.sessions.ListChiefAsks(ctx, chiefID)
+			if err != nil {
+				return fantasy.ToolResponse{}, err
 			}
 			now := time.Now().UnixMilli()
 			var b strings.Builder
+			if len(asks) > 0 {
+				b.WriteString("Your open asks:\n")
+				for _, q := range asks {
+					age := (time.Duration(max(now-q.CreatedAt, 0)) * time.Millisecond).Truncate(time.Minute)
+					fmt.Fprintf(&b, "  q%d %s for %s: %s\n", q.ID, q.State, age, firstLine(q.Body))
+					if q.Proposal != "" {
+						fmt.Fprintf(&b, "    you proposed: %s\n", firstLine(q.Proposal))
+					}
+				}
+				b.WriteString("\n")
+			}
+			if len(leads) == 0 {
+				b.WriteString("No open leads.")
+				return fantasy.NewTextResponse(b.String()), nil
+			}
 			for _, lead := range leads {
 				lead.WaitingOn = LeadWaitingOn(lead.SessionID)
 				state, since := lead.State(c.SubagentRunning(lead.SessionID), c.CallOwnedElsewhere)

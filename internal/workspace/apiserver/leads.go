@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
@@ -61,7 +62,13 @@ type (
 		Text string `json:"text"`
 	}
 	questionAnswerResult struct {
-		AnswerSentAt int64 `json:"answer_sent_at"`
+		AnswerSentAt int64 `json:"answer_sent_at,omitempty"`
+		// TurnID is the chief's turn that carries an answer to one of
+		// its own asks, which has no lead to send it to.
+		TurnID string `json:"turn_id,omitempty"`
+	}
+	questionDismissParams struct {
+		ID int64 `json:"id"`
 	}
 )
 
@@ -72,6 +79,7 @@ func (s *Server) leadMethods() map[string]method {
 		"lead.message":     {fn: handle(s.leadMessage), mutates: true},
 		"lead.close":       {fn: handle(s.leadClose), mutates: true},
 		"question.answer":  {fn: handle(s.questionAnswer), mutates: true},
+		"question.dismiss": {fn: handle(s.questionDismiss), mutates: true},
 		"question.list":    {fn: handle(s.questionList), agentAllowed: true},
 		"usage.summary":    {fn: handle(s.usageSummary), agentAllowed: true},
 	}
@@ -187,16 +195,58 @@ func (s *Server) questionAnswer(ctx context.Context, _ *callContext, p questionA
 	if q.ChiefSessionID != chief {
 		return questionAnswerResult{}, errWrongEndpoint
 	}
+	if q.IsChiefAsk() {
+		if strings.TrimSpace(p.Text) == "" {
+			return questionAnswerResult{}, &api.Error{Reason: api.ReasonBadRequest, Message: "an answer needs text"}
+		}
+		c, err := s.leadCaller()
+		if err != nil {
+			return questionAnswerResult{}, err
+		}
+		turnID, err := c.AnswerChiefAsk(ctx, p.ID, p.Text)
+		if err != nil {
+			return questionAnswerResult{}, endpointError(err)
+		}
+		s.recordQuestion(ctx, p.ID)
+		return questionAnswerResult{TurnID: turnID}, nil
+	}
 	sentAt, err := s.ws.AnswerLeadQuestion(ctx, p.ID, p.Text)
 	if err != nil {
 		return questionAnswerResult{}, endpointError(err)
 	}
-	// Recorded before returning, so the call's cursor covers it and the
-	// caller reads its own answer.
-	if q, err := s.app.Sessions.GetQuestion(ctx, p.ID); err == nil {
-		s.rec.record(api.EventLeadQuestionChanged, api.ClassState, api.ScopeGlobal, "question:"+formatInt(p.ID), apiconv.Question(q))
-	}
+	s.recordQuestion(ctx, p.ID)
 	return questionAnswerResult{AnswerSentAt: sentAt}, nil
+}
+
+// recordQuestion runs before the call returns, so the call's cursor covers
+// the change and the caller reads its own answer.
+func (s *Server) recordQuestion(ctx context.Context, id int64) {
+	if q, err := s.app.Sessions.GetQuestion(ctx, id); err == nil {
+		s.rec.record(api.EventLeadQuestionChanged, api.ClassState, api.ScopeGlobal, "question:"+formatInt(id), apiconv.Question(q))
+	}
+}
+
+func (s *Server) questionDismiss(ctx context.Context, _ *callContext, p questionDismissParams) (empty, error) {
+	chief, err := s.chief("")
+	if err != nil {
+		return empty{}, err
+	}
+	q, err := s.app.Sessions.GetQuestion(ctx, p.ID)
+	if err != nil {
+		return empty{}, err
+	}
+	if q.ChiefSessionID != chief {
+		return empty{}, errWrongEndpoint
+	}
+	c, err := s.leadCaller()
+	if err != nil {
+		return empty{}, err
+	}
+	if err := c.DismissChiefAsk(ctx, p.ID); err != nil {
+		return empty{}, endpointError(err)
+	}
+	s.recordQuestion(ctx, p.ID)
+	return empty{}, nil
 }
 
 type (

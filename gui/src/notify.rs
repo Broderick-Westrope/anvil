@@ -188,10 +188,18 @@ impl State {
         if self.present() {
             return;
         }
+        let mut posts = Vec::new();
         for item in fresh {
+            let title = match self.ask(&item.target) {
+                Some(_) => "The chief asks".to_string(),
+                None => format!("{} needs you", item.handle),
+            };
             let id = format!("{}@{}", crate::ui::target_key(&item.target), item.since);
-            self.alerts.delivered.insert(id.clone(), (item.target.clone(), item.since));
-            self.notifier.post(Posted { id, title: format!("{} needs you", item.handle), body: snippet(item) });
+            posts.push((id, (item.target.clone(), item.since), title, snippet(item)));
+        }
+        for (id, need, title, body) in posts {
+            self.alerts.delivered.insert(id.clone(), need);
+            self.notifier.post(Posted { id, title, body });
         }
     }
 

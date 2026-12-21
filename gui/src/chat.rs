@@ -364,6 +364,7 @@ pub struct Chat {
     pub lines: VecDeque<Line>,
     pub busy: bool,
     pub queued: Vec<Queued>,
+    pub listed: Vec<String>,
     /// The chief session's leaf, as the stream last said.
     pub leaf: Option<String>,
     /// A snapshot of the chief's scope has arrived, so a missing leaf means no history.
@@ -564,7 +565,17 @@ impl Chat {
             queued.seen |= queue.contains(&queued.text);
         }
         self.queued.retain(|queued| !queued.seen || queue.contains(&queued.text));
-        before != self.queued
+        let relisted = self.listed != queue;
+        self.listed = queue;
+        relisted || before != self.queued
+    }
+
+    pub fn waiting(&self) -> Vec<String> {
+        let shown = self.lines.iter().filter(|line| line.pending && line.you()).map(|line| match &line.quote {
+            Some(quote) => format!("{ABOUT}{quote}\n\n{}", line.text()),
+            None => line.text(),
+        });
+        shown.chain(self.queued.iter().map(|queued| queued.text.clone())).chain(self.listed.iter().cloned()).collect()
     }
 
     /// Lets go of a queued prompt no copy of the queue ever listed (the turn took it before the

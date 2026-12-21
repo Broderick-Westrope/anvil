@@ -27,13 +27,15 @@ const (
 	QuestionAnswerToolName  = "question_answer"
 	QuestionProposeToolName = "question_propose"
 	QuestionDismissToolName = "question_dismiss"
+	QuestionAskToolName     = "question_ask"
 )
 
 const (
 	askChiefDescription        = "Ask the chief of staff a question: a decision or information you can't find yourself. Make it self-contained: the context, the options and your recommendation. It returns the question's ID at once; the answer arrives as a message at a later step, so keep working on anything that doesn't depend on it."
-	questionAnswerDescription  = "Send the answer to a lead's question (id as in its notice, such as q3). A running lead reads it at its next step; a stopped one is resumed in the background with it. Use `task` with resume for messages that aren't answers."
-	questionProposeDescription = "Store your proposed answer to a lead's question while the user decides. Show him the question and the proposal, then send what he approves or corrects with question_answer."
-	questionDismissDescription = "Dismiss a lead's question that needs no answer, telling the lead why."
+	questionAnswerDescription  = "Send the answer to a lead's question (id as in its notice, such as q3). A running lead reads it at its next step; a stopped one is resumed in the background with it. Use `task` with resume for messages that aren't answers. On one of your own asks, it records the answer the user gave in chat and sends nothing."
+	questionProposeDescription = "Store your proposed answer to a lead's question while the user decides. The proposal shows in his queue beside the question, so don't restate either; send what he approves or corrects with question_answer."
+	questionDismissDescription = "Dismiss a lead's question that needs no answer, telling the lead why, or drop one of your own asks that is moot."
+	questionAskDescription     = "File something you need from the user, a decision or an action only he can take, as an ask in his queue. The first line of body is the question in under about 10 words, verb first, naming its subject; the detail follows. An ask is never edited: to change one, dismiss it with a reason and file a new one. Record an answer he gives in chat with question_answer."
 )
 
 type askChiefParams struct {
@@ -42,8 +44,8 @@ type askChiefParams struct {
 
 type questionAnswerParams struct {
 	ID     string `json:"id" description:"The question's ID such as q3"`
-	Text   string `json:"text" description:"The answer to send to the lead"`
-	Reason string `json:"reason,omitempty" description:"Why you could answer without the user, for his record of what you settled; the lead isn't told"`
+	Text   string `json:"text" description:"The answer to send to the lead, or for your own ask, what he answered in chat"`
+	Reason string `json:"reason,omitempty" description:"Why you could answer without the user, for his record of what you settled; the lead isn't told, and it's ignored for your own ask"`
 }
 
 type questionProposeParams struct {
@@ -52,9 +54,14 @@ type questionProposeParams struct {
 	Reason string `json:"reason,omitempty" description:"Why the user should decide rather than you, for his record; the lead isn't told"`
 }
 
+type questionAskParams struct {
+	Body     string `json:"body" description:"The question's first line, under about 10 words and verb first, then the detail"`
+	Proposal string `json:"proposal,omitempty" description:"Your recommended answer, its first line the answer itself; he can accept it in one click"`
+}
+
 type questionDismissParams struct {
 	ID     string `json:"id" description:"The question's ID such as q3"`
-	Reason string `json:"reason" description:"Why it needs no answer: the lead is told"`
+	Reason string `json:"reason" description:"Why it needs no answer: the lead is told, or for your own ask, his record keeps it"`
 }
 
 // questionNoticeID is the ID a question's notice is queued under.
@@ -172,7 +179,7 @@ func (c *coordinator) roleTools(agentName string, depth int) []fantasy.AgentTool
 	}
 	switch {
 	case c.isChief(agentName, depth):
-		return []fantasy.AgentTool{c.questionAnswerTool(), c.questionProposeTool(), c.questionDismissTool()}
+		return []fantasy.AgentTool{c.questionAskTool(), c.questionAnswerTool(), c.questionProposeTool(), c.questionDismissTool()}
 	case agentName == config.AgentLead:
 		return []fantasy.AgentTool{c.askChiefTool()}
 	}
@@ -197,6 +204,134 @@ func (c *coordinator) askChiefTool() fantasy.AgentTool {
 			return fantasy.NewTextResponse(fmt.Sprintf(
 				"Asked the chief: question q%d. Its answer arrives as a message at a later step; keep working on anything that doesn't depend on it.", q.ID)), nil
 		})
+}
+
+func (c *coordinator) questionAskTool() fantasy.AgentTool {
+	return fantasy.NewAgentTool(QuestionAskToolName, questionAskDescription,
+		func(ctx context.Context, params questionAskParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			if strings.TrimSpace(params.Body) == "" {
+				return fantasy.NewTextErrorResponse("body is required"), nil
+			}
+			chiefID := tools.GetSessionFromContext(ctx)
+			if chiefID != c.chiefID() {
+				return fantasy.NewTextErrorResponse("Only the chief can file an ask."), nil
+			}
+			q, err := c.sessions.CreateChiefAsk(ctx, chiefID, strings.TrimSpace(params.Body), strings.TrimSpace(params.Proposal), time.Now())
+			if err != nil {
+				return fantasy.ToolResponse{}, err
+			}
+			c.publishQuestion(q)
+			return fantasy.NewTextResponse(fmt.Sprintf(
+				"Filed ask q%d in his queue. Don't restate it; name it as q%d if you discuss it. His answer from the queue arrives as a message starting \"About @chief (answer to ask q%d)\", already closed; when he answers it in chat instead, resolve it with question_answer.", q.ID, q.ID, q.ID)), nil
+		})
+}
+
+func (c *coordinator) resolveOwnAsk(ctx context.Context, q session.LeadQuestion, dismiss bool, text string) (fantasy.ToolResponse, error) {
+	changed, err := c.resolveAsk(ctx, q, dismiss, text)
+	if err != nil {
+		return fantasy.ToolResponse{}, err
+	}
+	if !changed {
+		return fantasy.NewTextResponse(fmt.Sprintf("Ask q%d was already resolved.", q.ID)), nil
+	}
+	what := "answered"
+	if dismiss {
+		what = "dismissed"
+	}
+	return fantasy.NewTextResponse(fmt.Sprintf("Ask q%d is %s and has left his queue.", q.ID, what)), nil
+}
+
+func (c *coordinator) AnswerChiefAsk(ctx context.Context, id int64, text string) (string, error) {
+	q, err := c.chiefAsk(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	prompt := fmt.Sprintf("About @chief (answer to ask q%d): %s\n\n%s", q.ID, firstLine(q.Body), text)
+	ticket, err := c.SubmitInput(context.WithoutCancel(ctx), q.ChiefSessionID, prompt, QueuedInput{Text: prompt})
+	if err != nil {
+		return "", err
+	}
+	answer := askAnswer{ask: q, text: text}
+	if ticket.Queued {
+		c.askTurns.Store(ticket.TurnID, answer)
+		// The turn may have started, and its event gone by, before it was
+		// stored; whichever side takes the entry closes the ask.
+		if c.admission.turnQueued(q.ChiefSessionID, ticket.TurnID) {
+			return ticket.TurnID, nil
+		}
+		if _, ok := c.askTurns.LoadAndDelete(ticket.TurnID); !ok {
+			return ticket.TurnID, nil
+		}
+	}
+	c.closeAnswered(answer)
+	return ticket.TurnID, nil
+}
+
+type askAnswer struct {
+	ask  session.LeadQuestion
+	text string
+}
+
+func (c *coordinator) askTurnEvent(ev TurnEvent) {
+	if !ev.Started && !ev.Dropped {
+		return
+	}
+	v, ok := c.askTurns.LoadAndDelete(ev.TurnID)
+	if !ok || ev.Dropped && ev.Reason != DropCarried {
+		return
+	}
+	if ev.Dropped {
+		c.closeAnswered(v.(askAnswer))
+		return
+	}
+	go c.closeAnswered(v.(askAnswer))
+}
+
+func (c *coordinator) closeAnswered(answer askAnswer) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.lifetime), subagentCostTimeout)
+	defer cancel()
+	if _, err := c.resolveAsk(ctx, answer.ask, false, answer.text); err != nil {
+		slog.Warn("Failed to close an answered ask", "question", answer.ask.ID, "error", err)
+	}
+}
+
+func (c *coordinator) DismissChiefAsk(ctx context.Context, id int64) error {
+	q, err := c.chiefAsk(ctx, id)
+	if err != nil {
+		return err
+	}
+	changed, err := c.resolveAsk(ctx, q, true, "")
+	if err != nil || !changed || c.jobEvents == nil {
+		return err
+	}
+	c.jobEvents.AddChildResult(jobevents.ChildResult{
+		CallID: "ask-dismissed-" + uuid.NewString(), Kind: jobevents.ResultUpdate, SessionID: q.ChiefSessionID, Source: q.ChiefSessionID,
+		Text: fmt.Sprintf("- You dismissed ask q%d: %s", q.ID, firstLine(q.Body)),
+	})
+	return nil
+}
+
+func (c *coordinator) chiefAsk(ctx context.Context, id int64) (session.LeadQuestion, error) {
+	if !c.chiefMode() {
+		return session.LeadQuestion{}, session.ErrChiefReadOnly
+	}
+	q, err := c.sessions.GetQuestion(ctx, id)
+	if err != nil {
+		return q, err
+	}
+	if !q.IsChiefAsk() || q.ChiefSessionID != c.chiefID() {
+		return q, fmt.Errorf("q%d isn't this chief's ask: %w", id, session.ErrQuestionNotFound)
+	}
+	return q, nil
+}
+
+func (c *coordinator) resolveAsk(ctx context.Context, q session.LeadQuestion, dismiss bool, text string) (bool, error) {
+	changed, err := c.sessions.ResolveChiefAsk(ctx, q.ID, dismiss, text, time.Now())
+	if err != nil || !changed {
+		return false, err
+	}
+	c.publishQuestions(ctx, []int64{q.ID})
+	return true, nil
 }
 
 // queueQuestion queues q's notice for its chief. A recovered question
@@ -255,6 +390,9 @@ func (c *coordinator) questionAnswerTool() fantasy.AgentTool {
 			if err != nil {
 				return questionRefusal(q, err)
 			}
+			if q.IsChiefAsk() {
+				return c.resolveOwnAsk(ctx, q, false, params.Text)
+			}
 			resp, _, err := c.answerQuestion(ctx, q, false, params.Text, params.Reason, call.ID)
 			if err != nil {
 				return questionRefusal(q, err)
@@ -308,6 +446,9 @@ func (c *coordinator) AnswerLeadQuestion(ctx context.Context, id int64, text str
 	}
 	if q.ChiefSessionID != c.chiefID() {
 		return 0, fmt.Errorf("answer q%d: it was asked of another chief: %w", id, session.ErrQuestionNotFound)
+	}
+	if q.IsChiefAsk() {
+		return 0, fmt.Errorf("answer q%d: it's the chief's own ask, which has no lead: %w", id, session.ErrQuestionNotFound)
 	}
 	// The answer has no tool call of its own, so it gets IDs of its own
 	// for the resume's call row.
@@ -458,12 +599,15 @@ func (c *coordinator) questionProposeTool() fantasy.AgentTool {
 			if err != nil {
 				return questionRefusal(q, err)
 			}
+			if q.IsChiefAsk() {
+				return fantasy.NewTextErrorResponse(fmt.Sprintf("q%d is your own ask, and asks aren't edited: dismiss it with a reason and file a new one with question_ask.", q.ID)), nil
+			}
 			if err := c.sessions.ProposeAnswer(ctx, q.ID, params.Text, params.Reason); err != nil {
 				return questionRefusal(q, err)
 			}
 			c.publishQuestions(ctx, []int64{q.ID})
 			return fantasy.NewTextResponse(fmt.Sprintf(
-				"Stored the proposal for q%d. Show the user the question and the proposal, then send what he approves or corrects with question_answer.", q.ID)), nil
+				"Stored the proposal for q%d. It shows in his queue beside the question, so don't restate either; send what he approves or corrects with question_answer.", q.ID)), nil
 		})
 }
 
@@ -473,6 +617,9 @@ func (c *coordinator) questionDismissTool() fantasy.AgentTool {
 			q, err := c.chiefQuestion(ctx, params.ID, "reason", params.Reason)
 			if err != nil {
 				return questionRefusal(q, err)
+			}
+			if q.IsChiefAsk() {
+				return c.resolveOwnAsk(ctx, q, true, params.Reason)
 			}
 			// In flight as answers are: dismissed once the lead reads it,
 			// and returned when it never does.

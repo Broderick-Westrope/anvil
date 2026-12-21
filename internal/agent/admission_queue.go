@@ -126,6 +126,12 @@ func (a *admission) queuedItems(id string) []QueuedItem {
 	return a.itemsLocked(id)
 }
 
+func (a *admission) turnQueued(id, turnID string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.ContainsFunc(a.queues[id], func(job submission) bool { return job.turnID == turnID })
+}
+
 // queuedItemsBySession lists the user's queued prompts of every session
 // that has any, as a reload carries them.
 func (a *admission) queuedItemsBySession() map[string][]QueuedItem {

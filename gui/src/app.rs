@@ -114,6 +114,9 @@ pub struct State {
     /// The chief is slid in over a sheet. Never on home, where the conversation is the page.
     pub chief_open: bool,
     pub unread: crate::unread::Unread,
+    pub asks_seen: BTreeSet<i64>,
+    /// Asks this window has met, so the read mark only judges an ask when it first arrives.
+    pub asks_met: BTreeSet<i64>,
     pub linking: crate::links::Shared,
     /// What `~/` expands to in links: `HOME`, or a fixture's folder.
     pub home_dir: PathBuf,
@@ -204,6 +207,8 @@ impl State {
             receipts: Vec::new(),
             chief_open: false,
             unread: crate::unread::Unread::default(),
+            asks_seen: BTreeSet::new(),
+            asks_met: BTreeSet::new(),
             linking: crate::links::Shared::default(),
             home_dir: crate::paths::home(),
             files_epoch: 0,
@@ -235,6 +240,7 @@ impl State {
     pub fn launch() -> State {
         let mut s = State::new(Model::default(), now_ms(), Some(discovery::data_dir()));
         s.unread.mark = crate::unread::saved();
+        (s.asks_seen, s.asks_met) = (crate::unread::saved_asks_seen(), crate::unread::saved_asks_met());
         s
     }
 
@@ -327,6 +333,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     if changed {
         s.index_links();
     }
+    s.meet_asks();
     s.notify_new();
     s.prune_reviews();
     if s.data_dir.is_some() {
@@ -511,6 +518,15 @@ fn scene(s: &mut State, selected: Option<Target>) {
     s.ensure_cursor();
 }
 
+fn asks(s: &mut State, selected: Option<Target>) {
+    scene(s, None);
+    for ask in fixture::asks() {
+        s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(ask)));
+    }
+    s.select(selected);
+    s.ensure_cursor();
+}
+
 /// The proposal open in the field.
 fn question_edit(s: &mut State) {
     scene(s, Some(Target::Question(41)));
@@ -601,6 +617,8 @@ pub fn spec() -> AppSpec<State> {
                 s.select(Some(Target::Question(57)));
             }),
             ("question-edit", question_edit),
+            ("ask", |s| asks(s, Some(Target::Question(61)))),
+            ("ask-plain", |s| asks(s, Some(Target::Question(62)))),
             ("permission-followup", permission_followup),
             ("answer-held", answer_held),
             ("cost", |s| {
@@ -902,6 +920,8 @@ mod tests {
             ("done-mermaid", Target::Lead("lead-lint".into())),
             ("question-long", Target::Question(57)),
             ("question-edit", Target::Question(41)),
+            ("ask", Target::Question(61)),
+            ("ask-plain", Target::Question(62)),
             ("permission-followup", Target::Permission("perm-1".into())),
         ];
         let spec = spec();

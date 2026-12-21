@@ -75,6 +75,16 @@ pub fn bar(s: &State, p: &Palette) -> Option<El> {
 
 fn question_bar(s: &State, q: &Question, p: &Palette) -> El {
     let mode = s.question_mode(&q.proposal);
+    if q.is_ask() && q.proposal.is_empty() {
+        return reply_bar(s, p);
+    }
+    if q.is_ask() && mode == Mode::Proposal {
+        return row()
+            .child(text("Your answer goes to the chief").font(sans(13.0, 400.0)).color(p.ink3).truncate().grow(1.0).min_w(0.0).pr(16.0))
+            .child(button("dock-dismiss", "Dismiss", "x", Look::Danger, p, |s, tx| s.dismiss_ask(tx)))
+            .child(button("dock-own", "Write my own", "a", Look::Plain, p, |s, _| s.write_own()))
+            .child(button("dock-accept", "Accept", "y", Look::Primary, p, |s, tx| s.send_answer(tx)));
+    }
     let mut out = row().child(el().grow(1.0));
     if mode == Mode::Proposal {
         return out
@@ -90,6 +100,46 @@ fn question_bar(s: &State, q: &Question, p: &Palette) -> El {
     }
     let send = if mode == Mode::Edit { "Send edited answer" } else { "Send answer" };
     out.child(button("dock-send", send, "⌘↵", Look::Primary, p, |s, tx| s.send_answer(tx)))
+}
+
+fn reply_bar(s: &State, p: &Palette) -> El {
+    let edit = &s.dock.answer;
+    let border = if edit.focused { (1.5, p.ink3) } else { (1.0, p.line) };
+    let field = col()
+        .key("reply")
+        .grow(1.0)
+        .min_w(180.0)
+        .min_h(40.0)
+        .py(9.0)
+        .px(14.0 - super::field::OUTSET)
+        .radius(8.0)
+        .fill(p.wash)
+        .border(border.0, border.1)
+        .child(super::field::markdown_field(
+            text_input(edit, serif(15.0, 400.0).lh(21.75))
+                .key("answer-field")
+                .label("Reply to the chief")
+                .placeholder("Reply to the chief about this…", p.ink3)
+                .placeholder_font(serif(15.0, 400.0).italic())
+                .color(p.ink)
+                .caret_color(p.ink)
+                .w_full()
+                .return_inserts_newline(true)
+                .on_edit(|s: &mut State| &mut s.dock.answer)
+                .on_submit(|s: &mut State, tx: &mut Tx| s.send_answer(tx))
+                .on_input_key(field_keys),
+            edit,
+            |s| &mut s.dock.answer,
+            13.0,
+            (1, 6),
+            p,
+        ));
+    row()
+        .items_end()
+        .gap(6.0)
+        .child(field)
+        .child(button("dock-dismiss", "Dismiss", "x", Look::Danger, p, |s, tx| s.dismiss_ask(tx)))
+        .child(button("dock-send", "Send", "⌘↵", Look::Primary, p, |s, tx| s.send_answer(tx)))
 }
 
 /// A lead's bar, as the mock's `barError`, `viewRunning` and `barDone` set it.
@@ -226,6 +276,7 @@ pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
     let edit = &s.dock.answer;
     let (label, placeholder) = match mode {
         Mode::Edit => ("Edit the proposed answer", ""),
+        _ if q.is_ask() => ("Your answer", "Write your answer to the chief…"),
         _ => ("Your answer", "Write the answer the lead should act on…"),
     };
     let border = if edit.focused { (1.5, p.accent) } else { (1.0, p.line) };

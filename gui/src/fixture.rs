@@ -223,6 +223,33 @@ pub fn long_question() -> crate::api::Event {
     }
 }
 
+pub fn asks() -> Vec<crate::api::Event> {
+    let ask = |id: i64, minutes: i64, body: &str, proposal: &str| crate::api::Event {
+        kind: "lead_question.changed".into(),
+        key: format!("question:{id}"),
+        data: json!({
+            "question_id": id, "lead_id": "chief-topics", "chief_id": "chief-topics",
+            "state": if proposal.is_empty() { "open" } else { "proposed" }, "body": body, "proposal": proposal,
+            "created_at": NOW - minutes * MIN, "notified_at": NOW - minutes * MIN, "updated_at": NOW - minutes * MIN
+        }),
+        ..Default::default()
+    };
+    vec![
+        ask(
+            61,
+            22,
+            "Point ferry at v0.1.1?\n\nThe release workflow cut tidepool v0.1.1 this morning, and ferry still pins it to an untagged commit. I'd rather not tag by hand. If you agree I'll start a lead to change the pin.",
+            "Yes, v0.1.1 from the workflow",
+        ),
+        ask(
+            62,
+            11,
+            "Start a lead on TLY-88?\n\nTLY-88 has a story, and the context a lead would need is in the studio-site PR's details. Nothing is started yet.",
+            "",
+        ),
+    ]
+}
+
 /// `lead-lint` reporting with a Mermaid diagram.
 pub fn diagram_report() -> crate::api::Event {
     let lead = lint_lead(

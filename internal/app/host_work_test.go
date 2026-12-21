@@ -165,6 +165,15 @@ func TestOpenLeadsKeepOnlyTheChiefHostUp(t *testing.T) {
 	require.False(t, app.hasWork(t.Context(), shell.NewBackgroundShellManager()))
 }
 
+func TestTheChiefsOpenAsksKeepItsHostUp(t *testing.T) {
+	t.Parallel()
+	app, f := quietHost(t)
+	f.waker.enableHostWakes(hostDir, func() string { return topSession })
+	app.Sessions = chiefSessions{questions: []session.LeadQuestion{{ID: 1, LeadSessionID: topSession, ChiefSessionID: topSession}}}
+
+	require.True(t, app.hasWork(t.Context(), shell.NewBackgroundShellManager()))
+}
+
 func TestAQuietHostIsNotBusyForARestart(t *testing.T) {
 	t.Parallel()
 	app, _ := quietHost(t)

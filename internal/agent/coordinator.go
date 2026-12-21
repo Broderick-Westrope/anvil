@@ -325,6 +325,7 @@ type Coordinator interface {
 
 type coordinator struct {
 	admission       *admission
+	askTurns        sync.Map
 	hourCache       *hourCache
 	now             func() time.Time
 	compactHold     *csync.Map[string, time.Time]
@@ -556,6 +557,7 @@ func NewCoordinator(
 	c.admission.onUnwatchedError = c.reportUnwatchedError
 	if c.chiefMode() {
 		c.admission.onBusy = c.publishBusy
+		c.admission.onTurn = c.askTurnEvent
 	}
 	context.AfterFunc(ctx, c.events.shutdown)
 
@@ -904,7 +906,16 @@ func (c *coordinator) submitInput(ctx context.Context, sessionID, prompt string,
 
 // SetTurnObserver implements TurnObservable.
 func (c *coordinator) SetTurnObserver(fn func(TurnEvent)) {
-	c.admission.setTurnObserver(fn)
+	if !c.chiefMode() {
+		c.admission.setTurnObserver(fn)
+		return
+	}
+	c.admission.setTurnObserver(func(ev TurnEvent) {
+		c.askTurnEvent(ev)
+		if fn != nil {
+			fn(ev)
+		}
+	})
 }
 
 // refuseInput ends the edit of a send refused before admission saw it,

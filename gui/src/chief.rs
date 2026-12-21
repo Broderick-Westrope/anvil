@@ -261,6 +261,10 @@ impl State {
     pub fn attachment(&self) -> Option<Attach> {
         let target = self.selected.as_ref()?;
         let handle = self.handle_of(target);
+        if let Some(q) = self.ask(target) {
+            let snippet = crate::model::question_title(&q.body).0;
+            return Some(Attach { handle: format!("@{}", model::CHIEF_HANDLE), kind: format!("ask q{}", q.question_id), snippet });
+        }
         let (kind, snippet) = match target {
             Target::Question(id) => ("question".to_string(), crate::model::question_title(&self.model.question(*id)?.body).0),
             Target::Permission(id) => {

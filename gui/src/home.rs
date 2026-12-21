@@ -415,6 +415,9 @@ impl State {
                 return shown.chain(settled).filter(|l| l.unseen).map(|l| (l.session_id.clone(), activity_at(l))).collect();
             }
         };
+        if let Some(q) = self.ask(target) {
+            return self.ask_on_screen(q);
+        }
         self.lead_of(target).filter(|l| l.unseen).map(|l| vec![(l.session_id.clone(), activity_at(l))]).unwrap_or_default()
     }
 
@@ -449,15 +452,22 @@ impl State {
     /// overlay covers it, once per activity time.
     pub fn mark_viewed(&mut self) {
         let (model, home) = (&self.model, &self.home);
-        self.seen.prune(|id| model.lead(id).is_some() || home.lead(id).is_some());
+        self.seen.prune(|id| model.lead(id).is_some() || home.lead(id).is_some() || crate::asks::seen_ask(id).is_some());
         let looking = (self.present() && !self.overlay_open()).then(|| self.on_screen());
         for activity in self.seen.tick(looking, self.clock) {
-            self.send_or_retry(activity);
+            match crate::asks::seen_ask(&activity.0) {
+                Some(ask) => self.see_ask(ask),
+                None => self.send_or_retry(activity),
+            }
         }
     }
 
     /// Brodie's own action on `target` went out: it never leaves its lead dotted.
     pub fn acted_on(&mut self, target: &Target) {
+        if let Some(id) = self.ask(target).map(|q| q.question_id) {
+            self.see_ask(id);
+            return;
+        }
         let Some(activity) = self.lead_of(target).filter(|l| l.unseen).map(|l| (l.session_id.clone(), activity_at(l))) else {
             return;
         };

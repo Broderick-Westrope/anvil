@@ -70,6 +70,10 @@ func (w *AppWorkspace) ChiefLeads(ctx context.Context, chiefSessionID string) ([
 	return w.Leads(ctx, chiefSessionID, false, 0)
 }
 
+func (w *AppWorkspace) ChiefAsks(ctx context.Context, chiefSessionID string) ([]session.LeadQuestion, error) {
+	return w.app.Sessions.ListChiefAsks(ctx, chiefSessionID)
+}
+
 // Leads is ChiefLeads with closed leads too when includeClosed, those
 // closed at or after closedSince (Unix milliseconds).
 func (w *AppWorkspace) Leads(ctx context.Context, chiefSessionID string, includeClosed bool, closedSince int64) ([]ChiefLead, error) {

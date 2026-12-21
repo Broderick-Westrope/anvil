@@ -18,6 +18,7 @@ func TestTheChiefsToolParametersReachTheModelDescribed(t *testing.T) {
 		"question_answer":  questionAnswerParams{},
 		"question_propose": questionProposeParams{},
 		"question_dismiss": questionDismissParams{},
+		"question_ask":     questionAskParams{},
 		"lead_list":        leadListParams{},
 		"lead_close":       leadCloseParams{},
 		"session_search":   sessionSearchParams{},

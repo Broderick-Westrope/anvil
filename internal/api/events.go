@@ -421,8 +421,12 @@ type ScopeSnapshot struct {
 	Queue              *Queue              `json:"queue,omitempty"`
 	BusyState          *SessionBusy        `json:"busy_state,omitempty"`
 	// BusyStates are every working session's busy state, for session:*.
-	BusyStates      []SessionBusy         `json:"busy_states,omitempty"`
-	Leads           []Lead                `json:"leads,omitempty"`
+	BusyStates []SessionBusy `json:"busy_states,omitempty"`
+	Leads      []Lead        `json:"leads,omitempty"`
+	// Asks are the chief's own open questions to the user, which have no
+	// lead to nest in; a question is an ask when its lead_id is its
+	// chief_id.
+	Asks            []Question            `json:"asks,omitempty"`
 	Instance        *InstanceState        `json:"instance,omitempty"`
 	SubagentCalls   []SubagentCallChanged `json:"subagent_calls,omitempty"`
 	BackgroundTasks []BackgroundTask      `json:"background_tasks,omitempty"`

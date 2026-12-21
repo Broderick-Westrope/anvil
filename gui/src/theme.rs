@@ -154,6 +154,11 @@ stroke_icon!(
     "anvil-help",
     r#"<circle cx="8" cy="8" r="6"/><path d="M6.3 6.4a1.8 1.8 0 0 1 3.5.6c0 1.2-1.8 1.5-1.8 2.6M8 11.5v.01"/>"#
 );
+stroke_icon!(
+    CHAT,
+    "anvil-chat",
+    r#"<path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h7A1.5 1.5 0 0 1 13 4.5v5a1.5 1.5 0 0 1-1.5 1.5H8l-3 2.5V11h-.5A1.5 1.5 0 0 1 3 9.5z"/>"#
+);
 stroke_icon!(SHIELD, "anvil-shield", r#"<path d="M8 2l5 1.8v3.9c0 3-2 5-5 6.3-3-1.3-5-3.3-5-6.3V3.8z"/>"#);
 stroke_icon!(X_CIRCLE, "anvil-x-circle", r#"<circle cx="8" cy="8" r="6"/><path d="M5.9 5.9l4.2 4.2M10.1 5.9l-4.2 4.2"/>"#);
 stroke_icon!(DONE, "anvil-done", r#"<circle cx="8" cy="8" r="6"/><path d="M5.4 8.2l1.8 1.8 3.4-3.7"/>"#);

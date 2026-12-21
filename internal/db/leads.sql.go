@@ -87,6 +87,30 @@ func (q *Queries) CountChiefOpenLeads(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const createChiefAsk = `-- name: CreateChiefAsk :execresult
+INSERT INTO lead_questions (lead_session_id, chief_session_id, body, state, proposal, created_at, updated_at, notified_at)
+SELECT sessions.id, sessions.id, ?1,
+    CASE WHEN ?2 = '' THEN 'open' ELSE 'proposed' END, ?2,
+    ?3, ?3, ?3
+FROM sessions WHERE sessions.id = ?4
+`
+
+type CreateChiefAskParams struct {
+	Body           string `json:"body"`
+	Proposal       string `json:"proposal"`
+	CreatedAt      int64  `json:"created_at"`
+	ChiefSessionID string `json:"chief_session_id"`
+}
+
+func (q *Queries) CreateChiefAsk(ctx context.Context, arg CreateChiefAskParams) (sql.Result, error) {
+	return q.exec(ctx, q.createChiefAskStmt, createChiefAsk,
+		arg.Body,
+		arg.Proposal,
+		arg.CreatedAt,
+		arg.ChiefSessionID,
+	)
+}
+
 const createLead = `-- name: CreateLead :exec
 INSERT INTO leads (session_id, chief_session_id, label, command, arguments, command_location, interactive, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -861,6 +885,34 @@ func (q *Queries) ProposeAnswer(ctx context.Context, arg ProposeAnswerParams) (i
 		arg.Proposal,
 		arg.UpdatedAt,
 		arg.ChiefReason,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const resolveChiefAsk = `-- name: ResolveChiefAsk :execrows
+UPDATE lead_questions SET state = ?1, answer = ?2, dismissal = ?3,
+    resolved_at = ?4, updated_at = MAX(updated_at + 1, ?4)
+WHERE id = ?5 AND lead_session_id = chief_session_id AND state IN ('open', 'proposed')
+`
+
+type ResolveChiefAskParams struct {
+	State      string        `json:"state"`
+	Answer     string        `json:"answer"`
+	Dismissal  int64         `json:"dismissal"`
+	ResolvedAt sql.NullInt64 `json:"resolved_at"`
+	ID         int64         `json:"id"`
+}
+
+func (q *Queries) ResolveChiefAsk(ctx context.Context, arg ResolveChiefAskParams) (int64, error) {
+	result, err := q.exec(ctx, q.resolveChiefAskStmt, resolveChiefAsk,
+		arg.State,
+		arg.Answer,
+		arg.Dismissal,
+		arg.ResolvedAt,
 		arg.ID,
 	)
 	if err != nil {

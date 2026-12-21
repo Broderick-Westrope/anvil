@@ -63,6 +63,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.createBackgroundJobEventStmt, err = db.PrepareContext(ctx, createBackgroundJobEvent); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateBackgroundJobEvent: %w", err)
 	}
+	if q.createChiefAskStmt, err = db.PrepareContext(ctx, createChiefAsk); err != nil {
+		return nil, fmt.Errorf("error preparing query CreateChiefAsk: %w", err)
+	}
 	if q.createLeadStmt, err = db.PrepareContext(ctx, createLead); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateLead: %w", err)
 	}
@@ -345,6 +348,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.renameSessionStmt, err = db.PrepareContext(ctx, renameSession); err != nil {
 		return nil, fmt.Errorf("error preparing query RenameSession: %w", err)
 	}
+	if q.resolveChiefAskStmt, err = db.PrepareContext(ctx, resolveChiefAsk); err != nil {
+		return nil, fmt.Errorf("error preparing query ResolveChiefAsk: %w", err)
+	}
 	if q.returnAnswerStmt, err = db.PrepareContext(ctx, returnAnswer); err != nil {
 		return nil, fmt.Errorf("error preparing query ReturnAnswer: %w", err)
 	}
@@ -467,6 +473,11 @@ func (q *Queries) Close() error {
 	if q.createBackgroundJobEventStmt != nil {
 		if cerr := q.createBackgroundJobEventStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing createBackgroundJobEventStmt: %w", cerr)
+		}
+	}
+	if q.createChiefAskStmt != nil {
+		if cerr := q.createChiefAskStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing createChiefAskStmt: %w", cerr)
 		}
 	}
 	if q.createLeadStmt != nil {
@@ -939,6 +950,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing renameSessionStmt: %w", cerr)
 		}
 	}
+	if q.resolveChiefAskStmt != nil {
+		if cerr := q.resolveChiefAskStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing resolveChiefAskStmt: %w", cerr)
+		}
+	}
 	if q.returnAnswerStmt != nil {
 		if cerr := q.returnAnswerStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing returnAnswerStmt: %w", cerr)
@@ -1081,6 +1097,7 @@ type Queries struct {
 	countUnresolvedPermissionDecisionsSinceStmt *sql.Stmt
 	createBackgroundJobStmt                     *sql.Stmt
 	createBackgroundJobEventStmt                *sql.Stmt
+	createChiefAskStmt                          *sql.Stmt
 	createLeadStmt                              *sql.Stmt
 	createMessageStmt                           *sql.Stmt
 	createQuestionStmt                          *sql.Stmt
@@ -1175,6 +1192,7 @@ type Queries struct {
 	refundResumeMarkerAttemptStmt               *sql.Stmt
 	releaseBackgroundJobEventStmt               *sql.Stmt
 	renameSessionStmt                           *sql.Stmt
+	resolveChiefAskStmt                         *sql.Stmt
 	returnAnswerStmt                            *sql.Stmt
 	sessionDeletionBlockersStmt                 *sql.Stmt
 	setBackgroundJobStartStmt                   *sql.Stmt
@@ -1212,6 +1230,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countUnresolvedPermissionDecisionsSinceStmt: q.countUnresolvedPermissionDecisionsSinceStmt,
 		createBackgroundJobStmt:                     q.createBackgroundJobStmt,
 		createBackgroundJobEventStmt:                q.createBackgroundJobEventStmt,
+		createChiefAskStmt:                          q.createChiefAskStmt,
 		createLeadStmt:                              q.createLeadStmt,
 		createMessageStmt:                           q.createMessageStmt,
 		createQuestionStmt:                          q.createQuestionStmt,
@@ -1306,6 +1325,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		refundResumeMarkerAttemptStmt:               q.refundResumeMarkerAttemptStmt,
 		releaseBackgroundJobEventStmt:               q.releaseBackgroundJobEventStmt,
 		renameSessionStmt:                           q.renameSessionStmt,
+		resolveChiefAskStmt:                         q.resolveChiefAskStmt,
 		returnAnswerStmt:                            q.returnAnswerStmt,
 		sessionDeletionBlockersStmt:                 q.sessionDeletionBlockersStmt,
 		setBackgroundJobStartStmt:                   q.setBackgroundJobStartStmt,

@@ -198,7 +198,7 @@ pub fn target_key(target: &Target) -> String {
 }
 
 fn needs_you(kind: Kind) -> bool {
-    matches!(kind, Kind::Question | Kind::Permission | Kind::Failed)
+    matches!(kind, Kind::Question | Kind::Ask | Kind::Permission | Kind::Failed)
 }
 
 /// A change's glyph by its PR state, or done for several changes.
@@ -221,6 +221,7 @@ fn row_glyph(item: &Item, p: &Palette) -> (&'static Icon, Color) {
 fn kind_glyph(kind: Kind, look: ChangeLook, p: &Palette) -> (&'static Icon, Color) {
     match kind {
         Kind::Question => (&theme::HELP, p.accent),
+        Kind::Ask => (&theme::CHAT, p.accent),
         Kind::Permission => (&theme::SHIELD, p.accent),
         Kind::Failed => (&theme::X_CIRCLE, p.accent),
         Kind::Review => change_glyph(look, p),
@@ -334,6 +335,16 @@ fn queue_row(s: &State, item: &Item, p: &Palette) -> El {
         .items_center()
         .gap(8.0)
         .child(text(item.handle.clone()).key(part("handle")).font(sans(14.0, 600.0).lh(20.0)).color(p.ink).truncate().min_w(0.0));
+    if !item.meta.is_empty() {
+        let meta = format!("· {}", item.meta);
+        head = head.child(
+            rich(meta, vec![Span::new(0, "·".len()).color(p.ink4)])
+                .key(part("meta"))
+                .font(sans(12.5, 400.0))
+                .color(p.ink3)
+                .group_color(p.ink2),
+        );
+    }
     if item.changes > 1 {
         head = head.child(
             text(format!("{} changes", item.changes)).key(part("changes")).font(sans(12.5, 400.0)).color(p.ink3).group_color(p.ink2),
