@@ -12,6 +12,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/stretchr/testify/require"
 )
@@ -243,4 +244,51 @@ func TestALeadThatWroteInANestedWorktreeDoesntOwnTheOuterRepo(t *testing.T) {
 	_, err = h.client("revu").Call(t.Context(), "review.submit", review(repo, "feat/r", true), nil)
 
 	requireReason(t, err, api.ReasonNotOwner)
+}
+
+func TestReviewGoesToALeadThatOnlyCommittedOnTheBranchNotOnAnother(t *testing.T) {
+	tests := map[string]struct {
+		committedOn string
+		owns        bool
+	}{
+		"the reviewed branch": {committedOn: "feat/r", owns: true},
+		"another branch":      {committedOn: "feat/other"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := startChief(t)
+			_, leadID := chiefWithLead(t, h)
+			repo := t.TempDir()
+			git := func(tag string, args ...string) {
+				t.Helper()
+				cmd := exec.CommandContext(t.Context(), "git", args...)
+				cmd.Dir = repo
+				cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t", "GIT_CONFIG_GLOBAL=/dev/null")
+				if tag != "" {
+					cmd.Env = append(cmd.Env, "GIT_REFLOG_ACTION="+args[0]+" "+tag)
+				}
+				out, err := cmd.CombinedOutput()
+				require.NoError(t, err, string(out))
+			}
+			git("", "init", "-q", "-b", "feat/r")
+			git("", "commit", "-q", "--allow-empty", "-m", "seed")
+			git("", "checkout", "-q", "-B", tc.committedOn)
+			git(shell.ReflogTag(leadID), "commit", "-q", "--allow-empty", "-m", "the lead's")
+			git("", "checkout", "-q", "feat/r")
+			input, err := json.Marshal(map[string]string{"command": "git commit", "working_dir": repo})
+			require.NoError(t, err)
+			_, err = h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+				Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "b1", Name: tools.BashToolName, Input: string(input), Finished: true}},
+			})
+			require.NoError(t, err)
+
+			_, err = h.client("revu").Call(t.Context(), "review.submit", review(repo, "feat/r", true), nil)
+
+			if tc.owns {
+				require.NoError(t, err)
+				return
+			}
+			requireReason(t, err, api.ReasonNotOwner)
+		})
+	}
 }

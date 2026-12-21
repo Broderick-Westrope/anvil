@@ -146,7 +146,7 @@ sequenceDiagram
 - **Lead section:** the chief is the lead's contact.
   - Use `ask_chief` and keep working on anything that doesn't depend on the answer. If it can't go on, end the turn saying which question it's waiting on.
   - Record findings, decisions and state changes to topic files as they come up, in small commits.
-  - End every question and report with `Recorded: <files and commit>` or `Recorded: nothing new`.
+  - End every question and report with `Recorded: <files and commit>` or `Recorded: nothing new`. Since 21 Dec 2026 a final report follows it with `Read:`, what the user should open: absolute paths of documents written for him (day plans, reports, design docs, mocks) and URLs of PRs the lead opened or pushed to that need his review, never missing when the lead left commits or a PR, for the GUI to show as chips (a follow-up); `Recorded:` stays what the chief checks.
 - **Handle:** the task description, lowercased, split on anything that isn't `[a-z0-9]`, joined with `-`, at most four words and 40 characters (`herdr-env-leak`). An empty result falls back to `lead-<hex>`. A handle already taken under the same chief gets the usual hex suffix. `CreateSubagent` needs a path that accepts a preferred handle.
 - **Storage:** a `leads` row with `session_id` and `closed_at`. The chief session and the phrase are already in `subagents` (`parent_session_id`, `handle`) and the child session's title.
 

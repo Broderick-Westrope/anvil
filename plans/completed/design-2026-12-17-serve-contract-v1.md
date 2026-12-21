@@ -58,7 +58,7 @@ flowchart LR
 
    The server publishes a lead entity whenever a call, question, session or changes refresh touches it. A 30s sweep in the server recomputes liveness for calls owned by other processes and publishes on change, so a lead whose host process died flips to interrupted with no client polling. This replaces the TUI's own 30s resync. Snapshots carry unclosed leads. `lead.list {include_closed}` reads closed ones.
 
-   Changes are derived on the server:
+   Changes are derived on the server (since 21 Dec 2026, a lead's changes are the commits its shells made, found by a reflog tag; see the catalogue spec's `lead.changes[]` section, which supersedes the repos, files and ownership rules below):
    - **Repos:** those containing a path written by a file-writing tool (edit, multiedit, write) in the lead's session or any descendant session, resolved with `git rev-parse --show-toplevel`. Reads don't count. Bash calls don't either, because a bash call with no working dir runs in the process cwd and would list the hub. A lead that changes a repo only through shell commands is missed. That's accepted (Risks).
    - **Files:** only the paths the lead's session tree wrote, with their counts against `base`. A repo several leads touch, such as a topic repo on its default branch, shows only each lead's own files, not the others' edits.
    - **Ownership:** a change on the repo's default branch is flagged `on_default_branch` and never makes its lead the owner for `review.submit`. Review is for branches.
@@ -86,7 +86,7 @@ flowchart LR
 
 6. **Review from Revu.** `review.submit {worktree, branch, comments[{path, line, end_line?, body}], owner_only}` sends review comments to whoever owns that worktree and branch:
    - `path` is relative to the worktree root, and `line` and `end_line` are lines in the working-tree file.
-   - **The owner:** only while the worktree is on `branch` and that isn't the default branch, the lead whose session tree wrote a file in that exact worktree, matched by git toplevel, so a file in a linked worktree or submodule nested inside it doesn't count. When several did, it's the one with the greatest `state_since`, ties going to the later-listed.
+   - **The owner:** only while the worktree is on `branch` and that isn't the default branch, the lead whose session tree wrote a file or (since 21 Dec 2026) made a commit in that exact worktree, matched by git toplevel, so a file in a linked worktree or submodule nested inside it doesn't count. When several did, it's the one with the greatest `state_since`, ties going to the later-listed.
    - A worktree git can't read, or a transcript that can't be read, is an error, never `not_owner`, so `anvil review submit` never moves on to another chief.
    - **Delivery:** the comments are formatted as one message and delivered as `lead.message` would: a steer if the lead runs, else queued to its chief as "About @handle".
    - With no owning lead and `owner_only: false`, the comments go to this endpoint's chief session as a queued prompt.
@@ -167,7 +167,7 @@ flowchart LR
 - **No wider agent writes:** gating `anvil api` by command text is easy to slip past, so the safe extension is a chief tool behind a prompt. The spike design's open question is closed this way.
 
 **Risks and Tradeoffs:**
-- Deriving changes from file-writing tools misses repos a lead changed only through shell commands (generators, `git -C /other/repo`). Accepted for v1, because leads edit in their own worktree. It's wrong if review rows are seen missing repos. Then bash calls with an explicit working dir are added.
+- Deriving changes from file-writing tools misses repos a lead changed only through shell commands (generators, `git -C /other/repo`). Resolved 21 Dec 2026 by the reflog tag (catalogue spec). Accepted for v1, because leads edit in their own worktree. It's wrong if review rows are seen missing repos. Then bash calls with an explicit working dir are added.
 - PR state and CI checks go stale between refreshes. It's wrong if Brodie acts on stale checks, and then a timer for leads with open PRs follows.
 - Several endpoints with no shared order is fine while each entity's updates come from one process. A lead's call run by a process other than its chief's appears at both endpoints, and `updated_at` then `runs_elsewhere` pick one. It's wrong if that rule is seen flickering, and then a front process with one sequencer moves up.
 - A question's verdict is the chief's first action, so when Brodie tells the chief in chat what to answer and the chief answers without proposing first, the ledger counts it as settled by the chief alone. Accepted: the ledger is a review aid, not an audit.

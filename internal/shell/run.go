@@ -128,8 +128,8 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 }
 
 // execHandlerOption returns an interp.RunnerOption that installs the
-// standard Anvil middleware chain (builtins, script dispatch, block list)
-// on top of a process-group-isolated base exec handler.
+// standard Anvil middleware chain ([standardHandlers]) on top of a
+// process-group-isolated base exec handler.
 //
 // We use interp.ExecHandler (singular) with a manually-built chain rather
 // than interp.ExecHandlers because the latter always appends
@@ -194,7 +194,9 @@ func withNonInteractiveEnv(env []string) []string {
 //     that deny rules see the already-resolved argv of anything the
 //     script exec's rather than the outer path-prefixed wrapper;
 //  3. block list;
-//  4. optional Go coreutils (only when useGoCoreUtils is on).
+//  4. the reflog tag on committing git commands, after the block list so a
+//     denied command is refused unchanged;
+//  5. optional Go coreutils (only when useGoCoreUtils is on).
 //
 // The terminal exec handler is NOT included here — [execHandlerOption] wraps
 // these middlewares over a process-group-isolated base handler.
@@ -203,6 +205,7 @@ func standardHandlers(blockFuncs []BlockFunc) []func(next interp.ExecHandlerFunc
 		builtinHandler(),
 		scriptDispatchHandler(blockFuncs),
 		blockHandler(blockFuncs),
+		reflogTagHandler(),
 	}
 	if useGoCoreUtils {
 		handlers = append(handlers, coreutils.ExecHandler)

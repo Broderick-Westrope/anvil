@@ -3,11 +3,13 @@ package apiserver
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/shell"
 )
 
 const reviewRouteBudget = 15 * time.Second
@@ -89,16 +91,26 @@ func (s *Server) reviewOwner(ctx context.Context, chief, worktree, branch string
 		return "", false, err
 	}
 	var owner api.Lead
+	logs := repoLogs{}
 	for _, l := range leads {
-		files, err := s.writtenFiles(ctx, l.SessionID)
+		work, err := s.leadWork(ctx, l.SessionID)
 		if err != nil {
 			return "", false, fmt.Errorf("find the review's owner: %w", err)
 		}
-		byWorktree, err := s.changes.reader.worktrees(ctx, files)
+		byWorktree, err := s.changes.reader.worktrees(ctx, work.files)
 		if err != nil {
 			return "", false, fmt.Errorf("find the review's owner: %w", err)
 		}
-		if _, wrote := byWorktree[reviewed]; wrote && l.StateSince >= owner.StateSince {
+		_, wrote := byWorktree[reviewed]
+		commits, err := s.changes.reader.commitsIn(ctx, reviewed, shell.ReflogTag(l.SessionID), logs)
+		if err != nil {
+			return "", false, fmt.Errorf("find the review's owner: %w", err)
+		}
+		committed := slices.ContainsFunc(commits.list, func(c api.LeadCommit) bool {
+			_, err := s.changes.reader.git(ctx, reviewed, "merge-base", "--is-ancestor", c.SHA, "HEAD")
+			return err == nil
+		})
+		if (wrote || committed) && l.StateSince >= owner.StateSince {
 			owner = l
 		}
 	}

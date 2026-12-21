@@ -262,6 +262,8 @@ A change in `lead.changes[]`:
 {"repo": "/abs/repo", "worktree": "/abs/worktree", "branch": "feat/x", "base": "main",
  "ahead": 3, "unpushed": 1, "uncommitted": 2,
  "files": [{"path": "internal/a.go", "added": 10, "deleted": 2}],
+ "commits": [{"sha": "3f2a...", "subject": "Add the retry", "committed_at": 1797800000000, "pushed": false}],
+ "commits_base": "9c1e...", "commits_head": "3f2a...",
  "pr": {"number": 231, "url": "https://github.com/...", "state": "open", "draft": false, "checks": "pending", "review_decision": "approved"}, "pr_error": ""}
 ```
 
@@ -273,7 +275,9 @@ A change in `lead.changes[]`:
 - `session`, `question` and `subagent_call` carry `updated_at`; the newest copy wins. A lead only comes from its chief's endpoint, so it needs no tiebreak.
 - All other entities are per process and keyed by endpoint plus key. Job IDs, for one, are per-process counters.
 
-A change also carries `on_default_branch`. Such a change never makes its lead the owner in `review.submit`. `files` lists only paths the lead's session tree wrote. `base`, `ahead` and `unpushed` are omitted when the repo has no remote default branch.
+A change also carries `on_default_branch`. Such a change never makes its lead the owner in `review.submit`. `base`, `ahead` and `unpushed` are omitted when the repo has no remote default branch; they and `uncommitted` describe the worktree, not the lead.
+
+What the lead itself changed (added 21 Dec 2026, additive): in an Anvil shell, every git command that makes commits (`commit`, `merge`, `rebase`, `cherry-pick`, `revert`, `am`, `pull`) runs with `GIT_REFLOG_ACTION=<command> anvil[<root session id>]` (`shell.ReflogTag`); a lead's shells, and its specialists', have the lead as their root. Checkouts and resets keep git's own messages. `commits` are the commits the lead's tagged entries made: the entry reads `<command> anvil[<id>]: …` or `<command> anvil[<id>] (<step>): …` but not a rebase's start or finish or a fast-forward, the new commit's first parent is the entry's old commit (or, for an amend, the old commit's first parent), and the commit is at most 60s older than its entry. A commit belongs to whoever made the first commit with its author, author date and subject in any worktree of the repo, so a rebase or amend by anyone keeps a lead's commits its own and doesn't claim another's. They're looked for in the worktrees the lead wrote files or ran shells in and every other worktree of their repos, kept while HEAD or a local branch reaches them, oldest first. `commits_base` is the first parent of the oldest and `commits_head` the newest, both omitted when the oldest is a root commit, when any of the lead's commits is a merge, or unless that range holds every one of them (not so when they're split across branches); Revu's focus link takes them as `base=<sha>&head=<sha>` (base to head; base to the working tree when head is the checked-out commit on a feature branch, never on the trunk). On a shared trunk, others' commits between the lead's fall in that range (accepted, 21 Dec); `commits` and `files` are the exact record. `files` counts the lines those commits changed (the net diff when the range holds only the lead's commits, else summed per commit) plus the uncommitted lines of files the lead wrote with the file tools; uncommitted changes made through the shell aren't counted. A worktree is a change when the lead wrote a file or committed there; `review.submit` counts both for ownership. Only each worktree's last 5000 reflog entries (and 4 MiB) are read, and a removed worktree's reflog goes with it, so older commits drop off the card. A commit belongs to a lead only when its author email is the entry's committer email, so rebasing a colleague's fetched commits doesn't claim them, and merge commits add no files.
 
 ## 4. Events
 

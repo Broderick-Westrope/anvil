@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/stretchr/testify/require"
 )
@@ -118,4 +120,51 @@ func TestASubagentWhoseTaskCallFailedStillCountsItsWrites(t *testing.T) {
 	writeCall(t, h, child.ID, "w1", `{"file_path":"`+file+`"}`)
 
 	require.Equal(t, []string{file}, apiserver.WrittenFiles(t.Context(), h.s, leadID), "it may have written before failing, and a resume writes in the same child")
+}
+
+func TestALeadsCommitsAreTheOnesItsShellsTagged(t *testing.T) {
+	h := startChief(t)
+	_, leadID := chiefWithLead(t, h)
+	repo := t.TempDir()
+	git := func(tag string, args ...string) string {
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t", "GIT_CONFIG_GLOBAL=/dev/null")
+		if tag != "" {
+			cmd.Env = append(cmd.Env, "GIT_REFLOG_ACTION="+args[0]+" "+tag)
+		}
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+		return strings.TrimSpace(string(out))
+	}
+	git("", "init", "-q", "-b", "master")
+	git("", "commit", "-q", "--allow-empty", "-m", "another lead's")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "notes.md"), []byte("a\n"), 0o644))
+	git("", "add", "notes.md")
+	git(shell.ReflogTag(leadID), "commit", "-q", "-m", "record the finding")
+	sha := git("", "rev-parse", "HEAD")
+	input, err := json.Marshal(map[string]string{"command": "git commit -q -m 'record the finding'", "working_dir": repo})
+	require.NoError(t, err)
+	call, err := h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "b1", Name: tools.BashToolName, Input: string(input), Finished: true}},
+	})
+	require.NoError(t, err)
+	_, err = h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+		Role: message.Tool, ParentMessageID: call.ID, Parts: []message.ContentPart{message.ToolResult{ToolCallID: "b1", Name: tools.BashToolName, Content: "exit status 1", IsError: true}},
+	})
+	require.NoError(t, err)
+	_, err = h.f.Conn.ExecContext(h.f.Context, "UPDATE subagent_calls SET finished_at = ? WHERE id = ?", time.Now().Unix(), "msg-1$$call-1")
+	require.NoError(t, err)
+	c := h.client("gui")
+
+	var leads []api.Lead
+	require.Eventually(t, func() bool {
+		_, err := c.Call(t.Context(), "lead.list", nil, &leads)
+		return err == nil && len(leads) == 1 && len(leads[0].Changes) == 1
+	}, 10*time.Second, 50*time.Millisecond)
+	change := leads[0].Changes[0]
+	require.Len(t, change.Commits, 1, "a failed shell call may still have committed")
+	require.Equal(t, sha, change.Commits[0].SHA)
+	require.Equal(t, "record the finding", change.Commits[0].Subject)
+	require.Equal(t, []api.ChangedFile{{Path: "notes.md", Added: 1}}, change.Files)
 }
