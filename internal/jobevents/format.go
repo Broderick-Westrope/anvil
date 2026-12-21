@@ -203,3 +203,64 @@ func truncate(s string, maxLen int) string {
 	}
 	return string(runes[:maxLen-1]) + "…"
 }
+
+// The block a subagent's result carries for its parent's model when the
+// subagent's jobs were handed on or killed, and the lines inside it.
+const (
+	JobsBlockOpen  = "<background_jobs>"
+	JobsBlockClose = "</background_jobs>"
+	JobsHanded     = "Handed to you: "
+	JobsKilled     = "Killed: "
+	JobsWaiting    = "Waiting on: "
+)
+
+// jobsBlockWords are how a jobs block's lines read in its tidy line.
+var jobsBlockWords = []struct{ prefix, word string }{
+	{JobsHanded, "handed on "},
+	{JobsKilled, "killed "},
+	{JobsWaiting, "waiting on "},
+}
+
+// TidyJobsBlocks replaces each background_jobs block in text, which is
+// for the parent's model, with one line for people, at the block's
+// indent: "Background jobs: handed on <jobs> · killed <jobs> · waiting on
+// <jobs>". An empty block goes, and an unclosed one stays as it is.
+func TidyJobsBlocks(text string) string {
+	if !strings.Contains(text, JobsBlockOpen) {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	var out []string
+	for i := 0; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) != JobsBlockOpen {
+			out = append(out, lines[i])
+			continue
+		}
+		end := i + 1
+		for end < len(lines) && strings.TrimSpace(lines[end]) != JobsBlockClose {
+			end++
+		}
+		if end == len(lines) {
+			out = append(out, lines[i:]...)
+			break
+		}
+		var parts []string
+		for _, line := range lines[i+1 : end] {
+			line = strings.TrimSpace(line)
+			for _, w := range jobsBlockWords {
+				if jobs, ok := strings.CutPrefix(line, w.prefix); ok {
+					line = w.word + jobs
+				}
+			}
+			if line != "" {
+				parts = append(parts, line)
+			}
+		}
+		if len(parts) > 0 {
+			indent := lines[i][:len(lines[i])-len(strings.TrimLeft(lines[i], " "))]
+			out = append(out, indent+"Background jobs: "+strings.Join(parts, " · "))
+		}
+		i = end
+	}
+	return strings.Join(out, "\n")
+}

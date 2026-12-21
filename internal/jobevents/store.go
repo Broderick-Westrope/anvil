@@ -490,6 +490,30 @@ func (s *Store) OwnNoticeSessions() []string {
 	return slices.Compact(ids)
 }
 
+// PendingEventSessions lists, sorted, the sessions holding a pending job
+// event that any instance created, such as one loaded from a process
+// that has since quit.
+func (s *Store) PendingEventSessions() []string {
+	s.mu.Lock()
+	var pending []*Event
+	var jobIDs []string
+	for _, e := range s.events {
+		if e.State == StatePending && e.claimable {
+			pending = append(pending, e)
+			jobIDs = append(jobIDs, e.JobID)
+		}
+	}
+	s.mu.Unlock()
+
+	owners := s.resolve(jobIDs)
+	var ids []string
+	for _, e := range pending {
+		ids = append(ids, owners[e.JobID].sessionID(e))
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
 func (s *Store) ownLocked(e *Event) bool {
 	return strings.TrimRight(e.ID, "0123456789") == s.idPrefix+"-"
 }

@@ -120,6 +120,9 @@ type Coordinator interface {
 	// HoldWake records that a wake of sessionID was held before RunWake,
 	// such as by a draft, so the chief's pending questions show as held.
 	HoldWake(ctx context.Context, sessionID string)
+	// WakeLead resumes a lead of this process's chief for a notice from
+	// its own job, and reports whether sessionID is such a lead's.
+	WakeLead(ctx context.Context, sessionID string) bool
 	// CarryResults gives the session's current branch, after the user
 	// moved to it, each finished background result its path started but
 	// doesn't hold, as one notice under the leaf, and returns the new
@@ -339,6 +342,7 @@ type coordinator struct {
 	jobEvents    *jobevents.Store // Nil disables job notifications.
 	jobArchive   tools.JobArchive // Nil disables persisted job fallbacks.
 	onIdle       func(sessionID string)
+	leadJobWakes leadJobWakes
 	// jobWakeEnabled reports whether job events wake idle sessions; nil
 	// means they never do.
 	jobWakeEnabled func() bool

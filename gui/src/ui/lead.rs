@@ -61,6 +61,7 @@ fn failure(result: &str, p: &Palette) -> El {
 fn running(s: &State, lead: &Lead, p: &Palette) -> El {
     let (glyph, word): (&'static Icon, &str) = match lead.display_state.as_str() {
         "idle" => (&theme::DASH, "Idle"),
+        "waiting" => (&theme::CLOCK, "Waiting"),
         "interrupted" => (&theme::STOP, "Stopped"),
         _ => (&theme::DOT, "Working"),
     };
@@ -70,20 +71,13 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
         out = out.child(kvline("Started", &clock(lead.created_at), p));
     }
     if stopped {
-        out = out.child(
-            row()
-                .key("stopped-banner")
-                .w_full()
-                .mt(20.0)
-                .py(12.0)
-                .px(16.0)
-                .gap(12.0)
-                .items_center()
-                .fill(p.wash)
-                .radius(12.0)
-                .child(icon(&theme::STOP, 16.0).color(p.ink2))
-                .child(text("Stopped. Nothing runs until you resume.").font(sans(14.0, 400.0)).color(p.ink2)),
-        );
+        out = out.child(banner("stopped-banner", &theme::STOP, "Stopped. Nothing runs until you resume.".into(), p));
+    }
+    let waiting = lead.display_state == "waiting";
+    if waiting {
+        let what = if lead.waiting_on.is_empty() { "its background jobs" } else { lead.waiting_on.as_str() };
+        let line = format!("Waiting on {what}. Anvil wakes the lead when it ends.");
+        out = out.child(banner("waiting-banner", &theme::CLOCK, line, p));
     }
     if let Some(t) = s.transcript.as_ref().filter(|t| t.lead == lead.session_id) {
         if !t.specialists.is_empty() {
@@ -96,7 +90,7 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
     }
     let who = format!("@{}", lead.handle.trim_start_matches('@'));
     let placeholder = if stopped { "Resume the lead to steer it".to_string() } else { format!("Tell {who} something…") };
-    let idle = lead.display_state == "idle";
+    let idle = lead.display_state == "idle" || waiting;
     let hint = if idle { format!("Sent to the chief, who resumes {who}") } else { NEXT_BOUNDARY.to_string() };
     out = out.child(section("Steer", p)).child(steer_box(s, &placeholder, &hint, stopped, false, p));
     let receipts = s.receipts_for(&lead.session_id);
@@ -108,6 +102,22 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
         out = out.child(list);
     }
     out
+}
+
+/// The banner under a sheet's title that says why the lead isn't working.
+fn banner(key: &str, glyph: &'static Icon, line: String, p: &Palette) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .mt(20.0)
+        .py(12.0)
+        .px(16.0)
+        .gap(12.0)
+        .items_center()
+        .fill(p.wash)
+        .radius(12.0)
+        .child(icon(glyph, 16.0).color(p.ink2))
+        .child(text(line).font(sans(14.0, 400.0)).color(p.ink2).wrap().grow(1.0))
 }
 
 /// A section label with a note on its right, as the mock's `.lbl .r`.

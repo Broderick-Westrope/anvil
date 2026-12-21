@@ -136,7 +136,11 @@ func (c *coordinator) bashTool(agentID string, depth int, spillDir string) fanta
 	if c.isChief(agentID, depth) {
 		return tools.NewChiefBashTool(c.permissions, c.cfg.WorkingDir(), spillDir, c.herdrTab)
 	}
-	return tools.NewBashTool(c.permissions, c.cfg.WorkingDir(), spillDir, c.jobWakeEnabled, c.herdrTab)
+	jobWakes := c.jobWakeEnabled
+	if agentID == config.AgentLead {
+		jobWakes = func() bool { return true }
+	}
+	return tools.NewBashTool(c.permissions, c.cfg.WorkingDir(), spillDir, jobWakes, c.herdrTab)
 }
 
 // joinSections joins the non-empty prompt sections with a blank line.

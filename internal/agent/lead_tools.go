@@ -18,7 +18,7 @@ const (
 )
 
 const (
-	leadListDescription = "List your leads without interrupting them: each one's handle, title, the command it was started on, its state (working, error, done, interrupted or idle) and how long it has been in it, and its open or proposed questions. Closed leads are left out unless include_closed is set."
+	leadListDescription = "List your leads without interrupting them: each one's handle, title, the command it was started on, its state (working, error, done, waiting on its own background jobs, which wake it when they end, interrupted or idle) and how long it has been in it, and its open or proposed questions. Closed leads are left out unless include_closed is set."
 )
 
 type leadListParams struct {
@@ -48,8 +48,13 @@ func (c *coordinator) leadListTool() fantasy.AgentTool {
 			now := time.Now().UnixMilli()
 			var b strings.Builder
 			for _, lead := range leads {
+				lead.WaitingOn = LeadWaitingOn(lead.SessionID)
 				state, since := lead.State(c.SubagentRunning(lead.SessionID), c.CallOwnedElsewhere)
-				fmt.Fprintf(&b, "- %s (%s): %s for %s\n", lead.Handle, leadLabel(lead), state, (time.Duration(max(now-since, 0)) * time.Millisecond).Truncate(time.Second))
+				shown := string(state)
+				if state == session.LeadWaiting {
+					shown += " on " + lead.WaitingOn
+				}
+				fmt.Fprintf(&b, "- %s (%s): %s for %s\n", lead.Handle, leadLabel(lead), shown, (time.Duration(max(now-since, 0)) * time.Millisecond).Truncate(time.Second))
 				for _, q := range lead.Questions {
 					fmt.Fprintf(&b, "  q%d %s: %s\n", q.ID, q.State, firstLine(q.Body))
 				}

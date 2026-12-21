@@ -536,7 +536,7 @@ them in `options.expanded_tools` (globs work, such as `"mcp_*"`).
 | `options.branch_summary.offer` | `"ask"` | When you rewind: `ask` which summarizer to summarize the branch you left with, `always` use the default one without asking, or `never` summarize. See [Summarize the branch you left](./sessions.md#summarize-the-branch-you-left). |
 | `options.auto_lsp` | `true` | Start language servers automatically from project markers like `go.mod` |
 | `options.progress` | `true` | Show the terminal's progress indicator during long operations |
-| `options.background_jobs.wake_on_event` | `false` | Start a turn in an idle session when one of its background shell jobs finishes. Finished background subagents wake an idle session either way |
+| `options.background_jobs.wake_on_event` | `false` | Start a turn in an idle session when one of its background shell jobs finishes. Finished background subagents wake an idle session either way, and a lead's own jobs always wake that lead |
 | `options.project_directory` | `.anvil` at the git root | Where project state (logs, workspace config) lives |
 | `options.disable_default_providers` | `false` | Ignore the built-in provider list and use only the providers you configure |
 | `options.chief.close_prompt` | "You are being closed. Make sure everything worth keeping from this conversation is recorded in the topic files and committed, then report what you recorded." | The message `lead_close` resumes a lead with before marking it closed (`anvil --chief`; see the [CLI reference](./cli.md)). A blank value uses the default |

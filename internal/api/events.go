@@ -181,9 +181,14 @@ type Lead struct {
 	Title          string `json:"title"`
 	// Label is what the chief named the lead when it started it.
 	Label string `json:"label"`
-	// DisplayState is working, error, done, interrupted, idle or closed.
+	// DisplayState is working, error, done, waiting, interrupted, idle or
+	// closed. Waiting is a lead whose latest call completed with its own
+	// background jobs still running, which wake it when they end.
 	DisplayState string `json:"display_state"`
-	StateSince   int64  `json:"state_since"`
+	// WaitingOn, on a waiting lead, says which jobs it waits on, such as
+	// "job: gh pr checks --watch".
+	WaitingOn  string `json:"waiting_on,omitempty"`
+	StateSince int64  `json:"state_since"`
 	// Unseen is true when the lead's latest activity came after it was
 	// last viewed: its work ending (its latest call, or on a closed lead
 	// the call before its close; never a call the user stopped or the

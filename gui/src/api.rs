@@ -109,8 +109,11 @@ pub struct Lead {
     pub handle: String,
     pub title: String,
     pub label: String,
-    /// working, error, done, interrupted, idle or closed.
+    /// working, error, done, waiting, interrupted, idle or closed. Waiting: its latest call
+    /// completed with its own background jobs still running, which wake it when they end.
     pub display_state: String,
+    /// On a waiting lead, the jobs it waits on, such as `job: gh pr checks --watch`.
+    pub waiting_on: String,
     pub state_since: i64,
     /// Its latest activity came after it was last viewed: its call ending (not one Brodie
     /// stopped or closed), its latest question, or the chief closing it.

@@ -31,8 +31,26 @@ type fakeWakeAgent struct {
 	wakes  []string
 	holds  []string
 	// heldFor are sources held for another branch.
-	heldFor map[string]struct{}
-	refuse  bool
+	heldFor   map[string]struct{}
+	refuse    bool
+	leads     map[string]struct{}
+	leadWakes []string
+}
+
+func (f *fakeWakeAgent) WakeLead(_ context.Context, sessionID string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.leads[sessionID]; !ok {
+		return false
+	}
+	f.leadWakes = append(f.leadWakes, sessionID)
+	return true
+}
+
+func (f *fakeWakeAgent) leadWakeCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.leadWakes)
 }
 
 func (f *fakeWakeAgent) WakeAllowed(string, jobevents.Deliverable) bool {
@@ -428,6 +446,8 @@ func (p *pausedWakeAgent) RunWake(ctx context.Context, _ string, _ func() bool) 
 
 func (*pausedWakeAgent) HoldWake(context.Context, string) {}
 
+func (*pausedWakeAgent) WakeLead(context.Context, string) bool { return false }
+
 func (*pausedWakeAgent) DeliverableNotices(context.Context, string) (jobevents.Deliverable, error) {
 	return nil, nil
 }
@@ -644,4 +664,59 @@ func TestJobWaker_LogsOnlyAWakeThatFailedUnexpectedly(t *testing.T) {
 			require.Equal(t, tc.wantLog, strings.Contains(logs(), "Failed to wake session"), logs())
 		})
 	}
+}
+
+func TestJobWaker_ALeadsJobNoticeGoesToTheLeadRule(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		host bool
+	}{
+		"in a chief window": {},
+		"on a host":         {host: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newWakerFixture(t)
+			f.agent.leads = map[string]struct{}{childSession: {}}
+			if tc.host {
+				f.waker.enableHostWakes(hostDir, func() string { return topSession })
+			}
+			f.startLoop(t)
+
+			f.complete("J-child", childSession)
+
+			require.Eventually(t, func() bool { return f.agent.leadWakeCount() > 0 }, 5*time.Second, 5*time.Millisecond)
+			tries, _ := f.agent.counts()
+			require.Zero(t, tries, "a lead's session never gets an ordinary wake")
+		})
+	}
+}
+
+func TestJobWaker_NoLeadRuleWithoutWakes(t *testing.T) {
+	t.Parallel()
+	f := newWakerFixture(t)
+	f.agent.leads = map[string]struct{}{childSession: {}}
+	f.waker.enabled.Store(false)
+	f.complete("J-child", childSession)
+
+	f.checkNow(t, childSession)
+
+	require.Zero(t, f.agent.leadWakeCount())
+}
+
+func TestJobWaker_ALeadIsCheckedAgainWhenItStops(t *testing.T) {
+	t.Parallel()
+	f := newWakerFixture(t)
+	f.agent.leads = map[string]struct{}{childSession: {}}
+	f.startLoop(t)
+
+	f.waker.trigger(childSession)
+	require.Never(t, func() bool { return f.agent.leadWakeCount() > 0 }, 50*time.Millisecond, 5*time.Millisecond, "no notice, no lead rule")
+
+	f.complete("J-child", childSession)
+	require.Eventually(t, func() bool { return f.agent.leadWakeCount() > 0 }, 5*time.Second, 5*time.Millisecond)
+	seen := f.agent.leadWakeCount()
+	f.waker.trigger(childSession)
+	require.Eventually(t, func() bool { return f.agent.leadWakeCount() > seen }, 5*time.Second, 5*time.Millisecond)
 }

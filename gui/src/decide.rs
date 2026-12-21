@@ -117,8 +117,8 @@ impl State {
         }
     }
 
-    /// `y`: accept the proposal, allow a permission once, retry a failed lead, or close a done
-    /// one.
+    /// `y`: accept the proposal, allow a permission once, retry a failed lead, or close a done or
+    /// waiting one.
     pub fn accept(&mut self, tx: &mut Tx) {
         if let Some((_, proposal)) = self.selected_question() {
             if self.question_mode(&proposal) == Mode::Proposal {
@@ -129,7 +129,7 @@ impl State {
         } else if let Some(state) = self.selected_lead().map(|lead| lead.display_state.clone()) {
             match state.as_str() {
                 "error" => self.retry(tx),
-                "done" => self.close_lead(tx),
+                "done" | "waiting" => self.close_lead(tx),
                 _ => {}
             }
         }

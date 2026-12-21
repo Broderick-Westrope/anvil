@@ -207,6 +207,7 @@ func (c *coordinator) canWake() bool {
 // a goroutine that owns the lease from then on.
 func (c *coordinator) runSubAgentInBackground(ctx context.Context, params subAgentParams) (fantasy.ToolResponse, error) {
 	tc, child, kind := c.newTaskCall(params)
+	leadJobs(&child, params)
 	entry := newBackgroundCall(tc, child, params)
 	held, refusal, err := c.holdInBackground(ctx, tc, child, entry)
 	if held == nil {
@@ -327,6 +328,7 @@ func (c *coordinator) continueBackgroundCall(ctx context.Context, call session.S
 		resumeOptions: resumeOptions{closeLead: m.CloseLead, lastQuestion: m.LastQuestion},
 	}
 	tc, child, _ := c.newTaskCall(params)
+	leadJobs(&child, params)
 	tc.background, tc.replies, tc.childID = true, replies, child.ID
 	entry := newBackgroundCall(tc, child, params)
 	ctx = context.WithValue(ctx, tools.SessionIDContextKey, pending.ParentSessionID)
@@ -396,11 +398,20 @@ func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, chil
 	// error into a tool error and never returns one itself.
 	resp, _ := tc.response(err, handedOff)
 	state := backgroundState(err, resp)
+	waiting := false
+	if child.Jobs == keepJobs {
+		var jobs string
+		jobs, waiting = c.settleLeadJobs(ctx, child.ID, tc.params.SessionID, state)
+		if jobs != "" {
+			resp, _ = tc.response(err, jobs)
+		}
+	}
 	tc.endState = state
 	end := callEnd{
 		state: state, notice: childNotice(tc.handle, entry.AgentType, entry.Description, state, resp.Content),
 		parentID: tc.params.SessionID, childID: child.ID, handle: tc.handle,
 		closeLead: tc.params.closeLead, lastQuestion: tc.params.lastQuestion,
+		waiting: waiting,
 	}
 	won, notice, err := c.endBackgroundRow(ctx, tc.id, end)
 	if err != nil {
@@ -477,6 +488,7 @@ type callEnd struct {
 	handle       string
 	closeLead    bool
 	lastQuestion int64
+	waiting      bool
 }
 
 func (b *backgroundCalls) keepUnwritten(callID string, end callEnd) {

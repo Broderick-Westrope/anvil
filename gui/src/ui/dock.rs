@@ -106,6 +106,7 @@ fn lead_bar(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
             .child(button("dock-retry", "Retry", "y", Look::Primary, p, |s, tx| s.retry(tx))),
         "working" => out.child(button("dock-stop", "Stop the lead", "x", Look::Danger, p, |s, tx| s.stop(tx))),
         "interrupted" => out.child(button("dock-resume", "Resume", "r", Look::Primary, p, |s, tx| s.resume(tx))),
+        "waiting" => out.child(button("dock-close", "Close and stop its jobs", "y", Look::Danger, p, |s, tx| s.close_lead(tx))),
         "done" if s.dock.mode == Mode::Feedback => out
             .child(button("dock-cancel", "Cancel", "esc", Look::Plain, p, |s, tx| s.back(tx)))
             .child(button("dock-feedback", "Send feedback", "⌘↵", Look::Primary, p, |s, tx| s.send_feedback(tx))),

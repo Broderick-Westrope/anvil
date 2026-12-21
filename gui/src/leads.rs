@@ -18,8 +18,8 @@ const HELD: &str = " · held 5s before the lead reads it";
 /// confirmation; flip this to go back to Stop.
 pub const CLOSE_FAILED: bool = true;
 
-/// The lead states a steer reaches: failed, working or idle.
-pub const STEERABLE: &[&str] = &["error", "working", "idle"];
+/// The lead states a steer reaches: failed, working, waiting or idle.
+pub const STEERABLE: &[&str] = &["error", "working", "waiting", "idle"];
 
 impl State {
     pub fn selected_lead(&self) -> Option<&Lead> {
@@ -84,7 +84,7 @@ impl State {
                 self.dock.mode = Mode::Steer;
                 self.dock.steer.focused = true;
             }
-            "working" | "idle" => self.dock.steer.focused = true,
+            "working" | "waiting" | "idle" => self.dock.steer.focused = true,
             _ => {}
         }
     }
@@ -129,13 +129,18 @@ impl State {
         self.message_lead(id, text, parts, true, false, &["done"], tx);
     }
 
-    /// `y` on a done lead (or `x` on a failed one, with [`CLOSE_FAILED`]): close it, which
-    /// starts the chief's close pass.
+    /// `y` on a done or waiting lead (or `x` on a failed one, with [`CLOSE_FAILED`]): close it,
+    /// which starts the chief's close pass and kills the jobs a waiting lead waits on.
     pub fn close_lead(&mut self, tx: &mut Tx) {
-        let states: &[&str] = if CLOSE_FAILED { &["done", "error"] } else { &["done"] };
+        let states: &[&str] = if CLOSE_FAILED { &["done", "waiting", "error"] } else { &["done", "waiting"] };
         let Some((id, who)) = self.lead_in(states) else { return };
-        let expect: &'static [&'static str] = if self.lead_in(&["error"]).is_some() { &["error"] } else { &["done"] };
-        let parts = vec![("Closing ".into(), Ink::Plain), (who, Ink::Strong)];
+        let expect: &'static [&'static str] = match self.selected_lead().map(|lead| lead.display_state.as_str()) {
+            Some("error") => &["error"],
+            Some("waiting") => &["waiting"],
+            _ => &["done"],
+        };
+        let tail = if expect == ["waiting"] { " and stopping its jobs" } else { "" };
+        let parts = vec![("Closing ".into(), Ink::Plain), (who, Ink::Strong), (tail.into(), Ink::Plain)];
         self.hold_send(Target::Lead(id.clone()), "lead.close", json!({"session_id": id}), parts, true, SendKind::Close, expect, tx);
     }
 
@@ -287,6 +292,36 @@ mod tests {
             rt.state.actions.captured(),
             &[steer("lead-decay", "Pin ledger to v2 and rebuild"), call("lead.close", json!({"session_id": "lead-decay"}))]
         );
+    }
+
+    #[test]
+    fn a_waiting_lead_says_what_it_waits_on_takes_steers_and_closes_with_its_jobs() {
+        let mut rt = runtime("lead-gate");
+        let data = json!({"session_id": "lead-gate", "chief_session_id": "chief-topics", "handle": "gate-owners",
+            "display_state": "waiting", "waiting_on": "job: Watch #409/#410"});
+        let event = crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-gate".into(), data, ..Default::default() };
+        feed(&mut rt, vec![Update::Stream("chief".into(), StreamMsg::Event(event))]);
+        let shown = texts(&rt);
+        assert!(shown.iter().any(|t| t == "Waiting"), "{shown:?}");
+        assert!(shown.iter().any(|t| t == "Waiting on job: Watch #409/#410. Anvil wakes the lead when it ends."), "{shown:?}");
+        assert!(shown.iter().any(|t| t == "Steer"), "a waiting lead can still be steered");
+
+        assert!(shown.iter().any(|t| t == "Sent to the chief, who resumes @gate-owners"), "{shown:?}");
+
+        typed(&mut rt, "x");
+        assert!(rt.state.actions.held_toast().is_none(), "nothing runs to stop");
+        typed(&mut rt, "a");
+        typed(&mut rt, "Stop watching; the PR is merged");
+        press(&mut rt, Key::Enter, Mods::default());
+        hold_ends(&mut rt);
+        assert_eq!(rt.state.actions.captured(), &[steer("lead-gate", "Stop watching; the PR is merged")]);
+        reply(&mut rt, Ok(json!({"delivered": "chief"})));
+        assert!(rt.find("dock-close").is_some());
+        rt.state.dock.steer.focused = false;
+        typed(&mut rt, "y");
+        assert_eq!(rt.state.actions.held_toast().map(|t| t.text()).as_deref(), Some("Closing @gate-owners and stopping its jobs"));
+        hold_ends(&mut rt);
+        assert_eq!(rt.state.actions.captured()[1], call("lead.close", json!({"session_id": "lead-gate"})));
     }
 
     #[test]

@@ -662,6 +662,14 @@ func TestLeadRows(t *testing.T) {
 			want: dialog.LeadRow{Status: "idle for 2m"},
 		},
 		"a lead that never ran": {lead: session.ChiefLead{SessionID: "a"}, want: dialog.LeadRow{Status: "idle"}},
+		"a done lead waits on nothing": {
+			lead: session.ChiefLead{SessionID: "a", LastCallState: session.SubagentCallCompleted, FinishedAt: ago(time.Minute)},
+			want: dialog.LeadRow{Status: "done for 1m"},
+		},
+		"a lead waiting on its job": {
+			lead: session.ChiefLead{SessionID: "a", LastCallState: session.SubagentCallCompleted, FinishedAt: ago(time.Minute), WaitingOn: "job: Watch #409/#410"},
+			want: dialog.LeadRow{Status: "waiting for 1m", Tool: "on job: Watch #409/#410"},
+		},
 		"the chief's proposal": {
 			lead: asking(session.LeadQuestion{ID: 1, Body: "Which branch?", State: session.QuestionProposed, Proposal: "main\nsince it's live", CreatedAt: ago(time.Second)}),
 			want: dialog.LeadRow{Status: "needs you for 1s", Question: "Which branch?", Note: "chief proposes: main"},

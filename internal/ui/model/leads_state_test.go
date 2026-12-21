@@ -20,6 +20,10 @@ func TestViewLeadDerivesItsDisplayState(t *testing.T) {
 		return session.ChiefLead{LastCallState: state, FinishedAt: finished, ViewedAt: viewed}
 	}
 	running := session.ChiefLead{LastCallState: session.SubagentCallRunning, Running: true}
+	waiting := func(lead session.ChiefLead) session.ChiefLead {
+		lead.WaitingOn = "job: gh pr checks --watch"
+		return lead
+	}
 	withQuestions := func(lead session.ChiefLead, qs ...session.LeadQuestion) session.ChiefLead {
 		lead.Questions = qs
 		return lead
@@ -54,6 +58,9 @@ func TestViewLeadDerivesItsDisplayState(t *testing.T) {
 		"cancelled":                             {lead: ended(session.SubagentCallCancelled, 100_000, 0), want: leadIdle},
 		"never ran":                             {lead: session.ChiefLead{}, want: leadIdle},
 		"failed with a question":                {lead: withQuestions(ended(session.SubagentCallFailed, 100_000, 0), delivered), want: leadNeedsYou, asking: 1},
+		"waiting on its job, unseen":            {lead: waiting(ended(session.SubagentCallCompleted, 100_000, 50_000)), want: leadWaiting},
+		"waiting on its job, seen since":        {lead: waiting(ended(session.SubagentCallCompleted, 100_000, 120_000)), want: leadWaiting},
+		"waiting with a question":               {lead: withQuestions(waiting(ended(session.SubagentCallCompleted, 100_000, 0)), delivered), want: leadNeedsYou, asking: 1},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

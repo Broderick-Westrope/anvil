@@ -32,12 +32,14 @@ type gatedModel struct {
 	prompts [][]fantasy.Message
 	gate    chan struct{}
 	started chan struct{}
+	silent  bool
 }
 
 func (m *gatedModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.StreamResponse, error) {
 	m.mu.Lock()
 	m.prompts = append(m.prompts, cloneFantasyMessages(call.Prompt))
 	gate, started := m.gate, m.started
+	silent := m.silent
 	m.mu.Unlock()
 	if gate != nil {
 		started <- struct{}{}
@@ -52,6 +54,9 @@ func (m *gatedModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.Str
 		{Type: fantasy.StreamPartTypeTextDelta, ID: "text", Delta: "done"},
 		{Type: fantasy.StreamPartTypeTextEnd, ID: "text"},
 		{Type: fantasy.StreamPartTypeFinish, FinishReason: fantasy.FinishReasonStop},
+	}
+	if silent {
+		parts = parts[3:]
 	}
 	return iter.Seq[fantasy.StreamPart](func(yield func(fantasy.StreamPart) bool) {
 		for _, part := range parts {
@@ -120,6 +125,7 @@ type leadQuestionFixture struct {
 	c         *coordinator
 	env       fakeEnv
 	store     *jobevents.Store
+	owners    *jobOwners
 	chief     session.Session
 	leadModel *gatedModel
 	leadID    string
@@ -131,7 +137,7 @@ func newLeadQuestionFixture(t *testing.T) *leadQuestionFixture {
 	t.Helper()
 	env := testEnv(t)
 	c, _ := newReloadTestCoordinator(t, env, asChief)
-	store, _ := newJobEventsStore()
+	store, owners := newJobEventsStore()
 	c.jobEvents = store
 	c.lifetime = t.Context()
 	c.endRowDelay = time.Millisecond
@@ -145,14 +151,14 @@ func newLeadQuestionFixture(t *testing.T) *leadQuestionFixture {
 	c.agents.Set(config.AgentLead+"|3", NewSessionAgent(SessionAgentOptions{
 		LargeModel: m, SmallModel: m, SystemPrompt: "lead", IsYolo: true, IsSubAgent: true,
 		Sessions: env.sessions, Messages: env.messages, OnQuestionsChanged: c.publishQuestions,
-		OnQuestionsRead: c.questionsRead,
+		OnQuestionsRead: c.questionsRead, JobEvents: store,
 	}))
 	chief, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
 	require.NoError(t, err)
 	c.cfg.Overrides().ChiefSessionID = chief.ID
 
 	f := &leadQuestionFixture{
-		c: c, env: env, store: store, chief: chief, leadModel: leadModel,
+		c: c, env: env, store: store, owners: owners, chief: chief, leadModel: leadModel,
 		questions: env.sessions,
 	}
 	f.handle, f.leadID = f.startLead(t, "fix it", "Fix the leak")

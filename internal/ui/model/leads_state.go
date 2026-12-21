@@ -15,6 +15,7 @@ const (
 	leadNeedsYou leadState = iota
 	leadError
 	leadWorking
+	leadWaiting
 	leadDone
 	leadInterrupted
 	leadIdle
@@ -29,6 +30,7 @@ var leadStates = [leadStateCount]struct {
 	leadNeedsYou:    {"needs you", "?", func(t *styles.Styles) lipgloss.Style { return t.Leads.NeedsYou }},
 	leadError:       {"error", "×", func(t *styles.Styles) lipgloss.Style { return t.Leads.Error }},
 	leadWorking:     {"working", "●", func(t *styles.Styles) lipgloss.Style { return t.Leads.Working }},
+	leadWaiting:     {"waiting", "◌", func(t *styles.Styles) lipgloss.Style { return t.Leads.Working }},
 	leadDone:        {"done", "✓", func(t *styles.Styles) lipgloss.Style { return t.Leads.Done }},
 	leadInterrupted: {"interrupted", "!", func(t *styles.Styles) lipgloss.Style { return t.Leads.Interrupted }},
 	leadIdle:        {"idle", "○", func(t *styles.Styles) lipgloss.Style { return t.Leads.Idle }},
@@ -73,6 +75,8 @@ func viewLead(lead workspace.ChiefLead, chiefBusy, onScreen bool) leadView {
 		v.state = leadError
 	case lead.Display == session.LeadWorking:
 		v.state = leadWorking
+	case lead.Display == session.LeadWaiting:
+		v.state = leadWaiting
 	case lead.Display == session.LeadDone && !seen:
 		v.state = leadDone
 	case lead.Display == session.LeadInterrupted:

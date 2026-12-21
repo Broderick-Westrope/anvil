@@ -144,6 +144,35 @@ func TestJobWaker_HostLeavesAnotherInstancesEvent(t *testing.T) {
 	f.requireWakes(t, 1)
 }
 
+func TestJobWaker_ALeadTakesAnEventFromBeforeAQuit(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	conn, err := db.Connect(t.Context(), dataDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Release(dataDir)) })
+	q := db.New(conn)
+	key, err := q.CreateBackgroundJob(t.Context(), db.CreateBackgroundJobParams{
+		SessionID: childSession, Origin: string(shell.OriginExplicit), Command: "gh pr checks --watch", WorkingDir: hostDir, InstanceID: "old",
+	})
+	require.NoError(t, err)
+	require.NoError(t, q.CreateBackgroundJobEvent(t.Context(), db.CreateBackgroundJobEventParams{
+		ID: "old-1", JobID: key, Kind: string(jobevents.KindCompleted),
+	}))
+
+	store := jobevents.NewStore(nil)
+	require.NoError(t, store.Persist(t.Context(), q, "host"))
+	t.Cleanup(func() { store.Close(t.Context()) })
+	f := newWakerFixtureOn(t, store)
+	f.agent.leads = map[string]struct{}{childSession: {}}
+	f.waker.enableHostWakes(hostDir, func() string { return topSession })
+
+	f.checkAllNow(t)
+
+	require.Equal(t, 1, f.agent.leadWakeCount(), "the old host's event reaches the lead rule")
+	tries, _ := f.agent.counts()
+	require.Zero(t, tries)
+}
+
 func TestEnableHostWakes_ScopesToTheDirectoryOrTheChief(t *testing.T) {
 	t.Parallel()
 	store, err := config.Init(t.TempDir(), "", false)

@@ -16,8 +16,8 @@ import (
 // The chief's wake budgets only stop runaway loops: a chief and its leads
 // feeding each other notices with nobody watching. Legitimate unattended
 // work stays well inside them, so the user can be away for hours and come
-// back to work that continued or says what it needs. All three reset on
-// user input.
+// back to work that continued or says what it needs. The chief's reset on
+// user input, a lead's job wakes on any resume of it by the chief or user.
 const (
 	// maxLeadWakes bounds how often one lead's finished results wake an
 	// idle chief. A lead's task ends when it reports done, and the chief
@@ -35,6 +35,10 @@ const (
 	// that starts a new lead from each question's wake.
 	maxLeadQuestionWakes  = 30
 	maxChiefQuestionWakes = 100
+	// maxLeadJobWakes bounds how often in a row a lead's own jobs wake it.
+	// A watcher wakes its lead once when it ends; a lead past this keeps
+	// starting jobs from its wakes, so its chief takes over.
+	maxLeadJobWakes = 5
 )
 
 // leadWakeCount is how often one lead's notices woke the chief since its

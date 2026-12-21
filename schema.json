@@ -52,7 +52,7 @@
       "properties": {
         "wake_on_event": {
           "type": "boolean",
-          "description": "Start a turn for an idle session when its background shell job completes or matches a watch. Finished background subagents wake it either way",
+          "description": "Start a turn for an idle session when its background shell job completes or matches a watch. Finished background subagents wake it either way; a lead's own jobs always wake that lead",
           "default": false
         }
       },

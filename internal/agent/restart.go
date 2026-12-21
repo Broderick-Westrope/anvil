@@ -447,6 +447,9 @@ func (c *coordinator) endDrain() {
 		deferrer.ResumePrompts()
 	}
 	c.admission.endDrain()
+	if c.onIdle != nil {
+		c.onIdle("")
+	}
 }
 
 func (c *coordinator) restoreGrants(ctx context.Context, instanceID string, here func(sessionID string) bool) error {

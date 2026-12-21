@@ -344,6 +344,7 @@ func TestPersist_OwnNoticesAreOnlyThisInstances(t *testing.T) {
 	require.False(t, s.HasOwnPending("stale", nil))
 	require.True(t, s.HasOwnPending("fresh", nil))
 	require.Equal(t, []string{"fresh", "parent"}, s.OwnNoticeSessions())
+	require.Equal(t, []string{"fresh", "stale"}, s.PendingEventSessions(), "every instance's job events")
 }
 
 func TestPersist_AnEventSurvivesAsOwnAcrossTheSameInstancesRestart(t *testing.T) {

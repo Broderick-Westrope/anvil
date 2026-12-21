@@ -1076,7 +1076,8 @@ func CompareJobs(a, b JobInfo) int {
 
 // Transfer moves ownership of fromSession's published jobs to
 // toSession, except running auto jobs, whose IDs are returned in
-// toKill for the caller to kill outside the manager lock.
+// toKill for the caller to kill outside the manager lock. With toSession
+// the same as fromSession, it only picks out the jobs to kill.
 func (m *BackgroundShellManager) Transfer(fromSession, toSession string) (handed []JobInfo, toKill []string) {
 	var persisted []string
 	m.mu.Lock()
@@ -1086,7 +1087,7 @@ func (m *BackgroundShellManager) Transfer(fromSession, toSession string) (handed
 		kill := owned && bs.origin == OriginAuto && !bs.IsDone()
 		if owned && !kill {
 			bs.sessionID = toSession
-			if bs.persist != nil {
+			if bs.persist != nil && fromSession != toSession {
 				persisted = append(persisted, id)
 			}
 		}

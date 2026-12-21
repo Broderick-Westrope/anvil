@@ -507,8 +507,9 @@ func (o *Options) BranchSummaryOffer() BranchSummaryOffer {
 type BackgroundJobsOptions struct {
 	// WakeOnEvent starts a turn for an idle session when one of its
 	// background shell jobs completes or matches a watch. Finished
-	// background subagents wake it whatever this says.
-	WakeOnEvent *bool `json:"wake_on_event,omitempty" jsonschema:"description=Start a turn for an idle session when its background shell job completes or matches a watch. Finished background subagents wake it either way,default=false"`
+	// background subagents wake it whatever this says, and a lead's own jobs
+	// always wake that lead.
+	WakeOnEvent *bool `json:"wake_on_event,omitempty" jsonschema:"description=Start a turn for an idle session when its background shell job completes or matches a watch. Finished background subagents wake it either way; a lead's own jobs always wake that lead,default=false"`
 }
 
 // DefaultRequestTimeout bounds each LLM API request when

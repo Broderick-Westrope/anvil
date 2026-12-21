@@ -15,7 +15,7 @@ func Lead(chiefID string, l workspace.ChiefLead) api.Lead {
 		DisplayState: string(l.Display), StateSince: l.StateSince, Unseen: l.Unseen(), LastActivityAt: l.LastActivityAt(),
 		RunsElsewhere: l.RunsElsewhere, LastCallState: string(l.LastCallState), Cost: l.Cost,
 		CreatedAt: l.CreatedAt, FinishedAt: l.FinishedAt, ViewedAt: l.ViewedAt, ClosedAt: l.ClosedAt,
-		ClosedBy: string(l.ClosedBy), Result: leadResult(l.LastCallResult),
+		ClosedBy: string(l.ClosedBy), Result: leadResult(l.LastCallResult), WaitingOn: l.WaitingOn,
 	}
 	if l.CurrentTool != "" {
 		wire.CurrentActivity = &api.LeadActivity{Tool: l.CurrentTool}
@@ -27,9 +27,10 @@ func Lead(chiefID string, l workspace.ChiefLead) api.Lead {
 }
 
 // leadResult is a lead call's report from its stored notice, without the
-// subagent_id line the parent needs to resume it.
+// subagent_id line the parent needs to resume it, and with any block about
+// its background jobs, which is for the chief's model, as a tidy line.
 func leadResult(notice string) string {
-	body := jobevents.SubagentResultBody(notice)
+	body := jobevents.TidyJobsBlocks(jobevents.SubagentResultBody(notice))
 	if i := strings.LastIndex(body, "\n\nsubagent_id: "); i >= 0 && !strings.Contains(body[i+2:], "\n") {
 		body = body[:i]
 	}
@@ -42,7 +43,7 @@ func FromLead(l api.Lead) workspace.ChiefLead {
 			SessionID: l.SessionID, Handle: l.Handle, Title: l.Title, Label: l.Label,
 			LastCallState: session.SubagentCallState(l.LastCallState), Running: l.DisplayState == string(session.LeadWorking),
 			CreatedAt: l.CreatedAt, FinishedAt: l.FinishedAt, ViewedAt: l.ViewedAt, ClosedAt: l.ClosedAt, Cost: l.Cost,
-			ClosedBy: session.LeadCloser(l.ClosedBy),
+			ClosedBy: session.LeadCloser(l.ClosedBy), WaitingOn: l.WaitingOn,
 		},
 		Display: session.LeadState(l.DisplayState), StateSince: l.StateSince, RunsElsewhere: l.RunsElsewhere,
 	}

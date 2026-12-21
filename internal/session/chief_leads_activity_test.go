@@ -57,6 +57,9 @@ func TestALeadsActivityIsItsWorksEndOrLatestQuestion(t *testing.T) {
 		"closed by the user after a question":  {lead: asked(closedBy(ended(session.SubagentCallCompleted, 29_000), session.LeadClosedByUser, 30_000), 25_000), activity: 25_000, unseen: true},
 		"closed with no closer":                {lead: closedBy(session.ChiefLead{}, "", 30_000), activity: 0, unseen: false},
 		"open, with an earlier call stopped":   {lead: session.ChiefLead{LastCallState: session.SubagentCallCompleted, FinishedAt: 20_000, PrevCallState: session.SubagentCallCancelled, PrevCallFinishedAt: 10_000}, activity: 20_000, unseen: true},
+		"waiting on its own job":               {lead: session.ChiefLead{LastCallState: session.SubagentCallCompleted, FinishedAt: 20_000, WaitingOn: "job: e2e"}, activity: 0, unseen: false},
+		"failed with its own job running":      {lead: session.ChiefLead{LastCallState: session.SubagentCallFailed, FinishedAt: 20_000, WaitingOn: "job: e2e"}, activity: 20_000, unseen: true},
+		"asked while waiting on its own job":   {lead: asked(session.ChiefLead{LastCallState: session.SubagentCallCompleted, FinishedAt: 20_000, WaitingOn: "job: e2e"}, 21_000), activity: 21_000, unseen: true},
 		"open, ignoring an earlier call":       {lead: session.ChiefLead{LastCallState: session.SubagentCallCompleted, FinishedAt: 20_000, PrevCallState: session.SubagentCallCompleted, PrevCallFinishedAt: 30_000}, viewed: 21_000, activity: 20_000, unseen: false},
 	}
 	for name, tt := range tests {

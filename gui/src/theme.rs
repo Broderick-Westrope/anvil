@@ -192,6 +192,7 @@ stroke_icon!(RIGHT, "anvil-right", r#"<path d="M6 4l4 4-4 4"/>"#);
 stroke_icon!(DOWN, "anvil-down", r#"<path d="M4 6l4 4 4-4"/>"#);
 stroke_icon!(CHECK, "anvil-check", r#"<path d="M3.5 8.5l3 3 6-7"/>"#);
 stroke_icon!(DASH, "anvil-dash", r#"<circle cx="8" cy="8" r="5" stroke-dasharray="2.2 2.6"/>"#);
+stroke_icon!(CLOCK, "anvil-clock", r#"<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/>"#);
 stroke_icon!(STOP, "anvil-stop", r#"<rect x="4.5" y="4.5" width="7" height="7" rx="1.6" fill="currentColor" stroke="none"/>"#);
 stroke_icon!(SEARCH, "anvil-search", r#"<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/>"#);
 stroke_icon!(STEER, "anvil-steer", r#"<path d="M2.5 8h8M7.5 4.5L11 8l-3.5 3.5M13.5 3v10"/>"#);

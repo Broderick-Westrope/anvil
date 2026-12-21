@@ -465,6 +465,8 @@ pub enum Kind {
     Failed,
     Review,
     Working,
+    /// A lead waiting on its own background jobs, which wake it.
+    Waiting,
     Idle,
     Stopped,
     Handled,
@@ -579,8 +581,8 @@ fn question_handle(model: &Model, q: &Question) -> String {
 
 /// The attention queue, in the mock's sections: open and proposed questions, pending
 /// permissions and failed leads need Brodie (an answered question leaves, and its lead shows as
-/// any other); done leads wait for review; working and idle leads, then stopped ones, show last. A lead shows once:
-/// while it has a question or permission in the queue, that row stands for it. Oldest first
+/// any other); done leads wait for review; working, waiting and idle leads, then stopped ones,
+/// show last. A lead shows once: while it has a question or permission in the queue, that row stands for it. Oldest first
 /// (working leads by when they started). Needs you is always there, even empty. Rows in
 /// `hidden` (sends held or in flight) are left out.
 pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
@@ -639,6 +641,11 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
             "working" => {
                 let mut item = row(Kind::Working, lead.created_at);
                 item.status = lead.current_activity.as_ref().map(|a| a.tool.clone()).unwrap_or_default();
+                working.push(item);
+            }
+            "waiting" => {
+                let mut item = row(Kind::Waiting, lead.created_at);
+                item.status = if lead.waiting_on.is_empty() { "waiting".into() } else { format!("waiting on {}", lead.waiting_on) };
                 working.push(item);
             }
             "idle" => {
@@ -1115,6 +1122,15 @@ mod tests {
         model.apply_event("chief", lead("asking", "working", 50));
         model.apply_event(
             "chief",
+            event(
+                "lead.changed",
+                "lead:watching",
+                json!({"session_id": "watching", "handle": "watching", "display_state": "waiting", "created_at": 250,
+                    "state_since": 900, "waiting_on": "job: Watch #409/#410"}),
+            ),
+        );
+        model.apply_event(
+            "chief",
             event("permission.requested", "permission:p", json!({"id": "p", "session_id": "asking", "input": "make test\nmore"})),
         );
         let groups = queue(&model, &BTreeSet::new());
@@ -1125,6 +1141,7 @@ mod tests {
             [
                 ("@early".into(), Kind::Working, 100, "bash".into()),
                 ("@resting".into(), Kind::Idle, 200, "idle".into()),
+                ("@watching".into(), Kind::Waiting, 250, "waiting on job: Watch #409/#410".into()),
                 ("@late".into(), Kind::Working, 300, "bash".into())
             ]
         );
