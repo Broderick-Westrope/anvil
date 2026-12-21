@@ -7,6 +7,7 @@ use rune_kit::{Markdown, MarkdownStyle};
 use super::dock;
 use crate::api::{Permission, Question};
 use crate::app::State;
+use crate::copy;
 use crate::links;
 use crate::model::{self, Target};
 use crate::paths;
@@ -171,6 +172,7 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
         .diagram(p.page, p.line, p.ink3)
         .diagram_surface(p.wash, p.wash, p.hover)
         .diagram_font(sans(11.5, 500.0).lh(15.0));
+    let ink = (p.ink3, p.ink);
     let linking = s.linking();
     let (mention, code, targets) = (linking.clone(), linking.clone(), linking.clone());
     Markdown::new(paths::escape_home_tildes(source))
@@ -200,7 +202,29 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
                 s.follow_link(url, tx);
             }
         })
+        .on_link_secondary(move |s: &mut State, url: &str, at, tx: &mut Tx| {
+            let copy = copy::of_link(url, &s.linking());
+            copy::menu(vec![copy], Some(url.to_string()), at, tx);
+        })
+        .code_frame_key(format!("{:?}", (p.ink3, p.ink)))
+        .code_frame(move |card, code| code_frame(card, code.index, code.source, ink))
         .render(&style)
+}
+
+/// A code block with a Copy button in its top-right corner.
+fn code_frame(card: El, index: usize, source: &str, (rest, lit): (rune::Color, rune::Color)) -> El {
+    let source = source.trim_end_matches('\n').to_string();
+    let button = text("Copy")
+        .key(format!("copy-code-{index}"))
+        .label("Copy code")
+        .font(sans(12.0, 500.0))
+        .color(rest)
+        .group_color(lit)
+        .px(10.0)
+        .py(6.0)
+        .pin(None, Some(4.0), Some(4.0), None)
+        .on_press(move |s: &mut State, tx: &mut Tx| s.copy(&source, tx));
+    col().key(format!("code-{index}")).w_full().hover_group().child(card).child(button)
 }
 
 fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {

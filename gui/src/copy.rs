@@ -1,6 +1,124 @@
 //! Copying from the window: rendered Markdown is selectable text, and IDs and links copy their
 //! exact value from a right-click menu.
 
+use rune::{El, PointerPress, PopupItem, PopupMenu, Tx};
+
+use crate::app::State;
+use crate::links::{LEAD, Linking};
+use crate::paths::path_of;
+
+/// The longest value a "Copied …" toast shows whole.
+const SHOWN: usize = 60;
+
+/// One value a menu can copy: its item reads "Copy {what}".
+#[derive(Clone, Debug, PartialEq)]
+pub struct Copy {
+    pub what: &'static str,
+    pub value: String,
+}
+
+impl Copy {
+    pub fn new(what: &'static str, value: impl Into<String>) -> Copy {
+        Copy { what, value: value.into() }
+    }
+}
+
+/// What a link in Markdown copies: a web link's URL, a lead's `@handle`, a file's path.
+pub fn of_link(url: &str, linking: &Linking) -> Copy {
+    if let Some(id) = url.strip_prefix(LEAD) {
+        let handle = linking.by_handle.iter().find(|(_, lead)| *lead == id).map(|(handle, _)| handle.as_str());
+        return Copy::new("handle", handle.map_or_else(|| id.to_string(), |handle| format!("@{handle}")));
+    }
+    match path_of(url) {
+        Some(path) => Copy::new("path", path),
+        None => Copy::new("link", url),
+    }
+}
+
+/// A lead's handle as the chief writes it.
+pub fn handle(handle: &str) -> String {
+    format!("@{}", handle.trim_start_matches('@'))
+}
+
+impl State {
+    /// Puts `value` on the clipboard and says so.
+    pub fn copy(&mut self, value: &str, tx: &mut Tx) {
+        tx.copy(value.to_string());
+        let shown = match value.lines().count() {
+            0 | 1 if value.chars().count() <= SHOWN => value.to_string(),
+            0 | 1 => format!("{}…", value.chars().take(SHOWN - 1).collect::<String>()),
+            lines => format!("{lines} lines"),
+        };
+        self.actions.say(format!("Copied {shown}"), tx.clock());
+    }
+}
+
+/// Opens the copy menu at `at`: "Open" first when `open` is a link to follow, then one item per
+/// value.
+pub fn menu(copies: Vec<Copy>, open: Option<String>, at: PointerPress, tx: &mut Tx) {
+    tx.popup_menu(items(&copies, open.is_some()), at, move |s: &mut State, picked, tx| match picked {
+        Some("open") => {
+            if let Some(url) = &open {
+                s.follow_link(url, tx);
+            }
+        }
+        Some(at) => {
+            if let Some(copy) = at.parse::<usize>().ok().and_then(|at| copies.get(at)) {
+                s.copy(&copy.value, tx);
+            }
+        }
+        None => {}
+    });
+}
+
+fn items(copies: &[Copy], open: bool) -> PopupMenu {
+    let mut menu = PopupMenu::new();
+    if open {
+        menu = menu.item(PopupItem::new("open", "Open")).separator();
+    }
+    for (at, copy) in copies.iter().enumerate() {
+        menu = menu.item(PopupItem::new(at.to_string(), format!("Copy {}", copy.what)));
+    }
+    menu
+}
+
+/// `el` with a right-click menu copying `copies`.
+pub fn on_right_click(el: El, copies: Vec<Copy>) -> El {
+    if copies.is_empty() {
+        return el;
+    }
+    el.on_secondary_press(move |_: &mut State, at: PointerPress, tx: &mut Tx| menu(copies.clone(), None, at, tx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Copy, items, of_link};
+    use crate::links::Linking;
+
+    fn titles(menu: &rune::PopupMenu) -> Vec<&str> {
+        menu.entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                rune::PopupEntry::Item(item) => Some(item.title()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_links_menu_opens_it_then_copies_its_exact_value() {
+        let linking = Linking::new([("@tally-lint".to_string(), "lead-lint".to_string())], "/home/b".into(), 0);
+        let web = of_link("https://github.com/o/r/pull/9", &linking);
+        assert_eq!(web, Copy::new("link", "https://github.com/o/r/pull/9"));
+        assert_eq!(titles(&items(&[web], true)), ["Open", "Copy link"]);
+        assert_eq!(of_link("lead:lead-lint", &linking), Copy::new("handle", "@tally-lint"));
+        assert_eq!(of_link("lead:lead-gone", &linking), Copy::new("handle", "lead-gone"));
+        assert_eq!(of_link("file:///tmp/a%25b.md", &linking), Copy::new("path", "/tmp/a%b.md"));
+        let ids = [Copy::new("handle", "@a"), Copy::new("question ID", "q3")];
+        assert_eq!(titles(&items(&ids, false)), ["Copy handle", "Copy question ID"]);
+    }
+}
+
 #[cfg(test)]
 mod headless {
     use std::sync::mpsc;
@@ -75,5 +193,59 @@ mod headless {
         cmd(&mut rt, "c");
         let copied = board.text().map(|t| t.to_string());
         assert_eq!(copied.as_deref(), Some("First bold paragraph.\n\nSecond paragraph with code."));
+    }
+
+    /// Right-clicks the element keyed `key`, then picks `id` from the menu it opened.
+    pub(crate) fn right_click(rt: &mut rune::Runtime<State>, key: &str, id: &str) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element {key}"));
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.resolve_popup(Some(id)).unwrap_or_else(|why| panic!("no menu on {key}: {why:?}"));
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn copied(board: &rune::clipboard::MemoryClipboard) -> Option<String> {
+        board.text().map(|t| t.to_string())
+    }
+
+    #[test]
+    fn a_links_menu_copies_its_url_a_leads_handle_and_a_files_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("plan.md");
+        std::fs::write(&doc, "# Plan").unwrap();
+        let (mut rt, board) = runtime();
+        say(&mut rt, "c2", &format!("See https://github.com/o/r/pull/9, @tally-lint and {}.", doc.display()));
+
+        right_click(&mut rt, "https://github.com/o/r/pull/9", "0");
+        assert_eq!(copied(&board).as_deref(), Some("https://github.com/o/r/pull/9"));
+        assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Copied https://github.com/o/r/pull/9"));
+
+        right_click(&mut rt, "lead:lead-lint", "0");
+        assert_eq!(copied(&board).as_deref(), Some("@tally-lint"));
+
+        let file = format!("{}{}", crate::paths::FILE, doc.display());
+        right_click(&mut rt, &file, "0");
+        assert_eq!(copied(&board).as_deref(), Some(doc.display().to_string().as_str()));
+
+        right_click(&mut rt, "lead:lead-lint", "open");
+        assert_eq!(rt.state.selected, Some(crate::model::Target::Lead("lead-lint".into())));
+    }
+
+    #[test]
+    fn a_code_block_has_a_copy_button_that_copies_its_source() {
+        let (mut rt, board) = runtime();
+        say(&mut rt, "c3", "Run this:\n\n```sh\ngo test ./...\ntask install-gui\n```\n");
+        let button = rt.elements().into_iter().find(|e| e.path.contains("chief-line-c3/") && e.key.as_deref() == Some("copy-code-0"));
+        let button = button.expect("a copy button on the code block");
+        let (x, y) = (button.rect[0] + button.rect[2] / 2.0, button.rect[1] + button.rect[3] / 2.0);
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(copied(&board).as_deref(), Some("go test ./...\ntask install-gui"));
     }
 }
