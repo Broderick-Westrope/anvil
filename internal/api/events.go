@@ -44,6 +44,9 @@ type PermissionRequest struct {
 	BouncerNote   string          `json:"bouncer_note,omitempty"`
 	Bouncer       json.RawMessage `json:"bouncer,omitempty"`
 	Review        json.RawMessage `json:"review,omitempty"`
+	// ConfirmRule names the confirm rule that raised the prompt: answer
+	// it with allow_once or deny only.
+	ConfirmRule string `json:"confirm_rule,omitempty"`
 	// RootSessionID is the root of SessionID's tree, which holds the
 	// prompt's slot, and Audience the clients it is addressed to.
 	RootSessionID string   `json:"root_session_id,omitempty"`

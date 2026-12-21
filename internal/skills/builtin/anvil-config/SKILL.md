@@ -292,9 +292,9 @@ Hooks are user-defined commands under `hooks` in `anvil.json` that run before to
 ```
 
 Rules are keyed by a glob matching the tool name. The value is either an
-action (`allow`, `ask`, `deny`) or an object of per-input rules. Rules are
-evaluated in order and **the last match wins**, so broad rules go first and
-narrow exceptions after.
+action (`allow`, `ask`, `confirm`, `deny`) or an object of per-input rules.
+Rules are evaluated in order and **the last match wins**, so broad rules go
+first and narrow exceptions after.
 
 The matched input per tool: full command (`bash`), file path
 (`edit`/`write`/`view`/`ls`), URL (`fetch`/`download`). MCP tools match on
@@ -318,10 +318,14 @@ rule. Three things become segments of their own:
 A tool rule whose sub-rules all miss falls through to earlier matches — add a
 `"*"` sub-rule to make a tool's rules exhaustive.
 
-`--yolo` promotes `ask` to `allow` but honours `deny`; `--yolo=full` bypasses
-everything. To start every interactive session at a level without the flag,
-set top-level `"yolo": "off" | "standard" | "full"` in the user-level config
-(`~/.config/anvil/anvil.json`). It is ignored in project and workspace
+`--yolo` promotes `ask` to `allow` but honours `deny` and `confirm`;
+`--yolo=full` bypasses everything. `confirm` always prompts, with only Allow
+and Deny: no yolo-standard, bouncer or session grant answers it, a later
+`allow` doesn't lift it, and it denies in `anvil run`. A rule covers only
+the spellings its pattern matches, so add `git -C * push *` beside
+`git push *`. To start every interactive session at a level without the
+flag, set top-level `"yolo": "off" | "standard" | "full"` in the
+user-level config (`~/.config/anvil/anvil.json`). It is ignored in project and workspace
 configs, `--yolo` / `--yolo=false` override it, and `anvil run` ignores it.
 
 Anvil masks credentials in everything it sends to a model, replacing each

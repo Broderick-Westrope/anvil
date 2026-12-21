@@ -15,7 +15,8 @@ type YoloLevel int
 const (
 	// YoloOff means all permissions are enforced normally.
 	YoloOff YoloLevel = iota
-	// YoloStandard promotes ask → allow, but deny is still respected.
+	// YoloStandard promotes ask → allow, but deny and confirm are still
+	// respected.
 	// With an enforcing bouncer, the bouncer decides first
 	// and yolo only approves what it would escalate to the human.
 	YoloStandard

@@ -744,3 +744,28 @@ func TestPermissions_HeaderNamesABackgroundRequester(t *testing.T) {
 	require.Contains(t, ansi.Strip(p.renderHeader(100)), "Permission Required · fixer-3a2f")
 	require.NotContains(t, ansi.Strip(newTestPermissions(t).renderHeader(100)), "·")
 }
+
+func TestPermissions_ConfirmPromptOffersOnlyAllowAndDeny(t *testing.T) {
+	t.Parallel()
+	s := styles.TokyoNight()
+	p := NewPermissions(&common.Common{Styles: &s}, permission.PermissionRequest{
+		ID: "perm-confirm", ToolCallID: "tool-call-confirm", ToolName: "bash", Input: "gh pr comment 7", ConfirmRule: "bash:gh *pr comment *",
+	})
+	require.Equal(t, []permissionOption{optionAllow, optionDeny}, p.options())
+	require.Equal(t, 1, p.selectedOption, "a confirm prompt starts on Deny")
+	require.Contains(t, ansi.Strip(p.renderHeader(100)), "bash:gh *pr comment * (confirm)")
+	require.Empty(t, p.renderPatternInput(100), "no grant to edit a pattern for")
+	p.HandleMsg(keyMsg('e'))
+	require.False(t, p.patternFocused)
+	buttons := ansi.Strip(p.renderButtons(100, false))
+	require.NotContains(t, buttons, "Session")
+	require.NotContains(t, buttons, "Forever")
+
+	require.Nil(t, p.HandleMsg(keyMsg('s')))
+	require.Nil(t, p.HandleMsg(keyMsg('f')))
+	require.False(t, p.foreverExpanded)
+
+	resp, ok := p.HandleMsg(keyMsg('a')).(ActionPermissionResponse)
+	require.True(t, ok)
+	require.Equal(t, PermissionAllow, resp.Action)
+}

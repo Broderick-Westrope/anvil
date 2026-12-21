@@ -1,6 +1,7 @@
 package permission
 
 import (
+	"cmp"
 	"log/slog"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
@@ -13,13 +14,16 @@ type EvaluateResult struct {
 	Action      config.PermissionAction
 	MatchedRule string // The pattern that produced this action (for logging).
 	IsDefault   bool   // True if no rule matched, using default "ask".
+	// ConfirmRule is the first confirm rule any input hit, set even when a
+	// deny decided Action, so an auto-approved session still refuses.
+	ConfirmRule string
 }
 
 // Evaluate walks the ordered rule list and returns the final action.
 // Rules are evaluated in order; last match wins.
 // configRules are from merged user+project config.
 // sessionRules are ephemeral grants for the current session.
-// Session grants can upgrade ask→allow but NOT deny→allow (enforced here).
+// Session grants can upgrade ask→allow but not deny or confirm.
 func Evaluate(
 	toolName string,
 	toolInput string,
@@ -31,57 +35,34 @@ func Evaluate(
 	// Walk session rules for a possible upgrade.
 	sessionResult := evaluateRules(toolName, toolInput, sessionRules)
 
-	// If no config rule matched and no session rule matched, default to ask.
-	if !configResult.matched && !sessionResult.matched {
-		return EvaluateResult{
-			Action:    config.PermissionAsk,
-			IsDefault: true,
-		}
-	}
-
-	// If no session rule matched, use the config result.
-	if !sessionResult.matched {
-		return EvaluateResult{
-			Action:      configResult.action,
-			MatchedRule: configResult.pattern,
-		}
-	}
-
-	// If no config rule matched, use the session result.
-	if !configResult.matched {
-		return EvaluateResult{
-			Action:      sessionResult.action,
-			MatchedRule: sessionResult.pattern,
-			FromSession: true,
-		}
-	}
-
-	// Both matched. Session rules cannot override deny.
-	if configResult.action == config.PermissionDeny {
-		slog.Debug("Session rule cannot override config deny",
+	var result EvaluateResult
+	switch {
+	case !configResult.matched && !sessionResult.matched:
+		// No rule matched: default to ask.
+		result = EvaluateResult{Action: config.PermissionAsk, IsDefault: true}
+	case !sessionResult.matched:
+		result = EvaluateResult{Action: configResult.action, MatchedRule: configResult.pattern}
+	case !configResult.matched:
+		result = EvaluateResult{Action: sessionResult.action, MatchedRule: sessionResult.pattern, FromSession: true}
+	case configResult.action.Protected():
+		slog.Debug("Session rule cannot override config deny or confirm",
 			"tool", toolName,
 			"config_pattern", configResult.pattern,
 			"session_pattern", sessionResult.pattern,
 		)
-		return EvaluateResult{
-			Action:      config.PermissionDeny,
-			MatchedRule: configResult.pattern,
-		}
+		result = EvaluateResult{Action: configResult.action, MatchedRule: configResult.pattern}
+	default:
+		result = EvaluateResult{Action: sessionResult.action, MatchedRule: sessionResult.pattern, FromSession: true}
 	}
-
-	// Session rule takes effect.
-	return EvaluateResult{
-		Action:      sessionResult.action,
-		MatchedRule: sessionResult.pattern,
-		FromSession: true,
-	}
+	result.ConfirmRule = cmp.Or(configResult.confirm, sessionResult.confirm)
+	return result
 }
 
 // EvaluateAll evaluates multiple inputs against the rules and combines
-// the results, worst outcome first: any deny wins, then any ask (or
-// unmatched input), and only if every input is allowed is the overall
-// action allow. The returned MatchedRule references the deciding
-// input's rule.
+// the results, worst outcome first: any deny wins, then any confirm,
+// then any ask (or unmatched input), and only if every input is allowed
+// is the overall action allow. The returned MatchedRule references the
+// deciding input's rule.
 //
 // An empty inputs slice is evaluated as a single empty input
 // (tool-name-only matching).
@@ -96,13 +77,16 @@ func EvaluateAll(
 	}
 
 	var (
-		denyResult *EvaluateResult
-		askResult  *EvaluateResult
-		lastResult EvaluateResult
+		denyResult    *EvaluateResult
+		confirmResult *EvaluateResult
+		askResult     *EvaluateResult
+		lastResult    EvaluateResult
 	)
 
+	var confirmRule string
 	for _, input := range inputs {
 		result := Evaluate(toolName, input, configRules, sessionRules)
+		confirmRule = cmp.Or(confirmRule, result.ConfirmRule)
 		slog.Debug("Permission segment evaluated",
 			"tool", toolName,
 			"input", input,
@@ -114,6 +98,10 @@ func EvaluateAll(
 			if denyResult == nil {
 				denyResult = &result
 			}
+		case config.PermissionConfirm:
+			if confirmResult == nil {
+				confirmResult = &result
+			}
 		case config.PermissionAsk:
 			if askResult == nil {
 				askResult = &result
@@ -123,7 +111,11 @@ func EvaluateAll(
 	}
 
 	if denyResult != nil {
+		denyResult.ConfirmRule = confirmRule
 		return *denyResult
+	}
+	if confirmResult != nil {
+		return *confirmResult
 	}
 	if askResult != nil {
 		return *askResult
@@ -136,9 +128,14 @@ type ruleResult struct {
 	matched bool
 	action  config.PermissionAction
 	pattern string
+	// confirm is the first confirm rule that matched, if any.
+	confirm string
 }
 
-// evaluateRules walks rules in order, returning the last matching result.
+// evaluateRules walks rules in order, returning the last matching result,
+// except that a later allow or ask never lifts an earlier confirm: a
+// grant appended to the config, or a project config's rule, can't remove
+// the prompt a confirm rule promised. Only a later deny outranks it.
 //
 // Note: when a rule's tool pattern matches but none of its sub-rules
 // match the input, the rule is treated as not matched — any earlier
@@ -146,6 +143,12 @@ type ruleResult struct {
 // exhaustive, include a catch-all sub-rule such as "*": "ask".
 func evaluateRules(toolName, toolInput string, rules []config.PermissionRule) ruleResult {
 	var result ruleResult
+	hit := func(action config.PermissionAction, pattern string) {
+		result.matched, result.action, result.pattern = true, action, pattern
+		if action == config.PermissionConfirm && result.confirm == "" {
+			result.confirm = pattern
+		}
+	}
 
 	for _, rule := range rules {
 		toolMatched, err := match.Match(rule.ToolPattern, toolName)
@@ -168,11 +171,7 @@ func evaluateRules(toolName, toolInput string, rules []config.PermissionRule) ru
 				if !inputMatched {
 					continue
 				}
-				result = ruleResult{
-					matched: true,
-					action:  sub.Action,
-					pattern: rule.ToolPattern + ":" + sub.InputPattern,
-				}
+				hit(sub.Action, rule.ToolPattern+":"+sub.InputPattern)
 				slog.Debug("Permission sub-rule matched",
 					"tool", toolName,
 					"input", toolInput,
@@ -182,12 +181,7 @@ func evaluateRules(toolName, toolInput string, rules []config.PermissionRule) ru
 				)
 			}
 		} else {
-			// Tool-level action.
-			result = ruleResult{
-				matched: true,
-				action:  rule.Action,
-				pattern: rule.ToolPattern,
-			}
+			hit(rule.Action, rule.ToolPattern)
 			slog.Debug("Permission rule matched",
 				"tool", toolName,
 				"pattern", rule.ToolPattern,
@@ -196,5 +190,8 @@ func evaluateRules(toolName, toolInput string, rules []config.PermissionRule) ru
 		}
 	}
 
+	if result.confirm != "" && !result.action.Protected() {
+		result.action, result.pattern = config.PermissionConfirm, result.confirm
+	}
 	return result
 }

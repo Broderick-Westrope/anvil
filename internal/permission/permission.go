@@ -157,13 +157,18 @@ type PermissionRequest struct {
 	Review *ReviewSummary `json:"review,omitempty"`
 	// CreatedAt is when the prompt was shown, Unix ms.
 	CreatedAt int64 `json:"created_at,omitempty"`
+	// ConfirmRule names the confirm rule that raised the prompt. Such a
+	// prompt takes only a one-off allow or a deny, since neither a session
+	// nor a forever grant can lift the rule.
+	ConfirmRule string `json:"confirm_rule,omitempty"`
 }
 
 type PendingPermission struct {
-	ID         string
-	SessionID  string
-	ToolCallID string
-	ToolName   string
+	ID          string
+	SessionID   string
+	ToolCallID  string
+	ToolName    string
+	ConfirmRule string
 }
 
 type Service interface {
@@ -382,7 +387,7 @@ func (s *permissionService) Request(ctx context.Context, opts CreatePermissionRe
 	// The bouncer runs before the session's prompt slot is taken, so
 	// requests are classified in parallel rather than queued behind a
 	// human prompt.
-	if s.shouldAssess(p) {
+	if !p.confirm && s.shouldAssess(p) {
 		res, decided, err := s.consultBouncer(ctx, opts, r)
 		if decided {
 			return res, err
@@ -419,6 +424,8 @@ func (s *permissionService) consultBouncer(ctx context.Context, opts CreatePermi
 			// A rule added since the cached allow wins over it.
 			if p2 := s.evaluatePolicy(opts); p2.resolved {
 				return s.finishPolicy(opts, p2, nil), true, nil
+			} else if p2.confirm {
+				return RequestResult{}, false, nil
 			}
 			slog.Debug("Bouncer allow cache hit", "tool", opts.ToolName)
 			return s.finish(opts, DecisionSourceBouncer, VerdictAllow, "", cachedAllowRecord(), ""), true, nil
@@ -437,6 +444,9 @@ func (s *permissionService) consultBouncer(ctx context.Context, opts CreatePermi
 	p2 := s.evaluatePolicy(opts)
 	if p2.resolved {
 		return s.finishPolicy(opts, p2, r.details), true, nil
+	}
+	if p2.confirm {
+		return RequestResult{}, false, nil
 	}
 
 	if mode == BouncerEnforce {
@@ -486,7 +496,8 @@ func (s *permissionService) promptHuman(ctx context.Context, opts CreatePermissi
 	// while this request waited for the prompt slot.
 	// Requests resolved here never reach the human, so their review has
 	// nothing to be compared with and is dropped.
-	if p3 := s.evaluatePolicy(opts); p3.resolved {
+	p3 := s.evaluatePolicy(opts)
+	if p3.resolved {
 		r.review.stop()
 		return s.finishPolicy(opts, p3, r.details), nil
 	} else if p3.yolo && !r.bouncerDenied {
@@ -494,6 +505,10 @@ func (s *permissionService) promptHuman(ctx context.Context, opts CreatePermissi
 		// yolo never prompts.
 		r.review.stop()
 		return s.finish(opts, DecisionSourceYolo, VerdictAllow, "", r.details, ""), nil
+	}
+	r.perm.ConfirmRule = ""
+	if p3.confirm {
+		r.perm.ConfirmRule = p3.matchedRule
 	}
 
 	respCh := make(chan permissionResponse, 1)
@@ -578,11 +593,15 @@ type policyResult struct {
 	// yolo marks an ask that yolo-standard would approve, deferred so the
 	// bouncer decides first. Yolo approves it if the bouncer escalates.
 	yolo bool
+	// confirm marks a request a confirm rule sends to the human: yolo,
+	// the bouncer and session auto-approval never answer it.
+	confirm bool
 }
 
-// evaluatePolicy applies config and session rules, session auto-approval
-// and yolo-standard promotion. It reads fresh snapshots on every call so it
-// can be re-run at each commit boundary.
+// evaluatePolicy applies config and session rules, confirm rules,
+// session auto-approval and yolo-standard promotion, in that order. It
+// reads fresh snapshots on every call so it can be re-run at each commit
+// boundary.
 func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyResult {
 	s.autoApproveSessionsMu.RLock()
 	autoApprove := s.autoApproveSessions[opts.SessionID]
@@ -614,6 +633,19 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 		"is_default", result.IsDefault,
 	)
 
+	confirmRule := result.ConfirmRule
+	if autoApprove && confirmRule != "" {
+		return policyResult{
+			resolved:    true,
+			source:      DecisionSourceRule,
+			verdict:     VerdictDeny,
+			matchedRule: confirmRule,
+			reason:      fmt.Sprintf("rule %q needs the user's confirmation, and this session has nobody to ask", confirmRule),
+		}
+	}
+	if result.Action == config.PermissionConfirm {
+		return policyResult{matchedRule: result.MatchedRule, confirm: true}
+	}
 	if autoApprove && result.Action != config.PermissionDeny {
 		return policyResult{resolved: true, source: DecisionSourceAutoSession, verdict: VerdictAllow}
 	}
@@ -710,10 +742,11 @@ func (s *permissionService) PendingRequest() (PendingPermission, bool) {
 	// updated concurrently without this lock.
 	oldest := s.active[0]
 	return PendingPermission{
-		ID:         oldest.ID,
-		SessionID:  oldest.SessionID,
-		ToolCallID: oldest.ToolCallID,
-		ToolName:   oldest.ToolName,
+		ID:          oldest.ID,
+		SessionID:   oldest.SessionID,
+		ToolCallID:  oldest.ToolCallID,
+		ToolName:    oldest.ToolName,
+		ConfirmRule: oldest.ConfirmRule,
 	}, true
 }
 
@@ -722,7 +755,7 @@ func (s *permissionService) PendingRequests() []PendingPermission {
 	defer s.activeRequestMu.Unlock()
 	var out []PendingPermission
 	for _, p := range s.active {
-		out = append(out, PendingPermission{ID: p.ID, SessionID: p.SessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName})
+		out = append(out, PendingPermission{ID: p.ID, SessionID: p.SessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName, ConfirmRule: p.ConfirmRule})
 	}
 	return out
 }
@@ -778,6 +811,16 @@ func (s *permissionService) GrantSession(sessionID, toolPattern, inputPattern st
 func (s *permissionService) GrantForever(toolPattern string, inputPattern string, action config.PermissionAction, scope config.Scope) error {
 	if s.configStore == nil {
 		return fmt.Errorf("no config store configured")
+	}
+
+	// The rule is written to one scope's file, but configs merge, so a
+	// project rule with a user confirm rule's pattern would replace it on
+	// the next load. Check the merged rules.
+	s.configRulesMu.RLock()
+	lifts := config.LiftsConfirm(s.configRules, toolPattern, inputPattern, action)
+	s.configRulesMu.RUnlock()
+	if lifts {
+		return fmt.Errorf("%s %q would replace a confirm rule; edit the config to change it", toolPattern, inputPattern)
 	}
 
 	if err := s.configStore.SetPermissionRule(scope, toolPattern, inputPattern, action); err != nil {

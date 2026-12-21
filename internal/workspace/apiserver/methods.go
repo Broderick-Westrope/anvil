@@ -233,6 +233,10 @@ func (s *Server) turnCancel(_ context.Context, call *callContext, p sessionRef) 
 
 var decisions = map[string]bool{"allow_once": true, "allow_session": true, "allow_forever": true, "deny": true}
 
+// confirmDecisions are the answers a confirm prompt takes, since no grant
+// can lift its rule.
+var confirmDecisions = map[string]struct{}{"allow_once": {}, "deny": {}}
+
 func (s *Server) permissionAnswer(_ context.Context, call *callContext, p permissionAnswerParams) (api.PermissionAnswerResult, error) {
 	if !decisions[p.Decision] {
 		return api.PermissionAnswerResult{}, &api.Error{Reason: api.ReasonBadRequest, Message: fmt.Sprintf("unknown decision %q", p.Decision)}
@@ -245,6 +249,10 @@ func (s *Server) permissionAnswer(_ context.Context, call *callContext, p permis
 	i := slices.IndexFunc(waiting, func(w permission.PendingPermission) bool { return w.ID == p.ID })
 	if i < 0 {
 		return api.PermissionAnswerResult{}, &api.Error{Reason: api.ReasonAlreadyResolved, Message: "the prompt is no longer pending"}
+	}
+	_, takes := confirmDecisions[p.Decision]
+	if waiting[i].ConfirmRule != "" && !takes {
+		return api.PermissionAnswerResult{}, &api.Error{Reason: api.ReasonBadRequest, Message: "a confirm prompt takes only allow_once or deny"}
 	}
 	var res api.PermissionAnswerResult
 	if grant := s.ruleGrant(waiting[i].SessionID, p); grant != nil {

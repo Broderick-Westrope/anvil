@@ -205,7 +205,7 @@ func (t *tally) candidates(a *analyzer, ix *evidenceIndex) ([]Candidate, []Candi
 			if action != config.PermissionAction(c.Kind) {
 				covered = false
 			}
-			if c.Kind == KindAllow && action == config.PermissionDeny {
+			if c.Kind == KindAllow && action.Protected() {
 				valid = false
 			}
 		}
@@ -293,7 +293,7 @@ func (a *analyzer) validate(c Candidate, ix *evidenceIndex) bool {
 			if c.InputPattern != "" && !a.matches(c.InputPattern, input) {
 				continue
 			}
-			if a.action(e.record.ToolName, input) == config.PermissionDeny {
+			if a.action(e.record.ToolName, input).Protected() {
 				return false
 			}
 		}

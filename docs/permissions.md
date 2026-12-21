@@ -1,12 +1,13 @@
 # Permissions
 
 By default, Anvil asks you for permission before running tool calls. You can
-define rules that automatically allow, ask, or deny instead.
+define rules that automatically allow, ask, confirm, or deny instead.
 
 Rules are keyed by a glob matching the tool name, and the value is either an
-action (`allow`, `ask`, `deny`) or an object of per-input rules. Rules are
-evaluated **in order, and the last match wins** — so put broad rules first and
-narrow exceptions after.
+action (`allow`, `ask`, `confirm`, `deny`) or an object of per-input rules.
+Rules are evaluated **in order, and the last match wins** — so put broad
+rules first and narrow exceptions after. The one exception is
+[`confirm`](#confirm), which a later `allow` or `ask` doesn't lift.
 
 ```json
 {
@@ -80,7 +81,8 @@ so a deny rule can't be dodged by respelling the command:
 ```
 
 All of these are denied by `"rm *": "deny"`. Command names only known at
-runtime (`$cmd`, `$(echo rm)`) can't be resolved, so they always prompt.
+runtime (`$cmd`, `$(echo rm)`) can't be resolved, so they fall through to
+`ask`, which [yolo](#yolo-mode) approves.
 
 Because segments combine worst-outcome-first, splitting these out can only
 make a command stricter, never more permissive. The one cost is that a
@@ -95,13 +97,68 @@ dialog (press `e` to edit it), so you can widen `git push origin main` to
 `git push *` before granting. Redirection segments are never widened, so
 approving a write to one path doesn't grant writes everywhere. Forever grants
 are written to your config — either the project config (`.anvil/anvil.json`)
-or your user config.
+or your user config. A session grant never overrides a `deny` or `confirm`
+rule, and a [`confirm`](#confirm) prompt offers neither grant.
+
+## Confirm
+
+`confirm` asks like `ask`, but no rule-based shortcut answers it for you:
+standard yolo doesn't promote it, the [bouncer](#bouncer) never sees it, and
+session grants don't override it. Its prompt starts on Deny and takes only
+Allow (this once) or Deny. Use it for the few things you want to see every
+time even with yolo on, such as anything that posts where other people will
+see it:
+
+```json
+{
+  "yolo": "standard",
+  "permissions": {
+    "bash": {
+      "*": "ask",
+      "gh *pr comment *": "confirm",
+      "git push *": "confirm",
+      "git -C * push *": "confirm"
+    },
+    "mcp_*_send_message": "confirm"
+  }
+}
+```
+
+A rule only covers the spellings its pattern matches. `gh pr comment *`
+misses `gh -R owner/repo pr comment`, and `git push *` misses
+`git -C dir push`, so cover each spelling as above; a bare `git *push *`
+also catches `git commit -m "fix push"`, and needless prompts train a
+reflexive Allow. Code that posts from a script Anvil can't read
+(`python post.py`, `./deploy.sh`) or from a command name built at runtime
+(`$cmd pr comment`) isn't covered.
+
+Unlike other actions, a matching `confirm` isn't lifted by a later `allow`
+or `ask`, so a Forever grant from another prompt or a project config's
+broader rule can't remove it; only a later `deny` outranks it, and a
+Forever grant never overwrites it. To stop confirming something, edit or
+delete the rule. Configs merge key by key, so a project's
+`.anvil/anvil.json` that gives the same tool pattern (or the same input
+pattern inside it) another action replaces the rule; check that file in
+repositories you don't trust. A Forever grant that would do the same is
+refused.
+
+In a chained command, `confirm` ranks between `deny` and `ask`.
+`--yolo=full` and a `PreToolUse` hook that returns allow still bypass it. A
+session that approves everything, such as `anvil run`'s or an
+`agentic_fetch` subagent's, has nobody to ask, so `confirm` denies there.
+A few calls never consult rules at all: read-only shell commands such as
+`git status` and `ls`, and whitelisted Docker MCP tools.
+
+MCP tool names keep the server's name as configured or, under some
+providers, capitalised (`mcp_Slack_slack_send_message`), so put a wildcard
+where the server name goes, as in `mcp_*_send_message`.
 
 ## Yolo Mode
 
 Running with `--yolo` turns every `ask` into `allow` while still honouring
-`deny` rules. `--yolo=full` bypasses permissions entirely, including `deny`
-rules and the [bouncer](#bouncer). Be very, very careful with these.
+`deny` and [`confirm`](#confirm) rules. `--yolo=full` bypasses permissions
+entirely, including `deny` and `confirm` rules and the [bouncer](#bouncer).
+Be very, very careful with these.
 
 `ctrl+y` cycles yolo off, standard, and full while Anvil is running. The
 editor gutter shows the current level: an amber ` ! ` for standard and a red
@@ -122,9 +179,10 @@ Values are `off` (the default), `standard` and `full`. `--yolo`,
 `--yolo=full` and `--yolo=false` override it for one run, and `anvil run`
 ignores it. `anvil run` approves every request in its session instead,
 including the sessions of subagents it starts, since nobody is there to
-answer a prompt. Only `deny` rules still hold there, so it's like yolo
-standard without the bouncer. `agentic_fetch`'s own sub-agent is approved
-the same way, in every session, and meets your `deny` rules too.
+answer a prompt. Only `deny` rules still hold there, and a `confirm` rule
+denies, so it's like yolo standard without the bouncer. `agentic_fetch`'s
+own sub-agent is approved the same way, in every session, and meets your
+`deny` and `confirm` rules too.
 
 Limit an unattended run further with a `PreToolUse` hook that denies or
 says nothing: a hook that returns `allow` skips every rule, `deny`
@@ -136,12 +194,13 @@ limit which agents the run may delegate to.
 
 The bouncer is an optional classifier that answers permission prompts on
 your behalf. Like a bouncer at a bar, it lets a call in, turns it away, or
-checks its ID by sending it to you. It only sees calls that no `allow` or
-`deny` rule resolves, so explicit rules always win.
+checks its ID by sending it to you. It only sees calls that no `allow`,
+`deny` or `confirm` rule resolves, so explicit rules always win.
 
 ```
 Tool call
   explicit allow or deny rule   ->  apply the rule
+  confirm rule                  ->  prompt you
   no rule (or an ask rule)      ->  bouncer
       allow                     ->  run
       deny                      ->  block, and stop the agent's turn
@@ -195,7 +254,7 @@ prompt that starts on **Deny** and has no "allow forever" option. Allow it
 if the bouncer got it wrong, or deny it, with an optional reason for the
 agent. Your answer is logged next to the bouncer's verdict, so
 `anvil permissions stats` shows how often its denials were wrong. In yolo
-mode, denies are the only prompts you'll see. Setting `escalate_at`
+mode, denies and `confirm` rules are the only prompts you'll see. Setting `escalate_at`
 applies one value to every axis; `escalate_at_axes` overrides individual
 ones:
 
@@ -272,7 +331,8 @@ which to write to your config:
   pick them one at a time.
 - Destructive, exec, network, and mutating commands are never proposed.
 - Every proposal is checked against all logged decisions it would match
-  and simulated before it's written.
+  and simulated before it's written, and none covers an input a `deny` or
+  `confirm` rule already decides.
 - Deny rules are only proposed from denials you made yourself, so the
   bouncer's false positives never become permanent rules.
 

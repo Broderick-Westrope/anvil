@@ -118,3 +118,23 @@ func TestAttachedAllowForSessionSendsTheDialogsPatterns(t *testing.T) {
 	_, ok = requestNow(t, h, "cat secrets")
 	require.False(t, ok)
 }
+
+func TestAConfirmPromptTakesOnlyAllowOnceOrDeny(t *testing.T) {
+	h := start(t, false)
+	h.f.Permissions.SetConfigRules([]config.PermissionRule{{ToolPattern: "bash", Action: config.PermissionConfirm}})
+	c := h.client("gui")
+	events := stream(t, c, []string{api.ScopeGlobal}, "")
+	pending, result := pendingPrompt(t, h, events)
+	require.NotEmpty(t, pending.ConfirmRule)
+
+	for _, decision := range []string{"allow_session", "allow_forever"} {
+		_, err := c.Call(t.Context(), "permission.answer", map[string]any{
+			"id": pending.ID, "decision": decision, "tool_pattern": "bash", "input_patterns": []string{"rm *"},
+		}, nil)
+		require.ErrorContains(t, err, "confirm prompt takes only allow_once or deny")
+	}
+
+	_, err := c.Call(t.Context(), "permission.answer", map[string]any{"id": pending.ID, "decision": "allow_once"}, nil)
+	require.NoError(t, err)
+	require.True(t, (<-result).Granted)
+}

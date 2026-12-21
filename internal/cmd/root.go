@@ -82,8 +82,8 @@ cat README.md | anvil run "make this more glamorous" > GLAMOROUS_README.md
 # Run with debug logging in a specific directory
 anvil --debug --cwd /path/to/project
 
-# Run in yolo mode (auto-accept prompts, still honouring deny rules and
-# bouncer denials)
+# Run in yolo mode (auto-accept prompts, still honouring deny and confirm
+# rules and bouncer denials)
 anvil --yolo
 
 # Run in full yolo mode (bypass all permissions, including deny rules and

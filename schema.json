@@ -927,9 +927,10 @@
             "enum": [
               "allow",
               "ask",
+              "confirm",
               "deny"
             ],
-            "description": "Action to take: allow silently, ask the user, or deny outright"
+            "description": "Action to take: allow silently, ask the user (yolo approves it), confirm with the user even under yolo, or deny outright"
           },
           {
             "additionalProperties": {
@@ -937,18 +938,19 @@
               "enum": [
                 "allow",
                 "ask",
+                "confirm",
                 "deny"
               ],
-              "description": "Action to take: allow silently, ask the user, or deny outright"
+              "description": "Action to take: allow silently, ask the user (yolo approves it), confirm with the user even under yolo, or deny outright"
             },
             "type": "object",
-            "description": "Per-input rules keyed by a glob matching the tool input (bash command, file path, URL). Evaluated in order; last match wins."
+            "description": "Per-input rules keyed by a glob matching the tool input (bash command, file path, URL). Evaluated in order; last match wins, except that a later allow or ask never lifts a matching confirm."
           }
         ],
         "description": "Either an action for every input, or an object of per-input glob rules"
       },
       "type": "object",
-      "description": "Permission rules keyed by a glob matching tool names (e.g. \"bash\", \"mcp_linear_*\", \"{edit,write}\"). Rules are evaluated in order and the last match wins. The deprecated allowed_tools list is still accepted but cannot be combined with rules."
+      "description": "Permission rules keyed by a glob matching tool names (e.g. \"bash\", \"mcp_linear_*\", \"{edit,write}\"). Rules are evaluated in order and the last match wins, except that a later allow or ask never lifts a matching confirm. The deprecated allowed_tools list is still accepted but cannot be combined with rules."
     },
     "PluginConfig": {
       "properties": {

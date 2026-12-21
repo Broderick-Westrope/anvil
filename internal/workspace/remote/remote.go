@@ -544,7 +544,7 @@ func (w *Workspace) trackPrompt(evType string, p api.PermissionRequest) (typ pub
 }
 
 func (w *Workspace) addPending(p api.PermissionRequest) {
-	pending := permission.PendingPermission{ID: p.ID, SessionID: p.SessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName}
+	pending := permission.PendingPermission{ID: p.ID, SessionID: p.SessionID, ToolCallID: p.ToolCallID, ToolName: p.ToolName, ConfirmRule: p.ConfirmRule}
 	i := slices.IndexFunc(w.pending, func(q permission.PendingPermission) bool { return q.ID == p.ID })
 	if i < 0 {
 		w.pending = append(w.pending, pending)

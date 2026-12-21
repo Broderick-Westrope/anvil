@@ -119,6 +119,10 @@ func upsertPermissionRule(perms *Permissions, toolPattern, inputPattern string, 
 //   - Existing tool pattern with inputPattern: add/update sub-rule.
 //   - Existing tool pattern has a string action but inputPattern is set:
 //     convert to sub-rules.
+//
+// It never overwrites a confirm rule with another action, or replaces a
+// tool's rules that hold one: that would remove a prompt the user asked
+// to see every time, so the rules come back unchanged.
 func UpsertPermissionRule(rules []PermissionRule, toolPattern, inputPattern string, action PermissionAction) []PermissionRule {
 	// Find existing rule with matching toolPattern.
 	for i, rule := range rules {
@@ -126,6 +130,9 @@ func UpsertPermissionRule(rules []PermissionRule, toolPattern, inputPattern stri
 			continue
 		}
 
+		if liftsConfirm(rule, inputPattern, action) {
+			return rules
+		}
 		if inputPattern == "" {
 			// Tool-level rule: replace everything with a simple action.
 			rules[i] = PermissionRule{
@@ -176,4 +183,30 @@ func UpsertPermissionRule(rules []PermissionRule, toolPattern, inputPattern stri
 			{InputPattern: inputPattern, Action: action},
 		},
 	})
+}
+
+// LiftsConfirm reports whether upserting the rule would overwrite or drop
+// a confirm action in rules, which UpsertPermissionRule refuses to do.
+func LiftsConfirm(rules []PermissionRule, toolPattern, inputPattern string, action PermissionAction) bool {
+	for _, rule := range rules {
+		if rule.ToolPattern == toolPattern && liftsConfirm(rule, inputPattern, action) {
+			return true
+		}
+	}
+	return false
+}
+
+func liftsConfirm(rule PermissionRule, inputPattern string, action PermissionAction) bool {
+	if action == PermissionConfirm {
+		return false
+	}
+	if rule.Action == PermissionConfirm {
+		return true
+	}
+	for _, sub := range rule.SubRules {
+		if sub.Action == PermissionConfirm && (inputPattern == "" || sub.InputPattern == inputPattern) {
+			return true
+		}
+	}
+	return false
 }
