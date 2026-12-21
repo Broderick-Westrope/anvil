@@ -111,8 +111,7 @@ func (c *coordinator) roleSection(agentName string, depth int, cmds []commands.C
 }
 
 // chiefDeniedTools are the built-in tools the chief goes without, so it
-// hands work to leads instead of doing it itself. Its bash is the quick
-// shell ([tools.NewChiefBashTool]).
+// hands work to leads instead of doing it itself.
 var chiefDeniedTools = []string{
 	tools.EditToolName, tools.MultiEditToolName, tools.WriteToolName,
 	tools.DownloadToolName, tools.RenameToolName,
@@ -133,8 +132,6 @@ func (c *coordinator) toolAccess(agent config.Agent, depth int) (toolAccess, err
 	return access, err
 }
 
-// bashTool returns the bash tool for agent at depth: the chief's quick
-// shell for the chief, the full one for everyone else.
 func (c *coordinator) bashTool(agentID string, depth int, spillDir string) fantasy.AgentTool {
 	if c.isChief(agentID, depth) {
 		return tools.NewChiefBashTool(c.permissions, c.cfg.WorkingDir(), spillDir, c.herdrTab)

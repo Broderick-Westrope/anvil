@@ -325,8 +325,6 @@ func toolNames(agent SessionAgent) []string {
 	return names
 }
 
-// hasQuickShell reports whether built has the chief's bash, which offers
-// no background options.
 func hasQuickShell(built []fantasy.AgentTool) bool {
 	i := slices.IndexFunc(built, func(tool fantasy.AgentTool) bool { return tool.Info().Name == tools.BashToolName })
 	if i < 0 {

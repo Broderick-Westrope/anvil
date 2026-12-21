@@ -280,23 +280,16 @@ func newBashTool(permissions permission.Service, workingDir, spillDir string, he
 	return fantasy.NewAgentTool(BashToolName, bashDescription(false), runner.run)
 }
 
-// bashRunner runs a bash tool's commands. A runner with a quickTimeout is
-// the chief's: it stops a command still running after quickTimeout
-// instead of moving it to the background, and caps output at
-// ChiefMaxOutputLength.
 type bashRunner struct {
 	permissions  permission.Service
 	workingDir   string
 	spillDir     string
 	herdrTab     func(rootSessionID string) string
-	quickTimeout time.Duration
+	chiefTimeout time.Duration
 }
 
-// format renders a finished command's output. The chief's output is capped
-// as a whole at ChiefMaxOutputLength, since it all stays in the chief's
-// context; other output is capped per stream.
 func (r bashRunner) format(stdout, stderr string, execErr error) string {
-	if r.quickTimeout == 0 {
+	if r.chiefTimeout == 0 {
 		return formatOutput(stdout, stderr, execErr, r.spillDir, MaxOutputLength)
 	}
 	return truncateOutput(formatOutput(stdout, stderr, execErr, r.spillDir, math.MaxInt), r.spillDir, ChiefMaxOutputLength)
@@ -342,8 +335,8 @@ func (r bashRunner) run(ctx context.Context, params BashParams, call fantasy.Too
 	}
 
 	launch := newBashLaunch(params, r.spillDir)
-	if r.quickTimeout > 0 {
-		launch = newQuickLaunch(r.quickTimeout)
+	if r.chiefTimeout > 0 {
+		launch = newChiefLaunch(r.chiefTimeout)
 	}
 	startTime := time.Now()
 
@@ -364,14 +357,12 @@ func (r bashRunner) run(ctx context.Context, params BashParams, call fantasy.Too
 	}
 	stdout, stderr, done, execErr := bgShell.GetOutput()
 
-	// The chief's shell stops a command at its timeout and reports what it
-	// printed, even when the kill outlasts its grace period.
-	stopped := !done && r.quickTimeout > 0
+	stopped := !done && r.chiefTimeout > 0
 	var stopNote string
 	if stopped {
-		stopNote = fmt.Sprintf("\nCommand stopped after %s: the chief's shell is for quick checks, so hand anything slower to a lead.", r.quickTimeout)
+		stopNote = fmt.Sprintf("\nCommand stopped after %s: the chief's shell is for quick checks, so hand anything slower to a lead.", r.chiefTimeout)
 		if errors.Is(bgManager.Kill(bgShell.ID()), shell.ErrKillTimeout) {
-			stopNote = fmt.Sprintf("\nCommand ran past %s and could not be stopped, so it may still be running. Hand anything slower to a lead.", r.quickTimeout)
+			stopNote = fmt.Sprintf("\nCommand ran past %s and could not be stopped, so it may still be running. Hand anything slower to a lead.", r.chiefTimeout)
 		}
 		stdout, stderr, _, _ = bgShell.GetOutput()
 		execErr = nil
@@ -453,9 +444,7 @@ type bashLaunch struct {
 	wait func(ctx context.Context, bgShell *shell.BackgroundShell) error
 	// handover renders the response for a command still running after
 	// wait, which is now the job jobID.
-	handover func(jobID string, elapsed time.Duration, stdout, stderr string) string
-	// neverPublishes marks a launch whose command is stopped rather than
-	// made a job, so it needs no restart hold.
+	handover       func(jobID string, elapsed time.Duration, stdout, stderr string) string
 	neverPublishes bool
 }
 
@@ -587,7 +576,6 @@ func TruncateOutput(content, spillDir string) string {
 	return truncateOutput(content, spillDir, MaxOutputLength)
 }
 
-// truncateOutput is [TruncateOutput] with a limit of its own.
 func truncateOutput(content, spillDir string, limit int) string {
 	if ansi.StringWidth(content) <= limit {
 		return content

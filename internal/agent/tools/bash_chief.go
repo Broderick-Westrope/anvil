@@ -22,7 +22,7 @@ const (
 )
 
 // ChiefBashParams are the chief's bash parameters: bash without the
-// background options, which the chief's shell doesn't have.
+// background options.
 type ChiefBashParams struct {
 	Description string `json:"description,omitempty" description:"A brief description of what the command does, under 30 characters"`
 	Command     string `json:"command" description:"The command to execute"`
@@ -38,9 +38,7 @@ func NewChiefBashTool(permissions permission.Service, workingDir, spillDir strin
 }
 
 func newChiefBashTool(permissions permission.Service, workingDir, spillDir string, herdrTab func(rootSessionID string) string, timeout time.Duration) fantasy.AgentTool {
-	runner := bashRunner{permissions: permissions, workingDir: workingDir, spillDir: spillDir, herdrTab: herdrTab, quickTimeout: timeout}
-	// Parallel, so several checks in one step take one timeout, not one
-	// each: every command runs in a shell of its own.
+	runner := bashRunner{permissions: permissions, workingDir: workingDir, spillDir: spillDir, herdrTab: herdrTab, chiefTimeout: timeout}
 	return fantasy.NewParallelAgentTool(BashToolName, chiefBashDescription(timeout),
 		func(ctx context.Context, params ChiefBashParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			return runner.run(ctx, BashParams{Description: params.Description, Command: params.Command, WorkingDir: params.WorkingDir}, call)
@@ -57,9 +55,7 @@ func chiefBashDescription(timeout time.Duration) string {
 		int(timeout.Seconds()), ChiefMaxOutputLength, strings.Join(bannedCommands, ", "))
 }
 
-// newQuickLaunch is the chief's launch: it waits up to timeout for the
-// command to finish, and never hands it over as a job.
-func newQuickLaunch(timeout time.Duration) bashLaunch {
+func newChiefLaunch(timeout time.Duration) bashLaunch {
 	return bashLaunch{
 		neverPublishes: true,
 		startErr:       "error starting shell",
