@@ -371,6 +371,21 @@ func (m *Message) IsFinished() bool {
 	return false
 }
 
+// LandedCompaction returns the summary of a compaction whose summary
+// succeeded. It's false for any other message, and for a compaction still
+// being written or one whose summary failed, which cut nothing.
+func (m *Message) LandedCompaction() (CompactionContent, bool) {
+	if m.MessageType != MessageTypeCompaction {
+		return CompactionContent{}, false
+	}
+	for _, part := range m.Parts {
+		if c, ok := part.(CompactionContent); ok {
+			return c, true
+		}
+	}
+	return CompactionContent{}, false
+}
+
 func (m *Message) FinishPart() *Finish {
 	for _, part := range m.Parts {
 		if c, ok := part.(Finish); ok {

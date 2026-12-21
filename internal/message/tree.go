@@ -9,15 +9,10 @@ import "slices"
 func FilterBranchPathForContext(path []Message) []Message {
 	compactionIdx := -1
 	var compaction CompactionContent
-	for i := len(path) - 1; i >= 0 && compactionIdx < 0; i-- {
-		if path[i].MessageType != MessageTypeCompaction {
-			continue
-		}
-		for _, part := range path[i].Parts {
-			if cc, ok := part.(CompactionContent); ok {
-				compaction, compactionIdx = cc, i
-				break
-			}
+	for i := len(path) - 1; i >= 0; i-- {
+		if landed, ok := path[i].LandedCompaction(); ok {
+			compaction, compactionIdx = landed, i
+			break
 		}
 	}
 
