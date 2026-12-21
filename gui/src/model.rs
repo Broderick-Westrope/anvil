@@ -851,10 +851,11 @@ fn failed_status(lead: &Lead) -> String {
     if line.is_empty() { "Failed".into() } else { format!("Failed: {line}") }
 }
 
-/// A waiting row's status: what it waits on, without the `job: ` prefix; empty when it doesn't say.
+/// A waiting row's status: what it waits on, without the `job: ` or `jobs: ` prefix; empty when
+/// it doesn't say.
 fn waiting_status(waiting_on: &str) -> String {
     let on = waiting_on.trim();
-    let on = on.strip_prefix("job:").map_or(on, str::trim_start);
+    let on = on.strip_prefix("jobs:").or_else(|| on.strip_prefix("job:")).map_or(on, str::trim_start);
     if on.is_empty() { String::new() } else { format!("Waiting on {on}") }
 }
 
@@ -1389,6 +1390,13 @@ mod tests {
         assert_eq!(row("@waits").0, "");
         assert_eq!(row("@quiet").0, "idle");
         assert_eq!(row("@busy"), (String::new(), "busy label".into()));
+    }
+
+    #[test]
+    fn a_waiting_status_drops_the_job_or_jobs_prefix() {
+        assert_eq!(waiting_status("job: #409 review"), "Waiting on #409 review");
+        assert_eq!(waiting_status("jobs: #409 review; e2e run"), "Waiting on #409 review; e2e run");
+        assert_eq!(waiting_status("  "), "");
     }
 
     fn done_lead(result: &str, prs: &[Value]) -> Lead {
