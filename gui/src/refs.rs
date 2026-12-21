@@ -20,7 +20,10 @@ const NOT_REPOS: [&str; 28] = [
     "case", "no", "number", "item", "fig", "section", "line", "test", "release", "version", "c", "f",
 ];
 /// Endings that make `name.md#3` a file and its anchor, not a repo.
-const FILE_ENDINGS: [&str; 12] = [".md", ".go", ".rs", ".ts", ".tsx", ".js", ".json", ".yaml", ".yml", ".html", ".txt", ".toml"];
+const FILE_ENDINGS: [&str; 26] = [
+    ".md", ".go", ".rs", ".ts", ".tsx", ".js", ".jsx", ".json", ".yaml", ".yml", ".html", ".txt", ".toml", ".py", ".sh", ".css", ".java",
+    ".c", ".h", ".cpp", ".rb", ".sql", ".mod", ".lock", ".cfg", ".xml",
+];
 /// First path segments of GitHub pages that aren't an owner's.
 const NOT_OWNERS: [&str; 14] = [
     "orgs",
@@ -78,7 +81,7 @@ impl Refs {
         for team in &links.linear_teams {
             let team = team.trim();
             if is_team_key(team) {
-                self.teams.entry(team.to_string()).or_default().insert(workspace.to_string());
+                self.teams.entry(team.to_string()).or_default().insert(workspace.to_ascii_lowercase());
             }
         }
     }
@@ -331,6 +334,7 @@ mod tests {
             "1.2#3",
             "v1.2.3#4",
             "README.md#3",
+            "main.py#3",
             "docs/guide.md#3",
             "anvil#12a",
             "x/anvil#",
@@ -409,6 +413,8 @@ mod tests {
             ..Links::default()
         });
         assert_eq!(found(&refs, "QA-3"), [pair("QA-3", "https://linear.app/tally/issue/QA-3")]);
+        refs.learn("https://linear.app/Tally/issue/QA-1");
+        assert_eq!(found(&refs, "QA-3"), [pair("QA-3", "https://linear.app/tally/issue/QA-3")], "one workspace, either case");
     }
 
     #[test]
