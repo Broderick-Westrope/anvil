@@ -98,6 +98,8 @@ pub const RAIL_WIDTH: f32 = 44.0;
 /// The top bar's height, which is also the window's titlebar band.
 pub const TOP_BAR: f32 = 48.0;
 
+pub const PULSE: &[(f32, f32)] = &[(0.0, 1.0), (0.5, 0.3), (1.0, 1.0)];
+
 /// The mock's fonts, bundled (SIL Open Font Licence; the licences are beside them in
 /// `assets/fonts/`): Newsreader for prose, Instrument Sans for the interface, JetBrains Mono for
 /// code.

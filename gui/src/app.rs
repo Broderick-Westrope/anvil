@@ -53,8 +53,8 @@ pub struct Dock {
     pub followup: TextEdit,
     /// A lead's steer box, or a done lead's feedback.
     pub steer: TextEdit,
-    /// A running lead's specialists show their Details.
-    pub details: bool,
+    pub open_specialists: Vec<String>,
+    pub trace_all: bool,
 }
 
 pub struct State {
@@ -1672,7 +1672,7 @@ mod tests {
             let gate = elements.iter().find(|e| e.key.as_deref() == Some("row-lead-lead-gate")).and_then(|e| e.help.clone());
             assert_eq!(
                 gate.as_deref(),
-                Some("@gate-owners · grep · Map deploy-gate owners from CODEOWNERS"),
+                Some("@gate-owners · Searching · Map deploy-gate owners from CODEOWNERS"),
                 "{width}: the snippet moves to the tooltip"
             );
             let home: Vec<_> = elements

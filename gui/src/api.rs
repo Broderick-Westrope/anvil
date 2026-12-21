@@ -152,6 +152,7 @@ pub struct Lead {
 #[serde(default)]
 pub struct LeadActivity {
     pub tool: String,
+    pub description: String,
 }
 
 /// What a lead changed in one worktree.
@@ -424,6 +425,7 @@ pub struct ToolResult {
     pub tool_call_id: String,
     pub name: String,
     pub content: String,
+    pub metadata: String,
     pub is_error: bool,
     pub finished_at: i64,
 }

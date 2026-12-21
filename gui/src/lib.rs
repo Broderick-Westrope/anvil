@@ -24,6 +24,7 @@ pub mod model;
 pub mod notify;
 pub mod palette;
 pub mod paths;
+pub mod readable;
 pub mod reading;
 pub mod refs;
 pub mod review;

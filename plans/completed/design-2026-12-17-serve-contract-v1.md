@@ -51,7 +51,7 @@ flowchart LR
 3. **Leads are a first-class entity** (`lead`, state class, key `lead:<session_id>`). It joins what `ChiefLeads` returns today with what the GUI needs:
    - `display_state`, `state_since` and `unseen`.
    - `runs_elsewhere`: another live process runs the lead's call.
-   - `current_activity {tool}`, the tool the running call is on.
+   - `current_activity {tool, description?}`, the tool the running call is on.
    - `label`: free text the chief sets when it starts the lead. It needs a `label` argument on the chief's `task` call, required for leads, and a column on `leads`. Rows from before the column fall back to the session title.
    - `cost`, `viewed_at`, `finished_at` and `closed_at`.
    - `changes[]`: one per repo the lead changed, with repo, worktree, branch, base, commits ahead, unpushed count, uncommitted count, per-file add and delete counts, and an optional `pr {number, url, state, draft, base, checks}`. No hunks: review happens in Revu.

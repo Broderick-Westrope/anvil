@@ -20,9 +20,6 @@ use crate::chief::handled_answer;
 use crate::model::{Item, Target};
 use crate::theme::{self, Palette, sans, serif};
 
-/// The `.think` dots' 1s pulse, as the mock's `@keyframes pulse { 50% { opacity: .3 } }`.
-const PULSE: &[(f32, f32)] = &[(0.0, 1.0), (0.5, 0.3), (1.0, 1.0)];
-
 fn clock(ms: i64) -> String {
     let at = LocalTime::at(ms);
     format!("{:02}:{:02}", at.hour, at.minute)
@@ -167,7 +164,7 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
             el().size(5.0, 5.0).radius(2.5).fill(p.ink3).cycle(Cycle {
                 period: 1.0,
                 phase,
-                stops: PULSE,
+                stops: theme::PULSE,
                 still: 1.0,
                 fps: Cycle::DISPLAY_RATE,
             })

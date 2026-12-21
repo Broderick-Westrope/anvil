@@ -164,19 +164,22 @@ func TestFromAgentModelOfNilIsZero(t *testing.T) {
 func TestLeadCarriesItsCurrentTool(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
-		tool string
-		want *api.LeadActivity
+		tool, description string
+		want              *api.LeadActivity
 	}{
-		"working on a tool": {tool: "bash", want: &api.LeadActivity{Tool: "bash"}},
-		"idle":              {},
+		"working on a tool":        {tool: "view", want: &api.LeadActivity{Tool: "view"}},
+		"on a call that describes": {tool: "bash", description: "Build GUI binary", want: &api.LeadActivity{Tool: "bash", Description: "Build GUI binary"}},
+		"idle":                     {},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			wire := apiconv.Lead("chief", workspace.ChiefLead{CurrentTool: tc.tool})
+			wire := apiconv.Lead("chief", workspace.ChiefLead{CurrentTool: tc.tool, CurrentToolDescription: tc.description})
 
 			require.Equal(t, tc.want, wire.CurrentActivity)
-			require.Equal(t, tc.tool, apiconv.FromLead(wire).CurrentTool)
+			back := apiconv.FromLead(wire)
+			require.Equal(t, tc.tool, back.CurrentTool)
+			require.Equal(t, tc.description, back.CurrentToolDescription)
 		})
 	}
 }

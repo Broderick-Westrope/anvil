@@ -3,6 +3,7 @@ package workspace_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -154,7 +155,17 @@ func TestChiefLeadsNamesTheToolARunningLeadIsOn(t *testing.T) {
 	require.NoError(t, err)
 	stopped, err := f.Sessions.CreateTaskSession(f.Context, "msg-2$$call-2", chief.ID, "Tidy the docs")
 	require.NoError(t, err)
-	for _, lead := range []session.Session{running, stopped} {
+	streaming, err := f.Sessions.CreateTaskSession(f.Context, "msg-3$$call-3", chief.ID, "Write the notes")
+	require.NoError(t, err)
+	wordy, err := f.Sessions.CreateTaskSession(f.Context, "msg-4$$call-4", chief.ID, "Explain the build")
+	require.NoError(t, err)
+	inputs := map[string]string{
+		wordy.ID:     `{"command":"make","description":"` + strings.Repeat("x", 130) + `"}`,
+		running.ID:   `{"command":"go build ./...","description":"\n Build the binary \nthen test it"}`,
+		stopped.ID:   `{"command":"go build ./...","description":"Build the binary"}`,
+		streaming.ID: `{"command":"go bu`,
+	}
+	for _, lead := range []session.Session{running, stopped, streaming, wordy} {
 		_, err := f.Sessions.CreateLeadSubagent(f.Context, session.Subagent{
 			SessionID: lead.ID, ParentSessionID: chief.ID, Origin: session.SubagentOriginTask, AgentType: "lead", Depth: 3,
 		}, session.Lead{ChiefSessionID: chief.ID}, session.SubagentCall{ID: lead.ID + "-start", SessionID: lead.ID, Kind: session.SubagentCallNew})
@@ -163,20 +174,29 @@ func TestChiefLeadsNamesTheToolARunningLeadIsOn(t *testing.T) {
 			Role: message.Assistant,
 			Parts: []message.ContentPart{
 				message.ToolCall{ID: "t1", Name: "view", Finished: true},
-				message.ToolCall{ID: "t2", Name: "bash", Finished: true},
+				message.ToolCall{ID: "t2", Name: "bash", Input: inputs[lead.ID], Finished: lead.ID != streaming.ID},
 			},
 		})
 		require.NoError(t, err)
 	}
-	coord := &leadsCoordinator{running: map[string]bool{running.ID: true}}
+	coord := &leadsCoordinator{running: map[string]bool{running.ID: true, streaming.ID: true, wordy.ID: true}}
 	w := workspace.NewAppWorkspace(&app.App{Sessions: f.Sessions, Messages: f.Messages, AgentCoordinator: coord}, f.Config)
 
 	got, err := w.ChiefLeads(f.Context, chief.ID)
 
 	require.NoError(t, err)
-	require.Len(t, got, 2)
-	require.Equal(t, "bash", got[0].CurrentTool, "its latest message's last tool call")
-	require.Empty(t, got[1].CurrentTool, "a stopped lead is on no tool")
+	require.Len(t, got, 4)
+	byID := map[string]workspace.ChiefLead{}
+	for _, lead := range got {
+		byID[lead.SessionID] = lead
+	}
+	require.Equal(t, "bash", byID[running.ID].CurrentTool, "its latest message's last tool call")
+	require.Equal(t, "Build the binary", byID[running.ID].CurrentToolDescription, "the description's first non-empty line")
+	require.Empty(t, byID[stopped.ID].CurrentTool, "a stopped lead is on no tool")
+	require.Empty(t, byID[stopped.ID].CurrentToolDescription)
+	require.Equal(t, "bash", byID[streaming.ID].CurrentTool, "a call whose input is still streaming keeps its name")
+	require.Empty(t, byID[streaming.ID].CurrentToolDescription)
+	require.Equal(t, strings.Repeat("x", 120), byID[wordy.ID].CurrentToolDescription, "clipped to 120 runes")
 }
 
 func TestMarkLeadViewedRecordsTheView(t *testing.T) {

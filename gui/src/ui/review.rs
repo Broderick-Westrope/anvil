@@ -16,9 +16,6 @@ use crate::reading::{self, ReadItem, Reading};
 use crate::review::{self, Checks};
 use crate::theme::{self, Palette, mono, sans, serif};
 
-/// The running checks' pulse, as the mock's `@keyframes pulse`.
-const PULSE: &[(f32, f32)] = &[(0.0, 1.0), (0.5, 0.3), (1.0, 1.0)];
-
 pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
     let unnamed = if lead.changes.is_empty() { "Done" } else { "Ready to review" };
     let mut out = col().key("focus-lead").w_full().child(reported(s, lead, "report", "Ready to review", unnamed, p));
@@ -259,7 +256,7 @@ fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: 
         };
         let mut mark = icon(mark, 14.0).color(ink);
         if checks == Checks::Running {
-            mark = mark.cycle(Cycle { period: 1.2, phase: 0.0, stops: PULSE, still: 1.0, fps: Cycle::DISPLAY_RATE });
+            mark = mark.cycle(Cycle { period: 1.2, phase: 0.0, stops: theme::PULSE, still: 1.0, fps: Cycle::DISPLAY_RATE });
         }
         head = head.child(
             row().key(part("checks")).gap(6.0).items_center().child(mark).child(text(checks.words()).font(sans(13.0, 400.0)).color(p.ink2)),

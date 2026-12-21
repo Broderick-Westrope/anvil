@@ -176,6 +176,7 @@ impl State {
         for call in calls {
             let Some(t) = self.transcript.as_mut().filter(|t| t.lead == call.session_id) else { continue };
             let applied = t.apply(SessionNews::Call(call));
+            visible |= applied.visible;
             if let Some(call) = applied.lead_call {
                 let before = self.receipts.clone();
                 transcript::deliver(&mut self.receipts, &call);
