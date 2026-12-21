@@ -167,7 +167,7 @@ func (n noteEditor) plan(ctx context.Context, params NoteEditParams) (noteEdit, 
 		return noteEdit{}, refuse("note_edit only edits an existing file")
 	}
 	repo, err := n.git(ctx, filepath.Dir(path), "rev-parse", "--show-toplevel")
-	if exitCode(err) == 128 {
+	if gitAnswered(err, 128) {
 		return noteEdit{}, refuse("%s isn't in a git repo", path)
 	}
 	if err != nil {
@@ -187,7 +187,7 @@ func (n noteEditor) plan(ctx context.Context, params NoteEditParams) (noteEdit, 
 	}
 	for _, check := range checks {
 		if _, err := n.git(ctx, repo, check.args...); err != nil {
-			if exitCode(err) == 1 {
+			if gitAnswered(err, 1) {
 				return noteEdit{}, refuse(check.refusal, path)
 			}
 			return noteEdit{}, err
@@ -337,10 +337,7 @@ func literal(path string) string {
 	return ":(literal)" + path
 }
 
-func exitCode(err error) int {
+func gitAnswered(err error, code int) bool {
 	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		return exitErr.ExitCode()
-	}
-	return -1
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == code
 }

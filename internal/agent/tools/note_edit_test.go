@@ -637,3 +637,18 @@ func TestNoteEditReportsGitFailingAsAnErrorNotARefusal(t *testing.T) {
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
+
+func TestNoteEditRecordsWithoutAShaWhenHEADCantBeReadBack(t *testing.T) {
+	t.Parallel()
+	r := newNotesRepo(t)
+	objects := filepath.Join(r.repo, ".git", "objects")
+	t.Cleanup(func() { _ = os.Chmod(objects, 0o755) })
+	withHook(t, r, "post-commit", "chmod 000 "+objects)
+
+	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{
+		FilePath: r.note, NewString: "- added", Message: "Add a line",
+	})
+
+	require.False(t, resp.IsError, resp.Content)
+	require.Equal(t, "Recorded: "+r.note+" (Add a line)", resp.Content)
+}
