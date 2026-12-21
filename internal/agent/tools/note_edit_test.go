@@ -286,6 +286,26 @@ func TestNoteEditRefuses(t *testing.T) {
 			},
 			want: "message is capped",
 		},
+		"an edit that changes nothing": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				return []string{r.root}, NoteEditParams{FilePath: r.note, OldString: "- first", NewString: "- first", Message: "m"}
+			},
+			want: "changes nothing",
+		},
+		"a message with a control character": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				return []string{r.root}, NoteEditParams{FilePath: r.note, NewString: "x", Message: "a\x00b"}
+			},
+			want: "plain text",
+		},
+		"a file git is told to assume unchanged": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				gitIn(t, r.repo, "update-index", "--assume-unchanged", "notes.md")
+				require.NoError(t, os.WriteFile(r.note, []byte("# Notes\n\n- first\n- private\n"), 0o644))
+				return []string{r.root}, NoteEditParams{FilePath: r.note, NewString: "x", Message: "m"}
+			},
+			want: "doesn't match its last commit",
+		},
 		"a detached HEAD": {
 			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
 				gitIn(t, r.repo, "checkout", "-q", "--detach")
@@ -468,7 +488,7 @@ func TestNoteEditKeepsACommitThatLandedBeforeTheTurnWasCancelled(t *testing.T) {
 	withHook(t, r, "post-commit", "touch "+landed+"; sleep 10")
 	ctx, cancel := context.WithCancel(t.Context())
 	go func() {
-		for {
+		for ctx.Err() == nil {
 			if _, err := os.Stat(landed); err == nil {
 				cancel()
 				return
@@ -499,4 +519,51 @@ func TestNoteEditDeletesAStaleLine(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "# Notes\n\n", string(content))
 	require.Empty(t, gitIn(t, r.repo, "status", "--porcelain"))
+}
+
+func TestNoteEditCommitsOnlyTheNamedFileWhenItsNameIsAGlob(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows file names can't hold *")
+	}
+	r := newNotesRepo(t)
+	glob := filepath.Join(r.repo, "note*.md")
+	require.NoError(t, os.WriteFile(glob, []byte("# Glob\n"), 0o644))
+	gitIn(t, r.repo, "add", ".")
+	gitIn(t, r.repo, "commit", "-q", "-m", "glob")
+	require.NoError(t, os.WriteFile(filepath.Join(r.repo, "note-extra.md"), []byte("private\n"), 0o644))
+	gitIn(t, r.repo, "add", "note-extra.md")
+
+	resp := runNoteEdit(t, &recordingPermissions{}, []string{r.root}, NoteEditParams{
+		FilePath: glob, NewString: "- added", Message: "Add a line",
+	})
+
+	require.False(t, resp.IsError, resp.Content)
+	require.Equal(t, "note*.md", gitIn(t, r.repo, "show", "--name-only", "--format=", "HEAD"))
+}
+
+func TestNoteEditRefusesWhenThePathPointsElsewhereAfterThePrompt(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	r := newNotesRepo(t)
+	twin := filepath.Join(r.repo, "twin.md")
+	require.NoError(t, os.WriteFile(twin, []byte("# Notes\n\n- first\n"), 0o644))
+	gitIn(t, r.repo, "add", "twin.md")
+	gitIn(t, r.repo, "commit", "-q", "-m", "twin")
+	perms := &recordingPermissions{meanwhile: func() {
+		require.NoError(t, os.Remove(r.note))
+		require.NoError(t, os.Symlink(twin, r.note))
+	}}
+
+	resp := runNoteEdit(t, perms, []string{r.root}, NoteEditParams{
+		FilePath: r.note, NewString: "- added", Message: "Add a line",
+	})
+
+	require.True(t, resp.IsError, resp.Content)
+	require.Contains(t, resp.Content, "changed while waiting")
+	content, err := os.ReadFile(twin)
+	require.NoError(t, err)
+	require.Equal(t, "# Notes\n\n- first\n", string(content))
 }
