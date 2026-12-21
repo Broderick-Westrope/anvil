@@ -190,7 +190,6 @@ impl Specialist {
         self.latest().map_or(SpecState::Idle, |call| call.state)
     }
 
-    /// Its calls in the order they ended, those with no end time at their start.
     fn by_end(&self) -> Vec<&SpecCall> {
         let mut calls: Vec<&SpecCall> = self.calls.iter().collect();
         calls.sort_by_key(|call| if call.ended_at > 0 { call.ended_at } else { call.at });
@@ -220,8 +219,6 @@ impl Specialist {
     }
 }
 
-/// A specialist's or call's line: a muted prefix, then a verdict and detail as in
-/// [`readable::Outcome`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Summary {
     pub prefix: &'static str,

@@ -116,8 +116,6 @@ pub fn label(name: &str, input: &Map<String, Value>) -> Label {
     }
 }
 
-/// What a working lead is doing, for its queue row: the current call's description, or a verb
-/// for its tool.
 pub fn activity(tool: &str, description: &str) -> String {
     let described = first_line(description);
     if !described.is_empty() {
@@ -318,7 +316,6 @@ pub fn is_receipt(result: &str) -> bool {
     first_line(result).starts_with("Started subagent ")
 }
 
-/// A task call that only queued a message for a specialist still running.
 pub fn is_queued(result: &str) -> bool {
     let first = first_line(result);
     first.starts_with("Subagent ") && first.contains(" is still running, so your message was queued")
@@ -361,7 +358,6 @@ fn first_sentence(text: &str) -> &str {
     &text[..end.unwrap_or(text.len())]
 }
 
-/// A finding that says there are none, such as `- None.` or `### N/A`.
 fn says_nothing(line: &str) -> bool {
     let plain = strip_markdown(line);
     let numbered = plain.split_once(". ").filter(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
