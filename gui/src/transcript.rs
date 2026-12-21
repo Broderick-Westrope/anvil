@@ -320,7 +320,11 @@ impl Step {
         if self.source != next.source || self.failed || next.failed || self.tool != next.tool {
             return false;
         }
-        readable::is_lookup(&self.tool) || (self.verb == next.verb && self.repeats() && self.objects.first() == next.objects.first())
+        readable::is_lookup(&self.tool)
+            || (self.verb == next.verb
+                && self.repeats()
+                && self.objects.first() == next.objects.first()
+                && self.details.last() == next.details.first())
     }
 }
 
@@ -920,6 +924,22 @@ mod tests {
             (t.steps[0].text(), t.steps[0].count(), t.steps[0].detail()),
             ("Wait for CI".to_string(), 3, "gh pr checks 7".to_string())
         );
+
+        let mut t = Transcript::new("l", "c");
+        for (n, command) in ["cargo test", "go test ./..."].into_iter().enumerate() {
+            let call = SlimCall {
+                id: format!("r{n}"),
+                name: "bash".into(),
+                label: Label { verb: "Run tests".into(), object: String::new(), detail: command.into() },
+                at: n as i64,
+                finished: true,
+                task: None,
+                resume: String::new(),
+                description: "Run tests".into(),
+            };
+            t.apply(SessionNews::Message(SlimMessage { id: format!("r{n}"), calls: vec![call], results: vec![], reports: vec![], at: 0 }));
+        }
+        assert_eq!(t.steps.len(), 2, "one description over different commands stays two lines");
     }
 
     #[test]
