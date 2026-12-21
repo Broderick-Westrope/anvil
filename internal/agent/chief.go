@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strings"
 
+	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/config"
@@ -112,12 +113,12 @@ func (c *coordinator) roleSection(agentName string, depth int, cmds []commands.C
 // chiefDeniedTools are the built-in tools the chief goes without, so it
 // hands work to leads instead of doing it itself.
 var chiefDeniedTools = []string{
-	tools.BashToolName, tools.EditToolName, tools.MultiEditToolName, tools.WriteToolName,
+	tools.EditToolName, tools.MultiEditToolName, tools.WriteToolName,
 	tools.DownloadToolName, tools.RenameToolName,
 }
 
-// terminalMCPServer is the MCP server that drives terminals, which is a
-// shell, so the chief doesn't get it.
+// terminalMCPServer is the MCP server that drives terminals: a shell with
+// no timeout or output cap, so the chief doesn't get it.
 const terminalMCPServer = "terminal"
 
 // toolAccess returns the access rules for agent at depth: its config's,
@@ -129,6 +130,13 @@ func (c *coordinator) toolAccess(agent config.Agent, depth int) (toolAccess, err
 		access.deniedMCPServers = []string{terminalMCPServer}
 	}
 	return access, err
+}
+
+func (c *coordinator) bashTool(agentID string, depth int, spillDir string) fantasy.AgentTool {
+	if c.isChief(agentID, depth) {
+		return tools.NewChiefBashTool(c.permissions, c.cfg.WorkingDir(), spillDir, c.herdrTab)
+	}
+	return tools.NewBashTool(c.permissions, c.cfg.WorkingDir(), spillDir, c.jobWakeEnabled, c.herdrTab)
 }
 
 // joinSections joins the non-empty prompt sections with a blank line.

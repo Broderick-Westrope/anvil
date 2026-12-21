@@ -67,9 +67,9 @@ The exclusive lock on `locks/chief.lock` in the global data dir that the chief h
 
 ## Chief of Staff
 
-The one session the user talks to across his Anvil windows, run in the chief host and opened with `anvil --chief`. It has no shell or edit tools: it hands all real work to leads, answers their questions where a standing rule settles them, and brings the user only what needs him. It runs at depth 4, so its leads keep an orchestrator's delegation depth.
+The one session the user talks to across his Anvil windows, run in the chief host and opened with `anvil --chief`. It has no edit tools and a quick shell (commands stop after 30 seconds, output capped) under the user's permission rules; its prompt, not its tools, keeps that shell to checks that answer a question, and it hands all real work to leads, answers their questions where a standing rule settles them, and brings the user only what needs him. It runs at depth 4, so its leads keep an orchestrator's delegation depth.
 
-- **Code:** `coordinator.chiefMode`, `isChief`, `chiefDepth` (`internal/agent/chief.go`), `templates/chief.md`; created by `session.Leads.CreateChiefSession`
+- **Code:** `coordinator.chiefMode`, `isChief`, `chiefDepth` (`internal/agent/chief.go`), `templates/chief.md`, the quick shell `tools.NewChiefBashTool` (`internal/agent/tools/bash_chief.go`); created by `session.Leads.CreateChiefSession`
 - **Not:** orchestrator. The chief is the orchestrator agent in a chief process, with its own prompt section and tools. "The chief" always means this.
 
 ## Child Session

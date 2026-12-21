@@ -274,120 +274,140 @@ func shellEnv(ctx context.Context, herdrTab func(rootSessionID string) string) [
 }
 
 func newBashTool(permissions permission.Service, workingDir, spillDir string, herdrTab func(rootSessionID string) string) fantasy.AgentTool {
-	return fantasy.NewAgentTool(
-		BashToolName,
-		bashDescription(false),
-		func(ctx context.Context, params BashParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
-			if params.Command == "" {
-				return fantasy.NewTextErrorResponse("missing command"), nil
-			}
+	runner := bashRunner{
+		permissions: permissions, workingDir: workingDir, spillDir: spillDir, herdrTab: herdrTab,
+		launch: func(params BashParams) bashLaunch { return newBashLaunch(params, spillDir) },
+	}
+	return fantasy.NewAgentTool(BashToolName, bashDescription(false), runner.run)
+}
 
-			if seg, blocked := blockedSegment(params.Command); blocked {
-				msg := "command blocked: " + seg + " is not allowed"
-				if slices.Contains(webFetchCommands, strings.Fields(seg)[0]) {
-					msg += "; use the fetch or download tool instead"
-				}
-				return fantasy.NewTextErrorResponse(msg), nil
-			}
+type bashRunner struct {
+	permissions permission.Service
+	workingDir  string
+	spillDir    string
+	herdrTab    func(rootSessionID string) string
+	launch      func(params BashParams) bashLaunch
+}
 
-			// Determine working directory
-			execWorkingDir := cmp.Or(params.WorkingDir, workingDir)
+func (r bashRunner) run(ctx context.Context, params BashParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+	if params.Command == "" {
+		return fantasy.NewTextErrorResponse("missing command"), nil
+	}
 
-			sessionID := GetSessionFromContext(ctx)
-			if sessionID == "" {
-				return fantasy.ToolResponse{}, fmt.Errorf("session ID is required for executing shell command")
-			}
-			env := shellEnv(ctx, herdrTab)
-			if !isSafeReadOnly(params.Command, runtime.GOOS) {
-				denied, granted, err := requestPermission(ctx, permissions,
-					permission.CreatePermissionRequest{
-						SessionID:     sessionID,
-						Path:          execWorkingDir,
-						ToolCallID:    call.ID,
-						ToolName:      BashToolName,
-						Action:        "execute",
-						Description:   fmt.Sprintf("Execute command: %s", params.Command),
-						Params:        BashPermissionsParams(params),
-						Input:         params.Command,
-						InputSegments: segment.Split(params.Command),
-					},
-				)
-				if !granted {
-					return denied, err
-				}
-			}
+	if seg, blocked := blockedSegment(params.Command); blocked {
+		msg := "command blocked: " + seg + " is not allowed"
+		if slices.Contains(webFetchCommands, strings.Fields(seg)[0]) {
+			msg += "; use the fetch or download tool instead"
+		}
+		return fantasy.NewTextErrorResponse(msg), nil
+	}
 
-			launch := newBashLaunch(params, spillDir)
-			startTime := time.Now()
+	execWorkingDir := cmp.Or(params.WorkingDir, r.workingDir)
 
-			// Start with detached context so it can survive if moved to background
-			bgManager := shell.GetBackgroundShellManager()
-			bgManager.Cleanup()
-			bgShell, err := bgManager.StartWithEnv(context.Background(), execWorkingDir, blockFuncs(), params.Command, params.Description, env)
-			if err != nil {
-				return fantasy.ToolResponse{}, fmt.Errorf("%s: %w", launch.startErr, err)
-			}
+	sessionID := GetSessionFromContext(ctx)
+	if sessionID == "" {
+		return fantasy.ToolResponse{}, fmt.Errorf("session ID is required for executing shell command")
+	}
+	env := shellEnv(ctx, r.herdrTab)
+	if !isSafeReadOnly(params.Command, runtime.GOOS) {
+		denied, granted, err := requestPermission(ctx, r.permissions,
+			permission.CreatePermissionRequest{
+				SessionID:     sessionID,
+				Path:          execWorkingDir,
+				ToolCallID:    call.ID,
+				ToolName:      BashToolName,
+				Action:        "execute",
+				Description:   fmt.Sprintf("Execute command: %s", params.Command),
+				Params:        BashPermissionsParams(params),
+				Input:         params.Command,
+				InputSegments: segment.Split(params.Command),
+			},
+		)
+		if !granted {
+			return denied, err
+		}
+	}
 
-			err = launch.waitToHandOver(ctx, bgManager, bgShell)
-			if err != nil {
-				// The incoming context was cancelled before the command moved
-				// to the background, so kill the shell and return the error.
-				bgManager.Kill(bgShell.ID())
-				return fantasy.ToolResponse{}, err
-			}
-			stdout, stderr, done, execErr := bgShell.GetOutput()
+	launch := r.launch(params)
+	startTime := time.Now()
 
-			if done {
-				// The command finished while we waited, so return its output
-				// directly. Remove it from the background manager rather than
-				// calling Kill(), which cancels the context and corrupts the
-				// exit code.
-				bgManager.Remove(bgShell.ID())
+	// Start with detached context so it can survive if moved to background
+	bgManager := shell.GetBackgroundShellManager()
+	bgManager.Cleanup()
+	bgShell, err := bgManager.StartWithEnv(context.Background(), execWorkingDir, blockFuncs(), params.Command, params.Description, env)
+	if err != nil {
+		return fantasy.ToolResponse{}, fmt.Errorf("%s: %w", launch.startErr, err)
+	}
 
-				interrupted := shell.IsInterrupt(execErr)
-				exitCode := shell.ExitCode(execErr)
-				if exitCode == 0 && !interrupted && execErr != nil {
-					return fantasy.ToolResponse{}, fmt.Errorf("error executing command: %w", execErr)
-				}
+	err = launch.waitToHandOver(ctx, bgManager, bgShell)
+	if err != nil {
+		// The incoming context was cancelled before the command moved
+		// to the background, so kill the shell and return the error.
+		bgManager.Kill(bgShell.ID())
+		return fantasy.ToolResponse{}, err
+	}
+	stdout, stderr, done, execErr := bgShell.GetOutput()
 
-				stdout = formatOutput(stdout, stderr, execErr, spillDir)
+	stopped := !done && launch.stopAfter > 0
+	var stopNote string
+	if stopped {
+		stopNote = launch.stopNote(bgManager.Kill(bgShell.ID()))
+		stdout, stderr, _, _ = bgShell.GetOutput()
+	} else if done {
+		// The command finished while we waited, so return its output
+		// directly. Remove it from the background manager rather than
+		// calling Kill(), which cancels the context and corrupts the
+		// exit code.
+		bgManager.Remove(bgShell.ID())
+	}
 
-				metadata := BashResponseMetadata{
-					StartTime:        startTime.UnixMilli(),
-					EndTime:          time.Now().UnixMilli(),
-					Output:           stdout,
-					Description:      params.Description,
-					Background:       params.RunInBackground,
-					WorkingDirectory: bgShell.WorkingDir,
-					ExitCode:         exitCode,
-					Interrupted:      interrupted,
-				}
-				if stdout == "" {
-					return fantasy.WithResponseMetadata(fantasy.NewTextResponse(BashNoOutput), metadata), nil
-				}
-				stdout += fmt.Sprintf("\n\n<cwd>%s</cwd>", normalizeWorkingDir(bgShell.WorkingDir))
-				return fantasy.WithResponseMetadata(fantasy.NewTextResponse(stdout), metadata), nil
-			}
+	if done || stopped {
+		interrupted := shell.IsInterrupt(execErr) || stopped
+		exitCode := shell.ExitCode(execErr)
+		if exitCode == 0 && !interrupted && execErr != nil {
+			return fantasy.ToolResponse{}, fmt.Errorf("error executing command: %w", execErr)
+		}
 
-			// Still running - keep as background job
-			jobID, err := bgManager.Publish(ctx, bgShell.ID(), shell.PublishOptions{SessionID: sessionID, Origin: launch.origin})
-			if err != nil {
-				_ = bgManager.Kill(bgShell.ID())
-				return fantasy.ToolResponse{}, fmt.Errorf("publishing background job: %w", err)
-			}
-			metadata := BashResponseMetadata{
-				StartTime:        startTime.UnixMilli(),
-				EndTime:          time.Now().UnixMilli(),
-				Description:      params.Description,
-				WorkingDirectory: bgShell.WorkingDir,
-				Background:       true,
-				ShellID:          jobID,
-			}
-			response := launch.handover(jobID, time.Since(startTime), stdout, stderr)
-			response += fallbackJobWarning(jobID)
-			response += otherRunningJobsNote(bgManager, sessionID, jobID)
-			return fantasy.WithResponseMetadata(fantasy.NewTextResponse(response), metadata), nil
-		})
+		stdout = launch.format(stdout, stderr, execErr, r.spillDir)
+		stdout += stopNote
+
+		metadata := BashResponseMetadata{
+			StartTime:        startTime.UnixMilli(),
+			EndTime:          time.Now().UnixMilli(),
+			Output:           stdout,
+			Description:      params.Description,
+			Background:       params.RunInBackground,
+			WorkingDirectory: bgShell.WorkingDir,
+			ExitCode:         exitCode,
+			Interrupted:      interrupted,
+		}
+		if stdout == "" {
+			return fantasy.WithResponseMetadata(fantasy.NewTextResponse(BashNoOutput), metadata), nil
+		}
+		stdout += fmt.Sprintf("\n\n<cwd>%s</cwd>", normalizeWorkingDir(bgShell.WorkingDir))
+		response := fantasy.NewTextResponse(stdout)
+		response.IsError = stopped
+		return fantasy.WithResponseMetadata(response, metadata), nil
+	}
+
+	// Still running - keep as background job
+	jobID, err := bgManager.Publish(ctx, bgShell.ID(), shell.PublishOptions{SessionID: sessionID, Origin: launch.origin})
+	if err != nil {
+		_ = bgManager.Kill(bgShell.ID())
+		return fantasy.ToolResponse{}, fmt.Errorf("publishing background job: %w", err)
+	}
+	metadata := BashResponseMetadata{
+		StartTime:        startTime.UnixMilli(),
+		EndTime:          time.Now().UnixMilli(),
+		Description:      params.Description,
+		WorkingDirectory: bgShell.WorkingDir,
+		Background:       true,
+		ShellID:          jobID,
+	}
+	response := launch.handover(jobID, time.Since(startTime), stdout, stderr)
+	response += fallbackJobWarning(jobID)
+	response += otherRunningJobsNote(bgManager, sessionID, jobID)
+	return fantasy.WithResponseMetadata(fantasy.NewTextResponse(response), metadata), nil
 }
 
 // isSafeReadOnly reports whether command is a single read-only command
@@ -404,7 +424,8 @@ func isSafeReadOnly(command, goos string) bool {
 // bashLaunch is how a bash call waits on its command before handing it
 // over as a job. An explicit background request waits briefly to catch
 // fast failures; a foreground command waits up to its auto-background
-// threshold. Both return the output directly if the command finished.
+// threshold. Both return the output directly if the command finished. The
+// chief's launch waits up to its stopAfter, then stops the command.
 type bashLaunch struct {
 	origin   shell.JobOrigin
 	startErr string
@@ -414,13 +435,28 @@ type bashLaunch struct {
 	// handover renders the response for a command still running after
 	// wait, which is now the job jobID.
 	handover func(jobID string, elapsed time.Duration, stdout, stderr string) string
+	// stopAfter, when set, stops a command still running after it rather
+	// than making it a job, so the call never publishes one or waits out a
+	// restart. stopNote then says so, given the error from the kill.
+	stopAfter time.Duration
+	stopNote  func(killErr error) string
+	// capOutput, when set, caps a finished command's raw output in place of
+	// the per-stream cap.
+	capOutput func(output, spillDir string) string
+}
+
+func (l bashLaunch) format(stdout, stderr string, execErr error, spillDir string) string {
+	if l.capOutput == nil {
+		return formatOutput(stdout, stderr, execErr, spillDir)
+	}
+	return l.capOutput(composeOutput(stdout, stderr, execErr), spillDir)
 }
 
 func (l bashLaunch) waitToHandOver(ctx context.Context, mgr *shell.BackgroundShellManager, bgShell *shell.BackgroundShell) error {
 	if err := l.wait(ctx, bgShell); err != nil {
 		return err
 	}
-	if l.origin == shell.OriginExplicit {
+	if l.origin == shell.OriginExplicit || l.stopAfter > 0 {
 		return nil
 	}
 	return mgr.WaitOutRestart(ctx, bgShell)
@@ -500,11 +536,12 @@ func otherRunningJobsNote(bgManager *shell.BackgroundShellManager, sessionID, jo
 
 // formatOutput formats the output of a completed command with error handling.
 func formatOutput(stdout, stderr string, execErr error, spillDir string) string {
+	return composeOutput(TruncateOutput(stdout, spillDir), TruncateOutput(stderr, spillDir), execErr)
+}
+
+func composeOutput(stdout, stderr string, execErr error) string {
 	interrupted := shell.IsInterrupt(execErr)
 	exitCode := shell.ExitCode(execErr)
-
-	stdout = TruncateOutput(stdout, spillDir)
-	stderr = TruncateOutput(stderr, spillDir)
 
 	errorMessage := stderr
 	if errorMessage == "" && execErr != nil {
