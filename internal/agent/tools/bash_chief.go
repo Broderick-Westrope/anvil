@@ -67,10 +67,8 @@ func newQuickLaunch(timeout time.Duration) bashLaunch {
 		wait: func(ctx context.Context, bgShell *shell.BackgroundShell) error {
 			waitCtx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
-			if !bgShell.WaitContext(waitCtx) && ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return nil
+			bgShell.WaitContext(waitCtx)
+			return ctx.Err()
 		},
 	}
 }

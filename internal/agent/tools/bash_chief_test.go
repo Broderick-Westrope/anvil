@@ -58,6 +58,30 @@ func TestChiefBashTool_StopsACommandAtTheTimeoutRatherThanBackgroundingIt(t *tes
 	require.True(t, meta.Interrupted)
 }
 
+func TestChiefBashTool_ACancelledCallStopsItsCommand(t *testing.T) {
+	t.Parallel()
+	tool := newChiefBashToolForTest(t, ChiefCommandTimeout)
+	ctx, cancel := context.WithTimeout(chiefBashContext(), 200*time.Millisecond)
+	defer cancel()
+	input, err := json.Marshal(BashParams{Command: "sleep 5"})
+	require.NoError(t, err)
+
+	started := time.Now()
+	_, err = tool.Run(ctx, fantasy.ToolCall{ID: "cancelled", Name: BashToolName, Input: string(input)})
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, time.Since(started), 4*time.Second)
+}
+
+func TestChiefOutputCapKeepsOutputAtTheLimit(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	atLimit := strings.Repeat("a", ChiefMaxOutputLength)
+
+	require.Equal(t, atLimit, truncateOutput(atLimit, dir, ChiefMaxOutputLength))
+	require.Contains(t, truncateOutput(atLimit+"a", dir, ChiefMaxOutputLength), "lines truncated")
+}
+
 func TestChiefBashTool_IgnoresBackgroundRequests(t *testing.T) {
 	t.Parallel()
 	tool := newChiefBashToolForTest(t, ChiefCommandTimeout)
