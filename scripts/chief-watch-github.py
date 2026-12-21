@@ -12,9 +12,9 @@ owner given:
   - comments and issue or pull request bodies that @-mention you.
 
 Each item prints once: the keys of items printed are kept in the state
-file, and nothing created before the state file was first written, or more
-than --window-days ago, is ever printed. The first run only seeds the
-state and prints nothing. A run prints at most 25 items and about 6,000
+file, and nothing created before an owner was first watched, or more than
+--window-days ago, is ever printed. The first run for an owner only seeds
+the state with what it finds there and prints nothing for it. A run prints at most 25 items and about 6,000
 bytes, oldest first; the rest wait for the next run. A failed run prints
 to stderr, exits non-zero and leaves the state alone, and a run that finds
 another still holding the state file's lock prints nothing.
@@ -33,8 +33,9 @@ Usage:
       [--window-days 14] [--dry-run]
 
 --hours and --weekdays make runs outside those times print nothing and
-change nothing. --dry-run prints what a run would print, seeding or not,
-and writes nothing.
+change nothing. --dry-run prints what a run would print, and for an owner
+not yet seeded what came in over the last day, and leaves the state as it
+was. Needs Python 3.9 or later on macOS or Linux (it locks with fcntl).
 """
 
 import argparse
@@ -236,6 +237,12 @@ def hours_range(value):
     return int(match[1]), int(match[2])
 
 
+def positive_int(value):
+    if not value.isdigit() or int(value) < 1:
+        raise argparse.ArgumentTypeError("expected a whole number of days, at least 1")
+    return int(value)
+
+
 def time_zone(value):
     try:
         return zoneinfo.ZoneInfo(value)
@@ -277,7 +284,7 @@ def main():
     parser.add_argument("--hours", type=hours_range, help="local hours to run in, such as 8-18")
     parser.add_argument("--weekdays", action="store_true", help="run on weekdays only")
     parser.add_argument("--tz", type=time_zone, default=None, help="time zone for --hours and --weekdays (default: local)")
-    parser.add_argument("--window-days", type=int, default=14)
+    parser.add_argument("--window-days", type=positive_int, default=14)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
@@ -296,63 +303,59 @@ def main():
 
 
 def watch(args, now):
-    state = load_state(args.state)
-    seeding = state is None
-    if seeding:
-        # GitHub times have whole seconds, so the floor does too, a second
-        # early: an item from the seeding run's own second is then either
-        # found by it, and seen, or printed by the next run.
-        seeded = now.replace(microsecond=0) - datetime.timedelta(seconds=1)
-        state = {"seeded_at": seeded.isoformat(), "seen": {}}
-    floor = max(
-        parse_time(state["seeded_at"]),
-        parse_time(state.get("pruned_before", state["seeded_at"])),
-        now - datetime.timedelta(days=args.window_days),
-    )
-    if seeding and args.dry_run:
-        floor = now - datetime.timedelta(days=1)
+    state = load_state(args.state) or {}
+    owners = state.setdefault("owners", {})
+    seen = state.setdefault("seen", {})
+    window = now - datetime.timedelta(days=args.window_days)
+    pruned = parse_time(state.get("pruned_before", window.isoformat()))
+    # GitHub times have whole seconds, so a seeding floor does too, a second
+    # early: an item from the seeding run's own second is then either found
+    # by it, and seen, or printed by the next run.
+    seeded_at = (now.replace(microsecond=0) - datetime.timedelta(seconds=1)).isoformat()
 
-    found = []
+    new, seeded = {}, {}
     accounts = {}
     try:
         for spec in args.owner:
             owner, _, account = spec.partition("=")
+            seeding = spec not in owners
+            if seeding:
+                floor = now - datetime.timedelta(days=1)
+            else:
+                floor = max(parse_time(owners[spec]), window, pruned)
             gh = accounts.get(account) or accounts.setdefault(account, GH(account or None))
-            found += review_requests(gh, owner) + own_pr_activity(gh, owner) + mentions(gh, owner, floor)
-    except (RuntimeError, subprocess.TimeoutExpired, KeyError, ValueError, TypeError) as err:
-        print("chief-watch-github: %s" % err, file=sys.stderr)
+            found = review_requests(gh, owner) + own_pr_activity(gh, owner) + mentions(gh, owner, floor)
+            for item in found:
+                if item["key"] in seen or item["key"] in new or item["key"] in seeded:
+                    continue
+                if seeding and not args.dry_run:
+                    seeded[item["key"]] = item
+                elif parse_time(item["created"]) > floor:
+                    new[item["key"]] = item
+            if seeding:
+                owners[spec] = seeded_at
+    except (OSError, RuntimeError, subprocess.TimeoutExpired, KeyError, ValueError, TypeError) as err:
+        print("chief-watch-github: %s: %s" % (type(err).__name__, err), file=sys.stderr)
         return 1
 
-    seen = state["seen"]
-    new = {}
-    for item in sorted(found, key=lambda i: i["created"]):
-        if item["key"] in seen or item["key"] in new:
-            continue
-        if parse_time(item["created"]) <= floor and not (seeding and not args.dry_run):
-            continue
-        new[item["key"]] = item
-
+    # Print before saving: if the run fails after printing, the chief
+    # host discards the output and nothing printed is counted as shown.
     shown = {}
-    if seeding and not args.dry_run:
-        shown = new
-    else:
-        size = 0
-        for key, item in new.items():
-            size += len(item["line"].encode()) + 1
-            if len(shown) == MAX_ITEMS or size > MAX_BYTES:
-                break
-            shown[key] = item
-            print(item["line"])
-        if len(new) > len(shown):
-            print("- %d more wait for the next run" % (len(new) - len(shown)))
+    size = 0
+    for item in sorted(new.values(), key=lambda i: i["created"]):
+        size += len(item["line"].encode()) + 1
+        if len(shown) == MAX_ITEMS or size > MAX_BYTES:
+            break
+        shown[item["key"]] = item
+        print(item["line"])
+    if len(new) > len(shown):
+        print("- %d more wait for the next run" % (len(new) - len(shown)))
 
     if args.dry_run:
         return 0
-    cutoff = now - datetime.timedelta(days=args.window_days)
-    state["seen"] = {k: v for k, v in seen.items() if parse_time(v) > cutoff}
-    state["seen"].update({k: i["created"] for k, i in shown.items()})
-    state["pruned_before"] = max(cutoff, parse_time(state.get("pruned_before", state["seeded_at"]))).isoformat()
-    state["last_run"] = now.isoformat()
+    state["seen"] = {k: v for k, v in seen.items() if parse_time(v) > window}
+    state["seen"].update({k: i["created"] for k, i in list(seeded.items()) + list(shown.items())})
+    state["pruned_before"] = max(window, pruned).isoformat()
     save_state(args.state, state)
     return 0
 
