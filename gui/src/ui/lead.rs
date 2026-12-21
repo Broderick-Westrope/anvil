@@ -88,13 +88,12 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
             out = out.child(trace_head(s, t.steps.len(), latest, p)).child(trace(s, &t.steps, latest, p));
         }
     }
-    if stopped {
-        return out;
-    }
-    let who = format!("@{}", lead.handle.trim_start_matches('@'));
     let idle = lead.display_state == "idle" || waiting;
-    let hint = if idle { format!("Sent to the chief, who resumes {who}") } else { NEXT_BOUNDARY.to_string() };
-    out = out.child(section("Steer", p)).child(steer_box(s, &format!("Tell {who} something…"), &hint, false, p));
+    if !stopped {
+        let who = format!("@{}", lead.handle.trim_start_matches('@'));
+        let hint = if idle { format!("Sent to the chief, who resumes {who}") } else { NEXT_BOUNDARY.to_string() };
+        out = out.child(section("Steer", p)).child(steer_box(s, &format!("Tell {who} something…"), &hint, false, p));
+    }
     let receipts = s.receipts_for(&lead.session_id);
     if !receipts.is_empty() && !idle {
         let mut list = col().key("receipts").w_full().mt(16.0).gap(8.0);

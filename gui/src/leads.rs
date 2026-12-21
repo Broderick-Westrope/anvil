@@ -174,7 +174,7 @@ mod tests {
     use crate::focus::DWELL;
     use crate::live::Sessions;
     use crate::model::{Target, Update};
-    use crate::transcript::{ReceiptState, SessionNews, slim};
+    use crate::transcript::{Receipt, ReceiptState, SessionNews, slim};
     use crate::wire::StreamMsg;
 
     /// A runtime on the fixture with `selected` chosen and held past the dwell.
@@ -439,6 +439,17 @@ mod tests {
         feed(&mut rt, vec![Update::Session { lead: "lead-gate".into(), news: SessionNews::Call(serde_json::from_value(data).unwrap()) }]);
         assert_eq!(rt.state.receipts.last().unwrap().state, ReceiptState::Returned);
         assert!(texts(&rt).iter().any(|t| t == "returned to the chief"));
+    }
+
+    #[test]
+    fn a_stopped_lead_keeps_its_steer_receipts() {
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.window_focus(true);
+        rt.state.receipts.push(Receipt { state: ReceiptState::Returned, ..Receipt::queued("lead-prune", "Skip vendored", 0) });
+        rt.state.select(Some(Target::Lead("lead-prune".into())));
+        rt.frame(0.0);
+        assert!(rt.find("steerbox").is_none());
+        assert!(texts(&rt).iter().any(|t| t == "returned to the chief"), "{:?}", texts(&rt));
     }
 
     #[test]
