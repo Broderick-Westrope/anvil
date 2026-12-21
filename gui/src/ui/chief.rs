@@ -408,7 +408,8 @@ pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> O
         Source::Sheet(target) => {
             let key = super::sheet_scroll_key(target);
             let view = cx.layout(&key)?;
-            (view, view, if s.chief_open { width - theme::chief_width(width) } else { width })
+            let area = [view[0], f32::MIN / 2.0, view[2], f32::MAX];
+            (view, area, if s.chief_open { width - theme::chief_width(width) } else { width })
         }
     };
     let (top, bottom) = (view[1], view[1] + view[3]);

@@ -299,7 +299,7 @@ mod tests {
     }
 
     #[test]
-    fn a_question_sheet_still_names_its_lead_once_the_answer_is_sent() {
+    fn a_question_sheet_still_names_its_lead_and_says_so_once_the_answer_is_sent() {
         let mut s = crate::app::State::fixture();
         let target = crate::model::Target::Question(41);
         assert_eq!(s.quote_heading(&target).as_deref(), Some("About @pipeline-retry (question q41):"));
@@ -308,7 +308,7 @@ mod tests {
         let event = crate::api::Event { kind: "lead_question.changed".into(), key: "question:41".into(), data: q, ..Default::default() };
         s.model.apply_event("chief", event);
         assert_ne!(s.model.question(41).map(|q| q.answer_sent_at), Some(0), "the answer was sent");
-        assert_eq!(s.quote_heading(&target).as_deref(), Some("About @pipeline-retry (question q41):"));
+        assert_eq!(s.quote_heading(&target).as_deref(), Some("About @pipeline-retry (answered question q41):"));
     }
 
     mod headless {
@@ -675,6 +675,31 @@ mod tests {
             let chat = rt.state.chat.as_ref().expect("the chat");
             assert!(chat.lines.iter().all(|line| !line.pending), "the stored prompt replaced the pending one");
             assert_eq!(chat.lines.iter().filter(|line| line.text().contains("Which nit?")).count(), 1);
+        }
+
+        #[test]
+        fn a_selection_in_the_steer_box_offers_no_quote() {
+            let mut rt = runtime(None);
+            rt.update(|s: &mut State, _: &mut rune::Tx| {
+                s.select(Some(Target::Lead("lead-gate".into())));
+                s.dock.steer = rune::TextEdit::new("Skip the flaky gate for now");
+                s.dock.steer.focused = true;
+            });
+            settle(&mut rt);
+            let field = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("steer-field")).expect("the steer box").rect;
+            let (y, from, to) = (field[1] + 14.0, field[0] + 16.0, field[0] + 160.0);
+            rt.pointer_move(from, y);
+            tick(&mut rt);
+            rt.pointer_down(from, y);
+            tick(&mut rt);
+            rt.pointer_move(to, y);
+            tick(&mut rt);
+            rt.pointer_up(to, y);
+            tick(&mut rt);
+            tick(&mut rt);
+            assert_ne!(rt.state.dock.steer.anchor, rt.state.dock.steer.focus, "the draft is selected");
+            assert_eq!(rt.state.quote_offer, None);
+            assert!(quote_button(&rt).is_none());
         }
 
         #[test]
