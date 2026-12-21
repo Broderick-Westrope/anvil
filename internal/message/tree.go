@@ -11,7 +11,8 @@ func FilterBranchPathForContext(path []Message) []Message {
 	var compaction CompactionContent
 	for i := len(path) - 1; i >= 0; i-- {
 		if landed, ok := path[i].LandedCompaction(); ok {
-			compaction, compactionIdx = landed, i
+			compaction = landed
+			compactionIdx = i
 			break
 		}
 	}

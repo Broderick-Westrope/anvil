@@ -163,9 +163,8 @@ type uiTestWorkspace struct {
 	clearedQueues []string
 	// inputs records the raw input of each AgentRun, and runErr is what
 	// each returns.
-	inputs []agent.QueuedInput
-	runErr error
-	// summarizeErr is what AgentSummarize returns.
+	inputs       []agent.QueuedInput
+	runErr       error
 	summarizeErr error
 	cancelled    []string
 	historyFor   []string
