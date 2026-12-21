@@ -59,6 +59,11 @@ fn field(input: &serde_json::Map<String, Value>, names: &[&str]) -> String {
     names.iter().find_map(|name| input.get(*name).and_then(Value::as_str)).unwrap_or_default().to_string()
 }
 
+/// The tool call part of a call's ID, which the server forms as `messageID$$toolCallID`.
+fn tool_call_id(call_id: &str) -> &str {
+    call_id.rsplit_once("$$").map_or(call_id, |(_, id)| id)
+}
+
 fn is_task(name: &str) -> bool {
     name == "task" || name == "agent"
 }
@@ -285,7 +290,7 @@ pub struct Transcript {
     results: BTreeMap<String, SlimResult>,
     old_tasks: Vec<SlimCall>,
     reports: BTreeMap<String, readable::Report>,
-    /// The lead's task calls, by call ID.
+    /// The lead's task calls, by tool call ID.
     calls: BTreeMap<String, SubagentCall>,
     /// The lead's own call, as its chief's scope carries it.
     pub lead_call: Option<SubagentCall>,
@@ -392,8 +397,9 @@ impl Transcript {
             return;
         }
         if call.parent_id == self.lead {
-            out.visible |= self.calls.get(&call.call_id).map(|held| &held.state) != Some(&call.state);
-            self.calls.insert(call.call_id.clone(), call);
+            let id = tool_call_id(&call.call_id).to_string();
+            out.visible |= self.calls.get(&id).map(|held| &held.state) != Some(&call.state);
+            self.calls.insert(id, call);
         }
     }
 
@@ -633,6 +639,22 @@ mod tests {
         let applied = t.apply(news("l", event("message.created", notice), &mut snapshots).unwrap());
         assert!(applied.visible);
         assert_eq!(t.specialists[0].summary(), "1 critical", "the notice's report is the call's outcome");
+    }
+
+    #[test]
+    fn a_running_call_matches_its_task_call_by_the_tool_call_part_of_its_id() {
+        let mut t = sample();
+        let mut snapshots = 1;
+        let ended = json!({"call_id": "m9$$call-fix", "session_id": "sub-fix", "parent_id": "lead-gate", "state": "finished", "updated_at": 9});
+        t.apply(news("lead-gate", event("subagent_call.changed", ended), &mut snapshots).unwrap());
+        let finished = json!({"id": "m-fix-done", "role": "tool", "session_id": "lead-gate",
+            "parts": [{"type": "tool_result", "data": {"tool_call_id": "call-fix", "name": "task", "content": "Started subagent fixer-1 in the background.\n\nsubagent_id: fixer-1"}}]});
+        t.apply(news("lead-gate", event("message.created", finished), &mut snapshots).unwrap());
+        assert_eq!(t.specialists[2].state(), SpecState::Done);
+        let running = json!({"call_id": "m9$$call-fix", "session_id": "sub-fix", "parent_id": "lead-gate", "state": "running", "updated_at": 10});
+        let applied = t.apply(news("lead-gate", event("subagent_call.changed", running), &mut snapshots).unwrap());
+        assert!(applied.visible);
+        assert_eq!(t.specialists[2].state(), SpecState::Running);
     }
 
     #[test]
