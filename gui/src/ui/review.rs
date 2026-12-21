@@ -200,8 +200,8 @@ fn state_ink(look: ChangeLook, p: &Palette) -> Color {
 
 /// One change, as the mock's `.chg`: a header that opens and selects it (caret, PR glyph, the PR
 /// link or where the work is, the state word, checks and Review in Revu), the meta line, any
-/// `gh` error, and the files while open. Every child is keyed from the group's key, since the
-/// files and the error come and go.
+/// `gh` error, and the lead's commits and the files while open. Every child is keyed from the
+/// group's key, since the commits, the files and the error come and go.
 fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: &Palette) -> El {
     let key = format!("change-{id}");
     let part = |name: &str| format!("{key}/{name}");

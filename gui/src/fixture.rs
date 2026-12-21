@@ -42,7 +42,7 @@ fn lint_lead(result: &str) -> serde_json::Value {
         "created_at": ago(61), "cost": 2.41,
         "changes": [{
             "repo": "/Users/brodie/dev/tally", "worktree": "/Users/brodie/wt/tally-lint", "branch": "lint-rules",
-            "base": "main", "ahead": 3, "unpushed": 0, "uncommitted": 0,
+            "base": "main", "ahead": 12, "unpushed": 0, "uncommitted": 0,
             "files": [{"path": "lint/rules/gate-owner.yaml", "added": 13, "deleted": 0}, {"path": "lint/config.go", "added": 5, "deleted": 1}],
             "commits": [
                 {"sha": "4be1c0d9a2f37e6b8c5d0a1f2e3b4c5d6e7f8091", "subject": "Add the gate-owner lint rule as a warning", "committed_at": ago(40), "pushed": true},

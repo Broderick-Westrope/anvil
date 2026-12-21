@@ -153,7 +153,7 @@ pub fn meta(change: &LeadChange) -> Meta {
         place.push_str(" · ");
         code.push((place.len(), place.len() + change.branch.len()));
         place.push_str(&change.branch);
-        if !change.base.is_empty() && !change.on_default_branch {
+        if !change.base.is_empty() && !(change.on_default_branch && change.base == change.branch) {
             place.push_str(" against ");
             code.push((place.len(), place.len() + change.base.len()));
             place.push_str(&change.base);
@@ -190,9 +190,9 @@ pub fn revu_url(change: &LeadChange) -> String {
     url
 }
 
-/// A whole SHA-1 or SHA-256 object name.
+/// A whole SHA-1 or SHA-256 object name, lowercase as git writes it and Revu reads it.
 fn full_hash(sha: &str) -> bool {
-    matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
+    matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 impl State {
@@ -437,6 +437,7 @@ mod tests {
         assert_eq!(url("", head), plain);
         assert_eq!(url("1a2b3c4", head), plain, "Revu ignores short hashes");
         assert_eq!(url(&format!("{}&x=y", &base[..36]), head), plain, "only hex reaches the link");
+        assert_eq!(url(base, &head.to_uppercase()), plain, "Revu reads lowercase only, so it would keep the base alone");
         let sha256 = "ab".repeat(32);
         assert!(url(&sha256, &sha256).ends_with(&format!("&base={sha256}&head={sha256}")));
     }
