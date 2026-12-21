@@ -225,6 +225,7 @@ pub enum Read {
     Turn {
         local: String,
         prompt: String,
+        files: Vec<crate::attachments::Attachment>,
     },
     /// `question.list` for the Chief handled fold.
     Handled,
@@ -335,8 +336,8 @@ impl Actions {
                 });
                 Some(Update::ChiefLines { chief, leaf, lines })
             }),
-            Read::Turn { local, prompt } => {
-                self.outbox.run::<TurnTicket>(call, move |reply| Some(Update::Turned { local, prompt, result: reply }))
+            Read::Turn { local, prompt, files } => {
+                self.outbox.run::<TurnTicket>(call, move |reply| Some(Update::Turned { local, prompt, files, result: reply }))
             }
             Read::Handled => self.outbox.run::<Vec<Question>>(call, |reply| Some(Update::Handled(reply))),
             Read::Home => self.outbox.run::<Vec<Lead>>(call, |reply| Some(Update::Home(reply))),

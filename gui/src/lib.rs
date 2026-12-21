@@ -6,6 +6,7 @@
 pub mod actions;
 pub mod api;
 pub mod app;
+pub mod attachments;
 pub mod chat;
 pub mod chief;
 pub mod decide;

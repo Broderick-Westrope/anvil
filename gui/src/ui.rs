@@ -26,6 +26,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .fill(p.side)
         .on_any_press(|s: &mut State, _, _, tx: &mut Tx| s.pointer_down(tx.clock(), tx.press_activation()))
+        .on_paste_content(|s: &mut State, content, tx| s.paste_unfocused(content, tx))
+        .on_drop_files(|s: &mut State, files, tx| s.drop_files(files, tx))
+        .on_drop_hover(|s: &mut State, over, _| s.drop_over = over)
         .child(
             col()
                 .key("queue")

@@ -7,13 +7,14 @@ use std::f32::consts::FRAC_PI_2;
 
 use rune::time::LocalTime;
 use rune::{
-    Color, Cycle, El, IntersectionEntry, IntersectionSpec, Key, KeyEvent, ScrollSpec, Span, Transition, Tx, col, el, icon, memo, rich, row,
-    text, text_input,
+    Color, Cycle, El, IntersectionEntry, IntersectionSpec, Key, KeyEvent, ScrollSpec, Span, SurfaceFit, Transition, Tx, col, el, icon,
+    memo, rich, row, text, text_input,
 };
 
 use super::sheet::{kind_line, kvline, markdown, rendered, subtitle, title};
 use crate::api::Question;
 use crate::app::State;
+use crate::attachments;
 use crate::chat::{self, Entry, Line};
 use crate::chief::handled_answer;
 use crate::model::{Item, Target};
@@ -148,7 +149,7 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
         }
         let drawn = match entry {
             Entry::Line(line) => {
-                let version = (line.text().len(), line.quote.clone(), line.pending, links, wide);
+                let version = (line.text().len(), line.quote.clone(), line.pending, line.files.len(), links, wide);
                 memo(format!("chief-line-{}", line.id), version, || message(s, line, pad, p))
             }
             Entry::Wakes { key, turns, updates, failed, .. } => wakes(key, *turns, *updates, *failed, pad, p),
@@ -276,6 +277,16 @@ fn message(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
             );
         }
         body = body.child(col().key(part("text")).w_full().child(rendered(s, &line.text(), sans(14.5, 400.0).lh(22.5), true, p)));
+        if !line.files.is_empty() {
+            let files = format!("Attached {}", line.files.join(", "));
+            body = body.child(
+                rich(files, vec![Span::new(0, "Attached".len()).weight(600.0).color(p.ink2)])
+                    .key(part("files"))
+                    .font(sans(13.0, 400.0))
+                    .color(p.ink3)
+                    .truncate(),
+            );
+        }
         let band = col().key(line_key.clone()).w_full().px(20.0).py(14.0).fill(p.band).hover_group();
         let band = if pad == 0.0 { band.radius(12.0) } else { band };
         return band.child(time.pin(None, Some(-20.0), Some(20.0), None)).child(body);
@@ -316,7 +327,7 @@ fn composer(s: &State, p: &Palette) -> El {
         }
         out = out.child(queued);
     }
-    let focused = s.composer.focused;
+    let focused = s.composer.focused || s.drop_over;
     let mut card = col()
         .key("chief-box")
         .w_full()
@@ -351,7 +362,7 @@ fn composer(s: &State, p: &Palette) -> El {
                 .child(
                     row()
                         .key("chief-chip-remove")
-                        .label("Remove attachment")
+                        .label("Remove quote")
                         .padding(4.0)
                         .radius(6.0)
                         .hover_fill(p.hover)
@@ -360,6 +371,9 @@ fn composer(s: &State, p: &Palette) -> El {
                         .on_press(super::guard(|s: &mut State, _: &mut Tx| s.attach = None)),
                 ),
         );
+    }
+    if !s.tray.items.is_empty() {
+        card = card.child(tray(s, p));
     }
     card = card
         .child(
@@ -376,6 +390,7 @@ fn composer(s: &State, p: &Palette) -> El {
                     .max_h(180.0)
                     .on_edit(|s: &mut State| &mut s.composer)
                     .on_submit(|s: &mut State, tx: &mut Tx| s.send_chief(tx))
+                    .on_input_paste(|s: &mut State, content, tx| s.paste_composer(content, tx))
                     .on_input_key(composer_keys),
             ),
         )
@@ -391,6 +406,55 @@ fn composer(s: &State, p: &Palette) -> El {
                 .child(text("Enter sends · queues while the chief works").font(sans(11.5, 400.0)).color(p.ink4).truncate()),
         );
     out.child(card)
+}
+
+fn tray(s: &State, p: &Palette) -> El {
+    let mut chips = row().key("chief-tray/chips").w_full().gap(8.0).flex_wrap();
+    for held in &s.tray.items {
+        let key = format!("chief-tray/{}", held.id);
+        let mut chip = row()
+            .key(key.clone())
+            .label(held.file.name.clone())
+            .help(held.file.path.clone())
+            .h(attachments::THUMB + 8.0)
+            .padding(4.0)
+            .pr(6.0)
+            .gap(8.0)
+            .items_center()
+            .radius(8.0)
+            .fill(p.wash);
+        chip = match held.thumb.as_ref().filter(|thumb| thumb.error().is_none()) {
+            Some(thumb) => chip.child(
+                el().key(format!("{key}/thumb"))
+                    .size(attachments::THUMB, attachments::THUMB)
+                    .radius(5.0)
+                    .pixels_fit(thumb.pixels(), SurfaceFit::Fill),
+            ),
+            None => chip.child(
+                text(held.file.name.clone())
+                    .key(format!("{key}/name"))
+                    .font(sans(12.5, 500.0))
+                    .color(p.ink)
+                    .pl(6.0)
+                    .max_w(220.0)
+                    .truncate(),
+            ),
+        };
+        let id = held.id;
+        chip = chip.child(
+            row()
+                .key(format!("{key}/remove"))
+                .label(format!("Remove {}", held.file.name))
+                .padding(4.0)
+                .radius(6.0)
+                .hover_fill(p.hover)
+                .hover_group()
+                .child(icon(&theme::X, 14.0).color(p.ink3).group_color(p.ink))
+                .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.tray.remove(id))),
+        );
+        chips = chips.child(chip);
+    }
+    col().key("chief-tray").w_full().max_h(112.0).scroll(ScrollSpec::default()).px(12.0).pt(4.0).child(chips)
 }
 
 /// The fold's header, `› Chief handled N`: at the foot of the queue while closed, under the

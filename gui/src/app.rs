@@ -124,6 +124,10 @@ pub struct State {
     /// The composer, and the item `c` attached to it.
     pub composer: TextEdit,
     pub attach: Option<Attach>,
+    /// Images and files pasted or dropped on the composer, sent with the next prompt.
+    pub tray: crate::attachments::Tray,
+    /// Files are being dragged over the window.
+    pub drop_over: bool,
     /// The chief's reply has streamed text not yet painted, and when the window last painted.
     pub stream_dirty: bool,
     pub painted_at: f64,
@@ -205,6 +209,8 @@ impl State {
             chief_sync: chief::ChiefSync::default(),
             composer: TextEdit::default(),
             attach: None,
+            tray: crate::attachments::Tray::default(),
+            drop_over: false,
             stream_dirty: false,
             painted_at: 0.0,
             revealed: None,
@@ -260,7 +266,7 @@ impl State {
                 Update::Session { lead, news } => self.session_news(&lead, news),
                 Update::ChiefLines { chief, leaf, lines } => self.chief_lines(&chief, &leaf, lines),
                 Update::Chief { chief, news } => self.chief_news(&chief, news),
-                Update::Turned { local, prompt, result } => self.turned(&local, &prompt, result),
+                Update::Turned { local, prompt, files, result } => self.turned(&local, &prompt, files, result),
                 Update::Handled(result) => self.handled_arrived(result),
                 Update::Home(result) => self.home_arrived(result),
                 Update::Known(result) => self.known_arrived(result),
@@ -296,6 +302,7 @@ fn setup(s: &mut State, waker: Waker) {
         notify::listen(updates.clone(), waker.clone());
         s.notifier = Notifier::Live;
         s.sessions = Sessions::Live { updates: updates.clone(), waker: waker.clone() };
+        s.tray.set_waker(waker.clone());
         s.actions.set_outbox(Outbox::Live { updates, waker });
         s.inbox = Some(inbox);
     }
@@ -593,6 +600,13 @@ pub fn spec() -> AppSpec<State> {
                 s.open_keys();
             }),
             ("home", |s| scene(s, None)),
+            ("home-attachments", |s| {
+                scene(s, None);
+                s.tray.paste(&fixture::screenshot()).expect("under the limit");
+                s.tray.attach(&fixture::attached_notes()).expect("a text file");
+                s.composer = TextEdit::new("Is this the error the decay job hit?");
+                s.composer.focused = true;
+            }),
             ("home-quiet", |s| {
                 scene(s, None);
                 s.home.leads.clear();
@@ -1477,6 +1491,7 @@ mod tests {
                 at: fixture::NOW,
                 pending: false,
                 finish: String::new(),
+                files: Vec::new(),
             }),
         };
         tx.send(line("n1", true, "What else is blocked?")).unwrap();
@@ -1539,6 +1554,7 @@ mod tests {
                 at: fixture::NOW,
                 pending: false,
                 finish: String::new(),
+                files: Vec::new(),
             }),
         })
         .unwrap();

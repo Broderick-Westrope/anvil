@@ -207,6 +207,7 @@ impl State {
                         at: self.wall(),
                         pending: false,
                         finish: String::new(),
+                        files: Vec::new(),
                     };
                     self.set_mark(&start, chief);
                 }
@@ -260,7 +261,16 @@ mod tests {
     use crate::chat::Role;
 
     fn line(id: &str, role: Role, text: &str, at: i64) -> Line {
-        Line { id: id.into(), role, parts: vec![(0, text.into())], quote: None, at, pending: false, finish: String::new() }
+        Line {
+            id: id.into(),
+            role,
+            parts: vec![(0, text.into())],
+            quote: None,
+            at,
+            pending: false,
+            finish: String::new(),
+            files: Vec::new(),
+        }
     }
 
     fn mark(id: &str, at: i64) -> Mark {
@@ -326,6 +336,7 @@ mod headless {
             at: crate::fixture::NOW,
             pending: false,
             finish: "end_turn".into(),
+            files: Vec::new(),
         };
         tx.send(Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(line) }).unwrap();
         rt.frame(1.0 / 60.0);
@@ -372,6 +383,7 @@ mod headless {
                 at: crate::fixture::NOW,
                 pending: false,
                 finish: "end_turn".into(),
+                files: Vec::new(),
             };
             tx.send(Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(line) }).unwrap();
         }
@@ -433,8 +445,16 @@ mod headless {
         assert!(rt.find("chief-divider").is_none(), "nothing since c8");
         let (tx, inbox) = mpsc::channel();
         rt.state.inbox = Some(inbox);
-        let notice =
-            Line { id: "n9".into(), role: Role::Notice(1), parts: vec![], quote: None, at: 0, pending: false, finish: String::new() };
+        let notice = Line {
+            id: "n9".into(),
+            role: Role::Notice(1),
+            parts: vec![],
+            quote: None,
+            at: 0,
+            pending: false,
+            finish: String::new(),
+            files: Vec::new(),
+        };
         tx.send(Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(notice) }).unwrap();
         rt.frame(0.05);
         reply(&mut rt, "c9", "Main's CI is red since 10:40.");
@@ -484,6 +504,7 @@ mod headless {
             at: crate::fixture::NOW,
             pending: false,
             finish: finish.into(),
+            files: Vec::new(),
         };
         send(&tx, mk("n20", Role::Notice(2), "", ""));
         send(&tx, mk("s20", Role::Chief, "", "end_turn"));
@@ -532,6 +553,7 @@ mod headless {
             at: crate::fixture::NOW,
             pending: false,
             finish: String::new(),
+            files: Vec::new(),
         };
         tx.send(Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(line) }).unwrap();
         rt.frame(0.05);
@@ -610,6 +632,7 @@ mod headless {
             at: rt.state.wall() + 60_000,
             pending: false,
             finish: "end_turn".into(),
+            files: Vec::new(),
         };
         let (tx, inbox) = mpsc::channel();
         rt.state.inbox = Some(inbox);
