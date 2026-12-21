@@ -128,6 +128,8 @@ pub struct State {
     /// The composer, and the item `c` attached to it.
     pub composer: TextEdit,
     pub attach: Option<Attach>,
+    /// A settled selection in one of the chief's replies, which the Quote button over it offers.
+    pub quote_offer: Option<crate::quote::Offer>,
     /// Images and files pasted or dropped on the composer, sent with the next prompt.
     pub tray: crate::attachments::Tray,
     /// Files are being dragged over the window.
@@ -217,6 +219,7 @@ impl State {
             chief_sync: chief::ChiefSync::default(),
             composer: TextEdit::default(),
             attach: None,
+            quote_offer: None,
             tray: crate::attachments::Tray::default(),
             drop_over: false,
             stream_dirty: false,

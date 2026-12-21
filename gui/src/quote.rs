@@ -1,7 +1,44 @@
 //! Highlight-to-quote: text selected in one of the chief's replies offers a Quote button over
 //! it, which puts the selection in the composer as a `>` blockquote.
 
-use rune::TextEdit;
+use rune::{SelectionChange, TextEdit, Tx};
+
+use crate::app::State;
+
+/// What Quote would insert, and the reply (`Line::id`) it was selected in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offer {
+    pub line: String,
+    pub text: String,
+}
+
+impl State {
+    /// The selection changed inside the chief's reply `line`: once it settles it's offered, a
+    /// new drag hides the offer, and clearing it (or moving it out of the reply) drops it.
+    pub fn selection_in(&mut self, line: &str, change: &SelectionChange) {
+        let Some(selection) = change.selection() else {
+            if self.quote_offer.as_ref().is_some_and(|offer| offer.line == line) {
+                self.quote_offer = None;
+            }
+            return;
+        };
+        if change.dragging() {
+            self.quote_offer = None;
+            return;
+        }
+        let text = blockquote(selection.texts().iter().filter(|t| t.is_selected()).map(|t| t.text()));
+        self.quote_offer = (!text.is_empty()).then(|| Offer { line: line.to_string(), text });
+    }
+
+    /// Quote: the offered selection goes into the composer, which takes focus, and the selection
+    /// clears.
+    pub fn quote_selection(&mut self, tx: &mut Tx) {
+        let Some(offer) = self.quote_offer.take() else { return };
+        insert(&mut self.composer, &offer.text);
+        self.composer.focused = true;
+        tx.clear_text_selection();
+    }
+}
 
 /// The selected texts as one blockquote: a `>` block per text, a `>` line between them so two
 /// paragraphs stay two, and nothing for texts with nothing in them.
@@ -79,5 +116,153 @@ mod tests {
         let mut e = edit("draft", 2);
         insert(&mut e, "> q");
         assert_eq!((e.text.as_str(), e.focus), ("> q\n\ndraft", 5));
+    }
+
+    mod headless {
+        use std::sync::mpsc;
+
+        use rune::{App, Env};
+
+        use crate::app::{State, spec};
+        use crate::chat::{ChiefNews, Line, Role};
+        use crate::model::{Target, Update};
+
+        fn runtime(selected: Option<Target>) -> rune::Runtime<State> {
+            let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+            rt.window_focus(true);
+            rt.state.select(selected);
+            rt.frame(0.0);
+            rt
+        }
+
+        fn tick(rt: &mut rune::Runtime<State>) {
+            rt.frame(1.0 / 60.0);
+        }
+
+        fn say(rt: &mut rune::Runtime<State>, id: &str, role: Role, text: &str) {
+            let (tx, inbox) = mpsc::channel();
+            rt.state.inbox = Some(inbox);
+            let line = Line {
+                id: id.into(),
+                role,
+                parts: vec![(0, text.into())],
+                quote: None,
+                at: crate::fixture::NOW,
+                pending: false,
+                finish: "end_turn".into(),
+                files: Vec::new(),
+                compacted: None,
+            };
+            tx.send(Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(line) }).unwrap();
+            tick(rt);
+            let key = format!("chief-line-{id}");
+            rt.update(move |_: &mut State, tx: &mut rune::Tx| tx.scroll_into_view(&key));
+            for _ in 0..30 {
+                tick(rt);
+            }
+        }
+
+        fn rect(rt: &rune::Runtime<State>, path_part: &str, text: &str) -> [f32; 4] {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.path.contains(path_part) && e.text.as_deref().is_some_and(|t| t.contains(text)))
+                .unwrap_or_else(|| panic!("no text {text:?} under {path_part}"))
+                .rect
+        }
+
+        /// Drags from the start of the text holding `from` to the end of the one holding `to`,
+        /// both under `path_part`.
+        fn select(rt: &mut rune::Runtime<State>, path_part: &str, from: &str, to: &str) {
+            let (a, b) = (rect(rt, path_part, from), rect(rt, path_part, to));
+            let (start, end) = ((a[0] + 1.0, a[1] + a[3] / 2.0), (b[0] + b[2] - 1.0, b[1] + b[3] / 2.0));
+            rt.pointer_move(start.0, start.1);
+            tick(rt);
+            rt.pointer_down(start.0, start.1);
+            tick(rt);
+            rt.pointer_move((start.0 + end.0) / 2.0, (start.1 + end.1) / 2.0);
+            tick(rt);
+            rt.pointer_move(end.0, end.1);
+            tick(rt);
+            rt.pointer_up(end.0, end.1);
+            tick(rt);
+            tick(rt);
+        }
+
+        fn quote_button(rt: &rune::Runtime<State>) -> Option<[f32; 4]> {
+            rt.elements().into_iter().find(|e| e.key.as_deref() == Some("chief-quote")).map(|e| e.rect)
+        }
+
+        fn press_quote(rt: &mut rune::Runtime<State>) {
+            let r = quote_button(rt).expect("a Quote button over the selection");
+            let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+            rt.pointer_move(x, y);
+            tick(rt);
+            rt.pointer_down(x, y);
+            tick(rt);
+            rt.pointer_up(x, y);
+            tick(rt);
+            tick(rt);
+        }
+
+        #[test]
+        fn quote_puts_a_two_paragraph_selection_in_the_composer_as_two_quoted_paragraphs() {
+            let mut rt = runtime(None);
+            say(&mut rt, "c1", Role::Chief, "First **bold** paragraph.\n\nSecond paragraph with `code`.");
+            assert!(quote_button(&rt).is_none(), "nothing selected");
+            select(&mut rt, "chief-line-c1/", "First", "Second");
+            let button = quote_button(&rt).expect("a settled selection offers Quote");
+            let (first, second) = (rect(&rt, "chief-line-c1/", "First"), rect(&rt, "chief-line-c1/", "Second"));
+            let clear = button[1] + button[3] <= first[1] + 0.5 || button[1] >= second[1] + second[3] - 0.5;
+            assert!(clear && button[0] < first[0] + first[2], "beside the selection, not over it: {button:?}, {first:?}, {second:?}");
+
+            press_quote(&mut rt);
+            assert_eq!(rt.state.composer.text, "> First bold paragraph.\n>\n> Second paragraph with code.\n\n");
+            assert_eq!(rt.state.composer.focus, rt.state.composer.text.len(), "the caret after the quote");
+            assert!(rt.state.composer.focused);
+            assert_eq!(rt.selected_text(), None, "the selection is cleared");
+            assert_eq!(rt.state.quote_offer, None);
+            for _ in 0..30 {
+                tick(&mut rt);
+            }
+            assert!(quote_button(&rt).is_none(), "and Quote fades with it");
+        }
+
+        #[test]
+        fn quotes_from_two_messages_are_two_blockquotes_and_the_chip_stays_its_own_line() {
+            let mut rt = runtime(Some(Target::Question(41)));
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.discuss());
+            tick(&mut rt);
+            say(&mut rt, "c1", Role::Chief, "Cap retries at five.");
+            say(&mut rt, "c2", Role::Chief, "Or time-box the loop.");
+            select(&mut rt, "chief-line-c1/", "Cap", "Cap");
+            press_quote(&mut rt);
+            select(&mut rt, "chief-line-c2/", "Or time", "Or time");
+            press_quote(&mut rt);
+            assert_eq!(rt.state.composer.text, "> Cap retries at five.\n\n> Or time-box the loop.\n\n");
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.composer.insert("Five."));
+            rt.update(|s: &mut State, tx: &mut rune::Tx| s.send_chief(tx));
+            tick(&mut rt);
+            let sent = rt.state.actions.reads().iter().find(|c| c.method == "turn.submit").map(|c| c.params["prompt"].clone());
+            assert_eq!(
+                sent.and_then(|p| p.as_str().map(str::to_string)).as_deref(),
+                Some(
+                    "About @pipeline-retry (question): Cap retries at 5, or time-box the retry loop to 10 minutes?\n\n> Cap retries at five.\n\n> Or time-box the loop.\n\nFive."
+                )
+            );
+        }
+
+        #[test]
+        fn a_selection_outside_the_chiefs_replies_offers_no_quote() {
+            let mut rt = runtime(None);
+            say(&mut rt, "y1", Role::You, "My own words here.");
+            select(&mut rt, "chief-line-y1/", "My own", "My own");
+            assert!(rt.selected_text().is_some_and(|t| t.contains("My own")));
+            assert!(quote_button(&rt).is_none(), "Brodie's own prompt");
+
+            let mut rt = runtime(Some(Target::Question(41)));
+            select(&mut rt, "focus-title", "Cap retries", "Cap retries");
+            assert!(rt.selected_text().is_some(), "the sheet's title is selected");
+            assert!(quote_button(&rt).is_none(), "a sheet");
+        }
     }
 }
