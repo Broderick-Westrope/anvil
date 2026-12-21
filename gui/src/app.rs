@@ -102,6 +102,7 @@ pub struct State {
     pub last_input: Option<rune::time::Instant>,
     /// Whether Brodie was present at the last poll, so a change repaints the selected row's dot.
     pub was_present: bool,
+    pub chief_presence: crate::chief_presence::ChiefPresence,
     /// Wall ms a fixture's presence clock is ahead of its window clock: sleep, which the window
     /// clock doesn't see. Tests set it; live presence reads the real wall clock.
     pub slept: i64,
@@ -196,6 +197,7 @@ impl State {
             lost_draft: None,
             last_input: None,
             was_present: false,
+            chief_presence: Default::default(),
             slept: 0,
             sheet_scroll: Rc::default(),
             receipts: Vec::new(),
@@ -270,9 +272,18 @@ impl State {
                 Update::Home(result) => self.home_arrived(result),
                 Update::Known(result) => self.known_arrived(result),
                 Update::Viewed { activity, failed } => self.viewed_arrived(activity, failed),
+                Update::ChiefPresence(failed) => self.chief_presence_replied(failed),
                 Update::Opened(id) => self.opened(&id),
                 Update::NotOpened(why) => {
                     self.actions.say(why, self.clock);
+                    true
+                }
+                Update::Stream(id, msg @ (StreamMsg::Connected(_) | StreamMsg::Resumed | StreamMsg::Snapshot(_))) => {
+                    if let Some(host) = self.model.hosts.get(&id) {
+                        let socket = host.endpoint.socket.clone();
+                        self.chief_host_back(&socket);
+                    }
+                    self.model.apply(Update::Stream(id, msg));
                     true
                 }
                 Update::Stream(id, StreamMsg::Event(event)) if event.kind == "lead_question.changed" => {
@@ -376,6 +387,9 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     if present != s.was_present {
         s.was_present = present;
         changed = true;
+    }
+    if let Some(due) = s.tell_chief_presence() {
+        tx.wake_at(due);
     }
     s.ask_home(clock);
     s.ask_known();
