@@ -667,7 +667,7 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
             }
             "done" => {
                 let mut item = row(Kind::Review, lead.state_since);
-                item.text = crate::review::done_status(lead);
+                item.text = crate::review::done_status(lead).text;
                 item.changes = lead.changes.len();
                 item.look = ChangeLook::of(&lead.changes);
                 review.push(item);
