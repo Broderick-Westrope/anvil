@@ -89,7 +89,9 @@ at 20% left. Run **Summarize Session** from the palette to do it early, or
 set `options.disable_auto_summarize` to `true` to turn it off. A summary
 that fails, such as when the provider is overloaded, leaves the
 conversation as it was and shows the error in the chat; run **Summarize
-Session** again to retry.
+Session** again to retry. If the conversation is too long for the model to
+summarize at all, switch to a model with a larger context window or rewind
+to an earlier message instead.
 
 The chief of staff compacts much earlier: once its context reaches 120k
 tokens and it has sat idle for 5 minutes, it keeps your last few exchanges

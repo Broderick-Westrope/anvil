@@ -372,38 +372,54 @@ func TestSummaryProviderErrorPersists(t *testing.T) {
 }
 
 func TestFailedSummaryKeepsContextForNextTurnAndRetry(t *testing.T) {
-	f := branchfixture.New(t)
-	s, err := f.Workspace.CreateSession(f.Context, "source")
-	require.NoError(t, err)
-	request, err := f.Messages.Create(f.Context, s.ID, message.CreateMessageParams{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "ORIGINAL_REQUEST"}}})
-	require.NoError(t, err)
-	_, err = f.Messages.Create(f.Context, s.ID, message.CreateMessageParams{Role: message.Assistant, ParentMessageID: request.ID, Parts: []message.ContentPart{message.TextContent{Text: "FIRST_REPLY"}, message.Finish{Reason: message.FinishReasonEndTurn}}})
-	require.NoError(t, err)
+	for _, mode := range []string{"manual", "auto-summary"} {
+		t.Run(mode, func(t *testing.T) {
+			f := branchfixture.New(t)
+			s, err := f.Workspace.CreateSession(f.Context, "source")
+			require.NoError(t, err)
+			request, err := f.Messages.Create(f.Context, s.ID, message.CreateMessageParams{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "ORIGINAL_REQUEST"}}})
+			require.NoError(t, err)
+			_, err = f.Messages.Create(f.Context, s.ID, message.CreateMessageParams{Role: message.Assistant, ParentMessageID: request.ID, Parts: []message.ContentPart{message.TextContent{Text: "FIRST_REPLY"}, message.Finish{Reason: message.FinishReasonEndTurn}}})
+			require.NoError(t, err)
 
-	f.Provider.Enqueue(branchfixture.Response{Status: http.StatusBadRequest})
-	require.ErrorContains(t, f.Coordinator.Summarize(f.Context, s.ID), "scripted provider failure")
+			if mode == "manual" {
+				f.Provider.Enqueue(branchfixture.Response{Status: http.StatusBadRequest})
+				require.ErrorContains(t, f.Coordinator.Summarize(f.Context, s.ID), "scripted provider failure")
+			} else {
+				provider, _ := f.Config.Config().Providers.Get("anthropic")
+				provider.Models[0].ContextWindow = 100
+				f.Config.Config().Providers.Set("anthropic", provider)
+				f.Provider.Enqueue(branchfixture.Response{ToolName: "todos", ToolInput: `{"todos":[]}`, InputTokens: 95}, branchfixture.Response{Status: http.StatusBadRequest})
+				_, err = f.Coordinator.Run(f.Context, s.ID, "FULL_WINDOW_REQUEST")
+				require.ErrorContains(t, err, "scripted provider failure")
+			}
 
-	f.Provider.Enqueue(branchfixture.Response{Text: "SECOND_REPLY"})
-	_, err = f.Coordinator.Run(f.Context, s.ID, "NEXT_REQUEST")
-	require.NoError(t, err)
-	requests := f.Provider.Requests()
-	next := requests[len(requests)-1].Body
-	require.True(t, strings.Contains(next, "ORIGINAL_REQUEST"), "next request lost ORIGINAL_REQUEST")
-	require.True(t, strings.Contains(next, "FIRST_REPLY"), "next request lost FIRST_REPLY")
-	require.True(t, strings.Contains(next, "NEXT_REQUEST"), "next request lost NEXT_REQUEST")
+			f.Provider.Enqueue(branchfixture.Response{Text: "SECOND_REPLY"})
+			_, err = f.Coordinator.Run(f.Context, s.ID, "NEXT_REQUEST")
+			require.NoError(t, err)
+			requests := f.Provider.Requests()
+			next := requests[len(requests)-1].Body
+			require.True(t, strings.Contains(next, "ORIGINAL_REQUEST"), "next request lost ORIGINAL_REQUEST")
+			require.True(t, strings.Contains(next, "FIRST_REPLY"), "next request lost FIRST_REPLY")
+			require.True(t, strings.Contains(next, "NEXT_REQUEST"), "next request lost NEXT_REQUEST")
+			if mode == "auto-summary" {
+				require.True(t, strings.Contains(next, "FULL_WINDOW_REQUEST"), "next request lost FULL_WINDOW_REQUEST")
+			}
 
-	f.Provider.Enqueue(branchfixture.Response{Text: "THE_SUMMARY"})
-	require.NoError(t, f.Coordinator.Summarize(f.Context, s.ID))
-	requests = f.Provider.Requests()
-	retry := requests[len(requests)-1].Body
-	require.True(t, strings.Contains(retry, "ORIGINAL_REQUEST"), "retry request lost ORIGINAL_REQUEST")
-	require.True(t, strings.Contains(retry, "SECOND_REPLY"), "retry request lost SECOND_REPLY")
-	current, err := f.Sessions.Get(f.Context, s.ID)
-	require.NoError(t, err)
-	leaf, err := f.Messages.Get(f.Context, current.LeafMessageID)
-	require.NoError(t, err)
-	require.Equal(t, message.MessageTypeCompaction, leaf.MessageType)
-	require.Equal(t, message.FinishReasonEndTurn, leaf.FinishReason())
+			f.Provider.Enqueue(branchfixture.Response{Text: "THE_SUMMARY"})
+			require.NoError(t, f.Coordinator.Summarize(f.Context, s.ID))
+			requests = f.Provider.Requests()
+			retry := requests[len(requests)-1].Body
+			require.True(t, strings.Contains(retry, "ORIGINAL_REQUEST"), "retry request lost ORIGINAL_REQUEST")
+			require.True(t, strings.Contains(retry, "SECOND_REPLY"), "retry request lost SECOND_REPLY")
+			current, err := f.Sessions.Get(f.Context, s.ID)
+			require.NoError(t, err)
+			leaf, err := f.Messages.Get(f.Context, current.LeafMessageID)
+			require.NoError(t, err)
+			require.Equal(t, message.MessageTypeCompaction, leaf.MessageType)
+			require.Equal(t, message.FinishReasonEndTurn, leaf.FinishReason())
+		})
+	}
 }
 
 func TestSummaryAuthRetryRestoresParent(t *testing.T) {

@@ -101,6 +101,31 @@ func TestSummarizeFailure(t *testing.T) {
 	}
 }
 
+func TestASummaryTooLargeForTheModelSaysRetryingWontHelp(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	tooLarge := &fantasy.ProviderError{Title: "bad request", Message: "prompt is too long", StatusCode: http.StatusBadRequest, ContextTooLargeErr: true}
+	model := &recordingModel{respond: func(int) ([]fantasy.StreamPart, error) {
+		return []fantasy.StreamPart{{Type: fantasy.StreamPartTypeError, Error: tooLarge}}, nil
+	}}
+	m := Model{Model: model, CatwalkCfg: catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 1000}}
+	a := sideCallAgent(env, m, m, "", config.ProviderConfig{})
+	sessionID, _ := sessionWithUserMessage(t, env)
+
+	err := a.summarizeOwned(t.Context(), sessionID, nil)
+	require.ErrorIs(t, err, tooLarge)
+	require.ErrorContains(t, err, summaryTooLargeHint)
+
+	sess, err := env.sessions.Get(t.Context(), sessionID)
+	require.NoError(t, err)
+	leaf, err := env.messages.Get(t.Context(), sess.LeafMessageID)
+	require.NoError(t, err)
+	require.Equal(t, message.MessageTypeCompaction, leaf.MessageType)
+	require.Equal(t, summaryFailedTitle, leaf.FinishPart().Message)
+	require.Contains(t, leaf.FinishPart().Details, summaryTooLargeHint)
+	require.Contains(t, leaf.FinishPart().Details, tooLarge.Error())
+}
+
 // TestSummarizeIgnoresUnsignedReasoning covers reasoning that ends without
 // an Anthropic signature: metadata under the Anthropic key that isn't
 // reasoning metadata, and reasoning metadata with an empty signature. The

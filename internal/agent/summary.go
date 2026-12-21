@@ -52,6 +52,10 @@ var errEmptySummary = errors.New("the summary came back without text")
 
 const summaryFailedTitle = "Summary failed, so nothing was compacted"
 
+// summaryTooLargeHint is what helps when the summary request itself is over
+// the model's window: running it again sends the same history.
+const summaryTooLargeHint = "The conversation is too long for this model to summarize. Switch to a model with a larger context window, or rewind to an earlier message"
+
 // recordFailure ends a summary that failed with err. A summary nobody
 // asked for (work that yields, like the chief's idle compaction), a
 // canceled or unauthorized request, or one that came back without text
@@ -74,11 +78,17 @@ func (s *summaryRun) recordFailure(err error) error {
 		}
 		return err
 	}
-	s.msg.AddFinish(message.FinishReasonError, summaryFailedTitle, err.Error())
+	failure := fmt.Errorf("%s: %w", summaryFailedTitle, err)
+	details := err.Error()
+	if errors.As(err, &providerErr) && providerErr.IsContextTooLarge() {
+		failure = fmt.Errorf("%s. %s: %w", summaryFailedTitle, summaryTooLargeHint, err)
+		details = summaryTooLargeHint + ".\n\n" + details
+	}
+	s.msg.AddFinish(message.FinishReasonError, summaryFailedTitle, details)
 	if updateErr := s.a.messages.Update(s.persistCtx, *s.msg); updateErr != nil {
 		return updateErr
 	}
-	return fmt.Errorf("%s: %w", summaryFailedTitle, err)
+	return failure
 }
 
 type compactionCut struct {
