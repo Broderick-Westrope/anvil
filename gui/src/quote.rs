@@ -54,7 +54,8 @@ impl State {
 
     /// Quote: the offered selection goes into the composer, which takes focus (sliding the chief
     /// in over a sheet), and the selection clears. Nothing happens while an overlay covers it, and
-    /// a sheet's quote is refused once its row has gone, since unheaded it wouldn't say whose.
+    /// a sheet's quote is refused once its row has gone, since unheaded it wouldn't say whose. A
+    /// reply's quote is headed `You wrote:` once a sheet's quote is in the message.
     pub fn quote_selection(&mut self, tx: &mut Tx) {
         if self.overlay_open() {
             return;
@@ -68,6 +69,7 @@ impl State {
                 };
                 format!("{heading}\n\n{}", offer.text)
             }
+            Source::Reply(_) if holds_heading(&self.composer.text) => format!("{CHIEF_WROTE}\n\n{}", offer.text),
             Source::Reply(_) => offer.text,
         };
         self.set_chief_open(true);
@@ -75,6 +77,16 @@ impl State {
         self.composer.focused = true;
         tx.clear_text_selection();
     }
+}
+
+/// What heads a quote of the chief's own words once the message holds a sheet's quote, so they
+/// aren't read as that lead's.
+const CHIEF_WROTE: &str = "You wrote:";
+
+/// Whether `text` holds a sheet quote's heading line, `About @handle (kind):`.
+fn holds_heading(text: &str) -> bool {
+    text.lines()
+        .any(|line| line.starts_with(crate::chat::ABOUT) && line[crate::chat::ABOUT.len()..].starts_with('@') && line.ends_with("):"))
 }
 
 /// The selection as copied (blocks apart by a blank line, list markers, table rows a line each
@@ -755,7 +767,8 @@ mod tests {
             press_quote(&mut rt);
             assert_eq!(
                 rt.state.composer.text,
-                "About @tally-lint (report):\n\n> Reviewer flagged one nit (a test name) and it was fixed. No open concerns.\n\n> Cap retries at five.\n\n"
+                "About @tally-lint (report):\n\n> Reviewer flagged one nit (a test name) and it was fixed. No open concerns.\n\nYou wrote:\n\n> Cap retries at five.\n\n",
+                "the chief's words aren't left under the lead's heading"
             );
         }
 
