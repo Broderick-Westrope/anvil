@@ -55,6 +55,7 @@ fn every_scene_renders_a_full_window() {
         "home-attachments",
         "home-markdown",
         "home-quote",
+        "lead-quote",
         "home-compaction",
         "home-quiet",
         "home-closed-sheet",
@@ -63,7 +64,7 @@ fn every_scene_renders_a_full_window() {
         "away-selected",
         "empty",
     ] {
-        let at: &[&str] = if scene == "home-quote" { &["--at", "0.5"] } else { &[] };
+        let at: &[&str] = if scene.ends_with("-quote") { &["--at", "0.5"] } else { &[] };
         let png = std::fs::read(snap(scene, at)).unwrap();
         assert_eq!(&png[1..4], b"PNG", "{scene}");
         let width = u32::from_be_bytes(png[16..20].try_into().unwrap());

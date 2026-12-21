@@ -598,7 +598,7 @@ fn handle(raw: &str, fallback: &str) -> String {
     if name.starts_with('@') { name.to_string() } else { format!("@{name}") }
 }
 
-fn question_handle(model: &Model, q: &Question) -> String {
+pub fn question_handle(model: &Model, q: &Question) -> String {
     handle(&q.handle, model.lead(&q.lead_id).map_or(q.lead_id.as_str(), |l| l.handle.as_str()))
 }
 

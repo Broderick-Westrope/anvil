@@ -9,7 +9,7 @@ use crate::actions::{Call, Read};
 use crate::api::{Question, TurnTicket};
 use crate::app::{Attach, State};
 use crate::attachments::{self, Attachment};
-use crate::chat::{ABOUT, Chat, ChiefNews, Line};
+use crate::chat::{self, ABOUT, Chat, ChiefNews, Line};
 use crate::live::Stream;
 use crate::model::{self, Group, GroupKind, Item, Kind, Target};
 use crate::transcript::{self, SessionNews};
@@ -209,11 +209,11 @@ impl State {
             self.actions.say("Queued prompts already hold attachments: send this once they start", tx.clock());
             return;
         }
-        let quote = self.attach.take().map(|attach| attach.quote());
-        let prompt = match &quote {
-            Some(quote) => format!("{ABOUT}{quote}\n\n{text}"),
+        let prompt = match self.attach.take() {
+            Some(attach) => format!("{ABOUT}{}\n\n{text}", attach.quote()),
             None => text.clone(),
         };
+        let (quote, shown) = chat::split_quote(&prompt);
         let files = self.tray.take();
         let mut params = json!({"session_id": chief, "prompt": prompt});
         if !files.is_empty() {
@@ -223,7 +223,7 @@ impl State {
         let at = self.wall();
         self.read_all();
         let chat = self.chat.get_or_insert_with(|| Chat::new(&chief));
-        let local = chat.push_pending(&text, quote, files.iter().map(|file| file.name.clone()).collect(), at);
+        let local = chat.push_pending(&shown, quote, files.iter().map(|file| file.name.clone()).collect(), at);
         let call = Call { socket, method: "turn.submit".into(), params };
         self.actions.read(call, Read::Turn { local, prompt, files });
         self.composer = TextEdit::default();
@@ -232,7 +232,8 @@ impl State {
     }
 
     /// `turn.submit` came back: a queued prompt moves under the composer; a refusal takes the
-    /// prompt and its attachments back into the composer and says why.
+    /// prompt as sent (a `c` quote as its text) and its attachments back into the composer and
+    /// says why.
     pub fn turned(&mut self, local: &str, prompt: &str, files: Vec<Attachment>, result: Result<TurnTicket, String>) -> bool {
         let Some(chat) = self.chat.as_mut() else { return false };
         match result {
@@ -241,12 +242,11 @@ impl State {
             }
             Ok(_) => {}
             Err(why) => {
-                let text = chat.lines.iter().find(|line| line.id == local).map(Line::text).unwrap_or_default();
                 chat.drop_pending(local);
                 let restore = self.composer.text.trim().is_empty() && self.tray.items.is_empty() && self.attach.is_none();
                 let mut said = format!("Not sent to the chief: {why}");
                 if restore {
-                    self.composer = TextEdit::new(text);
+                    self.composer = TextEdit::new(prompt);
                     self.tray.restore(files);
                 } else {
                     said.push_str(" (not put back: the composer holds a new draft or attachments)");
@@ -259,7 +259,28 @@ impl State {
 
     /// What `c` attaches for the selected row: its handle, kind word and snippet.
     pub fn attachment(&self) -> Option<Attach> {
-        let target = self.selected.as_ref()?;
+        self.attachment_for(self.selected.as_ref()?)
+    }
+
+    /// The line a quote from `target`'s sheet is headed with, `About @handle (kind):`: its `c`
+    /// handle and kind, a finished or closed lead's quote being from its report and a question's
+    /// naming its ID (and whether it's closed, since the chief can't answer it then). None when the
+    /// item has no `@handle` to name, such as a permission whose lead has gone.
+    pub fn quote_heading(&self, target: &Target) -> Option<String> {
+        let attach = self.attachment_for(target)?;
+        let kind = match target {
+            Target::Lead(_) if attach.kind == "done" => "report".to_string(),
+            Target::Closed(_) => "report".to_string(),
+            Target::Question(id) if self.ask(target).is_none() => {
+                format!("{}question q{id}", if self.model.awaits_answer(target) { "" } else { "closed " })
+            }
+            Target::Handled(id) => format!("chief handled q{id}"),
+            _ => attach.kind,
+        };
+        (attach.handle.starts_with('@') && attach.handle.len() > 1).then(|| chat::sheet_heading(&attach.handle, &kind))
+    }
+
+    fn attachment_for(&self, target: &Target) -> Option<Attach> {
         let handle = self.handle_of(target);
         if let Some(q) = self.ask(target) {
             let snippet = crate::model::question_title(&q.body).0;
@@ -269,7 +290,10 @@ impl State {
             Target::Question(id) => ("question".to_string(), crate::model::question_title(&self.model.question(*id)?.body).0),
             Target::Permission(id) => {
                 let p = self.model.permission(id)?;
-                ("permission".to_string(), if p.input.is_empty() { first_line(&p.description) } else { first_line(&p.input) })
+                let chiefs = self.model.chief().is_some_and(|chief| p.session_id == chief);
+                let handle = if chiefs && !handle.starts_with('@') { format!("@{}", model::CHIEF_HANDLE) } else { handle };
+                let snippet = if p.input.is_empty() { first_line(&p.description) } else { first_line(&p.input) };
+                return Some(Attach { handle, kind: "permission".into(), snippet });
             }
             Target::Lead(id) => {
                 let lead = self.model.lead(id)?;

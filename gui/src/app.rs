@@ -128,7 +128,8 @@ pub struct State {
     /// The composer, and the item `c` attached to it.
     pub composer: TextEdit,
     pub attach: Option<Attach>,
-    /// A settled selection in one of the chief's replies, which the Quote button over it offers.
+    /// A settled selection in one of the chief's replies or on a sheet, which the Quote button
+    /// over it offers.
     pub quote_offer: Option<crate::quote::Offer>,
     /// Text a scene selects (key and byte range) at the next poll, since a scene has no `Tx`.
     pub scene_selection: Option<(String, std::ops::Range<usize>)>,
@@ -368,9 +369,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     }
     s.follow_selected();
     s.follow_chief();
-    if !s.chief_shown() {
-        s.quote_offer = None;
-    }
+    s.drop_stale_offer();
     if s.scene_selection.is_some() {
         if clock < SCENE_SELECTS_AT {
             tx.wake_at(SCENE_SELECTS_AT);
@@ -694,6 +693,12 @@ pub fn spec() -> AppSpec<State> {
                 let from = paragraph.find("the retries doc").unwrap_or(0);
                 let text = "#0/focus/chief-home/chief-msgs/chief-list/chief-line-c5/#!chief-line-c5%2Fbody/#0/b2";
                 s.scene_selection = Some((text.into(), from..paragraph.len()));
+            }),
+            ("lead-quote", |s| {
+                scene(s, Some(Target::Lead("lead-lint".into())));
+                let sentence = "Reviewer flagged one nit (a test name) and it was fixed.";
+                let text = "#0/focus/focus-scroll-lead-lead-lint/#0/focus-lead/report-lead-lint/report/#0/b4";
+                s.scene_selection = Some((text.into(), 0..sentence.len()));
             }),
             ("home-quiet", |s| {
                 scene(s, None);

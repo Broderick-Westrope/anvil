@@ -63,12 +63,21 @@ impl Line {
 }
 
 /// The prefix a discussed item puts on a prompt: `About @handle (kind): snippet`, then a blank
-/// line.
+/// line; or a sheet quote's heading, `About @handle (kind):`, then a blank line and the quote.
 pub const ABOUT: &str = "About ";
 
+pub fn sheet_heading(handle: &str, kind: &str) -> String {
+    format!("{ABOUT}{handle} ({kind}):")
+}
+
+pub fn is_sheet_heading(line: &str) -> bool {
+    line.strip_prefix(ABOUT).is_some_and(|rest| rest.starts_with('@') && rest.ends_with("):"))
+}
+
 /// Splits a prompt about an item into its quote and its text: the GUI's own
-/// `About @handle (kind): snippet` then a blank line, or the server's forward of a message
-/// about a lead, `About handle: text` (its handle shown as `@handle`).
+/// `About @handle (kind): snippet` or sheet heading `About @handle (kind):`, then a blank line,
+/// or the server's forward of a message about a lead, `About handle: text` (its handle shown as
+/// `@handle`).
 pub fn split_quote(text: &str) -> (Option<String>, String) {
     let Some(rest) = text.strip_prefix(ABOUT) else { return (None, text.to_string()) };
     if let Some((quote, body)) = rest.split_once("\n\n")
@@ -415,7 +424,11 @@ impl Chat {
             .lines
             .drain(..)
             .filter(|held| {
-                if held.pending { !list.iter().any(|l| l.you() && l.text() == held.text()) } else { !list.iter().any(|l| l.id == held.id) }
+                if held.pending {
+                    !list.iter().any(|l| l.you() && l.text() == held.text() && l.quote == held.quote)
+                } else {
+                    !list.iter().any(|l| l.id == held.id)
+                }
             })
             .collect();
         self.lines = list.into_iter().collect();
@@ -484,7 +497,7 @@ impl Chat {
             return;
         }
         if line.you()
-            && let Some(at) = self.lines.iter().position(|held| held.pending && held.text() == line.text())
+            && let Some(at) = self.lines.iter().position(|held| held.pending && held.text() == line.text() && held.quote == line.quote)
         {
             self.lines.remove(at);
         }
@@ -810,10 +823,19 @@ mod tests {
             files: Vec::new(),
             compacted: None,
         };
-        chat.set_lines(vec![listed], vec!["m1".into()]);
+        chat.set_lines(vec![listed.clone()], vec!["m1".into()]);
         assert_eq!(chat.lines.len(), 1);
         assert!(!chat.lines[0].pending);
         assert!(chat.holds("m1"));
+
+        chat.push_pending("why?", Some("@tally-lint (report):".into()), Vec::new(), 3);
+        chat.push_pending("why?", Some("@ferry-sync (report):".into()), Vec::new(), 4);
+        let quoted =
+            Line { id: "m2".into(), parts: vec![(0, "why?".into())], quote: Some("@ferry-sync (report):".into()), ..listed.clone() };
+        chat.set_lines(vec![listed.clone(), quoted], vec!["m1".into(), "m2".into()]);
+        let pending: Vec<_> = chat.lines.iter().filter(|l| l.pending).map(|l| l.quote.clone()).collect();
+        assert_eq!(pending, vec![Some("@tally-lint (report):".to_string())], "a listed prompt drops only the pending copy with its quote");
+        chat.set_lines(vec![listed], vec!["m1".into()]);
 
         let step = |n: usize| Line {
             id: format!("s{n}"),
@@ -873,10 +895,42 @@ mod tests {
     }
 
     #[test]
+    fn a_stored_prompt_replaces_the_pending_one_with_its_quote() {
+        let mut chat = Chat::new("c");
+        chat.push_pending("Why?", Some("@tally-lint (report):".into()), Vec::new(), 1);
+        chat.push_pending("Why?", Some("@ferry-sync (report):".into()), Vec::new(), 2);
+        let stored = Line {
+            id: "m1".into(),
+            role: Role::You,
+            parts: vec![(0, "Why?".into())],
+            quote: Some("@ferry-sync (report):".into()),
+            at: 3,
+            pending: false,
+            finish: String::new(),
+            files: Vec::new(),
+            compacted: None,
+        };
+        chat.apply(ChiefNews::Line(stored));
+        let pending: Vec<_> = chat.lines.iter().filter(|l| l.pending).map(|l| l.quote.clone()).collect();
+        assert_eq!(pending, vec![Some("@tally-lint (report):".to_string())]);
+    }
+
+    #[test]
     fn a_discussed_prompt_shows_its_quote() {
         let (quote, body) = split_quote("About @pipeline-retry (question): Cap retries at 5?\n\nCap it.");
         assert_eq!(quote.as_deref(), Some("@pipeline-retry (question): Cap retries at 5?"));
         assert_eq!(body, "Cap it.");
+        let heading = sheet_heading("@tally-lint", "report");
+        assert!(is_sheet_heading(&heading));
+        assert_eq!(
+            split_quote(&format!("{heading}\n\n> Fixed.\n\nWhich?")),
+            (Some("@tally-lint (report):".into()), "> Fixed.\n\nWhich?".into())
+        );
+        for line in
+            ["About tally-lint (report):", "About @tally-lint (done): label", "  About @tally-lint (report):", "About @x (report): "]
+        {
+            assert!(!is_sheet_heading(line), "{line:?}");
+        }
         assert_eq!(split_quote("About time\n\nyes"), (None, "About time\n\nyes".to_string()));
         assert_eq!(split_quote("About a third of them: yes"), (None, "About a third of them: yes".to_string()));
     }

@@ -1,23 +1,32 @@
-//! Highlight-to-quote: text selected in one of the chief's replies offers a Quote button over
-//! it, which puts the selection in the composer as a `>` blockquote.
+//! Highlight-to-quote: text selected in one of the chief's replies or on a sheet offers a Quote
+//! button over it, which puts the selection in the composer as a `>` blockquote. A sheet's quote
+//! is headed `About @handle (kind):`, so the chief knows what it's about.
 
 use rune::{SelectionChange, TextEdit, Tx};
 
 use crate::app::State;
+use crate::chat;
+use crate::model::Target;
 
-/// What Quote would insert, and the reply (`Line::id`) it was selected in.
+/// Where a selection was made: one of the chief's replies (`Line::id`) or the sheet of a row.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    Reply(String),
+    Sheet(Target),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offer {
-    pub line: String,
+    pub source: Source,
     pub text: String,
 }
 
 impl State {
-    /// The selection changed inside the chief's reply `line`: once it settles it's offered, a
-    /// new drag hides the offer, and clearing it (or moving it out of the reply) drops it.
-    pub fn selection_in(&mut self, line: &str, change: &SelectionChange) {
+    /// The selection changed inside `source`: once it settles it's offered, a new drag hides the
+    /// offer, and clearing it (or moving it out of `source`) drops it.
+    pub fn selection_in(&mut self, source: Source, change: &SelectionChange) {
         let Some(selection) = change.selection() else {
-            if self.quote_offer.as_ref().is_some_and(|offer| offer.line == line) {
+            if self.quote_offer.as_ref().is_some_and(|offer| offer.source == source) {
                 self.quote_offer = None;
             }
             return;
@@ -27,20 +36,56 @@ impl State {
             return;
         }
         let text = blockquote(selection.text());
-        self.quote_offer = (!text.is_empty()).then(|| Offer { line: line.to_string(), text });
+        self.quote_offer = (!text.is_empty()).then_some(Offer { source, text });
     }
 
-    /// Quote: the offered selection goes into the composer, which takes focus, and the selection
-    /// clears. Nothing happens while an overlay covers the composer.
+    /// Drops an offer whose source has gone: a reply while the conversation isn't shown, a sheet
+    /// once another row is selected, since a watcher that unmounts never hears `cleared()`.
+    pub fn drop_stale_offer(&mut self) {
+        let shown = match self.quote_offer.as_ref().map(|offer| &offer.source) {
+            None => return,
+            Some(Source::Reply(_)) => self.chief_shown(),
+            Some(Source::Sheet(target)) => self.selected.as_ref() == Some(target),
+        };
+        if !shown {
+            self.quote_offer = None;
+        }
+    }
+
+    /// Quote: the offered selection goes into the composer, which takes focus (sliding the chief
+    /// in over a sheet), and the selection clears. Nothing happens while an overlay covers it, and
+    /// a sheet's quote is refused once its row has gone, since unheaded it wouldn't say whose. A
+    /// reply's quote is headed `You wrote:` once the message is about an item (a `c` quote or a
+    /// sheet's quote), so the chief's words aren't read as that item's.
     pub fn quote_selection(&mut self, tx: &mut Tx) {
         if self.overlay_open() {
             return;
         }
         let Some(offer) = self.quote_offer.take() else { return };
-        insert(&mut self.composer, &offer.text);
+        let quote = match &offer.source {
+            Source::Sheet(target) => {
+                let Some(heading) = self.quote_heading(target) else {
+                    self.actions.say("Quote needs the lead this sheet was about, which has gone", tx.clock());
+                    return;
+                };
+                format!("{heading}\n\n{}", offer.text)
+            }
+            Source::Reply(_) if self.attach.is_some() || about_an_item(&self.composer.text) => {
+                format!("{CHIEF_WROTE}\n\n{}", offer.text)
+            }
+            Source::Reply(_) => offer.text,
+        };
+        self.set_chief_open(true);
+        insert(&mut self.composer, &quote);
         self.composer.focused = true;
         tx.clear_text_selection();
     }
+}
+
+const CHIEF_WROTE: &str = "You wrote:";
+
+fn about_an_item(text: &str) -> bool {
+    text.lines().any(chat::is_sheet_heading) || chat::split_quote(text).0.is_some()
 }
 
 /// The selection as copied (blocks apart by a blank line, list markers, table rows a line each
@@ -88,6 +133,8 @@ pub fn insert(edit: &mut TextEdit, quote: &str) {
     } else {
         line_start
     };
+    let at = quote_start(&edit.text, at);
+    let at = heading_above(&edit.text, at).unwrap_or(at);
     let before = &edit.text[..at];
     let lead = if before.is_empty() || before.ends_with("\n\n") {
         ""
@@ -111,6 +158,37 @@ pub fn insert(edit: &mut TextEdit, quote: &str) {
         edit.insert(&inserted);
         edit.set_caret(caret);
     });
+}
+
+/// Where the `>` block that `at` falls inside starts, so a quote never splits another; `at`
+/// itself when it falls between blocks.
+fn quote_start(text: &str, at: usize) -> usize {
+    let quoted = |line: &str| line.trim_start().starts_with('>');
+    let rest = &text[at..];
+    let next = rest.strip_prefix('\n').unwrap_or(rest).lines().next().unwrap_or("");
+    let mut start = text[..at].trim_end_matches('\n').len();
+    if start + 1 < at || !quoted(next) {
+        return at;
+    }
+    loop {
+        let line_start = text[..start].rfind('\n').map_or(0, |at| at + 1);
+        if !quoted(&text[line_start..start]) {
+            return if line_start == 0 && start == 0 { at } else { start + 1 };
+        }
+        if line_start == 0 {
+            return 0;
+        }
+        start = line_start - 1;
+    }
+}
+
+/// Where the heading line (`About @handle (kind):` or `You wrote:`) starts when it's the last
+/// line with text before `at`, so a quote never lands between a heading and what it heads.
+fn heading_above(text: &str, at: usize) -> Option<usize> {
+    let before = text[..at].trim_end();
+    let start = before.rfind('\n').map_or(0, |at| at + 1);
+    let line = &before[start..];
+    (chat::is_sheet_heading(line) || line == CHIEF_WROTE).then_some(start)
 }
 
 /// Where the fenced code block holding the line at `line_start` opens, when it's in one (its
@@ -243,6 +321,30 @@ mod tests {
     }
 
     #[test]
+    fn a_quote_never_lands_between_a_heading_and_what_it_heads() {
+        let text = "About @tally-lint (report):\n\n> Fixed.\n\n";
+        let mut e = edit(text, "About @tally-lint (report):".len());
+        insert(&mut e, "About @ferry-sync (report):\n\n> Synced.");
+        assert_eq!(e.text, "About @ferry-sync (report):\n\n> Synced.\n\nAbout @tally-lint (report):\n\n> Fixed.\n\n");
+        let text = "You wrote:\n\n> Five.";
+        let mut e = edit(text, "You wrote:".len() + 1);
+        insert(&mut e, "> q");
+        assert_eq!(e.text, "> q\n\nYou wrote:\n\n> Five.");
+    }
+
+    #[test]
+    fn a_quote_never_splits_another() {
+        let text = "About @alpha (report):\n\n> first\n> second\n\nmine";
+        let mut e = edit(text, text.find("> second").unwrap() + 3);
+        insert(&mut e, "About @beta (report):\n\n> b");
+        assert_eq!(e.text, "About @beta (report):\n\n> b\n\nAbout @alpha (report):\n\n> first\n> second\n\nmine");
+        let text = "> one\n>\n> two";
+        let mut e = edit(text, "> one".len());
+        insert(&mut e, "> q");
+        assert_eq!(e.text, "> q\n\n> one\n>\n> two");
+    }
+
+    #[test]
     fn a_caret_inside_a_fence_puts_the_quote_before_the_fence() {
         let text = "intro\n\n```rust\nlet a = 1;\n```\n";
         let mut e = edit(text, text.find("a =").unwrap());
@@ -264,11 +366,61 @@ mod tests {
         assert_eq!(e.text, "```\ncode\n```\nafter\n\n> q\n\n", "past the fence it doesn't count");
     }
 
+    #[test]
+    fn a_question_sheet_still_names_its_lead_and_says_so_once_it_closes() {
+        let mut s = crate::app::State::fixture();
+        let target = crate::model::Target::Question(41);
+        assert_eq!(s.quote_heading(&target).as_deref(), Some("About @pipeline-retry (question q41):"));
+        let q = serde_json::json!({"question_id": 41, "lead_id": "lead-retry", "chief_id": "chief-topics", "state": "proposed",
+            "handle": "pipeline-retry", "body": "Cap retries at 5?", "updated_at": crate::fixture::NOW, "answer_sent_at": crate::fixture::NOW});
+        let event = crate::api::Event { kind: "lead_question.changed".into(), key: "question:41".into(), data: q, ..Default::default() };
+        s.model.apply_event("chief", event);
+        assert_ne!(s.model.question(41).map(|q| q.answer_sent_at), Some(0), "the answer was sent");
+        assert_eq!(s.quote_heading(&target).as_deref(), Some("About @pipeline-retry (closed question q41):"));
+    }
+
+    #[test]
+    fn permissions_failures_and_asks_are_headed_by_whose_they_are() {
+        use crate::model::Target;
+        let mut s = crate::app::State::fixture();
+        let heading = |s: &crate::app::State, t: Target| s.quote_heading(&t);
+        assert_eq!(heading(&s, Target::Permission("perm-1".into())).as_deref(), Some("About @ferry-flaky (permission):"));
+        assert_eq!(heading(&s, Target::Lead("lead-decay".into())).as_deref(), Some("About @tide-decay (error):"));
+        let permission = |id: &str, session: &str| crate::api::Event {
+            kind: "permission.requested".into(),
+            key: format!("permission:{id}"),
+            data: serde_json::json!({"id": id, "session_id": session, "tool_call_id": "call-1", "tool_name": "bash",
+                "description": "Read the notes", "input": "ls", "created_at": crate::fixture::NOW}),
+            ..Default::default()
+        };
+        s.model.apply_event("chief", permission("perm-chief", "chief-topics"));
+        assert_eq!(heading(&s, Target::Permission("perm-chief".into())).as_deref(), Some("About @chief (permission):"));
+        assert_eq!(s.attachment().map(|a| a.handle), None, "nothing selected");
+        s.model.apply_event("chief", permission("perm-gone", "lead-gone"));
+        let mut under = permission("perm-under", "sub-gone");
+        under.data["root_session_id"] = serde_json::json!("chief-topics");
+        s.model.apply_event("chief", under);
+        assert_eq!(heading(&s, Target::Permission("perm-under".into())), None, "a specialist's prompt isn't the chief's own");
+        assert_eq!(heading(&s, Target::Permission("perm-gone".into())), None, "a lead that has gone isn't named the chief");
+        let ask = crate::api::Event {
+            kind: "lead_question.changed".into(),
+            key: "question:61".into(),
+            data: serde_json::json!({"question_id": 61, "lead_id": "chief-topics", "chief_id": "chief-topics", "state": "open",
+                "body": "Point ferry at v0.1.1?", "created_at": crate::fixture::NOW, "updated_at": crate::fixture::NOW}),
+            ..Default::default()
+        };
+        s.model.apply_event("chief", ask);
+        assert_eq!(heading(&s, Target::Question(61)).as_deref(), Some("About @chief (ask q61):"));
+        s.handled.iter_mut().for_each(|q| q.handle.clear());
+        assert_eq!(heading(&s, Target::Handled(33)), None, "a bare @ names nobody");
+    }
+
     mod headless {
         use std::sync::mpsc;
 
         use rune::{App, Env, Key, KeyEvent, Mods};
 
+        use super::super::Source;
         use crate::app::{State, spec};
         use crate::chat::{ChiefNews, Line, Role};
         use crate::model::{Target, Update};
@@ -316,11 +468,9 @@ mod tests {
                 .rect
         }
 
-        /// Drags from the start of the text holding `from` to the end of the one holding `to`,
-        /// both under `path_part`.
         fn select(rt: &mut rune::Runtime<State>, path_part: &str, from: &str, to: &str) {
             let (a, b) = (rect(rt, path_part, from), rect(rt, path_part, to));
-            let (start, end) = ((a[0] + 1.0, a[1] + a[3] / 2.0), (b[0] + b[2] - 1.0, b[1] + b[3] / 2.0));
+            let (start, end) = ((a[0] + 1.0, a[1] + 3.0), (b[0] + b[2] - 1.0, b[1] + b[3] - 3.0));
             rt.pointer_move(start.0, start.1);
             tick(rt);
             rt.pointer_down(start.0, start.1);
@@ -374,7 +524,7 @@ mod tests {
         }
 
         #[test]
-        fn quotes_from_two_messages_are_two_blockquotes_and_the_chip_stays_its_own_line() {
+        fn quotes_from_two_messages_under_a_chip_are_two_blockquotes_headed_as_the_chiefs() {
             let mut rt = runtime(Some(Target::Question(41)));
             rt.update(|s: &mut State, _: &mut rune::Tx| s.discuss());
             tick(&mut rt);
@@ -384,7 +534,10 @@ mod tests {
             press_quote(&mut rt);
             select(&mut rt, "chief-line-c2/", "Or time", "Or time");
             press_quote(&mut rt);
-            assert_eq!(rt.state.composer.text, "> Cap retries at five.\n\n> Or time-box the loop.\n\n");
+            assert_eq!(
+                rt.state.composer.text, "You wrote:\n\n> Cap retries at five.\n\nYou wrote:\n\n> Or time-box the loop.\n\n",
+                "under a `c` quote the chief's words aren't read as the item's"
+            );
             rt.update(|s: &mut State, _: &mut rune::Tx| s.composer.insert("Five."));
             rt.update(|s: &mut State, tx: &mut rune::Tx| s.send_chief(tx));
             tick(&mut rt);
@@ -392,7 +545,7 @@ mod tests {
             assert_eq!(
                 sent.and_then(|p| p.as_str().map(str::to_string)).as_deref(),
                 Some(
-                    "About @pipeline-retry (question): Cap retries at 5, or time-box the retry loop to 10 minutes?\n\n> Cap retries at five.\n\n> Or time-box the loop.\n\nFive."
+                    "About @pipeline-retry (question): Cap retries at 5, or time-box the retry loop to 10 minutes?\n\nYou wrote:\n\n> Cap retries at five.\n\nYou wrote:\n\n> Or time-box the loop.\n\nFive."
                 )
             );
         }
@@ -406,6 +559,18 @@ mod tests {
                 tick(&mut rt);
             }
             assert_eq!(rt.selected_text().as_deref(), Some("the retries doc and covers 503."));
+            assert!(quote_button(&rt).is_some());
+        }
+
+        #[test]
+        fn the_lead_quote_scene_shows_quote_over_the_reports_selection() {
+            let mut rt = runtime(None);
+            let (_, scene) = spec().scenes.iter().find(|(name, _)| *name == "lead-quote").copied().expect("the scene");
+            rt.update(move |s: &mut State, _: &mut rune::Tx| scene(s));
+            for _ in 0..30 {
+                tick(&mut rt);
+            }
+            assert_eq!(rt.selected_text().as_deref(), Some("Reviewer flagged one nit (a test name) and it was fixed."));
             assert!(quote_button(&rt).is_some());
         }
 
@@ -484,7 +649,7 @@ mod tests {
         }
 
         #[test]
-        fn an_offer_from_a_closed_overlay_never_shows_over_a_sheet_selection() {
+        fn an_offer_from_a_closed_overlay_goes_with_it_and_a_sheet_selection_makes_its_own() {
             let mut rt = runtime(Some(Target::Question(41)));
             backslash(&mut rt);
             say(&mut rt, "c1", Role::Chief, "Cap retries at five.");
@@ -492,13 +657,15 @@ mod tests {
             assert!(quote_button(&rt).is_some());
             backslash(&mut rt);
             assert!(!rt.state.chief_open);
+            assert_eq!(rt.state.quote_offer, None, "the offer went with the overlay");
             select(&mut rt, "focus-title", "Cap retries", "Cap retries");
             assert!(rt.selected_text().is_some(), "the sheet's title is selected");
-            backslash(&mut rt);
-            assert!(rt.state.chief_open);
-            assert!(quote_button(&rt).is_none(), "no Quote over the sheet's selection");
-            assert_eq!(rt.state.quote_offer, None, "the offer went with the overlay");
-            assert_eq!(rt.state.composer.text, "");
+            press_quote(&mut rt);
+            assert!(
+                rt.state.composer.text.starts_with("About @pipeline-retry (question q41):\n\n> Cap retries"),
+                "{:?}",
+                rt.state.composer.text
+            );
         }
 
         fn covered(rt: &mut rune::Runtime<State>, open: impl FnOnce(&mut State) + 'static) {
@@ -537,17 +704,232 @@ mod tests {
         }
 
         #[test]
-        fn a_selection_outside_the_chiefs_replies_offers_no_quote() {
+        fn a_selection_in_brodies_own_prompt_offers_no_quote() {
             let mut rt = runtime(None);
             say(&mut rt, "y1", Role::You, "My own words here.");
             select(&mut rt, "chief-line-y1/", "My own", "My own");
             assert!(rt.selected_text().is_some_and(|t| t.contains("My own")));
             assert!(quote_button(&rt).is_none(), "Brodie's own prompt");
+        }
 
+        fn settle(rt: &mut rune::Runtime<State>) {
+            for _ in 0..30 {
+                tick(rt);
+            }
+        }
+
+        fn quote_from_sheet(target: Target, text: &str) -> rune::Runtime<State> {
+            let mut rt = runtime(None);
+            let selected = target.clone();
+            rt.update(move |s: &mut State, _: &mut rune::Tx| {
+                s.handled_open = true;
+                s.select(Some(selected));
+            });
+            settle(&mut rt);
+            let scroll = format!("{}/", crate::ui::sheet_scroll_key(&target));
+            select(&mut rt, &scroll, text, text);
+            press_quote(&mut rt);
+            rt
+        }
+
+        #[test]
+        fn quote_on_a_lead_report_opens_the_chief_with_the_quote_headed_by_the_lead() {
+            let rt = quote_from_sheet(Target::Lead("lead-lint".into()), "Reviewer flagged");
+            assert!(rt.state.chief_open, "the chief slides in, holding the composer");
+            assert_eq!(
+                rt.state.composer.text,
+                "About @tally-lint (report):\n\n> Reviewer flagged one nit (a test name) and it was fixed. No open concerns.\n\n"
+            );
+            assert!(rt.state.composer.focused);
+            assert_eq!(rt.state.composer.focus, rt.state.composer.text.len());
+            assert_eq!(rt.selected_text(), None);
+        }
+
+        #[test]
+        fn each_sheet_heads_its_quote_with_its_lead_and_what_was_quoted() {
+            let rt = quote_from_sheet(Target::Question(41), "Cap retries");
+            assert_eq!(
+                rt.state.composer.text,
+                "About @pipeline-retry (question q41):\n\n> Cap retries at 5, or time-box the retry loop to 10 minutes?\n\n"
+            );
+            let rt = quote_from_sheet(Target::Handled(33), "Warn until");
+            assert_eq!(rt.state.composer.text, "About @tally-lint (chief handled q33):\n\n> Warn until 15 Jan, then error.\n\n");
+            let rt = quote_from_sheet(Target::Closed("lead-muninn".into()), "Everything in");
+            assert_eq!(rt.state.composer.text, "About @muninn-sync (report):\n\n> Everything in the brief is covered.\n\n");
+        }
+
+        #[test]
+        fn a_sheet_quote_sent_first_shows_its_heading_as_the_quote_chip() {
+            let mut rt = quote_from_sheet(Target::Lead("lead-lint".into()), "Reviewer flagged");
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.composer.insert("Which nit?"));
+            rt.update(|s: &mut State, tx: &mut rune::Tx| s.send_chief(tx));
+            tick(&mut rt);
+            let sent = rt.state.actions.reads().iter().find(|c| c.method == "turn.submit").map(|c| c.params["prompt"].clone());
+            let prompt = sent.and_then(|p| p.as_str().map(str::to_string)).expect("a prompt");
+            assert_eq!(
+                crate::chat::split_quote(&prompt),
+                (
+                    Some("@tally-lint (report):".to_string()),
+                    "> Reviewer flagged one nit (a test name) and it was fixed. No open concerns.\n\nWhich nit?".to_string()
+                )
+            );
+            let (quote, body) = crate::chat::split_quote(&prompt);
+            let (tx, inbox) = mpsc::channel();
+            rt.state.inbox = Some(inbox);
+            let stored = Line {
+                id: "m1".into(),
+                role: Role::You,
+                parts: vec![(0, body)],
+                quote,
+                at: crate::fixture::NOW,
+                pending: false,
+                finish: String::new(),
+                files: Vec::new(),
+                compacted: None,
+            };
+            tx.send(Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(stored) }).unwrap();
+            tick(&mut rt);
+            let chat = rt.state.chat.as_ref().expect("the chat");
+            assert!(chat.lines.iter().all(|line| !line.pending), "the stored prompt replaced the pending one");
+            assert_eq!(chat.lines.iter().filter(|line| line.text().contains("Which nit?")).count(), 1);
+        }
+
+        #[test]
+        fn a_selection_in_the_steer_box_offers_no_quote() {
+            let mut rt = runtime(None);
+            rt.update(|s: &mut State, _: &mut rune::Tx| {
+                s.select(Some(Target::Lead("lead-gate".into())));
+                s.dock.steer = rune::TextEdit::new("Skip the flaky gate for now");
+                s.dock.steer.focused = true;
+            });
+            settle(&mut rt);
+            let field = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("steer-field")).expect("the steer box").rect;
+            let (y, from, to) = (field[1] + 14.0, field[0] + 16.0, field[0] + 160.0);
+            rt.pointer_move(from, y);
+            tick(&mut rt);
+            rt.pointer_down(from, y);
+            tick(&mut rt);
+            rt.pointer_move(to, y);
+            tick(&mut rt);
+            rt.pointer_up(to, y);
+            tick(&mut rt);
+            tick(&mut rt);
+            assert_ne!(rt.state.dock.steer.anchor, rt.state.dock.steer.focus, "the draft is selected");
+            assert_eq!(rt.state.quote_offer, None);
+            assert!(quote_button(&rt).is_none());
+        }
+
+        #[test]
+        fn after_quote_typing_goes_to_the_composer_not_the_dock() {
+            let mut rt = runtime(None);
+            rt.update(|s: &mut State, _: &mut rune::Tx| {
+                s.select(Some(Target::Question(41)));
+                s.dock.answer.focused = true;
+            });
+            settle(&mut rt);
+            select(&mut rt, "focus-scroll-question-41/", "Cap retries", "Cap retries");
+            press_quote(&mut rt);
+            settle(&mut rt);
+            rt.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+            tick(&mut rt);
+            assert!(rt.state.composer.text.ends_with('x'), "{:?}", rt.state.composer.text);
+            assert!(!rt.state.dock.answer.text.contains('x'), "{:?}", rt.state.dock.answer.text);
+        }
+
+        #[test]
+        fn a_sheet_quote_without_its_lead_is_refused_rather_than_sent_unheaded() {
+            let mut rt = runtime(Some(Target::Lead("lead-lint".into())));
+            settle(&mut rt);
+            select(&mut rt, "focus-scroll-lead-lead-lint/", "Reviewer flagged", "Reviewer flagged");
+            rt.update(|s: &mut State, tx: &mut rune::Tx| {
+                s.quote_offer.as_mut().expect("an offer").source = Source::Sheet(Target::Lead("gone".into()));
+                s.quote_selection(tx);
+            });
+            assert_eq!(rt.state.composer.text, "");
+            assert!(rt.state.actions.notice().is_some_and(|t| t.text().contains("Quote")), "it says why");
+        }
+
+        #[test]
+        fn a_refused_sheet_quote_comes_back_with_its_heading() {
+            let mut rt = quote_from_sheet(Target::Lead("lead-lint".into()), "Reviewer flagged");
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.composer.insert("Which nit?"));
+            let typed = rt.state.composer.text.trim().to_string();
+            refuse(&mut rt);
+            assert_eq!(rt.state.composer.text, typed);
+        }
+
+        #[test]
+        fn a_refused_c_quote_comes_back_as_its_text() {
             let mut rt = runtime(Some(Target::Question(41)));
-            select(&mut rt, "focus-title", "Cap retries", "Cap retries");
-            assert!(rt.selected_text().is_some(), "the sheet's title is selected");
-            assert!(quote_button(&rt).is_none(), "a sheet");
+            rt.update(|s: &mut State, _: &mut rune::Tx| {
+                s.discuss();
+                s.composer.insert("Five?");
+            });
+            refuse(&mut rt);
+            assert_eq!(
+                rt.state.composer.text,
+                "About @pipeline-retry (question): Cap retries at 5, or time-box the retry loop to 10 minutes?\n\nFive?"
+            );
+            assert_eq!(rt.state.attach, None);
+            say(&mut rt, "c1", Role::Chief, "Cap retries at five.");
+            select(&mut rt, "chief-line-c1/", "Cap", "Cap");
+            press_quote(&mut rt);
+            assert!(rt.state.composer.text.contains("You wrote:\n\n> Cap retries at five."), "{:?}", rt.state.composer.text);
+        }
+
+        fn refuse(rt: &mut rune::Runtime<State>) {
+            rt.update(|s: &mut State, tx: &mut rune::Tx| s.send_chief(tx));
+            tick(rt);
+            let prompt = rt
+                .state
+                .actions
+                .reads()
+                .iter()
+                .find(|c| c.method == "turn.submit")
+                .and_then(|c| c.params["prompt"].as_str().map(str::to_string))
+                .expect("a prompt");
+            let local = rt.state.chat.as_ref().and_then(|chat| chat.lines.back()).map(|line| line.id.clone()).expect("pending");
+            rt.update(move |s: &mut State, _: &mut rune::Tx| {
+                s.turned(&local, &prompt, Vec::new(), Err("busy".into()));
+            });
+        }
+
+        #[test]
+        fn quotes_from_a_sheet_and_the_chief_go_in_one_message() {
+            let mut rt = quote_from_sheet(Target::Lead("lead-lint".into()), "Reviewer flagged");
+            say(&mut rt, "c1", Role::Chief, "Cap retries at five.");
+            select(&mut rt, "chief-line-c1/", "Cap", "Cap");
+            press_quote(&mut rt);
+            assert_eq!(
+                rt.state.composer.text,
+                "About @tally-lint (report):\n\n> Reviewer flagged one nit (a test name) and it was fixed. No open concerns.\n\nYou wrote:\n\n> Cap retries at five.\n\n",
+                "the chief's words aren't left under the lead's heading"
+            );
+        }
+
+        #[test]
+        fn with_the_chief_over_a_sheet_quote_shows_only_beside_it() {
+            let mut rt = runtime(Some(Target::Lead("lead-lint".into())));
+            settle(&mut rt);
+            backslash(&mut rt);
+            select(&mut rt, "focus-scroll-lead-lead-lint/", "Reviewer flagged", "Reviewer flagged");
+            let button = quote_button(&rt).expect("Quote beside the chief");
+            let pane = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("chief-pane")).expect("the chief").rect;
+            assert!(button[0] + button[2] <= pane[0], "left of the chief {pane:?}: {button:?}");
+            press_quote(&mut rt);
+            assert!(rt.state.composer.text.starts_with("About @tally-lint (report):\n\n> Reviewer flagged"));
+        }
+
+        #[test]
+        fn a_sheet_offer_goes_when_another_row_is_selected() {
+            let mut rt = runtime(Some(Target::Lead("lead-lint".into())));
+            settle(&mut rt);
+            select(&mut rt, "focus-scroll-lead-lead-lint/", "Reviewer flagged", "Reviewer flagged");
+            assert!(quote_button(&rt).is_some());
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.select(Some(Target::Question(41))));
+            settle(&mut rt);
+            assert_eq!(rt.state.quote_offer, None);
+            assert!(quote_button(&rt).is_none());
         }
     }
 }

@@ -11,6 +11,7 @@ use crate::copy;
 use crate::links;
 use crate::model::{self, Target};
 use crate::paths;
+use crate::quote::Source;
 use crate::theme::{self, Palette, mono, sans, serif};
 
 pub fn focus_pane(s: &State, p: &Palette) -> El {
@@ -40,19 +41,16 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
                 .child(body);
             let key = s.selected.as_ref().map(super::sheet_scroll_key).unwrap_or_default();
             let (saved, at) = (s.sheet_scroll.clone(), key.clone());
-            pane.child(
-                col()
-                    .key(key)
-                    .w_full()
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .items_center()
-                    .scroll(ScrollSpec::default())
-                    .on_scroll_offset(move |pos: rune::ScrollPos| {
-                        saved.borrow_mut().insert(at.clone(), pos.offset[1]);
-                    })
-                    .child(page),
-            )
+            let mut scroll = col().key(key).w_full().grow(1.0).min_h(0.0).items_center().scroll(ScrollSpec::default()).on_scroll_offset(
+                move |pos: rune::ScrollPos| {
+                    saved.borrow_mut().insert(at.clone(), pos.offset[1]);
+                },
+            );
+            if let Some(target) = s.selected.clone() {
+                scroll = scroll
+                    .on_selection_change(move |s: &mut State, change, _: &mut Tx| s.selection_in(Source::Sheet(target.clone()), change));
+            }
+            pane.child(scroll.child(page))
         }
         None if s.selected.is_some() => pane.child(empty(s, p)),
         None => pane,
