@@ -362,7 +362,7 @@ fn composer(s: &State, p: &Palette) -> El {
                 .child(
                     row()
                         .key("chief-chip-remove")
-                        .label("Remove attachment")
+                        .label("Remove quote")
                         .padding(4.0)
                         .radius(6.0)
                         .hover_fill(p.hover)
@@ -409,7 +409,7 @@ fn composer(s: &State, p: &Palette) -> El {
 }
 
 fn tray(s: &State, p: &Palette) -> El {
-    let mut chips = row().key("chief-tray").w_full().px(12.0).pt(4.0).gap(8.0).flex_wrap();
+    let mut chips = row().key("chief-tray/chips").w_full().gap(8.0).flex_wrap();
     for held in &s.tray.items {
         let key = format!("chief-tray/{}", held.id);
         let mut chip = row()
@@ -454,7 +454,7 @@ fn tray(s: &State, p: &Palette) -> El {
         );
         chips = chips.child(chip);
     }
-    chips
+    col().key("chief-tray").w_full().max_h(112.0).scroll(ScrollSpec::default()).px(12.0).pt(4.0).child(chips)
 }
 
 /// The fold's header, `› Chief handled N`: at the foot of the queue while closed, under the

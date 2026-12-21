@@ -2,9 +2,7 @@
 //! conversation, the wordmark counts unread replies, a lead's sheet reads steer receipts from
 //! its scope), sliding it over a sheet, sending to it, `c` discuss, and the Chief handled fold.
 
-use std::path::PathBuf;
-
-use rune::{ClipboardContent, TextEdit, Tx};
+use rune::{TextEdit, Tx};
 use serde_json::json;
 
 use crate::actions::{Call, Read};
@@ -205,6 +203,11 @@ impl State {
             self.actions.say("No chief is running", tx.clock());
             return;
         };
+        let queued: usize = self.chat.as_ref().map_or(0, |chat| chat.queued.iter().map(|queued| queued.bytes).sum());
+        if !self.tray.items.is_empty() && queued + self.tray.bytes() > attachments::MAX_TOTAL {
+            self.actions.say("Queued prompts already hold attachments: send this once they start", tx.clock());
+            return;
+        }
         let quote = self.attach.take().map(|attach| attach.quote());
         let prompt = match &quote {
             Some(quote) => format!("{ABOUT}{quote}\n\n{text}"),
@@ -232,7 +235,9 @@ impl State {
     pub fn turned(&mut self, local: &str, prompt: &str, files: Vec<Attachment>, result: Result<TurnTicket, String>) -> bool {
         let Some(chat) = self.chat.as_mut() else { return false };
         match result {
-            Ok(ticket) if ticket.disposition == "queued" => chat.queue_pending(local, prompt),
+            Ok(ticket) if ticket.disposition == "queued" => {
+                chat.queue_pending(local, prompt, files.iter().map(|file| file.content.len()).sum())
+            }
             Ok(_) => {}
             Err(why) => {
                 let text = chat.lines.iter().find(|line| line.id == local).map(Line::text).unwrap_or_default();
@@ -249,78 +254,6 @@ impl State {
             }
         }
         true
-    }
-
-    /// ⌘V in the composer: files copied in Finder, an image (a screenshot), or text that is
-    /// only paths to images go in the tray; anything else pastes as text. Rich text keeps
-    /// pasting as text even when its source offered a picture of it too, unless the text is
-    /// only the image's URL (a browser's Copy Image).
-    pub fn paste_composer(&mut self, content: &ClipboardContent, tx: &mut Tx) -> bool {
-        if !content.files().is_empty() {
-            self.attach_paths(content.files(), tx);
-            return true;
-        }
-        let text = content.text().trim();
-        let rich = content.html().is_some() || content.rtf().is_some();
-        let copied_image = content.html().is_some_and(|html| html.contains("<img"));
-        let only_url = copied_image && text.starts_with("http") && !text.contains(char::is_whitespace);
-        if let Some(image) = content.image()
-            && (text.is_empty() || !rich || only_url)
-        {
-            if let Err(why) = self.tray.paste(image.png()) {
-                self.actions.say(why, tx.clock());
-            }
-            return true;
-        }
-        let paths = attachments::image_paths(content.text());
-        if paths.is_empty() {
-            return false;
-        }
-        self.attach_paths(&paths, tx);
-        true
-    }
-
-    /// ⌘V with no field focused while the composer shows (home, or the chief over a sheet): it
-    /// goes to the composer as if that had focus, so a screenshot pastes straight after
-    /// switching to the app.
-    pub fn paste_unfocused(&mut self, content: &ClipboardContent, tx: &mut Tx) {
-        if !self.composer_shown() {
-            return;
-        }
-        self.composer.focused = true;
-        if !self.paste_composer(content, tx) {
-            self.composer.insert(content.text());
-        }
-    }
-
-    /// Files dropped anywhere on the window from Finder, while the composer shows.
-    pub fn drop_files(&mut self, paths: &[PathBuf], tx: &mut Tx) {
-        if !self.composer_shown() {
-            self.actions.say("Open the chief (\\) to attach files", tx.clock());
-            return;
-        }
-        self.attach_paths(paths, tx);
-        self.composer.focused = true;
-    }
-
-    fn composer_shown(&self) -> bool {
-        self.chief_shown() && !self.overlay_open()
-    }
-
-    fn attach_paths(&mut self, paths: &[PathBuf], tx: &mut Tx) {
-        let mut refused = Vec::new();
-        for path in paths {
-            if let Err(why) = self.tray.attach(path) {
-                refused.push(why);
-            }
-        }
-        if let Some(first) = refused.first() {
-            let said = match refused.len() - 1 {
-                0 => first.clone(),
-                more => format!("{first} (and {more} more)"),
-            };
-            self.actions.say(said, tx.clock());
-        }
     }
 
     /// What `c` attaches for the selected row: its handle, kind word and snippet.
@@ -443,7 +376,7 @@ pub fn midnight(now: i64) -> i64 {
 mod tests {
     use std::sync::mpsc;
 
-    use rune::{App, Env, Key, KeyEvent, Mods};
+    use rune::{App, ClipboardContent, Env, Key, KeyEvent, Mods};
     use serde_json::json;
 
     use super::*;
@@ -798,6 +731,26 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.tray.items.iter().map(|held| held.file.name.as_str()).collect::<Vec<_>>(), ["Screen Shot.png"]);
         assert_eq!(rt.state.composer.text, "");
+    }
+
+    #[test]
+    fn prompts_queued_with_attachments_hold_back_more_until_they_start() {
+        let mut rt = runtime(None);
+        let mut big = crate::fixture::screenshot();
+        big.resize(attachments::MAX_BYTES, 0);
+        let chat = rt.state.chat.get_or_insert_with(|| Chat::new("chief-topics"));
+        chat.queue_pending("local-9", "first", attachments::MAX_BYTES);
+        chat.queue_pending("local-10", "second", attachments::MAX_BYTES);
+        composing(&mut rt);
+        rt.state.tray.paste(&big).unwrap();
+        typed(&mut rt, "third");
+        press(&mut rt, Key::Enter, Mods::default());
+        assert!(calls(&rt, "turn.submit").is_empty(), "every copy of the queue would carry all three");
+        assert_eq!(
+            rt.state.actions.notice().map(|t| t.text()).as_deref(),
+            Some("Queued prompts already hold attachments: send this once they start")
+        );
+        assert_eq!((rt.state.composer.text.as_str(), rt.state.tray.items.len()), ("third", 1), "the draft stays");
     }
 
     #[test]

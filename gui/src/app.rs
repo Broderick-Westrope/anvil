@@ -126,7 +126,7 @@ pub struct State {
     pub attach: Option<Attach>,
     /// Images and files pasted or dropped on the composer, sent with the next prompt.
     pub tray: crate::attachments::Tray,
-    /// Files are being dragged over the composer.
+    /// Files are being dragged over the window.
     pub drop_over: bool,
     /// The chief's reply has streamed text not yet painted, and when the window last painted.
     pub stream_dirty: bool,

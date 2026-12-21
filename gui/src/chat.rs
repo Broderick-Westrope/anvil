@@ -122,7 +122,7 @@ pub fn line(message: &Message) -> Option<Line> {
         match part {
             Part::Text(text) => parts.push((at, text.clone())),
             Part::Finish(reason) => finish = reason.clone(),
-            Part::Binary(path) => files.push(path.rsplit('/').next().unwrap_or(path).to_string()),
+            Part::Binary(path) => files.extend(std::path::Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned())),
             _ => {}
         }
     }
@@ -340,6 +340,8 @@ pub fn chief_news(chief: &str, msg: StreamMsg, snapshots: &mut usize) -> Option<
 #[derive(Clone, Debug, PartialEq)]
 pub struct Queued {
     pub text: String,
+    /// The bytes of its attachments, which every copy of the queue carries.
+    pub bytes: usize,
     /// A copy of the queue has listed it.
     pub seen: bool,
 }
@@ -430,9 +432,9 @@ impl Chat {
 
     /// A sent prompt went into the queue instead: it shows under the composer until the queue
     /// lets it go.
-    pub fn queue_pending(&mut self, id: &str, prompt: &str) {
+    pub fn queue_pending(&mut self, id: &str, prompt: &str, bytes: usize) {
         self.lines.retain(|line| line.id != id);
-        self.queued.push(Queued { text: prompt.to_string(), seen: false });
+        self.queued.push(Queued { text: prompt.to_string(), bytes, seen: false });
     }
 
     pub fn drop_pending(&mut self, id: &str) {
@@ -751,7 +753,7 @@ mod tests {
 
         chat.busy = true;
         let id = chat.push_pending("Then the decay job", None, Vec::new(), 7);
-        chat.queue_pending(&id, "Then the decay job");
+        chat.queue_pending(&id, "Then the decay job", 0);
         assert_eq!(chat.lines.len(), 1);
         assert_eq!(chat.queued.len(), 1);
         chat.apply(ChiefNews::Queue(vec!["Then the decay job".into()]));
@@ -760,7 +762,7 @@ mod tests {
         assert!(chat.queued.is_empty(), "the turn took it");
 
         let id = chat.push_pending("Unseen", None, Vec::new(), 8);
-        chat.queue_pending(&id, "Unseen");
+        chat.queue_pending(&id, "Unseen", 0);
         chat.apply(ChiefNews::Queue(vec![]));
         assert_eq!(chat.queued.len(), 1, "never listed yet: wait");
         chat.busy = false;

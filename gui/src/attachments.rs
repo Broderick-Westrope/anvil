@@ -6,8 +6,10 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rune::{Image, ImageCache, Waker};
+use rune::{ClipboardContent, Image, ImageCache, Tx, Waker};
 use serde_json::{Value, json};
+
+use crate::app::State;
 
 /// The TUI's `common.MaxAttachmentSize`.
 pub const MAX_BYTES: usize = 5 * 1024 * 1024;
@@ -112,9 +114,19 @@ impl Tray {
         }
         let Some(mime) = sniff(&content) else {
             let image = path.extension().is_some_and(|ext| OTHER_IMAGES.contains(&ext.to_string_lossy().to_lowercase().as_str()));
-            return refuse(if image { "images attach as PNG, JPEG, GIF or WebP" } else { "only images and text files attach" });
+            let why = if image {
+                "images attach as PNG, JPEG, GIF or WebP"
+            } else if looks_like_text(&content) && !content.starts_with(b"%!PS-Adobe-") {
+                "it isn't UTF-8 text"
+            } else {
+                "only images and text files attach"
+            };
+            return refuse(why);
         };
         let text = if mime.starts_with("text/") { content.len() } else { 0 };
+        if text > MAX_TEXT_BYTES {
+            return refuse("it's over 256 KB of text");
+        }
         self.has_room(&name, content.len(), text)?;
         self.add(Attachment { path: path.display().to_string(), name, mime: mime.into(), content: content.into() });
         Ok(())
@@ -129,6 +141,10 @@ impl Tray {
 
     pub fn remove(&mut self, id: u64) {
         self.items.retain(|held| held.id != id);
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.items.iter().map(|held| held.file.content.len()).sum()
     }
 
     pub fn take(&mut self) -> Vec<Attachment> {
@@ -161,6 +177,83 @@ impl Tray {
     }
 }
 
+impl State {
+    /// ⌘V in the composer: files copied in Finder, an image (a screenshot), or text that is
+    /// only paths to images go in the tray; anything else pastes as text. Rich text keeps
+    /// pasting as text even when its source offered a picture of it too, unless the text is
+    /// only the image's URL (a browser's Copy Image).
+    pub fn paste_composer(&mut self, content: &ClipboardContent, tx: &mut Tx) -> bool {
+        if !content.files().is_empty() {
+            self.attach_paths(content.files(), tx);
+            return true;
+        }
+        let text = content.text().trim();
+        let rich = content.html().is_some() || content.rtf().is_some();
+        let copied_image = content.html().is_some_and(|html| html.contains("<img"));
+        let only_url = copied_image && text.starts_with("http") && !text.contains(char::is_whitespace);
+        if let Some(image) = content.image()
+            && (text.is_empty() || !rich || only_url)
+        {
+            if let Err(why) = self.tray.paste(image.png()) {
+                self.actions.say(why, tx.clock());
+            }
+            return true;
+        }
+        let paths = image_paths(content.text());
+        if paths.is_empty() {
+            return false;
+        }
+        self.attach_paths(&paths, tx);
+        true
+    }
+
+    /// ⌘V with no field focused while the composer shows (home, or the chief over a sheet): it
+    /// goes to the composer as if that had focus, so a screenshot pastes straight after
+    /// switching to the app.
+    pub fn paste_unfocused(&mut self, content: &ClipboardContent, tx: &mut Tx) {
+        if !self.composer_shown() {
+            return;
+        }
+        self.composer.focused = true;
+        if !self.paste_composer(content, tx) && !content.text().is_empty() {
+            self.composer.paste(content.text());
+        }
+    }
+
+    /// Files dropped anywhere on the window from Finder, while the composer shows.
+    pub fn drop_files(&mut self, paths: &[PathBuf], tx: &mut Tx) {
+        if !self.chief_shown() {
+            self.actions.say("Open the chief (\\) to attach files", tx.clock());
+            return;
+        }
+        if self.overlay_open() {
+            return;
+        }
+        self.attach_paths(paths, tx);
+        self.composer.focused = true;
+    }
+
+    fn composer_shown(&self) -> bool {
+        self.chief_shown() && !self.overlay_open()
+    }
+
+    fn attach_paths(&mut self, paths: &[PathBuf], tx: &mut Tx) {
+        let mut refused = Vec::new();
+        for path in paths {
+            if let Err(why) = self.tray.attach(path) {
+                refused.push(why);
+            }
+        }
+        if let Some(first) = refused.first() {
+            let said = match refused.len() - 1 {
+                0 => first.clone(),
+                more => format!("{first} (and {more} more)"),
+            };
+            self.actions.say(said, tx.clock());
+        }
+    }
+}
+
 /// Pasted text that is only paths to images that exist, one per line, as the TUI attaches
 /// them (a terminal's `\ ` escapes undone). Any other text pastes as text.
 pub fn image_paths(text: &str) -> Vec<PathBuf> {
@@ -189,13 +282,17 @@ fn sniff(content: &[u8]) -> Option<&'static str> {
     if content.len() >= 12 && &content[..4] == b"RIFF" && &content[8..12] == b"WEBP" {
         return Some("image/webp");
     }
-    if crate::paths::NOT_PLAIN_MAGIC.iter().any(|magic| content.starts_with(magic)) {
+    if [&b"%PDF-"[..], b"%!PS-Adobe-"].iter().any(|magic| content.starts_with(magic)) {
         return None;
     }
     if !content.contains(&0) && std::str::from_utf8(content).is_ok() {
         return Some("text/plain; charset=utf-8");
     }
     None
+}
+
+fn looks_like_text(content: &[u8]) -> bool {
+    !content.contains(&0) && !content.starts_with(b"%PDF-")
 }
 
 fn paste_index(name: &str) -> Option<usize> {
@@ -282,6 +379,13 @@ mod tests {
         assert_eq!(tray.items[1].file.mime, "text/plain; charset=utf-8");
         assert!(tray.attach(&binary).unwrap_err().contains("only images and text files"));
         assert!(tray.attach(&pdf).unwrap_err().contains("only images and text files"), "an ASCII PDF isn't text");
+        let bmi = dir.path().join("bmi.txt");
+        std::fs::write(&bmi, "BMI: 25\n").unwrap();
+        tray.attach(&bmi).unwrap();
+        let latin = dir.path().join("prices.csv");
+        std::fs::write(&latin, b"caf\xe9,3\n").unwrap();
+        assert!(tray.attach(&latin).unwrap_err().contains("isn't UTF-8 text"));
+        assert!(tray.attach(&text_file(dir.path(), "run.log", MAX_TEXT_BYTES + 1)).unwrap_err().contains("over 256 KB of text"));
         assert!(tray.attach(&heic).unwrap_err().contains("PNG, JPEG, GIF or WebP"));
         assert!(tray.attach(&text_file(dir.path(), "big.txt", MAX_BYTES + 1)).unwrap_err().contains("over 5 MB"));
         assert!(tray.attach(dir.path()).unwrap_err().contains("folder"));
@@ -302,6 +406,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut tray = Tray::default();
         tray.attach(&text_file(dir.path(), "a.log", MAX_TEXT_BYTES - 10)).unwrap();
+        assert_eq!(tray.bytes(), MAX_TEXT_BYTES - 10);
         assert!(tray.attach(&text_file(dir.path(), "b.log", 20)).unwrap_err().contains("256 KB in all"));
         tray.remove(tray.items[0].id);
 
