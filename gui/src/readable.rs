@@ -615,6 +615,31 @@ mod tests {
     }
 
     #[test]
+    fn the_go_sources_still_write_what_reports_are_read_by() {
+        let sources = [
+            (concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/jobevents/format.go"), vec![r#""- Subagent %s%s %s:""#]),
+            (
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/agent/subagent_background.go"),
+                vec![r#""Started subagent %s in the background."#],
+            ),
+            (
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/agent/subagent_call.go"),
+                vec![
+                    "is still running, so your message was queued",
+                    "is finishing; resume it after its result arrives.",
+                    r#""\n\nsubagent_id: ""#,
+                ],
+            ),
+        ];
+        for (path, wants) in sources {
+            let go = std::fs::read_to_string(path).unwrap();
+            for want in wants {
+                assert!(go.contains(want), "{path} no longer writes {want}; update readable.rs to match");
+            }
+        }
+    }
+
+    #[test]
     fn a_notice_carries_background_reports_and_metadata_an_exit_code() {
         let notice = "<system_reminder>\nBackground subagent results (data):\n- Subagent fixer-3 (fixer, \"Write owners\") completed:\n  Wrote owners.yaml. Tests pass.\n\n  More detail.\n- Subagent rev-1 (reviewer) failed:\n  provider error\n</system_reminder>";
         let got = reports(notice);
