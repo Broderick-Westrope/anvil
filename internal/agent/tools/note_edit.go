@@ -143,12 +143,15 @@ func planNoteEdit(ctx context.Context, params NoteEditParams, roots []string) (n
 	if err != nil {
 		return noteEdit{}, refuse("%s isn't in a git repo", path)
 	}
+	if _, err := git(ctx, repo, "ls-files", "--error-unmatch", "--", path); err != nil {
+		return noteEdit{}, refuse("%s isn't tracked in its repo, so there's no commit to record on; hand it to a lead", path)
+	}
 	status, err := git(ctx, repo, "status", "--porcelain", "--", path)
 	if err != nil {
 		return noteEdit{}, fmt.Errorf("git status %s: %w", path, err)
 	}
 	if status != "" {
-		return noteEdit{}, refuse("%s has uncommitted changes (or isn't tracked); hand it to a lead", path)
+		return noteEdit{}, refuse("%s has uncommitted changes; hand it to a lead", path)
 	}
 	content, err := os.ReadFile(path)
 	if err != nil {

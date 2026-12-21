@@ -209,7 +209,18 @@ func TestNoteEditRefuses(t *testing.T) {
 				require.NoError(t, os.WriteFile(path, []byte("x\n"), 0o644))
 				return []string{r.root}, NoteEditParams{FilePath: path, NewString: "x", Message: "m"}
 			},
-			want: "uncommitted changes",
+			want: "isn't tracked",
+		},
+		"an ignored file": {
+			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
+				require.NoError(t, os.WriteFile(filepath.Join(r.repo, ".gitignore"), []byte("ignored.md\n"), 0o644))
+				gitIn(t, r.repo, "add", ".gitignore")
+				gitIn(t, r.repo, "commit", "-q", "-m", "ignore")
+				path := filepath.Join(r.repo, "ignored.md")
+				require.NoError(t, os.WriteFile(path, []byte("x\n"), 0o644))
+				return []string{r.root}, NoteEditParams{FilePath: path, NewString: "x", Message: "m"}
+			},
+			want: "isn't tracked",
 		},
 		"a file outside any git repo": {
 			setup: func(t *testing.T, r notesRepo) ([]string, NoteEditParams) {
