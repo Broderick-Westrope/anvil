@@ -58,8 +58,7 @@ const summaryTooLargeHint = "The conversation is too long for this model to summ
 // asked for (work that yields, like the chief's idle compaction), a
 // canceled or unauthorized request, or one that came back without text
 // drops the placeholder and moves the leaf back to its parent, as if no
-// summary was asked for, and returns err, joined with the cancellation when
-// the request was canceled. Any other error is shown on the placeholder, and
+// summary was asked for, and returns err. Any other error is shown on the placeholder, and
 // err comes back wrapped with what the user should read. A failure of the
 // cleanup itself is returned instead.
 func (s *summaryRun) recordFailure(err error) error {
@@ -73,9 +72,6 @@ func (s *summaryRun) recordFailure(err error) error {
 		}
 		if deleteErr := s.a.messages.Delete(s.persistCtx, s.msg.ID); deleteErr != nil {
 			return fmt.Errorf("deleting summary placeholder: %w", deleteErr)
-		}
-		if ctxErr := s.genCtx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
-			return errors.Join(ctxErr, err)
 		}
 		return err
 	}
