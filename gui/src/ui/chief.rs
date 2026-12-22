@@ -12,6 +12,7 @@ use rune::{
 };
 
 use super::sheet::{kind_line, kvline, markdown, rendered, subtitle, title};
+use super::text::{clipped, prose};
 use crate::api::Question;
 use crate::app::State;
 use crate::attachments;
@@ -133,12 +134,9 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
                 .px(if wide { 0.0 } else { 24.0 })
                 .py(8.0)
                 .child(text("No conversation yet").font(serif(21.0, 450.0).lh(26.0)).color(p.ink).pb(8.0))
-                .child(
-                    rich(tell, vec![Span::new(start, start + "start …".len()).italic()])
-                        .font(serif(16.0, 400.0).lh(25.6))
-                        .color(p.ink2)
-                        .wrap(),
-                ),
+                .child(prose(
+                    rich(tell, vec![Span::new(start, start + "start …".len()).italic()]).font(serif(16.0, 400.0).lh(25.6)).color(p.ink2),
+                )),
         );
     }
     let hidden = held.len().saturating_sub(chat::SHOWN);
@@ -295,10 +293,10 @@ fn compaction(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
             .w_full()
             .px(pad)
             .gap(4.0)
-            .child(text(FAILED_COMPACTION).key(part("failed")).font(sans(13.0, 400.0)).color(p.bad).wrap());
+            .child(prose(text(FAILED_COMPACTION).key(part("failed")).font(sans(13.0, 400.0)).color(p.bad)));
         let details = line.text();
         if !details.is_empty() {
-            failed = failed.child(text(details).key(part("details")).font(sans(12.5, 400.0)).color(p.ink3).wrap());
+            failed = failed.child(prose(text(details).key(part("details")).font(sans(12.5, 400.0)).color(p.ink3)));
         }
         return failed;
     };
@@ -359,13 +357,12 @@ fn message(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
             let handle = quote.split_whitespace().next().unwrap_or_default().len();
             body = body.child(
                 row().key(part("quote")).w_full().pl(12.0).py(2.0).child(el().w(2.0).h_full().fill(p.line).absolute(0.0, 0.0)).child(
-                    rich(quote.to_string(), vec![Span::new(0, handle).weight(600.0).color(p.ink2)])
-                        .selectable(true)
-                        .font(sans(13.0, 400.0))
-                        .color(p.ink3)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
+                    clipped(
+                        rich(quote.to_string(), vec![Span::new(0, handle).weight(600.0).color(p.ink2)])
+                            .selectable(true)
+                            .font(sans(13.0, 400.0))
+                            .color(p.ink3),
+                    ),
                 ),
             );
         }
@@ -509,17 +506,9 @@ fn composer(s: &State, p: &Palette) -> El {
                 .items_center()
                 .radius(8.0)
                 .fill(p.wash)
-                .child(text(attach.handle.clone()).key("chief-chip/handle").font(sans(12.5, 600.0)).color(p.ink))
-                .child(text(attach.kind.clone()).key("chief-chip/kind").font(sans(12.5, 400.0)).color(p.ink3))
-                .child(
-                    text(attach.snippet.clone())
-                        .key("chief-chip/snippet")
-                        .font(serif(14.0, 400.0).italic())
-                        .color(p.ink2)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
+                .child(text(attach.handle.clone()).key("chief-chip/handle").font(sans(12.5, 600.0)).color(p.ink).truncate())
+                .child(text(attach.kind.clone()).key("chief-chip/kind").font(sans(12.5, 400.0)).color(p.ink3).truncate())
+                .child(clipped(text(attach.snippet.clone()).key("chief-chip/snippet").font(serif(14.0, 400.0).italic()).color(p.ink2)))
                 .child(
                     row()
                         .key("chief-chip-remove")
@@ -702,7 +691,7 @@ pub fn fold_row(s: &State, item: &Item, p: &Palette) -> El {
                         .gap(6.0)
                         .items_center()
                         .child(icon(&theme::ARROW, 12.0).color(p.ink4))
-                        .child(text(item.status.clone()).font(sans(13.0, 400.0).lh(17.5)).color(p.ink).truncate().grow(1.0).min_w(0.0)),
+                        .child(clipped(text(item.status.clone()).font(sans(13.0, 400.0).lh(17.5)).color(p.ink))),
                 ),
         )
         .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.open_row(target.clone())));

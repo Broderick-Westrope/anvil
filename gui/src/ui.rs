@@ -11,9 +11,10 @@ mod lead;
 mod palette;
 mod review;
 mod sheet;
+mod text;
 mod today;
 
-use rune::{Color, Cx, El, Icon, ScrollSpec, Span, Tx, col, el, icon, rich, row, text};
+use rune::{Color, Cx, El, Icon, ScrollSpec, Span, Tx, col, el, icon, rich, row};
 
 use crate::app::State;
 use crate::copy::{self, CopyItem};
@@ -117,8 +118,10 @@ fn top_bar(s: &State, inset: f32, width: f32, p: &Palette) -> El {
                 .gap(8.0)
                 .items_center()
                 .child(icon(&theme::ANVIL, 18.0).color(p.ink))
-                .child(text("anvil").font(serif(19.0, 600.0).tracking(-0.19)).color(p.ink))
-                .children((unread > 0).then(|| text(unread.to_string()).key("wordmark/unread").font(sans(13.0, 600.0)).color(p.accent)))
+                .child(rune::text("anvil").font(serif(19.0, 600.0).tracking(-0.19)).color(p.ink))
+                .children(
+                    (unread > 0).then(|| rune::text(unread.to_string()).key("wordmark/unread").font(sans(13.0, 600.0)).color(p.accent)),
+                )
                 .on_press(guard(|s: &mut State, _: &mut Tx| s.go_home())),
         )
         .child(el().grow(1.0).ml(4.0))
@@ -136,7 +139,7 @@ fn queue_list(s: &State, p: &Palette) -> El {
         list = list.child(group_header(group, first && index == 0, p));
         if group.items.is_empty() {
             list = list.child(
-                text("Nothing needs you.").font(serif(15.0, 400.0).italic().lh(21.0)).color(p.ink3).px(24.0).py(8.0).on_press(inert),
+                rune::text("Nothing needs you.").font(serif(15.0, 400.0).italic().lh(21.0)).color(p.ink3).px(24.0).py(8.0).on_press(inert),
             );
         }
         for item in &group.items {
@@ -147,7 +150,12 @@ fn queue_list(s: &State, p: &Palette) -> El {
         list = list.child(chief::fold_header(s, p));
         if handled.items.is_empty() {
             list = list.child(
-                text("Nothing handled yet.").key("handled-empty").font(serif(15.0, 400.0).italic().lh(21.0)).color(p.ink3).px(24.0).py(8.0),
+                rune::text("Nothing handled yet.")
+                    .key("handled-empty")
+                    .font(serif(15.0, 400.0).italic().lh(21.0))
+                    .color(p.ink3)
+                    .px(24.0)
+                    .py(8.0),
             );
         }
         for item in &handled.items {
@@ -181,8 +189,8 @@ fn group_header(group: &Group, first: bool, p: &Palette) -> El {
         .pb(8.0)
         .fill(p.side)
         .sticky_top(0.0)
-        .child(text(group.kind.title()).font(sans(13.0, 600.0).lh(16.0)).color(p.ink2))
-        .child(text(group.items.len().to_string()).font(sans(13.0, weight).lh(16.0)).color(count))
+        .child(rune::text(group.kind.title()).font(sans(13.0, 600.0).lh(16.0)).color(p.ink2))
+        .child(rune::text(group.items.len().to_string()).font(sans(13.0, weight).lh(16.0)).color(count))
         .on_press(inert)
 }
 
@@ -321,13 +329,13 @@ fn queue_row(s: &State, item: &Item, badge: Option<usize>, p: &Palette) -> El {
 
     if compact {
         let handle_ink = if item.kind == Kind::Stopped { p.ink3 } else { p.ink2 };
-        let status = text(item.text.clone()).key(part("status")).font(sans(12.5, 400.0)).color(p.ink4).truncate().min_w(0.0);
+        let status = rune::text(item.text.clone()).key(part("status")).font(sans(12.5, 400.0)).color(p.ink4).truncate().min_w(0.0);
         return shape
             .h(28.0)
             .items_center()
             .help(tip(&[&item.handle, &item.status, &item.label]))
             .child(glyph)
-            .child(text(item.handle.clone()).key(part("handle")).font(sans(13.0, 500.0)).color(handle_ink).truncate().min_w(0.0))
+            .child(rune::text(item.handle.clone()).key(part("handle")).font(sans(13.0, 500.0)).color(handle_ink).truncate().min_w(0.0))
             .child(if item.text.is_empty() { el().key(part("status")) } else { status })
             .child(el().key(part("gap")).grow(1.0))
             .children(badge.map(|number| today::badge(part("today"), number, p)))
@@ -339,7 +347,7 @@ fn queue_row(s: &State, item: &Item, badge: Option<usize>, p: &Palette) -> El {
         .w_full()
         .items_center()
         .gap(8.0)
-        .child(text(item.handle.clone()).key(part("handle")).font(sans(14.0, 600.0).lh(20.0)).color(p.ink).truncate().min_w(0.0));
+        .child(rune::text(item.handle.clone()).key(part("handle")).font(sans(14.0, 600.0).lh(20.0)).color(p.ink).truncate().min_w(0.0));
     if !item.meta.is_empty() {
         let meta = format!("· {}", item.meta);
         head = head.child(
@@ -352,7 +360,7 @@ fn queue_row(s: &State, item: &Item, badge: Option<usize>, p: &Palette) -> El {
     }
     if item.changes > 1 {
         head = head.child(
-            text(format!("{} changes", item.changes)).key(part("changes")).font(sans(12.5, 400.0)).color(p.ink3).group_color(p.ink2),
+            rune::text(format!("{} changes", item.changes)).key(part("changes")).font(sans(12.5, 400.0)).color(p.ink3).group_color(p.ink2),
         );
     }
     let head = head
@@ -390,7 +398,7 @@ fn tip(pieces: &[&str]) -> String {
 
 /// A row's age in the queue's age column (`AGE_WIDTH`), right-aligned.
 fn age_cell(age: String, font: rune::TextStyle, p: &Palette) -> El {
-    text(age).font(font).color(p.ink3).group_color(p.ink2).align(rune::Align::End).w(AGE_WIDTH).min_w(AGE_WIDTH)
+    rune::text(age).font(font).color(p.ink3).group_color(p.ink2).align(rune::Align::End).w(AGE_WIDTH).min_w(AGE_WIDTH)
 }
 
 /// A line at the foot of the queue, only when something is wrong: no hosts running, or a host
@@ -401,9 +409,9 @@ fn hosts_footer(s: &State, p: &Palette) -> Option<El> {
     }
     let mut footer = col().key("hosts").w_full().px(24.0).py(12.0).gap(4.0);
     if s.model.hosts.is_empty() {
-        footer = footer.child(text("No Anvil hosts running").font(sans(12.5, 500.0)).color(p.ink3));
+        footer = footer.child(rune::text("No Anvil hosts running").font(sans(12.5, 500.0)).color(p.ink3));
         if let Some(dir) = &s.data_dir {
-            footer = footer.child(text(dir.display().to_string()).font(mono(11.5)).color(p.ink4).truncate());
+            footer = footer.child(rune::text(dir.display().to_string()).font(mono(11.5)).color(p.ink4).truncate());
         }
         return Some(footer);
     }

@@ -3,6 +3,7 @@
 
 use rune::{Color, El, Icon, Span, Tx, col, el, icon, rich, row, text, text_input};
 
+use super::text::{clipped, prose};
 use crate::app::State;
 use crate::decide::KEYMAP;
 use crate::palette::{Entry, Glyph, mode_word};
@@ -75,7 +76,7 @@ fn entry(index: usize, e: &Entry, on: bool, p: &Palette) -> El {
         .fill(if on { p.sel } else { Color::TRANSPARENT })
         .hover_fill(if on { p.sel } else { p.hover })
         .child(row().key(part("glyph")).w(16.0).child(icon(glyph(e.glyph, p), 16.0).color(p.ink3)))
-        .child(rich(line, vec![handle]).key(part("title")).font(sans(13.5, 400.0).lh(19.5)).color(ink).truncate().grow(1.0).min_w(0.0))
+        .child(clipped(rich(line, vec![handle]).key(part("title")).font(sans(13.5, 400.0).lh(19.5)).color(ink)))
         .child(text(e.subtitle.clone()).key(part("subtitle")).font(sans(12.5, 400.0)).color(p.ink3).truncate().max_w(320.0))
         .child(text(e.hint.clone()).key(part("hint")).font(sans(12.5, 400.0)).color(p.ink3))
         .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.palette_pick(index, tx)))
@@ -172,7 +173,7 @@ fn key_group(title: &str, keys: &[(&str, &str)], p: &Palette) -> El {
                 .py(4.0)
                 .items_center()
                 .child(row().w(96.0).child(chip(format!("keys-{k}/key"), k, p)))
-                .child(text(what.to_string()).font(sans(13.5, 400.0).lh(18.25)).color(p.ink2).wrap().grow(1.0).min_w(0.0)),
+                .child(prose(text(what.to_string()).font(sans(13.5, 400.0).lh(18.25)).color(p.ink2)).grow(1.0)),
         );
     }
     group

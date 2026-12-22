@@ -6,6 +6,7 @@ use rune::time::LocalTime;
 use rune::{Color, Cycle, El, Icon, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
 
 use super::sheet::{kind_line, kvline, section, title};
+use super::text::{clipped, prose};
 use crate::api::Lead;
 use crate::app::{Mode, State};
 use crate::model;
@@ -44,17 +45,18 @@ fn failed(s: &State, lead: &Lead, p: &Palette) -> El {
 fn failure(result: &str, p: &Palette) -> El {
     let body = result.trim();
     let first = body.lines().next().unwrap_or_default().len();
-    rich(body.to_string(), vec![Span::new(0, first).weight(500.0).color(p.bad)])
-        .key("failure")
-        .selectable(true)
-        .font(mono(12.5).lh(21.25))
-        .color(p.ink2)
-        .wrap()
-        .w_full()
-        .py(16.0)
-        .px(20.0)
-        .fill(p.wash)
-        .radius(12.0)
+    prose(
+        rich(body.to_string(), vec![Span::new(0, first).weight(500.0).color(p.bad)])
+            .key("failure")
+            .selectable(true)
+            .font(mono(12.5).lh(21.25))
+            .color(p.ink2),
+    )
+    .w_full()
+    .py(16.0)
+    .px(20.0)
+    .fill(p.wash)
+    .radius(12.0)
 }
 
 fn running(s: &State, lead: &Lead, p: &Palette) -> El {
@@ -121,7 +123,7 @@ fn banner(key: &str, glyph: &'static Icon, line: String, p: &Palette) -> El {
         .fill(p.wash)
         .radius(12.0)
         .child(icon(glyph, 16.0).color(p.ink2))
-        .child(text(line).font(sans(14.0, 400.0)).color(p.ink2).wrap().grow(1.0))
+        .child(prose(text(line).font(sans(14.0, 400.0)).color(p.ink2)).grow(1.0))
 }
 
 fn trace_head(s: &State, steps: usize, latest: usize, p: &Palette) -> El {
@@ -178,7 +180,7 @@ fn outcome_text(summary: Summary, size: f32, p: &Palette) -> El {
             spans.push(Span::new(start, line.len()).color(p.ink3));
         }
     }
-    rich(line, spans).selectable(true).font(sans(size, 400.0).lh(20.0)).color(p.ink2).wrap().w_full()
+    prose(rich(line, spans).selectable(true).font(sans(size, 400.0).lh(20.0)).color(p.ink2)).w_full()
 }
 
 fn specialists(s: &State, all: &[Specialist], p: &Palette) -> El {
@@ -241,7 +243,7 @@ fn specialists(s: &State, all: &[Specialist], p: &Palette) -> El {
                             col()
                                 .grow(1.0)
                                 .min_w(0.0)
-                                .child(text(what).selectable(true).font(sans(14.0, 400.0).lh(20.0)).color(p.ink2).wrap().w_full())
+                                .child(prose(text(what).selectable(true).font(sans(14.0, 400.0).lh(20.0)).color(p.ink2)).w_full())
                                 .child(outcome_text(call.summary(), 13.0, p)),
                         ),
                 );
@@ -338,7 +340,8 @@ fn steer_box(s: &State, placeholder: &str, hint: &str, cancel: bool, p: &Palette
             text(if adds_line { "Enter adds a line · ⌘Enter steers" } else { hint }.to_string())
                 .key("steer-hint")
                 .font(sans(12.5, 400.0))
-                .color(p.ink3),
+                .color(p.ink3)
+                .truncate(),
         )
         .child(el().grow(1.0));
     if cancel {
@@ -389,14 +392,7 @@ fn receipt_row(text_: &str, state: ReceiptState, p: &Palette) -> El {
         .w_full()
         .gap(20.0)
         .items_center()
-        .child(
-            rich(line, vec![Span::new(0, "Steer".len()).bold().color(p.ink)])
-                .font(sans(13.5, 400.0))
-                .color(p.ink2)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        )
+        .child(clipped(rich(line, vec![Span::new(0, "Steer".len()).bold().color(p.ink)]).font(sans(13.5, 400.0)).color(p.ink2)))
         .child(row().gap(14.0).items_center().child(step("queued", true)).child(match state {
             ReceiptState::Queued => step("delivered", false),
             ReceiptState::Delivered => step("delivered at next tool boundary", true),

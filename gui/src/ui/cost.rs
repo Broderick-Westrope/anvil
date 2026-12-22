@@ -4,6 +4,7 @@
 use rune::time::LocalTime;
 use rune::{El, ScrollSpec, Span, col, el, rich, row, text};
 
+use super::text::clipped;
 use crate::app::State;
 use crate::model::{self, CostRow};
 use crate::theme::{self, Palette, sans};
@@ -70,7 +71,7 @@ fn cost_row(name: &str, label: &str, cost: f64, look: (bool, bool), p: &Palette)
         .radius(6.0)
         .hover_fill(p.hover)
         .child(text(name.to_string()).font(sans(13.0, weight)).color(ink).truncate().min_w(0.0))
-        .child(text(label.to_string()).font(sans(12.5, 400.0)).color(p.ink3).truncate().grow(1.0).min_w(0.0))
+        .child(clipped(text(label.to_string()).font(sans(12.5, 400.0)).color(p.ink3)))
         .child(text(usd(cost)).font(sans(13.0, 400.0)).color(p.ink).min_w(48.0))
 }
 

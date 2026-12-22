@@ -5,6 +5,7 @@ use rune::{El, Icon, LinkPaint, ScrollSpec, Span, Tx, col, el, icon, memo, rich,
 use rune_kit::{Markdown, MarkdownStyle};
 
 use super::dock;
+use super::text::prose;
 use crate::api::{Permission, Question};
 use crate::app::State;
 use crate::copy;
@@ -101,7 +102,8 @@ pub(super) fn kind_line(glyph: &'static Icon, word: &str, handle: &str, cost: f6
                 .key("focus-handle")
                 .selectable(true)
                 .font(sans(13.0, 500.0))
-                .color(p.ink3),
+                .color(p.ink3)
+                .truncate(),
         );
     }
     if shows_cost(cost) {
@@ -120,18 +122,18 @@ pub(super) fn shows_cost(cost: f64) -> bool {
 }
 
 pub(super) fn title(content: String, p: &Palette) -> El {
-    text(content).key("focus-title").selectable(true).font(serif(34.0, 450.0).lh(40.0).tracking(-0.41)).color(p.ink).wrap().pb(8.0)
+    prose(text(content).key("focus-title").selectable(true).font(serif(34.0, 450.0).lh(40.0).tracking(-0.41)).color(p.ink)).pb(8.0)
 }
 
 pub(super) fn subtitle(content: String, p: &Palette) -> El {
-    text(content).key("focus-subtitle").selectable(true).font(sans(13.0, 400.0)).color(p.ink3).wrap().pb(8.0)
+    prose(text(content).key("focus-subtitle").selectable(true).font(sans(13.0, 400.0)).color(p.ink3)).pb(8.0)
 }
 
 /// The mock's kvline: `name <b>value</b>` pairs under the title.
 pub(super) fn kvline(name: &str, value: &str, p: &Palette) -> El {
     let line = format!("{name} {value}");
     let value = Span::new(name.len() + 1, line.len()).bold().color(p.ink2);
-    rich(line, vec![value]).key("focus-kvline").selectable(true).font(sans(13.0, 400.0)).color(p.ink3).mt(4.0)
+    prose(rich(line, vec![value]).key("focus-kvline").selectable(true).font(sans(13.0, 400.0)).color(p.ink3)).mt(4.0)
 }
 
 pub(super) fn section(name: &str, p: &Palette) -> El {
@@ -335,18 +337,14 @@ fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {
         let line = format!("{prompt}{}", perm.input);
         let spans = if command { vec![Span::new(0, prompt.len()).color(p.ink4)] } else { Vec::new() };
         out = out.child(section(if command { "The exact command" } else { "Input" }, p)).child(
-            rich(line, spans)
-                .key("permission-input")
-                .selectable(true)
-                .uncopied(0..prompt.len())
-                .font(mono(13.5).lh(21.6))
-                .color(p.ink)
-                .wrap()
-                .w_full()
-                .py(16.0)
-                .px(20.0)
-                .fill(p.wash)
-                .radius(12.0),
+            prose(
+                rich(line, spans).key("permission-input").selectable(true).uncopied(0..prompt.len()).font(mono(13.5).lh(21.6)).color(p.ink),
+            )
+            .w_full()
+            .py(16.0)
+            .px(20.0)
+            .fill(p.wash)
+            .radius(12.0),
         );
     }
     let mut facts = col().w_full().pt(20.0).gap(12.0).child(fact("Tool", &perm.tool_name, true, p));
@@ -372,5 +370,5 @@ fn fact(name: &str, value: &str, code: bool, p: &Palette) -> El {
         .gap(16.0)
         .items_start()
         .child(text(name.to_string()).font(sans(13.0, 400.0).lh(22.0)).color(p.ink3).w(112.0))
-        .child(value.selectable(true).wrap().grow(1.0).min_w(0.0))
+        .child(prose(value.selectable(true)).grow(1.0))
 }
