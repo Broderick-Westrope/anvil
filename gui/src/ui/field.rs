@@ -22,6 +22,7 @@ pub(super) fn markdown_field(field: El, edit: &TextEdit, pick: Pick, mono: f32, 
                 ),
             )
             .chain_on_input_key(move |s: &mut State, ev: &KeyEvent, _: &mut Tx| compose::key(pick(s), ev))
+            .wrap_anywhere()
             .px(OUTSET);
     let line = field.text.as_ref().map_or(0.0, |text| text.style.line_px());
     let field = field.min_h(lines.0 as f32 * line);
