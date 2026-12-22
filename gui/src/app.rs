@@ -1843,22 +1843,30 @@ mod tests {
         }
     }
 
+    /// The window sizes layouts must hold at: the default, and the default at 1.5x text zoom.
+    const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (960.0, 900.0)];
+
     /// Overflow `--tree` reports, less the rotated "Chief" rail label, which is known.
     fn unexpected_overflow(rt: &rune::Runtime<State>) -> Vec<String> {
-        rt.overflow_warnings().into_iter().filter(|w| !w.path.ends_with("chief-rail/#1/#0")).map(|w| w.message).collect()
+        rt.overflow_warnings()
+            .into_iter()
+            .filter(|w| !w.path.ends_with("chief-rail/#1/#0"))
+            .map(|w| format!("{}: {}", w.path, w.message))
+            .collect()
     }
 
     #[test]
     fn every_scene_lays_out_inside_its_parents() {
-        let spec = spec();
         let mut clipped = Vec::new();
-        for (name, setup) in spec.scenes {
-            let mut rt = crate::app::hooks(App::new(crate::app::spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
-            rt.update(|s: &mut State, _: &mut Tx| setup(s));
-            rt.window_focus(true);
-            rt.frame(0.0);
-            rt.frame(0.5);
-            clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name}: {w}")));
+        for size in SIZES {
+            for (name, setup) in spec().scenes {
+                let mut rt = crate::app::hooks(App::new(crate::app::spec())).headless_runtime(size, Env::new(true, 2.0));
+                rt.update(|s: &mut State, _: &mut Tx| setup(s));
+                rt.window_focus(true);
+                rt.frame(0.0);
+                rt.frame(0.5);
+                clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {}: {w}", size.0)));
+            }
         }
         assert!(clipped.is_empty(), "{clipped:#?}");
     }
