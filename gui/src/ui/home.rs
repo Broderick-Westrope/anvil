@@ -84,14 +84,14 @@ fn line(s: &State, lead: &Lead, p: &Palette) -> El {
                         .w_full()
                         .gap(8.0)
                         .items_center()
-                        .child(text(handle).key(part("handle")).font(sans(14.0, 600.0).lh(20.0)).color(p.ink))
+                        .child(text(handle).key(part("handle")).font(sans(14.0, 600.0).lh(20.0)).color(p.ink).truncate().shrink())
                         .child(
                             text("finished; the chief closed it")
                                 .key(part("event"))
                                 .font(sans(13.0, 400.0))
                                 .color(p.ink2)
                                 .truncate()
-                                .min_w(0.0),
+                                .shrink_by(1000.0),
                         ),
                 )
                 .child(text(model::label(lead)).key(part("brief")).font(serif(15.0, 400.0).lh(21.0)).color(p.ink2).truncate()),

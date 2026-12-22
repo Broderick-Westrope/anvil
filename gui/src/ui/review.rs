@@ -163,6 +163,8 @@ fn read_chips(items: &[ReadItem], changes: &[LeadChange], home: &std::path::Path
                 .label(label.clone())
                 .help(label)
                 .max_w(420.0)
+                .shrink()
+                .min_w(0.0)
                 .min_h(48.0)
                 .py(8.0)
                 .pl(12.0)

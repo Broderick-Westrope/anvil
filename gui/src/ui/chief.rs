@@ -260,7 +260,7 @@ fn wake_ended(key: &str, finish: &str, pad: f32, p: &Palette) -> El {
         "content_filter" => ("A wake turn was refused".to_string(), p.bad),
         other => (format!("A wake turn ended: {other}"), p.ink3),
     };
-    text(words).key(format!("chief-wake-ended-{key}")).font(sans(13.0, 400.0)).color(ink).px(pad)
+    prose(text(words).key(format!("chief-wake-ended-{key}")).font(sans(13.0, 400.0)).color(ink)).px(pad)
 }
 
 fn compact_tokens(n: u64) -> String {
