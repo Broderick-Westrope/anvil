@@ -102,11 +102,15 @@ pub fn home(s: &State, p: &Palette) -> El {
     )
 }
 
+/// How far a compaction's chevron sits left of its words. A narrow list's entries pad by more;
+/// a wide list pads by it on both sides, and its compactions reach into that padding.
+const HANG: f32 = 18.0;
+
 fn thread(s: &State, wide: bool, p: &Palette) -> El {
     let pad = if wide { 0.0 } else { 20.0 };
     let mut list = col().key("chief-list").w_full().pt(if wide { 40.0 } else { 12.0 }).pb(24.0).gap(if wide { 32.0 } else { 40.0 });
     if wide {
-        list = list.max_w(theme::HOME_MEASURE);
+        list = list.px(HANG).max_w(theme::HOME_MEASURE + 2.0 * HANG);
     }
     let held = s.entries();
     let mut since = super::home::since(s, p).map(|block| col().key("home-wrap").w_full().px(pad).child(block));
@@ -190,7 +194,7 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
     list = list.child(el().key("chief-end").h(1.0));
     let scroll = col().key("chief-msgs").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::stick_bottom());
     if wide {
-        return scroll.items_center().px(24.0).child(list);
+        return scroll.items_center().px(24.0 - HANG).child(list);
     }
     scroll.child(list)
 }
@@ -305,13 +309,14 @@ fn compaction(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
         .label("Context compacted")
         .help(if open { "Hide the summary" } else { "Show the summary" })
         .items_center()
+        .pl(HANG)
         .hover_group()
         .child(
             icon(if open { &theme::DOWN } else { &theme::RIGHT }, 12.0)
                 .key(part("chevron"))
                 .color(p.ink3)
                 .group_color(p.ink)
-                .absolute(-18.0, 3.0),
+                .absolute(0.0, 3.0),
         )
         .child(
             text(compaction_words(done.tokens_before, done.tokens_after, line.at, s.wall()))
@@ -326,14 +331,15 @@ fn compaction(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
                 s.compactions_open.insert(id.clone());
             }
         }));
-    let mut out = col().key(key.clone()).w_full().px(pad).gap(12.0).child(head);
+    let reach = if pad == 0.0 { HANG } else { 0.0 };
+    let mut out = col().key(key.clone()).mx(-reach).pl(pad + reach - HANG).pr(pad + reach).gap(12.0).child(head);
     if open {
         out = out.child(
             col()
                 .key(part("summary"))
                 .w_full()
-                .pl(12.0)
-                .child(el().key(part("rule")).w(2.0).h_full().fill(p.line).absolute(0.0, 0.0))
+                .pl(HANG + 12.0)
+                .child(el().key(part("rule")).w(2.0).h_full().fill(p.line).absolute(HANG, 0.0))
                 .child(markdown(s, &done.summary, 16.0, 25.9, p)),
         );
     }
