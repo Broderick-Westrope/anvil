@@ -325,6 +325,52 @@ pub fn read_report() -> crate::api::Event {
     crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data: lead, ..Default::default() }
 }
 
+/// A path with no space in it, wider than any card, for the long-words test.
+pub const LONG_TOKEN: &str = "/Users/brodie/dev/tidepool/studio-site/charts/tidepool-tide-decay-backfill-for-the-november-ferry-schedule-and-the-studio-site-export.json";
+
+/// The fixture's entities again with long values where text meets its box: q41's reason and
+/// proposal, `lead-lint`'s branch, PR error and recorded repo, `lead-decay`'s label and failure,
+/// `lead-tidepool`'s wait (over [`row_kinds`]) and `perm-1`'s command, each with [`LONG_TOKEN`].
+pub fn long_words() -> Vec<crate::api::Event> {
+    let ago = |minutes: i64| NOW - minutes * MIN;
+    let event = |kind: &str, key: String, data: serde_json::Value| crate::api::Event { kind: kind.into(), key, data, ..Default::default() };
+    let question = json!({
+        "question_id": 41, "lead_id": "lead-retry", "chief_id": "chief-topics", "state": "proposed",
+        "handle": "pipeline-retry", "created_at": ago(52), "updated_at": ago(49),
+        "body": "Cap retries at 5, or time-box the retry loop to 10 minutes?",
+        "proposal": format!("Cap at 5 attempts with exponential backoff from 2s, reading the cap from {LONG_TOKEN} so ferry and tally share it."),
+        "chief": {"verdict": "proposed", "reason": format!("The retries doc only covers 429, and the policy the runner reads at {LONG_TOKEN} sets nothing for 503, so nothing says how a 503 should behave.")}
+    });
+    let mut lint = lint_lead(LINT_REPORT);
+    lint["changes"][0]["branch"] =
+        json!("brodie/tally-lint-rules-for-deploy-gate-owners-with-a-rollout-that-promotes-warnings-to-errors-after-two-weeks");
+    lint["changes"][0]["pr_error"] = json!(format!("gh pr view failed: could not read {LONG_TOKEN}"));
+    lint["recorded"][0]["worktree"] = json!(LONG_TOKEN);
+    let decay = json!({
+        "session_id": "lead-decay", "chief_session_id": "chief-topics", "handle": "tide-decay",
+        "label": format!("Apply the daily tide decay to {LONG_TOKEN}"), "display_state": "error", "state_since": ago(23), "created_at": ago(40),
+        "cost": 0.87,
+        "result": format!("go test ./tides/decay/... failed to build\n\n$ go test ./tides/decay/...\nopen {LONG_TOKEN}: no such file or directory\nexit status 1")
+    });
+    let tidepool = json!({
+        "session_id": "lead-tidepool", "chief_session_id": "chief-topics", "handle": "tidepool-charts",
+        "label": "Land the tidepool charts for tomorrow's milestone", "display_state": "waiting", "state_since": ago(15), "created_at": ago(120),
+        "waiting_on": format!("job: #427 review of {LONG_TOKEN}")
+    });
+    let permission = json!({
+        "id": "perm-1", "session_id": "lead-flaky", "tool_call_id": "call-9", "tool_name": "bash",
+        "description": "Run the e2e suite against staging", "path": "/Users/brodie/wt/ferry-flaky",
+        "input": format!("npm run e2e -- --project=staging --repeat-each=5 --config={LONG_TOKEN}"), "created_at": ago(9)
+    });
+    vec![
+        event("lead_question.changed", "question:41".into(), question),
+        event("lead.changed", "lead:lead-lint".into(), lint),
+        event("lead.changed", "lead:lead-decay".into(), decay),
+        event("lead.changed", "lead:lead-tidepool".into(), tidepool),
+        event("permission.requested", "permission:perm-1".into(), permission),
+    ]
+}
+
 /// A small PNG, as Rune hands over a pasted screenshot.
 pub fn screenshot() -> Vec<u8> {
     let mut pixels = Vec::new();

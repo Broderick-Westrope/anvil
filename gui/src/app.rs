@@ -1862,4 +1862,36 @@ mod tests {
         }
         assert!(clipped.is_empty(), "{clipped:#?}");
     }
+
+    #[test]
+    fn long_words_wrap_or_truncate_inside_their_boxes() {
+        let targets = [
+            Target::Question(41),
+            Target::Lead("lead-lint".into()),
+            Target::Lead("lead-decay".into()),
+            Target::Lead("lead-tidepool".into()),
+            Target::Permission("perm-1".into()),
+        ];
+        let mut clipped = Vec::new();
+        for target in targets {
+            let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+            rt.update(|s: &mut State, _: &mut Tx| {
+                kinds(s, None);
+                for event in fixture::long_words() {
+                    s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(event)));
+                }
+                s.select(Some(target.clone()));
+                s.ensure_cursor();
+                if target == Target::Lead("lead-lint".into()) {
+                    s.toggle_recorded();
+                }
+            });
+            rt.window_focus(true);
+            rt.frame(0.0);
+            rt.frame(0.5);
+            assert!(texts(&rt).iter().any(|t| t.contains(fixture::LONG_TOKEN)), "{target:?} shows the long token");
+            clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{target:?}: {w}")));
+        }
+        assert!(clipped.is_empty(), "{clipped:#?}");
+    }
 }
