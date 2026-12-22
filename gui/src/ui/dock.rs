@@ -3,7 +3,7 @@
 
 use rune::{Color, El, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
 
-use super::text::{clipped, flowing, prose};
+use super::fit::{clipped, flowing, prose};
 use crate::actions::{self, Ink, Toast};
 use crate::api::{Lead, Question};
 use crate::app::{Mode, State};

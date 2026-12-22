@@ -9,7 +9,7 @@ use std::rc::Rc;
 use rune::{El, LinkPaint, Span, Tx, col, icon, memo, row, text};
 use rune_kit::{Markdown, MarkdownStyle};
 
-use super::text::prose;
+use super::fit::prose;
 use crate::app::State;
 use crate::copy;
 use crate::links;

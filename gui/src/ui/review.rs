@@ -5,9 +5,9 @@
 use rune::{Color, Cycle, El, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
 
 use super::change_glyph;
+use super::fit::{clipped, flowing, prose};
 use super::lead::box_keys;
 use super::sheet::{kind_line, kvline, markdown, shows_cost, title};
-use super::text::{clipped, flowing, prose};
 use crate::api::{Lead, LeadChange};
 use crate::app::{Mode, State};
 use crate::copy::{self, CopyItem};

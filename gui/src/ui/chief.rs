@@ -11,8 +11,8 @@ use rune::{
     memo, rich, row, text, text_input,
 };
 
+use super::fit::{clipped, prose};
 use super::sheet::{kind_line, kvline, markdown, rendered, subtitle, title};
-use super::text::{clipped, prose};
 use crate::api::Question;
 use crate::app::State;
 use crate::attachments;

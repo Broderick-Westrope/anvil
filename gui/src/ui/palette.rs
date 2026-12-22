@@ -3,7 +3,7 @@
 
 use rune::{Color, El, Icon, Span, Tx, col, el, icon, rich, row, text, text_input};
 
-use super::text::{clipped, prose};
+use super::fit::{clipped, prose};
 use crate::app::State;
 use crate::decide::KEYMAP;
 use crate::palette::{Entry, Glyph, mode_word};

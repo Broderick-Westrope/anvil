@@ -5,8 +5,8 @@
 use rune::time::LocalTime;
 use rune::{Color, Cycle, El, Icon, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
 
+use super::fit::{clipped, prose};
 use super::sheet::{kind_line, kvline, section, title};
-use super::text::{clipped, prose};
 use crate::api::Lead;
 use crate::app::{Mode, State};
 use crate::model;

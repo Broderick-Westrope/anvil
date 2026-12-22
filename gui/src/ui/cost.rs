@@ -4,7 +4,7 @@
 use rune::time::LocalTime;
 use rune::{El, ScrollSpec, Span, col, el, rich, row, text};
 
-use super::text::clipped;
+use super::fit::clipped;
 use crate::app::State;
 use crate::model::{self, CostRow};
 use crate::theme::{self, Palette, sans};

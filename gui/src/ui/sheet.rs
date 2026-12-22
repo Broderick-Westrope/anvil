@@ -5,7 +5,7 @@ use rune::{El, Icon, LinkPaint, ScrollSpec, Span, Tx, col, el, icon, memo, rich,
 use rune_kit::{Markdown, MarkdownStyle};
 
 use super::dock;
-use super::text::prose;
+use super::fit::prose;
 use crate::api::{Permission, Question};
 use crate::app::State;
 use crate::copy;
