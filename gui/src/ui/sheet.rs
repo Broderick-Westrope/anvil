@@ -442,7 +442,7 @@ fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {
     facts = facts.child(fact("Scope", prose(text("this command, once").selectable(true).font(FACT).color(p.ink2)), p));
     if command && lead.is_some() && !perm.description.is_empty() {
         let says = memo("permission-says-md", (perm.description.clone(), s.linking().version), || {
-            rendered(s, &perm.description, Look { ink: p.ink2, ..Look::page(FACT, true, p) }, p)
+            rendered(s, &without_blocks(&perm.description), Look { ink: p.ink2, ..Look::page(FACT, true, p) }, p)
         });
         facts = facts.child(fact("The lead says", col().key("permission-says").w_full().child(says), p));
     }
@@ -464,4 +464,90 @@ fn fact(name: &str, value: El, p: &Palette) -> El {
         .items_start()
         .child(text(name.to_string()).font(sans(13.0, 400.0).lh(22.0)).color(p.ink3).w(112.0))
         .child(value.grow(1.0).min_w(0.0))
+}
+
+/// `source` with its code blocks and headings turned into plain lines, for the lead's note beside
+/// a permission, which mustn't pass for the sheet's own "exact command" block or its headings:
+/// a code block's lines show as text, escaped and unindented, and a heading as a paragraph of its
+/// words. Paragraphs, lists, inline code and links are left as written.
+fn without_blocks(source: &str) -> String {
+    use rune_markdown::{Event, Options, Parser, Tag, TagEnd};
+    let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+    let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+    let mut code: Option<(std::ops::Range<usize>, String)> = None;
+    let mut heading: Option<(std::ops::Range<usize>, Option<std::ops::Range<usize>>)> = None;
+    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+        match event {
+            Event::Start(Tag::CodeBlock(_)) if code.is_none() && heading.is_none() => code = Some((range, String::new())),
+            Event::Text(text) if code.is_some() => {
+                if let Some((_, body)) = code.as_mut() {
+                    body.push_str(&text);
+                }
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                if let Some((block, body)) = code.take() {
+                    let prefix = continuation(source, block.start);
+                    let lines: Vec<String> = body.lines().map(|line| escaped(line.trim_start())).collect();
+                    edits.push((block, lines.join(&format!("\n{prefix}"))));
+                }
+            }
+            Event::Start(Tag::Heading { .. }) if code.is_none() && heading.is_none() => heading = Some((range, None)),
+            Event::End(TagEnd::Heading(_)) => {
+                if let Some((block, words)) = heading.take() {
+                    edits.push((block, words.map_or_else(String::new, |words| source[words].to_string())));
+                }
+            }
+            _ => {
+                if let Some((_, words)) = heading.as_mut() {
+                    *words = Some(words.as_ref().map_or(range.clone(), |words| words.start.min(range.start)..words.end.max(range.end)));
+                }
+            }
+        }
+    }
+    let mut out = source.to_string();
+    for (range, replacement) in edits.into_iter().rev() {
+        let end = if source[..range.end].ends_with('\n') { range.end - 1 } else { range.end };
+        out.replace_range(range.start..end, &replacement);
+    }
+    out
+}
+
+/// What starts a block's later lines inside its containers: the text before `at` on its line,
+/// with list markers and indentation as spaces and quote markers kept.
+fn continuation(source: &str, at: usize) -> String {
+    let line = source[..at].rfind('\n').map_or(0, |n| n + 1);
+    source[line..at].chars().map(|c| if c == '>' { '>' } else { ' ' }).collect()
+}
+
+/// `line` as literal Markdown text: inline markers escaped, and a character that would start a
+/// block (a heading, list, quote or rule) escaped at its start.
+fn escaped(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    for (at, c) in line.char_indices() {
+        let starts_block = at == 0 && "#+-=>".contains(c);
+        let ordered = at > 0 && ".)".contains(c) && line[..at].chars().all(|d| d.is_ascii_digit());
+        if starts_block || ordered || "\\`*_[]<>!&|".contains(c) || (c == '~' && !line[at..].starts_with("~/")) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_blocks;
+
+    #[test]
+    fn a_notes_code_blocks_and_headings_become_plain_lines() {
+        assert_eq!(
+            without_blocks("Run it:\n\n```bash\nnpm run *e2e*\n  # retry\n```\n\nThen stop."),
+            "Run it:\n\nnpm run \\*e2e\\*\n\\# retry\n\nThen stop."
+        );
+        assert_eq!(without_blocks("## The **plan**\n\nTwo steps"), "The **plan**\n\nTwo steps");
+        assert_eq!(without_blocks("Steps\n\n    rm -rf build\n\nDone"), "Steps\n\nrm -rf build\n\nDone");
+        assert_eq!(without_blocks("- first\n\n  ```\n  a\n  b\n  ```\n- second"), "- first\n\n  a\n  b\n- second");
+        let kept = "A `code` span, a [link](https://example.com) and\n- a list\n- of two";
+        assert_eq!(without_blocks(kept), kept);
+    }
 }

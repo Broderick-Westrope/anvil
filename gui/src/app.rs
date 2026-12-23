@@ -1322,6 +1322,34 @@ mod tests {
     }
 
     #[test]
+    fn a_fenced_block_in_the_leads_note_reads_as_plain_lines_not_code() {
+        let mut rt = runtime(None);
+        rt.update(|s: &mut State, _: &mut Tx| {
+            let event = crate::api::Event {
+                kind: "permission.requested".into(),
+                key: "permission:perm-2".into(),
+                data: json!({"id": "perm-2", "session_id": "lead-flaky", "tool_call_id": "call-10", "tool_name": "bash",
+                    "description": "Rerun the spec:\n\n```bash\nnpm run e2e -- payments\n```", "input": "npm run e2e -- checkout",
+                    "created_at": crate::fixture::NOW}),
+                ..Default::default()
+            };
+            s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(event)));
+            s.select(Some(Target::Permission("perm-2".into())));
+        });
+        rt.frame(0.1);
+        rt.frame(0.1);
+        let area = rect_of(&rt, "permission-says");
+        let line = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.rect[1] >= area[1] && e.rect[1] < area[1] + area[3] && e.text.as_deref() == Some("npm run e2e -- payments"))
+            .expect("the fenced line as text");
+        let style = line.text_style.expect("its type");
+        assert!((style.size - 15.5).abs() < 0.01, "the note's serif, not code's mono: {style:?}");
+        assert!(!rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("copy-code"))), "no code block");
+    }
+
+    #[test]
     fn command_enter_sends_only_from_an_open_field_and_y_types_there() {
         let mut rt = runtime(Some(Target::Question(41)));
         command_enter(&mut rt);
