@@ -194,10 +194,9 @@ func TestARunKeepsItsPromptOnlyThroughAClosedLeadsNotice(t *testing.T) {
 		notice jobevents.ChildResult
 		keeps  bool
 	}{
-		"a closed lead's notice":            {notice: jobevents.ChildResult{Wake: jobevents.WakeNever, Aside: true}, keeps: true},
-		"a waiting lead's notice":           {notice: jobevents.ChildResult{Wake: jobevents.WakeNever}},
-		"a cancelled or interrupted call's": {notice: jobevents.ChildResult{Wake: jobevents.WakeNever}},
-		"a recovered notice with no source": {notice: jobevents.ChildResult{Wake: jobevents.WakeNever, Source: "-"}},
+		"a closed lead's notice":                      {notice: jobevents.ChildResult{Wake: jobevents.WakeNever, Aside: true}, keeps: true},
+		"a waiting lead's or cancelled call's notice": {notice: jobevents.ChildResult{Wake: jobevents.WakeNever}},
+		"a recovered notice with no source":           {notice: jobevents.ChildResult{Wake: jobevents.WakeNever, Source: "-"}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -441,10 +440,6 @@ func TestAskedRunRules(t *testing.T) {
 		"a prompt then a notice with no source": {run: func(r *askedRun) {
 			r.beginPrompt("go", nil, "m1", at)
 			r.delivered([]jobevents.ChildResult{quiet("")}, false)
-		}},
-		"a wake by a report beside a cancelled call's notice": {run: func(r *askedRun) {
-			r.beginWake()
-			r.delivered([]jobevents.ChildResult{quiet("lead-b"), report("lead-a")}, false)
 		}},
 		"a wake by a report beside a notice with no source": {run: func(r *askedRun) {
 			r.beginWake()

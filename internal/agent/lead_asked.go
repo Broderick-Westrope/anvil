@@ -144,13 +144,12 @@ func (r *askedRun) beginWake() {
 	r.wake = true
 }
 
-// delivered records the notices one delivery brought the run, and
-// whether it carried job events. Only a call's notice names a lead, and
-// counts as its report unless it's aside (a closed lead's, whose work is
-// finished): the chief may act on a waiting lead's or redo a cancelled
-// call's. Job events,
-// a lead's question, an update (a watch's, or "You answered") and a notice
-// from a child the run can't name have no lead's ask behind them.
+// delivered records the notices one delivery brought the run, and whether it
+// carried job events. Only a call's notice names a lead, and counts as its
+// report unless it's aside (a closed lead's, whose work is finished): the
+// chief may act on a waiting lead's or redo a cancelled call's. Job events, a
+// lead's question, an update (a watch's, or "You answered") and a notice from
+// a child the run can't name have no lead's ask behind them.
 func (r *askedRun) delivered(results []jobevents.ChildResult, jobs bool) {
 	if r == nil {
 		return

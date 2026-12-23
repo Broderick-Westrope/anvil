@@ -425,7 +425,8 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 	if err := a.beginAttempt(ctx, call); err != nil {
 		return nil, err
 	}
-	// Set even when nil, so a lead's run doesn't read its chief's.
+	// A lead's run starts inside its chief's task call, so this replaces
+	// the chief's tracker in the lead's context, with nil when it has none.
 	ctx = withAskedRun(ctx, call.asked)
 	// Copy mutable fields under lock to avoid races with SetTools/SetModels.
 	agentTools := a.tools.Copy()
