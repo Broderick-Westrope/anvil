@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/catwalk/pkg/catwalk"
 	"charm.land/fantasy"
 	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/config"
@@ -993,4 +994,48 @@ func TestWhatWasTypedReachesALeadStartedInTheRun(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, message.User, msgs[0].Role)
 	require.Equal(t, msgs[0].ID, got[0].asked.ChiefMessageID)
+}
+
+// askedStepModel is a replyModel that records, at each step, what a lead
+// started then would be asked.
+type askedStepModel struct {
+	*replyModel
+	mu   sync.Mutex
+	seen []askedSeen
+}
+
+func (m *askedStepModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.StreamResponse, error) {
+	asked, from := askedRunOf(ctx).forLead()
+	m.mu.Lock()
+	m.seen = append(m.seen, askedSeen{asked: asked, from: from})
+	m.mu.Unlock()
+	return m.replyModel.Stream(ctx, call)
+}
+
+func TestADiagramFixRunsLeadsAreAskedNothing(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
+	require.NoError(t, err)
+	model := &askedStepModel{replyModel: &replyModel{replies: []string{brokenDiagramReply, fixedDiagramReply}}}
+	cfg := catwalk.Model{ContextWindow: 200000, DefaultMaxTokens: 10000}
+	a := NewSessionAgent(SessionAgentOptions{
+		LargeModel:    Model{Model: model, CatwalkCfg: cfg},
+		SmallModel:    Model{Model: &replyModel{replies: []string{"title"}}, CatwalkCfg: cfg},
+		SystemPrompt:  "system",
+		IsYolo:        true,
+		Sessions:      env.sessions,
+		Messages:      env.messages,
+		CheckDiagrams: true,
+	}).(*sessionAgent)
+
+	_, err = a.Run(t.Context(), SessionAgentCall{SessionID: sess.ID, Prompt: "Draw tally's export flow", asked: &askedRun{}})
+	require.NoError(t, err)
+	a.WaitBackgroundJobs()
+
+	model.mu.Lock()
+	defer model.mu.Unlock()
+	require.Len(t, model.seen, 2)
+	require.NotNil(t, model.seen[0].asked, "the user's run")
+	require.Equal(t, askedSeen{}, model.seen[1], "the harness wrote the fix's prompt")
 }
