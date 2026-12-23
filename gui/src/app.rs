@@ -1927,10 +1927,15 @@ mod tests {
         ((1100.0, 800.0), 2.0),
     ];
 
+    /// How far past its paragraph rune-kit's Markdown lets an inline code span run at some
+    /// widths despite `wrap_anywhere`: a few points, more with spaces in it. A long word that
+    /// didn't wrap, such as `fixture::LONG_TOKEN`, runs far further.
+    const INLINE_CODE_OVERSHOOT: f32 = 6.0;
+
     /// Overflow `--tree` reports, less the rotated "Chief" rail label, which is known, and the
-    /// paragraphs of question 57 and handled answer 20, where rune-kit's Markdown lets an inline
-    /// code span run past at some widths despite `wrap_anywhere` (a few points, more with spaces
-    /// in it), plus what Rune doesn't check: a vertical scroll viewport's children wider than it.
+    /// inline code overshoot in the paragraphs of question 57 and handled answer 20 (no more than
+    /// `INLINE_CODE_OVERSHOOT`), plus what Rune doesn't check: a vertical scroll viewport's
+    /// children wider than it.
     fn unexpected_overflow(rt: &rune::Runtime<State>) -> Vec<String> {
         let elements = rt.elements();
         let by_path: BTreeMap<&str, &rune::ElementInfo> = elements.iter().map(|e| (e.path.as_str(), e)).collect();
@@ -1942,6 +1947,7 @@ mod tests {
         });
         let inline_code = |w: &rune::OverflowWarning| {
             w.kind == rune::OverflowKind::UnbreakableWord
+                && w.overflow_pt < INLINE_CODE_OVERSHOOT
                 && (w.path.ends_with("focus-scroll-question-57/#0/focus-question/focus-message/focus-message-body/b0")
                     || w.path
                         .ends_with("focus-scroll-handled-20/#0/focus-handled/handled-answer/#!handled-answer%2Ftext/handled-answer-md/b0"))
