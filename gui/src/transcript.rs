@@ -111,7 +111,8 @@ pub fn slim(message: &Message) -> SlimMessage {
     out
 }
 
-/// How many messages `message.list_user` returns at most, the newest.
+/// How many messages `message.list_user` returns at most, the newest: the `LIMIT` of
+/// `ListUserMessagesBySession` in `internal/db/sql/messages.sql`.
 const LIST_USER_CAP: usize = 200;
 
 /// A lead's brief: the first line of the first message in its session that isn't a notice, from
@@ -694,6 +695,16 @@ mod tests {
             "Fix the ferry timetable",
             "a notice at the same time isn't a brief"
         );
+    }
+
+    #[test]
+    fn the_cap_is_message_list_users_limit() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/db/sql/messages.sql");
+        let sql = std::fs::read_to_string(path).unwrap();
+        let query = &sql[sql.find("-- name: ListUserMessagesBySession ").expect("the query message.list_user reads")..];
+        let query = &query[..query.find(';').unwrap()];
+        let limit = query.rsplit_once("LIMIT ").map(|(_, n)| n.trim()).expect("a LIMIT");
+        assert_eq!(limit.parse::<usize>().unwrap(), LIST_USER_CAP, "{path} changed message.list_user's LIMIT; update LIST_USER_CAP");
     }
 
     #[test]
