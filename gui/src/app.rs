@@ -1924,18 +1924,47 @@ mod tests {
         }
     }
 
-    /// The window sizes and chosen text sizes layouts must hold at; 1100pt at 2x lays out at its
-    /// effective zoom, 1100/640.
-    const SIZES: [((f32, f32), f32); 8] = [
-        ((1440.0, 900.0), 1.0),
-        ((1440.0, 900.0), 1.5),
-        ((1440.0, 900.0), 1.75),
-        ((1440.0, 900.0), 2.0),
-        ((1280.0, 800.0), 2.0),
-        ((1512.0, 982.0), 2.0),
-        ((960.0, 900.0), 1.0),
-        ((1100.0, 800.0), 2.0),
-    ];
+    /// Runs `check` at each window size and chosen text size layouts must hold at, one test each so
+    /// the runner spreads them over its threads; 1100pt at 2x lays out at its effective zoom,
+    /// 1100/640.
+    macro_rules! at_each_size {
+        ($check:ident) => {
+            mod $check {
+                #[test]
+                fn at_1440x900_1x() {
+                    super::$check((1440.0, 900.0), 1.0)
+                }
+                #[test]
+                fn at_1440x900_1_5x() {
+                    super::$check((1440.0, 900.0), 1.5)
+                }
+                #[test]
+                fn at_1440x900_1_75x() {
+                    super::$check((1440.0, 900.0), 1.75)
+                }
+                #[test]
+                fn at_1440x900_2x() {
+                    super::$check((1440.0, 900.0), 2.0)
+                }
+                #[test]
+                fn at_1280x800_2x() {
+                    super::$check((1280.0, 800.0), 2.0)
+                }
+                #[test]
+                fn at_1512x982_2x() {
+                    super::$check((1512.0, 982.0), 2.0)
+                }
+                #[test]
+                fn at_960x900_1x() {
+                    super::$check((960.0, 900.0), 1.0)
+                }
+                #[test]
+                fn at_1100x800_2x() {
+                    super::$check((1100.0, 800.0), 2.0)
+                }
+            }
+        };
+    }
 
     /// How far past its paragraph rune-kit's Markdown lets an inline code span run at some
     /// widths despite `wrap_anywhere`: a few points, more with spaces in it. A long word that
@@ -1970,28 +1999,26 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn every_scene_lays_out_inside_its_parents() {
+    fn every_scene_lays_out_inside_its_parents(size: (f32, f32), zoom: f32) {
         let mut clipped = Vec::new();
-        for (size, zoom) in SIZES {
-            for (name, setup) in spec().scenes {
-                let mut rt = crate::app::hooks(App::new(crate::app::spec())).headless_runtime(size, Env::new(true, 2.0));
-                rt.update(|s: &mut State, _: &mut Tx| {
-                    setup(s);
-                    s.zoom = zoom;
-                });
-                rt.window_focus(true);
-                rt.frame(0.0);
-                rt.frame(5.0);
-                assert_eq!(rt.zoom(), crate::sizing::effective_zoom(zoom, size.0));
-                clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {} x{zoom}: {w}", size.0)));
-            }
+        for (name, setup) in spec().scenes {
+            let mut rt = crate::app::hooks(App::new(crate::app::spec())).headless_runtime(size, Env::new(true, 2.0));
+            rt.update(|s: &mut State, _: &mut Tx| {
+                setup(s);
+                s.zoom = zoom;
+            });
+            rt.window_focus(true);
+            rt.frame(0.0);
+            rt.frame(5.0);
+            assert_eq!(rt.zoom(), crate::sizing::effective_zoom(zoom, size.0));
+            clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {} x{zoom}: {w}", size.0)));
         }
         assert!(clipped.is_empty(), "{clipped:#?}");
     }
 
-    #[test]
-    fn long_words_wrap_or_truncate_inside_their_boxes() {
+    at_each_size!(every_scene_lays_out_inside_its_parents);
+
+    fn long_words_wrap_or_truncate_inside_their_boxes(size: (f32, f32), zoom: f32) {
         type Scene = (&'static str, fn(&mut State));
         let extras: [Scene; 2] = [
             ("waiting-sheet", |s| kinds(s, Some(Target::Lead("lead-tidepool".into())))),
@@ -2003,23 +2030,23 @@ mod tests {
             }),
         ];
         let mut clipped = Vec::new();
-        for (size, zoom) in SIZES {
-            for &(name, setup) in spec().scenes.iter().chain(&extras) {
-                let mut rt = crate::app::hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
-                rt.update(|s: &mut State, _: &mut Tx| {
-                    fixture::stretched(|| setup(s));
-                    s.zoom = zoom;
-                });
-                rt.window_focus(true);
-                rt.frame(0.0);
-                rt.frame(5.0);
-                if name != "empty" {
-                    assert!(texts(&rt).iter().any(|t| t.contains(fixture::LONG_TOKEN)), "{name} shows the long token");
-                }
-                assert_eq!(rt.zoom(), crate::sizing::effective_zoom(zoom, size.0));
-                clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {} x{zoom}: {w}", size.0)));
+        for &(name, setup) in spec().scenes.iter().chain(&extras) {
+            let mut rt = crate::app::hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
+            rt.update(|s: &mut State, _: &mut Tx| {
+                fixture::stretched(|| setup(s));
+                s.zoom = zoom;
+            });
+            rt.window_focus(true);
+            rt.frame(0.0);
+            rt.frame(5.0);
+            if name != "empty" {
+                assert!(texts(&rt).iter().any(|t| t.contains(fixture::LONG_TOKEN)), "{name} shows the long token");
             }
+            assert_eq!(rt.zoom(), crate::sizing::effective_zoom(zoom, size.0));
+            clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {} x{zoom}: {w}", size.0)));
         }
         assert!(clipped.is_empty(), "{clipped:#?}");
     }
+
+    at_each_size!(long_words_wrap_or_truncate_inside_their_boxes);
 }
