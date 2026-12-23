@@ -29,6 +29,16 @@ type QueuedInput struct {
 	// answers, on the send of the user's answer to a chief ask, is that
 	// ask and answer, which the leads its run starts were asked.
 	answers *askAnswer
+	// byAgent is set on a prompt an agent wrote, which no lead its run
+	// starts was asked by the user.
+	byAgent bool
+}
+
+// FromAgent returns in marked as written by an agent rather than typed by
+// the user.
+func (in QueuedInput) FromAgent() QueuedInput {
+	in.byAgent = true
+	return in
 }
 
 // QueuedItem is one of the user's prompts waiting in a session's queue.

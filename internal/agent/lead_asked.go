@@ -30,10 +30,12 @@ type askedRun struct {
 	answer *askAnswer
 	// typed is the prompt as the user typed it, before skills and
 	// commands were rendered into it; empty when unknown.
-	typed  string
-	begun  bool
-	origin *session.LeadAsked
-	wake   bool
+	typed string
+	// byAgent is set on a run an agent's prompt started.
+	byAgent bool
+	begun   bool
+	origin  *session.LeadAsked
+	wake    bool
 	// wokeByReport is set when the notice that started a wake carried a
 	// lead's waking report and no job events.
 	wokeByReport bool
@@ -56,8 +58,9 @@ func askedRunOf(ctx context.Context) *askedRun {
 }
 
 // beginPrompt records the user's prompt, sent as messageID, as what
-// started the run, unless something already did: as typed when known,
-// else with its skills and commands collapsed to their names.
+// started the run, unless something already did or an agent wrote it: as
+// typed when known, else with its skills and commands collapsed to their
+// names.
 func (r *askedRun) beginPrompt(prompt string, attachments []message.Attachment, messageID string, at time.Time) {
 	if r == nil {
 		return
@@ -68,6 +71,9 @@ func (r *askedRun) beginPrompt(prompt string, attachments []message.Attachment, 
 		return
 	}
 	r.begun = true
+	if r.byAgent {
+		return
+	}
 	typed := skills.CollapseContentXML(commands.CollapseExpansionXML(cmp.Or(r.typed, prompt)))
 	r.origin = &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: askedText(typed, attachments), At: at.UnixMilli(), ChiefMessageID: messageID}
 	if r.answer != nil {

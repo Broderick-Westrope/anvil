@@ -220,7 +220,11 @@ func (s *Server) turnSubmit(ctx context.Context, call *callContext, p turnSubmit
 	if err := s.ownSession(call, p.SessionID); err != nil {
 		return api.TurnTicket{}, err
 	}
-	return s.turns.submit(ctx, p.SessionID, p.Prompt, apiconv.FromQueuedInput(p.Input))
+	input := apiconv.FromQueuedInput(p.Input)
+	if call.caller.agent {
+		input = input.FromAgent()
+	}
+	return s.turns.submit(ctx, p.SessionID, p.Prompt, input)
 }
 
 func (s *Server) turnCancel(_ context.Context, call *callContext, p sessionRef) (empty, error) {

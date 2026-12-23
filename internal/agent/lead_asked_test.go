@@ -585,3 +585,14 @@ func TestAPromptWithNothingTypedIsAskedItsRenderedTextCollapsed(t *testing.T) {
 		})
 	}
 }
+
+func TestAnAgentWrittenPromptAsksNothing(t *testing.T) {
+	t.Parallel()
+	call := submittedRun(t, "Ship tally", QueuedInput{Text: "Ship tally"}.FromAgent())
+
+	call.asked.beginPrompt(call.Prompt, nil, "msg-1", time.UnixMilli(3))
+
+	asked, from := call.asked.forLead()
+	require.Nil(t, asked, "an agent's prompt isn't what the user asked")
+	require.Empty(t, from)
+}
