@@ -191,6 +191,20 @@ func TestARunThatHeardOnlyANonWakingNoticeKeepsItsPrompt(t *testing.T) {
 	require.Equal(t, "Ship it", got[1].asked.Text)
 }
 
+func TestARunWhoseBackstopCarriedAReportAsksNothing(t *testing.T) {
+	t.Parallel()
+	f := newNoticeFixture(t)
+	afterB, _ := f.deliveredOnLaterBranch(t)
+	f.moveTo(t, afterB)
+	asked := &askedRun{}
+
+	f.runWith(t, SessionAgentCall{Prompt: "Ship it", state: &runState{carryMissed: true}, asked: asked}, f.env.messages, &scriptedModel{})
+
+	got, from := asked.forLead()
+	require.Nil(t, got, "the carried report came from a lead the run can't name")
+	require.Empty(t, from)
+}
+
 func TestAWakeInheritsOnlyFromTheOneLeadThatReported(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
@@ -319,6 +333,19 @@ func TestAskedRunRules(t *testing.T) {
 			r.beginPrompt("About @lead-a: docs too", nil, "m1", at)
 			r.delivered([]jobevents.ChildResult{report("lead-b")}, false)
 		}},
+		"a prompt then a carried report": {run: func(r *askedRun) {
+			r.beginPrompt("go", nil, "m1", at)
+			r.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "call-1", Kind: message.NoticeSourceResult}}})
+		}},
+		"a prompt then a carried job": {run: func(r *askedRun) {
+			r.beginPrompt("go", nil, "m1", at)
+			r.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "J01", Kind: message.NoticeSourceJob}}})
+		}, prompted: true},
+		"a wake by one lead's report, then a carried report": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
+			r.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "J01", Kind: message.NoticeSourceJob}, {ID: "call-1", Kind: message.NoticeSourceResult}}})
+		}},
 		"nothing begun": {run: func(r *askedRun) { r.delivered([]jobevents.ChildResult{report("lead-a")}, false) }},
 	}
 	for name, tc := range tests {
@@ -339,6 +366,7 @@ func TestAskedRunRules(t *testing.T) {
 	none.beginPrompt("go", nil, "m1", at)
 	none.beginWake()
 	none.delivered([]jobevents.ChildResult{report("lead-a")}, false)
+	none.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "call-1", Kind: message.NoticeSourceResult}}})
 	asked, from := none.forLead()
 	require.Nil(t, asked, "a run from before the capture asks nothing")
 	require.Empty(t, from)

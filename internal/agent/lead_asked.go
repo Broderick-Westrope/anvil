@@ -47,6 +47,9 @@ type askedRun struct {
 	heard bool
 	// reporters are the child sessions whose reports reached the run.
 	reporters []string
+	// unnamedReport is set once a report reached the run from a child it
+	// can't name.
+	unnamedReport bool
 }
 
 type askedRunKey struct{}
@@ -128,6 +131,19 @@ func (r *askedRun) delivered(results []jobevents.ChildResult, jobs bool) {
 	r.heard = true
 }
 
+// carried records the sources of a notice that carried results the run's
+// branch missed. Their reports don't say which child sent them.
+func (r *askedRun) carried(sources message.NoticeSourcesContent) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if slices.ContainsFunc(sources.Sources, func(src message.NoticeSource) bool { return src.Kind == message.NoticeSourceResult }) {
+		r.unnamedReport = true
+	}
+}
+
 // forLead returns what a lead the run starts now was asked: the prompt or
 // answer that started the run, or the session to inherit from, the lead a
 // message about started it or the one lead whose report woke it. Both are empty when that isn't known
@@ -140,6 +156,7 @@ func (r *askedRun) forLead() (*session.LeadAsked, string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	switch {
+	case r.unnamedReport:
 	case r.origin != nil && len(r.reporters) == 0:
 		asked := *r.origin
 		return &asked, ""
