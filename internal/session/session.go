@@ -41,12 +41,21 @@ func HashID(id string) string {
 // ResumeCommand is the shell command that reopens session id from any
 // directory: --there switches to the session's own working directory.
 func ResumeCommand(id string) string {
-	return "anvil --session " + id + " --there"
+	return strings.Join(ResumeArgs(id), " ")
+}
+
+// ResumeArgs is ResumeCommand as arguments, for a terminal that runs it
+// without a shell.
+func ResumeArgs(id string) []string {
+	return []string{"anvil", "--session", id, "--there"}
 }
 
 // ChiefResumeCommand reopens the chief session, which only a chief window
 // may open: --chief opens the marked chief in its own working directory.
 const ChiefResumeCommand = "anvil --chief"
+
+// ChiefResumeArgs is ChiefResumeCommand as arguments.
+func ChiefResumeArgs() []string { return strings.Fields(ChiefResumeCommand) }
 
 type Todo struct {
 	Content    string     `json:"content"`

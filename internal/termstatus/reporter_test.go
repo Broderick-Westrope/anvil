@@ -2,6 +2,7 @@ package termstatus
 
 import (
 	"bytes"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -271,6 +272,23 @@ func TestReporterClearsResumeForASessionIDItCantSend(t *testing.T) {
 		settle()
 
 		require.Equal(t, []string{"anvil --session s1 --there", "clear"}, resumes(out.reports(t)))
+	})
+}
+
+func TestReporterSignsResumeReportsWithItsToken(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r, out := startTest(Config{Token: specToken})
+		r.Update(State{Status: StatusIdle, SessionID: "s1"})
+		synctest.Wait()
+		var closed bytes.Buffer
+		r.Close(&closed, true)
+
+		out.mu.Lock()
+		defer out.mu.Unlock()
+		require.Len(t, out.writes, 1)
+		require.True(t, strings.HasSuffix(out.writes[0], resumeReport(specToken, 4242, time.Now(), []string{"anvil", "--session", "s1", "--there"})))
+		require.True(t, strings.HasSuffix(closed.String(), resumeReport(specToken, 4242, time.Now(), nil)))
 	})
 }
 

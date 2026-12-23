@@ -16,6 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -62,12 +63,12 @@ func statusReport(s State) string {
 
 func resumeArgs(sessionID string, chief bool) []string {
 	if chief {
-		return []string{app, "--chief"}
+		return session.ChiefResumeArgs()
 	}
 	if sessionID == "" || strings.ContainsFunc(sessionID, unicode.IsControl) {
 		return nil
 	}
-	return []string{app, "--session", sessionID, "--there"}
+	return session.ResumeArgs(sessionID)
 }
 
 // resumeReport is the OSC 7577 report registering argv, or clearing this

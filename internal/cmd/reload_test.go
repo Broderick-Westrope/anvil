@@ -258,7 +258,7 @@ func TestApplyStartupHandoffInvalid(t *testing.T) {
 
 // TestExecResumeUsesStartupEnv mutates the package-level execAnvil, so it
 // can't run in parallel.
-func TestExecResumeUsesStartupEnv(t *testing.T) {
+func TestExecResumeUsesReplacementEnv(t *testing.T) {
 	t.Setenv(reload.EnvHandoff, "/tmp/should-not-pass")
 	orig := execAnvil
 	t.Cleanup(func() { execAnvil = orig })

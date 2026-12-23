@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -122,7 +123,7 @@ func TestAWindowTracksItsSessionsForRecoveryWhenItCan(t *testing.T) {
 			defer w.close()
 
 			require.Equal(t, tc.want, w.tracker != nil)
-			require.NotPanics(t, func() { model.Update(tea.WindowSizeMsg{Width: 80, Height: 24}) }, "outside herdr the window reports its state to no one")
+			require.NotPanics(t, func() { model.Update(tea.WindowSizeMsg{Width: 80, Height: 24}) }, "outside herdr the window reports its state to the terminal")
 			require.Equal(t, !tc.want, strings.Contains(logs.String(), "Failed to enable session recovery"), logs.String())
 		})
 	}
@@ -133,8 +134,8 @@ func TestAWindowReportsToItsTerminalOnlyOutsideHerdr(t *testing.T) {
 		herdrEnv string
 		want     bool
 	}{
-		"a plain terminal": {want: true},
-		"a herdr pane":     {herdrEnv: "1"},
+		"a plain terminal":                {want: true},
+		"a herdr pane it can't report to": {herdrEnv: "1"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -169,25 +170,24 @@ func TestAWindowPassesItsStateToTheTerminal(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			sent := make(chan string, 1)
-			w := &window{status: termstatus.New(termstatus.Config{})}
-			w.status.Start(func(report string) { sent <- report })
-			defer w.status.Close(io.Discard, false)
+			synctest.Test(t, func(t *testing.T) {
+				var sent []string
+				w := &window{status: termstatus.New(termstatus.Config{})}
+				w.status.Start(func(report string) { sent = append(sent, report) })
+				defer w.status.Close(io.Discard, false)
 
-			w.reportStatus(tc.state)
+				w.reportStatus(tc.state)
+				synctest.Wait()
 
-			if tc.want == nil {
-				select {
-				case report := <-sent:
-					t.Fatalf("sent %q for an unknown status", report)
-				case <-time.After(300 * time.Millisecond):
+				if tc.want == nil {
+					require.Empty(t, sent)
+					return
 				}
-				return
-			}
-			report := <-sent
-			for _, want := range tc.want {
-				require.Contains(t, report, want)
-			}
+				require.Len(t, sent, 1)
+				for _, want := range tc.want {
+					require.Contains(t, sent[0], want)
+				}
+			})
 		})
 	}
 }

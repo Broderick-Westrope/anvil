@@ -99,6 +99,10 @@ func TestStatusReport(t *testing.T) {
 			state: State{Status: StatusIdle, SessionTitle: "a" + long},
 			want:  map[string]string{"state": "idle", "app": "anvil", "title": "a" + strings.Repeat("é", 95)},
 		},
+		"long message cut to the cap": {
+			state: State{Status: StatusBlocked, Message: strings.Repeat("x", 2100)},
+			want:  map[string]string{"state": "blocked", "app": "anvil", "kind": "permission", "msg": strings.Repeat("x", 2048)},
+		},
 		"title exactly at the cap": {
 			state: State{Status: StatusIdle, SessionTitle: strings.Repeat("ab", 96)},
 			want:  map[string]string{"state": "idle", "app": "anvil", "title": strings.Repeat("ab", 96)},

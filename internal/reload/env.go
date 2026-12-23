@@ -156,8 +156,9 @@ func ReplacementEnv() []string {
 }
 
 // StartupEnv returns the environment captured by CaptureStartup, without
-// the variables a reload passes or the Program Resume token. Before CaptureStartup runs it falls back
-// to the current environment, still without them.
+// the variables a reload passes or the Program Resume token. Before
+// CaptureStartup runs it falls back to the current environment, still
+// without them.
 func StartupEnv() []string {
 	startupMu.RLock()
 	defer startupMu.RUnlock()

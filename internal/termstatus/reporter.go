@@ -42,10 +42,9 @@ type Reporter struct {
 	closed  sync.Once
 
 	// Owned by the loop goroutine; Close reads them only after <-done.
-	shown       State
-	shownAny    bool
-	resumed     []string
-	resumedSent bool
+	shown    State
+	shownAny bool
+	resumed  []string
 }
 
 // New returns a Reporter for cfg that collects snapshots until Start.
@@ -121,7 +120,7 @@ func (r *Reporter) Close(out io.Writer, ended bool) {
 		if r.shownAny {
 			b.WriteString(statusClear)
 		}
-		if r.resumedSent {
+		if r.resumed != nil {
 			b.WriteString(resumeReport(r.cfg.Token, r.pid, r.now(), nil))
 		}
 		_, _ = io.WriteString(out, b.String())
@@ -170,7 +169,6 @@ func (r *Reporter) flush() {
 		if !slices.Equal(argv, r.resumed) {
 			b.WriteString(resumeReport(r.cfg.Token, r.pid, r.now(), argv))
 			r.resumed = argv
-			r.resumedSent = true
 		}
 	}
 	if b.Len() > 0 {

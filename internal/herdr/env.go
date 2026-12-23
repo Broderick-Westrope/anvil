@@ -55,8 +55,8 @@ func Detect(env []string, stat func(string) (fs.FileInfo, error)) (cfg Config, r
 
 // InPane reports whether env, a startup environment, is a Herdr pane's.
 // Anvil reports to such a pane only through Herdr's CLI, even when that
-// can't start: a pane that has seen OSC 7501 ignores CLI reports
-// (https://github.com/herdrdev/herdr/issues/6424).
+// can't start: a pane that has received OSC 7501 drops the agent session
+// the CLI reported (https://github.com/herdrdev/herdr/issues/6424).
 func InPane(env []string) bool { return lookup(env, "HERDR_ENV") == "1" }
 
 func isSocket(stat func(string) (fs.FileInfo, error), path string) bool {
