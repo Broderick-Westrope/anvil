@@ -163,6 +163,9 @@ pub struct State {
     pub parked: BTreeMap<Target, Dock>,
     pub zoom: f32,
     pub column: crate::sizing::Column,
+    /// Whether a size change is saved to prefs: only `State::launch` sets it, and every scene
+    /// starts from a fixture, so a headless scene never writes prefs, even with a data dir.
+    pub saves_sizes: bool,
 }
 
 /// An item `c` attached to the composer: its handle, kind word and snippet.
@@ -244,6 +247,7 @@ impl State {
             parked: BTreeMap::new(),
             zoom: 1.0,
             column: crate::sizing::Column::Normal,
+            saves_sizes: false,
         }
     }
 
@@ -253,6 +257,7 @@ impl State {
         s.unread.mark = crate::unread::saved();
         (s.asks_seen, s.asks_met) = (crate::unread::saved_asks_seen(), crate::unread::saved_asks_met());
         (s.zoom, s.column) = crate::sizing::saved();
+        s.saves_sizes = true;
         s
     }
 

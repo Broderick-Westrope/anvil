@@ -116,9 +116,9 @@ impl State {
         }
     }
 
-    /// The prefs a size change writes: the live app's, never a fixture's, which has no data dir.
+    /// The prefs a size change writes: the live app's, never a fixture's or a scene's.
     fn sizes_to_save(&self) -> Option<[(&'static str, String); 2]> {
-        self.data_dir.is_some().then(|| pref_values(self.zoom, self.column))
+        self.saves_sizes.then(|| pref_values(self.zoom, self.column))
     }
 }
 
@@ -375,8 +375,24 @@ mod tests {
         s.step_zoom(1);
         s.set_column(Column::Full, &mut rune::Tx::default());
         assert_eq!(s.sizes_to_save(), None, "a fixture writes no prefs");
-        s.data_dir = Some(std::path::PathBuf::from("/nonexistent"));
+        s.saves_sizes = true;
         assert_eq!(s.sizes_to_save(), Some(super::pref_values(1.1, Column::Full)), "the live app does");
+    }
+
+    #[test]
+    fn no_scene_saves_a_size_change_even_with_a_data_dir() {
+        let (_, empty) = *spec().scenes.iter().find(|(name, _)| *name == "empty").expect("an empty scene");
+        let mut s = State::fixture();
+        empty(&mut s);
+        assert!(s.data_dir.is_some(), "the empty scene has a data dir");
+        for (name, setup) in spec().scenes {
+            let mut s = State::fixture();
+            s.saves_sizes = true;
+            setup(&mut s);
+            s.step_zoom(1);
+            s.set_column(Column::Full, &mut rune::Tx::default());
+            assert_eq!(s.sizes_to_save(), None, "the {name} scene writes no prefs");
+        }
     }
 
     #[test]
