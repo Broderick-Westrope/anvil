@@ -518,3 +518,24 @@ func TestWhatALeadWasAskedSurvivesTheWire(t *testing.T) {
 		})
 	}
 }
+
+func TestAQueuedInputKeepsItsForwardMarkOverTheWire(t *testing.T) {
+	t.Parallel()
+	tests := map[string]agent.QueuedInput{
+		"a forward":   agent.QueuedInput{Text: "About tally-lint: also the docs"}.AsForward(),
+		"typed as is": {Text: "About tally-lint: also the docs"},
+	}
+	for name, in := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			wire := apiconv.QueuedInput(in)
+			require.Equal(t, in.Forwarded(), wire.Forwarded)
+			raw, err := json.Marshal(wire)
+			require.NoError(t, err)
+			var back api.QueuedInput
+			require.NoError(t, json.Unmarshal(raw, &back))
+
+			require.Equal(t, in.Forwarded(), apiconv.FromQueuedInput(back).Forwarded())
+		})
+	}
+}

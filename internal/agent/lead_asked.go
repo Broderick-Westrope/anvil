@@ -34,9 +34,12 @@ type askedRun struct {
 	typed string
 	// byAgent is set on a run an agent's prompt started.
 	byAgent bool
-	begun   bool
-	origin  *session.LeadAsked
-	wake    bool
+	// forwarded is set on a run a forward to the chief started, whose
+	// prompt is headed "About <handle>: ".
+	forwarded bool
+	begun     bool
+	origin    *session.LeadAsked
+	wake      bool
 	// wokeByReport is set when the notice that started a wake carried a
 	// lead's waking report and no job events.
 	wokeByReport bool
@@ -61,8 +64,8 @@ func askedRunOf(ctx context.Context) *askedRun {
 	return r
 }
 
-// forwardPrefix is what heads a message the user sent a stopped lead,
-// which went to the chief instead: "About <handle>: ".
+// forwardPrefix is what heads a forward: a message the user sent a stopped
+// lead, which went to the chief instead.
 var forwardPrefix = regexp.MustCompile(`^About @?[a-z0-9][a-z0-9-]*: `)
 
 // quoteHeading heads a quote the GUI puts on a prompt: "About @<handle>
@@ -86,8 +89,8 @@ func withoutQuotes(prompt string) string {
 // beginPrompt records the user's prompt, sent as messageID, as what
 // started the run, unless something already did or an agent wrote it: as
 // typed when known, else with its skills and commands collapsed to their
-// names, and without a forward's prefix or the quotes heading it. A prompt
-// with nothing written but those records nothing.
+// names, and without the quotes heading it or, on a forward, its prefix.
+// A prompt with nothing written but those records nothing.
 func (r *askedRun) beginPrompt(prompt string, attachments []message.Attachment, messageID string, at time.Time) {
 	if r == nil {
 		return
@@ -109,7 +112,10 @@ func (r *askedRun) beginPrompt(prompt string, attachments []message.Attachment, 
 		return
 	}
 	typed := skills.CollapseContentXML(commands.CollapseExpansionXML(cmp.Or(r.typed, prompt)))
-	typed = strings.TrimSpace(withoutQuotes(forwardPrefix.ReplaceAllString(typed, "")))
+	if r.forwarded {
+		typed = forwardPrefix.ReplaceAllString(typed, "")
+	}
+	typed = strings.TrimSpace(withoutQuotes(typed))
 	if typed == "" {
 		return
 	}

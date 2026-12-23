@@ -397,6 +397,9 @@ type QueuedInput struct {
 	Attachments []Attachment `json:"attachments,omitempty"`
 	Skills      []string     `json:"skills,omitempty"`
 	EndsEdit    bool         `json:"ends_edit,omitempty"`
+	// Forwarded marks a message the user sent a stopped lead, which goes
+	// to the chief headed "About <handle>: ".
+	Forwarded bool `json:"forwarded,omitempty"`
 }
 
 // QueuedItem is one entry of a session's queue.

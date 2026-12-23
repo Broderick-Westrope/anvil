@@ -32,6 +32,9 @@ type QueuedInput struct {
 	// byAgent is set on a prompt an agent wrote, which no lead its run
 	// starts was asked by the user.
 	byAgent bool
+	// forwarded is set on a message the user sent a stopped lead, which
+	// went to the chief headed "About <handle>: ".
+	forwarded bool
 }
 
 // FromAgent returns in marked as written by an agent rather than typed by
@@ -39,6 +42,18 @@ type QueuedInput struct {
 func (in QueuedInput) FromAgent() QueuedInput {
 	in.byAgent = true
 	return in
+}
+
+// AsForward returns in marked as a message the user sent a stopped lead,
+// forwarded to the chief headed "About <handle>: ".
+func (in QueuedInput) AsForward() QueuedInput {
+	in.forwarded = true
+	return in
+}
+
+// Forwarded says whether in is marked as a forward (AsForward).
+func (in QueuedInput) Forwarded() bool {
+	return in.forwarded
 }
 
 // QueuedItem is one of the user's prompts waiting in a session's queue.

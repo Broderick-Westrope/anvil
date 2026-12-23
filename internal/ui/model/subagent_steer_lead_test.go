@@ -203,7 +203,7 @@ func TestStoppedLeadForwardsTheMessageToTheChief(t *testing.T) {
 	s.pressSettled(typeKeys("why did you stop?")...)
 	s.pressSettled(steerEnter)
 
-	require.Equal(t, []agent.QueuedInput{{Text: "About fix-env: why did you stop?"}}, s.host.submitted)
+	require.Equal(t, []agent.QueuedInput{agent.QueuedInput{Text: "About fix-env: why did you stop?"}.AsForward()}, s.host.submitted)
 	require.Empty(t, s.ws.sent)
 	require.Empty(t, s.f.input.Value())
 }
@@ -356,7 +356,7 @@ func TestEnterWhileAnsweredLeadStartsDoesntGoToTheChief(t *testing.T) {
 	require.Contains(t, s.footer(120), "Stopped. Enter sends it to the chief", "the nudge was for the start that's over")
 	s.pressSettled(typeKeys("why stop?")...)
 	s.pressSettled(steerEnter)
-	require.Equal(t, []agent.QueuedInput{{Text: "About fix-env: why stop?"}}, s.host.submitted, "once it has run, a stopped lead forwards again")
+	require.Equal(t, []agent.QueuedInput{agent.QueuedInput{Text: "About fix-env: why stop?"}.AsForward()}, s.host.submitted, "once it has run, a stopped lead forwards again")
 }
 
 func TestLeadSteerToastsNameTheLead(t *testing.T) {

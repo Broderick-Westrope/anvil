@@ -127,7 +127,7 @@ func QueuedInput(in agent.QueuedInput) api.QueuedInput {
 	for _, a := range in.Attachments {
 		atts = append(atts, api.Attachment{FilePath: a.FilePath, FileName: a.FileName, MimeType: a.MimeType, Content: a.Content})
 	}
-	return api.QueuedInput{Text: in.Text, Attachments: atts, Skills: in.Skills, EndsEdit: in.EndsEdit}
+	return api.QueuedInput{Text: in.Text, Attachments: atts, Skills: in.Skills, EndsEdit: in.EndsEdit, Forwarded: in.Forwarded()}
 }
 
 // FromQueuedInput converts a wire prompt back.
@@ -136,7 +136,11 @@ func FromQueuedInput(in api.QueuedInput) agent.QueuedInput {
 	for _, a := range in.Attachments {
 		atts = append(atts, message.Attachment{FilePath: a.FilePath, FileName: a.FileName, MimeType: a.MimeType, Content: a.Content})
 	}
-	return agent.QueuedInput{Text: in.Text, Attachments: atts, Skills: in.Skills, EndsEdit: in.EndsEdit}
+	out := agent.QueuedInput{Text: in.Text, Attachments: atts, Skills: in.Skills, EndsEdit: in.EndsEdit}
+	if in.Forwarded {
+		out = out.AsForward()
+	}
+	return out
 }
 
 // QueuedItems converts a session's queue to wire form.

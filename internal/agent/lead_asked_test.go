@@ -754,20 +754,26 @@ func TestAMessageAboutALeadIsAskedAsAPrompt(t *testing.T) {
 func TestAForwardedPromptIsAskedWithoutItsPrefix(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
-		prompt string
-		want   string
+		prompt    string
+		forwarded bool
+		want      string
 	}{
-		"a forward":                 {prompt: "About tidepool-sync: also the docs", want: "also the docs"},
-		"a forward naming @handle":  {prompt: "About @tidepool-sync: also the docs", want: "also the docs"},
-		"a fallback handle":         {prompt: "About lead-0a1b: retry it", want: "retry it"},
-		"not at the start":          {prompt: "Ship it\nAbout tidepool-sync: later", want: "Ship it\nAbout tidepool-sync: later"},
-		"words before the colon":    {prompt: "About the docs: cover them", want: "About the docs: cover them"},
-		"a prompt that's only that": {prompt: "About tally:", want: "About tally:"},
+		"a forward":                 {prompt: "About tidepool-sync: also the docs", forwarded: true, want: "also the docs"},
+		"a forward naming @handle":  {prompt: "About @tidepool-sync: also the docs", forwarded: true, want: "also the docs"},
+		"a fallback handle":         {prompt: "About lead-0a1b: retry it", forwarded: true, want: "retry it"},
+		"not at the start":          {prompt: "Ship it\nAbout tidepool-sync: later", forwarded: true, want: "Ship it\nAbout tidepool-sync: later"},
+		"words before the colon":    {prompt: "About the docs: cover them", forwarded: true, want: "About the docs: cover them"},
+		"a prompt that's only that": {prompt: "About tally:", forwarded: true, want: "About tally:"},
+		"typed, not forwarded":      {prompt: "About tidepool-sync: also the docs", want: "About tidepool-sync: also the docs"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			call := submittedRun(t, tc.prompt, QueuedInput{Text: tc.prompt})
+			input := QueuedInput{Text: tc.prompt}
+			if tc.forwarded {
+				input = input.AsForward()
+			}
+			call := submittedRun(t, tc.prompt, input)
 
 			call.asked.beginPrompt(call.Prompt, nil, "msg-1", time.UnixMilli(3))
 

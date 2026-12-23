@@ -98,7 +98,7 @@ func (c *coordinator) MessageLead(ctx context.Context, leadSessionID, text strin
 
 func (c *coordinator) forwardToChief(ctx context.Context, chiefID, handle, text string) (string, error) {
 	prompt := "About " + handle + ": " + text
-	ticket, err := c.SubmitInput(context.WithoutCancel(ctx), chiefID, prompt, QueuedInput{Text: prompt})
+	ticket, err := c.SubmitInput(context.WithoutCancel(ctx), chiefID, prompt, QueuedInput{Text: prompt}.AsForward())
 	if err != nil {
 		slog.Warn("Failed to forward a message about a lead to the chief", "lead", handle, "error", err)
 		return "", err
