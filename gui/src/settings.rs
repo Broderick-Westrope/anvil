@@ -50,7 +50,7 @@ mod tests {
 
     use crate::app::{State, hooks, spec};
     use crate::model::Target;
-    use crate::sizing::Column;
+    use crate::sizing::{self, Column};
 
     fn runtime(window: (f32, f32)) -> rune::Runtime<State> {
         let mut rt = hooks(App::new(spec())).headless_runtime(window, Env::new(true, 2.0));
@@ -73,6 +73,14 @@ mod tests {
     fn click(rt: &mut rune::Runtime<State>, key: &str) {
         rt.click(key);
         rt.frame(1.0 / 60.0);
+    }
+
+    fn disabled(rt: &rune::Runtime<State>, key: &str) -> bool {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).disabled
+    }
+
+    fn focused(rt: &rune::Runtime<State>) -> Option<String> {
+        rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key)
     }
 
     fn texts(rt: &rune::Runtime<State>) -> Vec<String> {
@@ -124,13 +132,14 @@ mod tests {
     fn the_panel_steps_resets_and_shows_the_text_size() {
         let mut rt = runtime((1440.0, 900.0));
         cmd(&mut rt, ',');
-        assert!(rt.find("settings-zoom-reset").is_none(), "no Reset at 100%");
+        assert!(disabled(&rt, "settings-zoom-reset"), "Reset shows disabled at 100%");
         click(&mut rt, "settings-zoom-up");
         assert_eq!(rt.state.zoom, 1.1);
         assert!(texts(&rt).iter().any(|t| t == "110%"));
+        assert!(!disabled(&rt, "settings-zoom-reset"));
         click(&mut rt, "settings-zoom-reset");
         assert_eq!(rt.state.zoom, 1.0);
-        assert!(rt.find("settings-zoom-reset").is_none(), "Reset goes at 100%");
+        assert!(disabled(&rt, "settings-zoom-reset"), "and is disabled again at 100%");
         click(&mut rt, "settings-zoom-down");
         assert_eq!(rt.state.zoom, 0.9);
         cmd(&mut rt, '=');
@@ -167,7 +176,6 @@ mod tests {
     fn the_panels_controls_take_the_keyboard() {
         let mut rt = runtime((1440.0, 900.0));
         cmd(&mut rt, ',');
-        let focused = |rt: &rune::Runtime<State>| rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
         let mut seen = Vec::new();
         for _ in 0..6 {
             if let Some(key) = focused(&rt) {
@@ -192,6 +200,32 @@ mod tests {
         press(&mut rt, Key::Enter);
         assert_eq!(rt.state.column, Column::Full, "Tab reaches the column");
         assert!(rt.state.settings_open);
+    }
+
+    #[test]
+    fn the_size_steppers_stay_in_the_tab_order_at_the_ends() {
+        let mut rt = runtime((1440.0, 900.0));
+        cmd(&mut rt, ',');
+        for _ in 0..6 {
+            if focused(&rt).as_deref() == Some("settings-zoom-up") {
+                break;
+            }
+            press(&mut rt, Key::Tab);
+        }
+        for _ in 0..5 {
+            press(&mut rt, Key::Enter);
+        }
+        assert_eq!(rt.state.zoom, 2.0);
+        assert_eq!(focused(&rt).as_deref(), Some("settings-zoom-up"), "focus stays on +");
+        assert!(disabled(&rt, "settings-zoom-up") && !disabled(&rt, "settings-zoom-reset"));
+        press(&mut rt, Key::Enter);
+        assert_eq!(rt.state.zoom, 2.0, "a sixth Return does nothing");
+        assert_eq!(focused(&rt).as_deref(), Some("settings-zoom-up"));
+        rt.update(|s: &mut State, _: &mut rune::Tx| s.zoom = sizing::ZOOM_MIN);
+        rt.frame(1.0 / 60.0);
+        assert!(disabled(&rt, "settings-zoom-down"));
+        let down = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-zoom-down")).map(|e| e.focusable);
+        assert_eq!(down, Some(true), "− stays in the tab order at the smallest size");
     }
 
     fn held_answer_under_the_panel() -> rune::Runtime<State> {

@@ -73,28 +73,30 @@ fn size_lines(s: &State) -> Vec<String> {
     lines
 }
 
-/// Reset (only off 100%), then − / the size / +.
+/// Reset, then − / the size / +; each stays in the tab order, disabled where it would do nothing,
+/// so focus never jumps and the row never shifts.
 fn size_control(s: &State, p: &Palette) -> El {
-    let mut control = row().gap(6.0).items_center();
-    if s.zoom != 1.0 {
-        let reset = text("Reset").font(sans(12.5, 500.0).lh(17.0)).color(p.ink3).group_color(p.ink);
-        control = control.child(
-            row()
-                .key("settings-zoom-reset")
-                .label("Reset text size")
-                .h(28.0)
-                .px(8.0)
-                .items_center()
-                .radius(7.0)
-                .hover_group()
-                .focusable(true)
-                .press_on_return()
-                .child(reset)
-                .on_press(super::guard(|s: &mut State, _: &mut Tx| s.reset_zoom())),
-        );
+    let off = s.zoom == 1.0;
+    let reset = text("Reset").font(sans(12.5, 500.0).lh(17.0)).color(if off { p.ink4 } else { p.ink3 });
+    let mut reset = row()
+        .key("settings-zoom-reset")
+        .label("Reset text size")
+        .h(28.0)
+        .px(8.0)
+        .items_center()
+        .radius(7.0)
+        .focusable(true)
+        .press_on_return()
+        .aria_disabled(off)
+        .child(if off { reset } else { reset.group_color(p.ink) });
+    if !off {
+        reset = reset.hover_group().on_press(super::guard(|s: &mut State, _: &mut Tx| s.reset_zoom()));
     }
     let value = text(format!("{}%", sizing::percent(s.zoom))).key("settings-zoom-value").font(sans(13.0, 500.0).lh(18.0)).color(p.ink);
-    control
+    row()
+        .gap(6.0)
+        .items_center()
+        .child(reset)
         .child(step("settings-zoom-down", "−", "Decrease text size", s.zoom > sizing::ZOOM_MIN, -1, p))
         .child(row().w(48.0).justify_center().child(value))
         .child(step("settings-zoom-up", "+", "Increase text size", s.zoom < sizing::ZOOM_MAX, 1, p))
@@ -110,11 +112,14 @@ fn step(key: &str, glyph: &str, label: &str, enabled: bool, by: isize, p: &Palet
         .items_center()
         .radius(7.0)
         .border(1.0, p.line)
+        .focusable(true)
+        .press_on_return()
+        .aria_disabled(!enabled)
         .child(text(glyph.to_string()).font(sans(15.0, 500.0).lh(18.0)).color(if enabled { p.ink2 } else { p.ink4 }));
     if !enabled {
         return button;
     }
-    button.hover_fill(p.hover).focusable(true).press_on_return().on_press(super::guard(move |s: &mut State, _: &mut Tx| s.step_zoom(by)))
+    button.hover_fill(p.hover).on_press(super::guard(move |s: &mut State, _: &mut Tx| s.step_zoom(by)))
 }
 
 /// Normal and Full width as one segmented control, the chosen one filled.
