@@ -103,6 +103,9 @@ func TestRepos(t *testing.T) {
 		"api short bool flag":       {cmd: "gh api -i repos/octocat/tally/issues", want: []ghtarget.Repo{tally}, wantOK: true},
 		"api query string":          {cmd: "gh api repos/octocat/tally/issues?state=open"},
 		"api not under repos":       {cmd: "gh api users/octocat/tally/issues"},
+		"cluster without R":         {cmd: "gh pr review 1 -R octocat/tally -ac", want: []ghtarget.Repo{tally}, wantOK: true},
+		"word with R":               {cmd: "gh pr comment 1 -R octocat/tally -b README", want: []ghtarget.Repo{tally}, wantOK: true},
+		"api encoded owner":         {cmd: "gh api repos/octo%63at/tally/issues"},
 		"api empty owner":           {cmd: "gh api repos/ /tally/issues"},
 	}
 	for name, tc := range tests {

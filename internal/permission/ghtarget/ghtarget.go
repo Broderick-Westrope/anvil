@@ -170,10 +170,16 @@ func repoFlag(arg string) (value string, isRepoFlag, ok bool) {
 		return strings.TrimPrefix(arg, "--repo="), true, true
 	case strings.HasPrefix(arg, "-R"):
 		return strings.TrimPrefix(arg[2:], "="), true, true
-	case strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.Contains(arg, "R"):
+	case shortCluster(arg) && strings.Contains(arg, "R"):
 		return "", false, false
 	}
 	return "", false, true
+}
+
+// shortCluster reports whether arg is several short flags written as one,
+// such as -sR, where the last may take the next argument as its value.
+func shortCluster(arg string) bool {
+	return len(arg) > 2 && arg[0] == '-' && arg[1] != '-'
 }
 
 // mayTakeValue reports whether arg is a flag that, for all this knows,
@@ -215,7 +221,7 @@ func apiRepos(args []string) ([]Repo, bool) {
 			if flag == "--hostname" && value != "github.com" {
 				return nil, false
 			}
-		case strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && len(arg) > 2:
+		case shortCluster(arg):
 			// A cluster such as -iH hides which flag takes a value.
 			return nil, false
 		case strings.HasPrefix(arg, "-"):
