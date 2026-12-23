@@ -873,12 +873,18 @@ pub fn lead_handle(lead: &Lead) -> String {
 /// What Brodie asked that started `lead`, beside its label on its cards and in its row's
 /// tooltip: "You asked: <first line>", or "You answered '<question>': <first line>" for his
 /// answer to a chief ask, ending "via @x" when the chief inherited it from lead x's report.
-/// Empty when the host doesn't say.
+/// Its `kind` picks the form; empty when the host doesn't say or names a kind this GUI
+/// doesn't know.
 pub fn asked_line(lead: &Lead) -> String {
     let Some(asked) = &lead.asked else { return String::new() };
     let first = first_line(&asked.text);
-    let mut line =
-        if asked.question.is_empty() { format!("You asked: {first}") } else { format!("You answered '{}': {first}", asked.question) };
+    let answered = match asked.kind.as_str() {
+        "answer" => true,
+        "prompt" => false,
+        "inherited" => !asked.question.is_empty(),
+        _ => return String::new(),
+    };
+    let mut line = if answered { format!("You answered '{}': {first}", asked.question) } else { format!("You asked: {first}") };
     if !asked.via.is_empty() {
         line.push_str(&format!(" via {}", handle(&asked.via, &asked.via)));
     }
@@ -1321,6 +1327,13 @@ mod tests {
             asked(json!({"kind": "inherited", "question": "Tag it?", "text": "Yes", "via": "tidepool-sync"})),
             "You answered 'Tag it?': Yes via @tidepool-sync"
         );
+        assert_eq!(
+            asked(json!({"kind": "prompt", "question": "Tag it?", "text": "Ship it"})),
+            "You asked: Ship it",
+            "the kind, not a question, makes it an answer"
+        );
+        assert_eq!(asked(json!({"kind": "inherited", "question": "", "text": "Ship it"})), "You asked: Ship it");
+        assert_eq!(asked(json!({"kind": "guessed", "text": "Ship it"})), "", "a kind this GUI doesn't know shows nothing");
         assert_eq!(asked(Value::Null), "", "none from an older host or a lead it can't say for sure");
         let none: Lead = serde_json::from_value(json!({"session_id": "l"})).unwrap();
         assert_eq!(asked_line(&none), "");
