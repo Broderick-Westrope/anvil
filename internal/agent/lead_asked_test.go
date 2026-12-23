@@ -792,7 +792,18 @@ func TestAQuotedPromptIsAskedOnlyWhatWasWrittenUnderItsQuotes(t *testing.T) {
 		want        string
 	}{
 		"a quoted report":           {prompt: "About @tally-lint (report):\n\n> Fixed.\n\nmine", want: "mine"},
-		"a heading without @":       {prompt: "About tally-lint (report):\n\n> Fixed.\n\nmine", want: "mine"},
+		"a heading without @":       {prompt: "About tally-lint (report):\n\n> Fixed.\n\nmine", want: "About tally-lint (report):\n\n> Fixed.\n\nmine"},
+		"a version, not a handle":   {prompt: "About tally (v2): fix it\n\nAlso X", want: "About tally (v2): fix it\n\nAlso X"},
+		"a reply quote":             {prompt: "> Fixed.\n> Shipped.\n\nmine", want: "mine"},
+		"a reply quote alone":       {prompt: "> Fixed.\n>\n> Shipped.", want: ""},
+		"a reply quote under an item": {
+			prompt: "About @tally-lint (report):\n\n> r\n\nYou wrote:\n\n> chief\n> says\n\nmine", want: "mine",
+		},
+		"an item under a reply quote": {
+			prompt: "You wrote:\n\n> chief\n\nAbout @tally-lint (report):\n\n> r\n\n> more\n\nmine", want: "mine",
+		},
+		"a reply quote heading alone": {prompt: "You wrote:\n\n> chief", want: ""},
+		"you wrote mid-line":          {prompt: "You wrote: the docs\n\nmine", want: "You wrote: the docs\n\nmine"},
 		"stacked quotes":            {prompt: "About @ferry-sync (report):\n\n> b\n\nAbout @tally-lint (report):\n\n> first\n> second\n\nmine", want: "mine"},
 		"a quote with a blank line": {prompt: "About @tally-lint (ask q4):\n\n> one\n>\n> two\n\nShip it\n> and this", want: "Ship it\n> and this"},
 		"attachments under a quote": {prompt: "About @tally-lint (report):\n\n> Fixed.\n\nMatch this", attachments: mockPNG, want: "Match this\nAttached: mock.png"},

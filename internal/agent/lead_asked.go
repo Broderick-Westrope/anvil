@@ -71,19 +71,28 @@ var forwardPrefix = regexp.MustCompile(`^About @?[a-z0-9][a-z0-9-]*: `)
 // quoteHeading heads a quote the GUI puts on a prompt: "About @<handle>
 // (<kind>):" over its "> " lines, or "About @<handle> (<kind>): <snippet>"
 // on one line when it attaches an item to discuss.
-var quoteHeading = regexp.MustCompile(`^About @?[a-z0-9][a-z0-9-]* \([^)\n]*\):(?: [^\n]*)?(?:\n|$)`)
+var quoteHeading = regexp.MustCompile(`^About @[a-z0-9][a-z0-9-]* \([^)\n]*\):(?: [^\n]*)?(?:\n|$)`)
 
-// withoutQuotes returns prompt without the quotes that head it.
+// replyHeading heads a quote of the chief's reply on a prompt that's about
+// an item, so the chief's words aren't read as the item's.
+var replyHeading = regexp.MustCompile(`^You wrote:(?:\n|$)`)
+
+// withoutQuotes returns prompt without the quotes that head it, headed or
+// bare, in any order.
 func withoutQuotes(prompt string) string {
-	for quoteHeading.MatchString(prompt) {
-		_, rest, _ := strings.Cut(prompt, "\n")
-		rest = strings.TrimLeft(rest, "\n")
+	for {
+		rest := strings.TrimLeft(prompt, "\n")
+		if quoteHeading.MatchString(rest) || replyHeading.MatchString(rest) {
+			_, rest, _ = strings.Cut(rest, "\n")
+			rest = strings.TrimLeft(rest, "\n")
+		} else if !strings.HasPrefix(rest, ">") {
+			return rest
+		}
 		for strings.HasPrefix(rest, ">") {
 			_, rest, _ = strings.Cut(rest, "\n")
 		}
-		prompt = strings.TrimLeft(rest, "\n")
+		prompt = rest
 	}
-	return prompt
 }
 
 // beginPrompt records the user's prompt, sent as messageID, as what
