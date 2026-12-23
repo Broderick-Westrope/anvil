@@ -13,7 +13,7 @@ func resetStartup(t *testing.T) {
 	t.Helper()
 	reset := func() {
 		startupMu.Lock()
-		startupEnv, startupHandoff, startupPassed, startupDone = nil, "", Passed{}, false
+		startupEnv, startupHandoff, startupPassed, startupToken, startupDone = nil, "", Passed{}, "", false
 		startupMu.Unlock()
 	}
 	reset()
@@ -81,6 +81,22 @@ func TestCaptureStartupTakesWhatARestartPassed(t *testing.T) {
 		for _, kv := range StartupEnv() {
 			require.NotContains(t, kv, name+"=")
 		}
+	}
+}
+
+func TestCaptureStartupKeepsTheResumeTokenFromChildren(t *testing.T) {
+	resetStartup(t)
+	require.Equal(t, StartupEnv(), ReplacementEnv(), "no token before one is inherited")
+	t.Setenv(EnvResumeToken, "tidepool-token-0123456789")
+
+	CaptureStartup()
+
+	require.Equal(t, "tidepool-token-0123456789", StartupResumeToken())
+	require.Equal(t, append(StartupEnv(), EnvResumeToken+"=tidepool-token-0123456789"), ReplacementEnv())
+	_, set := os.LookupEnv(EnvResumeToken)
+	require.False(t, set, "tool shells and MCP servers inherit the live environment")
+	for _, kv := range StartupEnv() {
+		require.NotContains(t, kv, EnvResumeToken+"=", "hosts start from StartupEnv")
 	}
 }
 

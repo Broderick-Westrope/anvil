@@ -112,7 +112,7 @@ func TestFinishReloadEnv(t *testing.T) {
 	r := &reloadRecorder{}
 	require.NoError(t, finishReload(testReloadRequest(), r.deps()))
 
-	want := append(reload.StartupEnv(), reload.EnvHandoff+"=/state/reload/handoff-1.json")
+	want := append(reload.ReplacementEnv(), reload.EnvHandoff+"=/state/reload/handoff-1.json")
 	require.Equal(t, want, r.execed.env)
 	var handoffVars int
 	for _, kv := range r.execed.env {
@@ -256,9 +256,9 @@ func TestApplyStartupHandoffInvalid(t *testing.T) {
 	require.Zero(t, model.calls)
 }
 
-// TestExecResumeUsesStartupEnv mutates the package-level execAnvil, so it
+// TestExecResumeUsesReplacementEnv mutates the package-level execAnvil, so it
 // can't run in parallel.
-func TestExecResumeUsesStartupEnv(t *testing.T) {
+func TestExecResumeUsesReplacementEnv(t *testing.T) {
 	t.Setenv(reload.EnvHandoff, "/tmp/should-not-pass")
 	orig := execAnvil
 	t.Cleanup(func() { execAnvil = orig })
@@ -276,7 +276,7 @@ func TestExecResumeUsesStartupEnv(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, exe, gotExe)
 	require.Equal(t, []string{"--session", "sess-9", "--there"}, gotArgs)
-	require.Equal(t, reload.StartupEnv(), gotEnv)
+	require.Equal(t, reload.ReplacementEnv(), gotEnv)
 	for _, kv := range gotEnv {
 		require.False(t, strings.HasPrefix(kv, reload.EnvHandoff+"="))
 	}

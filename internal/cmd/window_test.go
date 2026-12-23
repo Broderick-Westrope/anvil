@@ -3,17 +3,21 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/herdr"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/termstatus"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	ui "github.com/Broderick-Westrope/anvil/internal/ui/model"
@@ -119,8 +123,71 @@ func TestAWindowTracksItsSessionsForRecoveryWhenItCan(t *testing.T) {
 			defer w.close()
 
 			require.Equal(t, tc.want, w.tracker != nil)
-			require.NotPanics(t, func() { model.Update(tea.WindowSizeMsg{Width: 80, Height: 24}) }, "outside herdr the window reports its state to no one")
+			require.NotPanics(t, func() { model.Update(tea.WindowSizeMsg{Width: 80, Height: 24}) }, "outside herdr the window reports its state to the terminal")
 			require.Equal(t, !tc.want, strings.Contains(logs.String(), "Failed to enable session recovery"), logs.String())
+		})
+	}
+}
+
+func TestAWindowReportsToItsTerminalOnlyOutsideHerdr(t *testing.T) {
+	tests := map[string]struct {
+		herdrEnv string
+		want     bool
+	}{
+		"a plain terminal":                {want: true},
+		"a herdr pane it can't report to": {herdrEnv: "1"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := branchfixture.New(t)
+			t.Setenv("HERDR_ENV", tc.herdrEnv)
+			t.Setenv("HERDR_PANE_ID", "")
+			t.Setenv(herdr.EnvReporting, "")
+
+			w := openWindow(ui.New(common.DefaultCommon(f.Workspace), "", false), false)
+			defer w.close()
+
+			require.Nil(t, w.herdr)
+			require.Equal(t, tc.want, w.status != nil)
+		})
+	}
+}
+
+func TestAWindowPassesItsStateToTheTerminal(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		state herdr.State
+		want  []string
+	}{
+		"idle":    {state: herdr.State{Status: herdr.StatusIdle, SessionTitle: "Ferry"}, want: []string{"state=idle", "title=" + base64.StdEncoding.EncodeToString([]byte("Ferry"))}},
+		"working": {state: herdr.State{Status: herdr.StatusWorking}, want: []string{"state=working"}},
+		"blocked": {
+			state: herdr.State{Status: herdr.StatusBlocked, Message: "Permission required: bash"},
+			want:  []string{"state=blocked", "msg=" + base64.StdEncoding.EncodeToString([]byte("Permission required: bash"))},
+		},
+		"a status the terminal doesn't know": {state: herdr.State{Status: "napping"}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var sent []string
+				w := &window{status: termstatus.New(termstatus.Config{})}
+				w.status.Start(func(report string) { sent = append(sent, report) })
+				defer w.status.Close(io.Discard, false)
+
+				w.reportStatus(tc.state)
+				synctest.Wait()
+
+				if tc.want == nil {
+					require.Empty(t, sent)
+					return
+				}
+				require.Len(t, sent, 1)
+				for _, want := range tc.want {
+					require.Contains(t, sent[0], want)
+				}
+			})
 		})
 	}
 }

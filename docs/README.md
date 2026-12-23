@@ -15,6 +15,7 @@ New to Anvil? Start with [Getting started](./getting-started.md).
 | [Agents, skills and commands](./extending.md) | Per-agent models, skills, custom commands |
 | [Hooks](./hooks/) | Running your own commands around tool calls |
 | [Herdr](./herdr/) | Status reporting inside Herdr |
+| [Terminal status and resume](./terminal-status/) | Status and resume commands for terminals such as Rex |
 | [Troubleshooting](./troubleshooting.md) | Logs, memory diagnostics, clipboard |
 
 Design decisions live in [adr/](./adr/).

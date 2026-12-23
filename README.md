@@ -117,6 +117,7 @@ If you run a dozen agents side by side, what each one holds adds up. Sessions in
 - **Skills and commands:** bundle them into plugins, or use the [Agent Skills](https://agentskills.io) you already have in `~/.claude/skills`.
 - **Git worktrees** through the bundled [wtp](https://github.com/Broderick-Westrope/wtp) (`anvil wtp`).
 - **[Herdr](https://herdr.dev) integration** shows which agents are working, idle or waiting on you.
+- **[Terminal status and resume](./docs/terminal-status/)** tell terminals such as [Rex](https://www.superlogical.com/rex) the same, and how to reopen each window after a restart.
 - **MCP** over stdio, HTTP and SSE, with OAuth.
 - **No telemetry.** Anvil phones home to nobody.
 

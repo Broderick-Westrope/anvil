@@ -32,7 +32,7 @@ type Config struct {
 // not os.Environ). reason is empty when Anvil is not inside Herdr at
 // all, so callers can stay silent there.
 func Detect(env []string, stat func(string) (fs.FileInfo, error)) (cfg Config, reason string, ok bool) {
-	if lookup(env, "HERDR_ENV") != "1" {
+	if !InPane(env) {
 		return Config{}, "", false
 	}
 	paneID := lookup(env, "HERDR_PANE_ID")
@@ -52,6 +52,12 @@ func Detect(env []string, stat func(string) (fs.FileInfo, error)) (cfg Config, r
 	}
 	return Config{Bin: bin, PaneID: paneID, SocketPath: socket}, "", true
 }
+
+// InPane reports whether env, a startup environment, is a Herdr pane's.
+// Anvil reports to such a pane only through Herdr's CLI, even when that
+// can't start: a pane that has received OSC 7501 drops the agent session
+// the CLI reported (https://github.com/herdrdev/herdr/issues/6424).
+func InPane(env []string) bool { return lookup(env, "HERDR_ENV") == "1" }
 
 func isSocket(stat func(string) (fs.FileInfo, error), path string) bool {
 	if path == "" {

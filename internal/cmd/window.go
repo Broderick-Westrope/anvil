@@ -13,12 +13,15 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/herdr"
 	"github.com/Broderick-Westrope/anvil/internal/recovery"
+	"github.com/Broderick-Westrope/anvil/internal/reload"
+	"github.com/Broderick-Westrope/anvil/internal/termstatus"
 	ui "github.com/Broderick-Westrope/anvil/internal/ui/model"
 	uv "github.com/charmbracelet/ultraviolet"
 )
 
 type window struct {
 	herdr       *herdr.Reporter
+	status      *termstatus.Reporter
 	termination *terminationWatch
 	tracker     recoveryCloser
 	clean       bool
@@ -28,6 +31,9 @@ func openWindow(model *ui.UI, chief bool) *window {
 	w := &window{herdr: startHerdrReporter(chief), termination: watchTermination()}
 	if w.herdr != nil {
 		model.SetHerdrHandler(w.herdr.Update)
+	} else if !herdr.InPane(reload.StartupEnv()) {
+		w.status = termstatus.New(termstatus.Config{Chief: chief, Token: reload.StartupResumeToken()})
+		model.SetHerdrHandler(w.reportStatus)
 	}
 	tracker, err := recovery.NewTracker(filepath.Join(config.GlobalDataDir(), "recovery"))
 	if err != nil {
@@ -48,6 +54,7 @@ func (w *window) run(ctx context.Context, model *ui.UI, start func(*tea.Program)
 		tea.WithContext(ctx),
 		tea.WithFilter(inputFilter.Filter),
 	)
+	w.status.Start(func(report string) { program.Send(tea.RawMsg{Msg: report}) })
 	start(program)
 	releaseIdleMemory(ctx)
 	return program.Run()
@@ -97,6 +104,30 @@ func (w *window) exitedCleanly(ctx context.Context) bool {
 	return w.clean
 }
 
+var terminalStatus = map[herdr.Status]termstatus.Status{
+	herdr.StatusIdle:    termstatus.StatusIdle,
+	herdr.StatusWorking: termstatus.StatusWorking,
+	herdr.StatusBlocked: termstatus.StatusBlocked,
+}
+
+func (w *window) reportStatus(s herdr.State) {
+	status, ok := terminalStatus[s.Status]
+	if !ok {
+		return
+	}
+	w.status.Update(termstatus.State{
+		Status:       status,
+		Message:      s.Message,
+		SessionID:    s.SessionID,
+		SessionTitle: s.SessionTitle,
+	})
+}
+
+func (w *window) stopReporting() {
+	w.herdr.Close()
+	w.status.Close(os.Stdout, true)
+}
+
 func (w *window) close() {
 	if w.tracker != nil {
 		if err := w.tracker.Close(w.clean); err != nil {
@@ -105,4 +136,5 @@ func (w *window) close() {
 	}
 	w.termination.Stop()
 	w.herdr.Close()
+	w.status.Close(os.Stdout, w.clean)
 }

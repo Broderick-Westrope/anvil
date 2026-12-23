@@ -31,8 +31,8 @@ func (m *UI) herdrTickCmd() tea.Cmd {
 	return herdrTick()
 }
 
-// SetHerdrHandler registers the Herdr reporter. It must be called
-// before the program starts.
+// SetHerdrHandler registers the status handler, which reports to Herdr or
+// to the terminal. It must be called before the program starts.
 func (m *UI) SetHerdrHandler(handler func(herdr.State)) { m.herdrHandler = handler }
 
 func (m *UI) herdrSnapshot() herdr.State {

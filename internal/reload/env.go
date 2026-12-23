@@ -23,6 +23,11 @@ const (
 	EnvModels     = "ANVIL_RELOAD_MODELS"
 )
 
+// EnvResumeToken holds the terminal's Program Resume token (OSC 7577).
+// Whoever holds it can register a command the terminal runs as the user
+// after a restart, so only the window that inherited it may keep it.
+const EnvResumeToken = "OSC7577_TOKEN"
+
 // Passed is what a restart passes across its exec: the instance ID the
 // new process carries on as, the descriptor of the host lock it keeps
 // holding, and the models chosen in the instance. LockFD is 0 when no lock
@@ -99,37 +104,62 @@ var (
 	startupEnv     []string
 	startupHandoff string
 	startupPassed  Passed
+	startupToken   string
 	startupDone    bool
 )
 
 // CaptureStartup records the inherited environment and removes the
-// variables a reload passes from the process, keeping their values for
-// StartupHandoffPath and StartupPassed.
+// variables a reload passes and the Program Resume token from the process,
+// keeping their values for StartupHandoffPath, StartupPassed and
+// StartupResumeToken.
 func CaptureStartup() {
 	env := os.Environ()
 	handoff := os.Getenv(EnvHandoff)
 	passed := Passed{InstanceID: os.Getenv(EnvInstanceID), Models: passedModels(os.Getenv(EnvModels))}
 	passed.LockFD, _ = strconv.Atoi(os.Getenv(EnvLockFD))
+	token := os.Getenv(EnvResumeToken)
 
 	startupMu.Lock()
 	startupEnv = withoutPassed(env)
 	startupHandoff = handoff
 	startupPassed = passed
+	startupToken = token
 	startupDone = true
 	startupMu.Unlock()
 
 	// Children (MCP servers, jobs) inherit StartupEnv or the live
-	// environment, so neither may carry what a reload passed.
+	// environment, so neither may carry what a reload passed or the
+	// Program Resume token.
 	for _, name := range passedVars {
 		_ = os.Unsetenv(name)
 	}
 }
 
-var passedVars = []string{EnvHandoff, EnvInstanceID, EnvLockFD, EnvModels}
+var passedVars = []string{EnvHandoff, EnvInstanceID, EnvLockFD, EnvModels, EnvResumeToken}
+
+// StartupResumeToken returns the Program Resume token this process
+// inherited, captured by CaptureStartup; "" when there was none.
+func StartupResumeToken() string {
+	startupMu.RLock()
+	defer startupMu.RUnlock()
+	return startupToken
+}
+
+// ReplacementEnv is the environment for an Anvil exec that replaces this
+// window (a reload, the session picker): StartupEnv plus the Program Resume
+// token, which no other process may get.
+func ReplacementEnv() []string {
+	env := StartupEnv()
+	if token := StartupResumeToken(); token != "" {
+		env = append(env, EnvResumeToken+"="+token)
+	}
+	return env
+}
 
 // StartupEnv returns the environment captured by CaptureStartup, without
-// the variables a reload passes. Before CaptureStartup runs it falls back
-// to the current environment, still without them.
+// the variables a reload passes or the Program Resume token. Before
+// CaptureStartup runs it falls back to the current environment, still
+// without them.
 func StartupEnv() []string {
 	startupMu.RLock()
 	defer startupMu.RUnlock()
